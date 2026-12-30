@@ -1,15 +1,18 @@
-//! Permissions and users of `advapi32`. There are none in mi-os: the disk is FAT, and Windows says
-//! of the files on such a disk that they belong to everyone and that everyone can do anything. The
-//! process is described as an administrator's, because nothing is denied to it.
+//! Permissions and users of `advapi32`. The files have no permissions of their own: the disk is
+//! FAT, and Windows says of the files on such a disk that they belong to everyone and that everyone
+//! can do anything. There is only one user, who is an administrator.
+//!
+//! What there is, and the kernel enforces, are the integrity levels: a process can open another one
+//! with fewer rights than its own, or lower them itself (see `security.rs` in the kernel).
 
 use crate::file::GetFileAttributesW;
 use crate::memory::{LocalAlloc, LocalFree};
-use crate::process::{CreateProcessW, ProcessInformation, StartupInfo};
-use crate::sync::CreateEventW;
+use crate::native::NtTokenControl;
+use crate::process::{ProcessInformation, StartupInfo, create_with};
 use crate::text::{copy_text, pointer, to_wide, wide};
-use crate::{Bool, FALSE, SetLastError, TRUE, error, fail};
+use crate::{Bool, FALSE, SetLastError, TRUE, check, error, fail};
 use alloc::vec::Vec;
-use comun::nt::Status;
+use comun::nt::{CURRENT_THREAD, Status, integrity, rights, token as operation};
 use core::{ptr, slice};
 
 // --- Identificadores (`SID`) ---
@@ -388,80 +391,121 @@ pub unsafe extern "system" fn GetEffectiveRightsFromAclW(
 
 // --- Process credentials ---
 
-/// An object that can be closed is needed; nothing in it is used.
-unsafe fn new_token(target: *mut u64) -> Bool {
-    let token = unsafe { CreateEventW(ptr::null(), TRUE, FALSE, ptr::null()) };
-    unsafe { *target = token };
-    (token != 0) as Bool
+const CURRENT_PROCESS_TOKEN: u64 = operation::OF_PROCESS;
+
+fn control(what: u32, object: u64, a: u64, b: u64) -> Bool {
+    // SAFETY: the kernel checks the handles and the addresses.
+    check(unsafe { NtTokenControl(what, object, a, b) })
+}
+
+/// The integrity level of some credentials.
+fn level_of(token: u64) -> Option<u32> {
+    let mut level = 0;
+    let at = &raw mut level as u64;
+    (control(operation::GET_LEVEL, token, at, 0) != FALSE).then_some(level)
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn OpenProcessToken(
-    _process: u64,
-    _access: u32,
-    token: *mut u64,
-) -> Bool {
-    unsafe { new_token(token) }
+pub unsafe extern "system" fn OpenProcessToken(process: u64, access: u32, token: *mut u64) -> Bool {
+    control(
+        operation::OPEN_PROCESS,
+        process,
+        access as u64,
+        token as u64,
+    )
 }
 
-/// No thread has its own until it asks for them with `ImpersonateSelf`, and there is no point in
-/// telling the difference.
+/// Fails if the thread uses those of its process, as almost all of them do.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn OpenThreadToken(
-    _thread: u64,
-    _access: u32,
+    thread: u64,
+    access: u32,
     _own: Bool,
     token: *mut u64,
 ) -> Bool {
-    unsafe { new_token(token) }
+    control(operation::OPEN_THREAD, thread, access as u64, token as u64)
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn DuplicateToken(_token: u64, _level: u32, copy: *mut u64) -> Bool {
-    unsafe { new_token(copy) }
+pub unsafe extern "system" fn DuplicateToken(token: u64, _level: u32, copy: *mut u64) -> Bool {
+    let access = rights::token::IMPERSONATE | rights::token::QUERY;
+    control(operation::DUPLICATE, token, access as u64, copy as u64)
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn ImpersonateSelf(_level: u32) -> Bool {
-    TRUE
+    let mut copy = 0;
+    let at = &raw mut copy as u64;
+    if control(operation::DUPLICATE, CURRENT_PROCESS_TOKEN, 0, at) == FALSE {
+        return FALSE;
+    }
+    let done = control(operation::SET_THREAD, CURRENT_THREAD, copy, 0);
+    crate::file::CloseHandle(copy);
+    done
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn RevertToSelf() -> Bool {
-    TRUE
+    control(operation::SET_THREAD, CURRENT_THREAD, 0, 0)
 }
 
+/// Without credentials, it is about those of the thread.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CheckTokenMembership(
-    _token: u64,
+    token: u64,
     sid: *const u8,
     member: *mut Bool,
 ) -> Bool {
+    let token = if token == 0 { operation::IN_USE } else { token };
+    let Some(level) = level_of(token) else {
+        return FALSE;
+    };
     let sid = unsafe { bytes(sid) };
-    unsafe { *member = [EVERYONE, ADMINISTRATORS, USER].contains(&sid) as Bool };
+    let is_member = match sid {
+        // It is one of its groups, but only for being denied things.
+        ADMINISTRATORS => level >= integrity::HIGH,
+        sid => [EVERYONE, USER].contains(&sid),
+    };
+    unsafe { *member = is_member as Bool };
     TRUE
 }
 
 /// `TOKEN_GROUPS`: how many, a pointer and some options for each one, and the identifiers behind.
 /// `at` is where it will end up.
-fn groups(at: u64) -> Vec<u8> {
+fn groups(at: u64, level: u32) -> Vec<u8> {
     const GROUPS: [&[u8]; 2] = [EVERYONE, ADMINISTRATORS];
     /// Mandatory, enabled by default and in use.
     const ENABLED: u64 = 7;
+    const ONLY_FOR_DENYING: u64 = 0x10;
     let mut data = (GROUPS.len() as u64).to_le_bytes().to_vec();
     let mut next = at + 8 + 16 * GROUPS.len() as u64;
     for group in GROUPS {
         data.extend(next.to_le_bytes());
-        data.extend(ENABLED.to_le_bytes());
+        let is_limited = group == ADMINISTRATORS && level < integrity::HIGH;
+        let how = if is_limited {
+            ONLY_FOR_DENYING
+        } else {
+            ENABLED
+        };
+        data.extend(how.to_le_bytes());
         next += group.len() as u64;
     }
     data.extend(GROUPS.concat());
     data
 }
 
+/// `S-1-16-…`, the identifier of an integrity level.
+fn label(level: u32) -> [u8; 12] {
+    let mut sid = [1, 1, 0, 0, 0, 0, 0, 16, 0, 0, 0, 0];
+    sid[8..].copy_from_slice(&level.to_le_bytes());
+    sid
+}
+
+const TOKEN_INTEGRITY_LEVEL: u32 = 25;
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetTokenInformation(
-    _token: u64,
+    token: u64,
     class: u32,
     target: *mut u8,
     size: u32,
@@ -473,21 +517,33 @@ pub unsafe extern "system" fn GetTokenInformation(
     const TOKEN_PRIMARY_GROUP: u32 = 5;
     const TOKEN_ELEVATION_TYPE: u32 = 18;
     const TOKEN_ELEVATION: u32 = 20;
+    /// `SE_GROUP_INTEGRITY` and `SE_GROUP_INTEGRITY_ENABLED`.
+    const IS_LEVEL: u64 = 0x60;
+    let Some(level) = level_of(token) else {
+        return FALSE;
+    };
     // In the first three, a pointer to the identifier, which goes behind.
     let start = match class {
-        TOKEN_USER => 16,
+        TOKEN_USER | TOKEN_INTEGRITY_LEVEL => 16,
         TOKEN_OWNER | TOKEN_PRIMARY_GROUP => 8,
         TOKEN_GROUPS | TOKEN_ELEVATION_TYPE | TOKEN_ELEVATION => 0,
         _ => return fail(error::NOT_SUPPORTED),
     };
     let data = if class == TOKEN_GROUPS {
-        groups(target as u64)
+        groups(target as u64, level)
+    } else if class == TOKEN_ELEVATION {
+        ((level >= integrity::HIGH) as u32).to_le_bytes().to_vec()
     } else if start == 0 {
         1u32.to_le_bytes().to_vec()
     } else {
         let mut data = alloc::vec![0; start];
         data[..8].copy_from_slice(&(target.wrapping_add(start) as u64).to_le_bytes());
-        data.extend_from_slice(USER);
+        if class == TOKEN_INTEGRITY_LEVEL {
+            data[8..].copy_from_slice(&IS_LEVEL.to_le_bytes());
+            data.extend(label(level));
+        } else {
+            data.extend_from_slice(USER);
+        }
         data
     };
     let mut room = size;
@@ -496,6 +552,33 @@ pub unsafe extern "system" fn GetTokenInformation(
         unsafe { *needed = room };
     }
     answer
+}
+
+/// Only the integrity level can be changed, and only to a lower one.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SetTokenInformation(
+    token: u64,
+    class: u32,
+    data: *const u64,
+    size: u32,
+) -> Bool {
+    if class != TOKEN_INTEGRITY_LEVEL {
+        return fail(error::NOT_SUPPORTED);
+    }
+    if data.is_null() || size < 16 {
+        return fail(error::INVALID_PARAMETER);
+    }
+    // A pointer to the identifier, and some options.
+    let sid = unsafe { data.read_unaligned() } as *const u8;
+    if sid.is_null() {
+        return fail(error::INVALID_PARAMETER);
+    }
+    let sid = unsafe { bytes(sid) };
+    let level = sid.last_chunk().map_or(0, |last| u32::from_le_bytes(*last));
+    if sid != label(level) {
+        return fail(error::INVALID_PARAMETER);
+    }
+    control(operation::SET_LEVEL, token, level as u64, 0)
 }
 
 /// There are no privileges to give: it works, but reports that they are missing, as Windows does to
@@ -845,48 +928,84 @@ pub unsafe extern "system" fn LookupAccountNameA(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DuplicateTokenEx(
-    _token: u64,
-    _access: u32,
+    token: u64,
+    access: u32,
     _security: u64,
     _level: u32,
     _kind: u32,
     copy: *mut u64,
 ) -> Bool {
-    unsafe { new_token(copy) }
+    control(operation::DUPLICATE, token, access as u64, copy as u64)
 }
 
-/// It does not matter which credentials a thread goes on with: they all belong to the same user.
+/// For this thread if it does not say which one. Without credentials, it goes back to those of its
+/// process.
 #[unsafe(no_mangle)]
-pub extern "system" fn SetThreadToken(_thread: *const u64, _token: u64) -> Bool {
-    TRUE
+pub unsafe extern "system" fn SetThreadToken(thread: *const u64, token: u64) -> Bool {
+    let thread = unsafe { thread.as_ref() }.copied();
+    let thread = thread.unwrap_or(CURRENT_THREAD);
+    control(operation::SET_THREAD, thread, token, 0)
 }
 
+/// Unlike the previous one, it also takes the credentials of a process.
 #[unsafe(no_mangle)]
 pub extern "system" fn ImpersonateLoggedOnUser(token: u64) -> Bool {
-    match token {
-        0 => fail(error::INVALID_HANDLE),
-        _ => TRUE,
+    if token == 0 {
+        return fail(error::INVALID_HANDLE);
     }
+    let mut copy = 0;
+    let at = &raw mut copy as u64;
+    // Those of a process are not used directly, so that changing one does not change the other.
+    let taken = match control(operation::DUPLICATE, token, 0, at) {
+        FALSE => token,
+        _ => copy,
+    };
+    let done = control(operation::SET_THREAD, CURRENT_THREAD, taken, 0);
+    if copy != 0 {
+        crate::file::CloseHandle(copy);
+    }
+    done
 }
 
-/// Credentials with which less can be done. Here nothing is denied to anyone, so saying yes would
-/// be treating as confined someone who is not.
+/// Credentials with which less can be done. Only those of a user who is not an administrator, which
+/// is a level that the kernel enforces: saying yes to the rest would be treating as confined someone
+/// who is not.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateRestrictedToken(
-    _token: u64,
-    _flags: u32,
-    _disable_count: u32,
+    token: u64,
+    flags: u32,
+    disable_count: u32,
     _disable: u64,
     _delete_count: u32,
     _delete: u64,
-    _restrict_count: u32,
+    restrict_count: u32,
     _restrict: u64,
     target: *mut u64,
 ) -> Bool {
-    if !target.is_null() {
-        unsafe { *target = 0 };
+    /// `DISABLE_MAX_PRIVILEGE`: there are no privileges to take away.
+    const NO_PRIVILEGES: u32 = 1;
+    const LIMITED_USER: u32 = 4;
+    if target.is_null() {
+        return fail(error::INVALID_PARAMETER);
     }
-    fail(error::NOT_SUPPORTED)
+    unsafe { *target = 0 };
+    if flags & !NO_PRIVILEGES != LIMITED_USER || disable_count != 0 || restrict_count != 0 {
+        return fail(error::NOT_SUPPORTED);
+    }
+    let Some(level) = level_of(token) else {
+        return FALSE;
+    };
+    let mut copy = 0;
+    if control(operation::DUPLICATE, token, 0, &raw mut copy as u64) == FALSE {
+        return FALSE;
+    }
+    let level = level.min(integrity::MEDIUM);
+    if control(operation::SET_LEVEL, copy, level as u64, 0) == FALSE {
+        crate::file::CloseHandle(copy);
+        return FALSE;
+    }
+    unsafe { *target = copy };
+    TRUE
 }
 
 /// No user has a password to log in with.
@@ -906,14 +1025,14 @@ pub unsafe extern "system" fn LogonUserW(
     fail(LOGON_FAILURE)
 }
 
-/// With the credentials of another, who is always the same user.
+/// With other credentials, which are always those of the same user but may be able to do less.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateProcessAsUserW(
-    _token: u64,
+    token: u64,
     program: *const u16,
     line: *const u16,
-    process_security: u64,
-    thread_security: u64,
+    _process_security: u64,
+    _thread_security: u64,
     inherit: Bool,
     flags: u32,
     variables: *const u16,
@@ -922,17 +1041,8 @@ pub unsafe extern "system" fn CreateProcessAsUserW(
     result: *mut ProcessInformation,
 ) -> Bool {
     unsafe {
-        CreateProcessW(
-            program,
-            line,
-            process_security,
-            thread_security,
-            inherit,
-            flags,
-            variables,
-            directory,
-            startup,
-            result,
+        create_with(
+            token, program, line, inherit, flags, variables, directory, startup, result,
         )
     }
 }

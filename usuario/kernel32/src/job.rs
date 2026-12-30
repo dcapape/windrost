@@ -50,8 +50,8 @@ pub unsafe extern "system" fn CreateJobObjectW(security: *const Security, name: 
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn OpenJobObjectW(_access: u32, inherit: Bool, name: *const u16) -> u64 {
-    unsafe { open(name, inherit, object::JOB) }
+pub unsafe extern "system" fn OpenJobObjectW(access: u32, inherit: Bool, name: *const u16) -> u64 {
+    unsafe { open(name, access, inherit, object::JOB) }
 }
 
 #[unsafe(no_mangle)]

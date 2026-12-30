@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 use comun::date::UNITS_PER_SECOND;
 use comun::nt::{
     Context, ExceptionRecord, MemoryBasicInformation, ProcessTimes, Status, Teb, WINDOWS_VERSION,
-    memory, process,
+    memory, process, rights,
 };
 use core::ptr;
 
@@ -177,6 +177,9 @@ fn module_part(dump: &mut Dump, process: u64) {
 }
 
 /// The threads with their registers and what they use of their stack.
+/// What it takes to find out where a thread is.
+const GET_CONTEXT: u32 = rights::thread::GET_CONTEXT | rights::thread::QUERY_LIMITED;
+
 fn thread_part(dump: &mut Dump, process: u64, id: u64) -> Result {
     let all = processes::all()?;
     let own = all.iter().filter(|other| other.information.id == id);
@@ -186,7 +189,7 @@ fn thread_part(dump: &mut Dump, process: u64, id: u64) -> Result {
     let class = GetPriorityClass(process);
     for thread in own.flat_map(|process| &process.threads) {
         // If it ends in the meantime, it is not counted.
-        let Ok(handle) = open_thread(0, FALSE, thread.id.thread as u32) else {
+        let Ok(handle) = open_thread(GET_CONTEXT, FALSE, thread.id.thread as u32) else {
             continue;
         };
         // SAFETY: it is a structure of integers, and the call fills it in.

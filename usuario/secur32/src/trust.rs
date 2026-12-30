@@ -22,7 +22,14 @@ crate::lazy::lazy! { c"crypt32.dll":
 pub struct Wanted {
     size: u32,
     usage: [u64; 3],
+    issuance: [u64; 3],
+    /// How long asking about revocation may take, in milliseconds.
+    timeout: u32,
+    freshness: [u32; 2],
+    cache_time: u64,
 }
+
+const _: () = assert!(size_of::<Wanted>() == 80);
 
 /// `CERT_CHAIN_POLICY_PARA`.
 #[repr(C)]
@@ -81,8 +88,12 @@ pub fn open(chain: &[Vec<u8>]) -> Option<(u64, u64)> {
 }
 
 /// Zero if it is valid for that server. `ignored` are the failures that are forgiven
-/// (`SECURITY_FLAG_IGNORE_*`).
-pub fn check(chain: &[Vec<u8>], name: &str, ignored: u32) -> u32 {
+/// (`SECURITY_FLAG_IGNORE_*`), and `revocation` is what is looked at to know whether they have been
+/// revoked (`CERT_CHAIN_REVOCATION_CHECK_*`). If it cannot be known, they are accepted, as browsers
+/// do: many certificates only say how to ask in a way that `crypt32` does not use.
+pub fn check(chain: &[Vec<u8>], name: &str, ignored: u32, revocation: u32) -> u32 {
+    const PATIENCE: u32 = 5_000;
+    const UNKNOWN_REVOCATION: u32 = 0xF00;
     const TLS_POLICY: usize = 4;
     const SERVER: u32 = 2;
     const NO_CERTIFICATE: u32 = 0x800B_010A;
@@ -92,6 +103,7 @@ pub fn check(chain: &[Vec<u8>], name: &str, ignored: u32) -> u32 {
     let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
     let wanted = Wanted {
         size: size_of::<Wanted>() as u32,
+        timeout: PATIENCE,
         ..Wanted::default()
     };
     let tls = Tls {
@@ -102,7 +114,7 @@ pub fn check(chain: &[Vec<u8>], name: &str, ignored: u32) -> u32 {
     };
     let parameters = Parameters {
         size: size_of::<Parameters>() as u32,
-        flags: 0,
+        flags: UNKNOWN_REVOCATION,
         extra: &tls,
     };
     let mut status = Status {
@@ -113,7 +125,8 @@ pub fn check(chain: &[Vec<u8>], name: &str, ignored: u32) -> u32 {
     // SAFETY: everything lasts until the end, and what was opened is released.
     unsafe {
         let mut found = 0;
-        if CertGetCertificateChain(0, server, ptr::null(), store, &wanted, 0, 0, &mut found) != 0 {
+        let now = ptr::null();
+        if CertGetCertificateChain(0, server, now, store, &wanted, revocation, 0, &mut found) != 0 {
             CertVerifyCertificateChainPolicy(TLS_POLICY, found, &parameters, &mut status);
             CertFreeCertificateChain(found);
         }

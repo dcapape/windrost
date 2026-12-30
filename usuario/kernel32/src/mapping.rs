@@ -61,11 +61,16 @@ pub unsafe extern "system" fn CreateFileMappingW(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn OpenFileMappingW(
-    _access: u32,
+    access: u32,
     inherit: Bool,
     name: *const u16,
 ) -> u64 {
-    unsafe { open(name, inherit, object::SECTION) }
+    // Copying what is written, or running it, takes reading it.
+    let access = match access & (MAP_COPY | MAP_EXECUTE) {
+        0 => access,
+        _ => access | MAP_READ,
+    };
+    unsafe { open(name, access, inherit, object::SECTION) }
 }
 
 #[unsafe(no_mangle)]
@@ -111,7 +116,7 @@ fn map(
         // An executable that has not fit in its place is also valid.
         Status::SUCCESS | Status::IMAGE_NOT_AT_BASE => base,
         // The handle only gives the permissions with which it was created.
-        Status::SECTION_PROTECTION => fail(error::ACCESS_DENIED) as u64,
+        Status::SECTION_PROTECTION | Status::ACCESS_DENIED => fail(error::ACCESS_DENIED) as u64,
         // SAFETY: it has no requirements.
         status => fail(unsafe { RtlNtStatusToDosError(status) }) as u64,
     }

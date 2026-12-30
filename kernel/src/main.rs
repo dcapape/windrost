@@ -34,6 +34,7 @@ mod process;
 mod report;
 mod scheduler;
 mod section;
+mod security;
 mod serial;
 mod sound;
 mod stack;

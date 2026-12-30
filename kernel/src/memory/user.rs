@@ -16,6 +16,7 @@ use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::nt::{MemoryBasicInformation, Status, memory};
+use comun::random;
 use core::mem::{MaybeUninit, size_of};
 use core::ops::Range;
 use core::slice;
@@ -55,8 +56,27 @@ pub fn discharge_shared(pages: u64) {
     COMMITTED.fetch_sub(pages, Ordering::Relaxed);
 }
 
+/// Where the memory that a program requests without saying where begins. Not all of them can cope
+/// with it being just anywhere, and they say so in their file.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Scatter {
+    /// At the lowest address.
+    None,
+    /// Not much further up.
+    Low,
+    /// Anywhere in a terabyte, and the stacks each on their own side.
+    Wide,
+}
+
+/// The terabyte. It is far from the addresses that executables usually ask for.
+const WIDE_AREA: Range<u64> = 0x100_0000_0000..0x200_0000_0000;
+const LOW_SLOTS: u64 = 256;
+
 pub struct AddressSpace {
     root: u64,
+    /// The first place that is looked at.
+    lowest: u64,
+    scatter: Scatter,
     /// Reserved regions, by their start.
     regions: BTreeMap<u64, Region>,
     // Page counts. They also change on reading, with `&self`.
@@ -190,10 +210,21 @@ fn each_page(range: &Range<u64>) -> impl Iterator<Item = u64> + use<> {
     range.clone().step_by(PAGE_SIZE as usize)
 }
 
+fn any_place() -> u64 {
+    let slots = (WIDE_AREA.end - WIDE_AREA.start) / GRANULARITY;
+    WIDE_AREA.start + random::below(slots) * GRANULARITY
+}
+
 impl AddressSpace {
-    pub fn new() -> Result<Self, Status> {
+    pub fn new(scatter: Scatter) -> Result<Self, Status> {
         Ok(Self {
             root: paging::new_root().map_err(|_| Status::NO_MEMORY)?,
+            lowest: match scatter {
+                Scatter::None => LOWEST,
+                Scatter::Low => LOWEST + random::below(LOW_SLOTS) * GRANULARITY,
+                Scatter::Wide => any_place(),
+            },
+            scatter,
             regions: BTreeMap::new(),
             private: AtomicU64::new(0),
             shared: AtomicU64::new(0),
@@ -353,6 +384,35 @@ impl AddressSpace {
         self.root
     }
 
+    /// The first place from an address on where that fits.
+    fn first_gap(&self, from: u64, size: u64) -> Option<u64> {
+        let mut start = match self.region(from) {
+            Some((other, region)) => (other + region.size).next_multiple_of(GRANULARITY),
+            None => from,
+        };
+        for (&other, region) in self.regions.range(start..) {
+            if start + size <= other {
+                break;
+            }
+            start = (other + region.size).next_multiple_of(GRANULARITY);
+        }
+        (start + size <= HIGHEST).then_some(start)
+    }
+
+    /// Like `reserve`, for what must not be found from the address of anything else: the stacks and
+    /// what the system keeps for each program.
+    pub fn reserve_apart(&mut self, size: u64) -> Result<(u64, u64), Status> {
+        const TRIES: usize = 8;
+        if self.scatter == Scatter::Wide {
+            for _ in 0..TRIES {
+                if let Ok(found) = self.reserve(Some(any_place()), size) {
+                    return Ok(found);
+                }
+            }
+        }
+        self.reserve(None, size)
+    }
+
     /// Sets addresses aside without giving them memory. Returns the start and the size.
     pub fn reserve(&mut self, base: Option<u64>, size: u64) -> Result<(u64, u64), Status> {
         if size == 0 || size > HIGHEST {
@@ -373,16 +433,9 @@ impl AddressSpace {
             }
             None => {
                 let size = size.next_multiple_of(PAGE_SIZE);
-                let mut start = LOWEST;
-                for (&other, region) in &self.regions {
-                    if start + size <= other {
-                        break;
-                    }
-                    start = (other + region.size).next_multiple_of(GRANULARITY);
-                }
-                if start + size > HIGHEST {
-                    return Err(Status::NO_MEMORY);
-                }
+                let start = self.first_gap(self.lowest, size);
+                let start = start.or_else(|| self.first_gap(LOWEST, size));
+                let start = start.ok_or(Status::NO_MEMORY)?;
                 (start, start + size)
             }
         };
@@ -431,6 +484,7 @@ impl AddressSpace {
         offset: u64,
         size: u64,
         protection: u32,
+        may_write: bool,
     ) -> Result<(u64, u64), Status> {
         if !offset.is_multiple_of(GRANULARITY) {
             return Err(Status::MAPPED_ALIGNMENT);
@@ -447,8 +501,11 @@ impl AddressSpace {
         }
         let flags = page_flags(protection)?;
         let copies = matches!(protection, memory::WRITE_COPY | memory::EXECUTE_WRITE_COPY);
+        if flags & WRITE != 0 && !copies && !may_write {
+            return Err(Status::ACCESS_DENIED);
+        }
         let (base, size) = self.reserve(base, size)?;
-        let can_write = !copies && section.allows(memory::READ_WRITE);
+        let can_write = !copies && may_write && section.allows(memory::READ_WRITE);
         let writes = can_write && flags & WRITE != 0;
         if writes {
             section.body.add_writer();
@@ -490,7 +547,7 @@ impl AddressSpace {
         let size = size
             .clamp(*STACK_SIZES.start(), *STACK_SIZES.end())
             .next_multiple_of(GRANULARITY);
-        let (base, size) = self.reserve(None, size)?;
+        let (base, size) = self.reserve_apart(size)?;
         if let Some(region) = self.regions.get_mut(&base) {
             region.stack_limit = Some(base + STACK_RESERVE);
         }

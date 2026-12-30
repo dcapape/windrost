@@ -230,7 +230,7 @@ impl Exchange {
                 self.channel = Some(channel);
                 return Ok(());
             }
-            channel.encrypt(&self.host, ignored)?;
+            channel.encrypt(&self.host, ignored, thing.checks_revocation.load(Relaxed))?;
         }
         let sends_body = total > 0 || !matches!(self.verb.as_str(), "GET" | "HEAD" | "DELETE");
         let mut head = self.request_text(thing, flags, sends_body.then_some(total));

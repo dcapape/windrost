@@ -1,13 +1,15 @@
-//! `WinVerifyTrust`, from `wintrust.dll`: whether a program is signed and has not been touched
-//! since. mi-os does not have the roots of those who certify software vendors, so no signature ever
-//! comes to be accepted as trusted.
+//! `WinVerifyTrust`, from `wintrust.dll`: whether a program is signed, has not been touched since
+//! and whoever signed it is to be trusted, which `publisher.rs` decides.
 
 use crate::certificate::{Certificate, Data as Known, Info};
+use crate::chain::Revocation;
 use crate::der::{self, Reader};
 use crate::layout::Layout;
 use crate::message::{put_signer, reversed};
+use crate::publisher::{self, Verdict};
+use crate::revoked::Search;
 use crate::signed::{Algorithm, Signed, embedded};
-use crate::{Bool, GetSystemTimeAsFileTime, SetLastError, error, file, finish, hash, keys};
+use crate::{Bool, GetSystemTimeAsFileTime, SetLastError, error, file, finish, hash};
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -17,7 +19,7 @@ const OK: u32 = 0;
 const UNKNOWN_PROVIDER: u32 = 0x800B_0001;
 const UNKNOWN_FORM: u32 = 0x800B_0003;
 const NO_SIGNATURE: u32 = 0x800B_0100;
-const UNTRUSTED_ROOT: u32 = 0x800B_0109;
+const NOT_TRUSTED: u32 = 0x800B_0004;
 const BAD_DIGEST: u32 = 0x8009_6010;
 const FILE_ERROR: u32 = 0x8009_2003;
 const INVALID_ARGUMENT: u32 = 0x8007_0057;
@@ -42,6 +44,8 @@ pub struct Data {
     action: u32,
     /// What has been found, for asking about it later.
     state: *mut State,
+    url: u64,
+    flags: u32,
 }
 
 /// `CRYPT_PROVIDER_CERT`.
@@ -129,13 +133,14 @@ struct Own {
 const _: () = {
     assert!(size_of::<Link>() == 88 && size_of::<Signature>() == 64);
     assert!(core::mem::offset_of!(State, own) == 240);
-    assert!(core::mem::offset_of!(Data, state) == 56);
+    assert!(core::mem::offset_of!(Data, state) == 56 && core::mem::offset_of!(Data, flags) == 72);
 };
 
 impl State {
     /// With the signer and the certificates that lead to whoever vouches for it.
-    fn new(message: Option<&[u8]>, error: u32) -> Box<Self> {
-        let found = message.and_then(|message| Self::signer(message, error));
+    fn new(message: Option<&[u8]>, verdict: &Verdict) -> Box<Self> {
+        let error = verdict.error;
+        let found = message.and_then(|message| Self::signer(message, verdict));
         let (signature, chain, certificates, signer) = match found {
             Some((signature, chain, certificates, signer)) => {
                 (Some(signature), chain, certificates, signer)
@@ -188,7 +193,7 @@ impl State {
     #[allow(clippy::type_complexity)]
     fn signer(
         message: &[u8],
-        error: u32,
+        verdict: &Verdict,
     ) -> Option<(Box<Signature>, Vec<Link>, Vec<Arc<Certificate>>, Vec<u64>)> {
         const LONGEST: usize = 10;
         let signed = Signed::parse(message)?;
@@ -207,27 +212,35 @@ impl State {
         {
             path.push(next.clone());
         }
+        // The real one, if it has been found.
+        if verdict.path.len() > 1 {
+            path.clone_from(&verdict.path);
+        }
+        let last = path.len() - 1;
         let certificates: Vec<_> = path
             .into_iter()
             .map(|data| Certificate::new(data, None))
             .collect();
-        let links = certificates.iter().map(|certificate| Link {
-            size: size_of::<Link>() as u32,
-            certificate: Arc::as_ptr(certificate),
-            commercial: 0,
-            trusted_root: 0,
-            self_signed: certificate.data.is_self_issued() as Bool,
-            test: 0,
-            revoked: 0,
-            confidence: 0,
-            error: 0,
-            trust_list: 0,
-            is_list_signer: 0,
-            list: 0,
-            list_error: 0,
-            is_cyclic: 0,
-            element: 0,
-        });
+        let links = certificates
+            .iter()
+            .enumerate()
+            .map(|(index, certificate)| Link {
+                size: size_of::<Link>() as u32,
+                certificate: Arc::as_ptr(certificate),
+                commercial: 0,
+                trusted_root: (verdict.error == OK && index == last) as Bool,
+                self_signed: certificate.data.is_self_issued() as Bool,
+                test: 0,
+                revoked: 0,
+                confidence: 0,
+                error: 0,
+                trust_list: 0,
+                is_list_signer: 0,
+                list: 0,
+                list_error: 0,
+                is_cyclic: 0,
+                element: 0,
+            });
         let links: Vec<Link> = links.collect();
         // `CMSG_SIGNER_INFO`, in an aligned block that does not move.
         let mut layout = Layout::default();
@@ -242,6 +255,7 @@ impl State {
         let mut now = 0;
         // SAFETY: it writes a number.
         unsafe { GetSystemTimeAsFileTime(&mut now) };
+        let now = verdict.signed.map_or(now, |signed| signed as u64);
         let signature = Box::new(Signature {
             size: size_of::<Signature>() as u32,
             when: [now as u32, (now >> 32) as u32],
@@ -249,7 +263,7 @@ impl State {
             chain: links.as_ptr(),
             kind: 0,
             signer: block.as_ptr().cast(),
-            error,
+            error: verdict.error,
             counter_count: 0,
             counters: 0,
             context: 0,
@@ -269,43 +283,111 @@ fn expected(content: &[u8]) -> Option<(u32, &[u8])> {
     Some((algorithm, digest.expect(der::OCTET_STRING)?.content))
 }
 
-/// The result and, if there is a signature, the message.
-fn check(file: &[u8]) -> (u32, Option<&[u8]>) {
-    let Some(program) = embedded(file) else {
-        return (UNKNOWN_FORM, None);
-    };
-    let Some(program) = program else {
-        return (NO_SIGNATURE, None);
-    };
-    let message = Signed::parse(program.message).filter(|message| !message.signers.is_empty());
-    let Some(message) = message else {
-        return (NO_SIGNATURE, None);
-    };
-    let Some((algorithm, digest)) = expected(message.payload()) else {
-        return (NO_SIGNATURE, None);
-    };
-    let whole = Some(program.message);
-    if hash::of(algorithm, &program.hashed) != digest || !is_signed(&message) {
-        return (BAD_DIGEST, whole);
-    }
-    (UNTRUSTED_ROOT, whole)
+/// How the program wants it to be checked.
+struct Wishes {
+    revocation: Option<Revocation>,
+    /// The date of the signature does not extend the life of the certificate.
+    expires: bool,
 }
 
-/// Whether it was really signed by whoever it says. With an unknown algorithm there is no way to
-/// know, and it is let through: it is never accepted as trusted.
-fn is_signed(message: &Signed) -> bool {
-    let signer = &message.signers[0];
-    let serial = reversed(signer.serial);
-    let mut known = message
-        .certificates
-        .iter()
-        .filter_map(|der| Known::parse(der));
-    let Some(own) = known.find(|one| one.is_of(signer.issuer, &serial)) else {
-        return false;
+impl Wishes {
+    unsafe fn read(data: *const Data) -> Self {
+        const WHOLE_CHAIN: u32 = 1;
+        const CHECK_NONE: u32 = 0x10;
+        const CHECK_END: u32 = 0x20;
+        const CHECK_CHAIN: u32 = 0x40 | 0x80;
+        const LIFETIME_SIGNING: u32 = 0x800;
+        const ONLY_STORED: u32 = 0x1000;
+        // SAFETY: the caller guarantees it. Old versions end before the flags.
+        let (choice, flags) = unsafe {
+            let is_long = (*data).size as usize >= core::mem::offset_of!(Data, flags) + 4;
+            let flags = if is_long { (*data).flags } else { 0 };
+            ((*data).revocation, flags)
+        };
+        let whole = choice == WHOLE_CHAIN || flags & CHECK_CHAIN != 0;
+        let wanted = flags & CHECK_NONE == 0 && (whole || flags & CHECK_END != 0);
+        Self {
+            revocation: wanted.then(|| Revocation {
+                search: Search::new(flags & ONLY_STORED != 0, 0),
+                whole,
+                signed: None,
+            }),
+            expires: flags & LIFETIME_SIGNING != 0,
+        }
+    }
+}
+
+/// The verdict and, if there is a signature, the message it is about.
+fn check<'a>(file: &'a [u8], wishes: &Wishes) -> (Verdict, Option<&'a [u8]>) {
+    let alone = |error| Verdict {
+        error,
+        path: Vec::new(),
+        signed: None,
     };
-    let checked =
-        keys::of(&own).and_then(|key| keys::verify_signer(signer, message.hashed(), &key));
-    matches!(checked, Ok(()) | Err(error::BAD_ALGORITHM))
+    let Some(program) = embedded(file) else {
+        return (alone(UNKNOWN_FORM), None);
+    };
+    let Some(program) = program else {
+        return (alone(NO_SIGNATURE), None);
+    };
+    let Some(message) = Signed::parse(program.message) else {
+        return (alone(NO_SIGNATURE), None);
+    };
+    let first = check_message(&message, &program.hashed, wishes);
+    if first.error == OK {
+        return (first, Some(program.message));
+    }
+    // The others, which are usually there because the first one is for old Windows.
+    for other in nested(&message) {
+        if let Some(message) = Signed::parse(other) {
+            let verdict = check_message(&message, &program.hashed, wishes);
+            if verdict.error == OK {
+                return (verdict, Some(other));
+            }
+        }
+    }
+    let whole = (first.error != NO_SIGNATURE).then_some(program.message);
+    (first, whole)
+}
+
+/// The signatures that go inside another one, outside what it signs.
+fn nested<'a>(message: &Signed<'a>) -> Vec<&'a [u8]> {
+    const NESTED: &str = "1.3.6.1.4.1.311.2.4.1\0";
+    let Some(signer) = message.signers.first() else {
+        return Vec::new();
+    };
+    let ours = |id: &[u8]| der::oid_to_text(id).as_deref() == Some(NESTED);
+    let lists = signer.unsigned.iter().filter(|one| ours(one.id));
+    lists.flat_map(|one| one.values.iter().copied()).collect()
+}
+
+fn check_message(message: &Signed, parts: &[&[u8]], wishes: &Wishes) -> Verdict {
+    /// `SpcIndirectDataContent`: the hash of a program.
+    const PROGRAM: &str = "1.3.6.1.4.1.311.2.1.4\0";
+    let alone = |error| Verdict {
+        error,
+        path: Vec::new(),
+        signed: None,
+    };
+    if message.signers.is_empty() || der::oid_to_text(message.kind).as_deref() != Some(PROGRAM) {
+        return alone(NO_SIGNATURE);
+    }
+    let Some((algorithm, digest)) = expected(message.payload()) else {
+        return alone(NO_SIGNATURE);
+    };
+    if hash::of(algorithm, parts) != digest {
+        return alone(BAD_DIGEST);
+    }
+    let verdict = publisher::check(message, wishes.revocation, wishes.expires);
+    // With MD5 or SHA-1, another program could have the same hash.
+    match verdict.error {
+        OK if !matches!(algorithm, hash::MD5 | hash::SHA1) => verdict,
+        OK => Verdict {
+            error: NOT_TRUSTED,
+            ..verdict
+        },
+        _ => verdict,
+    }
 }
 
 /// `WINTRUST_ACTION_GENERIC_VERIFY_V2`.
@@ -340,11 +422,20 @@ pub unsafe extern "system" fn WinVerifyTrust(
             (_, Some(data)) => match data.file.as_ref() {
                 Some(description) => {
                     let file = file::read(description.path);
-                    let (result, message) = file.as_deref().map_or((FILE_ERROR, None), check);
+                    let wishes = Wishes::read(data);
+                    let unread = Verdict {
+                        error: FILE_ERROR,
+                        path: Vec::new(),
+                        signed: None,
+                    };
+                    let (verdict, message) = match &file {
+                        Some(file) => check(file, &wishes),
+                        None => (unread, None),
+                    };
                     if data.action == VERIFY {
-                        data.state = Box::into_raw(State::new(message, result));
+                        data.state = Box::into_raw(State::new(message, &verdict));
                     }
-                    result
+                    verdict.error
                 }
                 None => INVALID_ARGUMENT,
             },

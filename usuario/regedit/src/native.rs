@@ -1,4 +1,4 @@
-//! What is used from Windows for the windows, with Rust types.
+//! What is used from Windows for the windows, with Rust types. `firewall.exe` also uses this file.
 
 use ordenes::registry::{until_null, wide};
 use std::ptr::{null, null_mut};
@@ -424,8 +424,14 @@ impl Window {
         self.message(text, YES_NO | WARNING) == YES
     }
 
-    /// Asks for a `.reg` file to open it or to save it.
-    pub fn ask_file(self, title: &str, save: bool) -> Option<String> {
+    /// Asks for a file to open it or to save it. `filter` is as Windows wants it: names and
+    /// patterns, each one with its null.
+    pub fn ask_file(
+        self,
+        title: &str,
+        (filter, extension): (&str, &str),
+        save: bool,
+    ) -> Option<String> {
         const MUST_EXIST: u32 = 0x1000 | 0x800;
         const ASK_OVERWRITE: u32 = 0x2 | 0x800;
         const KEEP_FOLDER: u32 = 0x8;
@@ -433,8 +439,7 @@ impl Window {
         const HIDE_READ_ONLY: u32 = 0x4;
         let mut file = vec![0; 32768];
         let title = wide(title);
-        let filter = wide("Archivos de registro (*.reg)\0*.reg\0Todos los archivos\0*.*\0");
-        let extension = wide("reg");
+        let (filter, extension) = (wide(filter), wide(extension));
         let flags = if save { ASK_OVERWRITE } else { MUST_EXIST };
         let mut dialog = FileDialog {
             size: size_of::<FileDialog>() as u32,

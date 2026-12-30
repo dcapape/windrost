@@ -2000,8 +2000,10 @@ pub fn get_message(
     }
 }
 
+/// For `post`: all the main windows.
+pub const BROADCAST: u32 = 0xFFFF;
+
 pub fn post(handle: u32, kind: u32, wparam: u64, lparam: u64) -> Result {
-    const BROADCAST: u32 = 0xFFFF;
     let mut desktop = DESKTOP.lock();
     if handle == BROADCAST {
         for window in desktop.top.clone() {
@@ -2507,6 +2509,11 @@ pub fn replace_clipboard(text: Option<&[u16]>, image: Option<Vec<u8>>) -> u32 {
         _ = desktop.post(viewer, message);
     }
     desktop.clipboard_changes
+}
+
+/// The window that sees the changes to the clipboard, or zero.
+pub fn clipboard_viewer_now() -> u32 {
+    DESKTOP.lock().clipboard_viewer
 }
 
 /// The window that sees the changes, after setting another if one is given. Zero is none.

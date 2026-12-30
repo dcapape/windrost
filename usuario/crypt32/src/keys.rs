@@ -118,6 +118,18 @@ pub fn of(certificate: &Data) -> Result<Pair> {
     unsafe { from_info(&info.key_algorithm, &info.key) }
 }
 
+/// The one of a root of which only the key is known: the contents of `SubjectPublicKeyInfo`.
+pub fn of_anchor(content: &[u8]) -> Result<Pair> {
+    let mut fields = Reader(content);
+    let read = || {
+        let algorithm = Parsed::parse(fields.expect(der::SEQUENCE)?.content)?;
+        let (_, key) = fields.expect(der::BIT_STRING)?.content.split_first()?;
+        Some((algorithm, key))
+    };
+    let (algorithm, key) = { read }().ok_or(error::BAD_TAG)?;
+    pair(&text(algorithm.id), algorithm.parameters, key)
+}
+
 /// The one of whoever is given.
 pub unsafe fn signer(kind: u32, who: *const u8) -> Result<Pair> {
     if who.is_null() {
@@ -224,8 +236,8 @@ pub fn verify_signer(signer: &Signer, content: &[u8], key: &Pair) -> Result {
     }
 }
 
-/// A certificate: what is signed, with what, and the signature.
-fn verify_encoded(encoded: &[u8], key: &Pair) -> Result {
+/// A certificate or a list of revoked ones: what is signed, with what, and the signature.
+pub fn verify_encoded(encoded: &[u8], key: &Pair) -> Result {
     let read = || {
         let mut outer = Reader(Reader(encoded).expect(der::SEQUENCE)?.content);
         let body = outer.expect(der::SEQUENCE)?.whole;
@@ -235,6 +247,14 @@ fn verify_encoded(encoded: &[u8], key: &Pair) -> Result {
     };
     let (body, algorithm, signature) = read().ok_or(error::BAD_TAG)?;
     verify(key, &text(algorithm.id), &[body], signature)
+}
+
+/// With a hash that no longer protects: two different contents can be made with the same one.
+pub fn is_weak(algorithm: &[u8]) -> bool {
+    !matches!(
+        hash_of(&text(algorithm)),
+        Some((Kind::Sha256 | Kind::Sha384 | Kind::Sha512, _))
+    )
 }
 
 pub fn is_signed_by(certificate: &Data, issuer: &Data) -> bool {

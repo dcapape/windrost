@@ -9,7 +9,6 @@ use core::ffi::CStr;
 use core::ptr;
 
 const BUFFER_TOO_SMALL: Status = Status(0xC000_0023);
-const PRIVILEGE_NOT_HELD: Status = Status(0xC000_0061);
 const NO_MORE_ENTRIES: Status = Status(0x8000_001A);
 
 fn find<T: Copy>(name: &CStr) -> T {
@@ -42,6 +41,8 @@ fn status_of(error: u32) -> Status {
         122 => BUFFER_TOO_SMALL,
         234 => Status::BUFFER_OVERFLOW,
         259 => NO_MORE_ENTRIES,
+        1008 => Status::NO_TOKEN,
+        1314 => Status::PRIVILEGE_NOT_HELD,
         1021 => Status(0xC000_0181), // STATUS_CHILD_MUST_BE_VOLATILE
         1336 => Status(0xC000_0077), // STATUS_INVALID_ACL
         1337 => Status(0xC000_0078), // STATUS_INVALID_SID
@@ -120,6 +121,7 @@ same! {
     NtOpenThreadToken = "OpenThreadToken"(thread: u64, access: u32, own: u8, token: u64);
     NtQueryInformationToken = "GetTokenInformation"(token: u64, class: u32, target: u64,
         size: u32, needed: u64);
+    NtSetInformationToken = "SetTokenInformation"(token: u64, class: u32, data: u64, size: u32);
     NtAdjustPrivilegesToken = "AdjustTokenPrivileges"(token: u64, disable: u8, new: u64,
         size: u32, old: u64, needed: u64);
     NtAllocateLocallyUniqueId = "AllocateLocallyUniqueId"(id: u64);
@@ -343,7 +345,7 @@ pub extern "system" fn RtlAcquirePrivilege(
     _flags: u32,
     _state: *mut u64,
 ) -> Status {
-    PRIVILEGE_NOT_HELD
+    Status::PRIVILEGE_NOT_HELD
 }
 
 #[unsafe(no_mangle)]
@@ -357,7 +359,7 @@ pub unsafe extern "system" fn RtlAdjustPrivilege(
     before: *mut u8,
 ) -> Status {
     unsafe { *before = 0 };
-    PRIVILEGE_NOT_HELD
+    Status::PRIVILEGE_NOT_HELD
 }
 
 // --- The registry ---

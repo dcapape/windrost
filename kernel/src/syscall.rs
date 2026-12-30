@@ -19,7 +19,7 @@ use crate::process::{self, Apc, Creation, Process, UserThread};
 use crate::section::{self, Section};
 use crate::sound::{self, Recording, Stream};
 use crate::wait::{self, Event, Mutant, Semaphore, Timer};
-use crate::{desktop, exception, information, power, scheduler, time};
+use crate::{desktop, exception, information, power, scheduler, security, time};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -28,7 +28,8 @@ use comun::nt::{
     Context, DeviceInformation, Endpoint, ExceptionRecord, FileBasicInformation,
     FileDirectoryInformation, FileRenameInformation, FileStandardInformation, IoStatus, NewProcess,
     ObjectAttributes, PipePeek, PipeWait, SocketRequest, Status, ThreadBasicInformation,
-    UnicodeString, VolumeAttributes, VolumeInformation, file, memory, network, syscall,
+    UnicodeString, VolumeAttributes, VolumeInformation, file, integrity, memory, network, rights,
+    syscall,
 };
 use core::net::SocketAddr;
 
@@ -36,6 +37,7 @@ use core::net::SocketAddr;
 const CHUNK: usize = 64 * 1024;
 
 mod pipes;
+mod token;
 mod window;
 
 type Result<T = ()> = core::result::Result<T, Status>;
@@ -145,6 +147,8 @@ impl Call<'_> {
             syscall::CREATE_USER_PROCESS => self.create_process(),
             syscall::NETWORK_INFORMATION => self.network_information(),
             syscall::SET_NETWORK => self.set_network(),
+            syscall::QUERY_FIREWALL => self.query_firewall(),
+            syscall::SET_FIREWALL => self.set_firewall(),
             syscall::CREATE_SOUND => self.create_sound(),
             syscall::WRITE_SOUND => self.write_sound(),
             syscall::CONTROL_SOUND => self.control_sound(),
@@ -184,17 +188,21 @@ impl Call<'_> {
                 self.create_object(Object::Job(Arc::new(job)))
             }
             syscall::ASSIGN_PROCESS_TO_JOB_OBJECT => {
-                job::assign(&self.job(0)?, &self.process_arg(1)?).map(|()| Status::SUCCESS)
+                const NEEDED: u32 = rights::process::SET_QUOTA | rights::process::TERMINATE;
+                let job = self.job(0, rights::job::ASSIGN)?;
+                job::assign(&job, &self.process_arg(1, NEEDED)?).map(|()| Status::SUCCESS)
             }
             syscall::SET_INFORMATION_JOB_OBJECT => self.set_job(),
             syscall::QUERY_INFORMATION_JOB_OBJECT => self.query_job(),
             syscall::TERMINATE_JOB_OBJECT => {
-                self.job(0)?.terminate(Status(self.arg(1)? as u32));
+                self.job(0, rights::job::TERMINATE)?
+                    .terminate(Status(self.arg(1)? as u32));
                 Ok(Status::SUCCESS)
             }
             syscall::IS_PROCESS_IN_JOB => self.is_in_job(),
             syscall::SHUTDOWN_SYSTEM => {
                 self.check_job(nt::job::NO_EXIT_WINDOWS)?;
+                security::require(integrity::HIGH)?;
                 power::shut_down(self.arg(0)? as u32)
             }
             syscall::QUERY_SYSTEM_INFORMATION => self.query_system(),
@@ -211,6 +219,7 @@ impl Call<'_> {
             syscall::CREATE_TIMER => self.create_timer(),
             syscall::SET_TIMER => self.set_timer(),
             syscall::CANCEL_TIMER => self.cancel_timer(),
+            syscall::TOKEN_CONTROL => self.token_control(),
             _ => Err(Status::INVALID_SYSTEM_SERVICE),
         }
     }
@@ -256,39 +265,48 @@ impl Call<'_> {
 
     /// Memory operations only accept the current process.
     fn check_process(&self, index: u64) -> Result {
-        match Arc::ptr_eq(&self.process_arg(index)?, self.process) {
+        match Arc::ptr_eq(&self.process_arg(index, 0)?, self.process) {
             true => Ok(()),
             false => Err(Status::NOT_SUPPORTED),
         }
     }
 
-    fn process_arg(&self, index: u64) -> Result<Arc<Process>> {
+    /// The process of an argument, if its handle allows all of `needed`.
+    fn process_arg(&self, index: u64, needed: u32) -> Result<Arc<Process>> {
         match self.arg(index)? {
             CURRENT_PROCESS => Ok(self.process.clone()),
-            _ => match self.object(index)? {
+            _ => match self.object_for(index, needed)? {
                 Object::Process(process) => Ok(process),
                 _ => Err(Status::OBJECT_TYPE_MISMATCH),
             },
         }
     }
 
-    fn thread_arg(&self, index: u64) -> Result<Arc<UserThread>> {
+    fn thread_arg(&self, index: u64, needed: u32) -> Result<Arc<UserThread>> {
         match self.arg(index)? {
             CURRENT_THREAD => Ok(self.thread.clone()),
-            _ => match self.object(index)? {
+            _ => match self.object_for(index, needed)? {
                 Object::Thread(thread) => Ok(thread),
                 _ => Err(Status::OBJECT_TYPE_MISMATCH),
             },
         }
     }
 
-    /// Object of an argument, which can also be a pseudo-handle.
-    fn object_arg(&self, index: u64) -> Result<Object> {
-        Ok(match self.arg(index)? {
-            CURRENT_PROCESS => Object::Process(self.process.clone()),
-            CURRENT_THREAD => Object::Thread(self.thread.clone()),
-            _ => self.object(index)?,
-        })
+    fn object_for(&self, index: u64, needed: u32) -> Result<Object> {
+        let handle = self.arg(index)?;
+        self.process.handles.lock().get_for(handle, needed)
+    }
+
+    /// Something to wait on, whose handle has to allow it.
+    fn waitable(&self, handle: u64) -> Result<wait::Waitable> {
+        match handle {
+            CURRENT_PROCESS => Ok(wait::Waitable::Process(self.process.clone())),
+            CURRENT_THREAD => Ok(wait::Waitable::Thread(self.thread.clone())),
+            _ => {
+                let mut handles = self.process.handles.lock();
+                handles.get_for(handle, rights::SYNCHRONIZE)?.waitable()
+            }
+        }
     }
 
     fn object(&self, index: u64) -> Result<Object> {
@@ -301,7 +319,8 @@ impl Call<'_> {
             // The other threads of the process; this one goes on, to finish in order.
             self.process.finish_others(self.thread, status);
         } else {
-            self.process_arg(0)?.finish(status);
+            self.process_arg(0, rights::process::TERMINATE)?
+                .finish(status);
         }
         Ok(Status::SUCCESS)
     }
@@ -384,8 +403,16 @@ impl Call<'_> {
 
     /// Gives the object a handle and writes it in the process.
     fn insert(&self, handle_at: u64, object: Object, attributes: u32) -> Result {
+        self.insert_with(handle_at, object, rights::EVERYTHING, attributes)
+    }
+
+    fn insert_with(&self, handle_at: u64, object: Object, access: u32, attributes: u32) -> Result {
         let inherit = attributes & nt::object::INHERIT != 0;
-        let handle = self.process.handles.lock().insert(object, inherit)?;
+        let handle = self
+            .process
+            .handles
+            .lock()
+            .insert_with(object, access, inherit)?;
         self.write(handle_at, handle).inspect_err(|_| {
             // Nobody would ever get to know the handle.
             let _ = self.process.handles.lock().remove(handle);
@@ -794,7 +821,16 @@ impl Call<'_> {
     fn map_view(&self) -> Result<Status> {
         let image = match self.object(0)? {
             Object::Image(image) => image,
-            Object::Section(section) => return self.map_section(&section),
+            Object::Section(_) => {
+                let needed = match self.arg(9)? as u32 {
+                    memory::READ_WRITE | memory::EXECUTE_READ_WRITE => rights::section::WRITE,
+                    _ => rights::section::READ,
+                };
+                let Object::Section(section) = self.object_for(0, needed)? else {
+                    return Err(Status::OBJECT_TYPE_MISMATCH);
+                };
+                return self.map_section(&section);
+            }
             _ => return Err(Status::OBJECT_TYPE_MISMATCH),
         };
         self.check_process(1)?;
@@ -819,7 +855,7 @@ impl Call<'_> {
 
     /// A piece of a section that is not an executable, in this process or in another.
     fn map_section(&self, section: &Section) -> Result<Status> {
-        let process = self.memory_owner(1)?;
+        let process = self.memory_owner(1, rights::process::MEMORY)?;
         let (base_at, offset_at, size_at) = (self.arg(2)?, self.arg(5)?, self.arg(6)?);
         let base = self.read::<u64>(base_at)?;
         let offset = match offset_at {
@@ -829,10 +865,15 @@ impl Call<'_> {
         let size = self.read::<u64>(size_at)?;
         let protection = self.arg(9)? as u32;
         let base = (base != 0).then_some(base);
-        let mapped = process
-            .space
-            .lock()
-            .attach_section(base, section, offset, size, protection);
+        let (_, access) = self.process.handles.lock().get_with(self.arg(0)?)?;
+        let mapped = process.space.lock().attach_section(
+            base,
+            section,
+            offset,
+            size,
+            protection,
+            access & rights::section::WRITE != 0,
+        );
         let (base, size) = mapped?;
         let written = self
             .write(base_at, base)
@@ -846,7 +887,7 @@ impl Call<'_> {
 
     // NtFlushVirtualMemory(process, *start, *size, *result)
     fn flush_memory(&self) -> Result<Status> {
-        let process = self.memory_owner(0)?;
+        let process = self.memory_owner(0, rights::process::MEMORY)?;
         let address = self.read::<u64>(self.arg(1)?)?;
         let body = process.space.lock().body_of(address);
         body.ok_or(Status::NOT_MAPPED_VIEW)?.flush()?;
@@ -855,7 +896,7 @@ impl Call<'_> {
 
     // NtUnmapViewOfSection(process, address)
     fn unmap_view(&self) -> Result<Status> {
-        let process = self.memory_owner(0)?;
+        let process = self.memory_owner(0, rights::process::MEMORY)?;
         let address = self.arg(1)?;
         let mut space = process.space.lock();
         let base = space.region_of(address).ok_or(Status::NOT_MAPPED_VIEW)?;
@@ -882,6 +923,7 @@ impl Call<'_> {
 
     // NtSetSystemTime(*nueva, *anterior)
     fn set_system_time(&self) -> Result<Status> {
+        security::require(integrity::HIGH)?;
         let new: i64 = self.read(self.arg(0)?)?;
         let before = time::set(new).ok_or(Status::INVALID_PARAMETER)?;
         match self.arg(1)? {
@@ -918,8 +960,8 @@ impl Call<'_> {
     }
 
     /// The process whose memory is going to be changed. If it has already ended, it has none.
-    fn memory_owner(&self, index: u64) -> Result<Arc<Process>> {
-        let process = self.process_arg(index)?;
+    fn memory_owner(&self, index: u64, needed: u32) -> Result<Arc<Process>> {
+        let process = self.process_arg(index, needed)?;
         match process.is_finished() {
             true => Err(Status::PROCESS_IS_TERMINATING),
             false => Ok(process),
@@ -928,7 +970,7 @@ impl Call<'_> {
 
     // NtAllocateVirtualMemory(process, *start, zeros, *size, type, protection)
     fn allocate_memory(&self) -> Result<Status> {
-        let process = self.memory_owner(0)?;
+        let process = self.memory_owner(0, rights::process::MEMORY)?;
         let (base_at, size_at) = (self.arg(1)?, self.arg(3)?);
         let (mut base, mut size): (u64, u64) = (self.read(base_at)?, self.read(size_at)?);
         let (kind, protection) = (self.arg(4)? as u32, self.arg(5)? as u32);
@@ -962,7 +1004,7 @@ impl Call<'_> {
 
     // NtFreeVirtualMemory(process, *start, *size, type)
     fn free_memory(&self) -> Result<Status> {
-        let process = self.memory_owner(0)?;
+        let process = self.memory_owner(0, rights::process::MEMORY)?;
         let (base_at, size_at) = (self.arg(1)?, self.arg(2)?);
         let (base, size): (u64, u64) = (self.read(base_at)?, self.read(size_at)?);
         if process.space.lock().is_view(base) {
@@ -980,7 +1022,7 @@ impl Call<'_> {
 
     // NtProtectVirtualMemory(process, *start, *size, new, *previous)
     fn protect_memory(&self) -> Result<Status> {
-        let process = self.memory_owner(0)?;
+        let process = self.memory_owner(0, rights::process::MEMORY)?;
         let (base_at, size_at) = (self.arg(1)?, self.arg(2)?);
         let (base, size): (u64, u64) = (self.read(base_at)?, self.read(size_at)?);
         let old_at = self.arg(4)?;
@@ -994,7 +1036,7 @@ impl Call<'_> {
 
     // NtQueryVirtualMemory(process, address, class, data, size, *written)
     fn query_memory(&self) -> Result<Status> {
-        let process = self.process_arg(0)?;
+        let process = self.process_arg(0, rights::process::QUERY)?;
         if self.arg(2)? as u32 != 0 {
             return Err(Status::INVALID_INFO_CLASS);
         }
@@ -1004,7 +1046,7 @@ impl Call<'_> {
 
     // NtReadVirtualMemory(process, address, *copy, size, *read)
     fn read_memory(&self) -> Result<Status> {
-        let process = self.process_arg(0)?;
+        let process = self.process_arg(0, rights::process::READ_MEMORY)?;
         let (from, to, size) = (self.arg(1)?, self.arg(2)?, self.arg(3)?);
         let mut done = 0;
         let mut status = Status::SUCCESS;
@@ -1026,7 +1068,7 @@ impl Call<'_> {
 
     // NtWriteVirtualMemory(process, address, *data, size, *written)
     fn write_memory(&self) -> Result<Status> {
-        let process = self.memory_owner(0)?;
+        let process = self.memory_owner(0, rights::process::WRITE_MEMORY)?;
         let (to, from, size) = (self.arg(1)?, self.arg(2)?, self.arg(3)?);
         let mut done = 0;
         let mut status = Status::SUCCESS;
@@ -1045,8 +1087,7 @@ impl Call<'_> {
         Ok(status)
     }
 
-    // NtOpenProcess(*process, access, *attributes, *who). Here nobody has fewer permissions than
-    // anyone else.
+    // NtOpenProcess(*process, access, *attributes, *who)
     fn open_process(&self) -> Result<Status> {
         let attributes = match self.arg(2)? {
             0 => 0,
@@ -1057,8 +1098,8 @@ impl Call<'_> {
             return Err(Status::ACCESS_DENIED);
         }
         let process = process::find(who.process).ok_or(Status::INVALID_CID)?;
-        self.insert(self.arg(0)?, Object::Process(process), attributes)?;
-        Ok(Status::SUCCESS)
+        let level = process.level();
+        self.open(Object::Process(process), level, attributes)
     }
 
     // NtOpenThread(*thread, access, *attributes, *who)
@@ -1071,7 +1112,15 @@ impl Call<'_> {
         let thread = scheduler::find(who.thread)
             .filter(|thread| who.process == 0 || who.process == thread.process.id)
             .ok_or(Status::INVALID_CID)?;
-        self.insert(self.arg(0)?, Object::Thread(thread), attributes)?;
+        let level = thread.process.level();
+        self.open(Object::Thread(thread), level, attributes)
+    }
+
+    /// Gives a handle to an object that already existed, with the access requested by the
+    /// arguments, which are always (*handle, access, …). `owner` is the level of the object.
+    fn open(&self, object: Object, owner: u32, attributes: u32) -> Result<Status> {
+        let access = security::grant(&object, self.arg(1)? as u32, owner)?;
+        self.insert_with(self.arg(0)?, object, access, attributes)?;
         Ok(Status::SUCCESS)
     }
 
@@ -1172,7 +1221,7 @@ impl Call<'_> {
     fn terminate_thread(&self) -> Result<Status> {
         let thread = match self.arg(0)? {
             0 => self.thread.clone(),
-            _ => self.thread_arg(0)?,
+            _ => self.thread_arg(0, rights::thread::TERMINATE)?,
         };
         thread.doom(Status(self.arg(1)? as u32));
         scheduler::interrupt_if(&thread.process, |other| other.id == thread.id);
@@ -1181,27 +1230,27 @@ impl Call<'_> {
 
     // NtResumeThread(thread, *times it was suspended)
     fn resume_thread(&self) -> Result<Status> {
-        let before = self.thread_arg(0)?.resume();
+        let before = self.thread_arg(0, rights::thread::SUSPEND)?.resume();
         self.write_optional(self.arg(1)?, before)?;
         Ok(Status::SUCCESS)
     }
 
     // NtSuspendThread(thread, *times it was suspended)
     fn suspend_thread(&self) -> Result<Status> {
-        let before = self.thread_arg(0)?.suspend()?;
+        let before = self.thread_arg(0, rights::thread::SUSPEND)?.suspend()?;
         self.write_optional(self.arg(1)?, before)?;
         Ok(Status::SUCCESS)
     }
 
     // NtSuspendProcess(proceso)
     fn suspend_process(&self) -> Result<Status> {
-        self.process_arg(0)?.suspend();
+        self.process_arg(0, rights::process::SUSPEND)?.suspend();
         Ok(Status::SUCCESS)
     }
 
     // NtGetContextThread(thread, *registers). All of them are always given.
     fn thread_context(&self) -> Result<Status> {
-        let thread = self.thread_arg(0)?;
+        let thread = self.thread_arg(0, rights::thread::GET_CONTEXT)?;
         if thread.id == self.thread.id {
             let float = FpuState::current();
             let context = exception::context(self.frame, &float);
@@ -1228,14 +1277,14 @@ impl Call<'_> {
 
     // NtResumeProcess(proceso)
     fn resume_process(&self) -> Result<Status> {
-        self.process_arg(0)?.resume();
+        self.process_arg(0, rights::process::SUSPEND)?.resume();
         Ok(Status::SUCCESS)
     }
 
     // NtQueryInformationThread(thread, class, data, size, *written)
     fn query_thread(&self) -> Result<Status> {
         const TIMES: u32 = 1;
-        let thread = self.thread_arg(0)?;
+        let thread = self.thread_arg(0, rights::thread::QUERY_LIMITED)?;
         match self.arg(1)? as u32 {
             0 => {}
             TIMES => return self.describe(thread.usage.times()),
@@ -1267,7 +1316,7 @@ impl Call<'_> {
 
     // NtSetInformationThread(thread, class, data, size)
     fn set_thread(&self) -> Result<Status> {
-        let thread = self.thread_arg(0)?;
+        let thread = self.thread_arg(0, rights::thread::SET_LIMITED)?;
         match self.arg(1)? as u32 {
             nt::thread::AFFINITY => {
                 let affinity = self.affinity_arg(thread.process.affinity())?;
@@ -1286,7 +1335,7 @@ impl Call<'_> {
 
     // NtSetInformationProcess(process, class, data, size)
     fn set_process(&self) -> Result<Status> {
-        let process = self.process_arg(0)?;
+        let process = self.process_arg(0, rights::process::SET)?;
         match self.arg(1)? as u32 {
             nt::process::AFFINITY => process.set_affinity(self.affinity_arg(u64::MAX)?),
             nt::process::PRIORITY_CLASS => {
@@ -1303,7 +1352,7 @@ impl Call<'_> {
 
     // NtQueryInformationProcess: the same arguments.
     fn query_process(&self) -> Result<Status> {
-        let process = self.process_arg(0)?;
+        let process = self.process_arg(0, rights::process::QUERY_LIMITED)?;
         let class = self.arg(1)? as u32;
         let mut answer = information::process(&process, class, self.arg(2)?)?;
         // `VM_COUNTERS` is the same without the last field.
@@ -1334,7 +1383,7 @@ impl Call<'_> {
 
     // NtWaitForSingleObject(objeto, avisable, *plazo)
     fn wait_for_one(&self) -> Result<Status> {
-        let object = self.object_arg(0)?.waitable()?;
+        let object = self.waitable(self.arg(0)?)?;
         let until = self.deadline(self.arg(2)?)?;
         Ok(wait::wait(
             self.thread,
@@ -1355,11 +1404,7 @@ impl Call<'_> {
         let mut objects = Vec::new();
         for index in 0..count {
             let handle: u64 = self.read(self.arg(1)? + 8 * index)?;
-            objects.push(match handle {
-                CURRENT_PROCESS => wait::Waitable::Process(self.process.clone()),
-                CURRENT_THREAD => wait::Waitable::Thread(self.thread.clone()),
-                _ => self.process.handles.lock().get(handle)?.waitable()?,
-            });
+            objects.push(self.waitable(handle)?);
         }
         let all = self.arg(2)? as u32 == 0;
         let until = self.deadline(self.arg(4)?)?;
@@ -1404,9 +1449,8 @@ impl Call<'_> {
     fn open_object(&self) -> Result<Status> {
         let (name, attributes) = self.object_name(self.arg(2)?)?;
         let name = name.ok_or(Status::INVALID_PARAMETER)?;
-        let object = object::find(&name, self.arg(3)? as u32)?;
-        self.insert(self.arg(0)?, object, attributes)?;
-        Ok(Status::SUCCESS)
+        let (object, owner) = object::find(&name, self.arg(3)? as u32)?;
+        self.open(object, owner, attributes)
     }
 
     // NtCreateEvent(*suceso, acceso, *atributos, tipo, activo)
@@ -1418,7 +1462,7 @@ impl Call<'_> {
 
     // NtSetEvent and NtResetEvent(event, *previous state)
     fn change_event(&self, signaled: bool) -> Result<Status> {
-        let Object::Event(event) = self.object(0)? else {
+        let Object::Event(event) = self.object_for(0, rights::MODIFY)? else {
             return Err(Status::OBJECT_TYPE_MISMATCH);
         };
         let before = event.set(signaled);
@@ -1450,7 +1494,7 @@ impl Call<'_> {
 
     // NtReleaseSemaphore(semaphore, how much, *previous count)
     fn release_semaphore(&self) -> Result<Status> {
-        let Object::Semaphore(semaphore) = self.object(0)? else {
+        let Object::Semaphore(semaphore) = self.object_for(0, rights::MODIFY)? else {
             return Err(Status::OBJECT_TYPE_MISMATCH);
         };
         let before = semaphore.release(self.arg(1)? as i32)?;
@@ -1465,7 +1509,7 @@ impl Call<'_> {
     }
 
     fn timer(&self) -> Result<Arc<Timer>> {
-        match self.object(0)? {
+        match self.object_for(0, rights::MODIFY)? {
             Object::Timer(timer) => Ok(timer),
             _ => Err(Status::OBJECT_TYPE_MISMATCH),
         }
@@ -1510,8 +1554,8 @@ impl Call<'_> {
         }
     }
 
-    fn job(&self, index: u64) -> Result<Arc<job::Job>> {
-        match self.object(index)? {
+    fn job(&self, index: u64, needed: u32) -> Result<Arc<job::Job>> {
+        match self.object_for(index, needed)? {
             Object::Job(job) => Ok(job.0.clone()),
             _ => Err(Status::OBJECT_TYPE_MISMATCH),
         }
@@ -1528,7 +1572,7 @@ impl Call<'_> {
     // NtSetInformationJobObject(job, class, *data, size)
     fn set_job(&self) -> Result<Status> {
         use nt::job::*;
-        let job = self.job(0)?;
+        let job = self.job(0, rights::job::SET)?;
         let (class, data, size) = (self.arg(1)? as u32, self.arg(2)?, self.arg(3)? as u32);
         let expect = |expected: usize| match size as usize == expected {
             true => Ok(()),
@@ -1594,7 +1638,7 @@ impl Call<'_> {
                 let own = self.process.jobs.lock().last().cloned();
                 own.ok_or(Status::ACCESS_DENIED)?
             }
-            _ => self.job(0)?,
+            _ => self.job(0, rights::job::QUERY)?,
         };
         let (class, room) = (self.arg(1)? as u32, self.arg(3)? as u32 as usize);
         let answer = job.query(class, room)?;
@@ -1615,10 +1659,10 @@ impl Call<'_> {
 
     // NtIsProcessInJob(proceso, trabajo o cero)
     fn is_in_job(&self) -> Result<Status> {
-        let process = self.process_arg(0)?;
+        let process = self.process_arg(0, rights::process::QUERY_LIMITED)?;
         let job = match self.arg(1)? {
             0 => None,
-            _ => Some(self.job(1)?),
+            _ => Some(self.job(1, rights::job::QUERY)?),
         };
         Ok(match job::contains(job.as_ref(), &process) {
             true => Status::PROCESS_IN_JOB,
@@ -1665,22 +1709,57 @@ impl Call<'_> {
     // opciones)
     fn duplicate(&self) -> Result<Status> {
         const CLOSE_SOURCE: u32 = 1;
-        let source = self.process_arg(0)?;
-        let object = match Arc::ptr_eq(&source, self.process) {
-            true => self.object_arg(1)?,
-            false => source.handles.lock().get(self.arg(1)?)?,
+        const SAME_ACCESS: u32 = 2;
+        const NEEDED: u32 = rights::process::DUPLICATE_HANDLES;
+        let options = self.arg(6)? as u32;
+        let source = self.process_arg(0, NEEDED)?;
+        let is_own = Arc::ptr_eq(&source, self.process);
+        let (object, has) = match self.arg(1)? {
+            CURRENT_PROCESS if is_own => {
+                let own = Object::Process(self.process.clone());
+                (own, rights::EVERYTHING)
+            }
+            CURRENT_THREAD if is_own => {
+                let own = Object::Thread(self.thread.clone());
+                (own, rights::EVERYTHING)
+            }
+            handle => source.handles.lock().get_with(handle)?,
         };
-        if self.arg(6)? as u32 & CLOSE_SOURCE != 0 {
+        if options & CLOSE_SOURCE != 0 {
             let closed = source.handles.lock().remove(self.arg(1)?);
             drop(closed);
         }
         if self.arg(3)? != 0 {
+            let access = match options & SAME_ACCESS {
+                0 => self.narrowed(&object, has, self.arg(4)? as u32)?,
+                _ => has,
+            };
             let inherit = self.arg(5)? as u32 & nt::object::INHERIT != 0;
-            let target = self.process_arg(2)?;
-            let handle = target.handles.lock().insert(object, inherit)?;
+            let target = self.process_arg(2, NEEDED)?;
+            let mut handles = target.handles.lock();
+            let handle = handles.insert_with(object, access, inherit)?;
+            drop(handles);
             self.write(self.arg(3)?, handle)?;
         }
         Ok(Status::SUCCESS)
+    }
+
+    /// The rights of a copy of a handle that has `has`. Asking for more than it had is like opening
+    /// the object again.
+    fn narrowed(&self, object: &Object, has: u32, wanted: u32) -> Result<u32> {
+        let owner = match object {
+            Object::Process(process) => process.level(),
+            Object::Thread(thread) => thread.process.level(),
+            _ => 0,
+        };
+        let is_open_to_all = matches!(object, Object::Process(_) | Object::Thread(_));
+        let granted = security::grant(object, wanted, owner)?;
+        if granted & !has != 0 && !is_open_to_all {
+            // It is not known who the object belongs to: whoever gave the handle may have wanted
+            // to limit it.
+            security::require(integrity::HIGH)?;
+        }
+        Ok(granted)
     }
 
     // Specific to mi-os: (object, inheritable or 2 to leave it unchanged, *state)
@@ -1760,7 +1839,7 @@ impl Call<'_> {
 
     // NtCancelSynchronousIoFile(thread, *which, *status)
     fn cancel_thread_io(&self) -> Result<Status> {
-        let Object::Thread(thread) = self.object(0)? else {
+        let Object::Thread(thread) = self.object_for(0, rights::thread::TERMINATE)? else {
             return Err(Status::OBJECT_TYPE_MISMATCH);
         };
         match thread.cancel_io() {
@@ -1800,10 +1879,11 @@ impl Call<'_> {
 
     // NtQueueApcThread(thread, function, three arguments)
     fn queue_apc(&self) -> Result<Status> {
-        self.thread_arg(0)?.queue_apc(Apc {
-            routine: self.arg(1)?,
-            arguments: [self.arg(2)?, self.arg(3)?, self.arg(4)?],
-        });
+        self.thread_arg(0, rights::thread::SET_CONTEXT)?
+            .queue_apc(Apc {
+                routine: self.arg(1)?,
+                arguments: [self.arg(2)?, self.arg(3)?, self.arg(4)?],
+            });
         Ok(Status::SUCCESS)
     }
 
@@ -1879,7 +1959,10 @@ impl Call<'_> {
                 self.write_many(a, &records)?;
                 self.write(c, records.len() as u32)?;
             }
-            WRITE_RECORDS => console.input.add(&self.read_many::<InputRecord>(a, count)?),
+            WRITE_RECORDS => {
+                self.check_console(&console)?;
+                console.input.add(&self.read_many::<InputRecord>(a, count)?);
+            }
             FLUSH => console.input.flush(),
             COUNT => self.write(a, console.input.count() as u32)?,
             GET_MODE if input => self.write(a, console.input.mode())?,
@@ -1907,6 +1990,7 @@ impl Call<'_> {
             SET_HANDLER => self.process.set_control_handler(a),
             IGNORE_CONTROL_C => self.process.ignore_control_c(a as u32 != 0),
             SEND_CONTROL => {
+                self.check_console(&console)?;
                 if !process::send_control(&console, a as u32, b as u32 as u64) {
                     return Err(Status::INVALID_PARAMETER);
                 }
@@ -1939,6 +2023,7 @@ impl Call<'_> {
                         };
                         let other = process::find(id).ok_or(Status::INVALID_PARAMETER)?;
                         let other = other.console().ok_or(Status::INVALID_HANDLE)?;
+                        self.check_console(&other)?;
                         self.process.attach_console(other)
                     }
                     _ => return Err(Status::INVALID_PARAMETER),
@@ -1952,6 +2037,7 @@ impl Call<'_> {
             }
             HOST => {
                 let console = console::find(a as u32).ok_or(Status::NOT_FOUND)?;
+                self.check_console(&console)?;
                 crate::window::show_console(self.thread, b as u32, &console)?;
                 if process::on_console(&console).is_empty() {
                     return Err(Status::NOT_FOUND);
@@ -1984,6 +2070,7 @@ impl Call<'_> {
                 self.write(c, text.len() as u32)?;
             }
             CLOSE => {
+                self.check_console(&console)?;
                 let processes = process::on_console(&console);
                 processes
                     .iter()
@@ -1998,6 +2085,18 @@ impl Call<'_> {
             _ => return Err(Status::INVALID_PARAMETER),
         }
         Ok(Status::SUCCESS)
+    }
+
+    /// Fails if someone of a higher level uses that console: typing into it would be giving them
+    /// orders.
+    fn check_console(&self, console: &Shared) -> Result {
+        if *console == Shared::MAIN {
+            security::require(integrity::HIGH)?;
+        }
+        let processes = process::on_console(console);
+        processes
+            .iter()
+            .try_for_each(|process| security::check_process(process))
     }
 
     /// What whoever displays a virtual console can do with it.
@@ -2068,12 +2167,19 @@ impl Call<'_> {
         let path = path.strip_prefix(r"\??\").unwrap_or(&path);
         let other = match new.parent {
             0 => None,
-            handle => match self.process.handles.lock().get(handle)? {
-                Object::Process(process) => Some(process),
-                _ => return Err(Status::OBJECT_TYPE_MISMATCH),
-            },
+            handle => {
+                const NEEDED: u32 = rights::process::CREATE_PROCESS;
+                match self.process.handles.lock().get_for(handle, NEEDED)? {
+                    Object::Process(process) => Some(process),
+                    _ => return Err(Status::OBJECT_TYPE_MISMATCH),
+                }
+            }
         };
         let parent = other.as_deref().unwrap_or(self.process);
+        let mut level = self.thread.level().min(parent.level());
+        if new.token != 0 {
+            level = level.min(self.token(new.token, rights::token::ASSIGN)?.level());
+        }
         let mut handles = parent
             .handles
             .lock()
@@ -2101,7 +2207,8 @@ impl Call<'_> {
                 return Err(Status::INVALID_PARAMETER);
             }
             for handle in self.read_many::<u64>(new.jobs as u64, new.job_count as usize)? {
-                match self.process.handles.lock().get(handle)? {
+                let needed = rights::job::ASSIGN;
+                match self.process.handles.lock().get_for(handle, needed)? {
                     Object::Job(job) => jobs.push(job.0.clone()),
                     _ => return Err(Status::OBJECT_TYPE_MISMATCH),
                 }
@@ -2123,6 +2230,7 @@ impl Call<'_> {
             flags: new.flags,
             console,
             jobs,
+            level,
         })?;
         (new.process_id, new.thread_id) = (process.id, thread.id);
         let own_console = process.console();
@@ -2166,12 +2274,38 @@ impl Call<'_> {
 
     // (operation, *settings)
     fn set_network(&self) -> Result<Status> {
+        security::require(integrity::HIGH)?;
         match self.arg(0)? as u32 {
             network::SET => net::choose(self.read(self.arg(1)?)?)?,
             network::RENEW => net::renew(false)?,
             network::RELEASE => net::renew(true)?,
             _ => return Err(Status::INVALID_PARAMETER),
         }
+        Ok(Status::SUCCESS)
+    }
+
+    // (what, *data, how much fits, *how much there is)
+    fn query_firewall(&self) -> Result<Status> {
+        let found = net::firewall::query(self.arg(0)? as u32)?;
+        self.write(self.arg(3)?, found.len() as u32)?;
+        if (self.arg(2)? as u32 as usize) < found.len() {
+            return Ok(Status::INFO_LENGTH_MISMATCH);
+        }
+        self.process.space.lock().write(self.arg(1)?, &found)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // (*data, size)
+    fn set_firewall(&self) -> Result<Status> {
+        let size = self.arg(1)? as u32 as usize;
+        if size > net::firewall::LARGEST {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        // Otherwise, whoever has been confined would open the door for itself.
+        security::require(integrity::HIGH)?;
+        let mut data = alloc::vec![0; size];
+        self.process.space.lock().read(self.arg(0)?, &mut data)?;
+        net::firewall::set(&data)?;
         Ok(Status::SUCCESS)
     }
 
@@ -2206,6 +2340,7 @@ impl Call<'_> {
 
     // (*recording, frames that fit)
     fn create_recording(&self) -> Result<Status> {
+        security::require(integrity::MEDIUM)?;
         let recording = Recording::open(self.arg(1)? as u32 as usize)?;
         self.insert(self.arg(0)?, Object::Recording(recording), 0)?;
         Ok(Status::SUCCESS)
@@ -2231,6 +2366,7 @@ impl Call<'_> {
     fn control_sound(&self) -> Result<Status> {
         let (action, value) = (self.arg(1)? as u32, self.arg(2)?);
         if self.arg(0)? == 0 {
+            security::require(integrity::MEDIUM)?;
             sound::control(action, value)?;
         } else if action == nt::sound::EVENT {
             let event = match value {
@@ -2279,6 +2415,7 @@ impl Call<'_> {
 
     // (action, address, value, *text, size)
     fn control_bluetooth(&self) -> Result<Status> {
+        security::require(integrity::MEDIUM)?;
         /// What a PIN can have.
         const LONGEST: usize = 16;
         let size = self.arg(4)? as u32 as usize;
@@ -2313,7 +2450,13 @@ impl Call<'_> {
 
     // (*socket, tipo, heredable)
     fn create_socket(&self) -> Result<Status> {
-        let socket = Socket::open(self.arg(1)? as u32, self.process.id)?;
+        let kind = self.arg(1)? as u32;
+        if kind & 0xFF == network::RAW {
+            // They see what is for the others, can write anything, and the firewall does not look
+            // at what reaches them.
+            security::require(integrity::HIGH)?;
+        }
+        let socket = Socket::open(kind, self.process)?;
         let attributes = match self.arg(2)? as u32 {
             0 => 0,
             _ => nt::object::INHERIT,

@@ -6,11 +6,14 @@
 
 pub mod authors;
 mod files;
+pub mod firewall;
 pub mod folders;
+pub mod language;
 pub mod network;
 mod processes;
 pub mod regfile;
 pub mod registry;
+mod runas;
 pub mod winget;
 pub mod words;
 
@@ -170,6 +173,7 @@ pub fn run(order: &str, arguments: &[String]) -> Result<u8> {
         }
         "rd" | "rmdir" => folders::remove(arguments)?,
         "ren" | "rename" => files::rename(arguments)?,
+        "runas" => runas::run(arguments)?,
         "taskkill" => processes::kill(arguments)?,
         "tasklist" => processes::list(arguments)?,
         "taskmgr" => {

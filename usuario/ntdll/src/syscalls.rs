@@ -113,6 +113,7 @@ system_calls! {
         kind: u32) = OPEN_OBJECT;
     #[unsafe(no_mangle)] NtDuplicateObject(process: u64, source: u64, target_process: u64, target: *mut u64,
         access: u32, attributes: u32, options: u32) = DUPLICATE_OBJECT;
+    #[unsafe(no_mangle)] NtTokenControl(operation: u32, object: u64, a: u64, b: u64) = TOKEN_CONTROL;
     #[unsafe(no_mangle)] NtSetHandleInherit(handle: u64, inherit: u32, now: *mut u32) = SET_INFORMATION_OBJECT;
     #[unsafe(no_mangle)] NtWaitOnAddress(address: *const u8, undesired: *const u8, size: u64, timeout: *const i64)
         = WAIT_ON_ADDRESS;
@@ -145,6 +146,8 @@ system_calls! {
     #[unsafe(no_mangle)] NtQueryNetwork(information: *mut NetworkInformation, timeout: *const i64)
         = NETWORK_INFORMATION;
     #[unsafe(no_mangle)] NtSetNetwork(operation: u32, settings: *const NetworkSettings) = SET_NETWORK;
+    #[unsafe(no_mangle)] NtQueryFirewall(what: u32, data: *mut u8, room: u32, needed: *mut u32) = QUERY_FIREWALL;
+    #[unsafe(no_mangle)] NtSetFirewall(data: *const u8, size: u32) = SET_FIREWALL;
     #[unsafe(no_mangle)] NtCreateSocket(socket: *mut u64, kind: u32, inherit: u32) = CREATE_SOCKET;
     #[unsafe(no_mangle)] NtBindSocket(socket: u64, local: *const Endpoint) = BIND_SOCKET;
     #[unsafe(no_mangle)] NtConnectSocket(socket: u64, to: *const Endpoint, timeout: *const i64) = CONNECT_SOCKET;
