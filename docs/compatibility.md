@@ -266,8 +266,8 @@ behind them, and say so with the error that Windows gives in that case:
   `NotifyIpInterfaceChange` and the others).
 - The DNS servers can be chosen with `SetInterfaceDnsSettings`, and the DHCP address asked for or given
   back. Functions that create addresses or routes one by one are not supported: that is done with
-  `netsh`, which only has `interface` with addresses, DNS servers, routes to everywhere, name and
-  state.
+  `netsh`, which only has `advfirewall` and `interface`, the latter with addresses, DNS servers, routes to
+  everywhere, name and state.
 
 **`wininet` and `winhttp`**
 - They use the proxy the user has chosen or the one of the program, also for encrypted connections
@@ -513,8 +513,19 @@ The [README](../README.md#application-compatibility) has the summary of results.
   emulates. They are checked one hundred times per second, without interrupts.
 - IPv6 addresses come from the router or from DHCPv6. The VirtualBox network has no IPv6, so outside the
   computer itself it has only been tested in the kernel, between two simulated computers.
-- There is no firewall: anyone on the network can reach a program that listens outside `127.0.0.1` and
-  `::1`.
+- The firewall belongs to the kernel and starts on: nothing comes in without a rule, except the replies to
+  what was asked for and what comes from the computer itself. `firewall.exe` and `netsh advfirewall` change
+  it. Compared with the one in Windows:
+  - There is a single network, without domain, private and public profiles.
+  - It does not ask when a program starts listening: what it blocks is in its list, and can be allowed from
+    there.
+  - Rules cannot mention services, interfaces, local addresses, ICMP types or IPsec.
+  - What arrives at raw sockets, such as the echoes of `ping`, is not filtered. What they send is.
+  - Any program can change the rules, except those opened with
+    [fewer rights](user-guide.md#programs-with-fewer-rights), which can only read them.
+  - The programming interfaces that installers use, such as `INetFwPolicy2`, are not there.
+- `firewall.exe` also runs on Windows, where it uses `INetFwPolicy2` and the events of the Windows Filtering
+  Platform. This has only been tested on Wine, with libraries that imitate them.
 
 **Security**
 - There is a single user, who is an administrator, and no passwords. FAT32 cannot store the owner or
@@ -530,7 +541,7 @@ The [README](../README.md#application-compatibility) has the summary of results.
     still **read** every file and use the network, as on Windows.
   - Neither of them can change the processes, named objects, pipes or windows of a program of a higher
     level, read its memory, simulate keys, listen to the keyboard of the others or change the time,
-    the network or the screen.
+    the network, the firewall or the screen. They cannot open raw sockets either.
 - Handles keep the access that was requested, and each operation checks it.
 - Programs and libraries that allow it are loaded at a random address, which changes each time. The
   kernel is always at the same one.

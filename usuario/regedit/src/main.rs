@@ -4,6 +4,7 @@
 #![windows_subsystem = "windows"]
 
 mod dialogs;
+mod form;
 mod icons;
 mod list;
 mod native;

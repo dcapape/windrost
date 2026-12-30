@@ -26,10 +26,10 @@ use alloc::vec::Vec;
 use comun::nt::{
     self, AfdPollInfo, Arrival, CURRENT_PROCESS, CURRENT_THREAD, ClientId, CompletionPacket,
     Context, DeviceInformation, Endpoint, ExceptionRecord, FileBasicInformation,
-    FileDirectoryInformation, FileRenameInformation, FileStandardInformation,
-    IoStatus, NewProcess, ObjectAttributes, PipePeek, PipeWait, SocketRequest, Status,
-    ThreadBasicInformation, UnicodeString, VolumeAttributes, VolumeInformation, file, integrity,
-    memory, network, rights, syscall,
+    FileDirectoryInformation, FileRenameInformation, FileStandardInformation, IoStatus, NewProcess,
+    ObjectAttributes, PipePeek, PipeWait, SocketRequest, Status, ThreadBasicInformation,
+    UnicodeString, VolumeAttributes, VolumeInformation, file, integrity, memory, network, rights,
+    syscall,
 };
 use core::net::SocketAddr;
 
@@ -147,6 +147,8 @@ impl Call<'_> {
             syscall::CREATE_USER_PROCESS => self.create_process(),
             syscall::NETWORK_INFORMATION => self.network_information(),
             syscall::SET_NETWORK => self.set_network(),
+            syscall::QUERY_FIREWALL => self.query_firewall(),
+            syscall::SET_FIREWALL => self.set_firewall(),
             syscall::CREATE_SOUND => self.create_sound(),
             syscall::WRITE_SOUND => self.write_sound(),
             syscall::CONTROL_SOUND => self.control_sound(),
@@ -2282,6 +2284,31 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
+    // (what, *data, how much fits, *how much there is)
+    fn query_firewall(&self) -> Result<Status> {
+        let found = net::firewall::query(self.arg(0)? as u32)?;
+        self.write(self.arg(3)?, found.len() as u32)?;
+        if (self.arg(2)? as u32 as usize) < found.len() {
+            return Ok(Status::INFO_LENGTH_MISMATCH);
+        }
+        self.process.space.lock().write(self.arg(1)?, &found)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // (*data, size)
+    fn set_firewall(&self) -> Result<Status> {
+        let size = self.arg(1)? as u32 as usize;
+        if size > net::firewall::LARGEST {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        // Otherwise, whoever has been confined would open the door for itself.
+        security::require(integrity::HIGH)?;
+        let mut data = alloc::vec![0; size];
+        self.process.space.lock().read(self.arg(0)?, &mut data)?;
+        net::firewall::set(&data)?;
+        Ok(Status::SUCCESS)
+    }
+
     fn sound(&self) -> Result<Arc<Stream>> {
         match self.object(0)? {
             Object::Sound(stream) => Ok(stream),
@@ -2423,7 +2450,13 @@ impl Call<'_> {
 
     // (*socket, tipo, heredable)
     fn create_socket(&self) -> Result<Status> {
-        let socket = Socket::open(self.arg(1)? as u32, self.process.id)?;
+        let kind = self.arg(1)? as u32;
+        if kind & 0xFF == network::RAW {
+            // They see what is for the others, can write anything, and the firewall does not look
+            // at what reaches them.
+            security::require(integrity::HIGH)?;
+        }
+        let socket = Socket::open(kind, self.process)?;
         let attributes = match self.arg(2)? as u32 {
             0 => 0,
             _ => nt::object::INHERIT,

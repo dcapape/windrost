@@ -42,7 +42,7 @@ your computer, see [Getting started](../README.md#getting-started).
 | `console.rs`, `terminal.rs`, `letters.rs` | Text consoles |
 | `device.rs`, `virtio.rs` | What the drivers of the devices have in common |
 | `fs/` | IDE, SATA, NVMe and VirtIO disks, FAT32, journal, open files, change notifications, USB sticks and shared folders as drives |
-| `net/` | Intel e1000, AMD PCnet and VirtIO cards, IPv4, IPv6, UDP, TCP, DHCP and `\Device\Afd` |
+| `net/` | Intel e1000, AMD PCnet and VirtIO cards, IPv4, IPv6, UDP, TCP, DHCP, the firewall and `\Device\Afd` |
 | `power.rs` | Shutdown and restart, through ACPI, after asking the programs; the power button |
 | `host.rs`, `host/` | VirtualBox: pointer, size of the window, clock, shared clipboard and shared folders |
 | `tests.rs` | Tests that run inside the kernel |
@@ -61,6 +61,7 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | `ordenes/` | `cmd.exe`, `reg.exe` and Windows commands such as `dir` |
 | `consola/` | Console window |
 | `regedit/` | Registry editor |
+| `firewall/` | Rules of the firewall, that of mi-os (`mios.rs`) or that of Windows (`windows.rs`). It shares `native.rs` and `form.rs` with `regedit/` |
 | `explorer/` | File window |
 | `player/` | Plays `.wav` files |
 | `msiexec/` | `.msi` installer |
@@ -120,6 +121,7 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `system-dlls` | Libraries without which many programs do not start. It needs the Internet |
 | `types`, `model`, `jobs` | Type libraries, text object model and job objects |
 | `registry`, `reg`, `regedit` | Registry, only inside mi-os |
+| `firewall` | Rules of the firewall with `netsh` and with its window, only inside mi-os |
 | `virtualbox-window`, `shared-clipboard`, `power-button` | What is done from the window of VirtualBox. The clipboard is one for the test, not yours |
 | `shared-folders` | The folders that VirtualBox shares, made for the test, as drives |
 | `saved-state`, `saved-state-sata`, `saved-state-nvme`, `saved-state-virtio` | Saving the state of the machine with sound, network and files in use, and going on, with each set of devices |

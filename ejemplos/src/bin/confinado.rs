@@ -20,6 +20,19 @@ const PIPE: &str = r"\\.\pipe\mi-os.confinado";
 const TITLE: &str = "mi-os.confinado.ventana";
 const ALL_ACCESS: u32 = 0xF_01FF;
 
+#[link(name = "ntdll", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn NtQueryFirewall(what: u32, target: *mut u32, room: u32, size: *mut u32) -> u32;
+    fn NtSetFirewall(rules: *const u32, size: u32) -> u32;
+}
+
+#[link(name = "ws2_32", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn WSAGetLastError() -> i32;
+    fn WSASocketW(family: i32, kind: i32, protocol: i32, info: u64, group: u32, flags: u32) -> u64;
+    fn WSAStartup(version: u16, data: *mut u64) -> i32;
+}
+
 #[repr(C)]
 struct Startup {
     size: u64,
@@ -402,6 +415,28 @@ fn others(parent: u32, secret: usize) {
     }
 }
 
+/// Reads the rules and leaves them as they were, which is also changing them.
+fn firewall() {
+    const POLICY: u32 = 0;
+    const ACCESS_DENIED: i32 = 10013;
+    unsafe {
+        let mut rules = vec![0u32; 1 << 16];
+        let mut size = 0;
+        let room = (rules.len() * 4) as u32;
+        let read = NtQueryFirewall(POLICY, rules.as_mut_ptr(), room, &mut size);
+        println!("leer el cortafuegos: {read:#x}");
+        println!("cambiarlo: {:#x}", NtSetFirewall(rules.as_ptr(), size));
+        let mut data = [0u64; 64];
+        assert!(WSAStartup(0x202, data.as_mut_ptr()) == 0);
+        let socket = WSASocketW(2, 3, 255, 0, 0, 0);
+        let error = WSAGetLastError();
+        match socket {
+            u64::MAX => println!("ver toda la red: no ({})", error == ACCESS_DENIED),
+            _ => println!("ver toda la red: sí"),
+        }
+    }
+}
+
 fn system() {
     const CURRENT_USER: u64 = 0x8000_0001;
     unsafe {
@@ -474,6 +509,7 @@ fn child(parent: u32, secret: usize) {
     others(parent, secret);
     windows_and_pipes();
     system();
+    firewall();
     run_with(token, "nieto");
 }
 
@@ -494,6 +530,7 @@ fn main() {
     let token = own_token(ALL_ACCESS);
     println!("nivel: {:#x}", level_of(token));
     println!("administrador: {}", unsafe { IsUserAnAdmin() });
+    firewall();
     unsafe {
         let event = CreateEventW(0, 1, 0, wide(EVENT).as_ptr());
         let mutex = CreateMutexW(0, 0, wide(MUTEX).as_ptr());

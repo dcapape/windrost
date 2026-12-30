@@ -1,0 +1,182 @@
+//! The firewall of mi-os, which belongs to its kernel.
+
+use crate::model::{Blocked, Field, Origin, Policy, Profile, Result, Rule, Setting, System};
+use comun::firewall::{BLOCKS, ENABLED, OUTBOUND, Rule as KernelRule};
+use ordenes::failure;
+use ordenes::firewall::{self, Rules, text, written};
+
+pub struct MiOs;
+
+fn from_kernel(rule: &KernelRule) -> Rule {
+    let has_ports = KernelRule::has_ports(rule.protocol);
+    let ports = |all| {
+        if has_ports {
+            text::ports(all)
+        } else {
+            String::new()
+        }
+    };
+    Rule {
+        name: written(&rule.name),
+        is_enabled: rule.is(ENABLED),
+        is_outbound: rule.is(OUTBOUND),
+        blocks: rule.is(BLOCKS),
+        program: written(&rule.program),
+        protocol: rule.protocol,
+        local_ports: ports(&rule.local_ports),
+        remote_ports: ports(&rule.remote_ports),
+        remotes: text::networks(&rule.remotes),
+        profiles: 0,
+        extra: String::new(),
+        group: String::new(),
+        origin: Origin::MiOs(Box::new(*rule)),
+    }
+}
+
+fn to_kernel(rule: &Rule) -> std::result::Result<KernelRule, (Field, String)> {
+    let mut new = KernelRule::EMPTY;
+    new.flags = 0;
+    for (flag, value) in [
+        (ENABLED, rule.is_enabled),
+        (OUTBOUND, rule.is_outbound),
+        (BLOCKS, rule.blocks),
+    ] {
+        new.flags |= if value { flag } else { 0 };
+    }
+    firewall::set_name(&mut new, &rule.name).map_err(|error| (Field::Name, error.text))?;
+    firewall::set_program(&mut new, &rule.program).map_err(|error| (Field::Program, error.text))?;
+    new.protocol = rule.protocol;
+    if KernelRule::has_ports(rule.protocol) {
+        new.local_ports =
+            text::read_ports(&rule.local_ports).map_err(|error| (Field::LocalPorts, error))?;
+        new.remote_ports =
+            text::read_ports(&rule.remote_ports).map_err(|error| (Field::RemotePorts, error))?;
+    }
+    new.remotes = text::read_networks(&rule.remotes).map_err(|error| (Field::Remotes, error))?;
+    Ok(new)
+}
+
+/// The one of the kernel. It has already been checked.
+fn kernel_rule(rule: &Rule) -> ordenes::Result<KernelRule> {
+    to_kernel(rule).map_err(|(_, why)| failure(1, why))
+}
+
+/// Where a rule is now.
+fn find(rules: &Rules, rule: &Rule) -> ordenes::Result<usize> {
+    let at = match &rule.origin {
+        Origin::MiOs(old) => rules.all.iter().position(|one| *one == **old),
+        _ => None,
+    };
+    at.ok_or_else(|| failure(1, "Otro programa acaba de cambiar o eliminar esa regla."))
+}
+
+fn change(edit: impl FnMut(&mut Rules) -> ordenes::Result) -> Result {
+    firewall::change(edit).map_err(|error| error.text)
+}
+
+impl System for MiOs {
+    fn policy(&self) -> Result<Policy> {
+        let policy = firewall::load().map_err(|error| error.text)?.policy;
+        Ok(Policy {
+            profiles: vec![Profile {
+                name: "",
+                bit: 0,
+                is_in_use: true,
+                is_on: policy.is_off == 0,
+                blocks_inbound: policy.blocks_inbound != 0,
+                blocks_outbound: policy.blocks_outbound != 0,
+                blocks_everything: false,
+            }],
+            warning: "",
+        })
+    }
+
+    fn rules(&self) -> Result<Vec<Rule>> {
+        let rules = firewall::load().map_err(|error| error.text)?;
+        Ok(rules.all.iter().map(from_kernel).collect())
+    }
+
+    fn blocked(&self) -> Result<Vec<Blocked>> {
+        let all = firewall::blocked().map_err(|error| error.text)?;
+        let blocked = all.iter().map(|one| Blocked {
+            when: one.when as u64,
+            count: one.count,
+            is_outbound: one.flags & OUTBOUND != 0,
+            protocol: one.protocol,
+            local_port: one.local.port,
+            peer: one.peer.ip(),
+            peer_port: one.peer.port,
+            program: written(&one.program),
+        });
+        Ok(blocked.collect())
+    }
+
+    fn can_change(&self) -> bool {
+        crate::windows::is_administrator()
+    }
+
+    /// What is opened from here would have the same limits.
+    fn can_elevate(&self) -> bool {
+        false
+    }
+
+    fn is_quick(&self) -> bool {
+        true
+    }
+
+    fn check(&self, rule: &Rule) -> std::result::Result<Rule, (Field, String)> {
+        let new = from_kernel(&to_kernel(rule)?);
+        Ok(Rule {
+            origin: rule.origin.clone(),
+            ..new
+        })
+    }
+
+    fn set(&self, _: u32, setting: Setting, value: bool) -> Result {
+        change(|rules| {
+            let policy = &mut rules.policy;
+            match setting {
+                Setting::IsOn => policy.is_off = (!value).into(),
+                Setting::BlocksInbound => policy.blocks_inbound = value.into(),
+                Setting::BlocksOutbound => policy.blocks_outbound = value.into(),
+            }
+            Ok(())
+        })
+    }
+
+    fn add(&self, rule: &Rule) -> Result {
+        change(|rules| {
+            rules.all.push(kernel_rule(rule)?);
+            Ok(())
+        })
+    }
+
+    fn replace(&self, changes: &[(Rule, Rule)]) -> Result {
+        change(|rules| {
+            for (old, new) in changes {
+                let at = find(rules, old)?;
+                rules.all[at] = kernel_rule(new)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn remove(&self, gone: &[Rule]) -> Result {
+        change(|rules| {
+            for rule in gone {
+                // If it is no longer there, better.
+                if let Ok(at) = find(rules, rule) {
+                    rules.all.remove(at);
+                }
+            }
+            Ok(())
+        })
+    }
+
+    fn reset(&self) -> Result {
+        change(|rules| {
+            rules.reset();
+            Ok(())
+        })
+    }
+}

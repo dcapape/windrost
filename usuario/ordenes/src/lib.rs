@@ -6,6 +6,7 @@
 
 pub mod authors;
 mod files;
+pub mod firewall;
 pub mod folders;
 pub mod network;
 mod processes;

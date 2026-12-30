@@ -103,6 +103,8 @@ const SCP: &str = "scp";
 const ORDERS: &str = "ordenes";
 /// And the registry editor, which on Windows is not in `System32`.
 const EDITOR: &str = "regedit";
+/// The rules of the firewall.
+const FIREWALL: &str = "firewall";
 /// The folders window, which is with it.
 const EXPLORER: &str = "explorer";
 /// What `.wav` files are opened with.
@@ -125,7 +127,7 @@ const PROGRAM_FILES: &str = r"C:\Program Files";
 const RUSTYARD: &str = r"C:\Program Files\Rustyard";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 132] = [
+const PROGRAMS: [(&str, &str); 135] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -187,6 +189,7 @@ const PROGRAMS: [(&str, &str); 132] = [
     ("netsh.exe", SYSTEM),
     ("ipconfig.exe", SYSTEM),
     ("regedit.exe", WINDOWS_FOLDER),
+    ("firewall.exe", SYSTEM),
     ("explorer.exe", WINDOWS_FOLDER),
     ("player.exe", SYSTEM),
     ("msiexec.exe", SYSTEM),
@@ -232,6 +235,7 @@ const PROGRAMS: [(&str, &str); 132] = [
     ("apagado.exe", TESTS),
     ("extras.exe", TESTS),
     ("registro.exe", TESTS),
+    ("cortafuegos.exe", TESTS),
     ("paquetes.exe", TESTS),
     ("permisos.exe", TESTS),
     ("nombres.exe", TESTS),
@@ -950,7 +954,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         EXAMPLES, SCP, EXPLORER, PLAYER, INSTALLER, SIGN_IN, VIDEO[0], VIDEO[1],
     ];
     build(&ordinary, &with_startup, "unwind")?.map_err(failed)?;
-    build(&[ORDERS, EDITOR], &[], "unwind")?.map_err(failed)?;
+    build(&[ORDERS, EDITOR, FIREWALL], &[], "unwind")?.map_err(failed)?;
     let install = |(name, folder): &(&str, &str)| {
         Ok(Installed {
             destination: format!("{folder}\\{name}"),
@@ -1326,7 +1330,7 @@ fn sanderling() -> Result<Vec<Installed>> {
 
 /// What the Start menu shows of the programs that come with mi-os, besides the media player and the
 /// web browser. The names are those that the desktop gives them, so that they do not appear twice.
-const START_PROGRAMS: [(&str, &str); 7] = [
+const START_PROGRAMS: [(&str, &str); 8] = [
     ("Archivos", r"C:\Windows\explorer.exe"),
     ("Terminal", r"C:\Windows\System32\consola.exe"),
     ("Bloc de notas", r"C:\Windows\System32\notepad.exe"),
@@ -1336,6 +1340,7 @@ const START_PROGRAMS: [(&str, &str); 7] = [
         r"C:\Windows\System32\taskmgr.exe",
     ),
     ("Editor del registro", r"C:\Windows\regedit.exe"),
+    ("Firewall", r"C:\Windows\System32\firewall.exe"),
     ("Rustyard", r"C:\Program Files\Rustyard\rustyard.exe"),
 ];
 
@@ -1704,7 +1709,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 124] = [
+const SCENARIOS: [Scenario; 125] = [
     foreign_disks(FOREIGN_DISKS[0]),
     foreign_disks(FOREIGN_DISKS[1]),
     foreign_disks(FOREIGN_DISKS[2]),
@@ -1850,6 +1855,29 @@ const SCENARIOS: [Scenario; 124] = [
             "mi-os-regedit\\Omega\n| creación: <2026> C:\\Pruebas\\registro.exe  MI-OS\\usuario\n| último cambio: <2026> C:\\Windows\\regedit.exe",
             r#"de vuelta: (["Beta", "Delta", "Omega"], 259) ([("Bytes", 3, 4), ("Nombre", 1, 18), ("Número", 4, 4), ("Varios", 7, 18)], 259)"#,
             r#"importado: ["Beta", "Delta", "Omega"]"#,
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: "firewall",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\cortafuegos.exe",
+        disk: true,
+        network: true,
+        keys: &[(
+            "firewall abierto",
+            "<foto firewall-abierto><ctrl+n>Juego<alt+l>7777<foto firewall-nueva><intro><foto firewall-reglas><alt+f4>",
+        )],
+        expected: &[
+            "propio: None",
+            "añadir: Aceptar",
+            "prohibido: Some(10013)",
+            "anotado: true",
+            "sin la regla se prohíbe: false",
+            "quitar: Reglas eliminadas: 1.",
+            "firewall cerrado: exit code: 0",
+            "Nombre de regla:                      Juego",
+            "Puerto local:                         7777",
             PROGRAMS_DONE,
         ],
     },
