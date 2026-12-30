@@ -15,7 +15,7 @@ const CLASS: &str = "WindrostSettings";
 const CORNER: (i32, i32) = (34, 27);
 
 /// The title of each page and a name that only that one has.
-const PAGES: [(&str, &str); 9] = [
+const PAGES: [(&str, &str); 11] = [
     ("Fecha y hora", "Zona horaria"),
     ("Región", "País o región"),
     ("Números", "Separador de listas"),
@@ -24,11 +24,17 @@ const PAGES: [(&str, &str); 9] = [
     ("IPv4", "Máscara de subred"),
     ("IPv6", "Longitud del prefijo"),
     ("Proxy", "Excepciones"),
+    // There is no sound card here.
+    ("Sonido", "No hay ningún dispositivo"),
+    (
+        "Programas",
+        "Aquí aparecen los programas que usan el sonido. Ahora no hay ninguno.",
+    ),
     ("Acerca de", "Licencia"),
 ];
 
 /// What is done in the tree with the mouse and the keyboard, and the page that has to be left.
-const STEPS: [(&str, usize); 13] = [
+const STEPS: [(&str, usize); 15] = [
     ("fila 1", 1),
     ("fila 2", 2),
     ("fila 3", 3),
@@ -37,6 +43,8 @@ const STEPS: [(&str, usize); 13] = [
     ("fila 6", 6),
     ("fila 7", 7),
     ("fila 8", 8),
+    ("fila 9", 9),
+    ("fila 10", 10),
     ("fila 3 otra vez", 3),
     // The page that was inside is hidden, and the row that hides it is chosen.
     ("plegar", 1),
@@ -226,7 +234,7 @@ fn main() {
         }
     }
     println!(
-        "saltos: {jumps} de 72, el más lento {} ms",
+        "saltos: {jumps} de 110, el más lento {} ms",
         slowest.as_millis()
     );
     // Without waiting for any: the last one is the one that stays.
@@ -239,7 +247,7 @@ fn main() {
         sleep(Duration::from_millis(200));
         bursts += usize::from(is_there && is(last));
     }
-    println!("ráfagas: {bursts} de 9");
+    println!("ráfagas: {bursts} de 11");
     println!("cerrar");
     println!("cerrada: {:?}", child.wait().map(|status| status.code()));
 }

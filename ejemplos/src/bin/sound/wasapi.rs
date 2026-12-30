@@ -1,11 +1,10 @@
 //! WASAPI, with the volume of the program and that of everything.
 
+use crate::com::{Guid, Object, call, check, guid};
 use crate::{Result, tone};
 use std::ffi::c_void;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-
-type Object = *mut c_void;
 
 #[link(name = "ole32")]
 unsafe extern "system" {
@@ -26,18 +25,6 @@ unsafe extern "system" {
     fn WaitForSingleObject(handle: usize, milliseconds: u32) -> u32;
 }
 
-#[repr(C)]
-struct Guid(u32, u16, u16, [u8; 8]);
-
-const fn guid(number: u128) -> Guid {
-    Guid(
-        (number >> 96) as u32,
-        (number >> 80) as u16,
-        (number >> 64) as u16,
-        (number as u64).to_be_bytes(),
-    )
-}
-
 const ENUMERATOR_CLASS: Guid = guid(0xBCDE0395_E52F_467C_8E3D_C4579291692E);
 const ENUMERATOR: Guid = guid(0xA95664D2_9614_4F35_A746_DE8DB63617E6);
 const CLIENT: Guid = guid(0x1CB9AD4C_DBFA_4C32_B178_C2F568A703B2);
@@ -47,23 +34,6 @@ const PROGRAM_VOLUME: Guid = guid(0x87CE5498_68D6_44E5_9215_6DA47EF883D8);
 const MANAGER: Guid = guid(0x77AA99A0_1BD6_484F_8BC7_2C654C9A9B6F);
 const CONTROL: Guid = guid(0xBFB7FF88_7239_4FC9_8FA2_07C950BE9C6D);
 const VOLUME: Guid = guid(0x5CDF2C82_841E_4546_9722_0CF74078229A);
-
-/// Calls function number `$index` of an object, with those types.
-macro_rules! call {
-    ($object:expr, $index:literal $(, $argument:expr => $kind:ty)*) => {{
-        let table = *$object.cast::<*const *const c_void>();
-        let function: unsafe extern "system" fn(Object $(, $kind)*) -> i32 =
-            std::mem::transmute(*table.add($index));
-        function($object $(, $argument)*)
-    }};
-}
-
-fn check(what: &str, status: i32) -> Result {
-    match status {
-        0.. => Ok(()),
-        status => Err(format!("{what} da el error {status:#x}").into()),
-    }
-}
 
 /// Another interface, or what a client or a device gives.
 macro_rules! obtain {

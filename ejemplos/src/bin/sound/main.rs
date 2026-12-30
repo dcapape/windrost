@@ -1,10 +1,14 @@
 //! Sound, which `cargo xtask test sound` listens to: with `wave`, tones through `waveOut` and
-//! `PlaySound`; with `wasapi`, through WASAPI. What it writes does not depend on how long each
+//! `PlaySound`; with `wasapi`, through WASAPI, with `dsound`, through DirectSound, and with
+//! `xaudio2`, through XAudio2. What it writes does not depend on how long each
 //! thing takes. The tones go with silences in between, and `xtask` checks their pitch, their
 //! length and that they have no cuts.
 
+mod com;
+mod dsound;
 mod wasapi;
 mod wave;
+mod xaudio2;
 
 use std::error::Error;
 use std::f64::consts::TAU;
@@ -20,6 +24,8 @@ fn main() -> Result {
     match std::env::args().nth(1).as_deref() {
         Some("wave") => wave::run(),
         Some("wasapi") => wasapi::run(),
-        _ => Err("sound wave | wasapi".into()),
+        Some("dsound") => dsound::run(),
+        Some("xaudio2") => xaudio2::run(),
+        _ => Err("sound wave | wasapi | dsound | xaudio2".into()),
     }
 }
