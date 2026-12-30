@@ -164,6 +164,8 @@ behind them, and say so with the error that Windows gives in that case:
   and 3840 × 2160 depending on the memory of the card. It works with the cards that share the interface
   of Bochs: those of VirtualBox (`VBoxVGA`) and QEMU. On any other one, the mode set at boot is the only
   one. A game that changes it with `CDS_FULLSCREEN` and closes without putting it back leaves no trace.
+- In VirtualBox, the screen takes the size of the window, with the width in steps of eight pixels. It is
+  not saved, and choosing a mode in the settings window takes its place.
 - There is only one screen, always at 60 Hz, 32 bits per pixel and a scale of 100 %.
 - `SetDeviceGammaRamp` changes the colors that are seen, together with the brightness, the night light and
   the tint of the settings window. The brightness darkens the picture, not the lamp of the screen, and
@@ -228,7 +230,7 @@ behind them, and say so with the error that Windows gives in that case:
 **`combase` and `ole32`**
 - COM objects can be created from mi-os libraries and from classes that the program registers itself.
   They can be used from other threads of the same program, but not from other programs.
-- The clipboard works. Drag and drop only works between windows of the same thread.
+- The clipboard works, and in VirtualBox its text is shared with the computer. Drag and drop only works between windows of the same thread.
 - Memory streams, monikers and `HSTRING` are supported. WinRT classes and embedding objects from other
   programs are not. The running object table is separate for each program.
 - Compound documents (`StgOpenStorage`), such as old `.doc` files, can be opened and created. They are

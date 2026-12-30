@@ -2,10 +2,11 @@
 //! its own.
 
 use crate::arch::port::{inb, outb};
+use crate::host;
 use crate::keyboard::{self, Keyboard};
 use crate::scheduler::{self, WaitFor};
 use crate::sync::SpinLock;
-use crate::window;
+use crate::window::{self, Movement};
 use comun::nt::console::InputRecord;
 use comun::window::pretended;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -72,6 +73,8 @@ struct Mouse {
     bytes: [u8; 4],
     count: usize,
     buttons: u8,
+    /// The last place that the host has given.
+    place: Option<[u32; 2]>,
 }
 
 impl Mouse {
@@ -99,7 +102,16 @@ impl Mouse {
         // On the mouse, up and turning towards oneself are positive.
         let wheel = ((wheel << 4) as i8 >> 4) as i32;
         let buttons = state & 0b111;
-        window::mouse(x, -y, buttons, -wheel);
+        // VirtualBox gives the place apart, and moves the mouse a little so that it is asked for.
+        let place = host::pointer();
+        let movement = match place {
+            // A program may have put the pointer elsewhere, and there it stays until it is moved.
+            Some(_) if place == self.place => Movement::By(0, 0),
+            Some(place) => Movement::To(place),
+            None => Movement::By(x, -y),
+        };
+        self.place = place;
+        window::mouse(movement, buttons, -wheel);
         core::mem::replace(&mut self.buttons, buttons) & !buttons != 0
     }
 }

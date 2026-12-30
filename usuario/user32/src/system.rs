@@ -655,13 +655,17 @@ pub extern "system" fn SetCaretBlinkTime(_: u32) -> Bool {
     TRUE
 }
 
-/// Shuts down or restarts. There are no sessions to close, and the other programs are not told.
+/// Shuts down or restarts. As in Windows, it returns right away: the kernel asks the programs with
+/// `WM_QUERYENDSESSION`, also this one, and tells them with `WM_ENDSESSION`. There are no sessions to
+/// close.
 #[unsafe(no_mangle)]
 pub extern "system" fn ExitWindowsEx(flags: u32, _reason: u32) -> Bool {
     const SHUTDOWN: u32 = 1;
     const REBOOT: u32 = 2;
     const POWER_OFF: u32 = 8;
     const RESTART_APPS: u32 = 0x40;
+    /// Even if they are hung is the usual here: `EWX_FORCEIFHUNG` changes nothing.
+    const FORCE: u32 = 4;
     let action = if flags & (REBOOT | RESTART_APPS) != 0 {
         power::REBOOT
     } else if flags & (SHUTDOWN | POWER_OFF) != 0 {
@@ -670,9 +674,8 @@ pub extern "system" fn ExitWindowsEx(flags: u32, _reason: u32) -> Bool {
         set_error(NOT_SUPPORTED);
         return FALSE;
     };
-    // SAFETY: if it succeeds, it does not return.
-    set_error(unsafe { RtlNtStatusToDosError(NtShutdownSystem(action)) });
-    FALSE
+    let forced = flags & FORCE != 0;
+    request(operation::END, 0, [action as u64, forced as u64, 0, 0]).is_ok() as Bool
 }
 
 /// `DISPLAY_DEVICEA`.
