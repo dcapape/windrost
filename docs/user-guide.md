@@ -10,6 +10,7 @@ How to use mi-os once it is running. To build and start it, see
 - [Installing software](#installing-software)
 - [Settings](#settings)
 - [Registry](#registry)
+- [Programs with fewer rights](#programs-with-fewer-rights)
 - [Disk](#disk)
 - [Time zone](#time-zone)
 - [Copying files over SSH](#copying-files-over-ssh)
@@ -148,10 +149,11 @@ return the same exit codes.
 | `systeminfo` | Show the system, the processor, the memory and the network cards |
 | `setx` | Save an environment variable for the programs that are opened later |
 | `rundll32`, `regsvr32` | Call a function of a DLL, and register one |
+| `runas` | Open a program with fewer rights; see [Programs with fewer rights](#programs-with-fewer-rights) |
 | `reg` | Read and change the registry: `query`, `add`, `delete`, `copy`, `compare`, `export`, `import` |
 | `autoria` | Show who created and changed a registry entry. Specific to mi-os; see [Registry](#registry) |
 | `ipconfig` | Show the network cards, and ask for the address again; see [Network](#network) |
-| `netsh` | Change the address, the DNS servers and the name of a card; see [Network](#network) |
+| `netsh` | Change the address, the DNS servers and the name of a card; see [Network](#network). It also changes the [firewall](#firewall) |
 | `ping`, `tracert` | Find out whether another computer answers, and the way to it |
 | `nslookup` | Ask a DNS server |
 | `netstat`, `arp` | Show the connections and the computers nearby. `netstat -s` counts what has been sent and received |
@@ -186,13 +188,14 @@ certutil -delstore Root "My company"
 
 - The stores belong to the computer, or to the user with `-user`. `-enumstore` lists them.
 - A certificate in `Root` is trusted from then on by the programs that check certificates through
-  Windows, and one in `Disallowed` never is. **mi-os does not ask before adding one**: only add those of
+  Windows, also for signed programs, and one in `Disallowed` never is. **mi-os does not ask before adding one**: only add those of
   someone you trust.
 - Mozilla's root certificates are also in `Root`, and cannot be deleted. To stop trusting one, add it to
   `Disallowed`.
 - `curl`, the package manager and the browsers bring their own root certificates, and do not look at
   these.
-- Private keys and `.pfx` files are not supported, and revocation is not checked.
+- `-verify` also asks whether the certificates have been revoked, and says so if there is no way to know.
+- Private keys and `.pfx` files are not supported.
 
 ### `cmd.exe`
 
@@ -424,8 +427,8 @@ devices. `configuracion barra` can hide the icon.
 ### Language of the programs
 
 Each program uses the first of your languages that it has, when it is opened again. The desktop has
-Spanish, English and Turkish. The texts of mi-os itself, such as those of the commands and the messages, are
-only in Spanish.
+Spanish, English and Turkish. `firewall.exe` has Spanish and English, and uses English if you have neither. The rest of the texts of mi-os itself, such as those of the commands and the buttons of the messages,
+are only in Spanish.
 
 ### Keyboard
 
@@ -465,6 +468,24 @@ that change. A power cut can lose the last second, except for what a program sav
 `RegFlushKey`. To empty the registry, delete those files while no program is open.
 
 Not supported: permissions on keys, links between keys, `HKEY_CURRENT_CONFIG` and performance data.
+
+## Programs with fewer rights
+
+Programs can do anything unless you open them with fewer rights:
+
+```
+runas /trustlevel:0x20000 program.exe
+runas /trustlevel:0x10000 "program.exe with arguments"
+```
+
+- `0x20000`, basic user: it cannot change Windows, the installed programs, the root of `C:` or the
+  registry. It can change your files.
+- `0x10000`, confined: it can only write in `AppData\LocalLow` and in its temporary folder,
+  `AppData\Local\Temp\Low`. Many programs do not expect this and fail to save their settings.
+
+Both open in a console of their own if they need one. What they open has the same limits, and they
+cannot touch the programs that have more rights nor change the firewall. They can still read all your files and use the
+network. `runas /showtrustlevels` lists the levels. There is only one user, so `/user` does not work.
 
 ## Disk
 
@@ -599,6 +620,54 @@ servers.
 
 The proxy is used by the programs that ask Windows for it, as in Windows. mi-os does not detect it by
 itself and does not run configuration scripts (`.pac`).
+
+### Firewall
+
+Nothing on the network can reach the programs of mi-os unless a rule allows it. What the programs ask for
+does come back, and they can connect to each other inside the computer. The only rules at the start answer
+`ping`, and only to the computers on the same network.
+
+`firewall`, also in Start, shows and changes it. It is in Spanish and in English, depending on the
+[languages you have chosen](#language-of-the-programs); here are its Spanish names:
+
+- **Firewall de este equipo:** turns it on and off, and chooses what is done with what no rule mentions.
+- **Reglas de entrada** and **Reglas de salida:** what can come in and go out. Each rule allows or blocks, and
+  can be for one program, protocol, ports and addresses. If one allows something and another blocks it, the
+  one that blocks wins.
+- **Conexiones:** which programs are connected or waiting. A rule can be made from any of them.
+- **Bloqueos:** what has not been let through since the computer started. To let a program receive
+  connections, open it, connect from the other computer, select it here and choose **Permitir…**
+
+The actions are on the right, in the menus and with the right button. `Ctrl+1` to `Ctrl+5` change what is
+shown, `Ctrl+N` makes a rule, `Ctrl+H` enables or disables it, and `Supr` deletes it.
+
+Changes take effect at once, also for the connections that are already open, and are kept after restarting.
+
+| Command | What it does |
+|---|---|
+| `netsh advfirewall show allprofiles` | Whether it is on, and what it does without a rule |
+| `netsh advfirewall set allprofiles state off` | Turn it off. With `on`, turn it on |
+| `netsh advfirewall show blocked` | What it has blocked. It is specific to mi-os |
+| `netsh advfirewall firewall show rule name=all` | The rules |
+| `netsh advfirewall firewall add rule name="Web" dir=in action=allow protocol=tcp localport=80,443` | Add one. It also takes `program`, `remoteip`, `remoteport` and `enable` |
+| `netsh advfirewall firewall set rule name="Web" new enable=no` | Change it |
+| `netsh advfirewall firewall delete rule name="Web"` | Delete it |
+| `netsh advfirewall reset` | Go back to the rules at the start |
+
+#### The same program on Windows
+
+`firewall.exe` can be copied to Windows 11, where it shows and changes the firewall of Windows. There:
+
+- Each kind of network (domain, private and public) is turned on and off separately, and each rule says in
+  which ones it applies.
+- What a rule asks for that cannot be changed here, such as a service, is shown in **Además** and kept.
+- Looking at the rules is allowed to anyone. Changing them, and seeing **Bloqueos**, needs an administrator:
+  the program offers to open again as one.
+- Rules made by others are not seen until **Actualizar** (`F5`).
+- **Restaurar** also deletes the rules that other programs have added. Save a copy before with
+  `netsh advfirewall export file.wfw`.
+
+It has only been tested with a simulated Windows firewall, not on a real Windows.
 
 ## Copying files over SSH
 

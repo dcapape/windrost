@@ -6,6 +6,7 @@
 //! looking at that, until it is known whether there was anything else.
 
 use crate::certificate::{Certificate, Data};
+use crate::revoked::{self, Answer, Search};
 use crate::store::{self, Store};
 use crate::{
     Bool, GetSystemTimeAsFileTime, Result, ansi, der, duplicate, error, finish, keys, release,
@@ -28,6 +29,7 @@ use webpki::{
 mod trust {
     pub const NOT_TIME_VALID: u32 = 0x1;
     pub const NOT_SIGNATURE_VALID: u32 = 0x8;
+    pub const REVOKED: u32 = 0x4;
     pub const NOT_VALID_FOR_USAGE: u32 = 0x10;
     pub const UNTRUSTED_ROOT: u32 = 0x20;
     pub const REVOCATION_UNKNOWN: u32 = 0x40;
@@ -35,6 +37,7 @@ mod trust {
     pub const INVALID_BASIC_CONSTRAINTS: u32 = 0x400;
     pub const INVALID_NAME_CONSTRAINTS: u32 = 0x800;
     pub const PARTIAL_CHAIN: u32 = 0x1_0000;
+    pub const OFFLINE_REVOCATION: u32 = 0x100_0000;
     pub const EXPLICIT_DISTRUST: u32 = 0x400_0000;
 }
 
@@ -60,9 +63,11 @@ const fn policy(failure: u32, codes: [u32; 2], forgiven_by: [u32; 2]) -> Policy 
 
 /// In order of importance. Only the failures after which the rest has still been checked can be
 /// forgiven.
-const POLICIES: [Policy; 10] = [
+const POLICIES: [Policy; 12] = [
     policy(trust::EXPLICIT_DISTRUST, [0x800B_0111; 2], [0, 0]),
     policy(trust::NOT_SIGNATURE_VALID, [0x8009_6004; 2], [0, 0]),
+    // In TLS, whoever does not want to know about revocation does not want to know about this either.
+    policy(trust::REVOKED, [0x8009_2010; 2], [0, 0x80]),
     policy(trust::UNTRUSTED_ROOT, [0x800B_0109; 2], [0x10, 0x100]),
     policy(trust::PARTIAL_CHAIN, [0x800B_010A, 0x800B_0109], [0, 0]),
     policy(
@@ -75,6 +80,7 @@ const POLICIES: [Policy; 10] = [
     policy(trust::NOT_VALID_FOR_USAGE, [0x800B_0110; 2], [0x20, 0x200]),
     policy(trust::NOT_TIME_VALID, [0x800B_0101; 2], [0x1, 0x2000]),
     // The options that forgive it depend on what was requested to be looked at.
+    policy(trust::OFFLINE_REVOCATION, [0x8009_2013; 2], [0, 0x80]),
     policy(trust::REVOCATION_UNKNOWN, [0x8009_2012; 2], [0, 0x80]),
 ];
 /// The certificate is not that server's, and the TLS option that forgives it.
@@ -164,12 +170,29 @@ unsafe fn engine<'a>(engine: *const Engine) -> Option<&'a Engine> {
 }
 
 /// The usages the certificate must have: all of them, or one is enough.
-struct Usages {
+pub struct Usages {
     wanted: Vec<Vec<u8>>,
     any: bool,
 }
 
+/// How to find out whether they have been revoked.
+#[derive(Clone, Copy)]
+pub struct Revocation {
+    pub search: Search,
+    /// Also those in between, not only the first.
+    pub whole: bool,
+    /// When it was signed, if someone vouches for it: what was revoked later was still valid.
+    pub signed: Option<i64>,
+}
+
 impl Usages {
+    pub fn one(usage: &str) -> Self {
+        Self {
+            wanted: der::oid_from_text(usage).into_iter().collect(),
+            any: false,
+        }
+    }
+
     /// Mozilla only vouches for its roots for TLS servers.
     fn only_servers(&self) -> bool {
         let server = der::oid_from_text(SERVER_AUTH);
@@ -224,23 +247,35 @@ impl ExtendedKeyUsageValidator for &Usages {
 }
 
 /// What is needed to verify a certificate.
-struct Request {
-    certificate: Arc<Data>,
+pub struct Request {
+    pub certificate: Arc<Data>,
     /// Those that may be in between, in any order and even if there are extra ones.
-    others: Vec<Arc<Data>>,
+    pub others: Vec<Arc<Data>>,
     /// If they are not those of the system.
-    roots: Option<Vec<Arc<Data>>>,
-    /// Those of the system that are not Mozilla's: the ones that someone has added.
-    added: Vec<Arc<Data>>,
+    pub roots: Option<Vec<Arc<Data>>>,
+    /// The ones that someone has added, which are valid for everything.
+    pub added: Vec<Arc<Data>>,
     /// The ones that someone does not trust, whoever signs them.
-    forbidden: Vec<Arc<Data>>,
-    time: i64,
+    pub forbidden: Vec<Arc<Data>>,
+    pub time: i64,
+    pub revocation: Option<Revocation>,
 }
 
 /// The failures, and the certificates from the verified one to the root.
-struct Outcome {
-    errors: u32,
-    path: Vec<Arc<Data>>,
+pub struct Outcome {
+    pub errors: u32,
+    pub path: Vec<Arc<Data>>,
+}
+
+impl Outcome {
+    /// The code of the most important failure, or zero. Not knowing whether it has been revoked is
+    /// not one.
+    pub fn code(&self) -> u32 {
+        const UNKNOWN: u32 = trust::REVOCATION_UNKNOWN | trust::OFFLINE_REVOCATION;
+        let errors = self.errors & !UNKNOWN;
+        let found = POLICIES.iter().find(|policy| errors & policy.failure != 0);
+        found.map_or(0, |policy| policy.code)
+    }
 }
 
 fn unix_time(units: i64) -> UnixTime {
@@ -280,15 +315,22 @@ fn classify(error: &Error) -> u32 {
 }
 
 impl Request {
-    fn check(&self, usages: &Usages) -> Outcome {
-        let is_unknown = |outcome: &Outcome| {
-            outcome.errors & (trust::UNTRUSTED_ROOT | trust::PARTIAL_CHAIN) != 0
-        };
-        let mut outcome = self.check_with(usages, self.roots.as_deref());
-        if self.roots.is_none() && !self.added.is_empty() && outcome.errors != 0 {
-            let other = self.check_with(usages, Some(&self.added));
-            if !is_unknown(&other) {
+    /// Whether it leads to a root that is to be trusted: those of the system, or those given, and
+    /// if not, one of the added ones.
+    pub fn check(&self, usages: &Usages) -> Outcome {
+        const UNKNOWN: u32 = trust::UNTRUSTED_ROOT | trust::PARTIAL_CHAIN;
+        let mut outcome = self.verify(usages, self.roots.as_deref());
+        if !self.added.is_empty() && outcome.code() != 0 {
+            let other = self.verify(usages, Some(&self.added));
+            if other.errors & UNKNOWN == 0 {
                 outcome = other;
+            }
+        }
+        if outcome.path.is_empty() {
+            outcome.path.push(self.certificate.clone());
+            // Without a path it is not known who to ask.
+            if self.revocation.is_some() {
+                outcome.errors |= trust::REVOCATION_UNKNOWN;
             }
         }
         let is_forbidden =
@@ -371,15 +413,17 @@ impl Request {
         if is_servers && errors & trust::UNTRUSTED_ROOT == 0 && !usages.only_servers() {
             errors |= trust::NOT_VALID_FOR_USAGE;
         }
+        errors |= self.revocation(&path, errors);
         Outcome { errors, path }
     }
 
     /// Without failures only if the first check, the real one, goes well: repeating it with fewer
     /// requirements always leaves a record of why.
-    fn check_with(&self, usages: &Usages, given: Option<&[Arc<Data>]>) -> Outcome {
+    /// Without a path if none has been found.
+    fn verify(&self, usages: &Usages, given: Option<&[Arc<Data>]>) -> Outcome {
         let alone = |errors| Outcome {
             errors,
-            path: [self.certificate.clone()].into(),
+            path: Vec::new(),
         };
         let der = self.certificate.der();
         let certificate = match EndEntityCert::try_from(&der) {
@@ -423,6 +467,7 @@ impl Request {
             let error = match result {
                 Ok(path) => {
                     let path = self.path(&path, given);
+                    errors |= self.revocation(&path, errors);
                     return Outcome { errors, path };
                 }
                 Err(Error::CaUsedAsEndEntity) => return self.check_authority(usages, given),
@@ -447,6 +492,43 @@ impl Request {
         }
     }
 
+    /// Whether any of those that lead to the root has been revoked. The root is not looked at:
+    /// nobody is above it to say so.
+    fn revocation(&self, path: &[Arc<Data>], errors: u32) -> u32 {
+        let Some(Revocation {
+            search,
+            whole,
+            signed,
+        }) = self.revocation
+        else {
+            return 0;
+        };
+        // The addresses are not to be trusted if it is not known who has written them.
+        if errors & (trust::UNTRUSTED_ROOT | trust::PARTIAL_CHAIN) != 0 {
+            return trust::REVOCATION_UNKNOWN;
+        }
+        let mut found = 0;
+        let count = if whole { path.len() } else { 1 };
+        for (index, (data, issuer)) in path.iter().zip(&path[1..]).enumerate().take(count) {
+            let is_root = index + 2 == path.len();
+            let answer = match keys::of(issuer) {
+                Ok(key) if is_root || revoked::signs_lists(issuer) => {
+                    revoked::ask(data, &key, index > 0, &search)
+                }
+                _ => Answer::Unknown,
+            };
+            found |= match answer {
+                Answer::Good => 0,
+                Answer::Revoked(since, _) if signed.is_some_and(|signed| signed < since) => 0,
+                Answer::Revoked(..) => trust::REVOKED,
+                Answer::Unknown => trust::REVOCATION_UNKNOWN,
+                Answer::Offline => trust::REVOCATION_UNKNOWN | trust::OFFLINE_REVOCATION,
+            };
+        }
+        found
+    }
+
+    /// From the verified one to the root.
     fn path(&self, path: &VerifiedPath, given: Option<&[Arc<Data>]>) -> Vec<Arc<Data>> {
         let known = || self.others.iter().chain(given.unwrap_or_default());
         let mut found = Vec::from([self.certificate.clone()]);
@@ -487,10 +569,7 @@ impl Chain {
 
     fn new(request: Request, usages: &Usages, revocation_flags: u32) -> Arc<Self> {
         const SELF_SIGNED: u32 = 0x8;
-        let mut outcome = request.check(usages);
-        if revocation_flags != 0 {
-            outcome.errors |= trust::REVOCATION_UNKNOWN;
-        }
+        let outcome = request.check(usages);
         let status = |errors| Status {
             errors,
             information: 0,
@@ -562,7 +641,7 @@ impl Chain {
         let tls_flags = tls.map_or(0, |tls| tls.flags);
         for policy in POLICIES {
             let forgiven_by = match policy.failure {
-                trust::REVOCATION_UNKNOWN => self.revocation_flags,
+                trust::REVOCATION_UNKNOWN | trust::OFFLINE_REVOCATION => self.revocation_flags,
                 _ => policy.forgiven_by,
             };
             let forgiven = forgiven_by != 0 && flags & forgiven_by == forgiven_by
@@ -688,6 +767,10 @@ pub struct ChainParameters {
     size: u32,
     usage: UsageMatch,
     issuance: UsageMatch,
+    timeout: u32,
+    check_freshness: Bool,
+    freshness: u32,
+    cache_time: u64,
 }
 
 /// `CERT_CHAIN_ENGINE_CONFIG`. Old versions end before `exclusive_root`.
@@ -708,12 +791,12 @@ pub struct EngineConfig {
 }
 
 const _: () = {
-    assert!(size_of::<EngineConfig>() == 88 && size_of::<ChainParameters>() == 56);
+    assert!(size_of::<EngineConfig>() == 88 && size_of::<ChainParameters>() == 80);
     assert!(size_of::<TlsParameters>() == 24 && size_of::<PolicyStatus>() == 24);
 };
 
 /// Copies a structure of which the program says how much it has filled in; the rest, zeros.
-unsafe fn read_sized<T: Copy>(source: *const T) -> T {
+pub unsafe fn read_sized<T: Copy>(source: *const T) -> T {
     // SAFETY: the caller guarantees the size, which goes at the beginning, and that `T` allows
     // zeros in all its fields.
     unsafe {
@@ -773,6 +856,20 @@ fn revocation_flags(flags: u32) -> u32 {
     }
 }
 
+/// Whether to look at it, and how.
+fn revocation(flags: u32, timeout: u32, time: i64) -> Option<Revocation> {
+    const ONLY_END: u32 = 0x100;
+    const ONLY_STORED: u32 = 0x8000_0000;
+    /// The date given is the one on which it was signed.
+    const IS_SIGNATURE: u32 = 0x200;
+    let asked = revocation_flags(flags);
+    (asked != 0).then(|| Revocation {
+        search: Search::new(flags & ONLY_STORED != 0, timeout),
+        whole: asked != ONLY_END,
+        signed: (flags & IS_SIGNATURE != 0).then_some(time),
+    })
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertGetCertificateChain(
     engine_handle: *const Engine,
@@ -817,6 +914,10 @@ pub unsafe extern "system" fn CertGetCertificateChain(
             added.retain(|root| root.is_self_issued());
         }
         let forbidden = system::added("Disallowed", only_machine);
+        let timeout = match parameters.is_null() {
+            true => 0,
+            false => read_sized(parameters).timeout,
+        };
         read_usages(parameters).map(|usages| {
             let request = Request {
                 certificate: certificate.data.clone(),
@@ -825,6 +926,7 @@ pub unsafe extern "system" fn CertGetCertificateChain(
                 added,
                 forbidden,
                 time: now as i64,
+                revocation: revocation(flags, timeout, now as i64),
             };
             let chain = Chain::new(request, &usages, revocation_flags(flags));
             target.write(Arc::into_raw(chain));

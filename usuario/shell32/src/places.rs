@@ -33,6 +33,10 @@ unsafe extern "system" {
     fn PropVariantClear(value: u64) -> i32;
 }
 
+crate::lazy::lazy! { c"advapi32.dll":
+    fn CheckTokenMembership(token: u64, sid: *const u8, member: *mut i32) -> i32;
+}
+
 crate::lazy::lazy! { c"user32.dll":
     fn CopyIcon(icon: u64) -> u64;
 }
@@ -232,9 +236,14 @@ pub extern "system" fn SHSetLocalizedName(_path: u64, _library: u64, _id: i32) -
 
 extern "system" fn SHFlushSFCache() {}
 
-/// Whoever uses mi-os can do everything.
+/// Everyone is, except for the programs that have been opened with fewer rights.
 extern "system" fn IsUserAnAdmin() -> i32 {
-    1
+    /// `S-1-5-32-544`.
+    const ADMINISTRATORS: [u8; 16] = [1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 0x20, 2, 0, 0];
+    let mut is_member = 0;
+    // SAFETY: the pointers are valid during the call.
+    unsafe { CheckTokenMembership(0, ADMINISTRATORS.as_ptr(), &mut is_member) };
+    is_member
 }
 
 // --- Elementos ---

@@ -101,18 +101,24 @@ pub extern "system" fn SetWindowsHookExW(
     });
     COUNT.store(hooks.all.len(), Relaxed);
     drop(hooks);
-    tell_kernel(kind, true);
+    // Whoever has fewer rights cannot see what is typed for everyone.
+    if !tell_kernel(kind, true) {
+        let mut hooks = HOOKS.lock();
+        hooks.all.retain(|hook| hook.handle != handle);
+        COUNT.store(hooks.all.len(), Relaxed);
+        return 0;
+    }
     handle
 }
 
-/// Tells the kernel whether this thread has any system-wide hook.
-fn tell_kernel(kind: i32, on: bool) {
+/// Tells the kernel whether this thread has any system-wide hook. Returns whether it accepts it.
+fn tell_kernel(kind: i32, on: bool) -> bool {
     let low = match kind {
         kind::LOW_KEYBOARD => LOW_KEY,
         kind::LOW_MOUSE => LOW_MOUSE,
-        _ => return,
+        _ => return true,
     };
-    let _ = request(operation::LOW_HOOK, 0, [low as u64, on as u64, 0, 0]);
+    request(operation::LOW_HOOK, 0, [low as u64, on as u64, 0, 0]).is_ok()
 }
 
 #[unsafe(no_mangle)]

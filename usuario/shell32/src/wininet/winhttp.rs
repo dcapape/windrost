@@ -143,6 +143,9 @@ const NO_REDIRECTS: u32 = 2;
 impl Handle {
     fn new(kind: Kind, parent: Option<Arc<Self>>, agent: String, is_async: bool) -> Self {
         let Some(above) = &parent else {
+            let thing = Thing::session(agent, false);
+            // Only if the program asks for it.
+            thing.checks_revocation.store(false, Relaxed);
             return Self {
                 kind,
                 parent,
@@ -154,7 +157,7 @@ impl Handle {
                 redirects: AtomicU32::new(NOT_TO_PLAIN),
                 most_redirects: AtomicU32::new(10),
                 disabled: AtomicU32::new(0),
-                thing: Thing::session(agent, false),
+                thing,
             };
         };
         let copy = |value: &AtomicU32| AtomicU32::new(value.load(Relaxed));
@@ -168,6 +171,8 @@ impl Handle {
         thing
             .ignored
             .store(above.thing.ignored.load(Relaxed), Relaxed);
+        let checks = above.thing.checks_revocation.load(Relaxed);
+        thing.checks_revocation.store(checks, Relaxed);
         Self {
             is_async: above.is_async,
             jar: above.jar,
@@ -935,6 +940,12 @@ unsafe fn set(number: u64, what: u32, data: *const u8, size: u32) -> Result {
             _ => return Err(error::INVALID_PARAMETER),
         },
         option::MOST_REDIRECTS => handle.most_redirects.store(value()?, Relaxed),
+        option::ENABLE => {
+            const REVOCATION: u32 = 1;
+            if value()? & REVOCATION != 0 {
+                handle.thing.checks_revocation.store(true, Relaxed);
+            }
+        }
         option::DISABLE => {
             handle.disabled.fetch_or(value()?, Relaxed);
         }
@@ -962,7 +973,6 @@ unsafe fn set(number: u64, what: u32, data: *const u8, size: u32) -> Result {
         | option::MOST_CONNECTIONS
         | option::MOST_CONNECTIONS_OLD
         | option::AUTOLOGON
-        | option::ENABLE
         | option::PROTOCOLS
         | option::MOST_CONTINUES
         | option::MOST_HEADERS

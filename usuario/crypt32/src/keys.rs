@@ -224,8 +224,8 @@ pub fn verify_signer(signer: &Signer, content: &[u8], key: &Pair) -> Result {
     }
 }
 
-/// A certificate: what is signed, with what, and the signature.
-fn verify_encoded(encoded: &[u8], key: &Pair) -> Result {
+/// A certificate or a list of revoked ones: what is signed, with what, and the signature.
+pub fn verify_encoded(encoded: &[u8], key: &Pair) -> Result {
     let read = || {
         let mut outer = Reader(Reader(encoded).expect(der::SEQUENCE)?.content);
         let body = outer.expect(der::SEQUENCE)?.whole;
@@ -235,6 +235,14 @@ fn verify_encoded(encoded: &[u8], key: &Pair) -> Result {
     };
     let (body, algorithm, signature) = read().ok_or(error::BAD_TAG)?;
     verify(key, &text(algorithm.id), &[body], signature)
+}
+
+/// With a hash that no longer protects: two different contents can be made with the same one.
+pub fn is_weak(algorithm: &[u8]) -> bool {
+    !matches!(
+        hash_of(&text(algorithm)),
+        Some((Kind::Sha256 | Kind::Sha384 | Kind::Sha512, _))
+    )
 }
 
 pub fn is_signed_by(certificate: &Data, issuer: &Data) -> bool {

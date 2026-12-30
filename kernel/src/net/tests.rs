@@ -690,3 +690,154 @@ pub fn routes() {
         Some(Ipv6Addr::from(long.through).into())
     );
 }
+
+/// What the firewall lets through, between a machine without it and another with it.
+pub fn firewall() {
+    use super::firewall::Firewall;
+    use comun::firewall::{ANY, BLOCKS, HAS_CHANGED, Network, OUTBOUND, Policy, Ports, Rule};
+    use comun::firewall::{TCP as RULE_TCP, put};
+
+    const SERVER: &str = r"C:\Program Files\Señal\Server.exe";
+    let rule = |flags: u32, program: &str| {
+        let mut rule = Rule::EMPTY;
+        rule.flags |= flags;
+        put(&mut rule.name, "regla");
+        put(&mut rule.program, program);
+        rule
+    };
+    let change = |computer: &mut Computer, rules: &[Rule]| {
+        let policy = computer.stack.firewall.policy();
+        let done = computer.stack.set_firewall(policy, rules.to_vec());
+        assert_eq!(done, Ok(()));
+    };
+    let open = |computer: &mut Computer, kind, port| {
+        let id = computer.open(kind, port);
+        computer.stack.entry(id).0.program = SERVER.into();
+        id
+    };
+
+    let (mut a, mut b) = (Computer::new(1), Computer::new(2));
+    b.stack.firewall = Firewall::with(Policy::INITIAL, Rule::initial().to_vec());
+    run(&mut [&mut a, &mut b], |all| {
+        all.iter().all(|one| !one.local().is_unspecified())
+    });
+    let (here, there): (IpAddr, IpAddr) = (a.local().into(), b.local().into());
+    // Long enough for whatever is on its way to arrive.
+    let settle = |a: &mut Computer, b: &mut Computer| {
+        let end = ticks() + TICKS_PER_SECOND / 5;
+        run(&mut [a, b], |_| ticks() >= end);
+    };
+
+    // Nobody gets in without permission, nor is told whether there is something there.
+    let listener = open(&mut b, Kind::Listening(4), 80);
+    let mut port = 5000;
+    let mut connect = |a: &mut Computer, b: &mut Computer, to: u16| {
+        port += 1;
+        let id = a.open(Kind::Idle, port);
+        _ = a.stack.connect(id, SocketAddr::new(there, to));
+        settle(a, b);
+        let outcome = a.stack.entry(id).0.tcp().unwrap().is_open();
+        (id, outcome)
+    };
+    assert_eq!(connect(&mut a, &mut b, 80).1, Ok(false));
+    assert_eq!(connect(&mut a, &mut b, 81).1, Ok(false));
+    let blocked = b.stack.firewall.blocked();
+    assert_eq!(blocked.len(), 1);
+    assert_eq!((blocked[0].local.port, blocked[0].flags), (80, 0));
+    assert!(comun::firewall::letters(&blocked[0].program).eq(SERVER.chars()));
+
+    // With a rule for another port, another program or another network, neither.
+    let mut other_port = rule(0, SERVER);
+    (other_port.protocol, other_port.local_ports[0]) = (
+        RULE_TCP,
+        Ports {
+            first: 81,
+            last: 90,
+        },
+    );
+    let mut other_network = rule(0, SERVER);
+    other_network.remotes[0] = Network::new(FAR.into(), 64).unwrap();
+    let others = [other_port, other_network, rule(0, r"C:\otro.exe")];
+    change(&mut b, &others);
+    assert_eq!(connect(&mut a, &mut b, 80).1, Ok(false));
+    // The one of the program does let it in, whatever the case of its path.
+    change(&mut b, &[rule(0, &SERVER.to_uppercase())]);
+    let (open_one, outcome) = connect(&mut a, &mut b, 80);
+    assert_eq!(outcome, Ok(true));
+    // One that blocks wins, also over what is already open.
+    change(&mut b, &[rule(0, SERVER), rule(BLOCKS, SERVER)]);
+    settle(&mut a, &mut b);
+    let entry = a.stack.entry(open_one).0;
+    assert!(entry.tcp().unwrap().is_open().is_err());
+    assert!(b.stack.incoming.is_empty());
+    assert_eq!(connect(&mut a, &mut b, 80).1, Ok(false));
+    // Turned off, everything goes through, and what is not there is rejected.
+    let policy = b.stack.firewall.policy();
+    let off = Policy {
+        is_off: 1,
+        ..policy
+    };
+    assert_eq!(b.stack.set_firewall(off, Vec::new()), Ok(()));
+    assert_eq!(connect(&mut a, &mut b, 80).1, Ok(true));
+    let refused = Err(Status::CONNECTION_REFUSED);
+    assert_eq!(connect(&mut a, &mut b, 81).1, refused);
+    // Whoever had read the previous ones has to read them again.
+    assert_eq!(b.stack.set_firewall(policy, Vec::new()), Err(HAS_CHANGED));
+    let on = Policy {
+        is_off: 0,
+        ..b.stack.firewall.policy()
+    };
+    assert_eq!(b.stack.set_firewall(on, Vec::new()), Ok(()));
+
+    // A datagram only comes in if it is an answer.
+    let (one, two) = (
+        a.open(datagrams(false), 6000),
+        open(&mut b, datagrams(false), 6001),
+    );
+    let (to_a, to_b) = (SocketAddr::new(here, 6000), SocketAddr::new(there, 6001));
+    assert_eq!(a.stack.send(one, b"hola", Some(to_b)), Ok(Some(4)));
+    settle(&mut a, &mut b);
+    assert!(b.read(two, 10).is_none());
+    assert_eq!(b.stack.send(two, b"hola", Some(to_a)), Ok(Some(4)));
+    assert_eq!(a.stack.send(one, b"hola", Some(to_b)), Ok(Some(4)));
+    settle(&mut a, &mut b);
+    assert!(b.read(two, 10).is_some());
+
+    // Echoes, with the rules of the start and without them.
+    let ping = |a: &mut Computer, b: &mut Computer| {
+        let id = a.open(datagrams(true), 77);
+        let to = SocketAddr::new(there, 5);
+        assert!(a.stack.send(id, &[64, 0, 0, 0, 1], Some(to)).is_ok());
+        settle(a, b);
+        let answer = a.read(id, 100).is_some();
+        a.stack.sockets.remove(&id);
+        answer
+    };
+    assert!(!ping(&mut a, &mut b));
+    change(&mut b, &Rule::initial());
+    assert!(ping(&mut a, &mut b));
+
+    // Whoever may not go out knows at once, and the others do go out.
+    let mut forbidden = rule(OUTBOUND | BLOCKS, SERVER);
+    forbidden.protocol = ANY;
+    change(&mut b, &[forbidden]);
+    a.open(Kind::Listening(4), 90);
+    let to = SocketAddr::new(here, 90);
+    let (mine, other) = (open(&mut b, Kind::Idle, 7000), b.open(Kind::Idle, 7001));
+    let denied = Status::ACCESS_DENIED;
+    assert_eq!(b.stack.connect(mine, to), Err(denied));
+    assert_eq!(b.stack.send(two, b"hola", Some(to_a)), Err(denied));
+    assert_eq!(b.stack.connect(other, to), Ok(None));
+    settle(&mut a, &mut b);
+    assert_eq!(b.stack.connect(other, to), Ok(Some(())));
+    // To itself, always.
+    let own = SocketAddr::new(there, 80);
+    let id = open(&mut b, Kind::Idle, 7002);
+    assert_eq!(b.stack.connect(id, own), Ok(None));
+    b.stack.settle(false);
+    assert_eq!(b.stack.connect(id, own), Ok(Some(())));
+    assert!(b.stack.sockets.contains_key(&listener));
+
+    // What is kept is what is read again.
+    b.stack.firewall.check_numbers();
+}

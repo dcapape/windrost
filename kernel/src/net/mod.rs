@@ -10,6 +10,7 @@ mod counters;
 mod dhcp;
 mod discovery;
 mod e1000;
+pub mod firewall;
 mod fragments;
 mod long_dhcp;
 mod operation;
@@ -24,13 +25,14 @@ mod virtio;
 
 use crate::memory::OutOfMemory;
 use crate::port;
-use crate::process::UserThread;
+use crate::process::{Process, UserThread};
 use crate::scheduler::{self, WaitFor, ticks};
 use crate::sync::Mutex;
 use crate::time;
 pub use afd::Afd;
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
+use alloc::string::String;
 use alloc::vec::Vec;
 use comun::nt::{
     ConnectionInformation, Endpoint, NetworkInformation, NetworkSettings, SocketInformation,
@@ -42,6 +44,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 pub use counters::read as counters;
 use dhcp::Dhcp;
 use e1000::E1000;
+use firewall::{Asked, Firewall, Traffic};
 use fragments::{Added, Fragments};
 use long_dhcp::LongDhcp;
 use options::Options;
@@ -131,6 +134,9 @@ struct Entry {
     is_accepted: bool,
     /// The process that has opened it.
     owner: u64,
+    /// And its path, for the firewall.
+    program: String,
+    asked: Asked,
     created: i64,
 }
 
@@ -226,6 +232,7 @@ struct Incoming {
 
 struct Stack {
     link: Link,
+    firewall: Firewall,
     dhcp: Dhcp,
     long_dhcp: LongDhcp,
     fragments: Fragments,
@@ -269,7 +276,9 @@ fn find_card() -> core::result::Result<Option<Box<dyn Nic>>, OutOfMemory> {
 pub fn init() -> core::result::Result<Option<Mac>, OutOfMemory> {
     let nic = find_card()?;
     let mac = nic.as_ref().map(|nic| nic.mac());
-    *STACK.lock() = Some(Stack::new(nic));
+    let mut stack = Stack::new(nic);
+    stack.firewall = firewall::restore();
+    *STACK.lock() = Some(stack);
     scheduler::spawn("red", PRIORITY, || {
         loop {
             if let Some(stack) = &mut *STACK.lock() {
@@ -295,6 +304,7 @@ impl Stack {
     fn new(nic: Option<Box<dyn Nic>>) -> Self {
         Self {
             link: Link::new(nic),
+            firewall: Firewall::off(),
             dhcp: Dhcp::new(random::next() as u32),
             long_dhcp: LongDhcp::new(),
             fragments: Fragments::new(),
@@ -398,7 +408,7 @@ impl Stack {
                     let is_foreign =
                         |packet: &Packet| !packet.from.is_loopback() && !packet.to.is_loopback();
                     if let Some(packet) = packet.filter(is_foreign) {
-                        self.receive(&packet);
+                        self.receive(&packet, true);
                     }
                 }
                 _ => {}
@@ -441,7 +451,7 @@ impl Stack {
                 fresh = true;
                 if let Some(packet) = Packet::parse(&data) {
                     counters::add(packet.to, counter::RECEIVED);
-                    self.receive(&packet);
+                    self.receive(&packet, false);
                 }
             }
             if !fresh {
@@ -458,7 +468,8 @@ impl Stack {
         }
     }
 
-    fn receive(&mut self, packet: &Packet) {
+    /// `is_foreign`: it has come through the card.
+    fn receive(&mut self, packet: &Packet, is_foreign: bool) {
         self.deliver_raw(packet);
         let fate = match packet.protocol {
             _ if !self.link.accepts(packet.to) => counter::FOREIGN,
@@ -467,18 +478,18 @@ impl Stack {
         };
         counters::add(packet.to, fate);
         match packet.protocol {
-            UDP => self.receive_udp(packet),
-            ICMP6 if packet.to.is_ipv6() => self.receive_long_icmp(packet),
+            UDP => self.receive_udp(packet, is_foreign),
+            ICMP6 if packet.to.is_ipv6() => self.receive_long_icmp(packet, is_foreign),
             // A router wants to know from which groups traffic is wanted.
             IGMP if packet.data.first() == Some(&0x11) => self.link.report_groups(false),
             _ if !self.link.is_here(packet.to) => {}
-            TCP => self.receive_tcp(packet),
-            ICMP => self.receive_icmp(packet),
+            TCP => self.receive_tcp(packet, is_foreign),
+            ICMP => self.receive_icmp(packet, is_foreign),
             _ => {}
         }
     }
 
-    fn receive_icmp(&mut self, packet: &Packet) {
+    fn receive_icmp(&mut self, packet: &Packet, is_foreign: bool) {
         const ANSWER: u8 = 0;
         const UNREACHABLE: u8 = 3;
         const TOO_BIG: u8 = 4;
@@ -512,7 +523,7 @@ impl Stack {
                 }
             }
         }
-        if kind == ECHO {
+        if kind == ECHO && self.answers_echo(packet, is_foreign) {
             let mut answer = packet.data.to_vec();
             answer[..4].fill(0);
             let sum = packet::checksum(&[&answer]);
@@ -523,7 +534,7 @@ impl Stack {
         }
     }
 
-    fn receive_long_icmp(&mut self, packet: &Packet) {
+    fn receive_long_icmp(&mut self, packet: &Packet, is_foreign: bool) {
         const UNREACHABLE: u8 = 1;
         const TOO_BIG: u8 = 2;
         const TOO_FAR: u8 = 3;
@@ -559,6 +570,7 @@ impl Stack {
                     self.shrink(to.into());
                 }
             }
+            LONG_ECHO if !self.answers_echo(packet, is_foreign) => {}
             LONG_ECHO => {
                 // Whoever asks a group is answered with the machine's own address.
                 let from = match self.link.is_here(packet.to) {
@@ -572,6 +584,18 @@ impl Stack {
             discovery::GROUP_QUERY => self.link.report_groups(true),
             _ => discovery::receive(&mut self.link, packet),
         }
+    }
+
+    /// Does the firewall let it answer an echo?
+    fn answers_echo(&mut self, packet: &Packet, is_foreign: bool) -> bool {
+        !is_foreign
+            || self.filter(&Traffic {
+                is_outbound: false,
+                program: "",
+                protocol: firewall::icmp(packet.from),
+                local: SocketAddr::new(packet.to, 0),
+                peer: SocketAddr::new(packet.from, 0),
+            })
     }
 
     /// The connections with that machine have to use smaller packets.
@@ -682,7 +706,7 @@ impl Stack {
         self.link.send(from, to.ip(), ICMP, way, &parts);
     }
 
-    fn receive_udp(&mut self, packet: &Packet) {
+    fn receive_udp(&mut self, packet: &Packet, is_foreign: bool) {
         if packet.data.len() < 8 {
             return counters::add(packet.to, counter::BAD_DATAGRAMS);
         }
@@ -709,8 +733,9 @@ impl Stack {
             return self.long_dhcp.receive(&mut self.link, data);
         }
         let from = SocketAddr::new(packet.from, from);
-        let mut is_known = false;
-        for entry in self.sockets.values_mut() {
+        let local = SocketAddr::new(packet.to, to);
+        let mut listeners = Vec::new();
+        for (&id, entry) in &self.sockets {
             // Broadcasts do not reach those who only listen inside here, nor does group traffic
             // reach those who have not asked for it.
             let reaches = match packet.to.is_multicast() {
@@ -728,8 +753,21 @@ impl Stack {
                 && *class == Class::Datagrams
                 && peer.is_none_or(|peer| peer == from)
             {
-                is_known = true;
-                entry.push(Message {
+                listeners.push(id);
+            }
+        }
+        if listeners.is_empty() {
+            counters::add(packet.to, counter::NO_PORT);
+            let protocol = comun::firewall::UDP;
+            if !is_foreign || self.answers_nobody(protocol, local, from) {
+                self.refuse_datagram(packet);
+            }
+            return;
+        }
+        counters::add(packet.to, counter::DATAGRAMS);
+        for id in listeners {
+            if !is_foreign || self.lets_datagram_in(id, local, from) {
+                self.entry(id).0.push(Message {
                     from,
                     to: packet.to,
                     hops: packet.hops,
@@ -737,15 +775,9 @@ impl Stack {
                 });
             }
         }
-        if is_known {
-            counters::add(packet.to, counter::DATAGRAMS);
-        } else {
-            counters::add(packet.to, counter::NO_PORT);
-            self.refuse_datagram(packet);
-        }
     }
 
-    fn receive_tcp(&mut self, packet: &Packet) {
+    fn receive_tcp(&mut self, packet: &Packet, is_foreign: bool) {
         counters::add(packet.to, counter::SEGMENTS);
         let Some(segment) = Segment::parse(packet.data).filter(|_| packet.is_intact()) else {
             return counters::add(packet.to, counter::BAD_SEGMENTS);
@@ -759,12 +791,30 @@ impl Stack {
         }
         match self.listener(local).filter(|_| segment.is_request()) {
             Some(listener) => {
+                if is_foreign {
+                    let program = self.entry(listener).0.program.clone();
+                    let traffic = Traffic {
+                        is_outbound: false,
+                        program: &program,
+                        protocol: comun::firewall::TCP,
+                        local,
+                        peer,
+                    };
+                    // Without an answer, it does not know that there is something here.
+                    if !self.filter(&traffic) {
+                        return;
+                    }
+                }
                 let sequence = random::next() as u32;
                 let mut tcp = Tcp::accept(&mut self.link, local, peer, &segment, sequence);
                 tcp.hops = self.entry(listener).0.options.hops;
                 let tcp = Box::new(tcp);
                 self.incoming.push(Incoming { listener, tcp });
             }
+            // Nor that there is nothing.
+            None if is_foreign
+                && segment.is_request()
+                && !self.answers_nobody(comun::firewall::TCP, local, peer) => {}
             None => segment.refuse(&mut self.link, local.ip(), peer),
         }
     }
@@ -816,6 +866,8 @@ impl Stack {
             options: Options::NORMAL,
             is_accepted: false,
             owner,
+            program: String::new(),
+            asked: Asked::default(),
             created: time::now(),
         };
         self.sockets.insert(id, entry);
@@ -901,6 +953,10 @@ impl Stack {
         }
         let is_reachable = self.link.reaches(to.ip())?;
         self.assign_port(id)?;
+        // A datagram socket only says whom it will talk to: it is looked at when it does.
+        if matches!(self.entry(id).0.kind, Kind::Idle) {
+            self.check_outbound(id, to)?;
+        }
         let (entry, link) = self.entry(id);
         match &mut entry.kind {
             Kind::Udp { .. } if !is_reachable => Ok(None),
@@ -950,6 +1006,10 @@ impl Stack {
                 return Err(Status::INVALID_BUFFER_SIZE);
             }
             let port = self.assign_port(id)?;
+            self.check_outbound(id, to)?;
+            if class == Class::Datagrams {
+                self.note_asked(id, to);
+            }
             match class {
                 Class::Echoes => self.send_echo(port, to, way, data),
                 Class::Datagrams => self.link.send_udp(port, to, way, data),
@@ -1207,7 +1267,7 @@ pub fn connections() -> Vec<ConnectionInformation> {
 }
 
 impl Socket {
-    pub fn open(kind: u32, owner: u64) -> Result<Self> {
+    pub fn open(kind: u32, owner: &Process) -> Result<Self> {
         let family = match kind & network::LONG {
             0 => Family::Short,
             _ => Family::Long,
@@ -1226,7 +1286,9 @@ impl Socket {
         });
         let mut stack = STACK.lock();
         let stack = stack.as_mut().ok_or(Status::NETWORK_UNREACHABLE)?;
-        Ok(Self::with(stack.add(kind, family, owner)))
+        let id = stack.add(kind, family, owner.id);
+        stack.entry(id).0.program = owner.path.clone();
+        Ok(Self::with(id))
     }
 
     fn with(id: u64) -> Self {
@@ -1303,6 +1365,7 @@ impl Socket {
             };
             let family = stack.entry(self.id).0.family;
             let id = stack.add(Kind::Idle, family, owner);
+            stack.entry(id).0.program = thread.process.path.clone();
             let peer = stack.give(at, id);
             Ok(Some((Self::with(id), peer)))
         })

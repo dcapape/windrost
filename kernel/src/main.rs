@@ -33,6 +33,7 @@ mod power;
 mod process;
 mod scheduler;
 mod section;
+mod security;
 mod serial;
 mod sound;
 mod stack;

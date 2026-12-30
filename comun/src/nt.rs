@@ -105,6 +105,9 @@ pub mod syscall {
     pub const FLUSH_VIRTUAL_MEMORY: u32 = 91;
     pub const SET_SYSTEM_TIME: u32 = 92;
     pub const SET_NETWORK: u32 = 93;
+    // The firewall. On Windows, requests to a service.
+    pub const QUERY_FIREWALL: u32 = 120;
+    pub const SET_FIREWALL: u32 = 121;
 
     // Sound. On Windows these are requests to the drivers and to the audio service.
     pub const CREATE_SOUND: u32 = 94;
@@ -115,12 +118,14 @@ pub mod syscall {
     pub const CREATE_RECORDING: u32 = 102;
     pub const READ_SOUND: u32 = 103;
 
-    pub const NETWORK_COUNTERS: u32 = 104;
+    pub const NETWORK_COUNTERS: u32 = 122;
 
     // Bluetooth. On Windows, also requests to its driver.
     pub const CONTROL_BLUETOOTH: u32 = 99;
     pub const QUERY_BLUETOOTH: u32 = 100;
     pub const LIST_BLUETOOTH: u32 = 101;
+
+    pub const TOKEN_CONTROL: u32 = 104;
 
     // Ventanas.
     pub const WINDOW_CONTROL: u32 = 70;
@@ -178,6 +183,8 @@ impl Status {
     pub const INVALID_DEVICE_REQUEST: Self = Self(0xC000_0010);
     pub const ILLEGAL_INSTRUCTION: Self = Self(0xC000_001D);
     pub const ACCESS_DENIED: Self = Self(0xC000_0022);
+    pub const PRIVILEGE_NOT_HELD: Self = Self(0xC000_0061);
+    pub const NO_TOKEN: Self = Self(0xC000_007C);
     pub const QUOTA_EXCEEDED: Self = Self(0xC000_0044);
     pub const COMMITMENT_LIMIT: Self = Self(0xC000_012D);
     pub const PROCESS_NOT_IN_JOB: Self = Self(0x0000_0123);
@@ -290,6 +297,100 @@ pub mod object {
     pub const SECTION: u32 = 5;
     /// Attribute of `ObjectAttributes`: child processes receive it.
     pub const INHERIT: u32 = 2;
+}
+
+/// Integrity levels, the last number of their `S-1-16-…`.
+pub mod integrity {
+    pub const LOW: u32 = 0x1000;
+    pub const MEDIUM: u32 = 0x2000;
+    pub const HIGH: u32 = 0x3000;
+    pub const SYSTEM: u32 = 0x4000;
+}
+
+/// What a handle lets its owner do.
+pub mod rights {
+    pub const READ_CONTROL: u32 = 0x2_0000;
+    pub const SYNCHRONIZE: u32 = 0x10_0000;
+    pub const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
+    pub const GENERIC_ALL: u32 = 1 << 28;
+    pub const GENERIC_EXECUTE: u32 = 1 << 29;
+    pub const GENERIC_WRITE: u32 = 1 << 30;
+    pub const GENERIC_READ: u32 = 1 << 31;
+    pub const GENERIC: u32 = 0xF << 28;
+    /// Those of whoever creates an object.
+    pub const EVERYTHING: u32 = u32::MAX;
+
+    pub mod process {
+        pub const TERMINATE: u32 = 1;
+        pub const MEMORY: u32 = 8;
+        pub const READ_MEMORY: u32 = 0x10;
+        pub const WRITE_MEMORY: u32 = 0x20;
+        pub const DUPLICATE_HANDLES: u32 = 0x40;
+        pub const CREATE_PROCESS: u32 = 0x80;
+        pub const SET_QUOTA: u32 = 0x100;
+        pub const SET: u32 = 0x200;
+        pub const QUERY: u32 = 0x400;
+        pub const SUSPEND: u32 = 0x800;
+        pub const QUERY_LIMITED: u32 = 0x1000;
+        pub const SET_LIMITED: u32 = 0x2000;
+    }
+
+    pub mod thread {
+        pub const TERMINATE: u32 = 1;
+        pub const SUSPEND: u32 = 2;
+        pub const GET_CONTEXT: u32 = 8;
+        pub const SET_CONTEXT: u32 = 0x10;
+        pub const SET: u32 = 0x20;
+        pub const QUERY: u32 = 0x40;
+        pub const SET_TOKEN: u32 = 0x80;
+        pub const SET_LIMITED: u32 = 0x400;
+        pub const QUERY_LIMITED: u32 = 0x800;
+    }
+
+    pub mod token {
+        pub const ASSIGN: u32 = 1;
+        pub const DUPLICATE: u32 = 2;
+        pub const IMPERSONATE: u32 = 4;
+        pub const QUERY: u32 = 8;
+        pub const ADJUST_DEFAULT: u32 = 0x80;
+    }
+
+    pub mod job {
+        pub const ASSIGN: u32 = 1;
+        pub const SET: u32 = 2;
+        pub const QUERY: u32 = 4;
+        pub const TERMINATE: u32 = 8;
+    }
+
+    /// Changing the state of an event, of a semaphore or of a timer.
+    pub const MODIFY: u32 = 2;
+
+    pub mod section {
+        pub const WRITE: u32 = 2;
+        pub const READ: u32 = 4;
+    }
+}
+
+/// Operations of `TOKEN_CONTROL`, specific to mi-os. The first argument is the operation, and the
+/// second, the object.
+pub mod token {
+    /// (process, access, *token)
+    pub const OPEN_PROCESS: u32 = 0;
+    /// (thread, access, *token). Fails if the thread has not taken any.
+    pub const OPEN_THREAD: u32 = 1;
+    /// (token, access, *copy)
+    pub const DUPLICATE: u32 = 2;
+    /// (token, *level)
+    pub const GET_LEVEL: u32 = 3;
+    /// (token, level). It can only go down.
+    pub const SET_LEVEL: u32 = 4;
+    /// (thread, token or zero for that of its process)
+    pub const SET_THREAD: u32 = 5;
+
+    /// Handles that nobody has to open.
+    pub const OF_PROCESS: u64 = -4_i64 as u64;
+    pub const OF_THREAD: u64 = -5_i64 as u64;
+    pub const IN_USE: u64 = -6_i64 as u64;
 }
 
 /// What a sound stream is told, or the card if there is no handle.
@@ -1940,6 +2041,8 @@ pub struct NewProcess {
     /// The jobs it is born in, besides those of its creator.
     pub jobs: *const u64,
     pub job_count: u64,
+    /// The credentials it runs with, or zero for those of its creator.
+    pub token: u64,
 }
 
 impl NewProcess {

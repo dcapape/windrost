@@ -190,11 +190,6 @@ impl Data {
         (high as i64) << 32 | low as i64
     }
 
-    pub fn not_after(&self) -> i64 {
-        let [low, high] = self.info.not_after;
-        (high as i64) << 32 | low as i64
-    }
-
     /// Whether it can sign others, with that many authorities between it and the last one.
     pub fn is_authority(&self, between: usize) -> bool {
         let Some(limits) = self.extension("2.5.29.19") else {
@@ -227,6 +222,16 @@ impl Data {
     /// The issuer is itself, or so it says: the signature is still to be checked.
     pub fn is_self_issued(&self) -> bool {
         self.field(self.info.issuer) == self.field(self.info.subject)
+    }
+
+    pub fn not_after(&self) -> i64 {
+        let [low, high] = self.info.not_after;
+        (high as i64) << 32 | low as i64
+    }
+
+    /// From the most significant byte to the least, as it is written.
+    pub fn serial(&self) -> Vec<u8> {
+        self._serial.iter().rev().copied().collect()
     }
 
     pub fn issuer(&self) -> &[u8] {

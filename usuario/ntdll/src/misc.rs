@@ -181,7 +181,7 @@ answers! {
     Status::NOT_SUPPORTED => {
         NtQueryDirectoryObject NtQuerySymbolicLinkObject NtCreateDirectoryObject
         NtCreateSymbolicLinkObject NtGetNextThread NtGetNextProcess NtCreateToken
-        NtSetInformationToken NtDuplicateToken NtPrivilegeCheck NtQuerySecurityAttributesToken
+        NtDuplicateToken NtPrivilegeCheck NtQuerySecurityAttributesToken
         NtCreateTransaction NtCommitTransaction NtRollbackTransaction NtPowerInformation
         NtAlpcAcceptConnectPort NtAlpcCreatePort NtAlpcDisconnectPort NtAlpcQueryInformation
         NtAlpcImpersonateClientOfPort NtAlpcSendWaitReceivePort NtNotifyChangeMultipleKeys

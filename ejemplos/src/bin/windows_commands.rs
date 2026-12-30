@@ -279,13 +279,13 @@ const LINES: &[(&str, i32, &str)] = &[
     (
         "certutil -verify bueno.der intermedio.der",
         0,
-        "…dwErrorStatus = 0x0\n…CertContext[0][2]:…End Entity certificate…",
+        "…dwErrorStatus = 0x40\n…CertContext[0][2]:…Revocation check skipped…End Entity certificate…",
     ),
     ("certutil -verify raiz.der", 0, "…Cert is a CA certificate…"),
     (
         "certutil -addstore CA intermedio.der & certutil -verify bueno.der",
         0,
-        "CA \"Intermediate…added to store.…dwErrorStatus = 0x0\n…",
+        "CA \"Intermediate…added to store.…dwErrorStatus = 0x40\n…",
     ),
     (
         "certutil -addstore Disallowed bueno.der >nul & certutil -verify bueno.der & certutil -delstore Disallowed bueno.example",

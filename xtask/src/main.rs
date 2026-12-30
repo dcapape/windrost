@@ -110,6 +110,8 @@ const TOOLS: &str = "utiles";
 const OTHER_TOOLS: [&str; 3] = ["curl", "tar-mios", "ntfind"];
 /// And the registry editor, which on Windows is not in `System32`.
 const EDITOR: &str = "regedit";
+/// The rules of the firewall.
+const FIREWALL: &str = "firewall";
 /// The folders window, which is with it.
 const EXPLORER: &str = "explorer";
 /// What `.wav` files are opened with.
@@ -132,7 +134,7 @@ const PROGRAM_FILES: &str = r"C:\Program Files";
 const RUSTYARD: &str = r"C:\Program Files\Rustyard";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 139] = [
+const PROGRAMS: [(&str, &str); 143] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -195,6 +197,7 @@ const PROGRAMS: [(&str, &str); 139] = [
     ("netsh.exe", SYSTEM),
     ("ipconfig.exe", SYSTEM),
     ("regedit.exe", WINDOWS_FOLDER),
+    ("firewall.exe", SYSTEM),
     ("explorer.exe", WINDOWS_FOLDER),
     ("player.exe", SYSTEM),
     ("msiexec.exe", SYSTEM),
@@ -240,6 +243,7 @@ const PROGRAMS: [(&str, &str); 139] = [
     ("apagado.exe", TESTS),
     ("extras.exe", TESTS),
     ("registro.exe", TESTS),
+    ("cortafuegos.exe", TESTS),
     ("paquetes.exe", TESTS),
     ("permisos.exe", TESTS),
     ("nombres.exe", TESTS),
@@ -251,6 +255,8 @@ const PROGRAMS: [(&str, &str); 139] = [
     ("msvcp.exe", TESTS),
     ("avx.exe", TESTS),
     ("trabajos.exe", TESTS),
+    ("confinado.exe", TESTS),
+    ("revocacion.exe", TESTS),
     ("vigilancia.exe", TESTS),
     ("tzutil.exe", SYSTEM),
     ("zona.exe", TESTS),
@@ -282,9 +288,10 @@ const VULKAN_LIBRARY: (&str, &str) = ("vulkan_1.dll", "vulkan-1.dll");
 /// `limpiar`.
 /// `mkdir` and `rmdir`, which coreutils provides, are missing; inside `cmd` they are the Windows
 /// ones.
-const ORDER_NAMES: [&str; 21] = [
+const ORDER_NAMES: [&str; 22] = [
     "autoria", "clear", "cls", "copy", "del", "dir", "erase", "limpiar", "md", "move", "notepad",
-    "rd", "ren", "rename", "taskkill", "tasklist", "taskmgr", "type", "ver", "where", "winget",
+    "rd", "ren", "rename", "runas", "taskkill", "tasklist", "taskmgr", "type", "ver", "where",
+    "winget",
 ];
 
 /// The commands of `utiles.exe` and those of `redes.exe`.
@@ -390,6 +397,12 @@ const TYPES_OUTPUT: &str = include_str!("tipos.txt");
 /// The jobs (`CreateJobObject`), compared with what Windows answered.
 const JOBS: &str = "jobs";
 const JOBS_OUTPUT: &str = include_str!("trabajos.txt");
+/// What the programs with fewer rights can and cannot do.
+const CONFINED: &str = "confined";
+const CONFINED_OUTPUT: &str = include_str!("confinado.txt");
+/// Certificates that have been withdrawn and signed programs.
+const REVOKED: &str = "revoked";
+const REVOKED_OUTPUT: &str = include_str!("revocacion.txt");
 /// `ITextDocument`, compared with what Windows answered.
 const MODEL: &str = "model";
 const MODEL_OUTPUT: &str = include_str!("modelo.txt");
@@ -995,7 +1008,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         EXAMPLES, SCP, EXPLORER, PLAYER, INSTALLER, SIGN_IN, VIDEO[0], VIDEO[1],
     ];
     build(&ordinary, &with_startup, "unwind")?.map_err(failed)?;
-    let mut commands = vec![ORDERS, EDITOR, TOOLS];
+    let mut commands = vec![ORDERS, EDITOR, FIREWALL, TOOLS];
     commands.extend(OTHER_TOOLS);
     build(&commands, &[], "unwind")?.map_err(failed)?;
     let install = |(name, folder): &(&str, &str)| {
@@ -1413,7 +1426,7 @@ fn sanderling() -> Result<Vec<Installed>> {
 
 /// What the Start menu shows of the programs that come with mi-os, besides the media player and the
 /// web browser. The names are those that the desktop gives them, so that they do not appear twice.
-const START_PROGRAMS: [(&str, &str); 7] = [
+const START_PROGRAMS: [(&str, &str); 8] = [
     ("Archivos", r"C:\Windows\explorer.exe"),
     ("Terminal", r"C:\Windows\System32\consola.exe"),
     ("Bloc de notas", r"C:\Windows\System32\notepad.exe"),
@@ -1423,6 +1436,7 @@ const START_PROGRAMS: [(&str, &str); 7] = [
         r"C:\Windows\System32\taskmgr.exe",
     ),
     ("Editor del registro", r"C:\Windows\regedit.exe"),
+    ("Firewall", r"C:\Windows\System32\firewall.exe"),
     ("Rustyard", r"C:\Program Files\Rustyard\rustyard.exe"),
 ];
 
@@ -1800,7 +1814,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 126] = [
+const SCENARIOS: [Scenario; 129] = [
     Scenario {
         name: MEMORY_UNTOUCHED,
         firmware: Firmware::Bios,
@@ -1919,6 +1933,26 @@ const SCENARIOS: [Scenario; 126] = [
         expected: &["frenado: true", PROGRAMS_DONE],
     },
     Scenario {
+        name: CONFINED,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\confinado.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        // The rest is checked by `compare_saved`.
+        expected: &["-- fin", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: REVOKED,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\revocacion.exe",
+        disk: true,
+        network: true,
+        keys: &[],
+        // The rest is checked by `compare_saved`.
+        expected: &["confianza de lo de Microsoft: 0x0", PROGRAMS_DONE],
+    },
+    Scenario {
         name: MODEL,
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\enriquecido.exe compare modelo;C:\Pruebas\enriquecido.exe compare modelo2;C:\Pruebas\enriquecido.exe compare servicios",
@@ -1967,6 +2001,31 @@ const SCENARIOS: [Scenario; 126] = [
             "mi-os-regedit\\Omega\n| creación: <2026> C:\\Pruebas\\registro.exe  MI-OS\\usuario\n| último cambio: <2026> C:\\Windows\\regedit.exe",
             r#"de vuelta: (["Beta", "Delta", "Omega"], 259) ([("Bytes", 3, 4), ("Nombre", 1, 18), ("Número", 4, 4), ("Varios", 7, 18)], 259)"#,
             r#"importado: ["Beta", "Delta", "Omega"]"#,
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: "firewall",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\cortafuegos.exe",
+        disk: true,
+        network: true,
+        keys: &[(
+            "firewall abierto",
+            "<foto firewall-abierto><ctrl+n>Juego<alt+l>7777<foto firewall-nueva><intro><foto firewall-reglas><alt+f4>",
+        )],
+        expected: &[
+            "propio: None",
+            "añadir: Aceptar",
+            "prohibido: Some(10013)",
+            "anotado: true",
+            "sin la regla se prohíbe: false",
+            "quitar: Reglas eliminadas: 1.",
+            "en-US, es-ES: Turn the firewall off",
+            "es-ES, en-US: Desactivar el firewall",
+            "firewall cerrado: exit code: 0",
+            "Nombre de regla:                      Juego",
+            "Puerto local:                         7777",
             PROGRAMS_DONE,
         ],
     },
@@ -4887,6 +4946,12 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     }
     if scenario.name == JOBS {
         compare_saved(folder, JOBS, "trabajos.exe", JOBS_OUTPUT)?;
+    }
+    if scenario.name == CONFINED {
+        compare_saved(folder, CONFINED, "confinado.exe", CONFINED_OUTPUT)?;
+    }
+    if scenario.name == REVOKED {
+        compare_saved(folder, REVOKED, "revocacion.exe", REVOKED_OUTPUT)?;
     }
     if scenario.name == MODEL {
         compare_saved(

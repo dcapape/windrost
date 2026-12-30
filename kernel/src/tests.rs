@@ -7,7 +7,7 @@ use crate::arch::processor;
 use crate::fs::{self, OpenFile, OpenOptions, setup};
 use crate::host::Follower;
 use crate::limine;
-use crate::memory::user::AddressSpace;
+use crate::memory::user::{AddressSpace, Scatter};
 use crate::memory::{PAGE_SIZE, SCRATCH_BASE, frames, heap, paging, phys_to_virt};
 use crate::pe::Image;
 use crate::println;
@@ -22,6 +22,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::nt::{Status, file, memory};
+use comun::random;
 use core::arch::asm;
 use core::hint::black_box;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -64,12 +65,13 @@ pub fn run(command: &str) {
 pub type Test = (&'static str, fn());
 
 // Independent groups: each one is tested in a different machine, at the same time.
-const KERNEL: [Test; 17] = [
+const KERNEL: [Test; 19] = [
     ("excepciones", exceptions),
     ("marcos", physical_frames),
     ("paginación", page_tables),
     ("montón", heap_allocations),
     ("montón: huecos", heap_reuse),
+    ("números al azar", random_numbers),
     ("reloj", clock),
     ("espera", sleep),
     ("expropiación", || on_first_processor(preemption)),
@@ -82,11 +84,13 @@ const KERNEL: [Test; 17] = [
     ("rutas", crate::net::tests::routes),
     ("páginas de códigos", crate::console::pages::check),
     ("paquetes partidos", crate::net::tests::pieces),
+    ("firewall", crate::net::tests::firewall),
 ];
-const USER: [Test; 5] = [
+const USER: [Test; 6] = [
     ("modo usuario", user_mode),
     ("registros de usuario", user_registers),
     ("cargador PE", pe_loader),
+    ("direcciones al azar", scattered_addresses),
     ("PE dañados", damaged_images),
     ("programas", programs),
 ];
@@ -387,7 +391,7 @@ fn recurse(depth: u64) -> u64 {
 
 /// Runs machine code in user mode, in a process of its own.
 pub fn start_code(code: &[u8], argument: u64) -> Arc<Process> {
-    let mut space = AddressSpace::new().unwrap();
+    let mut space = AddressSpace::new(Scatter::None).unwrap();
     let mut allocate = |protection| {
         let (base, size) = space.reserve(None, 0x4000).unwrap();
         // The first page of each area is left without memory.
@@ -572,14 +576,14 @@ fn module(name: &str) -> &'static [u8] {
 }
 
 /// Loads a program that uses no DLL and waits for it to end.
-fn run_image(file: &[u8], occupy_preferred_base: bool) -> Status {
-    let mut space = AddressSpace::new().unwrap();
+fn run_image(file: &[u8], occupy_its_place: bool) -> Status {
+    let mut space = AddressSpace::new(Scatter::None).unwrap();
     let image = Image::parse(file).unwrap();
-    if occupy_preferred_base {
-        space.reserve(Some(0x1_4000_0000), 1).unwrap();
+    if occupy_its_place {
+        space.reserve(Some(image.base()), 1).unwrap();
     }
     let mapped = image.map(&mut space).unwrap();
-    assert_eq!(mapped.relocated, occupy_preferred_base);
+    assert_eq!(mapped.relocated, occupy_its_place);
     let (_, stack_top) = space.reserve_stack(0).unwrap();
     let process = Arc::new(Process::new("minimo.exe", space));
     let entry = UserEntry {
@@ -596,6 +600,64 @@ fn pe_loader() {
     let file = module("minimo.exe");
     assert_eq!(run_image(file, false), Status(42));
     assert_eq!(run_image(file, true), Status(42));
+}
+
+/// Nothing is where it was the last time, and nothing steps on anything else.
+fn scattered_addresses() {
+    const COUNT: usize = 64;
+    let file = module("minimo.exe");
+    let images: Vec<_> = (0..COUNT).map(|_| Image::parse(file).unwrap()).collect();
+    let mut bases: Vec<u64> = images.iter().map(|image| image.base()).collect();
+    bases.sort_unstable();
+    assert!(bases.iter().all(|&base| base >= 0x7FF0_0000_0000));
+    assert!(bases.windows(2).all(|pair| pair[1] - pair[0] >= 0x1_0000));
+    let spread = bases[COUNT - 1] - bases[0];
+    assert!(spread > 0x4_0000_0000, "todas en {spread:#x}");
+
+    let place = |scatter| {
+        let mut space = AddressSpace::new(scatter).unwrap();
+        let first = space.reserve(None, 0x1000).unwrap().0;
+        assert_eq!(space.reserve(None, 0x1000).unwrap().0, first + 0x1_0000);
+        (first, space.reserve_stack(0).unwrap().0)
+    };
+    // A program that does not say it can cope with it finds everything as always.
+    assert_eq!(place(Scatter::None), (0x1_0000, 0x3_0000));
+    assert!(place(Scatter::Low).1 < 0x200_0000);
+    let mut places: Vec<u64> = (0..COUNT)
+        .flat_map(|_| <[u64; 2]>::from(place(Scatter::Wide)))
+        .collect();
+    assert!(places.iter().all(|&at| at >> 40 == 1));
+    places.sort_unstable();
+    places.dedup();
+    // Of 128 among 16 million, two may coincide, but not many.
+    assert!(places.len() > 2 * COUNT - 4, "{}", places.len());
+}
+
+/// What is used when the CPU gives no random numbers, against the example in section 2.3.2 of
+/// RFC 8439, and that what it gives changes.
+fn random_numbers() {
+    let key =
+        core::array::from_fn(|i| u64::from_le_bytes(core::array::from_fn(|j| (i * 8 + j) as u8)));
+    let block = random::block(&key, [1, 0x0900_0000, 0x4A00_0000, 0]);
+    let start = [
+        0x10, 0xF1, 0xE7, 0xE4, 0xD1, 0x3B, 0x59, 0x15, 0x50, 0x0F, 0xDD, 0x1F, 0xA3, 0x20, 0x71,
+        0xC4,
+    ];
+    let end = [
+        0xB5, 0x12, 0x9C, 0xD1, 0xDE, 0x16, 0x4E, 0xB9, 0xCB, 0xD0, 0x83, 0xE8, 0xA2, 0x50, 0x3C,
+        0x4E,
+    ];
+    assert_eq!((&block[..16], &block[48..]), (&start[..], &end[..]));
+
+    let mut bytes = alloc::vec![0; 64 << 10];
+    random::software(&mut bytes);
+    let mut counts = [0_u32; 256];
+    bytes.iter().for_each(|&byte| counts[byte as usize] += 1);
+    // On average 256; the deviation is 16.
+    assert!(counts.iter().all(|count| (128..384).contains(count)));
+    let mut again = [[0; 32]; 2];
+    again.iter_mut().for_each(|bytes| random::software(bytes));
+    assert_ne!(again[0], again[1]);
 }
 
 /// Changes bytes at random: the loader may accept or reject the file, but it must never fail itself
@@ -622,8 +684,8 @@ fn damaged_images() {
             file[at] = next_random(&mut random) as u8;
         }
         if let Ok(image) = Image::parse(&file) {
-            let mut space = AddressSpace::new().unwrap();
-            space.reserve(Some(0x1_4000_0000), 1).unwrap();
+            let mut space = AddressSpace::new(Scatter::None).unwrap();
+            space.reserve(Some(image.base()), 1).unwrap();
             if let Ok(mapped) = image.map(&mut space) {
                 accepted += 1;
                 // What it contains is not read until someone looks at it.
@@ -1033,7 +1095,7 @@ fn shared_images() {
         space.read(base, &mut data).unwrap();
         data
     };
-    let mut spaces = [(); 2].map(|()| AddressSpace::new().unwrap());
+    let mut spaces = [(); 2].map(|()| AddressSpace::new(Scatter::None).unwrap());
     let image = open_image();
     assert!(Arc::ptr_eq(&image, &open_image()));
     let [first, second] = &mut spaces;
@@ -1061,8 +1123,11 @@ fn shared_images() {
     link(READ_WRITE).set_link(&link_to(NAME)).unwrap();
     create("atajo").write(Some(0), b"otra cosa").unwrap();
     link(file::DELETE).set_delete(true).unwrap();
-    let mut other = AddressSpace::new().unwrap();
-    let mapped = Image::parse(original).unwrap().map(&mut other).unwrap();
+    let mut other = AddressSpace::new(Scatter::None).unwrap();
+    let mut fresh = Image::parse(original).unwrap();
+    // At the same address, to be able to compare them.
+    Arc::get_mut(&mut fresh).unwrap().move_to(base);
+    let mapped = fresh.map(&mut other).unwrap();
     assert_eq!(mapped.base, base);
     for page in (base..base + mapped.size).step_by(PAGE_SIZE as usize) {
         let mut data = [[0; PAGE_SIZE as usize]; 2];
@@ -1074,7 +1139,7 @@ fn shared_images() {
     assert!(Image::open(&file).is_err());
     drop(file);
     delete(NAME).unwrap();
-    drop((spaces, other, image));
+    drop((spaces, other, image, fresh));
     assert!(available_frames() + 8 >= before);
 }
 

@@ -808,8 +808,12 @@ impl Library {
         }
     }
 
-    /// Checks one. The others may be in between.
-    fn check(&self, one: &Certificate, others: &[Certificate], verbose: bool) -> u32 {
+    /// Checks one, whose others may be in between. In detail, it also asks whoever issued them
+    /// whether they have been revoked.
+    fn check(&self, one: &Certificate, others: &[Certificate], in_detail: bool) -> u32 {
+        const REVOCATION_EXCEPT_ROOT: u32 = 0x4000_0000;
+        /// Not knowing whether they have been revoked is said, but is not a failure.
+        const IGNORE_UNKNOWN: u32 = 0xF00;
         const MEMORY: usize = 2;
         const BASE: usize = 1;
         const ALWAYS: u32 = 4;
@@ -823,12 +827,13 @@ impl Library {
             // Without asking for any usage.
             let parameters = [size_of::<[usize; 4]>(), 0, 0, 0];
             let now = ptr::null();
-            if (self.chain)(0, one.1, now, store, &parameters, 0, 0, &mut chain) == 0 {
+            let flags = if in_detail { REVOCATION_EXCEPT_ROOT } else { 0 };
+            if (self.chain)(0, one.1, now, store, &parameters, flags, 0, &mut chain) == 0 {
                 return last_error();
             }
             let parameters = PolicyParameters {
                 size: size_of::<PolicyParameters>() as u32,
-                flags: 0,
+                flags: IGNORE_UNKNOWN,
                 extra: 0,
             };
             let mut status = PolicyStatus {
@@ -838,7 +843,7 @@ impl Library {
             if (self.judge)(BASE, chain, &parameters, &mut status) == 0 {
                 return last_error();
             }
-            if verbose {
+            if in_detail {
                 self.show_chain(&*chain);
             }
             status.error
@@ -846,16 +851,21 @@ impl Library {
     }
 
     unsafe fn show_chain(&self, chain: &Chain) {
-        const NAMES: [(u32, &str); 10] = [
+        const REVOKED: u32 = 0x4;
+        const UNKNOWN: u32 = 0x40;
+        const OFFLINE: u32 = 0x100_0000;
+        const NAMES: [(u32, &str); 12] = [
             (0x1, "CERT_TRUST_IS_NOT_TIME_VALID"),
+            (REVOKED, "CERT_TRUST_IS_REVOKED"),
             (0x8, "CERT_TRUST_IS_NOT_SIGNATURE_VALID"),
             (0x10, "CERT_TRUST_IS_NOT_VALID_FOR_USAGE"),
             (0x20, "CERT_TRUST_IS_UNTRUSTED_ROOT"),
-            (0x40, "CERT_TRUST_REVOCATION_STATUS_UNKNOWN"),
+            (UNKNOWN, "CERT_TRUST_REVOCATION_STATUS_UNKNOWN"),
             (0x100, "CERT_TRUST_INVALID_EXTENSION"),
             (0x400, "CERT_TRUST_INVALID_BASIC_CONSTRAINTS"),
             (0x800, "CERT_TRUST_INVALID_NAME_CONSTRAINTS"),
             (0x1_0000, "CERT_TRUST_IS_PARTIAL_CHAIN"),
+            (OFFLINE, "CERT_TRUST_IS_OFFLINE_REVOCATION"),
             (0x400_0000, "CERT_TRUST_IS_EXPLICIT_DISTRUST"),
         ];
         say!("ChainContext.dwErrorStatus = {:#x}", chain.errors);
@@ -882,6 +892,17 @@ impl Library {
             }
         }
         say!("");
+        say!(
+            "{}",
+            match chain.errors {
+                errors if errors & REVOKED != 0 => "Revocation check: REVOKED",
+                errors if errors & OFFLINE != 0 =>
+                    "Revocation check skipped -- the server that knows it does not answer",
+                errors if errors & UNKNOWN != 0 =>
+                    "Revocation check skipped -- the certificate does not say who knows it",
+                _ => "Revocation check passed",
+            }
+        );
     }
 }
 
@@ -894,6 +915,7 @@ pub fn explained(code: u32) -> Option<(&'static str, &'static str)> {
             "-2146885623 CRYPT_E_NO_MATCH",
             "Cannot find the requested object.",
         ),
+        0x8009_2010 => ("-2146885616 CRYPT_E_REVOKED", "The certificate is revoked."),
         0x8009_6004 => (
             "-2146869244 TRUST_E_CERT_SIGNATURE",
             "The signature of the certificate cannot be verified.",
@@ -990,8 +1012,6 @@ impl Library {
                     true => say!("Cert is a CA certificate"),
                     false => say!("Cert is an End Entity certificate"),
                 }
-                // Better to say it than to let it be understood.
-                say!("Revocation was not checked: mi-os has no revocation lists");
                 if code != 0 {
                     return failed(code);
                 }

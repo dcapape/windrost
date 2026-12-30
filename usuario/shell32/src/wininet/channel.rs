@@ -218,6 +218,7 @@ fn certificate_error(status: u32) -> u32 {
     match status {
         0x800B_0101 => error::CERTIFICATE_DATE,
         0x800B_010F => error::CERTIFICATE_NAME,
+        0x8009_2010 => error::CERTIFICATE_REVOKED,
         _ => error::CERTIFICATE_AUTHORITY,
     }
 }
@@ -250,7 +251,7 @@ impl Channel {
 
     /// From now on, what is sent is encrypted for that server. `ignored` are the certificate errors
     /// that are forgiven.
-    pub fn encrypt(&mut self, host: &str, ignored: u32) -> Result {
+    pub fn encrypt(&mut self, host: &str, ignored: u32, checks_revocation: bool) -> Result {
         const OUTGOING: u32 = 2;
         const VERSION: u32 = 4;
         /// The certificate is checked here, where it is known what is forgiven.
@@ -361,7 +362,7 @@ impl Channel {
                 }
             }
         }
-        let problem = certificate_problem(&secure.context, &name, ignored);
+        let problem = certificate_problem(&secure.context, &name, ignored, checks_revocation);
         if problem != 0 {
             return Err(certificate_error(problem));
         }
@@ -458,12 +459,23 @@ impl Channel {
 crate::lazy::lazy! { c"crypt32.dll":
     fn CertFreeCertificateChain(chain: u64);
     fn CertFreeCertificateContext(certificate: u64) -> i32;
-    fn CertGetCertificateChain(engine: u64, certificate: u64, time: u64, more: u64, wanted: *const [u64; 4], flags: u32, reserved: u64, chain: *mut u64) -> i32;
+    fn CertGetCertificateChain(engine: u64, certificate: u64, time: u64, more: u64, wanted: *const [u64; 10], flags: u32, reserved: u64, chain: *mut u64) -> i32;
     fn CertVerifyCertificateChainPolicy(policy: usize, chain: u64, parameters: *const [u64; 2], status: *mut [u32; 6]) -> i32;
 }
 
-/// Zero if the server's certificate is valid, leaving aside what is forgiven.
-fn certificate_problem(context: &Handle, name: &[u16], ignored: u32) -> u32 {
+/// Zero if the server's certificate is valid, leaving aside what is forgiven. Not knowing whether it
+/// has been revoked always is, as in browsers.
+fn certificate_problem(
+    context: &Handle,
+    name: &[u16],
+    ignored: u32,
+    checks_revocation: bool,
+) -> u32 {
+    const CHAIN_EXCEPT_ROOT: u32 = 0x4000_0000;
+    const UNKNOWN_REVOCATION: u64 = 0xF00;
+    /// How long asking may take, in milliseconds, and where it goes in `CERT_CHAIN_PARA`.
+    const PATIENCE: u64 = 5_000;
+    const TIMEOUT: usize = 7;
     const REMOTE_CERTIFICATE: u32 = 0x53;
     const TLS_POLICY: usize = 4;
     const NOT_TRUSTED: u32 = 0x800B_010A;
@@ -485,8 +497,15 @@ fn certificate_problem(context: &Handle, name: &[u16], ignored: u32) -> u32 {
         name: name.as_ptr(),
     };
     // The structures start with their size; the rest stays at zero.
-    let wanted = [32u64, 0, 0, 0];
-    let parameters = [16u64, &raw const tls as u64];
+    let mut wanted = [0u64; 10];
+    wanted[0] = size_of_val(&wanted) as u64;
+    wanted[TIMEOUT] = PATIENCE;
+    let flags = if checks_revocation {
+        CHAIN_EXCEPT_ROOT
+    } else {
+        0
+    };
+    let parameters = [16 | UNKNOWN_REVOCATION << 32, &raw const tls as u64];
     let mut status = [24u32, NOT_TRUSTED, 0, 0, 0, 0];
     // SAFETY: everything lasts until the end, and what has been requested is freed.
     unsafe {
@@ -496,7 +515,7 @@ fn certificate_problem(context: &Handle, name: &[u16], ignored: u32) -> u32 {
             return NOT_TRUSTED;
         }
         let store = ((certificate as *const u8).add(STORE).cast::<u64>()).read_unaligned();
-        if CertGetCertificateChain(0, certificate, 0, store, &wanted, 0, 0, &mut chain) != 0 {
+        if CertGetCertificateChain(0, certificate, 0, store, &wanted, flags, 0, &mut chain) != 0 {
             CertVerifyCertificateChainPolicy(TLS_POLICY, chain, &parameters, &mut status);
             CertFreeCertificateChain(chain);
         }

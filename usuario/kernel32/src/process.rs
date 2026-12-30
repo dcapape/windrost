@@ -353,6 +353,26 @@ pub unsafe extern "system" fn CreateProcessW(
     startup: *const StartupInfo,
     result: *mut ProcessInformation,
 ) -> Bool {
+    unsafe {
+        create_with(
+            0, program, line, inherit, flags, variables, directory, startup, result,
+        )
+    }
+}
+
+/// With the credentials of `token`, or with those of this process if it is zero.
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn create_with(
+    token: u64,
+    program: *const u16,
+    line: *const u16,
+    inherit: Bool,
+    flags: u32,
+    variables: *const u16,
+    directory: *const u16,
+    startup: *const StartupInfo,
+    result: *mut ProcessInformation,
+) -> Bool {
     const SUSPENDED: u32 = 0x4;
     const UNICODE_ENVIRONMENT: u32 = 0x400;
     const USE_STANDARD: u32 = 0x100;
@@ -464,6 +484,7 @@ pub unsafe extern "system" fn CreateProcessW(
         handle_count: 0,
         jobs: ptr::null(),
         job_count: 0,
+        token,
     };
     if let Some((jobs, count)) = wanted.jobs {
         (request.jobs, request.job_count) = (jobs, count);
@@ -517,6 +538,7 @@ pub fn show_console(console: u32) {
         handle_count: 0,
         jobs: ptr::null(),
         job_count: 0,
+        token: 0,
     };
     // SAFETY: the texts last as long as the call, and the handles belong to this process.
     unsafe {

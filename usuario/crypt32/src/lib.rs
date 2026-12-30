@@ -9,8 +9,8 @@
 //!
 //! It also acts as `bcrypt.dll`, which is what programs use for encryption.
 //!
-//! It does not know whether a certificate has been revoked: whoever asks is told that it is not
-//! known.
+//! Whether a certificate has been revoked is looked up in the list of whoever issued it, if the
+//! program asks for it.
 
 #![no_std]
 #![allow(non_snake_case)]
@@ -34,6 +34,8 @@ mod functions;
 mod hash;
 mod keys;
 mod layout;
+#[path = "../../combase/src/lazy.rs"]
+mod lazy;
 mod memory;
 mod message;
 mod more;
@@ -42,6 +44,8 @@ mod oids;
 mod personal;
 mod property;
 mod protect;
+mod publisher;
+mod revoked;
 mod signed;
 mod store;
 mod system;

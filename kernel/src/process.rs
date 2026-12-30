@@ -8,6 +8,7 @@ use crate::memory::user::AddressSpace;
 use crate::object::HandleTable;
 use crate::pe::Image;
 use crate::scheduler::{self, UserEntry, WaitFor};
+use crate::security::Token;
 use crate::sync::{Mutex, SpinLock};
 use crate::time;
 use crate::wait::Mutant;
@@ -17,7 +18,7 @@ use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use comun::nt::{
     IoCounters, NewProcess, Peb, ProcessParameters, ProcessTimes, STILL_ACTIVE, Status, Teb,
-    UnicodeString, memory, priority, thread,
+    UnicodeString, integrity, memory, priority, thread,
 };
 use core::mem::size_of;
 use core::sync::atomic::{
@@ -59,6 +60,7 @@ pub struct Process {
     pub jobs: Mutex<Vec<Arc<Job>>>,
     /// It is one of them that has terminated it.
     pub ended_by_job: AtomicBool,
+    pub token: Arc<Token>,
     /// Stopped for a moment for spending more CPU than its share.
     frozen: AtomicBool,
 }
@@ -192,6 +194,8 @@ pub struct UserThread {
     pub usage: CpuUsage,
     /// Memory that is given back when the thread finishes: its stack and its TEB.
     regions: [Option<u64>; 2],
+    /// The credentials it has taken, if it does not use those of its process.
+    pub token: SpinLock<Option<Arc<Token>>>,
     /// Mutexes it holds.
     pub mutants: SpinLock<Vec<Arc<Mutant>>>,
     apcs: SpinLock<VecDeque<Apc>>,
@@ -243,8 +247,14 @@ impl Process {
             ended: AtomicBool::new(false),
             jobs: Mutex::new(Vec::new()),
             ended_by_job: AtomicBool::new(false),
+            token: Token::new(integrity::HIGH),
             frozen: AtomicBool::new(false),
         }
+    }
+
+    /// How much it is trusted, one of `comun::nt::integrity`.
+    pub fn level(&self) -> u32 {
+        self.token.level()
     }
 
     /// Stops all its threads, including those it creates, until it is allowed to go on.
@@ -317,6 +327,7 @@ impl Process {
             start: entry.rcx,
             usage: CpuUsage::new(),
             regions,
+            token: SpinLock::new(None),
             mutants: SpinLock::new(Vec::new()),
             apcs: SpinLock::new(VecDeque::new()),
             apc_count: AtomicU32::new(0),
@@ -494,6 +505,12 @@ impl Drop for IoWait<'_> {
 }
 
 impl UserThread {
+    /// The level with which it acts.
+    pub fn level(&self) -> u32 {
+        let own = self.token.lock().clone();
+        own.map_or_else(|| self.process.level(), |token| token.level())
+    }
+
     /// Starts waiting on a key for something that another thread can cancel.
     pub fn wait_io(&self, key: usize) -> IoWait<'_> {
         self.io_cancelled.store(false, Ordering::Release);
@@ -809,7 +826,7 @@ fn create_teb(
     let teb = match at {
         Some(address) => address,
         None => {
-            let (base, _) = space.reserve(None, TEB_SIZE)?;
+            let (base, _) = space.reserve_apart(TEB_SIZE)?;
             space
                 .commit(base, TEB_SIZE, memory::READ_WRITE)
                 .inspect_err(|_| {
@@ -855,6 +872,7 @@ pub struct Creation<'a> {
     pub console: Option<Shared>,
     /// The jobs in which it is born.
     pub jobs: Vec<Arc<Job>>,
+    pub level: u32,
 }
 
 /// Runs an `.exe` on the console and waits for it to finish.
@@ -878,6 +896,7 @@ pub fn run(path: &str, arguments: &str, interactive: bool) -> Result<Status, Sta
         flags: 0,
         console: None,
         jobs: Vec::new(),
+        level: integrity::HIGH,
     })?;
     Ok(wait(&process))
 }
@@ -931,7 +950,7 @@ pub fn create(mut new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Stat
         choose_console(&mut new)
     };
 
-    let mut space = AddressSpace::new()?;
+    let mut space = AddressSpace::new(program.scatter)?;
     let program = program.map(&mut space)?;
     let library = library.map(&mut space)?;
     let (stack, stack_top) = space.reserve_stack(stack_size)?;
@@ -941,7 +960,7 @@ pub fn create(mut new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Stat
     let dll_path = units(r"C:\Windows\System32");
     let texts = 2 * (path.len() + new.command_line.len() + new.environment.len() + dll_path.len());
     let size = TEXTS_OFFSET + texts as u64 + MAX_PATH_BYTES as u64 + 64;
-    let (peb, size) = space.reserve(None, size)?;
+    let (peb, size) = space.reserve_apart(size)?;
     space.commit(peb, size, memory::READ_WRITE)?;
     let parameters_at = peb + PARAMETERS_OFFSET;
 
@@ -1009,6 +1028,7 @@ pub fn create(mut new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Stat
         exception: library.base + exception,
     };
     process.console = Mutex::new(console);
+    process.token = Token::new(new.level);
     let new_group = new.flags & NewProcess::NEW_GROUP != 0;
     if let Some(parent) = new.parent {
         process.parent = parent.id;

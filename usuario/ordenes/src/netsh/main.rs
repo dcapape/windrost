@@ -1,5 +1,8 @@
 //! `netsh.exe`: changes the address, whom to ask for names, the name of the card and whether it is
-//! on, with the words of the Windows one. Of the rest of what that one does there is nothing.
+//! on, and the firewall, with the words of the Windows one. Of the rest of what that one does there is
+//! nothing.
+
+mod advfirewall;
 
 use comun::nt::{NetworkInformation, NetworkSettings};
 use ordenes::network::{self, card, long, short};
@@ -26,7 +29,9 @@ const USAGE: &str = r#"Cambia la configuración de la red.
   netsh interface ipv6 delete address "Ethernet" dirección
   netsh interface ipv6 add route ::/0 "Ethernet" puerta
   netsh interface ipv6 delete route ::/0 "Ethernet"
-  netsh interface ipv6 set|add|delete dnsservers, como en ipv4"#;
+  netsh interface ipv6 set|add|delete dnsservers, como en ipv4
+
+  netsh advfirewall, para el firewall"#;
 
 /// What comes after the words, by its position or as `name=value`.
 struct Values<'a> {
@@ -363,7 +368,9 @@ fn run(arguments: &[String]) -> Result {
         }
         _ => {}
     }
-    word(arguments.first(), &["interface"])?;
+    if word(arguments.first(), &["interface", "advfirewall"])? == "advfirewall" {
+        return advfirewall::run(&arguments[1..]);
+    }
     let family = arguments.get(1).map(|word| word.to_lowercase());
     let (is_long, rest) = match family.as_deref() {
         Some("ip" | "ipv4") => (Some(false), &arguments[2..]),

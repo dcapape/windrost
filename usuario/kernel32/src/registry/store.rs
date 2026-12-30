@@ -51,7 +51,7 @@ use crate::sync::{
 use crate::{FALSE, GetLastError, SetLastError, TRUE, time};
 use alloc::vec::Vec;
 use comun::date::UNITS_PER_SECOND;
-use comun::nt::{FileStandardInformation, Status, file};
+use comun::nt::{FileStandardInformation, Status, file, rights};
 use comun::user::Lock;
 use core::ptr;
 
@@ -98,6 +98,9 @@ pub struct Store {
     /// If not, it all has to be read.
     loaded: bool,
     mutex: u64,
+    /// The mutex belongs to programs that are trusted more than this one, which can only read. It
+    /// does not need it: what is halfway written does not match its checksum.
+    only_reads: bool,
 }
 
 static STORE: Lock<Store> = Lock::new(Store {
@@ -112,6 +115,7 @@ static STORE: Lock<Store> = Lock::new(Store {
     },
     loaded: false,
     mutex: 0,
+    only_reads: false,
 });
 
 /// 64-bit FNV-1a, starting from another checksum.
@@ -408,7 +412,7 @@ impl Store {
         // Notification is done before writing: whoever wakes up will not be able to look until the
         // mutex is released, and this way an interruption in between leaves nobody without
         // notification. SAFETY: the name ends in a null.
-        let event = unsafe { OpenEventW(0, FALSE, self.position.event().as_ptr()) };
+        let event = unsafe { OpenEventW(rights::MODIFY, FALSE, self.position.event().as_ptr()) };
         if event != 0 {
             SetEvent(event);
         }
@@ -491,8 +495,14 @@ impl Store {
     /// Event that is set with the next change, whatever it is about.
     pub fn next_change(&self) -> Result<Handle> {
         // SAFETY: the name ends in a null.
-        let event =
-            unsafe { CreateEventW(ptr::null(), TRUE, FALSE, self.position.event().as_ptr()) };
+        let event = unsafe {
+            let name = self.position.event();
+            match CreateEventW(ptr::null(), TRUE, FALSE, name.as_ptr()) {
+                // It belongs to someone who is trusted more, but it can be waited for.
+                0 => OpenEventW(rights::SYNCHRONIZE, FALSE, name.as_ptr()),
+                event => event,
+            }
+        };
         last_error((event != 0) as i32, Handle(event))
     }
 }
@@ -513,9 +523,13 @@ pub fn with<T>(action: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
 }
 
 fn locked<T>(store: &mut Store, action: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
-    if store.mutex == 0 {
+    if store.mutex == 0 && !store.only_reads {
         // SAFETY: the name ends in a null.
         store.mutex = unsafe { CreateMutexW(ptr::null(), FALSE, terminated(MUTEX).as_ptr()) };
+        store.only_reads = store.mutex == 0 && GetLastError() == crate::error::ACCESS_DENIED;
+    }
+    if store.only_reads {
+        return store.refresh().and_then(|()| action(store));
     }
     match WaitForSingleObject(store.mutex, INFINITE) {
         WAIT_FAILED => return Err(GetLastError()),
