@@ -1,7 +1,8 @@
 //! A Bluetooth adapter: the orders go through the control endpoint, what it tells through the
 //! interrupt one and the data through the bulk ones.
 
-use super::xhci::{Controller, Pipe, Result};
+use super::mediatek::{self, Outcome};
+use super::xhci::{Controller, Failure, Pipe, Result};
 use crate::bluetooth;
 use ::bluetooth::hci::{Joiner, Kind, Packet};
 use alloc::collections::VecDeque;
@@ -16,6 +17,8 @@ pub struct Radio {
     waiting: VecDeque<Vec<u8>>,
     /// Only one is used at a time: the first one.
     is_used: bool,
+    /// It has no firmware: what it is told would not reach anyone.
+    is_deaf: bool,
 }
 
 impl Radio {
@@ -27,15 +30,26 @@ impl Radio {
             output,
             waiting: VecDeque::new(),
             is_used: false,
+            is_deaf: false,
         }
     }
 
-    pub fn start(&mut self, controller: &Controller) {
+    /// With `can_retry`, it may ask to be met again.
+    pub fn start(&mut self, controller: &mut Controller, can_retry: bool) -> Result {
+        let (vendor, product) = super::identify(controller, self.slot)?;
+        if mediatek::is_one(vendor, product) {
+            match mediatek::prepare(controller, self.slot, can_retry) {
+                Outcome::Ready => {}
+                Outcome::Useless => self.is_deaf = true,
+                Outcome::Restarted => return Err(Failure::Restarted),
+            }
+        }
         self.is_used = bluetooth::attach();
-        if self.is_used {
+        if self.is_used && !self.is_deaf {
             self.events.0.listen(controller);
             self.input.0.listen(controller);
         }
+        Ok(())
     }
 
     pub fn stop(&mut self) {
@@ -46,6 +60,11 @@ impl Radio {
 
     pub fn serve(&mut self, controller: &mut Controller) -> Result {
         if !self.is_used {
+            return Ok(());
+        }
+        if self.is_deaf {
+            // As it does not answer, it ends up as a broken one.
+            bluetooth::exchange(&[]);
             return Ok(());
         }
         let mut received = Vec::new();

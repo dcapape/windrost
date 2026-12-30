@@ -10,6 +10,7 @@ mod console;
 mod desktop;
 mod display;
 mod exception;
+mod firmware;
 mod fs;
 mod host;
 mod information;
@@ -29,6 +30,7 @@ mod port;
 mod power;
 mod process;
 mod scheduler;
+mod second;
 mod section;
 mod serial;
 mod sound;
@@ -41,6 +43,7 @@ mod tests;
 mod time;
 mod usb;
 mod wait;
+mod wifi;
 mod window;
 
 use arch::{apic, cpu, interrupts, pic, processor};
@@ -139,8 +142,13 @@ extern "C" fn kmain() -> ! {
         Err(error) => println!("Sonido: {error}"),
     }
 
+    let (wireless, serial) = wifi::init(second::Second::find());
+    if let Some((name, [a, b, c, d, e, f])) = wireless {
+        println!("Wifi: tarjeta {name}, {a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}");
+    }
+
     bluetooth::init();
-    match usb::init() {
+    match usb::init(serial) {
         0 => println!("USB: no hay"),
         1 => println!("USB: xHCI"),
         count => println!("USB: xHCI, {count} controladores"),

@@ -764,6 +764,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
+name = "firmware"
+version = "0.1.0"
+dependencies = [
+ "miniz_oxide",
+]
+
+[[package]]
 name = "flate2"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1024,6 +1031,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hash2curve"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1eaf40612d7d854743e7189228a6d528f0f6e8502cf6a0cb831d28a218b7f3f6"
+dependencies = [
+ "digest",
+ "elliptic-curve",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.15.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1208,6 +1225,7 @@ name = "iphlpapi"
 version = "0.1.0"
 dependencies = [
  "comun",
+ "wifi",
 ]
 
 [[package]]
@@ -1248,7 +1266,9 @@ version = "0.1.0"
 dependencies = [
  "bluetooth",
  "comun",
+ "firmware",
  "fontdue",
+ "wifi",
 ]
 
 [[package]]
@@ -1551,6 +1571,7 @@ checksum = "d2c9239b2dbc807adbbe147e8cf72ea7450c3a0aabe62cb8e75ff4ec22e1f72a"
 dependencies = [
  "ecdsa",
  "elliptic-curve",
+ "hash2curve",
  "primefield",
  "primeorder",
  "sha2",
@@ -3102,6 +3123,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72069c3113ab32ab29e5584db3c6ec55d416895e60715417b5b883a357c3e471"
 
 [[package]]
+name = "wifi"
+version = "0.1.0"
+
+[[package]]
+name = "wifi-keys"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "hash2curve",
+ "hmac",
+ "p256",
+ "sha1",
+ "sha2",
+ "wifi",
+ "wifi-keys",
+]
+
+[[package]]
 name = "winapi"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3347,6 +3386,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
+name = "wlansvc"
+version = "0.1.0"
+dependencies = [
+ "comun",
+ "wifi",
+ "wifi-keys",
+]
+
+[[package]]
 name = "wldap32"
 version = "0.1.0"
 dependencies = [
@@ -3410,6 +3458,10 @@ version = "0.1.0"
 dependencies = [
  "bluetooth",
  "comun",
+ "firmware",
+ "miniz_oxide",
+ "wifi",
+ "wifi-keys",
 ]
 
 [[package]]

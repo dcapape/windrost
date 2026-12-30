@@ -12,6 +12,7 @@ mod processes;
 pub mod regfile;
 pub mod registry;
 pub mod winget;
+pub mod wlan;
 pub mod words;
 
 use std::fmt;

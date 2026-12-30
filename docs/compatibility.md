@@ -264,8 +264,8 @@ behind them, and say so with the error that Windows gives in that case:
   `NotifyIpInterfaceChange` and the others).
 - The DNS servers can be chosen with `SetInterfaceDnsSettings`, and the DHCP address asked for or given
   back. Functions that create addresses or routes one by one are not supported: that is done with
-  `netsh`, which only has `interface` with addresses, DNS servers, routes to everywhere, name and
-  state.
+  `netsh`, which only has `interface`, with addresses, DNS servers, routes to everywhere, name and
+  state, and `wlan`.
 
 **`wininet` and `winhttp`**
 - They use the proxy the user has chosen or the one of the program, also for encrypted connections
@@ -322,9 +322,10 @@ behind them, and say so with the error that Windows gives in that case:
   keyboards, mice and Bluetooth adapters are used, and only when they are plugged straight into the
   computer: those behind a hub are not seen.
 - Bluetooth has been tested only with a made-up radio, not with a real adapter yet.
-- Bluetooth adapters have to be of the standard kind (class E0, 01, 01) and to work without a
-  `firmware` file. Many recent ones, such as those of Intel, MediaTek and Realtek, need one, and do not
-  work yet.
+- Bluetooth adapters have to be of the standard kind (class E0, 01, 01). Many recent ones also need a
+  file, their firmware, each time they are turned on. mi-os brings those of MediaTek for MT7902, MT7921,
+  MT7922 and MT7925, and loads them, but this has been tested only with a made-up chip. Those of Intel,
+  Realtek and others that need one do not work yet.
 - Keyboards, mice, loudspeakers and headphones can be used, both those of classic Bluetooth and the
   keyboards and mice of low energy. Any other device can be paired, but there is nothing to do with it.
   There are no gamepads, microphones, calls, file transfers or network through a phone.
@@ -335,6 +336,23 @@ behind them, and say so with the error that Windows gives in that case:
   Windows (`BluetoothSelectDevices`), the `BluetoothGATT*` functions, giving services to other devices
   and Bluetooth sockets give an error.
 - The keys of the paired devices are in `C:\Windows\System32\config\bluetooth`, without encryption.
+
+### Wifi
+
+- **No real card works yet.** What there is has been tested only with a made-up one. The drivers of the
+  real ones come next.
+- Networks can be open or have a password, with WPA2 or WPA3. Those of companies, which ask for a user,
+  and the old ones, with WEP or WPA, are listed but cannot be used. Neither can the open ones that
+  encrypt (OWE).
+- Only one card is used for the network at a time, and the cable goes first: with both, wifi can be
+  turned on and into a network, but nothing goes through it.
+- mi-os stays with the access point that it chose until it loses it. It does not change to a better one
+  of the same network while it is connected.
+- `wlanapi` lists the networks, goes in and out of them, keeps their profiles and tells what happens.
+  It does not know the speed of the connection. Sharing the connection, Wi-Fi Direct and the profiles
+  for all the users or only for one, which are the same here, are not supported.
+- The profiles are in `C:\ProgramData\Microsoft\Wlansvc\Profiles`, with their passwords encrypted for that
+  computer. Any program can ask for them, as an administrator can in Windows.
 
 ### Multimedia and printing
 

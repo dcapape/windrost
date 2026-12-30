@@ -51,9 +51,13 @@ pub fn order(action: u32, forced: bool) -> Result<(), Status> {
     Ok(())
 }
 
+/// The machine is about to be turned off, or its programs are being asked.
+pub fn is_ending() -> bool {
+    ENDING.load(SeqCst)
+}
+
 /// If the machine is about to be turned off, waits. It only returns if in the end it is not.
 pub fn wait_if_ending() {
-    let is_ending = || ENDING.load(SeqCst);
     while is_ending() {
         scheduler::block_while(ending_key(), is_ending);
     }

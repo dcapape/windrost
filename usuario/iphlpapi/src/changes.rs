@@ -37,7 +37,9 @@ fn version() -> u32 {
 const TURN: u32 = 250;
 
 fn has_address() -> bool {
-    cards(NO_WAIT).iter().any(|card| card.kind != TYPE_LOOPBACK)
+    cards(NO_WAIT)
+        .iter()
+        .any(|card| card.kind != TYPE_LOOPBACK && !card.is_down)
 }
 
 fn wait_for_change() {

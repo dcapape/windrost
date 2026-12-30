@@ -318,6 +318,7 @@ something, except the addresses and the proxy, which have a **Guardar** button:
 | `configuracion números` | Decimal and thousands separators, digits, groups, negative numbers, lists and measures |
 | `configuracion moneda` | Symbol, position, separators and digits of the amounts of money |
 | `configuracion red` | State of each [network](#network) card, its name, and turning it off and on. **Copiar** copies it as text |
+| `configuracion wifi` | Turning [wifi](#wifi) on and off, and the networks around and those that are known |
 | `configuracion ipv4`, `configuracion ipv6` | Address, gateway and DNS servers, automatic or chosen by you |
 | `configuracion proxy` | Proxy server and its exceptions |
 | `configuracion bluetooth` | Turning [Bluetooth](#bluetooth) on and off, and the paired devices |
@@ -346,6 +347,20 @@ languages and countries. Programs notice the change without being reopened.
 
 The languages come from the Windows computer mi-os was built on. The ones with letters that the
 mi-os fonts do not have, such as Arabic or Chinese, are not included, nor are other calendars.
+
+### Wifi
+
+No real wifi card works yet; see [Compatibility](compatibility.md#wifi). With one:
+
+1. Open `configuracion wifi`, choose a network and press **Conectar**.
+2. Write its password. mi-os only remembers the network if it is right.
+
+From then on it connects by itself. **Desconectar** leaves it until you press **Conectar**, and
+**Olvidar** also forgets the password. **Red oculta** is for the networks that do not say their name.
+
+The same can be done with `netsh wlan`: `show networks` lists the networks, `connect name=Casa` goes into
+one that is known and `show profiles name=Casa key=clear` shows its password. `netsh wlan` alone lists
+all that it can do.
 
 ### Bluetooth
 

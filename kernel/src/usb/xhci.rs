@@ -92,6 +92,8 @@ pub enum Failure {
     Transfer(u8),
     /// What the device says of itself does not make sense.
     Nonsense,
+    /// It has been reset: it has to be met again.
+    Restarted,
 }
 
 impl From<OutOfMemory> for Failure {
@@ -103,17 +105,22 @@ impl From<OutOfMemory> for Failure {
 pub type Result<T = ()> = core::result::Result<T, Failure>;
 
 /// Waits for something, which is usually very fast.
-fn wait(milliseconds: i64, mut done: impl FnMut() -> bool) -> Result {
-    const UNITS: i64 = 10_000;
+fn wait(milliseconds: i64, done: impl FnMut() -> bool) -> Result {
     /// 300 µs.
     const WITHOUT_YIELDING: i64 = 3_000;
+    wait_awake(WITHOUT_YIELDING, milliseconds, done)
+}
+
+/// Without sleeping for that time, in tenths of a microsecond: a sleep lasts at least a tick.
+fn wait_awake(awake: i64, milliseconds: i64, mut done: impl FnMut() -> bool) -> Result {
+    const UNITS: i64 = 10_000;
     let start = time::uptime();
     loop {
         if done() {
             return Ok(());
         }
         match time::uptime() - start {
-            passed if passed < WITHOUT_YIELDING => spin_loop(),
+            passed if passed < awake => spin_loop(),
             passed if passed < milliseconds * UNITS => scheduler::sleep_ms(1),
             _ => return Err(Failure::Silent),
         }
@@ -201,6 +208,8 @@ pub struct Controller {
     answer: Option<(u8, u8)>,
     /// Something has been plugged in or unplugged.
     pub has_changes: bool,
+    /// Many requests in a row are going to be made: it does not sleep while it waits for each one.
+    pub is_hurried: bool,
 }
 
 const EVENT_COUNT: usize = PAGE_SIZE as usize / 16;
@@ -284,6 +293,7 @@ impl Controller {
             ended: VecDeque::new(),
             answer: None,
             has_changes: true,
+            is_hurried: false,
         })
     }
 
@@ -545,9 +555,12 @@ impl Controller {
         while self.take(number, CONTROL).is_some() {}
         self.ring(number, CONTROL);
         let mut done = size;
+        /// 300 µs, and 10 ms.
+        const AWAKE: [i64; 2] = [3_000, 100_000];
+        let awake = AWAKE[usize::from(self.is_hurried)];
         loop {
             let mut ended = None;
-            wait(1000, || {
+            wait_awake(awake, 1000, || {
                 self.poll();
                 ended = self.take(number, CONTROL);
                 ended.is_some()

@@ -20,6 +20,7 @@ pub mod hci;
 pub mod hid;
 pub mod host;
 pub mod l2cap;
+pub mod mediatek;
 pub mod saved;
 pub mod sbc;
 pub mod sdp;

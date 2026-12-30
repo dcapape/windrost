@@ -1,8 +1,8 @@
 use comun::nt::{
     BluetoothDevice, BluetoothInformation, ClientId, CompletionPacket, Context, Endpoint,
     ExceptionRecord, IoStatus, NetworkInformation, NetworkSettings, NewProcess, ObjectAttributes,
-    SocketInformation, SocketRequest, SoundInformation, SoundSession, Status, UnicodeString, file,
-    syscall,
+    SocketInformation, SocketRequest, SoundInformation, SoundSession, Status, UnicodeString,
+    WifiEvent, WifiInformation, WifiNetwork, file, syscall,
 };
 use core::arch::naked_asm;
 
@@ -162,6 +162,10 @@ system_calls! {
         = CONTROL_BLUETOOTH;
     #[unsafe(no_mangle)] NtQueryBluetooth(information: *mut BluetoothInformation) = QUERY_BLUETOOTH;
     #[unsafe(no_mangle)] NtListBluetooth(devices: *mut BluetoothDevice, most: u32, count: *mut u32) = LIST_BLUETOOTH;
+    #[unsafe(no_mangle)] NtControlWifi(action: u32, value: u64, data: *const u8, length: u32) = CONTROL_WIFI;
+    #[unsafe(no_mangle)] NtQueryWifi(information: *mut WifiInformation) = QUERY_WIFI;
+    #[unsafe(no_mangle)] NtListWifi(networks: *mut WifiNetwork, most: u32, count: *mut u32) = LIST_WIFI;
+    #[unsafe(no_mangle)] NtWaitWifi(event: *mut WifiEvent, timeout: *const i64) = WAIT_WIFI;
     #[unsafe(no_mangle)] NtQuerySocket(socket: u64, information: *mut SocketInformation) = QUERY_SOCKET;
     #[unsafe(no_mangle)] NtCreateJobObject(job: *mut u64, access: u32, attributes: *const ObjectAttributes)
         = CREATE_JOB_OBJECT;

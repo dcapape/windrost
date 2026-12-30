@@ -950,6 +950,11 @@ fn matches(pattern: &[char], name: &[char]) -> bool {
 }
 
 /// Reads a whole file.
+/// There is a disk.
+pub fn is_ready() -> bool {
+    FILES.lock().is_some()
+}
+
 pub fn read_file(path: &str) -> Result<Vec<u8>> {
     const MAX_SIZE: u32 = 256 << 20;
     let (opened, _) = open(&alloc::format!(r"\??\{path}"), &OpenOptions::read_only())?;

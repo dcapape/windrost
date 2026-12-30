@@ -42,6 +42,7 @@ your computer, see [Getting started](../README.md#getting-started).
 | `console.rs`, `terminal.rs`, `letters.rs` | Text consoles |
 | `fs/` | IDE disk, FAT32, journal, open files and change notifications |
 | `net/` | Intel e1000, IPv4, IPv6, UDP, TCP, DHCP and `\Device\Afd` |
+| `wifi/`, `second.rs` | The wifi card and what goes through it, and the second serial port, where the tests put made-up adapters. The passwords are not here, but in the service |
 | `power.rs` | Shutdown and restart, through ACPI, after asking the programs; the power button |
 | `host.rs`, `host/` | VirtualBox: pointer, size of the window, clock and shared clipboard |
 | `tests.rs` | Tests that run inside the kernel |
@@ -63,6 +64,7 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | `explorer/` | File window |
 | `player/` | Plays `.wav` files |
 | `msiexec/` | `.msi` installer |
+| `wlansvc/` | The wifi service: profiles, passwords and keys. The kernel opens it when there is a wifi card |
 | `shutdown/`, `tzutil/`, `scp/` | Shutdown, time zone and file copying over SSH |
 
 Three libraries use Rust's standard library, because the crates that they are made with need it:
@@ -75,6 +77,8 @@ Other folders:
 |---|---|
 | `comun/` | NT constants and structures shared by the kernel and the libraries |
 | `bluetooth/` | The Bluetooth protocols, from the radio up, without any input or output of their own. The kernel uses them, and so do their tests, which run on this Windows: `cargo test -p bluetooth`. It also has a made-up radio with devices around it |
+| `firmware/` | Where the files that adapters need each time they are turned on are kept, and how they are compressed. `cargo xtask components prepare` downloads them, `xtask` puts them in the image with their licenses, and the kernel reads them. They never go inside the kernel: their licenses do not allow it to be under the GPL |
+| `wifi/` | The wifi protocols, like `bluetooth/`: frames, networks and coming into one. The passwords and the keys of WPA2 and WPA3 are apart, in `wifi/keys`, because they need libraries, and the kernel has none. `cargo test -p wifi -p wifi-keys` tests them with the examples of the standard and a made-up access point |
 | `programas/`, `ejemplos/` | Test programs. Those in `ejemplos/` are linked like any Rust program. `ejemplos/videos/` has the clips of `video.exe`, made with FFmpeg |
 | `cortes/` | Simulates power cuts on a disk in memory, using the kernel's file system code |
 | `xtask/` | Generates the ISO, controls VirtualBox, runs the tests and manages components |
@@ -127,6 +131,8 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `settings-sound` | Sound pages of the settings window, and the volume after a restart |
 | `settings-bluetooth` | Bluetooth pages of the settings window, with the made-up radio |
 | `bluetooth` | The functions of Bluetooth, pairing with a keyboard, a loudspeaker, a phone and two mice, and what they do then, also after a restart. The made-up radio is on the second serial port of the machine: the one of your computer is not used |
+| `wifi` | Going into the networks of a made-up card, on the second serial port, with WPA2, with WPA3, open and hidden, and `netsh wlan`. Also after a restart. What goes through the air is left in `wifi.radio.txt` |
+| `settings-wifi` | Wifi page of the settings window, with the same card |
 | `taskbar-bluetooth` | The Bluetooth icon of the taskbar and its menu, with the made-up radio |
 | `usb-kernel`, `usb-input` | The USB controller, with a disc drive, a keyboard and a mouse of VirtualBox |
 | `settings-keyboard` | Keyboard layouts, their accents and how to change them, the repetition, and the sticky, filter and toggle keys, also after a restart |
@@ -161,6 +167,15 @@ on Windows.
 
 To test one with its whole folder in a temporary machine, use `cargo xtask try`, with the folder, the
 command to run and the keys to press. It saves a screenshot after each step in `target/try`.
+
+### Trying a real USB adapter
+
+`cargo xtask adapter 0489:e0d8` takes the Bluetooth adapter with those numbers from your Windows, plugs
+it into a temporary machine, shows what mi-os does with it and gives it back. Meanwhile, Windows does
+not have it. `VBoxManage list usbhost` says the numbers.
+
+Windows may not let go of an adapter that is inside the computer. The command then says so and waits
+for a while, in case it is plugged in again or restarted.
 
 ## Testing applications
 

@@ -711,6 +711,42 @@ fn taskbar() {
     shell.kill().unwrap();
 }
 
+/// With a real adapter, which is plugged in while it waits. Of what there is around, only how many
+/// they are: they are other people's.
+fn adapter() {
+    const ON: u32 = 3;
+    const BROKEN: u32 = 4;
+    let start = Instant::now();
+    println!("enchufa el adaptador.");
+    while ![ON, BROKEN].contains(&state()) && start.elapsed() < Duration::from_secs(180) {
+        sleep(Duration::from_millis(50));
+    }
+    println!("estado: {}", state());
+    let Ok(radio) = find_radio() else {
+        println!("sin radio");
+        return println!("[fin] adapter");
+    };
+    // SAFETY: they are all numbers, and the structure is the one that is expected.
+    let information = unsafe {
+        let mut information: RadioInfo = zeroed();
+        information.size = size_of::<RadioInfo>() as u32;
+        assert_eq!(BluetoothGetRadioInfo(radio, &mut information), 0);
+        information
+    };
+    println!(
+        "fabricante: {}, versión: {:#x}, tiene dirección: {}",
+        information.maker,
+        information.subversion,
+        information.address != 0
+    );
+    if state() == ON {
+        // Of 1.28 seconds each one.
+        println!("alrededor: {}", devices(radio, 8, false).len());
+        println!("estado: {}", state());
+    }
+    println!("[fin] adapter");
+}
+
 fn main() {
     const MARK: &str = r"C:\Temp\bluetooth.txt";
     const REBOOT: u32 = 2;
@@ -724,6 +760,9 @@ fn main() {
     }
     if std::env::args().nth(1).as_deref() == Some("taskbar") {
         return taskbar();
+    }
+    if std::env::args().nth(1).as_deref() == Some("adapter") {
+        return adapter();
     }
     let is_first = !std::fs::exists(MARK).unwrap();
     match is_first {

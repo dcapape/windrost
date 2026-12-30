@@ -29,6 +29,7 @@ mod leftover;
 mod old;
 mod routes;
 mod settings;
+mod wlan;
 
 mod error {
     pub const FILE_NOT_FOUND: u32 = 2;
@@ -50,6 +51,7 @@ const AF_INET: u16 = 2;
 const AF_INET6: u32 = 23;
 const TYPE_ETHERNET: u32 = 6;
 const TYPE_LOOPBACK: u32 = 24;
+const TYPE_WIRELESS: u32 = 71;
 
 #[link(name = "ntdll")]
 unsafe extern "system" {
@@ -296,6 +298,8 @@ struct Card {
     alias: String,
     /// Someone has switched it off.
     is_off: bool,
+    /// It is on, but in no network.
+    is_down: bool,
     /// The IPv4 address comes from the network.
     is_automatic: bool,
     mac: Option<[u8; 6]>,
@@ -353,12 +357,15 @@ fn long_addresses(found: &LongInformation, chosen: [u8; 16]) -> Vec<Own> {
     near.into_iter().chain(given).collect()
 }
 
-/// What the kernel knows of the network, if there is an address before that time.
+/// What the kernel knows of the network. It waits until that time for an address, and without one
+/// says the rest.
 fn network_within(limit: i64) -> Option<NetworkInformation> {
     let mut found = NetworkInformation::default();
     // SAFETY: the pointers are valid during the call.
     let status = unsafe { NtQueryNetwork(&mut found, &limit) };
-    (status == Status::SUCCESS).then_some(found)
+    [Status::SUCCESS, Status::TIMEOUT]
+        .contains(&status)
+        .then_some(found)
 }
 
 fn network_now() -> Option<NetworkInformation> {
@@ -366,10 +373,11 @@ fn network_now() -> Option<NetworkInformation> {
 }
 
 /// How the user calls the card.
-fn alias(settings: &NetworkSettings) -> String {
+fn alias(settings: &NetworkSettings, is_wireless: bool) -> String {
     let name = &settings.name;
     let end = name.iter().position(|&unit| unit == 0).unwrap_or(0);
     match end {
+        0 if is_wireless => "Wi-Fi".into(),
         0 => "Ethernet".into(),
         end => String::from_utf16_lossy(&name[..end]),
     }
@@ -389,12 +397,22 @@ fn all_cards(limit: i64) -> Vec<Card> {
         let dns = [found.dns, found.other_dns].into_iter().filter_map(known);
         let long_dns = [found.long.dns, found.long.other_dns].into_iter();
         let settings = &found.settings;
+        let is_wireless = found.flags & network::IS_WIRELESS != 0;
         cards.push(Card {
             index: network::CARD,
-            kind: TYPE_ETHERNET,
-            text: "Intel(R) PRO/1000",
-            alias: alias(settings),
+            kind: if is_wireless {
+                TYPE_WIRELESS
+            } else {
+                TYPE_ETHERNET
+            },
+            text: if is_wireless {
+                wlan::DESCRIPTION
+            } else {
+                "Intel(R) PRO/1000"
+            },
+            alias: alias(settings, is_wireless),
             is_off: settings.is_off != 0,
+            is_down: found.flags & network::IS_DOWN != 0,
             is_automatic: settings.address == [0; 4],
             mac: Some(found.mac),
             address: found.address,
@@ -414,6 +432,7 @@ fn all_cards(limit: i64) -> Vec<Card> {
         text: "Software Loopback Interface 1",
         alias: "Loopback Pseudo-Interface 1".into(),
         is_off: false,
+        is_down: false,
         is_automatic: false,
         mac: None,
         address: [127, 0, 0, 1],
@@ -468,6 +487,7 @@ impl Card {
         const IPV4_ENABLED: u32 = 0x80;
         const IPV6_ENABLED: u32 = 0x100;
         const UP: u32 = 1;
+        const DOWN: u32 = 2;
         const DEDICATED: u32 = 1;
         const PREFERRED: u32 = 4;
         /// What is only valid in its network.
@@ -554,6 +574,8 @@ impl Card {
         let dhcp = if self.is_automatic { DHCP_ENABLED } else { 0 };
         let (speed, mtu) = match self.kind {
             TYPE_ETHERNET => (1_000_000_000, 1500),
+            // How fast it goes is not known.
+            TYPE_WIRELESS => (0, 1500),
             _ => (1_073_741_824, u32::MAX),
         };
         let has_long = !self.long.is_empty();
@@ -596,7 +618,7 @@ impl Card {
                 flags: IPV4_ENABLED | dhcp | if has_long { IPV6_ENABLED } else { 0 },
                 mtu,
                 kind: self.kind,
-                status: UP,
+                status: if self.is_down { DOWN } else { UP },
                 index_v6: if has_long { self.index } else { 0 },
                 zones,
                 prefix: 0,
@@ -790,9 +812,17 @@ impl Card {
             access: 2,
             direction: 0,
             flags: if is_real { HARDWARE | CONNECTOR } else { 0 },
-            status: if self.is_off { NOT_PRESENT } else { UP },
+            status: match (self.is_off, self.is_down) {
+                (true, _) => NOT_PRESENT,
+                (_, true) => DOWN,
+                _ => UP,
+            },
             administrative_status: if self.is_off { DOWN } else { UP },
-            connected: if self.is_off { DOWN } else { UP },
+            connected: if self.is_off || self.is_down {
+                DOWN
+            } else {
+                UP
+            },
             network: [0; 4],
             connection: adapter.connection,
             transmit_speed: adapter.transmit_speed,
@@ -1110,30 +1140,19 @@ pub unsafe extern "system" fn GetExtendedUdpTable(
     unsafe { give_table(&rows, alignment(detail), target, size) }
 }
 
-// --- `wlanapi.dll` ---
-
-/// There are no wireless networks: the same answer as a Windows without its service.
-macro_rules! no_wireless {
-    ($($name:ident)*) => { $(
-        #[unsafe(no_mangle)]
-        pub extern "system" fn $name() -> u32 {
-            error::SERVICE_NOT_ACTIVE
-        }
-    )* };
-}
-
-no_wireless! { WlanOpenHandle WlanCloseHandle WlanEnumInterfaces WlanQueryInterface }
-
-#[unsafe(no_mangle)]
-pub extern "system" fn WlanFreeMemory(_block: u64) {}
-
 // --- `sensapi.dll` ---
 
-/// Whether there is a network. `kind` receives what kind: here, always a cable.
+/// Whether there is a network. `kind` receives what kind: here, always a local one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn IsNetworkAlive(kind: *mut u32) -> i32 {
     const LOCAL_NETWORK: u32 = 1;
-    let alive = cards(PATIENT).iter().any(|card| card.kind != TYPE_LOOPBACK);
+    // It may still be asking for its address.
+    let has_address = |card: &Card| {
+        let mut long = card.long.iter();
+        card.address != [0; 4] || long.any(|one| one.prefix_origin != origin::WELL_KNOWN)
+    };
+    let is_alive = |card: &Card| card.kind != TYPE_LOOPBACK && !card.is_down && has_address(card);
+    let alive = cards(PATIENT).iter().any(is_alive);
     if !kind.is_null() {
         // SAFETY: the caller guarantees it.
         unsafe { kind.write_unaligned(if alive { LOCAL_NETWORK } else { 0 }) };

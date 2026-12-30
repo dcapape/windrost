@@ -184,7 +184,7 @@ missing.
 | **Network and security** | | |
 | `ws2_32` | Winsock 2 and DNS queries | `mswsock`, `dnsapi` |
 | `wsock32` | The sockets of the oldest programs | |
-| `iphlpapi` | Network cards, addresses, routes and connections | `dhcpcsvc`, `dhcpcsvc6`, `sensapi`, `wlanapi`¹ |
+| `iphlpapi` | Network cards, addresses, routes and connections, and the wifi networks | `dhcpcsvc`, `dhcpcsvc6`, `sensapi`, `wlanapi` |
 | `crypt32` | Certificates, signatures, hashes and encryption | `bcrypt`, `ncrypt`, `wintrust`, `cryptui`¹ |
 | `secur32` | TLS through Schannel | `sspicli`, `security` |
 | `wldap32`¹ | LDAP directories | |
@@ -239,6 +239,8 @@ These seven are not ours. They are included as their projects publish them:
 | [`usuario/`](usuario) | The system libraries and the programs included with mi-os |
 | [`comun/`](comun) | NT constants and structures shared by the kernel and the libraries |
 | [`bluetooth/`](bluetooth) | The Bluetooth protocols, and a made-up radio to test them |
+| [`firmware/`](firmware) | Where the files that adapters need are kept, and how they are read |
+| [`wifi/`](wifi) | The wifi protocols and, apart, the keys of WPA2 and WPA3, with made-up access points to test them |
 | [`programas/`](programas), [`ejemplos/`](ejemplos) | Test programs |
 | [`cortes/`](cortes) | Power-loss simulator for the file system |
 | [`xtask/`](xtask) | Build tool: generates the ISO, controls VirtualBox and runs the tests |
@@ -266,7 +268,10 @@ Registry tests run only inside mi-os, never on the host. [CLAUDE.md](CLAUDE.md) 
 - **Hardware:** tested only on VirtualBox. Sound can be played but not recorded, and
   there is no GPU acceleration.
 - **USB and Bluetooth:** only keyboards, mice and, over Bluetooth, also loudspeakers and headphones.
-  Bluetooth adapters that need a firmware file do not work, and no real one has been tested yet.
+  Of the Bluetooth adapters that need a firmware file, only those of MediaTek have it, and no real
+  adapter has been tested yet.
+- **Wifi:** no real card works yet. Everything else is there, with WPA2 and WPA3, and is tested with a
+  made-up card.
 - **Programs:** only 64-bit ones. Direct3D 12 stops at feature level 11_1.
 - **Network:** there is no firewall, and IPv6 has not been tested on a real network.
 - **Security:** there are no user permissions or sandboxing. Every program has full access to the
