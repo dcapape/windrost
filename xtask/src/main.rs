@@ -136,8 +136,11 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const D3D12: &str = "d3d12.dll";
 const PROGRAM_FILES: &str = r"C:\Program Files";
-/// The folder of Rustyard, with what it installs.
-const RUSTYARD: &str = r"C:\Program Files\Rustyard";
+/// The folder of Rustyard, with what it installs. It belongs to the user, like the one of its
+/// shortcuts.
+const RUSTYARD: &str = r"C:\Users\usuario\AppData\Local\rustyard";
+const RUSTYARD_MENU: &str =
+    r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
 const PROGRAMS: [(&str, &str); 154] = [
@@ -1317,8 +1320,8 @@ fn separate() -> Result<Vec<Installed>> {
     let pinget = bundled(PROGRAM_FILES, "Pinget", "pinget", components::pinget()?)?;
     let all = notepad.into_iter().chain(tasks);
     let rustyard = bundled(
-        PROGRAM_FILES,
-        "Rustyard",
+        r"C:\Users\usuario\AppData\Local",
+        "rustyard",
         "rustyard",
         components::rustyard()?,
     )?;
@@ -1352,10 +1355,6 @@ const PLAYFORGE_COMMAND_HASH: &str =
 /// Rustyard would leave it, with its receipt: that way there is only one, and Rustyard updates it and
 /// removes it. The kernel only puts it the first time, or if it is newer.
 fn playforge() -> Result<Vec<Installed>> {
-    /// Where Rustyard believes that it is, which leads to `RUSTYARD`.
-    const OWN: &str = r"C:\Users\usuario\AppData\Local\rustyard";
-    const OWN_MENU: &str =
-        r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs";
     let components::Player {
         version,
         files,
@@ -1372,7 +1371,7 @@ fn playforge() -> Result<Vec<Installed>> {
         let destination = format!(r"{RUSTYARD}\apps\playforge\{name}");
         all.push(file(destination, read(path)?));
     }
-    let program = format!(r"{OWN}\apps\playforge\PlayForge.exe");
+    let program = format!(r"{RUSTYARD}\apps\playforge\PlayForge.exe");
     let archive = components::playforge_archive(&version);
     let receipt = format!(
         "id = \"playforge\"\n\
@@ -1381,9 +1380,9 @@ fn playforge() -> Result<Vec<Installed>> {
          source = \"{archive}\"\n\
          verification = \"github-digest\"\n\
          installed_at = 0\n\
-         files = [\n    '{OWN}\\apps\\playforge',\n    \
-         '{OWN_MENU}\\Rustyard Apps\\PlayForge.lnk',\n]\n\
-         executables = ['{OWN}\\bin\\PlayForge.cmd']\n\
+         files = [\n    '{RUSTYARD}\\apps\\playforge',\n    \
+         '{RUSTYARD_MENU}\\PlayForge.lnk',\n]\n\
+         executables = ['{RUSTYARD}\\bin\\PlayForge.cmd']\n\
          launch = '{program}'\n\
          gui = true\n\
          sha256 = \"{digest}\"\n\n\
@@ -1397,7 +1396,7 @@ fn playforge() -> Result<Vec<Installed>> {
         ),
         file(PLAYFORGE_SETTINGS.into(), PLAYFORGE_LIGHT.into()),
         file(
-            format!(r"{START_MENU}\Rustyard Apps\PlayForge.lnk"),
+            format!(r"{RUSTYARD_MENU}\PlayForge.lnk"),
             link::create(&program),
         ),
         file(
@@ -1471,7 +1470,10 @@ const START_PROGRAMS: [(&str, &str); 8] = [
     ),
     ("Editor del registro", r"C:\Windows\regedit.exe"),
     ("Firewall", r"C:\Windows\System32\firewall.exe"),
-    ("Rustyard", r"C:\Program Files\Rustyard\rustyard.exe"),
+    (
+        "Rustyard",
+        r"C:\Users\usuario\AppData\Local\rustyard\rustyard.exe",
+    ),
 ];
 
 fn start_menu() -> impl Iterator<Item = Installed> {
@@ -1883,7 +1885,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 138] = [
+const SCENARIOS: [Scenario; 140] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -3471,7 +3473,7 @@ const SCENARIOS: [Scenario; 138] = [
     Scenario {
         name: PLAYFORGE,
         firmware: Firmware::Bios,
-        command_line: r#"run=C:\Pruebas\hola.exe;"C:\Program Files\Rustyard\apps\playforge\PlayForge.exe" C:\Pruebas\h264.mp4"#,
+        command_line: r#"run=C:\Pruebas\hola.exe;"C:\Users\usuario\AppData\Local\rustyard\apps\playforge\PlayForge.exe" C:\Pruebas\h264.mp4"#,
         disk: true,
         network: false,
         keys: &[(
@@ -4279,6 +4281,53 @@ const SCENARIOS: [Scenario; 138] = [
             ),
         ],
         expected: &["saved keys: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "account-control",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\account_control.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "question 1 on",
+                "<esperar 1000><foto pregunta-administrador><esperar 2500><intro>",
+            ),
+            ("question 2 on", "<esperar 2500><izquierda><intro>"),
+            ("question 3 on", "<esperar 2500><izquierda><intro>"),
+            ("question 4 on", "<esperar 2500><izquierda><intro>"),
+        ],
+        expected: &["account control: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "packages-as-user",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\paquetes.exe all",
+        disk: true,
+        network: false,
+        keys: &[
+            ("question 1 on", "<esperar 2500><intro>"),
+            ("question 2 on", "<esperar 2500><izquierda><intro>"),
+            ("question 3 on", "<esperar 2500><izquierda><intro>"),
+        ],
+        expected: &[
+            "sin permiso: 0",
+            r#"apuntado [Some("Prueba"), Some("1.0.0")"#,
+            "quitar sin permiso: 0",
+            "apuntado [None, None, None]",
+            "preguntas: 0",
+            "que no: 1602",
+            "  []",
+            "para todos: 0",
+            r#"["accion.txt", "datos", "grande.txt", "programa de prueba.exe"]"#,
+            r#"apuntado Some("Prueba")"#,
+            "quitar lo de todos: 0",
+            r#"["accion.txt"]"#,
+            "apuntado None",
+            "preguntas: 3",
+            "alguien más ha contestado: false",
+            PROGRAMS_DONE,
+        ],
     },
     Scenario {
         name: "signed-messages",

@@ -1,6 +1,11 @@
 //! Test of `msiexec.exe`: it makes some small `.msi` packages, installs them, updates them and
 //! removes them. Only on mi-os, because installing writes to the registry.
 
+#[path = "../limited.rs"]
+mod limited;
+#[path = "../question.rs"]
+mod question;
+
 use msi::{Column, Insert, Package, PackageType, Value};
 use ordenes::registry::{self, READ};
 use std::fs::{self, File};
@@ -335,6 +340,35 @@ fn describe(what: &str) {
     }
 }
 
+/// As it is when the desktop opens it. What is for the user is installed without asking for
+/// anything; what is for everyone asks for the rights of an administrator, and whoever runs this
+/// answers.
+fn as_the_user(package: &str) {
+    const EVERYONE: &str = "MSIINSTALLPERUSER=";
+    let folder = r"C:\Program Files\Prueba de paquetes";
+    let list = || println!("  {:?}", files(Path::new(folder)));
+    let questions = || println!("preguntas: {}", question::asked());
+    println!("sin permiso: {}", run(&["/i", package, "/qn"]));
+    describe("para el usuario");
+    println!(
+        "quitar sin permiso: {}",
+        run(&[&format!("/X{FIRST}"), "/qn"])
+    );
+    describe("quitado sin permiso");
+    questions();
+    println!("que no: {}", run(&["/i", package, "/qn", EVERYONE]));
+    list();
+    println!("para todos: {}", run(&["/i", package, "/qn", EVERYONE]));
+    list();
+    let path = format!(r"HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\{FIRST}");
+    println!("  apuntado {:?}", text(&path, "DisplayName"));
+    println!("quitar lo de todos: {}", run(&["/x", package, "/qn"]));
+    list();
+    println!("  apuntado {:?}", text(&path, "DisplayName"));
+    questions();
+    println!("alguien más ha contestado: {}", question::is_broken());
+}
+
 fn main() {
     if !registry::has_authors() {
         println!("Esta prueba escribe en el registro, y solo se hace en mi-os.");
@@ -344,6 +378,15 @@ fn main() {
     fs::create_dir_all(&folder).unwrap();
     let [first, second, third] = ["1.0.0", "2.0.0", "3.0.0"].map(|v| create(&folder, v));
     let [first, second, third] = [&first, &second, &third].map(|path| path.to_str().unwrap());
+
+    match env::args().nth(1).as_deref() {
+        Some("user") => {
+            question::watch();
+            return as_the_user(first);
+        }
+        Some(_) => std::process::exit(limited::run_as_user() as i32),
+        None => {}
+    }
 
     println!("sin paquete: {}", run(&["/i", "no-esta.msi", "/qn"]));
     println!("mal escrita: {}", run(&["/x", "{no-esta}", "/qn"]));

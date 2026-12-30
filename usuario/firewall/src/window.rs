@@ -200,14 +200,6 @@ const PANE_WIDTH: i32 = 200;
 const GAP: i32 = 4;
 const MARGIN: i32 = 18;
 
-/// On mi-os, when it has been opened with `runas /trustlevel`.
-fn limited() -> &'static str {
-    either!(
-        "Este programa se ha abierto con menos derechos: solo se puede mirar.",
-        "This program has been opened with fewer rights: it can only look."
-    )
-}
-
 struct App {
     window: Window,
     tree: Tree,
@@ -748,7 +740,6 @@ impl App {
     fn warning(&self) -> &'static str {
         match self.system.can_change() {
             true => "",
-            false if !self.system.can_elevate() => limited(),
             false => either!(
                 "Sin ser administrador solo se puede mirar.",
                 "Without being an administrator, you can only look."
@@ -792,7 +783,7 @@ impl App {
                 id::EXPORT,
             ));
         }
-        if !self.system.can_change() && self.system.can_elevate() {
+        if !self.system.can_change() {
             lines.push(Action(
                 either!("Abrir como administrador", "Open as administrator"),
                 id::ELEVATE,
@@ -1022,9 +1013,7 @@ impl App {
              again as an administrator?"
         );
         let can = self.system.can_change();
-        if !can && !self.system.can_elevate() {
-            self.window.error(limited());
-        } else if !can && self.window.ask(question) {
+        if !can && self.window.ask(question) {
             self.elevate();
         }
         can

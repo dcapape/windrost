@@ -922,6 +922,11 @@ fn system_folders() {
     delete(r"otra\sigue.txt").unwrap();
     join().unwrap();
     assert!(has(r"otra\mia.txt") && has(r"otra\sigue.txt"));
+    // If the new place was a link to the old one, they change places.
+    setup::move_folder(r"C:\nuevo sitio\ahora", r"C:\otra").unwrap();
+    assert!(has(r"otra\mia.txt") && has(r"nuevo sitio\ahora\mia.txt"));
+    setup::move_folder(r"C:\otra", r"C:\nuevo sitio\ahora").unwrap();
+    assert!(has(r"otra\mia.txt") && has(r"nuevo sitio\ahora\mia.txt"));
     // And without the old one there is nothing to do.
     setup::move_folder(r"C:\nada", r"C:\tampoco").unwrap();
     assert!(root().iter().all(|name| name != "nada"));

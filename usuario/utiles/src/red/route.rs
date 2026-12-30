@@ -2,7 +2,7 @@
 
 use crate::names::{V4, V6, socket_address};
 use ordenes::line::{Line, explain, invalid_switch};
-use ordenes::{Result, failure, network, registry, say};
+use ordenes::{Result, elevation, failure, network, registry, say};
 use std::ffi::c_void;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -594,6 +594,7 @@ pub fn route(arguments: &[String]) -> Result<u8> {
             ordenes::help::show("route");
             return Ok(1);
         }
+        elevation::need()?;
         clear(versions)?;
         say!(" OK!");
         return Ok(0);
@@ -601,6 +602,9 @@ pub fn route(arguments: &[String]) -> Result<u8> {
     let order = order.to_lowercase();
     if !["print", "add", "change", "delete"].contains(&&order[..]) {
         return Err(failure(1, format!("ROUTE: bad argument {order}")));
+    }
+    if line.has("f") || order != "print" {
+        elevation::need()?;
     }
     if line.has("f") {
         clear(versions)?;

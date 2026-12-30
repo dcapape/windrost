@@ -421,6 +421,50 @@ pub fn has_symbol(module: u64, symbol: &Symbol) -> bool {
     unsafe { GetProcAddress(module, pointer) != 0 }
 }
 
+/// A function that only mi-os has.
+fn own_function(name: &str) -> Option<u64> {
+    let kernel32 = library("kernel32.dll")?;
+    let name = alloc::format!("{name}\0");
+    // SAFETY: the text ends in a null.
+    Some(unsafe { GetProcAddress(kernel32, name.as_ptr()) }).filter(|&found| found != 0)
+}
+
+/// Whether the rights of an administrator have to be asked for. On Windows, whoever opens it does.
+pub fn needs_permission() -> bool {
+    type IsElevated = unsafe extern "system" fn() -> i32;
+    // SAFETY: it is the signature of that function.
+    own_function("MiosIsElevated")
+        .is_some_and(|found| unsafe { core::mem::transmute::<u64, IsElevated>(found)() == 0 })
+}
+
+/// Does an order of this program with the rights of an administrator, if the user agrees, and
+/// returns its exit code. It writes in this same console.
+pub fn run_as_administrator(order: &str) -> Result<u32> {
+    type Elevate = unsafe extern "system" fn(*const u16, *const u16, *const u16, i32, i32) -> u64;
+    const NORMAL: i32 = 1;
+    const CANCELLED: u32 = 1223;
+    let own = own_path();
+    let line = wide(&alloc::format!("\"{own}\" {order}"));
+    let (program, none) = (wide(&own), [0]);
+    let elevate = own_function("MiosElevate").ok_or("no se puede pedir permiso")?;
+    // SAFETY: it is the signature of that function, and the texts end in a null.
+    unsafe {
+        let elevate = core::mem::transmute::<u64, Elevate>(elevate);
+        let process = elevate(program.as_ptr(), line.as_ptr(), none.as_ptr(), NORMAL, 1);
+        if process == 0 {
+            return Err(match GetLastError() {
+                CANCELLED => "hace falta tu permiso para cambiar los programas".into(),
+                _ => error("pedir permiso para", order),
+            });
+        }
+        let process = Handle(process);
+        let mut code = 1;
+        WaitForSingleObject(process.0, u32::MAX);
+        GetExitCodeProcess(process.0, &mut code);
+        Ok(code)
+    }
+}
+
 /// Runs a program in this same console and returns its exit code.
 pub fn run(program: &str, arguments: &str) -> Result<u32> {
     const USE_HANDLES: u32 = 0x100;

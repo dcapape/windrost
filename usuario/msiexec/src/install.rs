@@ -388,6 +388,7 @@ impl Install<'_> {
                 if product.family.eq_ignore_ascii_case(row.text("UpgradeCode"))
                     && product.product != self.journal.product
                     && product.machine == self.state.machine
+                    && product.own == self.journal.own
                     && above
                     && below
                     && (languages.is_empty() || listed != has(OTHER_LANGUAGES))
@@ -847,7 +848,7 @@ impl Install<'_> {
         if name.is_empty() {
             return Ok(None);
         }
-        let folder = journal::icon_folder(&self.journal.product);
+        let folder = self.journal.icon_folder();
         let path = format!(r"{folder}\{name}");
         if !Path::new(&path).exists() {
             fs::create_dir_all(&folder).map_err(|error| failed(&folder, &error))?;

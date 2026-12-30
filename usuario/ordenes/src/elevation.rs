@@ -2,9 +2,13 @@
 //! console where it already is.
 
 use crate::line::{function, wide};
+use crate::{Result, failure};
 use std::ffi::c_void;
 use std::io::{self, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+
+pub const NEEDED: &str = "La operación solicitada requiere permisos de administrador. Abre la \
+                          consola como administrador, o pon «sudo» delante.";
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -20,6 +24,14 @@ pub fn is_elevated() -> bool {
         // SAFETY: it is the signature of that function.
         unsafe { std::mem::transmute::<*const c_void, IsElevated>(found)() != 0 }
     })
+}
+
+/// For the commands that only do their work with them.
+pub fn need() -> Result {
+    match is_elevated() {
+        true => Ok(()),
+        false => Err(failure(1, NEEDED)),
+    }
 }
 
 /// Opens what a command line says, if the user agrees. In this console it can write, but not read:

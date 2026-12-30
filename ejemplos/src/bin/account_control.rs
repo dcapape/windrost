@@ -3,6 +3,8 @@
 //! never be among the ones that are compared with Windows. Whoever runs it answers the questions
 //! with the keyboard.
 
+#[path = "../limited.rs"]
+mod limited;
 #[path = "../question.rs"]
 mod question;
 
@@ -52,19 +54,6 @@ unsafe extern "system" {
 
 #[link(name = "advapi32")]
 unsafe extern "system" {
-    fn CreateProcessAsUserW(
-        token: usize,
-        program: *const u16,
-        line: *mut u16,
-        process_security: usize,
-        thread_security: usize,
-        inherit: i32,
-        flags: u32,
-        environment: usize,
-        folder: *const u16,
-        startup: *const [usize; 13],
-        created: *mut [usize; 3],
-    ) -> i32;
     fn DuplicateTokenEx(
         token: usize,
         access: u32,
@@ -122,7 +111,6 @@ unsafe extern "system" {
         data: *const c_void,
         size: u32,
     ) -> u32;
-    fn SetTokenInformation(token: usize, class: u32, data: *const usize, size: u32) -> i32;
 }
 
 static WRONG: AtomicU32 = AtomicU32::new(0);
@@ -173,47 +161,6 @@ fn elevation(token: usize) -> (Option<u32>, Option<u32>) {
     const IS_ELEVATED: u32 = 20;
     let get = |class| about(token, class).map(u32::from_le_bytes);
     (get(TYPE), get(IS_ELEVATED))
-}
-
-/// Opens this same program as the desktop opens the others, and waits for it.
-fn run_as_user() -> u32 {
-    const MEDIUM: u32 = 0x2000;
-    const INTEGRITY: u32 = 25;
-    let mut sid = [1u8, 1, 0, 0, 0, 0, 0, 16, 0, 0, 0, 0];
-    sid[8..].copy_from_slice(&MEDIUM.to_le_bytes());
-    let label = [sid.as_ptr() as usize, 0x20];
-    let program = env::current_exe().unwrap();
-    let mut line = wide(&format!("\"{}\" user", program.display()));
-    let (mut token, mut created, mut code) = (0, [0; 3], 99);
-    let mut startup = [0; 13];
-    startup[0] = 104;
-    // SAFETY: the pointers are valid during the calls.
-    unsafe {
-        DuplicateTokenEx(own_token(), 0xF_01FF, 0, 2, 1, &mut token);
-        SetTokenInformation(token, INTEGRITY, label.as_ptr(), 16);
-        let line = line.as_mut_ptr();
-        let none = null();
-        if CreateProcessAsUserW(
-            token,
-            none,
-            line,
-            0,
-            0,
-            1,
-            0,
-            0,
-            none,
-            &startup,
-            &mut created,
-        ) == 0
-        {
-            println!("WRONG: it does not open: {}", last_error());
-            return code;
-        }
-        WaitForSingleObject(created[0], u32::MAX);
-        GetExitCodeProcess(created[0], &mut code);
-    }
-    code
 }
 
 fn credentials() {
@@ -606,7 +553,7 @@ fn main() -> ExitCode {
                 elevation(own_token()),
                 (Some(2), Some(1)),
             );
-            let wrong = run_as_user() + WRONG.load(Relaxed);
+            let wrong = limited::run_as_user() + WRONG.load(Relaxed);
             println!("account control: {wrong} wrong");
             ExitCode::SUCCESS
         }
