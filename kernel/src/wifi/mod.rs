@@ -26,7 +26,7 @@ use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 use comun::nt::{
-    Status, Traffic, WifiEvent, WifiInformation, WifiJoin, WifiKey, WifiNetwork, wifi,
+    Status, Traffic, WifiEvent, WifiInformation, WifiJoin, WifiKey, WifiNetwork, integrity, wifi,
 };
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use port::Port;
@@ -194,7 +194,7 @@ fn keep_service() {
             }
         }
         let (start, card) = (ticks(), CARDS.load(Relaxed));
-        let result = process::run(SERVICE, "", false);
+        let result = process::run(SERVICE, "", false, integrity::HIGH);
         // It is one of the programs that are closed.
         if power::is_ending() {
             return;

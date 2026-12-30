@@ -9,7 +9,7 @@ use crate::sync::{Mutex, SpinLock};
 use crate::tests::{Test, available_frames, next_random, start_code};
 use crate::{fs, process, time};
 use alloc::vec::Vec;
-use comun::nt::Status;
+use comun::nt::{Status, integrity};
 use core::arch::asm;
 use core::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 
@@ -261,7 +261,7 @@ fn many_programs() {
             for round in 0..4 {
                 let (path, arguments, code) = PROGRAMS[(index + round) % PROGRAMS.len()];
                 assert_eq!(
-                    process::run(path, arguments, false),
+                    process::run(path, arguments, false, integrity::HIGH),
                     Ok(Status(code)),
                     "{path}"
                 );
@@ -275,7 +275,7 @@ fn many_programs() {
 
 fn busy_program() {
     for _ in 0..2 {
-        let status = process::run(r"C:\Pruebas\esfuerzo.exe", "", false);
+        let status = process::run(r"C:\Pruebas\esfuerzo.exe", "", false, integrity::HIGH);
         assert_eq!(status, Ok(Status(0)));
     }
 }

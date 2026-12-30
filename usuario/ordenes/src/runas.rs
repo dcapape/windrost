@@ -13,12 +13,12 @@ const LEVELS: [(u32, u32, &str); 3] = [
     (
         0x4_0000,
         0x3000,
-        "Sin límites: como cualquier otro programa",
+        "Administrador: solo desde un programa que ya lo sea (ver sudo)",
     ),
     (
         0x2_0000,
         0x2000,
-        "Usuario básico: no cambia el sistema, ni sus programas, ni el registro",
+        "Usuario básico: como cualquier programa que no pide permiso",
     ),
     (
         0x1_0000,

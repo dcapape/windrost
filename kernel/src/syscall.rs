@@ -207,7 +207,7 @@ impl Call<'_> {
             syscall::IS_PROCESS_IN_JOB => self.is_in_job(),
             syscall::SHUTDOWN_SYSTEM => {
                 self.check_job(nt::job::NO_EXIT_WINDOWS)?;
-                security::require(integrity::HIGH)?;
+                security::require(integrity::MEDIUM)?;
                 power::shut_down(self.arg(0)? as u32)
             }
             syscall::QUERY_SYSTEM_INFORMATION => self.query_system(),
@@ -2195,9 +2195,18 @@ impl Call<'_> {
             }
         };
         let parent = other.as_deref().unwrap_or(self.process);
-        let mut level = self.thread.level().min(parent.level());
+        let own = self.thread.level();
+        let mut level = own.min(parent.level());
+        // The system, once the user has agreed, opens programs with more rights than those of the
+        // one that asked for them.
+        let mut rises = false;
         if new.token != 0 {
-            level = level.min(self.token(new.token, rights::token::ASSIGN)?.level());
+            let given = self.token(new.token, rights::token::ASSIGN)?.level();
+            rises = own >= integrity::SYSTEM && given > parent.level();
+            level = match rises {
+                true => given,
+                false => level.min(given),
+            };
         }
         let mut handles = parent
             .handles
@@ -2219,7 +2228,11 @@ impl Call<'_> {
             },
         };
         let is_pseudo = console.is_some();
-        let mut jobs = job::inherited(parent, new.flags & NewProcess::LEAVES_JOBS != 0)?;
+        // Whoever has a job can end what is in it.
+        let mut jobs = match rises {
+            true => Vec::new(),
+            false => job::inherited(parent, new.flags & NewProcess::LEAVES_JOBS != 0)?,
+        };
         if !new.jobs.is_null() {
             const MOST: u64 = 64;
             if new.job_count > MOST {

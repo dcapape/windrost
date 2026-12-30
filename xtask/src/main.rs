@@ -108,8 +108,10 @@ const ORDERS: &str = "ordenes";
 const WIFI_SERVICE: &str = "wlansvc";
 /// The rest of the Windows commands: those of files, text and system (`utiles.exe`), those of the
 /// network (`redes.exe`), `rundll32.exe`, `regsvr32.exe` and the guardian of the keys
-/// (`keeper.exe`).
+/// (`keeper.exe`) and the one that writes in the registry for the programs (`regserver.exe`).
 const TOOLS: &str = "utiles";
+/// The one that asks the user whether a program can have more rights.
+const CONTROL: &str = "uac";
 /// `curl.exe`, `tar.exe` and the `find.exe` of DOS.
 const OTHER_TOOLS: [&str; 3] = ["curl", "tar-mios", "ntfind"];
 /// And the registry editor, which on Windows is not in `System32`.
@@ -138,7 +140,7 @@ const PROGRAM_FILES: &str = r"C:\Program Files";
 const RUSTYARD: &str = r"C:\Program Files\Rustyard";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 150] = [
+const PROGRAMS: [(&str, &str); 154] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -276,6 +278,7 @@ const PROGRAMS: [(&str, &str); 150] = [
     ("system_dlls.exe", TESTS),
     ("signed_messages.exe", TESTS),
     ("saved_keys.exe", TESTS),
+    ("account_control.exe", TESTS),
     ("network_settings.exe", TESTS),
     ("bluetooth.exe", TESTS),
     ("wifi.exe", TESTS),
@@ -286,6 +289,9 @@ const PROGRAMS: [(&str, &str); 150] = [
     ("rundll32.exe", SYSTEM),
     ("regsvr32.exe", SYSTEM),
     ("keeper.exe", SYSTEM),
+    ("regserver.exe", SYSTEM),
+    ("consent.exe", SYSTEM),
+    ("UserAccountControlSettings.exe", SYSTEM),
     ("curl.exe", SYSTEM),
     ("tar.exe", SYSTEM),
     ("windows_commands.exe", TESTS),
@@ -299,10 +305,10 @@ const VULKAN_LIBRARY: (&str, &str) = ("vulkan_1.dll", "vulkan-1.dll");
 /// `limpiar`.
 /// `mkdir` and `rmdir`, which coreutils provides, are missing; inside `cmd` they are the Windows
 /// ones.
-const ORDER_NAMES: [&str; 22] = [
+const ORDER_NAMES: [&str; 23] = [
     "autoria", "clear", "cls", "copy", "del", "dir", "erase", "limpiar", "md", "move", "notepad",
-    "rd", "ren", "rename", "runas", "taskkill", "tasklist", "taskmgr", "type", "ver", "where",
-    "winget",
+    "rd", "ren", "rename", "runas", "sudo", "taskkill", "tasklist", "taskmgr", "type", "ver",
+    "where", "winget",
 ];
 
 /// The commands of `utiles.exe` and those of `redes.exe`.
@@ -1036,7 +1042,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         EXAMPLES, SCP, EXPLORER, PLAYER, INSTALLER, SIGN_IN, VIDEO[0], VIDEO[1],
     ];
     build(&ordinary, &with_startup, "unwind")?.map_err(failed)?;
-    let mut commands = vec![ORDERS, EDITOR, WIFI_SERVICE, FIREWALL, TOOLS];
+    let mut commands = vec![ORDERS, EDITOR, WIFI_SERVICE, FIREWALL, TOOLS, CONTROL];
     commands.extend(OTHER_TOOLS);
     build(&commands, &[], "unwind")?.map_err(failed)?;
     let install = |(name, folder): &(&str, &str)| {

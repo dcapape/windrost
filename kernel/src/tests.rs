@@ -21,7 +21,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use comun::nt::{Status, file, memory};
+use comun::nt::{Status, file, integrity, memory};
 use comun::random;
 use core::arch::asm;
 use core::hint::black_box;
@@ -716,13 +716,13 @@ fn run_patched(from: &str, to: &str) -> Status {
     let at = data.windows(from.len()).position(is_it);
     data[at.unwrap()..][..to.len()].copy_from_slice(to.as_bytes());
     create("roto.exe").write(Some(0), &data).unwrap();
-    let status = crate::process::run(r"C:\roto.exe", "", false);
+    let status = crate::process::run(r"C:\roto.exe", "", false, integrity::HIGH);
     delete("roto.exe").unwrap();
     status.unwrap()
 }
 
 fn programs() {
-    let run = |path, arguments| crate::process::run(path, arguments, false);
+    let run = |path, arguments| crate::process::run(path, arguments, false, integrity::HIGH);
     let round = || {
         assert_eq!(run("C:\\Pruebas\\hola-nt.exe", ""), Ok(Status(5)));
         assert_eq!(run("C:\\Pruebas\\minimo.exe", ""), Ok(Status(42)));

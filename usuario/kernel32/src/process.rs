@@ -4,11 +4,11 @@ use crate::processes::ask_process;
 use crate::system::processor_mask;
 use crate::text::{copy_text, pointer, to_wide, units, wide};
 use crate::thread::teb;
-use crate::{Bool, FALSE, TRUE, check, error, fail, finish};
+use crate::{Bool, FALSE, TRUE, check, elevation, error, fail, finish, security};
 use alloc::string::String;
 use alloc::vec::Vec;
 use comun::nt::{
-    self, CURRENT_PROCESS, NewProcess, ProcessBasicInformation, Status, UnicodeString,
+    self, CURRENT_PROCESS, NewProcess, ProcessBasicInformation, Status, UnicodeString, integrity,
 };
 use core::ptr;
 use core::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
@@ -173,13 +173,13 @@ pub extern "system" fn GetCommandLineA() -> *const u8 {
 /// `STARTUPINFO`; the `A` and `W` versions only change the type of the pointers.
 #[repr(C)]
 pub struct StartupInfo {
-    size: u32,
+    pub size: u32,
     texts: [u64; 3],
     window: [u32; 7],
-    flags: u32,
-    show: [u16; 2],
+    pub flags: u32,
+    pub show: [u16; 2],
     reserved: u64,
-    standard: [u64; 3],
+    pub standard: [u64; 3],
 }
 
 const _: () = assert!(size_of::<StartupInfo>() == 104);
@@ -211,8 +211,8 @@ pub unsafe extern "system" fn GetStartupInfoA(target: *mut StartupInfo) {
 /// `PROCESS_INFORMATION`.
 #[repr(C)]
 pub struct ProcessInformation {
-    process: u64,
-    thread: u64,
+    pub process: u64,
+    pub thread: u64,
     process_id: u32,
     thread_id: u32,
 }
@@ -318,7 +318,7 @@ pub unsafe extern "system" fn SearchPathW(
 }
 
 /// Finds the program of a command line.
-fn program_of(line: &[u16]) -> Option<Vec<u16>> {
+pub fn program_of(line: &[u16]) -> Option<Vec<u16>> {
     const QUOTE: u16 = b'"' as u16;
     let extension: Vec<u16> = ".exe".encode_utf16().collect();
     let line = &line[line.iter().take_while(|&&c| c == 32 || c == 9).count()..];
@@ -400,6 +400,10 @@ pub unsafe fn create_with(
     };
     if line.len() > 32767 {
         return fail(error::INVALID_PARAMETER);
+    }
+    let level = security::level_with(token);
+    if elevation::is_required(&path, level) {
+        return elevation::refuse();
     }
     let environment = if variables.is_null() {
         environment::inherited()
@@ -505,13 +509,16 @@ pub unsafe fn create_with(
         }
     };
     if request.console != 0 {
-        show_console(request.console as u32);
+        // The window of the console of a program with more rights has the same ones: whoever could
+        // change it could give the program orders.
+        let is_given = security::level() >= integrity::SYSTEM;
+        show_console(request.console as u32, if is_given { token } else { 0 });
     }
     TRUE
 }
 
 /// Opens the window of a new console. If it cannot, the program continues without being seen.
-pub fn show_console(console: u32) {
+pub fn show_console(console: u32, token: u64) {
     let units = |text: &str| -> Vec<u16> { text.encode_utf16().collect() };
     let line = units(&alloc::format!("consola.exe {console}"));
     let path = units(r"C:\Windows\System32\consola.exe");
@@ -538,7 +545,7 @@ pub fn show_console(console: u32) {
         handle_count: 0,
         jobs: ptr::null(),
         job_count: 0,
-        token: 0,
+        token,
     };
     // SAFETY: the texts last as long as the call, and the handles belong to this process.
     unsafe {

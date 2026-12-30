@@ -1065,7 +1065,7 @@ pub extern "system" fn AllocConsole() -> Bool {
     }
     use_console();
     if new != 0 {
-        crate::process::show_console(new);
+        crate::process::show_console(new, 0);
     }
     TRUE
 }

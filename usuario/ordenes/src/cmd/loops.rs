@@ -257,7 +257,7 @@ impl Shell {
         let open = || {
             let own = std::env::current_exe().map_err(|error| error.to_string())?;
             let line = format!("\"{}\" /c {command}", own.display());
-            launch::spawn(&own, &line, None)
+            launch::spawn(&own, &line, None).map_err(|error| launch::explain(&error))
         };
         launch::capture(open).map(|(text, _)| text)
     }

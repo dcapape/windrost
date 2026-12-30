@@ -41,10 +41,19 @@ pub const VISUAL_C: Id = LATER + 4;
 const ENVIRONMENT: Id = LATER + 5;
 /// The 32-bit view of `HKLM\SOFTWARE`.
 pub const SOFTWARE_32: Id = LATER + 6;
+const POLICIES: Id = LATER + 7;
+/// When the user is asked whether a program can have more rights (see `usuario/uac`).
+const ACCOUNT_CONTROL: Id = LATER + 8;
+/// What Windows has there. Some programs look at the first one to find out whether they can ask.
+const ACCOUNT_CONTROL_VALUES: [(&str, u32); 3] = [
+    ("EnableLUA", 1),
+    ("ConsentPromptBehaviorAdmin", 5),
+    ("PromptOnSecureDesktop", 1),
+];
 
 /// The ones that always exist, which are not saved and cannot be deleted. `Software` has to be
 /// there: some programs open it without creating it.
-const FIXED: [(Id, Id, &str); 20] = [
+const FIXED: [(Id, Id, &str); 22] = [
     (MACHINE, 0, ""),
     (USERS, 0, ""),
     (USER, USERS, USER_TEXT),
@@ -70,6 +79,8 @@ const FIXED: [(Id, Id, &str); 20] = [
     ),
     (ENVIRONMENT, USER, "Environment"),
     (SOFTWARE_32, MACHINE_SOFTWARE, "WOW6432Node"),
+    (POLICIES, CURRENT_VERSION, "Policies"),
+    (ACCOUNT_CONTROL, POLICIES, "System"),
 ];
 
 fn is_fixed(id: Id) -> bool {
@@ -258,6 +269,11 @@ impl Tree {
         let name = "Layout Text".encode_utf16().collect();
         let data = super::to_bytes(&"Spanish\0".encode_utf16().collect::<Vec<_>>());
         tree.apply(Change::Set(LAYOUT, Value::new(name, super::SZ, data)));
+        for (name, value) in ACCOUNT_CONTROL_VALUES {
+            let name = name.encode_utf16().collect();
+            let value = Value::new(name, super::DWORD, value.to_le_bytes().to_vec());
+            tree.apply(Change::Set(ACCOUNT_CONTROL, value));
+        }
         tree
     }
 
@@ -378,7 +394,8 @@ impl Tree {
         }
     }
 
-    fn actual(&self, id: Id) -> Id {
+    /// The one that has taken the place of a key, or itself.
+    pub fn actual(&self, id: Id) -> Id {
         let replaced = self.replaced.iter().find(|(old, _)| *old == id);
         replaced.map_or(id, |(_, new)| *new)
     }

@@ -18,7 +18,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
-use comun::nt::{Status, rights};
+use comun::nt::{Status, integrity, rights};
 
 /// Handles for input, output and errors in a new console.
 pub const STANDARD: [u64; 3] = [4, 8, 12];
@@ -150,6 +150,9 @@ impl Live {
 /// finds it already made gets all the rights over it, or none.
 pub fn name(name: String, object: Object) -> Result<(Object, bool), Status> {
     let own = security::level();
+    if name == comun::keeper::REGISTRY_MUTEX {
+        security::require(integrity::HIGH)?;
+    }
     let existing = |object: Object, owner| {
         security::grant(&object, rights::GENERIC_ALL, owner)?;
         Ok((object, true))

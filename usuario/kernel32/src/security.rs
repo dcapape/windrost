@@ -398,6 +398,37 @@ fn control(what: u32, object: u64, a: u64, b: u64) -> Bool {
     check(unsafe { NtTokenControl(what, object, a, b) })
 }
 
+/// The integrity level with which this thread acts.
+pub fn level() -> u32 {
+    level_of(operation::IN_USE).unwrap_or(0)
+}
+
+/// And that of a process created with those credentials, or with those of this one if it is zero.
+pub fn level_with(token: u64) -> u32 {
+    let own = level();
+    match token {
+        0 => own,
+        _ => level_of(token).map_or(own, |level| match own {
+            integrity::SYSTEM.. => level,
+            own => own.min(level),
+        }),
+    }
+}
+
+/// Some credentials worth that, which is at most what this process has.
+pub fn token_of(level: u32) -> Result<crate::file::Handle, u32> {
+    let mut copy = 0;
+    let at = &raw mut copy as u64;
+    if control(operation::DUPLICATE, CURRENT_PROCESS_TOKEN, 0, at) == FALSE {
+        return Err(crate::GetLastError());
+    }
+    let copy = crate::file::Handle(copy);
+    match control(operation::SET_LEVEL, copy.0, level as u64, 0) {
+        FALSE => Err(crate::GetLastError()),
+        _ => Ok(copy),
+    }
+}
+
 /// The integrity level of some credentials.
 fn level_of(token: u64) -> Option<u32> {
     let mut level = 0;
@@ -501,6 +532,19 @@ fn label(level: u32) -> [u8; 12] {
     sid
 }
 
+/// `TOKEN_ELEVATION_TYPE`: the user is an administrator, and has some credentials with all the
+/// rights and others, which are those that programs have unless they ask, without them.
+fn elevation_type(level: u32) -> u32 {
+    const DEFAULT: u32 = 1;
+    const FULL: u32 = 2;
+    const LIMITED: u32 = 3;
+    match level {
+        integrity::SYSTEM.. => DEFAULT,
+        integrity::HIGH.. => FULL,
+        _ => LIMITED,
+    }
+}
+
 const TOKEN_INTEGRITY_LEVEL: u32 = 25;
 
 #[unsafe(no_mangle)]
@@ -516,6 +560,7 @@ pub unsafe extern "system" fn GetTokenInformation(
     const TOKEN_OWNER: u32 = 4;
     const TOKEN_PRIMARY_GROUP: u32 = 5;
     const TOKEN_ELEVATION_TYPE: u32 = 18;
+    const TOKEN_LINKED_TOKEN: u32 = 19;
     const TOKEN_ELEVATION: u32 = 20;
     /// `SE_GROUP_INTEGRITY` and `SE_GROUP_INTEGRITY_ENABLED`.
     const IS_LEVEL: u64 = 0x60;
@@ -526,15 +571,30 @@ pub unsafe extern "system" fn GetTokenInformation(
     let start = match class {
         TOKEN_USER | TOKEN_INTEGRITY_LEVEL => 16,
         TOKEN_OWNER | TOKEN_PRIMARY_GROUP => 8,
-        TOKEN_GROUPS | TOKEN_ELEVATION_TYPE | TOKEN_ELEVATION => 0,
+        TOKEN_GROUPS | TOKEN_ELEVATION_TYPE | TOKEN_ELEVATION | TOKEN_LINKED_TOKEN => 0,
         _ => return fail(error::NOT_SUPPORTED),
     };
     let data = if class == TOKEN_GROUPS {
         groups(target as u64, level)
     } else if class == TOKEN_ELEVATION {
         ((level >= integrity::HIGH) as u32).to_le_bytes().to_vec()
-    } else if start == 0 {
-        1u32.to_le_bytes().to_vec()
+    } else if class == TOKEN_LINKED_TOKEN {
+        const NO_SUCH_LOGON_SESSION: u32 = 1312;
+        const SIZE: u32 = size_of::<u64>() as u32;
+        if level >= integrity::SYSTEM {
+            return fail(NO_SUCH_LOGON_SESSION);
+        }
+        let mut linked = 0u64;
+        // Without room for it, nobody would close it.
+        if !target.is_null()
+            && size >= SIZE
+            && control(operation::LINKED, token, 0, &raw mut linked as u64) == FALSE
+        {
+            return FALSE;
+        }
+        linked.to_le_bytes().to_vec()
+    } else if class == TOKEN_ELEVATION_TYPE {
+        elevation_type(level).to_le_bytes().to_vec()
     } else {
         let mut data = alloc::vec![0; start];
         data[..8].copy_from_slice(&(target.wrapping_add(start) as u64).to_le_bytes());
