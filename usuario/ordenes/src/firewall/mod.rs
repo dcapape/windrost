@@ -6,7 +6,7 @@ pub mod text;
 use crate::network::function;
 use crate::{Result, failure};
 use comun::firewall::{self, Blocked, HAS_CHANGED, MOST_RULES, Policy, Rule};
-use comun::nt::{ConnectionInformation, Status, system};
+use comun::nt::Status;
 use std::ffi::c_void;
 use std::mem::transmute;
 
@@ -89,17 +89,6 @@ pub fn load() -> Result<Rules> {
 /// What has not been let through lately, the newest first.
 pub fn blocked() -> Result<Vec<Blocked>> {
     query(firewall::BLOCKED)
-}
-
-/// The TCP connections and the UDP ports in use.
-pub fn connections() -> Result<Vec<ConnectionInformation>> {
-    type Query = extern "system" fn(u32, *mut c_void, u32, *mut u32) -> Status;
-    let query = function(c"ntdll.dll", c"NtQuerySystemInformation")?;
-    // SAFETY: it is the signature that `ntdll.dll` gives it.
-    let query: Query = unsafe { transmute(query) };
-    gather(|data: *mut ConnectionInformation, room, needed| {
-        query(system::CONNECTIONS, data.cast(), room, needed)
-    })
 }
 
 /// The path of a program that is running. Empty if it no longer is.

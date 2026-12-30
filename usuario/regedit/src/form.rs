@@ -13,20 +13,20 @@ pub const BUTTON: u16 = 0x80;
 pub const EDIT: u16 = 0x81;
 pub const STATIC: u16 = 0x82;
 
-pub struct Item {
+pub struct Item<'a> {
     class: u16,
     style: u32,
     id: u16,
     /// Position and size, in dialog units.
     area: [i16; 4],
-    text: &'static str,
+    text: &'a str,
 }
 
-pub const fn label(text: &'static str, area: [i16; 4]) -> Item {
+pub const fn label(text: &str, area: [i16; 4]) -> Item<'_> {
     item(STATIC, 0, 0xFFFF, text, area)
 }
 
-pub const fn item(class: u16, style: u32, id: u16, text: &'static str, area: [i16; 4]) -> Item {
+pub const fn item(class: u16, style: u32, id: u16, text: &str, area: [i16; 4]) -> Item<'_> {
     Item {
         class,
         style,
@@ -36,11 +36,11 @@ pub const fn item(class: u16, style: u32, id: u16, text: &'static str, area: [i1
     }
 }
 
-pub const fn field(style: u32, id: u16, area: [i16; 4]) -> Item {
+pub const fn field(style: u32, id: u16, area: [i16; 4]) -> Item<'static> {
     item(EDIT, ws::BORDER | AUTO_HSCROLL | style, id, "", area)
 }
 
-pub const fn check(text: &'static str, id: u16, area: [i16; 4]) -> Item {
+pub const fn check(text: &str, id: u16, area: [i16; 4]) -> Item<'_> {
     item(BUTTON, ws::TAB_STOP | AUTO_CHECK, id, text, area)
 }
 
@@ -52,11 +52,11 @@ pub const AUTO_CHECK: u32 = 3;
 pub const AUTO_RADIO: u32 = 9;
 pub const GROUP_BOX: u32 = 7;
 
-pub const fn accept(text: &'static str, area: [i16; 4]) -> Item {
+pub const fn accept(text: &str, area: [i16; 4]) -> Item<'_> {
     item(BUTTON, ws::TAB_STOP | DEFAULT_BUTTON, OK, text, area)
 }
 
-pub const fn cancel(area: [i16; 4]) -> Item {
+pub const fn cancel(area: [i16; 4]) -> Item<'static> {
     item(BUTTON, ws::TAB_STOP, CANCEL, "Cancelar", area)
 }
 

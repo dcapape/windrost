@@ -91,7 +91,7 @@ pub struct Table {
     pub window: Window,
     /// The control notifies in the middle of the changes, so nobody keeps them borrowed.
     rows: RefCell<Rc<Vec<Row>>>,
-    view: Cell<View>,
+    columns: Cell<&'static [(&'static str, i32)]>,
     /// The column it is sorted by and whether it is reversed. None, as they come.
     order: Cell<Option<(usize, bool)>>,
 }
@@ -111,7 +111,7 @@ impl Table {
         Self {
             window,
             rows: RefCell::default(),
-            view: Cell::new(View::Overview),
+            columns: Cell::new(&[]),
             order: Cell::new(None),
         }
     }
@@ -121,15 +121,22 @@ impl Table {
     }
 
     /// Empties it and puts the columns of another view.
-    pub fn show(&self, view: View) {
+    pub fn show(&self, view: View, has_profiles: bool) {
         self.rows.take();
         self.window.send(DELETE_ALL, 0, 0);
-        for _ in self.view.get().columns() {
+        self.order.set(view.has_rules().then_some((0, false)));
+        let columns = view.columns(has_profiles);
+        if columns != self.columns.get() {
+            self.window.quietly(|| self.put_columns(columns));
+        }
+        self.show_order();
+    }
+
+    fn put_columns(&self, columns: &'static [(&'static str, i32)]) {
+        for _ in self.columns.replace(columns) {
             self.window.send(DELETE_COLUMN, 0, 0);
         }
-        self.view.set(view);
-        self.order.set(view.has_rules().then_some((0, false)));
-        for (at, (name, width)) in view.columns().iter().enumerate() {
+        for (at, (name, width)) in self.columns.get().iter().enumerate() {
             const FORMAT_WIDTH_AND_TEXT: u32 = 7;
             let text = wide(name);
             let mut column = Column {
@@ -140,7 +147,6 @@ impl Table {
             };
             self.window.send_with(INSERT_COLUMN, at, &mut column);
         }
-        self.show_order();
     }
 
     /// The arrow in the header.
@@ -149,7 +155,7 @@ impl Table {
         const UP: i32 = 0x400;
         const DOWN: i32 = 0x200;
         let header = Window(self.window.send(HEADER, 0, 0) as usize);
-        for column in 0..self.view.get().columns().len() {
+        for column in 0..self.columns.get().len() {
             let mut item = HeaderItem {
                 mask: FORMAT,
                 ..HeaderItem::default()
@@ -181,6 +187,15 @@ impl Table {
                 false => a.compare(b, column),
             });
         }
+        const MANY: usize = 50;
+        match self.rows().len().abs_diff(rows.len()) > MANY {
+            // Without drawing it with each one.
+            true => self.window.quietly(|| self.update(rows)),
+            false => self.update(rows),
+        }
+    }
+
+    fn update(&self, rows: Vec<Row>) {
         let old = self.rows();
         let chosen = self.chosen();
         let new = Rc::new(rows);
@@ -237,15 +252,22 @@ impl Table {
         self.window.send_with(SET_STATE, at, &mut item);
     }
 
-    /// Leaves only this one selected.
-    pub fn choose(&self, thing: &Thing) {
-        let at = self.rows().iter().position(|row| row.thing.is_same(thing));
-        if let Some(at) = at {
-            const ALL: usize = usize::MAX;
-            self.set_state(ALL, 0, CHOSEN);
-            self.set_state(at, FOCUSED | CHOSEN, FOCUSED | CHOSEN);
-            self.window.send(SHOW, at, 0);
+    /// Leaves only these selected.
+    pub fn choose(&self, things: &[Thing]) {
+        const ALL: usize = usize::MAX;
+        let is_wanted = |row: &Row| things.iter().any(|thing| thing.is_same(&row.thing));
+        let rows = self.rows();
+        let wanted = rows.iter().enumerate().filter(|(_, row)| is_wanted(row));
+        let places: Vec<usize> = wanted.map(|(at, _)| at).collect();
+        let Some(first) = places.first() else {
+            return;
+        };
+        self.set_state(ALL, 0, CHOSEN);
+        for at in &places {
+            self.set_state(*at, CHOSEN, CHOSEN);
         }
+        self.set_state(*first, FOCUSED, FOCUSED);
+        self.window.send(SHOW, *first, 0);
     }
 
     /// So that the arrows of the keyboard have somewhere to start.
@@ -275,7 +297,7 @@ impl Table {
 
     /// The list as text, with tabs between the columns, as Windows exports it.
     pub fn export(&self) -> String {
-        let names = self.view.get().columns().iter().map(|one| one.0);
+        let names = self.columns.get().iter().map(|one| one.0);
         let mut text = names.collect::<Vec<_>>().join("\t") + "\r\n";
         for row in self.rows().iter() {
             let cells: Vec<&str> = row.cells.iter().map(|cell| cell.0.as_str()).collect();

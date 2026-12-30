@@ -508,6 +508,8 @@ The [README](../README.md#application-compatibility) has the summary of results.
   - What arrives at raw sockets, such as the echoes of `ping`, is not filtered. What they send is.
   - As there are no user permissions, any program can change the rules.
   - The programming interfaces that installers use, such as `INetFwPolicy2`, are not there.
+- `firewall.exe` also runs on Windows, where it uses `INetFwPolicy2` and the events of the Windows Filtering
+  Platform. This has only been tested on Wine, with libraries that imitate them.
 
 **Security**
 - There are no user permissions. Running as administrator is the same as running normally.

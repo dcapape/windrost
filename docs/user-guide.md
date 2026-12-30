@@ -566,6 +566,21 @@ Changes take effect at once, also for the connections that are already open, and
 | `netsh advfirewall firewall delete rule name="Web"` | Delete it |
 | `netsh advfirewall reset` | Go back to the rules at the start |
 
+#### The same program on Windows
+
+`firewall.exe` can be copied to Windows 11, where it shows and changes the firewall of Windows. There:
+
+- Each kind of network (domain, private and public) is turned on and off separately, and each rule says in
+  which ones it applies.
+- What a rule asks for that cannot be changed here, such as a service, is shown in **Además** and kept.
+- Looking at the rules is allowed to anyone. Changing them, and seeing **Bloqueos**, needs an administrator:
+  the program offers to open again as one.
+- Rules made by others are not seen until **Actualizar** (`F5`).
+- **Restaurar** also deletes the rules that other programs have added. Save a copy before with
+  `netsh advfirewall export file.wfw`.
+
+It has only been tested with a simulated Windows firewall, not on a real Windows.
+
 ## Copying files over SSH
 
 `scp` is included. `ssh` is installed with `gestor install puressh`.

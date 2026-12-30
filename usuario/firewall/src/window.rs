@@ -1,18 +1,16 @@
 //! The window: the tree with the views, the list or the summary, and what can be done.
 
+use crate::model::{Policy, Profile, Result, Rule, Setting, System, TCP, UDP};
 use crate::native::*;
 use crate::paint::{self, Canvas, set_visible};
 use crate::pane::{Line as PaneLine, Pane};
 use crate::rows::{self, Thing, View, file_name};
 use crate::table::{self, Table};
 use crate::tree::{self, Tree};
-use crate::{CLASS, TITLE, dialogs, icons};
-use comun::firewall::{self as kernel, BLOCKS, ENABLED, OUTBOUND, Policy, Ports, Rule};
-use comun::nt::network;
-use ordenes::failure;
-use ordenes::firewall::{self, Rules, written};
+use crate::{CLASS, TITLE, dialogs, icons, windows};
 use ordenes::registry::wide;
 use std::cell::{Cell, OnceCell, RefCell};
+use std::rc::Rc;
 
 mod id {
     pub const EXPORT: u16 = 1000;
@@ -28,13 +26,16 @@ mod id {
     /// From a connection or from something blocked.
     pub const RULE_FOR_THIS: u16 = 1017;
     pub const REFRESH: u16 = 1020;
-    pub const SWITCH: u16 = 1021;
+    pub const ELEVATE: u16 = 1021;
     pub const RESET: u16 = 1022;
     pub const ABOUT: u16 = 1023;
-    pub const BLOCK_INBOUND: u16 = 1024;
-    pub const BLOCK_OUTBOUND: u16 = 1025;
     /// Plus the place in `VIEWS`.
     pub const VIEW: u16 = 1030;
+    // Plus the place of the kind of network.
+    pub const SWITCH: u16 = 1040;
+    pub const BLOCK_INBOUND: u16 = 1050;
+    pub const BLOCK_OUTBOUND: u16 = 1060;
+    pub const LAST: u16 = 1069;
 }
 
 const VIEWS: [View; 5] = [
@@ -68,7 +69,6 @@ const MENU: &[Entry] = &[
             Command("E&liminar\tSupr", id::DELETE),
             Command("&Crear una regla con lo elegido…", id::RULE_FOR_THIS),
             Line,
-            Command("&Activar o desactivar el firewall", id::SWITCH),
             Command("&Restaurar las reglas iniciales…", id::RESET),
         ],
     ),
@@ -115,7 +115,6 @@ const VIEW_MENU: &[Entry] = &[
 ];
 
 const TOP_MENU: &[Entry] = &[
-    Command("&Activar o desactivar el firewall", id::SWITCH),
     Command("&Restaurar las reglas iniciales…", id::RESET),
     Line,
     Command("A&ctualizar", id::REFRESH),
@@ -140,13 +139,16 @@ struct App {
     images: usize,
     font: usize,
     large_font: usize,
-    /// The controls of the summary: the button and the two boxes.
-    switch: Window,
-    boxes: [Window; 2],
+    system: Rc<dyn System>,
+    /// What is chosen, as it was the last time.
+    policy: RefCell<Policy>,
+    /// The controls of the summary for each kind of network: the button and the two boxes.
+    settings: Vec<[Window; 3]>,
     view: Cell<View>,
-    /// The last ones read, or why they could not be.
-    rules: RefCell<Result<Rules, String>>,
-    /// How many things have been blocked.
+    rules: RefCell<Rc<Vec<Rule>>>,
+    /// Why something could not be read.
+    problem: RefCell<String>,
+    /// How many things have been blocked, if it is known without asking.
     blocked: Cell<u64>,
 }
 
@@ -157,6 +159,11 @@ thread_local! {
 pub fn run() {
     const REFRESH_EVERY: u32 = 2000;
     start_controls();
+    let system = crate::model::system().and_then(|system| Ok((system.policy()?, system)));
+    let (policy, system) = match system {
+        Ok((policy, system)) => (policy, Rc::from(system)),
+        Err(problem) => return Window(0).error(&problem),
+    };
     let images = icons::load();
     let name = wide(CLASS);
     let class = Class {
@@ -174,14 +181,15 @@ pub fn run() {
     // SAFETY: the class and its name are valid during the call.
     unsafe { RegisterClassW(&class) };
     let (width, height) = work_area();
-    let size = ((width * 19 / 20).min(1320), (height * 9 / 10).min(720));
+    let size = ((width * 19 / 20).min(1320), (height * 19 / 20).min(720));
     let style = ws::OVERLAPPED | ws::CLIP_CHILDREN;
     let window = Window::create(CLASS, TITLE, style, size, Window(0), menu_bar(MENU));
-    let app: &'static App = Box::leak(Box::new(App::new(window, images)));
+    let app: &'static App = Box::leak(Box::new(App::new(window, images, system, policy)));
     APP.with(|cell| cell.set(app).ok());
     app.arrange();
     app.go_to(View::Overview);
     app.refresh();
+    app.show_policy();
     window.show();
     app.tree.window.focus();
     // SAFETY: the window is from here.
@@ -203,10 +211,20 @@ unsafe extern "system" fn procedure(window: usize, message: u32, w: usize, l: is
     unsafe { DefWindowProcW(window, message, w, l) }
 }
 
-/// The one that is like this one among those there are now.
-fn find<'a>(rules: &'a mut Rules, rule: &Rule) -> ordenes::Result<&'a mut Rule> {
-    let found = rules.all.iter_mut().find(|one| *one == rule);
-    found.ok_or_else(|| failure(1, "Otro programa acaba de cambiar o eliminar esa regla."))
+/// `de dominio`, `privada`.
+fn kind(profile: &Profile) -> String {
+    let name = profile.name.to_lowercase();
+    match name.as_str() {
+        "dominio" => format!("de {name}"),
+        _ => name,
+    }
+}
+
+fn switch_text(profile: &Profile) -> &'static str {
+    match profile.is_on {
+        true => "Desactivar el firewall",
+        false => "Activar el firewall",
+    }
 }
 
 /// `1 regla`, `2 reglas`.
@@ -215,7 +233,7 @@ fn count(number: usize, one: &str, several: &str) -> String {
 }
 
 impl App {
-    fn new(window: Window, images: usize) -> Self {
+    fn new(window: Window, images: usize, system: Rc<dyn System>, policy: Policy) -> Self {
         const PUSH_BUTTON: u32 = 0;
         const CHECK_BOX: u32 = 2;
         let normal = font("Segoe UI", 12);
@@ -226,20 +244,26 @@ impl App {
             let style = kind | ws::CHILD | ws::TAB_STOP;
             Window::create("Button", text, style, (0, 0), window, id.into())
         };
-        let switch = button(PUSH_BUTTON, "", id::SWITCH);
-        let boxes = [
-            button(
-                CHECK_BOX,
-                "Bloquear las conexiones de entrada que no permita ninguna regla",
-                id::BLOCK_INBOUND,
-            ),
-            button(
-                CHECK_BOX,
-                "Bloquear las conexiones de salida que no permita ninguna regla",
-                id::BLOCK_OUTBOUND,
-            ),
-        ];
-        for control in [tree.window, table.window, switch, boxes[0], boxes[1]] {
+        let of_profile = |at: u16| {
+            [
+                button(PUSH_BUTTON, "", id::SWITCH + at),
+                button(
+                    CHECK_BOX,
+                    "Bloquear las conexiones de entrada que no permita ninguna regla",
+                    id::BLOCK_INBOUND + at,
+                ),
+                button(
+                    CHECK_BOX,
+                    "Bloquear las conexiones de salida que no permita ninguna regla",
+                    id::BLOCK_OUTBOUND + at,
+                ),
+            ]
+        };
+        let settings: Vec<_> = (0..policy.profiles.len() as u16).map(of_profile).collect();
+        for control in [tree.window, table.window]
+            .iter()
+            .chain(settings.as_flattened())
+        {
             control.send(wm::SET_FONT, normal, 1);
         }
         Self {
@@ -250,10 +274,12 @@ impl App {
             images,
             font: normal,
             large_font: font("Segoe UI", 21),
-            switch,
-            boxes,
+            system,
+            policy: RefCell::new(policy),
+            settings,
             view: Cell::new(View::Overview),
-            rules: RefCell::new(Err(String::new())),
+            rules: RefCell::default(),
+            problem: RefCell::default(),
             blocked: Cell::new(0),
         }
     }
@@ -269,10 +295,19 @@ impl App {
         }
     }
 
+    /// Where the part of a kind of network starts, and that of its button and its boxes from there.
+    fn place_of(&self, at: usize) -> (i32, i32, i32) {
+        const FIRST: i32 = 84;
+        const EACH: i32 = 112;
+        match self.settings.len() {
+            1 => (FIRST, 4, 48),
+            _ => (FIRST + EACH * at as i32, 72, 22),
+        }
+    }
+
     fn arrange(&self) {
-        const BUTTON_TOP: i32 = 88;
-        const BOXES_TOP: i32 = 132;
         const BOX_HEIGHT: i32 = 24;
+        const BUTTON: (i32, i32) = (170, 28);
         let all = self.window.client();
         let middle = self.middle();
         self.tree.window.place(Rect {
@@ -284,21 +319,25 @@ impl App {
             left: middle.right + GAP,
             ..all
         });
-        let (left, top) = (middle.left + MARGIN, middle.top);
-        self.switch.place(Rect {
-            left,
-            top: top + BUTTON_TOP,
-            right: left + 170,
-            bottom: top + BUTTON_TOP + 28,
-        });
-        for (at, control) in (0..).zip(self.boxes) {
-            let top = top + BOXES_TOP + at * BOX_HEIGHT;
-            control.place(Rect {
+        let left = middle.left + MARGIN;
+        for (at, [switch, boxes @ ..]) in self.settings.iter().enumerate() {
+            let (top, button_top, boxes_top) = self.place_of(at);
+            let top = middle.top + top;
+            switch.place(Rect {
                 left,
-                top,
-                right: (middle.right - MARGIN).max(left),
-                bottom: top + BOX_HEIGHT,
+                top: top + button_top,
+                right: left + BUTTON.0,
+                bottom: top + button_top + BUTTON.1,
             });
+            for (at, control) in (0..).zip(boxes) {
+                let top = top + boxes_top + at * BOX_HEIGHT;
+                control.place(Rect {
+                    left,
+                    top,
+                    right: (middle.right - MARGIN).max(left),
+                    bottom: top + BOX_HEIGHT,
+                });
+            }
         }
         self.window.repaint();
     }
@@ -310,7 +349,7 @@ impl App {
             paint::WM_PAINT => paint::paint(self.window, |canvas| self.draw(canvas)),
             wm::SET_FOCUS => self.tree.window.focus(),
             wm::COMMAND if w >> 16 == 0 => self.command(w as u16),
-            wm::TIMER => self.refresh(),
+            wm::TIMER => self.tick(),
             // SAFETY: it is the structure the controls send.
             wm::NOTIFY => return unsafe { self.noticed(l) },
             wm::CONTEXT_MENU => self.context_menu(Window(w), l),
@@ -356,13 +395,13 @@ impl App {
         let is_other = self.view.replace(view) != view;
         let is_overview = view == View::Overview;
         if is_other {
-            self.table.show(view);
+            self.table.show(view, self.settings.len() > 1);
         }
         set_visible(self.table.window, !is_overview);
-        for control in [self.switch, self.boxes[0], self.boxes[1]] {
-            set_visible(control, is_overview);
+        for control in self.settings.as_flattened() {
+            set_visible(*control, is_overview);
         }
-        self.refresh();
+        self.show_rows();
         if Window::focused() == self.table.window {
             match is_overview {
                 // It can no longer be seen.
@@ -373,48 +412,90 @@ impl App {
         self.window.repaint();
     }
 
-    /// Reads everything again. It is done now and then, so it only touches what has changed.
-    fn refresh(&self) {
-        let new = firewall::load().map_err(|error| error.text);
-        let view = self.view.get();
-        if let Ok(rules) = &new
-            && let Ok(rows) = rows::read(view, rules)
-        {
-            self.table.set(rows);
+    /// Now and then. In Windows reading the rules takes a while, so it is only done when asked for.
+    fn tick(&self) {
+        if self.system.is_quick() {
+            self.refresh();
+        } else if !self.view.get().has_rules() {
+            self.read_policy();
+            self.show_rows();
         }
-        let blocked = firewall::blocked().unwrap_or_default();
-        let blocked = blocked.iter().map(|one| u64::from(one.count)).sum();
-        let is_same = match (&*self.rules.borrow(), &new) {
-            (Ok(old), Ok(new)) => old.policy == new.policy && old.all == new.all,
-            (Err(old), Err(new)) => old == new,
-            _ => false,
+    }
+
+    /// Reads everything again. It only touches what has changed.
+    fn refresh(&self) {
+        self.read_policy();
+        let new = self.system.rules().unwrap_or_else(|problem| {
+            self.set_problem(problem);
+            Vec::new()
+        });
+        if **self.rules.borrow() != new {
+            *self.rules.borrow_mut() = Rc::new(new);
+            self.window.repaint();
+        }
+        if self.system.is_quick() {
+            let blocked = self.system.blocked().unwrap_or_default();
+            let blocked = blocked.iter().map(|one| u64::from(one.count)).sum();
+            if self.blocked.replace(blocked) != blocked {
+                self.window.repaint();
+            }
+        }
+        self.show_rows();
+    }
+
+    fn set_problem(&self, problem: String) {
+        if self.problem.replace(problem.clone()) != problem {
+            self.window.repaint();
+        }
+    }
+
+    fn read_policy(&self) {
+        match self.system.policy() {
+            Ok(new) => {
+                self.set_problem(String::new());
+                if self.policy.replace(new.clone()) != new {
+                    self.show_policy();
+                    self.window.repaint();
+                }
+            }
+            Err(problem) => self.set_problem(problem),
+        }
+    }
+
+    /// Fills the list with what is known.
+    fn show_rows(&self) {
+        let view = self.view.get();
+        let before = self.table.rows().len();
+        let rows = match view {
+            View::Overview => Ok(Vec::new()),
+            View::Connections => Ok(rows::of_connections()),
+            View::Blocked => rows::of_everything_blocked(&*self.system),
+            _ => {
+                let rules = self.rules.borrow().clone();
+                Ok(rows::of_rules(view, &rules, &self.policy.borrow()))
+            }
         };
-        let is_same = is_same && self.blocked.replace(blocked) == blocked;
-        if !is_same {
-            *self.rules.borrow_mut() = new;
-            self.show_policy();
+        let rows = rows.unwrap_or_else(|problem| {
+            self.set_problem(problem);
+            Vec::new()
+        });
+        self.table.set(rows);
+        if self.table.rows().len() != before {
             self.window.repaint();
         }
         self.show_actions();
     }
 
-    fn policy(&self) -> Option<Policy> {
-        self.rules.borrow().as_ref().ok().map(|rules| rules.policy)
-    }
-
     fn show_policy(&self) {
-        let policy = self.policy();
-        let is_on = policy.is_some_and(|policy| policy.is_off == 0);
-        self.switch.set_text(match is_on {
-            true => "Desactivar el firewall",
-            false => "Activar el firewall",
-        });
-        paint::set_enabled(self.switch, policy.is_some());
-        let blocks = policy.map_or([0; 2], |one| [one.blocks_inbound, one.blocks_outbound]);
-        for (control, blocks) in self.boxes.into_iter().zip(blocks) {
-            const SET_CHECK: u32 = 0xF1;
-            control.send(SET_CHECK, (blocks != 0).into(), 0);
-            paint::set_enabled(control, is_on);
+        let profiles = self.policy.borrow().profiles.clone();
+        for ([switch, boxes @ ..], profile) in self.settings.iter().zip(&profiles) {
+            switch.set_text(switch_text(profile));
+            let blocks = [profile.blocks_inbound, profile.blocks_outbound];
+            for (control, blocks) in boxes.iter().zip(blocks) {
+                const SET_CHECK: u32 = 0xF1;
+                control.send(SET_CHECK, blocks.into(), 0);
+                paint::set_enabled(*control, profile.is_on);
+            }
         }
     }
 
@@ -432,7 +513,11 @@ impl App {
         let rows = self.table.rows().len();
         let text = match view {
             View::Overview => view.title().into(),
-            _ => format!("{} ({rows})", view.title()),
+            _ if self.problem.borrow().is_empty() => format!("{} ({rows})", view.title()),
+            _ => {
+                let problem = self.problem.borrow().replace("\r\n", " ");
+                format!("{}: {problem}", view.title())
+            }
         };
         canvas.text(&text, title, self.font, paint::BLACK, paint::ONE_LINE);
         if view == View::Overview {
@@ -448,55 +533,87 @@ impl App {
             right,
             bottom: middle.top + bottom,
         };
-        let rules = self.rules.borrow();
-        let (title, color, what) = match &*rules {
-            Err(why) => ("No se puede leer el firewall", paint::RED, why.as_str()),
-            Ok(rules) if rules.policy.is_off != 0 => (
+        let policy = self.policy.borrow();
+        let problem = self.problem.borrow();
+        let mut used = policy.profiles.iter().filter(|one| one.is_in_use);
+        let (title, color, what) = if !problem.is_empty() {
+            ("No se puede leer el firewall", paint::RED, problem.as_str())
+        } else if used.clone().any(|one| !one.is_on) {
+            (
                 "El firewall está desactivado",
                 paint::RED,
                 "Las reglas no se aplican: se puede conectar cualquiera a los programas que esperan \
                  conexiones.",
-            ),
-            Ok(rules) => (
-                "El firewall está activado",
-                paint::GREEN,
-                match rules.policy.blocks_inbound {
-                    0 => "Entra todo lo que no bloquee una regla.",
-                    _ => {
-                        "Solo entra lo que permite una regla y las respuestas a lo que piden los \
-                         programas."
-                    }
-                },
-            ),
+            )
+        } else {
+            let what = match used.all(|one| one.blocks_inbound) {
+                true => {
+                    "Solo entra lo que permite una regla y las respuestas a lo que piden los \
+                     programas."
+                }
+                false => "Entra todo lo que no bloquee una regla.",
+            };
+            ("El firewall está activado", paint::GREEN, what)
         };
         canvas.icon(self.images, icons::SHIELD, left, middle.top + 20);
         let title_area = area(left + 26, 12, 44);
         canvas.text(title, title_area, self.large_font, color, paint::ONE_LINE);
         let lines = paint::SEVERAL_LINES;
         canvas.text(what, area(left, 48, 84), self.font, paint::BLACK, lines);
-        let Ok(rules) = &*rules else {
-            return;
-        };
+        let has_profiles = policy.profiles.len() > 1;
+        for (at, profile) in policy.profiles.iter().enumerate().filter(|_| has_profiles) {
+            let top = self.place_of(at).0;
+            let state = match profile.is_on {
+                _ if profile.blocks_everything && profile.is_on => {
+                    "activado, y bloquea toda la entrada, también la que permiten las reglas"
+                }
+                true => "activado",
+                false => "desactivado",
+            };
+            let use_ = if profile.is_in_use { ", en uso" } else { "" };
+            let color = match (profile.is_on, profile.is_in_use) {
+                (false, _) => paint::RED,
+                (_, true) => paint::GREEN,
+                _ => paint::BLACK,
+            };
+            let text = format!("Red {}{use_}: {state}", kind(profile));
+            let place = area(left, top, top + 20);
+            canvas.text(&text, place, self.font, color, paint::ONE_LINE);
+        }
+        let rules = self.rules.borrow();
         let used = |outbound: bool| {
-            let all = rules.all.iter();
-            all.filter(|rule| rule.is(ENABLED) && rule.is(OUTBOUND) == outbound)
-                .count()
+            let mine = |rule: &&Rule| rule.is_enabled && rule.is_outbound == outbound;
+            rules.iter().filter(mine).count()
         };
-        let summary = format!(
-            "Habilitadas: {} y {}.\r\nDesde que se encendió el equipo se ha bloqueado: {}.\r\n\r\n\
-             Si una regla bloquea y otra permite lo mismo, gana la que bloquea. Los programas de \
-             este equipo siempre pueden conectarse entre ellos.",
+        let mut summary = format!(
+            "Habilitadas: {} y {}.\r\n",
             count(used(false), "regla de entrada", "reglas de entrada"),
             count(used(true), "de salida", "de salida"),
-            count(self.blocked.get() as usize, "intento", "intentos"),
         );
-        canvas.text(
-            &summary,
-            area(left, 196, 320),
-            self.font,
-            paint::GRAY,
-            lines,
-        );
+        if self.system.is_quick() {
+            summary += &format!(
+                "Desde que se encendió el equipo se ha bloqueado: {}.\r\n",
+                count(self.blocked.get() as usize, "intento", "intentos"),
+            );
+        }
+        for warning in [policy.warning, self.warning()] {
+            if !warning.is_empty() {
+                summary += &format!("\r\n{warning}\r\n");
+            }
+        }
+        summary += "\r\nSi una regla bloquea y otra permite lo mismo, gana la que bloquea. Los \
+                    programas de este equipo siempre pueden conectarse entre ellos.";
+        let (top, button, boxes) = self.place_of(self.settings.len() - 1);
+        let top = top + button.max(boxes + 20) + 44;
+        let place = area(left, top, top + 160);
+        canvas.text(&summary, place, self.font, paint::GRAY, lines);
+    }
+
+    fn warning(&self) -> &'static str {
+        match self.system.can_change() {
+            true => "",
+            false => "Sin ser administrador solo se puede mirar.",
+        }
     }
 
     /// The panel on the right.
@@ -507,18 +624,15 @@ impl App {
         let mut lines = vec![Heading(view.title().into())];
         match view {
             View::Overview => {
-                let is_on = self.policy().is_some_and(|policy| policy.is_off == 0);
-                let switch = if is_on {
-                    "Desactivar el firewall"
-                } else {
-                    "Activar el firewall"
-                };
                 lines.extend([
                     Action("Nueva regla de entrada…", id::NEW_INBOUND),
                     Action("Nueva regla de salida…", id::NEW_OUTBOUND),
-                    Action(switch, id::SWITCH),
-                    Action("Restaurar…", id::RESET),
                 ]);
+                // With several, each one has its own button.
+                if let [only] = &self.policy.borrow().profiles[..] {
+                    lines.push(Action(switch_text(only), id::SWITCH));
+                }
+                lines.push(Action("Restaurar…", id::RESET));
             }
             View::Inbound | View::Outbound => lines.push(Action("Nueva regla…", id::NEW)),
             _ => {}
@@ -527,11 +641,14 @@ impl App {
         if view != View::Overview {
             lines.push(Action("Exportar lista…", id::EXPORT));
         }
+        if !self.system.can_change() {
+            lines.push(Action("Abrir como administrador", id::ELEVATE));
+        }
         let name = match &chosen[..] {
             [] => None,
-            [Thing::Rule(rule)] => Some(written(&rule.name)),
+            [Thing::Rule(rule)] => Some(rule.name.clone()),
             [Thing::Connection(_, path)] => Some(file_name(path).to_owned()),
-            [Thing::Blocked(one)] => Some(file_name(&written(&one.program)).to_owned()),
+            [Thing::Blocked(one)] => Some(file_name(&one.program).to_owned()),
             several => Some(format!("{} elegidas", several.len())),
         };
         if let Some(name) = name {
@@ -567,7 +684,7 @@ impl App {
 
     /// With several, they are only disabled if all of them are enabled.
     fn would_enable(&self, chosen: &[Thing]) -> bool {
-        let is_off = |thing: &Thing| matches!(thing, Thing::Rule(rule) if !rule.is(ENABLED));
+        let is_off = |thing: &Thing| matches!(thing, Thing::Rule(rule) if !rule.is_enabled);
         chosen.iter().any(is_off)
     }
 
@@ -601,7 +718,14 @@ impl App {
             (_, F5) => id::REFRESH,
             (_, DELETE) if in_table => id::DELETE,
             // Of a button, the space is what presses it.
-            (_, ENTER) if Window::focused() == self.switch => id::SWITCH,
+            (_, ENTER) => match self
+                .settings
+                .iter()
+                .position(|one| one[0] == Window::focused())
+            {
+                Some(at) => id::SWITCH + at as u16,
+                None => return false,
+            },
             _ => return false,
         };
         self.command(command);
@@ -611,10 +735,17 @@ impl App {
     fn next_control(&self, is_back: bool) {
         let all = match self.view.get() {
             View::Overview => {
-                let mut all = vec![self.tree.window, self.switch];
-                // Without the firewall they are disabled.
-                if self.policy().is_some_and(|policy| policy.is_off == 0) {
-                    all.extend(self.boxes);
+                let mut all = vec![self.tree.window];
+                for (controls, profile) in self.settings.iter().zip(&self.policy.borrow().profiles)
+                {
+                    // The boxes are disabled without the firewall.
+                    let [switch, boxes @ ..] = *controls;
+                    let boxes = boxes.into_iter().filter(|_| profile.is_on);
+                    // As they are on the screen.
+                    match self.settings.len() {
+                        1 => all.extend([switch].into_iter().chain(boxes)),
+                        _ => all.extend(boxes.chain([switch])),
+                    }
                 }
                 all
             }
@@ -679,13 +810,15 @@ impl App {
             id::DELETE => self.delete(),
             id::RULE_FOR_THIS => self.rule_for_this(),
             id::REFRESH => self.refresh(),
-            id::SWITCH => self.switch_firewall(),
+            id::ELEVATE => self.elevate(),
             id::RESET => self.reset(),
-            id::BLOCK_INBOUND => self.set_policy(|policy| policy.blocks_inbound ^= 1),
-            id::BLOCK_OUTBOUND => self.set_policy(|policy| policy.blocks_outbound ^= 1),
+            id::SWITCH..=id::LAST => {
+                let command = command - id::SWITCH;
+                self.change_setting(command / 10, (command % 10).into());
+            }
             id::ABOUT => self.window.inform(
-                "Firewall de mi-os\r\n\r\nLas reglas las aplica el núcleo, y también se pueden \
-                 cambiar con «netsh advfirewall».",
+                "Firewall, de mi-os\r\n\r\nMuestra y cambia las reglas del sistema en el que está \
+                 abierto. También se pueden cambiar con «netsh advfirewall».",
             ),
             _ => {
                 let view = command.checked_sub(id::VIEW);
@@ -698,143 +831,158 @@ impl App {
 
     // --- Changes ---
 
-    /// Changes the rules and shows the result, or why it could not be done.
-    fn change(&self, edit: impl FnMut(&mut Rules) -> ordenes::Result) -> bool {
-        let result = firewall::change(edit);
+    fn elevate(&self) {
+        if windows::open_as_administrator(self.window.0) {
+            self.window.close();
+        }
+    }
+
+    /// Can something be changed? If it takes being an administrator, it offers it.
+    fn can_change(&self) -> bool {
+        let question = "Para cambiar el firewall hay que ser administrador.\r\n\r\n¿Quieres volver a \
+             abrir esta ventana como administrador?";
+        let can = self.system.can_change();
+        if !can && self.window.ask(question) {
+            self.elevate();
+        }
+        can
+    }
+
+    /// Shows how it is left, or why it could not be done.
+    fn finish(&self, result: Result) -> bool {
         self.refresh();
         if let Err(problem) = &result {
-            self.window.error(&problem.text);
+            self.window.error(problem);
         }
         result.is_ok()
     }
 
-    fn set_policy(&self, edit: impl Fn(&mut Policy)) {
-        self.change(|rules| {
-            edit(&mut rules.policy);
-            Ok(())
-        });
-    }
-
-    fn switch_firewall(&self) {
-        let Some(policy) = self.policy() else {
+    /// `what`: the button or one of the two boxes. `at`: of which kind of network.
+    fn change_setting(&self, what: u16, at: usize) {
+        let profile = self.policy.borrow().profiles.get(at).cloned();
+        let Some(profile) = profile else {
             return;
+        };
+        let (setting, value) = match what {
+            0 => (Setting::IsOn, !profile.is_on),
+            1 => (Setting::BlocksInbound, !profile.blocks_inbound),
+            _ => (Setting::BlocksOutbound, !profile.blocks_outbound),
         };
         let question = "Sin el firewall, cualquiera de la red puede conectarse a los programas que \
              esperan conexiones.\r\n\r\n¿Quieres desactivarlo?";
-        if policy.is_off != 0 || self.window.ask(question) {
-            self.set_policy(|now| now.is_off = (policy.is_off == 0).into());
+        let is_off = matches!(setting, Setting::IsOn) && !value;
+        if self.can_change() && (!is_off || self.window.ask(question)) {
+            self.finish(self.system.set(profile.bit, setting, value));
         }
     }
 
     fn reset(&self) {
-        let question = "Se eliminarán todas las reglas, y quedarán solo las que trae mi-os.\r\n\r\n\
-             ¿Quieres seguir?";
-        if self.window.ask(question) {
-            self.change(|rules| {
-                rules.reset();
-                Ok(())
-            });
+        let question = match self.settings.len() {
+            1 => {
+                "Se eliminarán todas las reglas, y quedarán solo las que trae mi-os.\r\n\r\n¿Quieres \
+                 seguir?"
+            }
+            _ => {
+                "Se eliminarán todas las reglas que habéis añadido tú y tus programas, y el firewall de \
+                 Windows quedará como recién instalado. Algunos programas pueden dejar de recibir \
+                 conexiones.\r\n\r\nAntes se puede guardar una copia con «netsh advfirewall export \
+                 archivo.wfw».\r\n\r\n¿Quieres seguir?"
+            }
+        };
+        if self.can_change() && self.window.ask(question) {
+            self.finish(self.system.reset());
         }
     }
 
     fn chosen_rules(&self) -> Vec<Rule> {
-        let rules = self
-            .table
-            .chosen()
-            .into_iter()
-            .filter_map(|thing| match thing {
-                Thing::Rule(rule) => Some(rule),
-                _ => None,
-            });
+        let chosen = self.table.chosen().into_iter();
+        let rules = chosen.filter_map(|thing| match thing {
+            Thing::Rule(rule) => Some(rule),
+            _ => None,
+        });
         rules.collect()
+    }
+
+    fn ask_rule(&self, start: &Rule, is_new: bool) -> Option<Rule> {
+        let policy = self.policy.borrow().clone();
+        dialogs::edit(self.window, &*self.system, &policy, start, is_new)
     }
 
     /// Asks for the rest of a rule and adds it.
     fn add(&self, start: &Rule) {
-        let Some(rule) = dialogs::edit(self.window, start, true) else {
+        if !self.can_change() {
+            return;
+        }
+        let Some(rule) = self.ask_rule(start, true) else {
             return;
         };
-        let added = self.change(|rules| {
-            rules.all.push(rule);
-            Ok(())
-        });
-        if added {
-            self.go_to(match rule.is(OUTBOUND) {
+        if self.finish(self.system.add(&rule)) {
+            self.go_to(match rule.is_outbound {
                 true => View::Outbound,
                 false => View::Inbound,
             });
-            self.table.choose(&Thing::Rule(rule));
+            self.table.choose(&[Thing::Rule(rule)]);
             self.table.window.focus();
         }
     }
 
+    /// For every kind of network.
+    fn empty_rule(&self, is_outbound: bool) -> Rule {
+        let mut rule = Rule::new(is_outbound);
+        rule.profiles = self
+            .policy
+            .borrow()
+            .profiles
+            .iter()
+            .map(|one| one.bit)
+            .sum();
+        rule
+    }
+
     fn new_rule(&self, is_outbound: bool) {
-        let mut rule = Rule::EMPTY;
-        rule.protocol = kernel::TCP;
+        let mut rule = self.empty_rule(is_outbound);
         // What goes out already can, unless something says otherwise.
-        let blocks_all = self
-            .policy()
-            .is_some_and(|policy| policy.blocks_outbound != 0);
-        if is_outbound {
-            rule.flags |= if blocks_all {
-                OUTBOUND
-            } else {
-                OUTBOUND | BLOCKS
-            };
-        }
+        rule.blocks = is_outbound && !self.policy.borrow().blocks_outbound();
         self.add(&rule);
     }
 
     fn edit_rule(&self) {
-        let [old] = self.chosen_rules()[..] else {
+        let [old] = &self.chosen_rules()[..] else {
             return;
         };
-        let Some(new) = dialogs::edit(self.window, &old, false) else {
+        let Some(new) = self.ask_rule(old, false) else {
             return;
         };
-        let changed = self.change(|rules| {
-            *find(rules, &old)? = new;
-            Ok(())
-        });
-        if changed {
-            self.table.choose(&Thing::Rule(new));
+        if *old != new
+            && self.can_change()
+            && self.finish(self.system.replace(&[(old.clone(), new.clone())]))
+        {
+            self.table.choose(&[Thing::Rule(new)]);
         }
     }
 
     fn duplicate(&self) {
-        if let [rule] = self.chosen_rules()[..] {
-            let mut copy = rule;
-            // If it does not fit, it keeps the same name.
-            let name = format!("{} (copia)", written(&rule.name));
-            if firewall::set_name(&mut copy, &name).is_err() {
-                copy.name = rule.name;
-            }
+        if let [rule] = &self.chosen_rules()[..] {
+            let mut copy = rule.clone();
+            copy.name += " (copia)";
             self.add(&copy);
         }
     }
 
     fn toggle(&self) {
-        let chosen = self.table.chosen();
-        let enable = self.would_enable(&chosen);
+        let is_enabled = self.would_enable(&self.table.chosen());
         let old = self.chosen_rules();
-        if old.is_empty() {
+        if old.is_empty() || !self.can_change() {
             return;
         }
         let new = |rule: &Rule| Rule {
-            flags: match enable {
-                true => rule.flags | ENABLED,
-                false => rule.flags & !ENABLED,
-            },
-            ..*rule
+            is_enabled,
+            ..rule.clone()
         };
-        let changed = self.change(|rules| {
-            for rule in &old {
-                *find(rules, rule)? = new(rule);
-            }
-            Ok(())
-        });
-        if changed && let [rule] = &old[..] {
-            self.table.choose(&Thing::Rule(new(rule)));
+        let changes: Vec<_> = old.iter().map(|rule| (rule.clone(), new(rule))).collect();
+        if self.finish(self.system.replace(&changes)) {
+            let new = changes.into_iter().map(|(_, rule)| Thing::Rule(rule));
+            self.table.choose(&new.collect::<Vec<_>>());
         }
     }
 
@@ -842,19 +990,11 @@ impl App {
         let chosen = self.chosen_rules();
         let question = match &chosen[..] {
             [] => return,
-            [rule] => format!("¿Quieres eliminar la regla «{}»?", written(&rule.name)),
+            [rule] => format!("¿Quieres eliminar la regla «{}»?", rule.name),
             several => format!("¿Quieres eliminar {} reglas?", several.len()),
         };
-        if self.window.ask(&question) {
-            self.change(|rules| {
-                for rule in &chosen {
-                    // If it is no longer there, better.
-                    if let Some(at) = rules.all.iter().position(|one| one == rule) {
-                        rules.all.remove(at);
-                    }
-                }
-                Ok(())
-            });
+        if self.can_change() && self.window.ask(&question) {
+            self.finish(self.system.remove(&chosen));
         }
     }
 
@@ -862,26 +1002,20 @@ impl App {
     fn rule_for_this(&self) {
         let (path, protocol, ends, is_outbound) = match &self.table.chosen()[..] {
             [Thing::Connection(one, path)] => {
-                let protocol = match one.kind {
-                    network::TCP => kernel::TCP,
-                    _ => kernel::UDP,
-                };
+                let protocol = if one.is_tcp { TCP } else { UDP };
+                let peer = one.peer.map_or(0, |peer| peer.port());
                 // Whoever waits for others has nobody at the other end.
-                let is_outbound = one.peer.port != 0;
-                let ends = (one.local.port, one.peer.port);
-                (path.clone(), protocol, ends, is_outbound)
+                let ends = (one.local.port(), peer);
+                (path.clone(), protocol, ends, one.peer.is_some())
             }
             [Thing::Blocked(one)] => {
-                let is_outbound = one.flags & OUTBOUND != 0;
-                let ends = (one.local.port, one.peer.port);
-                (written(&one.program), one.protocol, ends, is_outbound)
+                let ends = (one.local_port, one.peer_port);
+                (one.program.clone(), one.protocol, ends, one.is_outbound)
             }
             _ => return,
         };
         let is_blocked = self.view.get() == View::Blocked;
-        let blocks_outbound = self
-            .policy()
-            .is_some_and(|policy| policy.blocks_outbound != 0);
+        let blocks_outbound = self.policy.borrow().blocks_outbound();
         if is_blocked && is_outbound && !blocks_outbound {
             self.window.inform(
                 "Lo ha bloqueado una regla de salida, y las que bloquean ganan a las que permiten. \
@@ -890,14 +1024,9 @@ impl App {
             self.go_to(View::Outbound);
             return;
         }
-        let mut rule = Rule::EMPTY;
+        let mut rule = self.empty_rule(is_outbound);
         rule.protocol = protocol;
-        if is_outbound {
-            rule.flags |= OUTBOUND;
-        }
-        if !is_blocked && is_outbound && !blocks_outbound {
-            rule.flags |= BLOCKS;
-        }
+        rule.blocks = !is_blocked && is_outbound && !blocks_outbound;
         // The port of whoever serves: the other end takes any.
         let port = if is_outbound { ends.1 } else { ends.0 };
         if Rule::has_ports(protocol) && port != 0 {
@@ -905,14 +1034,10 @@ impl App {
                 true => &mut rule.remote_ports,
                 false => &mut rule.local_ports,
             };
-            place[0] = Ports {
-                first: port,
-                last: port,
-            };
+            *place = port.to_string();
         }
-        // If they do not fit, they are left empty for whoever is typing.
-        let _ = firewall::set_program(&mut rule, &path);
-        let _ = firewall::set_name(&mut rule, file_name(&path));
+        rule.name = file_name(&path).to_owned();
+        rule.program = path;
         self.add(&rule);
     }
 

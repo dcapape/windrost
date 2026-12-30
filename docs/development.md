@@ -61,7 +61,7 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | `ordenes/` | `cmd.exe`, `reg.exe` and Windows commands such as `dir` |
 | `consola/` | Console window |
 | `regedit/` | Registry editor |
-| `firewall/` | Rules of the firewall. It shares `native.rs` and `form.rs` with `regedit/` |
+| `firewall/` | Rules of the firewall, that of mi-os (`mios.rs`) or that of Windows (`windows.rs`). It shares `native.rs` and `form.rs` with `regedit/` |
 | `explorer/` | File window |
 | `player/` | Plays `.wav` files |
 | `msiexec/` | `.msi` installer |

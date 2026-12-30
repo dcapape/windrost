@@ -1,10 +1,11 @@
 //! The dialog of a rule: the same one for making it and for changing it.
 
 use crate::form::*;
+use crate::model::{Field, Policy, Rule, System};
 use crate::native::*;
 use crate::paint::set_enabled;
-use comun::firewall::{self, BLOCKS, ENABLED, OUTBOUND, Rule};
-use ordenes::firewall::{set_name, set_program, text, written};
+use comun::firewall;
+use ordenes::firewall::text;
 
 const COMBO: u16 = 0x85;
 const ADD_STRING: u32 = 0x143;
@@ -21,17 +22,21 @@ const PROTOCOL: u16 = 106;
 const LOCAL_PORTS: u16 = 107;
 const REMOTE_PORTS: u16 = 108;
 const REMOTES: u16 = 109;
+/// Plus its place among the kinds of network.
+const PROFILE: u16 = 110;
 
 /// Those that it asks for.
 const PROGRAMS: (&str, &str) = ("Programas (*.exe)\0*.exe\0Todos los archivos\0*.*\0", "exe");
 
-const fn radio(text: &'static str, id: u16, style: u32, area: [i16; 4]) -> Item {
+const fn radio(text: &'static str, id: u16, style: u32, area: [i16; 4]) -> Item<'static> {
     item(BUTTON, AUTO_RADIO | style, id, text, area)
 }
 
-const SIZE: [i16; 2] = [290, 204];
+const WIDTH: i16 = 290;
+/// Where what is only in Windows starts, or the buttons.
+const END: i16 = 178;
 
-const ITEMS: [Item; 22] = [
+const ITEMS: [Item<'static>; 20] = [
     label("&Nombre:", [8, 10, 62, 10]),
     field(ws::TAB_STOP, NAME, [72, 8, 210, 13]),
     label("Acción:", [8, 28, 62, 10]),
@@ -84,8 +89,6 @@ const ITEMS: [Item; 22] = [
         "Cualquiera, Subred local, 10.0.0.5 o 10.0.0.0/24, con comas.",
         [72, 163, 214, 10],
     ),
-    accept("Aceptar", [176, 183, 50, 14]),
-    cancel([232, 183, 50, 14]),
 ];
 
 /// The ones that can be chosen. The one of the rule, if it is another, goes at the end.
@@ -103,27 +106,62 @@ fn protocols(rule: &Rule) -> Vec<u32> {
     all
 }
 
-/// The rule with what is written, or the field that is wrong and why.
-fn read(dialog: Window, old: &Rule) -> Result<Rule, (u16, String)> {
-    let text = |id: u16| dialog.item(id).text();
-    let mut rule = *old;
-    let mut flag = |flag: u32, value: bool| match value {
-        true => rule.flags |= flag,
-        false => rule.flags &= !flag,
-    };
-    flag(ENABLED, is_checked(dialog, IS_ENABLED));
-    flag(BLOCKS, is_checked(dialog, BLOCK));
-    set_name(&mut rule, &text(NAME)).map_err(|error| (NAME, error.text))?;
-    set_program(&mut rule, &text(PROGRAM)).map_err(|error| (PROGRAM, error.text))?;
-    rule.protocol = chosen_protocol(dialog, old);
-    (rule.local_ports, rule.remote_ports) = (Rule::EMPTY.local_ports, Rule::EMPTY.remote_ports);
-    if Rule::has_ports(rule.protocol) {
-        let ports = |id| text::read_ports(&text(id)).map_err(|error| (id, error));
-        rule.local_ports = ports(LOCAL_PORTS)?;
-        rule.remote_ports = ports(REMOTE_PORTS)?;
+/// The kinds of network, if there are several, what else the rule asks for and the buttons. It also
+/// returns the height.
+fn last_items<'a>(policy: &Policy, extra: &'a str) -> (Vec<Item<'a>>, i16) {
+    let mut items = Vec::new();
+    let mut top = END;
+    if policy.profiles.len() > 1 {
+        items.push(label("Redes:", [8, top + 1, 62, 10]));
+        for (at, profile) in (0..).zip(&policy.profiles) {
+            let left = 72 + 70 * at;
+            items.push(check(
+                profile.name,
+                PROFILE + at as u16,
+                [left, top, 70, 11],
+            ));
+        }
+        top += 17;
     }
-    rule.remotes = text::read_networks(&text(REMOTES)).map_err(|error| (REMOTES, error))?;
-    Ok(rule)
+    if !extra.is_empty() {
+        items.push(label("Además:", [8, top, 62, 10]));
+        items.push(label(extra, [72, top, 210, 28]));
+        top += 32;
+    }
+    items.push(accept("Aceptar", [176, top + 5, 50, 14]));
+    items.push(cancel([232, top + 5, 50, 14]));
+    (items, top + 26)
+}
+
+/// The rule with what is written.
+fn read(dialog: Window, old: &Rule, policy: &Policy) -> Rule {
+    let text = |id: u16| dialog.item(id).text();
+    let profiles = (0..).zip(&policy.profiles);
+    let chosen =
+        profiles.filter(|(at, _)| policy.profiles.len() > 1 && is_checked(dialog, PROFILE + at));
+    Rule {
+        name: text(NAME),
+        is_enabled: is_checked(dialog, IS_ENABLED),
+        blocks: is_checked(dialog, BLOCK),
+        program: text(PROGRAM),
+        protocol: chosen_protocol(dialog, old),
+        local_ports: text(LOCAL_PORTS),
+        remote_ports: text(REMOTE_PORTS),
+        remotes: text(REMOTES),
+        profiles: chosen.map(|(_, one)| one.bit).sum(),
+        ..old.clone()
+    }
+}
+
+fn place_of(field: Field) -> u16 {
+    match field {
+        Field::Name => NAME,
+        Field::Program => PROGRAM,
+        Field::LocalPorts => LOCAL_PORTS,
+        Field::RemotePorts => REMOTE_PORTS,
+        Field::Remotes => REMOTES,
+        Field::Profiles => PROFILE,
+    }
 }
 
 fn chosen_protocol(dialog: Window, rule: &Rule) -> u32 {
@@ -141,8 +179,14 @@ fn follow_protocol(dialog: Window, rule: &Rule) {
 }
 
 /// Shows a rule and returns how it is left. `None` if it is canceled.
-pub fn edit(owner: Window, rule: &Rule, is_new: bool) -> Option<Rule> {
-    let title = match (is_new, rule.is(OUTBOUND)) {
+pub fn edit(
+    owner: Window,
+    system: &dyn System,
+    policy: &Policy,
+    rule: &Rule,
+    is_new: bool,
+) -> Option<Rule> {
+    let title = match (is_new, rule.is_outbound) {
         (true, false) => "Nueva regla de entrada",
         (true, true) => "Nueva regla de salida",
         (false, false) => "Propiedades de la regla de entrada",
@@ -150,13 +194,13 @@ pub fn edit(owner: Window, rule: &Rule, is_new: bool) -> Option<Rule> {
     };
     let start = |dialog: Window| {
         let put = |id: u16, text: &str| dialog.item(id).set_text(text);
-        put(NAME, &written(&rule.name));
-        put(PROGRAM, &written(&rule.program));
-        put(LOCAL_PORTS, &text::ports(&rule.local_ports));
-        put(REMOTE_PORTS, &text::ports(&rule.remote_ports));
-        put(REMOTES, &text::networks(&rule.remotes));
-        set_checked(dialog, IS_ENABLED, rule.is(ENABLED));
-        set_checked(dialog, if rule.is(BLOCKS) { BLOCK } else { ALLOW }, true);
+        put(NAME, &rule.name);
+        put(PROGRAM, &rule.program);
+        put(LOCAL_PORTS, &rule.local_ports);
+        put(REMOTE_PORTS, &rule.remote_ports);
+        put(REMOTES, &rule.remotes);
+        set_checked(dialog, IS_ENABLED, rule.is_enabled);
+        set_checked(dialog, if rule.blocks { BLOCK } else { ALLOW }, true);
         let list = dialog.item(PROTOCOL);
         let all = protocols(rule);
         for number in &all {
@@ -166,6 +210,11 @@ pub fn edit(owner: Window, rule: &Rule, is_new: bool) -> Option<Rule> {
         let at = all.iter().position(|number| *number == rule.protocol);
         list.send(SET_CHOSEN, at.unwrap_or(0), 0);
         follow_protocol(dialog, rule);
+        if policy.profiles.len() > 1 {
+            for (at, profile) in (0..).zip(&policy.profiles) {
+                set_checked(dialog, PROFILE + at, rule.profiles & profile.bit != 0);
+            }
+        }
     };
     let mut result = None;
     let mut act = |dialog: Window, id: u16| {
@@ -176,14 +225,14 @@ pub fn edit(owner: Window, rule: &Rule, is_new: bool) -> Option<Rule> {
                     dialog.item(PROGRAM).set_text(&file);
                 }
             }
-            OK => match read(dialog, rule) {
+            OK => match system.check(&read(dialog, rule, policy)) {
                 Ok(rule) => {
                     result = Some(rule);
                     return Some(1);
                 }
-                Err((id, problem)) => {
+                Err((field, problem)) => {
                     dialog.error(&problem);
-                    let wrong = dialog.item(id);
+                    let wrong = dialog.item(place_of(field));
                     wrong.focus();
                     wrong.send(EM_SET_SELECTION, 0, -1);
                 }
@@ -192,6 +241,8 @@ pub fn edit(owner: Window, rule: &Rule, is_new: bool) -> Option<Rule> {
         }
         None
     };
-    open(owner, title, SIZE, &ITEMS, &start, &mut act);
+    let (last, height) = last_items(policy, &rule.extra);
+    let items: Vec<Item> = ITEMS.into_iter().chain(last).collect();
+    open(owner, title, [WIDTH, height], &items, &start, &mut act);
     result
 }
