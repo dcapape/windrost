@@ -513,10 +513,8 @@ The [README](../README.md#application-compatibility) has the summary of results.
   emulates. They are checked one hundred times per second, without interrupts.
 - IPv6 addresses come from the router or from DHCPv6. The VirtualBox network has no IPv6, so outside the
   computer itself it has only been tested in the kernel, between two simulated computers.
-- There is a [firewall](user-guide.md#firewall), which is on from the beginning: nobody on the network
-  can start talking to a program unless there is a rule for it. Programs are not told that they are
-  blocked, and mi-os does not ask. It does not limit what goes out, it answers pings, and the COM
-  interfaces for changing it (`HNetCfg.FwPolicy2`) are missing.
+- There is no firewall: anyone on the network can reach a program that listens outside `127.0.0.1` and
+  `::1`.
 
 **Security**
 - There is a single user, who is an administrator, and no passwords. FAT32 cannot store the owner or

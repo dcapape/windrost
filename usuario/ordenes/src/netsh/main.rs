@@ -1,8 +1,5 @@
 //! `netsh.exe`: changes the address, whom to ask for names, the name of the card and whether it is
-//! on, and the firewall, with the words of the Windows one. Of the rest of what that one does there
-//! is nothing.
-
-mod firewall;
+//! on, with the words of the Windows one. Of the rest of what that one does there is nothing.
 
 use comun::nt::{NetworkInformation, NetworkSettings};
 use ordenes::network::{self, card, long, short};
@@ -29,9 +26,7 @@ const USAGE: &str = r#"Cambia la configuración de la red.
   netsh interface ipv6 delete address "Ethernet" dirección
   netsh interface ipv6 add route ::/0 "Ethernet" puerta
   netsh interface ipv6 delete route ::/0 "Ethernet"
-  netsh interface ipv6 set|add|delete dnsservers, como en ipv4
-
-  netsh advfirewall /?"#;
+  netsh interface ipv6 set|add|delete dnsservers, como en ipv4"#;
 
 /// What comes after the words, by its position or as `name=value`.
 struct Values<'a> {
@@ -296,7 +291,7 @@ fn show(found: &NetworkInformation, is_long: bool) {
 }
 
 /// The words, whole. They can be cut short as long as it is clear which one it is.
-fn word<'a>(text: Option<&String>, all: &[&'a str], usage: &str) -> Result<&'a str> {
+fn word<'a>(text: Option<&String>, all: &[&'a str]) -> Result<&'a str> {
     let text = text.map(|text| text.to_lowercase()).unwrap_or_default();
     if let Some(whole) = all.iter().find(|one| **one == text) {
         return Ok(whole);
@@ -306,7 +301,7 @@ fn word<'a>(text: Option<&String>, all: &[&'a str], usage: &str) -> Result<&'a s
         .filter(|one| !text.is_empty() && one.starts_with(&text));
     match (like.next(), like.next()) {
         (Some(only), None) => Ok(only),
-        _ => Err(failure(1, usage)),
+        _ => Err(failure(1, USAGE)),
     }
 }
 
@@ -331,7 +326,7 @@ fn change(is_long: Option<bool>, order: &str, what: &[String]) -> Result {
     // The old name, `dns`, is the start of the new one.
     let what = match what[0].to_lowercase().as_str() {
         "dnsserver" => "dnsservers",
-        _ => word(what.first(), &whats, USAGE)?,
+        _ => word(what.first(), &whats)?,
     };
     let place = if what == "route" { 1 } else { 0 };
     check_card(values.need(place, &INTERFACE)?, &settings)?;
@@ -368,22 +363,14 @@ fn run(arguments: &[String]) -> Result {
         }
         _ => {}
     }
-    if word(arguments.first(), &["interface", "advfirewall"], USAGE)? == "advfirewall" {
-        return match arguments.get(1).map(String::as_str) {
-            None | Some("/?" | "-?" | "?" | "help") => {
-                say!("{}", firewall::USAGE);
-                Ok(())
-            }
-            _ => firewall::run(&arguments[1..]),
-        };
-    }
+    word(arguments.first(), &["interface"])?;
     let family = arguments.get(1).map(|word| word.to_lowercase());
     let (is_long, rest) = match family.as_deref() {
         Some("ip" | "ipv4") => (Some(false), &arguments[2..]),
         Some("ipv6") => (Some(true), &arguments[2..]),
         _ => (None, &arguments[1..]),
     };
-    let order = word(rest.first(), &["show", "set", "add", "delete"], USAGE)?;
+    let order = word(rest.first(), &["show", "set", "add", "delete"])?;
     let Some(what) = rest.get(1..).filter(|what| !what.is_empty()) else {
         return Err(failure(1, USAGE));
     };
@@ -483,12 +470,9 @@ mod tests {
     #[test]
     fn words() {
         let orders = ["show", "set", "add", "delete"];
-        assert_eq!(
-            word(Some(&"del".into()), &orders, USAGE).ok(),
-            Some("delete")
-        );
-        assert_eq!(word(Some(&"SET".into()), &orders, USAGE).ok(), Some("set"));
-        assert!(word(Some(&"s".into()), &orders, USAGE).is_err());
-        assert!(word(None, &orders, USAGE).is_err());
+        assert_eq!(word(Some(&"del".into()), &orders).ok(), Some("delete"));
+        assert_eq!(word(Some(&"SET".into()), &orders).ok(), Some("set"));
+        assert!(word(Some(&"s".into()), &orders).is_err());
+        assert!(word(None, &orders).is_err());
     }
 }

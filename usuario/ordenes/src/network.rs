@@ -19,7 +19,7 @@ const NAME: &str = "Ethernet";
 const TIMEOUT: u32 = 121;
 
 /// These functions are only in mi-os.
-pub fn function(library: &CStr, name: &CStr) -> Result<*const c_void> {
+fn function(library: &CStr, name: &CStr) -> Result<*const c_void> {
     // SAFETY: the texts end in a null.
     let found = unsafe { GetProcAddress(LoadLibraryA(library.as_ptr()), name.as_ptr()) };
     match found.is_null() {

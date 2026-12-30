@@ -59,10 +59,10 @@ impl Computer {
             mac,
             wire: wire.clone(),
         };
-        let mut stack = Stack::new(Some(Box::new(nic)));
-        // Only the test of the firewall wants it.
-        stack.firewall.is_on = false;
-        Self { stack, wire }
+        Self {
+            stack: Stack::new(Some(Box::new(nic))),
+            wire,
+        }
     }
 
     fn local(&self) -> Ipv6Addr {
@@ -434,96 +434,6 @@ pub fn chosen() {
     });
     assert!(!a.stack.link.config.is_ready());
     assert_eq!(asked, [1, 3, 3, 7]);
-}
-
-/// Only what someone here has started, or has a rule, gets in.
-pub fn firewall() {
-    use comun::nt::{FirewallRule, firewall};
-    super::firewall::check_kept();
-    let settings = |last: u8| NetworkSettings {
-        address: [10, 1, 0, last],
-        mask: [255, 255, 255, 0],
-        ..NetworkSettings::NONE
-    };
-    let (mut a, mut b) = (Computer::new(9), Computer::new(10));
-    a.stack.choose(settings(1));
-    b.stack.choose(settings(2));
-    b.stack.firewall.is_on = true;
-    let to = |last, port| SocketAddr::new([10, 1, 0, last].into(), port);
-
-    // Those that are not let in keep trying, and nobody accepts them.
-    let listener = b.stack.add(Kind::Listening(100), Family::Short, 1);
-    let entry = b.stack.entry(listener).0;
-    entry.port = 80;
-    entry.program = r"C:\Uno.exe".into();
-    let mut port = 6000;
-    let mut connects = |a: &mut Computer, b: &mut Computer, target: u16| {
-        port += 1;
-        let id = a.stack.add(Kind::Idle, Family::Short, 1);
-        a.stack.entry(id).0.port = port;
-        let end = ticks() + TICKS_PER_SECOND;
-        let mut result = None;
-        run(&mut [a, b], |all| {
-            result = match all[0].stack.connect(id, to(2, target)) {
-                Ok(None) => None,
-                other => Some(other.is_ok()),
-            };
-            result.is_some() || ticks() >= end
-        });
-        result
-    };
-    // Neither the port where there is someone nor the other one answer anything.
-    assert_eq!(connects(&mut a, &mut b, 80), None);
-    assert_eq!(connects(&mut a, &mut b, 81), None);
-    let rule = |program, protocol| FirewallRule::new("uno", program, protocol, 80, 80);
-    let wall = |b: &mut Computer, rule| b.stack.firewall.add(rule).unwrap();
-    wall(&mut b, rule(r"C:\Dos.exe", firewall::TCP));
-    wall(&mut b, rule("", firewall::UDP));
-    assert_eq!(connects(&mut a, &mut b, 80), None);
-    wall(&mut b, rule(r"c:\uno.exe", firewall::TCP));
-    assert_eq!(connects(&mut a, &mut b, 80), Some(true));
-    let block = FirewallRule {
-        blocks: 1,
-        ..rule("", firewall::ANY)
-    };
-    wall(&mut b, block);
-    assert_eq!(connects(&mut a, &mut b, 80), None);
-    b.stack.firewall.is_on = false;
-    assert_eq!(connects(&mut a, &mut b, 80), Some(true));
-    assert_eq!(connects(&mut a, &mut b, 81), Some(false));
-    b.stack.firewall.is_on = true;
-
-    // A datagram only gets in as an answer, and only from whom it was sent to.
-    let open = |computer: &mut Computer, port: u16| {
-        let id = computer.stack.add(datagrams(false), Family::Short, 1);
-        computer.stack.entry(id).0.port = port;
-        id
-    };
-    let (asked, other) = (open(&mut a, 53), open(&mut a, 54));
-    let own = open(&mut b, 7000);
-    let arrives = |a: &mut Computer, b: &mut Computer, from: u64| {
-        assert!(a.stack.send(from, b"hola", Some(to(2, 7000))).is_ok());
-        let end = ticks() + TICKS_PER_SECOND / 2;
-        let mut found = false;
-        run(&mut [a, b], |all| {
-            found = all[1].read(own, 10).is_some();
-            found || ticks() >= end
-        });
-        found
-    };
-    assert!(!arrives(&mut a, &mut b, asked));
-    assert!(b.stack.send(own, b"hola", Some(to(1, 53))).is_ok());
-    assert!(arrives(&mut a, &mut b, asked));
-    assert!(!arrives(&mut a, &mut b, other));
-    let everyone = SocketAddr::new(Ipv4Addr::BROADCAST.into(), 54);
-    assert!(b.stack.send(own, b"hola", Some(everyone)).is_ok());
-    assert!(arrives(&mut a, &mut b, other));
-    wall(
-        &mut b,
-        FirewallRule::new("dos", "", firewall::UDP, 0, 65535),
-    );
-    let third = open(&mut a, 55);
-    assert!(arrives(&mut a, &mut b, third));
 }
 
 /// Echoes, UDP and TCP between the two.

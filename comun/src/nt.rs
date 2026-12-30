@@ -121,8 +121,6 @@ pub mod syscall {
     pub const LIST_BLUETOOTH: u32 = 101;
 
     pub const TOKEN_CONTROL: u32 = 104;
-    /// (operation, and what each one of `firewall` says)
-    pub const CONTROL_FIREWALL: u32 = 105;
 
     // Ventanas.
     pub const WINDOW_CONTROL: u32 = 70;
@@ -365,72 +363,6 @@ pub mod rights {
     pub mod section {
         pub const WRITE: u32 = 2;
         pub const READ: u32 = 4;
-    }
-}
-
-/// Operations of `CONTROL_FIREWALL`, specific to mi-os. All but the first two need high integrity.
-pub mod firewall {
-    /// (`*FirewallState`)
-    pub const STATE: u32 = 0;
-    /// (`*FirewallRule`, how many fit). It fills as many as it can.
-    pub const LIST: u32 = 1;
-    /// (whether it is on)
-    pub const SWITCH: u32 = 2;
-    /// (`*FirewallRule`)
-    pub const ADD: u32 = 3;
-    /// (the name as in `FirewallRule` or, if it is empty, all of them; `*u32` with how many)
-    pub const REMOVE: u32 = 4;
-    /// As at the beginning: on and without rules.
-    pub const RESET: u32 = 5;
-
-    // The protocols of a rule, with the number they have in IP.
-    pub const ANY: u32 = 0;
-    pub const TCP: u32 = 6;
-    pub const UDP: u32 = 17;
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct FirewallState {
-    pub is_on: u32,
-    pub count: u32,
-}
-
-/// Who can be talked to from outside, or not.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct FirewallRule {
-    pub name: [u16; 64],
-    /// Its full path. Empty if it is for all of them.
-    pub program: [u16; 260],
-    pub protocol: u32,
-    /// The ports, both included.
-    pub first: u32,
-    pub last: u32,
-    /// Instead of allowing it.
-    pub blocks: u32,
-    pub is_off: u32,
-}
-
-impl FirewallRule {
-    /// What does not fit is cut off.
-    pub fn new(name: &str, program: &str, protocol: u32, first: u16, last: u16) -> Self {
-        fn units<const N: usize>(text: &str) -> [u16; N] {
-            let mut units = [0; N];
-            let room = units[..N - 1].iter_mut();
-            room.zip(text.encode_utf16())
-                .for_each(|(to, from)| *to = from);
-            units
-        }
-        Self {
-            name: units(name),
-            program: units(program),
-            protocol,
-            first: first as u32,
-            last: last as u32,
-            blocks: 0,
-            is_off: 0,
-        }
     }
 }
 

@@ -268,8 +268,7 @@ Registry tests run only inside mi-os, never on the host. [CLAUDE.md](CLAUDE.md) 
   loudspeakers and headphones.
   Bluetooth adapters that need a firmware file do not work, and no real one has been tested yet.
 - **Programs:** only 64-bit ones. Direct3D 12 stops at feature level 11_1.
-- **Network:** IPv6 has not been tested on a real network, and the firewall does not limit what goes
-  out.
+- **Network:** there is no firewall, and IPv6 has not been tested on a real network.
 - **Security:** there is a single user and files have no permissions. Every program has full access to
   the system unless you open it with fewer rights, and nobody has audited the parts that confine it,
   so do not use mi-os with sensitive data.

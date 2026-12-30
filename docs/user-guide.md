@@ -554,25 +554,6 @@ servers.
 The proxy is used by the programs that ask Windows for it, as in Windows. mi-os does not detect it by
 itself and does not run configuration scripts (`.pac`).
 
-### Firewall
-
-Nobody on the network can start talking to a program inside mi-os unless you allow it. What the
-programs start, and the answers to it, need no permission.
-
-| Command | What it does |
-|---|---|
-| `netsh advfirewall show allprofiles` | Show whether it is on |
-| `netsh advfirewall set allprofiles state off` | Turn it off. With `on`, turn it on |
-| `netsh advfirewall firewall add rule name="Web" dir=in action=allow protocol=tcp localport=80` | Let anyone reach port 80 |
-| `netsh advfirewall firewall add rule name="Game" dir=in action=allow program="C:\game\game.exe"` | Let anyone reach a program |
-| `netsh advfirewall firewall show rule name=all` | Show the rules |
-| `netsh advfirewall firewall delete rule name="Web"` | Delete a rule |
-| `netsh advfirewall reset` | Delete all of them and turn it on |
-
-Rules with `action=block` count for more than those that allow. If a program inside mi-os waits for
-connections and nobody can reach it, it needs a rule. There are none for what goes out, nor for certain
-addresses: `netsh` rejects them.
-
 ## Copying files over SSH
 
 `scp` is included. `ssh` is installed with `gestor install puressh`.
