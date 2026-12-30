@@ -47,12 +47,11 @@ fn is_back(device: &str, hub: &str) -> Result {
     .into())
 }
 
-fn watch(vm: &Vm, device: &str) -> Result {
-    let hub = hub_of(device)?.ok_or_else(|| format!("Windows does not have {device}"))?;
+fn watch(vm: &Vm, device: &str, hub: &str) -> Result {
     let result = wait(vm, READY, 3 * BOOT_TIMEOUT).and_then(|()| {
         let id = vm.take_usb(device)?;
         let result = wait(vm, PROGRAMS_DONE, Duration::from_secs(120));
-        let returned = vm.return_usb(&id).and_then(|()| is_back(device, &hub));
+        let returned = vm.return_usb(&id).and_then(|()| is_back(device, hub));
         result.and(returned)
     });
     let log = fs::read(vm.serial_log).unwrap_or_default();
@@ -61,6 +60,7 @@ fn watch(vm: &Vm, device: &str) -> Result {
 }
 
 pub fn run(device: &str) -> Result {
+    let hub = hub_of(device)?.ok_or_else(|| format!("Windows does not have {device}"))?;
     PROFILE.get_or_init(|| "quick");
     let mut build = build_all()?;
     build.files.extend(firmware()?);
@@ -82,6 +82,6 @@ pub fn run(device: &str) -> Result {
         MEMORY_MEGABYTES,
         None,
         None,
-        |vm| watch(vm, device),
+        |vm| watch(vm, device, &hub),
     )
 }
