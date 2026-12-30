@@ -5,24 +5,19 @@
 use super::xhci::{Controller, Failure, Pipe, Result};
 use super::{Bus, Use, now};
 use crate::memory::OutOfMemory;
+use crate::scheduler;
 use crate::sync::Mutex;
-use crate::{firmware, println, scheduler, time, wifi};
-use ::wifi::station::Action;
-use ::wifi::wire::Report;
-use ::wifi::{Band, Mac};
-use alloc::boxed::Box;
+use crate::wifi::mediatek;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::hint::spin_loop;
 use core::sync::atomic::{AtomicU64, Ordering};
-use wifi_mediatek::{self as mediatek, Chip};
+use wifi_mediatek::Clock;
+use wifi_mediatek::usb::Usb;
 
-pub use wifi_mediatek::{INPUTS, OUTPUTS, is_one};
+pub use wifi_mediatek::usb::{INPUTS, OUTPUTS, is_one};
 
 /// The transfers for what arrives from the air, which is only looked at on every tick.
 const FRAMES: usize = 96;
-
-const NAME: &str = "MediaTek MT7921";
 
 pub struct Wireless {
     /// Different each time that something is plugged in.
@@ -90,7 +85,7 @@ impl Wire {
     }
 }
 
-impl mediatek::Bus for Wire {
+impl wifi_mediatek::usb::Bus for Wire {
     type Error = Failure;
 
     fn control(&mut self, request: [u8; 8], data: &mut [u8]) -> Result<usize> {
@@ -139,127 +134,19 @@ impl mediatek::Bus for Wire {
             Ok(None)
         })
     }
+}
 
+impl Clock for Wire {
     fn now(&self) -> u64 {
         now()
     }
 
     fn rest(&mut self, waited: u64) {
-        /// It is less than what the shortest sleep lasts.
-        const TENTH_OF_A_MILLISECOND: i64 = 1_000;
-        const WITHOUT_SLEEPING: u64 = 20;
-        let start = time::uptime();
-        while time::uptime() - start < TENTH_OF_A_MILLISECOND {
-            spin_loop();
-        }
-        match waited {
-            0..WITHOUT_SLEEPING => scheduler::yield_now(),
-            _ => scheduler::sleep_ms(1),
-        }
+        mediatek::rest(waited);
     }
 
     fn sleep(&mut self, milliseconds: u64) {
         scheduler::sleep_ms(milliseconds);
-    }
-}
-
-type Trouble = mediatek::Failure<Failure>;
-
-struct Card {
-    chip: Chip<Wire>,
-    /// What has gone wrong with the last thing that it was told.
-    trouble: Option<Trouble>,
-    /// When it was last started, and how many times in a row.
-    started: u64,
-    tries: u32,
-    is_gone: bool,
-}
-
-impl Card {
-    /// Gives it its firmware. False if it cannot be used.
-    fn start(&mut self) -> bool {
-        let start = now();
-        let read = |name| {
-            let file = firmware::read("mediatek", name);
-            if file.is_none() {
-                println!("Wifi: falta el firmware {name}, o está dañado");
-            }
-            file
-        };
-        let (Some(patch), Some(code)) = (read(mediatek::PATCH), read(mediatek::CODE)) else {
-            return false;
-        };
-        match self.chip.start(&patch, &code) {
-            Ok(()) => {
-                self.started = now();
-                println!("Wifi: firmware cargado, en {} ms", self.started - start);
-                return true;
-            }
-            Err(mediatek::Failure::Bus(Failure::Gone)) => {}
-            Err(mediatek::Failure::Model(model)) => {
-                println!("Wifi: el modelo {model:#x} de MediaTek no se admite");
-            }
-            Err(error) => println!("Wifi: el adaptador no arranca: {error:?}"),
-        }
-        false
-    }
-
-    /// Its program may fail, and then it is given it again.
-    fn recover(&mut self, trouble: Trouble) {
-        /// In milliseconds. If it fails so soon, it is going to do it again.
-        const TOO_SOON: u64 = 60_000;
-        const MOST: u32 = 3;
-        if trouble == mediatek::Failure::Bus(Failure::Gone) {
-            self.is_gone = true;
-            return;
-        }
-        let is_again = now() - self.started < TOO_SOON;
-        self.tries = if is_again { self.tries + 1 } else { 1 };
-        if self.tries > MOST {
-            println!("Wifi: el adaptador ha vuelto a fallar ({trouble:?}): se deja de usar");
-            self.is_gone = true;
-            return;
-        }
-        println!("Wifi: el adaptador ha fallado ({trouble:?}): se vuelve a arrancar");
-        self.is_gone = !self.start();
-    }
-}
-
-impl wifi::Card for Card {
-    fn name(&self) -> &'static str {
-        NAME
-    }
-
-    fn mac(&self) -> Mac {
-        self.chip.mac()
-    }
-
-    fn abilities(&self) -> Vec<(Band, Vec<u8>)> {
-        self.chip.abilities()
-    }
-
-    fn receive(&mut self) -> Vec<Report> {
-        if self.is_gone {
-            return Vec::new();
-        }
-        let result = match self.trouble.take() {
-            Some(trouble) => Err(trouble),
-            None => self.chip.receive(),
-        };
-        result.unwrap_or_else(|trouble| {
-            self.recover(trouble);
-            Vec::new()
-        })
-    }
-
-    fn perform(&mut self, action: &Action) {
-        if !self.is_gone && self.trouble.is_none() {
-            self.trouble = self.chip.perform(action).err();
-        }
-    }
-
-    fn is_gone(&self) -> bool {
-        self.is_gone
     }
 }
 
@@ -271,26 +158,6 @@ pub(super) fn start(bus: &Arc<Mutex<Bus>>, id: u64) {
     };
     // Without memory for it, it is as if it were not there.
     _ = scheduler::spawn("wifi USB", scheduler::NORMAL, move || {
-        const ANOTHER: &str = "Wifi: ya hay otra tarjeta, y solo se usa una";
-        if wifi::is_there() {
-            println!("{ANOTHER}");
-            return;
-        }
-        let mut card = Card {
-            chip: Chip::new(wire),
-            trouble: None,
-            started: 0,
-            tries: 0,
-            is_gone: false,
-        };
-        if !card.start() {
-            return;
-        }
-        let [a, b, c, d, e, f] = card.chip.mac();
-        if wifi::plug(Box::new(card)) {
-            println!("Wifi: tarjeta {NAME}, {a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}");
-        } else {
-            println!("{ANOTHER}");
-        }
+        mediatek::attend(Usb::new(wire), Some(Failure::Gone));
     });
 }

@@ -2,38 +2,14 @@
 
 use crate::air::EVERYONE;
 use crate::chip::Chip;
+use crate::link::{Link, register::PROGRAM};
 use crate::message::Order;
 use crate::records::{self, Body};
-use crate::registers::SOON;
-use crate::{Bus, Failure, Result};
+use crate::{Failure, MODELS, Model, Result};
 use wifi::station::Network;
 use wifi::{Band, Channel};
 
 mod register {
-    pub const MODEL: u32 = 0x7001_0200;
-    /// What its program says of itself.
-    pub const PROGRAM: u32 = 0x7C06_00F0;
-    pub const PROGRAM_MODE: u32 = 0x0041_F23C;
-    pub const RESET: u32 = 0x7000_2600;
-    pub const ENDPOINTS: u32 = 0x7401_1890;
-
-    pub const DOWNLOAD: u32 = 0x7400_0008;
-    pub const USB_LIMITS: u32 = 0x7400_000C;
-    pub const USB: u32 = 0x7400_0018;
-    pub const RESET_STATE: u32 = 0x7400_0A20;
-    pub const RESET_CHOICE: u32 = 0x7400_0A24;
-
-    pub const QUEUES: u32 = 0x7C02_4208;
-    pub const QUEUE: u32 = 0x7C02_4600;
-    pub const ORDER: u32 = 0x7C02_600C;
-    pub const REFILL: u32 = 0x7C02_6010;
-    pub const LARGEST: u32 = 0x7C02_601C;
-    pub const SHARE: u32 = 0x7C02_6020;
-    pub const GROUPS: u32 = 0x7C02_6060;
-    pub const TURNS: u32 = 0x7C02_6070;
-    pub const HOST: u32 = 0x7C02_7030;
-    pub const IS_NEW: u32 = 0x5400_0120;
-
     pub const HEADERS: u32 = 0x820C_D000;
     pub const LONGEST: u32 = 0x820C_D004;
     pub const TABLE: u32 = 0x820D_4230;
@@ -63,160 +39,43 @@ pub fn channels(has_five: bool) -> impl Iterator<Item = Channel> + Clone {
     TWO.map(of(Band::Two)).chain(five.map(of(Band::Five)))
 }
 
-impl<B: Bus> Chip<B> {
-    /// Leaves it as when it is plugged in, and with its program working.
-    pub fn start(&mut self, patch: &[u8], code: &[u8]) -> Result<(), B::Error> {
-        const KNOWN: u32 = 0x7961;
+impl<L: Link> Chip<L> {
+    /// Which one it is, and with that the files that it needs.
+    pub fn identify(&mut self) -> Result<&'static Model, L::Error> {
+        let number = self.link.model()?;
+        let found = MODELS.iter().find(|one| one.number == number);
+        found.ok_or(Failure::Model(number))
+    }
+
+    /// Leaves it as when the computer is turned on, and with its program working.
+    pub fn start(&mut self, patch: &[u8], code: &[u8]) -> Result<(), L::Error> {
         const TRIES: u32 = 3;
-        let model = self.read(register::MODEL)? & 0xFFFF;
-        if model != KNOWN {
-            return Err(Failure::Model(model));
-        }
+        self.identify()?;
         let mut tries = 1;
         loop {
             self.forget();
-            match self.start_once(patch, code) {
+            match self.start_once(patch, code, tries > 1) {
                 Err(Failure::File) => return Err(Failure::File),
                 Err(_) if tries < TRIES => tries += 1,
                 result => return result,
             }
-            self.reset()?;
         }
     }
 
-    fn start_once(&mut self, patch: &[u8], code: &[u8]) -> Result<(), B::Error> {
-        const HAS_POWER: u32 = 1 << 0;
+    fn start_once(&mut self, patch: &[u8], code: &[u8], is_again: bool) -> Result<(), L::Error> {
         const IS_READY: u32 = 0b11;
-        const LOADS: u32 = 1 << 3;
-        const USUAL: u32 = 0;
-        if self.read(register::PROGRAM)? & IS_READY != 0 {
-            // Someone has already used it.
-            self.reset()?;
-        }
-        self.give_power()?;
-        self.until(register::PROGRAM, HAS_POWER, HAS_POWER, 500)?;
-        self.open_ways()?;
-        self.write(register::PROGRAM_MODE, USUAL)?;
-        self.change(register::DOWNLOAD, 0, LOADS)?;
+        self.link.open(is_again)?;
         self.load_patch(patch)?;
         self.load_code(code)?;
-        self.until(register::PROGRAM, IS_READY, IS_READY, 1500)?;
+        self.link.until(PROGRAM, IS_READY, IS_READY, 1500)?;
         self.find_out()?;
         self.tell(Order::LOG, &[1, 0, 0, 0])?;
-        self.change(register::DOWNLOAD, LOADS, 0)?;
+        self.link.loaded()?;
         self.prepare()
     }
 
-    /// Resets the half of the wifi, which leaves that of Bluetooth as it is.
-    pub fn reset(&mut self) -> Result<(), B::Error> {
-        const THROWS_AWAY: u32 = 1 << 19;
-        const IS_BUSY: u32 = 0b11 << 30;
-        const WHOLE: u32 = 1 << 0;
-        const IS_DONE: u32 = 1 << 22;
-        const PATIENCE: u64 = 1000;
-        self.change(register::USB, 0, THROWS_AWAY)?;
-        match self.until(register::USB, IS_BUSY, 0, SOON) {
-            // It is reset all the same.
-            Ok(()) | Err(Failure::Silent) => {}
-            Err(error) => return Err(error),
-        }
-        self.keep_endpoints()?;
-        let value = self.peek(register::RESET)?;
-        self.poke(register::RESET, value | WHOLE)?;
-        self.bus.sleep(1);
-        let value = self.peek(register::RESET)?;
-        self.poke(register::RESET, value & !WHOLE)?;
-        self.poke(register::RESET_CHOICE, 0)?;
-        let start = self.bus.now();
-        loop {
-            let waited = self.bus.now().saturating_sub(start);
-            if self.peek(register::RESET_STATE)? & IS_DONE != 0 {
-                break;
-            }
-            if waited >= PATIENCE {
-                return Err(Failure::Silent);
-            }
-            self.bus.sleep(20);
-        }
-        // What it had to say belongs to before.
-        while self.bus.receive()?.is_some() {}
-        Ok(())
-    }
-
-    /// The endpoints are not reset with the rest.
-    fn keep_endpoints(&mut self) -> Result<(), B::Error> {
-        const ALL: u32 = 0b11_1111 << 4 | 0b111 << 20;
-        let value = self.peek(register::ENDPOINTS)?;
-        self.poke(register::ENDPOINTS, value & !ALL)
-    }
-
-    /// How what goes and comes through USB is shared out inside.
-    fn open_ways(&mut self) -> Result<(), B::Error> {
-        /// The queues that are used, and where the notes of each one start.
-        const QUEUES: [(u32, u32); 7] = [
-            (0, 0x080),
-            (1, 0x0C0),
-            (2, 0x100),
-            (3, 0x140),
-            (4, 0x180),
-            (16, 0x280),
-            (17, 0x2C0),
-        ];
-        const EACH: u32 = 4;
-        for (queue, start) in QUEUES {
-            let (register, all) = (register::QUEUE + queue * 4, 0xFFFF_00FF);
-            self.change(register, all, start << 16 | EACH)?;
-        }
-        const SENDS: u32 = 1 << 0;
-        const RECEIVES: u32 = 1 << 2;
-        const IS_RECEIVING: u32 = 1 << 3;
-        const LOADS_DIRECTLY: u32 = 1 << 9;
-        const WITHOUT_NOTES: u32 = 1 << 21 | 1 << 28;
-        const WITHOUT_RECEIVED_NOTES: u32 = 1 << 27;
-        let set = WITHOUT_NOTES | LOADS_DIRECTLY | SENDS | RECEIVES;
-        self.change(register::QUEUES, WITHOUT_RECEIVED_NOTES, 0)?;
-        self.change(register::QUEUES, 0, set)?;
-        self.change(register::REFILL, 0xFFFF_0000, 0xFFE0_0000)?;
-        self.change(register::ORDER, 1 << 16, 0)?;
-        self.change(register::LARGEST, 0x0FFF_0FFF, 1)?;
-        for group in 0..16 {
-            let share = if group < 5 { 0x0FFF_0003 } else { 0 };
-            self.write(register::SHARE + group * 4, share)?;
-        }
-        const GROUPS: [u32; 4] = [0x3201_3201, 0x3201_3201, 0x5555_5444, 0x5555_5444];
-        for (at, groups) in (0..).zip(GROUPS) {
-            self.write(register::GROUPS + at * 4, groups)?;
-        }
-        self.write(register::TURNS, 0x7654_0132)?;
-        self.write(register::TURNS + 4, 0xFEDC_BA98)?;
-        self.change(register::IS_NEW, 0, 1 << 1)?;
-
-        const THROWS_AWAY: u32 = 1 << 19;
-        const WORKS: u32 = 1 << 22 | 1 << 23;
-        const WITHOUT_FILLING: u32 = 1 << 18;
-        const HAS_CLOCK: u32 = 1 << 20;
-        const GIVES_UP: u32 = 1 << 16;
-        const WHEN: u32 = 50_000 << 8;
-        /// What it would wait for to send several things at once.
-        const TOGETHER: u32 = 0xFFFF;
-        self.change(register::USB, THROWS_AWAY, 0)?;
-        self.change(register::USB, 0, WORKS | WITHOUT_FILLING | HAS_CLOCK)?;
-        self.change(register::USB_LIMITS, 0x0FFF_FF00, WHEN)?;
-        self.change(register::USB, 0, GIVES_UP)?;
-        self.change(register::USB, TOGETHER, 0)?;
-        self.change(register::USB_LIMITS, 0xFF, 0)?;
-
-        // What its program tells comes through its own endpoint.
-        const HAS_OWN: u32 = 1 << 6;
-        self.until(register::QUEUES, IS_RECEIVING, 0, SOON)?;
-        self.change(register::QUEUES, RECEIVES, 0)?;
-        self.change(register::HOST, 0, HAS_OWN)?;
-        self.change(register::QUEUES, 0, RECEIVES)?;
-        self.keep_endpoints()
-    }
-
     /// Asks it what it can do, and its address.
-    fn find_out(&mut self) -> Result<(), B::Error> {
+    fn find_out(&mut self) -> Result<(), L::Error> {
         const ADDRESS: u32 = 7;
         const RADIO: u32 = 8;
         let answer = self.ask(Order::ABILITIES, &[])?;
@@ -252,7 +111,7 @@ impl<B: Bus> Chip<B> {
     }
 
     /// What its program does not do on its own.
-    fn prepare(&mut self) -> Result<(), B::Error> {
+    fn prepare(&mut self) -> Result<(), L::Error> {
         /// Its adjustments are the ones that it has written inside.
         const ITS_OWN: [u8; 4] = [0, 1, 0, 0];
         const LONGEST: u32 = 1536 << 3;
@@ -260,9 +119,9 @@ impl<B: Bus> Chip<B> {
         const TAKES_APART: u32 = 1 << 15;
         const CAN_TRANSLATE: u32 = 1 << 19;
         self.ask(Order::CALIBRATION, &ITS_OWN)?;
-        self.change(register::LONGEST, LENGTH, LONGEST)?;
-        self.change(register::HEADERS, 0, TAKES_APART)?;
-        self.change(register::HEADERS, 0, CAN_TRANSLATE)?;
+        self.link.change(register::LONGEST, LENGTH, LONGEST)?;
+        self.link.change(register::HEADERS, 0, TAKES_APART)?;
+        self.link.change(register::HEADERS, 0, CAN_TRANSLATE)?;
         for entry in 0..TABLE {
             self.clear_counts(entry)?;
         }
@@ -293,12 +152,12 @@ impl<B: Bus> Chip<B> {
         Ok(())
     }
 
-    fn prepare_radio(&mut self, radio: u32) -> Result<(), B::Error> {
+    fn prepare_radio(&mut self, radio: u32) -> Result<(), L::Error> {
         const EACH: u32 = 0x1_0000;
         const COUNTS: u32 = 1 << 30;
         let mut change = |register, cleared, set| {
             let register: u32 = register;
-            self.change(register + radio * EACH, cleared, set)
+            self.link.change(register + radio * EACH, cleared, set)
         };
         change(0x820E_40F4, 0x3F, 0x3F)?;
         change(0x820E_40F4, 0, 0b11 << 17)?;
@@ -310,14 +169,14 @@ impl<B: Bus> Chip<B> {
         change(0x820E_9008, 0b11 << 30 | 0b11 << 24, 0b11 << 24)
     }
 
-    pub fn clear_counts(&mut self, entry: u32) -> Result<(), B::Error> {
+    pub fn clear_counts(&mut self, entry: u32) -> Result<(), L::Error> {
         const CLEARS: u32 = 1 << 12;
         const IS_BUSY: u32 = 1 << 31;
-        self.change(register::TABLE, 0x3FF, entry | CLEARS)?;
-        self.until(register::TABLE, IS_BUSY, 0, 5)
+        self.link.change(register::TABLE, 0x3FF, entry | CLEARS)?;
+        self.link.until(register::TABLE, IS_BUSY, 0, 5)
     }
 
-    fn stay_awake(&mut self) -> Result<(), B::Error> {
+    fn stay_awake(&mut self) -> Result<(), L::Error> {
         const ORDER: &[u8] = b"KeepFullPwr 1";
         let body = Body::default().zeros(2 + 1 + 1 + 2 + 2);
         let body = body.bytes(ORDER).zeros(320 - ORDER.len());
@@ -327,7 +186,7 @@ impl<B: Bus> Chip<B> {
 
     /// Where it can be. In the channels where it may not speak first, it only listens until someone
     /// speaks.
-    fn tell_channels(&mut self) -> Result<(), B::Error> {
+    fn tell_channels(&mut self) -> Result<(), L::Error> {
         const ONLY_LISTENS: u32 = 1 << 1;
         const HAS_RADARS: u32 = 1 << 3;
         let all = channels(self.has_five);
@@ -346,7 +205,7 @@ impl<B: Bus> Chip<B> {
     }
 
     /// The most that is allowed almost everywhere: nobody has said in which country it is.
-    fn limit_power(&mut self) -> Result<(), B::Error> {
+    fn limit_power(&mut self) -> Result<(), L::Error> {
         /// 20 dBm, in halves.
         const MOST: u8 = 40;
         const WITHOUT_LIMIT: u8 = 127;
@@ -392,7 +251,7 @@ impl<B: Bus> Chip<B> {
         start.zeros(3 + 57).0
     }
 
-    pub fn go_to(&mut self, network: &Network) -> Result<(), B::Error> {
+    pub fn go_to(&mut self, network: &Network) -> Result<(), L::Error> {
         const USUAL: u8 = 0;
         const MAY_NOT_START: u8 = 5;
         const SHORT_SLOT: u16 = 1 << 10;
@@ -409,23 +268,23 @@ impl<B: Bus> Chip<B> {
     }
 
     /// How long things last in the air.
-    fn set_times(&mut self, is_two: bool, is_short: bool) -> Result<(), B::Error> {
+    fn set_times(&mut self, is_two: bool, is_short: bool) -> Result<(), L::Error> {
         const IS_STILL: u32 = 0b11 << 8;
         const OLD: u32 = 231 | 48 << 16;
         const NEW: u32 = 60 | 28 << 16;
         /// 24 Mb/s, and 11 Mb/s.
         const LAST: [u32; 2] = [0x49, 0x03];
         let (between, slot) = (if is_two { 10 } else { 16 }, if is_short { 9 } else { 20 });
-        self.change(register::STOP, 0, IS_STILL)?;
-        self.write(register::TIMES + 0x90, OLD)?;
-        self.write(register::TIMES + 0x94, NEW)?;
+        self.link.change(register::STOP, 0, IS_STILL)?;
+        self.link.write(register::TIMES + 0x90, OLD)?;
+        self.link.write(register::TIMES + 0x94, NEW)?;
         let times = 360 | 2 << 10 | between << 16 | slot << 24;
-        self.write(register::TIMES + 0xA4, times)?;
-        self.change(
+        self.link.write(register::TIMES + 0xA4, times)?;
+        self.link.change(
             register::LAST_SPEED,
             0x3FFF,
             LAST[usize::from(is_two && !is_short)],
         )?;
-        self.change(register::STOP, IS_STILL, 0)
+        self.link.change(register::STOP, IS_STILL, 0)
     }
 }

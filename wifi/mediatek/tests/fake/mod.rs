@@ -4,11 +4,14 @@
 // Each test uses a part of it.
 #![allow(dead_code)]
 
+pub mod board;
+
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use wifi::Mac;
-use wifi_mediatek::{Bus, Chip};
+use wifi_mediatek::usb::{Bus, Usb};
+use wifi_mediatek::{Chip, Clock, Link};
 
 pub const OWN: Mac = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55];
 
@@ -32,6 +35,14 @@ pub enum Asked {
     Unified(u16),
 }
 
+/// Through where the chip says something. By USB it is all the same.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Way {
+    Loader,
+    Program,
+    Air,
+}
+
 /// A part of the firmware: where, how, and what.
 pub type Section = (u32, u32, Vec<u8>);
 
@@ -42,7 +53,7 @@ pub struct Fake {
     /// The next requests that fail.
     pub stalls: u32,
     pub resets: u32,
-    out: VecDeque<Vec<u8>>,
+    pub out: VecDeque<(Way, Vec<u8>)>,
 
     /// The patch is already there, because of the other half of the chip.
     pub is_patched: bool,
@@ -119,14 +130,7 @@ impl Fake {
         match register {
             TABLE => assert_ne!(value & 1 << 12, 0, "without clearing anything"),
             RESET if value & 1 != 0 => {
-                self.resets += 1;
-                (self.is_patched, self.has_turn, self.left) = (false, false, 0);
-                self.sections.clear();
-                self.stations.clear();
-                self.network.clear();
-                self.keys.clear();
-                (self.start, self.search) = (None, None);
-                self.registers.insert(PROGRAM, 0);
+                self.reset();
                 self.registers.insert(RESET_STATE, 0);
             }
             RESET => {
@@ -134,6 +138,18 @@ impl Fake {
             }
             _ => {}
         }
+    }
+
+    /// As new, except for what the other half has.
+    fn reset(&mut self) {
+        self.resets += 1;
+        (self.is_patched, self.has_turn, self.left) = (false, false, 0);
+        self.sections.clear();
+        self.stations.clear();
+        self.network.clear();
+        self.keys.clear();
+        (self.start, self.search) = (None, None);
+        self.registers.insert(PROGRAM, 0);
     }
 
     fn is_loading(&self) -> bool {
@@ -151,9 +167,11 @@ impl Fake {
         (packet[28], packet[29], packet[30]) = (kind, turn, flags);
         packet[32] = outcome;
         packet.extend(body);
-        // What USB adds.
-        packet.extend([0; 4]);
-        self.out.push_back(packet);
+        let way = match self.is_working() {
+            true => Way::Program,
+            false => Way::Loader,
+        };
+        self.out.push_back((way, packet));
     }
 
     pub fn finish_search(&mut self) {
@@ -173,14 +191,21 @@ impl Fake {
         let message = &message[4..4 + size];
         match output {
             0 => self.obey(message),
-            1 if self.is_loading() => {
-                assert!(size <= self.left, "more than it was told");
-                self.left -= size;
-                self.sections.last_mut().unwrap().2.extend(message);
+            1 if self.is_loading() => self.load(message),
+            1 | 5 => {
+                let words: Vec<u32> = (0..16).map(|at| word(message, at * 4)).collect();
+                assert_eq!(words[0] & 0xFFFF, message.len() as u32);
+                assert_eq!(words[9..], [0; 7]);
+                self.carry(output, words, &message[64..]);
             }
-            1 | 5 => self.carry(output, message),
             _ => panic!("nobody uses {output}"),
         }
+    }
+
+    fn load(&mut self, piece: &[u8]) {
+        assert!(piece.len() <= self.left, "more than it was told");
+        self.left -= piece.len();
+        self.sections.last_mut().unwrap().2.extend(piece);
     }
 
     fn obey(&mut self, message: &[u8]) {
@@ -356,13 +381,10 @@ impl Fake {
         self.stations.entry(whose).or_default().insert(kind, part);
     }
 
-    fn carry(&mut self, output: usize, message: &[u8]) {
+    fn carry(&mut self, output: usize, words: Vec<u32>, frame: &[u8]) {
         assert!(self.is_working());
         assert!(self.stations.contains_key(&1), "it does not know to whom");
-        let words: Vec<u32> = (0..16).map(|at| word(message, at * 4)).collect();
-        assert_eq!(words[0] & 0xFFFF, message.len() as u32);
-        assert_eq!(words[9..], [0; 7]);
-        self.sent.push((output, words, message[64..].into()));
+        self.sent.push((output, words, frame.into()));
     }
 
     /// Something from the air: what goes in each word, the groups that come with it, and the frame.
@@ -375,8 +397,7 @@ impl Fake {
         }
         packet.extend(groups);
         packet.extend(frame);
-        packet.resize(packet.len().next_multiple_of(4) + 4, 0);
-        self.out.push_back(packet);
+        self.out.push_back((Way::Air, packet));
     }
 }
 
@@ -420,9 +441,16 @@ impl Bus for Wire {
     }
 
     fn receive(&mut self) -> Result<Option<Vec<u8>>, Stall> {
-        Ok(self.0.borrow_mut().out.pop_front())
+        let packet = self.0.borrow_mut().out.pop_front();
+        Ok(packet.map(|(_, mut packet)| {
+            // What USB adds.
+            packet.resize(packet.len().next_multiple_of(4) + 4, 0);
+            packet
+        }))
     }
+}
 
+impl Clock for Wire {
     fn now(&self) -> u64 {
         self.0.borrow().now
     }
@@ -486,9 +514,24 @@ pub fn code() -> (Vec<u8>, Vec<Section>) {
     (file, sections)
 }
 
-pub fn started() -> (Chip<Wire>, Rc<RefCell<Fake>>) {
+/// Each of the ways to reach it.
+pub trait Reach: Link<Error: std::fmt::Debug + PartialEq> {
+    fn new(fake: Rc<RefCell<Fake>>) -> Self;
+}
+
+impl Reach for Usb<Wire> {
+    fn new(fake: Rc<RefCell<Fake>>) -> Self {
+        Usb::new(Wire(fake))
+    }
+}
+
+pub fn started_by<L: Reach>() -> (Chip<L>, Rc<RefCell<Fake>>) {
     let fake = Rc::new(RefCell::new(Fake::new()));
-    let mut chip = Chip::new(Wire(fake.clone()));
+    let mut chip = Chip::new(L::new(fake.clone()));
     chip.start(&patch().0, &code().0).unwrap();
     (chip, fake)
+}
+
+pub fn started() -> (Chip<Usb<Wire>>, Rc<RefCell<Fake>>) {
+    started_by()
 }

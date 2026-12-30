@@ -1,10 +1,11 @@
 //! The card, for whoever uses it: it is told what to do and it says what it hears.
 
 use crate::air::{self, Kind, Received};
-use crate::message::{News, Order, Told, Waited, output, wrap};
+use crate::link::Link;
+use crate::message::{News, Order, Told, Waited};
 use crate::records::{self, Body, Faster, Peer};
 use crate::start::channels;
-use crate::{Bus, Failure, Result};
+use crate::{Failure, Result};
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 use wifi::element::{self, kind as piece};
@@ -21,8 +22,8 @@ struct Joined {
     heard: u64,
 }
 
-pub struct Chip<B> {
-    pub(crate) bus: B,
+pub struct Chip<L> {
+    pub(crate) link: L,
     /// The number of the last order, from 1 to 15.
     pub(crate) turn: u8,
     pub(crate) waited: Option<Waited>,
@@ -43,10 +44,10 @@ pub struct Chip<B> {
     seen: Seen,
 }
 
-impl<B: Bus> Chip<B> {
-    pub fn new(bus: B) -> Self {
+impl<L: Link> Chip<L> {
+    pub fn new(link: L) -> Self {
         Self {
-            bus,
+            link,
             turn: 0,
             waited: None,
             refusals: 0,
@@ -103,8 +104,8 @@ impl<B: Bus> Chip<B> {
     }
 
     /// Reads the next thing that has arrived. False if there is nothing.
-    pub(crate) fn look(&mut self) -> Result<bool, B::Error> {
-        let Some(packet) = self.bus.receive()? else {
+    pub(crate) fn look(&mut self) -> Result<bool, L::Error> {
+        let Some(packet) = self.link.receive()? else {
             return Ok(false);
         };
         match air::kind_of(&packet) {
@@ -141,7 +142,7 @@ impl<B: Bus> Chip<B> {
             self.reports.push_back(Report::Scanned);
         }
         // Meanwhile it was in other channels.
-        let now = self.bus.now();
+        let now = self.link.now();
         if let Some(joined) = &mut self.joined {
             joined.heard = now;
         }
@@ -154,7 +155,7 @@ impl<B: Bus> Chip<B> {
         if let Some(joined) = &mut self.joined
             && joined.network.mac == *from
         {
-            joined.heard = self.bus.now();
+            joined.heard = self.link.now();
         }
         if !self.seen.is_new(&received) || self.reports.len() >= MOST {
             return;
@@ -169,7 +170,7 @@ impl<B: Bus> Chip<B> {
 
     /// Everything that has happened. If its program has failed, it has to be started again, and then
     /// this says what has been lost.
-    pub fn receive(&mut self) -> Result<Vec<Report>, B::Error> {
+    pub fn receive(&mut self) -> Result<Vec<Report>, L::Error> {
         /// Several beacons are lost now and then, but not so many.
         const LOST: u64 = 7000;
         /// So that the others also have their turn.
@@ -182,7 +183,7 @@ impl<B: Bus> Chip<B> {
         if self.is_fallen {
             return Err(Failure::Fallen);
         }
-        let now = self.bus.now();
+        let now = self.link.now();
         match self.search {
             Some(until) if now >= until => self.stop_search()?,
             Some(_) => {}
@@ -197,7 +198,7 @@ impl<B: Bus> Chip<B> {
         Ok(self.reports.drain(..).collect())
     }
 
-    pub fn perform(&mut self, action: &Action) -> Result<(), B::Error> {
+    pub fn perform(&mut self, action: &Action) -> Result<(), L::Error> {
         match action {
             Action::Scan(name) => self.search(name),
             Action::Join(network) => self.join(network),
@@ -213,13 +214,13 @@ impl<B: Bus> Chip<B> {
             Action::Install(key) => self.install(key),
             Action::Leave => {
                 // The last thing that has been said to the network has to have gone out.
-                self.bus.sleep(20);
+                self.link.sleep(20);
                 self.leave()
             }
         }
     }
 
-    fn search(&mut self, name: &[u8]) -> Result<(), B::Error> {
+    fn search(&mut self, name: &[u8]) -> Result<(), L::Error> {
         const PATIENCE: u64 = 15_000;
         const FIRST: usize = 32;
         const PIECES: usize = 600;
@@ -268,11 +269,11 @@ impl<B: Bus> Chip<B> {
         body = body.zeros(6 * 36).bytes(&wifi::EVERYONE).zeros(6 + 63);
         body = body.bytes(&[has_name.into()]);
         self.tell(Order::SCAN, &body.0)?;
-        self.search = Some(self.bus.now() + PATIENCE);
+        self.search = Some(self.link.now() + PATIENCE);
         Ok(())
     }
 
-    fn stop_search(&mut self) -> Result<(), B::Error> {
+    fn stop_search(&mut self) -> Result<(), L::Error> {
         if self.search.is_some() {
             self.tell(Order::CANCEL_SCAN, &[self.search_turn, 0, 0, 0])?;
             self.finish_search();
@@ -280,14 +281,14 @@ impl<B: Bus> Chip<B> {
         Ok(())
     }
 
-    fn join(&mut self, network: &Network) -> Result<(), B::Error> {
+    fn join(&mut self, network: &Network) -> Result<(), L::Error> {
         self.stop_search()?;
         self.leave()?;
         self.go_to(network)?;
         self.joined = Some(Joined {
             network: network.clone(),
             is_in: false,
-            heard: self.bus.now(),
+            heard: self.link.now(),
         });
         self.clear_counts(air::NETWORK.into())?;
         let peer = Peer {
@@ -305,11 +306,11 @@ impl<B: Bus> Chip<B> {
         number: u16,
         elements: &[u8],
         has_priorities: bool,
-    ) -> Result<(), B::Error> {
+    ) -> Result<(), L::Error> {
         let Some(mut joined) = self.joined.take() else {
             return Ok(());
         };
-        (joined.is_in, joined.heard) = (true, self.bus.now());
+        (joined.is_in, joined.heard) = (true, self.link.now());
         let network = &joined.network;
         let known = [elements, &network.elements];
         // Without priorities there is none of this either.
@@ -341,7 +342,7 @@ impl<B: Bus> Chip<B> {
         Ok(())
     }
 
-    fn install(&mut self, key: &Key) -> Result<(), B::Error> {
+    fn install(&mut self, key: &Key) -> Result<(), L::Error> {
         let Some(record) = records::key(key, self.group) else {
             return Ok(());
         };
@@ -353,7 +354,7 @@ impl<B: Bus> Chip<B> {
         Ok(())
     }
 
-    fn send(&mut self, frame: &[u8], is_protected: bool) -> Result<(), B::Error> {
+    fn send(&mut self, frame: &[u8], is_protected: bool) -> Result<(), L::Error> {
         let Some(joined) = &self.joined else {
             return Ok(());
         };
@@ -365,19 +366,10 @@ impl<B: Bus> Chip<B> {
         let Some(before) = air::write(&frame, band, self.antennas, is_protected) else {
             return Ok(());
         };
-        let output = match air::is_data(&frame) {
-            true => output::DATA,
-            false => output::MANAGEMENT,
-        };
-        let message = wrap(&[&before, &frame]);
-        // No frame is so long: it would be a mistake of whoever writes it.
-        if message.len() <= crate::LONGEST {
-            self.bus.send(output, &message)?;
-        }
-        Ok(())
+        self.link.send(&before, &frame)
     }
 
-    fn leave(&mut self) -> Result<(), B::Error> {
+    fn leave(&mut self) -> Result<(), L::Error> {
         let Some(joined) = self.joined.take() else {
             return Ok(());
         };

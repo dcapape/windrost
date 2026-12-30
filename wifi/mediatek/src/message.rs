@@ -1,16 +1,9 @@
 //! The orders that the program of the chip is given, and what it answers and tells.
 
 use crate::chip::Chip;
-use crate::{Bus, Failure, Result};
+use crate::link::Link;
+use crate::{Failure, Result};
 use alloc::vec::Vec;
-
-/// What is sent through each output.
-pub mod output {
-    pub const ORDERS: usize = 0;
-    /// Also the firmware.
-    pub const DATA: usize = 1;
-    pub const MANAGEMENT: usize = 5;
-}
 
 /// An order. There are several sets, each with its numbers.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -59,18 +52,7 @@ const WORDS: usize = 32;
 /// The same, with the rest of the header of what the chip tells.
 const TOLD: usize = 36;
 
-/// With what USB needs around it: the size at the start, and zeros at the end up to a multiple of
-/// four and four more.
-pub fn wrap(parts: &[&[u8]]) -> Vec<u8> {
-    let size: usize = parts.iter().map(|part| part.len()).sum();
-    let mut whole = Vec::with_capacity(size + 12);
-    whole.extend((size as u32).to_le_bytes());
-    parts.iter().for_each(|part| whole.extend(*part));
-    whole.resize(whole.len().next_multiple_of(4) + 4, 0);
-    whole
-}
-
-/// Writes an order, without what USB needs.
+/// Writes an order.
 fn write(order: Order, turn: u8, body: &[u8]) -> Vec<u8> {
     const IS_ORDER: u32 = 2 << 23 | 0x20 << 25;
     const IS_LONG: u32 = 1 << 31 | 1 << 16;
@@ -191,27 +173,26 @@ impl Waited {
     }
 }
 
-impl<B: Bus> Chip<B> {
+impl<L: Link> Chip<L> {
     /// Gives an order, without waiting for anything. Returns the number with which it is answered.
-    pub fn tell(&mut self, order: Order, body: &[u8]) -> Result<u8, B::Error> {
+    pub fn tell(&mut self, order: Order, body: &[u8]) -> Result<u8, L::Error> {
         self.turn = self.turn % 15 + 1;
-        let message = wrap(&[&write(order, self.turn, body)]);
-        self.bus.send(output::ORDERS, &message)?;
+        self.link.order(&write(order, self.turn, body))?;
         Ok(self.turn)
     }
 
     /// Gives an order and waits for its answer. What arrives meanwhile is not lost.
-    fn wait(&mut self, order: Order, body: &[u8]) -> Result<(u8, Vec<u8>), B::Error> {
+    fn wait(&mut self, order: Order, body: &[u8]) -> Result<(u8, Vec<u8>), L::Error> {
         const PATIENCE: u64 = 3000;
         let turn = self.tell(order, body)?;
-        let start = self.bus.now();
+        let start = self.link.now();
         self.waited = Some(Waited {
             order,
             turn,
             answer: None,
         });
         loop {
-            let waited = self.bus.now().saturating_sub(start);
+            let waited = self.link.now().saturating_sub(start);
             let has_arrived = self.look()?;
             let answer = self.waited.as_mut().and_then(|one| one.answer.take());
             if let Some(answer) = answer {
@@ -223,12 +204,12 @@ impl<B: Bus> Chip<B> {
                 return Err(Failure::Silent);
             }
             if !has_arrived {
-                self.bus.rest(waited);
+                self.link.rest(waited);
             }
         }
     }
 
-    pub fn ask(&mut self, order: Order, body: &[u8]) -> Result<Vec<u8>, B::Error> {
+    pub fn ask(&mut self, order: Order, body: &[u8]) -> Result<Vec<u8>, L::Error> {
         let (_, answer) = self.wait(order, body)?;
         if let Order::Unified(_) = order
             && answer[4..8] != [0; 4]
@@ -241,7 +222,7 @@ impl<B: Bus> Chip<B> {
     }
 
     /// The same, with one of those of the loader that answer with a number.
-    pub fn ask_loader(&mut self, order: Order, body: &[u8]) -> Result<u8, B::Error> {
+    pub fn ask_loader(&mut self, order: Order, body: &[u8]) -> Result<u8, L::Error> {
         Ok(self.wait(order, body)?.0)
     }
 }

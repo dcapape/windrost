@@ -133,13 +133,15 @@ pub const SANDERLING_FILES: [&str; 9] = [
 /// lets it be distributed as it is.
 const FIRMWARE: &str = "https://gitlab.com/kernel-firmware/linux-firmware";
 const FIRMWARE_NAME: &str = "linux-firmware";
-const FIRMWARE_FILES: [&str; 8] = [
+const FIRMWARE_FILES: [&str; 10] = [
     "LICENSES/LICENCE.mediatek",
     "mediatek/BT_RAM_CODE_MT7902_1_1_hdr.bin",
     "mediatek/BT_RAM_CODE_MT7922_1_1_hdr.bin",
     "mediatek/BT_RAM_CODE_MT7961_1_2_hdr.bin",
     "mediatek/BT_RAM_CODE_MT7961_1a_2_hdr.bin",
+    "mediatek/WIFI_MT7922_patch_mcu_1_1_hdr.bin",
     "mediatek/WIFI_MT7961_patch_mcu_1_2_hdr.bin",
+    "mediatek/WIFI_RAM_CODE_MT7922_1.bin",
     "mediatek/WIFI_RAM_CODE_MT7961_1.bin",
     "mediatek/mt7925/BT_RAM_CODE_MT7925_1_1_hdr.bin",
 ];

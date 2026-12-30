@@ -150,6 +150,7 @@ extern "C" fn kmain() -> ! {
     if let Some((name, [a, b, c, d, e, f])) = wireless {
         println!("Wifi: tarjeta {name}, {a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}");
     }
+    wifi::slot::init();
 
     bluetooth::init();
     match usb::init(serial) {

@@ -9,8 +9,15 @@ pub const NETWORK: u8 = 1;
 pub const EVERYONE: u8 = 19;
 
 const HEADER: usize = 24;
-/// What goes before a frame that is sent.
-const SENT: usize = 64;
+
+/// What is said of a frame that is sent. Each way adds the size of the whole and puts the kind in its
+/// place.
+pub struct Before {
+    pub words: [u32; 8],
+    /// The type and, in the lowest bits, which one of that type.
+    pub kind: u32,
+    pub is_data: bool,
+}
 
 /// The first word says what each thing that arrives is.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -31,6 +38,11 @@ pub fn kind_of(packet: &[u8]) -> Kind {
         (7, _) => Kind::Told,
         _ => Kind::Other,
     }
+}
+
+/// Whether it says that some frames have already been sent, which only happens by PCI Express.
+pub fn is_release(packet: &[u8]) -> bool {
+    packet.get(3).is_some_and(|kind| kind >> 3 == 6)
 }
 
 /// A frame that has arrived, as it was in the air but without what the encryption added.
@@ -165,7 +177,7 @@ fn is_of_keys(frame: &[u8]) -> bool {
     body.is_some_and(|body| body.starts_with(&KEYS))
 }
 
-pub fn is_data(frame: &[u8]) -> bool {
+fn is_data(frame: &[u8]) -> bool {
     matches!(
         frame.first(),
         Some(&(kind::DATA | kind::EMPTY | kind::PRIORITY_DATA))
@@ -173,8 +185,7 @@ pub fn is_data(frame: &[u8]) -> bool {
 }
 
 /// What goes before a frame for the network. `None` if it is not one.
-pub fn write(frame: &[u8], band: Band, antennas: u8, is_protected: bool) -> Option<[u8; SENT]> {
-    const IS_WHOLE: u32 = 1 << 23;
+pub fn write(frame: &[u8], band: Band, antennas: u8, is_protected: bool) -> Option<Before> {
     /// The queue of those that are not data, and that of the usual ones.
     const MANAGEMENT: u32 = 0x10;
     const USUAL: u32 = 1;
@@ -186,18 +197,15 @@ pub fn write(frame: &[u8], band: Band, antennas: u8, is_protected: bool) -> Opti
     const WITHOUT_ANSWER: u32 = 1;
     let (header, is_data) = (header(frame)?, is_data(frame));
     let kind = u32::from(frame[0]);
-    // The type and, in the lowest bits, which one of that type.
     let kind = (kind >> 2 & 3) << 4 | kind >> 4;
     let queue = if is_data { USUAL } else { MANAGEMENT };
     let priority = u32::from(priority(frame).unwrap_or(0) & 7);
-    let size = (SENT + frame.len()) as u32;
-    let mut words = [0; SENT / 4];
-    words[0] = size | IS_WHOLE | queue << 25;
+    let mut words = [0; 8];
+    words[0] = queue << 25;
     words[1] = IS_LONG | IS_WIFI | u32::from(NETWORK) | (header as u32 / 2) << 11 | priority << 20;
     words[2] = kind;
     words[3] = TRIES | if is_protected { PROTECT } else { 0 };
     words[5] = WITHOUT_ANSWER;
-    words[8] = kind;
     if !is_data || is_of_keys(frame) {
         // At the slowest speed of the band, which is the one that gets furthest.
         const IS_FIXED: u32 = 1 << 31 | 1 << 13;
@@ -215,9 +223,9 @@ pub fn write(frame: &[u8], band: Band, antennas: u8, is_protected: bool) -> Opti
         words[6] = WITHOUT_MORE_WIDTH | speed << 16;
         words[7] = if antennas > 1 { ALL_ANTENNAS } else { 0 };
     }
-    let mut written = [0; SENT];
-    for (target, word) in written.chunks_exact_mut(4).zip(words) {
-        target.copy_from_slice(&word.to_le_bytes());
-    }
-    Some(written)
+    Some(Before {
+        words,
+        kind,
+        is_data,
+    })
 }

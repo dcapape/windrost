@@ -2,8 +2,9 @@
 //! has inside, and then the one that does the work.
 
 use crate::chip::Chip;
-use crate::message::{Order, output, wrap};
-use crate::{Bus, Failure, Result};
+use crate::link::Link;
+use crate::message::Order;
+use crate::{Failure, Result};
 use alloc::vec::Vec;
 
 /// What fits in each transfer, and is a multiple of what is encrypted together.
@@ -112,8 +113,8 @@ fn words(all: &[u32]) -> Vec<u8> {
     all.iter().flat_map(|word| word.to_le_bytes()).collect()
 }
 
-impl<B: Bus> Chip<B> {
-    fn load(&mut self, section: &Section) -> Result<(), B::Error> {
+impl<L: Link> Chip<L> {
+    fn load(&mut self, section: &Section) -> Result<(), L::Error> {
         /// Those of the patch are told in another way.
         const OF_PATCH: [u32; 2] = [0x20_0000, 0x90_0000];
         let order = match OF_PATCH.contains(&section.address) {
@@ -123,13 +124,13 @@ impl<B: Bus> Chip<B> {
         let size = section.data.len() as u32;
         self.ask_loader(order, &words(&[section.address, size, section.mode]))?;
         for piece in section.data.chunks(PIECE) {
-            self.bus.send(output::DATA, &wrap(&[piece]))?;
+            self.link.load(piece)?;
         }
         Ok(())
     }
 
     /// The patch, unless the other half of the chip, that of Bluetooth, has already put it.
-    pub fn load_patch(&mut self, file: &[u8]) -> Result<(), B::Error> {
+    pub fn load_patch(&mut self, file: &[u8]) -> Result<(), L::Error> {
         const RELEASE: u32 = 0;
         const TAKE: u32 = 1;
         const IS_LOADED: u8 = 1;
@@ -158,7 +159,7 @@ impl<B: Bus> Chip<B> {
         }
     }
 
-    pub fn load_code(&mut self, file: &[u8]) -> Result<(), B::Error> {
+    pub fn load_code(&mut self, file: &[u8]) -> Result<(), L::Error> {
         const HAS_START: u32 = 1;
         let (sections, start) = read_code(file).ok_or(Failure::File)?;
         sections.iter().try_for_each(|one| self.load(one))?;

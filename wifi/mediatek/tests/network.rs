@@ -2,7 +2,8 @@
 
 mod fake;
 
-use fake::{Asked, Fake, OWN, Wire, code, parts, patch, started, word};
+use fake::board::Board;
+use fake::{Asked, Fake, OWN, Reach, Wire, code, parts, patch, started, started_by, word};
 use std::cell::RefCell;
 use std::rc::Rc;
 use wifi::security::{Kind, Method};
@@ -12,6 +13,8 @@ use wifi::{Band, Channel, Mac};
 use wifi_keys::access_point::{AccessPoint, Sent};
 use wifi_keys::guest::{Guest, Order};
 use wifi_keys::handshake::Shared;
+use wifi_mediatek::pci::Pci;
+use wifi_mediatek::usb::Usb;
 use wifi_mediatek::{Chip, Failure};
 
 const NETWORK: Mac = [2, 0, 0, 0, 0, 9];
@@ -42,8 +45,8 @@ fn number(value: u64) -> Vec<u8> {
     group
 }
 
-struct World {
-    chip: Chip<Wire>,
+struct World<L> {
+    chip: Chip<L>,
     fake: Rc<RefCell<Fake>>,
     station: Station,
     point: AccessPoint<Random>,
@@ -55,9 +58,9 @@ struct World {
     order: u16,
 }
 
-impl World {
+impl<L: Reach> World<L> {
     fn new(method: Option<Method>) -> Self {
-        let (chip, fake) = started();
+        let (chip, fake) = started_by::<L>();
         let station = Station::new(chip.mac(), chip.abilities());
         let password = b"contrasena";
         let mut point = AccessPoint::new(NETWORK, b"casa", method, password, random as Random);
@@ -236,9 +239,14 @@ impl World {
 
 #[test]
 fn whole_connections() {
+    whole_connections_by::<Usb<Wire>>();
+    whole_connections_by::<Pci<Board>>();
+}
+
+fn whole_connections_by<L: Reach>() {
     let methods = [None, Some(Method::Password), Some(Method::Sae)];
     for method in methods {
-        let mut world = World::new(method);
+        let mut world = World::<L>::new(method);
         world.find();
         world.join();
         world.check_data();
@@ -272,7 +280,12 @@ fn whole_connections() {
 
 #[test]
 fn a_network_that_goes_away() {
-    let mut world = World::new(Some(Method::Password));
+    a_network_that_goes_away_by::<Usb<Wire>>();
+    a_network_that_goes_away_by::<Pci<Board>>();
+}
+
+fn a_network_that_goes_away_by<L: Reach>() {
+    let mut world = World::<L>::new(Some(Method::Password));
     world.find();
     world.join();
     for _ in 0..5 {
@@ -295,7 +308,12 @@ fn a_network_that_goes_away() {
 
 #[test]
 fn a_program_that_fails() {
-    let mut world = World::new(Some(Method::Password));
+    a_program_that_fails_by::<Usb<Wire>>();
+    a_program_that_fails_by::<Pci<Board>>();
+}
+
+fn a_program_that_fails_by<L: Reach>() {
+    let mut world = World::<L>::new(Some(Method::Password));
     world.find();
     world.join();
     world.station.scan(b"");
@@ -369,7 +387,7 @@ fn fast(band: Band, number: u8) -> Network {
     }
 }
 
-fn enter(network: &Network) -> (Chip<Wire>, Rc<RefCell<Fake>>) {
+fn enter(network: &Network) -> (Chip<Usb<Wire>>, Rc<RefCell<Fake>>) {
     let (mut chip, fake) = started();
     fake.borrow_mut().orders.clear();
     chip.perform(&Action::Join(network.clone())).unwrap();
@@ -497,7 +515,7 @@ fn what_goes_out() {
     assert_eq!((words[2], words[8]), (1 << 31 | 1 << 13 | 0xC, 0xC));
 }
 
-fn read(chip: &mut Chip<Wire>) -> Vec<(Vec<u8>, Heard)> {
+fn read(chip: &mut Chip<Usb<Wire>>) -> Vec<(Vec<u8>, Heard)> {
     let all = chip.receive().unwrap().into_iter();
     all.map(|report| match report {
         Report::Frame(frame, heard) => (frame, heard),
@@ -606,7 +624,7 @@ fn garbage() {
 #[test]
 fn keys_start_where_they_are() {
     let (mut chip, fake) = enter(&fast(Band::Five, 36));
-    let install = |chip: &mut Chip<Wire>, kind, number, sequence| {
+    let install = |chip: &mut Chip<Usb<Wire>>, kind, number, sequence| {
         let key = Key {
             kind,
             number,

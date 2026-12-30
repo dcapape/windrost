@@ -10,6 +10,7 @@ const COMMAND: u8 = 0x04;
 const COMMAND_PORTS: u32 = 1 << 0;
 const COMMAND_MEMORY: u32 = 1 << 1;
 const COMMAND_BUS_MASTER: u32 = 1 << 2;
+const COMMAND_SILENT: u32 = 1 << 10;
 const FIRST_BAR: u8 = 0x10;
 
 /// The two ports are always used together.
@@ -31,7 +32,7 @@ impl Device {
 
     fn write(self, register: u8, value: u32) {
         let _lock = PORTS.lock();
-        // SAFETY: only `enable` and `enable_ports` use it.
+        // SAFETY: only those that turn on a device use it.
         unsafe {
             outl(ADDRESS, self.0 | register as u32);
             outl(DATA, value);
@@ -92,6 +93,30 @@ impl Device {
     /// Like `enable`, for those that respond on ports.
     pub fn enable_ports(self) {
         self.allow(COMMAND_PORTS | COMMAND_BUS_MASTER);
+    }
+
+    /// It no longer interrupts, for those that are only looked at.
+    pub fn silence(self) {
+        self.allow(COMMAND_SILENT);
+    }
+
+    /// Turns it on, if whoever used it before left it asleep.
+    pub fn wake(self) {
+        const POWER: u32 = 1;
+        const STATE: u32 = 0b11;
+        /// Of the state, that something has happened is cleared by writing it.
+        const NOTICE: u32 = 1 << 15;
+        /// What the specification gives it to wake up, in milliseconds.
+        const PATIENCE: u64 = 10;
+        let mut all = self.capabilities();
+        let Some(at) = all.find(|&at| self.read(at) & 0xFF == POWER) else {
+            return;
+        };
+        let state = self.read(at + 4);
+        if state & STATE != 0 {
+            self.write(at + 4, state & !(STATE | NOTICE));
+            crate::scheduler::sleep_ms(PATIENCE);
+        }
     }
 
     fn allow(self, what: u32) {

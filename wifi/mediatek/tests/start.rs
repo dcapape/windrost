@@ -6,7 +6,8 @@ use fake::{Asked, Fake, OWN, Stall, Wire, code, patch, started, word};
 use std::cell::RefCell;
 use std::rc::Rc;
 use wifi::Band;
-use wifi_mediatek::{Chip, Failure, is_one};
+use wifi_mediatek::usb::{Usb, is_one};
+use wifi_mediatek::{Chip, Failure};
 
 #[test]
 fn known_ones() {
@@ -122,7 +123,7 @@ fn the_other_half_has_put_the_patch() {
     let mut fake = Fake::new();
     fake.is_patched = true;
     let fake = Rc::new(RefCell::new(fake));
-    let mut chip = Chip::new(Wire(fake.clone()));
+    let mut chip = Chip::new(Usb::new(Wire(fake.clone())));
     chip.start(&patch().0, &code().0).unwrap();
     assert!(fake.borrow().sections == code().1);
 }
@@ -132,7 +133,7 @@ fn it_insists() {
     let mut fake = Fake::new();
     (fake.fails_to_start, fake.stalls) = (2, 5);
     let fake = Rc::new(RefCell::new(fake));
-    let mut chip = Chip::new(Wire(fake.clone()));
+    let mut chip = Chip::new(Usb::new(Wire(fake.clone())));
     chip.start(&patch().0, &code().0).unwrap();
     assert_eq!(fake.borrow().resets, 2);
     // One that already works is reset first.
@@ -145,11 +146,11 @@ fn what_cannot_be() {
     let start = |change: &dyn Fn(&mut Fake), patch: &[u8], code: &[u8]| {
         let mut fake = Fake::new();
         change(&mut fake);
-        Chip::new(Wire(Rc::new(RefCell::new(fake)))).start(patch, code)
+        Chip::new(Usb::new(Wire(Rc::new(RefCell::new(fake))))).start(patch, code)
     };
     let ((patch, _), (code, _)) = (patch(), code());
-    let set = |fake: &mut Fake| _ = fake.registers.insert(0x7001_0200, 0x7922);
-    assert_eq!(start(&set, &patch, &code), Err(Failure::Model(0x7922)));
+    let set = |fake: &mut Fake| _ = fake.registers.insert(0x7001_0200, 0x7902);
+    assert_eq!(start(&set, &patch, &code), Err(Failure::Model(0x7902)));
     let set = |fake: &mut Fake| fake.stalls = 100;
     assert_eq!(start(&set, &patch, &code), Err(Failure::Bus(Stall)));
     let set = |fake: &mut Fake| fake.fails_to_start = 100;
