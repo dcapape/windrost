@@ -158,6 +158,7 @@ pub struct BitmapHeader {
 #[link(name = "user32")]
 unsafe extern "system" {
     pub fn RegisterClassW(class: *const Class) -> u16;
+    pub fn SystemParametersInfoW(action: u32, value: u32, target: *mut u8, flags: u32) -> i32;
     pub fn LoadCursorW(module: u64, name: u64) -> u64;
     pub fn SetCursor(cursor: u64) -> u64;
     pub fn CreateWindowExW(

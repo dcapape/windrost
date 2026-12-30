@@ -8,6 +8,7 @@ use crate::desktop::{self, Canvas, Pointer};
 use crate::keyboard::Switch;
 use crate::layouts;
 use crate::picture;
+use crate::pointer;
 use crate::process::UserThread;
 use crate::scheduler;
 use crate::sync::Mutex;
@@ -1543,6 +1544,7 @@ pub enum Movement {
 /// wheel.
 pub fn mouse(movement: Movement, buttons: u8, wheel: i32) {
     static PRESSED: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+    let buttons = pointer::arrange(buttons);
     let changed = PRESSED.swap(buttons, Relaxed) ^ buttons;
     if !IN_USE.load(Relaxed) {
         return;

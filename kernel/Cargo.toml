@@ -8,7 +8,9 @@ license.workspace = true
 bluetooth = { path = "../bluetooth" }
 comun = { path = "../comun" }
 firmware = { path = "../firmware" }
-touchpad = { path = "../touchpad" }
+i2c = { path = "../i2c" }
+wifi = { path = "../wifi" }
+wifi-mediatek = { path = "../wifi/mediatek" }
 
 # Solo al compilar: el núcleo no lleva bibliotecas ajenas.
 [build-dependencies]

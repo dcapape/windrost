@@ -356,6 +356,9 @@ pub mod operation {
     /// Powers off or reboots after asking the programs, and does not wait for it. `(what is asked of
     /// NtShutdownSystem, whether they cannot refuse)`
     pub const END: u32 = 61;
+    /// `(*MouseOptions)`
+    pub const MOUSE_OPTIONS: u32 = 62;
+    pub const SET_MOUSE_OPTIONS: u32 = 63;
 
     /// For `GET_MESSAGE`.
     pub const WAIT: u32 = 1;

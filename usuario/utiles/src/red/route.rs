@@ -222,7 +222,7 @@ pub fn show(short: bool, long: bool, pattern: Option<&str>) {
     say!("Interface List");
     if let Ok(Some(card)) = network::information() {
         let mac: Vec<String> = card.mac.iter().map(|byte| format!("{byte:02x}")).collect();
-        let name = network::name(&card.settings);
+        let name = network::name(&card);
         say!(
             "{:>3}...{} ......{name}",
             comun::nt::network::CARD,

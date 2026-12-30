@@ -1,6 +1,6 @@
 //! From one name of the card to another: its number, its identifier, its GUID and its texts.
 
-use crate::{Card, NO_WAIT, TYPE_ETHERNET, all_cards, error, luid, set_error};
+use crate::{Card, NO_WAIT, TYPE_ETHERNET, TYPE_WIRELESS, all_cards, error, luid, set_error};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -22,6 +22,7 @@ impl Card {
     pub fn system_name(&self) -> String {
         let kind = match self.kind {
             TYPE_ETHERNET => "ethernet",
+            TYPE_WIRELESS => "wireless",
             _ => "loopback",
         };
         alloc::format!("{kind}_{}", self.index)

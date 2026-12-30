@@ -174,7 +174,7 @@ fn collect() -> Vec<(&'static str, Vec<String>)> {
     // Only mi-os tells this.
     if let Ok(Some(card)) = ordenes::network::information() {
         let mut lines = vec!["1 NIC(s) Installed.".to_owned()];
-        lines.push(format!("[01]: {}", ordenes::network::name(&card.settings)));
+        lines.push(format!("[01]: {}", ordenes::network::name(&card)));
         let mut addresses = Vec::new();
         if card.address != [0; 4] {
             addresses.push(Ipv4Addr::from(card.address).to_string());

@@ -1,11 +1,12 @@
-//! What is plugged into the USB ports: keyboards, mice, sticks and Bluetooth adapters. Only what is in the
-//! ports of the computer itself: the hubs are not understood.
+//! What is plugged into the USB ports: keyboards, mice, sticks, and Bluetooth and wifi adapters. Only
+//! what is in the ports of the computer itself: the hubs are not understood.
 
 mod mediatek;
 mod memory;
 mod radio;
 mod storage;
 pub mod tests;
+mod wireless;
 mod xhci;
 
 use crate::arch::pci::{self, Device as Pci};
@@ -13,6 +14,7 @@ use crate::bluetooth;
 use crate::input;
 use crate::limine;
 use crate::scheduler::{self, TICKS_PER_SECOND, WaitFor, ticks};
+use crate::second::Second;
 use crate::sync::Mutex;
 use crate::{println, report};
 use ::bluetooth::hid::{self, Input, Keyboard};
@@ -23,6 +25,7 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 use radio::Radio;
 use storage::Storage;
+use wireless::Wireless;
 use xhci::{Controller, Endpoint, Failure, Pipe};
 
 type Result<T = ()> = xhci::Result<T>;
@@ -44,6 +47,7 @@ enum Use {
     Mouse(Pipe, u8),
     Radio(Radio),
     Storage(Storage),
+    Wireless(Wireless),
 }
 
 /// Everything that was plugged in at power-on has already been looked at.
@@ -66,18 +70,20 @@ struct Bus {
     plugged: Vec<Plugged>,
     /// The sticks that nobody takes care of yet, and how many units each one has.
     new: Vec<(u64, u8)>,
+    /// The same, with the wifi adapters.
+    new_wireless: Vec<u64>,
 }
 
 /// Looks for controllers and starts the thread that takes care of them and of the radio that there
 /// may be on the serial port. Returns how many there are.
-pub fn init() -> usize {
+pub fn init(serial: Option<Second>) -> usize {
     let is_one = |device: &Pci| device.class() == xhci::CLASS;
     let found: Vec<Pci> = pci::devices().filter(is_one).collect();
     let count = found.len();
     if limine::command_line() == tests::COMMAND {
         return count;
     }
-    let serial = bluetooth::Port::find();
+    let serial = serial.map(bluetooth::Port::new);
     if count > 0 || serial.is_some() {
         // Without memory for it, it is as if there were nothing.
         _ = scheduler::spawn("usb", PRIORITY, move || serve(found, serial));
@@ -115,6 +121,7 @@ fn serve(found: Vec<Pci>, mut serial: Option<bluetooth::Port>) {
             controller,
             plugged: Vec::new(),
             new: Vec::new(),
+            new_wireless: Vec::new(),
         })))
     };
     let mut all: Vec<Arc<Mutex<Bus>>> = each.filter_map(start).collect();
@@ -140,9 +147,13 @@ fn serve(found: Vec<Pci>, mut serial: Option<bluetooth::Port>) {
                 is_busy |= bus.attend(at);
             }
             let new = core::mem::take(&mut bus.new);
+            let new_wireless = core::mem::take(&mut bus.new_wireless);
             drop(bus);
             for (id, units) in new {
                 storage::start(shared, id, units);
+            }
+            for id in new_wireless {
+                wireless::start(shared, id);
             }
         }
         HAS_LOOKED.store(true, Ordering::Relaxed);
@@ -176,7 +187,7 @@ impl Plugged {
                 Use::Mouse(..) => input::deliver(&[Input::Mouse(0, 0, 0, 0)]),
                 Use::Radio(radio) => radio.stop(),
                 // Whoever uses it will see that it is no longer there.
-                Use::Storage(_) => {}
+                Use::Storage(_) | Use::Wireless(_) => {}
             }
             if !is_free {
                 core::mem::forget(one);
@@ -261,7 +272,16 @@ impl Bus {
         }
         let configuration = describe(&mut self.controller, slot)?;
         let (number, interfaces) = parse(&configuration).ok_or(Failure::Nonsense)?;
-        let kinds: Vec<_> = interfaces.iter().map(Interface::kind).collect();
+        let mut kinds: Vec<_> = interfaces.iter().map(Interface::kind).collect();
+        if kinds.contains(&Some(Kind::Wireless)) {
+            // Their class only says that it is that of their manufacturer.
+            let (vendor, product) = identify(&mut self.controller, slot)?;
+            if !wireless::is_one(vendor, product) {
+                for kind in &mut kinds {
+                    kind.take_if(|kind| *kind == Kind::Wireless);
+                }
+            }
+        }
         if report::is_on() {
             for (one, kind) in interfaces.iter().zip(&kinds) {
                 let [a, b, c] = one.class;
@@ -295,6 +315,7 @@ impl Bus {
                 Kind::Radio => Use::Radio(Radio::new(slot, next(), next(), next())),
                 Kind::Mouse => Use::Mouse(next(), interface.number),
                 Kind::Storage => Use::Storage(Storage::new(next(), next(), interface.number)?),
+                Kind::Wireless => Use::Wireless(Wireless::new(next)?),
                 Kind::Keyboard => Use::Keyboard {
                     pipe: next(),
                     keyboard: Keyboard::default(),
@@ -324,6 +345,11 @@ impl Bus {
                         Err(error) => return Err(error),
                     }
                     self.new.push((storage.id, storage.units));
+                    continue;
+                }
+                Use::Wireless(one) => {
+                    one.listen(&self.controller);
+                    self.new_wireless.push(one.id);
                     continue;
                 }
             };
@@ -391,6 +417,10 @@ impl Bus {
                     is_broken |= storage.is_broken;
                     continue;
                 }
+                Use::Wireless(one) => {
+                    is_broken |= one.is_broken;
+                    continue;
+                }
             };
             is_broken |= result.is_err();
             is_busy = true;
@@ -445,6 +475,8 @@ fn describe(controller: &mut Controller, slot: u8) -> Result<Vec<u8>> {
 
 /// The class of the USB sticks.
 const STORAGE: u8 = 8;
+/// That of what each manufacturer does in its own way.
+const OF_MAKER: u8 = 0xFF;
 
 #[derive(Debug, PartialEq)]
 struct Interface {
@@ -459,6 +491,7 @@ enum Kind {
     Mouse,
     Radio,
     Storage,
+    Wireless,
 }
 
 impl Interface {
@@ -473,29 +506,41 @@ impl Interface {
             [STORAGE, 6, 0x50] if !limine::has(limine::IN_MEMORY) || report::is_on() => {
                 Kind::Storage
             }
+            [OF_MAKER, OF_MAKER, OF_MAKER] => {
+                let inputs = self.used().iter().filter(|one| one.is_in).count();
+                if inputs != wireless::INPUTS {
+                    return None;
+                }
+                Kind::Wireless
+            }
             _ => return None,
         };
         let count = match kind {
             Kind::Radio => 3,
             Kind::Storage => 2,
+            Kind::Wireless => wireless::INPUTS + wireless::OUTPUTS,
             Kind::Keyboard | Kind::Mouse => 1,
         };
-        (self.used().count() == count).then_some(kind)
+        (self.used().len() == count).then_some(kind)
     }
 
     /// The endpoints that matter, always in the same order: events, input and output.
-    fn used(&self) -> impl Iterator<Item = Endpoint> {
-        let find = |is_bulk: bool, is_in: bool| {
+    fn used(&self) -> Vec<Endpoint> {
+        let all = |is_bulk: bool, is_in: bool| {
             let is_it = move |one: &&Endpoint| (one.is_bulk, one.is_in) == (is_bulk, is_in);
-            self.endpoints.iter().find(is_it).copied()
+            self.endpoints.iter().filter(is_it).copied()
         };
-        let bulk = [find(true, true), find(true, false)];
         let (events, bulk) = match self.class[0] {
-            0xE0 => (find(false, true), bulk),
-            STORAGE => (None, bulk),
-            _ => (find(false, true), [None; 2]),
+            0xE0 => (1, 1),
+            STORAGE => (0, 1),
+            // Those are for different things.
+            OF_MAKER => (0, usize::MAX),
+            _ => (1, 0),
         };
-        [events].into_iter().chain(bulk).flatten()
+        let bulk = all(true, true)
+            .take(bulk)
+            .chain(all(true, false).take(bulk));
+        all(false, true).take(events).chain(bulk).collect()
     }
 }
 

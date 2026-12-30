@@ -133,8 +133,7 @@ pub fn to_screen(window: u64, lparam: u64) -> Point {
 /// Lines requested by the wheel, upwards if they are positive.
 pub fn wheel_lines(wparam: u64) -> i32 {
     const NOTCH: i32 = 120;
-    const LINES: i32 = 3;
-    high(wparam) * LINES / NOTCH
+    high(wparam) * crate::mouse::lines() / NOTCH
 }
 
 /// Asks its parent which colors to draw with.

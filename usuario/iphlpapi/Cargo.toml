@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 comun = { path = "../../comun" }
+wifi = { path = "../../wifi" }
 
 [lib]
 crate-type = ["cdylib"]

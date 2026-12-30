@@ -1,17 +1,18 @@
-//! The touchpads of laptops that are connected through I2C, in the mode in which all of them start:
-//! as a mouse.
+//! What laptops have connected through I2C: the touchpad, in the mode in which all of them start, as a
+//! mouse, and the amplifiers of some loudspeakers.
 //!
 //! It neither maps memory nor waits on its own: whoever uses it gives it the registers. That is why
 //! the kernel uses it with real ones and the tests with made-up ones.
 //!
-//! Written from the public specifications: ACPI, HID over I2C 1.0 and HID 1.11. The registers of the
-//! controller are those that `dwiic` of OpenBSD uses.
+//! Written from the public specifications: ACPI, HID over I2C 1.0, HID 1.11 and the datasheet of the
+//! amplifiers. The registers of the controller are those that `dwiic` of OpenBSD uses.
 
 #![no_std]
 
 extern crate alloc;
 
 pub mod acpi;
+pub mod amplifier;
 pub mod controller;
 pub mod panel;
 pub mod report;
@@ -29,6 +30,8 @@ pub enum Error {
     Strange,
     /// It does not have a mouse mode.
     NotAMouse,
+    /// It does not start as the amplifiers that are known do: what two of its registers say.
+    NotTheAmplifier([u8; 2]),
 }
 
 /// Two bytes, the low one first. Whoever calls it knows that they are there.

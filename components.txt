@@ -17,7 +17,7 @@ notepad0 | 0.2.0 | https://github.com/claudehenchoz/notepad0 | GPL-3.0-or-later 
 taskman | 0.1.47 | https://github.com/aufkrawall/taskman | MIT | the task manager shipped with mi-os, a separate program opened with `taskmgr`
 pinget | 0.16.0 | https://github.com/Devolutions/pinget | MIT | installs programs from the Windows catalog; shipped with mi-os, a separate program opened with `winget`
 rustshell | ac65576d83b3 | https://github.com/dcapape/RustShell | MIT | the desktop, with its taskbar and Start menu, shipped with mi-os and opened at boot; it is a copy with changes of https://github.com/Alttrest/RustShell, on branch `mi-os`
-windrost-settings | 62ab314316e5 | https://github.com/dcapape/windrost-settings | GPL-3.0-or-later | the settings window shipped with mi-os, opened with `configuracion`; it is ours, and has its own repository because it is also for Windows 10 and 11
+windrost-settings | 13af40bcf211 | https://github.com/dcapape/windrost-settings | GPL-3.0-or-later | the settings window shipped with mi-os, opened with `configuracion`; it is ours, and has its own repository because it is also for Windows 10 and 11
 rustyard | 0.55.0-mios.1 | https://github.com/dcapape/rustyard | MIT | store for programs written in Rust, with a window and with commands; shipped with mi-os, a separate program; it is Rustyard (rustyardorg/rustyard) with the changes on branch `mi-os` of that copy, which builds it
 playforge | 1.2.0 | https://github.com/zheerkhalid/playforge | MIT AND LGPL-2.1-or-later | the video and music player shipped with mi-os, a separate program that opens those files; it plays with libmpv (https://github.com/mpv-player/mpv), which is LGPL and goes in a DLL of its own, `libmpv-2.dll`, with FFmpeg inside
 sanderling | 0.1.0-preview.22-mios.1 | https://github.com/dcapape/sanderling | MIT AND MPL-2.0 AND (GPL-3.0-or-later OR CC-BY-SA-3.0) | the web browser shipped with mi-os, a separate program that opens addresses and pages; it is Sanderling (sanderlingbrowser/sanderling) with the changes on branch `mi-os` of that copy, which builds it; its engine is Servo, and its ad blocker uses the lists of EasyList
@@ -28,8 +28,9 @@ wie | c5c95fde9d35 | https://github.com/dcapape/wie | LGPL-3.0-or-later | the sh
 redox-base | 9397a4ee3621 | https://github.com/dcapape/redox-base | MIT | the Intel HD Audio driver of Redox OS (`drivers/audio/ihdad`), from which the kernel's sound driver starts (`kernel/src/sound/hda.rs`), changed; it is a copy of https://gitlab.redox-os.org/redox-os/base
 dotnet-sdk | 233f82041312 | https://github.com/dotnet/sdk | MIT | only its lists of the authorities that Microsoft accepts for signing programs and dates (`usuario/crypt32/raices`), with which `WinVerifyTrust` decides whom to trust
 dotnet-runtime | 6.1.2 | https://github.com/dotnet/runtime | MIT | `System.Runtime.CompilerServices.Unsafe.dll` 6.1.2, only for testing: it is the program signed by Microsoft that `revocacion.exe` carries inside (`ejemplos/certificados/microsoft.bin`)
-linux-firmware | 20261224 | https://gitlab.com/kernel-firmware/linux-firmware | LicenseRef-LICENCE.mediatek | the firmware that MediaTek Bluetooth adapters need each time they are turned on, shipped with mi-os as MediaTek publishes it, in files of its own (`C:\Windows\System32\drivers\firmware`) and with its license, which does not allow it to be inside something under the GPL
+linux-firmware | 20261224 | https://gitlab.com/kernel-firmware/linux-firmware | LicenseRef-LICENCE.mediatek | the firmware that MediaTek Bluetooth and wifi adapters need each time they are turned on, shipped with mi-os as MediaTek publishes it, in files of its own (`C:\Windows\System32\drivers\firmware`) and with its license, which does not allow it to be inside something under the GPL
 linux-btmtk | f69035c81d74 | https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git | ISC | how that firmware is loaded: `bluetooth/src/mediatek.rs` is adapted from `drivers/bluetooth/btmtk.c`, which has that license and not that of the rest of Linux
+linux-mt76 | f69035c81d74 | https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git | BSD-3-Clause-Clear | the driver of the MediaTek wifi adapters: `wifi/mediatek` is adapted from `drivers/net/wireless/mediatek/mt76`, which has that license and not that of the rest of Linux
 
 [Fonts]
 # name | version | origin | license | purpose
@@ -43,7 +44,7 @@ iconos | b9d852d0c2b4 | https://github.com/microsoft/fluentui-system-icons | MIT
 
 [Libraries]
 # name | purpose
-aes | AES encryption of `BCryptEncrypt` and `BCryptDecrypt`, in `crypt32.dll`, and of the `.7z` with a password
+aes | AES encryption of `BCryptEncrypt` and `BCryptDecrypt`, in `crypt32.dll`, of the `.7z` with a password, and of the wifi keys, in `wifi/keys`
 ash | talk to Vulkan from `vulkan.exe`, the test program
 cab | create the compressed files of the test `.msi` packages, in `paquetes.exe`
 compcol | decompress 7z files in the manager, and compress and decompress 7z, bzip2, xz, lzma and zstd in `tar.exe`
@@ -54,13 +55,14 @@ fontdue | draw font glyphs
 getrandom | entry point for random numbers, provided by the CPU
 ghash | check in AES-GCM that the data has not changed, in `crypt32.dll`
 harfrust | choose and join the glyphs of each run in `dwrite.dll`
-hmac | sign digests with a key and derive keys from other keys, in `crypt32.dll`
+hash2curve | turn a WPA3 password into a point of the curve, in `wifi/keys`
+hmac | sign digests with a key and derive keys from other keys, in `crypt32.dll` and `wifi/keys`
 libm | sines, roots, powers and roundings in `gdi32.dll`, `d2d1.dll`, `dwrite.dll` and `gdiplus.dll`, and mathematics of `msvcrt.dll` and `msvcp140.dll`
 lzxd | decompress the files of `.msi` packages in `msiexec.exe`
 md-5 | MD5 digests of `CryptCreateHash`, in `kernel32.dll`
 miniz_oxide | decompress ZIPs, the PNG icons of `user32.dll`, the WOFF fonts of `dwrite.dll` and the images of `gdiplus.dll`, and compress the firmware in `xtask`
 msi | read `.msi` packages in `msiexec.exe`, and create the test ones
-p256 | P-256 curve signatures and keys, in `crypt32.dll`
+p256 | P-256 curve signatures and keys, in `crypt32.dll`, and the way in of WPA3, in `wifi/keys`
 p384 | P-384 curve signatures and keys, in `crypt32.dll`
 p521 | P-521 curve signatures and keys, in `crypt32.dll`
 puressh | the `scp.exe` program, to copy files over SSH

@@ -49,9 +49,10 @@ use fragments::{Added, Fragments};
 use long_dhcp::LongDhcp;
 use options::Options;
 use packet::{
-    Config, ETHERTYPE_ARP, ETHERTYPE_IP, ETHERTYPE_LONG, ICMP, ICMP6, IGMP, LONG_HEADER, Link, Mac,
-    Nic, Packet, TCP, UDP, Way,
+    Config, ETHERTYPE_ARP, ETHERTYPE_IP, ETHERTYPE_LONG, ICMP, ICMP6, IGMP, LONG_HEADER, Link,
+    Packet, TCP, UDP, Way,
 };
+pub use packet::{Mac, Nic};
 use pcnet::Pcnet;
 use tcp::{Segment, Tcp};
 use virtio::VirtioNet;
@@ -415,7 +416,7 @@ impl Stack {
             }
         }
         self.buffer = frame;
-        if self.link.nic.is_some() && !is_closed {
+        if self.link.is_up() && !is_closed {
             self.dhcp.tick(&mut self.link);
             discovery::tick(&mut self.link);
             self.long_dhcp.tick(&mut self.link);
@@ -1109,34 +1110,104 @@ fn wait<T>(
     }
 }
 
-/// Network configuration. If there is none yet, it waits for it until that tick.
-pub fn information(thread: &UserThread, until: Option<u64>) -> Result<NetworkInformation> {
-    wait(thread, until, |stack| {
-        let config = stack.link.config;
-        let nic = stack.link.nic.as_ref().ok_or(Status::NETWORK_UNREACHABLE)?;
-        let long = stack.link.discovery.information();
+/// Network configuration. If there is none yet, it waits for it until that tick, and then says what
+/// there is, and that it is not everything.
+pub fn information(
+    thread: &UserThread,
+    until: Option<u64>,
+) -> Result<(NetworkInformation, Status)> {
+    let mut last = None;
+    let found = wait(thread, until, |stack| {
+        let (now, is_ready) = stack.information()?;
+        // Before knowing what has been chosen for it, nothing is said.
+        last = (!stack.is_held).then_some(now);
+        Ok(is_ready.then_some(now))
+    });
+    match (found, last) {
+        (Ok(found), _) => Ok((found, Status::SUCCESS)),
+        (Err(Status::TIMEOUT), Some(last)) => Ok((last, Status::TIMEOUT)),
+        (Err(status), _) => Err(status),
+    }
+}
+
+impl Stack {
+    /// What there is now, and whether it is everything that is expected.
+    fn information(&self) -> Result<(NetworkInformation, bool)> {
+        let config = self.link.config;
+        let nic = self.link.nic.as_ref().ok_or(Status::NETWORK_UNREACHABLE)?;
+        let long = self.link.discovery.information();
         // There are networks on which only IPv6 addresses are handed out.
         let has_address = config.is_ready() || long.addresses[0].length != 0;
-        // While it is off there is nothing to wait for.
-        let is_ready = (has_address || stack.link.is_off()) && !stack.is_held;
+        // While it is off, or out of every network, there is nothing to wait for.
+        let is_idle = self.link.is_off() || !nic.is_up();
+        let is_ready = (has_address || is_idle) && !self.is_held;
+        let states = [
+            (network::IS_WIRELESS, nic.is_wireless()),
+            (network::IS_DOWN, !nic.is_up()),
+        ];
+        let states = states.into_iter().filter(|(_, is_so)| *is_so);
         let [dns, other_dns] = config.dns.map(|one| one.octets());
-        Ok(is_ready.then(|| NetworkInformation {
+        let information = NetworkInformation {
             address: config.address.octets(),
             mask: config.mask.octets(),
             gateway: config.gateway.octets(),
             dns,
             mac: nic.mac(),
-            reserved: 0,
+            flags: states.fold(0, |all, (flag, _)| all | flag),
             traffic: nic.traffic(),
             long,
             other_dns,
-            changes: stack.changes,
-            leases: stack.dhcp.leases,
-            settings: stack.link.settings,
-            neighbors: stack.link.known_neighbors(),
-            routes: stack.link.known_routes(),
-        }))
-    })
+            changes: self.changes,
+            leases: self.dhcp.leases,
+            settings: self.link.settings,
+            neighbors: self.link.known_neighbors(),
+            routes: self.link.known_routes(),
+        };
+        Ok((information, is_ready))
+    }
+}
+
+/// Another card has been found. False if there was already one, which is the one that is used.
+pub fn attach(nic: Box<dyn Nic>) -> bool {
+    let mut stack = STACK.lock();
+    let link = stack.as_mut().map(|stack| &mut stack.link);
+    let Some(link) = link.filter(|link| link.nic.is_none()) else {
+        return false;
+    };
+    link.nic = Some(nic);
+    true
+}
+
+/// The wireless card has come into a network, or has left it: everything is found out again.
+pub fn link_changed(is_up: bool) {
+    let mut stack = STACK.lock();
+    let is_wireless = |stack: &&mut Stack| {
+        let nic = stack.link.nic.as_ref();
+        nic.is_some_and(|nic| nic.is_wireless())
+    };
+    let Some(stack) = stack.as_mut().filter(is_wireless) else {
+        return;
+    };
+    stack.link.forget_neighbors();
+    stack.link.discovery = discovery::Discovery::new();
+    stack.long_dhcp = LongDhcp::new();
+    stack.dhcp.restart(&mut stack.link);
+    if is_up {
+        discovery::choose(&mut stack.link);
+    }
+    stack.look_at_addresses();
+    stack.settle(true);
+}
+
+/// The wireless card is no longer there.
+pub fn detach() {
+    link_changed(false);
+    let mut stack = STACK.lock();
+    if let Some(stack) = &mut *stack
+        && stack.link.nic.take_if(|nic| nic.is_wireless()).is_some()
+    {
+        stack.settle(true);
+    }
 }
 
 /// Leaves the card still until `choose` or `go_on`.

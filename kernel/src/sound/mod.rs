@@ -5,6 +5,7 @@
 //! When there is nothing it stops the card and sleeps.
 
 mod ac97;
+mod amplifiers;
 mod card;
 mod hda;
 mod recording;
@@ -91,10 +92,18 @@ struct State {
 }
 
 fn find_card() -> core::result::Result<Option<Box<dyn Card>>, Failure> {
-    if let Some(card) = Hda::find()? {
-        return Ok(Some(Box::new(card)));
+    let failure = match Hda::find() {
+        Ok(Some(card)) => {
+            amplifiers::init()?;
+            return Ok(Some(Box::new(card)));
+        }
+        Ok(None) => None,
+        Err(failure) => Some(failure),
+    };
+    match Ac97::find()? {
+        Some(card) => Ok(Some(Box::new(card))),
+        None => failure.map_or(Ok(None), Err),
     }
-    Ok(Ac97::find()?.map(|card| Box::new(card) as Box<dyn Card>))
 }
 
 /// Starts the card, if there is one, with the volume it had, and returns its name. The disk has to

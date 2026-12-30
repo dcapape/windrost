@@ -703,6 +703,16 @@ impl Pipe {
         })
     }
 
+    /// Gives it more buffers, a page for each one. It cannot be in use yet.
+    pub fn enlarge(&mut self, count: usize) -> core::result::Result<(), OutOfMemory> {
+        assert!(self.endpoint.is_bulk && self.queued == 0);
+        while self.pages.len() < count {
+            self.pages.push(Page::new(true)?);
+        }
+        self.count = self.pages.len();
+        Ok(())
+    }
+
     /// What is asked for each time: whole packets.
     fn size(&self) -> usize {
         let packet = usize::from(self.endpoint.packet & 0x7FF).max(1);

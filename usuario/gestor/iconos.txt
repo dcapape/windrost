@@ -140,6 +140,7 @@ e92e keyboard_layout_split
 e930 checkmark_circle
 e945 flash
 e946 info
+e962 cursor
 e968 cellular_data_1
 e977 desktop_tower
 e992 speaker_0

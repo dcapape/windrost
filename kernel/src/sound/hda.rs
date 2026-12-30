@@ -6,14 +6,15 @@
 //! them, follows any connection and not only the usual one, sounds through every output, records and
 //! does not use interrupts: whoever fills the buffer looks at how far the card has got.
 
+use super::amplifiers;
 use super::card::{Card, FRAMES, Failure, Frame, PAGES, Result, wait};
 use crate::arch::pci;
 use crate::memory::paging::{self, NO_CACHE, NO_EXECUTE, WRITE};
 use crate::memory::{OutOfMemory, PAGE_SIZE, SOUND_BASE, frames, phys_to_virt};
-use crate::scheduler;
+use crate::{limine, println, report, scheduler};
 use alloc::vec::Vec;
 use core::ptr;
-use core::sync::atomic::{Ordering, fence};
+use core::sync::atomic::{AtomicU64, Ordering, fence};
 
 /// The same thing in the card's own terms: 48 kHz, 16 bits, two channels.
 const FORMAT: u16 = 0x0011;
@@ -115,14 +116,19 @@ impl Register for u8 {}
 impl Register for u16 {}
 impl Register for u32 {}
 
+/// Where the registers of the card in use are.
+static BASE: AtomicU64 = AtomicU64::new(SOUND_BASE);
+
 fn read<T: Register>(register: u64) -> T {
-    // SAFETY: `find` has mapped the registers before any use.
-    unsafe { ptr::read_volatile((SOUND_BASE + register) as *const T) }
+    let base = BASE.load(Ordering::Relaxed);
+    // SAFETY: `open_card` has mapped the registers before any use.
+    unsafe { ptr::read_volatile((base + register) as *const T) }
 }
 
 fn write<T: Register>(register: u64, value: T) {
+    let base = BASE.load(Ordering::Relaxed);
     // SAFETY: same as `read`.
-    unsafe { ptr::write_volatile((SOUND_BASE + register) as *mut T, value) };
+    unsafe { ptr::write_volatile((base + register) as *mut T, value) };
 }
 
 fn write_address(register: u64, phys: u64) {
@@ -342,6 +348,9 @@ fn open_outputs(codecs: &mut Codecs, codec: u16) -> Result<usize> {
             }
             if let Some(steps) = path(codecs, node, 0)? {
                 open(codecs, group, &steps, device == HEADPHONES)?;
+                if report::is_on() {
+                    println!("Sonido: salida {node:04x}, {configuration:08x}, por {steps:02x?}");
+                }
                 opened += 1;
             }
         }
@@ -535,31 +544,63 @@ pub struct Hda {
 }
 
 impl Hda {
-    /// Finds a card and starts it. It is only called once: its memory is never freed.
+    /// Finds a card with somewhere to sound and starts it. Many computers have one just for the sound of
+    /// the screen, and it often goes first. It is only called once: its memory is never freed.
     pub fn find() -> Result<Option<Self>> {
-        let Some(device) = pci::devices().find(|device| device.class().0 == CLASS) else {
-            return Ok(None);
-        };
-        let Some(phys) = device.memory(0) else {
-            return Ok(None);
-        };
+        let cards = pci::devices().filter(|device| device.class().0 == CLASS);
+        let mut cards: Vec<_> = cards
+            .filter_map(|one| Some((one, one.memory(0)?)))
+            .collect();
+        let has_two = limine::has(limine::TWO_CARDS);
+        if has_two && let Some(&first) = cards.first() {
+            cards.insert(0, first);
+        }
+        let mut failure = None;
+        for (index, (device, phys)) in cards.into_iter().enumerate() {
+            let is_discarded = has_two && index == 0;
+            let opened = Self::open_card(device, phys, index as u64).and_then(|card| {
+                let kept = (!is_discarded).then_some(card);
+                kept.ok_or(Failure::Broken("no tiene salidas"))
+            });
+            match opened {
+                Ok(card) => return Ok(Some(card)),
+                Err(Failure::NoMemory) => return Err(Failure::NoMemory),
+                Err(Failure::Broken(what)) => {
+                    println!("Sonido: la tarjeta {} no se usa, {what}", device.place());
+                    // That way it no longer touches the memory it has been given.
+                    _ = Self::turn_off();
+                    failure = Some(Failure::Broken(what));
+                }
+            }
+        }
+        failure.map_or(Ok(None), Err)
+    }
+
+    fn open_card(device: pci::Device, phys: u64, index: u64) -> Result<Self> {
         device.enable();
+        device.share_sound_memory();
+        let base = SOUND_BASE + index * REGISTERS_SIZE;
         for offset in (0..REGISTERS_SIZE).step_by(PAGE_SIZE as usize) {
             paging::map(
                 paging::current_root(),
-                SOUND_BASE + offset,
+                base + offset,
                 phys + offset,
                 WRITE | NO_EXECUTE | NO_CACHE,
             )?;
         }
-        Self::start().map(Some)
+        BASE.store(base, Ordering::Relaxed);
+        Self::start()
     }
 
-    fn start() -> Result<Self> {
+    fn turn_off() -> Result {
         write(GLOBAL_CONTROL, 0u32);
         wait("no se apaga", || {
             read::<u32>(GLOBAL_CONTROL) & OUT_OF_RESET == 0
-        })?;
+        })
+    }
+
+    fn start() -> Result<Self> {
+        Self::turn_off()?;
         scheduler::sleep_ms(1);
         write(GLOBAL_CONTROL, OUT_OF_RESET);
         wait("no se enciende", || {
@@ -606,10 +647,13 @@ impl Card for Hda {
     }
 
     fn play(&self) -> Result {
-        self.output.start()
+        self.output.start()?;
+        amplifiers::set_playing(true);
+        Ok(())
     }
 
     fn stop(&self) {
+        amplifiers::set_playing(false);
         self.output.stop();
     }
 

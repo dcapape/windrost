@@ -265,6 +265,15 @@ pub trait Nic: Send {
     /// Copies into `target` the next received frame, if any.
     fn receive(&mut self, target: &mut Vec<u8>) -> bool;
     fn send(&mut self, frame: &[u8]);
+
+    fn is_wireless(&self) -> bool {
+        false
+    }
+
+    /// Whether it is in some network. That of a cable is not looked at.
+    fn is_up(&self) -> bool {
+        true
+    }
 }
 
 /// The card, if there is one, and what is needed to send packets through it.
@@ -347,7 +356,7 @@ impl Link {
         match (to, &self.nic) {
             _ if to.is_loopback() => Ok(true),
             (_, None) => Err(Status::NETWORK_UNREACHABLE),
-            _ if self.is_off() => Err(Status::NETWORK_UNREACHABLE),
+            _ if self.is_off() || !self.is_up() => Err(Status::NETWORK_UNREACHABLE),
             (IpAddr::V4(_), _) if !self.config.is_ready() => Ok(false),
             (IpAddr::V4(_), _) if self.hop(to).is_none() => Err(Status::NETWORK_UNREACHABLE),
             (IpAddr::V4(_), _) => Ok(true),
@@ -698,6 +707,10 @@ impl Link {
     /// With another configuration, the known neighbors are no longer valid.
     pub fn is_off(&self) -> bool {
         self.settings.is_off != 0
+    }
+
+    pub fn is_up(&self) -> bool {
+        self.nic.as_ref().is_some_and(|nic| nic.is_up())
     }
 
     /// Does the IPv4 address have to be asked for?

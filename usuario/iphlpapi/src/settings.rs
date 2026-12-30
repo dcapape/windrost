@@ -3,7 +3,7 @@
 //! what Windows keeps in formats of its own.
 
 use crate::interfaces::Guid;
-use crate::{Card, NO_WAIT, NtSetNetwork, TYPE_ETHERNET, all_cards, error, network_now};
+use crate::{Card, NO_WAIT, NtSetNetwork, TYPE_LOOPBACK, all_cards, error, network_now};
 use alloc::boxed::Box;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -384,7 +384,7 @@ pub extern "system" fn MiosLoadNetwork() -> u32 {
 // --- DHCP ---
 
 fn has_card(index: u32) -> bool {
-    let is_it = |card: &Card| card.index == index && card.kind == TYPE_ETHERNET;
+    let is_it = |card: &Card| card.index == index && card.kind != TYPE_LOOPBACK;
     all_cards(NO_WAIT).iter().any(is_it)
 }
 
@@ -452,7 +452,7 @@ fn is_card(guid: *const Guid) -> bool {
     // SAFETY: the caller guarantees it.
     let guid = (!guid.is_null()).then(|| unsafe { guid.read_unaligned() });
     let mut cards = all_cards(NO_WAIT).into_iter();
-    cards.any(|card| card.kind == TYPE_ETHERNET && Some(card.guid()) == guid)
+    cards.any(|card| card.kind != TYPE_LOOPBACK && Some(card.guid()) == guid)
 }
 
 /// The chosen ones: without them, there is no text.

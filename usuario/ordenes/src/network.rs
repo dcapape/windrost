@@ -15,11 +15,12 @@ unsafe extern "system" {
 
 /// The name it has until someone gives it another one.
 const NAME: &str = "Ethernet";
+const WIRELESS_NAME: &str = "Wi-Fi";
 /// What `iphlpapi.dll` says when no DHCP server answers.
 const TIMEOUT: u32 = 121;
 
-/// These functions are only in mi-os.
-pub(crate) fn function(library: &CStr, name: &CStr) -> Result<*const c_void> {
+/// Most of the functions that are searched this way are only in mi-os.
+pub fn function(library: &CStr, name: &CStr) -> Result<*const c_void> {
     // SAFETY: the texts end in a null.
     let found = unsafe { GetProcAddress(LoadLibraryA(library.as_ptr()), name.as_ptr()) };
     match found.is_null() {
@@ -98,10 +99,21 @@ pub fn forget_names() -> Result {
     }
 }
 
+pub fn is_wireless(found: &NetworkInformation) -> bool {
+    found.flags & comun::nt::network::IS_WIRELESS != 0
+}
+
+/// Whether it is in no network.
+pub fn is_down(found: &NetworkInformation) -> bool {
+    found.flags & comun::nt::network::IS_DOWN != 0
+}
+
 /// How the user calls the card.
-pub fn name(settings: &NetworkSettings) -> String {
+pub fn name(found: &NetworkInformation) -> String {
+    let settings = &found.settings;
     let end = settings.name.iter().position(|&unit| unit == 0);
     match end.unwrap_or(settings.name.len()) {
+        0 if is_wireless(found) => WIRELESS_NAME.into(),
         0 => NAME.into(),
         end => String::from_utf16_lossy(&settings.name[..end]),
     }

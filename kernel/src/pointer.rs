@@ -1,0 +1,74 @@
+//! What is chosen of the mouse and of the touchpad.
+
+use crate::kept;
+use crate::sync::Mutex;
+use comun::mouse::{MouseOptions, OPTIONS, Scale};
+use comun::nt::Status;
+use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+const NAME: &str = "raton";
+
+static CHOSEN: Mutex<MouseOptions> = Mutex::new(MouseOptions::USUAL);
+/// What there is on disk. It is held while writing, so that nobody writes at the same time.
+static ON_DISK: Mutex<MouseOptions> = Mutex::new(MouseOptions::USUAL);
+static HAS_TOUCHPAD: AtomicBool = AtomicBool::new(false);
+
+pub fn options() -> MouseOptions {
+    MouseOptions {
+        has_touchpad: HAS_TOUCHPAD.load(Relaxed).into(),
+        ..*CHOSEN.lock()
+    }
+}
+
+pub fn set_options(new: MouseOptions) -> Result<(), Status> {
+    if !new.is_valid() {
+        return Err(Status::INVALID_PARAMETER);
+    }
+    let new = MouseOptions {
+        has_touchpad: 0,
+        ..new
+    };
+    let old = core::mem::replace(&mut *CHOSEN.lock(), new);
+    if old != new {
+        kept::changed();
+    }
+    Ok(())
+}
+
+pub fn has_touchpad() {
+    HAS_TOUCHPAD.store(true, Relaxed);
+}
+
+/// What the pointer moves when a mouse or the touchpad says that it has moved.
+pub fn scale(by: (i32, i32), is_touchpad: bool) -> (i32, i32) {
+    static SCALES: Mutex<[Scale; 2]> = Mutex::new([Scale::NONE; 2]);
+    let options = *CHOSEN.lock();
+    SCALES.lock()[usize::from(is_touchpad)].apply(by, is_touchpad, &options)
+}
+
+/// The left button is the first bit and the right one the second.
+pub fn arrange(buttons: u8) -> u8 {
+    match CHOSEN.lock().is_swapped {
+        0 => buttons,
+        _ => buttons & !0b11 | (buttons & 1) << 1 | buttons >> 1 & 1,
+    }
+}
+
+/// Puts what there was the last time, if there is anything.
+pub fn restore() {
+    let saved = kept::read(NAME).and_then(|numbers| numbers.first_chunk::<OPTIONS>().copied());
+    if let Some(saved) = saved.map(MouseOptions::from_numbers)
+        && set_options(saved).is_ok()
+    {
+        *ON_DISK.lock() = saved;
+    }
+}
+
+/// Writes it, if it is not what is on disk.
+pub fn save() {
+    let now = *CHOSEN.lock();
+    let mut on_disk = ON_DISK.lock();
+    if now != *on_disk && kept::write(NAME, &now.numbers()).is_ok() {
+        *on_disk = now;
+    }
+}
