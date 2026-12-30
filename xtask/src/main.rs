@@ -2623,6 +2623,7 @@ const SCENARIOS: [Scenario; 93] = [
             ("tamaño: 2", "<foto maximizada><alt+f4>"),
         ],
         expected: &[
+            "translúcida: (1, 128), 0",
             "naranja: 80ff Rect { left: 0, top: 0, right: 384, bottom: 241 }",
             "con el foco: true",
             "carácter: Some('ñ')",

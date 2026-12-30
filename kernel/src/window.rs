@@ -121,6 +121,14 @@ struct Layer {
     key: u32,
 }
 
+impl Layer {
+    const OPAQUE: Self = Self {
+        flags: 0,
+        alpha: 255,
+        key: 0,
+    };
+}
+
 /// A system-wide hotkey.
 struct HotKey {
     thread: u64,
@@ -1669,11 +1677,7 @@ pub fn create(thread: &UserThread, new: Creation) -> Result<u32> {
         size,
         blank: true,
         console: None,
-        layer: Layer {
-            flags: 0,
-            alpha: 255,
-            key: 0,
-        },
+        layer: Layer::OPAQUE,
         margin: 0,
         region: None,
         update: Rect::default(),
@@ -1723,6 +1727,9 @@ pub fn set_style(thread: &UserThread, handle: u32, style: u32, ex_style: u32) ->
     desktop.redraw(handle);
     let window = desktop.owned(thread, handle)?;
     let pinned = (window.ex_style ^ ex_style) & style::EX_TOPMOST != 0;
+    if window.ex_style & !ex_style & style::EX_LAYERED != 0 {
+        window.layer = Layer::OPAQUE;
+    }
     (window.style, window.ex_style) = (style, ex_style);
     if pinned {
         desktop.insert(handle, Placement::TOP);

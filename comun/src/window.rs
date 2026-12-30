@@ -378,6 +378,7 @@ pub mod style {
     pub const EX_TOPMOST: u32 = 0x8;
     pub const EX_TRANSPARENT: u32 = 0x20;
     pub const EX_TOOL: u32 = 0x80;
+    pub const EX_LAYERED: u32 = 0x8_0000;
     pub const EX_NO_ACTIVATE: u32 = 0x0800_0000;
 }
 
