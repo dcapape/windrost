@@ -250,7 +250,7 @@ gestor install sanderling
 ```
 
 Once installed, it opens Internet addresses and `.html` files, unless another program is registered for
-them. It is an early preview: do not use it for banking, passwords or anything private.
+them. In a terminal, `start https://example.com` and `start page.html` do the same. It is an early preview: do not use it for banking, passwords or anything private.
 
 `gestor` installs [our build](https://github.com/dcapape/sanderling/tree/mi-os), identified by version
 numbers such as `0.1.0-preview.20-mios.1`. The changes are:

@@ -256,6 +256,15 @@ impl Shell {
         }
     }
 
+    /// Like `open`, but a document is opened too, with its program.
+    fn open_any(&self, text: &str, folder: Option<&str>) -> Result<Child, CannotOpen> {
+        let (name, rest) = split_name(text);
+        match launch::find(name) {
+            Some(path) if !is_program(&path) => open_with_its_program(&path, rest, folder),
+            _ => self.open(text, folder),
+        }
+    }
+
     /// Everything joined by `|`, at the same time. The code of the last one counts.
     fn pipeline(&mut self, node: &Node) -> i32 {
         let mut sides = Vec::new();
@@ -404,7 +413,7 @@ fn locate(name: &str) -> Result<PathBuf, CannotOpen> {
         );
         CannotOpen { text, level: 9009 }
     })?;
-    if is_batch(&path) || has_extension(&path, &["exe", "com", "lnk"]) {
+    if is_program(&path) {
         return Ok(path);
     }
     let text = format!("{}: no es un programa.", path.display());
@@ -421,10 +430,23 @@ fn is_batch(path: &Path) -> bool {
     has_extension(path, &["bat", "cmd"])
 }
 
+fn is_program(path: &Path) -> bool {
+    is_batch(path) || has_extension(path, &["exe", "com", "lnk"])
+}
+
+/// Opens a shortcut, a document or an address.
+fn open_with_its_program(
+    path: &Path,
+    rest: &str,
+    folder: Option<&str>,
+) -> Result<Child, CannotOpen> {
+    launch::follow(path, rest, folder).map_err(|text| CannotOpen { text, level: 1 })
+}
+
 fn spawn(path: &Path, name: &str, rest: &str, folder: Option<&str>) -> Result<Child, CannotOpen> {
     let error = |text| CannotOpen { text, level: 1 };
     if has_extension(path, &["lnk"]) {
-        return launch::follow(path, rest, folder).map_err(error);
+        return open_with_its_program(path, rest, folder);
     }
     // Windows always puts a space after the name, even if there is already another.
     let line = match rest.is_empty() {

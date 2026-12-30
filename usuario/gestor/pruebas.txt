@@ -90,9 +90,9 @@ sumatrapdf | gestor install sumatrapdf ;; orden C:\Apps\sumatrapdf\SumatraPDF.ex
 miro | gestor install miro ;; orden C:\Apps\miro\miro-pdf.exe C:\Pruebas\apps\pan.pdf | pantalla
   tras miro-pdf.exe C:\Pruebas\apps\pan.pdf | <esperar 15000><ir 55,72><clic><esperar 3000><foto miro-menu><esc><esperar 2000>
 # Lo abre una dirección, sin nombrarlo. Se maximiza y se cierra: la segunda vez sale maximizado.
-sanderling | gestor install sanderling ;; orden C:\Windows\System32\cmd.exe /c start /wait https://example.com ;; orden C:\Windows\System32\cmd.exe /c start /wait https://example.com | pantalla
-  tras start /wait https://example.com | <esperar 25000><foto sanderling-abierto><ir 650,46><doble><esperar 3000><foto sanderling-maximizado><alt+f4>
-  tras start /wait https://example.com | <esperar 25000><foto sanderling-otra-vez><ir 650,14><doble><esperar 3000><foto sanderling-vuelve>
+sanderling | gestor install sanderling ;; orden C:\Windows\System32\cmd.exe /c start /wait https://www.rust-lang.org ;; orden C:\Windows\System32\cmd.exe /c "echo Hola desde un archivo> C:\Pruebas\hola.html & start /wait C:\Pruebas\hola.html" | pantalla
+  tras start /wait https://www.rust-lang.org | <esperar 25000><foto sanderling-abierto><ir 650,14><doble><esperar 3000><foto sanderling-restaurado><alt+f4>
+  tras start /wait C:\Pruebas\hola.html | <esperar 25000><foto sanderling-otra-vez><ir 650,46><doble><esperar 3000><foto sanderling-maximizado>
 # Sin instalar, desde su icono anclado, que ofrece instalarlo y lo abre.
 sanderling-escritorio | gestor info sanderling ;; orden C:\Windows\RustShell\rust-shell.exe | pantalla
   tras rust-shell.exe | <esperar 8000><win><esperar 1500><foto sanderling-anclado><ir 340,360><clic><esperar 2000><foto sanderling-ofrece><izquierda><intro><esperar 8000><foto sanderling-instala><esperar 60000><foto sanderling-instalado><alt+f4><esperar 4000><win><esperar 1500><foto sanderling-su-icono><ir 340,360><clic><esperar 20000><foto sanderling-desde-inicio>

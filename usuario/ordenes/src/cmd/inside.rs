@@ -4,7 +4,7 @@
 use crate::batch::Batch;
 use crate::expand::{current_folder, date, time, unquoted};
 use crate::parse::{self, Node, is_separator};
-use crate::{Shell, arithmetic, complain, launch, put, split_name};
+use crate::{Shell, arithmetic, complain, launch, open_with_its_program, put, split_name};
 use ordenes::words::variable;
 use ordenes::{folders, report, say};
 use std::io::{self, Read, Write};
@@ -605,7 +605,10 @@ impl Shell {
             _ if rest.is_empty() => self.another("", "", None),
             Some(_) => self.another("/k ", rest, None),
             // Here there is no other window to stay in when a batch file ends.
-            None => self.open(rest, folder.as_deref()),
+            None => match address(rest) {
+                Some(address) => open_with_its_program(address.as_ref(), "", folder.as_deref()),
+                None => self.open_any(rest, folder.as_deref()),
+            },
         };
         match child {
             Ok(child) if waits => {
@@ -636,6 +639,18 @@ fn unquoted_start(text: &str) -> &str {
     }
 }
 
+/// The address a text starts with, such as `https://example.com`. A single letter is a drive.
+fn address(text: &str) -> Option<&str> {
+    let text = match text.strip_prefix('"') {
+        Some(inside) => inside.split('"').next()?,
+        None => text.split_whitespace().next()?,
+    };
+    let (scheme, _) = text.split_once(':')?;
+    let known = |c: char| c.is_ascii_alphanumeric() || "+-.".contains(c);
+    let is_scheme = scheme.len() > 1 && scheme.chars().all(known);
+    (is_scheme && scheme.starts_with(|c: char| c.is_ascii_alphabetic())).then_some(text)
+}
+
 /// The number a text starts with, or zero.
 fn leading_number(text: &str) -> i32 {
     let (sign, digits) = match text.strip_prefix('-') {
@@ -658,6 +673,20 @@ mod tests {
         assert_eq!(split("dir/b sub"), Some(("dir", "/b sub")));
         assert_eq!(split("echoes"), None);
         assert_eq!(split("\"cd\""), None);
+    }
+
+    #[test]
+    fn addresses_are_not_programs() {
+        let page = "https://example.com/a?b=1,2";
+        assert_eq!(address(&format!("{page} more")), Some(page));
+        assert_eq!(address(&format!("\"{page}\"")), Some(page));
+        assert_eq!(
+            address("mailto:a@example.com"),
+            Some("mailto:a@example.com")
+        );
+        assert_eq!(address(r"C:\Apps\a.exe https://example.com"), None);
+        assert_eq!(address("notepad a:b"), None);
+        assert_eq!(address("\"a b:c\""), None);
     }
 
     #[test]
