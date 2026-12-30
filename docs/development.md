@@ -76,6 +76,7 @@ Other folders:
 |---|---|
 | `comun/` | NT constants and structures shared by the kernel and the libraries |
 | `bluetooth/` | The Bluetooth protocols, from the radio up, without any input or output of their own. The kernel uses them, and so do their tests, which run on this Windows: `cargo test -p bluetooth`. It also has a made-up radio with devices around it |
+| `firmware/` | Where the files that adapters need each time they are turned on are kept, and how they are compressed. `cargo xtask components prepare` downloads them, `xtask` puts them in the image with their licenses, and the kernel reads them. They never go inside the kernel: their licenses do not allow it to be under the GPL |
 | `programas/`, `ejemplos/` | Test programs. Those in `ejemplos/` are linked like any Rust program. `ejemplos/videos/` has the clips of `video.exe`, made with FFmpeg |
 | `cortes/` | Simulates power cuts on a disk in memory, using the kernel's file system code |
 | `xtask/` | Generates the ISO, controls VirtualBox, runs the tests and manages components |
@@ -172,6 +173,15 @@ on Windows.
 
 To test one with its whole folder in a temporary machine, use `cargo xtask try`, with the folder, the
 command to run and the keys to press. It saves a screenshot after each step in `target/try`.
+
+### Trying a real USB adapter
+
+`cargo xtask adapter 0489:e0d8` takes the Bluetooth adapter with those numbers from your Windows, plugs
+it into a temporary machine, shows what mi-os does with it and gives it back. Meanwhile, Windows does
+not have it. `VBoxManage list usbhost` says the numbers.
+
+VirtualBox can only take an adapter when Windows meets it again. For one that is inside the computer,
+the command says which USB hub has to be restarted, as administrator, and waits for it.
 
 ## Testing applications
 

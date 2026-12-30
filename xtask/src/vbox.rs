@@ -7,6 +7,8 @@ use std::os::windows::io::{AsRawHandle, RawHandle};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::ptr;
+use std::thread;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy)]
 pub enum Firmware {
@@ -81,6 +83,30 @@ fn manage(args: &[&str]) -> Result<String> {
         return Err(format!("VBoxManage {}:\n{stderr}", args.join(" ")).into());
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The two numbers of a USB device, written such as `0489:e0d8`.
+fn numbers(device: &str) -> Result<(u16, u16)> {
+    let wrong = || format!("«{device}» is not a pair of numbers such as 0489:e0d8");
+    let (vendor, product) = device.split_once(':').ok_or_else(wrong)?;
+    let number = |text: &str| u16::from_str_radix(text, 16).map_err(|_| wrong());
+    Ok((number(vendor)?, number(product)?))
+}
+
+/// The USB hub of this Windows that a device is plugged into. `None` if Windows does not have it,
+/// also because VirtualBox does.
+pub fn hub_of(device: &str) -> Result<Option<String>> {
+    let (vendor, product) = numbers(device)?;
+    let script = format!(
+        "$device = Get-PnpDevice -PresentOnly | \
+         Where-Object InstanceId -like 'USB\\VID_{vendor:04X}&PID_{product:04X}\\*' | \
+         Select-Object -First 1; \
+         (Get-PnpDeviceProperty -InstanceId $device.InstanceId -KeyName DEVPKEY_Device_Parent).Data"
+    );
+    let arguments = ["-NoProfile", "-NonInteractive", "-Command", &script];
+    let out = Command::new("powershell").args(arguments).output()?;
+    let hub = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    Ok(hub.starts_with("USB\\").then_some(hub))
 }
 
 fn text(path: &Path) -> Result<&str> {
@@ -566,6 +592,71 @@ impl Vm<'_> {
     /// Gives the machine USB ports, where the devices of this computer can be plugged in.
     pub fn plug_usb(&self) -> Result {
         manage(&["modifyvm", self.name, "--usb-xhci", "on"]).map(drop)
+    }
+
+    /// Takes a device from this Windows, known by its two numbers (`0489:e0d8`), and plugs it into the
+    /// machine, which must be on. Returns what it is known by to give it back.
+    pub fn take_usb(&self, device: &str) -> Result<String> {
+        let wanted = numbers(device)?;
+        let list = manage(&["list", "usbhost"])?;
+        let (mut id, mut vendor) = ("", 0);
+        for line in list.lines() {
+            let (name, value) = line.split_once(':').unwrap_or_default();
+            let value = value.trim();
+            let number = || {
+                let digits = value.split(' ').next().unwrap_or_default();
+                u16::from_str_radix(digits.trim_start_matches("0x"), 16).unwrap_or(0)
+            };
+            match name {
+                "UUID" => id = value,
+                "VendorId" => vendor = number(),
+                "ProductId" if (vendor, number()) == wanted => {
+                    manage(&["controlvm", self.name, "usbattach", id])?;
+                    return match self.receives_usb(id, device)? {
+                        true => Ok(id.into()),
+                        false => Err(
+                            "Windows has not let go of the device: VirtualBox will take it when \
+                                 it is plugged in again, until all of VirtualBox is closed"
+                                .into(),
+                        ),
+                    };
+                }
+                _ => {}
+            }
+        }
+        Err(format!("this computer does not have {device}").into())
+    }
+
+    /// VirtualBox says yes right away, but the device only arrives once Windows has let go of it.
+    fn receives_usb(&self, id: &str, device: &str) -> Result<bool> {
+        const USUAL: Duration = Duration::from_secs(8);
+        /// Someone has to do it by hand.
+        const LONGEST: Duration = Duration::from_secs(600);
+        let start = Instant::now();
+        let mut has_warned = false;
+        while start.elapsed() < LONGEST {
+            let machine = manage(&["showvminfo", self.name, "--machinereadable"])?;
+            let mut lines = machine.lines();
+            if lines.any(|line| line.starts_with("USBAttach") && line.contains(id)) {
+                return Ok(true);
+            }
+            if start.elapsed() > USUAL && !std::mem::replace(&mut has_warned, true) {
+                let hub = hub_of(device)?.unwrap_or_else(|| "<its hub>".into());
+                println!(
+                    "Windows does not let go of the device. Unplug it and plug it in again now or, \
+                     if it is inside the computer, restart its hub as administrator, with \
+                     everything that is on it:\n\
+                     pnputil /restart-device \"{hub}\""
+                );
+            }
+            thread::sleep(Duration::from_millis(500));
+        }
+        Ok(false)
+    }
+
+    /// Gives back what `take_usb` has taken.
+    pub fn return_usb(&self, id: &str) -> Result {
+        manage(&["controlvm", self.name, "usbdetach", id]).map(drop)
     }
 
     /// The keyboard and the mouse, by USB instead of by their old port.

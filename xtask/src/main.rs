@@ -2,6 +2,7 @@
 
 extern crate alloc;
 
+mod adapter;
 mod apps;
 mod benchmark;
 mod clipboard;
@@ -695,6 +696,9 @@ Usage: cargo xtask <command>
   try <folder> <command> [keys]…
                 runs a program from this Windows in a temporary machine, with
                 a screenshot after each batch of keys
+  adapter <vendor:product>
+                tries a real USB adapter of this computer, such as 0489:e0d8, in a
+                temporary machine. Meanwhile, Windows does not have it
   test [name]   runs the tests in temporary virtual machines
   disk <file.vhd>
                 makes a disk for a machine made by hand: mi-os does not format any other
@@ -742,6 +746,7 @@ fn main() -> ExitCode {
         ["run", ref program @ ..] => run(Firmware::Bios, program),
         ["test", ref names @ ..] => test(names),
         ["try", folder, command, ref steps @ ..] => folder::run(folder, command, steps),
+        ["adapter", device] => adapter::run(device),
         ["apps", ref names @ ..] => apps::run(names),
         ["disk", path] => new_disk(Path::new(path)),
         ["measure", ref arguments @ ..] => benchmark::run(arguments),
@@ -1016,6 +1021,32 @@ fn build_programs() -> Result<Vec<Installed>> {
     files.collect()
 }
 
+/// The firmware of the adapters, compressed, with the licenses and where it comes from.
+fn firmware() -> Result<Vec<Installed>> {
+    let (files, origin) = components::firmware()?;
+    let folder = ::firmware::FOLDER;
+    let file = |file: components::Firmware| {
+        let data = read(&file.path)?;
+        Ok(if file.is_license {
+            Installed {
+                destination: format!(r"{folder}\{}\LICENSE.txt", file.maker),
+                data,
+            }
+        } else {
+            let compressed = miniz_oxide::deflate::compress_to_vec(&data, 9);
+            Installed {
+                destination: ::firmware::path(file.maker, file.name),
+                data: ::firmware::wrap(&data, &compressed),
+            }
+        })
+    };
+    let origin = Installed {
+        destination: format!(r"{folder}\ORIGIN.txt"),
+        data: origin.into_bytes(),
+    };
+    files.into_iter().map(file).chain([Ok(origin)]).collect()
+}
+
 /// Those of the font of the windows and those of the fixed-width one, which `gdi32` uses for what the
 /// first one does not have.
 fn drawn_letters() -> Result<HashSet<char>> {
@@ -1063,6 +1094,7 @@ fn build_all() -> Result<Build> {
 fn build_complete() -> Result<Build> {
     let mut build = build_all()?;
     build.files.extend(coreutils()?);
+    build.files.extend(firmware()?);
     build.files.extend(separate()?);
     build.files.extend(playforge()?);
     build.files.extend(sanderling()?);
@@ -5139,9 +5171,18 @@ fn run_temporary(
             sound::prepare(&sounds)?;
             vm.plug_sound(Some(&sounds))?;
         }
-        if [USB_INPUT, USB_KERNEL, USB_STICK, SAVED_STATE[1]].contains(&scenario.name) {
+        if [
+            USB_INPUT,
+            USB_KERNEL,
+            USB_STICK,
+            SAVED_STATE[1],
+            adapter::NAME,
+        ]
+        .contains(&scenario.name)
+        {
             vm.plug_usb()?;
             match scenario.name {
+                adapter::NAME => {}
                 USB_KERNEL => vm.plug_usb_disc(&iso)?,
                 USB_STICK => {
                     let program = read(&programs_dir().join("shared_folders.exe"))?;
