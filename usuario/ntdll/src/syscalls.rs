@@ -145,6 +145,8 @@ system_calls! {
     #[unsafe(no_mangle)] NtQueryNetwork(information: *mut NetworkInformation, timeout: *const i64)
         = NETWORK_INFORMATION;
     #[unsafe(no_mangle)] NtSetNetwork(operation: u32, settings: *const NetworkSettings) = SET_NETWORK;
+    #[unsafe(no_mangle)] NtQueryFirewall(what: u32, data: *mut u8, room: u32, needed: *mut u32) = QUERY_FIREWALL;
+    #[unsafe(no_mangle)] NtSetFirewall(data: *const u8, size: u32) = SET_FIREWALL;
     #[unsafe(no_mangle)] NtCreateSocket(socket: *mut u64, kind: u32, inherit: u32) = CREATE_SOCKET;
     #[unsafe(no_mangle)] NtBindSocket(socket: u64, local: *const Endpoint) = BIND_SOCKET;
     #[unsafe(no_mangle)] NtConnectSocket(socket: u64, to: *const Endpoint, timeout: *const i64) = CONNECT_SOCKET;

@@ -264,8 +264,8 @@ behind them, and say so with the error that Windows gives in that case:
   `NotifyIpInterfaceChange` and the others).
 - The DNS servers can be chosen with `SetInterfaceDnsSettings`, and the DHCP address asked for or given
   back. Functions that create addresses or routes one by one are not supported: that is done with
-  `netsh`, which only has `interface` with addresses, DNS servers, routes to everywhere, name and
-  state.
+  `netsh`, which only has `advfirewall` and `interface`, the latter with addresses, DNS servers, routes to
+  everywhere, name and state.
 
 **`wininet` and `winhttp`**
 - They use the proxy the user has chosen or the one of the program, also for encrypted connections
@@ -498,8 +498,16 @@ The [README](../README.md#application-compatibility) has the summary of results.
   emulates. They are checked one hundred times per second, without interrupts.
 - IPv6 addresses come from the router or from DHCPv6. The VirtualBox network has no IPv6, so outside the
   computer itself it has only been tested in the kernel, between two simulated computers.
-- There is no firewall: anyone on the network can reach a program that listens outside `127.0.0.1` and
-  `::1`.
+- The firewall belongs to the kernel and starts on: nothing comes in without a rule, except the replies to
+  what was asked for and what comes from the computer itself. `firewall.exe` and `netsh advfirewall` change
+  it. Compared with the one in Windows:
+  - There is a single network, without domain, private and public profiles.
+  - It does not ask when a program starts listening: what it blocks is in its list, and can be allowed from
+    there.
+  - Rules cannot mention services, interfaces, local addresses, ICMP types or IPsec.
+  - What arrives at raw sockets, such as the echoes of `ping`, is not filtered. What they send is.
+  - As there are no user permissions, any program can change the rules.
+  - The programming interfaces that installers use, such as `INetFwPolicy2`, are not there.
 
 **Security**
 - There are no user permissions. Running as administrator is the same as running normally.

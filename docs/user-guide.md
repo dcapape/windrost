@@ -141,7 +141,7 @@ return the same exit codes.
 | `reg` | Read and change the registry: `query`, `add`, `delete`, `copy`, `compare`, `export`, `import` |
 | `autoria` | Show who created and changed a registry entry. Specific to mi-os; see [Registry](#registry) |
 | `ipconfig` | Show the network cards, and ask for the address again; see [Network](#network) |
-| `netsh` | Change the address, the DNS servers and the name of a card; see [Network](#network) |
+| `netsh` | Change the address, the DNS servers and the name of a card; see [Network](#network). It also changes the [firewall](#firewall) |
 | `winget` | Install programs from the Windows catalog; see [winget](#winget) |
 | `notepad` | Open the text editor, [notepad0](https://github.com/claudehenchoz/notepad0) |
 | `playforge` | Open the video and music player; see [Video and music](#video-and-music) |
@@ -533,6 +533,38 @@ servers.
 
 The proxy is used by the programs that ask Windows for it, as in Windows. mi-os does not detect it by
 itself and does not run configuration scripts (`.pac`).
+
+### Firewall
+
+Nothing on the network can reach the programs of mi-os unless a rule allows it. What the programs ask for
+does come back, and they can connect to each other inside the computer. The only rules at the start answer
+`ping`, and only to the computers on the same network.
+
+`firewall`, also in Start, shows and changes it:
+
+- **Firewall de este equipo:** turns it on and off, and chooses what is done with what no rule mentions.
+- **Reglas de entrada** and **Reglas de salida:** what can come in and go out. Each rule allows or blocks, and
+  can be for one program, protocol, ports and addresses. If one allows something and another blocks it, the
+  one that blocks wins.
+- **Conexiones:** which programs are connected or waiting. A rule can be made from any of them.
+- **Bloqueos:** what has not been let through since the computer started. To let a program receive
+  connections, open it, connect from the other computer, select it here and choose **Permitir…**
+
+The actions are on the right, in the menus and with the right button. `Ctrl+1` to `Ctrl+5` change what is
+shown, `Ctrl+N` makes a rule, `Ctrl+H` enables or disables it, and `Supr` deletes it.
+
+Changes take effect at once, also for the connections that are already open, and are kept after restarting.
+
+| Command | What it does |
+|---|---|
+| `netsh advfirewall show allprofiles` | Whether it is on, and what it does without a rule |
+| `netsh advfirewall set allprofiles state off` | Turn it off. With `on`, turn it on |
+| `netsh advfirewall show blocked` | What it has blocked. It is specific to mi-os |
+| `netsh advfirewall firewall show rule name=all` | The rules |
+| `netsh advfirewall firewall add rule name="Web" dir=in action=allow protocol=tcp localport=80,443` | Add one. It also takes `program`, `remoteip`, `remoteport` and `enable` |
+| `netsh advfirewall firewall set rule name="Web" new enable=no` | Change it |
+| `netsh advfirewall firewall delete rule name="Web"` | Delete it |
+| `netsh advfirewall reset` | Go back to the rules at the start |
 
 ## Copying files over SSH
 

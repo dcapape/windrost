@@ -105,6 +105,9 @@ pub mod syscall {
     pub const FLUSH_VIRTUAL_MEMORY: u32 = 91;
     pub const SET_SYSTEM_TIME: u32 = 92;
     pub const SET_NETWORK: u32 = 93;
+    // The firewall. On Windows, requests to a service.
+    pub const QUERY_FIREWALL: u32 = 120;
+    pub const SET_FIREWALL: u32 = 121;
 
     // Sound. On Windows these are requests to the drivers and to the audio service.
     pub const CREATE_SOUND: u32 = 94;
