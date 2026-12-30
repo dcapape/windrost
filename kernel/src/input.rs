@@ -66,6 +66,30 @@ impl Queue {
     }
 }
 
+/// What has arrived since `forget_seen`: keys and movements of the PS/2 devices and of the others, and
+/// Enter from any of them.
+pub const KEYS: u8 = 1 << 0;
+pub const MOUSE: u8 = 1 << 1;
+pub const OTHER_KEYS: u8 = 1 << 2;
+pub const OTHER_MOUSE: u8 = 1 << 3;
+pub const ENTER: u8 = 1 << 4;
+static SEEN: AtomicU8 = AtomicU8::new(0);
+
+pub fn seen() -> u8 {
+    SEEN.load(Ordering::Relaxed)
+}
+
+pub fn forget_seen() {
+    SEEN.store(0, Ordering::Relaxed);
+}
+
+/// Of a key, its code when it is pressed.
+fn see(source: u8, code: Option<u8>) {
+    const ENTER_CODE: u8 = 0x1C;
+    let enter = if code == Some(ENTER_CODE) { ENTER } else { 0 };
+    SEEN.fetch_or(source | enter, Ordering::Relaxed);
+}
+
 static READY: AtomicBool = AtomicBool::new(false);
 /// The mouse sends a fourth byte with how far the wheel turns.
 static HAS_WHEEL: AtomicBool = AtomicBool::new(false);
@@ -221,8 +245,14 @@ pub fn poll() {
             // SAFETY: there is a byte waiting.
             let byte = unsafe { inb(DATA) };
             queue.push(match status & FROM_MOUSE {
-                0 => Item::Keyboard(byte),
-                _ => Item::Mouse(byte),
+                0 => {
+                    see(KEYS, Some(byte));
+                    Item::Keyboard(byte)
+                }
+                _ => {
+                    see(MOUSE, None);
+                    Item::Mouse(byte)
+                }
             });
             received = true;
         }
@@ -240,6 +270,10 @@ pub fn deliver(all: &[Input]) {
     {
         let mut queue = QUEUE.lock();
         for &one in all {
+            match one {
+                Input::Key(code, _, is_down) => see(OTHER_KEYS, is_down.then_some(code)),
+                Input::Mouse(..) => see(OTHER_MOUSE, None),
+            }
             queue.push(Item::Other(one));
         }
     }

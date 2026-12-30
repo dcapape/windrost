@@ -36,7 +36,7 @@ use fat::Volume;
 pub use fat::{Entry, FOLDER_LINK, LINK};
 pub use memory::taken as frames_of_disk;
 use plugged::Local;
-pub use plugged::{plug, save, unplug};
+pub use plugged::{plug, records, save, unplug};
 pub use setup::{create_folders, install};
 pub use shared::share;
 use watch::{Ended, Watch};

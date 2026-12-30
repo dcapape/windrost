@@ -9,6 +9,8 @@ use crate::arch::port::{inb, inw, outb, outw};
 use crate::memory::phys_to_virt;
 use crate::scheduler::WaitFor;
 use crate::{fs, kept, limine, println, process, scheduler, window};
+use alloc::format;
+use alloc::string::String;
 use comun::nt::{Status, power};
 use core::arch::asm;
 use core::slice;
@@ -304,6 +306,18 @@ fn off_types(hardware: Table) -> Option<[u16; 2]> {
         };
         Some([next()?, next()?])
     })
+}
+
+/// What powering off is going to use, without doing it.
+pub fn describe() -> String {
+    let Some(hardware) = hardware() else {
+        return "no hay tablas de ACPI".into();
+    };
+    let [first, second] = [64, 68].map(|at| hardware.number(at, 4));
+    match off_types(hardware) {
+        Some([a, b]) => format!("puertos {first:#x} y {second:#x}, valores {a} y {b}"),
+        None => format!("puertos {first:#x} y {second:#x}, sin los valores"),
+    }
 }
 
 /// Takes charge of power, if the firmware still was.

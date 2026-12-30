@@ -1,9 +1,10 @@
 //! USB sticks for the tests, made as other systems make them, and what is in them afterwards: with
-//! nothing in common with the file system of mi-os.
+//! nothing in common with the file system of mi-os. The volume for records of the image for real
+//! computers is made in the same way.
 
 use crate::{Result, vbox};
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 const SECTOR: usize = 512;
@@ -41,6 +42,26 @@ pub const ALONE: Shape = Shape {
     label: "NO TOCAR",
 };
 
+/// Another one, for a test that may run at the same time.
+pub const BESIDE: Shape = Shape {
+    name: "stick-beside",
+    ..ALONE
+};
+/// The volume for records. Its place is after the image, and it is of the size that Windows also takes
+/// for FAT32 with such small clusters.
+const RECORDS: Shape = Shape {
+    name: "stick-report",
+    megabytes: 0,
+    start: 0,
+    per_cluster: 1,
+    label: "REGISTROS",
+};
+const RECORDS_MEGABYTES: u32 = 64;
+/// The kernel only opens a volume that has it. `kernel/src/fs/fat.rs` has the same one.
+const RECORDS_MAKER: &[u8; 8] = b"MI-OSLOG";
+const USUAL_MAKER: &[u8; 8] = b"MSDOS5.0";
+const USUAL_SERIAL: u32 = 0x1234_ABCD;
+
 pub struct Shape {
     pub name: &'static str,
     pub megabytes: u32,
@@ -55,7 +76,7 @@ impl Shape {
         tests.join(format!("{}.vhd", self.name))
     }
 
-    fn total(&self) -> u32 {
+    pub fn total(&self) -> u32 {
         self.megabytes * 2048 - self.start
     }
 
@@ -89,14 +110,23 @@ fn u32_at(data: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(data[at..at + 4].try_into().unwrap())
 }
 
-struct Maker<'a> {
+struct Maker<'a, D> {
     shape: &'a Shape,
-    disk: File,
+    disk: D,
     table: Vec<u32>,
     names: u32,
 }
 
-impl Maker<'_> {
+impl<'a, D: Write + Seek> Maker<'a, D> {
+    fn new(shape: &'a Shape, disk: D) -> Self {
+        Self {
+            shape,
+            disk,
+            table: vec![0x0FFF_FFF8, END, END],
+            names: 0,
+        }
+    }
+
     fn write(&mut self, at: u64, data: &[u8]) -> Result {
         self.disk.seek(SeekFrom::Start(at))?;
         Ok(self.disk.write_all(data)?)
@@ -141,7 +171,7 @@ impl Maker<'_> {
         all
     }
 
-    fn finish(mut self, root: &[u8]) -> Result {
+    fn finish(mut self, (maker, serial): (&[u8; 8], u32), root: &[u8]) -> Result {
         let shape = self.shape;
         assert!(root.len() <= shape.cluster(), "too much in the root");
         self.write(shape.place(2), root)?;
@@ -156,7 +186,7 @@ impl Maker<'_> {
         }
         let mut boot = [0; SECTOR];
         put(&mut boot, 0, &[0xEB, 0x58, 0x90]);
-        put(&mut boot, 3, b"MSDOS5.0");
+        put(&mut boot, 3, maker);
         put(&mut boot, 11, &(SECTOR as u16).to_le_bytes());
         boot[13] = shape.per_cluster as u8;
         put(&mut boot, 14, &(RESERVED as u16).to_le_bytes());
@@ -168,7 +198,7 @@ impl Maker<'_> {
             (36, shape.table()),
             (44, 2),
             (48, 6 << 16 | 1),
-            (67, 0x1234_ABCD),
+            (67, serial),
         ] {
             put(&mut boot, at, &value.to_le_bytes());
         }
@@ -191,16 +221,71 @@ impl Maker<'_> {
             let at = u64::from(shape.start + copy) * SECTOR as u64;
             self.write(at, &[boot, info].concat())?;
         }
-        if shape.start != 0 {
-            let mut first = [0; SECTOR];
-            first[446 + 4] = 0x0C;
-            put(&mut first, 446 + 8, &shape.start.to_le_bytes());
-            put(&mut first, 446 + 12, &shape.total().to_le_bytes());
-            put(&mut first, 510, &[0x55, 0xAA]);
-            self.write(0, &first)?;
-        }
         Ok(())
     }
+}
+
+/// Writes a partition in one of the places of the table.
+fn describe(first: &mut [u8], number: usize, shape: &Shape) {
+    let at = 446 + 16 * number;
+    first[at + 4] = 0x0C;
+    put(first, at + 8, &shape.start.to_le_bytes());
+    put(first, at + 12, &shape.total().to_le_bytes());
+    put(first, 510, &[0x55, 0xAA]);
+}
+
+fn label(shape: &Shape) -> Vec<u8> {
+    const LABEL: u8 = 0x08;
+    let name = format!("{:11}", shape.label);
+    Vec::from(plain_entry(name.as_bytes(), LABEL, 0, 0))
+}
+
+/// Adds the volume for records to an image that is going to be written on a stick. The image takes the
+/// first place of the partition table. The kernel looks for the serial number that it is told.
+pub fn add_records(image: &mut Vec<u8>, serial: u32) -> Result {
+    const MEGABYTE: usize = 1 << 20;
+    let start = image.len().div_ceil(MEGABYTE) as u32;
+    let megabytes = start + RECORDS_MEGABYTES;
+    let shape = Shape {
+        megabytes,
+        start: start * (MEGABYTE / SECTOR) as u32,
+        ..RECORDS
+    };
+    image.resize(megabytes as usize * MEGABYTE, 0);
+    let place = &mut image[446 + 16..][..16];
+    if place.iter().any(|&byte| byte != 0) {
+        return Err("the image already has another partition".into());
+    }
+    describe(image, 1, &shape);
+    Maker::new(&shape, Cursor::new(&mut image[..])).finish((RECORDS_MAKER, serial), &label(&shape))
+}
+
+/// The volume for records that an image has.
+pub fn shape_of(image: &[u8]) -> Shape {
+    Shape {
+        megabytes: (image.len() >> 20) as u32,
+        start: u32_at(image, 446 + 16 + 8),
+        ..RECORDS
+    }
+}
+
+/// A stick with an image that has the volume for records. Returns what it is like.
+pub fn from_image(image: &Path, tests: &Path) -> Result<Shape> {
+    let image = fs::read(image)?;
+    let shape = shape_of(&image);
+    let path = shape.path(tests);
+    renew(&path, shape.megabytes)?;
+    File::options().write(true).open(&path)?.write_all(&image)?;
+    Ok(shape)
+}
+
+fn renew(path: &Path, megabytes: u32) -> Result {
+    // That of a test that did not finish.
+    _ = vbox::forget_disk(path);
+    if path.exists() {
+        fs::remove_file(path)?;
+    }
+    vbox::create_test_disk(path, megabytes)
 }
 
 fn plain_entry(name: &[u8], kind: u8, first: u32, size: usize) -> [u8; ENTRY] {
@@ -231,25 +316,9 @@ pub fn make(shape: &Shape, tests: &Path, files: &[(&str, Vec<u8>)]) -> Result {
 }
 
 pub fn make_at(shape: &Shape, path: &Path, files: &[(&str, Vec<u8>)]) -> Result {
-    // That of a test that did not finish.
-    _ = vbox::forget_disk(path);
-    if path.exists() {
-        fs::remove_file(path)?;
-    }
-    vbox::create_test_disk(path, shape.megabytes)?;
-    let mut maker = Maker {
-        shape,
-        disk: File::options().write(true).open(path)?,
-        table: vec![0x0FFF_FFF8, END, END],
-        names: 0,
-    };
-    const LABEL: u8 = 0x08;
-    let mut root = Vec::from(plain_entry(
-        format!("{:11}", shape.label).as_bytes(),
-        LABEL,
-        0,
-        0,
-    ));
+    renew(path, shape.megabytes)?;
+    let mut maker = Maker::new(shape, File::options().write(true).open(path)?);
+    let mut root = label(shape);
     for (name, data) in files {
         let first = maker.save(data)?;
         match name.split_once('\\') {
@@ -264,7 +333,12 @@ pub fn make_at(shape: &Shape, path: &Path, files: &[(&str, Vec<u8>)]) -> Result 
             }
         }
     }
-    maker.finish(&root)
+    if shape.start != 0 {
+        let mut first = [0; SECTOR];
+        describe(&mut first, 0, shape);
+        maker.write(0, &first)?;
+    }
+    maker.finish((USUAL_MAKER, USUAL_SERIAL), &root)
 }
 
 fn read(disk: &mut File, at: u64, size: usize) -> Result<Vec<u8>> {
