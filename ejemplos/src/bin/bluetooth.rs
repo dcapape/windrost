@@ -428,6 +428,23 @@ fn move_pointer() {
     unsafe { DestroyWindow(window) };
 }
 
+/// The speed of the touchpad, which only mi-os gives.
+fn touchpad_speed() {
+    // SAFETY: the names end in zero, and it is the type of that function.
+    let speed: extern "system" fn(u32) -> u32 = unsafe {
+        let found = GetProcAddress(
+            LoadLibraryA(c"user32.dll".as_ptr()),
+            c"MiosTouchpadSpeed".as_ptr(),
+        );
+        assert!(!found.is_null());
+        std::mem::transmute(found)
+    };
+    println!(
+        "velocidad del panel: {:?}",
+        [0, 15, 21, 0].map(|new| speed(new))
+    );
+}
+
 fn play() {
     #[repr(C, packed(2))]
     struct Format(u16, u16, u32, u32, u16, u16, u16);
@@ -759,6 +776,7 @@ fn main() {
         return;
     }
     if std::env::args().nth(1).as_deref() == Some("pointer") {
+        touchpad_speed();
         return move_pointer();
     }
     if std::env::args().nth(1).as_deref() == Some("taskbar") {

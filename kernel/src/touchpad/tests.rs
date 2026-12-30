@@ -4,9 +4,9 @@
 use super::serve;
 use crate::process;
 use crate::scheduler;
-use ::touchpad::Error;
-use ::touchpad::acpi::Place;
-use ::touchpad::panel::Bus;
+use ::i2c::Error;
+use ::i2c::acpi::Place;
+use ::i2c::panel::Bus;
 use comun::nt::Status;
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 

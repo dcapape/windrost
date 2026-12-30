@@ -2,9 +2,10 @@
 
 use super::{Call, Result};
 use crate::object::Object;
-use crate::{display, input, layouts, power, process, scheduler, security, window};
+use crate::{display, input, layouts, pointer, power, process, scheduler, security, window};
 use alloc::vec::Vec;
 use comun::keyboard::{Chosen, KeyboardOptions, OPTIONS};
+use comun::mouse::{self, MouseOptions};
 use comun::nt::{Status, integrity, job};
 use comun::window::operation::*;
 use comun::window::{DisplayColors, NewWindow, Placement, Present, Rect};
@@ -305,6 +306,13 @@ impl Call<'_> {
                 let numbers = self.read_many(a, OPTIONS)?;
                 let numbers = *numbers.first_chunk().ok_or(Status::INVALID_PARAMETER)?;
                 layouts::set_options(KeyboardOptions::from_numbers(numbers))?;
+            }
+            MOUSE_OPTIONS => self.write_many(a, &pointer::options().numbers())?,
+            SET_MOUSE_OPTIONS => {
+                security::require(integrity::MEDIUM)?;
+                let numbers = self.read_many(a, mouse::OPTIONS)?;
+                let numbers = *numbers.first_chunk().ok_or(Status::INVALID_PARAMETER)?;
+                pointer::set_options(MouseOptions::from_numbers(numbers))?;
             }
             END => {
                 self.check_job(job::NO_EXIT_WINDOWS)?;

@@ -12,6 +12,7 @@ pub mod holes;
 pub mod keyboard;
 pub mod language;
 pub mod libraries;
+pub mod mouse;
 pub mod nation;
 pub mod nt;
 pub mod random;

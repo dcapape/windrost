@@ -10,7 +10,6 @@ use comun::nt::Status;
 use comun::user::Lock;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
-const DOUBLE_CLICK_MS: u32 = 500;
 /// How far the mouse can move between the two clicks.
 const DOUBLE_CLICK_DISTANCE: i32 = 2;
 
@@ -78,7 +77,7 @@ fn is_double(message: &Message) -> bool {
     let near = |a: i32, b: i32| (a - b).abs() <= DOUBLE_CLICK_DISTANCE;
     let double = last.as_ref().is_some_and(|last| {
         (last.window, last.message) == (message.window, message.message)
-            && message.time.wrapping_sub(last.time) <= DOUBLE_CLICK_MS
+            && message.time.wrapping_sub(last.time) <= crate::mouse::GetDoubleClickTime()
             && near(last.x, message.x)
             && near(last.y, message.y)
     });
@@ -188,6 +187,11 @@ pub extern "system" fn GetKeyState(key: i32) -> i16 {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn GetAsyncKeyState(key: i32) -> i16 {
+    // These are the ones that are touched, even if they do the work of the other one.
+    let key = match key {
+        1 | 2 if crate::mouse::options().is_swapped != 0 => 3 - key,
+        key => key,
+    };
     key_state(&keys(true), key) & i16::MIN
 }
 
@@ -257,16 +261,6 @@ pub extern "system" fn ClipCursor(area: u64) -> Bool {
 pub unsafe extern "system" fn GetClipCursor(area: *mut Rect) -> Bool {
     unsafe { *area = crate::window::screen() };
     TRUE
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn GetDoubleClickTime() -> u32 {
-    DOUBLE_CLICK_MS
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn SwapMouseButton(_: Bool) -> Bool {
-    FALSE
 }
 
 #[repr(C)]

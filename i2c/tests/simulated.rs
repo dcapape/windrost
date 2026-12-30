@@ -1,13 +1,13 @@
 //! A made-up laptop: its tables, its controller, register by register, and the touchpad behind it.
 
+use i2c::Error;
+use i2c::acpi::{self, Missing, Place, Signal};
+use i2c::controller::{Chip, Controller};
+use i2c::panel::{Bus, Panel};
+use i2c::report::{Mouse, Movement};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
-use touchpad::Error;
-use touchpad::acpi::{self, Missing, Place, Signal};
-use touchpad::controller::{Chip, Controller};
-use touchpad::panel::{Bus, Panel};
-use touchpad::report::{Mouse, Movement};
 
 /// A mouse (report 2), with two buttons, movement and wheel, and the finger mode (report 4), as the
 /// touchpads that Windows calls precision ones have them.
@@ -472,6 +472,25 @@ fn tables() {
     }
 }
 
+#[test]
+fn amplifiers() {
+    let kind: &[u8] = b"\x08_HID\x0DAMDI0010\0";
+    let second = device(b"I2CD", &[kind, &memory(0xFEDC_5000, 0x1000)]);
+    let first = device(b"I2CA", &[kind, &memory(0xFEDC_2000, 0x1000)]);
+    let resources = [
+        connection(0x4C, b"\\_SB.I2CD"),
+        connection(0x4D, b"\\_SB.I2CD"),
+        pin(32, b"\\_SB.GPIO"),
+    ];
+    let pair = device(b"TAS_", &[b"\x08_HID\x0DINT8866\0", &resources.concat()]);
+    let whole = [first, second.clone(), pair.clone()].concat();
+    let expected = Some((0xFEDC_5000, vec![0x4C, 0x4D]));
+    assert_eq!(acpi::amplifiers(&[&whole]), expected);
+    assert_eq!(acpi::amplifiers(&[&pair, &second]), expected);
+    assert_eq!(acpi::amplifiers(&[&second]), None);
+    assert_eq!(acpi::amplifiers(&[&pair]), None);
+}
+
 /// With the tables of a real computer, which are not ours to share: `TABLES` is a folder with them.
 #[test]
 #[ignore = "it needs the tables"]
@@ -483,4 +502,5 @@ fn real_tables() {
         .collect();
     let all: Vec<&[u8]> = all.iter().map(Vec::as_slice).collect();
     println!("{:x?}", acpi::find(&all));
+    println!("{:x?}", acpi::amplifiers(&all));
 }

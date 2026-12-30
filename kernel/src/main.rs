@@ -14,6 +14,7 @@ mod exception;
 mod firmware;
 mod fs;
 mod host;
+mod i2c;
 mod information;
 mod input;
 mod job;
@@ -28,6 +29,7 @@ mod object;
 mod pe;
 mod picture;
 mod pipe;
+mod pointer;
 mod port;
 mod power;
 mod process;
@@ -136,6 +138,7 @@ extern "C" fn kmain() -> ! {
 
     display::restore();
     layouts::restore();
+    pointer::restore();
     kept::init();
     host::init();
     power::init().expect("sin memoria para el apagado");

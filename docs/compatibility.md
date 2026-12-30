@@ -122,7 +122,8 @@ behind them, and say so with the error that Windows gives in that case:
 - Keyboard layouts are those of Windows, with their accents (`ToUnicodeEx`, `LoadKeyboardLayout`). The
   layout in use is the same for all programs, and there are no input methods.
 - `SystemParametersInfo` changes the repetition of the keyboard, the sticky keys, the filter keys and
-  the toggle keys. The other accessibility options are not available.
+  the toggle keys, and the speed, the buttons, the wheel and the double click of the mouse. The other
+  accessibility options are not available.
 - Messages with texts between programs carry only those of `WM_GETTEXT`, `WM_SETTEXT` and
   `WM_COPYDATA`, not those of the lists.
 - If a program stops responding, its window cannot be moved.

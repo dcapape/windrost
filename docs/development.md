@@ -82,7 +82,7 @@ Other folders:
 | `comun/` | NT constants and structures shared by the kernel and the libraries |
 | `bluetooth/` | The Bluetooth protocols, from the radio up, without any input or output of their own. The kernel uses them, and so do their tests, which run on this Windows: `cargo test -p bluetooth`. It also has a made-up radio with devices around it |
 | `firmware/` | Where the files that adapters need each time they are turned on are kept, and how they are compressed. `cargo xtask components prepare` downloads them, `xtask` puts them in the image with their licenses, and the kernel reads them. They never go inside the kernel: their licenses do not allow it to be under the GPL |
-| `touchpad/` | The touchpads that are connected through I2C: how they are found in the ACPI tables, their controller and what they say. The kernel uses it, and so do its tests, with a made-up laptop: `cargo test -p touchpad` |
+| `i2c/` | What laptops have connected through I2C, the touchpad and the amplifiers of some loudspeakers: how they are found in the ACPI tables, their controller, and how each one is used. The kernel uses it, and so do its tests, with a made-up laptop: `cargo test -p i2c` |
 | `programas/`, `ejemplos/` | Test programs. Those in `ejemplos/` are linked like any Rust program. `ejemplos/videos/` has the clips of `video.exe`, made with FFmpeg |
 | `cortes/` | Simulates power cuts on a disk in memory, using the kernel's file system code |
 | `xtask/` | Generates the ISO, controls VirtualBox, runs the tests and manages components |
@@ -149,6 +149,8 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `touchpad` | A made-up touchpad moves the pointer in front of a program. The virtual machines do not have any |
 | `usb-kernel`, `usb-input` | The USB controller, with a disc drive, a keyboard and a mouse of VirtualBox |
 | `usb-stick` | Two USB sticks made by the test, one of them plugged in and out while it is used, and what is in it afterwards, read from Windows |
+| `settings-mouse` | The speed of the mouse, its buttons, its wheel and the double click, from programs and from the settings window, also after a restart |
+| `two-sound-cards` | The same as `game-sound`, and recording, but the first card is discarded, as when it is that of the screen. VirtualBox only has one: it is started twice |
 | `settings-keyboard` | Keyboard layouts, their accents and how to change them, the repetition, and the sticky, filter and toggle keys, also after a restart |
 | `settings-taskbar` | The options of the taskbar in the settings window, which it follows at once, and those kept by earlier versions |
 | `taskbar-keyboard` | The layout in use, in the taskbar, and changing it with a click |

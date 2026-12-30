@@ -390,6 +390,7 @@ something, except the addresses and the proxy, which have a **Guardar** button:
 | `configuracion teclado` | How long a key takes to repeat and how fast it does, with a field to try it |
 | `configuracion distribuciones` | The keyboard layouts you type with, and which one goes first |
 | `configuracion accesibilidad` | Sticky keys, filter keys and a sound for the lock keys |
+| `configuracion ratón` | Speed of the pointer, main button, lines of the wheel and time of the double click. With a touchpad, also its own speed |
 | `configuracion acerca` | Version, processor, memory and disk. **Copiar** copies them as text |
 
 The Windows names, such as `configuracion ms-settings:about`, are also valid.
@@ -539,7 +540,10 @@ cargo xtask disk C:\folder\disk.vhd
 - Setting the time does not change the clock of the computer. mi-os reads it as universal time, and Windows
   keeps local time there: until you set it, the time is wrong by that difference.
 - The touchpad moves the pointer and clicks, if it is of the kind that is connected through I2C to an AMD
-  processor. It works as a plain mouse, without gestures.
+  processor. It works as a plain mouse, without gestures. Its speed is in `configuracion ratón`.
+- The sound comes out of the first Intel HD Audio card that has loudspeakers or headphones. The TAS2563
+  amplifiers that some laptops have are turned on only while something sounds, and at nearly their lowest
+  level: the program with which their maker protects the loudspeakers is not free.
 
 Before the desktop, it shows what it has found in the computer: screen, memory, PCI and USB devices, and
 Bluetooth. It stays there so that you can take a photo, until you press Enter or three minutes go by.

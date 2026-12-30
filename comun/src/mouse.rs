@@ -1,0 +1,228 @@
+//! How the pointer and the buttons behave.
+
+/// The speeds are those of Windows, from 1 to 20.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MouseOptions {
+    pub speed: u32,
+    /// Moving it fast takes the pointer further than moving it the same slowly.
+    pub is_precise: u32,
+    /// That of the touchpad, which is always like that: a finger has much less room than a mouse.
+    pub touchpad_speed: u32,
+    /// The left button is the right one, and the other way round.
+    pub is_swapped: u32,
+    /// How many lines, or characters if it is to the sides, a notch of the wheel moves.
+    pub lines: u32,
+    pub characters: u32,
+    /// In milliseconds, how long after a click another one makes a double one.
+    pub double_click: u32,
+    /// Whether there is a touchpad. It is not chosen.
+    pub has_touchpad: u32,
+}
+
+/// How many numbers there are in `MouseOptions`.
+pub const OPTIONS: usize = 8;
+
+pub const SLOWEST: u32 = 1;
+pub const FASTEST: u32 = 20;
+/// Instead of lines, a whole page.
+pub const PAGE: u32 = u32::MAX;
+pub const LONGEST_DOUBLE_CLICK: u32 = 5000;
+
+impl MouseOptions {
+    pub const USUAL: Self = Self {
+        speed: 10,
+        is_precise: 0,
+        touchpad_speed: 10,
+        is_swapped: 0,
+        lines: 3,
+        characters: 3,
+        double_click: 500,
+        has_touchpad: 0,
+    };
+
+    pub const fn numbers(&self) -> [u32; OPTIONS] {
+        [
+            self.speed,
+            self.is_precise,
+            self.touchpad_speed,
+            self.is_swapped,
+            self.lines,
+            self.characters,
+            self.double_click,
+            self.has_touchpad,
+        ]
+    }
+
+    pub const fn from_numbers(numbers: [u32; OPTIONS]) -> Self {
+        let [
+            speed,
+            is_precise,
+            touchpad_speed,
+            is_swapped,
+            lines,
+            characters,
+            double_click,
+            has_touchpad,
+        ] = numbers;
+        Self {
+            speed,
+            is_precise,
+            touchpad_speed,
+            is_swapped,
+            lines,
+            characters,
+            double_click,
+            has_touchpad,
+        }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        const MOST_LINES: u32 = 100;
+        let is_speed = |speed| (SLOWEST..=FASTEST).contains(&speed);
+        is_speed(self.speed)
+            && is_speed(self.touchpad_speed)
+            && self.is_precise <= 1
+            && self.is_swapped <= 1
+            && (self.lines <= MOST_LINES || self.lines == PAGE)
+            && (self.characters <= MOST_LINES || self.characters == PAGE)
+            && (1..=LONGEST_DOUBLE_CLICK).contains(&self.double_click)
+    }
+}
+
+const ONE: i32 = 256;
+
+/// What each speed multiplies by, as in Windows: 10 leaves it as it is, 1 is a thirty-second and 20,
+/// three and a half times.
+const fn factor(speed: u32) -> i32 {
+    let speed = speed as i32;
+    match speed {
+        ..=2 => speed * ONE / 32,
+        3..=10 => (speed - 2) * ONE / 8,
+        _ => ONE + (speed - 10) * ONE / 4,
+    }
+}
+
+/// How much further it goes when it is moved fast: from the first gain, up to the first distance, to
+/// the last one, from the last distance on. The distances are those of a single report.
+struct Curve {
+    distances: [i32; 2],
+    gains: [i32; 2],
+}
+
+const MOUSE: Curve = Curve {
+    distances: [4, 20],
+    gains: [ONE, 2 * ONE],
+};
+const TOUCHPAD: Curve = Curve {
+    distances: [2, 20],
+    gains: [ONE * 3 / 2, 4 * ONE],
+};
+
+impl Curve {
+    fn gain(&self, x: i32, y: i32) -> i32 {
+        let (x, y) = (x.abs(), y.abs());
+        // Close enough to the real one, without a square root.
+        let distance = x.max(y) + x.min(y) / 2;
+        let ([near, far], [least, most]) = (self.distances, self.gains);
+        least + (distance.clamp(near, far) - near) * (most - least) / (far - near)
+    }
+}
+
+/// What is left of the movements that are not a whole pixel, for the next ones.
+pub struct Scale {
+    rest: [i32; 2],
+}
+
+impl Scale {
+    pub const NONE: Self = Self { rest: [0; 2] };
+
+    /// What the pointer moves when a device says that it has moved.
+    pub fn apply(
+        &mut self,
+        (x, y): (i32, i32),
+        is_touchpad: bool,
+        options: &MouseOptions,
+    ) -> (i32, i32) {
+        /// None moves this much at once, and that way the numbers fit.
+        const MOST: i32 = 4096;
+        let (x, y) = (x.clamp(-MOST, MOST), y.clamp(-MOST, MOST));
+        let (speed, gain) = match is_touchpad {
+            true => (options.touchpad_speed, TOUCHPAD.gain(x, y)),
+            false if options.is_precise != 0 => (options.speed, MOUSE.gain(x, y)),
+            false => (options.speed, ONE),
+        };
+        let by = factor(speed) * gain / ONE;
+        let mut moved = |moved: i32, axis: usize| {
+            // Changing direction starts again: what was left was for the other side.
+            if moved.signum() * self.rest[axis] < 0 {
+                self.rest[axis] = 0;
+            }
+            let whole = moved * by + self.rest[axis];
+            self.rest[axis] = whole % ONE;
+            whole / ONE
+        };
+        (moved(x, 0), moved(y, 1))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn total(moves: &[(i32, i32)], is_touchpad: bool, options: &MouseOptions) -> (i32, i32) {
+        let mut scale = Scale::NONE;
+        let all = moves
+            .iter()
+            .map(|&by| scale.apply(by, is_touchpad, options));
+        all.fold((0, 0), |sum, by| (sum.0 + by.0, sum.1 + by.1))
+    }
+
+    #[test]
+    fn a_mouse_is_left_as_it_is() {
+        for by in [(1, 0), (-1, 1), (127, -127), (0, 0), (300, 4)] {
+            assert_eq!(total(&[by], false, &MouseOptions::USUAL), by);
+        }
+    }
+
+    #[test]
+    fn speeds() {
+        for (speed, expected) in [(1, 10), (2, 20), (4, 80), (6, 160), (12, 480), (20, 1120)] {
+            let options = MouseOptions {
+                speed,
+                ..MouseOptions::USUAL
+            };
+            // Little by little none of it is lost.
+            assert_eq!(
+                total(&[(1, -1); 320], false, &options),
+                (expected, -expected)
+            );
+        }
+        let other = MouseOptions {
+            speed: 1,
+            ..MouseOptions::USUAL
+        };
+        assert_eq!(total(&[(31, 0), (-1, 0)], false, &other), (0, 0));
+    }
+
+    #[test]
+    fn faster_goes_further() {
+        let precise = MouseOptions {
+            is_precise: 1,
+            ..MouseOptions::USUAL
+        };
+        assert_eq!(total(&[(1, 0); 40], false, &precise), (40, 0));
+        assert_eq!(total(&[(40, 0)], false, &precise), (80, 0));
+        // The touchpad does it always, and does not look at the speed of the mouse.
+        let options = MouseOptions {
+            speed: 1,
+            ..MouseOptions::USUAL
+        };
+        assert_eq!(total(&[(1, 0); 40], true, &options), (60, 0));
+        assert_eq!(total(&[(40, 0)], true, &options), (160, 0));
+        assert_eq!(
+            total(&[(i32::MIN, i32::MAX)], true, &options),
+            (-16384, 16384)
+        );
+    }
+}
