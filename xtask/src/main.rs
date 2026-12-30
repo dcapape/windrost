@@ -119,7 +119,7 @@ const PROGRAM_FILES: &str = r"C:\Program Files";
 const RUSTYARD: &str = r"C:\Program Files\Rustyard";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 126] = [
+const PROGRAMS: [(&str, &str); 127] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -212,6 +212,7 @@ const PROGRAMS: [(&str, &str); 126] = [
     ("settings_keyboard.exe", TESTS),
     ("settings_language.exe", TESTS),
     ("settings_taskbar.exe", TESTS),
+    ("clock_after_pause.exe", TESTS),
     ("settings_sound.exe", TESTS),
     ("settings_tree.exe", TESTS),
     ("direct3d.exe", TESTS),
@@ -1535,7 +1536,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 93] = [
+const SCENARIOS: [Scenario; 94] = [
     // What Windows answers. The machine has the registers if this computer does.
     Scenario {
         name: "avx",
@@ -3132,6 +3133,22 @@ const SCENARIOS: [Scenario; 93] = [
             "tras reiniciar: 2031-3-14 9:",
             "| Al encender: sí | Última vez: 14/03/2031 10:2",
             "Apagando.",
+        ],
+    },
+    Scenario {
+        name: "clock-after-pause",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\clock_after_pause.exe",
+        disk: true,
+        network: false,
+        keys: &[("para la máquina", "<pausa 20000>")],
+        expected: &[
+            "sin parar: true",
+            "a mano: 1",
+            "lo que ha estado parada: true",
+            "otra vez: false",
+            "sigue la elegida: true",
+            PROGRAMS_DONE,
         ],
     },
     Scenario {

@@ -5,6 +5,7 @@ use crate::arch::interrupts::BREAKPOINTS;
 use crate::arch::port::{inb, outb};
 use crate::arch::processor;
 use crate::fs::{self, OpenFile, OpenOptions, setup};
+use crate::host::Follower;
 use crate::limine;
 use crate::memory::user::AddressSpace;
 use crate::memory::{PAGE_SIZE, SCRATCH_BASE, frames, heap, paging, phys_to_virt};
@@ -722,6 +723,20 @@ fn dates() {
     // Much finer than a tick, which is 100 000 units.
     scheduler::sleep_ms(50);
     assert!((500_000..5_000_000).contains(&(time::uptime() - last)));
+
+    let second = time::UNITS_PER_SECOND;
+    let mut follower = Follower::new(50 * second);
+    // Nothing, very little, and a delay that is being made up for.
+    for offset in [500, 509, 509, 530, 524, 518, 509, 501] {
+        assert_eq!(follower.follow(offset * second / 10), None);
+    }
+    // The computer has slept for a minute: it is moved when the difference is still, and only once.
+    let steps = [(110, None), (110, Some(60)), (110, None)];
+    // And its clock has been set back.
+    for (offset, moved) in steps.into_iter().chain([(80, None), (80, Some(-30))]) {
+        let expected = moved.map(|seconds| seconds * second);
+        assert_eq!(follower.follow(offset * second), expected);
+    }
 }
 
 const READ_WRITE: u32 = file::GENERIC_READ | file::GENERIC_WRITE;

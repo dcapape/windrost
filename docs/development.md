@@ -117,6 +117,7 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `system-dlls` | Libraries without which many programs do not start. It needs the Internet |
 | `types`, `model`, `jobs` | Type libraries, text object model and job objects |
 | `registry`, `reg`, `regedit` | Registry, only inside mi-os |
+| `time-sync`, `clock-after-pause` | Setting the time, by hand and over the network, and recovering what the clock missed while the machine was paused |
 | `settings` | Settings window: time zone, country, and date, number and money formats |
 | `settings-tree` | Tree of the settings window: each row opens its page, and only its branch, pressed with the mouse |
 | `settings-network` | Network pages of the settings window, typed as a person would |
