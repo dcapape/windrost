@@ -1,0 +1,117 @@
+credenciales propias: sí
+nivel: 0x3000
+administrador: 1
+-- con nivel 0x2000
+copiar las credenciales: sí
+bajarlas: sí
+credenciales propias: sí
+nivel: 0x2000
+administrador: 0
+subir de nivel: no (1314)
+nivel: 0x2000
+escribir en Windows: no (5)
+escribir en Archivos de programa: no (5)
+escribir en la raíz: no (5)
+escribir dando un rodeo: no (5)
+escribir en la carpeta del usuario: sí
+escribir en LocalLow: sí
+leer una DLL del sistema: sí
+cambiarla: no (5)
+borrarla: no (5)
+mover algo a Windows: no (5)
+ver el proceso de arriba: sí
+leer su memoria: no (5)
+escribir en ella: no (5)
+crear hilos en él: no (5)
+terminarlo: no (5)
+copiar sus identificadores: no (5)
+leer con el identificador de verlo: no (5)
+terminarlo con él: no (5)
+crear un hilo con él: no (50)
+ampliarlo al copiarlo: no (5)
+usar sus credenciales: no (5)
+esperar un evento suyo: sí
+activarlo: no (5)
+abrirlo para activarlo: no (5)
+abrirlo al crearlo: no (5)
+abrir su mutex: no (5)
+ver memoria compartida suya: sí
+hacer que se pueda escribir: no (87)
+verla para escribir: no (5)
+abrirla para escribir: no (5)
+ver una ventana suya: sí
+darle un mensaje que no hace nada: sí
+escribir en ella con mensajes: no (5)
+oír el teclado de todos: no (5)
+hacerse pasar por su tubería: no (5)
+escribir en su tubería: no (5)
+poner la hora: no (5)
+pulsar teclas: no (5)
+leer el registro: 0
+cambiarlo: 5
+credenciales propias: sí
+nivel de lo que abre: 0x2000
+ha terminado con 0
+ha terminado con 0
+-- con nivel 0x1000
+copiar las credenciales: sí
+bajarlas: sí
+credenciales propias: sí
+nivel: 0x1000
+administrador: 0
+subir de nivel: no (1314)
+nivel: 0x1000
+escribir en Windows: no (5)
+escribir en Archivos de programa: no (5)
+escribir en la raíz: no (5)
+escribir dando un rodeo: no (5)
+escribir en la carpeta del usuario: no (5)
+escribir en LocalLow: sí
+leer una DLL del sistema: sí
+cambiarla: no (5)
+borrarla: no (5)
+mover algo a Windows: no (5)
+ver el proceso de arriba: sí
+leer su memoria: no (5)
+escribir en ella: no (5)
+crear hilos en él: no (5)
+terminarlo: no (5)
+copiar sus identificadores: no (5)
+leer con el identificador de verlo: no (5)
+terminarlo con él: no (5)
+crear un hilo con él: no (50)
+ampliarlo al copiarlo: no (5)
+usar sus credenciales: no (5)
+esperar un evento suyo: sí
+activarlo: no (5)
+abrirlo para activarlo: no (5)
+abrirlo al crearlo: no (5)
+abrir su mutex: no (5)
+ver memoria compartida suya: sí
+hacer que se pueda escribir: no (87)
+verla para escribir: no (5)
+abrirla para escribir: no (5)
+ver una ventana suya: sí
+darle un mensaje que no hace nada: sí
+escribir en ella con mensajes: no (5)
+oír el teclado de todos: no (5)
+hacerse pasar por su tubería: no (5)
+escribir en su tubería: no (5)
+poner la hora: no (5)
+pulsar teclas: no (5)
+leer el registro: 0
+cambiarlo: 5
+credenciales propias: sí
+nivel de lo que abre: 0x1000
+ha terminado con 0
+ha terminado con 0
+-- las de un usuario limitado
+crearlas: sí
+nivel: 0x2000
+ponérselas: sí
+escribir en Windows: no (5)
+quitárselas: sí
+escribir en Windows: sí
+otras que aquí no se pueden limitar: no (50)
+evento sin activar: true
+-- fin

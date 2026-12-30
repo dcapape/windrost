@@ -15,7 +15,7 @@ use comun::nt::{
     ClientId, IoCounters, MemoryBasicInformation, ObjectAttributes, Peb, ProcessBasicInformation,
     ProcessTimes, ProcessorPerformanceInformation, Status, SystemBasicInformation,
     SystemPerformanceInformation, SystemProcessInformation, SystemThreadInformation, UnicodeString,
-    VmCounters, object, process, system,
+    VmCounters, object, process, rights, system,
 };
 use comun::user::Lock;
 use core::{ptr, slice};
@@ -230,6 +230,9 @@ pub fn modules(process: u64) -> Result<Vec<Module>> {
 
 // --- Processes one by one ---
 
+/// What it takes to find out the modules of a process.
+const QUERY_AND_READ: u32 = rights::process::QUERY_LIMITED | rights::process::READ_MEMORY;
+
 fn open(access: u32, inherit: Bool, id: u32) -> Result<u64> {
     let mut handle = 0;
     let who = ClientId {
@@ -425,7 +428,7 @@ fn snapshot(flags: u32, id: u32) -> Result<Snapshot> {
         next: [0; 3],
     };
     if flags & SNAPSHOT_MODULES != 0 {
-        let process = open(0, FALSE, owner)?;
+        let process = open(QUERY_AND_READ, FALSE, owner)?;
         let modules = modules(process);
         // SAFETY: it has just been opened.
         unsafe { NtClose(process) };

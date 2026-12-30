@@ -258,21 +258,22 @@ pub unsafe extern "system" fn ReleaseSemaphore(
     check(unsafe { NtReleaseSemaphore(semaphore, count, before) })
 }
 
-pub unsafe fn open(name: *const u16, inherit: Bool, kind: u32) -> u64 {
+/// `access` is what is wanted to do with it.
+pub unsafe fn open(name: *const u16, access: u32, inherit: Bool, kind: u32) -> u64 {
     if unsafe { wide(name) }.is_empty() {
         fail(error::INVALID_PARAMETER);
         return 0;
     }
     unsafe {
         named(name, inherit != 0, |handle, attributes| {
-            NtOpenNamedObject(handle, 0, attributes, kind)
+            NtOpenNamedObject(handle, access, attributes, kind)
         })
     }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn OpenEventW(_access: u32, inherit: Bool, name: *const u16) -> u64 {
-    unsafe { open(name, inherit, object::EVENT) }
+pub unsafe extern "system" fn OpenEventW(access: u32, inherit: Bool, name: *const u16) -> u64 {
+    unsafe { open(name, access, inherit, object::EVENT) }
 }
 
 #[unsafe(no_mangle)]
@@ -281,8 +282,8 @@ pub unsafe extern "system" fn OpenEventA(access: u32, inherit: Bool, name: *cons
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn OpenMutexW(_access: u32, inherit: Bool, name: *const u16) -> u64 {
-    unsafe { open(name, inherit, object::MUTANT) }
+pub unsafe extern "system" fn OpenMutexW(access: u32, inherit: Bool, name: *const u16) -> u64 {
+    unsafe { open(name, access, inherit, object::MUTANT) }
 }
 
 #[unsafe(no_mangle)]
@@ -291,8 +292,8 @@ pub unsafe extern "system" fn OpenMutexA(access: u32, inherit: Bool, name: *cons
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn OpenSemaphoreW(_access: u32, inherit: Bool, name: *const u16) -> u64 {
-    unsafe { open(name, inherit, object::SEMAPHORE) }
+pub unsafe extern "system" fn OpenSemaphoreW(access: u32, inherit: Bool, name: *const u16) -> u64 {
+    unsafe { open(name, access, inherit, object::SEMAPHORE) }
 }
 
 #[unsafe(no_mangle)]
@@ -470,11 +471,11 @@ pub unsafe extern "system" fn CreateWaitableTimerA(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn OpenWaitableTimerW(
-    _access: u32,
+    access: u32,
     inherit: Bool,
     name: *const u16,
 ) -> u64 {
-    unsafe { open(name, inherit, object::TIMER) }
+    unsafe { open(name, access, inherit, object::TIMER) }
 }
 
 /// The time is like that of `FILETIME` or, if negative, the time remaining. If a function is given,

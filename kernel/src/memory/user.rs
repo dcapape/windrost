@@ -484,6 +484,7 @@ impl AddressSpace {
         offset: u64,
         size: u64,
         protection: u32,
+        may_write: bool,
     ) -> Result<(u64, u64), Status> {
         if !offset.is_multiple_of(GRANULARITY) {
             return Err(Status::MAPPED_ALIGNMENT);
@@ -500,8 +501,11 @@ impl AddressSpace {
         }
         let flags = page_flags(protection)?;
         let copies = matches!(protection, memory::WRITE_COPY | memory::EXECUTE_WRITE_COPY);
+        if flags & WRITE != 0 && !copies && !may_write {
+            return Err(Status::ACCESS_DENIED);
+        }
         let (base, size) = self.reserve(base, size)?;
-        let can_write = !copies && section.allows(memory::READ_WRITE);
+        let can_write = !copies && may_write && section.allows(memory::READ_WRITE);
         let writes = can_write && flags & WRITE != 0;
         if writes {
             section.body.add_writer();

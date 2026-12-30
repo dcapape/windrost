@@ -9,10 +9,10 @@ UEFI and is developed and tested on VirtualBox.
 ![The mi-os desktop with the Start menu open](docs/images/desktop.png)
 
 > [!NOTE]
-> mi-os is an experimental project. It is not a replacement for Windows, it does not enforce user
-> permissions, and it has only been tested in virtual machines. Inside mi-os the interface is still
-> in Spanish, as are most source comments; this documentation and the build tool (`xtask`) are in
-> English.
+> mi-os is an experimental project. It is not a replacement for Windows, its security has
+> not been audited, and it has only been tested in virtual machines. Inside mi-os the interface is
+> still in Spanish, as are most source comments; this documentation and the build tool (`xtask`) are
+> in English.
 
 ## Contents
 
@@ -269,8 +269,9 @@ Registry tests run only inside mi-os, never on the host. [CLAUDE.md](CLAUDE.md) 
   Bluetooth adapters that need a firmware file do not work, and no real one has been tested yet.
 - **Programs:** only 64-bit ones. Direct3D 12 stops at feature level 11_1.
 - **Network:** there is no firewall, and IPv6 has not been tested on a real network.
-- **Security:** there are no user permissions or sandboxing. Every program has full access to the
-  system, so do not use mi-os with sensitive data.
+- **Security:** there is a single user and files have no permissions. Every program has full access to
+  the system unless you open it with fewer rights, and nobody has audited the parts that confine it,
+  so do not use mi-os with sensitive data.
 - **Printing:** only to a PDF file.
 
 The full list is in [Compatibility](docs/compatibility.md#system-limitations).

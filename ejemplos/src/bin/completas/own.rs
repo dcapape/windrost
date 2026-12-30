@@ -311,7 +311,7 @@ unsafe fn tokens() {
         let mut token = 0;
         check(
             "credenciales",
-            done(OpenProcessToken(u64::MAX, 8, &mut token)),
+            done(OpenProcessToken(u64::MAX, 0xF_01FF, &mut token)),
             Ok(()),
         );
         check("para el hilo", done(SetThreadToken(0, token)), Ok(()));

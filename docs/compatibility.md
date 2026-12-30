@@ -47,11 +47,13 @@ behind them, and say so with the error that Windows gives in that case:
 **`advapi32`**
 - There is no credential store (`CredWriteW` fails), no services and no event log. ETW events are
   accepted, but nothing listens to them.
-- Access control lists can be created and read, but mi-os does not enforce them.
+- Access control lists can be created and read, but mi-os does not enforce them. Integrity levels are
+  enforced; see [System limitations](#system-limitations).
 - The old cryptography functions (`Crypt*`) provide hashes and random numbers, but no keys.
 - Loading or saving part of the registry as a file (`RegLoadKeyW`, `RegSaveKeyW`) and
   `InitiateShutdownW` fail with a missing-privilege error.
-- `CreateRestrictedToken` **always fails**. mi-os cannot confine a program, and claiming otherwise
+- `CreateRestrictedToken` only accepts `LUA_TOKEN`, which gives a medium integrity token. It fails
+  when asked to disable or restrict identifiers: mi-os cannot enforce that, and claiming otherwise
   would be misleading.
 
 **`kernel32`**
@@ -82,7 +84,7 @@ behind them, and say so with the error that Windows gives in that case:
 - Gives more priority to the threads that ask for it, but does not reserve processor time for them.
 
 **`authz`**
-- Like `AccessCheck`, it grants everything: mi-os does not enforce permissions.
+- Like `AccessCheck`, it grants everything: mi-os does not enforce access control lists.
 
 **`rpcrt4`**
 - Creates and converts identifiers (`UuidCreate`) and the texts of the addresses
@@ -502,7 +504,24 @@ The [README](../README.md#application-compatibility) has the summary of results.
   `::1`.
 
 **Security**
-- There are no user permissions. Running as administrator is the same as running normally.
+- There is a single user, who is an administrator, and no passwords. FAT32 cannot store the owner or
+  the permissions of a file, so access control lists are not enforced.
+- Programs do have integrity levels, as on Windows, and the kernel enforces them. **All of them run at
+  the high level, without limits, unless they are opened with less**: with
+  [`runas /trustlevel`](user-guide.md#programs-with-fewer-rights) or with a token that has a lower one.
+  What they open inherits the level, which can never go back up.
+  - At the medium level, a program cannot change `C:\Windows`, `C:\Program Files`, the root of `C:` nor
+    the registry. It can still change the files of the user, including programs that the user may
+    open later without limits, so it protects from mistakes rather than from malicious programs.
+  - At the low level, it can only write in `AppData\LocalLow` and `AppData\Local\Temp\Low`. It can
+    still **read** every file and use the network, as on Windows.
+  - Neither of them can change the processes, named objects, pipes or windows of a program of a higher
+    level, read its memory, simulate keys, listen to the keyboard of the others or change the time,
+    the network or the screen.
+- Handles keep the access that was requested, and each operation checks it.
+- Programs and libraries that allow it are loaded at a random address, which changes each time. The
+  kernel is always at the same one.
+- Nobody has audited any of this. There may be ways around it.
 
 **Consoles**
 - Console windows have no menu of their own and a fixed font size.

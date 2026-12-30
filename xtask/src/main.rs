@@ -243,6 +243,7 @@ const PROGRAMS: [(&str, &str); 131] = [
     ("msvcp.exe", TESTS),
     ("avx.exe", TESTS),
     ("trabajos.exe", TESTS),
+    ("confinado.exe", TESTS),
     ("vigilancia.exe", TESTS),
     ("tzutil.exe", SYSTEM),
     ("zona.exe", TESTS),
@@ -266,9 +267,10 @@ const VULKAN_LIBRARY: (&str, &str) = ("vulkan_1.dll", "vulkan-1.dll");
 /// The commands of `ordenes.exe`. They are called as on Windows, except `autoria`, `clear` and
 /// `limpiar`.
 /// Missing are those that mean something else on Unix and coreutils already provides, such as `sort` or `mkdir`.
-const ORDER_NAMES: [&str; 21] = [
+const ORDER_NAMES: [&str; 22] = [
     "autoria", "clear", "cls", "copy", "del", "dir", "erase", "limpiar", "md", "move", "notepad",
-    "rd", "ren", "rename", "taskkill", "tasklist", "taskmgr", "type", "ver", "where", "winget",
+    "rd", "ren", "rename", "runas", "taskkill", "tasklist", "taskmgr", "type", "ver", "where",
+    "winget",
 ];
 
 /// The coreutils commands and the third-party programs. It is one of the last folders in the `PATH`:
@@ -350,6 +352,9 @@ const TYPES_OUTPUT: &str = include_str!("tipos.txt");
 /// The jobs (`CreateJobObject`), compared with what Windows answered.
 const JOBS: &str = "jobs";
 const JOBS_OUTPUT: &str = include_str!("trabajos.txt");
+/// What the programs with fewer rights can and cannot do.
+const CONFINED: &str = "confined";
+const CONFINED_OUTPUT: &str = include_str!("confinado.txt");
 /// `ITextDocument`, compared with what Windows answered.
 const MODEL: &str = "model";
 const MODEL_OUTPUT: &str = include_str!("modelo.txt");
@@ -1695,7 +1700,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 122] = [
+const SCENARIOS: [Scenario; 123] = [
     foreign_disks(FOREIGN_DISKS[0]),
     foreign_disks(FOREIGN_DISKS[1]),
     foreign_disks(FOREIGN_DISKS[2]),
@@ -1771,6 +1776,16 @@ const SCENARIOS: [Scenario; 122] = [
         keys: &[],
         // The rest is checked by `compare_saved`.
         expected: &["frenado: true", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: CONFINED,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\confinado.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        // The rest is checked by `compare_saved`.
+        expected: &["-- fin", PROGRAMS_DONE],
     },
     Scenario {
         name: MODEL,
@@ -4728,6 +4743,9 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     }
     if scenario.name == JOBS {
         compare_saved(folder, JOBS, "trabajos.exe", JOBS_OUTPUT)?;
+    }
+    if scenario.name == CONFINED {
+        compare_saved(folder, CONFINED, "confinado.exe", CONFINED_OUTPUT)?;
     }
     if scenario.name == MODEL {
         compare_saved(

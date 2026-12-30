@@ -9,6 +9,7 @@ use crate::pipe::PipeEnd;
 use crate::port::Port;
 use crate::process::{Process, UserThread};
 use crate::section::Section;
+use crate::security::{self, Token};
 use crate::sound::{Recording, Stream};
 use crate::sync::Mutex;
 use crate::wait::{Event, Mutant, Semaphore, Timer, Waitable};
@@ -17,7 +18,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
-use comun::nt::Status;
+use comun::nt::{Status, rights};
 
 /// Handles for input, output and errors in a new console.
 pub const STANDARD: [u64; 3] = [4, 8, 12];
@@ -51,6 +52,7 @@ pub enum Object {
     /// The message queue of a thread, to wait on it.
     Messages(Arc<Signal>),
     Job(Arc<job::Handle>),
+    Token(Arc<Token>),
     /// Something that sounds.
     Sound(Arc<Stream>),
     Recording(Arc<Recording>),
@@ -69,6 +71,7 @@ impl Object {
             | Self::Section(_)
             | Self::PipeFolder
             | Self::Socket(_)
+            | Self::Token(_)
             | Self::Sound(_)
             | Self::Recording(_)
             | Self::PseudoConsole(_) => {
@@ -103,12 +106,12 @@ impl Object {
 }
 
 /// Named objects, which several processes can share. An object ceases to exist when its last handle
-/// is closed.
-static NAMED: Mutex<BTreeMap<String, Object>> = Mutex::new(BTreeMap::new());
+/// is closed. With the level of whoever created each one.
+static NAMED: Mutex<BTreeMap<String, (Object, u32)>> = Mutex::new(BTreeMap::new());
 
 /// Those that have something to do as soon as their last handle is closed, and that in the other
 /// table would not be closed: a job may terminate its processes, and a section frees its memory.
-static NAMED_LIVE: Mutex<BTreeMap<String, Live>> = Mutex::new(BTreeMap::new());
+static NAMED_LIVE: Mutex<BTreeMap<String, (Live, u32)>> = Mutex::new(BTreeMap::new());
 
 enum Live {
     Job(Weak<job::Handle>),
@@ -131,6 +134,10 @@ impl Live {
         }
     }
 
+    fn with_level((live, level): &(Self, u32)) -> Option<(Object, u32)> {
+        Some((live.open()?, *level))
+    }
+
     fn open(&self) -> Option<Object> {
         match self {
             Self::Job(job) => job.upgrade().map(Object::Job),
@@ -139,21 +146,27 @@ impl Live {
     }
 }
 
-/// Names an object or returns the one that already had the name, and whether it existed.
+/// Names an object or returns the one that already had the name, and whether it existed. Whoever
+/// finds it already made gets all the rights over it, or none.
 pub fn name(name: String, object: Object) -> Result<(Object, bool), Status> {
+    let own = security::level();
+    let existing = |object: Object, owner| {
+        security::grant(&object, rights::GENERIC_ALL, owner)?;
+        Ok((object, true))
+    };
     let mut named = NAMED.lock();
-    named.retain(|_, object| object.is_shared());
+    named.retain(|_, (object, _)| object.is_shared());
     let mut live = NAMED_LIVE.lock();
-    live.retain(|_, one| one.is_open());
+    live.retain(|_, (one, _)| one.is_open());
     if let Some(new) = Live::of(&object) {
         if named.contains_key(&name) {
             return Err(Status::OBJECT_TYPE_MISMATCH);
         }
-        return match live.get(&name).and_then(Live::open) {
-            Some(existing) if existing.same_type(&object) => Ok((existing, true)),
+        return match live.get(&name).and_then(Live::with_level) {
+            Some((found, owner)) if found.same_type(&object) => existing(found, owner),
             Some(_) => Err(Status::OBJECT_TYPE_MISMATCH),
             None => {
-                live.insert(name, new);
+                live.insert(name, (new, own));
                 Ok((object, false))
             }
         };
@@ -162,28 +175,29 @@ pub fn name(name: String, object: Object) -> Result<(Object, bool), Status> {
         return Err(Status::OBJECT_TYPE_MISMATCH);
     }
     match named.get(&name) {
-        Some(existing) if existing.same_type(&object) => Ok((existing.clone(), true)),
+        Some((found, owner)) if found.same_type(&object) => existing(found.clone(), *owner),
         Some(_) => Err(Status::OBJECT_TYPE_MISMATCH),
         None => {
-            named.insert(name, object.clone());
+            named.insert(name, (object.clone(), own));
             Ok((object, false))
         }
     }
 }
 
-/// Looks up a named object of one of the types in `comun::nt::object`.
-pub fn find(name: &str, kind: u32) -> Result<Object, Status> {
+/// Looks up a named object of one of the types in `comun::nt::object`, and the level of whoever
+/// created it.
+pub fn find(name: &str, kind: u32) -> Result<(Object, u32), Status> {
     if matches!(kind, comun::nt::object::JOB | comun::nt::object::SECTION) {
-        let found = NAMED_LIVE.lock().get(name).and_then(Live::open);
+        let found = NAMED_LIVE.lock().get(name).and_then(Live::with_level);
         return match found.ok_or(Status::OBJECT_NAME_NOT_FOUND)? {
-            job @ Object::Job(_) if kind == comun::nt::object::JOB => Ok(job),
-            section @ Object::Section(_) if kind == comun::nt::object::SECTION => Ok(section),
+            job @ (Object::Job(_), _) if kind == comun::nt::object::JOB => Ok(job),
+            section @ (Object::Section(_), _) if kind == comun::nt::object::SECTION => Ok(section),
             _ => Err(Status::OBJECT_TYPE_MISMATCH),
         };
     }
     let mut named = NAMED.lock();
-    named.retain(|_, object| object.is_shared());
-    let object = named.get(name).ok_or(Status::OBJECT_NAME_NOT_FOUND)?;
+    named.retain(|_, (object, _)| object.is_shared());
+    let (object, owner) = named.get(name).ok_or(Status::OBJECT_NAME_NOT_FOUND)?;
     let same = match object {
         Object::Event(_) => kind == comun::nt::object::EVENT,
         Object::Mutant(_) => kind == comun::nt::object::MUTANT,
@@ -191,13 +205,15 @@ pub fn find(name: &str, kind: u32) -> Result<Object, Status> {
         Object::Timer(_) => kind == comun::nt::object::TIMER,
         _ => false,
     };
-    same.then(|| object.clone())
+    same.then(|| (object.clone(), *owner))
         .ok_or(Status::OBJECT_TYPE_MISMATCH)
 }
 
 #[derive(Clone)]
 struct Entry {
     object: Object,
+    /// What can be done with it through this handle.
+    access: u32,
     /// Whether child processes receive it.
     inherit: bool,
 }
@@ -220,6 +236,7 @@ impl HandleTable {
         let entry = |object| {
             Some(Entry {
                 object,
+                access: rights::EVERYTHING,
                 inherit: true,
             })
         };
@@ -282,7 +299,17 @@ impl HandleTable {
         }
     }
 
+    /// For whoever has just created the object, who can do everything with it.
     pub fn insert(&mut self, object: Object, inherit: bool) -> Result<u64, Status> {
+        self.insert_with(object, rights::EVERYTHING, inherit)
+    }
+
+    pub fn insert_with(
+        &mut self,
+        object: Object,
+        access: u32,
+        inherit: bool,
+    ) -> Result<u64, Status> {
         if self.closed {
             return Err(Status::PROCESS_IS_TERMINATING);
         }
@@ -293,7 +320,11 @@ impl HandleTable {
                 self.entries.len() - 1
             }
         };
-        self.entries[index] = Some(Entry { object, inherit });
+        self.entries[index] = Some(Entry {
+            object,
+            access,
+            inherit,
+        });
         Ok((index as u64 + 1) * 4)
     }
 
@@ -305,9 +336,25 @@ impl HandleTable {
             .ok_or(Status::INVALID_HANDLE)
     }
 
+    /// Without looking at what the handle allows: for the types that have no rights, or that check
+    /// them on their own.
     pub fn get(&mut self, handle: u64) -> Result<Object, Status> {
+        Ok(self.get_with(handle)?.0)
+    }
+
+    /// The object and what the handle allows.
+    pub fn get_with(&mut self, handle: u64) -> Result<(Object, u32), Status> {
         let entry = self.slot(handle)?.as_ref().ok_or(Status::INVALID_HANDLE)?;
-        Ok(entry.object.clone())
+        Ok((entry.object.clone(), entry.access))
+    }
+
+    /// The object, if the handle allows all of that.
+    pub fn get_for(&mut self, handle: u64, needed: u32) -> Result<Object, Status> {
+        let (object, access) = self.get_with(handle)?;
+        match access & needed == needed || !security::is_checked(&object) {
+            true => Ok(object),
+            false => Err(Status::ACCESS_DENIED),
+        }
     }
 
     /// Reads and, if requested, changes whether it is inheritable.

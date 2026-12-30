@@ -10,6 +10,7 @@ How to use mi-os once it is running. To build and start it, see
 - [Installing software](#installing-software)
 - [Settings](#settings)
 - [Registry](#registry)
+- [Programs with fewer rights](#programs-with-fewer-rights)
 - [Disk](#disk)
 - [Time zone](#time-zone)
 - [Copying files over SSH](#copying-files-over-ssh)
@@ -138,6 +139,7 @@ return the same exit codes.
 | `md`, `rd` | Create and delete folders; `rd /s /q` deletes their contents too |
 | `type`, `where`, `ver` | Show a file, find a program and show the version |
 | `tasklist`, `taskkill` | List and end processes: `/fo`, `/fi`, `/im`, `/pid`, `/t`. `tasklist /m` shows the DLLs each one has loaded, and `tasklist /m d3d11.dll`, which ones use that DLL |
+| `runas` | Open a program with fewer rights; see [Programs with fewer rights](#programs-with-fewer-rights) |
 | `reg` | Read and change the registry: `query`, `add`, `delete`, `copy`, `compare`, `export`, `import` |
 | `autoria` | Show who created and changed a registry entry. Specific to mi-os; see [Registry](#registry) |
 | `ipconfig` | Show the network cards, and ask for the address again; see [Network](#network) |
@@ -413,6 +415,24 @@ that change. A power cut can lose the last second, except for what a program sav
 `RegFlushKey`. To empty the registry, delete those files while no program is open.
 
 Not supported: permissions on keys, links between keys, `HKEY_CURRENT_CONFIG` and performance data.
+
+## Programs with fewer rights
+
+Programs can do anything unless you open them with fewer rights:
+
+```
+runas /trustlevel:0x20000 program.exe
+runas /trustlevel:0x10000 "program.exe with arguments"
+```
+
+- `0x20000`, basic user: it cannot change Windows, the installed programs, the root of `C:` or the
+  registry. It can change your files.
+- `0x10000`, confined: it can only write in `AppData\LocalLow` and in its temporary folder,
+  `AppData\Local\Temp\Low`. Many programs do not expect this and fail to save their settings.
+
+Both open in a console of their own if they need one. What they open has the same limits, and they
+cannot touch the programs that have more rights. They can still read all your files and use the
+network. `runas /showtrustlevels` lists the levels. There is only one user, so `/user` does not work.
 
 ## Disk
 

@@ -74,6 +74,8 @@ pub extern "system" fn RtlNtStatusToDosError(status: Status) -> u32 {
         Status::SUSPEND_COUNT_EXCEEDED => 156,
         Status::ACCESS_DENIED | Status::FILE_IS_A_DIRECTORY | Status::CANNOT_DELETE => 5,
         Status::DELETE_PENDING => 5,
+        Status::NO_TOKEN => 1008,
+        Status::PRIVILEGE_NOT_HELD => 1314,
         Status::INVALID_HANDLE | Status::OBJECT_TYPE_MISMATCH => 6,
         Status::NO_MEMORY => 8,
         Status::COMMITMENT_LIMIT => 1455,
