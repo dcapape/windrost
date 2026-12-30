@@ -75,7 +75,8 @@ pub fn write_action(action: &Action) -> Vec<u8> {
         Action::Enter { number, .. } => message(kind::ENTER, &[&number.to_le_bytes()]),
         Action::Install(key) => {
             let start = [key.kind as u8, key.number];
-            message(kind::INSTALL, &[&start, &key.key, &key.sequence])
+            let signing = key.signing.as_ref().map_or(&[][..], |signing| signing);
+            message(kind::INSTALL, &[&start, &key.key, &key.sequence, signing])
         }
         Action::Leave => message(kind::LEAVE, &[]),
     }
@@ -136,12 +137,18 @@ fn read_told(kind: u8, body: &[u8]) -> Option<Told> {
         (kind::ENTER, &[low, high]) => Told::Enter(u16::from_le_bytes([low, high])),
         (kind::INSTALL, &[kind, number, ref rest @ ..]) => {
             let kinds = [KeyKind::Pairwise, KeyKind::Group, KeyKind::Management];
-            let (key, sequence) = rest.split_first_chunk::<16>()?;
+            let (key, rest) = rest.split_first_chunk::<16>()?;
+            let (sequence, signing) = rest.split_first_chunk::<6>()?;
+            let signing = match signing {
+                [] => None,
+                _ => Some(signing.try_into().ok()?),
+            };
             Told::Install(Key {
                 kind: *kinds.get(usize::from(kind))?,
                 number,
                 key: *key,
-                sequence: sequence.try_into().ok()?,
+                signing,
+                sequence: *sequence,
             })
         }
         (kind::LEAVE, []) => Told::Leave,

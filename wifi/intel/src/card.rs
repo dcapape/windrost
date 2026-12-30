@@ -3,7 +3,7 @@
 //!
 //! It never interrupts: whoever uses it looks now and then.
 
-use crate::{Failure, Gone, Inside, Result, Slot, find};
+use crate::{Failure, Gone, Kind, Result, Slot, find};
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 use wifi_card::air::header;
@@ -24,7 +24,12 @@ pub mod register {
     pub const RADIO: u32 = 0x09C;
     pub const SHADOWS: u32 = 0x0A8;
     pub const LATENCY: u32 = 0x0D4;
+    pub const LATENCY_SAID: u32 = 0x0DC;
     pub const LINK_MORE: u32 = 0x100;
+    /// Where the new family looks for its table and its loader, and how long the loader is.
+    pub const NEW_TABLE: u32 = 0x118;
+    pub const LOADER: u32 = 0x120;
+    pub const LOADER_SIZE: u32 = 0x128;
     pub const THRESHOLD: u32 = 0x240;
     pub const LINK_POWER: u32 = 0x250;
     /// Its address, which is in two places: the first one is what is used if the other says nothing.
@@ -41,6 +46,8 @@ pub mod register {
     pub const READ: u32 = 0x450;
     pub const SENT: u32 = 0x460;
     pub const OFFERED: u32 = 0x1C80;
+    /// What has happened, as it is said to a computer that is called in another way.
+    pub const HAPPENED_APART: u32 = 0x2808;
 }
 
 /// The bits of [`register::STATE`].
@@ -61,7 +68,7 @@ pub mod happened {
 }
 
 /// How much there is of registers.
-pub const REGISTERS: u64 = 0x2000;
+pub const REGISTERS: u64 = 0x3000;
 /// How much memory is shared, in a row, and what its address has to be a multiple of.
 pub const MEMORY: usize = 0x47_0000;
 pub const ALIGNMENT: usize = 4096;
@@ -70,12 +77,16 @@ pub const ALIGNMENT: usize = 4096;
 pub mod place {
     /// What the card reads first, which says where the rest is.
     pub const TABLE: usize = 0;
-    pub const OFFERED: usize = 0x1000;
-    pub const ARRIVED: usize = 0x2000;
-    pub const TURN: usize = 0x2800;
-    pub const SIZES: usize = 0x2A00;
+    /// What the card of the new family writes about itself, which nobody reads.
+    pub const ABOUT: usize = 0x1000;
+    pub const TURN: usize = 0x2000;
+    pub const SIZES: usize = 0x2800;
     /// There is only one order at a time.
     pub const ORDER: usize = 0x3000;
+    pub const OFFERED: usize = 0x4000;
+    /// Where the table of the new family says that the rest is.
+    pub const MORE: usize = 0x6000;
+    pub const ARRIVED: usize = 0x8000;
     pub const ORDERS: usize = 0x1_0000;
     pub const FRAMES: usize = 0x2_0000;
     pub const FRAME: usize = 0x3_0000;
@@ -87,6 +98,10 @@ pub mod place {
 /// arrives.
 pub const SENDS: u32 = 256;
 pub const ARRIVES: u32 = 512;
+/// How long each place of the ring of what has arrived is, at most, and how much there is for the
+/// sizes of the frames.
+const LONGEST_ARRIVED: usize = 32;
+const SIZES: usize = 2048;
 const NOTE: usize = 256;
 const LONGEST_ORDER: usize = 4096;
 const LONGEST_FRAME: usize = 2048;
@@ -121,12 +136,16 @@ impl Packet {
 
 pub struct Card<S> {
     pub slot: S,
-    pub inside: Option<Inside>,
+    pub kind: Kind,
     /// The bus wants to know how long each thing may wait.
     pub has_latency: bool,
     pub heard: VecDeque<Packet>,
     ordered: u32,
     arrived: u32,
+    /// The next piece is the rest of something that did not fit in the one before.
+    is_cut: bool,
+    /// Where nothing else is in the shared memory, once its program is there.
+    pub free: usize,
     /// The queue of the frames, while there is one, up to which one they have been handed over and up
     /// to which one it has finished with them.
     queue: Option<u16>,
@@ -144,11 +163,13 @@ impl<S: Slot> Card<S> {
         const INTEL: u16 = 0x8086;
         Self {
             slot,
-            inside: find(INTEL, product).flatten(),
+            kind: find(INTEL, product).unwrap_or_default(),
             has_latency,
             heard: VecDeque::new(),
             ordered: 0,
             arrived: 0,
+            is_cut: false,
+            free: place::PROGRAM,
             queue: None,
             sent: 0,
             done: 0,
@@ -209,18 +230,23 @@ impl<S: Slot> Card<S> {
 
     /// A register from further inside.
     pub fn read_inside(&mut self, register: u32) -> u32 {
-        self.slot.write(register::READ_AT, Self::inside(register));
+        self.slot.write(register::READ_AT, self.inside(register));
         self.slot.read(register::READ)
     }
 
     pub fn write_inside(&mut self, register: u32, value: u32) {
-        self.slot.write(register::WRITE_AT, Self::inside(register));
+        self.slot.write(register::WRITE_AT, self.inside(register));
         self.slot.write(register::WRITTEN, value);
     }
 
-    fn inside(register: u32) -> u32 {
+    fn inside(&self, register: u32) -> u32 {
         const WHOLE: u32 = 0b11 << 24;
-        register & 0xF_FFFF | WHOLE
+        let mask = if self.kind.is_new {
+            0xFF_FFFF
+        } else {
+            0xF_FFFF
+        };
+        register & mask | WHOLE
     }
 
     pub fn address(&self, place: usize) -> u32 {
@@ -232,7 +258,7 @@ impl<S: Slot> Card<S> {
         for at in 0..ARRIVES {
             self.offer(at, at);
         }
-        let ring = [0; ARRIVES as usize * 4];
+        let ring = [0; ARRIVES as usize * LONGEST_ARRIVED];
         self.slot.store(place::ARRIVED, &ring);
         self.slot.store(place::TURN, &[0; 16]);
         for ring in [place::ORDERS, place::FRAMES] {
@@ -240,7 +266,7 @@ impl<S: Slot> Card<S> {
                 self.slot.store(ring + at * NOTE, &[0; NOTE]);
             }
         }
-        (self.ordered, self.arrived) = (0, 0);
+        (self.ordered, self.arrived, self.is_cut) = (0, 0, false);
         self.heard.clear();
         self.close_queue();
     }
@@ -249,11 +275,18 @@ impl<S: Slot> Card<S> {
     fn offer(&mut self, at: u32, piece: u32) {
         let own = place::PIECE + piece as usize * PIECE;
         self.slot.set_word(own, NO_MORE);
-        let note = place::OFFERED + at as usize * 8;
         // It says by its number which one it has used.
-        let address = self.address(own) | (piece + 1);
-        self.slot.set_word(note, address);
-        self.slot.set_word(note + 4, 0);
+        let (address, number) = (self.address(own), piece + 1);
+        if self.kind.is_new {
+            let note = place::OFFERED + at as usize * 16;
+            for (which, word) in [number, 0, address, 0].into_iter().enumerate() {
+                self.slot.set_word(note + which * 4, word);
+            }
+        } else {
+            let note = place::OFFERED + at as usize * 8;
+            self.slot.set_word(note, address | number);
+            self.slot.set_word(note + 4, 0);
+        }
     }
 
     /// Its program has just begun: it can already use the pieces.
@@ -271,12 +304,25 @@ impl<S: Slot> Card<S> {
         if turn == at {
             return Ok(false);
         }
-        let number = self.slot.word(place::ARRIVED + at as usize * 4) & COUNT;
+        // What does not fit in a piece goes on in the next one, and nothing that is used here is so
+        // long.
+        const GOES_ON: u32 = 1 << 16;
+        let (number, goes_on) = if self.kind.is_new {
+            let note = place::ARRIVED + at as usize * LONGEST_ARRIVED + 4;
+            let about = self.slot.word(note);
+            (about & 0xFFFF, about & GOES_ON != 0)
+        } else {
+            let note = place::ARRIVED + at as usize * 4;
+            (self.slot.word(note) & COUNT, false)
+        };
         let piece = number.wrapping_sub(1);
         if piece >= ARRIVES {
             return Err(Failure::Nonsense);
         }
-        self.take_apart(place::PIECE + piece as usize * PIECE);
+        let was_cut = core::mem::replace(&mut self.is_cut, goes_on);
+        if !was_cut && !goes_on {
+            self.take_apart(place::PIECE + piece as usize * PIECE);
+        }
         self.offer(at, piece);
         self.arrived = (at + 1) % ARRIVES;
         self.slot.write(register::OFFERED, at & !7);
@@ -321,6 +367,10 @@ impl<S: Slot> Card<S> {
                     }
                 }
                 _ => self.heard.push_back(packet),
+            }
+            // The new family never puts anything else in the same piece.
+            if self.kind.is_new {
+                break;
             }
         }
     }
@@ -405,6 +455,12 @@ impl<S: Slot> Card<S> {
         })
     }
 
+    /// After how many the count of what is sent starts again. The new family counts on, although its
+    /// rings are as long as those of the other one.
+    fn lap(&self) -> u32 {
+        if self.kind.is_new { 1 << 16 } else { SENDS }
+    }
+
     /// Tells it to do something, and returns what it answers.
     pub fn order(&mut self, group: u8, code: u8, data: &[u8]) -> Result<Vec<u8>> {
         const PATIENCE: u64 = 2000;
@@ -415,13 +471,13 @@ impl<S: Slot> Card<S> {
         if size > LONGEST_ORDER {
             return Err(Failure::Nonsense);
         }
-        let at = self.ordered;
+        let at = self.ordered % SENDS;
         let [low, high] = (data.len() as u16).to_le_bytes();
         let header = [code, group, at as u8, QUEUE as u8, low, high, 0, 0];
         self.slot.store(place::ORDER, &header);
         self.slot.store(place::ORDER + ORDER_HEADER, data);
         self.write_note(place::ORDERS, at, place::ORDER, &[size]);
-        self.ordered = (at + 1) % SENDS;
+        self.ordered = (self.ordered + 1) % self.lap();
         self.slot.write(register::SENT, QUEUE << 16 | self.ordered);
         let answer = self.wait_for(PATIENCE, |packet| {
             packet.answers == Some(at as u8)
@@ -460,7 +516,7 @@ impl<S: Slot> Card<S> {
 
     /// From now on the frames go through this queue, which starts there.
     pub fn open_queue(&mut self, queue: u16, start: u16) {
-        let start = u32::from(start) % SENDS;
+        let start = u32::from(start) % self.lap();
         self.queue = Some(queue);
         (self.sent, self.done) = (start, start);
         self.had_room = self.slot.now();
@@ -468,8 +524,7 @@ impl<S: Slot> Card<S> {
 
     pub fn close_queue(&mut self) {
         self.queue = None;
-        self.slot
-            .store(place::SIZES, &[0; (SENDS as usize + 64) * 2]);
+        self.slot.store(place::SIZES, &[0; SIZES]);
     }
 
     /// It says up to where it has finished, whether they have arrived or not.
@@ -478,19 +533,20 @@ impl<S: Slot> Card<S> {
         let Some(up_to) = answer.get(UP_TO..UP_TO + 4) else {
             return;
         };
-        let up_to = u32::from_le_bytes([up_to[0], up_to[1], up_to[2], up_to[3]]) % SENDS;
-        let from = |at: u32| (at + SENDS - self.done) % SENDS;
+        let lap = self.lap();
+        let up_to = u32::from_le_bytes([up_to[0], up_to[1], up_to[2], up_to[3]]) % lap;
+        let from = |at: u32| (at + lap - self.done) % lap;
         if from(up_to) > from(self.sent) {
             return;
         }
         while self.done != up_to {
             self.set_size(self.done, 0);
-            self.done = (self.done + 1) % SENDS;
+            self.done = (self.done + 1) % lap;
         }
     }
 
     fn set_size(&mut self, at: u32, size: u16) {
-        let place = place::SIZES + at as usize * 2;
+        let place = place::SIZES + (at % SENDS) as usize * 2;
         self.slot.store(place, &size.to_le_bytes());
     }
 
@@ -501,9 +557,10 @@ impl<S: Slot> Card<S> {
         const TOO_LONG: u64 = 10_000;
         /// A full ring would be like an empty one.
         const MOST: u32 = SENDS - 32;
+        let lap = self.lap();
         let result = self.wait(PATIENCE, |card| {
             loop {
-                if (card.sent + SENDS - card.done) % SENDS < MOST {
+                if (card.sent + lap - card.done) % lap < MOST {
                     return Ok(Some(()));
                 }
                 if !card.collect()? {
@@ -524,7 +581,7 @@ impl<S: Slot> Card<S> {
     }
 
     /// Sends a frame, with what is said of it.
-    pub fn send(&mut self, about: &[u8; 20], frame: &[u8]) -> Result<()> {
+    pub fn send(&mut self, about: &[u8], frame: &[u8]) -> Result<()> {
         const HEADER: usize = 4;
         let before = HEADER + about.len();
         let (Some(queue), Some(header)) = (self.queue, header(frame)) else {
@@ -539,7 +596,7 @@ impl<S: Slot> Card<S> {
         if before + filled + body.len() > LONGEST_FRAME || !self.make_room()? {
             return Ok(());
         }
-        let at = self.sent;
+        let at = self.sent % SENDS;
         let own = place::FRAME + at as usize * LONGEST_FRAME;
         self.slot
             .store(own, &[code::SEND, 0, at as u8, queue as u8]);
@@ -555,8 +612,13 @@ impl<S: Slot> Card<S> {
         const BLOCK: usize = 64;
         let parts = 2 + usize::from(!body.is_empty());
         let blocks = (2 + 10 * parts).div_ceil(BLOCK) - 1;
-        self.set_size(at, (frame.len().div_ceil(4) | blocks << 12) as u16);
-        self.sent = (at + 1) % SENDS;
+        // The new family counts bytes, and the other one groups of four.
+        let size = match self.kind.is_new {
+            true => frame.len() | blocks << 14,
+            false => frame.len().div_ceil(4) | blocks << 12,
+        };
+        self.set_size(at, size as u16);
+        self.sent = (self.sent + 1) % self.lap();
         let which = u32::from(queue) << 16 | self.sent;
         self.slot.write(register::SENT, which);
         Ok(())

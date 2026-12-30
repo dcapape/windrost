@@ -3,7 +3,7 @@
 use wifi::security::{Kind, Method};
 use wifi::station::{Action, Event, Heard, Key, KeyKind, Reason, State, Station, Way};
 use wifi::{Band, Channel, Mac};
-use wifi_keys::access_point::{AccessPoint, Sent};
+use wifi_keys::access_point::{AccessPoint, OLD_SIGNING, Sent};
 use wifi_keys::guest::{Failure, Guest, Order};
 use wifi_keys::handshake::Shared;
 
@@ -195,6 +195,7 @@ fn with_a_password() {
                 let group = Shared {
                     number: 2,
                     key: [0x22; 16],
+                    signing: None,
                     sequence: [0; 6],
                 };
                 // The one of the orders is the same as before, and is not given again.
@@ -207,6 +208,21 @@ fn with_a_password() {
             }
         }
     }
+}
+
+/// As many of the routers that the companies give: AES for each one, and TKIP for everyone.
+#[test]
+fn with_an_old_key_for_everyone() {
+    let mut world = World::new(Some(Method::Password));
+    world.point.has_old_group = true;
+    world.find();
+    let kind = world.station.networks()[0].kind;
+    assert_eq!(kind, Kind::Password(Method::Password));
+    world.join(PASSWORD);
+    assert_eq!(world.station.state(), State::Connected);
+    let signing: Vec<_> = world.keys.iter().map(|key| key.signing).collect();
+    assert_eq!(signing, [None, Some(OLD_SIGNING)]);
+    world.check_data();
 }
 
 #[test]

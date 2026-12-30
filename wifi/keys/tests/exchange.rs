@@ -34,6 +34,7 @@ fn group(number: u8, fill: u8) -> Shared {
     Shared {
         number,
         key: [fill; 16],
+        signing: None,
         sequence: [fill, 0, 0, 0, 0, 0],
     }
 }
@@ -103,6 +104,47 @@ fn four_messages() {
         assert!(network.receive(&changed.answer.unwrap()));
         let again = network.change(group(2, 0x22)).unwrap();
         assert!(own.receive(&again).unwrap().install.is_empty());
+    }
+}
+
+/// The key of everyone has to be of the kind that the network has announced.
+#[test]
+fn an_old_key_for_everyone() {
+    const OLD: [u8; 8] = [48, 6, 1, 0, 0x00, 0x0F, 0xAC, 2];
+    let main = number();
+    let old_group = || Shared {
+        signing: Some([0x99; 16]),
+        ..group(1, 0x11)
+    };
+    for (announces_old, has_old) in [(true, true), (true, false), (false, true)] {
+        let (_, mut network) = start(Method::Password, &main, &main);
+        let announced = if announces_old { &OLD[..] } else { &ANNOUNCED };
+        let agreed = Agreed {
+            method: Method::Password,
+            main,
+            own: OWN,
+            network: NETWORK,
+            asked: ASKED.into(),
+            announced: announced.into(),
+            announced_more: None,
+        };
+        let mut own = Handshake::new(agreed, number());
+        network.announced = announced.into();
+        if has_old {
+            network.group = old_group();
+        }
+        let second = own.receive(&network.first()).unwrap().answer.unwrap();
+        assert!(network.receive(&second));
+        let result = own.receive(&network.third().unwrap());
+        if announces_old != has_old {
+            assert_eq!(result, Err(Failure::Kind));
+            continue;
+        }
+        let expected = [
+            Install::Pairwise(network.keys.unwrap().data),
+            Install::Group(old_group()),
+        ];
+        assert_eq!(result.unwrap().install, expected);
     }
 }
 

@@ -520,6 +520,7 @@ pub fn control(action: u32, value: u64, data: &[u8]) -> Result {
                 kind: *kind.ok_or(Status::INVALID_PARAMETER)?,
                 number: key.number,
                 key: key.key,
+                signing: (key.is_old != 0).then_some(key.signing),
                 sequence: key.sequence,
             });
         }

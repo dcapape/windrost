@@ -286,6 +286,8 @@ impl Card for Radio {
                     number: key.number,
                     key: key.key,
                     sequence: key.sequence,
+                    is_old: key.signing.is_some().into(),
+                    signing: key.signing.unwrap_or_default(),
                 };
                 control(nt::INSTALL, 0, bytes_of(&key))
             }

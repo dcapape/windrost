@@ -31,6 +31,16 @@ const READ: u32 = 0x450;
 const SENT: u32 = 0x460;
 const OFFERED: u32 = 0x1C80;
 
+/// Those of the new family.
+const NEW_TABLE: u32 = 0x118;
+const LOADER: u32 = 0x120;
+const LOADER_SIZE: u32 = 0x128;
+const LATENCY_SAID: u32 = 0x0DC;
+const HAPPENED_APART: u32 = 0x2808;
+const NEW_RUN: u32 = 0x03D0_5C44;
+const NEW_CALL: u32 = 0x03D0_5C04;
+const NEW_RINGS_STATE: u32 = 0x03D0_7824;
+
 /// Those from further inside, as they are asked for.
 pub const RUN: u32 = 0x0300_5C44;
 pub const KEEPS: u32 = 0x0300_3440;
@@ -49,6 +59,27 @@ pub fn word(data: &[u8], at: usize) -> u32 {
 pub fn half(data: &[u8], at: usize) -> u16 {
     u16::from_le_bytes(data[at..at + 2].try_into().unwrap())
 }
+
+/// The tests that both families have in common are gone through twice, and this says which one it is.
+pub fn is_new() -> bool {
+    env!("CARGO_CRATE_NAME") == "new_family"
+}
+
+/// The product of the one that is whole in its slot.
+pub fn whole() -> u16 {
+    if is_new() { 0x2725 } else { 0x2723 }
+}
+
+/// Those of the new family that are written in another way, or that are not in the other one.
+const NEW_VERSIONS: [(u8, u8, u8, u8); 7] = [
+    (0x0, 0xC1, 99, 5),
+    (0x1, 0x08, 3, 0),
+    (0x1, 0x17, 3, 0),
+    (0x1, 0x1C, 10, 7),
+    (0x1, 0x1D, 2, 2),
+    (0x1, 0xC8, 1, 6),
+    (0xC, 0xFE, 99, 1),
+];
 
 /// The versions that the real files have.
 const VERSIONS: [(u8, u8, u8, u8); 32] = [
@@ -87,14 +118,17 @@ const VERSIONS: [(u8, u8, u8, u8); 32] = [
 ];
 
 /// How long each order is, for those that are used.
-const SIZES: [(u8, u8, usize); 30] = [
+const SIZES: [(u8, u8, usize); 33] = [
     (0x1, 0x08, 32),
     (0x1, 0x0C, 12),
     (0x1, 0x0D, 1940),
     (0x1, 0x0E, 8),
+    (0x1, 0x17, 76),
     (0x1, 0x18, 48),
     (0x1, 0x19, 4),
+    (0x1, 0x1D, 24),
     (0x1, 0x1E, 8),
+    (0x1, 0x1F, 52),
     (0x1, 0x28, 148),
     (0x1, 0x2B, 28),
     (0x1, 0x6A, 28),
@@ -142,7 +176,45 @@ pub fn part(file: &mut Vec<u8>, kind: u32, body: &[u8]) {
     file.resize(file.len().next_multiple_of(4), 0);
 }
 
+/// What is run first in the new family.
+pub fn loader() -> Vec<u8> {
+    (0..5001).map(|at| (at * 3 + 1) as u8).collect()
+}
+
+/// What is said of the radio of several cards: that of the first one is not for this chip, and the
+/// second one is, but for another maker of computers.
+pub fn radio_file() -> Vec<u8> {
+    let mut file = Vec::new();
+    let mut one = |allowed: [u32; 3], chips: &[[u16; 2]], what: &[&[u8]]| {
+        part(&mut file, 64, &allowed.map(u32::to_le_bytes).concat());
+        part(&mut file, 65, b"more");
+        for chip in chips {
+            part(&mut file, 58, &chip.map(u16::to_le_bytes).concat());
+        }
+        for what in what {
+            part(&mut file, 19, &[&[1, 2, 3, 4], *what].concat());
+        }
+        part(&mut file, 19, &0xDDDD_EEEE_u32.to_le_bytes());
+    };
+    one(ALLOWED, &[[0x37, 0x10D]], &[b"another chip"]);
+    one([1, 2, 4], &[[0x42, 0x10D]], &[b"another one"]);
+    one(
+        ALLOWED,
+        &[[0x37, 0x10D], [0x42, 0x10D]],
+        &[b"it is ", b"this one"],
+    );
+    one(ALLOWED, &[[0x42, 0x10D]], &[b"too late"]);
+    file
+}
+
+/// What it says that it is allowed to be.
+pub const ALLOWED: [u32; 3] = [1, 2, 3];
+
 pub fn file_with(change: impl Fn(&mut (u8, u8, u8, u8))) -> Vec<u8> {
+    file_of(is_new(), change)
+}
+
+pub fn file_of(is_new: bool, change: impl Fn(&mut (u8, u8, u8, u8))) -> Vec<u8> {
     let mut file = vec![0; 4];
     file.extend(0x0A4C_5749_u32.to_le_bytes());
     file.resize(88, 0);
@@ -153,8 +225,24 @@ pub fn file_with(change: impl Fn(&mut (u8, u8, u8, u8))) -> Vec<u8> {
         22,
         &[0, 0x51, 0x52].map(u32::to_le_bytes).concat(),
     );
+    part(&mut file, 30, &[0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF]);
+    part(&mut file, 30, &[1, 0, 0, 0, 0xEE, 0xFA, 0x7F, 0xBF]);
+    if is_new {
+        part(&mut file, 52, &loader());
+    }
     let mut versions = Vec::new();
-    for mut one in VERSIONS {
+    let mut all = Vec::from(VERSIONS);
+    if is_new {
+        let is_other = |one: &(u8, u8, u8, u8)| {
+            [(5, 0x17), (5, 0x18)].contains(&(one.0, one.1))
+                || NEW_VERSIONS
+                    .iter()
+                    .any(|new| (new.0, new.1) == (one.0, one.1))
+        };
+        all.retain(|one| !is_other(one));
+        all.extend(NEW_VERSIONS);
+    }
+    for mut one in all {
         change(&mut one);
         versions.extend([one.1, one.0, one.2, one.3]);
     }
@@ -205,6 +293,7 @@ pub struct Queue {
 
 #[derive(Default)]
 pub struct Fake {
+    is_new: bool,
     pub registers: HashMap<u32, u32>,
     pub inside: HashMap<u32, u32>,
     pub now: u64,
@@ -220,6 +309,14 @@ pub struct Fake {
     pub fails_to_start: u32,
     /// Its program is a real one, and it is only counted.
     pub is_real: bool,
+    /// What it is allowed to be, and what it has been told of its radio, if it has already been told to
+    /// go on.
+    pub allowed_to_be: [u32; 3],
+    pub radio: Option<Vec<u8>>,
+    waits: bool,
+    /// It does not say that it has its loader, which it is asked all the time.
+    pub hides_loader: bool,
+    pub asked: u32,
     pub sections: [usize; 3],
 
     program: Program,
@@ -227,6 +324,7 @@ pub struct Fake {
     rings: Rings,
     /// The pieces that it has and has not used, by their number and where they are.
     pieces: VecDeque<(u32, u32)>,
+    pub has_own_memory: bool,
     /// It uses the last one that it has been given, and not the first one.
     pub is_messy: bool,
     /// It puts several things in each piece.
@@ -262,8 +360,9 @@ pub struct Fake {
 }
 
 impl Fake {
-    fn new() -> Self {
+    fn new(is_new: bool) -> Self {
         let mut fake = Self {
+            is_new,
             // The two bands, 802.11n, and what it knows of the laws.
             about: 0b111,
             allowed: (1..=13)
@@ -281,8 +380,8 @@ impl Fake {
             (0x100, 0),
             (0x240, 0),
             (0x250, 0),
-            (REVISION, 0x341),
-            (RADIO, 0x10A << 12),
+            (REVISION, if is_new { 0x420 } else { 0x341 }),
+            (RADIO, if is_new { 0x10D } else { 0x10A } << 12),
             // It has not been given another address.
             (0x388, 0),
             (0x38C, 0),
@@ -290,9 +389,17 @@ impl Fake {
             (0x384, 0x0000_4455),
         ];
         fake.registers.extend(registers);
-        let inside = [(KEEPS, 0), (PROTECTION, 0), (0x0300_3458, 0)];
-        fake.inside.extend(inside);
+        // The new one is not asked about any of this.
+        if !is_new {
+            let inside = [(KEEPS, 0), (PROTECTION, 0), (0x0300_3458, 0)];
+            fake.inside.extend(inside);
+        }
         fake
+    }
+
+    /// After how many its counts of what is sent start again.
+    fn lap(&self) -> u32 {
+        if self.is_new { 1 << 16 } else { PLACES }
     }
 
     /// It says something on its own.
@@ -314,15 +421,21 @@ impl Fake {
     /// A frame that has arrived, with what is said of it: whether it is filled or comes with others,
     /// which one of them it is, how it was encrypted, the signal and the channel.
     pub fn hear(&mut self, heard: &Heard, frame: &[u8]) {
-        let mut about = vec![0xEE; 48];
+        let (size, signal, time) = if self.is_new {
+            (64, 40, 44)
+        } else {
+            (48, 32, 36)
+        };
+        let mut about = vec![0xEE; size];
         let size = frame.len() as u16;
         about[..2].copy_from_slice(&size.to_le_bytes());
         about[2] = heard.checks << 4;
         about[3] = heard.flags;
         about[4] = heard.which;
         about[12..16].copy_from_slice(&heard.state.to_le_bytes());
-        about[32..35].copy_from_slice(&[heard.signal[0], heard.signal[1], heard.channel]);
-        about[36..40].copy_from_slice(&heard.at.to_le_bytes());
+        let [first, second] = heard.signal;
+        about[signal..signal + 3].copy_from_slice(&[first, second, heard.channel]);
+        about[time..time + 4].copy_from_slice(&heard.at.to_le_bytes());
         about.extend(frame);
         self.say(0, 0xC1, &about);
     }
@@ -367,6 +480,17 @@ impl Fake {
         (self.queue, self.search) = (None, None);
         (self.is_together_with, self.is_staying) = (false, false);
         self.keys.clear();
+        (self.waits, self.radio, self.asked) = (false, None, 0);
+    }
+
+    /// Opens the queue of the frames, and says which one it is and where it starts.
+    fn open(&mut self, notes: u32, sizes: u32) -> Vec<u8> {
+        assert!(self.peer.is_some() && self.queue.is_none());
+        assert_eq!((sizes % 64, notes % 256), (0, 0));
+        let turn = self.starts_at;
+        self.queue = Some(Queue { notes, sizes, turn });
+        let [low, high] = (turn as u16).to_le_bytes();
+        vec![1, 0, 0, 0, low, high, 0, 0]
     }
 
     /// What it answers to each order.
@@ -391,6 +515,7 @@ impl Fake {
         match (group, code) {
             (2, 3) => {
                 assert_eq!(data, [2, 0, 0, 0]);
+                assert!(!self.waits);
                 self.program = Program::Begun;
             }
             (0xC, 0) => {
@@ -447,16 +572,52 @@ impl Fake {
                     [0, 16, 0, 0, 0, 16, 0, 0]
                 );
             }
+            (5, 0x17 | 0x18) if self.is_new => panic!("it has others"),
+            (1, 0x17 | 0x1D | 0x1F) if !self.is_new => panic!("it has others"),
+            (1, 0x1D) => {
+                // Only for the access point.
+                assert_eq!(data[..2], [0, 15]);
+                if half(data, 2) == 0 {
+                    assert_eq!(data[4..], [0; 20]);
+                    assert!(self.queue.take().is_some());
+                    return vec![0; 8];
+                }
+                assert_eq!([half(data, 2), half(data, 4), half(data, 6)], [1, 5, 0]);
+                assert_eq!([word(data, 12), word(data, 20)], [0; 2]);
+                return self.open(word(data, 16), word(data, 8));
+            }
+            // They are kept as the other family is told them, to look at them in the same way.
+            (1, 0x17) => {
+                assert!(self.peer.is_some());
+                let how = u32::from(half(data, 2));
+                let which = how >> 8 & 3;
+                // Only that of everyone can be of TKIP.
+                let cipher = how & 7;
+                assert!(cipher == 2 || cipher == 3 && how >> 14 & 1 == 1);
+                assert_eq!(how & 0x3CF8, 1 << 3);
+                let is_for_all = how >> 14 & 1;
+                assert_eq!(data[..2], [0, is_for_all as u8]);
+                assert!(data[36..52].iter().all(|&one| one == 0));
+                assert!(data[68..].iter().all(|&one| one == 0));
+                assert!(cipher == 3 || data[52..68] == [0; 16]);
+                let kind = cipher | is_for_all << 6 | (how >> 15) << 5;
+                self.keys.insert(
+                    (kind, which),
+                    [&data[4..36], &data[52..68], &[0; 16]].concat(),
+                );
+                return number(DONE);
+            }
+            (1, 0x1F) => {
+                assert!(self.peer.is_some());
+                assert_eq!((word(data, 0), word(data, 40)), (2, 0));
+                let key = [&data[4..36], &[0; 16], &data[44..52], &[0; 8]].concat();
+                self.keys.insert((2 | 1 << 6 | 1 << 5, word(data, 36)), key);
+            }
             (5, 0x17) if word(data, 0) == 0 => {
-                assert!(self.peer.is_some() && self.queue.is_none());
                 assert_eq!([word(data, 4), word(data, 8), word(data, 12)], [1, 15, 0]);
                 assert_eq!([word(data, 16), word(data, 24), word(data, 32)], [5, 0, 0]);
                 let (sizes, notes) = (word(data, 20), word(data, 28));
-                assert_eq!((sizes % 64, notes % 256), (0, 0));
-                let turn = self.starts_at;
-                self.queue = Some(Queue { notes, sizes, turn });
-                let [low, high] = (turn as u16).to_le_bytes();
-                return vec![1, 0, 0, 0, low, high, 0, 0];
+                return self.open(notes, sizes);
             }
             (5, 0x17) => {
                 assert_eq!([word(data, 0), word(data, 4), word(data, 8)], [1, 1, 15]);
@@ -513,6 +674,8 @@ impl Fake {
         self.allowed.retain(|&number| number != 7);
         let flags = self.flags();
         let mut all = vec![0; 16];
+        // The new one also says those of the third band, after these.
+        let flags = [&flags[..], &vec![1; if self.is_new { 59 } else { 0 }]].concat();
         all.extend((flags.len() as u32).to_le_bytes());
         flags.iter().for_each(|one| all.extend(one.to_le_bytes()));
         all
@@ -552,6 +715,14 @@ impl Default for Heard {
     }
 }
 
+/// Where each ring is, and which piece is the next one that it is going to use.
+struct Used {
+    offered: usize,
+    arrived: usize,
+    turn: usize,
+    orders: usize,
+}
+
 pub struct Board {
     pub fake: Rc<RefCell<Fake>>,
     memory: Vec<u8>,
@@ -584,12 +755,136 @@ impl Board {
 
     fn table(&self) -> usize {
         let fake = self.fake.borrow();
-        assert_eq!(fake.registers[&(TABLE + 4)], 0);
-        Self::at(fake.registers[&TABLE])
+        let table = if fake.is_new { NEW_TABLE } else { TABLE };
+        assert_eq!(fake.registers[&(table + 4)], 0);
+        Self::at(fake.registers[&table])
+    }
+
+    fn used(&self) -> Used {
+        let table = self.table();
+        let at = |at: usize| Self::at(self.long(at));
+        if self.fake.borrow().is_new {
+            return Used {
+                offered: at(at(table + 88) + 48),
+                arrived: at(table + 60),
+                turn: at(table + 16),
+                orders: at(table + 52),
+            };
+        }
+        Used {
+            offered: at(table + 24),
+            arrived: at(table + 32),
+            turn: at(table + 40),
+            orders: at(table + 48),
+        }
+    }
+
+    /// The new one reads first its loader, and that one the rest.
+    fn run_new(&mut self) {
+        let table = self.table();
+        let registers = self.fake().registers.clone();
+        assert_eq!(registers[&HOW] >> 1 & 1, 1);
+        assert_eq!(registers[&(LOADER + 4)], 0);
+        let (own, size) = (
+            Self::at(registers[&LOADER]),
+            registers[&LOADER_SIZE] as usize,
+        );
+        let is_real = self.fake().is_real;
+        assert!(is_real || self.memory[own..own + size] == loader());
+        assert_eq!(
+            [word(&self.memory, table), word(&self.memory, table + 4)],
+            [0; 2]
+        );
+        assert_eq!(word(&self.memory, table + 40), 0);
+        // 256 orders and 512 pieces.
+        assert_eq!(word(&self.memory, table + 68), 5 | 9 << 16);
+        assert!(
+            self.memory[table + 72..table + 88]
+                .iter()
+                .all(|&one| one == 0)
+        );
+        assert_eq!(word(&self.memory, table + 96), 1660);
+        let about = Self::at(self.long(table + 8));
+        assert!(self.memory[about..about + 4096].iter().all(|&one| one == 0));
+        assert_eq!(Self::at(self.long(table + 24)), about + 2048);
+        assert_eq!(Self::at(self.long(table + 32)), about + 3072);
+        let used = self.used();
+        for (address, by) in [
+            (used.offered, 256),
+            (used.arrived, 256),
+            (used.turn, 16),
+            (used.orders, 256),
+        ] {
+            assert_eq!(address % by, 0);
+        }
+        assert_eq!(word(&self.memory, used.turn), 0);
+
+        let more = Self::at(self.long(table + 88));
+        let how = [0, 4].map(|at| word(&self.memory, more + at));
+        assert_eq!(how, [registers[&REVISION] & 0xFFFF, 415]);
+        let has_own = self.fake().has_own_memory;
+        let expected = 1 << 16 | 1 << 17 | 3 << 18 | u32::from(has_own) << 1;
+        assert_eq!(word(&self.memory, more + 8), expected);
+        for at in (12..48).chain(56..124).step_by(4) {
+            assert_eq!(word(&self.memory, more + at), 0, "{at}");
+        }
+        self.check_program(more, [636, 124, 1148]);
+    }
+
+    /// Its parts, one after another, and nothing after the last one.
+    fn check_program(&mut self, table: usize, lists: [usize; 3]) {
+        let is_real = self.fake().is_real;
+        let expected = program();
+        for (which, list) in lists.into_iter().enumerate() {
+            let all: Vec<_> = (0..64).map(|at| self.long(table + list + at * 8)).collect();
+            let count = all.iter().take_while(|&&address| address != 0).count();
+            assert!(all[count..].iter().all(|&address| address == 0));
+            assert!(all[..count].is_sorted());
+            self.fake().sections[which] = count;
+            if is_real {
+                continue;
+            }
+            assert_eq!(count, expected[which].len());
+            for (section, address) in expected[which].iter().zip(all) {
+                assert_eq!(address as usize % ALIGNMENT, 0);
+                let own = Self::at(address);
+                assert!(self.memory[own..own + section.len()] == section[..]);
+            }
+        }
+    }
+
+    /// It goes on with what it has been told of its radio, or without it.
+    fn go_on(&mut self) {
+        let more = Self::at(self.long(self.table() + 88));
+        let size = word(&self.memory, more + 24) as usize;
+        let radio = (size > 0).then(|| {
+            let own = Self::at(self.long(more + 16));
+            self.memory[own..own + size].to_vec()
+        });
+        let mut fake = self.fake();
+        assert!(std::mem::take(&mut fake.waits));
+        fake.radio = radio;
+        fake.say(0xC, 0xFE, &[0; 4]);
     }
 
     /// Reads its program, if everything that it needs is where it says.
     fn run(&mut self) {
+        let is_new = self.fake().is_new;
+        if is_new {
+            self.run_new();
+        } else {
+            self.run_old();
+        }
+        let mut fake = self.fake();
+        if fake.fails_to_start > 0 {
+            fake.fails_to_start -= 1;
+            return;
+        }
+        fake.program = Program::Loaded;
+        fake.has_said = false;
+    }
+
+    fn run_old(&mut self) {
         let table = self.table();
         let revision = self.fake().registers[&REVISION];
         assert_eq!(word(&self.memory, table), revision & 0xFFFF);
@@ -603,50 +898,24 @@ impl Board {
         }
         let turn = Self::at(used[2]);
         assert_eq!(word(&self.memory, turn), 0);
-        let known: Vec<_> = (0..448)
-            .filter(|&at| word(&self.memory, table + at * 4) != 0)
-            .collect();
-        let is_real = self.fake().is_real;
-        for (which, list) in [704, 192, 1216].into_iter().enumerate() {
-            let all = (0..64).map(|at| self.long(table + list + at * 8));
-            let all: Vec<_> = all.take_while(|&address| address != 0).collect();
-            assert!(all.is_sorted());
-            self.fake().sections[which] = all.len();
-        }
-        let expected = if is_real {
-            Default::default()
-        } else {
-            program()
-        };
-        for (list, sections) in [704, 192, 1216].into_iter().zip(expected) {
-            for (which, section) in sections.iter().enumerate() {
-                let address = self.long(table + list + which * 8);
-                assert_eq!(address as usize % ALIGNMENT, 0);
-                let own = Self::at(address);
-                assert!(self.memory[own..own + section.len()] == section[..]);
-            }
-            let end = (list + sections.len() * 8) / 4;
-            let limit = list / 4 + 128;
-            assert!(is_real || !known.iter().any(|at| (end..limit).contains(at)));
-        }
-        let mut fake = self.fake();
-        if fake.fails_to_start > 0 {
-            fake.fails_to_start -= 1;
-            return;
-        }
-        fake.program = Program::Loaded;
-        fake.has_said = false;
+        self.check_program(table, [704, 192, 1216]);
     }
 
     /// Takes the pieces that it has been offered.
     fn take_pieces(&mut self, limit: u32) {
         assert_eq!(limit % 8, 0);
         assert!(limit < PIECES);
-        let ring = Self::at(self.long(self.table() + 24));
+        let ring = self.used().offered;
+        let is_new = self.fake().is_new;
         while self.fake().rings.offered != limit {
             let at = self.fake().rings.offered;
-            let note = self.long(ring + at as usize * 8);
-            let (number, address) = (note & 0xFFF, note & !0xFFF);
+            let (number, address) = if is_new {
+                let note = ring + at as usize * 16;
+                (self.long(note), self.long(note + 8))
+            } else {
+                let note = self.long(ring + at as usize * 8);
+                (note & 0xFFF, note & !0xFFF)
+            };
             assert!((1..=PIECES).contains(&number));
             assert_eq!(word(&self.memory, Self::at(address)), NO_MORE);
             let mut fake = self.fake();
@@ -666,6 +935,9 @@ impl Board {
             about[..2].copy_from_slice(&0xCAFE_u16.to_le_bytes());
             about[20..24].copy_from_slice(&0x0045_0000_u32.to_le_bytes());
             about[108..112].copy_from_slice(&0x0080_0000_u32.to_le_bytes());
+            let allowed = fake.allowed_to_be;
+            about[116..128].copy_from_slice(&allowed.map(u32::to_le_bytes).concat());
+            fake.waits = allowed != [0; 3];
             fake.say(0, 0x01, &about);
         }
     }
@@ -684,7 +956,19 @@ impl Board {
                 return;
             };
             let mut data = Vec::new();
-            while let Some(packet) = fake.out.front() {
+            let mut goes_on = false;
+            if fake.is_new {
+                // Only one in each piece, and what does not fit goes on in the next one.
+                data = fake.out.pop_front().unwrap();
+                if data.len() > PIECE {
+                    let rest = data.split_off(PIECE);
+                    fake.out.push_front(rest);
+                    goes_on = true;
+                }
+            }
+            while !fake.is_new
+                && let Some(packet) = fake.out.front()
+            {
                 let fits = data.len() + packet.len() <= PIECE;
                 if !data.is_empty() && !(fits && fake.is_together) {
                     break;
@@ -694,6 +978,7 @@ impl Board {
                 data.resize(data.len().next_multiple_of(64), 0xEE);
             }
             let at = fake.rings.arrived as usize;
+            let is_new = fake.is_new;
             fake.rings.arrived = next;
             drop(fake);
             data.truncate(PIECE);
@@ -702,10 +987,15 @@ impl Board {
             }
             let own = Self::at(address);
             self.memory[own..own + data.len()].copy_from_slice(&data);
-            let table = self.table();
-            let used = Self::at(self.long(table + 32)) + at * 4;
-            self.memory[used..used + 4].copy_from_slice(&(number | 0xAB_0000).to_le_bytes());
-            let turn = Self::at(self.long(table + 40));
+            let Used { arrived, turn, .. } = self.used();
+            let (used, note) = match is_new {
+                true => (
+                    arrived + at * 32 + 4,
+                    number | u32::from(goes_on) << 16 | 0xAA << 16,
+                ),
+                false => (arrived + at * 4, number | 0xAB_0000),
+            };
+            self.memory[used..used + 4].copy_from_slice(&note.to_le_bytes());
             // The upper bits are others.
             let value = next as u16 | 0x4000;
             self.memory[turn..turn + 2].copy_from_slice(&value.to_le_bytes());
@@ -726,20 +1016,21 @@ impl Board {
     }
 
     fn take_orders(&mut self, limit: u32) {
-        let ring = Self::at(self.long(self.table() + 48));
+        let ring = self.used().orders;
+        let lap = self.fake().lap();
         while self.fake().rings.orders != limit {
             let at = self.fake().rings.orders;
-            let pieces = self.read_note(ring + at as usize * 256);
+            let pieces = self.read_note(ring + (at % PLACES) as usize * 256);
             assert_eq!(pieces[0].len(), pieces.concat().len().min(20));
             let whole = pieces.concat();
             let [code, group, number, queue, low, high, _, version] = whole[..8] else {
                 panic!("it is cut");
             };
-            assert_eq!((u32::from(number), queue, version), (at, 0, 0));
+            assert_eq!((number, queue, version), (at as u8, 0, 0));
             let data = &whole[8..];
             assert_eq!(usize::from(u16::from_le_bytes([low, high])), data.len());
             let mut fake = self.fake();
-            fake.rings.orders = (at + 1) % PLACES;
+            fake.rings.orders = (at + 1) % lap;
             if fake.mute == Some((group, code)) || fake.program < Program::Works {
                 continue;
             }
@@ -765,31 +1056,44 @@ impl Board {
     }
 
     fn take_frames(&mut self, limit: u32) {
+        let is_new = self.fake().is_new;
+        let lap = self.fake().lap();
         loop {
             let queue = self.fake().queue.expect("there is no queue");
             let at = queue.turn;
             if at == limit {
                 return;
             }
-            let pieces = self.read_note(Self::at(queue.notes) + at as usize * 256);
+            let pieces = self.read_note(Self::at(queue.notes) + (at % PLACES) as usize * 256);
             let whole = pieces.concat();
             assert_eq!(whole[..4], [0x1C, 0, at as u8, 1]);
-            let (about, rest) = whole[4..].split_at(20);
-            let help = half(about, 2);
+            let (about, rest) = whole[4..].split_at(if is_new { 28 } else { 20 });
+            // It is kept as the other family is told it, to look at it in the same way.
+            let about = match is_new {
+                false => about.to_vec(),
+                true => {
+                    assert_eq!((half(about, 6), &about[20..]), (0, &[0; 8][..]));
+                    let flags = [about[2], about[3], 0, 0];
+                    [&about[..2], &about[4..6], &flags, &about[8..20]].concat()
+                }
+            };
+            let help = half(&about, 2);
             let header = usize::from(help >> 8 & 0x1F) * 2;
             let filled = header.next_multiple_of(4);
             assert_eq!(help >> 13 & 1 != 0, filled != header);
             assert_eq!(pieces[0].len(), 20);
-            assert_eq!(pieces[1].len(), 4 + filled);
+            assert_eq!(pieces[1].len(), if is_new { 12 } else { 4 } + filled);
             let frame = [&rest[..header], &rest[filled..]].concat();
-            assert_eq!(usize::from(half(about, 0)), frame.len());
-            let size = half(&self.memory, Self::at(queue.sizes) + at as usize * 2);
-            assert_eq!(usize::from(size), frame.len().div_ceil(4));
+            assert_eq!(usize::from(half(&about, 0)), frame.len());
+            let sizes = Self::at(queue.sizes);
+            let size = half(&self.memory, sizes + (at % PLACES) as usize * 2);
+            let each = if is_new { 1 } else { 4 };
+            assert_eq!(usize::from(size), frame.len().div_ceil(each));
             let mut fake = self.fake();
-            fake.sent.push((about.into(), frame));
-            fake.queue.as_mut().unwrap().turn = (at + 1) % PLACES;
+            fake.sent.push((about, frame));
+            fake.queue.as_mut().unwrap().turn = (at + 1) % lap;
             if !fake.holds {
-                fake.release((at + 1) % PLACES);
+                fake.release((at + 1) % lap);
             }
         }
     }
@@ -815,6 +1119,15 @@ impl Slot for Board {
         let mut fake = self.fake();
         match register {
             STATE => state,
+            HAPPENED_APART | LATENCY_SAID => {
+                assert!(fake.is_new);
+                if register == LATENCY_SAID {
+                    // While it is asked, time goes on.
+                    (fake.now, fake.asked) = (fake.now + 1, fake.asked + 1);
+                }
+                let has_loader = fake.asked >= 30 && !fake.hides_loader;
+                u32::from(has_loader) << 1
+            }
             HAPPENED => {
                 if fake.program == Program::Loaded && fake.happened & 1 == 0 && !fake.has_said {
                     fake.has_said = fake.late == 0;
@@ -828,7 +1141,8 @@ impl Slot for Board {
                 let is_awake = state & 1 << 3 != 0;
                 assert!(is_awake || [KEEPS, PROTECTION].contains(&at), "it sleeps");
                 match at {
-                    RINGS_STATE => 1 << 31,
+                    RINGS_STATE if !fake.is_new => 1 << 31,
+                    NEW_RINGS_STATE if fake.is_new => 1 << 31,
                     _ => *fake.inside.get(&at).unwrap_or_else(|| panic!("{at:#x}")),
                 }
             }
@@ -880,9 +1194,13 @@ impl Slot for Board {
                 let at = fake.registers[&WRITE_AT];
                 assert!(state & 1 << 3 != 0 || at == KEEPS, "it sleeps");
                 fake.inside.insert(at, value);
-                if (at, value) == (RUN, 1) {
-                    drop(fake);
+                let (run, is_new) = (if fake.is_new { NEW_RUN } else { RUN }, fake.is_new);
+                drop(fake);
+                if (at, value) == (run, 1) {
                     self.run();
+                }
+                if is_new && (at, value) == (NEW_CALL, 1 << 20) {
+                    self.go_on();
                 }
             }
             OFFERED => {
@@ -891,7 +1209,7 @@ impl Slot for Board {
                 self.take_pieces(value);
             }
             SENT => {
-                assert!(value & 0xFFFF < PLACES);
+                assert!(value & 0xFFFF < fake.lap());
                 drop(fake);
                 match value >> 16 {
                     0 => self.take_orders(value & 0xFFFF),
@@ -948,7 +1266,9 @@ impl Clock for Board {
 
 /// A card that has just been turned on.
 pub fn off(product: u16) -> (Chip<Board>, Rc<RefCell<Fake>>) {
-    let fake = Rc::new(RefCell::new(Fake::new()));
+    let is_new = [0x2725, 0x7AF0, 0x7F70, 0x51F0, 0x54F0, 0x51F1, 0x7A70].contains(&product);
+    let fake = Rc::new(RefCell::new(Fake::new(is_new)));
+    fake.borrow_mut().has_own_memory = [0x51F1, 0x7A70].contains(&product);
     let board = Board {
         fake: fake.clone(),
         memory: vec![0xEE; MEMORY],
@@ -958,8 +1278,8 @@ pub fn off(product: u16) -> (Chip<Board>, Rc<RefCell<Fake>>) {
 
 /// And one that already works.
 pub fn started() -> (Chip<Board>, Rc<RefCell<Fake>>) {
-    let (mut chip, fake) = off(0x2723);
-    chip.start(&file()).unwrap();
+    let (mut chip, fake) = off(whole());
+    chip.start(&file(), None).unwrap();
     (chip, fake)
 }
 

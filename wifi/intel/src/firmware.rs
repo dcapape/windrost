@@ -8,12 +8,10 @@ use wifi_card::Failure;
 
 /// The versions of the orders that are used, by their group and number. Those of another file could be
 /// written in another way.
-const ORDERS: [(u8, u8, u8); 22] = [
-    (0x1, 0x08, 4),
+const ORDERS: [(u8, u8, u8); 18] = [
     (0x1, 0x0C, 5),
     (0x1, 0x0D, 15),
     (0x1, 0x18, 12),
-    (0x1, 0x1C, 9),
     (0x1, 0x1E, 2),
     (0x1, 0x28, 5),
     (0x1, 0x2B, 2),
@@ -29,19 +27,35 @@ const ORDERS: [(u8, u8, u8); 22] = [
     (0x3, 0x05, 1),
     (0x5, 0x08, 2),
     (0x5, 0x0F, 4),
-    (0x5, 0x17, 3),
-    (0x5, 0x18, 1),
+];
+/// Those that each family has in its own way.
+const OWN_ORDERS: [&[(u8, u8, u8)]; 2] = [
+    &[
+        (0x1, 0x08, 4),
+        (0x1, 0x1C, 9),
+        (0x5, 0x17, 3),
+        (0x5, 0x18, 1),
+    ],
+    &[
+        (0x1, 0x08, 3),
+        (0x1, 0x17, 3),
+        (0x1, 0x1C, 10),
+        (0x1, 0x1D, 2),
+    ],
 ];
 /// And those of what it says.
-const ANSWERS: [(u8, u8, u8); 7] = [
+const ANSWERS: [(u8, u8, u8); 4] = [
     (0x0, 0x01, 6),
-    (0x0, 0xC1, 4),
     (0x1, 0x1C, 7),
-    (0x1, 0xC8, 5),
     (0x3, 0xFB, 2),
-    (0x5, 0x17, 2),
     (0xC, 0x02, 4),
 ];
+const OWN_ANSWERS: [&[(u8, u8, u8)]; 2] = [
+    &[(0x0, 0xC1, 4), (0x5, 0x17, 2)],
+    &[(0x0, 0xC1, 5), (0x1, 0x1D, 2), (0xC, 0xFE, 1)],
+];
+/// What the laws of a country are said in, which is the same in both versions.
+const LAWS: [(u8, u8, u8); 2] = [(0x1, 0xC8, 5), (0x1, 0xC8, 6)];
 
 pub struct Firmware<'a> {
     /// What each processor has, and what is brought.
@@ -52,6 +66,10 @@ pub struct Firmware<'a> {
     pub radio: u32,
     /// When it has to adjust it.
     pub adjusts: [u32; 2],
+    /// What the new family runs first, which is what brings all the rest.
+    pub loader: &'a [u8],
+    /// It has a half for each band.
+    pub is_double: bool,
 }
 
 fn word(data: &[u8], at: usize) -> Option<u32> {
@@ -59,18 +77,70 @@ fn word(data: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(bytes))
 }
 
+/// Takes the next part of a file, with its number, and leaves the rest.
+fn part<'a>(rest: &mut &'a [u8]) -> Option<(u32, &'a [u8])> {
+    let (kind, size) = (word(rest, 0)?, word(rest, 4)? as usize);
+    let body = rest.get(8..)?.get(..size)?;
+    // The last one may not be filled up.
+    let whole = (8 + size.next_multiple_of(4)).min(rest.len());
+    *rest = &rest[whole..];
+    Some((kind, body))
+}
+
+const SECTION: u32 = 19;
+
+/// What its radio is told besides its program, from the second file, which has it for several cards:
+/// for each one, what it is allowed to be, which it says when it starts, and which chips it goes with.
+/// `None` if there is nothing for this one, which then works without it.
+pub fn more(file: &[u8], allowed: [u32; 3], chip: u32, radio: u32) -> Result<Option<Vec<u8>>> {
+    find_more(file, allowed, chip, radio).ok_or(Failure::File)
+}
+
+fn find_more(file: &[u8], allowed: [u32; 3], chip: u32, radio: u32) -> Option<Option<Vec<u8>>> {
+    const ALLOWED: u32 = 64;
+    const CHIPS: u32 = 58;
+    /// It only separates.
+    const NOTHING: u32 = 0xDDDD_EEEE;
+    let mut rest = file;
+    let (mut is_allowed, mut is_ours) = (false, false);
+    let mut found = Vec::new();
+    while !rest.is_empty() {
+        let (kind, body) = part(&mut rest)?;
+        match kind {
+            ALLOWED => {
+                if is_ours && !found.is_empty() {
+                    break;
+                }
+                let own = [word(body, 0)?, word(body, 4)?, word(body, 8)?];
+                (is_allowed, is_ours) = (own == allowed, false);
+                found.clear();
+            }
+            CHIPS if is_allowed => {
+                let own = word(body, 0)?;
+                is_ours |= (own & 0xFFFF, own >> 16) == (chip, radio);
+            }
+            SECTION if is_allowed && word(body, 0)? != NOTHING => found.extend(&body[4..]),
+            _ => {}
+        }
+    }
+    Some((is_ours && !found.is_empty()).then_some(found))
+}
+
 impl<'a> Firmware<'a> {
-    pub fn read(file: &'a [u8]) -> Result<Self> {
-        Self::parse(file).ok_or(Failure::File)
+    pub fn read(file: &'a [u8], is_new: bool) -> Result<Self> {
+        Self::parse(file, is_new).ok_or(Failure::File)
     }
 
-    fn parse(file: &'a [u8]) -> Option<Self> {
+    fn parse(file: &'a [u8], is_new: bool) -> Option<Self> {
         const MARK: [u8; 8] = [0, 0, 0, 0, 0x49, 0x57, 0x4C, 0x0A];
         const HEADER: usize = 88;
-        const SECTION: u32 = 19;
         const ADJUSTS: u32 = 22;
         const RADIO: u32 = 23;
+        const ABILITIES: u32 = 30;
         const VERSIONS: u32 = 48;
+        const LOADER: u32 = 52;
+        /// Which one of its abilities, which come 32 at a time.
+        const IS_DOUBLE: u32 = 40;
         /// What goes in the place of a section to say that those of the other one start.
         const NEXT: u32 = 0xFFFF_CCCC;
         const BROUGHT: u32 = 0xAAAA_BBBB;
@@ -83,13 +153,10 @@ impl<'a> Firmware<'a> {
         let mut parts = [Vec::new(), Vec::new(), Vec::new()];
         let mut which = 0;
         let (mut radio, mut adjusts) = (None, None);
+        let (mut loader, mut is_double): (&[u8], bool) = (&[], false);
         let mut versions: &[[u8; 4]] = &[];
         while !rest.is_empty() {
-            let (kind, size) = (word(rest, 0)?, word(rest, 4)? as usize);
-            let body = rest.get(8..)?.get(..size)?;
-            // The last one may not be filled up.
-            let whole = (8 + size.next_multiple_of(4)).min(rest.len());
-            rest = &rest[whole..];
+            let (kind, body) = part(&mut rest)?;
             match kind {
                 SECTION => match (word(body, 0)?, which) {
                     (NEXT, 0) => which = 1,
@@ -100,6 +167,10 @@ impl<'a> Firmware<'a> {
                 // First goes for which program, and there is only one.
                 ADJUSTS => adjusts = word(body, 4).zip(word(body, 8)),
                 RADIO => radio = word(body, 0),
+                ABILITIES if word(body, 0)? == IS_DOUBLE / 32 => {
+                    is_double = word(body, 4)? >> (IS_DOUBLE % 32) & 1 != 0;
+                }
+                LOADER => loader = body,
                 VERSIONS => versions = body.as_chunks().0,
                 _ => {}
             }
@@ -108,9 +179,14 @@ impl<'a> Firmware<'a> {
             let mut all = versions.iter();
             all.any(|one| (one[0], one[1], one[at]) == (number, group, version))
         };
-        let is_known =
-            ORDERS.iter().all(|one| has(one, 2)) && ANSWERS.iter().all(|one| has(one, 3));
-        let is_whole = parts.iter().all(|one| (1..=MOST).contains(&one.len()));
+        let own = usize::from(is_new);
+        let mut orders = ORDERS.iter().chain(OWN_ORDERS[own]);
+        let mut answers = ANSWERS.iter().chain(OWN_ANSWERS[own]);
+        let is_known = orders.all(|one| has(one, 2))
+            && answers.all(|one| has(one, 3))
+            && LAWS.iter().any(|one| has(one, 3));
+        let is_whole =
+            parts.iter().all(|one| (1..=MOST).contains(&one.len())) && loader.is_empty() != is_new;
         let [first, second, more] = parts;
         (is_known && is_whole).then_some(Self {
             first,
@@ -118,6 +194,8 @@ impl<'a> Firmware<'a> {
             more,
             radio: radio?,
             adjusts: adjusts?.into(),
+            loader,
+            is_double,
         })
     }
 

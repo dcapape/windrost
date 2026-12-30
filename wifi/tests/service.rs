@@ -224,7 +224,12 @@ fn messages_of_the_card() {
         kind: KeyKind::Group,
         number: 1,
         key: [3; 16],
+        signing: None,
         sequence: [4; 6],
+    };
+    let old_key = Key {
+        signing: Some([5; 16]),
+        ..key.clone()
     };
     let actions = [
         (Action::Scan(b"red".into()), Told::Scan(b"red".into())),
@@ -247,6 +252,7 @@ fn messages_of_the_card() {
             Told::Enter(0xC001),
         ),
         (Action::Install(key.clone()), Told::Install(key)),
+        (Action::Install(old_key.clone()), Told::Install(old_key)),
         (Action::Leave, Told::Leave),
     ];
     let mut joiner = Joiner::default();

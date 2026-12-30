@@ -10,7 +10,7 @@ use wifi::security::{Kind, Method};
 use wifi::station::{Action, Event, Heard, Key, KeyKind, Network, State, Station};
 use wifi::wire::Report;
 use wifi::{Band, Channel, Mac};
-use wifi_keys::access_point::{AccessPoint, Sent};
+use wifi_keys::access_point::{AccessPoint, OLD_SIGNING, Sent};
 use wifi_keys::guest::{Guest, Order};
 use wifi_keys::handshake::Shared;
 use wifi_mediatek::pci::Pci;
@@ -26,6 +26,8 @@ const GROUP_3: u32 = 1 << 13;
 const GROUP_4: u32 = 1 << 14;
 const GROUP_5: u32 = 1 << 15;
 const CCMP: u32 = 4 << 16;
+const TKIP: u32 = 2 << 16;
+const TKIP_UNSIGNED: u32 = 3 << 16;
 const NOT_DECRYPTED: u32 = 1 << 23;
 
 type Random = fn(&mut [u8; 32]) -> bool;
@@ -95,8 +97,12 @@ impl<L: Reach> World<L> {
             };
             let fake = self.fake.borrow();
             let has_it = fake.keys.get(&whose);
-            let has_it = has_it.and_then(|all| all.iter().find(|one| (one.0, one.2) == (5, key)));
-            about |= CCMP | GROUP_1;
+            let is_old = is_for_all && self.point.has_old_group;
+            let (kind, encryption) = if is_old { (4, TKIP) } else { (5, CCMP) };
+            let has_it =
+                has_it.and_then(|all| all.iter().find(|one| (one.0, one.2) == (kind, key)));
+            assert_eq!(fake.signing, is_old.then_some(OLD_SIGNING).or(fake.signing));
+            about |= encryption | GROUP_1;
             match has_it {
                 Some(&(_, number, _)) => about |= u32::from(number) << 21,
                 None => about |= NOT_DECRYPTED,
@@ -245,8 +251,11 @@ fn whole_connections() {
 
 fn whole_connections_by<L: Reach>() {
     let methods = [None, Some(Method::Password), Some(Method::Sae)];
-    for method in methods {
+    let all = methods.map(|method| (method, false));
+    let old = (Some(Method::Password), true);
+    for (method, has_old_group) in all.into_iter().chain([old]) {
         let mut world = World::<L>::new(method);
+        world.point.has_old_group = has_old_group;
         world.find();
         world.join();
         world.check_data();
@@ -257,6 +266,7 @@ fn whole_connections_by<L: Reach>() {
         let group = Shared {
             number: 2,
             key: [0x22; 16],
+            signing: None,
             sequence: [0; 6],
         };
         let sent = world.point.change(group).unwrap();
@@ -264,7 +274,8 @@ fn whole_connections_by<L: Reach>() {
         world.settle();
         world.check_data();
         let keys = world.fake.borrow().keys[&19].clone();
-        assert!(keys.contains(&(5, 2, [0x22; 16])), "{keys:?}");
+        let kind = if has_old_group { 4 } else { 5 };
+        assert!(keys.contains(&(kind, 2, [0x22; 16])), "{keys:?}");
         // That of the orders goes with that of the data that there is.
         let has_orders = keys.iter().any(|one| one.0 == 10);
         assert_eq!(has_orders, method == Some(Method::Sae));
@@ -564,6 +575,8 @@ fn what_comes_in() {
         (0, 1 << 13),
         // Without its number, it could be a repeated one.
         (CCMP, 0),
+        // The old encryption is not for what goes only to this computer.
+        (TKIP | GROUP_1, 0),
     ];
     for (about, more) in bad {
         let groups = if about & GROUP_1 != 0 {
@@ -629,6 +642,7 @@ fn keys_start_where_they_are() {
             kind,
             number,
             key: [number + 1; 16],
+            signing: None,
             sequence,
         };
         chip.perform(&Action::Install(key)).unwrap();
@@ -658,6 +672,40 @@ fn keys_start_where_they_are() {
         arrives(262, 1),
     ];
     assert_eq!(is_new, [0, 1, 1, 0]);
+}
+
+/// With TKIP, only what goes to everyone, and well signed.
+#[test]
+fn an_old_key_for_everyone() {
+    let (mut chip, fake) = enter(&fast(Band::Five, 36));
+    let key = Key {
+        kind: KeyKind::Group,
+        number: 1,
+        key: [2; 16],
+        signing: Some(OLD_SIGNING),
+        sequence: [5, 1, 0, 0, 0, 0],
+    };
+    chip.perform(&Action::Install(key)).unwrap();
+    assert_eq!(fake.borrow().keys[&19], [(4, 1, [2; 16])]);
+    assert_eq!(fake.borrow().signing, Some(OLD_SIGNING));
+    let mut arrives = |value: u64, encryption: u32, to: Mac| {
+        let start = [&[8, 0x42, 0, 0][..], &to, &NETWORK, &OTHER, &[0, 0]].concat();
+        let about = encryption | GROUP_1 | 1 << 21;
+        fake.borrow_mut()
+            .hear([0, about, 0, 36 << 8, 0], &number(value), &start);
+        read(&mut chip).len()
+    };
+    let everyone = wifi::EVERYONE;
+    // It had already been used up to number 261.
+    assert_eq!(arrives(261, TKIP, everyone), 0);
+    assert_eq!(arrives(262, TKIP, everyone), 1);
+    assert_eq!(arrives(262, TKIP, everyone), 0);
+    assert_eq!(arrives(263, TKIP, OWN), 0);
+    assert_eq!(arrives(263, TKIP_UNSIGNED, everyone), 0);
+    // Its check, or its signature, is wrong.
+    assert_eq!(arrives(263, TKIP | 1 << 25, everyone), 0);
+    assert_eq!(arrives(263, TKIP | 1 << 26, everyone), 0);
+    assert_eq!(arrives(263, TKIP, everyone), 1);
 }
 
 #[test]

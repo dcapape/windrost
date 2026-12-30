@@ -1,5 +1,5 @@
 //! The wifi cards that go inside the computer, by PCI Express. For now, those of MediaTek with an
-//! MT7921 or an MT7922, and those of Intel from the AX200 to the AX201.
+//! MT7921 or an MT7922, and those of Intel from the AX200 to the AX211.
 
 use super::now;
 use super::real::{self, Starting};

@@ -239,6 +239,7 @@ fn key(install: Install) -> Key {
                 kind: KeyKind::Pairwise,
                 number: 0,
                 key,
+                signing: None,
                 sequence: [0; 6],
             };
         }
@@ -249,6 +250,7 @@ fn key(install: Install) -> Key {
         kind,
         number: shared.number,
         key: shared.key,
+        signing: shared.signing,
         sequence: shared.sequence,
     }
 }

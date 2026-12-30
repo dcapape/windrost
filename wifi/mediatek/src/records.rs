@@ -285,16 +285,24 @@ pub fn priorities(elements: &[u8], has_priorities: bool) -> Vec<u8> {
 
 /// Installs a key. That of the orders goes with that of the data for everyone, which is `group`.
 pub fn key(key: &Key, group: Option<(u8, [u8; 16])>) -> Option<Vec<u8>> {
+    const TKIP: u8 = 4;
     const AES: u8 = 5;
     const OF_ORDERS: u8 = 10;
-    let one = |kind: u8, number: u8, key: &[u8; 16]| {
+    let one = |kind: u8, number: u8, key: &[u8]| {
         const SIZE: u8 = 36;
+        const LONGEST: usize = 32;
         let start = Body::new(&[kind, SIZE, number, key.len() as u8]);
-        start.bytes(key).zeros(16).0
+        start.bytes(key).zeros(LONGEST - key.len()).0
     };
     let (whose, keys) = match key.kind {
         KeyKind::Pairwise => (NETWORK, Vec::from([one(AES, key.number, &key.key)])),
-        KeyKind::Group => (EVERYONE, Vec::from([one(AES, key.number, &key.key)])),
+        KeyKind::Group => {
+            let own = match key.signing {
+                Some(signing) => one(TKIP, key.number, &[key.key, signing].concat()),
+                None => one(AES, key.number, &key.key),
+            };
+            (EVERYONE, Vec::from([own]))
+        }
         KeyKind::Management => {
             let (number, group) = group?;
             let both = [one(AES, number, &group), one(OF_ORDERS, 0, &key.key)];

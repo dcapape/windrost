@@ -7,7 +7,7 @@ use crate::start::Step;
 use crate::{Failure, Result, Slot};
 use alloc::vec::Vec;
 use wifi::frame::flag;
-use wifi::station::{Action, Key, Network};
+use wifi::station::{Action, Key, KeyKind, Network};
 use wifi::wire::Report;
 use wifi::{Band, Channel, Mac};
 use wifi_card::network::Faster;
@@ -26,6 +26,8 @@ pub struct Chip<S> {
     pub(crate) is_faster: bool,
     /// It knows what is allowed in each country.
     pub(crate) has_laws: bool,
+    /// It has a half for each band.
+    pub(crate) is_double: bool,
     pub(crate) channels: Vec<Channel>,
     state: State,
     /// It is staying in the channel of a network that it is not in yet.
@@ -56,6 +58,7 @@ impl<S: Slot> Chip<S> {
             has_five: false,
             is_faster: false,
             has_laws: false,
+            is_double: false,
             channels: Vec::new(),
             state: State::default(),
             stay: Stay::No,
@@ -132,12 +135,13 @@ impl<S: Slot> Chip<S> {
 
     fn hear(&mut self, packet: &Packet) {
         const FROM: core::ops::Range<usize> = 10..16;
-        let Some(received) = air::read(&packet.data) else {
+        let is_new = self.card.kind.is_new;
+        let Some(received) = air::read(&packet.data, is_new) else {
             return;
         };
         let joined = self.state.joined();
         if joined.is_some_and(|one| one.network.mac == received.frame[FROM])
-            && let Some(beat) = air::beat(&packet.data, &received.frame)
+            && let Some(beat) = air::beat(&packet.data, &received.frame, is_new)
         {
             self.beat = Some(beat);
         }
@@ -242,7 +246,8 @@ impl<S: Slot> Chip<S> {
         self.state.join(network, now);
         let own = orders::network(network, self.mac, Do::Add, false, false, None);
         self.tell(Order::NETWORK, &own)?;
-        self.ask_for(Order::TOGETHER, &orders::together(Do::Add), TOGETHER)?;
+        let together = orders::together(self.half(network.channel), Do::Add);
+        self.ask_for(Order::TOGETHER, &together, TOGETHER)?;
         self.ask_for(
             Order::PEER,
             &orders::peer(Some(network.mac), None),
@@ -255,7 +260,10 @@ impl<S: Slot> Chip<S> {
     fn open_queue(&mut self) -> Result<()> {
         let [notes, sizes] = [place::FRAMES, place::SIZES].map(|one| self.card.address(one));
         self.card.close_queue();
-        let answer = self.ask(Order::QUEUE, &orders::open_queue(notes, sizes))?;
+        let answer = match self.card.kind.is_new {
+            true => self.ask(Order::NEW_QUEUE, &orders::open_new_queue(notes, sizes))?,
+            false => self.ask(Order::QUEUE, &orders::open_queue(notes, sizes))?,
+        };
         // Which one it is, something else, and where it starts.
         let &[a, b, _, _, c, d, ..] = &answer[..] else {
             return Err(Failure::Nonsense);
@@ -332,12 +340,25 @@ impl<S: Slot> Chip<S> {
         if self.state.joined().is_none() {
             return Ok(());
         }
-        self.tell(Order::KEY, &orders::key(key, self.protects_orders))?;
+        const IS_THERE: u32 = 1;
+        match key.kind {
+            _ if !self.card.kind.is_new => {
+                self.tell(Order::KEY, &orders::key(key, self.protects_orders))?;
+            }
+            KeyKind::Management => {
+                self.tell(Order::NEW_MANAGEMENT_KEY, &orders::new_management_key(key))?;
+            }
+            KeyKind::Pairwise | KeyKind::Group => {
+                let own = orders::new_key(key, self.protects_orders);
+                self.ask_for(Order::NEW_KEY, &own, IS_THERE)?;
+            }
+        }
         self.state.install(key);
         Ok(())
     }
 
     fn send(&mut self, frame: &[u8], is_protected: bool) -> Result<()> {
+        let is_new = self.card.kind.is_new;
         let Some(joined) = self.state.joined() else {
             return Ok(());
         };
@@ -345,7 +366,7 @@ impl<S: Slot> Chip<S> {
         if is_protected && let Some(flags) = frame.get_mut(1) {
             *flags |= flag::PROTECTED;
         }
-        let Some(about) = air::write(&frame, &joined.network, is_protected) else {
+        let Some(about) = air::write(&frame, &joined.network, is_protected, is_new) else {
             return Ok(());
         };
         self.card.send(&about, &frame)
@@ -372,13 +393,24 @@ impl<S: Slot> Chip<S> {
         if stay != Stay::No {
             self.tell(Order::STAY, &orders::stay(Do::Remove, 0))?;
         }
-        self.tell(Order::QUEUE, &orders::close_queue())?;
+        match self.card.kind.is_new {
+            true => self.tell(Order::NEW_QUEUE, &orders::close_new_queue())?,
+            false => self.tell(Order::QUEUE, &orders::close_queue())?,
+        }
         self.card.close_queue();
         self.tell(Order::FORGET_PEER, &orders::forget_peer())?;
-        self.ask_for(Order::TOGETHER, &orders::together(Do::Remove), TOGETHER)?;
+        let half = self.half(network.channel);
+        self.ask_for(
+            Order::TOGETHER,
+            &orders::together(half, Do::Remove),
+            TOGETHER,
+        )?;
         let own = orders::network(network, self.mac, Do::Remove, false, false, None);
         self.tell(Order::NETWORK, &own)?;
-        self.tell(Order::PLACE, &orders::place(network.channel, Do::Remove))?;
+        self.tell(
+            Order::PLACE,
+            &orders::place(network.channel, half, Do::Remove),
+        )?;
         self.forget_network();
         Ok(())
     }

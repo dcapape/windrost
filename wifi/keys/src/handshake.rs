@@ -4,6 +4,7 @@
 use crate::crypto::{cmac, expand_sha1, expand_sha256, same, sha1, unwrap};
 use crate::{Mac, Method};
 use alloc::vec::Vec;
+use wifi::security::has_old_group;
 
 /// The bits that say which message one is.
 pub mod flag {
@@ -159,6 +160,8 @@ pub fn write(method: Method, key: Option<&[u8; 16]>, contents: &Contents) -> Vec
 pub struct Shared {
     pub number: u8,
     pub key: [u8; 16],
+    /// Only in one of TKIP: with what each frame is signed.
+    pub signing: Option<[u8; 16]>,
     /// What has already been used of it.
     pub sequence: [u8; 6],
 }
@@ -296,7 +299,7 @@ impl Handshake {
             return Err(Failure::Changed);
         }
         let mut install = Vec::from([Install::Pairwise(keys.data)]);
-        install.extend(shared(&data, message.sequence)?);
+        install.extend(self.shared(&data, message.sequence)?);
         if install.len() == 1 {
             return Err(Failure::Kind);
         }
@@ -313,8 +316,12 @@ impl Handshake {
         let Some(data) = unwrap(&keys.encrypt, message.data) else {
             return Ok(Outcome::default());
         };
-        let install = shared(&data, message.sequence)?;
+        let install = self.shared(&data, message.sequence)?;
         Ok(self.finish(message, keys, 0, install))
+    }
+
+    fn shared(&self, data: &[u8], sequence: [u8; 6]) -> Result<Vec<Install>, Failure> {
+        shared(data, sequence, has_old_group(&self.agreed.announced))
     }
 
     fn finish(
@@ -351,7 +358,7 @@ impl Install {
             (Self::Pairwise(one), Self::Pairwise(other)) => one == other,
             (Self::Group(one), Self::Group(other))
             | (Self::Management(one), Self::Management(other)) => {
-                (one.number, one.key) == (other.number, other.key)
+                (one.number, one.key, one.signing) == (other.number, other.key, other.signing)
             }
             _ => false,
         }
@@ -379,8 +386,9 @@ pub fn elements(mut data: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
     })
 }
 
-/// The shared keys that a message brings.
-fn shared(data: &[u8], sequence: [u8; 6]) -> Result<Vec<Install>, Failure> {
+/// The shared keys that a message brings. That of everyone has to be of the kind that the network has
+/// announced: the one of TKIP is longer.
+fn shared(data: &[u8], sequence: [u8; 6], has_old_group: bool) -> Result<Vec<Install>, Failure> {
     let mut all = Vec::new();
     for (kind, whole) in elements(data) {
         let Some((name, body)) = whole[2..].split_first_chunk::<4>() else {
@@ -392,10 +400,16 @@ fn shared(data: &[u8], sequence: [u8; 6]) -> Result<Vec<Install>, Failure> {
         match *name {
             piece::GROUP_KEY => {
                 let (head, key) = body.split_first_chunk::<2>().ok_or(Failure::Kind)?;
+                let (key, signing) = key.split_first_chunk::<16>().ok_or(Failure::Kind)?;
+                let signing = match has_old_group {
+                    true => Some(signing.try_into().map_err(|_| Failure::Kind)?),
+                    false if signing.is_empty() => None,
+                    false => return Err(Failure::Kind),
+                };
                 all.push(Install::Group(Shared {
                     number: head[0] & 3,
-                    // The one of TKIP is longer, and it is not safe.
-                    key: key.try_into().map_err(|_| Failure::Kind)?,
+                    key: *key,
+                    signing,
                     sequence,
                 }));
             }
@@ -404,6 +418,7 @@ fn shared(data: &[u8], sequence: [u8; 6]) -> Result<Vec<Install>, Failure> {
                 all.push(Install::Management(Shared {
                     number: head[0],
                     key: key.try_into().map_err(|_| Failure::Kind)?,
+                    signing: None,
                     sequence: head[2..].try_into().expect("it fits"),
                 }));
             }

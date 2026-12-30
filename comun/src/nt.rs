@@ -704,6 +704,9 @@ pub struct WifiKey {
     pub number: u8,
     pub key: [u8; 16],
     pub sequence: [u8; 6],
+    /// It is of TKIP, and then this is with what its frames are signed.
+    pub is_old: u8,
+    pub signing: [u8; 16],
 }
 
 #[repr(C)]

@@ -2,7 +2,9 @@
 
 mod fake;
 
-use fake::{Board, DECRYPTED, Fake, Heard, OWN, WHOLE, file, half, searched, started, word};
+use fake::{
+    Board, DECRYPTED, Fake, Heard, OWN, WHOLE, file, half, is_new, searched, started, word,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 use wifi::security::{Kind, Method};
@@ -10,7 +12,7 @@ use wifi::station::{self, Action, Event, Key, KeyKind, Network, State, Station};
 use wifi::wire::Report;
 use wifi::{Band, Channel, Mac};
 use wifi_intel::{Chip, Failure};
-use wifi_keys::access_point::{AccessPoint, Sent};
+use wifi_keys::access_point::{AccessPoint, OLD_SIGNING, Sent};
 use wifi_keys::guest::{Guest, Order};
 use wifi_keys::handshake::Shared;
 
@@ -24,6 +26,7 @@ const HAS_SEVERAL: u8 = 1 << 6;
 /// The kinds of keys, as the card is told them.
 const PAIRWISE: u32 = 2;
 const GROUP: u32 = 2 | 1 << 6;
+const OLD_GROUP: u32 = 3 | 1 << 6;
 const PROTECTS: u32 = 1 << 5;
 
 type Random = fn(&mut [u8; 32]) -> bool;
@@ -41,6 +44,15 @@ fn start_of(number: u64, key: u8) -> [u8; 8] {
     let [a, b, c, d, e, f, ..] = number.to_le_bytes();
     [a, b, 0, 1 << 5 | key << 6, c, d, e, f]
 }
+
+/// The same with TKIP, where the second byte only repeats the first one, changed.
+fn old_start_of(number: u64, key: u8) -> [u8; 8] {
+    let [a, b, c, d, e, f, ..] = number.to_le_bytes();
+    [b, (b | 0x20) & 0x7F, a, 1 << 5 | key << 6, c, d, e, f]
+}
+
+/// How the card says that it has decrypted one with TKIP.
+const OLD_DECRYPTED: u32 = 3 << 8 | 1 << 5 | 1 << 6;
 
 fn header(frame: &[u8]) -> usize {
     if frame[0] == 0x88 { 26 } else { 24 }
@@ -103,16 +115,23 @@ impl World {
             frame[1] |= 0x40;
             let keys = self.point.keys.as_ref().unwrap();
             let is_for_all = frame[4] & 1 != 0;
+            let is_old = is_for_all && self.point.has_old_group;
             let (kind, key) = match is_for_all {
+                true if is_old => (OLD_GROUP, keys.group.key),
                 true => (GROUP, keys.group.key),
                 false => (PAIRWISE, keys.keys.as_ref().unwrap().data),
             };
             let found = self.has_key(kind, &key);
-            heard.state |= if found.is_some() { DECRYPTED } else { 2 << 8 };
+            heard.state |= match found {
+                Some(_) if is_old => OLD_DECRYPTED,
+                Some(_) => DECRYPTED,
+                None => 2 << 8,
+            };
             // That of everyone had already been used when this computer came in.
             let number = self.number + if is_for_all { 1000 } else { 0 };
             let at = header(&frame);
-            frame.splice(at..at, start_of(number, found.unwrap_or(0)));
+            let start = if is_old { old_start_of } else { start_of };
+            frame.splice(at..at, start(number, found.unwrap_or(0)));
             // Half of the times it leaves its check at the end.
             if self.number.is_multiple_of(2) {
                 heard.checks = 4;
@@ -252,8 +271,11 @@ impl World {
 #[test]
 fn whole_connections() {
     let methods = [None, Some(Method::Password), Some(Method::Sae)];
-    for method in methods {
+    let all = methods.map(|method| (method, false));
+    let old = (Some(Method::Password), true);
+    for (method, has_old_group) in all.into_iter().chain([old]) {
         let mut world = World::new(method);
+        world.point.has_old_group = has_old_group;
         world.find();
         world.join();
         world.check_data();
@@ -262,6 +284,7 @@ fn whole_connections() {
             let group = Shared {
                 number: 2,
                 key: [0x22; 16],
+                signing: None,
                 sequence: [0; 6],
             };
             let sent = world.point.change(group).unwrap();
@@ -269,14 +292,15 @@ fn whole_connections() {
             world.settle();
             world.check_data();
             let fake = world.fake.borrow();
-            let key = &fake.keys[&(GROUP, 2)];
+            let group = if has_old_group { OLD_GROUP } else { GROUP };
+            let key = &fake.keys[&(group, 2)];
             assert_eq!(key[..32], [[0x22; 16], [0; 16]].concat());
             let mut kinds: Vec<_> = fake.keys.keys().map(|one| one.0).collect();
             kinds.sort();
             // The orders are protected with that of the data, and those for everyone with their own.
             let expected: &[u32] = match method {
                 Some(Method::Sae) => &[PAIRWISE | PROTECTS, GROUP, GROUP, GROUP | PROTECTS],
-                _ => &[PAIRWISE, GROUP, GROUP],
+                _ => &[PAIRWISE, group, group],
             };
             assert_eq!(kinds, expected);
         }
@@ -352,8 +376,8 @@ fn a_program_that_fails() {
     assert_eq!(world.chip.receive().err(), Some(Failure::Fallen));
     // It does not start the first time that it is told to, and even so it is said what was lost.
     world.fake.borrow_mut().fails_to_start = 3;
-    assert_eq!(world.chip.start(&file()), Err(Failure::Silent));
-    world.chip.start(&file()).unwrap();
+    assert_eq!(world.chip.start(&file(), None), Err(Failure::Silent));
+    world.chip.start(&file(), None).unwrap();
     let reports = world.chip.receive().unwrap();
     assert!(matches!(reports[..], [Report::Scanned, Report::Lost]));
     // It is as good as new.
@@ -485,7 +509,7 @@ fn what_it_is_told_of_a_network() {
         (1, 0x28),
         (1, 0x2B),
         (1, 0x18),
-        (5, 0x17),
+        if is_new() { (1, 0x1D) } else { (5, 0x17) },
         (3, 0x05),
     ];
     let enters = [
@@ -767,6 +791,7 @@ fn keys_start_where_they_are() {
             kind,
             number,
             key: [number + 1; 16],
+            signing: None,
             sequence,
         };
         chip.perform(&Action::Install(key)).unwrap();
@@ -779,7 +804,9 @@ fn keys_start_where_they_are() {
         let used = [&[first, second][..], &[0; 6 + 8]].concat();
         [&[byte; 16][..], &[0; 16 + 16], &used].concat()
     };
-    assert_eq!(keys[&(GROUP, 1)], key(2, 5, 1));
+    // The new family is not told where that of the data starts, but it is known here.
+    let start = if is_new() { [0, 0] } else { [5, 1] };
+    assert_eq!(keys[&(GROUP, 1)], key(2, start[0], start[1]));
     assert_eq!(keys[&(GROUP | PROTECTS, 4)], key(5, 7, 0));
     assert_eq!(keys[&(PAIRWISE, 0)], key(1, 0, 0));
     let mut arrives = |value: u64, key: u8| {
@@ -800,4 +827,43 @@ fn keys_start_where_they_are() {
         arrives(262, 1),
     ];
     assert_eq!(is_new, [0, 1, 1, 0]);
+}
+
+/// With TKIP, only what goes to everyone, and well signed.
+#[test]
+fn an_old_key_for_everyone() {
+    let (mut chip, fake) = enter(&fast(Band::Five, 36));
+    let key = Key {
+        kind: KeyKind::Group,
+        number: 1,
+        key: [2; 16],
+        signing: Some(OLD_SIGNING),
+        sequence: [5, 1, 0, 0, 0, 0],
+    };
+    chip.perform(&Action::Install(key)).unwrap();
+    let own = fake.borrow().keys[&(OLD_GROUP, 1)].clone();
+    assert_eq!(own[..16], [2; 16]);
+    assert_eq!(own[32..48], OLD_SIGNING);
+    let mut arrives = |value: u64, state: u32, to: Mac| {
+        let start = [&[8, 0x42, 0, 0][..], &to, &NETWORK, &OTHER, &[0, 0]].concat();
+        let heard = Heard {
+            state: WHOLE | state,
+            ..Heard::default()
+        };
+        let frame = [&start[..], &old_start_of(value, 1), b"hola"].concat();
+        fake.borrow_mut().hear(&heard, &frame);
+        let arrived = read(&mut chip);
+        assert!(arrived.iter().all(|one| one.0[24..] == *b"hola"));
+        arrived.len()
+    };
+    let everyone = wifi::EVERYONE;
+    // It had already been used up to number 261.
+    assert_eq!(arrives(261, OLD_DECRYPTED, everyone), 0);
+    assert_eq!(arrives(262, OLD_DECRYPTED, everyone), 1);
+    assert_eq!(arrives(262, OLD_DECRYPTED, everyone), 0);
+    assert_eq!(arrives(263, OLD_DECRYPTED, OWN), 0);
+    // Its check, or its signature, is wrong.
+    assert_eq!(arrives(263, OLD_DECRYPTED & !(1 << 5), everyone), 0);
+    assert_eq!(arrives(263, OLD_DECRYPTED & !(1 << 6), everyone), 0);
+    assert_eq!(arrives(263, OLD_DECRYPTED, everyone), 1);
 }

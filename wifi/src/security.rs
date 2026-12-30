@@ -8,6 +8,8 @@ const MICROSOFT: [u8; 3] = [0x00, 0x50, 0xF2];
 
 /// The ciphers that are known, by their number.
 mod cipher {
+    /// The one from before AES. It is no longer safe, and is only taken for what the network sends to
+    /// everyone: many still use it there so that old devices understand it.
     pub const TKIP: u8 = 2;
     pub const CCMP: u8 = 4;
     /// The one of the orders that are for everyone.
@@ -117,13 +119,16 @@ pub fn kind_of(elements: &[u8], is_private: bool) -> Kind {
         let is_old = security.pairwise.contains(&cipher::TKIP);
         return if is_old { Kind::Old } else { Kind::Unknown };
     }
-    if security.group == cipher::TKIP {
-        return Kind::Old;
-    }
-    if security.group != cipher::CCMP {
+    let has_old_group = security.group == cipher::TKIP;
+    let is_known = has_old_group || security.group == cipher::CCMP;
+    // The new things do not go with TKIP.
+    if !is_known || has_old_group && security.abilities & MUST_PROTECT != 0 {
         return Kind::Unknown;
     }
-    let has = |method: Method| security.methods.contains(&(method as u8));
+    let has = |method: Method| {
+        let goes = method == Method::Password || !has_old_group;
+        goes && security.methods.contains(&(method as u8))
+    };
     let known = [Method::Sae, Method::PasswordSha256, Method::Password];
     // WPA3 does not exist without protecting the orders.
     let can = |method: &Method| *method != Method::Sae || security.abilities & CAN_PROTECT != 0;
@@ -144,7 +149,14 @@ pub fn kind_of(elements: &[u8], is_private: bool) -> Kind {
 /// Whether the orders of that network are going to be protected.
 pub fn is_protected(elements: &[u8]) -> bool {
     let own = element::find(elements, kind::SECURITY).and_then(|own| read(own.body));
-    own.is_some_and(|own| own.abilities & CAN_PROTECT != 0)
+    own.is_some_and(|own| own.abilities & CAN_PROTECT != 0 && own.group != cipher::TKIP)
+}
+
+/// Whether what that network sends to everyone goes with TKIP. What it sends only to this computer goes
+/// with AES anyway.
+pub fn has_old_group(elements: &[u8]) -> bool {
+    let own = element::find(elements, kind::SECURITY).and_then(|own| read(own.body));
+    own.is_some_and(|own| own.group == cipher::TKIP)
 }
 
 /// Whether WPA3 is started in the direct way, which the network has to say that it knows.
@@ -161,7 +173,12 @@ pub fn ask(method: Method, elements: &[u8]) -> Vec<u8> {
         body.extend(OWNER);
         body.push(number);
     };
-    suite(&mut body, cipher::CCMP);
+    // That of everyone is the one that the network has, which has to be repeated to it.
+    let group = match has_old_group(elements) {
+        true => cipher::TKIP,
+        false => cipher::CCMP,
+    };
+    suite(&mut body, group);
     for number in [cipher::CCMP, method as u8] {
         body.extend([1, 0]);
         suite(&mut body, number);
