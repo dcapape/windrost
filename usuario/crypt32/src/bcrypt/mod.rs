@@ -5,7 +5,9 @@ mod agree;
 mod asymmetric;
 mod derive;
 mod digest;
-mod ncrypt;
+pub mod ncrypt;
+pub mod pkcs8;
+mod saved;
 mod symmetric;
 
 use crate::ansi_wide::same;
@@ -15,8 +17,9 @@ pub use asymmetric::{Padding, Pair};
 use comun::nt::Status;
 use core::sync::atomic::{AtomicU8, Ordering};
 use core::{ptr, slice};
+pub use derive::pbkdf2;
 use digest::Hash;
-pub use digest::{Kind, keyed};
+pub use digest::{Kind, keyed, plain};
 pub use symmetric::{Mode, Secret};
 
 type Result<T = ()> = core::result::Result<T, Status>;

@@ -211,6 +211,13 @@ impl Place {
         }
     }
 
+    /// What the user trusts, which only changes if they say so. That of the machine is for its
+    /// administrator, who is not asked.
+    pub fn needs_consent(&self) -> bool {
+        let roots = Self::new(USER, "Root");
+        self.root == USER && self.path.eq_ignore_ascii_case(&roots.path)
+    }
+
     pub fn load(&self) -> Vec<Arc<Data>> {
         let Ok(key) = Key::open(self.root, &self.path) else {
             return Vec::new();

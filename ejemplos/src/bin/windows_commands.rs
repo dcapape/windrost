@@ -5,8 +5,81 @@
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::os::windows::ffi::OsStrExt;
+use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
-use std::process::{Command, ExitCode, Stdio};
+use std::path::Path;
+use std::process::{Command, ExitCode, Output, Stdio};
+use std::ptr;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::time::Duration;
+
+/// `WINTRUST_FILE_INFO`.
+#[repr(C)]
+struct SignedFile {
+    size: u32,
+    path: *const u16,
+    handle: usize,
+    subject: usize,
+}
+
+/// `WINTRUST_DATA`.
+#[repr(C)]
+struct Trust {
+    size: u32,
+    policy: usize,
+    subject: usize,
+    window: u32,
+    revocation: u32,
+    kind: u32,
+    file: *const SignedFile,
+    action: u32,
+    state: usize,
+    url: usize,
+    flags: u32,
+    context: u32,
+    settings: usize,
+}
+
+impl Default for Trust {
+    fn default() -> Self {
+        // SAFETY: with everything at zero it asks for nothing.
+        unsafe { std::mem::zeroed() }
+    }
+}
+
+#[link(name = "wintrust", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn WinVerifyTrust(window: isize, action: *const [u8; 16], data: *mut Trust) -> u32;
+}
+
+/// `INPUT_RECORD`, of a key.
+#[repr(C)]
+struct KeyEvent {
+    kind: u16,
+    is_down: i32,
+    count: u16,
+    key: u16,
+    scan: u16,
+    unit: u16,
+    state: u32,
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn WriteConsoleInputW(
+        console: usize,
+        keys: *const KeyEvent,
+        count: u32,
+        written: *mut u32,
+    ) -> i32;
+}
+
+#[link(name = "user32", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn FindWindowW(class: *const u16, title: *const u16) -> usize;
+    fn PostMessageW(window: usize, message: u32, word: usize, long: isize) -> i32;
+}
 
 /// The line, the code it ends with and what it shows, without spaces at the end of the lines. With
 /// `…`, only that each part is there, in order.
@@ -130,6 +203,19 @@ const LINES: &[(&str, i32, &str)] = &[
         "Comparing files new.txt and oem.txt\nFC: no differences encountered",
     ),
     ("oem.bat", 0, "año"),
+    ("gb.bat", 0, "a中ö💩"),
+    (
+        "certutil -f -encodehex gb.txt new.hex >nul & type new.hex",
+        0,
+        "0000\t61 d6 d0 81 30 8b 32 94  39 da 33 0d 0a…",
+    ),
+    (
+        "chcp 51932 & chcp 65001",
+        0,
+        "Active code page: 51932\nActive code page: 65001",
+    ),
+    ("chcp 65000", 1, "Invalid code page"),
+    ("big5.bat", 0, "中\u{E000}"),
     (
         "chcp 850 >nul & (for /f %i in (oem.txt) do @set y=%i) & chcp 65001 >nul & call echo %y%",
         0,
@@ -267,6 +353,11 @@ const LINES: &[(&str, i32, &str)] = &[
         "…CERT_TRUST_IS_PARTIAL_CHAIN…0x800b010a…",
     ),
     (
+        "certutil -user -addstore Root raiz.der & rem no",
+        0,
+        "Root \"Trusted…0x800704c7 (WIN32: 1223 ERROR_CANCELLED)…The operation was canceled by the user.",
+    ),
+    (
         "certutil -user -addstore Root raiz.der",
         0,
         "Root \"Trusted Root Certification Authorities\"\n…\"mi-os raiz de prueba\" added to store.…",
@@ -318,9 +409,71 @@ const LINES: &[(&str, i32, &str)] = &[
         "…Access is denied.",
     ),
     (
+        "certutil -user -delstore Root \"mi-os raiz de prueba\" & rem no",
+        0,
+        "…Deleting Certificate 0\n…0x800704c7…",
+    ),
+    (
         "certutil -user -delstore Root \"mi-os raiz de prueba\" & certutil -user -store Root \"mi-os raiz de prueba\"",
         1,
         "…Deleting Certificate 0\n…0x80090011 (-2146893807 NTE_NOT_FOUND)…",
+    ),
+    // Private keys.
+    (
+        "certutil -p bad -dump antiguo.pfx",
+        1,
+        "CertUtil: -dump command FAILED: 0x80070056 (WIN32: 86 ERROR_INVALID_PASSWORD)…",
+    ),
+    (
+        "certutil -p clave -dump antiguo.pfx",
+        0,
+        "…Certificate 0…Subject: CN=antiguo.example…Signature test passed…",
+    ),
+    (
+        "certutil -dump antiguo.pfx & rem types clave",
+        0,
+        "…CN=antiguo.example…Signature test passed…",
+    ),
+    (
+        "tar -acf s.zip --passphrase \"clave ñ\" --options zip:encryption=aes256 a.txt & tar -xOf s.zip & rem types clave ñ",
+        0,
+        "one\ntwo words\nThree\nfour 42",
+    ),
+    (
+        "tar -xOf s.zip & rem types otra",
+        0,
+        "tar: …ncorrect passphrase…",
+    ),
+    (
+        "certutil -user -p clave -importpfx antiguo.pfx",
+        0,
+        "My \"Personal\"\n…\"antiguo.example\" added to store.\nCertUtil: -importpfx command completed successfully.",
+    ),
+    (
+        "certutil -user -store My antiguo.example",
+        0,
+        "…Key Container = {…Provider = Microsoft Software Key Storage Provider…Signature test passed…",
+    ),
+    ("certutil -user -key", 0, "…{…RSA…"),
+    (
+        "certutil -user -p otra -exportpfx antiguo.example out.pfx & certutil -p otra -dump out.pfx",
+        0,
+        "…-exportpfx command completed…CN=antiguo.example…Signature test passed…",
+    ),
+    (
+        "certutil -user -p \"clave ñ\" -importpfx My moderno.pfx NoExport,NoRoot",
+        0,
+        "My \"Personal\"\n…\"claves.example\" added to store.\nCertUtil:…",
+    ),
+    (
+        "certutil -user -p otra -exportpfx My claves.example no.pfx",
+        1,
+        "…Private key is NOT exportable\nSignature test passed\n…0x8009000b…",
+    ),
+    (
+        "certutil -user -delstore My claves.example & certutil -user -delstore My antiguo.example & certutil -user -store My",
+        0,
+        "…Deleting Certificate…Deleting Certificate…My \"Personal\"\nCertUtil: -store command completed successfully.",
     ),
     ("certutil -store NoSuchStore", 1, "…0x80070002…"),
     (
@@ -433,6 +586,142 @@ fn serve() {
     });
 }
 
+fn run(line: &str, folder: &Path) -> Output {
+    Command::new("cmd")
+        .raw_arg(format!("/d /s /c \"{line}\""))
+        .current_dir(folder)
+        .stdin(Stdio::null())
+        .output()
+        .expect("no se pudo abrir cmd")
+}
+
+/// At the end of a line, what the user types when it asks for something.
+const TYPES: &str = "rem types ";
+
+/// Leaves it typed in the console, with its Enter.
+fn type_text(text: &str) {
+    const KEY: u16 = 1;
+    let console = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("CONIN$")
+        .expect("no hay consola");
+    let units: Vec<u16> = text.encode_utf16().chain([13]).collect();
+    let press = |is_down: bool, unit: u16| KeyEvent {
+        kind: KEY,
+        is_down: is_down as i32,
+        count: 1,
+        key: if unit == 13 { 13 } else { 0 },
+        scan: 0,
+        unit,
+        state: 0,
+    };
+    let keys: Vec<KeyEvent> = units
+        .iter()
+        .flat_map(|&unit| [press(true, unit), press(false, unit)])
+        .collect();
+    let mut written = 0;
+    // SAFETY: the size is that of the list, and the console stays open.
+    let done = unsafe {
+        let count = keys.len() as u32;
+        WriteConsoleInputW(
+            console.as_raw_handle() as usize,
+            keys.as_ptr(),
+            count,
+            &mut written,
+        )
+    };
+    assert!(done != 0, "no se pudo teclear");
+}
+
+/// At the end of a line, the user says no to what it asks. For `cmd` it is a comment.
+const REFUSED: &str = "rem no";
+static SAYS_YES: AtomicBool = AtomicBool::new(true);
+static ASKED: AtomicU32 = AtomicU32::new(0);
+
+/// Acts as the user when the roots are going to change.
+fn answer() {
+    const COMMAND: u32 = 0x111;
+    const YES: usize = 6;
+    const NO: usize = 7;
+    let title: Vec<u16> = "Advertencia de seguridad\0".encode_utf16().collect();
+    let mut last = 0;
+    loop {
+        // SAFETY: the title ends in a null.
+        unsafe {
+            let window = FindWindowW(ptr::null(), title.as_ptr());
+            if window != 0 && window != last {
+                ASKED.fetch_add(1, Relaxed);
+                let choice = if SAYS_YES.load(Relaxed) { YES } else { NO };
+                PostMessageW(window, COMMAND, choice, 0);
+            }
+            last = window;
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+/// What Windows says of a signed program.
+fn trust(path: &Path) -> u32 {
+    /// `WINTRUST_ACTION_GENERIC_VERIFY_V2`.
+    const GENERIC: [u8; 16] = [
+        0x6B, 0xC5, 0xAA, 0x00, 0x44, 0xCD, 0xD0, 0x11, 0x8C, 0xC2, 0x00, 0xC0, 0x4F, 0xC2, 0x95,
+        0xEE,
+    ];
+    const NO_WINDOW: u32 = 2;
+    const OF_FILE: u32 = 1;
+    let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let file = SignedFile {
+        size: size_of::<SignedFile>() as u32,
+        path: path.as_ptr(),
+        handle: 0,
+        subject: 0,
+    };
+    let mut data = Trust {
+        size: size_of::<Trust>() as u32,
+        window: NO_WINDOW,
+        kind: OF_FILE,
+        file: &file,
+        ..Trust::default()
+    };
+    // SAFETY: the sizes are those of each thing, and the path ends in a null.
+    unsafe { WinVerifyTrust(-1, &GENERIC, &mut data) }
+}
+
+/// Whoever trusts an authority trusts what it signs, until they stop doing it. How many are wrong.
+fn signed_programs(folder: &Path) -> u32 {
+    const UNTRUSTED_ROOT: u32 = 0x800B_0109;
+    const DISTRUSTED: u32 = 0x800B_0111;
+    const NAME: &str = "\"Pruebas, de mi-os\"";
+    let mut wrong = 0;
+    for (line, wanted) in [
+        ("rem", UNTRUSTED_ROOT),
+        ("certutil -user -addstore Root firmante.der", 0),
+        (
+            "certutil -user -addstore Disallowed firmante.der",
+            DISTRUSTED,
+        ),
+        (&format!("certutil -user -delstore Disallowed {NAME}"), 0),
+        (
+            &format!("certutil -user -delstore Root {NAME}"),
+            UNTRUSTED_ROOT,
+        ),
+        ("certutil -addstore Root firmante.der", 0),
+        (&format!("certutil -delstore Root {NAME}"), UNTRUSTED_ROOT),
+    ] {
+        let output = run(line, folder);
+        let given = trust(&folder.join("firmado.exe"));
+        if given == wanted {
+            println!("ok: signed program after {line}");
+            continue;
+        }
+        wrong += 1;
+        println!("WRONG: signed program after {line}\n  wanted {wanted:#x}, given {given:#x}");
+        println!("  {}", String::from_utf8_lossy(&output.stdout));
+    }
+    wrong
+}
+
 fn main() -> ExitCode {
     let folder = std::env::temp_dir().join("windows-commands");
     let _ = fs::remove_dir_all(&folder);
@@ -452,6 +741,17 @@ fn main() -> ExitCode {
             "oem.bat",
             b"@chcp 850 >nul\r\n@set word=a\xA4o\r\n@chcp 65001 >nul\r\n@echo %word%\r\n",
         ),
+        // Letters of one, two and four bytes.
+        (
+            "gb.bat",
+            b"@chcp 54936 >nul\r\n@echo a\xD6\xD0\x81\x30\x8B\x32\x94\x39\xDA\x33>gb.txt\r\n\
+              @for /f %%i in (gb.txt) do @set word=%%i\r\n@chcp 65001 >nul\r\n@echo %word%\r\n",
+        ),
+        // The second one is for the letters that each one draws.
+        (
+            "big5.bat",
+            b"@chcp 950 >nul\r\n@set word=\xA4\xA4\xFA\x40\r\n@chcp 65001 >nul\r\n@echo %word%\r\n",
+        ),
     ] {
         fs::write(folder.join(name), bytes).expect("no se pudo escribir");
     }
@@ -465,22 +765,38 @@ fn main() -> ExitCode {
             include_bytes!("../../certificados/intermedio.der"),
         ),
         ("bueno.der", include_bytes!("../../certificados/bueno.der")),
+        (
+            "antiguo.pfx",
+            include_bytes!("../../certificados/antiguo.pfx"),
+        ),
+        (
+            "moderno.pfx",
+            include_bytes!("../../certificados/moderno.pfx"),
+        ),
+        (
+            "firmante.der",
+            include_bytes!("../../certificados/firmante.der"),
+        ),
+        (
+            "firmado.exe",
+            include_bytes!("../../certificados/firmado.bin"),
+        ),
     ] {
         fs::write(folder.join(name), bytes).expect("no se pudo escribir");
     }
     serve();
+    std::thread::spawn(answer);
     let outside = match std::env::args().nth(1).as_deref() {
         Some("network") => OUTSIDE,
         _ => &[],
     };
     let mut wrong = 0;
     for (line, code, wanted) in LINES.iter().chain(outside) {
-        let output = Command::new("cmd")
-            .raw_arg(format!("/d /s /c \"{line}\""))
-            .current_dir(&folder)
-            .stdin(Stdio::null())
-            .output()
-            .expect("no se pudo abrir cmd");
+        SAYS_YES.store(!line.ends_with(REFUSED), Relaxed);
+        if let Some((_, text)) = line.split_once(TYPES) {
+            type_text(text);
+        }
+        let output = run(line, &folder);
         let text = [output.stdout, output.stderr].concat();
         let text = String::from_utf8_lossy(&text).replace('\r', "");
         let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
@@ -495,6 +811,13 @@ fn main() -> ExitCode {
         println!("WRONG: {line}\n  wanted {code}: {wanted:?}");
         println!("  given {:?}: {text:?}", output.status.code());
     }
+    SAYS_YES.store(true, Relaxed);
+    let asked = ASKED.load(Relaxed);
+    if asked != 4 {
+        wrong += 1;
+        println!("WRONG: it asked {asked} times about the roots");
+    }
+    wrong += signed_programs(&folder);
     println!(
         "windows commands: {} lines, {wrong} wrong",
         LINES.len() + outside.len()

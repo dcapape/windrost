@@ -179,13 +179,25 @@ fn text_of(data: &[u8]) -> String {
 }
 
 pub fn run(arguments: &[String]) -> Result<u8> {
-    let is_option = |one: &&String| one.starts_with(['-', '/']);
-    let options: Vec<String> = arguments
-        .iter()
-        .take_while(is_option)
-        .map(|one| one[1..].to_lowercase())
-        .collect();
-    let paths = &arguments[options.len()..];
+    let mut options = Vec::new();
+    let mut password = None;
+    let mut rest = arguments;
+    while let Some((one, after)) = rest.split_first()
+        && let Some(name) = one.strip_prefix(['-', '/'])
+    {
+        rest = after;
+        match name.to_lowercase() {
+            name if name == "p" => match rest.split_first() {
+                Some((value, after)) => {
+                    password = Some(value.clone());
+                    rest = after;
+                }
+                None => return Err(wrong("p", 0x8007_0057, "The password is missing.")),
+            },
+            name => options.push(name),
+        }
+    }
+    let paths = rest;
     let has = |name: &str| options.iter().any(|one| one == name);
     let force = has("f");
     let order = options
@@ -198,6 +210,7 @@ pub fn run(arguments: &[String]) -> Result<u8> {
         force,
         user: has("user"),
         verbose: has("v"),
+        password,
     };
     if let Some(result) = certificates::run(order, paths, &choices) {
         result?;

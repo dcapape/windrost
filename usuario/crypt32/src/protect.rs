@@ -16,6 +16,7 @@ unsafe extern "system" {
     fn CreateDirectoryW(path: *const u16, security: u64) -> i32;
     fn DeleteFileW(path: *const u16) -> i32;
     fn GetCurrentProcessId() -> u32;
+    fn GetLastError() -> u32;
     fn GetEnvironmentVariableW(name: *const u16, target: *mut u16, size: u32) -> u32;
     fn MoveFileExW(from: *const u16, to: *const u16, flags: u32) -> i32;
 }
@@ -23,7 +24,7 @@ unsafe extern "system" {
 const KEY: usize = 32;
 type Key = [u8; KEY];
 
-fn with_nul(text: &str) -> Vec<u16> {
+pub fn with_nul(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
@@ -34,15 +35,18 @@ fn master(of_machine: bool) -> Result<Key> {
     if let Some(key) = known[of_machine as usize] {
         return Ok(key);
     }
-    let key = match of_machine {
-        true => read_or_make("SystemDrive", &["ProgramData"]),
-        false => read_or_make("USERPROFILE", &["AppData", "Roaming"]),
-    }?;
+    let key = read_or_make(of_machine)?;
     known[of_machine as usize] = Some(key);
     Ok(key)
 }
 
-fn read_or_make(variable: &str, folders: &[&str]) -> Result<Key> {
+/// A folder of the user or of the machine, inside the one for the data of programs. If it is not
+/// there, it is made.
+pub fn folder(of_machine: bool, parts: &[&str]) -> Result<String> {
+    let (variable, start): (_, &[&str]) = match of_machine {
+        true => ("SystemDrive", &["ProgramData"]),
+        false => ("USERPROFILE", &["AppData", "Roaming"]),
+    };
     let mut folder = [0u16; 260];
     // SAFETY: what is stated fits.
     let length = unsafe {
@@ -53,12 +57,35 @@ fn read_or_make(variable: &str, folders: &[&str]) -> Result<Key> {
         return Err(error::FILE_NOT_FOUND);
     }
     let mut folder = String::from_utf16_lossy(&folder[..length]);
-    for part in folders.iter().chain(&["Microsoft", "Protect"]) {
+    for part in start.iter().chain(&["Microsoft"]).chain(parts) {
         folder = alloc::format!("{folder}\\{part}");
         // SAFETY: the text ends in a null. If it already exists, so much the better.
         unsafe { CreateDirectoryW(with_nul(&folder).as_ptr(), 0) };
     }
-    let path = with_nul(&alloc::format!("{folder}\\clave.bin"));
+    Ok(folder)
+}
+
+/// Writes a file apart and gives it its name at the end: that way nobody reads half of it. If
+/// there is already one, it only changes with `replaces`.
+pub fn write_whole(path: &str, data: &[u8], replaces: bool) -> Result {
+    const REPLACE_EXISTING: u32 = 1;
+    // SAFETY: the texts end in a null.
+    unsafe {
+        let new = with_nul(&alloc::format!("{path}-{}.tmp", GetCurrentProcessId()));
+        let flags = if replaces { REPLACE_EXISTING } else { 0 };
+        file::write(&new, data)?;
+        if MoveFileExW(new.as_ptr(), with_nul(path).as_ptr(), flags) == 0 {
+            let error = GetLastError();
+            DeleteFileW(new.as_ptr());
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+fn read_or_make(of_machine: bool) -> Result<Key> {
+    let name = alloc::format!("{}\\clave.bin", folder(of_machine, &["Protect"])?);
+    let path = with_nul(&name);
     let read = || {
         // SAFETY: same as above.
         let data = unsafe { file::read(path.as_ptr()) }?;
@@ -69,20 +96,9 @@ fn read_or_make(variable: &str, folders: &[&str]) -> Result<Key> {
     }
     let mut key = [0; KEY];
     bcrypt::random(&mut key);
-    // It is written separately and given its name at the end: that way nobody reads half a key, and
-    // if another program gets there first, its key is the one used. SAFETY: the texts end in a
-    // null.
-    unsafe {
-        let new = with_nul(&alloc::format!(
-            "{folder}\\clave-{}.tmp",
-            GetCurrentProcessId()
-        ));
-        file::write(&new, &key)?;
-        if MoveFileExW(new.as_ptr(), path.as_ptr(), 0) == 0 {
-            DeleteFileW(new.as_ptr());
-        }
-    }
-    read().ok_or(error::INVALID_DATA)
+    // If another program gets there first, its key is the one used.
+    let written = write_whole(&name, &key, false);
+    read().ok_or(written.err().unwrap_or(error::INVALID_DATA))
 }
 
 /// What goes in front: the version and who encrypted it, as in Windows, and then what is specific
@@ -91,7 +107,7 @@ const START: [u8; 20] = [
     1, 0, 0, 0, 0xD0, 0x8C, 0x9D, 0xDF, 0x01, 0x15, 0xD1, 0x11, 0x8C, 0x7A, 0x00, 0xC0, 0x4F, 0xC2,
     0x97, 0xEB,
 ];
-const OF_MACHINE: u32 = 4;
+pub const OF_MACHINE: u32 = 4;
 const SALT: usize = 32;
 const BLOCK: usize = 16;
 /// The keyed hash that goes at the end.
@@ -106,7 +122,7 @@ fn keys(master: &Key, salt: &[u8], entropy: &[u8]) -> (Key, Key) {
     (first, second)
 }
 
-fn protect(data: &[u8], description: &[u8], entropy: &[u8], flags: u32) -> Result<Vec<u8>> {
+pub fn protect(data: &[u8], description: &[u8], entropy: &[u8], flags: u32) -> Result<Vec<u8>> {
     let mut salt = [0; SALT];
     bcrypt::random(&mut salt);
     let of_machine = flags & OF_MACHINE;
@@ -127,7 +143,7 @@ fn protect(data: &[u8], description: &[u8], entropy: &[u8], flags: u32) -> Resul
 }
 
 /// What was stored, and its description.
-fn unprotect(whole: &[u8], entropy: &[u8]) -> Option<Result<(Vec<u8>, Vec<u8>)>> {
+pub fn unprotect(whole: &[u8], entropy: &[u8]) -> Option<Result<(Vec<u8>, Vec<u8>)>> {
     let (whole, end) = whole.split_at_checked(whole.len().checked_sub(SEAL)?)?;
     let rest = whole.strip_prefix(&START)?;
     let (flags, rest) = rest.split_first_chunk::<4>()?;

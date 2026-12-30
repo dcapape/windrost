@@ -7,7 +7,8 @@
 //!
 //! It also opens signed content, such as program signatures, and acts as `wintrust.dll`.
 //!
-//! It also acts as `bcrypt.dll`, which is what programs use for encryption.
+//! It also acts as `bcrypt.dll`, which is what programs use for encryption, and as `ncrypt.dll`,
+//! which keeps their private keys.
 //!
 //! Whether a certificate has been revoked is looked up in the list of whoever issued it, if the
 //! program asks for it.
@@ -42,6 +43,7 @@ mod more;
 mod names;
 mod oids;
 mod personal;
+mod pfx;
 mod property;
 mod protect;
 mod publisher;

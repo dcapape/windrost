@@ -60,8 +60,9 @@ behind them, and say so with the error that Windows gives in that case:
 - Job objects group processes, limit their memory, processor time and number, and end them together.
 - Memory can be shared between programs, by name or through a file (`CreateFileMapping`).
 - Pseudoconsoles (`CreatePseudoConsole`) are supported.
-- Text is converted from and to 37 code pages. The tables of all but the usual ones are in
-  `codepages.dll`, which is specific to mi-os. Those of East Asia differ from Windows in a few characters.
+- Text is converted from and to 38 code pages. The tables of all but the usual ones are in
+  `codepages.dll`, which is specific to mi-os.
+  54936 and 51932 follow the current standards, which differ from Windows in a few characters.
 - Global atoms are shared by all programs, but they only last while a program that uses them is open. There is
   no DDE.
 - Programs can use the AVX and AVX2 instructions if the processor has them. Exceptions and
@@ -296,8 +297,13 @@ behind them, and say so with the error that Windows gives in that case:
   reject a revoked certificate and accept one of which it is not known, as browsers do. Schannel does so
   even if the program did not ask for that.
 - The system stores are kept in the registry, in the format of Windows, for the user and for the
-  machine. Those of services, group policy and Active Directory are empty. There is nowhere to keep
-  private keys, so `.pfx` files cannot be imported.
+  machine. Those of services, group policy and Active Directory are empty.
+- Before changing the user's `ROOT`, a window asks. Without an answer nothing changes, and the function
+  fails with `ERROR_CANCELLED`. Any program can press its buttons, as in Windows.
+- `.pfx` files are imported with their keys, which `ncrypt` keeps, and exported with AES-256. Those
+  without a digest of their content, or protected for a group of a domain, are not opened. Certificates
+  and messages are not signed or decrypted with those keys: `CertCreateSelfSignCertificate`,
+  `CryptSignMessage` and the like fail.
 - An authority with name constraints is not accepted when what is checked is another authority.
 - `CryptProtectData` uses a key stored in the user's folder. It protects an encrypted file that is
   copied elsewhere, but not from other programs on mi-os.
@@ -312,10 +318,12 @@ behind them, and say so with the error that Windows gives in that case:
   without warning.
 
 **`ncrypt`**
-- RSA and elliptic curve keys that last as long as the program: creating, importing, exporting,
-  signing, encrypting and agreeing on a key.
-- Keys cannot be saved with a name, because there is nowhere safe to keep them. There is no TPM and
-  there are no smart cards.
+- RSA and elliptic curve keys: creating, importing, exporting, signing, encrypting and agreeing on a
+  key.
+- Those created or imported with a name are kept, for the user or for the machine, encrypted as
+  `CryptProtectData` does. That protects them when the disk is copied, but not from other programs on
+  mi-os, which can also ask for those that cannot be exported to sign. There is no TPM and there are
+  no smart cards, and a key never asks for a password (`NCRYPT_UI_POLICY`).
 
 **`secur32`**
 - TLS through Schannel, only as a client.
