@@ -234,8 +234,36 @@ pub fn framebuffer() -> Option<&'static Framebuffer> {
     }
 }
 
-/// Text of the `cmdline` option of `limine.conf`.
+/// `C:` is kept in memory and no disk is touched, nor the clock of the computer. For computers with
+/// something else on their disks.
+pub const IN_MEMORY: &str = "memory";
+/// The timer is measured as if the computer did not have the oldest clock.
+pub const WITHOUT_PIT: &str = "no-pit";
+const OPTIONS: [&str; 2] = [IN_MEMORY, WITHOUT_PIT];
+
+/// Whether it has been started with one of the `OPTIONS`, which go before what to run.
+pub fn has(option: &str) -> bool {
+    let (options, _) = split_options(whole_command_line());
+    options.split(' ').any(|one| one == option)
+}
+
+/// What to run, without the options.
 pub fn command_line() -> &'static str {
+    split_options(whole_command_line()).1
+}
+
+fn split_options(line: &str) -> (&str, &str) {
+    let mut rest = line;
+    while let Some((option, after)) = rest.split_once(' ').or(Some((rest, "")))
+        && OPTIONS.contains(&option)
+    {
+        rest = after;
+    }
+    line.split_at(line.len() - rest.len())
+}
+
+/// Text of the `cmdline` option of `limine.conf`.
+fn whole_command_line() -> &'static str {
     // SAFETY: as in `framebuffer`.
     unsafe {
         match COMMAND_LINE.read().response.as_ref() {

@@ -470,6 +470,20 @@ For a machine of your own, make its disk with:
 cargo xtask disk C:\folder\disk.vhd
 ```
 
+### Without any disk
+
+`cargo xtask build --memory` generates `target/mi-os-memory.iso`, meant for a real computer. With it:
+
+- `C:` is in memory, up to 4 GB. **Everything that you do is lost when you turn it off.**
+- mi-os does not look for the disks of the computer nor write on them. USB sticks do not appear either,
+  not even the one that it starts from.
+- Setting the time does not change the clock of the computer. mi-os reads it as universal time, and Windows
+  keeps local time there: until you set it, the time is wrong by that difference.
+
+> [!WARNING]
+> It has only been tested in VirtualBox. The ISO of `cargo xtask build` is not for a real computer: it does
+> look for disks.
+
 ### USB sticks
 
 A USB stick with FAT32 is one more drive, from `D:` onwards. In VirtualBox, give it to the machine in

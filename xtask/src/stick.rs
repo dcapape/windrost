@@ -32,6 +32,14 @@ pub const USUAL: Shape = Shape {
     per_cluster: 8,
     label: "LAPIZ USB",
 };
+/// The one that must not be touched.
+pub const ALONE: Shape = Shape {
+    name: "stick-alone",
+    megabytes: 48,
+    start: 2048,
+    per_cluster: 1,
+    label: "NO TOCAR",
+};
 
 pub struct Shape {
     pub name: &'static str,
