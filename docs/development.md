@@ -198,8 +198,8 @@ from Mesa, which sends Vulkan out of a virtual machine. The parts are:
 - `kernel/src/gpu.rs` takes the orders of the programs to the card. It does not know what they draw.
 - `ntdll` gives them to the drivers: `NtOpenGpu`, `NtSubmitGpu`, `NtWaitGpu`, `NtCreateGpuMemory` and
   `NtMapGpuMemory`.
-- `mesa/` has what Venus needs to use them, and `mesa/build.cmd` builds `vulkan_virtio.dll`. It needs
-  Visual Studio. Put the result in `third_party/venus`, and the ISOs will have it.
+- `mesa/` has what Venus needs to use them, and `mesa/build.cmd` builds `vulkan_virtio.dll`. It downloads
+  the compiler. With `mesa\build.cmd third_party\venus`, the ISOs will have the driver.
 - `usuario/vulkan` chooses: the driver of the card if it works, and otherwise lavapipe.
 
 `cargo xtask build --tests` also makes `mi-os-test-gpu.iso`, for a QEMU with Venus. VirtualBox has no card

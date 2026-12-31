@@ -5328,6 +5328,10 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     if draws {
         build.add_graphics(scenario.name)?;
     }
+    // Its driver, if it has been built.
+    if scenario.name == GRAPHICS_CARD {
+        build.add_graphics(VULKAN)?;
+    }
     let plays = [PLAYFORGE, PLAYFORGE_FILE].contains(&scenario.name);
     if plays {
         build.files.extend(playforge()?);

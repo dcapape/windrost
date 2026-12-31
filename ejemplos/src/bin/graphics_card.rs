@@ -50,6 +50,12 @@ unsafe extern "system" {
     fn NtWaitGpu(gpu: isize, fences: *const Fence, count: u32, any: u8, until: *const i64) -> u32;
 }
 
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetProcAddress(library: isize, name: *const u8) -> *const c_void;
+    fn LoadLibraryA(name: *const u8) -> isize;
+}
+
 type Result<T = ()> = std::result::Result<T, String>;
 
 fn check(what: &str, status: u32) -> Result {
@@ -110,7 +116,25 @@ fn share(card: isize, size: usize) -> Result {
         .ok_or("the memory loses things".into())
 }
 
+/// Whether the driver of the card can be loaded. It is not in all the ISOs.
+fn load_driver() -> Result {
+    let library = unsafe { LoadLibraryA(c"vulkan_virtio.dll".as_ptr().cast()) };
+    if library == 0 {
+        println!("driver: {}", std::io::Error::last_os_error());
+        return Ok(());
+    }
+    let name = c"vk_icdGetInstanceProcAddr".as_ptr().cast();
+    match unsafe { GetProcAddress(library, name) }.is_null() {
+        true => Err("the driver has no entry".into()),
+        false => {
+            println!("driver: loaded");
+            Ok(())
+        }
+    }
+}
+
 fn run() -> Result<String> {
+    load_driver()?;
     let mut card = 0;
     let mut about = Information::default();
     let mut protocol = [0u8; 256];

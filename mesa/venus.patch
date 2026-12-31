@@ -1,20 +1,51 @@
 diff --git a/src/virtio/vulkan/meson.build b/src/virtio/vulkan/meson.build
-index ff48d24..889ccd0 100644
 --- a/src/virtio/vulkan/meson.build
 +++ b/src/virtio/vulkan/meson.build
-@@ -124,7 +124,9 @@ vn_link_args = [
+@@ -124,7 +124,11 @@ vn_link_args = [
  
  vn_libs = []
  
 -if not with_platform_windows
 +if with_platform_windows
 +  libvn_files += files('vn_renderer_mios.c')
++  # Nobody calls them, but the linkers of Windows want them.
++  vn_deps += [idep_vtn, idep_nir]
 +else
    libvn_files += files('vn_renderer_vtest.c')
  endif
  
+@@ -165,6 +169,7 @@ libvulkan_virtio = shared_library(
+   c_args : vn_c_args,
+   link_args : vn_link_args,
+   link_depends : vulkan_icd_link_depends,
++  vs_module_defs : with_platform_windows ? vulkan_api_def : [],
+   gnu_symbol_visibility : 'hidden',
+   install : true,
+ )
+diff --git a/src/virtio/vulkan/vn_common.h b/src/virtio/vulkan/vn_common.h
+--- a/src/virtio/vulkan/vn_common.h
++++ b/src/virtio/vulkan/vn_common.h
+@@ -51,6 +51,19 @@
+ 
+ #if DETECT_OS_WINDOWS
+ #include <processthreadsapi.h>
++
++/* There are no sync files here: only the invalid descriptor, which is of something already signaled. */
++static inline bool
++sync_valid_fd(int fd)
++{
++   return false;
++}
++
++static inline int
++sync_wait(int fd, int timeout)
++{
++   return fd < 0 ? 0 : -1;
++}
+ #else
+ #include <sys/syscall.h>
+ 
 diff --git a/src/virtio/vulkan/vn_renderer.h b/src/virtio/vulkan/vn_renderer.h
-index ea224ea..9745088 100644
 --- a/src/virtio/vulkan/vn_renderer.h
 +++ b/src/virtio/vulkan/vn_renderer.h
 @@ -225,6 +225,11 @@ vn_renderer_create_vtest(struct vn_instance *instance,
