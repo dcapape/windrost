@@ -435,7 +435,7 @@ const NONE: u64 = u64::MAX;
 refusals! {
     error::NOT_SUPPORTED => {
         CancelDeviceWakeupRequest RequestDeviceWakeup GetFileMUIInfo GetFileMUIPath
-        GetProcessorSystemCycleTime GetThreadInformation GetUILanguageInfo HeapSummary
+        GetProcessorSystemCycleTime GetThreadInformation GetUILanguageInfo
         SetMailslotInfo EnumSystemFirmwareTables GetAppContainerNamedObjectPath
         IsUserCetAvailableInEnvironment RegisterWaitUntilOOBECompleted
         SetThreadPreferredUILanguages2 CanUserWritePwrScheme DeletePwrScheme

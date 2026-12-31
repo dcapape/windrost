@@ -142,7 +142,9 @@ impl CriticalSection {
 
     pub fn enter(&self) {
         if self.owner.load(Relaxed) != thread_id() {
-            self.lock.lock();
+            if !self.lock.try_lock() && !self.spin() {
+                self.lock.lock();
+            }
             self.owner.store(thread_id(), Relaxed);
             self.recursion.store(0, Relaxed);
         }
@@ -153,6 +155,35 @@ impl CriticalSection {
     /// The thread that has it, or zero.
     pub fn owner_id(&self) -> u64 {
         self.owner.load(Relaxed)
+    }
+
+    /// The halves: without noting who has it.
+    pub fn wait(&self) {
+        self.lock.lock();
+    }
+
+    pub fn let_in(&self) {
+        self.lock.unlock();
+    }
+
+    /// The highest byte has options, not a count.
+    pub fn set_spins(&self, count: u32) -> u32 {
+        let count = u64::from(count & 0xFF_FFFF);
+        self.spin_count.swap(count, Relaxed) as u32
+    }
+
+    /// Tries for a while, in case it is released soon.
+    fn spin(&self) -> bool {
+        let spins = self.spin_count.load(Relaxed);
+        (0..spins).any(|_| {
+            core::hint::spin_loop();
+            self.lock.0.load(Relaxed) == 0 && self.lock.try_lock()
+        })
+    }
+
+    /// How many times its owner has taken it.
+    pub fn depth(&self) -> i32 {
+        self.recursion.load(Relaxed)
     }
 
     fn try_enter(&self) -> bool {
@@ -188,9 +219,13 @@ pub unsafe extern "system" fn RtlInitializeCriticalSection(
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlInitializeCriticalSectionAndSpinCount(
     section: *mut CriticalSection,
-    _spin: u32,
+    spin: u32,
 ) -> Status {
-    unsafe { RtlInitializeCriticalSection(section) }
+    unsafe {
+        section.write(CriticalSection::new());
+        (*section).set_spins(spin);
+    }
+    Status::SUCCESS
 }
 
 #[unsafe(no_mangle)]

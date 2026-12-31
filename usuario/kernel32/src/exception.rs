@@ -5,6 +5,7 @@ use alloc::vec;
 use comun::nt::{Context, ExceptionRecord};
 use core::arch::global_asm;
 use core::ptr;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 const MAX_PARAMETERS: u32 = 15;
 
@@ -140,10 +141,51 @@ pub unsafe extern "system" fn RaiseFailFastException(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn EncodePointer(pointer: u64) -> u64 {
-    pointer
+    hide(pointer, own_secret())
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn DecodePointer(pointer: u64) -> u64 {
-    pointer
+    reveal(pointer, own_secret())
+}
+
+/// Those that every program understands, as long as the computer is not restarted.
+#[unsafe(no_mangle)]
+pub extern "system" fn EncodeSystemPointer(pointer: u64) -> u64 {
+    hide(pointer, shared_secret())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn DecodeSystemPointer(pointer: u64) -> u64 {
+    reveal(pointer, shared_secret())
+}
+
+/// So that whoever can write in the memory of a program does not know what to write.
+fn hide(pointer: u64, secret: u64) -> u64 {
+    (pointer ^ secret).rotate_right(secret as u32 & 63)
+}
+
+fn reveal(pointer: u64, secret: u64) -> u64 {
+    pointer.rotate_left(secret as u32 & 63) ^ secret
+}
+
+/// The one of this program: it is chosen the first time.
+fn own_secret() -> u64 {
+    static SECRET: AtomicU64 = AtomicU64::new(0);
+    match SECRET.load(Ordering::Relaxed) {
+        0 => {
+            let new = comun::random::next() | 1;
+            let before = SECRET.compare_exchange(0, new, Ordering::Relaxed, Ordering::Relaxed);
+            before.map_or_else(|before| before, |_| new)
+        }
+        secret => secret,
+    }
+}
+
+/// The one of the page that all programs share.
+fn shared_secret() -> u64 {
+    const COOKIE: *const u32 = 0x7FFE_0330 as *const u32;
+    // SAFETY: the kernel puts that page in every program.
+    let secret = unsafe { COOKIE.read_volatile() } as u64;
+    secret << 32 | secret
 }

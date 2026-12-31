@@ -35,6 +35,8 @@ const MAJOR_VERSION: usize = 0x26C;
 const MINOR_VERSION: usize = 0x270;
 const PHYSICAL_PAGES: usize = 0x2E8;
 const TICK_COUNT: usize = 0x320;
+/// A number that nobody can guess, with which programs hide the addresses that they share.
+const COOKIE: usize = 0x330;
 const PROCESSORS: usize = 0x3C0;
 
 /// The page, as the kernel sees it. Null until it is ready.
@@ -70,6 +72,7 @@ pub fn init() -> Result<(), Status> {
         double(MAJOR_VERSION, major);
         double(MINOR_VERSION, minor);
         double(PHYSICAL_PAGES, frames::stats().1 as u32);
+        double(COOKIE, comun::random::next() as u32 | 1);
         double(PROCESSORS, processor::count() as u32);
         fill_times(page);
     }

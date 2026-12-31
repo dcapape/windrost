@@ -322,26 +322,6 @@ pub extern "system" fn RtlReleasePebLock() {
 
 // --- Memoria ---
 
-/// All heaps are that of the process.
-#[unsafe(no_mangle)]
-pub extern "system" fn RtlCreateHeap(
-    _flags: u32,
-    _base: u64,
-    _reserve: usize,
-    _commit: usize,
-    _lock: u64,
-    _parameters: u64,
-) -> u64 {
-    // SAFETY: the block exists since before the program starts.
-    unsafe { (*RtlGetCurrentPeb()).process_heap }
-}
-
-/// The blocks that were left inside are still there: it is not known which ones they are.
-#[unsafe(no_mangle)]
-pub extern "system" fn RtlDestroyHeap(_heap: u64) -> u64 {
-    0
-}
-
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlCompareMemory(a: *const u8, b: *const u8, size: usize) -> usize {
     let same = |&at: &usize| unsafe { *a.add(at) == *b.add(at) };
@@ -375,14 +355,6 @@ pub unsafe extern "system" fn RtlConvertDeviceFamilyInfoToString(
         }
     }
     status
-}
-
-/// Searching the resources for several languages at once, which is not there: `kernel32` searches
-/// them on its own.
-#[unsafe(no_mangle)]
-pub extern "system" fn LdrResSearchResource() -> Status {
-    const NOT_IMPLEMENTED: Status = Status(0xC000_0002);
-    NOT_IMPLEMENTED
 }
 
 /// Loads the driver of a service, by the path of its key.

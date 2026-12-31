@@ -2,7 +2,6 @@
 //! about each one.
 
 use crate::machine::processor_speed;
-use crate::memory::GetProcessHeap;
 use crate::native::{
     NtQuerySystemInformation, NtSetSystemInformation, RtlAcquireSRWLockExclusive,
     RtlReleaseSRWLockExclusive,
@@ -526,25 +525,6 @@ pub unsafe extern "system" fn ApplicationRecoveryInProgress(cancelled: *mut Bool
 }
 
 // --- Montones ---
-
-/// There is only one, and it already protects itself: there is no need to stop it for anything.
-#[unsafe(no_mangle)]
-pub extern "system" fn HeapLock(_heap: u64) -> Bool {
-    TRUE
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn HeapUnlock(_heap: u64) -> Bool {
-    TRUE
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetProcessHeaps(room: u32, target: *mut u64) -> u32 {
-    if room > 0 {
-        unsafe { *target = GetProcessHeap() };
-    }
-    1
-}
 
 /// The handle is the address.
 #[unsafe(no_mangle)]

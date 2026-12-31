@@ -33,9 +33,6 @@ Each `Nt` function also has its `Zw` name, which is the same function and is not
 | `NtFlushInstructionCache` | Nothing is needed: x64 processors see the changes in the code |
 | `NtSetTimerResolution`, `NtQueryTimerResolution` | The resolution is always the same, and that is what they return |
 | `NtSetThreadExecutionState` | It does not keep the computer awake |
-| `RtlSetHeapInformation`, `RtlLockHeap`, `RtlUnlockHeap`, `RtlValidateHeap` | The heap has no options, is not locked from outside and is always said to be valid |
-| `RtlCreateHeap`, `RtlDestroyHeap` | All heaps are the one of the process. Destroying one does not free the blocks left in it |
-| `RtlEncodePointer`, `RtlDecodePointer` | They return the pointer as it is, without hiding it |
 | `RtlZombifyActivationContext` | The context stays as it was |
 | `RtlSetCurrentTransaction` | There are no transactions: nothing is part of one |
 | `RtlDestroyQueryDebugBuffer` | There is never one to destroy |
@@ -107,18 +104,14 @@ All of them are not supported.
 - `NtCreateProcessEx` and `NtCreateThread`, those from before `NtCreateUserProcess` and
   `NtCreateThreadEx`, which do work.
 - `NtAlertThread`, `NtSetLdtEntries`, `RtlRemoteCall`.
-- `RtlpWaitForCriticalSection` and `RtlpUnWaitCriticalSection`, which are halves of a lock. The whole
-  one works.
 
 ### Memory and heap
 
 All of them are not supported.
 
-- `NtMapUserPhysicalPagesScatter`, `NtManagePartition`, `RtlRegisterSecureMemoryCacheCallback`.
-- `RtlExtendHeap`, `RtlUsageHeap`, `RtlWalkHeap`, `RtlZeroHeap`.
-- Memory that is not erased on shutdown: `RtlGetNonVolatileToken`, `RtlFreeNonVolatileToken`,
-  `RtlFillNonVolatileMemory`, `RtlWriteNonVolatileMemory`, `RtlFlushNonVolatileMemory`,
-  `RtlFlushNonVolatileMemoryRanges`, `RtlDrainNonVolatileFlush`.
+- `NtMapUserPhysicalPagesScatter`, `NtManagePartition`.
+- Memory that is not erased on shutdown: `RtlGetNonVolatileToken`, because no memory here is of that
+  kind, and `RtlFreeNonVolatileToken`. The others do write to memory what is in the caches.
 
 ### Files
 
@@ -126,9 +119,6 @@ All of them are not supported.
   (`0xC000004F`, `STATUS_EAS_NOT_SUPPORTED`).
 - Invalid request: `NtQueryQuotaInformationFile`, `NtSetQuotaInformationFile`,
   `NtSetVolumeInformationFile`.
-- Memory streams, with the error of COM (`0x80004001`, `E_NOTIMPL`):
-  `RtlQueryInterfaceMemoryStream`, `RtlReadMemoryStream`, `RtlReadOutOfProcessMemoryStream`,
-  `RtlRevertMemoryStream`, `RtlWriteMemoryStream`.
 
 ### 32-bit programs
 
@@ -146,8 +136,6 @@ windrost only runs 64-bit programs.
     `RtlSubscribeWnfStateChangeNotification`, `RtlUnsubscribeWnfStateChangeNotification`.
   - Traces and measurements: `NtTraceControl`, `NtTraceEvent`, `NtSetIntervalProfile`,
     `RtlRaiseCustomSystemEventTrigger`.
-  - The numbers that follow a request between services: `RtlInitializeCorrelationVector`,
-    `RtlExtendCorrelationVector`, `RtlIncrementCorrelationVector`, `RtlValidateCorrelationVector`.
   - The language tables of Windows, which are not in files here: `NtGetNlsSectionPtr`,
     `NtInitializeNlsFiles`, `RtlGetLocaleFileMappingAddress`.
   - `NtPowerInformation`, `NtRaiseHardError`,
@@ -163,15 +151,14 @@ windrost only runs 64-bit programs.
 
 ### DLLs and resources
 
-- Not supported: `LdrEnumResources`, `LdrInitShimEngineDynamic`,
+- Not supported: `LdrInitShimEngineDynamic`,
   `LdrSetAppCompatDllRedirectionCallback`.
-- Not implemented: `LdrResSearchResource`. `LdrFindResource_U` does work.
 - `RtlQueryActivationContextApplicationSettings` always says that the setting is not there.
 
 ### Property sets and ranges
 
 Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumerateProperties`,
-`RtlFlushPropertySet`, `RtlPropertySetNameToGuid`, `RtlQueryProperties`, `RtlQueryPropertyNames`,
+`RtlFlushPropertySet`, `RtlQueryProperties`, `RtlQueryPropertyNames`,
 `RtlQueryPropertySet`, `RtlSetProperties`, `RtlSetPropertyClassId`, `RtlSetPropertyNames`,
 `RtlSetPropertySetClassId`.
 
@@ -181,13 +168,8 @@ Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumeratePrope
 |---|---|
 | `CsrAllocateCaptureBuffer`, `CsrAllocateCapturePointer`, `CsrAllocateMessagePointer`, `CsrCaptureMessageBuffer`, `CsrCaptureMessageString`, `CsrCaptureTimeout`, `CsrFreeCaptureBuffer`, `CsrClientMaxMessage`, `CsrClientSendMessage`, `CsrpProcessCallbackRequest` | There is no `csrss` to send messages to |
 | `RtlIsEcCode`, `RtlOpenCrossProcessEmulatorWorkConnection`, `RtlWow64PopAllCrossProcessWorkFromWorkList`, `RtlWow64PopCrossProcessWorkFromFreeList`, `RtlWow64PushCrossProcessWorkOntoFreeList`, `RtlWow64PushCrossProcessWorkOntoWorkList`, `RtlWow64RequestCrossProcessHeavyFlush`, `RtlWow64GetSharedInfoProcess` | No other processor is imitated |
-| `LdrLoadAlternateResourceModule`, `LdrUnloadAlternateResourceModule`, `LdrFlushAlternateResourceModules` | No module is loaded with the resources in another language |
-| `RtlSetUserValueHeap`, `RtlSetUserFlagsHeap`, `RtlGetUserInfoHeap`, `RtlCreateTagHeap`, `RtlQueryTagHeap`, `RtlCompactHeap`, `RtlProtectHeap` | The blocks of the heap have neither values, marks nor tags of the program |
-| `RtlSetCriticalSectionSpinCount` | The locks do not keep that number |
 | `RtlCreateQueryDebugBuffer`, `RtlDebugPrintTimes`, `RtlDumpResource`, `DbgPrompt` | There is no debugger |
 | `RtlFreeActivationContextStack`, `RtlFreeThreadActivationContextStack`, `RtlResetRtlTranslations`, `RtlSetUnicodeCallouts`, `LdrSetDllManifestProber` | They return nothing, and here they have nothing to do |
-| `RtlReleaseMemoryStream`, `RtlFinalReleaseOutOfProcessMemoryStream` | The streams that they would count cannot be created |
-| `RtlGuidToPropertySetName` | There are no property sets |
 | `RtlGetCurrentTransaction` | There are no transactions |
 | `EtwGetTraceEnableLevel` | Nobody listens to the traces |
 | `RtlGetReturnAddressHijackTarget`, `RtlNormalizeSecurityDescriptor` | There is nothing to return or to change |
@@ -217,6 +199,12 @@ Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumeratePrope
 - **`NtCallbackReturn`** always says that there is no call to return from: the kernel does not call
   `user32`.
 - **Events of ETW** (`EtwEventWrite` and the like) are accepted, but nothing listens to them.
+
+- **Memory streams** (`RtlInitMemoryStream` and the like) can only be read, and have the form that public
+  headers give, because Microsoft does not document them.
+- **Several heaps**: `RtlCreateHeap` ignores the routine that asks for more memory. `RtlWalkHeap` does
+  not say how much could be added to each region.
+- **`LdrLoadAlternateResourceModule`** loads the first file `.mui` in the languages of the user.
 
 ## They are not exported
 

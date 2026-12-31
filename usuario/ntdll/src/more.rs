@@ -524,9 +524,6 @@ same! {
         class: u32, target: u64, size: usize, written: u64);
     RtlQueryActivationContextApplicationSettings = "QueryActCtxSettingsW"(flags: u32, handle: u64,
         space: u64, name: u64, target: u64, size: usize, written: u64);
-    RtlSetHeapInformation = "HeapSetInformation"(heap: u64, class: u32, data: u64, size: usize);
-    RtlQueryHeapInformation = "HeapQueryInformation"(heap: u64, class: u32, target: u64,
-        size: usize, needed: u64);
     RtlNewSecurityObjectEx = "CreatePrivateObjectSecurityEx"(parent: u64, creator: u64,
         target: u64, kind: u64, is_folder: u8, flags: u32, token: u64, mapping: u64);
     RtlNewSecurityObjectWithMultipleInheritance =
@@ -564,8 +561,6 @@ same! {
 renamed! {
     RtlAddRefActivationContext = "AddRefActCtx"(handle: u64) -> ();
     RtlReleaseActivationContext = "ReleaseActCtx"(handle: u64) -> ();
-    RtlSetCriticalSectionSpinCount = "SetCriticalSectionSpinCount"(section: u64, spins: u32)
-        -> u32;
     RtlInterlockedPushListSList = "InterlockedPushListSListEx"(list: u64, first: u64, last: u64,
         count: u32) -> u64;
     RtlIsTextUnicode = "IsTextUnicode"(data: u64, size: i32, tests: u64) -> i32;
@@ -580,11 +575,6 @@ renamed! {
     RtlEncodeSystemPointer = "EncodeSystemPointer"(pointer: u64) -> u64;
     RtlDecodeSystemPointer = "DecodeSystemPointer"(pointer: u64) -> u64;
     RtlIsValidLocaleName = "IsValidLocaleName"(name: u64, flags: u32) -> i32;
-    RtlLockHeap = "HeapLock"(heap: u64) -> i32;
-    RtlUnlockHeap = "HeapUnlock"(heap: u64) -> i32;
-    RtlValidateHeap = "HeapValidate"(heap: u64, flags: u32, block: u64) -> i32;
-    RtlCompactHeap = "HeapCompact"(heap: u64, flags: u32) -> usize;
-    RtlGetProcessHeaps = "GetProcessHeaps"(room: u32, target: u64) -> u32;
     EtwEventProviderEnabled = "EventProviderEnabled"(handle: u64, level: u64, words: u64) -> u32;
     EtwEventWriteEx = "EventWriteEx"(handle: u64, event: u64, filter: u64, flags: u64,
         activity: u64, related: u64, count: u64, data: u64) -> u32;

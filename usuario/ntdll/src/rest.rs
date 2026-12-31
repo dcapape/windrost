@@ -987,7 +987,7 @@ pub unsafe extern "system" fn RtlEnumProcessHeaps(
     visit: unsafe extern "system" fn(u64, u64) -> Status,
     context: u64,
 ) -> Status {
-    let list = kernel32!("GetProcessHeaps" as fn(u32, *mut u64) -> u32);
+    let list = crate::heap::RtlGetProcessHeaps;
     unsafe {
         let count = list(0, ptr::null_mut());
         let mut heaps = alloc::vec![0; count as usize];
@@ -1005,35 +1005,13 @@ pub unsafe extern "system" fn RtlEnumProcessHeaps(
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlValidateProcessHeaps() -> u8 {
     unsafe extern "system" fn check(heap: u64, _: u64) -> Status {
-        match unsafe { kernel32!("HeapValidate" as fn(u64, u32, u64) -> i32)(heap, 0, 0) } {
+        match crate::heap::RtlValidateHeap(heap, 0, 0) {
             0 => Status::UNSUCCESSFUL,
             _ => Status::SUCCESS,
         }
     }
     unsafe { RtlEnumProcessHeaps(check, 0) }.is_success() as u8
 }
-
-/// The blocks have neither a value nor marks of the program: they cannot be set.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn RtlGetUserInfoHeap(
-    _heap: u64,
-    _flags: u32,
-    _block: u64,
-    value: *mut u64,
-    flags: *mut u32,
-) -> u8 {
-    unsafe {
-        if !value.is_null() {
-            *value = 0;
-        }
-        if !flags.is_null() {
-            *flags = 0;
-        }
-    }
-    1
-}
-
-nothing! { RtlSetUserValueHeap RtlSetUserFlagsHeap }
 
 // --- Objects ---
 
@@ -1648,29 +1626,14 @@ nothing! {
     CsrAllocateCaptureBuffer CsrAllocateCapturePointer CsrAllocateMessagePointer
     CsrCaptureMessageBuffer CsrCaptureMessageString CsrCaptureTimeout CsrFreeCaptureBuffer
     CsrClientMaxMessage CsrClientSendMessage CsrpProcessCallbackRequest
-    // Modules with the resources in another language: none is loaded.
-    LdrLoadAlternateResourceModule LdrUnloadAlternateResourceModule
-    LdrFlushAlternateResourceModules
+
     // They return nothing and here they have nothing to do.
-    LdrSetDllManifestProber RtlDebugPrintTimes RtlDumpResource RtlProtectHeap
+    LdrSetDllManifestProber RtlDebugPrintTimes RtlDumpResource
     RtlFreeActivationContextStack RtlFreeThreadActivationContextStack RtlResetRtlTranslations
     RtlSetUnicodeCallouts
-    // The blocks do not have tags.
-    RtlCreateTagHeap RtlQueryTagHeap
-    // A length: that of no name.
-    RtlGuidToPropertySetName
-    // The streams that would be counted cannot be created.
-    RtlReleaseMemoryStream RtlFinalReleaseOutOfProcessMemoryStream
 }
 
-/// `E_NOTIMPL`: these return an `HRESULT`.
-const NOT_IMPLEMENTED: Status = Status(0x8000_4001);
-
 answers! {
-    NOT_IMPLEMENTED => {
-        RtlQueryInterfaceMemoryStream RtlReadMemoryStream RtlReadOutOfProcessMemoryStream
-        RtlRevertMemoryStream RtlWriteMemoryStream
-    }
     Status::OBJECT_NAME_NOT_FOUND => {
         // There are no keyed events with a name, nor licences of Windows.
         NtQueryLicenseValue
@@ -1688,7 +1651,7 @@ answers! {
         // There are no debuggers.
         DbgUiConnectToDbg DbgUiContinue DbgUiDebugActiveProcess DbgUiStopDebugging
         DbgUiWaitStateChange
-        LdrEnumResources LdrInitShimEngineDynamic LdrSetAppCompatDllRedirectionCallback
+        LdrInitShimEngineDynamic LdrSetAppCompatDllRedirectionCallback
         NtAlertThread NtConvertBetweenAuxiliaryCounterAndPerformanceCounter NtCreateMailslotFile
         NtGetNlsSectionPtr NtInitializeNlsFiles RtlGetLocaleFileMappingAddress
         NtMapUserPhysicalPagesScatter NtRaiseHardError
@@ -1697,14 +1660,12 @@ answers! {
         NtCreateProcessEx NtCreateThread
         // Changes to the registry that are all made or none.
         RtlClosePropertySet RtlCreatePropertySet RtlEnumerateProperties RtlFlushPropertySet
-        RtlPropertySetNameToGuid RtlQueryProperties RtlQueryPropertyNames RtlQueryPropertySet
+        RtlQueryProperties RtlQueryPropertyNames RtlQueryPropertySet
         RtlSetProperties RtlSetPropertyClassId RtlSetPropertyNames RtlSetPropertySetClassId
-        RtlExtendHeap RtlUsageHeap RtlWalkHeap RtlZeroHeap
         RtlQueryProcessBackTraceInformation RtlQueryProcessHeapInformation
         RtlQueryProcessLockInformation
-        RtlQueueApcWow64Thread RtlRegisterSecureMemoryCacheCallback RtlRemoteCall
-        // The locks of here are not taken in halves.
-        RtlpUnWaitCriticalSection RtlpWaitForCriticalSection
+        RtlQueueApcWow64Thread RtlRemoteCall
+
         RtlWow64GetCpuAreaInfo RtlWow64GetCurrentCpuArea RtlWow64GetThreadContext
         RtlWow64GetThreadSelectorEntry RtlWow64SetThreadContext RtlWow64SuspendThread
     }

@@ -384,6 +384,8 @@ macro_rules! check {
 
 #[path = "nativas/hives.rs"]
 mod hives;
+#[path = "nativas/memory.rs"]
+mod memory;
 #[path = "nativas/names.rs"]
 mod names;
 #[path = "nativas/rights.rs"]
@@ -3140,7 +3142,7 @@ extern "system" fn inicio() -> ! {
         }
     }
     say!("{count} funciones");
-    let tests: [(&str, fn()); 32] = [
+    let tests: [(&str, fn()); 38] = [
         ("mapas de bits", bitmaps),
         ("textos", texts),
         ("fechas", dates),
@@ -3173,6 +3175,12 @@ extern "system" fn inicio() -> ! {
         ("nombres", names::folders),
         ("espacios de nombres", names::namespaces),
         ("reservas", names::reserves),
+        ("montículos", memory::heaps),
+        ("notas de los bloques", memory::notes),
+        ("textos y seguimiento", memory::vectors),
+        ("flujos", memory::streams),
+        ("tabla de recursos", memory::resources),
+        ("cerrojos", memory::locks),
     ];
     for (name, test) in tests {
         let before = WRONG.load(Relaxed);

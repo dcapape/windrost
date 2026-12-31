@@ -496,6 +496,34 @@ unsafe fn load_satellites(module: u64) -> Vec<Satellite> {
     }
 }
 
+/// For `ntdll`: one of those files, or zero after the last one.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn WindrostTextsOf(module: u64, index: u32) -> u64 {
+    let all = unsafe { satellites(module) };
+    all.get(index as usize).map_or(0, |one| one.base)
+}
+
+/// Unloads those of a module, or all of them. Whether there were any.
+#[unsafe(no_mangle)]
+pub extern "system" fn WindrostForgetTexts(module: u64) -> Bool {
+    let mut old = Vec::new();
+    let mut all = APART.lock();
+    for index in (0..all.len()).rev() {
+        if module == 0 || all[index].0 == module {
+            old.push(all.swap_remove(index));
+        }
+    }
+    drop(all);
+    let loaded = old.iter().flat_map(|(.., satellites)| satellites);
+    let mut count = 0;
+    for one in loaded {
+        // SAFETY: it was loaded here, once.
+        unsafe { crate::module::FreeLibrary(one.base) };
+        count += 1;
+    }
+    (count > 0) as Bool
+}
+
 /// What the address of a resource is counted from: its file, or that of its texts.
 unsafe fn base_of(module: u64, resource: u64) -> u64 {
     let (_, size) = unsafe { date_and_size(module) };

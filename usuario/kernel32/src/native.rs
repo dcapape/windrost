@@ -12,6 +12,18 @@ pub struct AnsiString {
     pub buffer: *const u8,
 }
 
+/// `RTL_HEAP_WALK_ENTRY`.
+#[repr(C)]
+pub struct HeapWalkEntry {
+    pub data: u64,
+    pub size: u64,
+    pub overhead: u8,
+    pub region: u8,
+    pub flags: u16,
+    pub sizes: [u32; 2],
+    pub limits: [u64; 2],
+}
+
 #[link(name = "ntdll")]
 unsafe extern "system" {
     pub fn NtTerminateProcess(process: u64, status: u32) -> Status;
@@ -456,6 +468,11 @@ unsafe extern "system" {
 
     // Only `ntdll` looks at the objects of these functions: here their address is enough.
     pub fn RtlInitializeCriticalSection(section: u64) -> Status;
+    pub fn RtlInitializeCriticalSectionAndSpinCount(section: u64, spins: u32) -> Status;
+    pub fn RtlSetCriticalSectionSpinCount(section: u64, count: u32) -> u32;
+    pub fn RtlRegisterSecureMemoryCacheCallback(callback: u64) -> Status;
+    pub fn RtlDeregisterSecureMemoryCacheCallback(callback: u64) -> Status;
+    pub fn RtlFlushSecureMemoryCache(start: u64, size: usize) -> u8;
     pub fn RtlEnterCriticalSection(section: u64) -> Status;
     pub fn RtlTryEnterCriticalSection(section: u64) -> u32;
     pub fn RtlLeaveCriticalSection(section: u64) -> Status;
@@ -515,6 +532,30 @@ unsafe extern "system" {
     pub fn RtlReAllocateHeap(heap: u64, flags: u32, block: *mut u8, size: usize) -> *mut u8;
     pub fn RtlFreeHeap(heap: u64, flags: u32, block: *mut u8) -> u8;
     pub fn RtlSizeHeap(heap: u64, flags: u32, block: *mut u8) -> usize;
+    pub fn RtlCreateHeap(
+        flags: u32,
+        base: usize,
+        reserve: usize,
+        commit: usize,
+        lock: u64,
+        parameters: u64,
+    ) -> u64;
+    pub fn RtlDestroyHeap(heap: u64) -> u64;
+    pub fn RtlSetHeapInformation(heap: u64, class: u32, data: *const u32, size: usize) -> Status;
+    pub fn RtlQueryHeapInformation(
+        heap: u64,
+        class: u32,
+        target: *mut u32,
+        size: usize,
+        needed: *mut usize,
+    ) -> Status;
+    pub fn RtlWalkHeap(heap: u64, entry: *mut HeapWalkEntry) -> Status;
+    pub fn RtlUsageHeap(heap: u64, flags: u32, target: *mut u64) -> Status;
+    pub fn RtlValidateHeap(heap: u64, flags: u32, block: u64) -> u8;
+    pub fn RtlCompactHeap(heap: u64, flags: u32) -> usize;
+    pub fn RtlLockHeap(heap: u64) -> u8;
+    pub fn RtlUnlockHeap(heap: u64) -> u8;
+    pub fn RtlGetProcessHeaps(room: u32, target: *mut u64) -> u32;
     pub fn RtlFreeUnicodeString(string: *mut UnicodeString);
     pub fn RtlDosPathNameToNtPathName_U(
         path: *const u16,

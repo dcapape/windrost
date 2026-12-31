@@ -311,20 +311,27 @@ pub unsafe extern "system" fn InitializeCriticalSection(section: u64) {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn InitializeCriticalSectionAndSpinCount(section: u64, _: u32) -> Bool {
-    unsafe { RtlInitializeCriticalSection(section) };
+pub unsafe extern "system" fn InitializeCriticalSectionAndSpinCount(
+    section: u64,
+    spins: u32,
+) -> Bool {
+    unsafe { RtlInitializeCriticalSectionAndSpinCount(section, spins) };
     TRUE
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn InitializeCriticalSectionEx(section: u64, _: u32, _: u32) -> Bool {
-    unsafe { RtlInitializeCriticalSection(section) };
+pub unsafe extern "system" fn InitializeCriticalSectionEx(
+    section: u64,
+    spins: u32,
+    _flags: u32,
+) -> Bool {
+    unsafe { RtlInitializeCriticalSectionAndSpinCount(section, spins) };
     TRUE
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn SetCriticalSectionSpinCount(_section: u64, _count: u32) -> u32 {
-    0
+pub unsafe extern "system" fn SetCriticalSectionSpinCount(section: u64, count: u32) -> u32 {
+    unsafe { RtlSetCriticalSectionSpinCount(section, count) }
 }
 
 /// Functions that only change name with respect to those of `ntdll`.

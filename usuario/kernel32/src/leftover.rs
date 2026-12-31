@@ -1,7 +1,6 @@
 //! What was left to answer from `kernel32` and `psapi`: versions in single-byte letters,
 //! notifications of things that do not change and parts of Windows that windrost does not have.
 
-use crate::exception::{DecodePointer, EncodePointer};
 use crate::locale::Language;
 use crate::misc::{
     _lread, _lwrite, CreateBoundaryDescriptorW, CreatePrivateNamespaceW, OpenPrivateNamespaceW,
@@ -71,7 +70,6 @@ absent! {
         // Enclaves, failing memory and disk reservations.
         InitializeEnclave LoadEnclaveData
         GetMemoryErrorHandlingCapabilities UnregisterBadMemoryNotification
-        AddSecureMemoryCacheCallback RemoveSecureMemoryCacheCallback
         SetFileBandwidthReservation GetFileBandwidthReservation SetFileIoOverlappedRange
         SetIoRateControlInformationJobObject ReplacePartitionUnit CreateJobSet
         AllocateUserPhysicalPagesNuma MapUserPhysicalPagesScatter
@@ -288,8 +286,6 @@ wrappers! {
     QueueUserAPC2 = apc, (routine: u64, thread: u64, data: u64, _flags: u32),
         (routine, thread, data) -> Bool;
     // Here there is no system-wide key.
-    EncodeSystemPointer = EncodePointer, (pointer: u64), (pointer) -> u64;
-    DecodeSystemPointer = DecodePointer, (pointer: u64), (pointer) -> u64;
     ReadDirectoryChangesExW = directory_changes,
         (folder: u64, target: u64, size: u32, inside: Bool, filter: u32, returned: *mut u32,
          overlapped: u64, routine: u64, class: u32),
