@@ -1042,7 +1042,7 @@ impl Rich {
                     1
                 }
                 em::SET_BACK_COLOR => {
-                    let old = self.back.unwrap_or(theme::WINDOW);
+                    let old = self.back.unwrap_or(theme::window());
                     self.back = (wparam == 0).then_some(lparam as u32 & 0xFF_FFFF);
                     self.dirty(0, i32::MAX);
                     old as u64

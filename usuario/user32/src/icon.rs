@@ -152,6 +152,15 @@ pub fn shape(cursor: u64) -> u32 {
 
 /// Sets a drawing of a program as the pointer. Answers whether it was one.
 pub fn show_as_pointer(handle: u64) -> bool {
+    ask_with_image(handle, operation::CURSOR_IMAGE, 0)
+}
+
+/// And in the place of one of those of the system.
+pub fn show_as_system_pointer(handle: u64, shape: u32) -> bool {
+    ask_with_image(handle, operation::SYSTEM_CURSOR, shape)
+}
+
+fn ask_with_image(handle: u64, what: u32, shape: u32) -> bool {
     let Some(icon) = find(handle) else {
         return false;
     };
@@ -168,7 +177,7 @@ pub fn show_as_pointer(handle: u64) -> bool {
             [moving.pixels.as_ptr() as u64, size, hot, frames]
         }
     };
-    request(operation::CURSOR_IMAGE, 0, values).is_ok()
+    request(what, shape.into(), values).is_ok()
 }
 
 /// Interprets an icon stored as a BMP without a file header: the colors and, after them, a one-bit

@@ -3,7 +3,7 @@
 //! What the adapters say of themselves is tested without any.
 
 use super::xhci::{CLASS, Controller, Failure, Pipe};
-use super::{Bus, Endpoint, Kind, Use, describe, parse};
+use super::{Bus, Endpoint, Kind, Use, describe, parse, wireless};
 use crate::arch::pci;
 use crate::println;
 use crate::scheduler;
@@ -177,6 +177,25 @@ pub fn adapters() {
     assert_eq!(hub.len(), 1);
     assert_eq!(hub[0].kind(), Some(Kind::Hub));
     assert_eq!(used(2), [0x84, 0x85, 8, 4, 5, 6, 7, 9]);
+    // Those of Realtek have fewer, and which one it is, only their number says.
+    let other = [
+        (0x84, BULK),
+        (0x05, BULK),
+        (0x06, BULK),
+        (0x87, INTERRUPT),
+        (0x08, BULK),
+    ];
+    let mut all = Vec::from([9, 2, 0, 0, 1, 1, 0, 0xE0, 50]);
+    all.extend(interface(2, 0, [0xFF; 3], &other));
+    let (_, found) = parse(&all).unwrap();
+    assert_eq!(found[0].kind(), Some(Kind::Wireless));
+    let used = found[0].used();
+    let numbers: Vec<_> = used.iter().map(|one| one.number).collect();
+    assert_eq!(numbers, [4, 5, 6, 8]);
+    assert!(wireless::find((0x0BDA, 0xC811), &used).is_some());
+    for id in [(0x0E8D, 0x7961), (0x0BDA, 0x8153)] {
+        assert!(wireless::find(id, &used).is_none());
+    }
     // Anything else of a manufacturer is not one of them.
     for wrong in [&wifi[..8], &wifi[1..], &bluetooth] {
         let mut all = Vec::from([9, 2, 0, 0, 1, 1, 0, 0xE0, 50]);

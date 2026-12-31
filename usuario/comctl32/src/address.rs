@@ -386,9 +386,9 @@ fn draw(window: u64, context: u64, area: &Rect) {
     // SAFETY: it only reads a number.
     let has_focus = address.fields.contains(&unsafe { GetFocus() });
     let (back, border, color) = match is_enabled(window) {
-        true if has_focus => (theme::WINDOW, theme::ACCENT, theme::TEXT),
-        true => (theme::WINDOW, theme::TIP_BORDER, theme::TEXT),
-        false => (theme::FACE, theme::EDGE, theme::TEXT_DISABLED),
+        true if has_focus => (theme::window(), theme::accent(), theme::text()),
+        true => (theme::window(), theme::tip_border(), theme::text()),
+        false => (theme::face(), theme::edge(), theme::text_disabled()),
     };
     fill(context, area, back);
     frame(context, area, border);

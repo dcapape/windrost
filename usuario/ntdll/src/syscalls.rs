@@ -151,6 +151,8 @@ system_calls! {
     #[unsafe(no_mangle)] NtShutdownSystem(action: u32) = SHUTDOWN_SYSTEM;
     #[unsafe(no_mangle)] NtCreateIoCompletion(port: *mut u64, access: u32, attributes: *const ObjectAttributes,
         threads: u32) = CREATE_IO_COMPLETION;
+    #[unsafe(no_mangle)] NtQueryIoCompletion(port: u64, class: u32, target: *mut u8, size: u32, needed: *mut u32)
+        = QUERY_IO_COMPLETION;
     #[unsafe(no_mangle)] NtSetIoCompletion(port: u64, key: u64, context: u64, status: u32, information: u64)
         = SET_IO_COMPLETION;
     #[unsafe(no_mangle)] NtQueueApcThread(thread: u64, routine: u64, a: u64, b: u64, c: u64) = QUEUE_APC;

@@ -107,7 +107,7 @@ const SPEED: u32 = 0x0A;
 
 /// What is written in the field of the page, once the keys have been pressed.
 fn field(size: usize) -> String {
-    let text = || after("Prueba aquí", 1).1;
+    let text = || after("Área de prueba", 1).1;
     wait(|| text().chars().count() >= size);
     // In case there are more.
     sleep(Duration::from_millis(500));
@@ -311,19 +311,19 @@ fn main() -> Result {
         start.elapsed().as_micros() / read as u128
     );
     println!("distribución: {}", after("Distribución", 1).1);
-    println!("retraso: {}", after("Repetir tras", 2).1);
+    println!("retraso: {}", after("Retraso", 2).1);
     println!("velocidad: {}", after("Velocidad", 2).1);
     say("escribe en español.");
     println!("escrito: {:?}", field(6));
     say("mantén pulsada.");
     let fast = field(20).chars().filter(|&c| c == 'x').count();
-    drag(after("Repetir tras", 1).0, 80, 250);
+    drag(after("Retraso", 1).0, 80, 250);
     drag(after("Velocidad", 1).0, 206, 5);
     println!(
         "más despacio: {} {}, {}, {}",
         number(DELAY),
         number(SPEED),
-        after("Repetir tras", 2).1,
+        after("Retraso", 2).1,
         after("Velocidad", 2).1
     );
     say("mantén otra vez.");
@@ -386,7 +386,7 @@ fn main() -> Result {
     let mut second = open("accesibilidad", "Accesibilidad")?;
     second.wait()?;
     press(after("Teclas de bloqueo", 1).0);
-    drag(after("Repetida antes de", 1).0, 13, 110);
+    drag(after("Intervalo mínimo", 1).0, 13, 110);
     press(after("Filtrar teclas", 1).0);
     let [_, on, wait_time, _, _, bounce] = filter();
     println!(
@@ -402,7 +402,7 @@ fn main() -> Result {
     println!("dos veces seguidas: {:?}", field(2));
     let mut second = open("accesibilidad", "Accesibilidad")?;
     second.wait()?;
-    drag(after("Mantener al menos", 1).0, 13, 60);
+    drag(after("Pulsación mínima", 1).0, 13, 60);
     let [_, _, wait_time, _, _, bounce] = filter();
     println!("solo uno: {} {bounce}", (200..=1000).contains(&wait_time));
     let mut second = open("teclado", "Teclado")?;

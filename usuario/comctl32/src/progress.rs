@@ -1,7 +1,7 @@
 //! Progress bar.
 
 use crate::base::{Control, dispatch, redraw, shared, state, style_of};
-use crate::draw::{DEFAULT_COLOR, NO_COLOR, fill, frame, paint};
+use crate::draw::{DEFAULT_COLOR, NO_COLOR, fill, frame, paint, theme};
 use crate::native::*;
 
 const VERTICAL: u32 = 4;
@@ -10,8 +10,6 @@ const MARQUEE: u32 = 8;
 /// How often the one that does not say how much is left moves.
 const TICK_MS: u32 = 30;
 
-const TRACK: u32 = 0xE6_E6E6;
-const BORDER: u32 = 0xBC_BCBC;
 /// Green normally, red if there is an error and yellow when paused.
 const COLORS: [u32; 3] = [0x25_B006, 0x26_26DA, 0x26_CBDA];
 
@@ -177,11 +175,11 @@ impl Control for Progress {
 impl Progress {
     fn draw(&self, context: u64, area: &Rect, style: u32) {
         let back = match self.back {
-            DEFAULT_COLOR | NO_COLOR => TRACK,
+            DEFAULT_COLOR | NO_COLOR => theme::progress_track(),
             back => back,
         };
         fill(context, area, back);
-        frame(context, area, BORDER);
+        frame(context, area, theme::progress_border());
         let color = match self.color {
             DEFAULT_COLOR | NO_COLOR => COLORS[(self.condition as usize).clamp(1, 3) - 1],
             color => color,

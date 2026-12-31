@@ -2,6 +2,7 @@
 
 use crate::bold;
 use crate::files::File;
+use crate::folder::{self, SUBSTITUTES};
 use crate::strings::Named;
 use crate::text;
 use crate::{names, remote};
@@ -481,6 +482,20 @@ pub fn system() -> &'static [&'static Font] {
         for name in names {
             let own = |file: &&'static File| Font::one(file, 0, [false; 2], Alias::Renamed(name));
             fonts.extend(files.iter().filter_map(own));
+        }
+    }
+    // The rest say their name.
+    for path in folder::others(&folder::SYMBOLS) {
+        let path = String::from_utf16_lossy(path.strip_suffix(&[0]).unwrap_or(&path));
+        let Some(file) = File::map(&path) else {
+            continue;
+        };
+        for font in Font::all(file) {
+            fonts.push(font);
+            let substitute = SUBSTITUTES.iter().find(|one| one.own == font.family);
+            fonts.extend(substitute.and_then(|one| {
+                Font::one(file, font.index, [false; 2], Alias::Renamed(one.windows))
+            }));
         }
     }
     let fonts: &'static [&'static Font] = Box::leak(fonts.into_boxed_slice());

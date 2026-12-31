@@ -993,8 +993,8 @@ unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
                 redraw(window);
                 0
             }
-            ttm::BACK_COLOR => color_or(found.back, theme::WINDOW) as u64,
-            ttm::TEXT_COLOR => color_or(found.text_color, theme::TIP_TEXT) as u64,
+            ttm::BACK_COLOR => color_or(found.back, theme::window()) as u64,
+            ttm::TEXT_COLOR => color_or(found.text_color, theme::tip_text()) as u64,
             ttm::SET_TITLE_A | ttm::SET_TITLE_W => {
                 /// Information, warning and error, and the same ones in large.
                 const ICONS: [u64; 3] = [32516, 32515, 32513];
@@ -1027,9 +1027,9 @@ fn draw(window: u64, context: u64, area: &Rect) {
     let Some(found) = tip(window) else {
         return;
     };
-    let color = color_or(found.text_color, theme::TIP_TEXT);
-    fill(context, area, color_or(found.back, theme::WINDOW));
-    frame(context, area, theme::TIP_BORDER);
+    let color = color_or(found.text_color, theme::tip_text());
+    fill(context, area, color_or(found.back, theme::window()));
+    frame(context, area, theme::tip_border());
     let edges = margins(found, style);
     let mut inside = Rect::new(
         area.left + edges.left,
@@ -1052,8 +1052,7 @@ fn draw(window: u64, context: u64, area: &Rect) {
         // SAFETY: the font is created and deleted here.
         unsafe {
             let old = SelectObject(context, bold);
-            const BLUE: u32 = 0x99_3300;
-            text(context, &found.title, &space, format::LINE, BLUE);
+            text(context, &found.title, &space, format::LINE, theme::title());
             SelectObject(context, old);
             DeleteObject(bold);
         }

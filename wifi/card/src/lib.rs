@@ -6,6 +6,7 @@
 extern crate alloc;
 
 pub mod air;
+pub mod ccmp;
 pub mod network;
 mod state;
 pub mod tkip;

@@ -200,9 +200,11 @@ impl Control for Shortcut {
                 let (label, font) = (label(shortcut), shortcut.font);
                 paint(window, w, font, |context, area, _| {
                     let (back, border, color) = match is_enabled(window) {
-                        true if has_focus(window) => (theme::WINDOW, theme::ACCENT, theme::TEXT),
-                        true => (theme::WINDOW, theme::TIP_BORDER, theme::TEXT),
-                        false => (theme::FACE, theme::EDGE, theme::TEXT_DISABLED),
+                        true if has_focus(window) => {
+                            (theme::window(), theme::accent(), theme::text())
+                        }
+                        true => (theme::window(), theme::tip_border(), theme::text()),
+                        false => (theme::face(), theme::edge(), theme::text_disabled()),
                     };
                     fill(context, area, back);
                     frame(context, area, border);

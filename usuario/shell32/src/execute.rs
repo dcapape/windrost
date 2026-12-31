@@ -320,6 +320,10 @@ pub fn associated(extension: &[u16]) -> Option<Vec<u16>> {
         if same(extension, &wide(".wav")) {
             return Some(wide(r#""C:\Windows\System32\player.exe" "%1""#));
         }
+        let fonts = [".ttf", ".otf", ".ttc", ".otc"];
+        if fonts.iter().any(|kind| same(extension, &wide(kind))) {
+            return Some(wide(r#""C:\Windows\System32\fontview.exe" "%1""#));
+        }
         let pages = [".htm", ".html", ".xht", ".xhtml"];
         if pages.iter().any(|kind| same(extension, &wide(kind))) {
             return browser_command();

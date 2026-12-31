@@ -765,11 +765,11 @@ fn draw(window: u64, context: u64, area: &Rect) {
             let saved = SaveDC(context);
             if selected {
                 let back = match enabled {
-                    true => theme::ACCENT,
-                    false => theme::BORDER_DISABLED,
+                    true => theme::accent(),
+                    false => theme::field_border_disabled(),
                 };
                 SetBkColor(context, back);
-                SetTextColor(context, 0xFF_FFFF);
+                SetTextColor(context, theme::accent_text());
             } else if !enabled {
                 SetTextColor(context, graphics::GetSysColor(graphics::GRAY_TEXT));
             }

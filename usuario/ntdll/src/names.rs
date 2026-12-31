@@ -26,6 +26,9 @@ open! {
     NtOpenMutant: object::MUTANT;
     NtOpenSemaphore: object::SEMAPHORE;
     NtOpenSection: object::SECTION;
+    NtOpenTimer: object::TIMER;
+    NtOpenJobObject: object::JOB;
+    NtOpenIoCompletion: object::IO_COMPLETION;
 }
 
 /// Like `NtResetEvent`, without saying what state it was in.
@@ -87,10 +90,6 @@ pub unsafe extern "system" fn RtlInitializeSidEx(
     }
     Status::SUCCESS
 }
-
-/// Manifests are not kept here, but in `kernel32`.
-#[unsafe(no_mangle)]
-pub extern "system" fn RtlReleaseActivationContext(_context: u64) {}
 
 /// Traces for another program, which nobody collects.
 #[unsafe(no_mangle)]
