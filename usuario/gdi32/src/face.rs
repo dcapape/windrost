@@ -9,7 +9,7 @@ use comun::font::glyph;
 use comun::user::Lock;
 use core::ptr;
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-use ttf_parser::{Face as Parsed, GlyphId};
+use ttf_parser::{Face as Parsed, GlyphId, PlatformId};
 
 /// A file, with the measurements that `fontdue` does not give, in font units.
 #[derive(Clone, Copy)]
@@ -249,6 +249,38 @@ impl File {
         let font = fontdue::Font::from_bytes(data, settings).ok()?;
         let parsed = Parsed::parse(data, index).ok()?;
         Some(Box::leak(Box::new(Self { data, font, parsed })))
+    }
+
+    /// The glyph number of a letter. If the font has no no-break space, that of the space.
+    fn glyph(&self, c: char) -> Option<u16> {
+        let own = self.glyph_exact(c);
+        own.or_else(|| match c {
+            '\u{A0}' => self.glyph_exact(' '),
+            _ => None,
+        })
+    }
+
+    /// `fontdue` is not asked, because it mixes all the `cmap` subtables: in the Mac one, 0xA0 is
+    /// `†` and 0xAA is `™`.
+    fn glyph_exact(&self, c: char) -> Option<u16> {
+        /// Where the fonts of symbols have their 256 letters.
+        const SYMBOLS: u32 = 0xF000;
+        let tables = self.parsed.tables().cmap?.subtables;
+        let code = c as u32;
+        let unicode = tables.into_iter().filter(|table| table.is_unicode());
+        let unicode = unicode.map(|table| (table, code));
+        let others = tables.into_iter().filter(|table| !table.is_unicode());
+        let others = others.flat_map(|table| {
+            let is_symbol = table.platform_id == PlatformId::Windows && table.encoding_id == 0;
+            // English is the same in all of them.
+            let same = (is_symbol || c.is_ascii()).then_some((table, code));
+            let moved = (is_symbol && code <= 0xFF).then_some((table, SYMBOLS + code));
+            [same, moved].into_iter().flatten()
+        });
+        let mut found = unicode
+            .chain(others)
+            .filter_map(|(table, code)| table.glyph_index(code));
+        found.find(|glyph| glyph.0 != 0).map(|glyph| glyph.0)
     }
 }
 
@@ -500,10 +532,7 @@ impl Sized {
 
     /// The glyph number of a letter in its own font.
     pub fn glyph_of(&self, c: char) -> Option<u16> {
-        match self.file()?.font.lookup_glyph_index(c) {
-            0 => None,
-            index => Some(index),
-        }
+        self.file()?.glyph(c)
     }
 
     /// The outline of a letter, in pixels from the pen and with the vertical axis pointing down.
@@ -629,10 +658,7 @@ impl Sized {
 fn find_in(faces: impl IntoIterator<Item = usize>, c: char) -> Option<(&'static File, u16)> {
     faces.into_iter().find_map(|face| {
         let file = load(face)?;
-        match file.font.lookup_glyph_index(c) {
-            0 => None,
-            index => Some((file, index)),
-        }
+        Some((file, file.glyph(c)?))
     })
 }
 
