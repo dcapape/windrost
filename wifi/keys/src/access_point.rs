@@ -13,6 +13,10 @@ use wifi::frame::{self, Frame, flag, kind};
 const OWNER: [u8; 3] = [0x00, 0x0F, 0xAC];
 const KEY_MESSAGE: [u8; 2] = [0x88, 0x8E];
 
+/// With what its frames for everyone are signed when they go with TKIP: first its own part, and then
+/// that of the computers.
+pub const OLD_SIGNING: [u8; 16] = [7, 7, 7, 7, 7, 7, 7, 7, 8, 8, 8, 8, 8, 8, 8, 8];
+
 /// A frame, and whether it goes encrypted.
 pub type Sent = (Vec<u8>, bool);
 
@@ -23,6 +27,8 @@ pub struct AccessPoint<R> {
     /// Open, without one.
     pub method: Option<Method>,
     pub is_direct: bool,
+    /// What is for everyone goes with TKIP, so that the old devices understand it.
+    pub has_old_group: bool,
     pub password: Vec<u8>,
     /// Asks for the first message of WPA3 again, with this.
     pub token: Vec<u8>,
@@ -44,6 +50,7 @@ impl<R: FnMut(&mut [u8; 32]) -> bool> AccessPoint<R> {
             number: 6,
             method,
             is_direct: false,
+            has_old_group: false,
             password: password.into(),
             token: Vec::new(),
             lies: false,
@@ -61,12 +68,18 @@ impl<R: FnMut(&mut [u8; 32]) -> bool> AccessPoint<R> {
             return elements;
         };
         let mut body = Vec::from([1, 0]);
-        for (count, number) in [(false, 4), (true, 4), (true, method as u8)] {
-            if count {
-                body.extend([1, 0]);
+        let ways: [&[u8]; 2] = match self.has_old_group {
+            true => [&[2], &[4, 2]],
+            false => [&[4], &[4]],
+        };
+        for (at, numbers) in [ways[0], ways[1], &[method as u8]].into_iter().enumerate() {
+            if at > 0 {
+                body.extend([numbers.len() as u8, 0]);
             }
-            body.extend(OWNER);
-            body.push(number);
+            for number in numbers {
+                body.extend(OWNER);
+                body.push(*number);
+            }
         }
         if method == Method::Sae {
             // It protects the orders, and does not let in whoever does not.
@@ -125,8 +138,10 @@ impl<R: FnMut(&mut [u8; 32]) -> bool> AccessPoint<R> {
         self.send(&[&guest[..], &self.mac, &KEY_MESSAGE, message].concat())
     }
 
-    /// Changes the key that everyone shares.
+    /// Changes the key that everyone shares, for another one of the same kind.
     pub fn change(&mut self, group: Shared) -> Option<Sent> {
+        let signing = self.has_old_group.then_some(OLD_SIGNING);
+        let group = Shared { signing, ..group };
         let keys = self.keys.as_mut()?;
         let (guest, message) = (keys.guest, keys.change(group)?);
         Some(self.send_keys(guest, &message))
@@ -236,12 +251,15 @@ impl<R: FnMut(&mut [u8; 32]) -> bool> AccessPoint<R> {
         let shared = |number, fill| Shared {
             number,
             key: [fill; 16],
+            signing: None,
             sequence: [fill, 0, 0, 0, 0, 0],
         };
         let mut announced = self.security();
         if self.lies {
             announced[2] ^= 2;
         }
+        let mut group = shared(1, 0x11);
+        group.signing = self.has_old_group.then_some(OLD_SIGNING);
         let mut keys = Network {
             method,
             main,
@@ -249,7 +267,7 @@ impl<R: FnMut(&mut [u8; 32]) -> bool> AccessPoint<R> {
             guest,
             nonce,
             announced,
-            group: shared(1, 0x11),
+            group,
             management: (method == Method::Sae).then(|| shared(4, 0x44)),
             counter: 0,
             asked: None,

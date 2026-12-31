@@ -2,7 +2,7 @@
 
 use wifi::element::{self, kind as piece};
 use wifi::frame::{self, Frame, flag, kind};
-use wifi::security::{Kind, Method, ask, is_direct, is_protected, kind_of};
+use wifi::security::{Kind, Method, ask, has_old_group, is_direct, is_protected, kind_of};
 use wifi::station::{Heard, Station};
 use wifi::{Band, Channel, Mac};
 
@@ -146,9 +146,20 @@ fn kinds_of_networks() {
         (security(4, &[4], &[1], 0), Kind::Company),
         (security(4, &[4], &[18], CAN), Kind::Enhanced),
         (security(4, &[4], &[99], 0), Kind::Unknown),
-        // With TKIP, for everyone or for the shared key.
+        // With TKIP for everything, or only for what goes to everyone.
         (security(2, &[2], &[2], 0), Kind::Old),
-        (security(2, &[2, 4], &[2], 0), Kind::Old),
+        (security(4, &[2], &[2], 0), Kind::Old),
+        (
+            security(2, &[2, 4], &[2], 0),
+            Kind::Password(Method::Password),
+        ),
+        (
+            security(2, &[4], &[2, 6, 8], CAN),
+            Kind::Password(Method::Password),
+        ),
+        // The new things do not go with it.
+        (security(2, &[4], &[8], CAN), Kind::Unknown),
+        (security(2, &[4], &[2], CAN | 0x40), Kind::Unknown),
         (security(9, &[9], &[8], CAN), Kind::Unknown),
     ];
     for (elements, expected) in known {
@@ -182,6 +193,16 @@ fn asking_to_come_in() {
     ]
     .concat();
     assert_eq!(ask(Method::Sae, &network), expected);
+
+    // What a router of a company says: the key of everyone has to be repeated to it as it is, and that
+    // of this computer is the good one.
+    let network = security(2, &[4, 2], &[2], 0x0C);
+    assert!(has_old_group(&network) && !is_protected(&network));
+    let ways = [&suite(2)[..], &[1, 0], &suite(4), &[1, 0], &suite(2)].concat();
+    let expected = [&[48, 20, 1, 0][..], &ways, &[0, 0]].concat();
+    assert_eq!(ask(Method::Password, &network), expected);
+    let network = security(2, &[4], &[2], 0x80);
+    assert!(!is_protected(&network));
 }
 
 /// Anyone can send anything.

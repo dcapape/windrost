@@ -2,9 +2,9 @@
 
 use crate::card::register;
 use crate::chip::Chip;
-use crate::firmware::Firmware;
+use crate::firmware::{self, Firmware};
 use crate::orders::{self, Order, news};
-use crate::{Failure, Inside, Model, Result, Slot, WITH_ONE, model, radio_of};
+use crate::{Failure, Kind, Model, Result, Slot, WITH_ONE, chip_of, model, radio_of};
 use alloc::vec::Vec;
 use wifi::{Band, Channel, Mac};
 use wifi_card::air::channels;
@@ -35,25 +35,26 @@ impl<S: Slot> Chip<S> {
         self.step
     }
 
-    /// Which one it is, and with that the file that it needs.
+    /// Which one it is, and with that the files that it needs.
     pub fn identify(&mut self) -> Result<Model> {
         self.step = Step::Identify;
         self.card.take()?;
         let revision = self.card.slot.read(register::REVISION);
         let radio = self.card.slot.read(register::RADIO);
-        let found = model(self.card.inside, revision, radio);
+        let found = model(self.card.kind, revision, radio);
         found.ok_or(Failure::Model(revision << 16 | radio >> 12 & 0xFFFF))
     }
 
-    /// Leaves it as when the computer is turned on, and with its program working.
-    pub fn start(&mut self, file: &[u8]) -> Result<()> {
+    /// Leaves it as when the computer is turned on, and with its program working. The second file is
+    /// only for those that need it, and without it they work worse, if they do.
+    pub fn start(&mut self, file: &[u8], more: Option<&[u8]>) -> Result<()> {
         const TRIES: u32 = 3;
-        let firmware = Firmware::read(file)?;
+        let firmware = Firmware::read(file, self.card.kind.is_new)?;
         self.identify()?;
         let mut tries = 1;
         loop {
             self.forget();
-            let result = self.start_once(&firmware);
+            let result = self.start_once(&firmware, more);
             if result.is_err() {
                 // It has to let go of the memory.
                 self.card.stop();
@@ -68,11 +69,11 @@ impl<S: Slot> Chip<S> {
         }
     }
 
-    fn start_once(&mut self, firmware: &Firmware) -> Result<()> {
+    fn start_once(&mut self, firmware: &Firmware, more: Option<&[u8]>) -> Result<()> {
         self.step = Step::Open;
         self.card.wake_up()?;
         self.step = Step::Boot;
-        self.boot(firmware)?;
+        self.boot(firmware, more)?;
         self.step = Step::FindOut;
         self.find_out(firmware)?;
         self.step = Step::Prepare;
@@ -81,10 +82,11 @@ impl<S: Slot> Chip<S> {
         Ok(())
     }
 
-    fn boot(&mut self, firmware: &Firmware) -> Result<()> {
+    fn boot(&mut self, firmware: &Firmware, more: Option<&[u8]>) -> Result<()> {
         const WORKS: u32 = 0xCAFE;
         /// Where its processors say where they write why they fail.
         const FAULTS: [usize; 2] = [20, 108];
+        const ALLOWED: [usize; 3] = [116, 120, 124];
         self.card.faults_at = [0; 2];
         self.card.faults = None;
         self.card.launch(firmware)?;
@@ -93,10 +95,32 @@ impl<S: Slot> Chip<S> {
         for (own, at) in self.card.faults_at.iter_mut().zip(FAULTS) {
             *own = word(&about, at)?;
         }
-        match word(&about, 0)? & 0xFFFF {
-            WORKS => Ok(()),
-            _ => Err(Failure::Refused),
+        if word(&about, 0)? & 0xFFFF != WORKS {
+            return Err(Failure::Refused);
         }
+        if self.card.kind.is_new {
+            let [first, second, third] = ALLOWED.map(|at| word(&about, at));
+            self.tell_radio([first?, second?, third?], more)?;
+        }
+        Ok(())
+    }
+
+    /// Those of the new family that say what they are allowed to be wait for what is for them in the
+    /// second file. If there is nothing, they have to be told that too.
+    fn tell_radio(&mut self, allowed: [u32; 3], more: Option<&[u8]>) -> Result<()> {
+        const PATIENCE: u64 = 2000;
+        if allowed == [0; 3] {
+            return Ok(());
+        }
+        let chip = chip_of(self.card.slot.read(register::REVISION));
+        let radio = radio_of(self.card.slot.read(register::RADIO));
+        let own = match more {
+            Some(file) => firmware::more(file, allowed, chip, radio)?,
+            None => None,
+        };
+        self.card.tell_radio(own.as_deref())?;
+        let (group, code) = news::RADIO_READY;
+        self.card.listen(group, code, PATIENCE).map(|_| ())
     }
 
     /// It reads what it has written inside, and then says what it can do.
@@ -133,6 +157,7 @@ impl<S: Slot> Chip<S> {
         self.has_laws = word(&all, HAS_LAWS)? != 0;
         self.has_five = about & HAS_FIVE != 0;
         self.know_channels(all.get(CHANNELS..).unwrap_or(&[]))?;
+        self.is_double = firmware.is_double;
         self.mac = self.read_mac().ok_or(Failure::Nonsense)?;
         Ok(())
     }
@@ -174,7 +199,8 @@ impl<S: Slot> Chip<S> {
         const TOGETHER_WITH_BLUETOOTH: u32 = 3;
         let antennas = Body::default().word(self.sends);
         self.tell(Order::ANTENNAS, &antennas.0)?;
-        if self.card.inside.is_some() && radio_of(self.card.slot.read(register::RADIO)) == WITH_ONE
+        if self.card.kind.inside.is_some()
+            && radio_of(self.card.slot.read(register::RADIO)) == WITH_ONE
         {
             // It chooses the best of its two antennas each time.
             let [first, second] = firmware.adjusts;
@@ -184,7 +210,7 @@ impl<S: Slot> Chip<S> {
         }
         let bluetooth = Body::default().word(TOGETHER_WITH_BLUETOOTH).word(0);
         self.tell(Order::BLUETOOTH, &bluetooth.0)?;
-        self.tell(Order::CHIP, &chip(self.card.inside))?;
+        self.tell(Order::CHIP, &chip(self.card.kind))?;
         if self.card.has_latency {
             const IS_ON: u32 = 1;
             self.tell(Order::LATENCY, &Body::default().word(IS_ON).zeros(28).0)?;
@@ -235,8 +261,14 @@ impl<S: Slot> Chip<S> {
 
     /// Goes to the channel of a network, or changes with how many antennas it listens there.
     pub fn go_to(&mut self, channel: Channel, action: orders::Do, count: u32) -> Result<()> {
-        self.tell(Order::PLACE, &orders::place(channel, action))?;
+        let half = self.half(channel);
+        self.tell(Order::PLACE, &orders::place(channel, half, action))?;
         self.tell(Order::RECEPTION, &orders::reception(self.receives, count))
+    }
+
+    /// Which half of it takes care of that channel: a double one has another one for the 5 GHz band.
+    pub fn half(&self, channel: Channel) -> u32 {
+        (self.is_double && channel.band != Band::Two).into()
     }
 
     /// The bands where it can be.
@@ -247,15 +279,12 @@ impl<S: Slot> Chip<S> {
 }
 
 /// How the half that is in the processor's chip is woken up, which its program does on its own.
-fn chip(inside: Option<Inside>) -> Vec<u8> {
+fn chip(kind: Kind) -> Vec<u8> {
     const IS_WHOLE: u32 = 1 << 0;
     const IS_QUICK: u32 = 1 << 1;
-    let (how, clock) = match inside {
-        None => (IS_WHOLE, 0),
-        Some(inside) => {
-            let quick = if inside.is_quick { IS_QUICK } else { 0 };
-            (inside.delay << 2 | quick, inside.clock)
-        }
+    let how = match kind.inside {
+        None => IS_WHOLE,
+        Some(inside) => inside.delay << 2 | if inside.is_quick { IS_QUICK } else { 0 },
     };
-    Body::default().word(how).word(clock).0
+    Body::default().word(how).word(kind.clock).0
 }

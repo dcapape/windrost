@@ -73,6 +73,8 @@ pub struct Fake {
     pub stations: HashMap<u8, HashMap<u16, Vec<u8>>>,
     /// Those of each one: its kind, its number and what it is.
     pub keys: HashMap<u8, Vec<(u8, u8, [u8; 16])>>,
+    /// With what is signed what goes with the last one of TKIP.
+    pub signing: Option<[u8; 16]>,
     /// The search in progress ends when it is told so.
     pub search: Option<Vec<u8>>,
     /// The frames that have gone out: where, with what before, and what.
@@ -355,7 +357,14 @@ impl Fake {
             let (adds, count) = (part[0], usize::from(part[1]));
             assert_eq!((adds, part.len()), (0, 4 + count * 36));
             for one in part[4..].chunks_exact(36) {
-                assert_eq!((one[1], one[3]), (36, 16));
+                const TKIP: u8 = 4;
+                let is_old = one[0] == TKIP;
+                assert_eq!((one[1], one[3]), (36, if is_old { 32 } else { 16 }));
+                let signing = one[20..36].try_into().unwrap();
+                match is_old {
+                    true => self.signing = Some(signing),
+                    false => assert_eq!(signing, [0; 16]),
+                }
                 let key = (one[0], one[2], one[4..20].try_into().unwrap());
                 let all = self.keys.entry(whose).or_default();
                 all.retain(|(kind, number, _)| (*kind, *number) != (key.0, key.1));

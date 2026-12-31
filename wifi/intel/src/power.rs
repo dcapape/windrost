@@ -3,11 +3,12 @@
 use crate::card::{Card, happened, place, register, state};
 use crate::firmware::Firmware;
 use crate::{Failure, Result, Slot};
-use alloc::vec::Vec;
 
-/// The registers from further inside that are used here.
+/// The registers from further inside that are used here. In the new family, those of the second
+/// processor are in another place: see [`Card::second`].
 mod inside {
     pub const FEATURES: u32 = 0xA0_5C00;
+    pub const CALL: u32 = 0xA0_5C04;
     pub const START: u32 = 0xA0_5C44;
     pub const LATENCIES: u32 = 0xA0_348C;
     pub const LATENCY: u32 = 0xA0_3480;
@@ -16,6 +17,8 @@ mod inside {
     pub const POWER: u32 = 0xA0_3458;
     pub const RINGS: u32 = 0xA0_9820;
     pub const RINGS_STATE: u32 = 0xA0_9808;
+    pub const NEW_RINGS: u32 = 0xA0_7880;
+    pub const NEW_RINGS_STATE: u32 = 0xA0_7824;
 }
 
 /// The bits of [`register::HOW`].
@@ -34,8 +37,16 @@ mod reset {
 }
 
 const WITHOUT_SAVING: u32 = 1 << 31;
+/// The bit of [`register::HAPPENED_APART`] that says that the loader has already been read.
+const HAS_LOADER: u32 = 1 << 1;
 
 impl<S: Slot> Card<S> {
+    /// Where that register of the second processor is.
+    fn second(&self, register: u32) -> u32 {
+        const FURTHER: u32 = 0x30_0000;
+        register + if self.kind.is_new { FURTHER } else { 0 }
+    }
+
     /// It may be in the hands of the program of the computer that manages it from afar.
     pub fn take(&mut self) -> Result<()> {
         const TRIES: u32 = 10;
@@ -127,9 +138,13 @@ impl<S: Slot> Card<S> {
         const CALLS_BY_WIRE: u32 = 1 << 24;
         self.hush();
         self.take()?;
-        self.let_it_forget()?;
+        // The new family does both things well on its own.
+        let needs_help = !self.kind.is_new;
+        if needs_help {
+            self.let_it_forget()?;
+        }
         self.reset();
-        if self.inside.is_some() {
+        if needs_help && self.kind.inside.is_some() {
             self.start_clock()?;
             self.switch_off_inside()?;
             self.reset();
@@ -137,7 +152,7 @@ impl<S: Slot> Card<S> {
         self.power_up()?;
         // Otherwise it would say what happens in other registers.
         self.awake(|card| {
-            card.write_inside(inside::FEATURES, CALLS_BY_WIRE);
+            card.write_inside(card.second(inside::FEATURES), CALLS_BY_WIRE);
             Ok(())
         })?;
         self.check_switch()
@@ -168,40 +183,99 @@ impl<S: Slot> Card<S> {
         const IS_SWITCHED_OFF: u32 = 1 << 1;
         const IS_BLOCKED: u32 = 1 << 2;
         const SHADOWS: u32 = 0x800F_FFFF;
-        const LATENCY: u32 = 0x88FA_88FA;
         const WAITS: u32 = 0x40;
         self.hush();
         for bit in [IS_SWITCHED_OFF, IS_BLOCKED] {
             self.slot.write(register::NOT_BLOCKED, bit);
         }
         self.power_up()?;
-        self.describe(firmware.radio);
+        if !self.kind.is_new {
+            self.describe(firmware.radio);
+        }
         self.change(register::INTERRUPTS_TOGETHER, 0xFF, WAITS);
         self.change(register::SHADOWS, 0, SHADOWS);
 
         self.clear_rings();
-        self.write_table(firmware)?;
-        let table = self.address(place::TABLE);
-        self.slot.write(register::TABLE, table);
-        self.slot.write(register::TABLE + 4, 0);
+        match self.kind.is_new {
+            true => self.write_new_table(firmware)?,
+            false => self.write_table(firmware)?,
+        }
+        let falls_asleep = self.kind.is_new && self.kind.inside.is_some();
+        if falls_asleep {
+            self.slot.write(register::HAPPENED_APART, HAS_LOADER);
+        }
         self.awake(|card| {
             // Until its program says something else, it may be made to wait for 250 µs.
-            match card.inside {
+            const LATENCY: u32 = 0x88FA_88FA;
+            match card.kind.inside {
                 None => card.slot.write(register::LATENCY, LATENCY),
+                // Here it cannot be told.
+                Some(_) if card.kind.is_new => {}
                 Some(_) => {
                     card.write_inside(inside::LATENCIES, 0xF);
                     card.write_inside(inside::LATENCY, LATENCY);
                 }
             }
-            card.write_inside(inside::START, 1);
+            card.write_inside(card.second(inside::START), 1);
             Ok(())
         })?;
+        if falls_asleep {
+            self.keep_busy();
+        }
         self.wait(1000, |card| {
             let happened = card.check()?;
             Ok((happened & happened::LOADED != 0).then_some(()))
         })?;
         self.open_rings();
         Ok(())
+    }
+
+    /// While the half that is in the processor's chip reads its loader, it would be left waiting for the
+    /// memory for too long, and it cannot be told how long it may wait. What helps is not to leave it
+    /// alone until it has it, which takes some 30 ms. If that is not seen, its program may work anyway.
+    fn keep_busy(&mut self) {
+        const PATIENCE: u64 = 100;
+        let start = self.slot.now();
+        while self.slot.read(register::HAPPENED_APART) & HAS_LOADER == 0
+            && self.slot.now().saturating_sub(start) < PATIENCE
+        {
+            self.slot.read(register::LATENCY_SAID);
+        }
+    }
+
+    /// Leaves the program in the shared memory, and in a table where each part of it is.
+    fn write_program(
+        &mut self,
+        firmware: &Firmware,
+        table: &mut [u8],
+        [first, second, more]: [usize; 3],
+    ) -> Result<()> {
+        self.free = place::PROGRAM;
+        let parts = [
+            (first, &firmware.first),
+            (second, &firmware.second),
+            (more, &firmware.more),
+        ];
+        for (list, sections) in parts {
+            for (which, section) in sections.iter().enumerate() {
+                let address = self.add(section)?;
+                let at = list + which * 8;
+                table[at..at + 4].copy_from_slice(&address.to_le_bytes());
+            }
+        }
+        Ok(())
+    }
+
+    /// Leaves something else in the shared memory, and returns where it is for the card.
+    fn add(&mut self, data: &[u8]) -> Result<u32> {
+        let at = self.free;
+        let end = at + data.len().next_multiple_of(crate::ALIGNMENT);
+        if end > crate::MEMORY {
+            return Err(Failure::File);
+        }
+        self.slot.store(at, data);
+        self.free = end;
+        Ok(self.address(at))
     }
 
     /// Leaves the program in the shared memory, and with it the table that says where everything is.
@@ -220,7 +294,6 @@ impl<S: Slot> Card<S> {
         const ARRIVES: u32 = 9 << 4;
         const SENDS: u8 = 8 - 3;
         const PIECE: u32 = 4 << 9;
-        const EACH: usize = 4096;
         let mut table = alloc::vec![0; SIZE];
         let mut write =
             |at: usize, bytes: &[u8]| table[at..at + bytes.len()].copy_from_slice(bytes);
@@ -236,25 +309,88 @@ impl<S: Slot> Card<S> {
         }
         write(ORDERS, &self.address(place::ORDERS).to_le_bytes());
         write(ORDERS_SIZE, &[SENDS]);
-        let mut at = place::PROGRAM;
-        let parts: [(usize, &Vec<&[u8]>); 3] = [
-            (FIRST, &firmware.first),
-            (SECOND, &firmware.second),
-            (MORE, &firmware.more),
-        ];
-        for (list, sections) in parts {
-            for (which, section) in sections.iter().enumerate() {
-                let end = at + section.len().next_multiple_of(EACH);
-                if end > crate::MEMORY {
-                    return Err(Failure::File);
-                }
-                self.slot.store(at, section);
-                write(list + which * 8, &self.address(at).to_le_bytes());
-                at = end;
-            }
-        }
+        self.write_program(firmware, &mut table, [FIRST, SECOND, MORE])?;
         self.slot.store(place::TABLE, &table);
+        let table = self.address(place::TABLE);
+        self.slot.write(register::TABLE, table);
+        self.slot.write(register::TABLE + 4, 0);
         Ok(())
+    }
+
+    /// The same for the new family, which has it in two tables, and which besides needs its loader.
+    fn write_new_table(&mut self, firmware: &Firmware) -> Result<()> {
+        const RUNS_LOADER: u32 = 1 << 1;
+        const SIZE: usize = 104;
+        const MORE_SIZE: usize = 1660;
+        // The pieces are of 4 KB, and the notes are the long ones.
+        const HOW: u32 = 1 << 16 | 1 << 17 | 0b11 << 18;
+        const HAS_OWN_MEMORY: u32 = 1 << 1;
+        const OFFERED: usize = 48;
+        const LISTS: [usize; 3] = [636, 124, 1148];
+        /// As exponents of two: how many places the ring of the orders has, which are counted from
+        /// eight, and how many that of what arrives has.
+        const PLACES: [u8; 4] = [8 - 3, 0, 9, 0];
+
+        let mut more = alloc::vec![0; MORE_SIZE];
+        let revision = self.slot.read(register::REVISION) as u16;
+        more[..2].copy_from_slice(&revision.to_le_bytes());
+        more[4..6].copy_from_slice(&(MORE_SIZE as u16 / 4).to_le_bytes());
+        let how = match self.kind.inside {
+            Some(inside) if inside.has_own_memory => HOW | HAS_OWN_MEMORY,
+            _ => HOW,
+        };
+        more[8..12].copy_from_slice(&how.to_le_bytes());
+        let offered = self.address(place::OFFERED);
+        more[OFFERED..OFFERED + 4].copy_from_slice(&offered.to_le_bytes());
+        self.write_program(firmware, &mut more, LISTS)?;
+        let loader = self.add(firmware.loader)?;
+
+        let mut table = [0; SIZE];
+        let places = [
+            (8, place::ABOUT),
+            (16, place::TURN),
+            // It wants to have where to write two counts that are not used here.
+            (24, place::ABOUT + 0x800),
+            (32, place::ABOUT + 0xC00),
+            (52, place::ORDERS),
+            (60, place::ARRIVED),
+            (88, place::MORE),
+        ];
+        for (at, place) in places {
+            table[at..at + 4].copy_from_slice(&self.address(place).to_le_bytes());
+        }
+        table[68..72].copy_from_slice(&PLACES);
+        table[96..100].copy_from_slice(&(MORE_SIZE as u32).to_le_bytes());
+
+        self.slot.store(place::ABOUT, &[0; 4096]);
+        self.slot.store(place::MORE, &more);
+        self.slot.store(place::TABLE, &table);
+        let table = self.address(place::TABLE);
+        for (register, address) in [(register::NEW_TABLE, table), (register::LOADER, loader)] {
+            self.slot.write(register, address);
+            self.slot.write(register + 4, 0);
+        }
+        let size = firmware.loader.len() as u32;
+        self.slot.write(register::LOADER_SIZE, size);
+        self.change(register::HOW, 0, RUNS_LOADER);
+        Ok(())
+    }
+
+    /// Its program works, and before anything else it waits for what its radio is told besides, if there
+    /// is anything.
+    pub fn tell_radio(&mut self, more: Option<&[u8]>) -> Result<()> {
+        const WHERE: usize = place::MORE + 16;
+        const SIZE: usize = place::MORE + 24;
+        const IS_THERE: u32 = 1 << 20;
+        if let Some(more) = more {
+            let address = self.add(more)?;
+            self.slot.set_word(WHERE, address);
+            self.slot.set_word(SIZE, more.len() as u32);
+        }
+        self.awake(|card| {
+            card.write_inside(card.second(inside::CALL), IS_THERE);
+            Ok(())
+        })
     }
 
     /// Leaves it without a program, and without touching the memory.
@@ -263,9 +399,13 @@ impl<S: Slot> Card<S> {
         self.slot.write(register::INTERRUPTS, 0);
         // Whether each thing works or not, the reset at the end is what counts.
         let _ = self.awake(|card| {
-            card.write_inside(inside::RINGS, 0);
+            let (rings, state) = match card.kind.is_new {
+                true => (inside::NEW_RINGS, inside::NEW_RINGS_STATE),
+                false => (inside::RINGS, inside::RINGS_STATE),
+            };
+            card.write_inside(card.second(rings), 0);
             card.wait(10, |card| {
-                let state = card.read_inside(inside::RINGS_STATE);
+                let state = card.read_inside(card.second(state));
                 Ok((state & IS_STILL != 0).then_some(()))
             })
         });

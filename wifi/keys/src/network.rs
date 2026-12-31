@@ -36,10 +36,13 @@ impl Network {
 
     fn shared(&self) -> Vec<u8> {
         let mut data = Vec::new();
-        data.extend([piece::VENDOR, 22]);
+        let signing = self.group.signing.unwrap_or_default();
+        let signing = &signing[..if self.group.signing.is_some() { 16 } else { 0 }];
+        data.extend([piece::VENDOR, 22 + signing.len() as u8]);
         data.extend(piece::GROUP_KEY);
         data.extend([self.group.number, 0]);
         data.extend(self.group.key);
+        data.extend(signing);
         if let Some(key) = &self.management {
             data.extend([piece::VENDOR, 28]);
             data.extend(piece::MANAGEMENT_KEY);

@@ -16,14 +16,18 @@ impl<S: Slot> Driver for Chip<S> {
 
     fn identify(&mut self) -> Result<(&'static str, Vec<&'static str>), Failure<Gone>> {
         let model = self.identify()?;
-        Ok((model.name, [model.file].into()))
+        Ok((
+            model.name,
+            [model.file].into_iter().chain(model.more).collect(),
+        ))
     }
 
     fn start(&mut self, files: &[Vec<u8>]) -> Result<(), Failure<Gone>> {
-        let [file] = files else {
-            return Err(Failure::File);
-        };
-        self.start(file)
+        match files {
+            [file] => self.start(file, None),
+            [file, more] => self.start(file, Some(more)),
+            _ => Err(Failure::File),
+        }
     }
 
     fn step(&self) -> impl Debug {

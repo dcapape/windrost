@@ -1,6 +1,7 @@
 //! `dnsapi`: records of any kind.
 
 use crate::{check, read, wide};
+use std::process::Command;
 use std::ptr::{null, null_mut};
 
 /// `DNS_RECORDW`, with the start of the data.
@@ -35,6 +36,7 @@ unsafe extern "system" {
         target: *mut u8,
         size: *mut u32,
     ) -> u32;
+    fn DnsFlushResolverCache() -> i32;
 }
 
 const ADDRESS: u16 = 1;
@@ -77,6 +79,10 @@ pub unsafe fn run() {
             (status, read(name.as_ptr())),
             (0, "mi-os".into()),
         );
+        check("olvidar las respuestas", DnsFlushResolverCache(), 1);
+        let flush = Command::new("ipconfig").arg("/flushdns").output().unwrap();
+        print!("{}", String::from_utf8_lossy(&flush.stdout));
+        check("ipconfig /flushdns", flush.status.code(), Some(0));
     }
 }
 

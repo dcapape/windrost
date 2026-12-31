@@ -120,9 +120,19 @@ pub fn read(packet: &[u8], antennas: u8) -> Option<Received> {
     }
     /// That of the orders for everyone, which the chip leaves for whoever receives it to check.
     const OF_ORDERS: u32 = 6;
+    /// That of before AES, and the same without looking at how it is signed.
+    const TKIP: u32 = 2;
+    const TKIP_UNSIGNED: u32 = 3;
     let encryption = about >> 16 & 0x1F;
     let is_undecrypted = about & 0b11 << 23 != 0;
-    let was_protected = encryption != 0 && encryption != OF_ORDERS && !is_undecrypted;
+    let is_for_all = frame[4] & 1 != 0;
+    let is_good = match encryption {
+        0 | OF_ORDERS | TKIP_UNSIGNED => false,
+        // It is only for what goes to everyone.
+        TKIP => is_for_all,
+        _ => true,
+    };
+    let was_protected = is_good && !is_undecrypted;
     if frame[1] & flag::PROTECTED != 0 && !was_protected {
         return None;
     }

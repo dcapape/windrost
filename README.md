@@ -10,7 +10,7 @@ UEFI and is developed and tested on VirtualBox.
 
 > [!NOTE]
 > mi-os is an experimental project. It is not a replacement for Windows, its security has
-> not been audited, and it has only been tested in virtual machines. Inside mi-os the interface is
+> not been audited, and outside virtual machines it has only been tried on one laptop. Inside mi-os the interface is
 > still in Spanish, except for some programs that also have English, such as the firewall, and so are
 > most source comments; this documentation and the build tool (`xtask`) are
 > in English.
@@ -42,9 +42,15 @@ UEFI and is developed and tested on VirtualBox.
 - **3D graphics without a GPU.** Direct3D 8 to 12, Vulkan 1.4 and OpenGL 4.6 run on the CPU, through
   DXVK, vkd3d-proton and Mesa.
 - **A complete desktop.** Taskbar, Start menu with search, desktop icons, console windows, task
-  manager, settings, text editor and registry editor.
+  manager, settings, text editor, registry editor, video and music player and an early web browser.
+- **The Windows command line.** `cmd` with its `.bat` files, and commands such as `robocopy`, `findstr`,
+  `tar`, `certutil`, `netsh`, `netstat` and `curl`, with the usual options. The Unix ones are there too.
 - **User Account Control and a firewall.** Programs cannot change the system without asking you first, in a
   window that no program can answer, and nothing comes in from the network without a rule.
+- **Private keys that programs cannot take.** Only a guardian reads them. It asks before a program uses the
+  key of another one, or takes any key out.
+- **Wifi, Bluetooth and USB.** WPA2 and WPA3, wireless keyboards, mice and headphones, and USB sticks, with
+  drivers for a few [adapters](#current-limitations).
 - **Four ways to install software.** The built-in package manager, `winget`, the Rustyard app store
   and `.msi` packages.
 - **Automated testing.** Scenarios run in temporary virtual machines. Many of them compare the output
@@ -64,8 +70,8 @@ All of these were taken inside mi-os, running in a virtual machine.
 | **Settings.** [Network, screen, sound, Bluetooth, languages](docs/user-guide.md#settings) and more | **Registry editor.** Shows which program created and last changed each value |
 | ![Rustyard app store](docs/images/rustyard.png) | ![SumatraPDF](docs/images/sumatrapdf.png) |
 | **App store.** [Rustyard](https://github.com/rustyardorg/rustyard), for programs written in Rust | **SumatraPDF.** An unmodified Windows program showing a PDF |
-| ![OpenGL test program](docs/images/opengl.png) | |
-| **OpenGL.** A test program drawn by Mesa's llvmpipe | |
+| ![The question of User Account Control](docs/images/user-account-control.png) | ![OpenGL test program](docs/images/opengl.png) |
+| **User Account Control.** [The question](docs/user-guide.md#user-account-control) before Settings changes the Internet time | **OpenGL.** A test program drawn by Mesa's llvmpipe |
 
 ## Getting started
 
@@ -109,6 +115,10 @@ install a complete file manager and shell from the terminal:
 gestor install arke       file manager
 gestor install brush      bash-compatible shell
 ```
+
+mi-os asks before installing them, because programs open
+[without the rights of an administrator](docs/user-guide.md#user-account-control). For a command that needs
+them, put `sudo` in front.
 
 ## Everyday commands
 
@@ -250,6 +260,7 @@ These seven are not ours. They are included as their projects publish them:
 | [`firmware/`](firmware) | Where the files that adapters need are kept, and how they are read |
 | [`wifi/`](wifi) | The wifi protocols and, apart, the keys of WPA2 and WPA3 and the drivers of the real cards, with made-up access points and chips to test them |
 | [`programas/`](programas), [`ejemplos/`](ejemplos) | Test programs |
+| [`i2c/`](i2c) | The touchpad and the loudspeaker amplifiers of some laptops, with a made-up laptop to test them |
 | [`cortes/`](cortes) | Power-loss simulator for the file system |
 | [`xtask/`](xtask) | Build tool: generates the ISO, controls VirtualBox and runs the tests |
 
@@ -273,20 +284,25 @@ Registry tests run only inside mi-os, never on the host. [CLAUDE.md](CLAUDE.md) 
 
 ## Current limitations
 
-- **Hardware:** tested only on VirtualBox, and there is no GPU acceleration.
+- **Hardware:** almost everything has been tested only in virtual machines, and there is no GPU
+  acceleration. Of real computers, only one laptop has been tried. Use only
+  [the image that keeps `C:` in memory](docs/user-guide.md#without-any-disk) on them: the normal one looks
+  for disks.
 - **USB and Bluetooth:** only keyboards, mice, USB sticks with FAT32 and, over Bluetooth, also
   loudspeakers and headphones.
   Of the Bluetooth adapters that need a firmware file, only those of MediaTek have it, and no real
   adapter has been tested yet.
 - **Wifi:** there is a driver only for the MediaTek MT7921, by USB or inside the computer, and MT7922, and
-  for the Intel AX200 and AX201, and none has been tested with a real one yet. Everything else is there,
-  with WPA2 and WPA3, and is tested with a made-up card.
+  for the Intel AX200, AX201, AX210 and AX211. Of the real ones, only an MT7922 has been tried: it finds
+  networks, but nobody has come into one with it yet. Everything else is there, with WPA2 and WPA3, and
+  is tested with a made-up card.
 - **Programs:** only 64-bit ones. Direct3D 12 stops at feature level 11_1.
 - **Network:** the firewall has no profiles for each kind of network, and IPv6 has not been tested on a
   real network.
 - **Security:** there is a single user and files have no permissions of their own. Programs ask
-  before changing the system, but they can read and change all your files, and nobody has audited the parts
-  that confine them, so do not use mi-os with sensitive data.
+  before changing the system, but they can read and change all your files. The disk is not encrypted, the web
+  browser runs without its sandbox, and nobody has audited any of this, so do not use mi-os with sensitive
+  data.
 - **Printing:** only to a PDF file.
 
 The full list is in [Compatibility](docs/compatibility.md#system-limitations).
@@ -295,12 +311,12 @@ The full list is in [Compatibility](docs/compatibility.md#system-limitations).
 
 | Document | Contents |
 |---|---|
-| [User guide](docs/user-guide.md) | Desktop, command line, installing software, registry, disk and shutdown |
+| [User guide](docs/user-guide.md) | Desktop, command line, installing software, settings, User Account Control, disk, network and shutdown |
 | [Compatibility](docs/compatibility.md) | What each library supports, graphics and known limitations |
 | [Commands, certificates and keys](docs/commands-and-certificates.md) | What is done and what is missing of the Windows commands, the certificates and the private keys |
 | [Development guide](docs/development.md) | Source code layout, tests and updating components |
 | [Component inventory](COMPONENTS.md) | Version, license and purpose of everything third-party |
-| [Rules for working on mi-os](CLAUDE.md) | Why registry tests run only inside mi-os |
+| [Rules for working on mi-os](CLAUDE.md) | Why registry tests run only inside mi-os, how branches are cleaned up, and our fork of the desktop |
 | [GPL exception](EXCEPTION.md) | Additional permission for programs that run on mi-os |
 
 ## Third-party components

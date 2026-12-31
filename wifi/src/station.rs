@@ -73,12 +73,15 @@ pub enum KeyKind {
     Management,
 }
 
-/// All of them are of AES, of 16 bytes.
+/// All of them are of AES, of 16 bytes, but that of everyone can be of TKIP.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Key {
     pub kind: KeyKind,
     pub number: u8,
     pub key: [u8; 16],
+    /// Only in one of TKIP: with what each frame is signed, first those of the network and then those of
+    /// the computers.
+    pub signing: Option<[u8; 16]>,
     /// What has already been used of it: what comes with less is a repetition.
     pub sequence: [u8; 6],
 }

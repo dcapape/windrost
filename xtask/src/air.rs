@@ -81,6 +81,9 @@ impl Air {
             place(4, "Plaza", None, Band::Two, 11, -80),
             place(5, "Secreta", Some(Method::Sae), Band::Two, 1, -66),
         ];
+        // As many of the routers that the companies give.
+        places[0].point.has_old_group = true;
+        places[1].point.has_old_group = true;
         places[2].point.is_direct = true;
         places[4].is_hidden = true;
         Self {
@@ -103,9 +106,9 @@ impl Air {
         self.log.push(format!("{:>7} {text}", self.now));
     }
 
-    fn has_key(&self, kind: KeyKind, key: &[u8; 16]) -> bool {
+    fn has_key(&self, kind: KeyKind, key: &[u8; 16], signing: Option<[u8; 16]>) -> bool {
         let mut all = self.keys.iter();
-        all.any(|one| one.kind == kind && one.key == *key)
+        all.any(|one| one.kind == kind && one.key == *key && one.signing == signing)
     }
 
     /// Whether what goes with the keys of that access point is understood. `for_all` is what
@@ -115,10 +118,13 @@ impl Air {
             return false;
         };
         match for_all {
-            true => self.has_key(KeyKind::Group, &network.group.key),
+            true => {
+                let group = &network.group;
+                self.has_key(KeyKind::Group, &group.key, group.signing)
+            }
             false => {
                 let own = network.keys.as_ref();
-                own.is_some_and(|own| self.has_key(KeyKind::Pairwise, &own.data))
+                own.is_some_and(|own| self.has_key(KeyKind::Pairwise, &own.data, None))
             }
         }
     }
@@ -295,6 +301,7 @@ impl Side for Air {
                     let group = Shared {
                         number: 2,
                         key: [0x22; 16],
+                        signing: None,
                         sequence: [0; 6],
                     };
                     let sent = self.places[place].point.change(group);

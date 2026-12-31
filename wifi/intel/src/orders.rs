@@ -8,7 +8,8 @@ use wifi::station::{Key, KeyKind, Network, rates};
 use wifi::{Band, Channel, Mac};
 use wifi_card::network::{Body, Faster, ability, every, speeds, waits};
 
-/// Each order, with its group and its number.
+/// Each order, with its group and its number. The programs of the new family that are used have
+/// different ones for the queue and for the keys.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Order(pub u8, pub u8);
 
@@ -17,9 +18,12 @@ impl Order {
     pub const SEARCHES: Self = Self(1, 0x0C);
     pub const SEARCH: Self = Self(1, 0x0D);
     pub const STOP_SEARCH: Self = Self(1, 0x0E);
+    pub const NEW_KEY: Self = Self(1, 0x17);
     pub const PEER: Self = Self(1, 0x18);
     pub const FORGET_PEER: Self = Self(1, 0x19);
+    pub const NEW_QUEUE: Self = Self(1, 0x1D);
     pub const EMPTY: Self = Self(1, 0x1E);
+    pub const NEW_MANAGEMENT_KEY: Self = Self(1, 0x1F);
     pub const NETWORK: Self = Self(1, 0x28);
     pub const TOGETHER: Self = Self(1, 0x2B);
     pub const RADIO: Self = Self(1, 0x6A);
@@ -51,6 +55,8 @@ pub mod news {
     pub const SEARCHED: (u8, u8) = (1, 0x0F);
     pub const FRAME: (u8, u8) = (1, 0xC1);
     pub const STAYS: (u8, u8) = (3, 0xFB);
+    /// It no longer waits for what its radio is told.
+    pub const RADIO_READY: (u8, u8) = (0xC, 0xFE);
 }
 
 /// What is done with something that it keeps.
@@ -67,12 +73,12 @@ const NONE: u32 = !0;
 /// The same one, where they are said as bits.
 const ONLY_ONE: u32 = 1 << ONLY;
 
-/// The channel, always with 20 MHz.
-pub fn place(channel: Channel, action: Do) -> Vec<u8> {
+/// The channel, always with 20 MHz, and which half of the card takes care of it.
+pub fn place(channel: Channel, half: u32, action: Do) -> Vec<u8> {
     let band = u8::from(channel.band == Band::Two);
     let body = Body::default().word(ONLY).word(action as u32);
     let body = body.word(channel.number.into()).bytes(&[band, 0, 0, 0]);
-    body.zeros(4 * 4).0
+    body.word(half).zeros(4 * 3).0
 }
 
 /// With which antennas it listens, and with how many of them.
@@ -81,11 +87,11 @@ pub fn reception(antennas: u32, count: u32) -> Vec<u8> {
     Body::default().word(ONLY).word(how).zeros(4 * 6).0
 }
 
-/// The network is in that channel.
-pub fn together(action: Do) -> Vec<u8> {
+/// The network is in that channel, which that half of the card takes care of.
+pub fn together(half: u32, action: Do) -> Vec<u8> {
     let body = Body::default().word(ONLY).word(action as u32);
     let body = body.word(ONLY).word(NONE).word(NONE);
-    body.word(ONLY).word(0).0
+    body.word(ONLY).word(half).0
 }
 
 /// What is known of the network when it has accepted.
@@ -253,9 +259,10 @@ pub fn empty() -> Vec<u8> {
 /// That of the frames without their own, which here are all of them.
 const TRAFFIC: u8 = 15;
 
+/// 256 places, as an exponent of two that is counted from eight.
+const PLACES: u32 = 8 - 3;
+
 pub fn open_queue(notes: u32, sizes: u32) -> Vec<u8> {
-    /// 256 places, as an exponent of two that is counted from eight.
-    const PLACES: u32 = 8 - 3;
     let body = Body::default().word(0).word(ONLY_ONE);
     let body = body.bytes(&[TRAFFIC, 0, 0, 0]).word(0).word(PLACES);
     body.word(sizes).word(0).word(notes).word(0).0
@@ -265,6 +272,16 @@ pub fn close_queue() -> Vec<u8> {
     const REMOVES: u32 = 1;
     let body = Body::default().word(REMOVES).word(ONLY_ONE);
     body.word(TRAFFIC.into()).zeros(4 * 6).0
+}
+
+pub fn open_new_queue(notes: u32, sizes: u32) -> Vec<u8> {
+    const IS_OPEN: u16 = 1;
+    let body = Body::new(&[ONLY as u8, TRAFFIC]).half(IS_OPEN);
+    body.word(PLACES).word(sizes).word(0).word(notes).word(0).0
+}
+
+pub fn close_new_queue() -> Vec<u8> {
+    Body::new(&[ONLY as u8, TRAFFIC]).zeros(22).0
 }
 
 /// It stays in the channel of the network for a while, although it is not in it yet.
@@ -343,9 +360,15 @@ pub fn network_power(network: &Network) -> Vec<u8> {
     body.zeros(32).0
 }
 
+/// How the card is told what each key is of.
+fn cipher(key: &Key) -> u16 {
+    const AES: u16 = 2;
+    const TKIP: u16 = 3;
+    if key.signing.is_some() { TKIP } else { AES }
+}
+
 /// The network can also protect the orders, and then its keys are used for them too.
 pub fn key(key: &Key, protects_orders: bool) -> Vec<u8> {
-    const AES: u32 = 2;
     const PROTECTS_ORDERS: u32 = 1 << 5;
     const IS_FOR_ALL: u32 = 1 << 6;
     const SIZE: usize = 32;
@@ -356,11 +379,46 @@ pub fn key(key: &Key, protects_orders: bool) -> Vec<u8> {
         KeyKind::Management => IS_FOR_ALL | PROTECTS_ORDERS,
     };
     let body = Body::default().word(Do::Add as u32).word(ONLY_ONE);
-    let body = body.word(key.number.into()).word(AES | how);
-    let body = body.bytes(&key.key).zeros(SIZE - key.key.len() + 16);
+    let how = u32::from(cipher(key)) | how;
+    let body = body.word(key.number.into()).word(how);
+    let body = body.bytes(&key.key).zeros(SIZE - key.key.len());
+    let body = body.bytes(&key.signing.unwrap_or_default());
     let mut used = [0; 8];
     used[..key.sequence.len()].copy_from_slice(&key.sequence);
     body.bytes(&used).zeros(8).0
+}
+
+/// The same for the new family, where that of the management goes in another order. It is not told the
+/// number of the last thing that was received with it, because the guides do not agree on how that is
+/// written. Nothing is lost: each frame that arrives is compared with it afterwards.
+pub fn new_key(key: &Key, protects_orders: bool) -> Vec<u8> {
+    const HAS_NUMBER: u16 = 1 << 3;
+    const IS_FOR_ALL: u16 = 1 << 14;
+    const PROTECTS_ORDERS: u16 = 1 << 15;
+    const SIZE: usize = 32;
+    let is_for_all = key.kind != KeyKind::Pairwise;
+    let how = match is_for_all {
+        true => IS_FOR_ALL,
+        false if protects_orders => PROTECTS_ORDERS,
+        false => 0,
+    };
+    let number = u16::from(key.number & 0b11) << 8;
+    // Each one has its place.
+    let body = Body::new(&[ONLY as u8, is_for_all.into()]);
+    let body = body.half(cipher(key) | HAS_NUMBER | how | number);
+    let body = body.bytes(&key.key).zeros(SIZE - key.key.len() + 16);
+    body.bytes(&key.signing.unwrap_or_default()).zeros(8).0
+}
+
+pub fn new_management_key(key: &Key) -> Vec<u8> {
+    const AES: u32 = 2;
+    const SIZE: usize = 32;
+    let body = Body::default().word(AES).bytes(&key.key);
+    let body = body.zeros(SIZE - key.key.len());
+    let body = body.word(key.number.into()).word(ONLY);
+    let mut used = [0; 8];
+    used[..key.sequence.len()].copy_from_slice(&key.sequence);
+    body.bytes(&used).0
 }
 
 /// A search in those channels, for one network or for any.

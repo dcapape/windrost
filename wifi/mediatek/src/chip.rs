@@ -286,7 +286,8 @@ impl<L: Link> Chip<L> {
             return Ok(());
         };
         self.ask(Order::STATION, &record)?;
-        if key.kind == KeyKind::Group {
+        // That of the orders only goes with one of AES.
+        if key.kind == KeyKind::Group && key.signing.is_none() {
             self.group = Some((key.number, key.key));
         }
         self.state.install(key);

@@ -133,7 +133,7 @@ pub const SANDERLING_FILES: [&str; 9] = [
 /// lets it be distributed as it is.
 const FIRMWARE: &str = "https://gitlab.com/kernel-firmware/linux-firmware";
 const FIRMWARE_NAME: &str = "linux-firmware";
-const FIRMWARE_FILES: [&str; 18] = [
+const FIRMWARE_FILES: [&str; 26] = [
     "LICENSES/LICENCE.iwlwifi-firmware",
     "LICENSES/LICENCE.mediatek",
     "intel/iwlwifi/iwlwifi-Qu-b0-hr-b0-77.ucode",
@@ -143,6 +143,14 @@ const FIRMWARE_FILES: [&str; 18] = [
     "intel/iwlwifi/iwlwifi-QuZ-a0-hr-b0-77.ucode",
     "intel/iwlwifi/iwlwifi-QuZ-a0-jf-b0-77.ucode",
     "intel/iwlwifi/iwlwifi-cc-a0-77.ucode",
+    "intel/iwlwifi/iwlwifi-so-a0-gf-a0-72.ucode",
+    "intel/iwlwifi/iwlwifi-so-a0-gf-a0.pnvm",
+    "intel/iwlwifi/iwlwifi-so-a0-gf4-a0-72.ucode",
+    "intel/iwlwifi/iwlwifi-so-a0-gf4-a0.pnvm",
+    "intel/iwlwifi/iwlwifi-so-a0-hr-b0-72.ucode",
+    "intel/iwlwifi/iwlwifi-so-a0-jf-b0-72.ucode",
+    "intel/iwlwifi/iwlwifi-ty-a0-gf-a0-72.ucode",
+    "intel/iwlwifi/iwlwifi-ty-a0-gf-a0.pnvm",
     "mediatek/BT_RAM_CODE_MT7902_1_1_hdr.bin",
     "mediatek/BT_RAM_CODE_MT7922_1_1_hdr.bin",
     "mediatek/BT_RAM_CODE_MT7961_1_2_hdr.bin",

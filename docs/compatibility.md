@@ -262,7 +262,8 @@ behind them, and say so with the error that Windows gives in that case:
 
 **`dnsapi`**
 - Asks the DNS server of the network for any kind of record (`DnsQuery_W`), over TCP when the answer
-  does not fit in a packet. Nothing is kept from one query to the next.
+  does not fit in a packet. Nothing is kept from one query to the next, so `DnsFlushResolverCache`, which
+  `ipconfig /flushdns` uses, has nothing to forget and always succeeds.
 - There are no asynchronous queries (`DnsQueryEx`), dynamic updates or service discovery.
 
 **`iphlpapi`**
@@ -381,8 +382,9 @@ behind them, and say so with the error that Windows gives in that case:
 
 ### Wifi
 
-- **No real card has been tested yet.** What there is has been tested only with made-up ones. There is a
-  driver for two chips of MediaTek and for some cards of Intel:
+- **Only one real card has been tried**, a MediaTek MT7922 inside a laptop: it starts and finds the
+  networks around it, but nobody has come into one with it yet. The rest has been tested only with
+  made-up cards. There is a driver for two chips of MediaTek and for some cards of Intel:
   - Inside the computer, by PCI Express, the MT7921 (`14C3:7961`, and `14C3:0608`, the AMD RZ608) and
     the MT7922 (`14C3:7922`, `0B48:7922`, and `14C3:0616`, the AMD RZ616).
   - By USB, the MT7921 (MT7921AU): those that say `0E8D:7961`, Comfast CF-952AX, Netgear A7500 and
@@ -390,9 +392,11 @@ behind them, and say so with the error that Windows gives in that case:
   - The Intel AX200 (`8086:2723`), and the AX201, the AX101, the 9560 and the 9461 of the
     processors of the tenth and eleventh generations (`8086:02F0`, `06F0`, `34F0`, `3DF0`, `4DF0`, `43F0`
     and `A0F0`).
-- No other card works: neither the other ones of MediaTek and Intel, such as the AX210, the AX211 and
-  those before the AX200, nor those of Realtek, Qualcomm and the rest. When it starts, mi-os writes which
-  one there is, if it is inside the computer.
+  - The Intel AX210 (`8086:2725`), and the AX211, the AX411, the AX201, the AX101, the 9560 and the 9461
+    of later processors (`8086:51F0`, `51F1`, `54F0`, `7A70`, `7AF0` and `7F70`).
+- No other card works: neither the other ones of MediaTek and Intel, such as the BE200, those before the
+  AX200 and those that say `8086:2729` or `8086:7E40`, nor those of Realtek, Qualcomm and the rest. When
+  it starts, mi-os writes which one there is, if it is inside the computer.
 - With these cards, the 2.4 and 5 GHz bands are used, with channels of 20 MHz and 802.11n, so it goes much
   slower than the card can. The 6 GHz band is not used, and neither are 802.11ac and 802.11ax. Those of
   MediaTek send with 20 dBm at most, and those of Intel choose it on their own. In the channels where not
@@ -403,7 +407,10 @@ behind them, and say so with the error that Windows gives in that case:
   again.
 - If a card of Intel is switched off with a switch or a key of the computer, mi-os says so when it starts
   and uses it as soon as it is switched on.
-- Networks can be open or have a password, with WPA2 or WPA3. Those of companies, which ask for a user,
+- Networks can be open or have a password, with WPA2 or WPA3. Those that use the old encryption (TKIP)
+  only for what they send to everyone, as many routers do to let old devices in, can be used too: what
+  goes between the network and this computer is always encrypted with AES. The network is not told if
+  something with TKIP arrives badly signed; it is just ignored. Those of companies, which ask for a user,
   and the old ones, with WEP or WPA, are listed but cannot be used. Neither can the open ones that
   encrypt (OWE).
 - Only one card is used for the network at a time, and the cable goes first: with both, wifi can be
