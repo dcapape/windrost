@@ -220,6 +220,8 @@ certutil -user -exportpfx "My name" copy.pfx
 mi-os has its own `cmd.exe`, written from scratch, because many Windows programs run commands with
 `cmd /c`. It supports:
 
+- The Tab key completes the name of a file or a folder, and pressed again goes to the next one. Shift+Tab goes
+  back. After `cd`, `md`, `rd` and `pushd` there are only folders.
 - `&`, `&&`, `||`, `|`, redirection and parentheses.
 - `if`, and `for` with `/d`, `/r`, `/l` and `/f`.
 - `set /a`, `set /p`, `%VARIABLE:~2,3%`, `%~nxi` and, with `/v:on`, `!VARIABLE!`.

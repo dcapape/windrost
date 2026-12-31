@@ -11,6 +11,7 @@
 mod arithmetic;
 mod assoc;
 mod batch;
+mod complete;
 mod expand;
 mod inside;
 mod launch;
@@ -19,6 +20,7 @@ mod loops;
 mod parse;
 
 use batch::{Batch, INTERRUPTED};
+use complete::Typed;
 use expand::{Values, letters};
 use launch::{Child, Redirected};
 use ordenes::pages;
@@ -371,8 +373,17 @@ impl Shell {
             put(&format!("{space}{}", inside::prompt()));
             let mut text = String::new();
             loop {
-                let Some(line) = ordenes::read_line() else {
-                    return self.values.error_level;
+                let typed = match echoes {
+                    true => ordenes::read_line().map_or(Typed::End, Typed::Line),
+                    false => complete::read_line(),
+                };
+                let line = match typed {
+                    Typed::Line(line) => line,
+                    Typed::Interrupted => {
+                        text.clear();
+                        break;
+                    }
+                    Typed::End => return self.values.error_level,
                 };
                 if echoes && self.echo {
                     put(&format!("{line}\r\n"));

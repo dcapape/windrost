@@ -2046,7 +2046,7 @@ impl Call<'_> {
             READ => {
                 let mut control: ReadControl = self.read(c)?;
                 let initial = self.read_many(a, (control.initial as usize).min(count))?;
-                let units = console.read(self.thread, count, initial, &control)?;
+                let units = console.read(self.thread, count, initial, &mut control)?;
                 self.write_many(a, &units)?;
                 control.count = units.len() as u32;
                 self.write(c, control)?;

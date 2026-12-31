@@ -2448,6 +2448,8 @@ pub mod console {
         pub wakeup: u32,
         /// Result: units read.
         pub count: u32,
+        /// Result: the state of the keys, such as Shift, when one of those characters ended it.
+        pub state: u32,
     }
 
     #[repr(C)]

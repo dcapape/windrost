@@ -149,7 +149,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 163] = [
+const PROGRAMS: [(&str, &str); 164] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -294,6 +294,7 @@ const PROGRAMS: [(&str, &str); 163] = [
     ("saved_keys.exe", TESTS),
     ("account_control.exe", TESTS),
     ("file_permissions.exe", TESTS),
+    ("tab_key.exe", TESTS),
     ("scheduled_tasks.exe", TESTS),
     ("service_control.exe", TESTS),
     ("network_settings.exe", TESTS),
@@ -1950,7 +1951,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 149] = [
+const SCENARIOS: [Scenario; 150] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -2903,6 +2904,15 @@ const SCENARIOS: [Scenario; 149] = [
             ("question 9 on", "<esperar 2500><izquierda><intro>"),
         ],
         expected: &["lines, 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "tab-key",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\tab_key.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["tab key: 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
         name: "extras",

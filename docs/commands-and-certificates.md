@@ -115,7 +115,6 @@ decrypt or agree on a key. It also knows which authorities the user has decided 
 
 ### Commands
 
-- Completing names with the Tab key in `cmd`: files and folders, and going back with Shift+Tab.
 - PowerShell, `wmic`, `chkdsk`, `diskpart`, `sfc`, `dism` and `bcdedit`.
 - Of `net`, everything that is not services, such as `net use`, `net user` and `net share`.
 - `sc sdset`, `schtasks /create /sc onevent`, and managing another computer with `sc`, `schtasks`, `takeown`
