@@ -6,11 +6,12 @@
 //! What a program requests takes up no memory until it touches it. What it reads from an executable
 //! is the same memory for all the programs that use it, and on writing to it, it gets a copy.
 
-use super::paging::{self, COPY, NO_EXECUTE, PRESENT, SHARED, USER, WRITE};
-use super::{PAGE_SIZE, frames, phys_to_virt};
+use super::paging::{self, AWAY, COPY, NO_EXECUTE, PRESENT, SHARED, USER, WRITE};
+use super::{PAGE_SIZE, frames, phys_to_virt, swap};
 use crate::arch::processor;
 use crate::job::Job;
 use crate::pe::Placement;
+use crate::scheduler;
 use crate::section::{Body, Section};
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
@@ -38,7 +39,7 @@ static COMMITTED: AtomicU64 = AtomicU64::new(0);
 pub fn commitment() -> (u64, u64) {
     (
         COMMITTED.load(Ordering::Relaxed),
-        2 * frames::stats().1 as u64,
+        2 * frames::stats().1 as u64 + swap::room().0,
     )
 }
 
@@ -91,6 +92,8 @@ pub struct AddressSpace {
     /// Bytes of reserved addresses.
     reserved: u64,
     peak_reserved: u64,
+    /// Where to go on looking for pages that are not used.
+    hand: AtomicU64,
     /// The jobs the process is in, which also keep count, and its number.
     jobs: Vec<Arc<Job>>,
     process: u64,
@@ -233,6 +236,7 @@ impl AddressSpace {
             peak_committed: AtomicU64::new(0),
             reserved: 0,
             peak_reserved: 0,
+            hand: AtomicU64::new(0),
             jobs: Vec::new(),
             process: 0,
         })
@@ -302,9 +306,127 @@ impl AddressSpace {
         })
     }
 
+    /// Sends up to `wanted` pages to the page file, starting with those that have gone longest without
+    /// being used. Returns how many.
+    pub fn send_away(&self, wanted: usize) -> usize {
+        let mut sent = 0;
+        while sent < wanted {
+            let mut pages = [0; swap::TOGETHER];
+            let count = self.idle_pages(&mut pages[..(wanted - sent).min(swap::TOGETHER)]);
+            if count == 0 {
+                break;
+            }
+            match self.send_these_away(&pages[..count]) {
+                Ok(count) => sent += count,
+                Err(_) => break,
+            }
+        }
+        sent
+    }
+
+    /// Looks for pages that have not been used lately. It goes round at most twice: the first time
+    /// around it may find them all in use.
+    fn idle_pages(&self, found: &mut [u64]) -> usize {
+        let (mut page, mut count, mut rounds) = (self.hand.load(Ordering::Relaxed), 0, 0);
+        while count < found.len() && rounds < 3 {
+            let region = self.region(page).or_else(|| {
+                self.regions
+                    .range(page..)
+                    .next()
+                    .map(|(&at, one)| (at, one))
+            });
+            let Some((start, region)) = region else {
+                (page, rounds) = (0, rounds + 1);
+                continue;
+            };
+            page = page.max(start);
+            while page < start + region.size && count < found.len() {
+                if paging::is_idle(self.root, page) && !found[..count].contains(&page) {
+                    found[count] = page;
+                    count += 1;
+                }
+                let step = paging::granularity(self.root, page);
+                page = (page / step + 1) * step;
+            }
+        }
+        self.hand.store(page, Ordering::Relaxed);
+        count
+    }
+
+    /// Not all of them may fit together in the file: returns how many have gone.
+    fn send_these_away(&self, pages: &[u64]) -> Result<usize, Status> {
+        let mut entries = [0; swap::TOGETHER];
+        let mut taken = [0; swap::TOGETHER];
+        let count = pages.len();
+        for (at, &page) in pages.iter().enumerate() {
+            entries[at] = paging::send_away(self.root, page);
+            taken[at] = paging::address_of(entries[at]);
+        }
+        let first = pages.iter().min().copied().unwrap_or_default();
+        let last = pages.iter().max().copied().unwrap_or_default();
+        processor::forget(self.root, first..last + PAGE_SIZE);
+        // From here on nobody can change them: whoever touches them waits for this lock.
+        let stored = swap::store(&taken[..count]);
+        let count = stored.as_ref().map_or(0, |&(_, count)| count);
+        for (&page, &entry) in pages.iter().zip(&entries).skip(count) {
+            paging::restore(self.root, page, entry);
+        }
+        let (slot, _) = stored?;
+        for (at, &page) in pages[..count].iter().enumerate() {
+            paging::settle_away(self.root, page, entries[at], slot + at as u64);
+            // SAFETY: no processor remembers it.
+            unsafe { frames::free(taken[at]) };
+        }
+        self.private.fetch_sub(count as u64, Ordering::Relaxed);
+        Ok(count)
+    }
+
+    /// Repeats something as long as memory is missing and there is somewhere to get it from.
+    fn with_room<T>(&self, action: impl Fn() -> Result<T, Status>) -> Result<T, Status> {
+        /// Between all of them, a few seconds.
+        const TRIES: usize = 100;
+        const PAUSE_MS: u64 = 20;
+        let mut result = action();
+        for _ in 0..TRIES {
+            if !matches!(result, Err(Status::NO_MEMORY)) || !swap::has_room() {
+                break;
+            }
+            if self.send_away(swap::TOGETHER) == 0 {
+                // It has nothing of its own, or the file is growing.
+                swap::hurry();
+                scheduler::sleep_ms(PAUSE_MS);
+            }
+            result = action();
+        }
+        swap::hurry();
+        result
+    }
+
     /// Makes a page usable now, and returns it: if it had no frame it gives it one, and if it is
     /// going to change and belongs to everyone, it makes a copy.
     fn settle(&self, page: u64, entry: u64, writing: bool) -> Result<u64, Status> {
+        if entry & PRESENT != 0 && (!writing || entry & SHARED == 0 || entry & WRITE != 0) {
+            return Ok(entry);
+        }
+        self.with_room(|| self.try_to_settle(page, entry, writing))
+    }
+
+    /// Brings a page back from the page file.
+    fn bring_back(&self, page: u64, entry: u64) -> Result<(), Status> {
+        let flags = entry & (USER | WRITE | COPY | NO_EXECUTE);
+        let slot = paging::slot_of(entry);
+        let frame = frames::allocate_spare().map_err(|_| Status::NO_MEMORY)?;
+        swap::fetch(slot, frame)
+            .and_then(|()| self.add_page(page, frame, flags))
+            .inspect_err(|_| {
+                // SAFETY: the frame was never mapped.
+                unsafe { frames::free(frame) };
+            })?;
+        swap::forget(slot);
+        Ok(())
+    }
+
+    fn try_to_settle(&self, page: u64, entry: u64, writing: bool) -> Result<u64, Status> {
         let flags = entry & (USER | WRITE | COPY | NO_EXECUTE);
         let own = match flags & COPY {
             0 => flags,
@@ -316,9 +438,6 @@ impl AddressSpace {
             Some((view, view.first + (page - start) / PAGE_SIZE))
         });
         if entry & PRESENT != 0 {
-            if !writing || entry & SHARED == 0 || entry & WRITE != 0 {
-                return Ok(entry);
-            }
             if let Some((view, index)) = view.filter(|(view, _)| !view.copies) {
                 // Now it is known that it is going to change.
                 let frame = view.body.frame(index, true)?;
@@ -333,6 +452,8 @@ impl AddressSpace {
             self.shared.fetch_sub(1, Ordering::Relaxed);
             self.private.fetch_add(1, Ordering::Relaxed);
             self.charge(1);
+        } else if entry & AWAY != 0 {
+            self.bring_back(page, entry)?;
         } else if let Some((view, index)) = view {
             let frame = view.body.frame(index, writing && !view.copies)?;
             if writing && view.copies {
@@ -633,7 +754,7 @@ impl AddressSpace {
         let grown = is_stack
             && paging::entry(self.root, page).is_none()
             && self
-                .add_private(page, None, USER | WRITE | NO_EXECUTE)
+                .with_room(|| self.add_private(page, None, USER | WRITE | NO_EXECUTE))
                 .is_ok();
         if grown {
             self.charge(1);
@@ -701,8 +822,8 @@ impl AddressSpace {
         self.check_reserved(&range)?;
         let wanted = ((range.end - range.start) / PAGE_SIZE) as usize;
         let (committed, limit) = commitment();
-        if wanted + frames::KERNEL_RESERVE > frames::stats().0 || committed + wanted as u64 > limit
-        {
+        let left = frames::stats().0 + swap::room().1 as usize;
+        if wanted + frames::KERNEL_RESERVE > left || committed + wanted as u64 > limit {
             return Err(Status::NO_MEMORY);
         }
         let is_image = self.region(range.start).is_some_and(|r| !r.1.is_private());
@@ -744,7 +865,7 @@ impl AddressSpace {
         let is_image = self.region(range.start).is_some_and(|r| !r.1.is_private());
         // Of an image or a section, only the pages it has copied count.
         let lazy = if is_image { 0 } else { released.lazy };
-        self.discharge(released.private + lazy);
+        self.discharge(released.private + released.away + lazy);
         Ok(range)
     }
 

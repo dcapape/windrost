@@ -3,11 +3,14 @@
 use super::ahci::Ahci;
 use super::ata::Ide;
 use super::bounds::Bounds;
+use super::flight::{Flights, Reads};
 use super::memory::Memory;
 use super::nvme::Nvme;
 use super::virtio_scsi::VirtioScsi;
+use crate::sync::SpinLock;
 use crate::{println, time};
 use alloc::boxed::Box;
+use alloc::sync::Arc;
 use comun::nt::{DiskInformation, Status};
 use core::mem::ManuallyDrop;
 use core::sync::atomic::{AtomicI64, AtomicU64, Ordering::Relaxed};
@@ -27,6 +30,33 @@ struct Usage {
     write_bytes: AtomicU64,
     read_time: AtomicI64,
     write_time: AtomicI64,
+    busy: SpinLock<Busy>,
+}
+
+/// How long it has had something to do. The times of the requests cannot be added up: there may be
+/// several at once.
+struct Busy {
+    requests: usize,
+    since: i64,
+    total: i64,
+}
+
+impl Busy {
+    fn total(&self, now: i64) -> i64 {
+        match self.requests {
+            0 => self.total,
+            _ => self.total + now - self.since,
+        }
+    }
+
+    /// One more starts, or one ends.
+    fn change(change: isize) {
+        let mut busy = USAGE.busy.lock();
+        let now = time::uptime();
+        busy.total = busy.total(now);
+        busy.since = now;
+        busy.requests = busy.requests.wrapping_add_signed(change);
+    }
 }
 
 static USAGE: Usage = Usage {
@@ -37,6 +67,11 @@ static USAGE: Usage = Usage {
     write_bytes: AtomicU64::new(0),
     read_time: AtomicI64::new(0),
     write_time: AtomicI64::new(0),
+    busy: SpinLock::new(Busy {
+        requests: 0,
+        since: 0,
+        total: 0,
+    }),
 };
 
 pub fn usage() -> DiskInformation {
@@ -51,10 +86,32 @@ pub fn usage() -> DiskInformation {
         write_bytes: USAGE.write_bytes.load(Relaxed),
         read_time,
         write_time,
-        // It only serves one request at a time.
-        idle_time: (elapsed - read_time - write_time).max(0),
+        idle_time: (elapsed - USAGE.busy.lock().total(elapsed)).max(0),
         elapsed,
     }
+}
+
+type Counters = (&'static AtomicU64, &'static AtomicU64, &'static AtomicI64);
+const READS: Counters = (&USAGE.reads, &USAGE.read_bytes, &USAGE.read_time);
+const WRITES: Counters = (&USAGE.writes, &USAGE.write_bytes, &USAGE.write_time);
+
+/// Does a request to the disk of `C:` and counts it.
+fn count((count, bytes, spent): Counters, size: usize, request: impl FnOnce() -> Result) -> Result {
+    let start = time::uptime();
+    Busy::change(1);
+    let result = request();
+    Busy::change(-1);
+    if result.is_ok() {
+        count.fetch_add(1, Relaxed);
+        bytes.fetch_add(size as u64, Relaxed);
+        spent.fetch_add(time::uptime() - start, Relaxed);
+    }
+    result
+}
+
+/// One of the reads that nobody holds the disk for.
+pub fn count_read(size: usize, request: impl FnOnce() -> Result) -> Result {
+    count(READS, size, request)
 }
 
 /// A disk with its controller. Each request is of up to `MAX_SECTORS`, which exist.
@@ -64,6 +121,10 @@ pub trait Drive: Send {
     fn write(&mut self, sector: u32, data: &[[u8; SECTOR]]) -> Result;
     /// Waits until what was written is on the disk and not just in its cache.
     fn flush(&mut self) -> Result;
+    /// Its queue for the reads that are done at the same time as the rest, if it has one.
+    fn reads(&self) -> Option<Arc<dyn Reads>> {
+        None
+    }
     /// From then on, the CPU moves the data. For the benchmarks: only the IDE one can.
     fn stop_dma(&mut self) {}
     /// Makes the disk stop notifying, as if it broke. For the tests of the IDE one.
@@ -76,6 +137,8 @@ pub struct Disk {
     drive: ManuallyDrop<Box<dyn Drive>>,
     /// The one of `C:`, whose work is counted.
     is_main: bool,
+    /// Its reads without holding it. The disks that can be unplugged do not have them.
+    pub flights: Option<Arc<Flights>>,
     /// The only place where writes are let through to the controller.
     bounds: Bounds,
 }
@@ -117,6 +180,10 @@ impl Disk {
     fn new(drive: Box<dyn Drive>, is_main: bool) -> Self {
         Self {
             sectors: drive.sectors().try_into().unwrap_or(u32::MAX),
+            flights: drive
+                .reads()
+                .filter(|_| is_main)
+                .map(|reads| Arc::new(Flights::new(reads))),
             drive: ManuallyDrop::new(drive),
             is_main,
             bounds: Bounds::default(),
@@ -137,20 +204,6 @@ impl Disk {
         Self::new(drive, false)
     }
 
-    /// Counts a request that started then.
-    fn count(
-        &self,
-        (count, bytes, spent): (&AtomicU64, &AtomicU64, &AtomicI64),
-        size: usize,
-        start: i64,
-    ) {
-        if self.is_main {
-            count.fetch_add(1, Relaxed);
-            bytes.fetch_add(size as u64, Relaxed);
-            spent.fetch_add(time::uptime() - start, Relaxed);
-        }
-    }
-
     fn check(&self, sector: u32, bytes: usize) -> Result {
         let end = sector as u64 + (bytes / SECTOR) as u64;
         match end <= self.sectors as u64 {
@@ -163,11 +216,12 @@ impl Disk {
     pub fn read(&mut self, mut sector: u32, buffer: &mut [u8]) -> Result {
         self.check(sector, buffer.len())?;
         for chunk in buffer.as_chunks_mut().0.chunks_mut(MAX_SECTORS) {
-            let start = time::uptime();
-            self.drive.read(sector, chunk)?;
-            let usage = (&USAGE.reads, &USAGE.read_bytes, &USAGE.read_time);
-            self.count(usage, chunk.len() * SECTOR, start);
-            sector += chunk.len() as u32;
+            let sectors = chunk.len();
+            match self.is_main {
+                true => count(READS, sectors * SECTOR, || self.drive.read(sector, chunk))?,
+                false => self.drive.read(sector, chunk)?,
+            }
+            sector += sectors as u32;
         }
         Ok(())
     }
@@ -180,23 +234,30 @@ impl Disk {
             return Err(Status::IO_DEVICE_ERROR);
         }
         for chunk in data.as_chunks().0.chunks(MAX_SECTORS) {
-            let start = time::uptime();
-            self.drive.write(sector, chunk)?;
-            let usage = (&USAGE.writes, &USAGE.write_bytes, &USAGE.write_time);
-            self.count(usage, chunk.len() * SECTOR, start);
+            match self.is_main {
+                true => count(WRITES, chunk.len() * SECTOR, || {
+                    self.drive.write(sector, chunk)
+                })?,
+                false => self.drive.write(sector, chunk)?,
+            }
             sector += chunk.len() as u32;
         }
         Ok(())
     }
 
     pub fn flush(&mut self) -> Result {
+        if !self.is_main {
+            return self.drive.flush();
+        }
         let start = time::uptime();
-        self.drive.flush()?;
+        Busy::change(1);
+        let result = self.drive.flush();
+        Busy::change(-1);
         // It writes nothing more, but keeps it busy.
-        if self.is_main {
+        if result.is_ok() {
             USAGE.write_time.fetch_add(time::uptime() - start, Relaxed);
         }
-        Ok(())
+        result
     }
 
     pub fn stop_dma(&mut self) {

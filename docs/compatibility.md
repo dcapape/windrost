@@ -549,21 +549,30 @@ The [README](../README.md#application-compatibility) has the summary of results.
 ## System limitations
 
 **Processors and scheduling**
-- Up to 64 processors, in a single group. All threads share one table and one lock, which would slow
-  down machines with many more processors than the usual four.
+- Up to 64 processors, in a single group. All threads share one table and one lock, but
+  it is held for a moment: only the threads that are ready, or that wait for what has just happened, are
+  looked at.
 - The first processor handles all device interrupts.
 - There is no priority inheritance for mutexes. Instead, a thread that has waited one second runs
   briefly ahead of the others. The real-time class is limited to high priority.
 
 **Memory**
 - Memory is only used when it is touched, and programs share the pages they read from executables.
-  There is no page file: when memory runs out, requests fail.
+  When memory runs short, the pages of the programs that have gone longest without being used go to
+  `C:\pagefile.sys`, and come back when they are touched. It grows as needed, up to the size of the
+  memory or a quarter of what is free on the disk. What it holds stays on the disk after powering off,
+  unencrypted, until the next start. Memory shared between programs, that of executables and the kernel's
+  do not go there, and with `C:` in memory there is no page file.
+  Its size is chosen [in Settings](user-guide.md#page-file) or in `PagingFiles`, in the registry, as on Windows, and
+  `EnumPageFiles` says how it is. Unlike there, it can only be on `C:`, there is only one, it reaches 4095 MB at
+  most, because of FAT32, and it does not keep what was in memory when the system fails.
 - mi-os keeps using Limine's page tables and does not reclaim their memory.
 
 **Disk and files**
 - `C:` is on an IDE, SATA (AHCI), NVMe or VirtIO disk. Only the first one of each kind of controller is
   looked at, and it has to be one that mi-os has formatted, with an MBR partition table. It handles one
-  request at a time, with DMA when available.
+  request at a time, with DMA when available. On NVMe, up to eight reads of the contents of files are done at
+  once, also while something is being written.
 - Writes are only let through to the partition of mi-os and to its journal, in the gap before it. This does
   not protect the other disks from a fault in the kernel or in a driver. It has only been tested in virtual
   machines: do not start mi-os on a computer with data that you cannot lose.
@@ -576,7 +585,8 @@ The [README](../README.md#application-compatibility) has the summary of results.
 
 **Network**
 - The Intel e1000, AMD PCnet and VirtIO network cards are supported, tested only with those that VirtualBox
-  emulates. They are checked one hundred times per second, without interrupts.
+  emulates. They interrupt when something arrives; if their interrupts do not get through, they are
+  checked one hundred times per second.
 - IPv6 addresses come from the router or from DHCPv6. The VirtualBox network has no IPv6, so outside the
   computer itself it has only been tested in the kernel, between two simulated computers.
 - The firewall belongs to the kernel and starts on: nothing comes in without a rule, except the replies to

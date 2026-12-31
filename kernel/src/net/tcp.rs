@@ -564,6 +564,11 @@ impl Tcp {
     }
 
     /// Repeats what has gone too long without an acknowledgment.
+    /// When it will have something to repeat.
+    pub fn timer(&self) -> Option<u64> {
+        self.timer
+    }
+
     pub fn tick(&mut self, link: &mut Link) {
         if self.timer.is_none_or(|timer| ticks() < timer) {
             return;

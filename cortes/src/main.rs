@@ -20,6 +20,15 @@ mod time {
     }
 }
 
+/// There is a single thread: nothing to wait for.
+mod scheduler {
+    pub fn block_while(_key: usize, _is_waiting: impl Fn() -> bool) {
+        unreachable!("no hay lecturas aparte");
+    }
+
+    pub fn wake(_key: usize) {}
+}
+
 mod fs {
     pub(crate) use crate::disk;
     #[path = "../../../kernel/src/fs/bounds.rs"]
@@ -27,6 +36,9 @@ mod fs {
     #[path = "../../../kernel/src/fs/fat.rs"]
     #[allow(dead_code)]
     pub mod fat;
+    #[path = "../../../kernel/src/fs/flight.rs"]
+    #[allow(dead_code)]
+    pub mod flight;
     #[path = "../../../kernel/src/fs/journal.rs"]
     #[allow(dead_code)]
     mod journal;

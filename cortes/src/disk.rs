@@ -2,12 +2,22 @@
 //! point.
 
 use crate::fs::bounds::Bounds;
+use crate::fs::flight::Flights;
 use comun::nt::Status;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 pub const SECTOR: usize = 512;
+pub const MAX_SECTORS: usize = 256;
+
+pub type Result<T = ()> = std::result::Result<T, Status>;
+
+/// The kernel keeps count of them; here nobody asks.
+pub fn count_read<T>(_bytes: usize, read: impl FnOnce() -> T) -> T {
+    read()
+}
 
 /// Only the sectors that are not zero.
 pub type Image = HashMap<u32, [u8; SECTOR]>;
@@ -20,6 +30,8 @@ pub enum Event {
 
 pub struct Disk {
     pub sectors: u32,
+    /// None: this disk does one thing at a time.
+    pub flights: Option<Arc<Flights>>,
     image: Image,
     events: Rc<RefCell<Vec<Event>>>,
     bounds: Bounds,
@@ -38,6 +50,7 @@ impl Disk {
         let events = Rc::default();
         let disk = Self {
             sectors,
+            flights: None,
             image,
             events: Rc::clone(&events),
             bounds: Bounds::default(),
@@ -49,7 +62,7 @@ impl Disk {
         self.bounds = bounds;
     }
 
-    fn check(&self, sector: u32, bytes: usize) -> Result<(), Status> {
+    fn check(&self, sector: u32, bytes: usize) -> Result {
         let end = sector as u64 + (bytes / SECTOR) as u64;
         if end > self.sectors as u64 {
             return Err(Status::IO_DEVICE_ERROR);
@@ -57,7 +70,7 @@ impl Disk {
         Ok(())
     }
 
-    pub fn read(&mut self, sector: u32, buffer: &mut [u8]) -> Result<(), Status> {
+    pub fn read(&mut self, sector: u32, buffer: &mut [u8]) -> Result {
         self.check(sector, buffer.len())?;
         for (number, place) in (sector..).zip(buffer.as_chunks_mut().0) {
             *place = self.image.get(&number).copied().unwrap_or([0; SECTOR]);
@@ -65,7 +78,7 @@ impl Disk {
         Ok(())
     }
 
-    pub fn write(&mut self, sector: u32, data: &[u8]) -> Result<(), Status> {
+    pub fn write(&mut self, sector: u32, data: &[u8]) -> Result {
         self.check(sector, data.len())?;
         // The kernel would only refuse it, but it should not even try.
         let is_own = self.bounds.allow(sector, data.len().div_ceil(SECTOR));
@@ -78,7 +91,7 @@ impl Disk {
         Ok(())
     }
 
-    pub fn flush(&mut self) -> Result<(), Status> {
+    pub fn flush(&mut self) -> Result {
         self.events.borrow_mut().push(Event::Flush);
         Ok(())
     }

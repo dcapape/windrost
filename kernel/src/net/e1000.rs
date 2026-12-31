@@ -1,13 +1,16 @@
 //! Intel PRO/1000 cards (82540EM and similar), which is the one VirtualBox emulates. Based on
 //! Intel's public manual for programmers (PCI/PCI-X Family of Gigabit Ethernet Controllers).
 //!
-//! It does not use interrupts: the network stack looks at the rings on every tick.
+//! It interrupts when something arrives, and then keeps quiet until the network stack has looked at the
+//! rings.
 
 use super::packet::{Mac, Nic};
+use crate::arch::lines::Attend;
 use crate::arch::pci::{self, Device};
 use crate::memory::paging::{self, NO_CACHE, NO_EXECUTE, WRITE};
 use crate::memory::{NETWORK_BASE, OutOfMemory, PAGE_SIZE, frames, phys_to_virt};
 use crate::scheduler;
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 use comun::nt::Traffic;
 use core::ptr;
@@ -20,6 +23,9 @@ const MODELS: [u16; 5] = [0x100E, 0x100F, 0x1004, 0x10D3, 0x150C];
 const REGISTERS_SIZE: u64 = 128 * 1024;
 
 const CONTROL: u64 = 0x0000;
+/// Why it has interrupted. It is cleared by reading it or by writing the same.
+const INTERRUPT_CAUSE: u64 = 0x00C0;
+const INTERRUPT_MASK_SET: u64 = 0x00D0;
 const INTERRUPT_MASK_CLEAR: u64 = 0x00D8;
 const RECEIVE_CONTROL: u64 = 0x0100;
 const TRANSMIT_CONTROL: u64 = 0x0400;
@@ -37,6 +43,9 @@ const BASE_HIGH: u64 = 0x04;
 const LENGTH: u64 = 0x08;
 const HEAD: u64 = 0x10;
 const TAIL: u64 = 0x18;
+
+/// Something has arrived, there is little room left or there was none.
+const ARRIVALS: u32 = 1 << 7 | 1 << 4 | 1 << 6;
 
 const CONTROL_AUTO_SPEED: u32 = 1 << 5;
 const CONTROL_LINK_UP: u32 = 1 << 6;
@@ -85,6 +94,7 @@ struct TransmitDescriptor {
 }
 
 pub struct E1000 {
+    device: Device,
     mac: Mac,
     traffic: Traffic,
     receive: *mut ReceiveDescriptor,
@@ -146,10 +156,10 @@ impl E1000 {
                 WRITE | NO_EXECUTE | NO_CACHE,
             )?;
         }
-        Self::start().map(Some)
+        Self::start(device).map(Some)
     }
 
-    fn start() -> Result<Self, OutOfMemory> {
+    fn start(device: Device) -> Result<Self, OutOfMemory> {
         write(INTERRUPT_MASK_CLEAR, u32::MAX);
         write(CONTROL, read(CONTROL) | CONTROL_RESET);
         scheduler::sleep_ms(10);
@@ -221,6 +231,7 @@ impl E1000 {
         write(RECEIVE_RING + TAIL, RECEIVE_COUNT as u32 - 1);
 
         Ok(Self {
+            device,
             mac,
             traffic: Traffic::default(),
             receive,
@@ -301,5 +312,24 @@ impl Nic for E1000 {
         self.traffic.sent_bytes += frame.len() as u64;
         self.transmit_next = (self.transmit_next + 1) % TRANSMIT_COUNT;
         write(TRANSMIT_RING + TAIL, self.transmit_next as u32);
+    }
+
+    fn interrupts(&self) -> Option<(Device, Attend)> {
+        let attend = || {
+            let cause = read(INTERRUPT_CAUSE);
+            write(INTERRUPT_CAUSE, cause);
+            let is_own = cause & ARRIVALS != 0;
+            if is_own {
+                write(INTERRUPT_MASK_CLEAR, u32::MAX);
+            }
+            is_own
+        };
+        Some((self.device, Box::new(attend)))
+    }
+
+    /// If something has arrived since the last interrupt, it calls right away.
+    fn rearm(&mut self) -> bool {
+        write(INTERRUPT_MASK_SET, ARRIVALS);
+        true
     }
 }

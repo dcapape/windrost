@@ -1461,9 +1461,8 @@ pub unsafe extern "system" fn K32GetMappedFileNameA(
 
 absent! {
     error::NOT_SUPPORTED => u32 = 0; {
-        // There is no paging file, and memory usage is not monitored.
+        // Memory usage is not monitored.
         K32InitializeProcessForWsWatch K32GetWsChanges K32GetWsChangesEx
         K32GetDeviceDriverFileNameA
     }
-    0 => Bool = TRUE; { K32EnumPageFilesA K32EnumPageFilesW }
 }

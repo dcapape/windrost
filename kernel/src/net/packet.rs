@@ -5,6 +5,8 @@ use super::counters;
 use super::discovery::{self, Discovery};
 use super::fragments::{seal, split};
 use super::routes::Routes;
+use crate::arch::lines::Attend;
+use crate::arch::pci::Device;
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
@@ -265,6 +267,16 @@ pub trait Nic: Send {
     /// Copies into `target` the next received frame, if any.
     fn receive(&mut self, target: &mut Vec<u8>) -> bool;
     fn send(&mut self, frame: &[u8]);
+
+    /// The device, and how to attend its interrupts. After one there are no more until `rearm`.
+    fn interrupts(&self) -> Option<(Device, Attend)> {
+        None
+    }
+
+    /// Asks it to interrupt with the next frame. False if some have already arrived.
+    fn rearm(&mut self) -> bool {
+        true
+    }
 
     fn is_wireless(&self) -> bool {
         false

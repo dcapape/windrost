@@ -28,7 +28,7 @@ your computer, see [Getting started](../README.md#getting-started).
 | Path in `kernel/src` | Contents |
 |---|---|
 | `arch/` | x86-64 segments, exceptions, interrupts, processors and PCI |
-| `memory/` | Physical frames, page tables, heap and program memory |
+| `memory/` | Physical frames, page tables, heap, program memory and page file |
 | `scheduler.rs`, `stack.rs`, `sync.rs`, `wait.rs` | Threads, stacks, locks and waiting |
 | `pe.rs`, `process.rs` | Loading executables and creating processes |
 | `syscall.rs`, `syscall/`, `object.rs`, `port.rs` | System calls, objects and completion ports |
@@ -59,7 +59,7 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | Folder | Program |
 |---|---|
 | `gestor/` | Package manager, its catalog and the launcher used for commands |
-| `ordenes/` | `cmd.exe`, `reg.exe` and Windows commands such as `dir`. The `/?` texts of all of them are in `src/help.txt` |
+| `ordenes/` | `cmd.exe`, `reg.exe` and Windows commands such as `dir`. Also `smss.exe`, which reads in the registry which page file there has to be when mi-os starts. The `/?` texts of all of them are in `src/help.txt` |
 | `utiles/` | The rest of the Windows commands: `utiles.exe` has those of files, text and system, and `redes.exe` those of the network. Also `rundll32.exe`, `regsvr32.exe`, `keeper.exe`, [the guardian of the keys](commands-and-certificates.md#the-guardian-of-the-keys), and `regserver.exe`, which writes in the registry of the user for the programs that are not administrators |
 | `uac/` | `consent.exe`, which asks whether a program can have the rights of an administrator, and `UserAccountControlSettings.exe`. The programs ask it through `usuario/kernel32/src/elevation.rs`, and the kernel says who is asking |
 | `ntfind/` | The `find` of DOS, by Microsoft. Only `main.rs` is ours: do not change the rest |
@@ -159,6 +159,8 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `usb-stick` | Two USB sticks made by the test, one of them plugged in and out while it is used, and what is in it afterwards, read from Windows |
 | `settings-mouse` | The speed of the mouse, its buttons, its wheel and the double click, from programs and from the settings window, also after a restart |
 | `two-sound-cards` | The same as `game-sound`, and recording, but the first card is discarded, as when it is that of the screen. VirtualBox only has one: it is started twice |
+| `paging` | More memory than the machine has, from one program and from two at once: it goes to the page file and comes back without changes |
+| `settings-memory` | The page file chosen in the settings window: a custom size, none and the one the system manages, each after a restart |
 | `settings-keyboard` | Keyboard layouts, their accents and how to change them, the repetition, and the sticky, filter and toggle keys, also after a restart |
 | `settings-taskbar` | The options of the taskbar in the settings window, which it follows at once, and those kept by earlier versions |
 | `taskbar-keyboard` | The layout in use, in the taskbar, and changing it with a click |
