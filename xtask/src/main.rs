@@ -819,8 +819,8 @@ const RUN_MEMORY_MEGABYTES: u32 = 2048;
 /// With 512 even arke works, a file explorer that draws with Direct3D, but at
 /// startup the whole image has to fit.
 const MEMORY_MEGABYTES: u32 = 1024;
-/// In the tests, so several machines fit at once.
-const TEST_MEMORY_MEGABYTES: u32 = 320;
+/// In the tests, so several machines fit at once. The whole image has to fit, with room to spare.
+const TEST_MEMORY_MEGABYTES: u32 = 512;
 /// The ones that draw with the Mesa DLLs, which are twice: in the ISO and in the program.
 const DRAWING_MEMORY_MEGABYTES: u32 = 512;
 /// The UEFI ones: the firmware keeps a part, and Limine needs room for the whole image.
