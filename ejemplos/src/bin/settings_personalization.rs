@@ -57,7 +57,7 @@ unsafe extern "system" {
     fn MiosGetPointerLook(look: *mut PointerLook) -> i32;
 }
 
-#[link(name = "dwmapi")]
+#[link(name = "dwmapi", kind = "raw-dylib")]
 unsafe extern "system" {
     fn DwmGetColorizationColor(color: *mut u32, is_opaque: *mut i32) -> i32;
 }
