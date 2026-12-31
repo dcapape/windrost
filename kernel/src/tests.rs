@@ -1624,11 +1624,19 @@ fn others_run() {
         }
     });
     let before = COUNT.load(Ordering::Relaxed);
-    for index in 0..8 {
-        opened.write(Some(index * PIECE as u64), &data).unwrap();
+    let mut counted = 0;
+    // A fast disk answers almost everything before it is worth waiting: a single round may have no
+    // wait at all.
+    for _ in 0..5 {
+        for index in 0..8 {
+            opened.write(Some(index * PIECE as u64), &data).unwrap();
+        }
+        opened.flush().unwrap();
+        counted = COUNT.load(Ordering::Relaxed) - before;
+        if counted > 1000 {
+            break;
+        }
     }
-    opened.flush().unwrap();
-    let counted = COUNT.load(Ordering::Relaxed) - before;
     STOP.store(true, Ordering::Relaxed);
     scheduler::join(counter.unwrap());
     drop(opened);
