@@ -41,6 +41,14 @@ pub const INTERNET: &[u8] = &[1, 2, 0, 0, 0, 0, 0, 15, 3, 0, 0, 0, 1, 0, 0, 0];
 pub const INTERNET_SERVER: &[u8] = &[1, 2, 0, 0, 0, 0, 0, 15, 3, 0, 0, 0, 2, 0, 0, 0];
 pub const PRIVATE_NETWORK: &[u8] = &[1, 2, 0, 0, 0, 0, 0, 15, 3, 0, 0, 0, 3, 0, 0, 0];
 
+/// `S-1-5-80-…`, the service that installs Windows: `NT SERVICE\TrustedInstaller`. The folders of the
+/// system are its own, so that not even an administrator changes who uses them without taking them
+/// first. The numbers come from its name, as those of any service.
+pub const INSTALLER: &[u8] = &[
+    1, 6, 0, 0, 0, 0, 0, 5, 80, 0, 0, 0, 181, 137, 251, 56, 25, 132, 194, 203, 92, 108, 35, 109,
+    87, 0, 119, 110, 192, 2, 100, 135,
+];
+
 /// The groups of any program, besides the administrators.
 pub const GROUPS: [&[u8]; 4] = [EVERYONE, USERS, INTERACTIVE, AUTHENTICATED];
 
