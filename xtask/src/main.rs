@@ -1672,7 +1672,7 @@ fn wallpapers() -> Result<Vec<Installed>> {
     let names = ["Aurora", "Dunas", "Flor", "Mareas"];
     let files = names.map(|name| {
         Ok(Installed {
-            destination: format!("C:\\Windows\\Web\\Wallpaper\\windrost\\{name}.jpg"),
+            destination: format!("C:\\Windows\\Web\\Wallpaper\\Theme1\\{name}.jpg"),
             data: read(&folder.join(format!("{name}.jpg")))?,
         })
     });
@@ -2393,7 +2393,7 @@ const SCENARIOS: [Scenario; 162] = [
             "cambia el verano: true",
             r#"Mostrar los segundos: Some("0x1") y luego Some("0x0")"#,
             r#"Mostrar la hora y la fecha: Some("0x0") y luego Some("0x1")"#,
-            r#"Poner en hora al encender: Some("NTP") y luego Some("NoSync")"#,
+            r#"Sincronizar al iniciar: Some("NTP") y luego Some("NoSync")"#,
             "sin red: No se encuentra time.cloudflare.com\n",
             "de fábrica: es-ES 05/04/2026 | domingo, 5 de abril de 2026 | 9:40 | 9:40:07 | \
              -1.234.567,89 | -1.234.567,89 €",
@@ -2934,7 +2934,7 @@ const SCENARIOS: [Scenario; 162] = [
         expected: &[
             "Al encender: sí",
             "Reiniciando.",
-            "Última vez: 14/03/2031 10:",
+            "Última sincronización: 14/03/2031 10:",
         ],
     },
     Scenario {
@@ -4894,8 +4894,8 @@ const SCENARIOS: [Scenario; 162] = [
         expected: &[
             "empieza bien: true",
             "árbol: 14 pasos, 0 fallos",
-            "saltos: 506 de 506",
-            "ráfagas: 23 de 23",
+            "saltos: 870 de 870",
+            "ráfagas: 30 de 30",
             "cerrada: Ok(Some(0))",
             PROGRAMS_DONE,
         ],
@@ -5270,7 +5270,7 @@ const SCENARIOS: [Scenario; 162] = [
             "archivo: true",
             "borrado: true",
             "de archivo: true",
-            "los de windrost: true",
+            "predeterminados: true",
             PROGRAMS_DONE,
         ],
     },

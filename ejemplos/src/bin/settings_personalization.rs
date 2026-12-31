@@ -18,7 +18,7 @@ use window::{
 };
 
 const DESKTOP: &str = r"C:\Windows\RustShell\rust-shell.exe";
-const PICTURES: &str = r"C:\Windows\Web\Wallpaper\windrost\";
+const PICTURES: &str = r"C:\Windows\Web\Wallpaper\Theme1\";
 
 const KIND: List = ("Tipo", 370);
 /// Its name is also what the list before it says, and its row is chosen apart.
@@ -164,7 +164,7 @@ fn colors() -> Result {
     let row = row_of(ACCENT.0, "Oro").ok_or("no está el oro")?;
     choose(ACCENT, row);
     says("oro", || accent() == 0xFF_B900);
-    press(after("Los títulos de las ventanas", 0).0);
+    press(after("Barras de título", 0).0);
     says("títulos", || number(DWM, "ColorPrevalence") == Some(1));
     say("foto colores.");
     choose(ACCENT, 0);
@@ -178,10 +178,7 @@ fn colors() -> Result {
 
 fn desktop() -> Result {
     let mut page = open("escritorio", "Escritorio")?;
-    let names = [
-        "Los iconos del escritorio",
-        "Las extensiones de los archivos",
-    ];
+    let names = ["Iconos del escritorio", "Extensiones de nombre de archivo"];
     println!("escritorio: {:?}", names.map(|name| is_checked(name, 0)));
     choose(ICON_SIZE, 2);
     say("foto iconos grandes.");
@@ -192,7 +189,7 @@ fn desktop() -> Result {
     says("con iconos", || number(ADVANCED, "HideIcons") == Some(0));
     page.kill()?;
     let mut page = open("inicio", "Inicio")?;
-    press(after("Lo que está sonando", 0).0);
+    press(after("Contenido en reproducción", 0).0);
     says("sin lo que suena", || {
         number(r"Software\RustShell\Start", "ShowPlaying") == Some(0)
     });
@@ -288,9 +285,9 @@ fn file_pointer(theme: &Path) -> Result {
     let mut page = open("puntero", "Puntero")?;
     says("de archivo", || after("Archivo", 1).1.contains("cuadrado"));
     say("foto archivo.");
-    press(after("Todos los de windrost", 0).0);
-    says("los de windrost", || {
-        after("Archivo", 1).1 == "El de windrost"
+    press(after("Restablecer todos", 0).0);
+    says("predeterminados", || {
+        after("Archivo", 1).1 == "Predeterminado"
     });
     say("foto sin archivo.");
     page.kill()?;

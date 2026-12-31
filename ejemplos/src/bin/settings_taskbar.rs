@@ -90,10 +90,10 @@ fn write_kept() -> String {
 /// What the page shows of each option.
 fn shown() -> String {
     let lists = [SIDE, PLACE, SIZE, SEARCH, GROUP, SMALL].map(|(name, _)| after(name, 1).1);
-    let boxes = ["Cuando no se usa", "Red", "Volumen"];
+    let boxes = ["Automáticamente", "Red", "Volumen"];
     let mut boxes = boxes.map(is_on).to_vec();
     boxes.push(is_on("Flecha de los iconos ocultos"));
-    boxes.push(is_on("Bluetooth, si hay"));
+    boxes.push(is_on("Bluetooth (si está disponible)"));
     format!("{} | {boxes:?}", lists.join(", "))
 }
 
@@ -164,13 +164,13 @@ fn main() -> Result {
     choose(SEARCH, 0);
     press(after("Red", 0).0);
     press(after("Flecha de los iconos ocultos", 0).0);
-    press(after("Bluetooth, si hay", 0).0);
+    press(after("Bluetooth (si está disponible)", 0).0);
     println!(
         "sin red: {}",
         wait(|| [7, 9, 10].iter().all(|&at| kept()[at] == Some(0)))
     );
     say("foto pequeña.");
-    press(after("Cuando no se usa", 0).0);
+    press(after("Automáticamente", 0).0);
     println!("escondida: {}", leaves([0, 0, 1024, 768]));
     say("foto escondida.");
     say("foto asomada.");

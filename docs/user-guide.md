@@ -504,14 +504,14 @@ windrost fonts do not have, such as Arabic or Chinese, are not included, nor are
 ### Themes
 
 A theme keeps the background, the colors and the pointer together. There are two that cannot be deleted,
-**windrost claro** and **windrost oscuro**. The others are `.theme` files, like those of Windows, in
+**Claro** and **Oscuro**. The others are `.theme` files, like those of Windows, in
 `C:\Users\usuario\AppData\Local\Microsoft\Windows\Themes`. One of Windows that is copied there also
 appears in the list: its pictures and pointers have to be where it says, and its sounds are not used.
 
 The programs that say they know how to be dark change at once: the desktop, the settings, `regedit`,
 the firewall, the console and the questions of the system. The others stay light, as on Windows.
 
-The pictures that windrost brings are in `C:\Windows\Web\Wallpaper\windrost`. **Siguiente fondo**, in the menu
+The pictures that windrost brings are in `C:\Windows\Web\Wallpaper\Theme1`. **Siguiente fondo**, in the menu
 of the desktop, changes the picture when they take turns.
 
 ### Wifi
