@@ -90,22 +90,22 @@ jobs:
         include:
           - name: desktop
             artifact: mi-os
-            arguments: mi-os-memory.iso rust-shell.exe output --settle 30
+            arguments: mi-os-memory.iso rust-shell.exe output --settle 30 --enter "Intro abre el escritorio"
           - name: desktop-efi
             artifact: mi-os
-            arguments: mi-os-memory.iso rust-shell.exe output --settle 30 --efi --timeout 600
+            arguments: mi-os-memory.iso rust-shell.exe output --settle 30 --enter "Intro abre el escritorio" --efi --timeout 600
           - name: desktop-disk
             artifact: mi-os
             arguments: mi-os.iso rust-shell.exe output --settle 30 --disk 4096
           - name: kernel
             artifact: tests
-            arguments: mi-os-test-nucleo.iso "[ok] pruebas completadas" output --disk 160 --offline
+            arguments: mi-os-test-nucleo.iso "[ok] pruebas completadas" output --disk 160
           - name: user
             artifact: tests
-            arguments: mi-os-test-usuario.iso "[ok] pruebas completadas" output --disk 1024 --offline
+            arguments: mi-os-test-usuario.iso "[ok] pruebas completadas" output --disk 1024
           - name: disk
             artifact: tests
-            arguments: mi-os-test-disco.iso "[ok] pruebas completadas" output --disk 160 --offline
+            arguments: mi-os-test-disco.iso "[ok] pruebas completadas" output --disk 160
     steps:
       - uses: actions/checkout@v7
         with:
