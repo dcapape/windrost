@@ -9,6 +9,8 @@ use crate::memory::paging::{self, NO_CACHE, NO_EXECUTE, WRITE};
 use crate::memory::{OutOfMemory, PAGE_SIZE, USB_BASE};
 use crate::scheduler;
 use crate::time;
+use ::usb::hub::Hub;
+use ::usb::{Place, Speed};
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 use core::hint::spin_loop;
@@ -182,14 +184,6 @@ impl Endpoint {
     fn index(&self) -> u8 {
         self.number * 2 + self.is_in as u8
     }
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Speed {
-    Full = 1,
-    Low = 2,
-    High = 3,
-    Super = 4,
 }
 
 pub struct Controller {
@@ -431,7 +425,8 @@ impl Controller {
         (value & IS_CONNECTED != 0, value & CONNECTION_CHANGE != 0)
     }
 
-    /// Leaves the device of a port ready to be talked to, and says how fast it goes.
+    /// Leaves the device of one of the ports of the computer ready to be talked to, and says how fast it
+    /// goes.
     pub fn reset(&mut self, port: u8) -> Result<Speed> {
         let register = Self::port(port);
         let operational = self.operational;
@@ -463,9 +458,9 @@ impl Controller {
     }
 
     /// Gives a device its place. The number returned is the one it is known by.
-    pub fn open(&mut self, port: u8, speed: Speed) -> Result<u8> {
+    pub fn open(&mut self, place: &Place, speed: Speed) -> Result<u8> {
         let number = self.command(0, ENABLE_SLOT, 0)?;
-        match self.address(number, port, speed) {
+        match self.address(number, place, speed) {
             Ok(()) => Ok(number),
             Err(error) => {
                 self.close(number);
@@ -474,7 +469,7 @@ impl Controller {
         }
     }
 
-    fn address(&mut self, number: u8, port: u8, speed: Speed) -> Result {
+    fn address(&mut self, number: u8, place: &Place, speed: Speed) -> Result {
         const CONTROL_KIND: u32 = 4;
         const TRIES: u32 = 3;
         let slot = Slot {
@@ -493,8 +488,13 @@ impl Controller {
         let input = &slot.input;
         // Both the device and its control endpoint change.
         input.write(4, 0b11u32);
-        input.write(size, (speed as u32) << 20 | 1 << 27);
-        input.write(size + 4, u32::from(port) << 16);
+        input.write(size, place.route | (speed as u32) << 20 | 1 << 27);
+        input.write(size + 4, u32::from(place.port) << 16);
+        if let Some(one) = place.translator
+            && speed.is_slow()
+        {
+            input.write(size + 8, u32::from(one.slot) | u32::from(one.port) << 8);
+        }
         input.write(size * 2 + 4, TRIES << 1 | CONTROL_KIND << 3 | packet << 16);
         input.write(size * 2 + 8, slot.control.start());
         input.write(size * 2 + 16, 8u32);
@@ -602,12 +602,14 @@ impl Controller {
         self.command(next, MOVE_ENDPOINT, which).map(drop)
     }
 
-    /// Prepares the endpoints of a device, once it has been told which configuration it has.
+    /// Prepares the endpoints of a device, once it has been told which configuration it has. Of a hub,
+    /// the controller has to know what it is like.
     pub fn configure(
         &mut self,
         number: u8,
         speed: Speed,
         endpoints: &[Endpoint],
+        hub: Option<&Hub>,
     ) -> Result<Vec<Pipe>> {
         const TRIES: u32 = 3;
         const BULK: u32 = 2;
@@ -653,6 +655,16 @@ impl Controller {
         // How many there are, up to the last one.
         let first = slot.input.read::<u32>(size) & !(0x1F << 27);
         slot.input.write(size, first | u32::from(last) << 27);
+        if let Some(hub) = hub {
+            const IS_HUB: u32 = 1 << 26;
+            let more = |at: usize, value: u32| {
+                let known = slot.input.read::<u32>(size + at);
+                slot.input.write(size + at, known | value);
+            };
+            more(0, IS_HUB);
+            more(4, u32::from(hub.count) << 24);
+            more(8, u32::from(hub.think) << 16);
+        }
         let address = slot.input.phys();
         self.command(address, CONFIGURE_ENDPOINTS, u32::from(number) << 24)?;
         Ok(pipes)
