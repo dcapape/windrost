@@ -100,7 +100,9 @@ behind them, and say so with the error that Windows gives in that case:
 - Gives more priority to the threads that ask for it, but does not reserve processor time for them.
 
 **`authz`**
-- It grants everything. Unlike it, `AccessCheck` does look at the list.
+- It says what an account, or whoever a token is of, can do with something, from its owner and its list. It does not
+  look at the integrity level of the object, nor call the functions that the program gives it, and it does not list
+  the groups of the account.
 
 **`rpcrt4`**
 - Creates and converts identifiers (`UuidCreate`) and the texts of the addresses
@@ -247,8 +249,10 @@ behind them, and say so with the error that Windows gives in that case:
   `ExplorerBrowser`. The columns are name, size, type and date.
 - Item properties (`IPropertyStore`) are limited to those columns, program versions and little else.
 - `SHObjectProperties` shows the properties of a file, folder or disk. The drives with permissions have the page
-  "Seguridad", without auditing nor effective access. It always opens on the first page, programs cannot add their
+  "Seguridad" and "Acceso efectivo", without auditing. It always opens on the first page, programs cannot add their
   own, and there is no `aclui.dll`.
+- `SHMultiFileProperties` shows those of several at once. They are changed only in the ones that were chosen, not in
+  what is inside the folders, and there is no effective access.
 - Change notifications (`SHChangeNotifyRegister`) report changes made on the disk by any program. What a
   program announces with `SHChangeNotify` only reaches its own windows.
 - The notification area belongs to the desktop: without it, `Shell_NotifyIconW` fails, as in Windows

@@ -146,7 +146,7 @@ fn choose(window: usize, (name, id): List, index: usize) {
     let control = list(window, name);
     // The change before this one is seen from here before the window has finished with it. What a
     // person does waits in its queue, but not these messages.
-    sleep(Duration::from_millis(50));
+    sleep(Duration::from_millis(200));
     // SAFETY: they carry no pointers.
     unsafe {
         SendMessageW(control, SET_SELECTED, index, 0);
@@ -314,6 +314,11 @@ fn main() {
             .iter()
             .any(|text| text.starts_with("Sincronizando"))
     };
+    let last_time = || {
+        let last = texts(open);
+        let at = last.iter().position(|text| text == "Última sincronización");
+        at.map_or(String::new(), |at| last[at + 1].clone())
+    };
     // Without a taskbar and without a network: only what is saved and what it says.
     let advanced = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
     let time = r"HKLM\SYSTEM\CurrentControlSet\Services\W32Time\Parameters";
@@ -330,15 +335,16 @@ fn main() {
         let first = wait(|| saved(key, value));
         // Until what it was doing ends, and then back.
         wait(|| (!is_asking()).then_some(()));
+        if key == time {
+            // Turning it off clears it.
+            println!("sin red: {}", last_time());
+        }
         click(open, text);
         let second = wait(|| saved(key, value).filter(|now| Some(now) != first.as_ref()));
         println!("{text}: {first:?} y luego {second:?}");
     }
     // It is saved a little before it starts to ask.
     wait(|| (!is_asking()).then_some(()));
-    let last = texts(open);
-    let at = last.iter().position(|text| text == "Última sincronización");
-    println!("sin red: {}", at.map_or("", |at| &last[at + 1]));
 
     // For the screenshots, before going on.
     sleep(Duration::from_secs(3));

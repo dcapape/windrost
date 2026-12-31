@@ -4,13 +4,14 @@
 
 use crate::execute::{Information, ShellExecuteExW};
 use crate::lazy::lazy;
+use crate::operation::DIRECTORY;
 use crate::property_sheet::{Control, OWN, Page, page_template, set_text};
 use crate::text::*;
 use alloc::string::String;
 use alloc::vec::Vec;
 use comun::access::{
     self, ALL, ALLOW, DENY, EXECUTE, LIST_PART, MODIFY, ONLY_INHERITED, OWNER_PART, READ, Rules,
-    WRITE, map_generic,
+    WRITE, are_alike, map_generic, part,
 };
 use comun::nt::file::{READ_CONTROL, SYNCHRONIZE, WRITE_DAC};
 use core::ptr;
@@ -82,6 +83,7 @@ mod id {
     pub const GROUPS: i32 = 203;
     pub const EDIT: i32 = 204;
     pub const WHOSE: i32 = 205;
+    pub const NOTICE: i32 = 206;
     /// Plus twice the row, and one more if it is the one that denies.
     pub const RIGHT: i32 = 210;
 }
@@ -102,7 +104,8 @@ const SPECIAL: &str = "Permisos especiales";
 struct Marks([u32; 2]);
 
 pub struct State {
-    path: Vec<u16>,
+    /// Those of several things are only shown if they are the same.
+    paths: Vec<Vec<u16>>,
     /// Each one that has a rule, with what is marked.
     all: Vec<(Vec<u8>, Marks)>,
     /// The program that changes them, while it is open.
@@ -126,7 +129,7 @@ fn has_permissions(path: &[u16]) -> bool {
 }
 
 /// Its owner and its list, as a descriptor.
-fn descriptor(path: &[u16]) -> Option<Vec<u8>> {
+pub fn descriptor(path: &[u16]) -> Option<Vec<u8>> {
     let name = terminated(path);
     let mut data = alloc::vec![0; 1024];
     loop {
@@ -143,17 +146,31 @@ fn descriptor(path: &[u16]) -> Option<Vec<u8>> {
     }
 }
 
-/// A part of a descriptor, from where it starts.
-fn part(data: &[u8], index: usize) -> Option<&[u8]> {
-    let at = *data.get(4 + index * 4..)?.first_chunk()?;
-    match u32::from_le_bytes(at) as usize {
-        0 => None,
-        at => data.get(at..),
+/// The one that all of them have, or an error that says whether it is because they differ.
+fn common(paths: &[Vec<u16>]) -> Result<Vec<u8>, bool> {
+    let is_folder = |path: &[u16]| crate::info::attributes(path) & DIRECTORY != 0;
+    let read = |path: &[u16]| descriptor(path).ok_or(false);
+    let (first, rest) = paths.split_first().ok_or(false)?;
+    let (found, kind) = (read(first)?, is_folder(first));
+    for path in rest {
+        if !are_alike(&found, &read(path)?, is_folder(path) == kind) {
+            return Err(true);
+        }
     }
+    Ok(found)
+}
+
+/// The path of a drive needs its slash: without it, it would be the current folder.
+pub fn whole(path: &[u16]) -> Vec<u16> {
+    let mut path = path.to_vec();
+    if let [_, COLON] = path[..] {
+        path.push(BACKSLASH);
+    }
+    path
 }
 
 /// Its name with its domain, or the identifier itself if it has none.
-fn name_of(sid: &[u8]) -> Vec<u16> {
+pub fn name_of(sid: &[u8]) -> Vec<u16> {
     let (mut name, mut domain) = ([0; 256], [0; 256]);
     let (mut size, mut domain_size, mut kind) = (256, 256, 0);
     // SAFETY: the sizes are those of the blocks, and the identifier is whole. The second text comes
@@ -280,7 +297,7 @@ pub fn template() -> Vec<u32> {
         (STATIC, ENDS_IN_DOTS, [60, 21, 159, 10], id::OWNER, ""),
         label([8, 36, 211, 10], "Usuarios y grupos:"),
         (LIST_BOX, GROUPS, [8, 47, 211, 44], id::GROUPS, ""),
-        label([8, 98, 140, 10], "Para cambiar los permisos, pulsa Editar."),
+        (STATIC, 0, [8, 98, 148, 10], id::NOTICE, ""),
         (BUTTON, TAB_STOP, [159, 95, 60, 14], id::EDIT, "&Editar…"),
         (STATIC, ENDS_IN_DOTS, [8, 116, 130, 10], id::WHOSE, ""),
         label([142, 116, 36, 10], "Permitir"),
@@ -297,17 +314,17 @@ pub fn template() -> Vec<u32> {
 }
 
 impl State {
-    /// Nothing if the drive where it is does not have permissions.
-    pub fn new(path: &[u16]) -> Option<Self> {
-        let mut path = path.to_vec();
-        if let [_, COLON] = path[..] {
-            path.push(BACKSLASH); // without it, it would be the current folder
-        }
-        has_permissions(&path).then(|| Self {
-            path,
-            all: Vec::new(),
-            editor: 0,
-        })
+    /// Nothing if a drive where they are does not have permissions.
+    pub fn new(paths: &[Vec<u16>]) -> Option<Self> {
+        let paths: Vec<_> = paths.iter().map(|path| whole(path)).collect();
+        paths
+            .iter()
+            .all(|path| has_permissions(path))
+            .then(|| Self {
+                paths,
+                all: Vec::new(),
+                editor: 0,
+            })
     }
 
     /// Reads them again, and keeps the one that was chosen.
@@ -317,16 +334,22 @@ impl State {
         const CHOOSE: u32 = 0x186;
         const SHIELD: u32 = 0x160C;
         let before = self.chosen(dialog).map(|(who, _)| who.clone());
-        let read = descriptor(&self.path);
-        let owner = read.as_ref().and_then(|data| access::sid(part(data, 0)?));
-        let owner = match owner {
-            Some(owner) => name_of(owner),
-            None => wide("No tienes permiso para verlo"),
+        let read = common(&self.paths);
+        let owner = read.as_ref().ok();
+        let owner = match (owner.and_then(|data| access::sid(part(data, 0)?)), &read) {
+            (Some(owner), _) => name_of(owner),
+            (_, Err(true)) => wide("(varios)"),
+            _ => wide("No tienes permiso para verlo"),
         };
         set_text(dialog, id::OWNER, &owner);
+        let notice = match read {
+            Err(true) => "Tienen permisos distintos: Editar los iguala.",
+            _ => "Para cambiar los permisos, pulsa Editar.",
+        };
+        set_text(dialog, id::NOTICE, &wide(notice));
         self.all = match &read {
-            Some(data) => summary(part(data, 3)),
-            None => Vec::new(),
+            Ok(data) => summary(part(data, 3)),
+            Err(_) => Vec::new(),
         };
         let send = |control, message, wparam, lparam| {
             // SAFETY: the texts, which are what the pointers lead to, end in a null.
@@ -342,7 +365,7 @@ impl State {
             .iter()
             .position(|(who, _)| Some(who) == before.as_ref());
         send(id::GROUPS, CHOOSE, at.unwrap_or(0) as u64, 0);
-        let shield = needs_administrator(&self.path) as u64;
+        let shield = self.needs_administrator() as u64;
         send(id::EDIT, SHIELD, 0, shield);
         self.show(dialog);
     }
@@ -374,18 +397,33 @@ impl State {
         }
     }
 
+    fn needs_administrator(&self) -> bool {
+        self.paths.iter().any(|path| needs_administrator(path))
+    }
+
     /// Opens the program that changes them. Meanwhile, this window waits.
     fn edit(&mut self, dialog: u64) {
         const KEEP_PROCESS: u32 = 0x40;
         const NORMAL: i32 = 1;
-        // The slashes before the closing quote count double.
-        let slash = match self.path.last() {
-            Some(&BACKSLASH) => "\\",
-            _ => "",
-        };
-        let path = String::from_utf16_lossy(&self.path);
-        let arguments = terminated(&wide(&alloc::format!("\"{path}{slash}\"")));
-        let verb = match needs_administrator(&self.path) {
+        /// What fits in the line of a program, with some room for its name.
+        const LONGEST: usize = 32_000;
+        let mut arguments = String::new();
+        for path in &self.paths {
+            // The slashes before the closing quote count double.
+            let slash = match path.last() {
+                Some(&BACKSLASH) => "\\",
+                _ => "",
+            };
+            let path = String::from_utf16_lossy(path);
+            arguments.push_str(&alloc::format!("\"{path}{slash}\" "));
+        }
+        let arguments = terminated(&wide(&arguments));
+        if arguments.len() > LONGEST {
+            let text = "Son demasiados elementos para cambiarlos a la vez. Elige menos.";
+            // SAFETY: it carries no pointers.
+            return crate::sheet::warns(unsafe { GetParent(dialog) }, TITLE, text);
+        }
+        let verb = match self.needs_administrator() {
             true => "runas",
             false => "open",
         };
@@ -441,7 +479,13 @@ pub unsafe extern "system" fn procedure(
             let state = (*(lparam as *const Page)).parameter;
             SetWindowLongPtrW(dialog, OWN, state as i64);
             let state = &mut *(state as *mut State);
-            set_text(dialog, id::NAME, &state.path);
+            match &state.paths[..] {
+                [one] => set_text(dialog, id::NAME, one),
+                all => {
+                    let text = alloc::format!("{} elementos", all.len());
+                    set_text(dialog, id::NAME, &wide(&text));
+                }
+            }
             state.fill(dialog);
             return 1;
         }

@@ -308,6 +308,15 @@ pub fn mark(context: u64, area: &Rect, round: bool, checked: bool) {
     }
 }
 
+/// The square of a box that is neither checked nor unchecked.
+pub fn half_mark(context: u64, area: &Rect) {
+    mark(context, area, false, false);
+    const EDGE: i32 = 3;
+    let (width, height) = (area.width() - 2 * EDGE, area.height() - 2 * EDGE);
+    let inside = Rect::sized(area.left + EDGE, area.top + EDGE, width, height);
+    fill(context, &inside, theme::mark());
+}
+
 /// Where an arrow points.
 #[derive(Clone, Copy)]
 pub enum Direction {
