@@ -29,6 +29,7 @@ mod misc;
 mod more;
 mod names;
 mod narrow;
+mod objects;
 mod parse;
 mod path;
 mod pool;

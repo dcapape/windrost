@@ -95,6 +95,50 @@ pub extern "system" fn VirtualAlloc(address: u64, size: u64, kind: u32, protecti
     if check(status) == 0 { 0 } else { base }
 }
 
+/// `MAP_PROCESS`: the only list of pages that a program can use.
+const OF_PROCESS: u32 = 1;
+
+/// Keeps some pages out of the page file.
+#[unsafe(no_mangle)]
+pub extern "system" fn VirtualLock(address: u64, size: u64) -> Bool {
+    let (mut base, mut size) = (address, size);
+    // SAFETY: the pointers are valid during the call.
+    check(unsafe { NtLockVirtualMemory(CURRENT_PROCESS, &mut base, &mut size, OF_PROCESS) })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn VirtualUnlock(address: u64, size: u64) -> Bool {
+    let (mut base, mut size) = (address, size);
+    // SAFETY: the pointers are valid during the call.
+    check(unsafe { NtUnlockVirtualMemory(CURRENT_PROCESS, &mut base, &mut size, OF_PROCESS) })
+}
+
+/// The pages written to in memory reserved with `MEM_WRITE_WATCH`. A zero is that it went well.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetWriteWatch(
+    flags: u32,
+    base: u64,
+    size: u64,
+    pages: *mut u64,
+    count: *mut u64,
+    page: *mut u32,
+) -> u32 {
+    let get = NtGetWriteWatch;
+    match check(unsafe { get(CURRENT_PROCESS, flags, base, size, pages, count, page) }) {
+        0 => u32::MAX,
+        _ => 0,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn ResetWriteWatch(base: u64, size: u64) -> u32 {
+    // SAFETY: the kernel checks the addresses.
+    match check(unsafe { NtResetWriteWatch(CURRENT_PROCESS, base, size) }) {
+        0 => u32::MAX,
+        _ => 0,
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn VirtualFree(address: u64, size: u64, kind: u32) -> Bool {
     if kind == memory::RELEASE && size != 0 {

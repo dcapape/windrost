@@ -116,6 +116,12 @@ pub fn is_checked(object: &Object) -> bool {
     meaning(object).is_some()
 }
 
+/// All the rights that its type has.
+pub fn all_rights(object: &Object) -> u32 {
+    const OF_FILE: u32 = 0x1F_01FF;
+    meaning(object).map_or(OF_FILE, |meaning| meaning.all)
+}
+
 /// The rights that a handle gets when `wanted` is asked for. `owner` is the level of the object.
 pub fn grant(object: &Object, wanted: u32, owner: u32) -> Result<u32, Status> {
     let Some(meaning) = meaning(object) else {

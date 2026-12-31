@@ -48,7 +48,7 @@ absent! {
         DebugActiveProcess DebugActiveProcessStop ContinueDebugEvent WaitForDebugEvent
         WaitForDebugEventEx DebugSetProcessKillOnExit DebugBreakProcess
         BackupRead BackupWrite BackupSeek DefineDosDeviceW DefineDosDeviceA SetVolumeLabelW
-        SetFileShortNameW ReadFileScatter WriteFileGather SetSystemFileCacheSize
+        SetFileShortNameW SetSystemFileCacheSize
         SetCachedSigningLevel GetCachedSigningLevel CreateMailslotW GetMailslotInfo
         // Logging in as another user.
         CreateProcessWithLogonW LogonUserExW

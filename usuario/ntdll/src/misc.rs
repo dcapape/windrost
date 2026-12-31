@@ -226,10 +226,6 @@ answers! {
         NtCloseObjectAuditAlarm NtDeleteObjectAuditAlarm NtPrivilegeObjectAuditAlarm
         NtPrivilegedServiceAuditAlarm
     }
-    // Memory never goes out to disk, and files are not locked in parts.
-    Status::SUCCESS => {
-        NtLockVirtualMemory NtUnlockVirtualMemory NtLockFile NtUnlockFile
-    }
     // What only a Windows with 32-bit programs has.
     Status(0xC000_0002) => { RtlWow64EnableFsRedirection RtlWow64EnableFsRedirectionEx }
     Status::OBJECT_NAME_NOT_FOUND => {
@@ -238,19 +234,19 @@ answers! {
     }
     Status::NOT_SUPPORTED => {
         NtQueryDirectoryObject NtQuerySymbolicLinkObject NtCreateDirectoryObject
-        NtCreateSymbolicLinkObject NtGetNextThread NtGetNextProcess NtCreateToken
+        NtCreateSymbolicLinkObject NtCreateToken
         NtDuplicateToken NtPrivilegeCheck NtQuerySecurityAttributesToken
         NtCreateTransaction NtCommitTransaction NtRollbackTransaction NtPowerInformation
         NtAlpcAcceptConnectPort NtAlpcCreatePort NtAlpcDisconnectPort NtAlpcQueryInformation
         NtAlpcImpersonateClientOfPort NtAlpcSendWaitReceivePort NtNotifyChangeMultipleKeys
-        NtQueryWnfStateData NtUpdateWnfStateData NtQuerySection NtQueryEvent NtQuerySemaphore
-        NtQueryTimer NtQueryMutant NtAllocateReserveObject NtSetIoCompletionEx
+        NtQueryWnfStateData NtUpdateWnfStateData
+        NtAllocateReserveObject NtSetIoCompletionEx
         RtlSubscribeWnfStateChangeNotification
         RtlUnsubscribeWnfStateChangeNotification RtlQueryProcessDebugInformation
         RtlQueryRegistryValues RtlQueryRegistryValuesEx RtlDeriveCapabilitySidsFromName NtSetContextThread NtCreateDebugObject NtDebugActiveProcess NtDebugContinue
-        NtRemoveProcessDebug NtWaitForDebugEvent NtSetInformationDebugObject NtGetWriteWatch
-        NtResetWriteWatch NtSetLdtEntries NtCreatePort NtCreateLowBoxToken NtReadFileScatter
-        NtWriteFileGather
+        NtRemoveProcessDebug NtWaitForDebugEvent NtSetInformationDebugObject
+        NtSetLdtEntries NtCreatePort NtCreateLowBoxToken
+
         NtManagePartition NtSetInformationKey
         RtlIsUntrustedObject
         // Transactions, on disk and in the registry: as those of `kernel32`.

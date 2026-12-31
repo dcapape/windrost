@@ -48,6 +48,8 @@ pub struct Section {
     pub size: u64,
     /// The most that can be done with it.
     protection: u32,
+    /// How it was asked for.
+    kind: u32,
 }
 
 fn writes(protection: u32) -> bool {
@@ -75,6 +77,7 @@ impl Section {
             body,
             size,
             protection,
+            kind,
         })
     }
 
@@ -105,6 +108,17 @@ impl Section {
     }
 
     /// Whether it can be viewed with those permissions.
+    /// Its `SEC_*`, with the one that says that it is of a file.
+    pub fn attributes(&self) -> u32 {
+        const SEC_FILE: u32 = 0x80_0000;
+        const SEC_COMMIT: u32 = 0x800_0000;
+        match (&self.body.file, self.kind) {
+            (Some(_), kind) => kind & !SEC_COMMIT | SEC_FILE,
+            (None, 0) => SEC_COMMIT,
+            (None, kind) => kind,
+        }
+    }
+
     pub fn allows(&self, protection: u32) -> bool {
         !writes(protection) || writes(self.protection)
     }

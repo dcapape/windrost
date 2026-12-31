@@ -1100,6 +1100,18 @@ pub fn find(id: u64) -> Option<Arc<UserThread>> {
     found.cloned()
 }
 
+/// The threads of a process that have not finished.
+pub fn threads_of(process: &Process) -> Vec<Arc<UserThread>> {
+    let scheduler = SCHEDULER.lock();
+    let threads = scheduler.threads.iter().flatten();
+    let users = threads.filter_map(|thread| thread.user.as_ref());
+    users
+        .map(|user| &user.thread)
+        .filter(|thread| ptr::eq(&*thread.process, process) && !thread.has_exited())
+        .cloned()
+        .collect()
+}
+
 /// The registers with which a thread other than the current one will return to its program. `None`
 /// if it is running.
 pub fn context(target: &UserThread) -> Result<Option<(Context, FpuState)>, Status> {

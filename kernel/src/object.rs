@@ -138,6 +138,35 @@ impl Object {
         }
     }
 
+    /// The name of its type, as Windows calls it.
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Self::ConsoleInput(_)
+            | Self::ConsoleOutput(_)
+            | Self::Null
+            | Self::Pipe(_)
+            | Self::PipeFolder
+            | Self::File(_)
+            | Self::Device(_)
+            | Self::Socket(_)
+            | Self::Afd(_)
+            | Self::Sound(_)
+            | Self::Recording(_)
+            | Self::PseudoConsole(_) => "File",
+            Self::Image(_) | Self::Section(_) => "Section",
+            Self::Event(_) | Self::Messages(_) => "Event",
+            Self::Mutant(_) => "Mutant",
+            Self::Semaphore(_) => "Semaphore",
+            Self::Timer(_) => "Timer",
+            Self::Thread(_) => "Thread",
+            Self::Process(_) => "Process",
+            Self::Port(_) => "IoCompletion",
+            Self::WaitPacket(_) => "WaitCompletionPacket",
+            Self::Job(_) => "Job",
+            Self::Token(_) => "Token",
+        }
+    }
+
     fn same_type(&self, other: &Self) -> bool {
         core::mem::discriminant(self) == core::mem::discriminant(other)
     }
@@ -228,6 +257,22 @@ pub fn name(name: String, object: Object) -> Result<(Object, bool), Status> {
             Ok((object, false))
         }
     }
+}
+
+/// The name that an object was given, if it has one.
+pub fn name_of(object: &Object) -> Option<String> {
+    if Live::of(object).is_some() {
+        let live = NAMED_LIVE.lock();
+        let mut all = live.iter();
+        let is_it = |one: &Live| one.open().is_some_and(|one| one.is_same(object));
+        return all
+            .find(|(_, (one, _))| is_it(one))
+            .map(|(name, _)| name.clone());
+    }
+    let named = NAMED.lock();
+    let mut all = named.iter();
+    all.find(|(_, (one, _))| one.is_same(object))
+        .map(|(name, _)| name.clone())
 }
 
 /// Looks up a named object of one of the types in `comun::nt::object`, and the level of whoever
@@ -417,6 +462,17 @@ impl HandleTable {
     pub fn remove(&mut self, handle: u64) -> Result<Object, Status> {
         let entry = self.slot(handle)?.take().ok_or(Status::INVALID_HANDLE)?;
         Ok(entry.object)
+    }
+
+    /// Whether another handle has the same object.
+    pub fn has(&self, object: &Object) -> bool {
+        self.count_of(object) != 0
+    }
+
+    /// How many handles an object has here.
+    pub fn count_of(&self, object: &Object) -> usize {
+        let entries = self.entries.iter().flatten();
+        entries.filter(|entry| entry.object.is_same(object)).count()
     }
 
     /// How many are open.

@@ -163,19 +163,6 @@ pub extern "system" fn RtlCaptureContext2(_context: *mut u8) {
     core::arch::naked_asm!("jmp {}", sym RtlCaptureContext)
 }
 
-/// It does not keep track of which pages have been touched: that requires reserving them that way,
-/// and it is not possible.
-#[unsafe(no_mangle)]
-pub extern "system" fn GetWriteWatch() -> u32 {
-    fail(error::INVALID_PARAMETER);
-    u32::MAX
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn ResetWriteWatch() -> u32 {
-    GetWriteWatch()
-}
-
 /// With nobody registered for recovery.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetApplicationRecoveryCallback() -> u32 {

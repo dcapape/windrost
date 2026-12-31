@@ -454,9 +454,3 @@ pub unsafe extern "system" fn RtlGenerate8dot3Name(
     }
     Status::SUCCESS
 }
-
-/// Nothing about objects is reported yet.
-#[unsafe(no_mangle)]
-pub extern "system" fn NtQueryObject(_: u64, _: u32, _: u64, _: u32, _: u64) -> Status {
-    Status::INVALID_INFO_CLASS
-}

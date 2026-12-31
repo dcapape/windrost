@@ -398,6 +398,7 @@ impl Process {
         let open = self.handles.lock().close_all();
         scheduler::interrupt(self);
         drop(open);
+        fs::locks::forget_process(self.id);
     }
 
     /// Terminates all the threads but one, and waits for them to finish.

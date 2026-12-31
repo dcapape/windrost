@@ -370,6 +370,9 @@ macro_rules! check {
     }};
 }
 
+#[path = "nativas/state.rs"]
+mod state;
+
 fn at<T: ?Sized>(value: &mut T) -> u64 {
     (&raw mut *value).cast::<u8>() as u64
 }
@@ -3119,7 +3122,7 @@ extern "system" fn inicio() -> ! {
         }
     }
     say!("{count} funciones");
-    let tests: [(&str, fn()); 24] = [
+    let tests: [(&str, fn()); 27] = [
         ("mapas de bits", bitmaps),
         ("textos", texts),
         ("fechas", dates),
@@ -3144,6 +3147,9 @@ extern "system" fn inicio() -> ! {
         ("rojos y negros", red_and_black),
         ("citas", waits),
         ("últimas", last),
+        ("estados", state::queries),
+        ("bloqueos", state::kept),
+        ("páginas", state::pages),
     ];
     for (name, test) in tests {
         let before = WRONG.load(Relaxed);

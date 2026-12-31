@@ -1033,27 +1033,6 @@ pub unsafe extern "system" fn GetVolumeInformationW(
     }
 }
 
-/// Partial locks would only matter to other processes: they are simply accepted.
-#[unsafe(no_mangle)]
-pub extern "system" fn LockFile(_: u64, _: u32, _: u32, _: u32, _: u32) -> Bool {
-    TRUE
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn LockFileEx(_: u64, _: u32, _: u32, _: u32, _: u32, _: u64) -> Bool {
-    TRUE
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn UnlockFile(_: u64, _: u32, _: u32, _: u32, _: u32) -> Bool {
-    TRUE
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn UnlockFileEx(_: u64, _: u32, _: u32, _: u32, _: u64) -> Bool {
-    TRUE
-}
-
 #[unsafe(no_mangle)]
 pub extern "system" fn AreFileApisANSI() -> Bool {
     TRUE

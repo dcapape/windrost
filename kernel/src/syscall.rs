@@ -40,6 +40,7 @@ use core::net::SocketAddr;
 const CHUNK: usize = 64 * 1024;
 
 mod pipes;
+mod state;
 mod token;
 mod window;
 
@@ -94,6 +95,20 @@ pub fn dispatch(frame: &mut TrapFrame) {
     // At this point there is nothing left to free on this thread's stack.
     if doomed {
         process::exit_thread();
+    }
+}
+
+/// The pages in which the data of a read or a write is, if it is not all together.
+struct Pages(Option<Vec<u64>>);
+
+impl Pages {
+    /// Where the next piece goes, and how much it takes.
+    fn at(&self, buffer: u64, done: u64, length: u64) -> (u64, usize) {
+        use crate::memory::PAGE_SIZE;
+        match &self.0 {
+            Some(pages) => (pages[(done / PAGE_SIZE) as usize], PAGE_SIZE as usize),
+            None => (buffer + done, CHUNK.min((length - done) as usize)),
+        }
     }
 }
 
@@ -185,6 +200,17 @@ impl Call<'_> {
             syscall::CREATE_PIPE => self.create_pipe(),
             syscall::FS_CONTROL_FILE => self.control_file(),
             syscall::CREATE_NAMED_PIPE => self.create_named_pipe(),
+            syscall::LOCK_FILE => self.lock_file(),
+            syscall::UNLOCK_FILE => self.unlock_file(),
+            syscall::QUERY_STATE => self.query_state(),
+            syscall::NEXT_PROCESS => self.next_process(),
+            syscall::NEXT_THREAD => self.next_thread(),
+            syscall::READ_FILE_SCATTER => self.read_file(),
+            syscall::WRITE_FILE_GATHER => self.write_file(),
+            syscall::LOCK_VIRTUAL_MEMORY => self.lock_memory(true),
+            syscall::UNLOCK_VIRTUAL_MEMORY => self.lock_memory(false),
+            syscall::GET_WRITE_WATCH => self.written_memory(),
+            syscall::RESET_WRITE_WATCH => self.forget_written(),
             syscall::CANCEL_IO => self.cancel_io(),
             syscall::DEVICE_IO_CONTROL => self.control_device(),
             syscall::QUEUE_APC => self.queue_apc(),
@@ -349,8 +375,18 @@ impl Call<'_> {
     }
 
     fn close(&self) -> Result<Status> {
-        let object = self.process.handles.lock().remove(self.arg(0)?);
-        object.map(|_| Status::SUCCESS)
+        let (object, is_last) = {
+            let mut handles = self.process.handles.lock();
+            let object = handles.remove(self.arg(0)?)?;
+            let is_last = matches!(object, Object::File(_)) && !handles.has(&object);
+            (object, is_last)
+        };
+        if let Object::File(file) = &object
+            && is_last
+        {
+            file.drop_locks(self.process.id);
+        }
+        Ok(Status::SUCCESS)
     }
 
     fn file(&self, index: u64) -> Result<Arc<OpenFile>> {
@@ -650,10 +686,13 @@ impl Call<'_> {
             return self.use_socket(socket, network::SEND);
         }
         let requested = self.offset()?;
+        let key = self.lock_key()?;
+        let pages = self.pages(&object)?;
         let mut done = 0;
         while done < length as u64 {
-            let mut chunk: Vec<u8> = alloc::vec![0; CHUNK.min((length as u64 - done) as usize)];
-            self.process.space.lock().read(buffer + done, &mut chunk)?;
+            let (at, size) = pages.at(buffer, done, length as u64);
+            let mut chunk: Vec<u8> = alloc::vec![0; size];
+            self.process.space.lock().read(at, &mut chunk)?;
             match &object {
                 Object::ConsoleOutput(console) => console.write_bytes(&chunk),
                 Object::Null => {}
@@ -665,6 +704,14 @@ impl Call<'_> {
                         Some(offset) if offset < 0 => return Err(Status::INVALID_PARAMETER),
                         _ => Some(*position),
                     };
+                    if fs::locks::any() {
+                        let place = match at {
+                            Some(at) => at,
+                            None => opened.entry()?.size,
+                        };
+                        let size = chunk.len() as u64;
+                        opened.check_locks(self.process, key, place, size, true)?;
+                    }
                     let at = opened.write(at, &chunk)?;
                     section::written(opened, at, &chunk);
                     *position = at + chunk.len() as u64;
@@ -685,6 +732,7 @@ impl Call<'_> {
     fn read_file(&self) -> Result<Status> {
         let object = self.object(0)?;
         let (io_status, buffer, length) = (self.arg(4)?, self.arg(5)?, self.arg(6)? as u32);
+        let pages = self.pages(&object)?;
         let opened = match object {
             Object::File(opened) => opened,
             Object::Null => return Err(Status::END_OF_FILE),
@@ -710,15 +758,15 @@ impl Call<'_> {
             None => *position,
             Some(offset) => u64::try_from(offset).map_err(|_| Status::INVALID_PARAMETER)?,
         };
+        let key = self.lock_key()?;
         let mut done = 0;
         while done < length as u64 {
-            let mut chunk = alloc::vec![0; CHUNK.min((length as u64 - done) as usize)];
+            let (at, size) = pages.at(buffer, done, length as u64);
+            let mut chunk = alloc::vec![0; size];
+            opened.check_locks(self.process, key, start + done, chunk.len() as u64, false)?;
             let count = opened.read(start + done, &mut chunk)?;
             section::refresh(&opened, start + done, &mut chunk[..count]);
-            self.process
-                .space
-                .lock()
-                .write(buffer + done, &chunk[..count])?;
+            self.process.space.lock().write(at, &chunk[..count])?;
             done += count as u64;
             if count < chunk.len() {
                 break;
@@ -730,6 +778,30 @@ impl Call<'_> {
         *position = start + done;
         self.process.io.add_read(done);
         self.complete_io(Some(&opened.link), io_status, done)
+    }
+
+    /// Where the data is. In `NtReadFileScatter` and `NtWriteFileGather`, in separate pages.
+    fn pages(&self, object: &Object) -> Result<Pages> {
+        use crate::memory::PAGE_SIZE;
+        let number = self.frame.rax as u32;
+        if !matches!(
+            number,
+            syscall::READ_FILE_SCATTER | syscall::WRITE_FILE_GATHER
+        ) {
+            return Ok(Pages(None));
+        }
+        let (list, length) = (self.arg(5)?, self.arg(6)? as u32 as u64);
+        if !matches!(object, Object::File(_)) || !length.is_multiple_of(PAGE_SIZE) {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let mut data = alloc::vec![0; (length / PAGE_SIZE * 8) as usize];
+        self.process.space.lock().read(list, &mut data)?;
+        let (pages, _) = data.as_chunks();
+        let pages: Vec<u64> = pages.iter().map(|&page| u64::from_le_bytes(page)).collect();
+        match pages.iter().all(|page| page.is_multiple_of(PAGE_SIZE)) {
+            true => Ok(Pages(Some(pages))),
+            false => Err(Status::INVALID_PARAMETER),
+        }
     }
 
     /// Reads or writes in the device of a driver.
@@ -763,6 +835,50 @@ impl Call<'_> {
         }
         self.completion(link)?.finish_now(information)?;
         Ok(Status::SUCCESS)
+    }
+
+    /// The number with which `NtReadFile` and `NtWriteFile` say whose locks they respect.
+    fn lock_key(&self) -> Result<u32> {
+        match self.arg(8)? {
+            0 => Ok(0),
+            at => self.read(at),
+        }
+    }
+
+    /// The two numbers that say which part of a file is locked, starting with that argument.
+    fn lock_range(&self, first: u64) -> Result<(u64, u64)> {
+        let (start, length) = (self.arg(first)?, self.arg(first + 1)?);
+        Ok((self.read(start)?, self.read(length)?))
+    }
+
+    // NtLockFile(file, event, routine, context, *status, *start, *length, key, fail if it is
+    // taken, for writing)
+    fn lock_file(&self) -> Result<Status> {
+        let file = self.file(0)?;
+        let is_exclusive = self.arg(9)? as u8 != 0;
+        let (key, range) = (self.arg(7)? as u32, self.lock_range(5)?);
+        let lock = file.new_lock(self.process, key, range, is_exclusive)?;
+        if self.arg(8)? as u8 != 0 {
+            if !lock.take() {
+                return Err(Status::LOCK_NOT_GRANTED);
+            }
+        } else if file.is_asynchronous() {
+            let completion = self.completion(Some(&file.link))?;
+            return match lock.take_later(completion)? {
+                Some(completion) => completion.finish_early(Status::SUCCESS, 0),
+                None => Ok(Status::PENDING),
+            };
+        } else {
+            lock.wait(|| self.thread.is_doomed())?;
+        }
+        self.complete_io(Some(&file.link), self.arg(4)?, 0)
+    }
+
+    // NtUnlockFile(file, *status, *start, *length, key)
+    fn unlock_file(&self) -> Result<Status> {
+        let file = self.file(0)?;
+        file.unlock(self.process, self.arg(4)? as u32, self.lock_range(2)?)?;
+        self.finish_io(self.arg(1)?, 0)
     }
 
     // NtFlushBuffersFile(archivo, *estado)
@@ -1325,6 +1441,11 @@ impl Call<'_> {
         let (base_at, size_at) = (self.arg(1)?, self.arg(3)?);
         let (mut base, mut size): (u64, u64) = (self.read(base_at)?, self.read(size_at)?);
         let (kind, protection) = (self.arg(4)? as u32, self.arg(5)? as u32);
+        let is_watched = kind & memory::WRITE_WATCH != 0;
+        let kind = kind & !memory::WRITE_WATCH;
+        if is_watched && kind & memory::RESERVE == 0 {
+            return Err(Status::INVALID_PARAMETER);
+        }
         if kind == memory::RESERVE | memory::STACK && base == 0 {
             let (start, top) = process.space.lock().reserve_stack(size)?;
             (base, size) = (start, top - start);
@@ -1335,6 +1456,9 @@ impl Call<'_> {
             let reserve = kind & memory::RESERVE != 0 || base == 0;
             if reserve {
                 (base, size) = space.reserve((base != 0).then_some(base), size)?;
+                if is_watched {
+                    space.watch(base);
+                }
             }
             if kind & memory::COMMIT != 0 {
                 match space.commit(base, size, protection) {
@@ -1368,6 +1492,49 @@ impl Call<'_> {
         };
         self.write(base_at, range.start)?;
         self.write(size_at, range.end - range.start)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // NtLockVirtualMemory and NtUnlockVirtualMemory(process, *start, *size, which list)
+    fn lock_memory(&self, locks: bool) -> Result<Status> {
+        let process = self.memory_owner(0, rights::process::MEMORY)?;
+        let (base_at, size_at) = (self.arg(1)?, self.arg(2)?);
+        let (base, size): (u64, u64) = (self.read(base_at)?, self.read(size_at)?);
+        let range = match locks {
+            true => process.space.lock().lock(base, size)?,
+            false => process.space.lock().unlock(base, size)?,
+        };
+        self.write(base_at, range.start)?;
+        self.write(size_at, range.end - range.start)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // NtGetWriteWatch(process, forget them, start, size, *addresses, *how many, *size of a page)
+    fn written_memory(&self) -> Result<Status> {
+        const RESET: u32 = 1;
+        let process = self.memory_owner(0, rights::process::MEMORY)?;
+        let (flags, base, size) = (self.arg(1)? as u32, self.arg(2)?, self.arg(3)?);
+        if flags & !RESET != 0 {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let (target, count_at) = (self.arg(4)?, self.arg(5)?);
+        let most: u64 = self.read(count_at)?;
+        let forgetting = flags & RESET != 0;
+        let space = process.space.lock();
+        let written = space.written(base, size, most as usize, forgetting)?;
+        drop(space);
+        let bytes: Vec<u8> = written.iter().flat_map(|page| page.to_le_bytes()).collect();
+        self.process.space.lock().write(target, &bytes)?;
+        self.write(count_at, written.len() as u64)?;
+        self.write(self.arg(6)?, crate::memory::PAGE_SIZE as u32)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // NtResetWriteWatch(process, start, size)
+    fn forget_written(&self) -> Result<Status> {
+        let process = self.memory_owner(0, rights::process::MEMORY)?;
+        let space = process.space.lock();
+        space.written(self.arg(1)?, self.arg(2)?, usize::MAX, true)?;
         Ok(Status::SUCCESS)
     }
 
@@ -2253,7 +2420,10 @@ impl Call<'_> {
                 socket.cancel(self.process, io_status) | polls
             }
             Object::ConsoleInput(console) => console.input.cancel(),
-            Object::File(file) => file.cancel(self.process, self.arg(1)?),
+            Object::File(file) => {
+                let io_status = self.arg(1)?;
+                file.cancel(self.process, io_status) | file.cancel_locks(self.process, io_status)
+            }
             Object::Device(device) => {
                 let io_status = self.arg(1)?;
                 driver::io::cancel(device.file(), |one| one.is(self.process, io_status))

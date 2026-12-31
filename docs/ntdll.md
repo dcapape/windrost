@@ -31,8 +31,6 @@ Each `Nt` function also has its `Zw` name, which is the same function and is not
 
 | Functions | What really happens |
 |---|---|
-| `NtLockFile`, `NtUnlockFile` | Files are not locked in parts: two programs can write in the same place at once |
-| `NtLockVirtualMemory`, `NtUnlockVirtualMemory` | The memory is not kept from going to the page file |
 | `NtFlushInstructionCache` | Nothing is needed: x64 processors see the changes in the code |
 | `NtSetTimerResolution`, `NtQueryTimerResolution` | The resolution is always the same, and that is what they return |
 | `NtSetThreadExecutionState` | It does not keep the computer awake |
@@ -124,15 +122,11 @@ Neither files nor the registry have them. All of them are not supported.
 - Not supported:
   - Folders of objects and links between them: `NtCreateDirectoryObject`, `NtQueryDirectoryObject`,
     `NtCreateSymbolicLinkObject`, `NtQuerySymbolicLinkObject`, `NtOpenPrivateNamespace`.
-  - The state of an object: `NtQueryEvent`, `NtQueryMutant`, `NtQuerySemaphore`, `NtQueryTimer`,
-    `NtQuerySection`.
-  - Going through processes and threads: `NtGetNextProcess`, `NtGetNextThread`.
   - Reserves for completion ports: `NtAllocateReserveObject`, `NtSetIoCompletionEx`,
     `NtWorkerFactoryWorkerReady`.
   - Mailslots: `NtCreateMailslotFile`.
 - Name not found: `NtOpenDirectoryObject`, `NtOpenSymbolicLinkObject`, `NtOpenKeyedEvent` (keyed
   events have no name).
-- `NtQueryObject` returns `STATUS_INVALID_INFO_CLASS`: it does not report anything yet.
 
 ### Processes and threads
 
@@ -148,7 +142,6 @@ All of them are not supported.
 
 All of them are not supported.
 
-- Which pages have been written: `NtGetWriteWatch`, `NtResetWriteWatch`.
 - `NtMapUserPhysicalPagesScatter`, `NtManagePartition`, `RtlRegisterSecureMemoryCacheCallback`.
 - `RtlExtendHeap`, `RtlUsageHeap`, `RtlWalkHeap`, `RtlZeroHeap`.
 - Memory that is not erased on shutdown: `RtlGetNonVolatileToken`, `RtlFreeNonVolatileToken`,
@@ -161,7 +154,6 @@ All of them are not supported.
   (`0xC000004F`, `STATUS_EAS_NOT_SUPPORTED`).
 - Invalid request: `NtQueryQuotaInformationFile`, `NtSetQuotaInformationFile`,
   `NtSetVolumeInformationFile`.
-- Not supported: `NtReadFileScatter`, `NtWriteFileGather`.
 - Memory streams, with the error of COM (`0x80004001`, `E_NOTIMPL`):
   `RtlQueryInterfaceMemoryStream`, `RtlReadMemoryStream`, `RtlReadOutOfProcessMemoryStream`,
   `RtlRevertMemoryStream`, `RtlWriteMemoryStream`.
@@ -237,6 +229,7 @@ Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumeratePrope
 
 ## They work in part
 
+- **`NtQueryObject`** does not count how much each type is used, and the names of keys are not known.
 - **Keyed events** (`NtWaitForKeyedEvent`, `NtReleaseKeyedEvent`) only work inside one program.
 - **Threads in another program** cannot be created yet, so `DbgUiIssueRemoteBreakin` fails.
 - **`RtlFormatMessage`** accepts neither a line width nor ANSI arguments.

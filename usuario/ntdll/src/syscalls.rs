@@ -145,6 +145,27 @@ system_calls! {
     #[unsafe(no_mangle)] NtNotifyChangeDirectoryFile(file: u64, event: u64, routine: u64, context: u64,
         io: *mut IoStatus, buffer: *mut u8, length: u32, filter: u32, with_folders: u8)
         = NOTIFY_CHANGE_DIRECTORY_FILE;
+    #[unsafe(no_mangle)] NtLockFile(file: u64, event: u64, routine: u64, context: u64, io: *mut IoStatus,
+        start: *const i64, length: *const i64, key: u32, fail_now: u8, exclusive: u8) = LOCK_FILE;
+    #[unsafe(no_mangle)] NtUnlockFile(file: u64, io: *mut IoStatus, start: *const i64, length: *const i64,
+        key: u32) = UNLOCK_FILE;
+    #[unsafe(no_mangle)] NtLockVirtualMemory(process: u64, base: *mut u64, size: *mut u64, list: u32)
+        = LOCK_VIRTUAL_MEMORY;
+    #[unsafe(no_mangle)] NtUnlockVirtualMemory(process: u64, base: *mut u64, size: *mut u64, list: u32)
+        = UNLOCK_VIRTUAL_MEMORY;
+    #[unsafe(no_mangle)] NtGetWriteWatch(process: u64, flags: u32, base: u64, size: u64, pages: *mut u64,
+        count: *mut u64, page: *mut u32) = GET_WRITE_WATCH;
+    #[unsafe(no_mangle)] NtResetWriteWatch(process: u64, base: u64, size: u64) = RESET_WRITE_WATCH;
+    #[unsafe(no_mangle)] NtQueryStateOfObject(handle: u64, what: u32, numbers: *mut [u64; 4], text: *mut u8,
+        size: u32, needed: *mut u32) = QUERY_STATE;
+    #[unsafe(no_mangle)] NtGetNextProcess(process: u64, access: u32, attributes: u32, flags: u32,
+        next: *mut u64) = NEXT_PROCESS;
+    #[unsafe(no_mangle)] NtGetNextThread(process: u64, thread: u64, access: u32, attributes: u32, flags: u32,
+        next: *mut u64) = NEXT_THREAD;
+    #[unsafe(no_mangle)] NtReadFileScatter(file: u64, event: u64, routine: u64, context: u64, io: *mut IoStatus,
+        pages: *const u64, length: u32, offset: *const i64, key: *const u32) = READ_FILE_SCATTER;
+    #[unsafe(no_mangle)] NtWriteFileGather(file: u64, event: u64, routine: u64, context: u64, io: *mut IoStatus,
+        pages: *const u64, length: u32, offset: *const i64, key: *const u32) = WRITE_FILE_GATHER;
     #[unsafe(no_mangle)] NtCancelIoFileEx(file: u64, operation: *const IoStatus, io: *mut IoStatus) = CANCEL_IO;
     #[unsafe(no_mangle)] NtDeviceIoControlFile(file: u64, event: u64, routine: u64, context: u64, io: *mut IoStatus,
         code: u32, input: *const u8, input_size: u32, output: *mut u8, output_size: u32) = DEVICE_IO_CONTROL;

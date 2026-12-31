@@ -13,7 +13,7 @@ use crate::job::Job;
 use crate::pe::Placement;
 use crate::scheduler;
 use crate::section::{Body, Section};
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::nt::{MemoryBasicInformation, Status, memory};
@@ -92,6 +92,10 @@ pub struct AddressSpace {
     /// Bytes of reserved addresses.
     reserved: u64,
     peak_reserved: u64,
+    /// The pages that the program wants always in memory.
+    locked: BTreeSet<u64>,
+    /// The reservations of which it wants to know what has been written.
+    watched: BTreeSet<u64>,
     /// Where to go on looking for pages that are not used.
     hand: AtomicU64,
     /// The jobs the process is in, which also keep count, and its number.
@@ -236,6 +240,8 @@ impl AddressSpace {
             peak_committed: AtomicU64::new(0),
             reserved: 0,
             peak_reserved: 0,
+            locked: BTreeSet::new(),
+            watched: BTreeSet::new(),
             hand: AtomicU64::new(0),
             jobs: Vec::new(),
             process: 0,
@@ -341,7 +347,8 @@ impl AddressSpace {
             };
             page = page.max(start);
             while page < start + region.size && count < found.len() {
-                if paging::is_idle(self.root, page) && !found[..count].contains(&page) {
+                let stays = self.locked.contains(&page) || self.watched.contains(&start);
+                if !stays && paging::is_idle(self.root, page) && !found[..count].contains(&page) {
                     found[count] = page;
                     count += 1;
                 }
@@ -858,6 +865,9 @@ impl AddressSpace {
     pub fn decommit(&mut self, base: u64, size: u64) -> Result<Range<u64>, Status> {
         let range = pages(base, size)?;
         self.check_reserved(&range)?;
+        if !self.locked.is_empty() {
+            self.locked.retain(|page| !range.contains(page));
+        }
         // SAFETY: they are pages of the process, and only it could be using them.
         let released = unsafe { paging::release(self.root, range.clone()) };
         self.private.fetch_sub(released.private, Ordering::Relaxed);
@@ -875,8 +885,75 @@ impl AddressSpace {
         let size = region.size;
         let range = self.decommit(base, size)?;
         self.regions.remove(&base);
+        self.watched.remove(&base);
         self.reserved -= size;
         Ok(range)
+    }
+
+    /// Keeps some pages in memory until `unlock`. Returns the whole ones.
+    pub fn lock(&mut self, base: u64, size: u64) -> Result<Range<u64>, Status> {
+        const WORKING_SET_QUOTA: Status = Status(0xC000_00A1);
+        /// Of all the memory, the part that a single program can keep.
+        const SHARE: usize = 4;
+        let range = pages(base, size)?;
+        let new = each_page(&range).filter(|page| !self.locked.contains(page));
+        let (_, total) = frames::stats();
+        if self.locked.len() + new.count() > total / SHARE {
+            return Err(WORKING_SET_QUOTA);
+        }
+        // First it is seen that all of them can be there.
+        for page in each_page(&range) {
+            let entry = paging::entry(self.root, page);
+            let entry = entry.filter(|entry| entry & USER != 0);
+            self.settle(page, entry.ok_or(Status::ACCESS_VIOLATION)?, false)?;
+        }
+        for page in each_page(&range) {
+            // Another one may have been sent away to make room for the next.
+            let entry = paging::entry(self.root, page).ok_or(Status::ACCESS_VIOLATION)?;
+            self.settle(page, entry, false)?;
+            self.locked.insert(page);
+        }
+        Ok(range)
+    }
+
+    pub fn unlock(&mut self, base: u64, size: u64) -> Result<Range<u64>, Status> {
+        let range = pages(base, size)?;
+        if each_page(&range).any(|page| !self.locked.contains(&page)) {
+            return Err(Status::NOT_LOCKED);
+        }
+        self.locked.retain(|page| !range.contains(page));
+        Ok(range)
+    }
+
+    /// From now on, `written` can be asked about that reservation.
+    pub fn watch(&mut self, base: u64) {
+        self.watched.insert(base);
+    }
+
+    /// The pages of a range that have been written to, up to `most`. With `forgetting`, from now
+    /// on those have not.
+    pub fn written(
+        &self,
+        base: u64,
+        size: u64,
+        most: usize,
+        forgetting: bool,
+    ) -> Result<Vec<u64>, Status> {
+        let range = pages(base, size)?;
+        let region = self.region(range.start);
+        let is_watched = region.is_some_and(|(start, region)| {
+            self.watched.contains(&start) && range.end <= start + region.size
+        });
+        if !is_watched {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let written = each_page(&range);
+        let written = written.filter(|&page| paging::is_written(self.root, page, forgetting));
+        let written = written.take(most).collect();
+        if forgetting {
+            processor::forget(self.root, range);
+        }
+        Ok(written)
     }
 
     /// Frees everything, when there are no threads left that use it.
@@ -956,7 +1033,11 @@ impl AddressSpace {
             if granted & required != required {
                 return Err(Status::ACCESS_VIOLATION);
             }
-            let entry = self.settle(current / PAGE_SIZE * PAGE_SIZE, entry, writing)?;
+            let page = current / PAGE_SIZE * PAGE_SIZE;
+            let entry = self.settle(page, entry, writing)?;
+            if writing && !self.watched.is_empty() {
+                paging::note_written(self.root, page);
+            }
             let offset = current % PAGE_SIZE;
             let count = (length - done).min((PAGE_SIZE - offset) as usize);
             let pointer = phys_to_virt(paging::address_of(entry) + offset);

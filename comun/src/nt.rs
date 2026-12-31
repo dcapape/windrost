@@ -128,6 +128,19 @@ pub mod syscall {
     pub const CANCEL_WAIT_PACKET: u32 = 129;
     pub const QUERY_IO_COMPLETION: u32 = 130;
 
+    pub const LOCK_FILE: u32 = 140;
+    pub const UNLOCK_FILE: u32 = 141;
+    /// Specific to windrost: what is known about an object (`comun::nt::state`).
+    pub const QUERY_STATE: u32 = 142;
+    pub const LOCK_VIRTUAL_MEMORY: u32 = 143;
+    pub const UNLOCK_VIRTUAL_MEMORY: u32 = 144;
+    pub const GET_WRITE_WATCH: u32 = 145;
+    pub const RESET_WRITE_WATCH: u32 = 146;
+    pub const NEXT_PROCESS: u32 = 147;
+    pub const NEXT_THREAD: u32 = 148;
+    pub const READ_FILE_SCATTER: u32 = 149;
+    pub const WRITE_FILE_GATHER: u32 = 150;
+
     // Bluetooth. On Windows, also requests to its driver.
     pub const CONTROL_BLUETOOTH: u32 = 99;
     pub const QUERY_BLUETOOTH: u32 = 100;
@@ -263,6 +276,9 @@ impl Status {
     pub const TOO_MANY_LINKS: Self = Self(0xC000_0265);
     pub const NOT_SAME_DEVICE: Self = Self(0xC000_00D4);
     pub const FILE_LOCK_CONFLICT: Self = Self(0xC000_0054);
+    pub const NOT_LOCKED: Self = Self(0xC000_002A);
+    pub const LOCK_NOT_GRANTED: Self = Self(0xC000_0055);
+    pub const RANGE_NOT_LOCKED: Self = Self(0xC000_007E);
     pub const NAME_TOO_LONG: Self = Self(0xC000_0106);
     pub const NOT_A_DIRECTORY: Self = Self(0xC000_0103);
     pub const CANNOT_DELETE: Self = Self(0xC000_0121);
@@ -333,6 +349,28 @@ pub mod power {
 }
 
 /// Types of named object, for `OPEN_OBJECT`.
+/// What `QUERY_STATE` can be asked: (handle, what, *four numbers, *text, bytes, *needed).
+pub mod state {
+    /// Any object: the rights of the handle, how many handles it has and its attributes. The text is
+    /// its name.
+    pub const OBJECT: u32 = 0;
+    /// The text is the name of its type.
+    pub const TYPE: u32 = 1;
+    /// Whether it turns itself off, and whether it is active.
+    pub const EVENT: u32 = 2;
+    /// How many times it can still be taken without waiting, whether this thread has it, whether it
+    /// was abandoned and which thread has it.
+    pub const MUTANT: u32 = 3;
+    /// The counter and its maximum.
+    pub const SEMAPHORE: u32 = 4;
+    /// How long is left, in units of 100 ns, and whether it is active.
+    pub const TIMER: u32 = 5;
+    /// The attributes and the size.
+    pub const SECTION: u32 = 6;
+    /// The headers of the program of a section, instead of a text.
+    pub const IMAGE: u32 = 7;
+}
+
 pub mod object {
     pub const EVENT: u32 = 0;
     pub const MUTANT: u32 = 1;
@@ -1310,6 +1348,8 @@ pub const CURRENT_THREAD: u64 = u64::MAX - 1;
 pub mod memory {
     pub const COMMIT: u32 = 0x1000;
     pub const RESERVE: u32 = 0x2000;
+    /// Whoever reserves it wants to know which pages are written to.
+    pub const WRITE_WATCH: u32 = 0x20_0000;
     pub const DECOMMIT: u32 = 0x4000;
     pub const RELEASE: u32 = 0x8000;
     /// Specific to windrost, with `RESERVE`: a stack, which receives memory as it is used. The start

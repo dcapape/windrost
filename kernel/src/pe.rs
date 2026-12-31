@@ -143,6 +143,14 @@ fn require(condition: bool) -> Result {
 }
 
 impl Image {
+    pub fn headers(&self) -> &[u8] {
+        &self.headers
+    }
+
+    pub fn size(&self) -> usize {
+        self.size
+    }
+
     /// Prepares an executable on disk. If someone is already using it, it is the same one.
     pub fn open(file: &OpenFile) -> Result<Arc<Self>> {
         file.check_run()?;

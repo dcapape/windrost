@@ -208,6 +208,60 @@ unsafe extern "system" {
         length: u64,
         written: *mut u64,
     ) -> Status;
+    pub fn NtLockVirtualMemory(process: u64, base: *mut u64, size: *mut u64, list: u32) -> Status;
+    pub fn NtUnlockVirtualMemory(process: u64, base: *mut u64, size: *mut u64, list: u32)
+    -> Status;
+    pub fn NtGetWriteWatch(
+        process: u64,
+        flags: u32,
+        base: u64,
+        size: u64,
+        pages: *mut u64,
+        count: *mut u64,
+        page: *mut u32,
+    ) -> Status;
+    pub fn NtResetWriteWatch(process: u64, base: u64, size: u64) -> Status;
+    pub fn NtReadFileScatter(
+        file: u64,
+        event: u64,
+        routine: u64,
+        context: u64,
+        io: *mut IoStatus,
+        pages: *const u64,
+        length: u32,
+        offset: *const i64,
+        key: *const u32,
+    ) -> Status;
+    pub fn NtWriteFileGather(
+        file: u64,
+        event: u64,
+        routine: u64,
+        context: u64,
+        io: *mut IoStatus,
+        pages: *const u64,
+        length: u32,
+        offset: *const i64,
+        key: *const u32,
+    ) -> Status;
+    pub fn NtLockFile(
+        file: u64,
+        event: u64,
+        routine: u64,
+        context: u64,
+        io: *mut IoStatus,
+        start: *const i64,
+        length: *const i64,
+        key: u32,
+        fail_now: u8,
+        exclusive: u8,
+    ) -> Status;
+    pub fn NtUnlockFile(
+        file: u64,
+        io: *mut IoStatus,
+        start: *const i64,
+        length: *const i64,
+        key: u32,
+    ) -> Status;
     pub fn NtFlushBuffersFile(file: u64, io_status: *mut IoStatus) -> Status;
     pub fn NtWaitForSingleObject(object: u64, alertable: u8, timeout: *const i64) -> Status;
     pub fn NtWaitForMultipleObjects(

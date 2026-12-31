@@ -8,6 +8,7 @@ mod dma;
 mod fat;
 mod flight;
 mod journal;
+pub mod locks;
 mod memory;
 mod ntfs;
 mod nvme;
@@ -172,6 +173,8 @@ pub struct OpenFile {
     pub position: Mutex<u64>,
     pub scan: Mutex<Option<Scan>>,
     pub link: Link,
+    /// Its operations may finish later than the call.
+    is_asynchronous: bool,
     /// It is in the computer, and not in a disk of the machine.
     outside: Option<Arc<shared::File>>,
     /// It is in something that has been plugged in, and not in `C:`.
@@ -1102,6 +1105,7 @@ pub fn open(path: &str, options: &OpenOptions) -> Result<(OpenFile, u64)> {
         position: Mutex::new(0),
         scan: Mutex::new(None),
         link: Link::new(),
+        is_asynchronous: options.options & file::SYNCHRONOUS_ANY == 0,
         outside,
         local,
     };
@@ -1165,6 +1169,10 @@ impl OpenFile {
             (None, Some(local)) => local.letter,
             (None, None) => 'C',
         }
+    }
+
+    pub fn is_asynchronous(&self) -> bool {
+        self.is_asynchronous
     }
 
     /// The rights it was opened with.
@@ -1255,6 +1263,7 @@ impl OpenFile {
             position: Mutex::new(0),
             scan: Mutex::new(None),
             link: Link::new(),
+            is_asynchronous: false,
             outside: self.outside.clone(),
             local: self.local.clone(),
         })
@@ -1706,6 +1715,7 @@ pub struct VolumeName {
 
 impl Drop for OpenFile {
     fn drop(&mut self) {
+        locks::forget_file(self.id);
         if self.outside.is_some() {
             return;
         }
