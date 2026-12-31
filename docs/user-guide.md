@@ -256,6 +256,7 @@ If you use `brush`:
 | [`gestor`](#gestor-the-package-manager) | Programs selected for windrost, from their official sources |
 | [`winget`](#winget) | Portable programs from the Windows catalog |
 | [Rustyard](#rustyard) | Browsing programs written in Rust, in a window |
+| [Windrost Update](#windrost-update) | Keeping the apps of `gestor` up to date |
 | [`msiexec`](#msi-packages) | Windows Installer packages (`.msi`) |
 
 Being able to install a program does not guarantee that it works on windrost.
@@ -299,7 +300,8 @@ From Windows, use `cargo xtask gestor <command>`.
   and only the domain named in the catalog is accepted.
 - After installing an app, `gestor` lists the libraries or functions that windrost lacks. The app may
   still work if it does not use them.
-- If an installation or update is interrupted, the previous version remains intact.
+- If an installation or update is interrupted, the previous version remains intact. An app that is open
+  is not updated: close it first.
 - GitHub allows 60 requests per hour without an account. `gestor` stores the answers to use fewer.
 - It needs a processor with `RDRAND`. Without it, `gestor` cannot encrypt connections and refuses to
   continue.
@@ -307,6 +309,27 @@ From Windows, use `cargo xtask gestor <command>`.
 It also installs newer versions of what windrost already includes, such as `coreutils`, `notepad0`,
 `mesa`, `lavapipe` or `dxvk`, but not vkd3d-proton. Your version takes priority, and removing it restores the original. PlayForge is the exception: Rustyard
 updates it.
+
+### Windrost Update
+
+It works like Windows Update, for the apps installed with `gestor`: it does not update windrost itself. Its
+service opens when windrost starts and looks for new versions every 12 hours. What it finds stays pending
+until you install it from its window, **Windrost Update** in Start, which does not need
+[the rights of an administrator](#user-account-control). It is in Spanish and in English; here are its
+Spanish names:
+
+- **Buscar actualizaciones** looks for them now.
+- **Instalar todas** installs what is pending, or only the apps selected in the list. It goes on even if you
+  close the window.
+- **Instalar las actualizaciones automáticamente** lets the service install them on its own, in the
+  background. It is off until you turn it on.
+- **Pausar 7 días** stops the searches and the automatic installations for a week.
+- **Ver historial** shows what has been installed and what has failed. A double click on a row shows its whole
+  text.
+
+An app that is open is left as it is. In automatic mode it is tried again every ten minutes. Everything is
+downloaded and checked by `gestor`, with the same rules. If you have not installed any app, the service does
+not contact the Internet.
 
 ### `winget`
 

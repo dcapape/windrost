@@ -59,6 +59,8 @@ unsafe extern "system" {
         startup: *const Startup,
         information: *mut Started,
     ) -> i32;
+    fn CreateMutexW(security: u64, owned: i32, name: *const u16) -> u64;
+    fn ReleaseMutex(mutex: u64) -> i32;
     fn ResumeThread(thread: u64) -> u32;
     fn GetConsoleProcessList(processes: *mut u32, size: u32) -> u32;
     fn FreeConsole() -> i32;
@@ -372,6 +374,50 @@ pub fn files(folder: &str) -> Vec<String> {
 pub fn folders(folder: &str) -> Vec<String> {
     let folders = list(folder).into_iter().filter(|(_, is_folder)| *is_folder);
     folders.map(|(name, _)| name).collect()
+}
+
+/// While it lasts, no other `gestor` changes what is installed.
+pub struct Turn(Option<Handle>);
+
+impl Turn {
+    /// Waits for its turn, at most that long. Without a mutex it goes ahead: they rarely coincide.
+    pub fn take(milliseconds: u32) -> Option<Self> {
+        const TIMEOUT: u32 = 258;
+        // SAFETY: the name ends in a null, and the handle is from here.
+        unsafe {
+            let mutex = CreateMutexW(0, 0, wide("Global\\windrost-gestor").as_ptr());
+            if mutex == 0 {
+                return Some(Self(None));
+            }
+            let mutex = Handle(mutex);
+            (WaitForSingleObject(mutex.0, milliseconds) != TIMEOUT).then_some(Self(Some(mutex)))
+        }
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        if let Some(mutex) = &self.0 {
+            // SAFETY: it is from here, and this thread has it.
+            unsafe { ReleaseMutex(mutex.0) };
+        }
+    }
+}
+
+/// Whether someone has a file open, or is running it. Nothing is written to it.
+pub fn is_open(path: &str) -> bool {
+    const WRITE: u32 = 0x4000_0000;
+    const OPEN_EXISTING: u32 = 3;
+    const SHARING_VIOLATION: u32 = 32;
+    // SAFETY: the pointers are valid during the call.
+    unsafe {
+        let file = CreateFileW(wide(path).as_ptr(), WRITE, 0, 0, OPEN_EXISTING, 0, 0);
+        if file == INVALID {
+            return GetLastError() == SHARING_VIOLATION;
+        }
+        CloseHandle(file);
+    }
+    false
 }
 
 /// Deletes a folder with everything in it.

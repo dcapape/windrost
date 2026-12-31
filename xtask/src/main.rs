@@ -118,6 +118,8 @@ const OTHER_TOOLS: [&str; 3] = ["curl", "tar-mios", "ntfind"];
 const EDITOR: &str = "regedit";
 /// The rules of the firewall.
 const FIREWALL: &str = "firewall";
+/// What keeps the apps up to date: its service and its window.
+const UPDATE: &str = "windrost-update";
 /// The folders window, which is with it.
 const EXPLORER: &str = "explorer";
 /// What `.wav` files are opened with.
@@ -143,7 +145,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 157] = [
+const PROGRAMS: [(&str, &str); 158] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -209,6 +211,7 @@ const PROGRAMS: [(&str, &str); 157] = [
     ("ipconfig.exe", SYSTEM),
     ("regedit.exe", WINDOWS_FOLDER),
     ("firewall.exe", SYSTEM),
+    ("windrost-update.exe", SYSTEM),
     ("explorer.exe", WINDOWS_FOLDER),
     ("player.exe", SYSTEM),
     ("msiexec.exe", SYSTEM),
@@ -1053,7 +1056,15 @@ fn build_programs() -> Result<Vec<Installed>> {
         EXAMPLES, SCP, EXPLORER, PLAYER, INSTALLER, SIGN_IN, VIDEO[0], VIDEO[1],
     ];
     build(&ordinary, &with_startup, "unwind")?.map_err(failed)?;
-    let mut commands = vec![ORDERS, EDITOR, WIFI_SERVICE, FIREWALL, TOOLS, CONTROL];
+    let mut commands = vec![
+        ORDERS,
+        EDITOR,
+        WIFI_SERVICE,
+        FIREWALL,
+        UPDATE,
+        TOOLS,
+        CONTROL,
+    ];
     commands.extend(OTHER_TOOLS);
     build(&commands, &[], "unwind")?.map_err(failed)?;
     let install = |(name, folder): &(&str, &str)| {
@@ -1506,7 +1517,7 @@ fn as_gestor(id: &str, title: &str, record: String) -> Result<[Installed; 3]> {
 
 /// What the Start menu shows of the programs that come with windrost, besides the media player, the
 /// web browser and the file manager. The names are those that the desktop gives them, so that they do not appear twice.
-const START_PROGRAMS: [(&str, &str); 8] = [
+const START_PROGRAMS: [(&str, &str); 9] = [
     ("Archivos", r"C:\Windows\explorer.exe"),
     ("Terminal", r"C:\Windows\System32\consola.exe"),
     ("Bloc de notas", r"C:\Windows\System32\notepad.exe"),
@@ -1517,6 +1528,10 @@ const START_PROGRAMS: [(&str, &str); 8] = [
     ),
     ("Editor del registro", r"C:\Windows\regedit.exe"),
     ("Firewall", r"C:\Windows\System32\firewall.exe"),
+    (
+        "Windrost Update",
+        r"C:\Windows\System32\windrost-update.exe",
+    ),
     (
         "Rustyard",
         r"C:\Users\usuario\AppData\Local\rustyard\rustyard.exe",

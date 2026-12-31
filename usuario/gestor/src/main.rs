@@ -49,6 +49,9 @@ type Result<T = ()> = core::result::Result<T, Error>;
 
 comun::runtime!();
 
+/// The exit code of `apply` if the app is open, as Windows numbers it.
+const IS_OPEN: u32 = 32;
+
 const USAGE: &str = "\
 Uso: gestor <orden>\r
 \r
@@ -119,12 +122,15 @@ extern "system" fn inicio() -> ! {
 fn run(order: &str, rest: &str) -> Result<u32> {
     let names: Vec<&str> = rest.split_whitespace().collect();
     let changes = match order {
-        "install" | "instalar" | "remove" | "quitar" => !names.is_empty(),
+        "install" | "instalar" | "remove" | "quitar" | "apply" => !names.is_empty(),
         "update" | "actualizar" => !all_installed().is_empty(),
         _ => false,
     };
     if changes && store::needs_permission() {
         return system::run_as_administrator(&alloc::format!("{order} {rest}"));
+    }
+    if !store::needs_permission() {
+        store::recover();
     }
     match (order, &names[..]) {
         // The Spanish names still work: the desktop and its users already have them.
@@ -167,11 +173,25 @@ fn run(order: &str, rest: &str) -> Result<u32> {
         }
         ("outdated" | "novedades", []) => news()?,
         ("update" | "actualizar", _) => update(&names)?,
+        // These two are for Windrost Update.
+        ("pending", []) => pending()?,
+        ("apply", [name]) => {
+            let app = find(name)?;
+            if store::installed(&app).is_none() {
+                return Err(alloc::format!("{} no está instalada", app.id).into());
+            }
+            // It is known before downloading it.
+            if store::is_open(&app) {
+                return Ok(IS_OPEN);
+            }
+            install(&Client::new()?, &app, None)?;
+        }
         ("remove" | "quitar", [_, ..]) => each(&names, |name| {
             let app = find_installed(name).map_or_else(|| find(name), Ok)?;
             if !system::exists(&store::folder(&app)) {
                 return Err(alloc::format!("{} no está instalada", app.id).into());
             }
+            let _turn = store::turn()?;
             store::remove(&app)?;
             commands::withdraw(&app)?;
             say!("{}: quitada", app.id);
@@ -561,6 +581,7 @@ fn put(client: &Client, app: &App, release: &Release) -> Result<Installed> {
         None => say!("  Aviso: GitHub no publica el SHA-256 de este archivo"),
     }
 
+    let _turn = store::turn()?;
     let before = match store::installed(app) {
         Some(installed) => listing::as_installed(app, &installed),
         None => *app,
@@ -571,8 +592,7 @@ fn put(client: &Client, app: &App, release: &Release) -> Result<Installed> {
     system::delete_folder_if_exists(&new)?;
     let prepared = unpack(app, asset, data, &new).and_then(|program| {
         store::record(app, &new, version, &asset.name, &hash, &program)?;
-        store::remove(app)?;
-        system::rename(&new, &folder)
+        store::replace(app, &new)
     });
     if let Err(error) = prepared {
         let _ = system::delete_folder_if_exists(&new);
@@ -834,6 +854,38 @@ fn news() -> Result {
             Ok(last) if last == current.version => say!("{}: {last}, al día", app.id),
             Ok(last) => say!("{}: {} -> {last}", app.id, current.version),
             Err(error) => say!("{}: {}", app.id, error.0),
+        }
+    }
+    Ok(())
+}
+
+/// How the installed apps are, for another program: a line for each one, with its fields separated by
+/// tabs. The ones up to date start with `=`, the ones with a new version with `+` and those that
+/// have a problem with `!`.
+fn pending() -> Result {
+    let installed = all_installed();
+    if installed.is_empty() {
+        return Ok(());
+    }
+    let client = Client::new()?;
+    for (app, current) in installed {
+        if let Some(reason) = listing::withdrawn(app.id, Some(&current.version)) {
+            say!("!\t{}\tRustyard ha retirado esta versión: {reason}", app.id);
+            continue;
+        }
+        let last = find(app.id).and_then(|app| Ok((latest(&client, &app)?, app)));
+        match last {
+            Ok((last, _)) if last == current.version => say!("=\t{}\t{last}", app.id),
+            Ok((last, app)) => {
+                // The size and the date are only to be shown.
+                let (size, date) = match release(&client, &app, Some(&last)) {
+                    Ok(release) => (release.asset.size, release.date),
+                    Err(_) => (0, String::new()),
+                };
+                let from = current.version;
+                say!("+\t{}\t{from}\t{last}\t{size}\t{date}", app.id);
+            }
+            Err(error) => say!("!\t{}\t{}", app.id, error.0),
         }
     }
     Ok(())

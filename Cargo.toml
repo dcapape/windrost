@@ -57,6 +57,7 @@ members = [
     "usuario/tar",
     "usuario/tzutil",
     "usuario/uac",
+    "usuario/update",
     "usuario/user32",
     "usuario/usp10",
     "usuario/dwrite",
