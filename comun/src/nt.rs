@@ -152,6 +152,8 @@ pub mod syscall {
     pub const PORT_CONTROL: u32 = 155;
     /// (operation of `memory::physical`, process, *count or count, *numbers, *addresses)
     pub const PHYSICAL_PAGES: u32 = 156;
+    /// What `transaction::operation` says.
+    pub const TRANSACTION_CONTROL: u32 = 157;
 
     // Bluetooth. On Windows, also requests to its driver.
     pub const CONTROL_BLUETOOTH: u32 = 99;
@@ -412,6 +414,12 @@ pub mod object {
     pub const DEBUG: u32 = 14;
     /// Its data is the largest message, in four bytes.
     pub const PORT: u32 = 15;
+    pub const TRANSACTION: u32 = 16;
+    pub const TRANSACTION_MANAGER: u32 = 17;
+    pub const RESOURCE_MANAGER: u32 = 18;
+    pub const ENLISTMENT: u32 = 19;
+    /// One only for the registry.
+    pub const REGISTRY_TRANSACTION: u32 = 20;
     /// Attribute of `ObjectAttributes`: child processes receive it.
     pub const INHERIT: u32 = 2;
 }

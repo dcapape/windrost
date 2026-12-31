@@ -383,6 +383,8 @@ macro_rules! check {
     }};
 }
 
+#[path = "nativas/deals.rs"]
+mod deals;
 #[path = "nativas/debugger.rs"]
 mod debugger;
 #[path = "nativas/hives.rs"]
@@ -1549,10 +1551,6 @@ fn system() {
     call!(RtlRunOnceInitialize, at(&mut once));
     check!(once, 0);
     check!(number!(vDbgPrintEx, 0, 0, c"x".as_ptr(), 0), 0);
-    check!(
-        number!(NtCreateTransactionManager, 0, 0, 0, 0, 0, 0),
-        0xC000_00BB
-    );
     check!(number!(NtMakePermanentObject, 0), 0xC000_0061);
 }
 
@@ -3163,7 +3161,7 @@ extern "system" fn inicio() -> ! {
         }
     }
     say!("{count} funciones");
-    let tests: [(&str, fn()); 53] = [
+    let tests: [(&str, fn()); 55] = [
         ("mapas de bits", bitmaps),
         ("textos", texts),
         ("fechas", dates),
@@ -3210,6 +3208,8 @@ extern "system" fn inicio() -> ! {
         ("tablas de letras", odds::tables),
         ("contextos de activación", odds::contexts),
         ("avisos de error", odds::hard_errors),
+        ("transacciones", deals::transactions),
+        ("participantes", deals::participants),
         ("puertos ALPC", ports::alpc),
         ("copias para csrss", ports::captures),
         ("otros hilos", debugger::threads),
@@ -3228,6 +3228,7 @@ extern "system" fn inicio() -> ! {
         let before = WRONG.load(Relaxed);
         registry();
         wrapped_registry();
+        deals::registry();
         hives::all();
         names::of_administrators();
         say!("registro: {} mal", WRONG.load(Relaxed) - before);

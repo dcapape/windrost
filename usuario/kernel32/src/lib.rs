@@ -99,6 +99,7 @@ mod thread;
 mod time;
 mod topology;
 mod traces;
+mod transactions;
 mod ui_languages;
 mod unusual;
 mod usb;
@@ -126,6 +127,7 @@ mod error {
     pub const INVALID_PARAMETER: u32 = 87;
     pub const BUFFER_OVERFLOW: u32 = 111;
     pub const INSUFFICIENT_BUFFER: u32 = 122;
+    pub const INVALID_DATA: u32 = 13;
     pub const INVALID_NAME: u32 = 123;
     pub const LABEL_TOO_LONG: u32 = 154;
     pub const NEGATIVE_SEEK: u32 = 131;

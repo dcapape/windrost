@@ -33,16 +33,16 @@ const INVALID_FUNCTION: u32 = 1;
 const NO_PRIVILEGE: u32 = 1314;
 
 absent! {
-    // There is no transaction manager (`CreateTransaction`), so none is valid.
-    error::INVALID_HANDLE => u64 = INVALID_HANDLE; {
+    // The disk has no transactions, as in any volume that is not NTFS.
+    error::NOT_SUPPORTED => u64 = INVALID_HANDLE; {
         CreateFileTransactedA CreateFileTransactedW FindFirstFileTransactedA
         FindFirstFileTransactedW FindFirstFileNameTransactedW FindFirstStreamTransactedW
     }
-    error::INVALID_HANDLE => u32 = u32::MAX; {
+    error::NOT_SUPPORTED => u32 = u32::MAX; {
          GetCompressedFileSizeTransactedA
         GetCompressedFileSizeTransactedW
     }
-    error::INVALID_HANDLE => Bool = FALSE; {
+    error::NOT_SUPPORTED => Bool = FALSE; {
         CopyFileTransactedA CopyFileTransactedW CreateDirectoryTransactedA
         CreateDirectoryTransactedW CreateHardLinkTransactedA CreateHardLinkTransactedW
         CreateSymbolicLinkTransactedA CreateSymbolicLinkTransactedW DeleteFileTransactedA

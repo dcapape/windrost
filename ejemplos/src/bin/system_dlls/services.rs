@@ -126,6 +126,7 @@ unsafe extern "system" {
 #[link(name = "ktmw32", kind = "raw-dylib")]
 unsafe extern "system" {
     fn CreateTransaction(a: u64, b: u64, c: u32, d: u32, e: u32, f: u32, name: *const u16) -> u64;
+    fn CommitTransaction(transaction: u64) -> i32;
 }
 
 #[link(name = "oledlg", kind = "raw-dylib")]
@@ -249,7 +250,7 @@ unsafe fn others() {
         let state = CfGetPlaceholderStateFromAttributeTag(0x20, 0);
         check("archivo que no está en la nube", state, 0);
         let made = CreateTransaction(0, 0, 0, 0, 0, 0, null());
-        check("transacción", (made, last()), (u64::MAX, 50));
+        check("transacción", CommitTransaction(made), 1);
         check("cuadro de OLE, por número", OleUIBusyA(0), 112);
     }
 }

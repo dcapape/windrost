@@ -1,7 +1,6 @@
 //! Assorted functions: the version, messages for a debugger, bitmaps and what only exists in other
 //! editions of Windows.
 
-use crate::rtl::RtlGetCurrentPeb;
 use crate::sync::CriticalSection;
 use crate::syscalls::{NtClose, NtDriverControl, NtOpenFile, NtQueryInformationFile};
 use comun::nt::{
@@ -212,44 +211,15 @@ answers! {
     // What only a Windows with 32-bit programs has.
     Status(0xC000_0002) => { RtlWow64EnableFsRedirection RtlWow64EnableFsRedirectionEx }
     Status::NOT_SUPPORTED => {
-        NtCreateTransaction NtCommitTransaction NtRollbackTransaction
         NtQueryWnfStateData NtUpdateWnfStateData
         RtlSubscribeWnfStateChangeNotification
         RtlUnsubscribeWnfStateChangeNotification
         NtSetLdtEntries NtCreateLowBoxToken
 
         NtManagePartition
-        // Transactions, on disk and in the registry: as those of `kernel32`.
-        NtOpenTransaction NtQueryInformationTransaction NtSetInformationTransaction
-        NtEnumerateTransactionObject
-        NtCreateEnlistment NtOpenEnlistment NtQueryInformationEnlistment
-        NtSetInformationEnlistment NtRecoverEnlistment NtPrePrepareEnlistment
-        NtPrepareEnlistment NtCommitEnlistment NtRollbackEnlistment NtPrePrepareComplete
-        NtPrepareComplete NtCommitComplete NtReadOnlyEnlistment NtRollbackComplete
-        NtSinglePhaseReject
-        NtCreateResourceManager NtOpenResourceManager NtRecoverResourceManager
-        NtGetNotificationResourceManager NtQueryInformationResourceManager
-        NtSetInformationResourceManager NtRegisterProtocolAddressInformation
-        NtPropagationComplete NtPropagationFailed
-        NtCreateTransactionManager NtOpenTransactionManager NtRenameTransactionManager
-        NtRollforwardTransactionManager NtRecoverTransactionManager
-        NtQueryInformationTransactionManager NtSetInformationTransactionManager
-        NtCreateRegistryTransaction NtOpenRegistryTransaction NtCommitRegistryTransaction
-        NtRollbackRegistryTransaction NtCreateKeyTransacted NtOpenKeyTransacted
-        NtOpenKeyTransactedEx
     }
     // STATUS_NO_PACKAGE.
     Status(0xC000_0225) => { RtlQueryPackageIdentity RtlQueryPackageIdentityEx }
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn RtlGetCurrentTransaction() -> u64 {
-    0
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn RtlSetCurrentTransaction(_transaction: u64) -> u8 {
-    1
 }
 
 /// Usage data for Microsoft, which is not collected here.
@@ -293,7 +263,7 @@ pub unsafe extern "system" fn NtSetTimerResolution(
         return Status::SUCCESS;
     }
     let less = |count: u32| count.checked_sub(1);
-    match ASKED.fetch_update(Ordering::Relaxed, Ordering::Relaxed, less) {
+    match ASKED.try_update(Ordering::Relaxed, Ordering::Relaxed, less) {
         Ok(_) => Status::SUCCESS,
         Err(_) => NOT_SET,
     }
@@ -353,12 +323,12 @@ pub unsafe extern "system" fn RtlConvertDeviceFamilyInfoToString(
 /// Loads the driver of a service, by the path of its key.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtLoadDriver(service: *const UnicodeString) -> Status {
-    NtDriverControl(comun::driver::control::LOAD, service as u64, 0, 0, 0)
+    unsafe { NtDriverControl(comun::driver::control::LOAD, service as u64, 0, 0, 0) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtUnloadDriver(service: *const UnicodeString) -> Status {
-    NtDriverControl(comun::driver::control::UNLOAD, service as u64, 0, 0, 0)
+    unsafe { NtDriverControl(comun::driver::control::UNLOAD, service as u64, 0, 0, 0) }
 }
 
 /// Touches each page a function with many variables is going to use, in order, so that the stack

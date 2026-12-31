@@ -53,7 +53,7 @@ pub fn status_of(error: u32) -> Status {
         14000 => Status(0xC015_0001), // STATUS_SXS_SECTION_NOT_FOUND
         14007 => Status(0xC015_0008), // STATUS_SXS_KEY_NOT_FOUND
         1344 => Status(0xC000_0099),  // STATUS_ALLOTTED_SPACE_EXCEEDED
-        _ => Status::INVALID_PARAMETER,
+        _ => comun::transaction::status_of(error).unwrap_or(Status::INVALID_PARAMETER),
     }
 }
 

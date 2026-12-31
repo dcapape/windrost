@@ -15,6 +15,7 @@ use crate::section::Section;
 use crate::security::{self, Token};
 use crate::sound::{Recording, Stream};
 use crate::sync::Mutex;
+use crate::transaction::Handle as Deal;
 use crate::wait::{Event, Mutant, Semaphore, Timer, Waitable};
 use crate::window::Signal;
 use alloc::collections::BTreeMap;
@@ -197,6 +198,8 @@ enum Live {
     Section(Weak<Section>),
     /// Whoever talks to it finds out that it has been closed.
     Talk(Weak<Talk>),
+    /// It is rolled back.
+    Deal(Weak<Deal>, &'static str),
 }
 
 impl Live {
@@ -205,6 +208,9 @@ impl Live {
             Object::Job(job) => Some(Self::Job(Arc::downgrade(job))),
             Object::Section(section) => Some(Self::Section(Arc::downgrade(section))),
             Object::Extra(_) => {
+                if let Ok(deal) = names::cast::<Deal>(object.clone()) {
+                    return Some(Self::Deal(Arc::downgrade(&deal), object.type_name()));
+                }
                 let port = names::cast::<Talk>(object.clone()).ok()?;
                 Some(Self::Talk(Arc::downgrade(&port)))
             }
@@ -217,6 +223,7 @@ impl Live {
             Self::Job(job) => job.strong_count() > 0,
             Self::Section(section) => section.strong_count() > 0,
             Self::Talk(port) => port.strong_count() > 0,
+            Self::Deal(deal, _) => deal.strong_count() > 0,
         }
     }
 
@@ -229,6 +236,7 @@ impl Live {
             Self::Job(job) => job.upgrade().map(Object::Job),
             Self::Section(section) => section.upgrade().map(Object::Section),
             Self::Talk(port) => Some(Object::Extra(port.upgrade()?)),
+            Self::Deal(deal, _) => Some(Object::Extra(deal.upgrade()?)),
         }
     }
 }
@@ -300,6 +308,7 @@ pub fn names() -> Vec<(String, &'static str)> {
             Live::Job(_) => "Job",
             Live::Section(_) => "Section",
             Live::Talk(_) => "ALPC Port",
+            Live::Deal(_, kind) => kind,
         };
         (name.clone(), kind)
     }));
@@ -377,12 +386,13 @@ pub fn find(name: &str, kind: u32) -> Result<(Object, u32), Status> {
     if matches!(
         kind,
         comun::nt::object::JOB | comun::nt::object::SECTION | comun::nt::object::PORT
+            ..=comun::nt::object::REGISTRY_TRANSACTION
     ) {
         let found = NAMED_LIVE.lock().get(name).and_then(Live::with_level);
         return match found.ok_or(Status::OBJECT_NAME_NOT_FOUND)? {
             job @ (Object::Job(_), _) if kind == comun::nt::object::JOB => Ok(job),
             section @ (Object::Section(_), _) if kind == comun::nt::object::SECTION => Ok(section),
-            port @ (Object::Extra(_), _) if kind == comun::nt::object::PORT => Ok(port),
+            (Object::Extra(one), owner) if kind == one.kind() => Ok((Object::Extra(one), owner)),
             _ => Err(Status::OBJECT_TYPE_MISMATCH),
         };
     }

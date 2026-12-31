@@ -517,8 +517,7 @@ pub extern "system" fn WindrostForgetTexts(module: u64) -> Bool {
     let loaded = old.iter().flat_map(|(.., satellites)| satellites);
     let mut count = 0;
     for one in loaded {
-        // SAFETY: it was loaded here, once.
-        unsafe { crate::module::FreeLibrary(one.base) };
+        crate::module::FreeLibrary(one.base);
         count += 1;
     }
     (count > 0) as Bool

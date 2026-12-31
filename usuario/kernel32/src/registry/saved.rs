@@ -8,6 +8,7 @@
 
 use super::hive::{self, Node, Version};
 use super::security::Own;
+use super::store::{change, with};
 use super::*;
 use crate::file::{CloseHandle, CreateFileW, DeleteFileW};
 use crate::overlapped::{ReadFile, WriteFile};
@@ -451,7 +452,7 @@ pub unsafe extern "system" fn MiOsKeyFromHive(
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn MiOsNameOfKey(key: u64, target: *mut u16, size: *mut u32) -> u32 {
     const MORE_DATA: u32 = 234;
-    finish(with(|store| {
+    finish(with_key(key, |store| {
         let mut id = places(&store.tree, key, 0)?[0];
         let mut parts = Vec::new();
         while let Some(parent) = store.tree.parent(id) {
@@ -488,7 +489,7 @@ pub extern "system" fn MiOsAccessOfKey(key: u64) -> u32 {
 /// Specific to windrost, for `NtSetInformationKey`: changes the date of the last change.
 #[unsafe(no_mangle)]
 pub extern "system" fn MiOsTouchKey(key: u64, time: i64) -> u32 {
-    finish(change(|store| {
+    finish(change_key(key, |store| {
         let id = places(&store.tree, key, SET_VALUE)?[0];
         store.commit(alloc::vec![Change::Touch(id, time)])
     }))

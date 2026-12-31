@@ -11,7 +11,7 @@ use crate::strings::upper;
 use crate::syscalls::*;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
-use comun::nt::{ClientId, IoStatus, ObjectAttributes, Status, UnicodeString};
+use comun::nt::{IoStatus, ObjectAttributes, Status, UnicodeString};
 use core::ptr;
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 

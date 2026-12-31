@@ -26,6 +26,16 @@ pub struct HeapWalkEntry {
 
 #[link(name = "ntdll")]
 unsafe extern "system" {
+    pub fn RtlGetCurrentTransaction() -> u64;
+    pub fn RtlSetCurrentTransaction(transaction: u64) -> u8;
+    pub fn NtTransactionControl(
+        operation: u32,
+        object: u64,
+        a: u64,
+        b: u64,
+        c: u64,
+        d: u64,
+    ) -> Status;
     pub fn NtTerminateProcess(process: u64, status: u32) -> Status;
     pub fn NtWriteFile(
         file: u64,

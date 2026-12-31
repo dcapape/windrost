@@ -115,11 +115,11 @@ pub unsafe extern "system" fn NtRaiseHardError(
         (text.unwrap_or_default(), title.unwrap_or_default(), style)
     } else {
         let mut text = description(status);
-        for index in 0..given.len() {
+        for (index, number) in given.iter().enumerate() {
             text.push('\n');
             match text_of(index) {
                 Some(more) => text.push_str(&more),
-                None => text.push_str(&alloc::format!("0x{:X}", given[index])),
+                None => text.push_str(&alloc::format!("0x{number:X}")),
             }
         }
         // SAFETY: the blocks of the process are always valid.

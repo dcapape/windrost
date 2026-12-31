@@ -498,10 +498,6 @@ impl Heap {
         }
         ptr::null_mut()
     }
-
-    fn number(&self) -> u64 {
-        &raw const *self as u64
-    }
 }
 
 /// Header of a block in use, and the heap that it is from.

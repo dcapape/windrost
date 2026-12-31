@@ -31,7 +31,6 @@ Each `Nt` function also has its `Zw` name, which is the same function and is not
 | Functions | What really happens |
 |---|---|
 | `NtFlushInstructionCache` | Nothing is needed: x64 processors see the changes in the code |
-| `RtlSetCurrentTransaction` | There are no transactions: nothing is part of one |
 | `TpSetPoolMinThreads` | The threads are created when they are needed |
 | `WinSqmStartSession`, `WinSqmEndSession`, `WinSqmIncrementDWORD`, `WinSqmSetIfMaxDWORD`, `WinSqmSetDWORD`, `WinSqmIsOptedIn` | Usage data for Microsoft: it is not collected |
 
@@ -43,29 +42,6 @@ windrost does not have the `csrss` process.
 
 - Not supported: `CsrClientCallServer`, `CsrClientConnectToServer`, `CsrClientThreadConnect`,
   `CsrIdentifyAlertableThread`, `CsrNewThread` and `CsrSetPriorityClass`.
-
-### Transactions
-
-Neither files nor the registry have them. All of them are not supported.
-
-- Transactions: `NtCreateTransaction`, `NtOpenTransaction`, `NtCommitTransaction`,
-  `NtRollbackTransaction`, `NtQueryInformationTransaction`, `NtSetInformationTransaction`,
-  `NtEnumerateTransactionObject`.
-- Enlistments: `NtCreateEnlistment`, `NtOpenEnlistment`, `NtQueryInformationEnlistment`,
-  `NtSetInformationEnlistment`, `NtRecoverEnlistment`, `NtPrePrepareEnlistment`,
-  `NtPrepareEnlistment`, `NtCommitEnlistment`, `NtRollbackEnlistment`, `NtPrePrepareComplete`,
-  `NtPrepareComplete`, `NtCommitComplete`, `NtReadOnlyEnlistment`, `NtRollbackComplete`,
-  `NtSinglePhaseReject`.
-- Resource managers: `NtCreateResourceManager`, `NtOpenResourceManager`, `NtRecoverResourceManager`,
-  `NtGetNotificationResourceManager`, `NtQueryInformationResourceManager`,
-  `NtSetInformationResourceManager`, `NtRegisterProtocolAddressInformation`, `NtPropagationComplete`,
-  `NtPropagationFailed`.
-- Transaction managers: `NtCreateTransactionManager`, `NtOpenTransactionManager`,
-  `NtRenameTransactionManager`, `NtRollforwardTransactionManager`, `NtRecoverTransactionManager`,
-  `NtQueryInformationTransactionManager`, `NtSetInformationTransactionManager`.
-- In the registry: `NtCreateRegistryTransaction`, `NtOpenRegistryTransaction`,
-  `NtCommitRegistryTransaction`, `NtRollbackRegistryTransaction`, `NtCreateKeyTransacted`,
-  `NtOpenKeyTransacted`, `NtOpenKeyTransactedEx`.
 
 ### Privileges and security
 
@@ -138,7 +114,6 @@ Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumeratePrope
 | `RtlIsEcCode`, `RtlOpenCrossProcessEmulatorWorkConnection`, `RtlWow64PopAllCrossProcessWorkFromWorkList`, `RtlWow64PopCrossProcessWorkFromFreeList`, `RtlWow64PushCrossProcessWorkOntoFreeList`, `RtlWow64PushCrossProcessWorkOntoWorkList`, `RtlWow64RequestCrossProcessHeavyFlush`, `RtlWow64GetSharedInfoProcess` | No other processor is imitated |
 | `RtlDebugPrintTimes`, `DbgPrompt` | There is no debugger |
 | `RtlFreeActivationContextStack`, `RtlFreeThreadActivationContextStack`, `RtlResetRtlTranslations`, `RtlSetUnicodeCallouts`, `LdrSetDllManifestProber` | They return nothing, and here they have nothing to do |
-| `RtlGetCurrentTransaction` | There are no transactions |
 | `EtwGetTraceEnableLevel` | Nobody listens to the traces |
 | `RtlGetReturnAddressHijackTarget`, `RtlNormalizeSecurityDescriptor` | There is nothing to return or to change |
 
@@ -194,6 +169,22 @@ Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumeratePrope
 - **Several heaps**: `RtlCreateHeap` ignores the routine that asks for more memory. `RtlWalkHeap` does
   not say how much could be added to each region.
 - **`LdrLoadAlternateResourceModule`** loads the first file `.mui` in the languages of the user.
+
+### Transactions
+
+Those of the kernel work: transactions, transaction managers, resource managers and enlistments, with
+their notifications. In the registry, what is changed through the keys of a transaction is written all
+at once when it is committed. What is different from Windows:
+
+- There are no log files. Transaction managers and resource managers have to be volatile, and nothing
+  is left to recover after turning the computer off.
+- The disk does not take part. With a transaction in the thread (`RtlSetCurrentTransaction`), files can
+  only be opened to read them: anything else is not supported.
+- In the registry, nothing is locked. If someone from outside changes the same thing, it is known when
+  the transaction is committed, which is then rolled back with `STATUS_TRANSACTIONAL_CONFLICT`.
+- Transactions are not sent to other computers: `NtPropagationComplete` and `NtPropagationFailed` say
+  that nobody has asked for it.
+- `NtGetNotificationResourceManager` cannot be asynchronous. A completion port does work.
 
 ## They are not exported
 

@@ -6,8 +6,7 @@ use crate::rtl::RtlSetLastWin32Error;
 use crate::strings::upper;
 use crate::sync::CriticalSection;
 use crate::syscalls::{
-    NtContinue, NtControlPhysicalPages, NtMapViewOfSection, NtQueueApcThread, NtResumeThread,
-    NtUnmapViewOfSection,
+    NtContinue, NtControlPhysicalPages, NtMapViewOfSection, NtQueueApcThread, NtUnmapViewOfSection,
 };
 use crate::teb;
 use comun::nt::memory::physical;

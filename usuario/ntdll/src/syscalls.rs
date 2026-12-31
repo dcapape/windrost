@@ -171,6 +171,8 @@ system_calls! {
     #[unsafe(no_mangle)] NtSetEaFile(file: u64, io: *mut IoStatus, buffer: *const u8, length: u32) = SET_EA_FILE;
     #[unsafe(no_mangle)] NtSetVolumeInformationFile(file: u64, io: *mut IoStatus, buffer: *const u8, length: u32,
         class: u32) = SET_VOLUME_INFORMATION_FILE;
+    #[unsafe(no_mangle)] NtTransactionControl(operation: u32, object: u64, a: u64, b: u64, c: u64, d: u64)
+        = TRANSACTION_CONTROL;
     NtControlPort(operation: u32, port: u64, place: u64) = PORT_CONTROL;
     #[unsafe(no_mangle)] NtGetNextProcess(process: u64, access: u32, attributes: u32, flags: u32,
         next: *mut u64) = NEXT_PROCESS;

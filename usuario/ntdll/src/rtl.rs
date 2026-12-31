@@ -64,6 +64,9 @@ pub extern "system" fn RtlNtStatusToDosError(status: Status) -> u32 {
 /// The same, without recording it.
 #[unsafe(no_mangle)]
 pub extern "system" fn RtlNtStatusToDosErrorNoTeb(status: Status) -> u32 {
+    if let Some(error) = comun::transaction::error_of(status) {
+        return error;
+    }
     match status {
         Status::SUCCESS => 0,
         Status::NOT_IMPLEMENTED => 1,

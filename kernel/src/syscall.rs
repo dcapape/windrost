@@ -52,6 +52,7 @@ mod physical;
 mod pipes;
 mod state;
 mod token;
+mod transactions;
 mod window;
 
 type Result<T = ()> = core::result::Result<T, Status>;
@@ -310,6 +311,7 @@ impl Call<'_> {
             syscall::SET_CONTEXT_THREAD => self.set_thread_context(),
             syscall::ALERT_THREAD => self.alert_thread(),
             syscall::PORT_CONTROL => self.port_control(),
+            syscall::TRANSACTION_CONTROL => self.transaction_control(),
             syscall::QUERY_EA_FILE => self.query_extended(),
             syscall::SET_EA_FILE => self.set_extended(),
             syscall::SET_VOLUME_INFORMATION_FILE => self.set_volume(),
@@ -618,6 +620,7 @@ impl Call<'_> {
     // NtCreateFile(*file, access, *attributes, *status, *allocation, file attributes, share,
     // disposition, options, *extended, size)
     fn create_file(&self) -> Result<Status> {
+        self.check_transaction()?;
         let (handle_at, io_status) = (self.arg(0)?, self.arg(3)?);
         let attributes: ObjectAttributes = self.read(self.arg(2)?)?;
         let mut path = self.read_string(attributes.object_name as u64)?;

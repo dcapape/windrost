@@ -127,8 +127,6 @@ answers! {
         CreateTraceInstanceId TraceEventInstance TraceMessageVa QueryTraceProcessingHandle
         ProcessTraceAddBufferToBufferStream ProcessTraceBufferDecrementReference
         ProcessTraceBufferIncrementReference
-        RegCreateKeyTransactedA RegOpenKeyTransactedA RegDeleteKeyTransactedA
-        RegDeleteKeyTransactedW
     }
     NO_PRODUCT => u32 { CommandLineFromMsiDescriptor }
     // `HRESULT` for "not possible".

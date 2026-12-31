@@ -7,8 +7,9 @@
 //! file on its own. Writing is different: `regserver.exe` checks it for the programs without the
 //! rights of an administrator, which cannot write the file.
 
+use super::transacted::{change_key, with_key};
 use super::tree::{Change, Id, TIME_ZONE, Tree, USER, USERS};
-use super::{ALL_ACCESS, DELETE, READ, Result, SET_VALUE, WRITE, change, finish, places, with};
+use super::{ALL_ACCESS, DELETE, READ, Result, SET_VALUE, WRITE, finish, places};
 use crate::entries::Whole;
 use crate::error;
 use crate::security;
@@ -491,7 +492,7 @@ pub fn needed_for(given: u32) -> u32 {
 
 /// The parts of the descriptor of an open key.
 pub fn read(key: u64, wanted: u32) -> Result<Vec<u8>> {
-    with(|store| {
+    with_key(key, |store| {
         let places = places(&store.tree, key, READ_CONTROL)?;
         Ok(describe(&store.tree, places[0], wanted))
     })
@@ -500,7 +501,7 @@ pub fn read(key: u64, wanted: u32) -> Result<Vec<u8>> {
 /// Changes them.
 pub fn write(key: u64, given: u32, new: &Whole) -> Result {
     let level = security::level();
-    change(|store| {
+    change_key(key, |store| {
         let id = places(&store.tree, key, needed_for(given))?[0];
         let id = store.tree.actual(id);
         let old = &store.tree.get(id).ok_or(super::KEY_DELETED)?.security;

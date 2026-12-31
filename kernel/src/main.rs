@@ -56,6 +56,7 @@ mod terminal;
 mod tests;
 mod time;
 mod touchpad;
+mod transaction;
 mod usb;
 mod virtio;
 mod wait;

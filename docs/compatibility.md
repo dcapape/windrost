@@ -35,8 +35,7 @@ behind them, and say so with the error that Windows gives in that case:
 - Sound, video and graphics: `dcomp`, `dxva2`, `msacm32`, `msvfw32`, `avifil32` and `avicap32`
   (cameras).
 - Network: `wldap32`, `httpapi`, `fwpuclnt`, `ndfapi` and `nci`.
-- Services: `tdh` (the format of ETW events), `cldapi` (files in the cloud), `ktmw32` (transactions),
-  `rstrtmgr`, `dbgeng` and `sas`.
+- Services: `tdh` (the format of ETW events), `cldapi` (files in the cloud), `rstrtmgr`, `dbgeng` and `sas`.
 - Windows that windrost does not draw yet: `credui` (asking for a password), `cryptui` (certificates)
   and `oledlg` (inserting objects).
 
@@ -53,6 +52,8 @@ behind them, and say so with the error that Windows gives in that case:
 - Privileges are those that Windows gives to each integrity level, and can be turned on, off and
   removed. Many operations do not ask for theirs yet.
 - The old cryptography functions (`Crypt*`) provide hashes and random numbers, but no keys.
+- Transactions (`ktmw32` and `RegCreateKeyTransactedW`) work in the registry, but not in files: `CreateFileTransactedW`
+  and the like are not supported. See [`ntdll`](ntdll.md#transactions).
 - Parts of the registry are saved, restored and loaded as files in the format of Windows
   (`RegSaveKeyW`, `RegRestoreKeyW`, `RegLoadKeyW`). A file that Windows left half written, whose last
   changes are in its `.LOG1` and `.LOG2`, is rejected.
