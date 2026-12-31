@@ -11,13 +11,7 @@ uvm_obj_unwire
 extent_alloc_subregion
 config_activate_children
 iic_exec
-fnew
-fdrop
-vfs_stall_barrier
-fdinsert
-fdalloc
 fdexpand
-fdremove
 rasops_show_screen
 rasops_init
 rasops_alloc_screen
@@ -29,4 +23,3 @@ rasops_getchar
 wsdisplay_cnattach
 wsemuldisplaydevprint
 wsemuldisplaydevsubmatch
-fd_getfile

@@ -22,8 +22,8 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// The data of a call: more than what any of them takes.
 const LONGEST: usize = 1024;
-/// How many times it can be open at once.
-const MOST_OPEN: u32 = 1 << 15;
+/// How many times it can be open at once. It is that of `amdgpu/host.h`.
+const MOST_OPEN: u32 = 4096;
 
 /// The numbers that are in use.
 static OPEN: SpinLock<BTreeSet<u32>> = SpinLock::new(BTreeSet::new());

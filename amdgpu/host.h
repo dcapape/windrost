@@ -11,6 +11,13 @@
 #define HOST_NO_CACHE 2
 #define HOST_WRITE_COMBINING 4
 
+/* How many times the card can be open at once. */
+#define HOST_MOST_OPEN 4096
+/* Among the calls to DRM, two that are not: they are for the files of Unix that some of those give. The
+   first one takes its number, and the second one two of them, and adds that of the result. */
+#define HOST_CLOSE_FILE 0x100
+#define HOST_MERGE_FILES 0x101
+
 #define HOST_FOREVER (~0ULL)
 #define HOST_NOTHING (~0ULL)
 

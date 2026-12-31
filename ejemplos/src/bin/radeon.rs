@@ -16,8 +16,15 @@ const OWN: u32 = 0x40;
 const GEM_CLOSE: u32 = 0x09;
 const HANDLE_TO_FD: u32 = 0x2d;
 const SYNCOBJ_CREATE: u32 = 0xBF;
+const SYNCOBJ_HANDLE_TO_FD: u32 = 0xC1;
+const SYNCOBJ_FD_TO_HANDLE: u32 = 0xC2;
 const SYNCOBJ_WAIT: u32 = 0xC3;
+const SYNCOBJ_SIGNAL: u32 = 0xC5;
+/// Those of mi-os.
+const CLOSE_FILE: u32 = 0x100;
+const MERGE_FILES: u32 = 0x101;
 const EINVAL: u32 = 22;
+const EBADF: u32 = 9;
 const ENOENT: u32 = 2;
 
 #[repr(C)]
@@ -209,6 +216,47 @@ fn errors(card: &Card) -> Result {
     check(error != 0, "a signal that nobody has given does not wait")
 }
 
+/// What is passed from one queue to another: a signal leaves as a file, is joined to another one and
+/// comes back.
+fn signals(card: &Card) -> Result {
+    const ONLY_THE_SIGNAL: u32 = 1;
+    let call = |number, data: &mut [u32; 4], size: usize| -> Result {
+        let error = match size {
+            1 => card.call(number, &mut data[0])?,
+            2 => card.call(number, <&mut [u32; 2]>::try_from(&mut data[..2]).unwrap())?,
+            3 => card.call(number, <&mut [u32; 3]>::try_from(&mut data[..3]).unwrap())?,
+            _ => card.call(number, data)?,
+        };
+        check(error == 0, &format!("the call {number:#x} gives {error}"))
+    };
+    let mut files = [0; 4];
+    for file in &mut files[..2] {
+        let mut created = [0; 4];
+        call(SYNCOBJ_CREATE, &mut created, 2)?;
+        let handle = [created[0]];
+        let address = handle.as_ptr() as u64;
+        let mut signal = [address as u32, (address >> 32) as u32, 1, 0];
+        call(SYNCOBJ_SIGNAL, &mut signal, 4)?;
+        let mut leaving = [created[0], ONLY_THE_SIGNAL, 0, 0];
+        call(SYNCOBJ_HANDLE_TO_FD, &mut leaving, 4)?;
+        *file = leaving[2];
+    }
+    call(MERGE_FILES, &mut files, 3)?;
+    let mut created = [0; 4];
+    call(SYNCOBJ_CREATE, &mut created, 2)?;
+    let mut entering = [created[0], ONLY_THE_SIGNAL, files[2], 0];
+    call(SYNCOBJ_FD_TO_HANDLE, &mut entering, 4)?;
+    for file in &mut files[..3] {
+        check(card.call(CLOSE_FILE, file)? == 0, "a file does not close")?;
+    }
+    let again = card.call(CLOSE_FILE, &mut files[0])?;
+    check(again == EBADF, "a file closes twice")?;
+    let handles = [created[0]];
+    let mut wait = [handles.as_ptr() as u64, 0, 1, 0, 0];
+    let error = card.call(SYNCOBJ_WAIT, &mut wait)?;
+    check(error == 0, &format!("the signal has not arrived: {error}"))
+}
+
 /// Another program cannot reach what this one has.
 fn others(card: &Card) -> Result {
     let created = card.create(PAGE)?;
@@ -239,6 +287,7 @@ fn run() -> Result {
     memory(&card).map_err(|error| format!("memory: {error}"))?;
     files(&card).map_err(|error| format!("files: {error}"))?;
     errors(&card).map_err(|error| format!("errors: {error}"))?;
+    signals(&card).map_err(|error| format!("signals: {error}"))?;
     others(&card).map_err(|error| format!("others: {error}"))?;
     // It is left with something shown, as programs do.
     let left = card.create(8 * PAGE)?;
