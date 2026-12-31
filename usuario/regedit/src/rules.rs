@@ -75,6 +75,15 @@ pub trait Object {
     fn read(&self) -> Answer<Descriptor>;
     /// Changes the owner or the list, whichever `parts` says.
     fn write(&self, parts: u32, new: &Descriptor) -> Answer;
+    /// Whether it is several things that do not have the same ones: everything is saved, even if
+    /// nothing is changed, so that they do.
+    fn differs(&self) -> bool {
+        false
+    }
+    /// Of several, the one that could not be changed.
+    fn failed(&self) -> Option<String> {
+        None
+    }
 }
 
 const SCOPE_FLAGS: u8 = FILES | FOLDERS | ONLY_INHERITED;
@@ -262,10 +271,11 @@ fn find_account(dialog: Window, name: &str) -> Option<Vec<u8>> {
 
 /// Saves what has changed. The owner goes first: it may be what lets the rest be changed.
 fn save(object: &dyn Object, old: &Descriptor, new: &Descriptor) -> Answer {
-    if new.owner != old.owner {
+    if new.owner != old.owner || object.differs() {
         object.write(OWNER_PART, new)?;
     }
-    if (new.is_protected, &new.list) == (old.is_protected, &old.list) {
+    let is_same = (new.is_protected, &new.list) == (old.is_protected, &old.list);
+    if is_same && !object.differs() {
         return Ok(());
     }
     let mut sent = new.clone();
@@ -441,10 +451,14 @@ pub fn open(owner: Window, object: &dyn Object) -> bool {
                 }
                 match save(object, &old, &new.borrow()) {
                     Ok(()) => return Some(1),
-                    Err(code) => dialog.error(&format!(
-                        "No se pueden cambiar los permisos.\r\n{}",
-                        system_error(code)
-                    )),
+                    Err(code) => {
+                        let failed = object.failed().map(|name| format!("{name}\r\n"));
+                        dialog.error(&format!(
+                            "No se pueden cambiar los permisos.\r\n{}{}",
+                            failed.unwrap_or_default(),
+                            system_error(code)
+                        ));
+                    }
                 }
             }
             _ => {}

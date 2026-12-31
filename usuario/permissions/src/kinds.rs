@@ -1,5 +1,6 @@
 //! What can be allowed in a file and in a folder, with the names that Windows gives it.
 
+use crate::rights::RIGHTS;
 use crate::rules::Kind;
 use comun::access::{self, ALL, EXECUTE, FILES, FOLDERS, MODIFY, ONLY_INHERITED, READ, WRITE};
 use comun::nt::file;
@@ -11,21 +12,7 @@ pub static FOLDER: Kind = Kind {
     title: "Permisos de la carpeta",
     this: "esta carpeta",
     above: "la carpeta que la contiene",
-    rights: &[
-        (file::EXECUTE, "Atravesar carpeta / ejecutar archivo"),
-        (file::READ_DATA, "Mostrar carpeta / leer datos"),
-        (file::READ_ATTRIBUTES, "Leer atributos"),
-        (0x8, "Leer atributos extendidos"),
-        (file::WRITE_DATA, "Crear archivos / escribir datos"),
-        (file::APPEND_DATA, "Crear carpetas / anexar datos"),
-        (file::WRITE_ATTRIBUTES, "Escribir atributos"),
-        (0x10, "Escribir atributos extendidos"),
-        (file::DELETE_CHILD, "Eliminar subcarpetas y archivos"),
-        (file::DELETE, "Eliminar"),
-        (file::READ_CONTROL, "Leer permisos"),
-        (file::WRITE_DAC, "Cambiar permisos"),
-        (file::WRITE_OWNER, "Tomar posesión"),
-    ],
+    rights: &RIGHTS,
     names: &[
         (MODIFY, "Modificar"),
         (READ_AND_RUN, "Lectura y ejecución"),
@@ -60,6 +47,22 @@ pub static FILE: Kind = Kind {
     this: "este archivo",
     above: "la carpeta que lo contiene",
     scopes: &[(0, "Solo este archivo")],
+    ..FOLDER
+};
+
+/// Several files and folders at once, or only folders.
+pub static SEVERAL: Kind = Kind {
+    title: "Permisos de varios elementos",
+    this: "estos elementos",
+    above: "la carpeta que los contiene",
+    ..FOLDER
+};
+
+pub static FILES_ONLY: Kind = Kind {
+    title: "Permisos de varios archivos",
+    this: "estos archivos",
+    above: "la carpeta que los contiene",
+    scopes: &[(0, "Solo estos archivos")],
     ..FOLDER
 };
 

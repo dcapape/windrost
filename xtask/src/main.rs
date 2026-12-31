@@ -4907,7 +4907,16 @@ const SCENARIOS: [Scenario; 165] = [
             ),
             (
                 "security page 3: open",
-                "<esperar 1000><foto permisos-escudo><alt+e><esperar 5000><foto permisos-administrador><izquierda><intro><esperar 5000><alt+g><esperar 1000>Everyone<alt+l><tab><intro><esperar 1000><tab><tab><tab><tab><intro>",
+                "<esperar 1000><foto permisos-escudo><ctrl+tab><foto acceso-efectivo><ctrl+mayús+tab><alt+e><esperar 5000><foto permisos-administrador><izquierda><intro><esperar 5000><alt+g><esperar 1000>Everyone<alt+l><tab><intro><esperar 1000><tab><tab><tab><tab><intro>",
+            ),
+            // Of several things at once, which had the same ones and which did not.
+            (
+                "security page 4: open",
+                "<esperar 1000><foto permisos-varios><ctrl+mayús+tab><foto varios-general><ctrl+tab><alt+e><esperar 4000><alt+g><esperar 1000>Users<alt+e><tab><tab><intro><esperar 1000><foto permisos-varios-regla><tab><tab><tab><tab><intro>",
+            ),
+            (
+                "security page 5: open",
+                "<esperar 1000><foto permisos-distintos><alt+e><esperar 4000><foto permisos-pregunta><intro><esperar 2000><foto permisos-igualar><tab><tab><tab><tab><tab><tab><intro>",
             ),
         ],
         expected: &["file permissions window: 0 wrong", PROGRAMS_DONE],
