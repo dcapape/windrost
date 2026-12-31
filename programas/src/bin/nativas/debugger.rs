@@ -6,10 +6,10 @@ use programas::comun::nt::Context;
 
 #[repr(C)]
 #[derive(Default)]
-struct Started {
+pub struct Started {
     process: u64,
     thread: u64,
-    process_id: u32,
+    pub process_id: u32,
     thread_id: u32,
 }
 
@@ -70,7 +70,7 @@ const OWN: u32 = 0xE000_0001;
 const FOREVER: u32 = u32::MAX;
 const LONG: u32 = 20_000;
 
-fn start(argument: &str, flags: u32) -> Started {
+pub fn start(argument: &str, flags: u32) -> Started {
     let mut path = [0_u16; 260];
     // SAFETY: there is room.
     unsafe { GetModuleFileNameW(0, path.as_mut_ptr(), 260) };
@@ -97,7 +97,7 @@ fn start(argument: &str, flags: u32) -> Started {
     started
 }
 
-fn end_of(started: &Started) -> u32 {
+pub fn end_of(started: &Started) -> u32 {
     let mut code = 0;
     // SAFETY: the handles are those of `start`.
     unsafe {

@@ -4,6 +4,7 @@ use crate::console::{Pseudo, Shared};
 use crate::driver::io::DeviceHandle;
 use crate::fs::OpenFile;
 use crate::job;
+use crate::lpc::Port as Talk;
 use crate::names::{self, Extra};
 use crate::net::{Afd, Socket};
 use crate::pe::Image;
@@ -194,6 +195,8 @@ static NAMED_LIVE: Mutex<BTreeMap<String, (Live, u32)>> = Mutex::new(BTreeMap::n
 enum Live {
     Job(Weak<job::Handle>),
     Section(Weak<Section>),
+    /// Whoever talks to it finds out that it has been closed.
+    Talk(Weak<Talk>),
 }
 
 impl Live {
@@ -201,6 +204,10 @@ impl Live {
         match object {
             Object::Job(job) => Some(Self::Job(Arc::downgrade(job))),
             Object::Section(section) => Some(Self::Section(Arc::downgrade(section))),
+            Object::Extra(_) => {
+                let port = names::cast::<Talk>(object.clone()).ok()?;
+                Some(Self::Talk(Arc::downgrade(&port)))
+            }
             _ => None,
         }
     }
@@ -209,6 +216,7 @@ impl Live {
         match self {
             Self::Job(job) => job.strong_count() > 0,
             Self::Section(section) => section.strong_count() > 0,
+            Self::Talk(port) => port.strong_count() > 0,
         }
     }
 
@@ -220,6 +228,7 @@ impl Live {
         match self {
             Self::Job(job) => job.upgrade().map(Object::Job),
             Self::Section(section) => section.upgrade().map(Object::Section),
+            Self::Talk(port) => Some(Object::Extra(port.upgrade()?)),
         }
     }
 }
@@ -290,6 +299,7 @@ pub fn names() -> Vec<(String, &'static str)> {
         let kind = match one {
             Live::Job(_) => "Job",
             Live::Section(_) => "Section",
+            Live::Talk(_) => "ALPC Port",
         };
         (name.clone(), kind)
     }));
@@ -364,11 +374,15 @@ pub fn name_of(object: &Object) -> Option<String> {
 /// Looks up a named object of one of the types in `comun::nt::object`, and the level of whoever
 /// created it.
 pub fn find(name: &str, kind: u32) -> Result<(Object, u32), Status> {
-    if matches!(kind, comun::nt::object::JOB | comun::nt::object::SECTION) {
+    if matches!(
+        kind,
+        comun::nt::object::JOB | comun::nt::object::SECTION | comun::nt::object::PORT
+    ) {
         let found = NAMED_LIVE.lock().get(name).and_then(Live::with_level);
         return match found.ok_or(Status::OBJECT_NAME_NOT_FOUND)? {
             job @ (Object::Job(_), _) if kind == comun::nt::object::JOB => Ok(job),
             section @ (Object::Section(_), _) if kind == comun::nt::object::SECTION => Ok(section),
+            port @ (Object::Extra(_), _) if kind == comun::nt::object::PORT => Ok(port),
             _ => Err(Status::OBJECT_TYPE_MISMATCH),
         };
     }

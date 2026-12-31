@@ -74,21 +74,26 @@ impl Call<'_> {
             }
             SET_THREAD => {
                 let thread = self.thread_arg(1, rights::thread::SET_TOKEN)?;
-                let new = match a {
-                    0 => None,
-                    _ => Some(self.token(a, rights::token::IMPERSONATE)?),
-                };
-                // It is for doing less than its process can, not more.
-                if let Some(new) = &new
-                    && new.level() > thread.process.level()
-                {
-                    return Err(Status::ACCESS_DENIED);
-                }
-                let old = core::mem::replace(&mut *thread.token.lock(), new);
-                drop(old);
+                self.impersonate(&thread, a)?;
             }
             _ => return Err(Status::INVALID_PARAMETER),
         }
         Ok(Status::SUCCESS)
+    }
+    /// Gives a thread some credentials, or takes them away with a zero.
+    pub fn impersonate(&self, thread: &UserThread, token: u64) -> Result {
+        let new = match token {
+            0 => None,
+            _ => Some(self.token(token, rights::token::IMPERSONATE)?),
+        };
+        // It is for doing less than its process can, not more.
+        if let Some(new) = &new
+            && new.level() > thread.process.level()
+        {
+            return Err(Status::ACCESS_DENIED);
+        }
+        let old = core::mem::replace(&mut *thread.token.lock(), new);
+        drop(old);
+        Ok(())
     }
 }

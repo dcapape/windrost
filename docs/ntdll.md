@@ -40,19 +40,12 @@ Each `Nt` function also has its `Zw` name, which is the same function and is not
 
 ## They return an error
 
-### Messages between programs: LPC, ALPC and `csrss`
+### `csrss`
 
-Windows uses these ports inside. windrost has neither the ports nor the `csrss` process.
+windrost does not have the `csrss` process.
 
-- Not supported: `NtAcceptConnectPort`, `NtCompleteConnectPort`, `NtCreatePort`,
-  `NtImpersonateClientOfPort`, `NtListenPort`, `NtReadRequestData`, `NtRegisterThreadTerminatePort`,
-  `NtReplyPort`, `NtReplyWaitReceivePort`, `NtReplyWaitReceivePortEx`, `NtRequestWaitReplyPort`,
-  `NtWriteRequestData`, `NtAlpcAcceptConnectPort`, `NtAlpcCreatePort`, `NtAlpcDisconnectPort`,
-  `NtAlpcImpersonateClientOfPort`, `NtAlpcQueryInformation`, `NtAlpcSendWaitReceivePort`,
-  `CsrClientCallServer`, `CsrClientConnectToServer`, `CsrClientThreadConnect`,
+- Not supported: `CsrClientCallServer`, `CsrClientConnectToServer`, `CsrClientThreadConnect`,
   `CsrIdentifyAlertableThread`, `CsrNewThread` and `CsrSetPriorityClass`.
-- Name not found, because no port has that name: `NtConnectPort`, `NtSecureConnectPort` and
-  `NtAlpcConnectPort`.
 
 ### Transactions
 
@@ -149,7 +142,7 @@ Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumeratePrope
 
 | Functions | Why |
 |---|---|
-| `CsrAllocateCaptureBuffer`, `CsrAllocateCapturePointer`, `CsrAllocateMessagePointer`, `CsrCaptureMessageBuffer`, `CsrCaptureMessageString`, `CsrCaptureTimeout`, `CsrFreeCaptureBuffer`, `CsrClientMaxMessage`, `CsrClientSendMessage`, `CsrpProcessCallbackRequest` | There is no `csrss` to send messages to |
+| `CsrAllocateCapturePointer`, `CsrClientMaxMessage`, `CsrClientSendMessage`, `CsrpProcessCallbackRequest` | There is no `csrss` to send messages to |
 | `RtlIsEcCode`, `RtlOpenCrossProcessEmulatorWorkConnection`, `RtlWow64PopAllCrossProcessWorkFromWorkList`, `RtlWow64PopCrossProcessWorkFromFreeList`, `RtlWow64PushCrossProcessWorkOntoFreeList`, `RtlWow64PushCrossProcessWorkOntoWorkList`, `RtlWow64RequestCrossProcessHeavyFlush`, `RtlWow64GetSharedInfoProcess` | No other processor is imitated |
 | `RtlDebugPrintTimes`, `RtlDumpResource`, `DbgPrompt` | There is no debugger |
 | `RtlFreeActivationContextStack`, `RtlFreeThreadActivationContextStack`, `RtlResetRtlTranslations`, `RtlSetUnicodeCallouts`, `LdrSetDllManifestProber` | They return nothing, and here they have nothing to do |
@@ -187,6 +180,10 @@ Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumeratePrope
 - **Events of ETW** (`EtwEventWrite` and the like) are accepted, but nothing listens to them.
 - **Memory streams** (`RtlInitMemoryStream` and the like) can only be read, and have the form that public
   headers give, because Microsoft does not document them.
+- **ALPC ports**: messages carry data and, when they arrive, the context of the client. Sections, handles
+  and security do not travel in their attributes, and `NtAlpcConnectPort` always has to wait for the
+  answer (`ALPC_MSGFLG_SYNC_REQUEST`). `NtAlpcQueryInformation` only knows the basic class. What Microsoft
+  does not document of them has not been compared with Windows.
 - **Mailslots** (`NtCreateMailslotFile`) only take messages of this computer: neither `\\*\mailslot` nor
   another computer.
 - **Several heaps**: `RtlCreateHeap` ignores the routine that asks for more memory. `RtlWalkHeap` does

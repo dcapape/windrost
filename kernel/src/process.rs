@@ -208,6 +208,8 @@ pub struct UserThread {
     pub usage: CpuUsage,
     /// Memory that is given back when the thread finishes: its stack and its TEB.
     regions: [Option<u64>; 2],
+    /// Ports that are told when it ends.
+    pub end_ports: SpinLock<Vec<Weak<crate::lpc::Port>>>,
     /// The credentials it has taken, if it does not use those of its process.
     pub token: SpinLock<Option<Arc<Token>>>,
     /// Mutexes it holds.
@@ -394,6 +396,7 @@ impl Process {
             regions,
             token: SpinLock::new(None),
             mutants: SpinLock::new(Vec::new()),
+            end_ports: SpinLock::new(Vec::new()),
             apcs: SpinLock::new(VecDeque::new()),
             apc_count: AtomicU32::new(0),
             suspended: AtomicU32::new(suspended as u32),
@@ -470,6 +473,10 @@ impl Process {
     pub fn finish(&self, status: Status) {
         if !self.ending.decide(status) {
             return;
+        }
+        // While its ports are still open.
+        for thread in scheduler::threads_of(self) {
+            crate::lpc::thread_ended(&thread);
         }
         let open = self.handles.lock().close_all();
         scheduler::interrupt(self);
@@ -832,6 +839,7 @@ pub fn exit_thread() -> ! {
         mutants.iter().for_each(|mutant| mutant.abandon());
         crate::window::thread_ended(&thread);
         crate::driver::thread_ended(&thread);
+        crate::lpc::thread_ended(&thread);
         if process.is_finished() {
             thread.doom(process.exit_status());
         } else {

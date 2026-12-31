@@ -851,24 +851,34 @@ pub unsafe extern "system" fn NtQueryKey(
     unsafe { describe_key(key, class, target, size, needed) }
 }
 
-/// `\REGISTRY\USER\S-1-5-…`.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn RtlFormatCurrentUserKeyPath(target: *mut UnicodeString) -> Status {
+/// The identifier of the user of this process.
+pub fn own_user() -> Result<Vec<u8>, Status> {
     const TOKEN_USER: u32 = 1;
     let mut token = 0_u64;
     // The address of the identifier goes at the beginning, followed by the identifier itself.
     let (mut user, mut size) = ([0_u64; 32], 0_u32);
+    // SAFETY: the pointers are valid during each call, and an identifier says how long it is.
+    unsafe {
+        NtOpenProcessToken(u64::MAX, 8, &raw mut token as u64).ok()?;
+        let (to, length) = (user.as_mut_ptr() as u64, size_of_val(&user) as u32);
+        let status = NtQueryInformationToken(token, TOKEN_USER, to, length, &raw mut size as u64);
+        crate::syscalls::NtClose(token);
+        status.ok()?;
+        let sid = user[0] as *const u8;
+        Ok(core::slice::from_raw_parts(sid, 8 + 4 * *sid.add(1) as usize).to_vec())
+    }
+}
+
+/// `\REGISTRY\USER\S-1-5-…`.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RtlFormatCurrentUserKeyPath(target: *mut UnicodeString) -> Status {
+    let user = match own_user() {
+        Ok(user) => user,
+        Err(status) => return status,
+    };
     let mut name = crate::path::unicode(&[]);
     unsafe {
-        let mut status = NtOpenProcessToken(u64::MAX, 8, &raw mut token as u64);
-        if status == Status::SUCCESS {
-            let (to, length) = (user.as_mut_ptr() as u64, size_of_val(&user) as u32);
-            status = NtQueryInformationToken(token, TOKEN_USER, to, length, &raw mut size as u64);
-            crate::syscalls::NtClose(token);
-        }
-        if status == Status::SUCCESS {
-            status = RtlConvertSidToUnicodeString(&mut name, user[0], 1);
-        }
+        let status = RtlConvertSidToUnicodeString(&mut name, user.as_ptr() as u64, 1);
         if status != Status::SUCCESS {
             return status;
         }

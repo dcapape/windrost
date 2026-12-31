@@ -1483,10 +1483,8 @@ nothing! {
     RtlIsEcCode RtlWow64PopAllCrossProcessWorkFromWorkList RtlWow64PopCrossProcessWorkFromFreeList
     RtlWow64PushCrossProcessWorkOntoFreeList RtlWow64PushCrossProcessWorkOntoWorkList
     RtlWow64RequestCrossProcessHeavyFlush
-    // There is no `csrss` to send messages to, so nothing is prepared for it either.
-    CsrAllocateCaptureBuffer CsrAllocateCapturePointer CsrAllocateMessagePointer
-    CsrCaptureMessageBuffer CsrCaptureMessageString CsrCaptureTimeout CsrFreeCaptureBuffer
-    CsrClientMaxMessage CsrClientSendMessage CsrpProcessCallbackRequest
+    // There is no `csrss` to send messages to, although messages can be prepared.
+    CsrAllocateCapturePointer CsrClientMaxMessage CsrClientSendMessage CsrpProcessCallbackRequest
 
     // They return nothing and here they have nothing to do.
     LdrSetDllManifestProber RtlDebugPrintTimes RtlDumpResource
@@ -1506,9 +1504,6 @@ answers! {
     Status::NOT_SUPPORTED => {
         CsrClientCallServer CsrClientConnectToServer CsrClientThreadConnect
         CsrIdentifyAlertableThread CsrNewThread CsrSetPriorityClass
-        NtAcceptConnectPort NtCompleteConnectPort NtImpersonateClientOfPort NtListenPort
-        NtReadRequestData NtRegisterThreadTerminatePort NtReplyPort NtReplyWaitReceivePort
-        NtReplyWaitReceivePortEx NtRequestWaitReplyPort NtWriteRequestData
         LdrInitShimEngineDynamic LdrSetAppCompatDllRedirectionCallback
         NtConvertBetweenAuxiliaryCounterAndPerformanceCounter
         NtGetNlsSectionPtr NtInitializeNlsFiles RtlGetLocaleFileMappingAddress

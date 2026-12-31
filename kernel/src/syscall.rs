@@ -44,6 +44,7 @@ use core::net::SocketAddr;
 const CHUNK: usize = 64 * 1024;
 
 mod debugging;
+mod lpc;
 mod mailslots;
 mod objects;
 mod pipes;
@@ -306,6 +307,7 @@ impl Call<'_> {
             syscall::OBJECT_CONTROL => self.object_control(),
             syscall::SET_CONTEXT_THREAD => self.set_thread_context(),
             syscall::ALERT_THREAD => self.alert_thread(),
+            syscall::PORT_CONTROL => self.port_control(),
             _ => Err(Status::INVALID_SYSTEM_SERVICE),
         }
     }
@@ -1904,6 +1906,14 @@ impl Call<'_> {
 
     // NtSetInformationThread(thread, class, data, size)
     fn set_thread(&self) -> Result<Status> {
+        if self.arg(1)? as u32 == nt::thread::IMPERSONATION_TOKEN {
+            let thread = self.thread_arg(0, rights::thread::SET_TOKEN)?;
+            if self.arg(3)? as u32 != 8 {
+                return Err(Status::INFO_LENGTH_MISMATCH);
+            }
+            self.impersonate(&thread, self.read(self.arg(2)?)?)?;
+            return Ok(Status::SUCCESS);
+        }
         let thread = self.thread_arg(0, rights::thread::SET_LIMITED)?;
         match self.arg(1)? as u32 {
             nt::thread::AFFINITY => {

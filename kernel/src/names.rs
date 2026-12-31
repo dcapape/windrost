@@ -7,8 +7,10 @@
 
 use crate::debug::DebugObject;
 use crate::fs;
+use crate::lpc;
 use crate::object::{self, Object};
 use crate::process::UserThread;
+use crate::scheduler;
 use crate::security;
 use crate::sync::Mutex;
 use crate::wait::{self, Event, Waitable};
@@ -555,6 +557,11 @@ pub fn create(wanted: u32, path: Option<&str>, data: &[u8]) -> Result<Object, St
         kind::DEBUG => {
             let ends_with_it = data.first() == Some(&1);
             DebugObject::new(ends_with_it)
+        }
+        kind::PORT => {
+            let largest = data.first_chunk().map(|&bytes| u32::from_le_bytes(bytes));
+            let thread = scheduler::current_thread().ok_or(Status::INVALID_PARAMETER)?;
+            lpc::listen(&thread.process, largest.ok_or(Status::INVALID_PARAMETER)?)
         }
         _ => return Err(Status::INVALID_PARAMETER),
     };

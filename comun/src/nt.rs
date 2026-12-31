@@ -145,6 +145,8 @@ pub mod syscall {
     pub const OBJECT_CONTROL: u32 = 152;
     pub const SET_CONTEXT_THREAD: u32 = 153;
     pub const ALERT_THREAD: u32 = 154;
+    /// (operation of `lpc::operation`, port, *structure)
+    pub const PORT_CONTROL: u32 = 155;
 
     // Bluetooth. On Windows, also requests to its driver.
     pub const CONTROL_BLUETOOTH: u32 = 99;
@@ -394,6 +396,8 @@ pub mod object {
     pub const MAILSLOT_SENDER: u32 = 13;
     /// Its data is a byte: whether what is being debugged ends with it.
     pub const DEBUG: u32 = 14;
+    /// Its data is the largest message, in four bytes.
+    pub const PORT: u32 = 15;
     /// Attribute of `ObjectAttributes`: child processes receive it.
     pub const INHERIT: u32 = 2;
 }
@@ -2017,6 +2021,7 @@ pub mod thread {
     pub const LOWEST_PRIORITY: i32 = -16;
     pub const HIGHEST_PRIORITY: i32 = 16;
     pub const AFFINITY: u32 = 4;
+    pub const IMPERSONATION_TOKEN: u32 = 5;
 }
 
 /// There is only one session, that of whoever uses the machine.

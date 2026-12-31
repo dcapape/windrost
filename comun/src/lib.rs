@@ -15,6 +15,7 @@ pub mod keeper;
 pub mod keyboard;
 pub mod language;
 pub mod libraries;
+pub mod lpc;
 pub mod mouse;
 pub mod nation;
 pub mod nt;

@@ -30,6 +30,7 @@ mod keys;
 mod links;
 mod loader;
 mod locks;
+mod lpc;
 mod misc;
 mod more;
 mod names;
@@ -188,7 +189,7 @@ zw! {
     "RecoverResourceManager" "RecoverTransactionManager" "RegisterProtocolAddressInformation"
     "RegisterThreadTerminatePort" "ReleaseKeyedEvent" "ReleaseMutant" "ReleaseSemaphore"
     "RemoveIoCompletion" "RemoveIoCompletionEx" "RemoveProcessDebug" "RenameKey"
-    "RenameTransactionManager" "ReplaceKey" "ReplyPort" "ReplyWaitReceivePort"
+    "RenameTransactionManager" "ReplaceKey" "ReplyPort" "RequestPort" "ReplyWaitReceivePort"
     "ReplyWaitReceivePortEx" "RequestWaitReplyPort" "ResetEvent" "ResetWriteWatch" "RestoreKey"
     "ResumeProcess" "ResumeThread" "RollbackComplete" "RollbackEnlistment"
     "RollbackRegistryTransaction" "RollbackTransaction" "RollforwardTransactionManager" "SaveKey"

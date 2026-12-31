@@ -83,7 +83,7 @@ const UNPUBLISHED: &str = "
     NtQueryLicenseValue NtQuerySystemEnvironmentValue NtQuerySystemEnvironmentValueEx
     NtQuerySystemInformationEx NtQueueApcThreadEx NtQueueApcThreadEx2 NtRaiseHardError
     NtReadFileScatter NtReadRequestData NtRegisterThreadTerminatePort NtReleaseKeyedEvent
-    NtRemoveIoCompletion NtRemoveProcessDebug NtReplaceKey NtReplyPort NtReplyWaitReceivePort
+    NtRemoveIoCompletion NtRemoveProcessDebug NtReplaceKey NtRequestPort NtReplyPort NtReplyWaitReceivePort
     NtReplyWaitReceivePortEx NtRequestWaitReplyPort NtResetWriteWatch NtSetContextThread
     NtSetDebugFilterState NtSetDefaultLocale NtSetDefaultUILanguage NtSetEventBoostPriority
     NtSetInformationDebugObject NtSetInformationObject NtSetIntervalProfile NtSetLdtEntries
@@ -390,6 +390,8 @@ mod hives;
 mod memory;
 #[path = "nativas/names.rs"]
 mod names;
+#[path = "nativas/ports.rs"]
+mod ports;
 #[path = "nativas/rights.rs"]
 mod rights;
 #[path = "nativas/slots.rs"]
@@ -3137,6 +3139,12 @@ extern "system" fn inicio() -> ! {
     if asks("depurado") {
         debugger::be_debugged();
     }
+    if asks("cliente") {
+        // SAFETY: it uses nothing that it is given.
+        let code = unsafe { ports::client(0) };
+        // SAFETY: it has no requirements.
+        unsafe { ExitProcess(code + WRONG.load(Relaxed)) };
+    }
     if asks("espera") {
         debugger::wait_forever();
     }
@@ -3152,7 +3160,7 @@ extern "system" fn inicio() -> ! {
         }
     }
     say!("{count} funciones");
-    let tests: [(&str, fn()); 43] = [
+    let tests: [(&str, fn()); 46] = [
         ("mapas de bits", bitmaps),
         ("textos", texts),
         ("fechas", dates),
@@ -3192,6 +3200,9 @@ extern "system" fn inicio() -> ! {
         ("tabla de recursos", memory::resources),
         ("cerrojos", memory::locks),
         ("buzones", slots::all),
+        ("puertos", ports::lpc),
+        ("puertos ALPC", ports::alpc),
+        ("copias para csrss", ports::captures),
         ("otros hilos", debugger::threads),
         ("depurar", debugger::whole),
         ("lo que tiene otro programa", debugger::inspection),

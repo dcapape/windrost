@@ -214,17 +214,12 @@ answers! {
     }
     // What only a Windows with 32-bit programs has.
     Status(0xC000_0002) => { RtlWow64EnableFsRedirection RtlWow64EnableFsRedirectionEx }
-    Status::OBJECT_NAME_NOT_FOUND => {
-        NtAlpcConnectPort NtConnectPort NtSecureConnectPort
-    }
     Status::NOT_SUPPORTED => {
         NtCreateTransaction NtCommitTransaction NtRollbackTransaction NtPowerInformation
-        NtAlpcAcceptConnectPort NtAlpcCreatePort NtAlpcDisconnectPort NtAlpcQueryInformation
-        NtAlpcImpersonateClientOfPort NtAlpcSendWaitReceivePort
         NtQueryWnfStateData NtUpdateWnfStateData
         RtlSubscribeWnfStateChangeNotification
         RtlUnsubscribeWnfStateChangeNotification
-        NtSetLdtEntries NtCreatePort NtCreateLowBoxToken
+        NtSetLdtEntries NtCreateLowBoxToken
 
         NtManagePartition
         // Transactions, on disk and in the registry: as those of `kernel32`.
