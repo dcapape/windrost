@@ -64,6 +64,7 @@ dev/i2c/i2c_bitbang.c dev/pci/drm/drm_drv.c
 RENAMED = {
     "subr_prf": ["printf", "vprintf", "panic", "__assert"],
     "bus_space": ["bus_space_map", "bus_space_unmap"],
+    "amdgpu_drv": ["drm_client_setup"],
 }
 
 # Cards and parts that are left out: those of other makers, very old ones, and tests.
@@ -199,7 +200,8 @@ struct cpu_info *port_curcpu(void);
         if words[:1] == ["file"] and not re.search(LEFT_OUT, " ".join(words[1:])):
             files.append(f"{system}/{words[1]}")
     files += [f"{here}/port.c", f"{here}/driver.c",
-              f"{here}/program.c", f"{here}/pretend.c"]
+              f"{here}/program.c", f"{here}/pretend.c",
+              f"{here}/screen.c", f"{here}/pretend_screen.c"]
 
     # What nobody should call: if someone does, it says what it is.
     missing = """

@@ -25,6 +25,7 @@
 #include <linux/dma-fence.h>
 #include <linux/dma-fence-chain.h>
 #include <linux/highmem.h>
+#include <linux/iosys-map.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
 
@@ -110,8 +111,28 @@ pretend_mmap(struct drm_gem_object *base, vm_prot_t protection, voff_t offset, v
 	return 0;
 }
 
+static int
+pretend_vmap(struct drm_gem_object *base, struct iosys_map *map)
+{
+	struct pretend_object *object = to_pretend(base);
+	void *address = vmap(object->pages, atop(base->size), 0, PAGE_KERNEL);
+
+	if (address == NULL)
+		return -ENOMEM;
+	iosys_map_set_vaddr(map, address);
+	return 0;
+}
+
+static void
+pretend_vunmap(struct drm_gem_object *base, struct iosys_map *map)
+{
+	vunmap(map->vaddr, base->size);
+}
+
 static const struct drm_gem_object_funcs pretend_functions = {
 	.free = pretend_free,
+	.vmap = pretend_vmap,
+	.vunmap = pretend_vunmap,
 	.mmap = pretend_mmap,
 	.vm_ops = &pretend_pager,
 };
@@ -144,6 +165,16 @@ create(struct drm_device *dev, struct drm_file *file, u64 size, u32 *handle)
 out:
 	drm_gem_object_put(&object->base);
 	return error;
+}
+
+/* What the kernel asks for to draw on the screen. */
+static int
+create_dumb(struct drm_file *file, struct drm_device *dev, struct drm_mode_create_dumb *request)
+{
+	/* Lines longer than what is seen, as those of the real one are. */
+	request->pitch = roundup(request->width * request->bpp / 8, 256) + 256;
+	request->size = round_page((u64)request->pitch * request->height);
+	return create(dev, file, request->size, &request->handle);
 }
 
 /* Where its memory is mapped from. */
@@ -473,9 +504,10 @@ static const struct drm_ioctl_desc pretend_calls[] = {
 	CALL(FIRST + 2, struct pretend_look, pretend_look),
 };
 
-static const struct drm_driver pretend_driver = {
+static struct drm_driver pretend_driver = {
 	.driver_features = DRIVER_GEM | DRIVER_RENDER | DRIVER_SYNCOBJ | DRIVER_SYNCOBJ_TIMELINE,
 	.mmap = drm_gem_mmap,
+	.dumb_create = create_dumb,
 	.ioctls = pretend_calls,
 	.num_ioctls = nitems(pretend_calls),
 	/* RADV only starts with this name and these numbers. */
@@ -488,7 +520,7 @@ static const struct drm_driver pretend_driver = {
 extern struct cfdriver drm_cd;
 
 int
-pretend_card(void)
+pretend_card(int with_screen)
 {
 	static struct device parent = { .dv_xname = "pretend0" };
 	struct drm_device *dev;
@@ -496,14 +528,20 @@ pretend_card(void)
 
 	if (!port_enter("pretend"))
 		return EBUSY;
-	drm_attach_platform((struct drm_driver *)&pretend_driver, X86_BUS_SPACE_MEM,
+	if (with_screen)
+		pretend_driver.driver_features |= DRIVER_MODESET | DRIVER_ATOMIC;
+	drm_attach_platform(&pretend_driver, X86_BUS_SPACE_MEM,
 	    &pci_bus_dma_tag, &parent, NULL);
 	dev = ((struct drm_softc *)drm_cd.cd_devs[0])->sc_drm;
-	/* It has no screens: it is only registered so that it can be opened. */
 	if (dev->dev_private == NULL)
 		error = ENXIO;
-	else
+	if (error == 0 && with_screen)
+		error = -pretend_screen(dev);
+	/* So that it can be opened. */
+	if (error == 0)
 		error = -drm_dev_register(dev, 0);
+	if (error == 0 && with_screen)
+		error = screen_start(dev);
 	port_leave();
 	return error;
 }

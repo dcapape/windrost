@@ -243,10 +243,12 @@ The driver is the one of Linux: `amdgpu` in the kernel and RADV, from Mesa, in t
 - `mesa/libdrm` is the part of libdrm that talks to the system, and `mesa/radv.patch`, what changes in RADV:
   `vulkan_radeon.dll`.
 
-The driver only starts with the option `radeon`. `cargo xtask build --memory --radeon` makes an ISO for a
+The driver only starts with the option `radeon`, and it only draws. With `radeon-screen` too, the screen is also
+its own (`amdgpu/screen.c`): it can change its size. `cargo xtask build --memory --radeon` makes an ISO for a
 real computer with it, `target/windrost-radeon.iso`: as the one of `--memory`, it touches no disk. The card
 starts once the records are being saved, so they say how far it got even if the computer hangs. Then
-`C:\Pruebas\vulkan.exe` and `C:\Pruebas\direct3d.exe` draw with it.
+`C:\Pruebas\vulkan.exe` and `C:\Pruebas\direct3d.exe` draw with it. When starting, it asks whether the card only
+draws, which is what it does if nobody answers, or has the screen too, or is not touched.
 
 > [!WARNING]
 > No virtual machine has an AMD card, and this has never been tried on a real one. If it fails, the
@@ -256,12 +258,12 @@ The card saves power by itself, as in Linux. Before turning off or restarting, o
 left at rest for the next system, and it is waited for five seconds at most.
 
 The window takes each image from the memory that it shares with the card, and from there it goes to the
-kernel and to the screen. The screen is not the driver's yet: it cannot change its mode, nor show an image
-without copying it.
+kernel and to the screen. Even when the screen is the driver's, an image cannot be shown without copying it.
 
 With `radeon=pretend` there is a card made only of memory instead (`amdgpu/pretend.c`). It answers what the
 Radeon of a Ryzen 6000 would, so RADV, DXVK and vkd3d-proton work with it, but it draws nothing: what is
-drawn stays black. `prueba=radeon` checks the layer below. `cargo xtask test radeon-layer radeon-programs`
+drawn stays black. With `radeon-screen` it has a screen too (`amdgpu/pretend_screen.c`), which is seen, and
+`cargo xtask test radeon-screen` changes its mode. `prueba=radeon` checks the layer below. `cargo xtask test radeon-layer radeon-programs`
 runs both, and `cargo xtask build --tests` makes `windrost-test-radeon.iso` and `windrost-test-drm.iso`.
 
 ### Comparing with Windows

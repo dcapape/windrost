@@ -186,9 +186,10 @@ knows(unsigned int id)
 static struct device *card;
 
 static int
-attach(unsigned int place)
+attach(unsigned int place, int with_screen)
 {
 	struct pci_attach_args pa;
+	int error;
 
 	if (card != NULL || !port_enter("amdgpu"))
 		return EBUSY;
@@ -203,15 +204,19 @@ attach(unsigned int place)
 	bus.sc_bridgetag = pa.pa_bridgetag = find_bridge(pa.pa_bus);
 	LIST_INIT(&bus.sc_devs);
 
-	/* The screen stays as the bootloader leaves it: only drawing. */
-	amdgpu_dc = 0;
+	/* Otherwise the screen stays as the bootloader leaves it: only drawing. */
+	amdgpu_dc = with_screen;
 
 	card = add_device(&amdgpu_cd, "amdgpu0", amdgpu_ca.ca_devsize);
 	card->dv_parent = &bus.sc_dev;
 	(*amdgpu_ca.ca_attach)(&bus.sc_dev, card, &pa);
-	port_leave();
 	/* It does not say so in any other way. */
-	return ((struct amdgpu_device *)card)->ddev.registered ? 0 : EIO;
+	error = ((struct amdgpu_device *)card)->ddev.registered ? 0 : EIO;
+	/* Without screens it still draws. */
+	if (error == 0 && with_screen)
+		(void)screen_start(&((struct amdgpu_device *)card)->ddev);
+	port_leave();
+	return error;
 }
 
 /* What Linux does in `amdgpu_pci_shutdown`, so that the next system finds the card at rest. */
@@ -522,7 +527,7 @@ check_start(void)
 	pretend.listen = pretend_listen;
 	pretend.vfct = NULL;
 	host = &pretend;
-	error = attach(PRETEND_PLACE);
+	error = attach(PRETEND_PLACE, 0);
 	host = real;
 	printf("driver: the pretend card ends with %d\n", error);
 	CHECK(error != 0);
@@ -555,6 +560,8 @@ __attribute__((used)) const struct driver mios_driver = {
 	.attach = attach,
 	.pretend = pretend_card,
 	.stop = stop,
+	.sizes = screen_sizes,
+	.resize = screen_set,
 	.open = program_open,
 	.close = program_close,
 	.control = program_control,

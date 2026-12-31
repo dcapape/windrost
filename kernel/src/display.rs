@@ -10,7 +10,7 @@ use crate::desktop::Canvas;
 use crate::memory::paging::{self, NO_EXECUTE, WRITE, WRITE_COMBINING};
 use crate::memory::{DISPLAY_BASE, PAGE_SIZE, frames};
 use crate::sync::Mutex;
-use crate::{console, kept, limine, window};
+use crate::{console, desktop, kept, limine, println, radeon, window};
 use alloc::vec::Vec;
 use comun::nt::Status;
 use comun::window::{DisplayColors, DisplayMode, display};
@@ -130,6 +130,8 @@ struct Display {
     followed: Option<DisplayMode>,
     /// What the card has, or zero if it cannot change its mode.
     memory: u64,
+    /// It is the driver of the graphics card that changes it.
+    is_of_driver: bool,
     colors: DisplayColors,
     /// What programs ask for with `SetDeviceGammaRamp`.
     ramp: Option<Vec<u16>>,
@@ -143,6 +145,7 @@ static DISPLAY: Mutex<Display> = Mutex::new(Display {
     chosen: DisplayMode::NONE,
     followed: None,
     memory: 0,
+    is_of_driver: false,
     colors: DisplayColors::PLAIN,
     ramp: None,
     borrower: None,
@@ -174,7 +177,9 @@ fn find_card() -> Option<(u64, u64)> {
 pub fn init(width: u32, height: u32) -> core::result::Result<(), crate::memory::OutOfMemory> {
     let mut sizes = Vec::from([(width, height)]);
     let mut memory = 0;
-    if let Some((physical, size)) = find_card() {
+    // The driver of the graphics card will change it.
+    let card = find_card().filter(|_| !limine::has(radeon::SCREEN));
+    if let Some((physical, size)) = card {
         for offset in (0..size).step_by(PAGE_SIZE as usize) {
             paging::map(
                 paging::current_root(),
@@ -207,6 +212,10 @@ pub fn restore() {
         return;
     };
     *ON_DISK.lock() = Some((mode, colors));
+    if limine::has(radeon::SCREEN) {
+        // `take_over` will set it: the driver that can do it has not started yet.
+        DISPLAY.lock().chosen = mode;
+    }
     _ = set_colors(colors);
     // The card may be another one, without that mode.
     let mut display = DISPLAY.lock();
@@ -264,13 +273,22 @@ impl Display {
         if mode == self.mode {
             return Ok(());
         }
+        self.set(mode, self.mode.unturned())
+    }
+
+    /// Sets that mode, when the size of the card is `old`.
+    fn set(&mut self, mode: DisplayMode, old: (u32, u32)) -> Result {
         // The canvas and the console need as much as the screen, and the old ones are still there.
         let bytes = mode.width as u64 * mode.height as u64 * 4;
         if frames::stats().0 as u64 * PAGE_SIZE < bytes * 3 {
             return Err(Status::NO_MEMORY);
         }
-        let old = self.mode.unturned();
         let (width, height) = mode.unturned();
+        let is_of_driver = self.is_of_driver;
+        let set_card = |width, height| match is_of_driver {
+            true => radeon::resize_screen(width, height).ok_or(Status::NOT_SUPPORTED),
+            false => set_card(width, height),
+        };
         window::change_canvas(|canvas| {
             if (width, height) != old {
                 set_lines(&set_card(width, height).or_else(|error| {
@@ -335,6 +353,49 @@ fn set_card(width: u32, height: u32) -> Result<Lines> {
         height,
         pitch: line as usize * 4,
     })
+}
+
+/// The screen passes from the bootloader to the driver of the graphics card, which has just started, with
+/// the mode that was chosen if it can have it. If it fails, it stays as it was.
+pub fn take_over() {
+    const NOTHING: (u32, u32) = (0, 0);
+    let mut sizes = radeon::screen_sizes();
+    let Some(&(width, height)) = sizes.first() else {
+        println!("Radeon: no hay ninguna pantalla");
+        return;
+    };
+    if desktop::shifts() != [16, 8, 0] || !desktop::is_ready() {
+        println!("Radeon: la pantalla se queda como estaba");
+        return;
+    }
+    let preferred = DisplayMode {
+        width,
+        height,
+        turn: 0,
+    };
+    sizes.sort();
+    let is_saved = ON_DISK.lock().is_some();
+    let mut display = DISPLAY.lock();
+    let before = core::mem::replace(&mut display.sizes, sizes);
+    display.is_of_driver = true;
+    display.followed = None;
+    let has = |mode: &DisplayMode| display.has(mode);
+    let saved = is_saved.then_some(display.chosen);
+    let mode = saved.filter(has).unwrap_or(preferred);
+    if display.set(mode, NOTHING).is_err() {
+        display.sizes = before;
+        display.is_of_driver = false;
+        println!("Radeon: la pantalla no cambia");
+        return;
+    }
+    display.memory = 0;
+    display.chosen = mode;
+    let count = display.sizes.len();
+    drop(display);
+    println!(
+        "Radeon: pantalla de {}x{}, {count} tamaños",
+        mode.width, mode.height
+    );
 }
 
 /// The first one, before there is anything else.

@@ -6,6 +6,7 @@
 
 use crate::arch::pci::{self, Device};
 use crate::arch::{cpu, messages, processor};
+use crate::display::{self, Lines};
 use crate::memory::paging::{self, NO_CACHE, NO_EXECUTE, WRITE, WRITE_COMBINING};
 use crate::memory::{OutOfMemory, PAGE_SIZE, RADEON_BASE, STACKS_BASE, frames, phys_to_virt};
 use crate::scheduler::{self, NORMAL, WaitFor};
@@ -21,7 +22,7 @@ use core::ffi::{CStr, c_char, c_int, c_uint, c_ulong, c_void};
 use core::slice;
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
-const VERSION: u64 = 3;
+const VERSION: u64 = 4;
 /// How the folder of its files is called, which is that of Linux.
 const MAKER: &str = "amdgpu";
 const FILE: &str = "amdgpu.elf";
@@ -29,6 +30,8 @@ const FILE: &str = "amdgpu.elf";
 pub const ALLOWED: &str = "radeon";
 /// The driver with a card made only of memory, for the checks.
 pub const PRETEND: &str = "radeon=pretend";
+/// With either of them, the screen is also of the driver. Otherwise it stays as the bootloader leaves it.
+pub const SCREEN: &str = "radeon-screen";
 pub const TEST: &str = "prueba=radeon";
 
 const NOTHING: u64 = u64::MAX;
@@ -42,6 +45,7 @@ struct Host {
     vfct: *const u8,
     screen: u64,
     screen_size: u64,
+    screen_pitch: u64,
     print: extern "C" fn(*const u8, c_ulong),
     panic: extern "C" fn(*const u8, c_ulong) -> !,
     allocate: extern "C" fn(c_ulong) -> *mut u8,
@@ -86,8 +90,10 @@ pub struct Driver {
     tick: extern "C" fn(),
     test: extern "C" fn() -> c_int,
     knows: extern "C" fn(c_uint) -> c_int,
-    attach: extern "C" fn(c_uint) -> c_int,
-    pretend: extern "C" fn() -> c_int,
+    attach: extern "C" fn(c_uint, c_int) -> c_int,
+    pretend: extern "C" fn(c_int) -> c_int,
+    sizes: extern "C" fn(*mut [c_uint; 2], c_uint) -> c_uint,
+    resize: extern "C" fn(c_uint, c_uint, *mut u64, *mut c_uint) -> c_int,
     stop: extern "C" fn(),
     pub open: extern "C" fn(c_uint) -> c_uint,
     pub close: extern "C" fn(c_uint),
@@ -118,7 +124,7 @@ pub fn ready() -> Option<&'static Driver> {
 /// the record says where.
 pub fn init() {
     if limine::has(PRETEND) {
-        let failed = load().map(|driver| (driver.pretend)());
+        let failed = load().map(|driver| (driver.pretend)(with_screen()));
         show_text();
         assert_eq!(failed, Ok(0), "la tarjeta fingida no arranca");
         start_programs();
@@ -152,7 +158,7 @@ fn start(card: Device) {
         Ok(driver) if (driver.knows)(card.read(0)) == 0 => {
             println!("Radeon: el controlador no conoce esta tarjeta");
         }
-        Ok(driver) => match (driver.attach)(card.number()) {
+        Ok(driver) => match (driver.attach)(card.number(), with_screen()) {
             0 => {
                 println!("Radeon: en marcha");
                 start_programs();
@@ -164,7 +170,36 @@ fn start(card: Device) {
     show_text();
 }
 
+fn with_screen() -> c_int {
+    limine::has(SCREEN) as c_int
+}
+
+/// The sizes that the screen can have, with the one it prefers first. None if it is not of the driver.
+pub fn screen_sizes() -> Vec<(u32, u32)> {
+    let mut sizes = [[0; 2]; 64];
+    let count = driver().map_or(0, |driver| {
+        (driver.sizes)(sizes.as_mut_ptr(), sizes.len() as c_uint)
+    });
+    let found = sizes[..count as usize].iter();
+    found.map(|&[width, height]| (width, height)).collect()
+}
+
+/// Changes the size of the screen. What there was before is no longer there, unless it fails.
+pub fn resize_screen(width: u32, height: u32) -> Option<Lines> {
+    let (mut address, mut pitch) = (0, 0);
+    let error = (driver()?.resize)(width, height, &mut address, &mut pitch);
+    (error == 0).then_some(Lines {
+        address: address as *mut u8,
+        width,
+        height,
+        pitch: pitch as usize,
+    })
+}
+
 fn start_programs() {
+    if with_screen() != 0 {
+        display::take_over();
+    }
     match drm::init() {
         Ok(()) => READY.store(true, Ordering::Release),
         Err(OutOfMemory) => println!("Radeon: no hay memoria para los programas"),
@@ -301,9 +336,13 @@ fn host() -> Host {
     let direct = phys_to_virt::<u8>(0) as u64;
     let screen = limine::framebuffer().map(|screen| {
         let start = paging::translate(paging::current_root(), screen.address as u64);
-        (start.unwrap_or(0), screen.pitch * screen.height)
+        (
+            start.unwrap_or(0),
+            screen.pitch * screen.height,
+            screen.pitch,
+        )
     });
-    let (screen, screen_size) = screen.unwrap_or((0, 0));
+    let (screen, screen_size, screen_pitch) = screen.unwrap_or((0, 0, 0));
     Host {
         version: VERSION,
         direct,
@@ -311,6 +350,7 @@ fn host() -> Host {
         vfct: power::table(b"VFCT").map_or(core::ptr::null(), <[u8]>::as_ptr),
         screen,
         screen_size,
+        screen_pitch,
         print,
         panic: fail,
         allocate,

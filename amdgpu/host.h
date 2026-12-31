@@ -5,7 +5,7 @@
 #ifndef MIOS_HOST_H
 #define MIOS_HOST_H
 
-#define HOST_VERSION 3
+#define HOST_VERSION 4
 
 #define HOST_WRITE 1
 #define HOST_NO_CACHE 2
@@ -30,6 +30,8 @@ struct host {
 	const void *vfct;
 	/* The memory of the screen, which must stay as it is. */
 	unsigned long long screen, screen_size;
+	/* The bytes of each of its lines. */
+	unsigned long long screen_pitch;
 
 	void (*print)(const char *, unsigned long);
 	void (*panic)(const char *, unsigned long) __attribute__((noreturn));
@@ -91,10 +93,17 @@ struct driver {
 	int (*test)(void);
 	/* Whether it knows the card with that maker and model. */
 	int (*knows)(unsigned int);
-	/* Starts the card in that place of PCI. Zero if it works. */
-	int (*attach)(unsigned int);
+	/* Starts the card in that place of PCI. Zero if it works. Without `with_screen`, the screen stays as
+	   the bootloader leaves it, and it only draws. */
+	int (*attach)(unsigned int, int with_screen);
 	/* Instead of a card, one made only of memory. */
-	int (*pretend)(void);
+	int (*pretend)(int with_screen);
+	/* The widths and heights that the screen can have, with the one it prefers first, and how many there
+	   are: none if the screen is not of the driver. */
+	unsigned int (*sizes)(unsigned int (*)[2], unsigned int);
+	/* Changes the size. Gives where to draw, 32 bits for each pixel with blue first, and the bytes of each
+	   line. What it gave before is no longer there, unless it fails: then nothing changes. */
+	int (*resize)(unsigned int, unsigned int, unsigned long long *, unsigned int *);
 	/* Leaves the card at rest, before turning off or restarting. It cannot be used afterwards. */
 	void (*stop)(void);
 

@@ -249,13 +249,14 @@ pub const RECORDS: &str = "records=";
 /// The first sound card is discarded as if it only had the output of the screen, and it is started again
 /// as if it were another one.
 pub const TWO_CARDS: &str = "two-cards";
-const OPTIONS: [&str; 6] = [
+const OPTIONS: [&str; 7] = [
     IN_MEMORY,
     WITHOUT_PIT,
     REPORT,
     TWO_CARDS,
     radeon::ALLOWED,
     radeon::PRETEND,
+    radeon::SCREEN,
 ];
 
 /// Whether it has been started with one of the `OPTIONS`, which go before what to run.

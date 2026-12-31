@@ -624,6 +624,8 @@ const GRAPHICS_CARD: &str = "graphics-card";
 const RADEON_LAYER: &str = "radeon-layer";
 /// What the programs see of a pretend Radeon.
 const RADEON_PROGRAMS: &str = "radeon-programs";
+/// Changing the mode of the screen of one.
+const RADEON_SCREEN: &str = "radeon-screen";
 const OPENGL: &str = "opengl";
 
 /// Those tests, what has to be heard in each one, and how much it can be off.
@@ -731,7 +733,7 @@ fn sound_folder(folder: &Path, name: &str) -> PathBuf {
 const STRESS: [&str; 2] = ["bios-stress", "efi-stress"];
 
 /// Tests in which windrost restarts and then shuts itself down.
-const SHUTDOWN: [&str; 18] = [
+const SHUTDOWN: [&str; 19] = [
     OLD_DISK,
     "bios-shutdown",
     "efi-shutdown",
@@ -740,6 +742,7 @@ const SHUTDOWN: [&str; 18] = [
     TIME_SYNC,
     SETTINGS_SOUND,
     SETTINGS_DISPLAY,
+    RADEON_SCREEN,
     SETTINGS_KEYBOARD,
     SETTINGS_MOUSE,
     SETTINGS_MEMORY,
@@ -1865,7 +1868,7 @@ fn build_in_memory(with_radeon: bool) -> Result<PathBuf> {
         if radeon()?.is_empty() || components::radv().is_none() {
             return Err("the drivers are not built: see docs/development.md".into());
         }
-        options += " radeon";
+        options += WITH_RADEON;
         "windrost-radeon.iso"
     } else {
         build.remove_tests();
@@ -1995,6 +1998,31 @@ fn packs(files: &[Installed]) -> Vec<Vec<u8>> {
     groups.into_iter().map(pack).collect()
 }
 
+/// The option of the ISO that starts the Radeon of a real computer. It is the last one.
+const WITH_RADEON: &str = " radeon";
+
+/// How far the driver of the Radeon goes is chosen when starting: the same USB stick is good for all of it.
+/// The menu has no accents.
+fn with_menu(config: &str) -> String {
+    const ENTRY: &str = "/windrost\n";
+    const CHOICES: [(&str, &str); 3] = [
+        ("windrost: la Radeon solo dibuja", WITH_RADEON),
+        (
+            "windrost: la Radeon dibuja y lleva la pantalla",
+            " radeon radeon-screen",
+        ),
+        ("windrost: sin tocar la Radeon", ""),
+    ];
+    let (_, entry) = config.split_once(ENTRY).expect("the entry of limine.conf");
+    let entries = CHOICES.map(|(name, options)| {
+        format!(
+            "/{name}\n{}",
+            entry.replacen(&format!("{WITH_RADEON}\n"), &format!("{options}\n"), 1)
+        )
+    });
+    format!("timeout: 20\n\n{}", entries.join("\n"))
+}
+
 fn write_iso(iso: &Path, build: &Build, command_line: &str) -> Result {
     let limine = root().join("third_party/limine");
     if !limine.exists() {
@@ -2019,6 +2047,9 @@ fn write_iso(iso: &Path, build: &Build, command_line: &str) -> Result {
         let path = format!("boot/archivos/{index}");
         config += &format!("    module_path: boot():/{path}\n");
         image.add(&path, pack);
+    }
+    if command_line.ends_with(WITH_RADEON) {
+        config = with_menu(&config);
     }
     image.add("boot/kernel.elf", build.kernel.clone());
     image.add("boot/limine/limine.conf", config.into_bytes());
@@ -2167,7 +2198,70 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 164] = [
+/// What `settings_display.exe` asks for, and what it says.
+const DISPLAY_PHOTOS: &[(&str, &str)] = &[
+    ("foto: pequeña.", "<foto display-small>"),
+    ("foto: rampa.", "<foto display-ramp>"),
+    ("foto: pantalla.", "<foto display-page>"),
+    ("foto: elegida.", "<foto display-chosen>"),
+    ("foto: de lado.", "<foto display-turned>"),
+    ("foto: brillo.", "<foto display-dark>"),
+    ("foto: cálida.", "<foto display-warm>"),
+    ("foto: tono.", "<foto display-tint>"),
+    ("cierra la ventana.", "<alt+f4>"),
+    ("foto: reinicio.", "<foto display-kept>"),
+];
+const DISPLAY_OUTPUT: &[&str] = &[
+    "modo: 1024x768, 32 bits, giro 0, (1024, 768)",
+    "modos: true, true, true",
+    "uno que no hay: -2",
+    "solo probar: 0, 1024x768, 32 bits, giro 0, (1024, 768)",
+    "cambiar: 0, 800x600, 32 bits, giro 0, (800, 600)",
+    "volver: 0, 1024x768, 32 bits, giro 0, (1024, 768)",
+    "juego: 0, 640x480, 32 bits, giro 0, (640, 480)",
+    "al acabar el juego: true, 1024x768, 32 bits, giro 0, (1024, 768)",
+    "rampa: [0, 32896, 65535]",
+    "otra: true, true",
+    "la barra: true",
+    "resoluciones: true",
+    "orientaciones: 4",
+    "frecuencia: 60 Hz",
+    "escala: 100 %",
+    "elegida: true",
+    "pregunta: true",
+    "deshecha: true",
+    "sin pregunta: true",
+    "otra: true",
+    "a los 8 s: (800, 600)",
+    "sola: true",
+    "de lado: true",
+    "giro: 768x1024, 32 bits, giro 1, (768, 1024)",
+    "derecha: true",
+    "otra vez: true",
+    "conservada: true",
+    "brillo: true",
+    "escrito: true",
+    "todo el brillo: 100",
+    "horas: 48",
+    "cálida: [1, 100]",
+    "con horario: 1",
+    "a su hora: true, 1",
+    "a mano se queda: true",
+    "se hace de día: true",
+    "se hace de noche: true",
+    "sin horario: [0, 0]",
+    "tonos: 7",
+    "menta: true",
+    "activado: true",
+    "intensidad: 100",
+    "cerrada: Some(0)",
+    "Reiniciando.",
+    "tras reiniciar: 1280x800, 32 bits, giro 0, (1280, 800)",
+    "colores: 100, 100, 1, bde8cf, 100",
+    "Apagando.",
+];
+
+const SCENARIOS: [Scenario; 165] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -5403,67 +5497,18 @@ const SCENARIOS: [Scenario; 164] = [
         command_line: r"run=C:\Pruebas\settings_display.exe",
         disk: true,
         network: false,
-        keys: &[
-            ("foto: pequeña.", "<foto display-small>"),
-            ("foto: rampa.", "<foto display-ramp>"),
-            ("foto: pantalla.", "<foto display-page>"),
-            ("foto: elegida.", "<foto display-chosen>"),
-            ("foto: de lado.", "<foto display-turned>"),
-            ("foto: brillo.", "<foto display-dark>"),
-            ("foto: cálida.", "<foto display-warm>"),
-            ("foto: tono.", "<foto display-tint>"),
-            ("cierra la ventana.", "<alt+f4>"),
-            ("foto: reinicio.", "<foto display-kept>"),
-        ],
-        expected: &[
-            "modo: 1024x768, 32 bits, giro 0, (1024, 768)",
-            "modos: true, true, true",
-            "uno que no hay: -2",
-            "solo probar: 0, 1024x768, 32 bits, giro 0, (1024, 768)",
-            "cambiar: 0, 800x600, 32 bits, giro 0, (800, 600)",
-            "volver: 0, 1024x768, 32 bits, giro 0, (1024, 768)",
-            "juego: 0, 640x480, 32 bits, giro 0, (640, 480)",
-            "al acabar el juego: true, 1024x768, 32 bits, giro 0, (1024, 768)",
-            "rampa: [0, 32896, 65535]",
-            "otra: true, true",
-            "la barra: true",
-            "resoluciones: true",
-            "orientaciones: 4",
-            "frecuencia: 60 Hz",
-            "escala: 100 %",
-            "elegida: true",
-            "pregunta: true",
-            "deshecha: true",
-            "sin pregunta: true",
-            "otra: true",
-            "a los 8 s: (800, 600)",
-            "sola: true",
-            "de lado: true",
-            "giro: 768x1024, 32 bits, giro 1, (768, 1024)",
-            "derecha: true",
-            "otra vez: true",
-            "conservada: true",
-            "brillo: true",
-            "escrito: true",
-            "todo el brillo: 100",
-            "horas: 48",
-            "cálida: [1, 100]",
-            "con horario: 1",
-            "a su hora: true, 1",
-            "a mano se queda: true",
-            "se hace de día: true",
-            "se hace de noche: true",
-            "sin horario: [0, 0]",
-            "tonos: 7",
-            "menta: true",
-            "activado: true",
-            "intensidad: 100",
-            "cerrada: Some(0)",
-            "Reiniciando.",
-            "tras reiniciar: 1280x800, 32 bits, giro 0, (1280, 800)",
-            "colores: 100, 100, 1, bde8cf, 100",
-            "Apagando.",
-        ],
+        keys: DISPLAY_PHOTOS,
+        expected: DISPLAY_OUTPUT,
+    },
+    // The same, with the screen in the hands of the driver of the Radeon, and a card made only of memory.
+    Scenario {
+        name: RADEON_SCREEN,
+        firmware: Firmware::Bios,
+        command_line: r"radeon=pretend radeon-screen run=C:\Pruebas\settings_display.exe",
+        disk: true,
+        network: false,
+        keys: DISPLAY_PHOTOS,
+        expected: DISPLAY_OUTPUT,
     },
     // The network, from the settings window and with the keyboard.
     Scenario {
@@ -5801,6 +5846,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         DESKTOP,
         DESKTOP_SETTINGS,
         SETTINGS_DISPLAY,
+        RADEON_SCREEN,
         TASKBAR_KEYBOARD,
         TASKBAR_BLUETOOTH,
         SETTINGS_TASKBAR,
@@ -5824,6 +5870,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         SETTINGS_WIFI,
         SETTINGS_SOUND,
         SETTINGS_DISPLAY,
+        RADEON_SCREEN,
         SETTINGS_KEYBOARD,
         SETTINGS_MOUSE,
         SETTINGS_MEMORY,
@@ -5870,8 +5917,8 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
             data: read(&programs_dir().join("arranque.exe"))?,
         });
     }
-    let draws_much =
-        draws || [GRAPHICS_CARD, RADEON_LAYER, RADEON_PROGRAMS].contains(&scenario.name);
+    let draws_much = draws
+        || [GRAPHICS_CARD, RADEON_LAYER, RADEON_PROGRAMS, RADEON_SCREEN].contains(&scenario.name);
     let memory = match (plays || scenario.name == OLD_DISK, draws_much) {
         (true, _) => MEMORY_MEGABYTES,
         (false, true) => DRAWING_MEMORY_MEGABYTES,

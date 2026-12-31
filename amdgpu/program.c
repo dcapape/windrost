@@ -281,12 +281,27 @@ needs_files(unsigned int number)
 	return 0;
 }
 
+/* The screen is of the kernel. */
+static int
+changes_screen(unsigned int number)
+{
+	switch (number) {
+	case DRM_IOCTL_NR(DRM_IOCTL_MODE_GETRESOURCES) ... DRM_IOCTL_NR(DRM_IOCTL_MODE_DESTROYPROPBLOB):
+	case DRM_IOCTL_NR(DRM_IOCTL_MODE_CREATE_LEASE) ... DRM_IOCTL_NR(DRM_IOCTL_MODE_REVOKE_LEASE):
+	case DRM_IOCTL_NR(DRM_IOCTL_MODE_GETFB2):
+	case DRM_IOCTL_NR(DRM_IOCTL_MODE_CLOSEFB):
+		return 1;
+	}
+	return 0;
+}
+
 int
 program_control(unsigned int file, unsigned int number, void *data, unsigned long size)
 {
 	int error;
 
-	if (number > HOST_MERGE_FILES || size > IOCPARM_MASK || needs_files(number))
+	if (number > HOST_MERGE_FILES || size > IOCPARM_MASK || needs_files(number) ||
+	    changes_screen(number))
 		return EINVAL;
 	if (!port_enter("ioctl"))
 		return EBUSY;
