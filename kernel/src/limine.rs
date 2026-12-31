@@ -1,6 +1,7 @@
 //! The part of the Limine boot protocol that the kernel uses. Specification:
 //! https://github.com/limine-bootloader/limine-protocol
 
+use crate::driver;
 use crate::memory::PAGE_SIZE;
 use core::cell::UnsafeCell;
 use core::ffi::{CStr, c_char};
@@ -248,7 +249,14 @@ pub const RECORDS: &str = "records=";
 /// The first sound card is discarded as if it only had the output of the screen, and it is started again
 /// as if it were another one.
 pub const TWO_CARDS: &str = "two-cards";
-const OPTIONS: [&str; 4] = [IN_MEMORY, WITHOUT_PIT, REPORT, TWO_CARDS];
+const OPTIONS: [&str; 6] = [
+    IN_MEMORY,
+    WITHOUT_PIT,
+    REPORT,
+    TWO_CARDS,
+    driver::ALLOWED,
+    driver::PRETEND,
+];
 
 /// Whether it has been started with one of the `OPTIONS`, which go before what to run.
 pub fn has(option: &str) -> bool {

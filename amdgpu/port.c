@@ -26,6 +26,7 @@
 #include <dev/pci/pcivar.h>
 
 #include "host.h"
+#include "program.h"
 
 void taskq_init(void);
 void x86_bus_space_init(void);
@@ -765,8 +766,15 @@ pmap_enter(pmap_t pmap, vaddr_t va, paddr_t pa, vm_prot_t prot, int flags)
 {
 	u_int kind = prot & PROT_WRITE ? HOST_WRITE : 0;
 
-	if (pmap != pmap_kernel())
-		panic("the addresses of a program are not mapped here");
+	if (pmap != pmap_kernel()) {
+		struct program_pmap *program = (struct program_pmap *)pmap;
+
+		if (pa & PMAP_WC)
+			kind |= HOST_WRITE_COMBINING;
+		else if (pa & PMAP_NOCACHE)
+			kind |= HOST_NO_CACHE;
+		return host->show(program->view, va, pa & PMAP_PA_MASK, kind) ? 0 : ENOMEM;
+	}
 	if (pa & PMAP_NOCACHE)
 		kind |= HOST_NO_CACHE;
 	else if (pa & PMAP_WC)
@@ -781,6 +789,7 @@ pmap_kenter_pa(vaddr_t va, paddr_t pa, vm_prot_t prot)
 		panic("no memory for the page tables");
 }
 
+void pmap_page_remove(struct vm_page *page) { host->hide(VM_PAGE_TO_PHYS(page)); }
 void pmap_kremove(vaddr_t va, vsize_t size) { host->unmap(va, atop(size)); }
 
 void

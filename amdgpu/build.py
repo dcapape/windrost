@@ -198,7 +198,8 @@ struct cpu_info *port_curcpu(void);
         words = line.split()
         if words[:1] == ["file"] and not re.search(LEFT_OUT, " ".join(words[1:])):
             files.append(f"{system}/{words[1]}")
-    files += [f"{here}/port.c", f"{here}/driver.c"]
+    files += [f"{here}/port.c", f"{here}/driver.c",
+              f"{here}/program.c", f"{here}/pretend.c"]
 
     # What nobody should call: if someone does, it says what it is.
     missing = """

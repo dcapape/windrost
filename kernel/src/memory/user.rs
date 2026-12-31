@@ -8,6 +8,7 @@
 
 use super::paging::{self, AWAY, COPY, DEVICE, NO_EXECUTE, PRESENT, SHARED, USER, WRITE};
 use super::{PAGE_SIZE, frames, phys_to_virt, swap};
+use crate::arch::cpu::with_user_memory;
 use crate::arch::processor;
 use crate::job::Job;
 use crate::pe::Placement;
@@ -126,7 +127,16 @@ struct Region {
     /// The shared memory it shows.
     view: Option<View>,
     /// The memory of a device it shows, which has to be there as long as it is seen.
-    device: Option<Arc<dyn Send + Sync>>,
+    device: Option<Arc<dyn Shown>>,
+}
+
+/// Memory of a device that a program sees.
+pub trait Shown: Send + Sync {
+    /// The program has touched a page that is not there. It is called without the memory of the process:
+    /// whoever can has to put it with `show_page`. False if it cannot be touched.
+    fn touch(&self, _address: u64, _writing: bool) -> Result<bool, Status> {
+        Ok(false)
+    }
 }
 
 /// A piece of a section placed in a process.
@@ -165,6 +175,8 @@ pub enum Touch {
     Overflow,
     /// It is entitled to it, but there is no memory or the disk cannot be read.
     Failed(Status),
+    /// It is of a device, which has to put the page.
+    Device(Arc<dyn Shown>),
     NotMine,
 }
 
@@ -661,13 +673,9 @@ impl AddressSpace {
         physical: u64,
         size: u64,
         kind: u64,
-        owner: Arc<dyn Send + Sync>,
+        owner: Arc<dyn Shown>,
     ) -> Result<u64, Status> {
-        let (base, size) = self.reserve(None, size)?;
-        if let Some(region) = self.regions.get_mut(&base) {
-            region.device = Some(owner);
-        }
-        self.describe(base, memory::MAPPED, memory::READ_WRITE);
+        let (base, size) = self.reserve_device(size, owner)?;
         let flags = USER | WRITE | NO_EXECUTE | SHARED | DEVICE | kind;
         for page in each_page(&(base..base + size)) {
             if let Err(error) = self.add_page(page, physical + (page - base), flags) {
@@ -676,6 +684,48 @@ impl AddressSpace {
             }
         }
         Ok(base)
+    }
+
+    /// Addresses for memory of a device, whose pages are put with `show_page`. Returns where they start
+    /// and how much there is.
+    pub fn reserve_device(
+        &mut self,
+        size: u64,
+        owner: Arc<dyn Shown>,
+    ) -> Result<(u64, u64), Status> {
+        let (base, size) = self.reserve(None, size)?;
+        if let Some(region) = self.regions.get_mut(&base) {
+            region.device = Some(owner);
+        }
+        self.describe(base, memory::MAPPED, memory::READ_WRITE);
+        Ok((base, size))
+    }
+
+    /// Puts a page of a device where `owner` is shown, if it still is.
+    pub fn show_page(
+        &mut self,
+        owner: *const (),
+        page: u64,
+        physical: u64,
+        kind: u64,
+    ) -> Result<(), Status> {
+        let device = self.region(page).and_then(|(_, r)| r.device.as_ref());
+        if !device.is_some_and(|device| Arc::as_ptr(device).cast::<()>() == owner) {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        if paging::entry(self.root, page).is_some() {
+            self.decommit(page, PAGE_SIZE)?;
+        }
+        let flags = USER | WRITE | NO_EXECUTE | SHARED | DEVICE | kind;
+        self.add_page(page, physical, flags)
+    }
+
+    /// Removes that page of a device, if it is still there.
+    pub fn hide_page(&mut self, page: u64, physical: u64) {
+        let entry = paging::entry(self.root, page);
+        if entry.is_some_and(|e| e & DEVICE != 0 && paging::address_of(e) == physical) {
+            let _ = self.decommit(page, PAGE_SIZE);
+        }
     }
 
     /// Whether it is a piece of a section, which is only removed whole and in its own way.
@@ -718,7 +768,11 @@ impl AddressSpace {
         }
         let page = address / PAGE_SIZE * PAGE_SIZE;
         let Some(entry) = paging::entry(self.root, page) else {
-            return self.touch_stack(address);
+            let device = self.region(address).and_then(|(_, r)| r.device.clone());
+            return match device {
+                Some(device) if error & EXECUTING == 0 => Touch::Device(device),
+                _ => self.touch_stack(address),
+            };
         };
         let writing = error & WRITING != 0;
         if entry & USER == 0
@@ -990,7 +1044,7 @@ impl AddressSpace {
                     return Err(Status::ACCESS_VIOLATION);
                 }
                 let count = (length - done).min((PAGE_SIZE - offset) as usize);
-                copy(current as *mut u8, done..done + count);
+                with_user_memory(|| copy(current as *mut u8, done..done + count));
                 done += count;
                 continue;
             }

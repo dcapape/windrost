@@ -68,6 +68,11 @@ system_calls! {
     #[unsafe(no_mangle)] NtCreateGpuMemory(memory: *mut u64, gpu: u64, request: *mut GpuMemory)
         = CREATE_GPU_MEMORY;
     #[unsafe(no_mangle)] NtMapGpuMemory(memory: u64, address: *mut u64) = MAP_GPU_MEMORY;
+    // The same, with the calls of the driver of Linux.
+    #[unsafe(no_mangle)] NtOpenDrm(drm: *mut u64) = OPEN_DRM;
+    #[unsafe(no_mangle)] NtControlDrm(drm: u64, number: u32, data: *mut u8, size: u32, error: *mut u32)
+        = CONTROL_DRM;
+    #[unsafe(no_mangle)] NtMapDrm(drm: u64, offset: u64, size: u64, address: *mut u64) = MAP_DRM;
     #[unsafe(no_mangle)] NtFlushVirtualMemory(process: u64, base: *mut u64, size: *mut u64, io: *mut IoStatus)
         = FLUSH_VIRTUAL_MEMORY;
     #[unsafe(no_mangle)] NtYieldExecution() = YIELD_EXECUTION;

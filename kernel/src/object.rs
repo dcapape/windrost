@@ -1,6 +1,7 @@
 //! Objects that a process accesses through a handle (`HANDLE`).
 
 use crate::console::{Pseudo, Shared};
+use crate::drm;
 use crate::fs::OpenFile;
 use crate::gpu;
 use crate::job;
@@ -61,6 +62,8 @@ pub enum Object {
     /// What is open to draw with the graphics card, and memory of it.
     Gpu(Arc<gpu::Context>),
     GpuMemory(Arc<gpu::Memory>),
+    /// The same, with the driver of the Radeon.
+    Drm(Arc<drm::File>),
 }
 
 impl Object {
@@ -81,6 +84,7 @@ impl Object {
             | Self::Recording(_)
             | Self::Gpu(_)
             | Self::GpuMemory(_)
+            | Self::Drm(_)
             | Self::PseudoConsole(_) => {
                 return Err(Status::OBJECT_TYPE_MISMATCH);
             }

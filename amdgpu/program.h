@@ -1,0 +1,31 @@
+/*
+ * The memory of a program, seen as OpenBSD sees it: only to put pages in what it has mapped.
+ */
+#ifndef MIOS_PROGRAM_H
+#define MIOS_PROGRAM_H
+
+#include <sys/param.h>
+#include <uvm/uvm_extern.h>
+
+struct program_pmap {
+	/* The first thing: from one the other is found. */
+	struct pmap pmap;
+	/* What the kernel calls it. */
+	unsigned long long view;
+};
+
+int port_enter(const char *);
+void port_leave(void);
+
+unsigned int program_open(unsigned int);
+void program_close(unsigned int);
+int program_control(unsigned int, unsigned int, void *, unsigned long);
+void *program_look(unsigned int, unsigned long long, unsigned long);
+void program_forget(void *);
+int program_fault(void *, unsigned long long, unsigned long long, unsigned long,
+    unsigned long long, unsigned long long, int);
+
+/* A card made only of memory, to check all this. Zero if it is there. */
+int pretend_card(void);
+
+#endif

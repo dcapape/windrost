@@ -148,6 +148,7 @@ pub unsafe fn enable_user_features() {
         }
         if features & 1 << 20 != 0 {
             cr4 |= CR4_SMAP;
+            SMAP.store(true, Ordering::Relaxed);
         }
         asm!("mov cr0, {}", "mov cr4, {}", in(reg) cr0, in(reg) cr4);
         enable_avx();
@@ -290,4 +291,22 @@ impl FpuState {
         // SAFETY: the same as in `restore`.
         unsafe { asm!("fxrstor64 [{}]", in(reg) &raw const *self, options(nostack)) };
     }
+}
+
+/// Whether the kernel cannot reach by mistake what is of the program.
+static SMAP: AtomicBool = AtomicBool::new(false);
+
+/// Does something with the addresses of the program, which it has to have checked before.
+pub fn with_user_memory<T>(action: impl FnOnce() -> T) -> T {
+    let closed = SMAP.load(Ordering::Relaxed);
+    if closed {
+        // SAFETY: the CPU has it, and it is only for this action.
+        unsafe { asm!("stac", options(nostack)) };
+    }
+    let result = action();
+    if closed {
+        // SAFETY: as above.
+        unsafe { asm!("clac", options(nostack)) };
+    }
+    result
 }

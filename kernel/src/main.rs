@@ -11,6 +11,7 @@ mod desktop;
 mod device;
 mod display;
 mod driver;
+mod drm;
 mod exception;
 mod firmware;
 mod fs;

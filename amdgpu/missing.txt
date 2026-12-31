@@ -6,10 +6,8 @@ reboot
 tputchar
 msgbuf_putchar
 cnputc
-uvmfault_unlockall
 uvm_obj_wire
 uvm_obj_unwire
-pmap_page_remove
 extent_alloc_subregion
 config_activate_children
 iic_exec
@@ -31,3 +29,4 @@ rasops_getchar
 wsdisplay_cnattach
 wsemuldisplaydevprint
 wsemuldisplaydevsubmatch
+fd_getfile

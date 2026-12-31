@@ -21,7 +21,7 @@ use crate::process::{self, Apc, Creation, Process, UserThread};
 use crate::section::{self, Section};
 use crate::sound::{self, Recording, Stream};
 use crate::wait::{self, Event, Mutant, Semaphore, Timer};
-use crate::{desktop, exception, information, power, scheduler, security, time, wifi};
+use crate::{desktop, drm, exception, information, power, scheduler, security, time, wifi};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -172,6 +172,9 @@ impl Call<'_> {
             syscall::WAIT_GPU => self.wait_gpu(),
             syscall::CREATE_GPU_MEMORY => self.create_gpu_memory(),
             syscall::MAP_GPU_MEMORY => self.map_gpu_memory(),
+            syscall::OPEN_DRM => self.open_drm(),
+            syscall::CONTROL_DRM => self.control_drm(),
+            syscall::MAP_DRM => self.map_drm(),
             syscall::CREATE_SOCKET => self.create_socket(),
             syscall::BIND_SOCKET => self.bind_socket(),
             syscall::CONNECT_SOCKET => self.connect_socket(),
@@ -2641,6 +2644,41 @@ impl Call<'_> {
         let base = space.attach_device(physical, size, kind, memory)?;
         drop(space);
         self.write(self.arg(1)?, base).inspect_err(|_| {
+            let _ = self.process.space.lock().release(base);
+        })?;
+        Ok(Status::SUCCESS)
+    }
+
+    fn drm(&self) -> Result<Arc<drm::File>> {
+        match self.object(0)? {
+            Object::Drm(file) => Ok(file),
+            _ => Err(Status::OBJECT_TYPE_MISMATCH),
+        }
+    }
+
+    // (*drm)
+    fn open_drm(&self) -> Result<Status> {
+        let file = drm::File::open()?;
+        self.insert(self.arg(0)?, Object::Drm(Arc::new(file)), 0)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // (drm, number, *data, size, *error). The error is that of the driver, which is one of Unix.
+    fn control_drm(&self) -> Result<Status> {
+        let file = self.drm()?;
+        let address = self.arg(2)?;
+        let mut data = drm::Data::new(self.arg(3)? as u32 as usize)?;
+        self.process.space.lock().read(address, data.bytes())?;
+        let error = file.control(self.arg(1)? as u32, &mut data);
+        self.process.space.lock().write(address, data.bytes())?;
+        self.write(self.arg(4)?, error)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // (drm, offset, size, *address). It is removed with `NtUnmapViewOfSection`.
+    fn map_drm(&self) -> Result<Status> {
+        let base = self.drm()?.map(self.process, self.arg(1)?, self.arg(2)?)?;
+        self.write(self.arg(3)?, base).inspect_err(|_| {
             let _ = self.process.space.lock().release(base);
         })?;
         Ok(Status::SUCCESS)

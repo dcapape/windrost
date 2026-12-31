@@ -5,7 +5,7 @@
 #ifndef MIOS_HOST_H
 #define MIOS_HOST_H
 
-#define HOST_VERSION 1
+#define HOST_VERSION 2
 
 #define HOST_WRITE 1
 #define HOST_NO_CACHE 2
@@ -67,6 +67,11 @@ struct host {
 	void (*random)(void *, unsigned long);
 	/* The size of the file, or zero. It is only copied if it fits. */
 	unsigned long (*firmware)(const char *, void *, unsigned long);
+
+	/* Puts a page in what a program shows, called as in `fault`. Zero if there is no memory. */
+	int (*show)(unsigned long long, unsigned long long, unsigned long long, unsigned int);
+	/* No program sees that page any more. */
+	void (*hide)(unsigned long long);
 };
 
 struct driver {
@@ -81,6 +86,21 @@ struct driver {
 	int (*knows)(unsigned int);
 	/* Starts the card in that place of PCI. Zero if it works. */
 	int (*attach)(unsigned int);
+	/* Instead of a card, one made only of memory. */
+	int (*pretend)(void);
+
+	/* The errors are those of Unix. Each program that opens the card gives it another number. */
+	unsigned int (*open)(unsigned int);
+	void (*close)(unsigned int);
+	/* The number of the call to DRM, and its data, which is already in the kernel. */
+	int (*control)(unsigned int, unsigned int, void *, unsigned long);
+	/* What there is at that offset, or null. It has to be forgotten afterwards. */
+	void *(*look)(unsigned int, unsigned long long, unsigned long);
+	void (*forget)(void *);
+	/* The object, how the kernel calls the view, where it starts, its size, the offset, the address
+	   that has been touched, and whether it was to write. */
+	int (*fault)(void *, unsigned long long, unsigned long long, unsigned long,
+	    unsigned long long, unsigned long long, int);
 };
 
 #endif

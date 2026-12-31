@@ -9,6 +9,7 @@
 
 use crate::device::Bell;
 use crate::memory::paging::{NO_CACHE, WRITE_COMBINING};
+use crate::memory::user::Shown;
 use crate::memory::{OutOfMemory, PAGE_SIZE, frames, phys_to_virt};
 use crate::process::UserThread;
 use crate::scheduler;
@@ -532,6 +533,8 @@ impl Memory {
         Ok((card.visible.0 + offset, flags))
     }
 }
+
+impl Shown for Memory {}
 
 impl Drop for Memory {
     fn drop(&mut self) {

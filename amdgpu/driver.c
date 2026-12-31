@@ -34,14 +34,13 @@
 
 #include "amdgpu.h"
 #include "host.h"
+#include "program.h"
 
 extern const struct cfattach amdgpu_ca, drm_ca;
 extern struct cfdriver drm_cd, amdgpu_cd;
 
 void drm_linux_init(void);
 int port_start(const struct host *);
-int port_enter(const char *);
-void port_leave(void);
 void port_tick(void);
 
 int amdgpu_probe(struct device *, void *, void *);
@@ -522,4 +521,11 @@ __attribute__((used)) const struct driver mios_driver = {
 	.test = test,
 	.knows = knows,
 	.attach = attach,
+	.pretend = pretend_card,
+	.open = program_open,
+	.close = program_close,
+	.control = program_control,
+	.look = program_look,
+	.forget = program_forget,
+	.fault = program_fault,
 };

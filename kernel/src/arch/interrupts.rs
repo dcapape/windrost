@@ -326,6 +326,14 @@ fn user_exception(vector: u8, frame: &mut TrapFrame) {
                     let details = [action, address, error.0 as u64];
                     return exception::raise(frame, Status::IN_PAGE_ERROR, &details);
                 }
+                Touch::Device(device) => match device.touch(address, action == 1) {
+                    Ok(true) => return,
+                    Ok(false) => {}
+                    Err(error) => {
+                        let details = [action, address, error.0 as u64];
+                        return exception::raise(frame, Status::IN_PAGE_ERROR, &details);
+                    }
+                },
                 Touch::NotMine => {}
             }
             return exception::raise(frame, Status::ACCESS_VIOLATION, &[action, address]);

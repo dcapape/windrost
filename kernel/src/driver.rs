@@ -10,7 +10,7 @@ use crate::memory::paging::{self, NO_CACHE, NO_EXECUTE, WRITE, WRITE_COMBINING};
 use crate::memory::{DRIVER_BASE, OutOfMemory, PAGE_SIZE, STACKS_BASE, frames, phys_to_virt};
 use crate::scheduler::{self, NORMAL, WaitFor};
 use crate::sync::SpinLock;
-use crate::{firmware, limine, power, println, time};
+use crate::{drm, firmware, limine, power, println, time};
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
@@ -19,14 +19,16 @@ use comun::random;
 use core::alloc::Layout;
 use core::ffi::{CStr, c_char, c_int, c_uint, c_ulong, c_void};
 use core::slice;
-use core::sync::atomic::{AtomicPtr, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
-const VERSION: u64 = 1;
+const VERSION: u64 = 2;
 /// How the folder of its files is called, which is that of Linux.
 const MAKER: &str = "amdgpu";
 const FILE: &str = "amdgpu.elf";
 /// Without this option at boot, the card is not touched.
-const ALLOWED: &str = "radeon";
+pub const ALLOWED: &str = "radeon";
+/// The driver with a card made only of memory, for the checks.
+pub const PRETEND: &str = "radeon=pretend";
 pub const TEST: &str = "prueba=radeon";
 
 const NOTHING: u64 = u64::MAX;
@@ -68,6 +70,8 @@ struct Host {
     copy_out: extern "C" fn(*mut u8, *const u8, c_ulong) -> c_int,
     random: extern "C" fn(*mut u8, c_ulong),
     firmware: extern "C" fn(*const c_char, *mut u8, c_ulong) -> c_ulong,
+    show: extern "C" fn(u64, u64, u64, c_uint) -> c_int,
+    hide: extern "C" fn(u64),
 }
 
 // SAFETY: it only has functions and the address of a table that does not change.
@@ -76,13 +80,20 @@ unsafe impl Send for Host {}
 unsafe impl Sync for Host {}
 
 #[repr(C)]
-struct Driver {
+pub struct Driver {
     version: u64,
     start: extern "C" fn(*const Host) -> c_int,
     tick: extern "C" fn(),
     test: extern "C" fn() -> c_int,
     knows: extern "C" fn(c_uint) -> c_int,
     attach: extern "C" fn(c_uint) -> c_int,
+    pretend: extern "C" fn() -> c_int,
+    pub open: extern "C" fn(c_uint) -> c_uint,
+    pub close: extern "C" fn(c_uint),
+    pub control: extern "C" fn(c_uint, c_uint, *mut u8, c_ulong) -> c_int,
+    pub look: extern "C" fn(c_uint, u64, c_ulong) -> *mut c_void,
+    pub forget: extern "C" fn(*mut c_void),
+    pub fault: extern "C" fn(*mut c_void, u64, u64, c_ulong, u64, u64, c_int) -> c_int,
 }
 
 /// Set once it has started.
@@ -93,8 +104,23 @@ fn driver() -> Option<&'static Driver> {
     unsafe { DRIVER.load(Ordering::Acquire).as_ref() }
 }
 
+/// Whether the card has started, and programs can use it.
+static READY: AtomicBool = AtomicBool::new(false);
+
+/// The driver, if programs can draw with it.
+pub fn ready() -> Option<&'static Driver> {
+    READY.load(Ordering::Acquire).then(driver)?
+}
+
 /// Loads the driver if there is a card for it and it has been asked for, and starts the card.
 pub fn init() {
+    if limine::has(PRETEND) {
+        let failed = load().map(|driver| (driver.pretend)());
+        show_text();
+        assert_eq!(failed, Ok(0), "la tarjeta fingida no arranca");
+        start_programs();
+        return;
+    }
     if !limine::has(ALLOWED) {
         return;
     }
@@ -111,12 +137,22 @@ pub fn init() {
             println!("Radeon: el controlador no conoce esta tarjeta");
         }
         Ok(driver) => match (driver.attach)(card.number()) {
-            0 => println!("Radeon: en marcha"),
+            0 => {
+                println!("Radeon: en marcha");
+                start_programs();
+            }
             error => println!("Radeon: no arranca (error {error})"),
         },
         Err(error) => println!("Radeon: {error}"),
     }
     show_text();
+}
+
+fn start_programs() {
+    match drm::init() {
+        Ok(()) => READY.store(true, Ordering::Release),
+        Err(OutOfMemory) => println!("Radeon: no hay memoria para los programas"),
+    }
 }
 
 /// Checks the layer, without any card.
@@ -260,6 +296,8 @@ fn host() -> Host {
         copy_out,
         random: fill,
         firmware: read_firmware,
+        show: drm::show,
+        hide: drm::hide,
     }
 }
 
@@ -343,7 +381,7 @@ static HOLES: SpinLock<BTreeMap<u64, u64>> = SpinLock::new(BTreeMap::new());
 
 extern "C" fn reserve(pages: c_ulong) -> u64 {
     let mut holes = HOLES.lock();
-    static STARTED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    static STARTED: AtomicBool = AtomicBool::new(false);
     if !STARTED.swap(true, Ordering::Relaxed) {
         holes.insert(DRIVER_BASE, REGION / PAGE_SIZE);
     }

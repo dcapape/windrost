@@ -139,6 +139,9 @@ pub mod syscall {
     pub const WAIT_GPU: u32 = 142;
     pub const CREATE_GPU_MEMORY: u32 = 143;
     pub const MAP_GPU_MEMORY: u32 = 144;
+    pub const OPEN_DRM: u32 = 145;
+    pub const CONTROL_DRM: u32 = 146;
+    pub const MAP_DRM: u32 = 147;
 
     pub const TOKEN_CONTROL: u32 = 104;
 

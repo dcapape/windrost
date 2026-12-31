@@ -143,7 +143,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 158] = [
+const PROGRAMS: [(&str, &str); 159] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -254,6 +254,7 @@ const PROGRAMS: [(&str, &str); 158] = [
     ("video.exe", TESTS),
     ("vulkan.exe", TESTS),
     ("graphics_card.exe", TESTS),
+    ("radeon.exe", TESTS),
     ("opengl.exe", TESTS),
     ("apagado.exe", TESTS),
     ("extras.exe", TESTS),
@@ -1675,6 +1676,10 @@ fn build_tests() -> Result {
         write_iso(&iso, &build, &format!("prueba={name}"))?;
         println!("{}", iso.display());
     }
+    let iso = root().join("target/mi-os-test-drm.iso");
+    let command_line = format!("radeon=pretend run={TESTS}\\radeon.exe <nul");
+    write_iso(&iso, &build, &command_line)?;
+    println!("{}", iso.display());
     build.add_graphics(DIRECT3D)?;
     let iso = root().join("target/mi-os-test-gpu.iso");
     let programs = "graphics_card.exe <nul;vulkan.exe compare <nul;\
@@ -1943,7 +1948,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 144] = [
+const SCENARIOS: [Scenario; 145] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -4158,6 +4163,16 @@ const SCENARIOS: [Scenario; 144] = [
         network: false,
         keys: &[],
         expected: &["[ok] pruebas completadas"],
+    },
+    // What the programs see of it, with a card made only of memory.
+    Scenario {
+        name: "radeon-programs",
+        firmware: Firmware::Bios,
+        command_line: r"radeon=pretend run=C:\Pruebas\radeon.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["radeon: draws from programs", "[ok] radeon", PROGRAMS_DONE],
     },
     Scenario {
         name: "touchpad",
