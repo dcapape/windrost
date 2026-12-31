@@ -61,8 +61,15 @@ struct Actions(Arc<State>);
 #[implement(IExecAction)]
 struct Exec(Arc<Mutex<Action>>);
 
-dispatch!(Definition_Impl Information_Impl Principal_Impl Settings_Impl IdleSettings_Impl
-    Actions_Impl Exec_Impl);
+dispatch! {
+    Definition_Impl => ITaskDefinition: [TASK_DEFINITION];
+    Information_Impl => IRegistrationInfo: [REGISTRATION_INFO];
+    Principal_Impl => IPrincipal: [PRINCIPAL];
+    Settings_Impl => ITaskSettings: [TASK_SETTINGS];
+    IdleSettings_Impl => IIdleSettings: [IDLE_SETTINGS];
+    Actions_Impl => IActionCollection: [ACTION_COLLECTION];
+    Exec_Impl => IExecAction: [ACTION EXEC_ACTION];
+}
 
 impl ITaskDefinition_Impl for Definition_Impl {
     fn RegistrationInfo(&self) -> Result<IRegistrationInfo> {

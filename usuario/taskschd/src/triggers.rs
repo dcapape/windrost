@@ -110,8 +110,6 @@ struct MonthlyWeek(Shared);
 /// What all the kinds have, and what is only of each one.
 macro_rules! triggers {
     ($($own:ident $interface_trait:ident { $($rest:tt)* })*) => {$(
-        dispatch!($own);
-
         impl ITrigger_Impl for $own {
             fn Type(&self, target: *mut TASK_TRIGGER_TYPE2) -> Result<()> {
                 put(target, kind_of(&lock(&self.0).event))
@@ -304,7 +302,19 @@ triggers! {
 #[implement(IRepetitionPattern)]
 struct Pattern(Shared);
 
-dispatch!(Pattern_Impl Collection_Impl);
+dispatch! {
+    Pattern_Impl => IRepetitionPattern: [REPETITION_PATTERN];
+    Collection_Impl => ITriggerCollection: [TRIGGER_COLLECTION];
+    Time_Impl => ITimeTrigger: [TRIGGER TIME_TRIGGER];
+    Boot_Impl => IBootTrigger: [TRIGGER BOOT_TRIGGER];
+    Registration_Impl => IRegistrationTrigger: [TRIGGER REGISTRATION_TRIGGER];
+    Idle_Impl => IIdleTrigger: [TRIGGER];
+    Logon_Impl => ILogonTrigger: [TRIGGER LOGON_TRIGGER];
+    Daily_Impl => IDailyTrigger: [TRIGGER DAILY_TRIGGER];
+    Weekly_Impl => IWeeklyTrigger: [TRIGGER WEEKLY_TRIGGER];
+    Monthly_Impl => IMonthlyTrigger: [TRIGGER MONTHLY_TRIGGER];
+    MonthlyWeek_Impl => IMonthlyDOWTrigger: [TRIGGER MONTHLY_WEEK_TRIGGER];
+}
 
 impl IRepetitionPattern_Impl for Pattern_Impl {
     fn Interval(&self, target: *mut BSTR) -> Result<()> {

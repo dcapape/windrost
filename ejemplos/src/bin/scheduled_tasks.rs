@@ -4,9 +4,12 @@
 //!
 //! What the tasks open is also this program, with other arguments.
 
+#[path = "../by_name.rs"]
+mod by_name;
 #[path = "../limited.rs"]
 mod limited;
 
+use by_name::Named;
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode, Output};
@@ -377,6 +380,115 @@ fn objects() -> Result<()> {
 }
 
 /// One that starts on its own, a little after being created, and deletes itself.
+/// The same as a script: with the name of the class and those of its members.
+fn by_name() -> Result<()> {
+    const NAME: &str = "mi-os by name";
+    let service = Named::create("Schedule.Service")?;
+    let code = |result: Result<VARIANT>| result.err().map_or(0, |error| error.code().0 as u32);
+    let root = [VARIANT::from("\\")];
+    check(
+        "before connecting",
+        code(service.get("GetFolder", &root)),
+        0x8007_04E3,
+    );
+    service.get("Connect", &[])?;
+    let is_connected = bool::try_from(&service.get("connected", &[])?)?;
+    check("connected, in lowercase", is_connected, true);
+    check(
+        "a name that is not there",
+        code(service.get("Nothing", &[])),
+        0x8002_0006,
+    );
+    check(
+        "too few arguments",
+        code(service.get("GetFolder", &[])),
+        0x8002_000E,
+    );
+    check(
+        "too many arguments",
+        code(service.get("NewTask", &[0.into(), 0.into()])),
+        0x8002_000E,
+    );
+    check(
+        "an argument that makes no sense",
+        code(service.get("NewTask", &["x".into()])),
+        0x8002_0005,
+    );
+    let folder = service.object("GetFolder", &root)?;
+    let task = service.object("NewTask", &[0.into()])?;
+    let information = task.object("RegistrationInfo", &[])?;
+    information.put("Description", "Hecha por su nombre")?;
+    let settings = task.object("Settings", &[])?;
+    settings.put("StartWhenAvailable", true)?;
+    // Scripts leave numbers in texts, and the other way round.
+    settings.put("Priority", "5")?;
+    check(
+        "a number",
+        i32::try_from(&settings.get("Priority", &[])?)?,
+        5,
+    );
+    let trigger = task
+        .object("Triggers", &[])?
+        .object("Create", &[2.into()])?;
+    trigger.put("StartBoundary", "2030-01-02T03:04:05")?;
+    trigger.put("DaysInterval", 3)?;
+    let days = i32::try_from(&trigger.get("DaysInterval", &[])?)?;
+    check("a short number", days, 3);
+    let kind = i32::try_from(&trigger.get("Type", &[])?)?;
+    check("what all the triggers have", kind, 2);
+    let action = task.object("Actions", &[])?.object("Create", &[0.into()])?;
+    action.put(
+        "Path",
+        env::current_exe()
+            .unwrap_or_default()
+            .display()
+            .to_string()
+            .as_str(),
+    )?;
+    action.put("Arguments", "note by-name")?;
+    let nothing = VARIANT::default;
+    let done = folder.object(
+        "RegisterTaskDefinition",
+        &[
+            NAME.into(),
+            task.0.clone().into(),
+            6.into(),
+            nothing(),
+            nothing(),
+            3.into(),
+        ],
+    )?;
+    let text = |object: &Named, name: &str| -> Result<String> {
+        Ok(BSTR::try_from(&object.get(name, &[])?)?.to_string())
+    };
+    check("its path", text(&done, "Path")?, format!("\\{NAME}"));
+    let xml = text(&done, "Xml")?;
+    check("its description", xml.contains("Hecha por su nombre"), true);
+    check(
+        "its days",
+        xml.contains("<DaysInterval>3</DaysInterval>"),
+        true,
+    );
+    let next = done.get("NextRunTime", &[])?;
+    // SAFETY: all of them have a type.
+    check("a date", unsafe { next.Anonymous.Anonymous.vt.0 }, 7);
+    let all = folder.object("GetTasks", &[0.into()])?;
+    let is_there = all.object("Item", &[NAME.into()]).is_ok();
+    check("in the list", is_there, true);
+    let every: IEnumVARIANT = all.unknown("_NewEnum")?.cast()?;
+    let mut one = [VARIANT::default()];
+    let mut count = 0;
+    // SAFETY: the pointers are valid during the call.
+    unsafe { every.Next(&mut one, &mut count).ok()? };
+    check("going through them", count, 1);
+    done.get("Run", &[nothing()])?;
+    check("it runs", left("by-name").is_empty(), false);
+    folder.get("DeleteTask", &[NAME.into(), 0.into()])?;
+    let code = code(folder.get("GetTask", &[NAME.into()]));
+    check("the failure of a function", code, 0x8007_0002);
+    Ok(())
+}
+
 fn on_time() {
     let file = note("timed.xml");
     let own = env::current_exe().unwrap_or_default();
@@ -417,6 +529,9 @@ fn test() {
     WRONG.fetch_add(limited::run_as_user(), Relaxed);
     if let Err(error) = objects() {
         check("the objects", error.to_string(), String::new());
+    }
+    if let Err(error) = by_name() {
+        check("by name", error.to_string(), String::new());
     }
     on_time();
     for name in ["once", "stays"] {

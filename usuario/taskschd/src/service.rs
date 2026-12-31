@@ -34,8 +34,15 @@ struct Running(Instance);
 #[implement(IRunningTaskCollection)]
 struct AllRunning(Vec<Instance>);
 
-dispatch!(Service_Impl Folder_Impl Folders_Impl Registered_Impl AllRegistered_Impl Running_Impl
-    AllRunning_Impl);
+dispatch! {
+    Service_Impl => ITaskService: [TASK_SERVICE];
+    Folder_Impl => ITaskFolder: [TASK_FOLDER];
+    Folders_Impl => ITaskFolderCollection: [TASK_FOLDER_COLLECTION];
+    Registered_Impl => IRegisteredTask: [REGISTERED_TASK];
+    AllRegistered_Impl => IRegisteredTaskCollection: [REGISTERED_TASK_COLLECTION];
+    Running_Impl => IRunningTask: [RUNNING_TASK];
+    AllRunning_Impl => IRunningTaskCollection: [RUNNING_TASK_COLLECTION];
+}
 
 fn environment(name: &str) -> String {
     env::var(name).unwrap_or_default()

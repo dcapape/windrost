@@ -56,6 +56,12 @@ const CLASSES: [(u128, &CStr); 27] = [
     (0xC0B4E2F3_BA21_4773_8DBA_335EC946EB8B, c"comdlg32.dll"),
 ];
 
+/// The names that some of them have, which are what scripts use.
+pub const NAMES: [(&str, u128); 2] = [
+    ("Schedule.Service", 0x0F87369F_A4E5_4CFC_BD3E_73E6154572DD),
+    ("Schedule.Service.1", 0x0F87369F_A4E5_4CFC_BD3E_73E6154572DD),
+];
+
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetProcAddress(module: u64, name: *const c_char) -> u64;

@@ -1,14 +1,14 @@
 //! `taskschd.dll`: the objects with which programs see and create scheduled tasks. `services.exe`
 //! has them and runs them: this only asks for them.
 //!
-//! Neither calling them by name, which is what scripts do, nor the objects of before Windows Vista
-//! (`mstask.dll`) are there.
+//! The objects of before Windows Vista (`mstask.dll`) are not there.
 
 #![allow(non_snake_case)]
 
 mod common;
 mod definition;
 mod lists;
+mod names;
 mod service;
 mod triggers;
 

@@ -668,15 +668,18 @@ The [README](../README.md#application-compatibility) has the summary of results.
   start, what is done when they fail, and the warning before shutting down.
   - The programs that the services run have at most the rights of an administrator, also those of
     `LocalSystem`. `LocalService` and `NetworkService` have those of any other program.
-  - There are no drivers, nor services that are a DLL for `svchost.exe`. Who can use each service cannot be
-    changed (`sc sdset`).
+  - Those that are a DLL are run by `svchost.exe`, with the same registry keys as in Windows: the groups of
+    `Svchost` and the `ServiceDll` and `ServiceMain` of each one. The `CoInitializeSecurityParam` and the like of
+    a group are ignored.
+  - There are no drivers. Who can use each service cannot be changed (`sc sdset`).
   - A service can open windows on the desktop, which on Windows are not seen.
 - The task scheduler is part of it. Tasks are kept in `C:\Windows\System32\Tasks`, in the format of Windows, and
   can be made with `schtasks` or with the objects of `taskschd.dll`.
   - They start at a time, at startup, at logon, when they are registered or when the computer is idle, but not
     with an event of the log or a change of session.
   - They open programs. They do not call COM objects, send mail or show messages. `WakeToRun` does nothing.
-  - The objects cannot be used by name, as scripts do (`IDispatch`), and `mstask.dll` is not there.
+  - Scripts can use the objects by name, from `Schedule.Service`, but these do not describe their types
+    (`ITypeInfo`), and the numbers of their members are not those of Windows. `mstask.dll` is not there.
 - `mmc.exe` only has the console of the services.
 
 **Consoles**

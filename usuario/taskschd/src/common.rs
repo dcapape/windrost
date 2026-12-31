@@ -168,10 +168,13 @@ pub fn text_of(variant: &VARIANT) -> Result<String> {
     }
 }
 
-/// Calling by name, which is what scripts do. It is not there: it would need the description of all
-/// the types. The programs that are compiled do not use it.
+/// Calling by name, with the members that each one has.
 macro_rules! dispatch {
-    ($($name:ident)*) => {$(
+    ($($name:ty => $interface:ty: [$($members:ident)*];)*) => {$(
+        impl $name {
+            const MEMBERS: $crate::names::Members = &[$(&$crate::names::$members),*];
+        }
+
         impl IDispatch_Impl for $name {
             fn GetTypeInfoCount(&self) -> Result<u32> {
                 Ok(0)
@@ -182,25 +185,34 @@ macro_rules! dispatch {
             fn GetIDsOfNames(
                 &self,
                 _id: *const GUID,
-                _names: *const PCWSTR,
-                _count: u32,
+                names: *const PCWSTR,
+                count: u32,
                 _language: u32,
-                _ids: *mut i32,
+                ids: *mut i32,
             ) -> Result<()> {
-                fail(E_NOTIMPL)
+                // SAFETY: the caller guarantees the pointers.
+                unsafe { $crate::names::numbers(Self::MEMBERS, names, count, ids) }
             }
             fn Invoke(
                 &self,
-                _member: i32,
+                member: i32,
                 _id: *const GUID,
                 _language: u32,
-                _flags: DISPATCH_FLAGS,
-                _parameters: *const DISPPARAMS,
-                _result: *mut VARIANT,
-                _exception: *mut EXCEPINFO,
+                flags: DISPATCH_FLAGS,
+                parameters: *const DISPPARAMS,
+                result: *mut VARIANT,
+                exception: *mut EXCEPINFO,
                 _argument: *mut u32,
             ) -> Result<()> {
-                fail(E_NOTIMPL)
+                use windows_core::ComObjectInterface;
+                let own: windows_core::InterfaceRef<$interface> = self.as_interface_ref();
+                // SAFETY: the members are those of the interface, and the caller guarantees the rest.
+                unsafe {
+                    let done = $crate::names::invoke(
+                        own.as_raw(), Self::MEMBERS, member, flags, parameters, result,
+                    );
+                    $crate::names::explain(done, exception)
+                }
             }
         }
     )*};
