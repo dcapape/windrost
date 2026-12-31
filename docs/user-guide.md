@@ -593,6 +593,11 @@ pause and restart the chosen one. **Propiedades**, or a double click, also chang
 as and what is done if it fails. It can be looked at without being an administrator; to change something, it
 offers to open again with [those rights](#user-account-control).
 
+`taskschd.msc`, or **Programador de tareas** in Start, shows the scheduled tasks: when each one starts, how
+the last time went and which programs it opens. **Crear tarea** makes one that opens a program once, every day,
+every week, at startup or when you log on. The panel on the right runs, ends, disables, exports and deletes the
+chosen one. To change when a task starts, use `schtasks /change`.
+
 | Command | What it does |
 |---|---|
 | `sc query`, `net start` | The services that are running. `sc query state= all` shows all of them |

@@ -18,7 +18,7 @@ The state of the Windows commands, the certificates and the private keys of mi-o
 | Files and text | `findstr`, `fc`, `xcopy`, `robocopy`, `attrib`, `tree`, `forfiles`, `tar`, `certutil`, and `find`, `sort` and `timeout`, the Windows ones only inside `cmd` |
 | Network | `ping`, `tracert`, `nslookup`, `netstat`, `arp`, `route`, `curl` |
 | System | `setx`, `systeminfo`, `clip`, `choice`, `chcp`, `help`, `rundll32`, `regsvr32` |
-| Services, tasks and permissions | `sc`, `net`, `schtasks`, `icacls`, `takeown`, and the window `services.msc` |
+| Services, tasks and permissions | `sc`, `net`, `schtasks`, `icacls`, `takeown`, and the windows `services.msc` and `taskschd.msc` |
 | Inside `cmd` | `assoc`, `ftype`, `mklink` (`/d`, `/h` and `/j`), and the help of each command with `/?` |
 
 - They are written in Rust, and their messages are in English. What already existed has been used: `find`
@@ -27,7 +27,7 @@ The state of the Windows commands, the certificates and the private keys of mi-o
 - `route` adds, changes and deletes routes in IPv4 and IPv6, and with `-p` keeps them. `netstat -s` gives
   the real counters of the kernel.
 - `sc`, `net start` and `services.msc` manage the services, which `services.exe` runs. It is also the task
-  scheduler of `schtasks`.
+  scheduler of `schtasks` and `taskschd.msc`.
 - `icacls` and `takeown` change permissions that the kernel enforces.
   [Compatibility](compatibility.md#system-limitations) has the differences with Windows of all this.
 - `tar` reads and makes `.7z`, opens a `.7z` or a `.zip` with a password, and makes a `.zip` with one.
@@ -118,9 +118,9 @@ decrypt or agree on a key. It also knows which authorities the user has decided 
 - PowerShell, `wmic`, `chkdsk`, `diskpart`, `sfc`, `dism` and `bcdedit`.
 - Of `net`, sharing files and printers (`net use`, `net share`, `net view`) and changing users or groups. It does
   show them, with `net user` and `net localgroup`.
-- `schtasks /create /sc onevent`, and managing another computer with `sc`, `schtasks`, `takeown`
-  or `services.msc`.
-- `mmc.exe` only has the console of the services, and cannot make others.
+- `schtasks /create /sc onevent`, and managing another computer with `sc`, `schtasks`, `takeown`,
+  `services.msc` or `taskschd.msc`.
+- `mmc.exe` only has the consoles of the services and the scheduled tasks, and cannot make others.
 - `certreq`, and asking an authority for a certificate.
 
 ### Certificates

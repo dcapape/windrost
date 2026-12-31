@@ -7,7 +7,7 @@ use crate::pane::{Line as PaneLine, Pane};
 use crate::rows::{self, Thing, View};
 use crate::table::{self, Table};
 use crate::tabs::Tabs;
-use crate::{CLASS, ELEVATED, SELECT, icons, properties, tree};
+use crate::{CLASS, ELEVATED, SELECT, icons, properties, title, tree};
 use ordenes::either;
 use ordenes::elevation::{is_elevated, quoted};
 use ordenes::registry::wide;
@@ -122,10 +122,6 @@ thread_local! {
     static APP: OnceCell<&'static App> = const { OnceCell::new() };
 }
 
-pub fn title() -> &'static str {
-    either!("Servicios", "Services")
-}
-
 /// `chosen`: the service that is selected at the beginning.
 pub fn run(chosen: Option<String>) {
     const REFRESH_EVERY: u32 = 1500;
@@ -153,7 +149,7 @@ pub fn run(chosen: Option<String>) {
     let window = Window::create(CLASS, title(), style, size, Window(0), menu_bar(menu));
     let app: &'static App = Box::leak(Box::new(App::new(window, images)));
     APP.with(|cell| cell.set(app).ok());
-    app.table.show(View, false);
+    app.table.show(View::Services, false);
     set_visible(app.table.window, true);
     app.arrange();
     app.refresh(true);
@@ -620,34 +616,9 @@ impl App {
 
     // --- Changes ---
 
-    /// Opens the program again as an administrator, with the same service chosen. The user is asked
-    /// first.
     fn elevate(&self) {
-        const NORMAL: i32 = 1;
-        const LAST_ERROR: isize = 32;
-        let Ok(program) = std::env::current_exe() else {
-            return;
-        };
-        let mut arguments = ELEVATED.to_owned();
-        if let Some(chosen) = self.chosen() {
-            arguments += &format!(" {}", quoted(&format!("{SELECT}{}", chosen.name)));
-        }
-        let (verb, arguments) = (wide("runas"), wide(&arguments));
-        let program = wide(&program.to_string_lossy());
-        // SAFETY: all the texts end in a null.
-        let result = unsafe {
-            let (verb, program) = (verb.as_ptr(), program.as_ptr());
-            let folder = std::ptr::null();
-            ShellExecuteW(
-                self.window.0,
-                verb,
-                program,
-                arguments.as_ptr(),
-                folder,
-                NORMAL,
-            )
-        };
-        if result > LAST_ERROR {
+        let chosen = self.chosen().map(|one| one.name);
+        if open_elevated(self.window, None, chosen.as_deref()) {
             self.window.close();
         }
     }
@@ -703,22 +674,59 @@ impl App {
     }
 
     fn export(&self) {
-        let files = (
-            either!(
-                "Texto con tabulaciones (*.txt)\0*.txt\0Todos los archivos\0*.*\0",
-                "Text with tabs (*.txt)\0*.txt\0All files\0*.*\0"
-            ),
-            "txt",
-        );
         let title = either!("Exportar lista", "Export List");
-        if let Some(file) = self.window.ask_file(title, files, true)
-            // With its mark, so that the accents are understood everywhere.
-            && let Err(problem) = std::fs::write(&file, format!("\u{FEFF}{}", self.table.export()))
-        {
-            self.window.error(&either!(
-                format!("No se puede guardar {file}:\r\n{problem}"),
-                format!("{file} cannot be saved:\r\n{problem}")
-            ));
-        }
+        save_text(self.window, title, &self.table.export());
     }
+}
+
+/// Asks for a file and leaves a list in it.
+pub fn save_text(window: Window, title: &str, text: &str) {
+    let files = (
+        either!(
+            "Texto con tabulaciones (*.txt)\0*.txt\0Todos los archivos\0*.*\0",
+            "Text with tabs (*.txt)\0*.txt\0All files\0*.*\0"
+        ),
+        "txt",
+    );
+    if let Some(file) = window.ask_file(title, files, true)
+        // With its mark, so that the accents are understood everywhere.
+        && let Err(problem) = std::fs::write(&file, format!("\u{FEFF}{text}"))
+    {
+        window.error(&either!(
+            format!("No se puede guardar {file}:\r\n{problem}"),
+            format!("{file} cannot be saved:\r\n{problem}")
+        ));
+    }
+}
+
+/// Opens the program again as an administrator, with that console and the same thing chosen. The
+/// user is asked first. Returns whether it is open.
+pub fn open_elevated(window: Window, file: Option<&str>, chosen: Option<&str>) -> bool {
+    const NORMAL: i32 = 1;
+    const LAST_ERROR: isize = 32;
+    let Ok(program) = std::env::current_exe() else {
+        return false;
+    };
+    let mut arguments = ELEVATED.to_owned();
+    if let Some(file) = file {
+        let path = program.with_file_name(file);
+        arguments += &format!(" {}", quoted(&path.to_string_lossy()));
+    }
+    if let Some(chosen) = chosen {
+        arguments += &format!(" {}", quoted(&format!("{SELECT}{chosen}")));
+    }
+    let (verb, arguments) = (wide("runas"), wide(&arguments));
+    let program = wide(&program.to_string_lossy());
+    // SAFETY: all the texts end in a null.
+    let result = unsafe {
+        ShellExecuteW(
+            window.0,
+            verb.as_ptr(),
+            program.as_ptr(),
+            arguments.as_ptr(),
+            std::ptr::null(),
+            NORMAL,
+        )
+    };
+    result > LAST_ERROR
 }

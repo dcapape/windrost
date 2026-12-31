@@ -28,12 +28,18 @@ mod windows;
 ordenes::manifest!("manifest.xml");
 
 const TITLE: &str = "Firewall";
+
+/// That of the messages.
+fn title() -> &'static str {
+    TITLE
+}
+
 const CLASS: &str = "MiOsFirewall";
 
 fn main() {
     ordenes::language::follow_user();
     let is_elevated = std::env::args().any(|word| word == windows::ELEVATED);
-    match native::Window::find(CLASS) {
+    match native::Window::find(CLASS, None) {
         // The one that opens it as an administrator is about to close.
         Some(window) if !is_elevated => window.bring_to_front(),
         _ => window::run(),

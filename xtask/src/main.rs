@@ -120,7 +120,7 @@ const OTHER_TOOLS: [&str; 3] = ["curl", "tar-mios", "ntfind"];
 const EDITOR: &str = "regedit";
 /// The rules of the firewall.
 const FIREWALL: &str = "firewall";
-/// The window of the services, which `services.msc` opens.
+/// The window of the services and the one of the tasks, which `services.msc` and `taskschd.msc` open.
 const CONSOLE: &str = "mmc";
 /// The folders window, which is with it.
 const EXPLORER: &str = "explorer";
@@ -1168,11 +1168,14 @@ fn build_programs() -> Result<Vec<Installed>> {
         destination: SAMPLE.into(),
         data: sound::sample(),
     };
-    let services = Installed {
-        destination: format!(r"{SYSTEM}\services.msc"),
-        data: read(&root().join("usuario/mmc/src/services.msc"))?,
+    let console = |name: &str| {
+        Ok(Installed {
+            destination: format!("{SYSTEM}\\{name}"),
+            data: read(&root().join("usuario/mmc/src").join(name))?,
+        })
     };
-    let programs = PROGRAMS.iter().map(install).chain([Ok(services)]);
+    let consoles = ["services.msc", "taskschd.msc"].map(console);
+    let programs = PROGRAMS.iter().map(install).chain(consoles);
     let files = programs
         .chain(power)
         .chain(vulkan)
@@ -1517,7 +1520,7 @@ fn sanderling() -> Result<Vec<Installed>> {
 
 /// What the Start menu shows of the programs that come with mi-os, besides the media player and the
 /// web browser. The names are those that the desktop gives them, so that they do not appear twice.
-const START_PROGRAMS: [(&str, &str); 9] = [
+const START_PROGRAMS: [(&str, &str); 10] = [
     ("Archivos", r"C:\Windows\explorer.exe"),
     ("Terminal", r"C:\Windows\System32\consola.exe"),
     ("Bloc de notas", r"C:\Windows\System32\notepad.exe"),
@@ -1529,6 +1532,7 @@ const START_PROGRAMS: [(&str, &str); 9] = [
     ("Editor del registro", r"C:\Windows\regedit.exe"),
     ("Firewall", r"C:\Windows\System32\firewall.exe"),
     ("Servicios", r"C:\Windows\System32\mmc.exe"),
+    ("Programador de tareas", r"C:\Windows\System32\taskschd.msc"),
     (
         "Rustyard",
         r"C:\Users\usuario\AppData\Local\rustyard\rustyard.exe",
@@ -1956,7 +1960,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 150] = [
+const SCENARIOS: [Scenario; 151] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -4457,6 +4461,19 @@ const SCENARIOS: [Scenario; 150] = [
         network: false,
         keys: &[],
         expected: &["tasks: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "tasks-window",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\scheduled_tasks.exe window",
+        disk: true,
+        network: false,
+        // It runs one of them, disables it and creates another one.
+        keys: &[(
+            "tasks window: open",
+            "<esperar 2000><inicio><esperar 1000><alt+c>e<esperar 4000><foto tareas><alt+c>d<esperar 2000><alt+a>c<esperar 2000>made<tab><tab><abajo><tab><tab><tab>cmd<foto tareas-crear><intro><esperar 3000><foto tareas-creada><alt+f4>",
+        )],
+        expected: &["tasks window: 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
         name: TASKS_RESTART,

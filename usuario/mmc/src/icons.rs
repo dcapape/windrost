@@ -17,6 +17,12 @@ pub const PROPERTIES: i32 = 9;
 /// Added to one of those of the toolbar.
 pub const OFF: i32 = 7;
 
+/// Those of the scheduled tasks, after the ones of the toolbar.
+pub const TASK: i32 = 17;
+/// One that is disabled.
+pub const OLD_TASK: i32 = 18;
+pub const FOLDER: i32 = 19;
+
 const SIDE: usize = 16;
 
 type Image = [&'static str; SIDE];
@@ -188,6 +194,44 @@ const CONSOLE_IMAGE: Image = [
     "................",
 ];
 
+const CLOCK: Image = [
+    "................",
+    ".....gggggg.....",
+    "...ggwwwwwwgg...",
+    "..gwwwwbwwwwwg..",
+    "..gwwwwbwwwwwg..",
+    ".gwwwwwbwwwwwwg.",
+    ".gwwwwwbwwwwwwg.",
+    ".gwwwwwbwwwwwwg.",
+    ".gwwwwwbbbbbwwg.",
+    ".gwwwwwwwwwwwwg.",
+    ".gwwwwwwwwwwwwg.",
+    "..gwwwwwwwwwwg..",
+    "..gwwwwwwwwwwg..",
+    "...ggwwwwwwgg...",
+    ".....gggggg.....",
+    "................",
+];
+
+const FOLDER_IMAGE: Image = [
+    "................",
+    "................",
+    ".yyyyyy.........",
+    ".yyyyyyy........",
+    ".yyyyyyyyyyyyyy.",
+    ".yyyyyyyyyyyyyy.",
+    ".yyyyyyyyyyyyyy.",
+    ".yyyyyyyyyyyyyy.",
+    ".yyyyyyyyyyyyyy.",
+    ".yyyyyyyyyyyyyy.",
+    ".yyyyyyyyyyyyyy.",
+    ".yyyyyyyyyyyyyy.",
+    ".yyyyyyyyyyyyyy.",
+    ".yyyyyyyyyyyyyy.",
+    "................",
+    "................",
+];
+
 fn color(letter: u8) -> u32 {
     match letter {
         b'g' => 0xFF5A_6470,
@@ -196,6 +240,7 @@ fn color(letter: u8) -> u32 {
         b'n' => 0xFF00_5A9E,
         b'v' => 0xFF2E_9E4F,
         b'w' => 0xFFFF_FFFF,
+        b'y' => 0xFFF2_C04C,
         _ => 0,
     }
 }
@@ -221,5 +266,7 @@ pub fn load() -> usize {
     ];
     images.extend(TOOLS.iter().map(|one| draw(one, color)));
     images.extend(TOOLS.iter().map(|one| draw(one, faded)));
+    images.extend([draw(&CLOCK, color), draw(&CLOCK, faded)]);
+    images.push(draw(&FOLDER_IMAGE, color));
     native::images(SIDE, &images)
 }

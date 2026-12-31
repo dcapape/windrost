@@ -557,6 +557,60 @@ fn restarted() {
     println!("tasks: {} wrong", WRONG.load(Relaxed));
 }
 
+/// Opens `taskschd.msc`, as whoever writes its name in `cmd`, and waits until it is closed. What is
+/// done in it comes from outside, with the keyboard: running and disabling the chosen task, and
+/// creating another one, `made`, which opens `cmd` every day.
+fn window() {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn FindWindowW(class: *const u16, title: *const u16) -> usize;
+    }
+    let is_open = || {
+        let class: Vec<u16> = "MMCMainFrame\0".encode_utf16().collect();
+        // SAFETY: the name ends in a null.
+        let window = unsafe { FindWindowW(class.as_ptr(), std::ptr::null()) };
+        window != 0
+    };
+    _ = fs::remove_dir_all(FOLDER);
+    fs::create_dir_all(FOLDER).unwrap();
+    let own = line("note window");
+    let create = |name: &str, when: &[&str]| {
+        let all = [&["/create", "/tn", name, "/tr", &own, "/sc"], when].concat();
+        check("creating it", schtasks(&all).0, 0);
+    };
+    create(
+        "for the window",
+        &["weekly", "/d", "MON,FRI", "/st", "09:30"],
+    );
+    create(r"mi-os\inside", &["minute", "/mo", "10"]);
+    let cmd = Command::new("cmd").args(["/c", "taskschd.msc"]).spawn();
+    check("it opens", wait(is_open), true);
+    println!("tasks window: open");
+    while is_open() {
+        thread::sleep(Duration::from_millis(50));
+    }
+    _ = cmd.unwrap().wait();
+    check(
+        "run from the window",
+        wait(|| note("window").exists()),
+        true,
+    );
+    let (_, all) = schtasks(&["/query", "/tn", "for the window", "/fo", "list"]);
+    check("disabled from the window", all.contains("Disabled"), true);
+    let (code, made) = schtasks(&["/query", "/tn", "made", "/v", "/fo", "list"]);
+    check("created from the window", code, 0);
+    check("every day", made.contains("Every 1 day(s)"), true);
+    check("with its program", made.contains("cmd"), true);
+    for name in ["for the window", r"mi-os\inside", "made"] {
+        check(
+            "deleting it",
+            schtasks(&["/delete", "/tn", name, "/f"]).0,
+            0,
+        );
+    }
+    println!("tasks window: {} wrong", WRONG.load(Relaxed));
+}
+
 fn main() -> ExitCode {
     let arguments: Vec<String> = env::args().skip(1).collect();
     match arguments
@@ -570,6 +624,7 @@ fn main() -> ExitCode {
             _ = fs::write(note(name), format!("{}\n", text.trim_end()));
             return ExitCode::from(7);
         }
+        ["window"] => window(),
         ["stay"] => thread::sleep(10 * LIMIT),
         ["user"] => return ExitCode::from(user() as u8),
         ["restart"] if fs::exists(note("high")).unwrap_or(false) => {

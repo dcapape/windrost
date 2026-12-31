@@ -45,8 +45,8 @@ UEFI and is developed and tested on VirtualBox.
   manager, settings, text editor, registry editor, video and music player and an early web browser.
 - **The Windows command line.** `cmd` with its `.bat` files, and commands such as `robocopy`, `findstr`,
   `tar`, `certutil`, `netsh`, `netstat` and `curl`, with the usual options. The Unix ones are there too.
-- **Services, scheduled tasks and file permissions.** With `sc`, `schtasks` and `icacls`, and with the services
-  window (`services.msc`).
+- **Services, scheduled tasks and file permissions.** With `sc`, `schtasks` and `icacls`, and with the
+  windows of the services (`services.msc`) and the tasks (`taskschd.msc`).
 - **User Account Control and a firewall.** Programs cannot change the system without asking you first, in a
   window that no program can answer, and nothing comes in from the network without a rule.
 - **Private keys that programs cannot take.** Only a guardian reads them. It asks before a program uses the

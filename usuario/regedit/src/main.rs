@@ -22,6 +22,12 @@ use std::{env, fs, io};
 ordenes::manifest!("manifest.xml");
 
 const TITLE: &str = "Editor del Registro";
+
+/// That of the messages.
+fn title() -> &'static str {
+    TITLE
+}
+
 /// That of the window, which is the Windows one.
 const CLASS: &str = "RegEdit_RegEdit";
 
@@ -134,7 +140,7 @@ fn main() -> ExitCode {
         });
     }
     if words.is_empty() {
-        match Window::find(CLASS) {
+        match Window::find(CLASS, None) {
             Some(window) if !another => window.bring_to_front(),
             _ => window::run(),
         }

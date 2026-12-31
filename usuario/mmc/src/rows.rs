@@ -6,9 +6,12 @@ use comun::service::state;
 use ordenes::either;
 use std::cmp::Ordering;
 
-/// The list is the one of the firewall, which has several views.
+/// What the list has, which is the one of the firewall.
 #[derive(Clone, Copy)]
-pub struct View;
+pub enum View {
+    Services,
+    Tasks,
+}
 
 impl View {
     /// Whether it is sorted by the first column.
@@ -17,6 +20,17 @@ impl View {
     }
 
     pub fn columns(self, _: bool) -> Vec<(&'static str, i32)> {
+        if let Self::Tasks = self {
+            return vec![
+                (either!("Nombre", "Name"), 150),
+                (either!("Estado", "Status"), 100),
+                (either!("Desencadenadores", "Triggers"), 190),
+                (either!("Próxima ejecución", "Next Run Time"), 125),
+                (either!("Última ejecución", "Last Run Time"), 125),
+                (either!("Último resultado", "Last Run Result"), 150),
+                (either!("Autor", "Author"), 100),
+            ];
+        }
         vec![
             (either!("Nombre", "Name"), 190),
             (either!("Descripción", "Description"), 190),
@@ -27,7 +41,7 @@ impl View {
     }
 }
 
-/// The name of a service.
+/// The name of a service, or the path of a task.
 #[derive(Clone)]
 pub struct Thing(pub String);
 

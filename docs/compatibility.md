@@ -683,7 +683,8 @@ The [README](../README.md#application-compatibility) has the summary of results.
   - They open programs. They do not call COM objects, send mail or show messages. `WakeToRun` does nothing.
   - Scripts can use the objects by name, from `Schedule.Service`, but these do not describe their types
     (`ITypeInfo`), and the numbers of their members are not those of Windows. `mstask.dll` is not there.
-- `mmc.exe` only has the console of the services.
+- `mmc.exe` only has two consoles: `services.msc` and `taskschd.msc`. The one of the tasks creates simple ones,
+  imports and exports them, but does not change those that exist, make folders or show their history.
 
 **Consoles**
 - Console windows have no menu of their own and a fixed font size.

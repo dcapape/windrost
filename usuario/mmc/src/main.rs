@@ -1,5 +1,6 @@
 //! `mmc.exe`: the management console, which opens files ending in `.msc`. Of all the consoles of
-//! Windows there is only the one of the services, `services.msc`.
+//! Windows there are only the ones of the services, `services.msc`, and the scheduled tasks,
+//! `taskschd.msc`.
 
 #![windows_subsystem = "windows"]
 
@@ -13,6 +14,7 @@ mod model;
 #[path = "../../regedit/src/native.rs"]
 mod native;
 // And these with the firewall.
+mod new_task;
 #[allow(dead_code)]
 #[path = "../../firewall/src/paint.rs"]
 mod paint;
@@ -20,6 +22,8 @@ mod paint;
 mod pane;
 mod properties;
 mod rows;
+mod schedule;
+mod scheduler;
 #[path = "../../firewall/src/table.rs"]
 mod table;
 mod tabs;
@@ -29,23 +33,41 @@ mod window;
 use native::Window;
 use ordenes::either;
 use std::path::Path;
+use std::sync::OnceLock;
 
 ordenes::manifest!("manifest.xml");
 
-/// That of the messages.
-const TITLE: &str = "services.msc";
 /// That of the window, which is the one of Windows.
 const CLASS: &str = "MMCMainFrame";
 /// The services among the parts that a console can have.
 const SERVICES: &str = "{58221C66-EA27-11CF-ADCF-00AA00A80033}";
+/// And the scheduled tasks.
+const TASKS: &str = "{C7B8FB06-BFE1-4C2E-9217-7A69A95BBAC4}";
 /// The argument of the window that is opened as an administrator, so that it does not give way to
 /// the one that opens it.
 const ELEVATED: &str = "/elevated";
-/// The service that was chosen in it.
+/// The service or the task that was chosen in it.
 const SELECT: &str = "/select:";
 
-/// Whether the console has the services. The error is for showing it.
-fn check(file: &str) -> Result<(), String> {
+#[derive(Clone, Copy)]
+enum Console {
+    Services,
+    Tasks,
+}
+
+static CONSOLE: OnceLock<Console> = OnceLock::new();
+
+/// That of the window and of the messages.
+fn title() -> &'static str {
+    match CONSOLE.get() {
+        Some(Console::Services) => either!("Servicios", "Services"),
+        Some(Console::Tasks) => either!("Programador de tareas", "Task Scheduler"),
+        None => "mmc",
+    }
+}
+
+/// What the console has. The error is for showing it.
+fn read(file: &str) -> Result<Console, String> {
     let data = std::fs::read(file).map_err(|error| {
         either!(
             format!("No se puede abrir {file}:\r\n{error}"),
@@ -55,18 +77,28 @@ fn check(file: &str) -> Result<(), String> {
     // They can also be in UTF-16, and for this it is the same.
     let text: Vec<u8> = data.into_iter().filter(|&byte| byte != 0).collect();
     let text = String::from_utf8_lossy(&text).to_ascii_uppercase();
-    match text.contains(SERVICES) {
-        true => Ok(()),
-        false => Err(either!(
-            format!("{file} usa complementos que mi-os no tiene. Solo están los servicios."),
-            format!("{file} uses snap-ins that mi-os does not have. There are only the services.")
-        )),
+    if text.contains(SERVICES) {
+        return Ok(Console::Services);
     }
+    if text.contains(TASKS) {
+        return Ok(Console::Tasks);
+    }
+    Err(either!(
+        format!(
+            "{file} usa complementos que mi-os no tiene. Solo están los servicios y las tareas \
+             programadas."
+        ),
+        format!(
+            "{file} uses snap-ins that mi-os does not have. There are only the services and the \
+             scheduled tasks."
+        )
+    ))
 }
 
 fn main() {
     ordenes::language::follow_user();
     let (mut is_elevated, mut chosen) = (false, None);
+    let mut console = Console::Services;
     for argument in std::env::args().skip(1) {
         let lower = argument.to_lowercase();
         if lower == ELEVATED {
@@ -75,19 +107,22 @@ fn main() {
             chosen = Some(name.to_owned());
         } else if lower.starts_with("/computer") {
             return Window(0).error(either!(
-                "Solo se pueden administrar los servicios de este equipo.",
-                "Only the services of this computer can be managed."
+                "Solo se puede administrar este equipo.",
+                "Only this computer can be managed."
             ));
         } else if !argument.starts_with('/') || Path::new(&argument).exists() {
             native::start_controls();
-            if let Err(problem) = check(&argument) {
-                return Window(0).error(&problem);
-            }
+            console = match read(&argument) {
+                Ok(console) => console,
+                Err(problem) => return Window(0).error(&problem),
+            };
         }
     }
-    match Window::find(CLASS) {
+    let console = *CONSOLE.get_or_init(|| console);
+    match (Window::find(CLASS, Some(title())), console) {
         // The one that opens it as an administrator is about to close.
-        Some(window) if !is_elevated => window.bring_to_front(),
-        _ => window::run(chosen),
+        (Some(window), _) if !is_elevated => window.bring_to_front(),
+        (_, Console::Services) => window::run(chosen),
+        (_, Console::Tasks) => scheduler::run(chosen),
     }
 }

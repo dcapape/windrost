@@ -1,9 +1,21 @@
-//! The tree on the left, with the only thing that this console has.
+//! The tree on the left.
 
 use crate::icons;
 use crate::native::*;
 use ordenes::either;
 use ordenes::registry::wide;
+use std::cell::RefCell;
+
+const DELETE: u32 = 0x1101;
+const EXPAND: u32 = 0x1102;
+const SET_IMAGES: u32 = 0x1109;
+const NEXT: u32 = 0x110A;
+const SELECT: u32 = 0x110B;
+const INSERT: u32 = 0x1132;
+const SELECTED: usize = 9;
+const ROOT: isize = -0x10000;
+/// What it notifies when another one is selected.
+pub const SELECTED_OTHER: i32 = -451;
 
 /// `TVINSERTSTRUCTW`, with its `TVITEMEXW`.
 #[repr(C)]
@@ -27,29 +39,103 @@ pub fn title() -> &'static str {
     either!("Servicios (locales)", "Services (Local)")
 }
 
-pub fn create(parent: Window, images: usize) -> Window {
-    const INSERT: u32 = 0x1132;
-    const SET_IMAGES: u32 = 0x1109;
-    const SELECT: u32 = 0x110B;
-    const SELECTED: usize = 9;
+fn window(parent: Window, images: usize, more: u32) -> Window {
     const SHOW_SELECTION: u32 = 0x20;
-    const ROOT: isize = -0x10000;
-    const LAST: isize = -0xFFFE;
-    const TEXT_AND_IMAGES: u32 = 1 | 2 | 0x20;
-    let style = SHOW_SELECTION | ws::CHILD | ws::VISIBLE;
+    let style = SHOW_SELECTION | ws::CHILD | ws::VISIBLE | more;
     let window = Window::create("SysTreeView32", "", style, (0, 0), parent, 0);
     window.send(SET_IMAGES, 0, images as isize);
-    let text = wide(title());
+    window
+}
+
+fn insert(window: Window, parent: isize, name: &str, image: i32) -> isize {
+    const LAST: isize = -0xFFFE;
+    const TEXT_AND_IMAGES: u32 = 1 | 2 | 0x20;
+    let text = wide(name);
     let mut insert = Insert {
-        parent: ROOT,
+        parent,
         after: LAST,
         mask: TEXT_AND_IMAGES,
         text: text.as_ptr() as usize,
-        image: icons::CONSOLE,
-        selected_image: icons::CONSOLE,
+        image,
+        selected_image: image,
         ..Insert::default()
     };
-    let item = window.send_with(INSERT, 0, &mut insert);
+    window.send_with(INSERT, 0, &mut insert)
+}
+
+/// The one of the services, which only have one thing.
+pub fn create(parent: Window, images: usize) -> Window {
+    let window = window(parent, images, 0);
+    let item = insert(window, ROOT, title(), icons::CONSOLE);
     window.send(SELECT, SELECTED, item);
     window
+}
+
+/// The one of the folders of tasks.
+pub struct Folders {
+    pub window: Window,
+    /// The path of each one, in the order in which they are shown.
+    all: RefCell<Vec<(isize, String)>>,
+}
+
+impl Folders {
+    pub fn create(parent: Window, images: usize) -> Self {
+        const HAS_BUTTONS: u32 = 1;
+        const HAS_LINES: u32 = 2;
+        const LINES_AT_ROOT: u32 = 4;
+        Self {
+            window: window(parent, images, HAS_BUTTONS | HAS_LINES | LINES_AT_ROOT),
+            all: RefCell::default(),
+        }
+    }
+
+    /// The path of the selected one.
+    pub fn chosen(&self) -> String {
+        let item = self.window.send(NEXT, SELECTED, 0);
+        let all = self.all.borrow();
+        let found = all.iter().find(|one| one.0 == item);
+        found.map_or("\\".into(), |one| one.1.clone())
+    }
+
+    pub fn choose(&self, path: &str) {
+        let all = self.all.borrow();
+        let item = all.iter().find(|one| one.1.eq_ignore_ascii_case(path));
+        let item = item.map(|one| one.0);
+        drop(all);
+        if let Some(item) = item {
+            self.window.send(SELECT, SELECTED, item);
+        }
+    }
+
+    /// Shows these, in which each one goes after the one that contains it. The one that was
+    /// selected still is, if it is there.
+    pub fn set(&self, paths: &[String]) {
+        const EXPANDED: usize = 2;
+        if self.all.borrow().iter().map(|one| &one.1).eq(paths) {
+            return;
+        }
+        let chosen = self.chosen();
+        // It notifies in the middle, and then nobody has to have them.
+        self.all.take();
+        self.window.quietly(|| self.window.send(DELETE, 0, ROOT));
+        let mut all: Vec<(isize, String)> = Vec::new();
+        for path in paths {
+            let (parent, name) = path.rsplit_once('\\').unwrap_or_default();
+            let parent = if parent.is_empty() { "\\" } else { parent };
+            let parent = all.iter().find(|one| one.1 == parent);
+            let (parent, name, image) = match parent {
+                Some(parent) => (parent.0, name, icons::FOLDER),
+                None => {
+                    let name = either!("Biblioteca de tareas", "Task Scheduler Library");
+                    (ROOT, name, icons::CONSOLE)
+                }
+            };
+            all.push((insert(self.window, parent, name, image), path.clone()));
+            self.window.send(EXPAND, EXPANDED, parent);
+        }
+        let item = all.iter().find(|one| one.1 == chosen).or(all.first());
+        let item = item.map_or(0, |one| one.0);
+        *self.all.borrow_mut() = all;
+        self.window.send(SELECT, SELECTED, item);
+    }
 }
