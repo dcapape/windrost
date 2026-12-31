@@ -249,8 +249,15 @@ behind them, and say so with the error that Windows gives in that case:
   `ExplorerBrowser`. The columns are name, size, type and date.
 - Item properties (`IPropertyStore`) are limited to those columns, program versions and little else.
 - `SHObjectProperties` shows the properties of a file, folder or disk. The drives with permissions have the page
-  "Seguridad" and "Acceso efectivo", without auditing. It always opens on the first page, programs cannot add their
-  own, and there is no `aclui.dll`.
+  "Seguridad" and "Acceso efectivo", without auditing. It always opens on the first page. After them come the pages
+  that other programs add (`IShellPropSheetExt`), for a type of file, for any file, for folders and for drives. Each
+  program receives the files as a list of paths (`CF_HDROP`), and not as `Shell IDList Array`. `SHOpenPropSheet` and
+  `SHCreatePropSheetExtArray` open them for the programs too. The other extensions of the desktop, such as menus,
+  icons and columns, are not loaded.
+- `aclui.dll` shows and changes the permissions of what each program keeps (`ISecurityInformation`): `EditSecurity`,
+  `CreateSecurityPage` and `EditSecurityAdvanced`. What is accepted in the dialog is given to the program at once, and
+  not when the sheet is accepted. There are no pages for auditing or effective access, and those that need their own
+  interfaces (`ISecurityInformation2` and later) are not used.
 - `SHMultiFileProperties` shows those of several at once. They are changed only in the ones that were chosen, not in
   what is inside the folders, and there is no effective access.
 - Change notifications (`SHChangeNotifyRegister`) report changes made on the disk by any program. What a
@@ -259,8 +266,12 @@ behind them, and say so with the error that Windows gives in that case:
   without a taskbar.
 
 **`combase` and `ole32`**
-- COM objects can be created from windrost libraries and from classes that the program registers itself.
-  They can be used from other threads of the same program, but not from other programs.
+- COM objects can be created from windrost libraries, from classes that the program registers itself and from the
+  DLLs that programs install (`InprocServer32`), by their number or by their name (`ProgID`). As on Windows, a
+  program with the rights of an administrator only uses those installed for the whole computer.
+- They can be used from other threads of the same program, but not from other programs, so the classes that are
+  programs of their own (`LocalServer32`) are not opened. An object that asks for a single thread
+  (`ThreadingModel=Apartment`) is given as it is to whoever creates it from another kind of thread.
 - The clipboard works, and in VirtualBox its text and images are shared with the computer. Drag and drop only works between windows of the same thread.
 - Memory streams, monikers and `HSTRING` are supported. WinRT classes and embedding objects from other
   programs are not. The running object table is separate for each program.

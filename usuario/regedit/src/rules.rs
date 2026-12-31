@@ -65,7 +65,11 @@ pub struct Kind {
     /// Where the columns of the list start.
     pub stops: [u32; 4],
     /// Changes the generic rights into its own.
-    pub map: fn(u32) -> u32,
+    pub map: &'static (dyn Fn(u32) -> u32 + Sync),
+    /// Whether its owner can be changed.
+    pub has_owner: bool,
+    /// Whether it can stop inheriting.
+    pub has_inheritance: bool,
 }
 
 /// Something with permissions.
@@ -321,10 +325,14 @@ pub fn open(owner: Window, object: &dyn Object) -> bool {
     let width = kind.widths[0];
     let title = object.name();
     let inherit = format!("&Heredar los permisos de {}", kind.above);
+    const DISABLED: u32 = 0x0800_0000;
+    let style = |can: bool, if_not| if can { ws::TAB_STOP } else { if_not };
+    let owner_style = style(kind.has_owner, READ_ONLY);
+    let inherit_style = style(kind.has_inheritance, DISABLED);
     let items = [
         label(&title, [7, 7, width - 14, 16]),
         label("Propietario:", [7, 29, 50, 8]),
-        field(ws::TAB_STOP, OWNER, [60, 27, width - 67, 13]),
+        field(owner_style, OWNER, [60, 27, width - 67, 13]),
         label(
             "Tipo, usuario o grupo, permisos, si se hereda y a qué se aplica:",
             [7, 47, width - 14, 8],
@@ -333,7 +341,13 @@ pub fn open(owner: Window, object: &dyn Object) -> bool {
         button("A&gregar…", ADD, [7, 163, 55, 14]),
         button("&Modificar…", CHANGE, [67, 163, 55, 14]),
         button("&Quitar", REMOVE, [127, 163, 55, 14]),
-        check(&inherit, INHERITS, [7, 184, width - 14, 10]),
+        item(
+            BUTTON,
+            AUTO_CHECK | inherit_style,
+            INHERITS,
+            &inherit,
+            [7, 184, width - 14, 10],
+        ),
         accept("Aceptar", [width - 112, 200, 50, 14]),
         cancel([width - 57, 200, 50, 14]),
     ];

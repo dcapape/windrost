@@ -5,6 +5,7 @@ use crate::info::{FileInfo, SHGetFileInfoW, shown_name};
 use crate::items::Found;
 use crate::lazy::lazy;
 use crate::operation::{DIRECTORY, REPARSE, full, split, within};
+use crate::page_handlers::Handlers;
 use crate::text::*;
 use crate::wininet::dates::{FileTimeToSystemTime, SystemTime};
 use crate::words::StrFormatByteSizeW;
@@ -60,7 +61,14 @@ lazy! { c"user32.dll":
     fn SetWindowLongPtrW(window: u64, index: i32, value: i64) -> i64;
 }
 
+#[link(name = "combase")]
+unsafe extern "system" {
+    fn CoInitialize(reserved: u64) -> i32;
+    fn CoUninitialize();
+}
+
 lazy! { c"comctl32.dll":
+    fn CreatePropertySheetPageW(page: *const Page) -> u64;
     fn PropertySheetW(data: *const Sheet) -> i64;
 }
 
@@ -127,7 +135,7 @@ pub struct Sheet {
     caption: *const u16,
     count: u32,
     start: u64,
-    pages: *const Page,
+    pages: *const u64,
     callback: u64,
     pictures: [u64; 3],
 }
@@ -660,23 +668,50 @@ unsafe extern "system" fn procedure(dialog: u64, message: u32, wparam: u64, lpar
     }
 }
 
+/// Shows a sheet with those pages, which become its own, and waits for it to close.
+pub fn show_sheet(caption: &[u16], pages: &[u64]) -> bool {
+    const TITLE_WITH_PROPERTIES: u32 = 1;
+    let caption = terminated(caption);
+    // SAFETY: everything lives until it is closed.
+    unsafe {
+        PropertySheetW(&Sheet {
+            size: size_of::<Sheet>() as u32,
+            flags: TITLE_WITH_PROPERTIES,
+            parent: 0,
+            instance: 0,
+            icon: 0,
+            caption: caption.as_ptr(),
+            count: pages.len() as u32,
+            start: 0,
+            pages: pages.as_ptr(),
+            callback: 0,
+            pictures: [0; 3],
+        }) >= 0
+    }
+}
+
 /// Shows the window and waits for it to close. It has a thread of its own, so whoever requests it
 /// carries on.
 unsafe extern "system" fn show(paths: u64) -> u32 {
-    const TITLE_WITH_PROPERTIES: u32 = 1;
-    const PAGES_AS_DATA: u32 = 8;
     // SAFETY: it was handed over by `open`, and everything lives until it is closed.
     unsafe {
+        // The pages of other programs are objects of this thread.
+        let has_com = CoInitialize(0) >= 0;
         let paths = *Box::from_raw(paths as *mut Vec<Vec<u16>>);
         let are_several = paths.len() > 1;
         let mut caption = own_name(&paths[0]);
         if are_several {
             caption.extend(wide(", …"));
         }
-        let caption = terminated(&caption);
         // What is in the Recycle Bin and the drives without permissions do not have that page.
         let are_deleted = paths.iter().any(|path| bin::about(path).is_some());
         let mut security = security_page::State::new(&paths).filter(|_| !are_deleted);
+        let handlers = match are_deleted {
+            true => Handlers::default(),
+            false => Handlers::of_paths(&paths, |path| {
+                details(path).is_some_and(|found| found.attributes & DIRECTORY != 0)
+            }),
+        };
         let has_effective = security.is_some() && !are_several;
         let effective = has_effective.then(|| effective_page::State::new(&paths[0]));
         let mut state = State {
@@ -706,19 +741,16 @@ unsafe extern "system" fn show(paths: u64) -> u32 {
             let state = &raw const *effective as u64;
             pages.push(Page::new(&access, &title, effective_page::procedure, state));
         }
-        PropertySheetW(&Sheet {
-            size: size_of::<Sheet>() as u32,
-            flags: TITLE_WITH_PROPERTIES | PAGES_AS_DATA,
-            parent: 0,
-            instance: 0,
-            icon: 0,
-            caption: caption.as_ptr(),
-            count: pages.len() as u32,
-            start: 0,
-            pages: pages.as_ptr(),
-            callback: 0,
-            pictures: [0; 3],
-        });
+        let mut pages: Vec<u64> = pages
+            .iter()
+            .map(|page| CreatePropertySheetPageW(page))
+            .collect();
+        pages.extend(handlers.pages());
+        show_sheet(&caption, &pages);
+        drop(handlers);
+        if has_com {
+            CoUninitialize();
+        }
     }
     0
 }

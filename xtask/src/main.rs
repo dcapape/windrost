@@ -150,10 +150,14 @@ const TASK_OBJECTS: &str = "taskschd";
 const OLD_TASK_OBJECTS: &str = "mstask";
 /// Which files are of the system.
 const PROTECTED: &str = "sfc";
+/// The page with the permissions of what each program keeps.
+const PERMISSIONS_PAGE: &str = "aclui";
 /// The event log, for the programs. With the standard library.
 const EVENT_LOG: &str = "wevtapi";
 /// The service that is a DLL, for the tests.
 const DLL_SERVICE: &str = "dll_service";
+/// The program that adds a page to the properties, for the tests.
+const PAGE_HANDLER: &str = "page_handler";
 /// Media Foundation, and what decodes for it. Also with the standard library.
 const VIDEO: [&str; 2] = ["mfplat", "mfcodecs"];
 const WINDOWS_FOLDER: &str = r"C:\Windows";
@@ -169,7 +173,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 187] = [
+const PROGRAMS: [(&str, &str); 190] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -193,6 +197,7 @@ const PROGRAMS: [(&str, &str); 187] = [
     ("taskschd.dll", SYSTEM),
     ("mstask.dll", SYSTEM),
     ("sfc.dll", SYSTEM),
+    ("aclui.dll", SYSTEM),
     ("wevtapi.dll", SYSTEM),
     ("mfcodecs.dll", SYSTEM),
     ("shell32.dll", SYSTEM),
@@ -331,6 +336,8 @@ const PROGRAMS: [(&str, &str); 187] = [
     ("object_permissions.exe", TESTS),
     ("tab_key.exe", TESTS),
     ("dll_service.dll", TESTS),
+    ("page_handler.dll", TESTS),
+    ("property_pages.exe", TESTS),
     ("test_driver.dll", TESTS),
     ("drivers.exe", TESTS),
     ("event_log.exe", TESTS),
@@ -1141,8 +1148,10 @@ fn build_programs() -> Result<Vec<Installed>> {
         TASK_OBJECTS,
         OLD_TASK_OBJECTS,
         PROTECTED,
+        PERMISSIONS_PAGE,
         EVENT_LOG,
         DLL_SERVICE,
+        PAGE_HANDLER,
         SHARING,
         VIDEO[0],
         VIDEO[1],
@@ -2177,7 +2186,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 165] = [
+const SCENARIOS: [Scenario; 166] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -4946,6 +4955,29 @@ const SCENARIOS: [Scenario; 165] = [
             ),
         ],
         expected: &["file permissions window: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "property-pages",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\property_pages.exe",
+        disk: true,
+        network: false,
+        // The page of another program, the one of `aclui.dll` and its dialog on its own.
+        keys: &[
+            (
+                "another program: open",
+                "<esperar 1500><foto pagina-de-otro>",
+            ),
+            (
+                "aclui page: open",
+                "<esperar 1000><foto aclui-pagina><alt+e><esperar 3000><foto aclui-permisos><alt+g><esperar 1000>Everyone<foto aclui-regla><intro><esperar 1000><tab><tab><tab><tab><intro>",
+            ),
+            (
+                "aclui dialog: open",
+                "<esperar 3000><foto aclui-solo><alt+q><esperar 1000><tab><intro>",
+            ),
+        ],
+        expected: &["property pages: 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
         name: "key-permissions-window",

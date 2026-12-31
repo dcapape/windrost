@@ -63,23 +63,33 @@ pub const fn cancel(area: [i16; 4]) -> Item<'static> {
     item(BUTTON, ws::TAB_STOP, CANCEL, "Cancelar", area)
 }
 
+const SHELL_FONT: u32 = 0x48;
+
+/// The template of a page of a sheet.
+pub fn page(size: [i16; 2], items: &[Item]) -> Vec<u32> {
+    const CONTROL: u32 = 0x400;
+    let style = ws::CHILD | ws::VISIBLE | CONTROL | SHELL_FONT;
+    template(style, "", size, items)
+}
+
 /// `DLGTEMPLATE`, with what follows it.
-fn template(title: &str, size: [i16; 2], items: &[Item]) -> Vec<u32> {
-    const MODAL_FRAME: u32 = 0x80;
-    const SHELL_FONT: u32 = 0x48;
-    const CENTER: u32 = 0x800;
-    const POPUP: u32 = 0x80C8_0000;
+/// The pages have the font of the sheet, which decides their size.
+fn template(style: u32, title: &str, size: [i16; 2], items: &[Item]) -> Vec<u32> {
     let mut data: Vec<u16> = Vec::new();
     let double =
         |data: &mut Vec<u16>, value: u32| data.extend([value as u16, (value >> 16) as u16]);
-    double(&mut data, POPUP | MODAL_FRAME | SHELL_FONT | CENTER);
+    double(&mut data, style);
     double(&mut data, 0);
     data.extend([items.len() as u16, 0, 0, size[0] as u16, size[1] as u16]);
     // Without a menu and with the usual class.
     data.extend([0, 0]);
     data.extend(wide(title));
-    data.push(9);
-    data.extend(wide("Segoe UI"));
+    let (size, font) = match style & ws::CHILD {
+        0 => (9, "Segoe UI"),
+        _ => (8, "MS Shell Dlg"),
+    };
+    data.push(size);
+    data.extend(wide(font));
     for item in items {
         data.resize(data.len().next_multiple_of(2), 0);
         double(&mut data, item.style | ws::CHILD | ws::VISIBLE);
@@ -162,7 +172,11 @@ pub fn open(
     start: &dyn Fn(Window),
     act: &mut dyn FnMut(Window, u16) -> Option<isize>,
 ) -> isize {
-    let template = template(title, size, items);
+    const MODAL_FRAME: u32 = 0x80;
+    const CENTER: u32 = 0x800;
+    const POPUP: u32 = 0x80C8_0000;
+    let style = POPUP | MODAL_FRAME | SHELL_FONT | CENTER;
+    let template = template(style, title, size, items);
     let actions = Actions {
         start,
         act: RefCell::new(act),

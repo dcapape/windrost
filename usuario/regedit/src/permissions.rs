@@ -39,7 +39,9 @@ static KEY: Kind = Kind {
     ],
     widths: [360, 252],
     stops: [40, 170, 235, 260],
-    map: |rights| rights,
+    map: &|rights| rights,
+    has_owner: true,
+    has_inheritance: true,
 };
 
 impl Object for Path {
