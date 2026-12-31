@@ -400,7 +400,8 @@ behind them, and say so with the error that Windows gives in that case:
 
 - **Only one real card has been tried**, a MediaTek MT7922 inside a laptop: it starts and finds the
   networks around it, but nobody has come into one with it yet. The rest has been tested only with
-  made-up cards. There is a driver for two chips of MediaTek and for some cards of Intel:
+  made-up cards. There is a driver for two chips of MediaTek, for some cards of Intel and for two chips of
+  Realtek:
   - Inside the computer, by PCI Express, the MT7921 (`14C3:7961`, and `14C3:0608`, the AMD RZ608) and
     the MT7922 (`14C3:7922`, `0B48:7922`, and `14C3:0616`, the AMD RZ616).
   - By USB, the MT7921 (MT7921AU): those that say `0E8D:7961`, Comfast CF-952AX, Netgear A7500 and
@@ -414,17 +415,27 @@ behind them, and say so with the error that Windows gives in that case:
     (`095A`, `095B`), 3165 (`3165`, `3166`), 3168 (`24FB`), 8260 (`24F3` to `24F6`), 8265 (`24FD`), 9260
     (`2526`, `271B`, `271C`), and the 9560 and the 9461 of earlier processors (`9DF0`, `A370`, `30DC` and
     `31DC`).
+  - The Realtek RTL8821C and RTL8822B. Inside the computer, `10EC:C821`, `10EC:B821` and `10EC:B822`. By
+    USB, the 15 and 36 adapters that Linux knows with each of them, which have those chips under many
+    brands: the list is in `wifi/realtek/src/usb.rs`. None of them has been tried yet.
 - No other card works: neither the other ones of MediaTek and Intel, such as the BE200, those before the
-  7260 and those that say `8086:2729` or `8086:7E40`, nor those of Realtek, Qualcomm and the rest. When
+  7260 and those that say `8086:2729` or `8086:7E40`, nor the other ones of Realtek, nor those of
+  Qualcomm and the rest. When
   it starts, windrost writes which one there is, if it is inside the computer.
 - With these cards, the 2.4 and 5 GHz bands are used, with channels of 20 MHz and 802.11n, so it goes much
   slower than the card can. The 6 GHz band is not used, and neither are 802.11ac and 802.11ax. Those of
-  MediaTek send with 20 dBm at most, and those of Intel choose it on their own. In the channels where not
+  MediaTek send with 20 dBm at most, those of Intel choose it on their own, and those of Realtek follow the
+  table of the country that they have written inside. In the channels where not
   every country lets one speak first, they only listen until they hear a network. windrost does not check the
   signature of the frames that put everyone out (BIP), and ignores them.
 - If the program of the card fails, it is loaded again. If it keeps failing, after three times in a row it
   is left alone until it is unplugged and plugged in again or, inside the computer, until windrost starts
   again.
+- With those of Realtek, the USB ones stay at the speed of the port at which they start: they are not told to
+  change to USB 3. Those that also have Bluetooth share the antenna in a fixed way, without looking at what
+  Bluetooth is doing: with both in use, either of them may go slowly or be cut off now and then. They
+  search channel by channel from this computer, which takes about four seconds, and only ask who is there
+  in channels 1 to 11 of the 2.4 GHz band.
 - If a card of Intel is switched off with a switch or a key of the computer, windrost says so when it starts
   and uses it as soon as it is switched on.
 - Networks can be open or have a password, with WPA2 or WPA3. Those that use the old encryption (TKIP)
@@ -538,8 +549,15 @@ cargo xtask run target\x86_64-pc-windows-gnu\usuario\opengl.exe
 - Programs that ask for Arial or Times New Roman get Arimo and Tinos, which have the same metrics. They
   are in `C:\Windows\Fonts` with the file names of Windows, such as `arial.ttf`, and so is Selawik, as
   `segoeui.ttf`.
-- Italics are drawn by slanting the regular font, except in Arial and Times New Roman, which have their
-  own.
+- Those that ask for Calibri, Cambria or Georgia get Carlito, Caladea and Gelasio, from the
+  [font pack](user-guide.md#the-font-pack), which have the same widths. If you install the real ones, they
+  are used instead.
+- Italics are drawn by slanting the regular font in Segoe UI and Courier New. The rest use their own, if
+  they have it.
+- GDI, GDI+ and DirectWrite also find any other font in `C:\Windows\Fonts`. A program sees those there
+  were when it first looked for one: there is no notice of new ones. `gdi32` only tells regular from
+  bold, so of a family with more weights it is better to ask for each one by its own name. The registry does
+  not have the list of installed fonts.
 - Programs can add their own fonts (`AddFontResource`), which only they can see.
 - Programs that use "Segoe Fluent Icons" or "Segoe MDL2 Assets" get equivalents from
   [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons). Only the icons listed in
@@ -626,6 +644,10 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   yet. Files can be over 4 GB. Permissions are not enforced, `$LogFile` is not used (what protects the disk is
   windrost's own journal, before the partition), compressed and encrypted files are not supported, and sparse ones can only be read.
   Disks that an earlier version formatted stay FAT32.
+- The date of a folder changes when something in it is created, deleted, moved or renamed. On FAT32 (USB
+  sticks and those old disks) it is kept in steps of two seconds: a program that compares it to know if its
+  list of files is still good, such as Python, does not notice a second change within the same step. NTFS
+  does not have that problem. The root of a FAT32 drive has no date.
 - Named pipes only connect programs on the same computer, cannot be listed, and do not support
   impersonation.
 

@@ -1,15 +1,17 @@
 //! The fonts from the files in `C:\Windows\Fonts`. Letters that are in none of them are drawn by
 //! enlarging the console ones (`comun::font`).
 
+use crate::folder::{self, SUBSTITUTES, Substitute};
 use crate::matrix::Spot;
 use crate::path::Path;
 use alloc::boxed::Box;
+use alloc::string::String;
 use alloc::vec::Vec;
 use comun::font::glyph;
 use comun::user::Lock;
 use core::ptr;
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-use ttf_parser::{Face as Parsed, GlyphId};
+use ttf_parser::{Face as Parsed, GlyphId, PlatformId};
 
 /// A file, with the measurements that `fontdue` does not give, in font units.
 #[derive(Clone, Copy)]
@@ -110,6 +112,18 @@ impl Face {
         }
     }
 
+    /// With the lines of the font of Windows it is given for.
+    fn standing_for(self, substitute: &Substitute) -> Self {
+        match substitute.line {
+            Some((ascent, descent)) => Self {
+                ascent: ascent * self.units / UNITS,
+                descent: descent * self.units / UNITS,
+                ..self
+            },
+            None => self,
+        }
+    }
+
     /// They go in lines of another font, so their measurements are not used.
     const fn symbols(file: &'static str) -> Self {
         Self::selawik(file, 0, 0)
@@ -132,47 +146,63 @@ struct Added {
 
 static ADDED: Lock<Vec<Added>> = Lock::new(Vec::new());
 
-/// The fonts of a file already in memory. Returns how many there are.
-pub fn install(data: Vec<u8>, owner: usize) -> usize {
-    let data: &'static [u8] = Vec::leak(data);
-    let mut added = 0;
-    for index in 0..ttf_parser::fonts_in_collection(data).unwrap_or(1).min(64) {
-        let Some(file) = File::parse(data, index) else {
-            continue;
-        };
-        let parsed = &file.parsed;
-        let Some(name) = name_of(parsed, ttf_parser::name_id::FAMILY) else {
-            continue;
-        };
-        // The measurements Windows places lines with.
-        let table = parsed.tables().os2;
-        let (ascent, descent) = match table {
-            Some(table) => (
-                table.windows_ascender() as i32,
-                // `ttf-parser` gives it downwards.
-                -(table.windows_descender() as i32),
-            ),
-            None => (parsed.ascender() as i32, -(parsed.descender() as i32)),
-        };
-        let widest = parsed.global_bounding_box();
-        let advance = parsed
-            .glyph_index('x')
-            .and_then(|glyph| parsed.glyph_hor_advance(glyph));
-        let units = parsed.units_per_em() as i32;
-        let face = Face {
+/// What a file says of one of its fonts.
+struct Told {
+    face: Face,
+    /// As it is written.
+    name: Vec<u16>,
+    bold: bool,
+    italic: bool,
+}
+
+fn told(parsed: &Parsed) -> Option<Told> {
+    let name = name_of(parsed, ttf_parser::name_id::FAMILY)?;
+    // The measurements Windows places lines with.
+    let (ascent, descent) = match parsed.tables().os2 {
+        Some(table) => (
+            table.windows_ascender() as i32,
+            // `ttf-parser` gives it downwards.
+            -(table.windows_descender() as i32),
+        ),
+        None => (parsed.ascender() as i32, -(parsed.descender() as i32)),
+    };
+    let widest = parsed.global_bounding_box();
+    let advance = parsed
+        .glyph_index('x')
+        .and_then(|glyph| parsed.glyph_hor_advance(glyph));
+    let units = parsed.units_per_em() as i32;
+    Some(Told {
+        face: Face {
             file: "",
             units,
             ascent: ascent.max(1),
             descent: descent.max(0),
             average: advance.map_or(units / 2, i32::from),
             widest: (widest.x_max - widest.x_min) as i32,
+        },
+        name,
+        bold: parsed.weight().to_number() >= 600,
+        italic: parsed.is_italic(),
+    })
+}
+
+/// The fonts of a file already in memory. Returns how many there are.
+pub fn install(data: Vec<u8>, owner: usize) -> usize {
+    let data: &'static [u8] = Vec::leak(data);
+    let mut added = 0;
+    for index in 0..count_in(data) {
+        let Some(file) = File::parse(data, index) else {
+            continue;
+        };
+        let Some(told) = told(&file.parsed) else {
+            continue;
         };
         let one = Added {
-            face,
+            face: told.face,
             file,
-            name: crate::fonts::lower(&name),
-            bold: parsed.weight().to_number() >= 600,
-            italic: parsed.is_italic(),
+            name: crate::fonts::lower(&told.name),
+            bold: told.bold,
+            italic: told.italic,
             owner,
             removed: false,
         };
@@ -180,6 +210,84 @@ pub fn install(data: Vec<u8>, owner: usize) -> usize {
         added += 1;
     }
     added
+}
+
+fn count_in(data: &[u8]) -> u32 {
+    ttf_parser::fonts_in_collection(data).unwrap_or(1).min(64)
+}
+
+/// A font of `C:\Windows\Fonts` that is not in `FACES`. Of its file, only what it says about itself is
+/// read until something is written with it.
+struct Other {
+    face: Face,
+    data: &'static [u8],
+    index: u32,
+    /// As it is written, and cut to what fits in a `LOGFONT`.
+    name: Vec<u16>,
+    bold: bool,
+    italic: bool,
+    fixed: bool,
+    state: State,
+}
+
+/// Where their numbers start, after any that the program may add.
+const OTHERS: usize = 1 << 24;
+
+/// They are looked for the first time a program asks for one, or for the list.
+fn with_others<T>(look: impl FnOnce(&mut Vec<Other>) -> T) -> T {
+    static FOUND: Lock<Option<Vec<Other>>> = Lock::new(None);
+    look(FOUND.lock().get_or_insert_with(find_others))
+}
+
+fn find_others() -> Vec<Other> {
+    let mut others = Vec::new();
+    for data in folder::others(&[])
+        .iter()
+        .filter_map(|path| folder::map(path))
+    {
+        for index in 0..count_in(data) {
+            let parsed = Parsed::parse(data, index).ok();
+            let Some(parsed) = parsed else {
+                continue;
+            };
+            let Some(told) = told(&parsed) else {
+                continue;
+            };
+            let mut name = told.name;
+            name.truncate(LONGEST_NAME);
+            others.push(Other {
+                face: told.face,
+                data,
+                index,
+                name,
+                bold: told.bold,
+                italic: told.italic,
+                fixed: parsed.is_monospaced(),
+                state: State::Pending,
+            });
+        }
+    }
+    others
+}
+
+/// What fits in a `LOGFONT`, without its null.
+const LONGEST_NAME: usize = 31;
+
+/// The families of those fonts, with the names of Windows that some of them are also given for.
+pub fn other_families() -> Vec<String> {
+    let mut families: Vec<String> = Vec::new();
+    with_others(|others| {
+        for other in others.iter() {
+            let name = String::from_utf16_lossy(&other.name);
+            if families.contains(&name) {
+                continue;
+            }
+            let substitute = SUBSTITUTES.iter().find(|one| one.own == name);
+            families.extend(substitute.map(|one| one.windows.into()));
+            families.push(name);
+        }
+    });
+    families
 }
 
 /// One of the names a font carries.
@@ -249,6 +357,38 @@ impl File {
         let font = fontdue::Font::from_bytes(data, settings).ok()?;
         let parsed = Parsed::parse(data, index).ok()?;
         Some(Box::leak(Box::new(Self { data, font, parsed })))
+    }
+
+    /// The glyph number of a letter. If the font has no no-break space, that of the space.
+    fn glyph(&self, c: char) -> Option<u16> {
+        let own = self.glyph_exact(c);
+        own.or_else(|| match c {
+            '\u{A0}' => self.glyph_exact(' '),
+            _ => None,
+        })
+    }
+
+    /// `fontdue` is not asked, because it mixes all the `cmap` subtables: in the Mac one, 0xA0 is
+    /// `†` and 0xAA is `™`.
+    fn glyph_exact(&self, c: char) -> Option<u16> {
+        /// Where the fonts of symbols have their 256 letters.
+        const SYMBOLS: u32 = 0xF000;
+        let tables = self.parsed.tables().cmap?.subtables;
+        let code = c as u32;
+        let unicode = tables.into_iter().filter(|table| table.is_unicode());
+        let unicode = unicode.map(|table| (table, code));
+        let others = tables.into_iter().filter(|table| !table.is_unicode());
+        let others = others.flat_map(|table| {
+            let is_symbol = table.platform_id == PlatformId::Windows && table.encoding_id == 0;
+            // English is the same in all of them.
+            let same = (is_symbol || c.is_ascii()).then_some((table, code));
+            let moved = (is_symbol && code <= 0xFF).then_some((table, SYMBOLS + code));
+            [same, moved].into_iter().flatten()
+        });
+        let mut found = unicode
+            .chain(others)
+            .filter_map(|(table, code)| table.glyph_index(code));
+        found.find(|glyph| glyph.0 != 0).map(|glyph| glyph.0)
     }
 }
 
@@ -358,7 +498,7 @@ impl Shape {
 /// One of the fonts, except the symbol ones, at a given size.
 #[derive(Clone, Copy)]
 pub struct Sized {
-    /// Our own and, after them, those of the program.
+    /// Our own, after them those of the program and, from `OTHERS`, the rest of the system.
     index: usize,
     face: Face,
     bold: bool,
@@ -388,6 +528,46 @@ impl Sized {
         })?;
         let sized = Self::with(COUNT + index, found.face, found.bold, height);
         Some((sized, found.italic))
+    }
+
+    /// One of the rest of those in `C:\Windows\Fonts`, by its name in lowercase or by that of the
+    /// one of Windows it is given for. It also says whether it is already italic.
+    pub fn other(name: &[u16], bold: bool, italic: bool, height: i32) -> Option<(Self, bool)> {
+        /// Everybody asks for these, and they are never there.
+        const USUAL: [&str; 9] = [
+            "",
+            "courier new",
+            "cousine",
+            "ms shell dlg",
+            "ms shell dlg 2",
+            "segoe fluent icons",
+            "segoe mdl2 assets",
+            "segoe ui",
+            "selawik",
+        ];
+        let is_it = |own: &str| own.encode_utf16().eq(name.iter().copied());
+        if USUAL.into_iter().any(is_it) {
+            return None;
+        }
+        let best = |others: &[Other], name: &[u16]| {
+            let named = others.iter().enumerate();
+            let named = named.filter(|(_, other)| crate::fonts::lower(&other.name) == name);
+            let (index, found) = named.min_by_key(|(_, other)| {
+                2 * (other.bold != bold) as u8 + (other.italic != italic) as u8
+            })?;
+            Some((index, found.face, found.bold, found.italic))
+        };
+        let (index, face, bold, italic) = with_others(|others| {
+            // The real one goes first, if the user has it.
+            best(others, name).or_else(|| {
+                let lower =
+                    |name: &str| crate::fonts::lower(&name.encode_utf16().collect::<Vec<_>>());
+                let one = SUBSTITUTES.iter().find(|one| lower(one.windows) == name)?;
+                let (index, face, bold, italic) = best(others, &lower(one.own))?;
+                Some((index, face.standing_for(one), bold, italic))
+            })
+        })?;
+        Some((Self::with(OTHERS + index, face, bold, height), italic))
     }
 
     /// Arial or Times New Roman, by their name in lowercase. It also says whether it is already
@@ -446,6 +626,7 @@ impl Sized {
     pub fn is_fixed(&self) -> bool {
         match self.index {
             ..COUNT => (FIXED..ICONS).contains(&self.index),
+            OTHERS.. => with_others(|others| others[self.index - OTHERS].fixed),
             _ => self.file().is_some_and(|file| file.parsed.is_monospaced()),
         }
     }
@@ -483,9 +664,19 @@ impl Sized {
         if matches!(c, '\u{2500}'..='\u{259F}') {
             return None;
         }
-        self.find_exact(c)
+        self.find_own(c)
+            .or_else(|| self.find_exact(c))
             .or_else(|| self.find_exact(similar(c)?))
             .or_else(|| find_symbol(c))
+    }
+
+    /// In the font. The one of the windows has no `ª` or `º`, and those of the fixed-width one are too
+    /// wide for its text.
+    fn find_own(&self, c: char) -> Option<(&'static File, u16)> {
+        find_in([self.index], c).or_else(|| match c {
+            'ª' | 'º' => find_in([ARIAL + self.bold as usize], c),
+            _ => None,
+        })
     }
 
     /// In the font or, if it does not have it, in the fixed-width one.
@@ -500,10 +691,7 @@ impl Sized {
 
     /// The glyph number of a letter in its own font.
     pub fn glyph_of(&self, c: char) -> Option<u16> {
-        match self.file()?.font.lookup_glyph_index(c) {
-            0 => None,
-            index => Some(index),
-        }
+        self.file()?.glyph(c)
     }
 
     /// The outline of a letter, in pixels from the pen and with the vertical axis pointing down.
@@ -629,10 +817,7 @@ impl Sized {
 fn find_in(faces: impl IntoIterator<Item = usize>, c: char) -> Option<(&'static File, u16)> {
     faces.into_iter().find_map(|face| {
         let file = load(face)?;
-        match file.font.lookup_glyph_index(c) {
-            0 => None,
-            index => Some((file, index)),
-        }
+        Some((file, file.glyph(c)?))
     })
 }
 
@@ -668,24 +853,33 @@ enum State {
     Ready(&'static File),
 }
 
+impl State {
+    /// The file, which is opened if nobody has done it yet.
+    fn settle(&mut self, open: impl FnOnce() -> Option<&'static File>) -> Option<&'static File> {
+        if let Self::Pending = self {
+            *self = open().map_or(Self::Missing, Self::Ready);
+        }
+        match *self {
+            Self::Ready(file) => Some(file),
+            _ => None,
+        }
+    }
+}
+
 /// It is read the first time a program needs it, and is never released.
 fn load(face: usize) -> Option<&'static File> {
+    if face >= OTHERS {
+        return with_others(|others| {
+            let other = others.get_mut(face - OTHERS)?;
+            other.state.settle(|| File::parse(other.data, other.index))
+        });
+    }
     if face >= COUNT {
         return Some(ADDED.lock().get(face - COUNT)?.file);
     }
     static LOADED: Lock<[State; COUNT]> = Lock::new([State::Pending; COUNT]);
-    let state = &mut LOADED.lock()[face];
-    if let State::Pending = state {
-        let file = read(FACES[face].file).and_then(|data| File::parse(Vec::leak(data), 0));
-        *state = match file {
-            Some(file) => State::Ready(file),
-            None => State::Missing,
-        };
-    }
-    match *state {
-        State::Ready(file) => Some(file),
-        _ => None,
-    }
+    LOADED.lock()[face]
+        .settle(|| read(FACES[face].file).and_then(|data| File::parse(Vec::leak(data), 0)))
 }
 
 #[link(name = "kernel32")]

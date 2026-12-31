@@ -31,9 +31,10 @@ wie | c5c95fde9d35 | https://github.com/dcapape/wie | LGPL-3.0-or-later | the sh
 redox-base | 9397a4ee3621 | https://github.com/dcapape/redox-base | MIT | the Intel HD Audio driver of Redox OS (`drivers/audio/ihdad`), from which the kernel's sound driver starts (`kernel/src/sound/hda.rs`), changed; it is a copy of https://gitlab.redox-os.org/redox-os/base
 dotnet-sdk | 233f82041312 | https://github.com/dotnet/sdk | MIT | only its lists of the authorities that Microsoft accepts for signing programs and dates (`usuario/crypt32/raices`), with which `WinVerifyTrust` decides whom to trust
 dotnet-runtime | 6.1.2 | https://github.com/dotnet/runtime | MIT | `System.Runtime.CompilerServices.Unsafe.dll` 6.1.2, only for testing: it is the program signed by Microsoft that `revocacion.exe` carries inside (`ejemplos/certificados/microsoft.bin`)
-linux-firmware | 20261224 | https://gitlab.com/kernel-firmware/linux-firmware | LicenseRef-LICENCE.mediatek AND LicenseRef-LICENCE.iwlwifi-firmware | the firmware that MediaTek Bluetooth and wifi adapters and Intel wifi cards need each time they are turned on, shipped with windrost as each of them publishes it, in files of its own (`C:\Windows\System32\drivers\firmware`) and with its license, which does not allow it to be inside something under the GPL
+linux-firmware | 20261224 | https://gitlab.com/kernel-firmware/linux-firmware | LicenseRef-LICENCE.mediatek AND LicenseRef-LICENCE.iwlwifi-firmware AND LicenseRef-LICENCE.rtlwifi-firmware.txt | the firmware that MediaTek Bluetooth and wifi adapters and Intel and Realtek wifi cards need each time they are turned on, shipped with windrost as each of them publishes it, in files of its own (`C:\Windows\System32\drivers\firmware`) and with its license, which does not allow it to be inside something under the GPL
 linux-btmtk | f69035c81d74 | https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git | ISC | how that firmware is loaded: `bluetooth/src/mediatek.rs` is adapted from `drivers/bluetooth/btmtk.c`, which has that license and not that of the rest of Linux
 linux-mt76 | f69035c81d74 | https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git | BSD-3-Clause-Clear | the driver of the MediaTek wifi adapters: `wifi/mediatek` is adapted from `drivers/net/wireless/mediatek/mt76`, which has that license and not that of the rest of Linux
+linux-rtw88 | f69035c81d74 | https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git | BSD-3-Clause | the driver of the Realtek wifi cards: `wifi/realtek` is adapted from `drivers/net/wireless/realtek/rtw88`, which lets one choose between that license and the GPL-2.0
 openbsd-iwx | ba70d1369f6a | https://github.com/openbsd/src | ISC AND BSD-3-Clause | the driver of the Intel wifi cards: `wifi/intel` is adapted from `sys/dev/pci/if_iwx.c` and, for the cards from before the AX200, `sys/dev/pci/if_iwm.c`, with a few numbers checked against the BSD part of `iwlwifi`, that of Linux
 
 [Fonts]
@@ -44,6 +45,24 @@ arimo | 4a6255f26991 | https://github.com/googlefonts/arimo | OFL-1.1 | what pro
 tinos | 3b4482a99b80 | https://github.com/googlefonts/tinos | OFL-1.1 | what they get as Times New Roman, with its metrics
 notosanssymbols2 | 8b0a1d0f5983 | https://github.com/google/fonts/tree/main/ofl/notosanssymbols2 | OFL-1.1 | symbols the other fonts do not have, such as ★ and ✓
 notosanssymbols | 8b0a1d0f5983 | https://github.com/google/fonts/tree/main/ofl/notosanssymbols | OFL-1.1 | more symbols, such as ⚙ and ↗
+carlito | 605c9f29dd57 | https://github.com/google/fonts/tree/main/ofl/carlito | OFL-1.1 | font pack: what programs and documents get as Calibri, with its widths
+caladea | 13c010f76605 | https://github.com/google/fonts/tree/main/ofl/caladea | OFL-1.1 | font pack: what they get as Cambria, with its widths
+gelasio | 2c0540285e82 | https://github.com/googlefonts/Gelasio | OFL-1.1 | font pack: what they get as Georgia, with its widths
+atkinsonhyperlegible | 5e5a3e04a1af | https://github.com/google/fonts/tree/main/ofl/atkinsonhyperlegible | OFL-1.1 | font pack: font of the Braille Institute for people with low vision: no two letters look alike
+alegreyasans | 3fc01a2455a3 | https://github.com/google/fonts/tree/main/ofl/alegreyasans | OFL-1.1 | font pack: sans serif for long texts, by the Argentinian Juan Pablo del Peral, with Greek and Cyrillic
+gentiumplus | 8d8d0e8bffaf | https://github.com/google/fonts/tree/main/ofl/gentiumplus | OFL-1.1 | font pack: serif with nearly all the letters of the languages written in Latin, Greek and Cyrillic, and phonetics
+crimsontext | 7380f7cebbf2 | https://github.com/google/fonts/tree/main/ofl/crimsontext | OFL-1.1 | font pack: serif for books, in the style of the old ones
+imfellenglish | 8d618a0e9649 | https://github.com/google/fonts/tree/main/ofl/imfellenglish | OFL-1.1 | font pack: types of the 17th century, with the marks of the printing
+ibmplexmono | 431022a4eeb0 | https://github.com/google/fonts/tree/main/ofl/ibmplexmono | OFL-1.1 | font pack: fixed-width font for programming
+courierprime | bbcb71895cd4 | https://github.com/google/fonts/tree/main/ofl/courierprime | OFL-1.1 | font pack: typewriter font for scripts, darker than Courier New
+vt323 | 2da41909d08a | https://github.com/google/fonts/tree/main/ofl/vt323 | OFL-1.1 | font pack: letters of the DEC VT320 terminal
+pressstart2p | e06fe11c3905 | https://github.com/google/fonts/tree/main/ofl/pressstart2p | OFL-1.1 | font pack: letters of the arcade games of the eighties
+bebasneue | 61bd3691179a | https://github.com/google/fonts/tree/main/ofl/bebasneue | OFL-1.1 | font pack: tall capitals for headlines
+abrilfatface | f60b457bc900 | https://github.com/google/fonts/tree/main/ofl/abrilfatface | OFL-1.1 | font pack: very bold one for headlines, like those of the posters of the 19th century
+lobster | 75eafbbbc75d | https://github.com/google/fonts/tree/main/ofl/lobster | OFL-1.1 | font pack: brush lettering, for signs
+comicneue | 6b14a9ece26f | https://github.com/google/fonts/tree/main/ofl/comicneue | OFL-1.1 | font pack: casual one, in place of Comic Sans
+patrickhand | 3190cedd0aca | https://github.com/google/fonts/tree/main/ofl/patrickhand | OFL-1.1 | font pack: handwriting
+unifrakturmaguntia | 26be2797742d | https://github.com/google/fonts/tree/main/ofl/unifrakturmaguntia | OFL-1.1 | font pack: blackletter
 iconos | b9d852d0c2b4 | https://github.com/microsoft/fluentui-system-icons | MIT | the icon font, with the codes of "Segoe Fluent Icons"; only what is in `usuario/gestor/iconos.txt` is shipped from it
 
 [Libraries]
@@ -58,7 +77,7 @@ flate2 | compress and decompress gzip in `tar.exe` and in `gzip`
 fontdue | draw font glyphs
 getrandom | entry point for random numbers, provided by the CPU
 ghash | check in AES-GCM that the data has not changed, in `crypt32.dll`
-harfrust | choose and join the glyphs of each run in `dwrite.dll`
+harfrust | choose and join the glyphs of each run in `dwrite.dll` and `fontview.exe`
 hash2curve | turn a WPA3 password into a point of the curve, in `wifi/keys`
 hmac | sign digests with a key and derive keys from other keys, in `crypt32.dll` and `wifi/keys`
 libm | sines, roots, powers and roundings in `gdi32.dll`, `d2d1.dll`, `dwrite.dll` and `gdiplus.dll`, and mathematics of `msvcrt.dll` and `msvcp140.dll`
@@ -91,11 +110,11 @@ sspi | signing in with NTLM, Kerberos and Negotiate, in `sspi_rs.dll`, which `se
 symphonia | read MP3, AAC, FLAC, Ogg and WAV files, and decode their sound, in `mfcodecs.dll`
 tar | read and write tar archives in `tar.exe`
 tar-no-std | read tar archives in the manager
-tiny-skia | fill Direct2D shapes, in `d2d1.dll`
+tiny-skia | fill Direct2D shapes, in `d2d1.dll`, and the letters of `fontview.exe`
 smb-server | share folders with other computers, in `lanman.exe`
 smb2 | use the shared folders of other computers, in `lanman.exe`
 tokio | the connections of `lanman.exe`, and test named pipes from `tuberias_tokio.exe`, as Rust programs use them
-ttf-parser | read font metrics and outlines in `dwrite.dll`
+ttf-parser | read font metrics and outlines in `dwrite.dll`, and what fonts say about themselves in `fontview.exe`
 unicode-bidi | order texts that mix both directions, in `dwrite.dll` and `usp10.dll`
 unicode-linebreak | where a line can be broken, in `dwrite.dll`
 unicode-normalization | join and separate letters and accents in `NormalizeString` and `FoldStringW`, of `kernel32.dll`

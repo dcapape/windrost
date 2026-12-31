@@ -1,4 +1,5 @@
-//! What is used from Windows for the windows, with Rust types. `firewall.exe` also uses this file.
+//! What is used from Windows for the windows, with Rust types. `firewall.exe` and
+//! `fontview.exe` also use this file.
 
 use ordenes::registry::{until_null, wide};
 use std::ptr::{null, null_mut};
@@ -87,7 +88,7 @@ struct FileDialog {
 /// `BITMAPINFOHEADER`.
 #[repr(C)]
 #[derive(Default)]
-struct BitmapHeader {
+pub struct BitmapHeader {
     size: u32,
     width: i32,
     height: i32,
@@ -100,6 +101,20 @@ struct BitmapHeader {
 #[link(name = "user32", kind = "raw-dylib")]
 unsafe extern "system" {
     fn MiosUseDarkColors(uses: i32) -> i32;
+}
+
+impl BitmapHeader {
+    /// Of 32 bits per pixel, and starting at the top.
+    pub fn new(width: i32, height: i32) -> Self {
+        Self {
+            size: size_of::<Self>() as u32,
+            width,
+            height: -height,
+            planes: 1,
+            depth: 32,
+            rest: [0; 6],
+        }
+    }
 }
 
 #[link(name = "user32")]
@@ -201,7 +216,7 @@ unsafe extern "system" {
         pitch: u32,
         face: *const u16,
     ) -> usize;
-    fn CreateDIBSection(
+    pub fn CreateDIBSection(
         context: usize,
         information: *const BitmapHeader,
         usage: u32,
@@ -619,15 +634,7 @@ pub fn start_controls() {
 /// List of images of `side` pixels per side. The colors are `AARRGGBB`.
 pub fn images(side: usize, all: &[Vec<u32>]) -> usize {
     const COLOR_32: u32 = 0x20;
-    let header = BitmapHeader {
-        size: size_of::<BitmapHeader>() as u32,
-        width: side as i32,
-        // Negative: it starts at the top.
-        height: -(side as i32),
-        planes: 1,
-        depth: 32,
-        rest: [0; 6],
-    };
+    let header = BitmapHeader::new(side as i32, side as i32);
     // SAFETY: the bitmap has room for all the pixels, and the list keeps a copy.
     unsafe {
         let list = ImageList_Create(side as i32, side as i32, COLOR_32, all.len() as i32, 1);
