@@ -127,6 +127,9 @@ pub mod syscall {
     pub const ASSOCIATE_WAIT_PACKET: u32 = 128;
     pub const CANCEL_WAIT_PACKET: u32 = 129;
     pub const QUERY_IO_COMPLETION: u32 = 130;
+    pub const QUERY_EA_FILE: u32 = 131;
+    pub const SET_EA_FILE: u32 = 132;
+    pub const SET_VOLUME_INFORMATION_FILE: u32 = 133;
 
     pub const LOCK_FILE: u32 = 140;
     pub const UNLOCK_FILE: u32 = 141;
@@ -213,6 +216,14 @@ impl Status {
     /// A section cannot be viewed in a piece like that.
     pub const INVALID_VIEW_SIZE: Self = Self(0xC000_001F);
     pub const SECTION_TOO_BIG: Self = Self(0xC000_0040);
+    pub const EXTENDED_NOT_SUPPORTED: Self = Self(0xC000_004F);
+    pub const EXTENDED_TOO_LARGE: Self = Self(0xC000_0050);
+    pub const NONEXISTENT_EXTENDED: Self = Self(0xC000_0051);
+    pub const NO_EXTENDED_ON_FILE: Self = Self(0xC000_0052);
+    pub const NO_MORE_EXTENDED: Self = Self(0x8000_0012);
+    pub const INVALID_EXTENDED_NAME: Self = Self(0x8000_0013);
+    pub const EXTENDED_LIST_INCONSISTENT: Self = Self(0x8000_0014);
+    pub const INVALID_VOLUME_LABEL: Self = Self(0xC000_0086);
     pub const SECTION_NOT_IMAGE: Self = Self(0xC000_0049);
     /// The section does not allow those permissions.
     pub const SECTION_PROTECTION: Self = Self(0xC000_004E);
@@ -1511,6 +1522,8 @@ pub mod file {
     pub const APPEND_DATA: u32 = 0x0004;
     pub const READ_ATTRIBUTES: u32 = 0x0080;
     pub const WRITE_ATTRIBUTES: u32 = 0x0100;
+    pub const READ_EXTENDED: u32 = 0x0008;
+    pub const WRITE_EXTENDED: u32 = 0x0010;
     pub const EXECUTE: u32 = 0x0020;
     /// Deleting anything that is in the folder.
     pub const DELETE_CHILD: u32 = 0x0040;

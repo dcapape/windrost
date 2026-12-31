@@ -310,6 +310,11 @@ extern "C" fn dispatch(frame: *mut TrapFrame) -> *mut TrapFrame {
 /// An error in user code is its own business: the system goes on.
 fn user_exception(vector: u8, frame: &mut TrapFrame) {
     let address = cpu::cr2();
+    // Before another thread can come in: it would load its own.
+    let debug_status = match vector {
+        DEBUG => cpu::take_debug_status(),
+        _ => 0,
+    };
     // SAFETY: the CPU was in user mode: no lock is held.
     unsafe { cpu::enable_interrupts() };
     let status = match vector {
@@ -339,7 +344,7 @@ fn user_exception(vector: u8, frame: &mut TrapFrame) {
             const STEPS: u64 = 1 << 8;
             frame.rflags &= !STEPS;
             let thread = scheduler::current_thread().expect("un hilo de usuario");
-            thread.debug_registers.lock()[4] = cpu::take_debug_status();
+            thread.debug_registers.lock()[4] = debug_status;
             Status::SINGLE_STEP
         }
         BREAKPOINT => {

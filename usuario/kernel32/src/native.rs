@@ -352,6 +352,13 @@ unsafe extern "system" {
     ) -> Status;
     pub fn NtTokenControl(operation: u32, object: u64, a: u64, b: u64) -> Status;
     pub fn NtCompareObjects(first: u64, second: u64) -> Status;
+    pub fn NtSetVolumeInformationFile(
+        file: u64,
+        io: *mut IoStatus,
+        buffer: *const u8,
+        length: u32,
+        class: u32,
+    ) -> Status;
     pub fn NtAllocateUserPhysicalPages(process: u64, count: *mut u64, numbers: *mut u64) -> Status;
     pub fn NtFreeUserPhysicalPages(process: u64, count: *mut u64, numbers: *mut u64) -> Status;
     pub fn NtMapUserPhysicalPages(address: u64, count: u64, numbers: *mut u64) -> Status;

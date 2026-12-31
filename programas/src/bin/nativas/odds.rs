@@ -240,3 +240,197 @@ pub fn hard_errors() {
     unsafe { core::mem::transmute::<u64, Post>(post)(window, COMMAND, YES, 0) };
     check!(wait(thread), 8);
 }
+
+/// Extended attributes, and the name of the disk.
+pub fn extended() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateFileW(n: *const u16, a: u32, s: u32, x: u64, d: u32, f: u32, t: u64) -> u64;
+        fn DeleteFileW(name: *const u16) -> i32;
+        fn SetVolumeLabelW(root: *const u16, label: *const u16) -> i32;
+        fn GetVolumeInformationW(
+            root: *const u16,
+            name: *mut u16,
+            room: u32,
+            serial: u64,
+            most: u64,
+            flags: *mut u32,
+            system: u64,
+            size: u32,
+        ) -> i32;
+        fn GetLastError() -> u32;
+    }
+    /// `FILE_FULL_EA_INFORMATION`, one after another.
+    fn list(all: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut data = Vec::new();
+        for (at, (name, value)) in all.iter().enumerate() {
+            let length = (9 + name.len() + value.len()).next_multiple_of(4);
+            let next = if at + 1 == all.len() {
+                0
+            } else {
+                length as u32
+            };
+            let end = data.len() + length;
+            data.extend(next.to_le_bytes());
+            data.extend([0, name.len() as u8]);
+            data.extend((value.len() as u16).to_le_bytes());
+            data.extend(name.bytes());
+            data.push(0);
+            data.extend(*value);
+            data.resize(end, 0);
+        }
+        data
+    }
+    let path = w(r"C:\Pruebas\atributos.txt");
+    let mut io = [0_u64; 2];
+    // SAFETY: the pointers are valid during each call, and the handle belongs to the program.
+    unsafe {
+        let file = CreateFileW(path.0.as_ptr(), 0xC001_0000, 7, 0, 2, 0, 0);
+        check!(file != u64::MAX, true);
+        let mut room = [0_u8; 512];
+        let mut query = |space: u32, single: u32, names: &[u8], restart: u32| {
+            room = [0; 512];
+            let names_at = if names.is_empty() {
+                0
+            } else {
+                names.as_ptr() as u64
+            };
+            let status = number!(
+                NtQueryEaFile,
+                file,
+                at(&mut io),
+                at(&mut room),
+                space,
+                single,
+                names_at,
+                names.len() as u32,
+                0,
+                restart
+            );
+            (status, io[1] as usize, room)
+        };
+        check!(query(512, 0, &[], 1).0, 0xC000_0052);
+        let big = [7_u8; 1500];
+        let set = |all: &[(&str, &[u8])]| {
+            let (data, mut io) = (list(all), [0_u64; 2]);
+            number!(
+                NtSetEaFile,
+                file,
+                at(&mut io),
+                data.as_ptr() as u64,
+                data.len() as u32
+            )
+        };
+        check!(set(&[("uno", b"primero"), ("DOS", &[1, 2])]), 0);
+        let expected = list(&[("UNO", b"primero"), ("DOS", &[1, 2])]);
+        let (status, length, data) = query(512, 0, &[], 1);
+        check!((status, length), (0, expected.len() - 2));
+        check!(data[..length] == expected[..length], true);
+        check!(query(512, 0, &[], 0).0, 0x8000_0012);
+        // One at a time.
+        check!(query(512, 1, &[], 1).2[8..11] == *b"UNO", true);
+        check!(query(512, 1, &[], 0).2[8..11] == *b"DOS", true);
+        check!(query(24, 0, &[], 1).0, 0x8000_0005);
+        check!(query(4, 0, &[], 1).0, 0xC000_0023);
+        // By name, and one that is not there.
+        let mut names = vec![12, 0, 0, 0, 3];
+        names.extend(b"dos\0\0\0\0\0\0\0\0\x03nop\0");
+        let (status, _, data) = query(512, 0, &names, 1);
+        check!((status, data[6], data[24 + 6]), (0, 2, 0));
+        let (mut size, mut own) = (0_u32, [0_u64; 2]);
+        check!(
+            number!(
+                NtQueryInformationFile,
+                file,
+                at(&mut own),
+                at(&mut size),
+                4,
+                7
+            ),
+            0
+        );
+        check!(size, 4 + (5 + 3 + 7) + (5 + 3 + 2));
+        // One that does not fit in the record of the file, and taking them away.
+        check!(set(&[("GRANDE", &big), ("UNO", &[])]), 0);
+        check!(query(512, 0, &[], 1).2[8..11] == *b"DOS", true);
+        check!(set(&[("a:b", b"x")]), 0x8000_0013);
+        check!(set(&[("GRANDE", &[]), ("DOS", &[])]), 0);
+        check!(query(512, 0, &[], 1).0, 0xC000_0052);
+        CloseHandle(file);
+
+        // They can be given when it is created.
+        let mut units = [0; 60];
+        let mut name = wide(&mut units, r"\??\C:\Pruebas\atributos.txt");
+        let mut attributes = [48, 0, at(&mut name), 0x40, 0, 0];
+        let data = list(&[("NUEVO", b"si")]);
+        let mut create = |disposition: u32, data: &[u8]| {
+            let (mut file, mut io) = (0_u64, [0_u64; 2]);
+            let status = number!(
+                NtCreateFile,
+                at(&mut file),
+                0x0012_019F,
+                at(&mut attributes),
+                at(&mut io),
+                0,
+                0x80,
+                7,
+                disposition,
+                0x60,
+                data.as_ptr() as u64,
+                data.len() as u32
+            );
+            check!(status, 0);
+            let mut size = 0_u32;
+            check!(
+                number!(
+                    NtQueryInformationFile,
+                    file,
+                    at(&mut io),
+                    at(&mut size),
+                    4,
+                    7
+                ),
+                0
+            );
+            CloseHandle(file);
+            size
+        };
+        check!(create(5, &data), 4 + 5 + 5 + 2);
+        check!(create(1, &[]), 4 + 5 + 5 + 2);
+        check!(create(5, &[]), 0);
+        check!(DeleteFileW(path.0.as_ptr()), 1);
+
+        let root = w(r"C:\");
+        let label = || {
+            let (mut name, mut flags) = ([0_u16; 40], 0);
+            let done = GetVolumeInformationW(
+                root.0.as_ptr(),
+                name.as_mut_ptr(),
+                40,
+                0,
+                0,
+                &mut flags,
+                0,
+                0,
+            );
+            check!((done, flags & 0x80_0000), (1, 0x80_0000));
+            let length = name.iter().position(|&unit| unit == 0).unwrap_or(0);
+            String::from_utf16_lossy(&name[..length])
+        };
+        let before = label();
+        check!(
+            SetVolumeLabelW(root.0.as_ptr(), w("Año nuevo").0.as_ptr()),
+            1
+        );
+        check!(label() == "Año nuevo", true);
+        check!(
+            SetVolumeLabelW(root.0.as_ptr(), w(&"x".repeat(33)).0.as_ptr()),
+            0
+        );
+        check!(GetLastError(), 154);
+        check!(SetVolumeLabelW(root.0.as_ptr(), ptr::null()), 1);
+        check!(label().is_empty(), true);
+        check!(SetVolumeLabelW(root.0.as_ptr(), w(&before).0.as_ptr()), 1);
+        check!(label() == before, true);
+    }
+}

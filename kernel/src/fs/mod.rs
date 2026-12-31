@@ -5,6 +5,7 @@ mod ata;
 mod bounds;
 mod disk;
 mod dma;
+pub mod extended;
 mod fat;
 mod flight;
 mod journal;
@@ -172,6 +173,8 @@ pub struct OpenFile {
     access: u32,
     pub position: Mutex<u64>,
     pub scan: Mutex<Option<Scan>>,
+    /// The extended attribute that follows the last one given.
+    next_extended: Mutex<usize>,
     pub link: Link,
     /// Its operations may finish later than the call.
     is_asynchronous: bool,
@@ -1128,6 +1131,7 @@ pub fn open(path: &str, options: &OpenOptions) -> Result<(OpenFile, u64)> {
         access,
         position: Mutex::new(0),
         scan: Mutex::new(None),
+        next_extended: Mutex::new(0),
         link: Link::new(),
         is_asynchronous: options.options & file::SYNCHRONOUS_ANY == 0,
         outside,
@@ -1286,6 +1290,7 @@ impl OpenFile {
             access: self.access & (READ_ACCESS | WRITE_ACCESS),
             position: Mutex::new(0),
             scan: Mutex::new(None),
+            next_extended: Mutex::new(0),
             link: Link::new(),
             is_asynchronous: false,
             outside: self.outside.clone(),
@@ -1673,7 +1678,7 @@ impl OpenFile {
         if let Some(local) = &self.local {
             return Ok(VolumeName {
                 serial: local.serial,
-                label: local.label.clone(),
+                label: local.label.lock().clone(),
                 system: local.system,
                 attributes: attributes_of(local.system),
                 device: local.device(),
@@ -1696,10 +1701,15 @@ impl OpenFile {
                 }
             }
             None => {
-                let system = self.files(|files| Ok(files.volume.system()))?;
+                let (system, label) = self.files(|files| {
+                    let (_, label) = files.volume.identity()?;
+                    Ok((files.volume.system(), label))
+                })?;
+                // Older versions gave no name to theirs.
+                let is_old = system != "NTFS" && label.is_empty();
                 VolumeName {
                     serial: SERIAL,
-                    label: "WINDROST".into(),
+                    label: if is_old { "WINDROST".into() } else { label },
                     system,
                     attributes: attributes_of(system) | HAS_PERMISSIONS,
                     device: VOLUME_DEVICE.into(),
@@ -1718,8 +1728,9 @@ fn attributes_of(system: &str) -> u32 {
     const NAMES: u32 = 6;
     const LINKS: u32 = 0x80;
     const HARD_LINKS: u32 = 0x40_0000;
+    const EXTENDED: u32 = 0x80_0000;
     match system {
-        "NTFS" => NAMES | LINKS | HARD_LINKS,
+        "NTFS" => NAMES | LINKS | HARD_LINKS | EXTENDED,
         _ => NAMES,
     }
 }

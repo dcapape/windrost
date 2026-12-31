@@ -75,7 +75,6 @@ Neither files nor the registry have them. All of them are not supported.
 
 All of them are not supported.
 
-- the one from before `NtCreateUserProcess`, which does work.
 - `NtSetLdtEntries`.
 
 ### Memory and heap
@@ -88,10 +87,8 @@ All of them are not supported.
 
 ### Files
 
-- Extended attributes, which no file has: `NtQueryEaFile`, `NtSetEaFile`
-  (`0xC000004F`, `STATUS_EAS_NOT_SUPPORTED`).
-- Invalid request: `NtQueryQuotaInformationFile`, `NtSetQuotaInformationFile`,
-  `NtSetVolumeInformationFile`.
+- Invalid request, as in any volume without disk quotas: `NtQueryQuotaInformationFile`,
+  `NtSetQuotaInformationFile`.
 
 ### 32-bit programs
 
@@ -150,6 +147,12 @@ Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumeratePrope
 ## They work in part
 
 - **`NtQueryObject`** does not count how much each type is used, nor how many handles a key has.
+- **Extended attributes** (`NtQueryEaFile`, `NtSetEaFile`) are only kept by NTFS: in FAT32 and in the
+  folders of another computer the answer is `STATUS_EAS_NOT_SUPPORTED`. The lists of files do not say
+  how much they take.
+- **`NtSetVolumeInformationFile`** only changes the name of the volume.
+- **`NtCreateProcess`** and **`NtCreateProcessEx`** need a program: they cannot copy the process that
+  calls them (`fork`), and then they are not supported.
 - **`NtSetSystemInformation`** changes the time and how fast it goes. For the disk cache, the priority of
   the program in front and the lists of memory it asks for the privilege, and then says that it is not
   supported.

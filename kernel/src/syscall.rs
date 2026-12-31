@@ -7,6 +7,7 @@ use crate::arch::processor;
 use crate::bluetooth;
 use crate::console::{self, Pseudo, Shared, pages::Page};
 use crate::driver::{self, io::DeviceFile};
+use crate::fs::extended::Which;
 use crate::fs::{self, OpenFile, OpenOptions};
 use crate::job;
 use crate::mailslot::{self, Mailslot};
@@ -309,6 +310,9 @@ impl Call<'_> {
             syscall::SET_CONTEXT_THREAD => self.set_thread_context(),
             syscall::ALERT_THREAD => self.alert_thread(),
             syscall::PORT_CONTROL => self.port_control(),
+            syscall::QUERY_EA_FILE => self.query_extended(),
+            syscall::SET_EA_FILE => self.set_extended(),
+            syscall::SET_VOLUME_INFORMATION_FILE => self.set_volume(),
             syscall::PHYSICAL_PAGES => self.physical_pages(),
             _ => Err(Status::INVALID_SYSTEM_SERVICE),
         }
@@ -675,6 +679,10 @@ impl Call<'_> {
                 0 => None,
                 at => Some(self.descriptor(at)?),
             };
+            let extended = match (self.arg(9)?, self.arg(10)? as u32 as usize) {
+                (0, _) | (_, 0) => Vec::new(),
+                (at, length) => fs::extended::decode(&self.read_many(at, length.min(0x1_0000))?)?,
+            };
             let result = fs::open(&path, &options).map_err(|status| {
                 // `\\.\Name`, of a device that is not there.
                 let is_device = !device.is_empty() && !device.contains([':', '\\']);
@@ -686,6 +694,13 @@ impl Call<'_> {
             let (opened, information) = result?;
             if let Some(descriptor) = descriptor.filter(|_| information == file::CREATED) {
                 opened.set_first_security(&descriptor)?;
+            }
+            // What is replaced loses those that it had.
+            let is_new = [file::CREATED, file::OVERWRITTEN, file::SUPERSEDED];
+            if is_new.contains(&information)
+                && !(extended.is_empty() && information == file::CREATED)
+            {
+                opened.replace_extended(extended)?;
             }
             (Object::File(Arc::new(opened)), information)
         };
@@ -987,13 +1002,12 @@ impl Call<'_> {
                 reserved: 0,
             })
         };
-        // There are no extended attributes, the operations need no alignment and nothing remembers
-        // how it was opened.
+        // The operations need no alignment and nothing remembers how it was opened.
         const NONE: u32 = 0;
         match self.arg(4)? as u32 {
             file::BASIC_INFORMATION => self.answer(basic),
             file::STANDARD_INFORMATION => self.answer(standard()?),
-            file::EXTENDED_ATTRIBUTES_INFORMATION => self.answer(NONE),
+            file::EXTENDED_ATTRIBUTES_INFORMATION => self.answer(opened.extended_size()),
             file::ACCESS_INFORMATION => self.answer(opened.access()),
             file::ALIGNMENT_INFORMATION => self.answer(NONE),
             file::ALL_INFORMATION => {
@@ -1001,7 +1015,7 @@ impl Call<'_> {
                     basic,
                     standard: standard()?,
                     number: entry.location.number(),
-                    extended_attributes: NONE,
+                    extended_attributes: opened.extended_size(),
                     access: opened.access(),
                     position: *opened.position.lock(),
                     mode: NONE,
@@ -1260,6 +1274,70 @@ impl Call<'_> {
         let with_folders = self.arg(8)? as u8 != 0;
         opened.watch(completion, place, self.arg(7)? as u32, with_folders)?;
         Ok(Status::PENDING)
+    }
+
+    // NtQueryEaFile(file, status, data, size, single, names, size of the names, *index, restart)
+    fn query_extended(&self) -> Result<Status> {
+        const MOST: usize = 0x1_0000;
+        let opened = self.file(0)?;
+        let single = self.arg(4)? as u8 != 0;
+        let which = match (self.arg(5)?, self.arg(7)?) {
+            (0, 0) => Which::Next {
+                restart: self.arg(8)? as u8 != 0,
+            },
+            (0, index) => Which::From(self.read(index)?),
+            (names, _) => {
+                let length = self.arg(6)? as u32 as usize;
+                Which::Named(self.read_many(names, length.min(MOST))?)
+            }
+        };
+        let space = self.arg(3)? as u32 as usize;
+        let (data, status) = opened.query_extended(&which, single, space)?;
+        self.process.space.lock().write(self.arg(2)?, &data)?;
+        let result = IoStatus {
+            status: status.0 as u64,
+            information: data.len() as u64,
+        };
+        self.write(self.arg(1)?, result)?;
+        Ok(status)
+    }
+
+    // NtSetEaFile(file, status, data, size)
+    fn set_extended(&self) -> Result<Status> {
+        const MOST: usize = 0x1_0000;
+        let opened = self.file(0)?;
+        let length = self.arg(3)? as u32 as usize;
+        if length > MOST {
+            return Err(Status::EXTENDED_TOO_LARGE);
+        }
+        let data: Vec<u8> = self.read_many(self.arg(2)?, length)?;
+        opened.set_extended(fs::extended::decode(&data)?)?;
+        self.finish_io(self.arg(1)?, 0)
+    }
+
+    // NtSetVolumeInformationFile(file, status, data, size, class)
+    fn set_volume(&self) -> Result<Status> {
+        const LABEL_INFORMATION: u32 = 2;
+        const HEADER: usize = 4;
+        let opened = self.file(0)?;
+        if self.arg(4)? as u32 != LABEL_INFORMATION {
+            return Err(Status::INVALID_INFO_CLASS);
+        }
+        let (at, size) = (self.arg(2)?, self.arg(3)? as u32 as usize);
+        if size < HEADER {
+            return Err(Status::INFO_LENGTH_MISMATCH);
+        }
+        let length = self.read::<u32>(at)? as usize;
+        if length > size - HEADER || !length.is_multiple_of(2) {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        const LONGEST: usize = 256;
+        if length > LONGEST {
+            return Err(Status::INVALID_VOLUME_LABEL);
+        }
+        let label: Vec<u16> = self.read_many(at + HEADER as u64, length / 2)?;
+        opened.set_label(&String::from_utf16_lossy(&label))?;
+        self.finish_io(self.arg(1)?, 0)
     }
 
     // NtQueryVolumeInformationFile(file, status, data, size, class)

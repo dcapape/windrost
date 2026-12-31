@@ -57,7 +57,7 @@ absent! {
         FindFirstVolumeMountPointA FindFirstVolumeMountPointW
     }
     error::NOT_SUPPORTED => Bool = FALSE; {
-        SetVolumeMountPointA DeleteVolumeMountPointA SetVolumeLabelA SetFileShortNameA
+        SetVolumeMountPointA DeleteVolumeMountPointA SetFileShortNameA
         AddConsoleAliasA
         // Threads scheduled by the program (UMS), which are no longer in Windows 11 either.
         CreateUmsCompletionList CreateUmsThreadContext DeleteUmsCompletionList

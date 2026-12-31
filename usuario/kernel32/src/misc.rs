@@ -47,7 +47,7 @@ macro_rules! answers {
 absent! {
     // Nor can things be stored on tape.
     error::NOT_SUPPORTED => Bool {
-        BackupRead BackupWrite BackupSeek DefineDosDeviceW DefineDosDeviceA SetVolumeLabelW
+        BackupRead BackupWrite BackupSeek DefineDosDeviceW DefineDosDeviceA
         SetFileShortNameW SetSystemFileCacheSize
         SetCachedSigningLevel GetCachedSigningLevel
         // Logging in as another user.

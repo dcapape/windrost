@@ -3163,7 +3163,7 @@ extern "system" fn inicio() -> ! {
         }
     }
     say!("{count} funciones");
-    let tests: [(&str, fn()); 52] = [
+    let tests: [(&str, fn()); 53] = [
         ("mapas de bits", bitmaps),
         ("textos", texts),
         ("fechas", dates),
@@ -3205,6 +3205,7 @@ extern "system" fn inicio() -> ! {
         ("buzones", slots::all),
         ("puertos", ports::lpc),
         ("energía", odds::power),
+        ("atributos extendidos", odds::extended),
         ("páginas repartidas", memory::physical),
         ("tablas de letras", odds::tables),
         ("contextos de activación", odds::contexts),

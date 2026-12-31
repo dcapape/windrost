@@ -166,6 +166,11 @@ system_calls! {
         = OBJECT_CONTROL;
     NtControlPhysicalPages(operation: u32, process: u64, count: u64, numbers: *mut u64, place: u64)
         = PHYSICAL_PAGES;
+    #[unsafe(no_mangle)] NtQueryEaFile(file: u64, io: *mut IoStatus, buffer: *mut u8, length: u32, single: u8,
+        names: *const u8, names_length: u32, index: *const u32, restart: u8) = QUERY_EA_FILE;
+    #[unsafe(no_mangle)] NtSetEaFile(file: u64, io: *mut IoStatus, buffer: *const u8, length: u32) = SET_EA_FILE;
+    #[unsafe(no_mangle)] NtSetVolumeInformationFile(file: u64, io: *mut IoStatus, buffer: *const u8, length: u32,
+        class: u32) = SET_VOLUME_INFORMATION_FILE;
     NtControlPort(operation: u32, port: u64, place: u64) = PORT_CONTROL;
     #[unsafe(no_mangle)] NtGetNextProcess(process: u64, access: u32, attributes: u32, flags: u32,
         next: *mut u64) = NEXT_PROCESS;

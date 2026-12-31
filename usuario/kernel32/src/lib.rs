@@ -127,6 +127,7 @@ mod error {
     pub const BUFFER_OVERFLOW: u32 = 111;
     pub const INSUFFICIENT_BUFFER: u32 = 122;
     pub const INVALID_NAME: u32 = 123;
+    pub const LABEL_TOO_LONG: u32 = 154;
     pub const NEGATIVE_SEEK: u32 = 131;
     pub const ALREADY_EXISTS: u32 = 183;
     pub const ENVVAR_NOT_FOUND: u32 = 203;

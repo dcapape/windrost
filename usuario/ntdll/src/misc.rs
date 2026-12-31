@@ -201,13 +201,9 @@ pub unsafe extern "system" fn NtQueryAttributesFile(
     }
 }
 
-/// `STATUS_EAS_NOT_SUPPORTED`: the disk is FAT.
-const NO_ATTRIBUTES: Status = Status(0xC000_004F);
-
 answers! {
-    NO_ATTRIBUTES => { NtQueryEaFile NtSetEaFile }
     Status::INVALID_DEVICE_REQUEST => {
-        NtQueryQuotaInformationFile NtSetQuotaInformationFile NtSetVolumeInformationFile
+        NtQueryQuotaInformationFile NtSetQuotaInformationFile
     }
     // Nobody collects how programs are used.
     Status::SUCCESS => {

@@ -118,6 +118,27 @@ impl Volume {
         both!(self, volume => volume.identity())
     }
 
+    /// Changes its name.
+    pub fn set_label(&mut self, label: &str) -> Result {
+        both!(self, volume => volume.set_label(label))
+    }
+
+    /// The extended attributes of a file, as they are in the disk.
+    pub fn extended(&mut self, entry: &Entry) -> Result<Vec<u8>> {
+        match self {
+            Self::Fat(_) => Err(Status::EXTENDED_NOT_SUPPORTED),
+            Self::Ntfs(volume) => volume.extended(entry),
+        }
+    }
+
+    pub fn set_extended(&mut self, entry: &Entry, data: &[u8], summary: &[u8]) -> Result {
+        match self {
+            Self::Fat(_) if data.is_empty() => Ok(()),
+            Self::Fat(_) => Err(Status::EXTENDED_NOT_SUPPORTED),
+            Self::Ntfs(volume) => volume.set_extended(entry, data, summary),
+        }
+    }
+
     pub fn capacity(&self) -> u64 {
         both!(self, volume => volume.capacity())
     }
