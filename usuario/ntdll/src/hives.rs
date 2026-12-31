@@ -282,10 +282,102 @@ pub unsafe extern "system" fn NtSetInformationKey(
 struct Wait {
     /// It is set with the first change of any of them.
     changed: u64,
-    /// The second key, which is closed at the end.
+    /// The second key, if there is one, which is closed at the end.
     other: u64,
     /// What the program gave, copied.
     event: u64,
+    /// The thread that asked for it, if it has to be interrupted, and with what.
+    thread: u64,
+    routine: u64,
+    context: u64,
+    io: u64,
+}
+
+impl Wait {
+    fn new() -> Box<Self> {
+        let new_event = kernel32!("CreateEventW" as fn(u64, i32, i32, u64) -> u64);
+        Box::new(Self {
+            // SAFETY: it is given neither permissions nor a name.
+            changed: unsafe { new_event(0, 1, 0, 0) },
+            other: 0,
+            event: 0,
+            thread: 0,
+            routine: 0,
+            context: 0,
+            io: 0,
+        })
+    }
+
+    /// Keeps what the program wants to happen then. Any of the two may be missing.
+    fn tell(&mut self, event: u64, routine: u64, context: u64, io: u64) -> Status {
+        const SAME_ACCESS: u32 = 2;
+        const CURRENT: u64 = u64::MAX;
+        let copy =
+            kernel32!("DuplicateHandle" as fn(u64, u64, u64, *mut u64, u32, i32, u32) -> i32);
+        (self.routine, self.context, self.io) = (routine, context, io);
+        // SAFETY: there is room for the copies.
+        let is_done = unsafe {
+            let from = comun::nt::CURRENT_THREAD;
+            (event == 0 || copy(CURRENT, event, CURRENT, &mut self.event, 0, 0, SAME_ACCESS) != 0)
+                && (routine == 0
+                    || copy(CURRENT, from, CURRENT, &mut self.thread, 0, 0, SAME_ACCESS) != 0)
+        };
+        match is_done {
+            true => Status::SUCCESS,
+            false => Status::INVALID_HANDLE,
+        }
+    }
+
+    /// Leaves it to a thread of its own.
+    fn leave(self: Box<Self>) -> Status {
+        let new_thread = kernel32!("CreateThread" as fn(u64, u64, u64, *mut Wait, u32, u64) -> u64);
+        let wait = Box::into_raw(self);
+        // SAFETY: the thread keeps it or, if there is none, it is still here.
+        unsafe {
+            match new_thread(0, 0, wait_for_keys as *const () as u64, wait, 0, 0) {
+                0 => {
+                    drop(Box::from_raw(wait));
+                    Status::NO_MEMORY
+                }
+                thread => {
+                    NtClose(thread);
+                    Status::PENDING
+                }
+            }
+        }
+    }
+}
+
+impl Drop for Wait {
+    fn drop(&mut self) {
+        for handle in [self.changed, self.other, self.event, self.thread] {
+            if handle != 0 {
+                // SAFETY: they are its own.
+                unsafe { NtClose(handle) };
+            }
+        }
+    }
+}
+
+/// Watches a key and, when it changes, sets an event, interrupts this thread with a routine, or
+/// both.
+pub fn watch_with_routine(
+    key: u64,
+    [event, routine, context, io]: [u64; 4],
+    filter: u32,
+    tree: i32,
+) -> Status {
+    let watch = kernel32!("RegNotifyChangeKeyValue" as fn(u64, i32, u32, u64, i32) -> u32);
+    let mut wait = Wait::new();
+    match wait.tell(event, routine, context, io) {
+        Status::SUCCESS => {}
+        status => return status,
+    }
+    // SAFETY: the event is there until the thread ends.
+    match status_of(unsafe { watch(key, tree, filter, wait.changed, 1) }) {
+        status if status.is_failure() => status,
+        _ => wait.leave(),
+    }
 }
 
 unsafe extern "system" fn wait_for_keys(wait: *mut Wait) -> u32 {
@@ -293,10 +385,13 @@ unsafe extern "system" fn wait_for_keys(wait: *mut Wait) -> u32 {
     unsafe {
         let wait = Box::from_raw(wait);
         NtWaitForSingleObject(wait.changed, 0, ptr::null());
-        NtClose(wait.other);
-        crate::syscalls::NtSetEvent(wait.event, ptr::null_mut());
-        NtClose(wait.event);
-        NtClose(wait.changed);
+        if wait.event != 0 {
+            crate::syscalls::NtSetEvent(wait.event, ptr::null_mut());
+        }
+        if wait.thread != 0 {
+            let (thread, routine) = (wait.thread, wait.routine);
+            crate::syscalls::NtQueueApcThread(thread, routine, wait.context, wait.io, 0);
+        }
     }
     0
 }
@@ -318,8 +413,6 @@ pub unsafe extern "system" fn NtNotifyChangeMultipleKeys(
     asynchronous: u8,
 ) -> Status {
     const NOTIFY: u32 = 0x10;
-    const SAME_ACCESS: u32 = 2;
-    const CURRENT: u64 = u64::MAX;
     let later = asynchronous;
     // SAFETY: the same requirements.
     unsafe {
@@ -335,39 +428,24 @@ pub unsafe extern "system" fn NtNotifyChangeMultipleKeys(
         if !is_key(key) {
             return Status::INVALID_HANDLE;
         }
-        if later != 0 && (event == 0 || routine != 0) {
-            return Status::NOT_SUPPORTED;
-        }
         let mut other = 0;
         let status = NtOpenKey(&mut other, NOTIFY, others);
         if status.is_failure() {
             return status;
         }
-        let new_event = kernel32!("CreateEventW" as fn(u64, i32, i32, u64) -> u64);
         let watch = kernel32!("RegNotifyChangeKeyValue" as fn(u64, i32, u32, u64, i32) -> u32);
-        let copy =
-            kernel32!("DuplicateHandle" as fn(u64, u64, u64, *mut u64, u32, i32, u32) -> i32);
-        let new_thread = kernel32!("CreateThread" as fn(u64, u64, u64, *mut Wait, u32, u64) -> u64);
-        let mut wait = Box::new(Wait {
-            changed: new_event(0, 1, 0, 0),
-            other,
-            event: 0,
-        });
-        let give_up = |wait: Box<Wait>, status| {
-            for handle in [wait.changed, wait.other, wait.event] {
-                if handle != 0 {
-                    NtClose(handle);
-                }
+        let mut wait = Wait::new();
+        wait.other = other;
+        if later != 0 {
+            let status = wait.tell(event, routine, context, io as u64);
+            if status.is_failure() {
+                return status;
             }
-            status
-        };
-        if later != 0 && copy(CURRENT, event, CURRENT, &mut wait.event, 0, 0, SAME_ACCESS) == 0 {
-            return give_up(wait, Status::INVALID_HANDLE);
         }
         for key in [key, other] {
             let status = status_of(watch(key, (tree != 0) as i32, filter, wait.changed, 1));
             if status.is_failure() {
-                return give_up(wait, status);
+                return status;
             }
         }
         if !io.is_null() {
@@ -378,16 +456,9 @@ pub unsafe extern "system" fn NtNotifyChangeMultipleKeys(
         }
         if later == 0 {
             NtWaitForSingleObject(wait.changed, 0, ptr::null());
-            return give_up(wait, Status::NOTIFY_ENUM_DIR);
+            return Status::NOTIFY_ENUM_DIR;
         }
-        let wait = Box::into_raw(wait);
-        match new_thread(0, 0, wait_for_keys as *const () as u64, wait, 0, 0) {
-            0 => give_up(Box::from_raw(wait), Status::NO_MEMORY),
-            thread => {
-                NtClose(thread);
-                Status::PENDING
-            }
-        }
+        wait.leave()
     }
 }
 

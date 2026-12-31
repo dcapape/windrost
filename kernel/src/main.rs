@@ -40,6 +40,7 @@ mod pointer;
 mod port;
 mod power;
 mod process;
+mod profile;
 mod redirector;
 mod report;
 mod scheduler;

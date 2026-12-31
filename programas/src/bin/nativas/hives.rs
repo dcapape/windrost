@@ -396,6 +396,41 @@ fn notices() {
     check!(wait(50), 258);
     set(second, "Cambio", DWORD, &[1; 4]);
     check!(wait(5000), 0);
+    // Or by interrupting the thread, with the first key or with both.
+    static TOLD: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+    unsafe extern "system" fn told(context: u64, state: *const u64, _: u64) {
+        TOLD[0].store(context, Relaxed);
+        // SAFETY: it is that of who asked.
+        TOLD[1].store(unsafe { *state }, Relaxed);
+    }
+    let routine = told as *const () as u64;
+    for count in [0, 1] {
+        let other = if count == 0 { 0 } else { other };
+        let (key, state) = (if count == 0 { second } else { first }, at(&mut io));
+        let status = number!(
+            NtNotifyChangeMultipleKeys,
+            key,
+            count,
+            other,
+            0,
+            routine,
+            77,
+            state,
+            5,
+            0,
+            0,
+            0,
+            1
+        );
+        check!(status, 0x103);
+        set(second, "Cambio", DWORD, &[2 + count as u8; 4]);
+        let mut time = -50_000_000_i64;
+        check!(number!(NtDelayExecution, 1, at(&mut time)), 0xC0);
+        check!(
+            [&TOLD[0], &TOLD[1]].map(|one| one.swap(0, Relaxed) as u32),
+            [77, 0x10C]
+        );
+    }
     // The date can be given.
     let mut time = 0x01D0_0000_0000_0000_u64;
     check!(number!(NtSetInformationKey, second, 0, at(&mut time), 8), 0);

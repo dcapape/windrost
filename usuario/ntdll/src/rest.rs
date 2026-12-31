@@ -218,11 +218,11 @@ pub unsafe extern "system" fn RtlFormatMessageEx(
     const FROM_TEXT: u32 = 0x400;
     const IGNORE: u32 = 0x200;
     const TABLE: u32 = 0x2000;
-    if width != 0 || is_narrow != 0 || flags != 0 {
+    if flags != 0 {
         return Status::NOT_SUPPORTED;
     }
     let format =
-        kernel32!("FormatMessageW" as fn(u32, *const u16, u32, u32, *mut u16, u32, u64) -> u32);
+        kernel32!("MiosFormatText" as fn(u32, *const u16, u32, u32, *mut u16, u32, u64) -> u32);
     let mut what = FROM_TEXT;
     if ignores != 0 {
         what |= IGNORE;
@@ -232,7 +232,10 @@ pub unsafe extern "system" fn RtlFormatMessageEx(
     }
     let before = RtlGetLastWin32Error();
     RtlSetLastWin32Error(0);
-    let length = unsafe { format(what, message, 0, 0, target, size / 2, arguments) };
+    let length = {
+        let is_narrow = u32::from(is_narrow != 0);
+        unsafe { format(what, message, width, is_narrow, target, size / 2, arguments) }
+    };
     let error = RtlGetLastWin32Error();
     RtlSetLastWin32Error(before);
     match (length, error) {
@@ -1506,7 +1509,6 @@ answers! {
         NtConvertBetweenAuxiliaryCounterAndPerformanceCounter
         NtInitializeNlsFiles RtlGetLocaleFileMappingAddress
 
-        NtSetIntervalProfile
         // Changes to the registry that are all made or none.
         RtlClosePropertySet RtlCreatePropertySet RtlEnumerateProperties RtlFlushPropertySet
         RtlQueryProperties RtlQueryPropertyNames RtlQueryPropertySet

@@ -10,6 +10,7 @@ unsafe extern "system" {
     fn WaitForSingleObject(handle: u64, ms: u32) -> u32;
     fn GetExitCodeThread(thread: u64, code: *mut u32) -> i32;
     fn Sleep(ms: u32);
+    fn GetTickCount64() -> u64;
     fn SetErrorMode(mode: u32) -> u32;
     fn CreateActCtxW(request: *const [u64; 7]) -> u64;
     fn ZombifyActCtx(handle: u64) -> i32;
@@ -433,4 +434,82 @@ pub fn extended() {
         check!(SetVolumeLabelW(root.0.as_ptr(), w(&before).0.as_ptr()), 1);
         check!(label() == before, true);
     }
+}
+
+/// Where the time of a loop goes, and texts with the lines of a given width.
+pub fn profiles() {
+    #[inline(never)]
+    fn spin(times: u64) -> u64 {
+        (0..times).fold(1, |all, one| core::hint::black_box(all ^ one))
+    }
+    let mut counts = [0_u32; 4];
+    let base = spin as *const () as u64;
+    let (mut profile, mut interval) = (0_u64, 0_u32);
+    let to = at(&mut counts);
+    let mut create = |size: u64, room: u32| {
+        let target = at(&mut profile);
+        number!(
+            NtCreateProfile,
+            target,
+            u64::MAX,
+            base,
+            size,
+            8,
+            to,
+            room,
+            0,
+            u64::MAX
+        )
+    };
+    check!(create(1024, 12), BUFFER_TOO_SMALL);
+    check!(create(1024, 16), 0);
+    check!(number!(NtSetIntervalProfile, 10_000, 0), 0);
+    check!(number!(NtQueryIntervalProfile, 0, at(&mut interval)), 0);
+    check!(interval > 0, true);
+    check!(number!(NtStopProfile, profile), 0xC000_00B7);
+    check!(number!(NtStartProfile, profile), 0);
+    check!(number!(NtStartProfile, profile), 0xC000_00B8);
+    // SAFETY: it has no requirements.
+    unsafe {
+        let start = GetTickCount64();
+        while GetTickCount64() - start < 400 {
+            spin(1_000_000);
+        }
+    }
+    check!(number!(NtStopProfile, profile), 0);
+    check!(number!(NtClose, profile), 0);
+    // SAFETY: the kernel has written there.
+    let counts = unsafe { ptr::read_volatile(&counts) };
+    check!(counts[0] >= 5, true);
+
+    let mut text = [0_u16; 64];
+    let to = text.as_mut_ptr() as u64;
+    let mut needed = 0_u32;
+    let mut format = |message: &str, width: u32, is_narrow: u32, arguments: u64| {
+        let message = w(message);
+        let status = number!(
+            RtlFormatMessage,
+            message.ptr(),
+            width,
+            0,
+            is_narrow,
+            1,
+            arguments,
+            to,
+            128,
+            at(&mut needed)
+        );
+        check!(status, 0);
+        // SAFETY: it ends in a null, inside the block.
+        let text = unsafe { core::slice::from_raw_parts(to as *const u16, needed as usize / 2) };
+        String::from_utf16_lossy(&text[..text.len() - 1])
+    };
+    check!(
+        format("uno dos\r\ntres%ncuatro", 9, 0, 0),
+        "uno dos\r\ntres\r\ncuatro"
+    );
+    check!(format("uno\r\ndos", u32::MAX, 0, 0), "uno dos");
+    check!(format("uno\r\ndos", 0, 0, 0), "uno\r\ndos");
+    let arguments = [c"ansi".as_ptr() as u64];
+    check!(format("es %1", 0, 1, arguments.as_ptr() as u64), "es ansi");
 }

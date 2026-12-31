@@ -51,6 +51,7 @@ mod mailslots;
 mod objects;
 mod physical;
 mod pipes;
+mod profiles;
 mod state;
 mod token;
 mod traces;
@@ -313,6 +314,7 @@ impl Call<'_> {
             syscall::SET_CONTEXT_THREAD => self.set_thread_context(),
             syscall::ALERT_THREAD => self.alert_thread(),
             syscall::PORT_CONTROL => self.port_control(),
+            syscall::PROFILE => self.profile(),
             syscall::FIRMWARE_VARIABLE => self.firmware_variable(),
             syscall::TRACE => self.trace(),
             syscall::TRANSACTION_CONTROL => self.transaction_control(),

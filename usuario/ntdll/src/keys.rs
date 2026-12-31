@@ -247,7 +247,7 @@ pub unsafe extern "system" fn NtNotifyChangeKey(
     key: u64,
     event: u64,
     routine: u64,
-    _context: u64,
+    context: u64,
     io: *mut IoStatus,
     filter: u32,
     tree: u8,
@@ -259,10 +259,6 @@ pub unsafe extern "system" fn NtNotifyChangeKey(
     if !is_key(key) {
         return Status::INVALID_HANDLE;
     }
-    // Without an event, there is no way to give notice of it.
-    if asynchronous != 0 && (event == 0 || routine != 0) {
-        return Status::NOT_SUPPORTED;
-    }
     let (tree, later) = ((tree != 0) as i32, (asynchronous != 0) as i32);
     unsafe {
         // It is written now because the event is signaled from another place.
@@ -270,6 +266,10 @@ pub unsafe extern "system" fn NtNotifyChangeKey(
             status: Status::NOTIFY_ENUM_DIR.0.into(),
             information: 0,
         };
+        if asynchronous != 0 && (event == 0 || routine != 0) {
+            let what = [event, routine, context, io as u64];
+            return crate::hives::watch_with_routine(key, what, filter, tree);
+        }
         match status_of(watch(key, tree, filter, event, later)) {
             Status::SUCCESS if asynchronous != 0 => Status::PENDING,
             Status::SUCCESS => Status::NOTIFY_ENUM_DIR,

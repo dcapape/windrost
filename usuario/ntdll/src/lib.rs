@@ -44,6 +44,7 @@ mod parse;
 mod path;
 mod pool;
 mod process;
+mod profile;
 mod redblack;
 mod resources;
 mod rest;
@@ -152,7 +153,8 @@ zw! {
     "CreateDirectoryObject" "CreateEnlistment" "CreateEvent" "CreateFile" "CreateIoCompletion"
     "CreateJobObject" "CreateKey" "CreateKeyTransacted" "CreateKeyedEvent" "CreateLowBoxToken"
     "CreateMailslotFile" "CreateMutant" "CreateNamedPipeFile" "CreatePagingFile" "CreatePort"
-    "CreateProcess" "CreateProcessEx" "CreateRegistryTransaction" "CreateResourceManager" "CreateSection"
+    "CreateProcess" "CreateProcessEx" "CreateProfile" "CreateProfileEx" "QueryIntervalProfile" "StartProfile"
+    "StopProfile" "CreateRegistryTransaction" "CreateResourceManager" "CreateSection"
     "CreateSectionEx" "CreateSemaphore" "CreateSymbolicLinkObject" "CreateThread" "CreateThreadEx"
     "CreateTimer" "CreateToken" "CreateTransaction" "CreateTransactionManager" "CreateUserProcess"
     "CreateWaitCompletionPacket" "DebugActiveProcess" "DebugContinue" "DelayExecution" "DeleteAtom"

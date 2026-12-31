@@ -156,6 +156,7 @@ pub mod syscall {
     pub const TRANSACTION_CONTROL: u32 = 157;
     pub const TRACE: u32 = 158;
     pub const FIRMWARE_VARIABLE: u32 = 159;
+    pub const PROFILE: u32 = 160;
 
     // Bluetooth. On Windows, also requests to its driver.
     pub const CONTROL_BLUETOOTH: u32 = 99;
@@ -427,6 +428,7 @@ pub mod object {
     pub const REGISTRY_TRANSACTION: u32 = 20;
     pub const TRACE_PROVIDER: u32 = 21;
     pub const TRACE_READER: u32 = 22;
+    pub const PROFILE: u32 = 23;
     /// Attribute of `ObjectAttributes`: child processes receive it.
     pub const INHERIT: u32 = 2;
 }

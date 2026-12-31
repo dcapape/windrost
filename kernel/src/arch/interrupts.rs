@@ -254,6 +254,7 @@ extern "C" fn dispatch(frame: *mut TrapFrame) -> *mut TrapFrame {
     match trap.vector as u8 {
         TIMER => {
             scheduler::tick();
+            crate::profile::tick(trap);
             // Devices are the first one's business.
             if processor::index() == 0 {
                 input::poll();

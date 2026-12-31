@@ -76,7 +76,7 @@ windrost only runs 64-bit programs.
 - Not supported:
   - Notices of changes in Windows (WNF): `NtQueryWnfStateData`, `NtUpdateWnfStateData`,
     `RtlSubscribeWnfStateChangeNotification`, `RtlUnsubscribeWnfStateChangeNotification`.
-  - Measurements: `NtSetIntervalProfile`, `RtlRaiseCustomSystemEventTrigger`.
+  - `RtlRaiseCustomSystemEventTrigger`, which wakes the background tasks of Windows packages.
   - The language tables of Windows, which are not in files here: `NtInitializeNlsFiles`, `RtlGetLocaleFileMappingAddress`.
   - `NtConvertBetweenAuxiliaryCounterAndPerformanceCounter`.
 - Not implemented: `NtQuerySystemEnvironmentValue`, which is for the firmware of the computers with ARC.
@@ -132,11 +132,10 @@ Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumeratePrope
   program that starts suspended is debugged, it is announced before it is resumed.
 - **`RtlQueryProcessDebugInformation`** gives the modules, the heaps and their blocks. The lists of tags,
   back traces and critical sections are empty.
-- **Notices of changes in a key** (`NtNotifyChangeKey`, `NtNotifyChangeMultipleKeys`) can set an event
-  or wait, but not call a routine.
 - **`NtLoadKeyEx`** only hangs files that are written back later, and for every program.
 - **`NtSetInformationKey`** only changes the date.
-- **`RtlFormatMessage`** accepts neither a line width nor ANSI arguments.
+- **Profiles** (`NtCreateProfile` and the like) only count time, a hundred times a second at most, and
+  only of programs. The counters reach the memory of the program when it is stopped.
 - **`NtCompareTokens`** compares the user, the groups and the integrity level, which is all that they
   have here.
 - **`NtCallbackReturn`** always says that there is no call to return from: the kernel does not call
