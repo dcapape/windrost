@@ -401,7 +401,7 @@ struct Capabilities<Name> {
     reserved: u16,
 }
 
-const NAME: &str = "Micrófono (windrost)";
+const NAME: &str = "Micrófono";
 
 /// Copies what the caller has room for.
 unsafe fn give_capabilities<Name>(device: u64, target: *mut u8, size: u32, name: Name) -> u32 {

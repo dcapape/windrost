@@ -35,12 +35,13 @@ const LEFT_AND_RIGHT: u32 = 3;
 
 type Properties = [(Key, Value); 8];
 
-const fn all(flow: Flow, name: &'static str, whole: &'static str, kind: u32) -> Properties {
+const fn all(flow: Flow, name: &'static str, kind: u32) -> Properties {
     [
-        // The kind of device, its card and both names together, which is what is shown.
+        // The kind of device, its card and what is shown, which here is only the first one: there
+        // are never two cards.
         ((DEVICE, 2), Value::Text(name)),
-        ((INTERFACE, 2), Value::Text("windrost")),
-        ((DEVICE, 14), Value::Text(whole)),
+        ((INTERFACE, 2), Value::Text("Dispositivo de audio")),
+        ((DEVICE, 14), Value::Text(name)),
         ((DEVICE, 24), Value::Text("HDAUDIO")),
         ((ENDPOINT, 0), Value::Number(kind)),
         ((ENDPOINT, 3), Value::Number(LEFT_AND_RIGHT)),
@@ -49,8 +50,8 @@ const fn all(flow: Flow, name: &'static str, whole: &'static str, kind: u32) -> 
     ]
 }
 
-static OF_OUTPUT: Properties = all(OUTPUT, "Altavoces", "Altavoces (windrost)", SPEAKERS);
-static OF_INPUT: Properties = all(INPUT, "Micrófono", "Micrófono (windrost)", MICROPHONE);
+static OF_OUTPUT: Properties = all(OUTPUT, "Altavoces", SPEAKERS);
+static OF_INPUT: Properties = all(INPUT, "Micrófono", MICROPHONE);
 
 unsafe fn properties(this: u64) -> &'static Properties {
     match unsafe { Object::<Flow>::at(this).data } {
