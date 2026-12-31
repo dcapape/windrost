@@ -25,7 +25,7 @@ fn day_number(year: i64, month: i64, day: i64) -> i64 {
     days - 584_694
 }
 
-/// `dd/mm/yyyy`, which is how mi-os writes them, or `yyyy-mm-dd`.
+/// `dd/mm/yyyy`, which is how windrost writes them, or `yyyy-mm-dd`.
 pub fn parse_date(text: &str) -> Option<i64> {
     let parts: Vec<i64> = text
         .split(['/', '-', '.'])

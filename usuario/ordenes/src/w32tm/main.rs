@@ -19,7 +19,7 @@ Pone el reloj en hora por Internet.
   w32tm /config /syncfromflags:no           no lo hace
   w32tm /config /manualpeerlist:servidor    elige a quién se pregunta";
 
-/// What there is before anyone chooses: mi-os does not call anyone without being asked.
+/// What there is before anyone chooses: windrost does not call anyone without being asked.
 const SERVER: &str = "time.cloudflare.com";
 const PARAMETERS: &str = r"HKLM\SYSTEM\CurrentControlSet\Services\W32Time\Parameters";
 const CONFIG: &str = r"HKLM\SYSTEM\CurrentControlSet\Services\W32Time\Config";

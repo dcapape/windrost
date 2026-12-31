@@ -1,6 +1,7 @@
 //! The keys in memory and the changes made to them, which is what gets saved to disk (see
 //! `store.rs`).
 
+use super::security::Own;
 use crate::national::upper;
 use crate::security::USER_TEXT;
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -35,7 +36,7 @@ const MACHINE_WINDOWS: Id = LATER + 1;
 const CURRENT_VERSION: Id = LATER + 2;
 const UNINSTALL: Id = LATER + 3;
 /// The Visual C++ package, which many `winget` programs ask for and whose installer, a 32-bit one,
-/// does not work in mi-os. What they almost always look for in it, `VCRUNTIME140.dll`, is already
+/// does not work in windrost. What they almost always look for in it, `VCRUNTIME140.dll`, is already
 /// there.
 pub const VISUAL_C: Id = LATER + 4;
 const ENVIRONMENT: Id = LATER + 5;
@@ -136,6 +137,8 @@ pub struct Key {
     pub children: Vec<Id>,
     /// In the order in which they were created.
     pub values: Vec<Value>,
+    /// Who can use it, if someone has decided it.
+    pub security: Own,
 }
 
 #[derive(Clone)]
@@ -178,6 +181,9 @@ impl Key {
         if !is_fixed(id) || self.trace != Trace::new(FACTORY) {
             changes.push(Change::SignKey(id, self.trace));
         }
+        if !self.security.is_default() {
+            changes.push(Change::Protect(id, self.security.clone()));
+        }
         for value in &self.values {
             changes.push(Change::Set(id, value.clone()));
             changes.push(Change::SignValue(id, value.name.clone(), value.trace));
@@ -215,6 +221,8 @@ pub enum Change {
     /// Who a key belongs to. This one and the next are for copies and for `rename`.
     SignKey(Id, Trace),
     SignValue(Id, Vec<u16>, Trace),
+    /// Who can use a key.
+    Protect(Id, Own),
 }
 
 pub struct Tree {
@@ -254,7 +262,7 @@ impl Tree {
     /// `finish_factory`.
     pub fn new() -> Self {
         let mut tree = Self::empty();
-        tree.names.insert(MIOS, "mi-os".encode_utf16().collect());
+        tree.names.insert(MIOS, "windrost".encode_utf16().collect());
         for (id, parent, name) in FIXED {
             tree.insert(
                 id,
@@ -510,6 +518,12 @@ impl Tree {
                     value.trace = trace;
                 }
             }
+            Change::Protect(id, own) => {
+                let id = self.actual(id);
+                if let Some(key) = self.keys.get_mut(&id) {
+                    key.security = own;
+                }
+            }
         }
     }
 
@@ -557,6 +571,7 @@ const NAME: u8 = 7;
 const AUTHOR: u8 = 8;
 const SIGN_KEY: u8 = 9;
 const SIGN_VALUE: u8 = 10;
+const PROTECT: u8 = 11;
 
 fn put_bytes(target: &mut Vec<u8>, data: &[u8]) {
     target.extend((data.len() as u32).to_le_bytes());
@@ -643,6 +658,11 @@ impl Change {
                 put_text(target, name);
                 put_trace(target, trace);
             }
+            Self::Protect(id, own) => {
+                target.push(PROTECT);
+                target.extend(id.to_le_bytes());
+                put_bytes(target, &own.encode());
+            }
         }
     }
 }
@@ -718,6 +738,7 @@ impl<'a> Reader<'a> {
             DELETE_KEY => Change::DeleteKey(number),
             SIGN_KEY => Change::SignKey(number, self.trace()?),
             SIGN_VALUE => Change::SignValue(number, self.text()?, self.trace()?),
+            PROTECT => Change::Protect(number, Own::decode(self.bytes()?)?),
             _ => return None,
         })
     }

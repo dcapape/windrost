@@ -166,7 +166,7 @@ pub unsafe extern "system" fn SystemParametersInfoW(
         0x26 => write(1),                                       // SPI_GETDRAGFULLWINDOWS
         0x4A => write(1),                                       // SPI_GETFONTSMOOTHING
         0x42 => FALSE,                                          // SPI_GETHIGHCONTRAST
-        // With grays: mi-os fonts do not use the three colors of each pixel.
+        // With grays: windrost fonts do not use the three colors of each pixel.
         0x200A => write(1),          // SPI_GETFONTSMOOTHINGTYPE
         0x200C => write(1400),       // SPI_GETFONTSMOOTHINGCONTRAST
         0x1002..=0x2000 => write(0), // efectos: ninguno
@@ -744,7 +744,7 @@ pub unsafe extern "system" fn EnumDisplayDevicesA(
         return FALSE;
     }
     let (suffix, description) = match adapter.is_null() {
-        true => ("", "mi-os"),
+        true => ("", "windrost"),
         false => ("\\Monitor0", "Monitor"),
     };
     let copy = |target: &mut [u8], texts: &[&str]| {

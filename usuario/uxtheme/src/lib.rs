@@ -1,4 +1,4 @@
-//! `uxtheme.dll` of mi-os. In Windows it draws the buttons, lists and so on with the chosen theme.
+//! `uxtheme.dll` of windrost. In Windows it draws the buttons, lists and so on with the chosen theme.
 //! Here there are no themes, and it answers like a Windows with them turned off: no window has one,
 //! and the program draws in the classic way.
 //!

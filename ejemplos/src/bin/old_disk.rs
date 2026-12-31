@@ -1,5 +1,5 @@
-//! What mi-os does at startup with a disk from another version: `cargo xtask test old-disk`. It lays
-//! out the folders as they were, restarts, and looks at where everything is. It is only for mi-os.
+//! What windrost does at startup with a disk from another version: `cargo xtask test old-disk`. It lays
+//! out the folders as they were, restarts, and looks at where everything is. It is only for windrost.
 
 use std::os::windows::fs::symlink_dir;
 use std::path::Path;
@@ -106,7 +106,7 @@ fn lay_out() -> io::Result<()> {
     for path in RETIRED {
         put(path, "old")?;
     }
-    // Not from mi-os, although it is in its folder.
+    // Not from windrost, although it is in its folder.
     put(r"C:\Windows\Pinget\mine.txt", "mine")?;
     put(r"C:\Windows\Pinget\pinget.exe", "old")?;
     // Those versions did not write down anything, except for the last one.
@@ -187,7 +187,7 @@ fn main() -> io::Result<()> {
     const REBOOT: u32 = 2;
     // On Windows it would restart it.
     if !exists(r"C:\Windows\Unix") {
-        println!("solo es para mi-os");
+        println!("solo es para windrost");
         return Ok(());
     }
     let step = fs::read_to_string(STEP).unwrap_or_default();

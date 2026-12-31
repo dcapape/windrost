@@ -5,8 +5,10 @@
 //! As in Windows, programs without the rights of an administrator only change what belongs to the
 //! user (see `broker.rs`).
 //!
-//! Differences from Windows: keys do not have permissions of their own, nor are there links between keys; the two views, the 32-bit and the 64-bit one, share the classes
-//! entirely; and neither `HKEY_CURRENT_CONFIG` nor the performance data exist.
+//! Each key has its permissions (see `security.rs`).
+//!
+//! Differences from Windows: there are no links between keys; the two views, the 32-bit and the
+//! 64-bit one, share the classes entirely; and neither `HKEY_CURRENT_CONFIG` nor the performance data exist.
 
 mod broker;
 mod formats;
@@ -14,10 +16,12 @@ mod former;
 pub mod more;
 mod notify;
 mod old;
+pub mod security;
 mod store;
 mod tree;
 mod zone;
 
+use crate::entries::Whole;
 use crate::environment::ExpandEnvironmentStringsW;
 use crate::text::{copy_text, wide};
 use crate::{Bool, FALSE, error, time};
@@ -147,10 +151,17 @@ fn predefined(key: u64) -> Option<Result<Vec<Id>>> {
     }))
 }
 
-/// Places where a key is, if it was opened with these permissions.
+/// Places where a key is, if it was opened with these permissions. The predefined ones have not been
+/// opened by anyone: it is looked at each time.
 fn places(tree: &Tree, key: u64, access: u32) -> Result<Vec<Id>> {
     let places = match predefined(key) {
-        Some(found) => found?,
+        Some(found) => {
+            let found = found?;
+            if access != 0 {
+                security::need(tree, found[0], access)?;
+            }
+            found
+        }
         None => {
             let handles = HANDLES.lock();
             let open = handles.open.get(&key).ok_or(error::INVALID_HANDLE)?;
@@ -177,28 +188,26 @@ fn expand_access(access: u32) -> u32 {
         (0x4000_0000, WRITE),
         (0x2000_0000, READ),
         (0x1000_0000, ALL_ACCESS),
-        // The maximum allowed.
-        (0x0200_0000, ALL_ACCESS),
     ];
     let given = generic.iter().filter(|(bit, _)| access & bit != 0);
     given.fold(access & !VIEWS, |all, (_, meaning)| all | meaning)
 }
 
-/// The permissions that a key is opened with. If it cannot be changed, it fails unless what is asked
-/// for is whatever there may be.
+/// The permissions that a key is opened with. It fails if it does not allow them, unless what is
+/// asked for is whatever there may be.
 fn allowed(store: &Store, places: &[Id], access: u32) -> Result<u32> {
-    /// Setting values, creating keys and links, deleting it and changing its permissions.
-    const CHANGES: u32 = SET_VALUE | 0x4 | 0x20 | DELETE | 0x4_0000 | 0x8_0000;
-    if places.first().is_none_or(|&id| store.may_change(id)) {
+    let Some(&id) = places.first() else {
         return Ok(access);
-    }
-    let access = match access & MAXIMUM_ALLOWED {
-        0 => access,
-        _ => access & !MAXIMUM_ALLOWED | READ,
     };
-    match expand_access(access) & CHANGES {
-        0 => Ok(access),
-        _ => Err(error::ACCESS_DENIED),
+    let granted = security::granted(&store.tree, id, crate::security::level());
+    let wanted = expand_access(access & !MAXIMUM_ALLOWED);
+    if wanted & !granted & ALL_ACCESS != 0 {
+        return Err(error::ACCESS_DENIED);
+    }
+    match access & MAXIMUM_ALLOWED {
+        0 => Ok(wanted),
+        _ if granted == 0 => Err(error::ACCESS_DENIED),
+        _ => Ok(granted),
     }
 }
 
@@ -358,6 +367,7 @@ fn create(
     path: &[u16],
     class: &[u16],
     volatile: bool,
+    protection: Option<&Whole>,
 ) -> Result<(Vec<Id>, bool)> {
     match find(&store.tree, &places, path) {
         Err(error::FILE_NOT_FOUND) => {}
@@ -376,6 +386,9 @@ fn create(
     if !volatile && store.tree.get(current).is_some_and(|key| key.volatile) {
         return Err(CHILD_MUST_BE_VOLATILE);
     }
+    security::need(&store.tree, current, security::CREATE_SUB_KEY)?;
+    let own = security::for_new(&store.tree, current, None)?;
+    let last_own = security::for_new(&store.tree, current, protection)?;
     let modified = time::now();
     let mut changes = alloc::vec![Change::Touch(current, modified)];
     let mut id = store.tree.next();
@@ -389,6 +402,10 @@ fn create(
             name: part.to_vec(),
             class: if last { class.to_vec() } else { Vec::new() },
         });
+        // What is asked for is only for the last one.
+        if let Some(own) = if last { &last_own } else { &own } {
+            changes.push(Change::Protect(id, own.clone()));
+        }
         (current, id) = (id, id + 1);
     }
     store.commit(changes)?;
@@ -402,6 +419,7 @@ struct Creation {
     class: Option<Vec<u16>>,
     options: u32,
     access: u32,
+    attributes: u64,
 }
 
 unsafe fn create_key(key: u64, request: Creation, result: *mut u64, disposition: *mut u32) -> u32 {
@@ -417,11 +435,15 @@ unsafe fn create_key(key: u64, request: Creation, result: *mut u64, disposition:
         return error::NOT_SUPPORTED;
     }
     let class = request.class.unwrap_or_default();
+    let protection = match unsafe { security::requested(request.attributes) } {
+        Ok(protection) => protection,
+        Err(code) => return code,
+    };
     let created = change(|store| {
         let places = places(&store.tree, key, 0)?;
         let (places, path) = in_view(&store.tree, places, path.clone(), request.access)?;
         let volatile = request.options & OPTION_VOLATILE != 0;
-        let (found, is_new) = create(store, places, &path, &class, volatile)?;
+        let (found, is_new) = create(store, places, &path, &class, volatile, protection.as_ref())?;
         let access = allowed(store, &found, request.access)?;
         Ok((new_handle(found, access), is_new))
     });
@@ -441,7 +463,7 @@ pub unsafe extern "system" fn RegCreateKeyExW(
     class: *const u16,
     options: u32,
     access: u32,
-    _security: u64,
+    attributes: u64,
     result: *mut u64,
     disposition: *mut u32,
 ) -> u32 {
@@ -451,6 +473,7 @@ pub unsafe extern "system" fn RegCreateKeyExW(
         class: unsafe { given(class) },
         options,
         access,
+        attributes,
     };
     unsafe { create_key(key, request, result, disposition) }
 }
@@ -463,7 +486,7 @@ pub unsafe extern "system" fn RegCreateKeyExA(
     class: *const u8,
     options: u32,
     access: u32,
-    _security: u64,
+    attributes: u64,
     result: *mut u64,
     disposition: *mut u32,
 ) -> u32 {
@@ -473,6 +496,7 @@ pub unsafe extern "system" fn RegCreateKeyExA(
         class: unsafe { narrow(class) },
         options,
         access,
+        attributes,
     };
     unsafe { create_key(key, request, result, disposition) }
 }
@@ -484,6 +508,7 @@ unsafe fn create_old(key: u64, path: Option<Vec<u16>>, result: *mut u64) -> u32 
         class: None,
         options: 0,
         access: MAXIMUM_ALLOWED,
+        attributes: 0,
     };
     unsafe { create_key(key, request, result, core::ptr::null_mut()) }
 }
@@ -691,7 +716,9 @@ unsafe fn get_value(
             Some(path) => {
                 let places = places(&store.tree, key, 0)?;
                 let (places, path) = in_view(&store.tree, places, path, flags >> PATH_VIEWS)?;
-                find(&store.tree, &places, &path)?
+                let found = find(&store.tree, &places, &path)?;
+                security::need(&store.tree, found[0], QUERY_VALUE)?;
+                found
             }
             None => places(&store.tree, key, QUERY_VALUE)?,
         };
@@ -1202,7 +1229,10 @@ pub unsafe extern "system" fn RegSetKeyValueW(
         let volatile = places
             .iter()
             .any(|&id| store.tree.get(id).is_some_and(|key| key.volatile));
-        let (places, _) = create(store, places, path, &[], volatile)?;
+        let (places, _) = create(store, places, path, &[], volatile, None)?;
+        if !path.is_empty() {
+            security::need(&store.tree, places[0], SET_VALUE)?;
+        }
         set_value(store, &places, Value::new(name.clone(), kind, data))
     }))
 }
@@ -1234,6 +1264,14 @@ pub unsafe extern "system" fn RegDeleteValueA(key: u64, name: *const u8) -> u32 
     unsafe { RegDeleteValueW(key, crate::text::pointer(&name)) }
 }
 
+/// Fails if this program cannot delete a key or something of what is inside.
+fn need_to_delete(tree: &Tree, id: Id) -> Result {
+    security::need(tree, id, DELETE)?;
+    let children = tree.get(id).map(|key| &key.children);
+    let mut children = children.into_iter().flatten();
+    children.try_for_each(|&child| need_to_delete(tree, child))
+}
+
 /// Deletes a key. If it has others inside, only if told to.
 unsafe fn delete_key(key: u64, path: Option<Vec<u16>>, view: u32, with_children: bool) -> u32 {
     let Some(path) = path else {
@@ -1247,6 +1285,7 @@ unsafe fn delete_key(key: u64, path: Option<Vec<u16>>, view: u32, with_children:
         if !store.tree.can_delete(id) || children > 0 && !with_children {
             return Err(error::ACCESS_DENIED);
         }
+        need_to_delete(&store.tree, id)?;
         let mut changes = alloc::vec![Change::DeleteKey(id)];
         if let Some(parent) = store.tree.parent(id) {
             changes.push(Change::Touch(parent, time::now()));
@@ -1299,7 +1338,13 @@ pub unsafe extern "system" fn RegDeleteTreeW(key: u64, path: *const u16) -> u32 
             {
                 return Err(error::ACCESS_DENIED);
             }
-            changes.extend(key.children.iter().map(|&child| Change::DeleteKey(child)));
+            for &child in &key.children {
+                need_to_delete(&store.tree, child)?;
+                changes.push(Change::DeleteKey(child));
+            }
+            if !key.values.is_empty() {
+                security::need(&store.tree, id, SET_VALUE)?;
+            }
             let names = key.values.iter().map(|value| value.name.clone());
             changes.extend(names.map(|name| Change::DeleteValue(id, name)));
             changes.push(Change::Touch(id, time::now()));
@@ -1327,6 +1372,8 @@ pub unsafe extern "system" fn RegRenameKey(key: u64, path: *const u16, name: *co
         if !store.tree.can_delete(id) || store.tree.child(parent, &name).is_some() {
             return Err(error::ACCESS_DENIED);
         }
+        need_to_delete(&store.tree, id)?;
+        security::need(&store.tree, parent, security::CREATE_SUB_KEY)?;
         let mut changes = store.tree.rename(id, &name);
         let now = time::now();
         changes.extend([Change::Touch(id, now), Change::Touch(parent, now)]);

@@ -1,4 +1,4 @@
-//! Bluetooth, through `bthprops.cpl` and `bluetoothapis.dll`. Only in mi-os, and with the made-up
+//! Bluetooth, through `bthprops.cpl` and `bluetoothapis.dll`. Only in windrost, and with the made-up
 //! radio of `xtask/src/radio.rs`: it changes how the radio is and pairs with the devices around.
 
 #[path = "settings/window.rs"]
@@ -219,7 +219,7 @@ fn blank(address: u64) -> Device {
     device
 }
 
-/// A function that only mi-os has.
+/// A function that only windrost has.
 fn own<T: Copy>(name: &CStr) -> T {
     // SAFETY: both names have their ending, and whoever calls knows what it takes.
     unsafe {
@@ -474,7 +474,7 @@ fn two_fingers() {
     unsafe { DestroyWindow(window) };
 }
 
-/// The speed of the touchpad, which only mi-os gives.
+/// The speed of the touchpad, which only windrost gives.
 fn touchpad_speed() {
     // SAFETY: the names end in zero, and it is the type of that function.
     let speed: extern "system" fn(u32) -> u32 = unsafe {

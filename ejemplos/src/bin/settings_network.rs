@@ -1,6 +1,6 @@
 //! Opens the network pages of the settings window and checks that what is typed in them changes the
 //! card and the proxy. Who types is `cargo xtask test settings-network`. It leaves things changed:
-//! only for mi-os.
+//! only for windrost.
 
 #![allow(non_snake_case)]
 

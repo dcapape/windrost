@@ -1,4 +1,4 @@
-//! What in Windows is done by the taskbar, the explorer and the registry. mi-os does not have them:
+//! What in Windows is done by the taskbar, the explorer and the registry. windrost does not have them:
 //! almost everything answers that there are none.
 
 use crate::lazy::lazy;

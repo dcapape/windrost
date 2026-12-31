@@ -1,4 +1,4 @@
-//! Test of `.bat` and `.cmd` files: the same ones in the `cmd` of Windows and in that of mi-os.
+//! Test of `.bat` and `.cmd` files: the same ones in the `cmd` of Windows and in that of windrost.
 //! Error messages depend on the language, so all that counts is whether there are any.
 
 use std::io::Write;

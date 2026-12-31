@@ -1,5 +1,5 @@
 //! The pointers of the whole system: their size, their colors and the pictures that take the place of
-//! those of mi-os. The kernel draws them, so it is the one that has them.
+//! those of windrost. The kernel draws them, so it is the one that has them.
 
 use crate::native::*;
 use crate::{Bool, FALSE, appearance, icon};
@@ -59,7 +59,7 @@ pub extern "system" fn SetSystemCursor(pointer: u64, which: u32) -> Bool {
     done as Bool
 }
 
-/// `SPI_SETCURSORS`: the ones the registry says, and those of mi-os where it says nothing or the file
+/// `SPI_SETCURSORS`: the ones the registry says, and those of windrost where it says nothing or the file
 /// cannot be read.
 pub fn load() -> bool {
     const KEY: &str = r"Control Panel\Cursors";

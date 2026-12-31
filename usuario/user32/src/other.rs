@@ -205,11 +205,11 @@ pub extern "system" fn UserHandleGrantAccess(_object: u64, _job: u64, _grant: Bo
     TRUE
 }
 
-/// There is no session to lock.
+/// `services.exe` puts a window above everything else until a key is pressed.
 #[unsafe(no_mangle)]
 pub extern "system" fn LockWorkStation() -> Bool {
-    set_error(NOT_SUPPORTED);
-    FALSE
+    // SAFETY: it only takes a number.
+    unsafe { MiosLockSession(FALSE) }
 }
 
 #[unsafe(no_mangle)]

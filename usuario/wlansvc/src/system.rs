@@ -1,4 +1,4 @@
-//! What is asked of mi-os: the card, the file with the profiles and the pipe.
+//! What is asked of windrost: the card, the file with the profiles and the pipe.
 
 use comun::nt::{Status, WifiEvent, WifiInformation, WifiJoin, WifiKey, WifiNetwork, wifi as nt};
 use std::ffi::{CStr, c_char, c_void};
@@ -67,7 +67,7 @@ type Unprotect = extern "system" fn(
 ) -> i32;
 type Fill = extern "system" fn(*mut u8, usize) -> i32;
 
-/// What is not in the libraries that come with the compiler, or is only in mi-os.
+/// What is not in the libraries that come with the compiler, or is only in windrost.
 struct Functions {
     control: Control,
     query: Query,
@@ -318,7 +318,7 @@ pub struct Disk {
 }
 
 impl Disk {
-    /// `None` if this is not mi-os.
+    /// `None` if this is not windrost.
     pub fn open() -> Option<Self> {
         functions()?;
         let data = env::var_os("ProgramData").unwrap_or(r"C:\ProgramData".into());

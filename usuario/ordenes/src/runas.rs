@@ -164,7 +164,7 @@ pub fn run(arguments: &[String]) -> Result<()> {
         return Ok(());
     }
     if option.starts_with("/user") {
-        let text = "ERROR: en mi-os solo hay un usuario. Para abrir algo con menos permisos: \
+        let text = "ERROR: en windrost solo hay un usuario. Para abrir algo con menos permisos: \
             /trustlevel";
         return Err(failure(1, text));
     }

@@ -5,7 +5,7 @@
 //! and those with sound have a tone of 440 Hz.
 //!
 //! With `VIDEO_DLL`, everything is asked of that DLL and the session has no sound: it is for
-//! trying `mfplat.dll` outside mi-os.
+//! trying `mfplat.dll` outside windrost.
 
 mod engine;
 mod player;

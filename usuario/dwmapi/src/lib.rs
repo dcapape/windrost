@@ -1,4 +1,4 @@
-//! mi-os `dwmapi.dll`. In Windows it talks to the desktop compositor, which provides the frames
+//! windrost `dwmapi.dll`. In Windows it talks to the desktop compositor, which provides the frames
 //! with shadows and the transparencies. Here the windows are composed by the kernel, which has none
 //! of that: it answers like a Windows 7 with composition turned off, and the program keeps the
 //! ordinary frame. Its colors and its dark mode, though, are changed, because `user32` draws it.
@@ -105,7 +105,7 @@ pub unsafe extern "system" fn DwmSetWindowAttribute(
     const BORDER: u32 = 34;
     const TITLE: u32 = 35;
     const TEXT: u32 = 36;
-    /// `DWMWA_COLOR_NONE`: without a border. The windows of mi-os always have one.
+    /// `DWMWA_COLOR_NONE`: without a border. The windows of windrost always have one.
     const NONE: u32 = 0xFFFF_FFFE;
     if !matches!(attribute, OLD_DARK | DARK | BORDER | TITLE | TEXT) {
         return COMPOSITION_DISABLED;

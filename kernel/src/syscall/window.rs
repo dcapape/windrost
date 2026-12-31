@@ -18,7 +18,7 @@ const MAXIMUM_CLIPBOARD: usize = 16 << 20;
 const MAXIMUM_REGION: usize = 1 << 14;
 
 impl Call<'_> {
-    // Specific to mi-os: (operation, window, a, b, c, d)
+    // Specific to windrost: (operation, window, a, b, c, d)
     pub(super) fn window_control(&self) -> Result<Status> {
         let operation = self.arg(0)? as u32;
         let handle = self.arg(1)?;

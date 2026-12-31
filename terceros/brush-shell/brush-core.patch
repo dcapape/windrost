@@ -1,0 +1,921 @@
+diff -urN --no-dereference -x '*.orig' -x '*.rej' -x target -x .cargo-ok -x .cargo_vcs_info.json a/src/commands.rs b/src/commands.rs
+--- a/src/commands.rs
++++ b/src/commands.rs
+@@ -249,7 +249,10 @@
+     processes::LaunchRequest {
+         program: program.to_owned(),
+         argv0: argv0.to_owned(),
+-        args: args.iter().map(|arg| arg.as_ref().to_owned()).collect(),
++        args: args
++            .iter()
++            .map(|arg| sys::fs::translate_arg(arg.as_ref()).into_owned())
++            .collect(),
+         env: match env {
+             ProgramEnvironment::Empty => vec![],
+             ProgramEnvironment::Exported => compose_env(context.shell, None),
+@@ -691,6 +694,8 @@
+         })
+         .collect::<Vec<_>>();
+ 
++    let mut script_args: Vec<String> = vec![];
++
+     // Before we lose ownership of the open files, figure out if stdin will be a terminal.
+     let child_stdin_is_terminal = context
+         .try_fd(openfiles::OpenFiles::STDIN_FD)
+@@ -706,6 +711,29 @@
+     // command) unless the caller specified an explicit override.
+     let argv0 = argv0_override.unwrap_or(context.command_name.as_str());
+ 
++    // Where the system does not start scripts by itself, their interpreter is started.
++    let script = sys::fs::script_interpreter(executable_path);
++    let mut interpreter = None;
++    if let Some((name, options)) = &script {
++        let found = match name {
++            Some(name) => context.shell.resolve_command_in_path_using_cache(name.as_str()),
++            None => None,
++        };
++        // `bash` and `sh` are this same program, even if it has another name.
++        interpreter = match (found, name.as_deref()) {
++            (Some(path), _) => Some(path),
++            (None, None | Some("bash" | "sh")) => std::env::current_exe().ok(),
++            (None, Some(name)) => {
++                return Err(error::ErrorKind::CommandNotFound(name.to_owned()).into());
++            }
++        };
++        let script = executable_path.to_string_lossy();
++        let script = sys::fs::normalize_path_separators(&script).into_owned();
++        script_args = options.iter().cloned().chain([script]).collect();
++    }
++    let cmd_args = script_args.iter().chain(cmd_args).collect::<Vec<_>>();
++    let executable_path = interpreter.as_deref().unwrap_or(executable_path);
++
+     let mut request = compose_launch_request(
+         &context,
+         executable_path,
+@@ -739,7 +767,10 @@
+     );
+ 
+     match context.shell.process_launcher().spawn(request) {
+-        Ok(child) => Ok(ExecutionSpawnResult::StartedProcess(child)),
++        Ok(child) => {
++            context.shell.jobs().started_process(child.pid());
++            Ok(ExecutionSpawnResult::StartedProcess(child))
++        }
+         Err(spawn_err) => {
+             if context.shell.options().interactive {
+                 sys::terminal::move_self_to_foreground()?;
+diff -urN --no-dereference -x '*.orig' -x '*.rej' -x target -x .cargo-ok -x .cargo_vcs_info.json a/src/expansion.rs b/src/expansion.rs
+--- a/src/expansion.rs
++++ b/src/expansion.rs
+@@ -2306,9 +2306,7 @@
+                 Expansion::from(std::process::id().to_string())
+             }
+             brush_parser::word::SpecialParameter::LastBackgroundProcessId => {
+-                if let Some(job) = self.shell.jobs().current_job()
+-                    && let Some(pid) = job.representative_pid()
+-                {
++                if let Some(pid) = self.shell.jobs().last_number() {
+                     return Expansion::from(pid.to_string());
+                 }
+                 Expansion::from(String::new())
+diff -urN --no-dereference -x '*.orig' -x '*.rej' -x target -x .cargo-ok -x .cargo_vcs_info.json a/src/extendedtests.rs b/src/extendedtests.rs
+--- a/src/extendedtests.rs
++++ b/src/extendedtests.rs
+@@ -84,6 +84,18 @@
+     shell: &Shell<impl extensions::ShellExtensions>,
+     params: &ExecutionParameters,
+ ) -> Result<bool, error::Error> {
++    // Windows doesn't show it as a file.
++    if cfg!(windows) && operand == "/dev/null" {
++        return Ok(matches!(
++            op,
++            ast::UnaryPredicate::FileExists
++                | ast::UnaryPredicate::FileExistsAndIsCharSpecialFile
++                | ast::UnaryPredicate::FileExistsAndIsReadable
++                | ast::UnaryPredicate::FileExistsAndIsWritable
++                | ast::UnaryPredicate::StringHasNonZeroLength
++        ));
++    }
++
+     match op {
+         ast::UnaryPredicate::StringHasNonZeroLength => Ok(!operand.is_empty()),
+         ast::UnaryPredicate::StringHasZeroLength => Ok(operand.is_empty()),
+diff -urN --no-dereference -x '*.orig' -x '*.rej' -x target -x .cargo-ok -x .cargo_vcs_info.json a/src/interp.rs b/src/interp.rs
+--- a/src/interp.rs
++++ b/src/interp.rs
+@@ -311,11 +311,17 @@
+         cloned_params.set_fd(openfiles::OpenFiles::STDIN_FD, null);
+     }
+ 
++    let background = jobs::Background::new();
++    let control = background.clone();
++    cloned_shell.jobs_mut().enter(background.clone());
++
+     // The job runs in a shell of its own, so only its status leaves it.
+     let join_handle = shell.task_spawner().spawn(async move {
+-        let result = cloned_ao_list
+-            .execute(&mut cloned_shell, &cloned_params)
+-            .await;
++        let result = tokio::select! {
++            result = cloned_ao_list.execute(&mut cloned_shell, &cloned_params) => result,
++            // As a process ended by SIGTERM.
++            () = control.killed() => return Ok(ExecutionResult::new(143)),
++        };
+         Ok(cloned_shell.end_subshell(result, || cloned_params.try_stderr(&cloned_shell)))
+     });
+ 
+@@ -323,7 +329,7 @@
+         [jobs::JobTask::Internal(join_handle)],
+         ao_list.to_string(),
+         jobs::JobState::Running,
+-    ))
++    ).with_background(background))
+ }
+ 
+ #[async_trait::async_trait]
+diff -urN --no-dereference -x '*.orig' -x '*.rej' -x target -x .cargo-ok -x .cargo_vcs_info.json a/src/jobs.rs b/src/jobs.rs
+--- a/src/jobs.rs
++++ b/src/jobs.rs
+@@ -1,11 +1,14 @@
+ //! Job management
+ 
+ use std::borrow::Cow;
+-use std::collections::VecDeque;
++use std::collections::{HashMap, VecDeque};
+ use std::fmt::Display;
++use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
++use std::sync::{Arc, Mutex};
+ 
+ use futures::FutureExt;
+ 
++use crate::results::ExecutionExitCode;
+ use crate::ExecutionResult;
+ use crate::error;
+ use crate::processes;
+@@ -21,6 +24,81 @@
+ pub struct JobManager {
+     /// The jobs that are currently managed by the shell.
+     pub jobs: Vec<Job>,
++
++    /// The number of the last job started in the background, i.e. `$!`.
++    last_number: Option<sys::process::ProcessId>,
++
++    /// The exit codes of the background jobs that have finished, for `wait` with their number.
++    finished: HashMap<sys::process::ProcessId, ExecutionExitCode>,
++
++    /// The background job the shell itself is running in, if it's in one.
++    inside: Option<Background>,
++}
++
++/// Control over a job that the shell runs in the background within its own process. It has no
++/// process ID, so it's identified by a number that no process has: Windows' are multiples of 4.
++#[derive(Clone)]
++pub struct Background {
++    number: sys::process::ProcessId,
++    state: Arc<BackgroundState>,
++}
++
++#[derive(Default)]
++struct BackgroundState {
++    /// The processes that the job has started.
++    children: Mutex<Vec<sys::process::ProcessId>>,
++    is_killed: AtomicBool,
++    killed: tokio::sync::Notify,
++}
++
++impl Background {
++    /// Prepares the control of a new job.
++    pub fn new() -> Self {
++        static NEXT: AtomicI32 = AtomicI32::new(0);
++        #[allow(clippy::cast_possible_wrap, reason = "it is cut to 30 bits")]
++        let own = (std::process::id() & 0x3FFF_FFFF) as i32;
++        Self {
++            number: (own | 3) + 4 * NEXT.fetch_add(1, Ordering::Relaxed),
++            state: Arc::default(),
++        }
++    }
++
++    /// Returns the number that identifies the job.
++    pub const fn number(&self) -> sys::process::ProcessId {
++        self.number
++    }
++
++    /// Records that the job has started a process.
++    pub fn add_child(&self, pid: sys::process::ProcessId) {
++        if let Ok(mut children) = self.state.children.lock() {
++            children.push(pid);
++        }
++        if self.state.is_killed.load(Ordering::SeqCst) {
++            let _ = sys::signal::kill_process(pid, traps::TrapSignal::Signal(sys::signal::Signal::SIGTERM));
++        }
++    }
++
++    /// Ends the job and the processes it has started.
++    pub fn kill(&self) {
++        self.state.is_killed.store(true, Ordering::SeqCst);
++        self.state.killed.notify_waiters();
++        self.state.killed.notify_one();
++        let children = self.state.children.lock().map(|mut list| std::mem::take(&mut *list));
++        for pid in children.unwrap_or_default() {
++            let _ = sys::signal::kill_process(pid, traps::TrapSignal::Signal(sys::signal::Signal::SIGTERM));
++        }
++    }
++
++    /// Waits until the job is killed.
++    pub async fn killed(&self) {
++        self.state.killed.notified().await;
++    }
++}
++
++impl Default for Background {
++    fn default() -> Self {
++        Self::new()
++    }
+ }
+ 
+ /// Represents a task that is part of a job.
+@@ -102,6 +180,9 @@
+ 
+         let id = self.jobs.len() + 1;
+         job.id = id;
++        if matches!(job.state, JobState::Running) {
++            self.last_number = job.number();
++        }
+         job.annotation = JobAnnotation::Current;
+         self.jobs.push(job);
+ 
+@@ -123,6 +204,63 @@
+             .find(|j| matches!(j.annotation, JobAnnotation::Current))
+     }
+ 
++    /// Returns the job manager for a subshell: with no jobs, but in the same background job.
++    pub fn for_subshell(&self) -> Self {
++        Self {
++            inside: self.inside.clone(),
++            ..Self::default()
++        }
++    }
++
++    /// Marks the shell as running in a background job.
++    pub fn enter(&mut self, background: Background) {
++        self.inside = Some(background);
++    }
++
++    /// Records that the shell has started a process.
++    pub fn started_process(&self, pid: Option<sys::process::ProcessId>) {
++        if let (Some(background), Some(pid)) = (&self.inside, pid) {
++            background.add_child(pid);
++        }
++    }
++
++    /// Returns the number of the last job started in the background, i.e. `$!`.
++    pub const fn last_number(&self) -> Option<sys::process::ProcessId> {
++        self.last_number
++    }
++
++    /// Returns the job with the given number, if it's still running.
++    pub fn running_by_number(&mut self, number: sys::process::ProcessId) -> Option<&mut Job> {
++        let at = self.jobs.iter().position(|job| job.number() == Some(number))?;
++        if let Ok(Some(result)) = self.jobs[at].poll_done() {
++            let job = self.jobs.remove(at);
++            self.finish(&job, &result);
++            return None;
++        }
++        self.jobs.get_mut(at)
++    }
++
++    /// Waits for the job with the given number, even if it has already finished. Returns `None`
++    /// if there's no such job.
++    pub async fn wait_by_number(
++        &mut self,
++        number: sys::process::ProcessId,
++    ) -> Result<Option<ExecutionExitCode>, error::Error> {
++        if let Some(job) = self.running_by_number(number) {
++            let code = job.wait().await?.exit_code;
++            self.finished.insert(number, code);
++            self.sweep_completed_jobs();
++        }
++        Ok(self.finished.get(&number).copied())
++    }
++
++    fn finish(&mut self, job: &Job, result: &Result<ExecutionResult, error::Error>) {
++        if let Some(number) = job.number() {
++            let code = result.as_ref().map_or(ExecutionExitCode::GeneralError, |r| r.exit_code);
++            self.finished.insert(number, code);
++        }
++    }
++
+     /// Returns the previous job, if there is one.
+     pub fn prev_job(&self) -> Option<&Job> {
+         self.jobs
+@@ -164,7 +302,10 @@
+         for job in &mut self.jobs {
+             // The caller wants the jobs, not their statuses: `wait` with no operands returns 0
+             // whatever they were.
+-            let _ = job.wait().await?;
++            let result = job.wait().await?;
++            if let Some(number) = job.number() {
++                self.finished.insert(number, result.exit_code);
++            }
+         }
+ 
+         Ok(self.sweep_completed_jobs())
+@@ -178,6 +319,7 @@
+         while i != self.jobs.len() {
+             if let Some(result) = self.jobs[i].poll_done()? {
+                 let job = self.jobs.remove(i);
++                self.finish(&job, &result);
+                 results.push((job, result));
+             } else if matches!(self.jobs[i].state, JobState::Done) {
+                 // TODO(jobs): This is a workaround to remove jobs that are done but for which we
+@@ -263,6 +405,9 @@
+     /// The shell-internal ID of the job.
+     pub id: usize,
+ 
++    /// The control of the job, if it runs within the shell's own process.
++    background: Option<Background>,
++
+     /// The command line of the job.
+     pub command_line: String,
+ 
+@@ -294,6 +439,7 @@
+     {
+         Self {
+             id: 0,
++            background: None,
+             tasks: tasks.into_iter().collect(),
+             annotation: JobAnnotation::None,
+             command_line,
+@@ -304,7 +450,7 @@
+     /// Returns a pid-style string for the job.
+     pub fn to_pid_style_string(&self) -> String {
+         let display_pid = self
+-            .representative_pid()
++            .number()
+             .map_or(Cow::Borrowed("<pid unknown>"), |pid| {
+                 Cow::Owned(pid.to_string())
+             });
+@@ -334,6 +480,18 @@
+         matches!(self.annotation, JobAnnotation::Previous)
+     }
+ 
++    /// Attaches the control of a job that runs within the shell's own process.
++    pub(crate) fn with_background(mut self, background: Background) -> Self {
++        self.background = Some(background);
++        self
++    }
++
++    /// Returns what identifies the job in `$!`: its process, or else its number.
++    pub fn number(&self) -> Option<sys::process::ProcessId> {
++        self.representative_pid()
++            .or_else(|| self.background.as_ref().map(Background::number))
++    }
++
+     /// Polls whether the job has completed.
+     pub fn poll_done(
+         &mut self,
+@@ -446,6 +604,11 @@
+     ///
+     /// * `signal` - The signal to send to the job.
+     pub fn kill(&mut self, signal: traps::TrapSignal) -> Result<(), error::Error> {
++        if let Some(background) = &self.background {
++            background.kill();
++            return Ok(());
++        }
++
+         if let Some(pgid) = self.own_process_group() {
+             sys::signal::kill_process_group(pgid, signal)?;
+         } else if let Some(pid) = self.representative_pid() {
+diff -urN --no-dereference -x '*.orig' -x '*.rej' -x target -x .cargo-ok -x .cargo_vcs_info.json a/src/patterns.rs b/src/patterns.rs
+--- a/src/patterns.rs
++++ b/src/patterns.rs
+@@ -240,6 +240,20 @@
+             let flattened: String = first_component.iter().map(|p| p.as_str()).collect();
+             sys::fs::pattern_path_root(&flattened)
+         });
++        // Some platforms give a meaning of their own to the first folder, as in `/c/Users`.
++        let unix_root = match &components[..] {
++            [root, folder, _, ..] if root.iter().all(|p| p.as_str().is_empty()) => {
++                let folder: String = folder.iter().map(|p| p.as_str()).collect();
++                sys::fs::pattern_unix_root(&folder)
++            }
++            _ => None,
++        };
++        let absolute_root = if unix_root.is_some() {
++            components.remove(0);
++            unix_root
++        } else {
++            absolute_root
++        };
+ 
+         let prefix_to_remove;
+         let mut paths_so_far = if let Some(root) = absolute_root {
+diff -urN --no-dereference -x '*.orig' -x '*.rej' -x target -x .cargo-ok -x .cargo_vcs_info.json a/src/shell/fs.rs b/src/shell/fs.rs
+--- a/src/shell/fs.rs
++++ b/src/shell/fs.rs
+@@ -203,9 +203,13 @@
+     ///
+     /// * `name` - The name of the command.
+     pub fn resolve_external_command(&mut self, name: &str) -> Option<PathBuf> {
+-        if crate::sys::fs::contains_path_separator(name) {
++        if let Some(program) = crate::sys::fs::unix_program_name(name)
++            && let Some(found) = self.resolve_command_in_path_using_cache(program)
++        {
++            Some(found)
++        } else if crate::sys::fs::contains_path_separator(name) {
+             Some(crate::sys::fs::resolve_executable_path(
+-                PathBuf::from(name),
++                crate::sys::fs::translate_path(Path::new(name)).into_owned(),
+                 self.working_dir(),
+             ))
+         } else {
+@@ -220,8 +224,9 @@
+     /// * `path` - The path to get the absolute form of.
+     pub fn absolute_path(&self, path: impl AsRef<Path>) -> PathBuf {
+         let path = path.as_ref();
++        let path = crate::sys::fs::translate_path(path);
+         if path.as_os_str().is_empty() || path.is_absolute() {
+-            path.to_owned()
++            path.into_owned()
+         } else {
+             self.working_dir().join(path)
+         }
+diff -urN --no-dereference -x '*.orig' -x '*.rej' -x target -x .cargo-ok -x .cargo_vcs_info.json a/src/shell.rs b/src/shell.rs
+--- a/src/shell.rs
++++ b/src/shell.rs
+@@ -176,7 +176,7 @@
+             env: self.env.clone(),
+             funcs: self.funcs.clone(),
+             options: self.options.clone(),
+-            jobs: jobs::JobManager::new(),
++            jobs: self.jobs.for_subshell(),
+             aliases: self.aliases.clone(),
+             last_exit_status: self.last_exit_status,
+             last_exit_status_change_count: self.last_exit_status_change_count,
+diff -urN --no-dereference -x '*.orig' -x '*.rej' -x target -x .cargo-ok -x .cargo_vcs_info.json a/src/sys/stubs/fs.rs b/src/sys/stubs/fs.rs
+--- a/src/sys/stubs/fs.rs
++++ b/src/sys/stubs/fs.rs
+@@ -144,3 +144,36 @@
+ ) -> std::path::PathBuf {
+     path
+ }
++
++/// Translates a path that the shell itself is going to use. Here there is nothing to do.
++pub const fn translate_path(path: &std::path::Path) -> std::borrow::Cow<'_, std::path::Path> {
++    std::borrow::Cow::Borrowed(path)
++}
++
++/// Translates an argument for an external program. Here there is nothing to do.
++pub const fn translate_arg(arg: &str) -> std::borrow::Cow<'_, str> {
++    std::borrow::Cow::Borrowed(arg)
++}
++
++/// The root of a pattern whose first folder is `folder`, if it stands for something else. Here none
++/// does.
++pub const fn pattern_unix_root(_folder: &str) -> Option<std::path::PathBuf> {
++    None
++}
++
++/// The name to look up in `PATH` instead of the given path. Here there is none.
++pub const fn unix_program_name(_name: &str) -> Option<&str> {
++    None
++}
++
++/// The interpreter that has to be started for a script. Here the system starts it.
++pub const fn script_interpreter(
++    _path: &std::path::Path,
++) -> Option<(Option<String>, Vec<String>)> {
++    None
++}
++
++/// The real path of a folder, without links.
++pub fn physical_path(path: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
++    path.canonicalize()
++}
+diff -urN --no-dereference -x '*.orig' -x '*.rej' -x target -x .cargo-ok -x .cargo_vcs_info.json a/src/sys/unix/fs.rs b/src/sys/unix/fs.rs
+--- a/src/sys/unix/fs.rs
++++ b/src/sys/unix/fs.rs
+@@ -327,6 +327,34 @@
+     path
+ }
+ 
++/// Translates a path that the shell itself is going to use. Here there is nothing to do.
++pub const fn translate_path(path: &std::path::Path) -> std::borrow::Cow<'_, std::path::Path> {
++    std::borrow::Cow::Borrowed(path)
++}
++
++/// Translates an argument for an external program. Here there is nothing to do.
++pub const fn translate_arg(arg: &str) -> std::borrow::Cow<'_, str> {
++    std::borrow::Cow::Borrowed(arg)
++}
++
++/// The root of a pattern whose first folder is `folder`, if it stands for something else. Here none
++/// does.
++pub const fn pattern_unix_root(_folder: &str) -> Option<std::path::PathBuf> {
++    None
++}
++
++/// The name to look up in `PATH` instead of the given path. Here there is none.
++pub const fn unix_program_name(_name: &str) -> Option<&str> {
++    None
++}
++
++/// The interpreter that has to be started for a script. Here the system starts it.
++pub const fn script_interpreter(
++    _path: &std::path::Path,
++) -> Option<(Option<String>, Vec<String>)> {
++    None
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -418,3 +446,8 @@
+         assert!(resolve_executable(path).is_none());
+     }
+ }
++
++/// The real path of a folder, without links.
++pub fn physical_path(path: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
++    path.canonicalize()
++}
+diff -urN --no-dereference -x '*.orig' -x '*.rej' -x target -x .cargo-ok -x .cargo_vcs_info.json a/src/sys/unix/signal.rs b/src/sys/unix/signal.rs
+--- a/src/sys/unix/signal.rs
++++ b/src/sys/unix/signal.rs
+@@ -2,7 +2,7 @@
+ 
+ use crate::{error, sys, traps};
+ 
+-pub(crate) use nix::sys::signal::Signal;
++pub use nix::sys::signal::Signal;
+ 
+ pub(crate) fn continue_process(pid: sys::process::ProcessId) -> Result<(), error::Error> {
+     nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), nix::sys::signal::SIGCONT)
+diff -urN --no-dereference -x '*.orig' -x '*.rej' -x target -x .cargo-ok -x .cargo_vcs_info.json a/src/sys/windows/fs.rs b/src/sys/windows/fs.rs
+--- a/src/sys/windows/fs.rs
++++ b/src/sys/windows/fs.rs
+@@ -157,7 +157,8 @@
+ 
+ /// Gives the platform an opportunity to handle a special file path (e.g. `/dev/null`).
+ pub fn try_open_special_file(path: &Path) -> Option<Result<std::fs::File, std::io::Error>> {
+-    if path.ends_with("dev/null") && path.is_absolute() {
++    // `/dev/null` is not absolute on Windows. `NUL` has to be opened without truncating it.
++    if path == Path::new("/dev/null") || path == Path::new(r"\\.\NUL") {
+         Some(open_null_file().map_err(std::io::Error::other))
+     } else {
+         None
+@@ -306,6 +307,118 @@
+     buf.push(component);
+ }
+ 
++/// Translates a path written the way Git Bash and MSYS2 write them into the one that Windows
++/// understands: `/c/Users` is `C:/Users`, `/tmp` is the temporary folder and `/dev/null` is
++/// `NUL`. Returns `None` if there is nothing to translate.
++///
++/// Just `/c` is translated only for `alone`: as an argument, it is far more often an option,
++/// as in `cmd /c`.
++fn from_msys(s: &str, alone: bool) -> Option<String> {
++    if s == "/dev/null" {
++        return Some("NUL".into());
++    }
++    if let Some(rest) = s.strip_prefix("/tmp")
++        && (rest.is_empty() || rest.starts_with('/'))
++    {
++        let temporary = std::env::temp_dir();
++        let temporary = normalize_path_separators(temporary.to_str()?).into_owned();
++        return Some(std::format!("{}{rest}", temporary.trim_end_matches('/')));
++    }
++    let mut chars = s.strip_prefix('/')?.chars();
++    let drive = chars.next().filter(char::is_ascii_alphabetic)?;
++    let rest = chars.as_str();
++    if rest.starts_with('/') || rest.is_empty() && alone {
++        let rest = if rest.is_empty() { "/" } else { rest };
++        return Some(std::format!("{}:{rest}", drive.to_ascii_uppercase()));
++    }
++    None
++}
++
++/// The root of a pattern whose first folder is `folder`, if it stands for something else, as in
++/// `/c/Users/*`.
++pub fn pattern_unix_root(folder: &str) -> Option<PathBuf> {
++    from_msys(&std::format!("/{folder}"), true).map(PathBuf::from)
++}
++
++/// Translates a path that the shell itself is going to use.
++pub fn translate_path(path: &Path) -> std::borrow::Cow<'_, Path> {
++    // As a device: `NUL` alone would be looked for in the current folder.
++    if path == Path::new("/dev/null") {
++        return PathBuf::from(r"\\.\NUL").into();
++    }
++    match path.to_str().and_then(|s| from_msys(s, true)) {
++        Some(translated) => PathBuf::from(translated).into(),
++        None => path.into(),
++    }
++}
++
++/// The real path of a folder, without links. Without the `\\?\` that the system puts in front, which
++/// programs take for the path of another computer.
++pub fn physical_path(path: &Path) -> std::io::Result<PathBuf> {
++    let path = path.canonicalize()?;
++    let plain = path.to_str().and_then(|text| {
++        let rest = text.strip_prefix(r"\\?\")?;
++        Some(match rest.strip_prefix(r"UNC\") {
++            Some(share) => PathBuf::from(format!(r"\\{share}")),
++            None => PathBuf::from(rest),
++        })
++    });
++    Ok(plain.unwrap_or(path))
++}
++
++/// Translates an argument for an external program, either a path or an option with one, as in
++/// `--output=/tmp/x`.
++pub fn translate_arg(arg: &str) -> std::borrow::Cow<'_, str> {
++    if let Some(translated) = from_msys(arg, false) {
++        return translated.into();
++    }
++    if arg.starts_with('-')
++        && let Some((option, value)) = arg.split_once('=')
++        && let Some(translated) = from_msys(value, false)
++    {
++        return std::format!("{option}={translated}").into();
++    }
++    arg.into()
++}
++
++/// The name to look up in `PATH` for a program that scripts expect in a Unix folder that does
++/// not exist on Windows, such as `/usr/bin/env`.
++pub fn unix_program_name(name: &str) -> Option<&str> {
++    ["/usr/local/bin/", "/usr/bin/", "/bin/"]
++        .iter()
++        .find_map(|folder| name.strip_prefix(folder))
++        .filter(|rest| !rest.is_empty() && !contains_path_separator(rest))
++}
++
++/// If the file is a script, the name of its interpreter and the options it gets, taken from its
++/// `#!` line. Without that line there is no name, and it is for the shell itself.
++pub fn script_interpreter(path: &Path) -> Option<(Option<String>, Vec<String>)> {
++    use std::io::Read as _;
++
++    if has_executable_extension(path) {
++        return None;
++    }
++    let mut start = vec![];
++    let file = std::fs::File::open(path).ok()?;
++    file.take(512).read_to_end(&mut start).ok()?;
++    if start.contains(&0) {
++        return None;
++    }
++    let start = String::from_utf8_lossy(&start);
++    let Some(line) = start.strip_prefix("#!") else {
++        return Some((None, vec![]));
++    };
++    let mut words = line.lines().next()?.split_whitespace().peekable();
++    let mut name = words.next()?;
++    // `env` only looks for the program, which is done here anyway.
++    if name.ends_with("/env") {
++        words.next_if_eq(&"-S");
++        name = words.next()?;
++    }
++    let name = name.rsplit(PATH_SEPARATORS).next()?;
++    Some((Some(name.into()), words.map(Into::into).collect()))
++}
++
+ /// Normalizes path separators for shell output.
+ ///
+ /// On Windows, replaces `\` with `/` since backslash is the shell escape character.
+@@ -322,6 +435,26 @@
+     use super::*;
+ 
+     #[test]
++    fn msys_paths() {
++        let path = |s| translate_path(Path::new(s)).to_str().unwrap().to_owned();
++        assert_eq!(path("/c/Users"), "C:/Users");
++        assert_eq!(path("/d"), "D:/");
++        assert_eq!(path("/cosa/x"), "/cosa/x");
++        assert_eq!(path("c/x"), "c/x");
++        assert_eq!(path("/tmpx"), "/tmpx");
++        assert!(path("/tmp/x").ends_with("/x") && !path("/tmp/x").starts_with('/'));
++        assert_eq!(translate_arg("/c"), "/c");
++        assert_eq!(translate_arg("/c/x"), "C:/x");
++        assert_eq!(translate_arg("--a=/c/x"), "--a=C:/x");
++        assert_eq!(translate_arg("s/a/b/"), "s/a/b/");
++        assert_eq!(translate_arg("/dev/null"), "NUL");
++        assert_eq!(unix_program_name("/usr/bin/env"), Some("env"));
++        assert_eq!(unix_program_name("/bin/a/b"), None);
++        assert_eq!(pattern_unix_root("c"), Some(PathBuf::from("C:/")));
++        assert_eq!(pattern_unix_root("usr"), None);
++    }
++
++    #[test]
+     fn path_separator_helpers_both_slashes() {
+         assert!(contains_path_separator("foo/bar"));
+         assert!(contains_path_separator(r"foo\bar"));
+diff -urN --no-dereference -x '*.orig' -x '*.rej' -x target -x .cargo-ok -x .cargo_vcs_info.json a/src/sys/windows/signal.rs b/src/sys/windows/signal.rs
+--- a/src/sys/windows/signal.rs
++++ b/src/sys/windows/signal.rs
+@@ -0,0 +1,188 @@
++//! Signal processing utilities for Windows, which has no signals: the ones that end a process end
++//! it, and the rest cannot be sent.
++
++pub use tokio::signal::ctrl_c as await_ctrl_c;
++
++pub(crate) use crate::sys::stubs::signal::{
++    chld_signal_listener, continue_process, continue_process_group, continue_stopped_on,
++    lead_new_process_group, mask_sigttou, poll_for_stopped_child, poll_for_stopped_children,
++    tstp_signal_listener,
++};
++use crate::{error, sys, traps};
++
++type Handle = *mut std::ffi::c_void;
++
++const PROCESS_TERMINATE: u32 = 0x1;
++const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
++
++#[link(name = "kernel32")]
++unsafe extern "system" {
++    fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
++    fn TerminateProcess(process: Handle, code: u32) -> i32;
++    fn GetExitCodeProcess(process: Handle, code: *mut u32) -> i32;
++    fn CloseHandle(handle: Handle) -> i32;
++}
++
++macro_rules! signals {
++    ($($name:ident = $number:literal,)*) => {
++        /// The signals, with the numbers they have in Git Bash.
++        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
++        #[repr(i32)]
++        pub enum Signal {
++            $(#[doc = stringify!($name)] $name = $number,)*
++        }
++
++        impl Signal {
++            const ALL: &[Self] = &[$(Self::$name,)*];
++
++            /// Converts the signal into its corresponding name as a `&'static str`.
++            pub const fn as_str(self) -> &'static str {
++                match self {
++                    $(Self::$name => stringify!($name),)*
++                }
++            }
++        }
++    };
++}
++
++signals! {
++    SIGHUP = 1,
++    SIGINT = 2,
++    SIGQUIT = 3,
++    SIGILL = 4,
++    SIGTRAP = 5,
++    SIGABRT = 6,
++    SIGFPE = 8,
++    SIGKILL = 9,
++    SIGBUS = 10,
++    SIGSEGV = 11,
++    SIGSYS = 12,
++    SIGPIPE = 13,
++    SIGALRM = 14,
++    SIGTERM = 15,
++    SIGURG = 16,
++    SIGSTOP = 17,
++    SIGTSTP = 18,
++    SIGCONT = 19,
++    SIGCHLD = 20,
++    SIGTTIN = 21,
++    SIGTTOU = 22,
++    SIGIO = 23,
++    SIGXCPU = 24,
++    SIGXFSZ = 25,
++    SIGVTALRM = 26,
++    SIGPROF = 27,
++    SIGWINCH = 28,
++    SIGPWR = 29,
++    SIGUSR1 = 30,
++    SIGUSR2 = 31,
++}
++
++impl Signal {
++    /// Returns an iterator over all possible signals.
++    pub fn iterator() -> impl Iterator<Item = Self> {
++        Self::ALL.iter().copied()
++    }
++
++    /// Creates a `Signal` from a string representation.
++    pub fn from_str(s: &str) -> Result<Self, error::Error> {
++        Self::iterator()
++            .find(|signal| signal.as_str() == s)
++            .ok_or_else(|| error::ErrorKind::InvalidSignal(s.into()).into())
++    }
++
++    /// Whether a process that does nothing about it ends when it receives it.
++    const fn ends(self) -> bool {
++        !matches!(
++            self,
++            Self::SIGURG
++                | Self::SIGSTOP
++                | Self::SIGTSTP
++                | Self::SIGCONT
++                | Self::SIGCHLD
++                | Self::SIGTTIN
++                | Self::SIGTTOU
++                | Self::SIGWINCH
++        )
++    }
++}
++
++impl TryFrom<i32> for Signal {
++    type Error = error::Error;
++
++    fn try_from(value: i32) -> Result<Self, Self::Error> {
++        Self::iterator()
++            .find(|signal| *signal as i32 == value)
++            .ok_or_else(|| error::ErrorKind::InvalidSignal(value.to_string()).into())
++    }
++}
++
++struct Process(Handle);
++
++impl Process {
++    /// The process, if it is still running.
++    fn open(pid: sys::process::ProcessId, access: u32) -> Result<Self, error::Error> {
++        const STILL_ACTIVE: u32 = 259;
++        let access = access | PROCESS_QUERY_LIMITED_INFORMATION;
++        // SAFETY: it takes no pointers.
++        let handle = unsafe { OpenProcess(access, 0, pid.cast_unsigned()) };
++        if handle.is_null() {
++            return Err(error::ErrorKind::FailedToSendSignal.into());
++        }
++        let process = Self(handle);
++        let mut code = 0;
++        // SAFETY: the handle is open and `code` lives through the call.
++        let known = unsafe { GetExitCodeProcess(process.0, &raw mut code) };
++        if known == 0 || code != STILL_ACTIVE {
++            return Err(error::ErrorKind::FailedToSendSignal.into());
++        }
++        Ok(process)
++    }
++}
++
++impl Drop for Process {
++    fn drop(&mut self) {
++        // SAFETY: it is its own handle, and nobody uses it afterwards.
++        unsafe { CloseHandle(self.0) };
++    }
++}
++
++/// Checks whether a specific process exists and can be signaled.
++pub fn check_signalable(pid: sys::process::ProcessId) -> Result<(), error::Error> {
++    Process::open(pid, PROCESS_TERMINATE).map(drop)
++}
++
++/// Ends a process, if that is what the signal does. Its exit code is the one that `bash` gives.
++pub fn kill_process(
++    pid: sys::process::ProcessId,
++    signal: traps::TrapSignal,
++) -> Result<(), error::Error> {
++    let traps::TrapSignal::Signal(signal) = signal else {
++        return Err(error::ErrorKind::InvalidSignal(signal.to_string()).into());
++    };
++    if !signal.ends() {
++        return Err(error::ErrorKind::NotSupportedOnThisPlatform("sending that signal").into());
++    }
++    let process = Process::open(pid, PROCESS_TERMINATE)?;
++    let code = 128 + (signal as i32).cast_unsigned();
++    // SAFETY: the handle is open, and it takes no pointers.
++    if unsafe { TerminateProcess(process.0, code) } == 0 {
++        return Err(error::ErrorKind::FailedToSendSignal.into());
++    }
++    Ok(())
++}
++
++/// There are no process groups: the first process stands for its own.
++pub(crate) fn check_process_group_signalable(
++    pgid: sys::process::ProcessId,
++) -> Result<(), error::Error> {
++    check_signalable(pgid)
++}
++
++/// There are no process groups: the first process stands for its own.
++pub(crate) fn kill_process_group(
++    pgid: sys::process::ProcessId,
++    signal: traps::TrapSignal,
++) -> Result<(), error::Error> {
++    kill_process(pgid, signal)
++}
+diff -urN --no-dereference -x '*.orig' -x '*.rej' -x target -x .cargo-ok -x .cargo_vcs_info.json a/src/sys/windows.rs b/src/sys/windows.rs
+--- a/src/sys/windows.rs
++++ b/src/sys/windows.rs
+@@ -8,12 +8,7 @@
+ pub(crate) mod network;
+ pub use crate::sys::stubs::poll;
+ pub use crate::sys::stubs::resource;
+-
+-/// Signal processing utilities
+-pub mod signal {
+-    pub(crate) use crate::sys::stubs::signal::*;
+-    pub use tokio::signal::ctrl_c as await_ctrl_c;
+-}
++pub mod signal;
+ 
+ pub use crate::sys::stubs::terminal;
+ pub use crate::sys::tokio_process as process;

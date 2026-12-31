@@ -1,5 +1,5 @@
 //! Test of `msiexec.exe`: it makes some small `.msi` packages, installs them, updates them and
-//! removes them. Only on mi-os, because installing writes to the registry.
+//! removes them. Only on windrost, because installing writes to the registry.
 
 #[path = "../limited.rs"]
 mod limited;
@@ -194,6 +194,24 @@ fn create(folder: &Path, version: &str) -> PathBuf {
         "Extension_* Verb* Command Argument",
         &["paquete-prueba|open|&Abrir|\"%1\""],
     );
+    if version == "4.0.0" {
+        table(
+            p,
+            "ServiceInstall",
+            "ServiceInstall* Name DisplayName #ServiceType #StartType #ErrorControl \
+             LoadOrderGroup Dependencies StartName Password Arguments Component_ Description",
+            &[
+                "s1|mi-os-paquete|Servicio de [ProductName]|16|3|32769||RpcSs[~][~]|||\
+                 own|Uno|Lo pone un paquete",
+            ],
+        );
+        table(
+            p,
+            "ServiceControl",
+            "ServiceControl* Name #Event Arguments #Wait Component_",
+            &["c1|mi-os-paquete|163|a[~]b|1|Uno"],
+        );
+    }
     table(
         p,
         "Environment",
@@ -241,6 +259,13 @@ fn create(folder: &Path, version: &str) -> PathBuf {
         "Copiar|NOT Installed AND PUESTA|81".into(),
         "InstallFinalize||90".into(),
     ];
+    if version == "4.0.0" {
+        steps.extend([
+            "StopServices||65".to_string(),
+            "InstallServices||83".into(),
+            "StartServices||84".into(),
+        ]);
+    }
     if version == "3.0.0" {
         // The last one fails when everything is already in place, and it has to be undone.
         steps.push("Falla||85".into());
@@ -259,7 +284,12 @@ fn create(folder: &Path, version: &str) -> PathBuf {
         &steps,
     );
 
-    let program = fs::read(r"C:\Pruebas\hola.exe").unwrap();
+    // The service is this other program.
+    let program = match version {
+        "4.0.0" => r"C:\Pruebas\service_control.exe",
+        _ => r"C:\Pruebas\hola.exe",
+    };
+    let program = fs::read(program).unwrap();
     let inside = cabinet(
         cab::CompressionType::MsZip,
         &[("uno", &program), ("grande", &large()), ("tres", b"no")],
@@ -371,13 +401,13 @@ fn as_the_user(package: &str) {
 
 fn main() {
     if !registry::has_authors() {
-        println!("Esta prueba escribe en el registro, y solo se hace en mi-os.");
+        println!("Esta prueba escribe en el registro, y solo se hace en windrost.");
         return;
     }
     let folder = env::temp_dir().join("paquetes");
     fs::create_dir_all(&folder).unwrap();
-    let [first, second, third] = ["1.0.0", "2.0.0", "3.0.0"].map(|v| create(&folder, v));
-    let [first, second, third] = [&first, &second, &third].map(|path| path.to_str().unwrap());
+    let packages = ["1.0.0", "2.0.0", "3.0.0", "4.0.0"].map(|v| create(&folder, v));
+    let [first, second, third, fourth] = packages.each_ref().map(|path| path.to_str().unwrap());
 
     match env::args().nth(1).as_deref() {
         Some("user") => {
@@ -436,4 +466,39 @@ fn main() {
     println!("  {:?}", files(Path::new(r"C:\Otra")));
     println!("quitar con el paquete: {}", run(&["/x", first, "/qn"]));
     println!("  {:?}", files(Path::new(r"C:\Otra")));
+    with_service(fourth);
+}
+
+/// One that brings a service, which it leaves running and stops when it is removed.
+fn with_service(package: &str) {
+    let look = || {
+        let output = Command::new("sc").args(["query", "mi-os-paquete"]).output();
+        let output = output.unwrap();
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        let state = text.lines().find(|line| line.contains("STATE"));
+        println!(
+            "  servicio {:?} {:?}",
+            output.status.code(),
+            state.map(str::trim)
+        );
+    };
+    println!("con servicio: {}", run(&["/i", package, "/qn"]));
+    look();
+    println!(
+        "  {:?} {:?}",
+        text(
+            r"HKLM\SYSTEM\CurrentControlSet\Services\mi-os-paquete",
+            "DisplayName"
+        ),
+        text(
+            r"HKLM\SYSTEM\CurrentControlSet\Services\mi-os-paquete",
+            "Description"
+        )
+    );
+    println!("encima: {}", run(&["/i", package, "/qn", "REINSTALL=ALL"]));
+    look();
+    println!("quitar el del servicio: {}", run(&["/x", package, "/qn"]));
+    look();
+    let program = Path::new(FOLDER).join("programa de prueba.exe");
+    println!("  queda su programa: {}", program.exists());
 }

@@ -22,7 +22,7 @@ unsafe extern "system" {
 
 /// Its number, its DLL, the number of its name in `input.dll`, and its name in English. The first two
 /// are the variants that programs know by their number. Those of Chinese, Japanese and Korean need an
-/// editor, which mi-os does not have.
+/// editor, which windrost does not have.
 const LAYOUTS: &[(u32, &str, u32, &str)] = &[
     (0x0002_0409, "kbdusx", 5026, "United States-International"),
     (0x0001_0409, "kbddv", 5092, "United States-Dvorak"),
@@ -413,7 +413,7 @@ impl Writer {
     }
 }
 
-/// The layout in the format of mi-os, and all that it types with one key.
+/// The layout in the format of windrost, and all that it types with one key.
 unsafe fn convert(tables: &Tables, id: u32, device: u16, names: [&str; 2]) -> Result<Vec<u16>> {
     let mut to = Writer(vec![0; header::ALL]);
     // SAFETY: all this is what `kbd.h` says that the DLLs have.
@@ -615,7 +615,7 @@ mod tests {
         );
     }
 
-    /// The one that mi-os carries for when there is no file.
+    /// The one that windrost carries for when there is no file.
     #[test]
     fn the_spanish_one_is_that_of_windows() {
         let all = all();

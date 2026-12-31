@@ -310,7 +310,7 @@ unsafe extern "system" fn count_devices(_this: u64, target: *mut u32) -> i32 {
 
 /// `XAUDIO2_DEVICE_DETAILS`: its identifier, its name, what it is used for and its format.
 unsafe extern "system" fn device_details(_this: u64, index: u32, target: *mut u8) -> i32 {
-    const NAME: &str = "Altavoces (mi-os)";
+    const NAME: &str = "Altavoces (windrost)";
     const ID: &str = "{0.0.0.00000000}.{6d692d6f-7300-4c0a-9e1f-000000000001}";
     const UNITS: usize = 256;
     const FOR_EVERYTHING: u32 = 0xF;

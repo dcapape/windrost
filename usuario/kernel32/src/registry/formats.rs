@@ -39,7 +39,7 @@ pub fn save_formats(values: &[(&str, Option<&str>)]) -> Result {
     change(|store| {
         for (name, text) in values {
             let (path, name) = place(name);
-            let (places, _) = create(store, alloc::vec![USER], &path, &[], false)?;
+            let (places, _) = create(store, alloc::vec![USER], &path, &[], false, None)?;
             match text {
                 Some(text) => {
                     let text: Vec<u16> = text.encode_utf16().chain([0]).collect();
@@ -117,7 +117,7 @@ pub fn save_languages(names: &[String]) -> Result {
     let ended = names.iter().map(|name| alloc::format!("{name}\0"));
     let text = ended.collect::<String>() + "\0";
     change(|store| {
-        let (places, _) = create(store, alloc::vec![USER], &wide(DESKTOP), &[], false)?;
+        let (places, _) = create(store, alloc::vec![USER], &wide(DESKTOP), &[], false, None)?;
         let value = Value::new(wide(LANGUAGES), MULTI_SZ, to_bytes(&wide(&text)));
         set_value(store, &places, value)
     })

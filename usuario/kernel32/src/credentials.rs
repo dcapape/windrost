@@ -1,4 +1,4 @@
-//! The saved passwords of `advapi32`. mi-os has nowhere to store them safely, so there are none,
+//! The saved passwords of `advapi32`. windrost has nowhere to store them safely, so there are none,
 //! and saving one fails.
 
 use crate::memory::LocalFree;

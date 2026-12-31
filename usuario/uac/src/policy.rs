@@ -32,7 +32,7 @@ unsafe extern "system" {
     ) -> u32;
 }
 
-/// Only what these programs use is understood: in mi-os the user has no password to be asked for.
+/// Only what these programs use is understood: in windrost the user has no password to be asked for.
 #[derive(Clone, Copy)]
 pub struct Policy {
     pub asks: bool,

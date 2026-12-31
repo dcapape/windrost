@@ -2,10 +2,13 @@
 
 use crate::memory::{LocalAlloc, LocalFree};
 use crate::other::USER;
+use crate::service::{Parts, Reader, Result};
+use crate::services::ask;
 use crate::system::COMPUTER;
 use crate::{Bool, TRUE, error, fail};
 use alloc::vec::Vec;
 use comun::nt::SESSION;
+use comun::service::operation;
 
 const ACTIVE: u32 = 0;
 const STATION: &str = "Console";
@@ -55,7 +58,7 @@ pub unsafe extern "system" fn WTSEnumerateSessionsW(
         session.write(SessionInfo {
             id: SESSION,
             station: station.cast(),
-            state: ACTIVE,
+            state: state().0,
         });
         (*target, *count) = (session, 1);
     }
@@ -100,7 +103,8 @@ pub unsafe extern "system" fn WTSQuerySessionInformationW(
         5 => terminated(USER),
         6 => terminated(STATION),
         7 => terminated(COMPUTER),
-        8 => ACTIVE.to_le_bytes().to_vec(),
+        8 => state().0.to_le_bytes().to_vec(),
+        25 => details(),
         // Where the connection comes from: right here.
         10 => terminated(""),
         _ => return fail(error::NOT_SUPPORTED),
@@ -118,20 +122,81 @@ pub unsafe extern "system" fn WTSFreeMemory(block: *mut u8) {
     unsafe { LocalFree(block) };
 }
 
-/// Notifying a window that the session is locked or switched to another: it never happens.
-#[unsafe(no_mangle)]
-pub extern "system" fn WTSRegisterSessionNotification(_window: u64, _flags: u32) -> Bool {
-    TRUE
+/// `WTSINFOEXW`: only what is known.
+fn details() -> Vec<u8> {
+    const SIZE: usize = 232;
+    /// `WTS_SESSIONSTATE_LOCK` is zero.
+    const UNLOCKED: u32 = 1;
+    let (state, is_locked) = state();
+    let mut data = alloc::vec![0; SIZE];
+    let flags = if is_locked { 0 } else { UNLOCKED };
+    let numbers = [(0, 1), (8, SESSION), (12, state), (16, flags)];
+    for (at, number) in numbers {
+        data[at..at + 4].copy_from_slice(&number.to_le_bytes());
+    }
+    for (at, text) in [(20, STATION), (86, USER), (128, COMPUTER)] {
+        let text = terminated(text);
+        data[at..at + text.len()].copy_from_slice(&text);
+    }
+    data
+}
+
+/// `services.exe`, which locks it, tells the window with `WM_WTSSESSION_CHANGE`.
+fn listen(window: u64, is_added: bool) -> Bool {
+    const INVALID_WINDOW: u32 = 1400;
+    if window == 0 {
+        return fail(INVALID_WINDOW);
+    }
+    let parts = Parts::default().number(window).number(is_added as u64);
+    done(ask(operation::SESSION_WINDOW, parts))
+}
+
+fn done(result: Result<Vec<u8>>) -> Bool {
+    match result {
+        Ok(_) => TRUE,
+        Err(error) => fail(error),
+    }
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn WTSUnRegisterSessionNotification(_window: u64) -> Bool {
-    TRUE
+pub extern "system" fn WTSRegisterSessionNotification(window: u64, _flags: u32) -> Bool {
+    listen(window, true)
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn WTSDisconnectSession(_server: u64, _session: u32, _wait: Bool) -> Bool {
-    fail(error::NOT_SUPPORTED)
+pub extern "system" fn WTSUnRegisterSessionNotification(window: u64) -> Bool {
+    listen(window, false)
+}
+
+/// What `LockWorkStation` of `user32.dll` calls.
+#[unsafe(no_mangle)]
+pub extern "system" fn MiosLockSession(is_disconnected: Bool) -> Bool {
+    let parts = Parts::default().number(is_disconnected as u64);
+    done(ask(operation::LOCK_SESSION, parts))
+}
+
+/// It stays locked, and whoever comes in connects again.
+#[unsafe(no_mangle)]
+pub extern "system" fn WTSDisconnectSession(_server: u64, session: u32, _wait: Bool) -> Bool {
+    match session {
+        SESSION | CURRENT_SESSION => MiosLockSession(TRUE),
+        _ => fail(error::FILE_NOT_FOUND),
+    }
+}
+
+/// How it is: `WTSActive` or `WTSDisconnected`, and whether it is locked.
+fn state() -> (u32, bool) {
+    const DISCONNECTED: u32 = 4;
+    let answer = ask(operation::SESSION_STATE, Parts::default()).unwrap_or_default();
+    let mut answer = Reader(&answer);
+    let mut is = || answer.number().is_ok_and(|one| one != 0);
+    let (is_locked, is_disconnected) = (is(), is());
+    let state = if is_disconnected {
+        DISCONNECTED
+    } else {
+        ACTIVE
+    };
+    (state, is_locked)
 }
 
 #[unsafe(no_mangle)]
@@ -145,7 +210,7 @@ pub struct ProcessInfo {
     session: u32,
     id: u32,
     name: *mut u16,
-    /// Who it belongs to: mi-os does not distinguish it, and Windows does not say either if the
+    /// Who it belongs to: windrost does not distinguish it, and Windows does not say either if the
     /// permission is missing.
     owner: u64,
 }

@@ -1,6 +1,7 @@
 //! `\\Device\\Afd`: the driver that `mio`, and with it `tokio`, asks to be notified when a socket
 //! can be read from or written to. The wait stays pending and its end is announced like that of any
-//! other operation, normally on a port.
+//! other operation, normally on a port. `libuv`, and with it Node and Bun, asks another socket
+//! instead, which works too.
 
 use super::{Entry, Kind, STACK, Socket, Stack};
 use crate::pipe::Completion;
@@ -19,10 +20,16 @@ pub struct Afd {
     pub link: Link,
 }
 
+/// What a wait was requested with. Closing it cancels the wait.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Via {
+    Driver(u64),
+    Socket(u64),
+}
+
 pub struct Poll {
     completion: Completion,
-    /// Which `Afd` it was requested with.
-    afd: u64,
+    via: Via,
     socket: u64,
     info: AfdPollInfo,
     /// Where the answer is left.
@@ -106,6 +113,11 @@ impl Stack {
         }
     }
 
+    /// Cancels the waits requested with something that is being closed.
+    pub fn close_polls(&mut self, via: Via) {
+        self.cancel_polls(|poll| poll.via == via);
+    }
+
     /// Cancels the chosen waits and returns whether there was any.
     fn cancel_polls(&mut self, chosen: impl Fn(&Poll) -> bool) -> bool {
         let mut any = false;
@@ -135,10 +147,16 @@ impl Afd {
         }
     }
 
+    pub fn via(&self) -> Via {
+        Via::Driver(self.id)
+    }
+}
+
+impl Via {
     /// Waits on a socket: it finishes now if something requested has happened or if no waiting is
     /// wanted, and otherwise it stays pending.
     pub fn start_poll(
-        &self,
+        self,
         completion: Completion,
         socket: &Socket,
         info: AfdPollInfo,
@@ -151,12 +169,16 @@ impl Afd {
         stack.poll();
         let poll = Poll {
             completion,
-            afd: self.id,
+            via: self,
             socket: socket.id,
             info,
             output,
             until,
         };
+        // It takes the place of the previous one, which is how `libuv` changes what it waits for.
+        if info.exclusive != 0 {
+            stack.cancel_polls(|old| old.info.exclusive != 0 && old.socket == socket.id);
+        }
         if let Some((events, status)) = stack.seen(&poll) {
             let size = poll.answer(events, status)?;
             poll.completion.finish_now(size)?;
@@ -181,23 +203,23 @@ impl Afd {
 
     /// Cancels the waits of a process, or only the one with that `IO_STATUS_BLOCK`. Returns whether
     /// there was any.
-    pub fn cancel(&self, process: &Process, io_status: u64) -> bool {
+    pub fn cancel(self, process: &Process, io_status: u64) -> bool {
         self.cancel_where(|poll| {
             let owner = &poll.completion;
             owner.process.id == process.id && (io_status == 0 || owner.io_status == io_status)
         })
     }
 
-    fn cancel_where(&self, chosen: impl Fn(&Poll) -> bool) -> bool {
+    fn cancel_where(self, chosen: impl Fn(&Poll) -> bool) -> bool {
         STACK
             .lock()
             .as_mut()
-            .is_some_and(|stack| stack.cancel_polls(|poll| poll.afd == self.id && chosen(poll)))
+            .is_some_and(|stack| stack.cancel_polls(|poll| poll.via == self && chosen(poll)))
     }
 }
 
 impl Drop for Afd {
     fn drop(&mut self) {
-        self.cancel_where(|_| true);
+        self.via().cancel_where(|_| true);
     }
 }

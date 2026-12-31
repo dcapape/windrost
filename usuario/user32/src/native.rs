@@ -27,6 +27,7 @@ unsafe extern "system" {
 #[link(name = "kernel32")]
 unsafe extern "system" {
     pub fn GetLastError() -> u32;
+    pub fn MiosLockSession(is_disconnected: i32) -> i32;
     pub fn SetLastError(error: u32);
     pub fn GetCurrentThreadId() -> u32;
     pub fn GetModuleHandleW(name: *const u16) -> u64;

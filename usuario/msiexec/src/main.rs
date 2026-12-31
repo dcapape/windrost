@@ -14,6 +14,7 @@ mod install;
 mod journal;
 mod link;
 mod package;
+mod service;
 mod state;
 mod window;
 
@@ -220,7 +221,7 @@ fn install(
         note: match &install.skipped[..] {
             [] => String::new(),
             steps => format!(
-                "Este instalador tenía pasos que mi-os no sabe hacer, y puede que algo no \
+                "Este instalador tenía pasos que windrost no sabe hacer, y puede que algo no \
                  funcione: {}.",
                 steps.join(", ")
             ),
@@ -403,7 +404,7 @@ fn choose() -> ! {
     })
 }
 
-// Only the one of mi-os has it.
+// Only the one of windrost has it.
 #[link(name = "user32", kind = "raw-dylib")]
 unsafe extern "system" {
     fn MiosUseDarkColors(uses: i32) -> i32;

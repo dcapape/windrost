@@ -1,4 +1,4 @@
-//! `winscard`: smart cards, such as identity documents with a chip. mi-os has no driver for the
+//! `winscard`: smart cards, such as identity documents with a chip. windrost has no driver for the
 //! readers: it answers like a Windows without the service that takes care of them.
 
 const NO_SERVICE: i32 = 0x8010_001D_u32 as i32;

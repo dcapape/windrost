@@ -1,5 +1,5 @@
 //! The list of languages for dates and numbers, which is in a text file that `cargo xtask` extracts
-//! from the Windows where mi-os is prepared. Each one is a line, with its parts separated by tabs:
+//! from the Windows where windrost is prepared. Each one is a line, with its parts separated by tabs:
 //! its name, its number in hexadecimal and its data, such as `1F=dd/MM/yyyy`. What is not there is
 //! as in English. English and Spanish are not in the list: they are part of `kernel32`.
 //!

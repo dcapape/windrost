@@ -1,5 +1,5 @@
 //! What was left to answer of `advapi32`, `userenv` and `wtsapi32`: who can do what, and the parts
-//! of Windows that mi-os does not have.
+//! of Windows that windrost does not have.
 
 use crate::memory::LocalAlloc;
 use crate::registry::more::*;
@@ -32,7 +32,6 @@ macro_rules! answers {
 }
 
 const NO_PRIVILEGE: u32 = 1314;
-const NO_SERVICE: u32 = 1060;
 const NO_SHUTDOWN: u32 = 1116;
 
 absent! {
@@ -62,7 +61,7 @@ absent! {
     error::NOT_SUPPORTED => {
         AccessCheckByTypeResultList AdjustTokenGroups
         ConvertToAutoInheritPrivateObjectSecurity SetPrivateObjectSecurityEx
-        // The disk neither encrypts nor stores permissions.
+        // The disk does not encrypt.
         DecryptFileA EncryptFileA EncryptFileW EncryptionDisable
         // The mark of saved passwords is held by whoever saves them.
         CredProtectA CredProtectW CredUnprotectA CredUnprotectW CredWriteA
@@ -92,16 +91,9 @@ absent! {
         CredGetTargetInfoA CredGetTargetInfoW CredReadDomainCredentialsA
         CredReadDomainCredentialsW CredRenameA CredRenameW
     }
-    NO_SERVICE => {
-        GetServiceDisplayNameA GetServiceDisplayNameW GetServiceKeyNameA GetServiceKeyNameW
-    }
-    // There are no services or event logs: no handle of that kind is valid.
     error::INVALID_HANDLE => {
-        BackupEventLogA BackupEventLogW ClearEventLogA GetEventLogInformation
-        NotifyChangeEventLog ChangeServiceConfigA ControlServiceExA ControlServiceExW
-        QueryServiceConfigA QueryServiceConfig2A QueryServiceDynamicInformation
-        QueryServiceLockStatusA QueryServiceLockStatusW QueryServiceObjectSecurity
-        EnumServicesStatusExA OpenBackupEventLogA
+        QueryServiceDynamicInformation
+        QueryServiceLockStatusA QueryServiceLockStatusW
     }
     // Reading credentials from a text that is not one is not an error.
     0 => { CredIsMarshaledCredentialA CredIsMarshaledCredentialW IsTokenUntrusted }
@@ -124,7 +116,7 @@ answers! {
         SetEncryptedFileMetadata SetUserFileEncryptionKey SetUserFileEncryptionKeyEx
         WriteEncryptedFileRaw
         GetAuditedPermissionsFromAclA GetAuditedPermissionsFromAclW GetInheritanceSourceA
-        GetInheritanceSourceW FreeInheritedFromArray SetNamedSecurityInfoA
+        GetInheritanceSourceW FreeInheritedFromArray
         TreeResetNamedSecurityInfoA TreeResetNamedSecurityInfoW TreeSetNamedSecurityInfoA
         TreeSetNamedSecurityInfoW BuildSecurityDescriptorA LookupSecurityDescriptorPartsA
         LookupSecurityDescriptorPartsW
@@ -137,7 +129,6 @@ answers! {
         GetManagedApplicationCategories GetManagedApplications InstallApplication
         UninstallApplication GetAppliedGPOListA GetAppliedGPOListW ProcessGroupPolicyCompleted
         ProcessGroupPolicyCompletedEx MSChapSrvChangePassword MSChapSrvChangePassword2
-        NotifyServiceStatusChangeA
     }
     INVALID_HANDLE => u32 {
         PerfCloseQueryHandle PerfSetULongCounterValue PerfSetULongLongCounterValue
@@ -198,6 +189,17 @@ answers! {
         // A notification that someone is exploiting a known flaw, which nobody collects.
         CveEventWrite
     }
+}
+
+/// Like the other one, but with the name in single-byte characters.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetEffectiveRightsFromAclA(
+    list: *const u8,
+    trustee: *const [u64; 4],
+    target: *mut u32,
+) -> u32 {
+    // SAFETY: the caller guarantees it.
+    unsafe { crate::permissions::effective(list, trustee, target, true) }
 }
 
 // --- `SID` ---
@@ -654,11 +656,9 @@ macro_rules! same {
 }
 
 same! {
-    BuildTrusteeWithSidA = crate::security::BuildTrusteeWithSidW, (target: *mut u64, sid: u64);
+    BuildTrusteeWithSidA = crate::permissions::BuildTrusteeWithSidW, (target: *mut u64, sid: u64);
     BuildExplicitAccessWithNameA = crate::security::BuildExplicitAccessWithNameW,
         (target: *mut Access, name: u64, rights: u32, mode: u32, inheritance: u32);
-    GetEffectiveRightsFromAclA = crate::security::GetEffectiveRightsFromAclW,
-        (list: u64, trustee: u64, rights: *mut u32) -> u32;
     // Those that come from a list carry a `SID`, not a name.
     GetExplicitEntriesFromAclA = crate::entries::GetExplicitEntriesFromAclW,
         (list: *const u8, count: *mut u32, target: *mut *mut Access) -> u32;
@@ -701,7 +701,7 @@ pub unsafe extern "system" fn GetNamedSecurityInfoA(
     unsafe {
         let name = to_wide(name);
         let name = pointer(&name);
-        crate::security::GetNamedSecurityInfoW(
+        crate::permissions::GetNamedSecurityInfoW(
             name, kind, wanted, owner, group, list, audit, descriptor,
         )
     }

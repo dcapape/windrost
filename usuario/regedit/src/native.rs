@@ -96,7 +96,7 @@ struct BitmapHeader {
     rest: [u32; 6],
 }
 
-// Only the one of mi-os has it.
+// Only the one of windrost has it.
 #[link(name = "user32", kind = "raw-dylib")]
 unsafe extern "system" {
     fn MiosUseDarkColors(uses: i32) -> i32;
@@ -387,8 +387,11 @@ impl Window {
         Self(unsafe { GetFocus() })
     }
 
-    pub fn find(class: &str) -> Option<Self> {
-        let found = unsafe { FindWindowW(wide(class).as_ptr(), null()) };
+    /// With any title, if none is given.
+    pub fn find(class: &str, title: Option<&str>) -> Option<Self> {
+        let title = title.map(wide);
+        let title = title.as_ref().map_or(null(), |title| title.as_ptr());
+        let found = unsafe { FindWindowW(wide(class).as_ptr(), title) };
         (found != 0).then_some(Self(found))
     }
 
@@ -411,7 +414,7 @@ impl Window {
     // --- Cuadros ---
 
     fn message(self, text: &str, flags: u32) -> i32 {
-        let title = wide(crate::TITLE);
+        let title = wide(crate::title());
         unsafe { MessageBoxW(self.0, wide(text).as_ptr(), title.as_ptr(), flags) }
     }
 

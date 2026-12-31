@@ -308,10 +308,10 @@ impl Console {
         thread: &UserThread,
         maximum: usize,
         initial: Vec<u16>,
-        control: &ReadControl,
+        control: &mut ReadControl,
     ) -> Result<Vec<u16>, Status> {
         let _turn = Turn::take(thread, &self.input.reading)?;
-        self.read_units(thread, maximum, initial, control.wakeup)
+        self.read_units(thread, maximum, initial, control)
     }
 
     fn read_units(
@@ -319,13 +319,17 @@ impl Console {
         thread: &UserThread,
         maximum: usize,
         initial: Vec<u16>,
-        wakeup: u32,
+        control: &mut ReadControl,
     ) -> Result<Vec<u16>, Status> {
         let text = &self.input.text;
         if text.lock().units.is_empty() {
             let units = match self.input.mode() & LINE_INPUT {
                 0 => self.characters(thread)?,
-                _ => Editor::new(self, initial, wakeup).run(thread)?,
+                _ => {
+                    let (line, state) = Editor::new(self, initial, control.wakeup).run(thread)?;
+                    control.state = state;
+                    line
+                }
             };
             text.lock().units = units;
         }
@@ -339,7 +343,8 @@ impl Console {
         let _turn = Turn::take(thread, &self.input.reading)?;
         let text = &self.input.text;
         if text.lock().bytes.is_empty() {
-            let units = self.read_units(thread, usize::MAX, Vec::new(), 0)?;
+            let mut control = ReadControl::default();
+            let units = self.read_units(thread, usize::MAX, Vec::new(), &mut control)?;
             let processed = self.input.mode() & PROCESSED_INPUT != 0;
             if units.first() == Some(&CONTROL_Z) && processed {
                 return Ok(Vec::new());
@@ -433,7 +438,8 @@ impl<'a> Editor<'a> {
         }
     }
 
-    fn run(mut self, thread: &UserThread) -> Result<Vec<u16>, Status> {
+    /// Returns the line, and the state of the keys with the one that has ended it.
+    fn run(mut self, thread: &UserThread) -> Result<(Vec<u16>, u32), Status> {
         let input = &self.console.input;
         let interruptions = input.interruptions.load(Relaxed);
         loop {
@@ -452,7 +458,7 @@ impl<'a> Editor<'a> {
             }
             for _ in 0..record.repeat.max(1) {
                 if self.press(&record) {
-                    return Ok(self.line);
+                    return Ok((self.line, record.state));
                 }
             }
         }

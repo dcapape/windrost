@@ -1,4 +1,4 @@
-//! Wifi, through `wlanapi.dll`. Only in mi-os, and with the made-up card of `xtask/src/air.rs`: it
+//! Wifi, through `wlanapi.dll`. Only in windrost, and with the made-up card of `xtask/src/air.rs`: it
 //! comes into its networks, which are protected in each of the ways, and out of them.
 
 use ordenes::wlan::{Card, Guid, network_name, reason, text};

@@ -26,7 +26,7 @@ pub const STRIKEOUT: i32 = 8;
 const NORMAL_WEIGHT: u32 = 400;
 const BOLD_WEIGHT: u32 = 700;
 
-/// The Windows ones that mi-os does not have, and which one they are drawn with. The rest count as
+/// The Windows ones that windrost does not have, and which one they are drawn with. The rest count as
 /// missing: programs try another.
 const PROPORTIONAL: [&str; 15] = [
     "Calibri",

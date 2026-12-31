@@ -1,4 +1,4 @@
-//! Small functions of other Windows DLLs that mi-os gathers in this one: `advapi32`, `userenv` and
+//! Small functions of other Windows DLLs that windrost gathers in this one: `advapi32`, `userenv` and
 //! `bcryptprimitives`. Also what cannot be done yet and programs know may fail.
 
 use crate::text::{collect, copy_text, pointer, to_wide, wide};

@@ -1,5 +1,5 @@
 //! Child processes and pipes with the Rust standard library. The result must be the same on Windows
-//! and on mi-os.
+//! and on windrost.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::process::{Command, Stdio};

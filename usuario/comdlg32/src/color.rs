@@ -146,7 +146,7 @@ fn color_of([hue, saturation, light]: [i32; 3]) -> u32 {
     joined([hue + FULL / 3, hue, hue - FULL / 3].map(part))
 }
 
-const AREA: &str = "mi-os colores";
+const AREA: &str = "windrost colores";
 
 /// The class of the color areas: grids, spectrum, strip and sample.
 pub fn register() {

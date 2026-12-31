@@ -3,7 +3,7 @@ name = "ntfind"
 version.workspace = true
 edition.workspace = true
 license = "MIT"
-description = "Microsoft's find of coreutils, the one of DOS, for the cmd of mi-os"
+description = "Microsoft's find of coreutils, the one of DOS, for the cmd of windrost"
 
 [[bin]]
 name = "ntfind"

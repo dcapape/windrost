@@ -2,7 +2,7 @@
 //! `user32` to answer what each key would give.
 //!
 //! A layout is a series of 16-bit words: a header, with where each table starts and how many rows it
-//! has, and the tables. `cargo xtask` extracts them from the Windows where mi-os is prepared, and
+//! has, and the tables. `cargo xtask` extracts them from the Windows where windrost is prepared, and
 //! leaves them all in [`FILE`]. The Spanish one is also here: it is the one there is without that file.
 
 /// Where they are installed: how many there are, a [`Listed`] for each one, and the layouts.

@@ -1128,7 +1128,7 @@ unsafe fn create_in(parent: Handle, class: &str, style: u32, area: [i32; 4], id:
     }
 }
 
-/// 9-point Segoe UI, which measures the same on Windows and on mi-os.
+/// 9-point Segoe UI, which measures the same on Windows and on windrost.
 fn font() -> Handle {
     thread_local! {
         static FONT: Cell<Handle> = const { Cell::new(0) };

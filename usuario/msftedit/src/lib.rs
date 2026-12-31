@@ -1,4 +1,4 @@
-//! The `msftedit.dll` of mi-os: the rich text box, `RICHEDIT50W`. It is ported like the Windows 10
+//! The `msftedit.dll` of windrost: the rich text box, `RICHEDIT50W`. It is ported like the Windows 10
 //! one, which is what it is compared against with `enriquecido.exe compare`, and it is drawn flat.
 //!
 //! The text and its format are in `document.rs`, the lines in `layout.rs`, and the state of each

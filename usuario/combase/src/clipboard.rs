@@ -1,7 +1,7 @@
 //! The OLE clipboard, on top of that of `user32`.
 //!
 //! In Windows, `OleSetClipboard` leaves the data in the program's object and asks for them when
-//! someone pastes them. The mi-os clipboard only stores data, so they are all copied right away.
+//! someone pastes them. The windrost clipboard only stores data, so they are all copied right away.
 //! Only those that can be given as a block of memory or an `IStream` get through.
 
 use crate::lazy::lazy;

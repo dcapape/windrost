@@ -1,6 +1,6 @@
 //! The personalization pages of the settings window: the background, the colors, the desktop, Start,
 //! the pointer and the themes. Who takes the pictures is `cargo xtask test settings-personalization`.
-//! Only for mi-os.
+//! Only for windrost.
 
 #![allow(non_snake_case)]
 
@@ -18,7 +18,7 @@ use window::{
 };
 
 const DESKTOP: &str = r"C:\Windows\RustShell\rust-shell.exe";
-const PICTURES: &str = r"C:\Windows\Web\Wallpaper\mi-os\";
+const PICTURES: &str = r"C:\Windows\Web\Wallpaper\windrost\";
 
 const KIND: List = ("Tipo", 370);
 /// Its name is also what the list before it says, and its row is chosen apart.
@@ -51,7 +51,7 @@ unsafe extern "system" {
     fn GetSysColor(index: i32) -> u32;
 }
 
-// Only the one of mi-os has it.
+// Only the one of windrost has it.
 #[link(name = "user32", kind = "raw-dylib")]
 unsafe extern "system" {
     fn MiosGetPointerLook(look: *mut PointerLook) -> i32;
@@ -288,8 +288,10 @@ fn file_pointer(theme: &Path) -> Result {
     let mut page = open("puntero", "Puntero")?;
     says("de archivo", || after("Archivo", 1).1.contains("cuadrado"));
     say("foto archivo.");
-    press(after("Todos los de mi-os", 0).0);
-    says("los de mi-os", || after("Archivo", 1).1 == "El de mi-os");
+    press(after("Todos los de windrost", 0).0);
+    says("los de windrost", || {
+        after("Archivo", 1).1 == "El de windrost"
+    });
     say("foto sin archivo.");
     page.kill()?;
     std::fs::remove_file(theme)?;

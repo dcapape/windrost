@@ -16,7 +16,7 @@ use std::sync::Mutex;
 use uac::policy::Policy;
 use uac::task::{NO, Question, SHIELD, WARNING, YES};
 
-// Only the one of mi-os has it.
+// Only the one of windrost has it.
 #[link(name = "user32", kind = "raw-dylib")]
 unsafe extern "system" {
     fn MiosUseDarkColors(uses: i32) -> i32;

@@ -108,7 +108,7 @@ fn run() -> Result<bool> {
     }
     if arguments.iter().any(|one| one == "--version") {
         println!(
-            "bsdtar-compatible tar {} (mi-os)",
+            "bsdtar-compatible tar {} (windrost)",
             env!("CARGO_PKG_VERSION")
         );
         return Ok(true);

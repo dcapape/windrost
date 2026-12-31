@@ -1,5 +1,5 @@
 //! What `user32` and `gdi32` ask of the kernel. On Windows it is the `win32k.sys` part, which is
-//! not documented: the operations are specific to mi-os.
+//! not documented: the operations are specific to windrost.
 
 /// Windows `RECT`. The right and bottom edges are excluded.
 #[repr(C)]
@@ -363,7 +363,7 @@ pub mod operation {
     pub const POINTER_LOOK: u32 = 64;
     pub const SET_POINTER_LOOK: u32 = 65;
     /// Puts an image in the place of one of the shapes of the system, which goes where the window
-    /// does. The rest is as in `CURSOR_IMAGE`. Without a shape, it puts back those of mi-os.
+    /// does. The rest is as in `CURSOR_IMAGE`. Without a shape, it puts back those of windrost.
     pub const SYSTEM_CURSOR: u32 = 66;
 
     /// For `GET_MESSAGE`.

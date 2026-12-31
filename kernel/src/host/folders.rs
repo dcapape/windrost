@@ -29,19 +29,7 @@ mod function {
 }
 
 /// How to open something.
-pub mod flag {
-    pub const LOOK_UP: u32 = 1;
-    pub const DIRECTORY: u32 = 4;
-    pub const FAIL_IF_EXISTS: u32 = 0x10;
-    pub const OVERWRITE_IF_EXISTS: u32 = 0x30;
-    pub const FAIL_IF_NEW: u32 = 0x100;
-    pub const READ: u32 = 0x1000;
-    pub const WRITE: u32 = 0x2000;
-    pub const DENY_READ: u32 = 0x4000;
-    pub const DENY_WRITE: u32 = 0x8000;
-    pub const READ_ATTRIBUTES: u32 = 0x1_0000;
-    pub const WRITE_ATTRIBUTES: u32 = 0x2_0000;
-}
+pub use comun::redirector::flag;
 
 /// The size of what describes a file, and where each thing is.
 const INFO: usize = 92;

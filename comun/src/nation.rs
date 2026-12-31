@@ -1,5 +1,5 @@
 //! The list of countries, which is in a text file that `cargo xtask` extracts from the Windows
-//! where mi-os is prepared: a line for each one, with what can be asked about it separated by tabs,
+//! where windrost is prepared: a line for each one, with what can be asked about it separated by tabs,
 //! from the latitude to the number (`GEO_LATITUDE` to `GEO_ID`).
 
 /// Where it is installed.

@@ -1,7 +1,7 @@
 //! What is chosen of how everything looks: the accent, light or dark, the color of the desktop and
 //! its picture. It is in the registry, where Windows keeps it, and the settings window changes it.
 //!
-//! Dark is only for whoever asks for it with `MiosUseDarkColors`, like the programs of mi-os: the
+//! Dark is only for whoever asks for it with `MiosUseDarkColors`, like the programs of windrost: the
 //! others count on the usual colors, and would write black on black. In Windows neither the colors
 //! of `GetSysColor` change nor the controls on their own.
 

@@ -103,7 +103,7 @@ fn in_window(folder: &Path) -> Result {
             ) -> IMFActivate);
             return Ok(Some(video.cast()?));
         }
-        // Where it would be heard outside mi-os, it is not.
+        // Where it would be heard outside windrost, it is not.
         if override_dll().is_some() {
             return Ok(None);
         }

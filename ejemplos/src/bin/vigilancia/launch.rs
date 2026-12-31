@@ -115,7 +115,7 @@ pub fn as_browser() -> Option<i32> {
     }
 }
 
-/// Opens an address and a page while this program is in the place of the browser. mi-os only.
+/// Opens an address and a page while this program is in the place of the browser. windrost only.
 fn browsing(folder: &str) -> [Result<u32, u32>; 2] {
     let place = r"C:\Program Files\Gestor\bin\sanderling.exe";
     fs::create_dir_all(r"C:\Program Files\Gestor\bin").unwrap();
@@ -176,7 +176,7 @@ pub fn run() {
     let missing = open("", "no-existe", "", "");
     check("abrir lo que no existe", missing == Err(FILE_NOT_FOUND));
     fs::write(folder.join("cosa.prueba"), "").unwrap();
-    // Only on mi-os: on Windows it would change its registry.
+    // Only on windrost: on Windows it would change its registry.
     if fs::exists(r"C:\Windows\Unix").unwrap() {
         let document = with_program(|| open("", "cosa.prueba", "", place));
         println!("documento: {document:?}");

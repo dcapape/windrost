@@ -1,4 +1,4 @@
-"""Dibuja los fondos de pantalla de mi-os, que son propios. Necesita numpy y Pillow.
+"""Dibuja los fondos de pantalla de windrost, que son propios. Necesita numpy y Pillow.
 
     python recursos/fondos/generar.py
 """

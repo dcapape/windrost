@@ -641,7 +641,7 @@ pub fn arp(arguments: &[String]) -> Result<u8> {
     if line.has("d") || line.has("s") {
         return Err(failure(
             1,
-            "mi-os keeps the ARP table by itself and does not support changing it.",
+            "windrost keeps the ARP table by itself and does not support changing it.",
         ));
     }
     if !line.has("a") && !line.has("g") {

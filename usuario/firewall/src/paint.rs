@@ -32,7 +32,7 @@ unsafe extern "system" {
     fn TrackMouseEvent(track: *mut Track) -> i32;
 }
 
-// Only the one of mi-os has them.
+// Only the one of windrost has them.
 #[link(name = "user32", kind = "raw-dylib")]
 unsafe extern "system" {
     fn MiosPalette() -> u64;
