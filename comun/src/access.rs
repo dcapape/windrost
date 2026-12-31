@@ -49,6 +49,16 @@ pub const INSTALLER: &[u8] = &[
     87, 0, 119, 110, 192, 2, 100, 135,
 ];
 
+/// Who can do what with each file of the system: only its owner changes it.
+pub const OF_INSTALLER: [(u32, &[u8]); 6] = [
+    (ALL, INSTALLER),
+    (READ | EXECUTE, ADMINISTRATORS),
+    (READ | EXECUTE, SYSTEM),
+    (READ | EXECUTE, USERS),
+    (READ | EXECUTE, PACKAGES),
+    (READ | EXECUTE, RESTRICTED_PACKAGES),
+];
+
 /// The groups of any program, besides the administrators.
 pub const GROUPS: [&[u8]; 4] = [EVERYONE, USERS, INTERACTIVE, AUTHENTICATED];
 

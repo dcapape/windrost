@@ -7,6 +7,7 @@ mod apps;
 mod benchmark;
 mod clipboard;
 mod components;
+mod digest;
 mod disk;
 mod folder;
 mod foreign;
@@ -31,6 +32,7 @@ mod vbox;
 mod zones;
 
 use components::Graphics;
+use comun::keeper;
 use link::START_MENU;
 use radio::Radio;
 use std::collections::HashSet;
@@ -146,6 +148,8 @@ const SIGN_IN: &str = "sspi_rs";
 const TASK_OBJECTS: &str = "taskschd";
 /// And those that they had before Windows Vista.
 const OLD_TASK_OBJECTS: &str = "mstask";
+/// Which files are of the system.
+const PROTECTED: &str = "sfc";
 /// The event log, for the programs. With the standard library.
 const EVENT_LOG: &str = "wevtapi";
 /// The service that is a DLL, for the tests.
@@ -165,7 +169,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 186] = [
+const PROGRAMS: [(&str, &str); 187] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -188,6 +192,7 @@ const PROGRAMS: [(&str, &str); 186] = [
     ("mfplat.dll", SYSTEM),
     ("taskschd.dll", SYSTEM),
     ("mstask.dll", SYSTEM),
+    ("sfc.dll", SYSTEM),
     ("wevtapi.dll", SYSTEM),
     ("mfcodecs.dll", SYSTEM),
     ("shell32.dll", SYSTEM),
@@ -369,7 +374,7 @@ const ORDER_NAMES: [&str; 23] = [
 ];
 
 /// The commands of `utiles.exe` and those of `redes.exe`.
-const TOOL_NAMES: [&str; 21] = [
+const TOOL_NAMES: [&str; 23] = [
     "attrib",
     "certutil",
     "chcp",
@@ -385,7 +390,9 @@ const TOOL_NAMES: [&str; 21] = [
     "robocopy",
     "sc",
     "schtasks",
+    "secedit",
     "setx",
+    "sfc",
     "systeminfo",
     "takeown",
     "tree",
@@ -1133,6 +1140,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         SIGN_IN,
         TASK_OBJECTS,
         OLD_TASK_OBJECTS,
+        PROTECTED,
         EVENT_LOG,
         DLL_SERVICE,
         SHARING,
@@ -1979,6 +1987,22 @@ fn packs(files: &[Installed]) -> Vec<Vec<u8>> {
     groups.into_iter().map(pack).collect()
 }
 
+/// The digests of the files of the system, for `sfc`.
+fn digests(files: &[Installed]) -> Installed {
+    let own = files
+        .iter()
+        .filter(|file| keeper::is_protected(&file.destination));
+    let lines = own.map(|file| {
+        let digest = digest::sha256(&file.data);
+        let digest: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        format!("{digest} {}\n", file.destination)
+    });
+    Installed {
+        destination: keeper::DIGESTS.into(),
+        data: lines.collect::<String>().into_bytes(),
+    }
+}
+
 fn write_iso(iso: &Path, build: &Build, command_line: &str) -> Result {
     let limine = root().join("third_party/limine");
     if !limine.exists() {
@@ -1999,7 +2023,9 @@ fn write_iso(iso: &Path, build: &Build, command_line: &str) -> Result {
     if !command_line.is_empty() {
         config += &format!("    cmdline: {command_line}\n");
     }
-    for (index, pack) in packs(&build.files).into_iter().enumerate() {
+    let mut files = build.files.clone();
+    files.push(digests(&files));
+    for (index, pack) in packs(&files).into_iter().enumerate() {
         let path = format!("boot/archivos/{index}");
         config += &format!("    module_path: boot():/{path}\n");
         image.add(&path, pack);

@@ -20,7 +20,9 @@ mod protection;
 mod robocopy;
 mod sc;
 mod schtasks;
+mod secedit;
 mod setx;
+mod sfc;
 mod sort;
 mod system;
 mod takeown;
@@ -48,7 +50,9 @@ fn run(order: &str, arguments: &[String]) -> Result<u8> {
         "robocopy" => robocopy::run,
         "sc" => sc::run,
         "schtasks" => schtasks::run,
+        "secedit" => secedit::run,
         "setx" => setx::run,
+        "sfc" => sfc::run,
         "sort" => sort::run,
         "systeminfo" => system::run,
         "takeown" => takeown::run,

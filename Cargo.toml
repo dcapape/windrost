@@ -64,6 +64,7 @@ members = [
     "usuario/shutdown",
     "usuario/taskschd",
     "usuario/mstask",
+    "usuario/sfc",
     "usuario/wevtapi",
     "usuario/tar",
     "usuario/tzutil",

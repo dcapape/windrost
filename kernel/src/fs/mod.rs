@@ -286,6 +286,14 @@ pub fn flush() -> Result {
     with_files(|files| files.volume.flush())
 }
 
+/// Gives back their permissions to the files that windrost brings, if the user cannot read them.
+fn rescue(installed: &alloc::collections::BTreeSet<String>) {
+    let _ = with_files(|files| {
+        files.permissions.rescue_files(&mut files.volume, installed);
+        Ok(())
+    });
+}
+
 /// Whatever is wrong on the disk, for the tests.
 pub fn check() -> Result<Vec<String>> {
     with_files(|files| files.volume.check())
@@ -757,8 +765,7 @@ impl Files {
             return 0;
         }
         // Those that the shortcut below does not know that are missing.
-        const OF_INSTALLER: u32 = file::WRITE_DAC | file::DELETE_CHILD;
-        let needs_taking = (maximum || specific & OF_INSTALLER != 0)
+        let needs_taking = (maximum || specific & CHANGES != 0)
             && self.letter == 'C'
             && security::is_of_installer(path);
         if self.permissions.has(path) || needs_taking || container.is_some() {

@@ -18,7 +18,7 @@ The state of the Windows commands, the certificates and the private keys of wind
 | Files and text | `findstr`, `fc`, `xcopy`, `robocopy`, `attrib`, `tree`, `forfiles`, `tar`, `certutil`, and `find`, `sort` and `timeout`, the Windows ones only inside `cmd` |
 | Network | `ping`, `tracert`, `nslookup`, `netstat`, `arp`, `route`, `curl` |
 | System | `setx`, `systeminfo`, `clip`, `choice`, `chcp`, `help`, `rundll32`, `regsvr32` |
-| Services, tasks and permissions | `sc`, `net`, `schtasks`, `icacls`, `takeown`, and the windows `services.msc` and `taskschd.msc` |
+| Services, tasks and permissions | `sc`, `net`, `schtasks`, `icacls`, `takeown`, `secedit`, `sfc`, and the windows `services.msc` and `taskschd.msc` |
 | Event log | `wevtutil`, `eventcreate` |
 | Shared folders | `net use`, `net share`, `net view`, and `pushd` with `\\computer\folder` |
 | Inside `cmd` | `assoc`, `ftype`, `mklink` (`/d`, `/h` and `/j`), and the help of each command with `/?` |
@@ -118,7 +118,7 @@ decrypt or agree on a key. It also knows which authorities the user has decided 
 
 ### Commands
 
-- PowerShell, `wmic`, `chkdsk`, `diskpart`, `sfc`, `dism` and `bcdedit`.
+- PowerShell, `wmic`, `chkdsk`, `diskpart`, `dism` and `bcdedit`.
 - Of `net`, printers, who is connected (`net session`, `net file`) and changing users or groups, except for the
   password of the user. It does show them, with `net user` and `net localgroup`.
 - `eventvwr`, `driverquery` and `pnputil`.

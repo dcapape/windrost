@@ -20,7 +20,7 @@ use super::fat;
 use super::{Entry, Result, Volume};
 use crate::println;
 use crate::security;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 use comun::access::{self, Rule, Rules};
@@ -144,6 +144,11 @@ fn builtin(path: &str, place: security::Place) -> (bool, Vec<u8>) {
             (INSIDE, READ | EXECUTE, PACKAGES),
             (INSIDE, READ | EXECUTE, RESTRICTED_PACKAGES),
         ],
+        Place::Installed => {
+            let own = access::OF_INSTALLER.iter();
+            let own = own.flat_map(|(rights, who)| rule(ALLOW, 0, *rights, who));
+            return (true, own.collect());
+        }
         Place::System => &[
             (INSIDE, ALL, SYSTEM),
             (INSIDE, ALL, ADMINISTRATORS),
@@ -376,13 +381,43 @@ impl Permissions {
                 continue;
             }
             println!("C:{path}: el usuario no podia usarla, y recupera sus permisos");
-            let mut body = Vec::new();
-            Own::default().write(&mut body);
-            let saved = record(SET, path, &body).and_then(|record| self.save(volume, &record));
-            if let Err(status) = saved {
-                println!("no se pueden guardar: {status:?}");
+            self.restore(volume, path);
+        }
+    }
+
+    /// A path has again what it had when nobody had decided anything.
+    fn restore(&mut self, volume: &mut Volume, path: &str) {
+        let mut body = Vec::new();
+        Own::default().write(&mut body);
+        let saved = record(SET, path, &body).and_then(|record| self.save(volume, &record));
+        if let Err(status) = saved {
+            println!("no se pueden guardar: {status:?}");
+        }
+        self.table.remove(path);
+    }
+
+    /// The same as `rescue` for the files that windrost brings, one by one, which are not known until
+    /// they have been installed.
+    pub fn rescue_files(&mut self, volume: &mut Volume, files: &BTreeSet<String>) {
+        const RUN: u32 = access::READ | access::EXECUTE;
+        let mut count = 0;
+        for file in files {
+            if !self.has(file) || self.granted(file, false, integrity::MEDIUM, None) & RUN == RUN {
+                continue;
             }
-            self.table.remove(path);
+            count += 1;
+            // It may be because of any of the folders where it is. The root is not touched: what
+            // comes from it does not reach here.
+            let mut path = file.as_str();
+            while !path.is_empty() {
+                if self.table.contains_key(path) {
+                    self.restore(volume, path);
+                }
+                path = parent(path);
+            }
+        }
+        if count > 0 {
+            println!("C: archivos del sistema que recuperan sus permisos: {count}");
         }
     }
 
@@ -845,6 +880,9 @@ impl Permissions {
             |is_folder| own.owner == security::owner_of(security::place(&path, is_folder), &path);
         if is_usual(false) && is_usual(true) {
             own.owner = Vec::new();
+        }
+        if self.table.get(&path).cloned().unwrap_or_default() == own {
+            return Ok(());
         }
         let mut body = Vec::new();
         own.write(&mut body);
