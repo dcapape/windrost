@@ -262,7 +262,8 @@ behind them, and say so with the error that Windows gives in that case:
 
 **`dnsapi`**
 - Asks the DNS server of the network for any kind of record (`DnsQuery_W`), over TCP when the answer
-  does not fit in a packet. Nothing is kept from one query to the next.
+  does not fit in a packet. Nothing is kept from one query to the next, so `DnsFlushResolverCache`, which
+  `ipconfig /flushdns` uses, has nothing to forget and always succeeds.
 - There are no asynchronous queries (`DnsQueryEx`), dynamic updates or service discovery.
 
 **`iphlpapi`**
