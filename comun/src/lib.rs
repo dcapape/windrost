@@ -20,6 +20,7 @@ pub mod lpc;
 pub mod mouse;
 pub mod nation;
 pub mod nt;
+pub mod pointer;
 pub mod privilege;
 pub mod profile;
 pub mod random;

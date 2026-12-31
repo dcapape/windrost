@@ -845,8 +845,8 @@ const USAGE: &str = "\
 Usage: cargo xtask <command>
 
   build         builds the kernel and generates target/windrost.iso
-  build --memory
-                generates target/windrost-memory.iso, which keeps «C:» in memory and
+  build --livecd
+                generates target/windrost-livecd.iso, which keeps «C:» in memory and
                 does not touch any disk, except to record in its own stick what
                 it finds: for a real computer
   build --tests generates target/windrost-test-*.iso, which run the tests of the kernel in a
@@ -907,7 +907,9 @@ fn main() -> ExitCode {
     }
     let result = match args[..] {
         ["build"] => build().map(|iso| println!("{}", iso.display())),
-        ["build", "--memory"] => build_in_memory().map(|iso| println!("{}", iso.display())),
+        ["build", "--livecd" | "--memory"] => {
+            build_in_memory().map(|iso| println!("{}", iso.display()))
+        }
         ["build", "--tests"] => build_tests(),
         ["run", "--efi", ref program @ ..] => run(Firmware::Efi, program),
         ["run", ref program @ ..] => run(Firmware::Bios, program),
@@ -1130,6 +1132,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         OLD_TASK_OBJECTS,
         EVENT_LOG,
         DLL_SERVICE,
+        SHARING,
         VIDEO[0],
         VIDEO[1],
     ];
@@ -1138,7 +1141,6 @@ fn build_programs() -> Result<Vec<Installed>> {
         ORDERS,
         EDITOR,
         WIFI_SERVICE,
-        SHARING,
         FIREWALL,
         FONT_VIEWER,
         CONSOLE,
@@ -1861,7 +1863,7 @@ fn commit() -> Result<String> {
 fn build_in_memory() -> Result<PathBuf> {
     let mut build = build_complete()?;
     build.remove_tests();
-    let iso = root().join("target/windrost-memory.iso");
+    let iso = root().join("target/windrost-livecd.iso");
     let commit = commit()?;
     let options = format!("{IN_MEMORY} {SHOW_REPORT} commit={commit}");
     write_iso(&iso, &build, &options)?;
@@ -2946,8 +2948,12 @@ const SCENARIOS: [Scenario; 164] = [
                 "\\Mis cosas - copia\\carta.txt",
                 "<esperar 2000><ir 300,100><derecho><esperar 1000><arriba><arriba><arriba><derecha><abajo><esperar 500><foto escritorio-efectos><intro><esperar 1000><derecho><esperar 1000><arriba><arriba><intro><esperar 1500><foto escritorio-tiempo><esc><esperar 1000><ir 647,744><esperar 500><foto escritorio-barra><win><esperar 1500><ir 400,280><esperar 500><foto escritorio-anclado>terminal<esperar 1000><intro>",
             ),
-            // Its settings, in the user's folder.
-            (r"C:\>", r"dir /b %LOCALAPPDATA%\RustShell<intro>"),
+            // Its settings, in the user's folder. The other terminal has already written that, and this
+            // one is still opening.
+            (
+                r"C:\>",
+                r"<esperar 3000>dir /b %LOCALAPPDATA%\RustShell<intro>",
+            ),
         ],
         expected: &[
             "\nhola desde su ventana",
@@ -4991,25 +4997,32 @@ const SCENARIOS: [Scenario; 164] = [
         network: true,
         keys: &[
             // The rows go every 32 pixels, and the others close when one opens.
-            ("pulsa Sonido.", "<ir 110,303><clic>"),
-            ("pulsa Programas.", "<ir 110,335><clic>"),
-            ("pulsa Red.", "<foto settings-tree><ir 110,175><clic>"),
-            ("pulsa Proxy.", "<ir 110,303><clic>"),
-            ("pulsa Región.", "<ir 110,111><clic>"),
-            ("pulsa Moneda.", "<ir 110,175><clic>"),
-            ("pulsa plegar.", "<ir 44,111><clic>"),
+            ("pulsa Sonido.", "<ir 110,341><clic>"),
+            ("pulsa Programas.", "<ir 110,373><clic>"),
+            ("pulsa Red.", "<foto settings-tree><ir 110,213><clic>"),
+            ("pulsa Proxy.", "<ir 110,341><clic>"),
+            ("pulsa Región.", "<ir 110,149><clic>"),
+            ("pulsa Moneda.", "<ir 110,213><clic>"),
+            ("pulsa plegar.", "<ir 44,149><clic>"),
             ("pulsa desplegar.", "<foto settings-tree-closed><clic>"),
-            ("pulsa la marca de Teclado.", "<ir 44,399><clic>"),
+            ("pulsa la marca de Teclado.", "<ir 44,437><clic>"),
             ("pulsa tres abajo.", "<abajo><abajo><abajo>"),
             ("pulsa dos arriba.", "<arriba><arriba>"),
-            ("pulsa doble en Teclado.", "<ir 110,367><doble>"),
-            ("pulsa Fecha y hora.", "<ir 110,79><clic>"),
-            ("pulsa Idioma.", "<ir 110,143><clic>"),
+            ("pulsa doble en Teclado.", "<ir 110,405><doble>"),
+            ("pulsa Fecha y hora.", "<ir 110,117><clic>"),
+            ("pulsa Idioma.", "<ir 110,181><clic>"),
+            (
+                "escribe énfasis.",
+                "<ctrl+f>enfasis<foto settings-tree-search><intro>",
+            ),
+            ("borra lo escrito.", "<ctrl+f><esc>"),
             ("cerrar", "<alt+f4>"),
         ],
         expected: &[
             "empieza bien: true",
             "árbol: 14 pasos, 0 fallos",
+            "buscado: true 1",
+            "todas: true",
             "saltos: 870 de 870",
             "ráfagas: 30 de 30",
             "cerrada: Ok(Some(0))",
@@ -6725,13 +6738,22 @@ fn wait_output(vm: &Vm, scenario: &Scenario, radio: Option<&Radio>) -> Result {
         if bytes.len() != written {
             (written, last_change) = (bytes.len(), Instant::now());
         }
-        let is_late = start.elapsed() > timeout && last_change.elapsed() > BOOT_TIMEOUT / 2;
+        // Deleting a folder with many files is silent for some 14 s, and with several machines
+        // starting at once, the first line takes even longer.
+        let silence = if written == 0 {
+            2 * BOOT_TIMEOUT
+        } else {
+            BOOT_TIMEOUT
+        };
+        let is_late = start.elapsed() > timeout && last_change.elapsed() > silence;
         let output = String::from_utf8_lossy(&bytes);
         if let Some((_, typed)) = keys.next_if(|(after, _)| output.contains(after)) {
             match (radio, typed.strip_prefix("radio: ")) {
                 (Some(radio), Some(actions)) => radio.act(actions)?,
                 _ => vm.type_keys(typed)?,
             }
+            // It may have taken a long time, and what it causes has yet to come.
+            last_change = Instant::now();
             continue;
         }
         let missing = expected.iter().find(|text| !output.contains(**text));

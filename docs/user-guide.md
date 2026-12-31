@@ -473,9 +473,9 @@ something, except the addresses, the proxy and the page file, which have a **Gua
 | `configuracion pantalla` | Brightness, resolution and orientation of the screen. A new resolution goes back by itself after 15 seconds unless you press **Conservar** |
 | `configuracion luz` | Night light: how warm it is, and the hours it turns on and off |
 | `configuracion tono` | A tint for the whole screen, for reading with less contrast |
-| `configuracion personalización` | [Themes](#themes): choosing one, saving how everything looks now, and deleting it |
+| `configuracion personalización` | [Themes](#themes): choosing one by how it looks, saving how everything looks now, and deleting it |
 | `configuracion fondo` | What is behind the icons: a picture, a plain color or the pictures of a folder by turns, and how they fit the screen |
-| `configuracion colores` | Light or dark, for the taskbar and Start and for the programs, and the accent color: one of the list, another one, or that of the background |
+| `configuracion colores` | Light or dark, for the taskbar and Start and for the programs, and the accent color: one of those shown, another one with the **+**, or that of the background |
 | `configuracion escritorio` | Showing the icons and the extensions of the files, the size of the icons and their order |
 | `configuracion inicio` | Whether Start shows what is playing. Without it, more programs fit |
 | `configuracion puntero` | Size and color of the pointer, and a `.cur` or `.ani` file for each shape |
@@ -492,7 +492,10 @@ something, except the addresses, the proxy and the page file, which have a **Gua
 
 The Windows names, such as `configuracion ms-settings:about`, are also valid.
 
-In the window, the pages are in a tree. Pressing one shows those inside it, and closes the others.
+In the window, the pages are in a tree. Pressing one shows those inside it, and closes the others. The box
+above it, which is also reached with **Ctrl+F**, leaves only the pages that have what you write, with or
+without accents: `resolución` finds **Pantalla**. **Enter** opens the first one and **Esc** shows all of them
+again.
 
 The program is [Windrost Settings](https://github.com/dcapape/windrost-settings), which has its own
 repository because it is also for Windows 10 and 11. On Windows it changes the settings of that
@@ -509,7 +512,7 @@ windrost fonts do not have, such as Arabic or Chinese, are not included, nor are
 A theme keeps the background, the colors and the pointer together. There are two that cannot be deleted,
 **Claro** and **Oscuro**. The others are `.theme` files, like those of Windows, in
 `C:\Users\usuario\AppData\Local\Microsoft\Windows\Themes`. One of Windows that is copied there also
-appears in the list: its pictures and pointers have to be where it says, and its sounds are not used.
+appears with them: its pictures and pointers have to be where it says, and its sounds are not used.
 
 The programs that say they know how to be dark change at once: the desktop, the settings, `regedit`,
 the firewall, the console and the questions of the system. The others stay light, as on Windows.
@@ -799,7 +802,7 @@ cargo xtask disk C:\folder\disk.vhd
 
 ### Without any disk
 
-`cargo xtask build --memory` generates `target/windrost-memory.iso`, meant for a real computer. With it:
+`cargo xtask build --livecd` generates `target/windrost-livecd.iso`, meant for a real computer. With it:
 
 - `C:` is in memory, up to 4 GB. **Everything that you do is lost when you turn it off.**
 - windrost does not look for the disks of the computer nor write on them.

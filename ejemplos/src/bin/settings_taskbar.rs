@@ -12,7 +12,7 @@ use std::process::{Child, Command};
 use std::ptr::null_mut;
 use std::thread::sleep;
 use std::time::Duration;
-use window::{List, Result, after, choose, controls, is_checked, open, press, rows, wait, wide};
+use window::{List, Result, after, choose, is_checked, open, press, rows, title, wait, wide};
 
 const DESKTOP: &str = r"C:\Windows\RustShell\rust-shell.exe";
 /// Where the options were before, with some that are not the usual ones.
@@ -185,11 +185,7 @@ fn main() -> Result {
     println!("otra vez: {} {}", write_kept(), leaves([0, 0, 1024, 768]));
     // From its menu, with the page closed.
     say("pulsa el menú.");
-    let is_open = wait(|| {
-        controls()
-            .get(1)
-            .is_some_and(|(_, text)| text == "Barra de tareas")
-    });
+    let is_open = wait(|| title() == "Barra de tareas");
     println!("desde el menú: {is_open}");
     desktop.kill()?;
     Ok(())

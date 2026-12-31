@@ -30,7 +30,7 @@ fn has_message() -> bool {
 
 /// The control of the page that says that. The title may say the same.
 fn find(text: &str) -> usize {
-    let found = controls().into_iter().skip(2).find(|one| one.1 == text);
+    let found = controls().into_iter().skip(3).find(|one| one.1 == text);
     found.unwrap_or_default().0
 }
 

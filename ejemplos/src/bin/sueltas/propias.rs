@@ -38,6 +38,18 @@ type Procedure = unsafe extern "system" fn(Handle, u32, u64, u64) -> i64;
 
 #[link(name = "user32", kind = "raw-dylib")]
 unsafe extern "system" {
+    fn LoadCursorW(module: Handle, name: u64) -> Handle;
+    fn DrawIconEx(
+        context: Handle,
+        x: i32,
+        y: i32,
+        icon: Handle,
+        width: i32,
+        height: i32,
+        step: u32,
+        brush: Handle,
+        flags: u32,
+    ) -> i32;
     fn SetWindowLongPtrW(window: Handle, index: i32, value: Procedure) -> usize;
     fn CallWindowProcW(old: usize, window: Handle, message: u32, w: u64, l: u64) -> i64;
     fn SendMessageW(window: Handle, message: u32, wparam: u64, lparam: u64) -> i64;
@@ -553,6 +565,22 @@ struct DrawItem {
     data: u64,
 }
 
+/// `NMCUSTOMDRAW`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CustomDraw {
+    window: Handle,
+    id: u64,
+    code: i32,
+    gap: u32,
+    stage: u32,
+    context: Handle,
+    area: [i32; 4],
+    item: u64,
+    state: u32,
+    data: u64,
+}
+
 /// What is requested to be drawn: three numbers and the position.
 type Drawn = (u32, u32, u32, [i32; 4]);
 
@@ -564,8 +592,19 @@ thread_local! {
 
 unsafe extern "system" fn painter(window: Handle, message: u32, w: u64, l: u64) -> i64 {
     const DRAW_ITEM: u32 = 0x2B;
+    const NOTIFY: u32 = 0x4E;
     const COMMAND: u32 = 0x111;
     match message {
+        NOTIFY => {
+            // `NMCUSTOMDRAW`: the button is drawn here, over whatever it paints.
+            const CUSTOM_DRAW: i32 = -12;
+            const SKIP: i64 = 4;
+            let draw = unsafe { *(l as *const CustomDraw) };
+            assert_eq!((w, draw.code, draw.stage), (draw.id, CUSTOM_DRAW, 1));
+            DRAWN.with_borrow_mut(|all| all.push((0, draw.id as u32, draw.state, draw.area)));
+            unsafe { SetPixel(draw.context, 2, 2, 0x65_4321) };
+            SKIP
+        }
         DRAW_ITEM => {
             let draw = unsafe { *(l as *const DrawItem) };
             assert_eq!(w, draw.id as u64);
@@ -656,6 +695,32 @@ fn drawn_by_the_program() {
         assert!(pressed.iter().any(|drawn| drawn.2 & 1 != 0), "{pressed:?}");
         SendMessageW(button, 0x202, 0, 0);
         assert!(CLICKS.take().contains(&77));
+
+        // A check box that the program draws is still one.
+        const AUTO_CHECK: u32 = 3;
+        let check = child("BUTTON", AUTO_CHECK, 200, 20, parent, 78);
+        dispatch();
+        assert!(DRAWN.take().contains(&(0, 78, 0, [0, 0, 20, 20])));
+        let context = GetDC(check);
+        assert_eq!(GetPixel(context, 2, 2), 0x65_4321);
+        ReleaseDC(check, context);
+        // The pointers of the system are drawn like any icon: the arrow has its line on the left and
+        // nothing at the top right.
+        const ARROW: u64 = 32512;
+        let context = GetDC(button);
+        let behind = GetPixel(context, 38, 1);
+        assert_ne!(
+            DrawIconEx(context, 8, 0, LoadCursorW(0, ARROW), 32, 32, 0, 0, 3),
+            0
+        );
+        let (line, fill) = (GetPixel(context, 8, 8), GetPixel(context, 13, 13));
+        assert_eq!((line, fill), (0, 0xFF_FFFF));
+        assert_eq!(GetPixel(context, 38, 1), behind);
+        ReleaseDC(button, context);
+        SendMessageW(check, 0xF5, 0, 0);
+        assert_eq!(SendMessageW(check, 0xF0, 0, 0), 1);
+        assert!(CLICKS.take().contains(&78));
+        DestroyWindow(check);
 
         // The frame is on top and paints white; the box inside has to be visible.
         let frame = child("STATIC", 0, 100, 60, parent, 0);

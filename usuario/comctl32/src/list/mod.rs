@@ -48,6 +48,8 @@ pub mod extended {
     pub const HEADER_DRAG: u32 = 0x10;
     pub const FULL_ROW: u32 = 0x20;
     pub const ONE_CLICK: u32 = 0x40;
+    /// Without names below the icons.
+    pub const HIDE_LABELS: u32 = 0x2_0000;
 }
 
 /// State of an item.
