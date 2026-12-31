@@ -57,6 +57,8 @@ pub struct Window {
     pub hot: bool,
     /// The program has asked to know when the mouse leaves.
     pub tracking: bool,
+    /// What the program has asked for its frame.
+    pub look: frame::Look,
     /// It is being destroyed.
     pub dying: bool,
     /// It still has to be told its size and its place.
@@ -270,6 +272,7 @@ pub unsafe extern "system" fn CreateWindowExW(
         0 if !is_child && class.menu != 0 => unsafe { menu::LoadMenuW(class.instance, class.menu) },
         menu => menu,
     };
+    crate::appearance::window_created();
     windows().insert(
         window,
         Window {
@@ -301,6 +304,7 @@ pub unsafe extern "system" fn CreateWindowExW(
             tracking: false,
             unplaced: false,
             dying: false,
+            look: frame::Look::default(),
             class: class.clone(),
         },
     );

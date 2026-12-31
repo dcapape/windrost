@@ -501,7 +501,7 @@ fn draw_edit_frame(context: u64, area: &Rect, combo: &Combo, button: &Rect, enab
     };
     fill(context, area, graphics::GetSysColor(graphics::BUTTON_FACE));
     fill(context, &whole, back);
-    let line = theme::border(enabled, focused || combo.dropped, combo.hot);
+    let line = theme::border_of(enabled, focused || combo.dropped, combo.hot);
     graphics::frame(context, &whole, line);
     if button.is_empty() {
         return;
@@ -512,12 +512,12 @@ fn draw_edit_frame(context: u64, area: &Rect, combo: &Combo, button: &Rect, enab
         graphics::push_button(context, &around, pressed, true);
         if !pressed {
             let inside = Rect::new(around.left + 1, 1, around.right - 1, around.bottom - 1);
-            fill(context, &inside, theme::BUTTON_HOT);
+            fill(context, &inside, theme::hot());
         }
     }
     let arrow = match enabled {
-        true => theme::ARROW,
-        false => theme::ARROW_DISABLED,
+        true => theme::arrow(),
+        false => theme::arrow_disabled(),
     };
     chevron(context, button, Direction::Down, arrow);
 }
@@ -539,11 +539,11 @@ fn draw(window: u64, context: u64, area: &Rect) {
         let inside = Rect::new(1, 1, area.right - 1, area.bottom - 1);
         graphics::push_button(context, area, pressed, combo.hot);
         if combo.hot && !pressed {
-            fill(context, &inside, theme::BUTTON_HOT);
+            fill(context, &inside, theme::hot());
         }
     } else {
-        fill(context, area, theme::BUTTON_DISABLED);
-        graphics::frame(context, area, theme::ARROW_DISABLED);
+        fill(context, area, theme::button_disabled());
+        graphics::frame(context, area, theme::arrow_disabled());
     }
     // If the program sets its colors, the field uses them.
     let brush = control_brush(window, context, COLOR_EDIT);
@@ -551,8 +551,8 @@ fn draw(window: u64, context: u64, area: &Rect) {
         unsafe { graphics::FillRect(context, &field, brush) };
     }
     let arrow = match enabled {
-        true => theme::ARROW,
-        false => theme::ARROW_DISABLED,
+        true => theme::arrow(),
+        false => theme::arrow_disabled(),
     };
     chevron(context, &button, Direction::Down, arrow);
 
@@ -562,8 +562,8 @@ fn draw(window: u64, context: u64, area: &Rect) {
         if focused && !combo.dropped {
             state |= owner::state::FOCUS | owner::state::SELECTED;
             unsafe {
-                SetBkColor(context, theme::ACCENT);
-                SetTextColor(context, 0xFF_FFFF);
+                SetBkColor(context, theme::accent());
+                SetTextColor(context, theme::accent_text());
             }
         }
         if !enabled {

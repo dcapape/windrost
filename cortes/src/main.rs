@@ -750,6 +750,7 @@ fn simulate() -> ExitCode {
         }));
         workers.push(thread::spawn(move || large_file(format)));
         workers.push(thread::spawn(move || shapes::shapes(format)));
+        workers.push(thread::spawn(move || shapes::folder_dates(format)));
     }
     workers.push(thread::spawn(other_disks));
     workers.push(thread::spawn(shapes::larger_disk));

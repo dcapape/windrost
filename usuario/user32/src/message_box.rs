@@ -10,6 +10,7 @@ use crate::notice::SetFocus;
 use crate::paint::{GetDC, ReleaseDC};
 use crate::symbol;
 use crate::text::{units, wide};
+use crate::theme;
 use crate::window::{
     self, CreateWindowExW, GetDlgItem, GetWindowLongPtrW, SetWindowLongPtrW, ShowWindow,
 };
@@ -34,7 +35,11 @@ const WRAPPED: u32 = 0x10 | 0x800;
 
 impl Content<'_> {
     fn draw(&self, context: u64) {
-        fill(context, &Rect::new(0, 0, self.width, self.body), 0xFF_FFFF);
+        fill(
+            context,
+            &Rect::new(0, 0, self.width, self.body),
+            theme::window(),
+        );
         let middle = |height: i32| (self.body - height) / 2;
         if self.symbol != 0 {
             let at = Point {
@@ -44,6 +49,8 @@ impl Content<'_> {
             draw_symbol(context, at, self.symbol);
         }
         let area = Rect::sized(self.left, middle(self.size.y), self.limit, self.size.y);
+        // SAFETY: it only changes the color.
+        unsafe { SetTextColor(context, theme::text()) };
         draw_text(context, self.text, &area, WRAPPED);
     }
 }
@@ -89,7 +96,7 @@ fn draw_symbol(context: u64, at: Point, kind: u32) {
         SetTextColor(context, symbol.sign_color);
         let area = Rect::sized(at.x, at.y + symbol.sign_top, symbol::SIZE, symbol::SIZE);
         draw_text(context, &[symbol.sign], &area, 0x25);
-        SetTextColor(context, 0);
+        SetTextColor(context, theme::text());
     }
 }
 

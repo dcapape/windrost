@@ -312,7 +312,7 @@ fn main() {
     let is_asking = || {
         texts(open)
             .iter()
-            .any(|text| text.starts_with("Preguntando"))
+            .any(|text| text.starts_with("Sincronizando"))
     };
     // Without a taskbar and without a network: only what is saved and what it says.
     let advanced = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
@@ -324,7 +324,7 @@ fn main() {
             advanced,
             "ShowSystrayDateTimeValueName",
         ),
-        ("Poner en hora al encender", time, "Type"),
+        ("Sincronizar al iniciar", time, "Type"),
     ] {
         click(open, text);
         let first = wait(|| saved(key, value));
@@ -337,7 +337,7 @@ fn main() {
     // It is saved a little before it starts to ask.
     wait(|| (!is_asking()).then_some(()));
     let last = texts(open);
-    let at = last.iter().position(|text| text == "Última vez");
+    let at = last.iter().position(|text| text == "Última sincronización");
     println!("sin red: {}", at.map_or("", |at| &last[at + 1]));
 
     // For the screenshots, before going on.

@@ -130,6 +130,11 @@ impl Port {
         &raw const self.count as usize
     }
 
+    /// How many notifications nobody has taken yet.
+    pub fn pending(&self) -> usize {
+        self.count.load(Relaxed)
+    }
+
     pub fn is_ready(&self) -> bool {
         self.count.load(Relaxed) > 0
     }

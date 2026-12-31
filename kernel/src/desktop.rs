@@ -10,7 +10,9 @@ use crate::memory::OutOfMemory;
 use crate::scheduler;
 use crate::sync::SpinLock;
 use crate::window;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
+use comun::mouse::PointerLook;
 use comun::window::{DisplayMode, Rect, cursor};
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
@@ -361,48 +363,65 @@ fn shape(shape: u32) -> Option<&'static ((i32, i32), [&'static str; CURSOR_SIZE 
 /// How the pointer looks.
 #[derive(PartialEq)]
 pub enum Pointer {
+    Hidden,
     /// One of the system's shapes.
-    Shape(u32),
-    /// A program's image, with the color multiplied by the opacity.
-    Picture {
-        pixels: Vec<u32>,
-        size: (i32, i32),
-        hot: (i32, i32),
-        /// If it is animated, which of the images in `pixels` goes in each step and how long it
-        /// lasts.
-        steps: Vec<[u32; 2]>,
-    },
+    Shape(u32, PointerLook),
+    Picture(Arc<Picture>),
+}
+
+/// A program's image, with the color multiplied by the opacity.
+#[derive(PartialEq)]
+pub struct Picture {
+    pub pixels: Vec<u32>,
+    pub size: (i32, i32),
+    pub hot: (i32, i32),
+    /// If it is animated, which of the images in `pixels` goes in each step and how long it lasts.
+    pub steps: Vec<[u32; 2]>,
 }
 
 impl Pointer {
     /// The space it takes on the screen.
     pub fn area(&self, x: i32, y: i32) -> Rect {
         match self {
-            Self::Shape(kind) => match shape(*kind) {
-                Some(((left, top), _)) => Rect::sized(x - left, y - top, CURSOR_SIZE, CURSOR_SIZE),
+            Self::Hidden => Rect::default(),
+            Self::Shape(kind, look) => match shape(*kind) {
+                Some(((left, top), _)) => {
+                    let size = look.size as i32;
+                    let side = CURSOR_SIZE * size;
+                    // The middle of the point that marks the place.
+                    let at = |start| start * size + size / 2;
+                    Rect::sized(x - at(left), y - at(top), side, side)
+                }
                 None => Rect::default(),
             },
-            Self::Picture { size, hot, .. } => Rect::sized(x - hot.0, y - hot.1, size.0, size.1),
+            Self::Picture(picture) => {
+                let ((left, top), (width, height)) = (picture.hot, picture.size);
+                Rect::sized(x - left, y - top, width, height)
+            }
         }
     }
 
     /// How long a step lasts, in milliseconds, if it moves.
     pub fn time(&self, step: usize) -> Option<u32> {
         match self {
-            Self::Picture { steps, .. } if steps.len() > 1 => Some(steps[step % steps.len()][1]),
+            Self::Picture(picture) if picture.steps.len() > 1 => {
+                Some(picture.steps[step % picture.steps.len()][1])
+            }
             _ => None,
         }
     }
 
     fn draw(&self, canvas: &mut Canvas, area: &Rect, (x, y): (i32, i32), step: usize) {
         match self {
-            Self::Shape(kind) => draw_cursor(canvas, area, *kind, self.area(x, y)),
-            Self::Picture {
-                pixels,
-                size,
-                steps,
-                ..
-            } => {
+            Self::Hidden => {}
+            Self::Shape(kind, look) => draw_cursor(canvas, area, *kind, look, self.area(x, y)),
+            Self::Picture(picture) => {
+                let Picture {
+                    pixels,
+                    size,
+                    steps,
+                    ..
+                } = &**picture;
                 let frame = match steps.len() {
                     0 => 0,
                     count => steps[step % count][0] as usize,
@@ -432,16 +451,48 @@ pub fn over_with_alpha(over: u32, under: u32, alpha: u32) -> u32 {
     part(16) | part(8) | part(0)
 }
 
-fn draw_cursor(canvas: &mut Canvas, area: &Rect, kind: u32, at: Rect) {
+/// What there is at a point of a shape that has been enlarged. Each of its points is a square of
+/// `size` pixels, and the corners of the squares are cut where two of the same meet diagonally: that
+/// way the slanted lines have no steps.
+fn enlarged(rows: &[&str], (x, y): (i32, i32), size: i32) -> u8 {
+    let dot = |column: i32, row: i32| -> u8 {
+        let line = usize::try_from(row).ok().and_then(|row| rows.get(row));
+        let dot = line.and_then(|line| line.as_bytes().get(usize::try_from(column).ok()?));
+        dot.copied().unwrap_or(b' ')
+    };
+    let (column, row) = (x / size, y / size);
+    let own = dot(column, row);
+    // How far it is from the nearest corner, and which one it is.
+    let from_side = |at: i32| match 2 * at + 1 < size {
+        true => (at, -1),
+        false => (size - 1 - at, 1),
+    };
+    let ((across, side), (down, end)) = (from_side(x % size), from_side(y % size));
+    if 2 * (across + down + 1) > size {
+        return own;
+    }
+    let (beside, above) = (dot(column + side, row), dot(column, row + end));
+    let (other_side, other_end) = (dot(column - side, row), dot(column, row - end));
+    match beside == above && beside != other_side && above != other_end {
+        true => beside,
+        false => own,
+    }
+}
+
+fn draw_cursor(canvas: &mut Canvas, area: &Rect, kind: u32, look: &PointerLook, at: Rect) {
     let Some((_, rows)) = shape(kind) else {
         return;
     };
-    for (row, line) in (at.top..).zip(rows) {
-        for (column, dot) in (at.left..).zip(line.bytes()) {
-            if dot != b' ' && area.contains(column, row) {
-                let color = if dot == b'#' { 0 } else { 0xFF_FFFF };
-                canvas.pixels[(row * canvas.width + column) as usize] = color;
-            }
+    let shown = at.intersect(area);
+    for row in shown.top..shown.bottom {
+        for column in shown.left..shown.right {
+            let place = (column - at.left, row - at.top);
+            let color = match enlarged(rows, place, look.size as i32) {
+                b'#' => look.line,
+                b'.' => look.fill,
+                _ => continue,
+            };
+            canvas.pixels[(row * canvas.width + column) as usize] = color;
         }
     }
 }

@@ -1048,12 +1048,12 @@ impl Control for Picker {
                     return -1i64 as u64;
                 };
                 let usual = [
-                    theme::WINDOW,
-                    theme::TEXT,
-                    theme::WINDOW,
-                    theme::TEXT,
-                    theme::WINDOW,
-                    theme::TEXT_FAINT,
+                    theme::window(),
+                    theme::text(),
+                    theme::window(),
+                    theme::text(),
+                    theme::window(),
+                    theme::text_faint(),
                 ];
                 let old = color.unwrap_or(usual[w as usize]);
                 if message == dtm::SET_COLOR {
@@ -1238,10 +1238,10 @@ fn draw(window: u64, context: u64, area: &Rect, parts: &[Part]) {
     let (enabled, focused) = (is_enabled(window), has_focus(window));
     let is_open = picker.calendar != 0;
     let (back, border) = match enabled {
-        true if focused || is_open => (theme::WINDOW, theme::ACCENT),
-        true if picker.is_hot => (theme::WINDOW, theme::TEXT),
-        true => (theme::WINDOW, theme::TIP_BORDER),
-        false => (theme::FACE, theme::EDGE),
+        true if focused || is_open => (theme::window(), theme::accent()),
+        true if picker.is_hot => (theme::window(), theme::text()),
+        true => (theme::window(), theme::tip_border()),
+        false => (theme::face(), theme::edge()),
     };
     fill(context, area, back);
     frame(context, area, border);
@@ -1256,8 +1256,8 @@ fn draw(window: u64, context: u64, area: &Rect, parts: &[Part]) {
         );
     }
     let plain = match enabled && picker.has_time {
-        true => theme::TEXT,
-        false => theme::TEXT_FAINT,
+        true => theme::text(),
+        false => theme::text_faint(),
     };
     let right = match button.is_empty() {
         true => area.right - ARROWS_WIDTH - 1,
@@ -1273,19 +1273,19 @@ fn draw(window: u64, context: u64, area: &Rect, parts: &[Part]) {
                 let height = line_height(picker.font);
                 let top = (area.height() - height) / 2;
                 let mark = Rect::new(part.area.left, top, part.area.right, top + height);
-                fill(context, &mark, theme::ACCENT);
-                color = theme::WINDOW;
+                fill(context, &mark, theme::accent());
+                color = theme::accent_text();
             }
             text(context, &part.text, &part.area, OPTIONS, color);
         }
     });
     if !button.is_empty() {
         if is_open {
-            fill(context, &button, theme::PRESSED);
+            fill(context, &button, theme::pressed());
         }
         let color = match enabled {
-            true => theme::ARROW,
-            false => theme::TEXT_FAINT,
+            true => theme::arrow(),
+            false => theme::text_faint(),
         };
         chevron(context, &button, Direction::Down, 4, color);
     }

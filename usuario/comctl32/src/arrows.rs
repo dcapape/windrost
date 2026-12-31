@@ -511,20 +511,20 @@ fn draw(window: u64, context: u64, area: &Rect) {
             (false, Rect::new(0, middle_y, area.right, area.bottom)),
         ],
     };
-    fill(context, area, theme::WINDOW);
+    fill(context, area, theme::window());
     for (up, part) in parts {
         let is_pressed = arrows.pressed.is_some_and(|(pressed, _)| pressed == up);
         let is_hot = arrows.hot == Some(up);
         let (back, border) = match (is_pressed, is_hot) {
-            (true, _) => (theme::PRESSED, theme::ACCENT),
-            (_, true) => (theme::HOT, theme::ACCENT),
-            _ => (theme::FACE, theme::BORDER),
+            (true, _) => (theme::pressed(), theme::accent()),
+            (_, true) => (theme::hot(), theme::accent()),
+            _ => (theme::face(), theme::border()),
         };
         fill(context, &part, back);
         frame(context, &part, border);
         let color = match style & ws::DISABLED {
-            0 => theme::ARROW,
-            _ => theme::TEXT_FAINT,
+            0 => theme::arrow(),
+            _ => theme::text_faint(),
         };
         let direction = match (is_horizontal, up) {
             (true, true) => Direction::Right,

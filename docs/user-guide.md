@@ -9,6 +9,7 @@ How to use windrost once it is running. To build and start it, see
 - [Command line](#command-line)
 - [Installing software](#installing-software)
 - [Settings](#settings)
+- [Fonts](#fonts)
 - [Registry](#registry)
 - [User Account Control](#user-account-control)
 - [Services and scheduled tasks](#services-and-scheduled-tasks)
@@ -470,6 +471,12 @@ something, except the addresses, the proxy and the page file, which have a **Gua
 | `configuracion pantalla` | Brightness, resolution and orientation of the screen. A new resolution goes back by itself after 15 seconds unless you press **Conservar** |
 | `configuracion luz` | Night light: how warm it is, and the hours it turns on and off |
 | `configuracion tono` | A tint for the whole screen, for reading with less contrast |
+| `configuracion personalización` | [Themes](#themes): choosing one, saving how everything looks now, and deleting it |
+| `configuracion fondo` | What is behind the icons: a picture, a plain color or the pictures of a folder by turns, and how they fit the screen |
+| `configuracion colores` | Light or dark, for the taskbar and Start and for the programs, and the accent color: one of the list, another one, or that of the background |
+| `configuracion escritorio` | Showing the icons and the extensions of the files, the size of the icons and their order |
+| `configuracion inicio` | Whether Start shows what is playing. Without it, more programs fit |
+| `configuracion puntero` | Size and color of the pointer, and a `.cur` or `.ani` file for each shape |
 | `configuracion barra` | The taskbar: position, alignment, size, search, grouping of windows, small icons, auto-hide and which icons it shows |
 | `configuracion sonido` | Volume, balance, mute and mono sound, and a test sound. The settings button of the sound panel opens this page |
 | `configuracion programas` | The volume of everything and of each program that is using the sound. **Restablecer** puts all the programs back |
@@ -494,6 +501,19 @@ languages and countries. Programs notice the change without being reopened.
 
 The languages come from the Windows computer windrost was built on. The ones with letters that the
 windrost fonts do not have, such as Arabic or Chinese, are not included, nor are other calendars.
+
+### Themes
+
+A theme keeps the background, the colors and the pointer together. There are two that cannot be deleted,
+**Claro** and **Oscuro**. The others are `.theme` files, like those of Windows, in
+`C:\Users\usuario\AppData\Local\Microsoft\Windows\Themes`. One of Windows that is copied there also
+appears in the list: its pictures and pointers have to be where it says, and its sounds are not used.
+
+The programs that say they know how to be dark change at once: the desktop, the settings, `regedit`,
+the firewall, the console and the questions of the system. The others stay light, as on Windows.
+
+The pictures that windrost brings are in `C:\Windows\Web\Wallpaper\Theme1`. **Siguiente fondo**, in the menu
+of the desktop, changes the picture when they take turns.
 
 ### Wifi
 
@@ -531,7 +551,7 @@ devices. `configuracion barra` can hide the icon.
 ### Language of the programs
 
 Each program uses the first of your languages that it has, when it is opened again. The desktop has
-Spanish, English and Turkish. `firewall.exe` has Spanish and English, and uses English if you have neither. The rest of the texts of windrost itself, such as those of the commands and the buttons of the messages,
+Spanish, English and Turkish. `firewall.exe` and `fontview.exe` have Spanish and English, and use English if you have neither. The rest of the texts of windrost itself, such as those of the commands and the buttons of the messages,
 are only in Spanish.
 
 ### Keyboard
@@ -544,6 +564,43 @@ taskbar shows the one in use, such as `ESP`, and a click changes it. The order, 
 the sticky and filter keys are kept between restarts.
 
 Input methods for Chinese, Japanese and Korean are not available.
+
+## Fonts
+
+`fontview`, which is "Fuentes" in Start, shows the fonts of the system and what each one has. It also
+opens with a double click on a `.ttf`, `.otf` or `.ttc` file.
+
+| Tab | What it shows |
+|---|---|
+| Muestra (Ctrl+1) | A text, which you can change, in the size you choose and in eight more, and the alphabet |
+| Caracteres (Ctrl+2) | All the characters of the font, by Unicode blocks. Typing one goes to it, and a double click or Ctrl+C copies it |
+| Detalles (Ctrl+3) | Who made it, its license, its file, the blocks it covers and its OpenType features |
+
+- **Every letter is drawn from the font file.** If the font does not have one, you see that it is
+  missing. The rest of the programs take it from another font.
+- Ctrl+F looks for a family, also by the font of Windows it stands for, such as `calibri`. In the
+  list, left and right change the style.
+- Ctrl++ and Ctrl+-, or Ctrl and the mouse wheel, change the size of the sample.
+- **To install a font,** open its file and press "Instalar…". It needs the rights of an administrator.
+  Copying the file to `C:\Windows\Fonts` does the same. The programs that were already open see it when
+  they are opened again.
+- **To remove it,** use "Quitar del sistema…" in the Archivo menu. Those that come with windrost cannot be
+  removed, because it puts them back at startup.
+
+### The font pack
+
+All of them are free, under the [SIL Open Font License](https://openfontlicense.org), and any program can
+use them. The license of each one is in `C:\Windows\Fonts\Licenses`.
+
+| For | Families |
+|---|---|
+| Documents made on Windows | Carlito, Caladea and Gelasio, which are given to whoever asks for Calibri, Cambria and Georgia |
+| Long texts | Alegreya Sans, Crimson Text, Gentium Plus, which also has phonetics, Greek and Cyrillic, and IM FELL English, with types of the 17th century |
+| Reading with low vision | Atkinson Hyperlegible, of the Braille Institute |
+| Code and scripts | IBM Plex Mono and Courier Prime |
+| Headlines and signs | Bebas Neue, Abril Fatface, Lobster and UnifrakturMaguntia, which is blackletter |
+| Notes | Comic Neue and Patrick Hand |
+| Old screens | VT323, of the DEC terminals, and Press Start 2P, of the arcade games |
 
 ## Registry
 

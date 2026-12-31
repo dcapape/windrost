@@ -190,6 +190,7 @@ impl Call<'_> {
             syscall::QUEUE_APC => self.queue_apc(),
             syscall::TAKE_APC => self.take_apc(),
             syscall::CREATE_IO_COMPLETION => self.create_port(),
+            syscall::QUERY_IO_COMPLETION => self.query_port(),
             syscall::SET_IO_COMPLETION => self.post_to_port(),
             syscall::REMOVE_IO_COMPLETION => self.take_from_port(),
             syscall::WINDOW_CONTROL => self.window_control(),
@@ -1892,8 +1893,24 @@ impl Call<'_> {
 
     // NtCreateIoCompletion(*port, access, *attributes, threads at once)
     fn create_port(&self) -> Result<Status> {
-        let object = Object::Port(Arc::new(Port::new()));
-        self.insert(self.arg(0)?, object, 0)?;
+        self.create_object(Object::Port(Arc::new(Port::new())))
+    }
+
+    // NtQueryIoCompletion(port, class, *target, size, *needed)
+    fn query_port(&self) -> Result<Status> {
+        const SIZE: u32 = size_of::<u32>() as u32;
+        let port = self.port()?;
+        if self.arg(1)? as u32 != 0 {
+            return Err(Status::INVALID_INFO_CLASS);
+        }
+        let needed = self.arg(4)?;
+        if needed != 0 {
+            self.write(needed, SIZE)?;
+        }
+        if self.arg(3)? as u32 != SIZE {
+            return Err(Status::INFO_LENGTH_MISMATCH);
+        }
+        self.write(self.arg(2)?, port.pending() as u32)?;
         Ok(Status::SUCCESS)
     }
 

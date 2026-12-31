@@ -294,9 +294,9 @@ fn draw(window: u64, context: u64, whole: &Rect) {
             let link = piece.link.map(|at| &found.links[at]);
             let is_live = link.is_some_and(|link| link.state & ENABLED != 0);
             let color = match (is_enabled(window), is_live) {
-                (false, _) => theme::TEXT_DISABLED,
-                (true, true) => 0xCC_6600,
-                (true, false) => theme::TEXT,
+                (false, _) => theme::text_disabled(),
+                (true, true) => theme::link_hot(),
+                (true, false) => theme::text(),
             };
             let mut area = piece.area;
             area.right += 1;

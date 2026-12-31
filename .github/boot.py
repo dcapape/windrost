@@ -72,14 +72,14 @@ def main():
         "-netdev", "user,id=network", "-device", "e1000,netdev=network",
     ]
     if options.efi:
-        # The firmware is very slow with an IDE drive, and the whole image is loaded at startup: it
-        # took from four to ten minutes, depending on the computer that GitHub gave.
-        command += ["-drive", f"file={options.iso},format=raw,if=none,id=iso,media=cdrom,readonly=on",
-                    "-device", "virtio-scsi-pci", "-device", "scsi-cd,drive=iso,bootindex=0"]
         variables = folder / "variables.fd"
         variables.write_bytes(pathlib.Path(FIRMWARE_VARIABLES).read_bytes())
         command += ["-drive", f"if=pflash,format=raw,readonly=on,file={FIRMWARE}",
                     "-drive", f"if=pflash,format=raw,file={variables}"]
+        # The firmware reads a DVD on IDE word by word, and with KVM each one stops the machine: the
+        # whole image takes from five minutes to more than ten. On SATA it reads with DMA.
+        command += ["-device", "ahci,id=sata", "-device", "ide-cd,bus=sata.0,drive=dvd,bootindex=0",
+                    "-drive", f"file={options.iso},format=raw,media=cdrom,readonly=on,if=none,id=dvd"]
     else:
         command += ["-cdrom", str(options.iso)]
     orders = [(options.enter, "sendkey ret")] if options.enter else []

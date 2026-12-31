@@ -404,7 +404,16 @@ fn choose() -> ! {
     })
 }
 
+// Only the one of windrost has it.
+#[link(name = "user32", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn MiosUseDarkColors(uses: i32) -> i32;
+}
+
 fn main() {
+    // Dark, if that is what is chosen.
+    // SAFETY: it carries no pointers.
+    unsafe { MiosUseDarkColors(1) };
     if env::args().len() == 1 {
         choose();
     }
