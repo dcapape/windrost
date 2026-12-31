@@ -192,18 +192,48 @@ zones are in English, and the time zone at the start is UTC.
 
 ### The graphics card
 
-The drivers of graphics cards are not written here: those that exist are used. So far there is one, Venus,
-from Mesa, which sends Vulkan out of a virtual machine. The parts are:
+The drivers of graphics cards are not written here: those that exist are used. There are two, both
+experimental: Venus, from Mesa, which sends Vulkan out of a virtual machine, and that of AMD cards.
+
+`usuario/vulkan` chooses: the driver of the card if it works, and otherwise lavapipe. `mesa/build.cmd`
+builds the Vulkan part of both, and downloads the compiler. With `mesa\build.cmd third_party`, the ISOs
+will have them.
+
+#### Venus
 
 - `kernel/src/gpu.rs` takes the orders of the programs to the card. It does not know what they draw.
 - `ntdll` gives them to the drivers: `NtOpenGpu`, `NtSubmitGpu`, `NtWaitGpu`, `NtCreateGpuMemory` and
   `NtMapGpuMemory`.
-- `mesa/` has what Venus needs to use them, and `mesa/build.cmd` builds `vulkan_virtio.dll`. It downloads
-  the compiler. With `mesa\build.cmd third_party\venus`, the ISOs will have the driver.
-- `usuario/vulkan` chooses: the driver of the card if it works, and otherwise lavapipe.
+- `mesa/venus.patch` and `mesa/vn_renderer_mios.c` have what Venus needs to use them. It is
+  `vulkan_virtio.dll`.
 
 `cargo xtask build --tests` also makes `mi-os-test-gpu.iso`, for a QEMU with Venus. VirtualBox has no card
 of this kind: there, `cargo xtask test graphics-card` only checks that nothing breaks without it.
+
+#### AMD cards
+
+The driver is the one of Linux: `amdgpu` in the kernel and RADV, from Mesa, in the programs.
+
+- `amdgpu/build.py` builds `amdgpu.elf` from the source of OpenBSD, which already carries `amdgpu`, DRM
+  and TTM out of Linux. `port.c` is the kernel that they ask for, and `program.c`, what they see of the
+  programs. With `python amdgpu/build.py <tools folder>`, the one of `mesa/build.cmd`, the ISOs will have it.
+- `kernel/src/driver.rs` loads it and gives it memory, threads, interrupts and PCI through the table in
+  `amdgpu/host.h`. `kernel/src/drm.rs` takes the calls of the programs to it.
+- `ntdll` gives them to RADV: `NtOpenDrm`, `NtControlDrm` and `NtMapDrm`. The numbers and structures of the
+  calls are those of Linux.
+- `mesa/libdrm` is the part of libdrm that talks to the system, and `mesa/radv.patch`, what changes in RADV:
+  `vulkan_radeon.dll`.
+
+The driver only starts with the option `radeon`. What it says goes to the log.
+
+> [!WARNING]
+> No virtual machine has an AMD card, and this has never been tried on a real one. If it fails, the
+> screen may stay black until the computer is turned off.
+
+With `radeon=pretend` there is a card made only of memory instead (`amdgpu/pretend.c`). It answers what the
+Radeon of a Ryzen 6000 would, so RADV, DXVK and vkd3d-proton work with it, but it draws nothing: what is
+drawn stays black. `prueba=radeon` checks the layer below. `cargo xtask test radeon-layer radeon-programs`
+runs both, and `cargo xtask build --tests` makes `mi-os-test-radeon.iso` and `mi-os-test-drm.iso`.
 
 ### Comparing with Windows
 

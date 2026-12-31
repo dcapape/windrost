@@ -488,6 +488,9 @@ instead of lavapipe, and what draws is the Vulkan of the computer outside. This 
 only in the ISOs that were built with that driver (see [the development guide](development.md#the-graphics-card)).
 VirtualBox does not have that card.
 
+AMD cards have a driver too, the one of Linux with RADV, from Mesa. It is off, and it has never been tried
+on a real card.
+
 There is a test program for each one, which draws a rotating triangle:
 
 ```powershell

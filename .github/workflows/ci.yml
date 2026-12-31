@@ -32,7 +32,7 @@ jobs:
       - run: cargo test --locked -p bluetooth -p firmware -p usb
 
   venus:
-    name: Build the Vulkan driver of virtual machines
+    name: Build the Vulkan drivers of the graphics cards
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
     runs-on: windows-latest
     timeout-minutes: 60
@@ -43,15 +43,15 @@ jobs:
       - uses: actions/cache@v6
         id: built
         with:
-          path: venus
-          key: venus-${{ hashFiles('mesa/*') }}
+          path: mesa-drivers
+          key: mesa-drivers-${{ hashFiles('mesa/**') }}
       - if: steps.built.outputs.cache-hit != 'true'
         shell: cmd
-        run: mesa\build.cmd "%CD%\venus" "%RUNNER_TEMP%\mesa"
+        run: mesa\build.cmd "%CD%\mesa-drivers" "%RUNNER_TEMP%\mesa"
       - uses: actions/upload-artifact@v7
         with:
-          name: venus
-          path: venus
+          name: mesa-drivers
+          path: mesa-drivers
           if-no-files-found: error
           retention-days: 14
 
@@ -78,8 +78,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
       - uses: actions/download-artifact@v8
         with:
-          name: venus
-          path: third_party/venus
+          name: mesa-drivers
+          path: third_party
       - name: Unit tests of the build tool
         run: cargo test --locked -p xtask
       - name: Check the inventory of components

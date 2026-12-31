@@ -12,7 +12,7 @@ const NO_SUCH_DEVICE: u32 = 0xC000_000E;
 const ITSELF: isize = -1;
 const PAGE: usize = 4096;
 /// Those of the driver start here.
-const OWN: u32 = 0x40;
+const OWN: u32 = 0x90;
 const GEM_CLOSE: u32 = 0x09;
 const HANDLE_TO_FD: u32 = 0x2d;
 const SYNCOBJ_CREATE: u32 = 0xBF;
@@ -195,7 +195,7 @@ fn files(card: &Card) -> Result {
 fn errors(card: &Card) -> Result {
     let error = card.call(OWN + 1, &mut [1234_u32, 0])?;
     check(error == ENOENT, &format!("a wrong handle gives {error}"))?;
-    let error = card.call(OWN + 30, &mut 0_u64)?;
+    let error = card.call(OWN + 9, &mut 0_u64)?;
     check(
         error == EINVAL,
         &format!("a call that is not there gives {error}"),

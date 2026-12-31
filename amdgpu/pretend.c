@@ -2,6 +2,9 @@
  * A card made only of memory: what a program sees of DRM can be checked with it where there is no
  * Radeon. It does what `amdgpu` does with the memory it shows: it gives it when it is touched, and it
  * takes it away to move it.
+ *
+ * It also answers the calls of `amdgpu` as the Radeon of a Ryzen 6000 would, so that RADV starts with
+ * it. What it is told to draw ends at once, without drawing anything.
  */
 #include "program.h"
 
@@ -16,18 +19,27 @@
 #include <drm/drm_file.h>
 #include <drm/drm_gem.h>
 #include <drm/drm_ioctl.h>
+#include <drm/drm_syncobj.h>
 #include <drm/drm_vma_manager.h>
+#include <uapi/drm/amdgpu_drm.h>
+#include <linux/dma-fence.h>
+#include <linux/dma-fence-chain.h>
 #include <linux/highmem.h>
 #include <linux/slab.h>
+#include <linux/uaccess.h>
 
 #include "host.h"
+#include "rembrandt.h"
 
-#define MOST_PAGES 1024
+/* 256 MiB: the pieces that programs ask for are not larger. */
+#define MOST_PAGES 65536
+/* The calls of the check: `amdgpu` does not have these. */
+#define FIRST 0x50
 
 struct pretend_object {
 	struct drm_gem_object base;
 	struct rwlock lock;
-	struct vm_page *pages[MOST_PAGES];
+	struct vm_page **pages;
 };
 
 /* Of the check in ejemplos/src/bin/radeon.rs. */
@@ -47,10 +59,11 @@ pretend_free(struct drm_gem_object *base)
 	struct pretend_object *object = to_pretend(base);
 	int i;
 
-	for (i = 0; i < nitems(object->pages); i++) {
+	for (i = 0; object->pages != NULL && i < atop(base->size); i++) {
 		if (object->pages[i] != NULL)
 			__free_page(object->pages[i]);
 	}
+	kvfree(object->pages);
 	drm_gem_object_release(base);
 	kfree(object);
 }
@@ -104,34 +117,55 @@ static const struct drm_gem_object_funcs pretend_functions = {
 };
 
 static int
-pretend_create(struct drm_device *dev, void *data, struct drm_file *file)
+create(struct drm_device *dev, struct drm_file *file, u64 size, u32 *handle)
 {
-	struct pretend_create *request = data;
 	struct pretend_object *object;
-	int i, error;
+	int i, error = -ENOMEM;
 
-	if (request->size == 0 || request->size > ptoa(MOST_PAGES))
-		return -EINVAL;
+	if (size == 0 || size > ptoa(MOST_PAGES))
+		return size == 0 ? -EINVAL : -ENOMEM;
 	object = kzalloc(sizeof(*object), GFP_KERNEL);
 	if (object == NULL)
 		return -ENOMEM;
 	rw_init(&object->lock, "pretend");
 	object->base.funcs = &pretend_functions;
-	drm_gem_private_object_init(dev, &object->base, round_page(request->size));
+	drm_gem_private_object_init(dev, &object->base, round_page(size));
+	object->pages = kvcalloc(atop(object->base.size), sizeof(*object->pages), GFP_KERNEL);
+	if (object->pages == NULL)
+		goto out;
 	for (i = 0; i < atop(object->base.size); i++) {
 		object->pages[i] = alloc_page(GFP_KERNEL | __GFP_ZERO);
-		if (object->pages[i] == NULL) {
-			error = -ENOMEM;
+		if (object->pages[i] == NULL)
 			goto out;
-		}
 	}
 	error = drm_gem_create_mmap_offset(&object->base);
 	if (error == 0)
-		error = drm_gem_handle_create(file, &object->base, &request->handle);
-	request->offset = drm_vma_node_offset_addr(&object->base.vma_node);
+		error = drm_gem_handle_create(file, &object->base, handle);
 out:
 	drm_gem_object_put(&object->base);
 	return error;
+}
+
+/* Where its memory is mapped from. */
+static int
+find_offset(struct drm_file *file, u32 handle, u64 *offset)
+{
+	struct drm_gem_object *base = drm_gem_object_lookup(file, handle);
+
+	if (base == NULL)
+		return -ENOENT;
+	*offset = drm_vma_node_offset_addr(&base->vma_node);
+	drm_gem_object_put(base);
+	return 0;
+}
+
+static int
+pretend_create(struct drm_device *dev, void *data, struct drm_file *file)
+{
+	struct pretend_create *request = data;
+	int error = create(dev, file, request->size, &request->handle);
+
+	return error ? error : find_offset(file, request->handle, &request->offset);
 }
 
 /* All its pages change place, as when the driver needs the room. */
@@ -188,19 +222,255 @@ pretend_look(struct drm_device *dev, void *data, struct drm_file *file)
 	return error;
 }
 
+/* ---- The calls of amdgpu ---- */
+
+/* The part that only copies, which is not in the list of Mesa. */
+static const struct drm_amdgpu_info_hw_ip copies = {
+	.hw_ip_version_major = 5,
+	.hw_ip_version_minor = 2,
+	.ib_start_alignment = 256,
+	.ib_size_alignment = 4,
+	.available_rings = 1,
+	.ip_discovery_version = 0x50205,
+};
+
+static int
+gem_create(struct drm_device *dev, void *data, struct drm_file *file)
+{
+	union drm_amdgpu_gem_create *request = data;
+	u32 handle;
+	int error = create(dev, file, request->in.bo_size, &handle);
+
+	if (error)
+		return error;
+	memset(request, 0, sizeof(*request));
+	request->out.handle = handle;
+	return 0;
+}
+
+static int
+gem_mmap(struct drm_device *dev, void *data, struct drm_file *file)
+{
+	union drm_amdgpu_gem_mmap *request = data;
+
+	return find_offset(file, request->in.handle, &request->out.addr_ptr);
+}
+
+static int
+context(struct drm_device *dev, void *data, struct drm_file *file)
+{
+	union drm_amdgpu_ctx *request = data;
+	static atomic_t last;
+	bool is_new = request->in.op == AMDGPU_CTX_OP_ALLOC_CTX;
+
+	/* The state is also this: nothing has gone wrong. */
+	memset(request, 0, sizeof(*request));
+	if (is_new)
+		request->out.alloc.ctx_id = atomic_inc_return(&last);
+	return 0;
+}
+
+/* The signal is given: what it waited for has ended. */
+static int
+signal(struct drm_file *file, u32 handle, u64 point)
+{
+	struct drm_syncobj *syncobj = drm_syncobj_find(file, handle);
+	struct dma_fence *fence;
+	struct dma_fence_chain *chain = NULL;
+
+	if (syncobj == NULL)
+		return -ENOENT;
+	if (point != 0) {
+		chain = dma_fence_chain_alloc();
+		if (chain == NULL) {
+			drm_syncobj_put(syncobj);
+			return -ENOMEM;
+		}
+	}
+	fence = dma_fence_get_stub();
+	if (chain != NULL)
+		drm_syncobj_add_point(syncobj, chain, fence, point);
+	else
+		drm_syncobj_replace_fence(syncobj, fence);
+	dma_fence_put(fence);
+	drm_syncobj_put(syncobj);
+	return 0;
+}
+
+static int
+submit(struct drm_device *dev, void *data, struct drm_file *file)
+{
+	union drm_amdgpu_cs *request = data;
+	static atomic64_t last;
+	u32 i, j, pieces = 0;
+
+	for (i = 0; i < request->in.num_chunks; i++) {
+		struct drm_amdgpu_cs_chunk chunk;
+		u64 place;
+		u32 size;
+
+		if (copy_from_user(&place, (u64 *)request->in.chunks + i, sizeof(place)) ||
+		    copy_from_user(&chunk, (void *)place, sizeof(chunk)))
+			return -EFAULT;
+		pieces += chunk.chunk_id == AMDGPU_CHUNK_ID_IB;
+		if (chunk.chunk_id == AMDGPU_CHUNK_ID_SYNCOBJ_OUT)
+			size = sizeof(struct drm_amdgpu_cs_chunk_sem);
+		else if (chunk.chunk_id == AMDGPU_CHUNK_ID_SYNCOBJ_TIMELINE_SIGNAL)
+			size = sizeof(struct drm_amdgpu_cs_chunk_syncobj);
+		else
+			continue;
+		for (j = 0; j < chunk.length_dw * 4 / size; j++) {
+			/* The first one has only the handle, which is also the first thing of the other. */
+			struct drm_amdgpu_cs_chunk_syncobj one = { 0 };
+			int error;
+
+			if (copy_from_user(&one, (char *)chunk.chunk_data + j * size, size))
+				return -EFAULT;
+			error = signal(file, one.handle, one.point);
+			if (error)
+				return error;
+		}
+	}
+	if (pieces == 0)
+		return -EINVAL;
+	request->out.handle = atomic64_inc_return(&last);
+	return 0;
+}
+
+static int
+tell(struct drm_device *dev, void *data, struct drm_file *file)
+{
+	struct drm_amdgpu_info *request = data;
+	union {
+		u32 number;
+		u32 registers[16];
+		struct drm_amdgpu_info_hw_ip part;
+		struct drm_amdgpu_info_firmware firmware;
+		struct drm_amdgpu_info_device device;
+		struct drm_amdgpu_memory_info memory;
+	} answer;
+	size_t size;
+	u32 i;
+
+	memset(&answer, 0, sizeof(answer));
+	switch (request->query) {
+	case AMDGPU_INFO_ACCEL_WORKING:
+		answer.number = 1;
+		size = sizeof(answer.number);
+		break;
+	case AMDGPU_INFO_HW_IP_COUNT:
+		answer.number = request->query_hw_ip.type <= AMDGPU_HW_IP_DMA;
+		size = sizeof(answer.number);
+		break;
+	case AMDGPU_INFO_HW_IP_INFO:
+		if (request->query_hw_ip.type == AMDGPU_HW_IP_GFX)
+			answer.part = rembrandt.hw_ip_gfx;
+		else if (request->query_hw_ip.type == AMDGPU_HW_IP_COMPUTE)
+			answer.part = rembrandt.hw_ip_compute;
+		else if (request->query_hw_ip.type == AMDGPU_HW_IP_DMA)
+			answer.part = copies;
+		size = sizeof(answer.part);
+		break;
+	case AMDGPU_INFO_FW_VERSION:
+		if (request->query_fw.fw_type == AMDGPU_INFO_FW_GFX_ME)
+			answer.firmware = rembrandt.fw_gfx_me;
+		else if (request->query_fw.fw_type == AMDGPU_INFO_FW_GFX_PFP)
+			answer.firmware = rembrandt.fw_gfx_pfp;
+		else if (request->query_fw.fw_type == AMDGPU_INFO_FW_GFX_MEC)
+			answer.firmware = rembrandt.fw_gfx_mec;
+		size = sizeof(answer.firmware);
+		break;
+	case AMDGPU_INFO_READ_MMR_REG:
+		if (request->read_mmr_reg.count > nitems(answer.registers))
+			return -EINVAL;
+		size = request->read_mmr_reg.count * 4;
+		for (i = 0; i < request->read_mmr_reg.count; i++) {
+			if (request->read_mmr_reg.dword_offset + i == rembrandt.mmr_regs[0])
+				answer.registers[i] = rembrandt.mmr_regs[2];
+		}
+		break;
+	case AMDGPU_INFO_DEV_INFO:
+		answer.device = rembrandt.dev;
+		size = sizeof(answer.device);
+		break;
+	case AMDGPU_INFO_MEMORY:
+		answer.memory = rembrandt.mem;
+		size = sizeof(answer.memory);
+		break;
+	case AMDGPU_INFO_TIMESTAMP:
+	case AMDGPU_INFO_VRAM_USAGE:
+	case AMDGPU_INFO_VIS_VRAM_USAGE:
+	case AMDGPU_INFO_GTT_USAGE:
+		size = sizeof(u64);
+		break;
+	default:
+		return -EINVAL;
+	}
+	return copy_to_user((void *)request->return_pointer, &answer,
+	    min_t(size_t, request->return_size, size)) ? -EFAULT : 0;
+}
+
+/* The place it has for the card, which nobody looks at, is ready at once. */
+static int
+place(struct drm_device *dev, void *data, struct drm_file *file)
+{
+	struct drm_amdgpu_gem_va *request = data;
+
+	if (request->vm_timeline_syncobj_out == 0)
+		return 0;
+	return signal(file, request->vm_timeline_syncobj_out, request->vm_timeline_point);
+}
+
+static int
+wait_fences(struct drm_device *dev, void *data, struct drm_file *file)
+{
+	union drm_amdgpu_wait_fences *request = data;
+
+	memset(request, 0, sizeof(*request));
+	request->out.status = 1;
+	return 0;
+}
+
+/* It leaves zeros, which here is that all went well and has ended. */
+static int
+nothing(struct drm_device *dev, void *data, struct drm_file *file)
+{
+	memset(data, 0, 8);
+	return 0;
+}
+
+static int
+refuse(struct drm_device *dev, void *data, struct drm_file *file)
+{
+	return -EINVAL;
+}
+
+#define CALL(number, kind, function) \
+	[number] = { \
+		.cmd = DRM_IOWR(DRM_COMMAND_BASE + (number), kind), \
+		.flags = DRM_RENDER_ALLOW, .func = function, .name = #function, \
+	}
+
 static const struct drm_ioctl_desc pretend_calls[] = {
-	[0] = {
-		.cmd = DRM_IOWR(DRM_COMMAND_BASE, struct pretend_create),
-		.flags = DRM_RENDER_ALLOW, .func = pretend_create, .name = "create",
-	},
-	[1] = {
-		.cmd = DRM_IOWR(DRM_COMMAND_BASE + 1, struct pretend_move),
-		.flags = DRM_RENDER_ALLOW, .func = pretend_move, .name = "move",
-	},
-	[2] = {
-		.cmd = DRM_IOWR(DRM_COMMAND_BASE + 2, struct pretend_look),
-		.flags = DRM_RENDER_ALLOW, .func = pretend_look, .name = "look",
-	},
+	CALL(DRM_AMDGPU_GEM_CREATE, union drm_amdgpu_gem_create, gem_create),
+	CALL(DRM_AMDGPU_GEM_MMAP, union drm_amdgpu_gem_mmap, gem_mmap),
+	CALL(DRM_AMDGPU_CTX, union drm_amdgpu_ctx, context),
+	CALL(DRM_AMDGPU_BO_LIST, union drm_amdgpu_bo_list, nothing),
+	CALL(DRM_AMDGPU_CS, union drm_amdgpu_cs, submit),
+	CALL(DRM_AMDGPU_INFO, struct drm_amdgpu_info, tell),
+	CALL(DRM_AMDGPU_GEM_METADATA, struct drm_amdgpu_gem_metadata, nothing),
+	CALL(DRM_AMDGPU_GEM_WAIT_IDLE, union drm_amdgpu_gem_wait_idle, nothing),
+	CALL(DRM_AMDGPU_GEM_VA, struct drm_amdgpu_gem_va, place),
+	CALL(DRM_AMDGPU_WAIT_CS, union drm_amdgpu_wait_cs, nothing),
+	CALL(DRM_AMDGPU_GEM_OP, struct drm_amdgpu_gem_op, nothing),
+	CALL(DRM_AMDGPU_GEM_USERPTR, struct drm_amdgpu_gem_userptr, refuse),
+	CALL(DRM_AMDGPU_WAIT_FENCES, union drm_amdgpu_wait_fences, wait_fences),
+	CALL(DRM_AMDGPU_VM, union drm_amdgpu_vm, nothing),
+	CALL(DRM_AMDGPU_FENCE_TO_HANDLE, union drm_amdgpu_fence_to_handle, refuse),
+	CALL(DRM_AMDGPU_SCHED, union drm_amdgpu_sched, nothing),
+	CALL(FIRST, struct pretend_create, pretend_create),
+	CALL(FIRST + 1, struct pretend_move, pretend_move),
+	CALL(FIRST + 2, struct pretend_look, pretend_look),
 };
 
 static const struct drm_driver pretend_driver = {
@@ -208,9 +478,11 @@ static const struct drm_driver pretend_driver = {
 	.mmap = drm_gem_mmap,
 	.ioctls = pretend_calls,
 	.num_ioctls = nitems(pretend_calls),
-	.name = "pretend",
+	/* RADV only starts with this name and these numbers. */
+	.name = "amdgpu",
 	.desc = "Only memory",
-	.major = 1,
+	.major = 3,
+	.minor = 64,
 };
 
 extern struct cfdriver drm_cd;

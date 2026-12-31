@@ -1,0 +1,468 @@
+diff --git a/meson.build b/meson.build
+--- a/meson.build
++++ b/meson.build
+@@ -795,7 +795,7 @@ _libdrm_checks = {
+   },
+   'amdgpu': {
+     'version': '2.4.133',
+-    'enabled': (with_amd_vk and not with_platform_windows) or with_gallium_radeonsi,
++    'enabled': with_amd_vk or with_gallium_radeonsi,
+   },
+ }
+ 
+@@ -851,6 +851,9 @@ foreach name, d : _libdrm_checks
+     )
+   endif
+ endforeach
++if dep_libdrm_amdgpu.found()
++  pre_args += '-DHAVE_LIBDRM_AMDGPU'
++endif
+ 
+ _va_drivers = [
+   with_gallium_d3d12_video,
+diff --git a/src/amd/common/ac_gpu_info.c b/src/amd/common/ac_gpu_info.c
+--- a/src/amd/common/ac_gpu_info.c
++++ b/src/amd/common/ac_gpu_info.c
+@@ -31,7 +31,7 @@
+ #define ASICREV_IS_MI200(r)      ASICREV_IS(r, MI200)
+ #define ASICREV_IS_GFX940(r)     ASICREV_IS(r, GFX940)
+ 
+-#ifdef _WIN32
++#ifdef AC_WITHOUT_DRM
+ static int drmGetCap(int fd, uint64_t capability, uint64_t *value)
+ {
+    return -EINVAL;
+diff --git a/src/amd/common/ac_linux_drm.h b/src/amd/common/ac_linux_drm.h
+--- a/src/amd/common/ac_linux_drm.h
++++ b/src/amd/common/ac_linux_drm.h
+@@ -9,7 +9,7 @@
+ #include <stdbool.h>
+ #include <stdint.h>
+ 
+-#if !defined(_WIN32)
++#if !defined(AC_WITHOUT_DRM)
+ #include "drm-uapi/amdgpu_drm.h"
+ #include "amdgpu.h"
+ #else
+@@ -318,14 +318,14 @@ struct drm_amdgpu_userq_wait;
+ struct amdgpu_va;
+ typedef struct amdgpu_va *amdgpu_va_handle;
+ 
+-#endif /* !defined(_WIN32) */
++#endif /* !defined(AC_WITHOUT_DRM) */
+ 
+ #ifdef __cplusplus
+ extern "C" {
+ #endif
+ 
+ /* All functions are static inline stubs on Windows. */
+-#ifdef _WIN32
++#ifdef AC_WITHOUT_DRM
+ #define __U_STUB__
+ #endif
+ #include "util/u_stub.h"
+@@ -336,7 +336,7 @@ struct util_sync_provider;
+ struct radeon_info;
+ 
+ typedef union ac_drm_bo {
+-#ifdef _WIN32
++#ifdef AC_WITHOUT_DRM
+    void *abo;
+ #else
+    amdgpu_bo_handle abo;
+diff --git a/src/amd/common/ac_surface.c b/src/amd/common/ac_surface.c
+--- a/src/amd/common/ac_surface.c
++++ b/src/amd/common/ac_surface.c
+@@ -23,7 +23,7 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ 
+-#ifdef _WIN32
++#ifdef AC_WITHOUT_DRM
+ #define AMDGPU_TILING_ARRAY_MODE_SHIFT			0
+ #define AMDGPU_TILING_ARRAY_MODE_MASK			0xf
+ #define AMDGPU_TILING_PIPE_CONFIG_SHIFT			4
+diff --git a/src/amd/common/meson.build b/src/amd/common/meson.build
+--- a/src/amd/common/meson.build
++++ b/src/amd/common/meson.build
+@@ -203,7 +203,7 @@ if with_gfx_compute
+   )
+ endif
+ 
+-if not with_platform_windows
++if dep_libdrm_amdgpu.found()
+   amd_common_files += files(
+     'ac_linux_drm.c',
+   )
+diff --git a/src/amd/vulkan/meson.build b/src/amd/vulkan/meson.build
+--- a/src/amd/vulkan/meson.build
++++ b/src/amd/vulkan/meson.build
+@@ -218,7 +218,7 @@ libradv_files = files(
+   'radv_wsi.h',
+ )
+ 
+-if not with_platform_windows
++if dep_libdrm_amdgpu.found()
+   libradv_files += files(
+     'winsys/amdgpu/radv_amdgpu_bo.c',
+     'winsys/amdgpu/radv_amdgpu_bo.h',
+diff --git a/src/amd/vulkan/radv_device.c b/src/amd/vulkan/radv_device.c
+--- a/src/amd/vulkan/radv_device.c
++++ b/src/amd/vulkan/radv_device.c
+@@ -34,7 +34,7 @@
+ #include "vk_common_entrypoints.h"
+ #include "vk_pipeline_cache.h"
+ #include "vk_util.h"
+-#ifndef _WIN32
++#ifndef AC_WITHOUT_DRM
+ #include "winsys/amdgpu/radv_amdgpu_winsys_public.h"
+ #endif
+ #include "util/mesa-blake3.h"
+@@ -1342,7 +1342,7 @@ radv_device_init_compiler_info(struct radv_device *device)
+ static VkResult
+ radv_create_winsys(struct radv_device *device)
+ {
+-#ifdef _WIN32
++#ifdef AC_WITHOUT_DRM
+    return VK_ERROR_INCOMPATIBLE_DRIVER;
+ #else
+    const struct radv_physical_device *pdev = radv_device_physical(device);
+diff --git a/src/amd/vulkan/radv_instance.c b/src/amd/vulkan/radv_instance.c
+--- a/src/amd/vulkan/radv_instance.c
++++ b/src/amd/vulkan/radv_instance.c
+@@ -226,6 +226,9 @@ static const struct vk_instance_extension_table radv_instance_extensions_support
+    .EXT_display_surface_counter = true,
+    .EXT_acquire_drm_display = true,
+ #endif
++#ifdef VK_USE_PLATFORM_WIN32_KHR
++   .KHR_win32_surface = true,
++#endif
+ #ifndef VK_USE_PLATFORM_WIN32_KHR
+    .EXT_headless_surface = true,
+ #endif
+diff --git a/src/amd/vulkan/radv_physical_device.c b/src/amd/vulkan/radv_physical_device.c
+--- a/src/amd/vulkan/radv_physical_device.c
++++ b/src/amd/vulkan/radv_physical_device.c
+@@ -34,7 +34,7 @@
+ #include "radv_video.h"
+ #include "radv_wsi.h"
+ 
+-#ifdef _WIN32
++#ifdef AC_WITHOUT_DRM
+ typedef void *drmDevicePtr;
+ #else
+ #include "drm-uapi/amdgpu_drm.h"
+@@ -713,11 +713,17 @@ radv_physical_device_get_supported_extensions(const struct radv_physical_device
+       .KHR_dynamic_rendering_local_read = true,
+       .KHR_extended_flags = true,
+       .KHR_external_fence = true,
++#ifndef _WIN32
+       .KHR_external_fence_fd = true,
++#endif
+       .KHR_external_memory = true,
++#ifndef _WIN32
+       .KHR_external_memory_fd = true,
++#endif
+       .KHR_external_semaphore = true,
++#ifndef _WIN32
+       .KHR_external_semaphore_fd = true,
++#endif
+       .KHR_format_feature_flags2 = true,
+       .KHR_fragment_shader_barycentric = pdev->info.gfx_level >= GFX10_3,
+       .KHR_fragment_shading_rate = pdev->info.gfx_level >= GFX10_3,
+@@ -749,7 +755,7 @@ radv_physical_device_get_supported_extensions(const struct radv_physical_device
+       .KHR_pipeline_binary = true,
+       .KHR_pipeline_executable_properties = true,
+       .KHR_pipeline_library = true,
+-#ifdef RADV_USE_WSI_PLATFORM
++#if defined(RADV_USE_WSI_PLATFORM) && !defined(VK_USE_PLATFORM_WIN32_KHR)
+       .KHR_present_id = true,
+       .KHR_present_id2 = true,
+       .KHR_present_wait = pdev->info.has_timeline_syncobj,
+@@ -863,7 +869,9 @@ radv_physical_device_get_supported_extensions(const struct radv_physical_device
+       .EXT_extended_dynamic_state2 = true,
+       .EXT_extended_dynamic_state3 = true,
+       .EXT_external_memory_acquire_unmodified = true,
++#ifndef _WIN32
+       .EXT_external_memory_dma_buf = true,
++#endif
+       .EXT_external_memory_host = pdev->info.has_userptr,
+       .EXT_fragment_shader_interlock = radv_has_pops(pdev),
+       .EXT_global_priority = true,
+@@ -886,7 +894,9 @@ radv_physical_device_get_supported_extensions(const struct radv_physical_device
+       .EXT_legacy_vertex_attributes = !pdev->use_llvm,
+       .EXT_line_rasterization = true,
+       .EXT_load_store_op_none = true,
++#ifndef _WIN32
+       .EXT_map_memory_placed = true,
++#endif
+       .EXT_memory_budget = true,
+       .EXT_memory_priority = true,
+       .EXT_mesh_shader = radv_taskmesh_enabled(pdev),
+@@ -896,8 +906,10 @@ radv_physical_device_get_supported_extensions(const struct radv_physical_device
+       .EXT_nested_command_buffer = true,
+       .EXT_non_seamless_cube_map = true,
+       .EXT_pci_bus_info = true,
++#ifndef _WIN32
+ #ifndef _WIN32
+       .EXT_physical_device_drm = true,
++#endif
+ #endif
+       .EXT_pipeline_creation_cache_control = true,
+       .EXT_pipeline_creation_feedback = true,
+@@ -905,7 +917,7 @@ radv_physical_device_get_supported_extensions(const struct radv_physical_device
+       .EXT_pipeline_protected_access = radv_tmz_enabled(pdev),
+       .EXT_pipeline_robustness = !pdev->use_llvm,
+       .EXT_post_depth_coverage = pdev->info.gfx_level >= GFX10,
+-#ifdef RADV_USE_WSI_PLATFORM
++#if defined(RADV_USE_WSI_PLATFORM) && !defined(VK_USE_PLATFORM_WIN32_KHR)
+       /* KHR_calibrated_timestamps is a requirement to expose EXT_present_timing. */
+       .EXT_present_timing = radv_calibrated_timestamps_enabled(pdev),
+ #endif
+@@ -1284,9 +1296,11 @@ radv_physical_device_get_features(const struct radv_physical_device *pdev, struc
+       .shaderSubgroupUniformControlFlow = true,
+ 
+       /* VK_EXT_map_memory_placed */
++#ifndef _WIN32
+       .memoryMapPlaced = true,
+       .memoryMapRangePlaced = false,
+       .memoryUnmapReserve = true,
++#endif
+ 
+       /* VK_EXT_multi_draw */
+       .multiDraw = true,
+@@ -1308,7 +1322,7 @@ radv_physical_device_get_features(const struct radv_physical_device *pdev, struc
+       .shaderImageFloat32AtomicMinMax = has_shader_image_float_minmax,
+       .sparseImageFloat32AtomicMinMax = enable_sparse && has_shader_image_float_minmax,
+ 
+-#ifdef RADV_USE_WSI_PLATFORM
++#if defined(RADV_USE_WSI_PLATFORM) && !defined(VK_USE_PLATFORM_WIN32_KHR)
+       /* VK_KHR_present_id */
+       .presentId = true,
+ 
+@@ -1593,7 +1607,7 @@ radv_physical_device_get_features(const struct radv_physical_device *pdev, struc
+       /* VK_KHR_video_encode_av1 */
+       .videoEncodeAV1 = true,
+ 
+-#ifdef RADV_USE_WSI_PLATFORM
++#if defined(RADV_USE_WSI_PLATFORM) && !defined(VK_USE_PLATFORM_WIN32_KHR)
+       /* VK_KHR_present_id2 */
+       .presentId2 = true,
+ 
+@@ -1631,7 +1645,7 @@ radv_physical_device_get_features(const struct radv_physical_device *pdev, struc
+       /* VK_EXT_multisampled_render_to_single_sampled */
+       .multisampledRenderToSingleSampled = radv_msrtss_enabled(pdev),
+ 
+-#ifdef RADV_USE_WSI_PLATFORM
++#if defined(RADV_USE_WSI_PLATFORM) && !defined(VK_USE_PLATFORM_WIN32_KHR)
+       /* VK_EXT_present_timing */
+       /* The actual query is deferred to surface time. */
+       .presentTiming = true,
+@@ -2139,7 +2153,7 @@ radv_get_physical_device_properties(struct radv_physical_device *pdev)
+           */
+          pdev->info.family != CHIP_NAVI21 && pdev->info.family != CHIP_NAVI22 && pdev->info.family != CHIP_VANGOGH,
+ 
+-#ifndef _WIN32
++#ifndef AC_WITHOUT_DRM
+       /* VK_EXT_pci_bus_info */
+       .pciDomain = pdev->bus_info.domain,
+       .pciBus = pdev->bus_info.bus,
+@@ -2538,7 +2552,7 @@ radv_physical_device_destroy(struct vk_physical_device *vk_device)
+    if (pdev->wsi_syncobj_fd != -1)
+       close(pdev->wsi_syncobj_fd);
+    simple_mtx_destroy(&pdev->drm_device_mtx);
+-#ifndef _WIN32
++#ifndef AC_WITHOUT_DRM
+    if (pdev->drm_device)
+       ac_drm_device_deinitialize(pdev->drm_device);
+ #endif
+@@ -2599,7 +2613,7 @@ static VkResult
+ radv_physical_device_try_create(struct radv_instance *instance, drmDevicePtr drm_device,
+                                 struct radv_physical_device **pdev_out)
+ {
+-#ifdef _WIN32
++#ifdef AC_WITHOUT_DRM
+    assert(drm_device == NULL);
+    return VK_ERROR_INCOMPATIBLE_DRIVER;
+ #else
+@@ -2868,11 +2882,12 @@ radv_physical_device_try_create(struct radv_instance *instance, drmDevicePtr drm
+    radv_physical_device_get_supported_extensions(pdev, &pdev->vk.supported_extensions);
+    radv_physical_device_get_features(pdev, &pdev->vk.supported_features);
+ 
+-   struct stat primary_stat = {0}, render_stat = {0};
+-
+    pdev->available_nodes = drm_device->available_nodes;
+    pdev->bus_info = *drm_device->businfo.pci;
+ 
++#ifndef _WIN32
++   struct stat primary_stat = {0}, render_stat = {0};
++
+    if ((drm_device->available_nodes & (1 << DRM_NODE_PRIMARY)) &&
+        stat(drm_device->nodes[DRM_NODE_PRIMARY], &primary_stat) != 0) {
+       result = vk_errorf(instance, VK_ERROR_INITIALIZATION_FAILED, "failed to stat DRM primary node %s",
+@@ -2888,6 +2903,7 @@ radv_physical_device_try_create(struct radv_instance *instance, drmDevicePtr drm
+       goto fail;
+    }
+    pdev->render_devid = render_stat.st_rdev;
++#endif
+ 
+    if (radv_device_get_cache_uuid(pdev, pdev->cache_uuid)) {
+       result = vk_errorf(instance, VK_ERROR_INITIALIZATION_FAILED, "cannot generate UUID");
+@@ -2961,7 +2977,7 @@ fail_fd:
+ VkResult
+ create_drm_physical_device(struct vk_instance *vk_instance, struct _drmDevice *device, struct vk_physical_device **out)
+ {
+-#ifndef _WIN32
++#ifndef AC_WITHOUT_DRM
+    bool supported_device = false;
+ 
+    if (!(device->available_nodes & (1 << DRM_NODE_RENDER)))
+@@ -3209,7 +3225,7 @@ radv_GetPhysicalDeviceQueueFamilyProperties2(VkPhysicalDevice physicalDevice, ui
+    }
+ }
+ 
+-#ifdef _WIN32
++#ifdef AC_WITHOUT_DRM
+ struct radeon_winsys_heap_info {
+    uint64_t allocated_vram;
+    uint64_t vram_usage;
+diff --git a/src/amd/vulkan/radv_physical_device.h b/src/amd/vulkan/radv_physical_device.h
+--- a/src/amd/vulkan/radv_physical_device.h
++++ b/src/amd/vulkan/radv_physical_device.h
+@@ -29,7 +29,7 @@
+ #include "vk_sync.h"
+ #include "vk_sync_timeline.h"
+ 
+-#ifndef _WIN32
++#ifndef AC_WITHOUT_DRM
+ #include <xf86drm.h>
+ #endif
+ 
+@@ -159,7 +159,7 @@ struct radv_physical_device {
+    /* Bitmask of memory types that are device coherent. */
+    uint32_t memory_types_device_coherent;
+ 
+-#ifndef _WIN32
++#ifndef AC_WITHOUT_DRM
+    int available_nodes;
+    drmPciBusInfo bus_info;
+ 
+diff --git a/src/amd/vulkan/radv_wsi.c b/src/amd/vulkan/radv_wsi.c
+--- a/src/amd/vulkan/radv_wsi.c
++++ b/src/amd/vulkan/radv_wsi.c
+@@ -95,9 +95,17 @@ radv_init_wsi(struct radv_physical_device *pdev)
+ {
+    const struct radv_instance *instance = radv_physical_device_instance(pdev);
+ 
++#ifdef _WIN32
++   /* The windows of mi-os only take images that the processor can read. With DXGI it would start
++    * again: it is that of DXVK, which draws with this. */
++   const bool sw_device = true;
++#else
++   const bool sw_device = false;
++#endif
++
+    VkResult result =
+       wsi_device_init(&pdev->wsi_device, radv_physical_device_to_handle(pdev), radv_wsi_proc_addr, &instance->vk.alloc,
+-                      pdev->wsi_master_fd, &pdev->drirc.options, &(struct wsi_device_options){.sw_device = false});
++                      pdev->wsi_master_fd, &pdev->drirc.options, &(struct wsi_device_options){.sw_device = sw_device});
+    if (result != VK_SUCCESS)
+       return result;
+ 
+diff --git a/src/amd/vulkan/radv_wsi.h b/src/amd/vulkan/radv_wsi.h
+--- a/src/amd/vulkan/radv_wsi.h
++++ b/src/amd/vulkan/radv_wsi.h
+@@ -14,7 +14,7 @@
+ #include "radv_physical_device.h"
+ 
+ #if defined(VK_USE_PLATFORM_WAYLAND_KHR) || defined(VK_USE_PLATFORM_XCB_KHR) || defined(VK_USE_PLATFORM_XLIB_KHR) ||   \
+-   defined(VK_USE_PLATFORM_DISPLAY_KHR)
++   defined(VK_USE_PLATFORM_DISPLAY_KHR) || defined(VK_USE_PLATFORM_WIN32_KHR)
+ #define RADV_USE_WSI_PLATFORM
+ #endif
+ 
+diff --git a/src/util/libdrm.h b/src/util/libdrm.h
+--- a/src/util/libdrm.h
++++ b/src/util/libdrm.h
+@@ -30,7 +30,7 @@
+ #ifndef LIBDRM_H
+ #define LIBDRM_H
+ 
+-#ifdef HAVE_LIBDRM
++#if defined(HAVE_LIBDRM) || defined(HAVE_LIBDRM_AMDGPU)
+ #include <xf86drm.h>
+ #else
+ 
+diff --git a/src/util/libsync.h b/src/util/libsync.h
+--- a/src/util/libsync.h
++++ b/src/util/libsync.h
+@@ -28,6 +28,10 @@
+ #ifndef _LIBSYNC_H
+ #define _LIBSYNC_H
+ 
++#ifdef _WIN32
++/* That of mi-os, in its libdrm. */
++#include_next <libsync.h>
++#else
+ #include <assert.h>
+ #include <errno.h>
+ #include <poll.h>
+@@ -263,4 +267,6 @@ static inline int sync_accumulate(const char *name, int *fd1, int fd2)
+ }
+ #endif
+ 
++#endif /* _WIN32 */
++
+ #endif
+diff --git a/src/util/meson.build b/src/util/meson.build
+--- a/src/util/meson.build
++++ b/src/util/meson.build
+@@ -319,6 +319,9 @@ deps_for_libmesa_util = [
+ if dep_libdrm.found()
+   files_mesa_util += files('u_sync_provider.c', 'u_sync_provider.h')
+   deps_for_libmesa_util += dep_libdrm
++elif dep_libdrm_amdgpu.found()
++  files_mesa_util += files('u_sync_provider.c', 'u_sync_provider.h')
++  deps_for_libmesa_util += dep_libdrm_amdgpu
+ endif
+ 
+ if with_platform_android
+diff --git a/src/util/os_drm.h b/src/util/os_drm.h
+--- a/src/util/os_drm.h
++++ b/src/util/os_drm.h
+@@ -10,10 +10,6 @@
+ #ifndef OS_DRM_H
+ #define OS_DRM_H
+ 
+-#ifdef _WIN32
+-#error "Windows shouldn't include this."
+-#endif
+-
+ #include <sys/ioctl.h>
+ #include <errno.h>
+ #include <xf86drm.h>
+diff --git a/src/util/u_sync_provider.h b/src/util/u_sync_provider.h
+--- a/src/util/u_sync_provider.h
++++ b/src/util/u_sync_provider.h
+@@ -37,7 +37,7 @@ struct util_sync_provider {
+    struct util_sync_provider * (*clone)(struct util_sync_provider *p);
+ };
+ 
+-#if HAVE_LIBDRM
++#if defined(HAVE_LIBDRM) || defined(HAVE_LIBDRM_AMDGPU)
+ struct util_sync_provider * util_sync_provider_drm(int drm_fd);
+ #else
+ static inline struct util_sync_provider *
+diff --git a/src/vulkan/runtime/meson.build b/src/vulkan/runtime/meson.build
+--- a/src/vulkan/runtime/meson.build
++++ b/src/vulkan/runtime/meson.build
+@@ -59,6 +59,9 @@ vulkan_lite_runtime_deps = [
+ if dep_libdrm.found()
+   vulkan_lite_runtime_files += files('vk_drm_syncobj.c')
+   vulkan_lite_runtime_deps += dep_libdrm
++elif dep_libdrm_amdgpu.found()
++  vulkan_lite_runtime_files += files('vk_drm_syncobj.c')
++  vulkan_lite_runtime_deps += dep_libdrm_amdgpu
+ endif
+ 
+ if with_platform_android

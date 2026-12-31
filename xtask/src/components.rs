@@ -887,6 +887,19 @@ pub fn venus() -> Option<Graphics> {
     has_all.then(|| Graphics::new("Venus", "venus", &FILES, origin))
 }
 
+/// The Vulkan driver of AMD cards, from Mesa too. `mesa/build.cmd` also builds it, and it is only of use
+/// with the driver that `amdgpu/build.py` makes.
+pub fn radv() -> Option<Graphics> {
+    const FILES: [&str; 2] = ["vulkan_radeon.dll", "LICENSE.txt"];
+    let has_all = FILES.iter().all(|f| font_folder("radv").join(f).exists());
+    let origin = format!(
+        "RADV, from Mesa, and libdrm, with the changes in the folder mesa/ of mi-os, under the MIT \
+         license (LICENSE.txt).\r\nTheir source code: {MESA_SOURCE} and \
+         https://gitlab.freedesktop.org/mesa/libdrm\r\n"
+    );
+    has_all.then(|| Graphics::new("RADV", "radv", &FILES, origin))
+}
+
 /// The Direct3D DLLs.
 pub fn dxvk() -> Result<Graphics> {
     let version = tool("dxvk")?.version;

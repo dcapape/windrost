@@ -6,6 +6,8 @@ use core::ffi::{CStr, c_char, c_void};
 use core::mem::transmute;
 use core::ptr;
 
+/// That of AMD cards: RADV, from Mesa.
+const RADV: &CStr = c"vulkan_radeon.dll";
 /// The one that sends the work outside a virtual machine: Venus, from Mesa.
 const VENUS: &CStr = c"vulkan_virtio.dll";
 /// They are searched for like any DLL: the one installed by `gestor` takes precedence.
@@ -24,7 +26,7 @@ unsafe extern "system" {
 pub fn choose() -> Function {
     // SAFETY: the names end in a null, and that function has the form of `Find`.
     unsafe {
-        if let Some(name) = for_the_card() {
+        for name in for_the_cards().into_iter().flatten() {
             let library = LoadLibraryA(name.as_ptr());
             if !library.is_null() {
                 let found = entry(library);
@@ -45,21 +47,45 @@ unsafe fn entry(library: *mut c_void) -> Function {
     unsafe { GetProcAddress(library, c"vk_icdGetInstanceProcAddr".as_ptr()) }
 }
 
-/// The driver of the card of this computer, if the kernel has one that it can use.
-fn for_the_card() -> Option<&'static CStr> {
+/// The drivers of the cards of this computer that the kernel can use.
+fn for_the_cards() -> [Option<&'static CStr>; 2] {
+    [has_radeon().then_some(RADV), has_venus().then_some(VENUS)]
+}
+
+/// Whether the kernel has started `amdgpu`.
+fn has_radeon() -> bool {
+    type Open = unsafe extern "system" fn(*mut u64) -> i32;
+    // SAFETY: `ntdll.dll` is always loaded, and that function of mi-os has this form.
+    unsafe {
+        let library = GetModuleHandleA(c"ntdll.dll".as_ptr());
+        let open = GetProcAddress(library, c"NtOpenDrm".as_ptr());
+        let mut card = 0;
+        let is_there =
+            transmute::<Function, Option<Open>>(open).is_some_and(|open| open(&mut card) == 0);
+        if is_there {
+            CloseHandle(card);
+        }
+        is_there
+    }
+}
+
+/// Whether the card is that of a virtual machine which passes on what is drawn with Vulkan.
+fn has_venus() -> bool {
     use comun::nt::{GpuInformation, gpu};
     type Open = unsafe extern "system" fn(*mut u64, *mut GpuInformation, *mut u8, u32) -> i32;
     // SAFETY: `ntdll.dll` is always loaded, and that function of mi-os has this form.
     unsafe {
         let library = GetModuleHandleA(c"ntdll.dll".as_ptr());
         let open = GetProcAddress(library, c"NtOpenGpu".as_ptr());
-        let open = transmute::<Function, Option<Open>>(open)?;
+        let Some(open) = transmute::<Function, Option<Open>>(open) else {
+            return false;
+        };
         let (mut card, mut information) = (0, GpuInformation::default());
         if open(&mut card, &mut information, ptr::null_mut(), 0) != 0 {
-            return None;
+            return false;
         }
         CloseHandle(card);
-        (information.kind == gpu::VENUS).then_some(VENUS)
+        information.kind == gpu::VENUS
     }
 }
 

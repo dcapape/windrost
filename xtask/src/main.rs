@@ -568,6 +568,9 @@ const PLAYFORGE_FILE: &str = "playforge-file";
 const CLIP: &str = r"C:\Pruebas\h264.mp4";
 const VULKAN: &str = "vulkan";
 const GRAPHICS_CARD: &str = "graphics-card";
+
+/// What the programs see of a pretend Radeon.
+const RADEON_PROGRAMS: &str = "radeon-programs";
 const OPENGL: &str = "opengl";
 
 /// Those tests, what has to be heard in each one, and how much it can be off.
@@ -1300,6 +1303,7 @@ fn graphics_sources(name: &str) -> Result<Vec<Graphics>> {
     };
     if name != OPENGL {
         sources.extend(components::venus());
+        sources.extend(components::radv());
     }
     for Graphics {
         folder, libraries, ..
@@ -1676,19 +1680,25 @@ fn build_tests() -> Result {
         write_iso(&iso, &build, &format!("prueba={name}"))?;
         println!("{}", iso.display());
     }
-    let iso = root().join("target/mi-os-test-drm.iso");
-    let command_line = format!("radeon=pretend run={TESTS}\\radeon.exe <nul");
-    write_iso(&iso, &build, &command_line)?;
-    println!("{}", iso.display());
     build.add_graphics(DIRECT3D)?;
+    // The pretend card does not draw: of what is drawn, only that it ends matters.
+    let iso = root().join("target/mi-os-test-drm.iso");
+    let order = |programs: &str| {
+        let programs = programs.split(';').map(|p| format!("{TESTS}\\{p}"));
+        format!("run={}", programs.collect::<Vec<_>>().join(";"))
+    };
+    let programs = order(
+        "radeon.exe <nul;vulkan.exe compare <nul;direct3d.exe compare <nul;\
+         direct3d12.exe compare <nul;vulkan.exe",
+    );
+    write_iso(&iso, &build, &format!("radeon=pretend {programs}"))?;
+    println!("{}", iso.display());
     let iso = root().join("target/mi-os-test-gpu.iso");
-    let programs = "graphics_card.exe <nul;vulkan.exe compare <nul;\
-        direct3d.exe compare <nul;direct3d12.exe compare <nul";
-    let programs: Vec<_> = programs
-        .split(';')
-        .map(|p| format!("{TESTS}\\{p}"))
-        .collect();
-    write_iso(&iso, &build, &format!("run={}", programs.join(";")))?;
+    let programs = order(
+        "graphics_card.exe <nul;vulkan.exe compare <nul;\
+         direct3d.exe compare <nul;direct3d12.exe compare <nul",
+    );
+    write_iso(&iso, &build, &programs)?;
     println!("{}", iso.display());
     Ok(())
 }
@@ -4166,13 +4176,22 @@ const SCENARIOS: [Scenario; 145] = [
     },
     // What the programs see of it, with a card made only of memory.
     Scenario {
-        name: "radeon-programs",
+        name: RADEON_PROGRAMS,
         firmware: Firmware::Bios,
-        command_line: r"radeon=pretend run=C:\Pruebas\radeon.exe",
+        command_line: r"radeon=pretend run=C:\Pruebas\radeon.exe;C:\Pruebas\vulkan.exe compare <nul;C:\Pruebas\direct3d.exe compare <nul;C:\Pruebas\direct3d12.exe compare <nul",
         disk: true,
         network: false,
         keys: &[],
-        expected: &["radeon: draws from programs", "[ok] radeon", PROGRAMS_DONE],
+        // It does not draw: that all of it ends is what matters.
+        expected: &[
+            "radeon: draws from programs",
+            "[ok] radeon",
+            "dispositivo: AMD",
+            "triángulo dibujado",
+            "triángulos dibujados",
+            "Direct3D 12 terminado",
+            PROGRAMS_DONE,
+        ],
     },
     Scenario {
         name: "touchpad",
@@ -5379,6 +5398,9 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     if scenario.name == GRAPHICS_CARD {
         build.add_graphics(VULKAN)?;
     }
+    if scenario.name == RADEON_PROGRAMS {
+        build.add_graphics(DIRECT3D)?;
+    }
     let plays = [PLAYFORGE, PLAYFORGE_FILE].contains(&scenario.name);
     if plays {
         build.files.extend(playforge()?);
@@ -5400,7 +5422,8 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
             data: read(&programs_dir().join("arranque.exe"))?,
         });
     }
-    let memory = match (plays || scenario.name == OLD_DISK, draws) {
+    let draws_much = draws || scenario.name == RADEON_PROGRAMS;
+    let memory = match (plays || scenario.name == OLD_DISK, draws_much) {
         (true, _) => MEMORY_MEGABYTES,
         (false, true) => DRAWING_MEMORY_MEGABYTES,
         (false, false) if matches!(scenario.firmware, Firmware::Efi) => EFI_MEMORY_MEGABYTES,
