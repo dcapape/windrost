@@ -124,6 +124,8 @@ const OTHER_TOOLS: [&str; 4] = ["curl", "tar-mios", "ntfind", "unix"];
 const EDITOR: &str = "regedit";
 /// The rules of the firewall.
 const FIREWALL: &str = "firewall";
+/// The fonts, one by one.
+const FONT_VIEWER: &str = "fontview";
 /// The window of the services and the one of the tasks, which `services.msc` and `taskschd.msc` open.
 const CONSOLE: &str = "mmc";
 /// What keeps the apps up to date: its service and its window.
@@ -161,7 +163,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 181] = [
+const PROGRAMS: [(&str, &str); 184] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -233,6 +235,7 @@ const PROGRAMS: [(&str, &str); 181] = [
     ("ipconfig.exe", SYSTEM),
     ("regedit.exe", WINDOWS_FOLDER),
     ("firewall.exe", SYSTEM),
+    ("fontview.exe", SYSTEM),
     ("mmc.exe", SYSTEM),
     ("windrost-update.exe", SYSTEM),
     ("explorer.exe", WINDOWS_FOLDER),
@@ -286,6 +289,7 @@ const PROGRAMS: [(&str, &str); 181] = [
     ("extras.exe", TESTS),
     ("registro.exe", TESTS),
     ("cortafuegos.exe", TESTS),
+    ("fuentes.exe", TESTS),
     ("paquetes.exe", TESTS),
     ("permisos.exe", TESTS),
     ("nombres.exe", TESTS),
@@ -303,6 +307,7 @@ const PROGRAMS: [(&str, &str); 181] = [
     ("tzutil.exe", SYSTEM),
     ("zona.exe", TESTS),
     ("old_disk.exe", TESTS),
+    ("folder_dates.exe", TESTS),
     ("hora.exe", TESTS),
     ("languages.exe", TESTS),
     ("notification-area.exe", TESTS),
@@ -395,6 +400,9 @@ const ONLY_CMD_NAMES: [&str; 2] = ["sort", "timeout"];
 const UNIX: &str = r"C:\Windows\Unix";
 /// The test that carries them: the others do not need them, and they are 17 MB for each disk.
 const WITH_COREUTILS: &str = "coreutils";
+/// With the font pack.
+const FONTS: &str = "fonts";
+const FONT_FAMILIES: &str = r#"familias: 33 ["Abril Fatface", "Alegreya Sans", "Arial", "Arimo", "Atkinson Hyperlegible", "Bebas Neue", "Caladea", "Calibri", "Cambria", "Carlito", "Comic Neue", "Courier New", "Courier Prime", "Cousine", "Crimson Text", "Gelasio", "Gentium Plus", "Georgia", "IBM Plex Mono", "IM FELL English", "Lobster", "Noto Sans Symbols", "Noto Sans Symbols 2", "Patrick Hand", "Press Start 2P", "Segoe Fluent Icons", "Segoe MDL2 Assets", "Segoe UI", "Selawik", "Times New Roman", "Tinos", "UnifrakturMaguntia", "VT323"]"#;
 /// The one that has `bash`, `git` and our own Unix commands.
 const WITH_BASH: &str = "bash";
 /// The DLLs that draw in 3D, with a folder for the licence of each one. It is also in the `PATH`.
@@ -1130,6 +1138,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         WIFI_SERVICE,
         SHARING,
         FIREWALL,
+        FONT_VIEWER,
         CONSOLE,
         UPDATE,
         TOOLS,
@@ -1277,6 +1286,17 @@ fn icon_font() -> Result<[Installed; 2]> {
     ])
 }
 
+/// The fonts to write with, and their licenses. They are not in the tests, which count those there are.
+fn font_pack() -> Result<Vec<Installed>> {
+    let install = |(name, path): (String, PathBuf)| {
+        Ok(Installed {
+            destination: format!(r"C:\Windows\Fonts\{name}"),
+            data: read(&path)?,
+        })
+    };
+    components::font_pack().map(install).collect()
+}
+
 fn programs_dir() -> PathBuf {
     root().join("target").join(WINDOWS).join(profile())
 }
@@ -1304,6 +1324,7 @@ fn build_complete() -> Result<Build> {
     build.files.extend(arke()?);
     build.files.extend(desktop()?);
     build.files.extend(settings()?);
+    build.files.extend(font_pack()?);
     build.files.extend(start_menu());
     build.files.push(retired());
     build.add_graphics(DIRECT3D)?;
@@ -1597,7 +1618,7 @@ fn as_gestor(id: &str, title: &str, record: String) -> Result<[Installed; 3]> {
 
 /// What the Start menu shows of the programs that come with windrost, besides the media player and the
 /// web browser. The names are those that the desktop gives them, so that they do not appear twice.
-const START_PROGRAMS: [(&str, &str); 11] = [
+const START_PROGRAMS: [(&str, &str); 12] = [
     ("Archivos", r"C:\Windows\explorer.exe"),
     ("Terminal", r"C:\Windows\System32\consola.exe"),
     ("Bloc de notas", r"C:\Windows\System32\notepad.exe"),
@@ -1608,6 +1629,7 @@ const START_PROGRAMS: [(&str, &str); 11] = [
     ),
     ("Editor del registro", r"C:\Windows\regedit.exe"),
     ("Firewall", r"C:\Windows\System32\firewall.exe"),
+    ("Fuentes", r"C:\Windows\System32\fontview.exe"),
     ("Servicios", r"C:\Windows\System32\mmc.exe"),
     ("Programador de tareas", r"C:\Windows\System32\taskschd.msc"),
     (
@@ -2100,7 +2122,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 161] = [
+const SCENARIOS: [Scenario; 163] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -2351,6 +2373,41 @@ const SCENARIOS: [Scenario; 161] = [
             "firewall cerrado: exit code: 0",
             "Nombre de regla:                      Juego",
             "Puerto local:                         7777",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: FONTS,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\fuentes.exe",
+        disk: true,
+        network: false,
+        keys: &[(
+            "visor abierto",
+            "<foto fuentes-archivo><ctrl+f>calibri<foto fuentes-muestra><ctrl+2><foto fuentes-caracteres><ctrl+3><foto fuentes-detalles><alt+f4>",
+        )],
+        expected: &[
+            FONT_FAMILIES,
+            "Calibri: Calibri, mide como Carlito: true, línea de 39",
+            "Cambria: Cambria, mide como Caladea: true, línea de 37",
+            "Georgia: Georgia, mide como Gelasio: true, línea de 36",
+            "sin alguna letra del español: []",
+            "espacio que no se parte: true",
+            "no son los del Mac: true",
+            "faltan: \"ªº\"",
+            "Gentium Plus: Gentium Plus",
+            "DirectWrite: [true, true, true, true, true, false]",
+            "GDI+: [true, true, true, true, true, false]",
+            "licencias: 18",
+            "no es una fuente: Some(11)",
+            "instalar: Some(0)",
+            "está: true",
+            "otra vez: Some(12)",
+            "quitar: Some(0)",
+            "sigue: false",
+            "quitar una del sistema: Some(14)",
+            "fuera de la carpeta: Some(14)",
+            "visor cerrado: 0",
             PROGRAMS_DONE,
         ],
     },
@@ -3141,7 +3198,7 @@ const SCENARIOS: [Scenario; 161] = [
             "atajos del registro: bien",
             "teclado en la ventana activa: bien",
             "dibujos del programa: bien",
-            r#"letras: 110 ["Arial", "Arimo", "Courier New", "Cousine", "Segoe Fluent Icons", "Segoe MDL2 Assets", "Segoe UI", "Selawik", "Times New Roman", "Tinos"]"#,
+            r#"letras: 112 ["Arial", "Arimo", "Courier New", "Cousine", "Noto Sans Symbols", "Noto Sans Symbols 2", "Segoe Fluent Icons", "Segoe MDL2 Assets", "Segoe UI", "Selawik", "Times New Roman", "Tinos"]"#,
             r#"[("Segoe UI", "Normal", 400, 4), ("Segoe UI", "Cursiva", 400, 4), ("Segoe UI", "Negrita", 700, 4)"#,
             "hay red: 1 1",
             "[código de salida: 0x0]",
@@ -3340,7 +3397,12 @@ const SCENARIOS: [Scenario; 161] = [
         disk: true,
         network: false,
         keys: &[("letras dibujadas", "<foto letras-ventana><alt+f4>")],
-        expected: &["[código de salida: 0x0]", PROGRAMS_DONE],
+        expected: &[
+            "espacio de no separación: bien",
+            "fuente de símbolos: bien",
+            "[código de salida: 0x0]",
+            PROGRAMS_DONE,
+        ],
     },
     Scenario {
         name: "windows",
@@ -4286,6 +4348,31 @@ const SCENARIOS: [Scenario; 161] = [
         expected: &["Disco: con DMA", "[ok] pruebas completadas"],
     },
     Scenario {
+        name: "folder-dates",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\folder_dates.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "crear: [true, false]",
+            "escribir: [false, false]",
+            "vaciar: [false, false]",
+            "leer: [false, false]",
+            "cambiar el nombre: [true, false]",
+            "mover: [true, true]",
+            "borrar: [false, true]",
+            "crear una carpeta: [true, false]",
+            "más abajo: [false, true]",
+            "abierta, crear: [true, false]",
+            "abierta, se ve lo mismo: true",
+            "abierta, no vuelve atrás: true",
+            "seguidos, se distinguen: true",
+            "fechas de carpetas: bien",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
         name: "efi-kernel",
         firmware: Firmware::Efi,
         command_line: "prueba=nucleo",
@@ -4375,7 +4462,8 @@ const SCENARIOS: [Scenario; 161] = [
     Scenario {
         name: USB_STICK,
         firmware: Firmware::Bios,
-        command_line: r"run=C:\Pruebas\shared_folders.exe usb",
+        // The one that stays plugged in is FAT32, which keeps the dates in steps of two seconds.
+        command_line: r"run=C:\Pruebas\shared_folders.exe usb;C:\Pruebas\folder_dates.exe D:\",
         disk: true,
         network: false,
         keys: &[
@@ -4404,6 +4492,20 @@ const SCENARIOS: [Scenario; 161] = [
             "lo demás: 3",
             "vuelve: true",
             "la otra sigue: true",
+            "crear: [true, false]",
+            "escribir: [false, false]",
+            "vaciar: [false, false]",
+            "leer: [false, false]",
+            "cambiar el nombre: [true, false]",
+            "mover: [true, true]",
+            "borrar: [false, true]",
+            "crear una carpeta: [true, false]",
+            "más abajo: [false, true]",
+            "abierta, crear: [true, false]",
+            "abierta, se ve lo mismo: true",
+            "abierta, no vuelve atrás: true",
+            "seguidos, se distinguen: false",
+            "fechas de carpetas: bien",
             PROGRAMS_DONE,
         ],
     },
@@ -5687,6 +5789,9 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     let mut build = build.clone();
     if scenario.name == WITH_COREUTILS {
         build.files.extend(coreutils()?);
+    }
+    if scenario.name == FONTS {
+        build.files.extend(font_pack()?);
     }
     if scenario.name == WITH_BASH {
         build.files.extend(coreutils()?);

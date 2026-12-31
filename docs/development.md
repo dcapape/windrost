@@ -77,6 +77,7 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | `taskschd/`, `mstask/` | The objects with which programs make tasks, those of now and those of before Windows Vista |
 | `wevtapi/` | The event log, for the programs |
 | `lanman/` | `lanman.exe`, the shared folders: the client and the server of SMB, each one in its service |
+| `fontview/` | Font viewer. It draws the samples itself, from the outlines of each file (`font.rs`), and shares `native.rs` with `regedit/` and `folder.rs`, which knows what there is in `C:\Windows\Fonts`, with `gdi32/`, `dwrite/` and `gdiplus/` |
 | `explorer/` | File window |
 | `player/` | Plays `.wav` files |
 | `msiexec/` | `.msi` installer |
@@ -94,7 +95,7 @@ Other folders:
 | `comun/` | NT constants and structures shared by the kernel and the libraries |
 | `bluetooth/` | The Bluetooth protocols, from the radio up, without any input or output of their own. The kernel uses them, and so do their tests, which run on this Windows: `cargo test -p bluetooth`. It also has a made-up radio with devices around it |
 | `firmware/` | Where the files that adapters need each time they are turned on are kept, and how they are compressed. `cargo xtask components prepare` downloads them, `xtask` puts them in the image with their licenses, and the kernel reads them. They never go inside the kernel: their licenses do not allow it to be under the GPL |
-| `wifi/` | The wifi protocols, like `bluetooth/`: frames, networks and coming into one. The passwords and the keys of WPA2 and WPA3 are apart, in `wifi/keys`, because they need libraries, and the kernel has none. `cargo test -p wifi -p wifi-keys` tests them with the examples of the standard and a made-up access point. The drivers of the real cards are libraries too, and do not know how they are plugged in: `wifi/mediatek` is that of the MT7921 and MT7922, by USB and by PCI Express; `wifi/intel`, that of the cards from the 7260 to the AX211, with those from before the AX200 in `wifi/intel/src/old`; and `wifi/card`, what both have in common. `cargo test -p wifi-mediatek -p wifi-intel` tests them with made-up chips and, if `WIFI_FIRMWARE` says in which folder they are, also with the real files. The kernel reaches those that go by USB in `kernel/src/usb/wireless.rs` and those inside the computer in `kernel/src/wifi/slot.rs` |
+| `wifi/` | The wifi protocols, like `bluetooth/`: frames, networks and coming into one. The passwords and the keys of WPA2 and WPA3 are apart, in `wifi/keys`, because they need libraries, and the kernel has none. `cargo test -p wifi -p wifi-keys` tests them with the examples of the standard and a made-up access point. The drivers of the real cards are libraries too, and do not know how they are plugged in: `wifi/mediatek` is that of the MT7921 and MT7922, by USB and by PCI Express; `wifi/intel`, that of the cards from the 7260 to the AX211, with those from before the AX200 in `wifi/intel/src/old`; `wifi/realtek`, that of the RTL8821C and RTL8822B, by USB and by PCI Express; and `wifi/card`, what they have in common. `cargo test -p wifi-card -p wifi-mediatek -p wifi-intel -p wifi-realtek` tests them with made-up chips and, if `WIFI_FIRMWARE` says in which folder they are, also with the real files. The kernel reaches those that go by USB in `kernel/src/usb/wireless.rs` and those inside the computer in `kernel/src/wifi/slot.rs` |
 | `i2c/` | What laptops have connected through I2C, the touchpad and the amplifiers of some loudspeakers: how they are found in the ACPI tables, their controller, how each one is used, and what the fingers mean. The kernel uses it, and so do its tests, with a made-up laptop: `cargo test -p i2c` |
 | `usb/` | Where each USB device is plugged in, and how the hubs are used, without any controller. The kernel uses it, and so do its tests, with made-up hubs: `cargo test -p usb`. VirtualBox has no hubs, so what the controller is told is tested on GitHub, with those of QEMU (`.github/boot.py --hubs`) |
 | `programas/`, `ejemplos/` | Test programs. Those in `ejemplos/` are linked like any Rust program. `ejemplos/videos/` has the clips of `video.exe`, made with FFmpeg |
@@ -127,6 +128,7 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `bios-kernel`, `efi-kernel` | Kernel tests |
 | `bios-user`, `efi-user` | User mode and system calls |
 | `bios-disk`, `efi-disk` | File system |
+| `folder-dates` | The date of a folder changes with the names it has, and only with them. `usb-stick` tests the same on FAT32 |
 | `old-disk` | A disk with the folders of earlier versions: they move, what is no longer used goes, and what the user removed does not come back |
 | `bios-stress` | Many threads and programs at the same time |
 | `power-cuts`, `power-cuts-registry` | Power cuts while writing to the disk and the registry. The first one also simulates them on Windows, with disks of someone else and journals that name sectors outside the partition |
@@ -155,6 +157,7 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `object-permissions`, `key-permissions-window` | Those of the registry keys and of the tasks, and the window of `regedit` |
 | `network-folders` | Shared folders: the computer uses its own |
 | `firewall` | Rules of the firewall with `netsh` and with its window, only inside windrost |
+| `fonts` | The font pack with GDI, DirectWrite and GDI+, installing and removing a font, and the font viewer, only inside windrost |
 | `virtualbox-window`, `shared-clipboard`, `power-button` | What is done from the window of VirtualBox. The clipboard is one for the test, not yours |
 | `shared-folders` | The folders that VirtualBox shares, made for the test, as drives |
 | `saved-state`, `saved-state-sata`, `saved-state-nvme`, `saved-state-virtio` | Saving the state of the machine with sound, network and files in use, and going on, with each set of devices |

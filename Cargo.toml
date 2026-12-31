@@ -50,6 +50,7 @@ members = [
     "usuario/player",
     "usuario/regedit",
     "usuario/firewall",
+    "usuario/fontview",
     "usuario/rpcrt4",
     "usuario/scp",
     "usuario/secur32",
@@ -85,6 +86,7 @@ members = [
     "wifi/intel",
     "wifi/keys",
     "wifi/mediatek",
+    "wifi/realtek",
     "xtask",
 ]
 default-members = ["xtask"]

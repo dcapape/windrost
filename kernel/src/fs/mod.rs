@@ -635,6 +635,7 @@ impl Files {
                     // Another one may have been deleted from outside windrost.
                     self.permissions.forgotten(&mut self.volume, &path)?;
                     let entry = self.volume.create(&parent, &name, kind | given)?;
+                    self.refresh_folder(&entry);
                     self.note_name(&path, notify::ADDED, wants_directory);
                     Ok((self.register(entry, path, access, request), file::CREATED))
                 }
@@ -840,6 +841,9 @@ impl Files {
         }
         if parts.is_empty() {
             path.push('\\');
+            if let Some(root) = &mut existing {
+                [root.created, root.modified] = self.volume.times(root)?;
+            }
         }
         Ok(Step::Found(Found {
             parent,
@@ -925,6 +929,8 @@ impl Files {
                 return Err(error);
             }
         };
+        self.refresh_folder(&entry);
+        self.refresh_folder(&renamed);
         if replaced.is_some() {
             self.note_name(&path, notify::REMOVED, false);
         }
@@ -976,15 +982,19 @@ impl Files {
             }
             self.check(&existing, &found.path, file::DELETE)?;
             self.volume.remove(&existing)?;
+            self.refresh_folder(&existing);
             self.note_name(&found.path, notify::REMOVED, false);
         }
         // First, because it can fail without consequences.
         self.permissions
             .linked(&mut self.volume, &path, &found.path)?;
         let linked = self.volume.link(&entry, &found.parent, &found.name);
-        if let Err(error) = linked {
-            let _ = self.permissions.forgotten(&mut self.volume, &found.path);
-            return Err(error);
+        match linked {
+            Ok(linked) => self.refresh_folder(&linked),
+            Err(error) => {
+                let _ = self.permissions.forgotten(&mut self.volume, &found.path);
+                return Err(error);
+            }
         }
         self.note_name(&found.path, notify::ADDED, false);
         Ok(())
@@ -1026,7 +1036,21 @@ impl Files {
             return Err(Status::DIRECTORY_NOT_EMPTY);
         }
         self.volume.remove(entry)?;
+        self.refresh_folder(entry);
         self.permissions.forgotten(&mut self.volume, path)
+    }
+
+    /// The folder of an entry that comes, goes or changes its name has a new date. Whoever has it
+    /// open has to see it, and must not put the old one back when changing something else.
+    fn refresh_folder(&mut self, entry: &Entry) {
+        let is_it = |shared: &&mut Shared| {
+            shared.entry.is_directory() && self.volume.is_in(entry, &shared.entry)
+        };
+        if let Some(folder) = self.open.iter_mut().find(is_it)
+            && let Ok([_, modified]) = self.volume.times(&folder.entry)
+        {
+            folder.entry.modified = modified;
+        }
     }
 
     /// Deletes what would have been deleted on closing.
