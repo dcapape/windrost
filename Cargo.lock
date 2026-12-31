@@ -1370,6 +1370,7 @@ dependencies = [
  "firmware",
  "fontdue",
  "i2c",
+ "usb",
  "wifi",
  "wifi-card",
  "wifi-intel",
@@ -3149,6 +3150,10 @@ dependencies = [
  "percent-encoding",
  "serde",
 ]
+
+[[package]]
+name = "usb"
+version = "0.1.0"
 
 [[package]]
 name = "user32"

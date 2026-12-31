@@ -5,8 +5,10 @@ use super::disk::{Drive, MAX_SECTORS, Result, SECTOR};
 use crate::arch::pci::{self, Device};
 use crate::device::{Bell, Registers, Shared, wait};
 use crate::memory::OutOfMemory;
+use crate::sync::SpinLock;
+use alloc::sync::Arc;
 use comun::nt::Status;
-use core::sync::atomic::{Ordering, fence};
+use core::sync::atomic::{AtomicU32, Ordering, fence};
 
 /// Mass storage, SATA, and with this interface.
 const CLASS: (u16, u8) = (0x0106, 0x01);
@@ -68,11 +70,17 @@ const PATIENCE_MS: u64 = 5000;
 /// The disk may have to save all it had.
 const FLUSH_PATIENCE_MS: u64 = 30_000;
 
+/// Turning the interrupts on or off, and clearing what they were for, is done by only one at a time: if
+/// not, that of a command could be taken for that of the previous one, and go on calling.
+static CHANGING: SpinLock<()> = SpinLock::new(());
+
 pub struct Ahci {
     registers: Registers,
     index: u64,
     port: Registers,
     bell: Option<Bell>,
+    /// What the port had in `INTERRUPTS` when it was attended, which clears it.
+    attended: Arc<AtomicU32>,
     work: Shared,
     data: Shared,
     sectors: u64,
@@ -110,6 +118,7 @@ impl Ahci {
                     index,
                     port,
                     bell: None,
+                    attended: Arc::default(),
                     work,
                     data,
                     sectors: 0,
@@ -125,13 +134,20 @@ impl Ahci {
 
     /// From now on it is not asked all the time: it calls.
     fn listen(&mut self, device: Device) {
-        let (registers, index) = (self.registers, self.index);
+        let (registers, index, port) = (self.registers, self.index, self.port);
+        let attended = self.attended.clone();
         let attend = move || {
-            let control: u32 = registers.read(CONTROL);
-            let is_own = control & CONTROL_INTERRUPTS != 0
-                && registers.read::<u32>(CALLING) >> index & 1 != 0;
+            let _changing = CHANGING.lock();
+            let is_own = registers.read::<u32>(CALLING) >> index & 1 != 0;
             if is_own {
+                let control: u32 = registers.read(CONTROL);
                 registers.write(CONTROL, control & !CONTROL_INTERRUPTS);
+                // That alone may not lower the line, as in VirtualBox: it goes on calling until this is
+                // cleared, first in the port and then in the controller.
+                let causes: u32 = port.read(INTERRUPTS);
+                attended.fetch_or(causes, Ordering::SeqCst);
+                port.write(INTERRUPTS, causes);
+                registers.write(CALLING, 1_u32 << index);
             }
             is_own
         };
@@ -200,16 +216,25 @@ impl Ahci {
         fence(Ordering::SeqCst);
 
         let port = self.port;
-        port.write(INTERRUPTS, u32::MAX);
-        self.registers.write(CALLING, 1_u32 << self.index);
+        {
+            let _changing = CHANGING.lock();
+            port.write(INTERRUPTS, u32::MAX);
+            self.registers.write(CALLING, 1_u32 << self.index);
+            self.attended.store(0, Ordering::SeqCst);
+        }
         port.write(ISSUED, 1_u32);
-        let has_failed = || port.read::<u32>(INTERRUPTS) & FAILED != 0;
+        // In this order: when it is attended, it is noted down before being cleared.
+        let has_failed = || {
+            let causes = port.read::<u32>(INTERRUPTS) | self.attended.load(Ordering::SeqCst);
+            causes & FAILED != 0
+        };
         let patience = match command {
             FLUSH => FLUSH_PATIENCE_MS,
             _ => PATIENCE_MS,
         };
         let is_done = || port.read::<u32>(ISSUED) & 1 == 0 || has_failed();
         let ask = || {
+            let _changing = CHANGING.lock();
             let control: u32 = self.registers.read(CONTROL);
             self.registers.write(CONTROL, control | CONTROL_INTERRUPTS);
         };
