@@ -605,7 +605,14 @@ cargo xtask disk C:\folder\disk.vhd
 - Setting the time does not change the clock of the computer. mi-os reads it as universal time, and Windows
   keeps local time there: until you set it, the time is wrong by that difference.
 - The touchpad moves the pointer and clicks, if it is of the kind that is connected through I2C to an AMD
-  processor. It works as a plain mouse, without gestures. Its speed is in `configuracion ratón`.
+  processor. Its speed is in `configuracion ratón`. If it is a precision touchpad, as Windows calls those
+  that tell where each finger is:
+  - Two fingers scroll up and down, and what is on the screen goes along with them. Sideways, nothing.
+  - A short tap is a click, and with two fingers, one of the right button. A tap and then the finger again
+    without waiting drags.
+  - If the whole touchpad is a button, pressing it with two fingers, or in its bottom right corner, is
+    the right one.
+  - The others work as a plain mouse, with only what they do on their own.
 - The sound comes out of the first Intel HD Audio card that has loudspeakers or headphones. The TAS2563
   amplifiers that some laptops have are turned on only while something sounds, and at nearly their lowest
   level: the program with which their maker protects the loudspeakers is not free.

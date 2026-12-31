@@ -1605,9 +1605,6 @@ pub fn console_changed(handle: u32, area: &Rect) {
 const COPY: u16 = b'C' as u16;
 const PASTE: u16 = b'V' as u16;
 
-/// What one notch of the wheel measures in the messages.
-const NOTCH: i32 = 120;
-
 /// The key of each button and its messages.
 const BUTTONS: [(usize, u32, u32); 3] = [
     (key::LEFT_BUTTON, message::LEFT_DOWN, message::LEFT_UP),
@@ -1622,8 +1619,8 @@ pub enum Movement {
     To([u32; 2]),
 }
 
-/// Movement of the mouse, pressed buttons (1 left, 2 right, 4 middle) and forward notches of the
-/// wheel.
+/// Movement of the mouse, pressed buttons (1 left, 2 right, 4 middle) and what the wheel turns forward,
+/// in parts of a `NOTCH`.
 pub fn mouse(movement: Movement, buttons: u8, wheel: i32) {
     static PRESSED: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
     let buttons = pointer::arrange(buttons);
@@ -1651,7 +1648,7 @@ pub fn mouse(movement: Movement, buttons: u8, wheel: i32) {
         }
     }
     if wheel != 0 {
-        turn_wheel(wheel * NOTCH, 0);
+        turn_wheel(wheel, 0);
     }
 }
 

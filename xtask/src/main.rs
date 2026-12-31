@@ -4110,9 +4110,11 @@ const SCENARIOS: [Scenario; 142] = [
         network: false,
         keys: &[],
         expected: &[
-            "Panel táctil: 0001:0002, avisa",
+            "Panel táctil: 0001:0002, avisa, con cada dedo",
             "velocidad del panel: [10, 15, 15, 15]",
             "movido: [1, 1]",
+            "rueda, de línea en línea: true",
+            "botón derecho: true",
             "[ok] pruebas completadas",
         ],
     },

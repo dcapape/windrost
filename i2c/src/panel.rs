@@ -1,7 +1,9 @@
 //! HID over I2C: how a touchpad is started and how what it says is read.
 
 use crate::acpi::Place;
-use crate::report::{Mouse, Movement};
+use crate::fingers::Fingers;
+use crate::report::{Description, Mouse, Movement};
+use crate::touch::Touch;
 use crate::{Error, pair};
 use alloc::vec;
 use alloc::vec::Vec;
@@ -16,6 +18,7 @@ const DESCRIPTION: usize = 30;
 const VERSION: u16 = 0x0100;
 
 const RESET: u8 = 1;
+const SET_REPORT: u8 = 3;
 const SET_POWER: u8 = 8;
 const POWER_ON: u8 = 0;
 
@@ -28,7 +31,9 @@ pub struct Panel {
     pub product: u16,
     /// Whether the pin tells when it has something to say. If not, it has to be asked now and then.
     pub has_signal: bool,
-    mouse: Mouse,
+    mouse: Option<Mouse>,
+    /// What it does in its finger mode, if it has gone into it.
+    touch: Option<(Touch, Fingers)>,
     report: Vec<u8>,
 }
 
@@ -61,10 +66,27 @@ impl Panel {
             return Err(Error::Strange);
         }
         bus.exchange(address, &number(6).to_le_bytes(), &mut reports)?;
-        let mouse = Mouse::find(&reports).ok_or(Error::NotAMouse)?;
+        let reports = Description::read(&reports);
+        let mouse = Mouse::find_in(&reports);
         let longest = usize::from(number(10));
-        if !(2 + mouse.size()..=MOST).contains(&longest) {
-            return Err(Error::Strange);
+        let fits = |size: usize| (2 + size..=MOST).contains(&longest);
+        // As a mouse it only sees one finger. If it does not go into the other mode, it stays like that.
+        let touch = Touch::find(&reports).filter(|touch| fits(touch.size()));
+        let touch = touch.filter(|touch| {
+            let mut orders = touch.orders.iter();
+            orders.all(|(id, data)| {
+                let order = set_feature(number(16), number(18), *id, data);
+                bus.exchange(address, &order, &mut []).is_ok()
+            })
+        });
+        let touch = touch.map(|touch| {
+            let fingers = Fingers::new(touch.area(), !touch.has_right_button());
+            (touch, fingers)
+        });
+        match &mouse {
+            None if touch.is_none() => return Err(Error::NotAMouse),
+            Some(mouse) if !fits(mouse.size()) => return Err(Error::Strange),
+            _ => {}
         }
         Ok(Self {
             address,
@@ -72,20 +94,67 @@ impl Panel {
             product: number(22),
             has_signal,
             mouse,
+            touch,
             report: vec![0; longest],
         })
     }
 
-    /// What it has to say, if there is anything.
-    pub fn read(&mut self, bus: &mut impl Bus) -> Result<Option<Movement>, Error> {
+    /// Whether it tells about each finger.
+    pub fn has_fingers(&self) -> bool {
+        self.touch.is_some()
+    }
+
+    /// Something that it said before may mean something only now: the time is in milliseconds.
+    pub fn wait(&mut self, now: u64) -> Option<Movement> {
+        self.touch.as_mut()?.1.wait(now)
+    }
+
+    /// What it has to say, if there is anything, which may mean several things or none.
+    pub fn read(&mut self, bus: &mut impl Bus, now: u64) -> Result<Option<Vec<Movement>>, Error> {
         bus.exchange(self.address, &[], &mut self.report)?;
         let length = usize::from(pair(&self.report, 0));
         match length {
             0 => Ok(None),
-            2.. if length <= self.report.len() => Ok(self.mouse.read(&self.report[2..length])),
+            2.. if length <= self.report.len() => Ok(Some(self.understand(length, now))),
             _ => Err(Error::Strange),
         }
     }
+
+    fn understand(&mut self, length: usize, now: u64) -> Vec<Movement> {
+        let report = &self.report[2..length];
+        match &mut self.touch {
+            Some((touch, fingers)) if touch.is_its(report) => match touch.read(report) {
+                Some(frame) => fingers.follow(frame.fingers, frame.buttons, now),
+                None => Vec::new(),
+            },
+            _ => {
+                let mouse = self.mouse.as_ref();
+                mouse
+                    .and_then(|mouse| mouse.read(report))
+                    .into_iter()
+                    .collect()
+            }
+        }
+    }
+}
+
+/// What has to be written to change one of the things that it is told to be.
+fn set_feature(command: u16, data: u16, id: Option<u8>, value: &[u8]) -> Vec<u8> {
+    const FEATURE: u8 = 3 << 4;
+    /// From here on, the number of the report does not fit and goes behind.
+    const LARGE: u8 = 15;
+    let number = id.unwrap_or(0);
+    let mut order = command.to_le_bytes().to_vec();
+    order.extend([FEATURE | number.min(LARGE), SET_REPORT]);
+    if number >= LARGE {
+        order.push(number);
+    }
+    order.extend(data.to_le_bytes());
+    let length = 2 + usize::from(id.is_some()) + value.len();
+    order.extend((length as u16).to_le_bytes());
+    order.extend(id);
+    order.extend(value);
+    order
 }
 
 /// Its address, and its description.

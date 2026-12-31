@@ -1,5 +1,6 @@
-//! The touchpad of the laptops, if it is connected through the I2C of an AMD processor. It is used as
-//! what it says it is until it is told otherwise: a mouse.
+//! The touchpad of the laptops, if it is connected through the I2C of an AMD processor. Those that
+//! tell where each finger is are used like that (see `i2c/src/fingers.rs`), and the others, as what they
+//! say they are until they are told otherwise: a mouse.
 
 pub mod tests;
 
@@ -75,13 +76,18 @@ fn serve(
     let first = attempts.next().expect("hay al menos un intento");
     let mut panel = first.or_else(|error| attempts.find_map(Result::ok).ok_or(error))?;
     println!(
-        "Panel táctil: {:04x}:{:04x}, {}",
+        "Panel táctil: {:04x}:{:04x}, {}, {}",
         panel.vendor,
         panel.product,
         if panel.has_signal {
             "avisa"
         } else {
             "se le pregunta"
+        },
+        if panel.has_fingers() {
+            "con cada dedo"
+        } else {
+            "como un ratón"
         }
     );
     pointer::has_touchpad();
@@ -91,16 +97,23 @@ fn serve(
     let mut failures = 0;
     let mut last = time::uptime();
     loop {
+        let now = time::uptime() as u64 / 10_000;
+        if let Some(one) = panel.wait(now) {
+            buttons = one.buttons;
+            input::deliver_touch((one.x, one.y), buttons, one.wheel);
+        }
         if signal.as_mut().is_some_and(|signal| !signal()) {
             scheduler::sleep_ms(1);
             continue;
         }
-        match panel.read(bus) {
-            Ok(Some(one)) => {
+        match panel.read(bus, now) {
+            Ok(Some(all)) => {
                 failures = 0;
                 last = time::uptime();
-                buttons = one.buttons;
-                input::deliver_touch((one.x, one.y), buttons, one.wheel);
+                for one in all {
+                    buttons = one.buttons;
+                    input::deliver_touch((one.x, one.y), buttons, one.wheel);
+                }
                 if signal.is_some() {
                     continue; // there may be another one
                 }
