@@ -54,14 +54,8 @@ absent! {
         CreateProcessWithLogonW LogonUserExW
         AddConsoleAliasW SetVolumeMountPointW DeleteVolumeMountPointW
     }
-    // The address of a trace consumer or of an event log.
-    error::NOT_SUPPORTED => u64 { OpenEventLogW OpenEventLogA OpenBackupEventLogW }
     // WTSQueryUserToken needs to be a system service.
     1314 => Bool { WTSQueryUserToken }
-    error::INVALID_HANDLE => Bool {
-        CloseEventLog ReadEventLogW ReadEventLogA GetNumberOfEventLogRecords
-        GetOldestEventLogRecord ClearEventLogW
-    }
     // There is no shutdown to cancel.
     1116 => Bool { AbortSystemShutdownA }
     error::FILE_NOT_FOUND => u32 { GetConsoleAliasW GetConsoleAliasesW }

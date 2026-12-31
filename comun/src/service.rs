@@ -36,6 +36,15 @@ pub mod operation {
     pub const CREATE_TASK_FOLDER: u64 = 48;
     pub const DELETE_TASK_FOLDER: u64 = 49;
     pub const RUNNING_TASKS: u64 = 50;
+
+    // Those of the event log.
+    pub const CHANNELS: u64 = 70;
+    pub const CHANNEL: u64 = 71;
+    pub const CHANGE_CHANNEL: u64 = 72;
+    pub const CLEAR_EVENTS: u64 = 73;
+    pub const READ_EVENTS: u64 = 74;
+    pub const WRITE_EVENT: u64 = 75;
+    pub const WAIT_EVENTS: u64 = 76;
 }
 
 /// What the program of a service has to do.

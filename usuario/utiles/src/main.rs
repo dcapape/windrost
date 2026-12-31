@@ -24,6 +24,7 @@ mod sort;
 mod system;
 mod takeown;
 mod tree;
+mod wevtutil;
 mod xcopy;
 
 use ordenes::{Result, failure, help, report};
@@ -52,6 +53,8 @@ fn run(order: &str, arguments: &[String]) -> Result<u8> {
         "takeown" => takeown::run,
         "timeout" => console::timeout,
         "tree" => tree::run,
+        "wevtutil" => wevtutil::run,
+        "eventcreate" => wevtutil::create,
         "xcopy" => xcopy::run,
         _ => {
             return Err(failure(

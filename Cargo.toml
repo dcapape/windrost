@@ -58,6 +58,7 @@ members = [
     "usuario/shell32",
     "usuario/shutdown",
     "usuario/taskschd",
+    "usuario/wevtapi",
     "usuario/tar",
     "usuario/tzutil",
     "usuario/uac",

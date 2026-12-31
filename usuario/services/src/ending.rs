@@ -1,7 +1,7 @@
 //! Finding out that the machine is going to be turned off, which the kernel only tells the windows:
 //! this has one, which is never seen. And whether somebody is using it, and what it runs on.
 
-use crate::{manager, tasks};
+use crate::{events, manager, tasks};
 use ordenes::line::wide;
 
 #[link(name = "user32")]
@@ -71,6 +71,7 @@ unsafe extern "system" fn procedure(
     if message == END_SESSION && first != 0 {
         tasks::close();
         manager::close();
+        events::close();
         return 0;
     }
     // SAFETY: they are those that it has received.

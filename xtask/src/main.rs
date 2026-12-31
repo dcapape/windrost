@@ -134,6 +134,8 @@ const INSTALLER: &str = "msiexec";
 const SIGN_IN: &str = "sspi_rs";
 /// The objects of the scheduled tasks, for the programs. With the standard library.
 const TASK_OBJECTS: &str = "taskschd";
+/// The event log, for the programs. With the standard library.
+const EVENT_LOG: &str = "wevtapi";
 /// The service that is a DLL, for the tests.
 const DLL_SERVICE: &str = "dll_service";
 /// Media Foundation, and what decodes for it. Also with the standard library.
@@ -151,7 +153,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 166] = [
+const PROGRAMS: [(&str, &str); 168] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -173,6 +175,7 @@ const PROGRAMS: [(&str, &str); 166] = [
     ("sspi_rs.dll", SYSTEM),
     ("mfplat.dll", SYSTEM),
     ("taskschd.dll", SYSTEM),
+    ("wevtapi.dll", SYSTEM),
     ("mfcodecs.dll", SYSTEM),
     ("shell32.dll", SYSTEM),
     ("version.dll", SYSTEM),
@@ -298,6 +301,7 @@ const PROGRAMS: [(&str, &str); 166] = [
     ("file_permissions.exe", TESTS),
     ("tab_key.exe", TESTS),
     ("dll_service.dll", TESTS),
+    ("event_log.exe", TESTS),
     ("scheduled_tasks.exe", TESTS),
     ("service_control.exe", TESTS),
     ("network_settings.exe", TESTS),
@@ -335,12 +339,13 @@ const ORDER_NAMES: [&str; 23] = [
 ];
 
 /// The commands of `utiles.exe` and those of `redes.exe`.
-const TOOL_NAMES: [&str; 19] = [
+const TOOL_NAMES: [&str; 21] = [
     "attrib",
     "certutil",
     "chcp",
     "choice",
     "clip",
+    "eventcreate",
     "fc",
     "findstr",
     "forfiles",
@@ -354,6 +359,7 @@ const TOOL_NAMES: [&str; 19] = [
     "systeminfo",
     "takeown",
     "tree",
+    "wevtutil",
     "xcopy",
 ];
 const NETWORK_NAMES: [&str; 6] = ["arp", "netstat", "nslookup", "ping", "route", "tracert"];
@@ -1085,6 +1091,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         INSTALLER,
         SIGN_IN,
         TASK_OBJECTS,
+        EVENT_LOG,
         DLL_SERVICE,
         VIDEO[0],
         VIDEO[1],
@@ -1960,7 +1967,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 151] = [
+const SCENARIOS: [Scenario; 152] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -4452,6 +4459,15 @@ const SCENARIOS: [Scenario; 151] = [
             "services: 0 wrong",
             "Apagando.",
         ],
+    },
+    Scenario {
+        name: "event-log",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\event_log.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["event log: 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
         name: "tasks",

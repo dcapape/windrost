@@ -91,11 +91,9 @@ absent! {
         CredGetTargetInfoA CredGetTargetInfoW CredReadDomainCredentialsA
         CredReadDomainCredentialsW CredRenameA CredRenameW
     }
-    // There are no event logs: no handle of that kind is valid.
     error::INVALID_HANDLE => {
-        BackupEventLogA BackupEventLogW ClearEventLogA GetEventLogInformation
-        NotifyChangeEventLog QueryServiceDynamicInformation
-        QueryServiceLockStatusA QueryServiceLockStatusW OpenBackupEventLogA
+        QueryServiceDynamicInformation
+        QueryServiceLockStatusA QueryServiceLockStatusW
     }
     // Reading credentials from a text that is not one is not an error.
     0 => { CredIsMarshaledCredentialA CredIsMarshaledCredentialW IsTokenUntrusted }

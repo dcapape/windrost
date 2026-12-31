@@ -58,6 +58,26 @@ impl Node {
         text
     }
 
+    /// In one line, as the events are written.
+    pub fn write_flat(&self) -> String {
+        fn add(node: &Node, target: &mut String) {
+            *target += &format!("<{}", node.name);
+            for (name, value) in &node.attributes {
+                *target += &format!(" {name}='{}'", escape(value).replace('\'', "&apos;"));
+            }
+            if node.children.is_empty() && node.text.is_empty() {
+                *target += "/>";
+                return;
+            }
+            *target += &format!(">{}", escape(&node.text));
+            node.children.iter().for_each(|child| add(child, target));
+            *target += &format!("</{}>", node.name);
+        }
+        let mut text = String::new();
+        add(self, &mut text);
+        text
+    }
+
     fn write_at(&self, level: usize, target: &mut String) {
         let margin = "  ".repeat(level);
         *target += &format!("{margin}<{}", self.name);

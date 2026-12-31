@@ -7,6 +7,7 @@
 pub mod authors;
 pub mod descriptor;
 pub mod elevation;
+pub mod events;
 mod files;
 pub mod firewall;
 pub mod folders;

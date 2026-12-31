@@ -6,6 +6,7 @@
 #![windows_subsystem = "windows"]
 
 mod ending;
+mod events;
 mod manager;
 mod native;
 mod store;
@@ -51,6 +52,10 @@ fn attend(client: &Client, request: &mut Reader) -> Answer<Parts> {
     }
     if (what::TASKS..=what::RUNNING_TASKS).contains(&operation) {
         return tasks::attend(client.level, operation, request);
+    }
+    if (what::CHANNELS..=what::WAIT_EVENTS).contains(&operation) {
+        let process = native::id_of(client.process);
+        return events::attend(client.level, process, operation, request);
     }
     let name = request.text()?;
     // What each thing needs, of who can use that service.
@@ -140,6 +145,7 @@ fn main() {
     let Some(start) = function(c"kernel32.dll", c"MiosServeServices") else {
         return;
     };
+    thread::spawn(events::started);
     thread::spawn(ending::watch);
     thread::spawn(manager::start_automatic);
     thread::spawn(tasks::watch);

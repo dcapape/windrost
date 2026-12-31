@@ -34,6 +34,7 @@ mod dump;
 mod elevation;
 mod entries;
 mod environment;
+mod event_log;
 mod exception;
 mod fiber;
 mod file;

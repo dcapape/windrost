@@ -131,7 +131,7 @@ fn opened_or_zero(result: Result<u64>) -> u64 {
 }
 
 /// With or without the two slashes in front.
-fn is_this(machine: &[u16]) -> bool {
+pub fn is_this(machine: &[u16]) -> bool {
     let name = String::from_utf16_lossy(machine);
     let name = name.trim_start_matches('\\');
     let own = [crate::system::COMPUTER, "localhost", "127.0.0.1", ".", ""];
@@ -442,7 +442,7 @@ dependents! {
 }
 
 /// As the functions that end in `A` give it, without the null.
-fn to_ansi(text: &[u16]) -> Vec<u8> {
+pub fn to_ansi(text: &[u16]) -> Vec<u8> {
     String::from_utf16_lossy(text).into_bytes()
 }
 

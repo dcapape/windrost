@@ -135,6 +135,16 @@ ECHO [ON | OFF]
 ECHO [message]
 = endlocal: Ends localization of environment changes in a batch file.
 ENDLOCAL
+= eventcreate: Writes an event in the event log.
+EVENTCREATE [/L APPLICATION | SYSTEM] [/SO source] /T type /ID number
+            /D description
+
+  /L   The log. By default, APPLICATION.
+  /SO  The program that it is from. By default, EventCreate.
+  /T   SUCCESS, ERROR, WARNING or INFORMATION.
+  /ID  From 1 to 1000.
+
+Only an administrator can use a new source, or write in the SYSTEM log.
 = exit: Quits the command interpreter.
 EXIT [/B] [exitCode]
 
@@ -580,6 +590,28 @@ VER
 VERIFY [ON | OFF]
 = vol: Displays a disk volume label and serial number.
 VOL [drive:]
+= wevtutil: Shows and changes the event log.
+WEVTUTIL EL                                  Lists the logs.
+WEVTUTIL GL log [/F:XML]                     Shows how one is.
+WEVTUTIL SL log [/E:TRUE | FALSE] [/MS:size] Changes it.
+WEVTUTIL GLI log | file /LF:TRUE             Shows how much it has.
+WEVTUTIL EP                                  Lists who writes events.
+WEVTUTIL GP publisher                        Shows one of them.
+WEVTUTIL QE log [options]                    Shows events.
+WEVTUTIL EPL log file [/Q:query] [/OW:TRUE]  Copies events to a file.
+WEVTUTIL CL log [/BU:file]                   Deletes them all.
+
+Options of QE:
+  /Q:query   Only those that it says, as XPath:
+             /Q:"*[System[(EventID=7036) and (Level=4)]]"
+  /SQ:TRUE   The query is in a file, whose path goes in place of the log.
+  /LF:TRUE   The events are in a file written by EPL, instead of in a log.
+  /RD:TRUE   The newest ones first.
+  /C:number  How many.
+  /F:format  XML, TEXT or RENDEREDXML.
+  /E:name    Puts them inside an element, so that they are only one XML.
+
+The files are XML, and not the .evtx of Windows.
 = where: Displays the location of files that match a pattern.
 WHERE pattern ...
 = xcopy: Copies files and directory trees.

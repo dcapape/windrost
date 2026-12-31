@@ -110,7 +110,7 @@ fn build_sid(authority: u64, numbers: &[u32]) -> Vec<u8> {
     sid
 }
 
-fn parse_sid(text: &str) -> Result<Vec<u8>> {
+pub fn parse_sid(text: &str) -> Result<Vec<u8>> {
     const MAX_NUMBERS: usize = 15;
     let mut aliases = ALIASES.iter();
     if let Some((_, authority, numbers)) =

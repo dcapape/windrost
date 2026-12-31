@@ -441,7 +441,6 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
             "imagehlp.dll",
             "mpr.dll",
             "normaliz.dll",
-            "wevtapi.dll",
             "winscard.dll",
         ]
         .into_iter()

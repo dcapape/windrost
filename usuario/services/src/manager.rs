@@ -4,9 +4,12 @@
 //! again what it has to do (see `usuario/kernel32/src/services.rs`). Each thing asked of it has a
 //! number, and how it went comes with that number the next time that it asks.
 
+use crate::events::log;
 use crate::native::{Console, Process, expand};
 use crate::store::{self, Action, Settings, changed};
 use comun::service::{self as wire, accepts, kind, order, right, state};
+use ordenes::events::messages::SERVICES;
+use ordenes::events::{SYSTEM, level};
 use ordenes::manager::{Answer, Parts, Reader};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -27,6 +30,7 @@ const DOES_NOT_EXIST: u32 = 1060;
 const CANNOT_ACCEPT: u32 = 1061;
 const NOT_ACTIVE: u32 = 1062;
 const PROCESS_ABORTED: u32 = 1067;
+const SPECIFIC: u32 = 1066;
 const DEPENDENCY_FAILED: u32 = 1068;
 const MARKED_FOR_DELETE: u32 = 1072;
 const EXISTS: u32 = 1073;
@@ -120,6 +124,14 @@ impl Service {
         }
     }
 
+    /// What it is called for a person.
+    fn shown(&self) -> &str {
+        match self.settings.display.is_empty() {
+            true => &self.settings.name,
+            false => &self.settings.display,
+        }
+    }
+
     fn is_stopped(&self) -> bool {
         self.status.state == state::STOPPED
     }
@@ -176,6 +188,22 @@ struct State {
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 static CHANGED: Condvar = Condvar::new();
+
+/// Writes one of the events that Windows does about its services.
+fn note(id: u16, level: u8, data: &[&str]) {
+    let names = ["param1", "param2", "param3", "param4", "param5"];
+    let data: Vec<_> = names.into_iter().zip(data.iter().copied()).collect();
+    log(SYSTEM, SERVICES, id, level, &data);
+}
+
+/// As the events have it: a number of Windows, with two marks.
+fn error_text(code: u32) -> String {
+    let error = std::io::Error::from_raw_os_error(code as i32).to_string();
+    match error.rsplit_once(" (os error") {
+        Some((text, _)) => format!("{} ({code})", text.trim_end()),
+        None => format!("%%{code}"),
+    }
+}
 
 /// The state while nobody else can change it.
 struct Locked(MutexGuard<'static, Option<State>>);
@@ -303,8 +331,20 @@ impl State {
         let Ok(service) = self.find(name) else {
             return;
         };
+        let shown = service.shown().to_owned();
+        let times = service.failures.0 + 1;
         service.status = status;
         service.program = None;
+        match status.code {
+            0 => note(7036, level::INFORMATION, &[&shown, "stopped"]),
+            PROCESS_ABORTED => note(7034, level::ERROR, &[&shown, &times.to_string()]),
+            SPECIFIC => {
+                let own = status.specific.to_string();
+                note(7023, level::ERROR, &[&shown, &own]);
+            }
+            code => note(7023, level::ERROR, &[&shown, &error_text(code)]),
+        }
+        let Ok(service) = self.find(name) else { return };
         if service.is_deleted {
             // If it cannot be deleted now, it will be when the machine is turned on.
             _ = store::delete(name);
@@ -391,7 +431,21 @@ fn watch(id: u32, process: Arc<Process>) {
 }
 
 pub fn start(name: &str, arguments: &[String]) -> Answer {
-    start_with(name, arguments, &mut Vec::new())
+    let result = start_with(name, arguments, &mut Vec::new());
+    // Those that are because of how it is asked for say nothing of the service.
+    const NOT_OF_IT: [u32; 4] = [ALREADY_RUNNING, DOES_NOT_EXIST, DISABLED, SHUTTING_DOWN];
+    if let Err(error) = result
+        && !NOT_OF_IT.contains(&error)
+    {
+        let shown = lock().find(name).map(|one| one.shown().to_owned());
+        let shown = shown.unwrap_or_else(|_| name.into());
+        if error == NO_ANSWER {
+            let limit = PATIENCE.as_millis().to_string();
+            note(7009, level::ERROR, &[&limit, &shown]);
+        }
+        note(7000, level::ERROR, &[&shown, &error_text(error)]);
+    }
+    result
 }
 
 /// `waiting` are those that need this one, which is started because of them.
@@ -671,7 +725,15 @@ pub fn report(program: u32, name: &str, status: &[u8]) -> Answer {
         let is_failure = code != 0 && service.settings.acts_on_errors;
         all.stopped(name, status, is_failure);
     } else {
-        service.status = status;
+        let before = std::mem::replace(&mut service.status, status).state;
+        let word = match state {
+            state::RUNNING => "running",
+            state::PAUSED => "paused",
+            _ => "",
+        };
+        if before != state && !word.is_empty() {
+            note(7036, level::INFORMATION, &[service.shown(), word]);
+        }
         CHANGED.notify_all();
     }
     Ok(())
@@ -868,6 +930,16 @@ fn is_repeated(all: &State, settings: &Settings) -> bool {
     })
 }
 
+fn start_text(start: u32) -> &'static str {
+    match start {
+        wire::start::BOOT => "boot start",
+        wire::start::SYSTEM => "system start",
+        wire::start::AUTOMATIC => "auto start",
+        wire::start::DISABLED => "disabled",
+        _ => "demand start",
+    }
+}
+
 pub fn create(name: &str, request: &mut Reader) -> Answer {
     const LONGEST: usize = 256;
     if name.is_empty() || name.encode_utf16().count() > LONGEST || name.contains(['/', '\\']) {
@@ -888,6 +960,17 @@ pub fn create(name: &str, request: &mut Reader) -> Answer {
         _ = store::delete(name);
         return Err(error);
     }
+    let own_kind = match settings.kind {
+        one if one & (kind::KERNEL | kind::FILE_SYSTEM) != 0 => "kernel mode driver",
+        _ => "user mode service",
+    };
+    let account = match settings.account.as_str() {
+        "" => "LocalSystem",
+        account => account,
+    };
+    let (path, start) = (&settings.path, start_text(settings.start));
+    let data = [settings.name.as_str(), path, own_kind, start, account];
+    note(7045, level::INFORMATION, &data);
     all.services
         .insert(name.to_lowercase(), Service::new(settings));
     CHANGED.notify_all();
@@ -902,7 +985,13 @@ pub fn change(name: &str, request: &mut Reader) -> Answer {
         return Err(DUPLICATE_NAME);
     }
     settings.save()?;
-    all.find(name)?.settings = settings;
+    let service = all.find(name)?;
+    let (before, new) = (service.settings.start, settings.start);
+    service.settings = settings;
+    if before != new {
+        let (before, new) = (start_text(before), start_text(new));
+        note(7040, level::INFORMATION, &[service.shown(), before, new]);
+    }
     CHANGED.notify_all();
     Ok(())
 }

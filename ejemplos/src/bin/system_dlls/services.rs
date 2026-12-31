@@ -206,7 +206,7 @@ unsafe fn others() {
         let status = BluetoothGATTGetServices(0, 0, 0, &mut 0, 0);
         check("aparato Bluetooth", hex(status as u32), hex(0x8007_0006));
 
-        let found = EvtQuery(0, wide("Application").as_ptr(), null(), 1);
+        let found = EvtQuery(0, wide("Nothing").as_ptr(), null(), 1);
         check("registro de sucesos", (found, last()), (0, 15007));
 
         let (mut user, mut domain) = ([0u16; 16], [0u16; 16]);
