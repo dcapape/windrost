@@ -17,6 +17,9 @@ use std::{env, fs, io, thread};
 const FOLDER: &str = r"C:\Users\usuario\permissions";
 const SYSTEM_FOLDER: &str = r"C:\Program Files\Permissions";
 const KEPT: &str = r"C:\Users\usuario\permissions-kept";
+/// What the folders of the system have until someone decides otherwise.
+const OF_INSTALLER: &str = r"NT SERVICE\TrustedInstaller:(F) NT SERVICE\TrustedInstaller:(CI)(IO)(F) NT AUTHORITY\SYSTEM:(M) NT AUTHORITY\SYSTEM:(OI)(CI)(IO)(F) BUILTIN\Administrators:(M) BUILTIN\Administrators:(OI)(CI)(IO)(F) BUILTIN\Users:(OI)(CI)(RX) APPLICATION PACKAGE AUTHORITY\ALL APPLICATION PACKAGES:(OI)(CI)(RX) APPLICATION PACKAGE AUTHORITY\ALL RESTRICTED APPLICATION PACKAGES:(OI)(CI)(RX)";
+const INSTALLER: &str = "O:S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
 const HIGH: u32 = 0x3000;
 const MEDIUM: u32 = 0x2000;
 const LOW: u32 = 0x1000;
@@ -307,11 +310,7 @@ fn defaults() {
     check("system, shown", shown(&system), expected.into());
     check("own, owner", text(&own, 1), "O:S-1-5-21-0-0-0-1000".into());
     check("system, owner", text(&system, 1), "O:BA".into());
-    check(
-        "windows, shown",
-        shown(r"C:\Windows"),
-        r"NT AUTHORITY\SYSTEM:(OI)(CI)(F) BUILTIN\Administrators:(OI)(CI)(F) BUILTIN\Users:(OI)(CI)(RX) APPLICATION PACKAGE AUTHORITY\ALL APPLICATION PACKAGES:(OI)(CI)(RX) APPLICATION PACKAGE AUTHORITY\ALL RESTRICTED APPLICATION PACKAGES:(OI)(CI)(RX)".into(),
-    );
+    check("windows, shown", shown(r"C:\Windows"), OF_INSTALLER.into());
 }
 
 fn grants() {
@@ -612,14 +611,6 @@ fn functions() {
         (0x12_0116, 1),
     );
 
-    for path in [
-        r"C:\Windows",
-        r"C:\Windows\System32\kernel32.dll",
-        r"C:\Users\usuario",
-    ] {
-        let (code, _) = run("icacls", &[path, "/deny", "Everyone:F"]);
-        check(&format!("{path} is not changed"), code, DENIED);
-    }
     let guarded = read(HIGH, r"C:\Windows\keeper\permissions");
     check("where they are is not read", guarded, DENIED);
     let (code, said) = run("icacls", &[FOLDER, "/grant", "nobody:F"]);
@@ -629,6 +620,51 @@ fn functions() {
         (code, said.starts_with(expected)),
         (1332, true),
     );
+}
+
+/// The folders of the system belong to whoever installs it. An administrator can take them, change
+/// them and leave them as they were.
+fn system_folders() {
+    const WINDOWS: &str = r"C:\Windows";
+    const SYSTEM32: &str = r"C:\Windows\System32";
+    const KERNEL: &str = r"C:\Windows\System32\kernel32.dll";
+    let grant = |path| run("icacls", &[path, "/grant", "Users:(OI)(CI)M"]).0;
+    for path in [WINDOWS, SYSTEM32, r"C:\Program Files"] {
+        check(path, text(path, 1), INSTALLER.into());
+        check(path, shown(path), OF_INSTALLER.into());
+        check(&format!("{path}, without taking it"), grant(path), DENIED);
+    }
+    let new = |folder| format!("{folder}\\permissions.txt");
+    check("of the installer, creating", create(HIGH, &new(WINDOWS)), 0);
+    fs::remove_file(new(WINDOWS)).unwrap();
+
+    check("taking it", run("takeown", &["/f", WINDOWS, "/a"]).0, 0);
+    check("whose it is now", text(WINDOWS, 1), "O:BA".into());
+    check("and then changing it", grant(WINDOWS), 0);
+    check("the users can write", create(MEDIUM, &new(WINDOWS)), 0);
+    fs::remove_file(new(WINDOWS)).unwrap();
+    // It inherits nothing, as in Windows, and the guardian has its own protection.
+    check("not in System32", create(MEDIUM, &new(SYSTEM32)), DENIED);
+    check("nor what the guardian uses", write(HIGH, KERNEL), DENIED);
+    for path in [KERNEL, r"C:\Windows\Keeper"] {
+        run("takeown", &["/f", path, "/a"]);
+        check(&format!("{path} is not changed"), grant(path), DENIED);
+    }
+
+    icacls(&[WINDOWS, "/reset"]);
+    icacls(&[WINDOWS, "/setowner", r"NT SERVICE\TrustedInstaller"]);
+    check("as it was", shown(WINDOWS), OF_INSTALLER.into());
+    check("whose it was", text(WINDOWS, 1), INSTALLER.into());
+    check("the users cannot", create(MEDIUM, &new(WINDOWS)), DENIED);
+    check("nor change it again", grant(WINDOWS), DENIED);
+
+    let profile = r"C:\Users\usuario";
+    let before = shown(profile);
+    check("the folder of the user", grant(profile), 0);
+    let has_changed = shown(profile).contains(r"BUILTIN\Users:(OI)(CI)(M)");
+    check("is changed", has_changed, true);
+    icacls(&[profile, "/reset"]);
+    check("and is as it was", shown(profile), before);
 }
 
 fn saves() {
@@ -743,9 +779,14 @@ fn restart() -> bool {
         icacls(&[KEPT, "/grant", "Users:(OI)(CI)RX"]);
         icacls(&[&file, "/deny", "Everyone:(WD,AD)"]);
         icacls(&[&file, "/setintegritylevel", "H"]);
+        // The user is left without the programs, and gets them back when it starts.
+        run("takeown", &["/f", r"C:\Program Files", "/a"]);
+        icacls(&[r"C:\Program Files", "/deny", "Users:(OI)(CI)RX"]);
         let _ = Command::new("shutdown").args(["/r", "/t", "0"]).status();
         return false;
     }
+    let programs = shown(r"C:\Program Files");
+    check("the programs are back", programs, OF_INSTALLER.into());
     println!("{}", shown(&file));
     check("kept, what is denied", write(HIGH, &file), DENIED);
     check("kept, reading", read(MEDIUM, &file), 0);
@@ -1126,7 +1167,17 @@ fn main() -> ExitCode {
             fs::create_dir(FOLDER).unwrap();
             fs::create_dir(SYSTEM_FOLDER).unwrap();
             for test in [
-                defaults, grants, denies, locked_out, moves, links, levels, functions, saves, many,
+                defaults,
+                grants,
+                denies,
+                locked_out,
+                moves,
+                links,
+                levels,
+                functions,
+                system_folders,
+                saves,
+                many,
             ] {
                 test();
             }

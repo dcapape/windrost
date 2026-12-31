@@ -695,9 +695,7 @@ administrator. The page **Acceso efectivo** says what a user or a group ends up 
 rules added up.
 
 With several files and folders chosen, **Propiedades** adds up their size, and changes the attributes and the
-permissions of all of them. If their permissions differ, **Editar** asks first, and leaves them all the same. The
-main folders of the system, such as `C:\Windows`, show their permissions but do not let anyone change them, even if
-**Acceso efectivo** says that an administrator can.
+permissions of all of them. If their permissions differ, **Editar** asks first, and leaves them all the same.
 
 `icacls` does the same with commands, and can also reach everything inside a folder:
 
@@ -715,8 +713,30 @@ takeown /f folder /r /d y
   [User Account Control](#user-account-control).
 - If you lock yourself out of something, `takeown` from a console of an administrator gives it back to you,
   and `icacls /reset` leaves it as it was.
-- They cannot be changed in `C:\Windows`, `C:\Windows\System32`, `C:\Users`, `C:\ProgramData`, your own
-  folder and what windrost depends on, nor in USB sticks and other drives.
+- They cannot be changed in the few files that windrost itself depends on, such as `kernel32.dll`, nor in
+  USB sticks and other drives.
+
+### The folders of the system
+
+`C:\Windows`, `C:\Windows\System32`, `C:\Program Files` and `C:\Program Files (x86)` belong to
+`NT SERVICE\TrustedInstaller`, as in Windows. An administrator can put files in them, but has to take them before
+changing their permissions. In the window, write `Administrators` as the owner. With commands:
+
+```
+takeown /f C:\Windows /a
+icacls C:\Windows /grant Users:(OI)(CI)M
+```
+
+**This can leave windrost unusable, or let any program change the system.** To leave a folder as it was:
+
+```
+icacls C:\Windows /reset
+icacls C:\Windows /setowner "NT SERVICE\TrustedInstaller"
+```
+
+If you can no longer read `C:\Windows`, `C:\Windows\System32` or `C:\Program Files`, or change your own folder,
+restart: windrost gives that folder its original permissions back when it starts. It does not do so with what is
+inside if you changed it separately, for example with `icacls /t`.
 
 ## Services and scheduled tasks
 

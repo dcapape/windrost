@@ -452,9 +452,15 @@ pub fn open(owner: Window, object: &dyn Object) -> bool {
                 match save(object, &old, &new.borrow()) {
                     Ok(()) => return Some(1),
                     Err(code) => {
+                        const ACCESS_DENIED: u32 = 5;
+                        // An administrator can always take it.
+                        let advice = match code == ACCESS_DENIED && name.trim() == shown {
+                            true => "\r\n\r\nPrueba a poner Administrators como propietario.",
+                            false => "",
+                        };
                         let failed = object.failed().map(|name| format!("{name}\r\n"));
                         dialog.error(&format!(
-                            "No se pueden cambiar los permisos.\r\n{}{}",
+                            "No se pueden cambiar los permisos.\r\n{}{}{advice}",
                             failed.unwrap_or_default(),
                             system_error(code)
                         ));

@@ -5,7 +5,8 @@
 //!
 //! Where nobody has decided anything, the rules are those of `builtin`, which say with permissions
 //! what `security::may_change` does without looking at any list: that is all that is done as long as
-//! nobody has changed anything in the path, so it costs nothing.
+//! nobody has changed anything in the path, so it costs nothing. The exception is who can change the
+//! permissions of the folders of the installer, which does look at them.
 //!
 //! A file with several names has the same of its own in all of them, but may inherit something
 //! different in each one. Only what all of them allow can be done with it (see `Files::check`), so
@@ -113,8 +114,9 @@ fn parent(path: &str) -> &str {
 /// What a path has if nobody has decided anything: whether it inherits, and its own rules.
 fn builtin(path: &str, place: security::Place) -> (bool, Vec<u8>) {
     use access::{
-        ADMINISTRATORS, ALL, ALLOW, AUTHENTICATED, CREATOR_OWNER, EXECUTE, FILES, FOLDERS, MODIFY,
-        ONLY_INHERITED, PACKAGES, READ, RESTRICTED_PACKAGES, SYSTEM, USER, USERS,
+        ADMINISTRATORS, ALL, ALLOW, AUTHENTICATED, CREATOR_OWNER, EXECUTE, FILES, FOLDERS,
+        INSTALLER, MODIFY, ONLY_INHERITED, PACKAGES, READ, RESTRICTED_PACKAGES, SYSTEM, USER,
+        USERS,
     };
     use security::Place;
     const INSIDE: u8 = FILES | FOLDERS;
@@ -129,6 +131,18 @@ fn builtin(path: &str, place: security::Place) -> (bool, Vec<u8>) {
             (0, READ | EXECUTE, USERS),
             (0, READ | EXECUTE, PACKAGES),
             (0, READ | EXECUTE, RESTRICTED_PACKAGES),
+        ],
+        // The administrators can put things in them and change what is inside, but not who uses them.
+        Place::Installer => &[
+            (0, ALL, INSTALLER),
+            (FOLDERS | ONLY_INHERITED, ALL, INSTALLER),
+            (0, MODIFY, SYSTEM),
+            (ONLY_INSIDE, ALL, SYSTEM),
+            (0, MODIFY, ADMINISTRATORS),
+            (ONLY_INSIDE, ALL, ADMINISTRATORS),
+            (INSIDE, READ | EXECUTE, USERS),
+            (INSIDE, READ | EXECUTE, PACKAGES),
+            (INSIDE, READ | EXECUTE, RESTRICTED_PACKAGES),
         ],
         Place::System => &[
             (INSIDE, ALL, SYSTEM),
@@ -329,7 +343,47 @@ impl Permissions {
         } else {
             new.compact = data.len() as u64 / 2;
         }
+        new.rescue(volume);
         new
+    }
+
+    /// Windows does not start either if the user cannot read its folders, but it can be repaired from
+    /// another disk. Here, those that the programs of the user need get back what they had.
+    fn rescue(&mut self, volume: &mut Volume) {
+        const RUN: u32 = access::READ | access::EXECUTE;
+        const NEEDED: [(&str, u32); 4] = [
+            (r"\windows", RUN),
+            (r"\windows\system32", RUN),
+            (r"\program files", RUN),
+            (security::PROFILE, access::MODIFY),
+        ];
+        for (path, needed) in NEEDED {
+            let is_usable = |now: &Self| {
+                [("", true), ("\\file", false)]
+                    .iter()
+                    .all(|&(inside, is_folder)| {
+                        let path = alloc::format!("{path}{inside}");
+                        let granted = now.granted(&path, is_folder, integrity::MEDIUM, None);
+                        let needed = if is_folder {
+                            access::READ | access::EXECUTE
+                        } else {
+                            needed
+                        };
+                        granted & needed == needed
+                    })
+            };
+            if !self.has(path) || is_usable(self) {
+                continue;
+            }
+            println!("C:{path}: el usuario no podia usarla, y recupera sus permisos");
+            let mut body = Vec::new();
+            Own::default().write(&mut body);
+            let saved = record(SET, path, &body).and_then(|record| self.save(volume, &record));
+            if let Err(status) = saved {
+                println!("no se pueden guardar: {status:?}");
+            }
+            self.table.remove(path);
+        }
     }
 
     /// Does again the next change.
@@ -779,14 +833,18 @@ impl Permissions {
                 }
             }
         }
-        // If everything is as if nobody had decided anything, it is not kept.
+        // If everything is as if nobody had decided anything, it is not kept. This is also how the
+        // folders of the system get theirs back: with those of the root anyone could change them.
         let is_plain = matches!(&own.list, List::These(rules) if rules.is_empty())
             && !own.is_protected
-            && !own.is_exact
-            && [false, true].map(|is_folder| security::place(&path, is_folder))
-                == [security::Place::Common; 2];
+            && !own.is_exact;
         if is_plain {
             own.list = List::Unset;
+        }
+        let is_usual =
+            |is_folder| own.owner == security::owner_of(security::place(&path, is_folder), &path);
+        if is_usual(false) && is_usual(true) {
+            own.owner = Vec::new();
         }
         let mut body = Vec::new();
         own.write(&mut body);
