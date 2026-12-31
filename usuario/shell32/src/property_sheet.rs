@@ -8,7 +8,7 @@ use crate::operation::{DIRECTORY, REPARSE, full, split, within};
 use crate::text::*;
 use crate::wininet::dates::{FileTimeToSystemTime, SystemTime};
 use crate::words::StrFormatByteSizeW;
-use crate::{bin, link};
+use crate::{bin, link, security_page};
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
@@ -79,6 +79,8 @@ struct Details {
     size: [u32; 2],
 }
 
+type Procedure = unsafe extern "system" fn(u64, u32, u64, i64) -> i64;
+
 /// `PROPSHEETPAGEW`, the part that all versions have.
 #[repr(C)]
 pub struct Page {
@@ -88,10 +90,30 @@ pub struct Page {
     template: *const u32,
     icon: u64,
     title: *const u16,
-    procedure: unsafe extern "system" fn(u64, u32, u64, i64) -> i64,
-    parameter: u64,
+    procedure: Procedure,
+    pub parameter: u64,
     callback: u64,
     users: u64,
+}
+
+impl Page {
+    /// The template and the title have to last as long as the sheet.
+    fn new(template: &[u32], title: &[u16], procedure: Procedure, parameter: u64) -> Self {
+        const TEMPLATE_IN_MEMORY: u32 = 1;
+        const WITH_TITLE: u32 = 8;
+        Self {
+            size: size_of::<Self>() as u32,
+            flags: TEMPLATE_IN_MEMORY | WITH_TITLE,
+            instance: 0,
+            template: template.as_ptr(),
+            icon: 0,
+            title: title.as_ptr(),
+            procedure,
+            parameter,
+            callback: 0,
+            users: 0,
+        }
+    }
 }
 
 /// `PROPSHEETHEADERW`.
@@ -271,7 +293,7 @@ fn date_text(time: &Time) -> Vec<u16> {
     ))
 }
 
-fn set_text(dialog: u64, control: i32, text: &[u16]) {
+pub fn set_text(dialog: u64, control: i32, text: &[u16]) {
     // SAFETY: the text ends in a null.
     unsafe { SetDlgItemTextW(dialog, control, terminated(text).as_ptr()) };
 }
@@ -299,10 +321,11 @@ fn details(path: &[u16]) -> Option<Details> {
 
 // --- The page ---
 
-/// The controls, in dialog units, which follow the font.
+/// A control: its class, style, place in dialog units (which follow the font), number and text.
+pub type Control<'a> = (u16, u32, [u16; 4], i32, &'a str);
+
+/// The controls of the first page.
 fn template() -> Vec<u32> {
-    const CHILD: u32 = 0x5000_0000; // and visible
-    const FONT: u32 = 0x40;
     const BORDER: u32 = 0x80_0000;
     const TAB_STOP: u32 = 0x1_0000;
     const BUTTON: u16 = 0x80;
@@ -318,7 +341,7 @@ fn template() -> Vec<u32> {
     let line = |y| (STATIC, LINE, [8, y, 211, 1], NONE, "");
     let label = |y, text| (STATIC, 0, [8, y, 50, 10], NONE, text);
     let value = |y, id| (STATIC, ENDS_IN_DOTS, [60, y, 159, 10], id, "");
-    let controls: [(u16, u32, [u16; 4], i32, &str); 23] = [
+    let controls: [Control; 23] = [
         (STATIC, SHOWS_ICON, [8, 7, 21, 20], id::ICON, ""),
         (EDIT, FIELD | BORDER, [60, 10, 159, 14], id::NAME, ""),
         line(34),
@@ -349,6 +372,13 @@ fn template() -> Vec<u32> {
         (BUTTON, CHECK, [140, 159, 70, 12], id::HIDDEN, "Oculto"),
         line(178),
     ];
+    page_template(&controls)
+}
+
+/// `DLGTEMPLATE` of a page with those controls.
+pub fn page_template(controls: &[Control]) -> Vec<u32> {
+    const CHILD: u32 = 0x5000_0000; // and visible
+    const FONT: u32 = 0x40;
     let mut data: Vec<u16> = Vec::new();
     let style = CHILD | FONT;
     data.extend([style as u16, (style >> 16) as u16, 0, 0]);
@@ -356,7 +386,7 @@ fn template() -> Vec<u32> {
     data.extend([controls.len() as u16, 0, 0, 227, 200, 0, 0, 0]);
     data.push(8);
     data.extend(terminated(&wide("MS Shell Dlg")));
-    for (class, style, place, id, text) in controls {
+    for &(class, style, place, id, text) in controls {
         data.resize(data.len().next_multiple_of(2), 0);
         let style = style | CHILD;
         data.extend([style as u16, (style >> 16) as u16, 0, 0]);
@@ -374,7 +404,7 @@ fn template() -> Vec<u32> {
 
 const TIMER: u64 = 1;
 /// `DWLP_USER`: what each dialog stores.
-const OWN: i32 = 16;
+pub const OWN: i32 = 16;
 
 fn start(dialog: u64, state: &mut State) {
     const ICON_AND_KIND: u32 = 0x500;
@@ -530,32 +560,34 @@ unsafe extern "system" fn procedure(dialog: u64, message: u32, wparam: u64, lpar
 /// Shows the window and waits for it to close. It has a thread of its own, so whoever requests it
 /// carries on.
 unsafe extern "system" fn show(path: u64) -> u32 {
-    const TEMPLATE_IN_MEMORY: u32 = 1;
-    const WITH_TITLE: u32 = 8;
     const TITLE_WITH_PROPERTIES: u32 = 1;
     const PAGES_AS_DATA: u32 = 8;
     // SAFETY: it was handed over by `open`, and everything lives until it is closed.
     unsafe {
         let path = *Box::from_raw(path as *mut Vec<u16>);
         let caption = terminated(&own_name(&path));
+        // What is in the Recycle Bin and the drives without permissions do not have that page.
+        let mut security = security_page::State::new(&path).filter(|_| bin::about(&path).is_none());
         let mut state = State {
             path,
             attributes: 0,
             count: Count::default(),
         };
-        let (template, title) = (template(), terminated(&wide("General")));
-        let page = Page {
-            size: size_of::<Page>() as u32,
-            flags: TEMPLATE_IN_MEMORY | WITH_TITLE,
-            instance: 0,
-            template: template.as_ptr(),
-            icon: 0,
-            title: title.as_ptr(),
+        let (general, title) = (template(), terminated(&wide("General")));
+        let mut pages = Vec::from([Page::new(
+            &general,
+            &title,
             procedure,
-            parameter: &raw mut state as u64,
-            callback: 0,
-            users: 0,
-        };
+            &raw mut state as u64,
+        )]);
+        let (rules, title) = (
+            security_page::template(),
+            terminated(&wide(security_page::TITLE)),
+        );
+        if let Some(security) = &mut security {
+            let state = &raw mut *security as u64;
+            pages.push(Page::new(&rules, &title, security_page::procedure, state));
+        }
         PropertySheetW(&Sheet {
             size: size_of::<Sheet>() as u32,
             flags: TITLE_WITH_PROPERTIES | PAGES_AS_DATA,
@@ -563,9 +595,9 @@ unsafe extern "system" fn show(path: u64) -> u32 {
             instance: 0,
             icon: 0,
             caption: caption.as_ptr(),
-            count: 1,
+            count: pages.len() as u32,
             start: 0,
-            pages: &page,
+            pages: pages.as_ptr(),
             callback: 0,
             pictures: [0; 3],
         });
@@ -595,7 +627,7 @@ comun::numbered! {
     SHObjectProperties: SHObjectProperties = 178;
 }
 
-/// There is only one page, so it does not matter which one is requested first.
+/// It always opens on the first page, whichever one is requested.
 unsafe extern "system" fn SHObjectProperties(
     _window: u64,
     kind: u32,

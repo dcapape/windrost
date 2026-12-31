@@ -122,6 +122,8 @@ const SERVICES: &str = "services";
 const OTHER_TOOLS: [&str; 4] = ["curl", "tar-mios", "ntfind", "unix"];
 /// And the registry editor, which on Windows is not in `System32`.
 const EDITOR: &str = "regedit";
+/// The permissions of a file, which its properties open.
+const PERMISSIONS: &str = "permissions";
 /// The rules of the firewall.
 const FIREWALL: &str = "firewall";
 /// The fonts, one by one.
@@ -163,7 +165,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 185] = [
+const PROGRAMS: [(&str, &str); 186] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -235,6 +237,7 @@ const PROGRAMS: [(&str, &str); 185] = [
     ("ipconfig.exe", SYSTEM),
     ("regedit.exe", WINDOWS_FOLDER),
     ("firewall.exe", SYSTEM),
+    ("permissions.exe", SYSTEM),
     ("fontview.exe", SYSTEM),
     ("mmc.exe", SYSTEM),
     ("windrost-update.exe", SYSTEM),
@@ -1142,6 +1145,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         EDITOR,
         WIFI_SERVICE,
         FIREWALL,
+        PERMISSIONS,
         FONT_VIEWER,
         CONSOLE,
         UPDATE,
@@ -2147,7 +2151,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 164] = [
+const SCENARIOS: [Scenario; 165] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -4882,6 +4886,30 @@ const SCENARIOS: [Scenario; 164] = [
         network: false,
         keys: &[],
         expected: &["object permissions: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "file-permissions-window",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\file_permissions.exe window",
+        disk: true,
+        network: false,
+        // The page of the properties of a folder, of a file and of a folder that needs the rights of
+        // an administrator, which are asked for.
+        keys: &[
+            (
+                "security page 1: open",
+                "<esperar 1000><foto permisos-pagina><alt+e><esperar 4000><foto permisos-carpeta><alt+g><esperar 1000>Everyone<alt+m><foto permisos-regla><tab><tab><tab><intro><esperar 1000><alt+h><esperar 500><foto permisos-sin-heredar><intro>",
+            ),
+            (
+                "security page 2: open",
+                "<esperar 1000><alt+e><esperar 4000><alt+g><esperar 1000>Users<tab><abajo><alt+l><tab><intro><esperar 1000><foto permisos-archivo><tab><tab><tab><tab><intro>",
+            ),
+            (
+                "security page 3: open",
+                "<esperar 1000><foto permisos-escudo><alt+e><esperar 5000><foto permisos-administrador><izquierda><intro><esperar 5000><alt+g><esperar 1000>Everyone<alt+l><tab><intro><esperar 1000><tab><tab><tab><tab><intro>",
+            ),
+        ],
+        expected: &["file permissions window: 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
         name: "key-permissions-window",

@@ -246,7 +246,9 @@ behind them, and say so with the error that Windows gives in that case:
   `IFolderView2`) sorts and groups by any column, and programs can place it in their own windows with
   `ExplorerBrowser`. The columns are name, size, type and date.
 - Item properties (`IPropertyStore`) are limited to those columns, program versions and little else.
-- `SHObjectProperties` shows the properties of a file, folder or disk.
+- `SHObjectProperties` shows the properties of a file, folder or disk. The drives with permissions have the page
+  "Seguridad", without auditing nor effective access. It always opens on the first page, programs cannot add their
+  own, and there is no `aclui.dll`.
 - Change notifications (`SHChangeNotifyRegister`) report changes made on the disk by any program. What a
   program announces with `SHChangeNotify` only reaches its own windows.
 - The notification area belongs to the desktop: without it, `Shell_NotifyIconW` fails, as in Windows

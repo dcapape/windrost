@@ -2,13 +2,16 @@
 //! and trying to use the files with fewer rights. It changes permissions in the disk of the system,
 //! so it is only for windrost: it must never be among the ones that are compared with Windows.
 
+#[path = "../limited.rs"]
+mod limited;
+
 use std::ffi::c_void;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
-use std::time::Instant;
-use std::{env, fs, io};
+use std::time::{Duration, Instant};
+use std::{env, fs, io, thread};
 
 const FOLDER: &str = r"C:\Users\usuario\permissions";
 const SYSTEM_FOLDER: &str = r"C:\Program Files\Permissions";
@@ -88,6 +91,20 @@ unsafe extern "system" {
         exclude: *const c_void,
         reserved: *const c_void,
     ) -> i32;
+}
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn FindWindowW(class: *const u16, title: *const u16) -> usize;
+    fn FindWindowExW(parent: usize, after: usize, class: *const u16, title: *const u16) -> usize;
+    fn GetDlgItem(dialog: usize, id: i32) -> usize;
+    fn IsWindowEnabled(window: usize) -> i32;
+    fn SendMessageW(window: usize, message: u32, w: usize, l: isize) -> isize;
+}
+
+#[link(name = "shell32", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn SHObjectProperties(window: usize, kind: u32, name: *const u16, page: *const u16) -> i32;
 }
 
 static WRONG: AtomicU32 = AtomicU32::new(0);
@@ -239,15 +256,14 @@ fn defaults() {
     let expected =
         r"NT AUTHORITY\SYSTEM:(I)(F) BUILTIN\Administrators:(I)(F) WINDROST\usuario:(I)(F)";
     check("own, shown", shown(&own), expected.into());
-    let expected =
-        r"NT AUTHORITY\SYSTEM:(I)(F) BUILTIN\Administrators:(I)(F) BUILTIN\Users:(I)(RX)";
+    let expected = r"NT AUTHORITY\SYSTEM:(I)(F) BUILTIN\Administrators:(I)(F) BUILTIN\Users:(I)(RX) APPLICATION PACKAGE AUTHORITY\ALL APPLICATION PACKAGES:(I)(RX) APPLICATION PACKAGE AUTHORITY\ALL RESTRICTED APPLICATION PACKAGES:(I)(RX)";
     check("system, shown", shown(&system), expected.into());
     check("own, owner", text(&own, 1), "O:S-1-5-21-0-0-0-1000".into());
     check("system, owner", text(&system, 1), "O:BA".into());
     check(
         "windows, shown",
         shown(r"C:\Windows"),
-        r"NT AUTHORITY\SYSTEM:(OI)(CI)(F) BUILTIN\Administrators:(OI)(CI)(F) BUILTIN\Users:(OI)(CI)(RX)".into(),
+        r"NT AUTHORITY\SYSTEM:(OI)(CI)(F) BUILTIN\Administrators:(OI)(CI)(F) BUILTIN\Users:(OI)(CI)(RX) APPLICATION PACKAGE AUTHORITY\ALL APPLICATION PACKAGES:(OI)(CI)(RX) APPLICATION PACKAGE AUTHORITY\ALL RESTRICTED APPLICATION PACKAGES:(OI)(CI)(RX)".into(),
     );
 }
 
@@ -654,9 +670,209 @@ fn restart() -> bool {
     true
 }
 
+/// The page "Seguridad" of the properties of something, which this program has opened.
+struct Page {
+    sheet: usize,
+    page: usize,
+}
+
+impl Page {
+    const GROUPS: i32 = 203;
+
+    fn open(path: &str) -> Self {
+        const PATH: u32 = 2;
+        const SET_CURRENT: u32 = 0x465;
+        const GET_TABS: u32 = 0x474;
+        const COUNT_TABS: u32 = 0x1304;
+        let name = path.rsplit('\\').next().unwrap_or(path);
+        let title = wide(&format!("Propiedades: {name}"));
+        // SAFETY: the texts end in a null, and the windows are of this program.
+        unsafe {
+            SHObjectProperties(0, PATH, wide(path).as_ptr(), null());
+            let find = || FindWindowW(null(), title.as_ptr());
+            check("the properties open", wait(|| find() != 0), true);
+            let sheet = find();
+            let tabs = SendMessageW(sheet, GET_TABS, 0, 0) as usize;
+            check("its tabs", SendMessageW(tabs, COUNT_TABS, 0, 0), 2);
+            SendMessageW(sheet, SET_CURRENT, 1, 0);
+            let mut page = 0;
+            loop {
+                page = FindWindowExW(sheet, page, null(), null());
+                if page == 0 || GetDlgItem(page, Self::GROUPS) != 0 {
+                    return Self { sheet, page };
+                }
+            }
+        }
+    }
+
+    fn text(&self, message: u32, control: i32, at: usize) -> String {
+        let mut text = [0u16; 512];
+        // SAFETY: what is read is shorter.
+        let length = unsafe {
+            let control = GetDlgItem(self.page, control);
+            SendMessageW(control, message, at, text.as_mut_ptr() as isize)
+        };
+        String::from_utf16_lossy(&text[..length.max(0) as usize])
+    }
+
+    fn owner(&self) -> String {
+        const GET_TEXT: u32 = 0xD;
+        self.text(GET_TEXT, 202, 512)
+    }
+
+    /// Those that have some rule.
+    fn groups(&self) -> Vec<String> {
+        const COUNT: u32 = 0x18B;
+        const GET_TEXT: u32 = 0x189;
+        // SAFETY: it carries no pointers.
+        let count = unsafe { SendMessageW(GetDlgItem(self.page, Self::GROUPS), COUNT, 0, 0) };
+        let count = count.max(0) as usize;
+        (0..count)
+            .map(|at| self.text(GET_TEXT, Self::GROUPS, at))
+            .collect()
+    }
+
+    /// Chooses one, and says what is marked: each row allowed (`+`), denied (`-`) or not (`.`).
+    fn marks(&self, who: &str) -> String {
+        const CHOOSE: u32 = 0x186;
+        const COMMAND: u32 = 0x111;
+        const GET_CHECK: u32 = 0xF0;
+        let Some(at) = self.groups().iter().position(|one| one == who) else {
+            return "missing".into();
+        };
+        // SAFETY: they carry no pointers.
+        unsafe {
+            let list = GetDlgItem(self.page, Self::GROUPS);
+            SendMessageW(list, CHOOSE, at, 0);
+            let changed = 1 << 16 | Self::GROUPS as usize;
+            SendMessageW(self.page, COMMAND, changed, list as isize);
+            let is_marked = |id| SendMessageW(GetDlgItem(self.page, id), GET_CHECK, 0, 0) == 1;
+            let mark = |row| match (is_marked(210 + 2 * row), is_marked(211 + 2 * row)) {
+                (false, false) => '.',
+                (true, false) => '+',
+                (false, true) => '-',
+                (true, true) => '*',
+            };
+            (0..6).map(mark).collect()
+        }
+    }
+
+    /// Waits while whoever has the keyboard changes them.
+    fn wait_for_change(&self, step: u32) {
+        // SAFETY: it carries no pointers.
+        let is_free = || unsafe { IsWindowEnabled(self.sheet) != 0 };
+        println!("security page {step}: open");
+        check("the editor opens", wait(|| !is_free()), true);
+        check("and is closed", wait(is_free), true);
+        // It reads them again right after.
+        thread::sleep(Duration::from_millis(500));
+    }
+
+    fn close(self) {
+        const CLOSE: u32 = 0x10;
+        // SAFETY: it carries no pointers.
+        unsafe { SendMessageW(self.sheet, CLOSE, 0, 0) };
+    }
+}
+
+fn wait(is_done: impl Fn() -> bool) -> bool {
+    let start = Instant::now();
+    while !is_done() {
+        if start.elapsed() > Duration::from_secs(90) {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    true
+}
+
+/// The page of the properties, and the dialog that changes them with the keyboard. It runs without
+/// the rights of an administrator, like the desktop.
+fn pages() {
+    let page = Page::open(FOLDER);
+    check(
+        "whose the folder is",
+        page.owner(),
+        r"WINDROST\usuario".into(),
+    );
+    let shown = [r"WINDROST\usuario", r"BUILTIN\Users"].map(|who| page.marks(who));
+    println!("{:?} {shown:?}", page.groups());
+    check("the user can do everything", &shown[0][..5], "+++++");
+    page.wait_for_change(1);
+    check(
+        "everyone can modify",
+        page.marks("Everyone"),
+        ".++++.".into(),
+    );
+    page.close();
+
+    let page = Page::open(&at("note"));
+    check(
+        "the file inherits it",
+        page.marks("Everyone"),
+        ".++++.".into(),
+    );
+    page.wait_for_change(2);
+    let marks = page.marks(r"BUILTIN\Users");
+    check("the users cannot read", marks.get(3..4), Some("-"));
+    check("nor more than that", marks.get(4..), Some(".."));
+    page.close();
+
+    // Without the rights of an administrator it can be seen, and to change it they are asked for.
+    let page = Page::open(SYSTEM_FOLDER);
+    check("not yet", page.marks("Everyone"), "missing".into());
+    page.wait_for_change(3);
+    check("everyone can read", page.marks("Everyone"), "...+..".into());
+    page.close();
+}
+
+fn window() {
+    const LIST: u32 = 4;
+    clean();
+    fs::create_dir(FOLDER).unwrap();
+    fs::create_dir(SYSTEM_FOLDER).unwrap();
+    fs::write(at("note"), "text").unwrap();
+    WRONG.fetch_add(limited::run_as_user(), Relaxed);
+    let folder = text(FOLDER, LIST);
+    check(
+        "the folder no longer inherits",
+        folder.starts_with("D:P"),
+        true,
+    );
+    let rule = "(A;OICI;0x1301bf;;;WD)";
+    check("its new rule", folder.contains(rule), true);
+    println!("{folder}");
+    // Waiting for the file is not denied.
+    let note = text(&at("note"), LIST);
+    println!("{note}");
+    check(
+        "the one that denies",
+        note.contains("(D;;CCSWLORC;;;BU)"),
+        true,
+    );
+    check("and is seen", read(MEDIUM, &at("note")), DENIED);
+    let system = text(SYSTEM_FOLDER, LIST);
+    check(
+        "as an administrator",
+        system.contains("(A;OICI;FR;;;WD)"),
+        true,
+    );
+    println!("{system}");
+    clean();
+}
+
 fn main() -> ExitCode {
     let first = env::args().nth(1);
     match first.as_deref() {
+        Some("user") => {
+            pages();
+            return ExitCode::from(WRONG.load(Relaxed).min(99) as u8);
+        }
+        Some("window") => {
+            window();
+            println!("file permissions window: {} wrong", WRONG.load(Relaxed));
+            return ExitCode::SUCCESS;
+        }
         Some("restart") => {
             if !restart() {
                 return ExitCode::SUCCESS;

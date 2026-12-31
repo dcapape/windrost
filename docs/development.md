@@ -71,6 +71,7 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | `sevenzip/` | A library that reads and writes `.7z` files, for the manager and `tar.exe` |
 | `consola/` | Console window |
 | `regedit/` | Registry editor |
+| `permissions/` | `permissions.exe`, the dialog that changes the permissions of a file. The page "Seguridad" of the properties, in `shell32/src/security_page.rs`, only shows them and opens it, as an administrator if needed. The dialog is that of `regedit/`, in `rules.rs` |
 | `firewall/` | Rules of the firewall, that of windrost (`mios.rs`) or that of Windows (`windows.rs`). It shares `native.rs` and `form.rs` with `regedit/` |
 | `mmc/` | `mmc.exe`, the windows that `services.msc` and `taskschd.msc` open. It shares files with `regedit/` and `firewall/` |
 | `services/` | `services.exe`, the service manager, the task scheduler and the event log. It also locks the session (`session.rs`) and has the drivers loaded (`drivers.rs`). What the programs ask it is in `usuario/kernel32/src/services.rs`, and what is said between them, in `comun/src/service.rs` |
@@ -156,6 +157,7 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `event-log` | The event log, with `advapi32`, `wevtapi` and its commands |
 | `session` | Locking and unlocking the session, and who is told |
 | `permissions`, `permissions-restart` | The permissions of the files, with `icacls`, `takeown` and `advapi32` |
+| `file-permissions-window` | The page "Seguridad" of the properties of a file, and the dialog that it opens |
 | `object-permissions`, `key-permissions-window` | Those of the registry keys and of the tasks, and the window of `regedit` |
 | `network-folders` | Shared folders: the computer uses its own |
 | `firewall` | Rules of the firewall with `netsh` and with its window, only inside windrost |
