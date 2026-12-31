@@ -12,6 +12,7 @@ How to use windrost once it is running. To build and start it, see
 - [Registry](#registry)
 - [User Account Control](#user-account-control)
 - [Services and scheduled tasks](#services-and-scheduled-tasks)
+- [Shared folders of the network](#shared-folders-of-the-network)
 - [Disk](#disk)
 - [Time zone](#time-zone)
 - [Copying files over SSH](#copying-files-over-ssh)
@@ -154,7 +155,9 @@ return the same exit codes.
 | `systeminfo` | Show the system, the processor, the memory and the network cards |
 | `setx` | Save an environment variable for the programs that are opened later |
 | `sc`, `net start`, `net stop` | Create, start, stop and configure services; see [Services and scheduled tasks](#services-and-scheduled-tasks) |
-| `schtasks` | Programs that open on their own at a certain time or when the computer starts |
+| `schtasks` | Programs that open on their own at a certain time, when the computer starts or when something happens |
+| `net use`, `net share`, `net view` | The folders of other computers, and sharing yours; see [Shared folders](#shared-folders-of-the-network) |
+| `wevtutil`, `eventcreate` | Look at the event log, and write in it |
 | `icacls`, `takeown` | Show and change who can use a file, and make it yours; see [Permissions of files](#permissions-of-files) |
 | `rundll32`, `regsvr32` | Call a function of a DLL, and register one |
 | `sudo` | Do something with the rights of an administrator; see [User Account Control](#user-account-control) |
@@ -620,7 +623,7 @@ takeown /f folder /r /d y
 - If you lock yourself out of something, `takeown` from a console of an administrator gives it back to you,
   and `icacls /reset` leaves it as it was.
 - They cannot be changed in `C:\Windows`, `C:\Windows\System32`, `C:\Users`, `C:\ProgramData`, your own
-  folder and what mi-os depends on, nor in USB sticks and other drives.
+  folder and what windrost depends on, nor in USB sticks and other drives.
 
 ## Services and scheduled tasks
 
@@ -634,9 +637,12 @@ as and what is done if it fails. It can be looked at without being an administra
 offers to open again with [those rights](#user-account-control).
 
 `taskschd.msc`, or **Programador de tareas** in Start, shows the scheduled tasks: when each one starts, how
-the last time went and which programs it opens. **Crear tarea** makes one that opens a program once, every day,
-every week, at startup or when you log on. The panel on the right runs, ends, disables, exports and deletes the
-chosen one. To change when a task starts, use `schtasks /change`.
+the last time went and which programs it opens. **Crear tarea** makes one that opens a program at a time, at
+startup, when you log on, when the session is locked or when an event is written in the log. The panel on the right runs,
+ends, disables, exports and deletes the chosen one. **Propiedades** changes it, and shows its history. The folders
+are made and deleted there too.
+
+Win+L locks the session. There is no password: a key or a click unlocks it.
 
 | Command | What it does |
 |---|---|
@@ -645,10 +651,30 @@ chosen one. To change when a task starts, use `schtasks /change`.
 | `sudo sc create name binPath= "C:\folder\program.exe" start= auto` | Create one that starts with the computer |
 | `sudo sc delete name` | Delete it |
 | `schtasks /create /tn Copy /tr "C:\folder\copy.bat" /sc daily /st 21:00` | Open a program every day at nine in the evening |
+| `schtasks /create /tn Warn /tr "C:\folder\warn.bat" /sc onevent /ec System /mo "*[System[EventID=7000]]"` | Open a program when a service does not start |
+| `wevtutil qe System /c:5 /rd:true /f:text` | The last five things that have happened |
+| `sudo sc create name type= kernel binPath= C:\folder\driver.sys`, `sudo sc start name` | Load a Windows driver. Only those that are software work, and one that fails stops the computer: see [Compatibility](compatibility.md#system-limitations) |
 | `schtasks /query`, `schtasks /run /tn Copy`, `schtasks /delete /tn Copy` | Show the tasks, run one now and delete it |
 
 A task that needs the rights of an administrator, or that opens when the computer starts, can only be created
 by one: put `sudo` in front.
+
+## Shared folders of the network
+
+| Command | What it does |
+|---|---|
+| `net view \\computer` | What another computer shares |
+| `net use z: \\computer\folder * /user:name` | Use one of its folders as the drive `Z:`. The `*` asks for the password |
+| `net use z: \\computer\folder * /user:name /savecred /persistent:yes` | The same, and the drive is there again after a restart |
+| `net use`, `net use z: /delete` | Show the ones in use, and stop using one |
+| `sudo net share Photos=C:\folder` | Share a folder of yours. With `/grant:Everyone,read` it can only be read |
+| `net share`, `sudo net share Photos /delete` | Show those that you share, and stop sharing one |
+
+- To share folders, you need a password that the other computers will ask for: `sudo net user usuario *`.
+  It is only for that. When sharing the first one, the firewall gets a rule that lets in the computers that are
+  near, unless there is already another one for port 445.
+- The other computer is written with its address, or with its name if the network knows it.
+- Paths such as `\\computer\folder` can also be used directly, once `net use` has given the password.
 
 ## Disk
 

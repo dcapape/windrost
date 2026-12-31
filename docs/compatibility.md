@@ -34,8 +34,8 @@ behind them, and say so with the error that Windows gives in that case:
   `dinput8` and `newdev` (drivers).
 - Sound, video and graphics: `dcomp`, `dxva2`, `msacm32`, `msvfw32`, `avifil32` and `avicap32`
   (cameras).
-- Network: `mpr` (shared folders), `wldap32`, `httpapi`, `fwpuclnt`, `ndfapi` and `nci`.
-- Services: `wevtapi` and `tdh` (event log), `cldapi` (files in the cloud), `ktmw32` (transactions),
+- Network: `wldap32`, `httpapi`, `fwpuclnt`, `ndfapi` and `nci`.
+- Services: `tdh` (the format of ETW events), `cldapi` (files in the cloud), `ktmw32` (transactions),
   `rstrtmgr`, `dbgeng` and `sas`.
 - Windows that windrost does not draw yet: `credui` (asking for a password), `cryptui` (certificates)
   and `oledlg` (inserting objects).
@@ -45,10 +45,10 @@ behind them, and say so with the error that Windows gives in that case:
 ### System
 
 **`advapi32`**
-- There is no credential store (`CredWriteW` fails) and no event log. ETW events are
-  accepted, but nothing listens to them.
+- There is no credential store (`CredWriteW` fails). ETW events are accepted, but nothing listens to
+  them. The [event log](#system-limitations) is there, with its functions of before and since Windows Vista.
 - Services and permissions work, with the limits in [System limitations](#system-limitations).
-- `NotifyServiceStatusChange` and `SetServiceObjectSecurity` fail, and so do the functions for whole trees
+- `NotifyServiceStatusChange` fails, and so do the functions for whole trees
   (`TreeSetNamedSecurityInfo`). There are no privileges: `AdjustTokenPrivileges` says that none was given.
 - The old cryptography functions (`Crypt*`) provide hashes and random numbers, but no keys.
 - Loading or saving part of the registry as a file (`RegLoadKeyW`, `RegSaveKeyW`) and
@@ -286,8 +286,11 @@ behind them, and say so with the error that Windows gives in that case:
 - There is no automatic detection and no configuration scripts: `WinHttpGetProxyForUrl` finds none.
 
 **`mpr`**
-- No drive is connected to a shared folder, and none can be: `WNetGetConnection` says that each
-  drive belongs to this computer, and `WNetAddConnection` that nobody handles that path.
+- Drives are connected to the shared folders of other computers, and can be remembered. There are no
+  printers, windows to choose a folder nor packed credentials (`WNetAddConnection4`).
+  [Shared folders](#system-limitations) has the rest of the limits.
+- `netapi32` shares and lists folders, but does not say who is connected to them nor what they have open
+  (`NetSessionEnum`, `NetFileEnum`).
 
 **`crypt32`, `bcrypt` and `wintrust`**
 - Server certificates are validated against Mozilla's root certificates and those added to the `ROOT`
@@ -621,13 +624,18 @@ The [README](../README.md#application-compatibility) has the summary of results.
   - What a file inherits is worked out each time. A change in a folder reaches everything inside at once, and a
     file that is moved takes what its new folder gives.
   - Those of the main folders (`C:\Windows`, `C:\Windows\System32`, `C:\Users`, `C:\ProgramData` and that of the
-    user) and those of the files that mi-os depends on cannot be changed.
+    user) and those of the files that windrost depends on cannot be changed.
   - A file with several names (hard links) can only be used as all of them allow, because each one inherits from
     its own folder. On Windows, what it has is the same with any name.
   - The programs of the system get around them, and an administrator can always make something theirs.
   - There are no audit lists, nor rules with conditions or for a type of object. The other drives have no
-    permissions, and the registry, the services, the tasks and the other objects have none that can be changed.
+    permissions, and those of processes, events, pipes and the like cannot be changed.
   - Another system that opens the disk does not see them.
+- The keys of the registry have an owner and permissions too, which are changed in `regedit` or with
+  `RegSetKeySecurity` and `SetNamedSecurityInfo`. A key inherits from the one above, worked out each time.
+  - Writing is checked by `regserver.exe`, which no program gets around. **Reading is only refused by the
+    library**: a program that reads the file of the registry on its own sees everything.
+  - There are no audit lists.
 - Programs do have integrity levels, as on Windows, and the kernel enforces them. The desktop and what it
   opens run at the medium level, and the high one, that of an administrator, has to be asked for with
   [User Account Control](user-guide.md#user-account-control). What a program opens inherits its level.
@@ -677,18 +685,70 @@ The [README](../README.md#application-compatibility) has the summary of results.
     a group are ignored.
   - Each one says who can use it, and `services.exe` enforces it: `sc sdshow` and `sc sdset`. It looks at it in
     each request, and not only when the service is opened. There are no audit lists. The permissions of the manager
-    itself, of the tasks and of the registry keys cannot be changed.
-  - There are no drivers.
+    itself cannot be changed.
   - A service can open windows on the desktop, which on Windows are not seen.
 - The task scheduler is part of it. Tasks are kept in `C:\Windows\System32\Tasks`, in the format of Windows, and
   can be made with `schtasks` or with the objects of `taskschd.dll`.
-  - They start at a time, at startup, at logon, when they are registered or when the computer is idle, but not
-    with an event of the log or a change of session.
+  - They start at a time, at startup, at logon, when they are registered, when the computer is idle, with an event
+    of the log, whose values can be passed to the program, or with a change of session. There is only one
+    session, so of those changes only locking and unlocking it happen.
+  - Each task and each folder says who can see it, run it, change it and delete it. It is changed with the
+    objects of `taskschd.dll` (`SetSecurityDescriptor`): the window does not show it.
+  - What happens to them is in the log `Microsoft-Windows-TaskScheduler/Operational`, which is their history.
   - They open programs. They do not call COM objects, send mail or show messages. `WakeToRun` does nothing.
   - Scripts can use the objects by name, from `Schedule.Service`, but these do not describe their types
-    (`ITypeInfo`), and the numbers of their members are not those of Windows. `mstask.dll` is not there.
-- `mmc.exe` only has two consoles: `services.msc` and `taskschd.msc`. The one of the tasks creates simple ones,
-  imports and exports them, but does not change those that exist, make folders or show their history.
+    (`ITypeInfo`), and the numbers of their members are not those of Windows.
+  - `mstask.dll` has the objects of before Windows Vista (`ITaskScheduler`, `ITask`, `ITaskTrigger`), but not the
+    pages of the properties: `EditWorkItem` opens the window of the tasks.
+- `mmc.exe` only has two consoles: `services.msc` and `taskschd.msc`. The one of the tasks creates them,
+  changes them, imports and exports them, makes and deletes folders and shows the history of each one.
+
+**Event log**
+- `services.exe` keeps it, in `C:\Windows\System32\winevt\Logs`. The programs use it with `advapi32` or with
+  `wevtapi`, which has XPath queries, subscriptions and bookmarks, and there are `wevtutil` and `eventcreate`.
+- The files are **not** in the format of Windows (`.evtx`), and those of Windows cannot be opened. `wevtutil epl`
+  writes them as XML, and `BackupEventLog`, as `.evt`.
+- windrost writes in it when it is turned on and off, what happens to the services and to the tasks, and when a
+  log is cleared. Almost nothing else does: the log of security has no logons or audits.
+- The events of a manifest have no text of their own, the logs of other computers cannot be read, and there is no
+  window (`eventvwr`).
+
+**Shared folders**
+- `lanman.exe` uses the folders of other computers and shares those of this one, with SMB 2 and 3. It is the
+  services `LanmanWorkstation` and `LanmanServer`. The folders have a letter, or are named with
+  `\\computer\folder`, and programs can be opened from them.
+- The other computer is reached by its address, or by a name that the DNS or NetBIOS knows. Computers are not
+  found by themselves (WS-Discovery, mDNS), nor does this one announce its name.
+- Nothing is sent to another computer without having said which user and password to use.
+- To share, there has to be a password (`net user usuario password`). The first shared folder adds a rule to the
+  firewall, only for the computers that are near. Whoever
+  comes in has the rights of an ordinary program. There are no `C$` or `ADMIN$`, a limit of users, printers, nor a
+  list of who is connected.
+- When another computer deletes a file, an empty hidden folder, `.smb-deleted`, can stay in the shared one.
+- A remembered drive appears as disconnected after a restart, until it is used. It needs the password to have
+  been kept with `/savecred`.
+- It has been tested against itself and against Samba, never against a real Windows.
+
+**Windows drivers**
+- The kernel loads 64-bit `.sys` files: a service of kind `kernel` or `filesys`, with `sc create name type= kernel`,
+  `CreateService` or `NtLoadDriver`. Those with `boot`, `system` or `auto` start are loaded when windrost starts,
+  before the other services.
+- They have some 330 functions of `ntoskrnl.exe`, those that Microsoft documents for a driver that is only software:
+  devices and requests, also in layers, cancellation, events and the other waits, timers, DPC, threads, memory, files, the
+  registry, texts and exceptions. The programs use them with `CreateFile`, `ReadFile`, `WriteFile` and
+  `DeviceIoControl`, also asynchronously.
+- **None of a device works.** There is no Plug and Play, `INF` files, interrupts, DMA, ports, KMDF (`wdf01000`),
+  minifilters (`fltmgr`), network (`ndis`) or display drivers.
+- One that asks for a function that is not there is not loaded, and the kernel says which on the console. So
+  antivirus, anti-cheat and virtualization drivers do not load.
+- The memory of a program that is given to a driver is copied when the request starts and ends: neither sees what
+  the other changes in between. A driver cannot put its memory in a program.
+- A driver that is a file system or a disk is loaded, but windrost does not use what is in it. The requests of a file
+  system (`FSCTL_*`) do not reach the drivers.
+- Neither the signature is checked nor the order of the groups followed. What `DbgPrint` says goes to the
+  serial port. The local time of the kernel is UTC.
+- **A driver can do anything, and one that fails stops the system**, which says which one it was. If it starts with the
+  computer, it will do so each time, and there is no safe mode: only load those that you trust.
 
 **Consoles**
 - Console windows have no menu of their own and a fixed font size.

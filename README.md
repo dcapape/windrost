@@ -45,8 +45,13 @@ UEFI and is developed and tested on VirtualBox.
   manager, settings, text editor, registry editor, video and music player and an early web browser.
 - **The Windows command line.** `cmd` with its `.bat` files, and commands such as `robocopy`, `findstr`,
   `tar`, `certutil`, `netsh`, `netstat` and `curl`, with the usual options. The Unix ones are there too.
-- **Services, scheduled tasks and file permissions.** With `sc`, `schtasks` and `icacls`, and with the
-  windows of the services (`services.msc`) and the tasks (`taskschd.msc`).
+- **Services, scheduled tasks and permissions.** With `sc`, `schtasks` and `icacls`, and with the
+  windows of the services (`services.msc`) and the tasks (`taskschd.msc`). There is an event log, and
+  registry keys have permissions too.
+- **Shared folders.** `net use` and `net share` use the folders of other computers and share yours, with
+  SMB 2 and 3.
+- **Windows drivers, those that are only software.** The kernel loads `.sys` files as services, but not
+  those of hardware.
 - **User Account Control and a firewall.** Programs cannot change the system without asking you first, in a
   window that no program can answer, and nothing comes in from the network without a rule.
 - **Private keys that programs cannot take.** Only a guardian reads them. It asks before a program uses the
@@ -173,7 +178,9 @@ missing.
 |---|---|---|
 | **System** | | |
 | `ntdll` | System calls, DLL loader, heap, thread synchronization, exceptions | |
-| `kernel32` | Processes, threads, files, memory, consoles, the registry | `kernelbase`, `advapi32`, `userenv`, `bcryptprimitives`, `psapi`, `pdh`, `powrprof`, `setupapi`, `cfgmgr32`, `netapi32`, `authz`, `avrt`, `cryptsp`, `imagehlp`, `normaliz`, `dbghelp`, `lz32`, `wtsapi32`, `hid`¹, `winusb`¹, `bluetoothapis`, `bthprops.cpl`, `winscard`¹, `winbio`¹, `tbs`¹, `newdev`¹, `credui`¹, `mpr`¹, `httpapi`¹, `fwpuclnt`¹, `ndfapi`¹, `nci`¹, `wevtapi`¹, `tdh`¹, `cldapi`¹, `ktmw32`¹, `rstrtmgr`¹, `dbgeng`¹, `sas`¹ |
+| `kernel32` | Processes, threads, files, memory, consoles, the registry | `kernelbase`, `advapi32`, `userenv`, `bcryptprimitives`, `psapi`, `pdh`, `powrprof`, `setupapi`, `cfgmgr32`, `netapi32`, `authz`, `avrt`, `cryptsp`, `imagehlp`, `normaliz`, `dbghelp`, `lz32`, `wtsapi32`, `hid`¹, `winusb`¹, `bluetoothapis`, `bthprops.cpl`, `winscard`¹, `winbio`¹, `tbs`¹, `newdev`¹, `credui`¹, `mpr`, `httpapi`¹, `fwpuclnt`¹, `ndfapi`¹, `nci`¹, `tdh`¹, `cldapi`¹, `ktmw32`¹, `rstrtmgr`¹, `dbgeng`¹, `sas`¹ |
+| `wevtapi` | The event log: queries, subscriptions and bookmarks | |
+| `taskschd`, `mstask` | The scheduled tasks, for the programs | |
 | `rpcrt4` | Unique identifiers (UUID) and the addresses of remote services; calls always fail | |
 | `version` | The version information of programs and DLLs | |
 | **C and C++ runtime** | | |
@@ -298,7 +305,10 @@ Registry tests run only inside windrost, never on the host. [CLAUDE.md](CLAUDE.m
   for those of Intel from the 7260 to the AX211. Of the real ones, only an MT7922 has been tried: it finds
   networks, but nobody has come into one with it yet. Everything else is there, with WPA2 and WPA3, and
   is tested with a made-up card.
-- **Services:** there are no drivers.
+- **Windows drivers:** only those that are software. None of a device works: there are no Plug and Play,
+  interrupts, KMDF or minifilters. A driver that fails stops the whole system, as on Windows.
+- **Shared folders:** only files, not printers. The computers of the network are not found by themselves:
+  their name or address has to be known.
 - **Programs:** only 64-bit ones. Direct3D 12 stops at feature level 11_1.
 - **Network:** the firewall has no profiles for each kind of network, and IPv6 has not been tested on a
   real network.
