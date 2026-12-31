@@ -1,7 +1,9 @@
-//! The scheduled tasks: what `services.exe`, which runs them, `schtasks` and `taskschd.dll` share.
+//! The scheduled tasks: what `services.exe`, which runs them, `schtasks`,
+//! `taskschd.dll` and `mstask.dll` share.
 
 pub mod definition;
 pub mod time;
+pub mod words;
 pub mod xml;
 
 use crate::manager::{Answer, Parts, Reader, ask};

@@ -12,7 +12,7 @@ use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 const FACTORY: u128 = interface(1);
 
 /// Each class and the DLL that makes it, which is the same as in Windows except for gestures.
-const CLASSES: [(u128, &CStr); 27] = [
+const CLASSES: [(u128, &CStr); 29] = [
     // Shortcuts.
     (0x00021401_0000_0000_C000_000000000046, c"shell32.dll"),
     // The image of what is being dragged.
@@ -51,6 +51,9 @@ const CLASSES: [(u128, &CStr); 27] = [
     (0x6A93130E_1D53_41D1_A9CF_E758800BB179, c"xaudio2_9.dll"),
     // The scheduled tasks.
     (0x0F87369F_A4E5_4CFC_BD3E_73E6154572DD, c"taskschd.dll"),
+    // And as they were before Windows Vista.
+    (0x148BD52A_A2AB_11CE_B11F_00AA00530503, c"mstask.dll"),
+    (0x148BD520_A2AB_11CE_B11F_00AA00530503, c"mstask.dll"),
     // The open and save dialogs.
     (0xDC1C5A9C_E88A_4DDE_A5A1_60F82A20AEF7, c"comdlg32.dll"),
     (0xC0B4E2F3_BA21_4773_8DBA_335EC946EB8B, c"comdlg32.dll"),

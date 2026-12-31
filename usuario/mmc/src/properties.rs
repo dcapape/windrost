@@ -11,13 +11,13 @@ use ordenes::either;
 use ordenes::services::{Answer, Change, Configuration, Failures, Manager, Service, Status};
 use std::cell::Cell;
 
-const COMBO: u16 = 0x85;
-const LIST: u16 = 0x83;
-const DROP_DOWN: u32 = ws::TAB_STOP | ws::VSCROLL | 3;
-const ADD_STRING: u32 = 0x143;
-const GET_CHOSEN: u32 = 0x147;
-const SET_CHOSEN: u32 = 0x14E;
-const LIST_ADD: u32 = 0x180;
+pub const COMBO: u16 = 0x85;
+pub const LIST: u16 = 0x83;
+pub const DROP_DOWN: u32 = ws::TAB_STOP | ws::VSCROLL | 3;
+pub const ADD_STRING: u32 = 0x143;
+pub const GET_CHOSEN: u32 = 0x147;
+pub const SET_CHOSEN: u32 = 0x14E;
+pub const LIST_ADD: u32 = 0x180;
 
 const TABS: u16 = 50;
 const APPLY: u16 = 51;
@@ -98,7 +98,7 @@ fn status(name: &str) -> Answer<Status> {
     open_service(name, right::QUERY_STATUS)?.1.status()
 }
 
-fn text(id: u16, text: &str, area: [i16; 4]) -> Item<'_> {
+pub fn text(id: u16, text: &str, area: [i16; 4]) -> Item<'_> {
     item(STATIC, 0, id, text, area)
 }
 
@@ -286,11 +286,11 @@ fn dependencies() -> Vec<Item<'static>> {
     ]
 }
 
-fn chosen(dialog: Window, id: u16) -> usize {
+pub fn chosen(dialog: Window, id: u16) -> usize {
     dialog.item(id).send(GET_CHOSEN, 0, 0).max(0) as usize
 }
 
-fn put_choices<'a>(list: Window, names: impl Iterator<Item = &'a str>, at: usize) {
+pub fn put_choices<'a>(list: Window, names: impl Iterator<Item = &'a str>, at: usize) {
     for name in names {
         let name = ordenes::registry::wide(name);
         list.send(ADD_STRING, 0, name.as_ptr() as isize);
@@ -299,7 +299,7 @@ fn put_choices<'a>(list: Window, names: impl Iterator<Item = &'a str>, at: usize
 }
 
 /// Shows only one of the pages.
-fn show_page(dialog: Window, pages: &[Vec<u16>], at: usize) {
+pub fn show_page(dialog: Window, pages: &[Vec<u16>], at: usize) {
     for (page, ids) in pages.iter().enumerate() {
         for id in ids {
             set_visible(dialog.item(*id), page == at);

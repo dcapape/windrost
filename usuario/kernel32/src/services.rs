@@ -16,7 +16,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use comun::access;
 use comun::keeper;
-use comun::nt::integrity;
+use comun::nt::{SESSION, integrity};
 use comun::service::{self as wire, operation, order, right};
 use comun::user::Lock;
 use core::ffi::c_void;
@@ -29,7 +29,7 @@ const EXCEPTION_IN_SERVICE: u32 = 1064;
 const SERVICE_NOT_IN_PROGRAM: u32 = 1083;
 const CALL_NOT_IMPLEMENTED: u32 = 120;
 
-fn ask(what: u64, parts: Parts) -> Result<Vec<u8>> {
+pub fn ask(what: u64, parts: Parts) -> Result<Vec<u8>> {
     let request = Parts::default().number(what);
     service::ask(keeper::MANAGER, Parts([request.0, parts.0].concat()))
 }
@@ -1108,7 +1108,13 @@ unsafe fn open_main(function: *const c_void, texts: &[Vec<u16>], is_ansi: bool) 
 }
 
 /// Calls the function of a service, and returns what it says.
-fn call_handler(name: &[u16], code: u32) -> u32 {
+fn call_handler(name: &[u16], code: u32, event: u32) -> u32 {
+    /// `WTSSESSION_NOTIFICATION`: its size and the session.
+    static NOTICE: [u32; 2] = [8, SESSION];
+    let data = match code {
+        wire::SESSION_CHANGE => &raw const NOTICE as u64,
+        _ => 0,
+    };
     let handlers = HANDLERS.lock();
     let found = handlers.iter().find(|handler| is_same(&handler.name, name));
     let found = found.map(|one| (one.function, one.context, one.is_extended));
@@ -1117,7 +1123,7 @@ fn call_handler(name: &[u16], code: u32) -> u32 {
         // SAFETY: it is the function that the program has given for this.
         Some((function, context, true)) => unsafe {
             type Extended = unsafe extern "system" fn(u32, u32, u64, u64) -> u32;
-            core::mem::transmute::<u64, Extended>(function)(code, 0, 0, context)
+            core::mem::transmute::<u64, Extended>(function)(code, event, data, context)
         },
         // SAFETY: the same.
         Some((function, _, false)) => unsafe {
@@ -1185,7 +1191,10 @@ unsafe fn dispatch(table: *const TableEntry, is_ansi: bool) -> Result {
                     },
                 }
             }
-            _ => call_handler(&name, found.number()? as u32),
+            _ => {
+                let code = found.number()? as u32;
+                call_handler(&name, code, found.number()? as u32)
+            }
         };
         done = Parts::default().number(ticket).number(result as u64);
     }

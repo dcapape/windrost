@@ -4,8 +4,9 @@ use crate::icons;
 use crate::rows::{Cell, Row, Thing};
 use ordenes::either;
 use ordenes::manager::Answer;
-use ordenes::tasks::definition::{Event, Task, Trigger};
-use ordenes::tasks::time::{Days, date_of, parts, week_day};
+use ordenes::tasks::definition::Task;
+use ordenes::tasks::time::{date_of, week_day};
+pub use ordenes::tasks::words::{date_text, trigger_text};
 use ordenes::tasks::{self, HAS_NOT_RUN, IS_RUNNING, Status, state};
 
 #[derive(Clone, PartialEq)]
@@ -65,16 +66,6 @@ pub fn state_text(state: u32) -> &'static str {
     }
 }
 
-/// A date, as `31/12/2026 09:30:00` or `12/31/2026 09:30:00`.
-pub fn date_text(date: i64) -> String {
-    let [year, month, day, hour, minute, second] = parts(date);
-    let time = format!("{hour:02}:{minute:02}:{second:02}");
-    either!(
-        format!("{day:02}/{month:02}/{year} {time}"),
-        format!("{month:02}/{day:02}/{year} {time}")
-    )
-}
-
 pub fn result_text(result: u32) -> String {
     let text = match result {
         0 => either!(
@@ -98,6 +89,7 @@ pub fn result_text(result: u32) -> String {
 pub fn words(code: u32) -> String {
     const NOT_FOUND: u32 = 2;
     const EXISTS: u32 = 183;
+    const NOT_EMPTY: u32 = 145;
     let text = match code & 0xFFFF {
         _ if code == tasks::MALFORMED || code == tasks::UNEXPECTED => either!(
             "La definición de la tarea no es correcta.",
@@ -111,6 +103,10 @@ pub fn words(code: u32) -> String {
             "Access is denied. It may take opening the window as an administrator."
         ),
         NOT_FOUND => either!("La tarea ya no existe.", "The task no longer exists."),
+        NOT_EMPTY => either!(
+            "La carpeta no está vacía: elimina antes lo que tiene.",
+            "The folder is not empty: delete what it has first."
+        ),
         EXISTS => either!(
             "Ya hay una tarea con ese nombre.",
             "There is already a task with that name."
@@ -119,204 +115,6 @@ pub fn words(code: u32) -> String {
         _ => return std::io::Error::from_raw_os_error(code as i32).to_string(),
     };
     text.into()
-}
-
-fn chosen(mask: u32, names: &[&str]) -> String {
-    let names = names.iter().enumerate();
-    let names = names.filter(|(at, _)| mask >> at & 1 != 0);
-    names.map(|(_, name)| *name).collect::<Vec<_>>().join(", ")
-}
-
-/// Sunday is the first one.
-fn week() -> [&'static str; 7] {
-    either!(
-        [
-            "domingo",
-            "lunes",
-            "martes",
-            "miércoles",
-            "jueves",
-            "viernes",
-            "sábado"
-        ],
-        [
-            "Sunday",
-            "Monday",
-            "Tuesday",
-            "Wednesday",
-            "Thursday",
-            "Friday",
-            "Saturday"
-        ]
-    )
-}
-
-fn months(mask: u32) -> String {
-    let names = either!(
-        [
-            "enero",
-            "febrero",
-            "marzo",
-            "abril",
-            "mayo",
-            "junio",
-            "julio",
-            "agosto",
-            "septiembre",
-            "octubre",
-            "noviembre",
-            "diciembre"
-        ],
-        [
-            "January",
-            "February",
-            "March",
-            "April",
-            "May",
-            "June",
-            "July",
-            "August",
-            "September",
-            "October",
-            "November",
-            "December"
-        ]
-    );
-    match mask {
-        0xFFF => either!("todos los meses", "every month").into(),
-        mask => chosen(mask, &names),
-    }
-}
-
-fn of_days(days: &Days) -> String {
-    match days {
-        Days::Every(1) => either!("todos los días", "every day").into(),
-        Days::Every(count) => either!(format!("cada {count} días"), format!("every {count} days")),
-        Days::Weeks { interval, days } => {
-            let days = chosen(*days, &week());
-            match interval {
-                1 => either!(
-                    format!("cada semana: {days}"),
-                    format!("every week: {days}")
-                ),
-                count => either!(
-                    format!("cada {count} semanas: {days}"),
-                    format!("every {count} weeks: {days}")
-                ),
-            }
-        }
-        Days::Month { months: own, days } => {
-            let numbers = (0..31).filter(|at| days >> at & 1 != 0);
-            let mut numbers: Vec<String> = numbers.map(|at: u32| (at + 1).to_string()).collect();
-            if days >> 31 != 0 {
-                numbers.push(either!("el último", "the last one").into());
-            }
-            let (months, days) = (months(*own), numbers.join(", "));
-            either!(
-                format!("{months}, los días {days}"),
-                format!("{months}, on days {days}")
-            )
-        }
-        Days::MonthWeek {
-            months: own,
-            weeks,
-            days,
-        } => {
-            let names = either!(
-                ["primero", "segundo", "tercero", "cuarto", "último"],
-                ["first", "second", "third", "fourth", "last"]
-            );
-            let (months, weeks) = (months(*own), chosen(*weeks, &names));
-            format!("{months}, {weeks} {}", chosen(*days, &week()))
-        }
-    }
-}
-
-fn span_text(seconds: i64) -> String {
-    let of = |count: i64, one: &str, many: &str| match count {
-        0 => None,
-        1 => Some(format!("1 {one}")),
-        count => Some(format!("{count} {many}")),
-    };
-    let all = [
-        of(
-            seconds / 86400,
-            either!("día", "day"),
-            either!("días", "days"),
-        ),
-        of(
-            seconds / 3600 % 24,
-            either!("hora", "hour"),
-            either!("horas", "hours"),
-        ),
-        of(
-            seconds / 60 % 60,
-            either!("minuto", "minute"),
-            either!("minutos", "minutes"),
-        ),
-        of(
-            seconds % 60,
-            either!("segundo", "second"),
-            either!("segundos", "seconds"),
-        ),
-    ];
-    let all: Vec<String> = all.into_iter().flatten().collect();
-    all.join(" ")
-}
-
-/// When a trigger starts the task.
-pub fn trigger_text(trigger: &Trigger) -> String {
-    let start = trigger.start.unwrap_or(0);
-    let [_, _, _, hour, minute, _] = parts(start);
-    let mut text = match &trigger.event {
-        Event::Time => either!(
-            format!("Una vez, el {}", date_text(start)),
-            format!("Once, at {}", date_text(start))
-        ),
-        Event::Calendar(days) => {
-            let days = of_days(days);
-            either!(
-                format!("A las {hour:02}:{minute:02}, {days}"),
-                format!("At {hour:02}:{minute:02}, {days}")
-            )
-        }
-        Event::Boot => either!("Al arrancar el equipo", "At system startup").into(),
-        Event::Logon if trigger.user.is_empty() => {
-            either!("Cuando entre cualquier usuario", "At log on of any user").into()
-        }
-        Event::Logon => {
-            let own = std::env::var("USERNAME").unwrap_or_default();
-            let user = match trigger.user == ordenes::tasks::user_sid() {
-                true => &own,
-                false => &trigger.user,
-            };
-            either!(
-                format!("Cuando entre {user}"),
-                format!("At log on of {user}")
-            )
-        }
-        Event::Idle => either!("Cuando nadie use el equipo", "When the computer is idle").into(),
-        Event::Registration => either!(
-            "Al crear o cambiar la tarea",
-            "When the task is created or changed"
-        )
-        .into(),
-    };
-    if trigger.repetition.interval > 0 {
-        let every = span_text(trigger.repetition.interval);
-        text += &either!(
-            format!("; se repite cada {every}"),
-            format!("; repeats every {every}")
-        );
-        if let Some(duration) = trigger.repetition.duration {
-            let duration = span_text(duration);
-            text += &either!(format!(" durante {duration}"), format!(" for {duration}"));
-        }
-    }
-    if !trigger.is_enabled {
-        text += either!(" (deshabilitado)", " (disabled)");
-    }
-    text
 }
 
 /// The bit of the week day of a date.

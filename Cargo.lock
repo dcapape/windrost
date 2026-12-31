@@ -1550,6 +1550,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mstask"
+version = "0.1.0"
+dependencies = [
+ "ordenes",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
 name = "msvcp140"
 version = "0.1.0"
 dependencies = [

@@ -11,12 +11,15 @@ use std::cmp::Ordering;
 pub enum View {
     Services,
     Tasks,
+    /// What a task has done.
+    History,
 }
 
 impl View {
     /// Whether it is sorted by the first column.
     pub fn has_rules(self) -> bool {
-        true
+        // The events come from the newest one.
+        !matches!(self, Self::History)
     }
 
     pub fn columns(self, _: bool) -> Vec<(&'static str, i32)> {
@@ -29,6 +32,14 @@ impl View {
                 (either!("Última ejecución", "Last Run Time"), 125),
                 (either!("Último resultado", "Last Run Result"), 150),
                 (either!("Autor", "Author"), 100),
+            ];
+        }
+        if let Self::History = self {
+            return vec![
+                (either!("Nivel", "Level"), 90),
+                (either!("Fecha y hora", "Date and Time"), 130),
+                (either!("Id.", "Event ID"), 50),
+                (either!("Qué ocurrió", "What Happened"), 320),
             ];
         }
         vec![

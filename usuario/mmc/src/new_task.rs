@@ -1,5 +1,6 @@
 //! The dialog that makes a task: what it is called, when it starts and which program it opens.
 
+use crate::action_dialog::browse;
 use crate::form::*;
 use crate::native::*;
 use crate::paint::set_enabled;
@@ -179,14 +180,7 @@ pub fn ask(owner: Window) -> Option<(String, Task)> {
                 set_enabled(dialog.item(TIME), is_on);
             }
             BROWSE => {
-                let title = either!("Elegir programa", "Choose Program");
-                let filter = either!(
-                    "Programas\0*.exe;*.bat;*.cmd\0Todos los archivos\0*.*\0",
-                    "Programs\0*.exe;*.bat;*.cmd\0All files\0*.*\0"
-                );
-                if let Some(file) = dialog.ask_file(title, (filter, "exe"), false) {
-                    dialog.item(PROGRAM).set_text(&file);
-                }
+                browse(dialog, PROGRAM);
             }
             OK => match read(dialog) {
                 Ok(task) => {

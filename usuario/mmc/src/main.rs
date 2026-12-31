@@ -6,6 +6,7 @@
 
 // They are shared with the registry editor, which uses other parts of them.
 #[allow(dead_code)]
+mod action_dialog;
 #[path = "../../regedit/src/form.rs"]
 mod form;
 mod icons;
@@ -27,7 +28,9 @@ mod scheduler;
 #[path = "../../firewall/src/table.rs"]
 mod table;
 mod tabs;
+mod task_properties;
 mod tree;
+mod trigger_dialog;
 mod window;
 
 use native::Window;
@@ -48,6 +51,8 @@ const TASKS: &str = "{C7B8FB06-BFE1-4C2E-9217-7A69A95BBAC4}";
 const ELEVATED: &str = "/elevated";
 /// The service or the task that was chosen in it.
 const SELECT: &str = "/select:";
+/// Only the properties of a task, without the rest of the window: `EditWorkItem` of `mstask.dll`.
+const PROPERTIES: &str = "/properties:";
 
 #[derive(Clone, Copy)]
 enum Console {
@@ -105,6 +110,14 @@ fn main() {
             is_elevated = true;
         } else if let Some(name) = argument.strip_prefix(SELECT) {
             chosen = Some(name.to_owned());
+        } else if let Some(path) = argument.strip_prefix(PROPERTIES) {
+            native::start_controls();
+            _ = CONSOLE.set(Console::Tasks);
+            let font = native::font("Segoe UI", 12);
+            if let Err(code) = task_properties::open_for(Window(0), path, font) {
+                Window(0).error(&schedule::words(code));
+            }
+            return;
         } else if lower.starts_with("/computer") {
             return Window(0).error(either!(
                 "Solo se puede administrar este equipo.",

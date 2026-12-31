@@ -3,7 +3,7 @@
 use crate::common::*;
 use crate::definition::State;
 use crate::lists;
-use ordenes::tasks::definition::{Event, Trigger};
+use ordenes::tasks::definition::{CHANGES, Change, Event, Trigger};
 use ordenes::tasks::offset;
 use ordenes::tasks::time::Days;
 
@@ -20,6 +20,8 @@ fn kind_of(event: &Event) -> TASK_TRIGGER_TYPE2 {
         Event::Logon => TASK_TRIGGER_LOGON,
         Event::Idle => TASK_TRIGGER_IDLE,
         Event::Registration => TASK_TRIGGER_REGISTRATION,
+        Event::Log { .. } => TASK_TRIGGER_EVENT,
+        Event::Session(_) => TASK_TRIGGER_SESSION_STATE_CHANGE,
     }
 }
 
@@ -45,7 +47,11 @@ fn new_event(kind: TASK_TRIGGER_TYPE2) -> Result<Event> {
         TASK_TRIGGER_LOGON => Event::Logon,
         TASK_TRIGGER_IDLE => Event::Idle,
         TASK_TRIGGER_REGISTRATION => Event::Registration,
-        TASK_TRIGGER_EVENT | TASK_TRIGGER_SESSION_STATE_CHANGE => return Err(error(NOT_SUPPORTED)),
+        TASK_TRIGGER_EVENT => Event::Log {
+            query: String::new(),
+            values: Vec::new(),
+        },
+        TASK_TRIGGER_SESSION_STATE_CHANGE => Event::Session(Change::Connect),
         _ => return fail(E_INVALIDARG),
     })
 }
@@ -61,6 +67,10 @@ fn object(trigger: Shared) -> Result<ITrigger> {
         TASK_TRIGGER_BOOT => IBootTrigger::from(Boot(trigger)).cast(),
         TASK_TRIGGER_LOGON => ILogonTrigger::from(Logon(trigger)).cast(),
         TASK_TRIGGER_IDLE => IIdleTrigger::from(Idle(trigger)).cast(),
+        TASK_TRIGGER_EVENT => IEventTrigger::from(Log(trigger)).cast(),
+        TASK_TRIGGER_SESSION_STATE_CHANGE => {
+            ISessionStateChangeTrigger::from(Session(trigger)).cast()
+        }
         _ => IRegistrationTrigger::from(Registration(trigger)).cast(),
     }
 }
@@ -98,6 +108,10 @@ struct Registration(Shared);
 struct Idle(Shared);
 #[implement(ILogonTrigger)]
 struct Logon(Shared);
+#[implement(IEventTrigger)]
+struct Log(Shared);
+#[implement(ISessionStateChangeTrigger)]
+struct Session(Shared);
 #[implement(IDailyTrigger)]
 struct Daily(Shared);
 #[implement(IWeeklyTrigger)]
@@ -210,6 +224,52 @@ triggers! {
             Ok(())
         }
     }
+    Log_Impl IEventTrigger_Impl {
+        delay!(Delay, SetDelay);
+        fn Subscription(&self, target: *mut BSTR) -> Result<()> {
+            match &lock(&self.0).event {
+                Event::Log { query, .. } => put_text(target, query),
+                _ => fail(E_INVALIDARG),
+            }
+        }
+        fn SetSubscription(&self, text: &BSTR) -> Result<()> {
+            match &mut lock(&self.0).event {
+                Event::Log { query, .. } => *query = text.to_string(),
+                _ => return fail(E_INVALIDARG),
+            }
+            Ok(())
+        }
+        fn ValueQueries(&self) -> Result<ITaskNamedValueCollection> {
+            Ok(Values(self.0.clone()).into())
+        }
+        fn SetValueQueries(&self, new: Ref<ITaskNamedValueCollection>) -> Result<()> {
+            let new = new.ok()?.cast_object_ref::<Values>()?;
+            let copy = with_values(&new.0, |values| values.clone())?;
+            with_values(&self.0, |values| *values = copy)
+        }
+    }
+    Session_Impl ISessionStateChangeTrigger_Impl {
+        delay!(Delay, SetDelay);
+        fn UserId(&self, target: *mut BSTR) -> Result<()> {
+            put_text(target, &lock(&self.0).user)
+        }
+        fn SetUserId(&self, user: &BSTR) -> Result<()> {
+            lock(&self.0).user = user.to_string();
+            Ok(())
+        }
+        fn StateChange(&self, target: *mut TASK_SESSION_STATE_CHANGE_TYPE) -> Result<()> {
+            match lock(&self.0).event {
+                Event::Session(change) => put(target, TASK_SESSION_STATE_CHANGE_TYPE(change as i32)),
+                _ => fail(E_INVALIDARG),
+            }
+        }
+        fn SetStateChange(&self, kind: TASK_SESSION_STATE_CHANGE_TYPE) -> Result<()> {
+            let found = CHANGES.iter().find(|one| one.0 as i32 == kind.0);
+            let (change, _) = found.ok_or(Error::from_hresult(E_INVALIDARG))?;
+            lock(&self.0).event = Event::Session(*change);
+            Ok(())
+        }
+    }
     Daily_Impl IDailyTrigger_Impl {
         delay!(RandomDelay, SetRandomDelay);
         fn DaysInterval(&self, target: *mut i16) -> Result<()> {
@@ -298,6 +358,82 @@ triggers! {
     }
 }
 
+/// What is taken from the event for the arguments of the actions.
+#[implement(ITaskNamedValueCollection)]
+struct Values(Shared);
+
+/// One of them, by its place.
+#[implement(ITaskNamedValuePair)]
+struct Pair(Shared, usize);
+
+fn with_values<T>(
+    trigger: &Shared,
+    what: impl FnOnce(&mut Vec<(String, String)>) -> T,
+) -> Result<T> {
+    match &mut lock(trigger).event {
+        Event::Log { values, .. } => Ok(what(values)),
+        _ => fail(E_INVALIDARG),
+    }
+}
+
+impl Pair {
+    fn with<T>(&self, what: impl FnOnce(&mut (String, String)) -> T) -> Result<T> {
+        with_values(&self.0, |values| values.get_mut(self.1).map(what))?
+            .ok_or(Error::from_hresult(E_INVALIDARG))
+    }
+}
+
+impl ITaskNamedValuePair_Impl for Pair_Impl {
+    fn Name(&self, target: *mut BSTR) -> Result<()> {
+        put_text(target, &self.with(|one| one.0.clone())?)
+    }
+    fn SetName(&self, name: &BSTR) -> Result<()> {
+        self.with(|one| one.0 = name.to_string())
+    }
+    fn Value(&self, target: *mut BSTR) -> Result<()> {
+        put_text(target, &self.with(|one| one.1.clone())?)
+    }
+    fn SetValue(&self, value: &BSTR) -> Result<()> {
+        self.with(|one| one.1 = value.to_string())
+    }
+}
+
+impl ITaskNamedValueCollection_Impl for Values_Impl {
+    fn Count(&self, target: *mut i32) -> Result<()> {
+        put(target, with_values(&self.0, |values| values.len())? as i32)
+    }
+    fn get_Item(&self, index: i32) -> Result<ITaskNamedValuePair> {
+        let at = lists::from_one(index)?;
+        match at < with_values(&self.0, |values| values.len())? {
+            true => Ok(Pair(self.0.clone(), at).into()),
+            false => fail(E_INVALIDARG),
+        }
+    }
+    fn _NewEnum(&self) -> Result<IUnknown> {
+        let count = with_values(&self.0, |values| values.len())?;
+        let one = |at| ITaskNamedValuePair::from(Pair(self.0.clone(), at)).cast();
+        lists::enumerate((0..count).map(one).collect::<Result<_>>()?)
+    }
+    fn Create(&self, name: &BSTR, value: &BSTR) -> Result<ITaskNamedValuePair> {
+        let at = with_values(&self.0, |values| {
+            values.push((name.to_string(), value.to_string()));
+            values.len() - 1
+        })?;
+        Ok(Pair(self.0.clone(), at).into())
+    }
+    fn Remove(&self, index: i32) -> Result<()> {
+        let at = lists::from_one(index)?;
+        with_values(&self.0, |values| {
+            (at < values.len()).then(|| values.remove(at))
+        })?
+        .map(drop)
+        .ok_or(Error::from_hresult(E_INVALIDARG))
+    }
+    fn Clear(&self) -> Result<()> {
+        with_values(&self.0, Vec::clear)
+    }
+}
+
 /// Firing again and again.
 #[implement(IRepetitionPattern)]
 struct Pattern(Shared);
@@ -310,6 +446,10 @@ dispatch! {
     Registration_Impl => IRegistrationTrigger: [TRIGGER REGISTRATION_TRIGGER];
     Idle_Impl => IIdleTrigger: [TRIGGER];
     Logon_Impl => ILogonTrigger: [TRIGGER LOGON_TRIGGER];
+    Log_Impl => IEventTrigger: [TRIGGER EVENT_TRIGGER];
+    Session_Impl => ISessionStateChangeTrigger: [TRIGGER SESSION_TRIGGER];
+    Values_Impl => ITaskNamedValueCollection: [NAMED_VALUES];
+    Pair_Impl => ITaskNamedValuePair: [NAMED_VALUE];
     Daily_Impl => IDailyTrigger: [TRIGGER DAILY_TRIGGER];
     Weekly_Impl => IWeeklyTrigger: [TRIGGER WEEKLY_TRIGGER];
     Monthly_Impl => IMonthlyTrigger: [TRIGGER MONTHLY_TRIGGER];

@@ -4,11 +4,15 @@
 //! went is in the registry.
 
 use crate::ending::is_on_battery;
+use crate::events;
 use crate::native::{Console, Process, expand};
 use comun::nt::integrity::{HIGH, MEDIUM};
+use ordenes::events::messages::SCHEDULER;
+use ordenes::events::query::{Path as ValuePath, Query};
+use ordenes::events::{self as log, TASKS, level};
 use ordenes::manager::{Answer, Parts, Reader};
 use ordenes::registry::{self, Path as Key, READ, WRITE};
-use ordenes::tasks::definition::{Event, Instances, Trigger};
+use ordenes::tasks::definition::{Change, Event, Instances, Trigger};
 use ordenes::tasks::{
     ALREADY_RUNNING, CREATE, DISABLE, HAS_NOT_RUN, IGNORE_REGISTRATION, IS_DISABLED, IS_RUNNING,
     NOT_RUNNING, Status, Task, UPDATE, VALIDATE, full_path, now, state, user_sid,
@@ -33,6 +37,70 @@ const NONE_MAPPED: u32 = 1332;
 /// `SCHED_S_TASK_TERMINATED`.
 const TERMINATED: u32 = 0x0004_1306;
 
+/// One of its history: `Microsoft-Windows-TaskScheduler/Operational`.
+fn note(id: u16, level: u8, data: &[(&str, &str)]) {
+    events::log(TASKS, SCHEDULER, id, level, data);
+}
+
+/// How the instances are called in it. The number starts again when the machine does.
+fn name_of(boot: i64, number: u64) -> String {
+    format!("{{{:08x}-0000-0000-0000-{number:012x}}}", boot as u32)
+}
+
+/// What makes a task start, by the number that it has in the history.
+#[derive(Clone, Default)]
+struct Why {
+    id: u16,
+    /// What goes in the arguments of the actions.
+    values: Vec<(String, String)>,
+}
+
+impl Why {
+    const MISSED: u16 = 0;
+    const TIME: u16 = 107;
+    const LOG: u16 = 108;
+    const REGISTRATION: u16 = 109;
+    const USER: u16 = 110;
+    const IDLE: u16 = 117;
+    const BOOT: u16 = 118;
+    const LOGON: u16 = 119;
+
+    fn new(id: u16) -> Self {
+        Self {
+            id,
+            values: Vec::new(),
+        }
+    }
+
+    fn of(event: &Event) -> Self {
+        Self::new(match event {
+            Event::Time | Event::Calendar(_) => Self::TIME,
+            Event::Log { .. } => Self::LOG,
+            Event::Registration => Self::REGISTRATION,
+            Event::Idle => Self::IDLE,
+            Event::Boot => Self::BOOT,
+            Event::Logon => Self::LOGON,
+            Event::Session(change) => match change {
+                Change::Connect => 120,
+                Change::Disconnect => 121,
+                Change::RemoteConnect => 122,
+                Change::RemoteDisconnect => 123,
+                Change::Lock => 124,
+                Change::Unlock => 125,
+            },
+        })
+    }
+}
+
+/// A start that is already decided.
+#[derive(Clone)]
+struct Due {
+    time: i64,
+    /// How long it can last.
+    limit: Option<i64>,
+    why: Why,
+}
+
 /// One that has started.
 struct Run {
     number: u64,
@@ -54,10 +122,11 @@ struct Entry {
     registered: Option<i64>,
     /// When the computer was left alone, while it is.
     idle: Option<i64>,
-    /// Starts that are already decided, and how long each one can last.
-    pending: Vec<(i64, Option<i64>)>,
+    pending: Vec<Due>,
+    /// When something that is not a time last happened, for those of its triggers that repeat.
+    fired: BTreeMap<usize, i64>,
     runs: Vec<Run>,
-    queued: Vec<Option<i64>>,
+    queued: Vec<Due>,
     restarts: i64,
 }
 
@@ -181,6 +250,7 @@ impl Entry {
             registered: None,
             idle: None,
             pending: Vec::new(),
+            fired: BTreeMap::new(),
             runs: Vec::new(),
             queued: Vec::new(),
             restarts: 0,
@@ -204,7 +274,11 @@ impl Entry {
             times.min().is_some_and(|time| time <= new.checked)
         });
         if is_late && new.task.settings.start_when_available {
-            new.pending.push((new.checked + LATER, None));
+            new.pending.push(Due {
+                time: new.checked + LATER,
+                limit: None,
+                why: Why::new(Why::MISSED),
+            });
         } else {
             new.missed = is_late as u32;
         }
@@ -217,17 +291,48 @@ impl Entry {
             Event::Boot | Event::Logon => Some(boot),
             Event::Registration => self.registered,
             Event::Idle => self.idle,
-            Event::Time | Event::Calendar(_) => None,
+            _ => None,
         }
+    }
+
+    /// When one of its triggers fires next.
+    fn next_of(&self, at: usize, trigger: &Trigger, boot: i64) -> Option<i64> {
+        if let Event::Log { .. } | Event::Session(_) = trigger.event {
+            // The first time was when it happened.
+            let first = *self.fired.get(&at)?;
+            let after = self.checked.max(first + trigger.delay);
+            return trigger.next(Some(first), after);
+        }
+        trigger.next(self.event_of(trigger, boot), self.checked)
+    }
+
+    /// Something has happened that one of its triggers waited for.
+    fn fire(&mut self, at: usize, now: i64, values: Vec<(String, String)>) {
+        let trigger = &self.task.triggers[at];
+        if trigger.repetition.interval > 0 {
+            self.fired.insert(at, now);
+        }
+        let mut why = Why::of(&trigger.event);
+        why.values = values;
+        self.pending.push(Due {
+            time: now + trigger.delay,
+            limit: limit_of(trigger),
+            why,
+        });
+    }
+
+    /// Who it runs as, as the history has it.
+    fn user(&self) -> String {
+        user_of(&self.task)
     }
 
     fn next(&self, boot: i64) -> Option<i64> {
         if !self.task.settings.is_enabled {
             return None;
         }
-        let triggers = self.task.triggers.iter();
-        let times = triggers.filter_map(|one| one.next(self.event_of(one, boot), self.checked));
-        times.chain(self.pending.iter().map(|one| one.0)).min()
+        let triggers = self.task.triggers.iter().enumerate();
+        let times = triggers.filter_map(|(at, one)| self.next_of(at, one, boot));
+        times.chain(self.pending.iter().map(|one| one.time)).min()
     }
 
     fn status(&self, boot: i64) -> Status {
@@ -262,7 +367,26 @@ impl Entry {
     }
 }
 
+/// How long what a trigger starts can last.
+fn limit_of(trigger: &Trigger) -> Option<i64> {
+    let repeats = Some(&trigger.repetition).filter(|one| one.stops_at_end && one.interval > 0);
+    let limit = [trigger.limit, repeats.and_then(|one| one.duration)];
+    limit.into_iter().flatten().min().filter(|limit| *limit > 0)
+}
+
 // --- Who it runs as ---
+
+fn user_of(task: &Task) -> String {
+    let who = match task.user.is_empty() {
+        true => &task.group,
+        false => &task.user,
+    };
+    match who.as_str() {
+        "" => registry::account(user_sid()),
+        who if who.starts_with("S-1-") => registry::account(who),
+        who => who.to_owned(),
+    }
+}
 
 /// What the programs of a task can do, and whether they are for the user to see.
 fn rights_of(task: &Task) -> Answer<(u32, bool)> {
@@ -384,7 +508,17 @@ pub fn register(client: u32, path: &str, xml: &str, flags: u32) -> Answer {
     // As in Windows: those for turning on are not for a normal user, nor are those for when any user
     // comes in.
     let is_for_all = |one: &Trigger| {
-        one.event == Event::Boot || one.event == Event::Logon && one.user.is_empty()
+        let is_for_anyone = matches!(one.event, Event::Logon | Event::Session(_));
+        let is_secret = match &one.event {
+            Event::Log { query, .. } => Query::parse("", query).is_none_or(|query| {
+                let channels = query.channels();
+                channels
+                    .iter()
+                    .any(|one| one.eq_ignore_ascii_case(log::SECURITY))
+            }),
+            _ => false,
+        };
+        one.event == Event::Boot || is_for_anyone && one.user.is_empty() || is_secret
     };
     if client < HIGH && task.triggers.iter().any(is_for_all) {
         return Err(ACCESS_DENIED);
@@ -416,12 +550,22 @@ pub fn register(client: u32, path: &str, xml: &str, flags: u32) -> Answer {
         save(&path, &task)?;
         let now = now();
         keep(&path, "Registered", now);
+        let mut is_new = true;
         let mut entry = Entry::new(path.clone(), task, now);
         entry.registered = (flags & IGNORE_REGISTRATION == 0).then_some(now);
         if let Some(old) = all.tasks.remove(&path.to_lowercase()) {
             // Those that are running go on.
             (entry.last, entry.result, entry.runs) = (old.last, old.result, old.runs);
+            is_new = false;
         }
+        let id = if is_new { 106 } else { 140 };
+        let user = registry::account(user_sid());
+        let name = if is_new { "UserContext" } else { "UserName" };
+        note(
+            id,
+            level::INFORMATION,
+            &[("TaskName", &path), (name, &user)],
+        );
         all.tasks.insert(path.to_lowercase(), entry);
         Ok(())
     })
@@ -444,7 +588,14 @@ pub fn delete(client: u32, path: &str) -> Answer {
         let entry = find(all, path)?;
         need(client, &entry.task)?;
         let path = entry.path.clone();
-        remove(all, &path)
+        remove(all, &path)?;
+        let user = registry::account(user_sid());
+        note(
+            141,
+            level::INFORMATION,
+            &[("TaskName", &path), ("UserName", &user)],
+        );
+        Ok(())
     })
 }
 
@@ -459,6 +610,12 @@ pub fn enable(client: u32, path: &str, is_enabled: bool) -> Answer {
         // What happened while it was disabled does not count.
         entry.checked = now();
         entry.pending.clear();
+        entry.fired.clear();
+        if !is_enabled {
+            let user = registry::account(user_sid());
+            let data = [("TaskName", entry.path.as_str()), ("UserName", &user)];
+            note(142, level::INFORMATION, &data);
+        }
         Ok(())
     })
 }
@@ -474,24 +631,31 @@ pub fn run(client: u32, path: &str, arguments: Vec<String>) -> Answer<Parts> {
             return Err(ACCESS_DENIED);
         }
         let path = entry.path.clone();
-        start(all, &path, arguments, None).map(|number| Parts::default().number(number))
+        start(all, &path, arguments, None, Why::new(Why::USER))
+            .map(|number| Parts::default().number(number))
     })
 }
 
 pub fn end(client: u32, path: &str, number: u64) -> Answer {
     with(|all| {
+        let boot = all.boot;
         let entry = find(all, path)?;
         need(client, &entry.task)?;
         entry.queued.clear();
-        stop(entry, number)
+        stop(entry, number, 111, boot)
     })
 }
 
-/// One of its instances, or all of them if it is zero.
-fn stop(entry: &mut Entry, number: u64) -> Answer {
+/// One of its instances, or all of them if it is zero. `id` is why, in the history.
+fn stop(entry: &mut Entry, number: u64, id: u16, boot: i64) -> Answer {
     let mut is_one = false;
     for run in &mut entry.runs {
         if number == 0 || run.number == number {
+            if !run.is_stopped {
+                let name = name_of(boot, run.number);
+                let data = [("TaskName", entry.path.as_str()), ("TaskInstanceId", &name)];
+                note(id, level::INFORMATION, &data);
+            }
             run.is_stopped = true;
             is_one = true;
             if let Some(process) = &run.process {
@@ -565,15 +729,58 @@ pub fn delete_folder(client: u32, path: &str) -> Answer {
 
 /// Starts one, or does what it says for when it is already running. Returns the number of the
 /// instance, or zero.
-fn start(all: &mut All, path: &str, arguments: Vec<String>, limit: Option<i64>) -> Answer<u64> {
+fn start(
+    all: &mut All,
+    path: &str,
+    arguments: Vec<String>,
+    limit: Option<i64>,
+    why: Why,
+) -> Answer<u64> {
     if all.is_closing {
         return Ok(0);
     }
     all.next += 1;
-    let number = all.next;
+    let (number, boot) = (all.next, all.boot);
+    let instance = name_of(boot, number);
     let entry = find(all, path)?;
     let settings = entry.task.settings.clone();
+    let user = entry.user();
+    if why.id != Why::MISSED {
+        let own = ("TaskName", entry.path.as_str());
+        let id = ("InstanceId", instance.as_str());
+        // Those that say of whom have it in the middle.
+        match why.id {
+            Why::LOGON | 120..=125 => {
+                note(why.id, level::INFORMATION, &[own, ("UserName", &user), id]);
+            }
+            Why::USER => note(
+                why.id,
+                level::INFORMATION,
+                &[own, id, ("UserContext", &user)],
+            ),
+            _ => note(why.id, level::INFORMATION, &[own, id]),
+        }
+    }
     if !entry.runs.is_empty() {
+        let running = name_of(boot, entry.runs[0].number);
+        let own = ("TaskName", entry.path.as_str());
+        let (one, new) = (
+            ("TaskInstanceId", running.as_str()),
+            ("NewInstanceId", instance.as_str()),
+        );
+        match settings.instances {
+            Instances::Parallel => {}
+            Instances::IgnoreNew => note(322, level::WARNING, &[own, one]),
+            Instances::Queue => {
+                let one = ("RunningTaskInstanceId", running.as_str());
+                note(
+                    324,
+                    level::WARNING,
+                    &[own, ("QueuedTaskInstanceId", &instance), one],
+                );
+            }
+            Instances::StopExisting => note(323, level::INFORMATION, &[own, one, new]),
+        }
         match settings.instances {
             Instances::Parallel => {}
             Instances::IgnoreNew => {
@@ -581,10 +788,11 @@ fn start(all: &mut All, path: &str, arguments: Vec<String>, limit: Option<i64>) 
                 return Ok(0);
             }
             Instances::Queue => {
-                entry.queued.push(limit);
+                let time = now();
+                entry.queued.push(Due { time, limit, why });
                 return Ok(0);
             }
-            Instances::StopExisting => _ = stop(entry, 0),
+            Instances::StopExisting => _ = stop(entry, 0, 111, boot),
         }
     }
     let own = Some(settings.limit).filter(|limit| *limit > 0);
@@ -592,7 +800,25 @@ fn start(all: &mut All, path: &str, arguments: Vec<String>, limit: Option<i64>) 
         (Some(own), Some(limit)) => Some(own.min(limit)),
         (own, limit) => own.or(limit),
     };
-    let rights = rights_of(&entry.task)?;
+    let rights = match rights_of(&entry.task) {
+        Ok(rights) => rights,
+        Err(error) => {
+            let data = [("TaskName", entry.path.as_str()), ("UserContext", &user)];
+            let code = (0x8007_0000 | error).to_string();
+            note(
+                101,
+                level::ERROR,
+                &[&data[..], &[("ResultCode", &code)]].concat(),
+            );
+            return Err(error);
+        }
+    };
+    let data = [
+        ("TaskName", entry.path.as_str()),
+        ("UserContext", &user),
+        ("InstanceId", &instance),
+    ];
+    note(100, level::INFORMATION, &data);
     entry.runs.push(Run {
         number,
         process: None,
@@ -605,63 +831,126 @@ fn start(all: &mut All, path: &str, arguments: Vec<String>, limit: Option<i64>) 
     let (path, task) = (entry.path.clone(), entry.task.clone());
     let limit = limit.map(|limit| Instant::now() + Duration::from_secs(limit as u64));
     thread::spawn(move || {
-        let result = carry_out(&path, &task, number, rights, &arguments, limit);
+        let run = Started {
+            path: &path,
+            task: &task,
+            number,
+            instance,
+            arguments: &arguments,
+            values: &why.values,
+        };
+        let result = run.carry_out(rights, limit);
+        if !matches!(result, Err(_) | Ok(TERMINATED)) {
+            let user = user_of(&task);
+            let data = [("TaskName", path.as_str()), ("UserContext", &user)];
+            note(
+                102,
+                level::INFORMATION,
+                &[&data[..], &[("InstanceId", &run.instance)]].concat(),
+            );
+        }
         with(|all| finish(all, &path, number, result));
     });
     Ok(number)
 }
 
-/// Its actions, one after another. An error is one that could not even start.
-fn carry_out(
-    path: &str,
-    task: &Task,
+/// An instance, while it does what it has to.
+struct Started<'a> {
+    path: &'a str,
+    task: &'a Task,
     number: u64,
-    (level, is_seen): (u32, bool),
-    arguments: &[String],
-    limit: Option<Instant>,
-) -> Result<u32, u32> {
-    let mut last = 0;
-    for action in &task.actions {
-        let mut own = action.arguments.clone();
-        for at in 0..32 {
-            let value = arguments.get(at).map_or("", String::as_str);
-            own = own.replace(&format!("$(Arg{at})"), value);
+    instance: String,
+    arguments: &'a [String],
+    values: &'a [(String, String)],
+}
+
+impl Started<'_> {
+    /// One about its action.
+    fn note(&self, id: u16, level: u8, program: &str, code: Option<u32>) {
+        let own = ("TaskName", self.path);
+        let instance = ("TaskInstanceId", self.instance.as_str());
+        let action = ("ActionName", program);
+        let code = code.map(|code| code.to_string());
+        let mut data = match id {
+            // It says it in another order.
+            203 => vec![own, instance, action],
+            _ => vec![own, action, instance],
+        };
+        if let Some(code) = &code {
+            data.push(("ResultCode", code));
         }
-        let program = expand(action.program.trim_matches('"'));
-        let line = format!("\"{program}\" {}", expand(&own));
-        let folder = Some(expand(action.folder.trim_matches('"')));
-        let folder = folder.filter(|folder| !folder.is_empty());
-        let folder = folder.unwrap_or_else(|| expand(r"%SystemRoot%\System32"));
-        let console = if is_seen { Console::New } else { Console::None };
-        let process = Process::open(line.trim_end(), Some(&folder), level, console)
-            .map_err(|error| 0x8007_0000 | error)?;
-        let process = Arc::new(process);
-        let goes_on = with(|all| {
-            let run = find(all, path)
-                .ok()
-                .and_then(|entry| entry.runs.iter_mut().find(|run| run.number == number));
-            // If the task has been deleted in between, it goes on.
-            let Some(run) = run else { return true };
-            run.process = Some(process.clone());
-            run.action = program.clone();
-            !run.is_stopped
-        });
-        if !goes_on {
-            process.kill(TERMINATED);
-            return Ok(TERMINATED);
-        }
-        process.go();
-        let left = limit.map(|limit| limit.saturating_duration_since(Instant::now()));
-        if !process.wait(left) {
-            process.kill(TERMINATED);
-            return Ok(TERMINATED);
-        }
-        last = process.code();
-        if last == TERMINATED {
-            break;
-        }
+        note(id, level, &data);
     }
-    Ok(last)
+
+    /// Its actions, one after another. An error is one that could not even start.
+    fn carry_out(
+        &self,
+        (rights, is_seen): (u32, bool),
+        limit: Option<Instant>,
+    ) -> Result<u32, u32> {
+        let mut last = 0;
+        for action in &self.task.actions {
+            let mut own = action.arguments.clone();
+            for at in 0..32 {
+                let value = self.arguments.get(at).map_or("", String::as_str);
+                own = own.replace(&format!("$(Arg{at})"), value);
+            }
+            for (name, value) in self.values {
+                // A quote would end the argument that it is in.
+                own = own.replace(&format!("$({name})"), &value.replace('"', "'"));
+            }
+            let program = expand(action.program.trim_matches('"'));
+            let line = format!("\"{program}\" {}", expand(&own));
+            let folder = Some(expand(action.folder.trim_matches('"')));
+            let folder = folder.filter(|folder| !folder.is_empty());
+            let folder = folder.unwrap_or_else(|| expand(r"%SystemRoot%\System32"));
+            let console = if is_seen { Console::New } else { Console::None };
+            let process = Process::open(line.trim_end(), Some(&folder), rights, console);
+            let process = process.map_err(|error| {
+                let error = 0x8007_0000 | error;
+                self.note(203, level::ERROR, &program, Some(error));
+                error
+            })?;
+            let process = Arc::new(process);
+            let goes_on = with(|all| {
+                let run = find(all, self.path).ok().and_then(|entry| {
+                    let mut runs = entry.runs.iter_mut();
+                    runs.find(|run| run.number == self.number)
+                });
+                // If the task has been deleted in between, it goes on.
+                let Some(run) = run else { return true };
+                run.process = Some(process.clone());
+                run.action = program.clone();
+                !run.is_stopped
+            });
+            if !goes_on {
+                process.kill(TERMINATED);
+                return Ok(TERMINATED);
+            }
+            process.go();
+            let id = process.id.to_string();
+            let data = [
+                ("TaskName", self.path),
+                ("Path", &program),
+                ("ProcessID", &id),
+            ];
+            note(129, level::INFORMATION, &data);
+            self.note(200, level::INFORMATION, &program, None);
+            let left = limit.map(|limit| limit.saturating_duration_since(Instant::now()));
+            if !process.wait(left) {
+                process.kill(TERMINATED);
+                let data = [("TaskName", self.path), ("TaskInstanceId", &self.instance)];
+                note(329, level::WARNING, &data);
+                return Ok(TERMINATED);
+            }
+            last = process.code();
+            if last == TERMINATED {
+                break;
+            }
+            self.note(201, level::INFORMATION, &program, Some(last));
+        }
+        Ok(last)
+    }
 }
 
 fn finish(all: &mut All, path: &str, number: u64, result: Result<u32, u32>) {
@@ -673,15 +962,22 @@ fn finish(all: &mut All, path: &str, number: u64, result: Result<u32, u32>) {
     match result {
         Err(_) if settings.restart_interval > 0 && entry.restarts < settings.restart_count => {
             entry.restarts += 1;
-            entry
-                .pending
-                .push((now() + settings.restart_interval, None));
+            entry.pending.push(Due {
+                time: now() + settings.restart_interval,
+                limit: None,
+                why: Why::default(),
+            });
         }
         _ => entry.restarts = 0,
     }
     if entry.runs.is_empty() && !entry.queued.is_empty() {
-        let limit = entry.queued.remove(0);
-        _ = start(all, path, Vec::new(), limit);
+        let one = entry.queued.remove(0);
+        // Why it is there has already been written.
+        let why = Why {
+            id: Why::MISSED,
+            ..one.why
+        };
+        _ = start(all, path, Vec::new(), one.limit, why);
     }
 }
 
@@ -707,61 +1003,123 @@ fn look(all: &mut All, idle: i64) {
             false => {
                 entry.idle = None;
                 if was_idle && settings.only_if_idle && settings.stop_on_idle_end {
-                    _ = stop(entry, 0);
+                    _ = stop(entry, 0, 328, boot);
                 }
             }
         }
         if settings.stop_on_batteries && !entry.runs.is_empty() && is_on_battery() {
-            _ = stop(entry, 0);
+            _ = stop(entry, 0, 327, boot);
         }
         if entry.has_expired(now) {
             expired.push(entry.path.clone());
             continue;
         }
         if settings.is_enabled {
-            for trigger in entry.task.triggers.clone() {
-                let event = entry.event_of(&trigger, boot);
-                let time = trigger.next(event, entry.checked);
+            for (at, trigger) in entry.task.triggers.clone().iter().enumerate() {
+                let time = entry.next_of(at, trigger, boot);
                 let Some(time) = time.filter(|time| *time <= now) else {
                     continue;
                 };
                 if now - time > LATE && !settings.start_when_available {
                     entry.missed += 1;
+                    note(153, level::WARNING, &[("TaskName", &entry.path)]);
                     continue;
                 }
-                let repeats = Some(&trigger.repetition).filter(|one| one.stops_at_end);
-                let limit = [trigger.limit, repeats.and_then(|one| one.duration)];
-                let limit = limit.into_iter().flatten().min().filter(|limit| *limit > 0);
                 let delay = match trigger.event {
                     Event::Time | Event::Calendar(_) if trigger.delay > 0 => now
                         .wrapping_mul(2_654_435_761)
                         .rem_euclid(trigger.delay + 1),
                     _ => 0,
                 };
-                entry.pending.push((now + delay, limit));
+                entry.pending.push(Due {
+                    time: now + delay,
+                    limit: limit_of(trigger),
+                    why: Why::of(&trigger.event),
+                });
             }
         }
         entry.checked = now;
         let due = entry
             .pending
-            .extract_if(.., |one| one.0 <= now)
+            .extract_if(.., |one| one.time <= now)
             .collect::<Vec<_>>();
-        for (_, limit) in due {
-            let can = !(settings.not_on_batteries && is_on_battery())
+        for one in due {
+            let is_powered = !(settings.not_on_batteries && is_on_battery());
+            let can = is_powered
                 && (!settings.only_if_idle || entry.idle.is_some())
                 && (!settings.needs_network || has_network());
             match can {
-                true => ready.push((entry.path.clone(), limit)),
-                false => entry.missed += 1,
+                true => ready.push((entry.path.clone(), one)),
+                false => {
+                    entry.missed += 1;
+                    let id = if is_powered { 332 } else { 326 };
+                    note(id, level::WARNING, &[("TaskName", &entry.path)]);
+                }
             }
         }
     }
     for path in expired {
         _ = remove(all, &path);
     }
-    for (path, limit) in ready {
-        _ = start(all, &path, Vec::new(), limit);
+    for (path, one) in ready {
+        _ = start(all, &path, Vec::new(), one.limit, one.why);
     }
+}
+
+/// Those that wait for an event of the log. It does not end.
+pub fn listen() {
+    const PATIENCE: Duration = Duration::from_secs(60);
+    let mut known = 0;
+    loop {
+        known = events::wait(known, PATIENCE);
+        let recent = events::take_recent();
+        if recent.is_empty() {
+            continue;
+        }
+        with(|all| {
+            let now = now();
+            for entry in all.tasks.values_mut() {
+                if !entry.task.settings.is_enabled {
+                    continue;
+                }
+                for (at, trigger) in entry.task.triggers.clone().iter().enumerate() {
+                    let Event::Log { query, values } = &trigger.event else {
+                        continue;
+                    };
+                    let Some(query) = Query::parse("", query) else {
+                        continue;
+                    };
+                    if !trigger.is_active(now) {
+                        continue;
+                    }
+                    for event in recent.iter().filter(|event| query.wants(event)) {
+                        let value = |path: &String| ValuePath::parse(path)?.value(event);
+                        let values = values
+                            .iter()
+                            .map(|(name, path)| (name.clone(), value(path).unwrap_or_default()));
+                        entry.fire(at, now, values.collect());
+                    }
+                }
+            }
+        });
+    }
+}
+
+/// Those that wait for something of the session.
+pub fn session_changed(change: Change) {
+    with(|all| {
+        let now = now();
+        for entry in all.tasks.values_mut() {
+            if !entry.task.settings.is_enabled {
+                continue;
+            }
+            for (at, trigger) in entry.task.triggers.clone().iter().enumerate() {
+                if trigger.event == Event::Session(change) && trigger.is_active(now) {
+                    entry.fire(at, now, Vec::new());
+                }
+            }
+        }
+    });
 }
 
 /// Does not end.
@@ -786,7 +1144,8 @@ pub fn watch() {
                 {
                     *event += jump;
                 }
-                entry.pending.iter_mut().for_each(|one| one.0 += jump);
+                entry.pending.iter_mut().for_each(|one| one.time += jump);
+                entry.fired.values_mut().for_each(|one| *one += jump);
                 entry.checked = if jump < 0 { time } else { entry.checked };
             }
         }

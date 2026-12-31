@@ -4,6 +4,7 @@
 use ordenes::manager::Answer;
 use ordenes::tasks::definition::{Action, Event, MONTHS, Trigger, WEEK};
 use ordenes::tasks::time::{DAY, Days, Repetition, date_of, parse_date, parts};
+use ordenes::tasks::xml::Node;
 use ordenes::tasks::{
     self, ALREADY_RUNNING, CREATE, DISABLE, IS_DISABLED, MALFORMED, NOT_RUNNING, NOT_SUPPORTED,
     Status, Task, UNEXPECTED, UPDATE, full_path, now, state, user_sid,
@@ -299,8 +300,29 @@ fn trigger_of(options: &Options, schedule: &str) -> Result<Trigger> {
         "ONSTART" => Event::Boot,
         "ONLOGON" => Event::Logon,
         "ONIDLE" => Event::Idle,
-        // There is no event log.
-        "ONEVENT" => return Err(by_code(NOT_SUPPORTED)),
+        "ONEVENT" => {
+            // The log in `/ec`, and which of its events in `/mo`.
+            let log = options.need("ec")?;
+            let path = options.need("mo")?;
+            let query = Node {
+                attributes: vec![("Path".into(), log.into())],
+                ..Node::with_text("Select", path)
+            };
+            let list = Node {
+                children: vec![Node {
+                    attributes: vec![("Id".into(), "0".into()), ("Path".into(), log.into())],
+                    children: vec![query],
+                    ..Node::new("Query")
+                }],
+                ..Node::new("QueryList")
+            };
+            let query = list.write_flat();
+            if ordenes::events::query::Query::parse("", &query).is_none() {
+                return Err(invalid("mo"));
+            }
+            let values = Vec::new();
+            Event::Log { query, values }
+        }
         _ => return Err(invalid("sc")),
     };
     let mut trigger = Trigger::new(event);
@@ -715,6 +737,8 @@ fn when(trigger: Option<&Trigger>) -> [String; 11] {
         Event::Logon => ("At logon time".into(), none(), none()),
         Event::Idle => ("At idle time".into(), none(), none()),
         Event::Registration => ("When the task is created".into(), none(), none()),
+        Event::Log { .. } => ("When an event occurs".into(), none(), none()),
+        Event::Session(_) => ("When the session changes".into(), none(), none()),
         Event::Calendar(Days::Every(count)) => ("Daily ".into(), every(*count, "day"), none()),
         Event::Calendar(Days::Weeks { interval, days }) => (
             "Weekly".into(),

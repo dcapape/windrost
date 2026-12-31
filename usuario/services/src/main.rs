@@ -9,6 +9,7 @@ mod ending;
 mod events;
 mod manager;
 mod native;
+mod session;
 mod store;
 mod tasks;
 
@@ -47,6 +48,17 @@ fn attend(client: &Client, request: &mut Reader) -> Answer<Parts> {
         what::NEXT => {
             let (number, result) = (request.number()?, request.small()?);
             return manager::next(native::id_of(client.process), number, result);
+        }
+        what::LOCK_SESSION => {
+            return session::lock(request.number()? != 0).map(nothing);
+        }
+        what::SESSION_WINDOW => {
+            session::listen(request.number()? as usize, request.number()? != 0);
+            return Ok(Parts::default());
+        }
+        what::SESSION_STATE => {
+            let (is_locked, is_disconnected) = session::is_locked();
+            return Ok(Parts::default().number(is_locked).number(is_disconnected));
         }
         _ => {}
     }
@@ -149,6 +161,8 @@ fn main() {
     thread::spawn(ending::watch);
     thread::spawn(manager::start_automatic);
     thread::spawn(tasks::watch);
+    thread::spawn(tasks::listen);
+    thread::spawn(session::watch);
     // SAFETY: it is of that type. It only returns if this is not the one that the kernel has opened.
     unsafe { std::mem::transmute::<*const c_void, extern "system" fn(Serve)>(start)(serve) };
 }

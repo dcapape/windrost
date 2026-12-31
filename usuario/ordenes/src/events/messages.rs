@@ -8,11 +8,24 @@ use crate::registry::{Path, READ, until_null, wide};
 pub const LOG: &str = "EventLog";
 pub const CLEARED: &str = "Microsoft-Windows-Eventlog";
 pub const SERVICES: &str = "Service Control Manager";
+pub const AUDITING: &str = "Microsoft-Windows-Security-Auditing";
 pub const SCHEDULER: &str = "Microsoft-Windows-TaskScheduler";
 
 /// Those of mi-os: the source, the number, and the text in Spanish and in English. The numbers and
 /// the order of the data are those of Windows.
-const OWN: [(&str, u16, &str, &str); 49] = [
+const OWN: [(&str, u16, &str, &str); 51] = [
+    (
+        AUDITING,
+        4800,
+        "Se bloqueó el equipo. Usuario: %1.",
+        "The workstation was locked. Account Name: %1.",
+    ),
+    (
+        AUDITING,
+        4801,
+        "Se desbloqueó el equipo. Usuario: %1.",
+        "The workstation was unlocked. Account Name: %1.",
+    ),
     (
         LOG,
         6005,
@@ -407,9 +420,10 @@ pub fn files_of(channel: &str, source: &str) -> Vec<String> {
 pub fn publishers() -> Vec<(String, String)> {
     let channel = |source| match source {
         SCHEDULER => TASKS,
+        AUDITING => super::SECURITY,
         _ => super::SYSTEM,
     };
-    let own = [LOG, CLEARED, SERVICES, SCHEDULER];
+    let own = [LOG, CLEARED, SERVICES, SCHEDULER, AUDITING];
     let mut all: Vec<_> = own
         .map(|one| (one.to_owned(), channel(one).to_owned()))
         .into();

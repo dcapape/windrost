@@ -478,9 +478,11 @@ SCHTASKS /END /TN name
 SCHTASKS /DELETE /TN name | * [/F]
 
   /SC schedule   MINUTE, HOURLY, DAILY, WEEKLY, MONTHLY, ONCE, ONSTART,
-                 ONLOGON or ONIDLE.
+                 ONLOGON, ONIDLE or ONEVENT.
   /MO modifier   Every how many minutes, hours, days, weeks or months. For
                  MONTHLY, also FIRST, SECOND, THIRD, FOURTH, LAST or LASTDAY.
+                 For ONEVENT, which events, as an XPath query: *[System/EventID=101].
+  /EC log        The log of the events, for ONEVENT: see WEVTUTIL EL.
   /D days        MON to SUN, 1 to 31, or *.
   /M months      JAN to DEC, or *.
   /I minutes     How long the computer has to be idle, for ONIDLE.

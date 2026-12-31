@@ -45,6 +45,14 @@ pub mod operation {
     pub const READ_EVENTS: u64 = 74;
     pub const WRITE_EVENT: u64 = 75;
     pub const WAIT_EVENTS: u64 = 76;
+
+    // Those of the session.
+    /// Whether it is also disconnected follows.
+    pub const LOCK_SESSION: u64 = 80;
+    /// A window that wants to know what happens with it, and whether it still does.
+    pub const SESSION_WINDOW: u64 = 81;
+    /// Two numbers: whether it is locked and whether it is disconnected.
+    pub const SESSION_STATE: u64 = 82;
 }
 
 /// What the program of a service has to do.
@@ -115,6 +123,7 @@ pub const PAUSE: u32 = 2;
 pub const CONTINUE: u32 = 3;
 pub const INTERROGATE: u32 = 4;
 pub const SHUTDOWN: u32 = 5;
+pub const SESSION_CHANGE: u32 = 14;
 pub const PRESHUTDOWN: u32 = 15;
 
 /// What a service accepts.
@@ -124,6 +133,7 @@ pub mod accepts {
     pub const SHUTDOWN: u32 = 4;
     pub const PARAMETERS: u32 = 8;
     pub const NETWORK: u32 = 0x10;
+    pub const SESSION: u32 = 0x80;
     pub const PRESHUTDOWN: u32 = 0x100;
 }
 

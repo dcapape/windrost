@@ -1,7 +1,7 @@
 //! `taskschd.dll`: the objects with which programs see and create scheduled tasks. `services.exe`
 //! has them and runs them: this only asks for them.
 //!
-//! The objects of before Windows Vista (`mstask.dll`) are not there.
+//! Those of before Windows Vista are in `mstask.dll`.
 
 #![allow(non_snake_case)]
 

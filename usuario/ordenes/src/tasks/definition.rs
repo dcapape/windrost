@@ -3,6 +3,7 @@
 use super::time::{Days, Repetition, next, parse_date, parse_span, write_date, write_span};
 use super::xml::Node;
 use super::{MALFORMED, NOT_SUPPORTED, UNEXPECTED, now, offset};
+use crate::events::query::{self, Query};
 use crate::manager::Answer;
 
 const NAMESPACE: &str = "http://schemas.microsoft.com/windows/2004/02/mit/task";
@@ -40,6 +41,58 @@ pub enum Event {
     Logon,
     Idle,
     Registration,
+    /// One of the event log.
+    Log {
+        /// The query, as `ordenes::events::query` reads it.
+        query: String,
+        /// Names, and the paths of what they are in the event: they go in the arguments.
+        values: Vec<(String, String)>,
+    },
+    Session(Change),
+}
+
+/// What can happen with a session. The numbers are those of Windows, for the programs too.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Change {
+    Connect = 1,
+    Disconnect = 2,
+    RemoteConnect = 3,
+    RemoteDisconnect = 4,
+    Lock = 7,
+    Unlock = 8,
+}
+
+pub const CHANGES: [(Change, &str); 6] = [
+    (Change::Connect, "ConsoleConnect"),
+    (Change::Disconnect, "ConsoleDisconnect"),
+    (Change::RemoteConnect, "RemoteConnect"),
+    (Change::RemoteDisconnect, "RemoteDisconnect"),
+    (Change::Lock, "SessionLock"),
+    (Change::Unlock, "SessionUnlock"),
+];
+
+/// A query for the events of a log with that source and that number, if they are given.
+pub fn log_query(log: &str, source: &str, id: &str) -> String {
+    let mut conditions = Vec::new();
+    if !source.is_empty() {
+        let quote = if source.contains('\'') { '"' } else { '\'' };
+        conditions.push(format!("Provider[@Name={quote}{source}{quote}]"));
+    }
+    if !id.is_empty() {
+        conditions.push(format!("EventID={id}"));
+    }
+    let path = match conditions.is_empty() {
+        true => "*".to_owned(),
+        false => format!("*[System[{}]]", conditions.join(" and ")),
+    };
+    let mut list = Node::new("QueryList");
+    let mut query = Node::new("Query");
+    query.attributes = vec![("Id".into(), "0".into()), ("Path".into(), log.into())];
+    let mut select = Node::with_text("Select", path);
+    select.attributes = vec![("Path".into(), log.into())];
+    query.children = vec![select];
+    list.children = vec![query];
+    list.write_flat()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -69,6 +122,13 @@ impl Trigger {
             limit: None,
             user: String::new(),
         }
+    }
+
+    /// Whether one that is not of a time can fire now.
+    pub fn is_active(&self, now: i64) -> bool {
+        self.is_enabled
+            && self.start.is_none_or(|start| start <= now)
+            && self.end.is_none_or(|end| now <= end)
     }
 
     /// When it fires after `after`. `event` is when what it waits for happened, for those that do
@@ -346,6 +406,24 @@ fn write_days(days: &Days) -> Node {
     }
 }
 
+fn read_log(node: &Node) -> Answer<Event> {
+    let query = node.text_of("Subscription").unwrap_or_default().to_owned();
+    if Query::parse("", &query).is_none_or(|query| query.channels().iter().any(String::is_empty)) {
+        return Err(MALFORMED);
+    }
+    let mut values = Vec::new();
+    for one in node
+        .child("ValueQueries")
+        .map_or(&[][..], |node| &node.children)
+    {
+        let name = one.attribute("name").ok_or(MALFORMED)?;
+        let path = one.text.trim().to_owned();
+        query::Path::parse(&path).ok_or(MALFORMED)?;
+        values.push((name.to_owned(), path));
+    }
+    Ok(Event::Log { query, values })
+}
+
 fn read_trigger(node: &Node) -> Answer<Trigger> {
     let event = match node.name.as_str() {
         "TimeTrigger" => Event::Time,
@@ -354,10 +432,15 @@ fn read_trigger(node: &Node) -> Answer<Trigger> {
         "LogonTrigger" => Event::Logon,
         "IdleTrigger" => Event::Idle,
         "RegistrationTrigger" => Event::Registration,
-        // There is no event log, and nobody says that the session has been locked.
-        "EventTrigger" | "SessionStateChangeTrigger" | "WnfStateChangeTrigger" => {
-            return Err(NOT_SUPPORTED);
+        "EventTrigger" => read_log(node)?,
+        "SessionStateChangeTrigger" => {
+            let change = read(node, "StateChange", |text| {
+                CHANGES.iter().find(|one| one.1 == text).map(|one| one.0)
+            })?;
+            Event::Session(change.ok_or(MALFORMED)?)
         }
+        // Something of Windows inside, which is not documented.
+        "WnfStateChangeTrigger" => return Err(NOT_SUPPORTED),
         _ => return Err(UNEXPECTED),
     };
     let date = |text: &str| parse_date(text, offset());
@@ -398,6 +481,8 @@ fn write_trigger(trigger: &Trigger) -> Node {
         Event::Logon => ("LogonTrigger", "Delay"),
         Event::Idle => ("IdleTrigger", "Delay"),
         Event::Registration => ("RegistrationTrigger", "Delay"),
+        Event::Log { .. } => ("EventTrigger", "Delay"),
+        Event::Session(_) => ("SessionStateChangeTrigger", "Delay"),
     };
     let mut node = Node::new(name);
     if !trigger.id.is_empty() {
@@ -429,14 +514,31 @@ fn write_trigger(trigger: &Trigger) -> Node {
         add("ExecutionTimeLimit", write_span(limit));
     }
     add("Enabled", trigger.is_enabled.to_string());
+    if let Event::Log { query, .. } = &trigger.event {
+        add("Subscription", query.clone());
+    }
     if trigger.delay > 0 {
         add(delay, write_span(trigger.delay));
     }
     if !trigger.user.is_empty() {
         add("UserId", trigger.user.clone());
     }
-    if let Event::Calendar(days) = &trigger.event {
-        node.children.push(write_days(days));
+    match &trigger.event {
+        Event::Calendar(days) => node.children.push(write_days(days)),
+        Event::Session(change) => {
+            let name = CHANGES.iter().find(|one| one.0 == *change);
+            add("StateChange", name.map_or("", |one| one.1).into());
+        }
+        Event::Log { values, .. } if !values.is_empty() => {
+            let mut inside = Node::new("ValueQueries");
+            let one = |(name, path): &(String, String)| Node {
+                attributes: vec![("name".into(), name.clone())],
+                ..Node::with_text("Value", path)
+            };
+            inside.children = values.iter().map(one).collect();
+            node.children.push(inside);
+        }
+        _ => {}
     }
     node
 }
@@ -723,6 +825,17 @@ mod tests {
                     months: 0b100000000001,
                     days: 1 << 31 | 1 << 30 | 1,
                 }),
+                Trigger {
+                    delay: 5,
+                    ..Trigger::new(Event::Log {
+                        query: log_query("System", "It's", "7036"),
+                        values: vec![("one".into(), "Event/System/EventID".into())],
+                    })
+                },
+                Trigger {
+                    user: "usuario".into(),
+                    ..Trigger::new(Event::Session(Change::Unlock))
+                },
                 calendar(Days::MonthWeek {
                     months: ALL_MONTHS,
                     weeks: 0b10010,
@@ -752,9 +865,17 @@ mod tests {
     fn what_is_not_done_is_said() {
         let with = |inside: &str| Task::parse(&format!("<Task>{inside}</Task>")).err();
         assert_eq!(
-            with("<Triggers><EventTrigger/></Triggers>"),
+            with("<Triggers><WnfStateChangeTrigger/></Triggers>"),
             Some(NOT_SUPPORTED)
         );
+        let of = |query: &str| {
+            let query = format!("<Subscription>{query}</Subscription>");
+            with(&format!(
+                "<Triggers><EventTrigger>{query}</EventTrigger></Triggers>"
+            ))
+        };
+        assert_eq!(of("*[System"), Some(MALFORMED));
+        assert_eq!(of("&lt;QueryList/&gt;"), Some(MALFORMED));
         assert_eq!(
             with("<Actions><ComHandler/></Actions>"),
             Some(NOT_SUPPORTED)

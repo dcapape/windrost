@@ -657,10 +657,29 @@ fn status_of(name: &str) -> Option<u32> {
 }
 
 fn tell(all: &mut State, program: u32, name: &str, code: u32) -> Answer<u64> {
+    tell_event(all, program, name, code, 0)
+}
+
+/// `event` says more of some of the codes.
+fn tell_event(all: &mut State, program: u32, name: &str, code: u32, event: u32) -> Answer<u64> {
     all.order(program, |number| {
         let parts = Parts::default().number(order::CONTROL).number(number);
-        parts.text(name).number(code)
+        parts.text(name).number(code).number(event)
     })
+}
+
+/// Tells those that want to know. Nobody waits for them.
+pub fn session_changed(change: u32) {
+    let mut all = lock();
+    let found = all.services.values().filter_map(|one| {
+        let is_told = one.status.accepted & accepts::SESSION != 0;
+        Some((one.settings.name.clone(), one.program.filter(|_| is_told)?))
+    });
+    for (name, program) in found.collect::<Vec<_>>() {
+        if let Ok(number) = tell_event(&mut all, program, &name, wire::SESSION_CHANGE, change) {
+            all.results.remove(&number);
+        }
+    }
 }
 
 /// What the program with that number has to do. `number` and `result` are those of the last thing.

@@ -9,7 +9,7 @@ use crate::schedule::{self, Info};
 use crate::table::{self, Table};
 use crate::tree::{self, Folders};
 use crate::window::{open_elevated, save_text};
-use crate::{CLASS, icons, new_task, title};
+use crate::{CLASS, action_dialog, icons, new_task, task_properties, title};
 use ordenes::either;
 use ordenes::elevation::is_elevated;
 use ordenes::regfile;
@@ -34,6 +34,9 @@ mod id {
     pub const DISABLE: u16 = 1013;
     pub const EXPORT: u16 = 1014;
     pub const DELETE: u16 = 1015;
+    pub const PROPERTIES: u16 = 1016;
+    pub const NEW_FOLDER: u16 = 1017;
+    pub const DELETE_FOLDER: u16 = 1018;
     pub const REFRESH: u16 = 1020;
     pub const ELEVATE: u16 = 1021;
     pub const ABOUT: u16 = 1022;
@@ -58,6 +61,12 @@ impl<const E: bool> Menus<E> {
                 Command(
                     said::<E>("&Exportar lista…", "Export &List…"),
                     id::EXPORT_LIST,
+                ),
+                Line,
+                Command(said::<E>("&Nueva carpeta…", "&New Folder…"), id::NEW_FOLDER),
+                Command(
+                    said::<E>("Eliminar la car&peta", "Delete Fol&der"),
+                    id::DELETE_FOLDER,
                 ),
                 Line,
                 Command(said::<E>("&Salir\tAlt+F4", "E&xit\tAlt+F4"), id::EXIT),
@@ -85,12 +94,28 @@ impl<const E: bool> Menus<E> {
         Command(said::<E>("E&xportar…", "E&xport…"), id::EXPORT),
         Line,
         Command(said::<E>("E&liminar\tSupr", "De&lete\tDel"), id::DELETE),
+        Line,
+        Command(
+            said::<E>("&Propiedades\tEntrar", "&Properties\tEnter"),
+            id::PROPERTIES,
+        ),
     ];
 
     const LIST_MENU: &'static [Entry] = &[
         Command(said::<E>("&Crear tarea…", "&Create Task…"), id::NEW),
         Command(said::<E>("&Importar tarea…", "&Import Task…"), id::IMPORT),
         Command(said::<E>("&Actualizar", "Re&fresh"), id::REFRESH),
+    ];
+
+    const FOLDER_MENU: &'static [Entry] = &[
+        Command(said::<E>("&Crear tarea…", "&Create Task…"), id::NEW),
+        Command(said::<E>("&Importar tarea…", "&Import Task…"), id::IMPORT),
+        Line,
+        Command(said::<E>("&Nueva carpeta…", "&New Folder…"), id::NEW_FOLDER),
+        Command(
+            said::<E>("&Eliminar la carpeta", "&Delete Folder"),
+            id::DELETE_FOLDER,
+        ),
     ];
 }
 
@@ -274,6 +299,7 @@ impl App {
             let changed = || unsafe { &*(l as *const table::Changed) };
             match code {
                 table::CHANGED if changed().is_selection() => self.show_actions(),
+                table::ACTIVATED => self.window.post(wm::COMMAND, id::PROPERTIES.into(), 0),
                 table::COLUMN_CLICK => self.table.sort_by(changed().column as usize),
                 _ => return None,
             }
@@ -329,8 +355,13 @@ impl App {
             Heading(title().into()),
             Do(either!("Crear tarea…", "Create Task…"), id::NEW),
             Do(either!("Importar tarea…", "Import Task…"), id::IMPORT),
+            Do(either!("Nueva carpeta…", "New Folder…"), id::NEW_FOLDER),
             Do(either!("Actualizar", "Refresh"), id::REFRESH),
         ];
+        if self.tree.chosen() != "\\" {
+            let text = either!("Eliminar la carpeta", "Delete Folder");
+            lines.insert(4, Do(text, id::DELETE_FOLDER));
+        }
         if !is_elevated() {
             lines.push(Do(
                 either!("Abrir como administrador", "Open as administrator"),
@@ -351,6 +382,7 @@ impl App {
             });
             lines.push(Do(either!("Exportar…", "Export…"), id::EXPORT));
             lines.push(Do(either!("Eliminar", "Delete"), id::DELETE));
+            lines.push(Do(either!("Propiedades", "Properties"), id::PROPERTIES));
         }
         self.pane.set(lines);
         self.window.repaint();
@@ -433,7 +465,10 @@ impl App {
         if from == self.table.window && self.chosen().is_some() {
             let menu = either!(Menus::<false>::TASK_MENU, Menus::<true>::TASK_MENU);
             pop_up(self.window, menu, at, None);
-        } else if from == self.table.window || from == self.tree.window {
+        } else if from == self.tree.window {
+            let menu = either!(Menus::<false>::FOLDER_MENU, Menus::<true>::FOLDER_MENU);
+            pop_up(self.window, menu, at, None);
+        } else if from == self.table.window {
             let menu = either!(Menus::<false>::LIST_MENU, Menus::<true>::LIST_MENU);
             pop_up(self.window, menu, at, None);
         }
@@ -449,14 +484,16 @@ impl App {
             }
             id::EXIT => self.window.close(),
             id::REFRESH => self.refresh(true),
+            id::NEW_FOLDER => self.create_folder(),
+            id::DELETE_FOLDER => self.delete_folder(),
             id::ELEVATE => self.elevate(),
             id::ABOUT => self.window.inform(either!(
                 "Programador de tareas, de mi-os\r\n\r\nMuestra las tareas programadas de este \
-                 equipo, las crea, las ejecuta y las elimina. También se puede hacer con \
-                 «schtasks», que además puede cambiarlas.",
-                "Task Scheduler, from mi-os\r\n\r\nIt shows the scheduled tasks of this computer, \
-                 and creates, runs and deletes them. It can also be done with “schtasks”, which \
-                 can also change them."
+                 equipo y lo que han hecho, y las crea, las cambia, las ejecuta y las elimina. \
+                 También se puede hacer con «schtasks».",
+                "Task Scheduler, from mi-os\r\n\r\nIt shows the scheduled tasks of this computer \
+                 and what they have done, and creates, changes, runs and deletes them. It can also \
+                 be done with “schtasks”."
             )),
             _ => self.act(command),
         }
@@ -499,6 +536,11 @@ impl App {
             id::ENABLE => tasks::enable(path, true),
             id::DISABLE => tasks::enable(path, false),
             id::EXPORT => return self.export(&chosen),
+            id::PROPERTIES => match task_properties::open_for(self.window, path, self.font) {
+                Ok(true) => Ok(()),
+                Ok(false) => return,
+                Err(code) => Err(code),
+            },
             id::DELETE => {
                 let name = chosen.name();
                 let question = either!(
@@ -515,6 +557,42 @@ impl App {
         self.refresh(true);
         if let Err(code) = result {
             self.failed(code);
+        }
+    }
+
+    fn create_folder(&self) {
+        let Some(name) = action_dialog::ask_folder(self.window) else {
+            return;
+        };
+        let path = self.path_of(&name);
+        let result = tasks::create_folder(&path);
+        self.refresh(true);
+        match result {
+            Ok(()) => self.tree.choose(&path),
+            Err(code) => self.failed(code),
+        }
+    }
+
+    fn delete_folder(&self) {
+        let path = self.tree.chosen();
+        let Some((parent, name)) = path.rsplit_once('\\').filter(|(_, name)| !name.is_empty())
+        else {
+            return;
+        };
+        let question = either!(
+            format!("¿Quieres eliminar la carpeta «{name}»?"),
+            format!("Do you want to delete the folder “{name}”?")
+        );
+        if !self.window.ask(&question) {
+            return;
+        }
+        match tasks::delete_folder(&path) {
+            Ok(()) => {
+                self.tree
+                    .choose(if parent.is_empty() { "\\" } else { parent });
+                self.refresh(true);
+            }
+            Err(code) => self.failed(code),
         }
     }
 

@@ -306,11 +306,26 @@ fn objects() -> Result<()> {
         );
         // Once it is registered.
         triggers.Create(TASK_TRIGGER_REGISTRATION)?;
-        check(
-            "those of events",
-            triggers.Create(TASK_TRIGGER_EVENT).is_err(),
-            true,
-        );
+        let event: IEventTrigger = triggers.Create(TASK_TRIGGER_EVENT)?.cast()?;
+        event.SetSubscription(
+            &"<QueryList><Query Path=\"System\"><Select>*[System[EventID=1]]</Select></Query></QueryList>"
+                .into(),
+        )?;
+        let values = event.ValueQueries()?;
+        values.Create(&"one".into(), &"Event/System/EventID".into())?;
+        values.Create(&"two".into(), &"Event/System/Level".into())?;
+        values.Remove(1)?;
+        let mut count = 0;
+        event.ValueQueries()?.Count(&mut count)?;
+        check("the values of an event", count, 1);
+        values.get_Item(1)?.Name(&mut answer)?;
+        check("and which", answer.to_string().as_str(), "two");
+        let session = triggers.Create(TASK_TRIGGER_SESSION_STATE_CHANGE)?;
+        let session: ISessionStateChangeTrigger = session.cast()?;
+        session.SetStateChange(TASK_SESSION_LOCK)?;
+        let mut change = TASK_CONSOLE_CONNECT;
+        session.StateChange(&mut change)?;
+        check("one of the session", change, TASK_SESSION_LOCK);
         let action: IExecAction = definition.Actions()?.Create(TASK_ACTION_EXEC)?.cast()?;
         let own = env::current_exe().unwrap_or_default();
         action.SetPath(&own.display().to_string().into())?;
@@ -349,7 +364,7 @@ fn objects() -> Result<()> {
         );
         let mut count = 0;
         again.Triggers()?.Count(&mut count)?;
-        check("its triggers", count, 2);
+        check("its triggers", count, 4);
         check(
             "the first",
             again
@@ -533,6 +548,7 @@ fn test() {
     if let Err(error) = by_name() {
         check("by name", error.to_string(), String::new());
     }
+    by_event();
     on_time();
     for name in ["once", "stays"] {
         check("deleting", schtasks(&["/delete", "/f", "/tn", name]).0, 0);
@@ -541,6 +557,119 @@ fn test() {
 }
 
 /// After turning on: the one that was left for that has to have run.
+/// Those that start because of an event of the log, and what is written of all of them.
+fn by_event() {
+    let which = "*[System[Provider[@Name='tasks test'] and EventID=77]]";
+    let made = [
+        "/create",
+        "/tn",
+        "on event",
+        "/tr",
+        &line("note event"),
+        "/sc",
+        "onevent",
+        "/ec",
+        "Application",
+        "/mo",
+        which,
+    ];
+    check("one for an event", schtasks(&made).0, 0);
+    check(
+        "as it is shown",
+        field("on event", "Schedule Type").as_str(),
+        "When an event occurs",
+    );
+    // One that takes something of the event.
+    let own = env::current_exe().unwrap_or_default();
+    let xml = format!(
+        "<Task version=\"1.2\"><Triggers><EventTrigger><Subscription>&lt;QueryList&gt;&lt;Query \
+         Id=\"0\" Path=\"Application\"&gt;&lt;Select Path=\"Application\"&gt;{}&lt;/Select&gt;\
+         &lt;/Query&gt;&lt;/QueryList&gt;</Subscription><ValueQueries><Value name=\"which\">\
+         Event/System/EventID</Value><Value name=\"text\">Event/EventData/Data</Value>\
+         </ValueQueries></EventTrigger></Triggers><Actions><Exec><Command>{}</Command>\
+         <Arguments>note values $(which) $(text)</Arguments></Exec></Actions></Task>",
+        which.replace("77", "78"),
+        own.display(),
+    );
+    let file = note("values.xml");
+    _ = fs::write(&file, xml);
+    let file = file.display().to_string();
+    let made = schtasks(&["/create", "/tn", "values", "/xml", &file]);
+    check("one with its values", made.0, 0);
+    let bad = schtasks(&[
+        "/create",
+        "/tn",
+        "bad",
+        "/tr",
+        "cmd",
+        "/sc",
+        "onevent",
+        "/ec",
+        "Application",
+        "/mo",
+        "*[",
+    ]);
+    check("a wrong query is not", bad.0, 1);
+    let write = |id: &str| {
+        let kind = [
+            "/so",
+            "tasks test",
+            "/t",
+            "information",
+            "/l",
+            "application",
+        ];
+        let rest = ["/id", id, "/d", "hello there"];
+        let written = Command::new("eventcreate").args(kind).args(rest).output();
+        check(
+            "an event",
+            written.is_ok_and(|output| output.status.success()),
+            true,
+        );
+    };
+    write("76");
+    write("77");
+    write("78");
+    let high = format!("{HIGH:#x}");
+    let medium = format!("{MEDIUM:#x}");
+    let event = left("event");
+    check(
+        "it starts with its event",
+        event == high || event == medium,
+        true,
+    );
+    let values = left("values");
+    check(
+        "and with its values",
+        values.split_once(' ').map(|two| two.1),
+        Some("78 hello there"),
+    );
+    let history = |id: u32, name: &str| {
+        let query = format!("*[System[EventID={id}] and EventData[Data='\\{name}']]");
+        let log = "Microsoft-Windows-TaskScheduler/Operational";
+        let found = Command::new("wevtutil")
+            .args(["qe", log, &format!("/q:{query}")])
+            .output();
+        found.map_or(0, |found| text(&found).matches("<Event ").count())
+    };
+    // It is written when it has ended.
+    wait(|| history(102, "on event") > 0);
+    for id in [106, 108, 100, 129, 200, 201, 102] {
+        check(&format!("its history has {id}"), history(id, "on event"), 1);
+    }
+    check(
+        "deleting",
+        schtasks(&["/delete", "/f", "/tn", "on event"]).0,
+        0,
+    );
+    check("which is also written", history(141, "on event"), 1);
+    check(
+        "deleting",
+        schtasks(&["/delete", "/f", "/tn", "values"]).0,
+        0,
+    );
+}
+
 fn restarted() {
     // With `run=`, `services.exe` is not opened until somebody asks it for something.
     check(
@@ -601,6 +730,13 @@ fn window() {
     check("created from the window", code, 0);
     check("every day", made.contains("Every 1 day(s)"), true);
     check("with its program", made.contains("cmd"), true);
+    check(
+        "with a second trigger from its properties",
+        made.contains("When the session changes"),
+        true,
+    );
+    let folder = r"C:\Windows\System32\Tasks\folder";
+    check("a folder", fs::remove_dir(folder).is_ok(), true);
     for name in ["for the window", r"mi-os\inside", "made"] {
         check(
             "deleting it",

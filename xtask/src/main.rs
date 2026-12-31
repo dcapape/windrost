@@ -134,6 +134,8 @@ const INSTALLER: &str = "msiexec";
 const SIGN_IN: &str = "sspi_rs";
 /// The objects of the scheduled tasks, for the programs. With the standard library.
 const TASK_OBJECTS: &str = "taskschd";
+/// And those that they had before Windows Vista.
+const OLD_TASK_OBJECTS: &str = "mstask";
 /// The event log, for the programs. With the standard library.
 const EVENT_LOG: &str = "wevtapi";
 /// The service that is a DLL, for the tests.
@@ -153,7 +155,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 168] = [
+const PROGRAMS: [(&str, &str); 171] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -175,6 +177,7 @@ const PROGRAMS: [(&str, &str); 168] = [
     ("sspi_rs.dll", SYSTEM),
     ("mfplat.dll", SYSTEM),
     ("taskschd.dll", SYSTEM),
+    ("mstask.dll", SYSTEM),
     ("wevtapi.dll", SYSTEM),
     ("mfcodecs.dll", SYSTEM),
     ("shell32.dll", SYSTEM),
@@ -303,6 +306,8 @@ const PROGRAMS: [(&str, &str); 168] = [
     ("dll_service.dll", TESTS),
     ("event_log.exe", TESTS),
     ("scheduled_tasks.exe", TESTS),
+    ("session.exe", TESTS),
+    ("old_tasks.exe", TESTS),
     ("service_control.exe", TESTS),
     ("network_settings.exe", TESTS),
     ("bluetooth.exe", TESTS),
@@ -1091,6 +1096,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         INSTALLER,
         SIGN_IN,
         TASK_OBJECTS,
+        OLD_TASK_OBJECTS,
         EVENT_LOG,
         DLL_SERVICE,
         VIDEO[0],
@@ -1967,7 +1973,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 152] = [
+const SCENARIOS: [Scenario; 154] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -4479,15 +4485,37 @@ const SCENARIOS: [Scenario; 152] = [
         expected: &["tasks: 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
+        name: "old-tasks",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\old_tasks.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["old tasks: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "session",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\session.exe",
+        disk: true,
+        network: false,
+        keys: &[(
+            "session: locked",
+            "<esperar 3000><foto session-locked><intro>",
+        )],
+        expected: &["session: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
         name: "tasks-window",
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\scheduled_tasks.exe window",
         disk: true,
         network: false,
-        // It runs one of them, disables it and creates another one.
+        // It runs one of them, disables it, creates another one, gives it another trigger, and
+        // creates a folder.
         keys: &[(
             "tasks window: open",
-            "<esperar 2000><inicio><esperar 1000><alt+c>e<esperar 4000><foto tareas><alt+c>d<esperar 2000><alt+a>c<esperar 2000>made<tab><tab><abajo><tab><tab><tab>cmd<foto tareas-crear><intro><esperar 3000><foto tareas-creada><alt+f4>",
+            "<esperar 2000><inicio><esperar 1000><alt+c>e<esperar 4000><foto tareas><alt+c>d<esperar 2000><alt+a>c<esperar 2000>made<tab><tab><abajo><tab><tab><tab>cmd<foto tareas-crear><intro><esperar 3000><foto tareas-creada><intro><esperar 3000><foto tareas-propiedades><mayús+tab><esperar 1000><derecha><esperar 1000><alt+n><esperar 2000><abajo><abajo><abajo><abajo><esperar 1000><foto tareas-evento><abajo><abajo><abajo><abajo><abajo><abajo><esperar 1000><intro><esperar 2000><foto tareas-desencadenadores><tab><tab><tab><intro><esperar 3000><alt+a>n<esperar 2000>folder<intro><esperar 3000><foto tareas-carpeta><alt+f4>",
         )],
         expected: &["tasks window: 0 wrong", PROGRAMS_DONE],
     },

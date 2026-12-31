@@ -589,6 +589,36 @@ pub const LOGON_TRIGGER: [Member; 4] = [
     call("UserId", &[], Text),
     put("UserId", &[Text]),
 ];
+pub const EVENT_TRIGGER: [Member; 6] = [
+    call("Subscription", &[], Text),
+    put("Subscription", &[Text]),
+    call("Delay", &[], Text),
+    put("Delay", &[Text]),
+    call("ValueQueries", &[], Object(&ITaskNamedValueCollection::IID)),
+    put("ValueQueries", &[Object(&ITaskNamedValueCollection::IID)]),
+];
+pub const SESSION_TRIGGER: [Member; 6] = [
+    call("Delay", &[], Text),
+    put("Delay", &[Text]),
+    call("UserId", &[], Text),
+    put("UserId", &[Text]),
+    call("StateChange", &[], Number),
+    put("StateChange", &[Number]),
+];
+pub const NAMED_VALUES: [Member; 6] = [
+    call("Count", &[], Number),
+    call("Item", &[Number], Object(&ITaskNamedValuePair::IID)),
+    call("_NewEnum", &[], Unknown),
+    call("Create", &[Text, Text], Object(&ITaskNamedValuePair::IID)),
+    call("Remove", &[Number], Nothing),
+    call("Clear", &[], Nothing),
+];
+pub const NAMED_VALUE: [Member; 4] = [
+    call("Name", &[], Text),
+    put("Name", &[Text]),
+    call("Value", &[], Text),
+    put("Value", &[Text]),
+];
 pub const DAILY_TRIGGER: [Member; 4] = [
     call("DaysInterval", &[], Short),
     put("DaysInterval", &[Short]),
