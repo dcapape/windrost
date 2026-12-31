@@ -15,24 +15,20 @@ const CLASS: &str = "WindrostSettings";
 const CORNER: (i32, i32) = (34, 27);
 
 /// The title of each page and a name that only that one has.
-const PAGES: [(&str, &str); 30] = [
+const PAGES: [(&str, &str); 29] = [
     ("Fecha y hora", "Zona horaria"),
     ("Región", "País o región"),
     ("Números", "Separador de listas"),
     ("Moneda", "Cantidades positivas"),
-    ("Idioma", "Preferido"),
+    ("Idioma", "Añadir un idioma"),
     ("Red", "Dirección física"),
     // The machine of the test has no wifi card.
-    ("Wi-Fi", "No hay ninguna tarjeta wifi."),
+    ("Wi-Fi", "No hay ninguna tarjeta wifi"),
     ("IPv4", "Máscara de subred"),
     ("IPv6", "Longitud del prefijo"),
     ("Proxy", "Excepciones"),
-    // Neither is there a radio.
-    ("Bluetooth", "No hay ningún adaptador de Bluetooth."),
-    (
-        "Agregar dispositivo",
-        "Para agregar un dispositivo hace falta un adaptador de Bluetooth.",
-    ),
+    // Neither is there a radio, so the row to add a device is not there either.
+    ("Bluetooth", "No hay ningún adaptador de Bluetooth"),
     ("Pantalla", "Resolución"),
     ("Luz nocturna", "Horario"),
     ("Tono", "Tono de pantalla"),
@@ -44,10 +40,10 @@ const PAGES: [(&str, &str); 30] = [
     ("Puntero", "Tipo de puntero"),
     ("Barra de tareas", "Agrupar ventanas"),
     // There is no sound card here.
-    ("Sonido", "No hay ningún dispositivo"),
-    ("Programas", "Ningún programa está usando el sonido."),
+    ("Sonido", "No hay ningún dispositivo de sonido"),
+    ("Programas", "Ningún programa está usando el sonido"),
     ("Teclado", "Retraso"),
-    ("Distribuciones", "Predeterminada"),
+    ("Distribuciones", "Añadir una distribución"),
     ("Accesibilidad", "Teclas especiales"),
     ("Ratón", "Botón principal"),
     ("Sistema", "Archivo de paginación"),
@@ -55,33 +51,32 @@ const PAGES: [(&str, &str); 30] = [
 ];
 
 /// The rows that go inside another one, with the one they are in.
-const INSIDE: [(usize, usize); 19] = [
+const INSIDE: [(usize, usize); 18] = [
     (2, 1),
     (3, 1),
     (6, 5),
     (7, 5),
     (8, 5),
     (9, 5),
-    (11, 10),
-    (13, 12),
-    (14, 12),
-    (16, 15),
-    (17, 15),
-    (18, 15),
-    (19, 15),
-    (20, 15),
-    (21, 15),
-    (23, 22),
-    (25, 24),
-    (26, 24),
-    (29, 28),
+    (12, 11),
+    (13, 11),
+    (15, 14),
+    (16, 14),
+    (17, 14),
+    (18, 14),
+    (19, 14),
+    (20, 14),
+    (22, 21),
+    (24, 23),
+    (25, 23),
+    (28, 27),
 ];
 
 /// What is done in the tree with the mouse and the keyboard, the page that has to be left, and
 /// whether its branch is open. The others never are.
 const STEPS: [(&str, usize, bool); 14] = [
-    ("Sonido", 22, true),
-    ("Programas", 23, true),
+    ("Sonido", 21, true),
+    ("Programas", 22, true),
     ("Red", 5, true),
     ("Proxy", 9, true),
     ("Región", 1, true),
@@ -90,11 +85,11 @@ const STEPS: [(&str, usize, bool); 14] = [
     ("plegar", 1, false),
     ("desplegar", 1, true),
     // Opening another one with its mark goes to its page.
-    ("la marca de Teclado", 24, true),
-    ("tres abajo", 27, false),
-    ("dos arriba", 22, true),
+    ("la marca de Teclado", 23, true),
+    ("tres abajo", 26, false),
+    ("dos arriba", 21, true),
     // With the first click the rows move, and the second one lands on another.
-    ("doble en Teclado", 24, true),
+    ("doble en Teclado", 23, true),
     ("Fecha y hora", 0, false),
     ("Idioma", 4, false),
 ];
@@ -313,13 +308,16 @@ fn main() {
     println!("árbol: {} pasos, {failures} fallos", STEPS.len());
 
     // What is written leaves only the pages that have it, and Enter opens the first one.
-    const COLORS: usize = 17;
+    const COLORS: usize = 16;
     let title = |name| state(open).1 == name;
     println!("escribe énfasis.");
     let is_found = wait(SHORT, || title(PAGES[COLORS].0));
     println!("buscado: {is_found} {}", count(open));
     println!("borra lo escrito.");
-    println!("todas: {}", wait(SHORT, || is(COLORS) && count(open) == 30));
+    println!(
+        "todas: {}",
+        wait(SHORT, || is(COLORS) && count(open) == PAGES.len() as isize)
+    );
 
     // From each row to each of the others, going there and back.
     let (mut jumps, mut slowest) = (0, Duration::ZERO);

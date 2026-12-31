@@ -14,7 +14,8 @@ use std::ptr::null;
 use std::thread::sleep;
 use std::time::Duration;
 use window::{
-    List, Result, after, choose, controls, drag, is_checked, open, power, press, rows, wait,
+    List, Result, after, choose, controls, drag, is_checked, open, power, press, press_tile, rows,
+    tiles, wait,
 };
 
 /// It is there when this has already restarted the machine.
@@ -29,7 +30,7 @@ const SIZE: List = ("Resolución", 221);
 const ORIENTATION: List = ("Orientación", 222);
 const START: List = ("Desde", 242);
 const END: List = ("Hasta", 243);
-const COLOR: List = ("Color", 251);
+const COLOR: &str = "Color";
 
 const FIELDS: usize = 72;
 const TURN: usize = 84;
@@ -219,7 +220,7 @@ fn asks(wanted: bool) -> bool {
         // All at once: between one look and the next it may have become another page.
         let all = controls();
         let has = |name| all.iter().any(|(_, text)| text == name);
-        has("Tarjeta gráfica") && has("windrost") && has("Deshacer") == wanted
+        has("Tarjeta gráfica") && has("Adaptador de pantalla") && has("Deshacer") == wanted
     })
 }
 
@@ -320,8 +321,8 @@ fn window_colors() -> Result {
     println!("sin horario: {:?}", [colors()[1], colors()[3]]);
 
     open("tono", "Tono")?.wait()?;
-    println!("tonos: {}", rows(COLOR.0));
-    choose(COLOR, 4);
+    println!("tonos: {}", tiles(COLOR, 2));
+    press_tile(COLOR, 2, 4);
     println!("menta: {}", wait(|| colors()[6..8] == [1, 0xBD_E8CF]));
     let is_seen = wait(|| is_checked("Tono de pantalla", 1));
     println!("activado: {is_seen}");

@@ -247,7 +247,7 @@ fn removable() -> Vec<String> {
         .iter()
         .enumerate()
         .filter(|(_, (_, text))| text == "Quitar");
-    buttons.map(|(at, _)| all[at - 2].1.clone()).collect()
+    buttons.map(|(at, _)| all[at - 3].1.clone()).collect()
 }
 
 /// Chooses a layout from the list by its name.
@@ -362,13 +362,13 @@ fn main() -> Result {
 
     let mut second = open("distribuciones", "Distribuciones")?;
     second.wait()?;
-    choose(("Predeterminada", 261), 1);
+    press(after("Alemán", 2).0);
     println!(
         "predeterminada: {} {}",
         wait(|| removable().first().is_some_and(|one| one == "Alemán")),
         name()
     );
-    let greek = after("Griego", 2).0;
+    let greek = after("Griego", 3).0;
     press(greek);
     println!("quitada: {} {:?}", wait(|| removable().len() == 2), list());
 

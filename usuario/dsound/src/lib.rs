@@ -159,7 +159,7 @@ unsafe extern "system" fn create_both(
 }
 
 const USUAL_NAME: &str = "Controlador primario de sonido\0";
-const NAME: &str = "Altavoces (windrost)\0";
+const NAME: &str = "Altavoces\0";
 const MODULE: &str = "{0.0.0.00000000}.{6d692d6f-7300-4c0a-9e1f-000000000001}\0";
 
 /// Calls the function for the usual device and for each of those there are, until it says no.
