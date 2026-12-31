@@ -293,10 +293,13 @@ and 11. It only talks to windrost through Windows functions and three of `kernel
 not have: `MiosVersion`, which it also uses to know where it is, `MiosSetUserLocale`, which chooses
 the language of the formats, and `MiosSetUserLanguages`, which chooses those of the programs. The list
 of all the keyboard layouts comes from `MiosListKeyboards`, in `user32.dll`. The taskbar and Internet time have no
-functions in Windows: the window writes registry values, which RustShell and `w32tm` read. They are the
-same as in Windows for the clock, the alignment, the grouping of windows and Internet time. The rest of
-the taskbar is in `HKCU\Software\RustShell\Taskbar`; `src/options.rs`, in RustShell, says what each
-number means.
+functions in Windows: the window writes registry values, which RustShell and `w32tm` read. What Windows
+also has is under its names and with its numbers: the clock, the position, the size, the alignment, the
+search, the grouping of windows and the small icons of the taskbar, the size of the icons of the desktop,
+the slideshow and Internet time. Only what Windows does not have, such as which icons the notification
+area shows, is in `HKCU\Software\RustShell`. RustShell looks first at the value of Windows, then at the
+one that it used to keep there and last at its own file; `src/options.rs`, `src/shown.rs` and
+`src/background.rs` say what each number means.
 The network is changed on both with `netsh` and `ipconfig`, and the proxy with `wininet.dll`. To change
 the window, push the change there, update its commit in `components.txt` and run
 `cargo xtask components prepare`.
