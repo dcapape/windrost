@@ -12,6 +12,9 @@
 //! different in each one. Only what all of them allow can be done with it (see `Files::check`), so
 //! that one more name never opens what another one closes.
 //!
+//! Other systems do not know that file. For them, on NTFS each file also has its whole security in the
+//! disk (see `mirror.rs`), but what counts here is this.
+//!
 //! The file is a list of changes, to which each new one is added at the end. As its size is in the
 //! folder, which goes through the journal, a power cut either leaves a change whole or removes it.
 //! When most of it is old, it is written again.
@@ -30,6 +33,12 @@ const MAGIC: &[u8; 8] = b"MIOSPER1";
 /// Where it is, from the root.
 const FOLDERS: [&str; 2] = ["Windows", "keeper"];
 const NAME: &str = "permissions";
+/// Everything that a descriptor has.
+pub const ALL_PARTS: u32 = access::OWNER_PART
+    | access::GROUP_PART
+    | access::LIST_PART
+    | access::AUDIT_PART
+    | access::LABEL_PART;
 const NEW_NAME: &str = "permissions.new";
 /// Below this, it is not worth writing it again.
 const SMALL: u64 = 64 << 10;
@@ -93,6 +102,8 @@ pub struct Permissions {
     compact: u64,
     /// Part of the file could not be read: nothing can be added after it.
     is_broken: bool,
+    /// Some path has got back what it had.
+    has_rescued: bool,
 }
 
 fn rule(kind: u8, flags: u8, rights: u32, who: &[u8]) -> Vec<u8> {
@@ -104,12 +115,12 @@ fn rule(kind: u8, flags: u8, rights: u32, who: &[u8]) -> Vec<u8> {
 }
 
 /// The paths in the table end neither in a backslash nor in uppercase.
-fn key(path: &str) -> String {
+pub fn key(path: &str) -> String {
     path.trim_end_matches('\\').to_lowercase()
 }
 
 /// The path itself and what is inside it.
-fn is_within(folder: &str, path: &str) -> bool {
+pub fn is_within(folder: &str, path: &str) -> bool {
     let rest = path.strip_prefix(folder);
     rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
 }
@@ -241,6 +252,56 @@ fn inherit(rules: &[u8], is_folder: bool, owner: &[u8], group: &[u8]) -> Vec<u8>
     own
 }
 
+/// The parts of the second descriptor that do not say the same as those of the first one. `None` if one
+/// of them is wrong. Neither the order of the parts nor what is left over in a list counts.
+fn differences(had: &[u8], found: &[u8]) -> Option<u32> {
+    let control = |data: &[u8]| Some(u16::from_le_bytes([*data.get(2)?, *data.get(3)?]));
+    let (before, after) = (control(had)?, control(found)?);
+    let is_same = |mask: u16| (before ^ after) & mask == 0;
+    let who = |data, index| access::part(data, index).and_then(access::sid);
+    let list = |data, present: u16, index| -> Option<Option<Vec<(u8, u8, u32, Vec<u8>)>>> {
+        if control(data)? & present == 0 {
+            return Some(None);
+        }
+        let Some(list) = access::part(data, index) else {
+            return Some(None);
+        };
+        let rules = Rules(access::rules_of(list)?);
+        let rights = |rule: &Rule| match rule.kind {
+            access::LABEL => rule.rights,
+            _ => access::map_generic(rule.rights),
+        };
+        let rules = rules.map(|rule| (rule.kind, rule.flags, rights(&rule), rule.who.to_vec()));
+        Some(Some(rules.collect()))
+    };
+    let mut parts = 0;
+    if who(found, 0)? != who(had, 0)? {
+        parts |= access::OWNER_PART;
+    }
+    if who(found, 1).is_some_and(|group| Some(group) != who(had, 1)) {
+        parts |= access::GROUP_PART;
+    }
+    if !is_same(access::PROTECTED)
+        || list(had, access::LIST_PRESENT, 3)? != list(found, access::LIST_PRESENT, 3)?
+    {
+        parts |= access::LIST_PART;
+    }
+    // The level and what is noted go in the same list.
+    let third = |data, is_label: bool| {
+        let rules = list(data, access::AUDIT_PRESENT, 2)?.unwrap_or_default();
+        let rules = rules.into_iter();
+        let rules = rules.filter(|rule| (rule.0 == access::LABEL) == is_label);
+        Some(rules.collect::<Vec<_>>())
+    };
+    if third(had, true)? != third(found, true)? {
+        parts |= access::LABEL_PART;
+    }
+    if !is_same(access::AUDIT_PROTECTED) || third(had, false)? != third(found, false)? {
+        parts |= access::AUDIT_PART;
+    }
+    Some(parts)
+}
+
 // --- Reading and writing changes ---
 
 fn put(target: &mut Vec<u8>, data: &[u8]) {
@@ -340,12 +401,13 @@ impl Permissions {
             audited: 0,
             compact: 0,
             is_broken: false,
+            has_rescued: false,
         }
     }
 
     pub fn load(volume: &mut Volume) -> Self {
         let mut new = Self::none();
-        let data = Self::place(volume, false).and_then(|folder| {
+        let data = Self::place(volume, None).and_then(|folder| {
             let entry = volume.find(&folder, NAME)?;
             let entry = entry.ok_or(Status::OBJECT_NAME_NOT_FOUND)?;
             let mut data = alloc::vec![0; entry.size as usize];
@@ -372,7 +434,7 @@ impl Permissions {
 
     /// Windows does not start either if the user cannot read its folders, but it can be repaired from
     /// another disk. Here, those that the programs of the user need get back what they had.
-    fn rescue(&mut self, volume: &mut Volume) {
+    pub fn rescue(&mut self, volume: &mut Volume) {
         const RUN: u32 = access::READ | access::EXECUTE;
         const NEEDED: [(&str, u32); 4] = [
             (r"\windows", RUN),
@@ -412,6 +474,12 @@ impl Permissions {
             println!("no se pueden guardar: {status:?}");
         }
         self.take_out(path);
+        self.has_rescued = true;
+    }
+
+    /// Whether some path has got back what it had when nobody had decided anything.
+    pub fn has_rescued(&self) -> bool {
+        self.has_rescued
     }
 
     /// The same as `rescue` for the files that windrost brings, one by one, which are not known until
@@ -463,24 +531,36 @@ impl Permissions {
         Some(())
     }
 
-    /// The folder where the file goes, which is created if requested.
-    fn place(volume: &mut Volume, create: bool) -> Result<Entry> {
+    /// The folder where the file goes, which is created if there is who says its permissions.
+    pub fn place(volume: &mut Volume, creator: Option<&Self>) -> Result<Entry> {
         let mut folder = volume.root();
+        let mut path = String::new();
         for name in FOLDERS {
-            folder = match volume.find(&folder, name)? {
-                Some(found) if found.is_directory() => found,
-                None if create => volume.create(&folder, name, fat::DIRECTORY)?,
+            path = alloc::format!("{path}\\{name}");
+            folder = match (volume.find(&folder, name)?, creator) {
+                (Some(found), _) if found.is_directory() => found,
+                (None, Some(creator)) => {
+                    let security = creator.describe(&path, true, ALL_PARTS);
+                    volume.create_with(&folder, name, fat::DIRECTORY, Some(&security))?
+                }
                 _ => return Err(Status::OBJECT_PATH_NOT_FOUND),
             };
         }
         Ok(folder)
     }
 
+    /// Creates a file in that folder.
+    pub fn create(&self, volume: &mut Volume, folder: &Entry, name: &str) -> Result<Entry> {
+        let path = alloc::format!("\\{}\\{}\\{name}", FOLDERS[0], FOLDERS[1]);
+        let security = self.describe(&path, false, ALL_PARTS);
+        volume.create_with(folder, name, fat::ARCHIVE, Some(&security))
+    }
+
     /// Adds a change to the file.
     fn save(&mut self, volume: &mut Volume, record: &[u8]) -> Result {
         // What it is about has to go in the same step of the journal.
         volume.make_room()?;
-        let folder = Self::place(volume, true)?;
+        let folder = Self::place(volume, Some(self))?;
         let found = volume.find(&folder, NAME)?;
         if let Some(mut entry) = found
             && !self.is_broken
@@ -501,7 +581,7 @@ impl Permissions {
         if let Some(left) = volume.find(&folder, NEW_NAME)? {
             volume.remove(&left)?;
         }
-        let mut new = volume.create(&folder, NEW_NAME, fat::ARCHIVE)?;
+        let mut new = self.create(volume, &folder, NEW_NAME)?;
         volume.write(&mut new, 0, &data)?;
         let old = volume.find(&folder, NAME)?;
         volume.rename(&new, &folder, NAME, old.as_ref())?;
@@ -842,6 +922,23 @@ impl Permissions {
         data.extend(positions.iter().flat_map(|at| at.to_le_bytes()));
         data.extend(body);
         data
+    }
+
+    /// Another system has left that descriptor in a file. What is not as it was is what someone has
+    /// decided. Returns whether there is something.
+    pub fn take_in(
+        &mut self,
+        volume: &mut Volume,
+        path: &str,
+        is_folder: bool,
+        found: &[u8],
+    ) -> Result<bool> {
+        let had = self.describe(path, is_folder, ALL_PARTS);
+        let given = differences(&had, found).ok_or(Status::INVALID_ACL)?;
+        if given != 0 {
+            self.change(volume, path, given, found, integrity::SYSTEM)?;
+        }
+        Ok(given != 0)
     }
 
     /// Changes the parts that are given. `level` is that of whoever asks for it, whose handle has

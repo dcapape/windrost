@@ -716,7 +716,15 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   - The programs of the system get around them, and an administrator can always make something theirs.
   - There are no rules with conditions or for a type of object. The other drives have no
     permissions, and those of processes, events, pipes and the like cannot be changed.
-  - Another system that opens the disk does not see them.
+  - They are also written in the NTFS of `C:` (`$Secure`), so another system that opens the disk sees the same
+    owners, rules and levels. This has been checked with ntfs-3g; it has not been tested on a real Windows, so
+    make a copy of the disk before trying it.
+  - What Windows changes while it has the disk is taken in at the next start. Changes by a system that does not
+    write the log of NTFS, such as ntfs-3g, are not noticed and may be lost, and so are those made to a disk that
+    left with permissions still to be written. Conditional rules and those of objects are not understood: that
+    file keeps what it had.
+  - When a folder with many files changes, those files get theirs in the disk a little later. windrost itself
+    uses the new ones at once.
 - The keys of the registry have an owner and permissions too, which are changed in `regedit` or with
   `RegSetKeySecurity` and `SetNamedSecurityInfo`. A key inherits from the one above, worked out each time.
   - Writing is checked by `regserver.exe`, which no program gets around. **Reading is only refused by the
@@ -729,8 +737,8 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   - Keys are noted by the functions of the program itself: one that reads or writes the file of the registry on its
     own is not noted.
   - The numbers of the handles and of the session are not those of Windows.
-  - Of the subcategories, only "File System", "Registry", "Handle Manipulation" and those of the policy and the log
-    do something. The others can be chosen, and nothing is noted for them: there are no logons or processes.
+  - Of the subcategories, only "File System" and "Registry" are chosen. What services audit, changes in the policy
+    and the clearing of the log are always noted. Nothing is noted for the others: there are no logons or processes.
   - There are no policies for each user, nor an audit of all the files at once (global lists).
 - Programs do have integrity levels, as on Windows, and the kernel enforces them. The desktop and what it
   opens run at the medium level, and the high one, that of an administrator, has to be asked for with

@@ -53,6 +53,8 @@ impl Volume {
         let mut files = BTreeMap::new();
         // And the records that complete one, with how many times they are named.
         let mut others = BTreeMap::new();
+        // The security descriptors that they say, and one of the files that say it.
+        let mut security = BTreeMap::new();
         for number in 0..self.records {
             let is_used = self.is_used(number)?;
             let path = alloc::format!("registro {number}");
@@ -79,6 +81,9 @@ impl Volume {
                 findings.say(&path, "no cuadra cuántos nombres tiene");
             }
             files.insert(number, file.names().count());
+            if let Some(id) = Self::security_number(&file) {
+                security.entry(id).or_insert(number);
+            }
         }
         for number in files.keys().copied().collect::<Vec<_>>() {
             let file = self.load(number)?;
@@ -124,6 +129,7 @@ impl Volume {
         }
         self.check_links(links, &mut findings)?;
         self.check_mirror(&mut findings)?;
+        findings.problems.extend(self.check_security(&security)?);
 
         let (mut lost, mut taken) = (0, 0);
         for cluster in 0..self.clusters {

@@ -385,8 +385,13 @@ pub fn may_open(drive: char, path: &str, access: u32) -> Result<(), Status> {
 /// Whether the permissions of a path can be changed. Those of the guardian cannot. If somebody locks
 /// the user out of the folders of the system, see `Permissions::rescue`.
 pub fn may_protect(path: &str) -> bool {
+    level() >= integrity::SYSTEM || !is_of_keeper(path)
+}
+
+/// Whether a path is of the guardian or of what it keeps.
+pub fn is_of_keeper(path: &str) -> bool {
     let path = path.trim_end_matches('\\').to_lowercase();
-    level() >= integrity::SYSTEM || !(is_in(keeper::FOLDER, &path) || is_keeper_file(&path))
+    is_in(keeper::FOLDER, &path) || is_keeper_file(&path)
 }
 
 /// The files that windrost has just put on the disk and that belong to whoever installs it, in

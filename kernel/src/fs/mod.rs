@@ -11,6 +11,7 @@ mod flight;
 mod journal;
 pub mod locks;
 mod memory;
+mod mirror;
 mod ntfs;
 mod nvme;
 mod page_file;
@@ -47,6 +48,7 @@ pub use dma::{interrupt, is_busy};
 pub use fat::{Entry, FOLDER_LINK, LINK};
 use flight::Flight;
 pub use memory::taken as frames_of_disk;
+use mirror::Mirror;
 pub use page_file::PageFile;
 use permissions::Permissions;
 use plugged::Local;
@@ -81,6 +83,8 @@ struct Files {
     volume: Volume,
     /// Who can do what with each file. Only in `C:`.
     permissions: Permissions,
+    /// The same, for other systems.
+    mirror: Mirror,
     /// Open files; all the handles of one share this data.
     open: Vec<Shared>,
     /// The folders in which someone wants to know what changes.
@@ -271,9 +275,28 @@ fn find_volume() -> Result<Volume> {
 
 /// Changes are saved all at once every so often, not on each operation.
 fn keep_saving() {
+    /// Rest between some files and the next ones, when their security is being gone over.
+    const REST_MS: u64 = 5;
     let mut failing = false;
     loop {
-        scheduler::sleep_ms(SAVE_EVERY_MS);
+        let mut rested = 0;
+        while rested < SAVE_EVERY_MS {
+            match with_files(Files::go_over) {
+                Ok(true) => {
+                    scheduler::sleep_ms(REST_MS);
+                    rested += REST_MS;
+                }
+                Ok(false) => break,
+                Err(error) => {
+                    println!(
+                        "C: error {:#x} al guardar los permisos en el disco",
+                        error.0
+                    );
+                    break;
+                }
+            }
+        }
+        scheduler::sleep_ms(SAVE_EVERY_MS - rested);
         let result = with_files(|files| files.volume.tick());
         if let Err(error) = result
             && !failing
@@ -294,13 +317,28 @@ pub fn flush() -> Result {
 fn rescue(installed: &alloc::collections::BTreeSet<String>) {
     let _ = with_files(|files| {
         files.permissions.rescue_files(&mut files.volume, installed);
+        files.start_mirror();
         Ok(())
     });
 }
 
 /// Whatever is wrong on the disk, for the tests.
 pub fn check() -> Result<Vec<String>> {
-    with_files(|files| files.volume.check())
+    with_files(|files| {
+        let mut problems = files.volume.check()?;
+        problems.extend(files.check_mirror()?);
+        Ok(problems)
+    })
+}
+
+/// Whether each file has its security in the disk, which FAT32 does not keep. For the tests.
+pub fn has_security() -> bool {
+    with_files(|files| Ok(files.volume.has_security())).unwrap_or(false)
+}
+
+/// As if another system had given that security to something. For the tests.
+pub fn change_from_outside(path: &str, descriptor: &[u8]) -> Result {
+    with_files(|files| files.change_from_outside(path, descriptor))
 }
 
 /// Reads everything from disk again, as after a reboot.
@@ -564,10 +602,12 @@ impl Files {
             'C' => Permissions::load(&mut volume),
             _ => Permissions::none(),
         };
+        let mirror = Mirror::new(letter, &volume);
         Self {
             letter,
             volume,
             permissions,
+            mirror,
             open: Vec::new(),
             watches: Vec::new(),
             ended: Vec::new(),
@@ -738,7 +778,11 @@ impl Files {
                     let given = request.attributes as u8 & GIVEN;
                     // Another one may have been deleted from outside windrost.
                     self.permissions.forgotten(&mut self.volume, &path)?;
-                    let entry = self.volume.create(&parent, &name, kind | given)?;
+                    let security = self.wanted_security(&path, wants_directory);
+                    let created =
+                        self.volume
+                            .create_with(&parent, &name, kind | given, security.as_deref());
+                    let entry = created?;
                     self.refresh_folder(&entry);
                     self.note_name(&path, notify::ADDED, wants_directory);
                     Ok((self.register(entry, path, access, request), file::CREATED))
@@ -1038,6 +1082,9 @@ impl Files {
                 replaced = Some(existing);
             }
         }
+        if is_folder {
+            self.expect_changes();
+        }
         // It takes its permissions with it. This goes first because it can fail without consequences.
         self.permissions.moved(&mut self.volume, &old_path, &path)?;
         let renamed = self
@@ -1056,6 +1103,7 @@ impl Files {
             self.note_name(&path, notify::REMOVED, false);
         }
         self.note_renamed(&old_path, &path, entry.is_folder());
+        self.secure_moved(&old_path, &path, &renamed);
         let shared = self.shared(id)?;
         let name = shared.name(id)?;
         let is_pending = name.delete_pending;
@@ -1111,7 +1159,10 @@ impl Files {
             .linked(&mut self.volume, &path, &found.path)?;
         let linked = self.volume.link(&entry, &found.parent, &found.name);
         match linked {
-            Ok(linked) => self.refresh_folder(&linked),
+            Ok(linked) => {
+                self.refresh_folder(&linked);
+                self.secure(&found.path, &linked);
+            }
             Err(error) => {
                 let _ = self.permissions.forgotten(&mut self.volume, &found.path);
                 return Err(error);
@@ -1156,9 +1207,15 @@ impl Files {
         if Volume::is_root(entry) || entry.is_directory() && !self.volume.is_empty(entry)? {
             return Err(Status::DIRECTORY_NOT_EMPTY);
         }
+        // With another name, it may have other permissions.
+        let others = self.paths(entry, path)?;
         self.volume.remove(entry)?;
         self.refresh_folder(entry);
-        self.permissions.forgotten(&mut self.volume, path)
+        self.permissions.forgotten(&mut self.volume, path)?;
+        if let Some(other) = others.get(1) {
+            self.queue(other);
+        }
+        Ok(())
     }
 
     /// The folder of an entry that comes, goes or changes its name has a new date. Whoever has it
@@ -1566,6 +1623,9 @@ impl OpenFile {
             if !paths.iter().all(|path| security::may_protect(path)) {
                 return Err(Status::ACCESS_DENIED);
             }
+            if entry.is_directory() {
+                files.expect_changes();
+            }
             for path in &paths {
                 let volume = &mut files.volume;
                 files
@@ -1573,6 +1633,7 @@ impl OpenFile {
                     .change(volume, path, given, descriptor, level)?;
                 files.note(path, notify::MODIFIED, notify::SECURITY);
             }
+            files.secure(&path, &entry);
             Ok(())
         })
     }
@@ -1696,7 +1757,9 @@ impl OpenFile {
                 return Err(Status::NOT_SUPPORTED);
             }
             files.volume.set_link(&mut entry, data)?;
-            files.shared(self.id)?.entry = entry;
+            files.shared(self.id)?.entry = entry.clone();
+            let path = files.path(self.id)?;
+            files.secure(&path, &entry);
             Ok(())
         })
     }
