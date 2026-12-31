@@ -1,10 +1,11 @@
-//! The wifi cards of Intel of the families of the AX200 and the AX201, and of the AX210 and the AX211,
+//! The wifi cards of Intel: the families of the AX200 and the AX201, and of the AX210 and the AX211,
 //! which leave to the computer the messages with which one comes into a network and do on their own the
 //! search, the encryption and the speeds. They go inside the computer, by PCI Express; the AX201 and
 //! the AX211 have their half in the processor's own chip, with another radio.
 //!
 //! The second family is started in another way, with a loader and with a second file, and its rings and
-//! what is said of each frame are longer. The rest is the same.
+//! what is said of each frame are longer. The rest is the same. What is different in those from before
+//! the AX200 is in [`old`].
 //!
 //! It does not depend on who takes care of the slot: whoever uses it brings a [`Slot`].
 //!
@@ -21,11 +22,12 @@ mod air;
 mod card;
 mod chip;
 mod firmware;
+mod old;
 mod orders;
 mod power;
 mod start;
 
-pub use card::{ALIGNMENT, MEMORY, REGISTERS};
+pub use card::{ALIGNMENT, MEMORY};
 pub use chip::Chip;
 pub use start::Step;
 pub use wifi_card::{Clock, Failure, Gone, Slot};
@@ -51,6 +53,8 @@ struct Kind {
     clock: u32,
     /// `None` if it is whole in its slot.
     inside: Option<Inside>,
+    /// It is from before the AX200.
+    old: Option<old::Old>,
 }
 
 /// How the half of a card that is in the processor's own chip is woken up.
@@ -72,6 +76,7 @@ fn find(vendor: u16, product: u16) -> Option<Kind> {
             is_new,
             clock,
             inside,
+            old: None,
         })
     };
     let inside = |delay, is_quick, has_own_memory| {
@@ -91,13 +96,23 @@ fn find(vendor: u16, product: u16) -> Option<Kind> {
         0x7AF0 | 0x7F70 => kind(true, 500, inside(1, false, false)),
         0x51F0 | 0x54F0 => kind(true, 12000, inside(2, true, false)),
         0x51F1 | 0x7A70 => kind(true, 12000, inside(2, true, true)),
-        _ => None,
+        _ => old::find(product),
     }
 }
 
 /// Whether a card with that maker and product is one of these.
 pub fn is_one(vendor: u16, product: u16) -> bool {
     find(vendor, product).is_some()
+}
+
+/// How much there is of the registers of the one that has that product.
+pub fn registers(product: u16) -> u64 {
+    const EARLY: u64 = 0x2000;
+    let old = old::find(product).and_then(|kind| kind.old);
+    match old {
+        Some(old) if old.age < old::Age::Fourth => EARLY,
+        _ => card::REGISTERS,
+    }
 }
 
 /// The radio that sends one thing at a time, although it has two antennas.
@@ -124,6 +139,9 @@ fn model(kind: Kind, revision: u32, radio: u32) -> Option<Model> {
             more: None,
         })
     };
+    if let Some(old) = kind.old {
+        return Some(old.model(kind.inside.is_none(), revision, radio));
+    }
     if kind.is_new {
         return new_model(chip_of(revision), radio);
     }
