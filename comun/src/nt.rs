@@ -1362,6 +1362,14 @@ pub mod file {
     pub const STANDARD_INFORMATION: u32 = 5;
     pub const DISPOSITION_INFORMATION: u32 = 13;
     pub const POSITION_INFORMATION: u32 = 14;
+    /// The number that identifies the file in its volume.
+    pub const INTERNAL_INFORMATION: u32 = 6;
+    pub const EXTENDED_ATTRIBUTES_INFORMATION: u32 = 7;
+    pub const ACCESS_INFORMATION: u32 = 8;
+    pub const MODE_INFORMATION: u32 = 16;
+    pub const ALIGNMENT_INFORMATION: u32 = 17;
+    /// `AllInformation` and, after it, what `NAME_INFORMATION` gives.
+    pub const ALL_INFORMATION: u32 = 18;
     /// Path without the drive: its length in bytes and the text.
     pub const NAME_INFORMATION: u32 = 9;
     pub const RENAME_INFORMATION: u32 = 10;
@@ -1520,6 +1528,20 @@ pub struct CompletionPacket {
     pub context: u64,
     pub status: u64,
     pub information: u64,
+}
+
+/// The beginning of `FILE_ALL_INFORMATION`: the name goes after it.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct AllInformation {
+    pub basic: FileBasicInformation,
+    pub standard: FileStandardInformation,
+    pub number: u64,
+    pub extended_attributes: u32,
+    pub access: u32,
+    pub position: u64,
+    pub mode: u32,
+    pub alignment: u32,
 }
 
 #[repr(C)]

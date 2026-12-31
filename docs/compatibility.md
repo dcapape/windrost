@@ -264,7 +264,7 @@ behind them, and say so with the error that Windows gives in that case:
 - Overlapped operations can report through an event, a completion port or a function. `AcceptEx`,
   `ConnectEx`, `TransmitFile` and the other extensions are available, except registered I/O (RIO).
 - Raw sockets are supported and see whole packets.
-- Programs based on `tokio` work.
+- Programs based on `tokio` work, and those based on `libuv`, such as Node and Bun.
 
 **`dnsapi`**
 - Asks the DNS server of the network for any kind of record (`DnsQuery_W`), over TCP when the answer

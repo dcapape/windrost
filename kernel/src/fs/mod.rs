@@ -871,6 +871,11 @@ impl OpenFile {
         }
     }
 
+    /// The rights it was opened with.
+    pub fn access(&self) -> u32 {
+        self.access
+    }
+
     /// It is in the computer, which can change it or take it away at any time.
     pub fn is_outside(&self) -> bool {
         self.outside.is_some()

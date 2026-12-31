@@ -126,7 +126,7 @@ pub unsafe fn receive(
         true => 0,
         false => unsafe { *flags },
     };
-    if asked & !(PEEK | PARTIAL) != 0 {
+    if asked & !(PEEK | PARTIAL | socket::PUSH_IMMEDIATE) != 0 {
         return Err(error::NOT_SUPPORTED);
     }
     // SAFETY: same as above.

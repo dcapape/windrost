@@ -143,7 +143,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 158] = [
+const PROGRAMS: [(&str, &str); 159] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -233,6 +233,7 @@ const PROGRAMS: [(&str, &str); 158] = [
     ("cuadros.exe", TESTS),
     ("puertos.exe", TESTS),
     ("sockets.exe", TESTS),
+    ("libuv.exe", TESTS),
     ("certificados.exe", TESTS),
     ("sign_in.exe", TESTS),
     ("explorador.exe", TESTS),
@@ -467,7 +468,7 @@ const DIRECTWRITE_SETS: &str = include_str!("directwrite-conjuntos.txt");
 const DIRECTWRITE_VERTICAL: &str = include_str!("directwrite-vertical.txt");
 /// Programs that must give the same result on Windows and on mi-os. None here may
 /// use the registry.
-const COMPARED: [&str; 39] = [
+const COMPARED: [&str; 40] = [
     "hola-nt.exe",
     "hola.exe",
     "pruebas.exe uno  \"dos tres\"",
@@ -493,6 +494,7 @@ const COMPARED: [&str; 39] = [
     "cuadros.exe compare",
     "letras.exe measure",
     "puertos.exe",
+    "libuv.exe",
     "sockets.exe <server>",
     "certificados.exe",
     "extras.exe compare",

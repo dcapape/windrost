@@ -25,8 +25,8 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::nt::{
-    self, AfdPollInfo, Arrival, CURRENT_PROCESS, CURRENT_THREAD, ClientId, CompletionPacket,
-    Context, DeviceInformation, Endpoint, ExceptionRecord, FileBasicInformation,
+    self, AfdPollInfo, AllInformation, Arrival, CURRENT_PROCESS, CURRENT_THREAD, ClientId,
+    CompletionPacket, Context, DeviceInformation, Endpoint, ExceptionRecord, FileBasicInformation,
     FileDirectoryInformation, FileRenameInformation, FileStandardInformation, IoStatus, NewProcess,
     ObjectAttributes, PipePeek, PipeWait, SocketRequest, Status, ThreadBasicInformation,
     UnicodeString, VolumeAttributes, VolumeInformation, file, integrity, memory, network, rights,
@@ -540,6 +540,8 @@ impl Call<'_> {
             0 => None,
             _ => Some(self.object(1)?),
         };
+        // With the lowest bit of the event, the program asks for the port not to be notified.
+        let link = link.filter(|_| self.arg(1).is_ok_and(|event| event & 1 == 0));
         let rest = [self.arg(2)?, self.arg(3)?, self.arg(4)?];
         Completion::new(self.thread, event, link, rest)
     }
@@ -570,35 +572,56 @@ impl Call<'_> {
         }
         let opened = self.file(0)?;
         let entry = opened.entry()?;
-        match self.arg(4)? as u32 {
-            file::BASIC_INFORMATION => self.answer(FileBasicInformation {
-                creation_time: entry.created,
-                last_access_time: entry.modified,
-                last_write_time: entry.modified,
-                change_time: entry.modified,
-                attributes: attributes(&entry),
-                reserved: 0,
-            }),
-            file::STANDARD_INFORMATION => self.answer(FileStandardInformation {
+        let basic = FileBasicInformation {
+            creation_time: entry.created,
+            last_access_time: entry.modified,
+            last_write_time: entry.modified,
+            change_time: entry.modified,
+            attributes: attributes(&entry),
+            reserved: 0,
+        };
+        let standard = || -> Result<_> {
+            Ok(FileStandardInformation {
                 allocation_size: entry.length().next_multiple_of(512) as i64,
                 end_of_file: entry.length() as i64,
                 links: 1,
                 delete_pending: opened.is_delete_pending()? as u8,
                 directory: entry.is_folder() as u8,
                 reserved: 0,
-            }),
+            })
+        };
+        // There are no extended attributes, the operations need no alignment and nothing remembers
+        // how it was opened.
+        const NONE: u32 = 0;
+        match self.arg(4)? as u32 {
+            file::BASIC_INFORMATION => self.answer(basic),
+            file::STANDARD_INFORMATION => self.answer(standard()?),
+            file::EXTENDED_ATTRIBUTES_INFORMATION => self.answer(NONE),
+            file::ACCESS_INFORMATION => self.answer(opened.access()),
+            file::ALIGNMENT_INFORMATION => self.answer(NONE),
+            file::ALL_INFORMATION => {
+                let all = AllInformation {
+                    basic,
+                    standard: standard()?,
+                    number: entry.location.number(),
+                    extended_attributes: NONE,
+                    access: opened.access(),
+                    position: *opened.position.lock(),
+                    mode: NONE,
+                    alignment: NONE,
+                };
+                self.answer_name(bytes_of(&all), &utf16(&opened.path()?))
+            }
             file::POSITION_INFORMATION => {
                 let position = *opened.position.lock();
                 self.answer(position)
             }
-            file::IDENTITY_INFORMATION => self.answer(entry.location.number()),
-            file::NAME_INFORMATION => {
-                let path = utf16(&opened.path()?);
-                self.answer_bytes(&[&(path.len() as u32).to_le_bytes(), &path[..]].concat())
+            file::IDENTITY_INFORMATION | file::INTERNAL_INFORMATION => {
+                self.answer(entry.location.number())
             }
+            file::NAME_INFORMATION => self.answer_name(&[], &utf16(&opened.path()?)),
             file::VOLUME_NAME_INFORMATION => {
-                let device = utf16(&opened.volume()?.device);
-                self.answer_bytes(&[&(device.len() as u32).to_le_bytes(), &device[..]].concat())
+                self.answer_name(&[], &utf16(&opened.volume()?.device))
             }
             _ => Err(Status::INVALID_INFO_CLASS),
         }
@@ -619,6 +642,33 @@ impl Call<'_> {
         }
         self.process.space.lock().write(self.arg(2)?, data)?;
         self.finish_io(self.arg(1)?, data.len() as u64)
+    }
+
+    /// Something followed by a text, with its length in bytes.
+    fn answer_name(&self, header: &[u8], text: &[u8]) -> Result<Status> {
+        let length = (text.len() as u32).to_le_bytes();
+        self.answer_text(&[header, &length].concat(), text)
+    }
+
+    /// Something followed by a text. If the text does not fit whole, it gives as much as fits and warns.
+    fn answer_text(&self, header: &[u8], text: &[u8]) -> Result<Status> {
+        let space = self.arg(3)? as u32 as usize;
+        if space < header.len() {
+            return Err(Status::INFO_LENGTH_MISMATCH);
+        }
+        let mut data = [header, text].concat();
+        let status = match data.len() > space {
+            true => Status::BUFFER_OVERFLOW,
+            false => Status::SUCCESS,
+        };
+        data.truncate(space);
+        self.process.space.lock().write(self.arg(2)?, &data)?;
+        let result = IoStatus {
+            status: status.0 as u64,
+            information: data.len() as u64,
+        };
+        self.write(self.arg(1)?, result)?;
+        Ok(status)
     }
 
     /// Reads the data of `NtSetInformationFile`.
@@ -790,7 +840,7 @@ impl Call<'_> {
                     supports_objects: 0,
                 };
                 let header = &bytes_of(&header)[..VolumeInformation::LABEL];
-                self.answer_bytes(&[header, &label].concat())
+                self.answer_text(header, &label)
             }
             file::ATTRIBUTE_INFORMATION if device_type == file::DEVICE_DISK => {
                 /// The names keep their case and are in Unicode.
@@ -801,7 +851,7 @@ impl Call<'_> {
                     maximum_name: 255,
                     name_length: name.len() as u32,
                 };
-                self.answer_bytes(&[bytes_of(&header), &name].concat())
+                self.answer_text(bytes_of(&header), &name)
             }
             _ => Err(Status::INVALID_INFO_CLASS),
         }
@@ -1899,8 +1949,12 @@ impl Call<'_> {
     fn cancel_io(&self) -> Result<Status> {
         let any = match self.object(0)? {
             Object::Pipe(pipe) => pipe.cancel(self.process, self.arg(1)?),
-            Object::Afd(afd) => afd.cancel(self.process, self.arg(1)?),
-            Object::Socket(socket) => socket.cancel(self.process, self.arg(1)?),
+            Object::Afd(afd) => afd.via().cancel(self.process, self.arg(1)?),
+            Object::Socket(socket) => {
+                let io_status = self.arg(1)?;
+                let polls = socket.via().cancel(self.process, io_status);
+                socket.cancel(self.process, io_status) | polls
+            }
             Object::ConsoleInput(console) => console.input.cancel(),
             Object::File(file) => file.cancel(self.process, self.arg(1)?),
             Object::ConsoleOutput(_) | Object::Null => false,
@@ -1926,8 +1980,11 @@ impl Call<'_> {
     // NtDeviceIoControlFile(file, event, routine, context, status, command, data, size, response,
     // size). Only the wait for a socket.
     fn control_device(&self) -> Result<Status> {
-        let Object::Afd(afd) = self.object(0)? else {
-            return Err(Status::INVALID_DEVICE_REQUEST);
+        let object = self.object(0)?;
+        let (via, link) = match &object {
+            Object::Afd(afd) => (afd.via(), &afd.link),
+            Object::Socket(socket) => (socket.via(), &socket.link),
+            _ => return Err(Status::INVALID_DEVICE_REQUEST),
         };
         if self.arg(5)? as u32 != nt::afd::IOCTL_POLL {
             return Err(Status::INVALID_DEVICE_REQUEST);
@@ -1948,8 +2005,8 @@ impl Call<'_> {
         };
         // The timeout is the first thing in the request.
         let until = self.deadline(input)?;
-        let completion = self.completion(Some(&afd.link))?;
-        afd.start_poll(completion, &socket, info, output, until)
+        let completion = self.completion(Some(link))?;
+        via.start_poll(completion, &socket, info, output, until)
     }
 
     // NtQueueApcThread(thread, function, three arguments)

@@ -1652,6 +1652,12 @@ impl Socket {
     }
 }
 
+impl Socket {
+    pub fn via(&self) -> afd::Via {
+        afd::Via::Socket(self.id)
+    }
+}
+
 impl Drop for Socket {
     fn drop(&mut self) {
         let mut stack = STACK.lock();
@@ -1659,6 +1665,7 @@ impl Drop for Socket {
             return;
         };
         stack.cancel_operations(|operation| operation.socket() == self.id);
+        stack.close_polls(self.via());
         if let Some(mut entry) = stack.sockets.remove(&self.id) {
             for group in core::mem::take(&mut entry.groups) {
                 stack.link.leave(group);
