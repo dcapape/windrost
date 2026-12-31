@@ -262,13 +262,25 @@ Being able to install a program does not guarantee that it works on windrost.
 
 ### `gestor`, the package manager
 
+Besides those of its own catalog, `gestor` has the apps in the list of
+[Rustyard](https://github.com/rustyardorg/rustyard), about 450 more. They are listed, installed, updated and
+removed with the same commands:
+
+- The list is downloaded from GitHub at most once an hour. Without a network, the last one is used.
+- An app that is in both is that of the catalog. Those we have changed, such as Sanderling and Rustyard, are
+  always ours, never the originals.
+- Those that only have an installer are shown, but `gestor` does not install them. Those written in
+  languages that Rustyard marks as experimental are not shown.
+- `gestor` warns before installing a project that few people use yet, and does not install what Rustyard has
+  withdrawn. `gestor outdated` says if you have one of those.
+
 `gestor` downloads apps from their official sources and installs them in
 `C:\Program Files\Gestor`, after asking for [the rights of an administrator](#user-account-control). Its
 commands are:
 
 | Command | What it does |
 |---|---|
-| `gestor list [text]` | List the catalog and what is installed |
+| `gestor list [text]` | List the apps there are and which ones are installed |
 | `gestor info <app>` | Show the source, license and latest version |
 | `gestor install <app>...` | Install the latest version, or a specific one with `app@version` |
 | `gestor run <app> ...` | Run an app, installing it first if necessary |

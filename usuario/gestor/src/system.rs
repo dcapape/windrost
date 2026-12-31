@@ -368,6 +368,12 @@ pub fn files(folder: &str) -> Vec<String> {
     files.map(|(name, _)| name).collect()
 }
 
+/// Names of the folders in a folder.
+pub fn folders(folder: &str) -> Vec<String> {
+    let folders = list(folder).into_iter().filter(|(_, is_folder)| *is_folder);
+    folders.map(|(name, _)| name).collect()
+}
+
 /// Deletes a folder with everything in it.
 pub fn delete_folder(path: &str) -> Result {
     for (name, is_folder) in list(path) {

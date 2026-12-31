@@ -1,5 +1,6 @@
 //! The catalog: which apps there are, where they come from and which file each one downloads.
 
+use super::rustyard::{self, Listed};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -25,6 +26,8 @@ pub struct App {
     pub asset: &'static str,
     pub license: &'static str,
     pub purpose: &'static str,
+    /// If it is not from here but from the list of Rustyard, what the list says of it.
+    pub listed: Option<Listed>,
 }
 
 /// A program downloaded from its author's website. The address and the SHA-256 come from the
@@ -59,7 +62,7 @@ impl App {
 
     /// Whether it publishes no releases and what is downloaded is a file from its code.
     pub fn is_source(&self) -> bool {
-        self.asset.contains('/')
+        self.listed.is_none() && self.asset.contains('/')
     }
 
     /// Whether it is a font, which is converted when installed (see `icons.rs`).
@@ -111,6 +114,7 @@ pub fn apps() -> impl Iterator<Item = App> {
             asset,
             license: next()?,
             purpose: next()?,
+            listed: None,
         })
     })
 }
@@ -141,6 +145,9 @@ pub fn choose<'a>(app: &App, names: impl Iterator<Item = &'a str>) -> Option<usi
         "linux",
         "symbols",
     ];
+    if app.listed.is_some() {
+        return rustyard::choose(app.asset, names);
+    }
     if app.is_source() {
         let wanted = app.asset.rsplit('/').next();
         return names

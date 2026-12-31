@@ -14,6 +14,13 @@ use std::thread;
 #[allow(dead_code)]
 #[path = "../../usuario/gestor/src/catalog.rs"]
 mod catalog;
+// And what it understands of the list of Rustyard, which is tested here.
+#[allow(dead_code)]
+#[path = "../../usuario/gestor/src/json.rs"]
+mod json;
+#[allow(dead_code)]
+#[path = "../../usuario/gestor/src/rustyard.rs"]
+mod rustyard;
 
 const INVENTORY: &str = "components.txt";
 const REPORT: &str = "COMPONENTS.md";
@@ -1757,6 +1764,123 @@ mod tests {
         let app = catalog::find(id).unwrap();
         let index = catalog::choose(&app, names.iter().copied())?;
         Some(names[index].into())
+    }
+
+    /// What `gestor` keeps of the list of Rustyard, with one app of each kind.
+    #[test]
+    fn list_of_rustyard_is_understood() {
+        const APP: &str = r#"{"manifest": {"name": "ID", "id": "ID",
+            "repository": "https://github.com/REPO", "category": "terminal"MANIFEST},
+            "meta": {"description": "Does\tthings", "license": "MIT", "latest_version": "v1.2",
+            "released_at": "2026-12-01T00:00:00Z", "platforms": ["windows"]META,
+            "assets": [{"name": "FILE", "url": "https://github.com/REPO/FILE", "size": 7,
+            "digest": "sha256:ab"}]}}"#;
+        let app = |id: &str, repository: &str, file: &str, manifest: &str, meta: &str| {
+            APP.replace("MANIFEST", manifest)
+                .replace("META", meta)
+                .replace("REPO", repository)
+                .replace("FILE", file)
+                .replace("ID", id)
+        };
+        let portable = "tool-x86_64-pc-windows-msvc.zip";
+        let new = r#", "new_project": true"#;
+        let named = r#", "binaries": ["tl"]"#;
+        let pattern =
+            r#", "install": {"windows": {"type": "exe", "asset_pattern": "tool-*-setup.exe"}}"#;
+        let list = [
+            app("tool", "someone/tool", portable, named, new),
+            app(
+                "windowed",
+                "someone/windowed",
+                "tool-1-setup.exe",
+                pattern,
+                "",
+            ),
+            app("rg", "burntsushi/RIPGREP", portable, "", ""),
+            app(
+                "nice-browser",
+                "sanderlingbrowser/sanderling",
+                portable,
+                "",
+                "",
+            ),
+            app("shell", "Alttrest/RustShell", portable, "", ""),
+            app("bin", "someone/bin", portable, "", ""),
+            app(
+                "elsewhere",
+                "../elsewhere/x",
+                portable,
+                r#", "binaries": ["..\\x"]"#,
+                "",
+            ),
+        ]
+        .join(",");
+        let list = format!(
+            r#"{{"schema": 1, "generated_at": "2026-12-31T00:00:00Z", "apps": [{list}],
+            "blocked": [{{"app": "bad", "reason": "Steals", "date": "2026-12-01"}},
+            {{"app": "tool", "versions": ["v1.1"], "reason": "Broken", "date": "2026-12-01"}}]}}"#
+        );
+        let summary: &'static str = rustyard::summary(&list).unwrap().leak();
+        assert_eq!(rustyard::date(summary), Some("2026-12-31T00:00:00Z"));
+        let ids: Vec<_> = rustyard::apps(summary).map(|app| app.id).collect();
+        assert_eq!(ids, ["tool", "windowed"]);
+        let find = |name| rustyard::find(summary, name);
+        let tool = find("TL").unwrap();
+        let listed = tool.listed.unwrap();
+        assert_eq!((tool.id, tool.program), ("tool", Ok("tl.exe")));
+        assert_eq!((tool.purpose, listed.version), ("Does things", "v1.2"));
+        assert_eq!((listed.size, listed.hash), (7, Some("ab")));
+        assert!(listed.is_named && listed.is_new);
+        assert_eq!(
+            find("windowed").unwrap().program,
+            Err("solo trae instalador")
+        );
+        // Those of the catalog win, and those we have changed are never the originals.
+        assert_eq!(find("rg").unwrap().repository, "BurntSushi/ripgrep");
+        let browser = find("nice-browser").unwrap();
+        assert_eq!(browser.repository, "dcapape/sanderling");
+        assert!(find("shell").is_none());
+        assert_eq!(rustyard::withdrawn(summary, "bad", None), Some("Steals"));
+        assert_eq!(rustyard::withdrawn(summary, "tool", None), None);
+        let version = Some("v1.1");
+        assert_eq!(
+            rustyard::withdrawn(summary, "tool", version),
+            Some("Broken")
+        );
+        assert!(rustyard::summary("{}").is_none());
+    }
+
+    #[test]
+    fn right_program_is_chosen() {
+        let choose = |pattern: &str, names: &[&'static str]| {
+            rustyard::choose(pattern, names.iter().copied()).map(|index| names[index])
+        };
+        let names = [
+            "app-aarch64-pc-windows-msvc.zip",
+            "app-x86_64-pc-windows-gnu.zip",
+            "app-x86_64-pc-windows-msvc.zip",
+            "app-x86_64-unknown-linux-gnu.tar.gz",
+            "app-x64-setup.exe",
+        ];
+        assert_eq!(choose("", &names), Some(names[2]));
+        assert_eq!(choose("", &names[3..]), None);
+        assert_eq!(choose("", &["app.exe"]), None);
+        assert_eq!(
+            choose("APP-*.exe", &["app-2.exe", "app-2-arm64.exe"]),
+            Some("app-2.exe")
+        );
+        let main = |wanted, is_named, paths: &[&'static str]| {
+            rustyard::main_program(wanted, is_named, paths.iter().copied())
+        };
+        let paths = [
+            r"a\helper.exe",
+            r"a\tool-v1.2-windows-x64.exe",
+            r"a\uninstall.exe",
+        ];
+        assert_eq!(main("tool.exe", true, &paths), Some(paths[1]));
+        assert_eq!(main("other.exe", true, &paths), None);
+        assert_eq!(main("other.exe", false, &paths), Some(paths[0]));
+        assert_eq!(main("other.exe", false, &paths[2..]), None);
     }
 
     /// With the real names of some published versions.

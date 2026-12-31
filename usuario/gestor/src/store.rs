@@ -64,22 +64,47 @@ pub fn folder(app: &App) -> String {
 
 pub fn installed(app: &App) -> Option<Installed> {
     let folder = folder(app);
-    let path = alloc::format!("{folder}\\{RECORD}");
-    if !system::exists(&path) {
-        return None;
-    }
-    let text = String::from_utf8(system::read(&path).ok()?).ok()?;
-    let field = |name: &str| {
-        let mut fields = text.lines().filter_map(|line| line.split_once('='));
-        fields
-            .find(|(key, _)| *key == name)
-            .map(|(_, value)| value.to_string())
-    };
+    let text = record_of(app.id)?;
+    let field = |name: &str| field(&text, name);
     Some(Installed {
         version: field("version")?,
         asset: field("archivo")?,
         hash: field("sha256")?,
         program: alloc::format!("{folder}\\{}", field("programa")?),
+    })
+}
+
+fn record_of(id: &str) -> Option<String> {
+    let path = alloc::format!("{}\\{id}\\{RECORD}", root());
+    match system::exists(&path) {
+        true => String::from_utf8(system::read(&path).ok()?).ok(),
+        false => None,
+    }
+}
+
+fn field(record: &str, name: &str) -> Option<String> {
+    let mut fields = record.lines().filter_map(|line| line.split_once('='));
+    let (_, value) = fields.find(|(key, _)| *key == name)?;
+    Some(value.to_string())
+}
+
+/// An installed app that is not in the catalog, just with what its record says.
+pub fn recorded(id: &'static str) -> Option<App> {
+    let record = record_of(id)?;
+    let field = |name: &str| field(&record, name).map(|value| &*value.leak());
+    let origin = field("origen")?;
+    Some(App {
+        id,
+        group: "",
+        repository: origin.strip_prefix("https://github.com/")?,
+        program: Ok(field("programa")?.rsplit('\\').next()?),
+        library: None,
+        published: None,
+        elsewhere: None,
+        asset: "",
+        license: field("licencia")?,
+        purpose: "",
+        listed: None,
     })
 }
 
