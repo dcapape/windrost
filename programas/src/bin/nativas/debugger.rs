@@ -544,3 +544,99 @@ pub fn inspection() {
     unsafe { TerminateProcess(started.process, 3) };
     check!(end_of(&started), 3);
 }
+
+/// Processes that are born without threads.
+pub fn empty() {
+    const ALL: u32 = 0x1F_FFFF;
+    const IMAGE: u32 = 0x100_0000;
+    const OWN: u64 = u64::MAX;
+    let path = w(r"C:\Pruebas\nativas.exe");
+    let (mut section, mut data) = (0_u64, 0_u64);
+    // SAFETY: the pointers are valid during each call, and the handles belong to the program.
+    unsafe {
+        let file = CreateFileW(path.0.as_ptr(), 0xA000_0000, 5, 0, 3, 0, 0);
+        let to = at(&mut section);
+        check!(
+            number!(NtCreateSection, to, 0xF, 0, 0, 0x10, IMAGE, file),
+            0
+        );
+        let to = at(&mut data);
+        check!(
+            number!(NtCreateSection, to, 0xF, 0, 0, 2, 0x800_0000, file),
+            0
+        );
+        CloseHandle(file);
+        let mut process = 0_u64;
+        let to = at(&mut process);
+        let mut create =
+            |section: u64| number!(NtCreateProcessEx, to, ALL, 0, OWN, 0, section, 0, 0, 0);
+        // Not a program, and nothing at all: a copy of this one is not possible.
+        check!(create(data), 0xC000_0049);
+        check!(create(0), 0xC000_00BB);
+
+        // One that never has a thread can be ended all the same.
+        check!(create(section), 0);
+        let first = process;
+        let mut basic = [0_u64; 6];
+        check!(
+            number!(NtQueryInformationProcess, first, 0, at(&mut basic), 48, 0),
+            0
+        );
+        check!((basic[0] as u32, basic[1] != 0), (0x103, true));
+        let mut base = 0_u64;
+        let status = number!(
+            NtReadVirtualMemory,
+            first,
+            basic[1] + 0x10,
+            at(&mut base),
+            8,
+            0
+        );
+        check!((status, base != 0), (0, true));
+        check!(WaitForSingleObject(first, 50), 0x102);
+        check!(number!(NtTerminateProcess, first, 33), 0);
+        check!(WaitForSingleObject(first, 2000), 0);
+        check!(
+            number!(NtQueryInformationProcess, first, 0, at(&mut basic), 48, 0),
+            0
+        );
+        check!(basic[0] as u32, 33);
+        CloseHandle(first);
+
+        // With a thread of someone else, it prepares itself and does what it is told.
+        let to = at(&mut process);
+        check!(
+            number!(NtCreateProcess, to, ALL, 0, OWN, 0, section, 0, 0),
+            0
+        );
+        let end = GetProcAddress(
+            GetModuleHandleW(w("ntdll.dll").0.as_ptr()),
+            c"RtlExitUserThread".as_ptr().cast(),
+        );
+        let mut thread = 0_u64;
+        let status = number!(
+            RtlCreateUserThread,
+            process,
+            0,
+            0,
+            0,
+            0,
+            0,
+            end,
+            77,
+            at(&mut thread),
+            0
+        );
+        check!(status, 0);
+        check!(WaitForSingleObject(process, 5000), 0);
+        check!(
+            number!(NtQueryInformationProcess, process, 0, at(&mut basic), 48, 0),
+            0
+        );
+        check!(basic[0] as u32, 77);
+        CloseHandle(thread);
+        CloseHandle(process);
+        CloseHandle(data);
+        CloseHandle(section);
+    }
+}

@@ -7,7 +7,8 @@ use crate::syscalls::{
     NtQueryInformationProcess, NtReadVirtualMemory, NtTerminateProcess,
 };
 use comun::nt::{
-    ClientId, NewProcess, Peb, ProcessBasicInformation, ProcessParameters, Status, UnicodeString,
+    ClientId, NewProcess, ObjectAttributes, Peb, ProcessBasicInformation, ProcessParameters,
+    Status, UnicodeString,
 };
 use core::mem::offset_of;
 use core::ptr;
@@ -290,6 +291,7 @@ unsafe fn request(parameters: &Parameters) -> NewProcess {
         job_count: 0,
         token: 0,
         debug: 0,
+        section: 0,
     }
 }
 
@@ -422,15 +424,13 @@ pub unsafe extern "system" fn RtlCreateUserProcess(
     if path.is_null() || parameters.is_null() || target.is_null() {
         return Status::INVALID_PARAMETER;
     }
-    if debugger != 0 {
-        return Status::NOT_SUPPORTED;
-    }
     unsafe {
         let mut request = request(&*parameters);
         request.image_path = *path;
         request.inherit = (inherit != 0) as u32;
         request.suspended = 1;
         (request.parent, request.token) = (parent, token);
+        request.debug = debugger;
         let mut image = ImageInformation::default();
         if let Err(status) = create(&mut request, &mut image) {
             return status;
@@ -660,4 +660,69 @@ pub extern "system" fn LdrShutdownProcess() -> Status {
 pub extern "system" fn LdrShutdownThread() -> Status {
     crate::loader::notify(crate::loader::THREAD_DETACH);
     Status::SUCCESS
+}
+
+/// A process with a program and no threads: whoever asks for it puts them, and what they need. It
+/// cannot be a copy of this one.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn NtCreateProcessEx(
+    process: *mut u64,
+    _access: u32,
+    _attributes: *const ObjectAttributes,
+    parent: u64,
+    flags: u32,
+    section: u64,
+    debugger: u64,
+    token: u64,
+    _reserved: u32,
+) -> Status {
+    const LEAVES_JOBS: u32 = 1;
+    const DO_NOT_DEBUG_CHILDREN: u32 = 2;
+    const INHERIT_HANDLES: u32 = 4;
+    if flags & !(LEAVES_JOBS | DO_NOT_DEBUG_CHILDREN | INHERIT_HANDLES) != 0 {
+        return Status::INVALID_PARAMETER;
+    }
+    if section == 0 {
+        return Status::NOT_SUPPORTED;
+    }
+    // SAFETY: it is a structure of integers and pointers, which can be zero.
+    let mut request: NewProcess = unsafe { core::mem::zeroed() };
+    request.flags = NewProcess::WITHOUT_THREAD;
+    if flags & LEAVES_JOBS != 0 {
+        request.flags |= NewProcess::LEAVES_JOBS;
+    }
+    if flags & DO_NOT_DEBUG_CHILDREN != 0 {
+        request.flags |= NewProcess::DEBUG_ONLY_THIS;
+    }
+    request.section = section;
+    request.inherit = (flags & INHERIT_HANDLES != 0) as u32;
+    (request.debug, request.token) = (debugger, token);
+    request.parent = if parent == THIS_PROCESS { 0 } else { parent };
+    unsafe {
+        let status = NtCreateProcessFromRequest(&mut request);
+        if status.is_success() {
+            *process = request.process;
+        }
+        status
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn NtCreateProcess(
+    process: *mut u64,
+    access: u32,
+    attributes: *const ObjectAttributes,
+    parent: u64,
+    inherit: u8,
+    section: u64,
+    debugger: u64,
+    token: u64,
+) -> Status {
+    let flags = if inherit != 0 { 4 } else { 0 };
+    let create = NtCreateProcessEx;
+    unsafe {
+        create(
+            process, access, attributes, parent, flags, section, debugger, token, 0,
+        )
+    }
 }

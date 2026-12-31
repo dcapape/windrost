@@ -493,6 +493,7 @@ pub unsafe fn create_with(
         job_count: 0,
         token,
         debug: 0,
+        section: 0,
     };
     if let Some((jobs, count)) = wanted.jobs {
         (request.jobs, request.job_count) = (jobs, count);
@@ -560,6 +561,7 @@ pub fn show_console(console: u32, token: u64) {
         job_count: 0,
         token,
         debug: 0,
+        section: 0,
     };
     // SAFETY: the texts last as long as the call, and the handles belong to this process.
     unsafe {

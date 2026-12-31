@@ -150,7 +150,7 @@ zw! {
     "CreateDirectoryObject" "CreateEnlistment" "CreateEvent" "CreateFile" "CreateIoCompletion"
     "CreateJobObject" "CreateKey" "CreateKeyTransacted" "CreateKeyedEvent" "CreateLowBoxToken"
     "CreateMailslotFile" "CreateMutant" "CreateNamedPipeFile" "CreatePagingFile" "CreatePort"
-    "CreateProcessEx" "CreateRegistryTransaction" "CreateResourceManager" "CreateSection"
+    "CreateProcess" "CreateProcessEx" "CreateRegistryTransaction" "CreateResourceManager" "CreateSection"
     "CreateSectionEx" "CreateSemaphore" "CreateSymbolicLinkObject" "CreateThread" "CreateThreadEx"
     "CreateTimer" "CreateToken" "CreateTransaction" "CreateTransactionManager" "CreateUserProcess"
     "CreateWaitCompletionPacket" "DebugActiveProcess" "DebugContinue" "DelayExecution" "DeleteAtom"

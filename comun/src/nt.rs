@@ -213,6 +213,7 @@ impl Status {
     /// A section cannot be viewed in a piece like that.
     pub const INVALID_VIEW_SIZE: Self = Self(0xC000_001F);
     pub const SECTION_TOO_BIG: Self = Self(0xC000_0040);
+    pub const SECTION_NOT_IMAGE: Self = Self(0xC000_0049);
     /// The section does not allow those permissions.
     pub const SECTION_PROTECTION: Self = Self(0xC000_004E);
     pub const MAPPED_FILE_SIZE_ZERO: Self = Self(0xC000_011E);
@@ -2497,6 +2498,8 @@ pub struct NewProcess {
     pub token: u64,
     /// The debug object that gets what happens in it, or zero.
     pub debug: u64,
+    /// The program, instead of its path, or zero.
+    pub section: u64,
 }
 
 impl NewProcess {
@@ -2510,6 +2513,8 @@ impl NewProcess {
     pub const LEAVES_JOBS: u64 = 8;
     /// The programs that it opens are not debugged.
     pub const DEBUG_ONLY_THIS: u64 = 16;
+    /// Someone else will put its threads. What is not given is the usual.
+    pub const WITHOUT_THREAD: u64 = 32;
     /// Bit where the priority class starts.
     pub const PRIORITY: u32 = 8;
 }

@@ -72,7 +72,7 @@ const UNPUBLISHED: &str = "
     NtAlertResumeThread NtAlertThread NtAlertThreadByThreadId NtAllocateUuids NtApphelpCacheControl
     NtAreMappedFilesTheSame NtCallbackReturn NtCompareObjects NtCompareTokens NtCompleteConnectPort
     NtContinueEx NtConvertBetweenAuxiliaryCounterAndPerformanceCounter NtCreateDebugObject
-    NtCreateKeyedEvent NtCreateLowBoxToken NtCreateMailslotFile NtCreatePort NtCreateProcessEx
+    NtCreateKeyedEvent NtCreateLowBoxToken NtCreateMailslotFile NtCreatePort NtCreateProcess NtCreateProcessEx
     NtCreateThread NtCreateUserProcess NtDebugActiveProcess NtDebugContinue NtDeleteAtom NtFindAtom
     NtFlushInstructionCache NtFlushProcessWriteBuffers NtGetCurrentProcessorNumber
     NtGetNlsSectionPtr NtGetTickCount NtGetWriteWatch NtImpersonateClientOfPort NtInitializeNlsFiles
@@ -3163,7 +3163,7 @@ extern "system" fn inicio() -> ! {
         }
     }
     say!("{count} funciones");
-    let tests: [(&str, fn()); 51] = [
+    let tests: [(&str, fn()); 52] = [
         ("mapas de bits", bitmaps),
         ("textos", texts),
         ("fechas", dates),
@@ -3213,6 +3213,7 @@ extern "system" fn inicio() -> ! {
         ("copias para csrss", ports::captures),
         ("otros hilos", debugger::threads),
         ("depurar", debugger::whole),
+        ("procesos sin hilos", debugger::empty),
         ("lo que tiene otro programa", debugger::inspection),
         ("depurar uno que ya estaba", debugger::running),
     ];

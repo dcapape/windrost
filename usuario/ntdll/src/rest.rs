@@ -1509,8 +1509,6 @@ answers! {
         NtInitializeNlsFiles RtlGetLocaleFileMappingAddress
 
         NtSetIntervalProfile NtTraceControl NtTraceEvent
-        // The one of before `NtCreateUserProcess`.
-        NtCreateProcessEx
         // Changes to the registry that are all made or none.
         RtlClosePropertySet RtlCreatePropertySet RtlEnumerateProperties RtlFlushPropertySet
         RtlQueryProperties RtlQueryPropertyNames RtlQueryPropertySet

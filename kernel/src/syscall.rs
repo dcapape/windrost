@@ -2919,7 +2919,19 @@ impl Call<'_> {
             let text = units(string.buffer as u64, string.length as usize / 2)?;
             Ok(String::from_utf16_lossy(&text))
         };
-        let path = text(new.image_path)?;
+        let is_empty = new.flags & NewProcess::WITHOUT_THREAD != 0;
+        let image = match new.section {
+            0 => None,
+            handle => match self.process.handles.lock().get(handle)? {
+                Object::Image(image) => Some(image),
+                Object::Section(_) => return Err(Status::SECTION_NOT_IMAGE),
+                _ => return Err(Status::OBJECT_TYPE_MISMATCH),
+            },
+        };
+        let path = match &image {
+            Some(image) => image.path().ok_or(Status::INVALID_PARAMETER)?,
+            None => text(new.image_path)?,
+        };
         let path = path.strip_prefix(r"\??\").unwrap_or(&path);
         let other = match new.parent {
             0 => None,
@@ -2985,10 +2997,22 @@ impl Call<'_> {
                 }
             }
         }
-        let command_line = units(
-            new.command_line.buffer as u64,
-            new.command_line.length as usize / 2,
-        )?;
+        // Whoever puts its threads can write other ones.
+        let (command_line, folder, environment) = match is_empty {
+            true => {
+                let line = alloc::format!("\"{path}\"").encode_utf16().collect();
+                let environment = process::DEFAULT_ENVIRONMENT.encode_utf16().collect();
+                (line, String::from(r"C:\"), environment)
+            }
+            false => (
+                units(
+                    new.command_line.buffer as u64,
+                    new.command_line.length as usize / 2,
+                )?,
+                text(new.current_directory)?,
+                units(new.environment as u64, new.environment_length as usize)?,
+            ),
+        };
         let only_this = new.flags & NewProcess::DEBUG_ONLY_THIS != 0;
         let debugger = match new.debug {
             0 if rises => None,
@@ -3005,10 +3029,11 @@ impl Call<'_> {
         };
         let (process, thread) = process::create(Creation {
             debugger,
+            image,
             path,
             command_line: &command_line,
-            directory: &text(new.current_directory)?,
-            environment: &units(new.environment as u64, new.environment_length as usize)?,
+            directory: &folder,
+            environment: &environment,
             handles,
             standard: new.standard,
             suspended: new.suspended != 0,
@@ -3018,13 +3043,16 @@ impl Call<'_> {
             jobs,
             token: source.copy(level),
         })?;
-        (new.process_id, new.thread_id) = (process.id, thread.id);
+        (new.process_id, new.thread_id) = (process.id, thread.as_ref().map_or(0, |one| one.id));
         let own_console = process.console();
         let is_new_console = !is_pseudo && own_console != parent.console();
         {
             let mut handles = self.process.handles.lock();
             new.process = handles.insert(Object::Process(process), false)?;
-            new.thread = handles.insert(Object::Thread(thread), false)?;
+            new.thread = match thread {
+                Some(thread) => handles.insert(Object::Thread(thread), false)?,
+                None => 0,
+            };
         }
         new.console = own_console
             .filter(|_| is_new_console)

@@ -74,6 +74,8 @@ pub struct Process {
     pub is_announced: AtomicBool,
     /// The threads it has had, and those that have ended or are about to.
     started: AtomicU32,
+    /// Its end has been taken care of.
+    is_over: AtomicBool,
     left: AtomicU32,
     /// Where `ntdll` is.
     pub library: u64,
@@ -243,6 +245,15 @@ fn next_id() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed) * 4
 }
 
+impl Drop for Process {
+    fn drop(&mut self) {
+        // Without threads, nobody may have ended it.
+        if !self.is_over.load(Ordering::Acquire) {
+            job::process_ended(self);
+        }
+    }
+}
+
 impl Process {
     pub fn new(name: &str, space: AddressSpace) -> Self {
         let id = next_id();
@@ -272,6 +283,7 @@ impl Process {
             debug_holds: AtomicU32::new(0),
             is_announced: AtomicBool::new(false),
             started: AtomicU32::new(0),
+            is_over: AtomicBool::new(false),
             left: AtomicU32::new(0),
             library: 0,
             jobs: Mutex::new(Vec::new()),
@@ -482,6 +494,26 @@ impl Process {
         scheduler::interrupt(self);
         drop(open);
         fs::locks::forget_process(self.id);
+        // Nobody else will do it if it has never had a thread.
+        if self.started.load(Ordering::Acquire) == 0 {
+            self.end(status);
+        }
+    }
+
+    /// What is left to do when it has no threads.
+    fn end(&self, status: Status) {
+        if self.is_over.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        self.finish(status);
+        self.usage.finish();
+        job::process_ended(self);
+        crate::display::process_ended(self.id);
+        // Frees its memory now, and with it the files of its program and its DLLs.
+        self.space.lock().clear();
+        self.ended.store(true, Ordering::Release);
+        self.detach_console();
+        scheduler::wake(self.exit_key());
     }
 
     /// Terminates all the threads but one, and waits for them to finish.
@@ -851,22 +883,12 @@ pub fn exit_thread() -> ! {
         let last = process.live.fetch_sub(1, Ordering::AcqRel) == 1;
         if last {
             // A process without threads finishes with the code of the last one.
-            process.finish(thread.exit_status());
-            process.usage.finish();
-            job::process_ended(process);
-            crate::display::process_ended(process.id);
-            // Frees its memory now, and with it the files of its program and its DLLs.
-            process.space.lock().clear();
-            process.ended.store(true, Ordering::Release);
-            process.detach_console();
+            process.end(thread.exit_status());
         }
         scheduler::wake(process.live_key());
         thread.usage.finish();
         thread.exited.store(true, Ordering::Release);
         scheduler::wake(thread.exit_key());
-        if last {
-            scheduler::wake(process.exit_key());
-        }
     }
     scheduler::exit()
 }
@@ -980,6 +1002,8 @@ pub struct Creation<'a> {
     pub token: Arc<Token>,
     /// And whether it does not care about the programs that this one opens.
     pub debugger: Option<(Arc<Debugger>, bool)>,
+    /// The program, if it is not the one on the disk.
+    pub image: Option<Arc<Image>>,
 }
 
 /// Runs an `.exe` on the console and waits for it to finish.
@@ -1005,6 +1029,7 @@ pub fn run(path: &str, arguments: &str, interactive: bool, level: u32) -> Result
         jobs: Vec::new(),
         token: Token::new(level),
         debugger: None,
+        image: None,
     })?;
     Ok(wait(&process))
 }
@@ -1035,6 +1060,7 @@ pub fn start_service(which: usize) -> Result<(), Status> {
         jobs: Vec::new(),
         token: Token::new(integrity::SYSTEM),
         debugger: None,
+        image: None,
     })?;
     *open = Some(process);
     Ok(())
@@ -1069,12 +1095,15 @@ fn choose_console(new: &mut Creation) -> Option<Shared> {
 }
 
 /// As in NT, the kernel only maps the program and `ntdll`; the latter loads the rest.
-pub fn create(mut new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Status> {
+pub fn create(mut new: Creation) -> Result<(Arc<Process>, Option<Arc<UserThread>>), Status> {
     let load = |path: &str| {
         let (file, _) = fs::open(&alloc::format!(r"\??\{path}"), &OpenOptions::to_run())?;
         Image::open(&file)
     };
-    let program = load(new.path)?;
+    let program = match new.image.take() {
+        Some(image) => image,
+        None => load(new.path)?,
+    };
     let library = load(SYSTEM_DLL)?;
     let start = library.find_export("LdrInitializeThunk")?;
     let thread_start = library.find_export("RtlUserThreadStart")?;
@@ -1093,7 +1122,11 @@ pub fn create(mut new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Stat
     shared_page::attach(&mut space)?;
     let program = program.map(&mut space)?;
     let library = library.map(&mut space)?;
-    let (stack, stack_top) = space.reserve_stack(stack_size)?;
+    let is_empty = new.flags & NewProcess::WITHOUT_THREAD != 0;
+    let (stack, stack_top) = match is_empty {
+        true => (0, 0),
+        false => space.reserve_stack(stack_size)?,
+    };
 
     let units = |text: &str| -> Vec<u16> { text.encode_utf16().collect() };
     let (path, directory) = (units(new.path), units(new.directory));
@@ -1196,13 +1229,15 @@ pub fn create(mut new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Stat
         all.retain(|process| process.strong_count() > 0);
         all.push(Arc::downgrade(&process));
     }
-    let start_first = || {
+    let prepare = || {
         if let Some((debugger, only_this)) = &new.debugger {
             debugger.start(&process, *only_this, || {})?;
         }
         new.jobs
             .iter()
-            .try_for_each(|one| job::assign(one, &process))?;
+            .try_for_each(|one| job::assign(one, &process))
+    };
+    let start_first = || {
         let id = next_id();
         let teb = create_teb(
             &mut process.space.lock(),
@@ -1221,6 +1256,10 @@ pub fn create(mut new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Stat
         process.start(entry, id, teb, [Some(stack), None], new.suspended)
     };
     // If it never gets to start, it does not stay in any job either.
-    let thread = start_first().inspect_err(|_| job::process_ended(&process))?;
+    let thread = prepare().and_then(|()| match is_empty {
+        true => Ok(None),
+        false => start_first().map(Some),
+    });
+    let thread = thread.inspect_err(|_| job::process_ended(&process))?;
     Ok((process, thread))
 }

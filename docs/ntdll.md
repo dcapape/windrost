@@ -75,7 +75,7 @@ Neither files nor the registry have them. All of them are not supported.
 
 All of them are not supported.
 
-- `NtCreateProcessEx`, the one from before `NtCreateUserProcess`, which does work.
+- the one from before `NtCreateUserProcess`, which does work.
 - `NtSetLdtEntries`.
 
 ### Memory and heap
