@@ -6,7 +6,7 @@
 #![no_main]
 
 use core::cell::UnsafeCell;
-use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use programas::{Text, say, w};
 
 programas::comun::crt!();
@@ -19,10 +19,88 @@ unsafe extern "system" {
     fn CreateEventW(security: u64, manual: i32, signaled: i32, name: *const u16) -> u64;
     fn WaitForSingleObject(object: u64, timeout: u32) -> u32;
     fn CloseHandle(handle: u64) -> i32;
+    fn GetCurrentThreadId() -> u32;
+    fn GetExitCodeThread(thread: u64, code: *mut u32) -> i32;
     fn ExitProcess(code: u32) -> !;
 }
 
-/// All of them, even if they are not called here.
+/// Those that are only in the lists of exports: other DLLs of Windows use them, and many programs.
+const UNPUBLISHED: &str = "
+    DbgPrint EtwEventActivityIdControl EtwEventProviderEnabled EtwEventWriteEx
+    EtwEventWriteString EtwGetTraceEnableFlags EtwGetTraceEnableLevel EtwGetTraceLoggerHandle
+    EtwLogTraceEvent EtwRegisterTraceGuidsA EtwRegisterTraceGuidsW EtwUnregisterTraceGuids
+    LdrAccessResource LdrAddRefDll LdrEnumerateLoadedModules LdrFindEntryForAddress
+    LdrFindResource_U LdrGetDllFullName LdrGetDllHandleEx LdrProcessRelocationBlock
+    LdrRegisterDllNotification LdrResolveDelayLoadedAPI LdrSetDefaultDllDirectories LdrUnloadDll
+    LdrUnregisterDllNotification NtAlertResumeThread NtAlertThreadByThreadId NtContinueEx
+    NtCreateDebugObject NtCreateLowBoxToken NtCreatePort NtDebugActiveProcess NtDebugContinue
+    NtFlushInstructionCache NtFlushProcessWriteBuffers NtGetCurrentProcessorNumber
+    NtGetTickCount NtGetWriteWatch NtLoadKey NtLoadKey2 NtLoadKeyEx NtMakePermanentObject
+    NtMapViewOfSectionEx NtPulseEvent NtQueryDefaultLocale NtQueryDefaultUILanguage
+    NtQueryInstallUILanguage NtQueueApcThreadEx NtQueueApcThreadEx2 NtReadFileScatter
+    NtRemoveIoCompletion NtRemoveProcessDebug NtReplaceKey NtResetWriteWatch NtSetContextThread
+    NtSetDebugFilterState NtSetInformationDebugObject NtSetInformationObject NtSetLdtEntries
+    NtSetSystemInformation NtSetThreadExecutionState NtSignalAndWaitForSingleObject
+    NtSystemDebugControl NtUnloadKey NtUnmapViewOfSectionEx NtWaitForAlertByThreadId
+    NtWaitForDebugEvent NtWriteFileGather RtlAcquireResourceExclusive RtlAcquireResourceShared
+    RtlAddAccessAllowedObjectAce RtlAddAccessDeniedObjectAce RtlAddAtomToAtomTable
+    RtlAddAuditAccessAce RtlAddAuditAccessAceEx RtlAddAuditAccessObjectAce
+    RtlAddressInSectionTable RtlAllocateHandle RtlAreAllAccessesGranted RtlAreAnyAccessesGranted
+    RtlBarrier RtlCompactHeap RtlComputeCrc32 RtlConvertExclusiveToShared
+    RtlConvertSharedToExclusive RtlCopyContext RtlCopyLuidAndAttributesArray RtlCopyMemory
+    RtlCopyMemoryNonTemporal RtlCopySecurityDescriptor RtlCreateAtomTable RtlCreateEnvironment
+    RtlCreateTimer RtlCreateTimerQueue RtlCreateUserThread RtlDecodePointer
+    RtlDecodeSystemPointer RtlDeleteAtomFromAtomTable RtlDeleteBarrier RtlDeleteResource
+    RtlDeleteSecurityObject RtlDeleteTimer RtlDeleteTimerQueueEx RtlDeregisterWait
+    RtlDeregisterWaitEx RtlDestroyAtomTable RtlDestroyEnvironment RtlDestroyHandleTable
+    RtlDetermineDosPathNameType_U RtlDoesFileExists_U RtlDosPathNameToRelativeNtPathName_U
+    RtlDosPathNameToRelativeNtPathName_U_WithStatus RtlDosSearchPath_U RtlEmptyAtomTable
+    RtlEncodePointer RtlEncodeSystemPointer RtlEqualComputerName RtlEqualDomainName RtlEqualLuid
+    RtlEraseUnicodeString RtlExpandEnvironmentStrings RtlExpandEnvironmentStrings_U
+    RtlFillMemoryUlong RtlFindCharInUnicodeString RtlFindExportedRoutineByName RtlFreeHandle
+    RtlGetCurrentProcessorNumberEx RtlGetFrame RtlGetLongestNtPathLength RtlGetNtGlobalFlags
+    RtlGetProcessHeaps RtlGetProcessPreferredUILanguages RtlGetSystemPreferredUILanguages
+    RtlGetSystemTimePrecise RtlGetThreadErrorMode RtlGetThreadPreferredUILanguages
+    RtlGetUserPreferredUILanguages RtlImageDirectoryEntryToData RtlImageNtHeader
+    RtlImageRvaToSection RtlImageRvaToVa RtlImpersonateSelf RtlInitBarrier
+    RtlInitializeCriticalSectionEx RtlInitializeHandleTable RtlInitializeResource
+    RtlIntegerToChar RtlIsCriticalSectionLocked RtlIsCriticalSectionLockedByThread
+    RtlIsCurrentProcess RtlIsCurrentThread RtlIsProcessorFeaturePresent RtlIsTextUnicode
+    RtlIsValidHandle RtlIsValidIndexHandle RtlIsValidLocaleName RtlLargeIntegerToChar
+    RtlLcidToLocaleName RtlLocaleNameToLcid RtlLockHeap RtlLookupAtomInAtomTable
+    RtlMakeSelfRelativeSD RtlMoveMemory RtlNewSecurityObject RtlOpenCurrentUser
+    RtlPinAtomInAtomTable RtlPopFrame RtlPushFrame RtlQueryAtomInAtomTable
+    RtlQueryDynamicTimeZoneInformation RtlQueryEnvironmentVariable RtlQueryEnvironmentVariable_U
+    RtlQueryInformationAcl RtlQueryPerformanceCounter RtlQueryPerformanceFrequency
+    RtlQuerySecurityObject RtlQueryTimeZoneInformation RtlQueryUnbiasedInterruptTime
+    RtlQueueWorkItem RtlRegisterWait RtlReleaseRelativeName RtlReleaseResource
+    RtlRestoreLastWin32Error RtlSetCurrentEnvironment RtlSetEnvironmentVariable
+    RtlSetInformationAcl RtlSetIoCompletionCallback RtlSetLastWin32ErrorAndNtStatusFromNtStatus
+    RtlSetProcessPreferredUILanguages RtlSetSecurityObject RtlSetThreadErrorMode
+    RtlSetThreadPreferredUILanguages RtlSetTimeZoneInformation RtlSystemTimeToLocalTime
+    RtlUnlockHeap RtlUpdateTimer RtlValidateHeap RtlWow64GetCurrentMachine
+    RtlWow64GetProcessMachines RtlWow64IsWowGuestMachineSupported RtlZeroMemory
+    TpAllocCleanupGroup TpAllocPool TpAllocTimer TpAllocWait TpAllocWork
+    TpCallbackLeaveCriticalSectionOnCompletion TpCallbackMayRunLong
+    TpCallbackReleaseMutexOnCompletion TpCallbackReleaseSemaphoreOnCompletion
+    TpCallbackSetEventOnCompletion TpCallbackUnloadDllOnCompletion TpDisassociateCallback
+    TpIsTimerSet TpPostWork TpReleaseCleanupGroup TpReleaseCleanupGroupMembers TpReleasePool
+    TpReleaseTimer TpReleaseWait TpReleaseWork TpSetPoolMaxThreads TpSetPoolMinThreads
+    TpSetTimer TpSetTimerEx TpSetWait TpSimpleTryPost TpWaitForTimer TpWaitForWait TpWaitForWork
+    ZwAlertResumeThread ZwAlertThreadByThreadId ZwContinueEx ZwCreateDebugObject
+    ZwCreateLowBoxToken ZwCreatePort ZwDebugActiveProcess ZwDebugContinue
+    ZwFlushInstructionCache ZwFlushProcessWriteBuffers ZwGetCurrentProcessorNumber
+    ZwGetTickCount ZwGetWriteWatch ZwLoadKey ZwLoadKey2 ZwLoadKeyEx ZwMakePermanentObject
+    ZwMapViewOfSectionEx ZwPulseEvent ZwQueryDefaultLocale ZwQueryDefaultUILanguage
+    ZwQueryInstallUILanguage ZwQueueApcThreadEx ZwQueueApcThreadEx2 ZwReadFileScatter
+    ZwRemoveIoCompletion ZwRemoveProcessDebug ZwReplaceKey ZwResetWriteWatch ZwSetContextThread
+    ZwSetDebugFilterState ZwSetInformationDebugObject ZwSetInformationObject ZwSetLdtEntries
+    ZwSetSystemInformation ZwSetThreadExecutionState ZwSignalAndWaitForSingleObject
+    ZwSystemDebugControl ZwUnloadKey ZwUnmapViewOfSectionEx ZwWaitForAlertByThreadId
+    ZwWaitForDebugEvent ZwWriteFileGather
+";
+
+/// Those that Microsoft publishes, even if they are not called here.
 const NAMES: &str = "
     DbgQueryDebugFilterState DbgSetDebugFilterState EtwEventEnabled NtAccessCheckAndAuditAlarm
     NtAccessCheckByTypeAndAuditAlarm NtAccessCheckByTypeResultListAndAuditAlarm
@@ -1363,6 +1441,504 @@ fn system() {
     check!(number!(NtLoadDriver, 0), 0xC000_0061);
 }
 
+fn atoms() {
+    let mut table = 0_u64;
+    check!(number!(RtlCreateAtomTable, 0, at(&mut table)), 0);
+    let (mut first, mut second) = (0_u16, 0_u16);
+    let name = w("Nombre");
+    check!(
+        number!(RtlAddAtomToAtomTable, table, name.ptr(), at(&mut first)),
+        0
+    );
+    check!(first, 0xC000);
+    let same = w("nOMBRE");
+    check!(
+        number!(RtlAddAtomToAtomTable, table, same.ptr(), at(&mut second)),
+        0
+    );
+    check!(second, first);
+    check!(
+        number!(
+            RtlAddAtomToAtomTable,
+            table,
+            w("#77").ptr(),
+            at(&mut second)
+        ),
+        0
+    );
+    check!(second, 77);
+    let other = w("otro");
+    check!(
+        number!(
+            RtlLookupAtomInAtomTable,
+            table,
+            other.ptr(),
+            at(&mut second)
+        ),
+        NOT_FOUND
+    );
+    let (mut uses, mut pinned, mut text) = (0_u32, 9_u32, [0_u16; 8]);
+    let mut size = 8_u32;
+    let query = |size: &mut u32, uses: &mut u32, pinned: &mut u32, text: &mut [u16; 8]| {
+        number!(
+            RtlQueryAtomInAtomTable,
+            table,
+            first,
+            at(uses),
+            at(pinned),
+            at(text),
+            at(size)
+        )
+    };
+    check!(
+        query(&mut size, &mut uses, &mut pinned, &mut text),
+        BUFFER_TOO_SMALL
+    );
+    check!((size, uses, pinned), (12, 2, 0));
+    size = 16;
+    check!(query(&mut size, &mut uses, &mut pinned, &mut text), 0);
+    check!(text[..7], name.0[..7]);
+    check!(number!(RtlPinAtomInAtomTable, table, first), 0);
+    check!(
+        number!(RtlDeleteAtomFromAtomTable, table, first),
+        0x4000_0019
+    );
+    check!(number!(RtlEmptyAtomTable, table, 0), 0);
+    check!(
+        number!(RtlLookupAtomInAtomTable, table, name.ptr(), at(&mut second)),
+        0
+    );
+    check!(number!(RtlEmptyAtomTable, table, 1), 0);
+    check!(
+        number!(RtlDeleteAtomFromAtomTable, table, first),
+        0xC000_0008
+    );
+    check!(number!(RtlDestroyAtomTable, table), 0);
+
+    let mut handles = [0_u64; 6];
+    call!(RtlInitializeHandleTable, 2, 24, at(&mut handles));
+    let mut index = 9_u32;
+    let one = call!(RtlAllocateHandle, at(&mut handles), at(&mut index));
+    check!(index, 0);
+    check!(yes!(RtlIsValidHandle, at(&mut handles), one), false);
+    // SAFETY: it is a block of 24 bytes.
+    unsafe { *(one as *mut u64) = 1 };
+    check!(yes!(RtlIsValidHandle, at(&mut handles), one), true);
+    check!(yes!(RtlIsValidHandle, at(&mut handles), one + 8), false);
+    let mut found = 0_u64;
+    check!(
+        yes!(RtlIsValidIndexHandle, at(&mut handles), 0, at(&mut found)),
+        true
+    );
+    check!(found, one);
+    check!(
+        call!(RtlAllocateHandle, at(&mut handles), at(&mut index)),
+        one + 24
+    );
+    check!(call!(RtlAllocateHandle, at(&mut handles), 0), 0);
+    check!(yes!(RtlFreeHandle, at(&mut handles), one), true);
+    check!(call!(RtlAllocateHandle, at(&mut handles), 0), one);
+    check!(number!(RtlDestroyHandleTable, at(&mut handles)), 0);
+}
+
+fn variables() {
+    const MISSING: u32 = 0xC000_0100;
+    // In a list apart and, with zero, in that of the program.
+    let mut list = 0_u64;
+    check!(number!(RtlCreateEnvironment, 0, at(&mut list)), 0);
+    for of_program in [false, true] {
+        let mut names = [[0_u16; 24]; 5];
+        let [a, b, c, d, e] = &mut names;
+        let (mut name, mut value) = (wide(a, "NATIVAS_B"), wide(b, "valor"));
+        let pointer = if of_program { 0 } else { at(&mut list) };
+        let set = number!(
+            RtlSetEnvironmentVariable,
+            pointer,
+            at(&mut name),
+            at(&mut value)
+        );
+        check!(set, 0);
+        let (mut first, mut short) = (wide(c, "nativas_a"), wide(d, "x"));
+        let set = number!(
+            RtlSetEnvironmentVariable,
+            pointer,
+            at(&mut first),
+            at(&mut short)
+        );
+        check!(set, 0);
+        let current = if of_program { 0 } else { list };
+        let mut text = [0_u16; 24];
+        let mut target = wide(&mut text, "");
+        target.room = 6;
+        let query = |name: &mut Str, target: &mut Str| {
+            number!(RtlQueryEnvironmentVariable_U, current, at(name), at(target))
+        };
+        check!(query(&mut name, &mut target), BUFFER_TOO_SMALL);
+        check!(target.length, 10);
+        target.room = 48;
+        check!(query(&mut name, &mut target), 0);
+        check!(text[..5], w("valor").0[..5]);
+
+        let mut source = wide(e, "%NATIVAS_A%-%NO_%.");
+        let mut target = wide(&mut text, "");
+        target.room = 48;
+        let mut needed = 0_u32;
+        let expand = expand_strings(current, at(&mut source), at(&mut target), at(&mut needed));
+        check!(expand, 0);
+        check!((target.length, needed), (16, 18));
+        check!(text[..8], w("x-%NO_%.").0[..8]);
+
+        for one in [&mut name, &mut first] {
+            check!(number!(RtlSetEnvironmentVariable, pointer, at(one), 0), 0);
+        }
+        let current = if of_program { 0 } else { list };
+        let gone = number!(
+            RtlQueryEnvironmentVariable_U,
+            current,
+            at(&mut name),
+            at(&mut target)
+        );
+        check!(gone, MISSING);
+    }
+    check!(number!(RtlDestroyEnvironment, list), 0);
+}
+
+fn expand_strings(list: u64, source: u64, target: u64, needed: u64) -> u32 {
+    number!(RtlExpandEnvironmentStrings_U, list, source, target, needed)
+}
+
+/// Counts the images, and stops at the second one.
+extern "system" fn count_images(_entry: u64, count: *mut u32, stop: *mut u8) {
+    // SAFETY: both come from the call.
+    unsafe {
+        *count += 1;
+        *stop = (*count == 2) as u8;
+    }
+}
+
+/// `LdrDllNotification`: the kind, and in the data where the DLL was loaded.
+extern "system" fn on_load(kind: u32, data: *const u64, target: *mut u64) {
+    // SAFETY: the data has the base after two pointers.
+    unsafe { *target = if kind == 1 { *data.add(3) } else { 1 } };
+}
+
+fn images() {
+    // SAFETY: the name ends in null.
+    let base = unsafe { GetModuleHandleW(w("ntdll.dll").ptr()) };
+    let headers = call!(RtlImageNtHeader, base);
+    check!(value(headers), 0x4550);
+    check!(call!(RtlImageNtHeader, base + 8), 0);
+    let mut size = 0_u32;
+    let exports = call!(RtlImageDirectoryEntryToData, base, 1, 0, at(&mut size));
+    check!(exports > base && size > 1000, true);
+    let section = call!(RtlImageRvaToSection, headers, base, exports - base);
+    check!(section != 0, true);
+    let mut last = 0_u64;
+    let in_file = call!(
+        RtlImageRvaToVa,
+        headers,
+        base,
+        exports - base,
+        at(&mut last)
+    );
+    check!(last, section);
+    let (start, offset) = (value(section + 12) as u64, value(section + 20) as u64);
+    check!(in_file, exports - start + offset);
+    let name = c"RtlImageNtHeader".as_ptr() as u64;
+    check!(
+        call!(RtlFindExportedRoutineByName, base, name),
+        address("RtlImageNtHeader")
+    );
+    check!(
+        number!(RtlComputeCrc32, 0, b"123456789".as_ptr() as u64, 9),
+        0xCBF4_3926
+    );
+
+    let mut memory = [0x1000_0000_u32, 0, 0x2000_0000, 1];
+    let relocations = [0x3000_u16, 0xA008, 0];
+    let start = relocations.as_ptr() as u64;
+    let next = call!(LdrProcessRelocationBlock, at(&mut memory), 3, start, 0x10);
+    check!(next, start + 6);
+    check!(memory, [0x1000_0010, 0, 0x2000_0010, 1]);
+
+    let mut entry = 0_u64;
+    check!(number!(LdrFindEntryForAddress, exports, at(&mut entry)), 0);
+    // SAFETY: the base is there in `LDR_DATA_TABLE_ENTRY`.
+    check!(unsafe { *((entry + 0x30) as *const u64) }, base);
+    let mut count = 0_u32;
+    let counter = count_images as *const () as u64;
+    check!(
+        number!(LdrEnumerateLoadedModules, 0, counter, at(&mut count)),
+        0
+    );
+    check!(count, 2);
+    let mut text = [0_u16; 64];
+    let mut path = wide(&mut text, "");
+    path.room = 128;
+    check!(number!(LdrGetDllFullName, base, at(&mut path)), 0);
+    check!(path.length > 18, true);
+    check!(number!(LdrAddRefDll, 0, base), 0);
+    check!(number!(LdrUnloadDll, base + 8), 0xC000_0135);
+
+    let (mut cookie, mut loaded) = (0_u64, 0_u64);
+    let watcher = on_load as *const () as u64;
+    let register = number!(
+        LdrRegisterDllNotification,
+        0,
+        watcher,
+        at(&mut loaded),
+        at(&mut cookie)
+    );
+    check!(register, 0);
+    let mut buffer = [0_u16; 24];
+    let mut library = wide(&mut buffer, "version.dll");
+    let mut new = 0_u64;
+    check!(number!(LdrLoadDll, 0, 0, at(&mut library), at(&mut new)), 0);
+    check!(loaded, new);
+    check!(number!(LdrUnregisterDllNotification, cookie), 0);
+    check!(number!(LdrUnregisterDllNotification, cookie), 0xC000_0135);
+}
+
+static DONE: AtomicU32 = AtomicU32::new(0);
+
+/// The one of a job, a timer or a wait of the pool.
+extern "system" fn on_work(_instance: u64, context: u64, _object: u64, _result: u32) {
+    DONE.fetch_add(context as u32, Relaxed);
+}
+
+extern "system" fn on_item(event: u64) -> u32 {
+    DONE.fetch_add(100, Relaxed);
+    number!(NtSetEvent, event, 0)
+}
+
+fn pool() {
+    // SAFETY: an event without a name, for this program.
+    let event = unsafe { CreateEventW(0, 0, 0, core::ptr::null()) };
+    let callback = on_work as *const () as u64;
+    let mut work = 0_u64;
+    check!(number!(TpAllocWork, at(&mut work), callback, 1, 0), 0);
+    call!(TpPostWork, work);
+    call!(TpPostWork, work);
+    call!(TpWaitForWork, work, 0);
+    check!(DONE.swap(0, Relaxed), 2);
+    call!(TpReleaseWork, work);
+
+    let mut timer = 0_u64;
+    check!(number!(TpAllocTimer, at(&mut timer), callback, 3, 0), 0);
+    let mut due = -10_000_i64;
+    call!(TpSetTimer, timer, at(&mut due), 0, 0);
+    // SAFETY: nobody sets the event: it is only waiting.
+    unsafe { WaitForSingleObject(event, 100) };
+    call!(TpWaitForTimer, timer, 0);
+    check!(DONE.swap(0, Relaxed), 3);
+    check!(number!(TpIsTimerSet, timer), 0);
+    call!(TpReleaseTimer, timer);
+
+    let mut wait = 0_u64;
+    check!(number!(TpAllocWait, at(&mut wait), callback, 5, 0), 0);
+    call!(TpSetWait, wait, event, 0);
+    check!(number!(NtSetEvent, event, 0), 0);
+    for _ in 0..100 {
+        if DONE.load(Relaxed) != 0 {
+            break;
+        }
+        let mut pause = -100_000_i64;
+        call!(NtDelayExecution, 0, at(&mut pause));
+    }
+    call!(TpWaitForWait, wait, 0);
+    check!(DONE.swap(0, Relaxed), 5);
+    call!(TpReleaseWait, wait);
+
+    let item = on_item as *const () as u64;
+    check!(number!(RtlQueueWorkItem, item, event, 0), 0);
+    // SAFETY: the event is open.
+    check!(unsafe { WaitForSingleObject(event, 2000) }, 0);
+    check!(DONE.swap(0, Relaxed), 100);
+    // SAFETY: nobody uses it anymore.
+    unsafe { CloseHandle(event) };
+}
+
+static RESOURCE: AtomicU64 = AtomicU64::new(0);
+
+/// Tries the lock that the main thread has, and says so by waking it up.
+extern "system" fn on_thread(main: u64) -> u32 {
+    let resource = RESOURCE.load(Relaxed);
+    let read = yes!(RtlAcquireResourceShared, resource, 0);
+    let write = yes!(RtlAcquireResourceExclusive, resource, 0);
+    if read {
+        call!(RtlReleaseResource, resource);
+    }
+    number!(NtAlertThreadByThreadId, main);
+    // Until the main thread releases it.
+    call!(RtlAcquireResourceExclusive, resource, 1);
+    call!(RtlReleaseResource, resource);
+    read as u32 | (write as u32) << 1
+}
+
+fn locks() {
+    const ALERTED: u32 = 0x101;
+    const TIMEOUT: u32 = 0x102;
+    let mut resource = [0_u64; 12];
+    let resource = at(&mut resource);
+    RESOURCE.store(resource, Relaxed);
+    call!(RtlInitializeResource, resource);
+    check!(yes!(RtlAcquireResourceExclusive, resource, 0), true);
+    check!(yes!(RtlAcquireResourceExclusive, resource, 0), true);
+    check!(yes!(RtlAcquireResourceShared, resource, 0), true);
+    call!(RtlReleaseResource, resource);
+    call!(RtlReleaseResource, resource);
+    call!(RtlConvertExclusiveToShared, resource);
+
+    let mut nothing = 0_i64;
+    check!(
+        number!(NtWaitForAlertByThreadId, 0, at(&mut nothing)),
+        TIMEOUT
+    );
+    // SAFETY: it has no requirements.
+    let id = unsafe { GetCurrentThreadId() } as u64;
+    check!(number!(NtAlertThreadByThreadId, id), 0);
+    check!(
+        number!(NtWaitForAlertByThreadId, 0, at(&mut nothing)),
+        ALERTED
+    );
+    check!(
+        number!(NtWaitForAlertByThreadId, 0, at(&mut nothing)),
+        TIMEOUT
+    );
+    check!(number!(NtAlertThreadByThreadId, 3), 0xC000_000B);
+
+    let (mut thread, mut who) = (0_u64, [0_u64; 2]);
+    let start = on_thread as *const () as u64;
+    let created = call(
+        "RtlCreateUserThread",
+        &[
+            u64::MAX,
+            0,
+            0,
+            0,
+            0,
+            0,
+            start,
+            id,
+            at(&mut thread),
+            at(&mut who),
+        ],
+    );
+    check!(created as u32, 0);
+    check!(who[1] != 0 && who[1] != id, true);
+    check!(number!(NtWaitForAlertByThreadId, 0, 0), ALERTED);
+    call!(RtlReleaseResource, resource);
+    let mut code = 0_u32;
+    // SAFETY: the handle is that of the thread.
+    unsafe {
+        check!(WaitForSingleObject(thread, 2000), 0);
+        GetExitCodeThread(thread, &mut code);
+        CloseHandle(thread);
+    }
+    // It could read, but not write.
+    check!(code, 1);
+
+    // SAFETY: events without a name, for this program.
+    let events = unsafe { [0; 2].map(|_| CreateEventW(0, 0, 0, core::ptr::null())) };
+    let both = number!(NtSignalAndWaitForSingleObject, events[0], events[0], 0, 0);
+    check!(both, 0);
+    let both = number!(
+        NtSignalAndWaitForSingleObject,
+        events[0],
+        events[1],
+        0,
+        at(&mut nothing)
+    );
+    check!(both, TIMEOUT);
+    // SAFETY: nobody uses them anymore.
+    let _ = events.map(|event| unsafe { CloseHandle(event) });
+}
+
+fn others() {
+    let mut text = [0xFF_u8; 12];
+    check!(number!(RtlIntegerToChar, 0xBEEF, 16, 5, at(&mut text)), 0);
+    check!(text[..6], *b"BEEF\0\xFF");
+    check!(
+        number!(RtlIntegerToChar, 12345, 10, 4, at(&mut text)),
+        BUFFER_OVERFLOW
+    );
+    check!(number!(RtlIntegerToChar, 5, 2, -8_i32, at(&mut text)), 0);
+    check!(text[..8], *b"00000101");
+    let mut large = u64::MAX;
+    let mut long = [0_u8; 24];
+    check!(
+        number!(RtlLargeIntegerToChar, at(&mut large), 0, 24, at(&mut long)),
+        0
+    );
+    check!(long[..21], *b"18446744073709551615\0");
+
+    let kinds = [r"\\srv\x", r"C:\x", "C:x", r"\x", "x", r"\\.\x", r"\\.", ""];
+    for (path, kind) in kinds.iter().zip([1, 2, 3, 4, 5, 6, 7, 0]) {
+        check!(
+            (*path, number!(RtlDetermineDosPathNameType_U, w(path).ptr())),
+            (*path, kind)
+        );
+    }
+    check!(
+        yes!(
+            RtlDoesFileExists_U,
+            w(r"C:\Windows\System32\ntdll.dll").ptr()
+        ),
+        true
+    );
+    check!(yes!(RtlDoesFileExists_U, w(r"C:\no\hay").ptr()), false);
+
+    let (mut a, mut b) = ([0_u16; 24], [0_u16; 24]);
+    let (mut path, mut marks) = (wide(&mut a, r"C:\uno\dos"), wide(&mut b, r"\/"));
+    let mut place = 0_u16;
+    let mut find = |flags: u32| {
+        let found = number!(
+            RtlFindCharInUnicodeString,
+            flags,
+            at(&mut path),
+            at(&mut marks),
+            at(&mut place)
+        );
+        (found, place)
+    };
+    check!(find(0), (0, 6));
+    check!(find(1), (0, 12));
+
+    let pointer = call!(RtlEncodePointer, 0x1234_5678);
+    check!(call!(RtlDecodePointer, pointer), 0x1234_5678);
+    let mut frames = [[0_u64; 2]; 2];
+    let [one, two] = &mut frames;
+    call!(RtlPushFrame, at(one));
+    call!(RtlPushFrame, at(two));
+    check!(call!(RtlGetFrame), at(two));
+    call!(RtlPopFrame, at(two));
+    call!(RtlPopFrame, at(one));
+    check!(call!(RtlGetFrame), 0);
+
+    let mut old = 0_u32;
+    check!(number!(RtlSetThreadErrorMode, 0x10, at(&mut old)), 0);
+    check!(number!(RtlGetThreadErrorMode), 0x10);
+    check!(number!(RtlSetThreadErrorMode, old, 0), 0);
+    check!(yes!(RtlAreAllAccessesGranted, 7, 5), true);
+    check!(yes!(RtlAreAllAccessesGranted, 5, 7), false);
+    check!(yes!(RtlIsCurrentThread, u64::MAX - 1), true);
+    check!(yes!(RtlIsCurrentProcess, u64::MAX - 1), false);
+
+    let mut number = 0_u32;
+    check!(
+        number!(RtlLocaleNameToLcid, w("es-ES").ptr(), at(&mut number), 0),
+        0
+    );
+    check!(number, 0xC0A);
+    let mut c = [0_u16; 24];
+    let mut name = wide(&mut c, "");
+    name.room = 48;
+    check!(number!(RtlLcidToLocaleName, 0x409, at(&mut name), 0, 0), 0);
+    check!(c[..5], w("en-US").0[..5]);
+    check!(number!(NtSetContextThread, 0, 0), 0xC000_00BB);
+    check!(number!(ZwLoadKey, 0, 0), 0xC000_0061);
+}
+
 fn registry() {
     const USER: u32 = 5;
     const DWORD: u32 = 4;
@@ -1478,7 +2054,10 @@ fn registry() {
 #[unsafe(no_mangle)]
 extern "system" fn inicio() -> ! {
     let mut count = 0;
-    for name in NAMES.split_ascii_whitespace() {
+    for name in NAMES
+        .split_ascii_whitespace()
+        .chain(UNPUBLISHED.split_ascii_whitespace())
+    {
         count += 1;
         if address(name) == 0 {
             say!("falta {name}");
@@ -1486,7 +2065,7 @@ extern "system" fn inicio() -> ! {
         }
     }
     say!("{count} funciones");
-    let tests: [(&str, fn()); 13] = [
+    let tests: [(&str, fn()); 19] = [
         ("mapas de bits", bitmaps),
         ("textos", texts),
         ("fechas", dates),
@@ -1500,6 +2079,12 @@ extern "system" fn inicio() -> ! {
         ("archivos", files),
         ("objetos", objects),
         ("sistema", system),
+        ("átomos", atoms),
+        ("variables", variables),
+        ("imágenes", images),
+        ("tareas", pool),
+        ("esperas", locks),
+        ("varias", others),
     ];
     for (name, test) in tests {
         let before = WRONG.load(Relaxed);

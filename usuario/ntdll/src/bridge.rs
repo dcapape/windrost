@@ -41,6 +41,7 @@ pub fn status_of(error: u32) -> Status {
         122 => BUFFER_TOO_SMALL,
         234 => Status::BUFFER_OVERFLOW,
         259 => NO_MORE_ENTRIES,
+        997 => Status(0x103), // STATUS_PENDING
         1008 => Status::NO_TOKEN,
         1314 => Status::PRIVILEGE_NOT_HELD,
         1021 => Status(0xC000_0181), // STATUS_CHILD_MUST_BE_VOLATILE

@@ -213,11 +213,13 @@ answers! {
     }
     // The messages are for a debugger, and there is none: neither are there any to choose.
     Status::SUCCESS => {
-        DbgPrintEx vDbgPrintEx vDbgPrintExWithPrefix DbgQueryDebugFilterState
+        DbgPrint DbgPrintEx vDbgPrintEx vDbgPrintExWithPrefix DbgQueryDebugFilterState
     }
     // Only for administrators with privileges that nobody has here: drivers, whole pieces of the
     // registry and the security log.
     Status::PRIVILEGE_NOT_HELD => {
+        NtLoadKey NtLoadKey2 NtLoadKeyEx NtUnloadKey NtReplaceKey NtMakePermanentObject
+        NtSetSystemInformation NtSystemDebugControl NtSetDebugFilterState
         DbgSetDebugFilterState NtLoadDriver NtUnloadDriver NtSaveKey NtSaveKeyEx NtRestoreKey
         NtAccessCheckAndAuditAlarm NtAccessCheckByTypeAndAuditAlarm
         NtAccessCheckByTypeResultListAndAuditAlarm
@@ -245,7 +247,11 @@ answers! {
         NtCreateWaitCompletionPacket NtAssociateWaitCompletionPacket
         NtCancelWaitCompletionPacket RtlSubscribeWnfStateChangeNotification
         RtlUnsubscribeWnfStateChangeNotification RtlQueryProcessDebugInformation
-        RtlQueryRegistryValues RtlQueryRegistryValuesEx NtManagePartition NtSetInformationKey
+        RtlQueryRegistryValues RtlQueryRegistryValuesEx NtSetContextThread NtCreateDebugObject NtDebugActiveProcess NtDebugContinue
+        NtRemoveProcessDebug NtWaitForDebugEvent NtSetInformationDebugObject NtGetWriteWatch
+        NtResetWriteWatch NtSetLdtEntries NtCreatePort NtCreateLowBoxToken NtReadFileScatter
+        NtWriteFileGather
+        NtManagePartition NtSetInformationKey
         RtlIsUntrustedObject
         // Transactions, on disk and in the registry: as those of `kernel32`.
         NtOpenTransaction NtQueryInformationTransaction NtSetInformationTransaction
