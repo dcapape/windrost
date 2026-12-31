@@ -1,0 +1,139 @@
+//! What happens to the devices, for the event log: `Microsoft-Windows-Kernel-PnP/Configuration`. The
+//! first time that there is one it is configured, and it is noted down in `Enum`, as in Windows; each
+//! time that it appears, it starts or it does not.
+
+use crate::events::log;
+use ordenes::devices::{Device, Sheet, Value, key, list, outline};
+use ordenes::events::messages::PNP;
+use ordenes::events::{DEVICES, level};
+use ordenes::registry::{DWORD, MULTI_SZ, Path as Key, READ, SZ, WRITE, multi_data, text_data};
+use std::collections::HashMap;
+use std::thread;
+use std::time::Duration;
+
+const KNOWN: &str = r"HKLM\SYSTEM\CurrentControlSet\Enum";
+
+const CONFIGURED: u16 = 400;
+const STARTED: u16 = 410;
+const NOT_STARTED: u16 = 411;
+
+/// There is nobody to wait for: the kernel does not say when something is plugged in.
+pub fn watch() {
+    const EVERY: Duration = Duration::from_secs(2);
+    let mut before = Vec::new();
+    let mut present: HashMap<String, u32> = HashMap::new();
+    loop {
+        let now = outline(false);
+        if now != before {
+            before = now;
+            let all = list(false);
+            for device in &all {
+                if present.get(&device.id) != Some(&device.problem) {
+                    note(device);
+                }
+            }
+            present = all.into_iter().map(|one| (one.id, one.problem)).collect();
+        }
+        thread::sleep(EVERY);
+    }
+}
+
+fn number(value: u32) -> String {
+    format!("0x{value:X}")
+}
+
+fn note(device: &Device) {
+    let sheet = Sheet::open(&device.id);
+    let class = device.class.unwrap_or_default().to_string();
+    let driver = sheet.text(&key::DRIVER_FILE);
+    let service = sheet.text(&key::SERVICE);
+    if is_new(device, &sheet, &class) {
+        let date = match sheet.get(&key::DRIVER_DATE) {
+            Some(Value::Time(time)) => {
+                let whole = ordenes::events::write_time(time);
+                whole.split('T').next().unwrap_or_default().to_owned()
+            }
+            _ => String::new(),
+        };
+        let data = [
+            ("DeviceInstanceId", device.id.as_str()),
+            ("DriverName", &driver),
+            ("ClassGuid", &class),
+            ("DriverDate", &date),
+            ("DriverVersion", &sheet.text(&key::DRIVER_VERSION)),
+            ("DriverProvider", &sheet.text(&key::DRIVER_PROVIDER)),
+            ("DriverInbox", "true"),
+            ("DriverSection", &sheet.text(&key::DRIVER_SECTION)),
+            ("DriverRank", "0x0"),
+            ("MatchingDeviceId", &sheet.text(&key::DRIVER_MATCH)),
+            ("OutrankedDrivers", ""),
+            ("DeviceUpdated", "false"),
+            ("Status", "0x0"),
+            ("ParentDeviceInstanceId", &device.parent),
+        ];
+        log(DEVICES, PNP, CONFIGURED, level::INFORMATION, &data);
+    }
+    let problem = number(device.problem);
+    let data = [
+        ("DeviceInstanceId", device.id.as_str()),
+        ("DriverName", &driver),
+        ("ClassGuid", &class),
+        ("ServiceName", &service),
+        ("LowerFilters", ""),
+        ("UpperFilters", ""),
+        ("Problem", &problem),
+        ("Status", "0x0"),
+    ];
+    match device.problem {
+        // Without a driver there is nothing to start.
+        0 if service.is_empty() => {}
+        0 => log(DEVICES, PNP, STARTED, level::INFORMATION, &data[..6]),
+        _ => log(DEVICES, PNP, NOT_STARTED, level::ERROR, &data),
+    }
+}
+
+/// Whether there had never been one. What is known of it is written down again each time.
+fn is_new(device: &Device, sheet: &Sheet, class: &str) -> bool {
+    let parts = device.id.split('\\');
+    let Some(key) = Key::parse(KNOWN).map(|key| parts.fold(key, |key, part| key.child(part)))
+    else {
+        return false;
+    };
+    let is_new = key.open(READ).is_err();
+    let Ok((key, _)) = key.create(READ | WRITE) else {
+        return false;
+    };
+    let texts = [
+        ("DeviceDesc", sheet.text(&key::DESCRIPTION)),
+        ("FriendlyName", sheet.text(&key::NAME)),
+        ("Mfg", sheet.text(&key::MAKER)),
+        ("Service", sheet.text(&key::SERVICE)),
+        ("LocationInformation", sheet.text(&key::LOCATION)),
+        (
+            "ClassGUID",
+            device.class.map_or(String::new(), |_| class.into()),
+        ),
+    ];
+    // If it cannot be written, there is nobody to tell.
+    for (name, text) in texts.iter().filter(|(_, text)| !text.is_empty()) {
+        _ = key.set(name, SZ, &text_data(text));
+    }
+    for (name, which) in [
+        ("HardwareID", key::HARDWARE),
+        ("CompatibleIDs", key::COMPATIBLE),
+    ] {
+        if let Some(Value::Texts(all)) = sheet.get(&which) {
+            let data = multi_data(all.iter().map(String::as_str));
+            _ = key.set(name, MULTI_SZ, &data);
+        }
+    }
+    for (name, which) in [
+        ("Capabilities", key::ABILITIES),
+        ("ConfigFlags", key::CONFIGURATION),
+    ] {
+        if let Some(Value::Number(value)) = sheet.get(&which) {
+            _ = key.set(name, DWORD, &value.to_le_bytes());
+        }
+    }
+    is_new
+}

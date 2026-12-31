@@ -5,6 +5,7 @@
 
 #![windows_subsystem = "windows"]
 
+mod devices;
 mod drivers;
 mod ending;
 mod events;
@@ -162,6 +163,7 @@ fn main() {
     // The kernel asks here for what the drivers want: it goes before any of them.
     thread::spawn(drivers::serve);
     thread::spawn(events::started);
+    thread::spawn(devices::watch);
     thread::spawn(ending::watch);
     thread::spawn(manager::start_automatic);
     thread::spawn(tasks::watch);

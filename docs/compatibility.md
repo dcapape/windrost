@@ -778,18 +778,20 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   device or to a game controller do not find it.
 - The drivers are inside the kernel. Disabling a device fails with `ERROR_NOT_DISABLEABLE`, and installing or
   uninstalling its driver, with `newdev`, with `ERROR_NOT_SUPPORTED`.
-- The devices are not in the registry (`HKLM\SYSTEM\CurrentControlSet\Enum`), and those that are unplugged are
-  not remembered. Nobody is told with `WM_DEVICECHANGE` that something has been plugged in.
-- The Device Manager has no page of events, because windrost does not write them down, and it does not
-  manage other computers.
+- `services.exe` notes the devices down in the registry (`HKLM\SYSTEM\CurrentControlSet\Enum`), but nothing is
+  read from there, and those that are unplugged are not listed. Nobody is told with `WM_DEVICECHANGE` that
+  something has been plugged in.
+- What happens to them is in the log `Microsoft-Windows-Kernel-PnP/Configuration`: when one is configured for
+  the first time (400), when it starts (410) and when it does not (411). They are noted up to two seconds late.
+- The Device Manager does not manage other computers.
 
 **Event log**
 - `services.exe` keeps it, in `C:\Windows\System32\winevt\Logs`. The programs use it with `advapi32` or with
   `wevtapi`, which has XPath queries, subscriptions and bookmarks, and there are `wevtutil` and `eventcreate`.
 - The files are **not** in the format of Windows (`.evtx`), and those of Windows cannot be opened. `wevtutil epl`
   writes them as XML, and `BackupEventLog`, as `.evt`.
-- windrost writes in it when it is turned on and off, what happens to the services and to the tasks, and when a
-  log is cleared. In the log of security there are only the audits that services with that privilege ask for with
+- windrost writes in it when it is turned on and off, what happens to the services, to the tasks and to the
+  devices, and when a log is cleared. In the log of security there are only the audits that services with that privilege ask for with
   `AccessCheckAndAuditAlarm` and the like: there are no logons, and opening a file or a key is not noted.
 - The events of a manifest have no text of their own, the logs of other computers cannot be read, and there is no
   window (`eventvwr`).

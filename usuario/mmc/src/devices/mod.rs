@@ -1,5 +1,6 @@
 //! The Device Manager. It only asks what Windows offers for that, so it is also useful there.
 
+mod events;
 mod icons;
 mod model;
 mod properties;

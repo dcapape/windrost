@@ -1,10 +1,10 @@
 //! The properties of a device: what it is and how it is, its driver, everything that is known of it
 //! and what it has reserved. The pages are in the same dialog, and only one is seen.
 
-use super::icons;
 use super::model::{self, Device, Key, Resource, Sheet, Value, key, problem};
 use super::window::{Action, Outcome, perform};
 use super::words::{self, Bits};
+use super::{events, icons};
 use crate::form::*;
 use crate::native::*;
 use crate::paint::{is_windrost, set_enabled, set_visible};
@@ -14,7 +14,7 @@ use crate::table::Table;
 use crate::tabs::Tabs;
 use ordenes::either;
 use ordenes::services::Manager;
-use std::cell::{Cell, OnceCell};
+use std::cell::{Cell, OnceCell, RefCell};
 
 const TABS: u16 = 50;
 /// Each page has a hundred numbers.
@@ -23,6 +23,7 @@ const GENERAL: u16 = PAGE;
 const DRIVER: u16 = 2 * PAGE;
 const DETAILS: u16 = 3 * PAGE;
 const RESOURCES: u16 = 4 * PAGE;
+const EVENTS: u16 = 5 * PAGE;
 /// In each page, except in that of the details, which has them too.
 const ICON: u16 = 0;
 const NAME: u16 = 1;
@@ -35,6 +36,8 @@ const SWITCH: u16 = DRIVER + 22;
 const UNINSTALL: u16 = DRIVER + 23;
 const PROPERTY: u16 = DETAILS + 20;
 const VALUE: u16 = DETAILS + 21;
+const EVENT: u16 = EVENTS + 20;
+const ALL_EVENTS: u16 = EVENTS + 21;
 
 const SIZE: [i16; 2] = [262, 268];
 const LEFT: i16 = 12;
@@ -385,6 +388,55 @@ fn resources<'a>(device: &'a Device) -> Vec<Item<'a>> {
     items
 }
 
+fn happened(device: &Device) -> Vec<Item<'_>> {
+    const LINES: u32 = 0x4 | ws::VSCROLL;
+    let mut items: Vec<Item> = heading(EVENTS, &device.name).into();
+    items.extend([
+        text(
+            EVENTS + 2,
+            either!("&Eventos:", "&Events"),
+            [LEFT, 54, WIDTH, 10],
+        ),
+        text(
+            EVENTS + 3,
+            either!("&Información:", "&Information"),
+            [LEFT, 134, WIDTH, 10],
+        ),
+        item(
+            EDIT,
+            ws::BORDER | READ_ONLY | LINES,
+            EVENT,
+            "",
+            [LEFT, 145, WIDTH, 58],
+        ),
+        item(
+            BUTTON,
+            ws::TAB_STOP,
+            ALL_EVENTS,
+            either!("&Ver todos los eventos…", "&View All Events…"),
+            [LEFT + WIDTH - 106, 208, 106, 15],
+        ),
+    ]);
+    items
+}
+
+/// Makes a list between two texts of a page.
+fn list_between(dialog: Window, [above, below]: [u16; 2], view: View, font: usize) -> Table {
+    let list = Table::create(dialog, 0);
+    list.show(view, false);
+    list.window.send(wm::SET_FONT, font, 1);
+    let (above, below) = (dialog.item(above).area(), dialog.item(below).area());
+    let corner = origin(dialog);
+    let left = above.left - corner.x;
+    list.window.place(Rect {
+        left,
+        top: above.bottom - corner.y + 2,
+        right: dialog.client().right - left,
+        bottom: below.top - corner.y - 6,
+    });
+    list
+}
+
 /// Where the driver comes from. In Windows it is a service, which says it.
 fn show_files(dialog: Window, sheet: &Sheet) {
     let service = sheet.text(&key::SERVICE);
@@ -533,11 +585,13 @@ pub fn open_for(
         general(device, &about),
         driver(device, &about_driver),
         details(&device.name),
+        happened(device),
     ];
     let mut names = vec![
         either!("General", "General"),
         either!("Controlador", "Driver"),
         either!("Detalles", "Details"),
+        either!("Eventos", "Events"),
     ];
     if !reserved.is_empty() {
         pages.push(resources(device));
@@ -572,7 +626,20 @@ pub fn open_for(
         .collect();
 
     let tabs = Cell::new(None);
-    let table: OnceCell<Table> = OnceCell::new();
+    // Each one with the page it is on.
+    let tables: OnceCell<Vec<(usize, Table)>> = OnceCell::new();
+    const PAGE_OF_EVENTS: usize = 3;
+    let found = RefCell::new(events::of(&device.id));
+    let waited = Cell::new(0u32);
+    let list_events = |list: &Table| {
+        let rows = (0..)
+            .zip(&*found.borrow())
+            .map(|(at, one)| events::row(at, one))
+            .collect();
+        list.set(rows);
+        list.choose_first();
+    };
+    let shown = Cell::new(None);
     let outcome = Cell::new(Outcome::Nothing);
     let show_value = |dialog: Window| {
         const EMPTY: u32 = 0x184;
@@ -602,7 +669,7 @@ pub fn open_for(
         whiten(dialog);
         tabs.set(Some(row));
         let large = icons::large(image);
-        for page in [GENERAL, DRIVER, DETAILS, RESOURCES] {
+        for page in [GENERAL, DRIVER, DETAILS, EVENTS, RESOURCES] {
             dialog.item(page + ICON).send(SET_ICON, large, 0);
         }
         dialog.item(STATE).set_text(&words::state(device));
@@ -615,28 +682,21 @@ pub fn open_for(
         let names = properties.iter().map(|one| one.0);
         put_choices(dialog.item(PROPERTY), names, 0);
         show_value(dialog);
+        const EVERY: u32 = 200;
+        let list = list_between(dialog, [EVENTS + 2, EVENTS + 3], View::Events, font);
+        list_events(&list);
+        let mut lists = vec![(PAGE_OF_EVENTS, list)];
         if !reserved.is_empty() {
-            let list = Table::create(dialog, 0);
-            list.show(View::Resources, false);
-            list.window.send(wm::SET_FONT, font, 1);
-            // Between its label and the one of the conflicts.
-            let (above, below) = (
-                dialog.item(RESOURCES + 2).area(),
-                dialog.item(RESOURCES + 3).area(),
-            );
-            let inside = dialog.client();
-            let (corner, height) = (origin(dialog), below.top - above.bottom);
-            let top = above.bottom - corner.y;
-            list.window.place(Rect {
-                left: above.left - corner.x,
-                top: top + 2,
-                right: inside.right - (above.left - corner.x),
-                bottom: top + height - 6,
-            });
+            let between = [RESOURCES + 2, RESOURCES + 3];
+            let list = list_between(dialog, between, View::Resources, font);
             list.set(reserved.iter().map(row_of).collect());
-            _ = table.set(list);
+            lists.push((ids.len() - 1, list));
         }
-        // Also behind the list, which has been the last one.
+        _ = tables.set(lists);
+        set_enabled(dialog.item(ALL_EVENTS), events::has_viewer());
+        // SAFETY: the dialog is from here.
+        unsafe { SetTimer(dialog.0, 1, EVERY, 0) };
+        // Also behind the lists, which have been the last ones.
         row.0.put_behind();
         show_page(dialog, &ids, 0);
     };
@@ -651,10 +711,33 @@ pub fn open_for(
             TABS => {
                 let at = tabs.get().map_or(0, Tabs::chosen);
                 show_page(dialog, &ids, at);
-                if let Some(table) = table.get() {
-                    set_visible(table.window, at == ids.len() - 1);
+                for (page, table) in tables.get().into_iter().flatten() {
+                    set_visible(table.window, at == *page);
                 }
             }
+            TICK => {
+                // The event that is selected is seen whole.
+                let (_, table) = tables.get()?.first()?;
+                // They are written shortly after the device appears.
+                const TURNS: u32 = 10;
+                waited.set(waited.get() + 1);
+                if found.borrow().is_empty() && waited.get().is_multiple_of(TURNS) {
+                    let new = events::of(&device.id);
+                    if !new.is_empty() {
+                        found.replace(new);
+                        list_events(table);
+                    }
+                }
+                let chosen = table.chosen().pop();
+                let chosen = chosen.and_then(|one| one.0.parse::<usize>().ok());
+                if chosen != shown.replace(chosen) {
+                    let found = found.borrow();
+                    let event = chosen.and_then(|at| found.get(at));
+                    let text = event.map(ordenes::events::messages::text_or_data);
+                    dialog.item(EVENT).set_text(&text.unwrap_or_default());
+                }
+            }
+            ALL_EVENTS => events::open_viewer(dialog, &device.id),
             PROPERTY => show_value(dialog),
             FILES => show_files(dialog, &sheet),
             UPDATE => return perform(Action::Update),

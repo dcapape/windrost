@@ -289,6 +289,40 @@ fn disable(list: &List, info: &Info) {
     }
 }
 
+/// What `services.exe` has written of each one in the event log.
+fn events() {
+    let of = |id: &str, number: u32| {
+        let query = format!(
+            "*[System[EventID={number}] and EventData[Data[@Name='DeviceInstanceId']='{id}']]"
+        );
+        let channel = "Microsoft-Windows-Kernel-PnP/Configuration";
+        let mut command = Command::new("wevtutil");
+        let output = command.args(["qe", channel, &format!("/q:{query}"), "/f:xml"]);
+        let output = output.output().unwrap();
+        String::from_utf8_lossy(&output.stdout)
+            .matches("<Event ")
+            .count()
+    };
+    let cards = List::new(Some(&NET), Some("PCI"), PRESENT);
+    let Some(card) = cards.all().first().map(|info| cards.id(info)) else {
+        return;
+    };
+    // It is written shortly after turning on.
+    for _ in 0..100 {
+        if of(&card, 410) > 0 {
+            break;
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+    check("the event of its start", of(&card, 410), 1);
+    check("the one of when it was new", of(&card, 400), 1);
+    check("none that it failed", of(&card, 411), 0);
+    let mut reg = Command::new("reg");
+    let key = format!(r"HKLM\SYSTEM\CurrentControlSet\Enum\{card}");
+    let output = reg.args(["query", &key, "/v", "Service"]).output().unwrap();
+    check("it is noted down", output.status.success(), true);
+}
+
 /// `language`: another one for it, which stays chosen.
 fn window(language: Option<&str>) {
     if let Some(language) = language {
@@ -331,6 +365,7 @@ fn main() -> ExitCode {
     }
     every_one();
     some();
+    events();
     let wrong = WRONG.load(Relaxed);
     println!("devices: {wrong} wrong");
     ExitCode::from(wrong.min(1) as u8)
