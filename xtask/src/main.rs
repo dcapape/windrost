@@ -6541,6 +6541,8 @@ fn wait_output(vm: &Vm, scenario: &Scenario, radio: Option<&Radio>) -> Result {
                 (Some(radio), Some(actions)) => radio.act(actions)?,
                 _ => vm.type_keys(typed)?,
             }
+            // It may have taken a long time, and what it causes has yet to come.
+            last_change = Instant::now();
             continue;
         }
         let missing = expected.iter().find(|text| !output.contains(**text));
