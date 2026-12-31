@@ -109,6 +109,8 @@ impl Kind {
         let inherited = if rule.is_inherited() { "Sí" } else { "No" };
         let scope = self.scopes[self.scope_of(rule.flags)].1;
         let (who, rights) = (name_of(&rule.who), self.show_rights(rule.rights));
+        // Windows shows these without what goes in front, which is long and says the same.
+        let who = who.trim_start_matches(r"APPLICATION PACKAGE AUTHORITY\");
         format!("{kind}\t{who}\t{rights}\t{inherited}\t{scope}")
     }
 }

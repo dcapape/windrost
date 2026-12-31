@@ -256,15 +256,14 @@ fn defaults() {
     let expected =
         r"NT AUTHORITY\SYSTEM:(I)(F) BUILTIN\Administrators:(I)(F) WINDROST\usuario:(I)(F)";
     check("own, shown", shown(&own), expected.into());
-    let expected =
-        r"NT AUTHORITY\SYSTEM:(I)(F) BUILTIN\Administrators:(I)(F) BUILTIN\Users:(I)(RX)";
+    let expected = r"NT AUTHORITY\SYSTEM:(I)(F) BUILTIN\Administrators:(I)(F) BUILTIN\Users:(I)(RX) APPLICATION PACKAGE AUTHORITY\ALL APPLICATION PACKAGES:(I)(RX) APPLICATION PACKAGE AUTHORITY\ALL RESTRICTED APPLICATION PACKAGES:(I)(RX)";
     check("system, shown", shown(&system), expected.into());
     check("own, owner", text(&own, 1), "O:S-1-5-21-0-0-0-1000".into());
     check("system, owner", text(&system, 1), "O:BA".into());
     check(
         "windows, shown",
         shown(r"C:\Windows"),
-        r"NT AUTHORITY\SYSTEM:(OI)(CI)(F) BUILTIN\Administrators:(OI)(CI)(F) BUILTIN\Users:(OI)(CI)(RX)".into(),
+        r"NT AUTHORITY\SYSTEM:(OI)(CI)(F) BUILTIN\Administrators:(OI)(CI)(F) BUILTIN\Users:(OI)(CI)(RX) APPLICATION PACKAGE AUTHORITY\ALL APPLICATION PACKAGES:(OI)(CI)(RX) APPLICATION PACKAGE AUTHORITY\ALL RESTRICTED APPLICATION PACKAGES:(OI)(CI)(RX)".into(),
     );
 }
 

@@ -50,8 +50,8 @@ pub static FOLDER: Kind = Kind {
         (FOLDERS | ONLY_INHERITED, "Solo subcarpetas"),
         (FILES | ONLY_INHERITED, "Solo archivos"),
     ],
-    widths: [430, 330],
-    stops: [40, 200, 340, 365],
+    widths: [450, 330],
+    stops: [40, 275, 415, 440],
     map: access::map_generic,
 };
 

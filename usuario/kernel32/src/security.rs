@@ -143,7 +143,11 @@ const NETWORK_SERVICE: &[u8] = &[1, 1, 0, 0, 0, 0, 0, 5, 20, 0, 0, 0];
 /// `WELL_KNOWN_SID_TYPE`.
 type Account = (&'static str, &'static str, &'static [u8], u32, u32);
 
-const ACCOUNTS: [Account; 13] = [
+/// The programs confined in a container: all of them, and those that are even more so.
+const PACKAGES: &[u8] = &[1, 2, 0, 0, 0, 0, 0, 15, 2, 0, 0, 0, 1, 0, 0, 0];
+const RESTRICTED_PACKAGES: &[u8] = &[1, 2, 0, 0, 0, 0, 0, 15, 2, 0, 0, 0, 2, 0, 0, 0];
+
+const ACCOUNTS: [Account; 15] = [
     ("Everyone", "", EVERYONE, IS_WELL_KNOWN, 1),
     ("CREATOR OWNER", "", CREATOR_OWNER, IS_WELL_KNOWN, 3),
     ("CREATOR GROUP", "", CREATOR_GROUP, IS_WELL_KNOWN, 4),
@@ -179,7 +183,21 @@ const ACCOUNTS: [Account; 13] = [
     ),
     ("Administrators", "BUILTIN", ADMINISTRATORS, IS_ALIAS, 26),
     ("Users", "BUILTIN", USERS, IS_ALIAS, 27),
-    // It has no place in the list.
+    (
+        "ALL APPLICATION PACKAGES",
+        "APPLICATION PACKAGE AUTHORITY",
+        PACKAGES,
+        IS_WELL_KNOWN,
+        84,
+    ),
+    // These have no place in the list.
+    (
+        "ALL RESTRICTED APPLICATION PACKAGES",
+        "APPLICATION PACKAGE AUTHORITY",
+        RESTRICTED_PACKAGES,
+        IS_WELL_KNOWN,
+        u32::MAX,
+    ),
     (crate::other::USER, "WINDROST", USER, IS_USER, u32::MAX),
     (
         "LocalSystem",
