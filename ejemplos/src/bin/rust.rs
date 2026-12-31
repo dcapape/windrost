@@ -1,5 +1,5 @@
 //! An ordinary Rust program, with its full standard library. The result must be the same on Windows
-//! and on mi-os.
+//! and on windrost.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File, OpenOptions};

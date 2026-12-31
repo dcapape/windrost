@@ -1,5 +1,5 @@
 //! The folders that VirtualBox shares, which are drives, and the USB sticks, which are too. Whoever
-//! runs the test prepares them, and changes them when this says so: only for mi-os, in a virtual
+//! runs the test prepares them, and changes them when this says so: only for windrost, in a virtual
 //! machine.
 
 #![allow(non_snake_case)]
@@ -438,7 +438,7 @@ fn usb() {
 }
 
 fn main() {
-    // Only the kernel of mi-os starts programs from there.
+    // Only the kernel of windrost starts programs from there.
     if !fs::exists(r"C:\Windows\System32\zonas.txt").unwrap() {
         std::process::exit(2);
     }

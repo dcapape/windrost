@@ -1,4 +1,4 @@
-//! Windows programs to test mi-os. They use neither the C library nor Rust's: only the system DLLs
+//! Windows programs to test windrost. They use neither the C library nor Rust's: only the system DLLs
 //! that each one declares.
 
 #![no_std]

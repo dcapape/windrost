@@ -225,13 +225,13 @@ fn in_memory() -> Result<Volume> {
     Volume::mount(Disk::in_memory(sectors as u32)?)
 }
 
-/// The volume of the first disk that belongs to mi-os.
+/// The volume of the first disk that belongs to windrost.
 fn find_volume() -> Result<Volume> {
     let mut error = Status::NO_SUCH_FILE;
     let volume = Disk::detect().find_map(|disk| match Volume::mount(disk) {
         Ok(volume) => Some(volume),
         Err(Status::UNRECOGNIZED_VOLUME) => {
-            println!("Disco: no es de mi-os ni trae permiso para darle formato: no se toca");
+            println!("Disco: no es de windrost ni trae permiso para darle formato: no se toca");
             error = Status::UNRECOGNIZED_VOLUME;
             None
         }
@@ -1402,7 +1402,7 @@ impl OpenFile {
                 let system = self.files(|files| Ok(files.volume.system()))?;
                 VolumeName {
                     serial: SERIAL,
-                    label: "MI-OS".into(),
+                    label: "WINDROST".into(),
                     system,
                     attributes: attributes_of(system),
                     device: VOLUME_DEVICE.into(),

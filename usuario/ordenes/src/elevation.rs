@@ -1,4 +1,4 @@
-//! Asking for the rights of an administrator from a command. Only mi-os lets a program do it in the
+//! Asking for the rights of an administrator from a command. Only windrost lets a program do it in the
 //! console where it already is.
 
 use crate::line::{function, wide};
@@ -16,7 +16,7 @@ unsafe extern "system" {
     fn WaitForSingleObject(handle: *mut c_void, ms: u32) -> u32;
 }
 
-/// Whether this program already has them. Outside mi-os it is not known, and it is said that it
+/// Whether this program already has them. Outside windrost it is not known, and it is said that it
 /// does: whatever it wants to do says whether it could.
 pub fn is_elevated() -> bool {
     type IsElevated = unsafe extern "system" fn() -> i32;

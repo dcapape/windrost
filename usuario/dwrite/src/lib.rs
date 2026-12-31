@@ -1,4 +1,4 @@
-//! mi-os `dwrite.dll` (DirectWrite): what fonts there are, what glyphs measure, how they are laid
+//! windrost `dwrite.dll` (DirectWrite): what fonts there are, what glyphs measure, how they are laid
 //! out on a line and which pixels they cover. Painting them is up to the program. It also provides
 //! the colors of the glyphs that have them, opens WOFF and WOFF2 files and downloads fonts from the
 //! Internet.

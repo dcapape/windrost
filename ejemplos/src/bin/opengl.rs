@@ -1,7 +1,7 @@
 //! One triangle with OpenGL 3.3. With `compare`, it draws it in memory and describes the result,
-//! which must be the same on Windows and on mi-os. With nothing, it spins it in a window.
+//! which must be the same on Windows and on windrost. With nothing, it spins it in a window.
 //!
-//! The `opengl32.dll` of mi-os is that of Mesa, which draws with the CPU.
+//! The `opengl32.dll` of windrost is that of Mesa, which draws with the CPU.
 
 use std::error::Error;
 use std::ffi::{CStr, c_char, c_void};

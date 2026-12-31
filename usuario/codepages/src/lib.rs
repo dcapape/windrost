@@ -1,4 +1,4 @@
-//! The code pages other than UTF-8, which is that of mi-os. `kernel32.dll` only loads this DLL when a
+//! The code pages other than UTF-8, which is that of windrost. `kernel32.dll` only loads this DLL when a
 //! program asks for one of them, which few do.
 
 #![no_std]

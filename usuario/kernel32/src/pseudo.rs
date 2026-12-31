@@ -547,7 +547,7 @@ pub unsafe extern "system" fn UpdateProcThreadAttribute(
 #[unsafe(no_mangle)]
 pub extern "system" fn DeleteProcThreadAttributeList(_list: *mut Attributes) {}
 
-/// What mi-os understands of a list. The rest are security limits that it does not have.
+/// What windrost understands of a list. The rest are security limits that it does not have.
 #[derive(Default)]
 pub struct Wanted {
     pub console: u64,

@@ -1,4 +1,4 @@
-//! `oleacc.dll` of mi-os: describing windows to screen readers (`IAccessible`). There are none, but
+//! `oleacc.dll` of windrost: describing windows to screen readers (`IAccessible`). There are none, but
 //! the objects are real: programs create the one of their window at startup, and some do not go on
 //! without it.
 

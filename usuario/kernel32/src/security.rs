@@ -190,7 +190,7 @@ pub unsafe extern "system" fn LookupAccountSidW(
     let (found, group, number) = match unsafe { bytes(sid) } {
         sid if sid == EVERYONE => ("Everyone", "", 5),
         sid if sid == ADMINISTRATORS => ("Administrators", "BUILTIN", 4),
-        sid if sid == USER => (crate::other::USER, "MI-OS", 1),
+        sid if sid == USER => (crate::other::USER, "WINDROST", 1),
         _ => return fail(NONE_MAPPED),
     };
     let mut fits = true;
@@ -226,7 +226,7 @@ pub unsafe extern "system" fn LookupAccountNameW(
     let known = [
         ("Everyone", "", EVERYONE, 5),
         ("Administrators", "BUILTIN", ADMINISTRATORS, 4),
-        (crate::other::USER, "MI-OS", USER, 1),
+        (crate::other::USER, "WINDROST", USER, 1),
     ];
     let found = known.into_iter().find(|k| k.0.eq_ignore_ascii_case(name));
     let Some((_, group, id, number)) = found else {

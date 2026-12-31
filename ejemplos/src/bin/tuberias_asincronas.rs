@@ -1,6 +1,6 @@
 //! Named pipes without waiting (`OVERLAPPED`): with events, with functions that are called on
 //! completion and with completion ports, which is how `mio` and `tokio` use them. It must give the
-//! same on Windows and on mi-os.
+//! same on Windows and on windrost.
 
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::time::Duration;

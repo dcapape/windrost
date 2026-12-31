@@ -1,5 +1,5 @@
 //! Goes through `ole32`, `oleaut32`, `shell32` and the user identifiers of `advapi32`. It must give
-//! the same result on Windows and on mi-os.
+//! the same result on Windows and on windrost.
 
 #![no_std]
 #![no_main]
@@ -9,7 +9,7 @@ use programas::{Text, say, w};
 
 programas::comun::crt!();
 
-// The `kernel32` of mi-os also has what is in `advapi32`: this one goes first so that the linker
+// The `kernel32` of windrost also has what is in `advapi32`: this one goes first so that the linker
 // does not take it from there.
 #[link(name = "advapi32")]
 unsafe extern "system" {

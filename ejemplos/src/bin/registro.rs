@@ -1,4 +1,4 @@
-//! Registry test. Only on mi-os: on Windows it ends without touching its registry. With no
+//! Registry test. Only on windrost: on Windows it ends without touching its registry. With no
 //! arguments, it prints what is stored in `xtask/src/registro.txt`, which is what Windows answered.
 //! It only uses the `ROOT` key, and deletes it at the end: another process runs the tests, so that
 //! it can delete it even if it fails.
@@ -1093,7 +1093,7 @@ fn tests() {
     println!("cerrar: {}", close(root));
 }
 
-// --- Specific to mi-os ---
+// --- Specific to windrost ---
 
 const FILES: [&str; 2] = [
     r"C:\Windows\System32\config\registro.0",
@@ -1682,7 +1682,7 @@ fn editor() -> io::Result<()> {
 fn main() -> ExitCode {
     // Before anything else: the Windows registry is not touched, not even to read it.
     if !is_mios() {
-        eprintln!("Esta prueba solo se puede hacer en mi-os.");
+        eprintln!("Esta prueba solo se puede hacer en windrost.");
         return ExitCode::from(2);
     }
     let arguments: Vec<String> = env::args().skip(1).collect();

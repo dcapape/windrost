@@ -512,7 +512,7 @@ impl Install<'_> {
     }
 
     fn install_files(&mut self) -> Result {
-        /// Where the DLLs of mi-os are, which a program cannot replace with its own.
+        /// Where the DLLs of windrost are, which a program cannot replace with its own.
         const SYSTEM: &str = r"c:\windows\";
         self.progress.say("Copiando los archivos…");
         let mut media = Vec::new();
@@ -526,7 +526,8 @@ impl Install<'_> {
             let key = row.text("File").to_string();
             let path = self.state.files[&key].clone();
             if path.to_lowercase().starts_with(SYSTEM) && Path::new(&path).exists() {
-                self.log.push(format!("  Se queda {path}, que es de mi-os"));
+                self.log
+                    .push(format!("  Se queda {path}, que es de windrost"));
                 continue;
             }
             let folder = &path[..path.rfind('\\').map_or(0, |at| at + 1)];

@@ -1,4 +1,4 @@
-//! What depends on something mi-os does not have, the objects a program leaves for another to find
+//! What depends on something windrost does not have, the objects a program leaves for another to find
 //! and other assorted functions.
 
 use crate::object::{add_reference, guid, release};

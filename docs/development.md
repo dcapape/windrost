@@ -12,7 +12,7 @@ your computer, see [Getting started](../README.md#getting-started).
 ## Principles
 
 - **Public documentation only.** No leaked or decompiled Windows code.
-- **The registry is only tested inside mi-os.** Never create, change or delete registry keys on the
+- **The registry is only tested inside windrost.** Never create, change or delete registry keys on the
   host Windows, not even temporary ones. [CLAUDE.md](../CLAUDE.md) has the full rule.
 - **Do not pretend.** When something is not supported, a function returns an appropriate error instead
   of claiming success.
@@ -59,7 +59,7 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | Folder | Program |
 |---|---|
 | `gestor/` | Package manager, its catalog and the launcher used for commands |
-| `ordenes/` | `cmd.exe`, `reg.exe` and Windows commands such as `dir`. Also `smss.exe`, which reads in the registry which page file there has to be when mi-os starts. The `/?` texts of all of them are in `src/help.txt` |
+| `ordenes/` | `cmd.exe`, `reg.exe` and Windows commands such as `dir`. Also `smss.exe`, which reads in the registry which page file there has to be when windrost starts. The `/?` texts of all of them are in `src/help.txt` |
 | `utiles/` | The rest of the Windows commands: `utiles.exe` has those of files, text and system, and `redes.exe` those of the network. Also `rundll32.exe`, `regsvr32.exe`, `keeper.exe`, [the guardian of the keys](commands-and-certificates.md#the-guardian-of-the-keys), and `regserver.exe`, which writes in the registry of the user for the programs that are not administrators |
 | `uac/` | `consent.exe`, which asks whether a program can have the rights of an administrator, and `UserAccountControlSettings.exe`. The programs ask it through `usuario/kernel32/src/elevation.rs`, and the kernel says who is asking |
 | `ntfind/` | The `find` of DOS, by Microsoft. Only `main.rs` is ours: do not change the rest |
@@ -67,7 +67,7 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | `sevenzip/` | A library that reads and writes `.7z` files, for the manager and `tar.exe` |
 | `consola/` | Console window |
 | `regedit/` | Registry editor |
-| `firewall/` | Rules of the firewall, that of mi-os (`mios.rs`) or that of Windows (`windows.rs`). It shares `native.rs` and `form.rs` with `regedit/` |
+| `firewall/` | Rules of the firewall, that of windrost (`mios.rs`) or that of Windows (`windows.rs`). It shares `native.rs` and `form.rs` with `regedit/` |
 | `explorer/` | File window |
 | `player/` | Plays `.wav` files |
 | `msiexec/` | `.msi` installer |
@@ -130,17 +130,17 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `directwrite`, `typography`, `direct2d`, `gdiplus` | Text and 2D drawing |
 | `system-dlls` | Libraries without which many programs do not start. It needs the Internet |
 | `types`, `model`, `jobs` | Type libraries, text object model and job objects |
-| `registry`, `reg`, `regedit` | Registry, only inside mi-os |
+| `registry`, `reg`, `regedit` | Registry, only inside windrost |
 | `windows-commands` | The Windows commands that are programs, called from `cmd`. Some write in the registry, so it is not compared with Windows |
 | `saved-keys` | The guardian of the private keys: who can use them, its questions, answered with the keyboard, and what the other programs cannot touch |
-| `signed-messages` | Messages that are signed and encrypted, and certificates made by mi-os |
-| `firewall` | Rules of the firewall with `netsh` and with its window, only inside mi-os |
+| `signed-messages` | Messages that are signed and encrypted, and certificates made by windrost |
+| `firewall` | Rules of the firewall with `netsh` and with its window, only inside windrost |
 | `virtualbox-window`, `shared-clipboard`, `power-button` | What is done from the window of VirtualBox. The clipboard is one for the test, not yours |
 | `shared-folders` | The folders that VirtualBox shares, made for the test, as drives |
 | `saved-state`, `saved-state-sata`, `saved-state-nvme`, `saved-state-virtio` | Saving the state of the machine with sound, network and files in use, and going on, with each set of devices |
 | `sata-disk`, `efi-sata-disk`, `nvme-disk`, `virtio-disk` | The file system on the other disks |
-| `foreign-disks`, `foreign-disks-sata`, `foreign-disks-nvme` | Disks that are not of mi-os (blank, with something behind a blank start, MBR, GPT and both): not a single sector changes |
-| `memory-disk`, `memory-untouched` | `C:` in memory: the file system, and that neither an NVMe disk that mi-os would format nor a USB stick is touched |
+| `foreign-disks`, `foreign-disks-sata`, `foreign-disks-nvme` | Disks that are not of windrost (blank, with something behind a blank start, MBR, GPT and both): not a single sector changes |
+| `memory-disk`, `memory-untouched` | `C:` in memory: the file system, and that neither an NVMe disk that windrost would format nor a USB stick is touched |
 | `acpi-clock` | The kernel tests with the timer measured with the ACPI clock, as in the computers where the PIT is stopped |
 | `virtio-network`, `pcnet-network`, `pcnet-old-network` | The other network cards. They need the Internet |
 | `vmsvga-window`, `vboxsvga-window`, `efi-vmsvga-window` | The screen with the other graphics cards |
@@ -169,8 +169,8 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `volume-slider` | Volume slider of the taskbar: it must not go back to the previous volume |
 | `sound`, `game-sound` | What is really heard with `waveOut`, WASAPI, DirectSound and XAudio2, in a recording that VirtualBox makes. `sound` also records, from a microphone that is silent |
 | `ac97-sound` | The same as `sound`, with the other sound card |
-| `sound-file` | The same, with the test sound that comes with mi-os, opened with a double click |
-| `playforge`, `playforge-file` | A video and that same sound, in the media player that comes with mi-os |
+| `sound-file` | The same, with the test sound that comes with windrost, opened with a double click |
+| `playforge`, `playforge-file` | A video and that same sound, in the media player that comes with windrost |
 | `network-settings`, `network-startup` | Choosing the address, the DNS servers and the proxy, and keeping them after a restart |
 | `packages` | `.msi` packages |
 | `direct3d`, `vulkan`, `opengl` | 3D graphics |
@@ -190,7 +190,7 @@ zones are in English, and the time zone at the start is UTC.
 
 ### Comparing with Windows
 
-`compare` runs the same programs on mi-os and on your Windows, and requires the same output and exit
+`compare` runs the same programs on windrost and on your Windows, and requires the same output and exit
 code. Drawing is compared pixel by pixel. `completed`, `direct3d`, `vulkan` and `opengl` also run a part
 on Windows.
 
@@ -210,7 +210,7 @@ command to run and the keys to press. It saves a screenshot after each step in `
 ### Trying a real USB adapter
 
 `cargo xtask adapter 0489:e0d8` takes the Bluetooth adapter with those numbers from your Windows, plugs
-it into a temporary machine, shows what mi-os does with it and gives it back. Meanwhile, Windows does
+it into a temporary machine, shows what windrost does with it and gives it back. Meanwhile, Windows does
 not have it. `VBoxManage list usbhost` says the numbers.
 
 VirtualBox can only take an adapter when Windows meets it again. For one that is inside the computer,
@@ -230,7 +230,7 @@ described at the top of the file.
 
 ## Third-party components
 
-[COMPONENTS.md](../COMPONENTS.md) lists everything that is not part of mi-os. It is generated from
+[COMPONENTS.md](../COMPONENTS.md) lists everything that is not part of windrost. It is generated from
 `components.txt`, `Cargo.toml`, `Cargo.lock` and the package manager's catalog, so do not edit it by
 hand. The tests fail if it is out of date.
 
@@ -249,19 +249,19 @@ Versions are exact, so nothing changes unless you ask for it. To use a new libra
 `Cargo.toml` and explain its purpose in `components.txt`. Rust itself is updated with
 `rustup update stable`.
 
-The desktop, Rustyard and the web browser come from forks with changes for mi-os:
+The desktop, Rustyard and the web browser come from forks with changes for windrost:
 [RustShell](https://github.com/dcapape/RustShell/tree/mi-os),
 [Rustyard](https://github.com/dcapape/rustyard/tree/mi-os) and
 [Sanderling](https://github.com/dcapape/sanderling/tree/mi-os).
 
 GitHub builds Sanderling, because it needs Microsoft's compiler and more than an hour. To publish a
 version, merge the original into the branch `mi-os` and change `VERSION` in
-`.github/workflows/mi-os.yml`. `gestor` offers the latest one that is published, and the ISO brings the
+`.github/workflows/windrost.yml`. `gestor` offers the latest one that is published, and the ISO brings the
 one in `components.txt`.
 
 The settings window is ours, in
 [windrost-settings](https://github.com/dcapape/windrost-settings), because it is also for Windows 10
-and 11. It only talks to mi-os through Windows functions and three of `kernel32.dll` that Windows does
+and 11. It only talks to windrost through Windows functions and three of `kernel32.dll` that Windows does
 not have: `MiosVersion`, which it also uses to know where it is, `MiosSetUserLocale`, which chooses
 the language of the formats, and `MiosSetUserLanguages`, which chooses those of the programs. The list
 of all the keyboard layouts comes from `MiosListKeyboards`, in `user32.dll`. The taskbar and Internet time have no
@@ -274,11 +274,11 @@ the window, push the change there, update its commit in `components.txt` and run
 `cargo xtask components prepare`.
 
 The languages of the formats, like the time zones and the countries, are not in the repository:
-`xtask` extracts them from the Windows where mi-os is built (`xtask/src/languages.rs`). So are the
+`xtask` extracts them from the Windows where windrost is built (`xtask/src/languages.rs`). So are the
 keyboard layouts (`xtask/src/keyboards.rs`), from the `kbd*.dll` files; `comun/src/keyboard.rs` explains
 their format.
 
-These other forks are unmodified copies, kept to take useful parts from. So far mi-os has wie's shader
+These other forks are unmodified copies, kept to take useful parts from. So far windrost has wie's shader
 compiler, in `usuario/d3dcompiler`, Redox's Intel HD Audio driver, in `kernel/src/sound`, and sspi-rs, in
 `usuario/sspi_rs`. When a part comes in, note its origin, commit and license in
 `components.txt`.
@@ -299,7 +299,7 @@ compiler, in `usuario/d3dcompiler`, Redox's Intel HD Audio driver, in `kernel/sr
 - `redox-os/drivers` is archived. Both sound drivers continue in `redox-os/base`, with fixes that
   redox-drivers does not have, so take them from redox-base.
 - `kernel/src/sound/hda.rs` comes from `ihdad`, with its license in `LICENSE-redox`. `ac97d` is not in
-  mi-os.
+  windrost.
 - redox-base is a plain copy, because the original is not on GitHub, and it does not update itself. To
   bring it up to date, run this in a clone of it:
   `git pull --ff-only https://gitlab.redox-os.org/redox-os/base.git main`, and then `git push`.

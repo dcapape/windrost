@@ -1,5 +1,5 @@
 //! Waits on sockets asking the `\Device\Afd` driver for them, as `mio` does and, with it,
-//! everything that uses `tokio`. It must give the same on Windows and on mi-os.
+//! everything that uses `tokio`. It must give the same on Windows and on windrost.
 //!
 //! It talks to a server that is this same program: `sockets.exe server` writes its port and waits
 //! until its input is closed.

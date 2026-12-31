@@ -624,7 +624,7 @@ pub unsafe extern "system" fn FreeAddrInfoW(information: *mut Information<u16>) 
 }
 
 /// The same name `GetComputerName` gives.
-pub const HOST_NAME: &str = "mi-os";
+pub const HOST_NAME: &str = "windrost";
 
 /// Writes a text and its final null, if they fit.
 pub unsafe fn copy<C: Copy>(text: &[C], end: C, target: *mut C, size: i32) -> Result {

@@ -1,4 +1,4 @@
-//! mi-os `d2d1.dll` (Direct2D): figures, brushes and images that are drawn smoothed in a window, in
+//! windrost `d2d1.dll` (Direct2D): figures, brushes and images that are drawn smoothed in a window, in
 //! a GDI context or in memory. The processor does the painting, with `tiny-skia`; the glyphs come
 //! from `dwrite.dll`.
 //!

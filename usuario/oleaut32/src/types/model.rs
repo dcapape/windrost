@@ -305,7 +305,7 @@ const EXTRA: [u16; 32] = [
     0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x9D, 0x017E, 0x0178,
 ];
 
-/// The texts of a file are in page 1252, or in UTF-8 if mi-os made it with letters that page does
+/// The texts of a file are in page 1252, or in UTF-8 if windrost made it with letters that page does
 /// not have.
 pub fn decode(bytes: &[u8]) -> Text {
     if let Ok(text) = core::str::from_utf8(bytes) {

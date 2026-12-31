@@ -1,6 +1,6 @@
 # Windows commands, certificates and keys: what is done and what is missing
 
-The state of the Windows commands, the certificates and the private keys of mi-os, on 30-12-2026.
+The state of the Windows commands, the certificates and the private keys of windrost, on 30-12-2026.
 [User guide](user-guide.md#windows-commands) explains how to use them and
 [Compatibility](compatibility.md) what each library does.
 
@@ -143,7 +143,7 @@ decrypt or agree on a key. It also knows which authorities the user has decided 
 - `windows-commands`, `saved-keys`, `signed-messages` and `system-dlls` are scenarios of
   [`cargo xtask test`](development.md#tests). The questions are answered from outside, with the keyboard
   of the machine, because the programs cannot.
-- OpenSSL has checked and opened the messages, certificates and requests made by mi-os, and mi-os those
+- OpenSSL has checked and opened the messages, certificates and requests made by windrost, and windrost those
   made by OpenSSL.
 - All of this has been tested on QEMU. **It has not been run on VirtualBox yet**, nor compared with a real
   Windows. Those tests write in the registry and in the stores, so they never run on Windows.

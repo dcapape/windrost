@@ -1,4 +1,4 @@
-//! Windows store packages. There are none in mi-os: no program belongs to one, and that is what is
+//! Windows store packages. There are none in windrost: no program belongs to one, and that is what is
 //! said here. Names, however, can be composed and split.
 
 use crate::text::{copy_text, wide};

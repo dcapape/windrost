@@ -238,7 +238,7 @@ pub unsafe extern "system" fn GetCursorPos(point: *mut Point) -> Bool {
     TRUE
 }
 
-/// In mi-os a screen point is always a pixel.
+/// In windrost a screen point is always a pixel.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetPhysicalCursorPos(point: *mut Point) -> Bool {
     unsafe { GetCursorPos(point) }

@@ -19,7 +19,7 @@ const FOLDERS: [&str; 5] = [
     r"C:\Program Files (x86)",
     r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs",
 ];
-/// What mi-os has put on the disk, one path per line.
+/// What windrost has put on the disk, one path per line.
 const INSTALLED: &str = r"C:\Windows\System32\config\files.txt";
 /// The same for the versions that did not write it down. It comes in the ISO.
 const RETIRED: &str = r"C:\Windows\System32\config\retired.txt";

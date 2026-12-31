@@ -1,4 +1,4 @@
-//! The services of `advapi32`, and collecting events from other programs (ETW). mi-os does not have
+//! The services of `advapi32`, and collecting events from other programs (ETW). windrost does not have
 //! them: the list of services comes out empty, and the rest says that it is not possible.
 
 use crate::file::CloseHandle;

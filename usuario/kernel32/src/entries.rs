@@ -1,6 +1,6 @@
 //! Permissions seen in other ways: as a list of who can do what (`EXPLICIT_ACCESS`), in a single
 //! block or with pointers, and written as text. It is what a program uses to prepare and show
-//! permissions; mi-os does not apply them to anything.
+//! permissions; windrost does not apply them to anything.
 
 use crate::acl::{Part, SELF_RELATIVE, control, is_descriptor, list_size, part};
 use crate::descriptor;

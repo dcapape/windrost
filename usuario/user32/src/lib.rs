@@ -1,4 +1,4 @@
-//! `user32.dll` of mi-os: classes, windows, messages, frames and menus. The kernel knows where each
+//! `user32.dll` of windrost: classes, windows, messages, frames and menus. The kernel knows where each
 //! window is and keeps the queues; programs are called from here.
 
 #![no_std]

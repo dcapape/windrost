@@ -2,7 +2,7 @@
 //!
 //! The permission language is in "Security Descriptor String Format", from Microsoft's
 //! documentation. Everything is understood except the rules that refer to an object type (`OA`,
-//! `OD`…) or that have conditions, which give `ERROR_NOT_SUPPORTED`. In mi-os the result is not
+//! `OD`…) or that have conditions, which give `ERROR_NOT_SUPPORTED`. In windrost the result is not
 //! applied to anything, but programs prepare it all the same.
 
 use crate::memory::{LocalAlloc, LocalFree};

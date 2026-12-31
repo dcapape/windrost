@@ -1,4 +1,4 @@
-//! `ws2_32.dll` of mi-os: Winsock 2 for programs that connect to other computers or wait for others
+//! `ws2_32.dll` of windrost: Winsock 2 for programs that connect to other computers or wait for others
 //! to connect, with notifications of what happens in each connection and operations that stay
 //! pending.
 

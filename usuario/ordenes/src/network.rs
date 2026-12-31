@@ -19,12 +19,12 @@ const WIRELESS_NAME: &str = "Wi-Fi";
 /// What `iphlpapi.dll` says when no DHCP server answers.
 const TIMEOUT: u32 = 121;
 
-/// Most of the functions that are searched this way are only in mi-os.
+/// Most of the functions that are searched this way are only in windrost.
 pub fn function(library: &CStr, name: &CStr) -> Result<*const c_void> {
     // SAFETY: the texts end in a null.
     let found = unsafe { GetProcAddress(LoadLibraryA(library.as_ptr()), name.as_ptr()) };
     match found.is_null() {
-        true => Err(failure(1, "Esto solo funciona en mi-os.")),
+        true => Err(failure(1, "Esto solo funciona en windrost.")),
         false => Ok(found),
     }
 }

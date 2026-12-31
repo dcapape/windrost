@@ -21,7 +21,7 @@ pub struct Installed {
 /// Where the apps were before. Now it is a link to the new folder.
 const OLD_ROOT: &str = r"C:\Apps";
 
-/// Another folder for the apps, to test `gestor` outside mi-os.
+/// Another folder for the apps, to test `gestor` outside windrost.
 fn chosen_root() -> Option<String> {
     system::variable("GESTOR_CARPETA")
 }
@@ -43,7 +43,7 @@ pub fn start_menu() -> Option<&'static str> {
 
 const RUSTYARD_PLAYER: &str = r"C:\Users\usuario\AppData\Local\rustyard\receipts\playforge.toml";
 
-/// Whether it comes with mi-os in Rustyard's folder: another copy would not be updated with it.
+/// Whether it comes with windrost in Rustyard's folder: another copy would not be updated with it.
 pub fn is_with_rustyard(app: &App) -> bool {
     app.id == "playforge" && system::exists(RUSTYARD_PLAYER)
 }

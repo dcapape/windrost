@@ -39,7 +39,7 @@ const fn all(flow: Flow, name: &'static str, whole: &'static str, kind: u32) -> 
     [
         // The kind of device, its card and both names together, which is what is shown.
         ((DEVICE, 2), Value::Text(name)),
-        ((INTERFACE, 2), Value::Text("mi-os")),
+        ((INTERFACE, 2), Value::Text("windrost")),
         ((DEVICE, 14), Value::Text(whole)),
         ((DEVICE, 24), Value::Text("HDAUDIO")),
         ((ENDPOINT, 0), Value::Number(kind)),
@@ -49,8 +49,8 @@ const fn all(flow: Flow, name: &'static str, whole: &'static str, kind: u32) -> 
     ]
 }
 
-static OF_OUTPUT: Properties = all(OUTPUT, "Altavoces", "Altavoces (mi-os)", SPEAKERS);
-static OF_INPUT: Properties = all(INPUT, "Micrófono", "Micrófono (mi-os)", MICROPHONE);
+static OF_OUTPUT: Properties = all(OUTPUT, "Altavoces", "Altavoces (windrost)", SPEAKERS);
+static OF_INPUT: Properties = all(INPUT, "Micrófono", "Micrófono (windrost)", MICROPHONE);
 
 unsafe fn properties(this: u64) -> &'static Properties {
     match unsafe { Object::<Flow>::at(this).data } {

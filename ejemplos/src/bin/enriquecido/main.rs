@@ -2,7 +2,7 @@
 //! it sends, to compare it with Windows without anything being seen on screen. With nothing, it
 //! opens a small editor and accounts for what the user does with it.
 //!
-//! The `ENRIQUECIDO_DLL` variable chooses another DLL: that is how the mi-os one is tested on
+//! The `ENRIQUECIDO_DLL` variable chooses another DLL: that is how the windrost one is tested on
 //! Windows.
 
 mod control;

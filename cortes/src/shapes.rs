@@ -49,7 +49,10 @@ impl Shapes {
         self.cuts += flushes.min(1);
         match problems.is_empty() {
             true => Ok(()),
-            false => Err(format!("{when}, tras un corte: {}", problems[..problems.len().min(9)].join("; "))),
+            false => Err(format!(
+                "{when}, tras un corte: {}",
+                problems[..problems.len().min(9)].join("; ")
+            )),
         }
     }
 
@@ -67,7 +70,10 @@ impl Shapes {
     fn healthy(&mut self, when: &str) -> Result<(), Failure> {
         let problems = self.volume.check().map_err(failed(when))?;
         if !problems.is_empty() {
-            return Err(format!("{when}: {}", problems[..problems.len().min(9)].join("; ")));
+            return Err(format!(
+                "{when}: {}",
+                problems[..problems.len().min(9)].join("; ")
+            ));
         }
         let found = read_tree(&mut self.volume)?;
         let found: Contents = found
@@ -81,7 +87,9 @@ impl Shapes {
         let wrong = self.expected.iter().filter(is_wrong).map(|(path, _)| path);
         let wrong: Vec<_> = wrong.take(5).collect();
         let (have, expected) = (found.len(), self.expected.len());
-        Err(format!("{when}: hay {have} archivos de {expected}; mal {wrong:?}"))
+        Err(format!(
+            "{when}: hay {have} archivos de {expected}; mal {wrong:?}"
+        ))
     }
 
     fn create(&mut self, folder: &str, name: &str, data: &[u8]) -> Result<Entry, Failure> {
@@ -90,7 +98,8 @@ impl Shapes {
         let mut entry = created.map_err(failed("al crear"))?;
         let written = self.volume.write(&mut entry, 0, data);
         written.map_err(failed("al escribir"))?;
-        self.expected.insert(format!("{folder}\\{name}"), data.to_vec());
+        self.expected
+            .insert(format!("{folder}\\{name}"), data.to_vec());
         Ok(entry)
     }
 
@@ -159,7 +168,8 @@ impl Shapes {
             }
         }
         for (entry, data) in &files {
-            self.expected.insert(format!("\\{}", entry.name), data.clone());
+            self.expected
+                .insert(format!("\\{}", entry.name), data.clone());
         }
         self.verify("a trozos")?;
         for (step, size) in [9_000_000, 5_000_123, 400_000, 100].into_iter().enumerate() {
@@ -167,7 +177,8 @@ impl Shapes {
             data.truncate(size);
             let shorter = self.volume.set_size(entry, data.len() as u64);
             shorter.map_err(failed("al acortar"))?;
-            self.expected.insert(format!("\\{}", entry.name), data.clone());
+            self.expected
+                .insert(format!("\\{}", entry.name), data.clone());
             self.verify("al acortar")?;
         }
         self.remove("\\Trozos 1")?;
@@ -204,7 +215,10 @@ impl Shapes {
         const NAMES: usize = 40;
         let error = failed("con enlaces");
         let root = self.volume.root();
-        let folder = self.volume.create(&root, "Enlaces", DIRECTORY).map_err(&error)?;
+        let folder = self
+            .volume
+            .create(&root, "Enlaces", DIRECTORY)
+            .map_err(&error)?;
         let mut first = self.create("\\Enlaces", "original", b"uno")?;
         for i in 0..NAMES {
             // Long enough for the names not to fit in a record.
@@ -212,13 +226,16 @@ impl Shapes {
             let place = if i % 2 == 0 { &folder } else { &root };
             let link = self.volume.link(&first, place, &name).map_err(&error)?;
             let path = if i % 2 == 0 { "\\Enlaces\\" } else { "\\" };
-            self.expected.insert(format!("{path}{name}"), b"uno".to_vec());
+            self.expected
+                .insert(format!("{path}{name}"), b"uno".to_vec());
             first = link;
         }
         if self.volume.links(&first).map_err(&error)? != NAMES as u32 + 1 {
             return Err("no cuadra cuántos nombres hay".into());
         }
-        self.volume.write(&mut first, 0, "dos y más".as_bytes()).map_err(&error)?;
+        self.volume
+            .write(&mut first, 0, "dos y más".as_bytes())
+            .map_err(&error)?;
         for data in self.expected.values_mut().filter(|data| *data == b"uno") {
             *data = b"dos y m\xC3\xA1s".to_vec();
         }
@@ -226,9 +243,15 @@ impl Shapes {
         self.remove("\\Enlaces\\original")?;
         self.verify("sin el primer nombre")?;
 
-        let mut link = self.volume.create(&folder, "simbólico", 0).map_err(&error)?;
+        let mut link = self
+            .volume
+            .create(&folder, "simbólico", 0)
+            .map_err(&error)?;
         let mut data = 0xA000_000C_u32.to_le_bytes().to_vec();
-        let target: Vec<u8> = "..\\Trozos 0".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let target: Vec<u8> = "..\\Trozos 0"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
         let length = target.len() as u16;
         for value in [12 + length * 2, 0, 0, length, length, length, 1, 0] {
             data.extend(value.to_le_bytes());
@@ -374,7 +397,10 @@ pub fn used_by_another() -> Result<usize, Failure> {
     // The log is the first thing that is all ones.
     let full = [0xFF; disk::SECTOR];
     let log = shapes.image.iter().filter(|(_, data)| **data == full);
-    let log = log.map(|(&sector, _)| sector).min().expect("tiene registro");
+    let log = log
+        .map(|(&sector, _)| sector)
+        .min()
+        .expect("tiene registro");
     for (flags, is_closed) in [(2_u16, true), (0, false)] {
         let mut page = vec![0_u8; 4096];
         page[..4].copy_from_slice(b"RSTR");
@@ -433,7 +459,10 @@ pub fn save(path: &str) -> Result<(), Failure> {
     let mut hole = shapes.create("", "Con ceros", b"principio")?;
     let error = failed("al guardar la imagen");
     shapes.volume.set_size(&mut hole, 200_000).map_err(&error)?;
-    let data = shapes.expected.get_mut("\\Con ceros").expect("se acaba de crear");
+    let data = shapes
+        .expected
+        .get_mut("\\Con ceros")
+        .expect("se acaba de crear");
     data.resize(200_000, 0);
     shapes.healthy("al guardar la imagen")?;
     shapes.volume.finish().map_err(&error)?;
@@ -483,7 +512,9 @@ pub fn read(path: &str, rewrite: Option<&str>) -> Result<(), Failure> {
         for i in 0..200 {
             let name = format!("de vuelta {i}");
             let mut entry = volume.create(&root, &name, ARCHIVE).map_err(&error)?;
-            volume.write(&mut entry, 0, &vec![7; i * 100]).map_err(&error)?;
+            volume
+                .write(&mut entry, 0, &vec![7; i * 100])
+                .map_err(&error)?;
         }
         for entry in volume.list(&root).map_err(&error)? {
             if !entry.is_directory() && entry.name.contains('5') {
@@ -506,6 +537,8 @@ pub fn read(path: &str, rewrite: Option<&str>) -> Result<(), Failure> {
         std::fs::write(rewrite, data).map_err(|e| e.to_string())?;
     }
     let tree = read_tree(&mut volume)?;
-    let files = tree.into_iter().filter_map(|(path, data)| Some((path, data?)));
+    let files = tree
+        .into_iter()
+        .filter_map(|(path, data)| Some((path, data?)));
     write_list(&mut std::io::stdout().lock(), &files.collect()).map_err(|e| e.to_string())
 }

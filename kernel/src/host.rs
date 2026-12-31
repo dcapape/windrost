@@ -1,4 +1,4 @@
-//! The computer that runs the virtual machine, when it is VirtualBox: mi-os talks to the device that
+//! The computer that runs the virtual machine, when it is VirtualBox: windrost talks to the device that
 //! its guest additions use.
 //!
 //! - The pointer goes where that of the computer is, so the mouse does not have to be captured.
@@ -188,7 +188,7 @@ impl Follower {
     }
 }
 
-/// Starts what depends on it, if there is someone to ask. Without memory for something, mi-os goes
+/// Starts what depends on it, if there is someone to ask. Without memory for something, windrost goes
 /// on without it.
 pub fn init() {
     let Some(host) = Host::find() else {

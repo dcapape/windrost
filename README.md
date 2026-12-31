@@ -1,16 +1,16 @@
-# mi-os
+# windrost
 
 **An NT-style operating system written from scratch in Rust that runs unmodified 64-bit Windows programs.**
 
-mi-os has its own kernel, [37 system libraries of its own](#libraries), such as `ntdll.dll`,
+windrost has its own kernel, [37 system libraries of its own](#libraries), such as `ntdll.dll`,
 `kernel32.dll` and `user32.dll`, and a desktop with a taskbar and a Start menu. It boots on BIOS and
 UEFI and is developed and tested on VirtualBox.
 
-![The mi-os desktop with the Start menu open](docs/images/desktop.png)
+![The windrost desktop with the Start menu open](docs/images/desktop.png)
 
 > [!NOTE]
-> mi-os is an experimental project. It is not a replacement for Windows, its security has
-> not been audited, and outside virtual machines it has only been tried on one laptop. Inside mi-os the interface is
+> windrost is an experimental project. It is not a replacement for Windows, its security has
+> not been audited, and outside virtual machines it has only been tried on one laptop. Inside windrost the interface is
 > still in Spanish, except for some programs that also have English, such as the firewall, and so are
 > most source comments; this documentation and the build tool (`xtask`) are
 > in English.
@@ -54,16 +54,16 @@ UEFI and is developed and tested on VirtualBox.
 - **Four ways to install software.** The built-in package manager, `winget`, the Rustyard app store
   and `.msi` packages.
 - **Automated testing.** Scenarios run in temporary virtual machines. Many of them compare the output
-  of a program on mi-os with the output of the same program on Windows.
+  of a program on windrost with the output of the same program on Windows.
 
 ## Screenshots
 
-All of these were taken inside mi-os, running in a virtual machine.
+All of these were taken inside windrost, running in a virtual machine.
 
 | | |
 |:---:|:---:|
 | ![arke file manager](docs/images/file-manager.png) | ![Task manager](docs/images/task-manager.png) |
-| **File manager.** [arke](docs/user-guide.md#file-manager), rendered with Direct3D on the CPU | **Task manager.** [taskman](https://github.com/aufkrawall/taskman), included with mi-os |
+| **File manager.** [arke](docs/user-guide.md#file-manager), rendered with Direct3D on the CPU | **Task manager.** [taskman](https://github.com/aufkrawall/taskman), included with windrost |
 | ![Firewall](docs/images/firewall.png) | ![A confined console](docs/images/fewer-rights.png) |
 | **Firewall.** [Its rules](docs/user-guide.md#firewall), the open connections and what has been blocked, in English or Spanish | **Programs with fewer rights.** A console opened with [`runas`](docs/user-guide.md#programs-with-fewer-rights) can change neither Windows nor the firewall |
 | ![Settings](docs/images/settings.png) | ![Registry editor](docs/images/registry-editor.png) |
@@ -77,7 +77,7 @@ All of these were taken inside mi-os, running in a virtual machine.
 
 ### Requirements
 
-- 64-bit Windows, where mi-os is built.
+- 64-bit Windows, where windrost is built.
 - [Rust](https://rustup.rs) and [VirtualBox](https://www.virtualbox.org).
 - An Internet connection the first time, to download the [third-party components](#third-party-components).
 
@@ -103,10 +103,10 @@ and a 4 GB disk. The disk is kept between runs, in `vm/disco.vhd`.
 > If the virtual machine is already on, `cargo xtask run` turns it off before starting the new
 > version. Save your work first.
 
-### First steps inside mi-os
+### First steps inside windrost
 
 The mouse goes in and out of the window of the virtual machine by itself, the screen takes the size of
-that window, and text and images are copied and pasted between Windows and mi-os
+that window, and text and images are copied and pasted between Windows and windrost
 ([more](docs/user-guide.md#in-virtualbox)).
 Press the Windows key to open the Start menu. A simple file window (`explorer`) is included. You can
 install a complete file manager and shell from the terminal:
@@ -116,7 +116,7 @@ gestor install arke       file manager
 gestor install brush      bash-compatible shell
 ```
 
-mi-os asks before installing them, because programs open
+windrost asks before installing them, because programs open
 [without the rights of an administrator](docs/user-guide.md#user-account-control). For a command that needs
 them, put `sudo` in front.
 
@@ -126,27 +126,27 @@ Run these on Windows, from the root of the repository:
 
 | Command | What it does |
 |---|---|
-| `cargo xtask run` | Builds mi-os and starts the virtual machine |
+| `cargo xtask run` | Builds windrost and starts the virtual machine |
 | `cargo xtask run --efi` | The same, with UEFI firmware |
-| `cargo xtask run C:\path\program.exe a b` | Copies a program into mi-os and runs it at startup |
-| `cargo xtask build` | Only generates `target/mi-os.iso` |
-| `cargo xtask build --memory` | Generates `target/mi-os-memory.iso`, which keeps `C:` in memory, shows and records what it finds in the computer, and [does not touch its disks](docs/user-guide.md#without-any-disk) |
+| `cargo xtask run C:\path\program.exe a b` | Copies a program into windrost and runs it at startup |
+| `cargo xtask build` | Only generates `target/windrost.iso` |
+| `cargo xtask build --memory` | Generates `target/windrost-memory.iso`, which keeps `C:` in memory, shows and records what it finds in the computer, and [does not touch its disks](docs/user-guide.md#without-any-disk) |
 | `cargo xtask components prepare` | Downloads the third-party components and builds the desktop |
 | `cargo xtask components update <library>` | Updates one, runs all the tests, and undoes the change if any fails |
-| `cargo xtask gestor install ripgrep` | Starts mi-os and runs its package manager |
+| `cargo xtask gestor install ripgrep` | Starts windrost and runs its package manager |
 | `cargo xtask test bios-disk windows` | Runs specific test scenarios, with a quick build |
 | `cargo xtask apps ripgrep` | Installs an app in a temporary machine and tests it |
 | `cargo xtask try C:\path\folder program.exe [keys]` | Runs a program with its whole folder in a temporary machine |
 | `cargo xtask measure` | Measures disk, processor and program startup speed |
 
 Run `cargo xtask` with no arguments for the full list. The [user guide](docs/user-guide.md) covers
-what you can do inside mi-os.
+what you can do inside windrost.
 
 ## Application compatibility
 
-mi-os runs 64-bit programs whose functions are provided by its libraries. That includes ordinary Rust
+windrost runs 64-bit programs whose functions are provided by its libraries. That includes ordinary Rust
 programs, C++ programs with exceptions, and many published Windows applications. If a program calls a
-missing function, mi-os shows its name on screen.
+missing function, windrost shows its name on screen.
 
 Of the 52 applications tested up to December 30, 2026:
 
@@ -160,7 +160,7 @@ See [Compatibility](docs/compatibility.md) for what each library supports and wh
 
 ## Libraries
 
-mi-os has 37 system libraries of its own, written in Rust. Windows splits the same functions among
+windrost has 37 system libraries of its own, written in Rust. Windows splits the same functions among
 more files, so some of them also answer to other names: a program that asks for `advapi32.dll` gets
 `kernel32.dll`. The `api-ms-win-*` and `ext-ms-win-*` names are resolved in the same way.
 
@@ -254,7 +254,7 @@ These seven are not ours. They are included as their projects publish them:
 | Folder | Contents |
 |---|---|
 | [`kernel/`](kernel) | The kernel |
-| [`usuario/`](usuario) | The system libraries and the programs included with mi-os |
+| [`usuario/`](usuario) | The system libraries and the programs included with windrost |
 | [`comun/`](comun) | NT constants and structures shared by the kernel and the libraries |
 | [`bluetooth/`](bluetooth) | The Bluetooth protocols, and a made-up radio to test them |
 | [`firmware/`](firmware) | Where the files that adapters need are kept, and how they are read |
@@ -280,7 +280,7 @@ cargo xtask test power-cuts               # simulated and real power cuts
 > `cargo xtask test` with no names runs every scenario. Some of them, such as `compare`, also run
 > test programs on your own Windows to compare the results, and open windows on it.
 
-Registry tests run only inside mi-os, never on the host. [CLAUDE.md](CLAUDE.md) explains why.
+Registry tests run only inside windrost, never on the host. [CLAUDE.md](CLAUDE.md) explains why.
 
 ## Current limitations
 
@@ -301,7 +301,7 @@ Registry tests run only inside mi-os, never on the host. [CLAUDE.md](CLAUDE.md) 
   real network.
 - **Security:** there is a single user and files have no permissions of their own. Programs ask
   before changing the system, but they can read and change all your files. The disk is not encrypted, the web
-  browser runs without its sandbox, and nobody has audited any of this, so do not use mi-os with sensitive
+  browser runs without its sandbox, and nobody has audited any of this, so do not use windrost with sensitive
   data.
 - **Printing:** only to a PDF file.
 
@@ -316,12 +316,12 @@ The full list is in [Compatibility](docs/compatibility.md#system-limitations).
 | [Commands, certificates and keys](docs/commands-and-certificates.md) | What is done and what is missing of the Windows commands, the certificates and the private keys |
 | [Development guide](docs/development.md) | Source code layout, tests and updating components |
 | [Component inventory](COMPONENTS.md) | Version, license and purpose of everything third-party |
-| [Rules for working on mi-os](CLAUDE.md) | Why registry tests run only inside mi-os, how branches are cleaned up, and our fork of the desktop |
-| [GPL exception](EXCEPTION.md) | Additional permission for programs that run on mi-os |
+| [Rules for working on windrost](CLAUDE.md) | Why registry tests run only inside windrost, how branches are cleaned up, and our fork of the desktop |
+| [GPL exception](EXCEPTION.md) | Additional permission for programs that run on windrost |
 
 ## Third-party components
 
-mi-os builds on the work of other open-source projects, including
+windrost builds on the work of other open-source projects, including
 [Limine](https://github.com/limine-bootloader/limine),
 [RustShell](https://github.com/Alttrest/RustShell),
 [Mesa](https://gitlab.freedesktop.org/mesa/mesa),
@@ -342,23 +342,23 @@ mi-os builds on the work of other open-source projects, including
 [notepad0](https://github.com/claudehenchoz/notepad0).
 [COMPONENTS.md](COMPONENTS.md) lists all of them with their versions and licenses.
 
-mi-os includes decoders for H.264, H.265 and AAC, among other formats. Their source code is under free
+windrost includes decoders for H.264, H.265 and AAC, among other formats. Their source code is under free
 licenses, but some countries may have patents on these formats, which those licenses do not cover. If
-you distribute mi-os or use it in a product, check what applies where you are.
+you distribute windrost or use it in a product, check what applies where you are.
 
-mi-os is written using public documentation only. It contains no leaked or decompiled Windows code.
+windrost is written using public documentation only. It contains no leaked or decompiled Windows code.
 
-mi-os is an independent project, not affiliated with or endorsed by Microsoft. Windows and Direct3D
+windrost is an independent project, not affiliated with or endorsed by Microsoft. Windows and Direct3D
 are trademarks of Microsoft Corporation.
 
 ## License
 
 Copyright © 2026 dcapape
 
-mi-os is free software: you can use, modify and distribute it under the terms of the
+windrost is free software: you can use, modify and distribute it under the terms of the
 [GNU General Public License, version 3](LICENSE), or any later version. It comes without any
-warranty. If you distribute mi-os, modified or not, you must also provide its source code under this
+warranty. If you distribute windrost, modified or not, you must also provide its source code under this
 license.
 
-The programs that run on mi-os are not affected: an [additional permission](EXCEPTION.md) lets them
+The programs that run on windrost are not affected: an [additional permission](EXCEPTION.md) lets them
 use any license. Third-party components keep their own licenses.

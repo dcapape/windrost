@@ -1,4 +1,4 @@
-//! The firmware that adapters need each time they are turned on. It is not part of mi-os: each
+//! The firmware that adapters need each time they are turned on. It is not part of windrost: each
 //! manufacturer lets its own be distributed, unchanged and with its license. That is why it goes in
 //! separate files, compressed (gzip), and never inside the kernel.
 //!

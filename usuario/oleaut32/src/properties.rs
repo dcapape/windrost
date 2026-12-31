@@ -1,5 +1,5 @@
 //! `propsys.dll`: property values (`PROPVARIANT`), which are like those of `VARIANT` plus lists,
-//! ordinary texts, dates and classes. The property store is the in-memory one: mi-os files do not
+//! ordinary texts, dates and classes. The property store is the in-memory one: windrost files do not
 //! have them, and none is described.
 
 use crate::array::{

@@ -1,4 +1,4 @@
-//! Creating objects. There are no installed components: there are only those of the mi-os DLLs and
+//! Creating objects. There are no installed components: there are only those of the windrost DLLs and
 //! those that each program sets for itself.
 
 use crate::object::{add_reference, guid, interface, method, release};
@@ -129,7 +129,7 @@ pub unsafe extern "system" fn CoGetClassObject(
     if object.is_null() || class.is_null() || id.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: the caller guarantees it; `DllGetClassObject` is that of a mi-os DLL.
+    // SAFETY: the caller guarantees it; `DllGetClassObject` is that of a windrost DLL.
     unsafe {
         *object = 0;
         if state() == 0 {

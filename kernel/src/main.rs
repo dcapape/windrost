@@ -74,10 +74,10 @@ extern "C" fn kmain() -> ! {
     match limine::framebuffer() {
         Some(fb) => {
             console::init(fb);
-            println!("mi-os {}", env!("CARGO_PKG_VERSION"));
+            println!("windrost {}", env!("CARGO_PKG_VERSION"));
             println!("Pantalla: {}x{}, {} bpp", fb.width, fb.height, fb.bpp);
         }
-        None => println!("mi-os: sin framebuffer: solo hay salida por el puerto serie"),
+        None => println!("windrost: sin framebuffer: solo hay salida por el puerto serie"),
     }
 
     report::step("memoria");
@@ -230,7 +230,7 @@ extern "C" fn kmain() -> ! {
 const DEFAULT_PROGRAMS: &str = r"C:\Pruebas\hola-nt.exe;C:\Pruebas\hola.exe";
 /// What is opened at power-on if nothing else is requested. `gestor.exe` installs it.
 const SHELL: &str = r"C:\Program Files\Gestor\brush\brush.exe";
-/// And before it, the desktop, which comes with mi-os.
+/// And before it, the desktop, which comes with windrost.
 const DESKTOP: &str = r"C:\Windows\RustShell\rust-shell.exe";
 
 /// It uses the address that has been chosen for the card, if there is one.

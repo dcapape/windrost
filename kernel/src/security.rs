@@ -208,7 +208,7 @@ const FIXED_FOLDERS: [&str; 5] = [
     r"\programdata\microsoft\windows",
 ];
 
-/// Those that the guardian is made of. They only change when mi-os itself is updated.
+/// Those that the guardian is made of. They only change when windrost itself is updated.
 fn is_keeper_file(path: &str) -> bool {
     let path = path.to_lowercase();
     let name = path.strip_prefix(keeper::SYSTEM);

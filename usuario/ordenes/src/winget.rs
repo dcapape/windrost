@@ -1,4 +1,4 @@
-//! `winget`, which in mi-os is Pinget. Everything is passed to it as is, and one difference is
+//! `winget`, which in windrost is Pinget. Everything is passed to it as is, and one difference is
 //! fixed: the Windows one reports through its code that it has found nothing, and Pinget only
 //! writes it. There are programs, such as Rustyard, that look at the code to know whether something
 //! is installed.
@@ -29,7 +29,7 @@ pub fn run(arguments: &[String]) -> Result<u32> {
     let mut child = command.spawn().map_err(|error| match error.kind() {
         ErrorKind::NotFound => failure(
             1,
-            "falta pinget, que viene con mi-os: gestor install pinget",
+            "falta pinget, que viene con windrost: gestor install pinget",
         ),
         _ => failure(1, format_args!("no se puede abrir pinget: {error}")),
     })?;

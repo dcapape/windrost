@@ -1,7 +1,7 @@
 //! Functions of `oleaut32`, `ole32`, `ws2_32` and `advapi32` that many programs ask for. With
 //! `compare` and the address of `sockets.exe server`, it writes what they do to compare them with
-//! Windows; the registry is not used there. With `own`, it tests what mi-os does its own way and
-//! the registry ones: it only runs on mi-os.
+//! Windows; the registry is not used there. With `own`, it tests what windrost does its own way and
+//! the registry ones: it only runs on windrost.
 
 // It has its own structures, different from those of the others.
 #[allow(clashing_extern_declarations)]
@@ -87,7 +87,7 @@ unsafe fn release(object: u64) -> u32 {
     }
 }
 
-/// Only the `advapi32` of mi-os has this function.
+/// Only the `advapi32` of windrost has this function.
 fn is_mi_os() -> bool {
     unsafe {
         let library = GetModuleHandleW(wide("advapi32.dll").as_ptr());
@@ -125,7 +125,7 @@ fn main() {
             own::run();
         }
         ["print"] if is_mi_os() => printing::dialogs(),
-        ["own" | "print"] => println!("Esto solo se prueba en mi-os."),
+        ["own" | "print"] => println!("Esto solo se prueba en windrost."),
         ["keep", atom] => shared::keep(atom.parse().unwrap()),
         ["share"] => std::process::exit(shared::child()),
         ["internet"] => rest::internet(),

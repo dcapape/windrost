@@ -421,7 +421,7 @@ pub fn has_symbol(module: u64, symbol: &Symbol) -> bool {
     unsafe { GetProcAddress(module, pointer) != 0 }
 }
 
-/// A function that only mi-os has.
+/// A function that only windrost has.
 fn own_function(name: &str) -> Option<u64> {
     let kernel32 = library("kernel32.dll")?;
     let name = alloc::format!("{name}\0");

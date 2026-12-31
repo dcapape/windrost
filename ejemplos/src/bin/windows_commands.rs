@@ -1,5 +1,5 @@
 //! Test of the Windows commands that are programs of their own, such as `findstr` or `robocopy`,
-//! called from `cmd`. It writes in the registry, so it is only for mi-os: it must never be among
+//! called from `cmd`. It writes in the registry, so it is only for windrost: it must never be among
 //! the ones that are compared with Windows.
 
 #[path = "../question.rs"]
@@ -245,7 +245,7 @@ const LINES: &[(&str, i32, &str)] = &[
     (
         "systeminfo",
         0,
-        "…Host Name:…OS Name:…mi-os…Total Physical Memory:…",
+        "…Host Name:…OS Name:…windrost…Total Physical Memory:…",
     ),
     (
         "help tree",

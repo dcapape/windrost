@@ -94,7 +94,7 @@ resvg | linebender/resvg | resvg.exe | resvg-win-x86_64 | Apache-2.0 OR MIT | co
 gameboy | libraries/gameboy | - | publishes no Windows executable | MIT | Game Boy emulator
 doukutsu-rs | doukutsu-rs/doukutsu-rs | doukutsu-rs.exe | | MIT | Cave Story engine
 rust-doom | cristicbz/rust-doom | - | no published releases | Apache-2.0 | Doom maps
-playforge | zheerkhalid/playforge | PlayForge.exe | portable-x64.zip | MIT | video and music player, with libmpv; already shipped with mi-os
+playforge | zheerkhalid/playforge | PlayForge.exe | portable-x64.zip | MIT | video and music player, with libmpv; already shipped with windrost
 oculante | woelper/oculante | oculante.exe | oculante.exe | MIT | image viewer
 sumatrapdf | sumatrapdfreader/sumatrapdf | SumatraPDF-*-64.exe = SumatraPDF.exe | winget SumatraPDF.SumatraPDF sumatrapdfreader.org -64.zip | GPL-3.0-only | PDF, ePub and comic viewer
 miro | vincent-uden/miro | miro-pdf.exe | windows-msvc.exe | AGPL-3.0-only | PDF viewer
@@ -117,7 +117,7 @@ sanderling | dcapape/sanderling | sanderling.exe | windows-x64.zip | MIT | web b
 servo | servo/servo | servoshell.exe | windows-msvc.zip | MPL-2.0 | web engine
 
 [Fonts]
-iconos | microsoft/fluentui-system-icons | iconos.ttf = iconos.ttf | fonts/FluentSystemIcons-Regular.ttf | MIT | the Windows 11 icons, for programs that ask for "Segoe Fluent Icons"; already shipped with mi-os
+iconos | microsoft/fluentui-system-icons | iconos.ttf = iconos.ttf | fonts/FluentSystemIcons-Regular.ttf | MIT | the Windows 11 icons, for programs that ask for "Segoe Fluent Icons"; already shipped with windrost
 
 [Parts for the system]
 ash | ash-rs/ash | - | is a library | MIT OR Apache-2.0 | use Vulkan from Rust

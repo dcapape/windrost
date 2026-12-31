@@ -1,4 +1,4 @@
-//! Program without any DLL: it calls the mi-os kernel directly, so it does not work on Windows. It
+//! Program without any DLL: it calls the windrost kernel directly, so it does not work on Windows. It
 //! tests the loader: sections, data and relocations.
 
 #![no_std]
@@ -11,7 +11,7 @@ use programas as _;
 
 programas::comun::crt!();
 
-/// First output handle that mi-os gives.
+/// First output handle that windrost gives.
 const STANDARD_OUTPUT: u64 = 8;
 
 // Pointers in data: they are only valid if the relocations have been applied.

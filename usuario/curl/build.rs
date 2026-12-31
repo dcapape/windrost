@@ -43,7 +43,7 @@ fn main() {
     // `include!` does not accept the documentation at the beginning of the file.
     let lines = text.lines().filter(|line| !line.starts_with("//!"));
     let mut text = lines.collect::<Vec<_>>().join("\n");
-    let about = format!("curl {{VERSION}} (mi-os) rsurl/{{VERSION}}\\nProtocols: {PROTOCOLS}");
+    let about = format!("curl {{VERSION}} (windrost) rsurl/{{VERSION}}\\nProtocols: {PROTOCOLS}");
     for (old, new) in [
         (VERSION, format!("\"{version}\"")),
         (

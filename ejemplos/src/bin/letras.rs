@@ -1,5 +1,5 @@
 //! Shows the fonts in a window. With `measure` it writes how much the glyphs take, which must be
-//! the same on Windows and on mi-os.
+//! the same on Windows and on windrost.
 
 use std::ptr;
 use std::time::Instant;

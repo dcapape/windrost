@@ -316,7 +316,7 @@ pub unsafe extern "system" fn ScriptIsComplex(text: *const u16, size: i32, flags
 }
 
 /// `SCRIPT_DIGITSUBSTITUTE`: whether numbers are written with the digits of the language. The
-/// languages of mi-os use the usual ones.
+/// languages of windrost use the usual ones.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ScriptRecordDigitSubstitution(
     _language: u32,

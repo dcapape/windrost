@@ -1,5 +1,5 @@
 //! What is done from the window of VirtualBox: the pointer that goes over it, its size, the clipboard,
-//! the power button and saving the state. Whoever runs the test does it when this says so: only for mi-os, in a
+//! the power button and saving the state. Whoever runs the test does it when this says so: only for windrost, in a
 //! virtual machine.
 
 #![allow(non_snake_case)]
@@ -536,7 +536,7 @@ fn power() {
 }
 
 fn main() {
-    // Only the kernel of mi-os starts programs from there.
+    // Only the kernel of windrost starts programs from there.
     if !fs::exists(r"C:\Windows\System32\zonas.txt").unwrap() {
         std::process::exit(2);
     }

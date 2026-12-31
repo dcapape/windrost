@@ -100,7 +100,7 @@ pub struct Volume {
     clusters: u32,
     record_size: usize,
     serial: u32,
-    /// It is of mi-os: it can be changed.
+    /// It is of windrost: it can be changed.
     own: bool,
     /// Where the MFT is, how many records it has and where its copy starts.
     mft: Arc<Vec<Run>>,

@@ -1,4 +1,4 @@
-//! `mpr`: the shared folders of other computers. mi-os has no client for them, so no drive is
+//! `mpr`: the shared folders of other computers. windrost has no client for them, so no drive is
 //! connected to one and there are none to look for.
 
 use crate::other::USER;

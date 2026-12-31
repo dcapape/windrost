@@ -1,5 +1,5 @@
 //! What was left to answer from `kernel32` and `psapi`: versions in single-byte letters,
-//! notifications of things that do not change and parts of Windows that mi-os does not have.
+//! notifications of things that do not change and parts of Windows that windrost does not have.
 
 use crate::exception::{DecodePointer, EncodePointer};
 use crate::locale::Language;
@@ -146,7 +146,7 @@ macro_rules! answers {
 const E_NOT_SUPPORTED: u32 = 0x8007_0032;
 
 answers! {
-    // `APPMODEL_ERROR_NO_PACKAGE`: mi-os programs do not come in packages.
+    // `APPMODEL_ERROR_NO_PACKAGE`: windrost programs do not come in packages.
     15700 => u32 {
         GetCurrentPackageInfo3 GetPackageApplicationIds GetStagedPackagePathByFullName
         PackageFullNameFromId

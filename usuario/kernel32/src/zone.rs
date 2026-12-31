@@ -1,5 +1,5 @@
 //! The time zone. It is in the registry, in the same key as in Windows (`TimeZoneInformation`), and
-//! until someone changes it, it is that of the machine on which mi-os was prepared: the first in
+//! until someone changes it, it is that of the machine on which windrost was prepared: the first in
 //! the list of zones (see `comun/src/zone.rs`).
 
 use crate::file::{Handle, Request, open};
@@ -94,7 +94,7 @@ fn this_year() -> u16 {
     SystemTime::from_units(now()).year
 }
 
-/// That of the machine that prepared mi-os.
+/// That of the machine that prepared windrost.
 pub fn initial() -> Option<DynamicZone> {
     read_list(|text, all| {
         let mut zones = entries(text);

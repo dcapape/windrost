@@ -14,7 +14,7 @@ use core::ptr;
 
 /// What the user reads in the lists.
 pub const NAME: &str = "Guardar como PDF";
-pub const DRIVER: &str = "mi-os PDF";
+pub const DRIVER: &str = "windrost PDF";
 /// It asks for the file, as that of Windows does.
 pub const PORT: &str = "PORTPROMPT:";
 /// Dots per inch.

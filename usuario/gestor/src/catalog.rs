@@ -126,7 +126,7 @@ pub fn find(name: &str) -> Option<App> {
     })
 }
 
-/// Of the published files, the one that works for mi-os: 64-bit Windows, in a `.zip`, in a `.7z` or
+/// Of the published files, the one that works for windrost: 64-bit Windows, in a `.zip`, in a `.7z` or
 /// as a standalone program, which is not an installer. A `.tar.gz` has to be asked for: it is
 /// almost always the one for another system.
 pub fn choose<'a>(app: &App, names: impl Iterator<Item = &'a str>) -> Option<usize> {
