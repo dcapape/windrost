@@ -217,7 +217,7 @@ fn streams() {
         say("\n");
 
         let mut info = Room::<256>::new();
-        // The only one the C library of mi-os knows.
+        // The only one the C library of windrost knows.
         information(info.at(), c"C".as_ptr().cast());
         let new = make_locale(info.at(), 0x3F, new_locale(false), std::ptr::null_mut());
         drop_information(info.at());

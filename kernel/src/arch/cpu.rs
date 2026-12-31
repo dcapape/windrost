@@ -27,6 +27,38 @@ pub unsafe fn enable_interrupts() {
     unsafe { asm!("sti", options(nostack)) };
 }
 
+/// The priority of what the processor is doing (IRQL). It is 0 except in the drivers: from
+/// `DISPATCH_LEVEL` on, the thread is not switched.
+pub fn irql() -> u8 {
+    let level: u64;
+    // SAFETY: it only reads CR8.
+    unsafe { asm!("mov {}, cr8", out(reg) level, options(nomem, nostack, preserves_flags)) };
+    level as u8
+}
+
+pub const DISPATCH_LEVEL: u8 = 2;
+
+/// The interrupts that are not above that level wait until it goes down.
+pub fn set_irql(level: u8) {
+    // SAFETY: any level from 0 to 15 is valid.
+    unsafe { asm!("mov cr8, {}", in(reg) level as u64 & 15, options(nostack, preserves_flags)) };
+}
+
+/// Set while a driver runs, which does touch the memory of the programs on its own.
+pub const RFLAGS_USER_ACCESS: u64 = 1 << 18;
+
+/// Changes it, and returns whether it was set.
+pub fn set_user_access(allowed: bool) -> bool {
+    let before: u64;
+    // SAFETY: that bit only decides what the kernel can touch.
+    unsafe {
+        asm!("pushfq", "pop {}", out(reg) before, options(preserves_flags));
+        let after = before & !RFLAGS_USER_ACCESS | (allowed as u64) << 18;
+        asm!("push {}", "popfq", in(reg) after);
+    }
+    before & RFLAGS_USER_ACCESS != 0
+}
+
 /// Waits for the next interrupt.
 ///
 /// # Safety

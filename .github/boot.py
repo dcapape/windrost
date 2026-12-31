@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Starts an ISO of mi-os in QEMU and waits for a text on its serial port.
+"""Starts an ISO of windrost in QEMU and waits for a text on its serial port.
 
 Only for the continuous integration, which has no VirtualBox: the tests are those of `cargo xtask test`.
 It fails if the text does not arrive in time, or if the kernel or a program breaks.
@@ -15,7 +15,7 @@ import time
 
 # What says that something has broken, as in `xtask/src/main.rs`.
 BROKEN = ("PÁNICO", "EXCEPCIÓN")
-# The only disks that mi-os formats are those that start with this. See `xtask/src/disk.rs`.
+# The only disks that windrost formats are those that start with this. See `xtask/src/disk.rs`.
 FORMAT = b"MI-OS: FORMATEAR"
 FIRMWARE = "/usr/share/OVMF/OVMF_CODE_4M.fd"
 FIRMWARE_VARIABLES = "/usr/share/OVMF/OVMF_VARS_4M.fd"
@@ -112,7 +112,7 @@ def main():
             broken = next((word for word in BROKEN if word in text), None)
             if broken:
                 time.sleep(2)  # The rest of the message.
-                error = f"mi-os has broken: {broken}"
+                error = f"windrost has broken: {broken}"
                 break
             if qemu.poll() is not None:
                 error = "the machine has turned itself off"

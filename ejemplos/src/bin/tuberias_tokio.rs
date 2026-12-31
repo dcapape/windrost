@@ -1,5 +1,5 @@
 //! Named pipes with `tokio`, unmodified: many clients at once, messages, timeouts and closes. It
-//! must give the same on Windows and on mi-os.
+//! must give the same on Windows and on windrost.
 
 use std::io::{ErrorKind, Result};
 use std::time::Duration;

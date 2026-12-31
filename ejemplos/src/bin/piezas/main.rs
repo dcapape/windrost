@@ -7,7 +7,7 @@
 //! and with `system`, the timers with a callback and the folders as objects and the registry type
 //! libraries; with `console`, the virtual consoles.
 //!
-//! The bar stores its buttons in the registry: this program only runs on mi-os, and cannot take
+//! The bar stores its buttons in the registry: this program only runs on windrost, and cannot take
 //! part in the comparisons with Windows.
 
 mod consoles;

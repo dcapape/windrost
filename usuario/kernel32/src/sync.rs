@@ -20,6 +20,14 @@ pub unsafe fn inherits(security: *const Security) -> bool {
     !security.is_null() && unsafe { (*security).inherit } != FALSE
 }
 
+/// The permissions for what is created, or zero.
+pub unsafe fn descriptor(security: *const Security) -> u64 {
+    match security.is_null() {
+        true => 0,
+        false => unsafe { (*security).descriptor },
+    }
+}
+
 /// Timeout for the kernel. `None` is to wait forever.
 pub fn timeout(ms: u32) -> Option<i64> {
     (ms != INFINITE).then_some(-(ms as i64) * UNITS_PER_MS)

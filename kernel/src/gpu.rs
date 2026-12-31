@@ -351,7 +351,7 @@ impl Context {
     pub fn open() -> Result<Self> {
         let card = card().ok_or(Status::NOT_SUPPORTED)?;
         let number = card.next_context.fetch_add(1, Ordering::Relaxed);
-        const NAME: &[u8] = b"mi-os";
+        const NAME: &[u8] = b"windrost";
         let mut name = [0; 64];
         name[..NAME.len()].copy_from_slice(NAME);
         let order = write_order(order::CREATE_CONTEXT, number, &[NAME.len() as u32, VENUS]);

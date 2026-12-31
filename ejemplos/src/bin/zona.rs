@@ -1,7 +1,7 @@
-//! Time zone test. With no arguments, it does the same on Windows and on mi-os: the dates and zones
+//! Time zone test. With no arguments, it does the same on Windows and on windrost: the dates and zones
 //! are fixed, and of each machine's zone it only checks that everything adds up.
 //!
-//! With `reboot`, only on mi-os, it changes the zone and checks that it is kept on reboot.
+//! With `reboot`, only on windrost, it changes the zone and checks that it is kept on reboot.
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::process::Command;
@@ -598,7 +598,7 @@ fn c_library(name: &CStr, modern: bool) {
     let library = Library::new(name);
     println!("{name:?}");
     if modern {
-        // On mi-os both are the same one, which with this behaves like the new one. SAFETY: it is
+        // On windrost both are the same one, which with this behaves like the new one. SAFETY: it is
         // the type of this function.
         unsafe {
             let start: extern "C" fn(i32) -> i32 =
@@ -726,7 +726,7 @@ fn from_units(units: i64) -> Time {
     time
 }
 
-// --- Only on mi-os ---
+// --- Only on windrost ---
 
 fn tzutil(arguments: &[&str]) -> String {
     let output = Command::new("tzutil").args(arguments).output().unwrap();

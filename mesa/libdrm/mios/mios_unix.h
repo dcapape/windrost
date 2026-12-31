@@ -1,5 +1,5 @@
 /*
- * What RADV and libdrm expect of Unix, for mi-os. The descriptors are only numbers: from
+ * What RADV and libdrm expect of Unix, for windrost. The descriptors are only numbers: from
  * MIOS_CARDS on they are the card, which each program opens only once, and from MIOS_FILES on the
  * files with a signal that the driver gives.
  */

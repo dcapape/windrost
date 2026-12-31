@@ -1228,6 +1228,41 @@ impl Stack {
     }
 }
 
+impl Stack {
+    /// Whether nothing is left to find out about the network. What it keeps in memory has then
+    /// stopped growing, if no program uses it.
+    fn is_configured(&self) -> bool {
+        let Some(nic) = &self.link.nic else {
+            return true;
+        };
+        let is_idle = self.link.is_off() || !nic.is_up();
+        let is_asking = self.link.wants_dhcp() && self.dhcp.is_asking()
+            || self.link.discovery.is_asking()
+            || self.long_dhcp.is_asking();
+        is_idle || !is_asking
+    }
+}
+
+/// Waits until nothing is left to find out about the network, or until that tick. Returns whether
+/// it has got there.
+pub fn wait_until_configured(until: u64) -> bool {
+    loop {
+        let seen = ACTIVITY.load(Ordering::Relaxed);
+        if STACK.lock().as_ref().is_none_or(Stack::is_configured) {
+            return true;
+        }
+        let now = ticks();
+        if now >= until {
+            return false;
+        }
+        // Nobody notifies that a router has not answered in time.
+        let next = until.min(now + REST);
+        scheduler::block(WaitFor::Key(activity_key()), Some(next), || {
+            ACTIVITY.load(Ordering::Relaxed) == seen
+        });
+    }
+}
+
 /// Another card has been found. False if there was already one, which is the one that is used.
 pub fn attach(nic: Box<dyn Nic>) -> bool {
     let mut stack = STACK.lock();
@@ -1652,6 +1687,12 @@ impl Socket {
     }
 }
 
+impl Socket {
+    pub fn via(&self) -> afd::Via {
+        afd::Via::Socket(self.id)
+    }
+}
+
 impl Drop for Socket {
     fn drop(&mut self) {
         let mut stack = STACK.lock();
@@ -1659,6 +1700,7 @@ impl Drop for Socket {
             return;
         };
         stack.cancel_operations(|operation| operation.socket() == self.id);
+        stack.close_polls(self.via());
         if let Some(mut entry) = stack.sockets.remove(&self.id) {
             for group in core::mem::take(&mut entry.groups) {
                 stack.link.leave(group);

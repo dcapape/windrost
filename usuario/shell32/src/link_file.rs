@@ -81,7 +81,7 @@ impl Link {
     /// `whole` is the target with its variables already expanded.
     ///
     /// If there is a path, the identifier list is left out, because Windows would not understand
-    /// the mi-os one, and without it uses the path with variables.
+    /// the windrost one, and without it uses the path with variables.
     pub fn write(&self, whole: &[u16], seen: Seen) -> Vec<u8> {
         let is_local = matches!(whole, [_, colon, bar, ..] if [*colon, *bar] == [0x3A, 0x5C]);
         // Even if there are no variables: it is where Windows takes it from if there is no list.

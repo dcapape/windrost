@@ -1,5 +1,5 @@
 use crate::native::*;
-use crate::sync::{Security, inherits};
+use crate::sync::{Security, descriptor, inherits};
 use crate::text::{copy_text, pointer, to_wide, wide};
 use crate::{Bool, FALSE, INVALID_HANDLE, SetLastError, TRUE, check, error, fail, finish};
 use alloc::vec::Vec;
@@ -58,15 +58,16 @@ impl Drop for Handle {
 
 /// Opens a Win32 path. The number tells what has happened: opened, created…
 pub unsafe fn open(path: *const u16, request: &Request) -> Result<(Handle, u64), Status> {
-    unsafe { open_as(path, request, file::SYNCHRONOUS) }
+    unsafe { open_as(path, request, file::SYNCHRONOUS, 0) }
 }
 
 /// Like `open`, but it is chosen whether the user of the handle will wait. The kernel only makes a
-/// difference in pipes: in files it always waits.
+/// difference in pipes: in files it always waits. If it is created, it has those permissions.
 unsafe fn open_as(
     path: *const u16,
     request: &Request,
     waiting: u32,
+    descriptor: u64,
 ) -> Result<(Handle, u64), Status> {
     let mut name = UnicodeString {
         length: 0,
@@ -105,7 +106,7 @@ unsafe fn open_as(
         root_directory: 0,
         object_name: &name,
         attributes: CASE_INSENSITIVE,
-        security_descriptor: 0,
+        security_descriptor: descriptor,
         security_quality_of_service: 0,
     };
     let mut handle = 0;
@@ -197,7 +198,7 @@ pub unsafe extern "system" fn CreateFileW(
         0 => file::SYNCHRONOUS,
         _ => 0,
     };
-    match unsafe { open_as(path, &request, waiting) } {
+    match unsafe { open_as(path, &request, waiting, descriptor(security)) } {
         Ok((handle, information)) => {
             let existed = information != file::CREATED;
             let reported = matches!(creation, CREATE_ALWAYS | OPEN_ALWAYS);
@@ -500,7 +501,10 @@ pub unsafe extern "system" fn RemoveDirectoryA(path: *const u8) -> Bool {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn CreateDirectoryW(path: *const u16, _security: u64) -> Bool {
+pub unsafe extern "system" fn CreateDirectoryW(
+    path: *const u16,
+    security: *const Security,
+) -> Bool {
     let request = Request {
         access: file::READ_ATTRIBUTES,
         attributes: file::ATTRIBUTE_NORMAL,
@@ -508,15 +512,16 @@ pub unsafe extern "system" fn CreateDirectoryW(path: *const u16, _security: u64)
         disposition: file::CREATE,
         options: file::DIRECTORY_FILE,
     };
-    finish(unsafe { open(path, &request) }.map(drop))
+    let opened = unsafe { open_as(path, &request, file::SYNCHRONOUS, descriptor(security)) };
+    finish(opened.map(drop))
 }
 
-/// What would be copied from the other folder, permissions and streams, does not exist here.
+/// What would be copied from the other folder are its streams, which do not exist here.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateDirectoryExW(
     like: *const u16,
     path: *const u16,
-    security: u64,
+    security: *const Security,
 ) -> Bool {
     if unsafe { GetFileAttributesW(like) } == u32::MAX {
         return FALSE;
@@ -525,7 +530,7 @@ pub unsafe extern "system" fn CreateDirectoryExW(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn CreateDirectoryA(path: *const u8, security: u64) -> Bool {
+pub unsafe extern "system" fn CreateDirectoryA(path: *const u8, security: *const Security) -> Bool {
     unsafe { CreateDirectoryW(pointer(&to_wide(path)), security) }
 }
 

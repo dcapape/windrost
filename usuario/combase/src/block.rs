@@ -1,7 +1,7 @@
 //! A block of memory seen as a file: one that is moved through (`IStream`) or one that is read at
 //! any place (`ILockBytes`).
 //!
-//! In mi-os the handle of a block is its address, which changes if on growing it does not fit where
+//! In windrost the handle of a block is its address, which changes if on growing it does not fit where
 //! it was. The right one is the one `GetHGlobalFromStream` gives.
 
 use crate::object::{Object, Table, interface, method, query};

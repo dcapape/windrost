@@ -1,5 +1,5 @@
 /*
- * The part of libdrm that talks to the system, for mi-os: the driver of the card is that of Linux, and
+ * The part of libdrm that talks to the system, for windrost: the driver of the card is that of Linux, and
  * its calls go through NtControlDrm.
  */
 #include "mios_unix.h"
@@ -39,7 +39,7 @@ find_functions(void)
    return nt_open && nt_control && nt_map && nt_unmap;
 }
 
-/* Those of mi-os that are not of DRM. */
+/* Those of windrost that are not of DRM. */
 #define CLOSE_FILE 0x100
 #define MERGE_FILES 0x101
 

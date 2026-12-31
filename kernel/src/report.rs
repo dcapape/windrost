@@ -1,4 +1,4 @@
-//! What mi-os finds on a computer, on a screen that stays still so that it can be photographed. A real
+//! What windrost finds on a computer, on a screen that stays still so that it can be photographed. A real
 //! computer has no serial port, and the desktop covers what the kernel says. Only with `limine::REPORT`.
 //!
 //! All that the kernel says is also kept in a file, if there is a drive for records: the one that is in
@@ -73,7 +73,7 @@ fn keep_saving() {
             // Taken out while it was being written, first the writing fails.
             let is_gone = || fs::records().is_none();
             if error == Status::NO_SUCH_DEVICE || wait(2, is_gone) {
-                println!("Registros: ya no está la memoria USB, y mi-os sigue sin ella");
+                println!("Registros: ya no está la memoria USB, y windrost sigue sin ella");
             } else {
                 failures += 1;
                 println!("Registros: error {:#x} al guardar", error.0);
@@ -160,8 +160,8 @@ pub fn show() {
     }
     println!("--- Resultados ---");
     match limine::option(limine::COMMIT) {
-        Some(commit) => println!("mi-os {commit}"),
-        None => println!("mi-os sin commit"),
+        Some(commit) => println!("windrost {commit}"),
+        None => println!("windrost sin commit"),
     }
     if let Some(screen) = limine::framebuffer() {
         let (width, height, pitch) = (screen.width, screen.height, screen.pitch);

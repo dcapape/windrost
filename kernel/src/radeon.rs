@@ -7,7 +7,7 @@
 use crate::arch::pci::{self, Device};
 use crate::arch::{cpu, messages, processor};
 use crate::memory::paging::{self, NO_CACHE, NO_EXECUTE, WRITE, WRITE_COMBINING};
-use crate::memory::{DRIVER_BASE, OutOfMemory, PAGE_SIZE, STACKS_BASE, frames, phys_to_virt};
+use crate::memory::{OutOfMemory, PAGE_SIZE, RADEON_BASE, STACKS_BASE, frames, phys_to_virt};
 use crate::scheduler::{self, NORMAL, WaitFor};
 use crate::sync::SpinLock;
 use crate::{drm, firmware, limine, power, println, report, time};
@@ -388,7 +388,7 @@ extern "C" fn free_frames(start: u64, count: c_ulong) {
     unsafe { frames::free_together(start, count as usize) };
 }
 
-/// How much there is to give out, from `DRIVER_BASE` on.
+/// How much there is to give out, from `RADEON_BASE` on.
 const REGION: u64 = 1 << 39;
 
 /// The addresses that are not given out: where each piece starts, and its pages.
@@ -398,7 +398,7 @@ extern "C" fn reserve(pages: c_ulong) -> u64 {
     let mut holes = HOLES.lock();
     static STARTED: AtomicBool = AtomicBool::new(false);
     if !STARTED.swap(true, Ordering::Relaxed) {
-        holes.insert(DRIVER_BASE, REGION / PAGE_SIZE);
+        holes.insert(RADEON_BASE, REGION / PAGE_SIZE);
     }
     // One more, which stays empty: whoever goes too far does not touch the next one.
     let wanted = pages + 1;
@@ -443,7 +443,7 @@ extern "C" fn map(place: u64, frame: u64, kind: c_uint) -> c_int {
 extern "C" fn unmap(place: u64, pages: c_ulong) {
     let end = place + pages * PAGE_SIZE;
     assert!(
-        place >= DRIVER_BASE && end <= DRIVER_BASE + REGION,
+        place >= RADEON_BASE && end <= RADEON_BASE + REGION,
         "el controlador quita direcciones que no son suyas: {place:#x}"
     );
     // SAFETY: the driver no longer uses those addresses.

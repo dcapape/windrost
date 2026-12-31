@@ -12,7 +12,7 @@ your computer, see [Getting started](../README.md#getting-started).
 ## Principles
 
 - **Public documentation only.** No leaked or decompiled Windows code.
-- **The registry is only tested inside mi-os.** Never create, change or delete registry keys on the
+- **The registry is only tested inside windrost.** Never create, change or delete registry keys on the
   host Windows, not even temporary ones. [CLAUDE.md](../CLAUDE.md) has the full rule.
 - **Do not pretend.** When something is not supported, a function returns an appropriate error instead
   of claiming success.
@@ -34,6 +34,9 @@ your computer, see [Getting started](../README.md#getting-started).
 | `syscall.rs`, `syscall/`, `object.rs`, `port.rs` | System calls, objects and completion ports |
 | `information.rs` | What programs can find out about other processes |
 | `section.rs` | Memory shared between programs |
+| `shared_page.rs` | The page with the time and the version that all programs see (`KUSER_SHARED_DATA`) |
+| `driver/` | The drivers of Windows: what they find in `ntoskrnl.exe` (`exports.rs`), their devices and requests (`io.rs`), waits, timers and DPC (`dispatcher.rs`), memory, and loading them (`image.rs`). What they share with it is in `layout.rs`, as `wdm.h` has it |
+| `helper.rs`, `redirector.rs` | What the kernel asks of a program because it does not know how to do it: the folders of other computers, of `lanman.exe`, and the registry, for the drivers, of `services.exe` |
 | `job.rs` | Job objects: groups of processes and their limits |
 | `pipe.rs`, `pipe/` | Anonymous and named pipes |
 | `window.rs`, `desktop.rs`, `input.rs`, `keyboard.rs` | Windows, screen composition, keyboard and mouse |
@@ -60,15 +63,21 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | Folder | Program |
 |---|---|
 | `gestor/` | Package manager, its catalog and the launcher used for commands |
-| `ordenes/` | `cmd.exe`, `reg.exe` and Windows commands such as `dir`. Also `smss.exe`, which reads in the registry which page file there has to be when mi-os starts. The `/?` texts of all of them are in `src/help.txt` |
+| `ordenes/` | `cmd.exe`, `reg.exe` and Windows commands such as `dir`. Also `smss.exe`, which reads in the registry which page file there has to be when windrost starts. The `/?` texts of all of them are in `src/help.txt` |
 | `utiles/` | The rest of the Windows commands: `utiles.exe` has those of files, text and system, and `redes.exe` those of the network. Also `rundll32.exe`, `regsvr32.exe`, `keeper.exe`, [the guardian of the keys](commands-and-certificates.md#the-guardian-of-the-keys), and `regserver.exe`, which writes in the registry of the user for the programs that are not administrators |
 | `uac/` | `consent.exe`, which asks whether a program can have the rights of an administrator, and `UserAccountControlSettings.exe`. The programs ask it through `usuario/kernel32/src/elevation.rs`, and the kernel says who is asking |
 | `ntfind/` | The `find` of DOS, by Microsoft. Only `main.rs` is ours: do not change the rest |
 | `curl/`, `tar/` | `curl.exe`, which is the program of `rsurl` with another name (`build.rs`), and `tar.exe` |
+| `unix/` | `unix.exe`: `awk`, `gzip`, `less`, `patch` and the other Unix commands that `coreutils` does not have. It also builds for Linux, to compare them with the real ones. The list of launchers is in `usuario/gestor/src/shortcut.rs` |
 | `sevenzip/` | A library that reads and writes `.7z` files, for the manager and `tar.exe` |
 | `consola/` | Console window |
 | `regedit/` | Registry editor |
-| `firewall/` | Rules of the firewall, that of mi-os (`mios.rs`) or that of Windows (`windows.rs`). It shares `native.rs` and `form.rs` with `regedit/` |
+| `firewall/` | Rules of the firewall, that of windrost (`mios.rs`) or that of Windows (`windows.rs`). It shares `native.rs` and `form.rs` with `regedit/` |
+| `mmc/` | `mmc.exe`, the windows that `services.msc` and `taskschd.msc` open. It shares files with `regedit/` and `firewall/` |
+| `services/` | `services.exe`, the service manager, the task scheduler and the event log. It also locks the session (`session.rs`) and has the drivers loaded (`drivers.rs`). What the programs ask it is in `usuario/kernel32/src/services.rs`, and what is said between them, in `comun/src/service.rs` |
+| `taskschd/`, `mstask/` | The objects with which programs make tasks, those of now and those of before Windows Vista |
+| `wevtapi/` | The event log, for the programs |
+| `lanman/` | `lanman.exe`, the shared folders: the client and the server of SMB, each one in its service |
 | `explorer/` | File window |
 | `player/` | Plays `.wav` files |
 | `msiexec/` | `.msi` installer |
@@ -91,6 +100,7 @@ Other folders:
 | `usb/` | Where each USB device is plugged in, and how the hubs are used, without any controller. The kernel uses it, and so do its tests, with made-up hubs: `cargo test -p usb`. VirtualBox has no hubs, so what the controller is told is tested on GitHub, with those of QEMU (`.github/boot.py --hubs`) |
 | `programas/`, `ejemplos/` | Test programs. Those in `ejemplos/` are linked like any Rust program. `ejemplos/videos/` has the clips of `video.exe`, made with FFmpeg |
 | `cortes/` | Simulates power cuts on a disk in memory, using the kernel's file system code. With `--save FILE` it leaves an NTFS image for another system to check, and with `--read FILE [NEW]` it reads one, and changes it into `NEW` |
+| `terceros/` | Our changes to `brush`, which is `bash`, and to Grit, which is `git`, with the versions that they are for. `cargo xtask components prepare` downloads their code, applies them and builds it: see its [README](../terceros/README.md) |
 | `xtask/` | Generates the ISO, controls VirtualBox, runs the tests and manages components |
 
 `vm/`, `target/` and `third_party/` are generated and are not in the repository.
@@ -132,17 +142,26 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `directwrite`, `typography`, `direct2d`, `gdiplus` | Text and 2D drawing |
 | `system-dlls` | Libraries without which many programs do not start. It needs the Internet |
 | `types`, `model`, `jobs` | Type libraries, text object model and job objects |
-| `registry`, `reg`, `regedit` | Registry, only inside mi-os |
+| `registry`, `reg`, `regedit` | Registry, only inside windrost |
 | `windows-commands` | The Windows commands that are programs, called from `cmd`. Some write in the registry, so it is not compared with Windows |
+| `tab-key` | The Tab key in `cmd`, which completes the names of the files |
 | `saved-keys` | The guardian of the private keys: who can use them, its questions, answered with the keyboard, and what the other programs cannot touch |
-| `signed-messages` | Messages that are signed and encrypted, and certificates made by mi-os |
-| `firewall` | Rules of the firewall with `netsh` and with its window, only inside mi-os |
+| `signed-messages` | Messages that are signed and encrypted, and certificates made by windrost |
+| `services`, `services-restart`, `services-window` | The services, also after restarting, and their window |
+| `drivers`, `drivers-restart` | A driver of Windows, `ejemplos/test_driver`: loading it, what a program asks of it and what it finds out about the kernel on its own |
+| `tasks`, `tasks-restart`, `tasks-window`, `old-tasks` | Scheduled tasks, with `schtasks`, with their objects, also those of `mstask.dll`, and with their window |
+| `event-log` | The event log, with `advapi32`, `wevtapi` and its commands |
+| `session` | Locking and unlocking the session, and who is told |
+| `permissions`, `permissions-restart` | The permissions of the files, with `icacls`, `takeown` and `advapi32` |
+| `object-permissions`, `key-permissions-window` | Those of the registry keys and of the tasks, and the window of `regedit` |
+| `network-folders` | Shared folders: the computer uses its own |
+| `firewall` | Rules of the firewall with `netsh` and with its window, only inside windrost |
 | `virtualbox-window`, `shared-clipboard`, `power-button` | What is done from the window of VirtualBox. The clipboard is one for the test, not yours |
 | `shared-folders` | The folders that VirtualBox shares, made for the test, as drives |
 | `saved-state`, `saved-state-sata`, `saved-state-nvme`, `saved-state-virtio` | Saving the state of the machine with sound, network and files in use, and going on, with each set of devices |
 | `sata-disk`, `efi-sata-disk`, `nvme-disk`, `virtio-disk` | The file system on the other disks |
-| `foreign-disks`, `foreign-disks-sata`, `foreign-disks-nvme` | Disks that are not of mi-os (blank, with something behind a blank start, MBR, GPT and both): not a single sector changes |
-| `memory-disk`, `memory-untouched` | `C:` in memory: the file system, and that neither an NVMe disk that mi-os would format nor a USB stick is touched |
+| `foreign-disks`, `foreign-disks-sata`, `foreign-disks-nvme` | Disks that are not of windrost (blank, with something behind a blank start, MBR, GPT and both): not a single sector changes |
+| `memory-disk`, `memory-untouched` | `C:` in memory: the file system, and that neither an NVMe disk that windrost would format nor a USB stick is touched |
 | `acpi-clock` | The kernel tests with the timer measured with the ACPI clock, as in the computers where the PIT is stopped |
 | `virtio-network`, `pcnet-network`, `pcnet-old-network` | The other network cards. They need the Internet |
 | `vmsvga-window`, `vboxsvga-window`, `efi-vmsvga-window` | The screen with the other graphics cards |
@@ -171,8 +190,8 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `volume-slider` | Volume slider of the taskbar: it must not go back to the previous volume |
 | `sound`, `game-sound` | What is really heard with `waveOut`, WASAPI, DirectSound and XAudio2, in a recording that VirtualBox makes. `sound` also records, from a microphone that is silent |
 | `ac97-sound` | The same as `sound`, with the other sound card |
-| `sound-file` | The same, with the test sound that comes with mi-os, opened with a double click |
-| `playforge`, `playforge-file` | A video and that same sound, in the media player that comes with mi-os |
+| `sound-file` | The same, with the test sound that comes with windrost, opened with a double click |
+| `playforge`, `playforge-file` | A video and that same sound, in the media player that comes with windrost |
 | `network-settings`, `network-startup` | Choosing the address, the DNS servers and the proxy, and keeping them after a restart |
 | `packages` | `.msi` packages |
 | `direct3d`, `vulkan`, `opengl` | 3D graphics |
@@ -207,7 +226,7 @@ will have them.
 - `mesa/venus.patch` and `mesa/vn_renderer_mios.c` have what Venus needs to use them. It is
   `vulkan_virtio.dll`.
 
-`cargo xtask build --tests` also makes `mi-os-test-gpu.iso`, for a QEMU with Venus. VirtualBox has no card
+`cargo xtask build --tests` also makes `windrost-test-gpu.iso`, for a QEMU with Venus. VirtualBox has no card
 of this kind: there, `cargo xtask test graphics-card` only checks that nothing breaks without it.
 
 #### AMD cards
@@ -217,7 +236,7 @@ The driver is the one of Linux: `amdgpu` in the kernel and RADV, from Mesa, in t
 - `amdgpu/build.py` builds `amdgpu.elf` from the source of OpenBSD, which already carries `amdgpu`, DRM
   and TTM out of Linux. `port.c` is the kernel that they ask for, and `program.c`, what they see of the
   programs. With `python amdgpu/build.py <tools folder>`, the one of `mesa/build.cmd`, the ISOs will have it.
-- `kernel/src/driver.rs` loads it and gives it memory, threads, interrupts and PCI through the table in
+- `kernel/src/radeon.rs` loads it and gives it memory, threads, interrupts and PCI through the table in
   `amdgpu/host.h`. `kernel/src/drm.rs` takes the calls of the programs to it.
 - `ntdll` gives them to RADV: `NtOpenDrm`, `NtControlDrm` and `NtMapDrm`. The numbers and structures of the
   calls are those of Linux.
@@ -225,7 +244,7 @@ The driver is the one of Linux: `amdgpu` in the kernel and RADV, from Mesa, in t
   `vulkan_radeon.dll`.
 
 The driver only starts with the option `radeon`. `cargo xtask build --memory --radeon` makes an ISO for a
-real computer with it, `target/mi-os-radeon.iso`: as the one of `--memory`, it touches no disk. The card
+real computer with it, `target/windrost-radeon.iso`: as the one of `--memory`, it touches no disk. The card
 starts once the records are being saved, so they say how far it got even if the computer hangs. Then
 `C:\Pruebas\vulkan.exe` and `C:\Pruebas\direct3d.exe` draw with it.
 
@@ -236,11 +255,11 @@ starts once the records are being saved, so they say how far it got even if the 
 With `radeon=pretend` there is a card made only of memory instead (`amdgpu/pretend.c`). It answers what the
 Radeon of a Ryzen 6000 would, so RADV, DXVK and vkd3d-proton work with it, but it draws nothing: what is
 drawn stays black. `prueba=radeon` checks the layer below. `cargo xtask test radeon-layer radeon-programs`
-runs both, and `cargo xtask build --tests` makes `mi-os-test-radeon.iso` and `mi-os-test-drm.iso`.
+runs both, and `cargo xtask build --tests` makes `windrost-test-radeon.iso` and `windrost-test-drm.iso`.
 
 ### Comparing with Windows
 
-`compare` runs the same programs on mi-os and on your Windows, and requires the same output and exit
+`compare` runs the same programs on windrost and on your Windows, and requires the same output and exit
 code. Drawing is compared pixel by pixel. `completed`, `direct3d`, `vulkan` and `opengl` also run a part
 on Windows.
 
@@ -260,7 +279,7 @@ command to run and the keys to press. It saves a screenshot after each step in `
 ### Trying a real USB adapter
 
 `cargo xtask adapter 0489:e0d8` takes the Bluetooth adapter with those numbers from your Windows, plugs
-it into a temporary machine, shows what mi-os does with it and gives it back. Meanwhile, Windows does
+it into a temporary machine, shows what windrost does with it and gives it back. Meanwhile, Windows does
 not have it. `VBoxManage list usbhost` says the numbers.
 
 VirtualBox can only take an adapter when Windows meets it again. For one that is inside the computer,
@@ -280,14 +299,14 @@ described at the top of the file.
 
 ## Third-party components
 
-[COMPONENTS.md](../COMPONENTS.md) lists everything that is not part of mi-os. It is generated from
+[COMPONENTS.md](../COMPONENTS.md) lists everything that is not part of windrost. It is generated from
 `components.txt`, `Cargo.toml`, `Cargo.lock` and the package manager's catalog, so do not edit it by
 hand. The tests fail if it is out of date.
 
 | Command | What it does |
 |---|---|
 | `cargo xtask components` | Regenerate the inventory |
-| `cargo xtask components prepare` | Download the required versions, and build the desktop and the settings window |
+| `cargo xtask components prepare` | Download the required versions, and build the desktop, the settings window, `bash` and `git`. The first time, `git` takes several minutes |
 | `cargo xtask components news` | List components with a new version |
 | `cargo xtask components update rustls` | Update one and run all the tests |
 | `cargo xtask components update` | Update all those that do not break compatibility |
@@ -299,19 +318,19 @@ Versions are exact, so nothing changes unless you ask for it. To use a new libra
 `Cargo.toml` and explain its purpose in `components.txt`. Rust itself is updated with
 `rustup update stable`.
 
-The desktop, Rustyard and the web browser come from forks with changes for mi-os:
+The desktop, Rustyard and the web browser come from forks with changes for windrost:
 [RustShell](https://github.com/dcapape/RustShell/tree/mi-os),
 [Rustyard](https://github.com/dcapape/rustyard/tree/mi-os) and
 [Sanderling](https://github.com/dcapape/sanderling/tree/mi-os).
 
 GitHub builds Sanderling, because it needs Microsoft's compiler and more than an hour. To publish a
 version, merge the original into the branch `mi-os` and change `VERSION` in
-`.github/workflows/mi-os.yml`. `gestor` offers the latest one that is published, and the ISO brings the
+`.github/workflows/windrost.yml`. `gestor` offers the latest one that is published, and the ISO brings the
 one in `components.txt`.
 
 The settings window is ours, in
 [windrost-settings](https://github.com/dcapape/windrost-settings), because it is also for Windows 10
-and 11. It only talks to mi-os through Windows functions and three of `kernel32.dll` that Windows does
+and 11. It only talks to windrost through Windows functions and three of `kernel32.dll` that Windows does
 not have: `MiosVersion`, which it also uses to know where it is, `MiosSetUserLocale`, which chooses
 the language of the formats, and `MiosSetUserLanguages`, which chooses those of the programs. The list
 of all the keyboard layouts comes from `MiosListKeyboards`, in `user32.dll`. The taskbar and Internet time have no
@@ -324,11 +343,11 @@ the window, push the change there, update its commit in `components.txt` and run
 `cargo xtask components prepare`.
 
 The languages of the formats, like the time zones and the countries, are not in the repository:
-`xtask` extracts them from the Windows where mi-os is built (`xtask/src/languages.rs`). So are the
+`xtask` extracts them from the Windows where windrost is built (`xtask/src/languages.rs`). So are the
 keyboard layouts (`xtask/src/keyboards.rs`), from the `kbd*.dll` files; `comun/src/keyboard.rs` explains
 their format.
 
-These other forks are unmodified copies, kept to take useful parts from. So far mi-os has wie's shader
+These other forks are unmodified copies, kept to take useful parts from. So far windrost has wie's shader
 compiler, in `usuario/d3dcompiler`, Redox's Intel HD Audio driver, in `kernel/src/sound`, and sspi-rs, in
 `usuario/sspi_rs`. When a part comes in, note its origin, commit and license in
 `components.txt`.
@@ -349,7 +368,7 @@ compiler, in `usuario/d3dcompiler`, Redox's Intel HD Audio driver, in `kernel/sr
 - `redox-os/drivers` is archived. Both sound drivers continue in `redox-os/base`, with fixes that
   redox-drivers does not have, so take them from redox-base.
 - `kernel/src/sound/hda.rs` comes from `ihdad`, with its license in `LICENSE-redox`. `ac97d` is not in
-  mi-os.
+  windrost.
 - redox-base is a plain copy, because the original is not on GitHub, and it does not update itself. To
   bring it up to date, run this in a clone of it:
   `git pull --ff-only https://gitlab.redox-os.org/redox-os/base.git main`, and then `git push`.

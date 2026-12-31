@@ -240,7 +240,7 @@ pub unsafe extern "system" fn FindFirstFileExW(
     unsafe { FindFirstFileW(path, data) }
 }
 
-/// The named streams of a file. The mi-os disk is FAT, which does not have them, and Windows says
+/// The named streams of a file. The windrost disk is FAT, which does not have them, and Windows says
 /// so with this error on a similar one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn FindFirstStreamW(

@@ -50,7 +50,7 @@ pub fn run(command: &str) {
         crate::touchpad::tests::COMMAND => {
             run_all(&[("panel táctil", crate::touchpad::tests::pointer)]);
         }
-        crate::driver::TEST => run_all(&[("controlador de la Radeon", crate::driver::test)]),
+        crate::radeon::TEST => run_all(&[("controlador de la Radeon", crate::radeon::test)]),
         "prueba=corte" => power_cuts(),
         "prueba=esfuerzo" => run_all(&stress::TESTS),
         "prueba=rendimiento" => crate::benchmark::run(),
@@ -96,12 +96,13 @@ const KERNEL: [Test; 21] = [
     ("quitar la tarjeta wifi", crate::wifi::tests::unplugging),
     ("firewall", crate::net::tests::firewall),
 ];
-const USER: [Test; 6] = [
+const USER: [Test; 7] = [
     ("modo usuario", user_mode),
     ("registros de usuario", user_registers),
     ("cargador PE", pe_loader),
     ("direcciones al azar", scattered_addresses),
     ("PE dañados", damaged_images),
+    ("PE con huecos", trimmed_image),
     ("programas", programs),
 ];
 const DISK: [Test; 12] = [
@@ -120,6 +121,12 @@ const DISK: [Test; 12] = [
 ];
 
 fn run_all(tests: &[Test]) {
+    // The network is configured in the background, and what it learns stays in the heap: the tests
+    // that measure the memory would count it as lost. If nobody answers, nothing more arrives.
+    const PATIENCE_MS: u64 = 15_000;
+    if !crate::net::wait_until_configured(scheduler::deadline(PATIENCE_MS)) {
+        println!("Red: sigue sin configurar");
+    }
     for (name, test) in tests {
         let start = scheduler::ticks();
         test();
@@ -702,8 +709,10 @@ fn damaged_images() {
             space.reserve(Some(image.base()), 1).unwrap();
             if let Ok(mapped) = image.map(&mut space) {
                 accepted += 1;
-                // What it contains is not read until someone looks at it.
-                for page in (mapped.base..mapped.base + mapped.size).step_by(0x1000) {
+                // What it contains is not read until someone looks at it. It may say that it is
+                // huge, and looking at everything would use up the memory.
+                let looked = mapped.size.min(64 << 20);
+                for page in (mapped.base..mapped.base + looked).step_by(0x1000) {
                     let _ = space.read(page, &mut [0]);
                 }
             }
@@ -716,6 +725,28 @@ fn damaged_images() {
     assert!((100..3000).contains(&accepted), "{accepted} aceptados");
     let is_kept = stretches.windows(2).any(|pair| pair[0] == pair[1]);
     assert!(is_kept, "se pierde memoria: {stretches:?}");
+}
+
+/// A program that takes up much more than its file, as those that leave out what they do not use.
+fn trimmed_image() {
+    const SIZE: u32 = 512 << 20;
+    let mut file = module("minimo.exe").to_vec();
+    let header = u32::from_le_bytes(file[0x3C..0x40].try_into().unwrap()) as usize;
+    let size_at = header + 24 + 56;
+    file[size_at..size_at + 4].copy_from_slice(&SIZE.to_le_bytes());
+    let before = available_frames();
+    assert_eq!(run_image(&file, false), Status(42));
+    let image = Image::parse(&file).unwrap();
+    let mut space = AddressSpace::new(Scatter::None).unwrap();
+    let mapped = image.map(&mut space).unwrap();
+    assert_eq!(mapped.size, SIZE as u64);
+    let mut last = [1];
+    space
+        .read(mapped.base + mapped.size - 1, &mut last)
+        .unwrap();
+    assert_eq!(last, [0]);
+    // Its tables and little else.
+    assert!(before - available_frames() < (8 << 20) / PAGE_SIZE as usize);
 }
 
 /// Runs `hola.exe` after changing one of the names it contains.
@@ -740,6 +771,7 @@ fn programs() {
         assert_eq!(run("C:\\Pruebas\\pruebas.exe", "abc"), Ok(Status(103)));
         assert_eq!(run("C:\\Pruebas\\hilos.exe", ""), Ok(Status(0xE123_4567)));
         assert_eq!(run("C:\\Pruebas\\procesos.exe", ""), Ok(Status(0)));
+        assert_eq!(run("C:\\Pruebas\\compartida.exe", ""), Ok(Status(0)));
         assert_eq!(
             run("C:\\Pruebas\\nada.exe", ""),
             Err(Status::OBJECT_NAME_NOT_FOUND)

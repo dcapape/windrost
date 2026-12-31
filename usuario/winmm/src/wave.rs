@@ -682,7 +682,7 @@ struct Capabilities<Name> {
     support: u32,
 }
 
-const NAME: &str = "Altavoces (mi-os)";
+const NAME: &str = "Altavoces (windrost)";
 
 /// From 11 to 96 kHz, with one or two channels and with 8 or 16 bits.
 pub const ALL_FORMATS: u32 = 0xF_FFFF;

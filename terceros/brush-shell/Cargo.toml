@@ -1,0 +1,12 @@
+[workspace]
+members = ["brush-shell-0.5.0", "brush-core-0.6.0", "brush-builtins-0.3.0"]
+resolver = "2"
+
+[patch.crates-io]
+brush-core = { path = "brush-core-0.6.0" }
+brush-builtins = { path = "brush-builtins-0.3.0" }
+
+[profile.release]
+codegen-units = 16
+lto = false
+strip = true

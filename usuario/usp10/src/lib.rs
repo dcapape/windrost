@@ -1,4 +1,4 @@
-//! `usp10.dll` of mi-os (Uniscribe): placing texts in several scripts and directions. The direction
+//! `usp10.dll` of windrost (Uniscribe): placing texts in several scripts and directions. The direction
 //! is real (`unicode-bidi`); the letters are one for each character, taken from `gdi32.dll`: Arabic
 //! letters are not joined nor are the syllables of India composed.
 

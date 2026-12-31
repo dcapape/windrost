@@ -3,3 +3,6 @@
 *.png binary
 *.p7m binary
 *.pfx binary
+
+# Los parches se aplican tal cual están.
+terceros/**/*.patch -text

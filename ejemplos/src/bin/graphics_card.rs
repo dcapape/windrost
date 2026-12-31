@@ -1,4 +1,4 @@
-//! The calls of mi-os with which the Vulkan drivers talk to the graphics card. Only in mi-os. Without a
+//! The calls of windrost with which the Vulkan drivers talk to the graphics card. Only in windrost. Without a
 //! card it says so and is fine: the machines of VirtualBox have none that it can use.
 
 use std::ffi::c_void;

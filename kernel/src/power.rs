@@ -183,6 +183,8 @@ pub fn shut_down(action: u32) -> Result<Status, Status> {
     if action > power::OFF {
         return Err(Status::INVALID_PARAMETER);
     }
+    // They may still have something to write.
+    crate::driver::shut_down();
     kept::save();
     fs::shut_down()?;
     if action == power::REBOOT {

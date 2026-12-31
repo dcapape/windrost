@@ -1,6 +1,6 @@
 /*
  * What a program does with the card: the same calls to DRM as in Linux, but they arrive through those
- * of mi-os. Each time that a program opens the card has its number, which is the `minor` of OpenBSD.
+ * of windrost. Each time that a program opens the card has its number, which is the `minor` of OpenBSD.
  */
 #include "program.h"
 

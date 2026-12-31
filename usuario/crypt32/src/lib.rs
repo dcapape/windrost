@@ -1,4 +1,4 @@
-//! mi-os `crypt32.dll`: certificates, in-memory stores and chain verification. Signatures, dates,
+//! windrost `crypt32.dll`: certificates, in-memory stores and chain verification. Signatures, dates,
 //! usages and names are handled by `webpki`, the same library that `rustls` uses in the `gestor`,
 //! and the roots are Mozilla's.
 //!

@@ -1,6 +1,6 @@
-//! `combase.dll` of mi-os, which also acts as `ole32.dll`: the COM memory and identifiers, files in
+//! `combase.dll` of windrost, which also acts as `ole32.dll`: the COM memory and identifiers, files in
 //! memory, object names, the Windows Runtime texts, the clipboard and drag and drop. Only the
-//! objects of mi-os's own DLLs can be created; the others fail as in Windows when they are not
+//! objects of windrost's own DLLs can be created; the others fail as in Windows when they are not
 //! registered.
 
 #![no_std]

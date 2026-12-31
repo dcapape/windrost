@@ -1,4 +1,4 @@
-//! The notification area. Only for mi-os: it puts icons in the taskbar of whoever runs it.
+//! The notification area. Only for windrost: it puts icons in the taskbar of whoever runs it.
 //!
 //! It puts six, says where each one is and what reaches it. A click on the first one shows a
 //! notice, one on the second changes its colour and its tip, and one on the last one ends it,

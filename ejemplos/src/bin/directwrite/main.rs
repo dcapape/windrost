@@ -1,7 +1,7 @@
 //! Measures, lays out and draws glyphs with `dwrite.dll`, as programs with GPUI do.
 //!
-//! `directwrite.exe measure <folder> [dll]` uses the mi-os fonts in that folder, so it must give
-//! the same on Windows and on mi-os. `directwrite.exe layout <folder> [dll]` does the same with
+//! `directwrite.exe measure <folder> [dll]` uses the windrost fonts in that folder, so it must give
+//! the same on Windows and on windrost. `directwrite.exe layout <folder> [dll]` does the same with
 //! texts in boxes, and `directwrite.exe analyze <folder> [dll]` with the text analyzer, the files
 //! and the sets. `vertical` writes top to bottom and `colors` and `woff2` test the colored and
 //! compressed glyphs, alike. With nothing, it tests the system's.

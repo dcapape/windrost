@@ -1,5 +1,5 @@
 //! Test of the guardian of the private keys: who can use them, what it asks and what nobody else
-//! can touch. It keeps keys, so it is only for mi-os: it must never be among the ones that are
+//! can touch. It keeps keys, so it is only for windrost: it must never be among the ones that are
 //! compared with Windows. Whoever runs it answers the questions with the keyboard.
 
 #[path = "../question.rs"]

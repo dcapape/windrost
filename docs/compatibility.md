@@ -1,6 +1,6 @@
 # Compatibility
 
-What mi-os supports and what it lacks. The libraries implement what the tested programs need, not
+What windrost supports and what it lacks. The libraries implement what the tested programs need, not
 everything in Windows. When a feature is missing, they return the error that a Windows system without
 that feature would return, so that programs can continue without it.
 
@@ -19,7 +19,7 @@ that feature would return, so that programs can continue without it.
 | C and C++ runtime | `msvcrt`, `ucrtbase`, `VCRUNTIME140`, `VCRUNTIME140_1`, `MSVCP140`, `MSVCP140_1`, `MSVCP140_2`, `MSVCP140_ATOMIC_WAIT`, `MSVCP140_CODECVT_IDS` |
 | Windows and drawing | `user32`, `gdi32`, `gdiplus`, `msimg32`, `d2d1`, `d3dcompiler_47`, `dwrite`, `usp10`, `uxtheme`, `dwmapi`, `imm32`, `oleacc` |
 | Controls and dialogs | `comctl32`, `comdlg32`, `msftedit` |
-| Shell and COM | `shell32`, `shlwapi`, `shcore`, `combase`, `ole32`, `oleaut32`, `propsys`, `oledlg` |
+| Shell and COM | `shell32`, `shlwapi`, `shcore`, `combase`, `ole32`, `oleaut32`, `propsys`, `oledlg`, `taskschd` |
 | Network and security | `ws2_32`, `wsock32`, `dnsapi`, `mpr`, `iphlpapi`, `dhcpcsvc`, `wininet`, `winhttp`, `wldap32`, `secur32`, `crypt32`, `bcrypt`, `ncrypt`, `cryptui`, `credui`, `cryptsp`, `wintrust` |
 | 3D graphics | `d3d8`, `d3d9`, `d3d10core`, `d3d11`, `d3d12`, `dxgi`, `vulkan-1`, `opengl32` |
 | Multimedia | `winmm`, `mmdevapi`, `dsound`, `xaudio2_9`, `mf`, `mfplat`, `mfplay`, `mfreadwrite`, `evr`, `dxva2`, `msacm32` |
@@ -34,10 +34,10 @@ behind them, and say so with the error that Windows gives in that case:
   `dinput8` and `newdev` (drivers).
 - Sound, video and graphics: `dcomp`, `dxva2`, `msacm32`, `msvfw32`, `avifil32` and `avicap32`
   (cameras).
-- Network: `mpr` (shared folders), `wldap32`, `httpapi`, `fwpuclnt`, `ndfapi` and `nci`.
-- Services: `wevtapi` and `tdh` (event log), `cldapi` (files in the cloud), `ktmw32` (transactions),
+- Network: `wldap32`, `httpapi`, `fwpuclnt`, `ndfapi` and `nci`.
+- Services: `tdh` (the format of ETW events), `cldapi` (files in the cloud), `ktmw32` (transactions),
   `rstrtmgr`, `dbgeng` and `sas`.
-- Windows that mi-os does not draw yet: `credui` (asking for a password), `cryptui` (certificates)
+- Windows that windrost does not draw yet: `credui` (asking for a password), `cryptui` (certificates)
   and `oledlg` (inserting objects).
 
 ## Library details
@@ -45,23 +45,30 @@ behind them, and say so with the error that Windows gives in that case:
 ### System
 
 **`advapi32`**
-- There is no credential store (`CredWriteW` fails), no services and no event log. ETW events are
-  accepted, but nothing listens to them.
-- Access control lists can be created and read, but mi-os does not enforce them. Integrity levels are
-  enforced; see [System limitations](#system-limitations).
+- There is no credential store (`CredWriteW` fails). ETW events are accepted, but nothing listens to
+  them. The [event log](#system-limitations) is there, with its functions of before and since Windows Vista.
+- Services and permissions work, with the limits in [System limitations](#system-limitations).
+- `NotifyServiceStatusChange` fails, and so do the functions for whole trees
+  (`TreeSetNamedSecurityInfo`). There are no privileges: `AdjustTokenPrivileges` says that none was given.
 - The old cryptography functions (`Crypt*`) provide hashes and random numbers, but no keys.
 - Loading or saving part of the registry as a file (`RegLoadKeyW`, `RegSaveKeyW`) and
   `InitiateShutdownW` fail with a missing-privilege error.
 - `CreateRestrictedToken` only accepts `LUA_TOKEN`, which gives a medium integrity token. It fails
-  when asked to disable or restrict identifiers: mi-os cannot enforce that, and claiming otherwise
+  when asked to disable or restrict identifiers: windrost cannot enforce that, and claiming otherwise
   would be misleading.
+
+**`ntdll`**
+- It exports what the tested programs have needed, not everything that Windows has.
+- The page at `0x7FFE0000` (`KUSER_SHARED_DATA`) gives the time and the version, but not the time zone or the
+  features of the processor. Programs made with Go need it.
+- `NtAssociateWaitCompletionPacket` does not accept mutexes or completion ports.
 
 **`kernel32`**
 - Job objects group processes, limit their memory, processor time and number, and end them together.
 - Memory can be shared between programs, by name or through a file (`CreateFileMapping`).
 - Pseudoconsoles (`CreatePseudoConsole`) are supported.
 - Text is converted from and to 38 code pages. The tables of all but the usual ones are in
-  `codepages.dll`, which is specific to mi-os.
+  `codepages.dll`, which is specific to windrost.
   54936 and 51932 follow the current standards, which differ from Windows in a few characters.
 - Global atoms are shared by all programs, but they only last while a program that uses them is open. There is
   no DDE.
@@ -87,7 +94,7 @@ behind them, and say so with the error that Windows gives in that case:
 - Gives more priority to the threads that ask for it, but does not reserve processor time for them.
 
 **`authz`**
-- Like `AccessCheck`, it grants everything: mi-os does not enforce access control lists.
+- It grants everything. Unlike it, `AccessCheck` does look at the list.
 
 **`rpcrt4`**
 - Creates and converts identifiers (`UuidCreate`) and the texts of the addresses
@@ -175,7 +182,7 @@ behind them, and say so with the error that Windows gives in that case:
 - There is only one screen, always at 60 Hz, 32 bits per pixel and a scale of 100 %.
 - `SetDeviceGammaRamp` changes the colors that are seen, together with the brightness, the night light and
   the tint of the settings window. The brightness darkens the picture, not the lamp of the screen, and
-  screenshots taken outside mi-os show it. There are no color profiles or HDR.
+  screenshots taken outside windrost show it. There are no color profiles or HDR.
 - The mode, the brightness, the night light and the tint are still there after a restart. The hours of
   the night light are followed by the taskbar: without the desktop, it does not change by itself.
 
@@ -217,7 +224,7 @@ behind them, and say so with the error that Windows gives in that case:
   to be able to undo it, deleted files go to the Recycle Bin, which stores them like the Windows one.
   They can be restored from there.
 - Creates, reads and changes shortcuts (`IShellLink`), compatible with Windows in both directions. If the
-  target of a shortcut moves, mi-os does not search for it.
+  target of a shortcut moves, windrost does not search for it.
 - `ShellExecute` opens programs, scripts, shortcuts and documents with the program registered in
   `HKEY_CLASSES_ROOT`. For unknown types, it asks which program to use. Folders open in `explorer`, unless
   another file manager is registered. Video and sound files open in PlayForge or, without it, `.wav`
@@ -234,7 +241,7 @@ behind them, and say so with the error that Windows gives in that case:
   without a taskbar.
 
 **`combase` and `ole32`**
-- COM objects can be created from mi-os libraries and from classes that the program registers itself.
+- COM objects can be created from windrost libraries and from classes that the program registers itself.
   They can be used from other threads of the same program, but not from other programs.
 - The clipboard works, and in VirtualBox its text and images are shared with the computer. Drag and drop only works between windows of the same thread.
 - Memory streams, monikers and `HSTRING` are supported. WinRT classes and embedding objects from other
@@ -258,7 +265,7 @@ behind them, and say so with the error that Windows gives in that case:
 - Overlapped operations can report through an event, a completion port or a function. `AcceptEx`,
   `ConnectEx`, `TransmitFile` and the other extensions are available, except registered I/O (RIO).
 - Raw sockets are supported and see whole packets.
-- Programs based on `tokio` work.
+- Programs based on `tokio` work, and those based on `libuv`, such as Node and Bun.
 
 **`dnsapi`**
 - Asks the DNS server of the network for any kind of record (`DnsQuery_W`), over TCP when the answer
@@ -270,7 +277,7 @@ behind them, and say so with the error that Windows gives in that case:
 - Lists the cards, addresses, routes and connections, and says when they change (`NotifyAddrChange`,
   `NotifyIpInterfaceChange` and the others).
 - `GetIpNetTable` and `GetIpNetTable2` give the last 16 computers of the network that have answered.
-  `GetIpStatistics`, `GetTcpStatistics` and the others count since mi-os started. What mi-os does not
+  `GetIpStatistics`, `GetTcpStatistics` and the others count since windrost started. What windrost does not
   measure is zero.
 - `CreateIpForwardEntry`, `DeleteIpForwardEntry`, `SetIpForwardEntry` and their modern versions change
   the routes. Those of `route -p` are in the registry, where Windows has them.
@@ -285,8 +292,11 @@ behind them, and say so with the error that Windows gives in that case:
 - There is no automatic detection and no configuration scripts: `WinHttpGetProxyForUrl` finds none.
 
 **`mpr`**
-- No drive is connected to a shared folder, and none can be: `WNetGetConnection` says that each
-  drive belongs to this computer, and `WNetAddConnection` that nobody handles that path.
+- Drives are connected to the shared folders of other computers, and can be remembered. There are no
+  printers, windows to choose a folder nor packed credentials (`WNetAddConnection4`).
+  [Shared folders](#system-limitations) has the rest of the limits.
+- `netapi32` shares and lists folders, but does not say who is connected to them nor what they have open
+  (`NetSessionEnum`, `NetFileEnum`).
 
 **`crypt32`, `bcrypt` and `wintrust`**
 - Server certificates are validated against Mozilla's root certificates and those added to the `ROOT`
@@ -310,7 +320,7 @@ behind them, and say so with the error that Windows gives in that case:
   [The whole list](commands-and-certificates.md#what-is-missing) of what is missing is apart.
 - An authority with name constraints is not accepted when what is checked is another authority.
 - `CryptProtectData` uses a key stored in the user's folder. It protects an encrypted file that is
-  copied elsewhere, but not from other programs on mi-os.
+  copied elsewhere, but not from other programs on windrost.
 - `bcrypt` provides hashes, AES, RSA and elliptic curves.
 - `WinVerifyTrust` trusts a program if its signature is intact and leads to one of the authorities that
   Microsoft accepts for signing software, whose list comes from the .NET SDK, or to one added to `ROOT`. An expired certificate
@@ -318,7 +328,7 @@ behind them, and say so with the error that Windows gives in that case:
   with SHA-1 or MD5, and RSA-PSS. Signatures in a separate catalog, which is how most of the files of
   Windows are signed, are not looked at. It does not know which authorities Microsoft has stopped
   accepting only from a certain date.
-- It is the program that asks who decides what to do with the answer: mi-os opens unsigned programs
+- It is the program that asks who decides what to do with the answer: windrost opens unsigned programs
   without warning.
 
 **`ncrypt`**
@@ -334,9 +344,9 @@ behind them, and say so with the error that Windows gives in that case:
 - TLS through Schannel, only as a client.
 - Signing in with NTLM, Kerberos and Negotiate, with [sspi-rs](https://github.com/Devolutions/sspi-rs).
   It is in `sspi_rs.dll`, which is loaded the first time a program asks for one of them.
-- The program has to give the user and the password, because mi-os has none of its own to offer.
+- The program has to give the user and the password, because windrost has none of its own to offer.
 - NTLM can also check who signs in, but only against the user that the program gives. Kerberos cannot,
-  because mi-os does not belong to any domain.
+  because windrost does not belong to any domain.
 - `MakeSignature` and `VerifySignature` work with NTLM, but not with Kerberos. Acting as the user who has
   signed in (`ImpersonateSecurityContext`) is missing.
 - The Kerberos server is looked up in the DNS of the domain, or taken from the variable `SSPI_KDC_URL`,
@@ -366,7 +376,7 @@ behind them, and say so with the error that Windows gives in that case:
   Bin, and they cannot be ejected or formatted. If one is unplugged, what was open in it gives an error.
 - Bluetooth has been tested only with a made-up radio, not with a real adapter yet.
 - Bluetooth adapters have to be of the standard kind (class E0, 01, 01). Many recent ones also need a
-  file, their firmware, each time they are turned on. mi-os brings those of MediaTek for MT7902, MT7921,
+  file, their firmware, each time they are turned on. windrost brings those of MediaTek for MT7902, MT7921,
   MT7922 and MT7925, and loads them, but this has been tested only with a made-up chip. Those of Intel,
   Realtek and others that need one do not work yet.
 - Keyboards, mice, loudspeakers and headphones can be used, both those of classic Bluetooth and the
@@ -400,16 +410,16 @@ behind them, and say so with the error that Windows gives in that case:
     `31DC`).
 - No other card works: neither the other ones of MediaTek and Intel, such as the BE200, those before the
   7260 and those that say `8086:2729` or `8086:7E40`, nor those of Realtek, Qualcomm and the rest. When
-  it starts, mi-os writes which one there is, if it is inside the computer.
+  it starts, windrost writes which one there is, if it is inside the computer.
 - With these cards, the 2.4 and 5 GHz bands are used, with channels of 20 MHz and 802.11n, so it goes much
   slower than the card can. The 6 GHz band is not used, and neither are 802.11ac and 802.11ax. Those of
   MediaTek send with 20 dBm at most, and those of Intel choose it on their own. In the channels where not
-  every country lets one speak first, they only listen until they hear a network. mi-os does not check the
+  every country lets one speak first, they only listen until they hear a network. windrost does not check the
   signature of the frames that put everyone out (BIP), and ignores them.
 - If the program of the card fails, it is loaded again. If it keeps failing, after three times in a row it
-  is left alone until it is unplugged and plugged in again or, inside the computer, until mi-os starts
+  is left alone until it is unplugged and plugged in again or, inside the computer, until windrost starts
   again.
-- If a card of Intel is switched off with a switch or a key of the computer, mi-os says so when it starts
+- If a card of Intel is switched off with a switch or a key of the computer, windrost says so when it starts
   and uses it as soon as it is switched on.
 - Networks can be open or have a password, with WPA2 or WPA3. Those that use the old encryption (TKIP)
   only for what they send to everyone, as many routers do to let old devices in, can be used too: what
@@ -419,7 +429,7 @@ behind them, and say so with the error that Windows gives in that case:
   encrypt (OWE).
 - Only one card is used for the network at a time, and the cable goes first: with both, wifi can be
   turned on and into a network, but nothing goes through it.
-- mi-os stays with the access point that it chose until it loses it. It does not change to a better one
+- windrost stays with the access point that it chose until it loses it. It does not change to a better one
   of the same network while it is connected.
 - `wlanapi` lists the networks, goes in and out of them, keeps their profiles and tells what happens.
   It does not know the speed of the connection. Sharing the connection, Wi-Fi Direct and the profiles
@@ -474,13 +484,13 @@ behind them, and say so with the error that Windows gives in that case:
 
 ## 3D graphics
 
-mi-os does not use the graphics card of a real computer. The processor draws everything:
+windrost does not use the graphics card of a real computer. The processor draws everything:
 
 | API | Implementation |
 |---|---|
 | Direct3D 8, 9, 10 and 11 | [DXVK](https://github.com/doitsujin/dxvk), which translates it to Vulkan |
 | Direct3D 12 | [vkd3d-proton](https://github.com/HansKristian-Work/vkd3d-proton), which also translates it to Vulkan |
-| Vulkan 1.4 | lavapipe, from Mesa, through mi-os's own `vulkan-1.dll` |
+| Vulkan 1.4 | lavapipe, from Mesa, through windrost's own `vulkan-1.dll` |
 | OpenGL 4.6 | llvmpipe, from Mesa |
 
 In a virtual machine with virtio-gpu and Venus (QEMU on Linux), `vulkan-1.dll` uses Mesa's Venus driver
@@ -514,7 +524,7 @@ cargo xtask run target\x86_64-pc-windows-gnu\usuario\opengl.exe
   to 7 seconds. Our test program has been tried, and miro and Rustyard, which use
   `wgpu`.
 - Libraries placed next to a program, or installed with `gestor`, take priority over the included ones.
-- mi-os sets `GALLIVM_PERF=nopt`, which halves shader compilation time so that programs open sooner.
+- windrost sets `GALLIVM_PERF=nopt`, which halves shader compilation time so that programs open sooner.
   In exchange, drawing was 6 to 10% slower in the triangle tests. To favor drawing speed, run
   `set GALLIVM_PERF=` in the console before starting the program.
 - For DXVK messages, set `DXVK_LOG_LEVEL=info`. They are written to a file in the current folder. For
@@ -554,9 +564,30 @@ The [README](../README.md#application-compatibility) has the summary of results.
   it will no longer open, because that mode needs Direct3D 12. To fix it, delete
   `AppData\Roaming\Photocraft`.
 - **skim:** needs a list from another command, so use it from a shell such as `brush`: `ls | sk`.
-- **just:** add `set shell := ["brush", "-c"]` to your `justfile`, because mi-os does not include `sh`.
+- **just:** add `set shell := ["bash", "-c"]` to your `justfile`.
 - **procs and bottom:** show processes and usage, but not which program owns each network connection,
   temperatures or the activity of each disk.
+
+## Git and Bash
+
+`bash` is brush and `git` is Grit, both with changes for Windows (`terceros/`). They have been compared
+with the real ones, on Linux and with Wine, and tested in windrost.
+
+- **git:** creating, committing, branches, merges, rebase, stash, tags, worktrees, submodules, hooks,
+  and cloning, fetching and pushing to a folder and by HTTPS give the same commits as git 2.43. Some
+  messages are worded differently.
+- **git by SSH** needs `gestor install puressh`, and has not been tested. Neither have servers that
+  ask for a user and password.
+- There is no git-lfs, `gitk`, `git gui` or window for the passwords.
+- As in Git for Windows without the rights to create them, links are written as normal files with
+  where they point inside, and `git` still knows that they are links.
+- **bash:** `$PWD` and `pwd` are Windows paths (`C:\Users`), not `/c/Users`. `wait -n` and `wait -p` are
+  missing. Everything that runs with `&` has a number in `$!`, but when it is `bash` itself that runs
+  it, that number is not in `ps`.
+- **awk:** passes 277 of the 316 tests of GNU awk that the real one passes in the same conditions. It
+  lacks arrays inside arrays, `@include`, `|&` and extensions.
+- **Not included, from what Git Bash has:** `perl`, `vim`, `nano`, `openssl`, `gpg`, `zip`, `diff3`, `sdiff`,
+  `egrep`, `fgrep`, `stty` and `reset`.
 
 ## System limitations
 
@@ -578,16 +609,16 @@ The [README](../README.md#application-compatibility) has the summary of results.
   Its size is chosen [in Settings](user-guide.md#page-file) or in `PagingFiles`, in the registry, as on Windows, and
   `EnumPageFiles` says how it is. Unlike there, it can only be on `C:`, there is only one, it reaches 4095 MB at
   most, and it does not keep what was in memory when the system fails.
-- mi-os keeps using Limine's page tables and does not reclaim their memory.
+- windrost keeps using Limine's page tables and does not reclaim their memory.
 
 **Disk and files**
 - `C:` is on an IDE, SATA (AHCI), NVMe or VirtIO disk. Only the first one of each kind of controller is
-  looked at, and it has to be one that mi-os has formatted, with an MBR partition table. It handles one
+  looked at, and it has to be one that windrost has formatted, with an MBR partition table. It handles one
   request at a time, with DMA when available. On NVMe, up to eight reads of the contents of files are done at
   once, also while something is being written.
-- Writes are only let through to the partition of mi-os and to its journal, in the gap before it. This does
+- Writes are only let through to the partition of windrost and to its journal, in the gap before it. This does
   not protect the other disks from a fault in the kernel or in a driver. It has only been tested in virtual
-  machines: do not start mi-os on a computer with data that you cannot lose.
+  machines: do not start windrost on a computer with data that you cannot lose.
 - The folders that VirtualBox shares are network drives. Programs cannot be told what changes in them
   (`ReadDirectoryChangesW` gives an error), and there are no links in them.
 - There are symbolic links to files and folders, and junctions, which file listings show as links. There
@@ -595,7 +626,7 @@ The [README](../README.md#application-compatibility) has the summary of results.
   it has no hard links.
 - `C:` is NTFS 3.1, written from its public documentation and checked against ntfs-3g, not against a real Windows
   yet. Files can be over 4 GB. Permissions are not enforced, `$LogFile` is not used (what protects the disk is
-  mi-os's own journal, before the partition), compressed and encrypted files are not supported, and sparse ones can only be read.
+  windrost's own journal, before the partition), compressed and encrypted files are not supported, and sparse ones can only be read.
   Disks that an earlier version formatted stay FAT32.
 - Named pipes only connect programs on the same computer, cannot be listed, and do not support
   impersonation.
@@ -621,8 +652,25 @@ The [README](../README.md#application-compatibility) has the summary of results.
   Platform. This has only been tested on Wine, with libraries that imitate them.
 
 **Security**
-- There is a single user, who is an administrator, and no passwords. The owner and
-  the permissions of a file are not kept, so access control lists are not enforced.
+- There is a single user, who is an administrator, and no passwords.
+- The files of `C:` have an owner, permissions and an integrity level, which the kernel checks when they are
+  opened, run, renamed or deleted. They are not in the volume as Windows keeps them, but in a file of
+  the system, and only what somebody has changed is kept. Compared with Windows:
+  - What a file inherits is worked out each time. A change in a folder reaches everything inside at once, and a
+    file that is moved takes what its new folder gives.
+  - Those of the main folders (`C:\Windows`, `C:\Windows\System32`, `C:\Users`, `C:\ProgramData` and that of the
+    user) and those of the files that windrost depends on cannot be changed.
+  - A file with several names (hard links) can only be used as all of them allow, because each one inherits from
+    its own folder. On Windows, what it has is the same with any name.
+  - The programs of the system get around them, and an administrator can always make something theirs.
+  - There are no audit lists, nor rules with conditions or for a type of object. The other drives have no
+    permissions, and those of processes, events, pipes and the like cannot be changed.
+  - Another system that opens the disk does not see them.
+- The keys of the registry have an owner and permissions too, which are changed in `regedit` or with
+  `RegSetKeySecurity` and `SetNamedSecurityInfo`. A key inherits from the one above, worked out each time.
+  - Writing is checked by `regserver.exe`, which no program gets around. **Reading is only refused by the
+    library**: a program that reads the file of the registry on its own sees everything.
+  - There are no audit lists.
 - Programs do have integrity levels, as on Windows, and the kernel enforces them. The desktop and what it
   opens run at the medium level, and the high one, that of an administrator, has to be asked for with
   [User Account Control](user-guide.md#user-account-control). What a program opens inherits its level.
@@ -636,10 +684,11 @@ The [README](../README.md#application-compatibility) has the summary of results.
   - Neither of them can change the processes, named objects, pipes or windows of a program of a higher
     level, read its memory, simulate keys, listen to the keyboard of the others or change the time,
     the network, the firewall or the screen. They cannot open raw sockets either.
-- Above all of them there are only three programs of the system, which the kernel opens when they are needed.
+- Above all of them there are only four programs of the system, which the kernel opens when they are needed.
   Nobody else can change their files, open their processes or answer what they ask:
   - `keeper.exe` has [the private keys](commands-and-certificates.md#the-guardian-of-the-keys).
   - `consent.exe` asks the user whether a program can have the rights of an administrator.
+  - `services.exe` starts the services and the scheduled tasks. Only administrators can change them.
   - `regserver.exe` writes in the registry for the programs that are not administrators, only in what belongs
     to the user.
 - User Account Control:
@@ -660,6 +709,81 @@ The [README](../README.md#application-compatibility) has the summary of results.
 - Programs and libraries that allow it are loaded at a random address, which changes each time. The
   kernel is always at the same one.
 - Nobody has audited any of this. There may be ways around it.
+
+**Services and scheduled tasks**
+- `services.exe` is the service manager: services of their own or that share a process, dependencies, delayed
+  start, what is done when they fail, and the warning before shutting down.
+  - The programs that the services run have at most the rights of an administrator, also those of
+    `LocalSystem`. `LocalService` and `NetworkService` have those of any other program.
+  - Those that are a DLL are run by `svchost.exe`, with the same registry keys as in Windows: the groups of
+    `Svchost` and the `ServiceDll` and `ServiceMain` of each one. The `CoInitializeSecurityParam` and the like of
+    a group are ignored.
+  - Each one says who can use it, and `services.exe` enforces it: `sc sdshow` and `sc sdset`. It looks at it in
+    each request, and not only when the service is opened. There are no audit lists. The permissions of the manager
+    itself cannot be changed.
+  - A service can open windows on the desktop, which on Windows are not seen.
+- The task scheduler is part of it. Tasks are kept in `C:\Windows\System32\Tasks`, in the format of Windows, and
+  can be made with `schtasks` or with the objects of `taskschd.dll`.
+  - They start at a time, at startup, at logon, when they are registered, when the computer is idle, with an event
+    of the log, whose values can be passed to the program, or with a change of session. There is only one
+    session, so of those changes only locking and unlocking it happen.
+  - Each task and each folder says who can see it, run it, change it and delete it. It is changed with the
+    objects of `taskschd.dll` (`SetSecurityDescriptor`): the window does not show it.
+  - What happens to them is in the log `Microsoft-Windows-TaskScheduler/Operational`, which is their history.
+  - They open programs. They do not call COM objects, send mail or show messages. `WakeToRun` does nothing.
+  - Scripts can use the objects by name, from `Schedule.Service`, but these do not describe their types
+    (`ITypeInfo`), and the numbers of their members are not those of Windows.
+  - `mstask.dll` has the objects of before Windows Vista (`ITaskScheduler`, `ITask`, `ITaskTrigger`), but not the
+    pages of the properties: `EditWorkItem` opens the window of the tasks.
+- `mmc.exe` only has two consoles: `services.msc` and `taskschd.msc`. The one of the tasks creates them,
+  changes them, imports and exports them, makes and deletes folders and shows the history of each one.
+
+**Event log**
+- `services.exe` keeps it, in `C:\Windows\System32\winevt\Logs`. The programs use it with `advapi32` or with
+  `wevtapi`, which has XPath queries, subscriptions and bookmarks, and there are `wevtutil` and `eventcreate`.
+- The files are **not** in the format of Windows (`.evtx`), and those of Windows cannot be opened. `wevtutil epl`
+  writes them as XML, and `BackupEventLog`, as `.evt`.
+- windrost writes in it when it is turned on and off, what happens to the services and to the tasks, and when a
+  log is cleared. Almost nothing else does: the log of security has no logons or audits.
+- The events of a manifest have no text of their own, the logs of other computers cannot be read, and there is no
+  window (`eventvwr`).
+
+**Shared folders**
+- `lanman.exe` uses the folders of other computers and shares those of this one, with SMB 2 and 3. It is the
+  services `LanmanWorkstation` and `LanmanServer`. The folders have a letter, or are named with
+  `\\computer\folder`, and programs can be opened from them.
+- The other computer is reached by its address, or by a name that the DNS or NetBIOS knows. Computers are not
+  found by themselves (WS-Discovery, mDNS), nor does this one announce its name.
+- Nothing is sent to another computer without having said which user and password to use.
+- To share, there has to be a password (`net user usuario password`). The first shared folder adds a rule to the
+  firewall, only for the computers that are near. Whoever
+  comes in has the rights of an ordinary program. There are no `C$` or `ADMIN$`, a limit of users, printers, nor a
+  list of who is connected.
+- When another computer deletes a file, an empty hidden folder, `.smb-deleted`, can stay in the shared one.
+- A remembered drive appears as disconnected after a restart, until it is used. It needs the password to have
+  been kept with `/savecred`.
+- It has been tested against itself and against Samba, never against a real Windows.
+
+**Windows drivers**
+- The kernel loads 64-bit `.sys` files: a service of kind `kernel` or `filesys`, with `sc create name type= kernel`,
+  `CreateService` or `NtLoadDriver`. Those with `boot`, `system` or `auto` start are loaded when windrost starts,
+  before the other services.
+- They have some 420 functions of `ntoskrnl.exe`, those that Microsoft documents for a driver that is only software:
+  devices and requests, also in layers, cancellation, events and the other waits, timers, DPC, threads, memory, files, the
+  registry, texts and exceptions. The programs use them with `CreateFile`, `ReadFile`, `WriteFile` and
+  `DeviceIoControl`, also asynchronously.
+- **None of a device works.** There is no Plug and Play, `INF` files, interrupts, DMA, ports, KMDF (`wdf01000`),
+  minifilters (`fltmgr`), network (`ndis`) or display drivers.
+- One that asks for a function that is not there is not loaded, and the kernel says which on the console. So
+  antivirus, anti-cheat and virtualization drivers do not load.
+- The memory of a program that is given to a driver is copied when the request starts and ends: neither sees what
+  the other changes in between. A driver cannot put its memory in a program.
+- A driver that is a file system or a disk is loaded, but windrost does not use what is in it. The requests of a file
+  system (`FSCTL_*`) do not reach the drivers.
+- Neither the signature is checked nor the order of the groups followed. What `DbgPrint` says goes to the
+  serial port. The local time of the kernel is UTC.
+- **A driver can do anything, and one that fails stops the system**, which says which one it was. If it starts with the
+  computer, it will do so each time, and there is no safe mode: only load those that you trust.
 
 **Consoles**
 - Console windows have no menu of their own and a fixed font size.

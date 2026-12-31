@@ -1,6 +1,7 @@
 //! Objects that a process accesses through a handle (`HANDLE`).
 
 use crate::console::{Pseudo, Shared};
+use crate::driver::io::DeviceHandle;
 use crate::drm;
 use crate::fs::OpenFile;
 use crate::gpu;
@@ -8,7 +9,7 @@ use crate::job;
 use crate::net::{Afd, Socket};
 use crate::pe::Image;
 use crate::pipe::PipeEnd;
-use crate::port::Port;
+use crate::port::{Port, WaitPacket};
 use crate::process::{Process, UserThread};
 use crate::section::Section;
 use crate::security::{self, Token};
@@ -38,6 +39,8 @@ pub enum Object {
     /// The pipe folder, from which unnamed ones are created.
     PipeFolder,
     File(Arc<OpenFile>),
+    /// A device of a loaded driver.
+    Device(Arc<DeviceHandle>),
     /// An already validated executable, ready to be mapped.
     Image(Arc<Image>),
     /// Memory that can be shared.
@@ -52,6 +55,7 @@ pub enum Object {
     /// The network driver, which is asked for waits on sockets.
     Afd(Arc<Afd>),
     Port(Arc<Port>),
+    WaitPacket(Arc<WaitPacket>),
     /// The message queue of a thread, to wait on it.
     Messages(Arc<Signal>),
     Job(Arc<job::Handle>),
@@ -71,6 +75,7 @@ impl Object {
         Ok(match self {
             Self::ConsoleInput(console) => Waitable::ConsoleInput(console.clone()),
             Self::Pipe(pipe) if pipe.is_asynchronous() => Waitable::Event(pipe.done().clone()),
+            Self::Device(device) => Waitable::Event(device.file().done.clone()),
             Self::File(file) if let Some(event) = file.changed() => Waitable::Event(event),
             Self::File(_) | Self::ConsoleOutput(_) | Self::Null | Self::Pipe(_) | Self::Afd(_) => {
                 Waitable::Always
@@ -85,6 +90,7 @@ impl Object {
             | Self::Gpu(_)
             | Self::GpuMemory(_)
             | Self::Drm(_)
+            | Self::WaitPacket(_)
             | Self::PseudoConsole(_) => {
                 return Err(Status::OBJECT_TYPE_MISMATCH);
             }
@@ -107,6 +113,36 @@ impl Object {
             Self::Mutant(mutant) => Arc::strong_count(mutant) > 1,
             Self::Semaphore(semaphore) => Arc::strong_count(semaphore) > 1,
             Self::Timer(timer) => Arc::strong_count(timer) > 1,
+            _ => false,
+        }
+    }
+
+    /// Whether they are the very same thing, reached through two handles.
+    pub fn is_same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::ConsoleInput(a), Self::ConsoleInput(b))
+            | (Self::ConsoleOutput(a), Self::ConsoleOutput(b)) => a == b,
+            (Self::PseudoConsole(a), Self::PseudoConsole(b)) => Arc::ptr_eq(a, b),
+            (Self::Null, Self::Null) | (Self::PipeFolder, Self::PipeFolder) => true,
+            (Self::Pipe(a), Self::Pipe(b)) => Arc::ptr_eq(a, b),
+            (Self::File(a), Self::File(b)) => Arc::ptr_eq(a, b),
+            (Self::Image(a), Self::Image(b)) => Arc::ptr_eq(a, b),
+            (Self::Section(a), Self::Section(b)) => Arc::ptr_eq(a, b),
+            (Self::Event(a), Self::Event(b)) => Arc::ptr_eq(a, b),
+            (Self::Mutant(a), Self::Mutant(b)) => Arc::ptr_eq(a, b),
+            (Self::Semaphore(a), Self::Semaphore(b)) => Arc::ptr_eq(a, b),
+            (Self::Timer(a), Self::Timer(b)) => Arc::ptr_eq(a, b),
+            (Self::Thread(a), Self::Thread(b)) => Arc::ptr_eq(a, b),
+            (Self::Process(a), Self::Process(b)) => Arc::ptr_eq(a, b),
+            (Self::Socket(a), Self::Socket(b)) => Arc::ptr_eq(a, b),
+            (Self::Afd(a), Self::Afd(b)) => Arc::ptr_eq(a, b),
+            (Self::Port(a), Self::Port(b)) => Arc::ptr_eq(a, b),
+            (Self::WaitPacket(a), Self::WaitPacket(b)) => Arc::ptr_eq(a, b),
+            (Self::Messages(a), Self::Messages(b)) => Arc::ptr_eq(a, b),
+            (Self::Job(a), Self::Job(b)) => Arc::ptr_eq(a, b),
+            (Self::Token(a), Self::Token(b)) => Arc::ptr_eq(a, b),
+            (Self::Sound(a), Self::Sound(b)) => Arc::ptr_eq(a, b),
+            (Self::Recording(a), Self::Recording(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }

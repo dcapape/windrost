@@ -1,5 +1,5 @@
 //! `cargo xtask measure`: boots a temporary machine several times that measures how fast
-//! mi-os goes, and summarises what comes out. The machine is usually doing other things, so
+//! windrost goes, and summarises what comes out. The machine is usually doing other things, so
 //! what matters is the central value and how much they vary.
 
 use crate::{

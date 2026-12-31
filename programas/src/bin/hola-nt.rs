@@ -1,5 +1,5 @@
 //! "Hello world" with the native API: it only imports `ntdll.dll`, and works the same on Windows
-//! and on mi-os.
+//! and on windrost.
 
 #![no_std]
 #![no_main]

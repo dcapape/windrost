@@ -1,4 +1,4 @@
-//! Services of Windows that mi-os does not have. Programs ask for them in their file, and would not
+//! Services of Windows that windrost does not have. Programs ask for them in their file, and would not
 //! start without their DLLs, but they know how to do without them if they are told so.
 
 use crate::{Bool, INVALID_HANDLE, error, fail};
@@ -27,32 +27,9 @@ macro_rules! refuses {
 const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
 const E_HANDLE: i32 = 0x8007_0006_u32 as i32;
 
-// --- `wevtapi`: the Windows event log ---
-
-const CHANNEL_NOT_FOUND: u32 = 15007;
-const PUBLISHER_NOT_FOUND: u32 = 15002;
-
-refuses! {
-    CHANNEL_NOT_FOUND => u64 { EvtQuery EvtSubscribe EvtOpenLog EvtOpenChannelConfig }
-    PUBLISHER_NOT_FOUND => u64 { EvtOpenPublisherMetadata }
-    error::NOT_SUPPORTED => u64 {
-        EvtCreateRenderContext EvtCreateBookmark EvtOpenSession EvtOpenChannelEnum
-        EvtOpenPublisherEnum
-    }
-    error::INVALID_HANDLE => u64 { EvtOpenEventMetadataEnum EvtNextEventMetadata }
-    error::INVALID_HANDLE => Bool {
-        EvtClose EvtCancel EvtNext EvtSeek EvtRender EvtFormatMessage EvtUpdateBookmark
-        EvtGetPublisherMetadataProperty EvtGetEventMetadataProperty EvtGetObjectArraySize
-        EvtGetObjectArrayProperty EvtGetChannelConfigProperty EvtSetChannelConfigProperty
-        EvtSaveChannelConfig EvtNextChannelPath EvtNextPublisherId EvtGetLogInfo EvtGetQueryInfo
-        EvtGetEventInfo
-    }
-    CHANNEL_NOT_FOUND => Bool { EvtClearLog EvtExportLog EvtArchiveExportedLog }
-}
+// --- `tdh`: the meaning of the events that others record ---
 
 answers! {
-    error::NOT_FOUND => u32 { EvtGetExtendedStatus }
-    // `tdh`: the meaning of the events that others record.
     error::NOT_FOUND => u32 {
         TdhGetEventInformation TdhGetEventMapInformation TdhGetProperty TdhGetPropertySize
         TdhFormatProperty TdhEnumerateProviders TdhGetManifestEventInformation

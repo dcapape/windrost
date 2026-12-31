@@ -1,4 +1,4 @@
-//! mi-os `dwmapi.dll`. In Windows it talks to the desktop compositor, which provides the frames
+//! windrost `dwmapi.dll`. In Windows it talks to the desktop compositor, which provides the frames
 //! with shadows, the transparencies and the dark mode of the title bar. Here the windows are
 //! composed by the kernel, which has none of that: it answers like a Windows 7 with composition
 //! turned off, and the program keeps the ordinary frame.

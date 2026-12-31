@@ -1,6 +1,6 @@
 /*
- * What goes between the kernel of mi-os and the graphics driver, which is a separate file. The
- * same is in kernel/src/driver.rs: change both, and the version.
+ * What goes between the kernel of windrost and the graphics driver, which is a separate file. The
+ * same is in kernel/src/radeon.rs: change both, and the version.
  */
 #ifndef MIOS_HOST_H
 #define MIOS_HOST_H

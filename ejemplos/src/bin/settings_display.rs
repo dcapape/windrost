@@ -108,7 +108,7 @@ fn free() -> [i32; 4] {
     area
 }
 
-/// Reads or writes the colors, with functions that only the `user32.dll` of mi-os has.
+/// Reads or writes the colors, with functions that only the `user32.dll` of windrost has.
 fn exchange(name: &CStr, colors: &mut Colors) {
     unsafe {
         let module = GetModuleHandleA(c"user32.dll".as_ptr());
@@ -219,7 +219,7 @@ fn asks(wanted: bool) -> bool {
         // All at once: between one look and the next it may have become another page.
         let all = controls();
         let has = |name| all.iter().any(|(_, text)| text == name);
-        has("Tarjeta gráfica") && has("mi-os") && has("Deshacer") == wanted
+        has("Tarjeta gráfica") && has("windrost") && has("Deshacer") == wanted
     })
 }
 

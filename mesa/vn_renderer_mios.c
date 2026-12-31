@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: MIT
  *
- * The part of Venus that talks to the kernel of mi-os. It takes the place of vn_renderer_virtgpu.c, which
+ * The part of Venus that talks to the kernel of windrost. It takes the place of vn_renderer_virtgpu.c, which
  * is for Linux, and follows the shape of vn_renderer_vtest.c:
  *
  * Copyright 2019 Google LLC
@@ -663,7 +663,7 @@ vn_renderer_create_mios(struct vn_instance *instance,
    *renderer = &mios->base;
 
    if (VN_DEBUG(INIT))
-      vn_log(mios->instance, "mi-os backend initialized");
+      vn_log(mios->instance, "windrost backend initialized");
 
    return VK_SUCCESS;
 }

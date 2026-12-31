@@ -355,7 +355,7 @@ diff --git a/src/amd/vulkan/radv_wsi.c b/src/amd/vulkan/radv_wsi.c
     const struct radv_instance *instance = radv_physical_device_instance(pdev);
  
 +#ifdef _WIN32
-+   /* The windows of mi-os only take images that the processor can read. With DXGI it would start
++   /* The windows of windrost only take images that the processor can read. With DXGI it would start
 +    * again: it is that of DXVK, which draws with this. */
 +   const bool sw_device = true;
 +#else
@@ -401,7 +401,7 @@ diff --git a/src/util/libsync.h b/src/util/libsync.h
  #define _LIBSYNC_H
  
 +#ifdef _WIN32
-+/* That of mi-os, in its libdrm. */
++/* That of windrost, in its libdrm. */
 +#include_next <libsync.h>
 +#else
  #include <assert.h>

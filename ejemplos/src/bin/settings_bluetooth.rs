@@ -61,7 +61,7 @@ fn start_pairing(device: &str) {
 
 fn test() -> Result {
     let mut child = open("bluetooth", DEVICES)?;
-    see("detectable", || after("Detectable como", 1).1 == "MI-OS");
+    see("detectable", || after("Detectable como", 1).1 == "WINDROST");
     start_pairing(KEYBOARD);
     see("número", || after("Número", 1).1 == "246810");
     println!("foto del número.");

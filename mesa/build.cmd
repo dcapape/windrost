@@ -1,5 +1,5 @@
 @echo off
-rem Builds the Vulkan drivers of Mesa for mi-os: Venus, that of virtual machines (vulkan_virtio.dll in
+rem Builds the Vulkan drivers of Mesa for windrost: Venus, that of virtual machines (vulkan_virtio.dll in
 rem the folder venus), and RADV, that of AMD cards (vulkan_radeon.dll in the folder radv).
 rem   mesa\build.cmd <folder for the results> [folder for the tools and the code]
 rem It needs git and Python. The compiler and the rest are downloaded to the second folder, which is

@@ -1,5 +1,5 @@
 //! The shortcuts of the Start menu. They are also written by `xtask`, for the programs that come
-//! with mi-os.
+//! with windrost.
 
 use alloc::vec::Vec;
 

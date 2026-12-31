@@ -1,5 +1,5 @@
-//! The list of mi-os time zones. It comes from this Windows, which keeps it up to date, and
-//! is not stored in the repository. The first is the one in use now, which will be mi-os's
+//! The list of windrost time zones. It comes from this Windows, which keeps it up to date, and
+//! is not stored in the repository. The first is the one in use now, which will be windrost's
 //! until another is chosen. `comun/src/zone.rs` explains the format.
 
 use crate::Result;

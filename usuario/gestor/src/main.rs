@@ -14,8 +14,10 @@ mod http;
 mod icons;
 mod json;
 mod link;
+mod listing;
 mod net;
 mod pe;
+mod rustyard;
 mod shortcut;
 mod store;
 mod system;
@@ -47,10 +49,13 @@ type Result<T = ()> = core::result::Result<T, Error>;
 
 comun::runtime!();
 
+/// The exit code of `apply` if the app is open, as Windows numbers it.
+const IS_OPEN: u32 = 32;
+
 const USAGE: &str = "\
 Uso: gestor <orden>\r
 \r
-  list [texto]             apps del catálogo, o las que contengan ese texto\r
+  list [texto]             apps que se pueden instalar, o las que contengan ese texto\r
   info <app>               de dónde sale y qué versión hay\r
   install <app>...         baja la última versión; con app@versión, esa\r
   run <app> [...]          la ejecuta, y la instala antes si hace falta\r
@@ -117,12 +122,15 @@ extern "system" fn inicio() -> ! {
 fn run(order: &str, rest: &str) -> Result<u32> {
     let names: Vec<&str> = rest.split_whitespace().collect();
     let changes = match order {
-        "install" | "instalar" | "remove" | "quitar" => !names.is_empty(),
+        "install" | "instalar" | "remove" | "quitar" | "apply" => !names.is_empty(),
         "update" | "actualizar" => !all_installed().is_empty(),
         _ => false,
     };
     if changes && store::needs_permission() {
         return system::run_as_administrator(&alloc::format!("{order} {rest}"));
+    }
+    if !store::needs_permission() {
+        store::recover();
     }
     match (order, &names[..]) {
         // The Spanish names still work: the desktop and its users already have them.
@@ -139,7 +147,7 @@ fn run(order: &str, rest: &str) -> Result<u32> {
             })?;
         }
         ("run" | "ejecutar", [name, ..]) => {
-            let app = find(name)?;
+            let app = find_installed(name).map_or_else(|| find(name), Ok)?;
             if app.library.is_some() {
                 let kind = if app.is_font() {
                     "una letra"
@@ -165,18 +173,32 @@ fn run(order: &str, rest: &str) -> Result<u32> {
         }
         ("outdated" | "novedades", []) => news()?,
         ("update" | "actualizar", _) => update(&names)?,
-        ("remove" | "quitar", [_, ..]) => each(&names, |name| {
+        // These two are for Windrost Update.
+        ("pending", []) => pending()?,
+        ("apply", [name]) => {
             let app = find(name)?;
+            if store::installed(&app).is_none() {
+                return Err(alloc::format!("{} no está instalada", app.id).into());
+            }
+            // It is known before downloading it.
+            if store::is_open(&app) {
+                return Ok(IS_OPEN);
+            }
+            install(&Client::new()?, &app, None)?;
+        }
+        ("remove" | "quitar", [_, ..]) => each(&names, |name| {
+            let app = find_installed(name).map_or_else(|| find(name), Ok)?;
             if !system::exists(&store::folder(&app)) {
                 return Err(alloc::format!("{} no está instalada", app.id).into());
             }
+            let _turn = store::turn()?;
             store::remove(&app)?;
             commands::withdraw(&app)?;
             say!("{}: quitada", app.id);
             Ok(())
         })?,
         ("check" | "revisar", [name]) => {
-            let app = find(name)?;
+            let app = find_installed(name).map_or_else(|| find(name), Ok)?;
             let installed = store::installed(&app)
                 .ok_or_else(|| alloc::format!("{} no está instalada", app.id))?;
             if app.is_font() {
@@ -209,9 +231,26 @@ fn each(names: &[&str], mut action: impl FnMut(&str) -> Result) -> Result {
 }
 
 fn find(name: &str) -> Result<App> {
-    let missing =
-        || alloc::format!("{name} no está en el catálogo; «gestor list» muestra lo que hay").into();
-    catalog::find(name).ok_or_else(missing)
+    if let Some(app) = catalog::find(name).or_else(|| listing::find(name)) {
+        return Ok(app);
+    }
+    let name = name.to_ascii_lowercase();
+    Err(match listing::withdrawn(&name, None) {
+        Some(reason) => alloc::format!("Rustyard la ha retirado: {reason}"),
+        None if find_installed(&name).is_some() => "ya no está en la lista de Rustyard".into(),
+        None => alloc::format!("{name} no está en el catálogo; «gestor list» muestra lo que hay"),
+    }
+    .into())
+}
+
+/// Finds an app that is installed, for which no network is needed.
+fn find_installed(name: &str) -> Option<App> {
+    let same = |other: &str| other.eq_ignore_ascii_case(name);
+    let is_it = |app: &App| {
+        let program = app.program.unwrap_or_default();
+        same(app.id) || same(program) || same(program.trim_end_matches(".exe"))
+    };
+    catalog::find(name).or_else(|| listing::installed().find(is_it))
 }
 
 /// The apps that contain that text.
@@ -220,7 +259,7 @@ fn list(text: &str) {
     let mut group = "";
     let mut count = 0;
     let mut absent = false;
-    for app in catalog::apps() {
+    for app in catalog::apps().chain(listing::apps()) {
         let everything = alloc::format!("{} {} {}", app.id, app.group, app.purpose);
         if !everything.to_lowercase().contains(&text) {
             continue;
@@ -272,9 +311,10 @@ struct Asset {
 
 /// The latest version of an app or, if it publishes none, the last change to what is downloaded.
 fn latest(client: &Client, app: &App) -> Result<String> {
-    match app.is_source() {
-        true => client.latest_change(app.repository, app.asset),
-        false => client.latest(app.repository),
+    match app.listed {
+        Some(listed) => Ok(listed.version.into()),
+        None if app.is_source() => client.latest_change(app.repository, app.asset),
+        None => client.latest(app.repository),
     }
 }
 
@@ -333,6 +373,21 @@ fn release(client: &Client, app: &App, version: Option<&str>) -> Result<Release>
         }
         None => latest(client, app)?,
     };
+    if let Some(listed) = app.listed.filter(|listed| listed.version == version) {
+        return Ok(Release {
+            version,
+            date: listed.date.into(),
+            asset: Asset {
+                name: listed.file.into(),
+                url: listed.url.into(),
+                size: listed.size,
+                hash: listed.hash.map(str::to_string),
+            },
+        });
+    }
+    if let Some(reason) = listing::withdrawn(app.id, Some(&version)) {
+        return Err(alloc::format!("Rustyard ha retirado esa versión: {reason}").into());
+    }
     if let Some(known) = store::remembered(app, &version) {
         return Ok(known);
     }
@@ -429,6 +484,9 @@ fn megabytes(size: usize) -> String {
     alloc::format!("{},{} MB", tenths / 10, tenths % 10)
 }
 
+/// What Rustyard also says of these before installing them.
+const NEW: &str = "es un proyecto nuevo, que aún usa poca gente";
+
 fn information(name: &str) -> Result {
     let app = find(name)?;
     say!("{}: {}", app.id, app.purpose);
@@ -451,6 +509,9 @@ fn information(name: &str) -> Result {
             say!("  {kind}   {hash}");
         }
         None => say!("  Instalada: no"),
+    }
+    if app.listed.is_some_and(|listed| listed.is_new) {
+        say!("  Aviso:     {NEW}");
     }
     let last = release(&Client::new()?, &app, None)?;
     match last.date.split('T').next().unwrap_or_default() {
@@ -499,6 +560,10 @@ fn put(client: &Client, app: &App, release: &Release) -> Result<Installed> {
     check_space(&root, asset.size)?;
 
     print!("{} {version}: bajando {}", app.id, megabytes(asset.size));
+    if app.listed.is_some_and(|listed| listed.is_new) {
+        say!("");
+        print!("  Aviso: {NEW}. Bajando");
+    }
     let domain = app.elsewhere.map(|place| place.domain);
     let data = client.download(&asset.url, asset.size, domain)?;
     let hash = digest(app, &data);
@@ -516,14 +581,18 @@ fn put(client: &Client, app: &App, release: &Release) -> Result<Installed> {
         None => say!("  Aviso: GitHub no publica el SHA-256 de este archivo"),
     }
 
+    let _turn = store::turn()?;
+    let before = match store::installed(app) {
+        Some(installed) => listing::as_installed(app, &installed),
+        None => *app,
+    };
     // It is prepared separately, so as not to lose the previous version if something fails.
     let folder = store::folder(app);
     let new = alloc::format!("{folder}.nueva");
     system::delete_folder_if_exists(&new)?;
     let prepared = unpack(app, asset, data, &new).and_then(|program| {
         store::record(app, &new, version, &asset.name, &hash, &program)?;
-        store::remove(app)?;
-        system::rename(&new, &folder)
+        store::replace(app, &new)
     });
     if let Err(error) = prepared {
         let _ = system::delete_folder_if_exists(&new);
@@ -531,7 +600,8 @@ fn put(client: &Client, app: &App, release: &Release) -> Result<Installed> {
     }
     say!("  Instalada en {folder}");
     let installed = store::installed(app).ok_or("la instalación no ha quedado bien")?;
-    commands::withdraw(app)?;
+    commands::withdraw(&before)?;
+    let app = &listing::as_installed(app, &installed);
     commands::publish(app, &installed)?;
     if app.is_font() {
         say!("  La usarán los programas que se abran desde ahora");
@@ -623,7 +693,7 @@ fn unpack(app: &App, asset: &Asset, data: Vec<u8>, folder: &str) -> Result<Strin
         name.to_string()
     };
     // One that has the version in its name is always installed with the same one.
-    let program = match app.published.is_some() {
+    let program = match app.published.is_some() || app.listed.is_some_and(|app| app.is_named) {
         true => {
             let fixed = commands::beside(&program, name);
             let [from, to] = [&program, &fixed].map(|path| alloc::format!("{folder}\\{path}"));
@@ -643,10 +713,14 @@ fn unpack(app: &App, asset: &Asset, data: Vec<u8>, folder: &str) -> Result<Strin
 /// From what is in a ZIP, a 7z or a tar (path, whether it is a folder and its size), says which one
 /// is the program and which files have to be extracted. It already creates the folders.
 fn select(app: &App, items: Vec<(&str, bool, usize)>, folder: &str) -> Result<(String, Vec<bool>)> {
-    let main = items
-        .iter()
-        .find(|(path, is_folder, _)| !is_folder && app.is_main(path));
-    let &(main, ..) = main.ok_or_else(|| {
+    let mut files = items.iter().filter(|item| !item.1).map(|item| item.0);
+    let main = match app.listed {
+        Some(listed) => {
+            rustyard::main_program(app.program.unwrap_or_default(), listed.is_named, files)
+        }
+        None => files.find(|path| app.is_main(path)),
+    };
+    let main = main.ok_or_else(|| {
         let name = app.published.or(app.program.ok()).unwrap_or_default();
         alloc::format!("lo bajado no trae {name}")
     })?;
@@ -760,7 +834,8 @@ fn review(app: &App, program: &[u8], everything: bool) {
 
 fn all_installed() -> Vec<(App, Installed)> {
     let installed = |app| Some((app, store::installed(&app)?));
-    catalog::apps().filter_map(installed).collect()
+    let apps = catalog::apps().chain(listing::installed());
+    apps.filter_map(installed).collect()
 }
 
 fn news() -> Result {
@@ -771,10 +846,46 @@ fn news() -> Result {
     }
     let client = Client::new()?;
     for (app, current) in installed {
-        match latest(&client, &app) {
+        if let Some(reason) = listing::withdrawn(app.id, Some(&current.version)) {
+            say!("{}: Rustyard ha retirado la que tienes: {reason}", app.id);
+            continue;
+        }
+        match find(app.id).and_then(|app| latest(&client, &app)) {
             Ok(last) if last == current.version => say!("{}: {last}, al día", app.id),
             Ok(last) => say!("{}: {} -> {last}", app.id, current.version),
             Err(error) => say!("{}: {}", app.id, error.0),
+        }
+    }
+    Ok(())
+}
+
+/// How the installed apps are, for another program: a line for each one, with its fields separated by
+/// tabs. The ones up to date start with `=`, the ones with a new version with `+` and those that
+/// have a problem with `!`.
+fn pending() -> Result {
+    let installed = all_installed();
+    if installed.is_empty() {
+        return Ok(());
+    }
+    let client = Client::new()?;
+    for (app, current) in installed {
+        if let Some(reason) = listing::withdrawn(app.id, Some(&current.version)) {
+            say!("!\t{}\tRustyard ha retirado esta versión: {reason}", app.id);
+            continue;
+        }
+        let last = find(app.id).and_then(|app| Ok((latest(&client, &app)?, app)));
+        match last {
+            Ok((last, _)) if last == current.version => say!("=\t{}\t{last}", app.id),
+            Ok((last, app)) => {
+                // The size and the date are only to be shown.
+                let (size, date) = match release(&client, &app, Some(&last)) {
+                    Ok(release) => (release.asset.size, release.date),
+                    Err(_) => (0, String::new()),
+                };
+                let from = current.version;
+                say!("+\t{}\t{from}\t{last}\t{size}\t{date}", app.id);
+            }
+            Err(error) => say!("!\t{}\t{}", app.id, error.0),
         }
     }
     Ok(())

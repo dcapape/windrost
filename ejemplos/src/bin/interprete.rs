@@ -1,4 +1,4 @@
-//! Test of `cmd /c`: the same lines in the `cmd` of Windows and in that of mi-os. Error messages
+//! Test of `cmd /c`: the same lines in the `cmd` of Windows and in that of windrost. Error messages
 //! depend on the language, so all that counts is whether there are any.
 
 use std::io::{Read, Write};
@@ -744,7 +744,7 @@ const CALLS: &[&str] = &[
 
 fn show(call: &str, folder: &Path, input: &str) {
     let place = folder.display().to_string();
-    // With the full path: the `cmd` of mi-os may be next to this test, and on Windows its own must
+    // With the full path: the `cmd` of windrost may be next to this test, and on Windows its own must
     // be measured. `INTERPRETE` allows testing another one.
     let program = env::var("INTERPRETE");
     let program = program.unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".to_owned());

@@ -167,22 +167,6 @@ pub unsafe extern "system" fn NetApiBufferFree(block: *mut u8) -> u32 {
     0
 }
 
-/// The folders shared with other machines: there is nobody to share them.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn NetShareEnum(
-    _server: *const u16,
-    _level: u32,
-    target: *mut *mut u8,
-    _preferred: u32,
-    read: *mut u32,
-    total: *mut u32,
-    _resume: *mut u32,
-) -> u32 {
-    const SERVER_NOT_STARTED: u32 = 2114;
-    unsafe { (*target, *read, *total) = (ptr::null_mut(), 0, 0) };
-    SERVER_NOT_STARTED
-}
-
 /// What the machine is in: a workgroup, and not the domain of a company.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NetGetJoinInformation(
@@ -203,7 +187,7 @@ pub unsafe extern "system" fn NetGetJoinInformation(
     0
 }
 
-const WORKGROUP: &str = "WORKGROUP";
+pub const WORKGROUP: &str = "WORKGROUP";
 
 /// Microsoft accounts of a company: there are none.
 #[unsafe(no_mangle)]
@@ -330,10 +314,9 @@ net_answers! {
     // User groups and password rules.
     2220 => { NetLocalGroupGetInfo NetGroupGetInfo NetLocalGroupGetMembers }
     error::NOT_SUPPORTED => {
-        NetUserChangePassword NetUserModalsGet NetUserModalsSet NetUserSetInfo NetUserAdd
-        NetUserDel NetGroupEnum NetLocalGroupEnum NetUserGetLocalGroups NetServerEnum
-        NetValidatePasswordPolicy NetShareAdd NetShareDel NetShareGetInfo NetUseAdd
-        NetWkstaUserEnum NetSessionEnum NetServerGetInfo NetStatisticsGet Netbios
+        NetUserChangePassword NetUserModalsGet NetUserModalsSet NetUserAdd
+        NetUserDel NetGroupEnum NetLocalGroupEnum NetUserGetLocalGroups
+        NetValidatePasswordPolicy NetWkstaUserEnum NetSessionEnum NetStatisticsGet Netbios
         // Web folders.
         DavFlushFile DavGetExtendedError DavGetHTTPFromUNCPath DavGetUNCFromHTTPPath
     }

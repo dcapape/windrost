@@ -1,5 +1,5 @@
 //! The stores of the system: the user's and the machine's. They are in the registry, where Windows
-//! has them and in its format. Mozilla's roots, which are the ones of mi-os, are inside this DLL and
+//! has them and in its format. Mozilla's roots, which are the ones of windrost, are inside this DLL and
 //! nobody can remove them.
 
 use crate::bcrypt::keeper;
@@ -341,7 +341,7 @@ pub fn root_of(flags: u32) -> Option<u64> {
 }
 
 /// `None` if it was asked to delete it, and it is done. With `only_registry`, what the machine or
-/// mi-os add does not go inside.
+/// windrost add does not go inside.
 pub fn open(name: &str, flags: u32, only_registry: bool) -> Result<Option<Arc<Store>>> {
     const FILE_EXISTS: u32 = 80;
     if name.is_empty() {
@@ -349,7 +349,7 @@ pub fn open(name: &str, flags: u32, only_registry: bool) -> Result<Option<Arc<St
     }
     let read_only = flags & flag::READ_ONLY != 0;
     let Some(root) = root_of(flags) else {
-        // Those of the services, of the domain or of its rules. mi-os has nothing like that.
+        // Those of the services, of the domain or of its rules. windrost has nothing like that.
         return match flags & (flag::DELETE | flag::CREATE_NEW) {
             0 if is_usual(name) => Ok(Some(Store::joined(Vec::new(), true))),
             0 => Err(error::FILE_NOT_FOUND),

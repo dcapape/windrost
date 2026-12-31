@@ -16,6 +16,7 @@ mod exception;
 mod firmware;
 mod fs;
 mod gpu;
+mod helper;
 mod host;
 mod i2c;
 mod information;
@@ -36,12 +37,15 @@ mod pointer;
 mod port;
 mod power;
 mod process;
+mod radeon;
+mod redirector;
 mod report;
 mod scheduler;
 mod second;
 mod section;
 mod security;
 mod serial;
+mod shared_page;
 mod sound;
 mod stack;
 mod stress;
@@ -77,10 +81,10 @@ extern "C" fn kmain() -> ! {
     match limine::framebuffer() {
         Some(fb) => {
             console::init(fb);
-            println!("mi-os {}", env!("CARGO_PKG_VERSION"));
+            println!("windrost {}", env!("CARGO_PKG_VERSION"));
             println!("Pantalla: {}x{}, {} bpp", fb.width, fb.height, fb.bpp);
         }
-        None => println!("mi-os: sin framebuffer: solo hay salida por el puerto serie"),
+        None => println!("windrost: sin framebuffer: solo hay salida por el puerto serie"),
     }
 
     report::step("memoria");
@@ -113,6 +117,7 @@ extern "C" fn kmain() -> ! {
         1 => println!("Procesadores: 1"),
         count => println!("Procesadores: {count}, todos en marcha"),
     }
+    shared_page::init().expect("sin memoria para la página compartida");
     report::step("teclado y ratón PS/2");
     desktop::init().expect("sin memoria para el escritorio");
     input::init().expect("sin memoria para la entrada");
@@ -164,7 +169,7 @@ extern "C" fn kmain() -> ! {
         Ok(false) => println!("GPU: no hay"),
         Err(_) => println!("GPU: no hay memoria"),
     }
-    driver::init();
+    radeon::init();
     report::step("sonido");
     match sound::init() {
         Ok(Some(name)) => println!("Sonido: {name}"),
@@ -208,6 +213,13 @@ extern "C" fn kmain() -> ! {
             if start.is_err() {
                 net::go_on();
             }
+            // The services and the scheduled tasks that start on their own. Without it, whoever
+            // needs one opens it.
+            _ = process::start_service(comun::keeper::MANAGER_INDEX);
+            if is_installed(UPDATES) {
+                // Without memory for it, the apps stay as they are.
+                _ = scheduler::spawn("actualizaciones", scheduler::NORMAL, keep_updates);
+            }
             if is_installed(DESKTOP) {
                 keep_desktop();
             }
@@ -240,7 +252,7 @@ extern "C" fn kmain() -> ! {
 const DEFAULT_PROGRAMS: &str = r"C:\Pruebas\hola-nt.exe;C:\Pruebas\hola.exe";
 /// What is opened at power-on if nothing else is requested. `gestor.exe` installs it.
 const SHELL: &str = r"C:\Program Files\Gestor\brush\brush.exe";
-/// And before it, the desktop, which comes with mi-os.
+/// And before it, the desktop, which comes with windrost.
 const DESKTOP: &str = r"C:\Windows\RustShell\rust-shell.exe";
 
 /// It uses the address that has been chosen for the card, if there is one.
@@ -265,6 +277,27 @@ fn start_page_file() {
 
 /// It sets the time over the network, if the user has asked for it.
 const CLOCK: &str = r"C:\Windows\System32\w32tm.exe";
+
+/// It looks for new versions of the apps, and installs them if the user wants. This is its service,
+/// and the user opens its window.
+const UPDATES: &str = r"C:\Windows\System32\windrost-update.exe";
+
+/// Opens the service again if it closes, except right after opening: it would do so again.
+fn keep_updates() {
+    const TOO_SOON: u64 = 10 * scheduler::TICKS_PER_SECOND;
+    loop {
+        let start = scheduler::ticks();
+        let result = process::run(UPDATES, "/servicio", false, integrity::HIGH);
+        // It is one of the programs that are closed.
+        if power::is_ending() {
+            return;
+        }
+        if scheduler::ticks() < start + TOO_SOON {
+            println!("Windrost Update: el servicio no se queda abierto: {result:x?}");
+            return;
+        }
+    }
+}
 
 fn is_installed(program: &str) -> bool {
     let options = fs::OpenOptions {

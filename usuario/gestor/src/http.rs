@@ -107,6 +107,15 @@ impl Client {
         }
     }
 
+    /// The list of apps of Rustyard.
+    pub fn list(&self, url: &str) -> Result<Vec<u8>> {
+        let response = self.follow(url, "application/octet-stream", 8 << 20, None, None)?;
+        match response.status {
+            200 => Ok(response.body),
+            status => Err(alloc::format!("GitHub responde con el error {status}").into()),
+        }
+    }
+
     /// Latest release of a project, without spending API queries: the `releases/latest` page
     /// redirects to its own.
     pub fn latest(&self, repository: &str) -> Result<String> {

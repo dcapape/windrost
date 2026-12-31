@@ -1,8 +1,8 @@
 //! The part of the Limine boot protocol that the kernel uses. Specification:
 //! https://github.com/limine-bootloader/limine-protocol
 
-use crate::driver;
 use crate::memory::PAGE_SIZE;
+use crate::radeon;
 use core::cell::UnsafeCell;
 use core::ffi::{CStr, c_char};
 use core::ptr;
@@ -254,8 +254,8 @@ const OPTIONS: [&str; 6] = [
     WITHOUT_PIT,
     REPORT,
     TWO_CARDS,
-    driver::ALLOWED,
-    driver::PRETEND,
+    radeon::ALLOWED,
+    radeon::PRETEND,
 ];
 
 /// Whether it has been started with one of the `OPTIONS`, which go before what to run.

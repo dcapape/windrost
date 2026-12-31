@@ -51,7 +51,8 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// The DLLs and the programs that only use them.
-const PACKAGES: [&str; 44] = [
+const PACKAGES: [&str; 45] = [
+    "test_driver",
     "ntdll",
     "kernel32",
     "msvcrt",
@@ -106,18 +107,27 @@ const SCP: &str = "scp";
 const ORDERS: &str = "ordenes";
 /// The one that knows the passwords of the wifi networks.
 const WIFI_SERVICE: &str = "wlansvc";
+/// The one that shares files with other computers.
+const SHARING: &str = "lanman";
 /// The rest of the Windows commands: those of files, text and system (`utiles.exe`), those of the
 /// network (`redes.exe`), `rundll32.exe`, `regsvr32.exe` and the guardian of the keys
 /// (`keeper.exe`) and the one that writes in the registry for the programs (`regserver.exe`).
 const TOOLS: &str = "utiles";
 /// The one that asks the user whether a program can have more rights.
 const CONTROL: &str = "uac";
-/// `curl.exe`, `tar.exe` and the `find.exe` of DOS.
-const OTHER_TOOLS: [&str; 3] = ["curl", "tar-mios", "ntfind"];
+/// The one that opens the services and the scheduled tasks.
+const SERVICES: &str = "services";
+/// `curl.exe`, `tar.exe`, the `find.exe` of DOS and the Unix commands that are ours (`awk`, `gzip`
+/// or `less`).
+const OTHER_TOOLS: [&str; 4] = ["curl", "tar-mios", "ntfind", "unix"];
 /// And the registry editor, which on Windows is not in `System32`.
 const EDITOR: &str = "regedit";
 /// The rules of the firewall.
 const FIREWALL: &str = "firewall";
+/// The window of the services and the one of the tasks, which `services.msc` and `taskschd.msc` open.
+const CONSOLE: &str = "mmc";
+/// What keeps the apps up to date: its service and its window.
+const UPDATE: &str = "windrost-update";
 /// The folders window, which is with it.
 const EXPLORER: &str = "explorer";
 /// What `.wav` files are opened with.
@@ -128,6 +138,14 @@ const SAMPLE: &str = r"C:\Users\usuario\Music\Prueba de sonido.wav";
 const INSTALLER: &str = "msiexec";
 /// What `secur32.dll` loads to sign in with NTLM and Kerberos: a DLL, but with the standard library.
 const SIGN_IN: &str = "sspi_rs";
+/// The objects of the scheduled tasks, for the programs. With the standard library.
+const TASK_OBJECTS: &str = "taskschd";
+/// And those that they had before Windows Vista.
+const OLD_TASK_OBJECTS: &str = "mstask";
+/// The event log, for the programs. With the standard library.
+const EVENT_LOG: &str = "wevtapi";
+/// The service that is a DLL, for the tests.
+const DLL_SERVICE: &str = "dll_service";
 /// Media Foundation, and what decodes for it. Also with the standard library.
 const VIDEO: [&str; 2] = ["mfplat", "mfcodecs"];
 const WINDOWS_FOLDER: &str = r"C:\Windows";
@@ -143,7 +161,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 159] = [
+const PROGRAMS: [(&str, &str); 182] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -164,6 +182,9 @@ const PROGRAMS: [(&str, &str); 159] = [
     ("secur32.dll", SYSTEM),
     ("sspi_rs.dll", SYSTEM),
     ("mfplat.dll", SYSTEM),
+    ("taskschd.dll", SYSTEM),
+    ("mstask.dll", SYSTEM),
+    ("wevtapi.dll", SYSTEM),
     ("mfcodecs.dll", SYSTEM),
     ("shell32.dll", SYSTEM),
     ("version.dll", SYSTEM),
@@ -186,6 +207,7 @@ const PROGRAMS: [(&str, &str); 159] = [
     ("mmdevapi.dll", SYSTEM),
     (D3D12, SYSTEM),
     ("minimo.exe", TESTS),
+    ("compartida.exe", TESTS),
     ("hola-nt.exe", TESTS),
     ("hola.exe", TESTS),
     ("pruebas.exe", TESTS),
@@ -206,9 +228,12 @@ const PROGRAMS: [(&str, &str); 159] = [
     ("smss.exe", SYSTEM),
     ("netsh.exe", SYSTEM),
     ("wlansvc.exe", SYSTEM),
+    ("lanman.exe", SYSTEM),
     ("ipconfig.exe", SYSTEM),
     ("regedit.exe", WINDOWS_FOLDER),
     ("firewall.exe", SYSTEM),
+    ("mmc.exe", SYSTEM),
+    ("windrost-update.exe", SYSTEM),
     ("explorer.exe", WINDOWS_FOLDER),
     ("player.exe", SYSTEM),
     ("msiexec.exe", SYSTEM),
@@ -219,6 +244,7 @@ const PROGRAMS: [(&str, &str); 159] = [
     ("teclado.exe", TESTS),
     ("dibujo.exe", TESTS),
     ("ventanas.exe", TESTS),
+    ("huge_window.exe", TESTS),
     ("letras.exe", TESTS),
     ("directwrite.exe", TESTS),
     ("direct2d.exe", TESTS),
@@ -232,6 +258,7 @@ const PROGRAMS: [(&str, &str); 159] = [
     ("cuadros.exe", TESTS),
     ("puertos.exe", TESTS),
     ("sockets.exe", TESTS),
+    ("libuv.exe", TESTS),
     ("certificados.exe", TESTS),
     ("sign_in.exe", TESTS),
     ("explorador.exe", TESTS),
@@ -287,6 +314,17 @@ const PROGRAMS: [(&str, &str); 159] = [
     ("signed_messages.exe", TESTS),
     ("saved_keys.exe", TESTS),
     ("account_control.exe", TESTS),
+    ("file_permissions.exe", TESTS),
+    ("object_permissions.exe", TESTS),
+    ("tab_key.exe", TESTS),
+    ("dll_service.dll", TESTS),
+    ("test_driver.dll", TESTS),
+    ("drivers.exe", TESTS),
+    ("event_log.exe", TESTS),
+    ("scheduled_tasks.exe", TESTS),
+    ("session.exe", TESTS),
+    ("old_tasks.exe", TESTS),
+    ("service_control.exe", TESTS),
     ("network_settings.exe", TESTS),
     ("bluetooth.exe", TESTS),
     ("wifi.exe", TESTS),
@@ -298,16 +336,19 @@ const PROGRAMS: [(&str, &str); 159] = [
     ("regsvr32.exe", SYSTEM),
     ("keeper.exe", SYSTEM),
     ("regserver.exe", SYSTEM),
+    ("services.exe", SYSTEM),
+    ("svchost.exe", SYSTEM),
     ("consent.exe", SYSTEM),
     ("UserAccountControlSettings.exe", SYSTEM),
     ("curl.exe", SYSTEM),
     ("tar.exe", SYSTEM),
     ("windows_commands.exe", TESTS),
+    ("network_folders.exe", TESTS),
 ];
 /// Other names of `shutdown.exe`, which looks at which name it was called by.
 const POWER: &str = "shutdown.exe";
 const POWER_NAMES: [&str; 3] = ["halt.exe", "poweroff.exe", "reboot.exe"];
-/// mi-os's `vulkan-1.dll`. Rust does not allow a hyphen in a library name.
+/// windrost's `vulkan-1.dll`. Rust does not allow a hyphen in a library name.
 const VULKAN_LIBRARY: (&str, &str) = ("vulkan_1.dll", "vulkan-1.dll");
 /// The commands of `ordenes.exe`. They are called as on Windows, except `autoria`, `clear` and
 /// `limpiar`.
@@ -320,20 +361,27 @@ const ORDER_NAMES: [&str; 23] = [
 ];
 
 /// The commands of `utiles.exe` and those of `redes.exe`.
-const TOOL_NAMES: [&str; 14] = [
+const TOOL_NAMES: [&str; 21] = [
     "attrib",
     "certutil",
     "chcp",
     "choice",
     "clip",
+    "eventcreate",
     "fc",
     "findstr",
     "forfiles",
     "help",
+    "icacls",
+    "net",
     "robocopy",
+    "sc",
+    "schtasks",
     "setx",
     "systeminfo",
+    "takeown",
     "tree",
+    "wevtutil",
     "xcopy",
 ];
 const NETWORK_NAMES: [&str; 6] = ["arp", "netstat", "nslookup", "ping", "route", "tracert"];
@@ -348,6 +396,8 @@ const ONLY_CMD_NAMES: [&str; 2] = ["sort", "timeout"];
 const UNIX: &str = r"C:\Windows\Unix";
 /// The test that carries them: the others do not need them, and they are 17 MB for each disk.
 const WITH_COREUTILS: &str = "coreutils";
+/// The one that has `bash`, `git` and our own Unix commands.
+const WITH_BASH: &str = "bash";
 /// The DLLs that draw in 3D, with a folder for the licence of each one. It is also in the `PATH`.
 const GRAPHICS: &str = r"C:\Windows\Graphics";
 
@@ -404,13 +454,13 @@ const POWER_CUTS: [&str; 2] = ["power-cuts", "power-cuts-registry"];
 const CUTS: u64 = 5;
 /// Instead of a command line: runs `COMPARED`.
 const COMPARE: &str = "compare";
-/// The other one that connects with this Windows. Its program only runs in mi-os.
+/// The other one that connects with this Windows. Its program only runs in windrost.
 const WATCHING: &str = "watching";
 /// What is compared with Windows, of the functions that complete several DLLs. Kept apart from
 /// `COMPARED` so it can be tried on its own.
 const COMPLETED: &str = "completed";
 const COMPLETED_LINE: &str = "completas.exe compare <server>";
-/// The registry test. It only runs in mi-os, and is compared with `REGISTRY_OUTPUT`.
+/// The registry test. It only runs in windrost, and is compared with `REGISTRY_OUTPUT`.
 const REGISTRY: &str = "registry";
 /// What Windows used to answer. It is no longer asked: testing the real registry can
 /// break it, and one of those tests coincided with a blue screen.
@@ -449,7 +499,7 @@ const DIRECT2D_SVG: &str = include_str!("direct2d-svg.txt");
 /// That of `direct2d.exe newer`: ink, gradient meshes, compressed images, metafiles and colors.
 const DIRECT2D_NEWER: &str = include_str!("direct2d-nuevo.txt");
 const GDIPLUS: &str = "gdiplus";
-/// That of `gdiplus.exe more`, with the fonts of mi-os.
+/// That of `gdiplus.exe more`, with the fonts of windrost.
 const GDIPLUS_MORE: &str = include_str!("gdiplus.txt");
 /// How many of its 27,000 words may be different: pixels on the edge of a curve or of an image.
 const GDIPLUS_EDGES: usize = 120;
@@ -466,9 +516,9 @@ const DIRECTWRITE_WOFF2: &str = include_str!("directwrite-woff2.txt");
 const DIRECTWRITE_REMOTE: &str = include_str!("directwrite-remotas.txt");
 const DIRECTWRITE_SETS: &str = include_str!("directwrite-conjuntos.txt");
 const DIRECTWRITE_VERTICAL: &str = include_str!("directwrite-vertical.txt");
-/// Programs that must give the same result on Windows and on mi-os. None here may
+/// Programs that must give the same result on Windows and on windrost. None here may
 /// use the registry.
-const COMPARED: [&str; 39] = [
+const COMPARED: [&str; 40] = [
     "hola-nt.exe",
     "hola.exe",
     "pruebas.exe uno  \"dos tres\"",
@@ -494,6 +544,7 @@ const COMPARED: [&str; 39] = [
     "cuadros.exe compare",
     "letras.exe measure",
     "puertos.exe",
+    "libuv.exe",
     "sockets.exe <server>",
     "certificados.exe",
     "extras.exe compare",
@@ -509,7 +560,7 @@ const COMPARED: [&str; 39] = [
     "tuberias_asincronas.exe",
     "tuberias_tokio.exe",
 ];
-/// With this, Windows uses the common controls version 6, which are the ones mi-os has.
+/// With this, Windows uses the common controls version 6, which are the ones windrost has.
 /// Without a manifest it uses the old ones.
 const MODERN_CONTROLS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
@@ -522,7 +573,7 @@ const MODERN_CONTROLS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone
   </dependency>
 </assembly>
 "#;
-/// In a command line, the address of a `LocalServer`, which is not the same from mi-os
+/// In a command line, the address of a `LocalServer`, which is not the same from windrost
 /// as from here.
 const SERVER: &str = "<server>";
 /// The same for the one that says what time it is.
@@ -558,11 +609,11 @@ const VIDEO_TEST: &str = "video";
 const VIDEO_TEXTURES: &str = "video-textures";
 /// The same, with what games use.
 const GAME_SOUND: &str = "game-sound";
-/// The one that comes with mi-os, opened with a double click.
+/// The one that comes with windrost, opened with a double click.
 const SOUND_FILE: &str = "sound-file";
-/// A video, in the media player that comes with mi-os.
+/// A video, in the media player that comes with windrost.
 const PLAYFORGE: &str = "playforge";
-/// And the sound that comes with mi-os, opened with it with a double click.
+/// And the sound that comes with windrost, opened with it with a double click.
 const PLAYFORGE_FILE: &str = "playforge-file";
 /// That video, one of those of `video.exe`.
 const CLIP: &str = r"C:\Pruebas\h264.mp4";
@@ -595,10 +646,10 @@ const SHOW_REPORT: &str = "report";
 const REPORT: &str = "report";
 /// The same, but the stick is taken out, put back, and the computer turned off with the keyboard.
 const REPORT_UNPLUGGED: &str = "report-unplugged";
-/// With a disk that mi-os would format and a stick, neither of which it may touch then.
+/// With a disk that windrost would format and a stick, neither of which it may touch then.
 const MEMORY_UNTOUCHED: &str = "memory-untouched";
 
-/// Disks that are not of mi-os, in each kind of controller. The name of the first one starts those of
+/// Disks that are not of windrost, in each kind of controller. The name of the first one starts those of
 /// all.
 const FOREIGN_DISKS: [&str; 3] = ["foreign-disks", "foreign-disks-sata", "foreign-disks-nvme"];
 
@@ -679,8 +730,8 @@ fn sound_folder(folder: &Path, name: &str) -> PathBuf {
 /// Many threads and processes at once, with several processors and with one.
 const STRESS: [&str; 2] = ["bios-stress", "efi-stress"];
 
-/// Tests in which mi-os restarts and then shuts itself down.
-const SHUTDOWN: [&str; 14] = [
+/// Tests in which windrost restarts and then shuts itself down.
+const SHUTDOWN: [&str; 18] = [
     OLD_DISK,
     "bios-shutdown",
     "efi-shutdown",
@@ -695,7 +746,15 @@ const SHUTDOWN: [&str; 14] = [
     SETTINGS_LANGUAGE,
     POWER_BUTTON,
     BLUETOOTH,
+    SERVICES_RESTART,
+    TASKS_RESTART,
+    PERMISSIONS_RESTART,
+    DRIVERS_RESTART,
 ];
+const DRIVERS_RESTART: &str = "drivers-restart";
+const PERMISSIONS_RESTART: &str = "permissions-restart";
+const TASKS_RESTART: &str = "tasks-restart";
+const SERVICES_RESTART: &str = "services-restart";
 const POWER_BUTTON: &str = "power-button";
 /// The machine shares a clipboard that is only for the test.
 const SHARED_CLIPBOARD: &str = "shared-clipboard";
@@ -768,8 +827,8 @@ const RUN_MEMORY_MEGABYTES: u32 = 2048;
 /// With 512 even arke works, a file explorer that draws with Direct3D, but at
 /// startup the whole image has to fit.
 const MEMORY_MEGABYTES: u32 = 1024;
-/// In the tests, so several machines fit at once.
-const TEST_MEMORY_MEGABYTES: u32 = 320;
+/// In the tests, so several machines fit at once. The whole image has to fit, with room to spare.
+const TEST_MEMORY_MEGABYTES: u32 = 512;
 /// The ones that draw with the Mesa DLLs, which are twice: in the ISO and in the program.
 const DRAWING_MEMORY_MEGABYTES: u32 = 512;
 /// The UEFI ones: the firmware keeps a part, and Limine needs room for the whole image.
@@ -782,12 +841,12 @@ const NETWORK_TIMEOUT: Duration = Duration::from_secs(90);
 const USAGE: &str = "\
 Usage: cargo xtask <command>
 
-  build         builds the kernel and generates target/mi-os.iso
+  build         builds the kernel and generates target/windrost.iso
   build --memory
-                generates target/mi-os-memory.iso, which keeps «C:» in memory and
+                generates target/windrost-memory.iso, which keeps «C:» in memory and
                 does not touch any disk, except to record in its own stick what
                 it finds: for a real computer
-  build --tests generates target/mi-os-test-*.iso, which run the tests of the kernel in a
+  build --tests generates target/windrost-test-*.iso, which run the tests of the kernel in a
                 machine that is not of VirtualBox, such as those of GitHub
   run [--efi] [program.exe [arguments]]
                 starts the «mi-os» virtual machine, with that program if given.
@@ -796,7 +855,7 @@ Usage: cargo xtask <command>
                 starts «mi-os» and runs the application manager in it
   components [command]
                 inventory of third-party stuff: list it, see what's new and update it
-  apps [name]   tries, inside mi-os, the apps the manager installs
+  apps [name]   tries, inside windrost, the apps the manager installs
   try <folder> <command> [keys]…
                 runs a program from this Windows in a temporary machine, with
                 a screenshot after each batch of keys
@@ -805,8 +864,8 @@ Usage: cargo xtask <command>
                 temporary machine. Meanwhile, Windows does not have it
   test [name]   runs the tests in temporary virtual machines
   disk <file.vhd>
-                makes a disk for a machine made by hand: mi-os does not format any other
-  measure [times] measures how fast mi-os runs in a temporary machine
+                makes a disk for a machine made by hand: windrost does not format any other
+  measure [times] measures how fast windrost runs in a temporary machine
 
 After «run», «apps», «test» or «measure», «--cpu <number>» changes the machine's
 processors. Otherwise there are 4, except in the UEFI tests, which have one.
@@ -939,7 +998,7 @@ fn cargo(arguments: &[&str]) -> Result<std::result::Result<(), String>> {
     Ok(if is_built { Ok(()) } else { Err(rest) })
 }
 
-/// A file installed on mi-os's disk.
+/// A file installed on windrost's disk.
 #[derive(Clone)]
 struct Installed {
     destination: String,
@@ -1061,10 +1120,32 @@ fn build_programs() -> Result<Vec<Installed>> {
     // The default linker adds the startup of the C library.
     let with_startup = [dlltool, format!("-Clink-arg=-B{}", llvm_linker(&tools)?)];
     let ordinary = [
-        EXAMPLES, SCP, EXPLORER, PLAYER, INSTALLER, SIGN_IN, VIDEO[0], VIDEO[1],
+        EXAMPLES,
+        SCP,
+        EXPLORER,
+        PLAYER,
+        INSTALLER,
+        SIGN_IN,
+        TASK_OBJECTS,
+        OLD_TASK_OBJECTS,
+        EVENT_LOG,
+        DLL_SERVICE,
+        VIDEO[0],
+        VIDEO[1],
     ];
     build(&ordinary, &with_startup, "unwind")?.map_err(failed)?;
-    let mut commands = vec![ORDERS, EDITOR, WIFI_SERVICE, FIREWALL, TOOLS, CONTROL];
+    let mut commands = vec![
+        ORDERS,
+        EDITOR,
+        WIFI_SERVICE,
+        SHARING,
+        FIREWALL,
+        CONSOLE,
+        UPDATE,
+        TOOLS,
+        CONTROL,
+        SERVICES,
+    ];
     commands.extend(OTHER_TOOLS);
     build(&commands, &[], "unwind")?.map_err(failed)?;
     let install = |(name, folder): &(&str, &str)| {
@@ -1133,7 +1214,14 @@ fn build_programs() -> Result<Vec<Installed>> {
         destination: SAMPLE.into(),
         data: sound::sample(),
     };
-    let programs = PROGRAMS.iter().map(install);
+    let console = |name: &str| {
+        Ok(Installed {
+            destination: format!("{SYSTEM}\\{name}"),
+            data: read(&root().join("usuario/mmc/src").join(name))?,
+        })
+    };
+    let consoles = ["services.msc", "taskschd.msc"].map(console);
+    let programs = PROGRAMS.iter().map(install).chain(consoles);
     let files = programs
         .chain(power)
         .chain(vulkan)
@@ -1239,10 +1327,13 @@ fn build_all() -> Result<Build> {
 fn build_complete() -> Result<Build> {
     let mut build = build_all()?;
     build.files.extend(coreutils()?);
+    build.files.extend(unix()?);
+    build.files.extend(bash_and_git()?);
     build.files.extend(firmware()?);
     build.files.extend(separate()?);
     build.files.extend(playforge()?);
     build.files.extend(sanderling()?);
+    build.files.extend(arke()?);
     build.files.extend(desktop()?);
     build.files.extend(settings()?);
     build.files.extend(start_menu());
@@ -1327,7 +1418,7 @@ fn file_name(path: &Path) -> std::borrow::Cow<'_, str> {
 }
 
 /// The settings, which work on Windows too and are built separately. They are opened by their name
-/// in mi-os, without a launcher: they have to appear at once.
+/// in windrost, without a launcher: they have to appear at once.
 fn settings() -> Result<Vec<Installed>> {
     let ([program, license], origin) = components::settings()?;
     let file = |name: &str, data| Installed {
@@ -1343,7 +1434,7 @@ fn settings() -> Result<Vec<Installed>> {
 
 type Bundled = ([PathBuf; 2], String);
 
-/// The third-party programs that come with mi-os in their own folder: the notepad, the
+/// The third-party programs that come with windrost in their own folder: the notepad, the
 /// task manager, Pinget, which is the `winget`, and Rustyard.
 fn separate() -> Result<Vec<Installed>> {
     let notepad = bundled(
@@ -1468,7 +1559,6 @@ fn sanderling() -> Result<Vec<Installed>> {
         digest,
     } = components::sanderling()?;
     let folder = format!(r"{GESTOR}\sanderling");
-    let program = format!(r"{folder}\sanderling.exe");
     let file = |destination: String, data| Installed { destination, data };
     let mut all = Vec::new();
     for (name, path) in components::SANDERLING_FILES.iter().zip(&files) {
@@ -1478,33 +1568,72 @@ fn sanderling() -> Result<Vec<Installed>> {
         let name = name.replace('/', "\\");
         all.push(file(format!(r"{folder}\{name}"), read(path)?));
     }
+    let record = format!(
+        "version={tag}\r\narchivo={archive}\r\nsha256={digest}\r\nprograma=sanderling.exe\r\n\
+         origen=https://github.com/dcapape/sanderling\r\nlicencia=MIT\r\n"
+    );
+    all.extend(as_gestor("sanderling", "Sanderling", record)?);
+    Ok(all)
+}
+
+/// The file manager, also as `gestor` would leave it. The desktop opens folders with it, and with
+/// `explorer` if the user removes it. It takes up 65 MB.
+fn arke() -> Result<Vec<Installed>> {
+    let components::Explorer {
+        tag,
+        files,
+        origin,
+        digest,
+    } = components::arke()?;
+    let folder = format!(r"{GESTOR}\arke");
+    let file = |name: &str, data| Installed {
+        destination: format!(r"{folder}\{name}"),
+        data,
+    };
+    let mut all = Vec::new();
+    for (name, path) in components::ARKE_FILES.iter().zip(&files) {
+        if !path.exists() {
+            return Err("missing arke: run «cargo xtask components prepare»".into());
+        }
+        let name = if *name == "LICENSE" {
+            "LICENSE.txt"
+        } else {
+            name
+        };
+        all.push(file(name, read(path)?));
+    }
+    all.push(file("ORIGEN.txt", origin.into_bytes()));
+    let record = format!(
+        "version={tag}\r\narchivo=arke.exe\r\nsha256={digest}\r\nprograma=arke.exe\r\n\
+         origen=https://github.com/Koimsurai/Arke\r\nlicencia=AGPL-3.0-only\r\n"
+    );
+    all.extend(as_gestor("arke", "Arke", record)?);
+    Ok(all)
+}
+
+/// What `gestor` adds to the files of an app with windows: its command, its shortcut and its record.
+fn as_gestor(id: &str, title: &str, record: String) -> Result<[Installed; 3]> {
+    let program = format!(r"{GESTOR}\{id}\{id}.exe");
     let target = shortcut::Target {
         program: program.clone(),
         argument: None,
     };
     let launcher = read(&programs_dir().join("lanzador.exe"))?;
-    let record = format!(
-        "version={tag}\r\narchivo={archive}\r\nsha256={digest}\r\nprograma=sanderling.exe\r\n\
-         origen=https://github.com/dcapape/sanderling\r\nlicencia=MIT\r\n"
-    );
-    all.extend([
+    let file = |destination: String, data| Installed { destination, data };
+    Ok([
         file(
-            format!(r"{GESTOR}\bin\sanderling.exe"),
+            format!(r"{GESTOR}\bin\{id}.exe"),
             shortcut::create(&launcher, &target),
         ),
-        file(
-            format!(r"{START_MENU}\Sanderling.lnk"),
-            link::create(&program),
-        ),
+        file(format!(r"{START_MENU}\{title}.lnk"), link::create(&program)),
         // The last one: without it, it has not been put whole.
-        file(format!(r"{folder}\gestor.txt"), record.into_bytes()),
-    ]);
-    Ok(all)
+        file(format!(r"{GESTOR}\{id}\gestor.txt"), record.into_bytes()),
+    ])
 }
 
-/// What the Start menu shows of the programs that come with mi-os, besides the media player and the
+/// What the Start menu shows of the programs that come with windrost, besides the media player and the
 /// web browser. The names are those that the desktop gives them, so that they do not appear twice.
-const START_PROGRAMS: [(&str, &str); 8] = [
+const START_PROGRAMS: [(&str, &str); 11] = [
     ("Archivos", r"C:\Windows\explorer.exe"),
     ("Terminal", r"C:\Windows\System32\consola.exe"),
     ("Bloc de notas", r"C:\Windows\System32\notepad.exe"),
@@ -1515,6 +1644,12 @@ const START_PROGRAMS: [(&str, &str); 8] = [
     ),
     ("Editor del registro", r"C:\Windows\regedit.exe"),
     ("Firewall", r"C:\Windows\System32\firewall.exe"),
+    ("Servicios", r"C:\Windows\System32\mmc.exe"),
+    ("Programador de tareas", r"C:\Windows\System32\taskschd.msc"),
+    (
+        "Windrost Update",
+        r"C:\Windows\System32\windrost-update.exe",
+    ),
     (
         "Rustyard",
         r"C:\Users\usuario\AppData\Local\rustyard\rustyard.exe",
@@ -1528,8 +1663,8 @@ fn start_menu() -> impl Iterator<Item = Installed> {
     })
 }
 
-/// What earlier versions of mi-os put in places where it no longer puts anything, one path per line.
-/// The kernel deletes it from the disks on which nothing says what mi-os has installed.
+/// What earlier versions of windrost put in places where it no longer puts anything, one path per line.
+/// The kernel deletes it from the disks on which nothing says what windrost has installed.
 fn retired() -> Installed {
     const GRAPHICS_LIBRARIES: &str = "d3d8 d3d9 d3d10core d3d11 d3d12 d3d12core dxgi opengl32 \
         vulkan_lvp";
@@ -1640,6 +1775,65 @@ fn coreutils() -> Result<Vec<Installed>> {
     Ok(files)
 }
 
+/// Our own Unix commands, which `coreutils` does not have, with a launcher for each one.
+fn unix() -> Result<Vec<Installed>> {
+    let program = format!("{SYSTEM}\\unix.exe");
+    let launcher = read(&programs_dir().join("lanzador.exe"))?;
+    let mut files = vec![Installed {
+        destination: program.clone(),
+        data: read(&programs_dir().join("unix.exe"))?,
+    }];
+    files.extend(shortcut::OUR_UNIX.split(' ').map(|name| {
+        let target = shortcut::Target {
+            program: program.clone(),
+            argument: Some(name.into()),
+        };
+        Installed {
+            destination: format!("{UNIX}\\{name}.exe"),
+            data: shortcut::create(&launcher, &target),
+        }
+    }));
+    Ok(files)
+}
+
+/// `bash` and `git`, in the folders where Git for Windows puts them, because there are programs that
+/// look for them there and not in the `PATH`: Claude Code, for example.
+fn bash_and_git() -> Result<Vec<Installed>> {
+    let launcher = read(&programs_dir().join("lanzador.exe"))?;
+    let folder = format!("{PROGRAM_FILES}\\Git");
+    let mut files = Vec::new();
+    for (name, place, names, ([program, license], origin)) in [
+        ("bash", "bin", &["bash", "sh"][..], components::bash()?),
+        ("git", "cmd", &["git"][..], components::git()?),
+    ] {
+        let destination = format!("{folder}\\{place}\\{name}.exe");
+        let target = shortcut::Target {
+            program: destination.clone(),
+            argument: None,
+        };
+        let shortcut = |destination| Installed {
+            destination,
+            data: shortcut::create(&launcher, &target),
+        };
+        files.extend(
+            names
+                .iter()
+                .map(|name| shortcut(format!("{UNIX}\\{name}.exe"))),
+        );
+        if name == "bash" {
+            files.push(shortcut(format!("{folder}\\{place}\\sh.exe")));
+        }
+        for (destination, data) in [
+            (destination, read(&program)?),
+            (format!("{folder}\\LICENSE-{name}.txt"), read(&license)?),
+            (format!("{folder}\\ORIGEN-{name}.txt"), origin.into_bytes()),
+        ] {
+            files.push(Installed { destination, data });
+        }
+    }
+    Ok(files)
+}
+
 fn build() -> Result<PathBuf> {
     build_iso(&[])
 }
@@ -1672,10 +1866,10 @@ fn build_in_memory(with_radeon: bool) -> Result<PathBuf> {
             return Err("the drivers are not built: see docs/development.md".into());
         }
         options += " radeon";
-        "mi-os-radeon.iso"
+        "windrost-radeon.iso"
     } else {
         build.remove_tests();
-        "mi-os-memory.iso"
+        "windrost-memory.iso"
     };
     let iso = root().join("target").join(name);
     write_iso(&iso, &build, &options)?;
@@ -1686,18 +1880,18 @@ fn build_in_memory(with_radeon: bool) -> Result<PathBuf> {
 }
 
 /// The tests that the kernel runs by itself, for when there is no VirtualBox. Their machine needs a
-/// disk that mi-os may format. That of the graphics card also needs one that VirtualBox does not have:
+/// disk that windrost may format. That of the graphics card also needs one that VirtualBox does not have:
 /// the virtio of QEMU, with Venus.
 fn build_tests() -> Result {
     let mut build = build_all()?;
     for name in ["nucleo", "usuario", "disco", "concentradores", "radeon"] {
-        let iso = root().join(format!("target/mi-os-test-{name}.iso"));
+        let iso = root().join(format!("target/windrost-test-{name}.iso"));
         write_iso(&iso, &build, &format!("prueba={name}"))?;
         println!("{}", iso.display());
     }
     build.add_graphics(DIRECT3D)?;
     // The pretend card does not draw: of what is drawn, only that it ends matters.
-    let iso = root().join("target/mi-os-test-drm.iso");
+    let iso = root().join("target/windrost-test-drm.iso");
     let order = |programs: &str| {
         let programs = programs.split(';').map(|p| format!("{TESTS}\\{p}"));
         format!("run={}", programs.collect::<Vec<_>>().join(";"))
@@ -1708,7 +1902,7 @@ fn build_tests() -> Result {
     );
     write_iso(&iso, &build, &format!("radeon=pretend {programs}"))?;
     println!("{}", iso.display());
-    let iso = root().join("target/mi-os-test-gpu.iso");
+    let iso = root().join("target/windrost-test-gpu.iso");
     let programs = order(
         "graphics_card.exe <nul;vulkan.exe compare <nul;\
          direct3d.exe compare <nul;direct3d12.exe compare <nul",
@@ -1738,7 +1932,7 @@ fn build_iso(program: &[&str]) -> Result<PathBuf> {
 }
 
 fn save_iso(build: &Build, command_line: &str) -> Result<PathBuf> {
-    let iso = root().join("target/mi-os.iso");
+    let iso = root().join("target/windrost.iso");
     write_iso(&iso, build, command_line)?;
     Ok(iso)
 }
@@ -1756,7 +1950,7 @@ fn execute(program: &str, arguments: &[&str]) -> Result<String> {
     Ok(line.trim_end().into())
 }
 
-/// Starts the machine with one of the programs mi-os already carries.
+/// Starts the machine with one of the programs windrost already carries.
 fn run_installed(program: &str, arguments: &[&str]) -> Result {
     let command_line = execute(program, arguments)?;
     start(Firmware::Bios, || {
@@ -1888,7 +2082,7 @@ fn start(firmware: Firmware, build: impl FnOnce() -> Result<PathBuf>) -> Result 
     Ok(())
 }
 
-/// Makes a disk for a machine made by hand, which mi-os will format the first time.
+/// Makes a disk for a machine made by hand, which windrost will format the first time.
 fn new_disk(path: &Path) -> Result {
     if path.exists() {
         return Err(format!("{} already exists", path.display()).into());
@@ -1935,7 +2129,7 @@ fn enlarge_disk(vm: Option<&Vm>, disk: &Path) -> Result {
     }
     vbox::create_disk(&new, DISK_MEGABYTES)?;
     if !disk::grow(disk, &new)? {
-        println!("Not a mi-os disk: starting with an empty one");
+        println!("Not a windrost disk: starting with an empty one");
         disk::allow_format(&new)?;
     }
     vbox::move_disk(disk, &old)?;
@@ -1973,7 +2167,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 145] = [
+const SCENARIOS: [Scenario; 164] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -2004,7 +2198,7 @@ const SCENARIOS: [Scenario; 145] = [
         network: false,
         keys: &[("HAZ UNA FOTO", "a<foto report-screen><intro>")],
         expected: &[
-            "mi-os probando",
+            "windrost probando",
             "PCI: ",
             r"Registros: se guardan en D:\registro-1.txt",
             "Registros: guardados",
@@ -2196,7 +2390,7 @@ const SCENARIOS: [Scenario; 145] = [
             "\"Nombre\"=\"cambiado\"",
             r"[HKEY_CURRENT_USER\Software\mi-os-regedit\Delta]",
             // The one that changed name had been created by the other program.
-            "mi-os-regedit\\Omega\n| creación: <2026> C:\\Pruebas\\registro.exe  MI-OS\\usuario\n| último cambio: <2026> C:\\Windows\\regedit.exe",
+            "mi-os-regedit\\Omega\n| creación: <2026> C:\\Pruebas\\registro.exe  WINDROST\\usuario\n| último cambio: <2026> C:\\Windows\\regedit.exe",
             r#"de vuelta: (["Beta", "Delta", "Omega"], 259) ([("Bytes", 3, 4), ("Nombre", 1, 18), ("Número", 4, 4), ("Varios", 7, 18)], 259)"#,
             r#"importado: ["Beta", "Delta", "Omega"]"#,
             PROGRAMS_DONE,
@@ -2281,9 +2475,9 @@ const SCENARIOS: [Scenario; 145] = [
             "sin cambios: 05/04/2026",
             "otra vez de fábrica: es-ES 05/04/2026 | ",
             "la segunda se cierra: exit code: 0",
-            "Sistema | mi-os ",
+            "Sistema | windrost ",
             "Licencia | GPL, versión 3 o posterior",
-            "copiado: Sistema: mi-os ",
+            "copiado: Sistema: windrost ",
             "cerrada: exit code: 0",
             PROGRAMS_DONE,
         ],
@@ -2325,6 +2519,14 @@ const SCENARIOS: [Scenario; 145] = [
             "otra carpeta: 0",
             "quitar con el paquete: 0",
             r#"["accion.txt"]"#,
+            "con servicio: 0",
+            r#"servicio Some(0) Some("STATE              : 4  RUNNING")"#,
+            r#"Some("Servicio de Prueba") Some("Lo pone un paquete")"#,
+            "encima: 0",
+            r#"servicio Some(0) Some("STATE              : 4  RUNNING")"#,
+            "quitar el del servicio: 0",
+            "servicio Some(1060) None",
+            "queda su programa: false",
             PROGRAMS_DONE,
         ],
     },
@@ -2354,6 +2556,25 @@ const SCENARIOS: [Scenario; 145] = [
             r"C:\Windows\Unix\rustyard.exe",
             "[ya viene en el sistema]",
             "rustyard 0.",
+            "[código de salida: 0x0]",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: WITH_BASH,
+        firmware: Firmware::Bios,
+        command_line: r#"run=C:\Windows\Unix\bash.exe -c "echo a-$((40+2)) b | awk '{ print $1 }' | gzip | zcat";C:\Windows\Unix\cygpath.exe -u C:\Windows;C:\Windows\Unix\git.exe init C:\Temp\r;C:\Windows\Unix\sh.exe -c "cd /tmp/r && echo x > f && git add f && git -c user.name=yo -c user.email=y commit -qm primera && git log --format=%an:%s && git status --short | wc -l""#,
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "a-42\n",
+            "[código de salida: 0x0]",
+            "/c/Windows\n",
+            "[código de salida: 0x0]",
+            "Initialized empty Git repository in C:/Temp/r/.git/",
+            "[código de salida: 0x0]",
+            "yo:primera\n0\n",
             "[código de salida: 0x0]",
             PROGRAMS_DONE,
         ],
@@ -2920,6 +3141,15 @@ const SCENARIOS: [Scenario; 145] = [
         expected: &["lines, 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
+        name: "tab-key",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\tab_key.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["tab key: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
         name: "extras",
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\extras.exe",
@@ -3232,6 +3462,23 @@ const SCENARIOS: [Scenario; 145] = [
         ],
     },
     Scenario {
+        name: "huge-window",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\huge_window.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "huge windows end: true, error 8",
+            "still usable: true",
+            "resized or untouched: true",
+            "too large to resize: true, error 8",
+            "still usable: true",
+            "a program after it: true",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
         name: "view",
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\explorador.exe view",
@@ -3441,7 +3688,7 @@ const SCENARIOS: [Scenario; 145] = [
             "Sonido: Intel HD Audio",
             "ondas reproducidas",
             "sonido compartido",
-            "1 para grabar: Micrófono (mi-os)",
+            "1 para grabar: Micrófono (windrost)",
             "48000 Hz, 2 canales, 16 bits: cerrar mientras: 33",
             "enteros: true, silencio: true, a su ritmo: true, posición: 19200",
             "enteros: true, silencio: true, a su ritmo: true, posición: 6400",
@@ -3472,9 +3719,9 @@ const SCENARIOS: [Scenario; 145] = [
             "la reverberación sigue: true, y se apaga: true",
             "fuentes al final: 0",
             "otros nombres: 4 de 4",
-            "la 2.7: 1 dispositivo, Altavoces (mi-os)",
+            "la 2.7: 1 dispositivo, Altavoces (windrost)",
             "sonido de XAudio2",
-            "1 para grabar: Micrófono (mi-os)",
+            "1 para grabar: Micrófono (windrost)",
             "sonido grabado",
             PROGRAMS_DONE,
         ],
@@ -3490,7 +3737,7 @@ const SCENARIOS: [Scenario; 145] = [
             "Sonido: AC'97",
             "ondas reproducidas",
             "sonido compartido",
-            "1 para grabar: Micrófono (mi-os)",
+            "1 para grabar: Micrófono (windrost)",
             "48000 Hz, 2 canales, 16 bits: cerrar mientras: 33",
             "enteros: true, silencio: true, a su ritmo: true, posición: 19200",
             "enteros: true, silencio: true, a su ritmo: true, posición: 6400",
@@ -3541,7 +3788,7 @@ const SCENARIOS: [Scenario; 145] = [
             "la reverberación sigue: true, y se apaga: true",
             "fuentes al final: 0",
             "otros nombres: 4 de 4",
-            "la 2.7: 1 dispositivo, Altavoces (mi-os)",
+            "la 2.7: 1 dispositivo, Altavoces (windrost)",
             "sonido de XAudio2",
             PROGRAMS_DONE,
         ],
@@ -4294,7 +4541,7 @@ const SCENARIOS: [Scenario; 145] = [
         ],
         expected: &[
             "registro: 0 6 true",
-            "radio: 0 00025B000001 «MI-OS»",
+            "radio: 0 00025B000001 «WINDROST»",
             "de otro tamaño: 1306",
             "sin quien conteste: true",
             "con su PIN: 0",
@@ -4448,6 +4695,186 @@ const SCENARIOS: [Scenario; 145] = [
             "opening it for the user: ok",
             PROGRAMS_DONE,
             "account control: 0 wrong",
+        ],
+    },
+    Scenario {
+        name: "services",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\service_control.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["services: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "network-folders",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\network_folders.exe",
+        disk: true,
+        network: true,
+        keys: &[],
+        expected: &["network folders: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "drivers",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\drivers.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["drivers: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: DRIVERS_RESTART,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\drivers.exe restart",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "Reiniciando.",
+            "it is loaded on its own: ok",
+            "drivers: 0 wrong",
+            "Apagando.",
+        ],
+    },
+    Scenario {
+        name: "services-window",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\service_control.exe window",
+        disk: true,
+        network: false,
+        // It starts one of them and, in its properties, disables it.
+        keys: &[(
+            "services window: open",
+            "<esperar 1000><inicio><abajo><foto servicios><alt+c>i<esperar 3000><foto servicios-iniciado><intro><esperar 1000><foto servicios-propiedades><alt+t><fin><intro><esperar 3000><alt+f4>",
+        )],
+        expected: &["services window: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: SERVICES_RESTART,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\service_control.exe restart",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "Reiniciando.",
+            "it runs on its own: ok",
+            "it was told of the end: ok",
+            "services: 0 wrong",
+            "Apagando.",
+        ],
+    },
+    Scenario {
+        name: "event-log",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\event_log.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["event log: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "tasks",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\scheduled_tasks.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["tasks: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "old-tasks",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\old_tasks.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["old tasks: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "session",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\session.exe",
+        disk: true,
+        network: false,
+        keys: &[(
+            "session: locked",
+            "<esperar 3000><foto session-locked><intro>",
+        )],
+        expected: &["session: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "tasks-window",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\scheduled_tasks.exe window",
+        disk: true,
+        network: false,
+        // It runs one of them, disables it, creates another one, gives it another trigger, and
+        // creates a folder.
+        keys: &[(
+            "tasks window: open",
+            "<esperar 2000><inicio><esperar 1000><alt+c>e<esperar 4000><foto tareas><alt+c>d<esperar 2000><alt+a>c<esperar 2000>made<tab><tab><abajo><tab><tab><tab>cmd<foto tareas-crear><intro><esperar 3000><foto tareas-creada><intro><esperar 3000><foto tareas-propiedades><mayús+tab><esperar 1000><derecha><esperar 1000><alt+n><esperar 2000><abajo><abajo><abajo><abajo><esperar 1000><foto tareas-evento><abajo><abajo><abajo><abajo><abajo><abajo><esperar 1000><intro><esperar 2000><foto tareas-desencadenadores><tab><tab><tab><intro><esperar 3000><alt+a>n<esperar 2000>folder<intro><esperar 3000><foto tareas-carpeta><alt+f4>",
+        )],
+        expected: &["tasks window: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: TASKS_RESTART,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\scheduled_tasks.exe restart",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "Reiniciando.",
+            "it runs on turning on: ok",
+            "tasks: 0 wrong",
+            "Apagando.",
+        ],
+    },
+    Scenario {
+        name: "permissions",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\file_permissions.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["permissions: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "object-permissions",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\object_permissions.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["object permissions: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "key-permissions-window",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\object_permissions.exe window",
+        disk: true,
+        network: false,
+        keys: &[(
+            "editor open",
+            "<esperar 5000><alt+d>HKLM/SOFTWARE/mi-os-permissions/window<intro><esperar 2000><alt+e>p<esperar 2000><foto permisos-clave><alt+g>Everyone<alt+t><tab><tab><intro><alt+g>Users<tab><abajo><tab><tab> <tab><tab><tab> <tab> <tab><tab> <tab><tab><tab> <foto permisos-entrada><tab><tab><tab><intro><esperar 1000><alt+h><esperar 1000><foto permisos-propios><mayús+tab><mayús+tab><mayús+tab><mayús+tab><mayús+tab><ctrl+a>system<intro><alt+f4>",
+        )],
+        expected: &["key permissions window: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: PERMISSIONS_RESTART,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\file_permissions.exe restart",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "Reiniciando.",
+            "kept, level: ok",
+            "permissions: 0 wrong",
+            "Apagando.",
         ],
     },
     Scenario {
@@ -4656,7 +5083,7 @@ const SCENARIOS: [Scenario; 145] = [
         ],
         expected: &[
             "al empezar: [100, 100]",
-            "salida: Altavoces (mi-os)",
+            "salida: Altavoces (windrost)",
             "formato: 2 canales, 16 bits, 48000 Hz",
             "volumen: 100 %",
             "balance: Centro",
@@ -5360,6 +5787,11 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     if scenario.name == WITH_COREUTILS {
         build.files.extend(coreutils()?);
     }
+    if scenario.name == WITH_BASH {
+        build.files.extend(coreutils()?);
+        build.files.extend(unix()?);
+        build.files.extend(bash_and_git()?);
+    }
     // In the other one, to see its icons.
     if [WITH_COREUTILS, WATCHING].contains(&scenario.name) {
         build.files.extend(separate()?);
@@ -5604,7 +6036,7 @@ const fn foreign_disks(name: &'static str) -> Scenario<'static> {
         keys: &[],
         // What comes after starting everything that might touch the disk.
         expected: &[
-            "Disco: no es de mi-os ni trae permiso para darle formato: no se toca",
+            "Disco: no es de windrost ni trae permiso para darle formato: no se toca",
             "Disco: ninguno vale para C:",
             "USB: ",
         ],
@@ -5698,7 +6130,7 @@ fn test_untouched(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
 }
 
 /// Starts from a stick with the image and looks from here at what it has left written. There is also a
-/// disk that mi-os would format and, in one of them, another stick: it must not touch either.
+/// disk that windrost would format and, in one of them, another stick: it must not touch either.
 fn test_report(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     /// Several times what it takes to save what is pending.
     const MARGIN: Duration = Duration::from_secs(4);
@@ -5734,7 +6166,7 @@ fn test_report(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
                 "registro-1.txt",
                 &[
                     "Pantalla: ",
-                    "mi-os probando",
+                    "windrost probando",
                     "PCI: ",
                     "Teclado PS/2: funciona",
                 ],
@@ -5768,7 +6200,7 @@ fn test_report(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     })
 }
 
-/// Runs `COMPARED` in mi-os and afterwards here.
+/// Runs `COMPARED` in windrost and afterwards here.
 fn test_compared(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     let server = LocalServer::start()?;
     let lines = COMPARED.map(|line| format!("{TESTS}\\{} <nul", server.fill(line, HOST_FROM_VM)));
@@ -6012,7 +6444,7 @@ fn run_temporary(
     result.and(deleted)
 }
 
-/// Copies the test programs to a folder without mi-os's DLLs. Where they are built,
+/// Copies the test programs to a folder without windrost's DLLs. Where they are built,
 /// Windows would use some of them, such as `version.dll`, instead of its own.
 fn windows_programs(folder: &Path) -> Result<PathBuf> {
     let folder = folder.join("programas");
@@ -6058,7 +6490,7 @@ fn compare_with_windows(
     no_differences(&differences)
 }
 
-/// Compares what a program wrote in mi-os with what it wrote on Windows.
+/// Compares what a program wrote in windrost with what it wrote on Windows.
 fn compare_saved(folder: &Path, scenario: &str, line: &str, expected: &str) -> Result {
     let bytes = read(&folder.join(format!("{scenario}.log")))?;
     let log = String::from_utf8_lossy(&bytes).replace('\r', "");
@@ -6132,7 +6564,7 @@ fn is_same(actual: &str, expected: &str) -> bool {
     words(actual) == words(expected) && actual.split(' ').zip(expected.split(' ')).all(is_near)
 }
 
-/// How what a program wrote in mi-os differs from Windows. Starts
+/// How what a program wrote in windrost differs from Windows. Starts
 /// after `start`.
 fn differences_in(log: &str, start: &str, line: &str, expected: &str, code: u32) -> String {
     let result = log
@@ -6140,23 +6572,24 @@ fn differences_in(log: &str, start: &str, line: &str, expected: &str, code: u32)
         .and_then(|(_, rest)| rest.split_once("[código de salida: "))
         .and_then(|(output, rest)| Some((output, rest.split_once(']')?.0)));
     let Some((actual, actual_code)) = result else {
-        return format!("{line}: did not finish in mi-os\n");
+        return format!("{line}: did not finish in windrost\n");
     };
     let mut differences = String::new();
-    // When a program fails, mi-os's kernel adds an explanation.
+    // When a program fails, windrost's kernel adds an explanation.
     let failed = code >= 0x8000_0000;
     let mut actual_lines = actual.lines();
     for expected in expected.lines() {
         let actual = actual_lines.next().unwrap_or("(nothing)");
         if !is_same(actual, expected) {
-            differences += &format!("{line}:\n  Windows: {expected}\n  mi-os:   {actual}\n");
+            differences += &format!("{line}:\n  Windows: {expected}\n  windrost:   {actual}\n");
         }
     }
     if let (Some(extra), false) = (actual_lines.next(), failed) {
-        differences += &format!("{line}: mi-os has extra «{extra}»\n");
+        differences += &format!("{line}: windrost has extra «{extra}»\n");
     }
     if actual_code != format!("{code:#x}") {
-        differences += &format!("{line}: code {code:#x} on Windows and {actual_code} on mi-os\n");
+        differences +=
+            &format!("{line}: code {code:#x} on Windows and {actual_code} on windrost\n");
     }
     differences
 }

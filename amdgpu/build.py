@@ -82,7 +82,7 @@ OPTIONS = """--target=x86_64-unknown-openbsd -nostdinc -std=gnu11 -O2 -w -c
 -ffreestanding -mcmodel=kernel -mno-red-zone -fno-stack-protector -fno-pie -fno-pic
 -fno-strict-aliasing -fwrapv -ffunction-sections -fdata-sections -fno-builtin-printf""".split()
 
-# Above the kernel of mi-os, in the same two last GiB.
+# Above the kernel of windrost, in the same two last GiB.
 SCRIPT = """
 ENTRY(mios_driver)
 PHDRS { text PT_LOAD FLAGS(5); rodata PT_LOAD FLAGS(4); data PT_LOAD FLAGS(6); }
@@ -175,7 +175,7 @@ def main():
     for header in glob.glob(system + "/arch/amd64/include/*.h"):
         name = os.path.basename(header)
         write(f"{made}/machine/{name}", f"#include <amd64/include/{name}>\n")
-    # The processor and the thread are asked of mi-os, which uses for itself the register where OpenBSD
+    # The processor and the thread are asked of windrost, which uses for itself the register where OpenBSD
     # has them.
     write(f"{made}/machine/cpu.h", """#include <amd64/include/cpu.h>
 #undef curcpu
@@ -247,7 +247,7 @@ void rasops_claim_framebuffer(long base, long size, void *device) {}
 - amdgpu, DRM and TTM of Linux, with the changes of OpenBSD, and pieces of the kernel of OpenBSD.
   Their source: {SOURCE}, commit {COMMIT}, folder sys/. Each file has its licence at the
   beginning: they are the MIT licence and others like it (BSD, ISC).
-- The layer in the folder amdgpu/ of mi-os, under the same licence as mi-os.
+- The layer in the folder amdgpu/ of windrost, under the same licence as windrost.
 
 The notices of the authors:
 

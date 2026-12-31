@@ -1,4 +1,4 @@
-//! `mmdevapi.dll` of mi-os: the list of sound devices and WASAPI, which is how current programs
+//! `mmdevapi.dll` of windrost: the list of sound devices and WASAPI, which is how current programs
 //! sound. On Windows the second one is in `audioses.dll`, which programs do not see.
 //!
 //! There is one output, the kernel's mixer, and one input if the card has it. The mode in which a program
@@ -150,7 +150,7 @@ pub unsafe extern "system" fn DllGetClassObject(
     }
 }
 
-/// Whether both sides of the card sound the same. Only in mi-os: it is what the settings window
+/// Whether both sides of the card sound the same. Only in windrost: it is what the settings window
 /// asks.
 #[unsafe(no_mangle)]
 pub extern "system" fn MiosIsMono() -> i32 {

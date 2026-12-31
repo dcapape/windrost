@@ -7,6 +7,7 @@ use crate::console::Shared;
 use crate::desktop::{self, Canvas, Pointer};
 use crate::keyboard::Switch;
 use crate::layouts;
+use crate::memory::heap;
 use crate::picture;
 use crate::pointer;
 use crate::process::UserThread;
@@ -1801,11 +1802,26 @@ fn check_size(frame: &Rect) -> Result<(i32, i32)> {
     }
 }
 
+/// The pixels of a window of that size, if they fit. `more` is what its program still has to
+/// request to draw it, in bytes.
+fn blank_pixels(size: (i32, i32), more: usize) -> Result<Vec<u32>> {
+    let count = size.0 as usize * size.1 as usize;
+    heap::make_room(count * size_of::<u32>(), more).map_err(|_| Status::NO_MEMORY)?;
+    let mut pixels = Vec::new();
+    pixels
+        .try_reserve_exact(count)
+        .map_err(|_| Status::NO_MEMORY)?;
+    pixels.resize(count, 0);
+    Ok(pixels)
+}
+
 pub fn create(thread: &UserThread, new: Creation) -> Result<u32> {
     if !desktop::is_ready() {
         return Err(Status::NOT_SUPPORTED);
     }
     let size = check_size(&new.frame)?;
+    // The program draws on a copy of the same size, which it requests afterwards.
+    let pixels = blank_pixels(size, size.0 as usize * size.1 as usize * size_of::<u32>())?;
     let is_guard = thread.level() >= integrity::SYSTEM;
     if is_guard {
         HAS_GUARD.store(true, Relaxed);
@@ -1845,7 +1861,7 @@ pub fn create(thread: &UserThread, new: Creation) -> Result<u32> {
         ex_style: new.ex_style,
         class: new.class,
         title: new.title,
-        pixels: alloc::vec![0; (size.0 * size.1) as usize],
+        pixels,
         size,
         blank: true,
         console: None,
@@ -1940,10 +1956,14 @@ pub fn place(thread: &UserThread, handle: u32, placement: &Placement) -> Result 
         let size = check_size(&placement.frame)?;
         desktop.redraw(handle);
         let window = desktop.owned(thread, handle)?;
+        // If it does not fit, the window stays as it was. The program already has its copy.
+        let new = match size == window.size {
+            true => None,
+            false => Some(blank_pixels(size, 0)?),
+        };
         (window.frame, window.client) = (placement.frame, placement.client);
-        if size != window.size {
+        if let Some(mut pixels) = new {
             // What is already drawn is kept in its corner.
-            let mut pixels = alloc::vec![0; (size.0 * size.1) as usize];
             let common = size.0.min(window.size.0) as usize;
             if common > 0 {
                 let old = window.pixels.chunks_exact(window.size.0 as usize);

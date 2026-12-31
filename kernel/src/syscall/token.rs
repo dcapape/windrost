@@ -20,7 +20,7 @@ impl Call<'_> {
         }
     }
 
-    // Specific to mi-os: (operation, object, and what each one of `comun::nt::token` says)
+    // Specific to windrost: (operation, object, and what each one of `comun::nt::token` says)
     pub fn token_control(&self) -> Result<Status> {
         let (a, b) = (self.arg(2)?, self.arg(3)?);
         let give = |token: Arc<Token>, owner: u32| {

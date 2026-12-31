@@ -105,7 +105,7 @@ impl World {
 fn looking_around() {
     let mut world = World::new();
     assert_eq!(world.host.radio.address, fake::RADIO);
-    assert!(world.radio.log.contains(&"name mi-os".into()));
+    assert!(world.radio.log.contains(&"name windrost".into()));
     world.find();
     let mut names: Vec<_> = world
         .host

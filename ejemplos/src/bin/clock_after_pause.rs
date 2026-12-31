@@ -1,6 +1,6 @@
 //! Checks that the clock recovers what it missed while the machine was stopped, and that the time
 //! chosen by hand is still the one that counts. Whoever runs the test stops the machine: only for
-//! mi-os, in VirtualBox.
+//! windrost, in VirtualBox.
 
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -39,7 +39,7 @@ fn wait_for_move(start: Instant, before: i64, patience: Duration) -> i64 {
 }
 
 fn main() {
-    // Only the kernel of mi-os starts programs from there.
+    // Only the kernel of windrost starts programs from there.
     if !std::fs::exists(r"C:\Windows\System32\zonas.txt").unwrap() {
         std::process::exit(2);
     }

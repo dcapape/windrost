@@ -1,5 +1,5 @@
 //! The calls of DRM, with which RADV draws, and the memory of the card that a program sees. Only in
-//! mi-os, started with `radeon=pretend`: its card is made only of memory (`amdgpu/pretend.c`). Without
+//! windrost, started with `radeon=pretend`: its card is made only of memory (`amdgpu/pretend.c`). Without
 //! any card it says so and is fine.
 
 use std::ffi::c_void;
@@ -20,7 +20,7 @@ const SYNCOBJ_HANDLE_TO_FD: u32 = 0xC1;
 const SYNCOBJ_FD_TO_HANDLE: u32 = 0xC2;
 const SYNCOBJ_WAIT: u32 = 0xC3;
 const SYNCOBJ_SIGNAL: u32 = 0xC5;
-/// Those of mi-os.
+/// Those of windrost.
 const CLOSE_FILE: u32 = 0x100;
 const MERGE_FILES: u32 = 0x101;
 const EINVAL: u32 = 22;

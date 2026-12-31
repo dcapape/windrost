@@ -1,5 +1,5 @@
 /*
- * What the graphics drivers of OpenBSD ask of their kernel, on top of that of mi-os.
+ * What the graphics drivers of OpenBSD ask of their kernel, on top of that of windrost.
  *
  * Here are only memory, threads, time and PCI. Tasks, locks with waiting, DMA and text are files of
  * OpenBSD itself (see build.py).
@@ -981,7 +981,7 @@ __assert(const char *kind, const char *file, int line, const char *what)
 void
 port_missing(const char *name)
 {
-	panic("%s is not in mi-os", name);
+	panic("%s is not in windrost", name);
 }
 
 void arc4random_buf(void *buffer, size_t size) { host->random(buffer, size); }

@@ -4,7 +4,7 @@
 //! The minutes of a zone (`bias`) are those that must be added to local time to get universal time:
 //! east of Greenwich they are negative.
 //!
-//! The list of zones is in a text file that `cargo xtask` extracts from the Windows where mi-os is
+//! The list of zones is in a text file that `cargo xtask` extracts from the Windows where windrost is
 //! prepared (see `Entry`).
 
 use crate::date::{Date, UNITS_PER_DAY, UNITS_PER_SECOND};
@@ -291,12 +291,12 @@ pub const FILE: &str = r"C:\Windows\System32\zonas.txt";
 /// ```
 ///
 /// The numbers of a rule are those of `Rule`, in the same order. The first zone is that of the
-/// machine where mi-os was prepared, and the rest are in alphabetical order.
+/// machine where windrost was prepared, and the rest are in alphabetical order.
 #[derive(Clone, Copy)]
 pub struct Entry<'a> {
     /// The name by which programs know it.
     pub key: &'a str,
-    /// As Windows describes it, in the language of the machine that prepared mi-os.
+    /// As Windows describes it, in the language of the machine that prepared windrost.
     pub display: &'a str,
     pub rule: Rule,
     /// The lines of other years.
@@ -379,7 +379,7 @@ impl Entry<'_> {
     }
 
     /// What Windows tells about a zone, with the rule it is given. The names are the English ones,
-    /// like the rest of the texts of mi-os, and come from that of the zone.
+    /// like the rest of the texts of windrost, and come from that of the zone.
     pub fn describe(&self, rule: &Rule) -> DynamicZone {
         let mut zone = ZoneInformation::EMPTY;
         zone.set_rule(rule);

@@ -631,7 +631,7 @@ pub unsafe fn parameter(action: u32, value: u32, target: *mut u8, flags: u32) ->
     Some(TRUE)
 }
 
-// --- For `input.dll` and the settings window. Only in mi-os. ---
+// --- For `input.dll` and the settings window. Only in windrost. ---
 
 /// A layout that can be chosen.
 #[repr(C)]

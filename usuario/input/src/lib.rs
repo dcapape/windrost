@@ -1,4 +1,4 @@
-//! `input.dll` of mi-os: which keyboards can be typed with. In Windows it also handles the input
+//! `input.dll` of windrost: which keyboards can be typed with. In Windows it also handles the input
 //! methods of other languages, which are not here: only the keyboards count.
 //!
 //! A keyboard is written as its language and its layout, such as `0C0A:0000040A`, and several go

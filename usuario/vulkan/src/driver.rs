@@ -55,7 +55,7 @@ fn for_the_cards() -> [Option<&'static CStr>; 2] {
 /// Whether the kernel has started `amdgpu`.
 fn has_radeon() -> bool {
     type Open = unsafe extern "system" fn(*mut u64) -> i32;
-    // SAFETY: `ntdll.dll` is always loaded, and that function of mi-os has this form.
+    // SAFETY: `ntdll.dll` is always loaded, and that function of windrost has this form.
     unsafe {
         let library = GetModuleHandleA(c"ntdll.dll".as_ptr());
         let open = GetProcAddress(library, c"NtOpenDrm".as_ptr());
@@ -73,7 +73,7 @@ fn has_radeon() -> bool {
 fn has_venus() -> bool {
     use comun::nt::{GpuInformation, gpu};
     type Open = unsafe extern "system" fn(*mut u64, *mut GpuInformation, *mut u8, u32) -> i32;
-    // SAFETY: `ntdll.dll` is always loaded, and that function of mi-os has this form.
+    // SAFETY: `ntdll.dll` is always loaded, and that function of windrost has this form.
     unsafe {
         let library = GetModuleHandleA(c"ntdll.dll".as_ptr());
         let open = GetProcAddress(library, c"NtOpenGpu".as_ptr());

@@ -53,7 +53,7 @@ impl Call<'_> {
         Ok(Object::Pipe(Arc::new(end)))
     }
 
-    // Specific to mi-os: (*read, *write, inheritable)
+    // Specific to windrost: (*read, *write, inheritable)
     pub fn create_pipe(&self) -> Result<Status> {
         let attributes = match self.arg(2)? {
             0 => 0,

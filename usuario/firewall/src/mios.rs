@@ -1,4 +1,4 @@
-//! The firewall of mi-os, which belongs to its kernel.
+//! The firewall of windrost, which belongs to its kernel.
 
 use crate::model::{Blocked, Field, Origin, Policy, Profile, Result, Rule, Setting, System};
 use comun::firewall::{BLOCKS, ENABLED, OUTBOUND, Rule as KernelRule};

@@ -6,11 +6,11 @@
 //!
 //! The memory of a process is never locked when the driver is called, because the driver locks it.
 
-use crate::driver::{self, Driver};
 use crate::memory::paging::{NO_CACHE, WRITE_COMBINING};
 use crate::memory::user::Shown;
 use crate::memory::{OutOfMemory, PAGE_SIZE};
 use crate::process::Process;
+use crate::radeon::{self, Driver};
 use crate::scheduler::{self, NORMAL, WaitFor};
 use crate::sync::SpinLock;
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -58,7 +58,7 @@ pub struct File {
 
 impl File {
     pub fn open() -> Result<Self, Status> {
-        let driver = driver::ready().ok_or(Status::NO_SUCH_DEVICE)?;
+        let driver = radeon::ready().ok_or(Status::NO_SUCH_DEVICE)?;
         let number = {
             let mut open = OPEN.lock();
             let free = (0..MOST_OPEN).find(|number| !open.contains(number));
@@ -279,7 +279,7 @@ pub fn init() -> Result<(), OutOfMemory> {
             let Some(task) = TASKS.lock().pop_front() else {
                 continue;
             };
-            let Some(driver) = driver::ready() else {
+            let Some(driver) = radeon::ready() else {
                 continue;
             };
             match task {

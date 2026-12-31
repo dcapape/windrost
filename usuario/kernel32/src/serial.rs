@@ -1,4 +1,4 @@
-//! Serial ports. mi-os uses whichever there is for its own messages and does not let programs have
+//! Serial ports. windrost uses whichever there is for its own messages and does not let programs have
 //! it: opening `COM1` fails, so no handle can belong to one. This is what Windows answers when it
 //! is given, for example, a file.
 

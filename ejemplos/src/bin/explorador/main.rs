@@ -1,8 +1,8 @@
 //! Goes through `shlwapi`, `shell32` and `ole32`. With no arguments it must give the same result on
-//! Windows and on mi-os. It only touches its own folder inside the temporary files folder, which it
+//! Windows and on windrost. It only touches its own folder inside the temporary files folder, which it
 //! deletes at the end, and it does not use the clipboard.
 //!
-//! With `drag`, which is only for mi-os, it opens a window and tests what on Windows would bother
+//! With `drag`, which is only for windrost, it opens a window and tests what on Windows would bother
 //! whoever was in front: dragging with the mouse, the clipboard and the icons. With `view`, the
 //! same with the view of a folder, and with `recycle-bin`, what is deleted and the folder windows.
 

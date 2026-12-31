@@ -1,4 +1,4 @@
-//! What mi-os does not have: it has to say so with the right error, and not end the program.
+//! What windrost does not have: it has to say so with the right error, and not end the program.
 
 use crate::{check, hex};
 use std::ptr::null;
