@@ -37,7 +37,7 @@ UEFI and is developed and tested on VirtualBox.
   kernel links no external libraries.
 - **Windows libraries written in Rust.** Processes, files, the registry, windows, common controls and
   dialogs, GDI, GDI+, Direct2D and DirectWrite, COM, sockets, TLS and certificates, among others.
-- **A crash-safe disk.** A standard FAT32 volume with a write-ahead journal that keeps the file
+- **A crash-safe disk.** A standard NTFS volume with a write-ahead journal that keeps the file
   system consistent if the power goes out.
 - **3D graphics without a GPU.** Direct3D 8 to 12, Vulkan 1.4 and OpenGL 4.6 run on the CPU, through
   DXVK, vkd3d-proton and Mesa.
@@ -246,7 +246,7 @@ These seven are not ours. They are included as their projects publish them:
 │  ntdll                  system calls, DLL loader, heap           │
 ╞══════════════════════════ user / kernel ═════════════════════════╡
 │  Kernel                 processes, threads, memory, objects      │
-│                         windows and input · FAT32 and journal    │
+│                         windows and input · NTFS and journal     │
 │                         TCP/IP · PE loader · ACPI power          │
 ├──────────────────────────────────────────────────────────────────┤
 │  Limine                 BIOS and UEFI boot                       │
@@ -290,7 +290,7 @@ Registry tests run only inside mi-os, never on the host. [CLAUDE.md](CLAUDE.md) 
   acceleration. Of real computers, only one laptop has been tried. Use only
   [the image that keeps `C:` in memory](docs/user-guide.md#without-any-disk) on them: the normal one looks
   for disks.
-- **USB and Bluetooth:** only keyboards, mice, USB sticks with FAT32 and, over Bluetooth, also
+- **USB and Bluetooth:** only keyboards, mice, USB sticks with FAT32, or NTFS only to read, and, over Bluetooth, also
   loudspeakers and headphones.
   Of the Bluetooth adapters that need a firmware file, only those of MediaTek have it, and no real
   adapter has been tested yet.

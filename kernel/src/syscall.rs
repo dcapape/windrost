@@ -8,6 +8,7 @@ use crate::bluetooth;
 use crate::console::{self, Pseudo, Shared, pages::Page};
 use crate::fs::{self, OpenFile, OpenOptions};
 use crate::job;
+use crate::memory::swap;
 use crate::memory::user;
 use crate::memory::user::bytes_of;
 use crate::net::{self, Afd, Socket};
@@ -119,6 +120,7 @@ impl Call<'_> {
             }
             syscall::QUERY_SYSTEM_TIME => self.system_time(),
             syscall::SET_SYSTEM_TIME => self.set_system_time(),
+            syscall::CREATE_PAGING_FILE => self.create_paging_file(),
             syscall::QUERY_PERFORMANCE_COUNTER => self.performance_counter(),
             syscall::CLOSE => self.close(),
             syscall::ALLOCATE_VIRTUAL_MEMORY => self.allocate_memory(),
@@ -649,7 +651,7 @@ impl Call<'_> {
             file::STANDARD_INFORMATION => self.answer(FileStandardInformation {
                 allocation_size: entry.length().next_multiple_of(512) as i64,
                 end_of_file: entry.length() as i64,
-                links: 1,
+                links: opened.names()?,
                 delete_pending: opened.is_delete_pending()? as u8,
                 directory: entry.is_folder() as u8,
                 reserved: 0,
@@ -752,7 +754,7 @@ impl Call<'_> {
                 }
                 opened.set_size(size)?;
             }
-            file::RENAME_INFORMATION => {
+            class @ (file::RENAME_INFORMATION | file::LINK_INFORMATION) => {
                 let new: FileRenameInformation = self.question()?;
                 let (start, length) = (FileRenameInformation::NAME as u64, new.name_length);
                 if !(2..=2048).contains(&length)
@@ -766,7 +768,11 @@ impl Call<'_> {
                 let units = name.as_chunks::<2>().0.iter();
                 let units: Vec<u16> = units.map(|&pair| u16::from_le_bytes(pair)).collect();
                 let target = String::from_utf16(&units).map_err(|_| Status::OBJECT_NAME_INVALID)?;
-                opened.rename(&target, new.replace & 1 != 0)?;
+                let replace = new.replace & 1 != 0;
+                match class {
+                    file::LINK_INFORMATION => opened.add_name(&target, replace)?,
+                    _ => opened.rename(&target, replace)?,
+                }
             }
             _ => return Err(Status::INVALID_INFO_CLASS),
         }
@@ -860,17 +866,10 @@ impl Call<'_> {
                 self.answer_bytes(&[header, &label].concat())
             }
             file::ATTRIBUTE_INFORMATION if device_type == file::DEVICE_DISK => {
-                /// The names keep their case and are in Unicode.
-                const ATTRIBUTES: u32 = 6;
-                const HAS_PERMISSIONS: u32 = 8;
-                let opened = self.file(0)?;
-                let name = utf16(opened.volume()?.system);
-                let permissions = match opened.has_permissions() {
-                    true => HAS_PERMISSIONS,
-                    false => 0,
-                };
+                let volume = self.file(0)?.volume()?;
+                let name = utf16(volume.system);
                 let header = VolumeAttributes {
-                    attributes: ATTRIBUTES | permissions,
+                    attributes: volume.attributes,
                     maximum_name: 255,
                     name_length: name.len() as u32,
                 };
@@ -1003,6 +1002,15 @@ impl Call<'_> {
                 _ => Status::SUCCESS,
             },
         )
+    }
+
+    // NtCreatePagingFile(*path, *smallest, *largest, priority). With two zeros, the system chooses.
+    fn create_paging_file(&self) -> Result<Status> {
+        security::require(integrity::HIGH)?;
+        let path = self.read_string(self.arg(0)?)?;
+        let (smallest, largest): (u64, u64) = (self.read(self.arg(1)?)?, self.read(self.arg(2)?)?);
+        swap::create(&path, smallest, largest)?;
+        Ok(Status::SUCCESS)
     }
 
     // NtSetSystemTime(*nueva, *anterior)
@@ -1877,7 +1885,10 @@ impl Call<'_> {
             space.read(address, &mut [0; 8][..size])?;
             u64::from_le_bytes(bytes)
         };
-        user::peek(root, address, size).ok_or(Status::ACCESS_VIOLATION)?;
+        if !address.is_multiple_of(size.max(1) as u64) || !size.is_power_of_two() {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        // The page may go to the page file at any moment: then it returns early.
         let until = self.deadline(self.arg(3)?)?;
         let key = scheduler::WaitFor::Key(self.address_key(address));
         let expired = || until.is_some_and(|until| scheduler::ticks() >= until);

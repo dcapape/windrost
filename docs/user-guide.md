@@ -41,6 +41,8 @@ English and Turkish.
 
 | Action | Result |
 |---|---|
+| Windows+X, or the right button on Start | Opens a menu with the system, the network, the terminal, also as administrator, the task manager, the settings, the files, the search and turning the computer off |
+| Windows+R | Opens the search panel. What is not found there is run as it is written, such as `cmd /k ver` |
 | Windows key | Opens the Start menu, which lists shortcuts and installed programs with windows |
 | Alt+Tab | Switches between windows |
 | Alt+F4 | Closes the window |
@@ -226,7 +228,7 @@ mi-os has its own `cmd.exe`, written from scratch, because many Windows programs
   the lines that have them, such as `chcp 850`.
 
 - `assoc` and `ftype`, to see and change with which program each kind of file is opened.
-- `mklink`, with `/d` and `/j`. There are no hard links (`/h`), because the disk does not have them.
+- `mklink`, with `/d`, `/h` and `/j`.
 - `/?`, with the help of each command.
 
 `sort`, `find` and `timeout` are the Windows ones inside `cmd` and in `.bat` files, and the Unix ones
@@ -387,7 +389,7 @@ msiexec                                 list installed products
 ## Settings
 
 `configuracion` opens the settings window. Changes are applied as soon as you choose
-something, except the addresses and the proxy, which have a **Guardar** button:
+something, except the addresses, the proxy and the page file, which have a **Guardar** button:
 
 | Page | What it has |
 |---|---|
@@ -411,6 +413,7 @@ something, except the addresses and the proxy, which have a **Guardar** button:
 | `configuracion distribuciones` | The keyboard layouts you type with, and which one goes first |
 | `configuracion accesibilidad` | Sticky keys, filter keys and a sound for the lock keys |
 | `configuracion ratón` | Speed of the pointer, main button, lines of the wheel and time of the double click. With a touchpad, also its own speed |
+| `configuracion sistema` | The memory, and the [page file](#page-file): its size, or having none |
 | `configuracion acerca` | Version, processor, memory and disk. **Copiar** copies them as text |
 
 The Windows names, such as `configuracion ms-settings:about`, are also valid.
@@ -528,7 +531,7 @@ the screen, no program can answer it, cover it or see what is typed.
 
 - `gestor` and `msiexec` ask when they install, update or remove something for the whole computer. What
   a package installs only for you, and what Rustyard installs, does not need it.
-- Settings asks when saving the addresses of the network or changing the Internet time. The time zone does
+- Settings asks when saving the addresses of the network or the page file, or changing the Internet time. The time zone does
   not need it.
 - `netsh`, `route`, `ipconfig /renew` and `w32tm` say that they need it, and `reg` and `setx /m` that access
   is denied. Put `sudo` in front.
@@ -602,7 +605,7 @@ by one: put `sudo` in front.
 
 ## Disk
 
-Drive `C:` is the file `vm/disco.vhd`, a 4 GB FAT32 disk. mi-os formats it the first time and keeps
+Drive `C:` is the file `vm/disco.vhd`, a 4 GB NTFS disk (those of earlier versions stay FAT32). mi-os formats it the first time and keeps
 its system files up to date. It notes down the files that it puts, in
 `C:\Windows\System32\config\files.txt`, and deletes those that a newer ISO no longer brings. It does
 not delete anything else.
@@ -652,7 +655,14 @@ cargo xtask disk C:\folder\disk.vhd
 - Setting the time does not change the clock of the computer. mi-os reads it as universal time, and Windows
   keeps local time there: until you set it, the time is wrong by that difference.
 - The touchpad moves the pointer and clicks, if it is of the kind that is connected through I2C to an AMD
-  processor. It works as a plain mouse, without gestures. Its speed is in `configuracion ratón`.
+  processor. Its speed is in `configuracion ratón`. If it is a precision touchpad, as Windows calls those
+  that tell where each finger is:
+  - Two fingers scroll up and down, and what is on the screen goes along with them. Sideways, nothing.
+  - A short tap is a click, and with two fingers, one of the right button. A tap and then the finger again
+    without waiting drags.
+  - If the whole touchpad is a button, pressing it with two fingers, or in its bottom right corner, is
+    the right one.
+  - The others work as a plain mouse, with only what they do on their own.
 - The sound comes out of the first Intel HD Audio card that has loudspeakers or headphones. The TAS2563
   amplifiers that some laptops have are turned on only while something sounds, and at nearly their lowest
   level: the program with which their maker protects the loudspeakers is not free.
@@ -679,14 +689,14 @@ Neither the photo nor the file shows names or whole addresses of the devices aro
 
 ### USB sticks
 
-A USB stick with FAT32 is one more drive, from `D:` onwards. In VirtualBox, give it to the machine in
+A USB stick with FAT32 or NTFS is one more drive, from `D:` onwards. Those with NTFS can only be read. In VirtualBox, give it to the machine in
 **Devices > USB**: while mi-os has it, Windows does not.
 
 > [!IMPORTANT]
 > Wait a couple of seconds after copying before you unplug it. There is no option to eject it, and what
 > has not been saved by then is lost.
 
-mi-os never formats a stick. One with exFAT or NTFS, as many large ones come, does not appear.
+mi-os never formats a stick. One with exFAT, as many large ones come, does not appear.
 
 ### Power cuts
 
@@ -700,8 +710,19 @@ they were:
 - If a program modifies a file in place, the result can be a mix of old and new contents. The same
   happens on Windows.
 
-The journal is stored in the gap before the partition, so other systems see a normal FAT32 disk.
+The journal is stored in the gap before the partition, so other systems see a normal NTFS disk.
 mi-os does not use a journal on disks that it did not prepare.
+
+### Page file
+
+What does not fit in the memory goes to `C:\pagefile.sys`, as on Windows. It is hidden, and no program can open
+it. `configuracion sistema` shows how large it is and how much of it is in use, and changes it:
+
+- **Administrado por el sistema**, as it comes: it grows when it is needed.
+- **Personalizado**: a size to start with and the one it can reach, from 16 to 4095 MB.
+- **Sin archivo de paginación**: the file is deleted, and when the memory runs out, programs fail or close.
+
+It needs [the rights of an administrator](#user-account-control), and is applied on restarting.
 
 ## Time zone
 

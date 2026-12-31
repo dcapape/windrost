@@ -89,6 +89,7 @@ pub extern "system" fn RtlNtStatusToDosError(status: Status) -> u32 {
         Status::INFO_LENGTH_MISMATCH => 24,
         Status::SHARING_VIOLATION => 32,
         Status::NOT_SAME_DEVICE => 17,
+        Status::TOO_MANY_LINKS => 1142,
         Status::MEDIA_WRITE_PROTECTED => 19,
         Status::NO_SUCH_DEVICE => 433,
         Status::UNRECOGNIZED_VOLUME => 1005,

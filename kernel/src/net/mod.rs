@@ -2,8 +2,9 @@
 //! address is requested over DHCP, and the IPv6 ones come from what the router advertises, which
 //! may say to request them from a server; names are handled by `ws2_32`.
 //!
-//! A thread looks at the card on every tick. Whoever waits for something blocks until the state of
-//! some socket changes.
+//! A thread attends the card when it interrupts, and the timeouts when they expire. If the interrupts
+//! do not arrive, it looks at everything on every tick. Whoever waits for something blocks until the
+//! state of some socket changes.
 
 mod afd;
 mod counters;
@@ -23,6 +24,7 @@ mod tcp;
 pub mod tests;
 mod virtio;
 
+use crate::arch::lines;
 use crate::memory::OutOfMemory;
 use crate::port;
 use crate::process::{Process, UserThread};
@@ -61,6 +63,9 @@ type Result<T = ()> = core::result::Result<T, Status>;
 
 /// Above the programs: if the card fills up, packets are lost.
 const PRIORITY: u8 = 16;
+/// How long everything can go without being looked at, in ticks: what is counted in seconds does not
+/// need more.
+const REST: u64 = scheduler::TICKS_PER_SECOND / 10;
 /// Ports handed out to those who do not ask for one.
 const FIRST_PORT: u16 = 49152;
 /// Unread UDP messages that are kept per socket.
@@ -247,6 +252,8 @@ struct Stack {
     buffer: Vec<u8>,
     /// Nothing is done with the card until it is known what has been chosen for it.
     is_held: bool,
+    /// The interrupt line of the card, if it has one that can be used.
+    line: Option<u8>,
     /// The addresses that were being used the last time they were looked at, and how many times
     /// they have changed.
     last: (Config, Vec<IpAddr>),
@@ -277,19 +284,46 @@ fn find_card() -> core::result::Result<Option<Box<dyn Nic>>, OutOfMemory> {
 pub fn init() -> core::result::Result<Option<Mac>, OutOfMemory> {
     let nic = find_card()?;
     let mac = nic.as_ref().map(|nic| nic.mac());
+    let interrupts = nic.as_ref().and_then(|nic| nic.interrupts());
     let mut stack = Stack::new(nic);
     stack.firewall = firewall::restore();
+    stack.line = interrupts.and_then(|(device, attend)| {
+        let attend = move || {
+            let is_own = attend();
+            if is_own {
+                look_now();
+            }
+            is_own
+        };
+        lines::listen(device, Box::new(attend))
+    });
     *STACK.lock() = Some(stack);
     scheduler::spawn("red", PRIORITY, || {
         loop {
-            if let Some(stack) = &mut *STACK.lock() {
-                stack.poll();
-            }
-            let next = ticks() + 1;
-            scheduler::block(WaitFor::Key(0), Some(next), || ticks() < next);
+            let seen = NOTICES.load(Ordering::Relaxed);
+            let next = match &mut *STACK.lock() {
+                Some(stack) => {
+                    stack.poll();
+                    stack.next_look()
+                }
+                None => ticks() + 1,
+            };
+            let key = WaitFor::Key(NOTICES.as_ptr() as usize);
+            scheduler::block(key, Some(next), || {
+                ticks() < next && NOTICES.load(Ordering::Relaxed) == seen
+            });
         }
     })?;
     Ok(mac)
+}
+
+/// Times that the thread of the network has been told that there is something to look at.
+static NOTICES: AtomicU64 = AtomicU64::new(0);
+
+/// Wakes the thread of the network. Interrupts also call it.
+fn look_now() {
+    NOTICES.fetch_add(1, Ordering::Relaxed);
+    scheduler::wake(NOTICES.as_ptr() as usize);
 }
 
 fn activity_key() -> usize {
@@ -316,6 +350,7 @@ impl Stack {
             polls: Vec::new(),
             buffer: Vec::new(),
             is_held: false,
+            line: None,
             last: (Config::NONE, Vec::new()),
             changes: 0,
         }
@@ -364,6 +399,32 @@ impl Stack {
         self.incoming
             .retain(|incoming| link.is_here(incoming.tcp.local().ip()));
         true
+    }
+
+    /// At which tick everything has to be looked at again, if the card does not call before.
+    fn next_look(&mut self) -> u64 {
+        let now = ticks();
+        let is_waited_for = match &mut self.link.nic {
+            // An interrupt may be lost, but not for long.
+            Some(nic) => self
+                .line
+                .is_some_and(|line| nic.rearm() && lines::works(line)),
+            None => true,
+        };
+        // Those that wait for an address.
+        let mut sockets = self.sockets.values();
+        if !is_waited_for || sockets.any(|entry| matches!(entry.kind, Kind::Waiting(_))) {
+            return now + 1;
+        }
+        let open = self.sockets.values().filter_map(|entry| match &entry.kind {
+            Kind::Tcp(tcp) => tcp.timer(),
+            _ => None,
+        });
+        let incoming = self.incoming.iter();
+        let incoming = incoming.filter_map(|incoming| incoming.tcp.timer());
+        let polls = self.polls_end();
+        let times = open.chain(incoming).chain(polls);
+        times.fold(now + REST, u64::min).max(now + 1)
     }
 
     /// Handles what has been received and the expired timeouts.

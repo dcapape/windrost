@@ -15,8 +15,10 @@
 
 use super::disk::{Disk, SECTOR};
 use super::fat::{put32, u32_at};
+use super::flight::{Flights, Segment};
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::nt::Status;
 
@@ -52,6 +54,8 @@ pub struct Journal {
     enabled: bool,
     /// Changed sectors that are not yet on the disk.
     pending: BTreeMap<u32, Box<Sector>>,
+    /// What each sector had in `pending` before what is being done now, which can still fail.
+    undo: Option<BTreeMap<u32, Option<Box<Sector>>>>,
     /// Something has been written that may still be in the disk's cache.
     unflushed: bool,
     /// The journal has a change that would be repeated on mounting.
@@ -83,19 +87,23 @@ fn put64(data: &mut [u8], at: usize, value: u64) {
 const CHECKSUM: usize = 24;
 
 impl Journal {
-    /// If a change was left half done, finishes it.
-    pub fn open(disk: Disk, tables: Tables, enabled: bool) -> Result<Self> {
+    /// If a change was left half done, finishes it. Or forgets it, if another system has changed the
+    /// disk since.
+    pub fn open(disk: Disk, tables: Tables, enabled: bool, forget: bool) -> Result<Self> {
         let mut journal = Self {
             disk,
             tables,
             enabled,
             pending: BTreeMap::new(),
+            undo: None,
             unflushed: false,
             in_use: false,
             sequence: 0,
         };
         if enabled && let Some(sectors) = journal.load()? {
-            journal.pending = sectors;
+            if !forget {
+                journal.pending = sectors;
+            }
             journal.apply()?;
             journal.in_use = true;
             journal.clear()?;
@@ -156,9 +164,101 @@ impl Journal {
         self.disk.write(sector, data)
     }
 
+    /// Reads a piece that may start and end in the middle of a sector.
+    pub fn read_segment(&mut self, segment: &Segment, part: &mut [u8]) -> Result {
+        /// How much extra can be read so as not to request the edges separately: each command to
+        /// the disk costs almost the same, whether it moves one sector or a hundred.
+        const TOGETHER: usize = 256 << 10;
+        let end = segment.skip + part.len();
+        let aligned = segment.skip == 0 && end.is_multiple_of(SECTOR);
+        if !aligned && (SECTOR + 1..=TOGETHER).contains(&end) {
+            let mut whole = alloc::vec![0; end.next_multiple_of(SECTOR)];
+            self.read(segment.sector, &mut whole)?;
+            part.copy_from_slice(&whole[segment.skip..end]);
+            return Ok(());
+        }
+        let mut sector = [0; SECTOR];
+        let (mut number, mut part) = (segment.sector, part);
+        if segment.skip != 0 {
+            let (head, rest) = part.split_at_mut(part.len().min(SECTOR - segment.skip));
+            self.read(number, &mut sector)?;
+            head.copy_from_slice(&sector[segment.skip..segment.skip + head.len()]);
+            (number, part) = (number + 1, rest);
+        }
+        let whole = part.len() / SECTOR * SECTOR;
+        let (middle, tail) = part.split_at_mut(whole);
+        self.read(number, middle)?;
+        if !tail.is_empty() {
+            self.read(number + (whole / SECTOR) as u32, &mut sector)?;
+            tail.copy_from_slice(&sector[..tail.len()]);
+        }
+        Ok(())
+    }
+
+    pub fn write_segment(&mut self, segment: &Segment, part: &[u8]) -> Result {
+        let mut sector = [0; SECTOR];
+        let (mut number, mut part) = (segment.sector, part);
+        if segment.skip != 0 {
+            let (head, rest) = part.split_at(part.len().min(SECTOR - segment.skip));
+            self.read(number, &mut sector)?;
+            sector[segment.skip..segment.skip + head.len()].copy_from_slice(head);
+            self.write(number, &sector)?;
+            (number, part) = (number + 1, rest);
+        }
+        let whole = part.len() / SECTOR * SECTOR;
+        let (middle, tail) = part.split_at(whole);
+        self.write(number, middle)?;
+        if !tail.is_empty() {
+            let last = number + (whole / SECTOR) as u32;
+            self.read(last, &mut sector)?;
+            sector[..tail.len()].copy_from_slice(tail);
+            self.write(last, &sector)?;
+        }
+        Ok(())
+    }
+
+    /// Like `write_segment`, for what is saved with everything else.
+    pub fn change_segment(&mut self, segment: &Segment, mut part: &[u8]) -> Result {
+        let (mut number, mut skip) = (segment.sector, segment.skip);
+        while !part.is_empty() {
+            let (piece, rest) = part.split_at(part.len().min(SECTOR - skip));
+            let mut sector = [0; SECTOR];
+            if piece.len() < SECTOR {
+                self.read(number, &mut sector)?;
+            }
+            sector[skip..skip + piece.len()].copy_from_slice(piece);
+            self.change(number, &sector);
+            (number, skip, part) = (number + 1, 0, rest);
+        }
+        Ok(())
+    }
+
     /// Changes a sector of a folder or of the cluster table.
     pub fn change(&mut self, sector: u32, data: &Sector) {
-        self.pending.insert(sector, Box::new(*data));
+        let old = self.pending.insert(sector, Box::new(*data));
+        if let Some(undo) = &mut self.undo {
+            undo.entry(sector).or_insert(old);
+        }
+    }
+
+    /// From here on, the changes can be taken back until they are accepted.
+    pub fn begin(&mut self) {
+        self.undo = Some(BTreeMap::new());
+    }
+
+    pub fn accept(&mut self) {
+        self.undo = None;
+    }
+
+    /// Leaves everything as it was when beginning. What has been written directly stays, but only on
+    /// clusters that are again of nobody.
+    pub fn take_back(&mut self) {
+        for (sector, old) in self.undo.take().into_iter().flatten() {
+            match old {
+                Some(old) => self.pending.insert(sector, old),
+                None => self.pending.remove(&sector),
+            };
+        }
     }
 
     pub fn has_many(&self) -> bool {
@@ -172,6 +272,7 @@ impl Journal {
 
     /// Saves all the changes at once. When it returns, they can no longer be lost.
     pub fn commit(&mut self) -> Result {
+        debug_assert!(self.undo.is_none(), "se guarda algo a medias");
         if self.pending.is_empty() {
             return self.sync();
         }
@@ -278,6 +379,23 @@ impl Journal {
             self.finish()
         } else {
             self.commit()
+        }
+    }
+
+    /// Where to read contents without holding the disk, if it can and none of that is yet to be
+    /// saved.
+    pub fn flights(&self, segments: &[Segment]) -> Option<&Arc<Flights>> {
+        let is_saved = |segment: &Segment| self.pending.range(segment.sectors()).next().is_none();
+        let is_inside = |segment: &Segment| segment.sectors().end <= self.disk.sectors;
+        let flights = self.disk.flights.as_ref()?;
+        let can = |segment| is_saved(segment) && is_inside(segment);
+        segments.iter().all(can).then_some(flights)
+    }
+
+    /// Waits for the reads that there are without holding it.
+    pub fn wait_for_flights(&self) {
+        if let Some(flights) = &self.disk.flights {
+            flights.wait();
         }
     }
 

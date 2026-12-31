@@ -83,6 +83,11 @@ impl Stack {
         (events != 0).then_some((events, status))
     }
 
+    /// When the first of the waits ends.
+    pub fn polls_end(&self) -> Option<u64> {
+        self.polls.iter().filter_map(|poll| poll.until).min()
+    }
+
     /// Finishes the waits whose time has come and, if there is news, those that already have what
     /// they were waiting for.
     pub fn finish_polls(&mut self, news: bool) {
@@ -167,6 +172,10 @@ impl Afd {
         }
         poll.completion.start()?;
         stack.polls.push(poll);
+        // The thread may be resting for longer than that.
+        if until.is_some_and(|until| until < ticks() + super::REST) {
+            super::look_now();
+        }
         Ok(Status::PENDING)
     }
 

@@ -149,7 +149,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 160] = [
+const PROGRAMS: [(&str, &str); 163] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -210,6 +210,7 @@ const PROGRAMS: [(&str, &str); 160] = [
     ("cmd.exe", SYSTEM),
     ("reg.exe", SYSTEM),
     ("w32tm.exe", SYSTEM),
+    ("smss.exe", SYSTEM),
     ("netsh.exe", SYSTEM),
     ("wlansvc.exe", SYSTEM),
     ("ipconfig.exe", SYSTEM),
@@ -221,6 +222,7 @@ const PROGRAMS: [(&str, &str); 160] = [
     ("msiexec.exe", SYSTEM),
     ("procesos.exe", TESTS),
     ("esfuerzo.exe", TESTS),
+    ("paginacion.exe", TESTS),
     ("monitor.exe", TESTS),
     ("teclado.exe", TESTS),
     ("dibujo.exe", TESTS),
@@ -246,6 +248,7 @@ const PROGRAMS: [(&str, &str); 160] = [
     ("settings_network.exe", TESTS),
     ("settings_keyboard.exe", TESTS),
     ("settings_mouse.exe", TESTS),
+    ("settings_memory.exe", TESTS),
     ("settings_language.exe", TESTS),
     ("settings_taskbar.exe", TESTS),
     ("clock_after_pause.exe", TESTS),
@@ -390,6 +393,7 @@ const SETTINGS_SOUND: &str = "settings-sound";
 const SETTINGS_DISPLAY: &str = "settings-display";
 const SETTINGS_KEYBOARD: &str = "settings-keyboard";
 const SETTINGS_MOUSE: &str = "settings-mouse";
+const SETTINGS_MEMORY: &str = "settings-memory";
 const SETTINGS_LANGUAGE: &str = "settings-language";
 const TASKBAR_KEYBOARD: &str = "taskbar-keyboard";
 /// The icon of Bluetooth in the taskbar.
@@ -685,7 +689,7 @@ fn sound_folder(folder: &Path, name: &str) -> PathBuf {
 const STRESS: [&str; 2] = ["bios-stress", "efi-stress"];
 
 /// Tests in which mi-os restarts and then shuts itself down.
-const SHUTDOWN: [&str; 16] = [
+const SHUTDOWN: [&str; 17] = [
     OLD_DISK,
     "bios-shutdown",
     "efi-shutdown",
@@ -696,6 +700,7 @@ const SHUTDOWN: [&str; 16] = [
     SETTINGS_DISPLAY,
     SETTINGS_KEYBOARD,
     SETTINGS_MOUSE,
+    SETTINGS_MEMORY,
     SETTINGS_LANGUAGE,
     POWER_BUTTON,
     BLUETOOTH,
@@ -797,6 +802,8 @@ Usage: cargo xtask <command>
                 generates target/mi-os-memory.iso, which keeps «C:» in memory and
                 does not touch any disk, except to record in its own stick what
                 it finds: for a real computer
+  build --tests generates target/mi-os-test-*.iso, which run the tests of the kernel in a
+                machine that is not of VirtualBox, such as those of GitHub
   run [--efi] [program.exe [arguments]]
                 starts the «mi-os» virtual machine, with that program if given.
                 Otherwise it opens brush, as soon as it has been installed with the manager
@@ -854,6 +861,7 @@ fn main() -> ExitCode {
     let result = match args[..] {
         ["build"] => build().map(|iso| println!("{}", iso.display())),
         ["build", "--memory"] => build_in_memory().map(|iso| println!("{}", iso.display())),
+        ["build", "--tests"] => build_tests(),
         ["run", "--efi", ref program @ ..] => run(Firmware::Efi, program),
         ["run", ref program @ ..] => run(Firmware::Bios, program),
         ["test", ref names @ ..] => test(names),
@@ -1675,6 +1683,18 @@ fn build_in_memory() -> Result<PathBuf> {
     Ok(iso)
 }
 
+/// The tests that the kernel runs by itself, for when there is no VirtualBox. Their machine needs a
+/// disk that mi-os may format.
+fn build_tests() -> Result {
+    let build = build_all()?;
+    for name in ["nucleo", "usuario", "disco"] {
+        let iso = root().join(format!("target/mi-os-test-{name}.iso"));
+        write_iso(&iso, &build, &format!("prueba={name}"))?;
+        println!("{}", iso.display());
+    }
+    Ok(())
+}
+
 /// Generates the ISO. If a program is given, includes it and runs it at startup.
 fn build_iso(program: &[&str]) -> Result<PathBuf> {
     let mut build = build_complete()?;
@@ -1930,7 +1950,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 147] = [
+const SCENARIOS: [Scenario; 149] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -4110,6 +4130,23 @@ const SCENARIOS: [Scenario; 147] = [
         expected: &["[ok] pruebas completadas"],
     },
     Scenario {
+        name: "paging",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\paginacion.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "hay archivo de paginación: true",
+            "no se puede abrir: true",
+            "páginas mal: 0",
+            "han ido al disco y han vuelto: true",
+            "dos programas a la vez: [Some(0), Some(0)]",
+            "se recupera: true",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
         name: USB_KERNEL,
         firmware: Firmware::Bios,
         command_line: "prueba=usb",
@@ -4126,9 +4163,11 @@ const SCENARIOS: [Scenario; 147] = [
         network: false,
         keys: &[],
         expected: &[
-            "Panel táctil: 0001:0002, avisa",
+            "Panel táctil: 0001:0002, avisa, con cada dedo",
             "velocidad del panel: [10, 15, 15, 15]",
             "movido: [1, 1]",
+            "rueda, de línea en línea: true",
+            "botón derecho: true",
             "[ok] pruebas completadas",
         ],
     },
@@ -4805,6 +4844,26 @@ const SCENARIOS: [Scenario; 147] = [
             "Apagando.",
         ],
     },
+    // The page file, which is applied on restarting.
+    Scenario {
+        name: SETTINGS_MEMORY,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\settings_memory.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            r#"tamaños ["", ""], se pueden cambiar: false"#,
+            r"personalizado: true C:\pagefile.sys 100 300",
+            r#"arranque 1: C:\pagefile.sys, 100 MB, 0 MB en uso; tamaños ["100", "300"], se pueden cambiar: true"#,
+            "ninguno: true «»",
+            r#"arranque 2: No hay; tamaños ["", ""], se pueden cambiar: false"#,
+            "existe: false",
+            r"automático: true ?:\pagefile.sys",
+            r"arranque 3: C:\pagefile.sys, ",
+            "Apagando.",
+        ],
+    },
     // The options of the taskbar, that it follows at once.
     Scenario {
         name: SETTINGS_TASKBAR,
@@ -5364,6 +5423,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         SETTINGS_DISPLAY,
         SETTINGS_KEYBOARD,
         SETTINGS_MOUSE,
+        SETTINGS_MEMORY,
         SETTINGS_LANGUAGE,
         TASKBAR_KEYBOARD,
         TASKBAR_BLUETOOTH,

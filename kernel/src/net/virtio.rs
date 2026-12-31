@@ -1,11 +1,15 @@
 //! The VirtIO network card.
 //!
-//! It does not use interrupts: the network stack looks at the queues on every tick.
+//! It interrupts when something arrives, and then keeps quiet until the network stack has looked at the
+//! queues.
 
 use super::packet::{Mac, Nic};
+use crate::arch::lines::Attend;
+use crate::arch::pci::Device;
 use crate::device::Shared;
 use crate::memory::OutOfMemory;
 use crate::virtio::{Queue, Virtio};
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 use comun::nt::Traffic;
 
@@ -23,7 +27,7 @@ const BUFFER: usize = 2048;
 const COUNT: usize = 128;
 
 pub struct VirtioNet {
-    _device: Virtio,
+    device: Virtio,
     mac: Mac,
     traffic: Traffic,
     receive: Queue,
@@ -50,7 +54,7 @@ impl VirtioNet {
         // The number of a request is always less than that.
         let owners = || alloc::vec![0; 256];
         let mut card = Self {
-            _device: device,
+            device,
             mac,
             traffic: Traffic::default(),
             receive,
@@ -62,6 +66,8 @@ impl VirtioNet {
         for index in 0..COUNT {
             card.expect(index);
         }
+        // Those that have been sent are looked at before sending another one.
+        card.transmit.set_notices(false);
         card.receive.ring();
         Ok(Some(card))
     }
@@ -126,5 +132,23 @@ impl Nic for VirtioNet {
         self.transmit.ring();
         self.traffic.sent += 1;
         self.traffic.sent_bytes += frame.len() as u64;
+    }
+
+    fn interrupts(&self) -> Option<(Device, Attend)> {
+        const FROM_QUEUE: u8 = 1;
+        let (cause, notices) = (self.device.cause?, self.receive.notices());
+        let attend = move || {
+            let is_own = cause.read::<u8>(0) & FROM_QUEUE != 0;
+            if is_own {
+                notices.set(false);
+            }
+            is_own
+        };
+        Some((self.device.device, Box::new(attend)))
+    }
+
+    fn rearm(&mut self) -> bool {
+        self.receive.set_notices(true);
+        !self.receive.has_answers()
     }
 }

@@ -585,8 +585,10 @@ impl Card {
         let dhcp = if self.is_automatic { DHCP_ENABLED } else { 0 };
         let (speed, mtu) = match self.kind {
             TYPE_ETHERNET => (1_000_000_000, 1500),
-            // How fast it goes is not known.
-            TYPE_WIRELESS => (0, 1500),
+            // How fast it goes is not known, which is told like this. With a zero, task managers take it
+            // for a card that is not in use, and do not show it.
+            TYPE_WIRELESS if self.is_down => (0, 1500),
+            TYPE_WIRELESS => (u64::MAX, 1500),
             _ => (1_073_741_824, u32::MAX),
         };
         let has_long = !self.long.is_empty();

@@ -193,7 +193,7 @@ fn describe(handle: u64) -> Result<HandleInformation, Status> {
         volume: 0,
         size_high: (standard.end_of_file >> 32) as u32,
         size_low: standard.end_of_file as u32,
-        links: 1,
+        links: standard.links,
         index_high: (identity >> 32) as u32,
         index_low: identity as u32,
     })
@@ -308,6 +308,11 @@ pub unsafe extern "system" fn GetFileInformationByHandleEx(
 
 /// Changes the path of an open file.
 fn rename(handle: u64, path: &[u16], replace: bool) -> Result<(), Status> {
+    set_path(handle, path, replace, file::RENAME_INFORMATION)
+}
+
+/// Gives a path to an open file: a new one, or one more.
+fn set_path(handle: u64, path: &[u16], replace: bool, class: u32) -> Result<(), Status> {
     let path: Vec<u16> = path.iter().copied().chain([0]).collect();
     let mut target = UnicodeString {
         length: 0,
@@ -337,8 +342,7 @@ fn rename(handle: u64, path: &[u16], replace: bool) -> Result<(), Status> {
         text.copy_from_nonoverlapping(target.buffer.cast(), target.length as usize);
         RtlFreeUnicodeString(&mut target);
         let mut io = IoStatus::default();
-        let (data, class) = (request.as_ptr().cast(), file::RENAME_INFORMATION);
-        NtSetInformationFile(handle, &mut io, data, size as u32, class).ok()?;
+        NtSetInformationFile(handle, &mut io, request.as_ptr().cast(), size as u32, class).ok()?;
     }
     Ok(())
 }
@@ -498,6 +502,36 @@ pub unsafe extern "system" fn MoveFileExW(from: *const u16, to: *const u16, flag
         }
     }
     finish(done)
+}
+
+/// Gives a file one more name, in the same drive.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateHardLinkW(
+    link: *const u16,
+    existing: *const u16,
+    _security: u64,
+) -> Bool {
+    // The link itself, if it is one.
+    let options = file::OPEN_REPARSE_POINT;
+    finish(unsafe {
+        open_existing(existing, file::WRITE_ATTRIBUTES, options)
+            .and_then(|handle| set_path(handle.0, wide(link), false, file::LINK_INFORMATION))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateHardLinkA(
+    link: *const u8,
+    existing: *const u8,
+    security: u64,
+) -> Bool {
+    unsafe {
+        CreateHardLinkW(
+            pointer(&to_wide(link)),
+            pointer(&to_wide(existing)),
+            security,
+        )
+    }
 }
 
 #[unsafe(no_mangle)]

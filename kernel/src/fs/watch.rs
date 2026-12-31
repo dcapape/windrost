@@ -131,7 +131,10 @@ impl Files {
     pub fn note(&mut self, path: &str, action: u32, filter: u32) {
         for watch in &mut self.watches {
             let mut open = self.open.iter();
-            let folder = open.find(|shared| shared.handles.iter().any(|h| h.id == watch.id));
+            let folder = open.find_map(|shared| {
+                let handle = shared.handles.iter().find(|h| h.id == watch.id)?;
+                Some(&shared.names[handle.name])
+            });
             let Some(folder) = folder.filter(|_| watch.filter & filter != 0) else {
                 continue;
             };
@@ -172,7 +175,7 @@ impl Files {
         if self.watches.is_empty() {
             return;
         }
-        if let Ok(path) = self.shared(id).map(|shared| shared.path.clone()) {
+        if let Ok(path) = self.path(id) {
             self.note(&path, notify::MODIFIED, notify::SIZE | notify::LAST_WRITE);
         }
     }

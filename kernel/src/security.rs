@@ -3,8 +3,8 @@
 //! children inherit and which can only go down.
 //!
 //! Nobody changes anything that belongs to someone of a higher level: neither its processes, nor
-//! its named objects, nor its windows, nor the files. The disk is FAT and has no room for the
-//! permissions of each file: if nobody has decided anything about it, they depend on the folder where
+//! its named objects, nor its windows, nor the files. The disk does not have
+//! the permissions of each file in its own place: if nobody has decided anything about it, they depend on the folder where
 //! it is (see `may_change`), and reading it is not restricted; if someone has, see
 //! `fs/permissions.rs`.
 

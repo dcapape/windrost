@@ -19,7 +19,7 @@ The state of the Windows commands, the certificates and the private keys of mi-o
 | Network | `ping`, `tracert`, `nslookup`, `netstat`, `arp`, `route`, `curl` |
 | System | `setx`, `systeminfo`, `clip`, `choice`, `chcp`, `help`, `rundll32`, `regsvr32` |
 | Services, tasks and permissions | `sc`, `net`, `schtasks`, `icacls`, `takeown`, and the window `services.msc` |
-| Inside `cmd` | `assoc`, `ftype`, `mklink` (`/d` and `/j`), and the help of each command with `/?` |
+| Inside `cmd` | `assoc`, `ftype`, `mklink` (`/d`, `/h` and `/j`), and the help of each command with `/?` |
 
 - They are written in Rust, and their messages are in English. What already existed has been used: `find`
   is the one by Microsoft (MIT) and `curl` is [rsurl](https://github.com/KarpelesLab/rsurl) (MIT).
@@ -116,7 +116,6 @@ decrypt or agree on a key. It also knows which authorities the user has decided 
 ### Commands
 
 - Completing names with the Tab key in `cmd`: files and folders, and going back with Shift+Tab.
-- `mklink /h`: the disk has no hard links.
 - PowerShell, `wmic`, `chkdsk`, `diskpart`, `sfc`, `dism` and `bcdedit`.
 - Of `net`, everything that is not services, such as `net use`, `net user` and `net share`.
 - `sc sdset`, `schtasks /create /sc onevent`, and managing another computer with `sc`, `schtasks`, `takeown`

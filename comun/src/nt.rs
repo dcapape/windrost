@@ -120,6 +120,8 @@ pub mod syscall {
 
     pub const NETWORK_COUNTERS: u32 = 122;
 
+    pub const CREATE_PAGING_FILE: u32 = 123;
+
     // Bluetooth. On Windows, also requests to its driver.
     pub const CONTROL_BLUETOOTH: u32 = 99;
     pub const QUERY_BLUETOOTH: u32 = 100;
@@ -247,6 +249,7 @@ impl Status {
     pub const FILE_CORRUPT: Self = Self(0xC000_0102);
     pub const NO_SUCH_DEVICE: Self = Self(0xC000_000E);
     pub const MEDIA_WRITE_PROTECTED: Self = Self(0xC000_00A2);
+    pub const TOO_MANY_LINKS: Self = Self(0xC000_0265);
     pub const NOT_SAME_DEVICE: Self = Self(0xC000_00D4);
     pub const FILE_LOCK_CONFLICT: Self = Self(0xC000_0054);
     pub const NAME_TOO_LONG: Self = Self(0xC000_0106);
@@ -1381,6 +1384,8 @@ pub mod file {
     /// Path without the drive: its length in bytes and the text.
     pub const NAME_INFORMATION: u32 = 9;
     pub const RENAME_INFORMATION: u32 = 10;
+    /// One more name for the file: the same data as for changing the one it has.
+    pub const LINK_INFORMATION: u32 = 11;
     /// The device of its drive: its length in bytes and the text.
     pub const VOLUME_NAME_INFORMATION: u32 = 58;
     /// Specific to mi-os: the number that identifies the file in its volume.
@@ -1576,7 +1581,7 @@ pub struct FileDirectoryInformation {
     pub name_length: u32,
 }
 
-/// `FILE_RENAME_INFORMATION`; the new path goes after it, in UTF-16.
+/// `FILE_RENAME_INFORMATION` and `FILE_LINK_INFORMATION`; the new path goes after it, in UTF-16.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct FileRenameInformation {
@@ -1706,6 +1711,7 @@ pub mod system {
     pub const TIME_OF_DAY: u32 = 3;
     pub const PROCESSES: u32 = 5;
     pub const PROCESSOR_PERFORMANCE: u32 = 8;
+    pub const PAGE_FILE: u32 = 18;
     /// The path of a process's program, given its identifier: `ProcessImageName`.
     pub const PROCESS_IMAGE_NAME: u32 = 88;
     // Specific to mi-os: how much the disk has worked and who owns each connection.
@@ -1812,6 +1818,18 @@ pub struct SystemBasicInformation {
     pub maximum_address: u64,
     pub affinity: u64,
     pub processors: u64,
+}
+
+/// `SYSTEM_PAGEFILE_INFORMATION`. The sizes are in pages.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SystemPageFileInformation {
+    /// How far the next one is, or zero.
+    pub next: u32,
+    pub total: u32,
+    pub used: u32,
+    pub peak: u32,
+    pub name: UnicodeString,
 }
 
 /// The beginning of `SYSTEM_PERFORMANCE_INFORMATION`; the rest is zero.

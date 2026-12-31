@@ -1,5 +1,5 @@
-//! Who can do what with each file of `C:`. FAT has no room for it, so it goes in a separate file, in
-//! the folder of the guardian, which only the system can open. Only what someone has decided is
+//! Who can do what with each file of `C:`. FAT has no room for it, and on NTFS it is done in the same
+//! way, so that both do the same: it goes in a separate file, in the folder of the guardian, which only the system can open. Only what someone has decided is
 //! written there: each path with its own rules, its owner and its level. What a file inherits is not
 //! copied, but worked out when it is needed, by walking the path from the root.
 //!
@@ -7,12 +7,16 @@
 //! what `security::may_change` does without looking at any list: that is all that is done as long as
 //! nobody has changed anything in the path, so it costs nothing.
 //!
+//! A file with several names has the same of its own in all of them, but may inherit something
+//! different in each one. Only what all of them allow can be done with it (see `Files::check`), so
+//! that one more name never opens what another one closes.
+//!
 //! The file is a list of changes, to which each new one is added at the end. As its size is in the
 //! folder, which goes through the journal, a power cut either leaves a change whole or removes it.
 //! When most of it is old, it is written again.
 
-use super::fat::{self, Volume};
-use super::{Entry, Result};
+use super::fat;
+use super::{Entry, Result, Volume};
 use crate::println;
 use crate::security;
 use alloc::collections::BTreeMap;
@@ -454,6 +458,23 @@ impl Permissions {
         put(&mut body, to.as_bytes());
         self.save(volume, &record(MOVE, &from, &body)?)?;
         self.shift(&from, &to);
+        Ok(())
+    }
+
+    /// A file has one more name, `to`, which has the same of its own as the one it had.
+    pub fn linked(&mut self, volume: &mut Volume, from: &str, to: &str) -> Result {
+        let (from, to) = (key(from), key(to));
+        if self.table.is_empty() || from == to {
+            return Ok(());
+        }
+        self.forgotten(volume, &to)?;
+        let Some(own) = self.table.get(&from).cloned() else {
+            return Ok(());
+        };
+        let mut body = Vec::new();
+        own.write(&mut body);
+        self.save(volume, &record(SET, &to, &body)?)?;
+        self.keep(to, own);
         Ok(())
     }
 

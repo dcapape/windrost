@@ -6,14 +6,18 @@ mod bounds;
 mod disk;
 mod dma;
 mod fat;
+mod flight;
 mod journal;
 mod memory;
+mod ntfs;
 mod nvme;
+mod page_file;
 mod permissions;
 mod plugged;
 pub mod setup;
 mod shared;
 mod virtio_scsi;
+mod volume;
 mod watch;
 
 use crate::limine;
@@ -36,14 +40,16 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use disk::Disk;
 pub use disk::{Drive, MAX_SECTORS, SECTOR};
 pub use dma::{interrupt, is_busy};
-use fat::Volume;
 pub use fat::{Entry, FOLDER_LINK, LINK};
+use flight::Flight;
 pub use memory::taken as frames_of_disk;
+pub use page_file::PageFile;
 use permissions::Permissions;
 use plugged::Local;
 pub use plugged::{plug, records, save, unplug};
 pub use setup::{create_folders, install};
 pub use shared::share;
+use volume::Volume;
 use watch::{Ended, Watch};
 
 pub type Result<T = ()> = core::result::Result<T, Status>;
@@ -80,18 +86,79 @@ struct Files {
 }
 
 struct Shared {
+    /// Its data. The name and the folder are those of the first way in, and each handle has its own.
     entry: Entry,
-    /// Path without the drive, with the case it has on disk.
-    path: String,
+    /// The names it has been opened with. They keep their place while it is open.
+    names: Vec<Name>,
     handles: Vec<Handle>,
-    /// It will be deleted when the last handle is closed.
-    delete_pending: bool,
     /// What is seen by those who have it in their memory.
     mapped: Weak<Body>,
 }
 
+/// One of the names of an open file. On NTFS it may have several.
+struct Name {
+    /// The last part, and the folder where it is.
+    name: String,
+    parent: u64,
+    /// Path without the drive, with the case it has on disk.
+    path: String,
+    /// It will be deleted when the last handle that uses it is closed.
+    delete_pending: bool,
+}
+
+impl Name {
+    fn new(entry: &Entry, path: String) -> Self {
+        Self {
+            name: entry.name.clone(),
+            parent: entry.parent,
+            path,
+            delete_pending: false,
+        }
+    }
+
+    fn is_of(&self, entry: &Entry) -> bool {
+        self.parent == entry.parent && self.name == entry.name
+    }
+}
+
+impl Shared {
+    /// The one that a handle uses.
+    fn name(&mut self, id: u64) -> Result<&mut Name> {
+        let handle = self.handles.iter().find(|h| h.id == id);
+        let name = handle.ok_or(Status::INVALID_HANDLE)?.name;
+        Ok(&mut self.names[name])
+    }
+
+    /// Whether a handle uses that name.
+    fn is_used(&self, name: usize) -> bool {
+        self.handles.iter().any(|handle| handle.name == name)
+    }
+
+    /// The names in use, which are the ones that count.
+    fn used(&self) -> impl Iterator<Item = &Name> {
+        let names = self.names.iter().enumerate();
+        names
+            .filter(|&(name, _)| self.is_used(name))
+            .map(|(_, name)| name)
+    }
+
+    fn uses(&self, entry: &Entry) -> bool {
+        self.entry.location == entry.location && self.used().any(|name| name.is_of(entry))
+    }
+
+    /// The entry of one of its names.
+    fn entry_of(&self, name: &Name) -> Entry {
+        let mut entry = self.entry.clone();
+        entry.name = name.name.clone();
+        entry.parent = name.parent;
+        entry
+    }
+}
+
 struct Handle {
     id: u64,
+    /// With which one of the names of the file.
+    name: usize,
     access: u32,
     share: u32,
     /// On closing it, the file is marked for deletion.
@@ -470,6 +537,18 @@ impl Files {
             .ok_or(Status::INVALID_HANDLE)
     }
 
+    /// The data of a file, with the name that a handle has opened it with.
+    fn entry(&mut self, id: u64) -> Result<Entry> {
+        let shared = self.shared(id)?;
+        let name = shared.handles.iter().find(|h| h.id == id);
+        let name = name.ok_or(Status::INVALID_HANDLE)?.name;
+        Ok(shared.entry_of(&shared.names[name]))
+    }
+
+    fn path(&mut self, id: u64) -> Result<String> {
+        Ok(self.shared(id)?.name(id)?.path.clone())
+    }
+
     /// Returns the internal identifier and what has happened: opened, created…
     fn open(&mut self, path: &str, access: u32, request: &OpenOptions) -> Result<(u64, u64)> {
         let wants_directory = request.options & file::DIRECTORY_FILE != 0;
@@ -492,23 +571,27 @@ impl Files {
         let is_folder = existing
             .as_ref()
             .map_or(wants_directory, Entry::is_directory);
-        if existing.is_none() {
-            security::may_open(self.letter, &path, access)?;
-            if request.disposition != file::OPEN {
-                self.check_new(&path, is_folder)?;
+        match &existing {
+            None => {
+                security::may_open(self.letter, &path, access)?;
+                if request.disposition != file::OPEN {
+                    self.check_new(&path, is_folder)?;
+                }
+                if access & rights::MAXIMUM_ALLOWED != 0 {
+                    access |= access::ALL;
+                }
             }
-            if access & rights::MAXIMUM_ALLOWED != 0 {
-                access |= access::ALL;
+            Some(entry) if request.options & OpenOptions::FOR_RUNNING != 0 => {
+                self.check(entry, &path, file::EXECUTE)?;
             }
-        } else if request.options & OpenOptions::FOR_RUNNING != 0 {
-            self.check(&path, is_folder, file::EXECUTE)?;
-        } else {
-            let rewrites = !matches!(
-                request.disposition,
-                file::OPEN | file::OPEN_IF | file::CREATE
-            );
-            let needed = access | if rewrites { file::WRITE_DATA } else { 0 };
-            access |= self.check(&path, is_folder, needed)?;
+            Some(entry) => {
+                let rewrites = !matches!(
+                    request.disposition,
+                    file::OPEN | file::OPEN_IF | file::CREATE
+                );
+                let needed = access | if rewrites { file::WRITE_DATA } else { 0 };
+                access |= self.check(entry, &path, needed)?;
+            }
         }
         let Some(entry) = existing else {
             return match request.disposition {
@@ -536,7 +619,8 @@ impl Files {
             .iter()
             .position(|s| s.entry.location == entry.location);
         if let Some(shared) = position.map(|i| &self.open[i]) {
-            if shared.delete_pending {
+            let mut names = shared.used().filter(|name| name.is_of(&entry));
+            if names.any(|name| name.delete_pending) {
                 return Err(Status::DELETE_PENDING);
             }
             // Whoever only looks at the attributes gets in nobody's way.
@@ -595,22 +679,28 @@ impl Files {
         Ok((id, information))
     }
 
+    /// The paths of all the names of a file, the given one first.
+    fn paths(&mut self, entry: &Entry, path: &str) -> Result<Vec<String>> {
+        let mut paths = alloc::vec![String::from(path)];
+        if self.letter == 'C' && !entry.is_directory() {
+            let others = self.volume.paths(entry)?.into_iter();
+            paths.extend(others.filter(|other| other != path));
+        }
+        Ok(paths)
+    }
+
     /// Whether the current thread can do that with something that exists. Returns what it is given
-    /// if it has asked for all that is possible.
-    fn check(&self, path: &str, is_folder: bool, wanted: u32) -> Result<u32> {
+    /// if it has asked for all that is possible. If it has several names, only what is allowed with
+    /// all of them.
+    fn check(&mut self, entry: &Entry, path: &str, wanted: u32) -> Result<u32> {
         let maximum = wanted & rights::MAXIMUM_ALLOWED != 0;
         let specific = wanted & access::ALL;
-        security::may_open(self.letter, path, specific)?;
-        let granted = if self.permissions.has(path) {
-            self.permissions.granted(path, is_folder, security::level())
-        } else {
-            // Nobody has decided anything: it is enough to look at where it is.
-            let changes = || security::may_change(self.letter, path, kind_of(is_folder)).is_ok();
-            match specific & CHANGES == 0 && !maximum || changes() {
-                true => access::ALL,
-                false => access::ALL & !CHANGES,
-            }
-        };
+        let paths = self.paths(entry, path)?;
+        let mut granted = access::ALL;
+        for path in &paths {
+            security::may_open(self.letter, path, specific)?;
+            granted &= self.granted(path, entry.is_directory(), specific, maximum);
+        }
         if specific & !granted != 0 {
             return Err(Status::ACCESS_DENIED);
         }
@@ -618,10 +708,26 @@ impl Files {
             return Ok(0);
         }
         // What is never allowed there does not count.
-        let is_allowed = |&bit: &u32| security::may_open(self.letter, path, bit).is_ok();
+        let is_allowed = |&bit: &u32| {
+            let mut paths = paths.iter();
+            paths.all(|path| security::may_open(self.letter, path, bit).is_ok())
+        };
         let bits = (0..u32::BITS).map(|bit| 1 << bit);
         let given = bits.filter(|bit| granted & bit != 0).filter(is_allowed);
         Ok(given.fold(0, |all, bit| all | bit))
+    }
+
+    /// What a path allows the current thread to do.
+    fn granted(&self, path: &str, is_folder: bool, specific: u32, maximum: bool) -> u32 {
+        if self.permissions.has(path) {
+            return self.permissions.granted(path, is_folder, security::level());
+        }
+        // Nobody has decided anything: it is enough to look at where it is.
+        let changes = || security::may_change(self.letter, path, kind_of(is_folder)).is_ok();
+        match specific & CHANGES == 0 && !maximum || changes() {
+            true => access::ALL,
+            false => access::ALL & !CHANGES,
+        }
     }
 
     /// Whether the current thread can create something in that path.
@@ -677,7 +783,9 @@ impl Files {
             };
             // Anything created in a folder that is going to be deleted would be lost.
             let mut open = self.open.iter();
-            if open.any(|s| s.delete_pending && s.entry.location == parent.location) {
+            if open.any(|s| {
+                s.entry.location == parent.location && s.used().any(|name| name.delete_pending)
+            }) {
                 return Err(Status::DELETE_PENDING);
             }
             existing = self.volume.find(&parent, name)?;
@@ -726,14 +834,13 @@ impl Files {
 
     /// Moves an open file somewhere else.
     fn rename(&mut self, id: u64, target: &str, replace: bool) -> Result {
-        let shared = self.shared(id)?;
-        let (entry, old_path) = (shared.entry.clone(), shared.path.clone());
+        let (entry, old_path) = (self.entry(id)?, self.path(id)?);
         if Volume::is_root(&entry) {
             return Err(Status::ACCESS_DENIED);
         }
         let inside = alloc::format!("{old_path}\\");
         // Whoever has something inside it open would lose the path.
-        if entry.is_directory() && self.open.iter().any(|s| s.path.starts_with(&inside)) {
+        if entry.is_directory() && self.is_open_inside(&inside) {
             return Err(Status::ACCESS_DENIED);
         }
         let found = self.look_up(target, false)?;
@@ -741,7 +848,7 @@ impl Files {
         let is_folder = entry.is_directory();
         match &found.existing {
             Some(existing) if existing.location != entry.location => {
-                self.check(&found.path, existing.is_directory(), file::DELETE)?;
+                self.check(existing, &found.path, file::DELETE)?;
                 self.check_new(&found.path, is_folder)?;
             }
             Some(_) => {}
@@ -763,14 +870,15 @@ impl Files {
             // It may be the same file, with different case.
             path.truncate(path.len() - existing.name.len());
             path += name;
-            if existing.location != entry.location {
+            if existing.location != entry.location
+                || !Name::new(&entry, String::new()).is_of(&existing)
+            {
                 if !replace {
                     return Err(Status::OBJECT_NAME_COLLISION);
                 }
-                let is_open = |s: &Shared| s.entry.location == existing.location;
                 if existing.is_folder()
                     || existing.attributes & fat::READ_ONLY != 0
-                    || self.open.iter().any(is_open)
+                    || self.is_name_open(&existing)
                 {
                     return Err(Status::ACCESS_DENIED);
                 }
@@ -794,27 +902,90 @@ impl Files {
         }
         self.note_renamed(&old_path, &path, entry.is_folder());
         let shared = self.shared(id)?;
+        let name = shared.name(id)?;
+        let is_pending = name.delete_pending;
+        *name = Name::new(&renamed, path);
+        name.delete_pending = is_pending;
         shared.entry = renamed;
-        shared.path = path;
+        Ok(())
+    }
+
+    fn is_open_inside(&self, folder: &str) -> bool {
+        let mut names = self.open.iter().flat_map(Shared::used);
+        names.any(|name| name.path.starts_with(folder))
+    }
+
+    /// Whether someone has a file open by that name.
+    fn is_name_open(&self, entry: &Entry) -> bool {
+        self.open.iter().any(|shared| shared.uses(entry))
+    }
+
+    /// Gives an open file one more name.
+    fn link(&mut self, id: u64, target: &str, replace: bool) -> Result {
+        let entry = self.entry(id)?;
+        if entry.is_folder() {
+            return Err(Status::FILE_IS_A_DIRECTORY);
+        }
+        // Whoever cannot change it by its name would be able to by the new one.
+        let path = self.path(id)?;
+        self.check(&entry, &path, file::WRITE_DATA | file::WRITE_ATTRIBUTES)?;
+        let found = self.look_up(target, false)?;
+        security::may_open(self.letter, &found.path, file::DELETE)?;
+        self.check_new(&found.path, false)?;
+        if found.name.is_empty() || found.slash {
+            return Err(Status::OBJECT_NAME_INVALID);
+        }
+        if let Some(existing) = found.existing {
+            if !replace {
+                return Err(Status::OBJECT_NAME_COLLISION);
+            }
+            let is_kept = existing.is_folder() || existing.attributes & fat::READ_ONLY != 0;
+            if is_kept || self.is_name_open(&existing) {
+                return Err(Status::ACCESS_DENIED);
+            }
+            if existing.location == entry.location {
+                return Ok(());
+            }
+            self.check(&existing, &found.path, file::DELETE)?;
+            self.volume.remove(&existing)?;
+            self.note_name(&found.path, notify::REMOVED, false);
+        }
+        // First, because it can fail without consequences.
+        self.permissions
+            .linked(&mut self.volume, &path, &found.path)?;
+        let linked = self.volume.link(&entry, &found.parent, &found.name);
+        if let Err(error) = linked {
+            let _ = self.permissions.forgotten(&mut self.volume, &found.path);
+            return Err(error);
+        }
+        self.note_name(&found.path, notify::ADDED, false);
         Ok(())
     }
 
     fn register(&mut self, entry: Entry, path: String, access: u32, request: &OpenOptions) -> u64 {
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let handle = Handle {
+        let mut handle = Handle {
             id,
+            name: 0,
             access,
             share: request.share,
             delete_on_close: request.options & file::DELETE_ON_CLOSE != 0,
         };
         let location = entry.location;
         match self.open.iter_mut().find(|s| s.entry.location == location) {
-            Some(shared) => shared.handles.push(handle),
+            Some(shared) => {
+                let names = &shared.names;
+                let known = (0..names.len()).find(|&i| names[i].is_of(&entry) && shared.is_used(i));
+                handle.name = known.unwrap_or_else(|| {
+                    shared.names.push(Name::new(&entry, path));
+                    shared.names.len() - 1
+                });
+                shared.handles.push(handle);
+            }
             None => self.open.push(Shared {
+                names: alloc::vec![Name::new(&entry, path)],
                 entry,
-                path,
                 handles: alloc::vec![handle],
-                delete_pending: false,
                 mapped: Weak::new(),
             }),
         }
@@ -832,41 +1003,50 @@ impl Files {
 
     /// Deletes what would have been deleted on closing.
     fn remove_pending(&mut self) {
-        let mut open = core::mem::take(&mut self.open);
+        let mut pending = Vec::new();
+        for shared in core::mem::take(&mut self.open) {
+            for (i, name) in shared.names.iter().enumerate() {
+                let mut handles = shared.handles.iter().filter(|h| h.name == i);
+                let is_used = shared.is_used(i);
+                if handles.any(|h| h.delete_on_close) || is_used && name.delete_pending {
+                    pending.push((name.path.clone(), shared.entry_of(name)));
+                }
+            }
+        }
         // What is inside a folder, before the folder itself.
-        open.sort_by_key(|shared| core::cmp::Reverse(shared.path.len()));
-        for shared in open {
-            let marked = shared.delete_pending || shared.handles.iter().any(|h| h.delete_on_close);
-            if marked && let Err(error) = self.remove(&shared.entry, &shared.path) {
-                println!(
-                    "{}: error {:#x} al borrar {}",
-                    self.letter, error.0, shared.path
-                );
+        pending.sort_by_key(|(path, _)| core::cmp::Reverse(path.len()));
+        for (path, entry) in pending {
+            if let Err(error) = self.remove(&entry, &path) {
+                println!("{}: error {:#x} al borrar {path}", self.letter, error.0);
             }
         }
     }
 
     fn close(&mut self, id: u64) {
         self.stop_watching(id);
-        let Ok(shared) = self.shared(id) else {
+        let has_it = |shared: &Shared| shared.handles.iter().any(|h| h.id == id);
+        let Some(index) = self.open.iter().position(has_it) else {
             return;
         };
-        for closed in shared.handles.extract_if(.., |h| h.id == id) {
-            shared.delete_pending |= closed.delete_on_close;
-        }
+        let shared = &mut self.open[index];
+        let handle = shared.handles.iter().position(|h| h.id == id);
+        let closed = shared
+            .handles
+            .swap_remove(handle.expect("se acaba de encontrar"));
+        let name = &mut shared.names[closed.name];
+        name.delete_pending |= closed.delete_on_close;
+        let is_last = !shared.is_used(closed.name);
+        let name = &shared.names[closed.name];
+        let removed =
+            (is_last && name.delete_pending).then(|| (name.path.clone(), shared.entry_of(name)));
         if shared.handles.is_empty() {
-            let location = shared.entry.location;
-            let index = self.open.iter().position(|s| s.entry.location == location);
-            let shared = self.open.swap_remove(index.expect("se acaba de encontrar"));
-            let result = if shared.delete_pending {
-                self.remove(&shared.entry, &shared.path).inspect(|()| {
-                    self.note_name(&shared.path, notify::REMOVED, shared.entry.is_folder());
-                })
-            } else {
-                Ok(())
-            };
-            if let Err(error) = result {
-                let name = &shared.entry.name;
+            self.open.swap_remove(index);
+        }
+        let Some((path, entry)) = removed else { return };
+        match self.remove(&entry, &path) {
+            Ok(()) => self.note_name(&path, notify::REMOVED, entry.is_folder()),
+            Err(error) => {
+                let name = &entry.name;
                 println!("{}: error {:#x} al cerrar {name}", self.letter, error.0);
             }
         }
@@ -934,7 +1114,7 @@ impl OpenFile {
         if let Some(outside) = &self.outside {
             return outside.entry();
         }
-        self.files(|files| Ok(files.shared(self.id)?.entry.clone()))
+        self.files(|files| files.entry(self.id))
     }
 
     /// Path without the drive.
@@ -942,7 +1122,7 @@ impl OpenFile {
         if let Some(outside) = &self.outside {
             return Ok(outside.path());
         }
-        self.files(|files| Ok(files.shared(self.id)?.path.clone()))
+        self.files(|files| files.path(self.id))
     }
 
     /// Path with the drive.
@@ -987,14 +1167,47 @@ impl OpenFile {
         self.files(|files| files.rename(self.id, target, replace))
     }
 
+    /// Gives the file one more name, in the same drive. `target` is an NT path.
+    pub fn add_name(&self, target: &str, replace: bool) -> Result {
+        let (letter, _) = split_drive(target)?;
+        if letter != self.drive() {
+            return Err(Status::NOT_SAME_DEVICE);
+        }
+        if self.outside.is_some() {
+            return Err(Status::NOT_SUPPORTED);
+        }
+        if self.local.as_ref().is_some_and(|local| !local.can_write) {
+            return Err(Status::MEDIA_WRITE_PROTECTED);
+        }
+        if replace && self.local.is_none() {
+            detach_images(target, false, false);
+        }
+        self.files(|files| files.link(self.id, target, replace))
+    }
+
+    /// How many names it has.
+    pub fn names(&self) -> Result<u32> {
+        if self.outside.is_some() {
+            return Ok(1);
+        }
+        self.files(|files| {
+            let entry = files.entry(self.id)?;
+            files.volume.links(&entry)
+        })
+    }
+
     /// The same file for a section, which gets in nobody's way when opening it even if it is still
     /// there when this one is closed.
     pub fn for_section(&self) -> Result<Self> {
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         if self.outside.is_none() {
             self.files(|files| {
-                files.shared(self.id)?.handles.push(Handle {
+                let shared = files.shared(self.id)?;
+                let handle = shared.handles.iter().find(|h| h.id == self.id);
+                let name = handle.ok_or(Status::INVALID_HANDLE)?.name;
+                shared.handles.push(Handle {
                     id,
+                    name,
                     access: 0,
                     share: SHARED_ACCESS,
                     delete_on_close: false,
@@ -1051,7 +1264,7 @@ impl OpenFile {
         if let Some(outside) = &self.outside {
             return Ok(outside.is_delete_pending());
         }
-        self.files(|files| Ok(files.shared(self.id)?.delete_pending))
+        self.files(|files| Ok(files.shared(self.id)?.name(self.id)?.delete_pending))
     }
 
     /// Whether the current thread can execute it.
@@ -1060,8 +1273,8 @@ impl OpenFile {
             return Ok(());
         }
         self.files(|files| {
-            let path = files.shared(self.id)?.path.clone();
-            files.check(&path, false, file::EXECUTE).map(drop)
+            let (entry, path) = (files.entry(self.id)?, files.path(self.id)?);
+            files.check(&entry, &path, file::EXECUTE).map(drop)
         })
     }
 
@@ -1077,8 +1290,8 @@ impl OpenFile {
         }
         self.require(file::READ_CONTROL)?;
         self.files(|files| {
-            let shared = files.shared(self.id)?;
-            let (path, is_folder) = (shared.path.clone(), shared.entry.is_directory());
+            let is_folder = files.entry(self.id)?.is_directory();
+            let path = files.path(self.id)?;
             Ok(files.permissions.describe(&path, is_folder, wanted))
         })
     }
@@ -1126,7 +1339,7 @@ impl OpenFile {
         }
         self.change_security(given, descriptor).inspect_err(|_| {
             let _ = self.files(|files| {
-                files.shared(self.id)?.delete_pending = true;
+                files.shared(self.id)?.name(self.id)?.delete_pending = true;
                 Ok(())
             });
         })
@@ -1135,15 +1348,18 @@ impl OpenFile {
     fn change_security(&self, given: u32, descriptor: &[u8]) -> Result {
         let level = security::level();
         self.files(|files| {
-            let path = files.shared(self.id)?.path.clone();
-            if !security::may_protect(&path) {
+            let (entry, path) = (files.entry(self.id)?, files.path(self.id)?);
+            let paths = files.paths(&entry, &path)?;
+            if !paths.iter().all(|path| security::may_protect(path)) {
                 return Err(Status::ACCESS_DENIED);
             }
-            let volume = &mut files.volume;
-            files
-                .permissions
-                .change(volume, &path, given, descriptor, level)?;
-            files.note(&path, notify::MODIFIED, notify::SECURITY);
+            for path in &paths {
+                let volume = &mut files.volume;
+                files
+                    .permissions
+                    .change(volume, path, given, descriptor, level)?;
+                files.note(path, notify::MODIFIED, notify::SECURITY);
+            }
             Ok(())
         })
     }
@@ -1156,21 +1372,33 @@ impl OpenFile {
         }
     }
 
+    /// The memory has to be of the kernel.
     pub fn read(&self, offset: u64, buffer: &mut [u8]) -> Result<usize> {
+        enum Step {
+            Done(usize),
+            Flight(Flight),
+        }
         self.require(READ_ACCESS)?;
         if let Some(outside) = &self.outside {
             return outside.read(offset, buffer);
         }
-        self.files(|files| {
-            let entry = files.shared(self.id)?.entry.clone();
+        let step = self.files(|files| {
+            let entry = files.entry(self.id)?;
             if entry.is_directory() {
                 return Err(Status::INVALID_PARAMETER);
             }
             if entry.is_link() {
-                return Ok(0);
+                return Ok(Step::Done(0));
             }
-            files.volume.read(&entry, offset, buffer)
-        })
+            match files.volume.plan(&entry, offset, buffer.len())? {
+                Some(flight) => Ok(Step::Flight(flight)),
+                None => files.volume.read(&entry, offset, buffer).map(Step::Done),
+            }
+        });
+        match step? {
+            Step::Done(count) => Ok(count),
+            Step::Flight(flight) => flight.run(buffer),
+        }
     }
 
     /// Writes at `offset`, or at the end if it is `None`. Returns where it has written.
@@ -1210,7 +1438,7 @@ impl OpenFile {
 
     fn modify<T>(&self, action: impl FnOnce(&mut Volume, &mut Entry) -> Result<T>) -> Result<T> {
         self.files(|files| {
-            let mut entry = files.shared(self.id)?.entry.clone();
+            let mut entry = files.entry(self.id)?;
             if entry.is_directory() || entry.is_link() {
                 return Err(Status::INVALID_PARAMETER);
             }
@@ -1227,7 +1455,7 @@ impl OpenFile {
             return Err(Status::NOT_A_REPARSE_POINT);
         }
         self.files(|files| {
-            let entry = files.shared(self.id)?.entry.clone();
+            let entry = files.entry(self.id)?;
             files.link_data(&entry)
         })
     }
@@ -1243,7 +1471,7 @@ impl OpenFile {
             return Err(Status::NOT_SUPPORTED);
         }
         self.files(|files| {
-            let mut entry = files.shared(self.id)?.entry.clone();
+            let mut entry = files.entry(self.id)?;
             if entry.is_link() {
                 return Err(Status::NOT_SUPPORTED);
             }
@@ -1268,7 +1496,7 @@ impl OpenFile {
             return outside.set_basic(attributes, created, modified);
         }
         self.files(|files| {
-            let mut entry = files.shared(self.id)?.entry.clone();
+            let mut entry = files.entry(self.id)?;
             if attributes != 0 {
                 entry.attributes = (attributes & SETTABLE) as u8
                     | entry.attributes & (fat::DIRECTORY | fat::LINK | fat::FOLDER_LINK);
@@ -1280,9 +1508,8 @@ impl OpenFile {
                 entry.modified = modified;
             }
             files.volume.update(&entry)?;
-            let shared = files.shared(self.id)?;
-            shared.entry = entry;
-            let path = shared.path.clone();
+            files.shared(self.id)?.entry = entry;
+            let path = files.path(self.id)?;
             let filter = notify::ATTRIBUTES | notify::LAST_WRITE | notify::CREATION;
             files.note(&path, notify::MODIFIED, filter);
             Ok(())
@@ -1296,7 +1523,7 @@ impl OpenFile {
             return outside.set_delete(delete);
         }
         self.files(|files| {
-            let entry = files.shared(self.id)?.entry.clone();
+            let entry = files.entry(self.id)?;
             if delete {
                 if Volume::is_root(&entry) || entry.attributes & fat::READ_ONLY != 0 {
                     return Err(Status::CANNOT_DELETE);
@@ -1305,7 +1532,7 @@ impl OpenFile {
                     return Err(Status::DIRECTORY_NOT_EMPTY);
                 }
             }
-            files.shared(self.id)?.delete_pending = delete;
+            files.shared(self.id)?.name(self.id)?.delete_pending = delete;
             Ok(())
         })
     }
@@ -1319,7 +1546,7 @@ impl OpenFile {
                 Some(outside) if outside.is_directory() => outside.list()?,
                 Some(_) => return Err(Status::INVALID_PARAMETER),
                 None => self.files(|files| {
-                    let directory = files.shared(self.id)?.entry.clone();
+                    let directory = files.entry(self.id)?;
                     if !directory.is_folder() {
                         return Err(Status::INVALID_PARAMETER);
                     }
@@ -1380,7 +1607,8 @@ impl OpenFile {
             return Ok(VolumeName {
                 serial: local.serial,
                 label: local.label.clone(),
-                system: "FAT32",
+                system: local.system,
+                attributes: attributes_of(local.system),
                 device: local.device(),
             });
         }
@@ -1389,15 +1617,35 @@ impl OpenFile {
                 serial: outside.space()?.serial,
                 label: alloc::format!("VBOX_{}", outside.drive.name),
                 system: "VBoxSharedFolderFS",
+                attributes: attributes_of("VBoxSharedFolderFS"),
                 device: outside.drive.device(),
             },
-            None => VolumeName {
-                serial: SERIAL,
-                label: "MI-OS".into(),
-                system: "FAT32",
-                device: VOLUME_DEVICE.into(),
-            },
+            None => {
+                let system = self.files(|files| Ok(files.volume.system()))?;
+                VolumeName {
+                    serial: SERIAL,
+                    label: "MI-OS".into(),
+                    system,
+                    attributes: attributes_of(system) | HAS_PERMISSIONS,
+                    device: VOLUME_DEVICE.into(),
+                }
+            }
         })
+    }
+}
+
+/// It keeps and enforces the permissions of its files.
+const HAS_PERMISSIONS: u32 = 8;
+
+/// What a drive can do, by its format.
+fn attributes_of(system: &str) -> u32 {
+    /// The names keep their case and are in Unicode.
+    const NAMES: u32 = 6;
+    const LINKS: u32 = 0x80;
+    const HARD_LINKS: u32 = 0x40_0000;
+    match system {
+        "NTFS" => NAMES | LINKS | HARD_LINKS,
+        _ => NAMES,
     }
 }
 
@@ -1409,6 +1657,8 @@ pub struct VolumeName {
     pub serial: u32,
     pub label: String,
     pub system: &'static str,
+    /// What it is capable of, with the values of `GetVolumeInformation`.
+    pub attributes: u32,
     pub device: String,
 }
 

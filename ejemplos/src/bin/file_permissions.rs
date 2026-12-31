@@ -580,6 +580,51 @@ fn clean() {
 }
 
 /// Before restarting it leaves some permissions, and afterwards it looks at them.
+/// What one of the names of a file closes, another one does not open.
+fn links() {
+    let (first, second) = (at("first.txt"), at("second.txt"));
+    fs::write(&first, "text").unwrap();
+    if let Err(error) = fs::hard_link(&first, &second) {
+        // A disk that is still FAT32 has none.
+        check("linked", error.raw_os_error(), Some(50));
+        return;
+    }
+    icacls(&[&first, "/deny", "usuario:R"]);
+    check("linked, denied by the other", read(MEDIUM, &second), DENIED);
+    check(
+        "linked, shown by the other",
+        shown(&second).contains("(DENY)"),
+        true,
+    );
+    let third = at("third.txt");
+    fs::hard_link(&second, &third).unwrap();
+    check("linked later, denied", read(MEDIUM, &third), DENIED);
+    fs::remove_file(&first).unwrap();
+    check("linked, without the first", read(MEDIUM, &third), DENIED);
+    icacls(&[&second, "/reset"]);
+    check("linked, reset by the other", read(MEDIUM, &third), 0);
+
+    let closed = at("closed");
+    let (inside, outside) = (format!("{closed}\\file.txt"), at("outside.txt"));
+    fs::create_dir(&closed).unwrap();
+    fs::write(&inside, "text").unwrap();
+    fs::hard_link(&inside, &outside).unwrap();
+    check("linked outside", read(MEDIUM, &outside), 0);
+    icacls(&[&closed, "/deny", "Everyone:(OI)(CI)R"]);
+    check("linked outside, closed", read(MEDIUM, &outside), DENIED);
+    icacls(&[&closed, "/reset"]);
+
+    let system = format!("{SYSTEM_FOLDER}\\linked.txt");
+    let (theirs, ours) = (at("not-theirs.txt"), at("ours.txt"));
+    fs::write(&system, "text").unwrap();
+    let link = with(MEDIUM, || code(fs::hard_link(&system, &theirs)));
+    check("linking what is of the system", link, DENIED);
+    fs::hard_link(&system, &ours).unwrap();
+    check("of the system, reading", read(MEDIUM, &ours), 0);
+    check("of the system, writing", write(MEDIUM, &ours), DENIED);
+    check("of the system, as administrator", write(HIGH, &ours), 0);
+}
+
 fn restart() -> bool {
     let file = format!("{KEPT}\\file.txt");
     if !Path::new(KEPT).exists() {
@@ -622,7 +667,7 @@ fn main() -> ExitCode {
             fs::create_dir(FOLDER).unwrap();
             fs::create_dir(SYSTEM_FOLDER).unwrap();
             for test in [
-                defaults, grants, denies, locked_out, moves, levels, functions, saves, many,
+                defaults, grants, denies, locked_out, moves, links, levels, functions, saves, many,
             ] {
                 test();
             }
