@@ -58,7 +58,8 @@ behind them, and say so with the error that Windows gives in that case:
   would be misleading.
 
 **`ntdll`**
-- It exports what the tested programs have needed, not everything that Windows has.
+- It exports all the functions in Wine's list that exist in 64-bit Windows, so that programs can start, but
+  some do no real work: [`ntdll` functions that do no real work](ntdll.md) lists them.
 - The page at `0x7FFE0000` (`KUSER_SHARED_DATA`) gives the time and the version, but not the time zone or the
   features of the processor. Programs made with Go need it.
 - `NtAssociateWaitCompletionPacket` does not accept mutexes or completion ports.

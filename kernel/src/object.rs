@@ -103,6 +103,7 @@ impl Object {
             Self::Mutant(mutant) => Arc::strong_count(mutant) > 1,
             Self::Semaphore(semaphore) => Arc::strong_count(semaphore) > 1,
             Self::Timer(timer) => Arc::strong_count(timer) > 1,
+            Self::Port(port) => Arc::strong_count(port) > 1,
             _ => false,
         }
     }
@@ -248,6 +249,7 @@ pub fn find(name: &str, kind: u32) -> Result<(Object, u32), Status> {
         Object::Mutant(_) => kind == comun::nt::object::MUTANT,
         Object::Semaphore(_) => kind == comun::nt::object::SEMAPHORE,
         Object::Timer(_) => kind == comun::nt::object::TIMER,
+        Object::Port(_) => kind == comun::nt::object::IO_COMPLETION,
         _ => false,
     };
     same.then(|| (object.clone(), *owner))

@@ -30,7 +30,7 @@ const PROCESS_DETACH: u32 = 0;
 const PROCESS_ATTACH: u32 = 1;
 pub const THREAD_ATTACH: u32 = 2;
 pub const THREAD_DETACH: u32 = 3;
-const CASE_INSENSITIVE: u32 = 0x40;
+pub const CASE_INSENSITIVE: u32 = 0x40;
 
 type Result<T = ()> = core::result::Result<T, Status>;
 
@@ -41,9 +41,9 @@ unsafe extern "C" {
 }
 
 #[repr(C)]
-struct ListEntry {
-    next: *mut ListEntry,
-    previous: *mut ListEntry,
+pub struct ListEntry {
+    pub next: *mut ListEntry,
+    pub previous: *mut ListEntry,
 }
 
 /// `PEB_LDR_DATA`: the module lists, which some programs walk.
@@ -298,10 +298,23 @@ fn module_at(address: u64) -> Option<&'static Module> {
 
 /// A function of `kernel32`, which is always loaded, or zero.
 pub fn from_kernel32(name: &CStr) -> u64 {
-    let library: Vec<u16> = "kernel32.dll".encode_utf16().collect();
+    from_loaded("kernel32.dll", name)
+}
+
+/// A function of a DLL that may not be loaded: then, zero.
+pub fn from_loaded(library: &str, name: &CStr) -> u64 {
+    let library: Vec<u16> = library.encode_utf16().collect();
     let module = find_module(&library);
     let found = module.map(|module| resolve(module.base, Symbol::Name(name), &mut Vec::new()));
     found.and_then(Result::ok).unwrap_or(0)
+}
+
+/// Where each module is, how much it takes up and what it is called.
+pub fn each_module(mut visit: impl FnMut(u64, u32, &[u16])) {
+    let modules = MODULES.lock().clone();
+    for module in modules {
+        visit(module.base, module.size, path::units(&module.full_name));
+    }
 }
 
 /// Real name of the DLLs that on Windows are just another name for a system one.
@@ -1009,12 +1022,83 @@ fn initialize(pending: Vec<&'static Module>) -> Result {
             continue;
         }
         STARTED.lock().push(module);
+        tell_watchers(module);
         // SAFETY: the DLLs it depends on are already linked.
         if !unsafe { call(module, PROCESS_ATTACH, 0) } {
             return Err(Status::DLL_INIT_FAILED);
         }
     }
     Ok(())
+}
+
+/// Those that want to know which DLLs are loaded. None is ever unloaded.
+static WATCHERS: Lock<Vec<Watcher>> = Lock::new(Vec::new());
+
+/// `LDR_DLL_LOADED_NOTIFICATION_DATA`.
+#[repr(C)]
+struct Loaded {
+    flags: u32,
+    full_name: *const UnicodeString,
+    base_name: *const UnicodeString,
+    base: u64,
+    size: u32,
+}
+
+#[derive(Clone, Copy)]
+struct Watcher {
+    cookie: u64,
+    call: unsafe extern "system" fn(u32, *const Loaded, u64),
+    context: u64,
+}
+
+fn tell_watchers(module: &'static Module) {
+    const LOADED: u32 = 1;
+    let data = Loaded {
+        flags: 0,
+        full_name: &module.full_name,
+        base_name: &module.base_name,
+        base: module.base,
+        size: module.size,
+    };
+    // They can register others or remove themselves.
+    let watchers = WATCHERS.lock().clone();
+    for one in watchers {
+        // SAFETY: the program guarantees its function.
+        unsafe { (one.call)(LOADED, &data, one.context) };
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "system" fn LdrRegisterDllNotification(
+    flags: u32,
+    call: unsafe extern "system" fn(u32, *const Loaded, u64),
+    context: u64,
+    cookie: *mut u64,
+) -> Status {
+    static LAST: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+    if flags != 0 || cookie.is_null() {
+        return Status::INVALID_PARAMETER;
+    }
+    let new = LAST.fetch_add(1, Ordering::Relaxed) + 1;
+    WATCHERS.lock().push(Watcher {
+        cookie: new,
+        call,
+        context,
+    });
+    unsafe { *cookie = new };
+    Status::SUCCESS
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn LdrUnregisterDllNotification(cookie: u64) -> Status {
+    let _locked = Locked::new();
+    let mut watchers = WATCHERS.lock();
+    let before = watchers.len();
+    watchers.retain(|one| one.cookie != cookie);
+    match watchers.len() < before {
+        true => Status::SUCCESS,
+        false => Status::DLL_NOT_FOUND,
+    }
 }
 
 /// Explains on the console why something cannot be loaded.
@@ -1227,6 +1311,108 @@ pub unsafe extern "system" fn LdrLockLoaderLock(
 pub extern "system" fn LdrUnlockLoaderLock(_flags: u32, cookie: u64) -> Status {
     if cookie != 0 {
         LOADER.leave();
+    }
+    Status::SUCCESS
+}
+
+/// The DLLs are never unloaded: it is enough that it exists.
+fn exists(base: u64) -> Status {
+    match MODULES.lock().iter().any(|module| module.base == base) {
+        true => Status::SUCCESS,
+        false => Status::DLL_NOT_FOUND,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn LdrAddRefDll(_flags: u32, base: u64) -> Status {
+    exists(base)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn LdrUnloadDll(base: u64) -> Status {
+    exists(base)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LdrGetDllHandleEx(
+    _flags: u32,
+    search_path: *const u16,
+    options: *const u32,
+    name: *const UnicodeString,
+    base: *mut u64,
+) -> Status {
+    let mut found = 0;
+    let status = unsafe { LdrGetDllHandle(search_path, options, name, &mut found) };
+    if status.is_success() && !base.is_null() {
+        unsafe { *base = found };
+    }
+    status
+}
+
+/// Zero is the program.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LdrGetDllFullName(base: u64, target: *mut UnicodeString) -> Status {
+    let module = {
+        let modules = MODULES.lock();
+        let mut all = modules.iter().copied();
+        all.find(|module| base == 0 || module.base == base)
+    };
+    match module {
+        Some(module) => {
+            let name = path::units(&module.full_name);
+            unsafe {
+                let target = &mut *target;
+                let room = target.maximum_length as usize / 2;
+                let fits = name.len().min(room);
+                let buffer = target.buffer;
+                buffer.copy_from_nonoverlapping(name.as_ptr(), fits);
+                if fits < room {
+                    *buffer.add(fits) = 0;
+                }
+                target.length = fits as u16 * 2;
+            }
+            match name.len() * 2 > unsafe { (*target).maximum_length } as usize {
+                true => Status(0xC000_0023),
+                false => Status::SUCCESS,
+            }
+        }
+        None => Status::DLL_NOT_FOUND,
+    }
+}
+
+/// The entry of `LDR_DATA_TABLE_ENTRY` of the image that contains an address.
+#[unsafe(no_mangle)]
+unsafe extern "system" fn LdrFindEntryForAddress(
+    address: u64,
+    target: *mut *const Module,
+) -> Status {
+    match module_at(address) {
+        Some(module) => {
+            unsafe { *target = module };
+            Status::SUCCESS
+        }
+        None => Status(0x8000_001A), // STATUS_NO_MORE_ENTRIES
+    }
+}
+
+/// Until the function says to stop.
+#[unsafe(no_mangle)]
+unsafe extern "system" fn LdrEnumerateLoadedModules(
+    reserved: u64,
+    call: Option<unsafe extern "system" fn(*const Module, u64, *mut u8)>,
+    context: u64,
+) -> Status {
+    let (0, Some(call)) = (reserved, call) else {
+        return Status::INVALID_PARAMETER;
+    };
+    let _locked = Locked::new();
+    let modules = MODULES.lock().clone();
+    for module in modules {
+        let mut stop = 0;
+        unsafe { call(module, context, &mut stop) };
+        if stop != 0 {
+            break;
+        }
     }
     Status::SUCCESS
 }

@@ -104,7 +104,7 @@ rusty-opus | decode Opus sound, in `mfcodecs.dll`
 rusty_vp9 | decode VP9 video, in `mfcodecs.dll`
 schannel | test encrypted connections from `certificados.exe`, as Rust programs use them
 secrecy | the passwords and keys that `sspi` gives, in `sspi_rs.dll`
-sha1 | SHA-1 digests of `CryptCreateHash`, in `kernel32.dll`
+sha1 | SHA-1 digests of `CryptCreateHash`, in `kernel32.dll`, and of the service SIDs of `ntdll.dll`
 sha2 | check the SHA-256 of each download, the SHA-2 digests of `CryptCreateHash` and the password of a `.7z`
 sspi | signing in with NTLM, Kerberos and Negotiate, in `sspi_rs.dll`, which `secur32.dll` loads when needed; we have a copy in https://github.com/dcapape/sspi-rs
 symphonia | read MP3, AAC, FLAC, Ogg and WAV files, and decode their sound, in `mfcodecs.dll`
