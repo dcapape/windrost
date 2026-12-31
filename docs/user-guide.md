@@ -223,7 +223,7 @@ mi-os has its own `cmd.exe`, written from scratch, because many Windows programs
   the lines that have them, such as `chcp 850`.
 
 - `assoc` and `ftype`, to see and change with which program each kind of file is opened.
-- `mklink`, with `/d` and `/j`. There are no hard links (`/h`), because the disk does not have them.
+- `mklink`, with `/d`, `/h` and `/j`.
 - `/?`, with the help of each command.
 
 `sort`, `find` and `timeout` are the Windows ones inside `cmd` and in `.bat` files, and the Unix ones
@@ -555,7 +555,7 @@ network. `runas /showtrustlevels` lists the levels. There is only one user, so `
 
 ## Disk
 
-Drive `C:` is the file `vm/disco.vhd`, a 4 GB FAT32 disk. mi-os formats it the first time and keeps
+Drive `C:` is the file `vm/disco.vhd`, a 4 GB NTFS disk (those of earlier versions stay FAT32). mi-os formats it the first time and keeps
 its system files up to date. It notes down the files that it puts, in
 `C:\Windows\System32\config\files.txt`, and deletes those that a newer ISO no longer brings. It does
 not delete anything else.
@@ -632,14 +632,14 @@ Neither the photo nor the file shows names or whole addresses of the devices aro
 
 ### USB sticks
 
-A USB stick with FAT32 is one more drive, from `D:` onwards. In VirtualBox, give it to the machine in
+A USB stick with FAT32 or NTFS is one more drive, from `D:` onwards. Those with NTFS can only be read. In VirtualBox, give it to the machine in
 **Devices > USB**: while mi-os has it, Windows does not.
 
 > [!IMPORTANT]
 > Wait a couple of seconds after copying before you unplug it. There is no option to eject it, and what
 > has not been saved by then is lost.
 
-mi-os never formats a stick. One with exFAT or NTFS, as many large ones come, does not appear.
+mi-os never formats a stick. One with exFAT, as many large ones come, does not appear.
 
 ### Power cuts
 
@@ -653,7 +653,7 @@ they were:
 - If a program modifies a file in place, the result can be a mix of old and new contents. The same
   happens on Windows.
 
-The journal is stored in the gap before the partition, so other systems see a normal FAT32 disk.
+The journal is stored in the gap before the partition, so other systems see a normal NTFS disk.
 mi-os does not use a journal on disks that it did not prepare.
 
 ### Page file

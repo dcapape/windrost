@@ -100,13 +100,14 @@ const USER: [Test; 6] = [
     ("PE dañados", damaged_images),
     ("programas", programs),
 ];
-const DISK: [Test; 11] = [
+const DISK: [Test; 12] = [
     ("fechas", dates),
     ("carpetas del sistema", system_folders),
     ("archivos", files),
     ("nombres de archivo", file_names),
     ("compartir y borrar", sharing),
     ("enlaces", links),
+    ("enlaces duros", hard_links),
     ("leer mientras se corta", reading_while_cutting),
     ("disco lleno", full_disk),
     ("archivos al azar", random_files),
@@ -852,10 +853,10 @@ fn pattern(length: usize, seed: u64) -> Vec<u8> {
         .collect()
 }
 
-/// Makes room in the root folder: it grows when it fills up and never shrinks again, and that would
-/// look like lost space.
+/// Makes room in the root folder, and in the table of files of NTFS: they grow when they fill up and
+/// never shrink again, and that would look like lost space.
 fn grow_root() {
-    let names = (0..40).map(|index| alloc::format!("relleno{index}.bin"));
+    let names = (0..300).map(|index| alloc::format!("relleno{index}.bin"));
     names.clone().for_each(|name| drop(create(&name)));
     names.for_each(|name| delete(&name).unwrap());
 }
@@ -1005,6 +1006,7 @@ fn files() {
 }
 
 fn file_names() {
+    grow_root();
     let free = fs::free_clusters().unwrap();
     let folder = file::DIRECTORY_FILE;
     open(
@@ -1026,8 +1028,15 @@ fn file_names() {
         opened.write(Some(0), name.as_bytes()).unwrap();
     }
     fs::remount().unwrap();
-    let list = |path| fs::names(path).unwrap();
-    assert_eq!(list(r"C:\Carpeta de prueba"), expected);
+    // NTFS gives them in order and FAT32 as they were created.
+    let list = |path| {
+        let mut names = fs::names(path).unwrap();
+        names.sort();
+        names
+    };
+    let mut sorted = expected.clone();
+    sorted.sort();
+    assert_eq!(list(r"C:\Carpeta de prueba"), sorted);
     for name in &expected[2..] {
         let path = alloc::format!(r"C:\CARPETA DE PRUEBA\{}", name.to_uppercase());
         assert_eq!(fs::read_file(&path).unwrap(), name.as_bytes());
@@ -1232,6 +1241,101 @@ fn link_to(target: &str) -> Vec<u8> {
     let header = [0x0C, 0xA000, length + 12, 0, 0, length, 0, 0, 0, 0];
     let header = header.iter().flat_map(|part: &u16| part.to_le_bytes());
     header.chain(target).collect()
+}
+
+/// Several names for the same file, which goes away with the last one.
+fn hard_links() {
+    grow_root();
+    let free = fs::free_clusters().unwrap();
+    let nt = |name: &str| alloc::format!(r"\??\C:\{name}");
+    // Letting others write, which `read_file` does not.
+    let read = |name: &str| {
+        let opened = open(name, file::GENERIC_READ, SHARE_ALL, file::OPEN, 0)?;
+        let mut data = vec![0; opened.entry()?.size as usize];
+        opened.read(0, &mut data).map(|_| data)
+    };
+    // The disks of versions before NTFS do not have them.
+    let first = create("uno.txt");
+    if first.volume().unwrap().system != "NTFS" {
+        let result = first.add_name(&nt("dos.txt"), false);
+        assert_eq!(result, Err(Status::NOT_SUPPORTED));
+        drop(first);
+        return delete("uno.txt").unwrap();
+    }
+    let folder = open(
+        "otra",
+        READ_WRITE,
+        SHARE_ALL,
+        file::CREATE,
+        file::DIRECTORY_FILE,
+    )
+    .unwrap();
+    assert_eq!(
+        folder.add_name(&nt("mas"), false),
+        Err(Status::FILE_IS_A_DIRECTORY)
+    );
+    drop(folder);
+    first.write(Some(0), b"compartido").unwrap();
+    first.add_name(&nt(r"otra\dos.txt"), false).unwrap();
+    first.add_name(&nt("tres.txt"), false).unwrap();
+    assert_eq!(first.names(), Ok(3));
+    assert_eq!(
+        first.add_name(&nt("tres.txt"), false),
+        Err(Status::OBJECT_NAME_COLLISION)
+    );
+    assert_eq!(
+        first.add_name(r"\??\D:\x", false),
+        Err(Status::NOT_SAME_DEVICE)
+    );
+
+    // Through any of them it is the same, but each one knows its name.
+    let access = READ_WRITE | file::DELETE;
+    let second = open(r"otra\dos.txt", access, SHARE_ALL, file::OPEN, 0).unwrap();
+    assert_eq!(second.path().unwrap(), r"\otra\dos.txt");
+    assert_eq!(first.path().unwrap(), r"\uno.txt");
+    let location = |file: &OpenFile| file.entry().unwrap().location;
+    assert!(location(&first) == location(&second));
+    second.write(Some(10), ", y más".as_bytes()).unwrap();
+    assert_eq!(first.entry().unwrap().size, 18);
+    assert_eq!(read("tres.txt").unwrap(), "compartido, y más".as_bytes());
+    let who = open("uno.txt", READ_WRITE, 0, file::OPEN, 0);
+    assert_eq!(who.err(), Some(Status::SHARING_VIOLATION));
+
+    // Deleting one while the others are open only takes that name away.
+    second.set_delete(true).unwrap();
+    assert_eq!(first.is_delete_pending(), Ok(false));
+    assert_eq!(second.is_delete_pending(), Ok(true));
+    assert_eq!(read(r"otra\dos.txt").err(), Some(Status::DELETE_PENDING));
+    drop(second);
+    assert_eq!(
+        read(r"otra\dos.txt").err(),
+        Some(Status::OBJECT_NAME_NOT_FOUND)
+    );
+    assert_eq!(first.names(), Ok(2));
+    assert_eq!(read("tres.txt").unwrap().len(), 18);
+
+    // And the same with renaming, also on top of another name of the same file.
+    let third = open("tres.txt", access, SHARE_ALL, file::OPEN, 0).unwrap();
+    third.rename(&nt(r"otra\cuatro.txt"), false).unwrap();
+    assert_eq!(first.path().unwrap(), r"\uno.txt");
+    drop(first);
+    assert_eq!(
+        third.rename(&nt("uno.txt"), false),
+        Err(Status::OBJECT_NAME_COLLISION)
+    );
+    third.rename(&nt("uno.txt"), true).unwrap();
+    assert_eq!(third.names(), Ok(1));
+    third.add_name(&nt("cinco.txt"), false).unwrap();
+    drop(third);
+    fs::remount().unwrap();
+    assert_eq!(read("cinco.txt").unwrap(), read("uno.txt").unwrap());
+    assert_eq!(fs::check().unwrap(), Vec::<String>::new());
+    for name in ["uno.txt", "cinco.txt", "otra"] {
+        delete(name).unwrap();
+    }
+    fs::flush().unwrap();
+    assert_eq!(fs::check().unwrap(), Vec::<String>::new());
+    assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
 }
 
 fn links() {

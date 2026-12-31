@@ -41,7 +41,7 @@ your computer, see [Getting started](../README.md#getting-started).
 | `kept.rs` | The volume and the screen settings that are kept on disk |
 | `console.rs`, `terminal.rs`, `letters.rs` | Text consoles |
 | `device.rs`, `virtio.rs` | What the drivers of the devices have in common |
-| `fs/` | IDE, SATA, NVMe and VirtIO disks, FAT32, journal, open files, change notifications, USB sticks and shared folders as drives |
+| `fs/` | IDE, SATA, NVMe and VirtIO disks, NTFS (`ntfs/`) and FAT32, journal, open files, change notifications, USB sticks and shared folders as drives |
 | `net/` | Intel e1000, AMD PCnet and VirtIO cards, IPv4, IPv6, UDP, TCP, DHCP, the firewall and `\Device\Afd` |
 | `wifi/`, `second.rs` | The wifi card and what goes through it, and the second serial port, where the tests put made-up adapters. The passwords are not here, but in the service |
 | `power.rs` | Shutdown and restart, through ACPI, after asking the programs; the power button |
@@ -88,7 +88,7 @@ Other folders:
 | `wifi/` | The wifi protocols, like `bluetooth/`: frames, networks and coming into one. The passwords and the keys of WPA2 and WPA3 are apart, in `wifi/keys`, because they need libraries, and the kernel has none. `cargo test -p wifi -p wifi-keys` tests them with the examples of the standard and a made-up access point. The drivers of the real cards are libraries too, and do not know how they are plugged in: `wifi/mediatek` is that of the MT7921 and MT7922, by USB and by PCI Express; `wifi/intel`, that of the AX200, AX201, AX210 and AX211; and `wifi/card`, what both have in common. `cargo test -p wifi-mediatek -p wifi-intel` tests them with made-up chips and, if `WIFI_FIRMWARE` says in which folder they are, also with the real files. The kernel reaches those that go by USB in `kernel/src/usb/wireless.rs` and those inside the computer in `kernel/src/wifi/slot.rs` |
 | `i2c/` | What laptops have connected through I2C, the touchpad and the amplifiers of some loudspeakers: how they are found in the ACPI tables, their controller, and how each one is used. The kernel uses it, and so do its tests, with a made-up laptop: `cargo test -p i2c` |
 | `programas/`, `ejemplos/` | Test programs. Those in `ejemplos/` are linked like any Rust program. `ejemplos/videos/` has the clips of `video.exe`, made with FFmpeg |
-| `cortes/` | Simulates power cuts on a disk in memory, using the kernel's file system code |
+| `cortes/` | Simulates power cuts on a disk in memory, using the kernel's file system code. With `--save FILE` it leaves an NTFS image for another system to check, and with `--read FILE [NEW]` it reads one, and changes it into `NEW` |
 | `xtask/` | Generates the ISO, controls VirtualBox, runs the tests and manages components |
 
 `vm/`, `target/` and `third_party/` are generated and are not in the repository.

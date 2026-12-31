@@ -243,6 +243,7 @@ impl Status {
     pub const FILE_CORRUPT: Self = Self(0xC000_0102);
     pub const NO_SUCH_DEVICE: Self = Self(0xC000_000E);
     pub const MEDIA_WRITE_PROTECTED: Self = Self(0xC000_00A2);
+    pub const TOO_MANY_LINKS: Self = Self(0xC000_0265);
     pub const NOT_SAME_DEVICE: Self = Self(0xC000_00D4);
     pub const FILE_LOCK_CONFLICT: Self = Self(0xC000_0054);
     pub const NAME_TOO_LONG: Self = Self(0xC000_0106);
@@ -1359,6 +1360,8 @@ pub mod file {
     /// Path without the drive: its length in bytes and the text.
     pub const NAME_INFORMATION: u32 = 9;
     pub const RENAME_INFORMATION: u32 = 10;
+    /// One more name for the file: the same data as for changing the one it has.
+    pub const LINK_INFORMATION: u32 = 11;
     /// The device of its drive: its length in bytes and the text.
     pub const VOLUME_NAME_INFORMATION: u32 = 58;
     /// Specific to mi-os: the number that identifies the file in its volume.
@@ -1554,7 +1557,7 @@ pub struct FileDirectoryInformation {
     pub name_length: u32,
 }
 
-/// `FILE_RENAME_INFORMATION`; the new path goes after it, in UTF-16.
+/// `FILE_RENAME_INFORMATION` and `FILE_LINK_INFORMATION`; the new path goes after it, in UTF-16.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct FileRenameInformation {
