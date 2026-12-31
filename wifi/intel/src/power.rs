@@ -2,6 +2,7 @@
 
 use crate::card::{Card, happened, place, register, state};
 use crate::firmware::Firmware;
+use crate::old::Age;
 use crate::{Failure, Result, Slot};
 
 /// The registers from further inside that are used here. In the new family, those of the second
@@ -14,6 +15,7 @@ mod inside {
     pub const LATENCY: u32 = 0xA0_3480;
     pub const MEMORY: u32 = 0xA0_3440;
     pub const PROTECTION: u32 = 0xA0_4D00;
+    pub const OLD_PROTECTION: u32 = 0xA0_4CE0;
     pub const POWER: u32 = 0xA0_3458;
     pub const RINGS: u32 = 0xA0_9820;
     pub const RINGS_STATE: u32 = 0xA0_9808;
@@ -85,7 +87,7 @@ impl<S: Slot> Card<S> {
     }
 
     /// It never calls, and what has happened until now does not matter.
-    fn hush(&mut self) {
+    pub(crate) fn hush(&mut self) {
         self.slot.write(register::INTERRUPTS, 0);
         self.slot.write(register::HAPPENED, !0);
         self.slot.write(register::HAPPENED_IN_RINGS, !0);
@@ -93,6 +95,9 @@ impl<S: Slot> Card<S> {
 
     fn start_clock(&mut self) -> Result<()> {
         self.change(register::STATE, 0, state::IS_STARTED);
+        if !self.is_early() {
+            self.slot.rest(0);
+        }
         self.until(register::STATE, state::CLOCK_WORKS, state::CLOCK_WORKS, 25)
     }
 
@@ -106,7 +111,11 @@ impl<S: Slot> Card<S> {
         if memory == NONE || memory & KEEPS == 0 {
             return Ok(());
         }
-        if self.read_inside(inside::PROTECTION) & IS_ALLOWED != 0 {
+        let protection = match self.kind.old {
+            Some(_) => inside::OLD_PROTECTION,
+            None => inside::PROTECTION,
+        };
+        if self.read_inside(protection) & IS_ALLOWED != 0 {
             return Err(Failure::Refused);
         }
         self.write_inside(inside::MEMORY, memory & !KEEPS);
@@ -138,35 +147,40 @@ impl<S: Slot> Card<S> {
         const CALLS_BY_WIRE: u32 = 1 << 24;
         self.hush();
         self.take()?;
-        // The new family does both things well on its own.
-        let needs_help = !self.kind.is_new;
-        if needs_help {
+        // The new family does both things well on its own, and most of the older ones do not have them.
+        let has_new_rings = self.kind.old.is_none_or(|old| old.age == Age::Fourth);
+        if !self.kind.is_new && has_new_rings {
             self.let_it_forget()?;
         }
         self.reset();
-        if needs_help && self.kind.inside.is_some() {
+        let needs_switching_off = !self.kind.is_new && self.kind.old.is_none();
+        if needs_switching_off && self.kind.inside.is_some() {
             self.start_clock()?;
             self.switch_off_inside()?;
             self.reset();
         }
         self.power_up()?;
-        // Otherwise it would say what happens in other registers.
-        self.awake(|card| {
-            card.write_inside(card.second(inside::FEATURES), CALLS_BY_WIRE);
-            Ok(())
-        })?;
+        if has_new_rings {
+            // Otherwise it would say what happens in other registers.
+            self.awake(|card| {
+                card.write_inside(card.second(inside::FEATURES), CALLS_BY_WIRE);
+                Ok(())
+            })?;
+        }
         self.check_switch()
     }
 
-    fn power_up(&mut self) -> Result<()> {
+    pub(crate) fn power_up(&mut self) -> Result<()> {
         const WITHOUT_SHORT_SLEEPS_WHEN_RECEIVING: u32 = 1 << 23;
         const LONGEST: u32 = 0xFFFF << 16;
         const WITHOUT_SHORT_SLEEPS: u32 = 1 << 1;
+        self.prepare_old_clock();
         self.change(register::LINK_MORE, 0, WITHOUT_SHORT_SLEEPS_WHEN_RECEIVING);
         self.change(register::THRESHOLD, 0, LONGEST);
         self.change(register::HOW, 0, how::WAKES_LINK);
         self.change(register::LINK, 0, WITHOUT_SHORT_SLEEPS);
-        self.start_clock()
+        self.start_clock()?;
+        self.finish_old_clock()
     }
 
     /// Tells it what its own radio is, which it does not know until it has a program.
@@ -395,20 +409,11 @@ impl<S: Slot> Card<S> {
 
     /// Leaves it without a program, and without touching the memory.
     pub fn stop(&mut self) {
-        const IS_STILL: u32 = 1 << 31;
         self.slot.write(register::INTERRUPTS, 0);
-        // Whether each thing works or not, the reset at the end is what counts.
-        let _ = self.awake(|card| {
-            let (rings, state) = match card.kind.is_new {
-                true => (inside::NEW_RINGS, inside::NEW_RINGS_STATE),
-                false => (inside::RINGS, inside::RINGS_STATE),
-            };
-            card.write_inside(card.second(rings), 0);
-            card.wait(10, |card| {
-                let state = card.read_inside(card.second(state));
-                Ok((state & IS_STILL != 0).then_some(()))
-            })
-        });
+        match self.kind.old {
+            Some(_) => self.stop_old_rings(),
+            None => self.stop_rings(),
+        }
         self.change(register::LINK_POWER, 0, WITHOUT_SAVING);
         self.change(register::HOW, 0, how::GET_READY | how::CALLS);
         self.slot.sleep(1);
@@ -420,5 +425,21 @@ impl<S: Slot> Card<S> {
         self.reset();
         self.hush();
         self.close_queue();
+    }
+
+    fn stop_rings(&mut self) {
+        const IS_STILL: u32 = 1 << 31;
+        // Whether it works or not, the reset at the end is what counts.
+        let _ = self.awake(|card| {
+            let (rings, state) = match card.kind.is_new {
+                true => (inside::NEW_RINGS, inside::NEW_RINGS_STATE),
+                false => (inside::RINGS, inside::RINGS_STATE),
+            };
+            card.write_inside(card.second(rings), 0);
+            card.wait(10, |card| {
+                let state = card.read_inside(card.second(state));
+                Ok((state & IS_STILL != 0).then_some(()))
+            })
+        });
     }
 }

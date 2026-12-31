@@ -63,11 +63,13 @@ pub mod state {
 pub mod happened {
     pub const LOADED: u32 = 1 << 0;
     pub const SWITCH: u32 = 1 << 7;
+    /// A piece of the program of an older card is already inside it.
+    pub const MOVED: u32 = 1 << 27;
     pub const PROGRAM_FAILED: u32 = 1 << 25;
     pub const FAILED: u32 = 1 << 29;
 }
 
-/// How much there is of registers.
+/// How much there is of registers, except in the oldest ones.
 pub const REGISTERS: u64 = 0x3000;
 /// How much memory is shared, in a row, and what its address has to be a multiple of.
 pub const MEMORY: usize = 0x47_0000;
@@ -88,7 +90,11 @@ pub mod place {
     pub const MORE: usize = 0x6000;
     pub const ARRIVED: usize = 0x8000;
     pub const ORDERS: usize = 0x1_0000;
+    /// The notes of the older cards are half as long, and what comes after them is only for those: how
+    /// much there is in each place of each queue, and the notes of the queues that are not used.
+    pub const OLD_SIZES: usize = 0x1_8000;
     pub const FRAMES: usize = 0x2_0000;
+    pub const NO_NOTES: usize = 0x2_8000;
     pub const FRAME: usize = 0x3_0000;
     pub const PIECE: usize = 0xB_0000;
     pub const PROGRAM: usize = 0x2B_0000;
@@ -107,9 +113,13 @@ const LONGEST_ORDER: usize = 4096;
 const LONGEST_FRAME: usize = 2048;
 const PIECE: usize = 4096;
 /// The first part of what is sent always goes apart, and is as long as this.
-const FIRST: usize = 20;
+pub const FIRST: usize = 20;
 /// What says what an order is.
 const ORDER_HEADER: usize = 8;
+
+/// What the older ones are told that there is where an order is, and where there is nothing left.
+const OLD_ORDER_SIZE: u16 = 2;
+const NOTHING_LEFT: u16 = 1;
 
 /// A register that does not exist reads like this, and so does any of them if there is nobody there.
 const NOTHING: u32 = !0;
@@ -124,6 +134,8 @@ pub struct Packet {
     /// Which of the orders it answers.
     answers: Option<u8>,
     has_failed: bool,
+    /// In which place of its queue what it speaks about was.
+    pub place: u8,
     pub data: Vec<u8>,
 }
 
@@ -219,6 +231,10 @@ impl<S: Slot> Card<S> {
     /// Does something with the inside of the card, which meanwhile does not sleep.
     pub fn awake<T>(&mut self, work: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
         self.change(register::STATE, 0, state::STAYS_AWAKE);
+        if !self.is_early() {
+            // It takes a moment to stop saying what it said before.
+            self.slot.rest(0);
+        }
         let mask = state::CLOCK_WORKS | state::FALLS_ASLEEP;
         let result = match self.until(register::STATE, mask, state::CLOCK_WORKS, 150) {
             Ok(()) => work(self),
@@ -255,7 +271,7 @@ impl<S: Slot> Card<S> {
 
     /// Leaves the rings as new. The card has to be still.
     pub fn clear_rings(&mut self) {
-        for at in 0..ARRIVES {
+        for at in 0..self.arrives() {
             self.offer(at, at);
         }
         let ring = [0; ARRIVES as usize * LONGEST_ARRIVED];
@@ -277,7 +293,10 @@ impl<S: Slot> Card<S> {
         self.slot.set_word(own, NO_MORE);
         // It says by its number which one it has used.
         let (address, number) = (self.address(own), piece + 1);
-        if self.kind.is_new {
+        if self.uses_pieces_in_order() {
+            let note = place::OFFERED + at as usize * 4;
+            self.slot.set_word(note, address >> 8);
+        } else if self.kind.is_new {
             let note = place::OFFERED + at as usize * 16;
             for (which, word) in [number, 0, address, 0].into_iter().enumerate() {
                 self.slot.set_word(note + which * 4, word);
@@ -299,7 +318,8 @@ impl<S: Slot> Card<S> {
     /// Takes apart the next piece that has arrived. False if there is none.
     fn collect(&mut self) -> Result<bool> {
         const COUNT: u32 = 0xFFF;
-        let turn = (self.slot.word(place::TURN) & COUNT) % ARRIVES;
+        let arrives = self.arrives();
+        let turn = (self.slot.word(place::TURN) & COUNT) % arrives;
         let at = self.arrived;
         if turn == at {
             return Ok(false);
@@ -307,7 +327,9 @@ impl<S: Slot> Card<S> {
         // What does not fit in a piece goes on in the next one, and nothing that is used here is so
         // long.
         const GOES_ON: u32 = 1 << 16;
-        let (number, goes_on) = if self.kind.is_new {
+        let (number, goes_on) = if self.uses_pieces_in_order() {
+            (at + 1, false)
+        } else if self.kind.is_new {
             let note = place::ARRIVED + at as usize * LONGEST_ARRIVED + 4;
             let about = self.slot.word(note);
             (about & 0xFFFF, about & GOES_ON != 0)
@@ -316,7 +338,7 @@ impl<S: Slot> Card<S> {
             (self.slot.word(note) & COUNT, false)
         };
         let piece = number.wrapping_sub(1);
-        if piece >= ARRIVES {
+        if piece >= arrives {
             return Err(Failure::Nonsense);
         }
         let was_cut = core::mem::replace(&mut self.is_cut, goes_on);
@@ -324,8 +346,9 @@ impl<S: Slot> Card<S> {
             self.take_apart(place::PIECE + piece as usize * PIECE);
         }
         self.offer(at, piece);
-        self.arrived = (at + 1) % ARRIVES;
-        self.slot.write(register::OFFERED, at & !7);
+        self.arrived = (at + 1) % arrives;
+        let offered = self.offered();
+        self.slot.write(offered, at & !7);
         Ok(true)
     }
 
@@ -358,12 +381,17 @@ impl<S: Slot> Card<S> {
                 code,
                 answers: (queue == ORDERS).then_some(number),
                 has_failed: group & HAS_FAILED != 0,
+                place: number,
                 data,
             };
             match self.queue {
                 Some(own) if packet.is(1, code::SEND) => {
                     if queue == own as u8 {
                         self.release(&packet.data);
+                        // With this the computer chooses the speeds of the older ones.
+                        if self.kind.old.is_some() {
+                            self.heard.push_back(packet);
+                        }
                     }
                 }
                 _ => self.heard.push_back(packet),
@@ -463,8 +491,16 @@ impl<S: Slot> Card<S> {
 
     /// Tells it to do something, and returns what it answers.
     pub fn order(&mut self, group: u8, code: u8, data: &[u8]) -> Result<Vec<u8>> {
+        // The first families fall asleep even with an order pending.
+        match self.is_early() {
+            true => self.awake(|card| card.order_awake(group, code, data)),
+            false => self.order_awake(group, code, data),
+        }
+    }
+
+    fn order_awake(&mut self, group: u8, code: u8, data: &[u8]) -> Result<Vec<u8>> {
         const PATIENCE: u64 = 2000;
-        const QUEUE: u32 = 0;
+        const QUEUE: u8 = 0;
         // Its program no longer wants the number that the first group had.
         let group = group.max(1);
         let size = ORDER_HEADER + data.len();
@@ -473,12 +509,15 @@ impl<S: Slot> Card<S> {
         }
         let at = self.ordered % SENDS;
         let [low, high] = (data.len() as u16).to_le_bytes();
-        let header = [code, group, at as u8, QUEUE as u8, low, high, 0, 0];
+        let header = [code, group, at as u8, QUEUE, low, high, 0, 0];
         self.slot.store(place::ORDER, &header);
         self.slot.store(place::ORDER + ORDER_HEADER, data);
         self.write_note(place::ORDERS, at, place::ORDER, &[size]);
+        if self.kind.old.is_some() {
+            self.set_old_size(QUEUE, at, OLD_ORDER_SIZE);
+        }
         self.ordered = (self.ordered + 1) % self.lap();
-        self.slot.write(register::SENT, QUEUE << 16 | self.ordered);
+        self.say_sent(QUEUE.into(), self.ordered);
         let answer = self.wait_for(PATIENCE, |packet| {
             packet.answers == Some(at as u8)
                 && (packet.is(group, code) || packet.is(1, code::ERROR))
@@ -493,6 +532,9 @@ impl<S: Slot> Card<S> {
     /// Writes where something that is sent is: its first bytes, which go apart, and the rest, in pieces
     /// of those sizes one after another.
     fn write_note(&mut self, ring: usize, at: u32, own: usize, sizes: &[usize]) {
+        if self.kind.old.is_some() {
+            return self.write_old_note(ring, at, own, sizes);
+        }
         let mut note = Vec::with_capacity(NOTE);
         note.extend([0, 0]);
         let (mut from, mut count) = (own, 0_u16);
@@ -514,6 +556,13 @@ impl<S: Slot> Card<S> {
         self.slot.store(ring + at as usize * NOTE, &note);
     }
 
+    /// Something else has been left in that queue, up to there.
+    fn say_sent(&mut self, queue: u16, up_to: u32) {
+        let shift = if self.kind.old.is_some() { 8 } else { 16 };
+        let which = u32::from(queue) << shift | up_to;
+        self.slot.write(register::SENT, which);
+    }
+
     /// From now on the frames go through this queue, which starts there.
     pub fn open_queue(&mut self, queue: u16, start: u16) {
         let start = u32::from(start) % self.lap();
@@ -529,8 +578,8 @@ impl<S: Slot> Card<S> {
 
     /// It says up to where it has finished, whether they have arrived or not.
     fn release(&mut self, answer: &[u8]) {
-        const UP_TO: usize = 44;
-        let Some(up_to) = answer.get(UP_TO..UP_TO + 4) else {
+        let at = if self.kind.old.is_some() { 40 } else { 44 };
+        let Some(up_to) = answer.get(at..at + 4) else {
             return;
         };
         let lap = self.lap();
@@ -540,7 +589,10 @@ impl<S: Slot> Card<S> {
             return;
         }
         while self.done != up_to {
-            self.set_size(self.done, 0);
+            match (self.kind.old, self.queue) {
+                (Some(_), Some(queue)) => self.set_old_size(queue as u8, self.done, NOTHING_LEFT),
+                _ => self.set_size(self.done, 0),
+            }
             self.done = (self.done + 1) % lap;
         }
     }
@@ -548,6 +600,22 @@ impl<S: Slot> Card<S> {
     fn set_size(&mut self, at: u32, size: u16) {
         let place = place::SIZES + (at % SENDS) as usize * 2;
         self.slot.store(place, &size.to_le_bytes());
+    }
+
+    /// Waits until it has finished with everything that had been handed over.
+    pub fn finish_sending(&mut self) -> Result<()> {
+        const PATIENCE: u64 = 2000;
+        self.wait(PATIENCE, |card| {
+            loop {
+                if card.sent == card.done {
+                    return Ok(Some(()));
+                }
+                if !card.collect()? {
+                    card.check()?;
+                    return Ok(None);
+                }
+            }
+        })
     }
 
     /// Waits until there is room for a frame. If there is none for a while, that frame is lost, as so
@@ -580,21 +648,22 @@ impl<S: Slot> Card<S> {
         }
     }
 
-    /// Sends a frame, with what is said of it.
-    pub fn send(&mut self, about: &[u8], frame: &[u8]) -> Result<()> {
+    /// Sends a frame, with what is said of it. Returns in which place of the queue it is, if it has not
+    /// been lost.
+    pub fn send(&mut self, about: &[u8], frame: &[u8]) -> Result<Option<u8>> {
         const HEADER: usize = 4;
         let before = HEADER + about.len();
         let (Some(queue), Some(header)) = (self.queue, header(frame)) else {
-            return Ok(());
+            return Ok(None);
         };
         let Some((header, body)) = frame.split_at_checked(header) else {
-            return Ok(());
+            return Ok(None);
         };
         // What follows starts at a multiple of four.
         let filled = header.len().next_multiple_of(4);
         // No frame is so long: it would be a mistake of whoever writes it.
         if before + filled + body.len() > LONGEST_FRAME || !self.make_room()? {
-            return Ok(());
+            return Ok(None);
         }
         let at = self.sent % SENDS;
         let own = place::FRAME + at as usize * LONGEST_FRAME;
@@ -607,21 +676,27 @@ impl<S: Slot> Card<S> {
         self.slot.store(own + before + filled, body);
         let sizes = [before + filled, body.len()];
         self.write_note(place::FRAMES, at, own, &sizes);
+        if self.kind.old.is_some() {
+            self.finish_old_frame(queue as u8, at, own + HEADER, about);
+        } else {
+            self.say_size(at, frame.len(), 2 + usize::from(!body.is_empty()));
+        }
+        self.sent = (self.sent + 1) % self.lap();
+        self.say_sent(queue, self.sent);
+        Ok(Some(at as u8))
+    }
 
+    /// How long the frame that is in that place is, and in how many parts it goes.
+    fn say_size(&mut self, at: u32, size: usize, parts: usize) {
         // It reads the note in blocks, and wants to know how many there are besides the first one.
         const BLOCK: usize = 64;
-        let parts = 2 + usize::from(!body.is_empty());
         let blocks = (2 + 10 * parts).div_ceil(BLOCK) - 1;
         // The new family counts bytes, and the other one groups of four.
         let size = match self.kind.is_new {
-            true => frame.len() | blocks << 14,
-            false => frame.len().div_ceil(4) | blocks << 12,
+            true => size | blocks << 14,
+            false => size.div_ceil(4) | blocks << 12,
         };
         self.set_size(at, size as u16);
-        self.sent = (self.sent + 1) % self.lap();
-        let which = u32::from(queue) << 16 | self.sent;
-        self.slot.write(register::SENT, which);
-        Ok(())
     }
 }
 

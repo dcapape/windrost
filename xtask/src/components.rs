@@ -133,9 +133,18 @@ pub const SANDERLING_FILES: [&str; 9] = [
 /// lets it be distributed as it is.
 const FIRMWARE: &str = "https://gitlab.com/kernel-firmware/linux-firmware";
 const FIRMWARE_NAME: &str = "linux-firmware";
-const FIRMWARE_FILES: [&str; 26] = [
+const FIRMWARE_FILES: [&str; 35] = [
     "LICENSES/LICENCE.iwlwifi-firmware",
     "LICENSES/LICENCE.mediatek",
+    "intel/iwlwifi/iwlwifi-3160-17.ucode",
+    "intel/iwlwifi/iwlwifi-3168-29.ucode",
+    "intel/iwlwifi/iwlwifi-7260-17.ucode",
+    "intel/iwlwifi/iwlwifi-7265-17.ucode",
+    "intel/iwlwifi/iwlwifi-7265D-29.ucode",
+    "intel/iwlwifi/iwlwifi-8000C-36.ucode",
+    "intel/iwlwifi/iwlwifi-8265-36.ucode",
+    "intel/iwlwifi/iwlwifi-9000-pu-b0-jf-b0-46.ucode",
+    "intel/iwlwifi/iwlwifi-9260-th-b0-jf-b0-46.ucode",
     "intel/iwlwifi/iwlwifi-Qu-b0-hr-b0-77.ucode",
     "intel/iwlwifi/iwlwifi-Qu-b0-jf-b0-77.ucode",
     "intel/iwlwifi/iwlwifi-Qu-c0-hr-b0-77.ucode",
