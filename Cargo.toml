@@ -51,6 +51,7 @@ members = [
     "usuario/sspi_rs",
     "usuario/mfcodecs",
     "usuario/mfplat",
+    "usuario/services",
     "usuario/sevenzip",
     "usuario/shell32",
     "usuario/shutdown",

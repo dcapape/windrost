@@ -371,6 +371,46 @@ fn parse_descriptor(text: &str) -> Result<Vec<u8>> {
     Ok(data)
 }
 
+/// A descriptor with only the parts that are asked for, as the functions that query it do.
+///
+/// # Safety
+/// `target` has `size` bytes, and `needed` can be written, if it is not null.
+pub unsafe fn give_text(
+    text: &str,
+    wanted: u32,
+    target: *mut u8,
+    size: u32,
+    needed: *mut u32,
+) -> Bool {
+    const LABEL: u32 = 0x10;
+    let parts = text;
+    let wanted = |part: &str| match part.as_bytes() {
+        [b'O', ..] => wanted & 1 != 0,
+        [b'G', ..] => wanted & 2 != 0,
+        [b'D', ..] => wanted & 4 != 0,
+        _ => wanted & LABEL != 0,
+    };
+    // Each part starts with the letter that goes before a colon.
+    let mut starts: Vec<usize> = parts.match_indices(':').map(|(at, _)| at - 1).collect();
+    starts.push(parts.len());
+    let chosen = starts.windows(2).map(|ends| &parts[ends[0]..ends[1]]);
+    let chosen: String = chosen.filter(|part| wanted(part)).collect();
+    let data = match parse_descriptor(&chosen) {
+        Ok(data) => data,
+        Err(code) => return fail(code),
+    };
+    unsafe {
+        if !needed.is_null() {
+            *needed = data.len() as u32;
+        }
+        if target.is_null() || (size as usize) < data.len() {
+            return fail(error::INSUFFICIENT_BUFFER);
+        }
+        target.copy_from_nonoverlapping(data.as_ptr(), data.len());
+    }
+    TRUE
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ConvertStringSecurityDescriptorToSecurityDescriptorW(
     text: *const u16,

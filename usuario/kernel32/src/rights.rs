@@ -32,7 +32,6 @@ macro_rules! answers {
 }
 
 const NO_PRIVILEGE: u32 = 1314;
-const NO_SERVICE: u32 = 1060;
 const NO_SHUTDOWN: u32 = 1116;
 
 absent! {
@@ -92,16 +91,11 @@ absent! {
         CredGetTargetInfoA CredGetTargetInfoW CredReadDomainCredentialsA
         CredReadDomainCredentialsW CredRenameA CredRenameW
     }
-    NO_SERVICE => {
-        GetServiceDisplayNameA GetServiceDisplayNameW GetServiceKeyNameA GetServiceKeyNameW
-    }
-    // There are no services or event logs: no handle of that kind is valid.
+    // There are no event logs: no handle of that kind is valid.
     error::INVALID_HANDLE => {
         BackupEventLogA BackupEventLogW ClearEventLogA GetEventLogInformation
-        NotifyChangeEventLog ChangeServiceConfigA ControlServiceExA ControlServiceExW
-        QueryServiceConfigA QueryServiceConfig2A QueryServiceDynamicInformation
-        QueryServiceLockStatusA QueryServiceLockStatusW QueryServiceObjectSecurity
-        EnumServicesStatusExA OpenBackupEventLogA
+        NotifyChangeEventLog QueryServiceDynamicInformation
+        QueryServiceLockStatusA QueryServiceLockStatusW OpenBackupEventLogA
     }
     // Reading credentials from a text that is not one is not an error.
     0 => { CredIsMarshaledCredentialA CredIsMarshaledCredentialW IsTokenUntrusted }
@@ -137,7 +131,6 @@ answers! {
         GetManagedApplicationCategories GetManagedApplications InstallApplication
         UninstallApplication GetAppliedGPOListA GetAppliedGPOListW ProcessGroupPolicyCompleted
         ProcessGroupPolicyCompletedEx MSChapSrvChangePassword MSChapSrvChangePassword2
-        NotifyServiceStatusChangeA
     }
     INVALID_HANDLE => u32 {
         PerfCloseQueryHandle PerfSetULongCounterValue PerfSetULongLongCounterValue

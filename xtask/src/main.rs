@@ -112,6 +112,8 @@ const WIFI_SERVICE: &str = "wlansvc";
 const TOOLS: &str = "utiles";
 /// The one that asks the user whether a program can have more rights.
 const CONTROL: &str = "uac";
+/// The one that opens the services and the scheduled tasks.
+const SERVICES: &str = "services";
 /// `curl.exe`, `tar.exe` and the `find.exe` of DOS.
 const OTHER_TOOLS: [&str; 3] = ["curl", "tar-mios", "ntfind"];
 /// And the registry editor, which on Windows is not in `System32`.
@@ -143,7 +145,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 154] = [
+const PROGRAMS: [(&str, &str); 156] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -282,6 +284,7 @@ const PROGRAMS: [(&str, &str); 154] = [
     ("signed_messages.exe", TESTS),
     ("saved_keys.exe", TESTS),
     ("account_control.exe", TESTS),
+    ("service_control.exe", TESTS),
     ("network_settings.exe", TESTS),
     ("bluetooth.exe", TESTS),
     ("wifi.exe", TESTS),
@@ -293,6 +296,7 @@ const PROGRAMS: [(&str, &str); 154] = [
     ("regsvr32.exe", SYSTEM),
     ("keeper.exe", SYSTEM),
     ("regserver.exe", SYSTEM),
+    ("services.exe", SYSTEM),
     ("consent.exe", SYSTEM),
     ("UserAccountControlSettings.exe", SYSTEM),
     ("curl.exe", SYSTEM),
@@ -315,7 +319,7 @@ const ORDER_NAMES: [&str; 23] = [
 ];
 
 /// The commands of `utiles.exe` and those of `redes.exe`.
-const TOOL_NAMES: [&str; 14] = [
+const TOOL_NAMES: [&str; 16] = [
     "attrib",
     "certutil",
     "chcp",
@@ -325,7 +329,9 @@ const TOOL_NAMES: [&str; 14] = [
     "findstr",
     "forfiles",
     "help",
+    "net",
     "robocopy",
+    "sc",
     "setx",
     "systeminfo",
     "tree",
@@ -668,7 +674,7 @@ fn sound_folder(folder: &Path, name: &str) -> PathBuf {
 const STRESS: [&str; 2] = ["bios-stress", "efi-stress"];
 
 /// Tests in which mi-os restarts and then shuts itself down.
-const SHUTDOWN: [&str; 13] = [
+const SHUTDOWN: [&str; 14] = [
     OLD_DISK,
     "bios-shutdown",
     "efi-shutdown",
@@ -682,7 +688,9 @@ const SHUTDOWN: [&str; 13] = [
     SETTINGS_LANGUAGE,
     POWER_BUTTON,
     BLUETOOTH,
+    SERVICES_RESTART,
 ];
+const SERVICES_RESTART: &str = "services-restart";
 const POWER_BUTTON: &str = "power-button";
 /// The machine shares a clipboard that is only for the test.
 const SHARED_CLIPBOARD: &str = "shared-clipboard";
@@ -1045,7 +1053,15 @@ fn build_programs() -> Result<Vec<Installed>> {
         EXAMPLES, SCP, EXPLORER, PLAYER, INSTALLER, SIGN_IN, VIDEO[0], VIDEO[1],
     ];
     build(&ordinary, &with_startup, "unwind")?.map_err(failed)?;
-    let mut commands = vec![ORDERS, EDITOR, WIFI_SERVICE, FIREWALL, TOOLS, CONTROL];
+    let mut commands = vec![
+        ORDERS,
+        EDITOR,
+        WIFI_SERVICE,
+        FIREWALL,
+        TOOLS,
+        CONTROL,
+        SERVICES,
+    ];
     commands.extend(OTHER_TOOLS);
     build(&commands, &[], "unwind")?.map_err(failed)?;
     let install = |(name, folder): &(&str, &str)| {
@@ -1885,7 +1901,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 140] = [
+const SCENARIOS: [Scenario; 142] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -2237,6 +2253,14 @@ const SCENARIOS: [Scenario; 140] = [
             "otra carpeta: 0",
             "quitar con el paquete: 0",
             r#"["accion.txt"]"#,
+            "con servicio: 0",
+            r#"servicio Some(0) Some("STATE              : 4  RUNNING")"#,
+            r#"Some("Servicio de Prueba") Some("Lo pone un paquete")"#,
+            "encima: 0",
+            r#"servicio Some(0) Some("STATE              : 4  RUNNING")"#,
+            "quitar el del servicio: 0",
+            "servicio Some(1060) None",
+            "queda su programa: false",
             PROGRAMS_DONE,
         ],
     },
@@ -4303,6 +4327,30 @@ const SCENARIOS: [Scenario; 140] = [
             "opening it for the user: ok",
             PROGRAMS_DONE,
             "account control: 0 wrong",
+        ],
+    },
+    Scenario {
+        name: "services",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\service_control.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["services: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: SERVICES_RESTART,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\service_control.exe restart",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "Reiniciando.",
+            "it runs on its own: ok",
+            "it was told of the end: ok",
+            "services: 0 wrong",
+            "Apagando.",
         ],
     },
     Scenario {

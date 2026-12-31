@@ -436,6 +436,18 @@ fn level_of(token: u64) -> Option<u32> {
     (control(operation::GET_LEVEL, token, at, 0) != FALSE).then_some(level)
 }
 
+/// That of another program.
+pub fn level_of_process(process: u64) -> Result<u32, u32> {
+    const QUERY: u32 = 8;
+    let mut token = 0;
+    // SAFETY: the pointer is valid during the call.
+    if unsafe { OpenProcessToken(process, QUERY, &mut token) } == FALSE {
+        return Err(crate::GetLastError());
+    }
+    let token = crate::file::Handle(token);
+    level_of(token.0).ok_or(error::ACCESS_DENIED)
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn OpenProcessToken(process: u64, access: u32, token: *mut u64) -> Bool {
     control(

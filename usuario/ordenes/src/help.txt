@@ -258,6 +258,19 @@ MOVE [/Y | /-Y] source destination
 
   /Y   Does not ask before overwriting a file.
   /-Y  Asks before overwriting a file.
+= net: Starts and stops services, and shows the users.
+NET START [service [/options]]
+NET STOP service [/Y]
+NET PAUSE | CONTINUE service
+NET USER [name]
+NET LOCALGROUP [name]
+NET SESSION
+NET HELPMSG number
+
+  START    Without a service, lists the ones that are started.
+  STOP     Also stops the services that depend on it. With /Y, without asking.
+  SESSION  Fails without administrator rights.
+  HELPMSG  Explains an error.
 = netstat: Displays protocol statistics and network connections.
 NETSTAT [-a] [-b] [-e] [-n] [-o] [-p proto] [-q] [-r] [-s] [interval]
 
@@ -381,6 +394,35 @@ The addresses are written with numbers. To have a different gateway always,
 use NETSH INTERFACE IP SET ADDRESS.
 = rundll32: Calls a function of a DLL.
 RUNDLL32 dllname,entrypoint [arguments]
+= sc: Displays and configures services.
+SC query | queryex [name] [type= service|own|share|driver|all]
+   [state= active|inactive|all] [group= name]
+SC create name binPath= path [options]
+SC config name [options]
+SC start name [arguments]
+SC stop | pause | continue | interrogate | delete name
+SC control name code
+SC qc | qdescription | qfailure | qfailureflag | enumdepend | sdshow name
+SC description name [text]
+SC failure name reset= seconds actions= action/delay[/action/delay...]
+   [command= line] [reboot= message]
+SC failureflag name 0|1
+SC getdisplayname | getkeyname name
+
+Options:
+  type= own|share|interact    Whether its program has other services.
+  start= auto|delayed-auto|demand|disabled
+                              When it starts.
+  error= normal|severe|critical|ignore
+  binPath= path               Its program, with its arguments.
+  group= name                 The group that it belongs to.
+  depend= name[/name...]      Those that it needs. Groups start with +.
+  obj= account                LocalSystem, NT AUTHORITY\LocalService or
+                              NT AUTHORITY\NetworkService.
+  DisplayName= name           The name that is shown.
+
+  An action is restart, run, reboot or nothing, and its delay is in
+  milliseconds.
 = set: Displays, sets, or removes environment variables.
 SET [variable=[string]]
 SET /A expression

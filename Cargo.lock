@@ -1523,6 +1523,7 @@ dependencies = [
 name = "msiexec"
 version = "0.1.0"
 dependencies = [
+ "comun",
  "lzxd",
  "miniz_oxide",
  "msi",
@@ -2440,6 +2441,14 @@ checksum = "66cf8fedced2fcf12406bcb34223dffb92eaf34908ede12fed414c82b7f00b3e"
 dependencies = [
  "base16ct",
  "serde",
+]
+
+[[package]]
+name = "services"
+version = "0.1.0"
+dependencies = [
+ "comun",
+ "ordenes",
 ]
 
 [[package]]

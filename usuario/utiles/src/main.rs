@@ -13,7 +13,9 @@ mod compare;
 mod console;
 mod findstr;
 mod forfiles;
+mod net;
 mod robocopy;
+mod sc;
 mod setx;
 mod sort;
 mod system;
@@ -35,7 +37,9 @@ fn run(order: &str, arguments: &[String]) -> Result<u8> {
         "findstr" => findstr::run,
         "forfiles" => forfiles::run,
         "help" => help::run,
+        "net" => net::run,
         "robocopy" => robocopy::run,
+        "sc" => sc::run,
         "setx" => setx::run,
         "sort" => sort::run,
         "systeminfo" => system::run,

@@ -17,6 +17,7 @@ pub mod mouse;
 pub mod nation;
 pub mod nt;
 pub mod random;
+pub mod service;
 pub mod sort;
 #[cfg(windows)]
 pub mod user;

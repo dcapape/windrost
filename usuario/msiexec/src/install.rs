@@ -35,11 +35,10 @@ pub struct Install<'a> {
 }
 
 /// What other installers do and this one does not, and the table that says so.
-const UNKNOWN: [(&str, &str); 13] = [
+const UNKNOWN: [(&str, &str); 11] = [
     ("BindImage", "BindImage"),
     ("DuplicateFiles", "DuplicateFile"),
     ("InstallODBC", "ODBCDriver"),
-    ("InstallServices", "ServiceInstall"),
     ("MoveFiles", "MoveFile"),
     ("MsiPublishAssemblies", "MsiAssembly"),
     ("RegisterClassInfo", "Class"),
@@ -47,11 +46,10 @@ const UNKNOWN: [(&str, &str); 13] = [
     ("RegisterFonts", "Font"),
     ("RegisterTypeLibraries", "TypeLib"),
     ("SelfRegModules", "SelfReg"),
-    ("StartServices", "ServiceControl"),
     ("WriteIniValues", "IniFile"),
 ];
 
-fn failed(what: &str, error: &dyn std::fmt::Display) -> Stop {
+pub fn failed(what: &str, error: &dyn std::fmt::Display) -> Stop {
     Stop {
         code: FAILED,
         text: format!("{what}: {error}"),
@@ -165,6 +163,10 @@ impl Install<'_> {
             "RegisterProgIdInfo" => self.write_programs(),
             "RegisterExtensionInfo" => self.write_extensions(),
             "CreateShortcuts" => self.create_shortcuts(),
+            "StopServices" => self.stop_services(),
+            "DeleteServices" => self.delete_services(),
+            "InstallServices" => self.install_services(),
+            "StartServices" => self.start_services(),
             _ => {
                 let unknown = UNKNOWN.iter().find(|(action, _)| *action == name);
                 if let Some((_, table)) = unknown

@@ -60,8 +60,7 @@ absent! {
     1314 => Bool { WTSQueryUserToken }
     error::INVALID_HANDLE => Bool {
         CloseEventLog ReadEventLogW ReadEventLogA GetNumberOfEventLogRecords
-        GetOldestEventLogRecord ClearEventLogW EnumDependentServicesW EnumDependentServicesA
-        ChangeServiceConfig2A StartServiceA LockServiceDatabase UnlockServiceDatabase
+        GetOldestEventLogRecord ClearEventLogW
     }
     // There is no shutdown to cancel.
     1116 => Bool { AbortSystemShutdownA }
@@ -71,7 +70,7 @@ absent! {
 answers! {
     error::NOT_SUPPORTED => {
         PerfStartProviderEx PerfStopProvider PerfSetCounterSetInfo PerfSetCounterRefValue
-        NotifyServiceStatusChangeW EnableTrace EnableTraceEx StopTraceW FlushTraceW QueryTraceW
+        EnableTrace EnableTraceEx StopTraceW FlushTraceW QueryTraceW
         // Tapes: ERROR_NOT_SUPPORTED is what a disk says.
         CreateTapePartition EraseTape GetTapeParameters GetTapePosition GetTapeStatus
         PrepareTape SetTapeParameters SetTapePosition WriteTapemark

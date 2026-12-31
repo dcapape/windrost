@@ -197,6 +197,9 @@ extern "C" fn kmain() -> ! {
             if start.is_err() {
                 net::go_on();
             }
+            // The services and the scheduled tasks that start on their own. Without it, whoever
+            // needs one opens it.
+            _ = process::start_service(comun::keeper::MANAGER_INDEX);
             if is_installed(DESKTOP) {
                 keep_desktop();
             }
