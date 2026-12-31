@@ -658,6 +658,51 @@ fn commands() {
     check_text("the scheduler", &sc(&["stop", "Schedule"]), &["1052"], 1052);
 }
 
+/// Who can do what with each one. The rest of it is in `as_user`.
+fn who(manager: &Manager) {
+    const USUAL: &str = "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)\
+        (A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)";
+    let name = "mi-os-user-2";
+    let service = manager.create(name, &new("own")).unwrap();
+    let list = |service: &Service| service.security(4).unwrap();
+    check("who can use it", list(&service), USUAL.into());
+    check("its owner", service.security(1).unwrap(), "O:SY".into());
+    check(
+        "one that makes no sense",
+        service.set_security("D:x").is_err(),
+        true,
+    );
+    let audit = error(service.set_security("S:(AU;SA;RP;;;WD)"));
+    check("an audit list", audit, 50);
+    // Without the administrators, only taking it is left to them.
+    check(
+        "only looking",
+        error(service.set_security("D:(A;;LCRC;;;BA)")),
+        0,
+    );
+    let service = manager.service(name, 0x2_0004).unwrap();
+    check("the new list", list(&service), "D:(A;;LCRC;;;BA)".into());
+    check("starting it", error(manager.service(name, 0x10)), 5);
+    let parts = ordenes::manager::Parts::default().text(name).number(0u64);
+    check("nor directly", error(ordenes::manager::ask(5, parts)), 5);
+    let service = manager.service(name, 0x8_0000).unwrap();
+    check("taking it", error(service.set_security("O:BA")), 0);
+    // It has changed since it was opened.
+    let service = manager.service(name, 0x4_0000).unwrap();
+    // The user can start and stop it, but not look at how it is.
+    let mine = "D:(A;;GA;;;BA)(D;;CC;;;IU)(A;;LCSWRPWPRC;;;IU)";
+    let output = run("sc", &["sdset", name, mine]);
+    check_text(
+        "sc sdset",
+        &output,
+        &["[SC] SetServiceObjectSecurity SUCCESS"],
+        0,
+    );
+    let shown = "D:(A;;GA;;;BA)(D;;CC;;;IU)(A;;LCSWRPWPRC;;;IU)";
+    check_text("sc sdshow", &run("sc", &["sdshow", name]), &[shown], 0);
+    drop(service);
+}
+
 /// Those that are a DLL, which `svchost.exe` opens.
 fn dlls(manager: &Manager) {
     const GROUP: &str = "mi-os-dlls";
@@ -748,6 +793,20 @@ fn as_user() -> ExitCode {
         error(ordenes::manager::ask(5, parts)),
         5,
     );
+    let given = manager.service("mi-os-user-2", 0x34).unwrap();
+    check(
+        "the user starts the one that is given",
+        error(given.start(&[])),
+        0,
+    );
+    check("it runs", wait_for(&given, RUNNING), RUNNING);
+    check(
+        "and stops it",
+        error(stop(&manager, "mi-os-user-2", LIMIT)),
+        0,
+    );
+    let hidden = error(manager.service("mi-os-user-2", 1));
+    check("but does not look at how it is", hidden, 5);
     let output = run("net", &["session"]);
     check_text(
         "net session, for the user",
@@ -768,6 +827,7 @@ fn as_user() -> ExitCode {
 /// The first time it leaves one that starts on its own and restarts the machine, and the second one
 /// it looks at how it is.
 fn restart(manager: &Manager) -> ExitCode {
+    const KEPT: &str = "D:(A;;GA;;;BA)(A;;LCRPWP;;;IU)";
     let name = "mi-os-automatic";
     let change = Change {
         start: Some(2),
@@ -779,6 +839,7 @@ fn restart(manager: &Manager) -> ExitCode {
             fs::create_dir_all(FOLDER).unwrap();
             check("starting it", error(service.start(&["by hand".into()])), 0);
             check("it runs", wait_for(&service, RUNNING), RUNNING);
+            check("its list", error(service.set_security(KEPT)), 0);
             run("shutdown", &["/r", "/t", "0"]);
             thread::sleep(LIMIT);
             println!("WRONG: it does not restart");
@@ -786,6 +847,11 @@ fn restart(manager: &Manager) -> ExitCode {
         Err(1073) => {
             let service = manager.service(name, EVERYTHING).unwrap();
             check("it runs on its own", wait_for(&service, RUNNING), RUNNING);
+            check(
+                "its list is kept",
+                service.security(4).unwrap(),
+                KEPT.into(),
+            );
             let expected = "0x3000 by hand|stopped|0x3000 ";
             check("it was told of the end", noted(name), expected.into());
             check("it is stopped", error(stop(manager, name, LIMIT)), 0);
@@ -879,10 +945,13 @@ fn main() -> ExitCode {
     those_that_fail(&manager);
     commands();
     dlls(&manager);
+    who(&manager);
     let service = manager.create("mi-os-user", &new("own")).unwrap();
     WRONG.fetch_add(limited::run_as_user(), Relaxed);
     check("it is deleted", error(service.delete()), 0);
     let _ = manager.service("mi-os-user", EVERYTHING);
+    let service = manager.service("mi-os-user-2", EVERYTHING).unwrap();
+    check("it is deleted", error(service.delete()), 0);
     println!("in {} s", start.elapsed().as_secs());
     println!("services: {} wrong", WRONG.load(Relaxed));
     ExitCode::SUCCESS

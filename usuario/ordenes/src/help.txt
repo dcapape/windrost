@@ -435,6 +435,7 @@ SC start name [arguments]
 SC stop | pause | continue | interrogate | delete name
 SC control name code
 SC qc | qdescription | qfailure | qfailureflag | enumdepend | sdshow name
+SC sdset name descriptor
 SC description name [text]
 SC failure name reset= seconds actions= action/delay[/action/delay...]
    [command= line] [reboot= message]

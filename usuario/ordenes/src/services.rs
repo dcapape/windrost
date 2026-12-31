@@ -1,7 +1,9 @@
 //! The services, through the functions of `advapi32`: what `sc`, `net`, the services window and
 //! the installers use.
 
+use crate::descriptor;
 use crate::line::wide;
+use comun::access;
 use comun::service::{self as wire, NO_CHANGE, right, state};
 use std::io::Error;
 use std::ptr::{null, null_mut};
@@ -88,6 +90,14 @@ unsafe extern "system" {
         needed: *mut u32,
     ) -> i32;
     fn QueryServiceConfigW(service: Handle, target: *mut u8, size: u32, needed: *mut u32) -> i32;
+    fn QueryServiceObjectSecurity(
+        service: Handle,
+        parts: u32,
+        target: *mut u8,
+        size: u32,
+        needed: *mut u32,
+    ) -> i32;
+    fn SetServiceObjectSecurity(service: Handle, parts: u32, descriptor: *const u8) -> i32;
     fn QueryServiceStatusEx(
         service: Handle,
         information: u32,
@@ -409,6 +419,10 @@ impl Texts {
     }
 }
 
+fn code(error: std::io::Error) -> u32 {
+    error.raw_os_error().unwrap_or(0) as u32
+}
+
 impl Service {
     pub fn status(&self) -> Answer<Status> {
         let (mut status, mut needed) = ([0; 9], 0);
@@ -512,6 +526,34 @@ impl Service {
                 texts.display.pointer(),
             )
         })
+    }
+
+    /// Who can do what with it, written as text.
+    pub fn security(&self, parts: u32) -> Answer<String> {
+        // SAFETY: the size is that of the room.
+        let mut room = self.read(|target, size, needed| unsafe {
+            QueryServiceObjectSecurity(self.0, parts, target, size, needed)
+        })?;
+        // SAFETY: the room is that big.
+        let data = unsafe { std::slice::from_raw_parts(room.pointer(), room.size() as usize) };
+        descriptor::to_text(data, parts).map_err(code)
+    }
+
+    /// Changes the parts that the text has.
+    pub fn set_security(&self, text: &str) -> Answer {
+        let data = descriptor::from_text(text).map_err(code)?;
+        let present = |at: usize| data[at..at + 4] != [0; 4];
+        let control = u16::from_le_bytes([data[2], data[3]]);
+        let parts = [
+            (present(4), access::OWNER_PART),
+            (present(8), access::GROUP_PART),
+            (control & access::LIST_PRESENT != 0, access::LIST_PART),
+            (control & access::AUDIT_PRESENT != 0, access::AUDIT_PART),
+        ];
+        let parts = parts.iter().filter(|(is_there, _)| *is_there);
+        let parts = parts.fold(0, |all, (_, part)| all | part);
+        // SAFETY: the descriptor is whole.
+        check(unsafe { SetServiceObjectSecurity(self.0, parts, data.as_ptr()) })
     }
 
     pub fn set_description(&self, text: &str) -> Answer {

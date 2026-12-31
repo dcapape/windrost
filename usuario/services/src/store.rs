@@ -2,7 +2,10 @@
 //! `HKLM\SYSTEM\CurrentControlSet\Services`: this reads it when it opens and, from then on, only
 //! this changes it.
 
-use comun::service::{NO_CHANGE, kind, start};
+use comun::access::{self, Rules};
+use comun::nt::integrity;
+use comun::service::{NO_CHANGE, kind, right, start};
+use ordenes::descriptor::{self, Descriptor, Entry};
 use ordenes::manager::Answer;
 use ordenes::registry::{self, Key, Path, READ, Value, WRITE};
 
@@ -51,6 +54,8 @@ pub struct Settings {
     pub acts_on_errors: bool,
     pub own_sid: u32,
     pub privileges: Vec<String>,
+    /// Who can do what with it, if somebody has changed it.
+    pub security: Option<Descriptor>,
 }
 
 /// Who it runs as.
@@ -78,7 +83,89 @@ pub fn level_of(account: &str) -> Option<u32> {
     }
 }
 
+/// The key and the value with who can use each one.
+const SECURITY: &str = "Security";
+
+/// What there is while nobody changes it, as in Windows: the system and the administrators can do
+/// everything, and whoever is using the computer and the services can look at it.
+fn usual() -> Descriptor {
+    const SYSTEM_RIGHTS: u32 = 0x2_01FD;
+    let rules = [
+        (access::SYSTEM, SYSTEM_RIGHTS),
+        (access::ADMINISTRATORS, right::SERVICE[3]),
+        (access::INTERACTIVE, right::SERVICE_LOWER),
+        (access::SERVICE, right::SERVICE_LOWER),
+    ];
+    let rule = |(who, rights): (&[u8], u32)| Entry {
+        kind: access::ALLOW,
+        flags: 0,
+        rights,
+        who: who.to_vec(),
+    };
+    Descriptor {
+        owner: access::SYSTEM.to_vec(),
+        group: access::SYSTEM.to_vec(),
+        list: Some(rules.map(rule).into()),
+        ..Descriptor::default()
+    }
+}
+
 impl Settings {
+    pub fn descriptor(&self) -> Descriptor {
+        self.security.clone().unwrap_or_else(usual)
+    }
+
+    /// What a program of that level can do with it.
+    pub fn rights(&self, level: u32) -> u32 {
+        let map = |rights| right::map(rights, right::SERVICE);
+        let own = self.descriptor();
+        let mut granted = match &own.list {
+            Some(entries) => {
+                let list = descriptor::list(entries);
+                access::granted(Rules(&list[access::LIST..]), &own.owner, level, map)
+            }
+            None => right::SERVICE[3],
+        };
+        if level >= integrity::HIGH {
+            // As with files: an administrator can always take it.
+            granted |= right::WRITE_OWNER;
+        }
+        granted
+    }
+
+    /// Changes the parts that are given.
+    pub fn protect(&mut self, level: u32, parts: u32, new: &[u8]) -> Answer {
+        const INVALID_OWNER: u32 = 1307;
+        const KNOWN: u32 = access::OWNER_PART
+            | access::GROUP_PART
+            | access::LIST_PART
+            | access::PROTECT
+            | access::UNPROTECT;
+        if parts & !KNOWN != 0 {
+            // Nobody would write down who uses it.
+            return Err(NOT_SUPPORTED);
+        }
+        let new = Descriptor::parse(new).ok_or(INVALID_PARAMETER)?;
+        let mut own = self.descriptor();
+        if parts & access::OWNER_PART != 0 {
+            let is_valid =
+                !new.owner.is_empty() && (level >= integrity::HIGH || new.owner == access::USER);
+            if !is_valid {
+                return Err(INVALID_OWNER);
+            }
+            own.owner = new.owner;
+        }
+        if parts & access::GROUP_PART != 0 {
+            own.group = new.group;
+        }
+        if parts & access::LIST_PART != 0 {
+            own.list = new.list;
+            own.is_protected = new.is_protected;
+        }
+        self.security = Some(own);
+        Ok(())
+    }
+
     pub fn new(name: &str) -> Self {
         Self {
             name: name.into(),
@@ -96,6 +183,7 @@ impl Settings {
             acts_on_errors: false,
             own_sid: 0,
             privileges: Vec::new(),
+            security: None,
         }
     }
 
@@ -174,6 +262,10 @@ impl Settings {
         ] {
             or_nothing(&key, name, value == 0, |key| set_number(key, name, value))?;
         }
+        if let Some(security) = &self.security {
+            let key = key.create(SECURITY, READ | WRITE)?.0;
+            key.set(SECURITY, registry::BINARY, &security.bytes(0))?;
+        }
         let failures = &self.failures;
         for (name, value) in [
             ("FailureCommand", &failures.command),
@@ -243,6 +335,11 @@ impl Settings {
             let actions = actions.map(|&[kind, delay]| Action { kind, delay });
             new.failures.actions = actions.collect();
         }
+        // If what is there makes no sense, it is as if nobody had changed it.
+        let security = key.open(SECURITY, READ).and_then(|key| key.value(SECURITY));
+        new.security = security
+            .ok()
+            .and_then(|value| Descriptor::parse(&value.data));
         new.check().is_ok().then_some(new)
     }
 }

@@ -172,16 +172,8 @@ pub unsafe extern "system" fn ConvertSidToStringSidA(sid: *const u8, target: *mu
 
 // --- Permisos ---
 
-/// The permissions that can be named with two letters.
+/// The permissions that can be named with two letters, in the order in which Windows writes them.
 const RIGHTS: [(&str, u32); 29] = [
-    ("GA", 0x1000_0000),
-    ("GX", 0x2000_0000),
-    ("GW", 0x4000_0000),
-    ("GR", 0x8000_0000),
-    ("RC", 0x2_0000),
-    ("SD", 0x1_0000),
-    ("WD", 0x4_0000),
-    ("WO", 0x8_0000),
     ("CC", 1),
     ("DC", 2),
     ("LC", 4),
@@ -191,6 +183,14 @@ const RIGHTS: [(&str, u32); 29] = [
     ("DT", 0x40),
     ("LO", 0x80),
     ("CR", 0x100),
+    ("SD", 0x1_0000),
+    ("RC", 0x2_0000),
+    ("WD", 0x4_0000),
+    ("WO", 0x8_0000),
+    ("GA", 0x1000_0000),
+    ("GX", 0x2000_0000),
+    ("GW", 0x4000_0000),
+    ("GR", 0x8000_0000),
     ("FA", 0x1F_01FF),
     ("FR", 0x12_0089),
     ("FW", 0x12_0116),
@@ -369,46 +369,6 @@ fn parse_descriptor(text: &str) -> Result<Vec<u8>> {
     }
     data.extend(body);
     Ok(data)
-}
-
-/// A descriptor with only the parts that are asked for, as the functions that query it do.
-///
-/// # Safety
-/// `target` has `size` bytes, and `needed` can be written, if it is not null.
-pub unsafe fn give_text(
-    text: &str,
-    wanted: u32,
-    target: *mut u8,
-    size: u32,
-    needed: *mut u32,
-) -> Bool {
-    const LABEL: u32 = 0x10;
-    let parts = text;
-    let wanted = |part: &str| match part.as_bytes() {
-        [b'O', ..] => wanted & 1 != 0,
-        [b'G', ..] => wanted & 2 != 0,
-        [b'D', ..] => wanted & 4 != 0,
-        _ => wanted & LABEL != 0,
-    };
-    // Each part starts with the letter that goes before a colon.
-    let mut starts: Vec<usize> = parts.match_indices(':').map(|(at, _)| at - 1).collect();
-    starts.push(parts.len());
-    let chosen = starts.windows(2).map(|ends| &parts[ends[0]..ends[1]]);
-    let chosen: String = chosen.filter(|part| wanted(part)).collect();
-    let data = match parse_descriptor(&chosen) {
-        Ok(data) => data,
-        Err(code) => return fail(code),
-    };
-    unsafe {
-        if !needed.is_null() {
-            *needed = data.len() as u32;
-        }
-        if target.is_null() || (size as usize) < data.len() {
-            return fail(error::INSUFFICIENT_BUFFER);
-        }
-        target.copy_from_nonoverlapping(data.as_ptr(), data.len());
-    }
-    TRUE
 }
 
 #[unsafe(no_mangle)]

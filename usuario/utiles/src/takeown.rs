@@ -1,7 +1,7 @@
 //! `takeown`: makes a file belong to whoever runs it, or to the administrators, so that they can
 //! then decide who uses it. The options and what it writes are those of Windows.
 
-use crate::protection::{Descriptor, Entry, name_of, open, words};
+use crate::protection::{Descriptor, Entry, Protected, name_of, open, words};
 use comun::access::{self, ADMINISTRATORS, ALLOW, FILES, FOLDERS, USER};
 use comun::nt::file;
 use ordenes::words::{children, has_wildcards, matches, split};
@@ -38,7 +38,7 @@ impl Work {
             owner: self.owner.to_vec(),
             ..Descriptor::default()
         };
-        new.write(&open(path, file::WRITE_OWNER, false)?, access::OWNER_PART)
+        open(path, file::WRITE_OWNER, false)?.protect(&new, access::OWNER_PART)
     }
 
     /// Everything for the new owner, and nothing for the rest.
@@ -53,7 +53,7 @@ impl Work {
             ..Descriptor::default()
         };
         let parts = access::LIST_PART | access::PROTECT;
-        new.write(&open(path, file::WRITE_DAC, false)?, parts)
+        open(path, file::WRITE_DAC, false)?.protect(&new, parts)
     }
 
     fn visit(&mut self, path: &Path) -> std::result::Result<(), Stop> {
@@ -162,10 +162,10 @@ pub fn run(arguments: &[String]) -> Result<u8> {
     }
     let (folder, name) = split(&target);
     let mut paths = Vec::new();
-    if has_wildcards(&name) {
-        let place = if folder.is_empty() { "." } else { &folder };
+    if has_wildcards(name) {
+        let place = if folder.is_empty() { "." } else { folder };
         for entry in children(place).map_err(|cause| error(words(&cause)))? {
-            if matches(&name, &entry.file_name().to_string_lossy()) {
+            if matches(name, &entry.file_name().to_string_lossy()) {
                 paths.push(Path::new(place).join(entry.file_name()));
             }
         }

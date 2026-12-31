@@ -5,6 +5,7 @@
 //! They accept the Windows options (`/s`, `/q`) and end with the same codes.
 
 pub mod authors;
+pub mod descriptor;
 pub mod elevation;
 mod files;
 pub mod firewall;

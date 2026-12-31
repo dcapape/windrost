@@ -4,8 +4,10 @@
 //! The console edits the line. It stops at the Tab and gives what there is up to the cursor, and
 //! here it is changed and given back so that it goes on from there.
 
+use super::inside::ScreenInfo;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
+use std::os::windows::io::AsRawHandle;
 use std::{fs, io, ptr};
 
 const TAB: u16 = 9;
@@ -35,37 +37,26 @@ struct Position {
     y: i16,
 }
 
-/// `CONSOLE_SCREEN_BUFFER_INFO`.
-#[repr(C)]
-struct Screen {
-    size: Position,
-    cursor: Position,
-    attributes: u16,
-    window: [i16; 4],
-    maximum: Position,
-}
-
 #[link(name = "kernel32")]
 unsafe extern "system" {
-    fn GetStdHandle(which: u32) -> isize;
     fn ReadConsoleW(
-        console: isize,
+        console: usize,
         target: *mut u16,
         size: u32,
         count: *mut u32,
-        control: *mut Control,
+        control: *const u8,
     ) -> i32;
     fn WriteConsoleW(
-        console: isize,
+        console: usize,
         text: *const u16,
         size: u32,
         count: *mut u32,
         reserved: *const u8,
     ) -> i32;
-    fn GetConsoleScreenBufferInfo(console: isize, info: *mut Screen) -> i32;
-    fn SetConsoleCursorPosition(console: isize, at: Position) -> i32;
+    fn GetConsoleScreenBufferInfo(console: usize, info: *mut ScreenInfo) -> i32;
+    fn SetConsoleCursorPosition(console: usize, at: Position) -> i32;
     fn FillConsoleOutputCharacterW(
-        console: isize,
+        console: usize,
         character: u16,
         count: u32,
         at: Position,
@@ -109,9 +100,15 @@ pub fn read_line() -> Typed {
         // SAFETY: the pointers are valid during the call.
         let (done, error) = unsafe {
             SetLastError(0);
-            let input = GetStdHandle(-10_i32 as u32);
+            let input = io::stdin().as_raw_handle() as usize;
             let target = buffer.as_mut_ptr();
-            let done = ReadConsoleW(input, target, MOST as u32, &mut count, &mut control);
+            let done = ReadConsoleW(
+                input,
+                target,
+                MOST as u32,
+                &mut count,
+                (&raw mut control).cast(),
+            );
             (done, io::Error::last_os_error().raw_os_error())
         };
         let read = &buffer[..(count as usize).min(MOST)];
@@ -168,14 +165,14 @@ fn show(old: usize, line: &[u16], beep: bool) {
     // SAFETY: the pointers are valid during the calls. If the output is not a console, they do
     // nothing.
     unsafe {
-        let output = GetStdHandle(-11_i32 as u32);
-        let mut screen: Screen = std::mem::zeroed();
+        let output = io::stdout().as_raw_handle() as usize;
+        let mut screen = ScreenInfo::default();
         if GetConsoleScreenBufferInfo(output, &mut screen) == 0 {
             return;
         }
-        let columns = (screen.size.x as usize).max(1);
-        let cells = columns * screen.size.y as usize;
-        let cursor = screen.cursor.y as usize * columns + screen.cursor.x as usize;
+        let columns = (screen.size[0] as usize).max(1);
+        let cells = columns * screen.size[1] as usize;
+        let cursor = screen.cursor[1] as usize * columns + screen.cursor[0] as usize;
         let start = cursor.saturating_sub(old);
         let at = Position {
             x: (start % columns) as i16,

@@ -334,7 +334,7 @@ impl Whole {
     }
 
     /// Only what is requested.
-    fn keep(mut self, wanted: u32) -> Self {
+    pub fn keep(mut self, wanted: u32) -> Self {
         for at in 0..PARTS.len() {
             if wanted & WANTED[at] == 0 {
                 self.parts[at] = None;

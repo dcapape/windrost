@@ -2,7 +2,9 @@
 //! Windows. What a file inherits is worked out by the kernel each time, so a change in a folder
 //! reaches everything inside it at once.
 
-use crate::protection::{Descriptor, Entry, NONE_MAPPED, account, from_text, name_of, open};
+use crate::protection::{
+    Descriptor, Entry, NONE_MAPPED, Protected, account, from_text, name_of, open,
+};
 use crate::protection::{to_text, words};
 use comun::access::{self, ALLOW, DENY, FILES, FOLDERS, INHERITED, ONLY_CHILDREN, ONLY_INHERITED};
 use comun::nt::{file, integrity};
@@ -419,7 +421,7 @@ impl Work {
         let place = path.display();
         match &self.options.task {
             Task::Show => {
-                let read = Descriptor::read(&open(path, file::READ_CONTROL, itself)?)?;
+                let read = open(path, file::READ_CONTROL, itself)?.protection()?;
                 let place = place.to_string();
                 let mut lines: Vec<String> = match &read.list {
                     // Without a list everyone can do everything.
@@ -447,7 +449,7 @@ impl Work {
                 self.saved += &format!("{relative}\r\n{text}\r\n");
             }
             Task::Find(who) => {
-                let read = Descriptor::read(&open(path, file::READ_CONTROL, itself)?)?;
+                let read = open(path, file::READ_CONTROL, itself)?.protection()?;
                 let mut list = read.list.iter().flatten();
                 // What it inherits is found in its folder.
                 if list.any(|entry| entry.who == *who && !entry.is_inherited()) {
@@ -456,7 +458,7 @@ impl Work {
                 return Ok(());
             }
             Task::Verify => {
-                let read = Descriptor::read(&open(path, file::READ_CONTROL, itself)?)?;
+                let read = open(path, file::READ_CONTROL, itself)?.protection()?;
                 let order = |e: &Entry| (e.is_inherited(), !e.is_inherited() && e.kind != DENY);
                 if !read.list.iter().all(|list| list.is_sorted_by_key(order)) {
                     self.output
@@ -469,7 +471,7 @@ impl Work {
                     owner: owner.clone(),
                     ..Descriptor::default()
                 };
-                new.write(&open(path, file::WRITE_OWNER, itself)?, access::OWNER_PART)?;
+                open(path, file::WRITE_OWNER, itself)?.protect(&new, access::OWNER_PART)?;
             }
             Task::Reset => {
                 let new = Descriptor {
@@ -477,7 +479,7 @@ impl Work {
                     ..Descriptor::default()
                 };
                 let parts = access::LIST_PART | access::UNPROTECT;
-                new.write(&open(path, file::WRITE_DAC, itself)?, parts)?;
+                open(path, file::WRITE_DAC, itself)?.protect(&new, parts)?;
             }
             Task::Change {
                 inheritance,
@@ -494,7 +496,7 @@ impl Work {
                 };
                 let opened = open(path, rights, itself)?;
                 if lists {
-                    let mut new = Descriptor::read(&opened)?;
+                    let mut new = opened.protection()?;
                     let list = new.list.get_or_insert_with(Vec::new);
                     match inheritance {
                         Some(Inheritance::Enable) => new.is_protected = false,
@@ -513,7 +515,7 @@ impl Work {
                         true => access::PROTECT,
                         false => access::UNPROTECT,
                     };
-                    new.write(&opened, access::LIST_PART | how)?;
+                    opened.protect(&new, access::LIST_PART | how)?;
                 }
                 if let Some(level) = level {
                     let flags = if is_folder() { level.flags } else { 0 };
@@ -524,7 +526,7 @@ impl Work {
                         }),
                         ..Descriptor::default()
                     };
-                    new.write(&opened, access::LABEL_PART)?;
+                    opened.protect(&new, access::LABEL_PART)?;
                 }
             }
             Task::Restore(..) => {}
@@ -587,16 +589,12 @@ impl Work {
             trimmed => trimmed,
         };
         let (folder, name) = split(trimmed);
-        if has_wildcards(&name) {
-            let folder = if folder.is_empty() {
-                ".".into()
-            } else {
-                folder
-            };
+        if has_wildcards(name) {
+            let folder = if folder.is_empty() { "." } else { folder };
             let before = self.count.done + self.count.failed;
             // The path is shown as it was given.
-            let start = if folder == "." { "" } else { &folder };
-            self.walk(Path::new(start), "", &name);
+            let start = if folder == "." { "" } else { folder };
+            self.walk(Path::new(start), "", name);
             if self.count.done + self.count.failed == before {
                 let missing = io::Error::from_raw_os_error(2);
                 self.note(Path::new(target), Err(missing));
@@ -604,11 +602,11 @@ impl Work {
             return;
         }
         let path = Path::new(trimmed);
-        if self.visit(path, &name)
+        if self.visit(path, name)
             && self.options.below
             && fs::metadata(path).is_ok_and(|data| data.is_dir())
         {
-            self.walk(path, &name, "*");
+            self.walk(path, name, "*");
         }
     }
 
@@ -640,7 +638,7 @@ impl Work {
                     false => access::UNPROTECT,
                 };
                 let opened = open(&path, file::WRITE_DAC, self.options.itself)?;
-                new.write(&opened, access::LIST_PART | how)
+                opened.protect(&new, access::LIST_PART | how)
             });
             if result.is_ok() && !self.options.quiet {
                 self.output

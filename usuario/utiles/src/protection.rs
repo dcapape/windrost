@@ -1,6 +1,8 @@
 //! The permissions of a file, as `icacls` and `takeown` read and change them.
 
-use comun::access::{self, Rule, Rules};
+use comun::access;
+use ordenes::descriptor;
+pub use ordenes::descriptor::{Descriptor, Entry};
 use ordenes::line::wide;
 use std::ffi::c_void;
 use std::fs::{File, OpenOptions};
@@ -42,19 +44,6 @@ unsafe extern "system" {
     ) -> i32;
     fn ConvertSidToStringSidW(sid: *const u8, text: *mut *mut u16) -> i32;
     fn ConvertStringSidToSidW(text: *const u16, sid: *mut *mut u8) -> i32;
-    fn ConvertSecurityDescriptorToStringSecurityDescriptorW(
-        descriptor: *const u8,
-        revision: u32,
-        parts: u32,
-        text: *mut *mut u16,
-        size: *mut u32,
-    ) -> i32;
-    fn ConvertStringSecurityDescriptorToSecurityDescriptorW(
-        text: *const u16,
-        revision: u32,
-        descriptor: *mut *mut u8,
-        size: *mut u32,
-    ) -> i32;
 }
 
 #[link(name = "kernel32")]
@@ -81,121 +70,25 @@ pub fn open(path: &Path, rights: u32, itself: bool) -> io::Result<File> {
     options.open(path)
 }
 
-/// A rule of a list, on its own.
-#[derive(Clone, PartialEq, Debug)]
-pub struct Entry {
-    pub kind: u8,
-    pub flags: u8,
-    pub rights: u32,
-    pub who: Vec<u8>,
+/// What has permissions: files and folders.
+pub trait Protected {
+    fn protection(&self) -> io::Result<Descriptor>;
+    fn protect(&self, new: &Descriptor, parts: u32) -> io::Result<()>;
 }
 
-impl Entry {
-    pub fn is_inherited(&self) -> bool {
-        self.flags & access::INHERITED != 0
-    }
-}
-
-/// The parts of a descriptor that are used here.
-#[derive(Default)]
-pub struct Descriptor {
-    pub owner: Vec<u8>,
-    pub is_protected: bool,
-    /// `None` allows everything.
-    pub list: Option<Vec<Entry>>,
-    pub label: Option<Entry>,
-}
-
-fn entries(list: &[u8]) -> Option<Vec<Entry>> {
-    let rules = Rules(access::rules_of(list)?);
-    let entry = |rule: Rule| Entry {
-        kind: rule.kind,
-        flags: rule.flags,
-        rights: rule.rights,
-        who: rule.who.to_vec(),
-    };
-    Some(rules.map(entry).collect())
-}
-
-fn list(entries: &[Entry]) -> Vec<u8> {
-    let mut rules = Vec::new();
-    for entry in entries {
-        rules.extend([entry.kind, entry.flags]);
-        rules.extend(((access::RULE + entry.who.len()) as u16).to_le_bytes());
-        rules.extend(entry.rights.to_le_bytes());
-        rules.extend(&entry.who);
-    }
-    let header = [
-        2,
-        (access::LIST + rules.len()) as u16,
-        entries.len() as u16,
-        0,
-    ];
-    let mut list: Vec<u8> = header
-        .iter()
-        .flat_map(|part: &u16| part.to_le_bytes())
-        .collect();
-    list.extend(rules);
-    list
-}
-
-impl Descriptor {
-    /// From a single block.
-    fn parse(data: &[u8]) -> Option<Self> {
-        let control = u16::from_le_bytes([*data.get(2)?, *data.get(3)?]);
-        let part = |index: usize| {
-            let at = *data.get(4 + index * 4..)?.first_chunk()?;
-            match u32::from_le_bytes(at) as usize {
-                0 => None,
-                at => data.get(at..),
-            }
-        };
-        let labels = part(2).and_then(entries).unwrap_or_default();
-        Some(Self {
-            owner: part(0).and_then(access::sid).unwrap_or_default().to_vec(),
-            is_protected: control & access::PROTECTED != 0,
-            list: match part(3) {
-                None => None,
-                Some(list) => Some(entries(list)?),
-            },
-            label: labels.into_iter().find(|entry| entry.kind == access::LABEL),
-        })
-    }
-
-    pub fn read(file: &File) -> io::Result<Self> {
+impl Protected for File {
+    fn protection(&self) -> io::Result<Descriptor> {
         const PARTS: u32 = access::OWNER_PART | access::LIST_PART | access::LABEL_PART;
-        Self::parse(&read(file, PARTS)?).ok_or(io::ErrorKind::InvalidData.into())
+        Descriptor::parse(&read(self, PARTS)?).ok_or(io::ErrorKind::InvalidData.into())
     }
 
-    /// In a single block. What it inherits goes with it, but it is worked out again.
-    fn bytes(&self) -> Vec<u8> {
-        const START: usize = 20;
-        let mut control = access::SELF_RELATIVE | access::LIST_PRESENT | access::AUTO_INHERITED;
-        if self.is_protected {
-            control |= access::PROTECTED;
-        }
-        let label = self
-            .label
-            .as_ref()
-            .map(|label| list(std::slice::from_ref(label)));
-        control |= access::AUDIT_PRESENT;
-        let owner = (!self.owner.is_empty()).then(|| self.owner.clone());
-        let parts = [owner, None, label, self.list.as_deref().map(list)];
-        let (mut positions, mut body) = (Vec::new(), Vec::new());
-        for part in parts {
-            let at = part.as_ref().map_or(0, |_| START + body.len());
-            positions.extend((at as u32).to_le_bytes());
-            body.extend(part.unwrap_or_default());
-        }
-        let mut data = vec![1, 0];
-        data.extend(control.to_le_bytes());
-        data.extend(positions);
-        data.extend(body);
-        data
-    }
-
-    pub fn write(&self, file: &File, parts: u32) -> io::Result<()> {
-        write(file, parts, &self.bytes())
+    fn protect(&self, new: &Descriptor, parts: u32) -> io::Result<()> {
+        // What it inherits goes with it, but it is worked out again.
+        write(
+            self,
+            parts,
+            &new.bytes(access::AUTO_INHERITED | access::AUDIT_PRESENT),
+        )
     }
 }
 
@@ -238,38 +131,12 @@ unsafe fn take_text(text: *mut u16) -> String {
 
 /// The permissions written as text, as `icacls /save` keeps them.
 pub fn to_text(file: &File) -> io::Result<String> {
-    let data = read(file, access::LIST_PART)?;
-    let mut text = std::ptr::null_mut();
-    // SAFETY: the descriptor is whole, and the text comes from the function.
-    unsafe {
-        let none = std::ptr::null_mut();
-        done(ConvertSecurityDescriptorToStringSecurityDescriptorW(
-            data.as_ptr(),
-            1,
-            access::LIST_PART,
-            &mut text,
-            none,
-        ))?;
-        Ok(take_text(text))
-    }
+    descriptor::to_text(&read(file, access::LIST_PART)?, access::LIST_PART)
 }
 
 /// And the other way round. `change` can replace who each rule is for.
 pub fn from_text(text: &str, change: impl Fn(&mut Entry)) -> io::Result<Descriptor> {
-    let (mut block, mut size) = (std::ptr::null_mut(), 0);
-    // SAFETY: the text ends in a null, and the block has that size.
-    let data = unsafe {
-        done(ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            wide(text).as_ptr(),
-            1,
-            &mut block,
-            &mut size,
-        ))?;
-        let data = std::slice::from_raw_parts(block, size as usize).to_vec();
-        LocalFree(block.cast());
-        data
-    };
-    let parsed = Descriptor::parse(&data);
+    let parsed = Descriptor::parse(&descriptor::from_text(text)?);
     let mut parsed = parsed.ok_or(io::Error::from(io::ErrorKind::InvalidData))?;
     parsed.list.iter_mut().flatten().for_each(change);
     Ok(parsed)

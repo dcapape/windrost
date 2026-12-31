@@ -1,6 +1,6 @@
 //! `services.exe`: the service manager, and the task scheduler. The kernel opens it when it turns
 //! on, or the first time that a program asks for it, above all the others: they can only ask it for
-//! things, and only the administrators can change something. What `advapi32` does is in
+//! things, and who can change something is said by each service. What `advapi32` does is in
 //! `usuario/kernel32/src/services.rs`.
 
 #![windows_subsystem = "windows"]
@@ -11,8 +11,9 @@ mod native;
 mod store;
 mod tasks;
 
+use comun::access;
 use comun::nt::integrity;
-use comun::service::operation as what;
+use comun::service::{operation as what, right};
 use ordenes::line::function;
 use ordenes::manager::{Answer, Parts, Reader};
 use std::ffi::c_void;
@@ -20,6 +21,7 @@ use std::thread;
 
 const ACCESS_DENIED: u32 = 5;
 const NOT_SUPPORTED: u32 = 50;
+const INVALID_PARAMETER: u32 = 87;
 
 /// Who asks.
 struct Client {
@@ -40,7 +42,7 @@ fn attend(client: &Client, request: &mut Reader) -> Answer<Parts> {
     let operation = request.number()?;
     let nothing = |()| Parts::default();
     match operation {
-        what::LIST => return manager::list(request),
+        what::LIST => return manager::list(client.level, request),
         what::NEXT => {
             let (number, result) = (request.number()?, request.small()?);
             return manager::next(native::id_of(client.process), number, result);
@@ -51,29 +53,49 @@ fn attend(client: &Client, request: &mut Reader) -> Answer<Parts> {
         return tasks::attend(client.level, operation, request);
     }
     let name = request.text()?;
+    // What each thing needs, of who can use that service.
+    let need = |right| manager::need(&name, client.level, right);
     match operation {
-        what::OPEN => return manager::own_name(&name),
+        what::OPEN => return manager::own_name(&name, client.level),
+        what::DISPLAY_NAME => return manager::display_name(&name),
+        what::KEY_NAME => return manager::key_name(&name),
+        what::STATUS => need(right::QUERY_STATUS)?,
+        what::CONFIGURATION | what::MORE => need(right::QUERY_CONFIG)?,
+        what::DEPENDENTS => need(right::ENUMERATE_DEPENDENTS)?,
+        what::SECURITY => need(right::READ_CONTROL)?,
+        what::START => need(right::START)?,
+        what::CHANGE | what::CHANGE_MORE => need(right::CHANGE_CONFIG)?,
+        what::DELETE => need(right::DELETE)?,
+        // It has its own program.
+        what::REPORT => {}
+        what::CONTROL | what::SET_SECURITY => {}
+        _ => client.need_administrator()?,
+    }
+    match operation {
         what::STATUS => return manager::status(&name),
         what::CONFIGURATION => return manager::configuration(&name),
         what::MORE => return manager::more(&name, request.small()?),
         what::DEPENDENTS => return manager::dependents(&name, request.small()?),
-        what::DISPLAY_NAME => return manager::display_name(&name),
-        what::KEY_NAME => return manager::key_name(&name),
+        what::SECURITY => return manager::security(&name),
         what::REPORT => {
             let program = native::id_of(client.process);
-            return manager::report(program, &name, request.take()?).map(nothing);
+            manager::report(program, &name, request.take()?)
         }
         what::CONTROL => {
             let code = request.small()?;
-            // Asking how it is, and what each service decides, is for everybody.
-            if code != comun::service::INTERROGATE && code < 128 {
-                client.need_administrator()?;
-            }
-            return manager::control(&name, code).map(nothing);
+            need(right::of_order(code).ok_or(INVALID_PARAMETER)?)?;
+            manager::control(&name, code)
         }
-        _ => client.need_administrator()?,
-    }
-    match operation {
+        what::SET_SECURITY => {
+            let parts = request.small()?;
+            if parts & access::LIST_PART != 0 {
+                need(right::WRITE_DAC)?;
+            }
+            if parts & (access::OWNER_PART | access::GROUP_PART) != 0 {
+                need(right::WRITE_OWNER)?;
+            }
+            manager::set_security(&name, client.level, parts, request.take()?)
+        }
         what::CREATE => manager::create(&name, request),
         what::DELETE => manager::delete(&name),
         what::START => {

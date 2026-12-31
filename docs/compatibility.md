@@ -671,7 +671,10 @@ The [README](../README.md#application-compatibility) has the summary of results.
   - Those that are a DLL are run by `svchost.exe`, with the same registry keys as in Windows: the groups of
     `Svchost` and the `ServiceDll` and `ServiceMain` of each one. The `CoInitializeSecurityParam` and the like of
     a group are ignored.
-  - There are no drivers. Who can use each service cannot be changed (`sc sdset`).
+  - Each one says who can use it, and `services.exe` enforces it: `sc sdshow` and `sc sdset`. It looks at it in
+    each request, and not only when the service is opened. There are no audit lists. The permissions of the manager
+    itself, of the tasks and of the registry keys cannot be changed.
+  - There are no drivers.
   - A service can open windows on the desktop, which on Windows are not seen.
 - The task scheduler is part of it. Tasks are kept in `C:\Windows\System32\Tasks`, in the format of Windows, and
   can be made with `schtasks` or with the objects of `taskschd.dll`.

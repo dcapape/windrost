@@ -1,6 +1,7 @@
 //! `sc`: sees and changes the services. It writes what the one of Windows writes, because there
 //! are scripts that look for it, and ends with the number of the error.
 
+use comun::access;
 use comun::service::{self as wire, accepts, kind, right, start, state};
 use ordenes::line::explain;
 use ordenes::services::{Answer, Change, Configuration, Entry, Manager, Service, Status};
@@ -540,16 +541,21 @@ fn act(order: &str, arguments: &[String]) -> Done {
             Ok(())
         }
         "sdshow" => {
-            // The one that `advapi32` gives for all of them.
-            open(name, right::READ_CONTROL)?;
-            say!(
-                "\r\nD:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)\
-                 (A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)"
-            );
+            let service = open(name, right::READ_CONTROL)?;
+            let found = service.security(access::LIST_PART);
+            say!("\r\n{}", found.map_err(by("QueryServiceObjectSecurity"))?);
             Ok(())
         }
-        // Who can do what with a service is always the same.
-        "sdset" => Err(Failed("SetServiceObjectSecurity", 50)),
+        "sdset" => {
+            let text = rest.first().ok_or(Failed("", INVALID_COMMAND))?;
+            // Only what is needed: whoever changes the rules may not own it.
+            let is_owner = text.starts_with("O:") || text.starts_with("G:");
+            let owner = if is_owner { right::WRITE_OWNER } else { 0 };
+            let service = open(name, right::WRITE_DAC | owner)?;
+            let result = service.set_security(text);
+            result.map_err(by("SetServiceObjectSecurity"))?;
+            done("SetServiceObjectSecurity")
+        }
         _ => Err(Failed("", INVALID_COMMAND)),
     }
 }

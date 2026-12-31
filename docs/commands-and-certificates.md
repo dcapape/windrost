@@ -118,7 +118,7 @@ decrypt or agree on a key. It also knows which authorities the user has decided 
 - PowerShell, `wmic`, `chkdsk`, `diskpart`, `sfc`, `dism` and `bcdedit`.
 - Of `net`, sharing files and printers (`net use`, `net share`, `net view`) and changing users or groups. It does
   show them, with `net user` and `net localgroup`.
-- `sc sdset`, `schtasks /create /sc onevent`, and managing another computer with `sc`, `schtasks`, `takeown`
+- `schtasks /create /sc onevent`, and managing another computer with `sc`, `schtasks`, `takeown`
   or `services.msc`.
 - `mmc.exe` only has the console of the services, and cannot make others.
 - `certreq`, and asking an authority for a certificate.

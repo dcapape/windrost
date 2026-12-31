@@ -54,9 +54,9 @@ unsafe extern "system" {
 
 #[repr(C)]
 #[derive(Default)]
-struct ScreenInfo {
-    size: [u16; 2],
-    cursor: [u16; 2],
+pub struct ScreenInfo {
+    pub size: [u16; 2],
+    pub cursor: [u16; 2],
     attributes: u16,
     window: [u16; 4],
     largest: [u16; 2],

@@ -3,6 +3,7 @@
 //! orders (see `usuario/services`). Collecting events from other programs (ETW) is also here, and
 //! mi-os does not have it.
 
+use crate::entries::Whole;
 use crate::file::Handle;
 use crate::national::upper;
 use crate::security::{level, level_of_process};
@@ -13,6 +14,7 @@ use crate::{Bool, TRUE, error, fail};
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
+use comun::access;
 use comun::keeper;
 use comun::nt::integrity;
 use comun::service::{self as wire, operation, order, right};
@@ -91,28 +93,17 @@ fn opened(handle: u64, needed: u32) -> Result<Vec<u16>> {
     }
 }
 
-/// The rights that are given when some are asked for. Those that are not administrators can only look.
-fn grant(wanted: u32, generic: [u32; 4], lower: u32) -> Result<u32> {
+/// The rights that are given when some are asked for, of the most that there can be.
+fn grant(wanted: u32, generic: [u32; 4], most: u32) -> Result<u32> {
     const MAXIMUM_ALLOWED: u32 = 0x200_0000;
-    const GENERIC: [u32; 4] = [0x8000_0000, 0x4000_0000, 0x2000_0000, 0x1000_0000];
-    let all = generic[3];
-    let most = match level() >= integrity::HIGH {
-        true => all,
-        false => lower,
-    };
-    let mut granted = wanted & !(MAXIMUM_ALLOWED | 0xF000_0000);
-    for (flag, meaning) in GENERIC.into_iter().zip(generic) {
-        if wanted & flag != 0 {
-            granted |= meaning;
-        }
-    }
+    let granted = right::map(wanted & !MAXIMUM_ALLOWED, generic);
     if granted & !most != 0 {
         return Err(error::ACCESS_DENIED);
     }
-    if wanted & MAXIMUM_ALLOWED != 0 {
-        granted |= most;
+    match wanted & MAXIMUM_ALLOWED {
+        0 => Ok(granted),
+        _ => Ok(granted | most),
     }
-    Ok(granted)
 }
 
 fn open_manager(database: &[u16], access: u32) -> Result<u64> {
@@ -125,7 +116,12 @@ fn open_manager(database: &[u16], access: u32) -> Result<u64> {
     if !database.is_empty() && !name.eq(active) {
         return Err(DATABASE_DOES_NOT_EXIST);
     }
-    let access = grant(access, right::MANAGER, right::MANAGER_LOWER)?;
+    // Those that are not administrators can only look.
+    let most = match level() >= integrity::HIGH {
+        true => right::MANAGER[3],
+        false => right::MANAGER_LOWER,
+    };
+    let access = grant(access, right::MANAGER, most)?;
     // Connecting is always given.
     Ok(keep(Vec::new(), access | right::CONNECT))
 }
@@ -190,8 +186,10 @@ pub unsafe extern "system" fn OpenServiceW(from: u64, name: *const u16, access: 
             return Err(error::INVALID_NAME);
         }
         let found = ask(operation::OPEN, Parts::default().text(name))?;
-        let access = grant(access, right::SERVICE, right::SERVICE_LOWER)?;
-        Ok(keep(Reader(&found).text()?, access))
+        // Each service says who can do what with it.
+        let mut found = Reader(&found);
+        let (name, most) = (found.text()?, found.number()? as u32);
+        Ok(keep(name, grant(access, right::SERVICE, most)?))
     })())
 }
 
@@ -622,7 +620,7 @@ macro_rules! changes {
             };
             opened_or_zero((|| {
                 manager(from, right::CREATE)?;
-                let access = grant(access, right::SERVICE, right::SERVICE_LOWER)?;
+                let access = grant(access, right::SERVICE, right::SERVICE[3])?;
                 let name = unsafe { texts.one(name) }.ok_or(error::INVALID_NAME)?;
                 ask(operation::CREATE, unsafe { settings.parts(texts, &name) })?;
                 if let Some(tag) = unsafe { tag.as_mut() } {
@@ -845,10 +843,25 @@ pub extern "system" fn DeleteService(service: u64) -> Bool {
     })())
 }
 
-/// Those of a service cannot be changed: who can do what with them is always the same.
+/// Audit lists are not kept: nobody would look at them.
 #[unsafe(no_mangle)]
-pub extern "system" fn SetServiceObjectSecurity(service: u64, _what: u32, _new: u64) -> Bool {
-    answer(find(service, 0).and(Err(error::NOT_SUPPORTED)))
+pub unsafe extern "system" fn SetServiceObjectSecurity(
+    service: u64,
+    given: u32,
+    descriptor: *const u8,
+) -> Bool {
+    answer((|| {
+        let needed = [
+            (access::OWNER_PART | access::GROUP_PART, right::WRITE_OWNER),
+            (access::LIST_PART, right::WRITE_DAC),
+        ];
+        let needed = needed.iter().filter(|(part, _)| given & part != 0);
+        let name = opened(service, needed.fold(0, |all, (_, right)| all | right))?;
+        // SAFETY: the caller guarantees the descriptor.
+        let new = unsafe { Whole::read(descriptor) }.ok_or(error::INVALID_PARAMETER)?;
+        let parts = Parts::default().text(&name).number(given as u64);
+        ask(operation::SET_SECURITY, parts.put(&new.bytes())).map(drop)
+    })())
 }
 
 #[unsafe(no_mangle)]
@@ -859,14 +872,24 @@ pub unsafe extern "system" fn QueryServiceObjectSecurity(
     size: u32,
     needed: *mut u32,
 ) -> Bool {
-    /// What Windows gives to those that nobody has changed: the system and the administrators can do
-    /// everything, and whoever is using the computer and the services can look at it.
-    const USUAL: &str = "O:SYG:SYD:(A;;CCLCSWRPWPDTLOCRRC;;;SY)\
-        (A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)";
-    if let Err(error) = find(service, right::READ_CONTROL) {
-        return fail(error);
-    }
-    unsafe { crate::descriptor::give_text(USUAL, wanted, target, size, needed) }
+    answer((|| {
+        let name = opened(service, right::READ_CONTROL)?;
+        let found = ask(operation::SECURITY, Parts::default().text(&name))?;
+        // SAFETY: `services.exe` gives a whole one.
+        let whole = unsafe { Whole::read(Reader(&found).take()?.as_ptr()) };
+        let data = whole.ok_or(error::INVALID_PARAMETER)?.keep(wanted).bytes();
+        // SAFETY: the caller guarantees the pointers.
+        unsafe {
+            if let Some(needed) = needed.as_mut() {
+                *needed = data.len() as u32;
+            }
+            if target.is_null() || (size as usize) < data.len() {
+                return Err(error::INSUFFICIENT_BUFFER);
+            }
+            target.copy_from_nonoverlapping(data.as_ptr(), data.len());
+        }
+        Ok(())
+    })())
 }
 
 // --- Starting and stopping ---
@@ -911,13 +934,7 @@ fn status(name: &[u16]) -> Result<[u8; STATUS_AND_PROCESS]> {
 }
 
 unsafe fn control(service: u64, code: u32, target: *mut u8) -> Result {
-    let needed = match code {
-        wire::STOP => right::STOP,
-        wire::PAUSE | wire::CONTINUE | 6..=10 => right::PAUSE,
-        wire::INTERROGATE => right::INTERROGATE,
-        128..=255 => right::USER_CONTROL,
-        _ => return Err(error::INVALID_PARAMETER),
-    };
+    let needed = right::of_order(code).ok_or(error::INVALID_PARAMETER)?;
     let name = opened(service, needed)?;
     let parts = Parts::default().text(&name).number(code as u64);
     let result = ask(operation::CONTROL, parts).map(drop);

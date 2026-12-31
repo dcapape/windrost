@@ -17,6 +17,9 @@ pub mod operation {
     pub const DEPENDENTS: u64 = 12;
     pub const DISPLAY_NAME: u64 = 13;
     pub const KEY_NAME: u64 = 14;
+    /// Who can use one: which parts are asked for, or given, and the descriptor.
+    pub const SECURITY: u64 = 15;
+    pub const SET_SECURITY: u64 = 16;
     /// Only for the programs of the services: how the last order has gone, and what is next.
     pub const NEXT: u64 = 20;
     pub const REPORT: u64 = 21;
@@ -63,10 +66,36 @@ pub mod right {
     pub const USER_CONTROL: u32 = 0x100;
     pub const DELETE: u32 = 0x1_0000;
     pub const READ_CONTROL: u32 = 0x2_0000;
+    pub const WRITE_DAC: u32 = 0x4_0000;
+    pub const WRITE_OWNER: u32 = 0x8_0000;
     pub const SERVICE: [u32; 4] = [0x2_008D, 0x2_0002, 0x2_0170, 0xF_01FF];
+    /// What the services and whoever is using the computer can do, if nobody has changed it.
     pub const SERVICE_LOWER: u32 = 0x2_018D;
     /// Only the handle that a service says how it is with has it.
     pub const REPORT: u32 = 1 << 30;
+
+    /// What sending an order needs, or `None` if nobody can.
+    pub fn of_order(code: u32) -> Option<u32> {
+        Some(match code {
+            super::STOP => STOP,
+            super::PAUSE | super::CONTINUE | 6..=10 => PAUSE,
+            super::INTERROGATE => INTERROGATE,
+            128..=255 => USER_CONTROL,
+            _ => return None,
+        })
+    }
+
+    /// The rights, with the generic ones as those that they stand for.
+    pub fn map(rights: u32, meanings: [u32; 4]) -> u32 {
+        const GENERIC: [u32; 4] = [0x8000_0000, 0x4000_0000, 0x2000_0000, 0x1000_0000];
+        let mut mapped = rights & 0x0FFF_FFFF;
+        for (flag, meaning) in GENERIC.into_iter().zip(meanings) {
+            if rights & flag != 0 {
+                mapped |= meaning;
+            }
+        }
+        mapped
+    }
 }
 
 pub const NO_CHANGE: u32 = u32::MAX;
