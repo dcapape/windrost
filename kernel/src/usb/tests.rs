@@ -1,13 +1,17 @@
-//! With `prueba=usb`: talks to a USB disc drive, which goes through all kinds of transfers. What the
-//! adapters say of themselves is tested without any.
+//! With `prueba=usb`: talks to a USB disc drive, which goes through all kinds of transfers. With
+//! `prueba=concentradores`: what is plugged into hubs, which VirtualBox does not have, but QEMU does.
+//! What the adapters say of themselves is tested without any.
 
-use super::xhci::{CLASS, Controller, Failure, Pipe, Speed};
-use super::{Endpoint, Kind, describe, parse};
+use super::xhci::{CLASS, Controller, Failure, Pipe};
+use super::{Bus, Endpoint, Kind, Use, describe, parse};
 use crate::arch::pci;
+use crate::println;
 use crate::scheduler;
+use ::usb::{Place, Speed};
 use alloc::vec::Vec;
 
 pub const COMMAND: &str = "prueba=usb";
+pub const HUBS_COMMAND: &str = "prueba=concentradores";
 const DISC: [u8; 3] = [8, 6, 0x50];
 
 pub fn disc() {
@@ -27,7 +31,7 @@ pub fn disc() {
             if turn > 0 {
                 controller.reset(port).unwrap();
             }
-            let slot = controller.open(port, speed).unwrap();
+            let slot = controller.open(&Place::of_computer(port), speed).unwrap();
             // Its memory is not given back until the controller has let go of it.
             // The first time, enough to go around the rings more than once.
             let rounds = if turn == 0 { 150 } else { 3 };
@@ -37,6 +41,92 @@ pub fn disc() {
         }
     }
     assert_eq!(found, 3, "no hay una unidad de discos");
+}
+
+/// A hub with a keyboard in its first port and, in the second one, another hub with a mouse. See
+/// `.github/boot.py`.
+pub fn hubs() {
+    const INTRO: u8 = 0x28;
+    /// In steps of 10 ms.
+    const PATIENCE: u32 = 3000;
+    let device = pci::devices().find(|device| device.class() == CLASS);
+    let mut bus = Bus {
+        controller: Controller::start(device.expect("no hay xHCI"), 0, &mut "").unwrap(),
+        plugged: Vec::new(),
+        new: Vec::new(),
+        new_wireless: Vec::new(),
+    };
+    let turn = |bus: &mut Bus| {
+        scheduler::sleep_ms(10);
+        bus.controller.poll();
+        if core::mem::take(&mut bus.controller.has_changes) {
+            bus.look(0);
+        }
+        for one in &mut bus.plugged {
+            if let Some(hub) = one.hub() {
+                hub.listen(&mut bus.controller).unwrap();
+            }
+        }
+        bus.look_at_hubs(0);
+    };
+    let there = |bus: &Bus| -> Vec<(u32, &str)> {
+        let all = bus.plugged.iter().filter_map(|one| {
+            let name = match one.uses.first()? {
+                Use::Hub(_) => "concentrador",
+                Use::Keyboard { .. } => "teclado",
+                Use::Mouse(..) => "ratón",
+                _ => "otra cosa",
+            };
+            Some((one.place.route, name))
+        });
+        let mut all: Vec<_> = all.collect();
+        all.sort_unstable();
+        all
+    };
+    let expected = [
+        (0, "concentrador"),
+        (1, "teclado"),
+        (2, "concentrador"),
+        (0x12, "ratón"),
+    ];
+    for _ in 0..PATIENCE {
+        if there(&bus).len() == expected.len() {
+            break;
+        }
+        turn(&mut bus);
+    }
+    assert_eq!(there(&bus), expected);
+
+    println!("Pulsa Intro.");
+    let mut is_pressed = false;
+    for _ in 0..PATIENCE {
+        turn(&mut bus);
+        let Bus {
+            controller,
+            plugged,
+            ..
+        } = &mut bus;
+        for one in plugged.iter_mut().flat_map(|one| &mut one.uses) {
+            if let Use::Keyboard { pipe, .. } = one {
+                while let Some(data) = pipe.receive(controller).unwrap() {
+                    is_pressed |= data.get(2..).is_some_and(|keys| keys.contains(&INTRO));
+                }
+            }
+        }
+        if is_pressed {
+            break;
+        }
+    }
+    assert!(is_pressed, "no llega la tecla");
+
+    println!("Quita el concentrador.");
+    for _ in 0..PATIENCE {
+        turn(&mut bus);
+        if bus.plugged.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(there(&bus), []);
 }
 
 /// An adapter with Bluetooth and wifi: each half with what it uses, and in its order.
@@ -79,6 +169,13 @@ pub fn adapters() {
         interfaces[at].used().into_iter().map(address).collect()
     };
     assert_eq!(used(0), [0x81, 0x82, 0x02]);
+    // A hub that can speak to several slow devices at once: only the first way of using it is used.
+    let mut hub = Vec::from([9, 2, 0, 0, 1, 1, 0, 0xE0, 50]);
+    hub.extend(interface(0, 0, [9, 0, 1], &[(0x81, INTERRUPT)]));
+    hub.extend(interface(0, 1, [9, 0, 2], &[(0x81, INTERRUPT)]));
+    let (_, hub) = parse(&hub).unwrap();
+    assert_eq!(hub.len(), 1);
+    assert_eq!(hub[0].kind(), Some(Kind::Hub));
     assert_eq!(used(2), [0x84, 0x85, 8, 4, 5, 6, 7, 9]);
     // Anything else of a manufacturer is not one of them.
     for wrong in [&wifi[..8], &wifi[1..], &bluetooth] {
@@ -110,7 +207,7 @@ fn talk(controller: &mut Controller, slot: u8, speed: Speed, rounds: usize) -> O
         .copied()
         .filter(|one| one.is_bulk)
         .collect();
-    let mut pipes = controller.configure(slot, speed, &bulk).unwrap();
+    let mut pipes = controller.configure(slot, speed, &bulk, None).unwrap();
     let input = bulk.iter().position(|one| one.is_in).unwrap();
     let mut input = pipes.remove(input);
     let mut output = pipes.remove(0);
