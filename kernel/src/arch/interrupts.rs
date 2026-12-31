@@ -403,6 +403,7 @@ fn exception_name(vector: u8) -> &'static str {
 fn fatal(vector: u8, f: &TrapFrame) -> ! {
     // SAFETY: there is no return from here.
     unsafe { console::enter_panic() };
+    driver::show_text();
     println!("\n*** EXCEPCIÓN {} ***", exception_name(vector));
     // SAFETY: `enter_panic` has disabled interrupts.
     let name = unsafe { scheduler::current_name() };

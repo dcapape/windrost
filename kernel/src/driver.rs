@@ -267,7 +267,8 @@ fn host() -> Host {
 /// the console waits.
 static TEXT: SpinLock<String> = SpinLock::new(String::new());
 
-fn show_text() {
+/// It is also called before saying why everything stops.
+pub fn show_text() {
     let text = core::mem::take(&mut *TEXT.lock());
     for line in text.lines() {
         println!("{line}");
@@ -334,11 +335,13 @@ extern "C" fn free_frames(start: u64, count: c_ulong) {
     unsafe { frames::free_together(start, count as usize) };
 }
 
+/// How much there is to give out, from `DRIVER_BASE` on.
+const REGION: u64 = 1 << 39;
+
 /// The addresses that are not given out: where each piece starts, and its pages.
 static HOLES: SpinLock<BTreeMap<u64, u64>> = SpinLock::new(BTreeMap::new());
 
 extern "C" fn reserve(pages: c_ulong) -> u64 {
-    const REGION: u64 = 1 << 39;
     let mut holes = HOLES.lock();
     static STARTED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
     if !STARTED.swap(true, Ordering::Relaxed) {
@@ -386,6 +389,10 @@ extern "C" fn map(place: u64, frame: u64, kind: c_uint) -> c_int {
 
 extern "C" fn unmap(place: u64, pages: c_ulong) {
     let end = place + pages * PAGE_SIZE;
+    assert!(
+        place >= DRIVER_BASE && end <= DRIVER_BASE + REGION,
+        "el controlador quita direcciones que no son suyas: {place:#x}"
+    );
     // SAFETY: the driver no longer uses those addresses.
     unsafe { paging::unmap_all(paging::current_root(), place..end) };
 }

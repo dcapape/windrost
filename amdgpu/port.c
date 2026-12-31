@@ -28,6 +28,7 @@
 #include "host.h"
 
 void taskq_init(void);
+void x86_bus_space_init(void);
 
 const struct host *host;
 
@@ -1167,6 +1168,14 @@ pci_mapreg_map(struct pci_attach_args *pa, int reg, pcireg_t type, int flags, bu
 }
 
 /* Nobody else gives out the addresses of the devices: there is nothing to record. */
+struct extent *
+extent_create(char *name, u_long start, u_long end, int type, caddr_t storage, size_t size,
+    int flags)
+{
+	return NULL;
+}
+int extent_alloc_region(struct extent *map, u_long start, u_long size, int flags) { return 0; }
+
 int
 bus_space_map(bus_space_tag_t tag, bus_addr_t address, bus_size_t size, int flags,
     bus_space_handle_t *handle)
@@ -1276,6 +1285,7 @@ port_start(const struct host *given)
 	set_up_thread(&nobody, "nobody");
 	if (!start_pages())
 		return 0;
+	x86_bus_space_init();
 	cold = 0;
 	if (kthread_create(timeout_thread, NULL, NULL, "timeouts"))
 		return 0;

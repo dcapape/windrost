@@ -14,6 +14,7 @@
 #include <dev/acpi/dsdt.h>
 #include <dev/pci/pcireg.h>
 #include <dev/pci/pcivar.h>
+#include <dev/pci/ppbreg.h>
 
 #include <linux/completion.h>
 #include <linux/highmem.h>
@@ -31,12 +32,11 @@
 #include <drm/drm_mm.h>
 #include <drm/gpu_scheduler.h>
 
+#include "amdgpu.h"
 #include "host.h"
 
 extern const struct cfattach amdgpu_ca, drm_ca;
-extern struct cfdriver drm_cd;
-extern int amdgpu_dc;
-extern int amdgpu_fatal_error;
+extern struct cfdriver drm_cd, amdgpu_cd;
 
 void drm_linux_init(void);
 int port_start(const struct host *);
@@ -88,16 +88,30 @@ aml_evalnode(struct acpi_softc *sc, struct aml_node *node, int count, struct aml
 	return -1;
 }
 
+/* The driver looks for its devices in its list: there is only one of each. */
+static struct device *
+add_device(struct cfdriver *driver, const char *name, size_t size)
+{
+	static void *lists[2][1];
+	int which = driver == &amdgpu_cd;
+	struct device *device = malloc(size, M_DEVBUF, M_WAITOK | M_ZERO);
+
+	strlcpy(device->dv_xname, name, sizeof(device->dv_xname));
+	lists[which][0] = device;
+	driver->cd_devs = lists[which];
+	driver->cd_ndevs = 1;
+	return device;
+}
+
 /* The only thing that hangs from the driver here is `drm`. */
 struct device *
 config_found_sm(struct device *parent, void *aux, cfprint_t print, cfmatch_t match)
 {
 	static struct cfdata data;
-	struct device *device = malloc(drm_ca.ca_devsize, M_DEVBUF, M_WAITOK | M_ZERO);
+	struct device *device = add_device(&drm_cd, "drm0", drm_ca.ca_devsize);
 
 	data.cf_attach = &drm_ca;
 	data.cf_driver = &drm_cd;
-	strlcpy(device->dv_xname, "drm0", sizeof(device->dv_xname));
 	device->dv_parent = parent;
 	device->dv_cfdata = &data;
 	(*drm_ca.ca_attach)(parent, device, aux);
@@ -140,6 +154,28 @@ describe(struct pci_attach_args *pa, pcitag_t tag)
 	pa->pa_class = pci_conf_read(NULL, tag, PCI_CLASS_REG);
 }
 
+/* The bridge that leads to that bus. */
+static pcitag_t *
+find_bridge(int wanted)
+{
+	static pcitag_t tag;
+	int number, device, function;
+
+	for (number = 0; number < wanted; number++) {
+		for (device = 0; device < 32; device++) {
+			for (function = 0; function < 8; function++) {
+				tag = pci_make_tag(NULL, number, device, function);
+				if (pci_conf_read(NULL, tag, PCI_ID_REG) == ~0U)
+					continue;
+				if (PCI_HDRTYPE_TYPE(pci_conf_read(NULL, tag, PCI_BHLC_REG)) == 1 &&
+				    (pci_conf_read(NULL, tag, PPB_REG_BUSINFO) >> 8 & 0xff) == wanted)
+					return &tag;
+			}
+		}
+	}
+	return NULL;
+}
+
 static int
 knows(unsigned int id)
 {
@@ -165,17 +201,18 @@ attach(unsigned int place)
 	bus.sc_dmat = pa.pa_dmat;
 	bus.sc_bus = pa.pa_bus;
 	strlcpy(bus.sc_dev.dv_xname, "pci0", sizeof(bus.sc_dev.dv_xname));
+	bus.sc_bridgetag = pa.pa_bridgetag = find_bridge(pa.pa_bus);
 	LIST_INIT(&bus.sc_devs);
 
 	/* The screen stays as the bootloader leaves it: only drawing. */
 	amdgpu_dc = 0;
 
-	card = malloc(amdgpu_ca.ca_devsize, M_DEVBUF, M_WAITOK | M_ZERO);
-	strlcpy(card->dv_xname, "amdgpu0", sizeof(card->dv_xname));
+	card = add_device(&amdgpu_cd, "amdgpu0", amdgpu_ca.ca_devsize);
 	card->dv_parent = &bus.sc_dev;
 	(*amdgpu_ca.ca_attach)(&bus.sc_dev, card, &pa);
 	port_leave();
-	return amdgpu_fatal_error ? EIO : 0;
+	/* It does not say so in any other way. */
+	return ((struct amdgpu_device *)card)->ddev.registered ? 0 : EIO;
 }
 
 /* ---- The check ---- */
@@ -385,6 +422,82 @@ check_scheduler(void)
 	return 0;
 }
 
+/*
+ * The whole start of `amdgpu` with the card of a Ryzen 6000 that has nothing behind: its registers and
+ * its memory are ordinary memory, with zeros. It has to say that it does not work, and nothing else.
+ */
+#define PRETEND_PLACE 0x00ff00
+#define PRETEND_MEMORY (16UL << 20)
+#define PRETEND_REGISTERS (512UL << 10)
+static u_int32_t pretend_configuration[64];
+static u_int32_t pretend_sizes[64];
+
+static unsigned int
+pretend_read(unsigned int place, unsigned int reg)
+{
+	return place == PRETEND_PLACE && reg < 256 ? pretend_configuration[reg / 4] : ~0U;
+}
+
+static void
+pretend_write(unsigned int place, unsigned int reg, unsigned int value)
+{
+	if (place != PRETEND_PLACE || reg >= 256)
+		return;
+	if (reg == PCI_COMMAND_STATUS_REG)
+		value = (value & 0xffff) | (pretend_configuration[reg / 4] & 0xffff0000);
+	else if (pretend_sizes[reg / 4] != 0)
+		value = (value & pretend_sizes[reg / 4]) | (pretend_configuration[reg / 4] & 15);
+	else if (reg >= PCI_MAPREG_START && reg < 0x34)
+		return;
+	pretend_configuration[reg / 4] = value;
+}
+
+static int
+pretend_listen(unsigned int place, void (*function)(void *), void *argument)
+{
+	return 1;
+}
+
+static int
+check_start(void)
+{
+	static struct host pretend;
+	const struct host *real = host;
+	unsigned long long memory, registers;
+	u_int32_t *configuration = pretend_configuration;
+	int error;
+
+	/* Aligned to their size, as those of PCI. */
+	memory = real->frames(2 * atop(PRETEND_MEMORY), 1UL << 32);
+	registers = real->frames(2 * atop(PRETEND_REGISTERS), 1UL << 32);
+	CHECK(memory != HOST_NOTHING && registers != HOST_NOTHING);
+	memory = roundup(memory, PRETEND_MEMORY);
+	registers = roundup(registers, PRETEND_REGISTERS);
+	configuration[0x00 / 4] = 0x16811002;
+	configuration[0x04 / 4] = 0x00100007;
+	configuration[0x08 / 4] = 0x03000001;
+	configuration[0x10 / 4] = memory | 0xc;
+	configuration[0x24 / 4] = registers;
+	configuration[0x2c / 4] = 0x16811002;
+	configuration[0x34 / 4] = 0x40;
+	configuration[0x40 / 4] = 0x00800005;
+	pretend_sizes[0x10 / 4] = ~(PRETEND_MEMORY - 1);
+	pretend_sizes[0x14 / 4] = ~0U;
+	pretend_sizes[0x24 / 4] = ~(PRETEND_REGISTERS - 1);
+
+	pretend = *real;
+	pretend.pci_read = pretend_read;
+	pretend.pci_write = pretend_write;
+	pretend.listen = pretend_listen;
+	pretend.vfct = NULL;
+	host = &pretend;
+	error = attach(PRETEND_PLACE);
+	host = real;
+	printf("driver: the pretend card ends with %d\n", error);
+	CHECK(error != 0);
+	return 0;
+}
+
 static int
 test(void)
 {
@@ -395,9 +508,11 @@ test(void)
 	/* The queues of Linux, which the first card creates. */
 	if (system_wq == NULL)
 		drm_linux_init();
+	printf("driver: checking the layer\n");
 	failed = check_memory() || check_time() || check_scheduler();
 	port_leave();
-	return failed;
+	/* It enters by itself, as the kernel does. */
+	return failed || check_start();
 }
 
 __attribute__((used)) const struct driver mios_driver = {
