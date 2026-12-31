@@ -329,6 +329,7 @@ pub fn open(
     access: u32,
     request: &OpenOptions,
 ) -> Result<(File, u64)> {
+    security::outside()?;
     if drive.server.is_some() {
         security::require(integrity::MEDIUM)?;
     }

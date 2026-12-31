@@ -24,6 +24,7 @@ mod bluetooth;
 mod calendar;
 mod cards;
 mod console;
+mod container;
 mod counters;
 mod credentials;
 mod crypto;

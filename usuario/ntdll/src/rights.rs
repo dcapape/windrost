@@ -227,6 +227,32 @@ pub unsafe extern "system" fn NtDuplicateToken(
     Status::SUCCESS
 }
 
+/// The credentials of a confined program, out of others. The handles stay open while they exist.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn NtCreateLowBoxToken(
+    target: *mut u64,
+    token: u64,
+    access: u32,
+    _attributes: u64,
+    package: *const u8,
+    capability_count: u32,
+    capabilities: *const u64,
+    handle_count: u32,
+    handles: *const u64,
+) -> Status {
+    let wanted = operation::Confinement {
+        package: package as u64,
+        capabilities: capabilities as u64,
+        capability_count,
+        is_less: 0,
+        handles: handles as u64,
+        handle_count,
+        access,
+    };
+    let wanted = &raw const wanted as u64;
+    unsafe { NtTokenControl(operation::CONFINE, token, wanted, target as u64) }
+}
+
 /// New credentials, for whoever has the privilege: the system. They can only be those of the user,
 /// with the level that the groups say or, if they do not, the usual one.
 #[unsafe(no_mangle)]

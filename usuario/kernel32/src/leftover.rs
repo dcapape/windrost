@@ -76,7 +76,7 @@ absent! {
         // The configuration of a serial port is changed with `SetCommState`.
         CommConfigDialogA CommConfigDialogW GetDefaultCommConfigA GetDefaultCommConfigW
         SetDefaultCommConfigA SetDefaultCommConfigW
-        AddResourceAttributeAce AddScopedPolicyIDAce GetAppContainerAce
+        AddResourceAttributeAce AddScopedPolicyIDAce
         SetProtectedPolicy QueryProtectedPolicy InstallELAMCertificateInfo
         SetProcessDynamicEHContinuationTargets SetProcessDynamicEnforcedCetCompatibleRanges
     }

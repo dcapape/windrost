@@ -364,6 +364,22 @@ pub fn inside(folder: &Directory, name: &str, follow: bool) -> Result<String, St
     }
 }
 
+/// Where the names of a confined program are, which only it reaches. The folders that are always
+/// there and the private namespaces are the same for all.
+pub fn confined(name: &str, package: &[u8]) -> String {
+    let is_common = after(name, PRIVATE).is_some()
+        || FOLDERS
+            .iter()
+            .chain(&[r"\"])
+            .any(|one| name.eq_ignore_ascii_case(one));
+    if is_common || after(name, LETTERS).is_some() {
+        return name.to_owned();
+    }
+    let package: String = package.iter().map(|byte| format!("{byte:02x}")).collect();
+    let name = name.strip_prefix('\\').unwrap_or(name);
+    format!(r"{PRIVATE}\{package}\{name}")
+}
+
 /// The folder in which a name is, with its level. Private namespaces look at the handle.
 pub fn parent(name: &str) -> Option<(Object, u32)> {
     if after(name, PRIVATE).is_some() {

@@ -71,10 +71,9 @@ answers! {
         PowerWriteSettingAttributes
     }
     0 => { GetConsoleAliasesLengthW GetConsoleAliasExesLengthW }
-    // App containers.
+    // A confined program cannot write in the registry.
     E_NOT_SUPPORTED => {
-        CreateAppContainerProfile DeleteAppContainerProfile DeriveAppContainerSidFromAppContainerName
-        GetAppContainerFolderPath GetAppContainerRegistryLocation
+        GetAppContainerRegistryLocation
     }
 }
 

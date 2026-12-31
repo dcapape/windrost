@@ -494,7 +494,11 @@ pub unsafe extern "system" fn AccessCheck(
     let Some(level) = level_of(client) else {
         return FALSE;
     };
+    let Some(confined) = crate::container::data_of(client) else {
+        return FALSE;
+    };
     let all = match &whole.parts[3] {
+        None if !confined.is_empty() => 0,
         // Without a list everything is allowed.
         None => mapping[3] | wanted & !rights::GENERIC,
         Some(list) => {
@@ -505,6 +509,10 @@ pub unsafe extern "system" fn AccessCheck(
             let mut all = access::granted(Rules(rules), owner, level, |given| map(given, mapping));
             if level >= integrity::HIGH {
                 all |= file::WRITE_OWNER;
+            }
+            if !confined.is_empty() {
+                all &=
+                    access::Confined(&confined).granted(Rules(rules), |given| map(given, mapping));
             }
             all
         }

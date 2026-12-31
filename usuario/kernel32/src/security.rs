@@ -26,7 +26,7 @@ const MAX_NUMBERS: u8 = 15;
 pub const USER_TEXT: &str = "S-1-5-21-0-0-0-1000";
 pub use comun::access::USER;
 
-unsafe fn bytes<'a>(sid: *const u8) -> &'a [u8] {
+pub unsafe fn bytes<'a>(sid: *const u8) -> &'a [u8] {
     unsafe { slice::from_raw_parts(sid, GetLengthSid(sid) as usize) }
 }
 
@@ -492,6 +492,17 @@ pub unsafe extern "system" fn GetTokenInformation(
     let Some(level) = level_of(token) else {
         return FALSE;
     };
+    if let Some(data) = crate::container::information(token, class, target as u64) {
+        let Some(data) = data else {
+            return FALSE;
+        };
+        let mut room = size;
+        let answer = unsafe { give(&data, target, &mut room) };
+        if !needed.is_null() {
+            unsafe { *needed = room };
+        }
+        return answer;
+    }
     // In the first three, a pointer to the identifier, which goes behind.
     let start = match class {
         TOKEN_USER | TOKEN_INTEGRITY_LEVEL => 16,

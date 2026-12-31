@@ -347,9 +347,7 @@ pub unsafe extern "system" fn RtlConvertSidToUnicodeString(
         return status;
     }
     unsafe {
-        let mut string = crate::path::unicode(crate::path::from_pointer(text));
-        string.maximum_length = string.length;
-        let result = crate::strings::copy(target, &string, is_new);
+        let result = crate::strings::give(target, crate::path::from_pointer(text), is_new);
         kernel32!("LocalFree" as fn(*mut u16) -> u64)(text);
         result
     }

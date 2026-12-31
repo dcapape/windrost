@@ -751,8 +751,15 @@ impl Files {
 
     /// What a path allows the current thread to do.
     fn granted(&self, path: &str, is_folder: bool, specific: u32, maximum: bool) -> u32 {
-        if self.permissions.has(path) {
-            return self.permissions.granted(path, is_folder, security::level());
+        let container = security::container();
+        if container.is_some() && self.letter != 'C' {
+            // The permissions of the others are not looked at, so nobody has let it.
+            return 0;
+        }
+        if self.permissions.has(path) || container.is_some() {
+            let level = security::level();
+            let what = container.as_ref().map(|container| container.what());
+            return self.permissions.granted(path, is_folder, level, what);
         }
         // Nobody has decided anything: it is enough to look at where it is.
         let changes = || security::may_change(self.letter, path, kind_of(is_folder)).is_ok();
@@ -765,7 +772,11 @@ impl Files {
     /// Whether the current thread can create something in that path.
     fn check_new(&self, path: &str, is_folder: bool) -> Result {
         let folder = path.rfind('\\').map_or("", |at| &path[..at]);
-        if !self.permissions.has(folder) {
+        let container = security::container();
+        if container.is_some() && self.letter != 'C' {
+            return Err(Status::ACCESS_DENIED);
+        }
+        if !self.permissions.has(folder) && container.is_none() {
             return security::may_change(self.letter, path, kind_of(is_folder));
         }
         security::may_open(self.letter, path, file::WRITE_DATA)?;
@@ -773,7 +784,9 @@ impl Files {
             true => file::APPEND_DATA,
             false => file::WRITE_DATA,
         };
-        match self.permissions.granted(folder, true, security::level()) & needed {
+        let level = security::level();
+        let what = container.as_ref().map(|container| container.what());
+        match self.permissions.granted(folder, true, level, what) & needed {
             0 => Err(Status::ACCESS_DENIED),
             _ => Ok(()),
         }

@@ -114,7 +114,7 @@ fn parent(path: &str) -> &str {
 fn builtin(path: &str, place: security::Place) -> (bool, Vec<u8>) {
     use access::{
         ADMINISTRATORS, ALL, ALLOW, AUTHENTICATED, CREATOR_OWNER, EXECUTE, FILES, FOLDERS, MODIFY,
-        ONLY_INHERITED, READ, SYSTEM, USER, USERS,
+        ONLY_INHERITED, PACKAGES, READ, RESTRICTED_PACKAGES, SYSTEM, USER, USERS,
     };
     use security::Place;
     const INSIDE: u8 = FILES | FOLDERS;
@@ -127,11 +127,15 @@ fn builtin(path: &str, place: security::Place) -> (bool, Vec<u8>) {
             (0, ALL, SYSTEM),
             (0, READ | EXECUTE, ADMINISTRATORS),
             (0, READ | EXECUTE, USERS),
+            (0, READ | EXECUTE, PACKAGES),
+            (0, READ | EXECUTE, RESTRICTED_PACKAGES),
         ],
         Place::System => &[
             (INSIDE, ALL, SYSTEM),
             (INSIDE, ALL, ADMINISTRATORS),
             (INSIDE, READ | EXECUTE, USERS),
+            (INSIDE, READ | EXECUTE, PACKAGES),
+            (INSIDE, READ | EXECUTE, RESTRICTED_PACKAGES),
         ],
         // At the root anyone can add folders, but not files.
         Place::Fixed if path == security::PROFILE => &[
@@ -578,18 +582,30 @@ impl Permissions {
     }
 
     /// Everything that a program of that level can do with it.
-    pub fn granted(&self, path: &str, is_folder: bool, level: u32) -> u32 {
+    pub fn granted(
+        &self,
+        path: &str,
+        is_folder: bool,
+        level: u32,
+        confined: Option<access::Confined>,
+    ) -> u32 {
         const NOT_UP: u32 = 1;
         const NOT_READ: u32 = 2;
         const NOT_RUN: u32 = 4;
         // The system would get around it anyway, and that way nobody can lock it out.
-        if level >= integrity::SYSTEM {
+        if level >= integrity::SYSTEM && confined.is_none() {
             return access::ALL;
         }
         let (whole, above) = self.whole(&key(path), is_folder);
         let of = |whole: &Whole| match &whole.rules {
+            // A list that lets everybody in was not made for them.
+            None if confined.is_some() => 0,
             None => access::ALL,
-            Some(rules) => access::granted(Rules(rules), &whole.owner, level, access::map_generic),
+            Some(rules) => {
+                let map = access::map_generic;
+                let own = access::granted(Rules(rules), &whole.owner, level, map);
+                confined.map_or(own, |confined| own & confined.granted(Rules(rules), map))
+            }
         };
         let mut granted = of(&whole);
         if level >= integrity::HIGH {

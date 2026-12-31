@@ -597,6 +597,26 @@ pub mod token {
     /// (token, *three numbers: which ones to turn on, to turn off and to take away).
     pub const ADJUST_PRIVILEGES: u32 = 8;
 
+    /// (token, *`Confinement`, *token). Another one like it, but of a program that is confined.
+    pub const CONFINE: u32 = 9;
+    /// (token, *data, *size). What `access::Confined` reads; nothing if it is not confined.
+    pub const CONFINED: u32 = 10;
+
+    /// What a program is confined to. The capabilities are `SID_AND_ATTRIBUTES`.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct Confinement {
+        pub package: u64,
+        pub capabilities: u64,
+        pub capability_count: u32,
+        /// It does not belong to the group of all of them either, only to that of the most confined.
+        pub is_less: u32,
+        /// Handles that the token keeps open.
+        pub handles: u64,
+        pub handle_count: u32,
+        pub access: u32,
+    }
+
     /// Handles that nobody has to open.
     pub const OF_PROCESS: u64 = -4_i64 as u64;
     pub const OF_THREAD: u64 = -5_i64 as u64;

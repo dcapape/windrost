@@ -383,6 +383,8 @@ macro_rules! check {
     }};
 }
 
+#[path = "nativas/confined.rs"]
+mod confined;
 #[path = "nativas/deals.rs"]
 mod deals;
 #[path = "nativas/debugger.rs"]
@@ -3150,6 +3152,10 @@ extern "system" fn inicio() -> ! {
         // SAFETY: it has no requirements.
         unsafe { ExitProcess(code + WRONG.load(Relaxed)) };
     }
+    if asks("confinado") {
+        // SAFETY: it has no requirements.
+        unsafe { ExitProcess(confined::child()) };
+    }
     if asks("espera") {
         debugger::wait_forever();
     }
@@ -3165,7 +3171,7 @@ extern "system" fn inicio() -> ! {
         }
     }
     say!("{count} funciones");
-    let tests: [(&str, fn()); 57] = [
+    let tests: [(&str, fn()); 58] = [
         ("mapas de bits", bitmaps),
         ("textos", texts),
         ("fechas", dates),
@@ -3213,6 +3219,7 @@ extern "system" fn inicio() -> ! {
         ("contextos de activación", odds::contexts),
         ("avisos de error", odds::hard_errors),
         ("variables del firmware", firmware::variables),
+        ("confinamiento", confined::tokens),
         ("trazas", traces::traces),
         ("transacciones", deals::transactions),
         ("participantes", deals::participants),
@@ -3237,6 +3244,7 @@ extern "system" fn inicio() -> ! {
         deals::registry();
         hives::all();
         names::of_administrators();
+        confined::profiles();
         say!("registro: {} mal", WRONG.load(Relaxed) - before);
     }
     // SAFETY: it has no requirements.

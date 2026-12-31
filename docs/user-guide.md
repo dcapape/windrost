@@ -417,7 +417,7 @@ as `0.1.0-preview.22-mios.1`. The changes are:
 
 - The first time, it opens maximized if the screen is small. Later it opens as you left it, like
   the original.
-- **Web pages run without the sandbox**, because windrost does not have the app containers it needs. A
+- **Web pages run without the sandbox**, because windrost did not have app containers when it was built. A
   malicious page that takes over the engine can reach everything you can. The settings of the browser
   say so too.
 - It does not count its users and does not update itself. Use `gestor update sanderling`.

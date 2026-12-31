@@ -23,7 +23,11 @@ impl Call<'_> {
             operation::IMPERSONATE => {
                 let token = port()?.asked(place as u32)?.token;
                 // It is for doing less than its process can, not more.
-                let token = token.copy(self.process.level());
+                let own = &self.process.token;
+                let token = match own.escapes(&token) {
+                    true => own.copy(token.level()),
+                    false => token.copy(own.level()),
+                };
                 let old = self.thread.token.lock().replace(token);
                 drop(old);
             }
@@ -77,6 +81,7 @@ impl Call<'_> {
         let mut wanted: Connect = self.read(place)?;
         self.write(handle_at, 0_u64)?;
         let name = names::resolve(&self.read_string(wanted.name)?, true)?;
+        let name = security::own_name(name);
         let (object, _) = object::find(&name, nt::object::PORT)?;
         let listener = names::cast::<Port>(object)?;
         let is_right = match wanted.server {

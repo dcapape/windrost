@@ -214,7 +214,7 @@ answers! {
         NtQueryWnfStateData NtUpdateWnfStateData
         RtlSubscribeWnfStateChangeNotification
         RtlUnsubscribeWnfStateChangeNotification
-        NtSetLdtEntries NtCreateLowBoxToken
+        NtSetLdtEntries
 
         NtManagePartition
     }

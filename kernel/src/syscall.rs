@@ -2152,7 +2152,7 @@ impl Call<'_> {
                 names::inside(&*names::cast(folder)?, &name, follow)?
             }
         };
-        Ok((Some(name), attributes.attributes))
+        Ok((Some(security::own_name(name)), attributes.attributes))
     }
 
     /// Gives a handle, and a name if requested, to a newly created object. The arguments are always
@@ -3423,13 +3423,17 @@ impl Call<'_> {
     // (socket, *extremo)
     fn bind_socket(&self) -> Result<Status> {
         let local = self.endpoint(self.arg(1)?)?;
-        self.socket()?
-            .bind(local.ok_or(Status::INVALID_PARAMETER)?)?;
+        let local = local.ok_or(Status::INVALID_PARAMETER)?;
+        if local.port() != 0 {
+            security::may_listen()?;
+        }
+        self.socket()?.bind(local)?;
         Ok(Status::SUCCESS)
     }
 
     // (socket, how many connections can wait)
     fn listen_socket(&self) -> Result<Status> {
+        security::may_listen()?;
         self.socket()?.listen(self.arg(1)? as u32 as usize)?;
         Ok(Status::SUCCESS)
     }
@@ -3470,6 +3474,7 @@ impl Call<'_> {
             parts.push((address, size as u32 as usize));
         }
         let to = self.endpoint(request.to)?;
+        to.map_or(Ok(()), security::may_reach)?;
         let accepting = match request.socket {
             0 => None,
             handle => match self.process.handles.lock().get(handle)? {
@@ -3486,6 +3491,7 @@ impl Call<'_> {
     fn connect_socket(&self) -> Result<Status> {
         let to = self.endpoint(self.arg(1)?)?;
         let to = to.ok_or(Status::INVALID_PARAMETER)?;
+        security::may_reach(to)?;
         let until = self.deadline(self.arg(2)?)?;
         self.socket()?.connect(self.thread, to, until)?;
         Ok(Status::SUCCESS)
@@ -3497,6 +3503,7 @@ impl Call<'_> {
         let mut data = alloc::vec![0; CHUNK.min(self.arg(2)? as u32 as usize)];
         self.process.space.lock().read(self.arg(1)?, &mut data)?;
         let to = self.endpoint(self.arg(3)?)?;
+        to.map_or(Ok(()), security::may_reach)?;
         let until = self.deadline(self.arg(5)?)?;
         let count = socket.send(self.thread, &data, to, until)?;
         self.write(self.arg(4)?, count as u32)?;

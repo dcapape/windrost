@@ -43,10 +43,6 @@ windrost does not have the `csrss` process.
 - Not supported: `CsrClientCallServer`, `CsrClientConnectToServer`, `CsrClientThreadConnect`,
   `CsrIdentifyAlertableThread`, `CsrNewThread` and `CsrSetPriorityClass`.
 
-### Privileges and security
-
-- Not supported: `NtCreateLowBoxToken`.
-
 ### Processes and threads
 
 All of them are not supported.
@@ -169,6 +165,24 @@ Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumeratePrope
 `NtQuerySystemEnvironmentValueEx`, `NtSetSystemEnvironmentValueEx` and
 `NtEnumerateSystemEnvironmentValuesEx` ask the firmware when it is UEFI. With a BIOS they are not
 implemented, as in Windows. They need the privilege `SeSystemEnvironmentPrivilege`.
+
+### Confined programs
+
+`NtCreateLowBoxToken` makes the credentials of an app container, and `CreateProcessW` opens programs in one
+(`PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES`). The kernel confines them, besides what their low
+integrity already does:
+
+- Files: only what has a rule for the package, for one of its capabilities or for all the packages. The
+  folders of the system have one to read and run. They reach no other drive and no shared folder.
+- Objects with a name are their own, and so are pipes, which have to start with `LOCAL\`. They cannot
+  open other processes nor use mailslots.
+- Network: `internetClient`, `internetClientServer` and `privateNetworkClientServer` decide where they can
+  connect, and they never reach this computer. Any of the first two also lets them ask for names in the
+  local network.
+
+What is different from Windows: the registry can still be read whole, because each program reads its files,
+and cannot be written, so there is no place in it for each package (`GetAppContainerRegistryLocation`).
+Windows and the clipboard are only protected by the integrity level.
 
 ### Traces
 

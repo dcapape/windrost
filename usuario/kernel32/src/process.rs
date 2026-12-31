@@ -408,8 +408,24 @@ pub unsafe fn create_with(
     if elevation::is_required(&path, level) {
         return elevation::refuse();
     }
+    // `STARTUPINFOEX` has the list after it.
+    let wanted = match flags & EXTENDED_STARTUP {
+        0 => Default::default(),
+        _ => unsafe { crate::pseudo::wanted(*startup.add(1).cast()) },
+    };
+    let confined = match &wanted.confinement {
+        None => None,
+        Some(to) => match unsafe { crate::container::confine(token, to, wanted.is_less) } {
+            None => return FALSE,
+            Some(token) => Some(crate::file::Handle(token)),
+        },
+    };
+    let token = confined.as_ref().map_or(token, |confined| confined.0);
     let environment = if variables.is_null() {
-        environment::inherited()
+        match &confined {
+            None => environment::inherited(),
+            Some(confined) => environment::confined(confined.0),
+        }
     } else if flags & UNICODE_ENVIRONMENT != 0 {
         unsafe { environment::copy(variables) }
     } else {
@@ -442,11 +458,6 @@ pub unsafe fn create_with(
     }
 
     let own = unsafe { &*parameters() };
-    // `STARTUPINFOEX` has the list after it.
-    let wanted = match flags & EXTENDED_STARTUP {
-        0 => Default::default(),
-        _ => unsafe { crate::pseudo::wanted(*startup.add(1).cast()) },
-    };
     let standard = match unsafe { startup.as_ref() } {
         Some(startup) if startup.flags & USE_STANDARD != 0 => startup.standard,
         // All three are those of the virtual console.

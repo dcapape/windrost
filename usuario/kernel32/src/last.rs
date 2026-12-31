@@ -10,28 +10,6 @@ use core::ptr;
 
 // --- `kernel32` ---
 
-/// Capabilities are granted by app stores: nobody has any.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn CheckTokenCapability(
-    _token: u64,
-    _capability: *const u8,
-    has_it: *mut Bool,
-) -> Bool {
-    // SAFETY: the caller guarantees it, here and in the others.
-    unsafe { *has_it = FALSE };
-    TRUE
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn CheckTokenMembershipEx(
-    token: u64,
-    sid: *const u8,
-    _flags: u32,
-    member: *mut Bool,
-) -> Bool {
-    unsafe { crate::security::CheckTokenMembership(token, sid, member) }
-}
-
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GlobalAddAtomExW(name: *const u16, _flags: u32) -> u16 {
     unsafe { crate::atoms::GlobalAddAtomW(name) }

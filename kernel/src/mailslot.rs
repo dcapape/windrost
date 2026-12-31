@@ -136,6 +136,7 @@ impl Mailslot {
         if name.is_empty() {
             return Err(Status::OBJECT_NAME_INVALID);
         }
+        security::outside()?;
         let name = name.to_lowercase();
         let new = Arc::new(Self {
             largest,
@@ -341,6 +342,7 @@ pub struct Sender {
 
 impl Sender {
     pub fn open(name: &str) -> Result<Self, Status> {
+        security::outside()?;
         let name = name.to_lowercase();
         let all = ALL.lock();
         let found = all.iter().find(|(other, _)| *other == name);
