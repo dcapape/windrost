@@ -1,5 +1,5 @@
 //! `firewall.exe`: the rules of the firewall, what is connected and what has been blocked. It is
-//! arranged like "Windows Defender Firewall con seguridad avanzada". On mi-os it manages the firewall
+//! arranged like "Windows Defender Firewall con seguridad avanzada". On windrost it manages the firewall
 //! of its kernel and, on Windows, that of Windows.
 
 #![windows_subsystem = "windows"]

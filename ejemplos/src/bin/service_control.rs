@@ -1,5 +1,5 @@
 //! Test of the services: creating them, starting and stopping them, what they need and what happens
-//! when they fail. It writes in the registry, so it is only for mi-os: it must never be among the
+//! when they fail. It writes in the registry, so it is only for windrost: it must never be among the
 //! ones that are compared with Windows.
 //!
 //! The services that it creates are also this program, with other arguments.

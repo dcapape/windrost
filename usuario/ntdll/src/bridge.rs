@@ -1,4 +1,4 @@
-//! What on Windows is here and in mi-os is done by `kernel32`: permissions, the registry and
+//! What on Windows is here and in windrost is done by `kernel32`: permissions, the registry and
 //! events. It is looked up when called, and its Win32 error is changed to an `NTSTATUS`.
 
 use crate::path::units;

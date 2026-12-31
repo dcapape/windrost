@@ -36,7 +36,7 @@ const MACHINE_WINDOWS: Id = LATER + 1;
 const CURRENT_VERSION: Id = LATER + 2;
 const UNINSTALL: Id = LATER + 3;
 /// The Visual C++ package, which many `winget` programs ask for and whose installer, a 32-bit one,
-/// does not work in mi-os. What they almost always look for in it, `VCRUNTIME140.dll`, is already
+/// does not work in windrost. What they almost always look for in it, `VCRUNTIME140.dll`, is already
 /// there.
 pub const VISUAL_C: Id = LATER + 4;
 const ENVIRONMENT: Id = LATER + 5;
@@ -262,7 +262,7 @@ impl Tree {
     /// `finish_factory`.
     pub fn new() -> Self {
         let mut tree = Self::empty();
-        tree.names.insert(MIOS, "mi-os".encode_utf16().collect());
+        tree.names.insert(MIOS, "windrost".encode_utf16().collect());
         for (id, parent, name) in FIXED {
             tree.insert(
                 id,

@@ -1,4 +1,4 @@
-//! `shutdown.exe`: shuts down or restarts mi-os, with the options of the Windows one. Under the
+//! `shutdown.exe`: shuts down or restarts windrost, with the options of the Windows one. Under the
 //! names `halt.exe`, `poweroff.exe` and `reboot.exe` it does what each one says.
 
 #![no_std]
@@ -106,7 +106,7 @@ fn parse(name: &str, arguments: &str) -> Option<Order> {
 }
 
 fn explain() {
-    say!("Apaga o reinicia mi-os. Los programas abiertos pueden guardar lo suyo o negarse.");
+    say!("Apaga o reinicia windrost. Los programas abiertos pueden guardar lo suyo o negarse.");
     say!("");
     say!("  shutdown /s        apaga");
     say!("  shutdown /r        reinicia");
@@ -152,7 +152,7 @@ fn run() -> u32 {
             "apagará"
         };
         say!(
-            "mi-os se {verb} en {} segundos. Ctrl+C lo cancela.",
+            "windrost se {verb} en {} segundos. Ctrl+C lo cancela.",
             order.seconds
         );
         for _ in 0..order.seconds {

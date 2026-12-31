@@ -1,7 +1,7 @@
 //! Windows functions that Notepad++ and SumatraPDF use and that are not of one specific theme. With
 //! `compare`, it writes what they do to compare them with Windows. With nothing, it also tests what
 //! on a real Windows would change things of the user, like the clipboard or the mouse, or what
-//! mi-os does its own way. With `viewer`, only what SumatraPDF asks for. With `signature` and a
+//! windrost does its own way. With `viewer`, only what SumatraPDF asks for. With `signature` and a
 //! file, it checks its own. With `window`, it only opens one, for the test that drives it from
 //! outside.
 

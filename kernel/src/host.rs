@@ -1,4 +1,4 @@
-//! The computer that runs the virtual machine, when it is VirtualBox: mi-os talks to the device that
+//! The computer that runs the virtual machine, when it is VirtualBox: windrost talks to the device that
 //! its guest additions use.
 //!
 //! - The pointer goes where that of the computer is, so the mouse does not have to be captured.
@@ -13,14 +13,16 @@ mod clipboard;
 pub mod folders;
 mod service;
 
-use crate::arch::pci;
 use crate::arch::port::outl;
+use crate::arch::{lines, pci};
+use crate::device::Registers;
 use crate::memory::frames;
 use crate::memory::{PAGE_SIZE, phys_to_virt};
 use crate::sync::Mutex;
 use crate::time::{self, UNITS_PER_SECOND};
 use crate::{display, fs, scheduler};
-use core::sync::atomic::{Ordering, fence};
+use alloc::boxed::Box;
+use core::sync::atomic::{AtomicBool, Ordering, fence};
 
 const VIRTUALBOX: (u16, u16) = (0x80EE, 0xCAFE);
 /// The version of what is asked, and that of whoever asks.
@@ -54,6 +56,12 @@ const HOST_PLACES: u32 = 1 << 1;
 const SIZE_CHANGED: u32 = 1 << 2;
 /// Without saying that it can follow the size of the window, it is not told.
 const FOLLOWS_SIZE: u32 = 1 << 2;
+
+/// The region of its memory, and where it says there whether something has happened.
+const MEMORY: u8 = 1;
+const HAS_EVENTS: u64 = 8;
+/// The interrupt has been told that the size has changed.
+static HAS_NEW_SIZE: AtomicBool = AtomicBool::new(false);
 
 /// What every request starts with, in numbers of 32 bits: size, version, kind, result and two that
 /// are reserved.
@@ -133,7 +141,7 @@ impl Host {
     /// The size that the window of the machine has now, if it has changed.
     fn new_size(&self) -> Option<(u32, u32)> {
         let [events] = self.ask(EVENTS, [0])?;
-        if events & SIZE_CHANGED == 0 {
+        if !HAS_NEW_SIZE.swap(false, Ordering::Relaxed) && events & SIZE_CHANGED == 0 {
             return None;
         }
         let [width, height, _, _, screen] = self.ask(SCREEN_SIZE, [0, 0, 0, SIZE_CHANGED, 0])?;
@@ -188,7 +196,7 @@ impl Follower {
     }
 }
 
-/// Starts what depends on it, if there is someone to ask. Without memory for something, mi-os goes
+/// Starts what depends on it, if there is someone to ask. Without memory for something, windrost goes
 /// on without it.
 pub fn init() {
     let Some(host) = Host::find() else {
@@ -208,14 +216,41 @@ pub fn init() {
         folders::init(other);
         fs::share();
     }
+    if let Some(other) = host.another() {
+        attend(other);
+    }
     // What to turn on, and what to turn off.
     host.ask(WANTED_EVENTS, [SIZE_CHANGED, 0]);
     host.ask(ABILITIES, [FOLLOWS_SIZE, 0]);
     _ = scheduler::spawn("anfitrión", scheduler::NORMAL, move || follow(&host));
 }
 
-/// Follows the size of the window and the clock. Asking costs little, and saves sharing an
-/// interrupt.
+/// From when something happens until it is asked, it goes on interrupting, and its line may be that of the
+/// disk: with nobody to attend it, the line would be given up as broken for both.
+fn attend(host: Host) {
+    let device = pci::devices().find(|device| device.id() == VIRTUALBOX);
+    let Some(device) = device else {
+        return;
+    };
+    let Ok(Some(memory)) = Registers::map(device, MEMORY, 0, HAS_EVENTS + 4) else {
+        return;
+    };
+    let attend = move || {
+        if memory.read::<u32>(HAS_EVENTS) & 0xFF == 0 {
+            return false;
+        }
+        if let Some([events]) = host.ask(EVENTS, [0])
+            && events & SIZE_CHANGED != 0
+        {
+            HAS_NEW_SIZE.store(true, Ordering::Relaxed);
+        }
+        true
+    };
+    lines::listen(device, Box::new(attend));
+}
+
+/// Follows the size of the window and the clock. Asking costs little. The interrupt only notes down
+/// that the size has changed.
 fn follow(host: &Host) {
     let mut follower = host.offset().map(Follower::new);
     let mut next = scheduler::deadline(CLOCK_EVERY_MS);

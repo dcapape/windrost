@@ -1,6 +1,6 @@
 //! Changes the time of the machine, by hand and over the network, and checks that it is kept on
 //! reboot. Whom it asks is given as an argument: `cargo xtask test time-sync` answers with a day in
-//! 2031. Only for mi-os.
+//! 2031. Only for windrost.
 
 use std::process::Command;
 use std::{env, fs};
@@ -47,7 +47,7 @@ fn main() {
     const MARK: &str = r"C:\Temp\hora.txt";
     const REBOOT: u32 = 2;
     const POWER_OFF: u32 = 8;
-    // Only the kernel of mi-os starts programs from there.
+    // Only the kernel of windrost starts programs from there.
     if !fs::exists(r"C:\Windows\System32\zonas.txt").unwrap() {
         std::process::exit(2);
     }

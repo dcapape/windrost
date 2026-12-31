@@ -1243,7 +1243,7 @@ extern "system" fn SHValidateUNC(owner: u64, _path: u64, how: u32) -> i32 {
         warns(
             owner,
             "Ubicación de red",
-            "mi-os no puede abrir carpetas de otros equipos.",
+            "windrost no puede abrir carpetas de otros equipos.",
         );
     }
     0

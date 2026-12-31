@@ -1,5 +1,5 @@
 //! Functions that very few programs ask for: single-byte versions, shutting down the machine, and
-//! queries about things mi-os does not have.
+//! queries about things windrost does not have.
 
 use crate::locale::Locale;
 use crate::process::{CreateProcessA, ProcessInformation, StartupInfo};

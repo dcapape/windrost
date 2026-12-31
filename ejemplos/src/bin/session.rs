@@ -1,6 +1,6 @@
 //! Test of what happens when the computer is locked: a window, a service and two tasks have to
 //! know it. Somebody has to press a key to unlock it: programs cannot. It creates a service and
-//! tasks, so it is only for mi-os: it must never be among the ones that are compared with Windows.
+//! tasks, so it is only for windrost: it must never be among the ones that are compared with Windows.
 
 use std::process::{Command, ExitCode};
 use std::ptr::{null, null_mut};

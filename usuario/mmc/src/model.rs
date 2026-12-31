@@ -107,7 +107,7 @@ pub fn account_at(account: &str) -> Option<usize> {
         "localsystem" | r".\localsystem" | r"ntauthority\system" => Some(0),
         r"ntauthority\localservice" => Some(1),
         r"ntauthority\networkservice" => Some(2),
-        r".\usuario" | "usuario" | r"mi-os\usuario" => Some(3),
+        r".\usuario" | "usuario" | r"windrost\usuario" | r"mi-os\usuario" => Some(3),
         _ => None,
     }
 }

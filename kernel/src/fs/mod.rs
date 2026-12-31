@@ -240,13 +240,13 @@ fn in_memory() -> Result<Volume> {
     Volume::mount(Disk::in_memory(sectors as u32)?)
 }
 
-/// The volume of the first disk that belongs to mi-os.
+/// The volume of the first disk that belongs to windrost.
 fn find_volume() -> Result<Volume> {
     let mut error = Status::NO_SUCH_FILE;
     let volume = Disk::detect().find_map(|disk| match Volume::mount(disk) {
         Ok(volume) => Some(volume),
         Err(Status::UNRECOGNIZED_VOLUME) => {
-            println!("Disco: no es de mi-os ni trae permiso para darle formato: no se toca");
+            println!("Disco: no es de windrost ni trae permiso para darle formato: no se toca");
             error = Status::UNRECOGNIZED_VOLUME;
             None
         }
@@ -604,7 +604,7 @@ impl Files {
                         fat::ARCHIVE
                     };
                     let read_only = request.attributes as u8 & fat::READ_ONLY;
-                    // Another one may have been deleted from outside mi-os.
+                    // Another one may have been deleted from outside windrost.
                     self.permissions.forgotten(&mut self.volume, &path)?;
                     let entry = self.volume.create(&parent, &name, kind | read_only)?;
                     self.note_name(&path, notify::ADDED, wants_directory);
@@ -1624,7 +1624,7 @@ impl OpenFile {
                 let system = self.files(|files| Ok(files.volume.system()))?;
                 VolumeName {
                     serial: SERIAL,
-                    label: "MI-OS".into(),
+                    label: "WINDROST".into(),
                     system,
                     attributes: attributes_of(system) | HAS_PERMISSIONS,
                     device: VOLUME_DEVICE.into(),

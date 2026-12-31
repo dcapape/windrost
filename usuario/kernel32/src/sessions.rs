@@ -210,7 +210,7 @@ pub struct ProcessInfo {
     session: u32,
     id: u32,
     name: *mut u16,
-    /// Who it belongs to: mi-os does not distinguish it, and Windows does not say either if the
+    /// Who it belongs to: windrost does not distinguish it, and Windows does not say either if the
     /// permission is missing.
     owner: u64,
 }

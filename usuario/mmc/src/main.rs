@@ -90,11 +90,11 @@ fn read(file: &str) -> Result<Console, String> {
     }
     Err(either!(
         format!(
-            "{file} usa complementos que mi-os no tiene. Solo están los servicios y las tareas \
+            "{file} usa complementos que windrost no tiene. Solo están los servicios y las tareas \
              programadas."
         ),
         format!(
-            "{file} uses snap-ins that mi-os does not have. There are only the services and the \
+            "{file} uses snap-ins that windrost does not have. There are only the services and the \
              scheduled tasks."
         )
     ))

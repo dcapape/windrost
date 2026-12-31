@@ -1,4 +1,4 @@
-//! mi-os `d3dcompiler_47.dll`: compiles the shaders that programs write in HLSL and tells what a
+//! windrost `d3dcompiler_47.dll`: compiles the shaders that programs write in HLSL and tells what a
 //! compiled one needs.
 //!
 //! The compiler starts from that of WIE (Copyright (C) 2026 Vladislav Kalinkin), under the LGPL 3.0

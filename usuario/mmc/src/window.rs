@@ -600,9 +600,9 @@ impl App {
             id::EXTENDED => choose_tab(0),
             id::STANDARD => choose_tab(1),
             id::ABOUT => self.window.inform(either!(
-                "Servicios, de mi-os\r\n\r\nMuestra los servicios de este equipo y los inicia, los \
+                "Servicios, de windrost\r\n\r\nMuestra los servicios de este equipo y los inicia, los \
                  detiene y los configura. También se puede hacer con «sc» y «net».",
-                "Services, from mi-os\r\n\r\nIt shows the services of this computer, and starts, \
+                "Services, from windrost\r\n\r\nIt shows the services of this computer, and starts, \
                  stops and configures them. It can also be done with “sc” and “net”."
             )),
             _ => {

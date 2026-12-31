@@ -35,7 +35,7 @@ unsafe extern "system" {
     ) -> isize;
 }
 
-/// The one of mi-os is asked for in another way.
+/// The one of windrost is asked for in another way.
 pub fn is_mios() -> bool {
     // SAFETY: both names end in a null, and `ntdll.dll` is always loaded.
     unsafe {
@@ -69,7 +69,7 @@ pub fn open_as_administrator(owner: usize) -> bool {
     }
 }
 
-/// A function of a library of the system, which mi-os may not have.
+/// A function of a library of the system, which windrost may not have.
 fn function(library: &str, name: &CStr) -> io::Result<usize> {
     const ONLY_SYSTEM: u32 = 0x800;
     // SAFETY: both names end in a null.

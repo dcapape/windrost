@@ -1,4 +1,4 @@
-//! The list of mi-os countries. Like that of the time zones, it comes from this Windows, in its
+//! The list of windrost countries. Like that of the time zones, it comes from this Windows, in its
 //! language, and is not stored in the repository. `comun/src/nation.rs` explains the format.
 
 use crate::Result;

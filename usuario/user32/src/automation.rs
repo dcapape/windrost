@@ -1,4 +1,4 @@
-//! `uiautomationcore`: telling a screen reader what is in the window. mi-os does not have one, so
+//! `uiautomationcore`: telling a screen reader what is in the window. windrost does not have one, so
 //! nobody is listening.
 
 const S_OK: i32 = 0;

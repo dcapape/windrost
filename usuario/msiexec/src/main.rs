@@ -221,7 +221,7 @@ fn install(
         note: match &install.skipped[..] {
             [] => String::new(),
             steps => format!(
-                "Este instalador tenía pasos que mi-os no sabe hacer, y puede que algo no \
+                "Este instalador tenía pasos que windrost no sabe hacer, y puede que algo no \
                  funcione: {}.",
                 steps.join(", ")
             ),

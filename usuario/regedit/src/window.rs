@@ -623,7 +623,7 @@ impl App {
                 self.show_key(&chosen);
             }
             id::ABOUT => self.window.inform(
-                "Editor del Registro de mi-os\r\n\r\nAdemás de cambiar el registro, enseña qué \
+                "Editor del Registro de windrost\r\n\r\nAdemás de cambiar el registro, enseña qué \
                  programa y qué usuario crearon cada clave y cada valor, quién los cambió por \
                  última vez, y cuándo.",
             ),

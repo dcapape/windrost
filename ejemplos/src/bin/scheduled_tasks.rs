@@ -1,6 +1,6 @@
 //! Test of the scheduled tasks: with `schtasks`, with the objects of `taskschd.dll` and waiting for
 //! them to start on their own. It writes in the registry and in the folder of the tasks, so it is
-//! only for mi-os: it must never be among the ones that are compared with Windows.
+//! only for windrost: it must never be among the ones that are compared with Windows.
 //!
 //! What the tasks open is also this program, with other arguments.
 

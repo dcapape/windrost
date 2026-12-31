@@ -46,7 +46,7 @@ fn split(line: &str) -> Option<(&str, &str, &str)> {
     (!library.is_empty() && !name.is_empty()).then(|| (library, name, text.trim_start()))
 }
 
-/// `url.dll` is not in mi-os. All it does is open addresses.
+/// `url.dll` is not in windrost. All it does is open addresses.
 fn opens_address(library: &str, name: &str) -> bool {
     let file = library
         .rsplit(['\\', '/'])

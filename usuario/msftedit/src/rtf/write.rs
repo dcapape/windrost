@@ -109,7 +109,7 @@ impl Output {
             }
             write!(self, "}}\r\n")?;
         }
-        write!(self, "{{\\*\\generator msftedit de mi-os;}}\\uc1\r\n")?;
+        write!(self, "{{\\*\\generator msftedit de windrost;}}\\uc1\r\n")?;
 
         let mut place = from;
         while place < to {

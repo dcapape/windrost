@@ -342,7 +342,7 @@ fn load_routes() {
     }
 }
 
-/// Only in mi-os: uses some settings from now on, and also after restarting.
+/// Only in windrost: uses some settings from now on, and also after restarting.
 ///
 /// # Safety
 ///
@@ -360,7 +360,7 @@ pub unsafe extern "system" fn MiosSetNetwork(settings: *const NetworkSettings) -
     }
 }
 
-/// Only in mi-os: uses the saved ones. It is done when starting.
+/// Only in windrost: uses the saved ones. It is done when starting.
 #[unsafe(no_mangle)]
 pub extern "system" fn MiosLoadNetwork() -> u32 {
     let settings = load();

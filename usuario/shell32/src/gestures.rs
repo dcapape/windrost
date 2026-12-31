@@ -1,4 +1,4 @@
-//! `directmanipulation`: moving and zooming with two fingers on a touchpad. mi-os has none, so
+//! `directmanipulation`: moving and zooming with two fingers on a touchpad. windrost has none, so
 //! whatever the program asks for is accepted and no gesture ever arrives: whoever registers is not
 //! called, nor does it need to be stored.
 //!

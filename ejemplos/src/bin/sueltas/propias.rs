@@ -1,4 +1,4 @@
-//! What is only tested on mi-os. If something is not as it should be, the program ends with an
+//! What is only tested on windrost. If something is not as it should be, the program ends with an
 //! error.
 
 use crate::ventanas::{

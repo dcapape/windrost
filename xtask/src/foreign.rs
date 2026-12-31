@@ -1,4 +1,4 @@
-//! Disks of someone else for the tests: mi-os must not change anything in them.
+//! Disks of someone else for the tests: windrost must not change anything in them.
 
 use crate::{Result, stick, vbox};
 use std::fs::{self, File};
@@ -24,10 +24,10 @@ pub enum Kind {
     Blank,
     /// The first sector is blank, but not the following ones, as when a volume takes up a whole disk.
     BlankStart,
-    /// With a FAT32 partition that is not of mi-os.
+    /// With a FAT32 partition that is not of windrost.
     Mbr,
     Gpt,
-    /// GPT, and also in the old table: the volume even has the mark of mi-os.
+    /// GPT, and also in the old table: the volume even has the mark of windrost.
     Hybrid,
 }
 
@@ -48,7 +48,7 @@ pub fn make(path: &Path, kind: Kind) -> Result {
     if matches!(kind, Kind::Blank | Kind::BlankStart) {
         vbox::create_test_disk(path, MEGABYTES)?;
     } else {
-        let files = [("suyo.txt", b"esto no es de mi-os".to_vec())];
+        let files = [("suyo.txt", b"esto no es de windrost".to_vec())];
         stick::make_at(&SHAPE, path, &files)?;
     }
     let mut disk = File::options().read(true).write(true).open(path)?;
@@ -76,7 +76,7 @@ pub fn make(path: &Path, kind: Kind) -> Result {
         }
         first[510..].copy_from_slice(&[0x55, 0xAA]);
         write(&mut disk, 0, &first)?;
-        // The header and the partitions, both at the beginning and at the end. mi-os does not read
+        // The header and the partitions, both at the beginning and at the end. windrost does not read
         // them: what matters is that there is something there.
         let mut table = vec![0xC3; 33 * SECTOR];
         table[..8].copy_from_slice(b"EFI PART");

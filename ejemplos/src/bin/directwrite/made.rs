@@ -1,4 +1,4 @@
-//! Fonts made by hand from one of those of mi-os, for what none of them has: Asian characters,
+//! Fonts made by hand from one of those of windrost, for what none of them has: Asian characters,
 //! metrics and drawings for writing from top to bottom, and colors.
 
 use super::*;

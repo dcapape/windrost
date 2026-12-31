@@ -356,7 +356,7 @@ fn resources(program: &Program, flags: u32) -> Vec<u8> {
     chunk.word(0);
     chunk.word(version(program));
     chunk.word(flags | if has_ranges { 0x500 } else { 0x100 });
-    chunk.text("mi-os HLSL Shader Compiler");
+    chunk.text("windrost HLSL Shader Compiler");
     if is_new {
         chunk.word(u32::from_le_bytes(*b"RD11"));
         // The size of each record.

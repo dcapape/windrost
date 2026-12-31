@@ -1,4 +1,4 @@
-//! `kernel32.dll` of mi-os: the part of the Win32 API used by simple console programs. Everything
+//! `kernel32.dll` of windrost: the part of the Win32 API used by simple console programs. Everything
 //! relies on `ntdll.dll`.
 //!
 //! Functions ending in `A` interpret the text as UTF-8, which is also the code page declared by

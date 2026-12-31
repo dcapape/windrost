@@ -1,4 +1,4 @@
-//! `setupapi` and `cfgmgr32`: the devices of the machine and the drivers. mi-os has its own in the
+//! `setupapi` and `cfgmgr32`: the devices of the machine and the drivers. windrost has its own in the
 //! kernel and does not show them, so the lists come out empty, the tree only has the root and
 //! nothing can be installed.
 

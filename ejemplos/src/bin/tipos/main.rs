@@ -92,7 +92,7 @@ pub(crate) unsafe fn field<T: Copy>(address: u64, at: usize) -> T {
     unsafe { ((address as usize + at) as *const T).read_unaligned() }
 }
 
-/// The language of numbers and dates: that of the United States, which is the one mi-os uses.
+/// The language of numbers and dates: that of the United States, which is the one windrost uses.
 pub const ENGLISH: u32 = 0x409;
 
 /// Everything, which is what is compared with what Windows answers.

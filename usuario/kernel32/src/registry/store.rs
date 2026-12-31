@@ -6,7 +6,7 @@
 //! that only one is looking or writing.
 //!
 //! ```text
-//! header     "mi-os registro 2", generation (8 bytes), checksum (8 bytes)
+//! header     "windrost registro 2", generation (8 bytes), checksum (8 bytes)
 //! block      size (4 bytes), checksum (8 bytes), changes (see `tree.rs`)
 //! block      …
 //! zeros      up to the end of the file: room for the next ones
@@ -64,7 +64,7 @@ const FILES: [&str; 2] = [
 ];
 
 const MAGIC: &[u8; 16] = b"mi-os registro 2";
-/// Without authors. Nothing can be added to it: the mi-os that wrote it would not understand it.
+/// Without authors. Nothing can be added to it: the windrost that wrote it would not understand it.
 const OLD_MAGIC: &[u8; 16] = b"mi-os registro 1";
 const HEADER: usize = 32;
 /// What goes before the changes of a block.
@@ -279,10 +279,10 @@ fn factory() -> Tree {
         }
     }
     for (name, text) in [
-        ("DisplayName", "Visual C++ v14 (incluido en mi-os)"),
+        ("DisplayName", "Visual C++ v14 (incluido en windrost)"),
         // Higher than the real ones: there is nothing to bring up to date.
         ("DisplayVersion", "14.99.0.0"),
-        ("Publisher", "mi-os"),
+        ("Publisher", "windrost"),
     ] {
         let (name, data) = (name.encode_utf16().collect(), terminated(text));
         let value = Value::new(name, SZ, to_bytes(&data));

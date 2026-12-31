@@ -306,7 +306,7 @@ fn read(this: &Data, index: u32) -> Option<Vec<u8>> {
         },
         Some(0) => id_bytes(what.id).to_vec(),
         Some(1) => text(what.name),
-        Some(2) => text("mi-os"),
+        Some(2) => text("windrost"),
         Some(3) => text(what.category),
         Some(4) => text(what.name),
         Some(5) => number(state.inputs.len() as u32),

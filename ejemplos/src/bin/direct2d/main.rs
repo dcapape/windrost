@@ -1,6 +1,6 @@
 //! Tests Direct2D (`d2d1.dll`): figures, brushes, layers, images and glyphs.
 //!
-//! `direct2d.exe counts` and `direct2d.exe paint [file]` give the same on Windows and on mi-os.
+//! `direct2d.exe counts` and `direct2d.exe paint [file]` give the same on Windows and on windrost.
 //! Another DLL can be named after them. With nothing, it draws in a window.
 
 mod com;

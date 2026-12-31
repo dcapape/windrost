@@ -282,7 +282,7 @@ impl Host {
             now: 0,
             radio: Radio::default(),
             power: Power::Off,
-            name: "mi-os".into(),
+            name: "windrost".into(),
             is_discoverable: false,
             is_connectable: true,
             visibility: None,

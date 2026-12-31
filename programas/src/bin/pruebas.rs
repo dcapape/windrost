@@ -1,5 +1,5 @@
 //! Goes through the `kernel32` API and writes what it gets. The same executable must give the same
-//! result on Windows and on mi-os: `cargo xtask test` checks it.
+//! result on Windows and on windrost: `cargo xtask test` checks it.
 
 #![no_std]
 #![no_main]

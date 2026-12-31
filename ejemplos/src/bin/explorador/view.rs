@@ -1,5 +1,5 @@
 //! The view of a folder (`IShellView`) placed in a window, as file explorers do, and the ready-made
-//! explorer that `shell32` provides (`IExplorerBrowser`). Only for mi-os: it is driven with the
+//! explorer that `shell32` provides (`IExplorerBrowser`). Only for windrost: it is driven with the
 //! mouse and uses the clipboard.
 
 #![allow(non_snake_case)]

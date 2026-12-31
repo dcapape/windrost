@@ -134,7 +134,7 @@ unsafe extern "system" fn release<T, const WHICH: u64>(this: u64) -> u32 {
 }
 
 unsafe extern "system" fn properties<T: Work>(this: u64, target: *mut u64) -> i32 {
-    const NAME: &str = "mi-os";
+    const NAME: &str = "windrost";
     /// The rate and the size of the samples are the same on both sides, and it takes one of each.
     const ALWAYS: u32 = 2 | 4 | 8;
     if target.is_null() {

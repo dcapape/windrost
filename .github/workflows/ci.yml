@@ -29,7 +29,7 @@ jobs:
       - run: rustup set default-host x86_64-pc-windows-gnu
       - run: rustup show
       - run: cargo fmt --all --check
-      - run: cargo test --locked -p bluetooth -p firmware
+      - run: cargo test --locked -p bluetooth -p firmware -p usb -p windrost-update
 
   build:
     name: Build the ISOs
@@ -66,16 +66,16 @@ jobs:
       - run: cargo xtask build --tests
       - uses: actions/upload-artifact@v7
         with:
-          name: mi-os
+          name: windrost
           path: |
-            target/mi-os.iso
-            target/mi-os-memory.iso
+            target/windrost.iso
+            target/windrost-memory.iso
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v7
         with:
           name: tests
-          path: target/mi-os-test-*.iso
+          path: target/windrost-test-*.iso
           if-no-files-found: error
           retention-days: 1
 
@@ -89,23 +89,26 @@ jobs:
       matrix:
         include:
           - name: desktop
-            artifact: mi-os
-            arguments: mi-os-memory.iso rust-shell.exe output --settle 30 --enter "Intro abre el escritorio"
+            artifact: windrost
+            arguments: windrost-memory.iso rust-shell.exe output --settle 30 --enter "Intro abre el escritorio"
           - name: desktop-efi
-            artifact: mi-os
-            arguments: mi-os-memory.iso rust-shell.exe output --settle 30 --enter "Intro abre el escritorio" --efi --timeout 600
+            artifact: windrost
+            arguments: windrost-memory.iso rust-shell.exe output --settle 30 --enter "Intro abre el escritorio" --efi --timeout 600
           - name: desktop-disk
-            artifact: mi-os
-            arguments: mi-os.iso rust-shell.exe output --settle 30 --disk 4096
+            artifact: windrost
+            arguments: windrost.iso rust-shell.exe output --settle 30 --disk 4096
           - name: kernel
             artifact: tests
-            arguments: mi-os-test-nucleo.iso "[ok] pruebas completadas" output --disk 160
+            arguments: windrost-test-nucleo.iso "[ok] pruebas completadas" output --disk 160
           - name: user
             artifact: tests
-            arguments: mi-os-test-usuario.iso "[ok] pruebas completadas" output --disk 1024
+            arguments: windrost-test-usuario.iso "[ok] pruebas completadas" output --disk 1024
           - name: disk
             artifact: tests
-            arguments: mi-os-test-disco.iso "[ok] pruebas completadas" output --disk 160
+            arguments: windrost-test-disco.iso "[ok] pruebas completadas" output --disk 160
+          - name: hubs
+            artifact: tests
+            arguments: windrost-test-concentradores.iso "[ok] pruebas completadas" output --hubs
     steps:
       - uses: actions/checkout@v7
         with:
@@ -140,12 +143,12 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          name: mi-os
+          name: windrost
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          sha256sum mi-os.iso mi-os-memory.iso > SHA256SUMS
-          gh release create "$TAG" --verify-tag --prerelease --title "mi-os $TAG" \
-            --notes-file .github/release-notes.md mi-os.iso mi-os-memory.iso SHA256SUMS
+          sha256sum windrost.iso windrost-memory.iso > SHA256SUMS
+          gh release create "$TAG" --verify-tag --prerelease --title "windrost $TAG" \
+            --notes-file .github/release-notes.md windrost.iso windrost-memory.iso SHA256SUMS

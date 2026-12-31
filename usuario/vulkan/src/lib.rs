@@ -1,4 +1,4 @@
-//! `vulkan-1.dll` of mi-os. In Windows it finds the drivers of each graphics card and distributes
+//! `vulkan-1.dll` of windrost. In Windows it finds the drivers of each graphics card and distributes
 //! the work; here there is only one, lavapipe, the part of Mesa that draws with the CPU, and almost
 //! everything goes directly to it. What changes is four things of its own that do not work well. The
 //! first two are not offered to programs:

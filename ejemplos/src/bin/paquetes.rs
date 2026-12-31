@@ -1,5 +1,5 @@
 //! Test of `msiexec.exe`: it makes some small `.msi` packages, installs them, updates them and
-//! removes them. Only on mi-os, because installing writes to the registry.
+//! removes them. Only on windrost, because installing writes to the registry.
 
 #[path = "../limited.rs"]
 mod limited;
@@ -401,7 +401,7 @@ fn as_the_user(package: &str) {
 
 fn main() {
     if !registry::has_authors() {
-        println!("Esta prueba escribe en el registro, y solo se hace en mi-os.");
+        println!("Esta prueba escribe en el registro, y solo se hace en windrost.");
         return;
     }
     let folder = env::temp_dir().join("paquetes");

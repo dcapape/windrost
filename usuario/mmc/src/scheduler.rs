@@ -488,10 +488,10 @@ impl App {
             id::DELETE_FOLDER => self.delete_folder(),
             id::ELEVATE => self.elevate(),
             id::ABOUT => self.window.inform(either!(
-                "Programador de tareas, de mi-os\r\n\r\nMuestra las tareas programadas de este \
+                "Programador de tareas, de windrost\r\n\r\nMuestra las tareas programadas de este \
                  equipo y lo que han hecho, y las crea, las cambia, las ejecuta y las elimina. \
                  También se puede hacer con «schtasks».",
-                "Task Scheduler, from mi-os\r\n\r\nIt shows the scheduled tasks of this computer \
+                "Task Scheduler, from windrost\r\n\r\nIt shows the scheduled tasks of this computer \
                  and what they have done, and creates, changes, runs and deletes them. It can also \
                  be done with “schtasks”."
             )),

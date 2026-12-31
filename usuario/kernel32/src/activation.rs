@@ -1,5 +1,5 @@
 //! Activation contexts: which version of each component the manifest of a program asks for. In
-//! mi-os there is only one version of each thing (of the controls, the new ones), so they are
+//! windrost there is only one version of each thing (of the controls, the new ones), so they are
 //! created, activated and deactivated, but searching them never finds anything.
 
 use crate::file::GetFileAttributesW;

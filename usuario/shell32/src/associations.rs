@@ -169,7 +169,7 @@ pub fn notepad() -> Option<Vec<u16>> {
     known.iter().find_map(|name| search(None, name)).map(real)
 }
 
-/// The player that comes with mi-os, unless the user has removed it. Rustyard keeps it, and the only
+/// The player that comes with windrost, unless the user has removed it. Rustyard keeps it, and the only
 /// command that it has for it is a `.cmd`.
 pub fn media_player() -> Option<Vec<u16>> {
     let path = wide(r"C:\Users\usuario\AppData\Local\rustyard\apps\playforge\PlayForge.exe");

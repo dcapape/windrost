@@ -1,4 +1,4 @@
-//! What an event means, in words. The events of mi-os have their texts here; those of the programs
+//! What an event means, in words. The events of windrost have their texts here; those of the programs
 //! are in the DLL or in the program that their source says in the registry.
 
 use super::{AUDIT_FAILURE, AUDIT_SUCCESS, CLASSIC_KEY, Event, TASKS, level};
@@ -11,7 +11,7 @@ pub const SERVICES: &str = "Service Control Manager";
 pub const AUDITING: &str = "Microsoft-Windows-Security-Auditing";
 pub const SCHEDULER: &str = "Microsoft-Windows-TaskScheduler";
 
-/// Those of mi-os: the source, the number, and the text in Spanish and in English. The numbers and
+/// Those of windrost: the source, the number, and the text in Spanish and in English. The numbers and
 /// the order of the data are those of Windows.
 const OWN: [(&str, u16, &str, &str); 51] = [
     (
@@ -44,7 +44,7 @@ const OWN: [(&str, u16, &str, &str); 51] = [
         "El equipo se apagó de forma inesperada la última vez.",
         "The previous system shutdown was unexpected.",
     ),
-    (LOG, 6009, "mi-os %1.", "mi-os %1."),
+    (LOG, 6009, "windrost %1.", "windrost %1."),
     (
         CLEARED,
         104,
@@ -320,7 +320,7 @@ const OWN: [(&str, u16, &str, &str); 51] = [
 /// The program whose events say whatever is wanted.
 const FREE: &str = "eventcreate.exe";
 
-/// Whether they are of mi-os.
+/// Whether they are of windrost.
 pub fn is_own(source: &str) -> bool {
     OWN.iter().any(|one| one.0.eq_ignore_ascii_case(source))
 }
@@ -416,7 +416,7 @@ pub fn files_of(channel: &str, source: &str) -> Vec<String> {
     files.filter(|file| !file.is_empty()).map(expand).collect()
 }
 
-/// The sources that there are, each one with its channel: those of mi-os and those of the registry.
+/// The sources that there are, each one with its channel: those of windrost and those of the registry.
 pub fn publishers() -> Vec<(String, String)> {
     let channel = |source| match source {
         SCHEDULER => TASKS,

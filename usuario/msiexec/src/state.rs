@@ -184,7 +184,7 @@ impl State {
         );
         set(
             "ComputerName",
-            &env::var("COMPUTERNAME").unwrap_or("MI-OS".into()),
+            &env::var("COMPUTERNAME").unwrap_or("WINDROST".into()),
         );
         set("OriginalDatabase", &package.path.to_string_lossy());
         set("DATABASE", &package.path.to_string_lossy());

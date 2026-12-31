@@ -1,4 +1,4 @@
-//! `netsh advfirewall`: the firewall, with the words of the Windows one. mi-os has a single network,
+//! `netsh advfirewall`: the firewall, with the words of the Windows one. windrost has a single network,
 //! so there are no profiles: what is said for all of them or for the current one is the same.
 
 use crate::{Values, word};
@@ -68,7 +68,7 @@ fn apply(rule: &mut Rule, values: &[String]) -> Result {
                 let mut all = value.split(',').map(|one| one.trim().to_lowercase());
                 if !all.any(|one| ["any", "public", "private"].contains(&one.as_str())) {
                     let why =
-                        "mi-os no tiene perfiles: la regla valdría también fuera del dominio.";
+                        "windrost no tiene perfiles: la regla valdría también fuera del dominio.";
                     return Err(failure(1, why));
                 }
             }
@@ -79,7 +79,7 @@ fn apply(rule: &mut Rule, values: &[String]) -> Result {
             _ => {
                 return Err(failure(
                     1,
-                    format!("mi-os no admite «{typed}» en una regla."),
+                    format!("windrost no admite «{typed}» en una regla."),
                 ));
             }
         }
@@ -372,7 +372,7 @@ fn check_profile(name: &str) -> Result {
         "allprofiles" | "currentprofile" => Ok(()),
         "domainprofile" | "privateprofile" | "publicprofile" => Err(failure(
             1,
-            "mi-os no tiene perfiles de red: usa allprofiles.",
+            "windrost no tiene perfiles de red: usa allprofiles.",
         )),
         _ => Err(wrong()),
     }

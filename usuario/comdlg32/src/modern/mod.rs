@@ -747,7 +747,7 @@ unsafe extern "system" fn set_saved_item(this: u64, item: u64) -> i32 {
     S_OK
 }
 
-// The files of mi-os have no properties that can be saved.
+// The files of windrost have no properties that can be saved.
 
 extern "system" fn no_properties(_: u64, _store: u64) -> i32 {
     E_NOTIMPL

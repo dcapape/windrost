@@ -1,6 +1,6 @@
 //! Test of the permissions of registry keys and of scheduled tasks: with the functions of
 //! `advapi32` and the objects of `taskschd.dll`, and trying to use them from a program with fewer
-//! rights. It writes in the registry, so it is only for mi-os: it must never be among the ones that
+//! rights. It writes in the registry, so it is only for windrost: it must never be among the ones that
 //! are compared with Windows.
 //!
 //! With the argument `user` it is that program.

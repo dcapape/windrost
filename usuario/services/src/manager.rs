@@ -43,7 +43,7 @@ const SHUTTING_DOWN: u32 = 1115;
 /// What a program has to connect, and to attend to each order.
 const PATIENCE: Duration = Duration::from_secs(30);
 
-/// What mi-os does without a service: whoever needs them can start.
+/// What windrost does without a service: whoever needs them can start.
 const ALWAYS_THERE: [&str; 21] = [
     "afd",
     "audioendpointbuilder",

@@ -4,7 +4,7 @@
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
 
 /// System call numbers. On Windows they change from one version to another and only `ntdll` knows
-/// them, so these are specific to mi-os.
+/// them, so these are specific to windrost.
 pub mod syscall {
     pub const TERMINATE_PROCESS: u32 = 0;
     pub const DISPLAY_STRING: u32 = 1;
@@ -296,7 +296,7 @@ impl Status {
 
 /// What is asked of `NtShutdownSystem`.
 pub mod power {
-    /// Leave everything ready for power-off. mi-os also powers off.
+    /// Leave everything ready for power-off. windrost also powers off.
     pub const STOP: u32 = 0;
     pub const REBOOT: u32 = 1;
     pub const OFF: u32 = 2;
@@ -386,7 +386,7 @@ pub mod rights {
     }
 }
 
-/// Operations of `TOKEN_CONTROL`, specific to mi-os. The first argument is the operation, and the
+/// Operations of `TOKEN_CONTROL`, specific to windrost. The first argument is the operation, and the
 /// second, the object.
 pub mod token {
     /// (process, access, *token)
@@ -411,7 +411,7 @@ pub mod token {
     pub const IN_USE: u64 = -6_i64 as u64;
 }
 
-/// Operations of `SECURITY_CONTROL`, specific to mi-os. The first argument is the operation, and the
+/// Operations of `SECURITY_CONTROL`, specific to windrost. The first argument is the operation, and the
 /// second, the file.
 pub mod security {
     /// (file, which parts, *descriptor, size, *needed). In a single block, with positions instead
@@ -1281,7 +1281,7 @@ pub mod memory {
     pub const RESERVE: u32 = 0x2000;
     pub const DECOMMIT: u32 = 0x4000;
     pub const RELEASE: u32 = 0x8000;
-    /// Specific to mi-os, with `RESERVE`: a stack, which receives memory as it is used. The start
+    /// Specific to windrost, with `RESERVE`: a stack, which receives memory as it is used. The start
     /// and size it returns are those of the whole reservation.
     pub const STACK: u32 = 0x0800_0000;
 
@@ -1388,7 +1388,7 @@ pub mod file {
     pub const LINK_INFORMATION: u32 = 11;
     /// The device of its drive: its length in bytes and the text.
     pub const VOLUME_NAME_INFORMATION: u32 = 58;
-    /// Specific to mi-os: the number that identifies the file in its volume.
+    /// Specific to windrost: the number that identifies the file in its volume.
     pub const IDENTITY_INFORMATION: u32 = 1000;
     pub const END_OF_FILE_INFORMATION: u32 = 20;
     /// Associates the file with a port: its handle and the key of the notifications.
@@ -1397,7 +1397,7 @@ pub mod file {
     /// How one end of a pipe reads and how it waits: two numbers.
     pub const PIPE_INFORMATION: u32 = 23;
     pub const PIPE_LOCAL_INFORMATION: u32 = 24;
-    /// Specific to mi-os: the processes of the client and of the server of a pipe. Zero if there is
+    /// Specific to windrost: the processes of the client and of the server of a pipe. Zero if there is
     /// no client.
     pub const PIPE_PROCESSES: u32 = 1001;
     /// Do not notify the port of what completes before the call returns.
@@ -1714,7 +1714,7 @@ pub mod system {
     pub const PAGE_FILE: u32 = 18;
     /// The path of a process's program, given its identifier: `ProcessImageName`.
     pub const PROCESS_IMAGE_NAME: u32 = 88;
-    // Specific to mi-os: how much the disk has worked and who owns each connection.
+    // Specific to windrost: how much the disk has worked and who owns each connection.
     pub const DISK: u32 = 1000;
     pub const CONNECTIONS: u32 = 1001;
 }
@@ -2214,7 +2214,7 @@ impl Peb {
     pub const PROCESSORS: u64 = 0xB8;
 }
 
-/// Request of `CREATE_USER_PROCESS`, specific to mi-os.
+/// Request of `CREATE_USER_PROCESS`, specific to windrost.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct NewProcess {
@@ -2264,7 +2264,7 @@ impl NewProcess {
     pub const PRIORITY: u32 = 8;
 }
 
-/// Console: operations of `CONSOLE_CONTROL`, specific to mi-os, and their data, which is that of
+/// Console: operations of `CONSOLE_CONTROL`, specific to windrost, and their data, which is that of
 /// Win32.
 pub mod console {
     /// Reads UTF-16 text: (destination, maximum, *`ReadControl`).

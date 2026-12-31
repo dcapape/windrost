@@ -272,7 +272,7 @@ WEA, X, DC, RA, WA. For folders, in front of them: (OI) files inherit it,
 level. The levels are L, M and H.
 
 Those of C:\Windows, C:\Windows\System32, C:\Users, C:\ProgramData, the
-folder of the user and the files that mi-os depends on cannot be changed.
+folder of the user and the files windrost depends on cannot be changed.
 = if: Performs conditional processing in batch programs.
 IF [NOT] ERRORLEVEL number command
 IF [/I] [NOT] string1==string2 command
@@ -481,7 +481,7 @@ SCHTASKS /DELETE /TN name | * [/F]
                  ONLOGON, ONIDLE or ONEVENT.
   /MO modifier   Every how many minutes, hours, days, weeks or months. For
                  MONTHLY, also FIRST, SECOND, THIRD, FOURTH, LAST or LASTDAY.
-                 For ONEVENT, which events, as an XPath query: *[System/EventID=101].
+                 For ONEVENT, which events, in XPath: *[System/EventID=101].
   /EC log        The log of the events, for ONEVENT: see WEVTUTIL EL.
   /D days        MON to SUN, 1 to 31, or *.
   /M months      JAN to DEC, or *.
@@ -586,7 +586,7 @@ TREE [path] [/F] [/A]
   /A  Uses ASCII instead of extended characters.
 = type: Displays the contents of a text file or files.
 TYPE [path]filename
-= ver: Displays the version of mi-os.
+= ver: Displays the version of windrost.
 VER
 = verify: Accepted for compatibility: it changes nothing.
 VERIFY [ON | OFF]

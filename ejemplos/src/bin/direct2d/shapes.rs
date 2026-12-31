@@ -69,7 +69,7 @@ unsafe extern "system" fn curve(this: u64, curve: *const Three) {
     unsafe { curves(this, curve, 1) };
 }
 
-/// Windows reports the ones with a single control point as they are, and mi-os already converted.
+/// Windows reports the ones with a single control point as they are, and windrost already converted.
 unsafe extern "system" fn quadratic(this: u64, curve: *const [Point; 2]) {
     let [middle, to] = unsafe { *curve };
     let last = HEARD.with_borrow(|all| all.last().cloned().unwrap_or_default());

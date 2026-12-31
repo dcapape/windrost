@@ -307,10 +307,10 @@ fn channel_of(source: &str) -> String {
 }
 
 fn computer() -> String {
-    std::env::var("COMPUTERNAME").unwrap_or_else(|_| "MI-OS".into())
+    std::env::var("COMPUTERNAME").unwrap_or_else(|_| "WINDROST".into())
 }
 
-/// One of mi-os itself.
+/// One of windrost itself.
 pub fn log(channel: &str, provider: &str, id: u16, level: u8, data: &[(&str, &str)]) {
     // Those of before Windows Vista have half of the level in their number.
     let is_classic = channel != TASKS;
@@ -416,7 +416,7 @@ fn write(client: u32, process: u32, user: String, name: &str, event: &[u8]) -> A
         name => name.into(),
     };
     let is = |name: &str| event.channel.eq_ignore_ascii_case(name);
-    // Those of mi-os are only written by mi-os.
+    // Those of windrost are only written by windrost.
     if is(SECURITY) || is(TASKS) || is(SYSTEM) && client < HIGH {
         return Err(ACCESS_DENIED);
     }

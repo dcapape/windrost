@@ -69,7 +69,7 @@ pub fn level_of(account: &str) -> Option<u32> {
     use comun::nt::integrity::{HIGH, MEDIUM};
     let account = account.to_lowercase();
     let (domain, name) = account.split_once('\\').unwrap_or((".", &account));
-    let is_here = [".", "mi-os"].contains(&domain);
+    let is_here = [".", "windrost", "mi-os"].contains(&domain);
     match name {
         "localsystem" if is_here => Some(HIGH),
         "system" if domain == "nt authority" => Some(HIGH),

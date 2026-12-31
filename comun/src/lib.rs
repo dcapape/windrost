@@ -27,4 +27,4 @@ pub mod window;
 pub mod zone;
 
 /// The name of the computer.
-pub const COMPUTER: &str = "MI-OS";
+pub const COMPUTER: &str = "WINDROST";

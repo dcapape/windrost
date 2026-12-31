@@ -1,5 +1,5 @@
 //! `net`: starts and stops services, and says who uses the computer. Sharing files with others is
-//! not here, because mi-os does not do it. It ends with 2 when something fails, as in Windows.
+//! not here, because windrost does not do it. It ends with 2 when something fails, as in Windows.
 
 use crate::sc::words;
 use comun::service::{self as wire, kind, right, state};

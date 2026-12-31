@@ -1,5 +1,5 @@
 //! `regedit.exe`: the registry editor. It is like the Windows one and, in addition, shows who
-//! created and who changed each key and each value, which mi-os records.
+//! created and who changed each key and each value, which windrost records.
 
 #![windows_subsystem = "windows"]
 

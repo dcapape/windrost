@@ -1,10 +1,10 @@
 //! One triangle with Direct3D 11 and another with Direct3D 9. With `compare`, it draws them in
-//! memory and describes the result, which must be the same on Windows and on mi-os. With nothing,
+//! memory and describes the result, which must be the same on Windows and on windrost. With nothing,
 //! it spins the Direct3D 11 one in a window. With `surface`, Direct2D draws on top. With `parts`,
 //! the window only receives what changes. With `compile`, the shaders are compiled when starting,
 //! with `d3dcompiler_47.dll`.
 //!
-//! The Direct3D DLLs of mi-os are those of DXVK, which turns it into Vulkan, and lavapipe draws
+//! The Direct3D DLLs of windrost are those of DXVK, which turns it into Vulkan, and lavapipe draws
 //! that with the CPU.
 
 mod com;

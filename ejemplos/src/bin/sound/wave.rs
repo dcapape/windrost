@@ -294,7 +294,7 @@ fn file() -> i32 {
     unsafe { PlaySoundA(file.as_ptr(), 0, MEMORY | NO_DEFAULT) }
 }
 
-/// What only goes to the left is heard on both sides, if that is what has been chosen in mi-os.
+/// What only goes to the left is heard on both sides, if that is what has been chosen in windrost.
 fn mono() -> Result {
     type Set = unsafe extern "system" fn(i32) -> i32;
     const ONLY_LEFT: u32 = 0xFFFF;

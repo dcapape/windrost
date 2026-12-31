@@ -1,5 +1,5 @@
 //! Test of `mstask.dll`, the objects of the scheduled tasks before Windows Vista. It makes tasks,
-//! so it is only for mi-os: it must never be among the ones that are compared with Windows.
+//! so it is only for windrost: it must never be among the ones that are compared with Windows.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};

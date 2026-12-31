@@ -1,4 +1,4 @@
-//! `comdlg32.dll` of mi-os: the open and save, color, font, find and replace dialog boxes. They
+//! `comdlg32.dll` of windrost: the open and save, color, font, find and replace dialog boxes. They
 //! answer like those of Windows 10, which is what they are compared against with `cargo xtask test
 //! compare`. The controls are those of `user32` and `comctl32`.
 

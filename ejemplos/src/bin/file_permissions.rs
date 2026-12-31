@@ -1,6 +1,6 @@
 //! Test of the permissions of files: with `icacls` and `takeown`, with the functions of `advapi32`
 //! and trying to use the files with fewer rights. It changes permissions in the disk of the system,
-//! so it is only for mi-os: it must never be among the ones that are compared with Windows.
+//! so it is only for windrost: it must never be among the ones that are compared with Windows.
 
 use std::ffi::c_void;
 use std::path::Path;
@@ -236,7 +236,7 @@ fn defaults() {
         create(MEDIUM, r"C:\permissions.txt"),
         DENIED,
     );
-    let expected = r"NT AUTHORITY\SYSTEM:(I)(F) BUILTIN\Administrators:(I)(F) MI-OS\usuario:(I)(F)";
+    let expected = r"NT AUTHORITY\SYSTEM:(I)(F) BUILTIN\Administrators:(I)(F) WINDROST\usuario:(I)(F)";
     check("own, shown", shown(&own), expected.into());
     let expected =
         r"NT AUTHORITY\SYSTEM:(I)(F) BUILTIN\Administrators:(I)(F) BUILTIN\Users:(I)(RX)";
@@ -332,7 +332,7 @@ fn locked_out() {
     check(
         "taken, shown",
         shown(&folder),
-        r"MI-OS\usuario:(OI)(CI)(F)".into(),
+        r"WINDROST\usuario:(OI)(CI)(F)".into(),
     );
     icacls(&[&folder, "/reset", "/t"]);
     check("reset", shown(&folder).contains("(I)"), true);

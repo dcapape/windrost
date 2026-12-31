@@ -1,4 +1,4 @@
-//! `wsock32.dll` of mi-os: the sockets of the oldest programs. They are the ones of `ws2_32.dll`
+//! `wsock32.dll` of windrost: the sockets of the oldest programs. They are the ones of `ws2_32.dll`
 //! with other numbers, except for the options, some of which changed value between the two.
 
 #![no_std]

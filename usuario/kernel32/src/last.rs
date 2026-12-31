@@ -1,5 +1,5 @@
 //! The functions that were missing from `kernel32`, `powrprof`, `setupapi`, `cfgmgr32`, `netapi32`
-//! and `dbghelp`. Almost all of them ask for something that mi-os does not have (power plans, INF
+//! and `dbghelp`. Almost all of them ask for something that windrost does not have (power plans, INF
 //! files, domains, Windows symbols) and say so with the corresponding error.
 
 use crate::memory::{LocalAlloc, LocalReAlloc, LocalSize};

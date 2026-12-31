@@ -1,4 +1,4 @@
-//! Services of Windows that mi-os does not have. Programs ask for them in their file, and would not
+//! Services of Windows that windrost does not have. Programs ask for them in their file, and would not
 //! start without their DLLs, but they know how to do without them if they are told so.
 
 use crate::{Bool, INVALID_HANDLE, error, fail};

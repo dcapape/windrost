@@ -1,4 +1,4 @@
-//! The image of what is being dragged. mi-os only changes the pointer, so there is none: the
+//! The image of what is being dragged. windrost only changes the pointer, so there is none: the
 //! windows it passes over can notify, and whoever wants to set it is told no.
 //!
 //! The object stores nothing, so there is one that lasts forever.

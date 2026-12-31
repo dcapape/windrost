@@ -5,7 +5,7 @@
 //!
 //! The contents of files do not go through the journal, but always reach the disk before the
 //! folders that name them. The journal goes in the gap between the partition table and the first
-//! partition, which nobody uses on mi-os disks:
+//! partition, which nobody uses on windrost disks:
 //!
 //! | Sectors | Contents |
 //! |---|---|
@@ -34,7 +34,7 @@ const MAX_SECTORS: usize = 2000;
 pub const END: u32 = HEADER + (1 + MAX_SECTORS.div_ceil(PER_TABLE_SECTOR) + MAX_SECTORS) as u32;
 /// From here on it is worth saving. It leaves plenty of room to finish an operation.
 const MANY_SECTORS: usize = 512;
-/// First sector of the partitions mi-os creates.
+/// First sector of the partitions windrost creates.
 pub const RESERVED: u32 = 2048;
 
 /// The cluster table and its copies.
@@ -50,7 +50,7 @@ pub struct Tables {
 pub struct Journal {
     disk: Disk,
     tables: Tables,
-    /// The disk has the gap and belongs to mi-os. If not, it is saved without a journal.
+    /// The disk has the gap and belongs to windrost. If not, it is saved without a journal.
     enabled: bool,
     /// Changed sectors that are not yet on the disk.
     pending: BTreeMap<u32, Box<Sector>>,

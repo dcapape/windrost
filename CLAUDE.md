@@ -1,10 +1,10 @@
-# Rules for working on mi-os
+# Rules for working on windrost
 
-## Registry: test only inside mi-os
+## Registry: test only inside windrost
 
 Do not test the registry on the user's Windows, not even with temporary keys in
 `HKCU`. That includes the APIs (`Reg*`, `Nt*Key`), `reg.exe`, `regedit`, scripts and our
-own programs. Everything is tested inside mi-os, in a virtual machine.
+own programs. Everything is tested inside windrost, in a virtual machine.
 
 On 27-12-2026, a test that created and renamed keys in `HKCU` coincided with a blue
 screen: `CmpKeySecurityIncrementReferenceCount`, from the Windows registry code, failed.
@@ -58,7 +58,7 @@ The desktop is [RustShell](https://github.com/Alttrest/RustShell), from our fork
 it, update the pin and run `cargo xtask components prepare`.
 
 - Do not run RustShell on the user's Windows: it takes over the taskbar.
-- What only makes sense in mi-os stays in the `mi-os` branch. Anything useful to everyone also goes to
+- What only makes sense in windrost stays in the `mi-os` branch. Anything useful to everyone also goes to
   the original, in a branch of its own from `upstream/main`, with a pull request in English. New
   texts there are in Turkish, with their English.
 - Say in each pull request what has not been tested on a real Windows.

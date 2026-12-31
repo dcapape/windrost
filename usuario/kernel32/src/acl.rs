@@ -1,5 +1,5 @@
 //! Permission lists (`ACL`) and security descriptors: making and reading them.
-//! mi-os applies those of files (see `permissions.rs`).
+//! windrost applies those of files (see `permissions.rs`).
 //!
 //! The formats are in "[MS-DTYP]", from Microsoft's documentation.
 

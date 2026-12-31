@@ -180,7 +180,7 @@ const ACCOUNTS: [Account; 13] = [
     ("Administrators", "BUILTIN", ADMINISTRATORS, IS_ALIAS, 26),
     ("Users", "BUILTIN", USERS, IS_ALIAS, 27),
     // It has no place in the list.
-    (crate::other::USER, "MI-OS", USER, IS_USER, u32::MAX),
+    (crate::other::USER, "WINDROST", USER, IS_USER, u32::MAX),
     (
         "LocalSystem",
         "NT AUTHORITY",

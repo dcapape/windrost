@@ -3,7 +3,7 @@
 //!
 //! As with `ordenes.exe`, in `C:\Windows\System32` there is a copy of `lanzador.exe` for each name,
 //! which gives it as the first argument. Those of `sort` and `timeout` are in a folder that only
-//! `cmd` looks at, because elsewhere those names are the Unix ones. Unlike the rest of mi-os, they
+//! `cmd` looks at, because elsewhere those names are the Unix ones. Unlike the rest of windrost, they
 //! write in English and with the words of Windows: there are scripts that look for them.
 
 mod attributes;

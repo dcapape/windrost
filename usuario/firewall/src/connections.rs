@@ -1,4 +1,4 @@
-//! The TCP connections and the UDP ports in use, with `iphlpapi.dll`, which is the same on mi-os and
+//! The TCP connections and the UDP ports in use, with `iphlpapi.dll`, which is the same on windrost and
 //! on Windows.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};

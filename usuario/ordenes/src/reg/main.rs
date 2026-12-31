@@ -441,7 +441,7 @@ fn run(arguments: &[String]) -> Result<u8> {
         "EXPORT" => (|words| export(words).map(|()| 0), EXPORT),
         "IMPORT" => (|words| import(words).map(|()| 0), IMPORT),
         "SAVE" | "RESTORE" | "LOAD" | "UNLOAD" | "FLAGS" => {
-            return Err(error(&format!("mi-os no admite REG {operation}.")));
+            return Err(error(&format!("windrost no admite REG {operation}.")));
         }
         _ => {
             return Err(wrong(&format!(

@@ -420,7 +420,9 @@ fn rights_of(task: &Task) -> Answer<(u32, bool)> {
         return Ok((MEDIUM, false));
     }
     let own = who
-        .strip_prefix(r"mi-os\")
+        .strip_prefix(r"windrost\")
+        // What the system was called before.
+        .or(who.strip_prefix(r"mi-os\"))
         .or(who.strip_prefix(r".\"))
         .unwrap_or(&who);
     let groups = [

@@ -368,7 +368,7 @@ pub fn image_copied(context: u64) {
     }
 }
 
-// Specific to mi-os, for `user32`.
+// Specific to windrost, for `user32`.
 
 /// Context that draws in `area` of the bitmap of a window.
 #[unsafe(no_mangle)]

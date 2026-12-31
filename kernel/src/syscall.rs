@@ -396,7 +396,7 @@ impl Call<'_> {
         Ok(data)
     }
 
-    // Specific to mi-os: (operation, file, parts, *descriptor, size, *needed)
+    // Specific to windrost: (operation, file, parts, *descriptor, size, *needed)
     fn security_control(&self) -> Result<Status> {
         let opened = self.file(1)?;
         let (parts, at) = (self.arg(2)? as u32, self.arg(3)?);
@@ -1537,7 +1537,7 @@ impl Call<'_> {
         })
     }
 
-    // Specific to mi-os: (*handle, access, *attributes, type)
+    // Specific to windrost: (*handle, access, *attributes, type)
     fn open_object(&self) -> Result<Status> {
         let (name, attributes) = self.object_name(self.arg(2)?)?;
         let name = name.ok_or(Status::INVALID_PARAMETER)?;
@@ -1854,7 +1854,7 @@ impl Call<'_> {
         Ok(granted)
     }
 
-    // Specific to mi-os: (object, inheritable or 2 to leave it unchanged, *state)
+    // Specific to windrost: (object, inheritable or 2 to leave it unchanged, *state)
     fn set_object(&self) -> Result<Status> {
         let new = match self.arg(1)? as u32 {
             2 => None,
@@ -1871,7 +1871,7 @@ impl Call<'_> {
         (Arc::as_ptr(self.process) as usize).wrapping_add(address as usize)
     }
 
-    // Specific to mi-os: (*value, *undesired value, size, *timeout). Blocks while the two are
+    // Specific to windrost: (*value, *undesired value, size, *timeout). Blocks while the two are
     // equal. It may return early.
     fn wait_on_address(&self) -> Result<Status> {
         let (address, size) = (self.arg(0)?, self.arg(2)? as usize);
@@ -1905,17 +1905,17 @@ impl Call<'_> {
         })
     }
 
-    // Specific to mi-os: (address, to all)
+    // Specific to windrost: (address, to all)
     fn wake_by_address(&self) -> Result<Status> {
         let key = self.address_key(self.arg(0)?);
         match self.arg(1)? {
-            0 => scheduler::wake_one(key),
+            0 => _ = scheduler::wake_one(key),
             _ => scheduler::wake(key),
         }
         Ok(Status::SUCCESS)
     }
 
-    // Specific to mi-os: (file, *status of the operation or zero for all)
+    // Specific to windrost: (file, *status of the operation or zero for all)
     fn cancel_io(&self) -> Result<Status> {
         let any = match self.object(0)? {
             Object::Pipe(pipe) => pipe.cancel(self.process, self.arg(1)?),
@@ -1982,7 +1982,7 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // Specific to mi-os: (*function and its three arguments)
+    // Specific to windrost: (*function and its three arguments)
     fn take_apc(&self) -> Result<Status> {
         let apc = self.thread.take_apc().ok_or(Status::NOT_FOUND)?;
         let [a, b, c] = apc.arguments;
@@ -1990,7 +1990,7 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // Specific to mi-os: (operation, console, four arguments)
+    // Specific to windrost: (operation, console, four arguments)
     fn console_control(&self) -> Result<Status> {
         use nt::console::*;
         const MAXIMUM: u64 = 1 << 20;
@@ -2254,7 +2254,7 @@ impl Call<'_> {
         Ok(())
     }
 
-    // Specific to mi-os: (*NewProcess)
+    // Specific to windrost: (*NewProcess)
     fn create_process(&self) -> Result<Status> {
         const MAX_ENVIRONMENT: u64 = 32767;
         let request = self.arg(0)?;
@@ -2369,7 +2369,7 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // The network calls are specific to mi-os. The timeouts are like those of `NtDelayExecution`;
+    // The network calls are specific to windrost. The timeouts are like those of `NtDelayExecution`;
     // without a timeout, they wait as long as necessary.
 
     fn socket(&self) -> Result<Arc<Socket>> {

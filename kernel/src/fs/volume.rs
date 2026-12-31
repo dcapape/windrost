@@ -1,4 +1,4 @@
-//! What a volume can do, whichever its format is: NTFS, which is the one mi-os gives, or FAT32, which is
+//! What a volume can do, whichever its format is: NTFS, which is the one windrost gives, or FAT32, which is
 //! that of the USB sticks and of the disks that older versions made.
 
 use super::bounds::Bounds;

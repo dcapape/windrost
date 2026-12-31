@@ -462,7 +462,7 @@ mod tests {
             keywords: CLASSIC,
             process: 4,
             thread: 8,
-            computer: "MI-OS".into(),
+            computer: "WINDROST".into(),
             user: "S-1-5-18".into(),
             data: vec![
                 (String::new(), "one".into()),

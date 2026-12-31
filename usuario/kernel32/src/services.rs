@@ -1,7 +1,7 @@
 //! The services of `advapi32`: this is the side of the programs. `services.exe`, which the kernel
 //! opens above all the others, has the list, opens the program of each service and gives it its
 //! orders (see `usuario/services`). Collecting events from other programs (ETW) is also here, and
-//! mi-os does not have it.
+//! windrost does not have it.
 
 use crate::entries::Whole;
 use crate::file::Handle;

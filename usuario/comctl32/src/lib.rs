@@ -1,4 +1,4 @@
-//! `comctl32.dll` of mi-os: the common controls of version 6. They behave like those of Windows 10,
+//! `comctl32.dll` of windrost: the common controls of version 6. They behave like those of Windows 10,
 //! which is what they are compared against with `cargo xtask test compare`, and are drawn flat.
 //!
 //! Each control is an ordinary window class. It keeps its state in its own memory, pointed to by

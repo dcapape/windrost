@@ -1,5 +1,5 @@
 //! What was left to answer of `advapi32`, `userenv` and `wtsapi32`: who can do what, and the parts
-//! of Windows that mi-os does not have.
+//! of Windows that windrost does not have.
 
 use crate::memory::LocalAlloc;
 use crate::registry::more::*;

@@ -1,5 +1,5 @@
 //! Test of the event log: with the functions of `advapi32`, with those of `wevtapi.dll` and with
-//! `wevtutil` and `eventcreate`. It writes in it, so it is only for mi-os: it must never be among
+//! `wevtutil` and `eventcreate`. It writes in it, so it is only for windrost: it must never be among
 //! the ones that are compared with Windows.
 
 #[path = "../limited.rs"]
