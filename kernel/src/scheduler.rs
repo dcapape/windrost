@@ -229,6 +229,15 @@ static SCHEDULER: SpinLock<Scheduler> = SpinLock::new(Scheduler {
 });
 
 static TICKS: AtomicU64 = AtomicU64::new(0);
+/// Programs do not use the last processor.
+static SPARES_LAST: AtomicBool = AtomicBool::new(false);
+
+/// Keeps programs out of the last processor, unless they ask for that one alone. VirtualBox keeps
+/// the clock of the whole machine there, and on top of Hyper-V it cannot interrupt a program that
+/// never leaves it: the clock of all of them almost stops until the program calls something.
+pub fn spare_last_processor() {
+    SPARES_LAST.store(true, Ordering::Relaxed);
+}
 
 type Entry = Box<dyn FnOnce() + Send>;
 
@@ -251,6 +260,18 @@ impl Scheduler {
         self.last_position
     }
 
+    /// The processors that a thread can use.
+    fn allowed(&self, thread: &Thread) -> u64 {
+        let is_spared = self.count > 1 && SPARES_LAST.load(Ordering::Relaxed);
+        if !is_spared || thread.user.is_none() {
+            return thread.affinity;
+        }
+        match thread.affinity & !(1 << (self.count - 1)) {
+            0 => thread.affinity,
+            others => others,
+        }
+    }
+
     /// Finds who should serve a thread that has just become ready. If it must be this processor,
     /// returns `true` and a thread has to be chosen again; if it is another one, notifies it.
     fn place(&mut self, index: usize) -> bool {
@@ -260,7 +281,7 @@ impl Scheduler {
         if thread.running {
             return false; // it has not got to release its own yet
         }
-        let (priority, affinity, last) = (thread.level(), thread.affinity, thread.processor);
+        let (priority, affinity, last) = (thread.level(), self.allowed(thread), thread.processor);
         let this = processor::index();
         // What is running, or going to run, on each one. Among equals, the last one it was on is
         // preferred, and then this one, which does not need to be notified.
@@ -917,7 +938,7 @@ pub fn switch(frame: *mut TrapFrame) -> *mut TrapFrame {
             scheduler.set_blocked(index, Some(key), None);
             continue;
         }
-        let eligible = !thread.running && thread.affinity >> this & 1 != 0;
+        let eligible = !thread.running && scheduler.allowed(thread) >> this & 1 != 0;
         if !eligible {
             continue;
         }
@@ -1054,13 +1075,17 @@ pub fn set_affinity(process: &Process, choose: impl Fn(&UserThread) -> bool, aff
                 continue;
             }
             thread.affinity = affinity;
-            if !thread.running {
-                if matches!(thread.state, State::Ready) {
+            let (running, state, at) = (thread.running, thread.state, thread.processor);
+            let allowed = scheduler.threads[index]
+                .as_ref()
+                .map_or(affinity, |thread| scheduler.allowed(thread));
+            if !running {
+                if matches!(state, State::Ready) {
                     preempt |= scheduler.place(index);
                 }
-            } else if affinity >> thread.processor & 1 == 0 {
+            } else if allowed >> at & 1 == 0 {
                 // It is where it no longer can be.
-                match thread.processor {
+                match at {
                     at if at == this => preempt = true,
                     at => processor::notify(at),
                 }
