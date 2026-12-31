@@ -59,6 +59,14 @@ pub const WM_MOUSE_LEAVE: u32 = 0x2A3;
 #[derive(Clone, Copy)]
 pub struct Color(u32, u32);
 
+impl Color {
+    /// The same one always, for a program that is only light.
+    #[allow(dead_code)]
+    pub const fn fixed(color: u32) -> Self {
+        Self(color, color)
+    }
+}
+
 pub const BLACK: Color = Color(0, 0xFF_FFFF);
 pub const GRAY: Color = Color(0x60_6060, 0xB4_B4B4);
 pub const BLUE: Color = Color(0x9E_5A00, 0xFF_C27A);

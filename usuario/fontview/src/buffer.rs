@@ -3,7 +3,7 @@
 
 use crate::font::{Font, Run};
 use crate::native::{BitmapHeader, CreateDIBSection, Rect, Window};
-use crate::paint::Canvas;
+use crate::paint::{self, Canvas};
 use std::ptr::null_mut;
 use tiny_skia::{Color, FillRule, Paint, Path, PathBuilder, PixmapMut, Transform};
 
@@ -161,7 +161,8 @@ impl Buffer {
 
     /// One of the texts of the program. Returns how high it is.
     pub fn text(&self, text: &str, area: Rect, font: usize, color: u32, how: u32) -> i32 {
-        self.canvas.text(text, area, font, swapped(color), how)
+        let color = paint::Color::fixed(swapped(color));
+        self.canvas.text(text, area, font, color, how)
     }
 
     /// A sample of a font, from `x` to `right`. `y` is where the letters stand.
