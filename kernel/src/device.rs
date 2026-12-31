@@ -152,6 +152,12 @@ impl Bell {
         }
     }
 
+    /// For whoever waits for something that another thread has already seen done.
+    pub fn ring(&self) {
+        self.count.fetch_add(1, Ordering::Relaxed);
+        scheduler::wake(self.count.as_ptr() as usize);
+    }
+
     /// Like the function `wait`, but resting until the device interrupts, if it is known that its
     /// interrupts arrive. `ask` makes it interrupt when it finishes, or right away if it already has.
     pub fn wait(&self, ms: u64, ask: impl Fn(), mut is_done: impl FnMut() -> bool) -> bool {

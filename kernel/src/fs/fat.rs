@@ -3,6 +3,7 @@
 
 use super::bounds::Bounds;
 use super::disk::{Disk, SECTOR};
+use super::flight::{Flight, Segment};
 use super::journal::{self, Journal, Tables};
 use crate::time::{self, Date};
 use alloc::collections::BTreeMap;
@@ -121,14 +122,6 @@ impl Entry {
             long_entries: 0,
         }
     }
-}
-
-/// Contiguous piece of a file on the disk.
-struct Segment {
-    sector: u32,
-    /// Bytes skipped at the beginning of the first sector.
-    skip: usize,
-    length: usize,
 }
 
 /// All the clusters of a file.
@@ -433,7 +426,7 @@ impl Volume {
     pub fn flush(&mut self) -> Result {
         self.sync_fat();
         self.journal.commit()?;
-        self.released.clear();
+        self.forget_released();
         Ok(())
     }
 
@@ -441,8 +434,16 @@ impl Volume {
     pub fn tick(&mut self) -> Result {
         self.sync_fat();
         self.journal.tick()?;
-        self.released.clear();
+        self.forget_released();
         Ok(())
+    }
+
+    /// They can be given to another file: they are saved, and nobody is still reading them.
+    fn forget_released(&mut self) {
+        if !self.released.is_empty() {
+            self.journal.wait_for_flights();
+            self.released.clear();
+        }
     }
 
     /// Saves everything and leaves the disk as any other system expects it.
@@ -473,6 +474,7 @@ impl Volume {
     /// Stops using the volume and returns the disk.
     pub fn unmount(mut self) -> Result<Disk> {
         self.finish()?;
+        self.journal.wait_for_flights();
         Ok(self.journal.into_disk())
     }
 
@@ -856,6 +858,19 @@ impl Volume {
             self.read_range(&chain, offset as usize, &mut buffer[..count])?;
         }
         Ok(count)
+    }
+
+    /// The same read, to be done without holding the volume. `None` if it has to be done here.
+    pub fn plan(&mut self, entry: &Entry, offset: u64, length: usize) -> Result<Option<Flight>> {
+        let available = entry.size.saturating_sub(offset);
+        let count = available.min(length as u64) as usize;
+        if count == 0 {
+            return Ok(None);
+        }
+        let chain = self.known_chain(entry.first)?;
+        let segments = self.segments(&chain, offset as usize, count)?;
+        let flights = self.journal.flights(&segments).cloned();
+        Ok(flights.map(|flights| Flight::new(&flights, segments)))
     }
 
     /// Writes at `offset`, extending the file if needed.

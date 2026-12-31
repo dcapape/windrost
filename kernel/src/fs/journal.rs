@@ -15,8 +15,10 @@
 
 use super::disk::{Disk, SECTOR};
 use super::fat::{put32, u32_at};
+use super::flight::{Flights, Segment};
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::nt::Status;
 
@@ -273,6 +275,23 @@ impl Journal {
             self.finish()
         } else {
             self.commit()
+        }
+    }
+
+    /// Where to read contents without holding the disk, if it can and none of that is yet to be
+    /// saved.
+    pub fn flights(&self, segments: &[Segment]) -> Option<&Arc<Flights>> {
+        let is_saved = |segment: &Segment| self.pending.range(segment.sectors()).next().is_none();
+        let is_inside = |segment: &Segment| segment.sectors().end <= self.disk.sectors;
+        let flights = self.disk.flights.as_ref()?;
+        let can = |segment| is_saved(segment) && is_inside(segment);
+        segments.iter().all(can).then_some(flights)
+    }
+
+    /// Waits for the reads that there are without holding it.
+    pub fn wait_for_flights(&self) {
+        if let Some(flights) = &self.disk.flights {
+            flights.wait();
         }
     }
 

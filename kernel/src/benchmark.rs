@@ -155,6 +155,29 @@ fn sequential(rate: u64) {
         per_second(READS, elapsed),
         "/s",
     );
+    // Several threads, as when several programs start at once.
+    const THREADS: u64 = 8;
+    let opened = Arc::new(opened);
+    let elapsed = timed(|| {
+        let reader = |thread: u64| {
+            let opened = opened.clone();
+            let read = move || {
+                let mut small = vec![0; 4096];
+                for index in (thread..READS).step_by(THREADS as usize) {
+                    let page = index * 7919 % (FILE_SIZE / 4096);
+                    opened.read(page * 4096, &mut small).expect("se lee");
+                }
+            };
+            spawn("lector", NORMAL, read).expect("hay memoria")
+        };
+        let threads: Vec<_> = (0..THREADS).map(reader).collect();
+        threads.into_iter().for_each(scheduler::join);
+    });
+    report(
+        "lecturas sueltas de 4 KiB, 8 hilos",
+        per_second(READS, elapsed),
+        "/s",
+    );
     opened.set_delete(true).expect("se borra");
 }
 

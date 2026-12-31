@@ -6,6 +6,7 @@ mod bounds;
 mod disk;
 mod dma;
 mod fat;
+mod flight;
 mod journal;
 mod memory;
 mod nvme;
@@ -37,6 +38,7 @@ pub use disk::{Drive, MAX_SECTORS, SECTOR};
 pub use dma::{interrupt, is_busy};
 use fat::Volume;
 pub use fat::{Entry, FOLDER_LINK, LINK};
+use flight::Flight;
 pub use memory::taken as frames_of_disk;
 pub use page_file::PageFile;
 use plugged::Local;
@@ -973,21 +975,33 @@ impl OpenFile {
         }
     }
 
+    /// The memory has to be of the kernel.
     pub fn read(&self, offset: u64, buffer: &mut [u8]) -> Result<usize> {
+        enum Step {
+            Done(usize),
+            Flight(Flight),
+        }
         self.require(READ_ACCESS)?;
         if let Some(outside) = &self.outside {
             return outside.read(offset, buffer);
         }
-        self.files(|files| {
+        let step = self.files(|files| {
             let entry = files.shared(self.id)?.entry.clone();
             if entry.is_directory() {
                 return Err(Status::INVALID_PARAMETER);
             }
             if entry.is_link() {
-                return Ok(0);
+                return Ok(Step::Done(0));
             }
-            files.volume.read(&entry, offset, buffer)
-        })
+            match files.volume.plan(&entry, offset, buffer.len())? {
+                Some(flight) => Ok(Step::Flight(flight)),
+                None => files.volume.read(&entry, offset, buffer).map(Step::Done),
+            }
+        });
+        match step? {
+            Step::Done(count) => Ok(count),
+            Step::Flight(flight) => flight.run(buffer),
+        }
     }
 
     /// Writes at `offset`, or at the end if it is `None`. Returns where it has written.

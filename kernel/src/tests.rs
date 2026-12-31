@@ -20,6 +20,7 @@ use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::sync::Arc;
+use alloc::vec;
 use alloc::vec::Vec;
 use comun::nt::{Status, file, integrity, memory};
 use comun::random;
@@ -99,13 +100,14 @@ const USER: [Test; 6] = [
     ("PE dañados", damaged_images),
     ("programas", programs),
 ];
-const DISK: [Test; 10] = [
+const DISK: [Test; 11] = [
     ("fechas", dates),
     ("carpetas del sistema", system_folders),
     ("archivos", files),
     ("nombres de archivo", file_names),
     ("compartir y borrar", sharing),
     ("enlaces", links),
+    ("leer mientras se corta", reading_while_cutting),
     ("disco lleno", full_disk),
     ("archivos al azar", random_files),
     ("archivos a la vez", parallel_files),
@@ -1354,6 +1356,62 @@ fn links() {
     fs::flush().unwrap();
     assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
     assert!(fs::check().unwrap().is_empty());
+}
+
+/// Several read a file at once while it is cut, and what was its place goes to another one: they
+/// must never see what that one has.
+fn reading_while_cutting() {
+    const READERS: usize = 4;
+    const SIZE: usize = 512 << 10;
+    const ROUNDS: usize = 40;
+    const OWN: u8 = 0xA1;
+    const FOREIGN: u8 = 0xB2;
+    static GO_ON: AtomicBool = AtomicBool::new(true);
+    static READS: AtomicU64 = AtomicU64::new(0);
+    static STRANGE: AtomicU64 = AtomicU64::new(0);
+    for counter in [&READS, &STRANGE] {
+        counter.store(0, Ordering::Relaxed);
+    }
+    GO_ON.store(true, Ordering::Relaxed);
+    let cut = Arc::new(create("cortado.bin"));
+    let own = vec![OWN; SIZE];
+    cut.write(Some(0), &own).unwrap();
+    let start = |seed: usize| {
+        let cut = cut.clone();
+        let read = move || {
+            let mut random = seed as u64 + 1;
+            let mut buffer = vec![0; 70_000];
+            while GO_ON.load(Ordering::Relaxed) {
+                let offset = next_random(&mut random) % SIZE as u64;
+                let length = next_random(&mut random) as usize % buffer.len();
+                let count = cut.read(offset, &mut buffer[..length]).unwrap();
+                READS.fetch_add(1, Ordering::Relaxed);
+                // What it grows is zeros.
+                let is_strange = |byte: &u8| ![0, OWN].contains(byte);
+                let strange = buffer[..count].iter().filter(|byte| is_strange(byte));
+                STRANGE.fetch_add(strange.count() as u64, Ordering::Relaxed);
+            }
+        };
+        scheduler::spawn("lector", scheduler::NORMAL, read).unwrap()
+    };
+    let readers: Vec<_> = (0..READERS).map(start).collect();
+    let foreign = vec![FOREIGN; SIZE];
+    for _ in 0..ROUNDS {
+        cut.set_size(0).unwrap();
+        fs::flush().unwrap();
+        let other = create("ajeno.bin");
+        other.write(Some(0), &foreign).unwrap();
+        cut.write(Some(0), &own).unwrap();
+        drop(other);
+        delete("ajeno.bin").unwrap();
+        fs::flush().unwrap();
+    }
+    GO_ON.store(false, Ordering::Relaxed);
+    readers.into_iter().for_each(scheduler::join);
+    assert!(READS.load(Ordering::Relaxed) > READERS as u64);
+    assert_eq!(STRANGE.load(Ordering::Relaxed), 0, "datos de otro archivo");
+    drop(cut);
+    delete("cortado.bin").unwrap();
 }
 
 fn full_disk() {
