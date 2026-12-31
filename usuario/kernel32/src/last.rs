@@ -436,7 +436,7 @@ refusals! {
     error::NOT_SUPPORTED => {
         CancelDeviceWakeupRequest RequestDeviceWakeup GetFileMUIInfo GetFileMUIPath
         GetProcessorSystemCycleTime GetThreadInformation GetUILanguageInfo
-        SetMailslotInfo EnumSystemFirmwareTables GetAppContainerNamedObjectPath
+        EnumSystemFirmwareTables GetAppContainerNamedObjectPath
         IsUserCetAvailableInEnvironment RegisterWaitUntilOOBECompleted
         SetThreadPreferredUILanguages2 CanUserWritePwrScheme DeletePwrScheme
         DevicePowerClose DevicePowerEnumDevices DevicePowerOpen EnumPwrSchemes

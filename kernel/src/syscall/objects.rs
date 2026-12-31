@@ -150,6 +150,7 @@ impl Call<'_> {
                 time::set_rate(Some(rate).filter(|&rate| rate != 0));
                 Ok(Status::SUCCESS)
             }
+            control::CREATE_MAILSLOT => self.create_mailslot(),
             _ => Err(Status::INVALID_PARAMETER),
         }
     }

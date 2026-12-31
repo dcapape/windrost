@@ -1652,7 +1652,7 @@ answers! {
         DbgUiConnectToDbg DbgUiContinue DbgUiDebugActiveProcess DbgUiStopDebugging
         DbgUiWaitStateChange
         LdrInitShimEngineDynamic LdrSetAppCompatDllRedirectionCallback
-        NtAlertThread NtConvertBetweenAuxiliaryCounterAndPerformanceCounter NtCreateMailslotFile
+        NtAlertThread NtConvertBetweenAuxiliaryCounterAndPerformanceCounter
         NtGetNlsSectionPtr NtInitializeNlsFiles RtlGetLocaleFileMappingAddress
         NtMapUserPhysicalPagesScatter NtRaiseHardError
         NtSetIntervalProfile NtTraceControl NtTraceEvent

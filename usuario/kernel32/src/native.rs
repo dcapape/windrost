@@ -553,6 +553,16 @@ unsafe extern "system" {
     pub fn RtlUsageHeap(heap: u64, flags: u32, target: *mut u64) -> Status;
     pub fn RtlValidateHeap(heap: u64, flags: u32, block: u64) -> u8;
     pub fn RtlCompactHeap(heap: u64, flags: u32) -> usize;
+    pub fn NtCreateMailslotFile(
+        handle: *mut u64,
+        access: u32,
+        attributes: *const ObjectAttributes,
+        io: *mut IoStatus,
+        options: u32,
+        capacity: u32,
+        largest: u32,
+        timeout: *const i64,
+    ) -> Status;
     pub fn RtlLockHeap(heap: u64) -> u8;
     pub fn RtlUnlockHeap(heap: u64) -> u8;
     pub fn RtlGetProcessHeaps(room: u32, target: *mut u64) -> u32;

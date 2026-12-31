@@ -51,7 +51,7 @@ absent! {
         WaitForDebugEventEx DebugSetProcessKillOnExit DebugBreakProcess
         BackupRead BackupWrite BackupSeek DefineDosDeviceW DefineDosDeviceA SetVolumeLabelW
         SetFileShortNameW SetSystemFileCacheSize
-        SetCachedSigningLevel GetCachedSigningLevel CreateMailslotW GetMailslotInfo
+        SetCachedSigningLevel GetCachedSigningLevel
         // Logging in as another user.
         CreateProcessWithLogonW LogonUserExW
         AddConsoleAliasW SetVolumeMountPointW DeleteVolumeMountPointW

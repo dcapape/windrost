@@ -9,7 +9,7 @@ use crate::syscalls::{
 };
 use alloc::vec;
 use alloc::vec::Vec;
-use comun::nt::{ObjectAttributes, Status, UnicodeString, control, object, state};
+use comun::nt::{IoStatus, ObjectAttributes, Status, UnicodeString, control, object, state};
 use core::{ptr, slice};
 
 const OPEN_IF: u32 = 0x80;
@@ -499,4 +499,37 @@ pub unsafe extern "system" fn NtSetIoCompletionEx(
 #[unsafe(no_mangle)]
 pub extern "system" fn NtWorkerFactoryWorkerReady(factory: u64) -> Status {
     check_type(factory, "TpWorkerFactory")
+}
+
+/// A place where anyone leaves messages and this program reads them.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn NtCreateMailslotFile(
+    handle: *mut u64,
+    _access: u32,
+    attributes: *const ObjectAttributes,
+    io: *mut IoStatus,
+    options: u32,
+    capacity: u32,
+    largest: u32,
+    timeout: *const i64,
+) -> Status {
+    let last = options as u64 | (capacity as u64) << 32;
+    let place = attributes as u64;
+    unsafe {
+        let status = NtObjectControl(
+            control::CREATE_MAILSLOT,
+            handle as u64,
+            place,
+            largest as u64,
+            timeout as u64,
+            last,
+        );
+        if status.is_success() && !io.is_null() {
+            *io = IoStatus {
+                status: 0,
+                information: comun::nt::file::CREATED,
+            };
+        }
+        status
+    }
 }

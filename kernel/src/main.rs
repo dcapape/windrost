@@ -25,6 +25,7 @@ mod keyboard;
 mod layouts;
 mod letters;
 mod limine;
+mod mailslot;
 mod memory;
 mod names;
 mod net;

@@ -9,6 +9,7 @@ use crate::console::{self, Pseudo, Shared, pages::Page};
 use crate::driver::{self, io::DeviceFile};
 use crate::fs::{self, OpenFile, OpenOptions};
 use crate::job;
+use crate::mailslot::{self, Mailslot};
 use crate::memory::swap;
 use crate::memory::user;
 use crate::memory::user::bytes_of;
@@ -40,6 +41,7 @@ use core::net::SocketAddr;
 /// Largest chunk copied at once between the process and the kernel.
 const CHUNK: usize = 64 * 1024;
 
+mod mailslots;
 mod objects;
 mod pipes;
 mod state;
@@ -618,6 +620,9 @@ impl Call<'_> {
         let console = || self.process.console().unwrap_or(Shared::MAIN);
         let (object, information) = if let Some(name) = pipes::name(&path) {
             (self.open_pipe(name)?, file::OPENED)
+        } else if let Some(name) = mailslot::name(&path) {
+            let sender = mailslot::Sender::open(name)?;
+            (Object::Extra(Arc::new(sender)), file::OPENED)
         } else if Afd::is_path(&path) {
             (Object::Afd(Arc::new(Afd::open())), file::OPENED)
         } else if path.starts_with(r"\Device\") {
@@ -700,6 +705,9 @@ impl Call<'_> {
         if let Object::Socket(socket) = &object {
             return self.use_socket(socket, network::SEND);
         }
+        if let Object::Extra(_) = &object {
+            return self.write_mailslot(object);
+        }
         let requested = self.offset()?;
         let key = self.lock_key()?;
         let pages = self.pages(&object)?;
@@ -753,6 +761,7 @@ impl Call<'_> {
             Object::Null => return Err(Status::END_OF_FILE),
             Object::Socket(socket) => return self.use_socket(&socket, network::RECEIVE),
             Object::Device(device) => return self.transfer(device.file(), false),
+            Object::Extra(_) => return self.read_mailslot(object),
             Object::Pipe(pipe) => {
                 let operation = Operation::Read(length as usize);
                 return self.operate_pipe(&pipe, operation, buffer);
@@ -914,6 +923,9 @@ impl Call<'_> {
         if let Object::Pipe(pipe) = self.object(0)? {
             return self.query_pipe(&pipe);
         }
+        if let object @ Object::Extra(_) = self.object(0)? {
+            return self.query_mailslot(object);
+        }
         if let Object::Device(device) = self.object(0)? {
             let class = self.arg(4)? as u32;
             if class == file::POSITION_INFORMATION {
@@ -1047,12 +1059,17 @@ impl Call<'_> {
             return Ok(false);
         }
         let object = self.object(0)?;
+        let slot;
         let link = match &object {
             Object::File(opened) => &opened.link,
             Object::Device(device) => &device.file().link,
             Object::Pipe(pipe) => &pipe.link,
             Object::Afd(afd) => &afd.link,
             Object::Socket(socket) => &socket.link,
+            Object::Extra(_) => {
+                slot = names::cast::<Mailslot>(object.clone())?;
+                &slot.link
+            }
             _ => return Err(Status::INVALID_PARAMETER),
         };
         if class == file::COMPLETION_INFORMATION {
@@ -1074,6 +1091,9 @@ impl Call<'_> {
         }
         if let Object::Pipe(pipe) = self.object(0)? {
             return self.set_pipe(&pipe);
+        }
+        if let object @ Object::Extra(_) = self.object(0)? {
+            return self.set_mailslot(object);
         }
         if let Object::Device(device) = self.object(0)? {
             let class = self.arg(4)? as u32;
@@ -1218,6 +1238,7 @@ impl Call<'_> {
             Object::ConsoleInput(_) | Object::ConsoleOutput(_) => file::DEVICE_CONSOLE,
             Object::Null => file::DEVICE_NULL,
             Object::Pipe(_) | Object::PipeFolder => file::DEVICE_PIPE,
+            Object::Extra(extra) if extra.kind() == nt::object::MAILSLOT => file::DEVICE_MAILSLOT,
             Object::File(_) => file::DEVICE_DISK,
             Object::Device(device) => device.file().kind().0,
             _ => return Err(Status::OBJECT_TYPE_MISMATCH),
@@ -2453,6 +2474,9 @@ impl Call<'_> {
     fn cancel_io(&self) -> Result<Status> {
         let any = match self.object(0)? {
             Object::Pipe(pipe) => pipe.cancel(self.process, self.arg(1)?),
+            object @ Object::Extra(_) => {
+                names::cast::<Mailslot>(object)?.cancel(self.process.id, self.arg(1)?)
+            }
             Object::Afd(afd) => afd.via().cancel(self.process, self.arg(1)?),
             Object::Socket(socket) => {
                 let io_status = self.arg(1)?;

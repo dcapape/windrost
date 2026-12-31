@@ -95,7 +95,6 @@ Neither files nor the registry have them. All of them are not supported.
 
 ### Kernel objects
 
-- Not supported: mailslots (`NtCreateMailslotFile`).
 
 ### Processes and threads
 
@@ -202,6 +201,8 @@ Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumeratePrope
 
 - **Memory streams** (`RtlInitMemoryStream` and the like) can only be read, and have the form that public
   headers give, because Microsoft does not document them.
+- **Mailslots** (`NtCreateMailslotFile`) only take messages of this computer: neither `\\*\mailslot` nor
+  another computer.
 - **Several heaps**: `RtlCreateHeap` ignores the routine that asks for more memory. `RtlWalkHeap` does
   not say how much could be added to each region.
 - **`LdrLoadAlternateResourceModule`** loads the first file `.mui` in the languages of the user.

@@ -50,6 +50,7 @@ mod local_atoms;
 mod locale;
 mod lz;
 mod machine;
+mod mailslot;
 mod mapping;
 mod memory;
 mod misc;

@@ -388,6 +388,8 @@ pub mod object {
     pub const RESERVE: u32 = 10;
     /// A folder that is found by who can enter it.
     pub const NAMESPACE: u32 = 11;
+    pub const MAILSLOT: u32 = 12;
+    pub const MAILSLOT_SENDER: u32 = 13;
     /// Attribute of `ObjectAttributes`: child processes receive it.
     pub const INHERIT: u32 = 2;
 }
@@ -409,6 +411,9 @@ pub mod control {
     pub const DELETE_NAMESPACE: u32 = 6;
     /// Instead of the object, how much the time advances in each tick, or zero for it to be right.
     pub const SET_CLOCK_RATE: u32 = 7;
+    /// Instead of the object, where its handle goes: (*attributes, largest message, *timeout, options
+    /// in the low half and capacity in the high one)
+    pub const CREATE_MAILSLOT: u32 = 8;
 }
 
 /// Integrity levels, the last number of their `S-1-16-…`.
@@ -1519,6 +1524,11 @@ pub mod file {
     /// How one end of a pipe reads and how it waits: two numbers.
     pub const PIPE_INFORMATION: u32 = 23;
     pub const PIPE_LOCAL_INFORMATION: u32 = 24;
+    /// The largest message, the capacity, the size of the next one, how many there are and how long
+    /// a read waits.
+    pub const MAILSLOT_INFORMATION: u32 = 26;
+    /// How long a read waits, as in `NtDelayExecution`.
+    pub const MAILSLOT_TIMEOUT: u32 = 27;
     /// Specific to windrost: the processes of the client and of the server of a pipe. Zero if there is
     /// no client.
     pub const PIPE_PROCESSES: u32 = 1001;
@@ -1537,6 +1547,7 @@ pub mod file {
 
     pub const DEVICE_DISK: u32 = 0x07;
     pub const DEVICE_PIPE: u32 = 0x11;
+    pub const DEVICE_MAILSLOT: u32 = 0x0C;
     pub const DEVICE_NULL: u32 = 0x15;
     pub const DEVICE_CONSOLE: u32 = 0x50;
     /// One of the characteristics: it is in another computer.

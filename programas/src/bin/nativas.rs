@@ -390,6 +390,8 @@ mod memory;
 mod names;
 #[path = "nativas/rights.rs"]
 mod rights;
+#[path = "nativas/slots.rs"]
+mod slots;
 #[path = "nativas/state.rs"]
 mod state;
 
@@ -3142,7 +3144,7 @@ extern "system" fn inicio() -> ! {
         }
     }
     say!("{count} funciones");
-    let tests: [(&str, fn()); 38] = [
+    let tests: [(&str, fn()); 39] = [
         ("mapas de bits", bitmaps),
         ("textos", texts),
         ("fechas", dates),
@@ -3181,6 +3183,7 @@ extern "system" fn inicio() -> ! {
         ("flujos", memory::streams),
         ("tabla de recursos", memory::resources),
         ("cerrojos", memory::locks),
+        ("buzones", slots::all),
     ];
     for (name, test) in tests {
         let before = WRONG.load(Relaxed);

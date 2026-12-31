@@ -82,7 +82,7 @@ absent! {
     }
     error::NOT_SUPPORTED => u64 = 0; {
         CreateEnclave GetCurrentUmsThread GetNextUmsListItem RegisterBadMemoryNotification
-        QueryIoRateControlInformationJobObject CreateMailslotA
+        QueryIoRateControlInformationJobObject
 
     }
     // The program cannot change the machine.
