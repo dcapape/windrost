@@ -235,6 +235,8 @@ mod button_kind {
 
 const CHECKED: usize = 0;
 const PRESSED: usize = 1;
+/// Whether it has the shield of what asks for the rights of an administrator.
+const SHIELD: usize = 2;
 
 /// Notifies the window that contains a control.
 pub fn notify(window: u64, code: u64) {
@@ -416,6 +418,21 @@ fn draw_button(window: u64, context: u64, area: &Rect) {
                 let height = draw_text(context, &text, &label, WRAP | MEASURE).y;
                 label.top += ((area.height() - height) / 2).max(0);
                 draw_text(context, &text, &label, WRAP | CENTER);
+            } else if get(window, SHIELD) != 0 {
+                const SIZE: i32 = 16;
+                const GAP: i32 = 4;
+                const NAME: u64 = 32518;
+                let width = measure(context, &graphics::without_prefix(&text).0).x;
+                let left = area.left + (area.width() - width - SIZE - GAP) / 2;
+                let left = left.max(area.left + GAP);
+                let top = area.top + (area.height() - SIZE) / 2;
+                // SAFETY: the shield is one of the icons of the system.
+                unsafe {
+                    let shield = icon::LoadIconW(0, NAME);
+                    icon::DrawIconEx(context, left, top, shield, SIZE, SIZE, 0, 0, 3);
+                }
+                let label = Rect::new(left + SIZE + GAP, area.top, area.right, area.bottom);
+                draw_text(context, &text, &label, ONE_LINE);
             } else {
                 draw_text(context, &text, area, ONE_LINE | CENTER);
             }
@@ -430,6 +447,8 @@ fn draw_button(window: u64, context: u64, area: &Rect) {
 unsafe extern "system" fn button(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
     const GET_STATE: u32 = 0xF2;
     const SET_STATE: u32 = 0xF3;
+    /// `BCM_SETSHIELD`.
+    const SET_SHIELD: u32 = 0x160C;
     let press = |pressed: bool| {
         set(window, PRESSED, pressed as u32);
         invalidate(window, None, true);
@@ -527,6 +546,11 @@ unsafe extern "system" fn button(window: u64, message: u32, wparam: u64, lparam:
         SET_STATE => {
             press(wparam != 0);
             0
+        }
+        SET_SHIELD => {
+            set(window, SHIELD, (lparam != 0) as u32);
+            invalidate(window, None, true);
+            1
         }
         SET_STYLE => {
             if let Some(info) = info(window) {

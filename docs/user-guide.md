@@ -632,7 +632,7 @@ The registry is stored in `C:\Windows\System32\config`, as a journal: an interru
 that change. A power cut can lose the last second, except for what a program saved with
 `RegFlushKey`. To empty the registry, delete those files while no program is open.
 
-Not supported: permissions on keys, links between keys, `HKEY_CURRENT_CONFIG` and performance data.
+Not supported: links between keys, `HKEY_CURRENT_CONFIG` and performance data.
 
 ## User Account Control
 
@@ -683,7 +683,12 @@ network. `runas /showtrustlevels` lists the levels. There is only one user, so `
 ### Permissions of files
 
 Each file of `C:` can say who can read it, change it, run it or delete it, and what is inside a folder
-inherits it. They are the ones of Windows, and are shown and changed with `icacls`:
+inherits it. They are the ones of Windows. **Propiedades** in the menu of a file or a folder shows them in the
+page **Seguridad**: whose it is and, for each user or group, what is allowed and denied. **Editar** changes the
+owner and the rules, one by one, and stops inheriting them. If its button has a shield, it asks for the rights of an
+administrator. Of several files at once, only their size is shown.
+
+`icacls` does the same with commands, and can also reach everything inside a folder:
 
 ```
 icacls notes.txt

@@ -5,7 +5,7 @@ use crate::list::{self, List};
 use crate::native::*;
 use crate::search::{Found, Search};
 use crate::tree::{self, Tree};
-use crate::{CLASS, TITLE, icons, permissions, system_error};
+use crate::{CLASS, TITLE, icons, rules, system_error};
 use ordenes::authors::describe;
 use ordenes::registry::{self, Answer, Authors, Key, Path, READ, WRITE, units, wide};
 use std::cell::{Cell, OnceCell, RefCell};
@@ -630,7 +630,7 @@ impl App {
             id::PERMISSIONS => {
                 let path = self.path.borrow().clone();
                 if let Some(path) = path {
-                    permissions::open(self.window, &path);
+                    rules::open(self.window, &path);
                     // It may no longer let itself be read, or do it again.
                     self.show_key(&self.list.chosen_names());
                 }

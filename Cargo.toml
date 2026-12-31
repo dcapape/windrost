@@ -48,6 +48,7 @@ members = [
     "usuario/wlansvc",
     "usuario/explorer",
     "usuario/player",
+    "usuario/permissions",
     "usuario/regedit",
     "usuario/firewall",
     "usuario/fontview",

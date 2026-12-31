@@ -9,6 +9,7 @@ mod icons;
 mod list;
 mod native;
 mod permissions;
+mod rules;
 mod search;
 mod tree;
 mod window;
