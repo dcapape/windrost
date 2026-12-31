@@ -3,7 +3,7 @@
 
 use crate::{check, hex, read, wide};
 use std::io::Error;
-use std::ptr::{null, null_mut};
+use std::ptr::null;
 
 #[link(name = "mpr", kind = "raw-dylib")]
 unsafe extern "system" {
