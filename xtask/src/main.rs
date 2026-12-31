@@ -1871,7 +1871,7 @@ fn build_in_memory() -> Result<PathBuf> {
     Ok(iso)
 }
 
-/// The tests that the kernel runs by itself, for when there is no VirtualBox. Their machine needs a
+/// The tests that the kernel runs by itself, and that of the services, for when there is no VirtualBox. Their machine needs a
 /// disk that windrost may format.
 fn build_tests() -> Result {
     let build = build_all()?;
@@ -1880,6 +1880,13 @@ fn build_tests() -> Result {
         write_iso(&iso, &build, &format!("prueba={name}"))?;
         println!("{}", iso.display());
     }
+    let iso = root().join("target/windrost-test-servicios.iso");
+    write_iso(
+        &iso,
+        &build,
+        &execute(r"C:\Pruebas\service_control.exe", &[])?,
+    )?;
+    println!("{}", iso.display());
     Ok(())
 }
 

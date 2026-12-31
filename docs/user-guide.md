@@ -342,9 +342,11 @@ updates it.
 ### Windrost Update
 
 It works like Windows Update, for the apps installed with `gestor`: it does not update windrost itself. Its
-service opens when windrost starts and looks for new versions every 12 hours. What it finds stays pending
-until you install it from its window, **Windrost Update** in Start, which does not need
-[the rights of an administrator](#user-account-control). It is in Spanish and in English; here are its
+[service](#services-and-scheduled-tasks), `wuauserv`, starts with windrost and looks for new versions every
+12 hours. If it is stopped or disabled in `services.msc`, the apps are not kept up to date. What it finds stays pending
+until you install it from its window, **Windrost Update** in Start. Only what leaves the apps without updates
+asks for [the rights of an administrator](#user-account-control): pausing them, and turning off the automatic
+mode. It is in Spanish and in English; here are its
 Spanish names:
 
 - **Buscar actualizaciones** looks for them now.
