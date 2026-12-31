@@ -1,7 +1,11 @@
 use crate::Bool;
 use crate::native::*;
+use crate::text::{WideCharToMultiByte, wide};
+use alloc::vec;
 use comun::nt::{Context, ExceptionRecord};
 use core::arch::global_asm;
+use core::ptr;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 const MAX_PARAMETERS: u32 = 15;
 
@@ -80,14 +84,44 @@ forward!("RtlCaptureStackBackTrace" "RtlCaptureContext" "RtlUnwindEx" "RtlUnwind
 
 #[unsafe(no_mangle)]
 pub extern "system" fn IsDebuggerPresent() -> Bool {
-    0
+    // SAFETY: the block of the process is always valid.
+    unsafe { ((*peb()).flags >> 16 & 0xFF != 0) as Bool }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn OutputDebugStringW(_text: *const u16) {}
+pub unsafe extern "system" fn OutputDebugStringW(text: *const u16) {
+    let text = unsafe { wide(text) };
+    // As much as three bytes each.
+    let mut narrow = vec![0_u8; text.len() * 3 + 1];
+    let (length, room) = (text.len() as i32, narrow.len() as i32 - 1);
+    let place = narrow.as_mut_ptr();
+    unsafe {
+        WideCharToMultiByte(
+            0,
+            0,
+            text.as_ptr(),
+            length,
+            place,
+            room,
+            ptr::null(),
+            ptr::null_mut(),
+        )
+    };
+    unsafe { OutputDebugStringA(narrow.as_ptr()) };
+}
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn OutputDebugStringA(_text: *const u8) {}
+pub unsafe extern "system" fn OutputDebugStringA(text: *const u8) {
+    const MESSAGE: u32 = 0x4001_0006;
+    if IsDebuggerPresent() == 0 || text.is_null() {
+        return;
+    }
+    // SAFETY: the text ends in a zero, as the caller guarantees.
+    unsafe {
+        let length = core::ffi::CStr::from_ptr(text.cast()).count_bytes() as u64 + 1;
+        RaiseException(MESSAGE, 0, 2, [length, text as u64].as_ptr());
+    }
+}
 
 #[unsafe(no_mangle)]
 pub extern "system" fn DebugBreak() {
@@ -107,10 +141,51 @@ pub unsafe extern "system" fn RaiseFailFastException(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn EncodePointer(pointer: u64) -> u64 {
-    pointer
+    hide(pointer, own_secret())
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn DecodePointer(pointer: u64) -> u64 {
-    pointer
+    reveal(pointer, own_secret())
+}
+
+/// Those that every program understands, as long as the computer is not restarted.
+#[unsafe(no_mangle)]
+pub extern "system" fn EncodeSystemPointer(pointer: u64) -> u64 {
+    hide(pointer, shared_secret())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn DecodeSystemPointer(pointer: u64) -> u64 {
+    reveal(pointer, shared_secret())
+}
+
+/// So that whoever can write in the memory of a program does not know what to write.
+fn hide(pointer: u64, secret: u64) -> u64 {
+    (pointer ^ secret).rotate_right(secret as u32 & 63)
+}
+
+fn reveal(pointer: u64, secret: u64) -> u64 {
+    pointer.rotate_left(secret as u32 & 63) ^ secret
+}
+
+/// The one of this program: it is chosen the first time.
+fn own_secret() -> u64 {
+    static SECRET: AtomicU64 = AtomicU64::new(0);
+    match SECRET.load(Ordering::Relaxed) {
+        0 => {
+            let new = comun::random::next() | 1;
+            let before = SECRET.compare_exchange(0, new, Ordering::Relaxed, Ordering::Relaxed);
+            before.map_or_else(|before| before, |_| new)
+        }
+        secret => secret,
+    }
+}
+
+/// The one of the page that all programs share.
+fn shared_secret() -> u64 {
+    const COOKIE: *const u32 = 0x7FFE_0330 as *const u32;
+    // SAFETY: the kernel puts that page in every program.
+    let secret = unsafe { COOKIE.read_volatile() } as u64;
+    secret << 32 | secret
 }

@@ -31,6 +31,16 @@ pub const USER: &[u8] = &[
     1, 5, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xE8, 3, 0, 0,
 ];
 
+/// `S-1-15-2-1`: all the confined programs.
+pub const PACKAGES: &[u8] = &[1, 2, 0, 0, 0, 0, 0, 15, 2, 0, 0, 0, 1, 0, 0, 0];
+/// `S-1-15-2-2`: all of them, even those that ask to be confined the most.
+pub const RESTRICTED_PACKAGES: &[u8] = &[1, 2, 0, 0, 0, 0, 0, 15, 2, 0, 0, 0, 2, 0, 0, 0];
+/// `S-1-15-3-1`, `-2` and `-3`: going out to the Internet, being called from it, and the local
+/// network.
+pub const INTERNET: &[u8] = &[1, 2, 0, 0, 0, 0, 0, 15, 3, 0, 0, 0, 1, 0, 0, 0];
+pub const INTERNET_SERVER: &[u8] = &[1, 2, 0, 0, 0, 0, 0, 15, 3, 0, 0, 0, 2, 0, 0, 0];
+pub const PRIVATE_NETWORK: &[u8] = &[1, 2, 0, 0, 0, 0, 0, 15, 3, 0, 0, 0, 3, 0, 0, 0];
+
 /// The groups of any program, besides the administrators.
 pub const GROUPS: [&[u8]; 4] = [EVERYONE, USERS, INTERACTIVE, AUTHENTICATED];
 
@@ -215,4 +225,70 @@ pub fn granted(rules: Rules, owner: &[u8], level: u32, map: impl Fn(u32) -> u32)
         allowed |= file::READ_CONTROL | file::WRITE_DAC;
     }
     allowed
+}
+
+/// What a confined program is: its number, whether it asked for being confined the most, how many
+/// capabilities it has, its package, and the options and the identifier of each capability.
+#[derive(Clone, Copy)]
+pub struct Confined<'a>(pub &'a [u8]);
+
+impl<'a> Confined<'a> {
+    pub const HEADER: usize = 12;
+
+    fn number_at(&self, at: usize) -> u32 {
+        let four = self.0.get(at..).and_then(|rest| rest.first_chunk());
+        four.map_or(0, |four| u32::from_le_bytes(*four))
+    }
+
+    pub fn number(&self) -> u32 {
+        self.number_at(0)
+    }
+
+    pub fn is_less(&self) -> bool {
+        self.number_at(4) != 0
+    }
+
+    pub fn package(&self) -> &'a [u8] {
+        self.0.get(Self::HEADER..).and_then(sid).unwrap_or_default()
+    }
+
+    /// The identifier and the options of each one.
+    pub fn capabilities(&self) -> impl Iterator<Item = (&'a [u8], u32)> + use<'a> {
+        let mut rest = self.0.get(Self::HEADER + self.package().len()..);
+        core::iter::from_fn(move || {
+            let (options, after) = rest?.split_first_chunk()?;
+            let who = sid(after)?;
+            rest = Some(&after[who.len()..]);
+            Some((who, u32::from_le_bytes(*options)))
+        })
+    }
+
+    /// Whether it has a capability, and it is on.
+    pub fn can(&self, capability: &[u8]) -> bool {
+        const ENABLED: u32 = 4;
+        self.capabilities()
+            .any(|(who, options)| who == capability && options & ENABLED != 0)
+    }
+
+    /// Whether what a rule says of `who` is for it.
+    pub fn is(&self, who: &[u8]) -> bool {
+        who == self.package()
+            || who == RESTRICTED_PACKAGES
+            || who == PACKAGES && !self.is_less()
+            || self.can(who)
+    }
+
+    /// Everything that some rules let it do. It is besides what they let the user do: both have to
+    /// be allowed. Being the owner is worth nothing.
+    pub fn granted(&self, rules: Rules, map: impl Fn(u32) -> u32) -> u32 {
+        let (mut allowed, mut denied) = (0, 0);
+        for rule in rules.filter(|rule| rule.flags & ONLY_INHERITED == 0 && self.is(rule.who)) {
+            match rule.kind {
+                ALLOW => allowed |= map(rule.rights) & !denied,
+                DENY => denied |= map(rule.rights) & !allowed,
+                _ => {}
+            }
+        }
+        allowed
+    }
 }

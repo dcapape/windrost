@@ -2,14 +2,18 @@
 //! about each one.
 
 use crate::machine::processor_speed;
-use crate::memory::GetProcessHeap;
-use crate::native::{RtlAcquireSRWLockExclusive, RtlReleaseSRWLockExclusive};
+use crate::native::{
+    NtAllocateUserPhysicalPages, NtFreeUserPhysicalPages, NtMapUserPhysicalPages,
+    NtMapUserPhysicalPagesScatter, NtQuerySystemInformation, NtSetSystemInformation,
+    RtlAcquireSRWLockExclusive, RtlReleaseSRWLockExclusive,
+};
 use crate::processes::{GetProcessTimes, GetThreadTimes};
 use crate::sync::ListHeader;
 use crate::system::{GlobalMemoryStatusEx, processor_mask, processors};
 use crate::thread::SetThreadAffinityMask;
 use crate::time::uptime;
-use crate::{Bool, FALSE, TRUE, error, fail};
+use crate::{Bool, FALSE, TRUE, check, error, fail};
+use comun::nt::system;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 // --- Processors: a single group and a single node ---
@@ -305,16 +309,34 @@ macro_rules! uptimes {
 
 uptimes! { QueryUnbiasedInterruptTimePrecise QueryInterruptTime QueryInterruptTimePrecise }
 
-/// The time runs on its own: it advances by exactly the length of each tick, 15.625 ms.
+/// How much the time advances in each tick of 15.625 ms, how long it is, and whether it runs on
+/// its own.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetSystemTimeAdjustment(
     adjustment: *mut u32,
     increment: *mut u32,
     disabled: *mut Bool,
 ) -> Bool {
-    const TICK: u32 = 156_250;
-    unsafe { (*adjustment, *increment, *disabled) = (TICK, TICK, TRUE) };
+    let mut found = [0_u32; 3];
+    let (at, size) = (found.as_mut_ptr().cast(), size_of_val(&found) as u32);
+    let mut written = 0;
+    unsafe {
+        let status = NtQuerySystemInformation(system::TIME_ADJUSTMENT, at, size, &mut written);
+        if check(status) == FALSE {
+            return FALSE;
+        }
+        (*adjustment, *increment, *disabled) = (found[0], found[1], found[2] as Bool);
+    }
     TRUE
+}
+
+/// So that the time gets right little by little, without jumps.
+#[unsafe(no_mangle)]
+pub extern "system" fn SetSystemTimeAdjustment(adjustment: u32, disabled: Bool) -> Bool {
+    let data = [adjustment, u32::from(disabled != FALSE)];
+    let (at, size) = (data.as_ptr().cast(), size_of_val(&data) as u32);
+    // SAFETY: the size is that of the data.
+    check(unsafe { NtSetSystemInformation(system::TIME_ADJUSTMENT, at, size) })
 }
 
 /// They come from the time elapsed, which is what the kernel measures.
@@ -505,25 +527,6 @@ pub unsafe extern "system" fn ApplicationRecoveryInProgress(cancelled: *mut Bool
 
 // --- Montones ---
 
-/// There is only one, and it already protects itself: there is no need to stop it for anything.
-#[unsafe(no_mangle)]
-pub extern "system" fn HeapLock(_heap: u64) -> Bool {
-    TRUE
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn HeapUnlock(_heap: u64) -> Bool {
-    TRUE
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetProcessHeaps(room: u32, target: *mut u64) -> u32 {
-    if room > 0 {
-        unsafe { *target = GetProcessHeap() };
-    }
-    1
-}
-
 /// The handle is the address.
 #[unsafe(no_mangle)]
 pub extern "system" fn GlobalHandle(block: *const u8) -> *const u8 {
@@ -562,18 +565,57 @@ pub unsafe extern "system" fn QueryDepthSList(list: *mut ListHeader) -> u16 {
     }
 }
 
-/// Physical pages handed out by the program itself: not allowed.
-macro_rules! no_physical_pages {
-    ($($name:ident)*) => { $(
-        #[unsafe(no_mangle)]
-        pub extern "system" fn $name() -> Bool {
-            const PRIVILEGE_NOT_HELD: u32 = 1314;
-            fail(PRIVILEGE_NOT_HELD)
-        }
-    )* };
+// --- Physical pages handed out by the program itself ---
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn AllocateUserPhysicalPages(
+    process: u64,
+    count: *mut u64,
+    numbers: *mut u64,
+) -> Bool {
+    check(unsafe { NtAllocateUserPhysicalPages(process, count, numbers) })
 }
 
-no_physical_pages! { AllocateUserPhysicalPages FreeUserPhysicalPages MapUserPhysicalPages }
+/// There is only one node.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn AllocateUserPhysicalPagesNuma(
+    process: u64,
+    count: *mut u64,
+    numbers: *mut u64,
+    node: u32,
+) -> Bool {
+    match node {
+        0 => check(unsafe { NtAllocateUserPhysicalPages(process, count, numbers) }),
+        _ => fail(error::INVALID_PARAMETER),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn FreeUserPhysicalPages(
+    process: u64,
+    count: *mut u64,
+    numbers: *mut u64,
+) -> Bool {
+    check(unsafe { NtFreeUserPhysicalPages(process, count, numbers) })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn MapUserPhysicalPages(
+    address: u64,
+    count: u64,
+    numbers: *mut u64,
+) -> Bool {
+    check(unsafe { NtMapUserPhysicalPages(address, count, numbers) })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn MapUserPhysicalPagesScatter(
+    addresses: *const u64,
+    count: u64,
+    numbers: *mut u64,
+) -> Bool {
+    check(unsafe { NtMapUserPhysicalPagesScatter(addresses, count, numbers) })
+}
 
 /// Like `memmove`.
 #[unsafe(no_mangle)]

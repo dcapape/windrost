@@ -1,7 +1,8 @@
 //! The credentials of processes and threads.
 
 use super::*;
-use crate::security::Token;
+use crate::security::{Container, Token};
+use comun::access;
 use comun::nt::token::*;
 
 impl Call<'_> {
@@ -41,15 +42,33 @@ impl Call<'_> {
             DUPLICATE => {
                 let token = self.token(self.arg(1)?, rights::token::DUPLICATE)?;
                 // It belongs to whoever makes it, but it is worth no more than the original.
-                let copy = Object::Token(Token::new(token.level()));
+                let copy = Object::Token(token.copy(token.level()));
                 let access = match a as u32 {
                     0 => rights::EVERYTHING,
                     wanted => security::grant(&copy, wanted, 0)?,
                 };
                 self.insert_with(b, copy, access, 0)?;
             }
+            CONFINE => {
+                let token = self.token(self.arg(1)?, rights::token::DUPLICATE)?;
+                self.confine(&token, self.read(a)?, b)?;
+            }
+            CONFINED => {
+                let token = self.token(self.arg(1)?, rights::token::QUERY)?;
+                let data = token.container().map(|one| one.data());
+                let data = data.unwrap_or_default();
+                let room: u32 = self.read(b)?;
+                self.write(b, data.len() as u32)?;
+                if (room as usize) < data.len() {
+                    return Err(Status::BUFFER_TOO_SMALL);
+                }
+                self.process.space.lock().write(a, data)?;
+            }
             LINKED => {
                 let token = self.token(self.arg(1)?, rights::token::QUERY)?;
+                if token.container().is_some() {
+                    return Err(Status::ACCESS_DENIED);
+                }
                 let (level, access) = match token.level() >= integrity::HIGH {
                     true => (integrity::MEDIUM, rights::EVERYTHING),
                     false => (integrity::HIGH, rights::token::QUERY),
@@ -64,23 +83,104 @@ impl Call<'_> {
                 let token = self.token(self.arg(1)?, rights::token::ADJUST_DEFAULT)?;
                 token.lower(a as u32)?;
             }
+            PRIVILEGES => {
+                let token = self.token(self.arg(1)?, rights::token::QUERY)?;
+                self.write(a, token.privileges())?;
+            }
+            ADJUST_PRIVILEGES => {
+                let token = self.token(self.arg(1)?, rights::token::ADJUST_PRIVILEGES)?;
+                token.adjust(self.read(a)?);
+            }
             SET_THREAD => {
                 let thread = self.thread_arg(1, rights::thread::SET_TOKEN)?;
-                let new = match a {
-                    0 => None,
-                    _ => Some(self.token(a, rights::token::IMPERSONATE)?),
-                };
-                // It is for doing less than its process can, not more.
-                if let Some(new) = &new
-                    && new.level() > thread.process.level()
-                {
-                    return Err(Status::ACCESS_DENIED);
-                }
-                let old = core::mem::replace(&mut *thread.token.lock(), new);
-                drop(old);
+                self.impersonate(&thread, a)?;
             }
             _ => return Err(Status::INVALID_PARAMETER),
         }
         Ok(Status::SUCCESS)
+    }
+
+    /// Makes the credentials of a confined program out of others.
+    fn confine(&self, token: &Token, wanted: Confinement, target: u64) -> Result {
+        const MOST: u32 = 1024;
+        /// `SECURITY_APP_PACKAGE_AUTHORITY`, and what follows it.
+        const AUTHORITY: [u8; 6] = [0, 0, 0, 0, 0, 15];
+        const PACKAGE: u8 = 2;
+        /// Those of a program, and those of one that it confines in turn.
+        const COUNTS: [u8; 2] = [8, 12];
+        const CAPABILITY: u8 = 3;
+        if wanted.capability_count > MOST || wanted.handle_count > MOST {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let sid = |at: u64| -> Result<Vec<u8>> {
+            let head: [u8; 8] = self.read(at)?;
+            let whole = self.read_many(at, 8 + head[1].min(15) as usize * 4)?;
+            match access::sid(&whole) {
+                Some(_) => Ok(whole),
+                None => Err(Status::INVALID_SID),
+            }
+        };
+        let is_a = |sid: &[u8], kind: u8| {
+            sid.len() > 12 && sid[2..8] == AUTHORITY && sid[8..12] == [kind, 0, 0, 0]
+        };
+        // Whoever is inside does not come out by being confined to something else.
+        let package = sid(wanted.package)?;
+        if let Some(own) = token.container()
+            && package.get(8..40) != own.what().package().get(8..40)
+        {
+            return Err(Status::ACCESS_DENIED);
+        }
+        if !is_a(&package, PACKAGE) || !COUNTS.contains(&package[1]) {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let mut data = Vec::new();
+        for number in [0, u32::from(wanted.is_less != 0), wanted.capability_count] {
+            data.extend_from_slice(&number.to_le_bytes());
+        }
+        data.extend(package);
+        for index in 0..wanted.capability_count as u64 {
+            let [at, options]: [u64; 2] = self.read(wanted.capabilities + index * 16)?;
+            let capability = sid(at)?;
+            if !is_a(&capability, CAPABILITY) {
+                return Err(Status::INVALID_PARAMETER);
+            }
+            if token
+                .container()
+                .is_some_and(|own| !own.what().can(&capability))
+            {
+                return Err(Status::ACCESS_DENIED);
+            }
+            data.extend_from_slice(&(options as u32).to_le_bytes());
+            data.extend(capability);
+        }
+        let handles: Vec<u64> = self.read_many(wanted.handles, wanted.handle_count as usize)?;
+        let mut table = self.process.handles.lock();
+        let kept = handles.iter().map(|&handle| table.get(handle));
+        let kept = kept.collect::<Result<_>>()?;
+        drop(table);
+        let new = token.confined(integrity::LOW, Some(Container::new(data, kept)));
+        let new = Object::Token(new);
+        let access = match wanted.access {
+            0 => rights::EVERYTHING,
+            wanted => security::grant(&new, wanted, 0)?,
+        };
+        self.insert_with(target, new, access, 0)
+    }
+
+    /// Gives a thread some credentials, or takes them away with a zero.
+    pub fn impersonate(&self, thread: &UserThread, token: u64) -> Result {
+        let new = match token {
+            0 => None,
+            _ => Some(self.token(token, rights::token::IMPERSONATE)?),
+        };
+        // It is for doing less than its process can, not more.
+        if let Some(new) = &new
+            && (new.level() > thread.process.level() || thread.process.token.escapes(new))
+        {
+            return Err(Status::ACCESS_DENIED);
+        }
+        let old = core::mem::replace(&mut *thread.token.lock(), new);
+        drop(old);
+        Ok(())
     }
 }

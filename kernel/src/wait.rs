@@ -86,6 +86,11 @@ impl Event {
         }
     }
 
+    /// Whether it turns itself off, and whether it is active.
+    pub fn state(&self) -> (bool, bool) {
+        (self.kind != 0, self.signaled.load(Relaxed) != 0)
+    }
+
     /// Changes the state and returns the previous one.
     pub fn set(&self, signaled: bool) -> bool {
         let before = {
@@ -139,6 +144,16 @@ impl Mutant {
         Ok(before)
     }
 
+    /// The thread that has it or zero, how many times, and whether it was abandoned.
+    pub fn state(&self) -> (u64, u32, bool) {
+        let _guard = DISPATCHER.lock();
+        (
+            self.owner.load(Relaxed),
+            self.recursion.load(Relaxed),
+            self.abandoned.load(Relaxed),
+        )
+    }
+
     /// Its owner has ended without releasing it.
     pub fn abandon(&self) {
         {
@@ -160,6 +175,11 @@ impl Semaphore {
             count: AtomicI32::new(count),
             maximum,
         })
+    }
+
+    /// The counter and its maximum.
+    pub fn state(&self) -> (i32, i32) {
+        (self.count.load(Relaxed), self.maximum)
     }
 
     /// Adds to the counter and returns the previous value.
@@ -189,6 +209,14 @@ impl Timer {
 
     fn is_signaled(&self) -> bool {
         self.due.load(Relaxed) <= scheduler::ticks()
+    }
+
+    /// The ticks left, if it is set, and whether it is active. Once it is, they are negative.
+    pub fn state(&self) -> (Option<i64>, bool) {
+        let _guard = DISPATCHER.lock();
+        let due = Some(self.due.load(Relaxed)).filter(|&due| due != NEVER);
+        let left = due.map(|due| due as i64 - scheduler::ticks() as i64);
+        (left, self.is_signaled())
     }
 
     /// Sets it for that tick and, if not zero, every so many. Returns whether it was active.
@@ -335,7 +363,7 @@ pub fn wait_for(
     if alertable {
         keys.push(thread.apc_key());
     }
-    let interrupted = || alertable && thread.has_apc();
+    let interrupted = || alertable && (thread.has_apc() || thread.is_alerted());
     let ready = || {
         let mut signaled = objects.iter().map(|object| object.is_signaled(thread));
         if all {
@@ -372,7 +400,12 @@ pub fn wait_for(
             return Outcome::Other(Status::THREAD_IS_TERMINATING);
         }
         if interrupted() {
-            return Outcome::Other(Status::USER_APC);
+            let is_alert = thread.take_alert();
+            return Outcome::Other(if is_alert {
+                Status::ALERTED
+            } else {
+                Status::USER_APC
+            });
         }
         if until.is_some_and(|until| scheduler::ticks() >= until) {
             return Outcome::Other(Status::TIMEOUT);

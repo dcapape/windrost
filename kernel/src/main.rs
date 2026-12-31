@@ -7,10 +7,12 @@ mod arch;
 mod benchmark;
 mod bluetooth;
 mod console;
+mod debug;
 mod desktop;
 mod device;
 mod display;
 mod driver;
+mod efi;
 mod exception;
 mod firmware;
 mod fs;
@@ -25,7 +27,10 @@ mod keyboard;
 mod layouts;
 mod letters;
 mod limine;
+mod lpc;
+mod mailslot;
 mod memory;
+mod names;
 mod net;
 mod object;
 mod pe;
@@ -35,6 +40,7 @@ mod pointer;
 mod port;
 mod power;
 mod process;
+mod profile;
 mod redirector;
 mod report;
 mod scheduler;
@@ -52,6 +58,8 @@ mod terminal;
 mod tests;
 mod time;
 mod touchpad;
+mod trace;
+mod transaction;
 mod usb;
 mod virtio;
 mod wait;
@@ -109,6 +117,7 @@ extern "C" fn kmain() -> ! {
 
     report::step("reloj");
     time::init();
+    efi::init().expect("sin memoria para el firmware");
     report::step("procesadores");
     match processor::start_others() {
         1 => println!("Procesadores: 1"),

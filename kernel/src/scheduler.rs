@@ -18,7 +18,7 @@ use crate::arch::cpu::FpuState;
 use crate::arch::interrupts::{self, TrapFrame};
 use crate::arch::{apic, cpu, gdt, processor};
 use crate::console;
-use crate::exception;
+use crate::exception::{self, Given};
 use crate::fs;
 use crate::memory::{OutOfMemory, paging};
 use crate::process::{self, Process, UserThread};
@@ -34,7 +34,7 @@ use comun::nt::{
     SystemThreadInformation,
 };
 use core::ptr;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 pub const TICKS_PER_SECOND: u64 = 100;
 pub const NORMAL: u8 = 8;
@@ -986,6 +986,9 @@ pub fn switch(frame: *mut TrapFrame) -> *mut TrapFrame {
             processor.set_kernel_stack(stack.top());
         }
     }
+    if let Some(user) = &thread.user {
+        load_debug_registers(&user.thread);
+    }
     let frame = thread.frame;
     // `arrived` releases it: until then this is still the stack of the previous thread.
     core::mem::forget(guard);
@@ -998,6 +1001,18 @@ pub extern "C" fn arrived() {
     // SAFETY: if this processor holds it, it is because of `switch`, which has forgotten the guard:
     // the other guards last no longer than the function that takes them.
     unsafe { SCHEDULER.release_if_held() };
+}
+
+/// Leaves the processor watching what that thread wants, which is almost always nothing.
+pub fn load_debug_registers(thread: &UserThread) {
+    static ARE_LOADED: [AtomicBool; 64] = [const { AtomicBool::new(false) }; 64];
+    let are_loaded = &ARE_LOADED[processor::index()];
+    if thread.uses_debug_registers.load(Ordering::Acquire) {
+        are_loaded.store(true, Ordering::Relaxed);
+        cpu::set_debug_registers(&thread.debug_registers.lock());
+    } else if are_loaded.swap(false, Ordering::Relaxed) {
+        cpu::set_debug_registers(&[0; 6]);
+    }
 }
 
 /// Processors on which the current thread can run.
@@ -1100,6 +1115,18 @@ pub fn find(id: u64) -> Option<Arc<UserThread>> {
     found.cloned()
 }
 
+/// The threads of a process that have not finished.
+pub fn threads_of(process: &Process) -> Vec<Arc<UserThread>> {
+    let scheduler = SCHEDULER.lock();
+    let threads = scheduler.threads.iter().flatten();
+    let users = threads.filter_map(|thread| thread.user.as_ref());
+    users
+        .map(|user| &user.thread)
+        .filter(|thread| ptr::eq(&*thread.process, process) && !thread.has_exited())
+        .cloned()
+        .collect()
+}
+
 /// The registers with which a thread other than the current one will return to its program. `None`
 /// if it is running.
 pub fn context(target: &UserThread) -> Result<Option<(Context, FpuState)>, Status> {
@@ -1119,8 +1146,43 @@ pub fn context(target: &UserThread) -> Result<Option<(Context, FpuState)>, Statu
         false => (stack.top() - size_of::<TrapFrame>() as u64) as *mut TrapFrame,
     };
     // SAFETY: it is stopped, so nobody changes its stack.
-    let context = exception::context(unsafe { &*frame }, fpu);
+    let debug = *target.debug_registers.lock();
+    let context = exception::context(unsafe { &*frame }, fpu, debug);
     Ok(Some((context, fpu.as_ref().clone())))
+}
+
+/// Changes them. `false` if it is running.
+pub fn set_context(target: &UserThread, given: &Given) -> Result<bool, Status> {
+    let mut scheduler = SCHEDULER.lock();
+    let is_target = |thread: &UserThread| ptr::eq(thread, target);
+    let mut threads = scheduler.threads.iter_mut().flatten();
+    let thread = threads.find(|thread| thread.belongs_to(&target.process, is_target));
+    let (Some(thread), false) = (thread, target.has_exited()) else {
+        return Err(Status::THREAD_IS_TERMINATING);
+    };
+    if thread.running {
+        return Ok(false);
+    }
+    let is_outside = thread.is_outside_kernel();
+    let (Some(fpu), Some(stack)) = (&mut thread.fpu, &thread.stack) else {
+        return Ok(false);
+    };
+    let frame = match is_outside {
+        true => thread.frame,
+        false => (stack.top() - size_of::<TrapFrame>() as u64) as *mut TrapFrame,
+    };
+    // SAFETY: it is stopped, and what it has at the start of its stack is only looked at on leaving
+    // the kernel, or by who knows that it can change.
+    given.apply(unsafe { &mut *frame });
+    given.apply_float(fpu);
+    if let Some(debug) = given.debug() {
+        *target.debug_registers.lock() = debug;
+        let is_used = debug[5] & 0xFF != 0;
+        target
+            .uses_debug_registers
+            .store(is_used, Ordering::Release);
+    }
+    Ok(true)
 }
 
 /// Whether the thread is blocked waiting for something with that key.

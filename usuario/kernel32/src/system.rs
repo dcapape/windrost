@@ -474,6 +474,89 @@ unsafe fn expand(text: &[u16], arguments: *const u64, inserts: bool, narrow: boo
     result
 }
 
+/// `FORMAT_MESSAGE_MAX_WIDTH_MASK`: how much fits in a line, if the ones of the text do not count.
+fn width_of(flags: u32) -> Option<usize> {
+    const MASK: u32 = 0xFF;
+    match flags & MASK {
+        0 => None,
+        MASK => Some(usize::MAX),
+        width => Some(width as usize),
+    }
+}
+
+/// The text in a single line. The breaks that are asked for with `%n` are not there yet.
+fn without_breaks(text: &[u16]) -> Vec<u16> {
+    let mut result = Vec::with_capacity(text.len());
+    let mut rest = text.iter().copied().peekable();
+    while let Some(unit) = rest.next() {
+        match unit {
+            13 | 10 => {
+                if unit == 13 {
+                    rest.next_if_eq(&10);
+                }
+                if rest.peek().is_some() {
+                    result.push(b' ' as u16);
+                }
+            }
+            unit => result.push(unit),
+        }
+    }
+    result
+}
+
+/// Breaks the lines that are longer, at the last space that fits or, if there is none, anywhere.
+fn in_lines(text: &[u16], width: usize) -> Vec<u16> {
+    const SPACE: u16 = b' ' as u16;
+    const BREAK: [u16; 2] = [13, 10];
+    let mut result = Vec::with_capacity(text.len());
+    for (index, line) in text.split(|&unit| unit == 10).enumerate() {
+        if index > 0 {
+            result.extend(BREAK);
+        }
+        let mut line = line.strip_suffix(&[13]).unwrap_or(line);
+        while line.len() > width {
+            let space = line[..=width].iter().rposition(|&unit| unit == SPACE);
+            let (end, next) = match space {
+                None | Some(0) => (width, width),
+                Some(at) => (at, at + 1),
+            };
+            result.extend_from_slice(&line[..end]);
+            result.extend(BREAK);
+            line = &line[next..];
+        }
+        result.extend_from_slice(line);
+    }
+    result
+}
+
+/// For `RtlFormatMessage`, whose width takes more and which can have letters of one byte in what is
+/// inserted. Windows does not have it.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn MiosFormatText(
+    flags: u32,
+    source: *const u16,
+    width: u32,
+    is_narrow: u32,
+    buffer: *mut u16,
+    size: u32,
+    arguments: *const u64,
+) -> u32 {
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        let inserts = flags & IGNORE_INSERTS == 0;
+        let arguments = argument_table(flags, arguments);
+        let source = match width {
+            0 => wide(source).to_vec(),
+            _ => without_breaks(wide(source)),
+        };
+        let mut text = expand(&source, arguments, inserts, is_narrow != 0);
+        if !matches!(width, 0 | u32::MAX) {
+            text = in_lines(&text, width as usize);
+        }
+        give(&text, 0, buffer, size)
+    }
+}
+
 unsafe fn format(
     flags: u32,
     source: Option<&[u16]>,
@@ -483,7 +566,16 @@ unsafe fn format(
 ) -> Option<Vec<u16>> {
     let inserts = flags & IGNORE_INSERTS == 0;
     if let Some(source) = source {
-        return Some(unsafe { expand(source, arguments, inserts, narrow) });
+        let width = width_of(flags);
+        let source = match width {
+            None => source.to_vec(),
+            Some(_) => without_breaks(source),
+        };
+        let text = unsafe { expand(&source, arguments, inserts, narrow) };
+        return Some(match width {
+            Some(width) if width != usize::MAX => in_lines(&text, width),
+            _ => text,
+        });
     }
     let Some(text) = message(code) else {
         fail(error::MESSAGE_NOT_FOUND);

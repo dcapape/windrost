@@ -35,8 +35,7 @@ behind them, and say so with the error that Windows gives in that case:
 - Sound, video and graphics: `dcomp`, `dxva2`, `msacm32`, `msvfw32`, `avifil32` and `avicap32`
   (cameras).
 - Network: `wldap32`, `httpapi`, `fwpuclnt`, `ndfapi` and `nci`.
-- Services: `tdh` (the format of ETW events), `cldapi` (files in the cloud), `ktmw32` (transactions),
-  `rstrtmgr`, `dbgeng` and `sas`.
+- Services: `tdh` (the format of ETW events), `cldapi` (files in the cloud), `rstrtmgr`, `dbgeng` and `sas`.
 - Windows that windrost does not draw yet: `credui` (asking for a password), `cryptui` (certificates)
   and `oledlg` (inserting objects).
 
@@ -45,14 +44,20 @@ behind them, and say so with the error that Windows gives in that case:
 ### System
 
 **`advapi32`**
-- There is no credential store (`CredWriteW` fails). ETW events are accepted, but nothing listens to
-  them. The [event log](#system-limitations) is there, with its functions of before and since Windows Vista.
+- There is no credential store (`CredWriteW` fails). ETW traces work between programs, with
+  [limits](ntdll.md#traces). The [event log](#system-limitations) is there, with its functions of before and since Windows Vista.
 - Services and permissions work, with the limits in [System limitations](#system-limitations).
 - `NotifyServiceStatusChange` fails, and so do the functions for whole trees
-  (`TreeSetNamedSecurityInfo`). There are no privileges: `AdjustTokenPrivileges` says that none was given.
+  (`TreeSetNamedSecurityInfo`).
+- Privileges are those that Windows gives to each integrity level, and can be turned on, off and
+  removed. Many operations do not ask for theirs yet.
 - The old cryptography functions (`Crypt*`) provide hashes and random numbers, but no keys.
-- Loading or saving part of the registry as a file (`RegLoadKeyW`, `RegSaveKeyW`) and
-  `InitiateShutdownW` fail with a missing-privilege error.
+- Transactions (`ktmw32` and `RegCreateKeyTransactedW`) work in the registry, but not in files: `CreateFileTransactedW`
+  and the like are not supported. See [`ntdll`](ntdll.md#transactions).
+- Parts of the registry are saved, restored and loaded as files in the format of Windows
+  (`RegSaveKeyW`, `RegRestoreKeyW`, `RegLoadKeyW`). A file that Windows left half written, whose last
+  changes are in its `.LOG1` and `.LOG2`, is rejected.
+- `InitiateShutdownW` fails with a missing-privilege error.
 - `CreateRestrictedToken` only accepts `LUA_TOKEN`, which gives a medium integrity token. It fails
   when asked to disable or restrict identifiers: windrost cannot enforce that, and claiming otherwise
   would be misleading.
@@ -767,7 +772,8 @@ with the real ones, on Linux and with Wine, and tested in windrost.
 - The files are **not** in the format of Windows (`.evtx`), and those of Windows cannot be opened. `wevtutil epl`
   writes them as XML, and `BackupEventLog`, as `.evt`.
 - windrost writes in it when it is turned on and off, what happens to the services and to the tasks, and when a
-  log is cleared. Almost nothing else does: the log of security has no logons or audits.
+  log is cleared. In the log of security there are only the audits that services with that privilege ask for with
+  `AccessCheckAndAuditAlarm` and the like: there are no logons, and opening a file or a key is not noted.
 - The events of a manifest have no text of their own, the logs of other computers cannot be read, and there is no
   window (`eventvwr`).
 

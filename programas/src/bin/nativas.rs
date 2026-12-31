@@ -5,11 +5,23 @@
 #![no_std]
 #![no_main]
 
+extern crate alloc;
+
+use alloc::boxed::Box;
+use alloc::string::String;
+use alloc::vec::Vec;
+use alloc::{format, vec};
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use programas::{Text, say, w};
 
 programas::comun::crt!();
+
+#[global_allocator]
+static ALLOCATOR: programas::comun::user::ProcessHeap = programas::comun::user::ProcessHeap;
+
+// `alloc` mentions this symbol, although here a panic terminates the program.
+core::arch::global_asm!(".globl _Unwind_Resume", "_Unwind_Resume:", "ud2");
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -60,7 +72,7 @@ const UNPUBLISHED: &str = "
     NtAlertResumeThread NtAlertThread NtAlertThreadByThreadId NtAllocateUuids NtApphelpCacheControl
     NtAreMappedFilesTheSame NtCallbackReturn NtCompareObjects NtCompareTokens NtCompleteConnectPort
     NtContinueEx NtConvertBetweenAuxiliaryCounterAndPerformanceCounter NtCreateDebugObject
-    NtCreateKeyedEvent NtCreateLowBoxToken NtCreateMailslotFile NtCreatePort NtCreateProcessEx
+    NtCreateKeyedEvent NtCreateLowBoxToken NtCreateMailslotFile NtCreatePort NtCreateProcess NtCreateProcessEx
     NtCreateThread NtCreateUserProcess NtDebugActiveProcess NtDebugContinue NtDeleteAtom NtFindAtom
     NtFlushInstructionCache NtFlushProcessWriteBuffers NtGetCurrentProcessorNumber
     NtGetNlsSectionPtr NtGetTickCount NtGetWriteWatch NtImpersonateClientOfPort NtInitializeNlsFiles
@@ -71,7 +83,8 @@ const UNPUBLISHED: &str = "
     NtQueryLicenseValue NtQuerySystemEnvironmentValue NtQuerySystemEnvironmentValueEx
     NtQuerySystemInformationEx NtQueueApcThreadEx NtQueueApcThreadEx2 NtRaiseHardError
     NtReadFileScatter NtReadRequestData NtRegisterThreadTerminatePort NtReleaseKeyedEvent
-    NtRemoveIoCompletion NtRemoveProcessDebug NtReplaceKey NtReplyPort NtReplyWaitReceivePort
+    NtRemoveIoCompletion NtRemoveProcessDebug NtReplaceKey NtAllocateUserPhysicalPages NtFreeUserPhysicalPages
+    NtMapUserPhysicalPages NtRequestPort NtReplyPort NtReplyWaitReceivePort
     NtReplyWaitReceivePortEx NtRequestWaitReplyPort NtResetWriteWatch NtSetContextThread
     NtSetDebugFilterState NtSetDefaultLocale NtSetDefaultUILanguage NtSetEventBoostPriority
     NtSetInformationDebugObject NtSetInformationObject NtSetIntervalProfile NtSetLdtEntries
@@ -369,6 +382,33 @@ macro_rules! check {
         }
     }};
 }
+
+#[path = "nativas/confined.rs"]
+mod confined;
+#[path = "nativas/deals.rs"]
+mod deals;
+#[path = "nativas/debugger.rs"]
+mod debugger;
+#[path = "nativas/firmware.rs"]
+mod firmware;
+#[path = "nativas/hives.rs"]
+mod hives;
+#[path = "nativas/memory.rs"]
+mod memory;
+#[path = "nativas/names.rs"]
+mod names;
+#[path = "nativas/odds.rs"]
+mod odds;
+#[path = "nativas/ports.rs"]
+mod ports;
+#[path = "nativas/rights.rs"]
+mod rights;
+#[path = "nativas/slots.rs"]
+mod slots;
+#[path = "nativas/state.rs"]
+mod state;
+#[path = "nativas/traces.rs"]
+mod traces;
 
 fn at<T: ?Sized>(value: &mut T) -> u64 {
     (&raw mut *value).cast::<u8>() as u64
@@ -1517,10 +1557,6 @@ fn system() {
     call!(RtlRunOnceInitialize, at(&mut once));
     check!(once, 0);
     check!(number!(vDbgPrintEx, 0, 0, c"x".as_ptr(), 0), 0);
-    check!(
-        number!(NtCreateTransactionManager, 0, 0, 0, 0, 0, 0),
-        0xC000_00BB
-    );
     check!(number!(NtMakePermanentObject, 0), 0xC000_0061);
 }
 
@@ -2056,8 +2092,8 @@ fn others() {
     let table = call!(RtlLookupFunctionTable, code, at(&mut base), at(&mut size));
     check!(table > base && size > 0 && size.is_multiple_of(12), true);
     check!(number!(RtlWow64EnableFsRedirection, 0), 0xC000_0002);
-    check!(number!(NtSetContextThread, 0, 0), 0xC000_00BB);
-    check!(number!(ZwLoadKey, 0, 0), 0xC000_0061);
+    check!(number!(NtAlertThread, 0), 0xC000_0008);
+    check!(number!(ZwLoadKey, 0, 0), INVALID_PARAMETER);
 }
 
 fn registry() {
@@ -3107,6 +3143,22 @@ extern "system" fn inicio() -> ! {
         // SAFETY: it has no requirements.
         unsafe { ExitProcess(CHILD) };
     }
+    if asks("depurado") {
+        debugger::be_debugged();
+    }
+    if asks("cliente") {
+        // SAFETY: it uses nothing that it is given.
+        let code = unsafe { ports::client(0) };
+        // SAFETY: it has no requirements.
+        unsafe { ExitProcess(code + WRONG.load(Relaxed)) };
+    }
+    if asks("confinado") {
+        // SAFETY: it has no requirements.
+        unsafe { ExitProcess(confined::child()) };
+    }
+    if asks("espera") {
+        debugger::wait_forever();
+    }
     let mut count = 0;
     for name in NAMES
         .split_ascii_whitespace()
@@ -3119,7 +3171,7 @@ extern "system" fn inicio() -> ! {
         }
     }
     say!("{count} funciones");
-    let tests: [(&str, fn()); 24] = [
+    let tests: [(&str, fn()); 59] = [
         ("mapas de bits", bitmaps),
         ("textos", texts),
         ("fechas", dates),
@@ -3144,6 +3196,41 @@ extern "system" fn inicio() -> ! {
         ("rojos y negros", red_and_black),
         ("citas", waits),
         ("últimas", last),
+        ("estados", state::queries),
+        ("bloqueos", state::kept),
+        ("páginas", state::pages),
+        ("privilegios", rights::privileges),
+        ("derechos", rights::others),
+        ("nombres", names::folders),
+        ("espacios de nombres", names::namespaces),
+        ("reservas", names::reserves),
+        ("montículos", memory::heaps),
+        ("notas de los bloques", memory::notes),
+        ("textos y seguimiento", memory::vectors),
+        ("flujos", memory::streams),
+        ("tabla de recursos", memory::resources),
+        ("cerrojos", memory::locks),
+        ("buzones", slots::all),
+        ("puertos", ports::lpc),
+        ("energía", odds::power),
+        ("atributos extendidos", odds::extended),
+        ("páginas repartidas", memory::physical),
+        ("tablas de letras", odds::tables),
+        ("contextos de activación", odds::contexts),
+        ("avisos de error", odds::hard_errors),
+        ("variables del firmware", firmware::variables),
+        ("medidas", odds::profiles),
+        ("confinamiento", confined::tokens),
+        ("trazas", traces::traces),
+        ("transacciones", deals::transactions),
+        ("participantes", deals::participants),
+        ("puertos ALPC", ports::alpc),
+        ("copias para csrss", ports::captures),
+        ("otros hilos", debugger::threads),
+        ("depurar", debugger::whole),
+        ("procesos sin hilos", debugger::empty),
+        ("lo que tiene otro programa", debugger::inspection),
+        ("depurar uno que ya estaba", debugger::running),
     ];
     for (name, test) in tests {
         let before = WRONG.load(Relaxed);
@@ -3155,6 +3242,10 @@ extern "system" fn inicio() -> ! {
         let before = WRONG.load(Relaxed);
         registry();
         wrapped_registry();
+        deals::registry();
+        hives::all();
+        names::of_administrators();
+        confined::profiles();
         say!("registro: {} mal", WRONG.load(Relaxed) - before);
     }
     // SAFETY: it has no requirements.

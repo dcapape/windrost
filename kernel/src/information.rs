@@ -43,6 +43,12 @@ pub fn system(class: u32, at: u64) -> Result<Vec<u8>, Status> {
             all.iter().flat_map(bytes_of).copied().collect()
         }
         system::PAGE_FILE => page_file(at),
+        system::TIME_ADJUSTMENT => {
+            let rate = time::rate();
+            let is_right = u32::from(rate.is_none());
+            let rate = rate.unwrap_or(time::TICK);
+            bytes_of(&[rate, time::TICK, is_right]).to_vec()
+        }
         system::DISK => bytes_of(&fs::disk_usage()).to_vec(),
         system::CONNECTIONS => {
             let all = net::connections();
@@ -293,6 +299,15 @@ pub fn process(process: &Process, class: u32, at: u64) -> Result<Vec<u8>, Status
                 map.kinds[at] = kind;
             }
             bytes_of(&map).to_vec()
+        }
+        class_of::DEBUG_PORT => match process.debugger() {
+            Some(_) => u64::MAX.to_le_bytes().to_vec(),
+            None => 0u64.to_le_bytes().to_vec(),
+        },
+        class_of::DEBUG_FLAGS => {
+            let is_only_this =
+                process.debugger().is_some() && process.debugger_of_children().is_none();
+            (!is_only_this as u32).to_le_bytes().to_vec()
         }
         class_of::SESSION => SESSION.to_le_bytes().to_vec(),
         // There are no 32-bit programs.

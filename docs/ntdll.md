@@ -20,7 +20,6 @@ Each `Nt` function also has its `Zw` name, which is the same function and is not
 |---|---|---|
 | Not supported | `0xC00000BB` | `STATUS_NOT_SUPPORTED`. The usual one |
 | Not implemented | `0xC0000002` | `STATUS_NOT_IMPLEMENTED` |
-| Missing privilege | `0xC0000061` | `STATUS_PRIVILEGE_NOT_HELD`. What Windows gives to someone who is not allowed |
 | Name not found | `0xC0000034` | `STATUS_OBJECT_NAME_NOT_FOUND` |
 | Invalid request | `0xC0000010` | `STATUS_INVALID_DEVICE_REQUEST` |
 | Not found | `0xC0000225` | `STATUS_NOT_FOUND` |
@@ -31,145 +30,37 @@ Each `Nt` function also has its `Zw` name, which is the same function and is not
 
 | Functions | What really happens |
 |---|---|
-| `NtLockFile`, `NtUnlockFile` | Files are not locked in parts: two programs can write in the same place at once |
-| `NtLockVirtualMemory`, `NtUnlockVirtualMemory` | The memory is not kept from going to the page file |
 | `NtFlushInstructionCache` | Nothing is needed: x64 processors see the changes in the code |
-| `NtSetTimerResolution`, `NtQueryTimerResolution` | The resolution is always the same, and that is what they return |
-| `NtSetThreadExecutionState` | It does not keep the computer awake |
-| `DbgPrint`, `DbgPrintEx`, `vDbgPrintEx`, `vDbgPrintExWithPrefix`, `DbgQueryDebugFilterState` | The messages are for a debugger, and there is none |
-| `RtlSetHeapInformation`, `RtlLockHeap`, `RtlUnlockHeap`, `RtlValidateHeap` | The heap has no options, is not locked from outside and is always said to be valid |
-| `RtlCreateHeap`, `RtlDestroyHeap` | All heaps are the one of the process. Destroying one does not free the blocks left in it |
-| `RtlEncodePointer`, `RtlDecodePointer` | They return the pointer as it is, without hiding it |
-| `RtlZombifyActivationContext` | The context stays as it was |
-| `RtlSetCurrentTransaction` | There are no transactions: nothing is part of one |
-| `RtlDestroyQueryDebugBuffer` | There is never one to destroy |
 | `TpSetPoolMinThreads` | The threads are created when they are needed |
 | `WinSqmStartSession`, `WinSqmEndSession`, `WinSqmIncrementDWORD`, `WinSqmSetIfMaxDWORD`, `WinSqmSetDWORD`, `WinSqmIsOptedIn` | Usage data for Microsoft: it is not collected |
 
 ## They return an error
 
-### Messages between programs: LPC, ALPC and `csrss`
+### `csrss`
 
-Windows uses these ports inside. windrost has neither the ports nor the `csrss` process.
+windrost does not have the `csrss` process.
 
-- Not supported: `NtAcceptConnectPort`, `NtCompleteConnectPort`, `NtCreatePort`,
-  `NtImpersonateClientOfPort`, `NtListenPort`, `NtReadRequestData`, `NtRegisterThreadTerminatePort`,
-  `NtReplyPort`, `NtReplyWaitReceivePort`, `NtReplyWaitReceivePortEx`, `NtRequestWaitReplyPort`,
-  `NtWriteRequestData`, `NtAlpcAcceptConnectPort`, `NtAlpcCreatePort`, `NtAlpcDisconnectPort`,
-  `NtAlpcImpersonateClientOfPort`, `NtAlpcQueryInformation`, `NtAlpcSendWaitReceivePort`,
-  `CsrClientCallServer`, `CsrClientConnectToServer`, `CsrClientThreadConnect`,
+- Not supported: `CsrClientCallServer`, `CsrClientConnectToServer`, `CsrClientThreadConnect`,
   `CsrIdentifyAlertableThread`, `CsrNewThread` and `CsrSetPriorityClass`.
-- Name not found, because no port has that name: `NtConnectPort`, `NtSecureConnectPort` and
-  `NtAlpcConnectPort`.
-
-### Debuggers
-
-A program cannot debug another one. All of them are not supported.
-
-- `NtCreateDebugObject`, `NtDebugActiveProcess`, `NtDebugContinue`, `NtRemoveProcessDebug`,
-  `NtWaitForDebugEvent`, `NtSetInformationDebugObject`, `NtSetContextThread`.
-- `DbgUiConnectToDbg`, `DbgUiContinue`, `DbgUiDebugActiveProcess`, `DbgUiStopDebugging`,
-  `DbgUiWaitStateChange`.
-- `RtlQueryProcessDebugInformation`, `RtlQueryProcessBackTraceInformation`,
-  `RtlQueryProcessHeapInformation`, `RtlQueryProcessLockInformation`.
-
-### Transactions
-
-Neither files nor the registry have them. All of them are not supported.
-
-- Transactions: `NtCreateTransaction`, `NtOpenTransaction`, `NtCommitTransaction`,
-  `NtRollbackTransaction`, `NtQueryInformationTransaction`, `NtSetInformationTransaction`,
-  `NtEnumerateTransactionObject`.
-- Enlistments: `NtCreateEnlistment`, `NtOpenEnlistment`, `NtQueryInformationEnlistment`,
-  `NtSetInformationEnlistment`, `NtRecoverEnlistment`, `NtPrePrepareEnlistment`,
-  `NtPrepareEnlistment`, `NtCommitEnlistment`, `NtRollbackEnlistment`, `NtPrePrepareComplete`,
-  `NtPrepareComplete`, `NtCommitComplete`, `NtReadOnlyEnlistment`, `NtRollbackComplete`,
-  `NtSinglePhaseReject`.
-- Resource managers: `NtCreateResourceManager`, `NtOpenResourceManager`, `NtRecoverResourceManager`,
-  `NtGetNotificationResourceManager`, `NtQueryInformationResourceManager`,
-  `NtSetInformationResourceManager`, `NtRegisterProtocolAddressInformation`, `NtPropagationComplete`,
-  `NtPropagationFailed`.
-- Transaction managers: `NtCreateTransactionManager`, `NtOpenTransactionManager`,
-  `NtRenameTransactionManager`, `NtRollforwardTransactionManager`, `NtRecoverTransactionManager`,
-  `NtQueryInformationTransactionManager`, `NtSetInformationTransactionManager`.
-- In the registry: `NtCreateRegistryTransaction`, `NtOpenRegistryTransaction`,
-  `NtCommitRegistryTransaction`, `NtRollbackRegistryTransaction`, `NtCreateKeyTransacted`,
-  `NtOpenKeyTransacted`, `NtOpenKeyTransactedEx`.
-- Changes to the registry that are all made or none: `RtlInitializeRXact`, `RtlStartRXact`,
-  `RtlAbortRXact`, `RtlAddActionToRXact`, `RtlAddAttributeActionToRXact`, `RtlApplyRXact`,
-  `RtlApplyRXactNoFlush`.
-
-### Privileges and security
-
-- Missing privilege:
-  - The registry as a file: `NtLoadKey`, `NtLoadKey2`, `NtLoadKeyEx`, `NtUnloadKey`, `NtReplaceKey`,
-    `NtSaveKey`, `NtSaveKeyEx`, `NtRestoreKey`.
-  - The security log: `NtAccessCheckAndAuditAlarm`, `NtAccessCheckByTypeAndAuditAlarm`,
-    `NtAccessCheckByTypeResultListAndAuditAlarm`,
-    `NtAccessCheckByTypeResultListAndAuditAlarmByHandle`, `NtOpenObjectAuditAlarm`,
-    `NtCloseObjectAuditAlarm`, `NtDeleteObjectAuditAlarm`, `NtPrivilegeObjectAuditAlarm`,
-    `NtPrivilegedServiceAuditAlarm`.
-  - The system: `NtSetSystemInformation`, `NtSystemDebugControl`, `NtSetDebugFilterState`,
-    `DbgSetDebugFilterState`, `NtMakePermanentObject`, `NtSetDefaultLocale`,
-    `NtSetDefaultUILanguage`.
-  - Asking for a privilege: `RtlAcquirePrivilege`, `RtlAdjustPrivilege`. `RtlReleasePrivilege` has
-    nothing to release.
-- Not supported: `NtCreateToken`, `NtCreateLowBoxToken`, `NtDuplicateToken`, `NtPrivilegeCheck`,
-  `NtQuerySecurityAttributesToken`, `RtlDeriveCapabilitySidsFromName`, `RtlIsUntrustedObject`,
-  `RtlConvertUiListToApiList`, `RtlCreateAndSetSD`, `RtlCreateUserSecurityObject`,
-  `RtlNewInstanceSecurityObject`, `RtlNewSecurityGrantedAccess`.
-
-### Kernel objects
-
-- Not supported:
-  - Folders of objects and links between them: `NtCreateDirectoryObject`, `NtQueryDirectoryObject`,
-    `NtCreateSymbolicLinkObject`, `NtQuerySymbolicLinkObject`, `NtOpenPrivateNamespace`.
-  - The state of an object: `NtQueryEvent`, `NtQueryMutant`, `NtQuerySemaphore`, `NtQueryTimer`,
-    `NtQuerySection`.
-  - Going through processes and threads: `NtGetNextProcess`, `NtGetNextThread`.
-  - Reserves for completion ports: `NtAllocateReserveObject`, `NtSetIoCompletionEx`,
-    `NtWorkerFactoryWorkerReady`.
-  - Mailslots: `NtCreateMailslotFile`.
-- Name not found: `NtOpenDirectoryObject`, `NtOpenSymbolicLinkObject`, `NtOpenKeyedEvent` (keyed
-  events have no name).
-- `NtQueryObject` returns `STATUS_INVALID_INFO_CLASS`: it does not report anything yet.
 
 ### Processes and threads
 
 All of them are not supported.
 
-- `NtCreateProcessEx` and `NtCreateThread`, those from before `NtCreateUserProcess` and
-  `NtCreateThreadEx`, which do work.
-- `NtAlertThread`, `NtSetLdtEntries`, `RtlRemoteCall`.
-- `RtlpWaitForCriticalSection` and `RtlpUnWaitCriticalSection`, which are halves of a lock. The whole
-  one works.
+- `NtSetLdtEntries`.
 
 ### Memory and heap
 
 All of them are not supported.
 
-- Which pages have been written: `NtGetWriteWatch`, `NtResetWriteWatch`.
-- `NtMapUserPhysicalPagesScatter`, `NtManagePartition`, `RtlRegisterSecureMemoryCacheCallback`.
-- `RtlExtendHeap`, `RtlUsageHeap`, `RtlWalkHeap`, `RtlZeroHeap`.
-- Memory that is not erased on shutdown: `RtlGetNonVolatileToken`, `RtlFreeNonVolatileToken`,
-  `RtlFillNonVolatileMemory`, `RtlWriteNonVolatileMemory`, `RtlFlushNonVolatileMemory`,
-  `RtlFlushNonVolatileMemoryRanges`, `RtlDrainNonVolatileFlush`.
+- `NtManagePartition`.
+- Memory that is not erased on shutdown: `RtlGetNonVolatileToken`, because no memory here is of that
+  kind, and `RtlFreeNonVolatileToken`. The others do write to memory what is in the caches.
 
 ### Files
 
-- Extended attributes, which no file has: `NtQueryEaFile`, `NtSetEaFile`
-  (`0xC000004F`, `STATUS_EAS_NOT_SUPPORTED`).
-- Invalid request: `NtQueryQuotaInformationFile`, `NtSetQuotaInformationFile`,
-  `NtSetVolumeInformationFile`.
-- Not supported: `NtReadFileScatter`, `NtWriteFileGather`.
-- Memory streams, with the error of COM (`0x80004001`, `E_NOTIMPL`):
-  `RtlQueryInterfaceMemoryStream`, `RtlReadMemoryStream`, `RtlReadOutOfProcessMemoryStream`,
-  `RtlRevertMemoryStream`, `RtlWriteMemoryStream`.
-
-### Registry
-
-Not supported: `NtNotifyChangeMultipleKeys`, `NtSetInformationKey`, `RtlQueryRegistryValues` and
-`RtlQueryRegistryValuesEx`.
+- Invalid request, as in any volume without disk quotas: `NtQueryQuotaInformationFile`,
+  `NtSetQuotaInformationFile`.
 
 ### 32-bit programs
 
@@ -185,66 +76,142 @@ windrost only runs 64-bit programs.
 - Not supported:
   - Notices of changes in Windows (WNF): `NtQueryWnfStateData`, `NtUpdateWnfStateData`,
     `RtlSubscribeWnfStateChangeNotification`, `RtlUnsubscribeWnfStateChangeNotification`.
-  - Traces and measurements: `NtTraceControl`, `NtTraceEvent`, `NtSetIntervalProfile`,
-    `RtlRaiseCustomSystemEventTrigger`.
-  - The numbers that follow a request between services: `RtlInitializeCorrelationVector`,
-    `RtlExtendCorrelationVector`, `RtlIncrementCorrelationVector`, `RtlValidateCorrelationVector`.
-  - The language tables of Windows, which are not in files here: `NtGetNlsSectionPtr`,
-    `NtInitializeNlsFiles`, `RtlGetLocaleFileMappingAddress`.
-  - `NtPowerInformation`, `NtRaiseHardError`,
-    `NtConvertBetweenAuxiliaryCounterAndPerformanceCounter`.
-- The variables of the firmware. Not implemented: `NtQuerySystemEnvironmentValue`,
-  `NtQuerySystemEnvironmentValueEx`.
+  - `RtlRaiseCustomSystemEventTrigger`, which wakes the background tasks of Windows packages.
+  - The language tables of Windows, which are not in files here: `NtInitializeNlsFiles`, `RtlGetLocaleFileMappingAddress`.
+  - `NtConvertBetweenAuxiliaryCounterAndPerformanceCounter`.
+- Not implemented: `NtQuerySystemEnvironmentValue`, which is for the firmware of the computers with ARC.
 - Name not found: `NtQueryLicenseValue`. Not found: `NtApphelpCacheControl` (the compatibility
   database).
 - Not found, because the program does not come in a Windows package: `RtlQueryPackageIdentity`,
   `RtlQueryPackageIdentityEx`.
-- Traces for another program, which nobody collects. They return `ERROR_INVALID_HANDLE`:
-  `EtwLogTraceEvent`, `EtwTraceMessage`, `EtwTraceMessageVa`. `EtwGetTraceLoggerHandle` also fails.
 
 ### DLLs and resources
 
-- Not supported: `LdrEnumResources`, `LdrInitShimEngineDynamic`,
+- Not supported: `LdrInitShimEngineDynamic`,
   `LdrSetAppCompatDllRedirectionCallback`.
-- Not implemented: `LdrResSearchResource`. `LdrFindResource_U` does work.
 - `RtlQueryActivationContextApplicationSettings` always says that the setting is not there.
 
 ### Property sets and ranges
 
 Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumerateProperties`,
-`RtlFlushPropertySet`, `RtlPropertySetNameToGuid`, `RtlQueryProperties`, `RtlQueryPropertyNames`,
+`RtlFlushPropertySet`, `RtlQueryProperties`, `RtlQueryPropertyNames`,
 `RtlQueryPropertySet`, `RtlSetProperties`, `RtlSetPropertyClassId`, `RtlSetPropertyNames`,
-`RtlSetPropertySetClassId`, `RtlDeleteOwnersRanges`, `RtlDeleteRange` and `RtlFindRange`.
+`RtlSetPropertySetClassId`.
 
 ## They return nothing, or zero
 
 | Functions | Why |
 |---|---|
-| `CsrAllocateCaptureBuffer`, `CsrAllocateCapturePointer`, `CsrAllocateMessagePointer`, `CsrCaptureMessageBuffer`, `CsrCaptureMessageString`, `CsrCaptureTimeout`, `CsrFreeCaptureBuffer`, `CsrClientMaxMessage`, `CsrClientSendMessage`, `CsrpProcessCallbackRequest` | There is no `csrss` to send messages to |
+| `CsrAllocateCapturePointer`, `CsrClientMaxMessage`, `CsrClientSendMessage`, `CsrpProcessCallbackRequest` | There is no `csrss` to send messages to |
 | `RtlIsEcCode`, `RtlOpenCrossProcessEmulatorWorkConnection`, `RtlWow64PopAllCrossProcessWorkFromWorkList`, `RtlWow64PopCrossProcessWorkFromFreeList`, `RtlWow64PushCrossProcessWorkOntoFreeList`, `RtlWow64PushCrossProcessWorkOntoWorkList`, `RtlWow64RequestCrossProcessHeavyFlush`, `RtlWow64GetSharedInfoProcess` | No other processor is imitated |
-| `LdrLoadAlternateResourceModule`, `LdrUnloadAlternateResourceModule`, `LdrFlushAlternateResourceModules` | No module is loaded with the resources in another language |
-| `RtlSetUserValueHeap`, `RtlSetUserFlagsHeap`, `RtlGetUserInfoHeap`, `RtlCreateTagHeap`, `RtlQueryTagHeap`, `RtlCompactHeap`, `RtlProtectHeap` | The blocks of the heap have neither values, marks nor tags of the program |
-| `RtlSetCriticalSectionSpinCount` | The locks do not keep that number |
-| `RtlCreateQueryDebugBuffer`, `RtlDebugPrintTimes`, `RtlDumpResource`, `DbgPrompt` | There is no debugger |
+| `RtlDebugPrintTimes`, `DbgPrompt` | There is no debugger |
 | `RtlFreeActivationContextStack`, `RtlFreeThreadActivationContextStack`, `RtlResetRtlTranslations`, `RtlSetUnicodeCallouts`, `LdrSetDllManifestProber` | They return nothing, and here they have nothing to do |
-| `RtlReleaseMemoryStream`, `RtlFinalReleaseOutOfProcessMemoryStream` | The streams that they would count cannot be created |
-| `RtlGuidToPropertySetName` | There are no property sets |
-| `RtlGetCurrentTransaction` | There are no transactions |
-| `EtwGetTraceEnableLevel` | Nobody listens to the traces |
 | `RtlGetReturnAddressHijackTarget`, `RtlNormalizeSecurityDescriptor` | There is nothing to return or to change |
 
 `RtlOsDeploymentState` always returns 1, a standard installation.
 
 ## They work in part
 
-- **Keyed events** (`NtWaitForKeyedEvent`, `NtReleaseKeyedEvent`) only work inside one program.
-- **Threads in another program** cannot be created yet, so `DbgUiIssueRemoteBreakin` fails.
-- **`RtlFormatMessage`** accepts neither a line width nor ANSI arguments.
+- **`NtQueryObject`** does not count how much each type is used, nor how many handles a key has.
+- **Extended attributes** (`NtQueryEaFile`, `NtSetEaFile`) are only kept by NTFS: in FAT32 and in the
+  folders of another computer the answer is `STATUS_EAS_NOT_SUPPORTED`. The lists of files do not say
+  how much they take.
+- **`NtSetVolumeInformationFile`** only changes the name of the volume.
+- **`NtCreateProcess`** and **`NtCreateProcessEx`** need a program: they cannot copy the process that
+  calls them (`fork`), and then they are not supported.
+- **`NtSetSystemInformation`** changes the time and how fast it goes. For the disk cache, the priority of
+  the program in front and the lists of memory it asks for the privilege, and then says that it is not
+  supported.
+- **`NtSystemDebugControl`** always says that the machine did not start with a debugger.
+- **`NtSetDefaultLocale`** changes the formats of the user. Those of the system are the ones of the
+  installation.
+- **`NtWorkerFactoryWorkerReady`** never finds the object that it needs: `ntdll` makes the threads of the
+  pool, and there is no function to create one.
+- **`DbgPrint`** and the like only write when the program is being debugged.
+- **`NtCreateDebugObject`** and the debuggers do not get where the debug information of a DLL is. When a
+  program that starts suspended is debugged, it is announced before it is resumed.
+- **`RtlQueryProcessDebugInformation`** gives the modules, the heaps and their blocks. The lists of tags,
+  back traces and critical sections are empty.
+- **`NtLoadKeyEx`** only hangs files that are written back later, and for every program.
+- **`NtSetInformationKey`** only changes the date.
+- **Profiles** (`NtCreateProfile` and the like) only count time, a hundred times a second at most, and
+  only of programs. The counters reach the memory of the program when it is stopped.
 - **`NtCompareTokens`** compares the user, the groups and the integrity level, which is all that they
   have here.
 - **`NtCallbackReturn`** always says that there is no call to return from: the kernel does not call
   `user32`.
-- **Events of ETW** (`EtwEventWrite` and the like) are accepted, but nothing listens to them.
+- **Memory streams** (`RtlInitMemoryStream` and the like) can only be read, and have the form that public
+  headers give, because Microsoft does not document them.
+- **ALPC ports**: messages carry data and, when they arrive, the context of the client. Sections, handles
+  and security do not travel in their attributes, and `NtAlpcConnectPort` always has to wait for the
+  answer (`ALPC_MSGFLG_SYNC_REQUEST`). `NtAlpcQueryInformation` only knows the basic class. What Microsoft
+  does not document of them has not been compared with Windows.
+- **`NtPowerInformation`** knows the processors, the battery, what the machine can do and what is asked of
+  it. The computer never sleeps, so `NtSetThreadExecutionState` only keeps what each thread asks for.
+- **The resolution of the timers** is always one millisecond: `NtSetTimerResolution` does not change it.
+- **`NtRaiseHardError`** shows the message and waits for the answer, but does not stop the computer
+  (`OptionShutdownSystem`).
+- **`NtGetNlsSectionPtr`** gives the tables of the code pages and of capital letters, which are made when
+  they are asked for. Those for sorting and normalizing are not described anywhere.
+- **Mailslots** (`NtCreateMailslotFile`) only take messages of this computer: neither `\\*\mailslot` nor
+  another computer.
+- **Several heaps**: `RtlCreateHeap` ignores the routine that asks for more memory. `RtlWalkHeap` does
+  not say how much could be added to each region.
+- **`LdrLoadAlternateResourceModule`** loads the first file `.mui` in the languages of the user.
+
+### Variables of the firmware
+
+`NtQuerySystemEnvironmentValueEx`, `NtSetSystemEnvironmentValueEx` and
+`NtEnumerateSystemEnvironmentValuesEx` ask the firmware when it is UEFI. With a BIOS they are not
+implemented, as in Windows. They need the privilege `SeSystemEnvironmentPrivilege`.
+
+### Confined programs
+
+`NtCreateLowBoxToken` makes the credentials of an app container, and `CreateProcessW` opens programs in one
+(`PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES`). The kernel confines them, besides what their low
+integrity already does:
+
+- Files: only what has a rule for the package, for one of its capabilities or for all the packages. The
+  folders of the system have one to read and run. They reach no other drive and no shared folder.
+- Objects with a name are their own, and so are pipes, which have to start with `LOCAL\`. They cannot
+  open other processes nor use mailslots.
+- Network: `internetClient`, `internetClientServer` and `privateNetworkClientServer` decide where they can
+  connect, and they never reach this computer. Any of the first two also lets them ask for names in the
+  local network.
+
+What is different from Windows: the registry can still be read whole, because each program reads its files,
+and cannot be written, so there is no place in it for each package (`GetAppContainerRegistryLocation`).
+Windows and the clipboard are only protected by the integrity level.
+
+### Traces
+
+A program can start a session, listen to others that register as providers, and read what they emit from
+a file or while it arrives (`StartTraceW`, `EnableTraceEx2`, `ProcessTrace`…). What is different from
+Windows:
+
+- The files `.etl` have a format of their own, because that of Windows is not documented. The tools of
+  Windows do not read them, and those of Windows are not read here.
+- The system itself emits nothing: there is no `NT Kernel Logger`. Private sessions do not exist either.
+- Events are given as they were emitted. What says what each one means (`tdh`) is not read.
+- `NtTraceControl` only creates the identifier of an activity, and `NtTraceEvent` only takes the old
+  events, with their header. The rest is not documented.
+- `EventWriteEx` ignores the filter of sessions.
+
+### Transactions
+
+Those of the kernel work: transactions, transaction managers, resource managers and enlistments, with
+their notifications. In the registry, what is changed through the keys of a transaction is written all
+at once when it is committed. What is different from Windows:
+
+- There are no log files. Transaction managers and resource managers have to be volatile, and nothing
+  is left to recover after turning the computer off.
+- The disk does not take part. With a transaction in the thread (`RtlSetCurrentTransaction`), files can
+  only be opened to read them: anything else is not supported.
+- In the registry, nothing is locked. If someone from outside changes the same thing, it is known when
+  the transaction is committed, which is then rolled back with `STATUS_TRANSACTIONAL_CONFLICT`.
+- Transactions are not sent to other computers: `NtPropagationComplete` and `NtPropagationFailed` say
+  that nobody has asked for it.
+- `NtGetNotificationResourceManager` cannot be asynchronous. A completion port does work.
 
 ## They are not exported
 

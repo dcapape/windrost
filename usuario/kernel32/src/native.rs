@@ -2,7 +2,7 @@
 
 use comun::nt::{
     ClientId, CompletionPacket, Context, ExceptionRecord, IoStatus, NewProcess, ObjectAttributes,
-    Peb, ProcessParameters, Status, UnicodeString,
+    Peb, ProcessParameters, StateChange, Status, UnicodeString,
 };
 
 #[repr(C)]
@@ -12,8 +12,30 @@ pub struct AnsiString {
     pub buffer: *const u8,
 }
 
+/// `RTL_HEAP_WALK_ENTRY`.
+#[repr(C)]
+pub struct HeapWalkEntry {
+    pub data: u64,
+    pub size: u64,
+    pub overhead: u8,
+    pub region: u8,
+    pub flags: u16,
+    pub sizes: [u32; 2],
+    pub limits: [u64; 2],
+}
+
 #[link(name = "ntdll")]
 unsafe extern "system" {
+    pub fn RtlGetCurrentTransaction() -> u64;
+    pub fn RtlSetCurrentTransaction(transaction: u64) -> u8;
+    pub fn NtTransactionControl(
+        operation: u32,
+        object: u64,
+        a: u64,
+        b: u64,
+        c: u64,
+        d: u64,
+    ) -> Status;
     pub fn NtTerminateProcess(process: u64, status: u32) -> Status;
     pub fn NtWriteFile(
         file: u64,
@@ -208,6 +230,60 @@ unsafe extern "system" {
         length: u64,
         written: *mut u64,
     ) -> Status;
+    pub fn NtLockVirtualMemory(process: u64, base: *mut u64, size: *mut u64, list: u32) -> Status;
+    pub fn NtUnlockVirtualMemory(process: u64, base: *mut u64, size: *mut u64, list: u32)
+    -> Status;
+    pub fn NtGetWriteWatch(
+        process: u64,
+        flags: u32,
+        base: u64,
+        size: u64,
+        pages: *mut u64,
+        count: *mut u64,
+        page: *mut u32,
+    ) -> Status;
+    pub fn NtResetWriteWatch(process: u64, base: u64, size: u64) -> Status;
+    pub fn NtReadFileScatter(
+        file: u64,
+        event: u64,
+        routine: u64,
+        context: u64,
+        io: *mut IoStatus,
+        pages: *const u64,
+        length: u32,
+        offset: *const i64,
+        key: *const u32,
+    ) -> Status;
+    pub fn NtWriteFileGather(
+        file: u64,
+        event: u64,
+        routine: u64,
+        context: u64,
+        io: *mut IoStatus,
+        pages: *const u64,
+        length: u32,
+        offset: *const i64,
+        key: *const u32,
+    ) -> Status;
+    pub fn NtLockFile(
+        file: u64,
+        event: u64,
+        routine: u64,
+        context: u64,
+        io: *mut IoStatus,
+        start: *const i64,
+        length: *const i64,
+        key: u32,
+        fail_now: u8,
+        exclusive: u8,
+    ) -> Status;
+    pub fn NtUnlockFile(
+        file: u64,
+        io: *mut IoStatus,
+        start: *const i64,
+        length: *const i64,
+        key: u32,
+    ) -> Status;
     pub fn NtFlushBuffersFile(file: u64, io_status: *mut IoStatus) -> Status;
     pub fn NtWaitForSingleObject(object: u64, alertable: u8, timeout: *const i64) -> Status;
     pub fn NtWaitForMultipleObjects(
@@ -286,6 +362,21 @@ unsafe extern "system" {
     ) -> Status;
     pub fn NtTokenControl(operation: u32, object: u64, a: u64, b: u64) -> Status;
     pub fn NtCompareObjects(first: u64, second: u64) -> Status;
+    pub fn NtSetVolumeInformationFile(
+        file: u64,
+        io: *mut IoStatus,
+        buffer: *const u8,
+        length: u32,
+        class: u32,
+    ) -> Status;
+    pub fn NtAllocateUserPhysicalPages(process: u64, count: *mut u64, numbers: *mut u64) -> Status;
+    pub fn NtFreeUserPhysicalPages(process: u64, count: *mut u64, numbers: *mut u64) -> Status;
+    pub fn NtMapUserPhysicalPages(address: u64, count: u64, numbers: *mut u64) -> Status;
+    pub fn NtMapUserPhysicalPagesScatter(
+        addresses: *const u64,
+        count: u64,
+        numbers: *mut u64,
+    ) -> Status;
     pub fn NtSecurityControl(
         operation: u32,
         object: u64,
@@ -355,6 +446,27 @@ unsafe extern "system" {
         attributes: *const ObjectAttributes,
         threads: u32,
     ) -> Status;
+    pub fn NtCreatePrivateNamespace(
+        target: *mut u64,
+        access: u32,
+        attributes: *const ObjectAttributes,
+        boundary: u64,
+    ) -> Status;
+    pub fn NtOpenPrivateNamespace(
+        target: *mut u64,
+        access: u32,
+        attributes: *const ObjectAttributes,
+        boundary: u64,
+    ) -> Status;
+    pub fn NtDeletePrivateNamespace(namespace: u64) -> Status;
+    pub fn RtlCreateBoundaryDescriptor(name: *const UnicodeString, flags: u32) -> u64;
+    pub fn RtlDeleteBoundaryDescriptor(descriptor: u64);
+    pub fn RtlAddSIDToBoundaryDescriptor(descriptor: *mut u64, sid: *const u8) -> Status;
+    pub fn RtlAddIntegrityLabelToBoundaryDescriptor(
+        descriptor: *mut u64,
+        label: *const u8,
+    ) -> Status;
+    pub fn NtSetSystemInformation(class: u32, data: *const u8, size: u32) -> Status;
     pub fn NtSetIoCompletion(
         port: u64,
         key: u64,
@@ -381,6 +493,11 @@ unsafe extern "system" {
 
     // Only `ntdll` looks at the objects of these functions: here their address is enough.
     pub fn RtlInitializeCriticalSection(section: u64) -> Status;
+    pub fn RtlInitializeCriticalSectionAndSpinCount(section: u64, spins: u32) -> Status;
+    pub fn RtlSetCriticalSectionSpinCount(section: u64, count: u32) -> u32;
+    pub fn RtlRegisterSecureMemoryCacheCallback(callback: u64) -> Status;
+    pub fn RtlDeregisterSecureMemoryCacheCallback(callback: u64) -> Status;
+    pub fn RtlFlushSecureMemoryCache(start: u64, size: usize) -> u8;
     pub fn RtlEnterCriticalSection(section: u64) -> Status;
     pub fn RtlTryEnterCriticalSection(section: u64) -> u32;
     pub fn RtlLeaveCriticalSection(section: u64) -> Status;
@@ -440,6 +557,56 @@ unsafe extern "system" {
     pub fn RtlReAllocateHeap(heap: u64, flags: u32, block: *mut u8, size: usize) -> *mut u8;
     pub fn RtlFreeHeap(heap: u64, flags: u32, block: *mut u8) -> u8;
     pub fn RtlSizeHeap(heap: u64, flags: u32, block: *mut u8) -> usize;
+    pub fn RtlCreateHeap(
+        flags: u32,
+        base: usize,
+        reserve: usize,
+        commit: usize,
+        lock: u64,
+        parameters: u64,
+    ) -> u64;
+    pub fn RtlDestroyHeap(heap: u64) -> u64;
+    pub fn RtlSetHeapInformation(heap: u64, class: u32, data: *const u32, size: usize) -> Status;
+    pub fn RtlQueryHeapInformation(
+        heap: u64,
+        class: u32,
+        target: *mut u32,
+        size: usize,
+        needed: *mut usize,
+    ) -> Status;
+    pub fn RtlWalkHeap(heap: u64, entry: *mut HeapWalkEntry) -> Status;
+    pub fn RtlUsageHeap(heap: u64, flags: u32, target: *mut u64) -> Status;
+    pub fn RtlValidateHeap(heap: u64, flags: u32, block: u64) -> u8;
+    pub fn RtlCompactHeap(heap: u64, flags: u32) -> usize;
+    pub fn NtSetContextThread(thread: u64, context: *const Context) -> Status;
+    pub fn NtSetInformationDebugObject(
+        object: u64,
+        class: u32,
+        data: *const u32,
+        size: u32,
+        needed: *mut u32,
+    ) -> Status;
+    pub safe fn DbgUiConnectToDbg() -> Status;
+    pub safe fn DbgUiGetThreadDebugObject() -> u64;
+    pub fn DbgUiWaitStateChange(change: *mut StateChange, timeout: *const i64) -> Status;
+    pub fn DbgUiConvertStateChangeStructure(change: *const StateChange, event: *mut u64) -> Status;
+    pub fn DbgUiContinue(who: *const ClientId, answer: Status) -> Status;
+    pub fn DbgUiDebugActiveProcess(process: u64) -> Status;
+    pub fn DbgUiStopDebugging(process: u64) -> Status;
+    pub fn DbgUiIssueRemoteBreakin(process: u64) -> Status;
+    pub fn NtCreateMailslotFile(
+        handle: *mut u64,
+        access: u32,
+        attributes: *const ObjectAttributes,
+        io: *mut IoStatus,
+        options: u32,
+        capacity: u32,
+        largest: u32,
+        timeout: *const i64,
+    ) -> Status;
+    pub fn RtlLockHeap(heap: u64) -> u8;
+    pub fn RtlUnlockHeap(heap: u64) -> u8;
+    pub fn RtlGetProcessHeaps(room: u32, target: *mut u64) -> u32;
     pub fn RtlFreeUnicodeString(string: *mut UnicodeString);
     pub fn RtlDosPathNameToNtPathName_U(
         path: *const u16,

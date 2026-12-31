@@ -36,13 +36,14 @@
 //! Without files, the registry only has the factory contents: the fixed keys, the time zone and the
 //! Visual C++ package. The first write creates the first one.
 
+use super::transacted::Deal;
 use super::tree::{Change, Tree, VISUAL_C, Value, decode};
 use super::{SZ, broker, to_bytes, zone};
 use crate::file::{
     CreateDirectoryW, DeleteFileW, FlushFileBuffers, Handle, Request, open, query, set,
 };
 use crate::module::program_path;
-use crate::native::RtlNtStatusToDosError;
+use crate::native::{RtlGetCurrentTransaction, RtlNtStatusToDosError, RtlSetCurrentTransaction};
 use crate::overlapped::{Overlapped, ReadFile, WriteFile};
 use crate::security::{self, USER_TEXT};
 use crate::sync::{
@@ -50,6 +51,7 @@ use crate::sync::{
     WaitForSingleObject,
 };
 use crate::{FALSE, GetLastError, SetLastError, TRUE, time};
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::date::UNITS_PER_SECOND;
 use comun::keeper::REGISTRY_MUTEX;
@@ -103,6 +105,10 @@ pub struct Store {
     /// it does not need because what is halfway written does not match its checksum, and others
     /// write for it.
     only_reads: bool,
+    /// It is not the real one, but how a transaction sees it.
+    pub deal: Option<Arc<Deal>>,
+    /// The changes to add to the transaction.
+    pending: Vec<Change>,
 }
 
 static STORE: Lock<Store> = Lock::new(Store {
@@ -118,6 +124,8 @@ static STORE: Lock<Store> = Lock::new(Store {
     loaded: false,
     mutex: 0,
     only_reads: false,
+    deal: None,
+    pending: Vec::new(),
 });
 
 /// 64-bit FNV-1a, starting from another checksum.
@@ -410,8 +418,33 @@ impl Store {
         }
     }
 
+    /// The registry as a transaction sees it.
+    pub fn of_deal(tree: Tree, deal: Arc<Deal>) -> Self {
+        Self {
+            tree,
+            position: Position::default(),
+            loaded: true,
+            mutex: 0,
+            only_reads: true,
+            deal: Some(deal),
+            pending: Vec::new(),
+        }
+    }
+
+    pub fn take_pending(&mut self) -> Vec<Change> {
+        core::mem::take(&mut self.pending)
+    }
+
     /// Makes some changes and saves them. If they cannot be saved, they are not made.
     pub fn commit(&mut self, changes: Vec<Change>) -> Result {
+        if self.deal.is_some() {
+            let mut data = Vec::new();
+            changes.iter().for_each(|change| change.encode(&mut data));
+            let copy = decode(&data).ok_or(crate::error::INVALID_DATA)?;
+            copy.into_iter().for_each(|change| self.tree.apply(change));
+            self.pending.extend(changes);
+            return Ok(());
+        }
         if self.only_reads {
             broker::ask(self, &changes)?;
             // It has to have what has just been written.
@@ -511,6 +544,10 @@ impl Store {
 
     /// Waits until everything written is on disk.
     pub fn flush(&self) -> Result {
+        // What a transaction has changed is not even there yet.
+        if self.deal.is_some() {
+            return Ok(());
+        }
         if self.only_reads {
             return broker::ask(self, &[]);
         }
@@ -544,9 +581,15 @@ const WAIT_FAILED: u32 = u32::MAX;
 /// touch it.
 pub fn with<T>(action: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
     let mut store = STORE.lock();
+    // Its files are not part of the transaction of the thread.
+    // SAFETY: they only take a handle.
+    let transaction = unsafe { RtlGetCurrentTransaction() };
+    unsafe { RtlSetCurrentTransaction(0) };
     // These functions return the error, and do not change that of `GetLastError`.
     let before = GetLastError();
     let result = locked(&mut store, action);
+    // SAFETY: the same.
+    unsafe { RtlSetCurrentTransaction(transaction) };
     SetLastError(before);
     result
 }

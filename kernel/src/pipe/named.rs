@@ -127,10 +127,27 @@ fn check(creation: &Creation) -> Result<(), Status> {
     }
 }
 
+/// The name of a pipe for whoever asks for it. Those of a confined program, which start with
+/// `LOCAL\\`, are its own; the others cannot be reached from inside.
+fn own_name(name: &str) -> Result<String, Status> {
+    const OWN: &str = r"local\";
+    let name = name.to_lowercase();
+    let Some(container) = security::container() else {
+        return Ok(name);
+    };
+    if !name.starts_with(OWN) {
+        return Err(Status::ACCESS_DENIED);
+    }
+    let package = container.what().package().iter();
+    let package: String = package.map(|byte| alloc::format!("{byte:02x}")).collect();
+    // No name has a null.
+    Ok(alloc::format!("\0{package}\\{name}"))
+}
+
 /// Creates an instance of a named pipe.
 pub fn create(name: &str, creation: &Creation) -> Result<PipeEnd, Status> {
     check(creation)?;
-    let name = name.to_lowercase();
+    let name = own_name(name)?;
     // Whoever talks to one of these knows that the system is on the other side: for those that the kernel
     // opens, nothing less than them.
     if name.starts_with(keeper::PREFIX) {
@@ -187,7 +204,7 @@ pub fn anonymous(process: u64) -> Result<(PipeEnd, PipeEnd), Status> {
 
 /// Opens a named pipe as a client.
 pub fn open(name: &str, access: Access, disposition: u32, process: u64) -> Result<PipeEnd, Status> {
-    let name = name.to_lowercase();
+    let name = own_name(name)?;
     let family = NAMES.lock().get(&name).cloned();
     if family.is_none()
         && let Some(which) = keeper::SERVICES.iter().position(|one| one.0 == name)

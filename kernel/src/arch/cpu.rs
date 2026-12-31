@@ -77,6 +77,29 @@ pub fn halt() -> ! {
 }
 
 /// Address that caused the last page fault.
+/// Loads the debug registers of a program: its four addresses, what has happened and what is
+/// watched.
+pub fn set_debug_registers(new: &[u64; 6]) {
+    // SAFETY: they only watch addresses of the program, and first of all nothing is watched.
+    unsafe {
+        asm!("mov dr7, {}", in(reg) 0u64, options(nostack));
+        asm!("mov dr0, {}", "mov dr1, {}", "mov dr2, {}", "mov dr3, {}", "mov dr6, {}",
+            "mov dr7, {}", in(reg) new[0], in(reg) new[1], in(reg) new[2], in(reg) new[3],
+            in(reg) new[4], in(reg) new[5], options(nostack));
+    }
+}
+
+/// What has made a debug exception happen, which is then forgotten.
+pub fn take_debug_status() -> u64 {
+    let value;
+    // SAFETY: it changes nothing else.
+    unsafe {
+        asm!("mov {}, dr6", out(reg) value, options(nostack));
+        asm!("mov dr6, {}", in(reg) 0u64, options(nostack));
+    }
+    value
+}
+
 pub fn cr2() -> u64 {
     let value;
     // SAFETY: it only reads CR2.
@@ -259,21 +282,18 @@ impl FpuState {
         state
     }
 
-    /// Sets those of a `CONTEXT`, which may contain anything. If the AVX ones do not come with it,
-    /// they stay as they are.
-    pub fn load(legacy: [u8; 512], mxcsr: u32, extended: Option<&ExtendedRegisters>) {
-        let mut state = Self::new();
-        state.legacy = legacy;
-        // The reserved bits would make `fxrstor` and `xrstor` fault, and so would the rest of the
-        // header.
-        state.legacy[24..28].copy_from_slice(&(mxcsr & 0xFFBF).to_le_bytes());
-        match extended {
-            Some(extended) if has_avx() => {
-                state.extended.mask |= extended.mask & ExtendedRegisters::AVX;
-                state.extended.high = extended.high;
-                state.restore();
-            }
-            _ => state.restore_legacy(),
+    /// Changes what is given, which may contain anything.
+    pub fn set(&mut self, legacy: Option<([u8; 512], u32)>, extended: Option<&ExtendedRegisters>) {
+        if let Some((legacy, mxcsr)) = legacy {
+            self.legacy = legacy;
+            // The reserved bits would make `fxrstor` and `xrstor` fault, and so would the rest of
+            // the header.
+            self.legacy[24..28].copy_from_slice(&(mxcsr & 0xFFBF).to_le_bytes());
+            self.extended.mask |= Self::LEGACY as u64;
+        }
+        if let Some(extended) = extended.filter(|_| has_avx()) {
+            self.extended.mask |= extended.mask & ExtendedRegisters::AVX;
+            self.extended.high = extended.high;
         }
     }
 

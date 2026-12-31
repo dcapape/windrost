@@ -16,26 +16,39 @@ mod atoms;
 mod bitmap;
 mod clock;
 mod compress;
+mod debug;
+mod debugger;
 mod exception;
 mod extended;
+mod extra;
 mod file;
+mod firmware;
+mod hard_error;
 mod heap;
+mod hives;
 mod image;
+mod inspection;
 mod keys;
 mod links;
 mod loader;
 mod locks;
+mod lpc;
 mod misc;
 mod more;
 mod names;
+mod namespace;
 mod narrow;
+mod nls;
+mod objects;
 mod parse;
 mod path;
 mod pool;
 mod process;
+mod profile;
 mod redblack;
 mod resources;
 mod rest;
+mod rights;
 mod rtl;
 mod security;
 mod strings;
@@ -44,6 +57,7 @@ mod syscalls;
 mod system;
 mod tables;
 mod thread;
+mod transactions;
 mod unwind;
 mod variables;
 
@@ -123,7 +137,7 @@ macro_rules! zw {
 }
 
 zw! {
-    "AcceptConnectPort" "AccessCheck" "AccessCheckAndAuditAlarm" "AccessCheckByTypeAndAuditAlarm"
+"QueryDebugFilterState" "CreatePrivateNamespace" "DeletePrivateNamespace"     "AcceptConnectPort" "AccessCheck" "AccessCheckAndAuditAlarm" "AccessCheckByTypeAndAuditAlarm"
     "AccessCheckByTypeResultListAndAuditAlarm" "AccessCheckByTypeResultListAndAuditAlarmByHandle"
     "AddAtom" "AdjustGroupsToken" "AdjustPrivilegesToken" "AlertMultipleThreadByThreadId"
     "AlertResumeThread" "AlertThread" "AlertThreadByThreadId" "AllocateLocallyUniqueId"
@@ -139,7 +153,8 @@ zw! {
     "CreateDirectoryObject" "CreateEnlistment" "CreateEvent" "CreateFile" "CreateIoCompletion"
     "CreateJobObject" "CreateKey" "CreateKeyTransacted" "CreateKeyedEvent" "CreateLowBoxToken"
     "CreateMailslotFile" "CreateMutant" "CreateNamedPipeFile" "CreatePagingFile" "CreatePort"
-    "CreateProcessEx" "CreateRegistryTransaction" "CreateResourceManager" "CreateSection"
+    "CreateProcess" "CreateProcessEx" "CreateProfile" "CreateProfileEx" "QueryIntervalProfile" "StartProfile"
+    "StopProfile" "CreateRegistryTransaction" "CreateResourceManager" "CreateSection"
     "CreateSectionEx" "CreateSemaphore" "CreateSymbolicLinkObject" "CreateThread" "CreateThreadEx"
     "CreateTimer" "CreateToken" "CreateTransaction" "CreateTransactionManager" "CreateUserProcess"
     "CreateWaitCompletionPacket" "DebugActiveProcess" "DebugContinue" "DelayExecution" "DeleteAtom"
@@ -152,7 +167,8 @@ zw! {
     "GetTickCount" "GetWriteWatch" "ImpersonateAnonymousToken" "ImpersonateClientOfPort"
     "InitializeNlsFiles" "InitiatePowerAction" "IsProcessInJob" "ListenPort" "LoadDriver" "LoadKey"
     "LoadKey2" "LoadKeyEx" "LockFile" "LockVirtualMemory" "MakePermanentObject"
-    "MakeTemporaryObject" "ManagePartition" "MapUserPhysicalPagesScatter" "MapViewOfSection"
+    "MakeTemporaryObject" "ManagePartition" "AllocateUserPhysicalPages" "FreeUserPhysicalPages" "MapUserPhysicalPages"
+    "MapUserPhysicalPagesScatter" "MapViewOfSection"
     "MapViewOfSectionEx" "NotifyChangeDirectoryFile" "NotifyChangeKey" "NotifyChangeMultipleKeys"
     "OpenDirectoryObject" "OpenEnlistment" "OpenEvent" "OpenFile" "OpenIoCompletion" "OpenJobObject"
     "OpenKey" "OpenKeyEx" "OpenKeyTransacted" "OpenKeyTransactedEx" "OpenKeyedEvent" "OpenMutant"
@@ -172,7 +188,8 @@ zw! {
     "QueryIoCompletion" "QueryKey" "QueryLicenseValue" "QueryMultipleValueKey" "QueryMutant"
     "QueryObject" "QueryPerformanceCounter" "QueryQuotaInformationFile" "QuerySection"
     "QuerySecurityAttributesToken" "QuerySecurityObject" "QuerySemaphore" "QuerySymbolicLinkObject"
-    "QuerySystemEnvironmentValue" "QuerySystemEnvironmentValueEx" "QuerySystemInformation"
+    "QuerySystemEnvironmentValue" "QuerySystemEnvironmentValueEx" "SetSystemEnvironmentValueEx"
+    "EnumerateSystemEnvironmentValuesEx" "QuerySystemInformation"
     "QuerySystemInformationEx" "QuerySystemTime" "QueryTimer" "QueryTimerResolution" "QueryValueKey"
     "QueryVirtualMemory" "QueryVolumeInformationFile" "QueryWnfStateData" "QueueApcThread"
     "QueueApcThreadEx" "QueueApcThreadEx2" "RaiseException" "RaiseHardError" "ReadFile"
@@ -180,7 +197,7 @@ zw! {
     "RecoverResourceManager" "RecoverTransactionManager" "RegisterProtocolAddressInformation"
     "RegisterThreadTerminatePort" "ReleaseKeyedEvent" "ReleaseMutant" "ReleaseSemaphore"
     "RemoveIoCompletion" "RemoveIoCompletionEx" "RemoveProcessDebug" "RenameKey"
-    "RenameTransactionManager" "ReplaceKey" "ReplyPort" "ReplyWaitReceivePort"
+    "RenameTransactionManager" "ReplaceKey" "ReplyPort" "RequestPort" "ReplyWaitReceivePort"
     "ReplyWaitReceivePortEx" "RequestWaitReplyPort" "ResetEvent" "ResetWriteWatch" "RestoreKey"
     "ResumeProcess" "ResumeThread" "RollbackComplete" "RollbackEnlistment"
     "RollbackRegistryTransaction" "RollbackTransaction" "RollforwardTransactionManager" "SaveKey"

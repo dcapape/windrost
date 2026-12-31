@@ -4,12 +4,8 @@
 use crate::path::from_pointer;
 use crate::rtl::{RtlGetLastWin32Error, RtlSetLastWin32Error};
 use crate::strings::BUFFER_TOO_SMALL;
-use crate::syscalls::{
-    NtAllocateVirtualMemory, NtClose, NtCreateSection, NtDuplicateObject, NtSetTimer,
-};
+use crate::syscalls::{NtAllocateVirtualMemory, NtCreateSection, NtSetTimer};
 use comun::nt::{ObjectAttributes, Status};
-
-const THIS_PROCESS: u64 = u64::MAX;
 
 // --- Which Windows it is ---
 
@@ -214,29 +210,6 @@ pub unsafe extern "system" fn NtSetTimerEx(
             period,
             options.before,
         )
-    }
-}
-
-/// That its name disappears when the last one is closed, which is what always happens here.
-#[unsafe(no_mangle)]
-pub extern "system" fn NtMakeTemporaryObject(handle: u64) -> Status {
-    const SAME_ACCESS: u32 = 2;
-    let mut copy = 0;
-    // SAFETY: if the handle is not valid, the kernel rejects it.
-    unsafe {
-        let copied = NtDuplicateObject(
-            THIS_PROCESS,
-            handle,
-            THIS_PROCESS,
-            &mut copy,
-            0,
-            0,
-            SAME_ACCESS,
-        );
-        match copied.is_success() {
-            true => NtClose(copy),
-            false => copied,
-        }
     }
 }
 

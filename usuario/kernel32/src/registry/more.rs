@@ -1,5 +1,4 @@
-//! The registry functions that do in a single call what others do in several, and those that save
-//! and load parts of the registry as a file, which is not possible.
+//! The registry functions that do in a single call what others do in several.
 
 use super::*;
 use crate::environment::ExpandEnvironmentStringsW;
@@ -60,19 +59,6 @@ pub extern "system" fn RegDisablePredefinedCacheEx() -> u32 {
 pub extern "system" fn RegOverridePredefKey(_key: u64, _new: u64) -> u32 {
     error::NOT_SUPPORTED
 }
-
-/// It needs a privilege that nobody has, as in Windows without being an administrator.
-macro_rules! need_privilege {
-    ($($name:ident)*) => { $(
-        #[unsafe(no_mangle)]
-        pub extern "system" fn $name() -> u32 {
-            const PRIVILEGE_NOT_HELD: u32 = 1314;
-            PRIVILEGE_NOT_HELD
-        }
-    )* };
-}
-
-need_privilege! { RegLoadKeyW RegUnLoadKeyW RegSaveKeyW RegSaveKeyExW RegRestoreKeyW }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RegDeleteTreeA(key: u64, path: *const u8) -> u32 {
