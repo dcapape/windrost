@@ -1119,6 +1119,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         OLD_TASK_OBJECTS,
         EVENT_LOG,
         DLL_SERVICE,
+        SHARING,
         VIDEO[0],
         VIDEO[1],
     ];
@@ -1127,7 +1128,6 @@ fn build_programs() -> Result<Vec<Installed>> {
         ORDERS,
         EDITOR,
         WIFI_SERVICE,
-        SHARING,
         FIREWALL,
         CONSOLE,
         UPDATE,
@@ -2865,8 +2865,12 @@ const SCENARIOS: [Scenario; 161] = [
                 "\\Mis cosas - copia\\carta.txt",
                 "<esperar 2000><ir 300,100><derecho><esperar 1000><arriba><arriba><arriba><derecha><abajo><esperar 500><foto escritorio-efectos><intro><esperar 1000><derecho><esperar 1000><arriba><arriba><intro><esperar 1500><foto escritorio-tiempo><esc><esperar 1000><ir 647,744><esperar 500><foto escritorio-barra><win><esperar 1500><ir 400,280><esperar 500><foto escritorio-anclado>terminal<esperar 1000><intro>",
             ),
-            // Its settings, in the user's folder.
-            (r"C:\>", r"dir /b %LOCALAPPDATA%\RustShell<intro>"),
+            // Its settings, in the user's folder. The other terminal has already written that, and this
+            // one is still opening.
+            (
+                r"C:\>",
+                r"<esperar 3000>dir /b %LOCALAPPDATA%\RustShell<intro>",
+            ),
         ],
         expected: &[
             "\nhola desde su ventana",
