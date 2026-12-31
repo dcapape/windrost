@@ -43,6 +43,7 @@ your computer, see [Getting started](../README.md#getting-started).
 | `display.rs` | Modes, orientation and colors of the screen |
 | `kept.rs` | The volume and the screen settings that are kept on disk |
 | `console.rs`, `terminal.rs`, `letters.rs` | Text consoles |
+| `inventory.rs` | Which devices there are, which driver has each one and what goes wrong. `usuario/kernel32/src/devices/` tells it to the programs as `setupapi` and `cfgmgr32` do |
 | `device.rs`, `virtio.rs` | What the drivers of the devices have in common |
 | `fs/` | IDE, SATA, NVMe and VirtIO disks, NTFS (`ntfs/`) and FAT32, journal, open files, change notifications, USB sticks and shared folders as drives |
 | `net/` | Intel e1000, AMD PCnet and VirtIO cards, IPv4, IPv6, UDP, TCP, DHCP, the firewall and `\Device\Afd` |
@@ -73,7 +74,7 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | `regedit/` | Registry editor |
 | `permissions/` | `permissions.exe`, the dialog that changes the permissions of a file. The page "Seguridad" of the properties, in `shell32/src/security_page.rs`, only shows them and opens it, as an administrator if needed. The dialog is that of `regedit/`, in `rules.rs` |
 | `firewall/` | Rules of the firewall, that of windrost (`mios.rs`) or that of Windows (`windows.rs`). It shares `native.rs` and `form.rs` with `regedit/` |
-| `mmc/` | `mmc.exe`, the windows that `services.msc` and `taskschd.msc` open. It shares files with `regedit/` and `firewall/` |
+| `mmc/` | `mmc.exe`, the windows that `services.msc`, `taskschd.msc` and `devmgmt.msc` open. It shares files with `regedit/` and `firewall/`. The Device Manager is in `src/devices/`, and only uses functions that Windows also has |
 | `services/` | `services.exe`, the service manager, the task scheduler and the event log. It also locks the session (`session.rs`) and has the drivers loaded (`drivers.rs`). What the programs ask it is in `usuario/kernel32/src/services.rs`, and what is said between them, in `comun/src/service.rs` |
 | `taskschd/`, `mstask/` | The objects with which programs make tasks, those of now and those of before Windows Vista |
 | `wevtapi/` | The event log, for the programs |

@@ -1997,9 +1997,11 @@ pub mod system {
     pub const TIME_ADJUSTMENT: u32 = 28;
     /// The path of a process's program, given its identifier: `ProcessImageName`.
     pub const PROCESS_IMAGE_NAME: u32 = 88;
-    // Specific to windrost: how much the disk has worked and who owns each connection.
+    // Specific to windrost: how much the disk has worked, who owns each connection and the devices
+    // (`comun::device`).
     pub const DISK: u32 = 1000;
     pub const CONNECTIONS: u32 = 1001;
+    pub const DEVICES: u32 = 1002;
 }
 
 /// The name Windows gives to the `C:` volume in kernel paths.

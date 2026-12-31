@@ -13,13 +13,15 @@ pub enum View {
     Tasks,
     /// What a task has done.
     History,
+    /// What a device has reserved.
+    Resources,
 }
 
 impl View {
     /// Whether it is sorted by the first column.
     pub fn has_rules(self) -> bool {
         // The events come from the newest one.
-        !matches!(self, Self::History)
+        !matches!(self, Self::History | Self::Resources)
     }
 
     pub fn columns(self, _: bool) -> Vec<(&'static str, i32)> {
@@ -32,6 +34,12 @@ impl View {
                 (either!("Última ejecución", "Last Run Time"), 125),
                 (either!("Último resultado", "Last Run Result"), 150),
                 (either!("Autor", "Author"), 100),
+            ];
+        }
+        if let Self::Resources = self {
+            return vec![
+                (either!("Tipo de recurso", "Resource type"), 130),
+                (either!("Configuración", "Setting"), 230),
             ];
         }
         if let Self::History = self {

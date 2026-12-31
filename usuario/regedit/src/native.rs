@@ -2,6 +2,7 @@
 //! `fontview.exe` also use this file.
 
 use ordenes::registry::{until_null, wide};
+use std::ffi::{CStr, c_char};
 use std::ptr::{null, null_mut};
 
 pub type Procedure = unsafe extern "system" fn(usize, u32, usize, isize) -> isize;
@@ -97,12 +98,6 @@ pub struct BitmapHeader {
     rest: [u32; 6],
 }
 
-// Only the one of windrost has it.
-#[link(name = "user32", kind = "raw-dylib")]
-unsafe extern "system" {
-    fn MiosUseDarkColors(uses: i32) -> i32;
-}
-
 impl BitmapHeader {
     /// Of 32 bits per pixel, and starting at the top.
     pub fn new(width: i32, height: i32) -> Self {
@@ -193,6 +188,15 @@ unsafe extern "system" {
     ) -> isize;
     pub fn EndDialog(dialog: usize, result: isize) -> i32;
     fn GetDlgItem(dialog: usize, id: i32) -> usize;
+    fn SetWindowPos(
+        window: usize,
+        after: usize,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        flags: u32,
+    ) -> i32;
     pub fn SetWindowLongPtrW(window: usize, at: i32, value: isize) -> isize;
     pub fn GetWindowLongPtrW(window: usize, at: i32) -> isize;
     pub fn SetTimer(window: usize, id: usize, milliseconds: u32, procedure: usize) -> usize;
@@ -246,6 +250,8 @@ unsafe extern "system" {
     fn GlobalAlloc(flags: u32, size: usize) -> usize;
     fn GlobalLock(block: usize) -> *mut u16;
     fn GlobalUnlock(block: usize) -> i32;
+    fn LoadLibraryW(name: *const u16) -> usize;
+    fn GetProcAddress(module: usize, name: *const c_char) -> usize;
 }
 
 pub mod wm {
@@ -348,6 +354,20 @@ impl Window {
     pub fn place(self, area: Rect) {
         let (width, height) = (area.right - area.left, area.bottom - area.top);
         unsafe { MoveWindow(self.0, area.left, area.top, width.max(0), height.max(0), 1) };
+    }
+
+    /// Below the others of its parent, without painting over them.
+    pub fn put_behind(self) {
+        const STYLE: i32 = -16;
+        const CLIP_SIBLINGS: isize = 0x0400_0000;
+        const BOTTOM: usize = 1;
+        const ONLY_THE_ORDER: u32 = 1 | 2 | 0x10;
+        // SAFETY: they carry no pointers.
+        unsafe {
+            let style = GetWindowLongPtrW(self.0, STYLE);
+            SetWindowLongPtrW(self.0, STYLE, style | CLIP_SIBLINGS);
+            SetWindowPos(self.0, BOTTOM, 0, 0, 0, 0, ONLY_THE_ORDER);
+        }
     }
 
     pub fn client(self) -> Rect {
@@ -584,10 +604,28 @@ pub fn work_area() -> (i32, i32) {
 pub const FACE: i32 = 15;
 pub const WHITE: i32 = 5;
 
+/// A function that not every system has, or zero. What the program is linked to has to be everywhere,
+/// also in Windows.
+pub fn lookup(library: &str, name: &CStr) -> usize {
+    // SAFETY: both texts end in a null.
+    unsafe {
+        match LoadLibraryW(wide(library).as_ptr()) {
+            0 => 0,
+            module => GetProcAddress(module, name.as_ptr()),
+        }
+    }
+}
+
 /// The program knows how to draw itself with dark colors, if they are chosen.
 pub fn use_dark_colors() {
-    // SAFETY: it carries no pointers.
-    unsafe { MiosUseDarkColors(1) };
+    let function = lookup("user32.dll", c"MiosUseDarkColors");
+    if function != 0 {
+        // SAFETY: it is the one of windrost, which carries no pointers.
+        unsafe {
+            let use_them: extern "system" fn(i32) -> i32 = std::mem::transmute(function);
+            use_them(1);
+        }
+    }
 }
 
 pub fn fill(context: usize, area: Rect, color: i32) {

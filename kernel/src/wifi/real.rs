@@ -284,14 +284,14 @@ impl<D: Driver<Error: Send> + Send> Card for Known<D> {
 /// Starts one and leaves it in use, if there is not another one already. `unplugged` is what it fails
 /// with when it has been unplugged, if it can be; and `starting` is let go of once it has started, or
 /// when it is not known when it is going to.
-pub fn attend<D>(driver: D, unplugged: Option<D::Error>, mut starting: Option<Starting>)
+pub fn attend<D>(driver: D, unplugged: Option<D::Error>, mut starting: Option<Starting>) -> bool
 where
     D: Driver<Error: Send> + Send + 'static,
 {
     const ANOTHER: &str = "Wifi: ya hay otra tarjeta, y solo se usa una";
     if is_there() {
         println!("{ANOTHER}");
-        return;
+        return false;
     }
     let mut card = Known {
         driver,
@@ -306,7 +306,7 @@ where
     loop {
         match card.start() {
             Outcome::Works => break,
-            Outcome::Useless => return,
+            Outcome::Useless => return false,
             // Until it starts it does not say its address, and without it there is no card.
             Outcome::SwitchedOff => {
                 starting = None;
@@ -317,7 +317,7 @@ where
     let (name, [a, b, c, ..]) = (card.name, card.driver.mac());
     if !plug(Box::new(card)) {
         println!("{ANOTHER}");
-        return;
+        return false;
     }
     // What is said may be shared: only who has made it.
     println!("Wifi: tarjeta {name}, {a:02x}:{b:02x}:{c:02x}…");
@@ -331,4 +331,5 @@ where
         }
     }
     drop(starting);
+    true
 }

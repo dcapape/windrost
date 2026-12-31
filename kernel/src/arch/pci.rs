@@ -2,6 +2,7 @@
 
 use super::port::{inl, outl};
 use crate::sync::SpinLock;
+use comun::device::Region;
 
 const ADDRESS: u16 = 0xCF8;
 const DATA: u16 = 0xCFC;
@@ -56,6 +57,104 @@ impl Device {
     pub fn class(self) -> (u16, u8) {
         let class = self.read(0x08);
         ((class >> 16) as u16, (class >> 8) as u8)
+    }
+
+    /// The same three numbers as in `comun::device::Device::place`.
+    pub fn number(self) -> u32 {
+        self.0 >> 8 & 0xFFFF
+    }
+
+    /// The three numbers of its class, and its revision.
+    pub fn whole_class(self) -> (u32, u8) {
+        let class = self.read(0x08);
+        (class >> 8, class as u8)
+    }
+
+    /// Who has made the card, and which one it is, if it says so.
+    pub fn subsystem(self) -> u32 {
+        const SUBSYSTEM: u8 = 0x2C;
+        match self.header() {
+            0 => self.read(SUBSYSTEM),
+            _ => 0,
+        }
+    }
+
+    /// The bus on the other side, if it is a bridge to one.
+    pub fn behind(self) -> Option<u32> {
+        const BUSES: u8 = 0x18;
+        (self.header() == 1).then(|| self.read(BUSES) >> 8 & 0xFF)
+    }
+
+    /// The kind of configuration: zero, or one for those that lead to another bus.
+    fn header(self) -> u32 {
+        self.read(0x0C) >> 16 & 0x7F
+    }
+
+    /// Where it answers, and how much each region takes up. To know that, they are moved for a moment:
+    /// only for when nobody uses the device yet. Those of the bridges are left alone, because others
+    /// depend on them, and their size is not known.
+    pub fn regions(self) -> [Region; 6] {
+        const BRIDGE: u32 = 0x06;
+        const ANSWERS: u32 = COMMAND_PORTS | COMMAND_MEMORY;
+        let count = match self.header() {
+            0 => 6,
+            1 => 2,
+            _ => 0,
+        };
+        let is_bridge = self.whole_class().0 >> 16 == BRIDGE || self.header() != 0;
+        let command = self.read(COMMAND) & 0xFFFF;
+        if !is_bridge {
+            self.write(COMMAND, command & !ANSWERS);
+        }
+        let mask = |register: u8, value: u32| {
+            if is_bridge {
+                return 0;
+            }
+            self.write(register, u32::MAX);
+            let mask = self.read(register);
+            self.write(register, value);
+            mask
+        };
+        let mut all = [Region::default(); 6];
+        let mut bar = 0;
+        while bar < count {
+            let register = FIRST_BAR + bar * 4;
+            let low = self.read(register);
+            let region = &mut all[bar as usize];
+            bar += 1;
+            if low & 1 != 0 {
+                let size = mask(register, low) & 0xFFFC;
+                *region = Region {
+                    start: (low & 0xFFFC).into(),
+                    size: ((size as u16).wrapping_neg()).into(),
+                    is_ports: 1,
+                };
+            } else {
+                let is_long = low >> 1 & 3 == 2 && bar < count;
+                let mut start = u64::from(low & !0xF);
+                let mut size = u64::from(mask(register, low) & !0xF);
+                if is_long {
+                    let high = self.read(register + 4);
+                    start |= u64::from(high) << 32;
+                    size |= u64::from(mask(register + 4, high)) << 32;
+                    bar += 1;
+                } else if size != 0 {
+                    size |= !0 << 32;
+                }
+                *region = Region {
+                    start,
+                    size: size.wrapping_neg(),
+                    is_ports: 0,
+                };
+            }
+            if region.start == 0 {
+                *region = Region::default();
+            }
+        }
+        if !is_bridge {
+            self.write(COMMAND, command);
+        }
+        all
     }
 
     /// First port of one of its regions, if it is a port region.

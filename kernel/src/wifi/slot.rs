@@ -6,6 +6,7 @@ use super::now;
 use super::real::{self, Starting};
 use crate::arch::pci::{self, Device};
 use crate::device::{Registers, Shared};
+use crate::inventory;
 use crate::memory::OutOfMemory;
 use crate::{println, scheduler};
 use core::sync::atomic::{Ordering, fence};
@@ -15,6 +16,7 @@ use wifi_realtek::{Model, pci as realtek};
 
 /// What they say that they are: something of a network that is not Ethernet.
 const CLASS: u16 = 0x0280;
+const DRIVER: &str = "wifi";
 
 #[derive(Clone, Copy)]
 enum Maker {
@@ -152,15 +154,17 @@ fn attend(device: Device, maker: Maker, starting: Starting) {
         }
     };
     let starting = Some(starting);
-    match maker {
+    // While it is switched off, it is also its own.
+    inventory::attach(device, DRIVER);
+    let works = match maker {
         Maker::MediaTek => {
             let chip = wifi_mediatek::Chip::new(mediatek::Pci::new(board));
-            real::attend(chip, None, starting);
+            real::attend(chip, None, starting)
         }
         Maker::Intel => {
             let (_, product) = device.id();
             let chip = wifi_intel::Chip::new(board, product, device.tells_latency());
-            real::attend(chip, None, starting);
+            real::attend(chip, None, starting)
         }
         Maker::Realtek(model) => {
             if model == Model::Rtl8821c {
@@ -168,8 +172,11 @@ fn attend(device: Device, maker: Maker, starting: Starting) {
                 device.wait_for_memory();
             }
             let chip = wifi_realtek::Chip::new(realtek::Pci::new(board), model);
-            real::attend(chip, None, starting);
+            real::attend(chip, None, starting)
         }
+    };
+    if !works {
+        inventory::fail(device, DRIVER);
     }
 }
 

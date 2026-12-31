@@ -128,7 +128,8 @@ const PERMISSIONS: &str = "permissions";
 const FIREWALL: &str = "firewall";
 /// The fonts, one by one.
 const FONT_VIEWER: &str = "fontview";
-/// The window of the services and the one of the tasks, which `services.msc` and `taskschd.msc` open.
+/// The window of the services, the one of the tasks and the Device Manager, which `services.msc`,
+/// `taskschd.msc` and `devmgmt.msc` open.
 const CONSOLE: &str = "mmc";
 /// What keeps the apps up to date: its service and its window.
 const UPDATE: &str = "windrost-update";
@@ -165,7 +166,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 186] = [
+const PROGRAMS: [(&str, &str); 187] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -333,6 +334,7 @@ const PROGRAMS: [(&str, &str); 186] = [
     ("session.exe", TESTS),
     ("old_tasks.exe", TESTS),
     ("service_control.exe", TESTS),
+    ("devices.exe", TESTS),
     ("network_settings.exe", TESTS),
     ("bluetooth.exe", TESTS),
     ("wifi.exe", TESTS),
@@ -1227,7 +1229,7 @@ fn build_programs() -> Result<Vec<Installed>> {
             data: read(&root().join("usuario/mmc/src").join(name))?,
         })
     };
-    let consoles = ["services.msc", "taskschd.msc"].map(console);
+    let consoles = ["services.msc", "taskschd.msc", "devmgmt.msc"].map(console);
     let programs = PROGRAMS.iter().map(install).chain(consoles);
     let files = programs
         .chain(power)
@@ -1627,7 +1629,7 @@ fn as_gestor(id: &str, title: &str, record: String) -> Result<[Installed; 3]> {
 
 /// What the Start menu shows of the programs that come with windrost, besides the media player and the
 /// web browser. The names are those that the desktop gives them, so that they do not appear twice.
-const START_PROGRAMS: [(&str, &str); 12] = [
+const START_PROGRAMS: [(&str, &str); 13] = [
     ("Archivos", r"C:\Windows\explorer.exe"),
     ("Terminal", r"C:\Windows\System32\consola.exe"),
     ("Bloc de notas", r"C:\Windows\System32\notepad.exe"),
@@ -1635,6 +1637,10 @@ const START_PROGRAMS: [(&str, &str); 12] = [
     (
         "Administrador de tareas",
         r"C:\Windows\System32\taskmgr.exe",
+    ),
+    (
+        "Administrador de dispositivos",
+        r"C:\Windows\System32\devmgmt.msc",
     ),
     ("Editor del registro", r"C:\Windows\regedit.exe"),
     ("Firewall", r"C:\Windows\System32\firewall.exe"),
@@ -1877,8 +1883,8 @@ fn build_in_memory() -> Result<PathBuf> {
     Ok(iso)
 }
 
-/// The tests that the kernel runs by itself, and that of the services, for when there is no VirtualBox. Their machine needs a
-/// disk that windrost may format.
+/// The tests that the kernel runs by itself, that of the services and that of the devices, for when
+/// there is no VirtualBox. Their machine needs a disk that windrost may format.
 fn build_tests() -> Result {
     let build = build_all()?;
     for name in ["nucleo", "usuario", "disco", "concentradores"] {
@@ -1886,13 +1892,14 @@ fn build_tests() -> Result {
         write_iso(&iso, &build, &format!("prueba={name}"))?;
         println!("{}", iso.display());
     }
-    let iso = root().join("target/windrost-test-servicios.iso");
-    write_iso(
-        &iso,
-        &build,
-        &execute(r"C:\Pruebas\service_control.exe", &[])?,
-    )?;
-    println!("{}", iso.display());
+    for (name, program) in [
+        ("servicios", r"C:\Pruebas\service_control.exe"),
+        ("dispositivos", r"C:\Pruebas\devices.exe"),
+    ] {
+        let iso = root().join(format!("target/windrost-test-{name}.iso"));
+        write_iso(&iso, &build, &execute(program, &[])?)?;
+        println!("{}", iso.display());
+    }
     Ok(())
 }
 
@@ -2151,7 +2158,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 165] = [
+const SCENARIOS: [Scenario; 167] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -4802,6 +4809,28 @@ const SCENARIOS: [Scenario; 165] = [
             "services: 0 wrong",
             "Apagando.",
         ],
+    },
+    Scenario {
+        name: "devices",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\devices.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["devices: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "devices-window",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\devices.exe window",
+        disk: true,
+        network: false,
+        // The properties of the first device, and the devices by connection.
+        keys: &[(
+            "devices window: open",
+            "<esperar 1000><foto dispositivos><abajo><derecha><abajo><intro><esperar 1000><foto dispositivo><esc><esperar 500><alt+v>c<esperar 1000><foto dispositivos-conexion><alt+f4>",
+        )],
+        expected: &["devices window: closed", PROGRAMS_DONE],
     },
     Scenario {
         name: "event-log",

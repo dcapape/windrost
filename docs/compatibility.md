@@ -763,8 +763,21 @@ with the real ones, on Linux and with Wine, and tested in windrost.
     (`ITypeInfo`), and the numbers of their members are not those of Windows.
   - `mstask.dll` has the objects of before Windows Vista (`ITaskScheduler`, `ITask`, `ITaskTrigger`), but not the
     pages of the properties: `EditWorkItem` opens the window of the tasks.
-- `mmc.exe` only has two consoles: `services.msc` and `taskschd.msc`. The one of the tasks creates them,
+- `mmc.exe` only has three consoles: `services.msc`, `taskschd.msc` and `devmgmt.msc`. The one of the tasks creates them,
   changes them, imports and exports them, makes and deletes folders and shows the history of each one.
+
+**Devices**
+- `setupapi` and `cfgmgr32` tell the programs which devices there are: PCI, USB, disks, processors, screen,
+  keyboard, mouse, sound, network and serial ports. Each one has its IDs, its class, its place in the tree, its driver,
+  its resources and its problem, with the numbers of Windows.
+- They do not say how to open a device: the lists of interfaces come out empty, so programs that talk to a USB
+  device or to a game controller do not find it.
+- The drivers are inside the kernel. Disabling a device fails with `ERROR_NOT_DISABLEABLE`, and installing or
+  uninstalling its driver, with `newdev`, with `ERROR_NOT_SUPPORTED`.
+- The devices are not in the registry (`HKLM\SYSTEM\CurrentControlSet\Enum`), and those that are unplugged are
+  not remembered. Nobody is told with `WM_DEVICECHANGE` that something has been plugged in.
+- The Device Manager has no page of events, because windrost does not write them down, and it does not
+  manage other computers.
 
 **Event log**
 - `services.exe` keeps it, in `C:\Windows\System32\winevt\Logs`. The programs use it with `advapi32` or with

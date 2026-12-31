@@ -746,6 +746,18 @@ Win+L locks the session. There is no password: a key or a click unlocks it.
 A task that needs the rights of an administrator, or that opens when the computer starts, can only be created
 by one: put `sudo` in front.
 
+## Device Manager
+
+`devmgmt.msc`, or **Administrador de dispositivos** in Start, shows the hardware of the computer in a window
+like the one of Windows, in Spanish or in English. A device with a yellow mark has a problem, or windrost has no
+driver for it; **Propiedades**, or a double click, says which one, with the number that Windows gives it.
+
+The menu **Ver** also shows the devices by what they are plugged into, the interrupts, the memory and the ports
+that each one uses, and the hidden devices. **Buscar cambios de hardware** looks again, although what is plugged
+in or unplugged by USB appears and disappears on its own.
+
+The drivers are part of windrost: they are updated with it, and they cannot be uninstalled or disabled.
+
 ## Shared folders of the network
 
 | Command | What it does |

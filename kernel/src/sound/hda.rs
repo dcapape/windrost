@@ -9,6 +9,7 @@
 use super::amplifiers;
 use super::card::{Card, FRAMES, Failure, Frame, PAGES, Result, wait};
 use crate::arch::pci;
+use crate::inventory;
 use crate::memory::paging::{self, NO_CACHE, NO_EXECUTE, WRITE};
 use crate::memory::{OutOfMemory, PAGE_SIZE, SOUND_BASE, frames, phys_to_virt};
 use crate::{limine, println, report, scheduler};
@@ -563,10 +564,14 @@ impl Hda {
                 kept.ok_or(Failure::Broken("no tiene salidas"))
             });
             match opened {
-                Ok(card) => return Ok(Some(card)),
+                Ok(card) => {
+                    inventory::attach(device, "hda");
+                    return Ok(Some(card));
+                }
                 Err(Failure::NoMemory) => return Err(Failure::NoMemory),
                 Err(Failure::Broken(what)) => {
                     println!("Sonido: la tarjeta {} no se usa, {what}", device.place());
+                    inventory::fail(device, "hda");
                     // That way it no longer touches the memory it has been given.
                     _ = Self::turn_off();
                     failure = Some(Failure::Broken(what));

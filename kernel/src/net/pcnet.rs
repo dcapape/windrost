@@ -8,6 +8,7 @@ use crate::arch::lines::Attend;
 use crate::arch::pci::{self, Device};
 use crate::arch::port::{inb, inw, outw};
 use crate::device::{Shared, wait};
+use crate::inventory;
 use crate::memory::OutOfMemory;
 use crate::scheduler;
 use crate::sync::SpinLock;
@@ -127,7 +128,12 @@ impl Pcnet {
             transmit_next: 0,
         };
         let is_low = [card.rings, card.received, card.sent].map(|memory| memory.is_low());
-        Ok((is_low == [true; 3] && card.start()).then_some(card))
+        if is_low == [true; 3] && card.start() {
+            inventory::attach(device, "pcnet");
+            return Ok(Some(card));
+        }
+        inventory::fail(device, "pcnet");
+        Ok(None)
     }
 
     fn write(&self, register: u16, value: u16) {

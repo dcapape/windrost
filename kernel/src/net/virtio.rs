@@ -7,6 +7,7 @@ use super::packet::{Mac, Nic};
 use crate::arch::lines::Attend;
 use crate::arch::pci::Device;
 use crate::device::Shared;
+use crate::inventory;
 use crate::memory::OutOfMemory;
 use crate::virtio::{Queue, Virtio};
 use alloc::boxed::Box;
@@ -51,6 +52,7 @@ impl VirtioNet {
             return Ok(None);
         };
         device.run();
+        inventory::attach(device.device, "virtio-net");
         // The number of a request is always less than that.
         let owners = || alloc::vec![0; 256];
         let mut card = Self {

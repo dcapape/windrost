@@ -50,8 +50,11 @@ pub fn hubs() {
     /// In steps of 10 ms.
     const PATIENCE: u32 = 3000;
     let device = pci::devices().find(|device| device.class() == CLASS);
+    let device = device.expect("no hay xHCI");
     let mut bus = Bus {
-        controller: Controller::start(device.expect("no hay xHCI"), 0, &mut "").unwrap(),
+        device,
+        has_news: false,
+        controller: Controller::start(device, 0, &mut "").unwrap(),
         plugged: Vec::new(),
         new: Vec::new(),
         new_wireless: Vec::new(),

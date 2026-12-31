@@ -13,6 +13,7 @@ mod xhci;
 use crate::arch::pci::{self, Device as Pci};
 use crate::bluetooth;
 use crate::input;
+use crate::inventory;
 use crate::limine;
 use crate::scheduler::{self, TICKS_PER_SECOND, WaitFor, ticks};
 use crate::second::Second;
@@ -24,6 +25,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use comun::device::{Device, function, kind, put_text, state};
 use core::sync::atomic::{AtomicBool, Ordering};
 use hub::{Hub, Way};
 use radio::Radio;
@@ -57,6 +59,8 @@ enum Use {
 /// Everything that was plugged in at power-on has already been looked at.
 static HAS_LOOKED: AtomicBool = AtomicBool::new(false);
 
+const DRIVER: &str = "xhci";
+
 /// The last of the stages of a device.
 const USING: &str = "uso";
 
@@ -65,11 +69,18 @@ struct Plugged {
     /// For the report: what it is, and what was being done with it if it fails.
     about: String,
     stage: &'static str,
+    /// For the inventory: who it is and what it says of itself.
+    device: Device,
+    /// It got stuck when it was asked for its texts.
+    is_mute: bool,
     slot: Option<u8>,
     uses: Vec<Use>,
 }
 
 struct Bus {
+    device: Pci,
+    /// What is plugged in is not what the inventory says.
+    has_news: bool,
     controller: Controller,
     plugged: Vec<Plugged>,
     /// The sticks that nobody takes care of yet, and how many units each one has.
@@ -108,6 +119,10 @@ fn start(device: Pci, number: u64) -> Option<Controller> {
         println!("USB {number}: en {}, arrancando", device.place());
     }
     let result = Controller::start(device, number, &mut stage);
+    match &result {
+        Ok(_) => inventory::attach(device, DRIVER),
+        Err(_) => inventory::fail(device, DRIVER),
+    }
     if report::is_on() {
         match &result {
             Ok(controller) => println!("USB {number}: {} puertos", controller.port_count),
@@ -122,6 +137,8 @@ fn serve(found: Vec<Pci>, mut serial: Option<bluetooth::Port>) {
     let start = |(number, device)| {
         let controller = start(device, number as u64)?;
         Some(Arc::new(Mutex::new(Bus {
+            device,
+            has_news: false,
             controller,
             plugged: Vec::new(),
             new: Vec::new(),
@@ -154,6 +171,10 @@ fn serve(found: Vec<Pci>, mut serial: Option<bluetooth::Port>) {
                 at += 1;
             }
             bus.look_at_hubs(number);
+            if core::mem::take(&mut bus.has_news) {
+                let all = bus.plugged.iter().map(Plugged::describe).collect();
+                inventory::set_plugged(bus.device.number(), all);
+            }
             let new = core::mem::take(&mut bus.new);
             let new_wireless = core::mem::take(&mut bus.new_wireless);
             drop(bus);
@@ -170,6 +191,8 @@ fn serve(found: Vec<Pci>, mut serial: Option<bluetooth::Port>) {
             let is_alive = bus.controller.is_alive();
             if !is_alive {
                 bus.plugged.iter_mut().for_each(|one| one.leave(false));
+                inventory::fail(bus.device, DRIVER);
+                inventory::set_plugged(bus.device.number(), Vec::new());
             }
             is_alive
         });
@@ -188,6 +211,27 @@ impl Plugged {
             Use::Hub(hub) => Some(hub),
             _ => None,
         })
+    }
+
+    /// What the inventory says of it.
+    fn describe(&self) -> Device {
+        let mut device = self.device;
+        device.functions = self.uses.iter().fold(0, |all, one| {
+            all | match one {
+                Use::Keyboard { .. } => function::KEYBOARD,
+                Use::Mouse(..) => function::MOUSE,
+                Use::Radio(_) => function::BLUETOOTH,
+                Use::Storage(_) => function::STORAGE,
+                Use::Wireless(_) => function::WIFI,
+                Use::Hub(_) => function::HUB,
+            }
+        });
+        device.state = match (self.slot, device.functions) {
+            (None, _) => state::FAILED,
+            (_, 0) => state::UNKNOWN,
+            _ => state::WORKS,
+        };
+        device
     }
 
     /// It is no longer used. If the controller has not let go of its memory, it is left as it is.
@@ -290,6 +334,7 @@ impl Bus {
         let mut all = self.plugged.iter();
         if let Some(at) = all.position(|one| one.place.is_same(place)) {
             let mut gone = self.plugged.remove(at);
+            self.has_news = true;
             let is_free = gone.slot.is_none_or(|slot| self.controller.close(slot));
             gone.leave(is_free);
         }
@@ -324,6 +369,14 @@ impl Bus {
             place,
             about: String::new(),
             stage: "",
+            device: Device {
+                kind: kind::USB,
+                // From the last hub to the first one, as the controller wants it.
+                place: u32::from(place.port) | place.route << u8::BITS,
+                controller: self.device.number(),
+                ..Device::EMPTY
+            },
+            is_mute: false,
             slot: None,
             uses: Vec::new(),
         };
@@ -363,6 +416,7 @@ impl Bus {
         }
         let is_hub = one.hub().is_some();
         self.plugged.push(one);
+        self.has_news = true;
         if place.hub().is_none() {
             // Those are the ones that starting it has caused.
             self.controller.look(place.port);
@@ -384,17 +438,32 @@ impl Bus {
         let slot = self.controller.open(&plugged.place, speed)?;
         plugged.slot = Some(slot);
         plugged.stage = "descripción";
+        let about = identify(&mut self.controller, slot)?;
+        about.tell(&mut plugged.device);
         if report::is_on() {
-            let (vendor, product) = identify(&mut self.controller, slot)?;
+            let (vendor, product) = about.id();
             plugged.about = format!("{vendor:04x}:{product:04x} {speed:?}");
         }
         let configuration = describe(&mut self.controller, slot)?;
         let (number, interfaces) = parse(&configuration).ok_or(Failure::Nonsense)?;
+        if plugged.device.class == 0
+            && let Some(first) = interfaces.first()
+        {
+            // It is what each of its interfaces says.
+            let [a, b, c] = first.class;
+            plugged.device.class = u32::from_be_bytes([0, a, b, c]);
+        }
+        if !plugged.is_mute {
+            // Whoever gets stuck here is not asked the next time.
+            plugged.is_mute = true;
+            about.ask_texts(&mut self.controller, slot, &mut plugged.device)?;
+            plugged.is_mute = false;
+        }
         let mut kinds: Vec<_> = interfaces.iter().map(Interface::kind).collect();
         let mut known = None;
         if kinds.contains(&Some(Kind::Wireless)) {
             // Their class only says that it is that of their manufacturer.
-            let id = identify(&mut self.controller, slot)?;
+            let id = about.id();
             for (one, kind) in interfaces.iter().zip(&mut kinds) {
                 if *kind == Some(Kind::Wireless) {
                     // Of each one, only one is used.
@@ -581,6 +650,7 @@ impl Bus {
             let mut all = self.plugged.iter_mut();
             if let Some(plugged) = all.find(|one| one.place.is_same(&place)) {
                 plugged.slot = None;
+                self.has_news = true;
                 let is_free = self.controller.close(slot);
                 plugged.leave(is_free);
             }
@@ -597,15 +667,60 @@ fn read(controller: &mut Controller, pipe: &mut Pipe, mut take: impl FnMut(&[u8]
     Ok(())
 }
 
-/// Who makes a device, and which one of its products it is.
-fn identify(controller: &mut Controller, slot: u8) -> Result<(u16, u16)> {
+/// What a device says of itself, before any configuration.
+struct Identity([u8; 18]);
+
+fn identify(controller: &mut Controller, slot: u8) -> Result<Identity> {
     const GET_DEVICE: [u8; 8] = [0x80, 6, 0, 1, 0, 0, 18, 0];
     let mut device = [0; 18];
     if controller.control(slot, GET_DEVICE, &mut device)? < device.len() {
         return Err(Failure::Nonsense);
     }
-    let number = |at: usize| u16::from_le_bytes([device[at], device[at + 1]]);
-    Ok((number(8), number(10)))
+    Ok(Identity(device))
+}
+
+impl Identity {
+    fn number(&self, at: usize) -> u16 {
+        u16::from_le_bytes([self.0[at], self.0[at + 1]])
+    }
+
+    /// Who makes it, and which one of its products it is.
+    fn id(&self) -> (u16, u16) {
+        (self.number(8), self.number(10))
+    }
+
+    fn tell(&self, device: &mut Device) {
+        let [_, _, _, _, a, b, c, ..] = self.0;
+        (device.vendor, device.product) = self.id();
+        device.class = u32::from_be_bytes([0, a, b, c]);
+        device.revision = self.number(12).into();
+    }
+
+    /// Its texts, in English. Not all of them have them, and some refuse to say them.
+    fn ask_texts(&self, controller: &mut Controller, slot: u8, device: &mut Device) -> Result {
+        const ENGLISH: [u8; 2] = 0x0409_u16.to_le_bytes();
+        let targets: [&mut [u16]; 3] = [&mut device.maker, &mut device.name, &mut device.serial];
+        for (&index, target) in self.0[14..17].iter().zip(targets) {
+            if index == 0 {
+                continue;
+            }
+            let [low, high] = ENGLISH;
+            let mut data = [0; 255];
+            let request = [0x80, 6, index, 3, low, high, data.len() as u8, 0];
+            let size = match controller.control(slot, request, &mut data) {
+                Ok(size) => size.min(data[0].into()),
+                Err(Failure::Transfer(_)) => continue,
+                Err(error) => return Err(error),
+            };
+            let units = data[..size].get(2..).unwrap_or_default();
+            let units = units.as_chunks::<2>().0.iter().copied();
+            put_text(
+                target,
+                &String::from_utf16_lossy(&units.map(u16::from_le_bytes).collect::<Vec<_>>()),
+            );
+        }
+        Ok(())
+    }
 }
 
 /// The first configuration, with everything that it has inside.

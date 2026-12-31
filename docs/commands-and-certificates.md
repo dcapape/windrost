@@ -19,6 +19,7 @@ The state of the Windows commands, the certificates and the private keys of wind
 | Network | `ping`, `tracert`, `nslookup`, `netstat`, `arp`, `route`, `curl` |
 | System | `setx`, `systeminfo`, `clip`, `choice`, `chcp`, `help`, `rundll32`, `regsvr32` |
 | Services, tasks and permissions | `sc`, `net`, `schtasks`, `icacls`, `takeown`, and the windows `services.msc` and `taskschd.msc` |
+| Devices | The window `devmgmt.msc` |
 | Event log | `wevtutil`, `eventcreate` |
 | Shared folders | `net use`, `net share`, `net view`, and `pushd` with `\\computer\folder` |
 | Inside `cmd` | `assoc`, `ftype`, `mklink` (`/d`, `/h` and `/j`), and the help of each command with `/?` |
@@ -124,7 +125,7 @@ decrypt or agree on a key. It also knows which authorities the user has decided 
 - `eventvwr`, `driverquery` and `pnputil`.
 - Managing another computer with `sc`, `schtasks`, `takeown`,
   `services.msc` or `taskschd.msc`.
-- `mmc.exe` only has the consoles of the services and the scheduled tasks, and cannot make others.
+- `mmc.exe` only has the consoles of the services, the scheduled tasks and the devices, and cannot make others.
 - `certreq`, and asking an authority for a certificate.
 
 ### Certificates

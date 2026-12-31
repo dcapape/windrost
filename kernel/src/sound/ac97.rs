@@ -8,6 +8,7 @@ use super::card::{Card, FRAMES, Failure, Frame, PAGES, Result, wait};
 use crate::arch::pci;
 use crate::arch::port::{inb, inl, inw, outb, outl, outw};
 use crate::device::Shared;
+use crate::inventory;
 use crate::memory::PAGE_SIZE;
 
 const CLASS: u16 = 0x0401;
@@ -143,6 +144,7 @@ impl Ac97 {
             // The microphone, on both sides.
             outw(codec + RECORD_SOURCE, 0);
         }
+        inventory::attach(device, "ac97");
         Ok(Some(Self {
             output: Line::new(controller + OUTPUT)?,
             input: Line::new(controller + INPUT)?,

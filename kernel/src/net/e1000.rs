@@ -7,6 +7,7 @@
 use super::packet::{Mac, Nic};
 use crate::arch::lines::Attend;
 use crate::arch::pci::{self, Device};
+use crate::inventory;
 use crate::memory::paging::{self, NO_CACHE, NO_EXECUTE, WRITE};
 use crate::memory::{NETWORK_BASE, OutOfMemory, PAGE_SIZE, frames, phys_to_virt};
 use crate::scheduler;
@@ -156,7 +157,9 @@ impl E1000 {
                 WRITE | NO_EXECUTE | NO_CACHE,
             )?;
         }
-        Self::start(device).map(Some)
+        let card = Self::start(device)?;
+        inventory::attach(device, "e1000");
+        Ok(Some(card))
     }
 
     fn start(device: Device) -> Result<Self, OutOfMemory> {

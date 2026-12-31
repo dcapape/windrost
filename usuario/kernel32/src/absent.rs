@@ -82,10 +82,10 @@ const NO_SUCH_DEVICE: u32 = 0xE000_020B;
 
 refuses! {
     NO_SUCH_DEVICE => Bool {
-        UpdateDriverForPlugAndPlayDevicesA UpdateDriverForPlugAndPlayDevicesW DiInstallDevice
-        DiUninstallDevice DiRollbackDriver DiShowUpdateDevice
+        UpdateDriverForPlugAndPlayDevicesA UpdateDriverForPlugAndPlayDevicesW
     }
     error::NOT_SUPPORTED => Bool {
+        DiInstallDevice DiUninstallDevice DiRollbackDriver DiShowUpdateDevice
         DiInstallDriverA DiInstallDriverW DiUninstallDriverA DiUninstallDriverW
     }
 }

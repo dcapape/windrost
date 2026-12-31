@@ -1,12 +1,13 @@
 //! `mmc.exe`: the management console, which opens files ending in `.msc`. Of all the consoles of
-//! Windows there are only the ones of the services, `services.msc`, and the scheduled tasks,
-//! `taskschd.msc`.
+//! Windows there are only the ones of the services, `services.msc`, the scheduled tasks,
+//! `taskschd.msc`, and the Device Manager, `devmgmt.msc`.
 
 #![windows_subsystem = "windows"]
 
 // They are shared with the registry editor, which uses other parts of them.
 #[allow(dead_code)]
 mod action_dialog;
+mod devices;
 #[path = "../../regedit/src/form.rs"]
 mod form;
 mod icons;
@@ -46,6 +47,8 @@ const CLASS: &str = "MMCMainFrame";
 const SERVICES: &str = "{58221C66-EA27-11CF-ADCF-00AA00A80033}";
 /// And the scheduled tasks.
 const TASKS: &str = "{C7B8FB06-BFE1-4C2E-9217-7A69A95BBAC4}";
+/// And the Device Manager.
+const DEVICES: &str = "{74246BFC-4C96-11D0-ABEF-0020AF6B0B7A}";
 /// The argument of the window that is opened as an administrator, so that it does not give way to
 /// the one that opens it.
 const ELEVATED: &str = "/elevated";
@@ -58,6 +61,7 @@ const PROPERTIES: &str = "/properties:";
 enum Console {
     Services,
     Tasks,
+    Devices,
 }
 
 static CONSOLE: OnceLock<Console> = OnceLock::new();
@@ -67,6 +71,7 @@ fn title() -> &'static str {
     match CONSOLE.get() {
         Some(Console::Services) => either!("Servicios", "Services"),
         Some(Console::Tasks) => either!("Programador de tareas", "Task Scheduler"),
+        Some(Console::Devices) => either!("Administrador de dispositivos", "Device Manager"),
         None => "mmc",
     }
 }
@@ -88,14 +93,17 @@ fn read(file: &str) -> Result<Console, String> {
     if text.contains(TASKS) {
         return Ok(Console::Tasks);
     }
+    if text.contains(DEVICES) {
+        return Ok(Console::Devices);
+    }
     Err(either!(
         format!(
-            "{file} usa complementos que windrost no tiene. Solo están los servicios y las tareas \
-             programadas."
+            "{file} usa complementos que windrost no tiene. Solo están los servicios, las tareas \
+             programadas y el Administrador de dispositivos."
         ),
         format!(
-            "{file} uses snap-ins that windrost does not have. There are only the services and the \
-             scheduled tasks."
+            "{file} uses snap-ins that windrost does not have. There are only the services, the \
+             scheduled tasks and the Device Manager."
         )
     ))
 }
@@ -137,5 +145,6 @@ fn main() {
         (Some(window), _) if !is_elevated => window.bring_to_front(),
         (_, Console::Services) => window::run(chosen),
         (_, Console::Tasks) => scheduler::run(chosen),
+        (_, Console::Devices) => devices::run(chosen),
     }
 }

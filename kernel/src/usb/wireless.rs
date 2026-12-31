@@ -257,15 +257,15 @@ pub(super) fn start(bus: &Arc<Mutex<Bus>>, (id, known): (u64, Known)) {
     // Without memory for it, it is as if it were not there.
     _ = scheduler::spawn("wifi USB", scheduler::NORMAL, move || {
         let unplugged = Some(Failure::Gone);
-        match known.maker {
+        _ = match known.maker {
             Maker::MediaTek => {
                 let chip = wifi_mediatek::Chip::new(mediatek::Usb::new(wire));
-                real::attend(chip, unplugged, None);
+                real::attend(chip, unplugged, None)
             }
             Maker::Realtek(model) => {
                 let chip = wifi_realtek::Chip::new(realtek::Usb::new(wire), model);
-                real::attend(chip, unplugged, None);
+                real::attend(chip, unplugged, None)
             }
-        }
+        };
     });
 }

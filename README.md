@@ -52,6 +52,8 @@ UEFI and is developed and tested on VirtualBox.
 - **Services, scheduled tasks and permissions.** With `sc`, `schtasks` and `icacls`, and with the
   windows of the services (`services.msc`) and the tasks (`taskschd.msc`). There is an event log, and
   registry keys have permissions too. Those of a file are also in its properties.
+- **Device Manager.** `devmgmt.msc` shows the hardware of the computer, the driver of each device and the
+  problems that it has, like the one of Windows. The programs also find it, with `setupapi` and `cfgmgr32`.
 - **Shared folders.** `net use` and `net share` use the folders of other computers and share yours, with
   SMB 2 and 3.
 - **Windows drivers, those that are only software.** The kernel loads `.sys` files as services, but not

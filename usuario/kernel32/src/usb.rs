@@ -1,6 +1,6 @@
-//! `hid` and `winusb`: talking directly to USB devices and game controllers. The device lists of
-//! `devices.rs` come out empty, so no program gets to have the handle of one: whatever they bring
-//! here is not a device.
+//! `hid` and `winusb`: talking directly to USB devices and game controllers. `devices` tells which
+//! ones there are, but not how to open them, so no program gets to have the handle of one: whatever
+//! they bring here is not a device.
 
 use crate::{Bool, error, fail};
 

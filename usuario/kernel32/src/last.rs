@@ -429,24 +429,24 @@ refusals! {
         SetupAddToSourceListW SetupAdjustDiskSpaceListA SetupAdjustDiskSpaceListW
         SetupCancelTemporarySourceList SetupConfigureWmiFromInfSectionA
         SetupConfigureWmiFromInfSectionW SetupDestroyDiskSpaceList SetupDiAskForOEMDisk
-        SetupDiBuildClassInfoList SetupDiBuildClassInfoListExA SetupDiBuildClassInfoListExW
-        SetupDiCancelDriverInfoSearch SetupDiClassGuidsFromNameA
-        SetupDiClassGuidsFromNameExA SetupDiClassNameFromGuidA SetupDiClassNameFromGuidExA
-        SetupDiClassNameFromGuidExW SetupDiCreateDeviceInterfaceA
+        SetupDiBuildClassInfoListExA
+        SetupDiCancelDriverInfoSearch
+        SetupDiClassGuidsFromNameExA SetupDiClassNameFromGuidExA
+        SetupDiCreateDeviceInterfaceA
         SetupDiCreateDeviceInterfaceW SetupDiDeleteDevRegKey
         SetupDiDeleteDeviceInterfaceRegKey SetupDiDestroyClassImageList
         SetupDiGetActualModelsSectionA SetupDiGetActualModelsSectionW
         SetupDiGetActualSectionToInstallA SetupDiGetActualSectionToInstallExA
         SetupDiGetActualSectionToInstallExW SetupDiGetActualSectionToInstallW
-        SetupDiGetClassBitmapIndex SetupDiGetClassDescriptionA SetupDiGetClassDescriptionExA
-        SetupDiGetClassDescriptionExW SetupDiGetClassDescriptionW
+        SetupDiGetClassBitmapIndex SetupDiGetClassDescriptionExA
+
         SetupDiGetClassDevPropertySheetsA SetupDiGetClassDevPropertySheetsW
         SetupDiGetClassImageIndex SetupDiGetClassImageList SetupDiGetClassImageListExA
         SetupDiGetClassImageListExW SetupDiGetClassInstallParamsA SetupDiGetClassPropertyExW
-        SetupDiGetClassPropertyKeys SetupDiGetClassPropertyKeysExW SetupDiGetClassPropertyW
+        SetupDiGetClassPropertyKeys SetupDiGetClassPropertyKeysExW
         SetupDiGetClassRegistryPropertyA SetupDiGetClassRegistryPropertyW
         SetupDiGetCustomDevicePropertyA SetupDiGetCustomDevicePropertyW
-        SetupDiGetDeviceInfoListClass SetupDiGetDeviceInfoListDetailA
+        SetupDiGetDeviceInfoListDetailA
         SetupDiGetDeviceInterfacePropertyKeys SetupDiGetDriverInstallParamsA
         SetupDiGetHwProfileFriendlyNameA SetupDiGetHwProfileFriendlyNameExA
         SetupDiGetHwProfileFriendlyNameExW SetupDiGetHwProfileFriendlyNameW
@@ -627,19 +627,19 @@ answers! {
         CM_Delete_Device_Interface_KeyW CM_Delete_Device_Interface_Key_ExA
         CM_Delete_Device_Interface_Key_ExW CM_Delete_Range CM_Detect_Resource_Conflict
         CM_Detect_Resource_Conflict_Ex CM_Disable_DevNode_Ex CM_Dup_Range_List
-        CM_Enable_DevNode_Ex CM_Enumerate_Classes CM_Enumerate_Classes_Ex
+        CM_Enable_DevNode_Ex CM_Enumerate_Classes_Ex
         CM_Enumerate_EnumeratorsA CM_Enumerate_EnumeratorsW CM_Enumerate_Enumerators_ExA
         CM_Enumerate_Enumerators_ExW CM_Find_Range CM_First_Range CM_Free_Log_Conf
         CM_Free_Log_Conf_Ex CM_Free_Range_List CM_Free_Res_Des CM_Free_Res_Des_Ex
         CM_Free_Resource_Conflict_Handle CM_Get_Child_Ex CM_Get_Class_Key_NameA
         CM_Get_Class_Key_NameW CM_Get_Class_Key_Name_ExA CM_Get_Class_Key_Name_ExW
         CM_Get_Class_NameA CM_Get_Class_NameW CM_Get_Class_Name_ExA CM_Get_Class_Name_ExW
-        CM_Get_Class_PropertyW CM_Get_Class_Property_ExW CM_Get_Class_Property_Keys
+        CM_Get_Class_Property_ExW CM_Get_Class_Property_Keys
         CM_Get_Class_Property_Keys_Ex CM_Get_Class_Registry_PropertyA
-        CM_Get_Class_Registry_PropertyW CM_Get_Depth CM_Get_Depth_Ex
+        CM_Get_Class_Registry_PropertyW CM_Get_Depth_Ex
         CM_Get_DevNode_Custom_PropertyA CM_Get_DevNode_Custom_PropertyW
         CM_Get_DevNode_Custom_Property_ExA CM_Get_DevNode_Custom_Property_ExW
-        CM_Get_DevNode_Property_ExW CM_Get_DevNode_Property_Keys
+        CM_Get_DevNode_Property_ExW
         CM_Get_DevNode_Property_Keys_Ex CM_Get_DevNode_Registry_Property_ExA
         CM_Get_DevNode_Registry_Property_ExW CM_Get_Device_ID_ExA CM_Get_Device_ID_ListA
         CM_Get_Device_ID_List_ExA CM_Get_Device_ID_List_ExW CM_Get_Device_ID_List_SizeA

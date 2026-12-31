@@ -27,6 +27,10 @@ pub fn init() {
     PRESENT.store(true, Ordering::Relaxed);
 }
 
+pub fn is_present() -> bool {
+    PRESENT.load(Ordering::Relaxed)
+}
+
 pub fn write_str(s: &str) {
     if !PRESENT.load(Ordering::Relaxed) {
         return;

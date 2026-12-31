@@ -7,6 +7,7 @@ pub mod access;
 #[cfg(windows)]
 pub mod crt;
 pub mod date;
+pub mod device;
 pub mod driver;
 pub mod firewall;
 pub mod firmware_variable;
