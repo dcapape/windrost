@@ -134,6 +134,8 @@ const INSTALLER: &str = "msiexec";
 const SIGN_IN: &str = "sspi_rs";
 /// The objects of the scheduled tasks, for the programs. With the standard library.
 const TASK_OBJECTS: &str = "taskschd";
+/// The service that is a DLL, for the tests.
+const DLL_SERVICE: &str = "dll_service";
 /// Media Foundation, and what decodes for it. Also with the standard library.
 const VIDEO: [&str; 2] = ["mfplat", "mfcodecs"];
 const WINDOWS_FOLDER: &str = r"C:\Windows";
@@ -149,7 +151,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 164] = [
+const PROGRAMS: [(&str, &str); 166] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -295,6 +297,7 @@ const PROGRAMS: [(&str, &str); 164] = [
     ("account_control.exe", TESTS),
     ("file_permissions.exe", TESTS),
     ("tab_key.exe", TESTS),
+    ("dll_service.dll", TESTS),
     ("scheduled_tasks.exe", TESTS),
     ("service_control.exe", TESTS),
     ("network_settings.exe", TESTS),
@@ -309,6 +312,7 @@ const PROGRAMS: [(&str, &str); 164] = [
     ("keeper.exe", SYSTEM),
     ("regserver.exe", SYSTEM),
     ("services.exe", SYSTEM),
+    ("svchost.exe", SYSTEM),
     ("consent.exe", SYSTEM),
     ("UserAccountControlSettings.exe", SYSTEM),
     ("curl.exe", SYSTEM),
@@ -1081,6 +1085,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         INSTALLER,
         SIGN_IN,
         TASK_OBJECTS,
+        DLL_SERVICE,
         VIDEO[0],
         VIDEO[1],
     ];

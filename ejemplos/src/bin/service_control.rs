@@ -7,6 +7,7 @@
 #[path = "../limited.rs"]
 mod limited;
 
+use ordenes::registry::{Path, READ, WRITE, multi_data, text_data};
 use ordenes::services::{Change, Entry, Failures, Manager, Service, stop};
 use std::ffi::c_void;
 use std::path::PathBuf;
@@ -657,6 +658,68 @@ fn commands() {
     check_text("the scheduler", &sc(&["stop", "Schedule"]), &["1052"], 1052);
 }
 
+/// Those that are a DLL, which `svchost.exe` opens.
+fn dlls(manager: &Manager) {
+    const GROUP: &str = "mi-os-dlls";
+    const GROUPS: &str = r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Svchost";
+    const SERVICES: &str = r"HKLM\SYSTEM\CurrentControlSet\Services";
+    const EXPANDED: u32 = 2;
+    const MANY: u32 = 7;
+    let names = ["mi-os-dll-1", "mi-os-dll-2", "mi-os-dll-3", "mi-os-dll-4"];
+    let key = |path: &str| Path::parse(path).unwrap().create(READ | WRITE).unwrap().0;
+    let groups = key(GROUPS);
+    groups.set(GROUP, MANY, &multi_data(names)).unwrap();
+    let line = format!(r"%SystemRoot%\System32\svchost.exe -k {GROUP}");
+    let services = names.map(|name| {
+        let change = Change {
+            path: Some(line.clone()),
+            kind: Some(0x20),
+            account: (name == names[3]).then(|| r"NT AUTHORITY\LocalService".into()),
+            ..Change::default()
+        };
+        manager.create(name, &change).unwrap()
+    });
+    for name in [names[0], names[1], names[3]] {
+        let parameters = key(&format!(r"{SERVICES}\{name}\Parameters"));
+        let dll = text_data(r"%SystemDrive%\Pruebas\dll_service.dll");
+        parameters.set("ServiceDll", EXPANDED, &dll).unwrap();
+        if name == names[1] {
+            let main = text_data("AnotherMain");
+            parameters.set("ServiceMain", 1, &main).unwrap();
+        }
+    }
+    for at in [0, 1] {
+        check("starting a DLL", error(services[at].start(&[])), 0);
+        check("a DLL runs", wait_for(&services[at], RUNNING), RUNNING);
+    }
+    let said = [0, 1].map(|at| {
+        let path = format!(r"{FOLDER}\{}.dll.txt", names[at]);
+        fs::read_to_string(path).unwrap_or_default()
+    });
+    let words = said
+        .each_ref()
+        .map(|one| one.split(' ').collect::<Vec<_>>());
+    println!("{said:?}");
+    check(
+        "its function",
+        (words[0][0], words[1][0]),
+        ("ServiceMain", "AnotherMain"),
+    );
+    check("in the same program", words[0].get(1), words[1].get(1));
+    // It says so on its own, after having started.
+    let _ = services[2].start(&[]);
+    check("without a DLL", wait_for(&services[2], STOPPED), STOPPED);
+    check("why", services[2].status().unwrap().code, 2);
+    check("with another account", error(services[3].start(&[])), 1079);
+    for at in [0, 1] {
+        check("stopping a DLL", error(stop(manager, names[at], LIMIT)), 0);
+    }
+    for service in &services {
+        check("deleting a DLL", error(service.delete()), 0);
+    }
+    groups.delete_value(GROUP).unwrap();
+}
+
 /// What a program without the rights of an administrator can do.
 fn as_user() -> ExitCode {
     check("the user looks", Manager::open(5).is_ok(), true);
@@ -815,6 +878,7 @@ fn main() -> ExitCode {
     those_that_need_others(&manager);
     those_that_fail(&manager);
     commands();
+    dlls(&manager);
     let service = manager.create("mi-os-user", &new("own")).unwrap();
     WRONG.fetch_add(limited::run_as_user(), Relaxed);
     check("it is deleted", error(service.delete()), 0);

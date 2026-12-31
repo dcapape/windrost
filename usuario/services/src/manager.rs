@@ -33,6 +33,7 @@ const EXISTS: u32 = 1073;
 const DEPENDENCY_DELETED: u32 = 1075;
 const NEVER_STARTED: u32 = 1077;
 const DUPLICATE_NAME: u32 = 1078;
+const DIFFERENT_ACCOUNT: u32 = 1079;
 const SHUTTING_DOWN: u32 = 1115;
 
 /// What a program has to connect, and to attend to each order.
@@ -154,6 +155,8 @@ struct Program {
     process: Arc<Process>,
     line: String,
     is_shared: bool,
+    /// That of its account.
+    level: u32,
     /// What it has not been told yet, with its number.
     orders: VecDeque<(u64, Parts)>,
     /// It has been told to end.
@@ -425,10 +428,12 @@ fn start_with(name: &str, arguments: &[String], waiting: &mut Vec<String>) -> An
     let running = all.programs.iter().find(|(_, program)| {
         is_shared && program.is_shared && !program.is_ending && program.line == line
     });
-    let id = match running.map(|(id, _)| *id) {
-        Some(id) => id,
+    let level = store::level_of(&settings.account).ok_or(INVALID_PARAMETER)?;
+    let id = match running.map(|(id, program)| (*id, program.level)) {
+        // One with fewer rights would have those of the others.
+        Some((_, other)) if other != level => return Err(DIFFERENT_ACCOUNT),
+        Some((id, _)) => id,
         None => {
-            let level = store::level_of(&settings.account).ok_or(INVALID_PARAMETER)?;
             let folder = expand(r"%SystemRoot%\System32");
             let process = Process::open(&line, Some(&folder), level, Console::None);
             let process = match process {
@@ -444,6 +449,7 @@ fn start_with(name: &str, arguments: &[String], waiting: &mut Vec<String>) -> An
                 process: process.clone(),
                 line,
                 is_shared,
+                level,
                 orders: VecDeque::new(),
                 is_ending: false,
             };

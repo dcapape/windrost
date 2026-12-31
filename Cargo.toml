@@ -5,6 +5,7 @@ members = [
     "comun",
     "cortes",
     "ejemplos",
+    "ejemplos/dll_service",
     "firmware",
     "kernel",
     "programas",

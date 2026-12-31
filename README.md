@@ -298,7 +298,7 @@ Registry tests run only inside mi-os, never on the host. [CLAUDE.md](CLAUDE.md) 
   for the Intel AX200, AX201, AX210 and AX211. Of the real ones, only an MT7922 has been tried: it finds
   networks, but nobody has come into one with it yet. Everything else is there, with WPA2 and WPA3, and
   is tested with a made-up card.
-- **Services:** there are no drivers, nor services inside `svchost.exe`.
+- **Services:** there are no drivers.
 - **Programs:** only 64-bit ones. Direct3D 12 stops at feature level 11_1.
 - **Network:** the firewall has no profiles for each kind of network, and IPv6 has not been tested on a
   real network.
