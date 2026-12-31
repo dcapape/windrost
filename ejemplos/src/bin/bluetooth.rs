@@ -242,7 +242,7 @@ fn connect(address: u64, is_wanted: bool) -> u32 {
     connect(address, is_wanted.into())
 }
 
-fn wait(what: &str, is_done: impl Fn() -> bool) {
+fn wait(what: &str, mut is_done: impl FnMut() -> bool) {
     let start = Instant::now();
     while !is_done() {
         if start.elapsed() > Duration::from_secs(20) {
@@ -424,6 +424,52 @@ fn move_pointer() {
     let moved = || [0, 1].map(|at| (place()[at] - start[at]).signum());
     wait("el puntero", || moved() == [1, 1]);
     println!("movido: {:?}", moved());
+    // SAFETY: it is ours.
+    unsafe { DestroyWindow(window) };
+}
+
+/// Two fingers scroll, and with a tap they press the right button.
+fn two_fingers() {
+    #[repr(C)]
+    struct Message(u64, u32, u64, u64, u32, [i32; 2]);
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn PeekMessageW(target: *mut Message, window: u64, first: u32, last: u32, how: u32) -> i32;
+    }
+    const VISIBLE: u32 = 0x1000_0000;
+    const REMOVE: u32 = 1;
+    const MOUSE: [u32; 2] = [0x200, 0x20E];
+    const RIGHT_DOWN: u32 = 0x204;
+    const RIGHT_UP: u32 = 0x205;
+    const WHEEL: u32 = 0x20A;
+    let class: Vec<u16> = "BUTTON\0".encode_utf16().collect();
+    // As large as any screen: wherever the pointer is, it is on it.
+    // SAFETY: the name of the class ends in zero.
+    let window = unsafe {
+        let class = class.as_ptr();
+        CreateWindowExW(0, class, null(), VISIBLE, 0, 0, 8000, 8000, 0, 0, 0, null())
+    };
+    let mut turned = Vec::new();
+    let mut pressed = Vec::new();
+    wait("los dos dedos", || {
+        let mut message = Message(0, 0, 0, 0, 0, [0; 2]);
+        // Only those of the mouse: the ones that ask for painting come until it is painted.
+        // SAFETY: it is written there.
+        while unsafe { PeekMessageW(&mut message, 0, MOUSE[0], MOUSE[1], REMOVE) } != 0 {
+            match message.1 {
+                WHEEL => turned.push((message.2 >> 16) as i16),
+                RIGHT_DOWN | RIGHT_UP => pressed.push(message.1),
+                _ => {}
+            }
+        }
+        turned.iter().map(|&by| i32::from(by)).sum::<i32>() >= 240 && pressed.len() >= 4
+    });
+    let is_lines = turned.iter().all(|&by| by > 0 && by % 40 == 0);
+    println!("rueda, de línea en línea: {is_lines}");
+    println!(
+        "botón derecho: {}",
+        pressed[..4] == [RIGHT_DOWN, RIGHT_UP, RIGHT_DOWN, RIGHT_UP]
+    );
     // SAFETY: it is ours.
     unsafe { DestroyWindow(window) };
 }
@@ -777,7 +823,8 @@ fn main() {
     }
     if std::env::args().nth(1).as_deref() == Some("pointer") {
         touchpad_speed();
-        return move_pointer();
+        move_pointer();
+        return two_fingers();
     }
     if std::env::args().nth(1).as_deref() == Some("taskbar") {
         return taskbar();

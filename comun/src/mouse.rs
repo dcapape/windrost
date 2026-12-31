@@ -90,6 +90,38 @@ impl MouseOptions {
     }
 }
 
+/// What a notch of the wheel measures.
+pub const NOTCH: i32 = 120;
+
+/// What a touchpad turns the wheel, little by little, given a line at a time: many programs would take
+/// less than that as nothing.
+pub struct Wheel {
+    rest: i32,
+}
+
+impl Wheel {
+    pub const NONE: Self = Self { rest: 0 };
+
+    /// What the programs are told that it has turned, in parts of a notch.
+    pub fn apply(&mut self, by: i32, options: &MouseOptions) -> i32 {
+        /// With more lines per notch they are given together, so that it does not stutter.
+        const MOST: u32 = 3;
+        let step = match options.lines {
+            lines @ 1..=MOST => NOTCH / lines as i32,
+            PAGE | 0 => NOTCH,
+            _ => NOTCH / MOST as i32,
+        };
+        // Changing direction starts again.
+        if by.signum() * self.rest < 0 {
+            self.rest = 0;
+        }
+        self.rest += by;
+        let whole = self.rest / step * step;
+        self.rest -= whole;
+        whole
+    }
+}
+
 const ONE: i32 = 256;
 
 /// What each speed multiplies by, as in Windows: 10 leaves it as it is, 1 is a thirty-second and 20,
@@ -204,6 +236,22 @@ mod tests {
             ..MouseOptions::USUAL
         };
         assert_eq!(total(&[(31, 0), (-1, 0)], false, &other), (0, 0));
+    }
+
+    #[test]
+    fn a_line_at_a_time() {
+        for (lines, step) in [(1, 120), (2, 60), (3, 40), (10, 40), (PAGE, 120)] {
+            let options = MouseOptions {
+                lines,
+                ..MouseOptions::USUAL
+            };
+            let mut wheel = Wheel::NONE;
+            let said = [1; 240].map(|by| wheel.apply(by, &options));
+            assert!(said.iter().all(|&one| one == 0 || one == step), "{lines}");
+            assert_eq!(said.iter().sum::<i32>(), 240);
+            assert_eq!(wheel.apply(step - 1, &options), 0);
+            assert_eq!(wheel.apply(-step, &options), -step);
+        }
     }
 
     #[test]

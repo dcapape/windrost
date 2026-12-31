@@ -2,7 +2,7 @@
 
 use crate::kept;
 use crate::sync::Mutex;
-use comun::mouse::{MouseOptions, OPTIONS, Scale};
+use comun::mouse::{MouseOptions, OPTIONS, Scale, Wheel};
 use comun::nt::Status;
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
@@ -44,6 +44,13 @@ pub fn scale(by: (i32, i32), is_touchpad: bool) -> (i32, i32) {
     static SCALES: Mutex<[Scale; 2]> = Mutex::new([Scale::NONE; 2]);
     let options = *CHOSEN.lock();
     SCALES.lock()[usize::from(is_touchpad)].apply(by, is_touchpad, &options)
+}
+
+/// What the programs are told that the wheel has turned when two fingers scroll.
+pub fn turn(by: i32) -> i32 {
+    static WHEEL: Mutex<Wheel> = Mutex::new(Wheel::NONE);
+    let options = *CHOSEN.lock();
+    WHEEL.lock().apply(by, &options)
 }
 
 /// The left button is the first bit and the right one the second.
