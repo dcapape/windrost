@@ -73,21 +73,17 @@ windrost only runs 64-bit programs.
 ### System, languages and traces
 
 - Not supported:
-  - Notices of changes in Windows (WNF): `NtQueryWnfStateData`, `NtUpdateWnfStateData`,
-    `RtlSubscribeWnfStateChangeNotification`, `RtlUnsubscribeWnfStateChangeNotification`.
   - `RtlRaiseCustomSystemEventTrigger`, which wakes the background tasks of Windows packages.
   - The language tables of Windows, which are not in files here: `NtInitializeNlsFiles`, `RtlGetLocaleFileMappingAddress`.
   - `NtConvertBetweenAuxiliaryCounterAndPerformanceCounter`.
 - Not implemented: `NtQuerySystemEnvironmentValue`, which is for the firmware of the computers with ARC.
-- Name not found: `NtQueryLicenseValue`. Not found: `NtApphelpCacheControl` (the compatibility
-  database).
+- Name not found: `NtQueryLicenseValue`.
 - Not found, because the program does not come in a Windows package: `RtlQueryPackageIdentity`,
   `RtlQueryPackageIdentityEx`.
 
 ### DLLs and resources
 
-- Not supported: `LdrInitShimEngineDynamic`,
-  `LdrSetAppCompatDllRedirectionCallback`.
+- Not supported: `LdrSetAppCompatDllRedirectionCallback`.
 
 ### Property sets and ranges
 
@@ -102,6 +98,7 @@ Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumeratePrope
 |---|---|
 | `CsrAllocateCapturePointer`, `CsrClientMaxMessage`, `CsrClientSendMessage`, `CsrpProcessCallbackRequest` | There is no `csrss` to send messages to |
 | `RtlIsEcCode`, `RtlOpenCrossProcessEmulatorWorkConnection`, `RtlWow64PopAllCrossProcessWorkFromWorkList`, `RtlWow64PopCrossProcessWorkFromFreeList`, `RtlWow64PushCrossProcessWorkOntoFreeList`, `RtlWow64PushCrossProcessWorkOntoWorkList`, `RtlWow64RequestCrossProcessHeavyFlush`, `RtlWow64GetSharedInfoProcess` | No other processor is imitated |
+| `LdrInitShimEngineDynamic` | There is no engine for old programs. It returns `FALSE`, not a status |
 | `RtlDebugPrintTimes`, `DbgPrompt` | There is no debugger |
 | `RtlFreeActivationContextStack`, `RtlFreeThreadActivationContextStack`, `RtlResetRtlTranslations`, `RtlSetUnicodeCallouts`, `LdrSetDllManifestProber` | They return nothing, and here they have nothing to do |
 | `RtlGetReturnAddressHijackTarget`, `RtlNormalizeSecurityDescriptor` | There is nothing to return or to change |
@@ -150,6 +147,8 @@ Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumeratePrope
   and security do not travel in their attributes, and `NtAlpcConnectPort` always has to wait for the
   answer (`ALPC_MSGFLG_SYNC_REQUEST`). `NtAlpcQueryInformation` only knows the basic class. What Microsoft
   does not document of them has not been compared with Windows.
+- **`NtApphelpCacheControl`** answers as an empty compatibility database: nothing is found in it, and
+  what is kept is forgotten at once.
 - **`NtPowerInformation`** knows the processors, the battery, what the machine can do and what is asked of
   it. The computer never sleeps, so `NtSetThreadExecutionState` only keeps what each thread asks for.
 - **The resolution of the timers** is always one millisecond: `NtSetTimerResolution` does not change it.
@@ -186,6 +185,24 @@ integrity already does:
 What is different from Windows: the registry can still be read whole, because each program reads its files,
 and cannot be written, so there is no place in it for each package (`GetAppContainerRegistryLocation`).
 Windows and the clipboard are only protected by the integrity level.
+
+### Notices of changes (WNF)
+
+A name has up to 4096 bytes of data and a stamp that grows with each change, and the programs that
+subscribe to it are told (`NtCreateWnfStateName`, `NtUpdateWnfStateData`,
+`RtlSubscribeWnfStateChangeNotification`…). Permanent names are kept on disk. Microsoft does not document
+any of this: it is made from the headers of System Informer and from public research, and it has not been
+compared with a real Windows.
+
+- Of the names of Windows, only `WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED` («Do not disturb») is here.
+  Nothing in windrost changes it by itself: it is worth 0 until a program writes it. The others are not
+  found.
+- Another scope than one's own cannot be chosen: with `ExplicitScope`, the names of a session, a user or
+  a process are not supported.
+- Only changes in the data are told, not that a name has been deleted. Several changes in a row can
+  arrive as one, with the last data.
+- The type of the data is told to whoever subscribes, but it is not checked.
+- The names are kept in a file of their own and not in the registry.
 
 ### Traces
 

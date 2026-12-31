@@ -48,6 +48,7 @@ mod debugging;
 mod efi;
 mod lpc;
 mod mailslots;
+mod notifications;
 mod objects;
 mod physical;
 mod pipes;
@@ -334,6 +335,7 @@ impl Call<'_> {
             syscall::ALERT_THREAD => self.alert_thread(),
             syscall::PORT_CONTROL => self.port_control(),
             syscall::PROFILE => self.profile(),
+            syscall::NOTIFICATION => self.notification(),
             syscall::FIRMWARE_VARIABLE => self.firmware_variable(),
             syscall::TRACE => self.trace(),
             syscall::TRANSACTION_CONTROL => self.transaction_control(),

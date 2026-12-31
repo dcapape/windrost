@@ -19,6 +19,7 @@ pub mod libraries;
 pub mod lpc;
 pub mod mouse;
 pub mod nation;
+pub mod notification;
 pub mod nt;
 pub mod pointer;
 pub mod privilege;

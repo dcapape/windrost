@@ -173,6 +173,7 @@ system_calls! {
         class: u32) = SET_VOLUME_INFORMATION_FILE;
     queue_special_apc(thread: u64, routine: u64, a: u64, b: u64, c: u64) = QUEUE_SPECIAL_APC;
     NtProfile(operation: u32, a: u64, b: u64) = PROFILE;
+    notify(operation: u32, a: u64, b: u64, c: u64, d: u64) = NOTIFICATION;
     NtFirmwareVariable(operation: u32, a: u64, b: u64, c: u64, d: u64, e: u64) = FIRMWARE_VARIABLE;
     // What the functions of the traces are made with. Windows does not have it.
     #[unsafe(no_mangle)] NtTrace(operation: u32, a: u64, b: u64, c: u64, d: u64, e: u64) = TRACE;

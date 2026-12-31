@@ -397,6 +397,8 @@ mod hives;
 mod memory;
 #[path = "nativas/names.rs"]
 mod names;
+#[path = "nativas/notices.rs"]
+mod notices;
 #[path = "nativas/odds.rs"]
 mod odds;
 #[path = "nativas/ports.rs"]
@@ -3156,6 +3158,14 @@ extern "system" fn inicio() -> ! {
         // SAFETY: it has no requirements.
         unsafe { ExitProcess(confined::child()) };
     }
+    if asks("publica") {
+        notices::child();
+    }
+    if asks("duran") {
+        notices::lasting();
+        // SAFETY: it has no requirements.
+        unsafe { ExitProcess(WRONG.load(Relaxed)) };
+    }
     if asks("espera") {
         debugger::wait_forever();
     }
@@ -3171,7 +3181,7 @@ extern "system" fn inicio() -> ! {
         }
     }
     say!("{count} funciones");
-    let tests: [(&str, fn()); 64] = [
+    let tests: [(&str, fn()); 67] = [
         ("mapas de bits", bitmaps),
         ("textos", texts),
         ("fechas", dates),
@@ -3225,6 +3235,9 @@ extern "system" fn inicio() -> ! {
         ("ajustes del manifiesto", odds::manifests),
         ("copias de un programa", debugger::copies),
         ("llamadas especiales", odds::special_calls),
+        ("nombres de avisos", notices::names),
+        ("avisos que duran", notices::lasting),
+        ("avisos de cambios", notices::subscriptions),
         ("confinamiento", confined::tokens),
         ("trazas", traces::traces),
         ("transacciones", deals::transactions),

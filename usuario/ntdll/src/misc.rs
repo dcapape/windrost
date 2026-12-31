@@ -211,9 +211,6 @@ answers! {
     // What only a Windows with 32-bit programs has.
     Status(0xC000_0002) => { RtlWow64EnableFsRedirection RtlWow64EnableFsRedirectionEx }
     Status::NOT_SUPPORTED => {
-        NtQueryWnfStateData NtUpdateWnfStateData
-        RtlSubscribeWnfStateChangeNotification
-        RtlUnsubscribeWnfStateChangeNotification
         NtSetLdtEntries
 
         NtManagePartition

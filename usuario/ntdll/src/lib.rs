@@ -40,6 +40,7 @@ mod names;
 mod namespace;
 mod narrow;
 mod nls;
+mod notification;
 mod objects;
 mod parse;
 mod path;
@@ -192,7 +193,10 @@ zw! {
     "QuerySystemEnvironmentValue" "QuerySystemEnvironmentValueEx" "SetSystemEnvironmentValueEx"
     "EnumerateSystemEnvironmentValuesEx" "QuerySystemInformation"
     "QuerySystemInformationEx" "QuerySystemTime" "QueryTimer" "QueryTimerResolution" "QueryValueKey"
-    "QueryVirtualMemory" "QueryVolumeInformationFile" "QueryWnfStateData" "QueueApcThread"
+    "QueryVirtualMemory" "QueryVolumeInformationFile" "CreateWnfStateName"
+    "DeleteWnfStateName" "DeleteWnfStateData" "QueryWnfStateData" "QueryWnfStateNameInformation"
+    "SubscribeWnfStateChange" "UnsubscribeWnfStateChange" "GetCompleteWnfStateSubscription"
+    "SetWnfProcessNotificationEvent" "QueueApcThread"
     "QueueApcThreadEx" "QueueApcThreadEx2" "RaiseException" "RaiseHardError" "ReadFile"
     "ReadFileScatter" "ReadOnlyEnlistment" "ReadRequestData" "ReadVirtualMemory" "RecoverEnlistment"
     "RecoverResourceManager" "RecoverTransactionManager" "RegisterProtocolAddressInformation"

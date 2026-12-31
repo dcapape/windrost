@@ -158,6 +158,8 @@ pub mod syscall {
     pub const FIRMWARE_VARIABLE: u32 = 159;
     pub const PROFILE: u32 = 160;
     pub const QUEUE_SPECIAL_APC: u32 = 161;
+    /// What `notification::operation` says.
+    pub const NOTIFICATION: u32 = 162;
 
     // Bluetooth. On Windows, also requests to its driver.
     pub const CONTROL_BLUETOOTH: u32 = 99;
@@ -349,6 +351,7 @@ impl Status {
     pub const DRIVER_ENTRYPOINT_NOT_FOUND: Self = Self(0xC000_0263);
     pub const DRIVER_FAILED_PRIOR_UNLOAD: Self = Self(0xC000_038E);
     pub const NO_MORE_ENTRIES: Self = Self(0x8000_001A);
+    pub const RETRY: Self = Self(0xC000_022D);
     pub const ALERTED: Self = Self(0x0000_0101);
 
     /// Success or information; warnings and errors have the high bit set.

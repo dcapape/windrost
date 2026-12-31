@@ -1489,6 +1489,9 @@ nothing! {
     // There is no `csrss` to send messages to, although messages can be prepared.
     CsrAllocateCapturePointer CsrClientMaxMessage CsrClientSendMessage CsrpProcessCallbackRequest
 
+    // There is no engine for old programs. It says whether it has been taken: it is not a status.
+    LdrInitShimEngineDynamic
+
     // They return nothing and here they have nothing to do.
     LdrSetDllManifestProber RtlDebugPrintTimes
     RtlFreeActivationContextStack RtlFreeThreadActivationContextStack RtlResetRtlTranslations
@@ -1500,12 +1503,10 @@ answers! {
         // There are no keyed events with a name, nor licences of Windows.
         NtQueryLicenseValue
     }
-    // The compatibility database.
-    NOT_FOUND => { NtApphelpCacheControl }
     Status::NOT_SUPPORTED => {
         CsrClientCallServer CsrClientConnectToServer CsrClientThreadConnect
         CsrIdentifyAlertableThread CsrNewThread CsrSetPriorityClass
-        LdrInitShimEngineDynamic LdrSetAppCompatDllRedirectionCallback
+        LdrSetAppCompatDllRedirectionCallback
         NtConvertBetweenAuxiliaryCounterAndPerformanceCounter
         NtInitializeNlsFiles RtlGetLocaleFileMappingAddress
 
@@ -1517,5 +1518,35 @@ answers! {
 
         RtlWow64GetCpuAreaInfo RtlWow64GetCurrentCpuArea RtlWow64GetThreadContext
         RtlWow64GetThreadSelectorEntry RtlWow64SetThreadContext RtlWow64SuspendThread
+    }
+}
+
+/// What is known of how old programs have to be treated. Nothing is: whatever is looked for is not
+/// there, and what is kept is forgotten at once. The numbers are those of Windows 10.
+#[unsafe(no_mangle)]
+pub extern "system" fn NtApphelpCacheControl(class: u32, context: u64) -> Status {
+    const LOOKUP: u32 = 0;
+    const REMOVE: u32 = 1;
+    const UPDATE: u32 = 2;
+    const CLEAR: u32 = 3;
+    const SNAP_STATISTICS: u32 = 4;
+    const SNAP_CACHE: u32 = 5;
+    const LOOKUP_DATABASE: u32 = 6;
+    const REFRESH_DATABASE: u32 = 7;
+    const MAP_QUIRKS: u32 = 8;
+    const HARDWARE: u32 = 9;
+    const START_PROCESS: u32 = 10;
+    const LOOKUP_AND_WRITE: u32 = 11;
+    match class {
+        LOOKUP | REMOVE | UPDATE | LOOKUP_DATABASE | HARDWARE | LOOKUP_AND_WRITE
+            if context == 0 =>
+        {
+            Status::INVALID_PARAMETER
+        }
+        LOOKUP | LOOKUP_DATABASE | HARDWARE | LOOKUP_AND_WRITE => NOT_FOUND,
+        REMOVE | UPDATE | CLEAR | REFRESH_DATABASE => Status::SUCCESS,
+        SNAP_STATISTICS | SNAP_CACHE | MAP_QUIRKS => Status::NOT_IMPLEMENTED,
+        START_PROCESS => Status::ACCESS_DENIED,
+        _ => Status::INVALID_PARAMETER,
     }
 }
