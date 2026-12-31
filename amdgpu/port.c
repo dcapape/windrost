@@ -459,6 +459,10 @@ wait_exactly(int usecs)
 	uint64_t end = host->uptime() + (uint64_t)usecs * 1000;
 	while (host->uptime() < end)
 		CPU_BUSY_CYCLE();
+	/* A port with nothing behind. The driver may wait for seconds this way, and VirtualBox sometimes stops
+	   attending its clocks while nothing leaves the machine: this makes it rarer. */
+	if (usecs >= 1000)
+		(void)inb(0x80);
 }
 void (*delay_func)(int) = wait_exactly;
 

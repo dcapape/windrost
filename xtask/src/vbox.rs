@@ -446,6 +446,13 @@ impl Vm<'_> {
         Ok(state.filter(|state| !matches!(state.as_str(), "running" | "starting")))
     }
 
+    /// While a processor of the machine is busy without ever leaving it, VirtualBox may stop attending its
+    /// clocks, and then no interrupt arrives. Asking about them is enough for them to go on.
+    pub fn wake_clocks(&self) {
+        // If it is turning off, it does not matter.
+        _ = manage(&["debugvm", self.name, "info", "timers"]);
+    }
+
     /// What VirtualBox keeps logging, and what it logs when starting. Deleted with the machine.
     pub fn logs(&self) -> [PathBuf; 2] {
         let folder = self.folder.join(self.name).join("Logs");

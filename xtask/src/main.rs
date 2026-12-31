@@ -6685,6 +6685,7 @@ fn wait_output(vm: &Vm, scenario: &Scenario, radio: Option<&Radio>) -> Result {
     let mut failed_at = None;
     // With other machines on it can be slow. While it keeps writing, it has not hung.
     let (mut written, mut last_change) = (0, Instant::now());
+    let mut last_wake = Instant::now();
     loop {
         // Before reading: if it just shut down, everything is already written. While it closes,
         // VirtualBox may reject the query.
@@ -6692,6 +6693,10 @@ fn wait_output(vm: &Vm, scenario: &Scenario, radio: Option<&Radio>) -> Result {
         let bytes = vm.output();
         if bytes.len() != written {
             (written, last_change) = (bytes.len(), Instant::now());
+        }
+        if last_change.elapsed().min(last_wake.elapsed()) > BOOT_TIMEOUT / 6 {
+            vm.wake_clocks();
+            last_wake = Instant::now();
         }
         let is_late = start.elapsed() > timeout && last_change.elapsed() > BOOT_TIMEOUT / 2;
         let output = String::from_utf8_lossy(&bytes);
