@@ -327,6 +327,9 @@ Spanish names:
 - **Ver historial** shows what has been installed and what has failed. A double click on a row shows its whole
   text.
 
+Whatever opens the Windows Update page of Windows, `ms-settings:windowsupdate`, such as the button in the
+settings of the desktop, opens this window.
+
 An app that is open is left as it is. In automatic mode it is tried again every ten minutes. Everything is
 downloaded and checked by `gestor`, with the same rules. If you have not installed any app, the service does
 not contact the Internet.
