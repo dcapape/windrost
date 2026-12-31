@@ -453,10 +453,15 @@ microuptime(struct timeval *tv)
 	tv->tv_usec = now % 1000000000 / 1000;
 }
 
+/* The pretend chip of the check, which works meanwhile. */
+void (*port_waiting)(void);
+
 static void
 wait_exactly(int usecs)
 {
 	uint64_t end = host->uptime() + (uint64_t)usecs * 1000;
+	if (port_waiting != NULL)
+		port_waiting();
 	while (host->uptime() < end)
 		CPU_BUSY_CYCLE();
 	/* A port with nothing behind. The driver may wait for seconds this way, and VirtualBox sometimes stops
@@ -647,7 +652,7 @@ start_pages(void)
 
 	pages = (struct vm_page *)host->reserve(size);
 	backed = host->allocate(size);
-	physmem = count;
+	physmem = uvmexp.npages = count;
 	pmap_direct_base = host->direct;
 	pmap_direct_end = host->direct + host->memory_end;
 	return pages != NULL && backed != NULL;
@@ -1049,6 +1054,10 @@ int suser(struct proc *p) { return EPERM; }
 /* Nothing of the driver is waited for with files: whoever asks for it uses the calls that wait. */
 void selwakeup(struct selinfo *info) {}
 void knote_locked(struct klist *list, long hint) {}
+
+/* The registers of the processor with kinds of memory: here each page says its own, and that is enough. */
+struct mem_range_desc;
+int mem_range_attr_set(struct mem_range_desc *range, int *action) { return EOPNOTSUPP; }
 
 /* ---- Objects of memory ---- */
 

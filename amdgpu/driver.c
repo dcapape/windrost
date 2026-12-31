@@ -33,6 +33,7 @@
 #include <drm/gpu_scheduler.h>
 
 #include "amdgpu.h"
+#include "chip.h"
 #include "host.h"
 #include "program.h"
 
@@ -462,22 +463,24 @@ check_scheduler(void)
  * The whole start of `amdgpu` with the card of a Ryzen 6000 that has nothing behind: its registers and
  * its memory are ordinary memory, with zeros. It has to say that it does not work, and nothing else.
  */
-#define PRETEND_PLACE 0x00ff00
-#define PRETEND_MEMORY (16UL << 20)
+#define PRETEND_MEMORY (64UL << 20)
 #define PRETEND_REGISTERS (512UL << 10)
+#define PRETEND_BELLS (2UL << 20)
+/* Where there is nothing, unless the computer has a BIOS for one: then, where that one says. */
+static pcitag_t pretend_place = 0x00ff00;
 static u_int32_t pretend_configuration[64];
 static u_int32_t pretend_sizes[64];
 
 static unsigned int
 pretend_read(unsigned int place, unsigned int reg)
 {
-	return place == PRETEND_PLACE && reg < 256 ? pretend_configuration[reg / 4] : ~0U;
+	return place == pretend_place && reg < 256 ? pretend_configuration[reg / 4] : ~0U;
 }
 
 static void
 pretend_write(unsigned int place, unsigned int reg, unsigned int value)
 {
-	if (place != PRETEND_PLACE || reg >= 256)
+	if (place != pretend_place || reg >= 256)
 		return;
 	if (reg == PCI_COMMAND_STATUS_REG)
 		value = (value & 0xffff) | (pretend_configuration[reg / 4] & 0xffff0000);
@@ -491,7 +494,63 @@ pretend_write(unsigned int place, unsigned int reg, unsigned int value)
 static int
 pretend_listen(unsigned int place, void (*function)(void *), void *argument)
 {
+	chip_listen(function, argument);
 	return 1;
+}
+
+/* The started driver, in the memory that it manages: from that of the computer to that of the card, and back. */
+static int
+check_copies(struct amdgpu_device *adev)
+{
+	enum { SIZE = 3 << 20 };
+	static const u32 domains[] = {
+		AMDGPU_GEM_DOMAIN_GTT, AMDGPU_GEM_DOMAIN_VRAM, AMDGPU_GEM_DOMAIN_GTT,
+	};
+	struct amdgpu_ring *ring = adev->mman.buffer_funcs_ring;
+	struct amdgpu_bo *pieces[nitems(domains)] = {};
+	u64 places[nitems(domains)];
+	u32 *views[nitems(domains)];
+	struct dma_fence *fence;
+	int i, j;
+
+	for (i = 0; i < nitems(domains); i++) {
+		CHECK(amdgpu_bo_create_kernel(adev, SIZE, PAGE_SIZE, domains[i], &pieces[i], &places[i],
+		    (void **)&views[i]) == 0);
+		for (j = 0; j < SIZE / 4; j++)
+			views[i][j] = i == 0 ? j * 2654435761U : 0;
+	}
+	for (i = 0; i + 1 < nitems(domains); i++) {
+		fence = NULL;
+		CHECK(amdgpu_copy_buffer(ring, places[i], places[i + 1], SIZE, NULL, &fence, false, true,
+		    0) == 0);
+		CHECK(dma_fence_wait_timeout(fence, false, 5 * HZ) > 0);
+		dma_fence_put(fence);
+	}
+	for (i = 1; i < nitems(domains); i++) {
+		for (j = 0; j < SIZE / 4 && views[i][j] == j * 2654435761U; j++)
+			;
+		CHECK(j == SIZE / 4);
+	}
+	for (i = 0; i < nitems(domains); i++)
+		amdgpu_bo_free_kernel(&pieces[i], &places[i], (void **)&views[i]);
+	return 0;
+}
+
+static int
+check_work(struct amdgpu_device *adev)
+{
+	int i, ready = 0;
+
+	/* It checks the queues by itself a while after starting: now. */
+	flush_delayed_work(&adev->delayed_init_work);
+	for (i = 0; i < adev->num_rings; i++) {
+		printf("driver: queue %s%s\n", adev->rings[i]->name,
+		    adev->rings[i]->sched.ready ? "" : " does not work");
+		ready += adev->rings[i]->sched.ready;
+	}
+	/* The one that manages the others is not for anybody else. */
+	CHECK(adev->accel_working && ready >= adev->num_rings - 1);
+	return check_copies(adev);
 }
 
 static int
@@ -499,38 +558,60 @@ check_start(void)
 {
 	static struct host pretend;
 	const struct host *real = host;
-	unsigned long long memory, registers;
+	unsigned long long memory, registers, bells;
 	u_int32_t *configuration = pretend_configuration;
 	int error;
 
 	/* Aligned to their size, as those of PCI. */
 	memory = real->frames(2 * atop(PRETEND_MEMORY), 1UL << 32);
 	registers = real->frames(2 * atop(PRETEND_REGISTERS), 1UL << 32);
-	CHECK(memory != HOST_NOTHING && registers != HOST_NOTHING);
+	bells = real->frames(2 * atop(PRETEND_BELLS), 1UL << 32);
+	CHECK(memory != HOST_NOTHING && registers != HOST_NOTHING && bells != HOST_NOTHING);
 	memory = roundup(memory, PRETEND_MEMORY);
 	registers = roundup(registers, PRETEND_REGISTERS);
+	bells = roundup(bells, PRETEND_BELLS);
+	/* What was there before is not of the card. */
+	memset((void *)(real->direct + memory), 0, PRETEND_MEMORY);
+	memset((void *)(real->direct + registers), 0, PRETEND_REGISTERS);
+	memset((void *)(real->direct + bells), 0, PRETEND_BELLS);
 	configuration[0x00 / 4] = 0x16811002;
 	configuration[0x04 / 4] = 0x00100007;
 	configuration[0x08 / 4] = 0x03000001;
 	configuration[0x10 / 4] = memory | 0xc;
+	configuration[0x18 / 4] = bells | 0xc;
 	configuration[0x24 / 4] = registers;
 	configuration[0x2c / 4] = 0x16811002;
 	configuration[0x34 / 4] = 0x40;
 	configuration[0x40 / 4] = 0x00800005;
 	pretend_sizes[0x10 / 4] = ~(PRETEND_MEMORY - 1);
 	pretend_sizes[0x14 / 4] = ~0U;
+	pretend_sizes[0x18 / 4] = ~(PRETEND_BELLS - 1);
+	pretend_sizes[0x1c / 4] = ~0U;
 	pretend_sizes[0x24 / 4] = ~(PRETEND_REGISTERS - 1);
 
 	pretend = *real;
 	pretend.pci_read = pretend_read;
 	pretend.pci_write = pretend_write;
 	pretend.listen = pretend_listen;
-	pretend.vfct = NULL;
+	if (pretend.vfct == NULL)
+		pretend.vfct = chip_bios(pretend_place >> 16, pretend_place >> 11 & 31, pretend_place >> 8 & 7);
+	else
+		pretend_place = chip_place(pretend.vfct);
+	printf("driver: the BIOS is %s, for %x\n", real->vfct == NULL ? "the pretend one" : "that of a card",
+	    pretend_place);
 	host = &pretend;
-	error = attach(PRETEND_PLACE, 0);
-	host = real;
+	chip_start(memory, PRETEND_MEMORY, registers, bells);
+	error = attach(pretend_place, 0);
+	chip_describe();
 	printf("driver: the pretend card ends with %d\n", error);
-	CHECK(error != 0);
+	CHECK(error == 0);
+	CHECK(port_enter("test") != 0);
+	error = check_work((struct amdgpu_device *)card);
+	port_leave();
+	chip_describe();
+	CHECK(error == 0);
+	stop();
+	printf("driver: stopped\n");
 	return 0;
 }
 

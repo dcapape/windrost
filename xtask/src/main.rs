@@ -1888,6 +1888,10 @@ fn build_in_memory(with_radeon: bool) -> Result<PathBuf> {
 fn build_tests() -> Result {
     let mut build = build_all()?;
     for name in ["nucleo", "usuario", "disco", "concentradores", "radeon"] {
+        // The driver loads it in its pretend card.
+        if name == "radeon" {
+            build.files.extend(firmware()?);
+        }
         let iso = root().join(format!("target/windrost-test-{name}.iso"));
         write_iso(&iso, &build, &format!("prueba={name}"))?;
         println!("{}", iso.display());
@@ -5892,6 +5896,9 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     // Its driver, if it has been built.
     if scenario.name == GRAPHICS_CARD {
         build.add_graphics(VULKAN)?;
+    }
+    if scenario.name == RADEON_LAYER {
+        build.files.extend(firmware()?);
     }
     if scenario.name == RADEON_PROGRAMS {
         build.add_graphics(DIRECT3D)?;

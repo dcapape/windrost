@@ -1,4 +1,3 @@
-mem_range_attr_set
 logwakeup
 reboot
 tputchar
