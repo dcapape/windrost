@@ -576,6 +576,7 @@ impl Files {
                     };
                     let read_only = request.attributes as u8 & fat::READ_ONLY;
                     let entry = self.volume.create(&parent, &name, kind | read_only)?;
+                    self.refresh_folder(&entry);
                     self.note_name(&path, notify::ADDED, wants_directory);
                     Ok((self.register(entry, path, access, request), file::CREATED))
                 }
@@ -713,6 +714,9 @@ impl Files {
         }
         if parts.is_empty() {
             path.push('\\');
+            if let Some(root) = &mut existing {
+                [root.created, root.modified] = self.volume.times(root)?;
+            }
         }
         Ok(Step::Found(Found {
             parent,
@@ -781,6 +785,8 @@ impl Files {
         let renamed = self
             .volume
             .rename(&entry, &found.parent, name, replaced.as_ref())?;
+        self.refresh_folder(&entry);
+        self.refresh_folder(&renamed);
         if replaced.is_some() {
             self.note_name(&path, notify::REMOVED, false);
         }
@@ -831,9 +837,11 @@ impl Files {
                 return Ok(());
             }
             self.volume.remove(&existing)?;
+            self.refresh_folder(&existing);
             self.note_name(&found.path, notify::REMOVED, false);
         }
-        self.volume.link(&entry, &found.parent, &found.name)?;
+        let linked = self.volume.link(&entry, &found.parent, &found.name)?;
+        self.refresh_folder(&linked);
         self.note_name(&found.path, notify::ADDED, false);
         Ok(())
     }
@@ -873,7 +881,22 @@ impl Files {
         if Volume::is_root(entry) || entry.is_directory() && !self.volume.is_empty(entry)? {
             return Err(Status::DIRECTORY_NOT_EMPTY);
         }
-        self.volume.remove(entry)
+        self.volume.remove(entry)?;
+        self.refresh_folder(entry);
+        Ok(())
+    }
+
+    /// The folder of an entry that comes, goes or changes its name has a new date. Whoever has it
+    /// open has to see it, and must not put the old one back when changing something else.
+    fn refresh_folder(&mut self, entry: &Entry) {
+        let is_it = |shared: &&mut Shared| {
+            shared.entry.is_directory() && self.volume.is_in(entry, &shared.entry)
+        };
+        if let Some(folder) = self.open.iter_mut().find(is_it)
+            && let Ok([_, modified]) = self.volume.times(&folder.entry)
+        {
+            folder.entry.modified = modified;
+        }
     }
 
     /// Deletes what would have been deleted on closing.

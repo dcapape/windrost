@@ -190,6 +190,20 @@ impl Volume {
         both!(self, volume => volume.find(directory, name))
     }
 
+    /// Whether an entry is one of those of a folder.
+    pub fn is_in(&self, entry: &Entry, folder: &Entry) -> bool {
+        match self {
+            Self::Fat(_) => fat::Volume::is_in(entry, folder),
+            Self::Ntfs(_) => ntfs::Volume::is_in(entry, folder),
+        }
+    }
+
+    /// When a folder was created and when it changed, as the disk says. The root of FAT32 has no
+    /// dates.
+    pub fn times(&mut self, folder: &Entry) -> Result<[i64; 2]> {
+        both!(self, volume => volume.times(folder))
+    }
+
     /// Creates a file or a folder. The name must not already exist.
     pub fn create(&mut self, parent: &Entry, name: &str, attributes: u8) -> Result<Entry> {
         both!(self, volume => volume.create(parent, name, attributes))

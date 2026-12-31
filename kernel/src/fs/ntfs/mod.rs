@@ -1399,6 +1399,18 @@ impl Volume {
         self.entry(&file, &item.key).map(Some)
     }
 
+    /// Whether an entry is one of those of a folder.
+    pub fn is_in(entry: &Entry, folder: &Entry) -> bool {
+        entry.parent == Self::record_of(folder)
+    }
+
+    /// When a folder was created and when it changed, as the disk says.
+    pub fn times(&mut self, folder: &Entry) -> Result<[i64; 2]> {
+        let file = self.file_of(folder)?;
+        let standard = file.standard()?;
+        Ok([CREATED, MODIFIED].map(|at| u64_at(standard, at) as i64))
+    }
+
     /// A name of a file, for the folder and for the file itself.
     fn name_value(&mut self, folder: &File, file: &File, name: &str) -> Result<Vec<u8>> {
         if !is_valid_name(name) {

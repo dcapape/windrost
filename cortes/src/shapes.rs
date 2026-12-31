@@ -270,6 +270,116 @@ impl Shapes {
     }
 }
 
+/// The date of a folder changes with the names it has, and a cut does not separate one from the
+/// other.
+pub fn folder_dates(format: Format) -> Result<usize, Failure> {
+    let mut shapes = Shapes::new(format)?;
+    let result = shapes.folder_dates();
+    result.map_err(|e| format!("{format:?}, fechas de carpetas: {e}"))?;
+    Ok(shapes.cuts)
+}
+
+impl Shapes {
+    /// The date of each folder and the names it has.
+    fn dated(volume: &mut Volume) -> Result<Vec<(i64, Vec<String>)>, Failure> {
+        let error = failed("al mirar las fechas");
+        let look = |path| {
+            let folder = find(volume, path)?;
+            let [_, date] = volume.times(&folder).map_err(&error)?;
+            let above = if path == "\\A\\B" { "\\A" } else { "\\" };
+            // What the folder above says is the same.
+            let above = find(volume, above)?;
+            let entries = volume.list(&above).map_err(&error)?;
+            if !entries.iter().any(|entry| entry.modified == date) {
+                return Err(format!("la de encima no dice la fecha de {path}"));
+            }
+            let names = volume.list(&folder).map_err(&error)?;
+            Ok((date, names.into_iter().map(|entry| entry.name).collect()))
+        };
+        ["\\A", "\\A\\B", "\\C"].into_iter().map(look).collect()
+    }
+
+    /// Does something, and looks at it after a cut at any point.
+    fn dates_after(
+        &mut self,
+        what: &str,
+        changed: [bool; 3],
+        action: impl FnOnce(&mut Volume) -> Result<(), Failure>,
+    ) -> Result<(), Failure> {
+        let before = Self::dated(&mut self.volume)?;
+        action(&mut self.volume)?;
+        let after = Self::dated(&mut self.volume)?;
+        for ((before, after), changed) in before.iter().zip(&after).zip(changed) {
+            if (after.0 > before.0) != changed || !changed && after != before {
+                return Err(format!("{what}: {before:?}, {after:?}"));
+            }
+        }
+        self.volume.flush().map_err(failed(what))?;
+        for event in self.events.take() {
+            let Event::Write(sector, data) = event else {
+                continue;
+            };
+            disk::store(&mut self.image, sector, &data);
+            let (disk, _) = Disk::new(SECTORS, self.image.clone());
+            let mut volume = Volume::mount(disk).map_err(failed(what))?;
+            let found = Self::dated(&mut volume)?;
+            if found != before && found != after {
+                return Err(format!("{what}, tras un corte: {found:?}"));
+            }
+            self.cuts += 1;
+        }
+        Ok(())
+    }
+
+    fn folder_dates(&mut self) -> Result<(), Failure> {
+        let error = failed("fechas");
+        let root = self.volume.root();
+        let mut create = |parent: &Entry, name| {
+            let folder = self.volume.create(parent, name, DIRECTORY);
+            folder.map_err(&error)
+        };
+        let a = create(&root, "A")?;
+        create(&a, "B")?;
+        create(&root, "C")?;
+        self.volume.flush().map_err(&error)?;
+        self.store();
+        self.dates_after("crear", [true, false, false], |volume| {
+            let folder = find(volume, "\\A")?;
+            let file = volume.create(&folder, "un nombre largo.txt", ARCHIVE);
+            file.map(drop).map_err(&error)
+        })?;
+        self.dates_after("escribir", [false; 3], |volume| {
+            let mut file = find(volume, "\\A\\un nombre largo.txt")?;
+            volume.write(&mut file, 0, &[7; 9000]).map_err(&error)?;
+            volume.set_size(&mut file, 100).map_err(&error)
+        })?;
+        let rename = |volume: &mut Volume, from, to, name, replaced: Option<&str>| {
+            let (entry, parent) = (find(volume, from)?, find(volume, to)?);
+            let replaced = replaced.map(|path| find(volume, path)).transpose()?;
+            let renamed = volume.rename(&entry, &parent, name, replaced.as_ref());
+            renamed.map(drop).map_err(failed(from))
+        };
+        self.dates_after("cambiar el nombre", [true, false, false], |volume| {
+            rename(volume, "\\A\\un nombre largo.txt", "\\A", "D", None)
+        })?;
+        self.dates_after("mover", [true, true, false], |volume| {
+            rename(volume, "\\A\\D", "\\A\\B", "D", None)
+        })?;
+        self.dates_after("crear otro", [false, false, true], |volume| {
+            let folder = find(volume, "\\C")?;
+            let file = volume.create(&folder, "D", ARCHIVE);
+            file.map(drop).map_err(&error)
+        })?;
+        self.dates_after("poner encima", [false, true, true], |volume| {
+            rename(volume, "\\C\\D", "\\A\\B", "D", Some("\\A\\B\\D"))
+        })?;
+        self.dates_after("borrar", [false, true, false], |volume| {
+            let file = find(volume, "\\A\\B\\D")?;
+            volume.remove(&file).map_err(&error)
+        })
+    }
+}
+
 /// A file of more than 4 GB, which FAT32 does not admit, and which does not fit in 32 bits.
 pub fn huge_file() -> Result<usize, Failure> {
     const DISK: u32 = 6 << 21;

@@ -145,7 +145,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 158] = [
+const PROGRAMS: [(&str, &str); 159] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -278,6 +278,7 @@ const PROGRAMS: [(&str, &str); 158] = [
     ("tzutil.exe", SYSTEM),
     ("zona.exe", TESTS),
     ("old_disk.exe", TESTS),
+    ("folder_dates.exe", TESTS),
     ("hora.exe", TESTS),
     ("languages.exe", TESTS),
     ("notification-area.exe", TESTS),
@@ -1959,7 +1960,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 142] = [
+const SCENARIOS: [Scenario; 143] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -4086,6 +4087,31 @@ const SCENARIOS: [Scenario; 142] = [
         expected: &["Disco: con DMA", "[ok] pruebas completadas"],
     },
     Scenario {
+        name: "folder-dates",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\folder_dates.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "crear: [true, false]",
+            "escribir: [false, false]",
+            "vaciar: [false, false]",
+            "leer: [false, false]",
+            "cambiar el nombre: [true, false]",
+            "mover: [true, true]",
+            "borrar: [false, true]",
+            "crear una carpeta: [true, false]",
+            "más abajo: [false, true]",
+            "abierta, crear: [true, false]",
+            "abierta, se ve lo mismo: true",
+            "abierta, no vuelve atrás: true",
+            "seguidos, se distinguen: true",
+            "fechas de carpetas: bien",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
         name: "efi-kernel",
         firmware: Firmware::Efi,
         command_line: "prueba=nucleo",
@@ -4175,7 +4201,8 @@ const SCENARIOS: [Scenario; 142] = [
     Scenario {
         name: USB_STICK,
         firmware: Firmware::Bios,
-        command_line: r"run=C:\Pruebas\shared_folders.exe usb",
+        // The one that stays plugged in is FAT32, which keeps the dates in steps of two seconds.
+        command_line: r"run=C:\Pruebas\shared_folders.exe usb;C:\Pruebas\folder_dates.exe D:\",
         disk: true,
         network: false,
         keys: &[
@@ -4204,6 +4231,20 @@ const SCENARIOS: [Scenario; 142] = [
             "lo demás: 3",
             "vuelve: true",
             "la otra sigue: true",
+            "crear: [true, false]",
+            "escribir: [false, false]",
+            "vaciar: [false, false]",
+            "leer: [false, false]",
+            "cambiar el nombre: [true, false]",
+            "mover: [true, true]",
+            "borrar: [false, true]",
+            "crear una carpeta: [true, false]",
+            "más abajo: [false, true]",
+            "abierta, crear: [true, false]",
+            "abierta, se ve lo mismo: true",
+            "abierta, no vuelve atrás: true",
+            "seguidos, se distinguen: false",
+            "fechas de carpetas: bien",
             PROGRAMS_DONE,
         ],
     },

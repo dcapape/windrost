@@ -117,6 +117,7 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `bios-kernel`, `efi-kernel` | Kernel tests |
 | `bios-user`, `efi-user` | User mode and system calls |
 | `bios-disk`, `efi-disk` | File system |
+| `folder-dates` | The date of a folder changes with the names it has, and only with them. `usb-stick` tests the same on FAT32 |
 | `old-disk` | A disk with the folders of earlier versions: they move, what is no longer used goes, and what the user removed does not come back |
 | `bios-stress` | Many threads and programs at the same time |
 | `power-cuts`, `power-cuts-registry` | Power cuts while writing to the disk and the registry. The first one also simulates them on Windows, with disks of someone else and journals that name sectors outside the partition |
