@@ -1,6 +1,7 @@
-//! What is plugged into the USB ports: keyboards, mice, sticks, and Bluetooth and wifi adapters. Only
-//! what is in the ports of the computer itself: the hubs are not understood.
+//! What is plugged into the USB ports, those of the computer and those of the hubs: keyboards, mice,
+//! sticks, and Bluetooth and wifi adapters.
 
+mod hub;
 mod mediatek;
 mod memory;
 mod radio;
@@ -18,11 +19,13 @@ use crate::second::Second;
 use crate::sync::Mutex;
 use crate::{println, report};
 use ::bluetooth::hid::{self, Input, Keyboard};
+use ::usb::{Place, Speed};
 use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
+use hub::{Hub, Way};
 use radio::Radio;
 use storage::Storage;
 use wireless::Wireless;
@@ -48,6 +51,7 @@ enum Use {
     Radio(Radio),
     Storage(Storage),
     Wireless(Wireless),
+    Hub(Hub),
 }
 
 /// Everything that was plugged in at power-on has already been looked at.
@@ -57,7 +61,7 @@ static HAS_LOOKED: AtomicBool = AtomicBool::new(false);
 const USING: &str = "uso";
 
 struct Plugged {
-    port: u8,
+    place: Place,
     /// For the report: what it is, and what was being done with it if it fails.
     about: String,
     stage: &'static str,
@@ -80,7 +84,7 @@ pub fn init(serial: Option<Second>) -> usize {
     let is_one = |device: &Pci| device.class() == xhci::CLASS;
     let found: Vec<Pci> = pci::devices().filter(is_one).collect();
     let count = found.len();
-    if limine::command_line() == tests::COMMAND {
+    if [tests::COMMAND, tests::HUBS_COMMAND].contains(&limine::command_line()) {
         return count;
     }
     let serial = serial.map(bluetooth::Port::new);
@@ -143,9 +147,13 @@ fn serve(found: Vec<Pci>, mut serial: Option<bluetooth::Port>) {
             if core::mem::take(&mut bus.controller.has_changes) {
                 bus.look(number);
             }
-            for at in 0..bus.plugged.len() {
+            let mut at = 0;
+            // One may take others with it.
+            while at < bus.plugged.len() {
                 is_busy |= bus.attend(at);
+                at += 1;
             }
+            bus.look_at_hubs(number);
             let new = core::mem::take(&mut bus.new);
             let new_wireless = core::mem::take(&mut bus.new_wireless);
             drop(bus);
@@ -175,6 +183,13 @@ fn now() -> u64 {
 }
 
 impl Plugged {
+    fn hub(&mut self) -> Option<&mut Hub> {
+        self.uses.iter_mut().find_map(|one| match one {
+            Use::Hub(hub) => Some(hub),
+            _ => None,
+        })
+    }
+
     /// It is no longer used. If the controller has not let go of its memory, it is left as it is.
     fn leave(&mut self, is_free: bool) {
         for mut one in self.uses.drain(..) {
@@ -187,7 +202,7 @@ impl Plugged {
                 Use::Mouse(..) => input::deliver(&[Input::Mouse(0, 0, 0, 0)]),
                 Use::Radio(radio) => radio.stop(),
                 // Whoever uses it will see that it is no longer there.
-                Use::Storage(_) | Use::Wireless(_) => {}
+                Use::Storage(_) | Use::Wireless(_) | Use::Hub(_) => {}
             }
             if !is_free {
                 core::mem::forget(one);
@@ -197,61 +212,164 @@ impl Plugged {
 }
 
 impl Bus {
-    /// Sees what has been plugged in and what is no longer there. The number is that of the bus.
+    /// Sees what has been plugged into the computer and what is no longer there. The number is that of
+    /// the bus.
     fn look(&mut self, number: usize) {
         for port in 1..=self.controller.port_count {
             let (is_there, has_changed) = self.controller.look(port);
-            let known = self.plugged.iter().position(|one| one.port == port);
-            if let Some(at) = known
-                && (!is_there || has_changed)
+            self.update(number, Place::of_computer(port), is_there, has_changed);
+        }
+    }
+
+    /// The same, in the hubs that have said something.
+    fn look_at_hubs(&mut self, number: usize) {
+        loop {
+            let mut hubs = self.plugged.iter_mut().filter_map(|one| {
+                let place = one.place;
+                Some((place, one.hub()?))
+            });
+            let Some((place, hub)) = hubs.find(|(_, hub)| hub.changed != 0) else {
+                return;
+            };
+            let changed = core::mem::take(&mut hub.changed);
+            self.look_at_hub(number, place, changed);
+        }
+    }
+
+    /// Sees what there is in some of the ports of a hub. If it stops answering, it is because it is no
+    /// longer there, and whoever has it will say so.
+    fn look_at_hub(&mut self, number: usize, place: Place, changed: u32) {
+        if changed & 1 != 0 {
+            _ = self.with_hub(&place, |hub, way| hub.about.look_at_itself(way));
+        }
+        for port in 1..=Place::LAST_PORT {
+            if changed >> port & 1 == 0 {
+                continue;
+            }
+            let state = self.with_hub(&place, |hub, way| match port <= hub.about.count {
+                true => Ok((hub.place(&place, port), hub.about.look(way, port)?)),
+                false => Ok((None, (false, false))),
+            });
+            if let Ok((Some(inside), (is_there, has_changed))) = state {
+                self.update(number, inside, is_there, has_changed);
+            }
+        }
+    }
+
+    /// Does something with the hub that is in a place, if it is still there.
+    fn with_hub<T>(
+        &mut self,
+        place: &Place,
+        action: impl FnOnce(&Hub, &mut Way) -> Result<T>,
+    ) -> Result<T> {
+        let mut all = self.plugged.iter_mut();
+        let found = all.find(|one| one.place.is_same(place));
+        let hub = found.and_then(Plugged::hub).ok_or(Failure::Gone)?;
+        action(hub, &mut hub.way(&mut self.controller))
+    }
+
+    /// Whatever there was in a place is no longer there, with everything that was behind it.
+    fn remove(&mut self, place: &Place) {
+        self.remove_behind(place);
+        self.take_out(place);
+    }
+
+    /// First what is further away: the controller reaches it through the others.
+    fn remove_behind(&mut self, hub: &Place) {
+        loop {
+            let all = self.plugged.iter().map(|one| one.place);
+            let behind = all.filter(|one| one.is_behind(hub));
+            let Some(furthest) = behind.max_by_key(Place::depth) else {
+                return;
+            };
+            self.take_out(&furthest);
+        }
+    }
+
+    fn take_out(&mut self, place: &Place) {
+        let mut all = self.plugged.iter();
+        if let Some(at) = all.position(|one| one.place.is_same(place)) {
+            let mut gone = self.plugged.remove(at);
+            let is_free = gone.slot.is_none_or(|slot| self.controller.close(slot));
+            gone.leave(is_free);
+        }
+    }
+
+    /// Leaves a device ready to be talked to, wherever it is, and says how fast it goes.
+    fn reset(&mut self, place: &Place) -> Result<Speed> {
+        match place.hub() {
+            Some((hub, port)) => self.with_hub(&hub, |hub, way| hub.about.reset(way, port)),
+            None => self.controller.reset(place.port),
+        }
+    }
+
+    /// One that is not used does not answer for the others of its hub.
+    fn silence(&mut self, place: &Place) {
+        if let Some((hub, port)) = place.hub() {
+            // If it has been unplugged, there is nobody to tell.
+            _ = self.with_hub(&hub, |hub, way| hub.about.silence(way, port));
+        }
+    }
+
+    /// Meets what has been plugged into a place, or forgets what is no longer there.
+    fn update(&mut self, number: usize, place: Place, is_there: bool, has_changed: bool) {
+        let is_known = self.plugged.iter().any(|one| one.place.is_same(&place));
+        if is_known && (!is_there || has_changed) {
+            self.remove(&place);
+        }
+        if !is_there || is_known && !has_changed {
+            return;
+        }
+        let mut one = Plugged {
+            place,
+            about: String::new(),
+            stage: "",
+            slot: None,
+            uses: Vec::new(),
+        };
+        /// The first time, some do not answer.
+        const TRIES: u32 = 3;
+        let mut can_restart = true;
+        for turn in 1..=TRIES {
+            one.about.clear();
+            let result = self.meet(&mut one, can_restart);
+            if result.is_err()
+                && let Some(slot) = one.slot.take()
             {
-                let mut gone = self.plugged.remove(at);
-                let is_free = gone.slot.is_none_or(|slot| self.controller.close(slot));
-                gone.leave(is_free);
+                let is_free = self.controller.close(slot);
+                one.leave(is_free);
             }
-            if is_there && (known.is_none() || has_changed) {
-                let mut one = Plugged {
-                    port,
-                    about: String::new(),
-                    stage: "",
-                    slot: None,
-                    uses: Vec::new(),
-                };
-                /// The first time, some do not answer.
-                const TRIES: u32 = 3;
-                let mut can_restart = true;
-                for turn in 1..=TRIES {
-                    one.about.clear();
-                    let result = self.meet(&mut one, can_restart);
-                    if result.is_err()
-                        && let Some(slot) = one.slot.take()
-                    {
-                        let is_free = self.controller.close(slot);
-                        one.leave(is_free);
-                    }
-                    let is_again = match result {
-                        Ok(()) => false,
-                        Err(Failure::Restarted) => core::mem::take(&mut can_restart),
-                        // What it is already known how to use has its own ways of trying again.
-                        Err(_) => turn < TRIES && one.stage != USING,
-                    };
-                    if report::is_on() {
-                        let (about, stage) = (&one.about, one.stage);
-                        match result {
-                            Ok(()) => println!("USB {number}, puerto {port}: {about}"),
-                            Err(error) => println!(
-                                "USB {number}, puerto {port}: {about}, falla en «{stage}»: {error:?}"
-                            ),
-                        }
-                    }
-                    if !is_again {
-                        break;
-                    }
+            if result.is_err() {
+                self.silence(&place);
+            }
+            let is_again = match result {
+                Ok(()) => false,
+                Err(Failure::Restarted) => core::mem::take(&mut can_restart),
+                // What it is already known how to use has its own ways of trying again.
+                Err(_) => turn < TRIES && one.stage != USING,
+            };
+            if report::is_on() {
+                let (about, stage) = (&one.about, one.stage);
+                match result {
+                    Ok(()) => println!("USB {number}, puerto {place}: {about}"),
+                    Err(error) => println!(
+                        "USB {number}, puerto {place}: {about}, falla en «{stage}»: {error:?}"
+                    ),
                 }
-                self.plugged.push(one);
-                // Those are the ones that starting it has caused.
-                self.controller.look(port);
             }
+            if !is_again {
+                break;
+            }
+        }
+        let is_hub = one.hub().is_some();
+        self.plugged.push(one);
+        if place.hub().is_none() {
+            // Those are the ones that starting it has caused.
+            self.controller.look(place.port);
+        }
+        if is_hub {
+            // What was already in it when it was plugged in.
+            self.look_at_hub(number, place, hub::ALL);
         }
     }
 
@@ -261,9 +379,9 @@ impl Bus {
         // What it takes for it to be well plugged in.
         plugged.stage = "reinicio";
         scheduler::sleep_ms(100);
-        let speed = self.controller.reset(plugged.port)?;
+        let speed = self.reset(&plugged.place)?;
         plugged.stage = "dirección";
-        let slot = self.controller.open(plugged.port, speed)?;
+        let slot = self.controller.open(&plugged.place, speed)?;
         plugged.slot = Some(slot);
         plugged.stage = "descripción";
         if report::is_on() {
@@ -303,9 +421,15 @@ impl Bus {
         let [a, b] = SET_CONFIGURATION;
         self.controller
             .control(slot, [a, b, number, 0, 0, 0, 0, 0], &mut [])?;
+        let mut hub = None;
+        if kinds.contains(&Some(Kind::Hub)) {
+            let controller = &mut self.controller;
+            let mut way = Way { controller, slot };
+            hub = Some(::usb::hub::Hub::read(&mut way, speed, &plugged.place)?);
+        }
         let mut pipes = self
             .controller
-            .configure(slot, speed, &endpoints)?
+            .configure(slot, speed, &endpoints, hub.as_ref())?
             .into_iter();
         // First they all get an owner: the controller already knows where their memory is.
         let used = interfaces.iter().zip(kinds);
@@ -316,6 +440,13 @@ impl Bus {
                 Kind::Mouse => Use::Mouse(next(), interface.number),
                 Kind::Storage => Use::Storage(Storage::new(next(), next(), interface.number)?),
                 Kind::Wireless => Use::Wireless(Wireless::new(next)?),
+                Kind::Hub => Use::Hub(Hub {
+                    slot,
+                    speed,
+                    about: hub.ok_or(Failure::Nonsense)?,
+                    pipe: next(),
+                    changed: 0,
+                }),
                 Kind::Keyboard => Use::Keyboard {
                     pipe: next(),
                     keyboard: Keyboard::default(),
@@ -350,6 +481,11 @@ impl Bus {
                 Use::Wireless(one) => {
                     one.listen(&self.controller);
                     self.new_wireless.push(one.id);
+                    continue;
+                }
+                Use::Hub(hub) => {
+                    hub.about.start(&mut hub.way(&mut self.controller))?;
+                    hub.pipe.listen(&self.controller);
                     continue;
                 }
             };
@@ -421,6 +557,10 @@ impl Bus {
                     is_broken |= one.is_broken;
                     continue;
                 }
+                Use::Hub(hub) => {
+                    is_broken |= hub.listen(controller).is_err();
+                    continue;
+                }
             };
             is_broken |= result.is_err();
             is_busy = true;
@@ -428,9 +568,16 @@ impl Bus {
         input::deliver(&all);
         if is_broken {
             // It is only used again if it is plugged in again.
-            plugged.slot = None;
-            let is_free = controller.close(slot);
-            plugged.leave(is_free);
+            let place = plugged.place;
+            self.remove_behind(&place);
+            // Those that were behind it may have been before it in the list.
+            let mut all = self.plugged.iter_mut();
+            if let Some(plugged) = all.find(|one| one.place.is_same(&place)) {
+                plugged.slot = None;
+                let is_free = self.controller.close(slot);
+                plugged.leave(is_free);
+            }
+            self.silence(&place);
         }
         is_busy
     }
@@ -492,6 +639,7 @@ enum Kind {
     Radio,
     Storage,
     Wireless,
+    Hub,
 }
 
 impl Interface {
@@ -499,6 +647,7 @@ impl Interface {
         let kind = match self.class {
             [3, 1, 1] => Kind::Keyboard,
             [3, 1, 2] => Kind::Mouse,
+            [::usb::hub::CLASS, 0, _] => Kind::Hub,
             // The first one: the second one is that of the voice, which has no data endpoints.
             [0xE0, 1, 1] => Kind::Radio,
             // The one it has started from is one of them.
@@ -519,7 +668,7 @@ impl Interface {
             Kind::Radio => 3,
             Kind::Storage => 2,
             Kind::Wireless => wireless::INPUTS + wireless::OUTPUTS,
-            Kind::Keyboard | Kind::Mouse => 1,
+            Kind::Keyboard | Kind::Mouse | Kind::Hub => 1,
         };
         (self.used().len() == count).then_some(kind)
     }
