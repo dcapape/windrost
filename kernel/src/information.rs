@@ -5,6 +5,7 @@ use crate::arch::processor;
 use crate::memory::PAGE_SIZE;
 use crate::memory::frames;
 use crate::memory::heap;
+use crate::memory::swap;
 use crate::memory::user::{GRANULARITY, HIGHEST, Usage, bytes_of, commitment};
 use crate::process::{self, Process};
 use crate::scheduler::{self, TICKS_PER_SECOND};
@@ -14,8 +15,8 @@ use alloc::vec::Vec;
 use comun::nt::{
     self, DriveMap, IDLE_PROCESS, IoCounters, Peb, ProcessBasicInformation, ProcessParameters,
     SESSION, STILL_ACTIVE, SYSTEM_PROCESS, Status, SystemBasicInformation,
-    SystemPerformanceInformation, SystemProcessInformation, SystemThreadInformation,
-    SystemTimeOfDayInformation, UnicodeString, VmCounters, system,
+    SystemPageFileInformation, SystemPerformanceInformation, SystemProcessInformation,
+    SystemThreadInformation, SystemTimeOfDayInformation, UnicodeString, VmCounters, system,
 };
 use core::mem::{offset_of, size_of};
 
@@ -41,6 +42,7 @@ pub fn system(class: u32, at: u64) -> Result<Vec<u8>, Status> {
             let all = scheduler::processor_usage();
             all.iter().flat_map(bytes_of).copied().collect()
         }
+        system::PAGE_FILE => page_file(at),
         system::DISK => bytes_of(&fs::disk_usage()).to_vec(),
         system::CONNECTIONS => {
             let all = net::connections();
@@ -67,12 +69,38 @@ fn basic() -> SystemBasicInformation {
     }
 }
 
+/// Nothing if there is none.
+fn page_file(at: u64) -> Vec<u8> {
+    const SIZE: usize = size_of::<SystemPageFileInformation>();
+    let Some(state) = swap::state() else {
+        return Vec::new();
+    };
+    let name = state.path.encode_utf16().chain([0]);
+    let name: Vec<u8> = name.flat_map(u16::to_le_bytes).collect();
+    let information = SystemPageFileInformation {
+        next: 0,
+        total: state.total as u32,
+        used: state.used as u32,
+        peak: state.peak as u32,
+        name: UnicodeString {
+            length: name.len() as u16 - 2,
+            maximum_length: name.len() as u16,
+            buffer: (at + SIZE as u64) as *mut u16,
+        },
+    };
+    [bytes_of(&information), &name].concat()
+}
+
 fn performance() -> SystemPerformanceInformation {
     let (free, _) = frames::stats();
     // What the programs have requested and what the kernel takes up.
     let (committed, limit) = commitment();
     let kernel = (heap::stats().1 as u64 / PAGE_SIZE) as u32;
     let committed = committed as u32 + kernel;
+    // Pages brought from the page file and taken to it.
+    let mut faults = [0; 13];
+    let (away, back) = swap::traffic();
+    (faults[5], faults[9]) = (back as u32, away as u32);
     let mut io = IoCounters::default();
     for process in process::all() {
         let one = process.io.counters();
@@ -96,7 +124,7 @@ fn performance() -> SystemPerformanceInformation {
         committed_pages: committed,
         commit_limit: limit as u32,
         peak_commitment: committed,
-        faults: [0; 13],
+        faults,
         paged_pool: 0,
         non_paged_pool: kernel,
         rest: [0; 48],

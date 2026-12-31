@@ -1,9 +1,9 @@
 //! SATA disks, through a controller with the AHCI interface (Serial ATA AHCI 1.3.1 specification).
-//! One request at a time, and without interrupts: the disk is asked.
+//! One request at a time.
 
 use super::disk::{Drive, MAX_SECTORS, Result, SECTOR};
-use crate::arch::pci;
-use crate::device::{Registers, Shared, wait};
+use crate::arch::pci::{self, Device};
+use crate::device::{Bell, Registers, Shared, wait};
 use crate::memory::OutOfMemory;
 use comun::nt::Status;
 use core::sync::atomic::{Ordering, fence};
@@ -14,6 +14,8 @@ const REGIONS: u8 = 5;
 
 const CAPABILITIES: u64 = 0x00;
 const CONTROL: u64 = 0x04;
+/// Which ports want attention. It is cleared by writing ones.
+const CALLING: u64 = 0x08;
 const PORTS_PRESENT: u64 = 0x0C;
 const LONG_ADDRESSES: u32 = 1 << 31;
 const CONTROL_ON: u32 = 1 << 31;
@@ -27,6 +29,7 @@ const PORTS: u64 = 32;
 const LIST: u64 = 0x00;
 const RECEIVED: u64 = 0x08;
 const INTERRUPTS: u64 = 0x10;
+const INTERRUPTS_WANTED: u64 = 0x14;
 const COMMAND: u64 = 0x18;
 const TASK: u64 = 0x20;
 const SIGNATURE: u64 = 0x24;
@@ -47,6 +50,8 @@ const TASK_BUSY: u32 = 0x88;
 const TASK_ERROR: u32 = 0x01;
 /// The disk has refused the command, or the controller has had a problem of its own.
 const FAILED: u32 = 0x7800_0000;
+/// The disk has finished, whether it moved data or not.
+const FINISHED: u32 = 0b1111;
 
 const IDENTIFY: u8 = 0xEC;
 const READ: u8 = 0x25;
@@ -64,7 +69,10 @@ const PATIENCE_MS: u64 = 5000;
 const FLUSH_PATIENCE_MS: u64 = 30_000;
 
 pub struct Ahci {
+    registers: Registers,
+    index: u64,
     port: Registers,
+    bell: Option<Bell>,
     work: Shared,
     data: Shared,
     sectors: u64,
@@ -98,17 +106,37 @@ impl Ahci {
                     continue;
                 }
                 let mut disk = Self {
+                    registers,
+                    index,
                     port,
+                    bell: None,
                     work,
                     data,
                     sectors: 0,
                 };
                 if disk.start().is_ok() && disk.identify().is_ok() && disk.sectors != 0 {
+                    disk.listen(device);
                     return Ok(Some(disk));
                 }
             }
         }
         Ok(None)
+    }
+
+    /// From now on it is not asked all the time: it calls.
+    fn listen(&mut self, device: Device) {
+        let (registers, index) = (self.registers, self.index);
+        let attend = move || {
+            let control: u32 = registers.read(CONTROL);
+            let is_own = control & CONTROL_INTERRUPTS != 0
+                && registers.read::<u32>(CALLING) >> index & 1 != 0;
+            if is_own {
+                registers.write(CONTROL, control & !CONTROL_INTERRUPTS);
+            }
+            is_own
+        };
+        self.port.write(INTERRUPTS_WANTED, FINISHED | FAILED);
+        self.bell = Some(Bell::new(device, attend));
     }
 
     fn command(&self) -> u32 {
@@ -173,15 +201,22 @@ impl Ahci {
 
         let port = self.port;
         port.write(INTERRUPTS, u32::MAX);
+        self.registers.write(CALLING, 1_u32 << self.index);
         port.write(ISSUED, 1_u32);
         let has_failed = || port.read::<u32>(INTERRUPTS) & FAILED != 0;
         let patience = match command {
             FLUSH => FLUSH_PATIENCE_MS,
             _ => PATIENCE_MS,
         };
-        let has_ended = wait(patience, || {
-            port.read::<u32>(ISSUED) & 1 == 0 || has_failed()
-        });
+        let is_done = || port.read::<u32>(ISSUED) & 1 == 0 || has_failed();
+        let ask = || {
+            let control: u32 = self.registers.read(CONTROL);
+            self.registers.write(CONTROL, control | CONTROL_INTERRUPTS);
+        };
+        let has_ended = match &self.bell {
+            Some(bell) => bell.wait(patience, ask, is_done),
+            None => wait(patience, is_done),
+        };
         fence(Ordering::SeqCst);
         if !has_ended || has_failed() || port.read::<u32>(TASK) & TASK_ERROR != 0 {
             // After a failure, the port does nothing more until it is started again.

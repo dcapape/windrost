@@ -120,6 +120,8 @@ pub mod syscall {
 
     pub const NETWORK_COUNTERS: u32 = 122;
 
+    pub const CREATE_PAGING_FILE: u32 = 123;
+
     // Bluetooth. On Windows, also requests to its driver.
     pub const CONTROL_BLUETOOTH: u32 = 99;
     pub const QUERY_BLUETOOTH: u32 = 100;
@@ -1682,6 +1684,7 @@ pub mod system {
     pub const TIME_OF_DAY: u32 = 3;
     pub const PROCESSES: u32 = 5;
     pub const PROCESSOR_PERFORMANCE: u32 = 8;
+    pub const PAGE_FILE: u32 = 18;
     /// The path of a process's program, given its identifier: `ProcessImageName`.
     pub const PROCESS_IMAGE_NAME: u32 = 88;
     // Specific to mi-os: how much the disk has worked and who owns each connection.
@@ -1788,6 +1791,18 @@ pub struct SystemBasicInformation {
     pub maximum_address: u64,
     pub affinity: u64,
     pub processors: u64,
+}
+
+/// `SYSTEM_PAGEFILE_INFORMATION`. The sizes are in pages.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SystemPageFileInformation {
+    /// How far the next one is, or zero.
+    pub next: u32,
+    pub total: u32,
+    pub used: u32,
+    pub peak: u32,
+    pub name: UnicodeString,
 }
 
 /// The beginning of `SYSTEM_PERFORMANCE_INFORMATION`; the rest is zero.

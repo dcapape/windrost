@@ -557,7 +557,14 @@ The [README](../README.md#application-compatibility) has the summary of results.
 
 **Memory**
 - Memory is only used when it is touched, and programs share the pages they read from executables.
-  There is no page file: when memory runs out, requests fail.
+  When memory runs short, the pages of the programs that have gone longest without being used go to
+  `C:\pagefile.sys`, and come back when they are touched. It grows as needed, up to the size of the
+  memory or a quarter of what is free on the disk. What it holds stays on the disk after powering off,
+  unencrypted, until the next start. Memory shared between programs, that of executables and the kernel's
+  do not go there, and with `C:` in memory there is no page file.
+  Its size is chosen [in Settings](user-guide.md#page-file) or in `PagingFiles`, in the registry, as on Windows, and
+  `EnumPageFiles` says how it is. Unlike there, it can only be on `C:`, there is only one, it reaches 4095 MB at
+  most, because of FAT32, and it does not keep what was in memory when the system fails.
 - mi-os keeps using Limine's page tables and does not reclaim their memory.
 
 **Disk and files**
@@ -576,7 +583,8 @@ The [README](../README.md#application-compatibility) has the summary of results.
 
 **Network**
 - The Intel e1000, AMD PCnet and VirtIO network cards are supported, tested only with those that VirtualBox
-  emulates. They are checked one hundred times per second, without interrupts.
+  emulates. They interrupt when something arrives; if their interrupts do not get through, they are
+  checked one hundred times per second.
 - IPv6 addresses come from the router or from DHCPv6. The VirtualBox network has no IPv6, so outside the
   computer itself it has only been tested in the kernel, between two simulated computers.
 - The firewall belongs to the kernel and starts on: nothing comes in without a rule, except the replies to

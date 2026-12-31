@@ -23,6 +23,10 @@ name = "w32tm"
 path = "src/w32tm/main.rs"
 
 [[bin]]
+name = "smss"
+path = "src/smss.rs"
+
+[[bin]]
 name = "netsh"
 path = "src/netsh/main.rs"
 

@@ -142,6 +142,14 @@ impl<T> Mutex<T> {
         MutexGuard { lock: self }
     }
 
+    /// Without waiting: `None` if someone holds it.
+    pub fn try_lock(&self) -> Option<MutexGuard<'_, T>> {
+        let free = self
+            .state
+            .compare_exchange(FREE, LOCKED, Ordering::Acquire, Ordering::Relaxed);
+        free.ok().map(|_| MutexGuard { lock: self })
+    }
+
     fn key(&self) -> usize {
         &raw const self.state as usize
     }
