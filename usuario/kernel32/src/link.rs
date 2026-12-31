@@ -2,6 +2,7 @@
 
 use crate::file::{Request, open};
 use crate::native::*;
+use crate::overlapped::{self, Overlapped, transfer};
 use crate::text::{pointer, to_wide, wide};
 use crate::{Bool, SetLastError, error, fail, finish};
 use alloc::vec::Vec;
@@ -136,7 +137,8 @@ pub unsafe extern "system" fn CreateSymbolicLinkA(
     }
 }
 
-/// Of the commands for the disk, only those for reading and setting links are here.
+/// The commands for reading and setting links are of the file system; the rest go to the driver of
+/// the device, if it has one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DeviceIoControl(
     handle: u64,
@@ -146,35 +148,29 @@ pub unsafe extern "system" fn DeviceIoControl(
     output: *mut u8,
     output_size: u32,
     returned: *mut u32,
-    _overlapped: u64,
+    overlapped: *mut Overlapped,
 ) -> Bool {
-    if !matches!(order, link::GET | link::SET) {
-        return fail(error::NOT_SUPPORTED);
-    }
-    let mut io = IoStatus::default();
+    let send = match order {
+        link::GET | link::SET => NtFsControlFile,
+        _ => NtDeviceIoControlFile,
+    };
+    SetLastError(0);
     // SAFETY: the pointers belong to the caller, and the kernel checks them.
     let status = unsafe {
-        NtFsControlFile(
-            handle,
-            0,
-            0,
-            0,
-            &mut io,
-            order,
-            input,
-            input_size,
-            output,
-            output_size,
-        )
+        transfer(handle, returned, overlapped, |r| {
+            send(
+                handle,
+                r.event,
+                r.routine,
+                r.context,
+                r.io,
+                order,
+                input,
+                input_size,
+                output,
+                output_size,
+            )
+        })
     };
-    if !returned.is_null() {
-        let count = if status.is_failure() {
-            0
-        } else {
-            io.information
-        };
-        unsafe { *returned = count as u32 };
-    }
-    SetLastError(0);
-    finish(status.ok().map(drop))
+    overlapped::finish(status)
 }

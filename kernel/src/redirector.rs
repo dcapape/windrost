@@ -3,29 +3,21 @@
 //! what is asked of the latter waits here in a queue for `lanman.exe`, the program of the
 //! `LanmanWorkstation` service, to do it and answer (`comun::redirector`).
 
+use crate::helper::Helper;
 use crate::host::folders;
 pub use crate::host::folders::{Info, Outcome, Space};
 use crate::process::Process;
-use crate::scheduler::{self, WaitFor};
-use crate::sync::Mutex;
-use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
-use alloc::sync::{Arc, Weak};
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::nt::Status;
 use comun::redirector::{self as protocol, MOST_DATA, Opened, Plain, Request, operation};
-use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 
 type Result<T = ()> = core::result::Result<T, Status>;
 
 /// What the roots of the network have. Those of VirtualBox are small numbers.
 const NETWORK: u32 = 1 << 31;
-/// How long an answer is waited for. The program gives up before.
-const PATIENCE_MS: u64 = 90_000;
-/// How often it is checked that someone is still going to answer.
-const CHECK_MS: u64 = 500;
-/// The most that waits to be taken: more means that nobody is taking it.
-const MOST_WAITING: usize = 4096;
+static LANMAN: Helper = Helper::new(Status::BAD_NETWORK_PATH, crate::fs::forget_network);
 
 pub fn is_network(root: u32) -> bool {
     root & NETWORK != 0
@@ -35,198 +27,40 @@ pub fn root_of(number: u32) -> u32 {
     number | NETWORK
 }
 
-/// Where whoever asks waits.
-struct Slot {
-    done: AtomicBool,
-    answer: Mutex<Result<Vec<u8>>>,
-}
-
-impl Slot {
-    fn key(&self) -> usize {
-        &raw const *self as usize
-    }
-
-    fn give(&self, answer: Result<Vec<u8>>) {
-        *self.answer.lock() = answer;
-        self.done.store(true, SeqCst);
-        scheduler::wake(self.key());
-    }
-}
-
-struct State {
-    /// Whoever answers.
-    server: Option<Weak<Process>>,
-    last: u64,
-    queue: VecDeque<(Request, Vec<u8>)>,
-    slots: BTreeMap<u64, Arc<Slot>>,
-}
-
-static STATE: Mutex<State> = Mutex::new(State {
-    server: None,
-    last: 0,
-    queue: VecDeque::new(),
-    slots: BTreeMap::new(),
-});
-/// How many there are in the queue, for whoever waits for the next one.
-static QUEUED: AtomicUsize = AtomicUsize::new(0);
-
-fn queue_key() -> usize {
-    &raw const QUEUED as usize
-}
-
-impl State {
-    fn is_served(&self) -> bool {
-        let server = self.server.as_ref().and_then(Weak::upgrade);
-        server.is_some_and(|process| !process.has_ended())
-    }
-
-    /// Nobody is going to answer what was asked for.
-    fn clear(&mut self) {
-        self.server = None;
-        self.queue.clear();
-        QUEUED.store(0, SeqCst);
-        for (_, slot) in core::mem::take(&mut self.slots) {
-            slot.give(Err(Status::CONNECTION_DISCONNECTED));
-        }
-    }
-}
-
-/// Whether there is someone to ask. If it has just ended, what depended on it goes too.
+/// Whether there is someone to ask.
 pub fn is_served() -> bool {
-    let mut state = STATE.lock();
-    if state.server.is_none() {
-        return false;
-    }
-    let is_served = state.is_served();
-    if !is_served {
-        state.clear();
-        drop(state);
-        crate::fs::forget_network();
-    }
-    is_served
+    LANMAN.is_served()
 }
 
 /// Whether that process is the one that answers.
 pub fn serves(process: &Arc<Process>) -> bool {
-    let state = STATE.lock();
-    let server = state.server.as_ref().and_then(Weak::upgrade);
-    server.is_some_and(|server| Arc::ptr_eq(&server, process))
+    LANMAN.serves(process)
 }
 
-/// Leaves it in the queue. Without a slot, nobody waits for the answer.
-fn put(
-    operation: u32,
-    root: u32,
-    handle: u64,
-    values: [u64; 3],
-    data: Vec<u8>,
-    slot: Option<Arc<Slot>>,
-) -> Result<u64> {
-    let mut state = STATE.lock();
-    if state.queue.len() >= MOST_WAITING {
-        return Err(Status::NO_MEMORY);
-    }
-    let mut request = Request {
-        number: 0,
-        operation,
-        root: root & !NETWORK,
-        handle,
-        values,
-        size: data.len() as u64,
-    };
-    if let Some(slot) = slot {
-        state.last += 1;
-        request.number = state.last;
-        state.slots.insert(request.number, slot);
-    }
-    state.queue.push_back((request, data));
-    QUEUED.fetch_add(1, SeqCst);
-    drop(state);
-    scheduler::wake_one(queue_key());
-    Ok(request.number)
-}
-
-fn ask(operation: u32, root: u32, handle: u64, values: [u64; 3], data: Vec<u8>) -> Result<Vec<u8>> {
-    if !is_served() {
-        return Err(Status::BAD_NETWORK_PATH);
-    }
-    let slot = Arc::new(Slot {
-        done: AtomicBool::new(false),
-        answer: Mutex::new(Err(Status::IO_TIMEOUT)),
-    });
-    let number = put(operation, root, handle, values, data, Some(slot.clone()))?;
-    let deadline = scheduler::deadline(PATIENCE_MS);
-    let thread = scheduler::current_thread();
-    let is_doomed = || thread.as_ref().is_some_and(|thread| thread.is_doomed());
-    while !slot.done.load(SeqCst) {
-        let late = scheduler::ticks() >= deadline;
-        if late || is_doomed() || !is_served() {
-            // Whoever answers is told that nobody was waiting, so that it leaves nothing open.
-            STATE.lock().slots.remove(&number);
-            if slot.done.load(SeqCst) {
-                break;
-            }
-            return Err(match late {
-                true => Status::IO_TIMEOUT,
-                false => Status::CONNECTION_DISCONNECTED,
-            });
-        }
-        let check = scheduler::deadline(CHECK_MS).min(deadline);
-        scheduler::block(WaitFor::Key(slot.key()), Some(check), || {
-            !slot.done.load(SeqCst) && !is_doomed()
-        });
-    }
-    core::mem::replace(&mut *slot.answer.lock(), Err(Status::UNSUCCESSFUL))
-}
-
-/// Gives the next request to whoever answers, once there is one. `take` says whether it has been
-/// able to keep it; if not, it stays the first.
 pub fn next(
     process: &Arc<Process>,
     is_doomed: impl Fn() -> bool,
     take: impl FnOnce(&Request, &[u8]) -> Result,
 ) -> Result {
-    loop {
-        {
-            let mut state = STATE.lock();
-            let server = state.server.as_ref().and_then(Weak::upgrade);
-            match server {
-                Some(server) if Arc::ptr_eq(&server, process) => {}
-                Some(server) if !server.has_ended() => return Err(Status::ACCESS_DENIED),
-                _ => {
-                    state.clear();
-                    state.server = Some(Arc::downgrade(process));
-                    drop(state);
-                    crate::fs::forget_network();
-                    continue;
-                }
-            }
-            if let Some((request, data)) = state.queue.pop_front() {
-                let taken = take(&request, &data);
-                match taken {
-                    Ok(()) => _ = QUEUED.fetch_sub(1, SeqCst),
-                    Err(_) => state.queue.push_front((request, data)),
-                }
-                return taken;
-            }
-        }
-        if is_doomed() {
-            return Err(Status::THREAD_IS_TERMINATING);
-        }
-        scheduler::block(WaitFor::Key(queue_key()), None, || {
-            QUEUED.load(SeqCst) == 0 && !is_doomed()
-        });
-    }
+    LANMAN.next(process, is_doomed, take)
 }
 
 pub fn reply(number: u64, status: Status, data: Vec<u8>) -> Result {
-    let slot = STATE.lock().slots.remove(&number);
-    let slot = slot.ok_or(Status::NOT_FOUND)?;
-    slot.give(match status.is_success() {
-        true => Ok(data),
-        false => Err(status),
-    });
-    Ok(())
+    LANMAN.reply(number, status, data)
+}
+
+fn request(operation: u32, root: u32, handle: u64, values: [u64; 3]) -> Request {
+    Request {
+        operation,
+        root: root & !NETWORK,
+        handle,
+        values,
+        ..Request::default()
+    }
+}
+
+fn ask(operation: u32, root: u32, handle: u64, values: [u64; 3], data: Vec<u8>) -> Result<Vec<u8>> {
+    LANMAN.ask(request(operation, root, handle, values), data)
 }
 
 const WRONG: Status = Status::IO_DEVICE_ERROR;
@@ -283,10 +117,7 @@ pub fn close(root: u32, handle: u64) {
     if !is_network(root) {
         return folders::close(root, handle);
     }
-    if is_served() {
-        // There is nobody left to tell.
-        _ = put(operation::CLOSE, root, handle, [0; 3], Vec::new(), None);
-    }
+    LANMAN.tell(request(operation::CLOSE, root, handle, [0; 3]), Vec::new());
 }
 
 pub fn flush(root: u32, handle: u64) -> Result {

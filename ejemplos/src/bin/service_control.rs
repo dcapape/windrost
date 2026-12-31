@@ -516,13 +516,13 @@ fn those_that_fail(manager: &Manager) {
     check("a program that is not there", error(service.start(&[])), 2);
     check("it is deleted", error(service.delete()), 0);
     let driver = Change {
-        kind: Some(1),
+        kind: Some(3),
         ..new("own")
     };
     check(
-        "a driver",
+        "a driver of two kinds",
         error(manager.create("mi-os-driver", &driver)),
-        50,
+        87,
     );
     let account = Change {
         account: Some(r".\somebody".into()),

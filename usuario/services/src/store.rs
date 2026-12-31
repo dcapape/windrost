@@ -13,6 +13,8 @@ const ROOT: &str = r"HKLM\SYSTEM\CurrentControlSet\Services";
 pub const INVALID_PARAMETER: u32 = 87;
 pub const INVALID_OWNER: u32 = 1307;
 const NOT_SUPPORTED: u32 = 50;
+/// What the kernel loads.
+const DRIVERS: u32 = kind::KERNEL | kind::FILE_SYSTEM;
 
 /// What `services.exe` does when a service ends on its own: `SC_ACTION`.
 #[derive(Clone, Copy, PartialEq)]
@@ -235,9 +237,16 @@ impl Settings {
     pub fn check(&self) -> Answer {
         const INVALID_ACCOUNT: u32 = 1057;
         const CIRCULAR: u32 = 1059;
-        if self.kind & (kind::KERNEL | kind::FILE_SYSTEM) != 0 {
-            // The programs do not reach the kernel.
-            return Err(NOT_SUPPORTED);
+        if self.is_driver() {
+            let is_valid = [kind::KERNEL, kind::FILE_SYSTEM].contains(&self.kind)
+                && self.start <= start::DISABLED
+                && self.severity <= 3
+                && !self.is_delayed;
+            return match (is_valid, self.depends_on(&self.name)) {
+                (false, _) => Err(INVALID_PARAMETER),
+                (_, true) => Err(CIRCULAR),
+                _ => Ok(()),
+            };
         }
         let level = level_of(&self.account).ok_or(INVALID_ACCOUNT)?;
         let is_interactive = self.kind & kind::INTERACTIVE != 0;
@@ -255,6 +264,25 @@ impl Settings {
         }
     }
 
+    pub fn is_driver(&self) -> bool {
+        self.kind & DRIVERS != 0
+    }
+
+    /// Leaves what is given for a driver as Windows keeps it: with its path as the kernel writes
+    /// them, and without an account.
+    pub fn adapt(&mut self) {
+        if !self.is_driver() {
+            return;
+        }
+        self.account.clear();
+        let path = self.path.trim().trim_matches('"');
+        let has_drive = path.as_bytes().get(1..3) == Some(br":\");
+        self.path = match has_drive {
+            true => format!(r"\??\{path}"),
+            false => path.into(),
+        };
+    }
+
     pub fn depends_on(&self, name: &str) -> bool {
         let mut all = self.dependencies.iter();
         all.any(|one| one.eq_ignore_ascii_case(name))
@@ -269,14 +297,16 @@ impl Settings {
         ] {
             set_number(&key, name, value)?;
         }
-        key.set(
-            "ImagePath",
-            registry::EXPAND_SZ,
-            &registry::text_data(&self.path),
-        )?;
+        or_nothing(&key, "ImagePath", self.path.is_empty(), |key| {
+            let data = registry::text_data(&self.path);
+            key.set("ImagePath", registry::EXPAND_SZ, &data)
+        })?;
         set_text(&key, "DisplayName", &self.display)?;
-        set_text(&key, "ObjectName", &self.account)?;
-        for (name, value) in [("Group", &self.group), ("Description", &self.description)] {
+        for (name, value) in [
+            ("ObjectName", &self.account),
+            ("Group", &self.group),
+            ("Description", &self.description),
+        ] {
             or_nothing(&key, name, value.is_empty(), |key| {
                 set_text(key, name, value)
             })?;
@@ -346,7 +376,11 @@ impl Settings {
         };
         let mut new = Self::new(name);
         new.kind = number("Type")?;
-        new.path = text("ImagePath")?;
+        new.path = match new.is_driver() {
+            // Without one, it is in the folder of the drivers with its own name.
+            true => text("ImagePath").unwrap_or_default(),
+            false => text("ImagePath")?,
+        };
         new.start = number("Start").unwrap_or(new.start);
         new.severity = number("ErrorControl").unwrap_or(new.severity);
         new.display = text("DisplayName").unwrap_or(new.display);
@@ -379,6 +413,7 @@ impl Settings {
             let actions = actions.map(|&[kind, delay]| Action { kind, delay });
             new.failures.actions = actions.collect();
         }
+        new.adapt();
         // If what is there makes no sense, it is as if nobody had changed it.
         let security = key.open(SECURITY, READ).and_then(|key| key.value(SECURITY));
         new.security = security

@@ -4,6 +4,7 @@
 //! again what it has to do (see `usuario/kernel32/src/services.rs`). Each thing asked of it has a
 //! number, and how it went comes with that number the next time that it asks.
 
+use crate::drivers;
 use crate::events::log;
 use crate::native::{Console, Process, expand};
 use crate::store::{self, Action, Settings, changed};
@@ -134,6 +135,23 @@ impl Service {
 
     fn is_stopped(&self) -> bool {
         self.status.state == state::STOPPED
+    }
+
+    /// It is a driver, and it is loaded.
+    fn set_loaded(&mut self, bits: u32) {
+        let is_ending = drivers::is_ending(bits);
+        self.status = Status {
+            state: match is_ending {
+                true => state::STOPPING,
+                false => state::RUNNING,
+            },
+            accepted: match drivers::can_unload(bits) && !is_ending {
+                true => accepts::STOP,
+                false => 0,
+            },
+            code: 0,
+            ..Status::new(self.settings.kind)
+        };
     }
 
     fn is_built_in(&self) -> bool {
@@ -295,6 +313,25 @@ impl State {
         }
     }
 
+    /// Finds out how the drivers are: the programs can load and unload them without asking here.
+    fn look_at_drivers(&mut self) {
+        let drivers = self.services.values_mut();
+        let drivers =
+            drivers.filter(|one| one.settings.is_driver() && one.status.state != state::STARTING);
+        let mut stopped = Vec::new();
+        for service in drivers {
+            let bits = drivers::state(&service.settings.name);
+            if drivers::is_loaded(bits) {
+                service.set_loaded(bits);
+            } else if !service.is_stopped() {
+                stopped.push((service.settings.name.clone(), service.status.stopped(0)));
+            }
+        }
+        for (name, status) in stopped {
+            self.stopped(&name, status, false);
+        }
+    }
+
     fn order(&mut self, program: u32, what: impl FnOnce(u64) -> Parts) -> Answer<u64> {
         self.next += 1;
         let number = self.next;
@@ -334,9 +371,12 @@ impl State {
         };
         let shown = service.shown().to_owned();
         let times = service.failures.0 + 1;
+        let is_driver = service.settings.is_driver();
         service.status = status;
         service.program = None;
         match status.code {
+            // Windows says nothing of them.
+            0 if is_driver => {}
             0 => note(7036, level::INFORMATION, &[&shown, "stopped"]),
             PROCESS_ABORTED => note(7034, level::ERROR, &[&shown, &times.to_string()]),
             SPECIFIC => {
@@ -452,6 +492,7 @@ pub fn start(name: &str, arguments: &[String]) -> Answer {
 /// `waiting` are those that need this one, which is started because of them.
 fn start_with(name: &str, arguments: &[String], waiting: &mut Vec<String>) -> Answer {
     let mut all = lock();
+    all.look_at_drivers();
     if all.is_closing {
         return Err(SHUTTING_DOWN);
     }
@@ -477,6 +518,26 @@ fn start_with(name: &str, arguments: &[String], waiting: &mut Vec<String>) -> An
     let service = all.find(name)?;
     if !service.is_stopped() {
         return Err(ALREADY_RUNNING);
+    }
+    if settings.is_driver() {
+        service.status = Status {
+            state: state::STARTING,
+            code: 0,
+            ..Status::new(settings.kind)
+        };
+        // It may ask for things while it starts.
+        drop(all);
+        let result = drivers::load(&settings.name);
+        let mut all = lock();
+        let bits = drivers::state(&settings.name);
+        if let Ok(service) = all.find(name) {
+            match drivers::is_loaded(bits) {
+                true => service.set_loaded(bits),
+                false => service.status = service.status.stopped(result.err().unwrap_or(0)),
+            }
+        }
+        CHANGED.notify_all();
+        return result;
     }
     let line = command_line(&settings.path);
     let is_shared = settings.kind & kind::SHARED != 0;
@@ -613,8 +674,26 @@ fn start_dependency(name: &str, waiting: &mut Vec<String>) -> Answer {
     }
 }
 
+/// Unloads a driver. If something still uses it, it stays stopping until that ends.
+fn stop_driver(name: &str) -> Answer {
+    const EVERY: Duration = Duration::from_millis(250);
+    drivers::unload(name)?;
+    lock().look_at_drivers();
+    if status_of(name) == Some(state::STOPPING) {
+        let name = name.to_owned();
+        thread::spawn(move || {
+            while status_of(&name) == Some(state::STOPPING) {
+                thread::sleep(EVERY);
+                lock().look_at_drivers();
+            }
+        });
+    }
+    Ok(())
+}
+
 pub fn control(name: &str, code: u32) -> Answer {
     let mut all = lock();
+    all.look_at_drivers();
     let service = all.find(name)?;
     let status = service.status;
     let needed = match code {
@@ -640,10 +719,19 @@ pub fn control(name: &str, code: u32) -> Answer {
         _ => {}
     }
     let (name, program) = (service.settings.name.clone(), service.program);
-    let program = program.ok_or(NOT_ACTIVE)?;
+    let is_driver = service.settings.is_driver();
     if code == wire::STOP && !all.dependents(&name, true).is_empty() {
         return Err(DEPENDENTS_RUNNING);
     }
+    if is_driver {
+        drop(all);
+        return match code {
+            wire::STOP => stop_driver(&name),
+            wire::INTERROGATE => Ok(()),
+            _ => Err(INVALID_CONTROL),
+        };
+    }
+    let program = program.ok_or(NOT_ACTIVE)?;
     let number = tell(&mut all, program, &name, code)?;
     match answer_of(all, number, program).1 {
         Some(0) => Ok(()),
@@ -792,7 +880,8 @@ pub fn list(level: u32, request: &mut Reader) -> Answer<Parts> {
     if kinds == 0 || !(1..=3).contains(&states) {
         return Err(INVALID_PARAMETER);
     }
-    let all = lock();
+    let mut all = lock();
+    all.look_at_drivers();
     Ok(parts_of(all.services.values().filter(|one| {
         one.settings.kind & kinds & !kind::INTERACTIVE != 0
             && is_in_state(one, states)
@@ -805,6 +894,7 @@ pub fn list(level: u32, request: &mut Reader) -> Answer<Parts> {
 
 pub fn dependents(name: &str, states: u32) -> Answer<Parts> {
     let mut all = lock();
+    all.look_at_drivers();
     let name = all.find(name)?.settings.name.clone();
     let found = all.dependents(&name, false);
     let found = found
@@ -814,7 +904,9 @@ pub fn dependents(name: &str, states: u32) -> Answer<Parts> {
 }
 
 pub fn status(name: &str) -> Answer<Parts> {
-    Ok(Parts::default().put(&lock().find(name)?.bytes()))
+    let mut all = lock();
+    all.look_at_drivers();
+    Ok(Parts::default().put(&all.find(name)?.bytes()))
 }
 
 /// With the letters that it was created with, and what whoever asks can do with it.
@@ -937,6 +1029,7 @@ fn apply(settings: &mut Settings, request: &mut Reader) -> Answer {
     if settings.display.is_empty() {
         settings.display = settings.name.clone();
     }
+    settings.adapt();
     settings.check()
 }
 
@@ -981,10 +1074,12 @@ pub fn create(name: &str, request: &mut Reader) -> Answer {
         return Err(error);
     }
     let own_kind = match settings.kind {
-        one if one & (kind::KERNEL | kind::FILE_SYSTEM) != 0 => "kernel mode driver",
+        kind::KERNEL => "kernel mode driver",
+        kind::FILE_SYSTEM => "file system driver",
         _ => "user mode service",
     };
     let account = match settings.account.as_str() {
+        "" if settings.is_driver() => "",
         "" => "LocalSystem",
         account => account,
     };
@@ -1064,6 +1159,7 @@ pub fn change_more(name: &str, what: u32, request: &mut Reader) -> Answer {
 
 pub fn delete(name: &str) -> Answer {
     let mut all = lock();
+    all.look_at_drivers();
     let service = all.find_own(name)?;
     let name = service.settings.name.clone();
     if service.is_stopped() {
@@ -1087,12 +1183,31 @@ pub fn start_automatic() {
     let find = |is_delayed: bool| {
         let all = lock();
         let found = all.services.values().filter(|one| {
-            one.settings.start == wire::start::AUTOMATIC && one.settings.is_delayed == is_delayed
+            !one.settings.is_driver()
+                && one.settings.start == wire::start::AUTOMATIC
+                && one.settings.is_delayed == is_delayed
         });
         found
             .map(|one| one.settings.name.clone())
             .collect::<Vec<_>>()
     };
+    // The drivers go first, in the order that Windows has.
+    for start_at in [
+        wire::start::BOOT,
+        wire::start::SYSTEM,
+        wire::start::AUTOMATIC,
+    ] {
+        let names: Vec<String> = {
+            let all = lock();
+            let drivers = all.services.values();
+            let drivers =
+                drivers.filter(|one| one.settings.is_driver() && one.settings.start == start_at);
+            drivers.map(|one| one.settings.name.clone()).collect()
+        };
+        for name in names {
+            _ = start(&name, &[]);
+        }
+    }
     for name in find(false) {
         _ = start(&name, &[]);
     }

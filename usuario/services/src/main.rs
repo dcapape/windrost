@@ -5,6 +5,7 @@
 
 #![windows_subsystem = "windows"]
 
+mod drivers;
 mod ending;
 mod events;
 mod manager;
@@ -158,6 +159,8 @@ fn main() {
     let Some(start) = function(c"kernel32.dll", c"MiosServeServices") else {
         return;
     };
+    // The kernel asks here for what the drivers want: it goes before any of them.
+    thread::spawn(drivers::serve);
     thread::spawn(events::started);
     thread::spawn(ending::watch);
     thread::spawn(manager::start_automatic);

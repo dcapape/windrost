@@ -51,7 +51,8 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// The DLLs and the programs that only use them.
-const PACKAGES: [&str; 44] = [
+const PACKAGES: [&str; 45] = [
+    "test_driver",
     "ntdll",
     "kernel32",
     "msvcrt",
@@ -159,7 +160,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 175] = [
+const PROGRAMS: [(&str, &str); 177] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -311,6 +312,8 @@ const PROGRAMS: [(&str, &str); 175] = [
     ("object_permissions.exe", TESTS),
     ("tab_key.exe", TESTS),
     ("dll_service.dll", TESTS),
+    ("test_driver.dll", TESTS),
+    ("drivers.exe", TESTS),
     ("event_log.exe", TESTS),
     ("scheduled_tasks.exe", TESTS),
     ("session.exe", TESTS),
@@ -713,7 +716,7 @@ fn sound_folder(folder: &Path, name: &str) -> PathBuf {
 const STRESS: [&str; 2] = ["bios-stress", "efi-stress"];
 
 /// Tests in which windrost restarts and then shuts itself down.
-const SHUTDOWN: [&str; 17] = [
+const SHUTDOWN: [&str; 18] = [
     OLD_DISK,
     "bios-shutdown",
     "efi-shutdown",
@@ -731,7 +734,9 @@ const SHUTDOWN: [&str; 17] = [
     SERVICES_RESTART,
     TASKS_RESTART,
     PERMISSIONS_RESTART,
+    DRIVERS_RESTART,
 ];
+const DRIVERS_RESTART: &str = "drivers-restart";
 const PERMISSIONS_RESTART: &str = "permissions-restart";
 const TASKS_RESTART: &str = "tasks-restart";
 const SERVICES_RESTART: &str = "services-restart";
@@ -2026,7 +2031,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 157] = [
+const SCENARIOS: [Scenario; 159] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -4499,6 +4504,29 @@ const SCENARIOS: [Scenario; 157] = [
         network: true,
         keys: &[],
         expected: &["network folders: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "drivers",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\drivers.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["drivers: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: DRIVERS_RESTART,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\drivers.exe restart",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "Reiniciando.",
+            "it is loaded on its own: ok",
+            "drivers: 0 wrong",
+            "Apagando.",
+        ],
     },
     Scenario {
         name: "services-window",

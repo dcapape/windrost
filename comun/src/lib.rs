@@ -7,6 +7,7 @@ pub mod access;
 #[cfg(windows)]
 pub mod crt;
 pub mod date;
+pub mod driver;
 pub mod firewall;
 pub mod font;
 pub mod holes;
@@ -21,6 +22,7 @@ pub mod random;
 pub mod redirector;
 pub mod service;
 pub mod sort;
+pub mod unwind;
 #[cfg(windows)]
 pub mod user;
 pub mod utf7;

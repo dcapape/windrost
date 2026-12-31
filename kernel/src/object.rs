@@ -1,6 +1,7 @@
 //! Objects that a process accesses through a handle (`HANDLE`).
 
 use crate::console::{Pseudo, Shared};
+use crate::driver::io::DeviceHandle;
 use crate::fs::OpenFile;
 use crate::job;
 use crate::net::{Afd, Socket};
@@ -36,6 +37,8 @@ pub enum Object {
     /// The pipe folder, from which unnamed ones are created.
     PipeFolder,
     File(Arc<OpenFile>),
+    /// A device of a loaded driver.
+    Device(Arc<DeviceHandle>),
     /// An already validated executable, ready to be mapped.
     Image(Arc<Image>),
     /// Memory that can be shared.
@@ -64,6 +67,7 @@ impl Object {
         Ok(match self {
             Self::ConsoleInput(console) => Waitable::ConsoleInput(console.clone()),
             Self::Pipe(pipe) if pipe.is_asynchronous() => Waitable::Event(pipe.done().clone()),
+            Self::Device(device) => Waitable::Event(device.file().done.clone()),
             Self::File(file) if let Some(event) = file.changed() => Waitable::Event(event),
             Self::File(_) | Self::ConsoleOutput(_) | Self::Null | Self::Pipe(_) | Self::Afd(_) => {
                 Waitable::Always

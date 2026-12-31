@@ -14,6 +14,7 @@ use crate::system::COMPUTER;
 use crate::text::{pointer, to_wide, wide};
 use crate::thread::{CreateThread, GetCurrentThreadId};
 use crate::{Bool, FALSE, GetLastError, INVALID_HANDLE, TRUE, error, fail};
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -705,11 +706,13 @@ pub unsafe extern "system" fn GetEventLogInformation(
 /// Tells an event of the system when there is something new.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NotifyChangeEventLog(log: u64, event: u64) -> Bool {
-    unsafe extern "system" fn watch(event: *mut u64) -> u32 {
-        // SAFETY: it is the one that is left below, already copied for this.
-        let event = Handle(event as u64);
+    /// What the thread needs: the copy of the event, and the name of the log.
+    type Watched = (Handle, Vec<u16>);
+    unsafe extern "system" fn watch(watched: *mut Watched) -> u32 {
+        // SAFETY: it is the one that is left below for this.
+        let (event, name) = *unsafe { Box::from_raw(watched) };
         let wait = |known: u64| {
-            let parts = Parts::default().text(&[]).number(known);
+            let parts = Parts::default().text(&name).number(known);
             Reader(&ask(operation::WAIT_EVENTS, parts)?).number()
         };
         let Ok(mut known) = wait(0) else { return 0 };
@@ -725,9 +728,10 @@ pub unsafe extern "system" fn NotifyChangeEventLog(log: u64, event: u64) -> Bool
         }
     }
     answer((|| {
-        if !matches!(find(log)?.kind, Kind::Log(_)) {
+        let open = find(log)?;
+        let Kind::Log(name) = &open.kind else {
             return Err(error::INVALID_HANDLE);
-        }
+        };
         const SAME_ACCESS: u32 = 2;
         let mut copy = 0;
         // SAFETY: the pointers are valid during the calls. The thread keeps the copy.
@@ -737,9 +741,10 @@ pub unsafe extern "system" fn NotifyChangeEventLog(log: u64, event: u64) -> Bool
                 return Err(GetLastError());
             }
             let start = watch as *const () as u64;
-            match CreateThread(ptr::null(), 0, start, copy, 0, ptr::null_mut()) {
+            let watched: *mut Watched = Box::into_raw(Box::new((Handle(copy), name.clone())));
+            match CreateThread(ptr::null(), 0, start, watched as u64, 0, ptr::null_mut()) {
                 0 => {
-                    drop(Handle(copy));
+                    drop(Box::from_raw(watched));
                     Err(GetLastError())
                 }
                 thread => {

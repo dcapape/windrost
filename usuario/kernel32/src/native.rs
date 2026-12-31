@@ -324,6 +324,18 @@ unsafe extern "system" {
         output: *mut u8,
         output_size: u32,
     ) -> Status;
+    pub fn NtDeviceIoControlFile(
+        file: u64,
+        event: u64,
+        routine: u64,
+        context: u64,
+        io: *mut IoStatus,
+        code: u32,
+        input: *const u8,
+        input_size: u32,
+        output: *mut u8,
+        output_size: u32,
+    ) -> Status;
     pub fn NtNotifyChangeDirectoryFile(
         file: u64,
         event: u64,

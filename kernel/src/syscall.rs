@@ -6,6 +6,7 @@ use crate::arch::interrupts::TrapFrame;
 use crate::arch::processor;
 use crate::bluetooth;
 use crate::console::{self, Pseudo, Shared, pages::Page};
+use crate::driver::{self, io::DeviceFile};
 use crate::fs::{self, OpenFile, OpenOptions};
 use crate::job;
 use crate::memory::swap;
@@ -230,6 +231,7 @@ impl Call<'_> {
             syscall::TOKEN_CONTROL => self.token_control(),
             syscall::SECURITY_CONTROL => self.security_control(),
             syscall::REDIRECTOR_CONTROL => self.redirector_control(),
+            syscall::DRIVER_CONTROL => self.driver_control(),
             _ => Err(Status::INVALID_SYSTEM_SERVICE),
         }
     }
@@ -474,6 +476,53 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
+    /// The drivers of Windows, and what they want from the registry (`comun::driver`).
+    fn driver_control(&self) -> Result<Status> {
+        use comun::driver::control;
+        use comun::redirector::{MOST_DATA, Plain};
+        crate::security::require(integrity::HIGH)?;
+        let operation = self.arg(0)? as u32;
+        match operation {
+            control::LOAD => driver::load(&self.read_string(self.arg(1)?)?)?,
+            control::UNLOAD => driver::unload(&self.read_string(self.arg(1)?)?)?,
+            control::STATE => {
+                let state = driver::query(&self.read_string(self.arg(1)?)?);
+                self.write(self.arg(2)?, state)?;
+            }
+            control::NEXT => {
+                crate::security::require(integrity::SYSTEM)?;
+                let (at, size) = (self.arg(1)?, self.arg(2)?);
+                let needed = self.arg(3)?;
+                driver::HELPER.next(
+                    self.process,
+                    || self.thread.is_doomed(),
+                    |request, data| {
+                        let whole = [request.bytes(), data].concat();
+                        self.write_optional(needed, whole.len() as u64)?;
+                        if (size as usize) < whole.len() {
+                            return Err(Status::BUFFER_TOO_SMALL);
+                        }
+                        self.process.space.lock().write(at, &whole)
+                    },
+                )?;
+            }
+            control::REPLY if driver::HELPER.serves(self.process) => {
+                // A key can have many values.
+                const MOST: usize = 32 * MOST_DATA;
+                let size = self.arg(4)? as usize;
+                if size > MOST {
+                    return Err(Status::INVALID_PARAMETER);
+                }
+                let mut data = alloc::vec![0; size];
+                self.process.space.lock().read(self.arg(3)?, &mut data)?;
+                driver::HELPER.reply(self.arg(1)?, Status(self.arg(2)? as u32), data)?;
+            }
+            control::REPLY => return Err(Status::ACCESS_DENIED),
+            _ => return Err(Status::INVALID_PARAMETER),
+        }
+        Ok(Status::SUCCESS)
+    }
+
     // NtCreateFile(*file, access, *attributes, *status, *allocation, file attributes, share,
     // disposition, options, *extended, size)
     fn create_file(&self) -> Result<Status> {
@@ -495,6 +544,18 @@ impl Call<'_> {
                 _ => return Err(Status::OBJECT_TYPE_MISMATCH),
             };
             path = inside(&folder, &path)?;
+        }
+        let how = driver::io::Opening {
+            access: self.arg(1)? as u32,
+            attributes: self.arg(5)? as u32,
+            share: self.arg(6)? as u32,
+            disposition: self.arg(7)? as u32,
+            options: self.arg(8)? as u32,
+        };
+        if let Some(opened) = driver::io::open(&path, &how) {
+            let (device, information) = opened?;
+            self.insert(handle_at, Object::Device(device), attributes.attributes)?;
+            return self.finish_io(io_status, information);
         }
         let device = path.strip_prefix(r"\??\").unwrap_or("");
         let is = |name: &str| name.eq_ignore_ascii_case(device);
@@ -523,7 +584,15 @@ impl Call<'_> {
                 0 => None,
                 at => Some(self.descriptor(at)?),
             };
-            let (opened, information) = fs::open(&path, &options)?;
+            let result = fs::open(&path, &options).map_err(|status| {
+                // `\\.\Name`, of a device that is not there.
+                let is_device = !device.is_empty() && !device.contains([':', '\\']);
+                match status {
+                    Status::OBJECT_PATH_NOT_FOUND if is_device => Status::OBJECT_NAME_NOT_FOUND,
+                    _ => status,
+                }
+            });
+            let (opened, information) = result?;
             if let Some(descriptor) = descriptor.filter(|_| information == file::CREATED) {
                 opened.set_first_security(&descriptor)?;
             }
@@ -569,6 +638,9 @@ impl Call<'_> {
         if let Object::Pipe(pipe) = &object {
             return self.write_pipe(pipe);
         }
+        if let Object::Device(device) = &object {
+            return self.transfer(device.file(), true);
+        }
         if let Object::Socket(socket) = &object {
             return self.use_socket(socket, network::SEND);
         }
@@ -612,6 +684,7 @@ impl Call<'_> {
             Object::File(opened) => opened,
             Object::Null => return Err(Status::END_OF_FILE),
             Object::Socket(socket) => return self.use_socket(&socket, network::RECEIVE),
+            Object::Device(device) => return self.transfer(device.file(), false),
             Object::Pipe(pipe) => {
                 let operation = Operation::Read(length as usize);
                 return self.operate_pipe(&pipe, operation, buffer);
@@ -654,6 +727,17 @@ impl Call<'_> {
         self.complete_io(Some(&opened.link), io_status, done)
     }
 
+    /// Reads or writes in the device of a driver.
+    fn transfer(&self, file: &Arc<DeviceFile>, is_write: bool) -> Result<Status> {
+        let place = (self.arg(5)?, self.arg(6)? as u32);
+        let offset = match self.offset()? {
+            None | Some(file::AT_END) => file.position(),
+            Some(offset) => u64::try_from(offset).map_err(|_| Status::INVALID_PARAMETER)?,
+        };
+        let request = file.transfer(self.process, is_write, place, offset)?;
+        file.start(request, self.completion(Some(&file.link))?)
+    }
+
     /// How the caller of `NtReadFile` or `NtWriteFile` wants to learn that the operation has
     /// finished.
     fn completion(&self, link: Option<&Link>) -> Result<Completion> {
@@ -680,7 +764,10 @@ impl Call<'_> {
             pipe.run(self.thread, Operation::Flush)?;
             return self.finish_io(self.arg(1)?, 0);
         }
-        self.file(0)?.flush()?;
+        match self.object(0)? {
+            Object::Device(device) => device.file().flush()?,
+            _ => self.file(0)?.flush()?,
+        }
         self.finish_io(self.arg(1)?, 0)
     }
 
@@ -688,6 +775,17 @@ impl Call<'_> {
     fn query_file(&self) -> Result<Status> {
         if let Object::Pipe(pipe) = self.object(0)? {
             return self.query_pipe(&pipe);
+        }
+        if let Object::Device(device) = self.object(0)? {
+            let class = self.arg(4)? as u32;
+            if class == file::POSITION_INFORMATION {
+                return self.answer(device.file().position());
+            }
+            const MOST: u32 = 64 * 1024;
+            let data = device
+                .file()
+                .query(class, (self.arg(3)? as u32).min(MOST))?;
+            return self.answer_bytes(&data);
         }
         let opened = self.file(0)?;
         let entry = opened.entry()?;
@@ -765,6 +863,7 @@ impl Call<'_> {
         let object = self.object(0)?;
         let link = match &object {
             Object::File(opened) => &opened.link,
+            Object::Device(device) => &device.file().link,
             Object::Pipe(pipe) => &pipe.link,
             Object::Afd(afd) => &afd.link,
             Object::Socket(socket) => &socket.link,
@@ -789,6 +888,22 @@ impl Call<'_> {
         }
         if let Object::Pipe(pipe) = self.object(0)? {
             return self.set_pipe(&pipe);
+        }
+        if let Object::Device(device) = self.object(0)? {
+            let class = self.arg(4)? as u32;
+            if class == file::POSITION_INFORMATION {
+                device.file().set_position(not_negative(self.question()?)?);
+            } else {
+                const MOST: u32 = 64 * 1024;
+                let size = self.arg(3)? as u32;
+                if size > MOST {
+                    return Err(Status::INVALID_PARAMETER);
+                }
+                let mut data = alloc::vec![0; size as usize];
+                self.process.space.lock().read(self.arg(2)?, &mut data)?;
+                device.file().set(class, data)?;
+            }
+            return self.finish_io(self.arg(1)?, 0);
         }
         let opened = self.file(0)?;
         match self.arg(4)? as u32 {
@@ -918,20 +1033,21 @@ impl Call<'_> {
             Object::Null => file::DEVICE_NULL,
             Object::Pipe(_) | Object::PipeFolder => file::DEVICE_PIPE,
             Object::File(_) => file::DEVICE_DISK,
+            Object::Device(device) => device.file().kind().0,
             _ => return Err(Status::OBJECT_TYPE_MISMATCH),
         };
+        let is_disk = matches!(self.object(0)?, Object::File(_));
         match self.arg(4)? as u32 {
             file::DEVICE_INFORMATION => self.answer(DeviceInformation {
                 device_type,
                 characteristics: match self.object(0)? {
                     Object::File(opened) if opened.is_outside() => file::REMOTE_DEVICE,
+                    Object::Device(device) => device.file().kind().1,
                     _ => 0,
                 },
             }),
-            file::SIZE_INFORMATION if device_type == file::DEVICE_DISK => {
-                self.answer(self.file(0)?.space()?)
-            }
-            file::FULL_SIZE_INFORMATION if device_type == file::DEVICE_DISK => {
+            file::SIZE_INFORMATION if is_disk => self.answer(self.file(0)?.space()?),
+            file::FULL_SIZE_INFORMATION if is_disk => {
                 let space = self.file(0)?.space()?;
                 self.answer(VolumeFullSizeInformation {
                     total: space.total,
@@ -941,7 +1057,7 @@ impl Call<'_> {
                     sector_size: space.sector_size,
                 })
             }
-            file::VOLUME_INFORMATION if device_type == file::DEVICE_DISK => {
+            file::VOLUME_INFORMATION if is_disk => {
                 let volume = self.file(0)?.volume()?;
                 let label = utf16(&volume.label);
                 let header = VolumeInformation {
@@ -953,7 +1069,7 @@ impl Call<'_> {
                 let header = &bytes_of(&header)[..VolumeInformation::LABEL];
                 self.answer_bytes(&[header, &label].concat())
             }
-            file::ATTRIBUTE_INFORMATION if device_type == file::DEVICE_DISK => {
+            file::ATTRIBUTE_INFORMATION if is_disk => {
                 let volume = self.file(0)?.volume()?;
                 let name = utf16(volume.system);
                 let header = VolumeAttributes {
@@ -2011,6 +2127,10 @@ impl Call<'_> {
             Object::Socket(socket) => socket.cancel(self.process, self.arg(1)?),
             Object::ConsoleInput(console) => console.input.cancel(),
             Object::File(file) => file.cancel(self.process, self.arg(1)?),
+            Object::Device(device) => {
+                let io_status = self.arg(1)?;
+                driver::io::cancel(device.file(), |one| one.is(self.process, io_status))
+            }
             Object::ConsoleOutput(_) | Object::Null => false,
             _ => return Err(Status::OBJECT_TYPE_MISMATCH),
         };
@@ -2032,10 +2152,18 @@ impl Call<'_> {
     }
 
     // NtDeviceIoControlFile(file, event, routine, context, status, command, data, size, response,
-    // size). Only the wait for a socket.
+    // size). Those of the drivers and, of ours, only the wait for a socket.
     fn control_device(&self) -> Result<Status> {
-        let Object::Afd(afd) = self.object(0)? else {
-            return Err(Status::INVALID_DEVICE_REQUEST);
+        let afd = match self.object(0)? {
+            Object::Afd(afd) => afd,
+            Object::Device(device) => {
+                let file = device.file();
+                let input = (self.arg(6)?, self.arg(7)? as u32);
+                let output = (self.arg(8)?, self.arg(9)? as u32);
+                let request = file.control(self.process, self.arg(5)? as u32, input, output)?;
+                return file.start(request, self.completion(Some(&file.link))?);
+            }
+            _ => return Err(Status::INVALID_DEVICE_REQUEST),
         };
         if self.arg(5)? as u32 != nt::afd::IOCTL_POLL {
             return Err(Status::INVALID_DEVICE_REQUEST);

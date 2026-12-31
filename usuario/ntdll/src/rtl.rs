@@ -61,6 +61,12 @@ pub extern "system" fn RtlNtStatusToDosError(status: Status) -> u32 {
     match status {
         Status::SUCCESS => 0,
         Status::NOT_IMPLEMENTED => 1,
+        Status::INSUFFICIENT_RESOURCES => 1450,
+        Status::DEVICE_NOT_READY => 21,
+        Status::NO_MORE_ENTRIES => 259,
+        Status::IMAGE_ALREADY_LOADED => 1056,
+        Status::DRIVER_UNABLE_TO_LOAD => 2001,
+        Status::DRIVER_FAILED_PRIOR_UNLOAD => 654,
         Status::UNSUCCESSFUL => 31,
         Status::MUTANT_NOT_OWNED => 288,
         Status::SEMAPHORE_LIMIT_EXCEEDED => 298,
@@ -125,7 +131,9 @@ pub extern "system" fn RtlNtStatusToDosError(status: Status) -> u32 {
         Status::DISK_FULL => 112,
         Status::OBJECT_NAME_INVALID => 123,
         Status::DLL_NOT_FOUND => 126,
-        Status::ENTRYPOINT_NOT_FOUND => 127,
+        Status::ENTRYPOINT_NOT_FOUND
+        | Status::DRIVER_ENTRYPOINT_NOT_FOUND
+        | Status::DRIVER_ORDINAL_NOT_FOUND => 127,
         Status::DIRECTORY_NOT_EMPTY => 145,
         Status::OBJECT_NAME_COLLISION => 183,
         Status::INVALID_IMAGE_FORMAT => 193,

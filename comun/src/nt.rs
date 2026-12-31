@@ -136,6 +136,8 @@ pub mod syscall {
     pub const TOKEN_CONTROL: u32 = 104;
     pub const SECURITY_CONTROL: u32 = 109;
     pub const REDIRECTOR_CONTROL: u32 = 124;
+    /// Specific to windrost: the drivers (`comun::driver`).
+    pub const DRIVER_CONTROL: u32 = 125;
 
     // Ventanas.
     pub const WINDOW_CONTROL: u32 = 70;
@@ -282,6 +284,18 @@ impl Status {
     pub const CONNECTION_ABORTED: Self = Self(0xC000_0241);
     pub const STACK_BUFFER_OVERRUN: Self = Self(0xC000_0409);
     pub const HOPLIMIT_EXCEEDED: Self = Self(0xC000_A012);
+    /// A driver is not going to finish with a request yet.
+    pub const MORE_PROCESSING_REQUIRED: Self = Self(0xC000_0016);
+    pub const DEVICE_NOT_READY: Self = Self(0xC000_00A3);
+    pub const INSUFFICIENT_RESOURCES: Self = Self(0xC000_009A);
+    pub const IMAGE_ALREADY_LOADED: Self = Self(0xC000_010E);
+    pub const DRIVER_UNABLE_TO_LOAD: Self = Self(0xC000_026C);
+    pub const DRIVER_ORDINAL_NOT_FOUND: Self = Self(0xC000_0262);
+    /// It uses a function that is not there.
+    pub const DRIVER_ENTRYPOINT_NOT_FOUND: Self = Self(0xC000_0263);
+    pub const DRIVER_FAILED_PRIOR_UNLOAD: Self = Self(0xC000_038E);
+    pub const NO_MORE_ENTRIES: Self = Self(0x8000_001A);
+    pub const ALERTED: Self = Self(0x0000_0101);
 
     /// Success or information; warnings and errors have the high bit set.
     pub fn is_success(self) -> bool {

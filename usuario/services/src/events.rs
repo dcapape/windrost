@@ -378,13 +378,17 @@ pub fn take_recent() -> Vec<Event> {
     with(|all| all.recent.drain(..).collect())
 }
 
-/// Waits until there are more than `known`, or for that long.
-pub fn wait(known: u64, limit: Duration) -> u64 {
+/// Waits until that log has more than `known`, or all of them together without a name, or for that long.
+pub fn wait(name: &str, known: u64, limit: Duration) -> u64 {
+    let count = |all: &All| match all.channels.get(&name.to_lowercase()) {
+        Some(channel) => channel.next(),
+        None => all.count,
+    };
     let guard = lock();
-    let is_same = |all: &mut Option<All>| all.as_ref().is_some_and(|all| all.count <= known);
+    let is_same = |all: &mut Option<All>| all.as_ref().is_some_and(|all| count(all) <= known);
     let result = CHANGED.wait_timeout_while(guard, limit, is_same);
     let guard = result.unwrap_or_else(PoisonError::into_inner).0;
-    guard.as_ref().map_or(0, |all| all.count)
+    guard.as_ref().map_or(0, count)
 }
 
 fn read(name: &str, from: u64, most: u64, is_backwards: bool) -> Answer<Parts> {
@@ -518,7 +522,7 @@ pub fn attend(client: u32, process: u32, operation: u64, request: &mut Reader) -
             need(true)?;
             change(&name, request.number()?, request.number()?).map(nothing)
         }
-        what::WAIT_EVENTS => Ok(Parts::default().number(wait(request.number()?, PATIENCE))),
+        what::WAIT_EVENTS => Ok(Parts::default().number(wait(&name, request.number()?, PATIENCE))),
         _ => Err(50),
     }
 }

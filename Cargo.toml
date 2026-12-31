@@ -6,6 +6,7 @@ members = [
     "cortes",
     "ejemplos",
     "ejemplos/dll_service",
+    "ejemplos/test_driver",
     "firmware",
     "kernel",
     "programas",

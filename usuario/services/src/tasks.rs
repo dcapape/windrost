@@ -1212,7 +1212,7 @@ pub fn listen() {
     const PATIENCE: Duration = Duration::from_secs(60);
     let mut known = 0;
     loop {
-        known = events::wait(known, PATIENCE);
+        known = events::wait("", known, PATIENCE);
         let recent = events::take_recent();
         if recent.is_empty() {
             continue;

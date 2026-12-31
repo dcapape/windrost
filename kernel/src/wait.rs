@@ -12,12 +12,19 @@ use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::
 
 /// Protects the state of all the objects: waiting for several at once requires seeing them at one
 /// same instant.
-static DISPATCHER: SpinLock<()> = SpinLock::new(());
+pub static DISPATCHER: SpinLock<()> = SpinLock::new(());
 
+/// It starts as a `KEVENT`: the drivers that are given a program's event use it as one of theirs
+/// (`driver/dispatcher.rs`).
+#[repr(C)]
 pub struct Event {
-    signaled: AtomicBool,
-    /// Stays active until someone turns it off; if not, whoever waits for it turns it off.
-    manual: bool,
+    /// 0 if it stays active until someone turns it off; 1 if whoever waits for it turns it off.
+    kind: u8,
+    absolute: u8,
+    size: u8,
+    inserted: u8,
+    signaled: AtomicI32,
+    waiters: [u64; 2],
 }
 
 pub struct Mutant {
@@ -68,8 +75,12 @@ fn key_of<T: ?Sized>(object: &T) -> usize {
 impl Event {
     pub fn new(manual: bool, signaled: bool) -> Self {
         Self {
-            signaled: AtomicBool::new(signaled),
-            manual,
+            kind: !manual as u8,
+            absolute: 0,
+            size: (size_of::<Self>() / 4) as u8,
+            inserted: 0,
+            signaled: AtomicI32::new(signaled as i32),
+            waiters: [0; 2],
         }
     }
 
@@ -77,7 +88,7 @@ impl Event {
     pub fn set(&self, signaled: bool) -> bool {
         let before = {
             let _guard = DISPATCHER.lock();
-            self.signaled.swap(signaled, Relaxed)
+            self.signaled.swap(signaled as i32, Relaxed) != 0
         };
         if signaled {
             scheduler::wake(key_of(self));
@@ -245,7 +256,7 @@ impl Waitable {
 
     fn is_signaled(&self, thread: &UserThread) -> bool {
         match self {
-            Self::Event(event) => event.signaled.load(Relaxed),
+            Self::Event(event) => event.signaled.load(Relaxed) != 0,
             Self::Mutant(mutant) => {
                 let owner = mutant.owner.load(Relaxed);
                 owner == 0 || owner == thread.id
@@ -264,7 +275,7 @@ impl Waitable {
     /// Effect of a wait ending because of this object. Returns whether it was abandoned.
     fn consume(&self, thread: &Arc<UserThread>) -> bool {
         match self {
-            Self::Event(event) if !event.manual => event.signaled.store(false, Relaxed),
+            Self::Event(event) if event.kind != 0 => event.signaled.store(0, Relaxed),
             Self::Timer(timer) if !timer.manual => timer.consume(),
             Self::Mutant(mutant) => {
                 mutant.acquire(thread);
