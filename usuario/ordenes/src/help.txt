@@ -231,6 +231,38 @@ GOTO :EOF
 A label is a line that begins with a colon. :EOF is the end of the file.
 = help: Provides help information for commands.
 HELP [command]
+= icacls: Displays or modifies the permissions of files and folders.
+ICACLS name [/T] [/C] [/L] [/Q]
+ICACLS name /grant[:r] user:rights... | /deny user:rights...
+         | /remove[:g | :d] user... [/T] [/C] [/L] [/Q]
+ICACLS name /inheritance:e | d | r [/T] [/C] [/L] [/Q]
+ICACLS name /setintegritylevel [(CI)(OI)]level [/T] [/C] [/L] [/Q]
+ICACLS name /setowner user | /findsid user | /verify | /reset
+         [/T] [/C] [/L] [/Q]
+ICACLS name /save file [/T] [/C] [/L] [/Q]
+ICACLS folder [/substitute old new...] /restore file [/C] [/L] [/Q]
+
+  /grant         Adds rights. With :r they replace those that the user had.
+  /deny          Denies rights, and removes them from what the user had.
+  /remove        Removes the user: with :g what it is granted, with :d what it
+                 is denied.
+  /inheritance   e: inherits from the folder. d: stops, and keeps a copy.
+                 r: stops, and removes what it inherited.
+  /reset         Leaves only what the folder gives.
+  /T             Also what is inside the folder.
+  /C             Goes on after an error.
+  /L             The link itself, and not where it leads.
+  /Q             Does not say what it has done.
+
+A user is a name, or an asterisk and a SID (*S-1-1-0). Rights are letters:
+N (none), F (full), M (modify), RX, R, W and D (delete); or a list in
+parentheses: DE, RC, WDAC, WO, S, AS, MA, GR, GW, GE, GA, RD, WD, AD, REA,
+WEA, X, DC, RA, WA. For folders, in front of them: (OI) files inherit it,
+(CI) folders inherit it, (IO) only what is inside and (NP) only the first
+level. The levels are L, M and H.
+
+Those of C:\Windows, C:\Windows\System32, C:\Users, C:\ProgramData, the
+folder of the user and the files that mi-os depends on cannot be changed.
 = if: Performs conditional processing in batch programs.
 IF [NOT] ERRORLEVEL number command
 IF [/I] [NOT] string1==string2 command
@@ -496,6 +528,17 @@ SYSTEMINFO [/FO format] [/NH]
 
   /FO format  LIST, TABLE or CSV.
   /NH         Without the header, for TABLE and CSV.
+= takeown: Makes a file or folder belong to you or to the administrators.
+TAKEOWN /F name [/A] [/R [/D Y | N]] [/SKIPSL]
+
+  /F name    What to take. It can have wildcards.
+  /A         Gives it to the administrators, and not to you.
+  /R         Also what is inside the folder.
+  /D answer  What to answer when a folder cannot be read: Y gives you full
+             control of it, and N skips it.
+  /SKIPSL    Does not follow links.
+
+After taking it, use ICACLS to give yourself permissions.
 = taskkill: Terminates tasks by process id or image name.
 TASKKILL [/F] [/T] {/PID processid | /IM imagename}
 

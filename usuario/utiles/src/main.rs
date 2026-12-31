@@ -13,13 +13,16 @@ mod compare;
 mod console;
 mod findstr;
 mod forfiles;
+mod icacls;
 mod net;
+mod protection;
 mod robocopy;
 mod sc;
 mod schtasks;
 mod setx;
 mod sort;
 mod system;
+mod takeown;
 mod tree;
 mod xcopy;
 
@@ -38,6 +41,7 @@ fn run(order: &str, arguments: &[String]) -> Result<u8> {
         "findstr" => findstr::run,
         "forfiles" => forfiles::run,
         "help" => help::run,
+        "icacls" => icacls::run,
         "net" => net::run,
         "robocopy" => robocopy::run,
         "sc" => sc::run,
@@ -45,6 +49,7 @@ fn run(order: &str, arguments: &[String]) -> Result<u8> {
         "setx" => setx::run,
         "sort" => sort::run,
         "systeminfo" => system::run,
+        "takeown" => takeown::run,
         "timeout" => console::timeout,
         "tree" => tree::run,
         "xcopy" => xcopy::run,

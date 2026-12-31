@@ -3,15 +3,17 @@
 //! children inherit and which can only go down.
 //!
 //! Nobody changes anything that belongs to someone of a higher level: neither its processes, nor
-//! its named objects, nor its windows, nor the files. The disk is FAT and has no room for the level
-//! of each file, so it depends on the folder where it is (see `may_change`). Reading files is not
-//! restricted, as in Windows.
+//! its named objects, nor its windows, nor the files. The disk is FAT and has no room for the
+//! permissions of each file: if nobody has decided anything about it, they depend on the folder where
+//! it is (see `may_change`), and reading it is not restricted; if someone has, see
+//! `fs/permissions.rs`.
 
 use crate::object::Object;
 use crate::process::Process;
 use crate::scheduler;
 use alloc::string::String;
 use alloc::sync::Arc;
+use comun::access::{self, CHANGES};
 use comun::keeper;
 use comun::nt::{Status, file, integrity, rights};
 use core::sync::atomic::{AtomicU32, Ordering::SeqCst};
@@ -160,28 +162,100 @@ pub fn grant(object: &Object, wanted: u32, owner: u32) -> Result<u32, Status> {
     Ok(granted)
 }
 
-/// Whether the current thread can open what is at that path to do that with it. What the guardian
-/// keeps is not for anyone else, not even to look at; and the folders where it is cannot change
-/// their name, because then it would be somewhere else.
+/// Whether a path is that folder or something inside it. Both in lowercase.
+fn is_in(folder: &str, path: &str) -> bool {
+    let rest = path.strip_prefix(folder);
+    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
+}
+
+/// Whether the current thread can open what is at that path to do that with it, whatever its
+/// permissions say. What the guardian keeps is not for anyone else, not even to look at; and the
+/// folders where it is cannot change their name, because then it would be somewhere else.
 pub fn may_open(drive: char, path: &str, access: u32) -> Result<(), Status> {
     if level() >= integrity::SYSTEM || drive != 'C' {
         return Ok(());
     }
     let path = path.trim_end_matches('\\').to_lowercase();
-    let is_in = |folder: &str, path: &str| {
-        let rest = path.strip_prefix(folder);
-        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
-    };
     let is_kept = is_in(keeper::FOLDER, &path);
     let holds = is_in(&path, keeper::FOLDER)
         || is_in(&path, keeper::SYSTEM)
         || level() < integrity::HIGH && FIXED_FOLDERS.contains(&path.as_str());
     let moves = access & file::DELETE != 0 && holds;
-    match is_kept || moves {
+    let is_of_keeper = access & CHANGES != 0 && is_keeper_file(&path);
+    match is_kept || moves || is_of_keeper {
         true => Err(Status::ACCESS_DENIED),
         false => Ok(()),
     }
 }
+
+/// Whether the permissions of a path can be changed. Those of the folders that everything else
+/// hangs from cannot: nobody could use the computer.
+pub fn may_protect(path: &str) -> bool {
+    let path = path.trim_end_matches('\\').to_lowercase();
+    level() >= integrity::SYSTEM
+        || !(is_in(keeper::FOLDER, &path)
+            || is_in(&path, keeper::SYSTEM) && !path.is_empty()
+            || is_keeper_file(&path)
+            || FIXED_FOLDERS.contains(&path.as_str()))
+}
+
+/// What a path is for the permissions that files have if nobody decides otherwise.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Place {
+    /// The folder of the guardian.
+    Kept,
+    /// Something that the guardian is made of.
+    OfKeeper,
+    /// One of the folders of the system, that is, the first one that is.
+    System,
+    /// The root, and the folders that cannot change their name.
+    Fixed,
+    /// A file at the root.
+    RootFile,
+    /// The rest, which are like the folder where they are.
+    Common,
+}
+
+/// `path` is in lowercase and does not end in a backslash.
+pub fn place(path: &str, is_folder: bool) -> Place {
+    let is_system = |folder: &&str| folder.trim_end_matches('\\') == path;
+    if path == keeper::FOLDER {
+        Place::Kept
+    } else if is_keeper_file(path) {
+        Place::OfKeeper
+    } else if SYSTEM_FOLDERS.iter().any(|folder| is_system(folder)) {
+        Place::System
+    } else if path.is_empty() || FIXED_FOLDERS.contains(&path) {
+        Place::Fixed
+    } else if !is_folder && path.rfind('\\') == Some(0) {
+        Place::RootFile
+    } else {
+        Place::Common
+    }
+}
+
+/// Whose is what nobody has given to anyone. It is not written down who creates each file.
+pub fn owner_of(place: Place, path: &str) -> &'static [u8] {
+    let is_system = |folder: &&str| is_in(folder.trim_end_matches('\\'), path);
+    match place {
+        Place::Kept | Place::OfKeeper => access::SYSTEM,
+        _ if is_in(keeper::FOLDER, path) => access::SYSTEM,
+        Place::Fixed if path == PROFILE => access::USER,
+        Place::System | Place::Fixed | Place::RootFile => access::ADMINISTRATORS,
+        _ if SYSTEM_FOLDERS.iter().any(|folder| is_system(folder)) => access::ADMINISTRATORS,
+        _ => access::USER,
+    }
+}
+
+/// One of the folders where a program of low integrity can write.
+pub fn is_low(path: &str) -> bool {
+    LOW_FOLDERS
+        .iter()
+        .any(|folder| folder.trim_end_matches('\\') == path)
+}
+
+/// The folder of the user.
+pub const PROFILE: &str = r"\users\usuario";
 
 /// Where a program of low integrity can write, with everything there is inside.
 const LOW_FOLDERS: [&str; 2] = [
@@ -252,7 +326,7 @@ pub fn may_change(drive: char, path: &str, kind: Kind) -> Result<(), Status> {
         };
     }
     let is_inside = |folder: &&str| path.len() > folder.len() && path.starts_with(*folder);
-    match drive == 'C' && LOW_FOLDERS.iter().any(|folder| is_inside(&folder)) {
+    match drive == 'C' && LOW_FOLDERS.iter().any(|folder| is_inside(folder)) {
         true => Ok(()),
         false => Err(Status::ACCESS_DENIED),
     }

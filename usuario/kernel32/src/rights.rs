@@ -61,7 +61,7 @@ absent! {
     error::NOT_SUPPORTED => {
         AccessCheckByTypeResultList AdjustTokenGroups
         ConvertToAutoInheritPrivateObjectSecurity SetPrivateObjectSecurityEx
-        // The disk neither encrypts nor stores permissions.
+        // The disk does not encrypt.
         DecryptFileA EncryptFileA EncryptFileW EncryptionDisable
         // The mark of saved passwords is held by whoever saves them.
         CredProtectA CredProtectW CredUnprotectA CredUnprotectW CredWriteA
@@ -118,7 +118,7 @@ answers! {
         SetEncryptedFileMetadata SetUserFileEncryptionKey SetUserFileEncryptionKeyEx
         WriteEncryptedFileRaw
         GetAuditedPermissionsFromAclA GetAuditedPermissionsFromAclW GetInheritanceSourceA
-        GetInheritanceSourceW FreeInheritedFromArray SetNamedSecurityInfoA
+        GetInheritanceSourceW FreeInheritedFromArray
         TreeResetNamedSecurityInfoA TreeResetNamedSecurityInfoW TreeSetNamedSecurityInfoA
         TreeSetNamedSecurityInfoW BuildSecurityDescriptorA LookupSecurityDescriptorPartsA
         LookupSecurityDescriptorPartsW
@@ -191,6 +191,17 @@ answers! {
         // A notification that someone is exploiting a known flaw, which nobody collects.
         CveEventWrite
     }
+}
+
+/// Like the other one, but with the name in single-byte characters.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetEffectiveRightsFromAclA(
+    list: *const u8,
+    trustee: *const [u64; 4],
+    target: *mut u32,
+) -> u32 {
+    // SAFETY: the caller guarantees it.
+    unsafe { crate::permissions::effective(list, trustee, target, true) }
 }
 
 // --- `SID` ---
@@ -647,11 +658,9 @@ macro_rules! same {
 }
 
 same! {
-    BuildTrusteeWithSidA = crate::security::BuildTrusteeWithSidW, (target: *mut u64, sid: u64);
+    BuildTrusteeWithSidA = crate::permissions::BuildTrusteeWithSidW, (target: *mut u64, sid: u64);
     BuildExplicitAccessWithNameA = crate::security::BuildExplicitAccessWithNameW,
         (target: *mut Access, name: u64, rights: u32, mode: u32, inheritance: u32);
-    GetEffectiveRightsFromAclA = crate::security::GetEffectiveRightsFromAclW,
-        (list: u64, trustee: u64, rights: *mut u32) -> u32;
     // Those that come from a list carry a `SID`, not a name.
     GetExplicitEntriesFromAclA = crate::entries::GetExplicitEntriesFromAclW,
         (list: *const u8, count: *mut u32, target: *mut *mut Access) -> u32;
@@ -694,7 +703,7 @@ pub unsafe extern "system" fn GetNamedSecurityInfoA(
     unsafe {
         let name = to_wide(name);
         let name = pointer(&name);
-        crate::security::GetNamedSecurityInfoW(
+        crate::permissions::GetNamedSecurityInfoW(
             name, kind, wanted, owner, group, list, audit, descriptor,
         )
     }

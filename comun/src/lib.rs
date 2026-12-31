@@ -2,6 +2,7 @@
 
 #![no_std]
 
+pub mod access;
 // The kernel uses the ones from its own target.
 #[cfg(windows)]
 pub mod crt;

@@ -1,0 +1,760 @@
+//! Who can do what with each file of `C:`. FAT has no room for it, so it goes in a separate file, in
+//! the folder of the guardian, which only the system can open. Only what someone has decided is
+//! written there: each path with its own rules, its owner and its level. What a file inherits is not
+//! copied, but worked out when it is needed, by walking the path from the root.
+//!
+//! Where nobody has decided anything, the rules are those of `builtin`, which say with permissions
+//! what `security::may_change` does without looking at any list: that is all that is done as long as
+//! nobody has changed anything in the path, so it costs nothing.
+//!
+//! The file is a list of changes, to which each new one is added at the end. As its size is in the
+//! folder, which goes through the journal, a power cut either leaves a change whole or removes it.
+//! When most of it is old, it is written again.
+
+use super::fat::{self, Volume};
+use super::{Entry, Result};
+use crate::println;
+use crate::security;
+use alloc::collections::BTreeMap;
+use alloc::string::String;
+use alloc::vec::Vec;
+use comun::access::{self, Rule, Rules};
+use comun::nt::{Status, file, integrity};
+
+const MAGIC: &[u8; 8] = b"MIOSPER1";
+/// Where it is, from the root.
+const FOLDERS: [&str; 2] = ["Windows", "keeper"];
+const NAME: &str = "permissions";
+const NEW_NAME: &str = "permissions.new";
+/// Below this, it is not worth writing it again.
+const SMALL: u64 = 64 << 10;
+/// What fits in a change.
+const MOST: usize = u16::MAX as usize;
+
+const SET: u8 = 1;
+/// Forgets a path and what is inside.
+const FORGET: u8 = 2;
+/// The same as before for the new path, and then what the old one had goes to it.
+const MOVE: u8 = 3;
+
+/// The rules of a file, one after another.
+#[derive(Clone, Default, PartialEq)]
+enum List {
+    /// Nobody has decided: those of `builtin`.
+    #[default]
+    Unset,
+    /// There is no list, and that allows everything.
+    Everything,
+    These(Vec<u8>),
+}
+
+/// What someone has decided about a file.
+#[derive(Clone, Default, PartialEq)]
+struct Own {
+    owner: Vec<u8>,
+    group: Vec<u8>,
+    /// The rule with its level, or empty.
+    label: Vec<u8>,
+    list: List,
+    /// It inherits nothing, and it says so.
+    is_protected: bool,
+    /// It inherits nothing because whoever gave the list did not mention it.
+    is_exact: bool,
+}
+
+/// What a file ends up with.
+struct Whole {
+    owner: Vec<u8>,
+    group: Vec<u8>,
+    label: Vec<u8>,
+    /// `None` allows everything.
+    rules: Option<Vec<u8>>,
+    is_protected: bool,
+    is_exact: bool,
+}
+
+pub struct Permissions {
+    /// By path, in lowercase and without the drive. That of the root is empty.
+    table: BTreeMap<String, Own>,
+    /// How large the file was the last time that it was written whole.
+    compact: u64,
+    /// Part of the file could not be read: nothing can be added after it.
+    is_broken: bool,
+}
+
+fn rule(kind: u8, flags: u8, rights: u32, who: &[u8]) -> Vec<u8> {
+    let mut rule = alloc::vec![kind, flags];
+    rule.extend((access::RULE as u16 + who.len() as u16).to_le_bytes());
+    rule.extend(rights.to_le_bytes());
+    rule.extend(who);
+    rule
+}
+
+/// The paths in the table end neither in a backslash nor in uppercase.
+fn key(path: &str) -> String {
+    path.trim_end_matches('\\').to_lowercase()
+}
+
+/// The path itself and what is inside it.
+fn is_within(folder: &str, path: &str) -> bool {
+    let rest = path.strip_prefix(folder);
+    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
+}
+
+/// The folder where something is.
+fn parent(path: &str) -> &str {
+    path.rfind('\\').map_or("", |at| &path[..at])
+}
+
+/// What a path has if nobody has decided anything: whether it inherits, and its own rules.
+fn builtin(path: &str, place: security::Place) -> (bool, Vec<u8>) {
+    use access::{
+        ADMINISTRATORS, ALL, ALLOW, AUTHENTICATED, CREATOR_OWNER, EXECUTE, FILES, FOLDERS, MODIFY,
+        ONLY_INHERITED, READ, SYSTEM, USER, USERS,
+    };
+    use security::Place;
+    const INSIDE: u8 = FILES | FOLDERS;
+    const ONLY_INSIDE: u8 = INSIDE | ONLY_INHERITED;
+    const ADD_FILES: u32 = file::WRITE_DATA;
+    const ADD_FOLDERS: u32 = file::APPEND_DATA;
+    let own: &[(u8, u32, &[u8])] = match place {
+        Place::Kept => &[(INSIDE, ALL, SYSTEM)],
+        Place::OfKeeper => &[
+            (0, ALL, SYSTEM),
+            (0, READ | EXECUTE, ADMINISTRATORS),
+            (0, READ | EXECUTE, USERS),
+        ],
+        Place::System => &[
+            (INSIDE, ALL, SYSTEM),
+            (INSIDE, ALL, ADMINISTRATORS),
+            (INSIDE, READ | EXECUTE, USERS),
+        ],
+        // At the root anyone can add folders, but not files.
+        Place::Fixed if path == security::PROFILE => &[
+            (INSIDE, ALL, SYSTEM),
+            (INSIDE, ALL, ADMINISTRATORS),
+            (INSIDE, ALL, USER),
+        ],
+        Place::Fixed => &[
+            (INSIDE, ALL, SYSTEM),
+            (INSIDE, ALL, ADMINISTRATORS),
+            (INSIDE, READ | EXECUTE, USERS),
+            (
+                0,
+                if path.is_empty() {
+                    ADD_FOLDERS
+                } else {
+                    ADD_FOLDERS | ADD_FILES
+                },
+                AUTHENTICATED,
+            ),
+            (ONLY_INSIDE, MODIFY, AUTHENTICATED),
+            (ONLY_INSIDE, ALL, CREATOR_OWNER),
+        ],
+        Place::RootFile => &[
+            (0, ALL, SYSTEM),
+            (0, ALL, ADMINISTRATORS),
+            (0, READ | EXECUTE, USERS),
+        ],
+        Place::Common => return (false, Vec::new()),
+    };
+    let rules = own.iter();
+    let rules = rules.flat_map(|(flags, rights, who)| rule(ALLOW, *flags, *rights, who));
+    (true, rules.collect())
+}
+
+/// What a file or a folder receives from the folder where it is.
+fn inherit(rules: &[u8], is_folder: bool, owner: &[u8], group: &[u8]) -> Vec<u8> {
+    use access::{FILES, FOLDERS, INHERITED, ONLY_CHILDREN, ONLY_INHERITED};
+    let mut own = Vec::new();
+    for Rule {
+        kind,
+        flags,
+        rights,
+        who,
+    } in Rules(rules)
+    {
+        let real = match who {
+            access::CREATOR_OWNER => owner,
+            access::CREATOR_GROUP => group,
+            who => who,
+        };
+        let goes_on = match flags & ONLY_CHILDREN {
+            0 => flags & (FILES | FOLDERS),
+            _ => 0,
+        };
+        if !is_folder {
+            if flags & FILES != 0 {
+                own.extend(rule(kind, INHERITED, rights, real));
+            }
+        } else if flags & FOLDERS == 0 {
+            // It is only for the files, and the folder just passes it on.
+            if goes_on != 0 {
+                own.extend(rule(
+                    kind,
+                    INHERITED | ONLY_INHERITED | goes_on,
+                    rights,
+                    who,
+                ));
+            }
+        } else if real == who {
+            own.extend(rule(kind, INHERITED | goes_on, rights, who));
+        } else {
+            own.extend(rule(kind, INHERITED, rights, real));
+            if goes_on != 0 {
+                own.extend(rule(
+                    kind,
+                    INHERITED | ONLY_INHERITED | goes_on,
+                    rights,
+                    who,
+                ));
+            }
+        }
+    }
+    own
+}
+
+// --- Reading and writing changes ---
+
+fn put(target: &mut Vec<u8>, data: &[u8]) {
+    target.extend((data.len() as u16).to_le_bytes());
+    target.extend(data);
+}
+
+/// A piece with its size in front.
+fn take<'a>(data: &mut &'a [u8]) -> Option<&'a [u8]> {
+    let (size, rest) = data.split_first_chunk()?;
+    let (piece, rest) = rest.split_at_checked(u16::from_le_bytes(*size) as usize)?;
+    *data = rest;
+    Some(piece)
+}
+
+const HAS_LIST: u8 = 1;
+const IS_EVERYTHING: u8 = 2;
+const IS_PROTECTED: u8 = 4;
+const IS_EXACT: u8 = 8;
+
+impl Own {
+    fn write(&self, target: &mut Vec<u8>) {
+        let (list, rules) = match &self.list {
+            List::Unset => (0, &[][..]),
+            List::Everything => (IS_EVERYTHING, &[][..]),
+            List::These(rules) => (HAS_LIST, &rules[..]),
+        };
+        let flag = |is, flag| if is { flag } else { 0 };
+        target.push(list | flag(self.is_protected, IS_PROTECTED) | flag(self.is_exact, IS_EXACT));
+        for part in [&self.owner, &self.group, &self.label] {
+            put(target, part);
+        }
+        put(target, rules);
+    }
+
+    fn read(data: &mut &[u8]) -> Option<Self> {
+        let (&flags, rest) = data.split_first()?;
+        *data = rest;
+        let (owner, group, label) = (take(data)?, take(data)?, take(data)?);
+        let rules = take(data)?.to_vec();
+        Some(Self {
+            owner: owner.to_vec(),
+            group: group.to_vec(),
+            label: label.to_vec(),
+            list: match flags & (HAS_LIST | IS_EVERYTHING) {
+                0 => List::Unset,
+                HAS_LIST => List::These(rules),
+                _ => List::Everything,
+            },
+            is_protected: flags & IS_PROTECTED != 0,
+            is_exact: flags & IS_EXACT != 0,
+        })
+    }
+}
+
+/// A change, with its size and what adds up to it in front.
+fn record(kind: u8, path: &str, body: &[u8]) -> Result<Vec<u8>> {
+    let mut data = alloc::vec![kind];
+    put(&mut data, path.as_bytes());
+    data.extend(body);
+    if data.len() > MOST {
+        return Err(Status::INVALID_ACL);
+    }
+    let mut record = Vec::new();
+    record.extend((data.len() as u16).to_le_bytes());
+    record.extend(sum(&data).to_le_bytes());
+    record.extend(data);
+    Ok(record)
+}
+
+fn sum(data: &[u8]) -> u16 {
+    let add = |sum: u16, &byte: &u8| sum.rotate_left(3).wrapping_add(byte as u16);
+    data.iter().fold(0x5AA5, add)
+}
+
+impl Permissions {
+    pub fn none() -> Self {
+        Self {
+            table: BTreeMap::new(),
+            compact: 0,
+            is_broken: false,
+        }
+    }
+
+    pub fn load(volume: &mut Volume) -> Self {
+        let mut new = Self::none();
+        let data = Self::place(volume, false).and_then(|folder| {
+            let entry = volume.find(&folder, NAME)?;
+            let entry = entry.ok_or(Status::OBJECT_NAME_NOT_FOUND)?;
+            let mut data = alloc::vec![0; entry.size as usize];
+            volume.read(&entry, 0, &mut data)?;
+            Ok(data)
+        });
+        let Ok(data) = data else {
+            return new;
+        };
+        let mut rest = data.strip_prefix(MAGIC).unwrap_or_default();
+        while new.replay(&mut rest).is_some() {}
+        if !rest.is_empty() || !data.starts_with(MAGIC) {
+            new.is_broken = true;
+            println!(
+                "C: la lista de permisos esta mal a partir de {}",
+                data.len() - rest.len()
+            );
+        } else {
+            new.compact = data.len() as u64 / 2;
+        }
+        new
+    }
+
+    /// Does again the next change.
+    fn replay(&mut self, rest: &mut &[u8]) -> Option<()> {
+        let (header, after) = rest.split_first_chunk::<4>()?;
+        let size = u16::from_le_bytes([header[0], header[1]]) as usize;
+        let (mut data, after) = after.split_at_checked(size)?;
+        if sum(data) != u16::from_le_bytes([header[2], header[3]]) {
+            return None;
+        }
+        let (&kind, body) = data.split_first()?;
+        data = body;
+        let path = String::from_utf8(take(&mut data)?.to_vec()).ok()?;
+        match kind {
+            SET => self.keep(path, Own::read(&mut data)?),
+            FORGET => self.forget(&path),
+            MOVE => {
+                let to = String::from_utf8(take(&mut data)?.to_vec()).ok()?;
+                self.shift(&path, &to);
+            }
+            _ => return None,
+        }
+        *rest = after;
+        Some(())
+    }
+
+    /// The folder where the file goes, which is created if requested.
+    fn place(volume: &mut Volume, create: bool) -> Result<Entry> {
+        let mut folder = volume.root();
+        for name in FOLDERS {
+            folder = match volume.find(&folder, name)? {
+                Some(found) if found.is_directory() => found,
+                None if create => volume.create(&folder, name, fat::DIRECTORY)?,
+                _ => return Err(Status::OBJECT_PATH_NOT_FOUND),
+            };
+        }
+        Ok(folder)
+    }
+
+    /// Adds a change to the file.
+    fn save(&mut self, volume: &mut Volume, record: &[u8]) -> Result {
+        // What it is about has to go in the same step of the journal.
+        volume.make_room()?;
+        let folder = Self::place(volume, true)?;
+        let found = volume.find(&folder, NAME)?;
+        if let Some(mut entry) = found
+            && !self.is_broken
+            && entry.size > 0
+            && entry.size + (record.len() as u64) < self.compact * 2 + SMALL
+        {
+            let end = entry.size;
+            return volume.write(&mut entry, end, record);
+        }
+        // Whole, in another file that then takes its place.
+        let mut data = MAGIC.to_vec();
+        for (path, own) in &self.table {
+            let mut body = Vec::new();
+            own.write(&mut body);
+            data.extend(self::record(SET, path, &body)?);
+        }
+        data.extend(record);
+        if let Some(left) = volume.find(&folder, NEW_NAME)? {
+            volume.remove(&left)?;
+        }
+        let mut new = volume.create(&folder, NEW_NAME, fat::ARCHIVE)?;
+        volume.write(&mut new, 0, &data)?;
+        let old = volume.find(&folder, NAME)?;
+        volume.rename(&new, &folder, NAME, old.as_ref())?;
+        self.compact = data.len() as u64;
+        self.is_broken = false;
+        volume.make_room()
+    }
+
+    fn keep(&mut self, path: String, own: Own) {
+        match own == Own::default() {
+            true => drop(self.table.remove(&path)),
+            false => drop(self.table.insert(path, own)),
+        }
+    }
+
+    fn within(&self, folder: &str) -> Vec<String> {
+        let from = self
+            .table
+            .range(String::from(folder)..)
+            .map(|(path, _)| path);
+        let near = from.take_while(|path| path.starts_with(folder));
+        near.filter(|path| is_within(folder, path))
+            .cloned()
+            .collect()
+    }
+
+    fn forget(&mut self, folder: &str) {
+        for path in self.within(folder) {
+            self.table.remove(&path);
+        }
+    }
+
+    fn shift(&mut self, from: &str, to: &str) {
+        let moved = self.within(from).into_iter();
+        let moved = moved.filter_map(|path| self.table.remove_entry(&path));
+        let moved: Vec<_> = moved.collect();
+        self.forget(to);
+        for (path, own) in moved {
+            let path = alloc::format!("{to}{}", &path[from.len()..]);
+            self.table.insert(path, own);
+        }
+    }
+
+    // --- What happens to the files ---
+
+    /// There is something new, or nothing any more, in that path.
+    pub fn forgotten(&mut self, volume: &mut Volume, path: &str) -> Result {
+        let path = key(path);
+        if self.table.is_empty() || self.within(&path).is_empty() {
+            return Ok(());
+        }
+        self.save(volume, &record(FORGET, &path, &[])?)?;
+        self.forget(&path);
+        Ok(())
+    }
+
+    /// Something is going to change its path. If in the end it does not, it has to be moved back.
+    pub fn moved(&mut self, volume: &mut Volume, from: &str, to: &str) -> Result {
+        let (from, to) = (key(from), key(to));
+        let is_known = |path: &str| !self.within(path).is_empty();
+        if self.table.is_empty() || from == to || !is_known(&from) && !is_known(&to) {
+            return Ok(());
+        }
+        let mut body = Vec::new();
+        put(&mut body, to.as_bytes());
+        self.save(volume, &record(MOVE, &from, &body)?)?;
+        self.shift(&from, &to);
+        Ok(())
+    }
+
+    // --- What each file has ---
+
+    /// Whether someone has decided something about that path or a folder where it is.
+    pub fn has(&self, path: &str) -> bool {
+        if self.table.is_empty() {
+            return false;
+        }
+        let path = key(path);
+        let mut path = path.as_str();
+        loop {
+            if self.table.contains_key(path) {
+                return true;
+            }
+            if path.is_empty() {
+                return false;
+            }
+            path = parent(path);
+        }
+    }
+
+    /// What a path has, given what the folder where it is has.
+    fn step(&self, path: &str, is_folder: bool, above: Option<&Whole>) -> Whole {
+        let none = Own::default();
+        let own = self.table.get(path).unwrap_or(&none);
+        let place = security::place(path, is_folder);
+        let or = |own: &[u8], other: &[u8]| match own.is_empty() {
+            true => other.to_vec(),
+            false => own.to_vec(),
+        };
+        let owner = or(&own.owner, security::owner_of(place, path));
+        let group = or(&own.group, &owner);
+
+        let (is_protected, first) = match &own.list {
+            List::Unset => {
+                let (is_protected, rules) = builtin(path, place);
+                (is_protected, Some(rules))
+            }
+            List::Everything => (own.is_protected, None),
+            List::These(rules) => (own.is_protected, Some(rules.clone())),
+        };
+        let is_exact = own.is_exact;
+        let rules = first.map(|mut rules| {
+            if !is_protected
+                && !is_exact
+                && let Some(from) = above.and_then(|above| above.rules.as_ref())
+            {
+                rules.extend(inherit(from, is_folder, &owner, &group));
+            }
+            // If nobody can use the folder, what is inside is closed too.
+            let is_closed =
+                above.is_some_and(|above| above.rules.as_ref().is_some_and(Vec::is_empty));
+            if rules.is_empty() && own.list == List::Unset && !is_closed {
+                // Its folder gives nothing: what Windows gives to what a program creates.
+                for who in [access::SYSTEM, access::ADMINISTRATORS, &owner[..]] {
+                    rules.extend(rule(access::ALLOW, 0, access::ALL, who));
+                }
+            }
+            rules
+        });
+
+        let label = if !own.label.is_empty() {
+            own.label.clone()
+        } else if security::is_low(path) {
+            const NOT_UP: u32 = 1;
+            let level = access::level_sid(integrity::LOW);
+            rule(
+                access::LABEL,
+                access::FILES | access::FOLDERS,
+                NOT_UP,
+                &level,
+            )
+        } else {
+            above.map_or(Vec::new(), |above| {
+                inherit(&above.label, is_folder, &[], &[])
+            })
+        };
+        Whole {
+            owner,
+            group,
+            label,
+            rules,
+            is_protected,
+            is_exact,
+        }
+    }
+
+    /// What a path has, and what the folder where it is has.
+    fn whole(&self, path: &str, is_folder: bool) -> (Whole, Option<Whole>) {
+        let mut now = self.step("", true, None);
+        let mut above = None;
+        let ends = path.match_indices('\\').map(|(at, _)| at).skip(1);
+        for end in ends.chain([path.len()]).filter(|&end| end > 0) {
+            let is_folder = is_folder || end < path.len();
+            let next = self.step(&path[..end], is_folder, Some(&now));
+            above = Some(core::mem::replace(&mut now, next));
+        }
+        (now, above)
+    }
+
+    /// Everything that a program of that level can do with it.
+    pub fn granted(&self, path: &str, is_folder: bool, level: u32) -> u32 {
+        const NOT_UP: u32 = 1;
+        const NOT_READ: u32 = 2;
+        const NOT_RUN: u32 = 4;
+        // The system would get around it anyway, and that way nobody can lock it out.
+        if level >= integrity::SYSTEM {
+            return access::ALL;
+        }
+        let (whole, above) = self.whole(&key(path), is_folder);
+        let of = |whole: &Whole| match &whole.rules {
+            None => access::ALL,
+            Some(rules) => access::granted(Rules(rules), &whole.owner, level, access::map_generic),
+        };
+        let mut granted = of(&whole);
+        if level >= integrity::HIGH {
+            // An administrator can always make something theirs, and then decide who uses it.
+            granted |= file::WRITE_OWNER;
+        }
+        let by_folder = above.as_ref().map_or(0, of);
+        if by_folder & file::READ_DATA != 0 {
+            granted |= file::READ_ATTRIBUTES;
+        }
+        if by_folder & file::DELETE_CHILD != 0 {
+            granted |= file::DELETE;
+        }
+        let label = Rules(&whole.label).next();
+        let label = label.filter(|label| label.flags & access::ONLY_INHERITED == 0);
+        let (needed, policy) = label.map_or((integrity::MEDIUM, NOT_UP), |label| {
+            let level = access::level_of(label.who);
+            (level.unwrap_or(integrity::MEDIUM), label.rights)
+        });
+        if level < needed {
+            for (rule, rights) in [
+                (NOT_UP, access::CHANGES),
+                (NOT_READ, file::READ_DATA | file::READ_CONTROL),
+                (NOT_RUN, file::EXECUTE),
+            ] {
+                if policy & rule != 0 {
+                    granted &= !rights;
+                }
+            }
+        }
+        granted | file::SYNCHRONIZE
+    }
+
+    /// The parts that are asked for, in a single block.
+    pub fn describe(&self, path: &str, is_folder: bool, wanted: u32) -> Vec<u8> {
+        const START: usize = 20;
+        let (whole, _) = self.whole(&key(path), is_folder);
+        let mut control = access::SELF_RELATIVE;
+        let (mut positions, mut body) = ([0u32; 4], Vec::<u8>::new());
+        let mut place = |at: usize, data: &[u8]| {
+            positions[at] = (START + body.len()) as u32;
+            body.extend(data);
+        };
+        let list = |rules: &[u8]| {
+            const REVISION: u16 = 2;
+            let size = (access::LIST + rules.len()) as u16;
+            let count = Rules(rules).count() as u16;
+            let header = [REVISION, size, count, 0];
+            let mut list: Vec<u8> = header.iter().flat_map(|part| part.to_le_bytes()).collect();
+            list.extend(rules);
+            list
+        };
+        if wanted & access::LABEL_PART != 0 && !whole.label.is_empty() {
+            control |= access::AUDIT_PRESENT;
+            place(2, &list(&whole.label));
+        }
+        if wanted & access::LIST_PART != 0 {
+            control |= access::LIST_PRESENT;
+            if whole.is_protected {
+                control |= access::PROTECTED;
+            }
+            if !whole.is_exact {
+                control |= access::AUTO_INHERITED;
+            }
+            if let Some(rules) = &whole.rules {
+                place(3, &list(rules));
+            }
+        }
+        if wanted & access::OWNER_PART != 0 {
+            place(0, &whole.owner);
+        }
+        if wanted & access::GROUP_PART != 0 {
+            place(1, &whole.group);
+        }
+        let mut data = alloc::vec![1, 0];
+        data.extend(control.to_le_bytes());
+        data.extend(positions.iter().flat_map(|at| at.to_le_bytes()));
+        data.extend(body);
+        data
+    }
+
+    /// Changes the parts that are given. `level` is that of whoever asks for it, whose handle has
+    /// already been checked.
+    pub fn change(
+        &mut self,
+        volume: &mut Volume,
+        path: &str,
+        given: u32,
+        descriptor: &[u8],
+        level: u32,
+    ) -> Result {
+        let invalid = Status::INVALID_SECURITY_DESCRIPTOR;
+        let path = key(path);
+        let control = match descriptor {
+            [1, _, low, high, ..] => u16::from_le_bytes([*low, *high]),
+            _ => return Err(invalid),
+        };
+        // The owner, the group, the audit list and the other one, in that order.
+        let part = |index: usize| -> Result<Option<&[u8]>> {
+            let at = descriptor.get(4 + index * 4..8 + index * 4);
+            let at = at.and_then(|at| at.first_chunk()).ok_or(invalid)?;
+            match u32::from_le_bytes(*at) as usize {
+                0 => Ok(None),
+                at => descriptor.get(at..).map(Some).ok_or(invalid),
+            }
+        };
+        let who = |index: usize| -> Result<Vec<u8>> {
+            let sid = part(index)?.and_then(access::sid);
+            Ok(sid.ok_or(Status::INVALID_OWNER)?.to_vec())
+        };
+        let mut own = self.table.get(&path).cloned().unwrap_or_default();
+        if given & access::OWNER_PART != 0 {
+            let owner = who(0)?;
+            // The rest can only take things for themselves.
+            if level < integrity::HIGH && owner != access::USER {
+                return Err(Status::INVALID_OWNER);
+            }
+            own.owner = owner;
+        }
+        if given & access::GROUP_PART != 0 {
+            own.group = who(1)?;
+        }
+        if given & access::LIST_PART != 0 {
+            let list = match control & access::LIST_PRESENT {
+                0 => None,
+                _ => part(3)?,
+            };
+            own.is_protected = control & access::PROTECTED != 0 && given & access::UNPROTECT == 0
+                || given & access::PROTECT != 0;
+            let mut inherits = given & access::UNPROTECT != 0
+                || control & (access::AUTO_INHERITED | access::INHERIT_REQUESTED) != 0;
+            own.list = match list {
+                None => List::Everything,
+                Some(list) => {
+                    let mut kept = Vec::new();
+                    for given in Rules(access::rules_of(list).ok_or(Status::INVALID_ACL)?) {
+                        if !matches!(given.kind, access::ALLOW | access::DENY) {
+                            return Err(Status::NOT_SUPPORTED);
+                        }
+                        // What it inherits is worked out each time.
+                        if given.flags & access::INHERITED != 0 && !own.is_protected {
+                            inherits = true;
+                            continue;
+                        }
+                        let flags = given.flags & !access::INHERITED;
+                        let rights = access::map_generic(given.rights);
+                        kept.extend(rule(given.kind, flags, rights, given.who));
+                    }
+                    List::These(kept)
+                }
+            };
+            own.is_exact = !inherits && !own.is_protected;
+        } else if given & (access::PROTECT | access::UNPROTECT) != 0 {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        if given & access::LABEL_PART != 0 {
+            let list = match control & access::AUDIT_PRESENT {
+                0 => None,
+                _ => part(2)?,
+            };
+            own.label = Vec::new();
+            if let Some(list) = list {
+                let rules = access::rules_of(list).ok_or(Status::INVALID_ACL)?;
+                let label = Rules(rules).find(|rule| rule.kind == access::LABEL);
+                if let Some(label) = label.filter(|label| label.flags & access::INHERITED == 0) {
+                    let wanted = access::level_of(label.who).ok_or(Status::INVALID_SID)?;
+                    if wanted > level {
+                        return Err(Status::PRIVILEGE_NOT_HELD);
+                    }
+                    own.label = rule(label.kind, label.flags, label.rights, label.who);
+                }
+            }
+        }
+        // If everything is as if nobody had decided anything, it is not kept.
+        let is_plain = matches!(&own.list, List::These(rules) if rules.is_empty())
+            && !own.is_protected
+            && !own.is_exact
+            && [false, true].map(|is_folder| security::place(&path, is_folder))
+                == [security::Place::Common; 2];
+        if is_plain {
+            own.list = List::Unset;
+        }
+        let mut body = Vec::new();
+        own.write(&mut body);
+        self.save(volume, &record(SET, &path, &body)?)?;
+        self.keep(path, own);
+        Ok(())
+    }
+}

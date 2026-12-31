@@ -963,7 +963,7 @@ fn choose_console(new: &mut Creation) -> Option<Shared> {
 /// As in NT, the kernel only maps the program and `ntdll`; the latter loads the rest.
 pub fn create(mut new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Status> {
     let load = |path: &str| {
-        let (file, _) = fs::open(&alloc::format!(r"\??\{path}"), &OpenOptions::read_only())?;
+        let (file, _) = fs::open(&alloc::format!(r"\??\{path}"), &OpenOptions::to_run())?;
         Image::open(&file)
     };
     let program = load(new.path)?;

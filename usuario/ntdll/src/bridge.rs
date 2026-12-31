@@ -3,8 +3,9 @@
 
 use crate::path::units;
 use crate::rtl::{RtlGetLastWin32Error, RtlSetLastWin32Error};
+use crate::syscalls::NtSecurityControl;
 use alloc::vec::Vec;
-use comun::nt::{ObjectAttributes, Status, UnicodeString};
+use comun::nt::{ObjectAttributes, Status, UnicodeString, security};
 use core::ffi::CStr;
 use core::ptr;
 
@@ -297,7 +298,7 @@ pub unsafe extern "system" fn NtOpenThreadTokenEx(
     unsafe { NtOpenThreadToken(thread, access, own, token) }
 }
 
-/// Those of any object are the same.
+/// Only files have their own: those of any other object are the same.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtQuerySecurityObject(
     object: u64,
@@ -311,8 +312,17 @@ pub unsafe extern "system" fn NtQuerySecurityObject(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn NtSetSecurityObject(_object: u64, _what: u32, _descriptor: u64) -> Status {
-    Status::NOT_SUPPORTED
+pub unsafe extern "system" fn NtSetSecurityObject(
+    object: u64,
+    parts: u32,
+    descriptor: u64,
+) -> Status {
+    let none = ptr::null_mut();
+    // SAFETY: the kernel checks the handle and the addresses.
+    match unsafe { NtSecurityControl(security::SET, object, parts, descriptor, 0, none) } {
+        Status::OBJECT_TYPE_MISMATCH => Status::NOT_SUPPORTED,
+        status => status,
+    }
 }
 
 #[unsafe(no_mangle)]

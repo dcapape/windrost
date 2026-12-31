@@ -114,6 +114,8 @@ system_calls! {
     #[unsafe(no_mangle)] NtDuplicateObject(process: u64, source: u64, target_process: u64, target: *mut u64,
         access: u32, attributes: u32, options: u32) = DUPLICATE_OBJECT;
     #[unsafe(no_mangle)] NtTokenControl(operation: u32, object: u64, a: u64, b: u64) = TOKEN_CONTROL;
+    #[unsafe(no_mangle)] NtSecurityControl(operation: u32, object: u64, parts: u32, descriptor: u64, size: u64,
+        needed: *mut u32) = SECURITY_CONTROL;
     #[unsafe(no_mangle)] NtSetHandleInherit(handle: u64, inherit: u32, now: *mut u32) = SET_INFORMATION_OBJECT;
     #[unsafe(no_mangle)] NtWaitOnAddress(address: *const u8, undesired: *const u8, size: u64, timeout: *const i64)
         = WAIT_ON_ADDRESS;

@@ -23,6 +23,7 @@ use crate::{desktop, exception, information, power, scheduler, security, time, w
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use comun::access;
 use comun::nt::{
     self, AfdPollInfo, Arrival, CURRENT_PROCESS, CURRENT_THREAD, ClientId, CompletionPacket,
     Context, DeviceInformation, Endpoint, ExceptionRecord, FileBasicInformation,
@@ -225,6 +226,7 @@ impl Call<'_> {
             syscall::SET_TIMER => self.set_timer(),
             syscall::CANCEL_TIMER => self.cancel_timer(),
             syscall::TOKEN_CONTROL => self.token_control(),
+            syscall::SECURITY_CONTROL => self.security_control(),
             _ => Err(Status::INVALID_SYSTEM_SERVICE),
         }
     }
@@ -348,6 +350,70 @@ impl Call<'_> {
         }
     }
 
+    /// A `SECURITY_DESCRIPTOR` of the process, in a single block even if it has pointers.
+    fn descriptor(&self, at: u64) -> Result<Vec<u8>> {
+        const START: usize = 20;
+        let invalid = Status::INVALID_SECURITY_DESCRIPTOR;
+        let [revision, _, low, high]: [u8; 4] = self.read(at)?;
+        let control = u16::from_le_bytes([low, high]);
+        if revision != 1 {
+            return Err(invalid);
+        }
+        let places: [u64; 4] = match control & access::SELF_RELATIVE {
+            0 => self.read(at + 8)?,
+            _ => {
+                let places: [u32; 4] = self.read(at + 4)?;
+                places.map(|place| match place {
+                    0 => 0,
+                    place => at + place as u64,
+                })
+            }
+        };
+        let (mut positions, mut body) = ([0u32; 4], Vec::new());
+        for (index, place) in places.into_iter().enumerate().filter(|(_, at)| *at != 0) {
+            // The owner and the group are identifiers, and the rest, lists.
+            let size = match index {
+                0 | 1 => match self.read::<[u8; 2]>(place)? {
+                    [1, count @ 0..=15] => 8 + count as usize * 4,
+                    _ => return Err(Status::INVALID_SID),
+                },
+                _ => {
+                    let [_, size]: [u16; 2] = self.read(place)?;
+                    size as usize
+                }
+            };
+            let mut part = alloc::vec![0; size];
+            self.process.space.lock().read(place, &mut part)?;
+            positions[index] = (START + body.len()) as u32;
+            body.extend(part);
+        }
+        let mut data = alloc::vec![1, 0];
+        data.extend((control | access::SELF_RELATIVE).to_le_bytes());
+        data.extend(positions.iter().flat_map(|at| at.to_le_bytes()));
+        data.extend(body);
+        Ok(data)
+    }
+
+    // Specific to mi-os: (operation, file, parts, *descriptor, size, *needed)
+    fn security_control(&self) -> Result<Status> {
+        let opened = self.file(1)?;
+        let (parts, at) = (self.arg(2)? as u32, self.arg(3)?);
+        let size = self.arg(4)? as u32 as usize;
+        match self.arg(0)? as u32 {
+            nt::security::QUERY => {
+                let descriptor = opened.security(parts)?;
+                self.write_optional(self.arg(5)?, descriptor.len() as u32)?;
+                if at == 0 || size < descriptor.len() {
+                    return Err(Status::BUFFER_TOO_SMALL);
+                }
+                self.process.space.lock().write(at, &descriptor)?;
+            }
+            nt::security::SET => opened.set_security(parts, &self.descriptor(at)?)?,
+            _ => return Err(Status::INVALID_PARAMETER),
+        }
+        Ok(Status::SUCCESS)
+    }
+
     // NtCreateFile(*file, access, *attributes, *status, *allocation, file attributes, share,
     // disposition, options, *extended, size)
     fn create_file(&self) -> Result<Status> {
@@ -397,9 +463,16 @@ impl Call<'_> {
                 attributes: self.arg(5)? as u32,
                 share: self.arg(6)? as u32,
                 disposition: self.arg(7)? as u32,
-                options: self.arg(8)? as u32,
+                options: self.arg(8)? as u32 & !OpenOptions::FOR_RUNNING,
+            };
+            let descriptor = match attributes.security_descriptor {
+                0 => None,
+                at => Some(self.descriptor(at)?),
             };
             let (opened, information) = fs::open(&path, &options)?;
+            if let Some(descriptor) = descriptor.filter(|_| information == file::CREATED) {
+                opened.set_first_security(&descriptor)?;
+            }
             (Object::File(Arc::new(opened)), information)
         };
         self.insert(handle_at, object, attributes.attributes)?;
@@ -789,9 +862,15 @@ impl Call<'_> {
             file::ATTRIBUTE_INFORMATION if device_type == file::DEVICE_DISK => {
                 /// The names keep their case and are in Unicode.
                 const ATTRIBUTES: u32 = 6;
-                let name = utf16(self.file(0)?.volume()?.system);
+                const HAS_PERMISSIONS: u32 = 8;
+                let opened = self.file(0)?;
+                let name = utf16(opened.volume()?.system);
+                let permissions = match opened.has_permissions() {
+                    true => HAS_PERMISSIONS,
+                    false => 0,
+                };
                 let header = VolumeAttributes {
-                    attributes: ATTRIBUTES,
+                    attributes: ATTRIBUTES | permissions,
                     maximum_name: 255,
                     name_length: name.len() as u32,
                 };

@@ -211,7 +211,7 @@ pub unsafe extern "system" fn RegGetKeySecurity(
     }
     unsafe {
         let room = *size;
-        match crate::security::describe(wanted, target, room, size) {
+        match crate::permissions::describe(wanted, target, room, size) {
             0 => error::INSUFFICIENT_BUFFER,
             _ => 0,
         }

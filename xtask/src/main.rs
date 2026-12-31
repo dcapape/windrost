@@ -147,7 +147,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 158] = [
+const PROGRAMS: [(&str, &str); 159] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -287,6 +287,7 @@ const PROGRAMS: [(&str, &str); 158] = [
     ("signed_messages.exe", TESTS),
     ("saved_keys.exe", TESTS),
     ("account_control.exe", TESTS),
+    ("file_permissions.exe", TESTS),
     ("scheduled_tasks.exe", TESTS),
     ("service_control.exe", TESTS),
     ("network_settings.exe", TESTS),
@@ -323,7 +324,7 @@ const ORDER_NAMES: [&str; 23] = [
 ];
 
 /// The commands of `utiles.exe` and those of `redes.exe`.
-const TOOL_NAMES: [&str; 17] = [
+const TOOL_NAMES: [&str; 19] = [
     "attrib",
     "certutil",
     "chcp",
@@ -333,12 +334,14 @@ const TOOL_NAMES: [&str; 17] = [
     "findstr",
     "forfiles",
     "help",
+    "icacls",
     "net",
     "robocopy",
     "sc",
     "schtasks",
     "setx",
     "systeminfo",
+    "takeown",
     "tree",
     "xcopy",
 ];
@@ -679,7 +682,7 @@ fn sound_folder(folder: &Path, name: &str) -> PathBuf {
 const STRESS: [&str; 2] = ["bios-stress", "efi-stress"];
 
 /// Tests in which mi-os restarts and then shuts itself down.
-const SHUTDOWN: [&str; 15] = [
+const SHUTDOWN: [&str; 16] = [
     OLD_DISK,
     "bios-shutdown",
     "efi-shutdown",
@@ -695,7 +698,9 @@ const SHUTDOWN: [&str; 15] = [
     BLUETOOTH,
     SERVICES_RESTART,
     TASKS_RESTART,
+    PERMISSIONS_RESTART,
 ];
+const PERMISSIONS_RESTART: &str = "permissions-restart";
 const TASKS_RESTART: &str = "tasks-restart";
 const SERVICES_RESTART: &str = "services-restart";
 const POWER_BUTTON: &str = "power-button";
@@ -1916,7 +1921,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 144] = [
+const SCENARIOS: [Scenario; 146] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -4388,6 +4393,29 @@ const SCENARIOS: [Scenario; 144] = [
             "Reiniciando.",
             "it runs on turning on: ok",
             "tasks: 0 wrong",
+            "Apagando.",
+        ],
+    },
+    Scenario {
+        name: "permissions",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\file_permissions.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["permissions: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: PERMISSIONS_RESTART,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\file_permissions.exe restart",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "Reiniciando.",
+            "kept, level: ok",
+            "permissions: 0 wrong",
             "Apagando.",
         ],
     },

@@ -110,6 +110,7 @@ decrypt or agree on a key. It also knows which authorities the user has decided 
 
 ### Commands
 
+- Completing names with the Tab key in `cmd`: files and folders, and going back with Shift+Tab.
 - `mklink /h`: the disk has no hard links.
 - PowerShell, `wmic`, `sc`, `net start`, `schtasks`, `icacls`, `takeown`, `chkdsk`, `diskpart`, `sfc`,
   `dism` and `bcdedit`.

@@ -4,7 +4,7 @@
 use crate::locale::Locale;
 use crate::mapping::OpenFileMappingW;
 use crate::memory::VirtualQuery;
-use crate::security::AccessCheck;
+use crate::permissions::AccessCheck;
 use crate::text::{copy_text, wide};
 use crate::{Bool, FALSE, SetLastError, TRUE, error, fail};
 use alloc::string::String;
@@ -17,10 +17,10 @@ const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;
 
 // --- Permisos ---
 
-/// Like `AccessCheck`: mi-os does not enforce permissions.
+/// Like `AccessCheck`: the rules for only one kind of object are not looked at.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn AccessCheckByType(
-    descriptor: u64,
+    descriptor: *const u8,
     _own: u64,
     token: u64,
     wanted: u32,

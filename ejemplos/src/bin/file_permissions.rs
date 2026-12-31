@@ -1,0 +1,638 @@
+//! Test of the permissions of files: with `icacls` and `takeown`, with the functions of `advapi32`
+//! and trying to use the files with fewer rights. It changes permissions in the disk of the system,
+//! so it is only for mi-os: it must never be among the ones that are compared with Windows.
+
+use std::ffi::c_void;
+use std::path::Path;
+use std::process::{Command, ExitCode};
+use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::time::Instant;
+use std::{env, fs, io};
+
+const FOLDER: &str = r"C:\Users\usuario\permissions";
+const SYSTEM_FOLDER: &str = r"C:\Program Files\Permissions";
+const KEPT: &str = r"C:\Users\usuario\permissions-kept";
+const HIGH: u32 = 0x3000;
+const MEDIUM: u32 = 0x2000;
+const LOW: u32 = 0x1000;
+const DENIED: i32 = 5;
+
+#[link(name = "advapi32")]
+unsafe extern "system" {
+    fn ImpersonateSelf(level: u32) -> i32;
+    fn RevertToSelf() -> i32;
+    fn OpenThreadToken(thread: isize, access: u32, own: i32, token: *mut isize) -> i32;
+    fn SetTokenInformation(token: isize, class: u32, data: *const c_void, size: u32) -> i32;
+    fn GetNamedSecurityInfoW(
+        name: *const u16,
+        kind: u32,
+        parts: u32,
+        owner: *mut *mut c_void,
+        group: *mut *mut c_void,
+        list: *mut *mut c_void,
+        audit: *mut *mut c_void,
+        descriptor: *mut *mut c_void,
+    ) -> u32;
+    fn SetNamedSecurityInfoW(
+        name: *const u16,
+        kind: u32,
+        parts: u32,
+        owner: *const c_void,
+        group: *const c_void,
+        list: *const c_void,
+        audit: *const c_void,
+    ) -> u32;
+    fn SetFileSecurityW(name: *const u16, parts: u32, descriptor: *const c_void) -> i32;
+    fn ConvertSecurityDescriptorToStringSecurityDescriptorW(
+        descriptor: *const c_void,
+        revision: u32,
+        parts: u32,
+        text: *mut *mut u16,
+        size: *mut u32,
+    ) -> i32;
+    fn ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        text: *const u16,
+        revision: u32,
+        descriptor: *mut *mut c_void,
+        size: *mut u32,
+    ) -> i32;
+    fn AccessCheck(
+        descriptor: *const c_void,
+        token: isize,
+        wanted: u32,
+        mapping: *const [u32; 4],
+        privileges: *mut c_void,
+        privileges_size: *mut u32,
+        granted: *mut u32,
+        result: *mut i32,
+    ) -> i32;
+}
+
+#[repr(C)]
+struct Attributes {
+    size: u32,
+    descriptor: *mut c_void,
+    inherit: i32,
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn CloseHandle(handle: isize) -> i32;
+    fn CreateDirectoryW(path: *const u16, security: *const Attributes) -> i32;
+    fn ReplaceFileW(
+        old: *const u16,
+        new: *const u16,
+        backup: *const u16,
+        flags: u32,
+        exclude: *const c_void,
+        reserved: *const c_void,
+    ) -> i32;
+}
+
+static WRONG: AtomicU32 = AtomicU32::new(0);
+
+fn check<T: PartialEq + std::fmt::Debug>(what: &str, found: T, expected: T) {
+    if found == expected {
+        println!("{what}: ok");
+    } else {
+        WRONG.fetch_add(1, Relaxed);
+        println!("{what}: WRONG, {found:?} and not {expected:?}");
+    }
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
+}
+
+/// Does something with the rights of a program of that level.
+fn with<T>(level: u32, action: impl FnOnce() -> T) -> T {
+    const LEVEL: u32 = 25;
+    let mut token = 0;
+    let sid = [1u8, 1, 0, 0, 0, 0, 0, 16, 0, (level >> 8) as u8, 0, 0];
+    let label = [sid.as_ptr() as u64, 0x20];
+    // SAFETY: the pointers are valid during the calls.
+    unsafe {
+        assert!(ImpersonateSelf(2) != 0);
+        assert!(OpenThreadToken(-2, 0x88, 1, &mut token) != 0);
+        assert!(SetTokenInformation(token, LEVEL, label.as_ptr().cast(), 16) != 0);
+        CloseHandle(token);
+    }
+    let result = action();
+    // SAFETY: it has no requirements.
+    unsafe { RevertToSelf() };
+    result
+}
+
+fn code<T>(result: io::Result<T>) -> i32 {
+    result.map_or_else(|error| error.raw_os_error().unwrap_or(-1), |_| 0)
+}
+
+fn write(level: u32, path: &str) -> i32 {
+    with(level, || {
+        code(fs::OpenOptions::new().append(true).open(path))
+    })
+}
+
+fn read(level: u32, path: &str) -> i32 {
+    with(level, || code(fs::read(path)))
+}
+
+fn create(level: u32, path: &str) -> i32 {
+    with(level, || code(fs::write(path, "text")))
+}
+
+fn delete(level: u32, path: &str) -> i32 {
+    with(level, || code(fs::remove_file(path)))
+}
+
+fn run(program: &str, arguments: &[&str]) -> (i32, String) {
+    match Command::new(program).args(arguments).output() {
+        Ok(output) => {
+            let whole = [&output.stdout[..], &output.stderr[..]].concat();
+            let text = String::from_utf8_lossy(&whole).trim().replace("\r\n", "\n");
+            (output.status.code().unwrap_or(-1), text)
+        }
+        Err(error) => (-1, error.to_string()),
+    }
+}
+
+/// Changes something with `icacls`, which must work.
+fn icacls(arguments: &[&str]) {
+    let (code, text) = run("icacls", arguments);
+    if code != 0 {
+        check(
+            &format!("icacls {arguments:?}"),
+            (code, text),
+            (0, String::new()),
+        );
+    }
+}
+
+/// What `icacls` shows of a file, without its name and with the rules one after another.
+fn shown(path: &str) -> String {
+    let (_, text) = run("icacls", &[path]);
+    let lines = text.lines().take_while(|line| !line.is_empty());
+    let lines: Vec<_> = lines
+        .map(|line| line.strip_prefix(path).unwrap_or(line).trim())
+        .collect();
+    lines.join(" ")
+}
+
+/// The descriptor as text.
+fn text(path: &str, parts: u32) -> String {
+    let (none, mut descriptor, mut text) = (null_mut(), null_mut(), null_mut());
+    // SAFETY: the pointers are valid during the calls, and the text ends in a null.
+    unsafe {
+        let name = wide(path);
+        let name = name.as_ptr();
+        let result = GetNamedSecurityInfoW(name, 1, parts, none, none, none, none, &mut descriptor);
+        if result != 0 {
+            return format!("error {result}");
+        }
+        let size = null_mut();
+        ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor, 1, parts, &mut text, size);
+        let length = (0..).take_while(|&at| *text.add(at) != 0).count();
+        String::from_utf16_lossy(std::slice::from_raw_parts(text, length))
+    }
+}
+
+fn descriptor(text: &str) -> *mut c_void {
+    let mut descriptor = null_mut();
+    // SAFETY: the pointers are valid during the call.
+    unsafe {
+        let size = null_mut();
+        let text = wide(text);
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            text.as_ptr(),
+            1,
+            &mut descriptor,
+            size,
+        )
+    };
+    descriptor
+}
+
+fn at(name: &str) -> String {
+    format!("{FOLDER}\\{name}")
+}
+
+fn defaults() {
+    let own = at("own.txt");
+    check("own, creating", create(MEDIUM, &own), 0);
+    check("own, writing", write(MEDIUM, &own), 0);
+    check("own, writing from low", write(LOW, &own), DENIED);
+    check("own, reading from low", read(LOW, &own), 0);
+    let system = format!("{SYSTEM_FOLDER}\\system.txt");
+    check(
+        "system, creating as administrator",
+        create(HIGH, &system),
+        0,
+    );
+    check("system, writing", write(MEDIUM, &system), DENIED);
+    check("system, reading", read(MEDIUM, &system), 0);
+    check(
+        "root, a file",
+        create(MEDIUM, r"C:\permissions.txt"),
+        DENIED,
+    );
+    let expected = r"NT AUTHORITY\SYSTEM:(I)(F) BUILTIN\Administrators:(I)(F) MI-OS\usuario:(I)(F)";
+    check("own, shown", shown(&own), expected.into());
+    let expected =
+        r"NT AUTHORITY\SYSTEM:(I)(F) BUILTIN\Administrators:(I)(F) BUILTIN\Users:(I)(RX)";
+    check("system, shown", shown(&system), expected.into());
+    check("own, owner", text(&own, 1), "O:S-1-5-21-0-0-0-1000".into());
+    check("system, owner", text(&system, 1), "O:BA".into());
+    check(
+        "windows, shown",
+        shown(r"C:\Windows"),
+        r"NT AUTHORITY\SYSTEM:(OI)(CI)(F) BUILTIN\Administrators:(OI)(CI)(F) BUILTIN\Users:(OI)(CI)(RX)".into(),
+    );
+}
+
+fn grants() {
+    let shared = format!("{SYSTEM_FOLDER}\\shared");
+    let (first, deep) = (
+        format!("{shared}\\first.txt"),
+        format!("{shared}\\in\\deep.txt"),
+    );
+    fs::create_dir_all(format!("{shared}\\in")).unwrap();
+    fs::write(&first, "text").unwrap();
+    icacls(&[&shared, "/grant", "Users:(OI)(CI)M"]);
+    check("granted, writing", write(MEDIUM, &first), 0);
+    check("granted, creating deep", create(MEDIUM, &deep), 0);
+    check("granted, deleting", delete(MEDIUM, &deep), 0);
+    let beside = format!("{SYSTEM_FOLDER}\\system.txt");
+    check("beside it, writing", write(MEDIUM, &beside), DENIED);
+    check(
+        "granted, inherited",
+        shown(&first).contains(r"BUILTIN\Users:(I)(M)"),
+        true,
+    );
+    icacls(&[&shared, "/remove", "*S-1-5-32-545"]);
+    check("no longer granted", write(MEDIUM, &first), DENIED);
+}
+
+fn denies() {
+    let file = at("denied.txt");
+    fs::write(&file, "text").unwrap();
+    icacls(&[&file, "/deny", "usuario:R"]);
+    check("denied, reading", read(MEDIUM, &file), DENIED);
+    check(
+        "denied, reading as administrator",
+        read(HIGH, &file),
+        DENIED,
+    );
+    check(
+        "denied, attributes",
+        with(MEDIUM, || fs::metadata(&file).is_ok()),
+        true,
+    );
+    icacls(&[&file, "/remove:d", "usuario"]);
+    check("no longer denied", read(MEDIUM, &file), 0);
+
+    icacls(&[&file, "/deny", "Everyone:(DE)"]);
+    // The folder gives the right to delete what is in it.
+    check("its folder lets it be deleted", delete(MEDIUM, &file), 0);
+    fs::write(&file, "text").unwrap();
+    check(
+        "new with the same name",
+        shown(&file).contains("DENY"),
+        false,
+    );
+
+    let program = at("program.exe");
+    fs::copy(env::current_exe().unwrap(), &program).unwrap();
+    icacls(&[&program, "/deny", "Everyone:(X)"]);
+    let opened = Command::new(&program).arg("nothing").output();
+    check("denied, running", code(opened), DENIED);
+    icacls(&[&program, "/reset"]);
+    let opened = Command::new(&program).arg("nothing").output();
+    check("running", code(opened), 0);
+}
+
+fn locked_out() {
+    let folder = at("locked");
+    let file = format!("{folder}\\file.txt");
+    fs::create_dir(&folder).unwrap();
+    fs::write(&file, "text").unwrap();
+    icacls(&[&folder, "/setowner", "SYSTEM"]);
+    icacls(&[&folder, "/inheritance:r"]);
+    check("locked, reading", read(HIGH, &file), DENIED);
+    check("locked, listing", code(fs::read_dir(&folder)), DENIED);
+    check(
+        "locked, changing",
+        run("icacls", &[&folder, "/reset"]).0,
+        DENIED,
+    );
+    let (code, text) = run("takeown", &["/f", &folder, "/r", "/d", "y"]);
+    check("takeown", code, 0);
+    println!("{text}");
+    check("taken, reading", read(HIGH, &file), 0);
+    check(
+        "taken, shown",
+        shown(&folder),
+        r"MI-OS\usuario:(OI)(CI)(F)".into(),
+    );
+    icacls(&[&folder, "/reset", "/t"]);
+    check("reset", shown(&folder).contains("(I)"), true);
+
+    let theirs = at("theirs.txt");
+    fs::write(&theirs, "text").unwrap();
+    check("takeown /a", run("takeown", &["/f", &theirs, "/a"]).0, 0);
+    icacls(&[&theirs, "/inheritance:r", "/grant", "Users:R"]);
+    check("of the administrators, reading", read(MEDIUM, &theirs), 0);
+    check(
+        "of the administrators, writing",
+        write(MEDIUM, &theirs),
+        DENIED,
+    );
+    let name = wide(&theirs);
+    let set = with(MEDIUM, || unsafe {
+        SetNamedSecurityInfoW(name.as_ptr(), 1, 4, null(), null(), null(), null())
+    });
+    check("of the administrators, permissions", set, 5);
+}
+
+fn moves() {
+    let (from, to) = (at("from"), at("to"));
+    fs::create_dir(&from).unwrap();
+    fs::create_dir(&to).unwrap();
+    icacls(&[&to, "/grant", "Users:(OI)(CI)R"]);
+    let file = format!("{from}\\file.txt");
+    fs::write(&file, "text").unwrap();
+    icacls(&[&file, "/grant", "Everyone:W"]);
+    let moved = format!("{to}\\file.txt");
+    fs::rename(&file, &moved).unwrap();
+    let now = shown(&moved);
+    check("moved, its own", now.contains("Everyone:(W)"), true);
+    check(
+        "moved, those of the new folder",
+        now.contains(r"BUILTIN\Users:(I)(R)"),
+        true,
+    );
+    let copy = at("copy.txt");
+    fs::copy(&moved, &copy).unwrap();
+    check(
+        "copied, not its own",
+        shown(&copy).contains("Everyone"),
+        false,
+    );
+    let renamed = at("to-renamed");
+    fs::rename(&to, &renamed).unwrap();
+    let inside = shown(&format!("{renamed}\\file.txt"));
+    check("folder moved", inside, now.clone());
+    // Another one takes its place.
+    let (old, new) = (format!("{renamed}\\file.txt"), at("new.txt"));
+    fs::write(&new, "new").unwrap();
+    let replaced = unsafe {
+        ReplaceFileW(
+            wide(&old).as_ptr(),
+            wide(&new).as_ptr(),
+            null(),
+            0,
+            null(),
+            null(),
+        )
+    };
+    check(
+        "replaced",
+        (replaced, fs::read_to_string(&old).ok()),
+        (1, Some("new".into())),
+    );
+    check("replaced, the permissions stay", shown(&old), now);
+}
+
+fn levels() {
+    let file = at("level.txt");
+    fs::write(&file, "text").unwrap();
+    icacls(&[&file, "/setintegritylevel", "H"]);
+    check("high, writing from medium", write(MEDIUM, &file), DENIED);
+    check("high, deleting from medium", delete(MEDIUM, &file), DENIED);
+    check("high, reading from medium", read(MEDIUM, &file), 0);
+    check("high, writing", write(HIGH, &file), 0);
+    let said = shown(&file).contains(r"Mandatory Label\High Mandatory Level:(NW)");
+    check("high, shown", said, true);
+    let folder = at("low");
+    fs::create_dir(&folder).unwrap();
+    icacls(&[&folder, "/setintegritylevel", "(OI)(CI)L"]);
+    check(
+        "low, creating",
+        create(LOW, &format!("{folder}\\file.txt")),
+        0,
+    );
+    let label = descriptor("S:(ML;;NW;;;HI)");
+    let name = wide(&format!("{folder}\\file.txt"));
+    let set = with(MEDIUM, || unsafe {
+        SetFileSecurityW(name.as_ptr(), 0x10, label)
+    });
+    let error = io::Error::last_os_error().raw_os_error();
+    check("a level above one's own", (set, error), (0, Some(1314)));
+}
+
+fn functions() {
+    // The descriptor with which something is created.
+    let folder = at("created");
+    let wanted = descriptor("D:P(A;OICI;FA;;;BA)(A;OICI;FR;;;BU)");
+    let security = Attributes {
+        size: size_of::<Attributes>() as u32,
+        descriptor: wanted,
+        inherit: 0,
+    };
+    let made = unsafe { CreateDirectoryW(wide(&folder).as_ptr(), &security) };
+    check("created with permissions", made, 1);
+    let expected = "D:PAI(A;OICI;FA;;;BA)(A;OICI;FR;;;BU)";
+    check("created, shown", text(&folder, 4), expected.into());
+    check(
+        "created, from medium",
+        create(MEDIUM, &format!("{folder}\\a.txt")),
+        DENIED,
+    );
+    check(
+        "created, as administrator",
+        create(HIGH, &format!("{folder}\\a.txt")),
+        0,
+    );
+
+    // Without saying anything of what is inherited, it is not inherited.
+    let file = at("exact.txt");
+    fs::write(&file, "text").unwrap();
+    let exact = descriptor("D:(A;;FR;;;WD)");
+    let done = unsafe { SetFileSecurityW(wide(&file).as_ptr(), 4, exact) };
+    check(
+        "exact",
+        (done, text(&file, 4)),
+        (1, "D:(A;;FR;;;WD)".into()),
+    );
+    check("exact, writing", write(HIGH, &file), DENIED);
+
+    let mapping = [0x12_0089, 0x12_0116, 0x12_00A0, 0x1F_01FF];
+    let only = descriptor("O:BAG:BAD:(A;;FA;;;BA)(A;;FR;;;WD)");
+    let allowed = |level, wanted| {
+        with(level, || {
+            let (mut token, mut granted, mut result, mut size) = (0, 0, 0, 0);
+            unsafe {
+                OpenThreadToken(-2, 8, 1, &mut token);
+                let size = &mut size;
+                let (granted_at, result_at) = (&mut granted, &mut result);
+                AccessCheck(
+                    only,
+                    token,
+                    wanted,
+                    &mapping,
+                    null_mut(),
+                    size,
+                    granted_at,
+                    result_at,
+                );
+                CloseHandle(token);
+            }
+            (granted, result)
+        })
+    };
+    check(
+        "AccessCheck, reading",
+        allowed(MEDIUM, 1 << 31),
+        (0x12_0089, 1),
+    );
+    check("AccessCheck, writing", allowed(MEDIUM, 1 << 30), (0, 0));
+    check(
+        "AccessCheck, administrator",
+        allowed(HIGH, 1 << 30),
+        (0x12_0116, 1),
+    );
+
+    for path in [
+        r"C:\Windows",
+        r"C:\Windows\System32\kernel32.dll",
+        r"C:\Users\usuario",
+    ] {
+        let (code, _) = run("icacls", &[path, "/deny", "Everyone:F"]);
+        check(&format!("{path} is not changed"), code, DENIED);
+    }
+    let guarded = read(HIGH, r"C:\Windows\keeper\permissions");
+    check("where they are is not read", guarded, DENIED);
+    let (code, said) = run("icacls", &[FOLDER, "/grant", "nobody:F"]);
+    let expected = "nobody: No mapping between account names and security IDs was done.";
+    check(
+        "unknown account",
+        (code, said.starts_with(expected)),
+        (1332, true),
+    );
+}
+
+fn saves() {
+    let folder = at("saved");
+    fs::create_dir(&folder).unwrap();
+    for name in ["a.txt", "b.txt"] {
+        fs::write(format!("{folder}\\{name}"), "text").unwrap();
+    }
+    let (first, list) = (format!("{folder}\\a.txt"), at("list.txt"));
+    icacls(&[&first, "/grant", "Everyone:(RX,W)"]);
+    let before = shown(&first);
+    icacls(&[&folder, "/save", &list, "/t"]);
+    icacls(&[&folder, "/reset", "/t", "/q"]);
+    check("before restoring", shown(&first) == before, false);
+    icacls(&[FOLDER, "/restore", &list]);
+    check("restored", shown(&first), before);
+}
+
+fn many() {
+    const COUNT: usize = 250;
+    let folder = at("many");
+    fs::create_dir(&folder).unwrap();
+    let names: Vec<_> = (0..COUNT)
+        .map(|n| format!("{folder}\\a rather long name {n}.txt"))
+        .collect();
+    names
+        .iter()
+        .for_each(|name| fs::write(name, "text").unwrap());
+    let measure = || {
+        let start = Instant::now();
+        names
+            .iter()
+            .for_each(|name| drop(fs::File::open(name).unwrap()));
+        start.elapsed().as_micros() as usize / COUNT
+    };
+    let before = measure();
+    let start = Instant::now();
+    icacls(&[&folder, "/grant", "Everyone:(OI)(CI)R", "/t", "/q"]);
+    println!("changing {COUNT}: {} ms", start.elapsed().as_millis());
+    println!(
+        "opening each: {before} us before and {} us after",
+        measure()
+    );
+    let last = shown(names.last().unwrap());
+    check("the last of many", last.contains("Everyone:(R)"), true);
+    let start = Instant::now();
+    fs::remove_dir_all(&folder).unwrap();
+    println!("deleting {COUNT}: {} ms", start.elapsed().as_millis());
+}
+
+fn clean() {
+    for folder in [FOLDER, SYSTEM_FOLDER] {
+        if Path::new(folder).exists() {
+            run("takeown", &["/f", folder, "/r", "/d", "y"]);
+            run("icacls", &[folder, "/reset", "/t", "/c", "/q"]);
+            let _ = fs::remove_dir_all(folder);
+        }
+    }
+}
+
+/// Before restarting it leaves some permissions, and afterwards it looks at them.
+fn restart() -> bool {
+    let file = format!("{KEPT}\\file.txt");
+    if !Path::new(KEPT).exists() {
+        fs::create_dir(KEPT).unwrap();
+        fs::write(&file, "text").unwrap();
+        icacls(&[KEPT, "/grant", "Users:(OI)(CI)RX"]);
+        icacls(&[&file, "/deny", "Everyone:(WD,AD)"]);
+        icacls(&[&file, "/setintegritylevel", "H"]);
+        let _ = Command::new("shutdown").args(["/r", "/t", "0"]).status();
+        return false;
+    }
+    println!("{}", shown(&file));
+    check("kept, what is denied", write(HIGH, &file), DENIED);
+    check("kept, reading", read(MEDIUM, &file), 0);
+    let now = shown(&file);
+    check(
+        "kept, inherited",
+        now.contains(r"BUILTIN\Users:(I)(RX)"),
+        true,
+    );
+    check(
+        "kept, level",
+        now.contains("High Mandatory Level:(NW)"),
+        true,
+    );
+    true
+}
+
+fn main() -> ExitCode {
+    let first = env::args().nth(1);
+    match first.as_deref() {
+        Some("restart") => {
+            if !restart() {
+                return ExitCode::SUCCESS;
+            }
+        }
+        Some(_) => return ExitCode::SUCCESS,
+        None => {
+            clean();
+            fs::create_dir(FOLDER).unwrap();
+            fs::create_dir(SYSTEM_FOLDER).unwrap();
+            for test in [
+                defaults, grants, denies, locked_out, moves, levels, functions, saves, many,
+            ] {
+                test();
+            }
+            clean();
+            check("everything is deleted", Path::new(FOLDER).exists(), false);
+        }
+    }
+    println!("permissions: {} wrong", WRONG.load(Relaxed));
+    if first.is_some() {
+        let _ = Command::new("shutdown").args(["/s", "/t", "0"]).status();
+    }
+    ExitCode::from(WRONG.load(Relaxed).min(1) as u8)
+}

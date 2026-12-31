@@ -6,10 +6,12 @@ use crate::file::{
 };
 use crate::native::*;
 use crate::overlapped::{Overlapped, ReadFile};
+use crate::permissions;
 use crate::text::{copy_text, pointer, to_wide, wide};
 use crate::{Bool, FALSE, INVALID_HANDLE, TRUE, error, fail, finish};
 use alloc::string::String;
 use alloc::vec::Vec;
+use comun::access;
 use comun::nt::{
     CURRENT_PROCESS, DriveMap, FileBasicInformation, FileRenameInformation,
     FileStandardInformation, IoStatus, Status, UnicodeString, VOLUME_DEVICE, VolumeAttributes,
@@ -547,18 +549,35 @@ unsafe fn replace(old: *const u16, new: *const u16, backup: *const u16) -> Resul
         ..Default::default()
     };
     set(replacement.0, file::BASIC_INFORMATION, kept).map_err(code)?;
+    // It also keeps its permissions, if it has any of its own.
+    let permissions = unsafe { open_existing(old, file::READ_CONTROL, 0) };
+    let permissions = permissions.ok().and_then(|old| permissions::decided(old.0));
+    let place = old;
+    // Whoever can replace it may not be able to change them: then it has those of its folder.
+    let keep = || {
+        if let Some(permissions) = permissions {
+            // SAFETY: the caller guarantees the path.
+            let new = unsafe { open_existing(place, file::WRITE_DAC, 0) };
+            let _ = new
+                .and_then(|new| permissions::write(new.0, access::LIST_PART, permissions.as_ptr()));
+        }
+    };
     // SAFETY: they are texts ending in a null; the caller guarantees it.
     let (old, backup) = unsafe { (wide(old), (!backup.is_null()).then(|| wide(backup))) };
     let Some(backup) = backup else {
         drop(replaced);
-        return rename(replacement.0, old, true).map_err(code);
+        rename(replacement.0, old, true).map_err(code)?;
+        keep();
+        return Ok(());
     };
     rename(replaced.0, backup, true).map_err(|_| CANNOT_REMOVE)?;
     rename(replacement.0, old, false).map_err(|_| {
         // Neither of the two may be missing.
         let _ = rename(replaced.0, old, false);
         CANNOT_MOVE
-    })
+    })?;
+    keep();
+    Ok(())
 }
 
 #[unsafe(no_mangle)]

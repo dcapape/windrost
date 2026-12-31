@@ -9,6 +9,7 @@ mod fat;
 mod journal;
 mod memory;
 mod nvme;
+mod permissions;
 mod plugged;
 pub mod setup;
 mod shared;
@@ -26,9 +27,10 @@ use crate::sync::Mutex;
 use alloc::string::String;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
+use comun::access::{self, CHANGES};
 use comun::nt::{
     DiskInformation, DriveMap, Status, VOLUME_DEVICE, VolumeSizeInformation, file, integrity, link,
-    notify,
+    notify, rights,
 };
 use core::sync::atomic::{AtomicU64, Ordering};
 use disk::Disk;
@@ -37,6 +39,7 @@ pub use dma::{interrupt, is_busy};
 use fat::Volume;
 pub use fat::{Entry, FOLDER_LINK, LINK};
 pub use memory::taken as frames_of_disk;
+use permissions::Permissions;
 use plugged::Local;
 pub use plugged::{plug, records, save, unplug};
 pub use setup::{create_folders, install};
@@ -66,6 +69,8 @@ static FILES: Mutex<Option<Files>> = Mutex::new(None);
 struct Files {
     letter: char,
     volume: Volume,
+    /// Who can do what with each file. Only in `C:`.
+    permissions: Permissions,
     /// Open files; all the handles of one share this data.
     open: Vec<Shared>,
     /// The folders in which someone wants to know what changes.
@@ -122,6 +127,16 @@ pub struct OpenOptions {
 }
 
 impl OpenOptions {
+    /// Only its being executed is checked: whoever opens it is the kernel, to load it.
+    pub const FOR_RUNNING: u32 = 1 << 31;
+
+    pub const fn to_run() -> Self {
+        Self {
+            options: file::NON_DIRECTORY_FILE | Self::FOR_RUNNING,
+            ..Self::read_only()
+        }
+    }
+
     pub const fn read_only() -> Self {
         Self {
             access: file::GENERIC_READ,
@@ -276,19 +291,10 @@ fn with_files<T>(action: impl FnOnce(&mut Files) -> Result<T>) -> Result<T> {
     finished.finish()
 }
 
-/// Specific permissions the generic ones are equivalent to.
-fn expand_access(access: u32) -> u32 {
-    let mut expanded = access;
-    if access & (file::GENERIC_READ | file::GENERIC_ALL) != 0 {
-        expanded |= file::READ_DATA | file::READ_ATTRIBUTES;
-    }
-    if access & (file::GENERIC_WRITE | file::GENERIC_ALL) != 0 {
-        expanded |= WRITE_ACCESS | file::WRITE_ATTRIBUTES;
-    }
-    if access & file::GENERIC_ALL != 0 {
-        expanded |= file::DELETE;
-    }
-    expanded
+/// Specific permissions the generic ones are equivalent to. The old ones stay, because whoever has
+/// opened the file can ask.
+fn expand_access(wanted: u32) -> u32 {
+    wanted | access::map_generic(wanted)
 }
 
 fn kind_of(is_folder: bool) -> security::Kind {
@@ -442,10 +448,15 @@ enum Step {
 }
 
 impl Files {
-    fn new(letter: char, volume: Volume) -> Self {
+    fn new(letter: char, mut volume: Volume) -> Self {
+        let permissions = match letter {
+            'C' => Permissions::load(&mut volume),
+            _ => Permissions::none(),
+        };
         Self {
             letter,
             volume,
+            permissions,
             open: Vec::new(),
             watches: Vec::new(),
             ended: Vec::new(),
@@ -477,13 +488,27 @@ impl Files {
             name,
             slash,
         } = self.look_up(path, request.options & file::OPEN_REPARSE_POINT == 0)?;
-        security::may_open(self.letter, &path, access)?;
-        let creates = existing.is_none() && request.disposition != file::OPEN;
-        if creates || changes(access, request.disposition) {
-            let is_folder = existing
-                .as_ref()
-                .map_or(wants_directory, Entry::is_directory);
-            security::may_change(self.letter, &path, kind_of(is_folder))?;
+        let mut access = access;
+        let is_folder = existing
+            .as_ref()
+            .map_or(wants_directory, Entry::is_directory);
+        if existing.is_none() {
+            security::may_open(self.letter, &path, access)?;
+            if request.disposition != file::OPEN {
+                self.check_new(&path, is_folder)?;
+            }
+            if access & rights::MAXIMUM_ALLOWED != 0 {
+                access |= access::ALL;
+            }
+        } else if request.options & OpenOptions::FOR_RUNNING != 0 {
+            self.check(&path, is_folder, file::EXECUTE)?;
+        } else {
+            let rewrites = !matches!(
+                request.disposition,
+                file::OPEN | file::OPEN_IF | file::CREATE
+            );
+            let needed = access | if rewrites { file::WRITE_DATA } else { 0 };
+            access |= self.check(&path, is_folder, needed)?;
         }
         let Some(entry) = existing else {
             return match request.disposition {
@@ -496,6 +521,8 @@ impl Files {
                         fat::ARCHIVE
                     };
                     let read_only = request.attributes as u8 & fat::READ_ONLY;
+                    // Another one may have been deleted from outside mi-os.
+                    self.permissions.forgotten(&mut self.volume, &path)?;
                     let entry = self.volume.create(&parent, &name, kind | read_only)?;
                     self.note_name(&path, notify::ADDED, wants_directory);
                     Ok((self.register(entry, path, access, request), file::CREATED))
@@ -566,6 +593,52 @@ impl Files {
             _ => file::OPENED,
         };
         Ok((id, information))
+    }
+
+    /// Whether the current thread can do that with something that exists. Returns what it is given
+    /// if it has asked for all that is possible.
+    fn check(&self, path: &str, is_folder: bool, wanted: u32) -> Result<u32> {
+        let maximum = wanted & rights::MAXIMUM_ALLOWED != 0;
+        let specific = wanted & access::ALL;
+        security::may_open(self.letter, path, specific)?;
+        let granted = if self.permissions.has(path) {
+            self.permissions.granted(path, is_folder, security::level())
+        } else {
+            // Nobody has decided anything: it is enough to look at where it is.
+            let changes = || security::may_change(self.letter, path, kind_of(is_folder)).is_ok();
+            match specific & CHANGES == 0 && !maximum || changes() {
+                true => access::ALL,
+                false => access::ALL & !CHANGES,
+            }
+        };
+        if specific & !granted != 0 {
+            return Err(Status::ACCESS_DENIED);
+        }
+        if !maximum {
+            return Ok(0);
+        }
+        // What is never allowed there does not count.
+        let is_allowed = |&bit: &u32| security::may_open(self.letter, path, bit).is_ok();
+        let bits = (0..u32::BITS).map(|bit| 1 << bit);
+        let given = bits.filter(|bit| granted & bit != 0).filter(is_allowed);
+        Ok(given.fold(0, |all, bit| all | bit))
+    }
+
+    /// Whether the current thread can create something in that path.
+    fn check_new(&self, path: &str, is_folder: bool) -> Result {
+        let folder = path.rfind('\\').map_or("", |at| &path[..at]);
+        if !self.permissions.has(folder) {
+            return security::may_change(self.letter, path, kind_of(is_folder));
+        }
+        security::may_open(self.letter, path, file::WRITE_DATA)?;
+        let needed = match is_folder {
+            true => file::APPEND_DATA,
+            false => file::WRITE_DATA,
+        };
+        match self.permissions.granted(folder, true, security::level()) & needed {
+            0 => Err(Status::ACCESS_DENIED),
+            _ => Ok(()),
+        }
     }
 
     /// Walks a path following the links; the one in the last part, only if requested. If only the
@@ -665,7 +738,15 @@ impl Files {
         }
         let found = self.look_up(target, false)?;
         security::may_open(self.letter, &found.path, file::DELETE)?;
-        security::may_change(self.letter, &found.path, kind_of(entry.is_directory()))?;
+        let is_folder = entry.is_directory();
+        match &found.existing {
+            Some(existing) if existing.location != entry.location => {
+                self.check(&found.path, existing.is_directory(), file::DELETE)?;
+                self.check_new(&found.path, is_folder)?;
+            }
+            Some(_) => {}
+            None => self.check_new(&found.path, is_folder)?,
+        }
         let name = found.name.as_str();
         if name.is_empty() {
             return Err(Status::OBJECT_NAME_INVALID);
@@ -696,9 +777,18 @@ impl Files {
                 replaced = Some(existing);
             }
         }
+        // It takes its permissions with it. This goes first because it can fail without consequences.
+        self.permissions.moved(&mut self.volume, &old_path, &path)?;
         let renamed = self
             .volume
-            .rename(&entry, &found.parent, name, replaced.as_ref())?;
+            .rename(&entry, &found.parent, name, replaced.as_ref());
+        let renamed = match renamed {
+            Ok(renamed) => renamed,
+            Err(error) => {
+                let _ = self.permissions.moved(&mut self.volume, &path, &old_path);
+                return Err(error);
+            }
+        };
         if replaced.is_some() {
             self.note_name(&path, notify::REMOVED, false);
         }
@@ -731,12 +821,13 @@ impl Files {
         id
     }
 
-    fn remove(&mut self, entry: &Entry) -> Result {
+    fn remove(&mut self, entry: &Entry, path: &str) -> Result {
         // Between being marked and now it may have stopped being empty.
         if Volume::is_root(entry) || entry.is_directory() && !self.volume.is_empty(entry)? {
             return Err(Status::DIRECTORY_NOT_EMPTY);
         }
-        self.volume.remove(entry)
+        self.volume.remove(entry)?;
+        self.permissions.forgotten(&mut self.volume, path)
     }
 
     /// Deletes what would have been deleted on closing.
@@ -746,7 +837,7 @@ impl Files {
         open.sort_by_key(|shared| core::cmp::Reverse(shared.path.len()));
         for shared in open {
             let marked = shared.delete_pending || shared.handles.iter().any(|h| h.delete_on_close);
-            if marked && let Err(error) = self.remove(&shared.entry) {
+            if marked && let Err(error) = self.remove(&shared.entry, &shared.path) {
                 println!(
                     "{}: error {:#x} al borrar {}",
                     self.letter, error.0, shared.path
@@ -768,7 +859,7 @@ impl Files {
             let index = self.open.iter().position(|s| s.entry.location == location);
             let shared = self.open.swap_remove(index.expect("se acaba de encontrar"));
             let result = if shared.delete_pending {
-                self.remove(&shared.entry).inspect(|()| {
+                self.remove(&shared.entry, &shared.path).inspect(|()| {
                     self.note_name(&shared.path, notify::REMOVED, shared.entry.is_folder());
                 })
             } else {
@@ -961,6 +1052,100 @@ impl OpenFile {
             return Ok(outside.is_delete_pending());
         }
         self.files(|files| Ok(files.shared(self.id)?.delete_pending))
+    }
+
+    /// Whether the current thread can execute it.
+    pub fn check_run(&self) -> Result {
+        if self.can_leave() {
+            return Ok(());
+        }
+        self.files(|files| {
+            let path = files.shared(self.id)?.path.clone();
+            files.check(&path, false, file::EXECUTE).map(drop)
+        })
+    }
+
+    /// It is in a drive that keeps the permissions.
+    pub fn has_permissions(&self) -> bool {
+        !self.can_leave()
+    }
+
+    /// The parts of its descriptor that are asked for, in a single block.
+    pub fn security(&self, wanted: u32) -> Result<Vec<u8>> {
+        if !self.has_permissions() {
+            return Err(Status::NOT_SUPPORTED);
+        }
+        self.require(file::READ_CONTROL)?;
+        self.files(|files| {
+            let shared = files.shared(self.id)?;
+            let (path, is_folder) = (shared.path.clone(), shared.entry.is_directory());
+            Ok(files.permissions.describe(&path, is_folder, wanted))
+        })
+    }
+
+    /// Changes the parts of its descriptor that are given.
+    pub fn set_security(&self, given: u32, descriptor: &[u8]) -> Result {
+        if !self.has_permissions() {
+            return Err(Status::NOT_SUPPORTED);
+        }
+        // Nobody keeps a log of who opens what.
+        if given & access::AUDIT_PART != 0 {
+            return Err(Status::PRIVILEGE_NOT_HELD);
+        }
+        if given & access::LIST_PART != 0 {
+            self.require(file::WRITE_DAC)?;
+        }
+        if given & (access::OWNER_PART | access::GROUP_PART | access::LABEL_PART) != 0 {
+            self.require(file::WRITE_OWNER)?;
+        }
+        self.change_security(given, descriptor)
+    }
+
+    /// Those that whoever has just created it wants. If they cannot be set, it is not created.
+    pub fn set_first_security(&self, descriptor: &[u8]) -> Result {
+        if !self.has_permissions() || descriptor.len() < 20 {
+            return Ok(());
+        }
+        let control = u16::from_le_bytes([descriptor[2], descriptor[3]]);
+        let mut given = 0;
+        if descriptor[4..8] != [0; 4] {
+            given |= access::OWNER_PART;
+        }
+        if control & access::LIST_PRESENT != 0 {
+            given |= access::LIST_PART;
+            if control & access::PROTECTED == 0 {
+                // To what is asked for, what is inherited is added.
+                given |= access::UNPROTECT;
+            }
+        }
+        if control & access::AUDIT_PRESENT != 0 {
+            given |= access::LABEL_PART;
+        }
+        if given == 0 {
+            return Ok(());
+        }
+        self.change_security(given, descriptor).inspect_err(|_| {
+            let _ = self.files(|files| {
+                files.shared(self.id)?.delete_pending = true;
+                Ok(())
+            });
+        })
+    }
+
+    fn change_security(&self, given: u32, descriptor: &[u8]) -> Result {
+        let level = security::level();
+        self.files(|files| {
+            let path = files.shared(self.id)?.path.clone();
+            if !security::may_protect(&path) {
+                return Err(Status::ACCESS_DENIED);
+            }
+            let volume = &mut files.volume;
+            files
+                .permissions
+                .change(volume, &path, given, descriptor, level)?;
+            files.note(&path, notify::MODIFIED, notify::SECURITY);
+            Ok(())
+        })
     }
 
     fn require(&self, access: u32) -> Result {

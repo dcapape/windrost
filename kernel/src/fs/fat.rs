@@ -460,6 +460,15 @@ impl Volume {
         Ok(())
     }
 
+    /// Saves if what has changed is close to being many changes, so that the next small operations
+    /// go together in the journal.
+    pub fn make_room(&mut self) -> Result {
+        if self.journal.is_filling() {
+            self.flush()?;
+        }
+        Ok(())
+    }
+
     /// Performs an operation and, if it finds no room but saving yields more, repeats it.
     fn with_room<T>(&mut self, mut action: impl FnMut(&mut Self) -> Result<T>) -> Result<T> {
         let result = action(self);

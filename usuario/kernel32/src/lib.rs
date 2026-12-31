@@ -59,6 +59,7 @@ mod other;
 mod overlapped;
 mod pages;
 mod paths;
+mod permissions;
 mod pipe;
 mod pool;
 mod port;

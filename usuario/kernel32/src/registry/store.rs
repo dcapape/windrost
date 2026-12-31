@@ -485,7 +485,7 @@ impl Store {
         data.resize((end + 1).next_multiple_of(STEP), 0);
         if first {
             // If it already exists, it does not matter. SAFETY: the path ends in a null.
-            unsafe { CreateDirectoryW(terminated(FOLDER).as_ptr(), 0) };
+            unsafe { CreateDirectoryW(terminated(FOLDER).as_ptr(), ptr::null()) };
         }
         let handle = open_to_write(index, file::OVERWRITE_IF)?;
         write(&handle, 0, &data)?;

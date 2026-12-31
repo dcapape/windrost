@@ -132,6 +132,7 @@ pub mod syscall {
     pub const WAIT_WIFI: u32 = 108;
 
     pub const TOKEN_CONTROL: u32 = 104;
+    pub const SECURITY_CONTROL: u32 = 109;
 
     // Ventanas.
     pub const WINDOW_CONTROL: u32 = 70;
@@ -204,6 +205,10 @@ impl Status {
     pub const SHARING_VIOLATION: Self = Self(0xC000_0043);
     pub const INVALID_PAGE_PROTECTION: Self = Self(0xC000_0045);
     pub const DELETE_PENDING: Self = Self(0xC000_0056);
+    pub const INVALID_OWNER: Self = Self(0xC000_005A);
+    pub const INVALID_ACL: Self = Self(0xC000_0077);
+    pub const INVALID_SID: Self = Self(0xC000_0078);
+    pub const INVALID_SECURITY_DESCRIPTOR: Self = Self(0xC000_0079);
     pub const MUTANT_NOT_OWNED: Self = Self(0xC000_0046);
     pub const PROCESS_IS_TERMINATING: Self = Self(0xC000_010A);
     pub const SEMAPHORE_LIMIT_EXCEEDED: Self = Self(0xC000_0047);
@@ -217,6 +222,7 @@ impl Status {
     pub const INTEGER_OVERFLOW: Self = Self(0xC000_0095);
     pub const PRIVILEGED_INSTRUCTION: Self = Self(0xC000_0096);
     pub const FILE_IS_A_DIRECTORY: Self = Self(0xC000_00BA);
+    pub const BUFFER_TOO_SMALL: Self = Self(0xC000_0023);
     pub const NOT_SUPPORTED: Self = Self(0xC000_00BB);
     pub const INSTANCE_NOT_AVAILABLE: Self = Self(0xC000_00AB);
     pub const PIPE_NOT_AVAILABLE: Self = Self(0xC000_00AC);
@@ -400,6 +406,16 @@ pub mod token {
     pub const OF_PROCESS: u64 = -4_i64 as u64;
     pub const OF_THREAD: u64 = -5_i64 as u64;
     pub const IN_USE: u64 = -6_i64 as u64;
+}
+
+/// Operations of `SECURITY_CONTROL`, specific to mi-os. The first argument is the operation, and the
+/// second, the file.
+pub mod security {
+    /// (file, which parts, *descriptor, size, *needed). In a single block, with positions instead
+    /// of pointers.
+    pub const QUERY: u32 = 0;
+    /// (file, which parts, *descriptor). In any of the two forms.
+    pub const SET: u32 = 1;
 }
 
 /// What a sound stream is told, or the card if there is no handle.
@@ -1294,6 +1310,7 @@ pub mod notify {
     pub const SIZE: u32 = 8;
     pub const LAST_WRITE: u32 = 0x10;
     pub const CREATION: u32 = 0x40;
+    pub const SECURITY: u32 = 0x100;
     pub const ALL: u32 = 0xFFF;
 
     // What has happened.
@@ -1310,9 +1327,16 @@ pub mod file {
     pub const APPEND_DATA: u32 = 0x0004;
     pub const READ_ATTRIBUTES: u32 = 0x0080;
     pub const WRITE_ATTRIBUTES: u32 = 0x0100;
+    pub const EXECUTE: u32 = 0x0020;
+    /// Deleting anything that is in the folder.
+    pub const DELETE_CHILD: u32 = 0x0040;
     pub const DELETE: u32 = 0x0001_0000;
+    pub const READ_CONTROL: u32 = 0x0002_0000;
+    pub const WRITE_DAC: u32 = 0x0004_0000;
+    pub const WRITE_OWNER: u32 = 0x0008_0000;
     pub const SYNCHRONIZE: u32 = 0x0010_0000;
     pub const GENERIC_ALL: u32 = 0x1000_0000;
+    pub const GENERIC_EXECUTE: u32 = 0x2000_0000;
     pub const GENERIC_WRITE: u32 = 0x4000_0000;
     pub const GENERIC_READ: u32 = 0x8000_0000;
 
