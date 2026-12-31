@@ -1,0 +1,73 @@
+//! What the list shows.
+
+use crate::icons;
+use crate::model::{self, Info};
+use comun::service::state;
+use ordenes::either;
+use std::cmp::Ordering;
+
+/// The list is the one of the firewall, which has several views.
+#[derive(Clone, Copy)]
+pub struct View;
+
+impl View {
+    /// Whether it is sorted by the first column.
+    pub fn has_rules(self) -> bool {
+        true
+    }
+
+    pub fn columns(self, _: bool) -> Vec<(&'static str, i32)> {
+        vec![
+            (either!("Nombre", "Name"), 190),
+            (either!("Descripción", "Description"), 190),
+            (either!("Estado", "Status"), 90),
+            (either!("Tipo de inicio", "Startup Type"), 110),
+            (either!("Iniciar sesión como", "Log On As"), 120),
+        ]
+    }
+}
+
+/// The name of a service.
+#[derive(Clone)]
+pub struct Thing(pub String);
+
+impl Thing {
+    pub fn is_same(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Cell(pub String);
+
+#[derive(Clone)]
+pub struct Row {
+    pub cells: Vec<Cell>,
+    pub image: i32,
+    pub thing: Thing,
+}
+
+impl Row {
+    pub fn compare(&self, other: &Self, column: usize) -> Ordering {
+        let text = |row: &Self| row.cells[column].0.to_lowercase();
+        text(self).cmp(&text(other))
+    }
+}
+
+pub fn of(info: &Info) -> Row {
+    let cells = [
+        info.display.clone(),
+        info.description.replace(['\r', '\n'], " "),
+        model::state_text(info.status.state).into(),
+        model::start_text(info.start, info.is_delayed).into(),
+        model::account_text(&info.account),
+    ];
+    Row {
+        cells: cells.map(Cell).into(),
+        image: match info.status.state {
+            state::STOPPED => icons::STOPPED,
+            _ => icons::SERVICE,
+        },
+        thing: Thing(info.name.clone()),
+    }
+}

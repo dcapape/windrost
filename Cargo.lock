@@ -1493,6 +1493,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mmc"
+version = "0.1.0"
+dependencies = [
+ "comun",
+ "ordenes",
+]
+
+[[package]]
 name = "mmdevapi"
 version = "0.1.0"
 dependencies = [

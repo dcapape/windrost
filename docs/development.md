@@ -68,6 +68,9 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | `consola/` | Console window |
 | `regedit/` | Registry editor |
 | `firewall/` | Rules of the firewall, that of mi-os (`mios.rs`) or that of Windows (`windows.rs`). It shares `native.rs` and `form.rs` with `regedit/` |
+| `mmc/` | `mmc.exe`, the window of the services that `services.msc` opens. It shares files with `regedit/` and `firewall/` |
+| `services/` | `services.exe`, the service manager and the task scheduler. What the programs ask it is in `usuario/kernel32/src/services.rs`, and what is said between them, in `comun/src/service.rs` |
+| `taskschd/` | The objects with which programs make tasks |
 | `explorer/` | File window |
 | `player/` | Plays `.wav` files |
 | `msiexec/` | `.msi` installer |
@@ -134,6 +137,9 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `windows-commands` | The Windows commands that are programs, called from `cmd`. Some write in the registry, so it is not compared with Windows |
 | `saved-keys` | The guardian of the private keys: who can use them, its questions, answered with the keyboard, and what the other programs cannot touch |
 | `signed-messages` | Messages that are signed and encrypted, and certificates made by mi-os |
+| `services`, `services-restart`, `services-window` | The services, also after restarting, and their window |
+| `tasks`, `tasks-restart` | Scheduled tasks, with `schtasks` and with their objects |
+| `permissions`, `permissions-restart` | The permissions of the files, with `icacls`, `takeown` and `advapi32` |
 | `firewall` | Rules of the firewall with `netsh` and with its window, only inside mi-os |
 | `virtualbox-window`, `shared-clipboard`, `power-button` | What is done from the window of VirtualBox. The clipboard is one for the test, not yours |
 | `shared-folders` | The folders that VirtualBox shares, made for the test, as drives |

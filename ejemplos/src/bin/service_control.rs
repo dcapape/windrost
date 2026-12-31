@@ -736,8 +736,65 @@ fn restart(manager: &Manager) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// Opens `services.msc`, as whoever writes its name in `cmd`, and waits until it is closed. What is
+/// done in it comes from outside, with the keyboard: starting the one that others need, and leaving
+/// it disabled.
+fn window(manager: &Manager) {
+    let names = ["mi-os-window", "mi-os-window-2"];
+    let displays = ["mi-os: ventana", "mi-os: otro"];
+    let _ = fs::remove_dir_all(FOLDER);
+    fs::create_dir_all(FOLDER).unwrap();
+    let services = [0, 1].map(|at| {
+        let change = Change {
+            display: Some(displays[at].into()),
+            dependencies: (at == 1).then(|| vec![names[0].into()]),
+            ..new("own")
+        };
+        manager.create(names[at], &change).unwrap()
+    });
+    let text = "Lo usa la prueba de la ventana de los servicios.";
+    services[0].set_description(text).unwrap();
+    let mut cmd = Command::new("cmd")
+        .args(["/c", "services.msc"])
+        .spawn()
+        .unwrap();
+    wait_window(true);
+    println!("services window: open");
+    wait_window(false);
+    let _ = cmd.wait();
+    check(
+        "started from the window",
+        wait_for(&services[0], RUNNING),
+        RUNNING,
+    );
+    let start = services[0].configuration().unwrap().start;
+    check("disabled from the window", start, 4);
+    check("stopping it", error(stop(manager, names[0], LIMIT)), 0);
+    for service in services {
+        check("deleting it", error(service.delete()), 0);
+    }
+    println!("services window: {} wrong", WRONG.load(Relaxed));
+}
+
+fn wait_window(is_open: bool) {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn FindWindowW(class: *const u16, title: *const u16) -> usize;
+    }
+    let class = wide("MMCMainFrame");
+    // SAFETY: the name ends in a null.
+    while (unsafe { FindWindowW(class.as_ptr(), null()) } != 0) != is_open {
+        thread::sleep(Duration::from_millis(50));
+    }
+    thread::sleep(Duration::from_millis(500));
+}
+
 fn main() -> ExitCode {
     match env::args().nth(1).as_deref() {
+        Some("window") => {
+            window(&Manager::open(ALL_MANAGER).unwrap());
+            return ExitCode::SUCCESS;
+        }
         Some("user") => return as_user(),
         Some("restart") => return restart(&Manager::open(ALL_MANAGER).unwrap()),
         Some(_) => return ExitCode::from(be_service().min(200) as u8),

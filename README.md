@@ -45,6 +45,8 @@ UEFI and is developed and tested on VirtualBox.
   manager, settings, text editor, registry editor, video and music player and an early web browser.
 - **The Windows command line.** `cmd` with its `.bat` files, and commands such as `robocopy`, `findstr`,
   `tar`, `certutil`, `netsh`, `netstat` and `curl`, with the usual options. The Unix ones are there too.
+- **Services, scheduled tasks and file permissions.** With `sc`, `schtasks` and `icacls`, and with the services
+  window (`services.msc`).
 - **User Account Control and a firewall.** Programs cannot change the system without asking you first, in a
   window that no program can answer, and nothing comes in from the network without a rule.
 - **Private keys that programs cannot take.** Only a guardian reads them. It asks before a program uses the
@@ -296,11 +298,12 @@ Registry tests run only inside mi-os, never on the host. [CLAUDE.md](CLAUDE.md) 
   for the Intel AX200, AX201, AX210 and AX211. Of the real ones, only an MT7922 has been tried: it finds
   networks, but nobody has come into one with it yet. Everything else is there, with WPA2 and WPA3, and
   is tested with a made-up card.
+- **Services:** there are no drivers, nor services inside `svchost.exe`.
 - **Programs:** only 64-bit ones. Direct3D 12 stops at feature level 11_1.
 - **Network:** the firewall has no profiles for each kind of network, and IPv6 has not been tested on a
   real network.
-- **Security:** there is a single user and files have no permissions of their own. Programs ask
-  before changing the system, but they can read and change all your files. The disk is not encrypted, the web
+- **Security:** there is a single user. Programs ask before changing the system, but, unless you change the
+  permissions of a file, they can read and change all of yours. The disk is not encrypted, the web
   browser runs without its sandbox, and nobody has audited any of this, so do not use mi-os with sensitive
   data.
 - **Printing:** only to a PDF file.

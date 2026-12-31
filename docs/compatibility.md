@@ -19,7 +19,7 @@ that feature would return, so that programs can continue without it.
 | C and C++ runtime | `msvcrt`, `ucrtbase`, `VCRUNTIME140`, `VCRUNTIME140_1`, `MSVCP140`, `MSVCP140_1`, `MSVCP140_2`, `MSVCP140_ATOMIC_WAIT`, `MSVCP140_CODECVT_IDS` |
 | Windows and drawing | `user32`, `gdi32`, `gdiplus`, `msimg32`, `d2d1`, `d3dcompiler_47`, `dwrite`, `usp10`, `uxtheme`, `dwmapi`, `imm32`, `oleacc` |
 | Controls and dialogs | `comctl32`, `comdlg32`, `msftedit` |
-| Shell and COM | `shell32`, `shlwapi`, `shcore`, `combase`, `ole32`, `oleaut32`, `propsys`, `oledlg` |
+| Shell and COM | `shell32`, `shlwapi`, `shcore`, `combase`, `ole32`, `oleaut32`, `propsys`, `oledlg`, `taskschd` |
 | Network and security | `ws2_32`, `wsock32`, `dnsapi`, `mpr`, `iphlpapi`, `dhcpcsvc`, `wininet`, `winhttp`, `wldap32`, `secur32`, `crypt32`, `bcrypt`, `ncrypt`, `cryptui`, `credui`, `cryptsp`, `wintrust` |
 | 3D graphics | `d3d8`, `d3d9`, `d3d10core`, `d3d11`, `d3d12`, `dxgi`, `vulkan-1`, `opengl32` |
 | Multimedia | `winmm`, `mmdevapi`, `dsound`, `xaudio2_9`, `mf`, `mfplat`, `mfplay`, `mfreadwrite`, `evr`, `dxva2`, `msacm32` |
@@ -45,10 +45,11 @@ behind them, and say so with the error that Windows gives in that case:
 ### System
 
 **`advapi32`**
-- There is no credential store (`CredWriteW` fails), no services and no event log. ETW events are
+- There is no credential store (`CredWriteW` fails) and no event log. ETW events are
   accepted, but nothing listens to them.
-- Access control lists can be created and read, but mi-os does not enforce them. Integrity levels are
-  enforced; see [System limitations](#system-limitations).
+- Services and permissions work, with the limits in [System limitations](#system-limitations).
+- `NotifyServiceStatusChange` and `SetServiceObjectSecurity` fail, and so do the functions for whole trees
+  (`TreeSetNamedSecurityInfo`). There are no privileges: `AdjustTokenPrivileges` says that none was given.
 - The old cryptography functions (`Crypt*`) provide hashes and random numbers, but no keys.
 - Loading or saving part of the registry as a file (`RegLoadKeyW`, `RegSaveKeyW`) and
   `InitiateShutdownW` fail with a missing-privilege error.
@@ -87,7 +88,7 @@ behind them, and say so with the error that Windows gives in that case:
 - Gives more priority to the threads that ask for it, but does not reserve processor time for them.
 
 **`authz`**
-- Like `AccessCheck`, it grants everything: mi-os does not enforce access control lists.
+- It grants everything. Unlike it, `AccessCheck` does look at the list.
 
 **`rpcrt4`**
 - Creates and converts identifiers (`UuidCreate`) and the texts of the addresses
@@ -594,8 +595,18 @@ The [README](../README.md#application-compatibility) has the summary of results.
   Platform. This has only been tested on Wine, with libraries that imitate them.
 
 **Security**
-- There is a single user, who is an administrator, and no passwords. FAT32 cannot store the owner or
-  the permissions of a file, so access control lists are not enforced.
+- There is a single user, who is an administrator, and no passwords.
+- The files of `C:` have an owner, permissions and an integrity level, which the kernel checks when they are
+  opened, run, renamed or deleted. FAT32 has no room for them, so they are in a file of the system, and only what
+  somebody has changed is kept. Compared with Windows:
+  - What a file inherits is worked out each time. A change in a folder reaches everything inside at once, and a
+    file that is moved takes what its new folder gives.
+  - Those of the main folders (`C:\Windows`, `C:\Windows\System32`, `C:\Users`, `C:\ProgramData` and that of the
+    user) and those of the files that mi-os depends on cannot be changed.
+  - The programs of the system get around them, and an administrator can always make something theirs.
+  - There are no audit lists, nor rules with conditions or for a type of object. The other drives have no
+    permissions, and the registry, the services, the tasks and the other objects have none that can be changed.
+  - Another system that opens the disk does not see them.
 - Programs do have integrity levels, as on Windows, and the kernel enforces them. The desktop and what it
   opens run at the medium level, and the high one, that of an administrator, has to be asked for with
   [User Account Control](user-guide.md#user-account-control). What a program opens inherits its level.
@@ -609,10 +620,11 @@ The [README](../README.md#application-compatibility) has the summary of results.
   - Neither of them can change the processes, named objects, pipes or windows of a program of a higher
     level, read its memory, simulate keys, listen to the keyboard of the others or change the time,
     the network, the firewall or the screen. They cannot open raw sockets either.
-- Above all of them there are only three programs of the system, which the kernel opens when they are needed.
+- Above all of them there are only four programs of the system, which the kernel opens when they are needed.
   Nobody else can change their files, open their processes or answer what they ask:
   - `keeper.exe` has [the private keys](commands-and-certificates.md#the-guardian-of-the-keys).
   - `consent.exe` asks the user whether a program can have the rights of an administrator.
+  - `services.exe` starts the services and the scheduled tasks. Only administrators can change them.
   - `regserver.exe` writes in the registry for the programs that are not administrators, only in what belongs
     to the user.
 - User Account Control:
@@ -633,6 +645,22 @@ The [README](../README.md#application-compatibility) has the summary of results.
 - Programs and libraries that allow it are loaded at a random address, which changes each time. The
   kernel is always at the same one.
 - Nobody has audited any of this. There may be ways around it.
+
+**Services and scheduled tasks**
+- `services.exe` is the service manager: services of their own or that share a process, dependencies, delayed
+  start, what is done when they fail, and the warning before shutting down.
+  - The programs that the services run have at most the rights of an administrator, also those of
+    `LocalSystem`. `LocalService` and `NetworkService` have those of any other program.
+  - There are no drivers, nor services that are a DLL for `svchost.exe`. Who can use each service cannot be
+    changed (`sc sdset`).
+  - A service can open windows on the desktop, which on Windows are not seen.
+- The task scheduler is part of it. Tasks are kept in `C:\Windows\System32\Tasks`, in the format of Windows, and
+  can be made with `schtasks` or with the objects of `taskschd.dll`.
+  - They start at a time, at startup, at logon, when they are registered or when the computer is idle, but not
+    with an event of the log or a change of session.
+  - They open programs. They do not call COM objects, send mail or show messages. `WakeToRun` does nothing.
+  - The objects cannot be used by name, as scripts do (`IDispatch`), and `mstask.dll` is not there.
+- `mmc.exe` only has the console of the services.
 
 **Consoles**
 - Console windows have no menu of their own and a fixed font size.

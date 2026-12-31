@@ -120,6 +120,8 @@ const OTHER_TOOLS: [&str; 3] = ["curl", "tar-mios", "ntfind"];
 const EDITOR: &str = "regedit";
 /// The rules of the firewall.
 const FIREWALL: &str = "firewall";
+/// The window of the services, which `services.msc` opens.
+const CONSOLE: &str = "mmc";
 /// The folders window, which is with it.
 const EXPLORER: &str = "explorer";
 /// What `.wav` files are opened with.
@@ -147,7 +149,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 159] = [
+const PROGRAMS: [(&str, &str); 160] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -213,6 +215,7 @@ const PROGRAMS: [(&str, &str); 159] = [
     ("ipconfig.exe", SYSTEM),
     ("regedit.exe", WINDOWS_FOLDER),
     ("firewall.exe", SYSTEM),
+    ("mmc.exe", SYSTEM),
     ("explorer.exe", WINDOWS_FOLDER),
     ("player.exe", SYSTEM),
     ("msiexec.exe", SYSTEM),
@@ -1078,6 +1081,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         EDITOR,
         WIFI_SERVICE,
         FIREWALL,
+        CONSOLE,
         TOOLS,
         CONTROL,
         SERVICES,
@@ -1150,7 +1154,11 @@ fn build_programs() -> Result<Vec<Installed>> {
         destination: SAMPLE.into(),
         data: sound::sample(),
     };
-    let programs = PROGRAMS.iter().map(install);
+    let services = Installed {
+        destination: format!(r"{SYSTEM}\services.msc"),
+        data: read(&root().join("usuario/mmc/src/services.msc"))?,
+    };
+    let programs = PROGRAMS.iter().map(install).chain([Ok(services)]);
     let files = programs
         .chain(power)
         .chain(vulkan)
@@ -1495,7 +1503,7 @@ fn sanderling() -> Result<Vec<Installed>> {
 
 /// What the Start menu shows of the programs that come with mi-os, besides the media player and the
 /// web browser. The names are those that the desktop gives them, so that they do not appear twice.
-const START_PROGRAMS: [(&str, &str); 8] = [
+const START_PROGRAMS: [(&str, &str); 9] = [
     ("Archivos", r"C:\Windows\explorer.exe"),
     ("Terminal", r"C:\Windows\System32\consola.exe"),
     ("Bloc de notas", r"C:\Windows\System32\notepad.exe"),
@@ -1506,6 +1514,7 @@ const START_PROGRAMS: [(&str, &str); 8] = [
     ),
     ("Editor del registro", r"C:\Windows\regedit.exe"),
     ("Firewall", r"C:\Windows\System32\firewall.exe"),
+    ("Servicios", r"C:\Windows\System32\mmc.exe"),
     (
         "Rustyard",
         r"C:\Users\usuario\AppData\Local\rustyard\rustyard.exe",
@@ -1921,7 +1930,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 146] = [
+const SCENARIOS: [Scenario; 147] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -4357,6 +4366,19 @@ const SCENARIOS: [Scenario; 146] = [
         network: false,
         keys: &[],
         expected: &["services: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "services-window",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\service_control.exe window",
+        disk: true,
+        network: false,
+        // It starts one of them and, in its properties, disables it.
+        keys: &[(
+            "services window: open",
+            "<esperar 1000><inicio><abajo><foto servicios><alt+c>i<esperar 3000><foto servicios-iniciado><intro><esperar 1000><foto servicios-propiedades><alt+t><fin><intro><esperar 3000><alt+f4>",
+        )],
+        expected: &["services window: 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
         name: SERVICES_RESTART,

@@ -11,6 +11,7 @@ How to use mi-os once it is running. To build and start it, see
 - [Settings](#settings)
 - [Registry](#registry)
 - [User Account Control](#user-account-control)
+- [Services and scheduled tasks](#services-and-scheduled-tasks)
 - [Disk](#disk)
 - [Time zone](#time-zone)
 - [Copying files over SSH](#copying-files-over-ssh)
@@ -148,6 +149,9 @@ return the same exit codes.
 | `clip`, `choice`, `chcp`, `help` | Copy to the clipboard, ask in a `.bat`, show and change the code page of the console (65001, UTF-8, at the start) and list the commands |
 | `systeminfo` | Show the system, the processor, the memory and the network cards |
 | `setx` | Save an environment variable for the programs that are opened later |
+| `sc`, `net start`, `net stop` | Create, start, stop and configure services; see [Services and scheduled tasks](#services-and-scheduled-tasks) |
+| `schtasks` | Programs that open on their own at a certain time or when the computer starts |
+| `icacls`, `takeown` | Show and change who can use a file, and make it yours; see [Permissions of files](#permissions-of-files) |
 | `rundll32`, `regsvr32` | Call a function of a DLL, and register one |
 | `sudo` | Do something with the rights of an administrator; see [User Account Control](#user-account-control) |
 | `runas` | Open a program with fewer rights; see [Programs with fewer rights](#programs-with-fewer-rights) |
@@ -168,8 +172,7 @@ return the same exit codes.
 Each one shows its options with `/?`, or with `--help` in the case of `curl` and `tar`. `sort`, `find`
 and `timeout` are also there, but only inside `cmd`: see below.
 
-PowerShell, `wmic`, `sc`, `schtasks`, `icacls`, `takeown`, `chkdsk`, `diskpart`, `sfc`, `dism` and
-`bcdedit` are not available.
+PowerShell, `wmic`, `chkdsk`, `diskpart`, `sfc`, `dism` and `bcdedit` are not available.
 
 The task manager lists, ends and suspends processes, and shows processor, memory, disk and network
 usage. It does not show the graphics card or the disk and network usage of each program.
@@ -375,8 +378,8 @@ msiexec                                 list installed products
 - It never replaces a file that already exists in `C:\Windows`.
 - It does not show the package's own windows. To choose the folder, set its property, usually
   `INSTALLFOLDER` or `INSTALLDIR`.
-- It does not run custom actions written as DLLs or scripts, and it does not register services, fonts
-  or COM objects. If the package contains any, it tells you which ones at the end.
+- It does not run custom actions written as DLLs or scripts, and it does not register fonts or
+  COM objects. If the package contains any, it tells you which ones at the end.
 - Environment variables are saved in the registry. Programs opened afterwards from the desktop receive
   them; the consoles that were already open do not, as on Windows.
 - The package itself is not kept, so you need the `.msi` file to install it again.
@@ -551,6 +554,51 @@ runas /trustlevel:0x10000 "program.exe with arguments"
 Both open in a console of their own if they need one. What they open has the same limits, and they
 cannot touch the programs that have more rights nor change the firewall. They can still read all your files and use the
 network. `runas /showtrustlevels` lists the levels. There is only one user, so `/user` does not work.
+
+### Permissions of files
+
+Each file of `C:` can say who can read it, change it, run it or delete it, and what is inside a folder
+inherits it. They are the ones of Windows, and are shown and changed with `icacls`:
+
+```
+icacls notes.txt
+icacls notes.txt /deny Everyone:R
+icacls "C:\Program Files\Game" /grant Users:(OI)(CI)M
+icacls notes.txt /reset
+takeown /f folder /r /d y
+```
+
+- There is only one user, `usuario`, so the names that matter are that one, `Administrators`, which are the
+  programs with the rights of an administrator, `SYSTEM`, `Users` and `Everyone`.
+- As long as nobody changes them, everything is as described in
+  [User Account Control](#user-account-control).
+- If you lock yourself out of something, `takeown` from a console of an administrator gives it back to you,
+  and `icacls /reset` leaves it as it was.
+- They cannot be changed in `C:\Windows`, `C:\Windows\System32`, `C:\Users`, `C:\ProgramData`, your own
+  folder and what mi-os depends on, nor in USB sticks and other drives.
+
+## Services and scheduled tasks
+
+Services are programs that work without a window, and that can start with the computer. Installers create
+them, and `sc create` too.
+
+`services.msc`, or **Servicios** in Start, shows them in a window like the one of Windows, in Spanish or in
+English. The buttons above, the menu **Acción**, the panel on the right and the right button start, stop,
+pause and restart the chosen one. **Propiedades**, or a double click, also changes how it starts, who it runs
+as and what is done if it fails. It can be looked at without being an administrator; to change something, it
+offers to open again with [those rights](#user-account-control).
+
+| Command | What it does |
+|---|---|
+| `sc query`, `net start` | The services that are running. `sc query state= all` shows all of them |
+| `net start name`, `net stop name` | Start or stop one, and wait for it |
+| `sudo sc create name binPath= "C:\folder\program.exe" start= auto` | Create one that starts with the computer |
+| `sudo sc delete name` | Delete it |
+| `schtasks /create /tn Copy /tr "C:\folder\copy.bat" /sc daily /st 21:00` | Open a program every day at nine in the evening |
+| `schtasks /query`, `schtasks /run /tn Copy`, `schtasks /delete /tn Copy` | Show the tasks, run one now and delete it |
+
+A task that needs the rights of an administrator, or that opens when the computer starts, can only be created
+by one: put `sudo` in front.
 
 ## Disk
 

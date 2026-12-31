@@ -29,6 +29,7 @@ members = [
     "usuario/input",
     "usuario/iphlpapi",
     "usuario/kernel32",
+    "usuario/mmc",
     "usuario/mmdevapi",
     "usuario/msftedit",
     "usuario/msiexec",

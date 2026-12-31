@@ -58,7 +58,7 @@ pub const SYSTEM_ACCOUNT: &str = "LocalSystem";
 
 /// What a service of that account can do. There is only one user, and what is above the
 /// administrators is not given to the programs: it is what protects the keys and the permission
-/// that the user gives (see `docs/security.md`). `None` if there is no such account.
+/// that the user gives (see «Security» in `docs/compatibility.md`). `None` if there is no such account.
 pub fn level_of(account: &str) -> Option<u32> {
     use comun::nt::integrity::{HIGH, MEDIUM};
     let account = account.to_lowercase();

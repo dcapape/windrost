@@ -1,6 +1,6 @@
 # Windows commands, certificates and keys: what is done and what is missing
 
-The state of the Windows commands, the certificates and the private keys of mi-os, on 30-12-2026.
+The state of the Windows commands, the certificates and the private keys of mi-os, on 31-12-2026.
 [User guide](user-guide.md#windows-commands) explains how to use them and
 [Compatibility](compatibility.md) what each library does.
 
@@ -18,6 +18,7 @@ The state of the Windows commands, the certificates and the private keys of mi-o
 | Files and text | `findstr`, `fc`, `xcopy`, `robocopy`, `attrib`, `tree`, `forfiles`, `tar`, `certutil`, and `find`, `sort` and `timeout`, the Windows ones only inside `cmd` |
 | Network | `ping`, `tracert`, `nslookup`, `netstat`, `arp`, `route`, `curl` |
 | System | `setx`, `systeminfo`, `clip`, `choice`, `chcp`, `help`, `rundll32`, `regsvr32` |
+| Services, tasks and permissions | `sc`, `net`, `schtasks`, `icacls`, `takeown`, and the window `services.msc` |
 | Inside `cmd` | `assoc`, `ftype`, `mklink` (`/d` and `/j`), and the help of each command with `/?` |
 
 - They are written in Rust, and their messages are in English. What already existed has been used: `find`
@@ -25,6 +26,10 @@ The state of the Windows commands, the certificates and the private keys of mi-o
   `tar` and the rest use the crates listed in [COMPONENTS.md](../COMPONENTS.md).
 - `route` adds, changes and deletes routes in IPv4 and IPv6, and with `-p` keeps them. `netstat -s` gives
   the real counters of the kernel.
+- `sc`, `net start` and `services.msc` manage the services, which `services.exe` runs. It is also the task
+  scheduler of `schtasks`.
+- `icacls` and `takeown` change permissions that the kernel enforces.
+  [Compatibility](compatibility.md#system-limitations) has the differences with Windows of all this.
 - `tar` reads and makes `.7z`, opens a `.7z` or a `.zip` with a password, and makes a `.zip` with one.
 
 ### Code pages
@@ -112,8 +117,11 @@ decrypt or agree on a key. It also knows which authorities the user has decided 
 
 - Completing names with the Tab key in `cmd`: files and folders, and going back with Shift+Tab.
 - `mklink /h`: the disk has no hard links.
-- PowerShell, `wmic`, `sc`, `net start`, `schtasks`, `icacls`, `takeown`, `chkdsk`, `diskpart`, `sfc`,
-  `dism` and `bcdedit`.
+- PowerShell, `wmic`, `chkdsk`, `diskpart`, `sfc`, `dism` and `bcdedit`.
+- Of `net`, everything that is not services, such as `net use`, `net user` and `net share`.
+- `sc sdset`, `schtasks /create /sc onevent`, and managing another computer with `sc`, `schtasks`, `takeown`
+  or `services.msc`.
+- `mmc.exe` only has the console of the services, and cannot make others.
 - `certreq`, and asking an authority for a certificate.
 
 ### Certificates
@@ -142,6 +150,8 @@ decrypt or agree on a key. It also knows which authorities the user has decided 
 
 ## What has been tested
 
+- `services`, `services-window`, `tasks` and `permissions`, and those that restart the machine in between,
+  `services-restart`, `tasks-restart` and `permissions-restart`, are scenarios too.
 - `windows-commands`, `saved-keys`, `signed-messages` and `system-dlls` are scenarios of
   [`cargo xtask test`](development.md#tests). The questions are answered from outside, with the keyboard
   of the machine, because the programs cannot.
