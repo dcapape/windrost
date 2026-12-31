@@ -35,10 +35,10 @@ def screenshot(monitor, path):
         time.sleep(2)
 
 
-def press_enter(monitor):
+def tell(monitor, order):
     with socket.socket(socket.AF_UNIX) as qemu:
         qemu.connect(str(monitor))
-        qemu.sendall(b"sendkey ret\n")
+        qemu.sendall(f"{order}\n".encode())
         time.sleep(0.5)
 
 
@@ -58,6 +58,8 @@ def main():
     parser.add_argument("--settle", type=int, default=0, metavar="SECONDS",
                         help="how long it has to keep working after the text")
     parser.add_argument("--enter", metavar="TEXT", help="press Enter when this comes out")
+    parser.add_argument("--hubs", action="store_true",
+                        help="USB hubs, with a keyboard and a mouse, and what `prueba=concentradores` asks for")
     options = parser.parse_args()
 
     folder = options.output.absolute()
@@ -87,6 +89,12 @@ def main():
         variables.write_bytes(pathlib.Path(FIRMWARE_VARIABLES).read_bytes())
         command += ["-drive", f"if=pflash,format=raw,readonly=on,file={FIRMWARE}",
                     "-drive", f"if=pflash,format=raw,file={variables}"]
+    orders = [(options.enter, "sendkey ret")] if options.enter else []
+    if options.hubs:
+        for device in ("qemu-xhci", "usb-hub,id=hub,port=1", "usb-kbd,port=1.1",
+                       "usb-hub,port=1.2", "usb-mouse,port=1.2.1"):
+            command += ["-device", device]
+        orders += [("Pulsa Intro.", "sendkey ret"), ("Quita el concentrador.", "device_del hub")]
     if options.disk:
         disk = folder / "disk.img"
         make_disk(disk, options.disk)
@@ -95,7 +103,6 @@ def main():
     print(f"{options.iso.name}: {'KVM' if fast else 'without KVM'}", flush=True)
     start = time.monotonic()
     found_at = None
-    has_pressed = False
     error = f"«{options.expected}» has not come out in {options.timeout} s"
     qemu = subprocess.Popen(command)
     try:
@@ -110,10 +117,9 @@ def main():
             if qemu.poll() is not None:
                 error = "the machine has turned itself off"
                 break
-            if options.enter and not has_pressed and options.enter in text:
+            if orders and orders[0][0] in text:
                 time.sleep(1)
-                press_enter(monitor)
-                has_pressed = True
+                tell(monitor, orders.pop(0)[1])
             if found_at is None and options.expected in text:
                 found_at = time.monotonic()
             if found_at and time.monotonic() - found_at >= options.settle:

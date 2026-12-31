@@ -1648,7 +1648,7 @@ fn build_in_memory() -> Result<PathBuf> {
 /// the virtio of QEMU, with Venus.
 fn build_tests() -> Result {
     let mut build = build_all()?;
-    for name in ["nucleo", "usuario", "disco"] {
+    for name in ["nucleo", "usuario", "disco", "concentradores"] {
         let iso = root().join(format!("target/mi-os-test-{name}.iso"));
         write_iso(&iso, &build, &format!("prueba={name}"))?;
         println!("{}", iso.display());
