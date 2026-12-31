@@ -121,6 +121,15 @@ fn save_in(letter: char) -> fs::Result {
     }
 }
 
+/// Until what has been said so far is on the drive for records, or a minute if there is none.
+pub fn wait_until_saved() {
+    let said = SAID.lock().size;
+    if wait(60, || SAVED.load(Ordering::Relaxed) >= said) {
+        // The screen of the report, and what the drive keeps for later.
+        scheduler::sleep_ms(3000);
+    }
+}
+
 /// Waits, up to that many seconds. Returns whether it has happened.
 fn wait(seconds: u64, mut done: impl FnMut() -> bool) -> bool {
     let limit = ticks() + seconds * TICKS_PER_SECOND;

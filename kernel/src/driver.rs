@@ -10,7 +10,7 @@ use crate::memory::paging::{self, NO_CACHE, NO_EXECUTE, WRITE, WRITE_COMBINING};
 use crate::memory::{DRIVER_BASE, OutOfMemory, PAGE_SIZE, STACKS_BASE, frames, phys_to_virt};
 use crate::scheduler::{self, NORMAL, WaitFor};
 use crate::sync::SpinLock;
-use crate::{drm, firmware, limine, power, println, time};
+use crate::{drm, firmware, limine, power, println, report, time};
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
@@ -112,7 +112,9 @@ pub fn ready() -> Option<&'static Driver> {
     READY.load(Ordering::Acquire).then(driver)?
 }
 
-/// Loads the driver if there is a card for it and it has been asked for, and starts the card.
+/// Loads the driver if there is a card for it and it has been asked for, and starts the card. If what is
+/// found is being recorded, only once it is, and without anybody waiting: should it hang the computer,
+/// the record says where.
 pub fn init() {
     if limine::has(PRETEND) {
         let failed = load().map(|driver| (driver.pretend)());
@@ -132,6 +134,19 @@ pub fn init() {
         println!("Radeon: no hay");
         return;
     };
+    let later = move || {
+        report::wait_until_saved();
+        report::step("Radeon");
+        start(card);
+    };
+    if !report::is_on() {
+        start(card);
+    } else if scheduler::spawn("Radeon", NORMAL, later).is_err() {
+        println!("Radeon: no hay memoria");
+    }
+}
+
+fn start(card: Device) {
     match load() {
         Ok(driver) if (driver.knows)(card.read(0)) == 0 => {
             println!("Radeon: el controlador no conoce esta tarjeta");

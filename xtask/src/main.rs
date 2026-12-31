@@ -569,6 +569,8 @@ const CLIP: &str = r"C:\Pruebas\h264.mp4";
 const VULKAN: &str = "vulkan";
 const GRAPHICS_CARD: &str = "graphics-card";
 
+/// The layer below `amdgpu`, which needs room for a pretend card.
+const RADEON_LAYER: &str = "radeon-layer";
 /// What the programs see of a pretend Radeon.
 const RADEON_PROGRAMS: &str = "radeon-programs";
 const OPENGL: &str = "opengl";
@@ -843,7 +845,10 @@ fn main() -> ExitCode {
     }
     let result = match args[..] {
         ["build"] => build().map(|iso| println!("{}", iso.display())),
-        ["build", "--memory"] => build_in_memory().map(|iso| println!("{}", iso.display())),
+        ["build", "--memory"] => build_in_memory(false).map(|iso| println!("{}", iso.display())),
+        ["build", "--memory", "--radeon"] => {
+            build_in_memory(true).map(|iso| println!("{}", iso.display()))
+        }
         ["build", "--tests"] => build_tests(),
         ["run", "--efi", ref program @ ..] => run(Firmware::Efi, program),
         ["run", ref program @ ..] => run(Firmware::Bios, program),
@@ -1656,13 +1661,23 @@ fn commit() -> Result<String> {
     Ok(git(&["rev-parse", "--short", "HEAD"])? + mark)
 }
 
-/// Generates the ISO that does not touch any disk.
-fn build_in_memory() -> Result<PathBuf> {
+/// Generates the ISO that does not touch any disk. The one that starts `amdgpu` is another, with the
+/// test programs to draw with it.
+fn build_in_memory(with_radeon: bool) -> Result<PathBuf> {
     let mut build = build_complete()?;
-    build.remove_tests();
-    let iso = root().join("target/mi-os-memory.iso");
     let commit = commit()?;
-    let options = format!("{IN_MEMORY} {SHOW_REPORT} commit={commit}");
+    let mut options = format!("{IN_MEMORY} {SHOW_REPORT} commit={commit}");
+    let name = if with_radeon {
+        if radeon()?.is_empty() || components::radv().is_none() {
+            return Err("the drivers are not built: see docs/development.md".into());
+        }
+        options += " radeon";
+        "mi-os-radeon.iso"
+    } else {
+        build.remove_tests();
+        "mi-os-memory.iso"
+    };
+    let iso = root().join("target").join(name);
     write_iso(&iso, &build, &options)?;
     let records = stick::shape_of(&read(&iso)?);
     let (start, total) = (records.start, records.total());
@@ -4166,7 +4181,7 @@ const SCENARIOS: [Scenario; 145] = [
     },
     // Only the layer of `amdgpu/`: no virtual machine has that card.
     Scenario {
-        name: "radeon-layer",
+        name: RADEON_LAYER,
         firmware: Firmware::Bios,
         command_line: "prueba=radeon",
         disk: true,
@@ -5422,7 +5437,8 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
             data: read(&programs_dir().join("arranque.exe"))?,
         });
     }
-    let draws_much = draws || scenario.name == RADEON_PROGRAMS;
+    let draws_much =
+        draws || [GRAPHICS_CARD, RADEON_LAYER, RADEON_PROGRAMS].contains(&scenario.name);
     let memory = match (plays || scenario.name == OLD_DISK, draws_much) {
         (true, _) => MEMORY_MEGABYTES,
         (false, true) => DRAWING_MEMORY_MEGABYTES,

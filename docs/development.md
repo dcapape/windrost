@@ -224,7 +224,10 @@ The driver is the one of Linux: `amdgpu` in the kernel and RADV, from Mesa, in t
 - `mesa/libdrm` is the part of libdrm that talks to the system, and `mesa/radv.patch`, what changes in RADV:
   `vulkan_radeon.dll`.
 
-The driver only starts with the option `radeon`. What it says goes to the log.
+The driver only starts with the option `radeon`. `cargo xtask build --memory --radeon` makes an ISO for a
+real computer with it, `target/mi-os-radeon.iso`: as the one of `--memory`, it touches no disk. The card
+starts once the records are being saved, so they say how far it got even if the computer hangs. Then
+`C:\Pruebas\vulkan.exe` and `C:\Pruebas\direct3d.exe` draw with it.
 
 > [!WARNING]
 > No virtual machine has an AMD card, and this has never been tried on a real one. If it fails, the
