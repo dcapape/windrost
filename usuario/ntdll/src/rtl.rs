@@ -153,6 +153,8 @@ pub extern "system" fn RtlNtStatusToDosErrorNoTeb(status: Status) -> u32 {
         | Status::DRIVER_ORDINAL_NOT_FOUND => 127,
         Status::DIRECTORY_NOT_EMPTY => 145,
         Status::OBJECT_NAME_COLLISION => 183,
+        Status::WMI_GUID_NOT_FOUND => 4200,
+        Status::WMI_INSTANCE_NOT_FOUND => 4201,
         Status::INVALID_IMAGE_FORMAT => 193,
         Status::NOT_A_DIRECTORY => 267,
         Status::CONFLICTING_ADDRESSES | Status::NOT_COMMITTED | Status::NOT_MAPPED_VIEW => 487,

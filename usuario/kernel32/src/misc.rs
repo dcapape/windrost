@@ -64,7 +64,6 @@ absent! {
 answers! {
     error::NOT_SUPPORTED => {
         PerfStartProviderEx PerfStopProvider PerfSetCounterSetInfo PerfSetCounterRefValue
-        EnableTrace EnableTraceEx StopTraceW FlushTraceW QueryTraceW
         // Tapes: ERROR_NOT_SUPPORTED is what a disk says.
         CreateTapePartition EraseTape GetTapeParameters GetTapePosition GetTapeStatus
         PrepareTape SetTapeParameters SetTapePosition WriteTapemark

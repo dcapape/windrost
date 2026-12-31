@@ -80,8 +80,7 @@ windrost only runs 64-bit programs.
 - Not supported:
   - Notices of changes in Windows (WNF): `NtQueryWnfStateData`, `NtUpdateWnfStateData`,
     `RtlSubscribeWnfStateChangeNotification`, `RtlUnsubscribeWnfStateChangeNotification`.
-  - Traces and measurements: `NtTraceControl`, `NtTraceEvent`, `NtSetIntervalProfile`,
-    `RtlRaiseCustomSystemEventTrigger`.
+  - Measurements: `NtSetIntervalProfile`, `RtlRaiseCustomSystemEventTrigger`.
   - The language tables of Windows, which are not in files here: `NtInitializeNlsFiles`, `RtlGetLocaleFileMappingAddress`.
   - `NtConvertBetweenAuxiliaryCounterAndPerformanceCounter`.
 - The variables of the firmware. Not implemented: `NtQuerySystemEnvironmentValue`,
@@ -90,8 +89,6 @@ windrost only runs 64-bit programs.
   database).
 - Not found, because the program does not come in a Windows package: `RtlQueryPackageIdentity`,
   `RtlQueryPackageIdentityEx`.
-- Traces for another program, which nobody collects. They return `ERROR_INVALID_HANDLE`:
-  `EtwLogTraceEvent`, `EtwTraceMessage`, `EtwTraceMessageVa`. `EtwGetTraceLoggerHandle` also fails.
 
 ### DLLs and resources
 
@@ -114,7 +111,6 @@ Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumeratePrope
 | `RtlIsEcCode`, `RtlOpenCrossProcessEmulatorWorkConnection`, `RtlWow64PopAllCrossProcessWorkFromWorkList`, `RtlWow64PopCrossProcessWorkFromFreeList`, `RtlWow64PushCrossProcessWorkOntoFreeList`, `RtlWow64PushCrossProcessWorkOntoWorkList`, `RtlWow64RequestCrossProcessHeavyFlush`, `RtlWow64GetSharedInfoProcess` | No other processor is imitated |
 | `RtlDebugPrintTimes`, `DbgPrompt` | There is no debugger |
 | `RtlFreeActivationContextStack`, `RtlFreeThreadActivationContextStack`, `RtlResetRtlTranslations`, `RtlSetUnicodeCallouts`, `LdrSetDllManifestProber` | They return nothing, and here they have nothing to do |
-| `EtwGetTraceEnableLevel` | Nobody listens to the traces |
 | `RtlGetReturnAddressHijackTarget`, `RtlNormalizeSecurityDescriptor` | There is nothing to return or to change |
 
 `RtlOsDeploymentState` always returns 1, a standard installation.
@@ -150,7 +146,6 @@ Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumeratePrope
   have here.
 - **`NtCallbackReturn`** always says that there is no call to return from: the kernel does not call
   `user32`.
-- **Events of ETW** (`EtwEventWrite` and the like) are accepted, but nothing listens to them.
 - **Memory streams** (`RtlInitMemoryStream` and the like) can only be read, and have the form that public
   headers give, because Microsoft does not document them.
 - **ALPC ports**: messages carry data and, when they arrive, the context of the client. Sections, handles
@@ -169,6 +164,20 @@ Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumeratePrope
 - **Several heaps**: `RtlCreateHeap` ignores the routine that asks for more memory. `RtlWalkHeap` does
   not say how much could be added to each region.
 - **`LdrLoadAlternateResourceModule`** loads the first file `.mui` in the languages of the user.
+
+### Traces
+
+A program can start a session, listen to others that register as providers, and read what they emit from
+a file or while it arrives (`StartTraceW`, `EnableTraceEx2`, `ProcessTrace`…). What is different from
+Windows:
+
+- The files `.etl` have a format of their own, because that of Windows is not documented. The tools of
+  Windows do not read them, and those of Windows are not read here.
+- The system itself emits nothing: there is no `NT Kernel Logger`. Private sessions do not exist either.
+- Events are given as they were emitted. What says what each one means (`tdh`) is not read.
+- `NtTraceControl` only creates the identifier of an activity, and `NtTraceEvent` only takes the old
+  events, with their header. The rest is not documented.
+- `EventWriteEx` ignores the filter of sessions.
 
 ### Transactions
 

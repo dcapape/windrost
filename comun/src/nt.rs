@@ -154,6 +154,7 @@ pub mod syscall {
     pub const PHYSICAL_PAGES: u32 = 156;
     /// What `transaction::operation` says.
     pub const TRANSACTION_CONTROL: u32 = 157;
+    pub const TRACE: u32 = 158;
 
     // Bluetooth. On Windows, also requests to its driver.
     pub const CONTROL_BLUETOOTH: u32 = 99;
@@ -285,6 +286,8 @@ impl Status {
     pub const INVALID_READ_MODE: Self = Self(0xC000_00B4);
     pub const PIPE_EMPTY: Self = Self(0xC000_00D9);
     pub const NOT_FOUND: Self = Self(0xC000_0225);
+    pub const WMI_GUID_NOT_FOUND: Self = Self(0xC000_0295);
+    pub const WMI_INSTANCE_NOT_FOUND: Self = Self(0xC000_0296);
     pub const CANCELLED: Self = Self(0xC000_0120);
     pub const PIPE_BROKEN: Self = Self(0xC000_014B);
     pub const CONTROL_C_EXIT: Self = Self(0xC000_013A);
@@ -420,6 +423,8 @@ pub mod object {
     pub const ENLISTMENT: u32 = 19;
     /// One only for the registry.
     pub const REGISTRY_TRANSACTION: u32 = 20;
+    pub const TRACE_PROVIDER: u32 = 21;
+    pub const TRACE_READER: u32 = 22;
     /// Attribute of `ObjectAttributes`: child processes receive it.
     pub const INHERIT: u32 = 2;
 }

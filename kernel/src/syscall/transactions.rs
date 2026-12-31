@@ -38,7 +38,7 @@ impl Call<'_> {
                     action::SET_ISOLATION | action::SET_TIMEOUT => SET,
                     action::RECOVER => 4,
                     // What a participant answers, and what the one that leads asks for.
-                    ..32 => 8,
+                    what if what < 32 => 8,
                     _ => 0x10,
                 };
                 object(needed)?.act(what, self.arg(3)?)?;

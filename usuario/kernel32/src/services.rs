@@ -1345,21 +1345,3 @@ pub unsafe extern "system" fn MiosServePipe(name: *const u16, serve: Serve) {
     *SERVE.lock() = Some(serve);
     service::serve(&name, self::serve);
 }
-
-/// These return the error instead of recording it.
-macro_rules! no_traces {
-    ($($name:ident)*) => { $(
-        #[unsafe(no_mangle)]
-        pub extern "system" fn $name() -> u32 {
-            error::NOT_SUPPORTED
-        }
-    )* };
-}
-
-no_traces! { StartTraceW ControlTraceW EnableTraceEx2 ProcessTrace CloseTrace }
-
-#[unsafe(no_mangle)]
-pub extern "system" fn OpenTraceW(_file: u64) -> u64 {
-    fail(error::NOT_SUPPORTED);
-    u64::MAX
-}

@@ -629,16 +629,19 @@ renamed! {
     RtlEncodeSystemPointer = "EncodeSystemPointer"(pointer: u64) -> u64;
     RtlDecodeSystemPointer = "DecodeSystemPointer"(pointer: u64) -> u64;
     RtlIsValidLocaleName = "IsValidLocaleName"(name: u64, flags: u32) -> i32;
-    EtwEventProviderEnabled = "EventProviderEnabled"(handle: u64, level: u64, words: u64) -> u32;
+    EtwEventProviderEnabled = "EventProviderEnabled"(handle: u64, level: u8, words: u64) -> u8;
     EtwEventWriteEx = "EventWriteEx"(handle: u64, event: u64, filter: u64, flags: u64,
         activity: u64, related: u64, count: u64, data: u64) -> u32;
-    EtwEventWriteString = "EventWriteString"(handle: u64, level: u64, words: u64, text: u64)
+    EtwEventWriteString = "EventWriteString"(handle: u64, level: u8, words: u64, text: u64)
         -> u32;
     EtwEventActivityIdControl = "EventActivityIdControl"(what: u32, id: u64) -> u32;
     EtwGetTraceEnableFlags = "GetTraceEnableFlags"(handle: u64) -> u32;
     EtwGetTraceEnableLevel = "GetTraceEnableLevel"(handle: u64) -> u8;
     EtwGetTraceLoggerHandle = "GetTraceLoggerHandle"(header: u64) -> u64;
     EtwLogTraceEvent = "TraceEvent"(session: u64, event: u64) -> u32;
+    EtwCreateTraceInstanceId = "CreateTraceInstanceId"(class: u64, target: u64) -> u32;
+    EtwTraceEventInstance = "TraceEventInstance"(session: u64, event: u64, own: u64,
+        parent: u64) -> u32;
     EtwUnregisterTraceGuids = "UnregisterTraceGuids"(handle: u64) -> u32;
     EtwRegisterTraceGuidsW = "RegisterTraceGuidsW"(request: u64, context: u64, provider: u64,
         count: u32, classes: u64, image: u64, resource: u64, handle: u64) -> u32;

@@ -44,8 +44,8 @@ behind them, and say so with the error that Windows gives in that case:
 ### System
 
 **`advapi32`**
-- There is no credential store (`CredWriteW` fails). ETW events are accepted, but nothing listens to
-  them. The [event log](#system-limitations) is there, with its functions of before and since Windows Vista.
+- There is no credential store (`CredWriteW` fails). ETW traces work between programs, with
+  [limits](ntdll.md#traces). The [event log](#system-limitations) is there, with its functions of before and since Windows Vista.
 - Services and permissions work, with the limits in [System limitations](#system-limitations).
 - `NotifyServiceStatusChange` fails, and so do the functions for whole trees
   (`TreeSetNamedSecurityInfo`).

@@ -92,8 +92,6 @@ absent! {
 const NOT_SUPPORTED: u32 = error::NOT_SUPPORTED;
 const INVALID_HANDLE: u32 = error::INVALID_HANDLE;
 const STATUS_ACCESS_DENIED: u32 = 0xC000_0022;
-/// `ERROR_WMI_INSTANCE_NOT_FOUND`
-const NO_TRACE: u32 = 4201;
 /// `ERROR_UNKNOWN_PRODUCT`
 const NO_PRODUCT: u32 = 1605;
 
@@ -124,7 +122,7 @@ answers! {
         PerfCloseQueryHandle PerfSetULongCounterValue PerfSetULongLongCounterValue
         PerfIncrementULongCounterValue PerfIncrementULongLongCounterValue
         PerfDecrementULongCounterValue PerfDecrementULongLongCounterValue
-        CreateTraceInstanceId TraceEventInstance TraceMessageVa QueryTraceProcessingHandle
+        QueryTraceProcessingHandle
         ProcessTraceAddBufferToBufferStream ProcessTraceBufferDecrementReference
         ProcessTraceBufferIncrementReference
     }
@@ -135,18 +133,13 @@ answers! {
         RsopAccessCheckByType RsopFileAccessCheck RsopResetPolicySettingStatus
         RsopSetPolicySettingStatus
     }
-    NO_TRACE => u32 {
-        ControlTraceA FlushTraceA QueryTraceA StopTraceA UpdateTraceA UpdateTraceW
-        RemoveTraceCallback SetTraceCallback
-    }
     error::ACCESS_DENIED => u32 {
-        StartTraceA EventAccessControl EventAccessQuery EventAccessRemove InitiateShutdownA
+        EventAccessControl EventAccessQuery EventAccessRemove InitiateShutdownA
         TraceQueryInformation TraceSetInformation
-        EnumerateTraceGuids EnumerateTraceGuidsEx
     }
     // `INVALID_PROCESSTRACE_HANDLE`
     u64::MAX => u64 {
-        OpenTraceA OpenTraceFromBufferStream OpenTraceFromFile OpenTraceFromRealTimeLogger
+        OpenTraceFromBufferStream OpenTraceFromFile OpenTraceFromRealTimeLogger
         OpenTraceFromRealTimeLoggerWithAllocationOptions
     }
     NO_PRIVILEGE => u32 {
@@ -734,20 +727,6 @@ macro_rules! unprotected {
 }
 
 unprotected! { CredIsProtectedA CredIsProtectedW }
-
-/// No trace running.
-macro_rules! no_traces {
-    ($($name:ident)*) => { $(
-        #[unsafe(no_mangle)]
-        pub unsafe extern "system" fn $name(_target: u64, _size: u32, count: *mut u32) -> u32 {
-            // SAFETY: the caller guarantees it.
-            unsafe { *count = 0 };
-            0
-        }
-    )* };
-}
-
-no_traces! { QueryAllTracesA QueryAllTracesW }
 
 /// The system does not start from hibernation.
 #[unsafe(no_mangle)]

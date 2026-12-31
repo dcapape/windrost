@@ -1508,7 +1508,7 @@ answers! {
         NtConvertBetweenAuxiliaryCounterAndPerformanceCounter
         NtInitializeNlsFiles RtlGetLocaleFileMappingAddress
 
-        NtSetIntervalProfile NtTraceControl NtTraceEvent
+        NtSetIntervalProfile
         // Changes to the registry that are all made or none.
         RtlClosePropertySet RtlCreatePropertySet RtlEnumerateProperties RtlFlushPropertySet
         RtlQueryProperties RtlQueryPropertyNames RtlQueryPropertySet

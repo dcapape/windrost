@@ -403,6 +403,8 @@ mod rights;
 mod slots;
 #[path = "nativas/state.rs"]
 mod state;
+#[path = "nativas/traces.rs"]
+mod traces;
 
 fn at<T: ?Sized>(value: &mut T) -> u64 {
     (&raw mut *value).cast::<u8>() as u64
@@ -3161,7 +3163,7 @@ extern "system" fn inicio() -> ! {
         }
     }
     say!("{count} funciones");
-    let tests: [(&str, fn()); 55] = [
+    let tests: [(&str, fn()); 56] = [
         ("mapas de bits", bitmaps),
         ("textos", texts),
         ("fechas", dates),
@@ -3208,6 +3210,7 @@ extern "system" fn inicio() -> ! {
         ("tablas de letras", odds::tables),
         ("contextos de activación", odds::contexts),
         ("avisos de error", odds::hard_errors),
+        ("trazas", traces::traces),
         ("transacciones", deals::transactions),
         ("participantes", deals::participants),
         ("puertos ALPC", ports::alpc),

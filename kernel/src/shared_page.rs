@@ -17,7 +17,7 @@ use alloc::sync::Arc;
 use comun::nt::{Status, WINDOWS_VERSION, memory};
 use core::arch::asm;
 use core::ptr;
-use core::sync::atomic::{AtomicPtr, Ordering};
+use core::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 
 pub const ADDRESS: u64 = 0x7FFE_0000;
 
@@ -93,6 +93,16 @@ pub fn attach(space: &mut AddressSpace) -> Result<(), Status> {
         false,
     )?;
     Ok(())
+}
+
+/// How many times what the traces listen to has changed. Only here: Windows does not have it.
+pub fn set_trace_generation(number: u32) {
+    let page = PAGE.load(Ordering::Acquire);
+    if !page.is_null() {
+        // SAFETY: `init` has prepared the page, it is never freed, and it is inside and aligned.
+        let place = unsafe { &*page.add(comun::trace::GENERATION_AT).cast::<AtomicU32>() };
+        place.fetch_max(number, Ordering::Release);
+    }
 }
 
 /// Updates the time. Only the first processor calls it, on each tick, so nobody else writes at the

@@ -24,6 +24,7 @@ pub mod random;
 pub mod redirector;
 pub mod service;
 pub mod sort;
+pub mod trace;
 pub mod transaction;
 pub mod unwind;
 #[cfg(windows)]
