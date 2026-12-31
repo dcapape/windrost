@@ -7,7 +7,7 @@ use crate::memory::{LocalAlloc, LocalFree};
 use crate::native::NtTokenControl;
 use crate::process::{ProcessInformation, StartupInfo, create_with};
 use crate::text::{copy_text, pointer, to_wide, wide};
-use crate::{Bool, FALSE, SetLastError, TRUE, check, error, fail};
+use crate::{Bool, FALSE, TRUE, check, error, fail};
 use alloc::vec::Vec;
 use comun::access::{
     self, ADMINISTRATORS, AUTHENTICATED, CREATOR_GROUP, CREATOR_OWNER, EVERYONE, INTERACTIVE,
@@ -26,7 +26,7 @@ const MAX_NUMBERS: u8 = 15;
 pub const USER_TEXT: &str = "S-1-5-21-0-0-0-1000";
 pub use comun::access::USER;
 
-unsafe fn bytes<'a>(sid: *const u8) -> &'a [u8] {
+pub unsafe fn bytes<'a>(sid: *const u8) -> &'a [u8] {
     unsafe { slice::from_raw_parts(sid, GetLengthSid(sid) as usize) }
 }
 
@@ -481,6 +481,7 @@ pub unsafe extern "system" fn GetTokenInformation(
 ) -> Bool {
     const TOKEN_USER: u32 = 1;
     const TOKEN_GROUPS: u32 = 2;
+    const TOKEN_PRIVILEGES: u32 = 3;
     const TOKEN_OWNER: u32 = 4;
     const TOKEN_PRIMARY_GROUP: u32 = 5;
     const TOKEN_ELEVATION_TYPE: u32 = 18;
@@ -491,15 +492,32 @@ pub unsafe extern "system" fn GetTokenInformation(
     let Some(level) = level_of(token) else {
         return FALSE;
     };
+    if let Some(data) = crate::container::information(token, class, target as u64) {
+        let Some(data) = data else {
+            return FALSE;
+        };
+        let mut room = size;
+        let answer = unsafe { give(&data, target, &mut room) };
+        if !needed.is_null() {
+            unsafe { *needed = room };
+        }
+        return answer;
+    }
     // In the first three, a pointer to the identifier, which goes behind.
     let start = match class {
         TOKEN_USER | TOKEN_INTEGRITY_LEVEL => 16,
         TOKEN_OWNER | TOKEN_PRIMARY_GROUP => 8,
-        TOKEN_GROUPS | TOKEN_ELEVATION_TYPE | TOKEN_ELEVATION | TOKEN_LINKED_TOKEN => 0,
+        TOKEN_GROUPS | TOKEN_PRIVILEGES | TOKEN_ELEVATION_TYPE | TOKEN_ELEVATION
+        | TOKEN_LINKED_TOKEN => 0,
         _ => return fail(error::NOT_SUPPORTED),
     };
     let data = if class == TOKEN_GROUPS {
         groups(target as u64, level)
+    } else if class == TOKEN_PRIVILEGES {
+        match crate::privileges::information(token, level) {
+            Some(data) => data,
+            None => return FALSE,
+        }
     } else if class == TOKEN_ELEVATION {
         ((level >= integrity::HIGH) as u32).to_le_bytes().to_vec()
     } else if class == TOKEN_LINKED_TOKEN {
@@ -563,33 +581,6 @@ pub unsafe extern "system" fn SetTokenInformation(
         return fail(error::INVALID_PARAMETER);
     }
     control(operation::SET_LEVEL, token, level as u64, 0)
-}
-
-/// There are no privileges to give: it works, but reports that they are missing, as Windows does to
-/// those who do not have them.
-#[unsafe(no_mangle)]
-pub extern "system" fn AdjustTokenPrivileges(
-    _token: u64,
-    _disable: Bool,
-    _new: u64,
-    _size: u32,
-    _old: u64,
-    _needed: u64,
-) -> Bool {
-    const NOT_ALL_ASSIGNED: u32 = 1300;
-    SetLastError(NOT_ALL_ASSIGNED);
-    TRUE
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn LookupPrivilegeValueW(_system: u64, _name: u64, _value: u64) -> Bool {
-    const NO_SUCH_PRIVILEGE: u32 = 1313;
-    fail(NO_SUCH_PRIVILEGE)
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn LookupPrivilegeValueA(system: u64, name: u64, value: u64) -> Bool {
-    LookupPrivilegeValueW(system, name, value)
 }
 
 /// `S-1-5-…`, in a block that is released with `LocalFree`.
@@ -827,14 +818,15 @@ pub unsafe extern "system" fn CreateRestrictedToken(
     flags: u32,
     disable_count: u32,
     _disable: u64,
-    _delete_count: u32,
-    _delete: u64,
+    delete_count: u32,
+    delete: *const u8,
     restrict_count: u32,
     _restrict: u64,
     target: *mut u64,
 ) -> Bool {
-    /// `DISABLE_MAX_PRIVILEGE`: there are no privileges to take away.
+    /// `DISABLE_MAX_PRIVILEGE`: only the one that everybody has is left.
     const NO_PRIVILEGES: u32 = 1;
+    const KEPT: u64 = 1 << comun::privilege::CHANGE_NOTIFY;
     const LIMITED_USER: u32 = 4;
     if target.is_null() {
         return fail(error::INVALID_PARAMETER);
@@ -855,6 +847,13 @@ pub unsafe extern "system" fn CreateRestrictedToken(
         crate::file::CloseHandle(copy);
         return FALSE;
     }
+    let mut gone = if flags & NO_PRIVILEGES != 0 { !KEPT } else { 0 };
+    if !delete.is_null() {
+        for (luid, _) in unsafe { crate::privileges::entries(delete, delete_count) } {
+            gone |= crate::privileges::bit(luid);
+        }
+    }
+    crate::privileges::change(copy, [0, 0, gone]);
     unsafe { *target = copy };
     TRUE
 }

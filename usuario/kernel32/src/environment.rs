@@ -173,6 +173,27 @@ pub fn inherited() -> Vec<u16> {
     }
 }
 
+/// Those of a program that is confined with that token: what it writes goes to its folder, the only
+/// one where it can.
+pub fn confined(token: u64) -> Vec<u16> {
+    let mut block = inherited();
+    let data = crate::container::data_of(token).unwrap_or_default();
+    let package = comun::access::Confined(&data).package();
+    if let Some(folder) = crate::container::folder_of(package) {
+        let temporary: Vec<u16> = r"\Temp".encode_utf16().collect();
+        let temporary = [&folder[..], &temporary].concat();
+        for (name, value) in [
+            ("LOCALAPPDATA", &folder),
+            ("TEMP", &temporary),
+            ("TMP", &temporary),
+        ] {
+            let name: Vec<u16> = name.encode_utf16().collect();
+            block = changed(&block, &name, Some(value));
+        }
+    }
+    block
+}
+
 /// In the programs opened by the kernel, which knows nothing about the registry, adds the variables
 /// saved in it. The others inherit them.
 pub fn start() {

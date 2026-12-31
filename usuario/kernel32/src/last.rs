@@ -10,28 +10,6 @@ use core::ptr;
 
 // --- `kernel32` ---
 
-/// Capabilities are granted by app stores: nobody has any.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn CheckTokenCapability(
-    _token: u64,
-    _capability: *const u8,
-    has_it: *mut Bool,
-) -> Bool {
-    // SAFETY: the caller guarantees it, here and in the others.
-    unsafe { *has_it = FALSE };
-    TRUE
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn CheckTokenMembershipEx(
-    token: u64,
-    sid: *const u8,
-    _flags: u32,
-    member: *mut Bool,
-) -> Bool {
-    unsafe { crate::security::CheckTokenMembership(token, sid, member) }
-}
-
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GlobalAddAtomExW(name: *const u16, _flags: u32) -> u16 {
     unsafe { crate::atoms::GlobalAddAtomW(name) }
@@ -161,19 +139,6 @@ pub extern "system" fn RtlCaptureContext2(_context: *mut u8) {
         fn RtlCaptureContext(context: *mut u8);
     }
     core::arch::naked_asm!("jmp {}", sym RtlCaptureContext)
-}
-
-/// It does not keep track of which pages have been touched: that requires reserving them that way,
-/// and it is not possible.
-#[unsafe(no_mangle)]
-pub extern "system" fn GetWriteWatch() -> u32 {
-    fail(error::INVALID_PARAMETER);
-    u32::MAX
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn ResetWriteWatch() -> u32 {
-    GetWriteWatch()
 }
 
 /// With nobody registered for recovery.
@@ -448,8 +413,8 @@ const NONE: u64 = u64::MAX;
 refusals! {
     error::NOT_SUPPORTED => {
         CancelDeviceWakeupRequest RequestDeviceWakeup GetFileMUIInfo GetFileMUIPath
-        GetProcessorSystemCycleTime GetThreadInformation GetUILanguageInfo HeapSummary
-        SetMailslotInfo EnumSystemFirmwareTables GetAppContainerNamedObjectPath
+        GetProcessorSystemCycleTime GetThreadInformation GetUILanguageInfo
+        EnumSystemFirmwareTables GetAppContainerNamedObjectPath
         IsUserCetAvailableInEnvironment RegisterWaitUntilOOBECompleted
         SetThreadPreferredUILanguages2 CanUserWritePwrScheme DeletePwrScheme
         DevicePowerClose DevicePowerEnumDevices DevicePowerOpen EnumPwrSchemes

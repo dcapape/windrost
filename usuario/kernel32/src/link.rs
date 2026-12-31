@@ -18,7 +18,7 @@ pub fn tag(attributes: u32) -> u32 {
 }
 
 /// `path` as the kernel understands it.
-fn to_nt(path: &[u16]) -> Result<Vec<u16>, Status> {
+pub fn to_nt(path: &[u16]) -> Result<Vec<u16>, Status> {
     let path: Vec<u16> = path.iter().copied().chain([0]).collect();
     let mut name = UnicodeString {
         length: 0,

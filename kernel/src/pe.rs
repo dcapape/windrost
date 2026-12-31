@@ -88,6 +88,8 @@ static IMAGES: Mutex<Vec<(String, Weak<Image>)>> = Mutex::new(Vec::new());
 /// An executable in use.
 pub struct Image {
     source: Mutex<Source>,
+    /// That of its file, if it comes from one.
+    path: Option<String>,
     headers: Vec<u8>,
     /// Bytes it takes up in memory, in whole pages.
     size: usize,
@@ -143,6 +145,18 @@ fn require(condition: bool) -> Result {
 }
 
 impl Image {
+    pub fn headers(&self) -> &[u8] {
+        &self.headers
+    }
+
+    pub fn size(&self) -> usize {
+        self.size
+    }
+
+    pub fn path(&self) -> Option<String> {
+        self.path.clone()
+    }
+
     /// Prepares an executable on disk. If someone is already using it, it is the same one.
     pub fn open(file: &OpenFile) -> Result<Arc<Self>> {
         file.check_run()?;
@@ -161,9 +175,13 @@ impl Image {
         };
         let Some((own, _)) = own else {
             // Someone can write to it, here or in the computer: what it has now must be kept.
-            return Self::load(size, Source::Memory(whole(file, size)?)).map(Arc::new);
+            let mut image = Self::load(size, Source::Memory(whole(file, size)?))?;
+            image.path = Some(path);
+            return Ok(Arc::new(image));
         };
-        let image = Arc::new(Self::load(size, Source::File(own))?);
+        let mut image = Self::load(size, Source::File(own))?;
+        image.path = Some(path);
+        let image = Arc::new(image);
         images.push((name, Arc::downgrade(&image)));
         Ok(image)
     }
@@ -271,6 +289,7 @@ impl Image {
         let is_large = characteristics & LARGE_ADDRESS_AWARE != 0;
         Ok(Self {
             source: Mutex::new(source),
+            path: None,
             headers,
             size,
             base,
@@ -538,6 +557,10 @@ impl Placement {
             blocks,
             frames: Mutex::new(alloc::vec![0; image.size / PAGE_SIZE as usize]),
         })
+    }
+
+    pub fn image(&self) -> &Arc<Image> {
+        &self.image
     }
 
     /// Each piece of the image with its protection. Later ones take precedence over earlier ones.

@@ -3,16 +3,18 @@
 
 use crate::file::{CloseHandle, CreateFileW};
 use crate::memory::{LocalAlloc, LocalFree};
+use crate::native::*;
 use crate::overlapped::{ReadFile, WriteFile};
 use crate::pool::{Environment, Instance};
 use crate::sync::{CreateEventW, ResetEvent, Security, SetEvent};
 use crate::text::{copy_text, pointer, to_wide, wide};
 use crate::thread::{GetThreadId, Sleep};
-use crate::{Bool, FALSE, INVALID_HANDLE, TRUE, error, fail};
+use crate::{Bool, FALSE, INVALID_HANDLE, TRUE, check, error, fail};
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
+use comun::nt::{ObjectAttributes, Status, UnicodeString, object};
 use comun::user::Lock;
 use core::ptr;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -43,13 +45,11 @@ macro_rules! answers {
 }
 
 absent! {
-    // A program cannot debug another, nor store things on tape.
+    // Nor can things be stored on tape.
     error::NOT_SUPPORTED => Bool {
-        DebugActiveProcess DebugActiveProcessStop ContinueDebugEvent WaitForDebugEvent
-        WaitForDebugEventEx DebugSetProcessKillOnExit DebugBreakProcess
-        BackupRead BackupWrite BackupSeek DefineDosDeviceW DefineDosDeviceA SetVolumeLabelW
-        SetFileShortNameW ReadFileScatter WriteFileGather SetSystemFileCacheSize
-        SetCachedSigningLevel GetCachedSigningLevel CreateMailslotW GetMailslotInfo
+        BackupRead BackupWrite BackupSeek DefineDosDeviceW DefineDosDeviceA
+        SetFileShortNameW SetSystemFileCacheSize
+        SetCachedSigningLevel GetCachedSigningLevel
         // Logging in as another user.
         CreateProcessWithLogonW LogonUserExW
         AddConsoleAliasW SetVolumeMountPointW DeleteVolumeMountPointW
@@ -64,7 +64,6 @@ absent! {
 answers! {
     error::NOT_SUPPORTED => {
         PerfStartProviderEx PerfStopProvider PerfSetCounterSetInfo PerfSetCounterRefValue
-        EnableTrace EnableTraceEx StopTraceW FlushTraceW QueryTraceW
         // Tapes: ERROR_NOT_SUPPORTED is what a disk says.
         CreateTapePartition EraseTape GetTapeParameters GetTapePosition GetTapeStatus
         PrepareTape SetTapeParameters SetTapePosition WriteTapemark
@@ -72,10 +71,9 @@ answers! {
         PowerWriteSettingAttributes
     }
     0 => { GetConsoleAliasesLengthW GetConsoleAliasExesLengthW }
-    // App containers.
+    // A confined program cannot write in the registry.
     E_NOT_SUPPORTED => {
-        CreateAppContainerProfile DeleteAppContainerProfile DeriveAppContainerSidFromAppContainerName
-        GetAppContainerFolderPath GetAppContainerRegistryLocation
+        GetAppContainerRegistryLocation
     }
 }
 
@@ -449,36 +447,48 @@ pub unsafe extern "system" fn GetThreadDescription(thread: u64, name: *mut *mut 
 
 // --- Private namespaces ---
 //
-// They group named objects so that only those who meet certain conditions can see them. Here
-// everyone sees the objects, and the name of the namespace is just the beginning of theirs.
+// They group named objects so that only those who meet certain conditions can find them. The name
+// that each program gives to one is only its own: it is what goes before the backslash.
 
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn CreateBoundaryDescriptorW(name: *const u16, _flags: u32) -> u64 {
-    if unsafe { wide(name) }.is_empty() {
-        return fail(error::INVALID_PARAMETER) as u64;
-    }
-    Box::into_raw(Box::new(0_u64)) as u64
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn DeleteBoundaryDescriptor(descriptor: *mut u64) {
-    if !descriptor.is_null() {
-        // SAFETY: `CreateBoundaryDescriptorW` created it.
-        drop(unsafe { Box::from_raw(descriptor) });
+fn string(text: &[u16]) -> UnicodeString {
+    UnicodeString {
+        length: text.len() as u16 * 2,
+        maximum_length: text.len() as u16 * 2,
+        buffer: text.as_ptr().cast_mut(),
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn AddSIDToBoundaryDescriptor(_descriptor: *mut u64, _sid: u64) -> Bool {
-    TRUE
+pub unsafe extern "system" fn CreateBoundaryDescriptorW(name: *const u16, flags: u32) -> u64 {
+    let name = string(unsafe { wide(name) });
+    match unsafe { RtlCreateBoundaryDescriptor(&name, flags) } {
+        0 => fail(error::INVALID_PARAMETER) as u64,
+        descriptor => descriptor,
+    }
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn AddIntegrityLabelToBoundaryDescriptor(_: *mut u64, _label: u64) -> Bool {
-    TRUE
+pub unsafe extern "system" fn DeleteBoundaryDescriptor(descriptor: u64) {
+    unsafe { RtlDeleteBoundaryDescriptor(descriptor) };
 }
 
-/// Those created by this program: their handle, which is an event, and their name.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn AddSIDToBoundaryDescriptor(
+    descriptor: *mut u64,
+    sid: *const u8,
+) -> Bool {
+    check(unsafe { RtlAddSIDToBoundaryDescriptor(descriptor, sid) })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn AddIntegrityLabelToBoundaryDescriptor(
+    descriptor: *mut u64,
+    label: *const u8,
+) -> Bool {
+    check(unsafe { RtlAddIntegrityLabelToBoundaryDescriptor(descriptor, label) })
+}
+
+/// Those that this program has open: their handle and their name.
 static NAMESPACES: Lock<Vec<(u64, Vec<u16>)>> = Lock::new(Vec::new());
 
 fn lower(name: &[u16]) -> Vec<u16> {
@@ -486,39 +496,79 @@ fn lower(name: &[u16]) -> Vec<u16> {
     name.encode_utf16().collect()
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn CreatePrivateNamespaceW(
-    _security: *const Security,
-    _boundary: u64,
-    name: *const u16,
-) -> u64 {
+/// The namespace in which an object is, by its name, and what is left of it.
+pub fn namespace_of(name: &[u16]) -> Option<(u64, &[u16])> {
+    let end = name.iter().position(|&unit| unit == b'\\' as u16)?;
+    let prefix = lower(&name[..end]);
+    let known = NAMESPACES.lock();
+    let (handle, _) = known.iter().find(|(_, other)| *other == prefix)?;
+    Some((*handle, &name[end + 1..]))
+}
+
+type Enter = unsafe extern "system" fn(*mut u64, u32, *const ObjectAttributes, u64) -> Status;
+
+unsafe fn enter(enter: Enter, inherits: bool, boundary: u64, name: *const u16) -> u64 {
     const ALREADY_EXISTS: u32 = 183;
+    const PATH_NOT_FOUND: u32 = 3;
+    const MAXIMUM_ALLOWED: u32 = 0x200_0000;
     let name = lower(unsafe { wide(name) });
+    if name.is_empty() || boundary == 0 {
+        return fail(error::INVALID_PARAMETER) as u64;
+    }
     let mut known = NAMESPACES.lock();
     if known.iter().any(|(_, other)| *other == name) {
         return fail(ALREADY_EXISTS) as u64;
     }
-    // SAFETY: no pointer is passed to it.
-    let handle = unsafe { CreateEventW(ptr::null(), TRUE, FALSE, ptr::null()) };
-    known.push((handle, name));
-    handle
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn OpenPrivateNamespaceW(_boundary: u64, name: *const u16) -> u64 {
-    const PATH_NOT_FOUND: u32 = 3;
-    let name = lower(unsafe { wide(name) });
-    let known = NAMESPACES.lock().iter().any(|(_, other)| *other == name);
-    match known {
-        // SAFETY: no pointer is passed to it.
-        true => unsafe { CreateEventW(ptr::null(), TRUE, FALSE, ptr::null()) },
-        false => fail(PATH_NOT_FOUND) as u64,
+    let attributes = ObjectAttributes {
+        length: size_of::<ObjectAttributes>() as u32,
+        root_directory: 0,
+        object_name: ptr::null(),
+        attributes: if inherits { object::INHERIT } else { 0 },
+        security_descriptor: 0,
+        security_quality_of_service: 0,
+    };
+    let mut handle = 0;
+    match unsafe { enter(&mut handle, MAXIMUM_ALLOWED, &attributes, boundary) } {
+        Status::OBJECT_NAME_NOT_FOUND => fail(PATH_NOT_FOUND) as u64,
+        status if check(status) == FALSE => 0,
+        _ => {
+            known.push((handle, name));
+            handle
+        }
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn ClosePrivateNamespace(handle: u64, _flags: u32) -> u8 {
-    NAMESPACES.lock().retain(|(other, _)| *other != handle);
+pub unsafe extern "system" fn CreatePrivateNamespaceW(
+    security: *const Security,
+    boundary: u64,
+    name: *const u16,
+) -> u64 {
+    let inherits = unsafe { security.as_ref() }.is_some_and(|security| security.inherit != FALSE);
+    unsafe { enter(NtCreatePrivateNamespace, inherits, boundary, name) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn OpenPrivateNamespaceW(boundary: u64, name: *const u16) -> u64 {
+    unsafe { enter(NtOpenPrivateNamespace, false, boundary, name) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn ClosePrivateNamespace(handle: u64, flags: u32) -> u8 {
+    const DESTROY: u32 = 1;
+    let mut known = NAMESPACES.lock();
+    let Some(at) = known.iter().position(|(other, _)| *other == handle) else {
+        return fail(error::INVALID_HANDLE) as u8;
+    };
+    if flags & DESTROY != 0 {
+        // SAFETY: no pointer is passed to it.
+        let status = unsafe { NtDeletePrivateNamespace(handle) };
+        if check(status) == FALSE {
+            return 0;
+        }
+    }
+    known.remove(at);
+    drop(known);
     CloseHandle(handle) as u8
 }
 

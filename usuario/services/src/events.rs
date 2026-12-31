@@ -2,8 +2,8 @@
 //! after another. They are not in the format of Windows, which is not one to add to little by
 //! little: `wevtutil epl` writes them as XML.
 
-use comun::nt::integrity::HIGH;
-use ordenes::events::messages::{CLEARED, LOG};
+use comun::nt::integrity::{self, HIGH};
+use ordenes::events::messages::{AUDITING, CLEARED, LOG};
 use ordenes::events::{
     APPLICATION, AUDIT_SUCCESS, CHANNEL_NOT_FOUND, CHANNELS, CHANNELS_KEY, CLASSIC, CLASSIC_KEY,
     Event, Info, SECURITY, SYSTEM, TASKS, level, now,
@@ -421,11 +421,15 @@ fn write(client: u32, process: u32, user: String, name: &str, event: &[u8]) -> A
     };
     let is = |name: &str| event.channel.eq_ignore_ascii_case(name);
     // Those of windrost are only written by windrost.
-    if is(SECURITY) || is(TASKS) || is(SYSTEM) && client < HIGH {
-        return Err(ACCESS_DENIED);
-    }
-    if ordenes::events::messages::is_own(&event.provider) {
-        return Err(ACCESS_DENIED);
+    // Services can also write in the security one, always as the audit.
+    let is_audit = client >= integrity::SYSTEM && is(SECURITY) && event.provider == AUDITING;
+    if !is_audit {
+        if is(SECURITY) || is(TASKS) || is(SYSTEM) && client < HIGH {
+            return Err(ACCESS_DENIED);
+        }
+        if ordenes::events::messages::is_own(&event.provider) {
+            return Err(ACCESS_DENIED);
+        }
     }
     event.time = now();
     event.process = process;

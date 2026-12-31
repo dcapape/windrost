@@ -161,6 +161,124 @@ pub unsafe extern "system" fn ReadFile(
     finish(status)
 }
 
+macro_rules! by_pages {
+    ($($(#[$doc:meta])* $name:ident = $native:ident;)*) => { $(
+        $(#[$doc])*
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $name(
+            file: u64,
+            pages: *const u64,
+            length: u32,
+            _reserved: *const u32,
+            overlapped: *mut Overlapped,
+        ) -> Bool {
+            if overlapped.is_null() {
+                return fail(error::INVALID_PARAMETER);
+            }
+            finish(unsafe {
+                transfer(file, ptr::null_mut(), overlapped, |r| {
+                    let key = ptr::null();
+                    $native(
+                        file, r.event, r.routine, r.context, r.io, pages, length, r.offset, key,
+                    )
+                })
+            })
+        }
+    )* };
+}
+
+by_pages! {
+    /// Reads into pages that do not have to be together.
+    ReadFileScatter = NtReadFileScatter;
+    WriteFileGather = NtWriteFileGather;
+}
+
+// --- Parts of a file for a single program ---
+
+fn long(low: u32, high: u32) -> i64 {
+    (low as u64 | (high as u64) << 32) as i64
+}
+
+/// It is always for writing, and does not wait.
+#[unsafe(no_mangle)]
+pub extern "system" fn LockFile(
+    file: u64,
+    start: u32,
+    start_high: u32,
+    length: u32,
+    length_high: u32,
+) -> Bool {
+    const NOW_AND_EXCLUSIVE: u32 = 3;
+    let mut place = Overlapped::at(long(start, start_high));
+    // SAFETY: the kernel only uses the block during the call, because nothing is left pending.
+    unsafe { LockFileEx(file, NOW_AND_EXCLUSIVE, 0, length, length_high, &mut place) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn LockFileEx(
+    file: u64,
+    flags: u32,
+    reserved: u32,
+    length: u32,
+    length_high: u32,
+    overlapped: *mut Overlapped,
+) -> Bool {
+    const FAIL_IMMEDIATELY: u32 = 1;
+    const EXCLUSIVE: u32 = 2;
+    if overlapped.is_null() || reserved != 0 {
+        return fail(error::INVALID_PARAMETER);
+    }
+    let length = long(length, length_high);
+    let (now, exclusive) = (flags & FAIL_IMMEDIATELY != 0, flags & EXCLUSIVE != 0);
+    finish(unsafe {
+        transfer(file, ptr::null_mut(), overlapped, |r| {
+            NtLockFile(
+                file,
+                r.event,
+                r.routine,
+                r.context,
+                r.io,
+                r.offset,
+                &length,
+                0,
+                now as u8,
+                exclusive as u8,
+            )
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn UnlockFile(
+    file: u64,
+    start: u32,
+    start_high: u32,
+    length: u32,
+    length_high: u32,
+) -> Bool {
+    let mut place = Overlapped::at(long(start, start_high));
+    // SAFETY: the block is only used during the call.
+    unsafe { UnlockFileEx(file, 0, length, length_high, &mut place) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn UnlockFileEx(
+    file: u64,
+    reserved: u32,
+    length: u32,
+    length_high: u32,
+    overlapped: *mut Overlapped,
+) -> Bool {
+    if overlapped.is_null() || reserved != 0 {
+        return fail(error::INVALID_PARAMETER);
+    }
+    let length = long(length, length_high);
+    unsafe {
+        let start = &raw const (*overlapped).offset;
+        check(NtUnlockFile(file, overlapped.cast(), start, &length, 0))
+    }
+}
+
 type Completed = extern "system" fn(u32, u32, *mut Overlapped);
 
 /// What `ntdll` calls when a `ReadFileEx` operation ends.

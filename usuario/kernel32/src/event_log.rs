@@ -478,6 +478,34 @@ unsafe fn report(
     ask(operation::WRITE_EVENT, parts).map(drop)
 }
 
+/// One of the security log, which is only for those that can audit (see `audit.rs`).
+pub fn audit(id: u16, is_success: bool, texts: Vec<Vec<u16>>) -> Result {
+    const INFORMATION: u64 = 4;
+    let own = if is_success {
+        AUDIT_SUCCESS
+    } else {
+        AUDIT_FAILURE
+    };
+    let count = texts.len() as u64;
+    let thread = GetCurrentThreadId() as u64;
+    let event = Event {
+        record: 0,
+        time: 0,
+        channel: Vec::new(),
+        source: units("Microsoft-Windows-Security-Auditing"),
+        computer: units(COMPUTER),
+        // Whoever it is, the service writes it.
+        user: units("S-1-0-0"),
+        numbers: [id as u64, 0, 0, INFORMATION, 0, 0, own, 0, thread, count],
+        texts,
+        binary: Vec::new(),
+    };
+    let parts = Parts::default()
+        .text(&units("Security"))
+        .put(&event.write());
+    ask(operation::WRITE_EVENT, parts).map(drop)
+}
+
 /// Those of a list of pointers.
 unsafe fn texts_of<T>(
     texts: *const *const T,
