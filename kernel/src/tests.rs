@@ -1399,7 +1399,12 @@ fn reading_while_cutting() {
     };
     let readers: Vec<_> = (0..READERS).map(start).collect();
     let foreign = vec![FOREIGN; SIZE];
-    for _ in 0..ROUNDS {
+    // With the disk in memory nobody waits, and all the rounds may fit before the readers have had a turn.
+    let limit = scheduler::deadline(10_000);
+    let are_reading = || READS.load(Ordering::Relaxed) > READERS as u64;
+    for _ in
+        (0..).take_while(|&round| round < ROUNDS || !are_reading() && scheduler::ticks() < limit)
+    {
         cut.set_size(0).unwrap();
         fs::flush().unwrap();
         let other = create("ajeno.bin");
@@ -1411,7 +1416,7 @@ fn reading_while_cutting() {
     }
     GO_ON.store(false, Ordering::Relaxed);
     readers.into_iter().for_each(scheduler::join);
-    assert!(READS.load(Ordering::Relaxed) > READERS as u64);
+    assert!(are_reading());
     assert_eq!(STRANGE.load(Ordering::Relaxed), 0, "datos de otro archivo");
     drop(cut);
     delete("cortado.bin").unwrap();
