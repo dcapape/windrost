@@ -11,7 +11,7 @@ use comun::font::glyph;
 use comun::user::Lock;
 use core::ptr;
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-use ttf_parser::{Face as Parsed, GlyphId};
+use ttf_parser::{Face as Parsed, GlyphId, PlatformId};
 
 /// A file, with the measurements that `fontdue` does not give, in font units.
 #[derive(Clone, Copy)]
@@ -358,6 +358,17 @@ impl File {
         let parsed = Parsed::parse(data, index).ok()?;
         Some(Box::leak(Box::new(Self { data, font, parsed })))
     }
+
+    /// The glyph number of a letter. `fontdue` also looks in the table of the old Macs, which has
+    /// other letters from 0x80 on: a `†` in 0xA0, and a `∫` in the place of the `º`.
+    fn glyph(&self, c: char) -> Option<u16> {
+        let tables = self.parsed.tables().cmap?.subtables.into_iter();
+        tables
+            .filter(|table| table.platform_id != PlatformId::Macintosh)
+            .find_map(|table| table.glyph_index(c as u32))
+            .map(|glyph| glyph.0)
+            .filter(|&glyph| glyph != 0)
+    }
 }
 
 /// What is drawn: a letter, or the number of its glyph in the font.
@@ -632,9 +643,22 @@ impl Sized {
         if matches!(c, '\u{2500}'..='\u{259F}') {
             return None;
         }
-        self.find_exact(c)
+        self.find_own(c)
+            .or_else(|| self.find_exact(c))
             .or_else(|| self.find_exact(similar(c)?))
             .or_else(|| find_symbol(c))
+    }
+
+    /// In the font, or in the one that goes best with it for the few that have to look like the
+    /// rest of its text.
+    fn find_own(&self, c: char) -> Option<(&'static File, u16)> {
+        let own = |c| find_in([self.index], c);
+        own(c).or_else(|| match similar(c) {
+            // The spaces of the fixed-width one are too wide.
+            Some(' ') => own(' '),
+            _ if matches!(c, 'ª' | 'º') => find_in([ARIAL + self.bold as usize], c),
+            _ => None,
+        })
     }
 
     /// In the font or, if it does not have it, in the fixed-width one.
@@ -649,10 +673,10 @@ impl Sized {
 
     /// The glyph number of a letter in its own font.
     pub fn glyph_of(&self, c: char) -> Option<u16> {
-        match self.file()?.font.lookup_glyph_index(c) {
-            0 => None,
-            index => Some(index),
-        }
+        let file = self.file()?;
+        // All those of Windows have the space where the line does not break.
+        file.glyph(c)
+            .or_else(|| (c == '\u{A0}').then(|| file.glyph(' '))?)
     }
 
     /// The outline of a letter, in pixels from the pen and with the vertical axis pointing down.
@@ -778,10 +802,7 @@ impl Sized {
 fn find_in(faces: impl IntoIterator<Item = usize>, c: char) -> Option<(&'static File, u16)> {
     faces.into_iter().find_map(|face| {
         let file = load(face)?;
-        match file.font.lookup_glyph_index(c) {
-            0 => None,
-            index => Some((file, index)),
-        }
+        Some((file, file.glyph(c)?))
     })
 }
 

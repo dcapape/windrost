@@ -48,6 +48,13 @@ unsafe extern "system" {
     fn SelectObject(context: usize, object: usize) -> usize;
     fn GetTextFaceW(context: usize, size: i32, name: *mut u16) -> i32;
     fn GetTextExtentPoint32W(context: usize, text: *const u16, count: i32, size: *mut Size) -> i32;
+    fn GetGlyphIndicesW(
+        context: usize,
+        text: *const u16,
+        count: i32,
+        glyphs: *mut u16,
+        flags: u32,
+    ) -> u32;
     fn EnumFontFamiliesExW(
         context: usize,
         font: *const LogFont,
@@ -135,6 +142,41 @@ fn with_gdi(context: usize, name: &str) -> (String, i32, i32) {
         let face = String::from_utf16_lossy(&face[..count - 1]);
         (face, size.width, size.height)
     }
+}
+
+/// How much a text takes up with a font.
+fn width(context: usize, name: &str, text: &str) -> i32 {
+    let text = wide(text);
+    let mut size = Size::default();
+    // SAFETY: the text is valid during the call, with its size.
+    unsafe {
+        SelectObject(context, CreateFontIndirectW(&asked(name)));
+        GetTextExtentPoint32W(context, text.as_ptr(), text.len() as i32 - 1, &mut size);
+    }
+    size.width
+}
+
+/// The letters of a text that a font does not have.
+fn missing(context: usize, name: &str, text: &str) -> String {
+    const MARK_MISSING: u32 = 1;
+    let units = wide(text);
+    let mut glyphs = vec![0; units.len() - 1];
+    // SAFETY: there is a glyph for each unit of the text.
+    unsafe {
+        SelectObject(context, CreateFontIndirectW(&asked(name)));
+        let count = glyphs.len() as i32;
+        GetGlyphIndicesW(
+            context,
+            units.as_ptr(),
+            count,
+            glyphs.as_mut_ptr(),
+            MARK_MISSING,
+        );
+    }
+    let letters = text.chars().zip(glyphs);
+    letters
+        .filter_map(|(c, glyph)| (glyph == 0xFFFF).then_some(c))
+        .collect()
 }
 
 /// The function of a DLL.
@@ -240,6 +282,22 @@ fn run() -> io::Result<()> {
             width == own_width
         );
     }
+    // The letters of Spanish. Those of Segoe UI that its font does not have come from another one.
+    const LETTERS: &str = "áéíóúüñÁÉÍÓÚÜÑ¿¡«»€";
+    let without: Vec<_> = names
+        .iter()
+        .filter(|name| !name.contains("Icons") && !name.contains("MDL2"))
+        .map(|name| (name, missing(context, name, LETTERS)))
+        .filter(|(_, letters)| !letters.is_empty())
+        .collect();
+    println!("sin alguna letra del español: {without:?}");
+    let wide_as = |one, other| width(context, "Segoe UI", one) == width(context, "Segoe UI", other);
+    println!("espacio que no se parte: {}", wide_as("\u{A0}", " "));
+    println!(
+        "no son los del Mac: {}",
+        !wide_as("ª", "™") && !wide_as("º", "∫")
+    );
+    println!("faltan: {:?}", missing(context, "Segoe UI", "\u{A0}ªº"));
     let asked = [
         "Lobster",
         "VT323",
