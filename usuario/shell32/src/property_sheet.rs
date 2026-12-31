@@ -1,4 +1,4 @@
-//! The properties window of a file, a folder or a disk (`SHObjectProperties`), with the sheet from
+//! The properties window of a file, a folder, a disk or several of them, with the sheet from
 //! `comctl32.dll`.
 
 use crate::info::{FileInfo, SHGetFileInfoW, shown_name};
@@ -8,7 +8,7 @@ use crate::operation::{DIRECTORY, REPARSE, full, split, within};
 use crate::text::*;
 use crate::wininet::dates::{FileTimeToSystemTime, SystemTime};
 use crate::words::StrFormatByteSizeW;
-use crate::{bin, link, security_page};
+use crate::{bin, effective_page, link, security_page};
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
@@ -136,6 +136,9 @@ const READ_ONLY: u32 = 1;
 const HIDDEN: u32 = 2;
 const NORMAL: u32 = 0x80;
 
+/// The state of a box that is neither checked nor unchecked.
+const HALF: i64 = 2;
+
 mod id {
     pub const ICON: i32 = 101;
     pub const NAME: i32 = 102;
@@ -161,8 +164,8 @@ struct Count {
 }
 
 struct State {
-    path: Vec<u16>,
-    attributes: u32,
+    /// Each one with its attributes.
+    all: Vec<(Vec<u16>, u32)>,
     count: Count,
 }
 
@@ -200,7 +203,8 @@ impl Count {
         }
     }
 
-    fn show(&self, dialog: u64) {
+    /// What has been counted goes in that control.
+    fn show(&self, dialog: u64, control: i32) {
         set_text(dialog, id::SIZE, &size_text(self.bytes));
         let count = |number, one: &str, many: &str| match number {
             1 => format!("1 {one}"),
@@ -208,7 +212,7 @@ impl Count {
         };
         let files = count(self.files, "archivo", "archivos");
         let folders = count(self.folders, "carpeta", "carpetas");
-        set_text(dialog, id::EXTRA, &wide(&format!("{files}, {folders}")));
+        set_text(dialog, control, &wide(&format!("{files}, {folders}")));
     }
 }
 
@@ -298,10 +302,14 @@ pub fn set_text(dialog: u64, control: i32, text: &[u16]) {
     unsafe { SetDlgItemTextW(dialog, control, terminated(text).as_ptr()) };
 }
 
-fn is_checked(dialog: u64, control: i32) -> bool {
+/// Whether a box is checked. Nothing if it is so in some and not in others.
+fn is_checked(dialog: u64, control: i32) -> Option<bool> {
     const GET_CHECK: u32 = 0xF0;
     // SAFETY: no lleva punteros.
-    unsafe { SendDlgItemMessageW(dialog, control, GET_CHECK, 0, 0) == 1 }
+    match unsafe { SendDlgItemMessageW(dialog, control, GET_CHECK, 0, 0) } {
+        HALF => None,
+        checked => Some(checked != 0),
+    }
 }
 
 /// Its name. In the Recycle Bin, the one it had.
@@ -324,8 +332,8 @@ fn details(path: &[u16]) -> Option<Details> {
 /// A control: its class, style, place in dialog units (which follow the font), number and text.
 pub type Control<'a> = (u16, u32, [u16; 4], i32, &'a str);
 
-/// The controls of the first page.
-fn template() -> Vec<u32> {
+/// The controls of the first page. Several things have no dates.
+fn template(are_several: bool) -> Vec<u32> {
     const BORDER: u32 = 0x80_0000;
     const TAB_STOP: u32 = 0x1_0000;
     const BUTTON: u16 = 0x80;
@@ -341,7 +349,7 @@ fn template() -> Vec<u32> {
     let line = |y| (STATIC, LINE, [8, y, 211, 1], NONE, "");
     let label = |y, text| (STATIC, 0, [8, y, 50, 10], NONE, text);
     let value = |y, id| (STATIC, ENDS_IN_DOTS, [60, y, 159, 10], id, "");
-    let controls: [Control; 23] = [
+    let mut controls: Vec<Control> = Vec::from([
         (STATIC, SHOWS_ICON, [8, 7, 21, 20], id::ICON, ""),
         (EDIT, FIELD | BORDER, [60, 10, 159, 14], id::NAME, ""),
         line(34),
@@ -353,25 +361,28 @@ fn template() -> Vec<u32> {
         value(70, id::SIZE),
         (STATIC, 0, [8, 84, 50, 10], id::EXTRA_LABEL, ""),
         value(84, id::EXTRA),
-        line(100),
-        label(108, "Creado:"),
-        value(108, id::CREATED),
-        label(122, "Modificado:"),
-        value(122, id::MODIFIED),
-        label(136, "Último acceso:"),
-        value(136, id::ACCESSED),
-        line(152),
-        label(160, "Atributos:"),
-        (
-            BUTTON,
-            CHECK,
-            [60, 159, 70, 12],
-            id::READ_ONLY,
-            "Solo lectura",
-        ),
-        (BUTTON, CHECK, [140, 159, 70, 12], id::HIDDEN, "Oculto"),
-        line(178),
-    ];
+    ]);
+    let mut y = 86;
+    if !are_several {
+        controls.extend([
+            line(100),
+            label(108, "Creado:"),
+            value(108, id::CREATED),
+            label(122, "Modificado:"),
+            value(122, id::MODIFIED),
+            label(136, "Último acceso:"),
+            value(136, id::ACCESSED),
+        ]);
+        y = 152;
+    }
+    let area = |x| [x, y + 7, 70, 12];
+    controls.extend([
+        line(y),
+        label(y + 8, "Atributos:"),
+        (BUTTON, CHECK, area(60), id::READ_ONLY, "Solo lectura"),
+        (BUTTON, CHECK, area(140), id::HIDDEN, "Oculto"),
+        line(y + 26),
+    ]);
     page_template(&controls)
 }
 
@@ -406,13 +417,10 @@ const TIMER: u64 = 1;
 /// `DWLP_USER`: what each dialog stores.
 pub const OWN: i32 = 16;
 
-fn start(dialog: u64, state: &mut State) {
+/// Its icon and the name of its kind.
+fn show_kind(dialog: u64, path: &[u16]) -> Vec<u16> {
     const ICON_AND_KIND: u32 = 0x500;
     const SET_ICON: u32 = 0x170;
-    const SET_CHECK: u32 = 0xF1;
-    let path = &state.path;
-    let deleted = bin::about(path);
-    set_text(dialog, id::NAME, &own_name(path));
     let mut information = FileInfo::new();
     // SAFETY: the text ends in a null, and the icon becomes owned here.
     unsafe {
@@ -421,20 +429,113 @@ fn start(dialog: u64, state: &mut State) {
         SHGetFileInfoW(text.as_ptr(), 0, &mut information, size, ICON_AND_KIND);
         SendDlgItemMessageW(dialog, id::ICON, SET_ICON, information.icon, 0);
     }
-    set_text(dialog, id::KIND, until_end(&information.kind));
+    let kind = until_end(&information.kind).to_vec();
+    set_text(dialog, id::KIND, &kind);
+    kind
+}
+
+/// Marks the attributes that they have.
+fn show_attributes(dialog: u64, all: &[(Vec<u16>, u32)]) {
+    const SET_CHECK: u32 = 0xF1;
+    const SET_STYLE: u32 = 0xF4;
+    const THREE_STATES: u64 = 6;
+    // Nothing is changed on what is in the Recycle Bin.
+    let is_enabled = all.iter().all(|(path, _)| bin::about(path).is_none());
+    for (control, attribute) in [(id::READ_ONLY, READ_ONLY), (id::HIDDEN, HIDDEN)] {
+        let with = all.iter().filter(|(_, own)| own & attribute != 0).count();
+        let checked = match with {
+            0 => 0,
+            with if with == all.len() => 1,
+            _ => HALF as u64,
+        };
+        // SAFETY: no lleva punteros.
+        unsafe {
+            if checked == HALF as u64 {
+                SendDlgItemMessageW(dialog, control, SET_STYLE, THREE_STATES, 0);
+            }
+            SendDlgItemMessageW(dialog, control, SET_CHECK, checked, 0);
+            EnableWindow(GetDlgItem(dialog, control), is_enabled as i32);
+        }
+    }
+}
+
+/// Counting is done in short turns, so that the window responds even if there is a lot.
+fn start_counting(dialog: u64) {
+    // SAFETY: it carries no pointers.
+    unsafe { SetTimer(dialog, TIMER, 10, 0) };
+}
+
+fn size_of_file(found: &Details) -> u64 {
+    ((found.size[0] as u64) << 32) | found.size[1] as u64
+}
+
+/// The folder where it is. In the Recycle Bin, the one where it was.
+fn own_folder(path: &[u16]) -> Vec<u16> {
+    match bin::about(path) {
+        Some(deleted) => deleted.folder().to_vec(),
+        None => split(path).0.to_vec(),
+    }
+}
+
+/// What several things have in common, and what they add up to.
+fn start_several(dialog: u64, state: &mut State) {
+    let Some(((first, _), rest)) = state.all.split_first() else {
+        return;
+    };
+    let kind = show_kind(dialog, first);
+    let kind_of = |path: &[u16]| {
+        const KIND: u32 = 0x400;
+        let (mut information, text) = (FileInfo::new(), terminated(path));
+        let size = size_of::<FileInfo>() as u32;
+        // SAFETY: the text ends in a null and the size is the right one.
+        unsafe { SHGetFileInfoW(text.as_ptr(), 0, &mut information, size, KIND) };
+        until_end(&information.kind).to_vec()
+    };
+    let text = match rest.iter().all(|(path, _)| kind_of(path) == kind) {
+        true => [wide("Todos de tipo "), kind].concat(),
+        false => wide("Varios tipos"),
+    };
+    set_text(dialog, id::KIND, &text);
+    let folder = own_folder(first);
+    let text = match rest.iter().all(|(path, _)| own_folder(path) == folder) {
+        true => [wide("Todos en "), folder].concat(),
+        false => wide("Varias carpetas"),
+    };
+    set_text(dialog, id::PLACE, &text);
+    for (path, attributes) in &mut state.all {
+        let Some(found) = details(path) else {
+            continue;
+        };
+        *attributes = found.attributes;
+        if found.attributes & DIRECTORY == 0 {
+            state.count.files += 1;
+            state.count.bytes += size_of_file(&found);
+            continue;
+        }
+        state.count.folders += 1;
+        // What is on the other side of a link is not in this folder.
+        if found.attributes & REPARSE == 0 {
+            state.count.pending.push(path.clone());
+        }
+    }
+    show_attributes(dialog, &state.all);
+    state.count.show(dialog, id::NAME);
+    start_counting(dialog);
+}
+
+fn start(dialog: u64, state: &mut State) {
+    let [(path, attributes)] = &mut state.all[..] else {
+        return start_several(dialog, state);
+    };
+    let path = &path.clone();
+    let deleted = bin::about(path);
+    set_text(dialog, id::NAME, &own_name(path));
+    show_kind(dialog, path);
     let Some(found) = details(path) else {
         return;
     };
-    state.attributes = found.attributes;
-    for (control, attribute) in [(id::READ_ONLY, READ_ONLY), (id::HIDDEN, HIDDEN)] {
-        let checked = (found.attributes & attribute != 0) as u64;
-        // SAFETY: no lleva punteros.
-        unsafe {
-            SendDlgItemMessageW(dialog, control, SET_CHECK, checked, 0);
-            // Nothing is changed on what is in the Recycle Bin.
-            EnableWindow(GetDlgItem(dialog, control), deleted.is_none() as i32);
-        }
-    }
+    *attributes = found.attributes;
+    show_attributes(dialog, &state.all);
     let dates = [
         (id::CREATED, &found.created),
         (id::MODIFIED, &found.modified),
@@ -443,7 +544,6 @@ fn start(dialog: u64, state: &mut State) {
     for (control, time) in dates {
         set_text(dialog, control, &date_text(time));
     }
-    let folder = split(path).0;
     if matches!(path[..], [_, COLON] | [_, COLON, BACKSLASH]) {
         let (mut total, mut free) = (0, 0);
         let root = terminated(&[path[0], COLON, BACKSLASH]);
@@ -455,20 +555,14 @@ fn start(dialog: u64, state: &mut State) {
         set_text(dialog, id::EXTRA, &size_text(free));
         return;
     }
-    match &deleted {
-        Some(deleted) => set_text(dialog, id::PLACE, &deleted.folder()),
-        None => set_text(dialog, id::PLACE, folder),
-    }
+    set_text(dialog, id::PLACE, &own_folder(path));
     if found.attributes & DIRECTORY != 0 {
         set_text(dialog, id::EXTRA_LABEL, &wide("Contiene:"));
         state.count.pending.push(path.clone());
-        // Counting is done in short turns, so that the window responds even if there is a lot.
-        // SAFETY: it carries no pointers.
-        unsafe { SetTimer(dialog, TIMER, 10, 0) };
+        start_counting(dialog);
         return;
     }
-    let size = ((found.size[0] as u64) << 32) | found.size[1] as u64;
-    set_text(dialog, id::SIZE, &size_text(size));
+    set_text(dialog, id::SIZE, &size_text(size_of_file(&found)));
     if let Some(deleted) = deleted {
         let time = [deleted.time as u32, (deleted.time >> 32) as u32];
         set_text(dialog, id::EXTRA_LABEL, &wide("Eliminado:"));
@@ -483,22 +577,28 @@ fn start(dialog: u64, state: &mut State) {
 
 /// Saves the attributes if they have changed.
 fn apply(dialog: u64, state: &mut State) {
-    let mut new = state.attributes & !(READ_ONLY | HIDDEN | NORMAL);
-    for (control, attribute) in [(id::READ_ONLY, READ_ONLY), (id::HIDDEN, HIDDEN)] {
-        if is_checked(dialog, control) {
-            new |= attribute;
+    let wanted = [(id::READ_ONLY, READ_ONLY), (id::HIDDEN, HIDDEN)]
+        .map(|(control, attribute)| (is_checked(dialog, control), attribute));
+    for (path, attributes) in &mut state.all {
+        let mut new = *attributes & !NORMAL;
+        for (is_on, attribute) in wanted {
+            match is_on {
+                Some(true) => new |= attribute,
+                Some(false) => new &= !attribute,
+                None => {} // each one keeps its own
+            }
         }
-    }
-    if new == state.attributes & !NORMAL {
-        return;
-    }
-    let settable = match new & !(DIRECTORY | REPARSE) {
-        0 => NORMAL,
-        settable => settable,
-    };
-    // SAFETY: the text ends in a null.
-    if unsafe { SetFileAttributesW(terminated(&state.path).as_ptr(), settable) } != 0 {
-        state.attributes = new;
+        if new == *attributes & !NORMAL {
+            continue;
+        }
+        let settable = match new & !(DIRECTORY | REPARSE) {
+            0 => NORMAL,
+            settable => settable,
+        };
+        // SAFETY: the text ends in a null.
+        if unsafe { SetFileAttributesW(terminated(path).as_ptr(), settable) } != 0 {
+            *attributes = new;
+        }
     }
 }
 
@@ -530,7 +630,10 @@ unsafe extern "system" fn procedure(dialog: u64, message: u32, wparam: u64, lpar
                 while !state.count.pending.is_empty() && GetTickCount64() < end {
                     state.count.advance();
                 }
-                state.count.show(dialog);
+                let is_one = matches!(state.all[..], [_]);
+                state
+                    .count
+                    .show(dialog, if is_one { id::EXTRA } else { id::NAME });
                 if state.count.pending.is_empty() {
                     KillTimer(dialog, TIMER);
                 }
@@ -559,21 +662,28 @@ unsafe extern "system" fn procedure(dialog: u64, message: u32, wparam: u64, lpar
 
 /// Shows the window and waits for it to close. It has a thread of its own, so whoever requests it
 /// carries on.
-unsafe extern "system" fn show(path: u64) -> u32 {
+unsafe extern "system" fn show(paths: u64) -> u32 {
     const TITLE_WITH_PROPERTIES: u32 = 1;
     const PAGES_AS_DATA: u32 = 8;
     // SAFETY: it was handed over by `open`, and everything lives until it is closed.
     unsafe {
-        let path = *Box::from_raw(path as *mut Vec<u16>);
-        let caption = terminated(&own_name(&path));
+        let paths = *Box::from_raw(paths as *mut Vec<Vec<u16>>);
+        let are_several = paths.len() > 1;
+        let mut caption = own_name(&paths[0]);
+        if are_several {
+            caption.extend(wide(", …"));
+        }
+        let caption = terminated(&caption);
         // What is in the Recycle Bin and the drives without permissions do not have that page.
-        let mut security = security_page::State::new(&path).filter(|_| bin::about(&path).is_none());
+        let are_deleted = paths.iter().any(|path| bin::about(path).is_some());
+        let mut security = security_page::State::new(&paths).filter(|_| !are_deleted);
+        let has_effective = security.is_some() && !are_several;
+        let effective = has_effective.then(|| effective_page::State::new(&paths[0]));
         let mut state = State {
-            path,
-            attributes: 0,
+            all: paths.into_iter().map(|path| (path, 0)).collect(),
             count: Count::default(),
         };
-        let (general, title) = (template(), terminated(&wide("General")));
+        let (general, title) = (template(are_several), terminated(&wide("General")));
         let mut pages = Vec::from([Page::new(
             &general,
             &title,
@@ -587,6 +697,14 @@ unsafe extern "system" fn show(path: u64) -> u32 {
         if let Some(security) = &mut security {
             let state = &raw mut *security as u64;
             pages.push(Page::new(&rules, &title, security_page::procedure, state));
+        }
+        let (access, title) = (
+            effective_page::template(),
+            terminated(&wide(effective_page::TITLE)),
+        );
+        if let Some(effective) = &effective {
+            let state = &raw const *effective as u64;
+            pages.push(Page::new(&access, &title, effective_page::procedure, state));
         }
         PropertySheetW(&Sheet {
             size: size_of::<Sheet>() as u32,
@@ -605,17 +723,17 @@ unsafe extern "system" fn show(path: u64) -> u32 {
     0
 }
 
-/// Opens the window of what is at a full path. False if there is nothing.
-pub fn open(path: &[u16]) -> bool {
-    if details(path).is_none() {
+/// Opens the window of what is at those full paths, all in the same one. False if any is missing.
+pub fn open(paths: &[Vec<u16>]) -> bool {
+    if paths.is_empty() || paths.iter().any(|path| details(path).is_none()) {
         return false;
     }
-    let path = Box::into_raw(Box::new(path.to_vec())) as u64;
-    // SAFETY: the thread keeps the path; if it is not created, it is freed here.
+    let paths = Box::into_raw(Box::new(paths.to_vec())) as u64;
+    // SAFETY: the thread keeps the paths; if it is not created, they are freed here.
     unsafe {
-        let thread = CreateThread(0, 0, show, path, 0, ptr::null_mut());
+        let thread = CreateThread(0, 0, show, paths, 0, ptr::null_mut());
         if thread == 0 {
-            drop(Box::from_raw(path as *mut Vec<u16>));
+            drop(Box::from_raw(paths as *mut Vec<Vec<u16>>));
             return false;
         }
         CloseHandle(thread);
@@ -638,5 +756,5 @@ unsafe extern "system" fn SHObjectProperties(
     if kind != PATH {
         return 0; // printers and volumes by their number
     }
-    full(unsafe { units(name) }).is_ok_and(|path| open(&path)) as i32
+    full(unsafe { units(name) }).is_ok_and(|path| open(&[path])) as i32
 }

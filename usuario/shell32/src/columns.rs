@@ -191,15 +191,6 @@ fn kilobytes(bytes: u64) -> Vec<u16> {
     wide(&(grouped(bytes.div_ceil(1024)) + " KB"))
 }
 
-/// What something takes up, in the most readable unit.
-pub fn size(bytes: u64) -> Vec<u16> {
-    match bytes {
-        0..1024 => wide(&alloc::format!("{bytes} bytes")),
-        1024..0x10_0000 => kilobytes(bytes),
-        _ => gigabytes(bytes),
-    }
-}
-
 fn gigabytes(bytes: u64) -> Vec<u16> {
     const MEGABYTE: u64 = 1 << 20;
     let megabytes = bytes / MEGABYTE;
