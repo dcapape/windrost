@@ -356,8 +356,8 @@ behind them, and say so with the error that Windows gives in that case:
 ### USB and Bluetooth
 
 - USB works through xHCI controllers, which is what `cargo xtask run` gives the virtual machine. Only
-  keyboards, mice, sticks and Bluetooth adapters are used, and only when they are plugged straight into
-  the computer: those behind a hub are not seen.
+  keyboards, mice, sticks and Bluetooth and wifi adapters are used, plugged into the computer or into a
+  hub, with up to five hubs in a row and the first 15 ports of each one. No real hub has been tried yet.
 - USB sticks, and the disks and card readers that work like them (bulk-only SCSI), are drives if they have
   FAT32 or NTFS, with an MBR partition table or none, and sectors of 512 bytes. Only the first partition of
   those is seen, and those with NTFS can only be read. exFAT, FAT16, GPT tables and disc drives are not supported. They have been tested with those
@@ -388,7 +388,7 @@ behind them, and say so with the error that Windows gives in that case:
   - Inside the computer, by PCI Express, the MT7921 (`14C3:7961`, and `14C3:0608`, the AMD RZ608) and
     the MT7922 (`14C3:7922`, `0B48:7922`, and `14C3:0616`, the AMD RZ616).
   - By USB, the MT7921 (MT7921AU): those that say `0E8D:7961`, Comfast CF-952AX, Netgear A7500 and
-    A8000, and TP-Link TXE50UH. They have to be plugged straight into the computer, not into a hub.
+    A8000, and TP-Link TXE50UH.
   - The Intel AX200 (`8086:2723`), and the AX201, the AX101, the 9560 and the 9461 of the
     processors of the tenth and eleventh generations (`8086:02F0`, `06F0`, `34F0`, `3DF0`, `4DF0`, `43F0`
     and `A0F0`).
