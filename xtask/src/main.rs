@@ -143,7 +143,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 154] = [
+const PROGRAMS: [(&str, &str); 157] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -1905,7 +1905,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 140] = [
+const SCENARIOS: [Scenario; 142] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,

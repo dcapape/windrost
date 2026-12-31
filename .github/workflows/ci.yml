@@ -93,19 +93,19 @@ jobs:
             arguments: mi-os-memory.iso rust-shell.exe output --settle 30
           - name: desktop-efi
             artifact: mi-os
-            arguments: mi-os-memory.iso rust-shell.exe output --settle 30 --efi
+            arguments: mi-os-memory.iso rust-shell.exe output --settle 30 --efi --timeout 600
           - name: desktop-disk
             artifact: mi-os
             arguments: mi-os.iso rust-shell.exe output --settle 30 --disk 4096
           - name: kernel
             artifact: tests
-            arguments: mi-os-test-nucleo.iso "[ok] pruebas completadas" output --disk 160
+            arguments: mi-os-test-nucleo.iso "[ok] pruebas completadas" output --disk 160 --offline
           - name: user
             artifact: tests
-            arguments: mi-os-test-usuario.iso "[ok] pruebas completadas" output --disk 1024
+            arguments: mi-os-test-usuario.iso "[ok] pruebas completadas" output --disk 1024 --offline
           - name: disk
             artifact: tests
-            arguments: mi-os-test-disco.iso "[ok] pruebas completadas" output --disk 160
+            arguments: mi-os-test-disco.iso "[ok] pruebas completadas" output --disk 160 --offline
     steps:
       - uses: actions/checkout@v7
         with:

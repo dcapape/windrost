@@ -15,6 +15,9 @@ import time
 
 # What says that something has broken, as in `xtask/src/main.rs`.
 BROKEN = ("PÁNICO", "EXCEPCIÓN")
+# The image for real computers shows there what it has found, and waits for Enter or three minutes. See
+# `kernel/src/report.rs`.
+WAITS = "Intro abre el escritorio"
 # The only disks that mi-os formats are those that start with this. See `xtask/src/disk.rs`.
 FORMAT = b"MI-OS: FORMATEAR"
 FIRMWARE = "/usr/share/OVMF/OVMF_CODE_4M.fd"
@@ -28,10 +31,10 @@ def make_disk(path, megabytes):
         disk.write(FORMAT + struct.pack("<I", size // 512))
 
 
-def screenshot(monitor, path):
+def order(monitor, text):
     with socket.socket(socket.AF_UNIX) as qemu:
         qemu.connect(str(monitor))
-        qemu.sendall(f"screendump {path} -f png\n".encode())
+        qemu.sendall(f"{text}\n".encode())
         time.sleep(2)
 
 
@@ -43,6 +46,8 @@ def main():
     parser.add_argument("--efi", action="store_true")
     parser.add_argument("--disk", type=int, metavar="MB", help="a new disk of that size")
     parser.add_argument("--memory", type=int, default=2048, metavar="MB")
+    parser.add_argument("--offline", action="store_true",
+                        help="without a network card, as the tests that count memory need: what arrives uses some")
     parser.add_argument("--timeout", type=int, default=240, metavar="SECONDS")
     parser.add_argument("--settle", type=int, default=0, metavar="SECONDS",
                         help="how long it has to keep working after the text")
@@ -59,8 +64,11 @@ def main():
         "-display", "none", "-vga", "std", "-no-reboot", "-boot", "d",
         "-cdrom", str(options.iso), "-serial", f"file:{log}",
         "-monitor", f"unix:{monitor},server,nowait",
-        "-netdev", "user,id=network", "-device", "e1000,netdev=network",
     ]
+    if options.offline:
+        command += ["-nic", "none"]
+    else:
+        command += ["-netdev", "user,id=network", "-device", "e1000,netdev=network"]
     if options.efi:
         variables = folder / "variables.fd"
         variables.write_bytes(pathlib.Path(FIRMWARE_VARIABLES).read_bytes())
@@ -74,6 +82,7 @@ def main():
     print(f"{options.iso.name}: {'KVM' if fast else 'without KVM'}", flush=True)
     start = time.monotonic()
     found_at = None
+    is_waiting = True
     error = f"«{options.expected}» has not come out in {options.timeout} s"
     qemu = subprocess.Popen(command)
     try:
@@ -88,6 +97,9 @@ def main():
             if qemu.poll() is not None:
                 error = "the machine has turned itself off"
                 break
+            if is_waiting and WAITS in text:
+                is_waiting = False
+                order(monitor, "sendkey ret")
             if found_at is None and options.expected in text:
                 found_at = time.monotonic()
             if found_at and time.monotonic() - found_at >= options.settle:
@@ -96,7 +108,7 @@ def main():
             if found_at is None and time.monotonic() - start >= options.timeout:
                 break
         if qemu.poll() is None:
-            screenshot(monitor, folder / "screen.png")
+            order(monitor, f"screendump {folder / 'screen.png'} -f png")
     finally:
         qemu.kill()
         qemu.wait()
