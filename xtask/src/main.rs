@@ -4649,7 +4649,7 @@ const SCENARIOS: [Scenario; 159] = [
         network: false,
         keys: &[(
             "editor open",
-            "<alt+d>HKLM/SOFTWARE/mi-os-permissions/window<intro><alt+e>p<foto permisos-clave><alt+g>Everyone<alt+t><tab><tab><intro><alt+g>Users<tab><abajo><alt+l><tab><tab> <tab><tab><tab> <tab> <tab><tab> <tab><tab><tab> <foto permisos-entrada><tab><tab><tab><intro><alt+h><foto permisos-propios><mayús+tab><mayús+tab><mayús+tab><mayús+tab><mayús+tab><ctrl+a>system<intro><alt+f4>",
+            "<esperar 5000><alt+d>HKLM/SOFTWARE/mi-os-permissions/window<intro><esperar 2000><alt+e>p<esperar 2000><foto permisos-clave><alt+g>Everyone<alt+t><tab><tab><intro><alt+g>Users<tab><abajo><tab><tab> <tab><tab><tab> <tab> <tab><tab> <tab><tab><tab> <foto permisos-entrada><tab><tab><tab><intro><esperar 1000><alt+h><esperar 1000><foto permisos-propios><mayús+tab><mayús+tab><mayús+tab><mayús+tab><mayús+tab><ctrl+a>system<intro><alt+f4>",
         )],
         expected: &["key permissions window: 0 wrong", PROGRAMS_DONE],
     },
