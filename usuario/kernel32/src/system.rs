@@ -3,7 +3,7 @@
 use crate::processes::{ask_process, ask_system};
 use crate::text::{copy_text, wide};
 use crate::thread::teb;
-use crate::{Bool, FALSE, SetLastError, TRUE, error, fail};
+use crate::{Bool, TRUE, error, fail};
 use alloc::string::String;
 use alloc::vec::Vec;
 use comun::nt::{
@@ -480,21 +480,6 @@ pub unsafe extern "system" fn FormatMessageA(
             give(text.as_bytes(), flags, buffer, size)
         })
     }
-}
-
-/// A function that exists but does nothing: it only reports that it is not supported.
-macro_rules! unsupported {
-    ($($name:ident($($kind:ty),*) -> $result:ty = $value:expr;)*) => { $(
-        #[unsafe(no_mangle)]
-        pub extern "system" fn $name($(_: $kind),*) -> $result {
-            SetLastError(error::NOT_SUPPORTED);
-            $value
-        }
-    )* };
-}
-
-unsupported! {
-    CreateHardLinkW(u64, u64, u64) -> Bool = FALSE;
 }
 
 /// Records in `mask` which operator each part of the version is to be compared with: three bits per

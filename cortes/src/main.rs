@@ -6,6 +6,7 @@
 extern crate alloc;
 
 mod disk;
+mod shapes;
 
 /// The same as it sees in the kernel.
 mod time {
@@ -42,11 +43,18 @@ mod fs {
     #[path = "../../../kernel/src/fs/journal.rs"]
     #[allow(dead_code)]
     mod journal;
+    #[path = "../../../kernel/src/fs/ntfs/mod.rs"]
+    #[allow(dead_code)]
+    pub mod ntfs;
+    #[path = "../../../kernel/src/fs/volume.rs"]
+    #[allow(dead_code)]
+    pub mod volume;
 }
 
 use comun::nt::Status;
 use disk::{Disk, Event, Image};
-use fs::fat::{self, ARCHIVE, DIRECTORY, Entry, Volume};
+use fs::fat::{ARCHIVE, DIRECTORY, Entry};
+use fs::volume::{Format, Volume, permission};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::process::ExitCode;
@@ -97,8 +105,8 @@ struct Simulation {
 }
 
 /// A blank disk that may be formatted.
-fn blank(sectors: u32) -> Image {
-    Image::from([(0, fat::permission(sectors))])
+fn blank(sectors: u32, format: Format) -> Image {
+    Image::from([(0, permission(sectors, format))])
 }
 
 fn failed(what: &str) -> impl Fn(Status) -> Failure {
@@ -170,8 +178,8 @@ fn agrees(found: &BTreeMap<String, Option<Vec<u8>>>, at: &Tree, later: &[Tree]) 
 }
 
 impl Simulation {
-    fn new(sectors: u32, seed: u64, spacing: usize) -> Result<Self, Failure> {
-        let (disk, events) = Disk::new(sectors, blank(sectors));
+    fn new(sectors: u32, format: Format, seed: u64, spacing: usize) -> Result<Self, Failure> {
+        let (disk, events) = Disk::new(sectors, blank(sectors, format));
         let volume = Volume::mount(disk).map_err(failed("al dar formato"))?;
         let mut simulation = Self {
             volume,
@@ -480,17 +488,17 @@ impl Simulation {
 }
 
 /// Random operations on small files.
-fn random_operations(seed: u64) -> Result<usize, Failure> {
-    let mut simulation = Simulation::new(SMALL_DISK, seed, 24)?;
+fn random_operations(format: Format, seed: u64) -> Result<usize, Failure> {
+    let mut simulation = Simulation::new(SMALL_DISK, format, seed, 24)?;
     for step in 0..STEPS {
         let result = simulation.step();
-        result.map_err(|e| format!("semilla {seed}, paso {step}: {e}"))?;
+        result.map_err(|e| format!("{format:?}, semilla {seed}, paso {step}: {e}"))?;
     }
     // What there is without cuts also has to be what is expected.
     let found = read_tree(&mut simulation.volume)?;
     if !agrees(&found, simulation.tree(), &[]) {
         return Err(format!(
-            "semilla {seed}: sin cortes tampoco sale lo esperado"
+            "{format:?}, semilla {seed}: sin cortes tampoco sale lo esperado"
         ));
     }
     Ok(simulation.cuts)
@@ -498,10 +506,10 @@ fn random_operations(seed: u64) -> Result<usize, Failure> {
 
 /// A file so large that its changes do not fit in the journal at once. Along the way it may end up
 /// shorter, but the disk has to remain healthy.
-fn large_file() -> Result<usize, Failure> {
+fn large_file(format: Format) -> Result<usize, Failure> {
     const SIZE: u64 = 100 << 20;
     let sectors = LARGE_DISK;
-    let (disk, events) = Disk::new(sectors, blank(sectors));
+    let (disk, events) = Disk::new(sectors, blank(sectors, format));
     let mut volume = Volume::mount(disk).map_err(failed("al dar formato"))?;
     let mut image = Image::new();
     let mut cuts = 0;
@@ -602,7 +610,7 @@ fn other_disks() -> Result<usize, Failure> {
         place[12..].copy_from_slice(&length.to_le_bytes());
     };
     // One of ours, with room behind for the partition of someone else.
-    let (disk, events) = Disk::new(SMALL_DISK, blank(SMALL_DISK));
+    let (disk, events) = Disk::new(SMALL_DISK, blank(SMALL_DISK, Format::Fat32));
     let mut volume = Volume::mount(disk).map_err(failed("al dar formato"))?;
     volume.finish().map_err(failed("al dar formato"))?;
     let mut ours = Image::new();
@@ -617,7 +625,7 @@ fn other_disks() -> Result<usize, Failure> {
         image
     };
     let data = [0x5A; disk::SECTOR];
-    let mut large = fat::permission(sectors + 1);
+    let mut large = permission(sectors + 1, Format::Fat32);
     let others = [
         ("vacío", Image::new()),
         (
@@ -626,7 +634,7 @@ fn other_disks() -> Result<usize, Failure> {
         ),
         ("con el permiso de otro", Image::from([(0, large)])),
         ("con algo tras el permiso", {
-            large = fat::permission(sectors);
+            large = permission(sectors, Format::Fat32);
             large[511] = 1;
             Image::from([(0, large)])
         }),
@@ -710,17 +718,43 @@ fn other_disks() -> Result<usize, Failure> {
 }
 
 fn main() -> ExitCode {
-    let mut workers: Vec<thread::JoinHandle<Result<usize, Failure>>> = (0..WORKERS)
-        .map(|worker| {
+    // `--save FILE` leaves an NTFS image for another system to read, and `--read FILE [NEW]` reads that
+    // of another one, and leaves in `NEW` what is left after some changes.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let result = match args[..] {
+        [] => return simulate(),
+        ["--save", path] => shapes::save(path),
+        ["--read", path] => shapes::read(path, None),
+        ["--read", path, new] => shapes::read(path, Some(new)),
+        _ => Err("solo se admite --save ARCHIVO y --read ARCHIVO [NUEVO]".into()),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn simulate() -> ExitCode {
+    let mut workers: Vec<thread::JoinHandle<Result<usize, Failure>>> = Vec::new();
+    for format in [Format::Ntfs, Format::Fat32] {
+        workers.extend((0..WORKERS).map(|worker| {
             thread::spawn(move || {
                 (0..SEEDS_PER_WORKER)
-                    .map(|i| random_operations(1 + worker + i * WORKERS))
+                    .map(|i| random_operations(format, 1 + worker + i * WORKERS))
                     .sum()
             })
-        })
-        .collect();
-    workers.push(thread::spawn(large_file));
+        }));
+        workers.push(thread::spawn(move || large_file(format)));
+        workers.push(thread::spawn(move || shapes::shapes(format)));
+    }
     workers.push(thread::spawn(other_disks));
+    workers.push(thread::spawn(shapes::larger_disk));
+    workers.push(thread::spawn(shapes::huge_file));
+    workers.push(thread::spawn(shapes::used_by_another));
     let mut cuts = 0;
     let mut failures = 0;
     for worker in workers {

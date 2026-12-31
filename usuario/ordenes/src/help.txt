@@ -249,7 +249,7 @@ MKLINK [[/D] | [/H] | [/J]] Link Target
 
           Creates a file symbolic link by default.
   /D      Creates a directory symbolic link.
-  /H      Creates a hard link. The disk of mi-os does not support them.
+  /H      Creates a hard link, which is another name of the same file.
   /J      Creates a directory junction.
   Link    The new name.
   Target  The path that the new link refers to.

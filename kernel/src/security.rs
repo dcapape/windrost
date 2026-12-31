@@ -3,8 +3,8 @@
 //! children inherit and which can only go down.
 //!
 //! Nobody changes anything that belongs to someone of a higher level: neither its processes, nor
-//! its named objects, nor its windows, nor the files. The disk is FAT and has no room for the level
-//! of each file, so it depends on the folder where it is (see `may_change`). Reading files is not
+//! its named objects, nor its windows, nor the files. The level of each file is not kept
+//! on the disk, so it depends on the folder where it is (see `may_change`). Reading files is not
 //! restricted, as in Windows.
 
 use crate::object::Object;
