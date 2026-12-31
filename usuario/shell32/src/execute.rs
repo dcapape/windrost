@@ -97,7 +97,7 @@ unsafe extern "system" {
 #[repr(C)]
 pub struct Information {
     size: u32,
-    mask: u32,
+    pub mask: u32,
     window: u64,
     pub verb: *const u16,
     pub file: *const u16,
@@ -111,13 +111,13 @@ pub struct Information {
     key: u64,
     hot_key: u32,
     icon: u64,
-    process: u64,
+    pub process: u64,
 }
 
 const _: () = assert!(size_of::<Information>() == 112);
 
 impl Information {
-    fn new(window: u64, show: i32) -> Self {
+    pub fn new(window: u64, show: i32) -> Self {
         Self {
             size: size_of::<Self>() as u32,
             mask: 0,

@@ -61,6 +61,7 @@ mod property_sheet;
 mod results;
 mod routes;
 mod scale;
+mod security_page;
 mod settings;
 mod sheet;
 mod shortcut;
