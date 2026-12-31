@@ -541,13 +541,21 @@ fn user_mode() {
     }
     drop(many);
     churn();
-    let before = (available_frames(), heap::stats().0);
+    let measure = || (available_frames(), heap::stats().0);
+    // The idle thread frees the last ones, and it may take a while to get its turn. What is really
+    // lost does not come back however long one waits.
+    scheduler::sleep_ms(500);
+    let before = measure();
     churn();
-    assert_eq!(
-        (available_frames(), heap::stats().0),
-        before,
-        "se pierde memoria por proceso"
-    );
+    let mut after = measure();
+    for _ in 0..100 {
+        if after == before {
+            break;
+        }
+        scheduler::sleep_ms(20);
+        after = measure();
+    }
+    assert_eq!(after, before, "se pierde memoria por proceso");
 }
 
 /// Several processes in a loop, each with a value in a general register and in an SSE one: if the
