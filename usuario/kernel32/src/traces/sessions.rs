@@ -4,6 +4,7 @@
 use super::*;
 use crate::services::to_ansi;
 use crate::text::{to_wide, wide};
+use comun::etl::Zone;
 use comun::trace::{Enable, Settings, TEXT, control, mode, question};
 
 const BAD_PATHNAME: u32 = 161;
@@ -207,7 +208,14 @@ unsafe fn start(handle: *mut u64, name: u64, target: *mut Properties, is_wide: b
     if file.is_empty() && new.mode & (mode::REAL_TIME | mode::BUFFERING) == 0 {
         return BAD_PATHNAME;
     }
-    let asked = native(&file).and_then(|file| Asked::new(settings_of(new), &name, &file));
+    let mut zone: Zone = [0; _];
+    // SAFETY: there is room for it.
+    unsafe { crate::zone::GetTimeZoneInformation((&raw mut zone).cast()) };
+    let settings = Settings {
+        zone: address(&zone),
+        ..settings_of(new)
+    };
+    let asked = native(&file).and_then(|file| Asked::new(settings, &name, &file));
     let mut asked = match asked {
         Ok(asked) => asked,
         Err(error) => return error,

@@ -235,8 +235,18 @@ A program can start a session, listen to others that register as providers, and 
 a file or while it arrives (`StartTraceW`, `EnableTraceEx2`, `ProcessTrace`…). What is different from
 Windows:
 
-- The files `.etl` have a format of their own, because that of Windows is not documented. The tools of
-  Windows do not read them, and those of Windows are not read here.
+- The files `.etl` have the format of Windows (`comun/src/etl.rs`): those of Windows are read here, also
+  the compressed ones and those of 32 bits, and those of windrost have the same structure. Microsoft only
+  documents a part of it, so the rest comes from public descriptions and from files made by a real
+  Windows. Six of those have been read inside windrost, and every event is the same as with another
+  reader. The ones that windrost writes have not been opened yet with the tools of Windows.
+- Files are written without compressing: `StartTraceW` with the mode for that gives
+  `ERROR_NOT_SUPPORTED`. Of the compressed ones, only those of XPRESS, which are those that Windows
+  writes, are read.
+- The events of the kernel whose class is not known here arrive with a `ProviderId` of zeros. The speed of
+  the processor in the header is 0.
+- Each processor fills its own blocks, as in Windows, so a circular file can lack events in the middle,
+  unless the session asks for `EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING`.
 - Private sessions do not exist, nor does the `Circular Kernel Context Logger`.
 - What each event has inside is told by `tdh`, in [its own section](#what-the-events-have-inside-tdh).
 - `NtTraceControl` only creates the identifier of an activity, and `NtTraceEvent` only takes the old

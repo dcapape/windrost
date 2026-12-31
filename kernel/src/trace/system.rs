@@ -181,7 +181,7 @@ fn note(source: u32, session: u32, (class, version, kind): (Guid, u8, u8), who: 
         time: time::uptime(),
     };
     let end = ring.data.len() + size;
-    ring.data.extend_from_slice(bytes_of(&noted));
+    ring.data.extend_from_slice(etl::bytes_of(&noted));
     ring.data.extend_from_slice(data);
     ring.data.resize(end, 0);
 }
@@ -339,11 +339,15 @@ pub fn collect() {
             let noted = unsafe { rest.as_ptr().cast::<Noted>().read_unaligned() };
             let (event, others) = rest.split_at(noted.size as usize);
             rest = others;
+            let is_of_nobody = (noted.who.process, noted.who.thread) == (0, 0);
+            let (process, thread) = match is_of_nobody {
+                true => (etl::NOBODY, etl::NOBODY),
+                false => (noted.who.process, noted.who.thread),
+            };
             let header = EventHeader {
-                size: size_of::<EventHeader>() as u16,
                 flags: header_flag::CLASSIC | header_flag::IS_64_BIT,
-                thread: noted.who.thread,
-                process: noted.who.process,
+                thread,
+                process,
                 time: noted.time,
                 provider: noted.class,
                 version: noted.version,
@@ -383,8 +387,15 @@ pub fn collect() {
                 if one.session == id || one.session == 0 && one.source & sources != 0 {
                     let mut header = one.header;
                     header.time += offset;
+                    let event = Emitted {
+                        header,
+                        processor: one.processor,
+                        extras: &[],
+                        data: &one.data,
+                    };
                     // Those that do not fit are already counted.
-                    _ = session.put(&header, one.processor, &[], &one.data, 0);
+                    let hook = etl::hook_of(&header.provider, header.opcode);
+                    _ = session.put(&event, 0, hook);
                 }
             }
         }

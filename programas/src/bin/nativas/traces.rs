@@ -103,6 +103,8 @@ const STOP: u32 = 1;
 const FLUSH: u32 = 3;
 const SEQUENTIAL: u32 = 1;
 const CIRCULAR: u32 = 2;
+/// The processors share the blocks: otherwise, in a circle, each one loses its own.
+const NO_PER_PROCESSOR: u32 = 0x1000_0000;
 const REAL_TIME: u32 = 0x100;
 const BUFFERING: u32 = 0x400;
 const INSTANCE_NOT_FOUND: u32 = 4201;
@@ -440,7 +442,7 @@ fn live(handle: u64) {
 fn circular(handle: u64) {
     const FILE: &str = r"C:\Pruebas\nativas.vueltas.etl";
     let mut session = 0_u64;
-    let mut settings = Session::new(CIRCULAR, FILE);
+    let mut settings = Session::new(CIRCULAR | NO_PER_PROCESSOR, FILE);
     settings.max_file = 1;
     unsafe {
         let name = w("nativas en círculo");
@@ -547,7 +549,8 @@ fn old_ones() {
         let message = number!(
             EtwTraceMessage,
             own,
-            2,
+            // Its class, when it was and who has sent it.
+            0x2A,
             at(&mut who),
             21,
             at(&mut a),
