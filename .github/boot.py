@@ -67,7 +67,7 @@ def main():
         "qemu-system-x86_64", "-M", "pc", "-smp", "2", "-m", str(options.memory),
         "-accel", "kvm" if fast else "tcg", "-cpu", "host" if fast else "max",
         "-display", "none", "-vga", "std", "-no-reboot", "-boot", "d",
-        "-cdrom", str(options.iso), "-serial", f"file:{log}",
+        "-serial", f"file:{log}",
         "-monitor", f"unix:{monitor},server,nowait",
         "-netdev", "user,id=network", "-device", "e1000,netdev=network",
     ]
@@ -76,6 +76,12 @@ def main():
         variables.write_bytes(pathlib.Path(FIRMWARE_VARIABLES).read_bytes())
         command += ["-drive", f"if=pflash,format=raw,readonly=on,file={FIRMWARE}",
                     "-drive", f"if=pflash,format=raw,file={variables}"]
+        # The firmware reads a DVD on IDE word by word, and with KVM each one stops the machine: the
+        # whole image takes from five minutes to more than ten. On SATA it reads with DMA.
+        command += ["-device", "ahci,id=sata", "-device", "ide-cd,bus=sata.0,drive=dvd,bootindex=0",
+                    "-drive", f"file={options.iso},format=raw,media=cdrom,readonly=on,if=none,id=dvd"]
+    else:
+        command += ["-cdrom", str(options.iso)]
     orders = [(options.enter, "sendkey ret")] if options.enter else []
     if options.hubs:
         for device in ("qemu-xhci", "usb-hub,id=hub,port=1", "usb-kbd,port=1.1",
