@@ -253,6 +253,7 @@ unsafe extern "system" {
         signaled: u8,
     ) -> Status;
     pub fn NtSetEvent(event: u64, before: *mut u32) -> Status;
+    pub fn NtCompareObjects(one: u64, another: u64) -> Status;
     pub fn NtResetEvent(event: u64, before: *mut u32) -> Status;
     pub fn NtCreateMutant(
         mutant: *mut u64,

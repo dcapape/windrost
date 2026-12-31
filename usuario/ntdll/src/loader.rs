@@ -298,10 +298,23 @@ fn module_at(address: u64) -> Option<&'static Module> {
 
 /// A function of `kernel32`, which is always loaded, or zero.
 pub fn from_kernel32(name: &CStr) -> u64 {
-    let library: Vec<u16> = "kernel32.dll".encode_utf16().collect();
+    from_loaded("kernel32.dll", name)
+}
+
+/// A function of a DLL that may not be loaded: then, zero.
+pub fn from_loaded(library: &str, name: &CStr) -> u64 {
+    let library: Vec<u16> = library.encode_utf16().collect();
     let module = find_module(&library);
     let found = module.map(|module| resolve(module.base, Symbol::Name(name), &mut Vec::new()));
     found.and_then(Result::ok).unwrap_or(0)
+}
+
+/// Where each module is, how much it takes up and what it is called.
+pub fn each_module(mut visit: impl FnMut(u64, u32, &[u16])) {
+    let modules = MODULES.lock().clone();
+    for module in modules {
+        visit(module.base, module.size, path::units(&module.full_name));
+    }
 }
 
 /// Real name of the DLLs that on Windows are just another name for a system one.

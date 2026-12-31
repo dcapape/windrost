@@ -21,92 +21,164 @@ unsafe extern "system" {
     fn CloseHandle(handle: u64) -> i32;
     fn GetCurrentThreadId() -> u32;
     fn GetExitCodeThread(thread: u64, code: *mut u32) -> i32;
+    fn CreateFileW(
+        name: *const u16,
+        access: u32,
+        share: u32,
+        security: u64,
+        disposition: u32,
+        flags: u32,
+        template: u64,
+    ) -> u64;
+    fn ReadFile(file: u64, data: *mut u8, size: u32, read: *mut u32, operation: *mut u64) -> i32;
     fn ExitProcess(code: u32) -> !;
 }
 
 /// Those that are only in the lists of exports: other DLLs of Windows use them, and many programs.
 const UNPUBLISHED: &str = "
-    DbgPrint DbgUserBreakPoint EtwEventActivityIdControl EtwEventProviderEnabled EtwEventWriteEx
-    EtwEventWriteString EtwGetTraceEnableFlags EtwGetTraceEnableLevel EtwGetTraceLoggerHandle
-    EtwLogTraceEvent EtwRegisterTraceGuidsA EtwRegisterTraceGuidsW EtwUnregisterTraceGuids
-    LdrAccessResource LdrAddRefDll LdrEnumerateLoadedModules LdrFindEntryForAddress
-    LdrFindResource_U LdrGetDllFullName LdrGetDllHandleEx LdrProcessRelocationBlock
-    LdrRegisterDllNotification LdrResolveDelayLoadedAPI LdrSetDefaultDllDirectories LdrUnloadDll
-    LdrUnregisterDllNotification NtAddAtom NtAlertMultipleThreadByThreadId NtAlertResumeThread
-    NtAlertThreadByThreadId NtContinueEx NtCreateDebugObject NtCreateLowBoxToken NtCreatePort
-    NtDebugActiveProcess NtDebugContinue NtDeleteAtom NtFindAtom NtFlushInstructionCache
-    NtFlushProcessWriteBuffers NtGetCurrentProcessorNumber NtGetTickCount NtGetWriteWatch
-    NtLoadKey NtLoadKey2 NtLoadKeyEx NtMakePermanentObject NtMapViewOfSectionEx NtPulseEvent
-    NtQueryDefaultLocale NtQueryDefaultUILanguage NtQueryInstallUILanguage NtQueueApcThreadEx
-    NtQueueApcThreadEx2 NtReadFileScatter NtRemoveIoCompletion NtRemoveProcessDebug NtReplaceKey
-    NtResetWriteWatch NtSetContextThread NtSetDebugFilterState NtSetInformationDebugObject
-    NtSetInformationObject NtSetLdtEntries NtSetSystemInformation NtSetThreadExecutionState
-    NtSignalAndWaitForSingleObject NtSystemDebugControl NtUnloadKey NtUnmapViewOfSectionEx
-    NtWaitForAlertByThreadId NtWaitForDebugEvent NtWriteFileGather RtlAcquireResourceExclusive
-    RtlAcquireResourceShared RtlActivateActivationContext RtlActivateActivationContextEx
-    RtlAddAccessAllowedObjectAce RtlAddAccessDeniedObjectAce RtlAddAtomToAtomTable
-    RtlAddAuditAccessAce RtlAddAuditAccessAceEx RtlAddAuditAccessObjectAce RtlAddMandatoryAce
-    RtlAddRefActivationContext RtlAddressInSectionTable RtlAllocateHandle
-    RtlAnsiCharToUnicodeChar RtlAreAllAccessesGranted RtlAreAnyAccessesGranted RtlBarrier
-    RtlCompactHeap RtlComputeCrc32 RtlConvertExclusiveToShared RtlConvertSharedToExclusive
-    RtlCopyContext RtlCopyLuidAndAttributesArray RtlCopyMemory RtlCopyMemoryNonTemporal
-    RtlCopySecurityDescriptor RtlCreateActivationContext RtlCreateAtomTable RtlCreateEnvironment
-    RtlCreateTimer RtlCreateTimerQueue RtlCreateUserThread RtlDeactivateActivationContext
-    RtlDecodePointer RtlDecodeSystemPointer RtlDeleteAtomFromAtomTable RtlDeleteBarrier
-    RtlDeleteResource RtlDeleteSecurityObject RtlDeleteTimer RtlDeleteTimerQueueEx
-    RtlDeregisterWait RtlDeregisterWaitEx RtlDeriveCapabilitySidsFromName RtlDestroyAtomTable
-    RtlDestroyEnvironment RtlDestroyHandleTable RtlDetermineDosPathNameType_U
+    AlpcGetHeaderSize AlpcGetMessageAttribute AlpcInitializeMessageAttribute
+    CsrAllocateCaptureBuffer CsrAllocateCapturePointer CsrAllocateMessagePointer
+    CsrCaptureMessageBuffer CsrCaptureMessageString CsrCaptureTimeout CsrClientCallServer
+    CsrClientConnectToServer CsrClientMaxMessage CsrClientSendMessage CsrClientThreadConnect
+    CsrFreeCaptureBuffer CsrIdentifyAlertableThread CsrNewThread CsrProbeForRead CsrProbeForWrite
+    CsrSetPriorityClass CsrpProcessCallbackRequest DbgPrint DbgUiConnectToDbg DbgUiContinue
+    DbgUiConvertStateChangeStructure DbgUiDebugActiveProcess DbgUiGetThreadDebugObject
+    DbgUiIssueRemoteBreakin DbgUiRemoteBreakin DbgUiSetThreadDebugObject DbgUiStopDebugging
+    DbgUiWaitStateChange DbgUserBreakPoint EtwEventActivityIdControl EtwEventProviderEnabled
+    EtwEventWriteEx EtwEventWriteString EtwGetTraceEnableFlags EtwGetTraceEnableLevel
+    EtwGetTraceLoggerHandle EtwLogTraceEvent EtwRegisterTraceGuidsA EtwRegisterTraceGuidsW
+    EtwTraceMessageVa EtwUnregisterTraceGuids KiRaiseUserExceptionDispatcher KiUserApcDispatcher
+    KiUserCallbackDispatcher LdrAccessResource LdrAddRefDll LdrEnumResources
+    LdrEnumerateLoadedModules LdrFindEntryForAddress LdrFindResourceDirectory_U LdrFindResource_U
+    LdrFlushAlternateResourceModules LdrGetDllFullName LdrGetDllHandleEx LdrGetDllPath
+    LdrInitShimEngineDynamic LdrLoadAlternateResourceModule LdrProcessRelocationBlock
+    LdrQueryImageFileExecutionOptions LdrQueryProcessModuleInformation LdrRegisterDllNotification
+    LdrResolveDelayLoadedAPI LdrSetAppCompatDllRedirectionCallback LdrSetDefaultDllDirectories
+    LdrSetDllManifestProber LdrShutdownProcess LdrShutdownThread LdrSystemDllInitBlock
+    LdrUnloadAlternateResourceModule LdrUnloadDll LdrUnregisterDllNotification
+    LdrVerifyImageMatchesChecksum NtAcceptConnectPort NtAddAtom NtAlertMultipleThreadByThreadId
+    NtAlertResumeThread NtAlertThread NtAlertThreadByThreadId NtAllocateUuids NtApphelpCacheControl
+    NtAreMappedFilesTheSame NtCallbackReturn NtCompareObjects NtCompareTokens NtCompleteConnectPort
+    NtContinueEx NtConvertBetweenAuxiliaryCounterAndPerformanceCounter NtCreateDebugObject
+    NtCreateKeyedEvent NtCreateLowBoxToken NtCreateMailslotFile NtCreatePort NtCreateProcessEx
+    NtCreateThread NtCreateUserProcess NtDebugActiveProcess NtDebugContinue NtDeleteAtom NtFindAtom
+    NtFlushInstructionCache NtFlushProcessWriteBuffers NtGetCurrentProcessorNumber
+    NtGetNlsSectionPtr NtGetTickCount NtGetWriteWatch NtImpersonateClientOfPort NtInitializeNlsFiles
+    NtInitiatePowerAction NtListenPort NtLoadKey NtLoadKey2 NtLoadKeyEx NtMakePermanentObject
+    NtMapUserPhysicalPagesScatter NtMapViewOfSectionEx NtOpenIoCompletion NtOpenJobObject
+    NtOpenKeyedEvent NtOpenPrivateNamespace NtPulseEvent NtQueryDefaultLocale
+    NtQueryDefaultUILanguage NtQueryInformationAtom NtQueryInstallUILanguage NtQueryIoCompletion
+    NtQueryLicenseValue NtQuerySystemEnvironmentValue NtQuerySystemEnvironmentValueEx
+    NtQuerySystemInformationEx NtQueueApcThreadEx NtQueueApcThreadEx2 NtRaiseHardError
+    NtReadFileScatter NtReadRequestData NtRegisterThreadTerminatePort NtReleaseKeyedEvent
+    NtRemoveIoCompletion NtRemoveProcessDebug NtReplaceKey NtReplyPort NtReplyWaitReceivePort
+    NtReplyWaitReceivePortEx NtRequestWaitReplyPort NtResetWriteWatch NtSetContextThread
+    NtSetDebugFilterState NtSetDefaultLocale NtSetDefaultUILanguage NtSetEventBoostPriority
+    NtSetInformationDebugObject NtSetInformationObject NtSetIntervalProfile NtSetLdtEntries
+    NtSetSystemInformation NtSetThreadExecutionState NtSignalAndWaitForSingleObject
+    NtSystemDebugControl NtTraceControl NtTraceEvent NtUnloadKey NtUnmapViewOfSectionEx
+    NtWaitForAlertByThreadId NtWaitForDebugEvent NtWaitForKeyedEvent NtWaitForMultipleObjects32
+    NtWorkerFactoryWorkerReady NtWriteFileGather NtWriteRequestData NtdllDefWindowProc_A
+    NtdllDefWindowProc_W NtdllDialogWndProc_A NtdllDialogWndProc_W RtlAbortRXact
+    RtlAcquireResourceExclusive RtlAcquireResourceShared RtlActivateActivationContext
+    RtlActivateActivationContextEx RtlAddAccessAllowedObjectAce RtlAddAccessDeniedObjectAce
+    RtlAddActionToRXact RtlAddAtomToAtomTable RtlAddAttributeActionToRXact RtlAddAuditAccessAce
+    RtlAddAuditAccessAceEx RtlAddAuditAccessObjectAce RtlAddMandatoryAce RtlAddProcessTrustLabelAce
+    RtlAddRefActivationContext RtlAddressInSectionTable RtlAllocateHandle RtlAnsiCharToUnicodeChar
+    RtlApplyRXact RtlApplyRXactNoFlush RtlAreAllAccessesGranted RtlAreAnyAccessesGranted RtlBarrier
+    RtlClosePropertySet RtlCompactHeap RtlComputeCrc32 RtlConsoleMultiByteToUnicodeN
+    RtlConvertExclusiveToShared RtlConvertSharedToExclusive RtlConvertToAutoInheritSecurityObject
+    RtlConvertUiListToApiList RtlCopyContext RtlCopyExtendedContext RtlCopyLuidAndAttributesArray
+    RtlCopyMemory RtlCopyMemoryNonTemporal RtlCopySecurityDescriptor RtlCopySidAndAttributesArray
+    RtlCreateActivationContext RtlCreateAndSetSD RtlCreateAtomTable RtlCreateEnvironment
+    RtlCreateProcessParameters RtlCreateProcessParametersEx RtlCreatePropertySet RtlCreateTagHeap
+    RtlCreateTimer RtlCreateTimerQueue RtlCreateUserProcess RtlCreateUserSecurityObject
+    RtlCreateUserStack RtlCreateUserThread RtlCutoverTimeToSystemTime RtlDeNormalizeProcessParams
+    RtlDeactivateActivationContext RtlDebugPrintTimes RtlDecodePointer RtlDecodeSystemPointer
+    RtlDefaultNpAcl RtlDeleteAtomFromAtomTable RtlDeleteBarrier RtlDeleteOwnersRanges RtlDeleteRange
+    RtlDeleteResource RtlDeleteSecurityObject RtlDeleteTimer RtlDeleteTimerQueueEx RtlDeregisterWait
+    RtlDeregisterWaitEx RtlDeriveCapabilitySidsFromName RtlDestroyAtomTable RtlDestroyEnvironment
+    RtlDestroyHandleTable RtlDestroyProcessParameters RtlDetermineDosPathNameType_U
     RtlDoesFileExists_U RtlDosPathNameToRelativeNtPathName_U
-    RtlDosPathNameToRelativeNtPathName_U_WithStatus RtlDosSearchPath_U RtlEmptyAtomTable
-    RtlEncodePointer RtlEncodeSystemPointer RtlEqualComputerName RtlEqualDomainName RtlEqualLuid
-    RtlEraseUnicodeString RtlExpandEnvironmentStrings RtlExpandEnvironmentStrings_U
-    RtlFillMemoryUlong RtlFindCharInUnicodeString RtlFindExportedRoutineByName RtlFreeHandle
-    RtlGetActiveActivationContext RtlGetCurrentProcessorNumberEx RtlGetFrame
-    RtlGetLongestNtPathLength RtlGetNtGlobalFlags RtlGetProcessHeaps
-    RtlGetProcessPreferredUILanguages RtlGetSystemPreferredUILanguages RtlGetSystemTimePrecise
-    RtlGetThreadErrorMode RtlGetThreadPreferredUILanguages RtlGetUserPreferredUILanguages
-    RtlImageDirectoryEntryToData RtlImageNtHeader RtlImageRvaToSection RtlImageRvaToVa
-    RtlImpersonateSelf RtlInitBarrier RtlInitializeCriticalSectionEx RtlInitializeHandleTable
-    RtlInitializeResource RtlIntegerToChar RtlInterlockedPushListSList
-    RtlIsCriticalSectionLocked RtlIsCriticalSectionLockedByThread RtlIsCurrentProcess
-    RtlIsCurrentThread RtlIsProcessorFeaturePresent RtlIsTextUnicode RtlIsValidHandle
-    RtlIsValidIndexHandle RtlIsValidLocaleName RtlLargeIntegerToChar RtlLcidToLocaleName
-    RtlLocaleNameToLcid RtlLockHeap RtlLookupAtomInAtomTable RtlLookupFunctionTable
-    RtlMakeSelfRelativeSD RtlMoveMemory RtlNewSecurityObject RtlNewSecurityObjectEx
-    RtlNewSecurityObjectWithMultipleInheritance RtlOpenCurrentUser RtlPinAtomInAtomTable
-    RtlPopFrame RtlPushFrame RtlQueryActivationContextApplicationSettings
-    RtlQueryAtomInAtomTable RtlQueryDynamicTimeZoneInformation RtlQueryEnvironmentVariable
-    RtlQueryEnvironmentVariable_U RtlQueryHeapInformation RtlQueryInformationAcl
-    RtlQueryInformationActivationContext RtlQueryPerformanceCounter RtlQueryPerformanceFrequency
-    RtlQuerySecurityObject RtlQueryTimeZoneInformation RtlQueryUnbiasedInterruptTime
-    RtlQueueWorkItem RtlRegisterWait RtlReleaseRelativeName RtlReleaseResource
-    RtlRestoreLastWin32Error RtlSetCriticalSectionSpinCount RtlSetCurrentEnvironment
-    RtlSetEnvironmentVariable RtlSetHeapInformation RtlSetInformationAcl
-    RtlSetIoCompletionCallback RtlSetLastWin32ErrorAndNtStatusFromNtStatus
-    RtlSetProcessPreferredUILanguages RtlSetSecurityObject RtlSetThreadErrorMode
-    RtlSetThreadPreferredUILanguages RtlSetTimeZoneInformation RtlSystemTimeToLocalTime
-    RtlUnlockHeap RtlUpdateTimer RtlValidateHeap RtlWow64EnableFsRedirection
-    RtlWow64EnableFsRedirectionEx RtlWow64GetCurrentMachine RtlWow64GetProcessMachines
-    RtlWow64IsWowGuestMachineSupported RtlZeroMemory TpAllocCleanupGroup TpAllocPool
-    TpAllocTimer TpAllocWait TpAllocWork TpCallbackLeaveCriticalSectionOnCompletion
-    TpCallbackMayRunLong TpCallbackReleaseMutexOnCompletion
-    TpCallbackReleaseSemaphoreOnCompletion TpCallbackSetEventOnCompletion
-    TpCallbackUnloadDllOnCompletion TpDisassociateCallback TpIsTimerSet TpPostWork
-    TpReleaseCleanupGroup TpReleaseCleanupGroupMembers TpReleasePool TpReleaseTimer
-    TpReleaseWait TpReleaseWork TpSetPoolMaxThreads TpSetPoolMinThreads TpSetTimer TpSetTimerEx
-    TpSetWait TpSimpleTryPost TpWaitForTimer TpWaitForWait TpWaitForWork WinSqmEndSession
-    WinSqmIncrementDWORD WinSqmSetIfMaxDWORD WinSqmStartSession ZwAddAtom
-    ZwAlertMultipleThreadByThreadId ZwAlertResumeThread ZwAlertThreadByThreadId ZwContinueEx
-    ZwCreateDebugObject ZwCreateLowBoxToken ZwCreatePort ZwDebugActiveProcess ZwDebugContinue
-    ZwDeleteAtom ZwFindAtom ZwFlushInstructionCache ZwFlushProcessWriteBuffers
-    ZwGetCurrentProcessorNumber ZwGetTickCount ZwGetWriteWatch ZwLoadKey ZwLoadKey2 ZwLoadKeyEx
-    ZwMakePermanentObject ZwMapViewOfSectionEx ZwPulseEvent ZwQueryDefaultLocale
-    ZwQueryDefaultUILanguage ZwQueryInstallUILanguage ZwQueueApcThreadEx ZwQueueApcThreadEx2
-    ZwReadFileScatter ZwRemoveIoCompletion ZwRemoveProcessDebug ZwReplaceKey ZwResetWriteWatch
-    ZwSetContextThread ZwSetDebugFilterState ZwSetInformationDebugObject ZwSetInformationObject
-    ZwSetLdtEntries ZwSetSystemInformation ZwSetThreadExecutionState
-    ZwSignalAndWaitForSingleObject ZwSystemDebugControl ZwUnloadKey ZwUnmapViewOfSectionEx
-    ZwWaitForAlertByThreadId ZwWaitForDebugEvent ZwWriteFileGather
+    RtlDosPathNameToRelativeNtPathName_U_WithStatus RtlDosSearchPath_U RtlDumpResource
+    RtlEmptyAtomTable RtlEncodePointer RtlEncodeSystemPointer RtlEnumProcessHeaps
+    RtlEnumerateProperties RtlEqualComputerName RtlEqualDomainName RtlEqualLuid
+    RtlEraseUnicodeString RtlExpandEnvironmentStrings RtlExpandEnvironmentStrings_U RtlExtendHeap
+    RtlFillMemoryUlong RtlFinalReleaseOutOfProcessMemoryStream RtlFindActivationContextSectionGuid
+    RtlFindActivationContextSectionString RtlFindCharInUnicodeString RtlFindExportedRoutineByName
+    RtlFindMessage RtlFindRange RtlFlushPropertySet RtlFormatMessage RtlFormatMessageEx
+    RtlFreeActivationContextStack RtlFreeHandle RtlFreeThreadActivationContextStack RtlFreeUserStack
+    RtlGetActiveActivationContext RtlGetCurrentProcessorNumberEx RtlGetExePath
+    RtlGetExtendedContextLength RtlGetExtendedContextLength2 RtlGetExtendedFeaturesMask RtlGetFrame
+    RtlGetFullPathName_UEx RtlGetLocaleFileMappingAddress RtlGetLongestNtPathLength
+    RtlGetNativeSystemInformation RtlGetNtGlobalFlags RtlGetProcessHeaps
+    RtlGetProcessPreferredUILanguages RtlGetSearchPath RtlGetSystemPreferredUILanguages
+    RtlGetSystemTimePrecise RtlGetThreadErrorMode RtlGetThreadPreferredUILanguages
+    RtlGetUnloadEventTrace RtlGetUnloadEventTraceEx RtlGetUserInfoHeap
+    RtlGetUserPreferredUILanguages RtlGuidToPropertySetName RtlImageDirectoryEntryToData
+    RtlImageNtHeader RtlImageRvaToSection RtlImageRvaToVa RtlImpersonateSelf RtlInitBarrier
+    RtlInitNlsTables RtlInitializeContext RtlInitializeCriticalSectionEx
+    RtlInitializeExtendedContext RtlInitializeExtendedContext2 RtlInitializeHandleTable
+    RtlInitializeNtUserPfn RtlInitializeRXact RtlInitializeResource RtlIntegerToChar
+    RtlInterlockedPushListSList RtlIsActivationContextActive RtlIsCriticalSectionLocked
+    RtlIsCriticalSectionLockedByThread RtlIsCurrentProcess RtlIsCurrentThread RtlIsEcCode
+    RtlIsProcessorFeaturePresent RtlIsTextUnicode RtlIsValidHandle RtlIsValidIndexHandle
+    RtlIsValidLocaleName RtlLargeIntegerToChar RtlLcidToLocaleName RtlLocaleNameToLcid
+    RtlLocateExtendedFeature RtlLocateExtendedFeature2 RtlLocateLegacyContext RtlLockHeap
+    RtlLookupAtomInAtomTable RtlLookupFunctionTable RtlMakeSelfRelativeSD RtlMoveMemory
+    RtlNewInstanceSecurityObject RtlNewSecurityGrantedAccess RtlNewSecurityObject
+    RtlNewSecurityObjectEx RtlNewSecurityObjectWithMultipleInheritance RtlNormalizeProcessParams
+    RtlOpenCrossProcessEmulatorWorkConnection RtlOpenCurrentUser RtlPinAtomInAtomTable RtlPopFrame
+    RtlPropertySetNameToGuid RtlProtectHeap RtlPushFrame
+    RtlQueryActivationContextApplicationSettings RtlQueryAtomInAtomTable
+    RtlQueryDynamicTimeZoneInformation RtlQueryEnvironmentVariable RtlQueryEnvironmentVariable_U
+    RtlQueryHeapInformation RtlQueryInformationAcl RtlQueryInformationActivationContext
+    RtlQueryInterfaceMemoryStream RtlQueryPerformanceCounter RtlQueryPerformanceFrequency
+    RtlQueryProcessBackTraceInformation RtlQueryProcessHeapInformation
+    RtlQueryProcessLockInformation RtlQueryProperties RtlQueryPropertyNames RtlQueryPropertySet
+    RtlQuerySecurityObject RtlQueryTagHeap RtlQueryTimeZoneInformation RtlQueryUnbiasedInterruptTime
+    RtlQueueApcWow64Thread RtlQueueWorkItem RtlRbInsertNodeEx RtlRbRemoveNode RtlReadMemoryStream
+    RtlReadOutOfProcessMemoryStream RtlRegisterSecureMemoryCacheCallback RtlRegisterWait
+    RtlReleaseMemoryStream RtlReleasePath RtlReleaseRelativeName RtlReleaseResource RtlRemoteCall
+    RtlResetNtUserPfn RtlResetRtlTranslations RtlRestoreLastWin32Error RtlRetrieveNtUserPfn
+    RtlRevertMemoryStream RtlRunDecodeUnicodeString RtlRunEncodeUnicodeString
+    RtlSetCriticalSectionSpinCount RtlSetCurrentEnvironment RtlSetEnvironmentVariable
+    RtlSetExtendedFeaturesMask RtlSetHeapInformation RtlSetInformationAcl RtlSetIoCompletionCallback
+    RtlSetLastWin32ErrorAndNtStatusFromNtStatus RtlSetProcessPreferredUILanguages RtlSetProperties
+    RtlSetPropertyClassId RtlSetPropertyNames RtlSetPropertySetClassId RtlSetSearchPathMode
+    RtlSetSecurityObject RtlSetThreadErrorMode RtlSetThreadPreferredUILanguages
+    RtlSetTimeZoneInformation RtlSetUnicodeCallouts RtlSetUserFlagsHeap RtlSetUserValueHeap
+    RtlStartRXact RtlSystemTimeToLocalTime RtlUnlockHeap RtlUpdateTimer RtlUsageHeap RtlValidateHeap
+    RtlValidateProcessHeaps RtlVirtualUnwind2 RtlWalkHeap RtlWow64EnableFsRedirection
+    RtlWow64EnableFsRedirectionEx RtlWow64GetCpuAreaInfo RtlWow64GetCurrentCpuArea
+    RtlWow64GetCurrentMachine RtlWow64GetProcessMachines RtlWow64GetSharedInfoProcess
+    RtlWow64GetThreadContext RtlWow64GetThreadSelectorEntry RtlWow64IsWowGuestMachineSupported
+    RtlWow64PopAllCrossProcessWorkFromWorkList RtlWow64PopCrossProcessWorkFromFreeList
+    RtlWow64PushCrossProcessWorkOntoFreeList RtlWow64PushCrossProcessWorkOntoWorkList
+    RtlWow64RequestCrossProcessHeavyFlush RtlWow64SetThreadContext RtlWow64SuspendThread
+    RtlWriteMemoryStream RtlZeroHeap RtlZeroMemory RtlZombifyActivationContext RtlpNtCreateKey
+    RtlpNtEnumerateSubKey RtlpNtMakeTemporaryKey RtlpNtOpenKey RtlpNtQueryValueKey RtlpNtSetValueKey
+    RtlpQueryDefaultUILanguage RtlpUnWaitCriticalSection RtlpWaitForCriticalSection
+    TpAllocCleanupGroup TpAllocIoCompletion TpAllocPool TpAllocTimer TpAllocWait TpAllocWork
+    TpCallbackLeaveCriticalSectionOnCompletion TpCallbackMayRunLong
+    TpCallbackReleaseMutexOnCompletion TpCallbackReleaseSemaphoreOnCompletion
+    TpCallbackSetEventOnCompletion TpCallbackUnloadDllOnCompletion TpCancelAsyncIoOperation
+    TpDisassociateCallback TpIsTimerSet TpPostWork TpQueryPoolStackInformation TpReleaseCleanupGroup
+    TpReleaseCleanupGroupMembers TpReleaseIoCompletion TpReleasePool TpReleaseTimer TpReleaseWait
+    TpReleaseWork TpSetPoolMaxThreads TpSetPoolMinThreads TpSetPoolStackInformation TpSetTimer
+    TpSetTimerEx TpSetWait TpSimpleTryPost TpStartAsyncIoOperation TpWaitForIoCompletion
+    TpWaitForTimer TpWaitForWait TpWaitForWork WinSqmEndSession WinSqmIncrementDWORD
+    WinSqmSetIfMaxDWORD WinSqmStartSession ZwAddAtom ZwAlertMultipleThreadByThreadId
+    ZwAlertResumeThread ZwAlertThreadByThreadId ZwContinueEx ZwCreateDebugObject ZwCreateLowBoxToken
+    ZwCreatePort ZwDebugActiveProcess ZwDebugContinue ZwDeleteAtom ZwFindAtom
+    ZwFlushInstructionCache ZwFlushProcessWriteBuffers ZwGetCurrentProcessorNumber ZwGetTickCount
+    ZwGetWriteWatch ZwLoadKey ZwLoadKey2 ZwLoadKeyEx ZwMakePermanentObject ZwMapViewOfSectionEx
+    ZwPulseEvent ZwQueryDefaultLocale ZwQueryDefaultUILanguage ZwQueryInstallUILanguage
+    ZwQueueApcThreadEx ZwQueueApcThreadEx2 ZwReadFileScatter ZwRemoveIoCompletion
+    ZwRemoveProcessDebug ZwReplaceKey ZwResetWriteWatch ZwSetContextThread ZwSetDebugFilterState
+    ZwSetInformationDebugObject ZwSetInformationObject ZwSetLdtEntries ZwSetSystemInformation
+    ZwSetThreadExecutionState ZwSignalAndWaitForSingleObject ZwSystemDebugControl ZwUnloadKey
+    ZwUnmapViewOfSectionEx ZwWaitForAlertByThreadId ZwWaitForDebugEvent ZwWriteFileGather
 ";
 
 /// Those that Microsoft publishes, even if they are not called here.
@@ -252,6 +324,8 @@ fn call(name: &str, arguments: &[u64]) -> u64 {
         u64,
         u64,
         u64,
+        u64,
+        u64,
     ) -> u64;
     let address = address(name);
     if address == 0 {
@@ -259,13 +333,13 @@ fn call(name: &str, arguments: &[u64]) -> u64 {
         WRONG.fetch_add(1, Relaxed);
         return u64::MAX;
     }
-    let mut a = [0; 12];
+    let mut a = [0; 14];
     a[..arguments.len()].copy_from_slice(arguments);
     // SAFETY: each test passes what the function asks for.
     unsafe {
         let function: Any = core::mem::transmute(address);
         function(
-            a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11],
+            a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11], a[12], a[13],
         )
     }
 }
@@ -2098,8 +2172,941 @@ fn registry() {
     check!(number!(RtlCheckRegistryKey, USER, path), NOT_FOUND);
 }
 
+/// Another copy of this program is only started to be looked at.
+const CHILD: u32 = 55;
+
+fn processes() {
+    const SUSPENDED: u64 = 1;
+    const NAME: &str = r"C:\Pruebas\nativas.exe";
+    let (mut units, mut line_units) = ([0; 40], [0; 40]);
+    let mut image = wide(&mut units, r"\??\C:\Pruebas\nativas.exe");
+    let mut line = wide(&mut line_units, "nativas.exe hija");
+    let (mut folder_units, mut title_units) = ([0; 20], [0; 20]);
+    // Without its final bar.
+    let mut folder = wide(&mut folder_units, r"C:\Pruebas");
+    let mut title = wide(&mut title_units, "título");
+    let mut list = w("A=1\0B=dos\0");
+    let image_at = at(&mut image);
+    let mut create = |name, flags: u64| {
+        let mut parameters = 0_u64;
+        let arguments = [
+            at(&mut parameters),
+            image_at,
+            0,
+            at(&mut folder),
+            at(&mut line),
+            at(&mut list),
+            at(&mut title),
+            0,
+            0,
+            0,
+            flags,
+        ];
+        check!(call(name, &arguments) as u32, 0);
+        parameters
+    };
+    // SAFETY: they are those that have just been created, and the texts are after them.
+    let read = |parameters: u64, offset: u64| unsafe { *((parameters + offset) as *const u64) };
+    let text = |parameters: u64, offset: u64| Str {
+        length: read(parameters, offset) as u16,
+        room: 0,
+        buffer: read(parameters, offset + 8),
+    };
+    let first = create("RtlCreateProcessParameters", 0);
+    check!(read(first, 8) as u32, 0);
+    check!(read(first, 0x78) < 0x1_0000, true);
+    check!(call!(RtlNormalizeProcessParams, first), first);
+    check!(read(first, 8) as u32, 1);
+    check!(text(first, 0x70).is("nativas.exe hija"), true);
+    check!(text(first, 0x38).is(r"C:\Pruebas"), true);
+    check!(text(first, 0xB0).is("título"), true);
+    check!(text(first, 0x60).is(r"\??\C:\Pruebas\nativas.exe"), true);
+    // "A=1", "B=dos" and the end, in bytes.
+    check!(read(first, 0x3F0), 22);
+    let known = read(first, 0x78);
+    check!(call!(RtlDeNormalizeProcessParams, first), first);
+    check!(read(first, 0x78), known - first);
+
+    let mut created = [0_u64; 13];
+    check!(core::mem::size_of_val(&created), 104);
+    let place = at(&mut created);
+    let status = call(
+        "RtlCreateUserProcess",
+        &[image_at, 0x40, first, 0, 0, 0, 0, 0, 0, place],
+    );
+    check!(status as u32, 0);
+    check!(created[0] as u32, 104);
+    // 64-bit and for the console.
+    check!(
+        (created[9] as u32, created[11] as u32 & 0xFFFF),
+        (3, 0x8664)
+    );
+    check!(number!(NtCompareObjects, created[1], created[1]), 0);
+    check!(
+        number!(NtCompareObjects, created[1], created[2]),
+        0xC000_01AC
+    );
+    // It is still suspended. In mi-os a program cannot create threads in another one yet.
+    let stopped = number!(DbgUiIssueRemoteBreakin, created[1]);
+    check!(stopped == 0 || stopped == 0xC000_00BB, true);
+    check!(unsafe { WaitForSingleObject(created[1], 100) }, 0x102);
+    let mut code = 0_u32;
+    check!(number!(NtResumeThread, created[2], 0), 0);
+    // SAFETY: the handles are those of the program.
+    unsafe {
+        check!(WaitForSingleObject(created[1], 5000), 0);
+        GetExitCodeThread(created[2], &mut code);
+        CloseHandle(created[1]);
+        CloseHandle(created[2]);
+    }
+    check!(code, CHILD);
+    check!(number!(RtlDestroyProcessParameters, first), 0);
+
+    let second = create("RtlCreateProcessParametersEx", 1);
+    check!(text(second, 0x70).is("nativas.exe hija"), true);
+    let mut who = [0_u64; 2];
+    let mut attributes = [
+        72,
+        0x2_0005,
+        image.length as u64,
+        image.buffer,
+        0,
+        0x1_0003,
+        16,
+        at(&mut who),
+        0,
+    ];
+    let mut progress = [0_u64; 11];
+    progress[0] = 88;
+    let (mut process, mut thread) = (0_u64, 0_u64);
+    let mut start = |attributes: &mut [u64; 9], flags: u64| {
+        let arguments = [
+            at(&mut process),
+            at(&mut thread),
+            0x1F_FFFF,
+            0x1F_FFFF,
+            0,
+            0,
+            0,
+            flags,
+            second,
+            at(&mut progress),
+            at(attributes),
+        ];
+        call("NtCreateUserProcess", &arguments) as u32
+    };
+    check!(start(&mut attributes, SUSPENDED), 0);
+    attributes[5] = 0x77;
+    check!(start(&mut attributes, SUSPENDED), 0xC000_00BB);
+    check!(progress[1] as u32, 6);
+    check!(who[0] != 0 && who[1] != 0, true);
+    check!(number!(NtResumeThread, thread, 0), 0);
+    // SAFETY: the handles are those of the program.
+    unsafe {
+        check!(WaitForSingleObject(process, 5000), 0);
+        GetExitCodeThread(thread, &mut code);
+        CloseHandle(process);
+        CloseHandle(thread);
+    }
+    check!(code, CHILD);
+    check!(number!(RtlDestroyProcessParameters, second), 0);
+
+    let mut stack = [0_u64; 5];
+    check!(
+        number!(
+            RtlCreateUserStack,
+            0x4000,
+            0x4_0000,
+            0,
+            0x1000,
+            0x1_0000,
+            at(&mut stack)
+        ),
+        0
+    );
+    let [_, _, base, limit, allocation] = stack;
+    check!((base - allocation, limit - allocation), (0x10_0000, 0x1000));
+    // SAFETY: both ends can be written.
+    unsafe {
+        ((base - 8) as *mut u64).write_volatile(1);
+        (limit as *mut u64).write_volatile(1);
+    }
+    call!(RtlFreeUserStack, allocation);
+    let mut now = [0_u64; 6];
+    check!(
+        number!(
+            NtQueryVirtualMemory,
+            -1_i64,
+            allocation,
+            0,
+            at(&mut now),
+            48,
+            0
+        ),
+        0
+    );
+    check!(now[4] as u32, 0x1_0000);
+
+    let mut modules = [0_u64; 1024];
+    let mut needed = 0_u32;
+    let place = at(&mut modules);
+    check!(
+        number!(LdrQueryProcessModuleInformation, place, 8, at(&mut needed)),
+        0xC000_0004
+    );
+    let status = number!(
+        LdrQueryProcessModuleInformation,
+        place,
+        8192,
+        at(&mut needed)
+    );
+    check!(status, 0);
+    check!(needed as u64, 8 + (modules[0] & 0xFFFF_FFFF) * 0x128);
+    // SAFETY: the first one is the program.
+    let path = unsafe { core::slice::from_raw_parts((place + 8 + 0x28) as *const u8, NAME.len()) };
+    check!(path.eq_ignore_ascii_case(NAME.as_bytes()), true);
+    check!(modules[3], unsafe { GetModuleHandleW(core::ptr::null()) });
+}
+
+/// Fills in `CONTEXT` and `CONTEXT_EX` and goes back.
+fn contexts() {
+    const AVX: u64 = 0x10_0040;
+    const FULL: u64 = 0x10_000F;
+    let mut length = 0_u32;
+    check!(
+        number!(RtlGetExtendedContextLength, FULL, at(&mut length)),
+        0
+    );
+    check!(length, 0x4D0 + 0x20 + 15);
+    let mut space = [0_u64; 300];
+    let mut extension = 0_u64;
+    let status = number!(
+        RtlInitializeExtendedContext,
+        at(&mut space),
+        FULL,
+        at(&mut extension)
+    );
+    check!(status, 0);
+    let mut size = 0_u32;
+    let context = call!(RtlLocateLegacyContext, extension, at(&mut size));
+    check!((extension - context, size), (0x4D0, 0x4D0));
+    check!(call!(RtlLocateExtendedFeature, extension, 2, 0), 0);
+    if number!(RtlGetEnabledExtendedFeatures, 4) == 0 {
+        // Without AVX there are none to add.
+        check!(
+            number!(RtlGetExtendedContextLength, AVX | FULL, at(&mut length)),
+            0xC000_00BB
+        );
+    } else {
+        check!(
+            number!(RtlGetExtendedContextLength2, AVX | FULL, at(&mut length), 4),
+            0
+        );
+        check!(length as usize <= size_of_val(&space), true);
+        let status = number!(
+            RtlInitializeExtendedContext2,
+            at(&mut space),
+            AVX | FULL,
+            at(&mut extension),
+            4
+        );
+        check!(status, 0);
+        let high = call!(RtlLocateExtendedFeature2, extension, 2, 0, at(&mut size));
+        check!((high % 32, size), (0, 256));
+        call!(RtlSetExtendedFeaturesMask, extension, u64::MAX);
+        check!(call!(RtlGetExtendedFeaturesMask, extension), 4);
+        let mut other_space = [0_u64; 300];
+        let mut other = 0_u64;
+        let place = at(&mut other_space);
+        number!(
+            RtlInitializeExtendedContext,
+            place,
+            AVX | FULL,
+            at(&mut other)
+        );
+        // SAFETY: both have been prepared.
+        unsafe { *(high as *mut u64) = 0x1234 };
+        check!(
+            number!(RtlCopyExtendedContext, other, AVX | FULL, extension),
+            0
+        );
+        let copied = call!(RtlLocateExtendedFeature, other, 2, 0);
+        // SAFETY: the same.
+        check!(unsafe { *(copied as *const u64) }, 0x1234);
+    }
+
+    #[repr(align(16))]
+    struct Registers([u64; 154]);
+    let mut registers = Registers([7; 154]);
+    let place = at(&mut registers);
+    call!(RtlInitializeContext, -1_i64, place, 0x11, 0x22, 0x3008);
+    let Registers(registers) = registers;
+    // RCX, RSP and RIP.
+    check!(
+        [registers[16], registers[19], registers[31]],
+        [0x11, 0x2FF8, 0x22]
+    );
+    // A function without anything about it: its return is on the stack.
+    let mut stack = [0x7777_u64, 0];
+    let mut registers = Registers([0; 154]);
+    registers.0[19] = at(&mut stack);
+    let (mut frame, mut handler) = (0_u64, 1_u64);
+    let status = number!(
+        RtlVirtualUnwind2,
+        0,
+        0,
+        0,
+        0,
+        at(&mut registers),
+        0,
+        0,
+        at(&mut frame),
+        0,
+        0,
+        0,
+        at(&mut handler),
+        0
+    );
+    check!((status, handler, registers.0[31]), (0, 0, 0x7777));
+    check!(registers.0[19], at(&mut stack) + 8);
+}
+
+/// Three addresses and a key.
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct Leaf {
+    links: [u64; 3],
+    key: u64,
+}
+
+/// How many black ones there are on each way down, if the tree is well made.
+fn height(node: u64, above: u64, least: u64, most: u64) -> Option<u32> {
+    if node == 0 {
+        return Some(1);
+    }
+    // SAFETY: it is a leaf of the test.
+    let leaf = unsafe { *(node as *const Leaf) };
+    let [left, right, parent] = leaf.links;
+    let is_red = parent & 1 != 0;
+    let is_wrong = |child: u64| {
+        // SAFETY: the same.
+        is_red && child != 0 && unsafe { (*(child as *const Leaf)).links[2] & 1 != 0 }
+    };
+    if parent & !7 != above || !(least..=most).contains(&leaf.key) {
+        return None;
+    }
+    if is_wrong(left) || is_wrong(right) {
+        return None;
+    }
+    let a = height(left, node, least, leaf.key)?;
+    let b = height(right, node, leaf.key, most)?;
+    (a == b).then_some(a + !is_red as u32)
+}
+
+fn red_and_black() {
+    const COUNT: usize = 200;
+    let mut leaves = [Leaf {
+        links: [0; 3],
+        key: 0,
+    }; COUNT];
+    let base = at(&mut leaves);
+    let place = |at: usize| base + (at * size_of::<Leaf>()) as u64;
+    let mut tree = [0_u64; 2];
+    let tree_at = at(&mut tree);
+    // SAFETY: only this thread looks at them.
+    let leaf = |node: u64| unsafe { &mut *(node as *mut Leaf) };
+    let root = || unsafe { *(tree_at as *const u64) };
+    let least = || unsafe { *(tree_at as *const u64).add(1) };
+    let mut random = 12345_u64;
+    let mut is_in = [false; COUNT];
+    let mut wrong = 0;
+    for _ in 0..3000 {
+        random = random
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        let one = (random >> 33) as usize % COUNT;
+        let node = place(one);
+        if is_in[one] {
+            call!(RtlRbRemoveNode, tree_at, node);
+        } else {
+            leaf(node).key = random >> 40;
+            let (mut above, mut next, mut right) = (0, root(), 0);
+            while next != 0 {
+                above = next;
+                right = (leaf(node).key >= leaf(next).key) as usize;
+                next = leaf(next).links[right];
+            }
+            call!(RtlRbInsertNodeEx, tree_at, above, right, node);
+        }
+        is_in[one] = !is_in[one];
+        let mut first = root();
+        while first != 0 && leaf(first).links[0] != 0 {
+            first = leaf(first).links[0];
+        }
+        let is_right = height(root(), 0, 0, u64::MAX).is_some() && first == least();
+        wrong += !is_right as u32;
+    }
+    check!(wrong, 0);
+    for (one, is_in) in is_in.into_iter().enumerate() {
+        if is_in {
+            call!(RtlRbRemoveNode, tree_at, place(one));
+        }
+    }
+    check!((root(), least()), (0, 0));
+}
+
+static KEYED: AtomicU64 = AtomicU64::new(0);
+
+extern "system" fn on_keyed(key: u64) -> u32 {
+    let event = KEYED.load(Relaxed);
+    number!(NtReleaseKeyedEvent, event, key, 0, 0)
+}
+
+extern "system" fn on_file(_: u64, context: u64, _: u64, result: *const u64, _: u64) {
+    // SAFETY: it is a valid result.
+    let [status, count] = unsafe { *result.cast::<[u64; 2]>() };
+    DONE.fetch_add(
+        if status == 0 {
+            (context + count) as u32
+        } else {
+            1000
+        },
+        Relaxed,
+    );
+}
+
+extern "system" fn on_heap(_: u64, count: u64) -> u32 {
+    // SAFETY: it is a counter.
+    unsafe { *(count as *mut u32) += 1 };
+    0
+}
+
+fn waits() {
+    const TIMEOUT: u32 = 0x102;
+    let (mut nothing, mut event, mut thread) = (0_i64, 0_u64, 0_u64);
+    check!(
+        number!(NtCreateKeyedEvent, at(&mut event), 0x1F_0003, 0, 0),
+        0
+    );
+    KEYED.store(event, Relaxed);
+    for release in ["NtWaitForKeyedEvent", "NtReleaseKeyedEvent"] {
+        let status = call(release, &[event, 8, 0, at(&mut nothing)]);
+        check!(status as u32, TIMEOUT);
+    }
+    check!(number!(NtWaitForKeyedEvent, event, 9, 0, 0), 0xC000_00EF);
+    let start = on_keyed as *const () as u64;
+    let place = at(&mut thread);
+    check!(
+        number!(
+            RtlCreateUserThread,
+            -1_i64,
+            0,
+            0,
+            0,
+            0,
+            0,
+            start,
+            16,
+            place,
+            0
+        ),
+        0
+    );
+    // It waits for whoever has the same key.
+    let mut pause = -200_000_i64;
+    check!(
+        number!(NtWaitForKeyedEvent, event, 24, 0, at(&mut pause)),
+        TIMEOUT
+    );
+    // SAFETY: the handles are open.
+    unsafe {
+        check!(WaitForSingleObject(thread, 0), TIMEOUT);
+        check!(number!(NtWaitForKeyedEvent, event, 16, 0, 0), 0);
+        check!(WaitForSingleObject(thread, 2000), 0);
+        CloseHandle(thread);
+        CloseHandle(event);
+    }
+
+    let mut units = [0; 60];
+    let mut name = wide(&mut units, r"\BaseNamedObjects\NativasPuerto");
+    let mut attributes = attributes(&mut name);
+    let place = at(&mut attributes);
+    let (mut port, mut same) = (0_u64, 0_u64);
+    let all = 0x1F_0003;
+    check!(
+        number!(NtOpenIoCompletion, at(&mut same), all, place),
+        NOT_FOUND
+    );
+    check!(
+        number!(NtCreateIoCompletion, at(&mut port), all, place, 0),
+        0
+    );
+    check!(number!(NtOpenIoCompletion, at(&mut same), all, place), 0);
+    check!(number!(NtCompareObjects, port, same), 0);
+    check!(number!(NtSetIoCompletion, port, 1, 2, 0, 3), 0);
+    let mut pending = 0_u32;
+    let status = number!(NtQueryIoCompletion, same, 0, at(&mut pending), 4, 0);
+    check!((status, pending), (0, 1));
+    let mut narrow = [port as u32, port as u32];
+    check!(
+        number!(
+            NtWaitForMultipleObjects32,
+            1,
+            at(&mut narrow),
+            1,
+            0,
+            at(&mut nothing)
+        ),
+        0
+    );
+    let _ = [port, same].map(|one| unsafe { CloseHandle(one) });
+    check!(
+        number!(NtOpenIoCompletion, at(&mut same), all, place),
+        NOT_FOUND
+    );
+
+    let mut name = wide(&mut units, r"\BaseNamedObjects\NativasTrabajo");
+    attributes[2] = at(&mut name);
+    let place = at(&mut attributes);
+    let mut job = 0_u64;
+    check!(
+        number!(NtOpenJobObject, at(&mut same), all, place),
+        NOT_FOUND
+    );
+    check!(
+        number!(NtCreateJobObject, at(&mut job), 0x1F_003F, place),
+        0
+    );
+    check!(number!(NtOpenJobObject, at(&mut same), 0x1F_003F, place), 0);
+    check!(number!(NtCompareObjects, job, same), 0);
+    let _ = [job, same].map(|one| unsafe { CloseHandle(one) });
+
+    // Reading a file with the thread pool.
+    let path = w(r"C:\Pruebas\nativas.exe");
+    let mut io = 0_u64;
+    // SAFETY: the texts and the memory last longer than the operation.
+    unsafe {
+        let file = CreateFileW(path.ptr(), 0x8000_0000, 1, 0, 3, 0x4000_0000, 0);
+        let callback = on_file as *const () as u64;
+        check!(
+            number!(TpAllocIoCompletion, at(&mut io), file, callback, 5, 0),
+            0
+        );
+        call!(TpStartAsyncIoOperation, io);
+        let (mut data, mut operation) = ([0_u8; 64], [0_u64; 4]);
+        ReadFile(
+            file,
+            data.as_mut_ptr(),
+            64,
+            core::ptr::null_mut(),
+            operation.as_mut_ptr(),
+        );
+        call!(TpWaitForIoCompletion, io, 0);
+        check!((DONE.swap(0, Relaxed), &data[..2]), (69, &b"MZ"[..]));
+        call!(TpStartAsyncIoOperation, io);
+        call!(TpCancelAsyncIoOperation, io);
+        call!(TpWaitForIoCompletion, io, 0);
+        call!(TpReleaseIoCompletion, io);
+        let mut kind = 0_u16;
+        let checked = number!(LdrVerifyImageMatchesChecksum, file, 0, 0, at(&mut kind));
+        // Whoever built it may not have written the sum down.
+        check!(checked == 0 || checked == 0xC000_0221, true);
+        check!(kind & 2, 2);
+        CloseHandle(file);
+    }
+}
+
+fn last() {
+    let read = |address: u64| {
+        // SAFETY: it is a text that ends in a null.
+        let text = unsafe {
+            let start = address as *const u16;
+            let length = (0..).find(|&at| *start.add(at) == 0).unwrap_or(0);
+            core::slice::from_raw_parts(start, length)
+        };
+        let has = |wanted: &str| {
+            let count = wanted.encode_utf16().count();
+            let mut windows = text.windows(count);
+            windows.any(|one| one.iter().copied().eq(wanted.encode_utf16()))
+        };
+        (has(r"C:\Pruebas"), has(r"System32"), has(".;"))
+    };
+    let mut path = 0_u64;
+    check!(number!(RtlGetExePath, w("uno").ptr(), at(&mut path)), 0);
+    check!(read(path), (true, true, true));
+    call!(RtlReleasePath, path);
+    check!(number!(RtlGetSearchPath, at(&mut path)), 0);
+    check!(read(path), (true, true, true));
+    call!(RtlReleasePath, path);
+    let (name, mut other) = (w("uno.dll"), 1_u64);
+    let system = 0x800;
+    check!(
+        number!(
+            LdrGetDllPath,
+            name.ptr(),
+            system,
+            at(&mut path),
+            at(&mut other)
+        ),
+        0
+    );
+    check!((read(path), other), ((false, true, false), 0));
+    call!(RtlReleasePath, path);
+    // Without a folder there is none of its own.
+    check!(
+        number!(
+            LdrGetDllPath,
+            name.ptr(),
+            0x100,
+            at(&mut path),
+            at(&mut other)
+        ),
+        INVALID_PARAMETER
+    );
+    let (mut full, mut needed) = ([0_u16; 20], 0_u32);
+    let name = w(r"C:\uno\..\dos");
+    let place = at(&mut full);
+    check!(
+        number!(
+            RtlGetFullPathName_UEx,
+            name.ptr(),
+            40,
+            place,
+            0,
+            at(&mut needed)
+        ),
+        0
+    );
+    check!((needed, full[3]), (12, b'd' as u16));
+    check!(
+        number!(
+            RtlGetFullPathName_UEx,
+            name.ptr(),
+            4,
+            place,
+            0,
+            at(&mut needed)
+        ),
+        BUFFER_TOO_SMALL
+    );
+
+    let (message, word) = (w("%1 y %2!u!"), w("uno"));
+    let more = w("%2!04x!|%1!-5.2s!|%2!3d!%%");
+    let mut arguments = [word.ptr() as u64, 7];
+    let table = at(&mut arguments);
+    let status = number!(
+        RtlFormatMessage,
+        message.ptr(),
+        0,
+        0,
+        0,
+        1,
+        table,
+        place,
+        40,
+        at(&mut needed)
+    );
+    check!((status, needed), (0, 16));
+    check!(
+        full[..8].iter().copied().eq("uno y 7\0".encode_utf16()),
+        true
+    );
+    let status = number!(
+        RtlFormatMessage,
+        more.ptr(),
+        0,
+        0,
+        0,
+        1,
+        table,
+        place,
+        40,
+        0
+    );
+    check!(status, 0);
+    let expected = "0007|un   |  7%\0".encode_utf16();
+    check!(full[..16].iter().copied().eq(expected), true);
+    let status = number!(
+        RtlFormatMessage,
+        message.ptr(),
+        0,
+        0,
+        0,
+        1,
+        table,
+        place,
+        8,
+        0
+    );
+    check!(status, BUFFER_OVERFLOW);
+
+    let (mut units, mut seed) = ([0; 10], 0_u8);
+    let mut text = wide(&mut units, "secreto");
+    call!(RtlRunEncodeUnicodeString, at(&mut seed), at(&mut text));
+    check!((seed != 0, text.is("secreto")), (true, false));
+    call!(RtlRunDecodeUnicodeString, seed, at(&mut text));
+    check!(text.is("secreto"), true);
+
+    let mut control = 9_u32;
+    let source = *b"a\x01";
+    let status = number!(
+        RtlConsoleMultiByteToUnicodeN,
+        place,
+        40,
+        at(&mut needed),
+        source.as_ptr() as u64,
+        2,
+        at(&mut control)
+    );
+    check!((status, needed, control, full[1]), (0, 4, 1, 1));
+
+    // The last Sunday of March of 2026, at two, seen from the first of January.
+    let mut rule = [0_i16, 3, 5, 2, 0, 0, 0, 0];
+    let mut now_fields = [2026_i16, 1, 1, 0, 0, 0, 0, 0];
+    let (mut now, mut time, mut result) = (0_i64, 0_i64, [0_i16; 8]);
+    let now_at = at(&mut now);
+    check!(yes!(RtlTimeFieldsToTime, at(&mut now_fields), now_at), true);
+    let place = at(&mut time);
+    check!(
+        yes!(RtlCutoverTimeToSystemTime, at(&mut rule), place, now_at, 1),
+        true
+    );
+    call!(RtlTimeToTimeFields, place, at(&mut result));
+    check!(result, [2026, 3, 29, 2, 0, 0, 0, 0]);
+
+    let mut heaps = 0_u32;
+    let visit = on_heap as *const () as u64;
+    check!(number!(RtlEnumProcessHeaps, visit, at(&mut heaps)), 0);
+    check!((heaps > 0, yes!(RtlValidateProcessHeaps)), (true, true));
+
+    let (mut one, mut two) = ([0_u8; 24], [0_u8; 24]);
+    let uuids = |target: &mut [u8; 24]| {
+        let place = at(target);
+        let status = number!(NtAllocateUuids, place, place + 8, place + 12, place + 16);
+        check!(status, 0);
+        u64::from_le_bytes([0, 1, 2, 3, 4, 5, 6, 7].map(|at| target[at]))
+    };
+    let (first, second) = (uuids(&mut one), uuids(&mut two));
+    check!(
+        (second - first >= 1000, one[8..22] == two[8..22]),
+        (true, true)
+    );
+
+    let ntdll = unsafe { GetModuleHandleW(w("ntdll.dll").ptr()) };
+    let same = number!(NtAreMappedFilesTheSame, ntdll, ntdll + 0x1000);
+    check!(same, 0);
+    let program = unsafe { GetModuleHandleW(core::ptr::null()) };
+    check!(
+        number!(NtAreMappedFilesTheSame, ntdll, program),
+        0xC000_00D4
+    );
+
+    let mut atom = 0_u16;
+    let name = w("nativas átomo");
+    check!(number!(NtAddAtom, name.ptr(), 26, at(&mut atom)), 0);
+    check!(number!(NtAddAtom, name.ptr(), 26, at(&mut atom)), 0);
+    let mut about = [0_u16; 20];
+    let place = at(&mut about);
+    check!(
+        number!(NtQueryInformationAtom, atom, 0, place, 40, at(&mut needed)),
+        0
+    );
+    check!((needed, about[0], about[1], about[2]), (34, 2, 0, 26));
+    check!(
+        about[3..16]
+            .iter()
+            .copied()
+            .eq("nativas átomo".encode_utf16()),
+        true
+    );
+    check!(number!(NtDeleteAtom, atom), 0);
+    check!(number!(NtDeleteAtom, atom), 0);
+
+    let (mut all, mut room) = (0xFFFF_u32, [0_u64; 256]);
+    let status = number!(
+        NtQuerySystemInformationEx,
+        107,
+        at(&mut all),
+        4,
+        at(&mut room),
+        2048,
+        at(&mut needed)
+    );
+    check!((status, needed > 0), (0, true));
+
+    // The attributes of a message: security and handle.
+    let flags = 0x9000_0000_u64;
+    check!(number!(AlpcGetHeaderSize, flags), 8 + 24 + 24);
+    let (place, mut size) = (at(&mut room), 0_u64);
+    check!(
+        number!(
+            AlpcInitializeMessageAttribute,
+            flags,
+            place,
+            8,
+            at(&mut size)
+        ),
+        BUFFER_TOO_SMALL
+    );
+    check!(
+        number!(
+            AlpcInitializeMessageAttribute,
+            flags,
+            place,
+            64,
+            at(&mut size)
+        ),
+        0
+    );
+    check!((size, room[0]), (56, flags));
+    check!(
+        call!(AlpcGetMessageAttribute, place, 0x1000_0000),
+        place + 32
+    );
+    check!(call!(AlpcGetMessageAttribute, place, 0x4000_0000), 0);
+
+    let mut list = 0_u64;
+    check!(number!(RtlDefaultNpAcl, at(&mut list)), 0);
+    // SAFETY: it is a list of permissions: how many there are is after its size.
+    check!(unsafe { *((list + 4) as *const u16) }, 5);
+    let mut token = 0_u64;
+    check!(number!(NtOpenProcessToken, -1_i64, 8, at(&mut token)), 0);
+    let mut equal = 0_u8;
+    check!(number!(NtCompareTokens, token, -4_i64, at(&mut equal)), 0);
+    check!(equal, 1);
+    unsafe { CloseHandle(token) };
+
+    let mut functions = [1_u64, 2, 3];
+    let place = at(&mut functions);
+    let mut found = [0_u64; 3];
+    let targets = [0, 8, 16].map(|offset| at(&mut found) + offset);
+    let [a, b, c] = targets;
+    // In Windows, `user32` has already done it.
+    if number!(RtlRetrieveNtUserPfn, a, b, c) == INVALID_PARAMETER {
+        check!(
+            number!(
+                RtlInitializeNtUserPfn,
+                place,
+                8,
+                place + 8,
+                8,
+                place + 16,
+                8
+            ),
+            0
+        );
+        check!(number!(RtlRetrieveNtUserPfn, a, b, c), 0);
+        // SAFETY: they are the copies.
+        check!(found.map(|one| unsafe { *(one as *const u64) }), [1, 2, 3]);
+        check!(number!(RtlResetNtUserPfn), 0);
+    }
+    call!(DbgUiSetThreadDebugObject, 0x44);
+    check!(call!(DbgUiGetThreadDebugObject), 0x44);
+    call!(DbgUiSetThreadDebugObject, 0);
+
+    let mut folder = 0_u64;
+    let mut wanted = [16_u64, 1, 0];
+    check!(
+        number!(
+            LdrFindResourceDirectory_U,
+            ntdll,
+            at(&mut wanted),
+            3,
+            at(&mut folder)
+        ),
+        INVALID_PARAMETER
+    );
+    let (mut is_one, mut shared) = (1_u8, [9_u32; 4]);
+    check!(
+        number!(
+            RtlWow64GetSharedInfoProcess,
+            -1_i64,
+            at(&mut is_one),
+            at(&mut shared)
+        ),
+        0
+    );
+    check!((is_one, shared), (0, [0; 4]));
+    check!(number!(NtInitiatePowerAction, 2, 0, 0, 0), 0xC000_00BB);
+    check!(yes!(RtlIsActivationContextActive, 0x1234), false);
+}
+
+/// Those of the registry that do not go through its usual places.
+fn wrapped_registry() {
+    let (mut units, mut key) = ([0; 120], 0_u64);
+    let mut user = [0_u64; 2];
+    check!(number!(RtlFormatCurrentUserKeyPath, at(&mut user)), 0);
+    // SAFETY: it is the text that has just been given.
+    let start = unsafe { *(&raw const user).cast::<Str>() };
+    let length = start.units().len();
+    units[..length].copy_from_slice(start.units());
+    call!(RtlFreeUnicodeString, at(&mut user));
+    let rest = wide(&mut units[length..], r"\Software\mi-os nativas 2").length;
+    let mut name = Str {
+        length: length as u16 * 2 + rest,
+        room: 240,
+        buffer: at(&mut units),
+    };
+    let mut attributes = attributes(&mut name);
+    let (place, all) = (at(&mut attributes), 0xF_003F);
+    check!(number!(RtlpNtOpenKey, at(&mut key), all, place), NOT_FOUND);
+    check!(
+        number!(RtlpNtCreateKey, at(&mut key), all, place, 0, 0, 0, 0),
+        0
+    );
+    let mut data = 77_u32;
+    check!(number!(RtlpNtSetValueKey, key, 4, at(&mut data), 4), 0);
+    let (mut kind, mut found, mut size) = (0_u32, 0_u32, 2_u32);
+    let query = |kind: &mut u32, found: &mut u32, size: &mut u32| {
+        number!(RtlpNtQueryValueKey, key, at(kind), at(found), at(size), 0)
+    };
+    check!(query(&mut kind, &mut found, &mut size), BUFFER_OVERFLOW);
+    check!(query(&mut kind, &mut found, &mut size), 0);
+    check!((kind, found, size), (4, 77, 4));
+    let mut below = [0; 20];
+    let mut below = wide(&mut below, "");
+    check!(
+        number!(RtlpNtEnumerateSubKey, key, at(&mut below), 0),
+        0x8000_001A
+    );
+    check!(number!(RtlpNtMakeTemporaryKey, key), 0);
+    check!(number!(NtClose, key), 0);
+    let mut program = [0; 40];
+    let mut program = wide(&mut program, r"C:\Pruebas\nadie.exe");
+    let value = w("Debugger");
+    check!(
+        number!(
+            LdrQueryImageFileExecutionOptions,
+            at(&mut program),
+            value.ptr(),
+            1,
+            0,
+            0,
+            0
+        ),
+        NOT_FOUND
+    );
+}
+
+/// Whether the command line ends like that.
+fn asks(wanted: &str) -> bool {
+    // SAFETY: the command line ends in a null.
+    let line = unsafe {
+        let line = GetCommandLineW();
+        let length = (0..).find(|&at| *line.add(at) == 0).unwrap_or(0);
+        core::slice::from_raw_parts(line, length)
+    };
+    let wanted = wanted.encode_utf16();
+    let start = line.len().saturating_sub(wanted.clone().count());
+    line[start..].iter().copied().eq(wanted)
+}
+
 #[unsafe(no_mangle)]
 extern "system" fn inicio() -> ! {
+    if asks("hija") {
+        // SAFETY: it has no requirements.
+        unsafe { ExitProcess(CHILD) };
+    }
     let mut count = 0;
     for name in NAMES
         .split_ascii_whitespace()
@@ -2112,7 +3119,7 @@ extern "system" fn inicio() -> ! {
         }
     }
     say!("{count} funciones");
-    let tests: [(&str, fn()); 19] = [
+    let tests: [(&str, fn()); 24] = [
         ("mapas de bits", bitmaps),
         ("textos", texts),
         ("fechas", dates),
@@ -2132,6 +3139,11 @@ extern "system" fn inicio() -> ! {
         ("tareas", pool),
         ("esperas", locks),
         ("varias", others),
+        ("procesos", processes),
+        ("contextos", contexts),
+        ("rojos y negros", red_and_black),
+        ("citas", waits),
+        ("últimas", last),
     ];
     for (name, test) in tests {
         let before = WRONG.load(Relaxed);
@@ -2139,16 +3151,10 @@ extern "system" fn inicio() -> ! {
         let wrong = WRONG.load(Relaxed) - before;
         say!("{name}: {wrong} mal");
     }
-    // SAFETY: the command line ends in a null.
-    let asks_registry = unsafe {
-        let line = GetCommandLineW();
-        let length = (0..).find(|&at| *line.add(at) == 0).unwrap_or(0);
-        let line = core::slice::from_raw_parts(line, length);
-        line.ends_with(&w("registry").0[..8])
-    };
-    if asks_registry {
+    if asks("registry") {
         let before = WRONG.load(Relaxed);
         registry();
+        wrapped_registry();
         say!("registro: {} mal", WRONG.load(Relaxed) - before);
     }
     // SAFETY: it has no requirements.

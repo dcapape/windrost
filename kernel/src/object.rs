@@ -97,6 +97,36 @@ impl Object {
             Self::Mutant(mutant) => Arc::strong_count(mutant) > 1,
             Self::Semaphore(semaphore) => Arc::strong_count(semaphore) > 1,
             Self::Timer(timer) => Arc::strong_count(timer) > 1,
+            Self::Port(port) => Arc::strong_count(port) > 1,
+            _ => false,
+        }
+    }
+
+    /// Are they the same one, and not only of the same type?
+    pub fn is_same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::ConsoleInput(a), Self::ConsoleInput(b))
+            | (Self::ConsoleOutput(a), Self::ConsoleOutput(b)) => a.is_same(b),
+            (Self::PseudoConsole(a), Self::PseudoConsole(b)) => Arc::ptr_eq(a, b),
+            (Self::Null, Self::Null) | (Self::PipeFolder, Self::PipeFolder) => true,
+            (Self::Pipe(a), Self::Pipe(b)) => Arc::ptr_eq(a, b),
+            (Self::File(a), Self::File(b)) => Arc::ptr_eq(a, b),
+            (Self::Image(a), Self::Image(b)) => Arc::ptr_eq(a, b),
+            (Self::Section(a), Self::Section(b)) => Arc::ptr_eq(a, b),
+            (Self::Event(a), Self::Event(b)) => Arc::ptr_eq(a, b),
+            (Self::Mutant(a), Self::Mutant(b)) => Arc::ptr_eq(a, b),
+            (Self::Semaphore(a), Self::Semaphore(b)) => Arc::ptr_eq(a, b),
+            (Self::Timer(a), Self::Timer(b)) => Arc::ptr_eq(a, b),
+            (Self::Thread(a), Self::Thread(b)) => Arc::ptr_eq(a, b),
+            (Self::Process(a), Self::Process(b)) => Arc::ptr_eq(a, b),
+            (Self::Socket(a), Self::Socket(b)) => Arc::ptr_eq(a, b),
+            (Self::Afd(a), Self::Afd(b)) => Arc::ptr_eq(a, b),
+            (Self::Port(a), Self::Port(b)) => Arc::ptr_eq(a, b),
+            (Self::Messages(a), Self::Messages(b)) => Arc::ptr_eq(a, b),
+            (Self::Job(a), Self::Job(b)) => Arc::ptr_eq(a, b),
+            (Self::Token(a), Self::Token(b)) => Arc::ptr_eq(a, b),
+            (Self::Sound(a), Self::Sound(b)) => Arc::ptr_eq(a, b),
+            (Self::Recording(a), Self::Recording(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }
@@ -212,6 +242,7 @@ pub fn find(name: &str, kind: u32) -> Result<(Object, u32), Status> {
         Object::Mutant(_) => kind == comun::nt::object::MUTANT,
         Object::Semaphore(_) => kind == comun::nt::object::SEMAPHORE,
         Object::Timer(_) => kind == comun::nt::object::TIMER,
+        Object::Port(_) => kind == comun::nt::object::IO_COMPLETION,
         _ => false,
     };
     same.then(|| (object.clone(), *owner))

@@ -349,8 +349,95 @@ const ALLOCATE_BUFFER: u32 = 0x100;
 const IGNORE_INSERTS: u32 = 0x200;
 const ARGUMENT_ARRAY: u32 = 0x2000;
 
-/// Replaces `%1`…`%99` with the texts in `arguments`.
-unsafe fn expand(text: &[u16], arguments: *const *const u16, inserts: bool) -> Vec<u16> {
+/// One argument, with the format that goes between the exclamation marks: a few of those of
+/// `printf`, without decimals. Without a format it is a text.
+unsafe fn argument(value: u64, format: &str, narrow: bool) -> Vec<u16> {
+    let kind = format.chars().last().unwrap_or('s');
+    let rest = format.strip_suffix(kind).unwrap_or(format);
+    let digits = rest.trim_start_matches(['-', '0', '#', '+', ' ']);
+    let marks = &rest[..rest.len() - digits.len()];
+    let size = digits.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.');
+    let (width, precision) = match digits[..digits.len() - size.len()].split_once('.') {
+        Some((width, precision)) => (width, Some(precision.parse().unwrap_or(0))),
+        None => (&digits[..digits.len() - size.len()], None),
+    };
+    let width: usize = width.parse().unwrap_or(0);
+    let is_long = matches!(size, "I64" | "ll" | "I");
+    let mut sign = "";
+    let mut text: Vec<u16> = match kind {
+        's' | 'S' | 'c' | 'C' => {
+            let narrow = match size {
+                "h" => true,
+                "l" | "w" => false,
+                _ => narrow != kind.is_ascii_uppercase(),
+            };
+            let text = match (kind.to_ascii_lowercase(), narrow) {
+                ('c', _) => alloc::vec![value as u16],
+                _ if value == 0 => "(null)".encode_utf16().collect(),
+                (_, true) => {
+                    let text = unsafe { crate::text::to_wide(value as *const u8) };
+                    text.strip_suffix(&[0]).unwrap_or(&text).to_vec()
+                }
+                (_, false) => unsafe { wide(value as *const u16) }.to_vec(),
+            };
+            text[..text.len().min(precision.unwrap_or(usize::MAX))].to_vec()
+        }
+        _ => {
+            let value = match (size, kind) {
+                ("h", 'd' | 'i') => value as i16 as u64,
+                ("h", _) => value as u16 as u64,
+                (_, 'p') => value,
+                (_, 'd' | 'i') if !is_long => value as i32 as u64,
+                _ if !is_long => value as u32 as u64,
+                _ => value,
+            };
+            let has_mark = marks.contains('#') && value != 0;
+            let digits = match kind {
+                'd' | 'i' => {
+                    let value = value as i64;
+                    if value < 0 {
+                        sign = "-";
+                    } else if marks.contains('+') {
+                        sign = "+";
+                    } else if marks.contains(' ') {
+                        sign = " ";
+                    }
+                    alloc::format!("{}", value.unsigned_abs())
+                }
+                'x' => alloc::format!("{value:x}"),
+                'X' => alloc::format!("{value:X}"),
+                'p' => alloc::format!("{value:016X}"),
+                'o' => alloc::format!("{value:o}"),
+                _ => alloc::format!("{value}"),
+            };
+            match kind {
+                'x' if has_mark => sign = "0x",
+                'X' if has_mark => sign = "0X",
+                'o' if has_mark => sign = "0",
+                _ => {}
+            }
+            let least = match precision {
+                Some(least) => least,
+                None if marks.contains('0') && !marks.contains('-') => {
+                    width.saturating_sub(sign.len())
+                }
+                None => 0,
+            };
+            alloc::format!("{sign}{digits:0>least$}")
+                .encode_utf16()
+                .collect()
+        }
+    };
+    let blanks = core::iter::repeat_n(b' ' as u16, width.saturating_sub(text.len()));
+    match marks.contains('-') {
+        true => text.extend(blanks),
+        false => text = blanks.chain(text.iter().copied()).collect(),
+    }
+    text
+}
+
+/// Replaces `%1`…`%99` with what is in `arguments`, whose texts can be single-byte.
+unsafe fn expand(text: &[u16], arguments: *const u64, inserts: bool, narrow: bool) -> Vec<u16> {
     let mut result = Vec::new();
     let mut rest = text.iter().copied().peekable();
     while let Some(unit) = rest.next() {
@@ -368,11 +455,17 @@ unsafe fn expand(text: &[u16], arguments: *const *const u16, inserts: bool) -> V
                     rest.next();
                 }
                 // It may be followed by the format, as in "%1!s!".
+                let mut format = String::new();
                 if rest.peek() == Some(&(b'!' as u16)) {
                     rest.next();
-                    while rest.next().is_some_and(|c| c != b'!' as u16) {}
+                    let units = rest.by_ref().take_while(|&c| c != b'!' as u16);
+                    format.extend(units.map(|c| u8::try_from(c).map_or('?', char::from)));
                 }
-                result.extend(unsafe { wide(*arguments.add(number - 1)) });
+                // SAFETY: the caller guarantees that there are as many as the text asks for.
+                unsafe {
+                    let value = *arguments.add(number - 1);
+                    result.extend(argument(value, &format, narrow));
+                }
             }
             Some(other) => result.push(other as u16),
             None => {}
@@ -385,11 +478,12 @@ unsafe fn format(
     flags: u32,
     source: Option<&[u16]>,
     code: u32,
-    arguments: *const *const u16,
+    arguments: *const u64,
+    narrow: bool,
 ) -> Option<Vec<u16>> {
     let inserts = flags & IGNORE_INSERTS == 0;
     if let Some(source) = source {
-        return Some(unsafe { expand(source, arguments, inserts) });
+        return Some(unsafe { expand(source, arguments, inserts, narrow) });
     }
     let Some(text) = message(code) else {
         fail(error::MESSAGE_NOT_FOUND);
@@ -437,7 +531,7 @@ pub unsafe extern "system" fn FormatMessageW(
     unsafe {
         let source = (flags & FROM_STRING != 0).then(|| wide(source));
         let arguments = argument_table(flags, arguments);
-        format(flags, source, code, arguments.cast())
+        format(flags, source, code, arguments, false)
             .map_or(0, |text| give(&text, flags, buffer, size))
     }
 }
@@ -457,25 +551,8 @@ pub unsafe extern "system" fn FormatMessageA(
         let source = source
             .as_deref()
             .map(|text| text.strip_suffix(&[0]).unwrap_or(text));
-        let table = argument_table(flags, arguments);
-        // The texts of the arguments are also single-byte.
-        let converted: Vec<Vec<u16>> = match (source, table.is_null()) {
-            (Some(text), false) if flags & IGNORE_INSERTS == 0 => {
-                let is_insert = |pair: &[u16]| pair[0] == 37 && (49..=57).contains(&pair[1]);
-                let count = text.windows(2).filter(|pair| is_insert(pair)).count();
-                (0..count)
-                    .map(|i| crate::text::to_wide(*table.add(i) as *const u8))
-                    .collect()
-            }
-            _ => Vec::new(),
-        };
-        let pointers: Vec<*const u16> = converted.iter().map(|text| text.as_ptr()).collect();
-        let pointers = if pointers.is_empty() {
-            core::ptr::null()
-        } else {
-            pointers.as_ptr()
-        };
-        format(flags, source, code, pointers).map_or(0, |text| {
+        let arguments = argument_table(flags, arguments);
+        format(flags, source, code, arguments, true).map_or(0, |text| {
             let text = String::from_utf16_lossy(&text);
             give(text.as_bytes(), flags, buffer, size)
         })

@@ -295,6 +295,13 @@ pub struct Shared(Option<Arc<Console>>);
 
 impl Shared {
     pub const MAIN: Self = Self(None);
+
+    pub fn is_same(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        }
+    }
 }
 
 impl Deref for Shared {

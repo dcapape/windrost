@@ -27,6 +27,8 @@ open! {
     NtOpenSemaphore: object::SEMAPHORE;
     NtOpenSection: object::SECTION;
     NtOpenTimer: object::TIMER;
+    NtOpenJobObject: object::JOB;
+    NtOpenIoCompletion: object::IO_COMPLETION;
 }
 
 /// Like `NtResetEvent`, without saying what state it was in.

@@ -37,6 +37,7 @@ pub fn status_of(error: u32) -> Status {
         5 => Status::ACCESS_DENIED,
         6 => Status::INVALID_HANDLE,
         8 | 14 => Status::NO_MEMORY,
+        38 => Status::END_OF_FILE,
         50 => Status::NOT_SUPPORTED,
         122 => BUFFER_TOO_SMALL,
         234 => Status::BUFFER_OVERFLOW,
@@ -88,6 +89,16 @@ macro_rules! renamed {
             unsafe { kernel32!($old as fn($($kind),*) -> $result)($($arg),*) }
         }
     )* };
+}
+
+/// The fixed answers: the objects and the file system classes that do not exist.
+macro_rules! answers {
+    ($($status:expr => { $($name:ident)* })*) => { $($(
+        #[unsafe(no_mangle)]
+        pub extern "system" fn $name() -> Status {
+            $status
+        }
+    )*)* };
 }
 
 same! {
@@ -485,7 +496,7 @@ pub unsafe extern "system" fn NtCreateKey(
 }
 
 /// The text of a name with its null.
-unsafe fn terminated(name: *const UnicodeString) -> Vec<u16> {
+pub unsafe fn terminated(name: *const UnicodeString) -> Vec<u16> {
     let name = unsafe { name.as_ref() }.map_or(&[][..], units);
     name.iter().copied().chain([0]).collect()
 }

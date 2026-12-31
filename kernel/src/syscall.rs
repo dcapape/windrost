@@ -142,6 +142,7 @@ impl Call<'_> {
             syscall::CREATE_SEMAPHORE => self.create_semaphore(),
             syscall::RELEASE_SEMAPHORE => self.release_semaphore(),
             syscall::OPEN_OBJECT => self.open_object(),
+            syscall::COMPARE_OBJECTS => self.compare_objects(),
             syscall::DUPLICATE_OBJECT => self.duplicate(),
             syscall::SET_INFORMATION_OBJECT => self.set_object(),
             syscall::WAIT_ON_ADDRESS => self.wait_on_address(),
@@ -187,6 +188,7 @@ impl Call<'_> {
             syscall::QUEUE_APC => self.queue_apc(),
             syscall::TAKE_APC => self.take_apc(),
             syscall::CREATE_IO_COMPLETION => self.create_port(),
+            syscall::QUERY_IO_COMPLETION => self.query_port(),
             syscall::SET_IO_COMPLETION => self.post_to_port(),
             syscall::REMOVE_IO_COMPLETION => self.take_from_port(),
             syscall::WINDOW_CONTROL => self.window_control(),
@@ -1464,6 +1466,19 @@ impl Call<'_> {
         })
     }
 
+    // NtCompareObjects(one, another)
+    fn compare_objects(&self) -> Result<Status> {
+        let get = |index| match self.arg(index)? {
+            CURRENT_PROCESS => Ok(Object::Process(self.process.clone())),
+            CURRENT_THREAD => Ok(Object::Thread(self.thread.clone())),
+            _ => self.object(index),
+        };
+        match get(0)?.is_same(&get(1)?) {
+            true => Ok(Status::SUCCESS),
+            false => Err(Status::NOT_SAME_OBJECT),
+        }
+    }
+
     // Specific to mi-os: (*handle, access, *attributes, type)
     fn open_object(&self) -> Result<Status> {
         let (name, attributes) = self.object_name(self.arg(2)?)?;
@@ -1561,8 +1576,24 @@ impl Call<'_> {
 
     // NtCreateIoCompletion(*port, access, *attributes, threads at once)
     fn create_port(&self) -> Result<Status> {
-        let object = Object::Port(Arc::new(Port::new()));
-        self.insert(self.arg(0)?, object, 0)?;
+        self.create_object(Object::Port(Arc::new(Port::new())))
+    }
+
+    // NtQueryIoCompletion(port, class, *target, size, *needed)
+    fn query_port(&self) -> Result<Status> {
+        const SIZE: u32 = size_of::<u32>() as u32;
+        let port = self.port()?;
+        if self.arg(1)? as u32 != 0 {
+            return Err(Status::INVALID_INFO_CLASS);
+        }
+        let needed = self.arg(4)?;
+        if needed != 0 {
+            self.write(needed, SIZE)?;
+        }
+        if self.arg(3)? as u32 != SIZE {
+            return Err(Status::INFO_LENGTH_MISMATCH);
+        }
+        self.write(self.arg(2)?, port.pending() as u32)?;
         Ok(Status::SUCCESS)
     }
 

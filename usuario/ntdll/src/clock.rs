@@ -114,3 +114,50 @@ seconds! {
     TO_1970: RtlTimeToSecondsSince1970 RtlSecondsSince1970ToTime;
     TO_1980: RtlTimeToSecondsSince1980 RtlSecondsSince1980ToTime;
 }
+
+/// When a change of time happens. Without a year, the day is which one of those of its weekday it
+/// is in the month, and five is the last one.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RtlCutoverTimeToSystemTime(
+    cutover: *const Fields,
+    target: *mut i64,
+    now: *const i64,
+    is_this_year: u8,
+) -> u8 {
+    let rule = unsafe { *cutover };
+    if rule.year != 0 {
+        return unsafe { RtlTimeFieldsToTime(cutover, target) };
+    }
+    if !(1..=5).contains(&rule.day) || !(0..7).contains(&rule.weekday) {
+        return 0;
+    }
+    let now = unsafe { *now };
+    let mut today = rule;
+    unsafe { RtlTimeToTimeFields(&now, &mut today) };
+    for year in [today.year, today.year + 1] {
+        let mut date = Fields {
+            year,
+            day: 1,
+            ..rule
+        };
+        let mut time = 0;
+        if unsafe { RtlTimeFieldsToTime(&date, &mut time) } == 0 {
+            return 0;
+        }
+        unsafe { RtlTimeToTimeFields(&time, &mut date) };
+        let mut day = 1 + (rule.weekday - date.weekday).rem_euclid(7) + (rule.day - 1) * 7;
+        // The fifth one may not exist.
+        loop {
+            date.day = day;
+            if unsafe { RtlTimeFieldsToTime(&date, &mut time) } != 0 {
+                break;
+            }
+            day -= 7;
+        }
+        if is_this_year != 0 || time >= now {
+            unsafe { *target = time };
+            return 1;
+        }
+    }
+    0
+}

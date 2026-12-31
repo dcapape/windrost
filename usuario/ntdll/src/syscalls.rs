@@ -113,6 +113,7 @@ system_calls! {
     #[unsafe(no_mangle)] NtReleaseSemaphore(semaphore: u64, count: i32, before: *mut i32) = RELEASE_SEMAPHORE;
     #[unsafe(no_mangle)] NtOpenNamedObject(handle: *mut u64, access: u32, attributes: *const ObjectAttributes,
         kind: u32) = OPEN_OBJECT;
+    #[unsafe(no_mangle)] NtCompareObjects(one: u64, another: u64) = COMPARE_OBJECTS;
     #[unsafe(no_mangle)] NtDuplicateObject(process: u64, source: u64, target_process: u64, target: *mut u64,
         access: u32, attributes: u32, options: u32) = DUPLICATE_OBJECT;
     #[unsafe(no_mangle)] NtTokenControl(operation: u32, object: u64, a: u64, b: u64) = TOKEN_CONTROL;
@@ -140,6 +141,8 @@ system_calls! {
     #[unsafe(no_mangle)] NtShutdownSystem(action: u32) = SHUTDOWN_SYSTEM;
     #[unsafe(no_mangle)] NtCreateIoCompletion(port: *mut u64, access: u32, attributes: *const ObjectAttributes,
         threads: u32) = CREATE_IO_COMPLETION;
+    #[unsafe(no_mangle)] NtQueryIoCompletion(port: u64, class: u32, target: *mut u8, size: u32, needed: *mut u32)
+        = QUERY_IO_COMPLETION;
     #[unsafe(no_mangle)] NtSetIoCompletion(port: u64, key: u64, context: u64, status: u32, information: u64)
         = SET_IO_COMPLETION;
     #[unsafe(no_mangle)] NtQueueApcThread(thread: u64, routine: u64, a: u64, b: u64, c: u64) = QUEUE_APC;

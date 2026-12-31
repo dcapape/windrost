@@ -134,6 +134,9 @@ pub mod syscall {
     pub const WAIT_WIFI: u32 = 108;
 
     pub const TOKEN_CONTROL: u32 = 104;
+    /// Whether two handles are of the same object.
+    pub const COMPARE_OBJECTS: u32 = 124;
+    pub const QUERY_IO_COMPLETION: u32 = 125;
 
     // Ventanas.
     pub const WINDOW_CONTROL: u32 = 70;
@@ -175,6 +178,8 @@ impl Status {
     pub const UNRECOGNIZED_VOLUME: Self = Self(0xC000_014F);
     pub const END_OF_FILE: Self = Self(0xC000_0011);
     pub const NO_MEMORY: Self = Self(0xC000_0017);
+    /// Two handles of different objects.
+    pub const NOT_SAME_OBJECT: Self = Self(0xC000_01AC);
     pub const NOT_MAPPED_VIEW: Self = Self(0xC000_0019);
     /// A section cannot be viewed in a piece like that.
     pub const INVALID_VIEW_SIZE: Self = Self(0xC000_001F);
@@ -304,6 +309,7 @@ pub mod object {
     pub const TIMER: u32 = 3;
     pub const JOB: u32 = 4;
     pub const SECTION: u32 = 5;
+    pub const IO_COMPLETION: u32 = 6;
     /// Attribute of `ObjectAttributes`: child processes receive it.
     pub const INHERIT: u32 = 2;
 }

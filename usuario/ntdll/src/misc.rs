@@ -198,16 +198,6 @@ pub unsafe extern "system" fn NtQueryAttributesFile(
     }
 }
 
-/// The fixed answers: the objects and the file system classes that do not exist.
-macro_rules! answers {
-    ($($status:expr => { $($name:ident)* })*) => { $($(
-        #[unsafe(no_mangle)]
-        pub extern "system" fn $name() -> Status {
-            $status
-        }
-    )*)* };
-}
-
 /// `STATUS_EAS_NOT_SUPPORTED`: the disk is FAT.
 const NO_ATTRIBUTES: Status = Status(0xC000_004F);
 
