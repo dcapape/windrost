@@ -1033,27 +1033,6 @@ pub unsafe extern "system" fn GetVolumeInformationW(
     }
 }
 
-/// Partial locks would only matter to other processes: they are simply accepted.
-#[unsafe(no_mangle)]
-pub extern "system" fn LockFile(_: u64, _: u32, _: u32, _: u32, _: u32) -> Bool {
-    TRUE
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn LockFileEx(_: u64, _: u32, _: u32, _: u32, _: u32, _: u64) -> Bool {
-    TRUE
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn UnlockFile(_: u64, _: u32, _: u32, _: u32, _: u32) -> Bool {
-    TRUE
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn UnlockFileEx(_: u64, _: u32, _: u32, _: u32, _: u64) -> Bool {
-    TRUE
-}
-
 #[unsafe(no_mangle)]
 pub extern "system" fn AreFileApisANSI() -> Bool {
     TRUE
@@ -1271,4 +1250,54 @@ pub unsafe extern "system" fn GetVolumeInformationByHandleW(
 pub unsafe extern "system" fn GetLogicalDriveStringsW(size: u32, target: *mut u16) -> u32 {
     let list = letters().flat_map(|letter| [letter, COLON, b'\\' as u16, 0]);
     unsafe { copy_text(&list.collect::<Vec<u16>>(), target, size) }
+}
+
+/// Gives a name to a volume, or takes it away. Without a path, to that of the current folder.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SetVolumeLabelW(root: *const u16, label: *const u16) -> Bool {
+    const LABEL_INFORMATION: u32 = 2;
+    const LONGEST: usize = 256;
+    let root = match root.is_null() {
+        true => alloc::vec![BACKSLASH],
+        // SAFETY: the caller guarantees it.
+        false => unsafe { wide(root) }.to_vec(),
+    };
+    let label = match label.is_null() {
+        true => &[][..],
+        // SAFETY: the caller guarantees it.
+        false => unsafe { wide(label) },
+    };
+    if !matches!(root.last(), Some(&last) if last == BACKSLASH || last == b'/' as u16) {
+        return fail(error::INVALID_NAME);
+    }
+    if label.len() > LONGEST {
+        return fail(error::LABEL_TOO_LONG);
+    }
+    let mut data = (label.len() as u32 * 2).to_le_bytes().to_vec();
+    data.extend(label.iter().flat_map(|unit| unit.to_le_bytes()));
+    let mut path = root;
+    path.push(0);
+    let request = Request {
+        access: file::WRITE_DATA,
+        attributes: 0,
+        share: file::SHARE_READ | file::SHARE_WRITE | file::DELETE,
+        disposition: file::OPEN,
+        options: file::DIRECTORY_FILE,
+    };
+    // SAFETY: the pointers are valid during each call.
+    let result = unsafe { open(path.as_ptr(), &request) }.and_then(|(root, _)| {
+        let mut io = IoStatus::default();
+        let (at, size) = (data.as_ptr(), data.len() as u32);
+        // SAFETY: likewise.
+        let status =
+            unsafe { NtSetVolumeInformationFile(root.0, &mut io, at, size, LABEL_INFORMATION) };
+        status.ok()
+    });
+    finish(result.map(drop))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SetVolumeLabelA(root: *const u8, label: *const u8) -> Bool {
+    // SAFETY: the caller guarantees that they are texts or null.
+    unsafe { SetVolumeLabelW(pointer(&to_wide(root)), pointer(&to_wide(label))) }
 }

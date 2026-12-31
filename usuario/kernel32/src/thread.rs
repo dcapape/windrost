@@ -30,7 +30,7 @@ pub unsafe extern "system" fn CreateThread(
     unsafe { CreateRemoteThreadEx(process, security, stack_size, start, argument, flags, 0, id) }
 }
 
-/// The kernel only accepts the current process. The additional attributes are not used.
+/// The additional attributes are not used.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateRemoteThreadEx(
     process: u64,
@@ -147,10 +147,9 @@ pub unsafe extern "system" fn GetThreadContext(thread: u64, context: *mut Contex
     check(unsafe { NtGetContextThread(thread, context) })
 }
 
-/// Changing the registers of another thread is not possible.
 #[unsafe(no_mangle)]
-pub extern "system" fn SetThreadContext(_thread: u64, _context: *const Context) -> Bool {
-    check(Status::NOT_SUPPORTED)
+pub unsafe extern "system" fn SetThreadContext(thread: u64, context: *const Context) -> Bool {
+    check(unsafe { NtSetContextThread(thread, context) })
 }
 
 pub fn information(thread: u64) -> Result<ThreadBasicInformation, Status> {

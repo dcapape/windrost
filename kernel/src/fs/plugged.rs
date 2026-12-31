@@ -21,7 +21,7 @@ pub struct Local {
     /// Which volume of the computer it is: that of `C:` is the first one.
     number: u32,
     pub serial: u32,
-    pub label: String,
+    pub label: Mutex<String>,
     is_gone: AtomicBool,
     files: Mutex<Files>,
 }
@@ -118,7 +118,7 @@ pub fn plug(drive: Box<dyn Drive>, is_removable: bool, can_write: bool) -> Resul
         system: volume.system(),
         number: NEXT_NUMBER.fetch_add(1, Ordering::Relaxed),
         serial,
-        label,
+        label: Mutex::new(label),
         is_gone: AtomicBool::new(false),
         files: Mutex::new(Files::new(letter, volume)),
     }));

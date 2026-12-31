@@ -91,6 +91,8 @@ system_calls! {
     #[unsafe(no_mangle)] NtSuspendThread(thread: u64, before: *mut u32) = SUSPEND_THREAD;
     #[unsafe(no_mangle)] NtSuspendProcess(process: u64) = SUSPEND_PROCESS;
     #[unsafe(no_mangle)] NtGetContextThread(thread: u64, context: *mut Context) = GET_CONTEXT_THREAD;
+    NtSetThreadRegisters(thread: u64, context: *const Context) = SET_CONTEXT_THREAD;
+    NtControlThreadAlert(thread: u64) = ALERT_THREAD;
     #[unsafe(no_mangle)] NtCreateTimer(timer: *mut u64, access: u32, attributes: *const ObjectAttributes,
         kind: u32) = CREATE_TIMER;
     #[unsafe(no_mangle)] NtSetTimer(timer: u64, due: *const i64, routine: u64, context: u64, resume: u8,
@@ -145,6 +147,45 @@ system_calls! {
     #[unsafe(no_mangle)] NtNotifyChangeDirectoryFile(file: u64, event: u64, routine: u64, context: u64,
         io: *mut IoStatus, buffer: *mut u8, length: u32, filter: u32, with_folders: u8)
         = NOTIFY_CHANGE_DIRECTORY_FILE;
+    #[unsafe(no_mangle)] NtLockFile(file: u64, event: u64, routine: u64, context: u64, io: *mut IoStatus,
+        start: *const i64, length: *const i64, key: u32, fail_now: u8, exclusive: u8) = LOCK_FILE;
+    #[unsafe(no_mangle)] NtUnlockFile(file: u64, io: *mut IoStatus, start: *const i64, length: *const i64,
+        key: u32) = UNLOCK_FILE;
+    #[unsafe(no_mangle)] NtLockVirtualMemory(process: u64, base: *mut u64, size: *mut u64, list: u32)
+        = LOCK_VIRTUAL_MEMORY;
+    #[unsafe(no_mangle)] NtUnlockVirtualMemory(process: u64, base: *mut u64, size: *mut u64, list: u32)
+        = UNLOCK_VIRTUAL_MEMORY;
+    #[unsafe(no_mangle)] NtGetWriteWatch(process: u64, flags: u32, base: u64, size: u64, pages: *mut u64,
+        count: *mut u64, page: *mut u32) = GET_WRITE_WATCH;
+    #[unsafe(no_mangle)] NtResetWriteWatch(process: u64, base: u64, size: u64) = RESET_WRITE_WATCH;
+    #[unsafe(no_mangle)] NtQueryStateOfObject(handle: u64, what: u32, numbers: *mut [u64; 4], text: *mut u8,
+        size: u32, needed: *mut u32) = QUERY_STATE;
+    #[unsafe(no_mangle)] NtCreateExtra(handle: *mut u64, access: u32, attributes: *const ObjectAttributes,
+        kind: u32, data: *const u8, size: u32) = CREATE_EXTRA;
+    #[unsafe(no_mangle)] NtObjectControl(operation: u32, object: u64, a: u64, b: u64, c: u64, d: u64)
+        = OBJECT_CONTROL;
+    NtControlPhysicalPages(operation: u32, process: u64, count: u64, numbers: *mut u64, place: u64)
+        = PHYSICAL_PAGES;
+    #[unsafe(no_mangle)] NtQueryEaFile(file: u64, io: *mut IoStatus, buffer: *mut u8, length: u32, single: u8,
+        names: *const u8, names_length: u32, index: *const u32, restart: u8) = QUERY_EA_FILE;
+    #[unsafe(no_mangle)] NtSetEaFile(file: u64, io: *mut IoStatus, buffer: *const u8, length: u32) = SET_EA_FILE;
+    #[unsafe(no_mangle)] NtSetVolumeInformationFile(file: u64, io: *mut IoStatus, buffer: *const u8, length: u32,
+        class: u32) = SET_VOLUME_INFORMATION_FILE;
+    NtProfile(operation: u32, a: u64, b: u64) = PROFILE;
+    NtFirmwareVariable(operation: u32, a: u64, b: u64, c: u64, d: u64, e: u64) = FIRMWARE_VARIABLE;
+    // What the functions of the traces are made with. Windows does not have it.
+    #[unsafe(no_mangle)] NtTrace(operation: u32, a: u64, b: u64, c: u64, d: u64, e: u64) = TRACE;
+    #[unsafe(no_mangle)] NtTransactionControl(operation: u32, object: u64, a: u64, b: u64, c: u64, d: u64)
+        = TRANSACTION_CONTROL;
+    NtControlPort(operation: u32, port: u64, place: u64) = PORT_CONTROL;
+    #[unsafe(no_mangle)] NtGetNextProcess(process: u64, access: u32, attributes: u32, flags: u32,
+        next: *mut u64) = NEXT_PROCESS;
+    #[unsafe(no_mangle)] NtGetNextThread(process: u64, thread: u64, access: u32, attributes: u32, flags: u32,
+        next: *mut u64) = NEXT_THREAD;
+    #[unsafe(no_mangle)] NtReadFileScatter(file: u64, event: u64, routine: u64, context: u64, io: *mut IoStatus,
+        pages: *const u64, length: u32, offset: *const i64, key: *const u32) = READ_FILE_SCATTER;
+    #[unsafe(no_mangle)] NtWriteFileGather(file: u64, event: u64, routine: u64, context: u64, io: *mut IoStatus,
+        pages: *const u64, length: u32, offset: *const i64, key: *const u32) = WRITE_FILE_GATHER;
     #[unsafe(no_mangle)] NtCancelIoFileEx(file: u64, operation: *const IoStatus, io: *mut IoStatus) = CANCEL_IO;
     #[unsafe(no_mangle)] NtDeviceIoControlFile(file: u64, event: u64, routine: u64, context: u64, io: *mut IoStatus,
         code: u32, input: *const u8, input_size: u32, output: *mut u8, output_size: u32) = DEVICE_IO_CONTROL;
@@ -219,7 +260,7 @@ system_calls! {
 }
 
 /// Serves the pending calls if the wait has ended because of them.
-fn deliver(status: Status) -> Status {
+pub fn deliver(status: Status) -> Status {
     if status == Status::USER_APC {
         let mut apc = [0; 4];
         // SAFETY: the target is valid and the program chose the function.
@@ -273,8 +314,10 @@ pub unsafe extern "system" fn NtRemoveIoCompletionEx(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn NtTestAlert() -> Status {
+    // SAFETY: it is about this thread.
+    let status = unsafe { NtControlThreadAlert(0) };
     deliver(Status::USER_APC);
-    Status::SUCCESS
+    status
 }
 
 #[unsafe(no_mangle)]

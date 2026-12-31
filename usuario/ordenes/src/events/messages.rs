@@ -13,7 +13,37 @@ pub const SCHEDULER: &str = "Microsoft-Windows-TaskScheduler";
 
 /// Those of windrost: the source, the number, and the text in Spanish and in English. The numbers and
 /// the order of the data are those of Windows.
-const OWN: [(&str, u16, &str, &str); 51] = [
+const OWN: [(&str, u16, &str, &str); 56] = [
+    (
+        AUDITING,
+        4656,
+        "Se pidió un objeto de %1. Tipo: %2. Nombre: %3. Identificador: %4. Permisos: %5.",
+        "A handle to an object was requested. Object Server: %1. Object Type: %2. Object Name: %3. Handle ID: %4. Access Mask: %5.",
+    ),
+    (
+        AUDITING,
+        4658,
+        "Se cerró un objeto de %1. Identificador: %2.",
+        "The handle to an object was closed. Object Server: %1. Handle ID: %2.",
+    ),
+    (
+        AUDITING,
+        4660,
+        "Se borró un objeto de %1. Identificador: %2.",
+        "An object was deleted. Object Server: %1. Handle ID: %2.",
+    ),
+    (
+        AUDITING,
+        4673,
+        "Se llamó a un servicio con privilegios de %1. Servicio: %2. Privilegios: %3.",
+        "A privileged service was called. Object Server: %1. Service: %2. Privileges: %3.",
+    ),
+    (
+        AUDITING,
+        4674,
+        "Se usó un objeto de %1 con privilegios. Identificador: %2. Permisos: %3. Privilegios: %4.",
+        "An operation was attempted on a privileged object. Object Server: %1. Handle ID: %2. Access Mask: %3. Privileges: %4.",
+    ),
     (
         AUDITING,
         4800,

@@ -5,11 +5,13 @@ use crate::arch::cpu::FpuState;
 use crate::arch::gdt;
 use crate::arch::interrupts::TrapFrame;
 use crate::memory::user::HIGHEST;
-use crate::process::{self, Process};
-use crate::{println, scheduler};
+use crate::process::{self, Process, UserThread};
+use crate::{debug, println, scheduler};
 use comun::nt::{
     Context, ContextExtension, ExceptionFrame, ExceptionRecord, ExtendedRegisters, Status,
 };
+use core::ptr;
+use core::sync::atomic::Ordering;
 
 /// RFLAGS bits a program can change: the arithmetic ones, the direction one, the single-step one
 /// and the alignment one.
@@ -20,17 +22,33 @@ const RFLAGS_FIXED: u64 = 1 << 9 | 1 << 1;
 pub fn raise(frame: &mut TrapFrame, code: Status, parameters: &[u64]) {
     let mut record = ExceptionRecord {
         code: code.0,
-        address: frame.rip,
+        // Windows points to the instruction itself.
+        address: frame.rip - (code == Status::BREAKPOINT) as u64,
         parameter_count: parameters.len() as u32,
         ..ExceptionRecord::default()
     };
     record.parameters[..parameters.len()].copy_from_slice(parameters);
+    if code == Status::BREAKPOINT {
+        // A debugger sees it past the instruction, and the program right at it.
+        return raise_with(frame, &record, 1);
+    }
+    raise_with(frame, &record, 0);
+}
+
+/// The same with a description that is already made. What the program sees goes back `back` bytes.
+pub fn raise_with(frame: &mut TrapFrame, record: &ExceptionRecord, back: u64) {
     let delivered = {
         let thread = scheduler::current_thread().expect("un hilo de usuario");
-        deliver(&thread.process, frame, &record)
+        if debug::exception(&thread, record, true) {
+            return;
+        }
+        // The debugger may have changed the registers.
+        let frame = core::hint::black_box(&mut *frame);
+        frame.rip -= back;
+        deliver(&thread.process, frame, record)
     };
-    if delivered.is_err() {
-        crash(&record);
+    if delivered.is_err() && !debug::last_chance(record) {
+        crash(record);
     }
 }
 
@@ -48,7 +66,11 @@ fn deliver(
     // The registers are still its own: the kernel does not use the floating-point ones, and on
     // switching threads they are saved and restored.
     let float = FpuState::current();
-    let state = ExceptionFrame::new(context(frame, &float), float.extended(), *record);
+    let debug = *scheduler::current_thread()
+        .expect("un hilo de usuario")
+        .debug_registers
+        .lock();
+    let state = ExceptionFrame::new(context(frame, &float, debug), float.extended(), *record);
     process.space.lock().write_value(address, &state)?;
     frame.rsp = address;
     frame.rip = dispatcher;
@@ -56,7 +78,7 @@ fn deliver(
     Ok(())
 }
 
-pub fn context(frame: &TrapFrame, float: &FpuState) -> Context {
+pub fn context(frame: &TrapFrame, float: &FpuState, debug: [u64; 6]) -> Context {
     Context {
         home: [0; 6],
         flags: Context::FULL,
@@ -68,7 +90,7 @@ pub fn context(frame: &TrapFrame, float: &FpuState) -> Context {
         gs: gdt::USER_DATA,
         ss: gdt::USER_DATA,
         rflags: frame.rflags as u32,
-        debug: [0; 6],
+        debug,
         registers: [
             frame.rax, frame.rcx, frame.rdx, frame.rbx, frame.rsp, frame.rbp, frame.rsi, frame.rdi,
             frame.r8, frame.r9, frame.r10, frame.r11, frame.r12, frame.r13, frame.r14, frame.r15,
@@ -108,6 +130,7 @@ pub fn give(
 ) -> Result<(), Status> {
     // SAFETY: it is a structure of integers.
     let asked: Context = unsafe { process.space.lock().read_value(address)? };
+    context.flags |= asked.flags & Context::DEBUG;
     if let Some(place) = extended_place(process, address, &asked)
         && let Some(registers) = float.extended()
     {
@@ -117,26 +140,89 @@ pub fn give(
     process.space.lock().write_value(address, &context)
 }
 
+/// Registers that a program gives, already checked.
+pub struct Given {
+    context: Context,
+    extended: Option<ExtendedRegisters>,
+}
+
+impl Given {
+    pub fn read(process: &Process, address: u64) -> Result<Self, Status> {
+        // SAFETY: they are structures of integers.
+        let context: Context = unsafe { process.space.lock().read_value(address)? };
+        let extended: Option<ExtendedRegisters> = match extended_place(process, address, &context) {
+            Some(place) => Some(unsafe { process.space.lock().read_value(place)? }),
+            None => None,
+        };
+        // Returning to a non-canonical address would cause the fault inside the kernel.
+        if context.rip >= HIGHEST && context.flags & Context::CONTROL == Context::CONTROL {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        Ok(Self { context, extended })
+    }
+
+    fn has(&self, part: u32) -> bool {
+        self.context.flags & part == part
+    }
+
+    /// Those that it says it brings.
+    pub fn apply(&self, frame: &mut TrapFrame) {
+        let context = &self.context;
+        if self.has(Context::INTEGER) {
+            let rsp = frame.rsp;
+            [
+                frame.rax, frame.rcx, frame.rdx, frame.rbx, frame.rsp, frame.rbp, frame.rsi,
+                frame.rdi, frame.r8, frame.r9, frame.r10, frame.r11, frame.r12, frame.r13,
+                frame.r14, frame.r15,
+            ] = context.registers;
+            frame.rsp = rsp;
+        }
+        if self.has(Context::CONTROL) {
+            frame.rsp = context.registers[Context::RSP];
+            frame.rip = context.rip;
+            frame.rflags = context.rflags as u64 & USER_FLAGS | RFLAGS_FIXED;
+        }
+    }
+
+    pub fn apply_float(&self, state: &mut FpuState) {
+        let legacy = self.has(Context::FLOAT);
+        let legacy = legacy.then_some((self.context.float, self.context.mxcsr));
+        state.set(legacy, self.extended.as_ref());
+    }
+
+    /// The debug ones, if they come.
+    pub fn debug(&self) -> Option<[u64; 6]> {
+        let debug = self.has(Context::DEBUG);
+        debug.then(|| debug::clean_registers(self.context.debug))
+    }
+}
+
 /// Leaves the current thread with the registers of the `CONTEXT` at that address.
 pub fn resume(process: &Process, frame: &mut TrapFrame, address: u64) -> Result<(), Status> {
-    // SAFETY: they are structures of integers.
-    let context: Context = unsafe { process.space.lock().read_value(address)? };
-    let extended: Option<ExtendedRegisters> = match extended_place(process, address, &context) {
-        Some(place) => Some(unsafe { process.space.lock().read_value(place)? }),
-        None => None,
-    };
-    // Returning to a non-canonical address would cause the fault inside the kernel.
-    if context.rip >= HIGHEST {
-        return Err(Status::ACCESS_VIOLATION);
+    let given = Given::read(process, address)?;
+    given.apply(frame);
+    let mut float = FpuState::current();
+    given.apply_float(&mut float);
+    float.restore();
+    if let Some(debug) = given.debug() {
+        set_debug(
+            &scheduler::current_thread().expect("un hilo de usuario"),
+            debug,
+        );
     }
-    [
-        frame.rax, frame.rcx, frame.rdx, frame.rbx, frame.rsp, frame.rbp, frame.rsi, frame.rdi,
-        frame.r8, frame.r9, frame.r10, frame.r11, frame.r12, frame.r13, frame.r14, frame.r15,
-    ] = context.registers;
-    frame.rip = context.rip;
-    frame.rflags = context.rflags as u64 & USER_FLAGS | RFLAGS_FIXED;
-    FpuState::load(context.float, context.mxcsr, extended.as_ref());
     Ok(())
+}
+
+/// Changes the debug registers of a thread that is not running, or of the current one.
+pub fn set_debug(thread: &UserThread, new: [u64; 6]) {
+    let is_used = new[5] & 0xFF != 0;
+    *thread.debug_registers.lock() = new;
+    thread
+        .uses_debug_registers
+        .store(is_used, Ordering::Release);
+    if scheduler::current_thread().is_some_and(|one| ptr::eq(&*one, thread)) {
+        scheduler::load_debug_registers(thread);
+    }
 }
 
 /// Terminates the current process because of an exception nobody has handled.

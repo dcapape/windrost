@@ -45,29 +45,55 @@ pub fn processor_speed() -> u32 {
     speed
 }
 
-/// Only the speed: one `PROCESSOR_POWER_INFORMATION` per processor.
+/// The speed of the processors, what the machine can do, its battery and what is asked of it.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CallNtPowerInformation(
     level: u32,
     _input: u64,
     _input_size: u32,
-    target: *mut [u32; 6],
+    target: *mut u8,
     size: u32,
 ) -> u32 {
+    const CAPABILITIES: u32 = 4;
+    const BATTERY: u32 = 5;
     const PROCESSOR_INFORMATION: u32 = 11;
+    const LAST_WAKE: u32 = 14;
+    const LAST_SLEEP: u32 = 15;
+    const EXECUTION_STATE: u32 = 16;
     const BUFFER_TOO_SMALL: u32 = 0xC000_0023;
-    if level != PROCESSOR_INFORMATION {
-        return Status::NOT_SUPPORTED.0;
-    }
-    let processors = processors();
-    if size < 24 * processors || target.is_null() {
+    let answer = match level {
+        CAPABILITIES => {
+            // `SYSTEM_POWER_CAPABILITIES`: it can only be shut down, also with its button.
+            const SIZE: usize = 76;
+            const BUTTON: usize = 0;
+            const SHUTS_DOWN: usize = 7;
+            let mut answer = alloc::vec![0; SIZE];
+            (answer[BUTTON], answer[SHUTS_DOWN]) = (1, 1);
+            answer
+        }
+        BATTERY => {
+            // `SYSTEM_BATTERY_STATE`: plugged in, and without one.
+            const SIZE: usize = 32;
+            let mut answer = alloc::vec![0; SIZE];
+            answer[0] = 1;
+            answer
+        }
+        PROCESSOR_INFORMATION => {
+            let speed = processor_speed();
+            // Number, maximum speed, current speed and limit, and idle states.
+            let each = |number| [number, speed, speed, speed, 0, 0];
+            let all = (0..processors()).flat_map(each);
+            all.flat_map(u32::to_le_bytes).collect()
+        }
+        // It has never slept.
+        LAST_WAKE | LAST_SLEEP => alloc::vec![0; 8],
+        EXECUTION_STATE => crate::process::needs().to_le_bytes().to_vec(),
+        _ => return Status::NOT_SUPPORTED.0,
+    };
+    if (size as usize) < answer.len() || target.is_null() {
         return BUFFER_TOO_SMALL;
     }
-    let speed = processor_speed();
-    for number in 0..processors {
-        // Number, maximum speed, current speed and limit, and idle states.
-        unsafe { *target.add(number as usize) = [number, speed, speed, speed, 0, 0] };
-    }
+    unsafe { target.copy_from_nonoverlapping(answer.as_ptr(), answer.len()) };
     0
 }
 

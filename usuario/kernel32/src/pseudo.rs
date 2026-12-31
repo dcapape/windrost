@@ -3,6 +3,7 @@
 //! other pipe. Two threads of this process serve them; the kernel does the rest.
 
 use crate::console::Coordinates;
+use crate::container::Capabilities;
 use crate::native::NtConsoleControl;
 use crate::overlapped::{ReadFile, WriteFile};
 use crate::process::DuplicateHandle;
@@ -471,6 +472,8 @@ struct Attribute {
 pub const PARENT_PROCESS: u64 = 0x2_0000;
 const HANDLE_LIST: u64 = 0x2_0002;
 const JOB_LIST: u64 = 0x2_000D;
+const CAPABILITIES: u64 = 0x2_0009;
+const PACKAGES_POLICY: u64 = 0x2_000F;
 const PSEUDO_CONSOLE: u64 = 0x2_0016;
 
 unsafe fn slots(list: *mut Attributes) -> *mut Attribute {
@@ -522,6 +525,8 @@ pub unsafe extern "system" fn UpdateProcThreadAttribute(
     }
     let fits = match kind {
         PARENT_PROCESS | PSEUDO_CONSOLE => size == 8,
+        CAPABILITIES => size == size_of::<Capabilities>() as u64,
+        PACKAGES_POLICY => size == 4,
         HANDLE_LIST | JOB_LIST => size > 0 && size.is_multiple_of(8),
         _ => true,
     };
@@ -554,6 +559,9 @@ pub struct Wanted {
     pub parent: u64,
     pub handles: Option<(*const u64, u64)>,
     pub jobs: Option<(*const u64, u64)>,
+    pub confinement: Option<Capabilities>,
+    /// It does not want to belong to the group of all the confined ones.
+    pub is_less: bool,
 }
 
 pub unsafe fn wanted(list: *mut Attributes) -> Wanted {
@@ -570,6 +578,8 @@ pub unsafe fn wanted(list: *mut Attributes) -> Wanted {
                 PARENT_PROCESS => wanted.parent = *(one.value as *const u64),
                 HANDLE_LIST => wanted.handles = Some((one.value as *const u64, one.size / 8)),
                 JOB_LIST => wanted.jobs = Some((one.value as *const u64, one.size / 8)),
+                CAPABILITIES => wanted.confinement = Some(*(one.value as *const Capabilities)),
+                PACKAGES_POLICY => wanted.is_less = *(one.value as *const u32) & 1 != 0,
                 _ => {}
             }
         }

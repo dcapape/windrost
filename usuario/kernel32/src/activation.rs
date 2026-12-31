@@ -8,7 +8,7 @@ use crate::{Bool, FALSE, INVALID_HANDLE, TRUE, error, fail};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use comun::user::Lock;
-use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 /// `ACTCTX`, the same with texts of both sizes.
 #[repr(C)]
@@ -26,6 +26,8 @@ pub struct Request<T> {
 
 struct Context {
     uses: AtomicU32,
+    /// It is no longer activated, although someone still has it.
+    is_dead: AtomicBool,
 }
 
 const HAS_FOLDER: u32 = 4;
@@ -62,6 +64,7 @@ unsafe fn create(request: &Request<u16>) -> u64 {
     }
     let context = Context {
         uses: AtomicU32::new(1),
+        is_dead: AtomicBool::new(false),
     };
     Box::into_raw(Box::new(context)) as u64
 }
@@ -128,8 +131,14 @@ pub unsafe extern "system" fn ReleaseActCtx(handle: u64) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn ZombifyActCtx(_handle: u64) -> Bool {
-    TRUE
+pub unsafe extern "system" fn ZombifyActCtx(handle: u64) -> Bool {
+    match unsafe { context(handle) } {
+        Some(context) => {
+            context.is_dead.store(true, Ordering::Relaxed);
+            TRUE
+        }
+        None => fail(error::INVALID_PARAMETER),
+    }
 }
 
 /// The active ones: the thread, the number it was given and the context.
@@ -140,6 +149,9 @@ static ACTIVE: Lock<Vec<(u32, u64, u64)>> = Lock::new(Vec::new());
 pub unsafe extern "system" fn ActivateActCtx(handle: u64, cookie: *mut u64) -> Bool {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     if cookie.is_null() || handle == INVALID_HANDLE {
+        return fail(error::INVALID_PARAMETER);
+    }
+    if unsafe { context(handle) }.is_some_and(|one| one.is_dead.load(Ordering::Relaxed)) {
         return fail(error::INVALID_PARAMETER);
     }
     let number = NEXT.fetch_add(1, Ordering::Relaxed);

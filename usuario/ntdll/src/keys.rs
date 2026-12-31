@@ -12,13 +12,23 @@ use alloc::vec::Vec;
 use comun::nt::{IoStatus, Status, UnicodeString};
 use core::ptr;
 
-const READ: u32 = 0x2_0019;
-const WRITE: u32 = 0x2_0006;
+pub const READ: u32 = 0x2_0019;
+pub const WRITE: u32 = 0x2_0006;
 
 /// A key, which is closed at the end unless it belongs to the program.
-struct Key {
-    handle: u64,
+pub struct Key {
+    pub handle: u64,
     is_own: bool,
+}
+
+impl Key {
+    /// One that has just been opened.
+    pub fn own(handle: u64) -> Self {
+        Self {
+            handle,
+            is_own: true,
+        }
+    }
 }
 
 impl Drop for Key {
@@ -63,7 +73,7 @@ unsafe fn whole_path(relative: u32, path: &[u16]) -> Result<Vec<u16>, Status> {
 }
 
 /// The key of those functions: `path` can also be the key itself.
-unsafe fn find_key(
+pub unsafe fn find_key(
     relative: u32,
     path: *const u16,
     access: u32,
@@ -237,7 +247,7 @@ pub unsafe extern "system" fn NtNotifyChangeKey(
     key: u64,
     event: u64,
     routine: u64,
-    _context: u64,
+    context: u64,
     io: *mut IoStatus,
     filter: u32,
     tree: u8,
@@ -249,10 +259,6 @@ pub unsafe extern "system" fn NtNotifyChangeKey(
     if !is_key(key) {
         return Status::INVALID_HANDLE;
     }
-    // Without an event, there is no way to give notice of it.
-    if asynchronous != 0 && (event == 0 || routine != 0) {
-        return Status::NOT_SUPPORTED;
-    }
     let (tree, later) = ((tree != 0) as i32, (asynchronous != 0) as i32);
     unsafe {
         // It is written now because the event is signaled from another place.
@@ -260,6 +266,10 @@ pub unsafe extern "system" fn NtNotifyChangeKey(
             status: Status::NOTIFY_ENUM_DIR.0.into(),
             information: 0,
         };
+        if asynchronous != 0 && (event == 0 || routine != 0) {
+            let what = [event, routine, context, io as u64];
+            return crate::hives::watch_with_routine(key, what, filter, tree);
+        }
         match status_of(watch(key, tree, filter, event, later)) {
             Status::SUCCESS if asynchronous != 0 => Status::PENDING,
             Status::SUCCESS => Status::NOTIFY_ENUM_DIR,

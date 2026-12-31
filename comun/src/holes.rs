@@ -65,6 +65,18 @@ impl HoleList {
         ptr::null_mut()
     }
 
+    /// Where each one starts and how much it takes.
+    pub fn each(&self) -> impl Iterator<Item = (usize, usize)> {
+        let mut next = self.first;
+        core::iter::from_fn(move || {
+            // SAFETY: the holes are valid memory that nobody else uses.
+            let hole = unsafe { next.as_ref() }?;
+            let start = next as usize;
+            next = hole.next;
+            Some((start, hole.size))
+        })
+    }
+
     /// Adds a hole and merges it with its neighbors.
     ///
     /// # Safety

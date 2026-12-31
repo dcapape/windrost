@@ -478,15 +478,7 @@ macro_rules! answers {
 }
 
 answers! {
-    // The memory that is not erased on shutdown, and the numbers that follow a request between
-    // services.
-    Status::NOT_SUPPORTED => Status {
-        RtlGetNonVolatileToken RtlFreeNonVolatileToken RtlFillNonVolatileMemory
-        RtlWriteNonVolatileMemory RtlFlushNonVolatileMemory RtlFlushNonVolatileMemoryRanges
-        RtlDrainNonVolatileFlush RtlInitializeCorrelationVector RtlExtendCorrelationVector
-        RtlIncrementCorrelationVector RtlValidateCorrelationVector
-        RtlRaiseCustomSystemEventTrigger
-    }
+    Status::NOT_SUPPORTED => Status { RtlRaiseCustomSystemEventTrigger }
     // `OS_DEPLOYMENT_STANDARD`
     1 => u32 { RtlOsDeploymentState }
     0 => u64 { RtlGetReturnAddressHijackTarget RtlNormalizeSecurityDescriptor }

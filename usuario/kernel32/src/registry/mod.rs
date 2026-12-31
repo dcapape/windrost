@@ -13,11 +13,14 @@
 mod broker;
 mod formats;
 mod former;
+mod hive;
 pub mod more;
 mod notify;
 mod old;
+mod saved;
 pub mod security;
 mod store;
+mod transacted;
 mod tree;
 mod zone;
 
@@ -34,7 +37,8 @@ use core::slice;
 pub use formats::{
     compatibility, read_environment, read_formats, read_languages, save_formats, save_languages,
 };
-use store::{Store, change, with};
+use store::Store;
+use transacted::{Deal, change_in, change_key, deal_of, with_key};
 use tree::{Change, Id, Key, Tree, Value};
 pub use zone::{read_zone, save_zone};
 
@@ -80,6 +84,8 @@ struct Open {
     places: Vec<Id>,
     access: u32,
     watches: Vec<Arc<notify::Watch>>,
+    /// The transaction that it was opened in.
+    deal: Option<Arc<Deal>>,
 }
 
 struct Handles {
@@ -211,7 +217,7 @@ fn allowed(store: &Store, places: &[Id], access: u32) -> Result<u32> {
     }
 }
 
-fn new_handle(places: Vec<Id>, access: u32) -> u64 {
+fn new_handle(store: &Store, places: Vec<Id>, access: u32) -> u64 {
     let mut handles = HANDLES.lock();
     let key = handles.next;
     handles.next += 4;
@@ -219,6 +225,7 @@ fn new_handle(places: Vec<Id>, access: u32) -> u64 {
         places,
         access: expand_access(access),
         watches: Vec::new(),
+        deal: store.deal.clone(),
     };
     handles.open.insert(key, open);
     key
@@ -295,19 +302,35 @@ fn in_view(tree: &Tree, places: Vec<Id>, path: Vec<u16>, view: u32) -> Result<(V
 // --- Opening, creating and closing ---
 
 unsafe fn open_key(key: u64, path: Option<Vec<u16>>, access: u32, result: *mut u64) -> u32 {
+    unsafe { open_in(deal_of(key), key, path, access, result) }
+}
+
+/// The same, in a transaction if there is one.
+unsafe fn open_in(
+    deal: Option<Arc<Deal>>,
+    key: u64,
+    path: Option<Vec<u16>>,
+    access: u32,
+    result: *mut u64,
+) -> u32 {
     if result.is_null() {
         return error::INVALID_PARAMETER;
     }
-    let opened = with(|store| {
+    let opened = change_in(deal, |store| {
         let places = places(&store.tree, key, 0)?;
-        let (places, path) = in_view(&store.tree, places, path.unwrap_or_default(), access)?;
+        let (places, path) = in_view(
+            &store.tree,
+            places,
+            path.clone().unwrap_or_default(),
+            access,
+        )?;
         let found = find(&store.tree, &places, &path)?;
         // Without requesting any permission it is not opened.
         if expand_access(access) == 0 {
             return Err(error::ACCESS_DENIED);
         }
         let access = allowed(store, &found, access)?;
-        Ok(new_handle(found, access))
+        Ok(new_handle(store, found, access))
     });
     unsafe { *result = opened.unwrap_or(0) };
     finish(opened.map(drop))
@@ -383,7 +406,10 @@ fn create(
         current = next;
         parts.next();
     }
-    if !volatile && store.tree.get(current).is_some_and(|key| key.volatile) {
+    if !volatile
+        && store.tree.get(current).is_some_and(|key| key.volatile)
+        && !saved::is_hung(&store.tree, current)
+    {
         return Err(CHILD_MUST_BE_VOLATILE);
     }
     security::need(&store.tree, current, security::CREATE_SUB_KEY)?;
@@ -423,6 +449,17 @@ struct Creation {
 }
 
 unsafe fn create_key(key: u64, request: Creation, result: *mut u64, disposition: *mut u32) -> u32 {
+    unsafe { create_in(deal_of(key), key, request, result, disposition) }
+}
+
+/// The same, in a transaction if there is one.
+unsafe fn create_in(
+    deal: Option<Arc<Deal>>,
+    key: u64,
+    request: Creation,
+    result: *mut u64,
+    disposition: *mut u32,
+) -> u32 {
     const CREATED: u32 = 1;
     const EXISTED: u32 = 2;
     let (Some(path), false) = (request.path, result.is_null()) else {
@@ -439,13 +476,13 @@ unsafe fn create_key(key: u64, request: Creation, result: *mut u64, disposition:
         Ok(protection) => protection,
         Err(code) => return code,
     };
-    let created = change(|store| {
+    let created = change_in(deal, |store| {
         let places = places(&store.tree, key, 0)?;
         let (places, path) = in_view(&store.tree, places, path.clone(), request.access)?;
         let volatile = request.options & OPTION_VOLATILE != 0;
         let (found, is_new) = create(store, places, &path, &class, volatile, protection.as_ref())?;
         let access = allowed(store, &found, request.access)?;
-        Ok((new_handle(found, access), is_new))
+        Ok((new_handle(store, found, access), is_new))
     });
     finish(created.map(|(handle, is_new)| unsafe {
         *result = handle;
@@ -540,8 +577,9 @@ pub extern "system" fn RegCloseKey(key: u64) -> u32 {
 /// it on disk. This does not return until it is.
 #[unsafe(no_mangle)]
 pub extern "system" fn RegFlushKey(key: u64) -> u32 {
-    finish(with(|store| {
-        places(&store.tree, key, 0)?;
+    finish(with_key(key, |store| {
+        let place = places(&store.tree, key, 0)?[0];
+        saved::flush(&store.tree, place)?;
         store.flush()
     }))
 }
@@ -599,7 +637,7 @@ unsafe fn query(
     if !reserved.is_null() || !data.is_null() && size.is_null() {
         return error::INVALID_PARAMETER;
     }
-    let found = with(|store| {
+    let found = with_key(key, |store| {
         let places = places(&store.tree, key, QUERY_VALUE)?;
         value(&store.tree, &places, &name.unwrap_or_default()).cloned()
     });
@@ -709,7 +747,7 @@ unsafe fn get_value(
         return error::INVALID_PARAMETER;
     }
     let room = if size.is_null() { 0 } else { unsafe { *size } };
-    let found = with(|store| {
+    let found = with_key(key, |store| {
         let name = wanted.name.unwrap_or_default();
         let found = match wanted.path.filter(|path| !path.is_empty()) {
             // The function itself opens it, so the permissions of this one do not count.
@@ -884,7 +922,7 @@ unsafe fn give_class<T: Copy + Default>(class: &[T], target: *mut T, size: *mut 
 
 /// Name, class and date of one of the keys inside.
 fn child_at(key: u64, index: u32) -> Result<(Vec<u16>, Vec<u16>, i64)> {
-    with(|store| {
+    with_key(key, |store| {
         let places = places(&store.tree, key, ENUMERATE)?;
         let children = children(&store.tree, &places);
         let child = children.get(index as usize).ok_or(NO_MORE_ITEMS)?;
@@ -949,7 +987,7 @@ pub unsafe extern "system" fn RegEnumKeyExA(
 }
 
 fn value_at(key: u64, index: u32) -> Result<Value> {
-    with(|store| {
+    with_key(key, |store| {
         let places = places(&store.tree, key, QUERY_VALUE)?;
         let values = values(&store.tree, &places);
         let value = values.get(index as usize).ok_or(NO_MORE_ITEMS)?;
@@ -1028,7 +1066,7 @@ pub unsafe extern "system" fn RegQueryInfoKeyW(
     if !reserved.is_null() {
         return error::INVALID_PARAMETER;
     }
-    finish(with(|store| {
+    finish(with_key(key, |store| {
         let tree = &store.tree;
         let places = places(tree, key, QUERY_VALUE)?;
         let children: Vec<&Key> = children(tree, &places)
@@ -1086,7 +1124,7 @@ pub unsafe extern "system" fn MiosRegQueryAuthors(
         return error::INVALID_PARAMETER;
     }
     let name = unsafe { given(name) };
-    finish(with(|store| {
+    finish(with_key(key, |store| {
         let tree = &store.tree;
         let places = places(tree, key, QUERY_VALUE)?;
         let trace = match name {
@@ -1174,7 +1212,7 @@ pub unsafe extern "system" fn RegSetValueExW(
 ) -> u32 {
     let name = unsafe { given(name) }.unwrap_or_default();
     let data = unsafe { received(kind, data, size, 2) };
-    finish(change(|store| {
+    finish(change_key(key, |store| {
         let places = places(&store.tree, key, SET_VALUE)?;
         let data = data.clone()?;
         set_value(store, &places, Value::new(name.clone(), kind, data))
@@ -1199,7 +1237,7 @@ pub unsafe extern "system" fn RegSetValueExA(
             data
         }
     });
-    finish(change(|store| {
+    finish(change_key(key, |store| {
         let places = places(&store.tree, key, SET_VALUE)?;
         let data = data.clone()?;
         set_value(store, &places, Value::new(name.clone(), kind, data))
@@ -1219,7 +1257,7 @@ pub unsafe extern "system" fn RegSetKeyValueW(
     let path = unsafe { given(path) }.filter(|path| !path.is_empty());
     let name = unsafe { given(name) }.unwrap_or_default();
     let data = unsafe { received(kind, data, size, 2) };
-    finish(change(|store| {
+    finish(change_key(key, |store| {
         let (access, path) = match &path {
             Some(path) => (0, &path[..]),
             None => (SET_VALUE, &[][..]),
@@ -1242,7 +1280,7 @@ pub unsafe extern "system" fn RegSetKeyValueW(
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RegDeleteValueW(key: u64, name: *const u16) -> u32 {
     let name = unsafe { given(name) }.unwrap_or_default();
-    finish(change(|store| {
+    finish(change_key(key, |store| {
         let places = places(&store.tree, key, SET_VALUE)?;
         let has = |id: &Id| {
             store
@@ -1274,10 +1312,21 @@ fn need_to_delete(tree: &Tree, id: Id) -> Result {
 
 /// Deletes a key. If it has others inside, only if told to.
 unsafe fn delete_key(key: u64, path: Option<Vec<u16>>, view: u32, with_children: bool) -> u32 {
+    unsafe { delete_in(deal_of(key), key, path, view, with_children) }
+}
+
+/// The same, in a transaction if there is one.
+unsafe fn delete_in(
+    deal: Option<Arc<Deal>>,
+    key: u64,
+    path: Option<Vec<u16>>,
+    view: u32,
+    with_children: bool,
+) -> u32 {
     let Some(path) = path else {
         return error::INVALID_PARAMETER;
     };
-    finish(change(|store| {
+    finish(change_in(deal, |store| {
         let places = places(&store.tree, key, 0)?;
         let (places, path) = in_view(&store.tree, places, path.clone(), view)?;
         let id = find(&store.tree, &places, &path)?[0];
@@ -1324,7 +1373,7 @@ pub unsafe extern "system" fn RegDeleteTreeW(key: u64, path: *const u16) -> u32 
     if path.is_some() {
         return unsafe { delete_key(key, path, 0, true) };
     }
-    finish(change(|store| {
+    finish(change_key(key, |store| {
         let places = places(&store.tree, key, DELETE | ENUMERATE | QUERY_VALUE)?;
         let mut changes = Vec::new();
         for id in places {
@@ -1363,7 +1412,7 @@ pub unsafe extern "system" fn RegRenameKey(key: u64, path: *const u16, name: *co
     let Some(name) = name.filter(is_valid) else {
         return error::INVALID_PARAMETER;
     };
-    finish(change(|store| {
+    finish(change_key(key, |store| {
         let places = places(&store.tree, key, 0)?;
         let id = find(&store.tree, &places, &path)?[0];
         let parent = store.tree.parent(id).ok_or(error::ACCESS_DENIED)?;
@@ -1401,14 +1450,76 @@ pub extern "system" fn RegNotifyChangeKeyValue(
     finish(notify::start(key, subtree != FALSE, filter, event))
 }
 
-/// There are no transactions: a change in the registry is valid from the moment it is made. They
-/// return the error.
-#[unsafe(no_mangle)]
-pub extern "system" fn RegCreateKeyTransactedW() -> u32 {
-    error::NOT_SUPPORTED
+// --- Transactions ---
+
+/// A pair of functions that take a transaction, for each kind of text.
+macro_rules! transacted {
+    ($($open:ident $create:ident $delete:ident $unit:ty = $text:ident;)*) => { $(
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $open(
+            key: u64,
+            path: *const $unit,
+            _options: u32,
+            access: u32,
+            result: *mut u64,
+            transaction: u64,
+            _parameter: u64,
+        ) -> u32 {
+            match transacted::choose(key, transaction) {
+                Ok(deal) => unsafe { open_in(deal, key, $text(path), access, result) },
+                Err(code) => code,
+            }
+        }
+
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $create(
+            key: u64,
+            path: *const $unit,
+            reserved: u32,
+            class: *const $unit,
+            options: u32,
+            access: u32,
+            attributes: u64,
+            result: *mut u64,
+            disposition: *mut u32,
+            transaction: u64,
+            _parameter: u64,
+        ) -> u32 {
+            let request = Creation {
+                path: unsafe { $text(path) },
+                reserved,
+                class: unsafe { $text(class) },
+                options,
+                access,
+                attributes,
+            };
+            match transacted::choose(key, transaction) {
+                Ok(deal) => unsafe { create_in(deal, key, request, result, disposition) },
+                Err(code) => code,
+            }
+        }
+
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $delete(
+            key: u64,
+            path: *const $unit,
+            view: u32,
+            reserved: u32,
+            transaction: u64,
+            _parameter: u64,
+        ) -> u32 {
+            if reserved != 0 {
+                return error::INVALID_PARAMETER;
+            }
+            match transacted::choose(key, transaction) {
+                Ok(deal) => unsafe { delete_in(deal, key, $text(path), view, false) },
+                Err(code) => code,
+            }
+        }
+    )* };
 }
 
-#[unsafe(no_mangle)]
-pub extern "system" fn RegOpenKeyTransactedW() -> u32 {
-    error::NOT_SUPPORTED
+transacted! {
+    RegOpenKeyTransactedW RegCreateKeyTransactedW RegDeleteKeyTransactedW u16 = given;
+    RegOpenKeyTransactedA RegCreateKeyTransactedA RegDeleteKeyTransactedA u8 = narrow;
 }

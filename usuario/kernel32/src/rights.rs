@@ -35,17 +35,8 @@ const NO_PRIVILEGE: u32 = 1314;
 const NO_SHUTDOWN: u32 = 1116;
 
 absent! {
-    // Nobody keeps a log of who opens what, and recording it requires a permission that is not
-    // granted.
+    // There is no audit policy, and nobody can sign in with a password.
     NO_PRIVILEGE => {
-        AccessCheckAndAuditAlarmA AccessCheckAndAuditAlarmW AccessCheckByTypeAndAuditAlarmA
-        AccessCheckByTypeAndAuditAlarmW AccessCheckByTypeResultListAndAuditAlarmA
-        AccessCheckByTypeResultListAndAuditAlarmByHandleA
-        AccessCheckByTypeResultListAndAuditAlarmByHandleW
-        AccessCheckByTypeResultListAndAuditAlarmW ObjectCloseAuditAlarmA ObjectCloseAuditAlarmW
-        ObjectDeleteAuditAlarmA ObjectDeleteAuditAlarmW ObjectOpenAuditAlarmA
-        ObjectOpenAuditAlarmW ObjectPrivilegeAuditAlarmA ObjectPrivilegeAuditAlarmW
-        PrivilegedServiceAuditAlarmA PrivilegedServiceAuditAlarmW
         AuditComputeEffectivePolicyBySid AuditComputeEffectivePolicyByToken
         AuditEnumerateCategories AuditEnumeratePerUserPolicy AuditEnumerateSubCategories
         AuditLookupCategoryGuidFromCategoryId AuditLookupCategoryIdFromCategoryGuid
@@ -53,7 +44,6 @@ absent! {
         AuditLookupSubCategoryNameW AuditQueryGlobalSaclA AuditQueryGlobalSaclW
         AuditQueryPerUserPolicy AuditQuerySecurity AuditQuerySystemPolicy AuditSetGlobalSaclA
         AuditSetGlobalSaclW AuditSetPerUserPolicy AuditSetSecurity AuditSetSystemPolicy
-        LookupPrivilegeDisplayNameA LookupPrivilegeDisplayNameW
         InitiateSystemShutdownExA InitiateSystemShutdownExW WTSShutdownSystem
         LogonUserA LogonUserExA CreateProfile DeleteProfileA DeleteProfileW
     }
@@ -102,8 +92,6 @@ absent! {
 const NOT_SUPPORTED: u32 = error::NOT_SUPPORTED;
 const INVALID_HANDLE: u32 = error::INVALID_HANDLE;
 const STATUS_ACCESS_DENIED: u32 = 0xC000_0022;
-/// `ERROR_WMI_INSTANCE_NOT_FOUND`
-const NO_TRACE: u32 = 4201;
 /// `ERROR_UNKNOWN_PRODUCT`
 const NO_PRODUCT: u32 = 1605;
 
@@ -134,11 +122,9 @@ answers! {
         PerfCloseQueryHandle PerfSetULongCounterValue PerfSetULongLongCounterValue
         PerfIncrementULongCounterValue PerfIncrementULongLongCounterValue
         PerfDecrementULongCounterValue PerfDecrementULongLongCounterValue
-        CreateTraceInstanceId TraceEventInstance TraceMessageVa QueryTraceProcessingHandle
+        QueryTraceProcessingHandle
         ProcessTraceAddBufferToBufferStream ProcessTraceBufferDecrementReference
         ProcessTraceBufferIncrementReference
-        RegCreateKeyTransactedA RegOpenKeyTransactedA RegDeleteKeyTransactedA
-        RegDeleteKeyTransactedW
     }
     NO_PRODUCT => u32 { CommandLineFromMsiDescriptor }
     // `HRESULT` for "not possible".
@@ -147,24 +133,17 @@ answers! {
         RsopAccessCheckByType RsopFileAccessCheck RsopResetPolicySettingStatus
         RsopSetPolicySettingStatus
     }
-    NO_TRACE => u32 {
-        ControlTraceA FlushTraceA QueryTraceA StopTraceA UpdateTraceA UpdateTraceW
-        RemoveTraceCallback SetTraceCallback
-    }
     error::ACCESS_DENIED => u32 {
-        StartTraceA EventAccessControl EventAccessQuery EventAccessRemove InitiateShutdownA
+        EventAccessControl EventAccessQuery EventAccessRemove InitiateShutdownA
         TraceQueryInformation TraceSetInformation
-        EnumerateTraceGuids EnumerateTraceGuidsEx
     }
     // `INVALID_PROCESSTRACE_HANDLE`
     u64::MAX => u64 {
-        OpenTraceA OpenTraceFromBufferStream OpenTraceFromFile OpenTraceFromRealTimeLogger
+        OpenTraceFromBufferStream OpenTraceFromFile OpenTraceFromRealTimeLogger
         OpenTraceFromRealTimeLoggerWithAllocationOptions
     }
     NO_PRIVILEGE => u32 {
-        RegLoadKeyA RegUnLoadKeyA RegSaveKeyA RegSaveKeyExA RegRestoreKeyA RegReplaceKeyA
-        RegReplaceKeyW
-        // A part of the registry read from a file is not possible either.
+        // A part of the registry read from a file and only for one program.
         RegLoadAppKeyA RegLoadAppKeyW
     }
     // The accounts of a company's network.
@@ -748,20 +727,6 @@ macro_rules! unprotected {
 }
 
 unprotected! { CredIsProtectedA CredIsProtectedW }
-
-/// No trace running.
-macro_rules! no_traces {
-    ($($name:ident)*) => { $(
-        #[unsafe(no_mangle)]
-        pub unsafe extern "system" fn $name(_target: u64, _size: u32, count: *mut u32) -> u32 {
-            // SAFETY: the caller guarantees it.
-            unsafe { *count = 0 };
-            0
-        }
-    )* };
-}
-
-no_traces! { QueryAllTracesA QueryAllTracesW }
 
 /// The system does not start from hibernation.
 #[unsafe(no_mangle)]
