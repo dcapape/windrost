@@ -150,6 +150,11 @@ impl CriticalSection {
         self.lock_count.fetch_add(1, Relaxed);
     }
 
+    /// The thread that has it, or zero.
+    pub fn owner_id(&self) -> u64 {
+        self.owner.load(Relaxed)
+    }
+
     fn try_enter(&self) -> bool {
         if self.owner.load(Relaxed) != thread_id() {
             if !self.lock.try_lock() {

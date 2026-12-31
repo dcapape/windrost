@@ -126,6 +126,7 @@ pub mod syscall {
     pub const CREATE_WAIT_PACKET: u32 = 127;
     pub const ASSOCIATE_WAIT_PACKET: u32 = 128;
     pub const CANCEL_WAIT_PACKET: u32 = 129;
+    pub const QUERY_IO_COMPLETION: u32 = 130;
 
     // Bluetooth. On Windows, also requests to its driver.
     pub const CONTROL_BLUETOOTH: u32 = 99;
@@ -184,6 +185,8 @@ impl Status {
     pub const UNRECOGNIZED_VOLUME: Self = Self(0xC000_014F);
     pub const END_OF_FILE: Self = Self(0xC000_0011);
     pub const NO_MEMORY: Self = Self(0xC000_0017);
+    /// Two handles of different objects.
+    pub const NOT_SAME_OBJECT: Self = Self(0xC000_01AC);
     pub const NOT_MAPPED_VIEW: Self = Self(0xC000_0019);
     /// A section cannot be viewed in a piece like that.
     pub const INVALID_VIEW_SIZE: Self = Self(0xC000_001F);
@@ -268,7 +271,6 @@ impl Status {
     pub const ENTRYPOINT_NOT_FOUND: Self = Self(0xC000_0139);
     pub const DLL_INIT_FAILED: Self = Self(0xC000_0142);
     pub const IO_DEVICE_ERROR: Self = Self(0xC000_0185);
-    pub const NOT_SAME_OBJECT: Self = Self(0xC000_01AC);
     pub const IO_TIMEOUT: Self = Self(0xC000_00B5);
     pub const INVALID_BUFFER_SIZE: Self = Self(0xC000_0206);
     pub const INVALID_ADDRESS_COMPONENT: Self = Self(0xC000_0207);
@@ -338,6 +340,7 @@ pub mod object {
     pub const TIMER: u32 = 3;
     pub const JOB: u32 = 4;
     pub const SECTION: u32 = 5;
+    pub const IO_COMPLETION: u32 = 6;
     /// Attribute of `ObjectAttributes`: child processes receive it.
     pub const INHERIT: u32 = 2;
 }

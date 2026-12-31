@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 use comun::nt::{Status, UnicodeString};
 use core::net::{Ipv4Addr, Ipv6Addr};
 use core::str;
+use core::sync::atomic::{AtomicU32, Ordering};
 
 /// No address can be longer, with its scope and its port.
 const LONGEST: usize = 72;
@@ -279,7 +280,13 @@ macro_rules! checked {
     )* };
 }
 
-checked! { RtlInitAnsiStringEx RtlInitStringEx }
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RtlInitUTF8String(target: *mut AnsiString, text: *const u8) {
+    // SAFETY: the caller guarantees it.
+    unsafe { RtlInitAnsiString(target, text) }
+}
+
+checked! { RtlInitAnsiStringEx RtlInitStringEx RtlInitUTF8StringEx }
 
 /// The console code page is the same.
 #[unsafe(no_mangle)]
@@ -366,39 +373,99 @@ pub unsafe extern "system" fn RtlCrc32(data: *const u8, size: usize, start: u32)
     })
 }
 
-/// Lehmer's generator, from zero to 2³¹ − 2. The seed is left ready for the next one.
+const RANDOM_MODULUS: u32 = 0x7FFF_FFFF;
+
+/// One step of the generator of Windows, from zero to 2³¹ − 2. The numbers are not documented: they
+/// are those that Wine's tests check on Windows.
+const fn next_random(seed: u32) -> u32 {
+    const MULTIPLIER: u64 = 0x7FFF_FFED;
+    const INCREMENT: u64 = 0x7FFF_FFC3;
+    ((seed as u64 * MULTIPLIER + INCREMENT) % RANDOM_MODULUS as u64) as u32
+}
+
+/// The seed is left ready for the next one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlUniform(seed: *mut u32) -> u32 {
-    const MULTIPLIER: u64 = 16807;
-    const MODULUS: u64 = 0x7FFF_FFFF;
     // SAFETY: the caller guarantees it.
     unsafe {
-        let start = (*seed as u64 % MODULUS).max(1);
-        *seed = (start * MULTIPLIER % MODULUS) as u32;
+        *seed = next_random(*seed);
         *seed
     }
+}
+
+macro_rules! shuffled {
+    ($($name:ident)*) => { $(
+        /// The same one, with the results in another order: each one comes out of a table, at the
+        /// position that the next one says, and that one takes its place. The table is not that of
+        /// Windows, so neither are the numbers.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $name(seed: *mut u32) -> u32 {
+            static TABLE: [AtomicU32; 128] = {
+                let mut table = [const { AtomicU32::new(0) }; 128];
+                let (mut at, mut value) = (0, 1);
+                while at < table.len() {
+                    value = next_random(value);
+                    table[at] = AtomicU32::new(value);
+                    at += 1;
+                }
+                table
+            };
+            // SAFETY: the caller guarantees it.
+            unsafe {
+                let new = RtlUniform(seed);
+                let at = RtlUniform(seed) as usize % TABLE.len();
+                TABLE[at].swap(new, Ordering::Relaxed)
+            }
+        }
+    )* };
+}
+
+shuffled! { RtlRandom RtlRandomEx }
+
+/// Bytes from the start that repeat the pattern. Only whole numbers count.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RtlCompareMemoryUlong(
+    data: *const u32,
+    size: usize,
+    pattern: u32,
+) -> usize {
+    // SAFETY: the caller guarantees it.
+    let same = |&at: &usize| unsafe { *data.add(at) == pattern };
+    (0..size / 4).take_while(same).count() * 4
+}
+
+/// The one of NVMe, reflected. It can be continued with what another call gives.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RtlCrc64(data: *const u8, size: usize, start: u64) -> u64 {
+    const POLYNOMIAL: u64 = 0x9A6C_9329_AC4B_C9B5;
+    const TABLE: [u64; 256] = {
+        let mut table = [0; 256];
+        let mut at = 0;
+        while at < 256 {
+            let (mut value, mut bit) = (at as u64, 0);
+            while bit < 8 {
+                value = value >> 1 ^ if value & 1 != 0 { POLYNOMIAL } else { 0 };
+                bit += 1;
+            }
+            table[at] = value;
+            at += 1;
+        }
+        table
+    };
+    if size == 0 {
+        return start;
+    }
+    // SAFETY: the caller guarantees it.
+    let data = unsafe { core::slice::from_raw_parts(data, size) };
+    !data.iter().fold(!start, |sum, &byte| {
+        sum >> 8 ^ TABLE[(sum as u8 ^ byte) as usize]
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlIsZeroMemory(data: *const u8, size: usize) -> u8 {
     // SAFETY: the caller guarantees it.
     unsafe { (0..size).all(|at| *data.add(at) == 0) as u8 }
-}
-
-/// Zero if it does not fit: up to 2106, and not before 1970.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn RtlTimeToSecondsSince1970(time: *const i64, target: *mut u32) -> u8 {
-    const UNITS: i64 = 10_000_000;
-    const FROM_1601: i64 = 11_644_473_600;
-    // SAFETY: the caller guarantees it.
-    unsafe {
-        let seconds = u32::try_from((*time).div_euclid(UNITS) - FROM_1601);
-        match seconds {
-            Ok(seconds) => *target = seconds,
-            Err(_) => return 0,
-        }
-    }
-    1
 }
 
 macro_rules! answers {

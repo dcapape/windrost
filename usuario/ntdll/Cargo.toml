@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 comun = { path = "../../comun" }
+sha1.workspace = true
 
 [lib]
 crate-type = ["cdylib"]
