@@ -228,7 +228,7 @@ fn watch(vm: &Vm, app: &App) -> Result {
             };
         }
         if log.contains("PÁNICO") || vm.crash().is_ok_and(|state| state.is_some()) {
-            return Err("mi-os crashes".into());
+            return Err("windrost crashes".into());
         }
         if start.elapsed() > TIMEOUT || (log.is_empty() && start.elapsed() > BOOT_TIMEOUT) {
             return Err(format!("does not finish; last: {}", reason(&log)).into());

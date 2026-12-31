@@ -1,5 +1,5 @@
 //! Direct3D 12: draws a triangle and calculates in memory, and with `window` it turns it in a
-//! window. In mi-os it goes through vkd3d-proton, with the shaders of our `d3dcompiler_47.dll`: for
+//! window. In windrost it goes through vkd3d-proton, with the shaders of our `d3dcompiler_47.dll`: for
 //! the model 5.0 or, with `model51`, for 5.1, in ranges of registers. With `model6`, with others
 //! already compiled for model 6.0.
 

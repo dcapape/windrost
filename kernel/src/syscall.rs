@@ -584,7 +584,7 @@ impl Call<'_> {
             Ok(FileStandardInformation {
                 allocation_size: entry.length().next_multiple_of(512) as i64,
                 end_of_file: entry.length() as i64,
-                links: 1,
+                links: opened.names()?,
                 delete_pending: opened.is_delete_pending()? as u8,
                 directory: entry.is_folder() as u8,
                 reserved: 0,
@@ -735,7 +735,7 @@ impl Call<'_> {
                 }
                 opened.set_size(size)?;
             }
-            file::RENAME_INFORMATION => {
+            class @ (file::RENAME_INFORMATION | file::LINK_INFORMATION) => {
                 let new: FileRenameInformation = self.question()?;
                 let (start, length) = (FileRenameInformation::NAME as u64, new.name_length);
                 if !(2..=2048).contains(&length)
@@ -749,7 +749,11 @@ impl Call<'_> {
                 let units = name.as_chunks::<2>().0.iter();
                 let units: Vec<u16> = units.map(|&pair| u16::from_le_bytes(pair)).collect();
                 let target = String::from_utf16(&units).map_err(|_| Status::OBJECT_NAME_INVALID)?;
-                opened.rename(&target, new.replace & 1 != 0)?;
+                let replace = new.replace & 1 != 0;
+                match class {
+                    file::LINK_INFORMATION => opened.add_name(&target, replace)?,
+                    _ => opened.rename(&target, replace)?,
+                }
             }
             _ => return Err(Status::INVALID_INFO_CLASS),
         }
@@ -843,11 +847,10 @@ impl Call<'_> {
                 self.answer_text(header, &label)
             }
             file::ATTRIBUTE_INFORMATION if device_type == file::DEVICE_DISK => {
-                /// The names keep their case and are in Unicode.
-                const ATTRIBUTES: u32 = 6;
-                let name = utf16(self.file(0)?.volume()?.system);
+                let volume = self.file(0)?.volume()?;
+                let name = utf16(volume.system);
                 let header = VolumeAttributes {
-                    attributes: ATTRIBUTES,
+                    attributes: volume.attributes,
                     maximum_name: 255,
                     name_length: name.len() as u32,
                 };
@@ -1515,7 +1518,7 @@ impl Call<'_> {
         })
     }
 
-    // Specific to mi-os: (*handle, access, *attributes, type)
+    // Specific to windrost: (*handle, access, *attributes, type)
     fn open_object(&self) -> Result<Status> {
         let (name, attributes) = self.object_name(self.arg(2)?)?;
         let name = name.ok_or(Status::INVALID_PARAMETER)?;
@@ -1870,7 +1873,7 @@ impl Call<'_> {
         Ok(granted)
     }
 
-    // Specific to mi-os: (object, inheritable or 2 to leave it unchanged, *state)
+    // Specific to windrost: (object, inheritable or 2 to leave it unchanged, *state)
     fn set_object(&self) -> Result<Status> {
         let new = match self.arg(1)? as u32 {
             2 => None,
@@ -1901,7 +1904,7 @@ impl Call<'_> {
         (Arc::as_ptr(self.process) as usize).wrapping_add(address as usize)
     }
 
-    // Specific to mi-os: (*value, *undesired value, size, *timeout). Blocks while the two are
+    // Specific to windrost: (*value, *undesired value, size, *timeout). Blocks while the two are
     // equal. It may return early.
     fn wait_on_address(&self) -> Result<Status> {
         let (address, size) = (self.arg(0)?, self.arg(2)? as usize);
@@ -1935,17 +1938,17 @@ impl Call<'_> {
         })
     }
 
-    // Specific to mi-os: (address, to all)
+    // Specific to windrost: (address, to all)
     fn wake_by_address(&self) -> Result<Status> {
         let key = self.address_key(self.arg(0)?);
         match self.arg(1)? {
-            0 => scheduler::wake_one(key),
+            0 => _ = scheduler::wake_one(key),
             _ => scheduler::wake(key),
         }
         Ok(Status::SUCCESS)
     }
 
-    // Specific to mi-os: (file, *status of the operation or zero for all)
+    // Specific to windrost: (file, *status of the operation or zero for all)
     fn cancel_io(&self) -> Result<Status> {
         let any = match self.object(0)? {
             Object::Pipe(pipe) => pipe.cancel(self.process, self.arg(1)?),
@@ -2019,7 +2022,7 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // Specific to mi-os: (*function and its three arguments)
+    // Specific to windrost: (*function and its three arguments)
     fn take_apc(&self) -> Result<Status> {
         let apc = self.thread.take_apc().ok_or(Status::NOT_FOUND)?;
         let [a, b, c] = apc.arguments;
@@ -2027,7 +2030,7 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // Specific to mi-os: (operation, console, four arguments)
+    // Specific to windrost: (operation, console, four arguments)
     fn console_control(&self) -> Result<Status> {
         use nt::console::*;
         const MAXIMUM: u64 = 1 << 20;
@@ -2291,7 +2294,7 @@ impl Call<'_> {
         Ok(())
     }
 
-    // Specific to mi-os: (*NewProcess)
+    // Specific to windrost: (*NewProcess)
     fn create_process(&self) -> Result<Status> {
         const MAX_ENVIRONMENT: u64 = 32767;
         let request = self.arg(0)?;
@@ -2406,7 +2409,7 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // The network calls are specific to mi-os. The timeouts are like those of `NtDelayExecution`;
+    // The network calls are specific to windrost. The timeouts are like those of `NtDelayExecution`;
     // without a timeout, they wait as long as necessary.
 
     fn socket(&self) -> Result<Arc<Socket>> {

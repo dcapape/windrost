@@ -72,7 +72,7 @@ pub unsafe extern "system" fn set_paragraph(this: u64, source: u64) -> i32 {
 }
 
 pub unsafe extern "system" fn generator(_: u64, target: *mut u64) -> i32 {
-    let name: Vec<u16> = "msftedit de mi-os".encode_utf16().collect();
+    let name: Vec<u16> = "msftedit de windrost".encode_utf16().collect();
     unsafe { give(target, dispatch::text(&name)) }
 }
 

@@ -3,7 +3,7 @@ use crate::{console, scheduler};
 use core::cell::UnsafeCell;
 use core::hint::spin_loop;
 use core::ops::{Deref, DerefMut};
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// Lock for very short sections, also from interrupts: it disables them while it is held.
 ///
@@ -107,8 +107,14 @@ impl<T> Drop for SpinGuard<'_, T> {
 
 /// Lock between threads: whoever waits blocks and leaves the CPU to others. It cannot be used from
 /// interrupts or with a `SpinLock` held.
+///
+/// Whoever releases it may take it again before the one it has woken gets to run, which is the
+/// fastest. But someone who does that all the time would leave the others without it, so it is handed
+/// over to those who have waited for too long.
 pub struct Mutex<T> {
     state: AtomicU32,
+    /// Someone has waited for too long.
+    is_overdue: AtomicBool,
     value: UnsafeCell<T>,
 }
 
@@ -116,6 +122,10 @@ const FREE: u32 = 0;
 const LOCKED: u32 = 1;
 /// Held, and someone may be waiting: they must be woken on release.
 const CONTENDED: u32 = 2;
+/// Released, but only for one of those that were already waiting.
+const HANDED: u32 = 3;
+/// How long is too long, in ticks.
+const PATIENCE: u64 = scheduler::TICKS_PER_SECOND / 20;
 
 // SAFETY: the lock guarantees exclusive access to the value.
 unsafe impl<T: Send> Sync for Mutex<T> {}
@@ -124,6 +134,7 @@ impl<T> Mutex<T> {
     pub const fn new(value: T) -> Self {
         Self {
             state: AtomicU32::new(FREE),
+            is_overdue: AtomicBool::new(false),
             value: UnsafeCell::new(value),
         }
     }
@@ -133,13 +144,69 @@ impl<T> Mutex<T> {
             .state
             .compare_exchange(FREE, LOCKED, Ordering::Acquire, Ordering::Relaxed);
         if free.is_err() {
-            // Whoever has waited does not know if anyone else is left, so it assumes so.
-            while self.state.swap(CONTENDED, Ordering::Acquire) != FREE {
-                let taken = || self.state.load(Ordering::Relaxed) == CONTENDED;
-                scheduler::block_while(self.key(), taken);
-            }
+            self.wait();
         }
         MutexGuard { lock: self }
+    }
+
+    /// Takes it, waiting for as long as needed.
+    fn wait(&self) {
+        let start = scheduler::ticks();
+        let mut has_waited = false;
+        loop {
+            let state = self.state.load(Ordering::Relaxed);
+            // Whoever has waited does not know if anyone else is left, so it assumes so.
+            let change = || {
+                self.state
+                    .compare_exchange(state, CONTENDED, Ordering::Acquire, Ordering::Relaxed)
+                    .is_ok()
+            };
+            match state {
+                FREE if change() => return,
+                HANDED if has_waited => {
+                    if change() {
+                        self.is_overdue.store(false, Ordering::Relaxed);
+                        return;
+                    }
+                    continue;
+                }
+                CONTENDED | HANDED => {}
+                LOCKED if change() => {}
+                _ => continue, // it has just changed
+            }
+            if has_waited && scheduler::ticks() - start >= PATIENCE {
+                self.is_overdue.store(true, Ordering::Relaxed);
+            }
+            let is_taken = || match self.state.load(Ordering::Relaxed) {
+                CONTENDED => true,
+                HANDED => !has_waited,
+                _ => false,
+            };
+            scheduler::block_while(self.key(), is_taken);
+            has_waited = true;
+        }
+    }
+
+    fn release(&self) {
+        let is_overdue = self.is_overdue.load(Ordering::Relaxed);
+        if is_overdue && self.state.load(Ordering::Relaxed) == CONTENDED {
+            self.state.store(HANDED, Ordering::Release);
+            if scheduler::wake_one(self.key()) {
+                return;
+            }
+            // There was nobody left. If someone has taken it meanwhile, it is theirs.
+            let freed =
+                self.state
+                    .compare_exchange(HANDED, FREE, Ordering::Release, Ordering::Relaxed);
+            if freed.is_ok() {
+                self.is_overdue.store(false, Ordering::Relaxed);
+                scheduler::wake_one(self.key());
+            }
+            return;
+        }
+        if self.state.swap(FREE, Ordering::Release) == CONTENDED {
+            scheduler::wake_one(self.key());
+        }
     }
 
     /// Without waiting: `None` if someone holds it.
@@ -182,9 +249,6 @@ impl<T> DerefMut for MutexGuard<'_, T> {
 
 impl<T> Drop for MutexGuard<'_, T> {
     fn drop(&mut self) {
-        let key = self.lock.key();
-        if self.lock.state.swap(FREE, Ordering::Release) == CONTENDED {
-            scheduler::wake_one(key);
-        }
+        self.lock.release();
     }
 }

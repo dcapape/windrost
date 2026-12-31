@@ -43,7 +43,7 @@ unsafe extern "system" {
     fn LocaleNameToLCID(language: *const u16, flags: u32) -> u32;
 }
 
-/// The letters of its fonts, its keyboards and the pages of codes, which mi-os has its own way.
+/// The letters of its fonts, its keyboards and the pages of codes, which windrost has its own way.
 const OF_THE_SYSTEM: [u32; 4] = [0x58, 0x5E, 0x5F, 0x1004];
 /// Those of `kernel32` say something else in English.
 const ALWAYS: [u32; 2] = [0x22, 0x100B];
@@ -209,7 +209,7 @@ pub fn letters(font: &[u8]) -> Option<HashSet<char>> {
 }
 
 /// The languages that are written with the letters of the font, and with the Gregorian calendar,
-/// which is the only one of mi-os.
+/// which is the only one of windrost.
 pub fn list(letters: &HashSet<char>) -> Result<String> {
     const FROM_WINDOWS: u32 = 1;
     const WITHOUT_NUMBER: u32 = 0x1000;

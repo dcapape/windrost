@@ -1,5 +1,5 @@
 //! Checks certificates with `crypt32.dll`, as programs that use the Windows ones do. It must give
-//! the same on Windows and on mi-os.
+//! the same on Windows and on windrost.
 //!
 //! The certificates are in `ejemplos/certificados`, and are always checked at a fixed date: that
 //! way the result does not change over the years.

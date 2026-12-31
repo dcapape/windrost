@@ -1,5 +1,5 @@
 //! Threads, synchronization, thread-local storage and structured exceptions. As with `pruebas.exe`,
-//! the result must be the same on Windows and on mi-os.
+//! the result must be the same on Windows and on windrost.
 
 #![no_std]
 #![no_main]

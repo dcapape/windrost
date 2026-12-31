@@ -1,5 +1,5 @@
 //! What a system monitor sees of the other processes: which ones there are, what they consume, what
-//! they have loaded and their memory. The result must be the same on Windows and on mi-os.
+//! they have loaded and their memory. The result must be the same on Windows and on windrost.
 
 use std::ffi::{CString, c_void};
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -89,7 +89,7 @@ unsafe extern "system" {
 }
 
 /// A function of a DLL that only these programs use. Always the system's: next to this program are
-/// those of mi-os, and on Windows they do not work.
+/// those of windrost, and on Windows they do not work.
 fn function(library: &str, name: &str) -> usize {
     let (library, text) = (CString::new(library).unwrap(), CString::new(name).unwrap());
     let found = unsafe {

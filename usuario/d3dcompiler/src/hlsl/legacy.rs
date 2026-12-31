@@ -1108,7 +1108,7 @@ fn constant_table(program: &Program, members: &[(u32, Member)], version: u32) ->
         &format!("{stage}_{}_{}", target.major, target.minor),
     );
     patch(&mut bytes, 24, place);
-    let place = text(&mut bytes, "mi-os HLSL Shader Compiler");
+    let place = text(&mut bytes, "windrost HLSL Shader Compiler");
     patch(&mut bytes, 4, place);
     let mut words = Vec::from([u32::from_le_bytes(*b"CTAB")]);
     let chunks = bytes.chunks_exact(4);

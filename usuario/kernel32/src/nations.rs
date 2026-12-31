@@ -1,5 +1,5 @@
 //! The countries. The list is in a text file that `cargo xtask` extracts from the Windows where
-//! mi-os is prepared (see `xtask/src/nations.rs`). Without it, only Spain and the United States are
+//! windrost is prepared (see `xtask/src/nations.rs`). Without it, only Spain and the United States are
 //! known.
 
 use crate::locale::{set_user_nation, user_nation};

@@ -1,4 +1,4 @@
-//! Permission lists (`ACL`) and security descriptors: making and reading them. mi-os does not apply
+//! Permission lists (`ACL`) and security descriptors: making and reading them. windrost does not apply
 //! them to anything, but programs prepare them and look at the result.
 //!
 //! The formats are in "[MS-DTYP]", from Microsoft's documentation.

@@ -6,7 +6,7 @@ use crate::registry::{Answer, Authors, FILE_NOT_FOUND, Key, Mark, Path, READ, ac
 use crate::{Failure, Result, say};
 
 /// The "program" of what comes already set.
-const FACTORY: &str = "mi-os";
+const FACTORY: &str = "windrost";
 
 const USAGE: &str = r"Uso: autoria CLAVE [/s] [/v VALOR | /ve]
 
@@ -23,11 +23,11 @@ fn failed(what: &str, code: u32) -> Failure {
 }
 
 /// When, with which program and who. Or a single thing, if it is not known or if it comes with
-/// mi-os.
+/// windrost.
 pub fn describe(mark: &Mark) -> std::result::Result<[String; 3], &'static str> {
     if mark.time == 0 {
         return match &mark.program[..] {
-            FACTORY => Err("viene con mi-os"),
+            FACTORY => Err("viene con windrost"),
             _ => Err("no se sabe"),
         };
     }
@@ -109,7 +109,7 @@ pub fn list(arguments: &[String]) -> Result {
         return Err("/s no vale con /v ni con /ve".into());
     }
     if !crate::registry::has_authors() {
-        return Err("solo mi-os apunta quién cambia el registro".into());
+        return Err("solo windrost apunta quién cambia el registro".into());
     }
     let path = Path::parse(path)
         .ok_or_else(|| format!("«{path}» no empieza por HKLM, HKCU, HKCR o HKU"))?;

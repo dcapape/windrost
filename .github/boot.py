@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Starts an ISO of windrost in QEMU and waits for a text on its serial port.
+
+Only for the continuous integration, which has no VirtualBox: the tests are those of `cargo xtask test`.
+It fails if the text does not arrive in time, or if the kernel or a program breaks.
+"""
+
+import argparse
+import pathlib
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+# What says that something has broken, as in `xtask/src/main.rs`.
+BROKEN = ("PÁNICO", "EXCEPCIÓN")
+# The only disks that windrost formats are those that start with this. See `xtask/src/disk.rs`.
+FORMAT = b"MI-OS: FORMATEAR"
+FIRMWARE = "/usr/share/OVMF/OVMF_CODE_4M.fd"
+FIRMWARE_VARIABLES = "/usr/share/OVMF/OVMF_VARS_4M.fd"
+
+
+def make_disk(path, megabytes):
+    size = megabytes << 20
+    with open(path, "wb") as disk:
+        disk.truncate(size)
+        disk.write(FORMAT + struct.pack("<I", size // 512))
+
+
+def screenshot(monitor, path):
+    with socket.socket(socket.AF_UNIX) as qemu:
+        qemu.connect(str(monitor))
+        qemu.sendall(f"screendump {path} -f png\n".encode())
+        time.sleep(2)
+
+
+def tell(monitor, order):
+    with socket.socket(socket.AF_UNIX) as qemu:
+        qemu.connect(str(monitor))
+        qemu.sendall(f"{order}\n".encode())
+        time.sleep(0.5)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("iso", type=pathlib.Path)
+    parser.add_argument("expected")
+    parser.add_argument("output", type=pathlib.Path, help="folder for the log and the screenshot")
+    parser.add_argument("--efi", action="store_true")
+    parser.add_argument("--disk", type=int, metavar="MB", help="a new disk of that size")
+    parser.add_argument("--memory", type=int, default=2048, metavar="MB")
+    parser.add_argument("--timeout", type=int, default=240, metavar="SECONDS")
+    parser.add_argument("--settle", type=int, default=0, metavar="SECONDS",
+                        help="how long it has to keep working after the text")
+    parser.add_argument("--enter", metavar="TEXT", help="press Enter when this comes out")
+    parser.add_argument("--hubs", action="store_true",
+                        help="USB hubs, with a keyboard and a mouse, and what `prueba=concentradores` asks for")
+    options = parser.parse_args()
+
+    folder = options.output.absolute()
+    folder.mkdir(parents=True, exist_ok=True)
+    log, monitor = folder / "serial.log", folder / "monitor"
+    log.write_bytes(b"")
+    fast = pathlib.Path("/dev/kvm").exists()
+    command = [
+        "qemu-system-x86_64", "-M", "pc", "-smp", "2", "-m", str(options.memory),
+        "-accel", "kvm" if fast else "tcg", "-cpu", "host" if fast else "max",
+        "-display", "none", "-vga", "std", "-no-reboot", "-boot", "d",
+        "-cdrom", str(options.iso), "-serial", f"file:{log}",
+        "-monitor", f"unix:{monitor},server,nowait",
+        "-netdev", "user,id=network", "-device", "e1000,netdev=network",
+    ]
+    if options.efi:
+        variables = folder / "variables.fd"
+        variables.write_bytes(pathlib.Path(FIRMWARE_VARIABLES).read_bytes())
+        command += ["-drive", f"if=pflash,format=raw,readonly=on,file={FIRMWARE}",
+                    "-drive", f"if=pflash,format=raw,file={variables}"]
+    orders = [(options.enter, "sendkey ret")] if options.enter else []
+    if options.hubs:
+        for device in ("qemu-xhci", "usb-hub,id=hub,port=1", "usb-kbd,port=1.1",
+                       "usb-hub,port=1.2", "usb-mouse,port=1.2.1"):
+            command += ["-device", device]
+        orders += [("Pulsa Intro.", "sendkey ret"), ("Quita el concentrador.", "device_del hub")]
+    if options.disk:
+        disk = folder / "disk.img"
+        make_disk(disk, options.disk)
+        command += ["-drive", f"file={disk},format=raw,if=ide,cache=unsafe"]
+
+    print(f"{options.iso.name}: {'KVM' if fast else 'without KVM'}", flush=True)
+    start = time.monotonic()
+    found_at = None
+    error = f"«{options.expected}» has not come out in {options.timeout} s"
+    qemu = subprocess.Popen(command)
+    try:
+        while time.monotonic() - start < options.timeout + options.settle:
+            time.sleep(0.5)
+            text = log.read_bytes().decode(errors="replace")
+            broken = next((word for word in BROKEN if word in text), None)
+            if broken:
+                time.sleep(2)  # The rest of the message.
+                error = f"windrost has broken: {broken}"
+                break
+            if qemu.poll() is not None:
+                error = "the machine has turned itself off"
+                break
+            if orders and orders[0][0] in text:
+                time.sleep(1)
+                tell(monitor, orders.pop(0)[1])
+            if found_at is None and options.expected in text:
+                found_at = time.monotonic()
+            if found_at and time.monotonic() - found_at >= options.settle:
+                error = None
+                break
+            if found_at is None and time.monotonic() - start >= options.timeout:
+                break
+        if qemu.poll() is None:
+            screenshot(monitor, folder / "screen.png")
+    finally:
+        qemu.kill()
+        qemu.wait()
+        for name in ("disk.img", "variables.fd", "monitor"):
+            (folder / name).unlink(missing_ok=True)
+
+    print(log.read_bytes().decode(errors="replace"))
+    if error:
+        sys.exit(f"ERROR: {error}")
+    print(f"Good, in {time.monotonic() - start:.0f} s")
+
+
+main()

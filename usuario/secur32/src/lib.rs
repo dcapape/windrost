@@ -1,4 +1,4 @@
-//! `secur32.dll` of mi-os: the security protocols of Windows. It has the TLS of `Schannel`, for
+//! `secur32.dll` of windrost: the security protocols of Windows. It has the TLS of `Schannel`, for
 //! programs that do not bring their own. `NTLM`, `Kerberos` and `Negotiate`, with which one signs in
 //! with a password, are in `sspi_rs.dll`.
 //!
@@ -631,7 +631,7 @@ pub extern "system" fn InitSecurityInterfaceA() -> *const Functions {
 
 // --- Sesiones ---
 
-/// The logon sessions: none, because in mi-os nobody identifies themselves on entering.
+/// The logon sessions: none, because in windrost nobody identifies themselves on entering.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn LsaEnumerateLogonSessions(count: *mut u32, list: *mut u64) -> u32 {
     // SAFETY: the caller guarantees it.

@@ -1,4 +1,4 @@
-//! `wldap32.dll` of mi-os: directories of users and computers (LDAP). There is no client, so no
+//! `wldap32.dll` of windrost: directories of users and computers (LDAP). There is no client, so no
 //! session gets to open and the rest never has one to work with. What does not need a server is
 //! real: the texts of the errors, the conversions and the lists.
 

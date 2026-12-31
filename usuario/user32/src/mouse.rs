@@ -145,7 +145,7 @@ pub unsafe fn parameter(action: u32, value: u32, target: *mut u8, flags: u32) ->
 }
 
 /// The speed of the touchpad, from 1 to 20, or zero if there is none. With another number, it is changed
-/// first. Only in mi-os: Windows has it in its own settings.
+/// first. Only in windrost: Windows has it in its own settings.
 #[unsafe(no_mangle)]
 pub extern "system" fn MiosTouchpadSpeed(new: u32) -> u32 {
     if (SLOWEST..=FASTEST).contains(&new) {

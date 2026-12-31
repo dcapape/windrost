@@ -1,23 +1,23 @@
 # Our changes to the programs of others
 
-A folder for each program that mi-os carries with changes and that has no copy on GitHub with them.
+A folder for each program that windrost carries with changes and that has no copy on GitHub with them.
 `cargo xtask components prepare` downloads the code that its author publishes on crates.io, checks it,
 applies the changes and builds it in `target/`.
 
 | Folder | Program | License |
 |---|---|---|
-| `brush-shell/` | [brush](https://github.com/reubeno/brush), which in mi-os is `bash` and `sh` | MIT |
-| `grit-git/` | [Grit](https://github.com/gitbutlerapp/grit), which in mi-os is `git` | GPL-2.0-only |
+| `brush-shell/` | [brush](https://github.com/reubeno/brush), which in windrost is `bash` and `sh` | MIT |
+| `grit-git/` | [Grit](https://github.com/gitbutlerapp/grit), which in windrost is `git` | GPL-2.0-only |
 
 `grit-git/` is under its own license, GPL version 2 only, and so are its changes. It is a program apart:
-do not put code of mi-os in it, nor any of its code in mi-os.
+do not put code of windrost in it, nor any of its code in windrost.
 
 In each folder:
 
 - `SHA256SUMS`: the files that are downloaded, with their version.
 - `<library>.patch`: the changes to each one, if there are any.
 - `Cargo.toml` and `Cargo.lock`: what joins them, and the exact versions of the rest.
-- `LICENSE`: the one that goes in mi-os with the program.
+- `LICENSE`: the one that goes in windrost with the program.
 
 ## Changing something
 

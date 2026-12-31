@@ -1,5 +1,5 @@
 //! Test of User Account Control: what a program without the rights of an administrator can do, how
-//! it asks for them and what it gets. It changes the registry, so it is only for mi-os: it must
+//! it asks for them and what it gets. It changes the registry, so it is only for windrost: it must
 //! never be among the ones that are compared with Windows. Whoever runs it answers the questions
 //! with the keyboard.
 

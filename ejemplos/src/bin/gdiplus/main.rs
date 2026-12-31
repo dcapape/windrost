@@ -3,8 +3,8 @@
 //! `gdiplus.exe more [dll]` goes through the rest of the functions, and its reply is compared with
 //! the one saved from Windows.
 //!
-//! `gdiplus.exe <carpeta> [dll]` uses the mi-os fonts found in that folder. It only writes what
-//! must give exactly the same on Windows and on mi-os: smoothed edges and fractional sizes change a
+//! `gdiplus.exe <carpeta> [dll]` uses the windrost fonts found in that folder. It only writes what
+//! must give exactly the same on Windows and on windrost: smoothed edges and fractional sizes change a
 //! little, and for those it only checks that they are close.
 
 use std::ffi::c_void;
@@ -260,7 +260,7 @@ unsafe fn matrices() {
     }
 }
 
-/// The mi-os fonts, taken from their files.
+/// The windrost fonts, taken from their files.
 unsafe fn collection(folder: &str) -> Object {
     unsafe {
         let collection = get!(Object, GdipNewPrivateFontCollection);

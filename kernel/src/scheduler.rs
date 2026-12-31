@@ -485,7 +485,8 @@ impl Scheduler {
     }
 
     /// And with only one: that of highest priority and, among equals, the first one.
-    fn wake_one(&mut self, event: WaitFor) -> bool {
+    /// `None` if there was nobody.
+    fn wake_one(&mut self, event: WaitFor) -> Option<bool> {
         let mut best: Option<(usize, u8)> = None;
         let mut from = 0;
         while let Some(index) = self.next_waiting(event, from) {
@@ -497,11 +498,9 @@ impl Scheduler {
             }
             from = index + 1;
         }
-        let Some((index, _)) = best else {
-            return false;
-        };
+        let (index, _) = best?;
         self.set_ready(index);
-        self.place(index)
+        Some(self.place(index))
     }
 }
 
@@ -783,12 +782,15 @@ pub fn wake(key: usize) {
 }
 
 /// Wakes only one of the threads blocked on `key`: the one of highest priority.
-pub fn wake_one(key: usize) {
+///
+/// Returns whether there was one.
+pub fn wake_one(key: usize) -> bool {
     if console::panicking() {
-        return;
+        return false;
     }
     let preempt = SCHEDULER.lock().wake_one(WaitFor::Key(key));
-    preempt_if(preempt);
+    preempt_if(preempt == Some(true));
+    preempt.is_some()
 }
 
 /// Wakes the blocked threads of a process so that they see that they must finish. Inside the

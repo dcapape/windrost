@@ -174,7 +174,7 @@ fn options(args: Vec<String>) -> Result<Order, String> {
 }
 
 fn version() -> String {
-    format!("awk (mi-os) {}\n", env!("CARGO_PKG_VERSION"))
+    format!("awk (windrost) {}\n", env!("CARGO_PKG_VERSION"))
 }
 
 /// The parts of `name=value`, which can also be among the files.

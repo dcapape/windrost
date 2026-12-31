@@ -1,5 +1,5 @@
 //! The rest of `winspool.drv`, which only has one printer and nothing to manage in it, and the drawing functions used by
-//! printer drivers, which mi-os does not load.
+//! printer drivers, which windrost does not load.
 
 use crate::{Bool, INVALID_HANDLE, INVALID_PARAMETER, TRUE, fail};
 

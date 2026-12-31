@@ -1,4 +1,4 @@
-//! `dsound.dll` of mi-os: DirectSound, which is how games up to around 2010 sound. Everything is
+//! `dsound.dll` of windrost: DirectSound, which is how games up to around 2010 sound. Everything is
 //! mixed here, in software, as Windows has done since Vista. There is nothing to record with.
 //!
 //! Effects (`SetFX`) are missing, and writing straight to the primary buffer.
@@ -159,7 +159,7 @@ unsafe extern "system" fn create_both(
 }
 
 const USUAL_NAME: &str = "Controlador primario de sonido\0";
-const NAME: &str = "Altavoces (mi-os)\0";
+const NAME: &str = "Altavoces (windrost)\0";
 const MODULE: &str = "{0.0.0.00000000}.{6d692d6f-7300-4c0a-9e1f-000000000001}\0";
 
 /// Calls the function for the usual device and for each of those there are, until it says no.

@@ -1,6 +1,6 @@
 //! The options of the taskbar: they are chosen in the settings window and RustShell follows them at
 //! once. Who presses the mouse and takes the pictures is `cargo xtask test settings-taskbar`. Only for
-//! mi-os.
+//! windrost.
 
 #![allow(non_snake_case)]
 

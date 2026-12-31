@@ -1,4 +1,4 @@
-//! The modes of the screen: `EnumDisplaySettings` and `ChangeDisplaySettings`; and, only in mi-os,
+//! The modes of the screen: `EnumDisplaySettings` and `ChangeDisplaySettings`; and, only in windrost,
 //! the colors it is shown with.
 
 use crate::native::*;
@@ -201,7 +201,7 @@ pub unsafe extern "system" fn ChangeDisplaySettingsExA(
     unsafe { change(mode, flags, NARROW) }
 }
 
-/// The colors the screen is shown with. Only in mi-os: it is what the settings window asks.
+/// The colors the screen is shown with. Only in windrost: it is what the settings window asks.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn MiosGetDisplayColors(target: *mut DisplayColors) -> Bool {
     let parameters = [target as u64, 0, 0, 0];

@@ -1,4 +1,4 @@
-//! Power and physical memory: mi-os does not suspend or use the battery, and does not take memory
+//! Power and physical memory: windrost does not suspend or use the battery, and does not take memory
 //! away from programs, so almost everything is already as they ask.
 
 use crate::memory::{VirtualAlloc, VirtualProtect};

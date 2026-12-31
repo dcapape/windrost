@@ -1,4 +1,4 @@
-//! `d3d12.dll` of mi-os. It answers like Windows with a card that does not support Direct3D 12:
+//! `d3d12.dll` of windrost. It answers like Windows with a card that does not support Direct3D 12:
 //! programs then use Direct3D 11, which does exist.
 
 #![no_std]

@@ -1,5 +1,5 @@
 //! The services of other computers and of devices: shared folders, cards, Bluetooth, the event
-//! log… They do not exist in mi-os, and each one says it in its own way.
+//! log… They do not exist in windrost, and each one says it in its own way.
 
 use crate::{check, hex, read, wide};
 use std::io::Error;

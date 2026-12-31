@@ -3,8 +3,8 @@
 //! children inherit and which can only go down.
 //!
 //! Nobody changes anything that belongs to someone of a higher level: neither its processes, nor
-//! its named objects, nor its windows, nor the files. The disk is FAT and has no room for the level
-//! of each file, so it depends on the folder where it is (see `may_change`). Reading files is not
+//! its named objects, nor its windows, nor the files. The level of each file is not kept
+//! on the disk, so it depends on the folder where it is (see `may_change`). Reading files is not
 //! restricted, as in Windows.
 
 use crate::object::Object;
@@ -208,7 +208,7 @@ const FIXED_FOLDERS: [&str; 5] = [
     r"\programdata\microsoft\windows",
 ];
 
-/// Those that the guardian is made of. They only change when mi-os itself is updated.
+/// Those that the guardian is made of. They only change when windrost itself is updated.
 fn is_keeper_file(path: &str) -> bool {
     let path = path.to_lowercase();
     let name = path.strip_prefix(keeper::SYSTEM);

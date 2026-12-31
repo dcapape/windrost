@@ -1,4 +1,4 @@
-//! `imm32.dll` of mi-os. In Windows it connects programs with the input method editor, the one that
+//! `imm32.dll` of windrost. In Windows it connects programs with the input method editor, the one that
 //! composes Chinese, Japanese or Korean characters. Here there is none: a window has no input
 //! context, and whatever is asked about one gets the same answer that Windows gives for a null
 //! context. Letters arrive all the same, through `WM_CHAR`.

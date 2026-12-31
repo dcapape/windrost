@@ -1,5 +1,5 @@
 //! `cargo xtask adapter`: takes a real USB adapter from this Windows, plugs it into a temporary
-//! machine and shows what mi-os does with it. It is given back at the end, also if it goes wrong.
+//! machine and shows what windrost does with it. It is given back at the end, also if it goes wrong.
 
 use crate::{
     BOOT_TIMEOUT, MEMORY_MEGABYTES, PROFILE, PROGRAMS_DONE, Result, Scenario, build_all, firmware,

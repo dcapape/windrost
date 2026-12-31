@@ -1,6 +1,6 @@
 # Windows commands, certificates and keys: what is done and what is missing
 
-The state of the Windows commands, the certificates and the private keys of mi-os, on 30-12-2026.
+The state of the Windows commands, the certificates and the private keys of windrost, on 30-12-2026.
 [User guide](user-guide.md#windows-commands) explains how to use them and
 [Compatibility](compatibility.md) what each library does.
 
@@ -18,7 +18,7 @@ The state of the Windows commands, the certificates and the private keys of mi-o
 | Files and text | `findstr`, `fc`, `xcopy`, `robocopy`, `attrib`, `tree`, `forfiles`, `tar`, `certutil`, and `find`, `sort` and `timeout`, the Windows ones only inside `cmd` |
 | Network | `ping`, `tracert`, `nslookup`, `netstat`, `arp`, `route`, `curl` |
 | System | `setx`, `systeminfo`, `clip`, `choice`, `chcp`, `help`, `rundll32`, `regsvr32` |
-| Inside `cmd` | `assoc`, `ftype`, `mklink` (`/d` and `/j`), and the help of each command with `/?` |
+| Inside `cmd` | `assoc`, `ftype`, `mklink` (`/d`, `/h` and `/j`), and the help of each command with `/?` |
 
 - They are written in Rust, and their messages are in English. What already existed has been used: `find`
   is the one by Microsoft (MIT) and `curl` is [rsurl](https://github.com/KarpelesLab/rsurl) (MIT).
@@ -110,7 +110,6 @@ decrypt or agree on a key. It also knows which authorities the user has decided 
 
 ### Commands
 
-- `mklink /h`: the disk has no hard links.
 - PowerShell, `wmic`, `sc`, `net start`, `schtasks`, `icacls`, `takeown`, `chkdsk`, `diskpart`, `sfc`,
   `dism` and `bcdedit`.
 - `certreq`, and asking an authority for a certificate.
@@ -144,7 +143,7 @@ decrypt or agree on a key. It also knows which authorities the user has decided 
 - `windows-commands`, `saved-keys`, `signed-messages` and `system-dlls` are scenarios of
   [`cargo xtask test`](development.md#tests). The questions are answered from outside, with the keyboard
   of the machine, because the programs cannot.
-- OpenSSL has checked and opened the messages, certificates and requests made by mi-os, and mi-os those
+- OpenSSL has checked and opened the messages, certificates and requests made by windrost, and windrost those
   made by OpenSSL.
 - All of this has been tested on QEMU. **It has not been run on VirtualBox yet**, nor compared with a real
   Windows. Those tests write in the registry and in the stores, so they never run on Windows.

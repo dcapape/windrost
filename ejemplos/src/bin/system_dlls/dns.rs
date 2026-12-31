@@ -71,13 +71,13 @@ pub unsafe fn run() {
         );
         let mut size = 0;
         let status = DnsQueryConfig(12, 0, null(), 0, null_mut(), &mut size);
-        check("tamaño del nombre del equipo", (status, size), (0, 12));
-        let mut name = [0u16; 6];
+        check("tamaño del nombre del equipo", (status, size), (0, 18));
+        let mut name = [0u16; 9];
         let status = DnsQueryConfig(12, 0, null(), 0, name.as_mut_ptr().cast(), &mut size);
         check(
             "nombre del equipo",
             (status, read(name.as_ptr())),
-            (0, "mi-os".into()),
+            (0, "windrost".into()),
         );
         check("olvidar las respuestas", DnsFlushResolverCache(), 1);
         let flush = Command::new("ipconfig").arg("/flushdns").output().unwrap();

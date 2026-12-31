@@ -422,7 +422,7 @@ pub unsafe fn bring(loader: u64, key: &[u8]) -> i32 {
 
 // --- Pedirlas ---
 
-/// A function of `wininet`, which in mi-os is inside `shell32.dll`.
+/// A function of `wininet`, which in windrost is inside `shell32.dll`.
 unsafe fn function<F: Copy>(name: &core::ffi::CStr) -> Result<F, i32> {
     const { assert!(size_of::<F>() == size_of::<u64>()) };
     for library in ["wininet.dll", "shell32.dll"] {
@@ -507,7 +507,7 @@ fn fetch(url: &str, headers: &str) -> Result<Vec<u8>, i32> {
         return Err(E_INVALIDARG);
     }
     let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain([0]).collect() };
-    let (agent, url, headers) = (wide("mi-os"), wide(url), wide(headers));
+    let (agent, url, headers) = (wide("windrost"), wide(url), wide(headers));
     // SAFETY: the texts end in a null, the types are those in the documentation and only what fits
     // is read.
     unsafe {

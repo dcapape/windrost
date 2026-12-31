@@ -282,14 +282,14 @@ pub fn run(arguments: &[String]) -> Result<u8> {
         "" => {
             return Err(failure(
                 1,
-                "CertUtil: use CERTUTIL /? to see what mi-os supports.",
+                "CertUtil: use CERTUTIL /? to see what windrost supports.",
             ));
         }
         _ => {
             return Err(wrong(
                 order,
                 0x8007_0032,
-                "mi-os does not support this verb.",
+                "windrost does not support this verb.",
             ));
         }
     }

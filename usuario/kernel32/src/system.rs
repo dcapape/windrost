@@ -3,7 +3,7 @@
 use crate::processes::{ask_process, ask_system};
 use crate::text::{copy_text, wide};
 use crate::thread::teb;
-use crate::{Bool, FALSE, SetLastError, TRUE, error, fail};
+use crate::{Bool, TRUE, error, fail};
 use alloc::string::String;
 use alloc::vec::Vec;
 use comun::nt::{
@@ -220,7 +220,7 @@ pub unsafe extern "system" fn GetComputerNameExW(
     }
 }
 
-/// The version of mi-os, for whoever wants to say it. Windows does not have this function.
+/// The version of windrost, for whoever wants to say it. Windows does not have this function.
 #[unsafe(no_mangle)]
 pub extern "system" fn MiosVersion() -> *const u8 {
     concat!(env!("CARGO_PKG_VERSION"), "\0").as_ptr()
@@ -295,7 +295,7 @@ fn message(code: u32) -> Option<&'static str> {
         87 => "El parámetro no es correcto.",
         109 => "La canalización ha terminado.",
         112 => "No hay espacio suficiente en el disco.",
-        120 => "Esta función no está disponible en mi-os.",
+        120 => "Esta función no está disponible en windrost.",
         122 => "La zona de datos es demasiado pequeña.",
         123 => "El nombre de archivo, carpeta o volumen no es correcto.",
         126 => "No se encuentra el módulo especificado.",
@@ -480,21 +480,6 @@ pub unsafe extern "system" fn FormatMessageA(
             give(text.as_bytes(), flags, buffer, size)
         })
     }
-}
-
-/// A function that exists but does nothing: it only reports that it is not supported.
-macro_rules! unsupported {
-    ($($name:ident($($kind:ty),*) -> $result:ty = $value:expr;)*) => { $(
-        #[unsafe(no_mangle)]
-        pub extern "system" fn $name($(_: $kind),*) -> $result {
-            SetLastError(error::NOT_SUPPORTED);
-            $value
-        }
-    )* };
-}
-
-unsupported! {
-    CreateHardLinkW(u64, u64, u64) -> Bool = FALSE;
 }
 
 /// Records in `mask` which operator each part of the version is to be compared with: three bits per

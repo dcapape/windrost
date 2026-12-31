@@ -490,7 +490,7 @@ fn raw() {
     }
 }
 
-/// What is only tested on mi-os: whole packets.
+/// What is only tested on windrost: whole packets.
 pub fn own() {
     const HEADER: usize = 20;
     println!("paquetes enteros");

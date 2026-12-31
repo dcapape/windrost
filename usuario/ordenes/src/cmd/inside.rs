@@ -137,7 +137,7 @@ pub fn prompt() -> String {
             Some('N') => text.extend(current_folder().chars().next()),
             Some('D') => text += &date(),
             Some('T') => text += &time(),
-            Some('V') => text += concat!("mi-os ", env!("CARGO_PKG_VERSION")),
+            Some('V') => text += concat!("windrost ", env!("CARGO_PKG_VERSION")),
             Some('Q') => text.push('='),
             Some('B') => text.push('|'),
             Some('A') => text.push('&'),

@@ -1,5 +1,5 @@
 //! Documented functions that only the odd program asks for. Almost all of them ask about parts of
-//! Windows that mi-os does not have, and answer that they are not there.
+//! Windows that windrost does not have, and answer that they are not there.
 
 use crate::locale::Locale;
 use crate::mapping::OpenFileMappingW;
@@ -17,7 +17,7 @@ const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;
 
 // --- Permisos ---
 
-/// Like `AccessCheck`: mi-os does not enforce permissions.
+/// Like `AccessCheck`: windrost does not enforce permissions.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn AccessCheckByType(
     descriptor: u64,
@@ -99,7 +99,7 @@ pub extern "system" fn LsaLookupFreeMemory(_block: u64) -> Status {
     Status::SUCCESS
 }
 
-// --- The inside of the graphics card, which cannot be seen in mi-os ---
+// --- The inside of the graphics card, which cannot be seen in windrost ---
 
 macro_rules! no_adapter {
     ($($name:ident)*) => { $(

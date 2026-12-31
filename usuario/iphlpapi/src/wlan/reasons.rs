@@ -5,8 +5,8 @@ use crate::error;
 fn describe(reason: u32) -> &'static str {
     match reason {
         0 => "La operación se ha realizado correctamente.",
-        131_073 => "Esta red usa una protección que mi-os no admite.",
-        131_074 => "El perfil pide algo que mi-os no admite.",
+        131_073 => "Esta red usa una protección que windrost no admite.",
+        131_074 => "El perfil pide algo que windrost no admite.",
         163_851 => "La red no está al alcance.",
         229_377 => "La conexión se ha cancelado.",
         229_378 => "La red no ha dejado entrar.",

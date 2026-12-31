@@ -1,5 +1,5 @@
 //! Compiles shaders when starting, as games and programs with their own effects do, and uses them.
-//! What comes out must be the same on Windows and on mi-os.
+//! What comes out must be the same on Windows and on windrost.
 
 use super::com::{Object, call, check};
 use super::once::{Mapped, Renderer, picture};

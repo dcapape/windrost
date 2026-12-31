@@ -1,5 +1,5 @@
 //! How what it has to open is recorded at the end of a copy of `lanzador.exe`. It is also used by
-//! `xtask`, for the Windows names, and by `shell32.dll`, for its icons. Windows and mi-os ignore
+//! `xtask`, for the Windows names, and by `shell32.dll`, for its icons. Windows and windrost ignore
 //! whatever comes after an executable.
 
 use alloc::string::{String, ToString};

@@ -76,7 +76,7 @@ struct Module {
 /// Bits of `Module::flags`, with the Windows values.
 const NO_THREAD_CALLS: u32 = 0x4_0000;
 const ATTACHED: u32 = 0x8_0000;
-/// Specific to mi-os: it is only there to be read. Neither its imports are filled in nor its code
+/// Specific to windrost: it is only there to be read. Neither its imports are filled in nor its code
 /// is run.
 const ONLY_TO_READ: u32 = 0x8000_0000;
 
@@ -453,7 +453,7 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
     }
 }
 
-/// The DLL that has the few functions of another one that exist in mi-os. It is only valid for
+/// The DLL that has the few functions of another one that exist in windrost. It is only valid for
 /// programs that say in their file which ones they are going to use, at startup or later: for one
 /// that looks for it on its own to see what it has, it is better that it is missing. If the program
 /// brings its own, that one is used.
@@ -498,7 +498,7 @@ fn is_expected_later(name: &[u16]) -> bool {
     })
 }
 
-/// Windows DLLs that mi-os may not have. A program that asks for them starts anyway, and only ends
+/// Windows DLLs that windrost may not have. A program that asks for them starts anyway, and only ends
 /// if it gets to use one of their functions.
 const OPTIONAL: [&str; 24] = [
     "cabinet",
@@ -850,7 +850,7 @@ fn link_imports(module: &'static Module, pending: &mut Vec<&'static Module>) -> 
     Ok(())
 }
 
-/// Is it a mi-os DLL that may lack functions of the Windows one? The missing ones only count as an
+/// Is it a windrost DLL that may lack functions of the Windows one? The missing ones only count as an
 /// error if the program gets to use them.
 fn is_incomplete(module: &Module) -> bool {
     let system: Vec<u16> = r"C:\Windows\System32\".encode_utf16().collect();
@@ -865,7 +865,9 @@ fn stub(missing: String) -> u64 {
     static FREE: Lock<(u64, usize)> = Lock::new((0, 0));
 
     extern "system" fn explain(missing: &String) -> ! {
-        report(&alloc::format!("falta {missing}, que mi-os aún no tiene"));
+        report(&alloc::format!(
+            "falta {missing}, que windrost aún no tiene"
+        ));
         // SAFETY: it has no requirements.
         unsafe { crate::thread::RtlExitUserProcess(Status::ENTRYPOINT_NOT_FOUND.0) }
     }

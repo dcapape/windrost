@@ -214,7 +214,7 @@ pub unsafe extern "system" fn timeSetEvent(
     const SET_EVENT: u32 = 0x10;
     const PULSE_EVENT: u32 = 0x20;
     const KILL_SYNCHRONOUS: u32 = 0x100;
-    // `PulseEvent` is not in mi-os.
+    // `PulseEvent` is not in windrost.
     if target == 0 || !(1..=LONGEST_PERIOD).contains(&delay) || flags & PULSE_EVENT != 0 {
         return 0;
     }

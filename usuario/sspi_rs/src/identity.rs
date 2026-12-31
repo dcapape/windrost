@@ -70,7 +70,7 @@ impl Credential {
         const VERSION: u32 = 0x200;
         const VERSION_2: u32 = 0x201;
         const WIDE: u32 = 2;
-        // Nobody writes a password when opening mi-os, so there is none to use.
+        // Nobody writes a password when opening windrost, so there is none to use.
         if identity.is_null() {
             return Err(error(ErrorKind::NoCredentials, "no user was given"));
         }
@@ -119,7 +119,7 @@ impl Credential {
     }
 
     /// The signing in with a Microsoft account from another computer is left out: it needs
-    /// certificates that mi-os does not have.
+    /// certificates that windrost does not have.
     pub fn allowed(&self) -> Option<String> {
         const NEVER: &str = "!pku2u";
         Some(match self.packages.is_empty() {
@@ -131,7 +131,7 @@ impl Credential {
 
 /// The name of the computer.
 pub fn computer() -> String {
-    std::env::var("COMPUTERNAME").unwrap_or_else(|_| "MI-OS".into())
+    std::env::var("COMPUTERNAME").unwrap_or_else(|_| "WINDROST".into())
 }
 
 /// A text that ends with a null.

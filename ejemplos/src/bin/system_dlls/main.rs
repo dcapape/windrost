@@ -1,7 +1,7 @@
 //! The DLLs without which many programs did not start. This one asks for all of them in its file,
 //! so that starting is already part of the test. It says what does not go as expected and ends
 //! with an error. With `internet` it asks for DNS records and downloads an encrypted page with
-//! `winhttp`. It only runs on mi-os.
+//! `winhttp`. It only runs on windrost.
 
 mod absent;
 mod accessible;

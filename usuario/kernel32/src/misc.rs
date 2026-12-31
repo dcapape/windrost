@@ -1,5 +1,5 @@
 //! Assorted functions of `kernel32`, `powrprof`, `userenv`, `wtsapi32` and `pdh`: the old ones,
-//! those that almost nobody uses and those of parts of Windows that mi-os does not have.
+//! those that almost nobody uses and those of parts of Windows that windrost does not have.
 
 use crate::file::{CloseHandle, CreateFileW};
 use crate::memory::{LocalAlloc, LocalFree};
@@ -265,7 +265,7 @@ pub extern "system" fn _llseek(file: i32, distance: i32, method: i32) -> i32 {
     if done == FALSE { -1 } else { at as i32 }
 }
 
-/// The other names of a file. On the mi-os disk each one has only its own.
+/// The other names of a file. On the windrost disk each one has only its own.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn FindFirstFileNameW(
     path: *const u16,
@@ -1334,7 +1334,7 @@ pub unsafe extern "system" fn GetCurrentHwProfileW(target: *mut HardwareProfile)
     for (place, unit) in profile.id.iter_mut().zip(ID.encode_utf16()) {
         *place = unit;
     }
-    for (place, unit) in profile.name.iter_mut().zip("MI-OS".encode_utf16()) {
+    for (place, unit) in profile.name.iter_mut().zip("WINDROST".encode_utf16()) {
         *place = unit;
     }
     unsafe { *target = profile };

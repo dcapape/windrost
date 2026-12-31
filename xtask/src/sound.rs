@@ -76,7 +76,7 @@ pub const GAME_TONES: &[Tone] = &[
     (500.0, 300.0, HALF),
 ];
 
-/// One side, the other one, and a chord going up on both. It is the sound that comes with mi-os.
+/// One side, the other one, and a chord going up on both. It is the sound that comes with windrost.
 pub const SAMPLE_TONES: &[Tone] = &[
     (523.25, 700.0, [0.3, 0.0]),
     (783.99, 700.0, [0.0, 0.3]),

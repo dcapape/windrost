@@ -19,7 +19,7 @@ unsafe extern "system" {
         small: *mut u64,
         count: u32,
     ) -> u32;
-    /// Only in mi-os.
+    /// Only in windrost.
     fn OpenWithProgram(program: *const u16, file: *const u16, open: i32, always: i32) -> i32;
 }
 

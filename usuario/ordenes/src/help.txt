@@ -249,7 +249,7 @@ MKLINK [[/D] | [/H] | [/J]] Link Target
 
           Creates a file symbolic link by default.
   /D      Creates a directory symbolic link.
-  /H      Creates a hard link. The disk of mi-os does not support them.
+  /H      Creates a hard link, which is another name of the same file.
   /J      Creates a directory junction.
   Link    The new name.
   Target  The path that the new link refers to.
@@ -459,7 +459,7 @@ TREE [path] [/F] [/A]
   /A  Uses ASCII instead of extended characters.
 = type: Displays the contents of a text file or files.
 TYPE [path]filename
-= ver: Displays the version of mi-os.
+= ver: Displays the version of windrost.
 VER
 = verify: Accepted for compatibility: it changes nothing.
 VERIFY [ON | OFF]

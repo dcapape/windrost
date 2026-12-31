@@ -1,0 +1,17 @@
+[package]
+name = "windrost-update"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "updates"
+doctest = false
+
+[[bin]]
+name = "windrost-update"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+ordenes = { path = "../ordenes" }

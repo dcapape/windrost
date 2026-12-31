@@ -228,10 +228,19 @@ fn is_web(scheme: &[u16]) -> bool {
     ["http", "https"].iter().any(|web| same(scheme, &wide(web)))
 }
 
+/// The pages of the Windows settings: Windrost Update is that of the updates, and the settings window
+/// has the rest. What the registry says does not count, or any program could take their place.
+const SETTINGS: &str = "ms-settings:";
+const UPDATES: &str = "ms-settings:windowsupdate";
+
 /// The command line that opens an address.
 fn address_command(address: &[u16]) -> Option<Vec<u16>> {
     let scheme = scheme(address)?;
-    if !is_web(scheme) && !is_protocol(scheme) {
+    if starts_with(address, UPDATES) {
+        return Some(wide(r#""C:\Windows\System32\windrost-update.exe""#));
+    }
+    let is_settings = starts_with(address, SETTINGS);
+    if !is_settings && !is_web(scheme) && !is_protocol(scheme) {
         return None;
     }
     // Whoever wrote the address must not be able to add options for the program: neither with
@@ -246,7 +255,11 @@ fn address_command(address: &[u16]) -> Option<Vec<u16>> {
         }
     }
     bars.iter().for_each(|_| safe.extend(wide("%5C")));
-    Some(filled(&class_command(scheme)?, &safe, &[]))
+    let line = match is_settings {
+        true => wide(r#""C:\Windows\configuracion.exe" "%1""#),
+        false => class_command(scheme)?,
+    };
+    Some(filled(&line, &safe, &[]))
 }
 
 /// The command line of the browser, if there is one.

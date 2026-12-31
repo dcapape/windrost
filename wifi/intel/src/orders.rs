@@ -68,8 +68,8 @@ pub enum Do {
 }
 
 /// Which one of each thing: there is only one network, and there it only speaks to its access point.
-const ONLY: u32 = 0;
-const NONE: u32 = !0;
+pub const ONLY: u32 = 0;
+pub const NONE: u32 = !0;
 /// The same one, where they are said as bits.
 const ONLY_ONE: u32 = 1 << ONLY;
 
@@ -128,6 +128,7 @@ pub fn network(
     has_priorities: bool,
     is_faster: bool,
     entered: Option<Entered>,
+    is_old: bool,
 ) -> Vec<u8> {
     const IS_GUEST: u32 = 5;
     /// What the network says that it can do.
@@ -142,6 +143,8 @@ pub fn network(
     /// Which queue inside the chip each traffic goes through: that of the usual one, that of the
     /// background, that of video and that of voice.
     const QUEUES: [usize; 4] = [2, 1, 3, 4];
+    /// In the older ones, all of them are one before.
+    const OLD_QUEUES: [usize; 4] = [1, 0, 2, 3];
     const NETWORK: usize = 148;
     let start = Body::default().word(ONLY).word(action as u32);
     if action == Do::Remove {
@@ -165,13 +168,14 @@ pub fn network(
     let says = |one: &[u8]| element::find(one, piece::VENDOR).is_some();
     let said = [answered, &network.elements];
     let said = said.into_iter().find(|one| says(one)).unwrap_or(&[]);
-    let mut all = [const { Vec::new() }; 5];
-    for (queue, wait) in QUEUES.into_iter().zip(waits(said, has_priorities)) {
+    let mut all = [const { [0; 8] }; 5];
+    let queues = if is_old { OLD_QUEUES } else { QUEUES };
+    for (queue, wait) in queues.into_iter().zip(waits(said, has_priorities)) {
         let one = Body::default().half(wait.least).half(wait.longest);
         let one = one.bytes(&[wait.slots, 1 << queue]);
-        all[queue] = one.half(wait.most.saturating_mul(32)).0;
+        let one = one.half(wait.most.saturating_mul(32));
+        all[queue].copy_from_slice(&one.0);
     }
-    all[0] = [0; 8].into();
     for one in all {
         body = body.bytes(&one);
     }
@@ -180,14 +184,21 @@ pub fn network(
     const LISTENS_EVERY: u32 = 10;
     let (interval, every) = (u32::from(network.interval), u32::from(every(network)));
     let beat = entered.map_or(Beat::default(), |one| one.beat);
-    let left = u32::from(beat.left) * interval * UNIT;
+    // Anyone can write a beacon, with any numbers. These go around, like the clocks.
+    let left = (u32::from(beat.left) * interval).wrapping_mul(UNIT);
     let body = body.word(entered.is_some().into());
     let next = if beat.at == 0 { 0 } else { left };
-    let time = beat.time + u64::from(next);
+    let time = beat.time.wrapping_add(next.into());
     let body = body.word(beat.at.wrapping_add(next));
     let body = body.bytes(&time.to_le_bytes());
-    let body = body.word(interval).word(0);
-    let body = body.word(interval * every).word(0);
+    // The older ones also want how much one between them is.
+    let inverse = |of: u32| match is_old {
+        true => u32::MAX.checked_div(of).unwrap_or(0),
+        false => 0,
+    };
+    let body = body.word(interval).word(inverse(interval));
+    let body = body.word(interval * every);
+    let body = body.word(inverse(interval * every));
     let number = entered.map_or(0, |one| one.number & 0x3FFF);
     let body = body.word(LISTENS_EVERY).word(number.into());
     let size = NETWORK - body.0.len() - 4;
@@ -464,14 +475,15 @@ pub fn search(
     let body = body.zeros((CHANNELS - count) * 8);
     // Only once.
     let body = body.bytes(&[0, 0, 1, 0]).zeros(4 + 4);
-    let body = body.bytes(&question(own, faster)).zeros(4);
+    let body = body.bytes(&question(own, Some(faster), 3, true)).zeros(4);
     let body = body.bytes(&[piece::NAME, name.len() as u8]);
     let body = body.bytes(name).zeros(32 - name.len());
     body.zeros(19 * 34 + 8 * 4 + 16 * 6).0
 }
 
-/// What it asks with: a frame, and what is added to it in each band.
-fn question(own: Mac, faster: &Faster) -> Vec<u8> {
+/// What it asks with: a frame, and what is added to it in each of the bands that the card knows. Not all
+/// of them know how to put the channel.
+pub fn question(own: Mac, faster: Option<&Faster>, bands: usize, says_channel: bool) -> Vec<u8> {
     const SIZE: usize = 512;
     let everyone = wifi::EVERYONE;
     // The card puts the name.
@@ -484,14 +496,16 @@ fn question(own: Mac, faster: &Faster) -> Vec<u8> {
     };
     let mut two = Vec::new();
     element::write_rates(&mut two, rates(Band::Two));
-    // The card also puts the channel.
-    element::write(&mut two, piece::CHANNEL, &[0]);
+    if says_channel {
+        element::write(&mut two, piece::CHANNEL, &[0]);
+    }
     parts = add(parts, &two);
     let mut five = Vec::new();
     element::write_rates(&mut five, rates(Band::Five));
     parts = add(parts, &five);
-    parts = parts.zeros(4);
-    parts = add(parts, &faster.element());
+    const USED: usize = 2;
+    parts = parts.zeros(4 * (bands - USED));
+    parts = add(parts, &faster.map(Faster::element).unwrap_or_default());
     let size = all.len();
     parts.bytes(&all).zeros(SIZE - size).0
 }

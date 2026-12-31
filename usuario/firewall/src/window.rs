@@ -982,9 +982,9 @@ impl App {
                 self.change_setting(command / 10, (command % 10).into());
             }
             id::ABOUT => self.window.inform(either!(
-                "Firewall, de mi-os\r\n\r\nMuestra y cambia las reglas del sistema en el que está \
+                "Firewall, de windrost\r\n\r\nMuestra y cambia las reglas del sistema en el que está \
                  abierto. También se pueden cambiar con «netsh advfirewall».",
-                "Firewall, from mi-os\r\n\r\nIt shows and changes the rules of the system it is \
+                "Firewall, from windrost\r\n\r\nIt shows and changes the rules of the system it is \
                  open on. They can also be changed with “netsh advfirewall”."
             )),
             _ => {
@@ -1056,8 +1056,8 @@ impl App {
             1 => {
                 either!(
                     "Se eliminarán todas las reglas, y quedarán solo las que trae \
-                     mi-os.\r\n\r\n¿Quieres seguir?",
-                    "All the rules will be deleted, and only those that come with mi-os will be \
+                     windrost.\r\n\r\n¿Quieres seguir?",
+                    "All the rules will be deleted, and only those that come with windrost will be \
                      left.\r\n\r\nDo you want to go on?"
                 )
             }

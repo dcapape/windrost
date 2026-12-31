@@ -790,7 +790,7 @@ const SYSTEM_DLL: &str = r"C:\Windows\System32\ntdll.dll";
 /// that `gestor` installs come before them. With `MI_OS_FIRST` (see `FIRST_PROGRAM`), `kernel32`
 /// adds what the registry has.
 pub const DEFAULT_ENVIRONMENT: &str = "ALLUSERSPROFILE=C:\\ProgramData\0\
-    APPDATA=C:\\Users\\usuario\\AppData\\Roaming\0COMPUTERNAME=MI-OS\0\
+    APPDATA=C:\\Users\\usuario\\AppData\\Roaming\0COMPUTERNAME=WINDROST\0\
     ComSpec=C:\\Windows\\System32\\cmd.exe\0\
     DXVK_LOG_LEVEL=none\0\
     GALLIVM_PERF=nopt\0GPUI_DISABLE_DIRECT_COMPOSITION=1\0\

@@ -1,5 +1,5 @@
-//! What laptops have connected through I2C: the touchpad, in the mode in which all of them start, as a
-//! mouse, and the amplifiers of some loudspeakers.
+//! What laptops have connected through I2C: the touchpad, finger by finger if it can and otherwise as
+//! the mouse that all of them start as, and the amplifiers of some loudspeakers.
 //!
 //! It neither maps memory nor waits on its own: whoever uses it gives it the registers. That is why
 //! the kernel uses it with real ones and the tests with made-up ones.
@@ -14,8 +14,10 @@ extern crate alloc;
 pub mod acpi;
 pub mod amplifier;
 pub mod controller;
+pub mod fingers;
 pub mod panel;
 pub mod report;
+pub mod touch;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Error {

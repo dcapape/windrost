@@ -1,4 +1,4 @@
-//! The Unix programs that mi-os lacked, all in one: the name with which it is called says which one
+//! The Unix programs that windrost lacked, all in one: the name with which it is called says which one
 //! it is, or its first argument.
 
 mod args;

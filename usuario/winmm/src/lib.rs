@@ -1,4 +1,4 @@
-//! `winmm.dll` of mi-os: the time in milliseconds, the periodic notifications (`timer`), playing
+//! `winmm.dll` of windrost: the time in milliseconds, the periodic notifications (`timer`), playing
 //! sound (`wave`) and recording it (`record`).
 
 #![no_std]

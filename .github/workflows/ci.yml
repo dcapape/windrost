@@ -1,0 +1,154 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' && github.ref_name != 'main' }}
+
+jobs:
+  check:
+    name: Format and unit tests
+    # What is in a branch of this repository has already run with the push.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Its linker is the one that the build tool uses (see README.md).
+      - run: rustup set default-host x86_64-pc-windows-gnu
+      - run: rustup show
+      - run: cargo fmt --all --check
+      - run: cargo test --locked -p bluetooth -p firmware -p unix -p usb -p windrost-update
+
+  build:
+    name: Build the ISOs
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Its linker is the one that the build tool uses (see README.md).
+      - run: rustup set default-host x86_64-pc-windows-gnu
+      - run: rustup show
+      - uses: actions/cache@v6
+        with:
+          path: third_party
+          key: third-party-${{ hashFiles('components.txt', 'xtask/src/components.rs', 'terceros/**') }}
+      - name: Download the third-party components and build the desktop
+        run: cargo xtask components prepare
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Unit tests of the build tool
+        run: cargo test --locked -p xtask
+      - name: Check the inventory of components
+        run: |
+          cargo xtask components check
+          if ($LASTEXITCODE -ne 0) {
+            cargo xtask components
+            git --no-pager diff
+            exit 1
+          }
+      - run: cargo xtask build
+      - run: cargo xtask build --memory
+      - run: cargo xtask build --tests
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windrost
+          path: |
+            target/windrost.iso
+            target/windrost-memory.iso
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tests
+          path: target/windrost-test-*.iso
+          if-no-files-found: error
+          retention-days: 1
+
+  boot:
+    name: "Boot: ${{ matrix.name }}"
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: desktop
+            artifact: windrost
+            arguments: windrost-memory.iso rust-shell.exe output --settle 30 --enter "Intro abre el escritorio"
+          - name: desktop-efi
+            artifact: windrost
+            arguments: windrost-memory.iso rust-shell.exe output --settle 30 --enter "Intro abre el escritorio" --efi --timeout 600
+          - name: desktop-disk
+            artifact: windrost
+            arguments: windrost.iso rust-shell.exe output --settle 30 --disk 4096
+          - name: kernel
+            artifact: tests
+            arguments: windrost-test-nucleo.iso "[ok] pruebas completadas" output --disk 160
+          - name: user
+            artifact: tests
+            arguments: windrost-test-usuario.iso "[ok] pruebas completadas" output --disk 1024
+          - name: disk
+            artifact: tests
+            arguments: windrost-test-disco.iso "[ok] pruebas completadas" output --disk 160
+          - name: hubs
+            artifact: tests
+            arguments: windrost-test-concentradores.iso "[ok] pruebas completadas" output --hubs
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ matrix.artifact }}
+      - name: Install QEMU
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends qemu-system-x86 ovmf
+          if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
+      - run: python3 .github/boot.py ${{ matrix.arguments }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: boot-${{ matrix.name }}
+          path: output
+          retention-days: 14
+
+  release:
+    name: Publish the ISOs
+    if: github.ref_type == 'tag'
+    needs: [check, build, boot]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: windrost
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          sha256sum windrost.iso windrost-memory.iso > SHA256SUMS
+          gh release create "$TAG" --verify-tag --prerelease --title "windrost $TAG" \
+            --notes-file .github/release-notes.md windrost.iso windrost-memory.iso SHA256SUMS

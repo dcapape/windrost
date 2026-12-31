@@ -1,6 +1,6 @@
 //! How dates, numbers and money are written in many languages, with `kernel32` and `oleaut32`.
 //! With `compare`, only what has to come out the same on Windows; without it, also what the user of
-//! mi-os sees, who has the Spanish formats.
+//! windrost sees, who has the Spanish formats.
 
 use std::ptr::{null, null_mut};
 

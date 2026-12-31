@@ -202,7 +202,7 @@ impl Target {
                         "Cannot extract through a link that leaves the folder",
                     ));
                 }
-                // The disk of mi-os has no more than one name for each file.
+                // The disk of windrost has no more than one name for each file.
                 if fs::hard_link(&source, &path).is_err() {
                     fs::copy(&source, &path)?;
                 }

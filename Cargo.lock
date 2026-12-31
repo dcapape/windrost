@@ -1369,6 +1369,7 @@ dependencies = [
  "firmware",
  "fontdue",
  "i2c",
+ "usb",
  "wifi",
  "wifi-card",
  "wifi-intel",
@@ -3178,6 +3179,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "usb"
+version = "0.1.0"
+
+[[package]]
 name = "user32"
 version = "0.1.0"
 dependencies = [
@@ -3663,6 +3668,13 @@ name = "windows_x86_64_msvc"
 version = "0.52.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
+
+[[package]]
+name = "windrost-update"
+version = "0.1.0"
+dependencies = [
+ "ordenes",
+]
 
 [[package]]
 name = "winmm"
