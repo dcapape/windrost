@@ -77,6 +77,7 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | `services/` | `services.exe`, the service manager, the task scheduler and the event log. It also locks the session (`session.rs`) and has the drivers loaded (`drivers.rs`). What the programs ask it is in `usuario/kernel32/src/services.rs`, and what is said between them, in `comun/src/service.rs` |
 | `taskschd/`, `mstask/` | The objects with which programs make tasks, those of now and those of before Windows Vista |
 | `wevtapi/` | The event log, for the programs |
+| `tdh/` | What the events of the traces have inside. The classes of the kernel are in `comun/src/mof.rs` |
 | `lanman/` | `lanman.exe`, the shared folders: the client and the server of SMB, each one in its service |
 | `update/` | `windrost-update.exe`, Windrost Update: its service, `wuauserv`, which `services.exe` creates the first time (`store.rs`), and its window |
 | `fontview/` | Font viewer. It draws the samples itself, from the outlines of each file (`font.rs`), and shares `native.rs` with `regedit/` and `folder.rs`, which knows what there is in `C:\Windows\Fonts`, with `gdi32/`, `dwrite/` and `gdiplus/` |
@@ -155,6 +156,7 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `drivers`, `drivers-restart` | A driver of Windows, `ejemplos/test_driver`: loading it, what a program asks of it and what it finds out about the kernel on its own |
 | `tasks`, `tasks-restart`, `tasks-window`, `old-tasks` | Scheduled tasks, with `schtasks`, with their objects, also those of `mstask.dll`, and with their window |
 | `event-log` | The event log, with `advapi32`, `wevtapi` and its commands |
+| `event-schemas` | What the events of the traces have inside, with `tdh` |
 | `session` | Locking and unlocking the session, and who is told |
 | `permissions`, `permissions-restart` | The permissions of the files, with `icacls`, `takeown` and `advapi32` |
 | `file-permissions-window` | The page "Seguridad" of the properties of a file, and the dialog that it opens |

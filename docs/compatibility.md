@@ -35,7 +35,7 @@ behind them, and say so with the error that Windows gives in that case:
 - Sound, video and graphics: `dcomp`, `dxva2`, `msacm32`, `msvfw32`, `avifil32` and `avicap32`
   (cameras).
 - Network: `wldap32`, `httpapi`, `fwpuclnt`, `ndfapi` and `nci`.
-- Services: `tdh` (the format of ETW events), `cldapi` (files in the cloud), `rstrtmgr`, `dbgeng` and `sas`.
+- Services: `cldapi` (files in the cloud), `rstrtmgr`, `dbgeng` and `sas`.
 - Windows that windrost does not draw yet: `credui` (asking for a password), `cryptui` (certificates)
   and `oledlg` (inserting objects).
 

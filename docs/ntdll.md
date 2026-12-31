@@ -213,10 +213,30 @@ Windows:
 - The files `.etl` have a format of their own, because that of Windows is not documented. The tools of
   Windows do not read them, and those of Windows are not read here.
 - Private sessions do not exist, nor does the `Circular Kernel Context Logger`.
-- Events are given as they were emitted. What says what each one means (`tdh`) is not read.
+- What each event has inside is told by `tdh`, in [its own section](#what-the-events-have-inside-tdh).
 - `NtTraceControl` only creates the identifier of an activity, and `NtTraceEvent` only takes the old
   events, with their header. The rest is not documented.
 - `EventWriteEx` ignores the filter of sessions.
+
+### What the events have inside (tdh)
+
+`tdh.dll` knows the events of three places: those of the kernel, from its MOF classes; those of
+TraceLogging, which carry their description; and those of the manifests that the program loads with
+`TdhLoadManifest`, which are XML. It gives their names and properties (`TdhGetEventInformation`,
+`TdhGetProperty`), their maps, and their values as text (`TdhFormatProperty`). What is different from
+Windows:
+
+- No provider is registered in the system. `TdhEnumerateProviders` only gives that of the kernel and those
+  of the manifests that the program has loaded. The rest of the events give `ERROR_NOT_FOUND`.
+- Compiled manifests are not read: `TdhLoadManifestFromBinary`, `TdhLoadManifestFromMemory` and
+  `TdhUnloadManifestFromMemory` give `ERROR_NOT_SUPPORTED`. Microsoft does not document their format.
+- So do the messages of WPP (`TdhOpenDecodingHandle`, `TdhGetWppProperty`, `TdhGetWppMessage`…), the
+  filters by what an event has inside (`TdhCreatePayloadFilter`, `TdhAggregatePayloadFilters`…) and
+  `TdhEnumerateProviderFilters`, if the manifest has filters.
+- In a manifest, the maps of patterns are ignored, and so are the messages of `messageFileName`: the
+  texts have to be in the XML.
+- The names of the usual levels and opcodes are always in English. Whether they are the same, letter by
+  letter, as those of a real Windows has not been compared.
 
 ### What the kernel does (NT Kernel Logger)
 
