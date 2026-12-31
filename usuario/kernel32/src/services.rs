@@ -933,6 +933,24 @@ fn status(name: &[u16]) -> Result<[u8; STATUS_AND_PROCESS]> {
     found.map_err(|_| error::INVALID_PARAMETER)
 }
 
+/// Whether a service has ended or cannot be there, and it is no use waiting for it.
+pub fn is_stopped(name: &str) -> bool {
+    const STOPPED: u32 = 1;
+    /// `ERROR_SERVICE_NEVER_STARTED`: it is still its turn when turning on.
+    const NEVER_STARTED: u32 = 1077;
+    let name: Vec<u16> = name.encode_utf16().collect();
+    let Ok(status) = status(&name) else {
+        return true;
+    };
+    let number = |at: usize| {
+        let bytes = status
+            .get(4 * at..4 * at + 4)
+            .and_then(|bytes| bytes.try_into().ok());
+        bytes.map_or(0, u32::from_le_bytes)
+    };
+    number(1) == STOPPED && number(3) != NEVER_STARTED
+}
+
 unsafe fn control(service: u64, code: u32, target: *mut u8) -> Result {
     let needed = right::of_order(code).ok_or(error::INVALID_PARAMETER)?;
     let name = opened(service, needed)?;
@@ -1313,6 +1331,19 @@ fn serve(client: &Client, request: &mut Reader) -> Result<Parts> {
 pub extern "system" fn MiosServeServices(serve: Serve) {
     *SERVE.lock() = Some(serve);
     service::serve(keeper::MANAGER, self::serve);
+}
+
+/// The same for the pipe that is said, which has to be one that only the system can create.
+///
+/// # Safety
+///
+/// The name has to end in a null.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn MiosServePipe(name: *const u16, serve: Serve) {
+    // SAFETY: the caller guarantees it.
+    let name = alloc::string::String::from_utf16_lossy(unsafe { crate::text::wide(name) });
+    *SERVE.lock() = Some(serve);
+    service::serve(&name, self::serve);
 }
 
 /// These return the error instead of recording it.

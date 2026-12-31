@@ -106,6 +106,8 @@ const SCP: &str = "scp";
 const ORDERS: &str = "ordenes";
 /// The one that knows the passwords of the wifi networks.
 const WIFI_SERVICE: &str = "wlansvc";
+/// The one that shares files with other computers.
+const SHARING: &str = "lanman";
 /// The rest of the Windows commands: those of files, text and system (`utiles.exe`), those of the
 /// network (`redes.exe`), `rundll32.exe`, `regsvr32.exe` and the guardian of the keys
 /// (`keeper.exe`) and the one that writes in the registry for the programs (`regserver.exe`).
@@ -157,7 +159,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 173] = [
+const PROGRAMS: [(&str, &str); 175] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -223,6 +225,7 @@ const PROGRAMS: [(&str, &str); 173] = [
     ("smss.exe", SYSTEM),
     ("netsh.exe", SYSTEM),
     ("wlansvc.exe", SYSTEM),
+    ("lanman.exe", SYSTEM),
     ("ipconfig.exe", SYSTEM),
     ("regedit.exe", WINDOWS_FOLDER),
     ("firewall.exe", SYSTEM),
@@ -331,6 +334,7 @@ const PROGRAMS: [(&str, &str); 173] = [
     ("curl.exe", SYSTEM),
     ("tar.exe", SYSTEM),
     ("windows_commands.exe", TESTS),
+    ("network_folders.exe", TESTS),
 ];
 /// Other names of `shutdown.exe`, which looks at which name it was called by.
 const POWER: &str = "shutdown.exe";
@@ -1111,6 +1115,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         ORDERS,
         EDITOR,
         WIFI_SERVICE,
+        SHARING,
         FIREWALL,
         CONSOLE,
         UPDATE,
@@ -2021,7 +2026,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 156] = [
+const SCENARIOS: [Scenario; 157] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -4485,6 +4490,15 @@ const SCENARIOS: [Scenario; 156] = [
         network: false,
         keys: &[],
         expected: &["services: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "network-folders",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\network_folders.exe",
+        disk: true,
+        network: true,
+        keys: &[],
+        expected: &["network folders: 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
         name: "services-window",

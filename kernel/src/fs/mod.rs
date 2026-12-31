@@ -33,8 +33,8 @@ use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use comun::access::{self, CHANGES};
 use comun::nt::{
-    DiskInformation, DriveMap, Status, VOLUME_DEVICE, VolumeSizeInformation, file, integrity, link,
-    notify, rights,
+    DiskInformation, DriveMap, NETWORK_DEVICE, Status, VOLUME_DEVICE, VolumeSizeInformation, file,
+    integrity, link, notify, rights,
 };
 use core::sync::atomic::{AtomicU64, Ordering};
 use disk::Disk;
@@ -48,7 +48,7 @@ use permissions::Permissions;
 use plugged::Local;
 pub use plugged::{plug, records, save, unplug};
 pub use setup::{create_folders, install};
-pub use shared::share;
+pub use shared::{attach, detach, forget_network, share};
 use volume::Volume;
 use watch::{Ended, Watch};
 
@@ -385,10 +385,29 @@ fn allows(share: u32, access: u32) -> bool {
 }
 
 /// The drive of an NT path (`\??\C:\a\b`), in uppercase, and the rest.
+///
+/// Or of one of another computer (`\??\UNC\server\share\a\b`), which is connected if it was not.
 fn split_drive(path: &str) -> Result<(char, &str)> {
     let path = path
         .strip_prefix(r"\??\")
         .ok_or(Status::OBJECT_PATH_NOT_FOUND)?;
+    const NETWORK: &str = r"UNC\";
+    let network = match path.split_at_checked(NETWORK.len()) {
+        Some((start, rest)) if start.eq_ignore_ascii_case(NETWORK) => Some(rest),
+        // The programs that come from there have their path as it is written.
+        _ => path.strip_prefix(r"\\"),
+    };
+    if let Some(rest) = network {
+        let (server, rest) = rest.split_once('\\').ok_or(Status::BAD_NETWORK_PATH)?;
+        let (share, rest) = match rest.find('\\') {
+            Some(at) => rest.split_at(at),
+            None => (rest, "\\"),
+        };
+        if server.is_empty() || share.is_empty() {
+            return Err(Status::BAD_NETWORK_NAME);
+        }
+        return Ok((shared::reach(server, share)?, rest));
+    }
     let (drive, rest) = path
         .split_at_checked(2)
         .ok_or(Status::OBJECT_NAME_INVALID)?;
@@ -424,12 +443,16 @@ pub fn drives() -> Vec<(char, u8)> {
     let locals = plugged::all();
     let locals = locals.iter().map(|local| (local.letter, local.kind()));
     let shared = shared::drives();
-    let shared = shared.iter().map(|drive| (drive.letter, DriveMap::REMOTE));
+    let shared = shared.iter().filter(|drive| drive.is_seen());
+    let shared = shared.map(|drive| (drive.letter, DriveMap::REMOTE));
     own.into_iter().chain(locals).chain(shared).collect()
 }
 
 /// The device of a path like `C:\a`, and what goes after the drive.
 pub fn device(path: &str) -> (String, &str) {
+    if path.starts_with(r"\\") {
+        return (NETWORK_DEVICE.into(), &path[1..]);
+    }
     let mut start = path.chars();
     let drive = start.next().filter(|&letter| letter != 'C');
     if let Some(local) = drive.and_then(plugged::find) {
@@ -603,10 +626,12 @@ impl Files {
                     } else {
                         fat::ARCHIVE
                     };
-                    let read_only = request.attributes as u8 & fat::READ_ONLY;
+                    // Read-only, hidden and system.
+                    const GIVEN: u8 = 0x07;
+                    let given = request.attributes as u8 & GIVEN;
                     // Another one may have been deleted from outside windrost.
                     self.permissions.forgotten(&mut self.volume, &path)?;
-                    let entry = self.volume.create(&parent, &name, kind | read_only)?;
+                    let entry = self.volume.create(&parent, &name, kind | given)?;
                     self.note_name(&path, notify::ADDED, wants_directory);
                     Ok((self.register(entry, path, access, request), file::CREATED))
                 }
@@ -1127,7 +1152,11 @@ impl OpenFile {
 
     /// Path with the drive.
     pub fn full_path(&self) -> Result<String> {
-        Ok(alloc::format!("{}:{}", self.drive(), self.path()?))
+        let start = match &self.outside {
+            Some(outside) => outside.drive.start(),
+            None => alloc::format!("{}:", self.drive()),
+        };
+        Ok(start + &self.path()?)
     }
 
     pub fn drive(&self) -> char {
@@ -1581,7 +1610,7 @@ impl OpenFile {
     /// How much fits in its drive, and how much is left.
     pub fn space(&self) -> Result<VolumeSizeInformation> {
         if let Some(outside) = &self.outside {
-            let space = outside.space()?;
+            let (space, _) = outside.space()?;
             let sector = space.sector.max(1);
             let unit = space.unit.max(sector);
             return Ok(VolumeSizeInformation {
@@ -1613,13 +1642,21 @@ impl OpenFile {
             });
         }
         Ok(match &self.outside {
-            Some(outside) => VolumeName {
-                serial: outside.space()?.serial,
-                label: alloc::format!("VBOX_{}", outside.drive.name),
-                system: "VBoxSharedFolderFS",
-                attributes: attributes_of("VBoxSharedFolderFS"),
-                device: outside.drive.device(),
-            },
+            Some(outside) => {
+                let (space, label) = outside.space()?;
+                // Of what another computer has, only what is seen from here is told.
+                let system = match label {
+                    Some(_) => "NTFS",
+                    None => "VBoxSharedFolderFS",
+                };
+                VolumeName {
+                    serial: space.serial,
+                    label: label.unwrap_or_else(|| alloc::format!("VBOX_{}", outside.drive.name)),
+                    system,
+                    attributes: attributes_of(""),
+                    device: outside.drive.device(),
+                }
+            }
             None => {
                 let system = self.files(|files| Ok(files.volume.system()))?;
                 VolumeName {

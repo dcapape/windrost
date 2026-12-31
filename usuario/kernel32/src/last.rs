@@ -637,8 +637,7 @@ answers! {
         NetServerComputerNameDel NetServerDiskEnum NetServerSetInfo NetServerTransportAdd
         NetServerTransportAddEx NetServerTransportDel NetServerTransportEnum
         NetServiceControl NetServiceEnum NetServiceGetInfo NetServiceInstall NetSessionDel
-        NetSessionGetInfo NetShareCheck NetShareDelEx NetShareDelSticky NetShareEnumSticky
-        NetShareSetInfo NetUseDel NetUseEnum NetUseGetInfo
+        NetSessionGetInfo NetShareDelEx NetShareDelSticky NetShareEnumSticky
     }
     NO_DOMAIN => u32 {
         DsAddressToSiteNamesA DsAddressToSiteNamesExA DsAddressToSiteNamesExW

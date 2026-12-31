@@ -59,6 +59,50 @@ pub struct Settings {
     pub security: Option<Descriptor>,
 }
 
+/// Creates, the first time, those that come with windrost. After that, whoever deletes one or changes
+/// it has the last word.
+pub fn install_own() {
+    const CONTROL: &str = r"HKLM\SYSTEM\CurrentControlSet\Control";
+    /// Up to which ones have been created.
+    const MARK: &str = "OwnServices";
+    const LATEST: u32 = 1;
+    let Some((key, _)) = Path::parse(CONTROL).and_then(|path| path.create(READ | WRITE).ok())
+    else {
+        return;
+    };
+    let known = key.value(MARK).ok();
+    let known = known.and_then(|value| registry::number(value.kind, &value.data));
+    if known.is_some_and(|known| known >= LATEST.into()) {
+        return;
+    }
+    for (name, display, description, argument) in [
+        (
+            "LanmanWorkstation",
+            "Workstation",
+            "Uses the shared folders of other computers, with the SMB protocol. If it is stopped, \
+             those connections are not available.",
+            "workstation",
+        ),
+        (
+            "LanmanServer",
+            "Server",
+            "Shares folders of this computer with others, with the SMB protocol. If it is stopped, \
+             nobody can use them.",
+            "server",
+        ),
+    ] {
+        let mut new = Settings::new(name);
+        new.display = display.into();
+        new.description = description.into();
+        new.path = format!(r"%SystemRoot%\System32\lanman.exe {argument}");
+        new.start = start::AUTOMATIC;
+        if new.save().is_err() {
+            return;
+        }
+    }
+    _ = set_number(&key, MARK, LATEST);
+}
+
 /// Who it runs as.
 pub const SYSTEM_ACCOUNT: &str = "LocalSystem";
 

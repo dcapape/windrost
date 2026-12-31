@@ -122,13 +122,12 @@ fn path_of(pipe: &str) -> Vec<u16> {
 }
 
 /// The first time, the kernel opens the program when its pipe is looked for.
-fn connect(pipe: &str) -> Result<Handle> {
+fn connect(pipe: &str, tries: u32) -> Result<Handle> {
     const READ_WRITE: u32 = 0xC000_0000;
     const OPEN_EXISTING: u32 = 3;
     const WAIT: u32 = 5;
-    const TRIES: u32 = 6000;
     let path = path_of(pipe);
-    for _ in 0..TRIES {
+    for _ in 0..tries {
         // SAFETY: the name ends in a null.
         let pipe = unsafe {
             let none = ptr::null();
@@ -147,7 +146,13 @@ fn connect(pipe: &str) -> Result<Handle> {
 
 /// What it answers, without its first part, which says how it went.
 pub fn ask(pipe: &str, request: Parts) -> Result<Vec<u8>> {
-    let pipe = connect(pipe)?;
+    const TRIES: u32 = 6000;
+    ask_soon(pipe, TRIES, request)
+}
+
+/// The same, trying it only that many times: it may be a service that is stopped.
+pub fn ask_soon(pipe: &str, tries: u32, request: Parts) -> Result<Vec<u8>> {
+    let pipe = connect(pipe, tries)?;
     send(&pipe, &request.0)?;
     let answer = receive(&pipe)?;
     let mut answer = Reader(&answer);

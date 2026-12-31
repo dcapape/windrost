@@ -15,6 +15,7 @@ mod findstr;
 mod forfiles;
 mod icacls;
 mod net;
+mod net_folders;
 mod protection;
 mod robocopy;
 mod sc;

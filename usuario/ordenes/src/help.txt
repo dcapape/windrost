@@ -300,17 +300,31 @@ MOVE [/Y | /-Y] source destination
 
   /Y   Does not ask before overwriting a file.
   /-Y  Asks before overwriting a file.
-= net: Starts and stops services, and shows the users.
+= net: Manages services, shared folders and users.
 NET START [service [/options]]
 NET STOP service [/Y]
 NET PAUSE | CONTINUE service
-NET USER [name]
+NET USER [name [password | *]]
+NET USE [device: | *] [\\computer\folder [password | *]] [/USER:[domain\]user]
+        [/SAVECRED] [/PERSISTENT:YES | /PERSISTENT:NO]
+NET USE {device: | \\computer\folder | *} /DELETE [/Y]
+NET USE /PERSISTENT:{YES | NO}
+NET SHARE [name]
+NET SHARE name=drive:path [/GRANT:user,{READ | CHANGE | FULL}] [/REMARK:"text"]
+NET SHARE name [/GRANT:user,{READ | CHANGE | FULL}] [/REMARK:"text"]
+NET SHARE {name | drive:path} /DELETE
+NET VIEW \\computer [/ALL]
 NET LOCALGROUP [name]
 NET SESSION
 NET HELPMSG number
 
   START    Without a service, lists the ones that are started.
   STOP     Also stops the services that depend on it. With /Y, without asking.
+  USER     The password is the one with which others use the shared folders.
+  USE      Gives a letter to a folder of another computer. Without arguments,
+           lists them. With *, the last free letter.
+  SHARE    Shares a folder. Without arguments, lists the ones that are shared.
+  VIEW     Lists the folders that a computer shares.
   SESSION  Fails without administrator rights.
   HELPMSG  Explains an error.
 = netstat: Displays protocol statistics and network connections.
@@ -367,6 +381,8 @@ PROMPT [text]
   $H backspace     $_ new line       $$ $
 = pushd: Saves the current directory, then changes it.
 PUSHD [path]
+
+  \\server\share\folder is given the last free drive letter until POPD.
 = rd: Removes a directory.
 RMDIR [/S] [/Q] [drive:]path
 RD [/S] [/Q] [drive:]path

@@ -55,7 +55,7 @@ pub struct Shell {
     /// The letters of the running `for`.
     letters: Vec<(char, String)>,
     /// The folders of `pushd`.
-    folders: Vec<PathBuf>,
+    folders: Vec<inside::Pushed>,
     /// That the rest of the line is not to be run: it has jumped to another part of the batch file,
     /// or has left it.
     stopping: bool,

@@ -20,7 +20,7 @@ use crate::process::{self, Apc, Creation, Process, UserThread};
 use crate::section::{self, Section};
 use crate::sound::{self, Recording, Stream};
 use crate::wait::{self, Event, Mutant, Semaphore, Timer};
-use crate::{desktop, exception, information, power, scheduler, security, time, wifi};
+use crate::{desktop, exception, information, power, redirector, scheduler, security, time, wifi};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -30,8 +30,8 @@ use comun::nt::{
     Context, DeviceInformation, Endpoint, ExceptionRecord, FileBasicInformation,
     FileDirectoryInformation, FileRenameInformation, FileStandardInformation, IoStatus, NewProcess,
     ObjectAttributes, PipePeek, PipeWait, SocketRequest, Status, ThreadBasicInformation,
-    UnicodeString, VolumeAttributes, VolumeInformation, file, integrity, memory, network, rights,
-    syscall,
+    UnicodeString, VolumeAttributes, VolumeFullSizeInformation, VolumeInformation, file, integrity,
+    memory, network, rights, syscall,
 };
 use core::net::SocketAddr;
 
@@ -229,6 +229,7 @@ impl Call<'_> {
             syscall::CANCEL_TIMER => self.cancel_timer(),
             syscall::TOKEN_CONTROL => self.token_control(),
             syscall::SECURITY_CONTROL => self.security_control(),
+            syscall::REDIRECTOR_CONTROL => self.redirector_control(),
             _ => Err(Status::INVALID_SYSTEM_SERVICE),
         }
     }
@@ -416,6 +417,63 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
+    /// What `lanman.exe` does with the folders of other computers (`comun::redirector`).
+    fn redirector_control(&self) -> Result<Status> {
+        use comun::redirector::{MOST_DATA, Plain, control};
+        crate::security::require(integrity::HIGH)?;
+        let operation = self.arg(0)? as u32;
+        if operation == control::NEXT {
+            let (at, size) = (self.arg(1)?, self.arg(2)?);
+            let needed = self.arg(3)?;
+            redirector::next(
+                self.process,
+                || self.thread.is_doomed(),
+                |request, data| {
+                    let whole = [request.bytes(), data].concat();
+                    self.write_optional(needed, whole.len() as u64)?;
+                    if (size as usize) < whole.len() {
+                        return Err(Status::BUFFER_TOO_SMALL);
+                    }
+                    self.process.space.lock().write(at, &whole)
+                },
+            )?;
+            return Ok(Status::SUCCESS);
+        }
+        if !redirector::serves(self.process) {
+            return Err(Status::ACCESS_DENIED);
+        }
+        // A folder can have many files.
+        const MOST: usize = 32 * MOST_DATA;
+        let letter = |value: u64| match u8::try_from(value).map(|c| c.to_ascii_uppercase()) {
+            Ok(0) => Ok(None),
+            Ok(letter @ b'A'..=b'Z') => Ok(Some(letter as char)),
+            _ => Err(Status::INVALID_PARAMETER),
+        };
+        match operation {
+            control::REPLY => {
+                let size = self.arg(4)? as usize;
+                if size > MOST {
+                    return Err(Status::INVALID_PARAMETER);
+                }
+                let mut data = alloc::vec![0; size];
+                self.process.space.lock().read(self.arg(3)?, &mut data)?;
+                redirector::reply(self.arg(1)?, Status(self.arg(2)? as u32), data)?;
+            }
+            control::ATTACH => {
+                let name = self.read_string(self.arg(3)?)?;
+                let (server, share) = name.split_once('\\').ok_or(Status::INVALID_PARAMETER)?;
+                let root = redirector::root_of(self.arg(2)? as u32);
+                fs::attach(letter(self.arg(1)?)?, root, server, share)?;
+            }
+            control::DETACH => {
+                let root = redirector::root_of(self.arg(2)? as u32);
+                fs::detach(letter(self.arg(1)?)?, root, self.arg(3)? != 0)?;
+            }
+            _ => return Err(Status::INVALID_PARAMETER),
+        }
+        Ok(Status::SUCCESS)
+    }
+
     // NtCreateFile(*file, access, *attributes, *status, *allocation, file attributes, share,
     // disposition, options, *extended, size)
     fn create_file(&self) -> Result<Status> {
@@ -436,13 +494,7 @@ impl Call<'_> {
                 }
                 _ => return Err(Status::OBJECT_TYPE_MISMATCH),
             };
-            let folder = folder.full_path()?;
-            // The root already ends in a slash.
-            let separator = match path.is_empty() || folder.ends_with('\\') {
-                true => "",
-                false => "\\",
-            };
-            path = alloc::format!(r"\??\{folder}{separator}{path}");
+            path = inside(&folder, &path)?;
         }
         let device = path.strip_prefix(r"\??\").unwrap_or("");
         let is = |name: &str| name.eq_ignore_ascii_case(device);
@@ -660,8 +712,11 @@ impl Call<'_> {
                 let position = *opened.position.lock();
                 self.answer(position)
             }
-            file::IDENTITY_INFORMATION => self.answer(entry.location.number()),
-            file::NAME_INFORMATION => {
+            file::IDENTITY_INFORMATION | file::INTERNAL_INFORMATION => {
+                self.answer(entry.location.number())
+            }
+            // The path of what is open already has the names of the folders.
+            file::NAME_INFORMATION | file::NORMALIZED_NAME_INFORMATION => {
                 let path = utf16(&opened.path()?);
                 self.answer_bytes(&[&(path.len() as u32).to_le_bytes(), &path[..]].concat())
             }
@@ -768,6 +823,13 @@ impl Call<'_> {
                 let units = name.as_chunks::<2>().0.iter();
                 let units: Vec<u16> = units.map(|&pair| u16::from_le_bytes(pair)).collect();
                 let target = String::from_utf16(&units).map_err(|_| Status::OBJECT_NAME_INVALID)?;
+                let target = match new.root {
+                    0 => target,
+                    root => match self.process.handles.lock().get(root)? {
+                        Object::File(folder) => inside(&folder, &target)?,
+                        _ => return Err(Status::OBJECT_TYPE_MISMATCH),
+                    },
+                };
                 let replace = new.replace & 1 != 0;
                 match class {
                     file::LINK_INFORMATION => opened.add_name(&target, replace)?,
@@ -785,11 +847,17 @@ impl Call<'_> {
         const MAX_NAME_BYTES: usize = 255 * 2;
         let opened = self.file(0)?;
         let (io_status, buffer, length) = (self.arg(4)?, self.arg(5)?, self.arg(6)? as u32);
-        if self.arg(7)? as u32 != file::DIRECTORY_INFORMATION {
-            return Err(Status::INVALID_INFO_CLASS);
-        }
+        // How much goes before the name, and where the number of the file is.
+        let (header_size, number_at) = match self.arg(7)? as u32 {
+            file::DIRECTORY_INFORMATION => (size_of::<FileDirectoryInformation>(), None),
+            file::FULL_DIRECTORY_INFORMATION => (68, None),
+            file::BOTH_DIRECTORY_INFORMATION => (94, None),
+            file::NAMES_INFORMATION => (12, None),
+            file::ID_BOTH_DIRECTORY_INFORMATION => (104, Some(96)),
+            file::ID_FULL_DIRECTORY_INFORMATION => (80, Some(72)),
+            _ => return Err(Status::INVALID_INFO_CLASS),
+        };
         // With room for any name, none has to be returned halfway.
-        let header_size = size_of::<FileDirectoryInformation>();
         if (length as usize) < header_size + MAX_NAME_BYTES {
             return Err(Status::INFO_LENGTH_MISMATCH);
         }
@@ -817,7 +885,17 @@ impl Call<'_> {
             attributes: attributes(&entry),
             name_length: name.len() as u32,
         };
-        let data = [bytes_of(&header), &name].concat();
+        let mut data = alloc::vec![0; header_size];
+        match self.arg(7)? as u32 {
+            // It only has the length, after the two first numbers.
+            file::NAMES_INFORMATION => data[8..].copy_from_slice(&header.name_length.to_le_bytes()),
+            _ => data[..size_of_val(&header)].copy_from_slice(bytes_of(&header)),
+        }
+        if let Some(at) = number_at {
+            let number: u64 = entry.location.number();
+            data[at..at + 8].copy_from_slice(&number.to_le_bytes());
+        }
+        data.extend(name);
         self.process.space.lock().write(buffer, &data)?;
         self.finish_io(io_status, data.len() as u64)
     }
@@ -852,6 +930,16 @@ impl Call<'_> {
             }),
             file::SIZE_INFORMATION if device_type == file::DEVICE_DISK => {
                 self.answer(self.file(0)?.space()?)
+            }
+            file::FULL_SIZE_INFORMATION if device_type == file::DEVICE_DISK => {
+                let space = self.file(0)?.space()?;
+                self.answer(VolumeFullSizeInformation {
+                    total: space.total,
+                    free: space.free,
+                    free_for_all: space.free,
+                    sectors_per_unit: space.sectors_per_unit,
+                    sector_size: space.sector_size,
+                })
             }
             file::VOLUME_INFORMATION if device_type == file::DEVICE_DISK => {
                 let volume = self.file(0)?.volume()?;
@@ -2803,4 +2891,15 @@ fn attributes(entry: &fs::Entry) -> u32 {
         0 => file::ATTRIBUTE_NORMAL,
         attributes => attributes,
     }
+}
+
+/// The NT path of something relative to an open folder.
+fn inside(folder: &OpenFile, path: &str) -> Result<String> {
+    let folder = folder.full_path()?;
+    // The root already ends in a slash.
+    let separator = match path.is_empty() || folder.ends_with('\\') {
+        true => "",
+        false => "\\",
+    };
+    Ok(alloc::format!(r"\??\{folder}{separator}{path}"))
 }

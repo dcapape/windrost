@@ -236,7 +236,8 @@ fn defaults() {
         create(MEDIUM, r"C:\permissions.txt"),
         DENIED,
     );
-    let expected = r"NT AUTHORITY\SYSTEM:(I)(F) BUILTIN\Administrators:(I)(F) WINDROST\usuario:(I)(F)";
+    let expected =
+        r"NT AUTHORITY\SYSTEM:(I)(F) BUILTIN\Administrators:(I)(F) WINDROST\usuario:(I)(F)";
     check("own, shown", shown(&own), expected.into());
     let expected =
         r"NT AUTHORITY\SYSTEM:(I)(F) BUILTIN\Administrators:(I)(F) BUILTIN\Users:(I)(RX)";

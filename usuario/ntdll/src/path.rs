@@ -83,6 +83,19 @@ fn device(path: &[u16]) -> Option<&[u16]> {
     is(last, "NUL").then_some(last)
 }
 
+/// How much the drive takes up: `C:` or `\\server\share`. Nothing if it does not say it.
+fn drive_length(path: &[u16]) -> usize {
+    match path {
+        [a, b, ..] if is_separator(*a) && is_separator(*b) => {
+            let mut ends = (2..path.len()).filter(|&at| is_separator(path[at]));
+            // After the computer and after the folder.
+            ends.nth(1).unwrap_or(path.len())
+        }
+        [_, COLON, ..] => 2,
+        _ => 0,
+    }
+}
+
 /// Converts any path into a full one, such as `C:\carpeta\archivo`.
 fn full_path(path: &[u16]) -> Vec<u16> {
     if let Some(name) = device(path) {
@@ -93,29 +106,28 @@ fn full_path(path: &[u16]) -> Vec<u16> {
             .collect();
     }
     let current = current_directory();
-    let has_drive = path.len() >= 2 && path[1] == COLON;
+    let own = current.split_at(drive_length(&current));
+    let length = drive_length(path);
+    let has_drive = length > 0;
     // After `\\.\` or `\\?\` there is no drive: the prefix takes its place, without the last
     // backslash.
     let has_prefix = has_prefix(path);
+    let is_network = has_drive && !has_prefix && is_separator(path[0]);
     let (drive, rest) = if has_prefix {
         path.split_at(3)
     } else if has_drive {
-        path.split_at(2)
+        path.split_at(length)
     } else {
-        (&current[..2], path)
+        (own.0, path)
     };
     let absolute = rest.first().is_some_and(|&c| is_separator(c));
     // The current folder only counts in its own drive.
     let is_own = |drive: &[u16]| {
         let upper = |unit: u16| (unit as u8).to_ascii_uppercase();
-        upper(drive[0]) == upper(current[0])
+        !is_network && own.0.len() == 2 && upper(drive[0]) == upper(current[0])
     };
     let elsewhere = has_drive && !has_prefix && !is_own(drive);
-    let start: &[u16] = if absolute || elsewhere {
-        &[]
-    } else {
-        &current[2..]
-    };
+    let start: &[u16] = if absolute || elsewhere { &[] } else { own.1 };
 
     let mut parts: Vec<&[u16]> = Vec::new();
     for part in start
@@ -145,8 +157,8 @@ fn full_path(path: &[u16]) -> Vec<u16> {
     while !parts.is_empty() && matches!(full.last(), Some(0x20 | 0x2E)) {
         full.pop();
     }
-    // A final backslash is kept; that of the root is mandatory.
-    if parts.is_empty() || path.last().is_some_and(|&c| is_separator(c)) {
+    // A final backslash is kept; that of the root of a drive is mandatory.
+    if parts.is_empty() && !is_network || path.last().is_some_and(|&c| is_separator(c)) {
         full.push(SEPARATOR);
     }
     full
@@ -161,8 +173,17 @@ pub fn to_nt(path: &[u16]) -> Vec<u16> {
         Some(rest) => nt.extend(rest),
         None => {
             let full = full_path(path);
-            let device = full.strip_prefix(&DEVICES.map(u16::from));
-            nt.extend(device.unwrap_or(&full));
+            let slashes = br"\\".map(u16::from);
+            match full.strip_prefix(&DEVICES.map(u16::from)) {
+                Some(device) => nt.extend(device),
+                None => match full.strip_prefix(&slashes) {
+                    Some(network) => {
+                        nt.extend(br"UNC\".map(u16::from));
+                        nt.extend(network);
+                    }
+                    None => nt.extend(&full),
+                },
+            }
         }
     }
     nt.push(0);
@@ -253,7 +274,7 @@ pub unsafe extern "system" fn RtlDosPathNameToNtPathName_U(
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlGetCurrentDirectory_U(size: u32, buffer: *mut u16) -> u32 {
     let directory = current_directory();
-    // Without the final backslash, except in the root.
+    // Without the final backslash, except in the root of a drive.
     let trimmed = if directory.len() > 3 {
         directory.len() - 1
     } else {

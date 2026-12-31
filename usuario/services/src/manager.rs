@@ -260,6 +260,7 @@ impl Locked {
 impl State {
     fn load() -> Self {
         let mut all = Self::default();
+        store::install_own();
         for settings in store::load() {
             let key = settings.name.to_lowercase();
             all.services.insert(key, Service::new(settings));

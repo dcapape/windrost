@@ -33,6 +33,7 @@ mod pointer;
 mod port;
 mod power;
 mod process;
+mod redirector;
 mod report;
 mod scheduler;
 mod second;

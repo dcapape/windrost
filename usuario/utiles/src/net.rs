@@ -1,9 +1,10 @@
-//! `net`: starts and stops services, and says who uses the computer. Sharing files with others is
-//! not here, because windrost does not do it. It ends with 2 when something fails, as in Windows.
+//! `net`: starts and stops services, and says who uses the computer. What it does with the shared
+//! folders is in `net_folders.rs`. It ends with 2 when something fails, as in Windows.
 
-use crate::sc::words;
+use crate::net_folders::{self, set_password};
 use comun::service::{self as wire, kind, right, state};
 use ordenes::elevation::is_elevated;
+use ordenes::line::function;
 use ordenes::services::{Answer, Manager, Status};
 use ordenes::{Failure, Result, confirm, failure, help, say};
 use std::env;
@@ -16,14 +17,26 @@ const DOES_NOT_EXIST: u32 = 1060;
 const NOT_ACTIVE: u32 = 1062;
 const PATIENCE: Duration = Duration::from_secs(60);
 
-fn more_help(text: &str, number: u32) -> Failure {
+/// The words of an error, if they are among those.
+pub fn pick(known: &[(u32, &'static str)], error: u32) -> Option<&'static str> {
+    known.iter().find(|one| one.0 == error).map(|one| one.1)
+}
+
+fn words(error: u32) -> String {
+    match net_folders::words(error) {
+        Some(words) => words.into(),
+        None => crate::sc::words(error),
+    }
+}
+
+pub fn more_help(text: &str, number: u32) -> Failure {
     failure(
         2,
         format!("{text}\r\n\r\nMore help is available by typing NET HELPMSG {number}.\r\n"),
     )
 }
 
-fn system_error(error: u32) -> Failure {
+pub fn system_error(error: u32) -> Failure {
     let words = words(error);
     match error {
         DOES_NOT_EXIST => more_help("The service name is invalid.", 2185),
@@ -35,7 +48,7 @@ fn system_error(error: u32) -> Failure {
     }
 }
 
-fn syntax(order: &str) -> Failure {
+pub fn syntax(order: &str) -> Failure {
     failure(
         1,
         format!("The syntax of this command is incorrect.\r\nType \"NET HELP {order}\" for usage."),
@@ -182,16 +195,34 @@ fn pause(arguments: &[String], code: u32) -> Result<u8> {
     Ok(0)
 }
 
-fn done() -> Result<u8> {
+pub fn done() -> Result<u8> {
     say!("The command completed successfully.\r\n");
     Ok(0)
 }
 
-fn user_name() -> String {
+pub fn user_name() -> String {
     env::var("USERNAME").unwrap_or_else(|_| "usuario".into())
 }
 
-/// There is only one, and it cannot be changed.
+/// Whether the others can come in with the name of the user.
+pub fn has_password() -> Result<bool> {
+    // Windows does not have it: there, the user always has one or none for everything.
+    let Some(ask) = function(c"kernel32.dll", c"MiosHasNetworkPassword") else {
+        return Ok(true);
+    };
+    let mut has_one = 0;
+    // SAFETY: it is of that type, and the pointer is valid during the call.
+    let error = unsafe {
+        let ask: extern "system" fn(*mut u32) -> u32 = std::mem::transmute(ask);
+        ask(&mut has_one)
+    };
+    match error {
+        0 => Ok(has_one != 0),
+        error => Err(system_error(error)),
+    }
+}
+
+/// There is only one, and only its password can be changed.
 fn user(arguments: &[String]) -> Result<u8> {
     let own = user_name();
     match arguments {
@@ -205,12 +236,23 @@ fn user(arguments: &[String]) -> Result<u8> {
             say!("User name                    {own}");
             say!("Account active               Yes");
             say!("Account expires              Never\r\n");
-            say!("Password required            No");
+            let has_password = has_password().unwrap_or(false);
+            say!(
+                "Password required            {}",
+                if has_password {
+                    "From other computers"
+                } else {
+                    "No"
+                }
+            );
             say!("Local Group Memberships      *Administrators       *Users");
             done()
         }
         [name] if !name.starts_with('/') => {
             Err(more_help("The user name could not be found.", 2221))
+        }
+        [name, password] if !name.starts_with('/') && !password.starts_with('/') => {
+            set_password(name, password)
         }
         _ => Err(system_error(NOT_SUPPORTED)),
     }
@@ -247,7 +289,7 @@ fn local_group(arguments: &[String]) -> Result<u8> {
     }
 }
 
-fn system_error_text(error: u32, text: &str) -> Failure {
+pub fn system_error_text(error: u32, text: &str) -> Failure {
     failure(
         2,
         format!("System error {error} has occurred.\r\n\r\n{text}\r\n"),
@@ -309,9 +351,12 @@ pub fn run(arguments: &[String]) -> Result<u8> {
         "localgroup" => local_group(rest),
         "session" | "sessions" => session(rest),
         "helpmsg" => help_message(rest),
-        // Nothing is shared with other computers.
-        "accounts" | "computer" | "config" | "file" | "group" | "print" | "share"
-        | "statistics" | "time" | "use" | "view" => Err(system_error(NOT_SUPPORTED)),
+        "use" => net_folders::using(rest),
+        "share" => net_folders::share(rest),
+        "view" => net_folders::view(rest),
+        "accounts" | "computer" | "config" | "file" | "group" | "print" | "statistics" | "time" => {
+            Err(system_error(NOT_SUPPORTED))
+        }
         _ => Err(syntax("")),
     }
 }

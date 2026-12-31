@@ -135,6 +135,7 @@ pub mod syscall {
 
     pub const TOKEN_CONTROL: u32 = 104;
     pub const SECURITY_CONTROL: u32 = 109;
+    pub const REDIRECTOR_CONTROL: u32 = 124;
 
     // Ventanas.
     pub const WINDOW_CONTROL: u32 = 70;
@@ -269,6 +270,13 @@ impl Status {
     pub const CONNECTION_REFUSED: Self = Self(0xC000_0236);
     pub const CONNECTION_INVALID: Self = Self(0xC000_023A);
     pub const CONNECTION_ACTIVE: Self = Self(0xC000_023B);
+    /// The computer has not been found, or it does not answer.
+    pub const BAD_NETWORK_PATH: Self = Self(0xC000_00BE);
+    /// It has nothing shared with that name.
+    pub const BAD_NETWORK_NAME: Self = Self(0xC000_00CC);
+    pub const NETWORK_ACCESS_DENIED: Self = Self(0xC000_00CA);
+    pub const LOGON_FAILURE: Self = Self(0xC000_006D);
+    pub const ACCOUNT_RESTRICTION: Self = Self(0xC000_006E);
     pub const NETWORK_UNREACHABLE: Self = Self(0xC000_023C);
     pub const PORT_UNREACHABLE: Self = Self(0xC000_023F);
     pub const CONNECTION_ABORTED: Self = Self(0xC000_0241);
@@ -1377,12 +1385,21 @@ pub mod file {
 
     // Information classes.
     pub const DIRECTORY_INFORMATION: u32 = 1;
+    /// The same with more data before the name: that of the extended attributes, the short name
+    /// and the number of the file, or only the name.
+    pub const FULL_DIRECTORY_INFORMATION: u32 = 2;
+    pub const BOTH_DIRECTORY_INFORMATION: u32 = 3;
+    pub const NAMES_INFORMATION: u32 = 12;
+    pub const ID_BOTH_DIRECTORY_INFORMATION: u32 = 37;
+    pub const ID_FULL_DIRECTORY_INFORMATION: u32 = 38;
     pub const BASIC_INFORMATION: u32 = 4;
     pub const STANDARD_INFORMATION: u32 = 5;
     pub const DISPOSITION_INFORMATION: u32 = 13;
     pub const POSITION_INFORMATION: u32 = 14;
     /// Path without the drive: its length in bytes and the text.
     pub const NAME_INFORMATION: u32 = 9;
+    /// The same, as it is written in the folders.
+    pub const NORMALIZED_NAME_INFORMATION: u32 = 48;
     pub const RENAME_INFORMATION: u32 = 10;
     /// One more name for the file: the same data as for changing the one it has.
     pub const LINK_INFORMATION: u32 = 11;
@@ -1390,6 +1407,8 @@ pub mod file {
     pub const VOLUME_NAME_INFORMATION: u32 = 58;
     /// Specific to windrost: the number that identifies the file in its volume.
     pub const IDENTITY_INFORMATION: u32 = 1000;
+    /// The same number, with its name in Windows.
+    pub const INTERNAL_INFORMATION: u32 = 6;
     pub const END_OF_FILE_INFORMATION: u32 = 20;
     /// Associates the file with a port: its handle and the key of the notifications.
     pub const COMPLETION_INFORMATION: u32 = 30;
@@ -1407,6 +1426,7 @@ pub mod file {
     pub const SIZE_INFORMATION: u32 = 3;
     pub const DEVICE_INFORMATION: u32 = 4;
     pub const ATTRIBUTE_INFORMATION: u32 = 5;
+    pub const FULL_SIZE_INFORMATION: u32 = 7;
 
     /// Special positions of `NtReadFile` and `NtWriteFile`.
     pub const AT_END: i64 = -1;
@@ -1605,6 +1625,17 @@ pub struct VolumeSizeInformation {
     pub sector_size: u32,
 }
 
+/// `FILE_FS_FULL_SIZE_INFORMATION`: the free space for whoever asks, and that of all.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct VolumeFullSizeInformation {
+    pub total: i64,
+    pub free: i64,
+    pub free_for_all: i64,
+    pub sectors_per_unit: u32,
+    pub sector_size: u32,
+}
+
 /// `FILE_FS_VOLUME_INFORMATION`; the label goes after it, in UTF-16.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -1721,6 +1752,8 @@ pub mod system {
 
 /// The name Windows gives to the `C:` volume in kernel paths.
 pub const VOLUME_DEVICE: &str = r"\Device\HarddiskVolume1";
+/// That of the folders of other computers.
+pub const NETWORK_DEVICE: &str = r"\Device\Mup";
 
 /// Question and answer of `system::PROCESS_IMAGE_NAME`.
 #[repr(C)]
