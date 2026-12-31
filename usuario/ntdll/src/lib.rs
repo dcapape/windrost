@@ -12,6 +12,7 @@ extern crate alloc;
 
 #[macro_use]
 mod bridge;
+mod alpc;
 mod atoms;
 mod bitmap;
 mod clock;
@@ -144,8 +145,13 @@ zw! {
     "AddAtom" "AdjustGroupsToken" "AdjustPrivilegesToken" "AlertMultipleThreadByThreadId"
     "AlertResumeThread" "AlertThread" "AlertThreadByThreadId" "AllocateLocallyUniqueId"
     "AllocateReserveObject" "AllocateUuids" "AllocateVirtualMemory" "AllocateVirtualMemoryEx"
-    "AlpcAcceptConnectPort" "AlpcConnectPort" "AlpcCreatePort" "AlpcDisconnectPort"
-    "AlpcImpersonateClientOfPort" "AlpcQueryInformation" "AlpcSendWaitReceivePort"
+    "AlpcAcceptConnectPort" "AlpcCancelMessage" "AlpcConnectPort" "AlpcConnectPortEx"
+    "AlpcCreatePort" "AlpcCreatePortSection" "AlpcCreateResourceReserve" "AlpcCreateSectionView"
+    "AlpcCreateSecurityContext" "AlpcDeletePortSection" "AlpcDeleteResourceReserve"
+    "AlpcDeleteSectionView" "AlpcDeleteSecurityContext" "AlpcDisconnectPort"
+    "AlpcImpersonateClientContainerOfPort" "AlpcImpersonateClientOfPort" "AlpcOpenSenderProcess"
+    "AlpcOpenSenderThread" "AlpcQueryInformation" "AlpcQueryInformationMessage"
+    "AlpcRevokeSecurityContext" "AlpcSendWaitReceivePort" "AlpcSetInformation"
     "ApphelpCacheControl" "AreMappedFilesTheSame" "AssignProcessToJobObject"
     "AssociateWaitCompletionPacket" "CallbackReturn" "CancelIoFile" "CancelIoFileEx" "CancelSynchronousIoFile"
     "CancelTimer" "CancelWaitCompletionPacket" "ClearEvent" "Close" "CloseObjectAuditAlarm"

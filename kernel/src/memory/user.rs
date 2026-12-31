@@ -672,6 +672,13 @@ impl AddressSpace {
         Ok((base, size))
     }
 
+    /// Whether that piece of a section is there.
+    pub fn shows(&self, base: u64, body: &Arc<Body>) -> bool {
+        let region = self.regions.get(&base);
+        let view = region.and_then(|region| region.view.as_ref());
+        view.is_some_and(|view| Arc::ptr_eq(&view.body, body))
+    }
+
     /// The copies of the process will not have this piece of a section.
     pub fn keep_apart(&mut self, base: u64) {
         let region = self.regions.get_mut(&base);

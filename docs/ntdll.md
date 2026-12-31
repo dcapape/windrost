@@ -32,6 +32,7 @@ Each `Nt` function also has its `Zw` name, which is the same function and is not
 |---|---|
 | `NtFlushInstructionCache` | Nothing is needed: x64 processors see the changes in the code |
 | `WinSqmStartSession`, `WinSqmEndSession`, `WinSqmIncrementDWORD`, `WinSqmSetIfMaxDWORD`, `WinSqmSetDWORD`, `WinSqmIsOptedIn` | Usage data for Microsoft: it is not collected |
+| `AlpcAdjustCompletionListConcurrencyCount`, `AlpcRundownCompletionList` | Nothing reaches the list of a port until the program asks for it, so there is nothing to limit or to wait for |
 
 ## They return an error
 
@@ -47,6 +48,8 @@ windrost does not have the `csrss` process.
 All of them are not supported.
 
 - `NtSetLdtEntries`.
+- Of the ALPC ports, `NtAlpcCreateResourceReserve`, `NtAlpcDeleteResourceReserve` and
+  `NtAlpcImpersonateClientContainerOfPort`.
 
 ### Memory and heap
 
@@ -143,10 +146,6 @@ Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumeratePrope
   `user32`.
 - **Memory streams** (`RtlInitMemoryStream` and the like) can only be read, and have the form that public
   headers give, because Microsoft does not document them.
-- **ALPC ports**: messages carry data and, when they arrive, the context of the client. Sections, handles
-  and security do not travel in their attributes, and `NtAlpcConnectPort` always has to wait for the
-  answer (`ALPC_MSGFLG_SYNC_REQUEST`). `NtAlpcQueryInformation` only knows the basic class. What Microsoft
-  does not document of them has not been compared with Windows.
 - **`NtApphelpCacheControl`** answers as an empty compatibility database: nothing is found in it, and
   what is kept is forgotten at once.
 - **`NtPowerInformation`** knows the processors, the battery, what the machine can do and what is asked of
@@ -185,6 +184,32 @@ integrity already does:
 What is different from Windows: the registry can still be read whole, because each program reads its files,
 and cannot be written, so there is no place in it for each package (`GetAppContainerRegistryLocation`).
 Windows and the clipboard are only protected by the integrity level.
+
+### ALPC ports
+
+Connecting with and without waiting, handles, shared memory, credentials, cancelling and completion
+ports work. Microsoft does not document any of it. What is known comes from the headers of System
+Informer and from [OpenVMM](https://github.com/microsoft/openvmm), which is Microsoft's and has tests that
+pass on Windows. `nativas.exe` checks the same things here. This is what is missing, or had to be decided:
+
+- What is sent before the server accepts fails with `STATUS_PORT_DISCONNECTED`.
+- A port accepts no handles unless it has `ALLOW_DUP_OBJECT` and their type is in `DupObjectTypes`: a
+  zero there allows none. Keys of the registry and ports cannot travel. Asking for more access than the
+  sender has fails with `STATUS_ACCESS_DENIED`.
+- A secure view cannot be written to by anyone once it is sent. If the section is not secure, the flag
+  is ignored, and the view arrives without it. A section that already existed cannot be secure.
+- `NtAlpcImpersonateClientOfPort` needs the client to allow it, in its port or in the message. A client can
+  only act on behalf of the server if the message says so. An anonymous one is not supported.
+- `NtAlpcOpenSenderProcess`, `NtAlpcOpenSenderThread` and `NtAlpcQueryInformationMessage` need a message
+  that has not been answered yet. Those that expect no answer are forgotten when they are received,
+  unless they carry something.
+- `NtAlpcConnectPortEx` does not take a security descriptor for the server: it returns not supported.
+- The attributes for direct messages and for working on behalf of another are not supported.
+- Of the limits of a port, `MemoryBandwidth` and `MaxPoolUsage` do nothing. At most 4096 messages wait.
+- `NtAlpcQueryInformation` knows the classes 0, 3 and 12, `NtAlpcSetInformation` 1, 2, 6, 7, 8 and 10, and
+  `NtAlpcQueryInformationMessage` 0, 1 and 3.
+- The memory given to `AlpcRegisterCompletionList` only keeps its state, in a format of its own:
+  the messages are taken from the port when they are asked for.
 
 ### Notices of changes (WNF)
 

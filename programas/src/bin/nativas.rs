@@ -383,6 +383,8 @@ macro_rules! check {
     }};
 }
 
+#[path = "nativas/alpc.rs"]
+mod alpc;
 #[path = "nativas/confined.rs"]
 mod confined;
 #[path = "nativas/deals.rs"]
@@ -3186,7 +3188,7 @@ extern "system" fn inicio() -> ! {
         }
     }
     say!("{count} funciones");
-    let tests: [(&str, fn()); 67] = [
+    let tests: [(&str, fn()); 68] = [
         ("mapas de bits", bitmaps),
         ("textos", texts),
         ("fechas", dates),
@@ -3248,6 +3250,7 @@ extern "system" fn inicio() -> ! {
         ("transacciones", deals::transactions),
         ("participantes", deals::participants),
         ("puertos ALPC", ports::alpc),
+        ("lo que llevan los mensajes", alpc::extras),
         ("copias para csrss", ports::captures),
         ("otros hilos", debugger::threads),
         ("depurar", debugger::whole),

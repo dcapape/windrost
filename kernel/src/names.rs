@@ -575,9 +575,13 @@ pub fn create(wanted: u32, path: Option<&str>, data: &[u8]) -> Result<Object, St
             DebugObject::new(ends_with_it)
         }
         kind::PORT => {
-            let largest = data.first_chunk().map(|&bytes| u32::from_le_bytes(bytes));
+            if data.len() != size_of::<comun::lpc::Options>() {
+                return Err(Status::INVALID_PARAMETER);
+            }
+            // SAFETY: it is made of integers, and it is all there.
+            let options = unsafe { data.as_ptr().cast::<comun::lpc::Options>().read_unaligned() };
             let thread = scheduler::current_thread().ok_or(Status::INVALID_PARAMETER)?;
-            lpc::listen(&thread.process, largest.ok_or(Status::INVALID_PARAMETER)?)
+            lpc::listen(&thread.process, options)
         }
         _ => return Err(Status::INVALID_PARAMETER),
     };

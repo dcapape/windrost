@@ -422,7 +422,7 @@ pub mod object {
     pub const MAILSLOT_SENDER: u32 = 13;
     /// Its data is a byte: whether what is being debugged ends with it.
     pub const DEBUG: u32 = 14;
-    /// Its data is the largest message, in four bytes.
+    /// Its data is `lpc::Options`.
     pub const PORT: u32 = 15;
     pub const TRANSACTION: u32 = 16;
     pub const TRANSACTION_MANAGER: u32 = 17;

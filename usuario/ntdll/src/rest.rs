@@ -11,6 +11,7 @@ use crate::strings::upper;
 use crate::syscalls::*;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
+use comun::lpc::attribute;
 use comun::nt::{IoStatus, ObjectAttributes, Status, UnicodeString};
 use core::ptr;
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -1372,20 +1373,9 @@ pub unsafe extern "system" fn TpWaitForIoCompletion(io: *const Io, cancel: u8) {
 
 // --- Messages between programs ---
 
-/// The attributes of an ALPC message, from the highest bit down, and what each one takes up:
-/// security, view, context, handle, credentials, direct and on behalf of whom.
-const ATTRIBUTES: [u32; 7] = [24, 32, 32, 24, 24, 8, 8];
-const ATTRIBUTES_HEADER: u32 = 8;
-
-fn chosen(flags: u32) -> impl Iterator<Item = (u32, u32)> {
-    let all = ATTRIBUTES.iter().enumerate();
-    all.map(|(at, &size)| (1 << (31 - at), size))
-        .filter(move |(bit, _)| flags & bit != 0)
-}
-
 #[unsafe(no_mangle)]
 pub extern "system" fn AlpcGetHeaderSize(flags: u32) -> u32 {
-    ATTRIBUTES_HEADER + chosen(flags).map(|(_, size)| size).sum::<u32>()
+    attribute::size_of_all(flags)
 }
 
 #[unsafe(no_mangle)]
@@ -1411,12 +1401,10 @@ pub unsafe extern "system" fn AlpcInitializeMessageAttribute(
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn AlpcGetMessageAttribute(attributes: *mut u32, flag: u32) -> *mut u8 {
     let room = unsafe { *attributes };
-    if !flag.is_power_of_two() || room & flag == 0 {
-        return ptr::null_mut();
+    match attribute::place(room, flag) {
+        Some(start) => attributes.cast::<u8>().wrapping_add(start as usize),
+        None => ptr::null_mut(),
     }
-    let before = chosen(room).take_while(|&(bit, _)| bit != flag);
-    let start = ATTRIBUTES_HEADER + before.map(|(_, size)| size).sum::<u32>();
-    attributes.cast::<u8>().wrapping_add(start as usize)
 }
 
 /// As in Windows, the memory is touched, and the program gets the failure if it cannot be.
