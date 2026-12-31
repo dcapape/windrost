@@ -803,10 +803,11 @@ fn build_changed(folder: &Path, name: &str, version: &str, files: [&str; 2]) -> 
         let patch = ours.join(format!("{library}.patch"));
         if patch.exists() {
             let mut git = Command::new("git");
+            git.arg("-C").arg(source.join(whole));
             git.args(["apply", "--whitespace=nowarn"]).arg(&patch);
             // As if it were in no repository: otherwise it would look for the files in ours.
             git.env("GIT_CEILING_DIRECTORIES", &source);
-            output(git.current_dir(source.join(whole)))?;
+            output(&mut git)?;
         }
     }
     for file in ["Cargo.toml", "Cargo.lock", files[1]] {
