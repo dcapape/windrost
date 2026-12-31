@@ -1,11 +1,16 @@
-//! NVMe disks (NVM Express Base Specification 1.4). One request at a time, and without interrupts:
-//! the queue of answers is looked at.
+//! NVMe disks (NVM Express Base Specification 1.4). One request at a time, except for the reads of
+//! contents, which have their own queue.
 
 use super::disk::{Drive, MAX_SECTORS, Result, SECTOR};
+use super::flight::Reads;
 use crate::arch::pci;
-use crate::device::{Registers, Shared, wait};
+use crate::device::{Bell, Registers, Shared, wait};
 use crate::memory::{OutOfMemory, PAGE_SIZE};
 use crate::println;
+use crate::scheduler;
+use crate::sync::SpinLock;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
 use comun::nt::Status;
 use core::sync::atomic::{Ordering, fence};
 
@@ -13,6 +18,9 @@ const CLASS: (u16, u8) = (0x0108, 0x02);
 const PAGE: usize = PAGE_SIZE as usize;
 
 const CAPABILITIES: u64 = 0x00;
+/// They stop the interrupts and let them through again.
+const SILENCE: u64 = 0x0C;
+const SPEAK: u64 = 0x10;
 const CONFIGURATION: u64 = 0x14;
 const STATUS: u64 = 0x1C;
 const ADMIN_SIZES: u64 = 0x24;
@@ -65,6 +73,8 @@ impl Queue {
 }
 
 pub struct Nvme {
+    bell: Option<Arc<Bell>>,
+    reader: Option<Arc<Reader>>,
     registers: Registers,
     /// Bytes from one doorbell to the next one.
     stride: u64,
@@ -101,6 +111,8 @@ impl Nvme {
         };
         let high: u32 = registers.read(CAPABILITIES + 4);
         let mut disk = Self {
+            bell: None,
+            reader: None,
             registers,
             stride: 4 << (high & 0xF),
             admin: Queue::new(0).map_err(memory)?,
@@ -110,13 +122,22 @@ impl Nvme {
             sectors: 0,
             most: MAX_SECTORS,
         };
-        for page in 1..MAX_SECTORS * SECTOR / PAGE {
-            let address = disk.data.address + (page * PAGE) as u64;
-            disk.list.write((page - 1) * 8, address);
-        }
+        fill_list(&disk.data, &disk.list);
         disk.reset()?;
         disk.create_queue()?;
         disk.identify()?;
+        if disk.sectors != 0 {
+            let attend = move || {
+                // It does not say whether it has called, only whether it could.
+                let is_own = registers.read::<u32>(SILENCE) & 1 == 0;
+                registers.write(SILENCE, 1_u32);
+                is_own
+            };
+            let bell = Arc::new(Bell::new(device, attend));
+            disk.bell = Some(bell.clone());
+            // Without it, they wait for each other like the rest.
+            disk.reader = disk.create_reader(bell).ok().map(Arc::new);
+        }
         Ok((disk.sectors != 0).then_some(disk))
     }
 
@@ -139,7 +160,9 @@ impl Nvme {
         registers.write_long(ADMIN_REQUESTS, self.admin.requests.address);
         registers.write_long(ADMIN_ANSWERS, self.admin.answers.address);
         registers.write(CONFIGURATION, ENTRY_SIZES | ENABLE);
-        self.become_ready(READY)
+        self.become_ready(READY)?;
+        registers.write(SILENCE, 1_u32);
+        Ok(())
     }
 
     /// Hands over a request and waits for its answer.
@@ -157,7 +180,13 @@ impl Nvme {
         let next = (queue.next + 1) % QUEUE;
         self.registers.write(requests_bell, next as u32);
         let status = || queue.answers.read::<u16>(at + 14);
-        if !wait(PATIENCE_MS, || status() & 1 == queue.phase) {
+        let is_done = || status() & 1 == queue.phase;
+        let ask = || self.registers.write(SPEAK, 1_u32);
+        let has_ended = match &self.bell {
+            Some(bell) => bell.wait(PATIENCE_MS, ask, is_done),
+            None => wait(PATIENCE_MS, is_done),
+        };
+        if !has_ended {
             return Err(Status::IO_DEVICE_ERROR);
         }
         fence(Ordering::SeqCst);
@@ -173,16 +202,63 @@ impl Nvme {
         }
     }
 
+    fn create_reader(&mut self, bell: Arc<Bell>) -> Result<Reader> {
+        const SET_FEATURES: u32 = 0x09;
+        const QUEUES: u32 = 7;
+        let memory = |_: OutOfMemory| Status::NO_MEMORY;
+        // Two of each kind, counting from zero. Some have them without being asked.
+        let mut request = [0; 16];
+        request[0] = SET_FEATURES;
+        request[10..12].copy_from_slice(&[QUEUES, 1 << 16 | 1]);
+        _ = self.run(true, request);
+        let queue = Queue::new(2).map_err(memory)?;
+        self.create(&queue)?;
+        let slot = |_| Ok((Shared::new(MAX_SECTORS * SECTOR)?, Shared::new(PAGE)?));
+        let slots: core::result::Result<Vec<_>, _> = (0..SLOTS).map(slot).collect();
+        let slots = slots.map_err(memory)?;
+        for (data, list) in &slots {
+            fill_list(data, list);
+        }
+        Ok(Reader {
+            bell,
+            registers: self.registers,
+            doorbells: [0, 1].map(|answers| self.doorbell(queue.number, answers)),
+            most: self.most,
+            slots,
+            progress: SpinLock::new(Progress {
+                queue,
+                last: 0,
+                free: (0..SLOTS).collect(),
+                ended: [None; SLOTS],
+                is_broken: false,
+            }),
+        })
+    }
+
+    fn doorbell(&self, queue: u32, answers: u32) -> u64 {
+        DOORBELLS + (queue * 2 + answers) as u64 * self.stride
+    }
+
     fn create_queue(&mut self) -> Result {
+        let queue = Queue { ..self.queue };
+        self.create(&queue)
+    }
+
+    fn create(&mut self, queue: &Queue) -> Result {
         const TOGETHER: u32 = 1;
-        let size = (QUEUE as u32 - 1) << 16 | self.queue.number;
+        const WITH_INTERRUPTS: u32 = 1 << 1;
+        let size = (QUEUE as u32 - 1) << 16 | queue.number;
         let kinds = [
-            (CREATE_ANSWERS, self.queue.answers.address, TOGETHER),
+            (
+                CREATE_ANSWERS,
+                queue.answers.address,
+                TOGETHER | WITH_INTERRUPTS,
+            ),
             // It says which queue the answers go to.
             (
                 CREATE_REQUESTS,
-                self.queue.requests.address,
-                self.queue.number << 16 | TOGETHER,
+                queue.requests.address,
+                queue.number << 16 | TOGETHER,
             ),
         ];
         for (command, address, flags) in kinds {
@@ -230,24 +306,177 @@ impl Nvme {
     }
 
     fn transfer(&mut self, command: u32, sector: u32, count: usize) -> Result {
-        let bytes = count * SECTOR;
-        let first = self.data.address;
-        let second = match bytes.div_ceil(PAGE) {
-            0 | 1 => 0,
-            2 => first + PAGE_SIZE,
-            _ => self.list.address,
-        };
-        let halves = |address: u64| [address as u32, (address >> 32) as u32];
-        let mut request = [0; 16];
-        request[0] = command;
-        request[1] = 1;
-        if count != 0 {
-            request[6..8].copy_from_slice(&halves(first));
-            request[8..10].copy_from_slice(&halves(second));
-            request[10] = sector;
-            request[12] = count as u32 - 1;
-        }
+        let request = request(command, sector, count, &self.data, &self.list);
         self.run(false, request)
+    }
+}
+
+/// The pages of the data from the second one on.
+fn fill_list(data: &Shared, list: &Shared) {
+    for page in 1..MAX_SECTORS * SECTOR / PAGE {
+        list.write((page - 1) * 8, data.address + (page * PAGE) as u64);
+    }
+}
+
+/// Moving some sectors between the disk and that memory.
+fn request(command: u32, sector: u32, count: usize, data: &Shared, list: &Shared) -> [u32; 16] {
+    let second = match (count * SECTOR).div_ceil(PAGE) {
+        0 | 1 => 0,
+        2 => data.address + PAGE_SIZE,
+        _ => list.address,
+    };
+    let halves = |address: u64| [address as u32, (address >> 32) as u32];
+    let mut request = [0; 16];
+    request[0] = command;
+    request[1] = 1;
+    if count != 0 {
+        request[6..8].copy_from_slice(&halves(data.address));
+        request[8..10].copy_from_slice(&halves(second));
+        request[10] = sector;
+        request[12] = count as u32 - 1;
+    }
+    request
+}
+
+/// How many reads there can be under way. They fit in the queue.
+const SLOTS: usize = 8;
+
+/// The queue of the reads of contents. Whoever looks at it takes note of all that has ended, also of
+/// what others are waiting for.
+struct Reader {
+    bell: Arc<Bell>,
+    registers: Registers,
+    /// That of the requests and that of the answers.
+    doorbells: [u64; 2],
+    most: usize,
+    /// The data of each one, and its list of pages.
+    slots: Vec<(Shared, Shared)>,
+    progress: SpinLock<Progress>,
+}
+
+struct Progress {
+    /// Its `next` is that of the answers.
+    queue: Queue,
+    /// Where the next request goes.
+    last: usize,
+    free: Vec<usize>,
+    /// How each one has ended.
+    ended: [Option<u16>; SLOTS],
+    /// One has never ended, and its memory cannot be used again. No more are started.
+    is_broken: bool,
+}
+
+impl Reader {
+    /// The key of whoever waits for a slot.
+    fn key(&self) -> usize {
+        &raw const self.progress as usize
+    }
+
+    fn take_slot(&self) -> Result<usize> {
+        loop {
+            {
+                let mut progress = self.progress.lock();
+                if progress.is_broken {
+                    return Err(Status::IO_DEVICE_ERROR);
+                }
+                if let Some(slot) = progress.free.pop() {
+                    return Ok(slot);
+                }
+            }
+            scheduler::block_while(self.key(), || {
+                let progress = self.progress.lock();
+                progress.free.is_empty() && !progress.is_broken
+            });
+        }
+    }
+
+    fn give_back(&self, slot: usize) {
+        self.progress.lock().free.push(slot);
+        scheduler::wake_one(self.key());
+    }
+
+    fn hand_over(&self, slot: usize, mut request: [u32; 16]) {
+        request[0] |= (slot as u32) << 16;
+        let mut progress = self.progress.lock();
+        progress.ended[slot] = None;
+        let at = progress.last * REQUEST;
+        progress.queue.requests.write(at, request);
+        fence(Ordering::SeqCst);
+        progress.last = (progress.last + 1) % QUEUE;
+        self.registers
+            .write(self.doorbells[0], progress.last as u32);
+    }
+
+    /// Whether that one has ended.
+    fn look(&self, slot: usize) -> bool {
+        let mut others = false;
+        let has_ended = {
+            let mut progress = self.progress.lock();
+            let mut is_any = false;
+            loop {
+                let queue = &progress.queue;
+                let at = queue.next * ANSWER;
+                let status: u16 = queue.answers.read(at + 14);
+                if status & 1 != queue.phase {
+                    break;
+                }
+                fence(Ordering::SeqCst);
+                let which = queue.answers.read::<u16>(at + 12) as usize;
+                if let Some(ended) = progress.ended.get_mut(which) {
+                    *ended = Some(status >> 1);
+                }
+                others |= which != slot;
+                is_any = true;
+                let queue = &mut progress.queue;
+                queue.next = (queue.next + 1) % QUEUE;
+                queue.phase ^= (queue.next == 0) as u16;
+            }
+            if is_any {
+                let next = progress.queue.next as u32;
+                self.registers.write(self.doorbells[1], next);
+            }
+            progress.ended[slot].is_some()
+        };
+        if others {
+            // The disk does not call for them any more.
+            self.bell.ring();
+        }
+        has_ended
+    }
+
+    fn read_part(&self, slot: usize, sector: u32, part: &mut [[u8; SECTOR]]) -> Result {
+        let (data, list) = &self.slots[slot];
+        self.hand_over(slot, request(READ, sector, part.len(), data, list));
+        let ask = || self.registers.write(SPEAK, 1_u32);
+        self.bell.wait(PATIENCE_MS, ask, || self.look(slot));
+        fence(Ordering::SeqCst);
+        match self.progress.lock().ended[slot] {
+            Some(status) if status & 0x7FF == 0 => {}
+            _ => return Err(Status::IO_DEVICE_ERROR),
+        }
+        data.copy_to(0, part.as_flattened_mut());
+        Ok(())
+    }
+}
+
+impl Reads for Reader {
+    fn read(&self, mut sector: u32, buffer: &mut [[u8; SECTOR]]) -> Result {
+        let slot = self.take_slot()?;
+        let mut result = Ok(());
+        for part in buffer.chunks_mut(self.most) {
+            result = self.read_part(slot, sector, part);
+            if result.is_err() {
+                break;
+            }
+            sector += part.len() as u32;
+        }
+        if self.progress.lock().ended[slot].is_some() {
+            self.give_back(slot);
+        } else {
+            self.progress.lock().is_broken = true;
+            scheduler::wake(self.key());
+        }
+        result
     }
 }
 
@@ -272,6 +501,11 @@ impl Drive for Nvme {
             sector += part.len() as u32;
         }
         Ok(())
+    }
+
+    fn reads(&self) -> Option<Arc<dyn Reads>> {
+        let reader = self.reader.clone()?;
+        Some(reader)
     }
 
     fn flush(&mut self) -> Result {

@@ -1,11 +1,13 @@
 //! What the drivers of the devices that work with memory have in common: their registers, the memory
 //! they read and write on their own, and waiting for them.
 
-use crate::arch::cpu;
 use crate::arch::pci::Device;
+use crate::arch::{cpu, lines};
 use crate::memory::paging::{self, NO_CACHE, NO_EXECUTE, WRITE};
 use crate::memory::{DEVICES_BASE, OutOfMemory, PAGE_SIZE, frames, phys_to_virt};
-use crate::{scheduler, time};
+use crate::scheduler::{self, WaitFor};
+use crate::time;
+use alloc::boxed::Box;
 use core::ptr;
 use core::sync::atomic::{AtomicU64, Ordering};
 
@@ -124,18 +126,92 @@ impl Shared {
     }
 }
 
-/// Waits for a device to do something, up to a time. Returns whether it has done it.
-///
-/// They usually take less than giving up the CPU, and it is given up if they do not.
-pub fn wait(ms: u64, mut is_done: impl FnMut() -> bool) -> bool {
+/// The interrupts of a device that is given something to do and waited for.
+pub struct Bell {
+    line: Option<u8>,
+    /// How many times it has rung.
+    count: &'static AtomicU64,
+}
+
+impl Bell {
+    /// `attend` says whether the device has interrupted, and makes it stop until it is asked again.
+    pub fn new(device: Device, attend: impl Fn() -> bool + Send + 'static) -> Self {
+        // As long as the system: nobody stops listening to a line.
+        let count: &AtomicU64 = Box::leak(Box::new(AtomicU64::new(0)));
+        let attend = move || {
+            let is_own = attend();
+            if is_own {
+                count.fetch_add(1, Ordering::Relaxed);
+                scheduler::wake(count.as_ptr() as usize);
+            }
+            is_own
+        };
+        Self {
+            line: lines::listen(device, Box::new(attend)),
+            count,
+        }
+    }
+
+    /// For whoever waits for something that another thread has already seen done.
+    pub fn ring(&self) {
+        self.count.fetch_add(1, Ordering::Relaxed);
+        scheduler::wake(self.count.as_ptr() as usize);
+    }
+
+    /// Like the function `wait`, but resting until the device interrupts, if it is known that its
+    /// interrupts arrive. `ask` makes it interrupt when it finishes, or right away if it already has.
+    pub fn wait(&self, ms: u64, ask: impl Fn(), mut is_done: impl FnMut() -> bool) -> bool {
+        /// An interrupt may be lost: with this one, it is only noticed as a delay.
+        const LONGEST: u64 = scheduler::TICKS_PER_SECOND / 10;
+        if hurry(&mut is_done) {
+            return true;
+        }
+        let Some(line) = self.line.filter(|_| cpu::interrupts_enabled()) else {
+            return wait(ms, is_done);
+        };
+        let limit = scheduler::deadline(ms);
+        loop {
+            let seen = self.count.load(Ordering::Relaxed);
+            ask();
+            if is_done() {
+                return true;
+            }
+            if !lines::works(line) {
+                return wait(ms, is_done);
+            }
+            let now = scheduler::ticks();
+            if now >= limit {
+                return false;
+            }
+            let key = WaitFor::Key(self.count.as_ptr() as usize);
+            scheduler::block(key, Some(limit.min(now + LONGEST)), || {
+                self.count.load(Ordering::Relaxed) == seen
+            });
+        }
+    }
+}
+
+/// Insists for a moment: most things take less than giving up the CPU.
+fn hurry(is_done: &mut impl FnMut() -> bool) -> bool {
     const HURRY: i64 = 1000; // 100 µs
-    const TURNS: usize = 200;
     let start = time::uptime();
     while time::uptime() - start < HURRY {
         if is_done() {
             return true;
         }
         core::hint::spin_loop();
+    }
+    false
+}
+
+/// Waits for a device to do something, up to a time. Returns whether it has done it.
+///
+/// They usually take less than giving up the CPU, and it is given up if they do not.
+pub fn wait(ms: u64, mut is_done: impl FnMut() -> bool) -> bool {
+    const TURNS: usize = 200;
+    let start = time::uptime();
+    if hurry(&mut is_done) {
+        return true;
     }
     if !cpu::interrupts_enabled() {
         // Nobody else can work meanwhile.

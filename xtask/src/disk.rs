@@ -1,8 +1,11 @@
-//! Moves what is on a mi-os disk to a larger one. The format is the one created by
-//! `kernel/src/fs/fat.rs`, with the journal from `kernel/src/fs/journal.rs`.
+//! Moves what is on a mi-os disk to a larger one, with the journal from `kernel/src/fs/journal.rs`.
 //!
-//! The clusters keep their number, so neither files nor folders change. Only the table at
-//! the front grows, and they all move by the same amount.
+//! If it is NTFS, it only has to be copied and given a larger partition: the kernel makes the volume
+//! take it up whole on mounting it (`kernel/src/fs/ntfs/extend.rs`).
+//!
+//! The FAT32 ones of earlier versions have the format from `kernel/src/fs/fat.rs`. The clusters keep
+//! their number, so neither files nor folders change. Only the table at the front grows, and they all
+//! move by the same amount.
 
 use crate::Result;
 use std::collections::BTreeMap;
@@ -14,6 +17,8 @@ const SECTOR: usize = 512;
 /// A fixed VHD is the contents of the disk and, at the end, this.
 const FOOTER: u64 = 512;
 const MAKER: &[u8] = b"MI-OS   ";
+/// Where it is in the NTFS ones.
+const NTFS_MAKER: usize = 84;
 const JOURNAL: &[u8] = b"MIOSDIAR";
 const JOURNAL_SECTOR: u64 = 1;
 const CHECKSUM: usize = 24;
@@ -97,7 +102,7 @@ fn write(disk: &mut File, sector: u64, data: &[u8]) -> Result {
     Ok(())
 }
 
-/// Leaves in a blank disk the permission to format it, as `permission` of `kernel/src/fs/fat.rs`
+/// Leaves in a blank disk the permission to format it, as `permission` of `kernel/src/fs/volume.rs`
 /// expects it: without it, mi-os does not touch one that is not its own.
 pub fn allow_format(path: &Path) -> Result {
     let mut disk = File::options().read(true).write(true).open(path)?;
@@ -154,6 +159,14 @@ pub fn grow(from: &Path, to: &Path) -> Result<bool> {
     let total = sectors(&new)?
         .checked_sub(start)
         .ok_or("the new disk is too small")?;
+    if boot[3..11] == *b"NTFS    " && boot[NTFS_MAKER..].starts_with(MAKER) {
+        let length = u32_at(&table, PARTITION + 12);
+        if total < length {
+            return Ok(false);
+        }
+        copy(&mut old, &mut new, start, length)?;
+        return finish(&mut new, &mut table, total);
+    }
     if boot[3..11] != *MAKER || total < u32_at(&boot, 32) {
         return Ok(false);
     }
@@ -191,10 +204,26 @@ pub fn grow(from: &Path, to: &Path) -> Result<bool> {
         write(&mut new, place(copy), &boot)?;
         write(&mut new, place(copy + 1), &info)?;
     }
-    // Last of all: until here, the new disk still looks blank.
+    finish(&mut new, &mut table, total)
+}
+
+/// Some sectors, to the same place of the other disk.
+fn copy(old: &mut Old, new: &mut File, start: u32, length: u32) -> Result {
+    let mut done = 0;
+    while done < length {
+        let count = (length - done).min(CHUNK as u32);
+        let at = (start + done) as u64;
+        write(new, at, &old.read(at, count as usize)?)?;
+        done += count;
+    }
+    Ok(())
+}
+
+/// Last of all: until here, the new disk still looks blank.
+fn finish(new: &mut File, table: &mut [u8], total: u32) -> Result<bool> {
     new.sync_all()?;
-    put32(&mut table, PARTITION + 12, total);
-    write(&mut new, 0, &table)?;
+    put32(table, PARTITION + 12, total);
+    write(new, 0, table)?;
     new.sync_all()?;
     Ok(true)
 }

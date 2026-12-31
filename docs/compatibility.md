@@ -359,8 +359,8 @@ behind them, and say so with the error that Windows gives in that case:
   keyboards, mice, sticks and Bluetooth adapters are used, and only when they are plugged straight into
   the computer: those behind a hub are not seen.
 - USB sticks, and the disks and card readers that work like them (bulk-only SCSI), are drives if they have
-  FAT32, with an MBR partition table or none, and sectors of 512 bytes. Only the first FAT32 partition is
-  seen. exFAT, NTFS, FAT16, GPT tables and disc drives are not supported. They have been tested with those
+  FAT32 or NTFS, with an MBR partition table or none, and sectors of 512 bytes. Only the first partition of
+  those is seen, and those with NTFS can only be read. exFAT, FAT16, GPT tables and disc drives are not supported. They have been tested with those
   that VirtualBox emulates, not with a real one yet.
 - What is written to a stick is saved within a second or so. They have no journal, no links and no Recycle
   Bin, and they cannot be ejected or formatted. If one is unplugged, what was open in it gives an error.
@@ -553,34 +553,49 @@ The [README](../README.md#application-compatibility) has the summary of results.
 ## System limitations
 
 **Processors and scheduling**
-- Up to 64 processors, in a single group. All threads share one table and one lock, which would slow
-  down machines with many more processors than the usual four.
+- Up to 64 processors, in a single group. All threads share one table and one lock, but
+  it is held for a moment: only the threads that are ready, or that wait for what has just happened, are
+  looked at.
 - The first processor handles all device interrupts.
 - There is no priority inheritance for mutexes. Instead, a thread that has waited one second runs
   briefly ahead of the others. The real-time class is limited to high priority.
 
 **Memory**
 - Memory is only used when it is touched, and programs share the pages they read from executables.
-  There is no page file: when memory runs out, requests fail.
+  When memory runs short, the pages of the programs that have gone longest without being used go to
+  `C:\pagefile.sys`, and come back when they are touched. It grows as needed, up to the size of the
+  memory or a quarter of what is free on the disk. What it holds stays on the disk after powering off,
+  unencrypted, until the next start. Memory shared between programs, that of executables and the kernel's
+  do not go there, and with `C:` in memory there is no page file.
+  Its size is chosen [in Settings](user-guide.md#page-file) or in `PagingFiles`, in the registry, as on Windows, and
+  `EnumPageFiles` says how it is. Unlike there, it can only be on `C:`, there is only one, it reaches 4095 MB at
+  most, and it does not keep what was in memory when the system fails.
 - mi-os keeps using Limine's page tables and does not reclaim their memory.
 
 **Disk and files**
 - `C:` is on an IDE, SATA (AHCI), NVMe or VirtIO disk. Only the first one of each kind of controller is
   looked at, and it has to be one that mi-os has formatted, with an MBR partition table. It handles one
-  request at a time, with DMA when available.
+  request at a time, with DMA when available. On NVMe, up to eight reads of the contents of files are done at
+  once, also while something is being written.
 - Writes are only let through to the partition of mi-os and to its journal, in the gap before it. This does
   not protect the other disks from a fault in the kernel or in a driver. It has only been tested in virtual
   machines: do not start mi-os on a computer with data that you cannot lose.
 - The folders that VirtualBox shares are network drives. Programs cannot be told what changes in them
   (`ReadDirectoryChangesW` gives an error), and there are no links in them.
 - There are symbolic links to files and folders, and junctions, which file listings show as links. There
-  are no hard links. Other systems see the links as ordinary files, because FAT does not support them.
+  are also hard links on `C:`. Those of a disk that is still FAT32 are seen by other systems as ordinary files, and
+  it has no hard links.
+- `C:` is NTFS 3.1, written from its public documentation and checked against ntfs-3g, not against a real Windows
+  yet. Files can be over 4 GB. Permissions are not enforced, `$LogFile` is not used (what protects the disk is
+  mi-os's own journal, before the partition), compressed and encrypted files are not supported, and sparse ones can only be read.
+  Disks that an earlier version formatted stay FAT32.
 - Named pipes only connect programs on the same computer, cannot be listed, and do not support
   impersonation.
 
 **Network**
 - The Intel e1000, AMD PCnet and VirtIO network cards are supported, tested only with those that VirtualBox
-  emulates. They are checked one hundred times per second, without interrupts.
+  emulates. They interrupt when something arrives; if their interrupts do not get through, they are
+  checked one hundred times per second.
 - IPv6 addresses come from the router or from DHCPv6. The VirtualBox network has no IPv6, so outside the
   computer itself it has only been tested in the kernel, between two simulated computers.
 - The firewall belongs to the kernel and starts on: nothing comes in without a rule, except the replies to
@@ -598,8 +613,8 @@ The [README](../README.md#application-compatibility) has the summary of results.
   Platform. This has only been tested on Wine, with libraries that imitate them.
 
 **Security**
-- There is a single user, who is an administrator, and no passwords. FAT32 cannot store the owner or
-  the permissions of a file, so access control lists are not enforced.
+- There is a single user, who is an administrator, and no passwords. The owner and
+  the permissions of a file are not kept, so access control lists are not enforced.
 - Programs do have integrity levels, as on Windows, and the kernel enforces them. The desktop and what it
   opens run at the medium level, and the high one, that of an administrator, has to be asked for with
   [User Account Control](user-guide.md#user-account-control). What a program opens inherits its level.

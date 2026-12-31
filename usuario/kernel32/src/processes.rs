@@ -14,8 +14,8 @@ use alloc::vec::Vec;
 use comun::nt::{
     ClientId, IoCounters, MemoryBasicInformation, ObjectAttributes, Peb, ProcessBasicInformation,
     ProcessTimes, ProcessorPerformanceInformation, Status, SystemBasicInformation,
-    SystemPerformanceInformation, SystemProcessInformation, SystemThreadInformation, UnicodeString,
-    VmCounters, object, process, rights, system,
+    SystemPageFileInformation, SystemPerformanceInformation, SystemProcessInformation,
+    SystemThreadInformation, UnicodeString, VmCounters, object, process, rights, system,
 };
 use comun::user::Lock;
 use core::{ptr, slice};
@@ -915,6 +915,67 @@ pub unsafe extern "system" fn K32GetPerformanceInfo(
     finish(gather().map(|information| unsafe { *target = information }))
 }
 
+/// `ENUM_PAGE_FILE_INFORMATION`. The sizes are in pages.
+#[repr(C)]
+pub struct PageFile {
+    size: u32,
+    reserved: u32,
+    total: u64,
+    used: u64,
+    peak: u64,
+}
+
+type PageFileVisitorA = extern "system" fn(u64, *mut PageFile, *const u8) -> Bool;
+type PageFileVisitorW = extern "system" fn(u64, *mut PageFile, *const u16) -> Bool;
+
+/// There is at most one. Its name goes with a null.
+fn page_file() -> Result<Option<(PageFile, Vec<u16>)>> {
+    const HEADER: usize = size_of::<SystemPageFileInformation>();
+    // With room for the longest name.
+    let mut answer = alloc::vec![0_u64; (HEADER + 0x1_0000).div_ceil(8)];
+    let (buffer, room) = (answer.as_mut_ptr(), (8 * answer.len()) as u32);
+    let mut size = 0;
+    // SAFETY: the room is given, and the name is inside it.
+    unsafe {
+        NtQuerySystemInformation(system::PAGE_FILE, buffer.cast(), room, &mut size).ok()?;
+        if (size as usize) < HEADER {
+            return Ok(None);
+        }
+        let found = &*buffer.cast::<SystemPageFileInformation>();
+        let name = slice::from_raw_parts(found.name.buffer, found.name.length as usize / 2);
+        let file = PageFile {
+            size: size_of::<PageFile>() as u32,
+            reserved: 0,
+            total: found.total.into(),
+            used: found.used.into(),
+            peak: found.peak.into(),
+        };
+        Ok(Some((file, name.iter().copied().chain([0]).collect())))
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn K32EnumPageFilesW(visit: PageFileVisitorW, context: u64) -> Bool {
+    let found = page_file().map(|found| {
+        if let Some((mut file, name)) = found {
+            visit(context, &mut file, name.as_ptr());
+        }
+    });
+    finish(found)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn K32EnumPageFilesA(visit: PageFileVisitorA, context: u64) -> Bool {
+    let found = page_file().map(|found| {
+        if let Some((mut file, name)) = found {
+            // The name of the file has no accents.
+            let name: Vec<u8> = name.iter().map(|&unit| unit as u8).collect();
+            visit(context, &mut file, name.as_ptr());
+        }
+    });
+    finish(found)
+}
+
 /// In `psapi.dll` they have the same name, without the prefix.
 macro_rules! old_names {
     ($($name:ident = $new:ident($($arg:ident: $kind:ty),*) -> $result:ty;)*) => { $(
@@ -964,8 +1025,8 @@ old_names! {
     GetWsChanges = K32GetWsChanges() -> u32;
     GetWsChangesEx = K32GetWsChangesEx() -> u32;
     GetDeviceDriverFileNameA = K32GetDeviceDriverFileNameA() -> u32;
-    EnumPageFilesA = K32EnumPageFilesA() -> Bool;
-    EnumPageFilesW = K32EnumPageFilesW() -> Bool;
+    EnumPageFilesA = K32EnumPageFilesA(visit: PageFileVisitorA, context: u64) -> Bool;
+    EnumPageFilesW = K32EnumPageFilesW(visit: PageFileVisitorW, context: u64) -> Bool;
     QueryWorkingSetEx = K32QueryWorkingSetEx(process: u64, pages: *mut PageInformation,
         size: u32) -> Bool;
     QueryWorkingSet = K32QueryWorkingSet(process: u64, target: *mut u64, size: u32) -> Bool;

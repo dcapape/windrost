@@ -59,7 +59,7 @@ absent! {
     }
     error::NOT_SUPPORTED => Bool = FALSE; {
         SetVolumeMountPointA DeleteVolumeMountPointA SetVolumeLabelA SetFileShortNameA
-        CreateHardLinkA AddConsoleAliasA
+        AddConsoleAliasA
         // Threads scheduled by the program (UMS), which are no longer in Windows 11 either.
         CreateUmsCompletionList CreateUmsThreadContext DeleteUmsCompletionList
         DeleteUmsThreadContext DequeueUmsCompletionListItems EnterUmsSchedulingMode
@@ -1461,9 +1461,8 @@ pub unsafe extern "system" fn K32GetMappedFileNameA(
 
 absent! {
     error::NOT_SUPPORTED => u32 = 0; {
-        // There is no paging file, and memory usage is not monitored.
+        // Memory usage is not monitored.
         K32InitializeProcessForWsWatch K32GetWsChanges K32GetWsChangesEx
         K32GetDeviceDriverFileNameA
     }
-    0 => Bool = TRUE; { K32EnumPageFilesA K32EnumPageFilesW }
 }

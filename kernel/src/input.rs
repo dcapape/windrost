@@ -9,6 +9,7 @@ use crate::scheduler::{self, WaitFor};
 use crate::sync::SpinLock;
 use crate::window::{self, Movement};
 use ::bluetooth::hid::Input;
+use comun::mouse::NOTCH;
 use comun::nt::console::InputRecord;
 use comun::window::pretended;
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
@@ -150,7 +151,7 @@ impl Mouse {
             None => by_mouse(x, -y),
         };
         self.place = place;
-        move_mouse(0, movement, buttons, -wheel)
+        move_mouse(0, movement, buttons, -wheel * NOTCH)
     }
 }
 
@@ -292,7 +293,7 @@ pub fn deliver(all: &[Input]) {
     scheduler::wake(key());
 }
 
-/// What has come from the touchpad.
+/// What has come from the touchpad. The wheel is in parts of a notch.
 pub fn deliver_touch(by: (i32, i32), buttons: u8, wheel: i32) {
     if !READY.load(Ordering::Relaxed) {
         return;
@@ -438,13 +439,13 @@ fn serve() {
                 keyboard.handle((scan, extended), down, now_ms());
             }
             Some(Item::Other(Input::Mouse(x, y, buttons, wheel))) => {
-                if move_mouse(1, by_mouse(x, y), buttons, wheel) {
+                if move_mouse(1, by_mouse(x, y), buttons, wheel * NOTCH) {
                     keyboard.release(false);
                 }
             }
             Some(Item::Touchpad(by, buttons, wheel)) => {
                 let (x, y) = pointer::scale(by, true);
-                if move_mouse(2, Movement::By(x, y), buttons, wheel) {
+                if move_mouse(2, Movement::By(x, y), buttons, pointer::turn(wheel)) {
                     keyboard.release(false);
                 }
             }

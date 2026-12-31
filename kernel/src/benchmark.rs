@@ -11,7 +11,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use comun::nt::{file, integrity};
 use core::hint::black_box;
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 const FILE_SIZE: u64 = 64 << 20;
 /// What `NtReadFile` moves at once.
@@ -23,6 +23,7 @@ pub fn run() {
     report("arranque", time::uptime() as u64 / 10_000, "ms");
     calculation();
     scheduler::on_first_processor(switches);
+    scheduler::on_first_processor(among_sleepers);
     let rate = scheduler::on_first_processor(free_rate);
     disk(rate);
     // The same without DMA, on the same machine and at the same time: that is the best way to
@@ -154,6 +155,29 @@ fn sequential(rate: u64) {
         per_second(READS, elapsed),
         "/s",
     );
+    // Several threads, as when several programs start at once.
+    const THREADS: u64 = 8;
+    let opened = Arc::new(opened);
+    let elapsed = timed(|| {
+        let reader = |thread: u64| {
+            let opened = opened.clone();
+            let read = move || {
+                let mut small = vec![0; 4096];
+                for index in (thread..READS).step_by(THREADS as usize) {
+                    let page = index * 7919 % (FILE_SIZE / 4096);
+                    opened.read(page * 4096, &mut small).expect("se lee");
+                }
+            };
+            spawn("lector", NORMAL, read).expect("hay memoria")
+        };
+        let threads: Vec<_> = (0..THREADS).map(reader).collect();
+        threads.into_iter().for_each(scheduler::join);
+    });
+    report(
+        "lecturas sueltas de 4 KiB, 8 hilos",
+        per_second(READS, elapsed),
+        "/s",
+    );
     opened.set_delete(true).expect("se borra");
 }
 
@@ -204,6 +228,58 @@ fn calculation() {
             ids.into_iter().for_each(scheduler::join);
         });
         report(name, elapsed / 10_000, "ms");
+    }
+}
+
+/// The same with many threads asleep, as in a desktop with several programs open: they should not
+/// matter. Each round is two notifications and two switches.
+fn among_sleepers() {
+    const SLEEPERS: usize = 500;
+    const ROUNDS: usize = 20_000;
+    static ASLEEP: AtomicBool = AtomicBool::new(true);
+    static TURN: AtomicUsize = AtomicUsize::new(0);
+    let wait_for = |parity: usize| {
+        scheduler::block_while(&raw const TURN as usize, || {
+            TURN.load(Ordering::SeqCst) % 2 != parity
+        });
+    };
+    let pass = || {
+        TURN.fetch_add(1, Ordering::SeqCst);
+        scheduler::wake(&raw const TURN as usize);
+    };
+    let round = move |parity| {
+        for _ in 0..ROUNDS {
+            while TURN.load(Ordering::SeqCst) % 2 != parity {
+                wait_for(parity);
+            }
+            pass();
+        }
+    };
+    let measure = |name: &str| {
+        let elapsed = timed(|| {
+            let other = spawn("medida", NORMAL, move || round(1)).unwrap();
+            round(0);
+            scheduler::join(other);
+        });
+        report(name, per_second(2 * ROUNDS as u64, elapsed), "avisos/s");
+    };
+    measure("avisos entre dos hilos");
+    let sleep = |place: usize| {
+        while ASLEEP.load(Ordering::SeqCst) {
+            // Each one in its own place, some of them with a limit.
+            let until = (place % 2 == 0).then(|| scheduler::deadline(3_600_000));
+            let key = scheduler::WaitFor::Key(&raw const ASLEEP as usize + place * 64);
+            scheduler::block(key, until, || ASLEEP.load(Ordering::SeqCst));
+        }
+    };
+    let start = |place| spawn("dormido", NORMAL, move || sleep(place)).unwrap();
+    let sleepers: Vec<_> = (0..SLEEPERS).map(start).collect();
+    scheduler::sleep_ms(200);
+    measure("avisos con 500 hilos dormidos");
+    ASLEEP.store(false, Ordering::SeqCst);
+    for (place, sleeper) in sleepers.into_iter().enumerate() {
+        scheduler::wake(&raw const ASLEEP as usize + place * 64);
+        scheduler::join(sleeper);
     }
 }
 

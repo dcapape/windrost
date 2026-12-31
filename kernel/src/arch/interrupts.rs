@@ -6,7 +6,7 @@
 //! On coming from user mode `swapgs` is done, so that GS points to the processor's data, and on
 //! returning to it, it is undone. The kernel always runs with its own.
 
-use super::{apic, cpu, gdt, pic, processor};
+use super::{apic, cpu, gdt, lines, pic, processor};
 use crate::memory::user::{AddressSpace, Touch};
 use crate::{console, exception, fs, input, println, scheduler, stack};
 use comun::nt::{ExceptionRecord, Status};
@@ -275,7 +275,8 @@ extern "C" fn dispatch(frame: *mut TrapFrame) -> *mut TrapFrame {
         vector @ pic::FIRST..=pic::LAST => {
             match vector {
                 pic::DISK => fs::interrupt(),
-                _ => input::poll(),
+                pic::KEYBOARD_VECTOR | pic::MOUSE_VECTOR => input::poll(),
+                _ => lines::serve(vector - pic::FIRST),
             }
             pic::end_of_interrupt(vector);
             scheduler::switch(frame)

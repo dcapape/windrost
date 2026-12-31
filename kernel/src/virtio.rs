@@ -33,6 +33,9 @@ const AGREED: u8 = 8;
 const MODERN: u64 = 1 << 32;
 
 pub struct Virtio {
+    pub device: Device,
+    /// Reading it says whether it has interrupted, and makes it stop.
+    pub cause: Option<Registers>,
     common: Registers,
     bells: Registers,
     bell_step: u64,
@@ -63,6 +66,7 @@ impl Virtio {
     fn open(device: Device) -> Result<Option<Self>, OutOfMemory> {
         const COMMON: u8 = 1;
         const BELLS: u8 = 2;
+        const CAUSE: u8 = 3;
         const OWN: u8 = 4;
         const VENDOR_KIND: u8 = 0x09;
         let find = |wanted: u8| {
@@ -85,7 +89,13 @@ impl Virtio {
         let (Some(common), Some(bells), Some(own)) = (map(common)?, map(bells)?, map(own)?) else {
             return Ok(None);
         };
+        let cause = match find(CAUSE) {
+            Some(at) => map(at)?,
+            None => None,
+        };
         Ok(Some(Self {
+            device,
+            cause,
             common,
             bells,
             bell_step,
@@ -153,6 +163,19 @@ impl Virtio {
     }
 }
 
+/// Whether the device interrupts for a queue.
+#[derive(Clone, Copy)]
+pub struct Notices(Shared);
+
+impl Notices {
+    pub fn set(self, are_wanted: bool) {
+        const NONE: u16 = 1;
+        self.0
+            .write(Queue::OFFERED, if are_wanted { 0 } else { NONE });
+        fence(Ordering::SeqCst);
+    }
+}
+
 /// A piece of memory of a request: its address, its size and whether the device writes in it.
 pub type Piece = (u64, u32, bool);
 
@@ -204,6 +227,22 @@ impl Queue {
         self.memory.write(Self::OFFERED + 2, self.offered);
         fence(Ordering::SeqCst);
         Some(entries[0])
+    }
+
+    /// Asks the device to interrupt, or not to, when it finishes with a request.
+    pub fn set_notices(&self, are_wanted: bool) {
+        self.notices().set(are_wanted);
+    }
+
+    /// The same, for the interrupt.
+    pub fn notices(&self) -> Notices {
+        Notices(self.memory)
+    }
+
+    /// Whether it has finished with some that have not been taken.
+    pub fn has_answers(&self) -> bool {
+        fence(Ordering::SeqCst);
+        self.memory.read::<u16>(Self::USED + 2) != self.seen
     }
 
     /// Tells the device that there is something new.

@@ -3,6 +3,7 @@
 
 use super::bounds::Bounds;
 use super::disk::{Disk, SECTOR};
+use super::flight::{Flight, Segment};
 use super::journal::{self, Journal, Tables};
 use crate::time::{self, Date};
 use alloc::collections::BTreeMap;
@@ -48,7 +49,7 @@ const MAKER: &[u8; 8] = b"MI-OS   ";
 const RECORDS: &[u8; 8] = b"MI-OSLOG";
 
 /// Where a file's entry is: the first cluster of its folder and the position. It identifies it as
-/// long as it exists.
+/// long as it exists. In NTFS it is its record, which does not change when it is moved.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Location {
     directory: u32,
@@ -56,6 +57,13 @@ pub struct Location {
 }
 
 impl Location {
+    pub fn new(number: u64) -> Self {
+        Self {
+            directory: (number >> 32) as u32,
+            index: number as u32,
+        }
+    }
+
     pub fn number(self) -> u64 {
         (self.directory as u64) << 32 | self.index as u64
     }
@@ -73,6 +81,8 @@ pub struct Entry {
     first: u32,
     /// Long name entries that precede it.
     long_entries: u32,
+    /// In NTFS, the folder where that name is.
+    pub(super) parent: u64,
 }
 
 impl Entry {
@@ -113,22 +123,12 @@ impl Entry {
             size,
             created,
             modified,
-            location: Location {
-                directory: (number >> 32) as u32,
-                index: number as u32,
-            },
+            location: Location::new(number),
             first: 0,
             long_entries: 0,
+            parent: 0,
         }
     }
-}
-
-/// Contiguous piece of a file on the disk.
-struct Segment {
-    sector: u32,
-    /// Bytes skipped at the beginning of the first sector.
-    skip: usize,
-    length: usize,
 }
 
 /// All the clusters of a file.
@@ -217,7 +217,7 @@ fn decode_time(date: u16, time: u16) -> i64 {
     .to_units()
 }
 
-fn is_valid_name(name: &str) -> bool {
+pub fn is_valid_name(name: &str) -> bool {
     !name.is_empty()
         && name != "."
         && name != ".."
@@ -314,15 +314,8 @@ fn decode_short_name(raw: &[u8]) -> String {
 }
 
 impl Volume {
-    /// Opens the volume of `C:`, which has to be one of ours: nothing is written on any other disk.
-    /// It only formats the disk if whoever made it has left the permission written in it.
-    pub fn mount(mut disk: Disk) -> Result<Self> {
-        disk.limit(Bounds::default());
-        let mut sector = [0; SECTOR];
-        disk.read(0, &mut sector)?;
-        if sector == permission(disk.sectors) {
-            format(&mut disk)?;
-        }
+    /// Opens the volume of `C:`, which has to be one of ours.
+    pub fn mount(disk: Disk) -> Result<Self> {
         Self::open_if(disk, true)
     }
 
@@ -410,7 +403,7 @@ impl Volume {
         let info = u16_at(&boot, 48) as u32;
         let has_info = !own && (1..reserved).contains(&info);
         let mut volume = Self {
-            journal: Journal::open(disk, tables, own)?,
+            journal: Journal::open(disk, tables, own, false)?,
             info: has_info.then_some(start + info),
             serial: u32_at(&boot, 67),
             sectors_per_cluster,
@@ -433,7 +426,7 @@ impl Volume {
     pub fn flush(&mut self) -> Result {
         self.sync_fat();
         self.journal.commit()?;
-        self.released.clear();
+        self.forget_released();
         Ok(())
     }
 
@@ -441,8 +434,16 @@ impl Volume {
     pub fn tick(&mut self) -> Result {
         self.sync_fat();
         self.journal.tick()?;
-        self.released.clear();
+        self.forget_released();
         Ok(())
+    }
+
+    /// They can be given to another file: they are saved, and nobody is still reading them.
+    fn forget_released(&mut self) {
+        if !self.released.is_empty() {
+            self.journal.wait_for_flights();
+            self.released.clear();
+        }
     }
 
     /// Saves everything and leaves the disk as any other system expects it.
@@ -473,6 +474,7 @@ impl Volume {
     /// Stops using the volume and returns the disk.
     pub fn unmount(mut self) -> Result<Disk> {
         self.finish()?;
+        self.journal.wait_for_flights();
         Ok(self.journal.into_disk())
     }
 
@@ -515,6 +517,7 @@ impl Volume {
             },
             first: self.root,
             long_entries: 0,
+            parent: 0,
         }
     }
 
@@ -762,38 +765,7 @@ impl Volume {
         for segment in self.segments(chain, offset, buffer.len())? {
             let (part, rest) = buffer.split_at_mut(segment.length);
             buffer = rest;
-            self.read_segment(&segment, part)?;
-        }
-        Ok(())
-    }
-
-    fn read_segment(&mut self, segment: &Segment, part: &mut [u8]) -> Result {
-        /// How much extra can be read so as not to request the edges separately: each command to
-        /// the disk costs almost the same, whether it moves one sector or a hundred.
-        const TOGETHER: usize = 256 << 10;
-        let end = segment.skip + part.len();
-        let aligned = segment.skip == 0 && end.is_multiple_of(SECTOR);
-        if !aligned && (SECTOR + 1..=TOGETHER).contains(&end) {
-            let mut whole = alloc::vec![0; end.next_multiple_of(SECTOR)];
-            self.journal.read(segment.sector, &mut whole)?;
-            part.copy_from_slice(&whole[segment.skip..end]);
-            return Ok(());
-        }
-        let mut sector = [0; SECTOR];
-        let (mut number, mut part) = (segment.sector, part);
-        if segment.skip != 0 {
-            let (head, rest) = part.split_at_mut(part.len().min(SECTOR - segment.skip));
-            self.journal.read(number, &mut sector)?;
-            head.copy_from_slice(&sector[segment.skip..segment.skip + head.len()]);
-            (number, part) = (number + 1, rest);
-        }
-        let whole = part.len() / SECTOR * SECTOR;
-        let (middle, tail) = part.split_at_mut(whole);
-        self.journal.read(number, middle)?;
-        if !tail.is_empty() {
-            self.journal
-                .read(number + (whole / SECTOR) as u32, &mut sector)?;
-            tail.copy_from_slice(&sector[..tail.len()]);
+            self.journal.read_segment(&segment, part)?;
         }
         Ok(())
     }
@@ -802,29 +774,7 @@ impl Volume {
         for segment in self.segments(chain, offset, data.len())? {
             let (part, rest) = data.split_at(segment.length);
             data = rest;
-            self.write_segment(&segment, part)?;
-        }
-        Ok(())
-    }
-
-    fn write_segment(&mut self, segment: &Segment, part: &[u8]) -> Result {
-        let mut sector = [0; SECTOR];
-        let (mut number, mut part) = (segment.sector, part);
-        if segment.skip != 0 {
-            let (head, rest) = part.split_at(part.len().min(SECTOR - segment.skip));
-            self.journal.read(number, &mut sector)?;
-            sector[segment.skip..segment.skip + head.len()].copy_from_slice(head);
-            self.journal.write(number, &sector)?;
-            (number, part) = (number + 1, rest);
-        }
-        let whole = part.len() / SECTOR * SECTOR;
-        let (middle, tail) = part.split_at(whole);
-        self.journal.write(number, middle)?;
-        if !tail.is_empty() {
-            let last = number + (whole / SECTOR) as u32;
-            self.journal.read(last, &mut sector)?;
-            sector[..tail.len()].copy_from_slice(tail);
-            self.journal.write(last, &sector)?;
+            self.journal.write_segment(&segment, part)?;
         }
         Ok(())
     }
@@ -832,17 +782,9 @@ impl Volume {
     /// Like `write_range`, for the contents of folders: it is saved with everything else.
     fn change_range(&mut self, chain: &[u32], offset: usize, mut data: &[u8]) -> Result {
         for segment in self.segments(chain, offset, data.len())? {
-            let (mut number, mut skip) = (segment.sector, segment.skip);
-            let (mut part, rest) = data.split_at(segment.length);
+            let (part, rest) = data.split_at(segment.length);
             data = rest;
-            while !part.is_empty() {
-                let (piece, rest) = part.split_at(part.len().min(SECTOR - skip));
-                let mut sector = [0; SECTOR];
-                self.journal.read(number, &mut sector)?;
-                sector[skip..skip + piece.len()].copy_from_slice(piece);
-                self.journal.change(number, &sector);
-                (number, skip, part) = (number + 1, 0, rest);
-            }
+            self.journal.change_segment(&segment, part)?;
         }
         Ok(())
     }
@@ -856,6 +798,19 @@ impl Volume {
             self.read_range(&chain, offset as usize, &mut buffer[..count])?;
         }
         Ok(count)
+    }
+
+    /// The same read, to be done without holding the volume. `None` if it has to be done here.
+    pub fn plan(&mut self, entry: &Entry, offset: u64, length: usize) -> Result<Option<Flight>> {
+        let available = entry.size.saturating_sub(offset);
+        let count = available.min(length as u64) as usize;
+        if count == 0 {
+            return Ok(None);
+        }
+        let chain = self.known_chain(entry.first)?;
+        let segments = self.segments(&chain, offset as usize, count)?;
+        let flights = self.journal.flights(&segments).cloned();
+        Ok(flights.map(|flights| Flight::new(&flights, segments)))
     }
 
     /// Writes at `offset`, extending the file if needed.
@@ -873,6 +828,30 @@ impl Volume {
         self.write_range(&chain, offset as usize, data)?;
         entry.modified = time::now();
         self.update(entry)
+    }
+
+    /// Bytes of each cluster.
+    pub fn unit(&self) -> usize {
+        self.cluster_size()
+    }
+
+    /// Changes the size, and what grows keeps whatever the disk had.
+    pub fn reserve(&mut self, entry: &mut Entry, size: u64) -> Result {
+        self.with_room(|volume| volume.resize(entry, size, 0))?;
+        self.flush_if_many()
+    }
+
+    pub fn clusters(&mut self, entry: &Entry) -> Result<Vec<u32>> {
+        Ok(Arc::unwrap_or_clone(self.known_chain(entry.first)?))
+    }
+
+    /// Reads some clusters already known, without going through the entry of the file.
+    pub fn read_at(&mut self, clusters: &[u32], offset: u64, buffer: &mut [u8]) -> Result {
+        self.read_range(clusters, offset as usize, buffer)
+    }
+
+    pub fn write_at(&mut self, clusters: &[u32], offset: u64, data: &[u8]) -> Result {
+        self.write_range(clusters, offset as usize, data)
     }
 
     /// Changes the size. Whatever grows is set to zero.
@@ -1012,6 +991,7 @@ impl Volume {
                 },
                 first: (u16_at(raw, 20) as u32) << 16 | u16_at(raw, 26) as u32,
                 long_entries,
+                parent: 0,
             });
         }
         Ok(entries)
@@ -1045,6 +1025,7 @@ impl Volume {
             location: parent.location,
             first: 0,
             long_entries: 0,
+            parent: 0,
         };
         if attributes & DIRECTORY != 0 {
             entry.first = self.allocate_zeroed(None)?;
@@ -1276,13 +1257,6 @@ impl Volume {
         Ok(())
     }
 
-    pub fn is_empty(&mut self, directory: &Entry) -> Result<bool> {
-        let entries = self.list(directory)?;
-        Ok(entries
-            .iter()
-            .all(|e| matches!(e.name.as_str(), "." | "..")))
-    }
-
     // --- Check ---
 
     /// Walks the whole volume and says what is wrong with it. Empty list: nothing.
@@ -1376,18 +1350,15 @@ fn encode_entry(raw: &mut [u8], entry: &Entry) {
     put32(raw, 28, entry.size as u32);
 }
 
-/// Creates a FAT32 partition that takes up the whole disk.
 /// Where the volume is in a disk.
-struct Place {
-    start: u32,
-    length: u32,
+pub struct Place {
+    pub start: u32,
+    pub length: u32,
     /// What there is before the partitions is of nobody, or already is our journal.
-    has_gap: bool,
+    pub has_gap: bool,
 }
 
 fn find_place(disk: &mut Disk) -> Result<Place> {
-    /// The table is another one, GPT, which starts in the following sector.
-    const PROTECTED: u8 = 0xEE;
     let mut sector = [0; SECTOR];
     disk.read(0, &mut sector)?;
     if sector[510..] != [0x55, 0xAA] {
@@ -1401,14 +1372,25 @@ fn find_place(disk: &mut Disk) -> Result<Place> {
             has_gap: false,
         });
     }
+    find_partition(disk, &[0x0B, 0x0C])
+}
+
+/// The first partition of one of those kinds.
+pub fn find_partition(disk: &mut Disk, kinds: &[u8]) -> Result<Place> {
+    /// The table is another one, GPT, which starts in the following sector.
+    const PROTECTED: u8 = 0xEE;
+    let mut sector = [0; SECTOR];
+    disk.read(0, &mut sector)?;
+    if sector[510..] != [0x55, 0xAA] {
+        return Err(Status::FILE_CORRUPT);
+    }
     let partitions: Vec<(u8, u32, u32)> = (0..4)
         .map(|i| &sector[446 + 16 * i..][..16])
         .map(|entry| (entry[4], u32_at(entry, 8), u32_at(entry, 12)))
         .filter(|&(kind, ..)| kind != 0)
         .collect();
-    // The first FAT32 one.
     let mut all = partitions.iter();
-    let at = all.position(|(kind, ..)| matches!(kind, 0x0B | 0x0C));
+    let at = all.position(|(kind, ..)| kinds.contains(kind));
     let at = at.ok_or(Status::FILE_CORRUPT)?;
     let (_, start, length) = partitions[at];
     let end = |start: u32, length: u32| start as u64 + length as u64;
@@ -1431,17 +1413,8 @@ fn find_place(disk: &mut Disk) -> Result<Place> {
     })
 }
 
-/// What has the first sector of a disk that may be formatted. Only whoever makes the disk writes it,
-/// as `cargo xtask` does: a blank one may be someone's. It says how many sectors there are, so that a
-/// copy in another disk is not worth anything.
-pub fn permission(sectors: u32) -> [u8; SECTOR] {
-    let mut sector = [0; SECTOR];
-    sector[..16].copy_from_slice(b"MI-OS: FORMATEAR");
-    put32(&mut sector, 16, sectors);
-    sector
-}
-
-fn format(disk: &mut Disk) -> Result {
+/// Creates a FAT32 partition that takes up the whole disk.
+pub fn format(disk: &mut Disk) -> Result {
     const START: u32 = journal::RESERVED;
     const RESERVED: u32 = 32;
     const FATS: u32 = 2;

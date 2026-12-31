@@ -1,8 +1,7 @@
-//! The disks of a VirtIO controller, which are asked with SCSI commands. One request at a time, and
-//! without interrupts: the queue is looked at.
+//! The disks of a VirtIO controller, which are asked with SCSI commands. One request at a time.
 
 use super::disk::{Drive, MAX_SECTORS, Result, SECTOR};
-use crate::device::{Shared, wait};
+use crate::device::{Bell, Shared, wait};
 use crate::memory::OutOfMemory;
 use crate::println;
 use crate::virtio::{Queue, Virtio};
@@ -33,7 +32,8 @@ const FLUSH: u8 = 0x35;
 const PATIENCE_MS: u64 = 30_000;
 
 pub struct VirtioScsi {
-    _device: Virtio,
+    device: Virtio,
+    bell: Option<Bell>,
     queue: Queue,
     work: Shared,
     data: Shared,
@@ -54,7 +54,9 @@ impl VirtioScsi {
         device.own.write(COMMAND_SIZE, COMMAND as u32);
         // It expects all of them, even if they are not used.
         for other in 0..REQUESTS {
-            device.queue(other)?;
+            if let Some(other) = device.queue(other)? {
+                other.set_notices(false);
+            }
         }
         let Some(queue) = device.queue(REQUESTS)? else {
             return Ok(None);
@@ -62,7 +64,8 @@ impl VirtioScsi {
         let last: u16 = device.own.read(LAST_TARGET);
         device.run();
         let mut disk = Self {
-            _device: device,
+            device,
+            bell: None,
             queue,
             work: Shared::new(ANSWER_AT + ANSWER)?,
             data: Shared::new(MAX_SECTORS * SECTOR)?,
@@ -72,10 +75,27 @@ impl VirtioScsi {
         for target in 0..=last.min(255) as u8 {
             disk.target = target;
             if disk.identify().is_ok() && disk.sectors != 0 {
+                disk.listen();
                 return Ok(Some(disk));
             }
         }
         Ok(None)
+    }
+
+    /// From now on it is not asked all the time: it calls.
+    fn listen(&mut self) {
+        let notices = self.queue.notices();
+        notices.set(false);
+        self.bell = self.device.cause.map(|cause| {
+            let attend = move || {
+                let is_own = cause.read::<u8>(0) != 0;
+                if is_own {
+                    notices.set(false);
+                }
+                is_own
+            };
+            Bell::new(self.device.device, attend)
+        });
     }
 
     /// Gives a command and waits for it. The data is in our memory.
@@ -97,7 +117,14 @@ impl VirtioScsi {
         };
         offered.ok_or(Status::IO_DEVICE_ERROR)?;
         self.queue.ring();
-        if !wait(PATIENCE_MS, || self.queue.take().is_some()) {
+        let notices = self.queue.notices();
+        let is_done = || self.queue.take().is_some();
+        let has_ended = match &self.bell {
+            Some(bell) => bell.wait(PATIENCE_MS, || notices.set(true), is_done),
+            None => wait(PATIENCE_MS, is_done),
+        };
+        notices.set(false);
+        if !has_ended {
             return Err(Status::IO_DEVICE_ERROR);
         }
         // What the disk says, and what the controller does.

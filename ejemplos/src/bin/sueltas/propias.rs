@@ -692,12 +692,13 @@ fn links(folder: &Path) {
     let followed = fs::metadata(&link).unwrap();
     assert!(followed.is_file() && followed.len() == 9);
     let found = fs::read_dir(folder).unwrap().map(Result::unwrap);
-    let kinds: Vec<_> = found
+    let mut kinds: Vec<_> = found
         .map(|entry| (entry.file_name(), entry.file_type().unwrap().is_symlink()))
         .collect();
+    kinds.sort();
     assert_eq!(
         kinds,
-        [("real.txt".into(), false), ("enlace.txt".into(), true)]
+        [("enlace.txt".into(), true), ("real.txt".into(), false)]
     );
     assert!(symlink_file(&real, &link).is_err());
     let inside = folder.join("carpeta");
@@ -725,8 +726,15 @@ fn links(folder: &Path) {
     symlink_file(r"C:\Windows\System32\ver.exe", &program).unwrap();
     let output = Command::new(&program).output().unwrap();
     assert!(output.status.success() && !output.stdout.is_empty());
+    // Another name for the same file, which stays when the first one goes.
+    let hard = folder.join("duro.txt");
+    fs::hard_link(&real, &hard).unwrap();
+    fs::write(&hard, "cambiado").unwrap();
+    assert_eq!(fs::read_to_string(&real).unwrap(), "cambiado");
+    assert!(fs::hard_link(&real, &hard).is_err());
     fs::remove_file(&real).unwrap();
     assert!(!link.exists() && link.is_symlink());
+    assert_eq!(fs::read_to_string(&hard).unwrap(), "cambiado");
     println!("enlaces: bien");
 }
 

@@ -1,7 +1,7 @@
 //! A disk that only exists in memory: what is written on it is lost when the machine is turned off.
 
 use super::disk::{Drive, Result, SECTOR};
-use super::fat;
+use super::volume::{Format, permission};
 use crate::memory::{PAGE_SIZE, frames, phys_to_virt};
 use alloc::vec::Vec;
 use comun::nt::Status;
@@ -33,8 +33,8 @@ impl Memory {
             .map_err(|_| Status::NO_MEMORY)?;
         pages.resize(count, BLANK);
         let mut memory = Self { pages };
-        let permission = fat::permission(memory.sectors() as u32);
-        memory.write(0, &[permission])?;
+        let first = permission(memory.sectors() as u32, Format::Ntfs);
+        memory.write(0, &[first])?;
         Ok(memory)
     }
 }
