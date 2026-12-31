@@ -267,6 +267,11 @@ drawn stays black. With `radeon-screen` it has a screen too (`amdgpu/pretend_scr
 runs both, and `cargo xtask build --tests` makes `windrost-test-radeon.iso` and `windrost-test-drm.iso`. It also does the sums that
 `amdgpu` does before changing the mode of a screen of a Ryzen 6000 (`amdgpu/pretend_modes.c`).
 
+The same check starts the whole `amdgpu` on a pretend chip (`amdgpu/pretend_chip.c`). The chip answers as the
+processors of a Ryzen 6000 do: it takes their firmware, follows the page tables, reads the queues, copies memory
+and interrupts. It neither draws nor decodes video, and it accepts any firmware and any value in most registers,
+so it finds mistakes of the layer below the driver, not those that only a real card shows.
+
 ### Comparing with Windows
 
 `compare` runs the same programs on windrost and on your Windows, and requires the same output and exit

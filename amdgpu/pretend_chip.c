@@ -49,6 +49,8 @@ static struct { u32 commands, messages, packets, copies, interrupts, lost; } cou
 #define HQD(number) REG(GC, 0, 0x1fab + (number))
 #define MANAGER_INTERRUPT REG(GC, 0, 0x1e55)
 #define SDMA(number) REG(SDMA0, 0, number)
+#define VIDEO(number) REG(VCN, 1, number)
+#define PHOTO(number) REG(VCN, 0, number)
 #define IH(number) REG(OSSSYS, 0, number)
 
 /* ---- Its memory ---- */
@@ -661,6 +663,222 @@ answer_lists(void)
 	}
 }
 
+/* ---- Its video ---- */
+
+/* Each one has its registers, and in them its place, its size, and how far it is written and read. */
+static const struct video {
+	u32 low, high, size, written, read, bell, source;
+} videos[] = {
+	{ VIDEO(0x432), VIDEO(0x433), VIDEO(0x2de), VIDEO(0x2e1), VIDEO(0x2e0), 0x310, 124 },
+	{ VIDEO(0xaa), VIDEO(0xab), VIDEO(0xac), VIDEO(0xae), VIDEO(0xad), 0x312, 119 },
+	{ VIDEO(0xaf), VIDEO(0xb0), VIDEO(0xb1), VIDEO(0xb3), VIDEO(0xb2), 0x313, 120 },
+	{ PHOTO(0x166), PHOTO(0x167), PHOTO(0x113), PHOTO(0x100), PHOTO(0x10a), 0x311, 153 },
+};
+
+/* The part that decodes: values for its own registers, and one of those gives the order. */
+static void
+decode(struct orders *orders)
+{
+	static u32 first, second, context, user, low, high;
+
+	while (orders->next < orders->end) {
+		u32 header = word(orders), value;
+
+		if (header >> 30 != 0)
+			continue;
+		count.packets++;
+		value = word(orders);
+		switch (header & 0xffff) {
+		case 0x10:
+			first = value;
+			break;
+		case 0x11:
+			second = value;
+			break;
+		case 0x27:
+			context = value;
+			break;
+		case 0x431:
+			user = value;
+			break;
+		case 0x3b4:
+			low = value;
+			break;
+		case 0x3b5:
+			high = value;
+			break;
+		case 0x25c:	/* The video itself. It only has to be there. */
+			(void)look(user, (u64)high << 32 | low);
+			break;
+		case 0xc01d:
+			registers[VIDEO(0x1d)] = value;
+			break;
+		case 0x0f:
+			if (!(value >> 31))
+				break;
+			if ((value >> 1 & 63) == 0)
+				put(0, (u64)second << 32 | first, context);
+			else if ((value >> 1 & 63) == 1)
+				interrupt(0x10, 124, 0);
+			else if ((value >> 1 & 63) == 4)
+				registers[first >> 2 & 0x1ffff] = second;
+			break;
+		}
+	}
+}
+
+/* The part that encodes. */
+static void
+encode(struct orders *orders, u32 source)
+{
+	while (orders->next < orders->end) {
+		u32 value, user;
+		u64 to;
+
+		count.packets++;
+		switch (word(orders)) {
+		case 0:
+		case 1:
+			break;
+		case 2:
+			user = word(orders);
+			to = address(orders);
+			(void)word(orders);
+			(void)look(user, to);
+			break;
+		case 3:
+			to = address(orders);
+			put(0, to, word(orders));
+			break;
+		case 4:
+			interrupt(0x10, source, 0);
+			break;
+		case 11:
+			value = word(orders) >> 2 & 0x1ffff;
+			registers[value] = word(orders);
+			break;
+		case 12:
+			orders->next += 3;
+			break;
+		default:
+			lost("order to encode", orders->user, orders->next);
+			return;
+		}
+	}
+}
+
+/* The part of the photos. */
+static void
+develop(struct orders *orders)
+{
+	static u32 data, low, high, user, more_low, more_high, outside;
+
+	while (orders->next < orders->end) {
+		u32 header = word(orders), value = word(orders);
+
+		count.packets++;
+		if (header >> 28 == 7)
+			interrupt(0x10, 153, 0);
+		if (header >> 28 != 0)
+			continue;
+		switch (header & 0x3ffff) {
+		case 0x401f:
+			registers[PHOTO(0x9f)] = value;
+			break;
+		case 0x402a:
+			data = value;
+			break;
+		case 0x40ea:
+			low = value;
+			break;
+		case 0x40eb:
+			high = value;
+			break;
+		case 0x4029:
+			if (value == 8)
+				put(0, (u64)high << 32 | low, data);
+			break;
+		case 0x40cf:
+			user = value & 15;
+			break;
+		case 0x40e8:
+			more_low = value;
+			break;
+		case 0x40e9:
+			more_high = value;
+			break;
+		case 0x4082: {
+			struct orders more = { user, (u64)more_high << 32 | more_low, value, 0, value };
+			/* One does not call another. */
+			if (value != 0 && orders->at != more.at)
+				develop(&more);
+			break;
+		}
+		case 0x1bfff:
+			outside = value;
+			break;
+		case 0x18000:
+			/* This one is a register of its own, for the interrupt. */
+			if (outside != 0x3fbc)
+				registers[outside >> 2 & 0x1ffff] = value;
+			break;
+		}
+	}
+}
+
+static void
+answer_video(void)
+{
+	static u32 done;
+	u32 power = registers[VIDEO(0)], state = 0;
+	int i;
+
+	/* Each piece is on or off as asked: 1 and 2 to ask, 0 and 2 to answer. */
+	for (i = 0; i < 32; i += 2)
+		state |= (power >> i & 3) == 2 ? 2U << i : 0;
+	registers[VIDEO(1)] = state;
+	registers[VIDEO(0x80)] |= 2;
+	registers[PHOTO(0x109)] |= 1;
+	/* It turns itself on and off, unless it is asked to pause that. */
+	state = registers[VIDEO(0x14)] & 4;
+	if (state)
+		registers[VIDEO(0x14)] |= 8;
+	registers[VIDEO(4)] = (registers[VIDEO(4)] & ~3U) | (state ? 2 : 1);
+	/* When it goes on after a pause, it remembers what it had already read. */
+	if (registers[videos[0].read] == 0 && registers[videos[0].written] == done)
+		registers[videos[0].read] = done;
+
+	for (i = 0; i < nitems(videos); i++) {
+		const struct video *video = &videos[i];
+		struct orders orders = {};
+		u32 rung;
+
+		orders.at = (u64)registers[video->high] << 32 | registers[video->low];
+		orders.words = i == 0 ? 1U << (registers[video->size] & 31) >> 2 : registers[video->size];
+		if (orders.at == 0 || orders.words == 0)
+			continue;
+		rung = atomic_swap_uint(&bells[video->bell], ~0U);
+		if (rung != ~0U)
+			registers[video->written] = rung;
+		orders.next = registers[video->read];
+		orders.end = registers[video->written];
+		if (orders.next == orders.end)
+			continue;
+		if (orders.end < orders.next)
+			orders.end += orders.words;
+		if (i == 0)
+			decode(&orders);
+		else if (i == 3)
+			develop(&orders);
+		else
+			encode(&orders, video->source);
+		wmb();
+		registers[video->read] = registers[video->written];
+		if (i == 0)
+			done = registers[video->read];
+	}
+}
+
 static void
 answer(void)
 {
@@ -672,6 +890,7 @@ answer(void)
 	answer_smu();
 	answer_lists();
 	answer_queues();
+	answer_video();
 	atomic_swap_uint(&busy, 0);
 }
 
@@ -700,7 +919,7 @@ write_blocks(u8 *binary)
 		{ SDMA0_HWID, 5, 2, 3, &SDMA0_BASE }, { MMHUB_HWID, 2, 4, 1, &MMHUB_BASE },
 		{ ATHUB_HWID, 2, 4, 1, &ATHUB_BASE }, { NBIF_HWID, 7, 5, 0, &NBIO_BASE },
 		{ MP0_HWID, 13, 0, 3, &MP0_BASE }, { MP1_HWID, 13, 0, 3, &MP1_BASE },
-		{ UVD_HWID, 2, 0, 3, &VCN_BASE }, { DF_HWID, 4, 1, 2, &DF_BASE },
+		{ UVD_HWID, 3, 1, 1, &VCN_BASE }, { DF_HWID, 4, 1, 2, &DF_BASE },
 		{ DMU_HWID, 3, 1, 3, &DCN_BASE }, { OSSSYS_HWID, 5, 2, 1, &OSSSYS_BASE },
 		{ SMUIO_HWID, 13, 0, 10, &SMUIO_BASE }, { THM_HWID, 13, 0, 3, &THM_BASE },
 		{ CLKA_HWID, 13, 0, 3, &CLK_BASE }, { UMC_HWID, 8, 7, 3, &UMC_BASE },
