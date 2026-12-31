@@ -63,7 +63,7 @@ All of these were taken inside windrost, running in a virtual machine.
 | | |
 |:---:|:---:|
 | ![arke file manager](docs/images/file-manager.png) | ![Task manager](docs/images/task-manager.png) |
-| **File manager.** [arke](docs/user-guide.md#file-manager), rendered with Direct3D on the CPU | **Task manager.** [taskman](https://github.com/aufkrawall/taskman), included with windrost |
+| **File manager.** [arke](docs/user-guide.md#file-manager), included with windrost and rendered with Direct3D on the CPU | **Task manager.** [taskman](https://github.com/aufkrawall/taskman), included with windrost |
 | ![Firewall](docs/images/firewall.png) | ![A confined console](docs/images/fewer-rights.png) |
 | **Firewall.** [Its rules](docs/user-guide.md#firewall), the open connections and what has been blocked, in English or Spanish | **Programs with fewer rights.** A console opened with [`runas`](docs/user-guide.md#programs-with-fewer-rights) can change neither Windows nor the firewall |
 | ![Settings](docs/images/settings.png) | ![Registry editor](docs/images/registry-editor.png) |
@@ -108,15 +108,14 @@ and a 4 GB disk. The disk is kept between runs, in `vm/disco.vhd`.
 The mouse goes in and out of the window of the virtual machine by itself, the screen takes the size of
 that window, and text and images are copied and pasted between Windows and windrost
 ([more](docs/user-guide.md#in-virtualbox)).
-Press the Windows key to open the Start menu. A simple file window (`explorer`) is included. You can
-install a complete file manager and shell from the terminal:
+Press the Windows key to open the Start menu. The file manager, arke, is included. You can install a
+complete shell from the terminal:
 
 ```
-gestor install arke       file manager
 gestor install brush      bash-compatible shell
 ```
 
-windrost asks before installing them, because programs open
+windrost asks before installing it, because programs open
 [without the rights of an administrator](docs/user-guide.md#user-account-control). For a command that needs
 them, put `sudo` in front.
 

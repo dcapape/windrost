@@ -70,8 +70,8 @@ English and Turkish.
 Files deleted from the desktop go to the Recycle Bin, whose icon is the first one on the desktop and
 shows whether it is empty. You can also drop icons on it.
 
-- **Double-click it** to see what it holds and restore it. It opens in arke if it is installed, and
-  otherwise in the windrost folder window.
+- **Double-click it** to see what it holds and restore it. It opens in arke or, if you have removed it, in
+  the windrost folder window.
 - **Right-click it** to empty it.
 
 > [!WARNING]
@@ -82,10 +82,12 @@ There are no window previews on the taskbar.
 
 ### File manager
 
-The pinned "files" icon opens [arke](compatibility.md#notes-on-specific-applications), which is not
-included. Install it with `gestor install arke`.
+The pinned "files" icon and the folders of the desktop open in
+[arke](compatibility.md#notes-on-specific-applications). It comes with windrost, as if `gestor` had
+installed it: `gestor update arke` updates it. If you remove it with `gestor remove arke`, a new ISO does
+not bring it back. To have it again, run `gestor install arke`.
 
-windrost includes a simpler one, `explorer`, without a folder tree or search:
+windrost also includes a simpler one, `explorer`, without a folder tree or search:
 
 ```
 explorer C:\folder                 open a folder

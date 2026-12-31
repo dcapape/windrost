@@ -116,6 +116,9 @@ pub const PLAYFORGE_FILES: [&str; 10] = [
     "shaders/vibrance.glsl",
     "shaders/vignette.glsl",
 ];
+/// And the file manager.
+const ARKE: &str = "https://github.com/Koimsurai/Arke";
+pub const ARKE_FILES: [&str; 3] = ["arke.exe", "THIRD_PARTY_LICENSES.md", "LICENSE"];
 /// And the web browser, from the copy with the changes for windrost, which builds it.
 const SANDERLING: &str = "https://github.com/dcapape/sanderling";
 pub const SANDERLING_FILES: [&str; 9] = [
@@ -514,12 +517,13 @@ fn pinned_files() -> impl Iterator<Item = (&'static str, &'static [&'static str]
     let rustyard: (_, &'static [_]) = ("rustyard", &RUSTYARD_FILES);
     let playforge: (_, &'static [_]) = ("playforge", &PLAYFORGE_FILES);
     let sanderling: (_, &'static [_]) = ("sanderling", &SANDERLING_FILES);
+    let arke: (_, &'static [_]) = ("arke", &ARKE_FILES);
     let desktop: (_, &'static [_]) = (DESKTOP_NAME, &DESKTOP_FILES);
     let settings: (_, &'static [_]) = (SETTINGS_NAME, &SETTINGS_FILES);
     let icons: (_, &'static [_]) = (ICONS_NAME, &ICONS_FILES);
     let firmware: (_, &'static [_]) = (FIRMWARE_NAME, &FIRMWARE_FILES);
     let programs = [
-        coreutils, notepad, tasks, pinget, rustyard, playforge, sanderling, desktop, settings,
+        coreutils, notepad, tasks, pinget, rustyard, playforge, sanderling, arke, desktop, settings,
     ];
     FONTS
         .into_iter()
@@ -810,6 +814,32 @@ fn sanderling_archive(version: &str) -> String {
     format!("sanderling-{version}-windows-x64.zip")
 }
 
+/// The file manager.
+pub struct Explorer {
+    /// As its author publishes it, which is how the manager writes it down.
+    pub tag: String,
+    /// In the order of `ARKE_FILES`.
+    pub files: [PathBuf; 3],
+    /// Where its code comes from, which the AGPL requires stating.
+    pub origin: String,
+    pub digest: String,
+}
+
+pub fn arke() -> Result<Explorer> {
+    let version = tool("arke")?.version;
+    let origin = format!(
+        "Arke {version}, unchanged. It is free software, under the AGPL, version 3 (LICENSE.txt). \
+         THIRD_PARTY_LICENSES.md has the licenses of what it contains.\r\n\
+         Its source code: {ARKE}/tree/v{version}\r\n"
+    );
+    Ok(Explorer {
+        tag: format!("v{version}"),
+        files: ARKE_FILES.map(|file| font_folder("arke").join(file)),
+        origin,
+        digest: digest("arke")?,
+    })
+}
+
 /// The SHA-256 of what a program was downloaded in, for whoever will update it inside windrost.
 fn digest(name: &str) -> Result<String> {
     fs::read_to_string(font_folder(name).join(DIGEST))
@@ -887,7 +917,7 @@ fn font_folder(name: &str) -> PathBuf {
 }
 
 /// Those that carry the SHA-256 of their download, and the file it is in.
-const WITH_DIGEST: [&str; 2] = ["playforge", "sanderling"];
+const WITH_DIGEST: [&str; 3] = ["playforge", "sanderling", "arke"];
 const DIGEST: &str = "digest.txt";
 
 /// A font is there if it has all its files and they are of that version.
@@ -1062,6 +1092,7 @@ fn latest(name: &str) -> Result<String> {
         "rustyard" => Ok(latest_release(RUSTYARD)?.trim_start_matches('v').into()),
         "playforge" => Ok(latest_release(PLAYFORGE)?.trim_start_matches('v').into()),
         "sanderling" => Ok(latest_release(SANDERLING)?.trim_start_matches('v').into()),
+        "arke" => Ok(latest_release(ARKE)?.trim_start_matches('v').into()),
         "mesa" | "lavapipe" => latest_release(MESA),
         VKD3D_NAME => Ok(latest_release(VKD3D)?.trim_start_matches('v').into()),
         "dxvk" => Ok(latest_release(DXVK)?.trim_start_matches('v').into()),
@@ -1557,6 +1588,19 @@ fn download(name: &str, version: &str) -> Result<PathBuf> {
             check_published(&archive, SANDERLING, &tag, &file)?;
             fs::write(folder.join(DIGEST), hash(&archive)?)?;
             extract_only(&archive, &folder, &SANDERLING_FILES)?;
+        }
+        "arke" => {
+            let tag = format!("v{version}");
+            let [published @ .., license] = &ARKE_FILES;
+            for file in published {
+                let path = folder.join(file);
+                save(&format!("{ARKE}/releases/download/{tag}/{file}"), &path)?;
+                check_published(&path, ARKE, &tag, file)?;
+            }
+            // The program itself is what is downloaded.
+            fs::write(folder.join(DIGEST), hash(&folder.join(ARKE_FILES[0]))?)?;
+            let url = format!("{RAW}/Koimsurai/Arke/{tag}/{license}");
+            save(&url, &folder.join(license))?;
         }
         "cousine" | "notosanssymbols" | "notosanssymbols2" => {
             for (_, files) in FONTS.iter().filter(|font| font.0 == name) {

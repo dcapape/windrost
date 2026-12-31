@@ -1210,6 +1210,7 @@ fn build_complete() -> Result<Build> {
     build.files.extend(separate()?);
     build.files.extend(playforge()?);
     build.files.extend(sanderling()?);
+    build.files.extend(arke()?);
     build.files.extend(desktop()?);
     build.files.extend(settings()?);
     build.files.extend(start_menu());
@@ -1431,7 +1432,6 @@ fn sanderling() -> Result<Vec<Installed>> {
         digest,
     } = components::sanderling()?;
     let folder = format!(r"{GESTOR}\sanderling");
-    let program = format!(r"{folder}\sanderling.exe");
     let file = |destination: String, data| Installed { destination, data };
     let mut all = Vec::new();
     for (name, path) in components::SANDERLING_FILES.iter().zip(&files) {
@@ -1441,32 +1441,71 @@ fn sanderling() -> Result<Vec<Installed>> {
         let name = name.replace('/', "\\");
         all.push(file(format!(r"{folder}\{name}"), read(path)?));
     }
+    let record = format!(
+        "version={tag}\r\narchivo={archive}\r\nsha256={digest}\r\nprograma=sanderling.exe\r\n\
+         origen=https://github.com/dcapape/sanderling\r\nlicencia=MIT\r\n"
+    );
+    all.extend(as_gestor("sanderling", "Sanderling", record)?);
+    Ok(all)
+}
+
+/// The file manager, also as `gestor` would leave it. The desktop opens folders with it, and with
+/// `explorer` if the user removes it. It takes up 65 MB.
+fn arke() -> Result<Vec<Installed>> {
+    let components::Explorer {
+        tag,
+        files,
+        origin,
+        digest,
+    } = components::arke()?;
+    let folder = format!(r"{GESTOR}\arke");
+    let file = |name: &str, data| Installed {
+        destination: format!(r"{folder}\{name}"),
+        data,
+    };
+    let mut all = Vec::new();
+    for (name, path) in components::ARKE_FILES.iter().zip(&files) {
+        if !path.exists() {
+            return Err("missing arke: run «cargo xtask components prepare»".into());
+        }
+        let name = if *name == "LICENSE" {
+            "LICENSE.txt"
+        } else {
+            name
+        };
+        all.push(file(name, read(path)?));
+    }
+    all.push(file("ORIGEN.txt", origin.into_bytes()));
+    let record = format!(
+        "version={tag}\r\narchivo=arke.exe\r\nsha256={digest}\r\nprograma=arke.exe\r\n\
+         origen=https://github.com/Koimsurai/Arke\r\nlicencia=AGPL-3.0-only\r\n"
+    );
+    all.extend(as_gestor("arke", "Arke", record)?);
+    Ok(all)
+}
+
+/// What `gestor` adds to the files of an app with windows: its command, its shortcut and its record.
+fn as_gestor(id: &str, title: &str, record: String) -> Result<[Installed; 3]> {
+    let program = format!(r"{GESTOR}\{id}\{id}.exe");
     let target = shortcut::Target {
         program: program.clone(),
         argument: None,
     };
     let launcher = read(&programs_dir().join("lanzador.exe"))?;
-    let record = format!(
-        "version={tag}\r\narchivo={archive}\r\nsha256={digest}\r\nprograma=sanderling.exe\r\n\
-         origen=https://github.com/dcapape/sanderling\r\nlicencia=MIT\r\n"
-    );
-    all.extend([
+    let file = |destination: String, data| Installed { destination, data };
+    Ok([
         file(
-            format!(r"{GESTOR}\bin\sanderling.exe"),
+            format!(r"{GESTOR}\bin\{id}.exe"),
             shortcut::create(&launcher, &target),
         ),
-        file(
-            format!(r"{START_MENU}\Sanderling.lnk"),
-            link::create(&program),
-        ),
+        file(format!(r"{START_MENU}\{title}.lnk"), link::create(&program)),
         // The last one: without it, it has not been put whole.
-        file(format!(r"{folder}\gestor.txt"), record.into_bytes()),
-    ]);
-    Ok(all)
+        file(format!(r"{GESTOR}\{id}\gestor.txt"), record.into_bytes()),
+    ])
 }
 
-/// What the Start menu shows of the programs that come with windrost, besides the media player and the
-/// web browser. The names are those that the desktop gives them, so that they do not appear twice.
+/// What the Start menu shows of the programs that come with windrost, besides the media player, the
+/// web browser and the file manager. The names are those that the desktop gives them, so that they do not appear twice.
 const START_PROGRAMS: [(&str, &str); 8] = [
     ("Archivos", r"C:\Windows\explorer.exe"),
     ("Terminal", r"C:\Windows\System32\consola.exe"),
