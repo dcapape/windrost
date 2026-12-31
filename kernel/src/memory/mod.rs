@@ -29,6 +29,8 @@ pub const DISPLAY_BASE: u64 = SOUND_BASE + (1 << 30);
 pub const USB_BASE: u64 = DISPLAY_BASE + (1 << 36);
 /// The registers of the rest of the devices.
 pub const DEVICES_BASE: u64 = USB_BASE + (1 << 30);
+/// What the graphics driver maps for itself (see `driver`).
+pub const DRIVER_BASE: u64 = 0xFFFF_E800_0000_0000;
 /// For the paging tests.
 pub const SCRATCH_BASE: u64 = 0xFFFF_F000_0000_0000;
 
@@ -50,6 +52,6 @@ pub unsafe fn init() {
     PHYSICAL_OFFSET.store(offset, Ordering::Relaxed);
     // SAFETY: the Limine map describes the memory that nobody uses.
     unsafe { frames::init() };
-    paging::init(&[HEAP_BASE, STACKS_BASE, APIC_BASE, SCRATCH_BASE])
+    paging::init(&[HEAP_BASE, STACKS_BASE, APIC_BASE, DRIVER_BASE, SCRATCH_BASE])
         .expect("sin memoria para las tablas de páginas");
 }

@@ -50,6 +50,7 @@ pub fn run(command: &str) {
         crate::touchpad::tests::COMMAND => {
             run_all(&[("panel táctil", crate::touchpad::tests::pointer)]);
         }
+        crate::driver::TEST => run_all(&[("controlador de la Radeon", crate::driver::test)]),
         "prueba=corte" => power_cuts(),
         "prueba=esfuerzo" => run_all(&stress::TESTS),
         "prueba=rendimiento" => crate::benchmark::run(),

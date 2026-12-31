@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 
 const SIZE: u64 = 32 * 1024;
 const GUARD: u64 = 32 * 1024;
-const STRIDE: u64 = GUARD + SIZE;
+pub const STRIDE: u64 = GUARD + SIZE;
 const REGION: u64 = 1 << 39;
 
 struct Slots {

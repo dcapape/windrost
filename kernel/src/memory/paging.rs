@@ -199,6 +199,20 @@ pub unsafe fn unmap(root: u64, virt: u64) -> Option<u64> {
     Some(phys)
 }
 
+/// Removes the pages in a range, whose frames are not freed.
+///
+/// # Safety
+/// Nobody may still be using that memory.
+pub unsafe fn unmap_all(root: u64, range: Range<u64>) {
+    let mut any = false;
+    for page in range.clone().step_by(PAGE_SIZE as usize) {
+        any |= remove(root, page).is_some();
+    }
+    if any {
+        processor::forget(root, range);
+    }
+}
+
 /// Like `unmap`, but it returns the whole entry, and some processor may still remember the page:
 /// its frame cannot be touched until `processor::forget` is called.
 fn remove(root: u64, virt: u64) -> Option<u64> {

@@ -260,6 +260,13 @@ pub fn tables_with_code() -> impl Iterator<Item = &'static [u8]> {
         .map(|table| table.0)
 }
 
+/// A table, whole, if the computer has it.
+pub fn table(signature: &[u8; 4]) -> Option<&'static [u8]> {
+    let (root, size) = root()?;
+    let table = root.children(size).find(|table| table.is(signature))?;
+    Some(table.0)
+}
+
 /// The table that describes the fixed hardware: `FADT`.
 fn hardware() -> Option<Table> {
     let (root, size) = root()?;

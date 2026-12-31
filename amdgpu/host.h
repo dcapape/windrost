@@ -1,0 +1,86 @@
+/*
+ * What goes between the kernel of mi-os and the graphics driver, which is a separate file. The
+ * same is in kernel/src/driver.rs: change both, and the version.
+ */
+#ifndef MIOS_HOST_H
+#define MIOS_HOST_H
+
+#define HOST_VERSION 1
+
+#define HOST_WRITE 1
+#define HOST_NO_CACHE 2
+#define HOST_WRITE_COMBINING 4
+
+#define HOST_FOREVER (~0ULL)
+#define HOST_NOTHING (~0ULL)
+
+struct host {
+	unsigned long long version;
+	/* Where all the memory of the computer is mapped, and where it ends. */
+	unsigned long long direct;
+	unsigned long long memory_end;
+	/* The table of ACPI with the BIOS of the card, if there is one. */
+	const void *vfct;
+	/* The memory of the screen, which must stay as it is. */
+	unsigned long long screen, screen_size;
+
+	void (*print)(const char *, unsigned long);
+	void (*panic)(const char *, unsigned long) __attribute__((noreturn));
+
+	/* Filled with zeros, and aligned to 16. Null if there is none left. */
+	void *(*allocate)(unsigned long);
+	void (*free)(void *, unsigned long);
+	/* Pages in a row, all of them below the limit. HOST_NOTHING if there are none. */
+	unsigned long long (*frames)(unsigned long, unsigned long long);
+	void (*free_frames)(unsigned long long, unsigned long);
+	/* Addresses with nothing behind them. */
+	unsigned long long (*reserve)(unsigned long);
+	void (*release)(unsigned long long, unsigned long);
+	int (*map)(unsigned long long, unsigned long long, unsigned int);
+	void (*unmap)(unsigned long long, unsigned long);
+	unsigned long long (*translate)(unsigned long long);
+
+	/* Nanoseconds since the start, and since 1970. */
+	unsigned long long (*uptime)(void);
+	unsigned long long (*date)(void);
+
+	unsigned long long (*thread)(void);
+	unsigned int (*processor)(void);
+	/* To be called while waiting with interrupts disabled. */
+	void (*serve)(void);
+	/* Until it is no longer asleep, or until those milliseconds since the start have passed. */
+	void (*sleep)(const volatile int *, unsigned long long);
+	void (*wake)(const volatile int *);
+	int (*spawn)(void (*)(void *), void *);
+	void (*exit)(void) __attribute__((noreturn));
+	void (*yield)(void);
+
+	unsigned int (*pci_read)(unsigned int, unsigned int);
+	void (*pci_write)(unsigned int, unsigned int, unsigned int);
+	/* The function is called with interrupts disabled. Zero if it cannot be. */
+	int (*listen)(unsigned int, void (*)(void *), void *);
+
+	/* From and to the memory of the program that has called. Zero if it cannot be. */
+	int (*copy_in)(void *, const void *, unsigned long);
+	int (*copy_out)(void *, const void *, unsigned long);
+
+	void (*random)(void *, unsigned long);
+	/* The size of the file, or zero. It is only copied if it fits. */
+	unsigned long (*firmware)(const char *, void *, unsigned long);
+};
+
+struct driver {
+	unsigned long long version;
+	/* Before anything else. */
+	int (*start)(const struct host *);
+	/* A hundred times per second, in the interrupt of the clock. */
+	void (*tick)(void);
+	/* Checks the layer without any card. Zero if everything is right. */
+	int (*test)(void);
+	/* Whether it knows the card with that maker and model. */
+	int (*knows)(unsigned int);
+	/* Starts the card in that place of PCI. Zero if it works. */
+	int (*attach)(unsigned int);
+};
+
+#endif

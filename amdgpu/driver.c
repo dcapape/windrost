@@ -1,0 +1,410 @@
+/*
+ * The door of the graphics driver: how it is started, and how it is checked without a card.
+ */
+#include <sys/param.h>
+#include <sys/systm.h>
+#include <sys/kernel.h>
+#include <sys/device.h>
+#include <sys/malloc.h>
+#include <sys/proc.h>
+#include <machine/bus.h>
+#include <dev/acpi/acpireg.h>
+#include <dev/acpi/acpivar.h>
+#include <dev/acpi/amltypes.h>
+#include <dev/acpi/dsdt.h>
+#include <dev/pci/pcireg.h>
+#include <dev/pci/pcivar.h>
+
+#include <linux/completion.h>
+#include <linux/highmem.h>
+#include <linux/delay.h>
+#include <linux/dma-fence.h>
+#include <linux/dma-resv.h>
+#include <linux/dma-mapping.h>
+#include <linux/slab.h>
+#include <linux/vmalloc.h>
+#include <linux/wait.h>
+#include <linux/workqueue.h>
+#include <linux/xarray.h>
+#include <drm/drm_device.h>
+#include <drm/drm_drv.h>
+#include <drm/drm_mm.h>
+#include <drm/gpu_scheduler.h>
+
+#include "host.h"
+
+extern const struct cfattach amdgpu_ca, drm_ca;
+extern struct cfdriver drm_cd;
+extern int amdgpu_dc;
+extern int amdgpu_fatal_error;
+
+void drm_linux_init(void);
+int port_start(const struct host *);
+int port_enter(const char *);
+void port_leave(void);
+void port_tick(void);
+
+int amdgpu_probe(struct device *, void *, void *);
+
+/* ---- The devices, which in OpenBSD are given out by `config` ---- */
+
+static struct pci_softc bus;
+static pcitag_t place_of_card;
+extern const struct host *host;
+
+/*
+ * Of ACPI, only the table where the firmware leaves the BIOS of the card: in the integrated ones it is
+ * nowhere else. Its methods are not run.
+ */
+struct acpi_softc *acpi_softc;
+
+static void
+start_acpi(void)
+{
+	static struct acpi_softc softc;
+	static struct acpi_fadt fadt;
+	static struct acpi_q entry;
+
+	softc.sc_fadt = &fadt;
+	SIMPLEQ_INIT(&softc.sc_tables);
+	if (host->vfct != NULL) {
+		entry.q_table = (void *)host->vfct;
+		SIMPLEQ_INSERT_TAIL(&softc.sc_tables, &entry, q_next);
+	}
+	acpi_softc = &softc;
+}
+
+struct aml_node *acpi_find_pci(pci_chipset_tag_t pc, pcitag_t tag) { return NULL; }
+struct aml_node *aml_searchname(struct aml_node *node, const void *name) { return NULL; }
+const char *aml_nodename(struct aml_node *node) { return ""; }
+void aml_freevalue(struct aml_value *value) {}
+void aml_register_notify(struct aml_node *node, const char *name,
+    int (*function)(struct aml_node *, int, void *), void *argument, int flags) {}
+
+int
+aml_evalnode(struct acpi_softc *sc, struct aml_node *node, int count, struct aml_value *arguments,
+    struct aml_value *result)
+{
+	return -1;
+}
+
+/* The only thing that hangs from the driver here is `drm`. */
+struct device *
+config_found_sm(struct device *parent, void *aux, cfprint_t print, cfmatch_t match)
+{
+	static struct cfdata data;
+	struct device *device = malloc(drm_ca.ca_devsize, M_DEVBUF, M_WAITOK | M_ZERO);
+
+	data.cf_attach = &drm_ca;
+	data.cf_driver = &drm_cd;
+	strlcpy(device->dv_xname, "drm0", sizeof(device->dv_xname));
+	device->dv_parent = parent;
+	device->dv_cfdata = &data;
+	(*drm_ca.ca_attach)(parent, device, aux);
+	return device;
+}
+
+/*
+ * How much of the beginning of the memory of the card is not to be touched, because the screen of the
+ * bootloader is there.
+ */
+psize_t
+efifb_stolen(void)
+{
+	bus_addr_t base;
+	bus_size_t size;
+	pcireg_t type = pci_mapreg_type(NULL, place_of_card, PCI_MAPREG_START);
+
+	if (pci_mapreg_info(NULL, place_of_card, PCI_MAPREG_START, type, &base, &size, NULL) ||
+	    host->screen < base || host->screen >= base + size)
+		return 0;
+	return round_page(host->screen - base + host->screen_size);
+}
+
+static void
+describe(struct pci_attach_args *pa, pcitag_t tag)
+{
+	int number, device, function;
+
+	pci_decompose_tag(NULL, tag, &number, &device, &function);
+	memset(pa, 0, sizeof(*pa));
+	pa->pa_iot = X86_BUS_SPACE_IO;
+	pa->pa_memt = X86_BUS_SPACE_MEM;
+	pa->pa_dmat = &pci_bus_dma_tag;
+	pa->pa_flags = PCI_FLAGS_IO_ENABLED | PCI_FLAGS_MEM_ENABLED | PCI_FLAGS_MSI_ENABLED;
+	pa->pa_bus = number;
+	pa->pa_device = device;
+	pa->pa_function = function;
+	pa->pa_tag = tag;
+	pa->pa_id = pci_conf_read(NULL, tag, PCI_ID_REG);
+	pa->pa_class = pci_conf_read(NULL, tag, PCI_CLASS_REG);
+}
+
+static int
+knows(unsigned int id)
+{
+	struct pci_attach_args pa = { .pa_id = id };
+
+	return amdgpu_probe(NULL, NULL, &pa) != 0;
+}
+
+static struct device *card;
+
+static int
+attach(unsigned int place)
+{
+	struct pci_attach_args pa;
+
+	if (card != NULL || !port_enter("amdgpu"))
+		return EBUSY;
+	describe(&pa, place);
+	start_acpi();
+	place_of_card = place;
+	bus.sc_memt = pa.pa_memt;
+	bus.sc_iot = pa.pa_iot;
+	bus.sc_dmat = pa.pa_dmat;
+	bus.sc_bus = pa.pa_bus;
+	strlcpy(bus.sc_dev.dv_xname, "pci0", sizeof(bus.sc_dev.dv_xname));
+	LIST_INIT(&bus.sc_devs);
+
+	/* The screen stays as the bootloader leaves it: only drawing. */
+	amdgpu_dc = 0;
+
+	card = malloc(amdgpu_ca.ca_devsize, M_DEVBUF, M_WAITOK | M_ZERO);
+	strlcpy(card->dv_xname, "amdgpu0", sizeof(card->dv_xname));
+	card->dv_parent = &bus.sc_dev;
+	(*amdgpu_ca.ca_attach)(&bus.sc_dev, card, &pa);
+	port_leave();
+	return amdgpu_fatal_error ? EIO : 0;
+}
+
+/* ---- The check ---- */
+
+#define CHECK(what) do {						\
+	if (!(what)) {							\
+		printf("driver: failed at %d: %s\n", __LINE__, #what);	\
+		return 1;						\
+	}								\
+} while (0)
+
+struct job {
+	struct work_struct work;
+	struct delayed_work later;
+	struct completion done;
+	atomic_t count;
+};
+
+static void
+work_once(struct work_struct *work)
+{
+	struct job *job = container_of(work, struct job, work);
+	if (atomic_inc_return(&job->count) == 100)
+		complete(&job->done);
+}
+
+static void
+work_later(struct work_struct *work)
+{
+	complete(&container_of(work, struct job, later.work)->done);
+}
+
+static int
+check_memory(void)
+{
+	struct vm_page *page, *several[64];
+	char *memory, *view;
+	dma_addr_t address;
+	int i;
+
+	memory = kzalloc(100, GFP_KERNEL);
+	CHECK(memory != NULL && memory[0] == 0 && memory[99] == 0);
+	memset(memory, 1, 100);
+	kfree(memory);
+
+	memory = vmalloc(300000);
+	CHECK(memory != NULL && ((vaddr_t)memory & PAGE_MASK) == 0);
+	memset(memory, 2, 300000);
+	vfree(memory);
+
+	page = alloc_pages(GFP_KERNEL | __GFP_ZERO | __GFP_DMA32, 3);
+	CHECK(page != NULL && page_to_phys(page) + 8 * PAGE_SIZE <= 1UL << 32);
+	CHECK(page_to_phys(&page[7]) == page_to_phys(page) + 7 * PAGE_SIZE);
+	CHECK(PHYS_TO_VM_PAGE(page_to_phys(page) + 5) == page);
+	__free_pages(page, 3);
+	CHECK(PHYS_TO_VM_PAGE(page_to_phys(page)) == NULL);
+
+	for (i = 0; i < nitems(several); i++) {
+		several[i] = alloc_page(GFP_KERNEL);
+		CHECK(several[i] != NULL);
+	}
+	view = vmap(several, nitems(several), 0, PAGE_KERNEL);
+	CHECK(view != NULL);
+	for (i = 0; i < nitems(several); i++) {
+		view[i * PAGE_SIZE + 7] = i;
+		CHECK(((char *)kmap(several[i]))[7] == i);
+	}
+	vunmap(view, nitems(several) * PAGE_SIZE);
+	for (i = 0; i < nitems(several); i++)
+		__free_page(several[i]);
+	(void)address;
+	return 0;
+}
+
+static int
+check_time(void)
+{
+	struct job job;
+	u64 before;
+	int i;
+
+	init_completion(&job.done);
+	atomic_set(&job.count, 0);
+	INIT_WORK(&job.work, work_once);
+	INIT_DELAYED_WORK(&job.later, work_later);
+
+	for (i = 0; i < 100; i++) {
+		schedule_work(&job.work);
+		flush_work(&job.work);
+	}
+	CHECK(wait_for_completion_timeout(&job.done, HZ) != 0);
+	CHECK(atomic_read(&job.count) == 100);
+
+	before = ktime_get_ns();
+	reinit_completion(&job.done);
+	schedule_delayed_work(&job.later, msecs_to_jiffies(50));
+	CHECK(wait_for_completion_timeout(&job.done, HZ) != 0);
+	CHECK(ktime_get_ns() - before >= 40 * NSEC_PER_MSEC);
+
+	/* And one that nobody finishes. */
+	reinit_completion(&job.done);
+	before = ktime_get_ns();
+	CHECK(wait_for_completion_timeout(&job.done, msecs_to_jiffies(30)) == 0);
+	before = ktime_get_ns() - before;
+	CHECK(before >= 20 * NSEC_PER_MSEC && before < 2 * NSEC_PER_SEC);
+
+	schedule_delayed_work(&job.later, HZ * 60);
+	CHECK(cancel_delayed_work_sync(&job.later));
+
+	before = ktime_get_ns();
+	udelay(200);
+	before = ktime_get_ns() - before;
+	CHECK(before >= 200000 && before < 100 * NSEC_PER_MSEC);
+	return 0;
+}
+
+/* A card that finishes each job a while after getting it. */
+struct pretend_job {
+	struct drm_sched_job base;
+	struct dma_fence fence;
+	struct delayed_work finish;
+};
+static struct mutex pretend_lock = MUTEX_INITIALIZER(IPL_TTY);
+static atomic_t pretend_ran, pretend_freed;
+
+static const char *pretend_name(struct dma_fence *fence) { return "pretend"; }
+static const struct dma_fence_ops pretend_fence = {
+	.get_driver_name = pretend_name,
+	.get_timeline_name = pretend_name,
+};
+
+static void
+pretend_finish(struct work_struct *work)
+{
+	struct pretend_job *job = container_of(work, struct pretend_job, finish.work);
+	dma_fence_signal(&job->fence);
+	dma_fence_put(&job->fence);
+}
+
+static struct dma_fence *
+pretend_run(struct drm_sched_job *base)
+{
+	struct pretend_job *job = container_of(base, struct pretend_job, base);
+
+	dma_fence_init(&job->fence, &pretend_fence, &pretend_lock, 77, atomic_inc_return(&pretend_ran));
+	dma_fence_get(&job->fence);
+	INIT_DELAYED_WORK(&job->finish, pretend_finish);
+	schedule_delayed_work(&job->finish, 1);
+	return &job->fence;
+}
+
+static void
+pretend_free(struct drm_sched_job *base)
+{
+	drm_sched_job_cleanup(base);
+	atomic_inc(&pretend_freed);
+}
+
+static enum drm_gpu_sched_stat
+pretend_late(struct drm_sched_job *base)
+{
+	printf("driver: a pretend job did not finish\n");
+	return DRM_GPU_SCHED_STAT_RESET;
+}
+
+static const struct drm_sched_backend_ops pretend_ops = {
+	.run_job = pretend_run,
+	.free_job = pretend_free,
+	.timedout_job = pretend_late,
+};
+
+int drm_sched_fence_slab_init(void);
+
+static int
+check_scheduler(void)
+{
+	static struct drm_gpu_scheduler scheduler;
+	static struct drm_sched_entity entity;
+	static struct pretend_job jobs[32];
+	struct drm_gpu_scheduler *list[] = { &scheduler };
+	const struct drm_sched_init_args args = {
+		.ops = &pretend_ops,
+		.num_rqs = DRM_SCHED_PRIORITY_COUNT,
+		.credit_limit = 4,
+		.timeout = 5 * HZ,
+		.name = "pretend",
+	};
+	struct dma_fence *last = NULL;
+	int i;
+
+	(void)drm_sched_fence_slab_init();
+	CHECK(drm_sched_init(&scheduler, &args) == 0);
+	CHECK(drm_sched_entity_init(&entity, DRM_SCHED_PRIORITY_NORMAL, list, 1, NULL) == 0);
+	for (i = 0; i < nitems(jobs); i++) {
+		CHECK(drm_sched_job_init(&jobs[i].base, &entity, 1, NULL, 1) == 0);
+		drm_sched_job_arm(&jobs[i].base);
+		dma_fence_put(last);
+		last = dma_fence_get(&jobs[i].base.s_fence->finished);
+		drm_sched_entity_push_job(&jobs[i].base);
+	}
+	CHECK(dma_fence_wait_timeout(last, false, 10 * HZ) > 0);
+	dma_fence_put(last);
+	CHECK(atomic_read(&pretend_ran) == nitems(jobs));
+	for (i = 0; i < 100 && atomic_read(&pretend_freed) != nitems(jobs); i++)
+		tsleep_nsec(&jobs, PWAIT, "jobs", MSEC_TO_NSEC(10));
+	CHECK(atomic_read(&pretend_freed) == nitems(jobs));
+	return 0;
+}
+
+static int
+test(void)
+{
+	int failed;
+
+	if (!port_enter("test"))
+		return EBUSY;
+	/* The queues of Linux, which the first card creates. */
+	if (system_wq == NULL)
+		drm_linux_init();
+	failed = check_memory() || check_time() || check_scheduler();
+	port_leave();
+	return failed;
+}
+
+__attribute__((used)) const struct driver mios_driver = {
+	.version = HOST_VERSION,
+	.start = port_start,
+	.tick = port_tick,
+	.test = test,
+	.knows = knows,
+	.attach = attach,
+};

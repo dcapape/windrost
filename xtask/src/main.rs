@@ -1190,6 +1190,26 @@ fn icon_font() -> Result<[Installed; 2]> {
     ])
 }
 
+/// The driver of the Radeon, if it has been built (see `amdgpu/build.py`), and its licences.
+fn radeon() -> Result<Vec<Installed>> {
+    const MAKER: &str = "amdgpu";
+    let folder = root().join("third_party/amdgpu");
+    let Ok(data) = fs::read(folder.join("amdgpu.elf")) else {
+        return Ok(Vec::new());
+    };
+    let compressed = miniz_oxide::deflate::compress_to_vec(&data, 6);
+    Ok(vec![
+        Installed {
+            destination: ::firmware::path(MAKER, "amdgpu.elf"),
+            data: ::firmware::wrap(&data, &compressed),
+        },
+        Installed {
+            destination: format!(r"{}\{MAKER}\DRIVER.txt", ::firmware::FOLDER),
+            data: read(&folder.join("LICENSE.txt"))?,
+        },
+    ])
+}
+
 fn programs_dir() -> PathBuf {
     root().join("target").join(WINDOWS).join(profile())
 }
@@ -1198,6 +1218,8 @@ fn build_all() -> Result<Build> {
     thread::scope(|s| {
         let kernel = s.spawn(build_kernel);
         let files = build_programs()?;
+        let mut files = files;
+        files.extend(radeon()?);
         let kernel = kernel.join().map_err(|_| "the kernel does not build")??;
         Ok(Build { files, kernel })
     })
@@ -1648,7 +1670,7 @@ fn build_in_memory() -> Result<PathBuf> {
 /// the virtio of QEMU, with Venus.
 fn build_tests() -> Result {
     let mut build = build_all()?;
-    for name in ["nucleo", "usuario", "disco", "concentradores"] {
+    for name in ["nucleo", "usuario", "disco", "concentradores", "radeon"] {
         let iso = root().join(format!("target/mi-os-test-{name}.iso"));
         write_iso(&iso, &build, &format!("prueba={name}"))?;
         println!("{}", iso.display());
@@ -1921,7 +1943,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 143] = [
+const SCENARIOS: [Scenario; 144] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -4123,6 +4145,16 @@ const SCENARIOS: [Scenario; 143] = [
         firmware: Firmware::Bios,
         command_line: "prueba=usb",
         disk: false,
+        network: false,
+        keys: &[],
+        expected: &["[ok] pruebas completadas"],
+    },
+    // Only the layer of `amdgpu/`: no virtual machine has that card.
+    Scenario {
+        name: "radeon-layer",
+        firmware: Firmware::Bios,
+        command_line: "prueba=radeon",
+        disk: true,
         network: false,
         keys: &[],
         expected: &["[ok] pruebas completadas"],

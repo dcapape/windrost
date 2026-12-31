@@ -10,6 +10,7 @@ mod console;
 mod desktop;
 mod device;
 mod display;
+mod driver;
 mod exception;
 mod firmware;
 mod fs;
@@ -162,6 +163,7 @@ extern "C" fn kmain() -> ! {
         Ok(false) => println!("GPU: no hay"),
         Err(_) => println!("GPU: no hay memoria"),
     }
+    driver::init();
     report::step("sonido");
     match sound::init() {
         Ok(Some(name)) => println!("Sonido: {name}"),

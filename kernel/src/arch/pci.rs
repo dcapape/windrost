@@ -13,6 +13,9 @@ const COMMAND_BUS_MASTER: u32 = 1 << 2;
 const COMMAND_SILENT: u32 = 1 << 10;
 const FIRST_BAR: u8 = 0x10;
 
+/// Of the address: that something is being asked for.
+const ENABLED: u32 = 1 << 31;
+
 /// The two ports are always used together.
 static PORTS: SpinLock<()> = SpinLock::new(());
 
@@ -30,9 +33,20 @@ impl Device {
         }
     }
 
-    fn write(self, register: u8, value: u32) {
+    /// As it is known outside of the kernel: bus, device and function, from bit 8 on.
+    pub fn number(self) -> u32 {
+        self.0 & !ENABLED
+    }
+
+    /// The opposite of `number`.
+    pub fn from_number(number: u32) -> Self {
+        Self(number & 0x00FF_FF00 | ENABLED)
+    }
+
+    pub fn write(self, register: u8, value: u32) {
         let _lock = PORTS.lock();
-        // SAFETY: only the functions below use it, for what they say.
+        // SAFETY: only the functions below use it, for what they say, and the graphics driver, with
+        // its card.
         unsafe {
             outl(ADDRESS, self.0 | register as u32);
             outl(DATA, value);
@@ -201,7 +215,7 @@ pub fn devices() -> impl Iterator<Item = Device> {
     const MULTIPLE_FUNCTIONS: u32 = 1 << 23;
     let present = |device: &Device| device.id().0 != 0xFFFF;
     (0..256u32 * 32)
-        .map(|index| Device(1 << 31 | index << 11))
+        .map(|index| Device(ENABLED | index << 11))
         .filter(present)
         .flat_map(move |device| {
             let multiple = device.read(HEADER_TYPE) & MULTIPLE_FUNCTIONS != 0;

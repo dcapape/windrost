@@ -8,7 +8,7 @@
 
 use super::{apic, cpu, gdt, lines, messages, pic, processor};
 use crate::memory::user::{AddressSpace, Touch};
-use crate::{console, exception, fs, input, println, scheduler, stack};
+use crate::{console, driver, exception, fs, input, println, scheduler, stack};
 use comun::nt::{ExceptionRecord, Status};
 use core::arch::{asm, naked_asm};
 use core::mem::size_of;
@@ -260,6 +260,7 @@ extern "C" fn dispatch(frame: *mut TrapFrame) -> *mut TrapFrame {
             // Devices are the first one's business.
             if processor::index() == 0 {
                 input::poll();
+                driver::tick();
             }
             apic::end_of_interrupt();
             scheduler::switch(frame)
