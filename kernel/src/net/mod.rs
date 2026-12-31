@@ -31,6 +31,7 @@ use crate::process::{Process, UserThread};
 use crate::scheduler::{self, WaitFor, ticks};
 use crate::sync::Mutex;
 use crate::time;
+use crate::trace::system::{self, kind};
 pub use afd::Afd;
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
@@ -483,12 +484,21 @@ impl Stack {
             self.long_dhcp.tick(&mut self.link);
         }
         news |= self.look_at_addresses();
-        for entry in self.sockets.values_mut() {
+        for (&id, entry) in &mut self.sockets {
             entry.start(&mut self.link);
+            let owner = entry.owner;
             if let Kind::Tcp(tcp) = &mut entry.kind {
                 let before = tcp.is_open();
+                let retries = tcp.retries();
                 tcp.tick(&mut self.link);
                 news |= tcp.is_open() != before;
+                if tcp.retries() > retries {
+                    tell(id, owner, tcp, kind::RETRANSMIT, 0);
+                }
+                if !tcp.is_told && tcp.is_open() == Ok(true) {
+                    tcp.is_told = true;
+                    tell(id, owner, tcp, kind::CONNECT, 0);
+                }
             }
         }
         for incoming in &mut self.incoming {
@@ -902,9 +912,11 @@ impl Stack {
 
     /// Puts a connection that has arrived into a socket.
     fn give(&mut self, at: usize, to: u64) -> Endpoint {
-        let Incoming { tcp, .. } = self.incoming.remove(at);
+        let Incoming { mut tcp, .. } = self.incoming.remove(at);
         let (local, peer) = (tcp.local(), tcp.peer());
         let entry = self.entry(to).0;
+        tcp.is_told = true;
+        tell(to, entry.owner, &tcp, kind::ACCEPT, 0);
         entry.port = local.port();
         entry.address = local.ip();
         entry.is_accepted = true;
@@ -1077,12 +1089,19 @@ impl Stack {
                 Class::Datagrams => self.link.send_udp(port, to, way, data),
                 Class::Raw(protocol) => self.send_raw(id, protocol, to.ip(), data)?,
             }
+            if class == Class::Datagrams {
+                self.tell_datagram(id, to, kind::SEND, data.len());
+            }
             return Ok(Some(data.len()));
         }
         let (entry, link) = self.entry(id);
         match &mut entry.kind {
             Kind::Tcp(tcp) if tcp.can_send() => {
+                let sequence = tcp.sequences()[0];
                 let count = tcp.write(link, data)?;
+                if count > 0 {
+                    tell_part(id, entry.owner, tcp, kind::SEND, count, sequence);
+                }
                 Ok((count > 0 || data.is_empty()).then_some(count))
             }
             Kind::Waiting(_) | Kind::Tcp(_) => Ok(None),
@@ -1096,7 +1115,11 @@ impl Stack {
             Kind::Idle | Kind::Listening(_) => Err(Status::CONNECTION_INVALID),
             Kind::Waiting(_) => Ok(None),
             Kind::Tcp(tcp) => {
+                let sequence = tcp.sequences()[1];
                 let (count, peer) = (tcp.read(link, target, peek)?, tcp.peer());
+                if let Some(count) = count.filter(|&count| count > 0 && !peek) {
+                    tell_part(id, entry.owner, tcp, kind::RECEIVE, count, sequence);
+                }
                 Ok(count.map(|count| Received {
                     count,
                     from: entry.show(peer),
@@ -1104,7 +1127,8 @@ impl Stack {
                     control: Vec::new(),
                 }))
             }
-            Kind::Udp { queue, .. } => {
+            Kind::Udp { queue, class, .. } => {
+                let is_datagram = *class == Class::Datagrams;
                 let Some(message) = queue.front() else {
                     return Ok(None);
                 };
@@ -1123,14 +1147,52 @@ impl Stack {
                 if !peek {
                     queue.pop_front();
                 }
+                let shown = entry.show(from);
+                if is_datagram && !peek {
+                    self.tell_datagram(id, from, kind::RECEIVE, count);
+                }
                 Ok(Some(Received {
                     count,
-                    from: entry.show(from),
+                    from: shown,
                     is_cut,
                     control,
                 }))
             }
         }
+    }
+}
+
+/// Tells the traces what a connection does.
+fn tell(id: u64, owner: u64, tcp: &Tcp, kind: u8, size: usize) {
+    tell_part(id, owner, tcp, kind, size, 0);
+}
+
+fn tell_part(id: u64, owner: u64, tcp: &Tcp, kind: u8, size: usize, sequence: u32) {
+    let line = system::Line {
+        id,
+        owner,
+        local: tcp.local(),
+        peer: tcp.peer(),
+    };
+    system::network(&line, false, kind, size, sequence);
+}
+
+impl Stack {
+    fn tell_datagram(&mut self, id: u64, peer: SocketAddr, kind: u8, size: usize) {
+        let entry = self.entry(id).0;
+        // If it does not have an address in particular, of the same family as the other one.
+        let address = match (entry.address.to_canonical(), peer.ip()) {
+            (own, other) if own.is_ipv4() == other.is_ipv4() => own,
+            (_, IpAddr::V4(_)) => Ipv4Addr::UNSPECIFIED.into(),
+            (_, IpAddr::V6(_)) => Ipv6Addr::UNSPECIFIED.into(),
+        };
+        let line = system::Line {
+            id,
+            owner: entry.owner,
+            local: SocketAddr::new(address, entry.port),
+            peer,
+        };
+        system::network(&line, true, kind, size, 0);
     }
 }
 
@@ -1707,7 +1769,11 @@ impl Drop for Socket {
             }
             stack.mind_watchers();
             // An open connection stays until it finishes saying goodbye.
+            let owner = entry.owner;
             if let Kind::Tcp(tcp) = &mut entry.kind {
+                if tcp.is_told {
+                    tell(self.id, owner, tcp, kind::DISCONNECT, 0);
+                }
                 tcp.abandon(&mut stack.link);
                 if !tcp.is_over() {
                     stack.sockets.insert(self.id | ORPHAN, entry);

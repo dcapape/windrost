@@ -3166,6 +3166,11 @@ extern "system" fn inicio() -> ! {
         // SAFETY: it has no requirements.
         unsafe { ExitProcess(WRONG.load(Relaxed)) };
     }
+    if asks("nucleo") {
+        traces::kernel::sessions();
+        // SAFETY: it has no requirements.
+        unsafe { ExitProcess(WRONG.load(Relaxed)) };
+    }
     if asks("espera") {
         debugger::wait_forever();
     }
@@ -3261,6 +3266,7 @@ extern "system" fn inicio() -> ! {
         registry();
         wrapped_registry();
         deals::registry();
+        traces::kernel::sessions();
         hives::all();
         names::of_administrators();
         confined::profiles();

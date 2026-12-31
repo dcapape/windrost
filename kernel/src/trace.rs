@@ -1,5 +1,8 @@
 //! Traces (ETW): the sessions that collect events, the programs that emit them and those that read
-//! them while they arrive. What there is in a file is in `comun::trace`.
+//! them while they arrive. What there is in a file is in `comun::trace`, and what the kernel says of
+//! itself, in `system`.
+
+pub mod system;
 
 use crate::arch::processor;
 use crate::fs::{self, OpenFile, OpenOptions};
@@ -24,6 +27,8 @@ type Result<T = ()> = core::result::Result<T, Status>;
 
 /// As in Windows.
 const MOST_SESSIONS: usize = 64;
+/// And of those that receive what the kernel does.
+const MOST_SYSTEMS: usize = 8;
 /// Of the blocks of a session that wait to be written or read.
 const MOST_MEMORY: u32 = 8 << 20;
 const BLOCK_SIZES: [u32; 2] = [4 << 10, 1 << 20];
@@ -55,6 +60,9 @@ struct Session {
     /// When what there is has to be delivered, even if the block is not full.
     flush_at: u64,
     header: FileHeader,
+    /// It receives what the kernel does, and not what the programs say.
+    is_system: bool,
+    is_closing: bool,
 }
 
 /// What a reader has to read.
@@ -343,10 +351,12 @@ impl All {
 pub fn start(settings: &mut Settings, name: String, file_name: String) -> Result {
     security::require(integrity::HIGH)?;
     let has = |mode: u32| settings.mode & mode != 0;
-    if has(mode::PRIVATE | mode::PRIVATE_IN_PROCESS | mode::SYSTEM_LOGGER)
-        || settings.enable_flags != 0
-    {
+    if has(mode::PRIVATE | mode::PRIVATE_IN_PROCESS) {
         return Err(Status::NOT_SUPPORTED);
+    }
+    let is_system = system::check(settings, &name)?;
+    if is_same(&name, comun::trace::KERNEL_LOGGER) {
+        settings.guid = comun::trace::SYSTEM_CONTROL;
     }
     let has_file = !file_name.is_empty();
     let is_limited = has(mode::CIRCULAR | mode::NEW_FILE | mode::PREALLOCATE);
@@ -421,6 +431,10 @@ pub fn start(settings: &mut Settings, name: String, file_name: String) -> Result
         }
         let mut free = 1..=MOST_SESSIONS as u32;
         let id = free.find(|id| !all.sessions.contains_key(id));
+        let systems = all.sessions.values().filter(|one| one.is_system).count();
+        if is_system && systems >= MOST_SYSTEMS {
+            return Err(Status::INSUFFICIENT_RESOURCES);
+        }
         settings.id = id.ok_or(Status::INSUFFICIENT_RESOURCES)?;
         header.session = settings.id;
         let mut session = Session {
@@ -436,6 +450,8 @@ pub fn start(settings: &mut Settings, name: String, file_name: String) -> Result
             output,
             flush_at: 0,
             header,
+            is_system,
+            is_closing: false,
         };
         session.set_next_flush();
         all.sessions.insert(settings.id, session);
@@ -443,7 +459,13 @@ pub fn start(settings: &mut Settings, name: String, file_name: String) -> Result
     if let Some(output) = output_for_header {
         output.place.lock().write_header(settings.id, 0);
     }
-    start_writing()
+    start_writing()?;
+    if is_system {
+        system::begin(settings.id).inspect_err(|_| {
+            _ = stop(settings.id);
+        })?;
+    }
+    Ok(())
 }
 
 impl Place {
@@ -675,6 +697,9 @@ fn start_writing() -> Result {
 
 /// Ends it, with everything that it had written. Gives how it was.
 fn stop(id: u32) -> Result<(Settings, String, String)> {
+    if is_system(id) {
+        system::end(id);
+    }
     if let Some(session) = ALL.lock().sessions.get_mut(&id) {
         // Nothing else enters.
         session
@@ -710,6 +735,11 @@ fn stop(id: u32) -> Result<(Settings, String, String)> {
     Ok((session.facts(), session.name, session.file_name))
 }
 
+fn is_system(id: u32) -> bool {
+    let all = ALL.lock();
+    all.sessions.get(&id).is_some_and(|one| one.is_system)
+}
+
 /// Ends all of them, when the machine is turned off.
 pub fn finish() {
     let all: Vec<u32> = ALL.lock().sessions.keys().copied().collect();
@@ -727,6 +757,9 @@ pub fn control(
 ) -> Result<(Settings, String, String)> {
     security::require(integrity::HIGH)?;
     let id = ALL.lock().find(settings.id, name)?;
+    if is_system(id) && what != control::STOP {
+        system::collect();
+    }
     match what {
         control::QUERY => {}
         control::STOP => return stop(id),
@@ -813,7 +846,10 @@ fn update(id: u32, new: &Settings, file_name: String) -> Result {
         let mut all = ALL.lock();
         let session = all.sessions.get_mut(&id);
         let session = session.ok_or(Status::WMI_INSTANCE_NOT_FOUND)?;
-        if new.enable_flags != 0 {
+        if new.enable_flags != 0 && !session.is_system {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        if new.enable_flags & !comun::trace::source::ALL != 0 {
             return Err(Status::NOT_SUPPORTED);
         }
         if session.output.is_some() || new.mode & mode::REAL_TIME != 0 {
@@ -830,6 +866,9 @@ fn update(id: u32, new: &Settings, file_name: String) -> Result {
         session.set_next_flush();
         !file_name.is_empty() && !is_same(&file_name, &session.file_name)
     };
+    if new.enable_flags != 0 {
+        system::change(id, new.enable_flags)?;
+    }
     scheduler::wake(FILLED.as_ptr() as usize);
     if !is_other {
         return Ok(());
@@ -1040,6 +1079,9 @@ pub fn enable(
         let is_old = new.is_classic != 0 && all.providers_of(new.provider).iter().any(is_classic);
         let session = all.sessions.get_mut(&id);
         let session = session.ok_or(Status::WMI_INSTANCE_NOT_FOUND)?;
+        if session.is_system {
+            return Err(Status::INVALID_PARAMETER);
+        }
         let index = session
             .wanted
             .iter()

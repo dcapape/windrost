@@ -10,7 +10,7 @@ pub struct Started {
     process: u64,
     thread: u64,
     pub process_id: u32,
-    thread_id: u32,
+    pub thread_id: u32,
 }
 
 type Event = [u64; 22];

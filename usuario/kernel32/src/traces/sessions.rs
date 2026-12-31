@@ -180,8 +180,8 @@ unsafe fn give(target: *mut Properties, answer: &Asked, is_wide: bool) -> u32 {
 }
 
 unsafe fn start(handle: *mut u64, name: u64, target: *mut Properties, is_wide: bool) -> u32 {
-    /// Those that receive what the system itself does.
-    const OF_THE_SYSTEM: [&str; 2] = ["NT Kernel Logger", "Circular Kernel Context Logger"];
+    /// The one that Windows keeps going on its own.
+    const CIRCULAR: &str = "Circular Kernel Context Logger";
     if handle.is_null() || name == 0 {
         return error::INVALID_PARAMETER;
     }
@@ -197,8 +197,7 @@ unsafe fn start(handle: *mut u64, name: u64, target: *mut Properties, is_wide: b
         return error::INVALID_PARAMETER;
     }
     let name = unsafe { text_at(name, is_wide) };
-    let is_same = |other: &&str| other.encode_utf16().eq(name.iter().copied());
-    if OF_THE_SYSTEM.iter().any(|other| is_same(&other)) {
+    if CIRCULAR.encode_utf16().eq(name.iter().copied()) {
         return error::NOT_SUPPORTED;
     }
     let file = match new.file_at {

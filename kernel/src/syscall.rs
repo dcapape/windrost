@@ -23,6 +23,7 @@ use crate::port::{Link, Port, WaitPacket};
 use crate::process::{self, Apc, Creation, Process, UserThread};
 use crate::section::{self, Section};
 use crate::sound::{self, Recording, Stream};
+use crate::trace::system;
 use crate::wait::{self, Event, Mutant, Semaphore, Timer};
 use crate::{
     debug, desktop, exception, information, power, redirector, scheduler, security, time, wifi,
@@ -46,6 +47,7 @@ const CHUNK: usize = 64 * 1024;
 
 mod debugging;
 mod efi;
+mod events;
 mod lpc;
 mod mailslots;
 mod notifications;
@@ -125,7 +127,10 @@ pub fn dispatch(frame: &mut TrapFrame) {
             drop(thread);
             exception::crash(&record);
         } else {
-            let status = call.run().unwrap_or_else(|error| error);
+            let status = match events::is_on() {
+                true => call.run_traced(),
+                false => call.run().unwrap_or_else(|error| error),
+            };
             frame.rax = status.0 as u64;
         }
         drop(thread);
@@ -1478,6 +1483,7 @@ impl Call<'_> {
             self.process.space.lock().release(mapped.base)?;
             return Err(error);
         }
+        system::image(self.process.id, mapped.base, &image, system::kind::LOAD);
         debug::image_mapped(self.thread, mapped.base, &image);
         Ok(if mapped.relocated {
             Status::IMAGE_NOT_AT_BASE
@@ -1538,8 +1544,15 @@ impl Call<'_> {
         let mut space = process.space.lock();
         let base = space.region_of(address).ok_or(Status::NOT_MAPPED_VIEW)?;
         let is_image = space.is_image(base);
+        let gone = match system::is_on(comun::trace::source::IMAGE_LOAD) && is_image {
+            true => space.images().into_iter().find(|one| one.0 == base),
+            false => None,
+        };
         space.release(base)?;
         drop(space);
+        if let Some((_, image)) = gone {
+            system::image(process.id, base, &image, system::kind::END);
+        }
         if is_image && Arc::ptr_eq(&process, self.process) {
             debug::image_leaves(self.thread, base);
         }
@@ -1671,6 +1684,7 @@ impl Call<'_> {
         }
         self.write(base_at, base)?;
         self.write(size_at, size)?;
+        system::memory(process.id, base, size, kind, true);
         Ok(Status::SUCCESS)
     }
 
@@ -1689,6 +1703,8 @@ impl Call<'_> {
         };
         self.write(base_at, range.start)?;
         self.write(size_at, range.end - range.start)?;
+        let (base, size) = (range.start, range.end - range.start);
+        system::memory(process.id, base, size, self.arg(3)? as u32, false);
         Ok(Status::SUCCESS)
     }
 

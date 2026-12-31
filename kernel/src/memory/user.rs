@@ -776,6 +776,23 @@ impl AddressSpace {
     }
 
     /// Handles a page fault. `error` is the code the CPU gives.
+    /// Which of the kinds of `PageFault_TypeGroup1` it is going to be, if it can be solved.
+    pub fn fault_kind(&self, address: u64, error: u64) -> u8 {
+        const TRANSITION: u8 = 10;
+        const DEMAND_ZERO: u8 = 11;
+        const COPY_ON_WRITE: u8 = 12;
+        const HARD: u8 = 14;
+        let page = address / PAGE_SIZE * PAGE_SIZE;
+        match paging::entry(self.root, page) {
+            Some(entry) if entry & PRESENT != 0 && error & WRITING != 0 => COPY_ON_WRITE,
+            Some(entry) if entry & (PRESENT | AWAY) == AWAY => HARD,
+            _ => match self.region(address) {
+                Some((_, region)) if !region.is_private() => TRANSITION,
+                _ => DEMAND_ZERO,
+            },
+        }
+    }
+
     pub fn touch(&mut self, address: u64, error: u64) -> Touch {
         // Another thread of the process may have fixed it between the fault and now.
         if self.allows(address, error) {

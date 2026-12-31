@@ -17,6 +17,7 @@ pub mod keyboard;
 pub mod language;
 pub mod libraries;
 pub mod lpc;
+pub mod mof;
 pub mod mouse;
 pub mod nation;
 pub mod notification;

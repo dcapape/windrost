@@ -218,6 +218,7 @@ impl Call<'_> {
                 return Err(Status::INVALID_PARAMETER);
             }
             let data = self.bytes(wanted.sent + Header::SIZE as u64, header.data as usize)?;
+            system::message(header.id, true);
             if wanted.flags & Exchange::REPLY != 0 {
                 port.answer(self.thread, header, data)?;
             } else if wanted.flags & Exchange::REQUEST != 0 {
@@ -256,6 +257,7 @@ impl Call<'_> {
             if size > wanted.room as usize {
                 return Err(Status::BUFFER_TOO_SMALL);
             }
+            system::message(message.header.id, false);
             self.write(wanted.received, message.header)?;
             let data_at = wanted.received + Header::SIZE as u64;
             self.process.space.lock().write(data_at, &message.data)?;

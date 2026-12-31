@@ -26,6 +26,7 @@ use crate::shared_page;
 use crate::stack::KernelStack;
 use crate::sync::SpinLock;
 use crate::time;
+use crate::trace::system;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -33,6 +34,7 @@ use comun::nt::{
     ClientId, Context, IDLE_PROCESS, ProcessorPerformanceInformation, SYSTEM_PROCESS, Status,
     SystemThreadInformation,
 };
+use comun::trace::source;
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -354,6 +356,12 @@ impl Scheduler {
     }
 
     fn set_ready(&mut self, index: usize) {
+        if system::is_on(source::DISPATCHER)
+            && let Some(thread) = &self.threads[index]
+            && matches!(thread.state, State::Blocked { .. })
+        {
+            system::readied(thread.who().thread, self.current().who());
+        }
         self.set_state(index, State::Ready);
         self.threads[index]
             .as_mut()
@@ -534,6 +542,51 @@ impl Thread {
     }
 
     /// Whether on continuing it would return to the program. It must not be running.
+    /// The numbers it is known by. Those of programs are multiples of four: that way they do not
+    /// coincide.
+    fn who(&self) -> system::Who {
+        let (process, thread) = match &self.user {
+            Some(user) => (user.thread.process.id, user.thread.id),
+            None if self.priority == IDLE => (IDLE_PROCESS, 0),
+            None => (SYSTEM_PROCESS, self.id.0 * 4 + 1),
+        };
+        system::Who {
+            process: process as u32,
+            thread: thread as u32,
+        }
+    }
+
+    fn turned(&self, now: u64) -> system::Turned {
+        // `KTHREAD_STATE` and `KWAIT_REASON`.
+        const READY: (u8, u8) = (1, 30);
+        const RUNNING: (u8, u8) = (2, 0);
+        const TERMINATED: (u8, u8) = (4, 22);
+        const DELAYED: (u8, u8) = (5, 4);
+        const EXECUTIVE: (u8, u8) = (5, 0);
+        const SUSPENDED: (u8, u8) = (5, 5);
+        const REQUEST: (u8, u8) = (5, 6);
+        let (state, reason) = match self.state {
+            State::Ready => READY,
+            State::Running => RUNNING,
+            State::Dead => TERMINATED,
+            State::Blocked { on: None, .. } => DELAYED,
+            State::Blocked { .. } => match &self.user {
+                None => EXECUTIVE,
+                Some(user) if user.thread.is_suspended() => SUSPENDED,
+                Some(_) => REQUEST,
+            },
+        };
+        system::Turned {
+            who: self.who(),
+            priority: self.priority,
+            state,
+            reason,
+            is_program: self.user.is_some(),
+            processor: self.processor,
+            waited: now.saturating_sub(self.ready_since),
+        }
+    }
+
     fn is_outside_kernel(&self) -> bool {
         // SAFETY: it is the saved frame of a stopped thread, on its own stack.
         self.user.is_some() && unsafe { (*self.frame).cs } & 3 == 3
@@ -948,6 +1001,17 @@ pub fn switch(frame: *mut TrapFrame) -> *mut TrapFrame {
     scheduler.set_state(next, State::Running);
     let thread = scheduler.current();
     thread.switches += (next != before) as u32;
+    if next != before && system::is_on(source::SWITCH) {
+        let new = scheduler.threads[next].as_ref().map(|one| one.turned(now));
+        // One that has ended may have been freed by now.
+        let old = scheduler.threads[before]
+            .as_ref()
+            .map(|one| one.turned(now));
+        if let (Some(old), Some(new)) = (old, new) {
+            system::switched(&old, &new);
+        }
+    }
+    let thread = scheduler.current();
     thread.running = true;
     thread.processor = this;
     if scheduler.count > 1 {
@@ -1377,6 +1441,11 @@ pub fn current_stack() -> Option<(u64, u64)> {
     let mut scheduler = SCHEDULER.lock();
     let stack = scheduler.current().stack.as_ref()?;
     Some((stack.bottom(), stack.top()))
+}
+
+/// The process and the thread that are running, for the traces.
+pub fn who() -> system::Who {
+    SCHEDULER.lock().current().who()
 }
 
 /// The current thread, if it is a user one.

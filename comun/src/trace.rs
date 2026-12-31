@@ -67,6 +67,53 @@ pub mod mode {
     pub const SYSTEM_LOGGER: u32 = 0x200_0000;
 }
 
+/// The only one that can be called like that, and its identifier: `SystemTraceControlGuid`,
+/// 9e814aad-3204-11d2-9a82-006008a86939.
+pub const KERNEL_LOGGER: &str = "NT Kernel Logger";
+pub const SYSTEM_CONTROL: Guid = [
+    0xAD, 0x4A, 0x81, 0x9E, 0x04, 0x32, 0xD2, 0x11, 0x9A, 0x82, 0x00, 0x60, 0x08, 0xA8, 0x69, 0x39,
+];
+
+/// `EnableFlags`: what is wanted of what the kernel does.
+pub mod source {
+    pub const PROCESS: u32 = 0x1;
+    pub const THREAD: u32 = 0x2;
+    pub const IMAGE_LOAD: u32 = 0x4;
+    pub const SWITCH: u32 = 0x10;
+    pub const SYSTEM_CALL: u32 = 0x80;
+    pub const DISK_IO: u32 = 0x100;
+    pub const DISK_FILE_IO: u32 = 0x200;
+    pub const DISK_IO_INIT: u32 = 0x400;
+    pub const DISPATCHER: u32 = 0x800;
+    pub const PAGE_FAULTS: u32 = 0x1000;
+    pub const VIRTUAL_ALLOC: u32 = 0x4000;
+    pub const NETWORK: u32 = 0x1_0000;
+    pub const ALPC: u32 = 0x10_0000;
+    pub const PROFILE: u32 = 0x100_0000;
+    pub const FILE_IO: u32 = 0x200_0000;
+    pub const FILE_IO_INIT: u32 = 0x400_0000;
+    /// It is not one: the configuration of the machine is not wanted.
+    pub const NO_CONFIG: u32 = 0x1000_0000;
+    /// Those that there are.
+    pub const ALL: u32 = PROCESS
+        | THREAD
+        | IMAGE_LOAD
+        | SWITCH
+        | SYSTEM_CALL
+        | DISK_IO
+        | DISK_FILE_IO
+        | DISK_IO_INIT
+        | DISPATCHER
+        | PAGE_FAULTS
+        | VIRTUAL_ALLOC
+        | NETWORK
+        | ALPC
+        | PROFILE
+        | FILE_IO
+        | FILE_IO_INIT
+        | NO_CONFIG;
+}
+
 /// `ClientContext`: with what the events are dated.
 pub mod clock {
     pub const COUNTER: u32 = 1;

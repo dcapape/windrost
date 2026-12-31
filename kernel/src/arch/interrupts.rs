@@ -8,6 +8,7 @@
 
 use super::{apic, cpu, gdt, lines, pic, processor};
 use crate::memory::user::{AddressSpace, Touch};
+use crate::trace::system;
 use crate::{console, driver, exception, fs, input, println, process, scheduler, stack, syscall};
 use comun::nt::{ExceptionRecord, Status};
 use core::arch::{asm, naked_asm};
@@ -274,6 +275,7 @@ extern "C" fn dispatch(frame: *mut TrapFrame) -> *mut TrapFrame {
         TIMER => {
             scheduler::tick();
             crate::profile::tick(trap);
+            system::sample(trap);
             // Devices are the first one's business.
             if processor::index() == 0 {
                 input::poll();
@@ -344,7 +346,22 @@ fn user_exception(vector: u8, frame: &mut TrapFrame) {
                 e if e & 2 != 0 => 1,  // escribir
                 _ => 0,
             };
-            match with_space(|space| space.touch(address, frame.error)) {
+            let is_traced = system::is_on(comun::trace::source::PAGE_FAULTS);
+            let (touched, kind) = with_space(|space| {
+                let kind = is_traced.then(|| space.fault_kind(address, frame.error));
+                (space.touch(address, frame.error), kind)
+            });
+            if let Some(kind) = kind {
+                const GUARD: u8 = 13;
+                const VIOLATION: u8 = 15;
+                let kind = match touched {
+                    Touch::Overflow => GUARD,
+                    Touch::NotMine => VIOLATION,
+                    _ => kind,
+                };
+                system::fault(kind, address, frame.rip);
+            }
+            match touched {
                 Touch::Done => return,
                 Touch::Overflow => return exception::raise(frame, Status::STACK_OVERFLOW, &[]),
                 Touch::Failed(error) => {

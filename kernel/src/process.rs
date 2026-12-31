@@ -13,6 +13,7 @@ use crate::security::Token;
 use crate::shared_page;
 use crate::sync::{Mutex, SpinLock};
 use crate::time;
+use crate::trace::system::{self, kind};
 use crate::wait::Mutant;
 use alloc::collections::VecDeque;
 use alloc::string::String;
@@ -458,6 +459,7 @@ impl Process {
             self.started.fetch_sub(1, Ordering::AcqRel);
             Status::NO_MEMORY
         })?;
+        system::thread(&thread, kind::START);
         // Whoever terminates the process, or its other threads, first records it and then notifies
         // those in the table. This one is already in it: either it has been seen, or it is seen
         // here.
@@ -531,6 +533,7 @@ impl Process {
         self.usage.finish();
         job::process_ended(self);
         crate::display::process_ended(self.id);
+        system::process(self, kind::END);
         // Frees its memory now, and with it the files of its program and its DLLs.
         self.space.lock().clear();
         self.ended.store(true, Ordering::Release);
@@ -915,6 +918,7 @@ pub fn exit_thread() -> ! {
     {
         let thread = scheduler::current_thread().expect("solo para hilos de usuario");
         let process = &thread.process;
+        system::thread(&thread, kind::END);
         let left = process.left.fetch_add(1, Ordering::AcqRel) + 1;
         debug::thread_ends(&thread, left == process.started.load(Ordering::Acquire));
         let mutants = core::mem::take(&mut *thread.mutants.lock());
@@ -1188,6 +1192,7 @@ fn adopt(mut process: Process, new: Creation) -> Result<Arc<Process>, Status> {
     };
     // If it never gets to start, it does not stay in any job either.
     prepare().inspect_err(|_| job::process_ended(&process))?;
+    system::process(&process, kind::START);
     Ok(process)
 }
 

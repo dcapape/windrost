@@ -325,7 +325,7 @@ unsafe fn open(log: *mut LogFile, is_wide: bool) -> u64 {
     };
     log.header = log_header(&facts);
     log.block_size = facts.block_size;
-    log.is_kernel = 0;
+    log.is_kernel = (facts.guid == comun::trace::SYSTEM_CONTROL).into();
     log.blocks_read = 0;
     let (name, file) = (
         facts.name_length as usize * 2,

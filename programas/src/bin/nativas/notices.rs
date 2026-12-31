@@ -88,6 +88,7 @@ const QUIET_HOURS: u64 = 0x0D83_063E_A3BF_1C75;
 
 /// What a function has been told.
 #[derive(Default)]
+#[repr(C)]
 struct Heard {
     count: AtomicU32,
     stamp: AtomicU32,

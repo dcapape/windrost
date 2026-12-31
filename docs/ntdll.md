@@ -212,11 +212,37 @@ Windows:
 
 - The files `.etl` have a format of their own, because that of Windows is not documented. The tools of
   Windows do not read them, and those of Windows are not read here.
-- The system itself emits nothing: there is no `NT Kernel Logger`. Private sessions do not exist either.
+- Private sessions do not exist, nor does the `Circular Kernel Context Logger`.
 - Events are given as they were emitted. What says what each one means (`tdh`) is not read.
 - `NtTraceControl` only creates the identifier of an activity, and `NtTraceEvent` only takes the old
   events, with their header. The rest is not documented.
 - `EventWriteEx` ignores the filter of sessions.
+
+### What the kernel does (NT Kernel Logger)
+
+A session called `NT Kernel Logger`, or another one with `EVENT_TRACE_SYSTEM_LOGGER_MODE` (eight in all),
+receives what `EnableFlags` asks for: processes, threads, images, thread switches and those that become
+ready, system calls, the disk, files, page faults, `VirtualAlloc`, the network, ALPC messages and the
+samples of the clock. The events are those of the MOF classes that Microsoft documents
+(`comun/src/mof.rs`), and nativas checks the size of each one. None has been compared with those of a
+real Windows, whose latest versions add newer ones that are not documented. What is different:
+
+- These flags give `ERROR_NOT_SUPPORTED`: `DPC`, `INTERRUPT`, `DRIVER`, `SPLIT_IO`, `VAMAP`, `JOB`,
+  `DBGPRINT`, `PROCESS_COUNTERS`, `MEMORY_HARD_FAULTS` and `REGISTRY`. The registry is kept by a program,
+  not by the kernel. With `MEMORY_PAGE_FAULTS`, a page that comes back from the disk is a
+  `HardPageFault`.
+- `SysCallAddress` is the place in `ntdll` that the call comes from: the kernel has only one entry.
+- The events of the disk do not know which file they are of: `FileObject` is 0. So are `DiskNumber` and
+  `IrpFlags`, and `HighResResponseTime` is in units of 100 ns.
+- The end of a request to a file (`OperationEnd`) gives how many bytes only when opening it: otherwise
+  `ExtraInfo` is 0.
+- The clock samples 100 times a second, not 1000.
+- `TcpIp` says that something has been received when the program reads it, and `ALPC` gives only what is
+  sent and received.
+- In the threads, where the stack of the kernel is stays at 0, and so does the speed of the processor in
+  `SystemConfig_CPU`. The only configuration that is told is that one.
+- If there are more events than fit in 1 MB for each processor in 20 ms, or than the disk can write, they
+  are lost and counted in `EventsLost`.
 
 ### Transactions
 

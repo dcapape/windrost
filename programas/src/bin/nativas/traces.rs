@@ -3,6 +3,9 @@
 use super::*;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::SeqCst};
 
+#[path = "kernel_traces.rs"]
+pub mod kernel;
+
 type Guid = [u32; 4];
 
 #[link(name = "advapi32")]
