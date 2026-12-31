@@ -171,6 +171,7 @@ system_calls! {
     #[unsafe(no_mangle)] NtSetEaFile(file: u64, io: *mut IoStatus, buffer: *const u8, length: u32) = SET_EA_FILE;
     #[unsafe(no_mangle)] NtSetVolumeInformationFile(file: u64, io: *mut IoStatus, buffer: *const u8, length: u32,
         class: u32) = SET_VOLUME_INFORMATION_FILE;
+    NtFirmwareVariable(operation: u32, a: u64, b: u64, c: u64, d: u64, e: u64) = FIRMWARE_VARIABLE;
     // What the functions of the traces are made with. Windows does not have it.
     #[unsafe(no_mangle)] NtTrace(operation: u32, a: u64, b: u64, c: u64, d: u64, e: u64) = TRACE;
     #[unsafe(no_mangle)] NtTransactionControl(operation: u32, object: u64, a: u64, b: u64, c: u64, d: u64)

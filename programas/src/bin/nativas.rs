@@ -387,6 +387,8 @@ macro_rules! check {
 mod deals;
 #[path = "nativas/debugger.rs"]
 mod debugger;
+#[path = "nativas/firmware.rs"]
+mod firmware;
 #[path = "nativas/hives.rs"]
 mod hives;
 #[path = "nativas/memory.rs"]
@@ -3163,7 +3165,7 @@ extern "system" fn inicio() -> ! {
         }
     }
     say!("{count} funciones");
-    let tests: [(&str, fn()); 56] = [
+    let tests: [(&str, fn()); 57] = [
         ("mapas de bits", bitmaps),
         ("textos", texts),
         ("fechas", dates),
@@ -3210,6 +3212,7 @@ extern "system" fn inicio() -> ! {
         ("tablas de letras", odds::tables),
         ("contextos de activación", odds::contexts),
         ("avisos de error", odds::hard_errors),
+        ("variables del firmware", firmware::variables),
         ("trazas", traces::traces),
         ("transacciones", deals::transactions),
         ("participantes", deals::participants),

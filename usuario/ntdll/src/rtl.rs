@@ -102,6 +102,7 @@ pub extern "system" fn RtlNtStatusToDosErrorNoTeb(status: Status) -> u32 {
         Status::INVALID_SID => 1337,
         Status::INVALID_SECURITY_DESCRIPTOR => 1338,
         Status::NO_TOKEN => 1008,
+        Status::VARIABLE_NOT_FOUND => 203,
         Status::PRIVILEGE_NOT_HELD => 1314,
         Status::INVALID_HANDLE | Status::OBJECT_TYPE_MISMATCH => 6,
         Status::NO_MEMORY => 8,

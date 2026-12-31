@@ -12,6 +12,7 @@ mod desktop;
 mod device;
 mod display;
 mod driver;
+mod efi;
 mod exception;
 mod firmware;
 mod fs;
@@ -115,6 +116,7 @@ extern "C" fn kmain() -> ! {
 
     report::step("reloj");
     time::init();
+    efi::init().expect("sin memoria para el firmware");
     report::step("procesadores");
     match processor::start_others() {
         1 => println!("Procesadores: 1"),

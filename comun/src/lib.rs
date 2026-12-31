@@ -9,6 +9,7 @@ pub mod crt;
 pub mod date;
 pub mod driver;
 pub mod firewall;
+pub mod firmware_variable;
 pub mod font;
 pub mod holes;
 pub mod keeper;

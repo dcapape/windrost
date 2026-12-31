@@ -1499,8 +1499,6 @@ answers! {
     }
     // The compatibility database.
     NOT_FOUND => { NtApphelpCacheControl }
-    // The machine starts with a BIOS, or as if it did.
-    Status::NOT_IMPLEMENTED => { NtQuerySystemEnvironmentValue NtQuerySystemEnvironmentValueEx }
     Status::NOT_SUPPORTED => {
         CsrClientCallServer CsrClientConnectToServer CsrClientThreadConnect
         CsrIdentifyAlertableThread CsrNewThread CsrSetPriorityClass

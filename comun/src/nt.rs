@@ -155,6 +155,7 @@ pub mod syscall {
     /// What `transaction::operation` says.
     pub const TRANSACTION_CONTROL: u32 = 157;
     pub const TRACE: u32 = 158;
+    pub const FIRMWARE_VARIABLE: u32 = 159;
 
     // Bluetooth. On Windows, also requests to its driver.
     pub const CONTROL_BLUETOOTH: u32 = 99;
@@ -286,6 +287,8 @@ impl Status {
     pub const INVALID_READ_MODE: Self = Self(0xC000_00B4);
     pub const PIPE_EMPTY: Self = Self(0xC000_00D9);
     pub const NOT_FOUND: Self = Self(0xC000_0225);
+    pub const MEDIA_WRITE_PROTECTED: Self = Self(0xC000_00A2);
+    pub const VARIABLE_NOT_FOUND: Self = Self(0xC000_0100);
     pub const WMI_GUID_NOT_FOUND: Self = Self(0xC000_0295);
     pub const WMI_INSTANCE_NOT_FOUND: Self = Self(0xC000_0296);
     pub const CANCELLED: Self = Self(0xC000_0120);
@@ -298,7 +301,6 @@ impl Status {
     pub const REPARSE_POINT_NOT_RESOLVED: Self = Self(0xC000_0280);
     pub const FILE_CORRUPT: Self = Self(0xC000_0102);
     pub const NO_SUCH_DEVICE: Self = Self(0xC000_000E);
-    pub const MEDIA_WRITE_PROTECTED: Self = Self(0xC000_00A2);
     pub const TOO_MANY_LINKS: Self = Self(0xC000_0265);
     pub const NOT_SAME_DEVICE: Self = Self(0xC000_00D4);
     pub const FILE_LOCK_CONFLICT: Self = Self(0xC000_0054);

@@ -22,6 +22,7 @@ mod exception;
 mod extended;
 mod extra;
 mod file;
+mod firmware;
 mod hard_error;
 mod heap;
 mod hives;
@@ -185,7 +186,8 @@ zw! {
     "QueryIoCompletion" "QueryKey" "QueryLicenseValue" "QueryMultipleValueKey" "QueryMutant"
     "QueryObject" "QueryPerformanceCounter" "QueryQuotaInformationFile" "QuerySection"
     "QuerySecurityAttributesToken" "QuerySecurityObject" "QuerySemaphore" "QuerySymbolicLinkObject"
-    "QuerySystemEnvironmentValue" "QuerySystemEnvironmentValueEx" "QuerySystemInformation"
+    "QuerySystemEnvironmentValue" "QuerySystemEnvironmentValueEx" "SetSystemEnvironmentValueEx"
+    "EnumerateSystemEnvironmentValuesEx" "QuerySystemInformation"
     "QuerySystemInformationEx" "QuerySystemTime" "QueryTimer" "QueryTimerResolution" "QueryValueKey"
     "QueryVirtualMemory" "QueryVolumeInformationFile" "QueryWnfStateData" "QueueApcThread"
     "QueueApcThreadEx" "QueueApcThreadEx2" "RaiseException" "RaiseHardError" "ReadFile"

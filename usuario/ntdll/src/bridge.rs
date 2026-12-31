@@ -876,7 +876,7 @@ pub unsafe extern "system" fn RtlFormatCurrentUserKeyPath(target: *mut UnicodeSt
         Ok(user) => user,
         Err(status) => return status,
     };
-    let mut name = crate::path::unicode(&[]);
+    let mut name = crate::strings::EMPTY;
     unsafe {
         let status = RtlConvertSidToUnicodeString(&mut name, user.as_ptr() as u64, 1);
         if status != Status::SUCCESS {
@@ -885,6 +885,6 @@ pub unsafe extern "system" fn RtlFormatCurrentUserKeyPath(target: *mut UnicodeSt
         let path: Vec<u16> = r"\REGISTRY\USER\".encode_utf16().collect();
         let path = [&path, units(&name)].concat();
         crate::rtl::RtlFreeUnicodeString(&mut name);
-        crate::strings::copy(target, &crate::path::unicode(&path), 1)
+        crate::strings::give(target, &path, 1)
     }
 }

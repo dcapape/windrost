@@ -178,6 +178,12 @@ pub unsafe fn give(target: *mut UnicodeString, text: &[u16], is_new: u8) -> Stat
     Status::SUCCESS
 }
 
+pub const EMPTY: UnicodeString = UnicodeString {
+    length: 0,
+    maximum_length: 0,
+    buffer: core::ptr::null_mut(),
+};
+
 /// The same, from a text that is already written.
 pub unsafe fn copy(target: *mut UnicodeString, source: &UnicodeString, is_new: u8) -> Status {
     unsafe { give(target, units(source), is_new) }
@@ -230,7 +236,7 @@ pub unsafe extern "system" fn RtlDuplicateUnicodeString(
     const ALWAYS_ALLOCATE: u32 = 2;
     let text = unsafe { text(source) };
     if text.is_empty() && flags & ALWAYS_ALLOCATE == 0 {
-        unsafe { *target = path::unicode(&[]) };
+        unsafe { *target = EMPTY };
         return Status::SUCCESS;
     }
     unsafe { give(target, text, 1) }

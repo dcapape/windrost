@@ -45,6 +45,7 @@ use core::net::SocketAddr;
 const CHUNK: usize = 64 * 1024;
 
 mod debugging;
+mod efi;
 mod lpc;
 mod mailslots;
 mod objects;
@@ -312,6 +313,7 @@ impl Call<'_> {
             syscall::SET_CONTEXT_THREAD => self.set_thread_context(),
             syscall::ALERT_THREAD => self.alert_thread(),
             syscall::PORT_CONTROL => self.port_control(),
+            syscall::FIRMWARE_VARIABLE => self.firmware_variable(),
             syscall::TRACE => self.trace(),
             syscall::TRANSACTION_CONTROL => self.transaction_control(),
             syscall::QUERY_EA_FILE => self.query_extended(),

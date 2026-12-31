@@ -77,7 +77,7 @@ pub fn current_root() -> u64 {
 }
 
 /// Creates the root of a process, with the lower half empty.
-pub(super) fn new_root() -> Result<u64, OutOfMemory> {
+pub fn new_root() -> Result<u64, OutOfMemory> {
     let root = frames::allocate()?;
     // SAFETY: both tables have 512 entries and do not overlap.
     unsafe {

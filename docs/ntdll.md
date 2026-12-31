@@ -83,8 +83,7 @@ windrost only runs 64-bit programs.
   - Measurements: `NtSetIntervalProfile`, `RtlRaiseCustomSystemEventTrigger`.
   - The language tables of Windows, which are not in files here: `NtInitializeNlsFiles`, `RtlGetLocaleFileMappingAddress`.
   - `NtConvertBetweenAuxiliaryCounterAndPerformanceCounter`.
-- The variables of the firmware. Not implemented: `NtQuerySystemEnvironmentValue`,
-  `NtQuerySystemEnvironmentValueEx`.
+- Not implemented: `NtQuerySystemEnvironmentValue`, which is for the firmware of the computers with ARC.
 - Name not found: `NtQueryLicenseValue`. Not found: `NtApphelpCacheControl` (the compatibility
   database).
 - Not found, because the program does not come in a Windows package: `RtlQueryPackageIdentity`,
@@ -164,6 +163,12 @@ Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumeratePrope
 - **Several heaps**: `RtlCreateHeap` ignores the routine that asks for more memory. `RtlWalkHeap` does
   not say how much could be added to each region.
 - **`LdrLoadAlternateResourceModule`** loads the first file `.mui` in the languages of the user.
+
+### Variables of the firmware
+
+`NtQuerySystemEnvironmentValueEx`, `NtSetSystemEnvironmentValueEx` and
+`NtEnumerateSystemEnvironmentValuesEx` ask the firmware when it is UEFI. With a BIOS they are not
+implemented, as in Windows. They need the privilege `SeSystemEnvironmentPrivilege`.
 
 ### Traces
 
