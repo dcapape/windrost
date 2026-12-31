@@ -2,7 +2,7 @@
 //! they read and write on their own, and waiting for them.
 
 use crate::arch::pci::Device;
-use crate::arch::{cpu, lines};
+use crate::arch::{cpu, lines, messages};
 use crate::memory::paging::{self, NO_CACHE, NO_EXECUTE, WRITE};
 use crate::memory::{DEVICES_BASE, OutOfMemory, PAGE_SIZE, frames, phys_to_virt};
 use crate::scheduler::{self, WaitFor};
@@ -126,9 +126,26 @@ impl Shared {
     }
 }
 
+/// How the interrupts of a device arrive.
+#[derive(Clone, Copy)]
+enum Source {
+    Line(u8),
+    Message(messages::Message),
+}
+
+impl Source {
+    /// Whether they are known to arrive.
+    fn works(self) -> bool {
+        match self {
+            Self::Line(line) => lines::works(line),
+            Self::Message(message) => message.works(),
+        }
+    }
+}
+
 /// The interrupts of a device that is given something to do and waited for.
 pub struct Bell {
-    line: Option<u8>,
+    source: Option<Source>,
     /// How many times it has rung.
     count: &'static AtomicU64,
 }
@@ -136,20 +153,46 @@ pub struct Bell {
 impl Bell {
     /// `attend` says whether the device has interrupted, and makes it stop until it is asked again.
     pub fn new(device: Device, attend: impl Fn() -> bool + Send + 'static) -> Self {
-        // As long as the system: nobody stops listening to a line.
-        let count: &AtomicU64 = Box::leak(Box::new(AtomicU64::new(0)));
+        let (count, ring) = Self::counter();
         let attend = move || {
             let is_own = attend();
             if is_own {
-                count.fetch_add(1, Ordering::Relaxed);
-                scheduler::wake(count.as_ptr() as usize);
+                ring();
             }
             is_own
         };
         Self {
-            line: lines::listen(device, Box::new(attend)),
+            source: lines::listen(device, Box::new(attend)).map(Source::Line),
             count,
         }
+    }
+
+    /// For a device that can interrupt with messages, which are only its own. `None` if it cannot: then
+    /// `new` has to be used.
+    pub fn with_messages(
+        device: Device,
+        attend: impl Fn() + Send + 'static,
+    ) -> Result<Option<Self>, OutOfMemory> {
+        let (count, ring) = Self::counter();
+        let attend = move || {
+            attend();
+            ring();
+        };
+        let message = messages::listen(device, Box::new(attend))?;
+        Ok(message.map(|message| Self {
+            source: Some(Source::Message(message)),
+            count,
+        }))
+    }
+
+    fn counter() -> (&'static AtomicU64, impl Fn() + Send + 'static) {
+        // As long as the system: nobody stops listening to a device.
+        let count: &AtomicU64 = Box::leak(Box::new(AtomicU64::new(0)));
+        let ring = move || {
+            count.fetch_add(1, Ordering::Relaxed);
+            scheduler::wake(count.as_ptr() as usize);
+        };
+        (count, ring)
     }
 
     /// For whoever waits for something that another thread has already seen done.
@@ -166,7 +209,7 @@ impl Bell {
         if hurry(&mut is_done) {
             return true;
         }
-        let Some(line) = self.line.filter(|_| cpu::interrupts_enabled()) else {
+        let Some(source) = self.source.filter(|_| cpu::interrupts_enabled()) else {
             return wait(ms, is_done);
         };
         let limit = scheduler::deadline(ms);
@@ -176,7 +219,7 @@ impl Bell {
             if is_done() {
                 return true;
             }
-            if !lines::works(line) {
+            if !source.works() {
                 return wait(ms, is_done);
             }
             let now = scheduler::ticks();

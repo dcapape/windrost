@@ -13,6 +13,7 @@ mod display;
 mod exception;
 mod firmware;
 mod fs;
+mod gpu;
 mod host;
 mod i2c;
 mod information;
@@ -154,6 +155,12 @@ extern "C" fn kmain() -> ! {
         }
         Ok(None) => println!("Red: no hay"),
         Err(_) => println!("Red: no hay memoria"),
+    }
+    report::step("tarjeta gráfica");
+    match gpu::init() {
+        Ok(true) => println!("GPU: virtio-gpu, con Vulkan"),
+        Ok(false) => println!("GPU: no hay"),
+        Err(_) => println!("GPU: no hay memoria"),
     }
     report::step("sonido");
     match sound::init() {

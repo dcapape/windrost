@@ -143,7 +143,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 157] = [
+const PROGRAMS: [(&str, &str); 158] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -253,6 +253,7 @@ const PROGRAMS: [(&str, &str); 157] = [
     ("sound.exe", TESTS),
     ("video.exe", TESTS),
     ("vulkan.exe", TESTS),
+    ("graphics_card.exe", TESTS),
     ("opengl.exe", TESTS),
     ("apagado.exe", TESTS),
     ("extras.exe", TESTS),
@@ -565,6 +566,7 @@ const PLAYFORGE_FILE: &str = "playforge-file";
 /// That video, one of those of `video.exe`.
 const CLIP: &str = r"C:\Pruebas\h264.mp4";
 const VULKAN: &str = "vulkan";
+const GRAPHICS_CARD: &str = "graphics-card";
 const OPENGL: &str = "opengl";
 
 /// Those tests, what has to be heard in each one, and how much it can be off.
@@ -1263,7 +1265,7 @@ fn graphics(name: &str) -> Result<Vec<Installed>> {
 }
 
 fn graphics_sources(name: &str) -> Result<Vec<Graphics>> {
-    let sources = match name {
+    let mut sources = match name {
         // DXVK and vkd3d-proton draw with Vulkan.
         DIRECT3D | DIRECT3D12 | VIDEO_TEXTURES => vec![
             components::lavapipe()?,
@@ -1273,6 +1275,9 @@ fn graphics_sources(name: &str) -> Result<Vec<Graphics>> {
         VULKAN => vec![components::lavapipe()?],
         _ => vec![components::mesa()?],
     };
+    if name != OPENGL {
+        sources.extend(components::venus());
+    }
     for Graphics {
         folder, libraries, ..
     } in &sources
@@ -1639,14 +1644,25 @@ fn build_in_memory() -> Result<PathBuf> {
 }
 
 /// The tests that the kernel runs by itself, for when there is no VirtualBox. Their machine needs a
-/// disk that mi-os may format.
+/// disk that mi-os may format. That of the graphics card also needs one that VirtualBox does not have:
+/// the virtio of QEMU, with Venus.
 fn build_tests() -> Result {
-    let build = build_all()?;
+    let mut build = build_all()?;
     for name in ["nucleo", "usuario", "disco"] {
         let iso = root().join(format!("target/mi-os-test-{name}.iso"));
         write_iso(&iso, &build, &format!("prueba={name}"))?;
         println!("{}", iso.display());
     }
+    build.add_graphics(DIRECT3D)?;
+    let iso = root().join("target/mi-os-test-gpu.iso");
+    let programs = "graphics_card.exe <nul;vulkan.exe compare <nul;\
+        direct3d.exe compare <nul;direct3d12.exe compare <nul";
+    let programs: Vec<_> = programs
+        .split(';')
+        .map(|p| format!("{TESTS}\\{p}"))
+        .collect();
+    write_iso(&iso, &build, &format!("run={}", programs.join(";")))?;
+    println!("{}", iso.display());
     Ok(())
 }
 
@@ -1905,7 +1921,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 142] = [
+const SCENARIOS: [Scenario; 143] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -3581,6 +3597,15 @@ const SCENARIOS: [Scenario; 142] = [
             ("en pantalla: 1024x", "<foto vulkan-maximizada><alt+f4>"),
         ],
         expected: &["triángulo dibujado", "ventana cerrada", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: GRAPHICS_CARD,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\graphics_card.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["[ok] graphics card", PROGRAMS_DONE],
     },
     Scenario {
         name: OPENGL,

@@ -133,6 +133,13 @@ pub mod syscall {
     pub const LIST_WIFI: u32 = 107;
     pub const WAIT_WIFI: u32 = 108;
 
+    // The graphics card. On Windows, also requests to its driver.
+    pub const OPEN_GPU: u32 = 140;
+    pub const SUBMIT_GPU: u32 = 141;
+    pub const WAIT_GPU: u32 = 142;
+    pub const CREATE_GPU_MEMORY: u32 = 143;
+    pub const MAP_GPU_MEMORY: u32 = 144;
+
     pub const TOKEN_CONTROL: u32 = 104;
 
     // Ventanas.
@@ -573,6 +580,57 @@ impl Default for BluetoothDevice {
             name: [0; 248],
         }
     }
+}
+
+/// What the graphics card is asked for. The Vulkan drivers use it, which are in `usuario/`.
+pub mod gpu {
+    /// Which protocol it speaks: that of Venus, from Mesa.
+    pub const VENUS: u32 = 1;
+    /// The things that are sent through different rings do not wait for each other.
+    pub const RINGS: usize = 64;
+    /// The most that can be sent at once, in bytes.
+    pub const LONGEST: usize = 16 << 20;
+
+    // Of the memory.
+    /// Programs can see it.
+    pub const VISIBLE: u32 = 1;
+    pub const SHAREABLE: u32 = 2;
+    pub const FLAGS: u32 = VISIBLE | SHAREABLE;
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct GpuInformation {
+    pub kind: u32,
+    /// How much its protocol says of itself.
+    pub protocol_size: u32,
+    /// How much of its memory can be seen at once.
+    pub visible: u64,
+}
+
+/// Something that has been sent.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct GpuFence {
+    pub ring: u32,
+    pub reserved: u32,
+    pub value: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct GpuMemory {
+    /// What the protocol calls it, or zero for memory that is only to talk to the card.
+    pub id: u64,
+    /// It comes back rounded.
+    pub size: u64,
+    pub flags: u32,
+    /// The answer: how the orders name it.
+    pub resource: u32,
+    /// Orders that go before.
+    pub orders: u64,
+    pub orders_size: u32,
+    pub reserved: u32,
 }
 
 /// What the wifi card is told, how it is and what happens in it. Only the service (`wlansvc.exe`) uses

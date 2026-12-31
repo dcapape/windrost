@@ -212,7 +212,7 @@ missing.
 | `mfplat` | Media Foundation: playing video and sound files | `mf`, `mfplay`, `mfreadwrite`, `evr` |
 | `dsound` | DirectSound | |
 | `xaudio2_9` | XAudio2 and X3DAudio | `xaudio2_9redist`, `xaudio2_8`, `xaudio2_7`, `x3daudio1_7`, `xapofx1_5` |
-| `vulkan-1` | The Vulkan loader, in front of lavapipe | |
+| `vulkan-1` | The Vulkan loader, in front of lavapipe or of the driver of the graphics card | |
 | `d3d12`¹ | Direct3D 12 | |
 
 ¹ Only there so that the programs that ask for it can start. It has no device, service or window

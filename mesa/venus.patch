@@ -1,0 +1,40 @@
+diff --git a/src/virtio/vulkan/meson.build b/src/virtio/vulkan/meson.build
+index ff48d24..889ccd0 100644
+--- a/src/virtio/vulkan/meson.build
++++ b/src/virtio/vulkan/meson.build
+@@ -124,7 +124,9 @@ vn_link_args = [
+ 
+ vn_libs = []
+ 
+-if not with_platform_windows
++if with_platform_windows
++  libvn_files += files('vn_renderer_mios.c')
++else
+   libvn_files += files('vn_renderer_vtest.c')
+ endif
+ 
+diff --git a/src/virtio/vulkan/vn_renderer.h b/src/virtio/vulkan/vn_renderer.h
+index ea224ea..9745088 100644
+--- a/src/virtio/vulkan/vn_renderer.h
++++ b/src/virtio/vulkan/vn_renderer.h
+@@ -225,6 +225,11 @@ vn_renderer_create_vtest(struct vn_instance *instance,
+                          const VkAllocationCallbacks *alloc,
+                          struct vn_renderer **renderer);
+ 
++VkResult
++vn_renderer_create_mios(struct vn_instance *instance,
++                        const VkAllocationCallbacks *alloc,
++                        struct vn_renderer **renderer);
++
+ static inline VkResult
+ vn_renderer_create(struct vn_instance *instance,
+                    const VkAllocationCallbacks *alloc,
+@@ -242,6 +247,8 @@ vn_renderer_create(struct vn_instance *instance,
+          result = vn_renderer_create_vtest(instance, alloc, renderer);
+    }
+    return result;
++#elif DETECT_OS_WINDOWS
++   return vn_renderer_create_mios(instance, alloc, renderer);
+ #else
+    return vn_renderer_create_vtest(instance, alloc, renderer);
+ #endif

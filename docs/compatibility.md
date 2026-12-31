@@ -474,7 +474,7 @@ behind them, and say so with the error that Windows gives in that case:
 
 ## 3D graphics
 
-mi-os does not use the graphics card. The processor draws everything:
+mi-os does not use the graphics card of a real computer. The processor draws everything:
 
 | API | Implementation |
 |---|---|
@@ -482,6 +482,11 @@ mi-os does not use the graphics card. The processor draws everything:
 | Direct3D 12 | [vkd3d-proton](https://github.com/HansKristian-Work/vkd3d-proton), which also translates it to Vulkan |
 | Vulkan 1.4 | lavapipe, from Mesa, through mi-os's own `vulkan-1.dll` |
 | OpenGL 4.6 | llvmpipe, from Mesa |
+
+In a virtual machine with virtio-gpu and Venus (QEMU on Linux), `vulkan-1.dll` uses Mesa's Venus driver
+instead of lavapipe, and what draws is the Vulkan of the computer outside. This is experimental: it is
+only in the ISOs that were built with that driver (see [the development guide](development.md#the-graphics-card)).
+VirtualBox does not have that card.
 
 There is a test program for each one, which draws a rotating triangle:
 

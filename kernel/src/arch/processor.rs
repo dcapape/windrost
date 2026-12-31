@@ -171,6 +171,12 @@ pub fn count() -> usize {
     COUNT.load(Ordering::Acquire)
 }
 
+/// Where the devices send their messages: the APIC of the first processor, if its number fits in them.
+/// After `start_others`.
+pub fn first_apic_id() -> Option<u8> {
+    FIRST.apic_id.load(Ordering::Relaxed).try_into().ok()
+}
+
 /// One bit for each running processor.
 pub fn all() -> u64 {
     u64::MAX >> (MAX - count())

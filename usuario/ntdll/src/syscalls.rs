@@ -1,8 +1,9 @@
 use comun::nt::{
     BluetoothDevice, BluetoothInformation, ClientId, CompletionPacket, Context, Endpoint,
-    ExceptionRecord, IoStatus, NetworkCounters, NetworkInformation, NetworkSettings, NewProcess,
-    ObjectAttributes, SocketInformation, SocketRequest, SoundInformation, SoundSession, Status,
-    UnicodeString, WifiEvent, WifiInformation, WifiNetwork, file, syscall,
+    ExceptionRecord, GpuFence, GpuInformation, GpuMemory, IoStatus, NetworkCounters,
+    NetworkInformation, NetworkSettings, NewProcess, ObjectAttributes, SocketInformation,
+    SocketRequest, SoundInformation, SoundSession, Status, UnicodeString, WifiEvent,
+    WifiInformation, WifiNetwork, file, syscall,
 };
 use core::arch::naked_asm;
 
@@ -57,6 +58,16 @@ system_calls! {
         commit: u64, offset: *mut i64, size: *mut u64, inherit: u32, kind: u32,
         protection: u32) = MAP_VIEW_OF_SECTION;
     #[unsafe(no_mangle)] NtUnmapViewOfSection(process: u64, base: u64) = UNMAP_VIEW_OF_SECTION;
+    // Only in mi-os: the Vulkan drivers talk to the graphics card with these.
+    #[unsafe(no_mangle)] NtOpenGpu(gpu: *mut u64, information: *mut GpuInformation, protocol: *mut u8,
+        size: u32) = OPEN_GPU;
+    #[unsafe(no_mangle)] NtSubmitGpu(gpu: u64, ring: u32, orders: *const u8, size: u32, fence: *mut u64)
+        = SUBMIT_GPU;
+    #[unsafe(no_mangle)] NtWaitGpu(gpu: u64, fences: *const GpuFence, count: u32, any: u8,
+        timeout: *const i64) = WAIT_GPU;
+    #[unsafe(no_mangle)] NtCreateGpuMemory(memory: *mut u64, gpu: u64, request: *mut GpuMemory)
+        = CREATE_GPU_MEMORY;
+    #[unsafe(no_mangle)] NtMapGpuMemory(memory: u64, address: *mut u64) = MAP_GPU_MEMORY;
     #[unsafe(no_mangle)] NtFlushVirtualMemory(process: u64, base: *mut u64, size: *mut u64, io: *mut IoStatus)
         = FLUSH_VIRTUAL_MEMORY;
     #[unsafe(no_mangle)] NtYieldExecution() = YIELD_EXECUTION;

@@ -7,6 +7,7 @@ use crate::arch::processor;
 use crate::bluetooth;
 use crate::console::{self, Pseudo, Shared, pages::Page};
 use crate::fs::{self, OpenFile, OpenOptions};
+use crate::gpu;
 use crate::job;
 use crate::memory::swap;
 use crate::memory::user;
@@ -166,6 +167,11 @@ impl Call<'_> {
             syscall::QUERY_WIFI => self.query_wifi(),
             syscall::LIST_WIFI => self.list_wifi(),
             syscall::WAIT_WIFI => self.wait_wifi(),
+            syscall::OPEN_GPU => self.open_gpu(),
+            syscall::SUBMIT_GPU => self.submit_gpu(),
+            syscall::WAIT_GPU => self.wait_gpu(),
+            syscall::CREATE_GPU_MEMORY => self.create_gpu_memory(),
+            syscall::MAP_GPU_MEMORY => self.map_gpu_memory(),
             syscall::CREATE_SOCKET => self.create_socket(),
             syscall::BIND_SOCKET => self.bind_socket(),
             syscall::CONNECT_SOCKET => self.connect_socket(),
@@ -2550,6 +2556,93 @@ impl Call<'_> {
         security::require(integrity::MEDIUM)?;
         let until = self.deadline(self.arg(1)?)?;
         self.write(self.arg(0)?, wifi::wait(self.thread, until)?)?;
+        Ok(Status::SUCCESS)
+    }
+
+    fn gpu(&self, at: u64) -> Result<Arc<gpu::Context>> {
+        match self.object(at)? {
+            Object::Gpu(context) => Ok(context),
+            _ => Err(Status::OBJECT_TYPE_MISMATCH),
+        }
+    }
+
+    // (*gpu, *information, *protocol, how much fits). What the protocol says is cut if it does not fit.
+    fn open_gpu(&self) -> Result<Status> {
+        let context = gpu::Context::open()?;
+        self.write(self.arg(1)?, context.information())?;
+        let protocol = context.protocol();
+        let count = protocol.len().min(self.arg(3)? as u32 as usize);
+        if count > 0 {
+            let space = self.process.space.lock();
+            space.write(self.arg(2)?, &protocol[..count])?;
+        }
+        self.insert(self.arg(0)?, Object::Gpu(Arc::new(context)), 0)?;
+        Ok(Status::SUCCESS)
+    }
+
+    /// The orders of a program for the graphics card.
+    fn gpu_orders(&self, address: u64, size: u32) -> Result<Vec<u8>> {
+        if size as usize > nt::gpu::LONGEST {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let mut data = alloc::vec![0; size as usize];
+        if size > 0 {
+            self.process.space.lock().read(address, &mut data)?;
+        }
+        Ok(data)
+    }
+
+    // (gpu, ring, *orders, size, *fence)
+    fn submit_gpu(&self) -> Result<Status> {
+        let context = self.gpu(0)?;
+        let data = self.gpu_orders(self.arg(2)?, self.arg(3)? as u32)?;
+        let fence = context.submit(self.arg(1)? as u32 as usize, &data)?;
+        self.write(self.arg(4)?, fence)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // (gpu, *fences, how many, whether one is enough, *timeout)
+    fn wait_gpu(&self) -> Result<Status> {
+        const MOST: usize = 4096;
+        let context = self.gpu(0)?;
+        let count = self.arg(2)? as u32 as usize;
+        if count == 0 || count > MOST {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let mut fences = Vec::with_capacity(count);
+        for index in 0..count {
+            let offset = index * size_of::<nt::GpuFence>();
+            fences.push(self.read(self.arg(1)?.wrapping_add(offset as u64))?);
+        }
+        let until = self.deadline(self.arg(4)?)?;
+        context.wait(self.thread, &fences, self.arg(3)? as u8 != 0, until)
+    }
+
+    // (*memory, gpu, *request)
+    fn create_gpu_memory(&self) -> Result<Status> {
+        let context = self.gpu(1)?;
+        let mut request: nt::GpuMemory = self.read(self.arg(2)?)?;
+        let data = self.gpu_orders(request.orders, request.orders_size)?;
+        let memory = context.allocate(request.id, request.size, request.flags, &data)?;
+        (request.resource, request.size) = (memory.number, memory.size);
+        self.write(self.arg(2)?, request)?;
+        self.insert(self.arg(0)?, Object::GpuMemory(Arc::new(memory)), 0)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // (memory, *address). It is removed with `NtUnmapViewOfSection`.
+    fn map_gpu_memory(&self) -> Result<Status> {
+        let Object::GpuMemory(memory) = self.object(0)? else {
+            return Err(Status::OBJECT_TYPE_MISMATCH);
+        };
+        let (physical, kind) = memory.show()?;
+        let size = memory.size;
+        let mut space = self.process.space.lock();
+        let base = space.attach_device(physical, size, kind, memory)?;
+        drop(space);
+        self.write(self.arg(1)?, base).inspect_err(|_| {
+            let _ = self.process.space.lock().release(base);
+        })?;
         Ok(Status::SUCCESS)
     }
 

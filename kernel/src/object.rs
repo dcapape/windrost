@@ -2,6 +2,7 @@
 
 use crate::console::{Pseudo, Shared};
 use crate::fs::OpenFile;
+use crate::gpu;
 use crate::job;
 use crate::net::{Afd, Socket};
 use crate::pe::Image;
@@ -57,6 +58,9 @@ pub enum Object {
     /// Something that sounds.
     Sound(Arc<Stream>),
     Recording(Arc<Recording>),
+    /// What is open to draw with the graphics card, and memory of it.
+    Gpu(Arc<gpu::Context>),
+    GpuMemory(Arc<gpu::Memory>),
 }
 
 impl Object {
@@ -75,6 +79,8 @@ impl Object {
             | Self::Token(_)
             | Self::Sound(_)
             | Self::Recording(_)
+            | Self::Gpu(_)
+            | Self::GpuMemory(_)
             | Self::PseudoConsole(_) => {
                 return Err(Status::OBJECT_TYPE_MISMATCH);
             }

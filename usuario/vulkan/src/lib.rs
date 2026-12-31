@@ -1,7 +1,9 @@
 //! `vulkan-1.dll` of mi-os. In Windows it finds the drivers of each graphics card and distributes
-//! the work; here there is only one, lavapipe, the part of Mesa that draws with the CPU, and almost
-//! everything goes directly to it. What changes is four things of its own that do not work well. The
-//! first two are not offered to programs:
+//! the work; here only one is used, chosen in `driver.rs`: that of the graphics card if there is one
+//! for it, or lavapipe, the part of Mesa that draws with the CPU. Almost everything goes directly to
+//! it. What changes is four things of lavapipe that do not work well. They are changed for all the
+//! drivers, because the one of the card of a virtual machine may be passing the work to a lavapipe
+//! outside. The first two are not offered to programs:
 //!
 //! - It shows windows of the formats that start with red with red and blue swapped. In Windows too.
 //! - `VK_EXT_graphics_pipeline_library`: with it DXVK waits forever when drawing with Direct3D 9.
@@ -24,6 +26,7 @@ use core::mem::{offset_of, transmute};
 use core::ptr;
 use core::sync::atomic::{AtomicPtr, Ordering::Relaxed};
 
+mod driver;
 mod windows;
 
 comun::runtime!();
@@ -34,15 +37,7 @@ const INITIALIZATION_FAILED: i32 = -3;
 const LAYER_NOT_PRESENT: i32 = -6;
 const INCOMPATIBLE_DRIVER: i32 = -9;
 
-/// The driver. It is searched for like any DLL: the one installed by `gestor` takes precedence.
-const DRIVER: &CStr = c"vulkan_lvp.dll";
 const HIDDEN_EXTENSION: &CStr = c"VK_EXT_graphics_pipeline_library";
-
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
-    fn LoadLibraryA(name: *const c_char) -> *mut c_void;
-}
 
 type Function = *mut c_void;
 type Find = unsafe extern "system" fn(*mut c_void, *const c_char) -> Function;
@@ -78,13 +73,10 @@ fn driver() -> Option<Find> {
     let mut found = FOUND.load(Relaxed);
     if found.is_null() {
         // SAFETY: the texts end in a null. If two threads arrive at once, they find the same thing.
-        found = unsafe {
-            let library = LoadLibraryA(DRIVER.as_ptr());
-            if library.is_null() {
-                return None;
-            }
-            GetProcAddress(library, c"vk_icdGetInstanceProcAddr".as_ptr())
-        };
+        found = driver::choose();
+        if found.is_null() {
+            return None;
+        }
         FOUND.store(found, Relaxed);
     }
     // SAFETY: that function has this form, and a null pointer is `None`.
@@ -98,7 +90,7 @@ unsafe fn find(instance: *mut c_void, name: &CStr) -> Function {
     })
 }
 
-/// What the functions that lavapipe does not have, or that are used too early, do.
+/// What the functions that the driver does not have, or that are used too early, do.
 extern "system" fn missing() -> i32 {
     INITIALIZATION_FAILED
 }

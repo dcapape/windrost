@@ -41,6 +41,7 @@ your computer, see [Getting started](../README.md#getting-started).
 | `kept.rs` | The volume and the screen settings that are kept on disk |
 | `console.rs`, `terminal.rs`, `letters.rs` | Text consoles |
 | `device.rs`, `virtio.rs` | What the drivers of the devices have in common |
+| `gpu.rs` | The graphics card of virtual machines, for Vulkan (virtio-gpu) |
 | `fs/` | IDE, SATA, NVMe and VirtIO disks, NTFS (`ntfs/`) and FAT32, journal, open files, change notifications, USB sticks and shared folders as drives |
 | `net/` | Intel e1000, AMD PCnet and VirtIO cards, IPv4, IPv6, UDP, TCP, DHCP, the firewall and `\Device\Afd` |
 | `wifi/`, `second.rs` | The wifi card and what goes through it, and the second serial port, where the tests put made-up adapters. The passwords are not here, but in the service |
@@ -187,6 +188,21 @@ of their own. The rest of the scenarios only run with `cargo xtask test`.
 A tag that starts with `v` also publishes both ISOs as a release, if everything else has passed. The lists
 that come from the Windows that builds are different there: the names of countries, languages and time
 zones are in English, and the time zone at the start is UTC.
+
+### The graphics card
+
+The drivers of graphics cards are not written here: those that exist are used. So far there is one, Venus,
+from Mesa, which sends Vulkan out of a virtual machine. The parts are:
+
+- `kernel/src/gpu.rs` takes the orders of the programs to the card. It does not know what they draw.
+- `ntdll` gives them to the drivers: `NtOpenGpu`, `NtSubmitGpu`, `NtWaitGpu`, `NtCreateGpuMemory` and
+  `NtMapGpuMemory`.
+- `mesa/` has what Venus needs to use them, and `mesa/build.cmd` builds `vulkan_virtio.dll`. It needs
+  Visual Studio. Put the result in `third_party/venus`, and the ISOs will have it.
+- `usuario/vulkan` chooses: the driver of the card if it works, and otherwise lavapipe.
+
+`cargo xtask build --tests` also makes `mi-os-test-gpu.iso`, for a QEMU with Venus. VirtualBox has no card
+of this kind: there, `cargo xtask test graphics-card` only checks that nothing breaks without it.
 
 ### Comparing with Windows
 

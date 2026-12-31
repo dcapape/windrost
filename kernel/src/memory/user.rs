@@ -6,7 +6,7 @@
 //! What a program requests takes up no memory until it touches it. What it reads from an executable
 //! is the same memory for all the programs that use it, and on writing to it, it gets a copy.
 
-use super::paging::{self, AWAY, COPY, NO_EXECUTE, PRESENT, SHARED, USER, WRITE};
+use super::paging::{self, AWAY, COPY, DEVICE, NO_EXECUTE, PRESENT, SHARED, USER, WRITE};
 use super::{PAGE_SIZE, frames, phys_to_virt, swap};
 use crate::arch::processor;
 use crate::job::Job;
@@ -125,6 +125,8 @@ struct Region {
     image: Option<Arc<Placement>>,
     /// The shared memory it shows.
     view: Option<View>,
+    /// The memory of a device it shows, which has to be there as long as it is seen.
+    device: Option<Arc<dyn Send + Sync>>,
 }
 
 /// A piece of a section placed in a process.
@@ -151,7 +153,7 @@ impl Drop for View {
 impl Region {
     /// Whether its contents belong only to the process, and not to a file or a section.
     fn is_private(&self) -> bool {
-        self.image.is_none() && self.view.is_none()
+        self.image.is_none() && self.view.is_none() && self.device.is_none()
     }
 }
 
@@ -567,6 +569,7 @@ impl AddressSpace {
             stack_limit: None,
             image: None,
             view: None,
+            device: None,
         };
         self.regions.insert(start, region);
         self.reserved += end - start;
@@ -649,6 +652,30 @@ impl AddressSpace {
             }
         }
         Ok((base, size))
+    }
+
+    /// Shows memory of a device, which is in a row in `physical`, and keeps `owner` until it is removed.
+    /// Returns where it has ended up.
+    pub fn attach_device(
+        &mut self,
+        physical: u64,
+        size: u64,
+        kind: u64,
+        owner: Arc<dyn Send + Sync>,
+    ) -> Result<u64, Status> {
+        let (base, size) = self.reserve(None, size)?;
+        if let Some(region) = self.regions.get_mut(&base) {
+            region.device = Some(owner);
+        }
+        self.describe(base, memory::MAPPED, memory::READ_WRITE);
+        let flags = USER | WRITE | NO_EXECUTE | SHARED | DEVICE | kind;
+        for page in each_page(&(base..base + size)) {
+            if let Err(error) = self.add_page(page, physical + (page - base), flags) {
+                self.release(base)?;
+                return Err(error);
+            }
+        }
+        Ok(base)
     }
 
     /// Whether it is a piece of a section, which is only removed whole and in its own way.
@@ -956,8 +983,18 @@ impl AddressSpace {
             if granted & required != required {
                 return Err(Status::ACCESS_VIOLATION);
             }
-            let entry = self.settle(current / PAGE_SIZE * PAGE_SIZE, entry, writing)?;
             let offset = current % PAGE_SIZE;
+            if entry & DEVICE != 0 {
+                // It is only reached as the program does, and only if it is this one.
+                if self.root != paging::current_root() || writing && entry & WRITE == 0 {
+                    return Err(Status::ACCESS_VIOLATION);
+                }
+                let count = (length - done).min((PAGE_SIZE - offset) as usize);
+                copy(current as *mut u8, done..done + count);
+                done += count;
+                continue;
+            }
+            let entry = self.settle(current / PAGE_SIZE * PAGE_SIZE, entry, writing)?;
             let count = (length - done).min((PAGE_SIZE - offset) as usize);
             let pointer = phys_to_virt(paging::address_of(entry) + offset);
             copy(pointer, done..done + count);
@@ -1026,7 +1063,7 @@ pub fn peek(root: u64, address: u64, size: usize) -> Option<u64> {
         return None;
     }
     const NEEDED: u64 = PRESENT | USER;
-    let entry = paging::entry(root, address).filter(|entry| entry & NEEDED == NEEDED)?;
+    let entry = paging::entry(root, address).filter(|entry| entry & (NEEDED | DEVICE) == NEEDED)?;
     let source: *const u8 = phys_to_virt(paging::address_of(entry) + address % PAGE_SIZE);
     let mut bytes = [0; 8];
     // SAFETY: it is memory of a present page, and the aligned value fits in it.

@@ -28,6 +28,9 @@ pub(super) const COPY: u64 = 1 << 10;
 pub(super) const LAZY: u64 = 1 << 11;
 /// Its contents are in the page file. Instead of the address of the frame it has the place there.
 pub(super) const AWAY: u64 = 1 << 52;
+/// It is not memory of the computer but of a device: it is not in the direct map, and what kind of memory it
+/// is does not change with its permissions.
+pub(super) const DEVICE: u64 = 1 << 53;
 /// The CPU sets it when the page is used.
 const ACCESSED: u64 = 1 << 5;
 pub const NO_EXECUTE: u64 = 1 << 63;
@@ -322,6 +325,12 @@ pub(super) fn set_flags(root: u64, virt: u64, flags: u64) -> Option<u64> {
     let old = unsafe { *entry };
     if old == 0 {
         return None;
+    }
+    if old & DEVICE != 0 {
+        const KIND: u64 = NO_CACHE | WRITE_COMBINING;
+        // SAFETY: same as above.
+        unsafe { *entry = old & (ADDRESS | PRESENT | SHARED | DEVICE | KIND) | flags };
+        return Some(old);
     }
     // What is shared is never written to.
     let flags = match old & SHARED != 0 && flags & WRITE != 0 {

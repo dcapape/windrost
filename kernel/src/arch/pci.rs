@@ -163,6 +163,31 @@ impl Device {
         control.is_some_and(|control| self.read(control) & TELLS != 0)
     }
 
+    /// Lets it send the messages of its table (MSI-X), whose capability is there.
+    pub fn allow_table(self, at: u8) {
+        const ENABLED: u32 = 1 << 31;
+        const ALL_MASKED: u32 = 1 << 30;
+        self.write(at, self.read(at) & !ALL_MASKED | ENABLED);
+    }
+
+    /// Lets it send a single message (MSI), whose capability is there.
+    pub fn allow_message(self, at: u8, address: u32, data: u16) {
+        const ENABLED: u32 = 1 << 16;
+        /// How many it may use, as a power of two: only one.
+        const HOW_MANY: u32 = 0b111 << 20;
+        const IS_LONG: u32 = 1 << 23;
+        let control = self.read(at);
+        self.write(at + 4, address);
+        let place = if control & IS_LONG != 0 {
+            self.write(at + 8, 0);
+            at + 12
+        } else {
+            at + 8
+        };
+        self.write(place, self.read(place) & 0xFFFF_0000 | data as u32);
+        self.write(at, control & !HOW_MANY | ENABLED);
+    }
+
     fn allow(self, what: u32) {
         // The upper half is the status: writing ones clears notifications.
         let command = self.read(COMMAND) & 0xFFFF;

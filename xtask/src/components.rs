@@ -860,6 +860,19 @@ pub fn lavapipe() -> Result<Graphics> {
     Ok(Graphics::new("Lavapipe", "lavapipe", files, origin))
 }
 
+/// The Vulkan driver of the graphics card of virtual machines, also from Mesa. It is not published
+/// anywhere: `.github/workflows/ci.yml` builds it with what there is in `mesa/`, and without it lavapipe is
+/// used.
+pub fn venus() -> Option<Graphics> {
+    const FILES: [&str; 2] = ["vulkan_virtio.dll", "LICENSE.txt"];
+    let has_all = FILES.iter().all(|f| font_folder("venus").join(f).exists());
+    let origin = format!(
+        "Venus, from Mesa, with the changes in the folder mesa/ of mi-os, under the MIT license \
+         (LICENSE.txt).\r\nIts source code: {MESA_SOURCE}\r\n"
+    );
+    has_all.then(|| Graphics::new("Venus", "venus", &FILES, origin))
+}
+
 /// The Direct3D DLLs.
 pub fn dxvk() -> Result<Graphics> {
     let version = tool("dxvk")?.version;

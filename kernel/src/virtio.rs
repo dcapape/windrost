@@ -17,6 +17,7 @@ const ACCEPTED: u64 = 0x0C;
 const STATUS: u64 = 0x14;
 const QUEUE: u64 = 0x16;
 const QUEUE_SIZE: u64 = 0x18;
+const QUEUE_MESSAGE: u64 = 0x1A;
 const QUEUE_ENABLE: u64 = 0x1C;
 const QUEUE_BELL: u64 = 0x1E;
 const QUEUE_ENTRIES: u64 = 0x20;
@@ -41,6 +42,11 @@ pub struct Virtio {
     bell_step: u64,
     /// The registers of each kind of device.
     pub own: Registers,
+    /// Those that it has from among those that were wanted.
+    pub features: u64,
+    /// It interrupts with the first message (MSI-X), and not with its line. It has to be said before asking
+    /// for the queues.
+    pub uses_messages: bool,
 }
 
 impl Virtio {
@@ -53,9 +59,10 @@ impl Virtio {
         };
         for device in pci::devices().filter(is_known) {
             device.enable();
-            if let Some(found) = Self::open(device)?
-                && found.agree(wanted)
+            if let Some(mut found) = Self::open(device)?
+                && let Some(features) = found.agree(wanted)
             {
+                found.features = features;
                 return Ok(Some(found));
             }
         }
@@ -100,14 +107,35 @@ impl Virtio {
             bells,
             bell_step,
             own,
+            features: 0,
+            uses_messages: false,
         }))
     }
 
-    fn agree(&self, wanted: u64) -> bool {
+    /// The physical address and the size of one of the regions of memory that it shares.
+    pub fn shared_region(&self, number: u8) -> Option<(u64, u64)> {
+        const VENDOR_KIND: u8 = 0x09;
+        const SHARED: u8 = 8;
+        let device = self.device;
+        let at = device.capabilities().find(|&at| {
+            let start = device.read(at);
+            let is_shared = start as u8 == VENDOR_KIND && (start >> 24) as u8 == SHARED;
+            is_shared && (device.read(at + 4) >> 8) as u8 == number
+        })?;
+        let long = |low: u8, high: u8| {
+            (device.read(at + high) as u64) << 32 | device.read(at + low) as u64
+        };
+        let (offset, size) = (long(8, 16), long(12, 20));
+        let region = device.memory(device.read(at + 4) as u8)?;
+        (size != 0).then_some((region + offset, size))
+    }
+
+    /// Returns the features it accepts.
+    fn agree(&self, wanted: u64) -> Option<u64> {
         let common = self.common;
         common.write(STATUS, 0_u8);
         if !wait(1000, || common.read::<u8>(STATUS) == 0) {
-            return false;
+            return None;
         }
         common.write(STATUS, SEEN);
         common.write(STATUS, SEEN | KNOWN);
@@ -117,7 +145,7 @@ impl Virtio {
             offered |= (common.read::<u32>(FEATURES) as u64) << (part * 32);
         }
         if offered & MODERN == 0 {
-            return false;
+            return None;
         }
         let accepted = offered & (wanted | MODERN);
         for part in 0..2 {
@@ -125,7 +153,7 @@ impl Virtio {
             common.write(ACCEPTED, (accepted >> (part * 32)) as u32);
         }
         common.write(STATUS, SEEN | KNOWN | AGREED);
-        common.read::<u8>(STATUS) & AGREED != 0
+        (common.read::<u8>(STATUS) & AGREED != 0).then_some(accepted)
     }
 
     /// Once the queues are there.
@@ -148,6 +176,9 @@ impl Virtio {
             (QUEUE_USED, Queue::USED),
         ] {
             common.write_long(register, memory.address + offset as u64);
+        }
+        if self.uses_messages {
+            common.write(QUEUE_MESSAGE, 0_u16);
         }
         let bell = common.read::<u16>(QUEUE_BELL) as u64 * self.bell_step;
         common.write(QUEUE_ENABLE, 1_u16);

@@ -47,6 +47,10 @@ def main():
     parser.add_argument("iso", type=pathlib.Path)
     parser.add_argument("expected")
     parser.add_argument("output", type=pathlib.Path, help="folder for the log and the screenshot")
+    parser.add_argument("--also", action="append", default=[], metavar="TEXT",
+                        help="this has to have come out before too")
+    parser.add_argument("--venus", action="store_true",
+                        help="with a second graphics card, that draws with the Vulkan of this computer")
     parser.add_argument("--efi", action="store_true")
     parser.add_argument("--disk", type=int, metavar="MB", help="a new disk of that size")
     parser.add_argument("--memory", type=int, default=2048, metavar="MB")
@@ -69,6 +73,15 @@ def main():
         "-monitor", f"unix:{monitor},server,nowait",
         "-netdev", "user,id=network", "-device", "e1000,netdev=network",
     ]
+    if options.venus:
+        # MSI needs the newer machine, whose disks go through AHCI. The screen is still the other card.
+        command[command.index("pc")] = "q35"
+        command[command.index("none")] = "egl-headless"
+        command += [
+            "-device", "virtio-gpu-gl-pci,hostmem=1G,blob=true,venus=true",
+            "-object", f"memory-backend-memfd,id=memory,size={options.memory}M,share=on",
+            "-machine", "memory-backend=memory",
+        ]
     if options.efi:
         variables = folder / "variables.fd"
         variables.write_bytes(pathlib.Path(FIRMWARE_VARIABLES).read_bytes())
@@ -117,6 +130,9 @@ def main():
             (folder / name).unlink(missing_ok=True)
 
     print(log.read_bytes().decode(errors="replace"))
+    missing = [text for text in options.also if text not in log.read_bytes().decode(errors="replace")]
+    if missing and not error:
+        error = f"it has not come out: {', '.join(missing)}"
     if error:
         sys.exit(f"ERROR: {error}")
     print(f"Good, in {time.monotonic() - start:.0f} s")
