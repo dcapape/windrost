@@ -26,6 +26,7 @@ mod layouts;
 mod letters;
 mod limine;
 mod memory;
+mod names;
 mod net;
 mod object;
 mod pe;

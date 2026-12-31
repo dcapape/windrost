@@ -158,6 +158,10 @@ system_calls! {
     #[unsafe(no_mangle)] NtResetWriteWatch(process: u64, base: u64, size: u64) = RESET_WRITE_WATCH;
     #[unsafe(no_mangle)] NtQueryStateOfObject(handle: u64, what: u32, numbers: *mut [u64; 4], text: *mut u8,
         size: u32, needed: *mut u32) = QUERY_STATE;
+    #[unsafe(no_mangle)] NtCreateExtra(handle: *mut u64, access: u32, attributes: *const ObjectAttributes,
+        kind: u32, data: *const u8, size: u32) = CREATE_EXTRA;
+    #[unsafe(no_mangle)] NtObjectControl(operation: u32, object: u64, a: u64, b: u64, c: u64, d: u64)
+        = OBJECT_CONTROL;
     #[unsafe(no_mangle)] NtGetNextProcess(process: u64, access: u32, attributes: u32, flags: u32,
         next: *mut u64) = NEXT_PROCESS;
     #[unsafe(no_mangle)] NtGetNextThread(process: u64, thread: u64, access: u32, attributes: u32, flags: u32,

@@ -3,13 +3,17 @@
 
 use crate::machine::processor_speed;
 use crate::memory::GetProcessHeap;
-use crate::native::{RtlAcquireSRWLockExclusive, RtlReleaseSRWLockExclusive};
+use crate::native::{
+    NtQuerySystemInformation, NtSetSystemInformation, RtlAcquireSRWLockExclusive,
+    RtlReleaseSRWLockExclusive,
+};
 use crate::processes::{GetProcessTimes, GetThreadTimes};
 use crate::sync::ListHeader;
 use crate::system::{GlobalMemoryStatusEx, processor_mask, processors};
 use crate::thread::SetThreadAffinityMask;
 use crate::time::uptime;
-use crate::{Bool, FALSE, TRUE, error, fail};
+use crate::{Bool, FALSE, TRUE, check, error, fail};
+use comun::nt::system;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 // --- Processors: a single group and a single node ---
@@ -305,16 +309,34 @@ macro_rules! uptimes {
 
 uptimes! { QueryUnbiasedInterruptTimePrecise QueryInterruptTime QueryInterruptTimePrecise }
 
-/// The time runs on its own: it advances by exactly the length of each tick, 15.625 ms.
+/// How much the time advances in each tick of 15.625 ms, how long it is, and whether it runs on
+/// its own.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetSystemTimeAdjustment(
     adjustment: *mut u32,
     increment: *mut u32,
     disabled: *mut Bool,
 ) -> Bool {
-    const TICK: u32 = 156_250;
-    unsafe { (*adjustment, *increment, *disabled) = (TICK, TICK, TRUE) };
+    let mut found = [0_u32; 3];
+    let (at, size) = (found.as_mut_ptr().cast(), size_of_val(&found) as u32);
+    let mut written = 0;
+    unsafe {
+        let status = NtQuerySystemInformation(system::TIME_ADJUSTMENT, at, size, &mut written);
+        if check(status) == FALSE {
+            return FALSE;
+        }
+        (*adjustment, *increment, *disabled) = (found[0], found[1], found[2] as Bool);
+    }
     TRUE
+}
+
+/// So that the time gets right little by little, without jumps.
+#[unsafe(no_mangle)]
+pub extern "system" fn SetSystemTimeAdjustment(adjustment: u32, disabled: Bool) -> Bool {
+    let data = [adjustment, u32::from(disabled != FALSE)];
+    let (at, size) = (data.as_ptr().cast(), size_of_val(&data) as u32);
+    // SAFETY: the size is that of the data.
+    check(unsafe { NtSetSystemInformation(system::TIME_ADJUSTMENT, at, size) })
 }
 
 /// They come from the time elapsed, which is what the kernel measures.

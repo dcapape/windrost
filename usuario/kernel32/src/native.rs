@@ -409,6 +409,27 @@ unsafe extern "system" {
         attributes: *const ObjectAttributes,
         threads: u32,
     ) -> Status;
+    pub fn NtCreatePrivateNamespace(
+        target: *mut u64,
+        access: u32,
+        attributes: *const ObjectAttributes,
+        boundary: u64,
+    ) -> Status;
+    pub fn NtOpenPrivateNamespace(
+        target: *mut u64,
+        access: u32,
+        attributes: *const ObjectAttributes,
+        boundary: u64,
+    ) -> Status;
+    pub fn NtDeletePrivateNamespace(namespace: u64) -> Status;
+    pub fn RtlCreateBoundaryDescriptor(name: *const UnicodeString, flags: u32) -> u64;
+    pub fn RtlDeleteBoundaryDescriptor(descriptor: u64);
+    pub fn RtlAddSIDToBoundaryDescriptor(descriptor: *mut u64, sid: *const u8) -> Status;
+    pub fn RtlAddIntegrityLabelToBoundaryDescriptor(
+        descriptor: *mut u64,
+        label: *const u8,
+    ) -> Status;
+    pub fn NtSetSystemInformation(class: u32, data: *const u8, size: u32) -> Status;
     pub fn NtSetIoCompletion(
         port: u64,
         key: u64,

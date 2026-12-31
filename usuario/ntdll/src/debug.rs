@@ -1,0 +1,270 @@
+//! Messages for the debugger, the levels that are shown, and what only administrators change in
+//! the whole system.
+
+use crate::bridge::as_status;
+use crate::exception::RtlRaiseException;
+use crate::rights::need;
+use crate::syscalls::{NtObjectControl, NtSetSystemTime};
+use crate::{loader, peb};
+use alloc::vec::Vec;
+use comun::nt::{ExceptionRecord, Status, control, system};
+use comun::privilege;
+use core::arch::naked_asm;
+use core::ffi::CStr;
+use core::ptr;
+
+/// `DBG_PRINTEXCEPTION_C` and `DBG_PRINTEXCEPTION_WIDE_C`: if nobody looks at them, nothing
+/// happens.
+pub const MESSAGE: u32 = 0x4001_0006;
+pub const WIDE_MESSAGE: u32 = 0x4001_000A;
+
+pub fn is_being_debugged() -> bool {
+    const BEING_DEBUGGED: u64 = 0xFF << 16;
+    // SAFETY: the block of the process is always valid.
+    unsafe { (*peb()).flags & BEING_DEBUGGED != 0 }
+}
+
+/// What `DbgPrint` writes in at most 512 bytes, without its zero.
+unsafe fn compose(prefix: &[u8], format: *const u8, arguments: *const u64) -> Vec<u8> {
+    const MOST: usize = 512;
+    type Print = unsafe extern "C" fn(*mut u8, usize, *const u8, *const u64) -> i32;
+    let mut text = prefix.to_vec();
+    text.truncate(MOST);
+    let before = text.len();
+    let library: Vec<u16> = "msvcrt.dll".encode_utf16().collect();
+    let name = comun::nt::UnicodeString {
+        length: library.len() as u16 * 2,
+        maximum_length: library.len() as u16 * 2,
+        buffer: library.as_ptr().cast_mut(),
+    };
+    let mut module = 0;
+    // SAFETY: the name is valid during the call.
+    unsafe { loader::LdrLoadDll(ptr::null(), ptr::null_mut(), &name, &mut module) };
+    let print = loader::from_loaded("msvcrt.dll", c"_vsnprintf");
+    if print == 0 {
+        return text;
+    }
+    text.resize(MOST, 0);
+    // SAFETY: it is that function, and it does not write beyond the end. If it does not fit, it
+    // gives a negative number and fills everything.
+    let written = unsafe {
+        let print: Print = core::mem::transmute(print);
+        print(
+            text.as_mut_ptr().add(before),
+            MOST - before,
+            format,
+            arguments,
+        )
+    };
+    if let Ok(written) = usize::try_from(written) {
+        text.truncate(before + written);
+    }
+    text
+}
+
+unsafe fn print(
+    prefix: &[u8],
+    component: u32,
+    level: u32,
+    format: *const u8,
+    arguments: *const u64,
+) -> Status {
+    // Without a debugger there is nobody to read it.
+    if DbgQueryDebugFilterState(component, level) != Status(1) || !is_being_debugged() {
+        return Status::SUCCESS;
+    }
+    let mut text = unsafe { compose(prefix, format, arguments) };
+    text.push(0);
+    let mut record = ExceptionRecord {
+        code: MESSAGE,
+        ..ExceptionRecord::default()
+    };
+    record.parameter_count = 2;
+    record.parameters[..2].copy_from_slice(&[text.len() as u64, text.as_ptr() as u64]);
+    unsafe { RtlRaiseException(&mut record) };
+    Status::SUCCESS
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn vDbgPrintEx(
+    component: u32,
+    level: u32,
+    format: *const u8,
+    arguments: *const u64,
+) -> Status {
+    unsafe { print(&[], component, level, format, arguments) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn vDbgPrintExWithPrefix(
+    prefix: *const u8,
+    component: u32,
+    level: u32,
+    format: *const u8,
+    arguments: *const u64,
+) -> Status {
+    let prefix = match prefix.is_null() {
+        true => c"",
+        // SAFETY: the caller guarantees that it ends in a zero.
+        false => unsafe { CStr::from_ptr(prefix.cast()) },
+    };
+    unsafe { print(prefix.to_bytes(), component, level, format, arguments) }
+}
+
+/// The arguments that follow the format are left in the stack, one after another, as a `va_list`
+/// has them. It is always shown.
+#[unsafe(no_mangle)]
+#[unsafe(naked)]
+pub unsafe extern "system" fn DbgPrint(format: *const u8) -> Status {
+    naked_asm!(
+        "mov [rsp + 16], rdx",
+        "mov [rsp + 24], r8",
+        "mov [rsp + 32], r9",
+        "mov r8, rcx",
+        "lea r9, [rsp + 16]",
+        "mov ecx, -1",
+        "xor edx, edx",
+        "jmp {}",
+        sym vDbgPrintEx,
+    )
+}
+
+#[unsafe(no_mangle)]
+#[unsafe(naked)]
+pub unsafe extern "system" fn DbgPrintEx(component: u32, level: u32, format: *const u8) -> Status {
+    naked_asm!(
+        "mov [rsp + 32], r9",
+        "lea r9, [rsp + 32]",
+        "jmp {}",
+        sym vDbgPrintEx,
+    )
+}
+
+// --- Which messages are shown ---
+
+#[unsafe(no_mangle)]
+pub extern "system" fn DbgQueryDebugFilterState(component: u32, level: u32) -> Status {
+    let (component, level) = (component as u64, level as u64);
+    // SAFETY: no pointer is passed to it.
+    unsafe { NtObjectControl(control::QUERY_FILTER, component, level, 0, 0, 0) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn NtQueryDebugFilterState(component: u32, level: u32) -> Status {
+    DbgQueryDebugFilterState(component, level)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn NtSetDebugFilterState(component: u32, level: u32, is_on: u8) -> Status {
+    let (component, level) = (component as u64, level as u64);
+    // SAFETY: no pointer is passed to it.
+    unsafe { NtObjectControl(control::SET_FILTER, component, level, is_on as u64, 0, 0) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn DbgSetDebugFilterState(component: u32, level: u32, is_on: u8) -> Status {
+    NtSetDebugFilterState(component, level, is_on)
+}
+
+// --- The whole system ---
+
+/// The debugger of the kernel, which has to be chosen when the machine starts. Here there is none.
+#[unsafe(no_mangle)]
+pub extern "system" fn NtSystemDebugControl(
+    _command: u32,
+    _input: *const u8,
+    _input_size: u32,
+    _output: *mut u8,
+    _output_size: u32,
+    _needed: *mut u32,
+) -> Status {
+    const DEBUGGER_INACTIVE: Status = Status(0xC000_0354);
+    match need(privilege::DEBUG) {
+        Ok(()) => DEBUGGER_INACTIVE,
+        Err(_) => Status::ACCESS_DENIED,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn NtSetSystemInformation(
+    class: u32,
+    data: *const u8,
+    size: u32,
+) -> Status {
+    const TIME_OF_DAY: u32 = 3;
+    const FILE_CACHE: u32 = 21;
+    const PRIORITY_SEPARATION: u32 = 39;
+    const MEMORY_LISTS: u32 = 80;
+    match class {
+        // SYSTEM_SET_TIME_ADJUST_INFORMATION: how much each tick adds, and whether to stop doing it.
+        system::TIME_ADJUSTMENT => {
+            if size != 8 || data.is_null() {
+                return Status::INFO_LENGTH_MISMATCH;
+            }
+            // SAFETY: the caller guarantees that size.
+            let (rate, is_right) = unsafe { (data.cast::<u32>().read_unaligned(), *data.add(4)) };
+            let rate = match (rate, is_right) {
+                (_, 1..) => 0,
+                (0, _) => return Status::INVALID_PARAMETER,
+                (rate, 0) => rate as u64,
+            };
+            // SAFETY: no pointer is passed to it.
+            unsafe { NtObjectControl(control::SET_CLOCK_RATE, rate, 0, 0, 0, 0) }
+        }
+        TIME_OF_DAY if size == 8 && !data.is_null() => {
+            let now = unsafe { data.cast::<i64>().read_unaligned() };
+            unsafe { NtSetSystemTime(&now, ptr::null_mut()) }
+        }
+        // What the kernel decides by itself, and cannot be told.
+        FILE_CACHE | PRIORITY_SEPARATION | MEMORY_LISTS => {
+            let needed = match class {
+                FILE_CACHE => privilege::INCREASE_QUOTA,
+                PRIORITY_SEPARATION => privilege::TCB,
+                _ => privilege::PROFILE_SINGLE_PROCESS,
+            };
+            need(needed).err().unwrap_or(Status::NOT_SUPPORTED)
+        }
+        _ => Status::INVALID_INFO_CLASS,
+    }
+}
+
+/// The name of a language by its number, with its null.
+fn name_of(number: u32) -> Option<[u16; 85]> {
+    let find = kernel32!("LCIDToLocaleName" as fn(u32, *mut u16, i32, u32) -> i32);
+    let mut name = [0; 85];
+    // SAFETY: the size is that of the text.
+    let length = unsafe { find(number, name.as_mut_ptr(), name.len() as i32, 0) };
+    (length > 1).then_some(name)
+}
+
+/// The one of the system is that of the installation, and cannot be changed while it works.
+#[unsafe(no_mangle)]
+pub extern "system" fn NtSetDefaultLocale(of_user: u8, number: u32) -> Status {
+    let Some(name) = name_of(number) else {
+        return Status::INVALID_PARAMETER;
+    };
+    if of_user == 0 {
+        let current = kernel32!("GetSystemDefaultLCID" as fn() -> u32);
+        // SAFETY: it takes nothing.
+        let is_same = unsafe { current() } == number;
+        return match need(privilege::SYSTEM_TIME) {
+            Err(status) => status,
+            Ok(()) if is_same => Status::SUCCESS,
+            Ok(()) => Status::NOT_SUPPORTED,
+        };
+    }
+    let choose = kernel32!("MiosSetUserLocale" as fn(*const u16) -> i32);
+    as_status(|| unsafe { choose(name.as_ptr()) })
+}
+
+/// The language in which the user wants to see the programs. Those already open do not change.
+#[unsafe(no_mangle)]
+pub extern "system" fn NtSetDefaultUILanguage(language: u16) -> Status {
+    let Some(name) = name_of(language as u32) else {
+        return Status::INVALID_PARAMETER;
+    };
+    let mut names = [0_u16; 87];
+    names[..name.len()].copy_from_slice(&name);
+    let choose = kernel32!("MiosSetUserLanguages" as fn(*const u16) -> i32);
+    as_status(|| unsafe { choose(names.as_ptr()) })
+}

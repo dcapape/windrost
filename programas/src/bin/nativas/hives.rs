@@ -2,7 +2,14 @@
 //! are all made or none. Only for windrost: it changes the registry.
 
 use super::*;
-use core::cell::Cell;
+use alloc::string::ToString;
+use core::mem::take;
+use programas::comun::user::Lock;
+
+#[link(name = "advapi32")]
+unsafe extern "system" {
+    fn RegDeleteTreeW(key: u64, path: *const u16) -> u32;
+}
 
 const SZ: u32 = 1;
 const EXPAND_SZ: u32 = 2;
@@ -243,18 +250,35 @@ fn files() {
     check!(number!(NtUnloadKey, name(hung).at_leaked()), 0);
     // One that is not hung cannot be taken down, and not everything is one of these files.
     check!(number!(NtUnloadKey, name(FOLDER).at_leaked()), 0xC000_000D);
-    std::fs::write(r"C:\Pruebas\colmena.dat", [b"regf"; 3000].concat()).unwrap();
+    let mut junk = *b"regf no es nada de esto";
+    let (file, mut io) = (new_file(r"\??\C:\Pruebas\colmena.dat"), [0_u64; 2]);
+    let status = number!(
+        NtWriteFile,
+        file,
+        0,
+        0,
+        0,
+        at(&mut io),
+        at(&mut junk),
+        junk.len(),
+        0,
+        0
+    );
+    check!(status, 0);
+    close(file);
     check!(load(), 0xC000_015C);
-    std::fs::remove_file(r"C:\Pruebas\colmena.dat").unwrap();
+    let file = name(r"\??\C:\Pruebas\colmena.dat").at_leaked();
+    check!(number!(NtDeleteFile, file), 0);
     privilege(17, false);
     privilege(18, false);
     close(inner);
     close(key);
 }
 
-thread_local! {
-    static SEEN: Cell<Vec<(String, u32, Vec<u8>, u64)>> = const { Cell::new(Vec::new()) };
-}
+type Seen = Vec<(String, u32, Vec<u8>, u64)>;
+
+/// What has been received by `note`.
+static SEEN: Lock<Seen> = Lock::new(Vec::new());
 
 unsafe extern "system" fn note(
     name: *const u16,
@@ -272,12 +296,11 @@ unsafe extern "system" fn note(
         }
         match size {
             0 => &[],
-            size => std::slice::from_raw_parts(data, size as usize),
+            size => core::slice::from_raw_parts(data, size as usize),
         }
     };
-    let mut seen = SEEN.take();
-    seen.push((String::from_utf16_lossy(&units), kind, data.to_vec(), own));
-    SEEN.set(seen);
+    let name = String::from_utf16_lossy(&units);
+    SEEN.lock().push((name, kind, data.to_vec(), own));
     0
 }
 
@@ -332,7 +355,7 @@ fn tables() {
         ("Dos", DWORD, vec![2, 0, 0, 0], 6),
     ];
     let expected = expected.map(|(name, kind, data, own)| (name.to_string(), kind, data, own));
-    check!(SEEN.take(), expected);
+    check!(take(&mut *SEEN.lock()), expected);
     check!((value, string[0] as u16), (1, 10));
     // The ones that have been seen have been deleted.
     check!((get(inner, "Uno"), get(inner, "Dos")), (None, None));
@@ -349,7 +372,7 @@ fn tables() {
 fn notices() {
     let (first, second) = (create(FOLDER), create(&format!(r"{FOLDER}\Aviso")));
     // SAFETY: without a name or permissions.
-    let event = unsafe { CreateEventW(0, 1, 0, ptr::null()) };
+    let event = unsafe { CreateEventW(0, 1, 0, 0 as _) };
     let mut io = [0_u64; 2];
     let other = name(&format!(r"{FOLDER}\Aviso")).at_leaked();
     let status = number!(

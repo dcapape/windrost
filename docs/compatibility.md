@@ -741,7 +741,8 @@ with the real ones, on Linux and with Wine, and tested in windrost.
 - The files are **not** in the format of Windows (`.evtx`), and those of Windows cannot be opened. `wevtutil epl`
   writes them as XML, and `BackupEventLog`, as `.evt`.
 - windrost writes in it when it is turned on and off, what happens to the services and to the tasks, and when a
-  log is cleared. Almost nothing else does: the log of security has no logons or audits.
+  log is cleared. In the log of security there are only the audits that services with that privilege ask for with
+  `AccessCheckAndAuditAlarm` and the like: there are no logons, and opening a file or a key is not noted.
 - The events of a manifest have no text of their own, the logs of other computers cannot be read, and there is no
   window (`eventvwr`).
 

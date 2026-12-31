@@ -16,6 +16,7 @@ mod atoms;
 mod bitmap;
 mod clock;
 mod compress;
+mod debug;
 mod exception;
 mod extended;
 mod file;
@@ -29,6 +30,7 @@ mod locks;
 mod misc;
 mod more;
 mod names;
+mod namespace;
 mod narrow;
 mod objects;
 mod parse;
@@ -126,7 +128,7 @@ macro_rules! zw {
 }
 
 zw! {
-    "AcceptConnectPort" "AccessCheck" "AccessCheckAndAuditAlarm" "AccessCheckByTypeAndAuditAlarm"
+"QueryDebugFilterState" "CreatePrivateNamespace" "DeletePrivateNamespace"     "AcceptConnectPort" "AccessCheck" "AccessCheckAndAuditAlarm" "AccessCheckByTypeAndAuditAlarm"
     "AccessCheckByTypeResultListAndAuditAlarm" "AccessCheckByTypeResultListAndAuditAlarmByHandle"
     "AddAtom" "AdjustGroupsToken" "AdjustPrivilegesToken" "AlertMultipleThreadByThreadId"
     "AlertResumeThread" "AlertThread" "AlertThreadByThreadId" "AllocateLocallyUniqueId"

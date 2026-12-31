@@ -12,6 +12,7 @@ use crate::job;
 use crate::memory::swap;
 use crate::memory::user;
 use crate::memory::user::bytes_of;
+use crate::names;
 use crate::net::{self, Afd, Socket};
 use crate::object::{self, Object};
 use crate::pe::Image;
@@ -39,6 +40,7 @@ use core::net::SocketAddr;
 /// Largest chunk copied at once between the process and the kernel.
 const CHUNK: usize = 64 * 1024;
 
+mod objects;
 mod pipes;
 mod state;
 mod token;
@@ -96,6 +98,17 @@ pub fn dispatch(frame: &mut TrapFrame) {
     if doomed {
         process::exit_thread();
     }
+}
+
+/// What the name of an object is looked at for.
+enum Purpose {
+    /// One that may already exist.
+    Any,
+    /// One of `names.rs`, which is put exactly there.
+    New,
+    Existing,
+    /// A link itself, and not where it leads.
+    Link,
 }
 
 /// The pages in which the data of a read or a write is, if it is not all together.
@@ -263,6 +276,8 @@ impl Call<'_> {
             syscall::SECURITY_CONTROL => self.security_control(),
             syscall::REDIRECTOR_CONTROL => self.redirector_control(),
             syscall::DRIVER_CONTROL => self.driver_control(),
+            syscall::CREATE_EXTRA => self.create_extra(),
+            syscall::OBJECT_CONTROL => self.object_control(),
             _ => Err(Status::INVALID_SYSTEM_SERVICE),
         }
     }
@@ -1722,7 +1737,10 @@ impl Call<'_> {
         const SUSPENDED: u32 = 1;
         const DEFAULT_STACK: u64 = 1 << 20;
         self.check_process(3)?;
-        let (_, attributes) = self.object_name(self.arg(2)?)?;
+        let attributes = match self.arg(2)? {
+            0 => 0,
+            address => self.read::<ObjectAttributes>(address)?.attributes,
+        };
         let stack_size = match self.arg(8)?.max(self.arg(9)?) {
             0 => DEFAULT_STACK,
             size => size,
@@ -1936,26 +1954,43 @@ impl Call<'_> {
     }
 
     /// Name and attributes of some `OBJECT_ATTRIBUTES`, which may be missing.
-    fn object_name(&self, address: u64) -> Result<(Option<String>, u32)> {
+    fn object_name(&self, address: u64, purpose: Purpose) -> Result<(Option<String>, u32)> {
         if address == 0 {
             return Ok((None, 0));
         }
         let attributes: ObjectAttributes = self.read(address)?;
         let name = match attributes.object_name.is_null() {
-            true => None,
-            false => Some(self.read_string(attributes.object_name as u64)?),
+            true => String::new(),
+            false => self.read_string(attributes.object_name as u64)?,
         };
-        Ok((name, attributes.attributes))
+        if name.is_empty() {
+            return Ok((None, attributes.attributes));
+        }
+        let follow = matches!(purpose, Purpose::Any | Purpose::Existing);
+        let name = match attributes.root_directory {
+            0 => names::resolve(&name, follow)?,
+            root => {
+                let needed = match purpose {
+                    Purpose::New | Purpose::Any => names::CREATE_OBJECT,
+                    _ => names::TRAVERSE,
+                };
+                let folder = self.process.handles.lock().get_for(root, needed)?;
+                names::inside(&*names::cast(folder)?, &name, follow)?
+            }
+        };
+        Ok((Some(name), attributes.attributes))
     }
 
     /// Gives a handle, and a name if requested, to a newly created object. The arguments are always
     /// (*handle, access, *attributes, …).
     fn create_object(&self, object: Object) -> Result<Status> {
-        let (name, attributes) = self.object_name(self.arg(2)?)?;
+        let (name, attributes) = self.object_name(self.arg(2)?, Purpose::Any)?;
+        let name_of_new = name.clone();
         let (object, existed) = match name {
             Some(name) => object::name(name, object)?,
             None => (object, false),
         };
+        self.check_folder(name_of_new.as_deref(), existed)?;
         self.insert(self.arg(0)?, object, attributes)?;
         Ok(match existed {
             true => Status::OBJECT_NAME_EXISTS,
@@ -1965,9 +2000,14 @@ impl Call<'_> {
 
     // Specific to windrost: (*handle, access, *attributes, type)
     fn open_object(&self) -> Result<Status> {
-        let (name, attributes) = self.object_name(self.arg(2)?)?;
+        let kind = self.arg(3)? as u32;
+        let purpose = match kind {
+            nt::object::SYMBOLIC_LINK => Purpose::Link,
+            _ => Purpose::Existing,
+        };
+        let (name, attributes) = self.object_name(self.arg(2)?, purpose)?;
         let name = name.ok_or(Status::INVALID_PARAMETER)?;
-        let (object, owner) = object::find(&name, self.arg(3)? as u32)?;
+        let (object, owner) = object::find(&name, kind)?;
         self.open(object, owner, attributes)
     }
 

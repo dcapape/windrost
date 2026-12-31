@@ -1,6 +1,7 @@
 //! Exception dispatch: first the vectored handlers, then those of each function on the stack and,
 //! if nobody handles it, the program's final filter.
 
+use crate::debug;
 use crate::sync::Lock;
 use crate::syscalls::{NtContinue, NtRaiseException};
 use crate::teb;
@@ -207,7 +208,9 @@ unsafe extern "system" fn dispatch_and_continue(
     context: *mut Context,
 ) -> ! {
     unsafe {
-        if dispatch(record, context) {
+        // A message for a debugger that nobody has wanted is not an error.
+        let is_message = matches!((*record).code, debug::MESSAGE | debug::WIDE_MESSAGE);
+        if dispatch(record, context) || is_message {
             NtContinue(context, 0);
         }
         NtRaiseException(record, context, 0);
@@ -387,7 +390,7 @@ global_asm!(
 );
 
 unsafe extern "system" {
-    fn RtlRaiseException(record: *mut ExceptionRecord) -> !;
+    pub fn RtlRaiseException(record: *mut ExceptionRecord);
 }
 
 unsafe extern "win64" {
@@ -415,7 +418,8 @@ pub unsafe extern "system" fn RtlRaiseStatus(status: Status) -> ! {
         flags: NONCONTINUABLE,
         ..ExceptionRecord::default()
     };
-    unsafe { RtlRaiseException(&mut record) }
+    unsafe { RtlRaiseException(&mut record) };
+    unreachable!()
 }
 
 /// Unwinds the stack up to `target_frame`, letting each function clean up its own, and continues at

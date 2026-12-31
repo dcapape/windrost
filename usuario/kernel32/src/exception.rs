@@ -1,7 +1,10 @@
 use crate::Bool;
 use crate::native::*;
+use crate::text::{WideCharToMultiByte, wide};
+use alloc::vec;
 use comun::nt::{Context, ExceptionRecord};
 use core::arch::global_asm;
+use core::ptr;
 
 const MAX_PARAMETERS: u32 = 15;
 
@@ -80,14 +83,44 @@ forward!("RtlCaptureStackBackTrace" "RtlCaptureContext" "RtlUnwindEx" "RtlUnwind
 
 #[unsafe(no_mangle)]
 pub extern "system" fn IsDebuggerPresent() -> Bool {
-    0
+    // SAFETY: the block of the process is always valid.
+    unsafe { ((*peb()).flags >> 16 & 0xFF != 0) as Bool }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn OutputDebugStringW(_text: *const u16) {}
+pub unsafe extern "system" fn OutputDebugStringW(text: *const u16) {
+    let text = unsafe { wide(text) };
+    // As much as three bytes each.
+    let mut narrow = vec![0_u8; text.len() * 3 + 1];
+    let (length, room) = (text.len() as i32, narrow.len() as i32 - 1);
+    let place = narrow.as_mut_ptr();
+    unsafe {
+        WideCharToMultiByte(
+            0,
+            0,
+            text.as_ptr(),
+            length,
+            place,
+            room,
+            ptr::null(),
+            ptr::null_mut(),
+        )
+    };
+    unsafe { OutputDebugStringA(narrow.as_ptr()) };
+}
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn OutputDebugStringA(_text: *const u8) {}
+pub unsafe extern "system" fn OutputDebugStringA(text: *const u8) {
+    const MESSAGE: u32 = 0x4001_0006;
+    if IsDebuggerPresent() == 0 || text.is_null() {
+        return;
+    }
+    // SAFETY: the text ends in a zero, as the caller guarantees.
+    unsafe {
+        let length = core::ffi::CStr::from_ptr(text.cast()).count_bytes() as u64 + 1;
+        RaiseException(MESSAGE, 0, 2, [length, text as u64].as_ptr());
+    }
+}
 
 #[unsafe(no_mangle)]
 pub extern "system" fn DebugBreak() {

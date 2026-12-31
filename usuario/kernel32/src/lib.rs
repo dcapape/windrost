@@ -17,6 +17,7 @@ mod acl;
 mod activation;
 mod ansi;
 mod atoms;
+mod audit;
 mod authz;
 mod barrier;
 mod bluetooth;

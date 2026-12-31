@@ -20,7 +20,6 @@ Each `Nt` function also has its `Zw` name, which is the same function and is not
 |---|---|---|
 | Not supported | `0xC00000BB` | `STATUS_NOT_SUPPORTED`. The usual one |
 | Not implemented | `0xC0000002` | `STATUS_NOT_IMPLEMENTED` |
-| Missing privilege | `0xC0000061` | `STATUS_PRIVILEGE_NOT_HELD`. What Windows gives to someone who is not allowed |
 | Name not found | `0xC0000034` | `STATUS_OBJECT_NAME_NOT_FOUND` |
 | Invalid request | `0xC0000010` | `STATUS_INVALID_DEVICE_REQUEST` |
 | Not found | `0xC0000225` | `STATUS_NOT_FOUND` |
@@ -34,7 +33,6 @@ Each `Nt` function also has its `Zw` name, which is the same function and is not
 | `NtFlushInstructionCache` | Nothing is needed: x64 processors see the changes in the code |
 | `NtSetTimerResolution`, `NtQueryTimerResolution` | The resolution is always the same, and that is what they return |
 | `NtSetThreadExecutionState` | It does not keep the computer awake |
-| `DbgPrint`, `DbgPrintEx`, `vDbgPrintEx`, `vDbgPrintExWithPrefix`, `DbgQueryDebugFilterState` | The messages are for a debugger, and there is none |
 | `RtlSetHeapInformation`, `RtlLockHeap`, `RtlUnlockHeap`, `RtlValidateHeap` | The heap has no options, is not locked from outside and is always said to be valid |
 | `RtlCreateHeap`, `RtlDestroyHeap` | All heaps are the one of the process. Destroying one does not free the blocks left in it |
 | `RtlEncodePointer`, `RtlDecodePointer` | They return the pointer as it is, without hiding it |
@@ -96,27 +94,11 @@ Neither files nor the registry have them. All of them are not supported.
 
 ### Privileges and security
 
-- Missing privilege:
-  - The security log: `NtAccessCheckAndAuditAlarm`, `NtAccessCheckByTypeAndAuditAlarm`,
-    `NtAccessCheckByTypeResultListAndAuditAlarm`,
-    `NtAccessCheckByTypeResultListAndAuditAlarmByHandle`, `NtOpenObjectAuditAlarm`,
-    `NtCloseObjectAuditAlarm`, `NtDeleteObjectAuditAlarm`, `NtPrivilegeObjectAuditAlarm`,
-    `NtPrivilegedServiceAuditAlarm`.
-  - The system: `NtSetSystemInformation`, `NtSystemDebugControl`, `NtSetDebugFilterState`,
-    `DbgSetDebugFilterState`, `NtMakePermanentObject`, `NtSetDefaultLocale`,
-    `NtSetDefaultUILanguage`.
 - Not supported: `NtCreateLowBoxToken`.
 
 ### Kernel objects
 
-- Not supported:
-  - Folders of objects and links between them: `NtCreateDirectoryObject`, `NtQueryDirectoryObject`,
-    `NtCreateSymbolicLinkObject`, `NtQuerySymbolicLinkObject`, `NtOpenPrivateNamespace`.
-  - Reserves for completion ports: `NtAllocateReserveObject`, `NtSetIoCompletionEx`,
-    `NtWorkerFactoryWorkerReady`.
-  - Mailslots: `NtCreateMailslotFile`.
-- Name not found: `NtOpenDirectoryObject`, `NtOpenSymbolicLinkObject`, `NtOpenKeyedEvent` (keyed
-  events have no name).
+- Not supported: mailslots (`NtCreateMailslotFile`).
 
 ### Processes and threads
 
@@ -215,7 +197,15 @@ Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumeratePrope
 ## They work in part
 
 - **`NtQueryObject`** does not count how much each type is used, nor how many handles a key has.
-- **Keyed events** (`NtWaitForKeyedEvent`, `NtReleaseKeyedEvent`) only work inside one program.
+- **`NtSetSystemInformation`** changes the time and how fast it goes. For the disk cache, the priority of
+  the program in front and the lists of memory it asks for the privilege, and then says that it is not
+  supported.
+- **`NtSystemDebugControl`** always says that the machine did not start with a debugger.
+- **`NtSetDefaultLocale`** changes the formats of the user. Those of the system are the ones of the
+  installation.
+- **`NtWorkerFactoryWorkerReady`** never finds the object that it needs: `ntdll` makes the threads of the
+  pool, and there is no function to create one.
+- **`DbgPrint`** and the like only write when there is a debugger, and there is none yet.
 - **Threads in another program** cannot be created yet, so `DbgUiIssueRemoteBreakin` fails.
 - **Notices of changes in a key** (`NtNotifyChangeKey`, `NtNotifyChangeMultipleKeys`) can set an event
   or wait, but not call a routine.

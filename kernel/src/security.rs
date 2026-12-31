@@ -152,6 +152,10 @@ fn meaning(object: &Object) -> Option<Meaning> {
             rights::job::QUERY | SYNCHRONIZE,
         ),
         Object::Section(_) => new(0x2_0005, 0x2_0002, 0x2_0008, 0xF_001F, 1 | 4 | 8),
+        Object::Extra(extra) => {
+            let [read, write, execute, all, lower] = extra.rights()?;
+            new(read, write, execute, all, lower)
+        }
         _ => None,
     }
 }

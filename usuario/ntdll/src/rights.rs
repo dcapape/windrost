@@ -1,7 +1,7 @@
 //! The privileges of the credentials, the permissions of new objects and other functions about who
 //! may do what.
 
-use crate::bridge::as_status;
+use crate::bridge::{as_status, terminated};
 use crate::path::units;
 use crate::strings::upper;
 use crate::syscalls::{NtClose, NtTokenControl};
@@ -755,5 +755,190 @@ pub unsafe extern "system" fn RtlFindRange(
             Status::SUCCESS
         }
         None => UNSUCCESSFUL,
+    }
+}
+
+// --- The security log ---
+
+/// Those of `advapi32`, with other texts, the status in place of whether it was allowed, and a
+/// `BOOLEAN` for the last one.
+macro_rules! audits {
+    ($($name:ident = $old:literal($($argument:ident: $kind:tt),*);)*) => { $(
+        #[unsafe(no_mangle)]
+        #[allow(unused_mut, reason = "only what is given back changes")]
+        pub unsafe extern "system" fn $name($($argument: audits!(@kind $kind)),*) -> Status {
+            // SAFETY: the caller guarantees the pointers, and the texts last until the end.
+            unsafe {
+                $(let mut $argument = audits!(@read $kind $argument);)*
+                let status = as_status(|| {
+                    kernel32!($old as fn($(audits!(@type $kind)),*) -> i32)(
+                        $(audits!(@give $kind $argument)),*
+                    )
+                });
+                if status == Status::SUCCESS {
+                    $(audits!(@write $kind $argument);)*
+                }
+                status
+            }
+        }
+    )* };
+    (@kind text) => { *const UnicodeString };
+    (@kind number) => { u32 };
+    (@kind word) => { u64 };
+    (@kind truth) => { u8 };
+    (@kind yes) => { *mut u8 };
+    (@kind status) => { *mut Status };
+    (@type text) => { *const u16 };
+    (@type number) => { u32 };
+    (@type word) => { u64 };
+    (@type truth) => { i32 };
+    (@type yes) => { *mut i32 };
+    (@type status) => { *mut i32 };
+    (@read text $value:ident) => { terminated($value) };
+    (@read yes $value:ident) => { ($value, 0) };
+    (@read status $value:ident) => { ($value, 0) };
+    (@read truth $value:ident) => { ($value != 0) as i32 };
+    (@read $kind:tt $value:ident) => { $value };
+    (@give text $value:ident) => { $value.as_ptr() };
+    (@give yes $value:ident) => { &mut $value.1 };
+    (@give status $value:ident) => { &mut $value.1 };
+    (@give $kind:tt $value:ident) => { $value };
+    (@write yes $value:ident) => {
+        if !$value.0.is_null() {
+            *$value.0 = ($value.1 != 0) as u8;
+        }
+    };
+    (@write status $value:ident) => {
+        *$value.0 = if $value.1 != 0 { Status::SUCCESS } else { Status::ACCESS_DENIED };
+    };
+    (@write $kind:tt $value:ident) => {};
+}
+
+audits! {
+    NtAccessCheckAndAuditAlarm = "AccessCheckAndAuditAlarmW"(subsystem: text, handle: word,
+        kind: text, name: text, descriptor: word, wanted: number, mapping: word, creation: truth,
+        granted: word, status: status, closes: yes);
+    NtAccessCheckByTypeAndAuditAlarm = "AccessCheckByTypeAndAuditAlarmW"(subsystem: text,
+        handle: word, kind: text, name: text, descriptor: word, own: word, wanted: number,
+        what: number, flags: number, types: word, count: number, mapping: word, creation: truth,
+        granted: word, status: status, closes: yes);
+    NtOpenObjectAuditAlarm = "ObjectOpenAuditAlarmW"(subsystem: text, handle: word, kind: text,
+        name: text, descriptor: word, client: word, wanted: number, granted: number,
+        privileges: word, creation: truth, is_granted: truth, closes: yes);
+    NtCloseObjectAuditAlarm = "ObjectCloseAuditAlarmW"(subsystem: text, handle: word,
+        closes: truth);
+    NtDeleteObjectAuditAlarm = "ObjectDeleteAuditAlarmW"(subsystem: text, handle: word,
+        closes: truth);
+    NtPrivilegeObjectAuditAlarm = "ObjectPrivilegeAuditAlarmW"(subsystem: text, handle: word,
+        client: word, wanted: number, privileges: word, is_granted: truth);
+    NtPrivilegedServiceAuditAlarm = "PrivilegedServiceAuditAlarmW"(subsystem: text,
+        service: text, client: word, privileges: word, is_granted: truth);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn NtAccessCheckByTypeResultListAndAuditAlarmByHandle(
+    subsystem: *const UnicodeString,
+    handle: u64,
+    client: u64,
+    kind: *const UnicodeString,
+    name: *const UnicodeString,
+    descriptor: u64,
+    own: u64,
+    wanted: u32,
+    what: u32,
+    flags: u32,
+    types: u64,
+    count: u32,
+    mapping: u64,
+    creation: u8,
+    granted: *mut u32,
+    status: *mut u32,
+    closes: *mut u8,
+) -> Status {
+    let check = kernel32!(
+        "AccessCheckByTypeResultListAndAuditAlarmByHandleW"
+            as fn(
+                *const u16,
+                u64,
+                u64,
+                *const u16,
+                *const u16,
+                u64,
+                u64,
+                u32,
+                u32,
+                u32,
+                u64,
+                u32,
+                u64,
+                i32,
+                *mut u32,
+                *mut u32,
+                *mut i32,
+            ) -> i32
+    );
+    let mut later = 0;
+    // SAFETY: the caller guarantees the pointers, and that there are `count` answers.
+    unsafe {
+        let texts = [subsystem, kind, name].map(|text| terminated(text));
+        let result = as_status(|| {
+            check(
+                texts[0].as_ptr(),
+                handle,
+                client,
+                texts[1].as_ptr(),
+                texts[2].as_ptr(),
+                descriptor,
+                own,
+                wanted,
+                what,
+                flags,
+                types,
+                count,
+                mapping,
+                creation as i32,
+                granted,
+                status,
+                &mut later,
+            )
+        });
+        if result == Status::SUCCESS {
+            for at in 0..count as usize {
+                let code = status.add(at);
+                *code = crate::bridge::status_of(*code).0;
+            }
+            if !closes.is_null() {
+                *closes = (later != 0) as u8;
+            }
+        }
+        result
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn NtAccessCheckByTypeResultListAndAuditAlarm(
+    subsystem: *const UnicodeString,
+    handle: u64,
+    kind: *const UnicodeString,
+    name: *const UnicodeString,
+    descriptor: u64,
+    own: u64,
+    wanted: u32,
+    what: u32,
+    flags: u32,
+    types: u64,
+    count: u32,
+    mapping: u64,
+    creation: u8,
+    granted: *mut u32,
+    status: *mut u32,
+    closes: *mut u8,
+) -> Status {
+    // SAFETY: the same requirements. The one of the thread itself is zero.
+    unsafe {
+        NtAccessCheckByTypeResultListAndAuditAlarmByHandle(
+            subsystem, handle, 0, kind, name, descriptor, own, wanted, what, flags, types, count,
+            mapping, creation, granted, status, closes,
+        )
     }
 }

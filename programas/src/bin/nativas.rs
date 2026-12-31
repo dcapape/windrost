@@ -5,11 +5,23 @@
 #![no_std]
 #![no_main]
 
+extern crate alloc;
+
+use alloc::boxed::Box;
+use alloc::string::String;
+use alloc::vec::Vec;
+use alloc::{format, vec};
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use programas::{Text, say, w};
 
 programas::comun::crt!();
+
+#[global_allocator]
+static ALLOCATOR: programas::comun::user::ProcessHeap = programas::comun::user::ProcessHeap;
+
+// `alloc` mentions this symbol, although here a panic terminates the program.
+core::arch::global_asm!(".globl _Unwind_Resume", "_Unwind_Resume:", "ud2");
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -372,6 +384,8 @@ macro_rules! check {
 
 #[path = "nativas/hives.rs"]
 mod hives;
+#[path = "nativas/names.rs"]
+mod names;
 #[path = "nativas/rights.rs"]
 mod rights;
 #[path = "nativas/state.rs"]
@@ -3126,7 +3140,7 @@ extern "system" fn inicio() -> ! {
         }
     }
     say!("{count} funciones");
-    let tests: [(&str, fn()); 29] = [
+    let tests: [(&str, fn()); 32] = [
         ("mapas de bits", bitmaps),
         ("textos", texts),
         ("fechas", dates),
@@ -3156,6 +3170,9 @@ extern "system" fn inicio() -> ! {
         ("páginas", state::pages),
         ("privilegios", rights::privileges),
         ("derechos", rights::others),
+        ("nombres", names::folders),
+        ("espacios de nombres", names::namespaces),
+        ("reservas", names::reserves),
     ];
     for (name, test) in tests {
         let before = WRONG.load(Relaxed);
@@ -3168,6 +3185,7 @@ extern "system" fn inicio() -> ! {
         registry();
         wrapped_registry();
         hives::all();
+        names::of_administrators();
         say!("registro: {} mal", WRONG.load(Relaxed) - before);
     }
     // SAFETY: it has no requirements.

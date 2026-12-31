@@ -8,7 +8,7 @@ use crate::bridge::{
 use crate::file::named;
 use crate::heap::{RtlAllocateHeap, RtlFreeHeap};
 use crate::keys::{READ, WRITE, find_key};
-use crate::path::{from_pointer, unicode, units};
+use crate::path::{from_pointer, units};
 use crate::syscalls::{NtClose, NtReadFile, NtWaitForSingleObject, NtWriteFile};
 use crate::variables::RtlExpandEnvironmentStrings_U;
 use alloc::boxed::Box;
@@ -29,6 +29,16 @@ fn bytes_of(text: &[u16]) -> Vec<u8> {
 fn units_of(data: &[u8]) -> Vec<u16> {
     let (units, _) = data.as_chunks();
     units.iter().map(|&unit| u16::from_le_bytes(unit)).collect()
+}
+
+/// String that points to a text without a null at the end.
+fn string(text: &[u16]) -> UnicodeString {
+    let size = size_of_val(text) as u16;
+    UnicodeString {
+        length: size,
+        maximum_length: size,
+        buffer: text.as_ptr().cast_mut(),
+    }
 }
 
 // --- As files ---
@@ -105,10 +115,10 @@ unsafe fn finish(file: u64, status: Status, io: &IoStatus) -> Status {
 
 fn write(file: u64, data: &[u8]) -> Status {
     let mut io = IoStatus::default();
-    let (mut at, start, size) = (0, data.as_ptr(), data.len() as u32);
+    let (at, start, size) = (0, data.as_ptr(), data.len() as u32);
     // SAFETY: the kernel checks the handle, and the rest is valid until it ends.
     unsafe {
-        let asked = NtWriteFile(file, 0, 0, 0, &mut io, start, size, &mut at, ptr::null());
+        let asked = NtWriteFile(file, 0, 0, 0, &mut io, start, size, &at, ptr::null());
         finish(file, asked, &io)
     }
 }
@@ -119,12 +129,12 @@ fn read(file: u64) -> Result<Vec<u8>, Status> {
     loop {
         let start = data.len();
         data.resize(start + PIECE, 0);
-        let (mut io, mut at) = (IoStatus::default(), start as i64);
+        let (mut io, at) = (IoStatus::default(), start as i64);
         let target = data[start..].as_mut_ptr();
         // SAFETY: as before.
         let status = unsafe {
             let size = PIECE as u32;
-            let asked = NtReadFile(file, 0, 0, 0, &mut io, target, size, &mut at, ptr::null());
+            let asked = NtReadFile(file, 0, 0, 0, &mut io, target, size, &at, ptr::null());
             finish(file, asked, &io)
         };
         let count = match status {
@@ -416,8 +426,8 @@ unsafe fn expand(list: *const u16, text: &[u16]) -> Result<Vec<u16>, Status> {
         .iter()
         .position(|&unit| unit == 0)
         .unwrap_or(text.len());
-    let source = unicode(&text[..end]);
-    let mut target = unicode(&[]);
+    let source = string(&text[..end]);
+    let mut target = string(&[]);
     let mut needed = 0;
     // SAFETY: the sizes are those of the texts.
     unsafe {
@@ -580,8 +590,10 @@ unsafe fn default_of(entry: &Entry) -> Vec<u8> {
     }
 }
 
-/// Every value of a key, with its name.
-fn values_of(key: u64) -> Result<Vec<(Vec<u16>, u32, Vec<u8>)>, Status> {
+/// The name of a value, its type and its data.
+type Value = (Vec<u16>, u32, Vec<u8>);
+
+fn values_of(key: u64) -> Result<Vec<Value>, Status> {
     let mut values = Vec::new();
     for index in 0.. {
         match crate::bridge::value_at(key, index) {
@@ -619,7 +631,7 @@ unsafe fn query(
                 if now.name.is_null() {
                     return Err(Status::INVALID_PARAMETER);
                 }
-                let name = unicode(from_pointer(now.name));
+                let name = string(from_pointer(now.name));
                 let mut attributes = named(&name);
                 attributes.root_directory = top.handle;
                 let mut handle = 0;
@@ -650,8 +662,17 @@ unsafe fn query(
                 status => status.ok().map(|_| ()),
             };
             let delete = |name: &[u16]| {
-                if now.flags & DELETE != 0 {
-                    NtDeleteValueKey(key, &unicode(name));
+                if now.flags & DELETE == 0 {
+                    return;
+                }
+                // The key is only open for reading: whoever cannot change it, does not.
+                let same = string(&[]);
+                let mut attributes = named(&same);
+                attributes.root_directory = key;
+                let mut handle = 0;
+                if NtOpenKey(&mut handle, WRITE, &attributes) == Status::SUCCESS {
+                    NtDeleteValueKey(handle, &string(name));
+                    NtClose(handle);
                 }
             };
             if every_value {
@@ -673,7 +694,7 @@ unsafe fn query(
             let name = from_pointer(now.name);
             let found = match is_missing {
                 true => Err(Status::OBJECT_NAME_NOT_FOUND),
-                false => read_value(key, &unicode(name)),
+                false => read_value(key, &string(name)),
             };
             match found {
                 Ok((kind, data)) => {
@@ -803,8 +824,8 @@ impl<'a> Change<'a> {
     fn make(&self, root: u64) -> Status {
         const MISSING: Status = Status::OBJECT_NAME_NOT_FOUND;
         const ALL: u32 = 0xF_003F;
-        let path = unicode(&self.path);
-        let value = unicode(&self.value);
+        let path = string(&self.path);
+        let value = string(&self.value);
         let mut attributes = named(&path);
         attributes.root_directory = root;
         let mut key = 0;
@@ -865,7 +886,7 @@ pub unsafe extern "system" fn RtlInitializeRXact(
     const CREATED: u32 = 1;
     const ALL: u32 = 0xF_003F;
     let name: Vec<u16> = "RXACT".encode_utf16().collect();
-    let name = unicode(&name);
+    let name = string(&name);
     let mut attributes = named(&name);
     attributes.root_directory = root;
     let (mut own, mut state) = (0, 0);
@@ -892,14 +913,14 @@ pub unsafe extern "system" fn RtlInitializeRXact(
         }
         // Something that was left halfway.
         let log = log_name();
-        match read_value(own, &unicode(&log)) {
+        match read_value(own, &string(&log)) {
             Ok((_, data)) if !data.is_empty() => {
                 if commit == 0 {
                     return COMMIT_NECESSARY;
                 }
                 let status = make_all(root, &data);
                 if status == Status::SUCCESS {
-                    NtDeleteValueKey(own, &unicode(&log));
+                    NtDeleteValueKey(own, &string(&log));
                 }
                 status
             }
@@ -1050,7 +1071,7 @@ unsafe fn apply(context: *mut Changes, flush: bool) -> Status {
         let size = (*log).used as usize - HEADER;
         let data = slice::from_raw_parts(log.cast::<u8>().add(HEADER), size);
         let name = log_name();
-        let name = unicode(&name);
+        let name = string(&name);
         let status = NtSetValueKey(own, &name, 0, BINARY, data.as_ptr(), size as u32);
         if status.is_failure() {
             return status;

@@ -208,38 +208,20 @@ answers! {
     Status::INVALID_DEVICE_REQUEST => {
         NtQueryQuotaInformationFile NtSetQuotaInformationFile NtSetVolumeInformationFile
     }
-    // The messages are for a debugger, and there is none: neither are there any to choose. And
-    // nobody collects how programs are used.
+    // Nobody collects how programs are used.
     Status::SUCCESS => {
         WinSqmStartSession WinSqmEndSession WinSqmIncrementDWORD WinSqmSetIfMaxDWORD
-        DbgPrint DbgPrintEx vDbgPrintEx vDbgPrintExWithPrefix DbgQueryDebugFilterState
-    }
-    // Only for administrators with privileges that nobody has here: drivers, whole pieces of the
-    // registry and the security log.
-    Status::PRIVILEGE_NOT_HELD => {
-        NtMakePermanentObject
-        NtSetSystemInformation NtSystemDebugControl NtSetDebugFilterState
-        DbgSetDebugFilterState
-        NtAccessCheckAndAuditAlarm NtAccessCheckByTypeAndAuditAlarm
-        NtAccessCheckByTypeResultListAndAuditAlarm
-        NtAccessCheckByTypeResultListAndAuditAlarmByHandle NtOpenObjectAuditAlarm
-        NtCloseObjectAuditAlarm NtDeleteObjectAuditAlarm NtPrivilegeObjectAuditAlarm
-        NtPrivilegedServiceAuditAlarm
     }
     // What only a Windows with 32-bit programs has.
     Status(0xC000_0002) => { RtlWow64EnableFsRedirection RtlWow64EnableFsRedirectionEx }
     Status::OBJECT_NAME_NOT_FOUND => {
-        NtOpenDirectoryObject NtOpenSymbolicLinkObject
         NtAlpcConnectPort NtConnectPort NtSecureConnectPort
     }
     Status::NOT_SUPPORTED => {
-        NtQueryDirectoryObject NtQuerySymbolicLinkObject NtCreateDirectoryObject
-        NtCreateSymbolicLinkObject
         NtCreateTransaction NtCommitTransaction NtRollbackTransaction NtPowerInformation
         NtAlpcAcceptConnectPort NtAlpcCreatePort NtAlpcDisconnectPort NtAlpcQueryInformation
         NtAlpcImpersonateClientOfPort NtAlpcSendWaitReceivePort
         NtQueryWnfStateData NtUpdateWnfStateData
-        NtAllocateReserveObject NtSetIoCompletionEx
         RtlSubscribeWnfStateChangeNotification
         RtlUnsubscribeWnfStateChangeNotification RtlQueryProcessDebugInformation
         NtSetContextThread NtCreateDebugObject NtDebugActiveProcess NtDebugContinue

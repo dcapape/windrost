@@ -94,6 +94,7 @@ impl Call<'_> {
             Object::File(file) => file.volume()?.device + &file.path()?,
             Object::Null => r"\Device\Null".into(),
             _ => match object::name_of(object) {
+                Some(name) if name.starts_with('\\') => name,
                 Some(name) => alloc::format!(r"\BaseNamedObjects\{name}"),
                 None => String::new(),
             },

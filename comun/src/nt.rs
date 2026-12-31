@@ -140,6 +140,9 @@ pub mod syscall {
     pub const NEXT_THREAD: u32 = 148;
     pub const READ_FILE_SCATTER: u32 = 149;
     pub const WRITE_FILE_GATHER: u32 = 150;
+    /// Specific to windrost: folders of objects, links and the like.
+    pub const CREATE_EXTRA: u32 = 151;
+    pub const OBJECT_CONTROL: u32 = 152;
 
     // Bluetooth. On Windows, also requests to its driver.
     pub const CONTROL_BLUETOOTH: u32 = 99;
@@ -379,8 +382,33 @@ pub mod object {
     pub const JOB: u32 = 4;
     pub const SECTION: u32 = 5;
     pub const IO_COMPLETION: u32 = 6;
+    pub const DIRECTORY: u32 = 7;
+    pub const SYMBOLIC_LINK: u32 = 8;
+    pub const KEYED_EVENT: u32 = 9;
+    pub const RESERVE: u32 = 10;
+    /// A folder that is found by who can enter it.
+    pub const NAMESPACE: u32 = 11;
     /// Attribute of `ObjectAttributes`: child processes receive it.
     pub const INHERIT: u32 = 2;
+}
+
+/// What `NtObjectControl` does, which takes an object and up to four more arguments.
+pub mod control {
+    /// (index, *text, bytes, *needed): a name and its type, separated by a zero.
+    pub const LIST_DIRECTORY: u32 = 0;
+    /// (zero, *text, bytes, *needed): where a link leads.
+    pub const READ_LINK: u32 = 1;
+    /// (key, 1 to release and 2 if calls can interrupt it, *timeout)
+    pub const MEET: u32 = 2;
+    /// (whether it stays without anyone having it open)
+    pub const MAKE_PERMANENT: u32 = 3;
+    /// Instead of the object, a component: (level, whether it is shown)
+    pub const SET_FILTER: u32 = 4;
+    /// (level). It answers with one or zero.
+    pub const QUERY_FILTER: u32 = 5;
+    pub const DELETE_NAMESPACE: u32 = 6;
+    /// Instead of the object, how much the time advances in each tick, or zero for it to be right.
+    pub const SET_CLOCK_RATE: u32 = 7;
 }
 
 /// Integrity levels, the last number of their `S-1-16-…`.
@@ -1832,6 +1860,9 @@ pub mod system {
     pub const PROCESSES: u32 = 5;
     pub const PROCESSOR_PERFORMANCE: u32 = 8;
     pub const PAGE_FILE: u32 = 18;
+    /// How much the time advances in each tick, how much it should and, in a byte, whether it is
+    /// right.
+    pub const TIME_ADJUSTMENT: u32 = 28;
     /// The path of a process's program, given its identifier: `ProcessImageName`.
     pub const PROCESS_IMAGE_NAME: u32 = 88;
     // Specific to windrost: how much the disk has worked and who owns each connection.

@@ -89,7 +89,7 @@ absent! {
     }
     // The program cannot change the machine.
     NO_PRIVILEGE => Bool = FALSE; {
-        SetFileValidData SetSystemTimeAdjustment SetSystemPowerState SetComputerNameA
+        SetFileValidData SetSystemPowerState SetComputerNameA
         SetComputerNameW SetComputerNameExA SetComputerNameEx2W
     }
     INVALID_FUNCTION => u32 = 0; {

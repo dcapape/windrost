@@ -4,6 +4,7 @@ use crate::console::{Pseudo, Shared};
 use crate::driver::io::DeviceHandle;
 use crate::fs::OpenFile;
 use crate::job;
+use crate::names::{self, Extra};
 use crate::net::{Afd, Socket};
 use crate::pe::Image;
 use crate::pipe::PipeEnd;
@@ -20,6 +21,7 @@ use alloc::string::String;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use comun::keeper;
+use comun::nt::object::DIRECTORY;
 use comun::nt::{Status, integrity, rights};
 
 /// Handles for input, output and errors in a new console.
@@ -61,6 +63,8 @@ pub enum Object {
     /// Something that sounds.
     Sound(Arc<Stream>),
     Recording(Arc<Recording>),
+    /// Folders, links and others that the rest of the kernel does not use.
+    Extra(Arc<dyn Extra>),
 }
 
 impl Object {
@@ -93,6 +97,7 @@ impl Object {
             Self::Port(port) => Waitable::Port(port.clone()),
             Self::Messages(signal) => Waitable::Messages(signal.clone()),
             Self::Job(job) => Waitable::Event(job.0.done.clone()),
+            Self::Extra(extra) => return extra.waitable().ok_or(Status::OBJECT_TYPE_MISMATCH),
         })
     }
 
@@ -104,6 +109,7 @@ impl Object {
             Self::Semaphore(semaphore) => Arc::strong_count(semaphore) > 1,
             Self::Timer(timer) => Arc::strong_count(timer) > 1,
             Self::Port(port) => Arc::strong_count(port) > 1,
+            Self::Extra(extra) => Arc::strong_count(extra) > 1,
             _ => false,
         }
     }
@@ -134,6 +140,7 @@ impl Object {
             (Self::Token(a), Self::Token(b)) => Arc::ptr_eq(a, b),
             (Self::Sound(a), Self::Sound(b)) => Arc::ptr_eq(a, b),
             (Self::Recording(a), Self::Recording(b)) => Arc::ptr_eq(a, b),
+            (Self::Extra(a), Self::Extra(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }
@@ -164,10 +171,14 @@ impl Object {
             Self::WaitPacket(_) => "WaitCompletionPacket",
             Self::Job(_) => "Job",
             Self::Token(_) => "Token",
+            Self::Extra(extra) => extra.type_name(),
         }
     }
 
     fn same_type(&self, other: &Self) -> bool {
+        if let (Self::Extra(a), Self::Extra(b)) = (self, other) {
+            return a.kind() == b.kind();
+        }
         core::mem::discriminant(self) == core::mem::discriminant(other)
     }
 }
@@ -213,6 +224,78 @@ impl Live {
     }
 }
 
+/// Those that stay even if nobody has them open.
+static KEPT: Mutex<Vec<Object>> = Mutex::new(Vec::new());
+
+/// Makes an object stay, or no longer.
+pub fn keep(object: Object, is_kept: bool) {
+    let mut kept = KEPT.lock();
+    let gone = kept.extract_if(.., |one| one.is_same(&object));
+    let gone: Vec<Object> = gone.collect();
+    if is_kept {
+        kept.push(object);
+    }
+    drop(kept);
+    // It may be the last one, and closing it can do more things.
+    drop(gone);
+}
+
+/// Takes out those that nobody has open. A folder stays while there is something in it.
+fn clean(named: &mut BTreeMap<String, (Object, u32)>) {
+    let mut folders = Vec::new();
+    named.retain(|name, (object, _)| {
+        let is_folder = matches!(object, Object::Extra(one) if one.kind() == DIRECTORY);
+        if is_folder && !object.is_shared() {
+            folders.push(alloc::format!(r"{name}\"));
+        }
+        is_folder || object.is_shared()
+    });
+    // The inner ones first.
+    for folder in folders.iter().rev() {
+        if !named.keys().any(|name| name.starts_with(folder)) {
+            named.remove(folder.trim_end_matches('\\'));
+        }
+    }
+}
+
+/// Takes away the name of a folder and those of everything that is inside.
+pub fn forget(folder: &str) {
+    let is_inside = |name: &str| {
+        let rest = name.strip_prefix(folder);
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
+    };
+    let mut gone = Vec::new();
+    NAMED.lock().retain(|name, (object, _)| {
+        let goes = is_inside(name);
+        if goes {
+            gone.push(object.clone());
+        }
+        !goes
+    });
+    NAMED_LIVE.lock().retain(|name, _| !is_inside(name));
+}
+
+/// All the names that there are, with the type of each object.
+pub fn names() -> Vec<(String, &'static str)> {
+    let mut named = NAMED.lock();
+    clean(&mut named);
+    let mut all: Vec<_> = named
+        .iter()
+        .map(|(name, (object, _))| (name.clone(), object.type_name()))
+        .collect();
+    drop(named);
+    let live = NAMED_LIVE.lock();
+    let open = live.iter().filter(|(_, (one, _))| one.is_open());
+    all.extend(open.map(|(name, (one, _))| {
+        let kind = match one {
+            Live::Job(_) => "Job",
+            Live::Section(_) => "Section",
+        };
+        (name.clone(), kind)
+    }));
+    all
+}
+
 /// Names an object or returns the one that already had the name, and whether it existed. Whoever
 /// finds it already made gets all the rights over it, or none.
 pub fn name(name: String, object: Object) -> Result<(Object, bool), Status> {
@@ -230,7 +313,7 @@ pub fn name(name: String, object: Object) -> Result<(Object, bool), Status> {
         Ok((object, true))
     };
     let mut named = NAMED.lock();
-    named.retain(|_, (object, _)| object.is_shared());
+    clean(&mut named);
     let mut live = NAMED_LIVE.lock();
     live.retain(|_, (one, _)| one.is_open());
     if let Some(new) = Live::of(&object) {
@@ -261,6 +344,9 @@ pub fn name(name: String, object: Object) -> Result<(Object, bool), Status> {
 
 /// The name that an object was given, if it has one.
 pub fn name_of(object: &Object) -> Option<String> {
+    if let Ok(folder) = names::cast::<names::Directory>(object.clone()) {
+        return Some(folder.path.clone());
+    }
     if Live::of(object).is_some() {
         let live = NAMED_LIVE.lock();
         let mut all = live.iter();
@@ -286,8 +372,11 @@ pub fn find(name: &str, kind: u32) -> Result<(Object, u32), Status> {
             _ => Err(Status::OBJECT_TYPE_MISMATCH),
         };
     }
+    if let Some(fixed) = names::find_fixed(name, kind) {
+        return Ok(fixed);
+    }
     let mut named = NAMED.lock();
-    named.retain(|_, (object, _)| object.is_shared());
+    clean(&mut named);
     let (object, owner) = named.get(name).ok_or(Status::OBJECT_NAME_NOT_FOUND)?;
     let same = match object {
         Object::Event(_) => kind == comun::nt::object::EVENT,
@@ -295,6 +384,7 @@ pub fn find(name: &str, kind: u32) -> Result<(Object, u32), Status> {
         Object::Semaphore(_) => kind == comun::nt::object::SEMAPHORE,
         Object::Timer(_) => kind == comun::nt::object::TIMER,
         Object::Port(_) => kind == comun::nt::object::IO_COMPLETION,
+        Object::Extra(extra) => kind == extra.kind(),
         _ => false,
     };
     same.then(|| (object.clone(), *owner))

@@ -35,17 +35,8 @@ const NO_PRIVILEGE: u32 = 1314;
 const NO_SHUTDOWN: u32 = 1116;
 
 absent! {
-    // Nobody keeps a log of who opens what, and recording it requires a permission that is not
-    // granted.
+    // There is no audit policy, and nobody can sign in with a password.
     NO_PRIVILEGE => {
-        AccessCheckAndAuditAlarmA AccessCheckAndAuditAlarmW AccessCheckByTypeAndAuditAlarmA
-        AccessCheckByTypeAndAuditAlarmW AccessCheckByTypeResultListAndAuditAlarmA
-        AccessCheckByTypeResultListAndAuditAlarmByHandleA
-        AccessCheckByTypeResultListAndAuditAlarmByHandleW
-        AccessCheckByTypeResultListAndAuditAlarmW ObjectCloseAuditAlarmA ObjectCloseAuditAlarmW
-        ObjectDeleteAuditAlarmA ObjectDeleteAuditAlarmW ObjectOpenAuditAlarmA
-        ObjectOpenAuditAlarmW ObjectPrivilegeAuditAlarmA ObjectPrivilegeAuditAlarmW
-        PrivilegedServiceAuditAlarmA PrivilegedServiceAuditAlarmW
         AuditComputeEffectivePolicyBySid AuditComputeEffectivePolicyByToken
         AuditEnumerateCategories AuditEnumeratePerUserPolicy AuditEnumerateSubCategories
         AuditLookupCategoryGuidFromCategoryId AuditLookupCategoryIdFromCategoryGuid

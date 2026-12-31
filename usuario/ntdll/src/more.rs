@@ -841,7 +841,11 @@ pub unsafe extern "system" fn NtQueueApcThreadEx(
 ) -> Status {
     match reserve {
         0 => unsafe { NtQueueApcThread(thread, routine, a, b, c) },
-        _ => Status::NOT_SUPPORTED,
+        1 => Status::NOT_SUPPORTED, // QUEUE_USER_APC_FLAGS_SPECIAL_USER_APC
+        reserve => match crate::namespace::check_type(reserve, "UserApcReserve") {
+            Status::SUCCESS => unsafe { NtQueueApcThread(thread, routine, a, b, c) },
+            error => error,
+        },
     }
 }
 

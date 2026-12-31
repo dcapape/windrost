@@ -1673,14 +1673,12 @@ answers! {
     }
     Status::OBJECT_NAME_NOT_FOUND => {
         // There are no keyed events with a name, nor licences of Windows.
-        NtOpenKeyedEvent NtQueryLicenseValue
+        NtQueryLicenseValue
     }
     // The compatibility database.
     NOT_FOUND => { NtApphelpCacheControl }
     // The machine starts with a BIOS, or as if it did.
     Status::NOT_IMPLEMENTED => { NtQuerySystemEnvironmentValue NtQuerySystemEnvironmentValueEx }
-    // Only for administrators.
-    Status::PRIVILEGE_NOT_HELD => { NtSetDefaultLocale NtSetDefaultUILanguage }
     Status::NOT_SUPPORTED => {
         CsrClientCallServer CsrClientConnectToServer CsrClientThreadConnect
         CsrIdentifyAlertableThread CsrNewThread CsrSetPriorityClass
@@ -1693,8 +1691,8 @@ answers! {
         LdrEnumResources LdrInitShimEngineDynamic LdrSetAppCompatDllRedirectionCallback
         NtAlertThread NtConvertBetweenAuxiliaryCounterAndPerformanceCounter NtCreateMailslotFile
         NtGetNlsSectionPtr NtInitializeNlsFiles RtlGetLocaleFileMappingAddress
-        NtMapUserPhysicalPagesScatter NtOpenPrivateNamespace NtRaiseHardError
-        NtSetIntervalProfile NtTraceControl NtTraceEvent NtWorkerFactoryWorkerReady
+        NtMapUserPhysicalPagesScatter NtRaiseHardError
+        NtSetIntervalProfile NtTraceControl NtTraceEvent
         // Those of before `NtCreateUserProcess` and `NtCreateThreadEx`.
         NtCreateProcessEx NtCreateThread
         // Changes to the registry that are all made or none.

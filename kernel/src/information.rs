@@ -43,6 +43,12 @@ pub fn system(class: u32, at: u64) -> Result<Vec<u8>, Status> {
             all.iter().flat_map(bytes_of).copied().collect()
         }
         system::PAGE_FILE => page_file(at),
+        system::TIME_ADJUSTMENT => {
+            let rate = time::rate();
+            let is_right = u32::from(rate.is_none());
+            let rate = rate.unwrap_or(time::TICK);
+            bytes_of(&[rate, time::TICK, is_right]).to_vec()
+        }
         system::DISK => bytes_of(&fs::disk_usage()).to_vec(),
         system::CONNECTIONS => {
             let all = net::connections();
