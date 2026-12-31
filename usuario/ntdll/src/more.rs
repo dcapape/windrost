@@ -5,9 +5,7 @@ use crate::path::{from_pointer, units};
 use crate::rtl::RtlSetLastWin32Error;
 use crate::strings::upper;
 use crate::sync::CriticalSection;
-use crate::syscalls::{
-    NtContinue, NtControlPhysicalPages, NtMapViewOfSection, NtQueueApcThread, NtUnmapViewOfSection,
-};
+use crate::syscalls::{NtContinue, NtControlPhysicalPages, NtQueueApcThread, NtUnmapViewOfSection};
 use crate::teb;
 use alloc::boxed::Box;
 use comun::nt::memory::physical;
@@ -821,40 +819,6 @@ pub unsafe extern "system" fn NtUnmapViewOfSectionEx(
     _flags: u32,
 ) -> Status {
     unsafe { NtUnmapViewOfSection(process, base) }
-}
-
-/// Without any of the additional parameters.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn NtMapViewOfSectionEx(
-    section: u64,
-    process: u64,
-    base: *mut u64,
-    offset: *mut i64,
-    size: *mut u64,
-    kind: u32,
-    protection: u32,
-    _parameters: u64,
-    count: u32,
-) -> Status {
-    const DO_NOT_INHERIT: u32 = 2;
-    if count != 0 {
-        return Status::NOT_SUPPORTED;
-    }
-    let map = NtMapViewOfSection;
-    unsafe {
-        map(
-            section,
-            process,
-            base,
-            0,
-            0,
-            offset,
-            size,
-            DO_NOT_INHERIT,
-            kind,
-            protection,
-        )
-    }
 }
 
 /// `KCONTINUE_ARGUMENT` or, if it is not an address, whether to attend to what is pending.

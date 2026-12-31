@@ -11,6 +11,40 @@ unsafe extern "system" {
     fn GetExitCodeThread(thread: u64, code: *mut u32) -> i32;
     fn Sleep(ms: u32);
     fn GetTickCount64() -> u64;
+    fn CreateThreadpool(reserved: u64) -> u64;
+    fn CloseThreadpool(pool: u64);
+    fn SetThreadpoolThreadMaximum(pool: u64, count: u32);
+    fn SetThreadpoolThreadMinimum(pool: u64, count: u32) -> i32;
+    fn CreateThreadpoolWork(callback: u64, context: u64, environment: *const [u64; 9]) -> u64;
+    fn SubmitThreadpoolWork(work: u64);
+    fn WaitForThreadpoolWorkCallbacks(work: u64, cancel: i32);
+    fn CloseThreadpoolWork(work: u64);
+    fn VirtualAlloc2(
+        process: u64,
+        address: u64,
+        size: u64,
+        kind: u32,
+        protection: u32,
+        parameters: *const [u64; 2],
+        count: u32,
+    ) -> u64;
+    fn MapViewOfFile3(
+        section: u64,
+        process: u64,
+        address: u64,
+        offset: u64,
+        size: usize,
+        kind: u32,
+        protection: u32,
+        parameters: *const [u64; 2],
+        count: u32,
+    ) -> u64;
+    fn VirtualFree(address: u64, size: usize, kind: u32) -> i32;
+    fn CreateFileMappingW(f: u64, s: u64, how: u32, high: u32, low: u32, name: *const u16) -> u64;
+    fn UnmapViewOfFile(place: u64) -> i32;
+    fn CreateFileW(p: *const u16, a: u32, s: u32, sa: u64, d: u32, f: u32, t: u64) -> u64;
+    fn WriteFile(file: u64, data: *const u8, size: u32, done: *mut u32, o: u64) -> i32;
+    fn DeleteFileW(path: *const u16) -> i32;
     fn SleepEx(ms: u32, alertable: i32) -> u32;
     fn QueueUserAPC2(routine: u64, thread: u64, data: u64, flags: u32) -> i32;
     fn SetErrorMode(mode: u32) -> u32;
@@ -594,5 +628,164 @@ pub fn special_calls() {
         GetExitCodeThread(thread, &mut code);
         check!((code, COUNTS[0].load(Relaxed)), (1, 200));
         CloseHandle(thread);
+    }
+}
+
+/// The threads of a program that has its own ones.
+pub fn private_pools() {
+    /// How many are inside at once, the most there have been and how many have ended.
+    static INSIDE: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+    unsafe extern "system" fn job(_: u64, _: u64, _: u64) {
+        let now = INSIDE[0].fetch_add(1, Relaxed) + 1;
+        INSIDE[1].fetch_max(now, Relaxed);
+        // SAFETY: it has no requirements.
+        unsafe { Sleep(20) };
+        INSIDE[0].fetch_sub(1, Relaxed);
+        INSIDE[2].fetch_add(1, Relaxed);
+    }
+    let run = |most: u32, least: u32| {
+        INSIDE.iter().for_each(|one| one.store(0, Relaxed));
+        // SAFETY: the function has the form of those of jobs, and everything is closed in order.
+        unsafe {
+            let pool = CreateThreadpool(0);
+            SetThreadpoolThreadMaximum(pool, most);
+            check!(SetThreadpoolThreadMinimum(pool, least), 1);
+            let mut environment = [0_u64; 9];
+            (environment[0], environment[1]) = (1, pool);
+            let work = CreateThreadpoolWork(job as *const () as u64, 0, &environment);
+            for _ in 0..12 {
+                SubmitThreadpoolWork(work);
+            }
+            // With the pool closed, what has been requested is still done.
+            CloseThreadpool(pool);
+            WaitForThreadpoolWorkCallbacks(work, 0);
+            CloseThreadpoolWork(work);
+        }
+        check!(INSIDE[2].load(Relaxed), 12);
+        INSIDE[1].load(Relaxed)
+    };
+    check!(run(1, 0), 1);
+    check!(run(1, 1), 1);
+    check!((2..=3).contains(&run(3, 2)), true);
+}
+
+/// Memory between two addresses or with an alignment.
+pub fn places() {
+    const RESERVE: u32 = 0x2000;
+    const BOTH: u32 = 0x3000;
+    const RELEASE: u32 = 0x8000;
+    const MEGA: u64 = 1 << 20;
+    // SAFETY: the pointers are valid, and what is taken is freed.
+    unsafe {
+        let ask = |requirements: [u64; 3], address: u64, size: u64| {
+            let parameter = [1, requirements.as_ptr() as u64];
+            VirtualAlloc2(0, address, size, BOTH, 4, &parameter, 1)
+        };
+        let low = ask([16 * MEGA, 64 * MEGA - 1, 0], 0, 0x3000);
+        check!((16 * MEGA..64 * MEGA - 0x2FFF).contains(&low), true);
+        (low as *mut u64).write_volatile(5);
+        let aligned = ask([0, 0, 64 * MEGA], 0, 0x1000);
+        check!((aligned != 0, aligned % (64 * MEGA)), (true, 0));
+        // The second one does not fit in the same place.
+        let narrow = [low, low + 0xFFFF, 0];
+        check!(ask(narrow, 0, 0x1000), 0);
+        // Wrong ones.
+        check!(ask([0, 0, 0x3000], 0, 0x1000), 0);
+        check!(ask([5, 0, 0], 0, 0x1000), 0);
+        check!(ask([0, 0, MEGA], 32 * MEGA, 0x1000), 0);
+        let node = [2, 0];
+        let plain = VirtualAlloc2(0, 0, 0x1000, RESERVE, 4, &node, 1);
+        check!(plain != 0, true);
+
+        let section = CreateFileMappingW(u64::MAX, 0, 4, 0, 0x5000, ptr::null());
+        let requirements = [0, 0, 16 * MEGA];
+        let parameter = [1, requirements.as_ptr() as u64];
+        let own = u64::MAX;
+        let view = MapViewOfFile3(section, own, 0, 0, 0, 0, 4, &parameter, 1);
+        check!((view != 0, view % (16 * MEGA)), (true, 0));
+        (view as *mut u8).add(0x4FFF).write_volatile(1);
+        check!(UnmapViewOfFile(view), 1);
+        CloseHandle(section);
+        for one in [low, aligned, plain] {
+            check!(VirtualFree(one, 0, RELEASE), 1);
+        }
+    }
+
+    // How many objects and handles of a type there are.
+    let count = |event: u64| {
+        let mut data = [0_u32; 64];
+        check!(number!(NtQueryObject, event, 2, at(&mut data), 256, 0), 0);
+        (data[4], data[5])
+    };
+    // SAFETY: without a name or permissions.
+    unsafe {
+        let first = CreateEventW(0, 1, 0, ptr::null());
+        let before = count(first);
+        let mut second = 0_u64;
+        let own = u64::MAX;
+        let to = at(&mut second);
+        check!(number!(NtDuplicateObject, own, first, own, to, 0, 0, 2), 0);
+        let after = count(first);
+        check!(before.0 > 0 && before.1 >= before.0, true);
+        // Other programs may open and close theirs meanwhile.
+        check!(after.1 > before.1, true);
+        CloseHandle(first);
+        CloseHandle(second);
+    }
+}
+
+/// What a manifest says of the program.
+pub fn manifests() {
+    const TEXT: &str = r#"<?xml version="1.0"?>
+<!-- <windowsSettings><longPathAware>no</longPathAware></windowsSettings> -->
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" xmlns:a="urn:schemas-microsoft-com:asm.v3"
+  xmlns:six="http://schemas.microsoft.com/SMI/2016/WindowsSettings">
+  <a:application><a:windowsSettings>
+    <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings"> true/pm </dpiAware>
+    <six:longPathAware>true</six:longPathAware>
+  </a:windowsSettings></a:application>
+</assembly>"#;
+    const SIX: &str = "http://schemas.microsoft.com/SMI/2016/WindowsSettings";
+    const KEY_NOT_FOUND: u32 = 0xC015_0008;
+    let path = w(r"C:\ajustes.manifest");
+    // SAFETY: the pointers are valid during the calls.
+    unsafe {
+        let file = CreateFileW(path.0.as_ptr(), 0x4000_0000, 0, 0, 2, 0, 0);
+        let mut done = 0;
+        check!(
+            WriteFile(file, TEXT.as_ptr(), TEXT.len() as u32, &mut done, 0),
+            1
+        );
+        CloseHandle(file);
+        let context = CreateActCtxW(&[56, path.0.as_ptr() as u64, 0, 0, 0, 0, 0]);
+        check!(context != u64::MAX, true);
+        let ask = |space: Option<&str>, name: &str, room: u64| {
+            let space = space.map(w);
+            let space = space.as_ref().map_or(0, |space| space.0.as_ptr() as u64);
+            let name = w(name);
+            let (mut text, mut needed) = ([0_u16; 32], 0_u64);
+            let status = number!(
+                RtlQueryActivationContextApplicationSettings,
+                0,
+                context,
+                space,
+                name.0.as_ptr() as u64,
+                at(&mut text),
+                room,
+                at(&mut needed)
+            );
+            let length = text.iter().position(|&unit| unit == 0).unwrap_or(0);
+            (status, needed, String::from_utf16_lossy(&text[..length]))
+        };
+        check!(ask(None, "dpiAware", 32), (0, 8, String::from("true/pm")));
+        check!(
+            ask(Some(SIX), "longPathAware", 32),
+            (0, 5, String::from("true"))
+        );
+        check!(ask(Some(SIX), "longPathAware", 4).0, BUFFER_TOO_SMALL);
+        check!(ask(None, "longPathAware", 32).0, KEY_NOT_FOUND);
+        check!(ask(Some(SIX), "dpiAware", 32).0, KEY_NOT_FOUND);
+        ReleaseActCtx(context);
+        check!(DeleteFileW(path.0.as_ptr()), 1);
     }
 }

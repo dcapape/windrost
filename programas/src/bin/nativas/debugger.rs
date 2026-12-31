@@ -58,6 +58,10 @@ unsafe extern "system" {
     fn Sleep(ms: u32);
     fn LoadLibraryW(name: *const u16) -> u64;
     fn GetLastError() -> u32;
+    fn GetCurrentProcessId() -> u32;
+    fn CreateFileMappingW(f: u64, s: u64, how: u32, high: u32, low: u32, name: *const u16) -> u64;
+    fn MapViewOfFile(section: u64, access: u32, high: u32, low: u32, size: usize) -> u64;
+    fn UnmapViewOfFile(place: u64) -> i32;
 }
 
 const DEBUG_ONLY_THIS: u32 = 2;
@@ -568,11 +572,9 @@ pub fn empty() {
         CloseHandle(file);
         let mut process = 0_u64;
         let to = at(&mut process);
-        let mut create =
+        let create =
             |section: u64| number!(NtCreateProcessEx, to, ALL, 0, OWN, 0, section, 0, 0, 0);
-        // Not a program, and nothing at all: a copy of this one is not possible.
         check!(create(data), 0xC000_0049);
-        check!(create(0), 0xC000_00BB);
 
         // One that never has a thread can be ended all the same.
         check!(create(section), 0);
@@ -637,6 +639,102 @@ pub fn empty() {
         CloseHandle(thread);
         CloseHandle(process);
         CloseHandle(data);
+        CloseHandle(section);
+    }
+}
+
+static OWN_VALUE: AtomicU32 = AtomicU32::new(0);
+
+/// It runs in the copy: what it was given in the memory of the original is there.
+unsafe extern "system" fn in_the_copy(places: *const [u64; 3]) -> u32 {
+    // SAFETY: they are places of the original, in the same addresses.
+    let [heap, shared, stack] = unsafe { *places };
+    let (heap, stack) = (heap as *mut u32, stack as *const u32);
+    let shared = shared as *mut u32;
+    unsafe {
+        let is_same = (OWN_VALUE.load(Relaxed), *heap, *stack) == (11, 22, 33);
+        OWN_VALUE.store(111, Relaxed);
+        *heap = 222;
+        shared.write_volatile(shared.read_volatile() + 1);
+        // And there is a heap and texts, like in any other.
+        let text = format!("{} {}", 12, GetCurrentProcessId());
+        let is_other = text != format!("12 {}", shared.add(1).read_volatile());
+        if is_same && is_other { 77 } else { 1 }
+    }
+}
+
+/// A process that is a copy of this one.
+pub fn copies() {
+    const ALL: u32 = 0x1F_FFFF;
+    const OWN: u64 = u64::MAX;
+    // SAFETY: the pointers are valid, and what is mapped is removed at the end.
+    unsafe {
+        let section = CreateFileMappingW(u64::MAX, 0, 4, 0, 0x1000, ptr::null());
+        let shared = MapViewOfFile(section, 6, 0, 0, 0) as *mut u32;
+        let mut hidden = 0_u64;
+        let mut size = 0_u64;
+        let (to, how) = (at(&mut hidden), at(&mut size));
+        check!(
+            number!(
+                NtMapViewOfSection,
+                section,
+                u64::MAX,
+                to,
+                0,
+                0,
+                0,
+                how,
+                2,
+                0,
+                4
+            ),
+            0
+        );
+        shared.write(40);
+        shared.add(1).write(GetCurrentProcessId());
+        let mut heap = Box::new(22_u32);
+        let mut stack = 33_u32;
+        OWN_VALUE.store(11, Relaxed);
+        let places = [&raw mut *heap as u64, shared as u64, &raw mut stack as u64];
+
+        let mut process = 0_u64;
+        let to = at(&mut process);
+        check!(
+            number!(NtCreateProcessEx, to, ALL, 0, OWN, 0, 0, 0, 0, 0),
+            0
+        );
+        // What changes now is no longer seen there.
+        OWN_VALUE.store(12, Relaxed);
+        (*heap, stack) = (23, 34);
+        core::hint::black_box(&mut stack);
+        let start = in_the_copy as *const () as u64;
+        let argument = places.as_ptr() as u64;
+        let thread = CreateRemoteThread(process, 0, 0, start, argument, 0, ptr::null_mut());
+        check!(thread != 0, true);
+        check!(WaitForSingleObject(thread, LONG), 0);
+        let mut code = 0;
+        GetExitCodeThread(thread, &mut code);
+        check!(code, 77);
+        check!(WaitForSingleObject(process, LONG), 0);
+        check!((OWN_VALUE.load(Relaxed), *heap, stack), (12, 23, 34));
+        check!(shared.read_volatile(), 41);
+        CloseHandle(thread);
+        CloseHandle(process);
+
+        // What was mapped only for this one is not there.
+        check!(
+            number!(NtCreateProcessEx, to, ALL, 0, OWN, 0, 0, 0, 0, 0),
+            0
+        );
+        let mut value = 0_u32;
+        let mut read = |from: u64| {
+            number!(NtReadVirtualMemory, process, from, at(&mut value), 4, 0) < 0x8000_0000
+        };
+        check!((read(shared as u64), read(hidden)), (true, false));
+        check!(number!(NtTerminateProcess, process, 0), 0);
+        CloseHandle(process);
+        check!(number!(NtUnmapViewOfSection, u64::MAX, hidden), 0);
+        UnmapViewOfFile(shared as u64);
         CloseHandle(section);
     }
 }

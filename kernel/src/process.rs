@@ -1054,6 +1054,8 @@ pub struct Creation<'a> {
     pub debugger: Option<(Arc<Debugger>, bool)>,
     /// The program, if it is not the one on the disk.
     pub image: Option<Arc<Image>>,
+    /// The one of these threads that is asking for a copy of its process, and goes on.
+    pub asks: Option<u64>,
 }
 
 /// Runs an `.exe` on the console and waits for it to finish.
@@ -1080,6 +1082,7 @@ pub fn run(path: &str, arguments: &str, interactive: bool, level: u32) -> Result
         token: Token::new(level),
         debugger: None,
         image: None,
+        asks: None,
     })?;
     Ok(wait(&process))
 }
@@ -1111,6 +1114,7 @@ pub fn start_service(which: usize) -> Result<(), Status> {
         token: Token::new(integrity::SYSTEM),
         debugger: None,
         image: None,
+        asks: None,
     })?;
     *open = Some(process);
     Ok(())
@@ -1144,8 +1148,83 @@ fn choose_console(new: &mut Creation) -> Option<Shared> {
     Some(console)
 }
 
+/// Finishes one with what it has from its creator: its handles, credentials, jobs and debugger.
+fn adopt(mut process: Process, new: Creation) -> Result<Arc<Process>, Status> {
+    process.handles = Mutex::new(new.handles);
+    process.token = new.token;
+    let new_group = new.flags & NewProcess::NEW_GROUP != 0;
+    if let Some(parent) = new.parent {
+        process.parent = parent.id;
+        process.affinity = AtomicU64::new(parent.affinity());
+        if !new_group {
+            process.group = parent.group;
+        }
+        // What a low-priority program opens must not get in the way either.
+        let class = parent.priority_class();
+        if matches!(class, priority::IDLE | priority::BELOW_NORMAL) {
+            process.priority_class = AtomicU8::new(class);
+        }
+        let ignores = new_group || parent.ignores_control_c.load(Ordering::Relaxed);
+        process.ignores_control_c = AtomicBool::new(ignores);
+    }
+    let process = Arc::new(process);
+    match (new.flags >> NewProcess::PRIORITY) as u8 {
+        0 => {}
+        class => process.set_priority_class(class)?,
+    }
+    {
+        // A weak reference keeps the memory of an already finished process.
+        let mut all = ALL.lock();
+        all.retain(|process| process.strong_count() > 0);
+        all.push(Arc::downgrade(&process));
+    }
+    let prepare = || {
+        if let Some((debugger, only_this)) = &new.debugger {
+            debugger.start(&process, *only_this, || {})?;
+        }
+        new.jobs
+            .iter()
+            .try_for_each(|one| job::assign(one, &process))
+    };
+    // If it never gets to start, it does not stay in any job either.
+    prepare().inspect_err(|_| job::process_ended(&process))?;
+    Ok(process)
+}
+
+/// Another process with the same memory as its parent and without threads.
+fn copy(new: Creation) -> Result<Arc<Process>, Status> {
+    let parent = new.parent.ok_or(Status::INVALID_PARAMETER)?;
+    let mut threads = scheduler::threads_of(parent);
+    threads.retain(|thread| Some(thread.id) != new.asks);
+    // What they were changing would be left halfway in the copy.
+    threads.retain(|thread| thread.suspend().is_ok());
+    for thread in &threads {
+        while matches!(scheduler::context(thread), Ok(None)) {
+            scheduler::sleep_ms(1);
+        }
+    }
+    let space = parent.space.lock().duplicate();
+    for thread in &threads {
+        thread.resume();
+    }
+    let mut process = Process::new(&parent.name, space?);
+    process.path = parent.path.clone();
+    process.peb = parent.peb;
+    process.entry_points = parent.entry_points;
+    process.library = parent.library;
+    let console = match new.flags & NewProcess::NO_CONSOLE {
+        0 => parent.console(),
+        _ => None,
+    };
+    process.console = Mutex::new(console);
+    adopt(process, new)
+}
+
 /// As in NT, the kernel only maps the program and `ntdll`; the latter loads the rest.
 pub fn create(mut new: Creation) -> Result<(Arc<Process>, Option<Arc<UserThread>>), Status> {
+    if new.flags & NewProcess::COPY != 0 {
+        return Ok((copy(new)?, None));
+    }
     let load = |path: &str| {
         let (file, _) = fs::open(&alloc::format!(r"\??\{path}"), &OpenOptions::to_run())?;
         Image::open(&file)
@@ -1245,7 +1324,6 @@ pub fn create(mut new: Creation) -> Result<(Arc<Process>, Option<Arc<UserThread>
     let name = new.path.rsplit('\\').next().unwrap_or(new.path);
     let mut process = Process::new(name, space);
     process.path = new.path.into();
-    process.handles = Mutex::new(new.handles);
     process.peb = peb;
     process.entry_points = EntryPoints {
         thread: library.base + thread_start,
@@ -1254,41 +1332,8 @@ pub fn create(mut new: Creation) -> Result<(Arc<Process>, Option<Arc<UserThread>
     };
     process.library = library.base;
     process.console = Mutex::new(console);
-    process.token = new.token;
-    let new_group = new.flags & NewProcess::NEW_GROUP != 0;
-    if let Some(parent) = new.parent {
-        process.parent = parent.id;
-        process.affinity = AtomicU64::new(parent.affinity());
-        if !new_group {
-            process.group = parent.group;
-        }
-        // What a low-priority program opens must not get in the way either.
-        let class = parent.priority_class();
-        if matches!(class, priority::IDLE | priority::BELOW_NORMAL) {
-            process.priority_class = AtomicU8::new(class);
-        }
-        let ignores = new_group || parent.ignores_control_c.load(Ordering::Relaxed);
-        process.ignores_control_c = AtomicBool::new(ignores);
-    }
-    let process = Arc::new(process);
-    match (new.flags >> NewProcess::PRIORITY) as u8 {
-        0 => {}
-        class => process.set_priority_class(class)?,
-    }
-    {
-        // A weak reference keeps the memory of an already finished process.
-        let mut all = ALL.lock();
-        all.retain(|process| process.strong_count() > 0);
-        all.push(Arc::downgrade(&process));
-    }
-    let prepare = || {
-        if let Some((debugger, only_this)) = &new.debugger {
-            debugger.start(&process, *only_this, || {})?;
-        }
-        new.jobs
-            .iter()
-            .try_for_each(|one| job::assign(one, &process))
-    };
+    let suspended = new.suspended;
+    let process = adopt(process, new)?;
     let start_first = || {
         let id = next_id();
         let teb = create_teb(
@@ -1305,13 +1350,13 @@ pub fn create(mut new: Creation) -> Result<(Arc<Process>, Option<Arc<UserThread>
             rcx: program.entry,
             rdx: peb,
         };
-        process.start(entry, id, teb, [Some(stack), None], new.suspended)
+        process.start(entry, id, teb, [Some(stack), None], suspended)
     };
     // If it never gets to start, it does not stay in any job either.
-    let thread = prepare().and_then(|()| match is_empty {
+    let thread = match is_empty {
         true => Ok(None),
         false => start_first().map(Some),
-    });
+    };
     let thread = thread.inspect_err(|_| job::process_ended(&process))?;
     Ok((process, thread))
 }

@@ -31,7 +31,6 @@ Each `Nt` function also has its `Zw` name, which is the same function and is not
 | Functions | What really happens |
 |---|---|
 | `NtFlushInstructionCache` | Nothing is needed: x64 processors see the changes in the code |
-| `TpSetPoolMinThreads` | The threads are created when they are needed |
 | `WinSqmStartSession`, `WinSqmEndSession`, `WinSqmIncrementDWORD`, `WinSqmSetIfMaxDWORD`, `WinSqmSetDWORD`, `WinSqmIsOptedIn` | Usage data for Microsoft: it is not collected |
 
 ## They return an error
@@ -89,7 +88,6 @@ windrost only runs 64-bit programs.
 
 - Not supported: `LdrInitShimEngineDynamic`,
   `LdrSetAppCompatDllRedirectionCallback`.
-- `RtlQueryActivationContextApplicationSettings` always says that the setting is not there.
 
 ### Property sets and ranges
 
@@ -112,13 +110,19 @@ Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumeratePrope
 
 ## They work in part
 
-- **`NtQueryObject`** does not count how much each type is used, nor how many handles a key has.
+- **`NtQueryObject`** counts the objects of a type that some program has open, but not the most there have
+  been. Of the keys of the registry, it only knows those of the program that asks.
 - **Extended attributes** (`NtQueryEaFile`, `NtSetEaFile`) are only kept by NTFS: in FAT32 and in the
   folders of another computer the answer is `STATUS_EAS_NOT_SUPPORTED`. The lists of files do not say
   how much they take.
 - **`NtSetVolumeInformationFile`** only changes the name of the volume.
-- **`NtCreateProcess`** and **`NtCreateProcessEx`** need a program: they cannot copy the process that
-  calls them (`fork`), and then they are not supported.
+- **`NtCreateProcess`** and **`NtCreateProcessEx`** without a program copy their parent (`fork`), and the
+  copy has no threads. Its memory is copied at once, not as it changes. As in Windows, it only has the
+  handles that can be inherited.
+- **Memory with conditions** (`NtAllocateVirtualMemoryEx`, `NtMapViewOfSectionEx`, `NtCreateSectionEx`):
+  the addresses, the alignment and the node can be chosen. Partitions, pages of the program and
+  attributes are not supported.
+- **`NtQueueApcThreadEx2`** only gives the context of what it interrupts to threads of the same program.
 - **`NtSetSystemInformation`** changes the time and how fast it goes. For the disk cache, the priority of
   the program in front and the lists of memory it asks for the privilege, and then says that it is not
   supported.
@@ -149,8 +153,8 @@ Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumeratePrope
 - **`NtPowerInformation`** knows the processors, the battery, what the machine can do and what is asked of
   it. The computer never sleeps, so `NtSetThreadExecutionState` only keeps what each thread asks for.
 - **The resolution of the timers** is always one millisecond: `NtSetTimerResolution` does not change it.
-- **`NtRaiseHardError`** shows the message and waits for the answer, but does not stop the computer
-  (`OptionShutdownSystem`).
+- **`NtRaiseHardError`** shows the message and waits for the answer. With `OptionShutdownSystem` the
+  computer restarts in an orderly way, without a blue screen.
 - **`NtGetNlsSectionPtr`** gives the tables of the code pages and of capital letters, which are made when
   they are asked for. Those for sorting and normalizing are not described anywhere.
 - **Mailslots** (`NtCreateMailslotFile`) only take messages of this computer: neither `\\*\mailslot` nor

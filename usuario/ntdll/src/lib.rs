@@ -20,6 +20,7 @@ mod debug;
 mod debugger;
 mod exception;
 mod extended;
+mod extended_memory;
 mod extra;
 mod file;
 mod firmware;

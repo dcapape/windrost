@@ -2569,6 +2569,8 @@ impl NewProcess {
     pub const DEBUG_ONLY_THIS: u64 = 16;
     /// Someone else will put its threads. What is not given is the usual.
     pub const WITHOUT_THREAD: u64 = 32;
+    /// Without a thread either: its memory is a copy of that of its parent.
+    pub const COPY: u64 = 64;
     /// Bit where the priority class starts.
     pub const PRIORITY: u32 = 8;
 }

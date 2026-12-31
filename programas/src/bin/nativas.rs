@@ -3171,7 +3171,7 @@ extern "system" fn inicio() -> ! {
         }
     }
     say!("{count} funciones");
-    let tests: [(&str, fn()); 60] = [
+    let tests: [(&str, fn()); 64] = [
         ("mapas de bits", bitmaps),
         ("textos", texts),
         ("fechas", dates),
@@ -3220,6 +3220,10 @@ extern "system" fn inicio() -> ! {
         ("avisos de error", odds::hard_errors),
         ("variables del firmware", firmware::variables),
         ("medidas", odds::profiles),
+        ("hilos propios", odds::private_pools),
+        ("lugares de la memoria", odds::places),
+        ("ajustes del manifiesto", odds::manifests),
+        ("copias de un programa", debugger::copies),
         ("llamadas especiales", odds::special_calls),
         ("confinamiento", confined::tokens),
         ("trazas", traces::traces),

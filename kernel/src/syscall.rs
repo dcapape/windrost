@@ -1506,6 +1506,10 @@ impl Call<'_> {
             access & rights::section::WRITE != 0,
         );
         let (base, size) = mapped?;
+        const NOT_INHERITED: u32 = 2;
+        if self.arg(7)? as u32 == NOT_INHERITED {
+            process.space.lock().keep_apart(base);
+        }
         let written = self
             .write(base_at, base)
             .and_then(|()| self.write(size_at, size));
@@ -3029,7 +3033,8 @@ impl Call<'_> {
             let text = units(string.buffer as u64, string.length as usize / 2)?;
             Ok(String::from_utf16_lossy(&text))
         };
-        let is_empty = new.flags & NewProcess::WITHOUT_THREAD != 0;
+        let is_copy = new.flags & NewProcess::COPY != 0;
+        let is_empty = is_copy || new.flags & NewProcess::WITHOUT_THREAD != 0;
         let image = match new.section {
             0 => None,
             handle => match self.process.handles.lock().get(handle)? {
@@ -3038,11 +3043,6 @@ impl Call<'_> {
                 _ => return Err(Status::OBJECT_TYPE_MISMATCH),
             },
         };
-        let path = match &image {
-            Some(image) => image.path().ok_or(Status::INVALID_PARAMETER)?,
-            None => text(new.image_path)?,
-        };
-        let path = path.strip_prefix(r"\??\").unwrap_or(&path);
         let other = match new.parent {
             0 => None,
             handle => {
@@ -3054,6 +3054,12 @@ impl Call<'_> {
             }
         };
         let parent = other.as_deref().unwrap_or(self.process);
+        let path = match &image {
+            _ if is_copy => parent.path.clone(),
+            Some(image) => image.path().ok_or(Status::INVALID_PARAMETER)?,
+            None => text(new.image_path)?,
+        };
+        let path = path.strip_prefix(r"\??\").unwrap_or(&path);
         let own = self.thread.level();
         let mut level = own.min(parent.level());
         // The system, once the user has agreed, opens programs with more rights than those of the
@@ -3152,6 +3158,7 @@ impl Call<'_> {
             console,
             jobs,
             token: source.copy(level),
+            asks: Some(self.thread.id),
         })?;
         (new.process_id, new.thread_id) = (process.id, thread.as_ref().map_or(0, |one| one.id));
         let own_console = process.console();
