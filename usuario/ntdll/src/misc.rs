@@ -1,12 +1,12 @@
 //! Assorted functions: the version, messages for a debugger, bitmaps and what only exists in other
 //! editions of Windows.
 
-use crate::rtl::RtlGetCurrentPeb;
 use crate::sync::CriticalSection;
 use crate::syscalls::{NtClose, NtDriverControl, NtOpenFile, NtQueryInformationFile};
 use comun::nt::{
     Context, FileBasicInformation, IoStatus, ObjectAttributes, Status, UnicodeString, file,
 };
+use core::sync::atomic::{AtomicU32, Ordering};
 
 // --- The version ---
 
@@ -200,100 +200,26 @@ pub unsafe extern "system" fn NtQueryAttributesFile(
     }
 }
 
-/// `STATUS_EAS_NOT_SUPPORTED`: the disk is FAT.
-const NO_ATTRIBUTES: Status = Status(0xC000_004F);
-
 answers! {
-    NO_ATTRIBUTES => { NtQueryEaFile NtSetEaFile }
     Status::INVALID_DEVICE_REQUEST => {
-        NtQueryQuotaInformationFile NtSetQuotaInformationFile NtSetVolumeInformationFile
+        NtQueryQuotaInformationFile NtSetQuotaInformationFile
     }
-    // The messages are for a debugger, and there is none: neither are there any to choose. And
-    // nobody collects how programs are used.
+    // Nobody collects how programs are used.
     Status::SUCCESS => {
         WinSqmStartSession WinSqmEndSession WinSqmIncrementDWORD WinSqmSetIfMaxDWORD
-        DbgPrint DbgPrintEx vDbgPrintEx vDbgPrintExWithPrefix DbgQueryDebugFilterState
-    }
-    // Only for administrators with privileges that nobody has here: drivers, whole pieces of the
-    // registry and the security log.
-    Status::PRIVILEGE_NOT_HELD => {
-        NtLoadKey NtLoadKey2 NtLoadKeyEx NtUnloadKey NtReplaceKey NtMakePermanentObject
-        NtSetSystemInformation NtSystemDebugControl NtSetDebugFilterState
-        DbgSetDebugFilterState NtSaveKey NtSaveKeyEx NtRestoreKey
-        NtAccessCheckAndAuditAlarm NtAccessCheckByTypeAndAuditAlarm
-        NtAccessCheckByTypeResultListAndAuditAlarm
-        NtAccessCheckByTypeResultListAndAuditAlarmByHandle NtOpenObjectAuditAlarm
-        NtCloseObjectAuditAlarm NtDeleteObjectAuditAlarm NtPrivilegeObjectAuditAlarm
-        NtPrivilegedServiceAuditAlarm
-    }
-    // Memory never goes out to disk, and files are not locked in parts.
-    Status::SUCCESS => {
-        NtLockVirtualMemory NtUnlockVirtualMemory NtLockFile NtUnlockFile
     }
     // What only a Windows with 32-bit programs has.
     Status(0xC000_0002) => { RtlWow64EnableFsRedirection RtlWow64EnableFsRedirectionEx }
-    Status::OBJECT_NAME_NOT_FOUND => {
-        NtOpenDirectoryObject NtOpenSymbolicLinkObject
-        NtAlpcConnectPort NtConnectPort NtSecureConnectPort
-    }
     Status::NOT_SUPPORTED => {
-        NtQueryDirectoryObject NtQuerySymbolicLinkObject NtCreateDirectoryObject
-        NtCreateSymbolicLinkObject NtGetNextThread NtGetNextProcess NtCreateToken
-        NtDuplicateToken NtPrivilegeCheck NtQuerySecurityAttributesToken
-        NtCreateTransaction NtCommitTransaction NtRollbackTransaction NtPowerInformation
-        NtAlpcAcceptConnectPort NtAlpcCreatePort NtAlpcDisconnectPort NtAlpcQueryInformation
-        NtAlpcImpersonateClientOfPort NtAlpcSendWaitReceivePort NtNotifyChangeMultipleKeys
-        NtQueryWnfStateData NtUpdateWnfStateData NtQuerySection NtQueryEvent NtQuerySemaphore
-        NtQueryTimer NtQueryMutant NtAllocateReserveObject NtSetIoCompletionEx
+        NtQueryWnfStateData NtUpdateWnfStateData
         RtlSubscribeWnfStateChangeNotification
-        RtlUnsubscribeWnfStateChangeNotification RtlQueryProcessDebugInformation
-        RtlQueryRegistryValues RtlQueryRegistryValuesEx RtlDeriveCapabilitySidsFromName NtSetContextThread NtCreateDebugObject NtDebugActiveProcess NtDebugContinue
-        NtRemoveProcessDebug NtWaitForDebugEvent NtSetInformationDebugObject NtGetWriteWatch
-        NtResetWriteWatch NtSetLdtEntries NtCreatePort NtCreateLowBoxToken NtReadFileScatter
-        NtWriteFileGather
-        NtManagePartition NtSetInformationKey
-        RtlIsUntrustedObject
-        // Transactions, on disk and in the registry: as those of `kernel32`.
-        NtOpenTransaction NtQueryInformationTransaction NtSetInformationTransaction
-        NtEnumerateTransactionObject
-        NtCreateEnlistment NtOpenEnlistment NtQueryInformationEnlistment
-        NtSetInformationEnlistment NtRecoverEnlistment NtPrePrepareEnlistment
-        NtPrepareEnlistment NtCommitEnlistment NtRollbackEnlistment NtPrePrepareComplete
-        NtPrepareComplete NtCommitComplete NtReadOnlyEnlistment NtRollbackComplete
-        NtSinglePhaseReject
-        NtCreateResourceManager NtOpenResourceManager NtRecoverResourceManager
-        NtGetNotificationResourceManager NtQueryInformationResourceManager
-        NtSetInformationResourceManager NtRegisterProtocolAddressInformation
-        NtPropagationComplete NtPropagationFailed
-        NtCreateTransactionManager NtOpenTransactionManager NtRenameTransactionManager
-        NtRollforwardTransactionManager NtRecoverTransactionManager
-        NtQueryInformationTransactionManager NtSetInformationTransactionManager
-        NtCreateRegistryTransaction NtOpenRegistryTransaction NtCommitRegistryTransaction
-        NtRollbackRegistryTransaction NtCreateKeyTransacted NtOpenKeyTransacted
-        NtOpenKeyTransactedEx
+        RtlUnsubscribeWnfStateChangeNotification
+        NtSetLdtEntries
+
+        NtManagePartition
     }
     // STATUS_NO_PACKAGE.
     Status(0xC000_0225) => { RtlQueryPackageIdentity RtlQueryPackageIdentityEx }
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn RtlGetCurrentTransaction() -> u64 {
-    0
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn RtlSetCurrentTransaction(_transaction: u64) -> u8 {
-    1
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn RtlCreateQueryDebugBuffer(_size: u32, _shared: u8) -> u64 {
-    0
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn RtlDestroyQueryDebugBuffer(_buffer: u64) -> Status {
-    Status::SUCCESS
 }
 
 /// Usage data for Microsoft, which is not collected here.
@@ -307,8 +233,12 @@ pub extern "system" fn WinSqmIsOptedIn() -> u32 {
 
 // --- The clock ---
 
-/// How often a timer can fire, in units of 100 ns. Here it is fixed.
+/// How often a timer can fire, in units of 100 ns. It is always the best that Windows gives with this
+/// function called, so asking for it changes nothing.
 const RESOLUTION: u32 = 10_000;
+
+/// How many times it has been asked for and not given back.
+static ASKED: AtomicU32 = AtomicU32::new(0);
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtQueryTimerResolution(
@@ -323,11 +253,20 @@ pub unsafe extern "system" fn NtQueryTimerResolution(
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtSetTimerResolution(
     _wanted: u32,
-    _set: u8,
+    set: u8,
     current: *mut u32,
 ) -> Status {
+    const NOT_SET: Status = Status(0xC000_0245);
     unsafe { *current = RESOLUTION };
-    Status::SUCCESS
+    if set != 0 {
+        ASKED.fetch_add(1, Ordering::Relaxed);
+        return Status::SUCCESS;
+    }
+    let less = |count: u32| count.checked_sub(1);
+    match ASKED.try_update(Ordering::Relaxed, Ordering::Relaxed, less) {
+        Ok(_) => Status::SUCCESS,
+        Err(_) => NOT_SET,
+    }
 }
 
 // --- Process locks ---
@@ -345,26 +284,6 @@ pub extern "system" fn RtlReleasePebLock() {
 }
 
 // --- Memoria ---
-
-/// All heaps are that of the process.
-#[unsafe(no_mangle)]
-pub extern "system" fn RtlCreateHeap(
-    _flags: u32,
-    _base: u64,
-    _reserve: usize,
-    _commit: usize,
-    _lock: u64,
-    _parameters: u64,
-) -> u64 {
-    // SAFETY: the block exists since before the program starts.
-    unsafe { (*RtlGetCurrentPeb()).process_heap }
-}
-
-/// The blocks that were left inside are still there: it is not known which ones they are.
-#[unsafe(no_mangle)]
-pub extern "system" fn RtlDestroyHeap(_heap: u64) -> u64 {
-    0
-}
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlCompareMemory(a: *const u8, b: *const u8, size: usize) -> usize {
@@ -401,23 +320,15 @@ pub unsafe extern "system" fn RtlConvertDeviceFamilyInfoToString(
     status
 }
 
-/// Searching the resources for several languages at once, which is not there: `kernel32` searches
-/// them on its own.
-#[unsafe(no_mangle)]
-pub extern "system" fn LdrResSearchResource() -> Status {
-    const NOT_IMPLEMENTED: Status = Status(0xC000_0002);
-    NOT_IMPLEMENTED
-}
-
 /// Loads the driver of a service, by the path of its key.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtLoadDriver(service: *const UnicodeString) -> Status {
-    NtDriverControl(comun::driver::control::LOAD, service as u64, 0, 0, 0)
+    unsafe { NtDriverControl(comun::driver::control::LOAD, service as u64, 0, 0, 0) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtUnloadDriver(service: *const UnicodeString) -> Status {
-    NtDriverControl(comun::driver::control::UNLOAD, service as u64, 0, 0, 0)
+    unsafe { NtDriverControl(comun::driver::control::UNLOAD, service as u64, 0, 0, 0) }
 }
 
 /// Touches each page a function with many variables is going to use, in order, so that the stack

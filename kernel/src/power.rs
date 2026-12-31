@@ -186,6 +186,7 @@ pub fn shut_down(action: u32) -> Result<Status, Status> {
     // They may still have something to write.
     crate::driver::shut_down();
     kept::save();
+    crate::trace::finish();
     fs::shut_down()?;
     if action == power::REBOOT {
         println!("Reiniciando.");

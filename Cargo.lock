@@ -2017,6 +2017,7 @@ version = "0.1.0"
 dependencies = [
  "comun",
  "sha1",
+ "sha2 0.11.3",
 ]
 
 [[package]]

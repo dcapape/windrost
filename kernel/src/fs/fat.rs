@@ -512,6 +512,43 @@ impl Volume {
         Ok((self.serial, label.unwrap_or_default()))
     }
 
+    /// The name of a FAT32 volume is one more entry of its root folder.
+    pub fn set_label(&mut self, label: &str) -> Result {
+        const LONGEST: usize = 11;
+        const FORBIDDEN: &str = "\"&*+,./:;<=>?[\\]^|";
+        let is_valid = |c: char| (' '..='~').contains(&c) && !FORBIDDEN.contains(c);
+        if label.len() > LONGEST || !label.chars().all(is_valid) {
+            return Err(Status::INVALID_VOLUME_LABEL);
+        }
+        let mut raw = [0; ENTRY];
+        raw[..LONGEST].fill(b' ');
+        raw[..label.len()].copy_from_slice(label.to_ascii_uppercase().as_bytes());
+        raw[11] = VOLUME_LABEL;
+        if label.is_empty() {
+            raw[0] = DELETED;
+        }
+        let (mut chain, data) = self.read_directory(self.root)?;
+        let (entries, _) = data.as_chunks::<ENTRY>();
+        let used = entries.iter().take_while(|raw| raw[0] != 0);
+        let is_label = |raw: &[u8; ENTRY]| {
+            raw[0] != DELETED && raw[11] != LONG_NAME && raw[11] & VOLUME_LABEL != 0
+        };
+        let place = match used.clone().position(is_label) {
+            Some(at) => at,
+            None if label.is_empty() => return Ok(()),
+            None => {
+                let free = used.clone().position(|raw| raw[0] == DELETED);
+                free.unwrap_or(used.count())
+            }
+        };
+        if place == entries.len() {
+            chain.push(self.allocate_zeroed(chain.last().copied())?);
+        }
+        self.forget_folder(self.root);
+        self.change_range(&chain, place * ENTRY, &raw)?;
+        self.flush_if_many()
+    }
+
     pub fn capacity(&self) -> u64 {
         self.cluster_count as u64 * self.cluster_size() as u64
     }

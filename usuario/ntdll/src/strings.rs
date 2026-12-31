@@ -1,8 +1,8 @@
 //! NT texts: with their size in front and no null at the end, in UTF-16 or in the encoding of the
 //! functions ending in `A`, which in windrost is UTF-8.
 
+use crate::heap;
 use crate::path::{from_pointer, units};
-use crate::{heap, path};
 use alloc::string::String;
 use alloc::vec::Vec;
 use comun::nt::{Status, UnicodeString};
@@ -31,7 +31,7 @@ pub fn upper(unit: u16) -> u16 {
     }
 }
 
-fn lower(unit: u16) -> u16 {
+pub fn lower(unit: u16) -> u16 {
     let mut lower = match char::from_u32(unit as u32) {
         Some(c) => c.to_lowercase(),
         None => return unit,
@@ -178,6 +178,12 @@ pub unsafe fn give(target: *mut UnicodeString, text: &[u16], is_new: u8) -> Stat
     Status::SUCCESS
 }
 
+pub const EMPTY: UnicodeString = UnicodeString {
+    length: 0,
+    maximum_length: 0,
+    buffer: core::ptr::null_mut(),
+};
+
 /// The same, from a text that is already written.
 pub unsafe fn copy(target: *mut UnicodeString, source: &UnicodeString, is_new: u8) -> Status {
     unsafe { give(target, units(source), is_new) }
@@ -230,7 +236,7 @@ pub unsafe extern "system" fn RtlDuplicateUnicodeString(
     const ALWAYS_ALLOCATE: u32 = 2;
     let text = unsafe { text(source) };
     if text.is_empty() && flags & ALWAYS_ALLOCATE == 0 {
-        unsafe { *target = path::unicode(&[]) };
+        unsafe { *target = EMPTY };
         return Status::SUCCESS;
     }
     unsafe { give(target, text, 1) }

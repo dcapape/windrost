@@ -5,9 +5,11 @@ mod ata;
 mod bounds;
 mod disk;
 mod dma;
+pub mod extended;
 mod fat;
 mod flight;
 mod journal;
+pub mod locks;
 mod memory;
 mod ntfs;
 mod nvme;
@@ -171,7 +173,11 @@ pub struct OpenFile {
     access: u32,
     pub position: Mutex<u64>,
     pub scan: Mutex<Option<Scan>>,
+    /// The extended attribute that follows the last one given.
+    next_extended: Mutex<usize>,
     pub link: Link,
+    /// Its operations may finish later than the call.
+    is_asynchronous: bool,
     /// It is in the computer, and not in a disk of the machine.
     outside: Option<Arc<shared::File>>,
     /// It is in something that has been plugged in, and not in `C:`.
@@ -745,8 +751,15 @@ impl Files {
 
     /// What a path allows the current thread to do.
     fn granted(&self, path: &str, is_folder: bool, specific: u32, maximum: bool) -> u32 {
-        if self.permissions.has(path) {
-            return self.permissions.granted(path, is_folder, security::level());
+        let container = security::container();
+        if container.is_some() && self.letter != 'C' {
+            // The permissions of the others are not looked at, so nobody has let it.
+            return 0;
+        }
+        if self.permissions.has(path) || container.is_some() {
+            let level = security::level();
+            let what = container.as_ref().map(|container| container.what());
+            return self.permissions.granted(path, is_folder, level, what);
         }
         // Nobody has decided anything: it is enough to look at where it is.
         let changes = || security::may_change(self.letter, path, kind_of(is_folder)).is_ok();
@@ -759,7 +772,11 @@ impl Files {
     /// Whether the current thread can create something in that path.
     fn check_new(&self, path: &str, is_folder: bool) -> Result {
         let folder = path.rfind('\\').map_or("", |at| &path[..at]);
-        if !self.permissions.has(folder) {
+        let container = security::container();
+        if container.is_some() && self.letter != 'C' {
+            return Err(Status::ACCESS_DENIED);
+        }
+        if !self.permissions.has(folder) && container.is_none() {
             return security::may_change(self.letter, path, kind_of(is_folder));
         }
         security::may_open(self.letter, path, file::WRITE_DATA)?;
@@ -767,7 +784,9 @@ impl Files {
             true => file::APPEND_DATA,
             false => file::WRITE_DATA,
         };
-        match self.permissions.granted(folder, true, security::level()) & needed {
+        let level = security::level();
+        let what = container.as_ref().map(|container| container.what());
+        match self.permissions.granted(folder, true, level, what) & needed {
             0 => Err(Status::ACCESS_DENIED),
             _ => Ok(()),
         }
@@ -1125,7 +1144,9 @@ pub fn open(path: &str, options: &OpenOptions) -> Result<(OpenFile, u64)> {
         access,
         position: Mutex::new(0),
         scan: Mutex::new(None),
+        next_extended: Mutex::new(0),
         link: Link::new(),
+        is_asynchronous: options.options & file::SYNCHRONOUS_ANY == 0,
         outside,
         local,
     };
@@ -1189,6 +1210,10 @@ impl OpenFile {
             (None, Some(local)) => local.letter,
             (None, None) => 'C',
         }
+    }
+
+    pub fn is_asynchronous(&self) -> bool {
+        self.is_asynchronous
     }
 
     /// The rights it was opened with.
@@ -1278,7 +1303,9 @@ impl OpenFile {
             access: self.access & (READ_ACCESS | WRITE_ACCESS),
             position: Mutex::new(0),
             scan: Mutex::new(None),
+            next_extended: Mutex::new(0),
             link: Link::new(),
+            is_asynchronous: false,
             outside: self.outside.clone(),
             local: self.local.clone(),
         })
@@ -1664,7 +1691,7 @@ impl OpenFile {
         if let Some(local) = &self.local {
             return Ok(VolumeName {
                 serial: local.serial,
-                label: local.label.clone(),
+                label: local.label.lock().clone(),
                 system: local.system,
                 attributes: attributes_of(local.system),
                 device: local.device(),
@@ -1687,10 +1714,15 @@ impl OpenFile {
                 }
             }
             None => {
-                let system = self.files(|files| Ok(files.volume.system()))?;
+                let (system, label) = self.files(|files| {
+                    let (_, label) = files.volume.identity()?;
+                    Ok((files.volume.system(), label))
+                })?;
+                // Older versions gave no name to theirs.
+                let is_old = system != "NTFS" && label.is_empty();
                 VolumeName {
                     serial: SERIAL,
-                    label: "WINDROST".into(),
+                    label: if is_old { "WINDROST".into() } else { label },
                     system,
                     attributes: attributes_of(system) | HAS_PERMISSIONS,
                     device: VOLUME_DEVICE.into(),
@@ -1709,8 +1741,9 @@ fn attributes_of(system: &str) -> u32 {
     const NAMES: u32 = 6;
     const LINKS: u32 = 0x80;
     const HARD_LINKS: u32 = 0x40_0000;
+    const EXTENDED: u32 = 0x80_0000;
     match system {
-        "NTFS" => NAMES | LINKS | HARD_LINKS,
+        "NTFS" => NAMES | LINKS | HARD_LINKS | EXTENDED,
         _ => NAMES,
     }
 }
@@ -1730,6 +1763,7 @@ pub struct VolumeName {
 
 impl Drop for OpenFile {
     fn drop(&mut self) {
+        locks::forget_file(self.id);
         if self.outside.is_some() {
             return;
         }

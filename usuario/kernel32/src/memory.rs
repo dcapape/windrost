@@ -95,13 +95,79 @@ pub extern "system" fn VirtualAlloc(address: u64, size: u64, kind: u32, protecti
     if check(status) == 0 { 0 } else { base }
 }
 
+/// `MAP_PROCESS`: the only list of pages that a program can use.
+const OF_PROCESS: u32 = 1;
+
+/// Keeps some pages out of the page file.
+#[unsafe(no_mangle)]
+pub extern "system" fn VirtualLock(address: u64, size: u64) -> Bool {
+    let (mut base, mut size) = (address, size);
+    // SAFETY: the pointers are valid during the call.
+    check(unsafe { NtLockVirtualMemory(CURRENT_PROCESS, &mut base, &mut size, OF_PROCESS) })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn VirtualUnlock(address: u64, size: u64) -> Bool {
+    let (mut base, mut size) = (address, size);
+    // SAFETY: the pointers are valid during the call.
+    check(unsafe { NtUnlockVirtualMemory(CURRENT_PROCESS, &mut base, &mut size, OF_PROCESS) })
+}
+
+/// The pages written to in memory reserved with `MEM_WRITE_WATCH`. A zero is that it went well.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetWriteWatch(
+    flags: u32,
+    base: u64,
+    size: u64,
+    pages: *mut u64,
+    count: *mut u64,
+    page: *mut u32,
+) -> u32 {
+    let get = NtGetWriteWatch;
+    match check(unsafe { get(CURRENT_PROCESS, flags, base, size, pages, count, page) }) {
+        0 => u32::MAX,
+        _ => 0,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn ResetWriteWatch(base: u64, size: u64) -> u32 {
+    // SAFETY: the kernel checks the addresses.
+    match check(unsafe { NtResetWriteWatch(CURRENT_PROCESS, base, size) }) {
+        0 => u32::MAX,
+        _ => 0,
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn VirtualFree(address: u64, size: u64, kind: u32) -> Bool {
     if kind == memory::RELEASE && size != 0 {
         return fail(error::INVALID_PARAMETER);
     }
-    let (mut base, mut size) = (address, size);
-    check(unsafe { NtFreeVirtualMemory(CURRENT_PROCESS, &mut base, &mut size, kind) })
+    let (mut base, asked, mut size) = (address, size as usize, size);
+    let mut free = || unsafe { NtFreeVirtualMemory(CURRENT_PROCESS, &mut base, &mut size, kind) };
+    let status = free();
+    check(match release_secure(status, address, asked) {
+        true => free(),
+        false => status,
+    })
+}
+
+/// When some memory cannot be changed, those who keep it for a device are asked to let it go.
+/// Whether it is worth trying again.
+fn release_secure(status: Status, address: u64, size: usize) -> bool {
+    const INVALID_PAGE_PROTECTION: Status = Status(0xC000_0045);
+    status == INVALID_PAGE_PROTECTION && unsafe { RtlFlushSecureMemoryCache(address, size) } != 0
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn AddSecureMemoryCacheCallback(callback: u64) -> Bool {
+    check(unsafe { RtlRegisterSecureMemoryCacheCallback(callback) })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn RemoveSecureMemoryCacheCallback(callback: u64) -> Bool {
+    check(unsafe { RtlDeregisterSecureMemoryCacheCallback(callback) })
 }
 
 #[unsafe(no_mangle)]
@@ -114,8 +180,15 @@ pub unsafe extern "system" fn VirtualProtect(
     if old.is_null() {
         return check(Status::ACCESS_VIOLATION);
     }
-    let (mut base, mut size) = (address, size);
-    check(unsafe { NtProtectVirtualMemory(CURRENT_PROCESS, &mut base, &mut size, protection, old) })
+    let (mut base, asked, mut size) = (address, size as usize, size);
+    let mut protect = || unsafe {
+        NtProtectVirtualMemory(CURRENT_PROCESS, &mut base, &mut size, protection, old)
+    };
+    let status = protect();
+    check(match release_secure(status, address, asked) {
+        true => protect(),
+        false => status,
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -138,21 +211,33 @@ pub extern "system" fn FlushInstructionCache(_process: u64, _address: u64, _size
     TRUE
 }
 
-/// All heaps are that of the process.
 #[unsafe(no_mangle)]
-pub extern "system" fn HeapCreate(_flags: u32, _initial: usize, _maximum: usize) -> u64 {
-    GetProcessHeap()
+pub unsafe extern "system" fn HeapCreate(flags: u32, initial: usize, maximum: usize) -> u64 {
+    const GROWABLE: u32 = 2;
+    let growable = if maximum == 0 { GROWABLE } else { 0 };
+    let heap = unsafe { RtlCreateHeap(flags | growable, 0, maximum, initial, 0, 0) };
+    if heap == 0 {
+        fail(error::NOT_ENOUGH_MEMORY);
+    }
+    heap
 }
 
-/// Whatever is left unfreed is given back when the process ends.
 #[unsafe(no_mangle)]
-pub extern "system" fn HeapDestroy(_heap: u64) -> Bool {
-    TRUE
+pub unsafe extern "system" fn HeapDestroy(heap: u64) -> Bool {
+    match unsafe { RtlDestroyHeap(heap) } {
+        0 => TRUE,
+        _ => fail(error::INVALID_HANDLE),
+    }
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn HeapSetInformation(_: u64, _: u32, _: u64, _: usize) -> Bool {
-    TRUE
+pub unsafe extern "system" fn HeapSetInformation(
+    heap: u64,
+    class: u32,
+    data: *const u32,
+    size: usize,
+) -> Bool {
+    check(unsafe { RtlSetHeapInformation(heap, class, data, size) })
 }
 
 /// There are no large pages.
@@ -161,47 +246,118 @@ pub extern "system" fn GetLargePageMinimum() -> usize {
     0
 }
 
-/// It can only be asked what type the heap is. Small blocks are reused by size, as in the Windows
-/// low-fragmentation one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn HeapQueryInformation(
-    _heap: u64,
+    heap: u64,
     class: u32,
     target: *mut u32,
     size: usize,
     needed: *mut usize,
 ) -> Bool {
-    const COMPATIBILITY: u32 = 0;
-    const LOW_FRAGMENTATION: u32 = 2;
-    if class != COMPATIBILITY {
+    check(unsafe { RtlQueryHeapInformation(heap, class, target, size, needed) })
+}
+
+/// `PROCESS_HEAP_ENTRY`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct HeapEntry {
+    data: u64,
+    size: u32,
+    overhead: u8,
+    region: u8,
+    flags: u16,
+    /// Of a region: how much it takes, how much could be added, and where its blocks start and end.
+    sizes: [u32; 2],
+    limits: [u64; 2],
+}
+
+/// The flags are not the ones of `ntdll`.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn HeapWalk(heap: u64, entry: *mut HeapEntry) -> Bool {
+    const REGION: u16 = 1;
+    const BUSY: u16 = 4;
+    // SAFETY: the caller guarantees it.
+    let entry = unsafe { &mut *entry };
+    let mut walk = HeapWalkEntry {
+        data: entry.data,
+        size: 0,
+        overhead: 0,
+        region: 0,
+        flags: if entry.flags & REGION != 0 { 2 } else { 0 },
+        sizes: [0; 2],
+        limits: [0; 2],
+    };
+    match unsafe { RtlWalkHeap(heap, &mut walk) } {
+        Status::SUCCESS => {}
+        Status::NO_MORE_ENTRIES => return fail(error::NO_MORE_ITEMS),
+        status => return check(status),
+    }
+    *entry = HeapEntry {
+        data: walk.data,
+        size: walk.size.min(u32::MAX as u64) as u32,
+        overhead: walk.overhead,
+        region: walk.region,
+        flags: walk.flags >> 1 & REGION | (walk.flags & 1) * BUSY,
+        sizes: walk.sizes,
+        limits: walk.limits,
+    };
+    TRUE
+}
+
+/// `HEAP_SUMMARY`.
+#[repr(C)]
+pub struct Summary {
+    size: u32,
+    allocated: u64,
+    committed: u64,
+    reserved: u64,
+    maximum: u64,
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn HeapSummary(heap: u64, _flags: u32, target: *mut Summary) -> Bool {
+    let target = unsafe { &mut *target };
+    if target.size as usize != size_of::<Summary>() {
         return fail(error::INVALID_PARAMETER);
     }
-    unsafe {
-        if !needed.is_null() {
-            *needed = size_of::<u32>();
-        }
-        if size < size_of::<u32>() {
-            return fail(error::INSUFFICIENT_BUFFER);
-        }
-        *target = LOW_FRAGMENTATION;
+    let mut usage = [0_u64; 16];
+    usage[0] = size_of_val(&usage) as u64;
+    let status = unsafe { RtlUsageHeap(heap, 0, usage.as_mut_ptr()) };
+    if status == Status::SUCCESS {
+        target.allocated = usage[1];
+        target.committed = usage[2];
+        target.reserved = usage[3];
+        target.maximum = usage[4];
     }
-    TRUE
-}
-
-/// The heap cannot enumerate its blocks.
-#[unsafe(no_mangle)]
-pub extern "system" fn HeapWalk(_heap: u64, _entry: u64) -> Bool {
-    fail(error::NOT_SUPPORTED)
+    check(status)
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn HeapValidate(_heap: u64, _flags: u32, _block: u64) -> Bool {
-    TRUE
+pub extern "system" fn HeapValidate(heap: u64, flags: u32, block: u64) -> Bool {
+    unsafe { RtlValidateHeap(heap, flags, block) as Bool }
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn HeapCompact(_heap: u64, _flags: u32) -> usize {
-    0
+pub extern "system" fn HeapCompact(heap: u64, flags: u32) -> usize {
+    unsafe { RtlCompactHeap(heap, flags) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn HeapLock(heap: u64) -> Bool {
+    unsafe { RtlLockHeap(heap) as Bool }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn HeapUnlock(heap: u64) -> Bool {
+    match unsafe { RtlUnlockHeap(heap) } {
+        0 => fail(error::NOT_OWNER),
+        _ => TRUE,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetProcessHeaps(room: u32, target: *mut u64) -> u32 {
+    unsafe { RtlGetProcessHeaps(room, target) }
 }
 
 /// Changes the size, or allocates if there was no block.

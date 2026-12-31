@@ -111,14 +111,27 @@ pub unsafe extern "system" fn WriteProcessMemory(
     }
 }
 
-/// There are no debuggers.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CheckRemoteDebuggerPresent(process: u64, target: *mut Bool) -> Bool {
     if process == 0 || target.is_null() {
         return fail(error::INVALID_PARAMETER);
     }
-    unsafe { *target = FALSE };
-    TRUE
+    let (mut port, size) = (0_u64, 8);
+    let place = (&raw mut port).cast();
+    // SAFETY: the pointers are valid during the call.
+    let status = unsafe {
+        NtQueryInformationProcess(
+            process,
+            comun::nt::process::DEBUG_PORT,
+            place,
+            size,
+            ptr::null_mut(),
+        )
+    };
+    if status == Status::SUCCESS {
+        unsafe { *target = (port != 0) as Bool };
+    }
+    check(status)
 }
 
 /// `PSAPI_WORKING_SET_EX_INFORMATION`: an address, and what is said about its page.

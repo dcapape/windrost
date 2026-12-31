@@ -254,6 +254,7 @@ extern "C" fn dispatch(frame: *mut TrapFrame) -> *mut TrapFrame {
     match trap.vector as u8 {
         TIMER => {
             scheduler::tick();
+            crate::profile::tick(trap);
             // Devices are the first one's business.
             if processor::index() == 0 {
                 input::poll();
@@ -288,6 +289,8 @@ extern "C" fn dispatch(frame: *mut TrapFrame) -> *mut TrapFrame {
             user_exception(vector, unsafe { &mut *frame });
             frame
         }
+        // The kernel has touched memory that a program watches.
+        DEBUG if cpu::take_debug_status() & 0xF != 0 => frame,
         vector
             if trap.rflags & cpu::RFLAGS_USER_ACCESS != 0
             // SAFETY: as above.
@@ -308,6 +311,11 @@ extern "C" fn dispatch(frame: *mut TrapFrame) -> *mut TrapFrame {
 /// An error in user code is its own business: the system goes on.
 fn user_exception(vector: u8, frame: &mut TrapFrame) {
     let address = cpu::cr2();
+    // Before another thread can come in: it would load its own.
+    let debug_status = match vector {
+        DEBUG => cpu::take_debug_status(),
+        _ => 0,
+    };
     // SAFETY: the CPU was in user mode: no lock is held.
     unsafe { cpu::enable_interrupts() };
     let status = match vector {
@@ -333,9 +341,14 @@ fn user_exception(vector: u8, frame: &mut TrapFrame) {
         }
         PROTECTION_FAULT => Status::PRIVILEGED_INSTRUCTION,
         0 => Status::INTEGER_DIVIDE_BY_ZERO,
-        DEBUG => Status::SINGLE_STEP,
+        DEBUG => {
+            const STEPS: u64 = 1 << 8;
+            frame.rflags &= !STEPS;
+            let thread = scheduler::current_thread().expect("un hilo de usuario");
+            thread.debug_registers.lock()[4] = debug_status;
+            Status::SINGLE_STEP
+        }
         BREAKPOINT => {
-            frame.rip -= 1; // Windows points to the instruction itself
             return exception::raise(frame, Status::BREAKPOINT, &[0]);
         }
         4 => Status::INTEGER_OVERFLOW,

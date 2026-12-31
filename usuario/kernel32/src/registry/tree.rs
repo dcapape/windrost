@@ -30,7 +30,9 @@ const LAYOUT: Id = 13;
 /// The first of those created by programs.
 const FIRST: Id = 16;
 /// From here on, the fixed ones added when there were already disks with program keys.
-const LATER: Id = 1 << 62;
+pub const LATER: Id = 1 << 62;
+/// From here up to the previous one, those of a transaction that has not been committed yet.
+pub const TRANSACTED: Id = 1 << 61;
 const MACHINE_MICROSOFT: Id = LATER;
 const MACHINE_WINDOWS: Id = LATER + 1;
 const CURRENT_VERSION: Id = LATER + 2;
@@ -125,7 +127,7 @@ impl Trace {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Key {
     parent: Id,
     pub name: Vec<u16>,
@@ -225,6 +227,7 @@ pub enum Change {
     Protect(Id, Own),
 }
 
+#[derive(Clone)]
 pub struct Tree {
     keys: BTreeMap<Id, Key>,
     next: Id,
@@ -340,6 +343,33 @@ impl Tree {
     /// The one that contains another, unless it is one of the roots.
     pub fn parent(&self, id: Id) -> Option<Id> {
         self.get(id).map(|key| key.parent).filter(|&id| id != 0)
+    }
+
+    /// The keys that are created from here on get numbers that the real ones do not have.
+    pub fn start_transacted(&mut self) {
+        self.next = TRANSACTED;
+        self.author = Mark::default();
+    }
+
+    /// What a key has, without dates or authors. With `is_whole`, also everything inside.
+    pub fn describe_content(&self, id: Id, is_whole: bool, target: &mut Vec<u8>) {
+        let id = self.actual(id);
+        let Some(key) = self.get(id) else {
+            return;
+        };
+        put_text(target, &key.name);
+        put_bytes(target, &key.security.encode());
+        for value in &key.values {
+            target.extend(value.kind.to_le_bytes());
+            put_text(target, &value.name);
+            put_bytes(target, &value.data);
+        }
+        if is_whole {
+            for &child in &key.children {
+                target.extend(child.to_le_bytes());
+                self.describe_content(child, true, target);
+            }
+        }
     }
 
     /// Number for the next key.
@@ -595,6 +625,36 @@ fn put_trace(target: &mut Vec<u8>, trace: &Trace) {
 }
 
 impl Change {
+    /// The key that it is about.
+    pub fn subject(&self) -> Option<Id> {
+        match self {
+            Self::Boot(_) | Self::Name(..) | Self::Author(_) => None,
+            Self::Create { id, .. }
+            | Self::Touch(id, _)
+            | Self::Set(id, _)
+            | Self::DeleteValue(id, _)
+            | Self::DeleteKey(id)
+            | Self::SignKey(id, _)
+            | Self::SignValue(id, ..)
+            | Self::Protect(id, _) => Some(*id),
+        }
+    }
+
+    /// Changes the numbers of the keys.
+    pub fn renumber(&mut self, new: &impl Fn(Id) -> Id) {
+        match self {
+            Self::Boot(_) | Self::Name(..) | Self::Author(_) => {}
+            Self::Create { id, parent, .. } => (*id, *parent) = (new(*id), new(*parent)),
+            Self::Touch(id, _)
+            | Self::Set(id, _)
+            | Self::DeleteValue(id, _)
+            | Self::DeleteKey(id)
+            | Self::SignKey(id, _)
+            | Self::SignValue(id, ..)
+            | Self::Protect(id, _) => *id = new(*id),
+        }
+    }
+
     pub fn encode(&self, target: &mut Vec<u8>) {
         match self {
             Self::Boot(boot) => {

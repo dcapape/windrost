@@ -11,7 +11,7 @@ use crate::strings::upper;
 use crate::syscalls::*;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
-use comun::nt::{ClientId, IoStatus, ObjectAttributes, Status, UnicodeString};
+use comun::nt::{IoStatus, ObjectAttributes, Status, UnicodeString};
 use core::ptr;
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
@@ -218,11 +218,11 @@ pub unsafe extern "system" fn RtlFormatMessageEx(
     const FROM_TEXT: u32 = 0x400;
     const IGNORE: u32 = 0x200;
     const TABLE: u32 = 0x2000;
-    if width != 0 || is_narrow != 0 || flags != 0 {
+    if flags != 0 {
         return Status::NOT_SUPPORTED;
     }
     let format =
-        kernel32!("FormatMessageW" as fn(u32, *const u16, u32, u32, *mut u16, u32, u64) -> u32);
+        kernel32!("MiosFormatText" as fn(u32, *const u16, u32, u32, *mut u16, u32, u64) -> u32);
     let mut what = FROM_TEXT;
     if ignores != 0 {
         what |= IGNORE;
@@ -232,7 +232,10 @@ pub unsafe extern "system" fn RtlFormatMessageEx(
     }
     let before = RtlGetLastWin32Error();
     RtlSetLastWin32Error(0);
-    let length = unsafe { format(what, message, 0, 0, target, size / 2, arguments) };
+    let length = {
+        let is_narrow = u32::from(is_narrow != 0);
+        unsafe { format(what, message, width, is_narrow, target, size / 2, arguments) }
+    };
     let error = RtlGetLastWin32Error();
     RtlSetLastWin32Error(before);
     match (length, error) {
@@ -987,7 +990,7 @@ pub unsafe extern "system" fn RtlEnumProcessHeaps(
     visit: unsafe extern "system" fn(u64, u64) -> Status,
     context: u64,
 ) -> Status {
-    let list = kernel32!("GetProcessHeaps" as fn(u32, *mut u64) -> u32);
+    let list = crate::heap::RtlGetProcessHeaps;
     unsafe {
         let count = list(0, ptr::null_mut());
         let mut heaps = alloc::vec![0; count as usize];
@@ -1005,35 +1008,13 @@ pub unsafe extern "system" fn RtlEnumProcessHeaps(
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlValidateProcessHeaps() -> u8 {
     unsafe extern "system" fn check(heap: u64, _: u64) -> Status {
-        match unsafe { kernel32!("HeapValidate" as fn(u64, u32, u64) -> i32)(heap, 0, 0) } {
+        match crate::heap::RtlValidateHeap(heap, 0, 0) {
             0 => Status::UNSUCCESSFUL,
             _ => Status::SUCCESS,
         }
     }
     unsafe { RtlEnumProcessHeaps(check, 0) }.is_success() as u8
 }
-
-/// The blocks have neither a value nor marks of the program: they cannot be set.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn RtlGetUserInfoHeap(
-    _heap: u64,
-    _flags: u32,
-    _block: u64,
-    value: *mut u64,
-    flags: *mut u32,
-) -> u8 {
-    unsafe {
-        if !value.is_null() {
-            *value = 0;
-        }
-        if !flags.is_null() {
-            *flags = 0;
-        }
-    }
-    1
-}
-
-nothing! { RtlSetUserValueHeap RtlSetUserFlagsHeap }
 
 // --- Objects ---
 
@@ -1389,145 +1370,6 @@ pub unsafe extern "system" fn TpWaitForIoCompletion(io: *const Io, cancel: u8) {
     unsafe { wait((*io).own.load(Relaxed), (cancel != 0) as i32) };
 }
 
-// --- Debugging ---
-
-/// `TEB.DbgSsReserved[1]`.
-const DEBUG_OBJECT: usize = 0x16A8;
-
-fn debug_object() -> *mut u64 {
-    crate::teb().cast::<u8>().wrapping_add(DEBUG_OBJECT).cast()
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn DbgUiGetThreadDebugObject() -> u64 {
-    // SAFETY: the environment block is always valid.
-    unsafe { *debug_object() }
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn DbgUiSetThreadDebugObject(object: u64) {
-    // SAFETY: only this thread looks at it.
-    unsafe { *debug_object() = object };
-}
-
-/// The thread that a debugger creates to stop a program.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn DbgUiRemoteBreakin(_argument: u64) -> ! {
-    unsafe {
-        if (*crate::peb()).flags >> 16 & 0xFF != 0 {
-            core::arch::asm!("int3");
-        }
-        crate::thread::RtlExitUserThread(0)
-    }
-}
-
-/// `kernel32` cannot create threads in other programs yet, and then this one fails too. This DLL is
-/// at the same address in all of them.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn DbgUiIssueRemoteBreakin(process: u64) -> Status {
-    let start = DbgUiRemoteBreakin as *const () as u64;
-    let (mut thread, mut who) = (
-        0,
-        ClientId {
-            process: 0,
-            thread: 0,
-        },
-    );
-    unsafe {
-        let status = crate::more::RtlCreateUserThread(
-            process,
-            0,
-            0,
-            0,
-            0,
-            0,
-            start,
-            0,
-            &mut thread,
-            &mut who,
-        );
-        if status.is_success() {
-            NtClose(thread);
-        }
-        status
-    }
-}
-
-/// From `DBGUI_WAIT_STATE_CHANGE` to `DEBUG_EVENT`.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn DbgUiConvertStateChangeStructure(
-    change: *const u64,
-    target: *mut u64,
-) -> Status {
-    const THREAD: u32 = 2;
-    const PROCESS: u32 = 3;
-    const THREAD_ENDS: u32 = 4;
-    const PROCESS_ENDS: u32 = 5;
-    const EXCEPTION: u32 = 6;
-    const BREAKPOINT: u32 = 7;
-    const STEP: u32 = 8;
-    const DLL: u32 = 9;
-    const DLL_LEAVES: u32 = 10;
-    unsafe {
-        let state = *change as u32;
-        let (process, thread) = (*change.add(1), *change.add(2));
-        let data = change.add(3);
-        // Each event takes up at most 0xA0 bytes after its code and who it is about.
-        let mut event = [0_u64; 20];
-        let low = |value: u64| value & 0xFFFF_FFFF;
-        let code = match state {
-            // Thread; then its subsystem and its start. Where its block is, is not known.
-            THREAD => {
-                event[..3].copy_from_slice(&[*data, 0, *data.add(2)]);
-                2
-            }
-            // Process and thread; then subsystem, file, base, debug information and start.
-            PROCESS => {
-                event[..5].copy_from_slice(&[
-                    *data.add(3),
-                    *data,
-                    *data.add(1),
-                    *data.add(4),
-                    *data.add(5),
-                ]);
-                event[6] = *data.add(7);
-                3
-            }
-            THREAD_ENDS => {
-                event[0] = low(*data);
-                4
-            }
-            PROCESS_ENDS => {
-                event[0] = low(*data);
-                5
-            }
-            // The record of the exception, and whether it is the first time.
-            EXCEPTION | BREAKPOINT | STEP => {
-                event.copy_from_slice(core::slice::from_raw_parts(data, 20));
-                event[19] = low(event[19]);
-                1
-            }
-            // File, base and debug information.
-            DLL => {
-                event[..4].copy_from_slice(&[*data, *data.add(1), *data.add(2), *data.add(3)]);
-                event[4] = 1;
-                6
-            }
-            DLL_LEAVES => {
-                event[0] = *data;
-                7
-            }
-            _ => return Status::UNSUCCESSFUL,
-        };
-        *target = code | low(process) << 32;
-        *target.add(1) = low(thread);
-        target
-            .add(2)
-            .copy_from_nonoverlapping(event.as_ptr(), event.len());
-    }
-    Status::SUCCESS
-}
-
 // --- Messages between programs ---
 
 /// The attributes of an ALPC message, from the highest bit down, and what each one takes up:
@@ -1644,74 +1486,35 @@ nothing! {
     RtlIsEcCode RtlWow64PopAllCrossProcessWorkFromWorkList RtlWow64PopCrossProcessWorkFromFreeList
     RtlWow64PushCrossProcessWorkOntoFreeList RtlWow64PushCrossProcessWorkOntoWorkList
     RtlWow64RequestCrossProcessHeavyFlush
-    // There is no `csrss` to send messages to, so nothing is prepared for it either.
-    CsrAllocateCaptureBuffer CsrAllocateCapturePointer CsrAllocateMessagePointer
-    CsrCaptureMessageBuffer CsrCaptureMessageString CsrCaptureTimeout CsrFreeCaptureBuffer
-    CsrClientMaxMessage CsrClientSendMessage CsrpProcessCallbackRequest
-    // Modules with the resources in another language: none is loaded.
-    LdrLoadAlternateResourceModule LdrUnloadAlternateResourceModule
-    LdrFlushAlternateResourceModules
+    // There is no `csrss` to send messages to, although messages can be prepared.
+    CsrAllocateCapturePointer CsrClientMaxMessage CsrClientSendMessage CsrpProcessCallbackRequest
+
     // They return nothing and here they have nothing to do.
-    LdrSetDllManifestProber RtlDebugPrintTimes RtlDumpResource RtlProtectHeap
+    LdrSetDllManifestProber RtlDebugPrintTimes
     RtlFreeActivationContextStack RtlFreeThreadActivationContextStack RtlResetRtlTranslations
     RtlSetUnicodeCallouts
-    // The blocks do not have tags.
-    RtlCreateTagHeap RtlQueryTagHeap
-    // A length: that of no name.
-    RtlGuidToPropertySetName
-    // The streams that would be counted cannot be created.
-    RtlReleaseMemoryStream RtlFinalReleaseOutOfProcessMemoryStream
 }
 
-/// `E_NOTIMPL`: these return an `HRESULT`.
-const NOT_IMPLEMENTED: Status = Status(0x8000_4001);
-
 answers! {
-    NOT_IMPLEMENTED => {
-        RtlQueryInterfaceMemoryStream RtlReadMemoryStream RtlReadOutOfProcessMemoryStream
-        RtlRevertMemoryStream RtlWriteMemoryStream
-    }
     Status::OBJECT_NAME_NOT_FOUND => {
         // There are no keyed events with a name, nor licences of Windows.
-        NtOpenKeyedEvent NtQueryLicenseValue
+        NtQueryLicenseValue
     }
     // The compatibility database.
     NOT_FOUND => { NtApphelpCacheControl }
-    // The machine starts with a BIOS, or as if it did.
-    Status::NOT_IMPLEMENTED => { NtQuerySystemEnvironmentValue NtQuerySystemEnvironmentValueEx }
-    // Only for administrators.
-    Status::PRIVILEGE_NOT_HELD => { NtSetDefaultLocale NtSetDefaultUILanguage }
     Status::NOT_SUPPORTED => {
         CsrClientCallServer CsrClientConnectToServer CsrClientThreadConnect
         CsrIdentifyAlertableThread CsrNewThread CsrSetPriorityClass
-        NtAcceptConnectPort NtCompleteConnectPort NtImpersonateClientOfPort NtListenPort
-        NtReadRequestData NtRegisterThreadTerminatePort NtReplyPort NtReplyWaitReceivePort
-        NtReplyWaitReceivePortEx NtRequestWaitReplyPort NtWriteRequestData
-        // There are no debuggers.
-        DbgUiConnectToDbg DbgUiContinue DbgUiDebugActiveProcess DbgUiStopDebugging
-        DbgUiWaitStateChange
-        LdrEnumResources LdrInitShimEngineDynamic LdrSetAppCompatDllRedirectionCallback
-        NtAlertThread NtConvertBetweenAuxiliaryCounterAndPerformanceCounter NtCreateMailslotFile
-        NtGetNlsSectionPtr NtInitializeNlsFiles RtlGetLocaleFileMappingAddress
-        NtMapUserPhysicalPagesScatter NtOpenPrivateNamespace NtRaiseHardError
-        NtSetIntervalProfile NtTraceControl NtTraceEvent NtWorkerFactoryWorkerReady
-        // Those of before `NtCreateUserProcess` and `NtCreateThreadEx`.
-        NtCreateProcessEx NtCreateThread
+        LdrInitShimEngineDynamic LdrSetAppCompatDllRedirectionCallback
+        NtConvertBetweenAuxiliaryCounterAndPerformanceCounter
+        NtInitializeNlsFiles RtlGetLocaleFileMappingAddress
+
         // Changes to the registry that are all made or none.
-        RtlAbortRXact RtlAddActionToRXact RtlAddAttributeActionToRXact RtlApplyRXact
-        RtlApplyRXactNoFlush RtlInitializeRXact RtlStartRXact
         RtlClosePropertySet RtlCreatePropertySet RtlEnumerateProperties RtlFlushPropertySet
-        RtlPropertySetNameToGuid RtlQueryProperties RtlQueryPropertyNames RtlQueryPropertySet
+        RtlQueryProperties RtlQueryPropertyNames RtlQueryPropertySet
         RtlSetProperties RtlSetPropertyClassId RtlSetPropertyNames RtlSetPropertySetClassId
-        RtlConvertUiListToApiList RtlCreateAndSetSD RtlCreateUserSecurityObject
-        RtlNewInstanceSecurityObject RtlNewSecurityGrantedAccess
-        RtlDeleteOwnersRanges RtlDeleteRange RtlFindRange
-        RtlExtendHeap RtlUsageHeap RtlWalkHeap RtlZeroHeap
-        RtlQueryProcessBackTraceInformation RtlQueryProcessHeapInformation
-        RtlQueryProcessLockInformation
-        RtlQueueApcWow64Thread RtlRegisterSecureMemoryCacheCallback RtlRemoteCall
-        // The locks of here are not taken in halves.
-        RtlpUnWaitCriticalSection RtlpWaitForCriticalSection
+        RtlQueueApcWow64Thread
+
         RtlWow64GetCpuAreaInfo RtlWow64GetCurrentCpuArea RtlWow64GetThreadContext
         RtlWow64GetThreadSelectorEntry RtlWow64SetThreadContext RtlWow64SuspendThread
     }

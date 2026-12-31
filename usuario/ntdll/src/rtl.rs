@@ -64,6 +64,9 @@ pub extern "system" fn RtlNtStatusToDosError(status: Status) -> u32 {
 /// The same, without recording it.
 #[unsafe(no_mangle)]
 pub extern "system" fn RtlNtStatusToDosErrorNoTeb(status: Status) -> u32 {
+    if let Some(error) = comun::transaction::error_of(status) {
+        return error;
+    }
     match status {
         Status::SUCCESS => 0,
         Status::NOT_IMPLEMENTED => 1,
@@ -75,6 +78,13 @@ pub extern "system" fn RtlNtStatusToDosErrorNoTeb(status: Status) -> u32 {
         Status::DRIVER_FAILED_PRIOR_UNLOAD => 654,
         Status::UNSUCCESSFUL => 31,
         Status::MUTANT_NOT_OWNED => 288,
+        Status::INVALID_VOLUME_LABEL => 154,
+        Status::EXTENDED_NOT_SUPPORTED => 282,
+        Status::NONEXISTENT_EXTENDED | Status::NO_EXTENDED_ON_FILE => 1392,
+        Status::INVALID_EXTENDED_NAME => 254,
+        Status::EXTENDED_LIST_INCONSISTENT | Status::EXTENDED_TOO_LARGE => 255,
+        Status::NO_MORE_EXTENDED => 259,
+        Status::SECTION_NOT_IMAGE => 87,
         Status::SEMAPHORE_LIMIT_EXCEEDED => 298,
         Status::PENDING => 997,
         Status::TIMEOUT => 1460,
@@ -92,6 +102,7 @@ pub extern "system" fn RtlNtStatusToDosErrorNoTeb(status: Status) -> u32 {
         Status::INVALID_SID => 1337,
         Status::INVALID_SECURITY_DESCRIPTOR => 1338,
         Status::NO_TOKEN => 1008,
+        Status::VARIABLE_NOT_FOUND => 203,
         Status::PRIVILEGE_NOT_HELD => 1314,
         Status::INVALID_HANDLE | Status::OBJECT_TYPE_MISMATCH => 6,
         Status::NO_MEMORY => 8,
@@ -105,7 +116,8 @@ pub extern "system" fn RtlNtStatusToDosErrorNoTeb(status: Status) -> u32 {
         Status::MEDIA_WRITE_PROTECTED => 19,
         Status::NO_SUCH_DEVICE => 433,
         Status::UNRECOGNIZED_VOLUME => 1005,
-        Status::FILE_LOCK_CONFLICT => 33,
+        Status::FILE_LOCK_CONFLICT | Status::LOCK_NOT_GRANTED => 33,
+        Status::RANGE_NOT_LOCKED | Status::NOT_LOCKED => 158,
         Status::NAME_TOO_LONG => 206,
         Status::END_OF_FILE => 38,
         Status::PIPE_BROKEN => 109,
@@ -142,6 +154,8 @@ pub extern "system" fn RtlNtStatusToDosErrorNoTeb(status: Status) -> u32 {
         | Status::DRIVER_ORDINAL_NOT_FOUND => 127,
         Status::DIRECTORY_NOT_EMPTY => 145,
         Status::OBJECT_NAME_COLLISION => 183,
+        Status::WMI_GUID_NOT_FOUND => 4200,
+        Status::WMI_INSTANCE_NOT_FOUND => 4201,
         Status::INVALID_IMAGE_FORMAT => 193,
         Status::NOT_A_DIRECTORY => 267,
         Status::CONFLICTING_ADDRESSES | Status::NOT_COMMITTED | Status::NOT_MAPPED_VIEW => 487,

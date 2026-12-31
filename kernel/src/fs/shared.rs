@@ -313,7 +313,7 @@ struct Uses {
 /// Those of each file that is open, with its drive and in capitals.
 static USES: Mutex<BTreeMap<String, Uses>> = Mutex::new(BTreeMap::new());
 
-fn key(drive: &Drive, path: &str) -> String {
+pub(super) fn key(drive: &Drive, path: &str) -> String {
     alloc::format!("{}:{}", drive.root, path.to_uppercase())
 }
 
@@ -329,6 +329,7 @@ pub fn open(
     access: u32,
     request: &OpenOptions,
 ) -> Result<(File, u64)> {
+    security::outside()?;
     if drive.server.is_some() {
         security::require(integrity::MEDIUM)?;
     }

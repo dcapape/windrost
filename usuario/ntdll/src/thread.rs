@@ -332,6 +332,9 @@ pub unsafe extern "system" fn RtlUserThreadStart(
     argument: u64,
 ) -> ! {
     attach();
+    if let Err(status) = loader::start_if_needed() {
+        unsafe { RtlExitUserProcess(status.0) };
+    }
     loader::notify(THREAD_ATTACH);
     let status = start(argument);
     unsafe { RtlExitUserThread(status) }
@@ -339,7 +342,9 @@ pub unsafe extern "system" fn RtlUserThreadStart(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlExitUserThread(status: u32) -> ! {
-    if STATE.lock().threads.len() == 1 {
+    crate::debugger::leave();
+    // One that someone has put there before the first one starts does not end the program.
+    if STATE.lock().threads.len() == 1 && loader::has_main_thread() {
         unsafe { RtlExitUserProcess(status) };
     }
     unsafe { run_fls_callbacks(current_fls()) };

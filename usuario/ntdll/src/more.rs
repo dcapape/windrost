@@ -6,9 +6,10 @@ use crate::rtl::RtlSetLastWin32Error;
 use crate::strings::upper;
 use crate::sync::CriticalSection;
 use crate::syscalls::{
-    NtContinue, NtMapViewOfSection, NtQueueApcThread, NtResumeThread, NtUnmapViewOfSection,
+    NtContinue, NtControlPhysicalPages, NtMapViewOfSection, NtQueueApcThread, NtUnmapViewOfSection,
 };
 use crate::teb;
+use comun::nt::memory::physical;
 use comun::nt::{
     ClientId, CompletionPacket, Context, IoStatus, ObjectAttributes, Status, Teb, UnicodeString,
 };
@@ -408,6 +409,19 @@ pub extern "system" fn RtlGetSystemTimePrecise() -> i64 {
     time
 }
 
+/// Here `powrprof.dll` is in `kernel32`, which knows all of it.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn NtPowerInformation(
+    level: u32,
+    input: u64,
+    input_size: u32,
+    target: u64,
+    size: u32,
+) -> Status {
+    let ask = kernel32!("CallNtPowerInformation" as fn(u32, u64, u32, u64, u32) -> u32);
+    Status(unsafe { ask(level, input, input_size, target, size) })
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtSetThreadExecutionState(new: u32, old: *mut u32) -> Status {
     let before = unsafe { kernel32!("SetThreadExecutionState" as fn(u32) -> u32)(new) };
@@ -416,6 +430,46 @@ pub unsafe extern "system" fn NtSetThreadExecutionState(new: u32, old: *mut u32)
     }
     unsafe { *old = before };
     Status::SUCCESS
+}
+
+// --- The pages that the program hands out itself ---
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn NtAllocateUserPhysicalPages(
+    process: u64,
+    count: *mut u64,
+    numbers: *mut u64,
+) -> Status {
+    unsafe { NtControlPhysicalPages(physical::ALLOCATE, process, count as u64, numbers, 0) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn NtFreeUserPhysicalPages(
+    process: u64,
+    count: *mut u64,
+    numbers: *mut u64,
+) -> Status {
+    unsafe { NtControlPhysicalPages(physical::FREE, process, count as u64, numbers, 0) }
+}
+
+/// Without numbers, it takes away those that there are.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn NtMapUserPhysicalPages(
+    address: u64,
+    count: u64,
+    numbers: *mut u64,
+) -> Status {
+    unsafe { NtControlPhysicalPages(physical::MAP, u64::MAX, count, numbers, address) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn NtMapUserPhysicalPagesScatter(
+    addresses: *const u64,
+    count: u64,
+    numbers: *mut u64,
+) -> Status {
+    let place = addresses as u64;
+    unsafe { NtControlPhysicalPages(physical::SCATTER, u64::MAX, count, numbers, place) }
 }
 
 // --- Permissions ---
@@ -524,9 +578,6 @@ same! {
         class: u32, target: u64, size: usize, written: u64);
     RtlQueryActivationContextApplicationSettings = "QueryActCtxSettingsW"(flags: u32, handle: u64,
         space: u64, name: u64, target: u64, size: usize, written: u64);
-    RtlSetHeapInformation = "HeapSetInformation"(heap: u64, class: u32, data: u64, size: usize);
-    RtlQueryHeapInformation = "HeapQueryInformation"(heap: u64, class: u32, target: u64,
-        size: usize, needed: u64);
     RtlNewSecurityObjectEx = "CreatePrivateObjectSecurityEx"(parent: u64, creator: u64,
         target: u64, kind: u64, is_folder: u8, flags: u32, token: u64, mapping: u64);
     RtlNewSecurityObjectWithMultipleInheritance =
@@ -564,8 +615,6 @@ same! {
 renamed! {
     RtlAddRefActivationContext = "AddRefActCtx"(handle: u64) -> ();
     RtlReleaseActivationContext = "ReleaseActCtx"(handle: u64) -> ();
-    RtlSetCriticalSectionSpinCount = "SetCriticalSectionSpinCount"(section: u64, spins: u32)
-        -> u32;
     RtlInterlockedPushListSList = "InterlockedPushListSListEx"(list: u64, first: u64, last: u64,
         count: u32) -> u64;
     RtlIsTextUnicode = "IsTextUnicode"(data: u64, size: i32, tests: u64) -> i32;
@@ -580,21 +629,19 @@ renamed! {
     RtlEncodeSystemPointer = "EncodeSystemPointer"(pointer: u64) -> u64;
     RtlDecodeSystemPointer = "DecodeSystemPointer"(pointer: u64) -> u64;
     RtlIsValidLocaleName = "IsValidLocaleName"(name: u64, flags: u32) -> i32;
-    RtlLockHeap = "HeapLock"(heap: u64) -> i32;
-    RtlUnlockHeap = "HeapUnlock"(heap: u64) -> i32;
-    RtlValidateHeap = "HeapValidate"(heap: u64, flags: u32, block: u64) -> i32;
-    RtlCompactHeap = "HeapCompact"(heap: u64, flags: u32) -> usize;
-    RtlGetProcessHeaps = "GetProcessHeaps"(room: u32, target: u64) -> u32;
-    EtwEventProviderEnabled = "EventProviderEnabled"(handle: u64, level: u64, words: u64) -> u32;
+    EtwEventProviderEnabled = "EventProviderEnabled"(handle: u64, level: u8, words: u64) -> u8;
     EtwEventWriteEx = "EventWriteEx"(handle: u64, event: u64, filter: u64, flags: u64,
         activity: u64, related: u64, count: u64, data: u64) -> u32;
-    EtwEventWriteString = "EventWriteString"(handle: u64, level: u64, words: u64, text: u64)
+    EtwEventWriteString = "EventWriteString"(handle: u64, level: u8, words: u64, text: u64)
         -> u32;
     EtwEventActivityIdControl = "EventActivityIdControl"(what: u32, id: u64) -> u32;
     EtwGetTraceEnableFlags = "GetTraceEnableFlags"(handle: u64) -> u32;
     EtwGetTraceEnableLevel = "GetTraceEnableLevel"(handle: u64) -> u8;
     EtwGetTraceLoggerHandle = "GetTraceLoggerHandle"(header: u64) -> u64;
     EtwLogTraceEvent = "TraceEvent"(session: u64, event: u64) -> u32;
+    EtwCreateTraceInstanceId = "CreateTraceInstanceId"(class: u64, target: u64) -> u32;
+    EtwTraceEventInstance = "TraceEventInstance"(session: u64, event: u64, own: u64,
+        parent: u64) -> u32;
     EtwUnregisterTraceGuids = "UnregisterTraceGuids"(handle: u64) -> u32;
     EtwRegisterTraceGuidsW = "RegisterTraceGuidsW"(request: u64, context: u64, provider: u64,
         count: u32, classes: u64, image: u64, resource: u64, handle: u64) -> u32;
@@ -767,11 +814,6 @@ pub unsafe extern "system" fn NtSetInformationObject(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn NtAlertResumeThread(thread: u64, before: *mut u32) -> Status {
-    unsafe { NtResumeThread(thread, before) }
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtUnmapViewOfSectionEx(
     process: u64,
     base: u64,
@@ -841,7 +883,11 @@ pub unsafe extern "system" fn NtQueueApcThreadEx(
 ) -> Status {
     match reserve {
         0 => unsafe { NtQueueApcThread(thread, routine, a, b, c) },
-        _ => Status::NOT_SUPPORTED,
+        1 => Status::NOT_SUPPORTED, // QUEUE_USER_APC_FLAGS_SPECIAL_USER_APC
+        reserve => match crate::namespace::check_type(reserve, "UserApcReserve") {
+            Status::SUCCESS => unsafe { NtQueueApcThread(thread, routine, a, b, c) },
+            error => error,
+        },
     }
 }
 
