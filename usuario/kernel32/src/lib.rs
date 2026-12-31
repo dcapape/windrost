@@ -66,6 +66,7 @@ mod pipe;
 mod pool;
 mod port;
 mod power;
+mod privileges;
 mod process;
 mod processes;
 mod profile;

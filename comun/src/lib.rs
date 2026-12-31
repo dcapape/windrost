@@ -18,6 +18,7 @@ pub mod libraries;
 pub mod mouse;
 pub mod nation;
 pub mod nt;
+pub mod privilege;
 pub mod random;
 pub mod redirector;
 pub mod service;

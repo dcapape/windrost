@@ -1703,9 +1703,6 @@ answers! {
         RtlClosePropertySet RtlCreatePropertySet RtlEnumerateProperties RtlFlushPropertySet
         RtlPropertySetNameToGuid RtlQueryProperties RtlQueryPropertyNames RtlQueryPropertySet
         RtlSetProperties RtlSetPropertyClassId RtlSetPropertyNames RtlSetPropertySetClassId
-        RtlConvertUiListToApiList RtlCreateAndSetSD RtlCreateUserSecurityObject
-        RtlNewInstanceSecurityObject RtlNewSecurityGrantedAccess
-        RtlDeleteOwnersRanges RtlDeleteRange RtlFindRange
         RtlExtendHeap RtlUsageHeap RtlWalkHeap RtlZeroHeap
         RtlQueryProcessBackTraceInformation RtlQueryProcessHeapInformation
         RtlQueryProcessLockInformation

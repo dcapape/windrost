@@ -11,23 +11,52 @@
 use crate::object::Object;
 use crate::process::Process;
 use crate::scheduler;
+use crate::sync::SpinLock;
 use alloc::string::String;
 use alloc::sync::Arc;
 use comun::access::{self, CHANGES};
 use comun::keeper;
 use comun::nt::{Status, file, integrity, rights};
+use comun::privilege;
 use core::sync::atomic::{AtomicU32, Ordering::SeqCst};
 
 /// The credentials of a process, or those that one of its threads takes for a while.
 pub struct Token {
     level: AtomicU32,
+    /// Those that it has and those that are on (`comun::privilege`).
+    privileges: SpinLock<[u64; 2]>,
 }
 
 impl Token {
     pub fn new(level: u32) -> Arc<Self> {
+        let privileges = [
+            privilege::of_level(level),
+            privilege::enabled_at_start(level),
+        ];
         Arc::new(Self {
             level: AtomicU32::new(level),
+            privileges: SpinLock::new(privileges),
         })
+    }
+
+    /// Another one just like it, or with fewer rights.
+    pub fn copy(&self, level: u32) -> Arc<Self> {
+        let copy = Self::new(self.level().min(level));
+        let left = privilege::of_level(copy.level());
+        *copy.privileges.lock() = self.privileges().map(|bits| bits & left);
+        copy
+    }
+
+    pub fn privileges(&self) -> [u64; 2] {
+        *self.privileges.lock()
+    }
+
+    /// Turns on, turns off and takes away privileges. Those that it does not have are not given.
+    pub fn adjust(&self, [on, off, gone]: [u64; 3]) {
+        let mut privileges = self.privileges.lock();
+        let [present, enabled] = &mut *privileges;
+        *present &= !gone;
+        *enabled = (*enabled & !off | on) & *present;
     }
 
     pub fn level(&self) -> u32 {
@@ -37,7 +66,10 @@ impl Token {
     /// There is no way back up.
     pub fn lower(&self, level: u32) -> Result<(), Status> {
         match self.level.fetch_min(level, SeqCst) >= level {
-            true => Ok(()),
+            true => {
+                self.adjust([0, 0, !privilege::of_level(level)]);
+                Ok(())
+            }
             false => Err(Status::PRIVILEGE_NOT_HELD),
         }
     }
@@ -46,6 +78,19 @@ impl Token {
 /// The level with which the current thread acts. What the kernel does on its own has no limits.
 pub fn level() -> u32 {
     scheduler::current_thread().map_or(integrity::SYSTEM, |thread| thread.level())
+}
+
+/// Fails if the current thread does not have that privilege on.
+pub fn need(number: u32) -> Result<(), Status> {
+    let is_on = |token: &Token| token.privileges()[1] >> number & 1 != 0;
+    let held = scheduler::current_thread().is_none_or(|thread| {
+        let own = thread.token.lock().clone();
+        is_on(own.as_ref().unwrap_or(&thread.process.token))
+    });
+    match held {
+        true => Ok(()),
+        false => Err(Status::PRIVILEGE_NOT_HELD),
+    }
 }
 
 /// Fails if the current thread has less than that level.

@@ -234,8 +234,7 @@ answers! {
     }
     Status::NOT_SUPPORTED => {
         NtQueryDirectoryObject NtQuerySymbolicLinkObject NtCreateDirectoryObject
-        NtCreateSymbolicLinkObject NtCreateToken
-        NtDuplicateToken NtPrivilegeCheck NtQuerySecurityAttributesToken
+        NtCreateSymbolicLinkObject
         NtCreateTransaction NtCommitTransaction NtRollbackTransaction NtPowerInformation
         NtAlpcAcceptConnectPort NtAlpcCreatePort NtAlpcDisconnectPort NtAlpcQueryInformation
         NtAlpcImpersonateClientOfPort NtAlpcSendWaitReceivePort NtNotifyChangeMultipleKeys
@@ -243,12 +242,11 @@ answers! {
         NtAllocateReserveObject NtSetIoCompletionEx
         RtlSubscribeWnfStateChangeNotification
         RtlUnsubscribeWnfStateChangeNotification RtlQueryProcessDebugInformation
-        RtlQueryRegistryValues RtlQueryRegistryValuesEx RtlDeriveCapabilitySidsFromName NtSetContextThread NtCreateDebugObject NtDebugActiveProcess NtDebugContinue
+        RtlQueryRegistryValues RtlQueryRegistryValuesEx NtSetContextThread NtCreateDebugObject NtDebugActiveProcess NtDebugContinue
         NtRemoveProcessDebug NtWaitForDebugEvent NtSetInformationDebugObject
         NtSetLdtEntries NtCreatePort NtCreateLowBoxToken
 
         NtManagePartition NtSetInformationKey
-        RtlIsUntrustedObject
         // Transactions, on disk and in the registry: as those of `kernel32`.
         NtOpenTransaction NtQueryInformationTransaction NtSetInformationTransaction
         NtEnumerateTransactionObject

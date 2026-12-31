@@ -370,6 +370,8 @@ macro_rules! check {
     }};
 }
 
+#[path = "nativas/rights.rs"]
+mod rights;
 #[path = "nativas/state.rs"]
 mod state;
 
@@ -3122,7 +3124,7 @@ extern "system" fn inicio() -> ! {
         }
     }
     say!("{count} funciones");
-    let tests: [(&str, fn()); 27] = [
+    let tests: [(&str, fn()); 29] = [
         ("mapas de bits", bitmaps),
         ("textos", texts),
         ("fechas", dates),
@@ -3150,6 +3152,8 @@ extern "system" fn inicio() -> ! {
         ("estados", state::queries),
         ("bloqueos", state::kept),
         ("páginas", state::pages),
+        ("privilegios", rights::privileges),
+        ("derechos", rights::others),
     ];
     for (name, test) in tests {
         let before = WRONG.load(Relaxed);

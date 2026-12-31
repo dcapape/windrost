@@ -436,6 +436,7 @@ pub mod rights {
         pub const DUPLICATE: u32 = 2;
         pub const IMPERSONATE: u32 = 4;
         pub const QUERY: u32 = 8;
+        pub const ADJUST_PRIVILEGES: u32 = 0x20;
         pub const ADJUST_DEFAULT: u32 = 0x80;
     }
 
@@ -473,6 +474,11 @@ pub mod token {
     /// (token, 0, *token). The other one of the user: that of an administrator for one of those
     /// that have fewer rights, which is only for looking at it, or the other way round.
     pub const LINKED: u32 = 6;
+
+    /// (token, *two numbers: the privileges that it has and those that are on, a bit for each).
+    pub const PRIVILEGES: u32 = 7;
+    /// (token, *three numbers: which ones to turn on, to turn off and to take away).
+    pub const ADJUST_PRIVILEGES: u32 = 8;
 
     /// Handles that nobody has to open.
     pub const OF_PROCESS: u64 = -4_i64 as u64;

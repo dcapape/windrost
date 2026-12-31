@@ -110,12 +110,9 @@ Neither files nor the registry have them. All of them are not supported.
   - The system: `NtSetSystemInformation`, `NtSystemDebugControl`, `NtSetDebugFilterState`,
     `DbgSetDebugFilterState`, `NtMakePermanentObject`, `NtSetDefaultLocale`,
     `NtSetDefaultUILanguage`.
-  - Asking for a privilege: `RtlAcquirePrivilege`, `RtlAdjustPrivilege`. `RtlReleasePrivilege` has
+  - Asking for a privilege: .  has
     nothing to release.
-- Not supported: `NtCreateToken`, `NtCreateLowBoxToken`, `NtDuplicateToken`, `NtPrivilegeCheck`,
-  `NtQuerySecurityAttributesToken`, `RtlDeriveCapabilitySidsFromName`, `RtlIsUntrustedObject`,
-  `RtlConvertUiListToApiList`, `RtlCreateAndSetSD`, `RtlCreateUserSecurityObject`,
-  `RtlNewInstanceSecurityObject`, `RtlNewSecurityGrantedAccess`.
+- Not supported: `NtCreateLowBoxToken`.
 
 ### Kernel objects
 
@@ -206,7 +203,7 @@ windrost only runs 64-bit programs.
 Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumerateProperties`,
 `RtlFlushPropertySet`, `RtlPropertySetNameToGuid`, `RtlQueryProperties`, `RtlQueryPropertyNames`,
 `RtlQueryPropertySet`, `RtlSetProperties`, `RtlSetPropertyClassId`, `RtlSetPropertyNames`,
-`RtlSetPropertySetClassId`, `RtlDeleteOwnersRanges`, `RtlDeleteRange` and `RtlFindRange`.
+`RtlSetPropertySetClassId`.
 
 ## They return nothing, or zero
 

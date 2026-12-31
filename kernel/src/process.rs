@@ -876,7 +876,7 @@ pub struct Creation<'a> {
     pub console: Option<Shared>,
     /// The jobs in which it is born.
     pub jobs: Vec<Arc<Job>>,
-    pub level: u32,
+    pub token: Arc<Token>,
 }
 
 /// Runs an `.exe` on the console and waits for it to finish.
@@ -900,7 +900,7 @@ pub fn run(path: &str, arguments: &str, interactive: bool, level: u32) -> Result
         flags: 0,
         console: None,
         jobs: Vec::new(),
-        level,
+        token: Token::new(level),
     })?;
     Ok(wait(&process))
 }
@@ -929,7 +929,7 @@ pub fn start_service(which: usize) -> Result<(), Status> {
         flags: NewProcess::NO_CONSOLE,
         console: None,
         jobs: Vec::new(),
-        level: integrity::SYSTEM,
+        token: Token::new(integrity::SYSTEM),
     })?;
     *open = Some(process);
     Ok(())
@@ -1063,7 +1063,7 @@ pub fn create(mut new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Stat
         exception: library.base + exception,
     };
     process.console = Mutex::new(console);
-    process.token = Token::new(new.level);
+    process.token = new.token;
     let new_group = new.flags & NewProcess::NEW_GROUP != 0;
     if let Some(parent) = new.parent {
         process.parent = parent.id;

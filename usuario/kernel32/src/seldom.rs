@@ -102,19 +102,6 @@ pub extern "system" fn LsaAddAccountRights(_: u64, _: u64, _: u64, _: u32) -> St
     Status::INVALID_HANDLE
 }
 
-/// Privileges have no number, so none has a name.
-macro_rules! no_privileges {
-    ($($name:ident)*) => { $(
-        #[unsafe(no_mangle)]
-        pub extern "system" fn $name() -> Bool {
-            const NO_SUCH_PRIVILEGE: u32 = 1313;
-            fail(NO_SUCH_PRIVILEGE)
-        }
-    )* };
-}
-
-no_privileges! { LookupPrivilegeNameA LookupPrivilegeNameW }
-
 #[unsafe(no_mangle)]
 pub extern "system" fn IsTokenRestricted(_token: u64) -> Bool {
     SetLastError(0);

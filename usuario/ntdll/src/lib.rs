@@ -37,6 +37,7 @@ mod process;
 mod redblack;
 mod resources;
 mod rest;
+mod rights;
 mod rtl;
 mod security;
 mod strings;

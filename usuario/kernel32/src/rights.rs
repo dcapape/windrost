@@ -53,7 +53,6 @@ absent! {
         AuditLookupSubCategoryNameW AuditQueryGlobalSaclA AuditQueryGlobalSaclW
         AuditQueryPerUserPolicy AuditQuerySecurity AuditQuerySystemPolicy AuditSetGlobalSaclA
         AuditSetGlobalSaclW AuditSetPerUserPolicy AuditSetSecurity AuditSetSystemPolicy
-        LookupPrivilegeDisplayNameA LookupPrivilegeDisplayNameW
         InitiateSystemShutdownExA InitiateSystemShutdownExW WTSShutdownSystem
         LogonUserA LogonUserExA CreateProfile DeleteProfileA DeleteProfileW
     }

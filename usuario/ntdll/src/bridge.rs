@@ -137,8 +137,6 @@ same! {
     NtQueryInformationToken = "GetTokenInformation"(token: u64, class: u32, target: u64,
         size: u32, needed: u64);
     NtSetInformationToken = "SetTokenInformation"(token: u64, class: u32, data: u64, size: u32);
-    NtAdjustPrivilegesToken = "AdjustTokenPrivileges"(token: u64, disable: u8, new: u64,
-        size: u32, old: u64, needed: u64);
     NtAllocateLocallyUniqueId = "AllocateLocallyUniqueId"(id: u64);
 }
 
@@ -355,31 +353,6 @@ pub unsafe extern "system" fn RtlConvertSidToUnicodeString(
         kernel32!("LocalFree" as fn(*mut u16) -> u64)(text);
         result
     }
-}
-
-/// An ordinary user has none of the privileges requested this way.
-#[unsafe(no_mangle)]
-pub extern "system" fn RtlAcquirePrivilege(
-    _wanted: *const u32,
-    _count: u32,
-    _flags: u32,
-    _state: *mut u64,
-) -> Status {
-    Status::PRIVILEGE_NOT_HELD
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn RtlReleasePrivilege(_state: u64) {}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn RtlAdjustPrivilege(
-    _privilege: u32,
-    _enable: u8,
-    _thread: u8,
-    before: *mut u8,
-) -> Status {
-    unsafe { *before = 0 };
-    Status::PRIVILEGE_NOT_HELD
 }
 
 // --- The registry ---

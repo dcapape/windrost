@@ -41,7 +41,7 @@ impl Call<'_> {
             DUPLICATE => {
                 let token = self.token(self.arg(1)?, rights::token::DUPLICATE)?;
                 // It belongs to whoever makes it, but it is worth no more than the original.
-                let copy = Object::Token(Token::new(token.level()));
+                let copy = Object::Token(token.copy(token.level()));
                 let access = match a as u32 {
                     0 => rights::EVERYTHING,
                     wanted => security::grant(&copy, wanted, 0)?,
@@ -63,6 +63,14 @@ impl Call<'_> {
             SET_LEVEL => {
                 let token = self.token(self.arg(1)?, rights::token::ADJUST_DEFAULT)?;
                 token.lower(a as u32)?;
+            }
+            PRIVILEGES => {
+                let token = self.token(self.arg(1)?, rights::token::QUERY)?;
+                self.write(a, token.privileges())?;
+            }
+            ADJUST_PRIVILEGES => {
+                let token = self.token(self.arg(1)?, rights::token::ADJUST_PRIVILEGES)?;
+                token.adjust(self.read(a)?);
             }
             SET_THREAD => {
                 let thread = self.thread_arg(1, rights::thread::SET_TOKEN)?;

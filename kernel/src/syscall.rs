@@ -2805,8 +2805,10 @@ impl Call<'_> {
         // The system, once the user has agreed, opens programs with more rights than those of the
         // one that asked for them.
         let mut rises = false;
+        let mut source = parent.token.clone();
         if new.token != 0 {
-            let given = self.token(new.token, rights::token::ASSIGN)?.level();
+            source = self.token(new.token, rights::token::ASSIGN)?;
+            let given = source.level();
             rises = own >= integrity::SYSTEM && given > parent.level();
             level = match rises {
                 true => given,
@@ -2867,7 +2869,7 @@ impl Call<'_> {
             flags: new.flags,
             console,
             jobs,
-            level,
+            token: source.copy(level),
         })?;
         (new.process_id, new.thread_id) = (process.id, thread.id);
         let own_console = process.console();
