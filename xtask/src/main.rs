@@ -130,7 +130,8 @@ const PERMISSIONS: &str = "permissions";
 const FIREWALL: &str = "firewall";
 /// The fonts, one by one.
 const FONT_VIEWER: &str = "fontview";
-/// The window of the services and the one of the tasks, which `services.msc` and `taskschd.msc` open.
+/// The windows of the services, the tasks and the events, which `services.msc`, `taskschd.msc` and
+/// `eventvwr.msc` open.
 const CONSOLE: &str = "mmc";
 /// What keeps the apps up to date: its service and its window.
 const UPDATE: &str = "windrost-update";
@@ -173,7 +174,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 190] = [
+const PROGRAMS: [(&str, &str); 191] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -333,6 +334,7 @@ const PROGRAMS: [(&str, &str); 190] = [
     ("saved_keys.exe", TESTS),
     ("account_control.exe", TESTS),
     ("file_permissions.exe", TESTS),
+    ("audit.exe", TESTS),
     ("object_permissions.exe", TESTS),
     ("tab_key.exe", TESTS),
     ("dll_service.dll", TESTS),
@@ -381,8 +383,9 @@ const ORDER_NAMES: [&str; 23] = [
 ];
 
 /// The commands of `utiles.exe` and those of `redes.exe`.
-const TOOL_NAMES: [&str; 23] = [
+const TOOL_NAMES: [&str; 24] = [
     "attrib",
+    "auditpol",
     "certutil",
     "chcp",
     "choice",
@@ -751,7 +754,7 @@ fn sound_folder(folder: &Path, name: &str) -> PathBuf {
 const STRESS: [&str; 2] = ["bios-stress", "efi-stress"];
 
 /// Tests in which windrost restarts and then shuts itself down.
-const SHUTDOWN: [&str; 18] = [
+const SHUTDOWN: [&str; 19] = [
     OLD_DISK,
     "bios-shutdown",
     "efi-shutdown",
@@ -769,10 +772,12 @@ const SHUTDOWN: [&str; 18] = [
     SERVICES_RESTART,
     TASKS_RESTART,
     PERMISSIONS_RESTART,
+    AUDIT_RESTART,
     DRIVERS_RESTART,
 ];
 const DRIVERS_RESTART: &str = "drivers-restart";
 const PERMISSIONS_RESTART: &str = "permissions-restart";
+const AUDIT_RESTART: &str = "audit-restart";
 const TASKS_RESTART: &str = "tasks-restart";
 const SERVICES_RESTART: &str = "services-restart";
 const POWER_BUTTON: &str = "power-button";
@@ -1244,8 +1249,14 @@ fn build_programs() -> Result<Vec<Installed>> {
             data: read(&root().join("usuario/mmc/src").join(name))?,
         })
     };
-    let consoles = ["services.msc", "taskschd.msc"].map(console);
+    let consoles = ["services.msc", "taskschd.msc", "eventvwr.msc"].map(console);
+    // The event log also opens with the name of its program, which is the same one.
+    let viewer = Installed {
+        destination: format!(r"{SYSTEM}\eventvwr.exe"),
+        data: read(&programs_dir().join("mmc.exe"))?,
+    };
     let programs = PROGRAMS.iter().map(install).chain(consoles);
+    let programs = programs.chain([Ok(viewer)]);
     let files = programs
         .chain(power)
         .chain(vulkan)
@@ -1644,7 +1655,7 @@ fn as_gestor(id: &str, title: &str, record: String) -> Result<[Installed; 3]> {
 
 /// What the Start menu shows of the programs that come with windrost, besides the media player and the
 /// web browser. The names are those that the desktop gives them, so that they do not appear twice.
-const START_PROGRAMS: [(&str, &str); 12] = [
+const START_PROGRAMS: [(&str, &str); 13] = [
     ("Archivos", r"C:\Windows\explorer.exe"),
     ("Terminal", r"C:\Windows\System32\consola.exe"),
     ("Bloc de notas", r"C:\Windows\System32\notepad.exe"),
@@ -1658,6 +1669,7 @@ const START_PROGRAMS: [(&str, &str); 12] = [
     ("Fuentes", r"C:\Windows\System32\fontview.exe"),
     ("Servicios", r"C:\Windows\System32\mmc.exe"),
     ("Programador de tareas", r"C:\Windows\System32\taskschd.msc"),
+    ("Visor de eventos", r"C:\Windows\System32\eventvwr.exe"),
     (
         "Windrost Update",
         r"C:\Windows\System32\windrost-update.exe",
@@ -2186,7 +2198,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 166] = [
+const SCENARIOS: [Scenario; 170] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -4848,6 +4860,20 @@ const SCENARIOS: [Scenario; 166] = [
         expected: &["event log: 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
+        name: "events-window",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\event_log.exe window",
+        disk: true,
+        network: false,
+        // The log of the programs, one event and its XML, only the errors, saving them, the
+        // properties of the log, clearing it and the one of security.
+        keys: &[(
+            "events window: open",
+            "<esperar 3000><foto eventos><tab><tab><arriba><arriba><esperar 2000><tab><foto eventos-aplicacion><intro><esperar 2000><foto evento><alt+v><esperar 1000><foto evento-xml><esc><esperar 1000><alt+c>f<esperar 2000><alt+e><foto eventos-filtro><intro><esperar 2000><foto eventos-filtrados><alt+c>g<esperar 3000>kept<foto eventos-guardar><intro><esperar 3000><alt+c>q<esperar 1000><alt+c>p<esperar 2000><foto eventos-propiedades><esc><esperar 1000><alt+c>v<esperar 2000><alt+s><esperar 2000><foto eventos-vacio><tab><tab><abajo><esperar 3000><foto eventos-seguridad><alt+f4>",
+        )],
+        expected: &["events window: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
         name: "tasks",
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\scheduled_tasks.exe",
@@ -4913,6 +4939,41 @@ const SCENARIOS: [Scenario; 166] = [
         network: false,
         keys: &[],
         expected: &["permissions: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "audit",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\audit.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["audit: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "audit-window",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\audit.exe window",
+        disk: true,
+        network: false,
+        keys: &[(
+            "audit window: true",
+            "<esperar 3000><foto auditoria-permisos><alt+u><esperar 2000><foto auditoria><alt+g><esperar 1000>Everyone<foto auditoria-regla><intro><esperar 1000><foto auditoria-con-regla><tab><tab><tab><tab><intro><esperar 1000><esc>",
+        )],
+        expected: &["audit: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: AUDIT_RESTART,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\audit.exe restart",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "Reiniciando.",
+            "it is noted: ok",
+            "audit: 0 wrong",
+            "Apagando.",
+        ],
     },
     Scenario {
         name: "object-permissions",

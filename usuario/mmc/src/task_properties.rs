@@ -361,6 +361,7 @@ fn row(at: usize, event: &Event) -> Row {
             _ => icons::TASK,
         },
         thing: Thing(at.to_string()),
+        time: event.time,
     }
 }
 

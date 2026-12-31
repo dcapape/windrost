@@ -50,8 +50,8 @@ UEFI and is developed and tested on VirtualBox.
 - **The Unix one.** `bash`, `git`, `ls`, `awk` and the rest of what programs expect from Git Bash, without
   installing it.
 - **Services, scheduled tasks and permissions.** With `sc`, `schtasks` and `icacls`, and with the
-  windows of the services (`services.msc`) and the tasks (`taskschd.msc`). There is an event log, and
-  registry keys have permissions too. Those of a file are also in its properties.
+  windows of the services (`services.msc`) and the tasks (`taskschd.msc`). There is an event log, with
+  its window (`eventvwr`), and registry keys have permissions too. Who uses a file or a key can be audited. Those of a file are also in its properties.
 - **Shared folders.** `net use` and `net share` use the folders of other computers and share yours, with
   SMB 2 and 3.
 - **Windows drivers, those that are only software.** The kernel loads `.sys` files as services, but not

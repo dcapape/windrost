@@ -1,7 +1,7 @@
 //! What a program says of its object, ready for the dialogs.
 
 use crate::rules::{Kind, Object};
-use comun::access::{self, FILES, FOLDERS, LIST_PART, OWNER_PART};
+use comun::access::{self, AUDIT_PART, FILES, FOLDERS, LIST_PART, OWNER_PART};
 use comun::nt::file;
 use ordenes::descriptor::Descriptor;
 use ordenes::registry::Answer;
@@ -34,12 +34,15 @@ unsafe extern "system" {
 
 /// How many rows of rights fit in the page.
 const MOST_ROWS: usize = 12;
+/// `ERROR_INVALID_SECURITY_DESCR`.
+const INVALID: u32 = 1338;
 
 pub struct Shown {
     pub information: ISecurityInformation,
     pub title: String,
     name: String,
     pub is_read_only: bool,
+    has_audit: bool,
     /// The rights that the page shows.
     pub rows: Vec<(u32, &'static str)>,
     kind: &'static Kind,
@@ -203,6 +206,7 @@ impl Shown {
             title,
             name,
             is_read_only,
+            has_audit: has(SI_EDIT_AUDITS.0 as i32),
             rows,
             kind: Box::leak(Box::new(kind)),
         })
@@ -265,10 +269,43 @@ impl Object for Shown {
     }
 
     fn read(&self) -> Answer<Descriptor> {
+        match self.get(OWNER_PART | LIST_PART)? {
+            // It has none: everybody can do everything.
+            None => Ok(Descriptor::default()),
+            Some(data) => Descriptor::parse(&data).ok_or(INVALID),
+        }
+    }
+
+    fn write(&self, parts: u32, new: &Descriptor) -> Answer {
+        self.set(parts, new.bytes(access::AUTO_INHERITED))
+    }
+
+    fn has_audit(&self) -> bool {
+        self.has_audit
+    }
+
+    fn read_audit(&self) -> Answer<Descriptor> {
+        let data = self.get(AUDIT_PART)?;
+        let none = Descriptor {
+            list: Some(Vec::new()),
+            ..Descriptor::default()
+        };
+        data.map_or(Ok(none), |data| {
+            Descriptor::parse_audit(&data).ok_or(INVALID)
+        })
+    }
+
+    fn write_audit(&self, parts: u32, new: &Descriptor) -> Answer {
+        self.set(parts, new.audit_bytes())
+    }
+}
+
+impl Shown {
+    /// Those parts in a single block, if there is any.
+    fn get(&self, parts: u32) -> Answer<Option<Vec<u8>>> {
         const SELF_RELATIVE: u16 = 0x8000;
-        const INVALID: u32 = 1338;
         let mut given = PSECURITY_DESCRIPTOR::default();
-        let parts = OBJECT_SECURITY_INFORMATION(OWNER_PART | LIST_PART);
+        let parts = OBJECT_SECURITY_INFORMATION(parts);
         // The function of the crate takes a `bool`, which is not what goes through.
         let get = Interface::vtable(&self.information).GetSecurity;
         let this = Interface::as_raw(&self.information);
@@ -276,8 +313,7 @@ impl Object for Shown {
         unsafe {
             get(this, parts, &mut given, BOOL(0)).ok().map_err(code)?;
             if given.0.is_null() {
-                // It has none: everybody can do everything.
-                return Ok(Descriptor::default());
+                return Ok(None);
             }
             let (mut control, mut revision) = (0, 0);
             GetSecurityDescriptorControl(given.0, &mut control, &mut revision);
@@ -293,12 +329,11 @@ impl Object for Shown {
                 _ => std::slice::from_raw_parts(given.0.cast(), size as usize).to_vec(),
             };
             LocalFree(given.0);
-            Descriptor::parse(&data).ok_or(INVALID)
+            Ok(Some(data))
         }
     }
 
-    fn write(&self, parts: u32, new: &Descriptor) -> Answer {
-        let mut data = new.bytes(access::AUTO_INHERITED);
+    fn set(&self, parts: u32, mut data: Vec<u8>) -> Answer {
         let descriptor = PSECURITY_DESCRIPTOR(data.as_mut_ptr().cast());
         let parts = OBJECT_SECURITY_INFORMATION(parts);
         // SAFETY: the descriptor is whole and lasts for the call.

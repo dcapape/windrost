@@ -18,8 +18,8 @@ The state of the Windows commands, the certificates and the private keys of wind
 | Files and text | `findstr`, `fc`, `xcopy`, `robocopy`, `attrib`, `tree`, `forfiles`, `tar`, `certutil`, and `find`, `sort` and `timeout`, the Windows ones only inside `cmd` |
 | Network | `ping`, `tracert`, `nslookup`, `netstat`, `arp`, `route`, `curl` |
 | System | `setx`, `systeminfo`, `clip`, `choice`, `chcp`, `help`, `rundll32`, `regsvr32` |
-| Services, tasks and permissions | `sc`, `net`, `schtasks`, `icacls`, `takeown`, `secedit`, `sfc`, and the windows `services.msc` and `taskschd.msc` |
-| Event log | `wevtutil`, `eventcreate` |
+| Services, tasks and permissions | `sc`, `net`, `schtasks`, `icacls`, `takeown`, `secedit`, `sfc`, `auditpol`, and the windows `services.msc` and `taskschd.msc` |
+| Event log | `wevtutil`, `eventcreate`, and the window `eventvwr` |
 | Shared folders | `net use`, `net share`, `net view`, and `pushd` with `\\computer\folder` |
 | Inside `cmd` | `assoc`, `ftype`, `mklink` (`/d`, `/h` and `/j`), and the help of each command with `/?` |
 
@@ -32,6 +32,8 @@ The state of the Windows commands, the certificates and the private keys of wind
   scheduler of `schtasks` and `taskschd.msc`, and has the event log. `sc` also loads
   [Windows drivers](compatibility.md#system-limitations).
 - `icacls` and `takeown` change permissions that the kernel enforces.
+- `auditpol` chooses what is noted in the log of security. It has `/get`, `/set`, `/list`, `/clear`, `/backup` and
+  `/restore`; the policies for each user and the global lists give an error.
   [Compatibility](compatibility.md#system-limitations) has the differences with Windows of all this.
 - `tar` reads and makes `.7z`, opens a `.7z` or a `.zip` with a password, and makes a `.zip` with one.
 
@@ -121,10 +123,10 @@ decrypt or agree on a key. It also knows which authorities the user has decided 
 - PowerShell, `wmic`, `chkdsk`, `diskpart`, `dism` and `bcdedit`.
 - Of `net`, printers, who is connected (`net session`, `net file`) and changing users or groups, except for the
   password of the user. It does show them, with `net user` and `net localgroup`.
-- `eventvwr`, `driverquery` and `pnputil`.
+- `driverquery` and `pnputil`.
 - Managing another computer with `sc`, `schtasks`, `takeown`,
   `services.msc` or `taskschd.msc`.
-- `mmc.exe` only has the consoles of the services and the scheduled tasks, and cannot make others.
+- `mmc.exe` only has the consoles of the services, the scheduled tasks and the events, and cannot make others.
 - `certreq`, and asking an authority for a certificate.
 
 ### Certificates

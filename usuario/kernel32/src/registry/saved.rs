@@ -453,20 +453,7 @@ pub unsafe extern "system" fn MiOsKeyFromHive(
 pub unsafe extern "system" fn MiOsNameOfKey(key: u64, target: *mut u16, size: *mut u32) -> u32 {
     const MORE_DATA: u32 = 234;
     finish(with_key(key, |store| {
-        let mut id = places(&store.tree, key, 0)?[0];
-        let mut parts = Vec::new();
-        while let Some(parent) = store.tree.parent(id) {
-            parts.push(store.tree.get(id).ok_or(KEY_DELETED)?.name.clone());
-            id = parent;
-        }
-        let root = match id {
-            tree::MACHINE => r"\REGISTRY\MACHINE",
-            tree::USERS => r"\REGISTRY\USER",
-            _ => return Err(KEY_DELETED),
-        };
-        parts.push(encode_text(root));
-        parts.reverse();
-        let name = parts.join(&(b'\\' as u16));
+        let name = noted::path_of(&store.tree, places(&store.tree, key, 0)?[0])?;
         // SAFETY: the caller guarantees the room.
         unsafe {
             let room = core::mem::replace(&mut *size, name.len() as u32);

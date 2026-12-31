@@ -22,6 +22,7 @@ mod virtio_scsi;
 mod volume;
 mod watch;
 
+use crate::audit::{Kind, Note};
 use crate::limine;
 use crate::memory::{PAGE_SIZE, frames};
 use crate::port::Link;
@@ -38,6 +39,7 @@ use comun::nt::{
     DiskInformation, DriveMap, NETWORK_DEVICE, Status, VOLUME_DEVICE, VolumeSizeInformation, file,
     integrity, link, notify, rights,
 };
+use comun::privilege;
 use core::sync::atomic::{AtomicU64, Ordering};
 use disk::Disk;
 pub use disk::{Drive, MAX_SECTORS, SECTOR};
@@ -85,6 +87,8 @@ struct Files {
     watches: Vec<Watch>,
     /// What they have to be told as soon as the disk is released.
     ended: Vec<Ended>,
+    /// And what has to be noted in the security log.
+    notes: Vec<Note>,
 }
 
 struct Shared {
@@ -344,6 +348,7 @@ pub fn shut_down() -> Result {
 struct Finished<T> {
     result: Result<T>,
     ended: Vec<Ended>,
+    notes: Vec<Note>,
 }
 
 impl<T> Finished<T> {
@@ -351,6 +356,7 @@ impl<T> Finished<T> {
         for ended in self.ended {
             ended.announce();
         }
+        self.notes.into_iter().for_each(Note::send);
         self.result
     }
 }
@@ -359,6 +365,7 @@ fn with<T>(files: &mut Files, action: impl FnOnce(&mut Files) -> Result<T>) -> F
     Finished {
         result: action(files),
         ended: core::mem::take(&mut files.ended),
+        notes: core::mem::take(&mut files.notes),
     }
 }
 
@@ -564,6 +571,7 @@ impl Files {
             open: Vec::new(),
             watches: Vec::new(),
             ended: Vec::new(),
+            notes: Vec::new(),
         }
     }
 
@@ -588,6 +596,91 @@ impl Files {
 
     /// Returns the internal identifier and what has happened: opened, created…
     fn open(&mut self, path: &str, access: u32, request: &OpenOptions) -> Result<(u64, u64)> {
+        let result = self.open_file(path, access, request);
+        if self.permissions.has_audit() {
+            match result {
+                Ok((id, information)) => self.note_opened(id, information, request),
+                Err(Status::ACCESS_DENIED) => self.note_denied(path, access, request),
+                Err(_) => {}
+            }
+        }
+        result
+    }
+
+    /// Whoever can create or change something may have to be noted.
+    fn note_opened(&mut self, id: u64, information: u64, request: &OpenOptions) {
+        let Ok(shared) = self.shared(id) else { return };
+        let handle = shared.handles.iter().find(|h| h.id == id);
+        let mut access = handle.map_or(0, |handle| handle.access);
+        if request.options & OpenOptions::FOR_RUNNING != 0 {
+            access = file::EXECUTE;
+        } else if matches!(information, file::SUPERSEDED | file::OVERWRITTEN) {
+            access |= file::WRITE_DATA;
+        }
+        if let (Ok(path), Ok(entry)) = (self.path(id), self.entry(id)) {
+            self.note_use(Kind::Used, id, &path, &entry, access, true);
+        }
+    }
+
+    /// Only if it is because of the permissions: a read-only file says the same.
+    fn note_denied(&mut self, path: &str, access: u32, request: &OpenOptions) {
+        let follow = request.options & file::OPEN_REPARSE_POINT == 0;
+        let Ok(found) = self.look_up(path, follow) else {
+            return;
+        };
+        let mut access = access & access::ALL;
+        if request.options & OpenOptions::FOR_RUNNING != 0 {
+            access = file::EXECUTE;
+        }
+        let Some(entry) = found.existing else {
+            // What has been denied is putting something in the folder.
+            let is_folder = request.options & file::DIRECTORY_FILE != 0;
+            if self.check_new(&found.path, is_folder).is_err() {
+                let access = match is_folder {
+                    true => file::APPEND_DATA,
+                    false => file::WRITE_DATA,
+                };
+                let folder = found.path.rfind('\\').map_or("", |at| &found.path[..at]);
+                self.note_use(Kind::Denied, 0, folder, &found.parent, access, false);
+            }
+            return;
+        };
+        if !matches!(
+            request.disposition,
+            file::OPEN | file::OPEN_IF | file::CREATE
+        ) {
+            access |= file::WRITE_DATA;
+        }
+        if self.check(&entry, &found.path, access).is_err() {
+            self.note_use(Kind::Denied, 0, &found.path, &entry, access, false);
+        }
+    }
+
+    /// Notes it if the rules of any of its names say so.
+    fn note_use(
+        &mut self,
+        kind: Kind,
+        id: u64,
+        path: &str,
+        entry: &Entry,
+        access: u32,
+        is_let: bool,
+    ) {
+        let level = security::level();
+        let paths = self.paths(entry, path).unwrap_or_default();
+        let is_folder = entry.is_directory();
+        let rights = paths.iter().fold(0, |all, path| {
+            let permissions = &self.permissions;
+            all | permissions.audited(path, is_folder, level, access, is_let)
+        });
+        if rights != 0 {
+            let path = alloc::format!("{}:{path}", self.letter);
+            self.notes
+                .extend(Note::new(kind, id, path, is_folder, rights));
+        }
+    }
+
+    fn open_file(&mut self, path: &str, access: u32, request: &OpenOptions) -> Result<(u64, u64)> {
         let wants_directory = request.options & file::DIRECTORY_FILE != 0;
         if wants_directory && request.options & file::NON_DIRECTORY_FILE != 0 {
             return Err(Status::INVALID_PARAMETER);
@@ -1123,9 +1216,15 @@ impl Files {
             self.open.swap_remove(index);
         }
         let Some((path, entry)) = removed else { return };
+        // Its rules go with it.
+        let noted = self.notes.len();
+        if self.permissions.has_audit() {
+            self.note_use(Kind::Deleted, id, &path, &entry, file::DELETE, true);
+        }
         match self.remove(&entry, &path) {
             Ok(()) => self.note_name(&path, notify::REMOVED, entry.is_folder()),
             Err(error) => {
+                self.notes.truncate(noted);
                 let name = &entry.name;
                 println!("{}: error {:#x} al cerrar {name}", self.letter, error.0);
             }
@@ -1151,6 +1250,9 @@ fn detach_images(path: &str, follow: bool, with_folders: bool) {
 /// Opens a file. The number tells what has happened: opened, created…
 pub fn open(path: &str, options: &OpenOptions) -> Result<(OpenFile, u64)> {
     let access = expand_access(options.access);
+    if access & rights::SYSTEM_SECURITY != 0 {
+        security::need(privilege::SECURITY)?;
+    }
     let new = |id, access, outside, local| OpenFile {
         id,
         access,
@@ -1385,7 +1487,13 @@ impl OpenFile {
         if !self.has_permissions() {
             return Err(Status::NOT_SUPPORTED);
         }
-        self.require(file::READ_CONTROL)?;
+        // The rest can be asked for together with it.
+        if wanted & !access::AUDIT_PART != 0 || wanted == 0 {
+            self.require(file::READ_CONTROL)?;
+        }
+        if wanted & access::AUDIT_PART != 0 {
+            self.require(rights::SYSTEM_SECURITY)?;
+        }
         self.files(|files| {
             let is_folder = files.entry(self.id)?.is_directory();
             let path = files.path(self.id)?;
@@ -1398,9 +1506,8 @@ impl OpenFile {
         if !self.has_permissions() {
             return Err(Status::NOT_SUPPORTED);
         }
-        // Nobody keeps a log of who opens what.
         if given & access::AUDIT_PART != 0 {
-            return Err(Status::PRIVILEGE_NOT_HELD);
+            self.require(rights::SYSTEM_SECURITY)?;
         }
         if given & access::LIST_PART != 0 {
             self.require(file::WRITE_DAC)?;
@@ -1430,11 +1537,20 @@ impl OpenFile {
         }
         if control & access::AUDIT_PRESENT != 0 {
             given |= access::LABEL_PART;
+            let list = access::part(descriptor, 2).and_then(access::rules_of);
+            if access::Rules(list.unwrap_or_default()).any(|rule| rule.kind == access::AUDIT) {
+                given |= access::AUDIT_PART;
+            }
         }
         if given == 0 {
             return Ok(());
         }
-        self.change_security(given, descriptor).inspect_err(|_| {
+        let has_right = match given & access::AUDIT_PART {
+            0 => Ok(()),
+            _ => security::need(privilege::SECURITY),
+        };
+        let done = has_right.and_then(|()| self.change_security(given, descriptor));
+        done.inspect_err(|_| {
             let _ = self.files(|files| {
                 files.shared(self.id)?.name(self.id)?.delete_pending = true;
                 Ok(())

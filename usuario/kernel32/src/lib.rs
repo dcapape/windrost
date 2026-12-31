@@ -18,6 +18,7 @@ mod activation;
 mod ansi;
 mod atoms;
 mod audit;
+mod audit_policy;
 mod authz;
 mod barrier;
 mod bluetooth;

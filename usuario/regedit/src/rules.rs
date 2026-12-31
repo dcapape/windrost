@@ -1,12 +1,14 @@
 //! The dialogs with the permissions of something: who owns it and its rules. They are those of the
-//! keys, and `permissions.exe` also uses this file for those of the files.
+//! keys, and `permissions.exe` also uses this file for those of the files. Another one, almost the
+//! same, has the rules of the audit: what is noted in the security log.
 
 use crate::form::{self, *};
 use crate::native::*;
 use crate::system_error;
 use comun::access::{
-    ALLOW, DENY, FILES, FOLDERS, INHERITED, LIST_PART, ONLY_CHILDREN, ONLY_INHERITED, OWNER_PART,
-    PROTECT, UNPROTECT, USER,
+    ALLOW, AUDIT, AUDIT_PART, DENY, FILES, FOLDERS, INHERITED, LIST_PART, ONLY_CHILDREN,
+    ONLY_INHERITED, OWNER_PART, PROTECT, PROTECT_AUDIT, UNPROTECT, UNPROTECT_AUDIT, USER,
+    WHEN_DENIED, WHEN_LET,
 };
 use ordenes::accounts::{account, name_of};
 use ordenes::descriptor::{Descriptor, Entry};
@@ -19,6 +21,7 @@ const CHANGE: u16 = 102;
 const REMOVE: u16 = 103;
 const INHERITS: u16 = 104;
 const OWNER: u16 = 105;
+const AUDITS: u16 = 106;
 const WHO: u16 = 110;
 const KIND: u16 = 111;
 const SCOPE: u16 = 112;
@@ -84,10 +87,34 @@ pub trait Object {
     fn differs(&self) -> bool {
         false
     }
+    /// Whether it can be said what is noted about it. The rules are in the place of the list.
+    fn has_audit(&self) -> bool {
+        false
+    }
+    fn read_audit(&self) -> Answer<Descriptor> {
+        Err(NOT_SUPPORTED)
+    }
+    fn write_audit(&self, _parts: u32, _new: &Descriptor) -> Answer {
+        Err(NOT_SUPPORTED)
+    }
     /// Of several, the one that could not be changed.
     fn failed(&self) -> Option<String> {
         None
     }
+}
+
+const NOT_SUPPORTED: u32 = 50;
+
+/// When something is noted, with its flags.
+const MOMENTS: [(u8, &str); 3] = [
+    (WHEN_LET, "Correcto"),
+    (WHEN_DENIED, "Error"),
+    (WHEN_LET | WHEN_DENIED, "Todo"),
+];
+
+fn moment_of(flags: u8) -> usize {
+    let flags = flags & (WHEN_LET | WHEN_DENIED);
+    MOMENTS.iter().position(|one| one.0 == flags).unwrap_or(0)
 }
 
 const SCOPE_FLAGS: u8 = FILES | FOLDERS | ONLY_INHERITED;
@@ -117,6 +144,7 @@ impl Kind {
     fn show(&self, rule: &Entry) -> String {
         let kind = match rule.kind {
             DENY => "Denegar",
+            AUDIT => MOMENTS[moment_of(rule.flags)].1,
             _ => "Permitir",
         };
         let inherited = if rule.is_inherited() { "Sí" } else { "No" };
@@ -134,7 +162,12 @@ fn sort(rules: &mut [Entry]) {
 }
 
 /// The dialog of a single rule.
-fn edit(owner: Window, object: &'static Kind, old: Option<&Entry>) -> Option<Entry> {
+fn edit(
+    owner: Window,
+    object: &'static Kind,
+    old: Option<&Entry>,
+    is_audit: bool,
+) -> Option<Entry> {
     let width = object.widths[1];
     let rows = object.rights.len().div_ceil(2);
     let (column, wide_field) = ((width - 22) / 2, width - 87);
@@ -185,8 +218,14 @@ fn edit(owner: Window, object: &'static Kind, old: Option<&Entry>) -> Option<Ent
         for (id, names, at) in [
             (
                 KIND,
-                vec!["Permitir", "Denegar"],
-                old.is_some_and(|rule| rule.kind == DENY).into(),
+                match is_audit {
+                    true => MOMENTS.map(|one| one.1).to_vec(),
+                    false => vec!["Permitir", "Denegar"],
+                },
+                match is_audit {
+                    true => old.map_or(0, |rule| moment_of(rule.flags)),
+                    false => old.is_some_and(|rule| rule.kind == DENY).into(),
+                },
             ),
             (
                 SCOPE,
@@ -231,14 +270,17 @@ fn edit(owner: Window, object: &'static Kind, old: Option<&Entry>) -> Option<Ent
                 // What it passes on only once is not lost.
                 let once = old.map_or(0, |rule| rule.flags & ONLY_CHILDREN);
                 let flags = object.scopes[chosen(SCOPE)].0;
-                let denies = chosen(KIND) == 1;
+                let (kind, when) = match (is_audit, chosen(KIND)) {
+                    (true, at) => (AUDIT, MOMENTS[at].0),
+                    (false, 1) => (DENY, 0),
+                    (false, _) => (ALLOW, 0),
+                };
                 result = Some(Entry {
-                    kind: if denies { DENY } else { ALLOW },
-                    flags: if flags == 0 { 0 } else { flags | once },
-                    rights: if denies {
-                        rights
-                    } else {
-                        rights | object.hidden
+                    kind,
+                    flags: when | if flags == 0 { 0 } else { flags | once },
+                    rights: match kind {
+                        ALLOW => rights | object.hidden,
+                        _ => rights,
                     },
                     who,
                 });
@@ -250,7 +292,10 @@ fn edit(owner: Window, object: &'static Kind, old: Option<&Entry>) -> Option<Ent
     };
     form::open(
         owner,
-        "Entrada de permiso",
+        match is_audit {
+            true => "Entrada de auditoría",
+            false => "Entrada de permiso",
+        },
         [width, below + 51],
         &items,
         &start,
@@ -274,32 +319,61 @@ fn find_account(dialog: Window, name: &str) -> Option<Vec<u8>> {
 }
 
 /// Saves what has changed. The owner goes first: it may be what lets the rest be changed.
-fn save(object: &dyn Object, old: &Descriptor, new: &Descriptor) -> Answer {
-    if new.owner != old.owner || object.differs() {
+fn save(object: &dyn Object, old: &Descriptor, new: &Descriptor, is_audit: bool) -> Answer {
+    let differs = object.differs() && !is_audit;
+    if new.owner != old.owner || differs {
         object.write(OWNER_PART, new)?;
     }
     let is_same = (new.is_protected, &new.list) == (old.is_protected, &old.list);
-    if is_same && !object.differs() {
+    if is_same && !differs {
         return Ok(());
     }
     let mut sent = new.clone();
     let list = sent.list.get_or_insert_default();
-    let part = match new.is_protected {
-        true => PROTECT,
+    if !new.is_protected {
         // It works out what it inherits.
-        false => {
-            list.retain(|rule| !rule.is_inherited());
-            UNPROTECT
-        }
-    };
-    object.write(LIST_PART | part, &sent)
+        list.retain(|rule| !rule.is_inherited());
+    }
+    match (is_audit, new.is_protected) {
+        (false, true) => object.write(LIST_PART | PROTECT, &sent),
+        (false, false) => object.write(LIST_PART | UNPROTECT, &sent),
+        (true, true) => object.write_audit(AUDIT_PART | PROTECT_AUDIT, &sent),
+        (true, false) => object.write_audit(AUDIT_PART | UNPROTECT_AUDIT, &sent),
+    }
 }
 
 /// Whether something has been saved.
 pub fn open(owner: Window, object: &dyn Object) -> bool {
+    show(owner, object, false)
+}
+
+/// What is noted about it, which only an administrator can see.
+fn open_audit(owner: Window, object: &dyn Object) -> bool {
+    // Whatever it cannot do is said when it is done.
+    _ = ordenes::elevation::turn_on(ordenes::elevation::AUDIT);
+    show(owner, object, true)
+}
+
+fn show(owner: Window, object: &dyn Object, is_audit: bool) -> bool {
     let kind = object.kind();
     // Whoever cannot read them can still take it.
-    let read = object.read();
+    let read = match is_audit {
+        true => object.read_audit(),
+        false => object.read(),
+    };
+    if let (true, Err(code)) = (is_audit, &read) {
+        const PRIVILEGE_NOT_HELD: u32 = 1314;
+        let advice = match *code {
+            PRIVILEGE_NOT_HELD => "\r\n\r\nSolo la puede ver y cambiar un administrador.",
+            _ => "",
+        };
+        owner.error(&format!(
+            "No se puede leer la auditoría de {}.\r\n{}{advice}",
+            kind.this,
+            system_error(*code)
+        ));
+        return false;
+    }
     let is_readable = read.is_ok();
     if let Err(code) = &read {
         owner.error(&format!(
@@ -310,7 +384,7 @@ pub fn open(owner: Window, object: &dyn Object) -> bool {
         ));
     }
     let mut old = read.unwrap_or_default();
-    if is_readable && old.list.is_none() {
+    if is_readable && !is_audit && old.list.is_none() {
         // Without a list everybody can do everything.
         old.list = Some(vec![Entry {
             kind: ALLOW,
@@ -324,15 +398,16 @@ pub fn open(owner: Window, object: &dyn Object) -> bool {
     let button = |text, id, area| item(BUTTON, ws::TAB_STOP, id, text, area);
     let width = kind.widths[0];
     let title = object.name();
-    let inherit = format!("&Heredar los permisos de {}", kind.above);
+    let inherit = match is_audit {
+        true => format!("&Heredar la auditoría de {}", kind.above),
+        false => format!("&Heredar los permisos de {}", kind.above),
+    };
     const DISABLED: u32 = 0x0800_0000;
     let style = |can: bool, if_not| if can { ws::TAB_STOP } else { if_not };
     let owner_style = style(kind.has_owner, READ_ONLY);
     let inherit_style = style(kind.has_inheritance, DISABLED);
-    let items = [
+    let mut items = vec![
         label(&title, [7, 7, width - 14, 16]),
-        label("Propietario:", [7, 29, 50, 8]),
-        field(owner_style, OWNER, [60, 27, width - 67, 13]),
         label(
             "Tipo, usuario o grupo, permisos, si se hereda y a qué se aplica:",
             [7, 47, width - 14, 8],
@@ -351,6 +426,21 @@ pub fn open(owner: Window, object: &dyn Object) -> bool {
         accept("Aceptar", [width - 112, 200, 50, 14]),
         cancel([width - 57, 200, 50, 14]),
     ];
+    let top = match is_audit {
+        // Nothing is written until the policy says so, which is easy to forget.
+        true => vec![label(
+            "Se anota en el registro de seguridad si lo pide la directiva: auditpol.",
+            [7, 29, width - 14, 8],
+        )],
+        false => vec![
+            label("Propietario:", [7, 29, 50, 8]),
+            field(owner_style, OWNER, [60, 27, width - 67, 13]),
+        ],
+    };
+    items.splice(1..1, top);
+    if !is_audit && object.has_audit() {
+        items.push(button("A&uditoría…", AUDITS, [width - 62, 163, 55, 14]));
+    }
     let fill = |dialog: Window, at: usize| {
         let list = dialog.item(RULES);
         list.send(LIST_CLEAR, 0, 0);
@@ -364,11 +454,13 @@ pub fn open(owner: Window, object: &dyn Object) -> bool {
         let stops = &kind.stops;
         let list = dialog.item(RULES);
         list.send(LIST_TABS, stops.len(), stops.as_ptr() as isize);
-        dialog.item(OWNER).set_text(&match is_readable {
-            true => name_of(&old.owner),
-            // What whoever opens this usually wants.
-            false => name_of(USER),
-        });
+        if !is_audit {
+            dialog.item(OWNER).set_text(&match is_readable {
+                true => name_of(&old.owner),
+                // What whoever opens this usually wants.
+                false => name_of(USER),
+            });
+        }
         fill(dialog, 0);
     };
     let mut act = |dialog: Window, id| {
@@ -376,6 +468,10 @@ pub fn open(owner: Window, object: &dyn Object) -> bool {
         let chosen = usize::try_from(at).ok();
         let rule = chosen.and_then(|at| new.borrow().list.as_ref()?.get(at).cloned());
         match id {
+            // It is saved on its own.
+            AUDITS => {
+                open_audit(dialog, object);
+            }
             ADD | CHANGE => {
                 if id == CHANGE && rule.is_none() {
                     return None;
@@ -387,7 +483,12 @@ pub fn open(owner: Window, object: &dyn Object) -> bool {
                     ));
                     return None;
                 }
-                let edited = edit(dialog, kind, rule.as_ref().filter(|_| id == CHANGE))?;
+                let edited = edit(
+                    dialog,
+                    kind,
+                    rule.as_ref().filter(|_| id == CHANGE),
+                    is_audit,
+                )?;
                 {
                     let mut new = new.borrow_mut();
                     let list = new.list.get_or_insert_default();
@@ -444,6 +545,13 @@ pub fn open(owner: Window, object: &dyn Object) -> bool {
                 }
                 fill(dialog, 0);
             }
+            OK if is_audit => match save(object, &old, &new.borrow(), true) {
+                Ok(()) => return Some(1),
+                Err(code) => dialog.error(&format!(
+                    "No se puede cambiar la auditoría.\r\n{}",
+                    system_error(code)
+                )),
+            },
             OK => {
                 let name = dialog.item(OWNER).text();
                 let shown = if is_readable {
@@ -463,7 +571,7 @@ pub fn open(owner: Window, object: &dyn Object) -> bool {
                 if is_readable && is_empty && !dialog.ask(&question) {
                     return None;
                 }
-                match save(object, &old, &new.borrow()) {
+                match save(object, &old, &new.borrow(), false) {
                     Ok(()) => return Some(1),
                     Err(code) => {
                         const ACCESS_DENIED: u32 = 5;
@@ -485,7 +593,11 @@ pub fn open(owner: Window, object: &dyn Object) -> bool {
         }
         None
     };
-    form::open(owner, kind.title, [width, 221], &items, &start, &mut act) != 0
+    let title = match is_audit {
+        true => "Auditoría",
+        false => kind.title,
+    };
+    form::open(owner, title, [width, 221], &items, &start, &mut act) != 0
 }
 
 #[cfg(test)]

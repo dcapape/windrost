@@ -159,7 +159,8 @@ return the same exit codes.
 | `schtasks` | Programs that open on their own at a certain time, when the computer starts or when something happens |
 | `net use`, `net share`, `net view` | The folders of other computers, and sharing yours; see [Shared folders](#shared-folders-of-the-network) |
 | `sfc`, `secedit` | Find and repair changed system files, and give them their permissions back; see [The folders of the system](#the-folders-of-the-system) |
-| `wevtutil`, `eventcreate` | Look at the event log, and write in it |
+| `wevtutil`, `eventcreate`, `eventvwr` | Look at the event log, and write in it; see [What has happened](#what-has-happened) |
+| `auditpol` | Choose what is noted about who uses the files and the keys |
 | `icacls`, `takeown` | Show and change who can use a file, and make it yours; see [Permissions of files](#permissions-of-files) |
 | `rundll32`, `regsvr32` | Call a function of a DLL, and register one |
 | `sudo` | Do something with the rights of an administrator; see [User Account Control](#user-account-control) |
@@ -781,6 +782,22 @@ Win+L locks the session. There is no password: a key or a click unlocks it.
 
 A task that needs the rights of an administrator, or that opens when the computer starts, can only be created
 by one: put `sudo` in front.
+
+## What has happened
+
+`eventvwr`, or **Visor de eventos** in Start, shows the event logs: what windrost, the services and the programs have
+written down. On the left are the logs, in the middle the events of the chosen one, and below what the event says.
+**Filtrar registro actual** leaves only some of them, by their level, date, source or number. **Guardar eventos como**
+writes them in a file, which can be opened again there. A double click opens an event, with its XML.
+
+The log of security needs [the rights of an administrator](#user-account-control), and so does clearing any of them.
+
+To know who uses a file or a folder:
+
+1. Say that files are audited: `sudo auditpol /set /subcategory:"File System" /success:enable /failure:enable`.
+2. In its properties, **Seguridad**, **Editar**, **Auditoría**, add who and what is to be noted. For a key it is in the
+   permissions of `regedit`. It takes the rights of an administrator.
+3. Look at the log **Seguridad** in the event viewer. `sudo auditpol /clear /y` stops it.
 
 ## Shared folders of the network
 

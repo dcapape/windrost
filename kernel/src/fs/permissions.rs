@@ -65,6 +65,10 @@ struct Own {
     is_protected: bool,
     /// It inherits nothing because whoever gave the list did not mention it.
     is_exact: bool,
+    /// The rules that say what is noted in the security log.
+    audit: Vec<u8>,
+    /// It does not inherit any of those.
+    is_audit_protected: bool,
 }
 
 /// What a file ends up with.
@@ -76,11 +80,15 @@ struct Whole {
     rules: Option<Vec<u8>>,
     is_protected: bool,
     is_exact: bool,
+    audit: Vec<u8>,
+    is_audit_protected: bool,
 }
 
 pub struct Permissions {
     /// By path, in lowercase and without the drive. That of the root is empty.
     table: BTreeMap<String, Own>,
+    /// How many of them say something about what is noted.
+    audited: usize,
     /// How large the file was the last time that it was written whole.
     compact: u64,
     /// Part of the file could not be read: nothing can be added after it.
@@ -192,7 +200,7 @@ fn builtin(path: &str, place: security::Place) -> (bool, Vec<u8>) {
 
 /// What a file or a folder receives from the folder where it is.
 fn inherit(rules: &[u8], is_folder: bool, owner: &[u8], group: &[u8]) -> Vec<u8> {
-    use access::{FILES, FOLDERS, INHERITED, ONLY_CHILDREN, ONLY_INHERITED};
+    use access::{FILES, FOLDERS, INHERITED, ONLY_CHILDREN, ONLY_INHERITED, WHEN_DENIED, WHEN_LET};
     let mut own = Vec::new();
     for Rule {
         kind,
@@ -210,31 +218,23 @@ fn inherit(rules: &[u8], is_folder: bool, owner: &[u8], group: &[u8]) -> Vec<u8>
             0 => flags & (FILES | FOLDERS),
             _ => 0,
         };
+        // Only those of the audit have them.
+        let come = INHERITED | flags & (WHEN_LET | WHEN_DENIED);
         if !is_folder {
             if flags & FILES != 0 {
-                own.extend(rule(kind, INHERITED, rights, real));
+                own.extend(rule(kind, come, rights, real));
             }
         } else if flags & FOLDERS == 0 {
             // It is only for the files, and the folder just passes it on.
             if goes_on != 0 {
-                own.extend(rule(
-                    kind,
-                    INHERITED | ONLY_INHERITED | goes_on,
-                    rights,
-                    who,
-                ));
+                own.extend(rule(kind, come | ONLY_INHERITED | goes_on, rights, who));
             }
         } else if real == who {
-            own.extend(rule(kind, INHERITED | goes_on, rights, who));
+            own.extend(rule(kind, come | goes_on, rights, who));
         } else {
-            own.extend(rule(kind, INHERITED, rights, real));
+            own.extend(rule(kind, come, rights, real));
             if goes_on != 0 {
-                own.extend(rule(
-                    kind,
-                    INHERITED | ONLY_INHERITED | goes_on,
-                    rights,
-                    who,
-                ));
+                own.extend(rule(kind, come | ONLY_INHERITED | goes_on, rights, who));
             }
         }
     }
@@ -260,6 +260,8 @@ const HAS_LIST: u8 = 1;
 const IS_EVERYTHING: u8 = 2;
 const IS_PROTECTED: u8 = 4;
 const IS_EXACT: u8 = 8;
+const HAS_AUDIT: u8 = 16;
+const IS_AUDIT_PROTECTED: u8 = 32;
 
 impl Own {
     fn write(&self, target: &mut Vec<u8>) {
@@ -269,11 +271,20 @@ impl Own {
             List::These(rules) => (HAS_LIST, &rules[..]),
         };
         let flag = |is, flag| if is { flag } else { 0 };
-        target.push(list | flag(self.is_protected, IS_PROTECTED) | flag(self.is_exact, IS_EXACT));
+        target.push(
+            list | flag(self.is_protected, IS_PROTECTED)
+                | flag(self.is_exact, IS_EXACT)
+                | flag(!self.audit.is_empty(), HAS_AUDIT)
+                | flag(self.is_audit_protected, IS_AUDIT_PROTECTED),
+        );
         for part in [&self.owner, &self.group, &self.label] {
             put(target, part);
         }
         put(target, rules);
+        // Those of before did not have it.
+        if !self.audit.is_empty() {
+            put(target, &self.audit);
+        }
     }
 
     fn read(data: &mut &[u8]) -> Option<Self> {
@@ -281,6 +292,10 @@ impl Own {
         *data = rest;
         let (owner, group, label) = (take(data)?, take(data)?, take(data)?);
         let rules = take(data)?.to_vec();
+        let audit = match flags & HAS_AUDIT {
+            0 => &[][..],
+            _ => take(data)?,
+        };
         Some(Self {
             owner: owner.to_vec(),
             group: group.to_vec(),
@@ -292,6 +307,8 @@ impl Own {
             },
             is_protected: flags & IS_PROTECTED != 0,
             is_exact: flags & IS_EXACT != 0,
+            audit: audit.to_vec(),
+            is_audit_protected: flags & IS_AUDIT_PROTECTED != 0,
         })
     }
 }
@@ -320,6 +337,7 @@ impl Permissions {
     pub fn none() -> Self {
         Self {
             table: BTreeMap::new(),
+            audited: 0,
             compact: 0,
             is_broken: false,
         }
@@ -393,7 +411,7 @@ impl Permissions {
         if let Err(status) = saved {
             println!("no se pueden guardar: {status:?}");
         }
-        self.table.remove(path);
+        self.take_out(path);
     }
 
     /// The same as `rescue` for the files that windrost brings, one by one, which are not known until
@@ -494,9 +512,21 @@ impl Permissions {
 
     fn keep(&mut self, path: String, own: Own) {
         match own == Own::default() {
-            true => drop(self.table.remove(&path)),
-            false => drop(self.table.insert(path, own)),
+            true => drop(self.take_out(&path)),
+            false => self.put_in(path, own),
         }
+    }
+
+    fn put_in(&mut self, path: String, own: Own) {
+        self.audited += usize::from(!own.audit.is_empty());
+        let old = self.table.insert(path, own);
+        self.audited -= usize::from(old.is_some_and(|old| !old.audit.is_empty()));
+    }
+
+    fn take_out(&mut self, path: &str) -> Option<Own> {
+        let own = self.table.remove(path)?;
+        self.audited -= usize::from(!own.audit.is_empty());
+        Some(own)
     }
 
     fn within(&self, folder: &str) -> Vec<String> {
@@ -512,18 +542,18 @@ impl Permissions {
 
     fn forget(&mut self, folder: &str) {
         for path in self.within(folder) {
-            self.table.remove(&path);
+            self.take_out(&path);
         }
     }
 
     fn shift(&mut self, from: &str, to: &str) {
         let moved = self.within(from).into_iter();
-        let moved = moved.filter_map(|path| self.table.remove_entry(&path));
+        let moved = moved.filter_map(|path| self.take_out(&path).map(|own| (path, own)));
         let moved: Vec<_> = moved.collect();
         self.forget(to);
         for (path, own) in moved {
             let path = alloc::format!("{to}{}", &path[from.len()..]);
-            self.table.insert(path, own);
+            self.put_in(path, own);
         }
     }
 
@@ -647,6 +677,10 @@ impl Permissions {
                 inherit(&above.label, is_folder, &[], &[])
             })
         };
+        let mut audit = own.audit.clone();
+        if let Some(above) = above.filter(|_| !own.is_audit_protected) {
+            audit.extend(inherit(&above.audit, is_folder, &owner, &group));
+        }
         Whole {
             owner,
             group,
@@ -654,6 +688,8 @@ impl Permissions {
             rules,
             is_protected,
             is_exact,
+            audit,
+            is_audit_protected: own.is_audit_protected,
         }
     }
 
@@ -728,6 +764,27 @@ impl Permissions {
         granted | file::SYNCHRONIZE
     }
 
+    /// Whether there is any file with something to note.
+    pub fn has_audit(&self) -> bool {
+        self.audited > 0
+    }
+
+    /// Which of those rights have to be noted, if a program of that level asks for them.
+    pub fn audited(
+        &self,
+        path: &str,
+        is_folder: bool,
+        level: u32,
+        rights: u32,
+        is_let: bool,
+    ) -> u32 {
+        // Everything is opened with it.
+        let rights = rights & !file::SYNCHRONIZE;
+        let (whole, _) = self.whole(&key(path), is_folder);
+        let rules = Rules(&whole.audit);
+        access::audited(rules, level, rights, is_let, access::map_generic)
+    }
+
     /// The parts that are asked for, in a single block.
     pub fn describe(&self, path: &str, is_folder: bool, wanted: u32) -> Vec<u8> {
         const START: usize = 20;
@@ -747,9 +804,20 @@ impl Permissions {
             list.extend(rules);
             list
         };
-        if wanted & access::LABEL_PART != 0 && !whole.label.is_empty() {
+        let mut third = Vec::new();
+        if wanted & access::AUDIT_PART != 0 {
+            control |= match whole.is_audit_protected {
+                true => access::AUDIT_PROTECTED,
+                false => access::AUDIT_AUTO_INHERITED,
+            };
+            third.extend(&whole.audit);
+        }
+        if wanted & access::LABEL_PART != 0 {
+            third.extend(&whole.label);
+        }
+        if !third.is_empty() {
             control |= access::AUDIT_PRESENT;
-            place(2, &list(&whole.label));
+            place(2, &list(&third));
         }
         if wanted & access::LIST_PART != 0 {
             control |= access::LIST_PRESENT;
@@ -848,6 +916,33 @@ impl Permissions {
             };
             own.is_exact = !inherits && !own.is_protected;
         } else if given & (access::PROTECT | access::UNPROTECT) != 0 {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        if given & access::AUDIT_PART != 0 {
+            let list = match control & access::AUDIT_PRESENT {
+                0 => None,
+                _ => part(2)?,
+            };
+            own.is_audit_protected = control & access::AUDIT_PROTECTED != 0
+                && given & access::UNPROTECT_AUDIT == 0
+                || given & access::PROTECT_AUDIT != 0;
+            own.audit = Vec::new();
+            let rules = list.map(|list| access::rules_of(list).ok_or(Status::INVALID_ACL));
+            for given in Rules(rules.transpose()?.unwrap_or_default()) {
+                match given.kind {
+                    access::AUDIT => {}
+                    // It is another part.
+                    access::LABEL => continue,
+                    _ => return Err(Status::NOT_SUPPORTED),
+                }
+                if given.flags & access::INHERITED != 0 && !own.is_audit_protected {
+                    continue;
+                }
+                let flags = given.flags & !access::INHERITED;
+                let rights = access::map_generic(given.rights);
+                own.audit.extend(rule(given.kind, flags, rights, given.who));
+            }
+        } else if given & (access::PROTECT_AUDIT | access::UNPROTECT_AUDIT) != 0 {
             return Err(Status::INVALID_PARAMETER);
         }
         if given & access::LABEL_PART != 0 {

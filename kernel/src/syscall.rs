@@ -501,6 +501,31 @@ impl Call<'_> {
 
     // Specific to windrost: (operation, file, parts, *descriptor, size, *needed)
     fn security_control(&self) -> Result<Status> {
+        if self.arg(0)? as u32 == nt::security::NEXT_NOTE {
+            crate::security::require(integrity::SYSTEM)?;
+            let (at, size) = (self.arg(1)?, self.arg(2)?);
+            let whole = crate::audit::next(self.process, size as usize, || self.thread.is_doomed());
+            let (whole, needed) = match whole {
+                Ok(whole) => (Some(whole), 0),
+                Err((status, 0)) => return Err(status),
+                Err((_, needed)) => (None, needed),
+            };
+            let needed = whole.as_ref().map_or(needed, Vec::len);
+            self.write_optional(self.arg(3)?, needed as u64)?;
+            let whole = whole.ok_or(Status::BUFFER_TOO_SMALL)?;
+            self.process.space.lock().write(at, &whole)?;
+            return Ok(Status::SUCCESS);
+        }
+        if self.arg(0)? as u32 == nt::security::NOTE_KEY {
+            let (at, size) = (self.arg(1)?, self.arg(2)? as u32 as usize);
+            if size > comun::audit::LARGEST_KEY_NOTE {
+                return Err(Status::INVALID_PARAMETER);
+            }
+            let mut what = alloc::vec![0; size];
+            self.process.space.lock().read(at, &mut what)?;
+            crate::audit::Note::of_key(self.process, what).send();
+            return Ok(Status::SUCCESS);
+        }
         let opened = self.file(1)?;
         let (parts, at) = (self.arg(2)? as u32, self.arg(3)?);
         let size = self.arg(4)? as u32 as usize;

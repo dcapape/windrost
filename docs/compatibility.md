@@ -249,14 +249,16 @@ behind them, and say so with the error that Windows gives in that case:
   `ExplorerBrowser`. The columns are name, size, type and date.
 - Item properties (`IPropertyStore`) are limited to those columns, program versions and little else.
 - `SHObjectProperties` shows the properties of a file, folder or disk. The drives with permissions have the page
-  "Seguridad" and "Acceso efectivo", without auditing. It always opens on the first page. After them come the pages
+  "Seguridad" and "Acceso efectivo". The audit is in a button of the dialog of the permissions, for one thing at a
+  time. It always opens on the first page. After them come the pages
   that other programs add (`IShellPropSheetExt`), for a type of file, for any file, for folders and for drives. Each
   program receives the files as a list of paths (`CF_HDROP`), and not as `Shell IDList Array`. `SHOpenPropSheet` and
   `SHCreatePropSheetExtArray` open them for the programs too. The other extensions of the desktop, such as menus,
   icons and columns, are not loaded.
 - `aclui.dll` shows and changes the permissions of what each program keeps (`ISecurityInformation`): `EditSecurity`,
   `CreateSecurityPage` and `EditSecurityAdvanced`. What is accepted in the dialog is given to the program at once, and
-  not when the sheet is accepted. There are no pages for auditing or effective access, and those that need their own
+  not when the sheet is accepted. It has the audit (`SI_EDIT_AUDITS`), but no
+  effective access, and those that need their own
   interfaces (`ISecurityInformation2` and later) are not used.
 - `SHMultiFileProperties` shows those of several at once. They are changed only in the ones that were chosen, not in
   what is inside the folders, and there is no effective access.
@@ -712,14 +714,24 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   - A file with several names (hard links) can only be used as all of them allow, because each one inherits from
     its own folder. On Windows, what it has is the same with any name.
   - The programs of the system get around them, and an administrator can always make something theirs.
-  - There are no audit lists, nor rules with conditions or for a type of object. The other drives have no
+  - There are no rules with conditions or for a type of object. The other drives have no
     permissions, and those of processes, events, pipes and the like cannot be changed.
   - Another system that opens the disk does not see them.
 - The keys of the registry have an owner and permissions too, which are changed in `regedit` or with
   `RegSetKeySecurity` and `SetNamedSecurityInfo`. A key inherits from the one above, worked out each time.
   - Writing is checked by `regserver.exe`, which no program gets around. **Reading is only refused by the
     library**: a program that reads the file of the registry on its own sees everything.
-  - There are no audit lists.
+- Files and keys have audit lists, and what they ask for is noted in the log of security if the policy of `auditpol`
+  says so. As on Windows, at first nothing is audited, and only an administrator can see or change any of it.
+  - Noted: what is opened (4663), what is refused (4656), what is deleted (4660), changes in the values of the
+    registry (4657), in the policy (4719) and the clearing of the log (1102). The kernel says which program did it.
+  - A file is noted **when it is opened**, with everything that was asked for, and not the first time it is used.
+  - Keys are noted by the functions of the program itself: one that reads or writes the file of the registry on its
+    own is not noted.
+  - The numbers of the handles and of the session are not those of Windows.
+  - Of the subcategories, only "File System", "Registry", "Handle Manipulation" and those of the policy and the log
+    do something. The others can be chosen, and nothing is noted for them: there are no logons or processes.
+  - There are no policies for each user, nor an audit of all the files at once (global lists).
 - Programs do have integrity levels, as on Windows, and the kernel enforces them. The desktop and what it
   opens run at the medium level, and the high one, that of an administrator, has to be asked for with
   [User Account Control](user-guide.md#user-account-control). What a program opens inherits its level.
@@ -768,7 +780,7 @@ with the real ones, on Linux and with Wine, and tested in windrost.
     `Svchost` and the `ServiceDll` and `ServiceMain` of each one. The `CoInitializeSecurityParam` and the like of
     a group are ignored.
   - Each one says who can use it, and `services.exe` enforces it: `sc sdshow` and `sc sdset`. It looks at it in
-    each request, and not only when the service is opened. There are no audit lists. The permissions of the manager
+    each request, and not only when the service is opened. Services have no audit lists. The permissions of the manager
     itself cannot be changed.
   - A service can open windows on the desktop, which on Windows are not seen.
 - The task scheduler is part of it. Tasks are kept in `C:\Windows\System32\Tasks`, in the format of Windows, and
@@ -784,7 +796,7 @@ with the real ones, on Linux and with Wine, and tested in windrost.
     (`ITypeInfo`), and the numbers of their members are not those of Windows.
   - `mstask.dll` has the objects of before Windows Vista (`ITaskScheduler`, `ITask`, `ITaskTrigger`), but not the
     pages of the properties: `EditWorkItem` opens the window of the tasks.
-- `mmc.exe` only has two consoles: `services.msc` and `taskschd.msc`. The one of the tasks creates them,
+- `mmc.exe` only has three consoles: `services.msc`, `taskschd.msc` and `eventvwr.msc`. The one of the tasks creates them,
   changes them, imports and exports them, makes and deletes folders and shows the history of each one.
 
 **Event log**
@@ -793,10 +805,12 @@ with the real ones, on Linux and with Wine, and tested in windrost.
 - The files are **not** in the format of Windows (`.evtx`), and those of Windows cannot be opened. `wevtutil epl`
   writes them as XML, and `BackupEventLog`, as `.evt`.
 - windrost writes in it when it is turned on and off, what happens to the services and to the tasks, and when a
-  log is cleared. In the log of security there are only the audits that services with that privilege ask for with
-  `AccessCheckAndAuditAlarm` and the like: there are no logons, and opening a file or a key is not noted.
-- The events of a manifest have no text of their own, the logs of other computers cannot be read, and there is no
-  window (`eventvwr`).
+  log is cleared. In the log of security there are the audits of files and keys, and those that services with that
+  privilege ask for with `AccessCheckAndAuditAlarm` and the like. There are no logons.
+- `eventvwr` shows the logs, filters them, saves them as XML and clears them, and opens those that were saved. It
+  shows the last 2000 events of each one. It has no custom views, and does not attach tasks to an event.
+- The events of a manifest have no text of their own, and the logs of other computers
+  cannot be read.
 
 **Shared folders**
 - `lanman.exe` uses the folders of other computers and shares those of this one, with SMB 2 and 3. It is the

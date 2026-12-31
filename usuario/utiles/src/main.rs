@@ -7,6 +7,7 @@
 //! write in English and with the words of Windows: there are scripts that look for them.
 
 mod attributes;
+mod auditpol;
 mod certificates;
 mod certutil;
 mod compare;
@@ -37,6 +38,7 @@ use std::process::ExitCode;
 fn run(order: &str, arguments: &[String]) -> Result<u8> {
     let action = match order {
         "attrib" => attributes::run,
+        "auditpol" => auditpol::run,
         "certutil" => certutil::run,
         "chcp" => console::chcp,
         "choice" => console::choice,

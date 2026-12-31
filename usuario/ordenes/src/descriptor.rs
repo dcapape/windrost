@@ -110,6 +110,36 @@ impl Descriptor {
         })
     }
 
+    /// Only the rules of the audit, as if they were those of the list.
+    pub fn parse_audit(data: &[u8]) -> Option<Self> {
+        let control = u16::from_le_bytes([*data.get(2)?, *data.get(3)?]);
+        let rules = access::part(data, 2).and_then(entries).unwrap_or_default();
+        let rules = rules.into_iter().filter(|rule| rule.kind == access::AUDIT);
+        Some(Self {
+            is_protected: control & access::AUDIT_PROTECTED != 0,
+            list: Some(rules.collect()),
+            ..Self::default()
+        })
+    }
+
+    /// And the other way round: a block that only has those rules.
+    pub fn audit_bytes(&self) -> Vec<u8> {
+        const START: u32 = 20;
+        let mut control = access::SELF_RELATIVE | access::AUDIT_PRESENT;
+        if self.is_protected {
+            control |= access::AUDIT_PROTECTED;
+        }
+        let mut data = vec![1, 0];
+        data.extend(control.to_le_bytes());
+        data.extend(
+            [0, 0, START, 0]
+                .iter()
+                .flat_map(|at: &u32| at.to_le_bytes()),
+        );
+        data.extend(list(self.list.as_deref().unwrap_or_default()));
+        data
+    }
+
     /// In a single block, with those options and its own.
     pub fn bytes(&self, options: u16) -> Vec<u8> {
         const START: usize = 20;

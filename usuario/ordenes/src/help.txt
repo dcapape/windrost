@@ -23,6 +23,22 @@ ATTRIB [+R | -R] [+A | -A] [+S | -S] [+H | -H] [+O | -O] [+I | -I]
   I   Not content indexed file attribute.
   /S  Processes matching files in the current folder and all subfolders.
   /D  Processes folders as well.
+= auditpol: Shows and changes what is noted in the security log.
+AUDITPOL /GET {/CATEGORY:name | /SUBCATEGORY:name} [/R]
+AUDITPOL /SET {/CATEGORY:name | /SUBCATEGORY:name}
+         [/SUCCESS:ENABLE | DISABLE] [/FAILURE:ENABLE | DISABLE]
+AUDITPOL /LIST {/CATEGORY | /SUBCATEGORY:category} [/V]
+AUDITPOL /CLEAR [/Y]
+AUDITPOL /BACKUP /FILE:file
+AUDITPOL /RESTORE /FILE:file
+
+  name  Its name or its GUID, * for all of them, or several with commas.
+  /R    Writes it as CSV.
+  /V    Shows the GUIDs.
+  /Y    Does not ask before turning everything off.
+
+Only "File System" and "Registry" can be changed. Of them, it is noted what the
+audit rules of each file and key ask for: see its permissions.
 = call: Calls one batch program from another.
 CALL [path]filename [parameters]
 CALL :label [arguments]

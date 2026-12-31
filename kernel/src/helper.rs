@@ -132,12 +132,10 @@ impl Helper {
         Ok(request.number)
     }
 
-    /// Leaves it in the queue. Nobody waits for the answer.
-    pub fn tell(&self, request: Request, data: Vec<u8>) {
-        if self.is_served() {
-            // There is nobody left to tell.
-            _ = self.put(request, data, None);
-        }
+    /// Leaves it in the queue. Nobody waits for the answer. Returns whether there was room, and
+    /// someone to tell.
+    pub fn tell(&self, request: Request, data: Vec<u8>) -> bool {
+        self.is_served() && self.put(request, data, None).is_ok()
     }
 
     pub fn ask(&self, request: Request, data: Vec<u8>) -> Result<Vec<u8>> {

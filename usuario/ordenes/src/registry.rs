@@ -478,14 +478,30 @@ impl Key {
 
     /// Its owner and its list, as a descriptor. It needs `READ_CONTROL`.
     pub fn security(&self) -> Answer<Descriptor> {
-        const PARTS: u32 = access::OWNER_PART | access::LIST_PART;
+        let data = self.descriptor(access::OWNER_PART | access::LIST_PART)?;
+        Descriptor::parse(&data).ok_or(INVALID_DATA)
+    }
+
+    /// The rules of its audit, in the place of its list. It needs `SYSTEM_SECURITY`.
+    pub fn audit(&self) -> Answer<Descriptor> {
+        let data = self.descriptor(access::AUDIT_PART)?;
+        Descriptor::parse_audit(&data).ok_or(INVALID_DATA)
+    }
+
+    pub fn set_audit(&self, parts: u32, new: &Descriptor) -> Answer {
+        let data = new.audit_bytes();
+        // SAFETY: the descriptor is whole.
+        check(unsafe { RegSetKeySecurity(self.raw, parts, data.as_ptr()) })
+    }
+
+    fn descriptor(&self, parts: u32) -> Answer<Vec<u8>> {
         const BUFFER_TOO_SMALL: u32 = 122;
         let mut data = vec![0; 1024];
         loop {
             let mut size = data.len() as u32;
             // SAFETY: the size is that of the block.
-            match unsafe { RegGetKeySecurity(self.raw, PARTS, data.as_mut_ptr(), &mut size) } {
-                0 => return Descriptor::parse(&data).ok_or(INVALID_DATA),
+            match unsafe { RegGetKeySecurity(self.raw, parts, data.as_mut_ptr(), &mut size) } {
+                0 => return Ok(data),
                 BUFFER_TOO_SMALL if size as usize > data.len() => data.resize(size as usize, 0),
                 code => return Err(code),
             }

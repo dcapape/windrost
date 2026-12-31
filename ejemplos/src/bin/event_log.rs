@@ -652,6 +652,69 @@ fn full() {
     }
 }
 
+/// Opens the window, as whoever writes its name in `cmd`, and waits until it is closed. What is done
+/// in it comes from outside, with the keyboard: filtering the log of the programs, saving what is
+/// left as `kept.xml` and clearing it.
+fn window() {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn FindWindowW(class: *const u16, title: *const u16) -> usize;
+    }
+    let is_open = || {
+        let class = wide("MMCMainFrame");
+        // SAFETY: the name ends in a null.
+        unsafe { FindWindowW(class.as_ptr(), null()) != 0 }
+    };
+    let wevtutil = |arguments: &[&str]| run("wevtutil", arguments);
+    has("cl", wevtutil(&["cl", "Application"]), 0, &[]);
+    let kinds = ["error", "warning", "information"];
+    for (id, kind) in (101..).zip(kinds) {
+        let id = id.to_string();
+        let text = format!("Something of the window: {kind}");
+        let all = ["/l", "application", "/so", "windowed", "/t", kind];
+        let line = [&all[..], &["/id", &id, "/d", &text]].concat();
+        has(kind, run("eventcreate", &line), 0, &[]);
+    }
+    // Changing what is audited is something that is noted in the log of security.
+    for state in ["enable", "disable"] {
+        let line = format!("/success:{state}");
+        let all = ["/set", "/subcategory:File System", &line];
+        has("auditpol", run("auditpol", &all), 0, &[]);
+    }
+    let cmd = Command::new("cmd").args(["/c", "eventvwr"]).spawn();
+    let limit = Instant::now() + Duration::from_secs(30);
+    while !is_open() && Instant::now() < limit {
+        thread::sleep(Duration::from_millis(50));
+    }
+    println!(
+        "events window: {}",
+        if is_open() { "open" } else { "WRONG" }
+    );
+    while is_open() {
+        thread::sleep(Duration::from_millis(50));
+    }
+    _ = cmd.expect("cmd").wait();
+    // Where the dialog starts.
+    let path = r"C:\Users\usuario\Documents\kept.xml";
+    let kept = fs::read_to_string(path).unwrap_or_default();
+    _ = fs::remove_file(path);
+    let count = kept.matches("<Event ").count();
+    let is_right = count == 1 && kept.contains(">101<");
+    has(
+        "only the filtered one is saved",
+        (is_right.into(), kept),
+        1,
+        &[],
+    );
+    has(
+        "cleared from the window",
+        wevtutil(&["gli", "Application"]),
+        0,
+        &["numberOfLogRecords: 0"],
+    );
+    println!("events window: {} wrong", WRONG.load(SeqCst));
+}
+
 fn main() -> ExitCode {
     if env::args().nth(1).as_deref() == Some("user") {
         as_user();
@@ -659,6 +722,10 @@ fn main() -> ExitCode {
     }
     _ = fs::remove_dir_all(FOLDER);
     fs::create_dir_all(FOLDER).expect("the folder");
+    if env::args().nth(1).as_deref() == Some("window") {
+        window();
+        return ExitCode::from((WRONG.load(SeqCst) != 0) as u8);
+    }
     classic();
     modern();
     commands();

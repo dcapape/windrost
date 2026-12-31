@@ -55,6 +55,53 @@ pub fn open(line: &str, in_this_console: bool) -> io::Result<OwnedHandle> {
     }
 }
 
+/// Seeing and changing what is noted about the files and the keys.
+pub const AUDIT: &str = "SeSecurityPrivilege";
+
+/// Turns on a privilege of this program, which it has if it is of an administrator.
+pub fn turn_on(privilege: &str) -> io::Result<()> {
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn AdjustTokenPrivileges(
+            token: *mut c_void,
+            disable_all: i32,
+            new: *const [u32; 4],
+            size: u32,
+            old: *mut c_void,
+            needed: *mut u32,
+        ) -> i32;
+        fn LookupPrivilegeValueW(system: *const u16, name: *const u16, id: *mut u32) -> i32;
+        fn OpenProcessToken(process: *mut c_void, access: u32, token: *mut *mut c_void) -> i32;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetLastError(code: u32);
+    }
+    const ADJUST: u32 = 0x20;
+    const CURRENT: isize = -1;
+    const ENABLED: u32 = 2;
+    let (none, mut token) = (std::ptr::null_mut(), std::ptr::null_mut());
+    // One: its number, which takes two, and what is done with it.
+    let mut new = [1, 0, 0, ENABLED];
+    // SAFETY: the pointers are valid during the calls, and the handle is closed once.
+    unsafe {
+        let name = wide(privilege);
+        if LookupPrivilegeValueW(std::ptr::null(), name.as_ptr(), &mut new[1]) == 0
+            || OpenProcessToken(CURRENT as *mut c_void, ADJUST, &mut token) == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        let _token = OwnedHandle::from_raw_handle(token);
+        // It also works when it does not have it, and only the error says so.
+        SetLastError(0);
+        AdjustTokenPrivileges(token, 0, &new, 0, none, std::ptr::null_mut());
+        match io::Error::last_os_error() {
+            error if error.raw_os_error() == Some(0) => Ok(()),
+            error => Err(error),
+        }
+    }
+}
+
 /// Waits for it to end, and returns its code.
 pub fn wait(process: &OwnedHandle) -> u32 {
     let mut code = 1;
