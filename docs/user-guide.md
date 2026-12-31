@@ -799,7 +799,7 @@ cargo xtask disk C:\folder\disk.vhd
 
 ### Without any disk
 
-`cargo xtask build --memory` generates `target/windrost-memory.iso`, meant for a real computer. With it:
+`cargo xtask build --livecd` generates `target/windrost-livecd.iso`, meant for a real computer. With it:
 
 - `C:` is in memory, up to 4 GB. **Everything that you do is lost when you turn it off.**
 - windrost does not look for the disks of the computer nor write on them.
