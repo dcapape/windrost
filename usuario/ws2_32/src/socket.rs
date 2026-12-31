@@ -421,6 +421,8 @@ fn take_duplicate(prepared: u64, inherit: bool) -> Result<u64> {
 }
 
 const NO_HANDLE_INHERIT: u32 = 0x80;
+/// `FROM_PROTOCOL_INFO`.
+const FROM_INFORMATION: i32 = -1;
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn WSASocketW(
@@ -436,8 +438,22 @@ pub unsafe extern "system" fn WSASocketW(
         return open(family, kind, protocol, inherit);
     }
     // SAFETY: the caller guarantees it.
-    let prepared = unsafe { (&raw const (*information).reserved).read_unaligned() };
-    or_invalid(take_duplicate(prepared as u64, inherit))
+    let information = unsafe { information.read_unaligned() };
+    if information.reserved != 0 {
+        return or_invalid(take_duplicate(information.reserved as u64, inherit));
+    }
+    // It only describes a protocol, as those of `getsockopt` do. What the program leaves to it is taken
+    // from there.
+    let or_its = |given, its| match given {
+        FROM_INFORMATION => its,
+        _ => given,
+    };
+    open(
+        or_its(family, information.family),
+        or_its(kind, information.kind),
+        or_its(protocol, information.protocol),
+        inherit,
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -602,6 +618,9 @@ unsafe fn receive_from(
     result
 }
 
+/// `MSG_PUSH_IMMEDIATE`: what has arrived must not wait for more, and here it never does.
+pub const PUSH_IMMEDIATE: u32 = 0x20;
+
 unsafe fn receive_now(
     socket: u64,
     data: *mut u8,
@@ -611,7 +630,7 @@ unsafe fn receive_now(
 ) -> Result<u32> {
     const PEEK: i32 = 2;
     const WAIT_ALL: i32 = 8;
-    if flags & !(PEEK | WAIT_ALL) != 0 {
+    if flags & !(PEEK | WAIT_ALL | PUSH_IMMEDIATE as i32) != 0 {
         return Err(error::NOT_SUPPORTED);
     }
     let options = options(socket)?;

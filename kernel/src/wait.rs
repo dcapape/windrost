@@ -12,12 +12,19 @@ use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::
 
 /// Protects the state of all the objects: waiting for several at once requires seeing them at one
 /// same instant.
-static DISPATCHER: SpinLock<()> = SpinLock::new(());
+pub static DISPATCHER: SpinLock<()> = SpinLock::new(());
 
+/// It starts as a `KEVENT`: the drivers that are given a program's event use it as one of theirs
+/// (`driver/dispatcher.rs`).
+#[repr(C)]
 pub struct Event {
-    signaled: AtomicBool,
-    /// Stays active until someone turns it off; if not, whoever waits for it turns it off.
-    manual: bool,
+    /// 0 if it stays active until someone turns it off; 1 if whoever waits for it turns it off.
+    kind: u8,
+    absolute: u8,
+    size: u8,
+    inserted: u8,
+    signaled: AtomicI32,
+    waiters: [u64; 2],
 }
 
 pub struct Mutant {
@@ -57,6 +64,8 @@ pub enum Waitable {
     ConsoleInput(Shared),
     Messages(Arc<crate::window::Signal>),
     Port(Arc<crate::port::Port>),
+    /// The associations of a port are no longer the ones there were.
+    PortChange(Arc<crate::port::Port>, usize),
     /// Files: every operation finishes before returning.
     Always,
 }
@@ -68,8 +77,12 @@ fn key_of<T: ?Sized>(object: &T) -> usize {
 impl Event {
     pub fn new(manual: bool, signaled: bool) -> Self {
         Self {
-            signaled: AtomicBool::new(signaled),
-            manual,
+            kind: !manual as u8,
+            absolute: 0,
+            size: (size_of::<Self>() / 4) as u8,
+            inserted: 0,
+            signaled: AtomicI32::new(signaled as i32),
+            waiters: [0; 2],
         }
     }
 
@@ -77,7 +90,7 @@ impl Event {
     pub fn set(&self, signaled: bool) -> bool {
         let before = {
             let _guard = DISPATCHER.lock();
-            self.signaled.swap(signaled, Relaxed)
+            self.signaled.swap(signaled as i32, Relaxed) != 0
         };
         if signaled {
             scheduler::wake(key_of(self));
@@ -227,6 +240,11 @@ impl Waitable {
         }
     }
 
+    /// Whether both are the same object.
+    pub fn is_same(&self, other: &Self) -> bool {
+        core::mem::discriminant(self) == core::mem::discriminant(other) && self.key() == other.key()
+    }
+
     /// Key used to wake whoever waits for this object.
     fn key(&self) -> usize {
         match self {
@@ -238,14 +256,14 @@ impl Waitable {
             Self::Process(process) => process.exit_key(),
             Self::ConsoleInput(console) => console.input.wait_key(),
             Self::Messages(signal) => signal.key(),
-            Self::Port(port) => port.key(),
+            Self::Port(port) | Self::PortChange(port, _) => port.key(),
             Self::Always => 0,
         }
     }
 
     fn is_signaled(&self, thread: &UserThread) -> bool {
         match self {
-            Self::Event(event) => event.signaled.load(Relaxed),
+            Self::Event(event) => event.signaled.load(Relaxed) != 0,
             Self::Mutant(mutant) => {
                 let owner = mutant.owner.load(Relaxed);
                 owner == 0 || owner == thread.id
@@ -257,6 +275,7 @@ impl Waitable {
             Self::ConsoleInput(console) => console.input.has_input(),
             Self::Messages(signal) => signal.is_ready(),
             Self::Port(port) => port.is_ready(),
+            Self::PortChange(port, seen) => port.changes() != *seen,
             Self::Always => true,
         }
     }
@@ -264,7 +283,7 @@ impl Waitable {
     /// Effect of a wait ending because of this object. Returns whether it was abandoned.
     fn consume(&self, thread: &Arc<UserThread>) -> bool {
         match self {
-            Self::Event(event) if !event.manual => event.signaled.store(false, Relaxed),
+            Self::Event(event) if event.kind != 0 => event.signaled.store(0, Relaxed),
             Self::Timer(timer) if !timer.manual => timer.consume(),
             Self::Mutant(mutant) => {
                 mutant.acquire(thread);
@@ -279,8 +298,14 @@ impl Waitable {
     }
 }
 
-/// Waits for one of the objects or for all. `until` is the tick at which it gives up. If it is
-/// alertable, it also ends when the thread has pending calls.
+/// How a wait has ended.
+pub enum Outcome {
+    /// Because of the object in that position, and whether it was abandoned.
+    Object(usize, bool),
+    Other(Status),
+}
+
+/// As `wait_for`, with the result that programs expect.
 pub fn wait(
     thread: &Arc<UserThread>,
     objects: &[Waitable],
@@ -289,6 +314,23 @@ pub fn wait(
     until: Option<u64>,
 ) -> Status {
     const ABANDONED: u32 = 0x80;
+    match wait_for(thread, objects, all, alertable, until) {
+        Outcome::Object(index, abandoned) => {
+            Status(index as u32 + if abandoned { ABANDONED } else { 0 })
+        }
+        Outcome::Other(status) => status,
+    }
+}
+
+/// Waits for one of the objects or for all. `until` is the tick at which it gives up. If it is
+/// alertable, it also ends when the thread has pending calls.
+pub fn wait_for(
+    thread: &Arc<UserThread>,
+    objects: &[Waitable],
+    all: bool,
+    alertable: bool,
+    until: Option<u64>,
+) -> Outcome {
     let mut keys: Vec<usize> = objects.iter().map(Waitable::key).collect();
     if alertable {
         keys.push(thread.apc_key());
@@ -323,17 +365,17 @@ pub fn wait(
                         signal.touch();
                     }
                 }
-                return Status(index as u32 + if abandoned { ABANDONED } else { 0 });
+                return Outcome::Object(index, abandoned);
             }
         }
         if thread.is_doomed() {
-            return Status::THREAD_IS_TERMINATING;
+            return Outcome::Other(Status::THREAD_IS_TERMINATING);
         }
         if interrupted() {
-            return Status::USER_APC;
+            return Outcome::Other(Status::USER_APC);
         }
         if until.is_some_and(|until| scheduler::ticks() >= until) {
-            return Status::TIMEOUT;
+            return Outcome::Other(Status::TIMEOUT);
         }
         let next_timer = || objects.iter().filter_map(Waitable::due).min();
         let alarm = next_timer();

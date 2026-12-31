@@ -1,0 +1,16 @@
+[package]
+name = "unix"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "unix"
+path = "src/main.rs"
+
+[dependencies]
+compcol = { workspace = true, features = ["bzip2", "std", "xz"] }
+encoding_rs.workspace = true
+flate2.workspace = true
+regex-automata.workspace = true
+zip.workspace = true

@@ -1,17 +1,18 @@
-//! Permissions and users of `advapi32`. The files have no permissions of their own: the disk is
-//! FAT, and Windows says of the files on such a disk that they belong to everyone and that everyone
-//! can do anything. There is only one user, who is an administrator.
-//!
-//! What there is, and the kernel enforces, are the integrity levels: a process can open another one
-//! with fewer rights than its own, or lower them itself (see `security.rs` in the kernel).
+//! Users and credentials of `advapi32`. There is only one user, who is an administrator, but whose
+//! programs only act as one if they are started that way: that is what the integrity levels are for,
+//! which the kernel enforces (see `security.rs` there). The permissions of files are in
+//! `permissions.rs`.
 
-use crate::file::GetFileAttributesW;
 use crate::memory::{LocalAlloc, LocalFree};
 use crate::native::NtTokenControl;
 use crate::process::{ProcessInformation, StartupInfo, create_with};
 use crate::text::{copy_text, pointer, to_wide, wide};
 use crate::{Bool, FALSE, SetLastError, TRUE, check, error, fail};
 use alloc::vec::Vec;
+use comun::access::{
+    self, ADMINISTRATORS, AUTHENTICATED, CREATOR_GROUP, CREATOR_OWNER, EVERYONE, INTERACTIVE,
+    OWNER_RIGHTS, USERS,
+};
 use comun::nt::{CURRENT_THREAD, Status, integrity, rights, token as operation};
 use core::{ptr, slice};
 
@@ -21,16 +22,9 @@ use core::{ptr, slice};
 const HEADER: usize = 8;
 const MAX_NUMBERS: u8 = 15;
 
-/// `S-1-1-0`: todos.
-const EVERYONE: &[u8] = &[1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
-/// `S-1-5-32-544`: the administrators.
-const ADMINISTRATORS: &[u8] = &[1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 0x20, 2, 0, 0];
 /// The only user.
 pub const USER_TEXT: &str = "S-1-5-21-0-0-0-1000";
-/// The same, as the functions want it.
-pub const USER: &[u8] = &[
-    1, 5, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xE8, 3, 0, 0,
-];
+pub use comun::access::USER;
 
 unsafe fn bytes<'a>(sid: *const u8) -> &'a [u8] {
     unsafe { slice::from_raw_parts(sid, GetLengthSid(sid) as usize) }
@@ -136,13 +130,83 @@ pub unsafe extern "system" fn FreeSid(sid: *mut u8) -> u64 {
     unsafe { LocalFree(sid) as u64 }
 }
 
+/// The kinds of accounts, in `SID_NAME_USE`.
+const IS_USER: u32 = 1;
+const IS_ALIAS: u32 = 4;
+const IS_WELL_KNOWN: u32 = 5;
+const IS_LABEL: u32 = 10;
+
+const LOCAL_SERVICE: &[u8] = &[1, 1, 0, 0, 0, 0, 0, 5, 19, 0, 0, 0];
+const NETWORK_SERVICE: &[u8] = &[1, 1, 0, 0, 0, 0, 0, 5, 20, 0, 0, 0];
+
+/// An account with a name: its domain, its identifier, its kind and its place in
+/// `WELL_KNOWN_SID_TYPE`.
+type Account = (&'static str, &'static str, &'static [u8], u32, u32);
+
+const ACCOUNTS: [Account; 13] = [
+    ("Everyone", "", EVERYONE, IS_WELL_KNOWN, 1),
+    ("CREATOR OWNER", "", CREATOR_OWNER, IS_WELL_KNOWN, 3),
+    ("CREATOR GROUP", "", CREATOR_GROUP, IS_WELL_KNOWN, 4),
+    ("OWNER RIGHTS", "", OWNER_RIGHTS, IS_WELL_KNOWN, 71),
+    (
+        "INTERACTIVE",
+        "NT AUTHORITY",
+        INTERACTIVE,
+        IS_WELL_KNOWN,
+        11,
+    ),
+    (
+        "Authenticated Users",
+        "NT AUTHORITY",
+        AUTHENTICATED,
+        IS_WELL_KNOWN,
+        17,
+    ),
+    ("SYSTEM", "NT AUTHORITY", access::SYSTEM, IS_WELL_KNOWN, 22),
+    (
+        "LOCAL SERVICE",
+        "NT AUTHORITY",
+        LOCAL_SERVICE,
+        IS_WELL_KNOWN,
+        23,
+    ),
+    (
+        "NETWORK SERVICE",
+        "NT AUTHORITY",
+        NETWORK_SERVICE,
+        IS_WELL_KNOWN,
+        24,
+    ),
+    ("Administrators", "BUILTIN", ADMINISTRATORS, IS_ALIAS, 26),
+    ("Users", "BUILTIN", USERS, IS_ALIAS, 27),
+    // It has no place in the list.
+    (crate::other::USER, "WINDROST", USER, IS_USER, u32::MAX),
+    (
+        "LocalSystem",
+        "NT AUTHORITY",
+        access::SYSTEM,
+        IS_WELL_KNOWN,
+        u32::MAX,
+    ),
+];
+
+/// The integrity levels, which are identifiers too.
+const LEVELS: [(&str, u32, u32); 5] = [
+    ("Untrusted Mandatory Level", 0, 65),
+    ("Low Mandatory Level", integrity::LOW, 66),
+    ("Medium Mandatory Level", integrity::MEDIUM, 67),
+    ("High Mandatory Level", integrity::HIGH, 68),
+    ("System Mandatory Level", integrity::SYSTEM, 69),
+];
+const LABELS: &str = "Mandatory Label";
+
 /// Those of `WELL_KNOWN_SID_TYPE` that make sense here.
-fn well_known(kind: u32) -> Option<&'static [u8]> {
-    match kind {
-        1 => Some(EVERYONE),
-        26 => Some(ADMINISTRATORS),
-        _ => None,
-    }
+fn well_known(kind: u32) -> Option<Vec<u8>> {
+    let account = ACCOUNTS.iter().find(|a| a.4 == kind && kind != u32::MAX);
+    let level = || LEVELS.iter().find(|level| level.2 == kind);
+    account
+        .map(|account| account.2.to_vec())
+        .or_else(|| level().map(|level| label(level.1).to_vec()))
 }
 
 #[unsafe(no_mangle)]
@@ -155,12 +219,12 @@ pub unsafe extern "system" fn CreateWellKnownSid(
     let Some(sid) = well_known(kind) else {
         return fail(error::INVALID_PARAMETER);
     };
-    unsafe { give(sid, target, size) }
+    unsafe { give(&sid, target, size) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn IsWellKnownSid(sid: *const u8, kind: u32) -> Bool {
-    (well_known(kind) == Some(unsafe { bytes(sid) })) as Bool
+    (well_known(kind).as_deref() == Some(unsafe { bytes(sid) })) as Bool
 }
 
 /// Copies some data if it fits. The size goes in and out through `size`.
@@ -187,11 +251,13 @@ pub unsafe extern "system" fn LookupAccountSidW(
     kind: *mut u32,
 ) -> Bool {
     const NONE_MAPPED: u32 = 1332;
-    let (found, group, number) = match unsafe { bytes(sid) } {
-        sid if sid == EVERYONE => ("Everyone", "", 5),
-        sid if sid == ADMINISTRATORS => ("Administrators", "BUILTIN", 4),
-        sid if sid == USER => (crate::other::USER, "WINDROST", 1),
-        _ => return fail(NONE_MAPPED),
+    let sid = unsafe { bytes(sid) };
+    let account = ACCOUNTS.iter().find(|account| account.2 == sid);
+    let level = || LEVELS.iter().find(|level| label(level.1) == sid);
+    let found = account.map(|&(name, group, _, kind, _)| (name, group, kind));
+    let found = found.or_else(|| level().map(|level| (level.0, LABELS, IS_LABEL)));
+    let Some((found, group, number)) = found else {
+        return fail(NONE_MAPPED);
     };
     let mut fits = true;
     for (text, target, size) in [(found, name, name_size), (group, domain, domain_size)] {
@@ -223,170 +289,24 @@ pub unsafe extern "system" fn LookupAccountNameW(
     const NONE_MAPPED: u32 = 1332;
     let name = alloc::string::String::from_utf16_lossy(unsafe { wide(name) });
     let name = name.rsplit('\\').next().unwrap_or_default();
-    let known = [
-        ("Everyone", "", EVERYONE, 5),
-        ("Administrators", "BUILTIN", ADMINISTRATORS, 4),
-        (crate::other::USER, "WINDROST", USER, 1),
-    ];
-    let found = known.into_iter().find(|k| k.0.eq_ignore_ascii_case(name));
-    let Some((_, group, id, number)) = found else {
-        return fail(NONE_MAPPED);
+    let account = ACCOUNTS.iter().find(|a| a.0.eq_ignore_ascii_case(name));
+    let level = LEVELS.iter().find(|l| l.0.eq_ignore_ascii_case(name));
+    let (group, id, number) = match (account, level) {
+        (Some(account), _) => (account.1, account.2.to_vec(), account.3),
+        (_, Some(level)) => (LABELS, label(level.1).to_vec(), IS_LABEL),
+        _ => return fail(NONE_MAPPED),
     };
     let group: Vec<u16> = group.encode_utf16().collect();
     unsafe {
         let room = if domain.is_null() { 0 } else { *domain_size };
         *domain_size = copy_text(&group, domain, room);
         let fits = *domain_size < room;
-        if give(id, sid, size) == 0 || !fits {
+        if give(&id, sid, size) == 0 || !fits {
             return fail(error::INSUFFICIENT_BUFFER);
         }
         *kind = number;
     }
     TRUE
-}
-
-// --- File permissions ---
-
-const OWNER: u32 = 1;
-const GROUP: u32 = 2;
-
-/// `SECURITY_DESCRIPTOR`: the owner and the permission lists. The absence of a list means that
-/// everything is allowed.
-#[repr(C)]
-struct Descriptor {
-    revision: u8,
-    fill: u8,
-    control: u16,
-    owner: *mut u8,
-    group: *mut u8,
-    audit: u64,
-    list: u64,
-    /// Not from Windows: where the owner and the group point.
-    sid: [u8; 12],
-}
-
-const LIST_PRESENT: u16 = 4;
-
-/// Returns the error code, and a block that is released with `LocalFree`.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetSecurityInfo(
-    _handle: u64,
-    _kind: u32,
-    wanted: u32,
-    owner: *mut *mut u8,
-    group: *mut *mut u8,
-    list: *mut u64,
-    audit: *mut u64,
-    descriptor: *mut u64,
-) -> u32 {
-    let block: *mut Descriptor = LocalAlloc(0, size_of::<Descriptor>()).cast();
-    if block.is_null() {
-        return error::NOT_ENOUGH_MEMORY;
-    }
-    unsafe {
-        let sid = (&raw mut (*block).sid).cast::<u8>();
-        let asked = |flag| {
-            if wanted & flag != 0 {
-                sid
-            } else {
-                ptr::null_mut()
-            }
-        };
-        block.write(Descriptor {
-            revision: 1,
-            fill: 0,
-            control: LIST_PRESENT,
-            owner: asked(OWNER),
-            group: asked(GROUP),
-            audit: 0,
-            list: 0,
-            sid: [0; 12],
-        });
-        sid.copy_from_nonoverlapping(EVERYONE.as_ptr(), EVERYONE.len());
-        for (target, value) in [(owner, (*block).owner), (group, (*block).group)] {
-            if !target.is_null() {
-                *target = value;
-            }
-        }
-        for (target, value) in [(list, 0), (audit, 0), (descriptor, block as u64)] {
-            if !target.is_null() {
-                *target = value;
-            }
-        }
-    }
-    0
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetNamedSecurityInfoW(
-    name: *const u16,
-    kind: u32,
-    wanted: u32,
-    owner: *mut *mut u8,
-    group: *mut *mut u8,
-    list: *mut u64,
-    audit: *mut u64,
-    descriptor: *mut u64,
-) -> u32 {
-    unsafe {
-        if GetFileAttributesW(name) == u32::MAX {
-            return crate::GetLastError();
-        }
-        GetSecurityInfo(0, kind, wanted, owner, group, list, audit, descriptor)
-    }
-}
-
-/// `GENERIC_MAPPING`: what read, write, execute and all mean.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn MapGenericMask(access: *mut u32, mapping: *const [u32; 4]) {
-    unsafe {
-        for (index, meaning) in (*mapping).iter().enumerate() {
-            let generic = 1 << (31 - index);
-            if *access & generic != 0 {
-                *access = *access & !generic | meaning;
-            }
-        }
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn AccessCheck(
-    _descriptor: u64,
-    _token: u64,
-    wanted: u32,
-    mapping: *const [u32; 4],
-    _privileges: u64,
-    _privileges_size: *mut u32,
-    granted: *mut u32,
-    result: *mut Bool,
-) -> Bool {
-    const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
-    unsafe {
-        *granted = match wanted & MAXIMUM_ALLOWED {
-            0 => wanted,
-            _ => (*mapping)[3],
-        };
-        *result = TRUE;
-    }
-    TRUE
-}
-
-/// `TRUSTEE` identified by a `SID`.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn BuildTrusteeWithSidW(trustee: *mut u64, sid: u64) {
-    // Another one, operation, form (zero: it is a `SID`), type and who.
-    unsafe { trustee.copy_from_nonoverlapping([0, 0, 0, sid].as_ptr(), 4) };
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetEffectiveRightsFromAclW(
-    _list: u64,
-    _trustee: u64,
-    rights: *mut u32,
-) -> u32 {
-    const FILE_ALL_ACCESS: u32 = 0x001F_01FF;
-    unsafe { *rights = FILE_ALL_ACCESS };
-    0
 }
 
 // --- Process credentials ---
@@ -430,10 +350,22 @@ pub fn token_of(level: u32) -> Result<crate::file::Handle, u32> {
 }
 
 /// The integrity level of some credentials.
-fn level_of(token: u64) -> Option<u32> {
+pub fn level_of(token: u64) -> Option<u32> {
     let mut level = 0;
     let at = &raw mut level as u64;
     (control(operation::GET_LEVEL, token, at, 0) != FALSE).then_some(level)
+}
+
+/// That of another program.
+pub fn level_of_process(process: u64) -> Result<u32, u32> {
+    const QUERY: u32 = 8;
+    let mut token = 0;
+    // SAFETY: the pointer is valid during the call.
+    if unsafe { OpenProcessToken(process, QUERY, &mut token) } == FALSE {
+        return Err(crate::GetLastError());
+    }
+    let token = crate::file::Handle(token);
+    level_of(token.0).ok_or(error::ACCESS_DENIED)
 }
 
 #[unsafe(no_mangle)]
@@ -492,11 +424,8 @@ pub unsafe extern "system" fn CheckTokenMembership(
         return FALSE;
     };
     let sid = unsafe { bytes(sid) };
-    let is_member = match sid {
-        // It is one of its groups, but only for being denied things.
-        ADMINISTRATORS => level >= integrity::HIGH,
-        sid => [EVERYONE, USER].contains(&sid),
-    };
+    // That of the administrators is one of its groups, but only for being denied things.
+    let is_member = access::is_member(level, sid, access::ALLOW);
     unsafe { *member = is_member as Bool };
     TRUE
 }
@@ -504,7 +433,7 @@ pub unsafe extern "system" fn CheckTokenMembership(
 /// `TOKEN_GROUPS`: how many, a pointer and some options for each one, and the identifiers behind.
 /// `at` is where it will end up.
 fn groups(at: u64, level: u32) -> Vec<u8> {
-    const GROUPS: [&[u8]; 2] = [EVERYONE, ADMINISTRATORS];
+    const GROUPS: [&[u8]; 5] = [EVERYONE, ADMINISTRATORS, USERS, INTERACTIVE, AUTHENTICATED];
     /// Mandatory, enabled by default and in use.
     const ENABLED: u64 = 7;
     const ONLY_FOR_DENYING: u64 = 0x10;
@@ -525,12 +454,7 @@ fn groups(at: u64, level: u32) -> Vec<u8> {
     data
 }
 
-/// `S-1-16-…`, the identifier of an integrity level.
-fn label(level: u32) -> [u8; 12] {
-    let mut sid = [1, 1, 0, 0, 0, 0, 0, 16, 0, 0, 0, 0];
-    sid[8..].copy_from_slice(&level.to_le_bytes());
-    sid
-}
+use comun::access::level_sid as label;
 
 /// `TOKEN_ELEVATION_TYPE`: the user is an administrator, and has some credentials with all the
 /// rights and others, which are those that programs have unless they ask, without them.
@@ -696,55 +620,13 @@ pub unsafe extern "system" fn ConvertSidToStringSidW(
     TRUE
 }
 
-/// Here permissions cannot be saved.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn SetFileSecurityW(
-    name: *const u16,
-    _what: u32,
-    _descriptor: u64,
-) -> Bool {
-    if unsafe { wide(name).is_empty() || GetFileAttributesW(name) == u32::MAX } {
-        return FALSE;
-    }
-    fail(error::NOT_SUPPORTED)
-}
-
-/// The same, with the error code as the result.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn SetNamedSecurityInfoW(
-    name: *const u16,
-    _kind: u32,
-    what: u32,
-    _owner: u64,
-    _group: u64,
-    _list: u64,
-    _audit: u64,
-) -> u32 {
-    unsafe { SetFileSecurityW(name, what, 0) };
-    crate::GetLastError()
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetSecurityDescriptorControl(
-    descriptor: *const u8,
-    control: *mut u16,
-    revision: *mut u32,
-) -> Bool {
-    let descriptor: *const Descriptor = descriptor.cast();
-    unsafe {
-        *control = (&raw const (*descriptor).control).read();
-        *revision = (&raw const (*descriptor).revision).read() as u32;
-    }
-    TRUE
-}
-
 /// Whoever is at the other end of the pipe is always the same user.
 #[unsafe(no_mangle)]
 pub extern "system" fn ImpersonateNamedPipeClient(_pipe: u64) -> Bool {
     TRUE
 }
 
-// A program can prepare permissions for what it creates, even if they are not going to be used.
+// --- Preparing descriptors ---
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn InitializeSecurityDescriptor(
@@ -764,98 +646,7 @@ pub unsafe extern "system" fn InitializeSecurityDescriptor(
     TRUE
 }
 
-/// Like `GetSecurityInfo`, in a single block given by the program: instead of pointers it has
-/// positions.
-pub unsafe fn describe(wanted: u32, target: *mut u8, size: u32, needed: *mut u32) -> Bool {
-    const SELF_RELATIVE: u16 = 0x8000;
-    const START: u32 = 20;
-    let asked = |flag| if wanted & flag != 0 { START } else { 0 };
-    let mut data = alloc::vec![1, 0];
-    data.extend((SELF_RELATIVE | LIST_PRESENT).to_le_bytes());
-    for position in [asked(OWNER), asked(GROUP), 0, 0] {
-        data.extend(position.to_le_bytes());
-    }
-    data.extend(EVERYONE);
-    unsafe {
-        *needed = size;
-        give(&data, target, needed)
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetFileSecurityW(
-    name: *const u16,
-    wanted: u32,
-    target: *mut u8,
-    size: u32,
-    needed: *mut u32,
-) -> Bool {
-    unsafe {
-        if GetFileAttributesW(name) == u32::MAX {
-            return FALSE;
-        }
-        describe(wanted, target, size, needed)
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetFileSecurityA(
-    name: *const u8,
-    wanted: u32,
-    target: *mut u8,
-    size: u32,
-    needed: *mut u32,
-) -> Bool {
-    unsafe {
-        let name = to_wide(name);
-        GetFileSecurityW(pointer(&name), wanted, target, size, needed)
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetKernelObjectSecurity(
-    _object: u64,
-    wanted: u32,
-    target: *mut u8,
-    size: u32,
-    needed: *mut u32,
-) -> Bool {
-    unsafe { describe(wanted, target, size, needed) }
-}
-
-// Those of everything else cannot be saved either.
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn SetFileSecurityA(
-    name: *const u8,
-    what: u32,
-    descriptor: u64,
-) -> Bool {
-    unsafe {
-        let name = to_wide(name);
-        SetFileSecurityW(pointer(&name), what, descriptor)
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn SetKernelObjectSecurity(_object: u64, _what: u32, _descriptor: u64) -> Bool {
-    fail(error::NOT_SUPPORTED)
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn SetSecurityInfo(
-    _object: u64,
-    _kind: u32,
-    _what: u32,
-    _owner: u64,
-    _group: u64,
-    _list: u64,
-    _audit: u64,
-) -> u32 {
-    error::NOT_SUPPORTED
-}
-
-/// It would join some permissions into a descriptor, which could not be saved either.
+/// It would join some permissions into a descriptor.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn BuildSecurityDescriptorW(
     _owner: u64,

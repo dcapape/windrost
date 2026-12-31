@@ -34,6 +34,9 @@ your computer, see [Getting started](../README.md#getting-started).
 | `syscall.rs`, `syscall/`, `object.rs`, `port.rs` | System calls, objects and completion ports |
 | `information.rs` | What programs can find out about other processes |
 | `section.rs` | Memory shared between programs |
+| `shared_page.rs` | The page with the time and the version that all programs see (`KUSER_SHARED_DATA`) |
+| `driver/` | The drivers of Windows: what they find in `ntoskrnl.exe` (`exports.rs`), their devices and requests (`io.rs`), waits, timers and DPC (`dispatcher.rs`), memory, and loading them (`image.rs`). What they share with it is in `layout.rs`, as `wdm.h` has it |
+| `helper.rs`, `redirector.rs` | What the kernel asks of a program because it does not know how to do it: the folders of other computers, of `lanman.exe`, and the registry, for the drivers, of `services.exe` |
 | `job.rs` | Job objects: groups of processes and their limits |
 | `pipe.rs`, `pipe/` | Anonymous and named pipes |
 | `window.rs`, `desktop.rs`, `input.rs`, `keyboard.rs` | Windows, screen composition, keyboard and mouse |
@@ -64,10 +67,16 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | `uac/` | `consent.exe`, which asks whether a program can have the rights of an administrator, and `UserAccountControlSettings.exe`. The programs ask it through `usuario/kernel32/src/elevation.rs`, and the kernel says who is asking |
 | `ntfind/` | The `find` of DOS, by Microsoft. Only `main.rs` is ours: do not change the rest |
 | `curl/`, `tar/` | `curl.exe`, which is the program of `rsurl` with another name (`build.rs`), and `tar.exe` |
+| `unix/` | `unix.exe`: `awk`, `gzip`, `less`, `patch` and the other Unix commands that `coreutils` does not have. It also builds for Linux, to compare them with the real ones. The list of launchers is in `usuario/gestor/src/shortcut.rs` |
 | `sevenzip/` | A library that reads and writes `.7z` files, for the manager and `tar.exe` |
 | `consola/` | Console window |
 | `regedit/` | Registry editor |
 | `firewall/` | Rules of the firewall, that of windrost (`mios.rs`) or that of Windows (`windows.rs`). It shares `native.rs` and `form.rs` with `regedit/` |
+| `mmc/` | `mmc.exe`, the windows that `services.msc` and `taskschd.msc` open. It shares files with `regedit/` and `firewall/` |
+| `services/` | `services.exe`, the service manager, the task scheduler and the event log. It also locks the session (`session.rs`) and has the drivers loaded (`drivers.rs`). What the programs ask it is in `usuario/kernel32/src/services.rs`, and what is said between them, in `comun/src/service.rs` |
+| `taskschd/`, `mstask/` | The objects with which programs make tasks, those of now and those of before Windows Vista |
+| `wevtapi/` | The event log, for the programs |
+| `lanman/` | `lanman.exe`, the shared folders: the client and the server of SMB, each one in its service |
 | `explorer/` | File window |
 | `player/` | Plays `.wav` files |
 | `msiexec/` | `.msi` installer |
@@ -90,6 +99,7 @@ Other folders:
 | `usb/` | Where each USB device is plugged in, and how the hubs are used, without any controller. The kernel uses it, and so do its tests, with made-up hubs: `cargo test -p usb`. VirtualBox has no hubs, so what the controller is told is tested on GitHub, with those of QEMU (`.github/boot.py --hubs`) |
 | `programas/`, `ejemplos/` | Test programs. Those in `ejemplos/` are linked like any Rust program. `ejemplos/videos/` has the clips of `video.exe`, made with FFmpeg |
 | `cortes/` | Simulates power cuts on a disk in memory, using the kernel's file system code. With `--save FILE` it leaves an NTFS image for another system to check, and with `--read FILE [NEW]` it reads one, and changes it into `NEW` |
+| `terceros/` | Our changes to `brush`, which is `bash`, and to Grit, which is `git`, with the versions that they are for. `cargo xtask components prepare` downloads their code, applies them and builds it: see its [README](../terceros/README.md) |
 | `xtask/` | Generates the ISO, controls VirtualBox, runs the tests and manages components |
 
 `vm/`, `target/` and `third_party/` are generated and are not in the repository.
@@ -133,8 +143,17 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `types`, `model`, `jobs` | Type libraries, text object model and job objects |
 | `registry`, `reg`, `regedit` | Registry, only inside windrost |
 | `windows-commands` | The Windows commands that are programs, called from `cmd`. Some write in the registry, so it is not compared with Windows |
+| `tab-key` | The Tab key in `cmd`, which completes the names of the files |
 | `saved-keys` | The guardian of the private keys: who can use them, its questions, answered with the keyboard, and what the other programs cannot touch |
 | `signed-messages` | Messages that are signed and encrypted, and certificates made by windrost |
+| `services`, `services-restart`, `services-window` | The services, also after restarting, and their window |
+| `drivers`, `drivers-restart` | A driver of Windows, `ejemplos/test_driver`: loading it, what a program asks of it and what it finds out about the kernel on its own |
+| `tasks`, `tasks-restart`, `tasks-window`, `old-tasks` | Scheduled tasks, with `schtasks`, with their objects, also those of `mstask.dll`, and with their window |
+| `event-log` | The event log, with `advapi32`, `wevtapi` and its commands |
+| `session` | Locking and unlocking the session, and who is told |
+| `permissions`, `permissions-restart` | The permissions of the files, with `icacls`, `takeown` and `advapi32` |
+| `object-permissions`, `key-permissions-window` | Those of the registry keys and of the tasks, and the window of `regedit` |
+| `network-folders` | Shared folders: the computer uses its own |
 | `firewall` | Rules of the firewall with `netsh` and with its window, only inside windrost |
 | `virtualbox-window`, `shared-clipboard`, `power-button` | What is done from the window of VirtualBox. The clipboard is one for the test, not yours |
 | `shared-folders` | The folders that VirtualBox shares, made for the test, as drives |
@@ -238,7 +257,7 @@ hand. The tests fail if it is out of date.
 | Command | What it does |
 |---|---|
 | `cargo xtask components` | Regenerate the inventory |
-| `cargo xtask components prepare` | Download the required versions, and build the desktop and the settings window |
+| `cargo xtask components prepare` | Download the required versions, and build the desktop, the settings window, `bash` and `git`. The first time, `git` takes several minutes |
 | `cargo xtask components news` | List components with a new version |
 | `cargo xtask components update rustls` | Update one and run all the tests |
 | `cargo xtask components update` | Update all those that do not break compatibility |

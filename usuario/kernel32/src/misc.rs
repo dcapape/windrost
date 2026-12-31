@@ -54,15 +54,8 @@ absent! {
         CreateProcessWithLogonW LogonUserExW
         AddConsoleAliasW SetVolumeMountPointW DeleteVolumeMountPointW
     }
-    // The address of a trace consumer or of an event log.
-    error::NOT_SUPPORTED => u64 { OpenEventLogW OpenEventLogA OpenBackupEventLogW }
     // WTSQueryUserToken needs to be a system service.
     1314 => Bool { WTSQueryUserToken }
-    error::INVALID_HANDLE => Bool {
-        CloseEventLog ReadEventLogW ReadEventLogA GetNumberOfEventLogRecords
-        GetOldestEventLogRecord ClearEventLogW EnumDependentServicesW EnumDependentServicesA
-        ChangeServiceConfig2A StartServiceA LockServiceDatabase UnlockServiceDatabase
-    }
     // There is no shutdown to cancel.
     1116 => Bool { AbortSystemShutdownA }
     error::FILE_NOT_FOUND => u32 { GetConsoleAliasW GetConsoleAliasesW }
@@ -71,7 +64,7 @@ absent! {
 answers! {
     error::NOT_SUPPORTED => {
         PerfStartProviderEx PerfStopProvider PerfSetCounterSetInfo PerfSetCounterRefValue
-        NotifyServiceStatusChangeW EnableTrace EnableTraceEx StopTraceW FlushTraceW QueryTraceW
+        EnableTrace EnableTraceEx StopTraceW FlushTraceW QueryTraceW
         // Tapes: ERROR_NOT_SUPPORTED is what a disk says.
         CreateTapePartition EraseTape GetTapeParameters GetTapePosition GetTapeStatus
         PrepareTape SetTapeParameters SetTapePosition WriteTapemark
@@ -1201,13 +1194,13 @@ pub extern "system" fn WTSOpenServerA(_name: *const u8) -> u64 {
 pub extern "system" fn WTSCloseServer(_server: u64) {}
 
 #[unsafe(no_mangle)]
-pub extern "system" fn WTSRegisterSessionNotificationEx(_: u64, _window: u64, _: u32) -> Bool {
-    TRUE
+pub extern "system" fn WTSRegisterSessionNotificationEx(_: u64, window: u64, how: u32) -> Bool {
+    crate::sessions::WTSRegisterSessionNotification(window, how)
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn WTSUnRegisterSessionNotificationEx(_server: u64, _window: u64) -> Bool {
-    TRUE
+pub extern "system" fn WTSUnRegisterSessionNotificationEx(_server: u64, window: u64) -> Bool {
+    crate::sessions::WTSUnRegisterSessionNotification(window)
 }
 
 /// Data that is text is converted to the encoding of the functions ending in `A`.

@@ -14,6 +14,7 @@ mod install;
 mod journal;
 mod link;
 mod package;
+mod service;
 mod state;
 mod window;
 

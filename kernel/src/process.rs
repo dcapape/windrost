@@ -9,6 +9,7 @@ use crate::object::HandleTable;
 use crate::pe::Image;
 use crate::scheduler::{self, UserEntry, WaitFor};
 use crate::security::Token;
+use crate::shared_page;
 use crate::sync::{Mutex, SpinLock};
 use crate::time;
 use crate::wait::Mutant;
@@ -736,6 +737,7 @@ pub fn exit_thread() -> ! {
         let mutants = core::mem::take(&mut *thread.mutants.lock());
         mutants.iter().for_each(|mutant| mutant.abandon());
         crate::window::thread_ended(&thread);
+        crate::driver::thread_ended(&thread);
         if process.is_finished() {
             thread.doom(process.exit_status());
         } else {
@@ -963,7 +965,7 @@ fn choose_console(new: &mut Creation) -> Option<Shared> {
 /// As in NT, the kernel only maps the program and `ntdll`; the latter loads the rest.
 pub fn create(mut new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Status> {
     let load = |path: &str| {
-        let (file, _) = fs::open(&alloc::format!(r"\??\{path}"), &OpenOptions::read_only())?;
+        let (file, _) = fs::open(&alloc::format!(r"\??\{path}"), &OpenOptions::to_run())?;
         Image::open(&file)
     };
     let program = load(new.path)?;
@@ -982,6 +984,7 @@ pub fn create(mut new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Stat
     };
 
     let mut space = AddressSpace::new(program.scatter)?;
+    shared_page::attach(&mut space)?;
     let program = program.map(&mut space)?;
     let library = library.map(&mut space)?;
     let (stack, stack_top) = space.reserve_stack(stack_size)?;

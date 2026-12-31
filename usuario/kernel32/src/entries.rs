@@ -1,6 +1,6 @@
 //! Permissions seen in other ways: as a list of who can do what (`EXPLICIT_ACCESS`), in a single
 //! block or with pointers, and written as text. It is what a program uses to prepare and show
-//! permissions; windrost does not apply them to anything.
+//! permissions. Those of files are applied: see `permissions.rs`.
 
 use crate::acl::{Part, SELF_RELATIVE, control, is_descriptor, list_size, part};
 use crate::descriptor;
@@ -62,14 +62,20 @@ const IS_NAME: u32 = 1;
 
 /// The identifier of who it refers to, which may come as a name.
 unsafe fn trustee(access: &Access, narrow: bool) -> Result<Vec<u8>> {
+    // SAFETY: the caller guarantees it.
+    unsafe { who(&access.trustee, narrow) }
+}
+
+/// The same with its `TRUSTEE`.
+pub unsafe fn who(trustee: &[u64; 4], narrow: bool) -> Result<Vec<u8>> {
     const LARGEST: usize = 68;
     // SAFETY: the caller guarantees it.
     unsafe {
-        let who = access.trustee[3];
+        let who = trustee[3];
         if who == 0 {
             return Err(error::INVALID_PARAMETER);
         }
-        match (access.trustee[1] >> 32) as u32 {
+        match (trustee[1] >> 32) as u32 {
             IS_SID if IsValidSid(who as *const u8) != 0 => {
                 let sid = who as *const u8;
                 Ok(slice::from_raw_parts(sid, GetLengthSid(sid) as usize).to_vec())
@@ -292,9 +298,9 @@ pub extern "system" fn AddConditionalAce(
 
 /// Owner, group, audit and list, in the order in which Windows stores them, and the options.
 #[derive(Clone, Default)]
-struct Whole {
-    control: u16,
-    parts: [Option<Vec<u8>>; 4],
+pub struct Whole {
+    pub control: u16,
+    pub parts: [Option<Vec<u8>>; 4],
 }
 
 const PARTS: [Part; 4] = [Part::Owner, Part::Group, Part::Audit, Part::List];
@@ -305,7 +311,7 @@ const START: usize = 20;
 const ABSOLUTE: usize = 40;
 
 impl Whole {
-    unsafe fn read(descriptor: *const u8) -> Option<Self> {
+    pub unsafe fn read(descriptor: *const u8) -> Option<Self> {
         // SAFETY: the caller guarantees it.
         unsafe {
             if !is_descriptor(descriptor) {
@@ -328,7 +334,7 @@ impl Whole {
     }
 
     /// Only what is requested.
-    fn keep(mut self, wanted: u32) -> Self {
+    pub fn keep(mut self, wanted: u32) -> Self {
         for at in 0..PARTS.len() {
             if wanted & WANTED[at] == 0 {
                 self.parts[at] = None;
@@ -339,7 +345,7 @@ impl Whole {
     }
 
     /// In a single block.
-    fn bytes(&self) -> Vec<u8> {
+    pub fn bytes(&self) -> Vec<u8> {
         let (mut positions, mut body) = ([0; 4], Vec::<u8>::new());
         // The lists go first, as Windows leaves them.
         for at in [2, 3, 0, 1] {

@@ -353,8 +353,9 @@ unsafe fn missing() {
     unsafe {
         let name = wide("completas");
         let log = RegisterEventSourceW(null(), name.as_ptr());
-        check("registro de sucesos", (log, done(0)), (0, Err(1722)));
-        check("que no se cierra", done(DeregisterEventSource(log)), Err(6));
+        check("registro de sucesos", log != 0, true);
+        check("que se cierra", done(DeregisterEventSource(log)), Ok(()));
+        check("una vez", done(DeregisterEventSource(log)), Err(6));
         let (mut provider, mut key, mut kind, mut size) = (0, 0, 0, 0);
         CryptAcquireContextW(&mut provider, null(), null(), 24, 0xF000_0000);
         check(

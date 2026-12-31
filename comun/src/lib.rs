@@ -2,10 +2,12 @@
 
 #![no_std]
 
+pub mod access;
 // The kernel uses the ones from its own target.
 #[cfg(windows)]
 pub mod crt;
 pub mod date;
+pub mod driver;
 pub mod firewall;
 pub mod font;
 pub mod holes;
@@ -17,7 +19,10 @@ pub mod mouse;
 pub mod nation;
 pub mod nt;
 pub mod random;
+pub mod redirector;
+pub mod service;
 pub mod sort;
+pub mod unwind;
 #[cfg(windows)]
 pub mod user;
 pub mod utf7;

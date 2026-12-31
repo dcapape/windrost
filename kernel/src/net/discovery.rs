@@ -240,6 +240,12 @@ impl Discovery {
         }
     }
 
+    /// Whether an address is still being checked, or a router may still answer.
+    pub fn is_asking(&self) -> bool {
+        let has_router = self.gateway.is_some() || ticks() >= self.patience;
+        !self.has_started || !has_router || !self.own.iter().all(Own::is_ready)
+    }
+
     pub fn largest(&self, to: Ipv6Addr) -> usize {
         let path = self.paths.iter().find(|path| path.0 == to);
         path.map_or(self.largest, |path| path.1.min(self.largest))

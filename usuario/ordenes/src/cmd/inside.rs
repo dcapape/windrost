@@ -7,10 +7,11 @@ use crate::parse::{self, Node, is_separator};
 use crate::{
     Shell, arithmetic, assoc, complain, launch, links, open_with_its_program, put, split_name,
 };
+use ordenes::line::{explain, function};
 use ordenes::words::variable;
 use ordenes::{folders, report, say};
 use std::io::{self, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::{env, ptr};
 
 const BAD_SYNTAX: &str = "La sintaxis del comando no es correcta.";
@@ -54,9 +55,9 @@ unsafe extern "system" {
 
 #[repr(C)]
 #[derive(Default)]
-struct ScreenInfo {
-    size: [u16; 2],
-    cursor: [u16; 2],
+pub struct ScreenInfo {
+    pub size: [u16; 2],
+    pub cursor: [u16; 2],
     attributes: u16,
     window: [u16; 4],
     largest: [u16; 2],
@@ -184,8 +185,97 @@ pub fn real_case(path: &str) -> String {
 }
 
 /// Changes folder. With `drive`, also if it is on another disk.
+/// What `popd` goes back to, and the letter that `pushd` had given.
+pub struct Pushed {
+    before: PathBuf,
+    drive: Option<String>,
+}
+
+/// `\\server\share`, and what goes after it.
+fn split_remote(path: &str) -> Option<(&str, &str)> {
+    let names = path.strip_prefix(r"\\")?;
+    // These are other things: `\\?\` and `\\.\`.
+    if names.starts_with(['?', '.']) {
+        return None;
+    }
+    let share = names.find('\\')? + 1;
+    let end = names[share..]
+        .find('\\')
+        .map_or(names.len(), |at| share + at);
+    let (remote, rest) = path.split_at(2 + end);
+    Some((remote, rest.trim_start_matches('\\')))
+}
+
+/// Gives a folder of another computer the last letter that is free.
+fn connect(remote: &str) -> Result<String, String> {
+    const DISK: u32 = 1;
+    const REDIRECT: u32 = 0x80;
+    type Use = unsafe extern "system" fn(
+        usize,
+        *const Resource,
+        *const u16,
+        *const u16,
+        u32,
+        *mut u16,
+        *mut u32,
+        *mut u32,
+    ) -> u32;
+    #[repr(C)]
+    struct Resource {
+        numbers: [u32; 4],
+        texts: [*const u16; 4],
+    }
+    let none = std::ptr::null();
+    let name = wide(remote);
+    let resource = Resource {
+        numbers: [0, DISK, 0, 0],
+        texts: [none, name.as_ptr(), none, none],
+    };
+    let mut drive = [0u16; 8];
+    let (mut size, mut result) = (drive.len() as u32, 0);
+    let connect = function(c"mpr.dll", c"WNetUseConnectionW").ok_or(NO_PATH)?;
+    // SAFETY: it is of that type, and the pointers are valid during the call.
+    let error = unsafe {
+        let connect: Use = std::mem::transmute(connect);
+        let target = drive.as_mut_ptr();
+        connect(
+            0,
+            &resource,
+            none,
+            none,
+            REDIRECT,
+            target,
+            &mut size,
+            &mut result,
+        )
+    };
+    match error {
+        0 => {
+            let end = drive.iter().position(|&unit| unit == 0);
+            Ok(String::from_utf16_lossy(
+                &drive[..end.unwrap_or(drive.len())],
+            ))
+        }
+        error => Err(explain(&io::Error::from_raw_os_error(error as i32))),
+    }
+}
+
+fn disconnect(drive: &str) {
+    type Cancel = unsafe extern "system" fn(*const u16, u32, i32) -> u32;
+    if let Some(cancel) = function(c"mpr.dll", c"WNetCancelConnection2W") {
+        let drive = wide(drive);
+        // SAFETY: it is of that type, and the name ends in a null.
+        unsafe {
+            std::mem::transmute::<*const std::ffi::c_void, Cancel>(cancel)(drive.as_ptr(), 0, 1)
+        };
+    }
+}
+
 fn enter(path: &str, drive: bool) -> Result<(), &'static str> {
     let path = path.replace('/', "\\");
+    if path.starts_with(r"\\") {
+        return Err("CMD no admite las rutas UNC como directorio actual. Use pushd.");
+    }
     let current = current_folder();
     let other = path.get(1..2) == Some(":")
         && !path[..1].eq_ignore_ascii_case(current.get(..1).unwrap_or_default());
@@ -307,7 +397,10 @@ impl Shell {
                 let Some(folder) = self.folders.pop() else {
                     return 1;
                 };
-                let done = env::set_current_dir(folder).is_ok();
+                let done = env::set_current_dir(folder.before).is_ok();
+                if let Some(drive) = folder.drive {
+                    disconnect(&drive);
+                }
                 return self.set(!done as i32);
             }
             "exit" => return self.exit(trimmed),
@@ -449,15 +542,32 @@ impl Shell {
     fn push_folder(&mut self, path: &str) -> i32 {
         if path.is_empty() {
             for folder in self.folders.iter().rev() {
-                say!("{}", folder.display());
+                say!("{}", folder.before.display());
             }
             return self.set(0);
         }
         let before = env::current_dir().unwrap_or_default();
-        let done = enter(&path.replace('"', ""), true);
-        match done {
-            Ok(()) => self.folders.push(before),
-            Err(error) => complain(error),
+        let path = path.replace('"', "").replace('/', "\\");
+        // It cannot be in a folder of another computer if it has no letter: it gives it one.
+        let (path, drive) = match split_remote(&path) {
+            Some((remote, rest)) => match connect(remote) {
+                Ok(drive) => (format!("{drive}\\{rest}"), Some(drive)),
+                Err(error) => {
+                    complain(&error);
+                    return self.set(1);
+                }
+            },
+            None => (path, None),
+        };
+        let done = enter(&path, true);
+        match (&done, drive) {
+            (Ok(()), drive) => self.folders.push(Pushed { before, drive }),
+            (Err(error), drive) => {
+                complain(error);
+                if let Some(drive) = drive {
+                    disconnect(&drive);
+                }
+            }
         }
         self.set(done.is_err() as i32)
     }

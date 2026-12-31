@@ -27,6 +27,8 @@ pub enum Item {
     Value(u32, String, String),
     /// Part of an environment variable: key, name and what has been added to it.
     Part(String, String, String),
+    /// What is done with a service: see `service.rs`.
+    Service(String, i32),
 }
 
 /// What is known about a product and everything it has put in place, in order.
@@ -56,6 +58,7 @@ fn list(item: &Item) -> Vec<String> {
         Item::Tree(view, key) => texts(&["rama", &view.to_string(), key]),
         Item::Value(view, key, name) => texts(&["valor", &view.to_string(), key, name]),
         Item::Part(key, name, part) => texts(&["variable", key, name, part]),
+        Item::Service(name, events) => texts(&["servicio", name, &events.to_string()]),
     }
 }
 
@@ -147,6 +150,9 @@ impl Journal {
                 ["rama", number, key] => Item::Tree(view(number), key.into()),
                 ["valor", number, key, name] => Item::Value(view(number), key.into(), name.into()),
                 ["variable", key, name, part] => Item::Part(key.into(), name.into(), part.into()),
+                ["servicio", name, events] => {
+                    Item::Service(name.into(), events.parse().unwrap_or(0))
+                }
                 _ => continue,
             };
             journal.items.push(item);
@@ -222,6 +228,7 @@ impl Journal {
                     }
                 }
                 Item::Part(key, name, part) => remove_part(key, name, part),
+                Item::Service(name, events) => crate::service::undo(name, *events),
             }
         }
         left
