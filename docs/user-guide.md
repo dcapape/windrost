@@ -384,7 +384,7 @@ msiexec                                 list installed products
 ## Settings
 
 `configuracion` opens the settings window. Changes are applied as soon as you choose
-something, except the addresses and the proxy, which have a **Guardar** button:
+something, except the addresses, the proxy and the page file, which have a **Guardar** button:
 
 | Page | What it has |
 |---|---|
@@ -408,6 +408,7 @@ something, except the addresses and the proxy, which have a **Guardar** button:
 | `configuracion distribuciones` | The keyboard layouts you type with, and which one goes first |
 | `configuracion accesibilidad` | Sticky keys, filter keys and a sound for the lock keys |
 | `configuracion ratón` | Speed of the pointer, main button, lines of the wheel and time of the double click. With a touchpad, also its own speed |
+| `configuracion sistema` | The memory, and the [page file](#page-file): its size, or having none |
 | `configuracion acerca` | Version, processor, memory and disk. **Copiar** copies them as text |
 
 The Windows names, such as `configuracion ms-settings:about`, are also valid.
@@ -525,7 +526,7 @@ the screen, no program can answer it, cover it or see what is typed.
 
 - `gestor` and `msiexec` ask when they install, update or remove something for the whole computer. What
   a package installs only for you, and what Rustyard installs, does not need it.
-- Settings asks when saving the addresses of the network or changing the Internet time. The time zone does
+- Settings asks when saving the addresses of the network or the page file, or changing the Internet time. The time zone does
   not need it.
 - `netsh`, `route`, `ipconfig /renew` and `w32tm` say that they need it, and `reg` and `setx /m` that access
   is denied. Put `sudo` in front.
@@ -654,6 +655,17 @@ they were:
 
 The journal is stored in the gap before the partition, so other systems see a normal FAT32 disk.
 mi-os does not use a journal on disks that it did not prepare.
+
+### Page file
+
+What does not fit in the memory goes to `C:\pagefile.sys`, as on Windows. It is hidden, and no program can open
+it. `configuracion sistema` shows how large it is and how much of it is in use, and changes it:
+
+- **Administrado por el sistema**, as it comes: it grows when it is needed.
+- **Personalizado**: a size to start with and the one it can reach, from 16 to 4095 MB.
+- **Sin archivo de paginación**: the file is deleted, and when the memory runs out, programs fail or close.
+
+It needs [the rights of an administrator](#user-account-control), and is applied on restarting.
 
 ## Time zone
 

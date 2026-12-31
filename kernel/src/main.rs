@@ -245,7 +245,7 @@ fn start_page_file() {
     if limine::has(limine::IN_MEMORY) || fs::flush().is_err() {
         return;
     }
-    if is_installed(SESSION) && process::run(SESSION, "", false).is_ok() {
+    if is_installed(SESSION) && process::run(SESSION, "", false, integrity::HIGH).is_ok() {
         return;
     }
     if let Err(error) = memory::swap::create(r"\??\C:\pagefile.sys", 0, 0) {

@@ -240,6 +240,7 @@ const PROGRAMS: [(&str, &str); 154] = [
     ("settings_network.exe", TESTS),
     ("settings_keyboard.exe", TESTS),
     ("settings_mouse.exe", TESTS),
+    ("settings_memory.exe", TESTS),
     ("settings_language.exe", TESTS),
     ("settings_taskbar.exe", TESTS),
     ("clock_after_pause.exe", TESTS),
@@ -375,6 +376,7 @@ const SETTINGS_SOUND: &str = "settings-sound";
 const SETTINGS_DISPLAY: &str = "settings-display";
 const SETTINGS_KEYBOARD: &str = "settings-keyboard";
 const SETTINGS_MOUSE: &str = "settings-mouse";
+const SETTINGS_MEMORY: &str = "settings-memory";
 const SETTINGS_LANGUAGE: &str = "settings-language";
 const TASKBAR_KEYBOARD: &str = "taskbar-keyboard";
 /// The icon of Bluetooth in the taskbar.
@@ -670,7 +672,7 @@ fn sound_folder(folder: &Path, name: &str) -> PathBuf {
 const STRESS: [&str; 2] = ["bios-stress", "efi-stress"];
 
 /// Tests in which mi-os restarts and then shuts itself down.
-const SHUTDOWN: [&str; 13] = [
+const SHUTDOWN: [&str; 14] = [
     OLD_DISK,
     "bios-shutdown",
     "efi-shutdown",
@@ -681,6 +683,7 @@ const SHUTDOWN: [&str; 13] = [
     SETTINGS_DISPLAY,
     SETTINGS_KEYBOARD,
     SETTINGS_MOUSE,
+    SETTINGS_MEMORY,
     SETTINGS_LANGUAGE,
     POWER_BUTTON,
     BLUETOOTH,
@@ -4688,6 +4691,26 @@ const SCENARIOS: [Scenario; 140] = [
             "Apagando.",
         ],
     },
+    // The page file, which is applied on restarting.
+    Scenario {
+        name: SETTINGS_MEMORY,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\settings_memory.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            r#"tamaños ["", ""], se pueden cambiar: false"#,
+            r"personalizado: true C:\pagefile.sys 100 300",
+            r#"arranque 1: C:\pagefile.sys, 100 MB, 0 MB en uso; tamaños ["100", "300"], se pueden cambiar: true"#,
+            "ninguno: true «»",
+            r#"arranque 2: No hay; tamaños ["", ""], se pueden cambiar: false"#,
+            "existe: false",
+            r"automático: true ?:\pagefile.sys",
+            r"arranque 3: C:\pagefile.sys, ",
+            "Apagando.",
+        ],
+    },
     // The options of the taskbar, that it follows at once.
     Scenario {
         name: SETTINGS_TASKBAR,
@@ -5247,6 +5270,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         SETTINGS_DISPLAY,
         SETTINGS_KEYBOARD,
         SETTINGS_MOUSE,
+        SETTINGS_MEMORY,
         SETTINGS_LANGUAGE,
         TASKBAR_KEYBOARD,
         TASKBAR_BLUETOOTH,

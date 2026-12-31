@@ -555,6 +555,9 @@ The [README](../README.md#application-compatibility) has the summary of results.
   memory or a quarter of what is free on the disk. What it holds stays on the disk after powering off,
   unencrypted, until the next start. Memory shared between programs, that of executables and the kernel's
   do not go there, and with `C:` in memory there is no page file.
+  Its size is chosen [in Settings](user-guide.md#page-file) or in `PagingFiles`, in the registry, as on Windows, and
+  `EnumPageFiles` says how it is. Unlike there, it can only be on `C:`, there is only one, it reaches 4095 MB at
+  most, because of FAT32, and it does not keep what was in memory when the system fails.
 - mi-os keeps using Limine's page tables and does not reclaim their memory.
 
 **Disk and files**
