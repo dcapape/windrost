@@ -223,7 +223,7 @@ answers! {
         NtAlpcImpersonateClientOfPort NtAlpcSendWaitReceivePort
         NtQueryWnfStateData NtUpdateWnfStateData
         RtlSubscribeWnfStateChangeNotification
-        RtlUnsubscribeWnfStateChangeNotification RtlQueryProcessDebugInformation
+        RtlUnsubscribeWnfStateChangeNotification
         NtSetLdtEntries NtCreatePort NtCreateLowBoxToken
 
         NtManagePartition
@@ -258,16 +258,6 @@ pub extern "system" fn RtlGetCurrentTransaction() -> u64 {
 #[unsafe(no_mangle)]
 pub extern "system" fn RtlSetCurrentTransaction(_transaction: u64) -> u8 {
     1
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn RtlCreateQueryDebugBuffer(_size: u32, _shared: u8) -> u64 {
-    0
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn RtlDestroyQueryDebugBuffer(_buffer: u64) -> Status {
-    Status::SUCCESS
 }
 
 /// Usage data for Microsoft, which is not collected here.

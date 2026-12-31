@@ -491,3 +491,56 @@ pub fn threads() {
         check!(end_of(&started), CHILD);
     }
 }
+
+/// The modules and the heaps of a program, this one or another.
+fn inspect(process: u32) {
+    const MODULES: u32 = 1;
+    const HEAPS: u32 = 4;
+    const BLOCKS: u32 = 0x10;
+    let buffer = call!(RtlCreateQueryDebugBuffer, 0, 0);
+    check!(buffer != 0, true);
+    let flags = MODULES | HEAPS | BLOCKS;
+    check!(
+        number!(RtlQueryProcessDebugInformation, process, flags, buffer),
+        0
+    );
+    let word = |place: u64| {
+        // SAFETY: they are inside of the buffer.
+        unsafe { (place as *const u64).read_unaligned() }
+    };
+    let (modules, heaps) = (word(buffer + 0x60), word(buffer + 0x70));
+    check!(word(modules) as u32 >= 3, true);
+    // The path of the first one: where its name starts, and the name.
+    let entry = modules + 8;
+    let name = entry + 0x28 + (word(entry + 0x20) >> 48);
+    check!(&word(name).to_le_bytes(), b"nativas.");
+    check!(word(heaps) >= 1, true);
+    let heap = heaps + 8;
+    let (allocated, committed) = (word(heap + 0x10), word(heap + 0x18));
+    check!(allocated > 0 && allocated <= committed, true);
+    let (count, blocks) = (word(heap + 0x20) >> 32, word(heap + 0x50));
+    let mut busy = 0;
+    for at in 0..count {
+        let block = blocks + at * 0x20;
+        if word(block + 8) & 1 != 0 {
+            busy += word(block);
+        }
+    }
+    check!(count > 1 && busy > 0, true);
+    check!(number!(RtlDestroyQueryDebugBuffer, buffer), 0);
+}
+
+pub fn inspection() {
+    unsafe extern "system" {
+        fn GetCurrentProcessId() -> u32;
+    }
+    // SAFETY: it has no requirements.
+    inspect(unsafe { GetCurrentProcessId() });
+    let started = start("espera", 0);
+    // SAFETY: likewise.
+    unsafe { Sleep(200) };
+    inspect(started.process_id);
+    // SAFETY: the handle is that of `start`.
+    unsafe { TerminateProcess(started.process, 3) };
+    check!(end_of(&started), 3);
+}

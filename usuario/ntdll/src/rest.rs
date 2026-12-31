@@ -1520,8 +1520,6 @@ answers! {
         RtlClosePropertySet RtlCreatePropertySet RtlEnumerateProperties RtlFlushPropertySet
         RtlQueryProperties RtlQueryPropertyNames RtlQueryPropertySet
         RtlSetProperties RtlSetPropertyClassId RtlSetPropertyNames RtlSetPropertySetClassId
-        RtlQueryProcessBackTraceInformation RtlQueryProcessHeapInformation
-        RtlQueryProcessLockInformation
         RtlQueueApcWow64Thread
 
         RtlWow64GetCpuAreaInfo RtlWow64GetCurrentCpuArea RtlWow64GetThreadContext

@@ -25,6 +25,7 @@ mod file;
 mod heap;
 mod hives;
 mod image;
+mod inspection;
 mod keys;
 mod links;
 mod loader;

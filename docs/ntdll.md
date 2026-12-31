@@ -35,7 +35,6 @@ Each `Nt` function also has its `Zw` name, which is the same function and is not
 | `NtSetThreadExecutionState` | It does not keep the computer awake |
 | `RtlZombifyActivationContext` | The context stays as it was |
 | `RtlSetCurrentTransaction` | There are no transactions: nothing is part of one |
-| `RtlDestroyQueryDebugBuffer` | There is never one to destroy |
 | `TpSetPoolMinThreads` | The threads are created when they are needed |
 | `WinSqmStartSession`, `WinSqmEndSession`, `WinSqmIncrementDWORD`, `WinSqmSetIfMaxDWORD`, `WinSqmSetDWORD`, `WinSqmIsOptedIn` | Usage data for Microsoft: it is not collected |
 
@@ -54,13 +53,6 @@ Windows uses these ports inside. windrost has neither the ports nor the `csrss` 
   `CsrIdentifyAlertableThread`, `CsrNewThread` and `CsrSetPriorityClass`.
 - Name not found, because no port has that name: `NtConnectPort`, `NtSecureConnectPort` and
   `NtAlpcConnectPort`.
-
-### Debuggers
-
-All of them are not supported.
-
-- `RtlQueryProcessDebugInformation`, `RtlQueryProcessBackTraceInformation`,
-  `RtlQueryProcessHeapInformation`, `RtlQueryProcessLockInformation`.
 
 ### Transactions
 
@@ -88,9 +80,6 @@ Neither files nor the registry have them. All of them are not supported.
 ### Privileges and security
 
 - Not supported: `NtCreateLowBoxToken`.
-
-### Kernel objects
-
 
 ### Processes and threads
 
@@ -162,7 +151,7 @@ Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumeratePrope
 |---|---|
 | `CsrAllocateCaptureBuffer`, `CsrAllocateCapturePointer`, `CsrAllocateMessagePointer`, `CsrCaptureMessageBuffer`, `CsrCaptureMessageString`, `CsrCaptureTimeout`, `CsrFreeCaptureBuffer`, `CsrClientMaxMessage`, `CsrClientSendMessage`, `CsrpProcessCallbackRequest` | There is no `csrss` to send messages to |
 | `RtlIsEcCode`, `RtlOpenCrossProcessEmulatorWorkConnection`, `RtlWow64PopAllCrossProcessWorkFromWorkList`, `RtlWow64PopCrossProcessWorkFromFreeList`, `RtlWow64PushCrossProcessWorkOntoFreeList`, `RtlWow64PushCrossProcessWorkOntoWorkList`, `RtlWow64RequestCrossProcessHeavyFlush`, `RtlWow64GetSharedInfoProcess` | No other processor is imitated |
-| `RtlCreateQueryDebugBuffer`, `RtlDebugPrintTimes`, `RtlDumpResource`, `DbgPrompt` | There is no debugger |
+| `RtlDebugPrintTimes`, `RtlDumpResource`, `DbgPrompt` | There is no debugger |
 | `RtlFreeActivationContextStack`, `RtlFreeThreadActivationContextStack`, `RtlResetRtlTranslations`, `RtlSetUnicodeCallouts`, `LdrSetDllManifestProber` | They return nothing, and here they have nothing to do |
 | `RtlGetCurrentTransaction` | There are no transactions |
 | `EtwGetTraceEnableLevel` | Nobody listens to the traces |
@@ -181,8 +170,11 @@ Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumeratePrope
   installation.
 - **`NtWorkerFactoryWorkerReady`** never finds the object that it needs: `ntdll` makes the threads of the
   pool, and there is no function to create one.
-- **`DbgPrint`** and the like only write when there is a debugger, and there is none yet.
-- **Threads in another program** cannot be created yet, so `DbgUiIssueRemoteBreakin` fails.
+- **`DbgPrint`** and the like only write when the program is being debugged.
+- **`NtCreateDebugObject`** and the debuggers do not get where the debug information of a DLL is. When a
+  program that starts suspended is debugged, it is announced before it is resumed.
+- **`RtlQueryProcessDebugInformation`** gives the modules, the heaps and their blocks. The lists of tags,
+  back traces and critical sections are empty.
 - **Notices of changes in a key** (`NtNotifyChangeKey`, `NtNotifyChangeMultipleKeys`) can set an event
   or wait, but not call a routine.
 - **`NtLoadKeyEx`** only hangs files that are written back later, and for every program.
@@ -193,7 +185,6 @@ Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumeratePrope
 - **`NtCallbackReturn`** always says that there is no call to return from: the kernel does not call
   `user32`.
 - **Events of ETW** (`EtwEventWrite` and the like) are accepted, but nothing listens to them.
-
 - **Memory streams** (`RtlInitMemoryStream` and the like) can only be read, and have the form that public
   headers give, because Microsoft does not document them.
 - **Mailslots** (`NtCreateMailslotFile`) only take messages of this computer: neither `\\*\mailslot` nor

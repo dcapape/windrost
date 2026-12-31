@@ -792,13 +792,13 @@ pub extern "system" fn RtlValidateHeap(heap: u64, _flags: u32, block: usize) -> 
 #[derive(Clone, Copy)]
 pub struct Entry {
     data: usize,
-    size: usize,
+    pub size: usize,
     overhead: u8,
     region: u8,
-    flags: u16,
+    pub flags: u16,
     /// Of a region: how much it takes, how much could be added, and where its blocks start and end.
     sizes: [u32; 2],
-    first: usize,
+    pub first: usize,
     last: usize,
 }
 

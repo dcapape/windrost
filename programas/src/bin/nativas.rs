@@ -3152,7 +3152,7 @@ extern "system" fn inicio() -> ! {
         }
     }
     say!("{count} funciones");
-    let tests: [(&str, fn()); 42] = [
+    let tests: [(&str, fn()); 43] = [
         ("mapas de bits", bitmaps),
         ("textos", texts),
         ("fechas", dates),
@@ -3194,6 +3194,7 @@ extern "system" fn inicio() -> ! {
         ("buzones", slots::all),
         ("otros hilos", debugger::threads),
         ("depurar", debugger::whole),
+        ("lo que tiene otro programa", debugger::inspection),
         ("depurar uno que ya estaba", debugger::running),
     ];
     for (name, test) in tests {
