@@ -25,6 +25,8 @@ mod factory;
 mod fallback;
 mod features;
 mod files;
+#[path = "../../gdi32/src/folder.rs"]
+mod folder;
 mod fonts;
 mod format;
 mod hit;

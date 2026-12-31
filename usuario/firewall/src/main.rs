@@ -30,6 +30,11 @@ ordenes::manifest!("manifest.xml");
 const TITLE: &str = "Firewall";
 const CLASS: &str = "MiOsFirewall";
 
+/// That of the boxes, for `native.rs`.
+fn title() -> &'static str {
+    TITLE
+}
+
 fn main() {
     ordenes::language::follow_user();
     let is_elevated = std::env::args().any(|word| word == windows::ELEVATED);

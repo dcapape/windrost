@@ -100,6 +100,11 @@ fn export(file: &str, path: Option<&Path>) -> Result<(), String> {
         .map_err(|error| format!("No se puede guardar {file}:\r\n{error}"))
 }
 
+/// That of the boxes, for `native.rs`.
+fn title() -> &'static str {
+    TITLE
+}
+
 fn main() -> ExitCode {
     let (mut silent, mut another, mut saving) = (false, false, false);
     let mut words = Vec::new();

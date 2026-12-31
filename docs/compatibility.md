@@ -522,8 +522,15 @@ cargo xtask run target\x86_64-pc-windows-gnu\usuario\opengl.exe
 - Programs that ask for Arial or Times New Roman get Arimo and Tinos, which have the same metrics. They
   are in `C:\Windows\Fonts` with the file names of Windows, such as `arial.ttf`, and so is Selawik, as
   `segoeui.ttf`.
-- Italics are drawn by slanting the regular font, except in Arial and Times New Roman, which have their
-  own.
+- Those that ask for Calibri, Cambria or Georgia get Carlito, Caladea and Gelasio, from the
+  [font pack](user-guide.md#the-font-pack), which have the same widths. If you install the real ones, they
+  are used instead.
+- Italics are drawn by slanting the regular font in Segoe UI and Courier New. The rest use their own, if
+  they have it.
+- GDI, GDI+ and DirectWrite also find any other font in `C:\Windows\Fonts`. A program sees those there
+  were when it first looked for one: there is no notice of new ones. `gdi32` only tells regular from
+  bold, so of a family with more weights it is better to ask for each one by its own name. The registry does
+  not have the list of installed fonts.
 - Programs can add their own fonts (`AddFontResource`), which only they can see.
 - Programs that use "Segoe Fluent Icons" or "Segoe MDL2 Assets" get equivalents from
   [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons). Only the icons listed in

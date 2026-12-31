@@ -56,8 +56,126 @@ const FONTS: [(&str, &[&str]); 6] = [
     ),
     ("notosanssymbols", &["NotoSansSymbols[wght].ttf", "OFL.txt"]),
 ];
+/// The font pack: more fonts to write with, all of them free. Three have the widths of fonts of
+/// Windows that documents ask for (see `usuario/gdi32/src/folder.rs`).
+const FONT_PACK: [(&str, &[&str]); 18] = [
+    (
+        "carlito",
+        &[
+            "Carlito-Regular.ttf",
+            "Carlito-Italic.ttf",
+            "Carlito-Bold.ttf",
+            "Carlito-BoldItalic.ttf",
+            "OFL.txt",
+        ],
+    ),
+    (
+        "caladea",
+        &[
+            "Caladea-Regular.ttf",
+            "Caladea-Italic.ttf",
+            "Caladea-Bold.ttf",
+            "Caladea-BoldItalic.ttf",
+            "OFL.txt",
+        ],
+    ),
+    (
+        "gelasio",
+        &[
+            "Gelasio-Regular.ttf",
+            "Gelasio-Italic.ttf",
+            "Gelasio-Bold.ttf",
+            "Gelasio-BoldItalic.ttf",
+            "OFL.txt",
+        ],
+    ),
+    (
+        "atkinsonhyperlegible",
+        &[
+            "AtkinsonHyperlegible-Regular.ttf",
+            "AtkinsonHyperlegible-Italic.ttf",
+            "AtkinsonHyperlegible-Bold.ttf",
+            "AtkinsonHyperlegible-BoldItalic.ttf",
+            "OFL.txt",
+        ],
+    ),
+    (
+        "alegreyasans",
+        &[
+            "AlegreyaSans-Regular.ttf",
+            "AlegreyaSans-Italic.ttf",
+            "AlegreyaSans-Bold.ttf",
+            "AlegreyaSans-BoldItalic.ttf",
+            "OFL.txt",
+        ],
+    ),
+    (
+        "gentiumplus",
+        &[
+            "GentiumPlus-Regular.ttf",
+            "GentiumPlus-Italic.ttf",
+            "GentiumPlus-Bold.ttf",
+            "GentiumPlus-BoldItalic.ttf",
+            "OFL.txt",
+        ],
+    ),
+    (
+        "crimsontext",
+        &[
+            "CrimsonText-Regular.ttf",
+            "CrimsonText-Italic.ttf",
+            "CrimsonText-Bold.ttf",
+            "CrimsonText-BoldItalic.ttf",
+            "OFL.txt",
+        ],
+    ),
+    (
+        "imfellenglish",
+        &["IMFeENrm28P.ttf", "IMFeENit28P.ttf", "OFL.txt"],
+    ),
+    (
+        "ibmplexmono",
+        &[
+            "IBMPlexMono-Regular.ttf",
+            "IBMPlexMono-Italic.ttf",
+            "IBMPlexMono-Bold.ttf",
+            "IBMPlexMono-BoldItalic.ttf",
+            "OFL.txt",
+        ],
+    ),
+    (
+        "courierprime",
+        &[
+            "CourierPrime-Regular.ttf",
+            "CourierPrime-Italic.ttf",
+            "CourierPrime-Bold.ttf",
+            "CourierPrime-BoldItalic.ttf",
+            "OFL.txt",
+        ],
+    ),
+    ("vt323", &["VT323-Regular.ttf", "OFL.txt"]),
+    ("pressstart2p", &["PressStart2P-Regular.ttf", "OFL.txt"]),
+    ("bebasneue", &["BebasNeue-Regular.ttf", "OFL.txt"]),
+    ("abrilfatface", &["AbrilFatface-Regular.ttf", "OFL.txt"]),
+    ("lobster", &["Lobster-Regular.ttf", "OFL.txt"]),
+    (
+        "comicneue",
+        &[
+            "ComicNeue-Regular.ttf",
+            "ComicNeue-Italic.ttf",
+            "ComicNeue-Bold.ttf",
+            "ComicNeue-BoldItalic.ttf",
+            "OFL.txt",
+        ],
+    ),
+    ("patrickhand", &["PatrickHand-Regular.ttf", "OFL.txt"]),
+    (
+        "unifrakturmaguntia",
+        &["UnifrakturMaguntia-Book.ttf", "OFL.txt"],
+    ),
+];
 /// The name in Windows of the ones that stand in for its fonts: some programs open the file itself.
-const WINDOWS_NAMES: [(&str, &str); 10] = [
+const WINDOWS_NAMES: [(&str, &str); 22] = [
     ("selawk.ttf", "segoeui.ttf"),
     ("selawkb.ttf", "segoeuib.ttf"),
     ("Arimo-Regular.ttf", "arial.ttf"),
@@ -68,6 +186,18 @@ const WINDOWS_NAMES: [(&str, &str); 10] = [
     ("Tinos-Italic.ttf", "timesi.ttf"),
     ("Tinos-Bold.ttf", "timesbd.ttf"),
     ("Tinos-BoldItalic.ttf", "timesbi.ttf"),
+    ("Carlito-Regular.ttf", "calibri.ttf"),
+    ("Carlito-Italic.ttf", "calibrii.ttf"),
+    ("Carlito-Bold.ttf", "calibrib.ttf"),
+    ("Carlito-BoldItalic.ttf", "calibriz.ttf"),
+    ("Caladea-Regular.ttf", "cambria.ttf"),
+    ("Caladea-Italic.ttf", "cambriai.ttf"),
+    ("Caladea-Bold.ttf", "cambriab.ttf"),
+    ("Caladea-BoldItalic.ttf", "cambriaz.ttf"),
+    ("Gelasio-Regular.ttf", "georgia.ttf"),
+    ("Gelasio-Italic.ttf", "georgiai.ttf"),
+    ("Gelasio-Bold.ttf", "georgiab.ttf"),
+    ("Gelasio-BoldItalic.ttf", "georgiaz.ttf"),
 ];
 /// The Unix commands, shipped with mi-os.
 const COREUTILS: &str = "https://github.com/uutils/coreutils";
@@ -177,6 +307,8 @@ const GOOGLE_FONTS: &str = "https://github.com/google/fonts";
 /// Where Google Fonts takes Arimo and Tinos from. Here Arimo also has a file for each style, instead
 /// of a single variable one.
 const GOOGLE_FONTS_SOURCES: &str = "https://github.com/googlefonts";
+/// And Gelasio, which Google Fonts only has as a variable one.
+const GELASIO: &str = "https://github.com/googlefonts/Gelasio";
 /// Prebuilt Mesa comes from here: upstream only publishes the code. Of everything there, the
 /// two parts that draw on the CPU are used: llvmpipe for OpenGL and lavapipe for Vulkan.
 const MESA: &str = "https://github.com/mmozeiko/build-mesa";
@@ -396,8 +528,8 @@ fn report() -> Result<String> {
         report,
         "\n## Chosen libraries\n\n\
          `fontdue` draws the glyphs: at build time, the console ones, and inside `gdi32.dll`, \
-         the window ones. `ttf-parser` reads fonts in `dwrite.dll`. \
-         `tiny-skia` fills the shapes of `d2d1.dll`. \
+         the window ones. `ttf-parser` reads fonts in `dwrite.dll` and `fontview.exe`. \
+         `tiny-skia` fills the shapes of `d2d1.dll` and the letters of `fontview.exe`. \
          `weezl` and `zune-jpeg` open the GIF and JPEG images of `oleaut32.dll` and `gdiplus.dll`. \
          `puressh` brings `scp.exe`, `rsurl`, `curl.exe`, `ash` is only used by `vulkan.exe`, \
          `tar`, `flate2` and `zip` are of `tar.exe`, and the rest, `gestor.exe` and, to \
@@ -523,6 +655,7 @@ fn pinned_files() -> impl Iterator<Item = (&'static str, &'static [&'static str]
     ];
     FONTS
         .into_iter()
+        .chain(FONT_PACK)
         .chain([icons, mesa, lavapipe, dxvk, vkd3d, firmware])
         .chain(programs)
 }
@@ -914,6 +1047,21 @@ pub fn font_files() -> Vec<(&'static str, PathBuf)> {
     FONTS.iter().flat_map(files).collect()
 }
 
+/// Those of the font pack, with the name they have on the disk, and the license of each one.
+pub fn font_pack() -> impl Iterator<Item = (String, PathBuf)> {
+    FONT_PACK.iter().flat_map(|&(name, files)| {
+        files.iter().map(move |&file| {
+            let windows = WINDOWS_NAMES.iter().find(|(own, _)| *own == file);
+            let destination = match windows {
+                Some((_, windows)) => windows.to_string(),
+                None if file.ends_with(".txt") => format!(r"Licenses\{name}.txt"),
+                None => file.into(),
+            };
+            (destination, font_folder(name).join(file))
+        })
+    })
+}
+
 // --- Versions ---
 
 /// Compares versions per SemVer; a pre-release goes before the final one.
@@ -1049,6 +1197,12 @@ fn latest_change(repository: &str, branch: &str) -> Result<String> {
     Ok(change.ok_or_else(error)?.into())
 }
 
+/// Whether a font comes from the repository of Google Fonts.
+fn is_of_google(name: &str) -> bool {
+    ["cousine", "notosanssymbols", "notosanssymbols2"].contains(&name)
+        || name != "gelasio" && FONT_PACK.iter().any(|font| font.0 == name)
+}
+
 /// Latest version of a tool or a font. Google's fonts, the desktop,
 /// the settings and the icons, which publish no number, are the start of the latest change.
 fn latest(name: &str) -> Result<String> {
@@ -1065,9 +1219,8 @@ fn latest(name: &str) -> Result<String> {
         "mesa" | "lavapipe" => latest_release(MESA),
         VKD3D_NAME => Ok(latest_release(VKD3D)?.trim_start_matches('v').into()),
         "dxvk" => Ok(latest_release(DXVK)?.trim_start_matches('v').into()),
-        "cousine" | "notosanssymbols" | "notosanssymbols2" => {
-            latest_change(GOOGLE_FONTS, &format!("main/ofl/{name}"))
-        }
+        "gelasio" => latest_change(GELASIO, "main/fonts/ttf"),
+        name if is_of_google(name) => latest_change(GOOGLE_FONTS, &format!("main/ofl/{name}")),
         "arimo" | "tinos" => {
             latest_change(&format!("{GOOGLE_FONTS_SOURCES}/{name}"), "main/fonts/ttf")
         }
@@ -1179,7 +1332,8 @@ impl Backup {
     fn new() -> Result<Self> {
         let names = ["Cargo.toml", "Cargo.lock", INVENTORY, REPORT];
         let limine = LIMINE_FILES.map(|name| format!("third_party/limine/{name}"));
-        let fonts = FONTS.iter().flat_map(|(name, files)| {
+        let fonts = FONTS.iter().chain(&FONT_PACK);
+        let fonts = fonts.flat_map(|(name, files)| {
             let files = files.iter().chain([&FONT_VERSION]);
             files.map(move |file| format!("third_party/{name}/{file}"))
         });
@@ -1558,8 +1712,22 @@ fn download(name: &str, version: &str) -> Result<PathBuf> {
             fs::write(folder.join(DIGEST), hash(&archive)?)?;
             extract_only(&archive, &folder, &SANDERLING_FILES)?;
         }
-        "cousine" | "notosanssymbols" | "notosanssymbols2" => {
-            for (_, files) in FONTS.iter().filter(|font| font.0 == name) {
+        "gelasio" => {
+            for (_, files) in FONT_PACK.iter().filter(|font| font.0 == name) {
+                for file in *files {
+                    let inner = if file.ends_with(".ttf") {
+                        "fonts/ttf/"
+                    } else {
+                        ""
+                    };
+                    let url = format!("{RAW}/googlefonts/Gelasio/{version}/{inner}{file}");
+                    save(&url, &folder.join(file))?;
+                }
+            }
+        }
+        name if is_of_google(name) => {
+            let fonts = FONTS.iter().chain(&FONT_PACK);
+            for (_, files) in fonts.filter(|font| font.0 == name) {
                 for file in *files {
                     let file_name = file.replace('[', "%5B").replace(']', "%5D");
                     let url = format!("{RAW}/google/fonts/{version}/ofl/{name}/{file_name}");

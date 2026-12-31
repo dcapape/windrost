@@ -18,6 +18,7 @@ mod colors;
 mod context;
 mod draw;
 mod face;
+mod folder;
 mod fonts;
 mod glyphs;
 #[allow(dead_code)] // the names are those of the functions

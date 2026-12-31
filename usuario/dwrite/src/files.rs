@@ -40,8 +40,12 @@ static READ: Lock<Vec<&'static File>> = Lock::new(Vec::new());
 
 impl File {
     pub fn new(data: Vec<u8>, loader: Reference, key: Vec<u8>, time: u64) -> &'static Self {
+        Self::here(Box::leak(data.into_boxed_slice()), loader, key, time)
+    }
+
+    fn here(data: &'static [u8], loader: Reference, key: Vec<u8>, time: u64) -> &'static Self {
         let file: &'static Self = Box::leak(Box::new(Self {
-            data: Box::leak(data.into_boxed_slice()),
+            data,
             loader,
             key,
             time,
@@ -112,6 +116,18 @@ impl File {
                 Ok(Self::new(data, loader, key, time))
             }
         }
+    }
+
+    /// The same, without reading it until each part is needed.
+    pub fn map(path: &str) -> Option<&'static Self> {
+        let key = local_key(path).ok()?;
+        let (time, _) = told(&key)?;
+        let loader = Reference(local());
+        Self::known(*loader, &key).or_else(|| {
+            let units: Vec<u16> = path.encode_utf16().chain([0]).collect();
+            let data = crate::folder::map(&units)?;
+            Some(Self::here(data, loader, key, time))
+        })
     }
 
     pub fn time(&self) -> u64 {

@@ -45,6 +45,7 @@ members = [
     "usuario/player",
     "usuario/regedit",
     "usuario/firewall",
+    "usuario/fontview",
     "usuario/rpcrt4",
     "usuario/scp",
     "usuario/secur32",

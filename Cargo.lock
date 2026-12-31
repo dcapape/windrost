@@ -877,6 +877,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fontview"
+version = "0.1.0"
+dependencies = [
+ "harfrust",
+ "ordenes",
+ "tiny-skia",
+ "ttf-parser",
+]
+
+[[package]]
 name = "form_urlencoded"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
