@@ -126,10 +126,57 @@ pub struct UserEntry {
 // SAFETY: only the scheduler touches the frame and the keys, with its lock.
 unsafe impl Send for Thread {}
 
-/// Choosing a thread walks the whole table: it is the simplest thing, and more than enough for the
-/// threads there are for now.
+/// Places of the table, one bit for each. Only `Scheduler::add` makes it longer: putting a thread in
+/// and taking it out, which is also done from interrupts, needs no memory.
+struct Places(Vec<u64>);
+
+impl Places {
+    const fn new() -> Self {
+        Self(Vec::new())
+    }
+
+    fn insert(&mut self, index: usize) {
+        self.0[index / 64] |= 1 << (index % 64);
+    }
+
+    fn remove(&mut self, index: usize) {
+        self.0[index / 64] &= !(1 << (index % 64));
+    }
+
+    /// The first one from there on, included.
+    fn next(&self, from: usize) -> Option<usize> {
+        let first = self.0.get(from / 64)? & u64::MAX << (from % 64);
+        let rest = (from / 64 + 1..self.0.len()).map(|at| (at, self.0[at]));
+        let mut words = core::iter::once((from / 64, first)).chain(rest);
+        let (at, word) = words.find(|(_, word)| *word != 0)?;
+        Some(at * 64 + word.trailing_zeros() as usize)
+    }
+}
+
+/// In how many groups the blocked threads are divided, depending on what they wait for.
+const GROUPS: usize = 64;
+
+fn group_of(key: usize) -> usize {
+    // The keys are addresses, almost always aligned. The upper bits of the product depend on all of
+    // theirs.
+    let mixed = (key as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    (mixed >> 58) as usize
+}
+
+/// Neither choosing a thread nor waking those that wait for something looks at the ones that are
+/// asleep for another reason, which are almost all of them: they are kept apart. The state of a
+/// thread is only changed with `set_ready`, `set_blocked` and `set_running`, which keep them so.
 struct Scheduler {
     threads: Vec<Option<Thread>>,
+    ready: Places,
+    /// The blocked ones, by the group of what they wait for. One that waits for several things is in
+    /// several groups.
+    waiting: [Places; GROUPS],
+    /// The blocked ones that wait until a tick, and one no later than the first of those.
+    timed: Places,
+    first_deadline: u64,
+    /// The finished ones that have yet to be freed.
+    dead: usize,
     next_id: u64,
     /// The last place given.
     last_position: u64,
@@ -153,6 +200,11 @@ struct Turn {
 
 static SCHEDULER: SpinLock<Scheduler> = SpinLock::new(Scheduler {
     threads: Vec::new(),
+    ready: Places::new(),
+    waiting: [const { Places::new() }; GROUPS],
+    timed: Places::new(),
+    first_deadline: u64::MAX,
+    dead: 0,
     next_id: 0,
     last_position: 0,
     processors: [Turn {
@@ -236,7 +288,8 @@ impl Scheduler {
         thread.processor = processor::index();
         thread.position = self.next_position();
         self.next_id += 1;
-        match self.threads.iter().position(Option::is_none) {
+        let state = thread.state;
+        let index = match self.threads.iter().position(Option::is_none) {
             Some(index) => {
                 self.threads[index] = Some(thread);
                 index
@@ -245,7 +298,105 @@ impl Scheduler {
                 self.threads.push(Some(thread));
                 self.threads.len() - 1
             }
+        };
+        let words = self.threads.len().div_ceil(64);
+        for places in [&mut self.ready, &mut self.timed]
+            .into_iter()
+            .chain(&mut self.waiting)
+        {
+            places.0.resize(words, 0);
         }
+        match state {
+            State::Ready => self.ready.insert(index),
+            State::Blocked { on, until } => self.set_blocked(index, on, until),
+            State::Running | State::Dead => {}
+        }
+        index
+    }
+
+    /// Does something with each group in which a blocked thread is.
+    fn for_each_group(&mut self, on: Option<WaitFor>, action: impl Fn(&mut Places)) {
+        match on {
+            None => {}
+            Some(WaitFor::Key(key)) => action(&mut self.waiting[group_of(key)]),
+            // SAFETY: the thread is blocked or about to be, so its stack does not change.
+            Some(WaitFor::Any(keys)) => unsafe { &*keys }
+                .iter()
+                .for_each(|&key| action(&mut self.waiting[group_of(key)])),
+            Some(WaitFor::Exit(id)) => action(&mut self.waiting[group_of(id.0 as usize)]),
+        }
+    }
+
+    /// Takes a thread out of where its state has it.
+    fn leave_state(&mut self, index: usize) {
+        let thread = self.threads[index].as_ref().expect("hay un hilo");
+        match thread.state {
+            State::Ready => self.ready.remove(index),
+            State::Blocked { on, until } => {
+                self.for_each_group(on, |group| group.remove(index));
+                if until.is_some() {
+                    self.timed.remove(index);
+                }
+            }
+            State::Running | State::Dead => {}
+        }
+    }
+
+    fn set_state(&mut self, index: usize, state: State) {
+        self.leave_state(index);
+        self.threads[index].as_mut().expect("hay un hilo").state = state;
+    }
+
+    fn set_ready(&mut self, index: usize) {
+        self.set_state(index, State::Ready);
+        self.threads[index]
+            .as_mut()
+            .expect("hay un hilo")
+            .ready_since = ticks();
+        self.ready.insert(index);
+    }
+
+    fn set_blocked(&mut self, index: usize, on: Option<WaitFor>, until: Option<u64>) {
+        self.set_state(index, State::Blocked { on, until });
+        self.for_each_group(on, |group| group.insert(index));
+        if let Some(until) = until {
+            self.timed.insert(index);
+            self.first_deadline = self.first_deadline.min(until);
+        }
+    }
+
+    /// Blocks the current thread, which has yet to yield the CPU.
+    fn block_current(&mut self, on: Option<WaitFor>, until: Option<u64>) {
+        let current = self.turn().current;
+        self.set_blocked(current, on, until);
+    }
+
+    /// Makes ready those whose time has come. Returns whether there were any.
+    fn wake_expired(&mut self, now: u64) -> bool {
+        if now < self.first_deadline {
+            return false;
+        }
+        let mut is_any = false;
+        let mut first = u64::MAX;
+        let mut at = 0;
+        while let Some(index) = self.timed.next(at) {
+            at = index + 1;
+            let state = self.threads[index].as_ref().map(|thread| thread.state);
+            let Some(State::Blocked {
+                until: Some(until), ..
+            }) = state
+            else {
+                continue;
+            };
+            if until <= now {
+                self.set_ready(index);
+                is_any = true;
+            } else {
+                first = first.min(until);
+            }
+        }
+        self.first_deadline = first;
+        is_any
     }
 
     /// Adds the thread that is already running on this processor.
@@ -291,19 +442,65 @@ impl Scheduler {
     fn wake_if(&mut self, mut choose: impl FnMut(&Thread) -> bool) -> bool {
         let mut preempt = false;
         for index in 0..self.threads.len() {
-            if let Some(thread) = &mut self.threads[index]
+            if let Some(thread) = &self.threads[index]
                 && matches!(thread.state, State::Blocked { .. })
                 && choose(thread)
             {
-                thread.set_ready();
+                self.set_ready(index);
                 preempt |= self.place(index);
             }
         }
         preempt
     }
 
+    /// The blocked ones that may be waiting for that, from a place on.
+    fn next_waiting(&self, event: WaitFor, from: usize) -> Option<usize> {
+        let group = match event {
+            WaitFor::Key(key) => group_of(key),
+            WaitFor::Exit(id) => group_of(id.0 as usize),
+            WaitFor::Any(_) => unreachable!("no es algo que pase"),
+        };
+        let mut from = from;
+        loop {
+            let index = self.waiting[group].next(from)?;
+            let thread = self.threads[index].as_ref();
+            if thread.is_some_and(|thread| thread.waits_for(event)) {
+                return Some(index);
+            }
+            from = index + 1;
+        }
+    }
+
+    /// Like `wake_if`, with those that wait for that.
     fn wake(&mut self, event: WaitFor) -> bool {
-        self.wake_if(|thread| thread.waits_for(event))
+        let mut preempt = false;
+        let mut from = 0;
+        while let Some(index) = self.next_waiting(event, from) {
+            self.set_ready(index);
+            preempt |= self.place(index);
+            from = index + 1;
+        }
+        preempt
+    }
+
+    /// And with only one: that of highest priority and, among equals, the first one.
+    fn wake_one(&mut self, event: WaitFor) -> bool {
+        let mut best: Option<(usize, u8)> = None;
+        let mut from = 0;
+        while let Some(index) = self.next_waiting(event, from) {
+            let priority = self.threads[index]
+                .as_ref()
+                .map_or(0, |thread| thread.priority);
+            if best.is_none_or(|(_, highest)| priority > highest) {
+                best = Some((index, priority));
+            }
+            from = index + 1;
+        }
+        let Some((index, _)) = best else {
+            return false;
+        };
+        self.set_ready(index);
+        self.place(index)
     }
 }
 
@@ -326,11 +523,6 @@ impl Thread {
             position: 0,
             ready_since: ticks(),
         }
-    }
-
-    fn set_ready(&mut self) {
-        self.state = State::Ready;
-        self.ready_since = ticks();
     }
 
     /// Whether on continuing it would return to the program. It must not be running.
@@ -515,8 +707,10 @@ pub fn exit() -> ! {
             thread.priority != IDLE,
             "el hilo inactivo no puede terminar"
         );
-        thread.state = State::Dead;
         let id = thread.id;
+        let current = scheduler.turn().current;
+        scheduler.set_state(current, State::Dead);
+        scheduler.dead += 1;
         // There is no need to check whether the CPU has to be yielded: it is yielded right now.
         scheduler.wake(WaitFor::Exit(id));
     }
@@ -532,10 +726,7 @@ pub fn join(id: ThreadId) {
         if !threads.any(|t| t.id == id && !matches!(t.state, State::Dead)) {
             return;
         }
-        scheduler.current().state = State::Blocked {
-            on: Some(WaitFor::Exit(id)),
-            until: None,
-        };
+        scheduler.block_current(Some(WaitFor::Exit(id)), None);
     }
     interrupts::raise_yield();
 }
@@ -554,10 +745,7 @@ pub fn deadline(ms: u64) -> u64 {
 
 /// Sleeps at least the requested time.
 pub fn sleep_ms(ms: u64) {
-    SCHEDULER.lock().current().state = State::Blocked {
-        on: None,
-        until: Some(deadline(ms)),
-    };
+    SCHEDULER.lock().block_current(None, Some(deadline(ms)));
     interrupts::raise_yield();
 }
 
@@ -579,10 +767,7 @@ pub fn block(on: WaitFor, until: Option<u64>, condition: impl Fn() -> bool) {
         if !condition() {
             return;
         }
-        scheduler.current().state = State::Blocked {
-            on: Some(on),
-            until,
-        };
+        scheduler.block_current(Some(on), until);
     }
     interrupts::raise_yield();
 }
@@ -601,15 +786,7 @@ pub fn wake_one(key: usize) {
     if console::panicking() {
         return;
     }
-    let preempt = {
-        let mut scheduler = SCHEDULER.lock();
-        let waiting = |thread: &&Thread| thread.waits_for(WaitFor::Key(key));
-        let threads = scheduler.threads.iter().flatten().filter(waiting);
-        // Among equals, `max_by_key` gives the last one, and the first one is wanted.
-        let chosen = threads.rev().max_by_key(|thread| thread.priority);
-        let chosen = chosen.map(|thread| thread.id);
-        scheduler.wake_if(|thread| Some(thread.id) == chosen)
-    };
+    let preempt = SCHEDULER.lock().wake_one(WaitFor::Key(key));
     preempt_if(preempt);
 }
 
@@ -683,43 +860,36 @@ pub fn switch(frame: *mut TrapFrame) -> *mut TrapFrame {
     current.frame = frame;
     current.running = false;
     current.position = position;
-    if matches!(current.state, State::Running) {
-        current.set_ready();
-    }
     if let Some(user) = &mut current.user {
         user.fpu.save();
+    }
+    if matches!(current.state, State::Running) {
+        scheduler.set_ready(before);
     }
 
     // Among those of equal priority, the one that has gone longest without running. Following the
     // table from the current one is not enough: a higher-priority one that woke on every tick would
     // make the same one always run afterwards.
-    let count = scheduler.threads.len();
+    let expired = scheduler.wake_expired(now);
     let mut best: Option<(usize, u8, u64)> = None;
-    let mut expired = false;
-    for (index, slot) in scheduler.threads.iter_mut().enumerate() {
-        let Some(thread) = slot else {
+    let mut from = 0;
+    while let Some(index) = scheduler.ready.next(from) {
+        from = index + 1;
+        let Some(thread) = &scheduler.threads[index] else {
             continue;
         };
-        if matches!(thread.state, State::Blocked { until: Some(until), .. } if until <= now) {
-            thread.set_ready();
-            expired = true;
-        }
         // One that has been told to stop stays where it is if it was going to return to the
         // program. If it is inside the kernel, it stops itself on leaving.
-        if matches!(thread.state, State::Ready)
-            && !thread.running
+        if !thread.running
             && let Some(user) = &thread.user
             && user.thread.is_held()
             && thread.is_outside_kernel()
         {
-            thread.state = State::Blocked {
-                on: Some(WaitFor::Key(user.thread.suspend_key())),
-                until: None,
-            };
+            let key = WaitFor::Key(user.thread.suspend_key());
+            scheduler.set_blocked(index, Some(key), None);
+            continue;
         }
-        let eligible = matches!(thread.state, State::Ready)
-            && !thread.running
-            && thread.affinity >> this & 1 != 0;
+        let eligible = !thread.running && thread.affinity >> this & 1 != 0;
         if !eligible {
             continue;
         }
@@ -732,20 +902,21 @@ pub fn switch(frame: *mut TrapFrame) -> *mut TrapFrame {
 
     let (next, ..) = best.expect("el hilo inactivo siempre está listo");
     scheduler.turn().current = next;
+    scheduler.set_state(next, State::Running);
     let thread = scheduler.current();
     thread.switches += (next != before) as u32;
-    thread.state = State::Running;
     thread.running = true;
     thread.processor = this;
     if scheduler.count > 1 {
         // The one being left may have a place on another processor, and so may the others whose
         // timeout has expired.
-        for index in 0..count {
-            let ready = |thread: &Thread| matches!(thread.state, State::Ready);
-            if (index == before || expired) && scheduler.threads[index].as_ref().is_some_and(ready)
-            {
-                scheduler.place(index);
+        let mut from = if expired { 0 } else { before };
+        while let Some(index) = scheduler.ready.next(from) {
+            if !expired && index != before {
+                break;
             }
+            scheduler.place(index);
+            from = index + 1;
         }
     }
     let thread = scheduler.current();
@@ -945,12 +1116,16 @@ fn reap() {
     loop {
         let dead = {
             let mut scheduler = SCHEDULER.lock();
+            if scheduler.dead == 0 {
+                return;
+            }
             let is_dead = |t: &Thread| matches!(t.state, State::Dead) && !t.running;
-            scheduler
-                .threads
-                .iter_mut()
+            let mut slots = scheduler.threads.iter_mut();
+            let dead = slots
                 .find(|slot| slot.as_ref().is_some_and(is_dead))
-                .and_then(Option::take)
+                .and_then(Option::take);
+            scheduler.dead -= dead.is_some() as usize;
+            dead
         };
         // The stack is freed here, without the lock by now.
         if dead.is_none() {

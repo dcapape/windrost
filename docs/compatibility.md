@@ -549,8 +549,9 @@ The [README](../README.md#application-compatibility) has the summary of results.
 ## System limitations
 
 **Processors and scheduling**
-- Up to 64 processors, in a single group. All threads share one table and one lock, which would slow
-  down machines with many more processors than the usual four.
+- Up to 64 processors, in a single group. All threads share one table and one lock, but
+  it is held for a moment: only the threads that are ready, or that wait for what has just happened, are
+  looked at.
 - The first processor handles all device interrupts.
 - There is no priority inheritance for mutexes. Instead, a thread that has waited one second runs
   briefly ahead of the others. The real-time class is limited to high priority.
@@ -570,7 +571,8 @@ The [README](../README.md#application-compatibility) has the summary of results.
 **Disk and files**
 - `C:` is on an IDE, SATA (AHCI), NVMe or VirtIO disk. Only the first one of each kind of controller is
   looked at, and it has to be one that mi-os has formatted, with an MBR partition table. It handles one
-  request at a time, with DMA when available.
+  request at a time, with DMA when available. On NVMe, up to eight reads of the contents of files are done at
+  once, also while something is being written.
 - Writes are only let through to the partition of mi-os and to its journal, in the gap before it. This does
   not protect the other disks from a fault in the kernel or in a driver. It has only been tested in virtual
   machines: do not start mi-os on a computer with data that you cannot lose.
