@@ -907,7 +907,9 @@ fn main() -> ExitCode {
     }
     let result = match args[..] {
         ["build"] => build().map(|iso| println!("{}", iso.display())),
-        ["build", "--livecd" | "--memory"] => build_in_memory().map(|iso| println!("{}", iso.display())),
+        ["build", "--livecd" | "--memory"] => {
+            build_in_memory().map(|iso| println!("{}", iso.display()))
+        }
         ["build", "--tests"] => build_tests(),
         ["run", "--efi", ref program @ ..] => run(Firmware::Efi, program),
         ["run", ref program @ ..] => run(Firmware::Bios, program),
