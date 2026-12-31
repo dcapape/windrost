@@ -9,6 +9,7 @@ mod ending;
 mod manager;
 mod native;
 mod store;
+mod tasks;
 
 use comun::nt::integrity;
 use comun::service::operation as what;
@@ -45,6 +46,9 @@ fn attend(client: &Client, request: &mut Reader) -> Answer<Parts> {
             return manager::next(native::id_of(client.process), number, result);
         }
         _ => {}
+    }
+    if (what::TASKS..=what::RUNNING_TASKS).contains(&operation) {
+        return tasks::attend(client.level, operation, request);
     }
     let name = request.text()?;
     match operation {
@@ -116,6 +120,7 @@ fn main() {
     };
     thread::spawn(ending::watch);
     thread::spawn(manager::start_automatic);
+    thread::spawn(tasks::watch);
     // SAFETY: it is of that type. It only returns if this is not the one that the kernel has opened.
     unsafe { std::mem::transmute::<*const c_void, extern "system" fn(Serve)>(start)(serve) };
 }

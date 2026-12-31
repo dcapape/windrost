@@ -130,6 +130,8 @@ const SAMPLE: &str = r"C:\Users\usuario\Music\Prueba de sonido.wav";
 const INSTALLER: &str = "msiexec";
 /// What `secur32.dll` loads to sign in with NTLM and Kerberos: a DLL, but with the standard library.
 const SIGN_IN: &str = "sspi_rs";
+/// The objects of the scheduled tasks, for the programs. With the standard library.
+const TASK_OBJECTS: &str = "taskschd";
 /// Media Foundation, and what decodes for it. Also with the standard library.
 const VIDEO: [&str; 2] = ["mfplat", "mfcodecs"];
 const WINDOWS_FOLDER: &str = r"C:\Windows";
@@ -145,7 +147,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 156] = [
+const PROGRAMS: [(&str, &str); 158] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -166,6 +168,7 @@ const PROGRAMS: [(&str, &str); 156] = [
     ("secur32.dll", SYSTEM),
     ("sspi_rs.dll", SYSTEM),
     ("mfplat.dll", SYSTEM),
+    ("taskschd.dll", SYSTEM),
     ("mfcodecs.dll", SYSTEM),
     ("shell32.dll", SYSTEM),
     ("version.dll", SYSTEM),
@@ -284,6 +287,7 @@ const PROGRAMS: [(&str, &str); 156] = [
     ("signed_messages.exe", TESTS),
     ("saved_keys.exe", TESTS),
     ("account_control.exe", TESTS),
+    ("scheduled_tasks.exe", TESTS),
     ("service_control.exe", TESTS),
     ("network_settings.exe", TESTS),
     ("bluetooth.exe", TESTS),
@@ -319,7 +323,7 @@ const ORDER_NAMES: [&str; 23] = [
 ];
 
 /// The commands of `utiles.exe` and those of `redes.exe`.
-const TOOL_NAMES: [&str; 16] = [
+const TOOL_NAMES: [&str; 17] = [
     "attrib",
     "certutil",
     "chcp",
@@ -332,6 +336,7 @@ const TOOL_NAMES: [&str; 16] = [
     "net",
     "robocopy",
     "sc",
+    "schtasks",
     "setx",
     "systeminfo",
     "tree",
@@ -674,7 +679,7 @@ fn sound_folder(folder: &Path, name: &str) -> PathBuf {
 const STRESS: [&str; 2] = ["bios-stress", "efi-stress"];
 
 /// Tests in which mi-os restarts and then shuts itself down.
-const SHUTDOWN: [&str; 14] = [
+const SHUTDOWN: [&str; 15] = [
     OLD_DISK,
     "bios-shutdown",
     "efi-shutdown",
@@ -689,7 +694,9 @@ const SHUTDOWN: [&str; 14] = [
     POWER_BUTTON,
     BLUETOOTH,
     SERVICES_RESTART,
+    TASKS_RESTART,
 ];
+const TASKS_RESTART: &str = "tasks-restart";
 const SERVICES_RESTART: &str = "services-restart";
 const POWER_BUTTON: &str = "power-button";
 /// The machine shares a clipboard that is only for the test.
@@ -1050,7 +1057,15 @@ fn build_programs() -> Result<Vec<Installed>> {
     // The default linker adds the startup of the C library.
     let with_startup = [dlltool, format!("-Clink-arg=-B{}", llvm_linker(&tools)?)];
     let ordinary = [
-        EXAMPLES, SCP, EXPLORER, PLAYER, INSTALLER, SIGN_IN, VIDEO[0], VIDEO[1],
+        EXAMPLES,
+        SCP,
+        EXPLORER,
+        PLAYER,
+        INSTALLER,
+        SIGN_IN,
+        TASK_OBJECTS,
+        VIDEO[0],
+        VIDEO[1],
     ];
     build(&ordinary, &with_startup, "unwind")?.map_err(failed)?;
     let mut commands = vec![
@@ -1901,7 +1916,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 142] = [
+const SCENARIOS: [Scenario; 144] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -4350,6 +4365,29 @@ const SCENARIOS: [Scenario; 142] = [
             "it runs on its own: ok",
             "it was told of the end: ok",
             "services: 0 wrong",
+            "Apagando.",
+        ],
+    },
+    Scenario {
+        name: "tasks",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\scheduled_tasks.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["tasks: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: TASKS_RESTART,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\scheduled_tasks.exe restart",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "Reiniciando.",
+            "it runs on turning on: ok",
+            "tasks: 0 wrong",
             "Apagando.",
         ],
     },

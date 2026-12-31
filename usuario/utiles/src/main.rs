@@ -16,6 +16,7 @@ mod forfiles;
 mod net;
 mod robocopy;
 mod sc;
+mod schtasks;
 mod setx;
 mod sort;
 mod system;
@@ -40,6 +41,7 @@ fn run(order: &str, arguments: &[String]) -> Result<u8> {
         "net" => net::run,
         "robocopy" => robocopy::run,
         "sc" => sc::run,
+        "schtasks" => schtasks::run,
         "setx" => setx::run,
         "sort" => sort::run,
         "systeminfo" => system::run,

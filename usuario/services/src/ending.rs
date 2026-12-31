@@ -1,7 +1,7 @@
-//! Finding out that the machine is going to be turned off. The kernel only tells the windows, so
-//! this has one, which is never seen.
+//! Finding out that the machine is going to be turned off, which the kernel only tells the windows:
+//! this has one, which is never seen. And whether somebody is using it, and what it runs on.
 
-use crate::manager;
+use crate::{manager, tasks};
 use ordenes::line::wide;
 
 #[link(name = "user32")]
@@ -22,8 +22,33 @@ unsafe extern "system" {
     ) -> usize;
     fn DefWindowProcW(window: usize, message: u32, first: usize, second: usize) -> isize;
     fn DispatchMessageW(message: *const [u64; 6]) -> isize;
+    fn GetLastInputInfo(input: *mut [u32; 2]) -> i32;
     fn GetMessageW(message: *mut [u64; 6], window: usize, first: u32, last: u32) -> i32;
     fn RegisterClassW(class: *const Class) -> u16;
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetSystemPowerStatus(status: *mut [u8; 12]) -> i32;
+    fn GetTickCount() -> u32;
+}
+
+/// How long nobody has touched the keyboard or the mouse for.
+pub fn idle_seconds() -> i64 {
+    let mut input = [8, 0];
+    // SAFETY: the first number is the size.
+    unsafe {
+        match GetLastInputInfo(&mut input) {
+            0 => 0,
+            _ => (GetTickCount().wrapping_sub(input[1]) / 1000) as i64,
+        }
+    }
+}
+
+pub fn is_on_battery() -> bool {
+    let mut status = [0xFF; 12];
+    // SAFETY: that is the size of the structure. The first byte is whether it is plugged in.
+    unsafe { GetSystemPowerStatus(&mut status) != 0 && status[0] == 0 }
 }
 
 /// `WNDCLASSW`.
@@ -44,6 +69,7 @@ unsafe extern "system" fn procedure(
 ) -> isize {
     const END_SESSION: u32 = 0x16;
     if message == END_SESSION && first != 0 {
+        tasks::close();
         manager::close();
         return 0;
     }

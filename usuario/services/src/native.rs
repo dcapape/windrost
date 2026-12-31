@@ -200,10 +200,6 @@ impl Process {
         unsafe { WaitForSingleObject(self.handle.0, ms) == 0 }
     }
 
-    pub fn has_ended(&self) -> bool {
-        self.wait(Some(Duration::ZERO))
-    }
-
     pub fn code(&self) -> u32 {
         let mut code = 0;
         // SAFETY: the pointer is valid during the call.

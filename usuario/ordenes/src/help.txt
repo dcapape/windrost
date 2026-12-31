@@ -423,6 +423,35 @@ Options:
 
   An action is restart, run, reboot or nothing, and its delay is in
   milliseconds.
+= schtasks: Creates, changes, shows and runs scheduled tasks.
+SCHTASKS /CREATE /TN name /TR program /SC schedule [options]
+SCHTASKS /CREATE /TN name /XML file [/RU user] [/F]
+SCHTASKS /CHANGE /TN name [/TR program] [/RU user] [/RL level] [/ST time]
+         [/SD date] [/ED date] [/RI minutes] [/ET time | /DU hhhh:mm] [/K]
+         [/Z] [/DELAY mmmm:ss] [/ENABLE | /DISABLE]
+SCHTASKS /QUERY [/FO TABLE | LIST | CSV] [/NH] [/V] [/TN name] [/XML [ONE]]
+SCHTASKS /RUN /TN name
+SCHTASKS /END /TN name
+SCHTASKS /DELETE /TN name | * [/F]
+
+  /SC schedule   MINUTE, HOURLY, DAILY, WEEKLY, MONTHLY, ONCE, ONSTART,
+                 ONLOGON or ONIDLE.
+  /MO modifier   Every how many minutes, hours, days, weeks or months. For
+                 MONTHLY, also FIRST, SECOND, THIRD, FOURTH, LAST or LASTDAY.
+  /D days        MON to SUN, 1 to 31, or *.
+  /M months      JAN to DEC, or *.
+  /I minutes     How long the computer has to be idle, for ONIDLE.
+  /ST time       When it starts: HH:mm.
+  /SD, /ED date  The first and the last day, as dates are written here or as
+                 yyyy/mm/dd.
+  /RI minutes    Repeats it, during /DU or until /ET. /K stops it then.
+  /RU user       Who it runs as: SYSTEM, or the only user there is.
+  /RL level      LIMITED (default), or HIGHEST for administrator rights.
+  /Z             Deletes the task after its last run.
+  /F             Does not ask.
+
+Tasks with administrator rights, as SYSTEM, for ONSTART or for ONLOGON of any
+user can only be created by an administrator.
 = set: Displays, sets, or removes environment variables.
 SET [variable=[string]]
 SET /A expression

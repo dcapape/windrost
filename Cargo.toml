@@ -55,6 +55,7 @@ members = [
     "usuario/sevenzip",
     "usuario/shell32",
     "usuario/shutdown",
+    "usuario/taskschd",
     "usuario/tar",
     "usuario/tzutil",
     "usuario/uac",

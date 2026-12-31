@@ -33,7 +33,6 @@ pub mod operation {
     pub const CREATE_TASK_FOLDER: u64 = 48;
     pub const DELETE_TASK_FOLDER: u64 = 49;
     pub const RUNNING_TASKS: u64 = 50;
-    pub const TASK_TIMES: u64 = 51;
 }
 
 /// What the program of a service has to do.

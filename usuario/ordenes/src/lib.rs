@@ -23,6 +23,7 @@ mod runas;
 pub mod secret;
 pub mod services;
 mod sudo;
+pub mod tasks;
 pub mod winget;
 pub mod wlan;
 pub mod words;
