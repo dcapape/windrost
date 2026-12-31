@@ -1,8 +1,9 @@
-//! Each of the two services, for the service manager.
+//! A service that is a whole program, for the service manager. Windrost Update uses it too.
 
 use ordenes::line::wide;
 use ordenes::manager::Answer;
 use std::ffi::c_void;
+use std::io::Error;
 use std::ptr::null;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
@@ -95,7 +96,7 @@ pub fn run(name: &'static str, start: fn() -> Answer, stop: fn()) -> Answer {
     ];
     // SAFETY: the table and the name live until it returns.
     match unsafe { StartServiceCtrlDispatcherW(table.as_ptr()) } {
-        0 => Err(crate::native::last_error()),
+        0 => Err(Error::last_os_error().raw_os_error().unwrap_or(0) as u32),
         _ => Ok(()),
     }
 }

@@ -131,6 +131,12 @@ impl Request {
         }
     }
 
+    /// Any program can look for updates and install them, as in Windows. What leaves the apps without
+    /// them is only for administrators.
+    pub fn needs_administrator(&self) -> bool {
+        matches!(self, Self::Automatic(false) | Self::Pause(true))
+    }
+
     pub fn read(text: &str) -> Option<Self> {
         let fields: Vec<&str> = text.split('\t').collect();
         Some(match fields[..] {
@@ -433,6 +439,25 @@ mod tests {
     const NOW: u64 = 1_800_000_000;
     const FOUND: &str = "=\tmask\t0.11.7\r\n+\tzet\tv0.1\tv2.1.0\t714044\t2026-11-17\r\n\
         +\trip2\tv0.1\tv0.9.7\t0\t\r\n!\tdiskus\tRustyard la ha retirado\r\n";
+
+    #[test]
+    fn who_can_ask() {
+        use Request::*;
+        for free in [
+            Status,
+            Search,
+            Install(vec![]),
+            Automatic(true),
+            Pause(false),
+        ] {
+            assert!(!free.needs_administrator(), "{free:?}");
+        }
+        for one in [Automatic(false), Pause(true)] {
+            assert!(one.needs_administrator(), "{one:?}");
+            // As the window passes it to the program that it opens.
+            assert_eq!(Request::read(&one.write()), Some(one));
+        }
+    }
 
     fn with_two() -> State {
         let mut state = State::default();
