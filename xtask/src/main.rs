@@ -3389,7 +3389,12 @@ const SCENARIOS: [Scenario; 162] = [
         disk: true,
         network: false,
         keys: &[("letras dibujadas", "<foto letras-ventana><alt+f4>")],
-        expected: &["[código de salida: 0x0]", PROGRAMS_DONE],
+        expected: &[
+            "espacio de no separación: bien",
+            "fuente de símbolos: bien",
+            "[código de salida: 0x0]",
+            PROGRAMS_DONE,
+        ],
     },
     Scenario {
         name: "windows",

@@ -359,15 +359,36 @@ impl File {
         Some(Box::leak(Box::new(Self { data, font, parsed })))
     }
 
-    /// The glyph number of a letter. `fontdue` also looks in the table of the old Macs, which has
-    /// other letters from 0x80 on: a `†` in 0xA0, and a `∫` in the place of the `º`.
+    /// The glyph number of a letter. If the font has no no-break space, that of the space.
     fn glyph(&self, c: char) -> Option<u16> {
-        let tables = self.parsed.tables().cmap?.subtables.into_iter();
-        tables
-            .filter(|table| table.platform_id != PlatformId::Macintosh)
-            .find_map(|table| table.glyph_index(c as u32))
-            .map(|glyph| glyph.0)
-            .filter(|&glyph| glyph != 0)
+        let own = self.glyph_exact(c);
+        own.or_else(|| match c {
+            '\u{A0}' => self.glyph_exact(' '),
+            _ => None,
+        })
+    }
+
+    /// `fontdue` is not asked, because it mixes all the `cmap` subtables: in the Mac one, 0xA0 is
+    /// `†` and 0xAA is `™`.
+    fn glyph_exact(&self, c: char) -> Option<u16> {
+        /// Where the fonts of symbols have their 256 letters.
+        const SYMBOLS: u32 = 0xF000;
+        let tables = self.parsed.tables().cmap?.subtables;
+        let code = c as u32;
+        let unicode = tables.into_iter().filter(|table| table.is_unicode());
+        let unicode = unicode.map(|table| (table, code));
+        let others = tables.into_iter().filter(|table| !table.is_unicode());
+        let others = others.flat_map(|table| {
+            let is_symbol = table.platform_id == PlatformId::Windows && table.encoding_id == 0;
+            // English is the same in all of them.
+            let same = (is_symbol || c.is_ascii()).then_some((table, code));
+            let moved = (is_symbol && code <= 0xFF).then_some((table, SYMBOLS + code));
+            [same, moved].into_iter().flatten()
+        });
+        let mut found = unicode
+            .chain(others)
+            .filter_map(|(table, code)| table.glyph_index(code));
+        found.find(|glyph| glyph.0 != 0).map(|glyph| glyph.0)
     }
 }
 
@@ -649,14 +670,11 @@ impl Sized {
             .or_else(|| find_symbol(c))
     }
 
-    /// In the font, or in the one that goes best with it for the few that have to look like the
-    /// rest of its text.
+    /// In the font. The one of the windows has no `ª` or `º`, and those of the fixed-width one are too
+    /// wide for its text.
     fn find_own(&self, c: char) -> Option<(&'static File, u16)> {
-        let own = |c| find_in([self.index], c);
-        own(c).or_else(|| match similar(c) {
-            // The spaces of the fixed-width one are too wide.
-            Some(' ') => own(' '),
-            _ if matches!(c, 'ª' | 'º') => find_in([ARIAL + self.bold as usize], c),
+        find_in([self.index], c).or_else(|| match c {
+            'ª' | 'º' => find_in([ARIAL + self.bold as usize], c),
             _ => None,
         })
     }
@@ -673,10 +691,7 @@ impl Sized {
 
     /// The glyph number of a letter in its own font.
     pub fn glyph_of(&self, c: char) -> Option<u16> {
-        let file = self.file()?;
-        // All those of Windows have the space where the line does not break.
-        file.glyph(c)
-            .or_else(|| (c == '\u{A0}').then(|| file.glyph(' '))?)
+        self.file()?.glyph(c)
     }
 
     /// The outline of a letter, in pixels from the pen and with the vertical axis pointing down.

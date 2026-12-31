@@ -88,7 +88,6 @@ pub fn mix(key: &[u8; 16], from: [u8; 6], high: u32, low: u16) -> [u8; 16] {
 
 /// Mixes the bits of a number with the table of AES.
 fn change(number: u16) -> u16 {
-    static TABLE: [u8; 256] = table();
     let of = |byte: u8| {
         let one = TABLE[usize::from(byte)];
         let two = double(one);
@@ -98,7 +97,9 @@ fn change(number: u16) -> u16 {
     of(low) ^ of(high).swap_bytes()
 }
 
-const fn double(byte: u8) -> u8 {
+pub(crate) static TABLE: [u8; 256] = table();
+
+pub(crate) const fn double(byte: u8) -> u8 {
     byte << 1 ^ if byte & 0x80 != 0 { 0x1B } else { 0 }
 }
 

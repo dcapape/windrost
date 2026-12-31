@@ -86,6 +86,7 @@ members = [
     "wifi/intel",
     "wifi/keys",
     "wifi/mediatek",
+    "wifi/realtek",
     "xtask",
 ]
 default-members = ["xtask"]
