@@ -71,7 +71,7 @@ fn not_negative(value: i64) -> Result<u64> {
 }
 
 pub fn dispatch(frame: &mut TrapFrame) {
-    let doomed = {
+    {
         let thread = scheduler::current_thread().expect("un hilo de usuario");
         let call = Call {
             thread: &thread,
@@ -102,7 +102,10 @@ pub fn dispatch(frame: &mut TrapFrame) {
                         drop(thread);
                         return exception::raise_with(frame, &record, 0);
                     }
-                    Ok(()) => return thread.park(),
+                    Ok(()) => {
+                        drop(thread);
+                        return before_leaving(frame);
+                    }
                     Err(_) => {}
                 }
             }
@@ -124,7 +127,22 @@ pub fn dispatch(frame: &mut TrapFrame) {
             let status = call.run().unwrap_or_else(|error| error);
             frame.rax = status.0 as u64;
         }
+        drop(thread);
+    }
+    before_leaving(frame);
+}
+
+/// What is left to do before a thread returns to its program.
+pub fn before_leaving(frame: &mut TrapFrame) {
+    let doomed = {
+        let thread = scheduler::current_thread().expect("un hilo de usuario");
         thread.park();
+        if !thread.is_doomed()
+            && let Some(apc) = thread.take_special_apc()
+        {
+            // Without room on its stack, there is no way to call it.
+            _ = exception::call(&thread, frame, &apc);
+        }
         thread.is_doomed()
     };
     // At this point there is nothing left to free on this thread's stack.
@@ -259,7 +277,8 @@ impl Call<'_> {
             syscall::RESET_WRITE_WATCH => self.forget_written(),
             syscall::CANCEL_IO => self.cancel_io(),
             syscall::DEVICE_IO_CONTROL => self.control_device(),
-            syscall::QUEUE_APC => self.queue_apc(),
+            syscall::QUEUE_APC => self.queue_apc(false),
+            syscall::QUEUE_SPECIAL_APC => self.queue_apc(true),
             syscall::TAKE_APC => self.take_apc(),
             syscall::CREATE_IO_COMPLETION => self.create_port(),
             syscall::QUERY_IO_COMPLETION => self.query_port(),
@@ -2707,12 +2726,16 @@ impl Call<'_> {
     }
 
     // NtQueueApcThread(thread, function, three arguments)
-    fn queue_apc(&self) -> Result<Status> {
-        self.thread_arg(0, rights::thread::SET_CONTEXT)?
-            .queue_apc(Apc {
-                routine: self.arg(1)?,
-                arguments: [self.arg(2)?, self.arg(3)?, self.arg(4)?],
-            });
+    fn queue_apc(&self, is_special: bool) -> Result<Status> {
+        let thread = self.thread_arg(0, rights::thread::SET_CONTEXT)?;
+        let apc = Apc {
+            routine: self.arg(1)?,
+            arguments: [self.arg(2)?, self.arg(3)?, self.arg(4)?],
+        };
+        match is_special {
+            true => thread.queue_special_apc(apc),
+            false => thread.queue_apc(apc),
+        }
         Ok(Status::SUCCESS)
     }
 

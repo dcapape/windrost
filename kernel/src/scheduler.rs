@@ -834,6 +834,21 @@ pub fn interrupt_if(process: &Process, choose: impl Fn(&UserThread) -> bool) {
     preempt_if(preempt);
 }
 
+/// Makes a thread that is running on another processor go through the kernel.
+pub fn interrupt_running(target: &UserThread) {
+    let guard = SCHEDULER.lock();
+    let this = processor::index();
+    let is_target = |thread: &UserThread| ptr::eq(thread, target);
+    let mut threads = guard.threads.iter().flatten();
+    let place = threads
+        .find(|thread| thread.belongs_to(&target.process, is_target))
+        .filter(|thread| thread.running && thread.processor != this)
+        .map(|thread| thread.processor);
+    if let Some(place) = place {
+        processor::notify(place);
+    }
+}
+
 fn preempt_if(needed: bool) {
     // With interrupts disabled, this is a critical section: the switch will come with the next
     // tick.

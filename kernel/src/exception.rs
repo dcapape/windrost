@@ -78,6 +78,24 @@ fn deliver(
     Ok(())
 }
 
+/// Makes the current thread go through a function of its program before continuing.
+pub fn call(thread: &UserThread, frame: &mut TrapFrame, apc: &process::Apc) -> Result<(), Status> {
+    let dispatcher = thread.process.entry_points.apc;
+    let size = size_of::<ExceptionFrame>() as u64;
+    let address = frame.rsp.wrapping_sub(size + 0x80) & !63;
+    let float = FpuState::current();
+    let debug = *thread.debug_registers.lock();
+    let mut context = context(frame, &float, debug);
+    let [a, b, c] = apc.arguments;
+    context.home = [a, b, c, apc.routine, comun::nt::SPECIAL_APC, 0];
+    let state = ExceptionFrame::new(context, float.extended(), ExceptionRecord::default());
+    thread.process.space.lock().write_value(address, &state)?;
+    frame.rsp = address;
+    frame.rip = dispatcher;
+    frame.rflags = RFLAGS_FIXED;
+    Ok(())
+}
+
 pub fn context(frame: &TrapFrame, float: &FpuState, debug: [u64; 6]) -> Context {
     Context {
         home: [0; 6],

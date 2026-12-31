@@ -11,6 +11,8 @@ unsafe extern "system" {
     fn GetExitCodeThread(thread: u64, code: *mut u32) -> i32;
     fn Sleep(ms: u32);
     fn GetTickCount64() -> u64;
+    fn SleepEx(ms: u32, alertable: i32) -> u32;
+    fn QueueUserAPC2(routine: u64, thread: u64, data: u64, flags: u32) -> i32;
     fn SetErrorMode(mode: u32) -> u32;
     fn CreateActCtxW(request: *const [u64; 7]) -> u64;
     fn ZombifyActCtx(handle: u64) -> i32;
@@ -512,4 +514,85 @@ pub fn profiles() {
     check!(format("uno\r\ndos", 0, 0, 0), "uno\r\ndos");
     let arguments = [c"ansi".as_ptr() as u64];
     check!(format("es %1", 0, 1, arguments.as_ptr() as u64), "es ansi");
+}
+
+static COUNTS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+
+/// It is interrupted while it calculates, and it must not notice.
+unsafe extern "system" fn calculates(_: u64) -> u32 {
+    let (mut all, mut real) = (0_u64, 1.0_f64);
+    let mut times = 0_u64;
+    while COUNTS[0].load(Relaxed) < 200 {
+        for one in 0..1000_u64 {
+            all = all
+                .wrapping_mul(31)
+                .wrapping_add(core::hint::black_box(one));
+            real = core::hint::black_box(real) * 1.5 / 1.5;
+        }
+        times += 1;
+        COUNTS[3].store(times, Relaxed);
+    }
+    let mut same = 0_u64;
+    for one in 0..times * 1000 {
+        same = same.wrapping_mul(31).wrapping_add(one % 1000);
+    }
+    (same == all && (real - 1.0).abs() < 1e-6) as u32
+}
+
+/// Calls that do not wait for the thread to be waiting.
+pub fn special_calls() {
+    unsafe extern "system" fn count(a: u64, b: u64, c: u64) {
+        core::hint::black_box([a as f64 * 0.3; 8]);
+        if (a, b, c) == (5, 6, 7) {
+            COUNTS[0].fetch_add(1, Relaxed);
+        }
+    }
+    unsafe extern "system" fn normal(_: u64) {
+        COUNTS[1].fetch_add(1, Relaxed);
+    }
+    unsafe extern "system" fn with_context(data: *const [u64; 4]) {
+        // SAFETY: it is what these calls receive.
+        let (value, context) = unsafe { ((*data)[0], (*data)[1] as *const [u64; 32]) };
+        // Where its instruction pointer is.
+        let rip = unsafe { (*context)[31] };
+        COUNTS[2].store(value + (rip != 0) as u64, Relaxed);
+    }
+    let count = count as *const () as u64;
+    let with_context = with_context as *const () as u64;
+    const SPECIAL: u32 = 1;
+    const WITH_CONTEXT: u32 = 0x1_0000;
+    const SELF: u64 = u64::MAX - 1;
+    COUNTS.iter().for_each(|one| one.store(0, Relaxed));
+    // SAFETY: the functions have the form of those of threads and of queued calls.
+    unsafe {
+        // To itself, on leaving the kernel, and without the normal ones being called.
+        check!(
+            number!(NtQueueApcThread, SELF, normal as *const () as u64, 0, 0, 0),
+            0
+        );
+        check!(number!(NtQueueApcThreadEx, SELF, 1, count, 5, 6, 7), 0);
+        check!((COUNTS[0].load(Relaxed), COUNTS[1].load(Relaxed)), (1, 0));
+        check!(
+            QueueUserAPC2(with_context, SELF, 40, SPECIAL | WITH_CONTEXT),
+            1
+        );
+        check!(COUNTS[2].load(Relaxed), 41);
+        check!(QueueUserAPC2(with_context, SELF, 50, WITH_CONTEXT), 1);
+        check!(COUNTS[2].load(Relaxed), 41);
+        check!(SleepEx(0, 1), 0xC0);
+        check!((COUNTS[1].load(Relaxed), COUNTS[2].load(Relaxed)), (1, 51));
+        check!(QueueUserAPC2(with_context, SELF, 0, 2), 0);
+
+        COUNTS[0].store(0, Relaxed);
+        let mut code = 0;
+        let thread = CreateThread(0, 0, calculates as *const () as u64, 0, 0, ptr::null_mut());
+        for _ in 0..200 {
+            check!(number!(NtQueueApcThreadEx, thread, 1, count, 5, 6, 7), 0);
+            Sleep(2);
+        }
+        check!(WaitForSingleObject(thread, 20_000), 0);
+        GetExitCodeThread(thread, &mut code);
+        check!((code, COUNTS[0].load(Relaxed)), (1, 200));
+        CloseHandle(thread);
+    }
 }

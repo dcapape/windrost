@@ -157,6 +157,7 @@ pub mod syscall {
     pub const TRACE: u32 = 158;
     pub const FIRMWARE_VARIABLE: u32 = 159;
     pub const PROFILE: u32 = 160;
+    pub const QUEUE_SPECIAL_APC: u32 = 161;
 
     // Bluetooth. On Windows, also requests to its driver.
     pub const CONTROL_BLUETOOTH: u32 = 99;
@@ -2413,6 +2414,9 @@ impl ExtendedRegisters {
 
 /// What is on the stack on entry to the exception dispatcher: the context, the exception, a frame
 /// like the one an interrupt leaves and the AVX registers.
+/// What `KiUserApcDispatcher` finds in the fifth `home` of a context if the call was a special one.
+pub const SPECIAL_APC: u64 = 1;
+
 #[repr(C, align(64))]
 #[derive(Clone, Copy)]
 pub struct ExceptionFrame {

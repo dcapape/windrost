@@ -8,7 +8,7 @@
 
 use super::{apic, cpu, gdt, lines, pic, processor};
 use crate::memory::user::{AddressSpace, Touch};
-use crate::{console, driver, exception, fs, input, println, scheduler, stack};
+use crate::{console, driver, exception, fs, input, println, process, scheduler, stack, syscall};
 use comun::nt::{ExceptionRecord, Status};
 use core::arch::{asm, naked_asm};
 use core::mem::size_of;
@@ -96,12 +96,13 @@ extern "C" fn common() {
         // Until it is on the stack of the next thread, nobody else can take the one being left.
         "cli",
         "mov rsp, rax",
+        "mov rdi, rax",
         "call {arrived}",
         "mov rax, rsp",
         "jmp {resume}",
         gs_base = const cpu::MSR_GS_BASE,
         dispatch = sym dispatch,
-        arrived = sym scheduler::arrived,
+        arrived = sym arrived,
         resume = sym resume,
     )
 }
@@ -133,6 +134,24 @@ pub(super) extern "C" fn resume() {
         "2:",
         "iretq",
     )
+}
+
+/// Already on the stack of the thread that continues. If it returns to its program and something
+/// special has been queued for it, that goes first.
+extern "C" fn arrived(frame: *mut TrapFrame) {
+    scheduler::arrived();
+    // SAFETY: it is the frame with which this same thread is going to continue.
+    let frame = unsafe { &mut *frame };
+    if frame.cs & 3 != 3 || !process::has_special_apcs() {
+        return;
+    }
+    let is_for_it = scheduler::current_thread().is_some_and(|thread| thread.has_special_apc());
+    if is_for_it {
+        // SAFETY: it was going to its program: no lock is held.
+        unsafe { cpu::enable_interrupts() };
+        syscall::before_leaving(frame);
+        cpu::disable_interrupts();
+    }
 }
 
 /// Entry of the vectors without an error code: it pushes a zero in its place.

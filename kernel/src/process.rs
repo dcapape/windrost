@@ -192,6 +192,8 @@ pub struct EntryPoints {
     pub thread: u64,
     /// The one that dispatches exceptions.
     pub exception: u64,
+    /// The one that calls what has been queued, with the context to go back to.
+    pub apc: u64,
 }
 
 /// A call that a thread handles when it waits and allows it (`APC`).
@@ -199,6 +201,20 @@ pub struct EntryPoints {
 pub struct Apc {
     pub routine: u64,
     pub arguments: [u64; 3],
+}
+
+/// How many special ones are waiting in the whole system, so that interrupts do not have to look at
+/// each thread.
+static SPECIAL_APCS: AtomicU32 = AtomicU32::new(0);
+
+pub fn has_special_apcs() -> bool {
+    SPECIAL_APCS.load(Ordering::Relaxed) > 0
+}
+
+impl Drop for UserThread {
+    fn drop(&mut self) {
+        while self.take_special_apc().is_some() {}
+    }
 }
 
 pub struct UserThread {
@@ -218,6 +234,10 @@ pub struct UserThread {
     pub mutants: SpinLock<Vec<Arc<Mutant>>>,
     apcs: SpinLock<VecDeque<Apc>>,
     apc_count: AtomicU32,
+    /// Those that do not wait for the thread to allow it: they go in as soon as it is outside the
+    /// kernel.
+    special_apcs: SpinLock<VecDeque<Apc>>,
+    special_count: AtomicU32,
     /// Times it has been told to stop. It only stops outside the kernel, where it cannot hold
     /// locks.
     suspended: AtomicU32,
@@ -411,6 +431,8 @@ impl Process {
             end_ports: SpinLock::new(Vec::new()),
             apcs: SpinLock::new(VecDeque::new()),
             apc_count: AtomicU32::new(0),
+            special_apcs: SpinLock::new(VecDeque::new()),
+            special_count: AtomicU32::new(0),
             suspended: AtomicU32::new(suspended as u32),
             relative_priority: AtomicI32::new(0),
             ending: Ending::new(),
@@ -667,6 +689,34 @@ impl UserThread {
         scheduler::wake(self.apc_key());
     }
 
+    /// Leaves a call that interrupts the program. Waits that allow calls also end.
+    pub fn queue_special_apc(&self, apc: Apc) {
+        {
+            let mut apcs = self.special_apcs.lock();
+            apcs.push_back(apc);
+            SPECIAL_APCS.fetch_add(1, Ordering::Relaxed);
+            self.special_count
+                .store(apcs.len() as u32, Ordering::Relaxed);
+        }
+        scheduler::wake(self.apc_key());
+        scheduler::interrupt_running(self);
+    }
+
+    pub fn take_special_apc(&self) -> Option<Apc> {
+        let mut apcs = self.special_apcs.lock();
+        let apc = apcs.pop_front();
+        if apc.is_some() {
+            SPECIAL_APCS.fetch_sub(1, Ordering::Relaxed);
+        }
+        self.special_count
+            .store(apcs.len() as u32, Ordering::Relaxed);
+        apc
+    }
+
+    pub fn has_special_apc(&self) -> bool {
+        self.special_count.load(Ordering::Relaxed) > 0
+    }
+
     pub fn take_apc(&self) -> Option<Apc> {
         let mut apcs = self.apcs.lock();
         let apc = apcs.pop_front();
@@ -689,7 +739,7 @@ impl UserThread {
     }
 
     pub fn has_apc(&self) -> bool {
-        self.apc_count.load(Ordering::Relaxed) > 0
+        self.apc_count.load(Ordering::Relaxed) > 0 || self.has_special_apc()
     }
 
     pub fn apc_key(&self) -> usize {
@@ -1108,6 +1158,7 @@ pub fn create(mut new: Creation) -> Result<(Arc<Process>, Option<Arc<UserThread>
     let start = library.find_export("LdrInitializeThunk")?;
     let thread_start = library.find_export("RtlUserThreadStart")?;
     let exception = library.find_export("KiUserExceptionDispatcher")?;
+    let apc = library.find_export("KiUserApcDispatcher")?;
     let stack_size = program.stack_size;
     let subsystem = program.subsystem as u32;
 
@@ -1199,6 +1250,7 @@ pub fn create(mut new: Creation) -> Result<(Arc<Process>, Option<Arc<UserThread>
     process.entry_points = EntryPoints {
         thread: library.base + thread_start,
         exception: library.base + exception,
+        apc: library.base + apc,
     };
     process.library = library.base;
     process.console = Mutex::new(console);
