@@ -183,12 +183,14 @@ fn run(arguments: &[String]) -> Result<u8> {
     let order = arguments.first().map(|order| order.to_lowercase());
     match order.as_deref() {
         Some("/resync") => {
+            ordenes::elevation::need()?;
             let chosen = option(arguments, "/computer").map(String::from);
             let offset = synchronize(&chosen.unwrap_or_else(server))?;
             say!("En hora. Se ha movido {}.", describe(offset));
         }
         Some("/query") => status(),
         Some("/config") => {
+            ordenes::elevation::need()?;
             configure(arguments)?;
             status();
         }

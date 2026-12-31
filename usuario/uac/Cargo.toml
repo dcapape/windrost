@@ -1,0 +1,18 @@
+[package]
+name = "uac"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "consent"
+path = "src/consent.rs"
+test = false
+
+[[bin]]
+name = "UserAccountControlSettings"
+path = "src/settings.rs"
+test = false
+
+[dependencies]
+ordenes = { path = "../ordenes" }

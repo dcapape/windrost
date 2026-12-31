@@ -877,7 +877,7 @@ pub struct Creation<'a> {
 }
 
 /// Runs an `.exe` on the console and waits for it to finish.
-pub fn run(path: &str, arguments: &str, interactive: bool) -> Result<Status, Status> {
+pub fn run(path: &str, arguments: &str, interactive: bool, level: u32) -> Result<Status, Status> {
     let command_line = if arguments.is_empty() {
         alloc::format!("\"{path}\"")
     } else {
@@ -897,22 +897,25 @@ pub fn run(path: &str, arguments: &str, interactive: bool) -> Result<Status, Sta
         flags: 0,
         console: None,
         jobs: Vec::new(),
-        level: integrity::HIGH,
+        level,
     })?;
     Ok(wait(&process))
 }
 
-/// Opens the guardian of the keys, if it is not open. It inherits nothing from whoever needs it.
-pub fn start_keeper() -> Result<(), Status> {
-    static OPEN: Mutex<Option<Arc<Process>>> = Mutex::new(None);
-    let mut open = OPEN.lock();
+/// Opens one of those in `keeper::SERVICES`, if it is not open. It inherits nothing from whoever
+/// needs it.
+pub fn start_service(which: usize) -> Result<(), Status> {
+    static OPEN: [Mutex<Option<Arc<Process>>>; keeper::SERVICES.len()] =
+        [const { Mutex::new(None) }; keeper::SERVICES.len()];
+    let mut open = OPEN[which].lock();
     if open.as_ref().is_some_and(|process| !process.has_ended()) {
         return Ok(());
     }
-    let command_line: Vec<u16> = keeper::PROGRAM.encode_utf16().collect();
+    let path = keeper::SERVICES[which].1;
+    let command_line: Vec<u16> = path.encode_utf16().collect();
     let environment: Vec<u16> = DEFAULT_ENVIRONMENT.encode_utf16().collect();
     let (process, _) = create(Creation {
-        path: keeper::PROGRAM,
+        path,
         command_line: &command_line,
         directory: r"C:\Windows\System32",
         environment: &environment,

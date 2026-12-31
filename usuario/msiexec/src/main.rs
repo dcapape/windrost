@@ -8,6 +8,7 @@
 #![windows_subsystem = "windows"]
 
 mod cab;
+mod elevation;
 mod expression;
 mod install;
 mod journal;
@@ -18,6 +19,7 @@ mod window;
 
 use install::{Install, in_use};
 use journal::Journal;
+use ordenes::elevation::is_elevated;
 use package::Package;
 use state::State;
 use std::path::Path;
@@ -79,12 +81,25 @@ struct Order {
     windows: Windows,
     log: Option<String>,
     properties: Vec<(String, String)>,
+    /// It comes from the one that did not have the rights, where the user has already said yes.
+    is_confirmed: bool,
+}
+
+impl Order {
+    /// `UILevel`.
+    fn level(&self) -> &'static str {
+        match self.windows {
+            Windows::None => "2",
+            Windows::Basic => "3",
+            Windows::All => "5",
+        }
+    }
 }
 
 fn parse(arguments: impl IntoIterator<Item = String>) -> Option<Order> {
     let mut arguments = arguments.into_iter();
     let (mut target, mut windows, mut log) = (None, Windows::All, None);
-    let mut properties = Vec::new();
+    let (mut properties, mut is_confirmed) = (Vec::new(), false);
     while let Some(argument) = arguments.next() {
         let Some(option) = argument.strip_prefix(['/', '-']) else {
             let (name, value) = argument.split_once('=')?;
@@ -98,6 +113,7 @@ fn parse(arguments: impl IntoIterator<Item = String>) -> Option<Order> {
             "quiet" | "qn" | "qn+" | "q" => windows = Windows::None,
             "passive" | "qr" => windows = Windows::Basic,
             "norestart" | "promptrestart" | "forcerestart" => {}
+            elevation::CONFIRMED => is_confirmed = true,
             "package" => target = Some((Mode::Install, arguments.next()?)),
             "uninstall" => target = Some((Mode::Remove, arguments.next()?)),
             "log" => log = Some(arguments.next()?),
@@ -130,6 +146,7 @@ fn parse(arguments: impl IntoIterator<Item = String>) -> Option<Order> {
         windows,
         log,
         properties,
+        is_confirmed,
     })
 }
 
@@ -146,18 +163,13 @@ fn install(
     log: &mut Vec<String>,
     progress: &Progress,
 ) -> Result<Done> {
-    let level = match order.windows {
-        Windows::None => "2",
-        Windows::Basic => "3",
-        Windows::All => "5",
-    };
     if package.processor().starts_with("Arm") {
         return Err(Stop {
             code: WRONG_PROCESSOR,
             text: "Este paquete es para otro tipo de procesador (ARM).".into(),
         });
     }
-    let state = State::new(package, &order.properties, level)?;
+    let state = State::new(package, &order.properties, order.level())?;
     let product = state.get("ProductCode").to_uppercase();
     if product.is_empty() || !package.has("InstallExecuteSequence") {
         return Err(Stop::damaged("Property"));
@@ -170,6 +182,7 @@ fn install(
         family: state.get("UpgradeCode").into(),
         language: state.get("ProductLanguage").into(),
         machine: state.machine,
+        own: !is_elevated(),
         // If it was already there, it is installed over it, and what was there before is also its
         // own.
         items: old.as_ref().map_or(Vec::new(), |old| old.items.clone()),
@@ -315,14 +328,28 @@ fn carry_out(order: &Order, log: &mut Vec<String>) -> Result<Done> {
     {
         mode = Mode::Remove;
     }
-    if let (Some(package), Mode::Install, Windows::All) = (&mut package, mode, order.windows) {
+    // The one that asks for the rights of an administrator has already asked this.
+    let asks = order.windows == Windows::All && !order.is_confirmed;
+    if let (Some(package), Mode::Install, true) = (&mut package, mode, asks) {
         mode = confirm(package, journal.is_some())?.ok_or_else(Stop::cancelled)?;
-    } else if let (Some(journal), Mode::Remove, Windows::All) = (&journal, mode, order.windows) {
+    } else if let (Some(journal), Mode::Remove, true) = (&journal, mode, asks) {
         let question = format!("¿Quieres quitar {}?", journal.name);
         let content = format!("Versión {}", journal.version);
         let title = format!("{} - {TITLE}", journal.name);
         window::ask(&title, &question, &content, &["Quitar", "Cancelar"])
             .ok_or_else(Stop::cancelled)?;
+    }
+    let is_own = match (mode, &mut package) {
+        (Mode::Install, Some(package)) => {
+            State::new(package, &order.properties, order.level())?.own
+                && journal.as_ref().is_none_or(|journal| journal.own)
+        }
+        _ => journal.as_ref().is_none_or(|journal| journal.own),
+    };
+    if !is_own && !is_elevated() {
+        drop(package);
+        // That one says how it went.
+        exit(elevation::run(order, mode)?);
     }
     match (mode, package) {
         (Mode::Remove, _) => {
@@ -372,6 +399,7 @@ fn choose() -> ! {
         windows: Windows::All,
         log: None,
         properties: Vec::new(),
+        is_confirmed: false,
     })
 }
 

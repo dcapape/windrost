@@ -7,6 +7,7 @@ use crate::text::{copy_text, wide};
 use crate::{GetLastError, INVALID_HANDLE, SetLastError, error, fail};
 use alloc::string::String;
 use alloc::vec::Vec;
+use comun::keeper;
 use comun::user::Lock;
 
 const FIRST: usize = 0xC000;
@@ -40,7 +41,7 @@ fn shared() -> Option<(u64, usize)> {
     let mut shared = SHARED.lock();
     if shared.is_none() {
         let name = |text: &str| -> Vec<u16> { text.encode_utf16().chain([0]).collect() };
-        let (mutex, memory) = (name("MiosGlobalAtomsTurn"), name("MiosGlobalAtoms"));
+        let (mutex, memory) = (name(keeper::ATOMS_MUTEX), name(keeper::ATOMS));
         let size = (ROOM * size_of::<Atom>()) as u32;
         // SAFETY: the names end in a null.
         let (mutex, address) = unsafe {

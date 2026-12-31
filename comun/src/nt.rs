@@ -392,6 +392,9 @@ pub mod token {
     pub const SET_LEVEL: u32 = 4;
     /// (thread, token or zero for that of its process)
     pub const SET_THREAD: u32 = 5;
+    /// (token, 0, *token). The other one of the user: that of an administrator for one of those
+    /// that have fewer rights, which is only for looking at it, or the other way round.
+    pub const LINKED: u32 = 6;
 
     /// Handles that nobody has to open.
     pub const OF_PROCESS: u64 = -4_i64 as u64;

@@ -57,6 +57,7 @@ fn finish(status: u32) -> Result {
 
 /// Uses some settings from now on, and also after restarting.
 pub fn set(settings: &NetworkSettings) -> Result {
+    crate::elevation::need()?;
     let set = function(c"iphlpapi.dll", c"MiosSetNetwork")?;
     // SAFETY: it is the signature that `iphlpapi.dll` gives it.
     let set: extern "system" fn(*const NetworkSettings) -> u32 =
@@ -74,6 +75,7 @@ pub fn load() -> Result {
 
 /// Asks the DHCP server again, or gives the address back.
 pub fn renew(is_release: bool) -> Result {
+    crate::elevation::need()?;
     let name = if is_release {
         c"IpReleaseAddress"
     } else {

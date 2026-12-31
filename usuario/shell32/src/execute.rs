@@ -82,6 +82,14 @@ unsafe extern "system" {
         target: *mut u16,
         name_part: *mut *mut u16,
     ) -> u32;
+    fn MiosElevate(
+        program: *const u16,
+        line: *const u16,
+        folder: *const u16,
+        show: i32,
+        same_console: i32,
+    ) -> u64;
+    fn MiosIsElevated() -> i32;
     fn SetLastError(error: u32);
 }
 
@@ -355,9 +363,37 @@ fn command(path: &[u16], arguments: &[u16]) -> Result<(Vec<u16>, Vec<u16>)> {
     }
 }
 
+/// The same as `launch`, with the rights of an administrator: the user is asked. It never has the
+/// console of whoever opens it.
+fn elevate(program: &[u16], line: &[u16], folder: &[u16], show: i32) -> Result<u64> {
+    let [program, line, folder] = [program, line, folder].map(terminated);
+    // SAFETY: the texts end in a null.
+    unsafe {
+        match MiosElevate(program.as_ptr(), line.as_ptr(), folder.as_ptr(), show, 0) {
+            0 => Err(GetLastError()),
+            process => Ok(process),
+        }
+    }
+}
+
 /// Opens a program and returns the process, which has to be closed. If it is not said which one, it
-/// is the first one in the line. If it is a console one, it can have its own.
+/// is the first one in the line. If it is a console one, it can have its own. If it needs the
+/// rights of an administrator, they are asked for.
 pub fn launch(
+    program: &[u16],
+    line: &[u16],
+    folder: &[u16],
+    show: i32,
+    own_console: bool,
+) -> Result<u64> {
+    const ELEVATION_REQUIRED: u32 = 740;
+    match launch_as_is(program, line, folder, show, own_console) {
+        Err(ELEVATION_REQUIRED) => elevate(program, line, folder, show),
+        result => result,
+    }
+}
+
+fn launch_as_is(
     program: &[u16],
     line: &[u16],
     folder: &[u16],
@@ -434,7 +470,8 @@ unsafe fn open(information: &Information) -> Result<u64> {
     const SHOW_NORMAL: i32 = 1;
     let verb = unsafe { units(information.verb) };
     let chooses = same(&wide("openas"), verb);
-    // Without user permissions, running as administrator is the same.
+    // SAFETY: it has no requirements.
+    let elevates = same(&wide("runas"), verb) && unsafe { MiosIsElevated() } == 0;
     let known = ["", "open", "explore", "runas"].map(wide);
     let properties = same(&wide("properties"), verb);
     if !chooses && !properties && !known.iter().any(|known| same(known, verb)) {
@@ -529,6 +566,9 @@ unsafe fn open(information: &Information) -> Result<u64> {
         }
         command => command?,
     };
+    if elevates {
+        return elevate(&program, &line, &folder, show);
+    }
     let own_console = information.mask & SAME_CONSOLE == 0;
     launch(&program, &line, &folder, show, own_console)
 }

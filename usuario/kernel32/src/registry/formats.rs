@@ -1,7 +1,7 @@
 //! The formats of dates and numbers as Windows stores them, in `HKEY_CURRENT_USER\Control Panel\
 //! International`.
 
-use super::store::with;
+use super::store::{change, with};
 use super::tree::{Change, MACHINE, USER, Value};
 use super::{EXPAND_SZ, MULTI_SZ, Result, SZ, create, set_value, to_bytes, units};
 use crate::file::Handle;
@@ -36,7 +36,7 @@ pub fn read_formats(names: &[&str]) -> Result<(Vec<Option<String>>, Handle)> {
 
 /// Sets the values, or deletes those that carry nothing.
 pub fn save_formats(values: &[(&str, Option<&str>)]) -> Result {
-    with(|store| {
+    change(|store| {
         for (name, text) in values {
             let (path, name) = place(name);
             let (places, _) = create(store, alloc::vec![USER], &path, &[], false)?;
@@ -116,9 +116,24 @@ pub fn read_languages() -> Vec<String> {
 pub fn save_languages(names: &[String]) -> Result {
     let ended = names.iter().map(|name| alloc::format!("{name}\0"));
     let text = ended.collect::<String>() + "\0";
-    with(|store| {
+    change(|store| {
         let (places, _) = create(store, alloc::vec![USER], &wide(DESKTOP), &[], false)?;
         let value = Value::new(wide(LANGUAGES), MULTI_SZ, to_bytes(&wide(&text)));
         set_value(store, &places, value)
     })
+}
+
+/// How the user, or the computer, wants a program to be opened: "run as administrator" and the
+/// like.
+pub fn compatibility(program: &[u16]) -> Vec<Vec<u16>> {
+    const LAYERS: &str = r"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers";
+    let read = with(|store| {
+        let found = [USER, MACHINE].map(|root| {
+            let places = super::find(&store.tree, &[root], &wide(LAYERS)).ok()?;
+            let value = store.tree.get(*places.first()?)?.value(program)?;
+            (value.kind == SZ).then(|| until_null(&units(&value.data)).to_vec())
+        });
+        Ok(found.into_iter().flatten().collect())
+    });
+    read.unwrap_or_default()
 }

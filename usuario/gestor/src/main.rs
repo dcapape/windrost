@@ -116,6 +116,14 @@ extern "system" fn inicio() -> ! {
 
 fn run(order: &str, rest: &str) -> Result<u32> {
     let names: Vec<&str> = rest.split_whitespace().collect();
+    let changes = match order {
+        "install" | "instalar" | "remove" | "quitar" => !names.is_empty(),
+        "update" | "actualizar" => !all_installed().is_empty(),
+        _ => false,
+    };
+    if changes && store::needs_permission() {
+        return system::run_as_administrator(&alloc::format!("{order} {rest}"));
+    }
     match (order, &names[..]) {
         // The Spanish names still work: the desktop and its users already have them.
         ("list" | "lista", _) => list(rest.trim()),
@@ -144,6 +152,13 @@ fn run(order: &str, rest: &str) -> Result<u32> {
             }
             let installed = match store::installed(&app) {
                 Some(installed) => installed,
+                None if store::needs_permission() => {
+                    let order = alloc::format!("install {}", app.id);
+                    match system::run_as_administrator(&order)? {
+                        0 => store::installed(&app).ok_or("no se ha instalado")?,
+                        code => return Ok(code),
+                    }
+                }
                 None => install(&Client::new()?, &app, None)?,
             };
             return system::run(&installed.program, split_word(rest).1);

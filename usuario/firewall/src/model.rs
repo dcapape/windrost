@@ -170,8 +170,6 @@ pub trait System {
     fn blocked(&self) -> Result<Vec<Blocked>>;
     /// Can this program change it? If not, it has to be opened as an administrator.
     fn can_change(&self) -> bool;
-    /// And can it ask for that itself?
-    fn can_elevate(&self) -> bool;
     /// Can the rules be read all the time without it being noticed?
     fn is_quick(&self) -> bool;
     /// How a typed rule is left, or what is wrong in it.

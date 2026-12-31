@@ -782,6 +782,7 @@ static MENU_TABLE: Table<6> = Table([
 /// The name of each menu entry, for the program and for the user.
 const OPEN: (&str, &str) = ("open", "&Abrir");
 const OPEN_WITH: (&str, &str) = ("openas", "Abrir co&n…");
+const AS_ADMINISTRATOR: (&str, &str) = ("runas", "Ejecutar como a&dministrador");
 
 const RESTORE: (&str, &str) = ("undelete", "&Restaurar");
 const EMPTY: (&str, &str) = ("empty", "&Vaciar papelera de reciclaje");
@@ -808,6 +809,7 @@ fn commands(files: &Files) -> &'static [(&'static str, &'static str)] {
     };
     match &files[..] {
         [file] if !runs(file) => &[OPEN, OPEN_WITH],
+        [_] => &[OPEN, AS_ADMINISTRATOR],
         _ => &[OPEN],
     }
 }

@@ -224,7 +224,7 @@ pub fn open(
         file::OPEN | file::OPEN_IF | file::CREATE
     );
     if access & changes != 0 || truncates || !exists && request.disposition != file::OPEN {
-        security::may_change(drive.letter, &path)?;
+        security::may_change(drive.letter, &path, security::Kind::File)?;
     }
     let creates = !matches!(request.disposition, file::OPEN | file::OVERWRITE);
     if exists {

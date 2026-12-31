@@ -143,11 +143,6 @@ impl System for MiOs {
         crate::windows::is_administrator()
     }
 
-    /// What is opened from here would have the same limits.
-    fn can_elevate(&self) -> bool {
-        false
-    }
-
     fn is_quick(&self) -> bool {
         true
     }
