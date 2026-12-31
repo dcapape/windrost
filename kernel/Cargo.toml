@@ -14,6 +14,7 @@ wifi = { path = "../wifi" }
 wifi-card = { path = "../wifi/card" }
 wifi-intel = { path = "../wifi/intel" }
 wifi-mediatek = { path = "../wifi/mediatek" }
+wifi-realtek = { path = "../wifi/realtek" }
 
 # Solo al compilar: el núcleo no lleva bibliotecas ajenas.
 [build-dependencies]

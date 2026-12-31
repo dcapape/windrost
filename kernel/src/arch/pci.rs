@@ -154,13 +154,26 @@ impl Device {
 
     /// The firmware of the computer wants it to say how long it can wait each time (LTR).
     pub fn tells_latency(self) -> bool {
+        const TELLS: u32 = 1 << 10;
+        let control = self.express_control();
+        control.is_some_and(|control| self.read(control) & TELLS != 0)
+    }
+
+    /// It does not give up on what it asks the memory for, however long it takes.
+    pub fn wait_for_memory(self) {
+        const WAITS: u32 = 1 << 4;
+        if let Some(control) = self.express_control() {
+            self.write(control, self.read(control) & 0xFFFF | WAITS);
+        }
+    }
+
+    /// The second register of what a PCI Express device is told.
+    fn express_control(self) -> Option<u8> {
         const EXPRESS: u32 = 0x10;
         const CONTROL: u8 = 0x28;
-        const TELLS: u32 = 1 << 10;
         let mut all = self.capabilities();
-        let at = all.find(|&at| self.read(at) & 0xFF == EXPRESS);
-        let control = at.and_then(|at| at.checked_add(CONTROL));
-        control.is_some_and(|control| self.read(control) & TELLS != 0)
+        let at = all.find(|&at| self.read(at) & 0xFF == EXPRESS)?;
+        at.checked_add(CONTROL)
     }
 
     fn allow(self, what: u32) {

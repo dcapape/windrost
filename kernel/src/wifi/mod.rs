@@ -6,6 +6,7 @@ mod intel;
 mod mediatek;
 mod port;
 pub mod real;
+mod realtek;
 pub mod slot;
 pub mod tests;
 

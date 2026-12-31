@@ -1365,6 +1365,7 @@ dependencies = [
  "wifi-card",
  "wifi-intel",
  "wifi-mediatek",
+ "wifi-realtek",
 ]
 
 [[package]]
@@ -3394,6 +3395,15 @@ dependencies = [
 
 [[package]]
 name = "wifi-mediatek"
+version = "0.1.0"
+dependencies = [
+ "wifi",
+ "wifi-card",
+ "wifi-keys",
+]
+
+[[package]]
+name = "wifi-realtek"
 version = "0.1.0"
 dependencies = [
  "wifi",

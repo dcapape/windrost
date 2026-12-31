@@ -143,9 +143,10 @@ pub const SANDERLING_FILES: [&str; 9] = [
 /// lets it be distributed as it is.
 const FIRMWARE: &str = "https://gitlab.com/kernel-firmware/linux-firmware";
 const FIRMWARE_NAME: &str = "linux-firmware";
-const FIRMWARE_FILES: [&str; 35] = [
+const FIRMWARE_FILES: [&str; 38] = [
     "LICENSES/LICENCE.iwlwifi-firmware",
     "LICENSES/LICENCE.mediatek",
+    "LICENSES/LICENCE.rtlwifi-firmware.txt",
     "intel/iwlwifi/iwlwifi-3160-17.ucode",
     "intel/iwlwifi/iwlwifi-3168-29.ucode",
     "intel/iwlwifi/iwlwifi-7260-17.ucode",
@@ -179,6 +180,8 @@ const FIRMWARE_FILES: [&str; 35] = [
     "mediatek/WIFI_RAM_CODE_MT7922_1.bin",
     "mediatek/WIFI_RAM_CODE_MT7961_1.bin",
     "mediatek/mt7925/BT_RAM_CODE_MT7925_1_1_hdr.bin",
+    "rtw88/rtw8821c_fw.bin",
+    "rtw88/rtw8822b_fw.bin",
 ];
 /// Next to each font and third-party program, the version that was downloaded.
 const FONT_VERSION: &str = "version.txt";
@@ -598,6 +601,7 @@ pub fn firmware() -> Result<(Vec<Firmware>, String)> {
         // They are called as each manufacturer has wanted.
         let license = file.strip_prefix("LICENSES/LICENCE.").map(|of| match of {
             "iwlwifi-firmware" => "intel",
+            "rtlwifi-firmware.txt" => "rtw88",
             maker => maker,
         });
         let maker = license.or_else(|| file.split('/').next());

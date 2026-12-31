@@ -75,7 +75,7 @@ struct Bus {
     /// The sticks that nobody takes care of yet, and how many units each one has.
     new: Vec<(u64, u8)>,
     /// The same, with the wifi adapters.
-    new_wireless: Vec<u64>,
+    new_wireless: Vec<(u64, wireless::Known)>,
 }
 
 /// Looks for controllers and starts the thread that takes care of them and of the radio that there
@@ -160,8 +160,8 @@ fn serve(found: Vec<Pci>, mut serial: Option<bluetooth::Port>) {
             for (id, units) in new {
                 storage::start(shared, id, units);
             }
-            for id in new_wireless {
-                wireless::start(shared, id);
+            for one in new_wireless {
+                wireless::start(shared, one);
             }
         }
         HAS_LOOKED.store(true, Ordering::Relaxed);
@@ -391,12 +391,16 @@ impl Bus {
         let configuration = describe(&mut self.controller, slot)?;
         let (number, interfaces) = parse(&configuration).ok_or(Failure::Nonsense)?;
         let mut kinds: Vec<_> = interfaces.iter().map(Interface::kind).collect();
+        let mut known = None;
         if kinds.contains(&Some(Kind::Wireless)) {
             // Their class only says that it is that of their manufacturer.
-            let (vendor, product) = identify(&mut self.controller, slot)?;
-            if !wireless::is_one(vendor, product) {
-                for kind in &mut kinds {
-                    kind.take_if(|kind| *kind == Kind::Wireless);
+            let id = identify(&mut self.controller, slot)?;
+            for (one, kind) in interfaces.iter().zip(&mut kinds) {
+                if *kind == Some(Kind::Wireless) {
+                    // Of each one, only one is used.
+                    let found = wireless::find(id, &one.used()).filter(|_| known.is_none());
+                    *kind = found.map(|_| Kind::Wireless);
+                    known = known.or(found);
                 }
             }
         }
@@ -439,7 +443,10 @@ impl Bus {
                 Kind::Radio => Use::Radio(Radio::new(slot, next(), next(), next())),
                 Kind::Mouse => Use::Mouse(next(), interface.number),
                 Kind::Storage => Use::Storage(Storage::new(next(), next(), interface.number)?),
-                Kind::Wireless => Use::Wireless(Wireless::new(next)?),
+                Kind::Wireless => {
+                    let known = known.ok_or(Failure::Nonsense)?;
+                    Use::Wireless(Wireless::new(known, next)?)
+                }
                 Kind::Hub => Use::Hub(Hub {
                     slot,
                     speed,
@@ -480,7 +487,7 @@ impl Bus {
                 }
                 Use::Wireless(one) => {
                     one.listen(&self.controller);
-                    self.new_wireless.push(one.id);
+                    self.new_wireless.push(one.about());
                     continue;
                 }
                 Use::Hub(hub) => {
@@ -656,19 +663,14 @@ impl Interface {
                 Kind::Storage
             }
             [OF_MAKER, OF_MAKER, OF_MAKER] => {
-                let inputs = self.used().iter().filter(|one| one.is_in).count();
-                if inputs != wireless::INPUTS {
-                    return None;
-                }
-                Kind::Wireless
+                return wireless::is_possible(&self.used()).then_some(Kind::Wireless);
             }
             _ => return None,
         };
         let count = match kind {
             Kind::Radio => 3,
             Kind::Storage => 2,
-            Kind::Wireless => wireless::INPUTS + wireless::OUTPUTS,
-            Kind::Keyboard | Kind::Mouse | Kind::Hub => 1,
+            _ => 1,
         };
         (self.used().len() == count).then_some(kind)
     }
