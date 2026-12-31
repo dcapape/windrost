@@ -35,6 +35,13 @@ def screenshot(monitor, path):
         time.sleep(2)
 
 
+def press_enter(monitor):
+    with socket.socket(socket.AF_UNIX) as qemu:
+        qemu.connect(str(monitor))
+        qemu.sendall(b"sendkey ret\n")
+        time.sleep(0.5)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("iso", type=pathlib.Path)
@@ -46,6 +53,7 @@ def main():
     parser.add_argument("--timeout", type=int, default=240, metavar="SECONDS")
     parser.add_argument("--settle", type=int, default=0, metavar="SECONDS",
                         help="how long it has to keep working after the text")
+    parser.add_argument("--enter", metavar="TEXT", help="press Enter when this comes out")
     options = parser.parse_args()
 
     folder = options.output.absolute()
@@ -74,6 +82,7 @@ def main():
     print(f"{options.iso.name}: {'KVM' if fast else 'without KVM'}", flush=True)
     start = time.monotonic()
     found_at = None
+    has_pressed = False
     error = f"«{options.expected}» has not come out in {options.timeout} s"
     qemu = subprocess.Popen(command)
     try:
@@ -88,6 +97,10 @@ def main():
             if qemu.poll() is not None:
                 error = "the machine has turned itself off"
                 break
+            if options.enter and not has_pressed and options.enter in text:
+                time.sleep(1)
+                press_enter(monitor)
+                has_pressed = True
             if found_at is None and options.expected in text:
                 found_at = time.monotonic()
             if found_at and time.monotonic() - found_at >= options.settle:
