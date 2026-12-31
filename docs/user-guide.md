@@ -40,6 +40,8 @@ English and Turkish.
 
 | Action | Result |
 |---|---|
+| Windows+X, or the right button on Start | Opens a menu with the system, the network, the terminal, also as administrator, the task manager, the settings, the files, the search and turning the computer off |
+| Windows+R | Opens the search panel. What is not found there is run as it is written, such as `cmd /k ver` |
 | Windows key | Opens the Start menu, which lists shortcuts and installed programs with windows |
 | Alt+Tab | Switches between windows |
 | Alt+F4 | Closes the window |
