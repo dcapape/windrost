@@ -690,8 +690,11 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   the system, and only what somebody has changed is kept. Compared with Windows:
   - What a file inherits is worked out each time. A change in a folder reaches everything inside at once, and a
     file that is moved takes what its new folder gives.
-  - Those of the main folders (`C:\Windows`, `C:\Windows\System32`, `C:\Users`, `C:\ProgramData` and that of the
-    user) and those of the files that windrost depends on cannot be changed.
+  - `TrustedInstaller` owns `C:\Windows`, `System32`, both `Program Files` and the root, but not the files inside:
+    those are of the administrators, who can change them without taking them. The folder of the guardian and the
+    files that windrost depends on cannot be changed, not even by taking them.
+  - If the user can no longer use one of the main folders, it gets its permissions back when the computer starts.
+    Windows does not do that.
   - A file with several names (hard links) can only be used as all of them allow, because each one inherits from
     its own folder. On Windows, what it has is the same with any name.
   - The programs of the system get around them, and an administrator can always make something theirs.

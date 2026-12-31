@@ -411,15 +411,18 @@ pub fn may_open(drive: char, path: &str, access: u32) -> Result<(), Status> {
     }
 }
 
-/// Whether the permissions of a path can be changed. Those of the folders that everything else
-/// hangs from cannot: nobody could use the computer.
+/// Whether the permissions of a path can be changed. Those of the guardian cannot. If somebody locks
+/// the user out of the folders of the system, see `Permissions::rescue`.
 pub fn may_protect(path: &str) -> bool {
     let path = path.trim_end_matches('\\').to_lowercase();
-    level() >= integrity::SYSTEM
-        || !(is_in(keeper::FOLDER, &path)
-            || is_in(&path, keeper::SYSTEM) && !path.is_empty()
-            || is_keeper_file(&path)
-            || FIXED_FOLDERS.contains(&path.as_str()))
+    level() >= integrity::SYSTEM || !(is_in(keeper::FOLDER, &path) || is_keeper_file(&path))
+}
+
+/// Whether, even if nobody has decided anything, not even an administrator can decide who uses that
+/// path without taking it first.
+pub fn is_of_installer(path: &str) -> bool {
+    let path = path.trim_end_matches('\\').to_lowercase();
+    place(&path, true) == Place::Installer
 }
 
 /// What a path is for the permissions that files have if nobody decides otherwise.
@@ -429,7 +432,9 @@ pub enum Place {
     Kept,
     /// Something that the guardian is made of.
     OfKeeper,
-    /// One of the folders of the system, that is, the first one that is.
+    /// One of the folders of the system that belong to whoever installs it.
+    Installer,
+    /// The other folder of the system: the Start menu of all the users.
     System,
     /// The root, and the folders that cannot change their name.
     Fixed,
@@ -446,6 +451,8 @@ pub fn place(path: &str, is_folder: bool) -> Place {
         Place::Kept
     } else if is_keeper_file(path) {
         Place::OfKeeper
+    } else if INSTALLER_FOLDERS.contains(&path) {
+        Place::Installer
     } else if SYSTEM_FOLDERS.iter().any(|folder| is_system(folder)) {
         Place::System
     } else if path.is_empty() || FIXED_FOLDERS.contains(&path) {
@@ -463,8 +470,11 @@ pub fn owner_of(place: Place, path: &str) -> &'static [u8] {
     match place {
         Place::Kept | Place::OfKeeper => access::SYSTEM,
         _ if is_in(keeper::FOLDER, path) => access::SYSTEM,
+        Place::Installer => access::INSTALLER,
+        Place::Fixed if path.is_empty() => access::INSTALLER,
         Place::Fixed if path == PROFILE => access::USER,
-        Place::System | Place::Fixed | Place::RootFile => access::ADMINISTRATORS,
+        Place::Fixed => access::SYSTEM,
+        Place::System | Place::RootFile => access::ADMINISTRATORS,
         _ if SYSTEM_FOLDERS.iter().any(|folder| is_system(folder)) => access::ADMINISTRATORS,
         _ => access::USER,
     }
@@ -493,6 +503,14 @@ const SYSTEM_FOLDERS: [&str; 4] = [
     r"\program files\",
     r"\program files (x86)\",
     r"\programdata\microsoft\windows\start menu\",
+];
+
+/// Those of them that belong to whoever installs the system. What is inside inherits from them.
+const INSTALLER_FOLDERS: [&str; 4] = [
+    r"\windows",
+    r"\windows\system32",
+    r"\program files",
+    r"\program files (x86)",
 ];
 
 /// The folders that the ones above are in, and those of the users, which cannot change their name

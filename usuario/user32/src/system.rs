@@ -744,7 +744,7 @@ pub unsafe extern "system" fn EnumDisplayDevicesA(
         return FALSE;
     }
     let (suffix, description) = match adapter.is_null() {
-        true => ("", "windrost"),
+        true => ("", "Adaptador de pantalla"),
         false => ("\\Monitor0", "Monitor"),
     };
     let copy = |target: &mut [u8], texts: &[&str]| {

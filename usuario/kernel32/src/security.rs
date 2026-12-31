@@ -143,7 +143,7 @@ const NETWORK_SERVICE: &[u8] = &[1, 1, 0, 0, 0, 0, 0, 5, 20, 0, 0, 0];
 /// `WELL_KNOWN_SID_TYPE`.
 type Account = (&'static str, &'static str, &'static [u8], u32, u32);
 
-const ACCOUNTS: [Account; 15] = [
+const ACCOUNTS: [Account; 16] = [
     ("Everyone", "", EVERYONE, IS_WELL_KNOWN, 1),
     ("CREATOR OWNER", "", CREATOR_OWNER, IS_WELL_KNOWN, 3),
     ("CREATOR GROUP", "", CREATOR_GROUP, IS_WELL_KNOWN, 4),
@@ -187,6 +187,13 @@ const ACCOUNTS: [Account; 15] = [
         84,
     ),
     // These have no place in the list.
+    (
+        "TrustedInstaller",
+        "NT SERVICE",
+        access::INSTALLER,
+        IS_WELL_KNOWN,
+        u32::MAX,
+    ),
     (
         "ALL RESTRICTED APPLICATION PACKAGES",
         "APPLICATION PACKAGE AUTHORITY",

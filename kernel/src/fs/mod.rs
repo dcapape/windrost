@@ -757,7 +757,12 @@ impl Files {
             // The permissions of the others are not looked at, so nobody has let it.
             return 0;
         }
-        if self.permissions.has(path) || container.is_some() {
+        // Those that the shortcut below does not know that are missing.
+        const OF_INSTALLER: u32 = file::WRITE_DAC | file::DELETE_CHILD;
+        let needs_taking = (maximum || specific & OF_INSTALLER != 0)
+            && self.letter == 'C'
+            && security::is_of_installer(path);
+        if self.permissions.has(path) || needs_taking || container.is_some() {
             let level = security::level();
             let what = container.as_ref().map(|container| container.what());
             return self.permissions.granted(path, is_folder, level, what);
