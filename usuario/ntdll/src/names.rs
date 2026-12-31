@@ -89,10 +89,6 @@ pub unsafe extern "system" fn RtlInitializeSidEx(
     Status::SUCCESS
 }
 
-/// Manifests are not kept here, but in `kernel32`.
-#[unsafe(no_mangle)]
-pub extern "system" fn RtlReleaseActivationContext(_context: u64) {}
-
 /// Traces for another program, which nobody collects.
 #[unsafe(no_mangle)]
 pub extern "system" fn EtwTraceMessage() -> u32 {

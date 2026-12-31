@@ -44,12 +44,14 @@ pub fn status_of(error: u32) -> Status {
         997 => Status(0x103), // STATUS_PENDING
         1008 => Status::NO_TOKEN,
         1314 => Status::PRIVILEGE_NOT_HELD,
-        1021 => Status(0xC000_0181), // STATUS_CHILD_MUST_BE_VOLATILE
-        1336 => Status(0xC000_0077), // STATUS_INVALID_ACL
-        1337 => Status(0xC000_0078), // STATUS_INVALID_SID
-        1338 => Status(0xC000_0079), // STATUS_INVALID_SECURITY_DESCR
-        1361 => Status(0xC000_00E7), // STATUS_BAD_DESCRIPTOR_FORMAT
-        1344 => Status(0xC000_0099), // STATUS_ALLOTTED_SPACE_EXCEEDED
+        1021 => Status(0xC000_0181),  // STATUS_CHILD_MUST_BE_VOLATILE
+        1336 => Status(0xC000_0077),  // STATUS_INVALID_ACL
+        1337 => Status(0xC000_0078),  // STATUS_INVALID_SID
+        1338 => Status(0xC000_0079),  // STATUS_INVALID_SECURITY_DESCR
+        1361 => Status(0xC000_00E7),  // STATUS_BAD_DESCRIPTOR_FORMAT
+        14000 => Status(0xC015_0001), // STATUS_SXS_SECTION_NOT_FOUND
+        14007 => Status(0xC015_0008), // STATUS_SXS_KEY_NOT_FOUND
+        1344 => Status(0xC000_0099),  // STATUS_ALLOTTED_SPACE_EXCEEDED
         _ => Status::INVALID_PARAMETER,
     }
 }

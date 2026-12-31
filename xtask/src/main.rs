@@ -2897,7 +2897,7 @@ const SCENARIOS: [Scenario; 142] = [
             "abrir acceso: 1 \"uno dos\"",
             "programas cargados para leerlos: bien",
             "enlaces: bien",
-            "665 funciones\nmapas de bits: 0 mal\ntextos: 0 mal\nfechas: 0 mal",
+            "698 funciones\nmapas de bits: 0 mal\ntextos: 0 mal\nfechas: 0 mal",
             "compresión: 0 mal\ntablas: 0 mal\ndispersión: 0 mal\nárboles: 0 mal",
             "permisos: 0 mal\narchivos: 0 mal\nobjetos: 0 mal\nsistema: 0 mal",
             "átomos: 0 mal\nvariables: 0 mal\nimágenes: 0 mal\ntareas: 0 mal\nesperas: 0 mal",

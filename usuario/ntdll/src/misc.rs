@@ -83,6 +83,11 @@ pub extern "system" fn DbgBreakPoint() {
     unsafe { core::arch::asm!("int3", options(nomem, nostack)) };
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn DbgUserBreakPoint() {
+    DbgBreakPoint();
+}
+
 /// The addresses each function on the stack returns to, from where `context` was captured. Returns
 /// how many.
 unsafe fn walk(context: &mut Context, skip: u32, frames: &mut [u64]) -> usize {
@@ -211,8 +216,10 @@ answers! {
     Status::INVALID_DEVICE_REQUEST => {
         NtQueryQuotaInformationFile NtSetQuotaInformationFile NtSetVolumeInformationFile
     }
-    // The messages are for a debugger, and there is none: neither are there any to choose.
+    // The messages are for a debugger, and there is none: neither are there any to choose. And
+    // nobody collects how programs are used.
     Status::SUCCESS => {
+        WinSqmStartSession WinSqmEndSession WinSqmIncrementDWORD WinSqmSetIfMaxDWORD
         DbgPrint DbgPrintEx vDbgPrintEx vDbgPrintExWithPrefix DbgQueryDebugFilterState
     }
     // Only for administrators with privileges that nobody has here: drivers, whole pieces of the
@@ -231,6 +238,8 @@ answers! {
     Status::SUCCESS => {
         NtLockVirtualMemory NtUnlockVirtualMemory NtLockFile NtUnlockFile
     }
+    // What only a Windows with 32-bit programs has.
+    Status(0xC000_0002) => { RtlWow64EnableFsRedirection RtlWow64EnableFsRedirectionEx }
     Status::OBJECT_NAME_NOT_FOUND => {
         NtOpenDirectoryObject NtOpenSymbolicLinkObject
         NtAlpcConnectPort NtConnectPort NtSecureConnectPort
@@ -247,7 +256,7 @@ answers! {
         NtCreateWaitCompletionPacket NtAssociateWaitCompletionPacket
         NtCancelWaitCompletionPacket RtlSubscribeWnfStateChangeNotification
         RtlUnsubscribeWnfStateChangeNotification RtlQueryProcessDebugInformation
-        RtlQueryRegistryValues RtlQueryRegistryValuesEx NtSetContextThread NtCreateDebugObject NtDebugActiveProcess NtDebugContinue
+        RtlQueryRegistryValues RtlQueryRegistryValuesEx RtlDeriveCapabilitySidsFromName NtSetContextThread NtCreateDebugObject NtDebugActiveProcess NtDebugContinue
         NtRemoveProcessDebug NtWaitForDebugEvent NtSetInformationDebugObject NtGetWriteWatch
         NtResetWriteWatch NtSetLdtEntries NtCreatePort NtCreateLowBoxToken NtReadFileScatter
         NtWriteFileGather

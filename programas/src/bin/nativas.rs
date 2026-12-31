@@ -26,78 +26,87 @@ unsafe extern "system" {
 
 /// Those that are only in the lists of exports: other DLLs of Windows use them, and many programs.
 const UNPUBLISHED: &str = "
-    DbgPrint EtwEventActivityIdControl EtwEventProviderEnabled EtwEventWriteEx
+    DbgPrint DbgUserBreakPoint EtwEventActivityIdControl EtwEventProviderEnabled EtwEventWriteEx
     EtwEventWriteString EtwGetTraceEnableFlags EtwGetTraceEnableLevel EtwGetTraceLoggerHandle
     EtwLogTraceEvent EtwRegisterTraceGuidsA EtwRegisterTraceGuidsW EtwUnregisterTraceGuids
     LdrAccessResource LdrAddRefDll LdrEnumerateLoadedModules LdrFindEntryForAddress
     LdrFindResource_U LdrGetDllFullName LdrGetDllHandleEx LdrProcessRelocationBlock
     LdrRegisterDllNotification LdrResolveDelayLoadedAPI LdrSetDefaultDllDirectories LdrUnloadDll
-    LdrUnregisterDllNotification NtAlertResumeThread NtAlertThreadByThreadId NtContinueEx
-    NtCreateDebugObject NtCreateLowBoxToken NtCreatePort NtDebugActiveProcess NtDebugContinue
-    NtFlushInstructionCache NtFlushProcessWriteBuffers NtGetCurrentProcessorNumber
-    NtGetTickCount NtGetWriteWatch NtLoadKey NtLoadKey2 NtLoadKeyEx NtMakePermanentObject
-    NtMapViewOfSectionEx NtPulseEvent NtQueryDefaultLocale NtQueryDefaultUILanguage
-    NtQueryInstallUILanguage NtQueueApcThreadEx NtQueueApcThreadEx2 NtReadFileScatter
-    NtRemoveIoCompletion NtRemoveProcessDebug NtReplaceKey NtResetWriteWatch NtSetContextThread
-    NtSetDebugFilterState NtSetInformationDebugObject NtSetInformationObject NtSetLdtEntries
-    NtSetSystemInformation NtSetThreadExecutionState NtSignalAndWaitForSingleObject
-    NtSystemDebugControl NtUnloadKey NtUnmapViewOfSectionEx NtWaitForAlertByThreadId
-    NtWaitForDebugEvent NtWriteFileGather RtlAcquireResourceExclusive RtlAcquireResourceShared
+    LdrUnregisterDllNotification NtAddAtom NtAlertMultipleThreadByThreadId NtAlertResumeThread
+    NtAlertThreadByThreadId NtContinueEx NtCreateDebugObject NtCreateLowBoxToken NtCreatePort
+    NtDebugActiveProcess NtDebugContinue NtDeleteAtom NtFindAtom NtFlushInstructionCache
+    NtFlushProcessWriteBuffers NtGetCurrentProcessorNumber NtGetTickCount NtGetWriteWatch
+    NtLoadKey NtLoadKey2 NtLoadKeyEx NtMakePermanentObject NtMapViewOfSectionEx NtPulseEvent
+    NtQueryDefaultLocale NtQueryDefaultUILanguage NtQueryInstallUILanguage NtQueueApcThreadEx
+    NtQueueApcThreadEx2 NtReadFileScatter NtRemoveIoCompletion NtRemoveProcessDebug NtReplaceKey
+    NtResetWriteWatch NtSetContextThread NtSetDebugFilterState NtSetInformationDebugObject
+    NtSetInformationObject NtSetLdtEntries NtSetSystemInformation NtSetThreadExecutionState
+    NtSignalAndWaitForSingleObject NtSystemDebugControl NtUnloadKey NtUnmapViewOfSectionEx
+    NtWaitForAlertByThreadId NtWaitForDebugEvent NtWriteFileGather RtlAcquireResourceExclusive
+    RtlAcquireResourceShared RtlActivateActivationContext RtlActivateActivationContextEx
     RtlAddAccessAllowedObjectAce RtlAddAccessDeniedObjectAce RtlAddAtomToAtomTable
-    RtlAddAuditAccessAce RtlAddAuditAccessAceEx RtlAddAuditAccessObjectAce
-    RtlAddressInSectionTable RtlAllocateHandle RtlAreAllAccessesGranted RtlAreAnyAccessesGranted
-    RtlBarrier RtlCompactHeap RtlComputeCrc32 RtlConvertExclusiveToShared
-    RtlConvertSharedToExclusive RtlCopyContext RtlCopyLuidAndAttributesArray RtlCopyMemory
-    RtlCopyMemoryNonTemporal RtlCopySecurityDescriptor RtlCreateAtomTable RtlCreateEnvironment
-    RtlCreateTimer RtlCreateTimerQueue RtlCreateUserThread RtlDecodePointer
-    RtlDecodeSystemPointer RtlDeleteAtomFromAtomTable RtlDeleteBarrier RtlDeleteResource
-    RtlDeleteSecurityObject RtlDeleteTimer RtlDeleteTimerQueueEx RtlDeregisterWait
-    RtlDeregisterWaitEx RtlDestroyAtomTable RtlDestroyEnvironment RtlDestroyHandleTable
-    RtlDetermineDosPathNameType_U RtlDoesFileExists_U RtlDosPathNameToRelativeNtPathName_U
+    RtlAddAuditAccessAce RtlAddAuditAccessAceEx RtlAddAuditAccessObjectAce RtlAddMandatoryAce
+    RtlAddRefActivationContext RtlAddressInSectionTable RtlAllocateHandle
+    RtlAnsiCharToUnicodeChar RtlAreAllAccessesGranted RtlAreAnyAccessesGranted RtlBarrier
+    RtlCompactHeap RtlComputeCrc32 RtlConvertExclusiveToShared RtlConvertSharedToExclusive
+    RtlCopyContext RtlCopyLuidAndAttributesArray RtlCopyMemory RtlCopyMemoryNonTemporal
+    RtlCopySecurityDescriptor RtlCreateActivationContext RtlCreateAtomTable RtlCreateEnvironment
+    RtlCreateTimer RtlCreateTimerQueue RtlCreateUserThread RtlDeactivateActivationContext
+    RtlDecodePointer RtlDecodeSystemPointer RtlDeleteAtomFromAtomTable RtlDeleteBarrier
+    RtlDeleteResource RtlDeleteSecurityObject RtlDeleteTimer RtlDeleteTimerQueueEx
+    RtlDeregisterWait RtlDeregisterWaitEx RtlDeriveCapabilitySidsFromName RtlDestroyAtomTable
+    RtlDestroyEnvironment RtlDestroyHandleTable RtlDetermineDosPathNameType_U
+    RtlDoesFileExists_U RtlDosPathNameToRelativeNtPathName_U
     RtlDosPathNameToRelativeNtPathName_U_WithStatus RtlDosSearchPath_U RtlEmptyAtomTable
     RtlEncodePointer RtlEncodeSystemPointer RtlEqualComputerName RtlEqualDomainName RtlEqualLuid
     RtlEraseUnicodeString RtlExpandEnvironmentStrings RtlExpandEnvironmentStrings_U
     RtlFillMemoryUlong RtlFindCharInUnicodeString RtlFindExportedRoutineByName RtlFreeHandle
-    RtlGetCurrentProcessorNumberEx RtlGetFrame RtlGetLongestNtPathLength RtlGetNtGlobalFlags
-    RtlGetProcessHeaps RtlGetProcessPreferredUILanguages RtlGetSystemPreferredUILanguages
-    RtlGetSystemTimePrecise RtlGetThreadErrorMode RtlGetThreadPreferredUILanguages
-    RtlGetUserPreferredUILanguages RtlImageDirectoryEntryToData RtlImageNtHeader
-    RtlImageRvaToSection RtlImageRvaToVa RtlImpersonateSelf RtlInitBarrier
-    RtlInitializeCriticalSectionEx RtlInitializeHandleTable RtlInitializeResource
-    RtlIntegerToChar RtlIsCriticalSectionLocked RtlIsCriticalSectionLockedByThread
-    RtlIsCurrentProcess RtlIsCurrentThread RtlIsProcessorFeaturePresent RtlIsTextUnicode
-    RtlIsValidHandle RtlIsValidIndexHandle RtlIsValidLocaleName RtlLargeIntegerToChar
-    RtlLcidToLocaleName RtlLocaleNameToLcid RtlLockHeap RtlLookupAtomInAtomTable
-    RtlMakeSelfRelativeSD RtlMoveMemory RtlNewSecurityObject RtlOpenCurrentUser
-    RtlPinAtomInAtomTable RtlPopFrame RtlPushFrame RtlQueryAtomInAtomTable
-    RtlQueryDynamicTimeZoneInformation RtlQueryEnvironmentVariable RtlQueryEnvironmentVariable_U
-    RtlQueryInformationAcl RtlQueryPerformanceCounter RtlQueryPerformanceFrequency
+    RtlGetActiveActivationContext RtlGetCurrentProcessorNumberEx RtlGetFrame
+    RtlGetLongestNtPathLength RtlGetNtGlobalFlags RtlGetProcessHeaps
+    RtlGetProcessPreferredUILanguages RtlGetSystemPreferredUILanguages RtlGetSystemTimePrecise
+    RtlGetThreadErrorMode RtlGetThreadPreferredUILanguages RtlGetUserPreferredUILanguages
+    RtlImageDirectoryEntryToData RtlImageNtHeader RtlImageRvaToSection RtlImageRvaToVa
+    RtlImpersonateSelf RtlInitBarrier RtlInitializeCriticalSectionEx RtlInitializeHandleTable
+    RtlInitializeResource RtlIntegerToChar RtlInterlockedPushListSList
+    RtlIsCriticalSectionLocked RtlIsCriticalSectionLockedByThread RtlIsCurrentProcess
+    RtlIsCurrentThread RtlIsProcessorFeaturePresent RtlIsTextUnicode RtlIsValidHandle
+    RtlIsValidIndexHandle RtlIsValidLocaleName RtlLargeIntegerToChar RtlLcidToLocaleName
+    RtlLocaleNameToLcid RtlLockHeap RtlLookupAtomInAtomTable RtlLookupFunctionTable
+    RtlMakeSelfRelativeSD RtlMoveMemory RtlNewSecurityObject RtlNewSecurityObjectEx
+    RtlNewSecurityObjectWithMultipleInheritance RtlOpenCurrentUser RtlPinAtomInAtomTable
+    RtlPopFrame RtlPushFrame RtlQueryActivationContextApplicationSettings
+    RtlQueryAtomInAtomTable RtlQueryDynamicTimeZoneInformation RtlQueryEnvironmentVariable
+    RtlQueryEnvironmentVariable_U RtlQueryHeapInformation RtlQueryInformationAcl
+    RtlQueryInformationActivationContext RtlQueryPerformanceCounter RtlQueryPerformanceFrequency
     RtlQuerySecurityObject RtlQueryTimeZoneInformation RtlQueryUnbiasedInterruptTime
     RtlQueueWorkItem RtlRegisterWait RtlReleaseRelativeName RtlReleaseResource
-    RtlRestoreLastWin32Error RtlSetCurrentEnvironment RtlSetEnvironmentVariable
-    RtlSetInformationAcl RtlSetIoCompletionCallback RtlSetLastWin32ErrorAndNtStatusFromNtStatus
+    RtlRestoreLastWin32Error RtlSetCriticalSectionSpinCount RtlSetCurrentEnvironment
+    RtlSetEnvironmentVariable RtlSetHeapInformation RtlSetInformationAcl
+    RtlSetIoCompletionCallback RtlSetLastWin32ErrorAndNtStatusFromNtStatus
     RtlSetProcessPreferredUILanguages RtlSetSecurityObject RtlSetThreadErrorMode
     RtlSetThreadPreferredUILanguages RtlSetTimeZoneInformation RtlSystemTimeToLocalTime
-    RtlUnlockHeap RtlUpdateTimer RtlValidateHeap RtlWow64GetCurrentMachine
-    RtlWow64GetProcessMachines RtlWow64IsWowGuestMachineSupported RtlZeroMemory
-    TpAllocCleanupGroup TpAllocPool TpAllocTimer TpAllocWait TpAllocWork
-    TpCallbackLeaveCriticalSectionOnCompletion TpCallbackMayRunLong
-    TpCallbackReleaseMutexOnCompletion TpCallbackReleaseSemaphoreOnCompletion
-    TpCallbackSetEventOnCompletion TpCallbackUnloadDllOnCompletion TpDisassociateCallback
-    TpIsTimerSet TpPostWork TpReleaseCleanupGroup TpReleaseCleanupGroupMembers TpReleasePool
-    TpReleaseTimer TpReleaseWait TpReleaseWork TpSetPoolMaxThreads TpSetPoolMinThreads
-    TpSetTimer TpSetTimerEx TpSetWait TpSimpleTryPost TpWaitForTimer TpWaitForWait TpWaitForWork
-    ZwAlertResumeThread ZwAlertThreadByThreadId ZwContinueEx ZwCreateDebugObject
-    ZwCreateLowBoxToken ZwCreatePort ZwDebugActiveProcess ZwDebugContinue
-    ZwFlushInstructionCache ZwFlushProcessWriteBuffers ZwGetCurrentProcessorNumber
-    ZwGetTickCount ZwGetWriteWatch ZwLoadKey ZwLoadKey2 ZwLoadKeyEx ZwMakePermanentObject
-    ZwMapViewOfSectionEx ZwPulseEvent ZwQueryDefaultLocale ZwQueryDefaultUILanguage
-    ZwQueryInstallUILanguage ZwQueueApcThreadEx ZwQueueApcThreadEx2 ZwReadFileScatter
-    ZwRemoveIoCompletion ZwRemoveProcessDebug ZwReplaceKey ZwResetWriteWatch ZwSetContextThread
-    ZwSetDebugFilterState ZwSetInformationDebugObject ZwSetInformationObject ZwSetLdtEntries
-    ZwSetSystemInformation ZwSetThreadExecutionState ZwSignalAndWaitForSingleObject
-    ZwSystemDebugControl ZwUnloadKey ZwUnmapViewOfSectionEx ZwWaitForAlertByThreadId
-    ZwWaitForDebugEvent ZwWriteFileGather
+    RtlUnlockHeap RtlUpdateTimer RtlValidateHeap RtlWow64EnableFsRedirection
+    RtlWow64EnableFsRedirectionEx RtlWow64GetCurrentMachine RtlWow64GetProcessMachines
+    RtlWow64IsWowGuestMachineSupported RtlZeroMemory TpAllocCleanupGroup TpAllocPool
+    TpAllocTimer TpAllocWait TpAllocWork TpCallbackLeaveCriticalSectionOnCompletion
+    TpCallbackMayRunLong TpCallbackReleaseMutexOnCompletion
+    TpCallbackReleaseSemaphoreOnCompletion TpCallbackSetEventOnCompletion
+    TpCallbackUnloadDllOnCompletion TpDisassociateCallback TpIsTimerSet TpPostWork
+    TpReleaseCleanupGroup TpReleaseCleanupGroupMembers TpReleasePool TpReleaseTimer
+    TpReleaseWait TpReleaseWork TpSetPoolMaxThreads TpSetPoolMinThreads TpSetTimer TpSetTimerEx
+    TpSetWait TpSimpleTryPost TpWaitForTimer TpWaitForWait TpWaitForWork WinSqmEndSession
+    WinSqmIncrementDWORD WinSqmSetIfMaxDWORD WinSqmStartSession ZwAddAtom
+    ZwAlertMultipleThreadByThreadId ZwAlertResumeThread ZwAlertThreadByThreadId ZwContinueEx
+    ZwCreateDebugObject ZwCreateLowBoxToken ZwCreatePort ZwDebugActiveProcess ZwDebugContinue
+    ZwDeleteAtom ZwFindAtom ZwFlushInstructionCache ZwFlushProcessWriteBuffers
+    ZwGetCurrentProcessorNumber ZwGetTickCount ZwGetWriteWatch ZwLoadKey ZwLoadKey2 ZwLoadKeyEx
+    ZwMakePermanentObject ZwMapViewOfSectionEx ZwPulseEvent ZwQueryDefaultLocale
+    ZwQueryDefaultUILanguage ZwQueryInstallUILanguage ZwQueueApcThreadEx ZwQueueApcThreadEx2
+    ZwReadFileScatter ZwRemoveIoCompletion ZwRemoveProcessDebug ZwReplaceKey ZwResetWriteWatch
+    ZwSetContextThread ZwSetDebugFilterState ZwSetInformationDebugObject ZwSetInformationObject
+    ZwSetLdtEntries ZwSetSystemInformation ZwSetThreadExecutionState
+    ZwSignalAndWaitForSingleObject ZwSystemDebugControl ZwUnloadKey ZwUnmapViewOfSectionEx
+    ZwWaitForAlertByThreadId ZwWaitForDebugEvent ZwWriteFileGather
 ";
 
 /// Those that Microsoft publishes, even if they are not called here.
@@ -1935,6 +1944,44 @@ fn others() {
     name.room = 48;
     check!(number!(RtlLcidToLocaleName, 0x409, at(&mut name), 0, 0), 0);
     check!(c[..5], w("en-US").0[..5]);
+
+    let (mut shared, mut again) = (0_u16, 0_u16);
+    let atom = w("mi-os nativas");
+    check!(number!(NtAddAtom, atom.ptr(), 26, at(&mut shared)), 0);
+    check!(number!(NtFindAtom, atom.ptr(), 26, at(&mut again)), 0);
+    check!(shared >= 0xC000 && shared == again, true);
+    check!(number!(NtDeleteAtom, shared), 0);
+    check!(
+        number!(NtFindAtom, atom.ptr(), 26, at(&mut again)),
+        NOT_FOUND
+    );
+
+    let (mut active, mut cookie) = (9_u64, 0_u64);
+    check!(
+        number!(RtlActivateActivationContext, 0, 0, at(&mut cookie)),
+        0
+    );
+    check!(number!(RtlGetActiveActivationContext, at(&mut active)), 0);
+    check!(active, 0);
+    call!(RtlDeactivateActivationContext, 0, cookie);
+    check!(
+        number!(RtlCreateActivationContext, at(&mut active), 0),
+        INVALID_PARAMETER
+    );
+    check!(active, u64::MAX);
+
+    let ansi = b"ab";
+    let mut next = ansi.as_ptr() as u64;
+    check!(
+        call!(RtlAnsiCharToUnicodeChar, at(&mut next)) as u16,
+        b'a' as u16
+    );
+    check!(next, ansi.as_ptr() as u64 + 1);
+    let (mut base, mut size) = (0_u64, 0_u32);
+    let code = address("NtClose");
+    let table = call!(RtlLookupFunctionTable, code, at(&mut base), at(&mut size));
+    check!(table > base && size > 0 && size.is_multiple_of(12), true);
+    check!(number!(RtlWow64EnableFsRedirection, 0), 0xC000_0002);
     check!(number!(NtSetContextThread, 0, 0), 0xC000_00BB);
     check!(number!(ZwLoadKey, 0, 0), 0xC000_0061);
 }

@@ -550,6 +550,19 @@ pub unsafe extern "system" fn RtlCopySecurityDescriptor(source: u64, target: *mu
 }
 
 same! {
+    RtlGetActiveActivationContext = "GetCurrentActCtx"(target: u64);
+    RtlQueryInformationActivationContext = "QueryActCtxW"(flags: u32, handle: u64, part: u64,
+        class: u32, target: u64, size: usize, written: u64);
+    RtlQueryActivationContextApplicationSettings = "QueryActCtxSettingsW"(flags: u32, handle: u64,
+        space: u64, name: u64, target: u64, size: usize, written: u64);
+    RtlSetHeapInformation = "HeapSetInformation"(heap: u64, class: u32, data: u64, size: usize);
+    RtlQueryHeapInformation = "HeapQueryInformation"(heap: u64, class: u32, target: u64,
+        size: usize, needed: u64);
+    RtlNewSecurityObjectEx = "CreatePrivateObjectSecurityEx"(parent: u64, creator: u64,
+        target: u64, kind: u64, is_folder: u8, flags: u32, token: u64, mapping: u64);
+    RtlNewSecurityObjectWithMultipleInheritance =
+        "CreatePrivateObjectSecurityWithMultipleInheritance"(parent: u64, creator: u64,
+        target: u64, kinds: u64, count: u32, is_folder: u8, flags: u32, token: u64, mapping: u64);
     RtlAddAccessAllowedObjectAce = "AddAccessAllowedObjectAce"(list: u64, revision: u32,
         flags: u32, rights: u32, object: u64, inherited: u64, sid: u64);
     RtlAddAccessDeniedObjectAce = "AddAccessDeniedObjectAce"(list: u64, revision: u32,
@@ -580,6 +593,12 @@ same! {
 }
 
 renamed! {
+    RtlAddRefActivationContext = "AddRefActCtx"(handle: u64) -> ();
+    RtlReleaseActivationContext = "ReleaseActCtx"(handle: u64) -> ();
+    RtlSetCriticalSectionSpinCount = "SetCriticalSectionSpinCount"(section: u64, spins: u32)
+        -> u32;
+    RtlInterlockedPushListSList = "InterlockedPushListSListEx"(list: u64, first: u64, last: u64,
+        count: u32) -> u64;
     RtlIsTextUnicode = "IsTextUnicode"(data: u64, size: i32, tests: u64) -> i32;
     RtlQueryUnbiasedInterruptTime = "QueryUnbiasedInterruptTime"(target: u64) -> i32;
     RtlIsProcessorFeaturePresent = "IsProcessorFeaturePresent"(feature: u32) -> i32;
@@ -944,4 +963,178 @@ pub unsafe extern "system" fn RtlWow64IsWowGuestMachineSupported(
     }
     unsafe { *target = (is_supported != 0) as u8 };
     Status::SUCCESS
+}
+
+// --- Manifests, which `kernel32` keeps ---
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RtlCreateActivationContext(target: *mut u64, request: u64) -> Status {
+    let create = kernel32!("CreateActCtxW" as fn(u64) -> u64);
+    let mut new = u64::MAX;
+    let status = as_status(|| {
+        new = unsafe { create(request) };
+        (new != u64::MAX) as i32
+    });
+    unsafe { *target = new };
+    status
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RtlActivateActivationContext(
+    _flags: u32,
+    handle: u64,
+    cookie: *mut u64,
+) -> Status {
+    let activate = kernel32!("ActivateActCtx" as fn(u64, *mut u64) -> i32);
+    as_status(|| unsafe { activate(handle, cookie) })
+}
+
+/// Only that of this thread can be changed.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RtlActivateActivationContextEx(
+    flags: u32,
+    block: u64,
+    handle: u64,
+    cookie: *mut u64,
+) -> Status {
+    match block == teb() as u64 {
+        true => unsafe { RtlActivateActivationContext(flags, handle, cookie) },
+        false => Status::NOT_SUPPORTED,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RtlDeactivateActivationContext(flags: u32, cookie: u64) {
+    let deactivate = kernel32!("DeactivateActCtx" as fn(u32, u64) -> i32);
+    as_status(|| unsafe { deactivate(flags, cookie) });
+}
+
+// --- Atoms that all programs share ---
+
+/// A name whose length is given, in bytes, or a number in the pointer itself.
+unsafe fn with_name(
+    name: *const u16,
+    length: u32,
+    target: *mut u16,
+    act: impl FnOnce(*const u16) -> u16,
+) -> Status {
+    let text;
+    let pointer = if name.addr() < 0xC000 {
+        name
+    } else {
+        let name = unsafe { core::slice::from_raw_parts(name, length as usize / 2) };
+        text = [name, &[0]].concat();
+        text.as_ptr()
+    };
+    let mut atom = 0;
+    let status = as_status(|| {
+        atom = act(pointer);
+        atom as i32
+    });
+    if status.is_success() && !target.is_null() {
+        unsafe { *target = atom };
+    }
+    status
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn NtAddAtom(name: *const u16, length: u32, target: *mut u16) -> Status {
+    let add = kernel32!("GlobalAddAtomW" as fn(*const u16) -> u16);
+    unsafe { with_name(name, length, target, |name| add(name)) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn NtFindAtom(
+    name: *const u16,
+    length: u32,
+    target: *mut u16,
+) -> Status {
+    let find = kernel32!("GlobalFindAtomW" as fn(*const u16) -> u16);
+    unsafe { with_name(name, length, target, |name| find(name)) }
+}
+
+/// Only the error tells whether it existed.
+#[unsafe(no_mangle)]
+pub extern "system" fn NtDeleteAtom(atom: u16) -> Status {
+    let delete = kernel32!("GlobalDeleteAtom" as fn(u16) -> u16);
+    let before = crate::rtl::RtlGetLastWin32Error();
+    RtlSetLastWin32Error(0);
+    // SAFETY: it has no requirements.
+    unsafe { delete(atom) };
+    let error = crate::rtl::RtlGetLastWin32Error();
+    RtlSetLastWin32Error(before);
+    status_of(error)
+}
+
+// --- Others ---
+
+/// The next character of an ANSI text, which moves forward.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RtlAnsiCharToUnicodeChar(text: *mut *const u8) -> u16 {
+    let convert =
+        kernel32!("MultiByteToWideChar" as fn(u32, u32, *const u8, i32, *mut u16, i32) -> i32);
+    let is_lead = kernel32!("IsDBCSLeadByte" as fn(u8) -> i32);
+    unsafe {
+        let start = *text;
+        let length = if is_lead(*start) != 0 { 2 } else { 1 };
+        *text = start.add(length);
+        let mut unit = b' ' as u16;
+        convert(0, 0, start, length as i32, &mut unit, 1);
+        unit
+    }
+}
+
+/// The type of the entry is always the same.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RtlAddMandatoryAce(
+    list: u64,
+    revision: u32,
+    flags: u32,
+    policy: u32,
+    kind: u32,
+    sid: u64,
+) -> Status {
+    const LABEL: u32 = 0x11;
+    if kind != LABEL {
+        return Status::INVALID_PARAMETER;
+    }
+    let add = kernel32!("AddMandatoryAce" as fn(u64, u32, u32, u32, u64) -> i32);
+    as_status(|| unsafe { add(list, revision, flags, policy, sid) })
+}
+
+/// The function table of the image that contains an address, and its length in bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RtlLookupFunctionTable(
+    pc: u64,
+    base: *mut u64,
+    size: *mut u32,
+) -> *const comun::nt::RuntimeFunction {
+    match crate::loader::function_table(pc) {
+        Some((start, table, count)) => {
+            unsafe {
+                *base = start;
+                *size = (count * size_of::<comun::nt::RuntimeFunction>()) as u32;
+            }
+            table
+        }
+        None => ptr::null(),
+    }
+}
+
+/// Several at once.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn NtAlertMultipleThreadByThreadId(
+    threads: *const u64,
+    count: u32,
+    _reserved: u64,
+    _reserved_too: u64,
+) -> Status {
+    let mut result = Status::SUCCESS;
+    for at in 0..count as usize {
+        let status = unsafe { crate::locks::NtAlertThreadByThreadId(*threads.add(at)) };
+        if !status.is_success() {
+            result = status;
+        }
+    }
+    result
 }
