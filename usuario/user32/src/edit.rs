@@ -1148,12 +1148,12 @@ fn draw(window: u64, context: u64, whole: &Rect) {
                 if right <= area.left || x > area.right || right == x {
                     continue;
                 }
-                let color = unsafe { SetTextColor(context, 0xFF_FFFF) };
+                let color = unsafe { SetTextColor(context, theme::accent_text()) };
                 if chosen {
                     let height = edit.height;
                     let back = match enabled {
-                        true => theme::ACCENT,
-                        false => theme::BORDER_DISABLED,
+                        true => theme::accent(),
+                        false => theme::field_border_disabled(),
                     };
                     graphics::fill(context, &Rect::new(x, y, right, y + height), back);
                 } else {

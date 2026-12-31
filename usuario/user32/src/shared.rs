@@ -169,10 +169,11 @@ pub unsafe fn get_text(
     Ok(copied)
 }
 
-/// `WM_SETTEXT`.
-pub unsafe fn set_text(
+/// `WM_SETTEXT` or `WM_SETTINGCHANGE`, by their own message.
+pub unsafe fn send_text(
     window: u64,
     process: u32,
+    (message, wparam): (u32, u64),
     text: *const u16,
     ms: u32,
 ) -> Result<u64, Status> {
@@ -184,10 +185,10 @@ pub unsafe fn set_text(
     let shared = Shared::new(process, (text.len() + 1) * 2)?;
     // SAFETY: there is room for the text, and the null was already there.
     unsafe { ptr::copy_nonoverlapping(text.as_ptr(), shared.view.cast(), text.len()) };
-    shared.send(window, notice::SET_TEXT, 0, ms)
+    shared.send(window, message, wparam, ms)
 }
 
-/// Gives the window one of the two.
+/// Gives the window one of the three. `size` is the one of the room, or its `wparam`.
 pub fn receive_text(window: u64, message: u32, size: u64, section: u64) -> u64 {
     let Some(received) = Received::open(section) else {
         return 0;

@@ -38,6 +38,7 @@ const CLASS: &str = "MiOsFirewall";
 
 fn main() {
     ordenes::language::follow_user();
+    paint::use_dark_colors();
     let is_elevated = std::env::args().any(|word| word == windows::ELEVATED);
     match native::Window::find(CLASS, None) {
         // The one that opens it as an administrator is about to close.

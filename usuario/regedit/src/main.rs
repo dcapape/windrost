@@ -108,6 +108,7 @@ fn export(file: &str, path: Option<&Path>) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    native::use_dark_colors();
     let (mut silent, mut another, mut saving) = (false, false, false);
     let mut words = Vec::new();
     for word in env::args_os().skip(1) {

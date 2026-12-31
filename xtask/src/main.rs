@@ -163,7 +163,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 184] = [
+const PROGRAMS: [(&str, &str); 185] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -274,6 +274,7 @@ const PROGRAMS: [(&str, &str); 184] = [
     ("settings_memory.exe", TESTS),
     ("settings_language.exe", TESTS),
     ("settings_taskbar.exe", TESTS),
+    ("settings_personalization.exe", TESTS),
     ("clock_after_pause.exe", TESTS),
     ("virtualbox.exe", TESTS),
     ("shared_folders.exe", TESTS),
@@ -441,6 +442,7 @@ const TASKBAR_KEYBOARD: &str = "taskbar-keyboard";
 /// The icon of Bluetooth in the taskbar.
 const TASKBAR_BLUETOOTH: &str = "taskbar-bluetooth";
 const SETTINGS_TASKBAR: &str = "settings-taskbar";
+const SETTINGS_PERSONALIZATION: &str = "settings-personalization";
 const VOLUME_SLIDER: &str = "volume-slider";
 /// And so is using the address that has been chosen for the card.
 const NETWORK_STARTUP: &str = "network-startup";
@@ -1323,6 +1325,7 @@ fn build_complete() -> Result<Build> {
     build.files.extend(sanderling()?);
     build.files.extend(arke()?);
     build.files.extend(desktop()?);
+    build.files.extend(wallpapers()?);
     build.files.extend(settings()?);
     build.files.extend(font_pack()?);
     build.files.extend(start_menu());
@@ -1686,6 +1689,19 @@ fn retired() -> Installed {
     }
 }
 
+/// The pictures for the desktop, which `recursos/fondos/generar.py` draws.
+fn wallpapers() -> Result<Vec<Installed>> {
+    let folder = Path::new("recursos/fondos");
+    let names = ["Aurora", "Dunas", "Flor", "Mareas"];
+    let files = names.map(|name| {
+        Ok(Installed {
+            destination: format!("C:\\Windows\\Web\\Wallpaper\\Theme1\\{name}.jpg"),
+            data: read(&folder.join(format!("{name}.jpg")))?,
+        })
+    });
+    files.into_iter().collect()
+}
+
 /// The desktop, which the kernel opens at startup if present.
 fn desktop() -> Result<Vec<Installed>> {
     let ([program, license], origin) = components::desktop()?;
@@ -1855,7 +1871,7 @@ fn build_in_memory() -> Result<PathBuf> {
     Ok(iso)
 }
 
-/// The tests that the kernel runs by itself, for when there is no VirtualBox. Their machine needs a
+/// The tests that the kernel runs by itself, and that of the services, for when there is no VirtualBox. Their machine needs a
 /// disk that windrost may format.
 fn build_tests() -> Result {
     let build = build_all()?;
@@ -1864,6 +1880,13 @@ fn build_tests() -> Result {
         write_iso(&iso, &build, &format!("prueba={name}"))?;
         println!("{}", iso.display());
     }
+    let iso = root().join("target/windrost-test-servicios.iso");
+    write_iso(
+        &iso,
+        &build,
+        &execute(r"C:\Pruebas\service_control.exe", &[])?,
+    )?;
+    println!("{}", iso.display());
     Ok(())
 }
 
@@ -2122,7 +2145,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 163] = [
+const SCENARIOS: [Scenario; 164] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -2435,7 +2458,7 @@ const SCENARIOS: [Scenario; 163] = [
             "cambia el verano: true",
             r#"Mostrar los segundos: Some("0x1") y luego Some("0x0")"#,
             r#"Mostrar la hora y la fecha: Some("0x0") y luego Some("0x1")"#,
-            r#"Poner en hora al encender: Some("NTP") y luego Some("NoSync")"#,
+            r#"Sincronizar al iniciar: Some("NTP") y luego Some("NoSync")"#,
             "sin red: No se encuentra time.cloudflare.com\n",
             "de fábrica: es-ES 05/04/2026 | domingo, 5 de abril de 2026 | 9:40 | 9:40:07 | \
              -1.234.567,89 | -1.234.567,89 €",
@@ -2976,7 +2999,7 @@ const SCENARIOS: [Scenario; 163] = [
         expected: &[
             "Al encender: sí",
             "Reiniciando.",
-            "Última vez: 14/03/2031 10:",
+            "Última sincronización: 14/03/2031 10:",
         ],
     },
     Scenario {
@@ -3153,7 +3176,7 @@ const SCENARIOS: [Scenario; 163] = [
             "composición: 0x0 0",
             "marco pintado: 0x0 0",
             "límites: 0x0 true",
-            "oscuro: 0x80263001",
+            "oscuro: 0x0",
             "extender: 0x80263001",
             "esperar: 0x80263001",
             "temas: 0 0",
@@ -4987,8 +5010,8 @@ const SCENARIOS: [Scenario; 163] = [
         expected: &[
             "empieza bien: true",
             "árbol: 14 pasos, 0 fallos",
-            "saltos: 506 de 506",
-            "ráfagas: 23 de 23",
+            "saltos: 870 de 870",
+            "ráfagas: 30 de 30",
             "cerrada: Ok(Some(0))",
             PROGRAMS_DONE,
         ],
@@ -5307,6 +5330,63 @@ const SCENARIOS: [Scenario; 163] = [
             "queda: 0 0 1 0 2 0 1 0 1 0 0",
             "otra vez: 0 0 1 0 2 0 1 0 1 0 0 true",
             "desde el menú: true",
+            PROGRAMS_DONE,
+        ],
+    },
+    // The background, the colors, the desktop, Start, the pointer and the themes.
+    Scenario {
+        name: SETTINGS_PERSONALIZATION,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\settings_personalization.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            ("foto fondo.", "<foto settings-personalization-background>"),
+            ("foto colores.", "<foto settings-personalization-colors>"),
+            (
+                "foto iconos grandes.",
+                "<foto settings-personalization-large-icons>",
+            ),
+            (
+                "foto sin iconos.",
+                "<foto settings-personalization-no-icons>",
+            ),
+            ("foto puntero.", "<foto settings-personalization-pointer>"),
+            ("foto tema.", "<foto settings-personalization-theme>"),
+            ("foto archivo.", "<foto settings-personalization-file>"),
+            (
+                "foto sin archivo.",
+                "<foto settings-personalization-no-file>",
+            ),
+        ],
+        expected: &[
+            "fondo: «» Color liso",
+            "imagen: true",
+            "está: true",
+            "otra imagen: true",
+            "color liso: true",
+            "verde: true",
+            "vuelve: true",
+            "énfasis: 0078d7",
+            "barra oscura: true",
+            "aplicaciones oscuras: true",
+            "oro: true",
+            "títulos: true",
+            "según el fondo: true",
+            "escritorio: [true, false]",
+            "sin iconos: true",
+            "con iconos: true",
+            "sin lo que suena: true",
+            "puntero: (1, 16777215, 0)",
+            "grande: true",
+            "amarillo: (6, 16776960, 0)",
+            "guardado: true",
+            "el de siempre: true",
+            "el guardado: true",
+            "archivo: true",
+            "borrado: true",
+            "de archivo: true",
+            "predeterminados: true",
             PROGRAMS_DONE,
         ],
     },
@@ -5809,6 +5889,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         TASKBAR_KEYBOARD,
         TASKBAR_BLUETOOTH,
         SETTINGS_TASKBAR,
+        SETTINGS_PERSONALIZATION,
         TIME_STARTUP,
         NETWORK_STARTUP,
         TASKBAR,
@@ -5819,6 +5900,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     .contains(&scenario.name)
     {
         build.files.extend(desktop()?);
+        build.files.extend(wallpapers()?);
         build.files.extend(separate()?);
     }
     if [
@@ -5836,6 +5918,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         TASKBAR_KEYBOARD,
         TASKBAR_BLUETOOTH,
         SETTINGS_TASKBAR,
+        SETTINGS_PERSONALIZATION,
         DESKTOP_SETTINGS,
         VOLUME_SLIDER,
     ]

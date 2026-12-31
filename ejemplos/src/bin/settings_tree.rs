@@ -15,12 +15,12 @@ const CLASS: &str = "WindrostSettings";
 const CORNER: (i32, i32) = (34, 27);
 
 /// The title of each page and a name that only that one has.
-const PAGES: [(&str, &str); 24] = [
+const PAGES: [(&str, &str); 30] = [
     ("Fecha y hora", "Zona horaria"),
     ("Región", "País o región"),
     ("Números", "Separador de listas"),
     ("Moneda", "Cantidades positivas"),
-    ("Idioma", "Preferir"),
+    ("Idioma", "Preferido"),
     ("Red", "Dirección física"),
     // The machine of the test has no wifi card.
     ("Wi-Fi", "No hay ninguna tarjeta wifi."),
@@ -36,14 +36,17 @@ const PAGES: [(&str, &str); 24] = [
     ("Pantalla", "Resolución"),
     ("Luz nocturna", "Horario"),
     ("Tono", "Tono de pantalla"),
+    ("Personalización", "Tema"),
+    ("Fondo", "Ajuste"),
+    ("Colores", "Color de énfasis"),
+    ("Escritorio", "Ordenar por"),
+    ("Inicio", "Contenido en reproducción"),
+    ("Puntero", "Tipo de puntero"),
     ("Barra de tareas", "Agrupar ventanas"),
     // There is no sound card here.
     ("Sonido", "No hay ningún dispositivo"),
-    (
-        "Programas",
-        "Aquí aparecen los programas que usan el sonido. Ahora no hay ninguno.",
-    ),
-    ("Teclado", "Repetir tras"),
+    ("Programas", "Ningún programa está usando el sonido."),
+    ("Teclado", "Retraso"),
     ("Distribuciones", "Predeterminada"),
     ("Accesibilidad", "Teclas especiales"),
     ("Ratón", "Botón principal"),
@@ -52,7 +55,7 @@ const PAGES: [(&str, &str); 24] = [
 ];
 
 /// The rows that go inside another one, with the one they are in.
-const INSIDE: [(usize, usize); 13] = [
+const INSIDE: [(usize, usize); 19] = [
     (2, 1),
     (3, 1),
     (6, 5),
@@ -62,17 +65,23 @@ const INSIDE: [(usize, usize); 13] = [
     (11, 10),
     (13, 12),
     (14, 12),
-    (17, 16),
-    (19, 18),
-    (20, 18),
+    (16, 15),
+    (17, 15),
+    (18, 15),
+    (19, 15),
+    (20, 15),
+    (21, 15),
     (23, 22),
+    (25, 24),
+    (26, 24),
+    (29, 28),
 ];
 
 /// What is done in the tree with the mouse and the keyboard, the page that has to be left, and
 /// whether its branch is open. The others never are.
 const STEPS: [(&str, usize, bool); 14] = [
-    ("Sonido", 16, true),
-    ("Programas", 17, true),
+    ("Sonido", 22, true),
+    ("Programas", 23, true),
     ("Red", 5, true),
     ("Proxy", 9, true),
     ("Región", 1, true),
@@ -81,11 +90,11 @@ const STEPS: [(&str, usize, bool); 14] = [
     ("plegar", 1, false),
     ("desplegar", 1, true),
     // Opening another one with its mark goes to its page.
-    ("la marca de Teclado", 18, true),
-    ("tres abajo", 21, false),
-    ("dos arriba", 16, true),
+    ("la marca de Teclado", 24, true),
+    ("tres abajo", 27, false),
+    ("dos arriba", 22, true),
     // With the first click the rows move, and the second one lands on another.
-    ("doble en Teclado", 18, true),
+    ("doble en Teclado", 24, true),
     ("Fecha y hora", 0, false),
     ("Idioma", 4, false),
 ];
@@ -247,9 +256,11 @@ fn main() {
         .expect("no se abre");
     println!("se abre: {}", wait(LONG, || window().is_some()));
     let open = window().unwrap_or_default();
-    const NO_SIZE_OR_ORDER: u32 = 0x1 | 0x4;
+    const NO_ORDER: u32 = 0x4;
+    // All the rows have to fit: the places are counted from the first one.
+    const SIZE: (i32, i32) = (745, 700);
     // SAFETY: only numbers are given.
-    unsafe { SetWindowPos(open, 0, CORNER.0, CORNER.1, 0, 0, NO_SIZE_OR_ORDER) };
+    unsafe { SetWindowPos(open, 0, CORNER.0, CORNER.1, SIZE.0, SIZE.1, NO_ORDER) };
     let is_with = |page: usize, is_open: bool| {
         let own = branch(page);
         let has_rows = INSIDE.iter().any(|(_, parent)| *parent == own);
@@ -312,7 +323,8 @@ fn main() {
         }
     }
     println!(
-        "saltos: {jumps} de 506, el más lento {} ms",
+        "saltos: {jumps} de {}, el más lento {} ms",
+        PAGES.len() * (PAGES.len() - 1),
         slowest.as_millis()
     );
     // Without waiting for any: the last one is the one that stays.
@@ -320,7 +332,7 @@ fn main() {
     for last in 0..PAGES.len() {
         println!("ráfaga hasta {}", PAGES[last].0);
         for step in 1..=PAGES.len() {
-            let to = (last + 5 * step) % PAGES.len();
+            let to = (last + 7 * step) % PAGES.len();
             press(open, at, to);
             at = to;
         }

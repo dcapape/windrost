@@ -90,6 +90,46 @@ impl MouseOptions {
     }
 }
 
+/// How the pointers of the system are drawn.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointerLook {
+    /// How many times its usual size, from 1 to `LARGEST_POINTER`.
+    pub size: u32,
+    /// The colors have red in the high bits.
+    pub fill: u32,
+    pub line: u32,
+}
+
+/// How many numbers there are in `PointerLook`.
+pub const LOOK: usize = 3;
+pub const LARGEST_POINTER: u32 = 6;
+
+impl PointerLook {
+    pub const USUAL: Self = Self {
+        size: 1,
+        fill: 0xFF_FFFF,
+        line: 0,
+    };
+
+    pub const fn numbers(&self) -> [u32; LOOK] {
+        [self.size, self.fill, self.line]
+    }
+
+    pub const fn from_numbers([size, fill, line]: [u32; LOOK]) -> Self {
+        Self { size, fill, line }
+    }
+
+    /// With both colors the same, the pointer could not be made out.
+    pub fn is_valid(&self) -> bool {
+        const LAST_COLOR: u32 = 0xFF_FFFF;
+        (1..=LARGEST_POINTER).contains(&self.size)
+            && self.fill <= LAST_COLOR
+            && self.line <= LAST_COLOR
+            && self.fill != self.line
+    }
+}
+
 /// What a notch of the wheel measures.
 pub const NOTCH: i32 = 120;
 
@@ -272,6 +312,36 @@ mod tests {
         assert_eq!(
             total(&[(i32::MIN, i32::MAX)], true, &options),
             (-10240, 10240)
+        );
+    }
+
+    #[test]
+    fn looks_of_the_pointer() {
+        let usual = PointerLook::USUAL;
+        assert!(usual.is_valid());
+        assert_eq!(PointerLook::from_numbers(usual.numbers()), usual);
+        assert!(!PointerLook { size: 0, ..usual }.is_valid());
+        let too_large = LARGEST_POINTER + 1;
+        assert!(
+            !PointerLook {
+                size: too_large,
+                ..usual
+            }
+            .is_valid()
+        );
+        assert!(
+            !PointerLook {
+                line: 0xFF_FFFF,
+                ..usual
+            }
+            .is_valid()
+        );
+        assert!(
+            !PointerLook {
+                fill: 0x0100_0000,
+                ..usual
+            }
+            .is_valid()
         );
     }
 }

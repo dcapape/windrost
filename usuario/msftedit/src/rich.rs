@@ -864,7 +864,7 @@ impl Rich {
         const WINDOW_TEXT: i32 = 8;
         match is_enabled(self.window) {
             true => system_color(self.window, WINDOW_TEXT),
-            false => theme::TEXT_DISABLED,
+            false => theme::text_disabled(),
         }
     }
 

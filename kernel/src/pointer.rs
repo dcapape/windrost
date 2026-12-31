@@ -1,8 +1,9 @@
-//! What is chosen of the mouse and of the touchpad.
+//! What is chosen of the mouse, of the touchpad and of how the pointer looks.
 
 use crate::kept;
 use crate::sync::Mutex;
-use comun::mouse::{MouseOptions, OPTIONS, Scale, Wheel};
+use crate::window;
+use comun::mouse::{LOOK, MouseOptions, OPTIONS, PointerLook, Scale, Wheel};
 use comun::nt::Status;
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
@@ -63,6 +64,7 @@ pub fn arrange(buttons: u8) -> u8 {
 
 /// Puts what there was the last time, if there is anything.
 pub fn restore() {
+    restore_look();
     let saved = kept::read(NAME).and_then(|numbers| numbers.first_chunk::<OPTIONS>().copied());
     if let Some(saved) = saved.map(MouseOptions::from_numbers)
         && set_options(saved).is_ok()
@@ -73,9 +75,49 @@ pub fn restore() {
 
 /// Writes it, if it is not what is on disk.
 pub fn save() {
+    save_look();
     let now = *CHOSEN.lock();
     let mut on_disk = ON_DISK.lock();
     if now != *on_disk && kept::write(NAME, &now.numbers()).is_ok() {
+        *on_disk = now;
+    }
+}
+
+const LOOK_NAME: &str = "puntero";
+
+static LOOK_CHOSEN: Mutex<PointerLook> = Mutex::new(PointerLook::USUAL);
+static LOOK_ON_DISK: Mutex<PointerLook> = Mutex::new(PointerLook::USUAL);
+
+/// How the pointers of the system are drawn.
+pub fn look() -> PointerLook {
+    *LOOK_CHOSEN.lock()
+}
+
+pub fn set_look(new: PointerLook) -> Result<(), Status> {
+    if !new.is_valid() {
+        return Err(Status::INVALID_PARAMETER);
+    }
+    let old = core::mem::replace(&mut *LOOK_CHOSEN.lock(), new);
+    if old != new {
+        kept::changed();
+        window::show_look();
+    }
+    Ok(())
+}
+
+fn restore_look() {
+    let saved = kept::read(LOOK_NAME).and_then(|numbers| numbers.first_chunk::<LOOK>().copied());
+    if let Some(saved) = saved.map(PointerLook::from_numbers)
+        && set_look(saved).is_ok()
+    {
+        *LOOK_ON_DISK.lock() = saved;
+    }
+}
+
+fn save_look() {
+    let now = look();
+    let mut on_disk = LOOK_ON_DISK.lock();
+    if now != *on_disk && kept::write(LOOK_NAME, &now.numbers()).is_ok() {
         *on_disk = now;
     }
 }

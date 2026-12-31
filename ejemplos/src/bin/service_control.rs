@@ -10,6 +10,7 @@ mod limited;
 use ordenes::registry::{Path, READ, WRITE, multi_data, text_data};
 use ordenes::services::{Change, Entry, Failures, Manager, Service, stop};
 use std::ffi::c_void;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, ExitCode, Output};
 use std::ptr::null;
@@ -765,6 +766,89 @@ fn dlls(manager: &Manager) {
     groups.delete_value(GROUP).unwrap();
 }
 
+const UPDATE: &str = "wuauserv";
+
+/// Asks Windrost Update for something, and says how that line of its answer is.
+fn ask_update(request: &str, line: &str) -> String {
+    const PIPE: &str = r"\\.\pipe\protectedprefix\mi-os\windrost-update";
+    let start = Instant::now();
+    let mut pipe = loop {
+        match fs::OpenOptions::new().read(true).write(true).open(PIPE) {
+            Ok(pipe) => break pipe,
+            Err(error) if start.elapsed() > Duration::from_secs(5) => return error.to_string(),
+            Err(_) => thread::sleep(Duration::from_millis(50)),
+        }
+    };
+    let mut answer = vec![0; 256 * 1024];
+    let count = pipe
+        .write_all(request.as_bytes())
+        .and_then(|()| pipe.read(&mut answer));
+    let answer = match count {
+        Ok(count) => String::from_utf8_lossy(&answer[..count]).into_owned(),
+        Err(error) => return error.to_string(),
+    };
+    let mut lines = answer.lines();
+    let found = lines.find_map(|one| one.strip_prefix(line)?.strip_prefix('\t'));
+    found.map_or_else(|| format!("no {line}: {answer}"), str::to_owned)
+}
+
+/// Windrost Update, which comes with windrost.
+fn updates(manager: &Manager) {
+    let service = match manager.service(UPDATE, EVERYTHING) {
+        Ok(service) => service,
+        Err(error) => return check("windrost update is there", error, 0),
+    };
+    let now = wait_for(&service, RUNNING);
+    check("windrost update starts on its own", now, RUNNING);
+    let name = manager.display_name(UPDATE);
+    check("its name", name, Ok("Windrost Update".into()));
+    let mut failures = service.failures().unwrap();
+    let again = failures.actions.clone();
+    check("if it fails", again.clone(), vec![[1, 60_000]]);
+    check("it answers", ask_update("status", "paused"), "0".into());
+    let on = ask_update("automatic\t1", "automatic");
+    check("an administrator turns it on", on, "1".into());
+
+    // Without waiting for a whole minute.
+    failures.actions = vec![[1, 1000]];
+    check("changing that", error(service.set_failures(&failures)), 0);
+    let old = service.status().unwrap().process;
+    run("taskkill", &["/f", "/pid", &old.to_string()]);
+    let start = Instant::now();
+    let is_new = || {
+        let now = service.status().unwrap();
+        now.state == RUNNING && now.process != old
+    };
+    while !is_new() && start.elapsed() < LIMIT {
+        thread::sleep(Duration::from_millis(50));
+    }
+    check("it is opened again", is_new(), true);
+    let on = ask_update("status", "automatic");
+    check("it remembers what was chosen", on, "1".into());
+    failures.actions = again;
+    check("as it was", error(service.set_failures(&failures)), 0);
+}
+
+/// After the user has tried it.
+fn updates_after(manager: &Manager) {
+    let Ok(service) = manager.service(UPDATE, EVERYTHING) else {
+        return;
+    };
+    let on = ask_update("status", "automatic");
+    check("the user has not turned it off", on, "1".into());
+    let is_paused = ask_update("pause\t1", "paused") != "0";
+    check("an administrator pauses it", is_paused, true);
+    let paused = ask_update("pause\t0", "paused");
+    check("and lets it go on", paused, "0".into());
+    let off = ask_update("automatic\t0", "automatic");
+    check("and turns it off", off, "0".into());
+    let stopped = stop(manager, UPDATE, LIMIT).map(|status| (status.state, status.code));
+    check("it stops", stopped, Ok((STOPPED, 0)));
+    check("starting it", error(service.start(&[])), 0);
+    check("it runs", wait_for(&service, RUNNING), RUNNING);
+    check("and answers", ask_update("status", "paused"), "0".into());
+}
+
 /// What a program without the rights of an administrator can do.
 fn as_user() -> ExitCode {
     check("the user looks", Manager::open(5).is_ok(), true);
@@ -807,6 +891,10 @@ fn as_user() -> ExitCode {
     );
     let hidden = error(manager.service("mi-os-user-2", 1));
     check("but does not look at how it is", hidden, 5);
+    let off = ask_update("automatic\t0", "automatic");
+    check("the user does not turn the updates off", off, "1".into());
+    let paused = ask_update("pause\t1", "paused");
+    check("nor pauses them", paused, "0".into());
     let output = run("net", &["session"]);
     check_text(
         "net session, for the user",
@@ -946,10 +1034,12 @@ fn main() -> ExitCode {
     commands();
     dlls(&manager);
     who(&manager);
+    updates(&manager);
     let service = manager.create("mi-os-user", &new("own")).unwrap();
     WRONG.fetch_add(limited::run_as_user(), Relaxed);
     check("it is deleted", error(service.delete()), 0);
     let _ = manager.service("mi-os-user", EVERYTHING);
+    updates_after(&manager);
     let service = manager.service("mi-os-user-2", EVERYTHING).unwrap();
     check("it is deleted", error(service.delete()), 0);
     println!("in {} s", start.elapsed().as_secs());

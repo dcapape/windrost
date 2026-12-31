@@ -787,9 +787,9 @@ impl Control for Header {
 }
 
 fn draw(window: u64, context: u64, whole: &Rect) {
-    fill(context, whole, theme::WINDOW);
+    fill(context, whole, theme::window());
     let bottom = Rect::new(0, whole.bottom - 1, whole.right, whole.bottom);
-    fill(context, &bottom, theme::LINE);
+    fill(context, &bottom, theme::line());
     let mut custom = Custom {
         stage: stage::BEFORE,
         context,
@@ -833,7 +833,11 @@ fn draw(window: u64, context: u64, whole: &Rect) {
             // SAFETY: the context is that of this drawing.
             let color = unsafe { SetTextColor(context, 0) };
             // If the program has set a color, its own is used.
-            let color = if color == 0 { 0x4C_4C4C } else { color };
+            let color = if color == 0 {
+                theme::header_text()
+            } else {
+                color
+            };
             column.draw(
                 window,
                 context,
@@ -861,7 +865,7 @@ fn draw(window: u64, context: u64, whole: &Rect) {
         fill(
             context,
             &Rect::sized(x - 1, 0, 2, whole.bottom),
-            theme::ACCENT,
+            theme::accent(),
         );
     }
     if asked & answer::AFTER != 0 {
@@ -882,11 +886,14 @@ impl Column {
     ) {
         let inside = Rect::new(area.left, area.top, area.right - 1, area.bottom - 1);
         if is_pressed || is_hot {
-            let back = if is_pressed { 0xF9_DCBC } else { 0xFB_EBD9 };
+            let back = match is_pressed {
+                true => theme::header_pressed(),
+                false => theme::header_hot(),
+            };
             fill(context, &inside, back);
         }
         let line = Rect::new(area.right - 1, area.top, area.right, area.bottom);
-        fill(context, &line, theme::LINE);
+        fill(context, &line, theme::line());
         if self.format & fmt::OWNER_DRAW != 0 {
             let id = crate::base::id_of(window);
             let mut item = crate::status::DrawItem {
@@ -913,7 +920,7 @@ impl Column {
         }
         if self.format & fmt::SPLIT != 0 && is_hot {
             let place = Rect::new(area.right - 18, area.top, area.right, area.bottom);
-            chevron(context, &place, Direction::Down, 3, theme::ARROW);
+            chevron(context, &place, Direction::Down, 3, theme::arrow());
             space.right -= 14;
         }
         if self.format & fmt::IMAGE != 0
@@ -938,7 +945,7 @@ impl Column {
                 _ => Direction::Up,
             };
             let place = Rect::sized(area.left, area.top, area.width(), 7);
-            chevron(context, &place, direction, 3, theme::ARROW);
+            chevron(context, &place, direction, 3, theme::arrow());
         }
         let align = match self.format & fmt::ALIGN {
             fmt::RIGHT => format::RIGHT,

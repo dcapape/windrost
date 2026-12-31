@@ -2,8 +2,8 @@
 
 use crate::native::{self, *};
 use crate::{CLASS, TITLE, pipe};
-use ordenes::either;
 use ordenes::registry::wide;
+use ordenes::{either, elevation};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
@@ -144,6 +144,16 @@ fn talk(window: usize, requests: &Receiver<Request>) {
             Err(_) => Request::Status,
         };
     }
+}
+
+/// If the user says no, everything stays as it was.
+fn ask_as_administrator(request: &Request) {
+    let Ok(program) = std::env::current_exe() else {
+        return;
+    };
+    let program = elevation::quoted(&program.to_string_lossy());
+    let request = request.write().replace('\t', " ");
+    _ = elevation::open(&format!("{program} {} {request}", crate::ASK), false);
 }
 
 fn status(status: &Status) -> String {
@@ -409,8 +419,8 @@ impl App {
             false => (
                 either!("El servicio no responde", "The service is not responding").into(),
                 either!(
-                    "Windrost Update necesita su servicio, que se abre al encender windrost.",
-                    "Windrost Update needs its service, which opens when windrost starts."
+                    "Windrost Update necesita su servicio. Si está detenido, inícialo en Servicios.",
+                    "Windrost Update needs its service. If it is stopped, start it in Services."
                 )
                 .into(),
             ),
@@ -510,6 +520,10 @@ impl App {
     }
 
     fn ask(&self, request: Request) {
+        if request.needs_administrator() && !elevation::is_elevated() {
+            thread::spawn(move || ask_as_administrator(&request));
+            return;
+        }
         // It only fails if the window is closing.
         let _ = self.requests.send(request);
     }

@@ -631,13 +631,13 @@ fn draw(window: u64, context: u64, whole: &Rect) {
         if has_borders && area.left > GAP {
             let x = area.left - GAP / 2;
             let line = Rect::new(x, area.top + 2, x + 1, area.bottom - 2);
-            fill(context, &line, theme::EDGE);
+            fill(context, &line, theme::edge());
         }
         let mut x = area.left;
         if band.has_grip {
             // Dots, every other one.
             for y in (area.top + 4..area.bottom - 4).step_by(4) {
-                fill(context, &Rect::sized(x + 2, y, 2, 2), theme::BORDER);
+                fill(context, &Rect::sized(x + 2, y, 2, 2), theme::border());
             }
             x += GRIP;
         }
@@ -650,7 +650,7 @@ fn draw(window: u64, context: u64, whole: &Rect) {
                 x += width + 4;
             }
             let color = match (band.colors[0], found.text_color) {
-                (0 | DEFAULT_COLOR, DEFAULT_COLOR) => theme::TEXT,
+                (0 | DEFAULT_COLOR, DEFAULT_COLOR) => theme::text(),
                 (0 | DEFAULT_COLOR, color) => color,
                 (color, _) => color,
             };
@@ -659,7 +659,7 @@ fn draw(window: u64, context: u64, whole: &Rect) {
         }
         if band.has_chevron {
             let place = found.chevron_of(band);
-            chevron(context, &place, Direction::Right, 2, theme::TEXT);
+            chevron(context, &place, Direction::Right, 2, theme::text());
         }
     }
 }

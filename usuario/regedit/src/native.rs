@@ -97,6 +97,12 @@ pub struct BitmapHeader {
     rest: [u32; 6],
 }
 
+// Only the one of windrost has it.
+#[link(name = "user32", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn MiosUseDarkColors(uses: i32) -> i32;
+}
+
 impl BitmapHeader {
     /// Of 32 bits per pixel, and starting at the top.
     pub fn new(width: i32, height: i32) -> Self {
@@ -577,6 +583,12 @@ pub fn work_area() -> (i32, i32) {
 /// Windows colors for `fill`.
 pub const FACE: i32 = 15;
 pub const WHITE: i32 = 5;
+
+/// The program knows how to draw itself with dark colors, if they are chosen.
+pub fn use_dark_colors() {
+    // SAFETY: it carries no pointers.
+    unsafe { MiosUseDarkColors(1) };
+}
 
 pub fn fill(context: usize, area: Rect, color: i32) {
     // SAFETY: the pointer is valid during the call.

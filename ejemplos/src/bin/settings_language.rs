@@ -348,7 +348,7 @@ fn main() -> Result {
     say_texts()?;
     add("Francés (Francia)");
     println!("añadido: {:?}", shown());
-    choose(("Preferir", 280), 2);
+    choose(("Preferido", 280), 2);
     let is_first = wait(|| {
         shown()
             .first()
@@ -362,7 +362,7 @@ fn main() -> Result {
     press(after("Español (España)", 1).0);
     println!("quitado: {} {:?}", wait(|| shown().len() == 2), shown());
     add("Alemán (Alemania)");
-    choose(("Preferir", 280), 2);
+    choose(("Preferido", 280), 2);
     println!(
         "alemán: {}",
         wait(|| shown().first().is_some_and(|one| one.starts_with("Alemán")))

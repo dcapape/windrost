@@ -562,8 +562,8 @@ fn draw(window: u64, context: u64, whole: &Rect) {
             (true, 0) => Rect::new(band, 0, whole.right, whole.bottom),
             (true, _) => Rect::new(0, 0, whole.right - band, whole.bottom),
         };
-        fill(context, &page, theme::WINDOW);
-        frame(context, &page, theme::EDGE);
+        fill(context, &page, theme::window());
+        frame(context, &page, theme::edge());
     }
     // The selected one, last: it covers those at its sides.
     let count = found.items.len() as i32;
@@ -685,12 +685,12 @@ fn paint_tab(window: u64, context: u64, at: i32, style: u32, area: Rect) {
     let is_hot = found.hot == at && !is_current;
     let is_lit = item.state & 3 != 0;
     let (back, edge) = match (is_current, is_hot || is_lit) {
-        (true, _) if has_buttons => (theme::PRESSED, theme::ACCENT),
-        (true, _) => (theme::WINDOW, theme::EDGE),
-        (_, true) => (theme::HOT, theme::HOT_BORDER),
-        _ if has_buttons && style & style::FLAT != 0 => (theme::FACE, theme::FACE),
-        _ if has_buttons => (theme::BUTTON, theme::BUTTON_BORDER),
-        _ => (theme::FACE, theme::EDGE),
+        (true, _) if has_buttons => (theme::pressed(), theme::accent()),
+        (true, _) => (theme::window(), theme::edge()),
+        (_, true) => (theme::hot(), theme::hot_border()),
+        _ if has_buttons && style & style::FLAT != 0 => (theme::face(), theme::face()),
+        _ if has_buttons => (theme::button(), theme::button_border()),
+        _ => (theme::face(), theme::edge()),
     };
     let mut shape = area;
     if !is_current && !has_buttons && !found.is_vertical {
@@ -704,7 +704,7 @@ fn paint_tab(window: u64, context: u64, at: i32, style: u32, area: Rect) {
             true => Rect::new(area.left + 1, area.top, area.right - 1, area.top + 1),
             false => Rect::new(area.left + 1, area.bottom - 1, area.right - 1, area.bottom),
         };
-        fill(context, &joint, theme::WINDOW);
+        fill(context, &joint, theme::window());
     }
     let mut x = image_start(window, at, &area, style);
     if item.image >= 0
@@ -718,8 +718,8 @@ fn paint_tab(window: u64, context: u64, at: i32, style: u32, area: Rect) {
     }
     let space = Rect::new(x, area.top, area.right - 2, area.bottom);
     let color = match is_enabled(window) {
-        true => theme::TEXT,
-        false => theme::TEXT_DISABLED,
+        true => theme::text(),
+        false => theme::text_disabled(),
     };
     let options = format::ONE_LINE | format::MIDDLE;
     let hidden = if prefix_of(&item.text).is_some() {

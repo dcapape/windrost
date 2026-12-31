@@ -1520,7 +1520,7 @@ impl Control for List {
             place: Place::default(),
             asked_height: None,
             spacing: None,
-            back: theme::WINDOW,
+            back: DEFAULT_COLOR,
             text_color: DEFAULT_COLOR,
             text_back: DEFAULT_COLOR,
             callback_mask: 0,

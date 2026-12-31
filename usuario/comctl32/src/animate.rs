@@ -475,7 +475,7 @@ fn draw(window: u64, context: u64, area: &Rect) {
     let is_transparent = style_of(window) & style::TRANSPARENT != 0;
     match is_transparent {
         true => parent_back(window, context, area),
-        false => fill(context, area, theme::WINDOW),
+        false => fill(context, area, theme::window()),
     }
     let Some(animation) = state::<Animation>(window) else {
         return;

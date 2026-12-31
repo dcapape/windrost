@@ -64,6 +64,7 @@ pub const fn id(number: u128) -> Id {
 
 #[link(name = "user32", kind = "raw-dylib")]
 unsafe extern "system" {
+    pub fn MiosUseDarkColors(uses: i32) -> i32;
     pub fn CreateWindowExW(
         extended: u32,
         class: *const u16,

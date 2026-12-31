@@ -77,6 +77,7 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | `taskschd/`, `mstask/` | The objects with which programs make tasks, those of now and those of before Windows Vista |
 | `wevtapi/` | The event log, for the programs |
 | `lanman/` | `lanman.exe`, the shared folders: the client and the server of SMB, each one in its service |
+| `update/` | `windrost-update.exe`, Windrost Update: its service, `wuauserv`, which `services.exe` creates the first time (`store.rs`), and its window |
 | `fontview/` | Font viewer. It draws the samples itself, from the outlines of each file (`font.rs`), and shares `native.rs` with `regedit/` and `folder.rs`, which knows what there is in `C:\Windows\Fonts`, with `gdi32/`, `dwrite/` and `gdiplus/` |
 | `explorer/` | File window |
 | `player/` | Plays `.wav` files |
@@ -100,6 +101,7 @@ Other folders:
 | `usb/` | Where each USB device is plugged in, and how the hubs are used, without any controller. The kernel uses it, and so do its tests, with made-up hubs: `cargo test -p usb`. VirtualBox has no hubs, so what the controller is told is tested on GitHub, with those of QEMU (`.github/boot.py --hubs`) |
 | `programas/`, `ejemplos/` | Test programs. Those in `ejemplos/` are linked like any Rust program. `ejemplos/videos/` has the clips of `video.exe`, made with FFmpeg |
 | `cortes/` | Simulates power cuts on a disk in memory, using the kernel's file system code. With `--save FILE` it leaves an NTFS image for another system to check, and with `--read FILE [NEW]` it reads one, and changes it into `NEW` |
+| `recursos/fondos/` | The pictures for the desktop, which are our own, and `generar.py`, which draws them |
 | `terceros/` | Our changes to `brush`, which is `bash`, and to Grit, which is `git`, with the versions that they are for. `cargo xtask components prepare` downloads their code, applies them and builds it: see its [README](../terceros/README.md) |
 | `xtask/` | Generates the ISO, controls VirtualBox, runs the tests and manages components |
 
@@ -148,7 +150,7 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `tab-key` | The Tab key in `cmd`, which completes the names of the files |
 | `saved-keys` | The guardian of the private keys: who can use them, its questions, answered with the keyboard, and what the other programs cannot touch |
 | `signed-messages` | Messages that are signed and encrypted, and certificates made by windrost |
-| `services`, `services-restart`, `services-window` | The services, also after restarting, and their window |
+| `services`, `services-restart`, `services-window` | The services, also after restarting, and their window. The first one also tests that of Windrost Update |
 | `drivers`, `drivers-restart` | A driver of Windows, `ejemplos/test_driver`: loading it, what a program asks of it and what it finds out about the kernel on its own |
 | `tasks`, `tasks-restart`, `tasks-window`, `old-tasks` | Scheduled tasks, with `schtasks`, with their objects, also those of `mstask.dll`, and with their window |
 | `event-log` | The event log, with `advapi32`, `wevtapi` and its commands |
@@ -186,6 +188,7 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `settings-memory` | The page file chosen in the settings window: a custom size, none and the one the system manages, each after a restart |
 | `settings-keyboard` | Keyboard layouts, their accents and how to change them, the repetition, and the sticky, filter and toggle keys, also after a restart |
 | `settings-taskbar` | The options of the taskbar in the settings window, which it follows at once, and those kept by earlier versions |
+| `settings-personalization` | The background, the colors, the icons of the desktop, Start, the pointer and the themes in the settings window |
 | `taskbar-keyboard` | The layout in use, in the taskbar, and changing it with a click |
 | `settings-language` | Which of the texts of a program is given, those that are apart in `.mui` files, and changing the language from the settings window |
 | `settings-display` | Modes and colors of the screen, from programs and from the settings window, with the desktop open, and after a restart |

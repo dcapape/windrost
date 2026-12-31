@@ -435,7 +435,7 @@ pub unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
                 color => color as u64,
             },
             tvm::TEXT_COLOR => match found.text_color {
-                DEFAULT_COLOR => theme::TEXT as i32 as u64,
+                DEFAULT_COLOR => theme::text() as i32 as u64,
                 color => color as u64,
             },
             tvm::LINE_COLOR => found.line_color as u64,

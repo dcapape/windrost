@@ -37,7 +37,7 @@ pub fn draw(window: u64, context: u64, whole: &Rect, update: &Rect) {
         return;
     };
     let style = style_of(window);
-    let back = super::color_or(found.back, theme::WINDOW);
+    let back = super::color_or(found.back, theme::window());
     if found.back != NO_COLOR {
         fill(context, whole, back);
     } else {
@@ -102,7 +102,7 @@ pub fn draw(window: u64, context: u64, whole: &Rect, update: &Rect) {
         draw_grid(found, context, whole);
     }
     if let Some(band) = found.band {
-        frame(context, &band, theme::ACCENT);
+        frame(context, &band, theme::accent());
     }
     if asked & answer::AFTER != 0 {
         custom.base.stage = stage::AFTER;
@@ -117,7 +117,7 @@ fn draw_grid(found: &List, context: u64, whole: &Rect) {
         fill(
             context,
             &Rect::new(x, place.top, x + 1, whole.bottom),
-            theme::LINE,
+            theme::line(),
         );
     }
     if found.layout.is_some() {
@@ -126,14 +126,14 @@ fn draw_grid(found: &List, context: u64, whole: &Rect) {
             let row = found.cell_area(at, 0);
             if row.bottom > place.top && row.top < whole.bottom {
                 let line = Rect::new(0, row.bottom - 1, whole.right, row.bottom);
-                fill(context, &line, theme::LINE);
+                fill(context, &line, theme::line());
             }
         }
         return;
     }
     let mut y = place.top + place.row - 1;
     while place.row > 0 && y < whole.bottom {
-        fill(context, &Rect::new(0, y, whole.right, y + 1), theme::LINE);
+        fill(context, &Rect::new(0, y, whole.right, y + 1), theme::line());
         y += place.row;
     }
 }
@@ -151,7 +151,7 @@ fn draw_item(window: u64, context: u64, at: i32, asked: u64, style: u32) {
         return;
     }
     let base_colors = Colors {
-        text: super::color_or(found.text_color, theme::TEXT),
+        text: super::color_or(found.text_color, theme::text()),
         back: match found.text_back {
             DEFAULT_COLOR => NO_COLOR,
             back => back,
@@ -181,7 +181,7 @@ fn draw_item(window: u64, context: u64, at: i32, asked: u64, style: u32) {
         },
         text: base_colors.text,
         back: match base_colors.back {
-            NO_COLOR => super::color_or(found.back, theme::WINDOW),
+            NO_COLOR => super::color_or(found.back, theme::window()),
             back => back,
         },
         ..CustomItem::default()
@@ -319,12 +319,12 @@ fn draw_row(window: u64, context: u64, looks: &Looks, custom: &mut CustomItem, u
 fn selected_colors(has_focus: bool) -> Colors {
     match has_focus {
         true => Colors {
-            text: theme::WINDOW,
-            back: theme::ACCENT,
+            text: theme::accent_text(),
+            back: theme::accent(),
         },
         false => Colors {
-            text: theme::TEXT,
-            back: theme::SELECTED_AWAY,
+            text: theme::text(),
+            back: theme::selected_away(),
         },
     }
 }
@@ -424,7 +424,7 @@ fn draw_first(window: u64, context: u64, looks: &Looks, mut colors: Colors) {
     );
     let color = match is_enabled(window) {
         true => colors.text,
-        false => theme::TEXT_DISABLED,
+        false => theme::text_disabled(),
     };
     text(context, &given.text, &space, format::LINE, color);
     if looks.state & is::FOCUSED != 0 && found.has_focus && !is_full && !looks.shows_selection {
@@ -470,7 +470,7 @@ fn draw_cell(
     };
     let color = match is_enabled(window) {
         true => color,
-        false => theme::TEXT_DISABLED,
+        false => theme::text_disabled(),
     };
     text(context, &given.text, &space, format::LINE | align, color);
 }
@@ -529,7 +529,7 @@ fn draw_icon(window: u64, context: u64, at: i32, state: u32, chosen: bool, mut c
     };
     let color = match is_enabled(window) {
         true => colors.text,
-        false => theme::TEXT_DISABLED,
+        false => theme::text_disabled(),
     };
     clipped(context, &parts.text, || {
         text(context, &given.text, &space, options, color)

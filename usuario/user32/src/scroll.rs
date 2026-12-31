@@ -288,10 +288,10 @@ fn draw(context: u64, area: &Rect, bar: &Bar, vertical: bool, track: u64) {
     for (part, bit, start, direction) in arrows {
         let place = slice(start, layout.arrow);
         let (back, color) = match () {
-            _ if bar.disabled & bit != 0 => (None, theme::ARROW_DISABLED),
-            _ if bar.pressed == part => (Some(theme::THUMB_PRESSED), 0xFF_FFFF),
-            _ if bar.hot == part => (Some(theme::ARROW_HOT), 0),
-            _ => (None, theme::ARROW),
+            _ if bar.disabled & bit != 0 => (None, theme::arrow_disabled()),
+            _ if bar.pressed == part => (Some(theme::thumb_pressed()), theme::thumb_sign()),
+            _ if bar.hot == part => (Some(theme::arrow_hot()), theme::text()),
+            _ => (None, theme::arrow()),
         };
         if let Some(back) = back {
             fill(context, &place, back);
@@ -300,9 +300,9 @@ fn draw(context: u64, area: &Rect, bar: &Bar, vertical: bool, track: u64) {
     }
     if let Some((start, size)) = layout.thumb {
         let color = match () {
-            _ if bar.pressed == Part::Thumb => theme::THUMB_PRESSED,
-            _ if bar.hot == Part::Thumb => theme::THUMB_HOT,
-            _ => theme::THUMB,
+            _ if bar.pressed == Part::Thumb => theme::thumb_pressed(),
+            _ if bar.hot == Part::Thumb => theme::thumb_hot(),
+            _ => theme::thumb(),
         };
         fill(context, &slice(start, size), color);
     }
@@ -329,7 +329,7 @@ pub fn draw_in_frame(window: u64, info: &WindowInfo, context: u64) {
             horizontal.bottom,
         );
         let corner = corner.offset(-info.frame.left, -info.frame.top);
-        fill(context, &corner, theme::TRACK);
+        fill(context, &corner, theme::track());
     }
 }
 
@@ -891,7 +891,7 @@ fn draw_control(window: u64, context: u64, area: &Rect) {
         for row in 0..3 {
             for column in 0..=row {
                 let (x, y) = (area.right - 4 - column * 4, area.bottom - 4 - (2 - row) * 4);
-                fill(context, &Rect::sized(x, y, 2, 2), theme::ARROW_DISABLED);
+                fill(context, &Rect::sized(x, y, 2, 2), theme::arrow_disabled());
             }
         }
         return;

@@ -399,7 +399,7 @@ fn draw_button(window: u64, context: u64, area: &Rect) {
         GROUP => {
             let size = measure(context, &graphics::without_prefix(&text).0);
             let line = Rect::new(area.left, area.top + size.y / 2, area.right, area.bottom);
-            graphics::frame(context, &line, 0xDC_DCDC);
+            graphics::frame(context, &line, graphics::theme::group());
             if !text.is_empty() {
                 let label = Rect::sized(area.left + 9, area.top, size.x + 4, size.y);
                 unsafe { graphics::FillRect(context, &label, brush) };
