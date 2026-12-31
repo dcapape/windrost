@@ -466,3 +466,62 @@ diff --git a/src/vulkan/runtime/meson.build b/src/vulkan/runtime/meson.build
  endif
  
  if with_platform_android
+diff --git a/src/vulkan/wsi/wsi_common_win32.cpp b/src/vulkan/wsi/wsi_common_win32.cpp
+--- a/src/vulkan/wsi/wsi_common_win32.cpp
++++ b/src/vulkan/wsi/wsi_common_win32.cpp
+@@ -600,27 +600,6 @@
+       return VK_SUCCESS;
+ 
+    chain->chain_dc = GetDC(chain->wnd);
+-   image->sw.dc = CreateCompatibleDC(chain->chain_dc);
+-   HBITMAP bmp = NULL;
+-
+-   BITMAPINFO info = { 0 };
+-   info.bmiHeader.biSize = sizeof(BITMAPINFO);
+-   info.bmiHeader.biWidth = create_info->imageExtent.width;
+-   info.bmiHeader.biHeight = -create_info->imageExtent.height;
+-   info.bmiHeader.biPlanes = 1;
+-   info.bmiHeader.biBitCount = 32;
+-   info.bmiHeader.biCompression = BI_RGB;
+-
+-   bmp = CreateDIBSection(image->sw.dc, &info, DIB_RGB_COLORS, &image->sw.ppvBits, NULL, 0);
+-   assert(bmp && image->sw.ppvBits);
+-
+-   SelectObject(image->sw.dc, bmp);
+-
+-   BITMAP header;
+-   int status = GetObject(bmp, sizeof(BITMAP), &header);
+-   (void)status;
+-   image->sw.bmp_row_pitch = header.bmWidthBytes;
+-   image->sw.bmp = bmp;
+ 
+    return VK_SUCCESS;
+ }
+@@ -860,15 +839,18 @@
+    if (chain->dxgi)
+       return wsi_win32_queue_present_dxgi(chain, image, damage);
+ 
+-   char *ptr = (char *)image->base.cpu_map;
+-   char *dptr = (char *)image->sw.ppvBits;
+-
+-   for (unsigned h = 0; h < chain->extent.height; h++) {
+-      memcpy(dptr, ptr, chain->extent.width * 4);
+-      dptr += image->sw.bmp_row_pitch;
+-      ptr += image->base.row_pitches[0];
+-   }
+-   if (!StretchBlt(chain->chain_dc, 0, 0, chain->extent.width, chain->extent.height, image->sw.dc, 0, 0, chain->extent.width, chain->extent.height, SRCCOPY))
++   /* windrost: the window takes the image from the memory that it shares with the card, without a bitmap
++    * in between. */
++   BITMAPINFO info = { 0 };
++   info.bmiHeader.biSize = sizeof(info.bmiHeader);
++   info.bmiHeader.biWidth = image->base.row_pitches[0] / 4;
++   info.bmiHeader.biHeight = -(LONG)chain->extent.height;
++   info.bmiHeader.biPlanes = 1;
++   info.bmiHeader.biBitCount = 32;
++   info.bmiHeader.biCompression = BI_RGB;
++   if (!StretchDIBits(chain->chain_dc, 0, 0, chain->extent.width, chain->extent.height, 0, 0,
++                      chain->extent.width, chain->extent.height, image->base.cpu_map, &info,
++                      DIB_RGB_COLORS, SRCCOPY))
+       chain->status = VK_ERROR_MEMORY_MAP_FAILED;
+ 
+    wsi_win32_set_image_idle(chain, image);

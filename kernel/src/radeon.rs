@@ -21,7 +21,7 @@ use core::ffi::{CStr, c_char, c_int, c_uint, c_ulong, c_void};
 use core::slice;
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
-const VERSION: u64 = 2;
+const VERSION: u64 = 3;
 /// How the folder of its files is called, which is that of Linux.
 const MAKER: &str = "amdgpu";
 const FILE: &str = "amdgpu.elf";
@@ -88,6 +88,7 @@ pub struct Driver {
     knows: extern "C" fn(c_uint) -> c_int,
     attach: extern "C" fn(c_uint) -> c_int,
     pretend: extern "C" fn() -> c_int,
+    stop: extern "C" fn(),
     pub open: extern "C" fn(c_uint) -> c_uint,
     pub close: extern "C" fn(c_uint),
     pub control: extern "C" fn(c_uint, c_uint, *mut u8, c_ulong) -> c_int,
@@ -167,6 +168,33 @@ fn start_programs() {
     match drm::init() {
         Ok(()) => READY.store(true, Ordering::Release),
         Err(OutOfMemory) => println!("Radeon: no hay memoria para los programas"),
+    }
+}
+
+/// Leaves the card at rest, so that the next system finds it so. Whatever happens to it, the computer
+/// has to turn off: it is not waited for longer than that.
+pub fn stop() {
+    const PATIENCE_MS: u64 = 5000;
+    static STOPPED: AtomicBool = AtomicBool::new(false);
+    if !READY.swap(false, Ordering::AcqRel) {
+        return;
+    }
+    let Some(driver) = driver() else { return };
+    let work = || {
+        (driver.stop)();
+        STOPPED.store(true, Ordering::Release);
+    };
+    if scheduler::spawn("Radeon", NORMAL, work).is_err() {
+        return;
+    }
+    let limit = scheduler::deadline(PATIENCE_MS);
+    while !STOPPED.load(Ordering::Acquire) && scheduler::ticks() < limit {
+        scheduler::sleep_ms(10);
+    }
+    show_text();
+    match STOPPED.load(Ordering::Acquire) {
+        true => println!("Radeon: parada"),
+        false => println!("Radeon: no se para"),
     }
 }
 

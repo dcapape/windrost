@@ -187,6 +187,8 @@ pub fn shut_down(action: u32) -> Result<Status, Status> {
     crate::driver::shut_down();
     kept::save();
     fs::shut_down()?;
+    // With everything saved, in case it hangs the computer.
+    crate::radeon::stop();
     if action == power::REBOOT {
         println!("Reiniciando.");
         restart();

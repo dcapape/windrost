@@ -427,7 +427,15 @@ impl Vm<'_> {
     }
 
     pub fn is_on(&self) -> Result<bool> {
-        let state = self.info("VMState")?.unwrap_or_default();
+        // While a machine that has just turned off closes, VirtualBox rejects the query.
+        const CLOSING: Duration = Duration::from_secs(10);
+        let start = Instant::now();
+        let state = loop {
+            match self.info("VMState") {
+                Err(_) if start.elapsed() < CLOSING => thread::sleep(Duration::from_millis(500)),
+                state => break state?.unwrap_or_default(),
+            }
+        };
         Ok(!matches!(state.as_str(), "poweroff" | "aborted" | "saved"))
     }
 

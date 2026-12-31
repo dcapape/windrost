@@ -214,6 +214,20 @@ attach(unsigned int place)
 	return ((struct amdgpu_device *)card)->ddev.registered ? 0 : EIO;
 }
 
+/* What Linux does in `amdgpu_pci_shutdown`, so that the next system finds the card at rest. */
+static void
+stop(void)
+{
+	struct amdgpu_device *device = (struct amdgpu_device *)card;
+
+	if (card == NULL || !device->ddev.registered || !port_enter("amdgpu"))
+		return;
+	device->mp1_state = PP_MP1_STATE_UNLOAD;
+	amdgpu_device_ip_suspend(device);
+	device->mp1_state = PP_MP1_STATE_NONE;
+	port_leave();
+}
+
 /* ---- The check ---- */
 
 #define CHECK(what) do {						\
@@ -540,6 +554,7 @@ __attribute__((used)) const struct driver mios_driver = {
 	.knows = knows,
 	.attach = attach,
 	.pretend = pretend_card,
+	.stop = stop,
 	.open = program_open,
 	.close = program_close,
 	.control = program_control,

@@ -4440,7 +4440,7 @@ const SCENARIOS: [Scenario; 164] = [
     Scenario {
         name: RADEON_PROGRAMS,
         firmware: Firmware::Bios,
-        command_line: r"radeon=pretend run=C:\Pruebas\radeon.exe;C:\Pruebas\vulkan.exe compare <nul;C:\Pruebas\direct3d.exe compare <nul;C:\Pruebas\direct3d12.exe compare <nul",
+        command_line: r"radeon=pretend run=C:\Pruebas\radeon.exe;C:\Pruebas\vulkan.exe compare <nul;C:\Pruebas\direct3d.exe compare <nul;C:\Pruebas\direct3d12.exe compare <nul;C:\Windows\System32\shutdown.exe /s /t 0",
         disk: true,
         network: false,
         keys: &[],
@@ -4452,7 +4452,8 @@ const SCENARIOS: [Scenario; 164] = [
             "triángulo dibujado",
             "triángulos dibujados",
             "Direct3D 12 terminado",
-            PROGRAMS_DONE,
+            "Radeon: parada",
+            "Apagando.",
         ],
     },
     Scenario {

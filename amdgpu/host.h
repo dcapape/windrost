@@ -5,7 +5,7 @@
 #ifndef MIOS_HOST_H
 #define MIOS_HOST_H
 
-#define HOST_VERSION 2
+#define HOST_VERSION 3
 
 #define HOST_WRITE 1
 #define HOST_NO_CACHE 2
@@ -95,6 +95,8 @@ struct driver {
 	int (*attach)(unsigned int);
 	/* Instead of a card, one made only of memory. */
 	int (*pretend)(void);
+	/* Leaves the card at rest, before turning off or restarting. It cannot be used afterwards. */
+	void (*stop)(void);
 
 	/* The errors are those of Unix. Each program that opens the card gives it another number. */
 	unsigned int (*open)(unsigned int);

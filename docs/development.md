@@ -252,6 +252,13 @@ starts once the records are being saved, so they say how far it got even if the 
 > No virtual machine has an AMD card, and this has never been tried on a real one. If it fails, the
 > screen may stay black until the computer is turned off.
 
+The card saves power by itself, as in Linux. Before turning off or restarting, once the disk is saved, it is
+left at rest for the next system, and it is waited for five seconds at most.
+
+The window takes each image from the memory that it shares with the card, and from there it goes to the
+kernel and to the screen. The screen is not the driver's yet: it cannot change its mode, nor show an image
+without copying it.
+
 With `radeon=pretend` there is a card made only of memory instead (`amdgpu/pretend.c`). It answers what the
 Radeon of a Ryzen 6000 would, so RADV, DXVK and vkd3d-proton work with it, but it draws nothing: what is
 drawn stays black. `prueba=radeon` checks the layer below. `cargo xtask test radeon-layer radeon-programs`
