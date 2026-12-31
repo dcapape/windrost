@@ -11,7 +11,7 @@ use core::ptr;
 const BUFFER_TOO_SMALL: Status = Status(0xC000_0023);
 const NO_MORE_ENTRIES: Status = Status(0x8000_001A);
 
-fn find<T: Copy>(name: &CStr) -> T {
+pub fn find<T: Copy>(name: &CStr) -> T {
     const { assert!(size_of::<T>() == size_of::<u64>()) };
     let address = crate::loader::from_kernel32(name);
     // SAFETY: the macro only uses it with functions, and they are declared as they are there. If
@@ -22,15 +22,15 @@ fn find<T: Copy>(name: &CStr) -> T {
 /// A function of `kernel32`, with the given form.
 macro_rules! kernel32 {
     ($name:literal as fn($($kind:ty),* $(,)?) -> $result:ty) => {{
-        const NAME: &CStr = match CStr::from_bytes_with_nul(concat!($name, "\0").as_bytes()) {
+        const NAME: &core::ffi::CStr = match core::ffi::CStr::from_bytes_with_nul(concat!($name, "\0").as_bytes()) {
             Ok(name) => name,
             Err(_) => panic!(),
         };
-        find::<unsafe extern "system" fn($($kind),*) -> $result>(NAME)
+        $crate::bridge::find::<unsafe extern "system" fn($($kind),*) -> $result>(NAME)
     }};
 }
 
-fn status_of(error: u32) -> Status {
+pub fn status_of(error: u32) -> Status {
     match error {
         0 => Status::SUCCESS,
         2 | 1018 => Status::OBJECT_NAME_NOT_FOUND,
@@ -47,6 +47,7 @@ fn status_of(error: u32) -> Status {
         1336 => Status(0xC000_0077), // STATUS_INVALID_ACL
         1337 => Status(0xC000_0078), // STATUS_INVALID_SID
         1338 => Status(0xC000_0079), // STATUS_INVALID_SECURITY_DESCR
+        1361 => Status(0xC000_00E7), // STATUS_BAD_DESCRIPTOR_FORMAT
         1344 => Status(0xC000_0099), // STATUS_ALLOTTED_SPACE_EXCEEDED
         _ => Status::INVALID_PARAMETER,
     }
@@ -54,7 +55,7 @@ fn status_of(error: u32) -> Status {
 
 /// The result of a function that returns whether it succeeded. The Win32 error is left as it was,
 /// which is what callers of this DLL expect.
-fn as_status(call: impl FnOnce() -> i32) -> Status {
+pub fn as_status(call: impl FnOnce() -> i32) -> Status {
     let before = RtlGetLastWin32Error();
     let done = call() != 0;
     let error = RtlGetLastWin32Error();
@@ -379,7 +380,7 @@ const LOCAL_MACHINE: u64 = 0xFFFF_FFFF_8000_0002;
 const USERS: u64 = 0xFFFF_FFFF_8000_0003;
 
 /// Changes an NT path, `\Registry\Machine\…`, to a key and what follows, with its null.
-unsafe fn locate(attributes: *const ObjectAttributes) -> Result<(u64, Vec<u16>), Status> {
+pub unsafe fn locate(attributes: *const ObjectAttributes) -> Result<(u64, Vec<u16>), Status> {
     const NAME_INVALID: Status = Status(0xC000_0033);
     const SYNTAX_BAD: Status = Status(0xC000_003B);
     let (root, name) = unsafe {
@@ -599,6 +600,18 @@ fn read_all(mut read: impl FnMut(*mut u8, *mut u32) -> u32) -> Result<Vec<u8>, S
     }
 }
 
+/// The type and the data of a value.
+pub unsafe fn read_value(key: u64, name: *const UnicodeString) -> Result<(u32, Vec<u8>), Status> {
+    let query = kernel32!(
+        "RegQueryValueExW" as fn(u64, *const u16, u64, *mut u32, *mut u8, *mut u32) -> u32
+    );
+    let name = unsafe { terminated(name) };
+    let mut kind = 0;
+    let data =
+        read_all(|data, size| unsafe { query(key, name.as_ptr(), 0, &mut kind, data, size) })?;
+    Ok((kind, data))
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtQueryValueKey(
     key: u64,
@@ -608,19 +621,14 @@ pub unsafe extern "system" fn NtQueryValueKey(
     size: u32,
     needed: *mut u32,
 ) -> Status {
-    let query = kernel32!(
-        "RegQueryValueExW" as fn(u64, *const u16, u64, *mut u32, *mut u8, *mut u32) -> u32
-    );
-    let name = unsafe { terminated(name) };
-    let mut kind = 0;
-    let data =
-        read_all(|data, size| unsafe { query(key, name.as_ptr(), 0, &mut kind, data, size) });
-    match data {
-        Ok(data) => unsafe {
-            let name = &name[..name.len() - 1];
-            describe_value(name, kind, &data, class, target, size, needed)
-        },
-        Err(status) => status,
+    unsafe {
+        match read_value(key, name) {
+            Ok((kind, data)) => {
+                let name = name.as_ref().map_or(&[][..], units);
+                describe_value(name, kind, &data, class, target, size, needed)
+            }
+            Err(status) => status,
+        }
     }
 }
 

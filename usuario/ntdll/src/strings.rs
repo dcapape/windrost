@@ -9,7 +9,7 @@ use comun::nt::{Status, UnicodeString};
 use core::cmp::Ordering;
 use core::ffi::CStr;
 
-const BUFFER_TOO_SMALL: Status = Status(0xC000_0023);
+pub const BUFFER_TOO_SMALL: Status = Status(0xC000_0023);
 
 /// `ANSI_STRING`.
 #[repr(C)]
@@ -20,7 +20,7 @@ pub struct AnsiString {
 }
 
 /// As Windows compares: each unit on its own, and without changing size.
-fn upper(unit: u16) -> u16 {
+pub fn upper(unit: u16) -> u16 {
     let mut upper = match char::from_u32(unit as u32) {
         Some(c) => c.to_uppercase(),
         None => return unit,
@@ -42,7 +42,7 @@ fn lower(unit: u16) -> u16 {
     }
 }
 
-fn compare(a: &[u16], b: &[u16], ignore_case: u8) -> Ordering {
+pub fn compare(a: &[u16], b: &[u16], ignore_case: u8) -> Ordering {
     if ignore_case == 0 {
         return a.cmp(b);
     }
@@ -158,7 +158,7 @@ fn allocate(text: &[u16]) -> Option<UnicodeString> {
 }
 
 /// Leaves the text in `target`, or in a new block if requested.
-unsafe fn give(target: *mut UnicodeString, text: &[u16], is_new: u8) -> Status {
+pub unsafe fn give(target: *mut UnicodeString, text: &[u16], is_new: u8) -> Status {
     const OVERFLOW: Status = Status(0x8000_0005);
     unsafe {
         if is_new != 0 {
@@ -293,7 +293,7 @@ pub unsafe extern "system" fn RtlFreeAnsiString(string: *mut AnsiString) {
     }
 }
 
-unsafe fn bytes<'a>(string: *const AnsiString) -> &'a [u8] {
+pub unsafe fn bytes<'a>(string: *const AnsiString) -> &'a [u8] {
     unsafe {
         let string = &*string;
         match string.length {

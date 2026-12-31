@@ -26,6 +26,7 @@ open! {
     NtOpenMutant: object::MUTANT;
     NtOpenSemaphore: object::SEMAPHORE;
     NtOpenSection: object::SECTION;
+    NtOpenTimer: object::TIMER;
 }
 
 /// Like `NtResetEvent`, without saying what state it was in.

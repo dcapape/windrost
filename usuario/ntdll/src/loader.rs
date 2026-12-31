@@ -41,9 +41,9 @@ unsafe extern "C" {
 }
 
 #[repr(C)]
-struct ListEntry {
-    next: *mut ListEntry,
-    previous: *mut ListEntry,
+pub struct ListEntry {
+    pub next: *mut ListEntry,
+    pub previous: *mut ListEntry,
 }
 
 /// `PEB_LDR_DATA`: the module lists, which some programs walk.

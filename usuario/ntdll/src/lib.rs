@@ -10,19 +10,29 @@
 
 extern crate alloc;
 
+#[macro_use]
 mod bridge;
+mod bitmap;
+mod clock;
+mod compress;
 mod exception;
 mod file;
 mod heap;
+mod keys;
+mod links;
 mod loader;
 mod misc;
 mod names;
+mod narrow;
 mod parse;
 mod path;
+mod resources;
 mod rtl;
+mod security;
 mod strings;
 mod sync;
 mod syscalls;
+mod system;
 mod tables;
 mod thread;
 mod unwind;
@@ -88,4 +98,77 @@ from_msvcrt! {
     "wcstoul" "iswspace" "strcpy_s" "_vsnwprintf_s" "bsearch" "qsort" "ceil" "floor" "cos"
     "sin" "sqrt" "pow" "log" "fabs" "atan"
     "strlen"
+}
+
+// Outside the kernel, the names that start with `Zw` are the same functions as those that start
+// with `Nt`.
+macro_rules! zw {
+    ($($name:literal)*) => {
+        core::arch::global_asm!(
+            ".section .drectve,\"yn\"",
+            $(concat!(".ascii \" -export:Zw", $name, "=Nt", $name, "\""),)*
+            ".text",
+        );
+    };
+}
+
+zw! {
+    "AccessCheck" "AccessCheckAndAuditAlarm" "AccessCheckByTypeAndAuditAlarm"
+    "AccessCheckByTypeResultListAndAuditAlarm"
+    "AccessCheckByTypeResultListAndAuditAlarmByHandle" "AdjustGroupsToken"
+    "AdjustPrivilegesToken" "AllocateLocallyUniqueId" "AllocateReserveObject"
+    "AllocateVirtualMemory" "AllocateVirtualMemoryEx" "AlpcAcceptConnectPort" "AlpcConnectPort"
+    "AlpcCreatePort" "AlpcDisconnectPort" "AlpcImpersonateClientOfPort" "AlpcQueryInformation"
+    "AlpcSendWaitReceivePort" "AssignProcessToJobObject" "AssociateWaitCompletionPacket"
+    "CancelIoFile" "CancelIoFileEx" "CancelSynchronousIoFile" "CancelTimer"
+    "CancelWaitCompletionPacket" "ClearEvent" "Close" "CloseObjectAuditAlarm" "CommitComplete"
+    "CommitEnlistment" "CommitRegistryTransaction" "CommitTransaction" "ConnectPort" "Continue"
+    "CreateDirectoryObject" "CreateEnlistment" "CreateEvent" "CreateFile" "CreateIoCompletion"
+    "CreateJobObject" "CreateKey" "CreateKeyTransacted" "CreateMutant" "CreateNamedPipeFile"
+    "CreatePagingFile" "CreateRegistryTransaction" "CreateResourceManager" "CreateSection"
+    "CreateSectionEx" "CreateSemaphore" "CreateSymbolicLinkObject" "CreateThreadEx"
+    "CreateTimer" "CreateToken" "CreateTransaction" "CreateTransactionManager"
+    "CreateWaitCompletionPacket" "DelayExecution" "DeleteFile" "DeleteKey"
+    "DeleteObjectAuditAlarm" "DeleteValueKey" "DeviceIoControlFile" "DisplayString"
+    "DuplicateObject" "DuplicateToken" "EnumerateKey" "EnumerateTransactionObject"
+    "EnumerateValueKey" "FilterToken" "FlushBuffersFile" "FlushBuffersFileEx" "FlushKey"
+    "FlushVirtualMemory" "FreeVirtualMemory" "FsControlFile" "GetContextThread" "GetNextProcess"
+    "GetNextThread" "GetNotificationResourceManager" "ImpersonateAnonymousToken"
+    "IsProcessInJob" "LoadDriver" "LockFile" "LockVirtualMemory" "MakeTemporaryObject"
+    "ManagePartition" "MapViewOfSection" "NotifyChangeDirectoryFile" "NotifyChangeKey"
+    "NotifyChangeMultipleKeys" "OpenDirectoryObject" "OpenEnlistment" "OpenEvent" "OpenFile"
+    "OpenKey" "OpenKeyEx" "OpenKeyTransacted" "OpenKeyTransactedEx" "OpenMutant"
+    "OpenObjectAuditAlarm" "OpenProcess" "OpenProcessToken" "OpenProcessTokenEx"
+    "OpenRegistryTransaction" "OpenResourceManager" "OpenSection" "OpenSemaphore"
+    "OpenSymbolicLinkObject" "OpenThread" "OpenThreadToken" "OpenThreadTokenEx" "OpenTimer"
+    "OpenTransaction" "OpenTransactionManager" "PowerInformation" "PrePrepareComplete"
+    "PrePrepareEnlistment" "PrepareComplete" "PrepareEnlistment" "PrivilegeCheck"
+    "PrivilegeObjectAuditAlarm" "PrivilegedServiceAuditAlarm" "PropagationComplete"
+    "PropagationFailed" "ProtectVirtualMemory" "QueryAttributesFile" "QueryDirectoryFile"
+    "QueryDirectoryFileEx" "QueryDirectoryObject" "QueryEaFile" "QueryEvent"
+    "QueryFullAttributesFile" "QueryInformationByName" "QueryInformationEnlistment"
+    "QueryInformationFile" "QueryInformationJobObject" "QueryInformationProcess"
+    "QueryInformationResourceManager" "QueryInformationThread" "QueryInformationToken"
+    "QueryInformationTransaction" "QueryInformationTransactionManager" "QueryKey"
+    "QueryMultipleValueKey" "QueryMutant" "QueryObject" "QueryPerformanceCounter"
+    "QueryQuotaInformationFile" "QuerySection" "QuerySecurityAttributesToken"
+    "QuerySecurityObject" "QuerySemaphore" "QuerySymbolicLinkObject" "QuerySystemInformation"
+    "QuerySystemTime" "QueryTimer" "QueryTimerResolution" "QueryValueKey" "QueryVirtualMemory"
+    "QueryVolumeInformationFile" "QueryWnfStateData" "QueueApcThread" "RaiseException"
+    "ReadFile" "ReadOnlyEnlistment" "ReadVirtualMemory" "RecoverEnlistment"
+    "RecoverResourceManager" "RecoverTransactionManager" "RegisterProtocolAddressInformation"
+    "ReleaseMutant" "ReleaseSemaphore" "RemoveIoCompletionEx" "RenameKey"
+    "RenameTransactionManager" "ResetEvent" "RestoreKey" "ResumeProcess" "ResumeThread"
+    "RollbackComplete" "RollbackEnlistment" "RollbackRegistryTransaction" "RollbackTransaction"
+    "RollforwardTransactionManager" "SaveKey" "SaveKeyEx" "SecureConnectPort" "SetEaFile"
+    "SetEvent" "SetInformationEnlistment" "SetInformationFile" "SetInformationJobObject"
+    "SetInformationKey" "SetInformationProcess" "SetInformationResourceManager"
+    "SetInformationThread" "SetInformationToken" "SetInformationTransaction"
+    "SetInformationTransactionManager" "SetInformationVirtualMemory" "SetIoCompletion"
+    "SetIoCompletionEx" "SetQuotaInformationFile" "SetSecurityObject" "SetSystemTime" "SetTimer"
+    "SetTimerEx" "SetTimerResolution" "SetValueKey" "SetVolumeInformationFile" "ShutdownSystem"
+    "SinglePhaseReject" "SuspendProcess" "SuspendThread" "TerminateJobObject" "TerminateProcess"
+    "TerminateThread" "TestAlert" "UnloadDriver" "UnlockFile" "UnlockVirtualMemory"
+    "UnmapViewOfSection" "UpdateWnfStateData" "WaitForMultipleObjects" "WaitForSingleObject"
+    "WriteFile" "WriteVirtualMemory" "YieldExecution"
 }

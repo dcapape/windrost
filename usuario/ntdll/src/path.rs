@@ -225,20 +225,23 @@ pub unsafe extern "system" fn RtlGetFullPathName_U(
 
 /// The resulting string is freed with `RtlFreeUnicodeString`.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn RtlDosPathNameToNtPathName_U(
+pub unsafe extern "system" fn RtlDosPathNameToNtPathName_U_WithStatus(
     path: *const u16,
     result: *mut UnicodeString,
     file_part: *mut *mut u16,
     _relative: u64,
-) -> u8 {
+) -> Status {
     let path = unsafe { from_pointer(path) };
-    if path.is_empty() || path.len() > 32_000 {
-        return 0;
+    if path.is_empty() {
+        return Status::OBJECT_NAME_INVALID;
+    }
+    if path.len() > 32_000 {
+        return Status::NAME_TOO_LONG;
     }
     let nt = to_nt(path);
     let block = unsafe { crate::heap::RtlAllocateHeap(0, 0, nt.len() * 2) }.cast::<u16>();
     if block.is_null() {
-        return 0;
+        return Status::NO_MEMORY;
     }
     unsafe {
         block.copy_from_nonoverlapping(nt.as_ptr(), nt.len());
@@ -247,7 +250,29 @@ pub unsafe extern "system" fn RtlDosPathNameToNtPathName_U(
             *file_part = core::ptr::null_mut();
         }
     }
-    1
+    Status::SUCCESS
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RtlDosPathNameToNtPathName_U(
+    path: *const u16,
+    result: *mut UnicodeString,
+    file_part: *mut *mut u16,
+    relative: u64,
+) -> u8 {
+    let convert = RtlDosPathNameToNtPathName_U_WithStatus;
+    unsafe { convert(path, result, file_part, relative).is_success() as u8 }
+}
+
+/// Where the name of the device of a path is, in the high half, and how long it is, in bytes. Zero
+/// if it is not that of a device.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RtlIsDosDeviceName_U(path: *const u16) -> u32 {
+    let path = unsafe { from_pointer(path) };
+    device(path).map_or(0, |name| {
+        let start = name.as_ptr() as usize - path.as_ptr() as usize;
+        (start as u32) << 16 | size_of_val(name) as u32
+    })
 }
 
 #[unsafe(no_mangle)]

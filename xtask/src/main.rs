@@ -143,7 +143,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 157] = [
+const PROGRAMS: [(&str, &str); 158] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -189,6 +189,7 @@ const PROGRAMS: [(&str, &str); 157] = [
     ("hola-nt.exe", TESTS),
     ("hola.exe", TESTS),
     ("pruebas.exe", TESTS),
+    ("nativas.exe", TESTS),
     ("excepciones.exe", TESTS),
     ("com.exe", TESTS),
     ("hilos.exe", TESTS),
@@ -2888,7 +2889,7 @@ const SCENARIOS: [Scenario; 142] = [
     Scenario {
         name: "loose",
         firmware: Firmware::Bios,
-        command_line: r"run=C:\Pruebas\sueltas.exe",
+        command_line: r"run=C:\Pruebas\sueltas.exe;C:\Pruebas\nativas.exe registry",
         disk: true,
         network: true,
         keys: &[],
@@ -2896,6 +2897,10 @@ const SCENARIOS: [Scenario; 142] = [
             "abrir acceso: 1 \"uno dos\"",
             "programas cargados para leerlos: bien",
             "enlaces: bien",
+            "392 funciones\nmapas de bits: 0 mal\ntextos: 0 mal\nfechas: 0 mal",
+            "compresión: 0 mal\ntablas: 0 mal\ndispersión: 0 mal\nárboles: 0 mal",
+            "permisos: 0 mal\narchivos: 0 mal\nobjetos: 0 mal\nsistema: 0 mal",
+            "registro: 0 mal",
             "cadena del portapapeles: bien",
             "ratón fingido y última ventana activa: bien",
             "ventana de otro programa: bien",

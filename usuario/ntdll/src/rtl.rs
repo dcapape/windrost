@@ -58,6 +58,12 @@ pub extern "system" fn RtlGetLastNtStatus() -> Status {
 pub extern "system" fn RtlNtStatusToDosError(status: Status) -> u32 {
     // SAFETY: the environment block is always valid.
     unsafe { *last_status() = status };
+    RtlNtStatusToDosErrorNoTeb(status)
+}
+
+/// The same, without recording it.
+#[unsafe(no_mangle)]
+pub extern "system" fn RtlNtStatusToDosErrorNoTeb(status: Status) -> u32 {
     match status {
         Status::SUCCESS => 0,
         Status::NOT_IMPLEMENTED => 1,
