@@ -5,6 +5,8 @@ members = [
     "comun",
     "cortes",
     "ejemplos",
+    "ejemplos/dll_service",
+    "ejemplos/test_driver",
     "firmware",
     "kernel",
     "programas",
@@ -30,6 +32,8 @@ members = [
     "usuario/input",
     "usuario/iphlpapi",
     "usuario/kernel32",
+    "usuario/lanman",
+    "usuario/mmc",
     "usuario/mmdevapi",
     "usuario/msftedit",
     "usuario/msiexec",
@@ -52,12 +56,18 @@ members = [
     "usuario/sspi_rs",
     "usuario/mfcodecs",
     "usuario/mfplat",
+    "usuario/services",
     "usuario/sevenzip",
     "usuario/shell32",
     "usuario/shutdown",
+    "usuario/taskschd",
+    "usuario/mstask",
+    "usuario/wevtapi",
     "usuario/tar",
     "usuario/tzutil",
     "usuario/uac",
+    "usuario/unix",
+    "usuario/update",
     "usuario/user32",
     "usuario/usp10",
     "usuario/dwrite",
@@ -86,7 +96,7 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 
 # Bibliotecas externas: `fontdue` dibuja las letras, `ttf-parser` es de `dwrite.dll` y `gdi32.dll`, `libm` es de `gdi32.dll`, `msvcrt.dll` y `msvcp140.dll`, `puressh` trae `scp.exe`, `rsurl`, `curl.exe`, `tar`, `flate2` y `zip` son de `tar.exe`, `windows-sys` es de `find.exe`, `ash` es de
-# `vulkan.exe`, `unicode-normalization` es de `kernel32.dll`, `tokio` es de `tuberias_tokio.exe`, `md-5`, `sha1` y `sha2` son también de `kernel32.dll` (`sha1`, además, de `ntdll.dll`),
+# `vulkan.exe`, `unicode-normalization` es de `kernel32.dll`, `tokio` es de `tuberias_tokio.exe` y `lanman.exe`, `smb2` y `smb-server` son de `lanman.exe`, `md-5`, `sha1` y `sha2` son también de `kernel32.dll` (`sha1`, además, de `ntdll.dll`),
 # `miniz_oxide`, `weezl` y `zune-jpeg`, de las DLL que abren imágenes (`user32.dll`, `oleaut32.dll` y `gdiplus.dll`; la primera, también de `gdi32.dll`, para los PDF), `tiny-skia`, de `d2d1.dll`, `harfrust`, `unicode-bidi`, `unicode-linebreak` y `unicode-script`, de `dwrite.dll` (`unicode-bidi`, también de `usp10.dll`), y las demás son de `gestor.exe` y `crypt32.dll`. La versión es exacta: se cambia con `cargo xtask components update`, que pasa las pruebas antes de aceptarla.
 [workspace.dependencies]
 aes = { version = "=0.9.4", default-features = false }
@@ -113,6 +123,7 @@ p521 = { version = "=0.14.1", default-features = false, features = ["ecdsa"] }
 puressh = { version = "=0.2.10", default-features = false, features = ["client", "compress"] }
 rav1d = { version = "=1.1.0", default-features = false, features = ["bitdepth_8", "bitdepth_16"] }
 rc2 = { version = "=0.9.0", default-features = false }
+regex-automata = { version = "=0.4.19" }
 rsa = { version = "=0.10.0", default-features = false }
 # Con lo que da de la configuración de cada vídeo, que no está en lo de siempre.
 rust_h264 = { version = "=0.6.1", features = ["dev-internals"] }
@@ -130,6 +141,8 @@ sha1 = { version = "=0.11.0", default-features = false }
 sha2 = { version = "=0.11.3", default-features = false }
 tar = { version = "=0.4.47", default-features = false }
 tar-no-std = { version = "=0.6.0", default-features = false }
+smb-server = { version = "=0.12.3", default-features = false, features = ["localfs"] }
+smb2 = { version = "=0.46.2", default-features = false, features = ["tokio"] }
 # Sin su `aws-lc-rs`, que está en C, ni lo que busca servidores por HTTP.
 sspi = { version = "=0.24.0", default-features = false }
 symphonia = { version = "=0.6.1", default-features = false, features = ["aac", "adpcm", "aiff", "alac", "flac", "id3v2", "mp2", "mp3", "ogg", "opt-simd", "pcm", "vorbis", "wav"] }

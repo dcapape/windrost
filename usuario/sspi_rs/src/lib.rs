@@ -1,4 +1,4 @@
-//! `sspi_rs.dll` of mi-os: signing in with NTLM, Kerberos and Negotiate, which chooses between the
+//! `sspi_rs.dll` of windrost: signing in with NTLM, Kerberos and Negotiate, which chooses between the
 //! two. The protocols are those of `sspi-rs`; here they are only joined to `secur32.dll`, which
 //! loads this DLL the first time a program asks for one of them. It is separate because it brings
 //! Rust's standard library and many others, and almost no program needs it.

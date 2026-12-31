@@ -357,7 +357,7 @@ pub fn list(arguments: &[String]) -> Result {
         );
     }
     for Process { id, name, .. } in &found {
-        // In mi-os there is only one session.
+        // In windrost there is only one session.
         let memory = format!("{} KB", grouped(memory(*id)));
         match &format[..] {
             "csv" => say!("\"{name}\",\"{id}\",\"Console\",\"1\",\"{memory}\""),

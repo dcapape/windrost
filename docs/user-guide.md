@@ -1,6 +1,6 @@
 # User guide
 
-How to use mi-os once it is running. To build and start it, see
+How to use windrost once it is running. To build and start it, see
 [Getting started](../README.md#getting-started).
 
 - [Virtual machine](#virtual-machine)
@@ -11,6 +11,8 @@ How to use mi-os once it is running. To build and start it, see
 - [Settings](#settings)
 - [Registry](#registry)
 - [User Account Control](#user-account-control)
+- [Services and scheduled tasks](#services-and-scheduled-tasks)
+- [Shared folders of the network](#shared-folders-of-the-network)
 - [Disk](#disk)
 - [Time zone](#time-zone)
 - [Copying files over SSH](#copying-files-over-ssh)
@@ -27,14 +29,14 @@ How to use mi-os once it is running. To build and start it, see
 - In a git worktree, the machine is called `mi-os-<folder>`, so it does not affect the main one.
 - To start without the desktop, give `run` the path of a program.
 
-If the desktop closes, mi-os opens it again. If it fails as soon as it starts, mi-os opens `brush` in
+If the desktop closes, windrost opens it again. If it fails as soon as it starts, windrost opens `brush` in
 the full-screen console instead, provided that it is installed
 (`cargo xtask gestor install brush`).
 
 ## Desktop
 
 The desktop is [RustShell](https://github.com/Alttrest/RustShell), built from
-[a fork](https://github.com/dcapape/RustShell/tree/mi-os) that uses the mi-os programs and does not
+[a fork](https://github.com/dcapape/RustShell/tree/mi-os) that uses the windrost programs and does not
 contact the Internet unless you ask it to. Its interface is in Spanish, and its settings also offer
 English and Turkish.
 
@@ -70,8 +72,8 @@ English and Turkish.
 Files deleted from the desktop go to the Recycle Bin, whose icon is the first one on the desktop and
 shows whether it is empty. You can also drop icons on it.
 
-- **Double-click it** to see what it holds and restore it. It opens in arke if it is installed, and
-  otherwise in the mi-os folder window.
+- **Double-click it** to see what it holds and restore it. It opens in arke or, if you have removed it, in
+  the windrost folder window.
 - **Right-click it** to empty it.
 
 > [!WARNING]
@@ -82,10 +84,12 @@ There are no window previews on the taskbar.
 
 ### File manager
 
-The pinned "files" icon opens [arke](compatibility.md#notes-on-specific-applications), which is not
-included. Install it with `gestor install arke`.
+The pinned "files" icon and the folders of the desktop open in
+[arke](compatibility.md#notes-on-specific-applications). It comes with windrost, as if `gestor` had
+installed it: `gestor update arke` updates it. If you remove it with `gestor remove arke`, a new ISO does
+not bring it back. To have it again, run `gestor install arke`.
 
-mi-os includes a simpler one, `explorer`, without a folder tree or search:
+windrost also includes a simpler one, `explorer`, without a folder tree or search:
 
 ```
 explorer C:\folder                 open a folder
@@ -98,11 +102,11 @@ Video and sound files open with [PlayForge](https://github.com/zheerkhalid/playf
 the Start menu and can be opened with `playforge`. To use another program, choose **Open with**.
 
 - The processor decodes and draws the video, so large ones may skip images. In a virtual machine with four
-  processors, a film at 1280 × 720 and 30 images per second only skips some at the start. mi-os
+  processors, a film at 1280 × 720 and 30 images per second only skips some at the start. windrost
   starts PlayForge with fast drawing settings, which you can change in **View > Options**.
 - Its settings are in `C:\Users\usuario\AppData\Roaming\PlayForge`.
-- mi-os hands it over to Rustyard, which updates it and removes it like any other of its programs. If
-  you remove it, a new ISO does not bring it back. After an update, restart mi-os: until then PlayForge
+- windrost hands it over to Rustyard, which updates it and removes it like any other of its programs. If
+  you remove it, a new ISO does not bring it back. After an update, restart windrost: until then PlayForge
   uses its own settings instead of yours.
 
 ### Sound
@@ -112,7 +116,7 @@ a note on the left, another one on the right, and four on both sides. Without
 PlayForge, `.wav` files open with `player`, which shows a box to stop them.
 
 Programs can also record. Until you let them, the microphone of the virtual machine is silent: turn on
-**Devices > Audio > Audio Input** in the window of VirtualBox. Any program of mi-os can then listen.
+**Devices > Audio > Audio Input** in the window of VirtualBox. Any program of windrost can then listen.
 
 ## Console windows
 
@@ -150,11 +154,16 @@ return the same exit codes.
 | `clip`, `choice`, `chcp`, `help` | Copy to the clipboard, ask in a `.bat`, show and change the code page of the console (65001, UTF-8, at the start) and list the commands |
 | `systeminfo` | Show the system, the processor, the memory and the network cards |
 | `setx` | Save an environment variable for the programs that are opened later |
+| `sc`, `net start`, `net stop` | Create, start, stop and configure services; see [Services and scheduled tasks](#services-and-scheduled-tasks) |
+| `schtasks` | Programs that open on their own at a certain time, when the computer starts or when something happens |
+| `net use`, `net share`, `net view` | The folders of other computers, and sharing yours; see [Shared folders](#shared-folders-of-the-network) |
+| `wevtutil`, `eventcreate` | Look at the event log, and write in it |
+| `icacls`, `takeown` | Show and change who can use a file, and make it yours; see [Permissions of files](#permissions-of-files) |
 | `rundll32`, `regsvr32` | Call a function of a DLL, and register one |
 | `sudo` | Do something with the rights of an administrator; see [User Account Control](#user-account-control) |
 | `runas` | Open a program with fewer rights; see [Programs with fewer rights](#programs-with-fewer-rights) |
 | `reg` | Read and change the registry: `query`, `add`, `delete`, `copy`, `compare`, `export`, `import` |
-| `autoria` | Show who created and changed a registry entry. Specific to mi-os; see [Registry](#registry) |
+| `autoria` | Show who created and changed a registry entry. Specific to windrost; see [Registry](#registry) |
 | `ipconfig` | Show the network cards, and ask for the address again; see [Network](#network) |
 | `netsh` | Change the address, the DNS servers and the name of a card; see [Network](#network). It also changes the [firewall](#firewall) |
 | `ping`, `tracert` | Find out whether another computer answers, and the way to it |
@@ -170,8 +179,7 @@ return the same exit codes.
 Each one shows its options with `/?`, or with `--help` in the case of `curl` and `tar`. `sort`, `find`
 and `timeout` are also there, but only inside `cmd`: see below.
 
-PowerShell, `wmic`, `sc`, `schtasks`, `icacls`, `takeown`, `chkdsk`, `diskpart`, `sfc`, `dism` and
-`bcdedit` are not available.
+PowerShell, `wmic`, `chkdsk`, `diskpart`, `sfc`, `dism` and `bcdedit` are not available.
 
 The task manager lists, ends and suspends processes, and shows processor, memory, disk and network
 usage. It does not show the graphics card or the disk and network usage of each program.
@@ -194,7 +202,7 @@ certutil -user -exportpfx "My name" copy.pfx
 - The stores belong to the computer, or to the user with `-user`. `-enumstore` lists them.
 - A certificate in `Root` is trusted from then on by the programs that check certificates through
   Windows, also for signed programs, and one in `Disallowed` never is. Only add those of someone you trust.
-  When a program is going to add one to `Root`, or delete it, mi-os asks you first and shows its name and
+  When a program is going to add one to `Root`, or delete it, windrost asks you first and shows its name and
   its digest. Only the keyboard and the mouse can answer, not another program.
 - Mozilla's root certificates are also in `Root`, and cannot be deleted. To stop trusting one, add it to
   `Disallowed`.
@@ -206,7 +214,7 @@ certutil -user -exportpfx "My name" copy.pfx
   `NoExport` at the end, an imported key cannot be exported again. RSA and the P-256, P-384 and P-521
   curves are supported.
 - `-key` lists the private keys, and `-delkey` deletes one. Deleting a certificate leaves its key.
-- The program that made or imported a key can use it. When another one wants to, mi-os asks you: always,
+- The program that made or imported a key can use it. When another one wants to, windrost asks you: always,
   until that program is closed, or no. Exporting a private key is always asked. Say no if you do not know
   why a program wants it.
 - A program is known by where its file is, so this does not stop one that changes the files of
@@ -214,9 +222,11 @@ certutil -user -exportpfx "My name" copy.pfx
 
 ### `cmd.exe`
 
-mi-os has its own `cmd.exe`, written from scratch, because many Windows programs run commands with
+windrost has its own `cmd.exe`, written from scratch, because many Windows programs run commands with
 `cmd /c`. It supports:
 
+- The Tab key completes the name of a file or a folder, and pressed again goes to the next one. Shift+Tab goes
+  back. After `cd`, `md`, `rd` and `pushd` there are only folders.
 - `&`, `&&`, `||`, `|`, redirection and parentheses.
 - `if`, and `for` with `/d`, `/r`, `/l` and `/f`.
 - `set /a`, `set /p`, `%VARIABLE:~2,3%`, `%~nxi` and, with `/v:on`, `!VARIABLE!`.
@@ -238,27 +248,60 @@ without `/b`.
 ### Unix commands
 
 `ls`, `cp`, `cat`, `rm`, `sort` and the rest of
-[uutils coreutils](https://github.com/uutils/coreutils) are included. `find` is installed with
-`gestor install findutils`.
+[uutils coreutils](https://github.com/uutils/coreutils) are included. So are, written in Rust for
+windrost, most of the others that come with Git Bash: there is no need to install it.
 
-If you use `brush`:
+| What | Commands |
+|---|---|
+| `bash` and `sh` | [brush](https://github.com/reubeno/brush), with changes for Windows |
+| `git` | [Grit](https://github.com/gitbutlerapp/grit), with changes for Windows. It is not Git for Windows: [what it lacks](compatibility.md#git-and-bash) |
+| Text | `awk` (also `gawk`), `less`, `column`, `patch`, `xxd`, `iconv`, `dos2unix`, `unix2dos`, `envsubst` |
+| Compressed files | `gzip`, `bzip2`, `xz`, `zcat`, `bzcat`, `xzcat`, `unzip`, and `tar` |
+| Others | `cygpath`, `file`, `getopt`, `ps`, `tput`, `which` |
+
+These are installed with `gestor`, all with one command:
+
+```
+gestor install grep sed findutils diffutils puressh
+```
+
+`bash` and `git` are in `C:\Program Files\Git`, where Git for Windows puts them, so that the programs
+that look for them there find them. Claude Code uses that `bash` without any settings.
+
+If you use `bash`:
+
+- `/c/Users` is `C:\Users`, and `/tmp` is the folder of the temporary files. They are
+  translated too when they are given to a program, as in Git Bash.
 
 - Write `\` twice or inside quotes, or use `/`: `dir C:/Windows`.
-- `type` is a `brush` command that identifies other commands. Use `cat` to show a file.
+- `type` is a `bash` command that identifies other commands. Use `cat` to show a file.
 - `dir` is the Windows command, not the coreutils one.
 
 ## Installing software
 
 | Tool | Best for |
 |---|---|
-| [`gestor`](#gestor-the-package-manager) | Programs selected for mi-os, from their official sources |
+| [`gestor`](#gestor-the-package-manager) | Programs selected for windrost, from their official sources |
 | [`winget`](#winget) | Portable programs from the Windows catalog |
 | [Rustyard](#rustyard) | Browsing programs written in Rust, in a window |
+| [Windrost Update](#windrost-update) | Keeping the apps of `gestor` up to date |
 | [`msiexec`](#msi-packages) | Windows Installer packages (`.msi`) |
 
-Being able to install a program does not guarantee that it works on mi-os.
+Being able to install a program does not guarantee that it works on windrost.
 
 ### `gestor`, the package manager
+
+Besides those of its own catalog, `gestor` has the apps in the list of
+[Rustyard](https://github.com/rustyardorg/rustyard), about 450 more. They are listed, installed, updated and
+removed with the same commands:
+
+- The list is downloaded from GitHub at most once an hour. Without a network, the last one is used.
+- An app that is in both is that of the catalog. Those we have changed, such as Sanderling and Rustyard, are
+  always ours, never the originals.
+- Those that only have an installer are shown, but `gestor` does not install them. Those written in
+  languages that Rustyard marks as experimental are not shown.
+- `gestor` warns before installing a project that few people use yet, and does not install what Rustyard has
+  withdrawn. `gestor outdated` says if you have one of those.
 
 `gestor` downloads apps from their official sources and installs them in
 `C:\Program Files\Gestor`, after asking for [the rights of an administrator](#user-account-control). Its
@@ -266,14 +309,14 @@ commands are:
 
 | Command | What it does |
 |---|---|
-| `gestor list [text]` | List the catalog and what is installed |
+| `gestor list [text]` | List the apps there are and which ones are installed |
 | `gestor info <app>` | Show the source, license and latest version |
 | `gestor install <app>...` | Install the latest version, or a specific one with `app@version` |
 | `gestor run <app> ...` | Run an app, installing it first if necessary |
 | `gestor outdated` | List installed apps with a new version |
 | `gestor update [app]...` | Update apps |
 | `gestor remove <app>...` | Remove apps |
-| `gestor check <app>` | List what mi-os lacks to run an app |
+| `gestor check <app>` | List what windrost lacks to run an app |
 
 From Windows, use `cargo xtask gestor <command>`.
 
@@ -283,16 +326,41 @@ From Windows, use `cargo xtask gestor <command>`.
   old file does not have one, `gestor` warns you.
 - If the author does not publish on GitHub, the address and SHA-256 come from the winget repository,
   and only the domain named in the catalog is accepted.
-- After installing an app, `gestor` lists the libraries or functions that mi-os lacks. The app may
+- After installing an app, `gestor` lists the libraries or functions that windrost lacks. The app may
   still work if it does not use them.
-- If an installation or update is interrupted, the previous version remains intact.
+- If an installation or update is interrupted, the previous version remains intact. An app that is open
+  is not updated: close it first.
 - GitHub allows 60 requests per hour without an account. `gestor` stores the answers to use fewer.
 - It needs a processor with `RDRAND`. Without it, `gestor` cannot encrypt connections and refuses to
   continue.
 
-It also installs newer versions of what mi-os already includes, such as `coreutils`, `notepad0`,
+It also installs newer versions of what windrost already includes, such as `coreutils`, `notepad0`,
 `mesa`, `lavapipe` or `dxvk`, but not vkd3d-proton. Your version takes priority, and removing it restores the original. PlayForge is the exception: Rustyard
 updates it.
+
+### Windrost Update
+
+It works like Windows Update, for the apps installed with `gestor`: it does not update windrost itself. Its
+service opens when windrost starts and looks for new versions every 12 hours. What it finds stays pending
+until you install it from its window, **Windrost Update** in Start, which does not need
+[the rights of an administrator](#user-account-control). It is in Spanish and in English; here are its
+Spanish names:
+
+- **Buscar actualizaciones** looks for them now.
+- **Instalar todas** installs what is pending, or only the apps selected in the list. It goes on even if you
+  close the window.
+- **Instalar las actualizaciones automáticamente** lets the service install them on its own, in the
+  background. It is off until you turn it on.
+- **Pausar 7 días** stops the searches and the automatic installations for a week.
+- **Ver historial** shows what has been installed and what has failed. A double click on a row shows its whole
+  text.
+
+Whatever opens the Windows Update page of Windows, `ms-settings:windowsupdate`, such as the button in the
+settings of the desktop, opens this window.
+
+An app that is open is left as it is. In automatic mode it is tried again every ten minutes. Everything is
+downloaded and checked by `gestor`, with the same rules. If you have not installed any app, the service does
+not contact the Internet.
 
 ### `winget`
 
@@ -307,7 +375,7 @@ winget uninstall --id sharkdp.hexyl --exact
 
 - It installs programs distributed as a `.zip` or as a portable `.exe`. It cannot install `.msi` or
   `.msix` packages or 32-bit installers. No 64-bit `.exe` installers have been tested.
-- mi-os reports the Visual C++ package as installed, because it provides `VCRUNTIME140.dll`,
+- windrost reports the Visual C++ package as installed, because it provides `VCRUNTIME140.dll`,
   `MSVCP140.dll` and the libraries that go with them.
 
 ### Rustyard
@@ -315,9 +383,9 @@ winget uninstall --id sharkdp.hexyl --exact
 [Rustyard](https://github.com/rustyardorg/rustyard) is a store for programs written in Rust. Open its
 window with `rustyard`, or use it from the command line: `rustyard install hexyl`.
 
-mi-os includes [a modified build](https://github.com/dcapape/rustyard/tree/mi-os), identified by
+windrost includes [a modified build](https://github.com/dcapape/rustyard/tree/mi-os), identified by
 version numbers such as `0.55.0-mios.1`. An automated job checks daily for new Rustyard versions,
-applies the changes and publishes the result. These builds are not tested on mi-os before they are
+applies the changes and publishes the result. These builds are not tested on windrost before they are
 published. The changes are:
 
 - Shadows are no longer drawn repeatedly over themselves when part of the window is repainted.
@@ -335,8 +403,8 @@ ISO that contains a different version.
 
 ### Web browser
 
-The browser of mi-os is [Sanderling](https://github.com/sanderlingbrowser/sanderling), written in Rust
-on top of Servo. It comes with mi-os, as if `gestor` had installed it, and is pinned to the Start menu
+The browser of windrost is [Sanderling](https://github.com/sanderlingbrowser/sanderling), written in Rust
+on top of Servo. It comes with windrost, as if `gestor` had installed it, and is pinned to the Start menu
 and the taskbar. If you remove it with `gestor remove sanderling`, a new ISO does not bring it back. To
 have it again, open it from the taskbar, which offers to install it, or run `gestor install sanderling`.
 
@@ -348,7 +416,7 @@ as `0.1.0-preview.22-mios.1`. The changes are:
 
 - The first time, it opens maximized if the screen is small. Later it opens as you left it, like
   the original.
-- **Web pages run without the sandbox**, because mi-os does not have the app containers it needs. A
+- **Web pages run without the sandbox**, because windrost does not have the app containers it needs. A
   malicious page that takes over the engine can reach everything you can. The settings of the browser
   say so too.
 - It does not count its users and does not update itself. Use `gestor update sanderling`.
@@ -377,8 +445,8 @@ msiexec                                 list installed products
 - It never replaces a file that already exists in `C:\Windows`.
 - It does not show the package's own windows. To choose the folder, set its property, usually
   `INSTALLFOLDER` or `INSTALLDIR`.
-- It does not run custom actions written as DLLs or scripts, and it does not register services, fonts
-  or COM objects. If the package contains any, it tells you which ones at the end.
+- It does not run custom actions written as DLLs or scripts, and it does not register fonts or
+  COM objects. If the package contains any, it tells you which ones at the end.
 - Environment variables are saved in the registry. Programs opened afterwards from the desktop receive
   them; the consoles that were already open do not, as on Windows.
 - The package itself is not kept, so you need the `.msi` file to install it again.
@@ -424,8 +492,8 @@ computer.
 Formats start as they are written in Spain, and can be changed to those of more than 180 other
 languages and countries. Programs notice the change without being reopened.
 
-The languages come from the Windows computer mi-os was built on. The ones with letters that the
-mi-os fonts do not have, such as Arabic or Chinese, are not included, nor are other calendars.
+The languages come from the Windows computer windrost was built on. The ones with letters that the
+windrost fonts do not have, such as Arabic or Chinese, are not included, nor are other calendars.
 
 ### Wifi
 
@@ -433,7 +501,7 @@ No real wifi card has been tested yet; [Compatibility](compatibility.md#wifi) sa
 driver. With one:
 
 1. Open `configuracion wifi`, choose a network and press **Conectar**.
-2. Write its password. mi-os only remembers the network if it is right.
+2. Write its password. windrost only remembers the network if it is right.
 
 From then on it connects by itself. **Desconectar** leaves it until you press **Conectar**, and
 **Olvidar** also forgets the password. **Red oculta** is for the networks that do not say their name.
@@ -444,8 +512,8 @@ all that it can do.
 
 ### Bluetooth
 
-mi-os uses the Bluetooth adapter that you give to the virtual machine: with it on, choose the adapter
-in **Devices > USB** of the VirtualBox window. While mi-os has it, Windows does not.
+windrost uses the Bluetooth adapter that you give to the virtual machine: with it on, choose the adapter
+in **Devices > USB** of the VirtualBox window. While windrost has it, Windows does not.
 [Compatibility](compatibility.md#usb-and-bluetooth) says which ones work.
 
 1. Open `configuracion bluetooth` and press **Agregar dispositivo**.
@@ -453,7 +521,7 @@ in **Devices > USB** of the VirtualBox window. While mi-os has it, Windows does 
 3. If a number is shown, type it on the device, or check that it is the same one there.
 
 From then on, the device connects by itself when it is turned on. **Desconectar** leaves it alone until
-you press **Conectar**, and **Quitar** forgets it. Other devices can find mi-os only while that page is
+you press **Conectar**, and **Quitar** forgets it. Other devices can find windrost only while that page is
 open.
 
 With an adapter, the taskbar has an icon for it: blue if something is connected, and gray if Bluetooth is
@@ -463,13 +531,13 @@ devices. `configuracion barra` can hide the icon.
 ### Language of the programs
 
 Each program uses the first of your languages that it has, when it is opened again. The desktop has
-Spanish, English and Turkish. `firewall.exe` has Spanish and English, and uses English if you have neither. The rest of the texts of mi-os itself, such as those of the commands and the buttons of the messages,
+Spanish, English and Turkish. `firewall.exe` has Spanish and English, and uses English if you have neither. The rest of the texts of windrost itself, such as those of the commands and the buttons of the messages,
 are only in Spanish.
 
 ### Keyboard
 
-There are 129 layouts, which also come from the Windows computer mi-os was built on. The ones with
-letters that the mi-os fonts do not have, such as Arabic, are not included.
+There are 129 layouts, which also come from the Windows computer windrost was built on. The ones with
+letters that the windrost fonts do not have, such as Arabic, are not included.
 
 With more than one, `Alt+Shift` and `Windows+Space` go to the next one, for all the programs at once. The
 taskbar shows the one in use, such as `ESP`, and a click changes it. The order, the repetition and
@@ -482,7 +550,7 @@ Input methods for Chinese, Japanese and Korean are not available.
 Programs can read and write `HKEY_LOCAL_MACHINE`, `HKEY_CURRENT_USER`, `HKEY_CLASSES_ROOT` and
 `HKEY_USERS`. Changes are visible to other programs immediately and are kept between restarts.
 
-Unlike Windows, mi-os records **when each key and value was created and last changed, and by which
+Unlike Windows, windrost records **when each key and value was created and last changed, and by which
 program and user**.
 
 - `regedit` opens the registry editor, after asking for
@@ -515,7 +583,7 @@ The user is an administrator, but, as on Windows, **programs are opened without 
 can change your files and your settings, and not Windows, the installed programs, the root of `C:`, what
 the registry has for the whole computer, the network, the firewall or the time.
 
-When a program needs those rights, the screen goes dark and mi-os asks. The question says which program it
+When a program needs those rights, the screen goes dark and windrost asks. The question says which program it
 is, who signs it and where it is; **Mostrar más detalles** adds its folder and its arguments. While it is on
 the screen, no program can answer it, cover it or see what is typed.
 
@@ -555,9 +623,82 @@ Both open in a console of their own if they need one. What they open has the sam
 cannot touch the programs that have more rights nor change the firewall. They can still read all your files and use the
 network. `runas /showtrustlevels` lists the levels. There is only one user, so `/user` does not work.
 
+### Permissions of files
+
+Each file of `C:` can say who can read it, change it, run it or delete it, and what is inside a folder
+inherits it. They are the ones of Windows, and are shown and changed with `icacls`:
+
+```
+icacls notes.txt
+icacls notes.txt /deny Everyone:R
+icacls "C:\Program Files\Game" /grant Users:(OI)(CI)M
+icacls notes.txt /reset
+takeown /f folder /r /d y
+```
+
+- There is only one user, `usuario`, so the names that matter are that one, `Administrators`, which are the
+  programs with the rights of an administrator, `SYSTEM`, `Users` and `Everyone`.
+- As long as nobody changes them, everything is as described in
+  [User Account Control](#user-account-control).
+- If you lock yourself out of something, `takeown` from a console of an administrator gives it back to you,
+  and `icacls /reset` leaves it as it was.
+- They cannot be changed in `C:\Windows`, `C:\Windows\System32`, `C:\Users`, `C:\ProgramData`, your own
+  folder and what windrost depends on, nor in USB sticks and other drives.
+
+## Services and scheduled tasks
+
+Services are programs that work without a window, and that can start with the computer. Installers create
+them, and `sc create` too.
+
+`services.msc`, or **Servicios** in Start, shows them in a window like the one of Windows, in Spanish or in
+English. The buttons above, the menu **Acción**, the panel on the right and the right button start, stop,
+pause and restart the chosen one. **Propiedades**, or a double click, also changes how it starts, who it runs
+as and what is done if it fails. It can be looked at without being an administrator; to change something, it
+offers to open again with [those rights](#user-account-control).
+
+`taskschd.msc`, or **Programador de tareas** in Start, shows the scheduled tasks: when each one starts, how
+the last time went and which programs it opens. **Crear tarea** makes one that opens a program at a time, at
+startup, when you log on, when the session is locked or when an event is written in the log. The panel on the right runs,
+ends, disables, exports and deletes the chosen one. **Propiedades** changes it, and shows its history. The folders
+are made and deleted there too.
+
+Win+L locks the session. There is no password: a key or a click unlocks it.
+
+| Command | What it does |
+|---|---|
+| `sc query`, `net start` | The services that are running. `sc query state= all` shows all of them |
+| `net start name`, `net stop name` | Start or stop one, and wait for it |
+| `sudo sc create name binPath= "C:\folder\program.exe" start= auto` | Create one that starts with the computer |
+| `sudo sc delete name` | Delete it |
+| `schtasks /create /tn Copy /tr "C:\folder\copy.bat" /sc daily /st 21:00` | Open a program every day at nine in the evening |
+| `schtasks /create /tn Warn /tr "C:\folder\warn.bat" /sc onevent /ec System /mo "*[System[EventID=7000]]"` | Open a program when a service does not start |
+| `wevtutil qe System /c:5 /rd:true /f:text` | The last five things that have happened |
+| `sudo sc create name type= kernel binPath= C:\folder\driver.sys`, `sudo sc start name` | Load a Windows driver. Only those that are software work, and one that fails stops the computer: see [Compatibility](compatibility.md#system-limitations) |
+| `schtasks /query`, `schtasks /run /tn Copy`, `schtasks /delete /tn Copy` | Show the tasks, run one now and delete it |
+
+A task that needs the rights of an administrator, or that opens when the computer starts, can only be created
+by one: put `sudo` in front.
+
+## Shared folders of the network
+
+| Command | What it does |
+|---|---|
+| `net view \\computer` | What another computer shares |
+| `net use z: \\computer\folder * /user:name` | Use one of its folders as the drive `Z:`. The `*` asks for the password |
+| `net use z: \\computer\folder * /user:name /savecred /persistent:yes` | The same, and the drive is there again after a restart |
+| `net use`, `net use z: /delete` | Show the ones in use, and stop using one |
+| `sudo net share Photos=C:\folder` | Share a folder of yours. With `/grant:Everyone,read` it can only be read |
+| `net share`, `sudo net share Photos /delete` | Show those that you share, and stop sharing one |
+
+- To share folders, you need a password that the other computers will ask for: `sudo net user usuario *`.
+  It is only for that. When sharing the first one, the firewall gets a rule that lets in the computers that are
+  near, unless there is already another one for port 445.
+- The other computer is written with its address, or with its name if the network knows it.
+- Paths such as `\\computer\folder` can also be used directly, once `net use` has given the password.
+
 ## Disk
 
-Drive `C:` is the file `vm/disco.vhd`, a 4 GB NTFS disk (those of earlier versions stay FAT32). mi-os formats it the first time and keeps
+Drive `C:` is the file `vm/disco.vhd`, a 4 GB NTFS disk (those of earlier versions stay FAT32). windrost formats it the first time and keeps
 its system files up to date. It notes down the files that it puts, in
 `C:\Windows\System32\config\files.txt`, and deletes those that a newer ISO no longer brings. It does
 not delete anything else.
@@ -568,12 +709,13 @@ not delete anything else.
 | `C:\Program Files\Gestor` | Apps installed with `gestor`, and their commands in `bin` |
 | `AppData\Local\rustyard`, in the folder of the user | Rustyard, and the programs that it installs in `apps` |
 | `C:\Program Files\Pinget` | Pinget, which is `winget` |
+| `C:\Program Files\Git` | `bash`, `sh` and `git` |
 | `C:\ProgramData` | What is shared by all users, such as the shortcuts of the Start menu |
 | `C:\Users\usuario` | User files: `AppData`, `Documents`… Some programs install themselves in `AppData` |
-| `C:\Temp` | Temporary files. mi-os does not empty it |
+| `C:\Temp` | Temporary files. windrost does not empty it |
 | `C:\Pruebas` | Only in test machines, or for a program started with `cargo xtask run` |
 
-On disks from earlier versions, mi-os moves `C:\Apps` and the folder of Rustyard the first time it
+On disks from earlier versions, windrost moves `C:\Apps` and the folder of Rustyard the first time it
 starts, and leaves links in the old places.
 
 If your disk is smaller, from an earlier version, `cargo xtask run` copies its contents to a 4 GB one
@@ -585,9 +727,9 @@ delete the file.
 
 ### Other disks
 
-mi-os only uses a disk that it has formatted itself, and only formats those that `cargo xtask` makes, which
+windrost only uses a disk that it has formatted itself, and only formats those that `cargo xtask` makes, which
 carry the permission inside. It does not write on any other one, even if it is blank, and says at startup
-«Disco: no es de mi-os ni trae permiso para darle formato: no se toca». Without a disk of its own there
+«Disco: no es de windrost ni trae permiso para darle formato: no se toca». Without a disk of its own there
 is no `C:`, and the desktop does not open.
 
 For a machine of your own, make its disk with:
@@ -598,13 +740,13 @@ cargo xtask disk C:\folder\disk.vhd
 
 ### Without any disk
 
-`cargo xtask build --memory` generates `target/mi-os-memory.iso`, meant for a real computer. With it:
+`cargo xtask build --memory` generates `target/windrost-memory.iso`, meant for a real computer. With it:
 
 - `C:` is in memory, up to 4 GB. **Everything that you do is lost when you turn it off.**
-- mi-os does not look for the disks of the computer nor write on them.
+- windrost does not look for the disks of the computer nor write on them.
 - Of the USB sticks, it only opens the volume `REGISTROS` that the image itself brings, of 64 MB. It
   reads the first sectors of any other one to know that it is not that, and leaves it alone.
-- Setting the time does not change the clock of the computer. mi-os reads it as universal time, and Windows
+- Setting the time does not change the clock of the computer. windrost reads it as universal time, and Windows
   keeps local time there: until you set it, the time is wrong by that difference.
 - The touchpad moves the pointer and clicks, if it is of the kind that is connected through I2C to an AMD
   processor. Its speed is in `configuracion ratón`. If it is a precision touchpad, as Windows calls those
@@ -627,10 +769,10 @@ If it hangs before that, the last line that starts with `Ahora:` says what it wa
 
 Everything that the kernel says, from power-on until you turn it off, is also kept in the volume
 `REGISTROS`, in `registro-1.txt`, `registro-2.txt` and so on, one for each time. Unless it has stopped
-before finding the stick, you can read it in Windows afterwards. In mi-os that volume is usually `D:`,
+before finding the stick, you can read it in Windows afterwards. In windrost that volume is usually `D:`,
 and you can keep other files there too. Writing the image to the stick again erases it.
 
-Take the stick out only once the computer is off. If you take it out before, mi-os says so and goes on,
+Take the stick out only once the computer is off. If you take it out before, windrost says so and goes on,
 but that file may be left unfinished.
 
 Neither the photo nor the file shows names or whole addresses of the devices around.
@@ -642,17 +784,17 @@ Neither the photo nor the file shows names or whole addresses of the devices aro
 ### USB sticks
 
 A USB stick with FAT32 or NTFS is one more drive, from `D:` onwards. Those with NTFS can only be read. In VirtualBox, give it to the machine in
-**Devices > USB**: while mi-os has it, Windows does not.
+**Devices > USB**: while windrost has it, Windows does not.
 
 > [!IMPORTANT]
 > Wait a couple of seconds after copying before you unplug it. There is no option to eject it, and what
 > has not been saved by then is lost.
 
-mi-os never formats a stick. One with exFAT, as many large ones come, does not appear.
+windrost never formats a stick. One with exFAT, as many large ones come, does not appear.
 
 ### Power cuts
 
-mi-os groups changes and saves them once per second. It writes them to a journal first and then to
+windrost groups changes and saves them once per second. It writes them to a journal first and then to
 their final place. After a power cut, it either completes the recorded changes or leaves things as
 they were:
 
@@ -663,7 +805,7 @@ they were:
   happens on Windows.
 
 The journal is stored in the gap before the partition, so other systems see a normal NTFS disk.
-mi-os does not use a journal on disks that it did not prepare.
+windrost does not use a journal on disks that it did not prepare.
 
 ### Page file
 
@@ -678,7 +820,7 @@ It needs [the rights of an administrator](#user-account-control), and is applied
 
 ## Time zone
 
-mi-os starts with the time zone of the Windows computer it was built on.
+windrost starts with the time zone of the Windows computer it was built on.
 
 | Command | What it does |
 |---|---|
@@ -696,7 +838,7 @@ they appear shifted by that difference.
 
 ### Internet time
 
-mi-os keeps the time of the computer's clock, and does not ask the Internet for it unless you choose
+windrost keeps the time of the computer's clock, and does not ask the Internet for it unless you choose
 it in `configuracion hora`, when it starts or at that moment. In VirtualBox, if the computer sleeps or
 the machine is paused, the clock recovers the time it missed a few seconds after coming back, also if
 you have chosen another time. From the command line:
@@ -713,7 +855,7 @@ front.
 
 ## Network
 
-mi-os asks the network for its address and its DNS servers. To choose them, open `configuracion ipv4`
+windrost asks the network for its address and its DNS servers. To choose them, open `configuracion ipv4`
 or `configuracion ipv6`, or use the command line:
 
 | Command | What it does |
@@ -730,12 +872,12 @@ Changing it needs [the rights of an administrator](#user-account-control): put `
 What you choose is kept between restarts. Each card has one chosen address of each version and two DNS
 servers.
 
-The proxy is used by the programs that ask Windows for it, as in Windows. mi-os does not detect it by
+The proxy is used by the programs that ask Windows for it, as in Windows. windrost does not detect it by
 itself and does not run configuration scripts (`.pac`).
 
 ### Firewall
 
-Nothing on the network can reach the programs of mi-os unless a rule allows it. What the programs ask for
+Nothing on the network can reach the programs of windrost unless a rule allows it. What the programs ask for
 does come back, and they can connect to each other inside the computer. The only rules at the start answer
 `ping`, and only to the computers on the same network.
 
@@ -761,7 +903,7 @@ and the commands need `sudo` in front.
 |---|---|
 | `netsh advfirewall show allprofiles` | Whether it is on, and what it does without a rule |
 | `netsh advfirewall set allprofiles state off` | Turn it off. With `on`, turn it on |
-| `netsh advfirewall show blocked` | What it has blocked. It is specific to mi-os |
+| `netsh advfirewall show blocked` | What it has blocked. It is specific to windrost |
 | `netsh advfirewall firewall show rule name=all` | The rules |
 | `netsh advfirewall firewall add rule name="Web" dir=in action=allow protocol=tcp localport=80,443` | Add one. It also takes `program`, `remoteip`, `remoteport` and `enable` |
 | `netsh advfirewall firewall set rule name="Web" new enable=no` | Change it |
@@ -809,26 +951,26 @@ Use the power button in the Start menu, or a command:
 
 Open programs are asked first, as in Windows: one with unsaved work can offer to save it, or refuse, and
 then nothing is turned off. Those that do not answer are not waited for. With `/f`, or with `/t` and some
-seconds, they are told but cannot refuse. At the end, mi-os finishes pending writes.
+seconds, they are told but cannot refuse. At the end, windrost finishes pending writes.
 
-The power button of the computer does the same as `shutdown /s`. If a program does not let mi-os turn
+The power button of the computer does the same as `shutdown /s`. If a program does not let windrost turn
 off, press it again after five seconds: that time nobody can refuse.
 
 ## In VirtualBox
 
-There are no guest additions to install: mi-os already includes this.
+There are no guest additions to install: windrost already includes this.
 
 - **Mouse**: it goes in and out of the window by itself. For a game that needs to capture it, turn off
   Input > Mouse Integration, and press the right Ctrl key to release it.
 - **Screen**: it takes the size of the window, also in full screen (right Ctrl + F), up to 3840 × 2160.
-  The one chosen in `configuracion pantalla` comes back when mi-os restarts, until the size of the window
+  The one chosen in `configuracion pantalla` comes back when windrost restarts, until the size of the window
   changes.
 - **Clipboard**: text and images are copied and pasted in both directions, up to 40 MB. Anything that you
-  copy in Windows can then be read by the programs of mi-os: to avoid it, choose Devices > Shared
+  copy in Windows can then be read by the programs of windrost: to avoid it, choose Devices > Shared
   Clipboard > Disabled. Files are not shared.
 - **Shared folders**: each folder that you add in Devices > Shared Folders is a drive, with the letter
   that you write in **Mount point**, such as `E:`, or from `Z:` backwards. You can add and remove them
-  with the machine on. The programs of mi-os can change and delete what is there, unless you mark it as
+  with the machine on. The programs of windrost can change and delete what is there, unless you mark it as
   read-only.
 - **Saving the state**: File > Close > Save the machine state keeps everything as it is, and the clock is
   set when it comes back. Connections with other computers may have been closed meanwhile.

@@ -1,9 +1,8 @@
-//! What a program tells about itself: the events it emits (ETW) and the system event log. Emitting
-//! them works, as in Windows when nobody is listening. The event log does not exist, so it cannot
-//! be opened.
+//! The events that a program emits (ETW). Emitting them works, as in Windows when nobody is
+//! listening. The event log is in `event_log.rs`.
 
 use crate::thread::GetCurrentThreadId;
-use crate::{Bool, FALSE, error, fail};
+use crate::{error, fail};
 use alloc::collections::BTreeMap;
 use comun::user::Lock;
 
@@ -165,45 +164,3 @@ pub extern "system" fn TraceEvent(_session: u64, _event: u64) -> u32 {
 pub extern "system" fn TraceMessage(_session: u64, _flags: u32, _id: u64, _number: u16) -> u32 {
     error::INVALID_HANDLE
 }
-
-// --- The event log ---
-
-/// `RPC_S_SERVER_UNAVAILABLE`: what Windows gives with the service stopped.
-const NO_SERVER: u32 = 1722;
-
-#[unsafe(no_mangle)]
-pub extern "system" fn RegisterEventSourceW(_machine: u64, _source: u64) -> u64 {
-    fail(NO_SERVER) as u64
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn RegisterEventSourceA(machine: u64, source: u64) -> u64 {
-    RegisterEventSourceW(machine, source)
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn DeregisterEventSource(_log: u64) -> Bool {
-    fail(error::INVALID_HANDLE)
-}
-
-macro_rules! no_log {
-    ($($name:ident)*) => { $(
-        #[unsafe(no_mangle)]
-        pub extern "system" fn $name(
-            _log: u64,
-            _kind: u16,
-            _category: u16,
-            _event: u32,
-            _user: u64,
-            _texts: u16,
-            _size: u32,
-            _text: u64,
-            _data: u64,
-        ) -> Bool {
-            fail(error::INVALID_HANDLE);
-            FALSE
-        }
-    )* };
-}
-
-no_log! { ReportEventW ReportEventA }

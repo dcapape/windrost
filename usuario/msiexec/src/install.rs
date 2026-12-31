@@ -35,11 +35,10 @@ pub struct Install<'a> {
 }
 
 /// What other installers do and this one does not, and the table that says so.
-const UNKNOWN: [(&str, &str); 13] = [
+const UNKNOWN: [(&str, &str); 11] = [
     ("BindImage", "BindImage"),
     ("DuplicateFiles", "DuplicateFile"),
     ("InstallODBC", "ODBCDriver"),
-    ("InstallServices", "ServiceInstall"),
     ("MoveFiles", "MoveFile"),
     ("MsiPublishAssemblies", "MsiAssembly"),
     ("RegisterClassInfo", "Class"),
@@ -47,11 +46,10 @@ const UNKNOWN: [(&str, &str); 13] = [
     ("RegisterFonts", "Font"),
     ("RegisterTypeLibraries", "TypeLib"),
     ("SelfRegModules", "SelfReg"),
-    ("StartServices", "ServiceControl"),
     ("WriteIniValues", "IniFile"),
 ];
 
-fn failed(what: &str, error: &dyn std::fmt::Display) -> Stop {
+pub fn failed(what: &str, error: &dyn std::fmt::Display) -> Stop {
     Stop {
         code: FAILED,
         text: format!("{what}: {error}"),
@@ -165,6 +163,10 @@ impl Install<'_> {
             "RegisterProgIdInfo" => self.write_programs(),
             "RegisterExtensionInfo" => self.write_extensions(),
             "CreateShortcuts" => self.create_shortcuts(),
+            "StopServices" => self.stop_services(),
+            "DeleteServices" => self.delete_services(),
+            "InstallServices" => self.install_services(),
+            "StartServices" => self.start_services(),
             _ => {
                 let unknown = UNKNOWN.iter().find(|(action, _)| *action == name);
                 if let Some((_, table)) = unknown
@@ -512,7 +514,7 @@ impl Install<'_> {
     }
 
     fn install_files(&mut self) -> Result {
-        /// Where the DLLs of mi-os are, which a program cannot replace with its own.
+        /// Where the DLLs of windrost are, which a program cannot replace with its own.
         const SYSTEM: &str = r"c:\windows\";
         self.progress.say("Copiando los archivos…");
         let mut media = Vec::new();
@@ -526,7 +528,8 @@ impl Install<'_> {
             let key = row.text("File").to_string();
             let path = self.state.files[&key].clone();
             if path.to_lowercase().starts_with(SYSTEM) && Path::new(&path).exists() {
-                self.log.push(format!("  Se queda {path}, que es de mi-os"));
+                self.log
+                    .push(format!("  Se queda {path}, que es de windrost"));
                 continue;
             }
             let folder = &path[..path.rfind('\\').map_or(0, |at| at + 1)];

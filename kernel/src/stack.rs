@@ -50,6 +50,10 @@ impl KernelStack {
         STACKS_BASE + (self.slot + 1) * STRIDE
     }
 
+    pub fn bottom(&self) -> u64 {
+        self.top() - SIZE
+    }
+
     fn pages(&self) -> impl Iterator<Item = u64> + use<> {
         (self.top() - SIZE..self.top()).step_by(PAGE_SIZE as usize)
     }

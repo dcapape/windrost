@@ -204,10 +204,9 @@ fn read_text(
     console: u64,
     target: *mut u16,
     size: u32,
-    control: ReadControl,
+    control: &mut ReadControl,
 ) -> Result<u32, Status> {
-    let mut control = control;
-    let arguments = [target as u64, size as u64, address(&mut control), 0];
+    let arguments = [target as u64, size as u64, address(control), 0];
     match self::control(READ, console, arguments) {
         // With Ctrl+C the read ends successfully, with nothing read, and this error is left.
         Err(Status::CANCELLED) => {
@@ -224,13 +223,18 @@ pub unsafe extern "system" fn ReadConsoleW(
     target: *mut u16,
     size: u32,
     count: *mut u32,
-    options: *const ReadOptions,
+    options: *mut ReadOptions,
 ) -> Bool {
     let mut control = ReadControl::default();
-    if let Some(options) = unsafe { options.as_ref() } {
+    let options = unsafe { options.as_mut() };
+    if let Some(options) = &options {
         (control.initial, control.wakeup) = (options.initial, options.wakeup);
     }
-    finish(read_text(console, target, size, control).map(|read| unsafe { *count = read }))
+    let read = read_text(console, target, size, &mut control);
+    if let Some(options) = options {
+        options.key_state = control.state;
+    }
+    finish(read.map(|read| unsafe { *count = read }))
 }
 
 #[unsafe(no_mangle)]
@@ -248,8 +252,13 @@ pub unsafe extern "system" fn ReadConsoleA(
         _ => 3,
     };
     let mut units = alloc::vec![0_u16; (size as usize / most).max(1)];
-    let control = ReadControl::default();
-    let read = read_text(console, units.as_mut_ptr(), units.len() as u32, control);
+    let mut control = ReadControl::default();
+    let read = read_text(
+        console,
+        units.as_mut_ptr(),
+        units.len() as u32,
+        &mut control,
+    );
     finish(read.map(|read| {
         let units = &units[..read as usize];
         let text = match page {

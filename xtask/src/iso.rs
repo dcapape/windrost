@@ -289,7 +289,7 @@ impl Iso {
         let mut put = |at: usize, bytes: &[u8]| d[at..at + bytes.len()].copy_from_slice(bytes);
         put(0, b"\x01CD001\x01");
         put(8, &[b' '; 64]);
-        put(40, b"MI_OS");
+        put(40, b"WINDROST");
         put(80, &both32(total));
         put(120, &both16(1));
         put(124, &both16(1));

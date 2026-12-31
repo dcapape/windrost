@@ -486,7 +486,7 @@ fn pool() {
         CloseThreadpoolWork(work);
         println!("a la vez: {}", wait_until(|| DONE.load(SeqCst) == 302));
 
-        // mi-os does not remove DLLs from memory: only that the work finishes is checked.
+        // windrost does not remove DLLs from memory: only that the work finishes is checked.
         LIBRARY
             .set(LoadLibraryW(wide("version.dll").as_ptr()))
             .unwrap();

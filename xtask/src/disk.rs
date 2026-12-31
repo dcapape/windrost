@@ -1,4 +1,4 @@
-//! Moves what is on a mi-os disk to a larger one, with the journal from `kernel/src/fs/journal.rs`.
+//! Moves what is on a windrost disk to a larger one, with the journal from `kernel/src/fs/journal.rs`.
 //!
 //! If it is NTFS, it only has to be copied and given a larger partition: the kernel makes the volume
 //! take it up whole on mounting it (`kernel/src/fs/ntfs/extend.rs`).
@@ -103,7 +103,7 @@ fn write(disk: &mut File, sector: u64, data: &[u8]) -> Result {
 }
 
 /// Leaves in a blank disk the permission to format it, as `permission` of `kernel/src/fs/volume.rs`
-/// expects it: without it, mi-os does not touch one that is not its own.
+/// expects it: without it, windrost does not touch one that is not its own.
 pub fn allow_format(path: &Path) -> Result {
     let mut disk = File::options().read(true).write(true).open(path)?;
     let mut sector = [0; SECTOR];
@@ -145,7 +145,7 @@ pub fn is_unused(path: &Path) -> Result<bool> {
     Ok(true)
 }
 
-/// Copies the `from` disk to `to`, which is blank and larger. If `from` is not a mi-os disk,
+/// Copies the `from` disk to `to`, which is blank and larger. If `from` is not a windrost disk,
 /// it does nothing and returns `false`.
 pub fn grow(from: &Path, to: &Path) -> Result<bool> {
     let mut old = Old::open(from)?;

@@ -305,7 +305,7 @@ pub unsafe extern "system" fn RtlIsPartialPlaceholderFileInfo(
     Status::SUCCESS
 }
 
-/// The disks of mi-os only have links to other places.
+/// The disks of windrost only have links to other places.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlIsPartialPlaceholderFileHandle(
     handle: u64,

@@ -1,4 +1,4 @@
-//! The command with which a program wants to be reopened if it closes abruptly. In mi-os nobody
+//! The command with which a program wants to be reopened if it closes abruptly. In windrost nobody
 //! does it yet: it is only kept for whoever asks.
 
 use crate::text::{copy_text, wide};

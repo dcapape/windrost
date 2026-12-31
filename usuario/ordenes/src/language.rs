@@ -32,6 +32,11 @@ fn chooses_english(names: &str) -> bool {
     known.next().unwrap_or(true)
 }
 
+/// For what always has to be in English.
+pub fn use_english() {
+    IS_ENGLISH.store(true, Ordering::Relaxed);
+}
+
 /// From now on, that of the user. Without calling this, it is Spanish.
 pub fn follow_user() {
     const BY_NAME: u32 = 8;

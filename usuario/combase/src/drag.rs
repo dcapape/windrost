@@ -1,7 +1,7 @@
 //! Drag and drop between windows of the same thread.
 //!
 //! In Windows it is also possible to drop in another program: COM carries the calls from one
-//! process to another. mi-os cannot do that, so the windows of others accept nothing.
+//! process to another. windrost cannot do that, so the windows of others accept nothing.
 
 use crate::lazy::lazy;
 use crate::object::{add_reference, method, release};

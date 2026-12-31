@@ -168,7 +168,7 @@ impl Document {
         self.object(PAGES, pages.as_bytes());
         // In UTF-16, starting with its mark.
         let title: String = title.iter().map(|unit| format!("{unit:04X}")).collect();
-        let information = format!("<< /Title <FEFF{title}> /Producer (mi-os) >>");
+        let information = format!("<< /Title <FEFF{title}> /Producer (windrost) >>");
         self.object(INFORMATION, information.as_bytes());
         let table = self.written;
         let size = self.starts.len() + 1;

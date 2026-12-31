@@ -22,15 +22,32 @@ fn area_of(window: &Window, whole: bool) -> Rect {
     }
 }
 
-/// Prepares where to draw a window with another size, keeping what is drawn.
-pub fn resize(window: u64, size: (i32, i32), client: &Rect) {
+/// Requests where to draw a window with another size, or gives what it has if it is the same.
+/// `None` if it does not fit in memory. It is for `resize` or `give_up`.
+pub fn prepare(window: u64, size: (i32, i32)) -> Option<u64> {
+    let (old, old_size) = with(window, |window| (window.bitmap, window.size)).unwrap_or_default();
+    match size {
+        _ if size == old_size => Some(old),
+        (0, _) | (_, 0) => Some(0),
+        (width, height) => {
+            let new = unsafe { CreateBitmap(width, height, 1, 32, core::ptr::null()) };
+            Some(new).filter(|&new| new != 0)
+        }
+    }
+}
+
+/// Frees what `prepare` gave, if the size is not going to change.
+pub fn give_up(window: u64, new: u64) {
+    if new != 0 && with(window, |window| window.bitmap) != Some(new) {
+        unsafe { DeleteObject(new) };
+    }
+}
+
+/// Draws the window from now on in what `prepare` gave, keeping what is drawn.
+pub fn resize(window: u64, new: u64, size: (i32, i32), client: &Rect) {
     let Some((old, old_size)) = with(window, |window| (window.bitmap, window.size)) else {
+        give_up(window, new);
         return;
-    };
-    let new = match size {
-        _ if size == old_size => old,
-        (0, _) | (_, 0) => 0,
-        (width, height) => unsafe { CreateBitmap(width, height, 1, 32, core::ptr::null()) },
     };
     if new != old && old != 0 && new != 0 {
         let (width, height) = (size.0.min(old_size.0), size.1.min(old_size.1));

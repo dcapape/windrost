@@ -1,5 +1,5 @@
 //! Goes through `version`, `imm32`, `dwmapi`, `uxtheme` and `winmm`. With `compare`, only what must
-//! be the same on Windows and on mi-os. With nothing, it checks how mi-os answers what it does not
+//! be the same on Windows and on windrost. With nothing, it checks how windrost answers what it does not
 //! have: input editor, composition, themes and sound.
 
 #![no_std]
@@ -778,7 +778,7 @@ unsafe fn sound() {
     }
 }
 
-/// What mi-os does not have, and answers differently from this Windows.
+/// What windrost does not have, and answers differently from this Windows.
 unsafe fn missing() {
     unsafe {
         let [parent, child] = windows();

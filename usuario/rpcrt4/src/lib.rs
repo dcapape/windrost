@@ -1,5 +1,5 @@
-//! `rpcrt4.dll` of mi-os: unique identifiers (UUID), the addresses of remote services and calling
-//! them. No service of this kind exists in mi-os, so every call ends as when the server is off, and
+//! `rpcrt4.dll` of windrost: unique identifiers (UUID), the addresses of remote services and calling
+//! them. No service of this kind exists in windrost, so every call ends as when the server is off, and
 //! none can be offered.
 
 #![no_std]

@@ -1,6 +1,6 @@
 //! The functions of `ntdll.dll` that Microsoft publishes and few programs use: bitmaps, texts,
 //! dates, compression, trees, tables, permissions and files. With `registry`, also those of the
-//! registry, which are only tried in mi-os. It says what is wrong and ends with how many there are.
+//! registry, which are only tried in windrost. It says what is wrong and ends with how many there are.
 
 #![no_std]
 #![no_main]
@@ -1521,7 +1521,7 @@ fn system() {
         number!(NtCreateTransactionManager, 0, 0, 0, 0, 0, 0),
         0xC000_00BB
     );
-    check!(number!(NtLoadDriver, 0), 0xC000_0061);
+    check!(number!(NtMakePermanentObject, 0), 0xC000_0061);
 }
 
 fn atoms() {
@@ -2020,7 +2020,7 @@ fn others() {
     check!(c[..5], w("en-US").0[..5]);
 
     let (mut shared, mut again) = (0_u16, 0_u16);
-    let atom = w("mi-os nativas");
+    let atom = w("windrost nativas");
     check!(number!(NtAddAtom, atom.ptr(), 26, at(&mut shared)), 0);
     check!(number!(NtFindAtom, atom.ptr(), 26, at(&mut again)), 0);
     check!(shared >= 0xC000 && shared == again, true);
@@ -2063,7 +2063,7 @@ fn others() {
 fn registry() {
     const USER: u32 = 5;
     const DWORD: u32 = 4;
-    let (path, value) = (w(r"Software\mi-os nativas"), w("uno"));
+    let (path, value) = (w(r"Software\windrost nativas"), w("uno"));
     let (path, value) = (path.ptr(), value.ptr());
     let mut data = 77_u32;
     let data_at = at(&mut data);
@@ -2096,7 +2096,7 @@ fn registry() {
     let start = user.units().len();
     whole[..start].copy_from_slice(user.units());
     call!(RtlFreeUnicodeString, at(&mut user));
-    let rest = wide(&mut whole[start..], r"\Software\mi-os nativas").length;
+    let rest = wide(&mut whole[start..], r"\Software\windrost nativas").length;
     let mut name = Str {
         length: start as u16 * 2 + rest,
         room: 240,
@@ -2246,7 +2246,7 @@ fn processes() {
         number!(NtCompareObjects, created[1], created[2]),
         0xC000_01AC
     );
-    // It is still suspended. In mi-os a program cannot create threads in another one yet.
+    // It is still suspended. In windrost a program cannot create threads in another one yet.
     let stopped = number!(DbgUiIssueRemoteBreakin, created[1]);
     check!(stopped == 0 || stopped == 0xC000_00BB, true);
     check!(unsafe { WaitForSingleObject(created[1], 100) }, 0x102);
@@ -3041,7 +3041,7 @@ fn wrapped_registry() {
     let length = start.units().len();
     units[..length].copy_from_slice(start.units());
     call!(RtlFreeUnicodeString, at(&mut user));
-    let rest = wide(&mut units[length..], r"\Software\mi-os nativas 2").length;
+    let rest = wide(&mut units[length..], r"\Software\windrost nativas 2").length;
     let mut name = Str {
         length: length as u16 * 2 + rest,
         room: 240,

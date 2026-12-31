@@ -1,5 +1,5 @@
 //! Texts with one byte per unit: `STRING`, in the encoding of the functions ending in `A`, in that
-//! of the consoles (`Oem`) and in UTF-8. In mi-os the three are UTF-8. At the end, the code pages
+//! of the consoles (`Oem`) and in UTF-8. In windrost the three are UTF-8. At the end, the code pages
 //! that a program brings in a table.
 
 use crate::heap::RtlAllocateHeap;

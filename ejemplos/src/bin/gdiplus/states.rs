@@ -183,7 +183,7 @@ pub unsafe fn regions() {
         run!(GdipSetEmpty, Object: whole);
         show_data("vacía", whole);
         scans("vacía", whole, same);
-        // With no curves: GDI does not draw them exactly like this in mi-os.
+        // With no curves: GDI does not draw them exactly like this in windrost.
         let handle = CreateRectRgn(2, 5, 20, 9);
         for [left, top, right, bottom] in [[9, 2, 12, 3], [5, 3, 16, 12]] {
             let other = CreateRectRgn(left, top, right, bottom);

@@ -377,7 +377,10 @@ impl Volume {
 
         let mut information = alloc::vec![0; 12];
         (information[8], information[9]) = (3, 1);
-        let label = "MI-OS".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let label = "WINDROST"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
         let bad = attr(
             DATA,
             "$Bad",

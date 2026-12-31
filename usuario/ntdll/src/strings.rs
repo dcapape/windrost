@@ -1,5 +1,5 @@
 //! NT texts: with their size in front and no null at the end, in UTF-16 or in the encoding of the
-//! functions ending in `A`, which in mi-os is UTF-8.
+//! functions ending in `A`, which in windrost is UTF-8.
 
 use crate::path::{from_pointer, units};
 use crate::{heap, path};

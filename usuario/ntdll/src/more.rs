@@ -251,47 +251,16 @@ pub unsafe extern "system" fn RtlDosSearchPath_U(
     length * 2
 }
 
-/// `RTL_RELATIVE_NAME_U`: the path, from the current folder. Here they are always given whole.
-#[repr(C)]
-pub struct Relative {
-    name: UnicodeString,
-    folder: u64,
-    reference: u64,
-}
-
-unsafe fn without_relative(relative: *mut Relative) {
-    if !relative.is_null() {
-        unsafe { relative.write(core::mem::zeroed()) };
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn RtlDosPathNameToRelativeNtPathName_U_WithStatus(
-    path: *const u16,
-    result: *mut UnicodeString,
-    file_part: *mut *mut u16,
-    relative: *mut Relative,
-) -> Status {
-    unsafe {
-        without_relative(relative);
-        crate::path::RtlDosPathNameToNtPathName_U_WithStatus(path, result, file_part, 0)
-    }
-}
-
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlDosPathNameToRelativeNtPathName_U(
     path: *const u16,
     result: *mut UnicodeString,
     file_part: *mut *mut u16,
-    relative: *mut Relative,
+    relative: *mut crate::path::RelativeName,
 ) -> u8 {
-    let convert = RtlDosPathNameToRelativeNtPathName_U_WithStatus;
+    let convert = crate::path::RtlDosPathNameToRelativeNtPathName_U_WithStatus;
     unsafe { convert(path, result, file_part, relative).is_success() as u8 }
 }
-
-/// There is no reference to the folder to release.
-#[unsafe(no_mangle)]
-pub extern "system" fn RtlReleaseRelativeName(_relative: *mut Relative) {}
 
 /// How long a path can be, counting what goes before the drive.
 #[unsafe(no_mangle)]

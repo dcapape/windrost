@@ -1,5 +1,6 @@
 //! Written identifiers, and the memory manager as an object.
 
+use crate::create::NAMES;
 use crate::object::{Table, UNKNOWN, interface, query};
 use crate::{CoTaskMemAlloc, CoTaskMemFree, CoTaskMemRealloc, E_INVALIDARG, Guid, S_OK};
 use comun::user::process_heap;
@@ -43,7 +44,18 @@ pub fn parse(text: &[u16]) -> Option<Guid> {
     Some(value.into())
 }
 
-/// Windows also accepts the name of a class; here there is none registered.
+/// The class with that name.
+fn named(text: &[u16]) -> Option<Guid> {
+    let is_same = |name: &str| {
+        let units = text.iter().map(|&unit| char::from_u32(unit as u32));
+        let units = units.map(|one| one.map(|one| one.to_ascii_lowercase()));
+        units.eq(name.chars().map(|one| Some(one.to_ascii_lowercase())))
+    };
+    let found = NAMES.iter().find(|(name, _)| is_same(name))?;
+    Some(found.1.into())
+}
+
+/// It also accepts the name of a class.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CLSIDFromString(text: *const u16, target: *mut Guid) -> i32 {
     if target.is_null() {
@@ -52,7 +64,8 @@ pub unsafe extern "system" fn CLSIDFromString(text: *const u16, target: *mut Gui
     let guid = if text.is_null() {
         Some(NONE)
     } else {
-        parse(unsafe { slice::from_raw_parts(text, lstrlenW(text) as usize) })
+        let text = unsafe { slice::from_raw_parts(text, lstrlenW(text) as usize) };
+        parse(text).or_else(|| named(text))
     };
     unsafe { *target = guid.unwrap_or(NONE) };
     match guid {
@@ -74,8 +87,12 @@ pub unsafe extern "system" fn CLSIDFromProgID(name: *const u16, target: *mut Gui
     if name.is_null() || target.is_null() {
         return E_INVALIDARG;
     }
-    unsafe { *target = NONE };
-    CO_E_CLASSSTRING
+    let found = named(unsafe { slice::from_raw_parts(name, lstrlenW(name) as usize) });
+    unsafe { *target = found.unwrap_or(NONE) };
+    match found {
+        Some(_) => S_OK,
+        None => CO_E_CLASSSTRING,
+    }
 }
 
 // --- `IMalloc` ---

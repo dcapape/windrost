@@ -21,7 +21,7 @@ pub struct Installed {
 /// Where the apps were before. Now it is a link to the new folder.
 const OLD_ROOT: &str = r"C:\Apps";
 
-/// Another folder for the apps, to test `gestor` outside mi-os.
+/// Another folder for the apps, to test `gestor` outside windrost.
 fn chosen_root() -> Option<String> {
     system::variable("GESTOR_CARPETA")
 }
@@ -43,7 +43,7 @@ pub fn start_menu() -> Option<&'static str> {
 
 const RUSTYARD_PLAYER: &str = r"C:\Users\usuario\AppData\Local\rustyard\receipts\playforge.toml";
 
-/// Whether it comes with mi-os in Rustyard's folder: another copy would not be updated with it.
+/// Whether it comes with windrost in Rustyard's folder: another copy would not be updated with it.
 pub fn is_with_rustyard(app: &App) -> bool {
     app.id == "playforge" && system::exists(RUSTYARD_PLAYER)
 }
@@ -64,22 +64,47 @@ pub fn folder(app: &App) -> String {
 
 pub fn installed(app: &App) -> Option<Installed> {
     let folder = folder(app);
-    let path = alloc::format!("{folder}\\{RECORD}");
-    if !system::exists(&path) {
-        return None;
-    }
-    let text = String::from_utf8(system::read(&path).ok()?).ok()?;
-    let field = |name: &str| {
-        let mut fields = text.lines().filter_map(|line| line.split_once('='));
-        fields
-            .find(|(key, _)| *key == name)
-            .map(|(_, value)| value.to_string())
-    };
+    let text = record_of(app.id)?;
+    let field = |name: &str| field(&text, name);
     Some(Installed {
         version: field("version")?,
         asset: field("archivo")?,
         hash: field("sha256")?,
         program: alloc::format!("{folder}\\{}", field("programa")?),
+    })
+}
+
+fn record_of(id: &str) -> Option<String> {
+    let path = alloc::format!("{}\\{id}\\{RECORD}", root());
+    match system::exists(&path) {
+        true => String::from_utf8(system::read(&path).ok()?).ok(),
+        false => None,
+    }
+}
+
+fn field(record: &str, name: &str) -> Option<String> {
+    let mut fields = record.lines().filter_map(|line| line.split_once('='));
+    let (_, value) = fields.find(|(key, _)| *key == name)?;
+    Some(value.to_string())
+}
+
+/// An installed app that is not in the catalog, just with what its record says.
+pub fn recorded(id: &'static str) -> Option<App> {
+    let record = record_of(id)?;
+    let field = |name: &str| field(&record, name).map(|value| &*value.leak());
+    let origin = field("origen")?;
+    Some(App {
+        id,
+        group: "",
+        repository: origin.strip_prefix("https://github.com/")?,
+        program: Ok(field("programa")?.rsplit('\\').next()?),
+        library: None,
+        published: None,
+        elsewhere: None,
+        asset: "",
+        license: field("licencia")?,
+        purpose: "",
+        listed: None,
     })
 }
 
@@ -99,6 +124,74 @@ pub fn record(
         app.license
     );
     system::write(&alloc::format!("{folder}\\{RECORD}"), text.as_bytes())
+}
+
+/// Where the previous version is while the new one takes its place.
+const OLD: &str = ".vieja";
+
+/// Changes the version there is for the one prepared in `new`. If something in it is open, or
+/// anything else fails, the one there was stays.
+pub fn replace(app: &App, new: &str) -> Result {
+    let folder = folder(app);
+    if !system::exists(&folder) {
+        return system::rename(new, &folder);
+    }
+    let old = alloc::format!("{folder}{OLD}");
+    system::delete_folder_if_exists(&old)?;
+    system::rename(&folder, &old)
+        .map_err(|_| alloc::format!("{} está abierta: ciérrala y prueba otra vez", app.id))?;
+    if let Err(error) = system::rename(new, &folder) {
+        let _ = system::rename(&old, &folder);
+        return Err(error);
+    }
+    // If it cannot be done now, `recover` does it.
+    let _ = system::delete_folder(&old);
+    Ok(())
+}
+
+/// The turn to change what is installed.
+pub fn turn() -> Result<system::Turn> {
+    const PATIENCE: u32 = 5 * 60 * 1000;
+    system::Turn::take(PATIENCE).ok_or_else(|| "otro gestor está cambiando las apps".into())
+}
+
+/// Finishes what was left half done, such as when the power goes out: either the new version was
+/// already in its place, or the previous one goes back to it.
+pub fn recover() {
+    // If another one is working, what is half done is its own.
+    let Some(_turn) = system::Turn::take(0) else {
+        return;
+    };
+    let root = root();
+    for name in system::folders(&root) {
+        let Some(id) = name.strip_suffix(OLD) else {
+            continue;
+        };
+        let (old, folder) = (
+            alloc::format!("{root}\\{name}"),
+            alloc::format!("{root}\\{id}"),
+        );
+        let _ = match system::exists(&folder) {
+            true => system::delete_folder(&old),
+            false => system::rename(&old, &folder),
+        };
+    }
+}
+
+/// Whether a program or a library of an app is open.
+pub fn is_open(app: &App) -> bool {
+    fn any_open(folder: &str) -> bool {
+        let is_code = |name: &String| {
+            let name = name.to_ascii_lowercase();
+            name.ends_with(".exe") || name.ends_with(".dll")
+        };
+        let mut files = system::files(folder).into_iter().filter(is_code);
+        files.any(|name| system::is_open(&alloc::format!("{folder}\\{name}")))
+            || system::folders(folder)
+                .iter()
+                .any(|name| any_open(&alloc::format!("{folder}\\{name}")))
+    }
+    any_open(&folder(app))
 }
 
 /// Deletes an app, or the remains of a half-done installation.

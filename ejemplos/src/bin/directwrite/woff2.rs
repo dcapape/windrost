@@ -1,4 +1,4 @@
-//! WOFF2 fonts: they are made right here, with the tables of one of those of mi-os.
+//! WOFF2 fonts: they are made right here, with the tables of one of those of windrost.
 
 use super::*;
 use crate::made::{Made, collection_of, glyphs};

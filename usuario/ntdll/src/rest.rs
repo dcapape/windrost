@@ -1,5 +1,5 @@
 //! The last functions of this DLL: paths, messages, resources, security and what only makes sense
-//! with parts of Windows that mi-os does not have.
+//! with parts of Windows that windrost does not have.
 
 use crate::bridge::{
     NtCreateKey, NtDeleteKey, NtEnumerateKey, NtOpenKey, NtSetValueKey, as_status, read_value,
@@ -551,7 +551,7 @@ pub unsafe extern "system" fn LdrVerifyImageMatchesChecksum(
     }
 }
 
-/// `RTL_UNLOAD_EVENT_TRACE`: the last DLLs that left. In mi-os none does, so they are all empty.
+/// `RTL_UNLOAD_EVENT_TRACE`: the last DLLs that left. In windrost none does, so they are all empty.
 const UNLOADED: usize = 64;
 const UNLOADED_SIZE: usize = 104;
 static UNLOADS: [u64; UNLOADED * UNLOADED_SIZE / 8] = [0; UNLOADED * UNLOADED_SIZE / 8];
@@ -741,7 +741,7 @@ pub unsafe extern "system" fn RtlCopySidAndAttributesArray(
 /// Whether two credentials let the same things be done.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtCompareTokens(one: u64, another: u64, target: *mut u8) -> Status {
-    /// Who, groups and level, which is all that they have in mi-os.
+    /// Who, groups and level, which is all that they have in windrost.
     const CLASSES: [u32; 3] = [1, 2, 25];
     let mut buffer = alloc::vec![0_u64; 0x400];
     let mut is_equal = one == another;

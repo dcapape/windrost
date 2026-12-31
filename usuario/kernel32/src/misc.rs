@@ -1,5 +1,5 @@
 //! Assorted functions of `kernel32`, `powrprof`, `userenv`, `wtsapi32` and `pdh`: the old ones,
-//! those that almost nobody uses and those of parts of Windows that mi-os does not have.
+//! those that almost nobody uses and those of parts of Windows that windrost does not have.
 
 use crate::file::{CloseHandle, CreateFileW};
 use crate::memory::{LocalAlloc, LocalFree};
@@ -54,15 +54,8 @@ absent! {
         CreateProcessWithLogonW LogonUserExW
         AddConsoleAliasW SetVolumeMountPointW DeleteVolumeMountPointW
     }
-    // The address of a trace consumer or of an event log.
-    error::NOT_SUPPORTED => u64 { OpenEventLogW OpenEventLogA OpenBackupEventLogW }
     // WTSQueryUserToken needs to be a system service.
     1314 => Bool { WTSQueryUserToken }
-    error::INVALID_HANDLE => Bool {
-        CloseEventLog ReadEventLogW ReadEventLogA GetNumberOfEventLogRecords
-        GetOldestEventLogRecord ClearEventLogW EnumDependentServicesW EnumDependentServicesA
-        ChangeServiceConfig2A StartServiceA LockServiceDatabase UnlockServiceDatabase
-    }
     // There is no shutdown to cancel.
     1116 => Bool { AbortSystemShutdownA }
     error::FILE_NOT_FOUND => u32 { GetConsoleAliasW GetConsoleAliasesW }
@@ -71,7 +64,7 @@ absent! {
 answers! {
     error::NOT_SUPPORTED => {
         PerfStartProviderEx PerfStopProvider PerfSetCounterSetInfo PerfSetCounterRefValue
-        NotifyServiceStatusChangeW EnableTrace EnableTraceEx StopTraceW FlushTraceW QueryTraceW
+        EnableTrace EnableTraceEx StopTraceW FlushTraceW QueryTraceW
         // Tapes: ERROR_NOT_SUPPORTED is what a disk says.
         CreateTapePartition EraseTape GetTapeParameters GetTapePosition GetTapeStatus
         PrepareTape SetTapeParameters SetTapePosition WriteTapemark
@@ -265,7 +258,7 @@ pub extern "system" fn _llseek(file: i32, distance: i32, method: i32) -> i32 {
     if done == FALSE { -1 } else { at as i32 }
 }
 
-/// The other names of a file. On the mi-os disk each one has only its own.
+/// The other names of a file. On the windrost disk each one has only its own.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn FindFirstFileNameW(
     path: *const u16,
@@ -1201,13 +1194,13 @@ pub extern "system" fn WTSOpenServerA(_name: *const u8) -> u64 {
 pub extern "system" fn WTSCloseServer(_server: u64) {}
 
 #[unsafe(no_mangle)]
-pub extern "system" fn WTSRegisterSessionNotificationEx(_: u64, _window: u64, _: u32) -> Bool {
-    TRUE
+pub extern "system" fn WTSRegisterSessionNotificationEx(_: u64, window: u64, how: u32) -> Bool {
+    crate::sessions::WTSRegisterSessionNotification(window, how)
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn WTSUnRegisterSessionNotificationEx(_server: u64, _window: u64) -> Bool {
-    TRUE
+pub extern "system" fn WTSUnRegisterSessionNotificationEx(_server: u64, window: u64) -> Bool {
+    crate::sessions::WTSUnRegisterSessionNotification(window)
 }
 
 /// Data that is text is converted to the encoding of the functions ending in `A`.
@@ -1334,7 +1327,7 @@ pub unsafe extern "system" fn GetCurrentHwProfileW(target: *mut HardwareProfile)
     for (place, unit) in profile.id.iter_mut().zip(ID.encode_utf16()) {
         *place = unit;
     }
-    for (place, unit) in profile.name.iter_mut().zip("MI-OS".encode_utf16()) {
+    for (place, unit) in profile.name.iter_mut().zip("WINDROST".encode_utf16()) {
         *place = unit;
     }
     unsafe { *target = profile };

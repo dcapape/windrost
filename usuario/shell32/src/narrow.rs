@@ -1,4 +1,4 @@
-//! The single-byte character forms of what is in `shlwapi` and `shell32`. The mi-os code page is
+//! The single-byte character forms of what is in `shlwapi` and `shell32`. The windrost code page is
 //! UTF-8.
 
 use crate::execute::{Information, ShellExecuteExW, ShellExecuteW};

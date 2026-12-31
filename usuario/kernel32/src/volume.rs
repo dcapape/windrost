@@ -6,10 +6,12 @@ use crate::file::{
 };
 use crate::native::*;
 use crate::overlapped::{Overlapped, ReadFile};
+use crate::permissions;
 use crate::text::{copy_text, pointer, to_wide, wide};
 use crate::{Bool, FALSE, INVALID_HANDLE, TRUE, error, fail, finish};
 use alloc::string::String;
 use alloc::vec::Vec;
+use comun::access;
 use comun::nt::{
     CURRENT_PROCESS, DriveMap, FileBasicInformation, FileRenameInformation,
     FileStandardInformation, IoStatus, Status, UnicodeString, VOLUME_DEVICE, VolumeAttributes,
@@ -56,21 +58,67 @@ fn letter_of(device: &[u16]) -> u16 {
         // One that has been plugged in.
         None => {
             let is_it = |&letter: &u16| drive_device(letter).is_ok_and(|other| other == device);
-            letters().find(is_it).unwrap_or(b'C' as u16)
+            // Asking those of the network could take long, and they have already been ruled out.
+            let is_near = |&letter: &u16| kind_of(letter) != Some(DriveMap::REMOTE as u32);
+            letters().filter(is_near).find(is_it).unwrap_or(b'C' as u16)
         }
     }
 }
 
 const COLON: u16 = b':' as u16;
+const BACKSLASH: u16 = b'\\' as u16;
+
+/// How paths start: with the letter of the drive, or with the folder of another computer, without
+/// a letter. They have no backslash at the end.
+fn prefix_of(device: &[u16]) -> Vec<u16> {
+    const NETWORK: &str = r"\Device\Mup\";
+    let start: Vec<u16> = NETWORK.encode_utf16().collect();
+    match device.strip_prefix(&start[..]) {
+        Some(folder) => r"\\?\UNC\"
+            .encode_utf16()
+            .chain(folder.iter().copied())
+            .collect(),
+        None => {
+            let prefix = r"\\?\".encode_utf16();
+            prefix.chain([letter_of(device), COLON]).collect()
+        }
+    }
+}
+
+/// `\\server\share` and `\\?\UNC\server\share`, up to there, with a backslash.
+fn network_root(path: &[u16]) -> Option<Vec<u16>> {
+    let long: Vec<u16> = r"\\?\UNC\".encode_utf16().collect();
+    let is_long = path.len() >= long.len()
+        && path.iter().zip(&long).all(|(&a, &b)| {
+            let upper = |unit: u16| char::from_u32(unit.into()).map(|c| c.to_ascii_uppercase());
+            upper(a) == upper(b)
+        });
+    let start = match path {
+        _ if is_long => long.len(),
+        [BACKSLASH, BACKSLASH, 0x3F | 0x2E, BACKSLASH, ..] => return None,
+        [BACKSLASH, BACKSLASH, ..] => 2,
+        _ => return None,
+    };
+    let mut parts = path[start..].split(|&unit| unit == BACKSLASH);
+    let (server, share) = (parts.next()?, parts.next()?);
+    if server.is_empty() || share.is_empty() {
+        return None;
+    }
+    let size = start + server.len() + 1 + share.len();
+    Some([&path[..size], &[BACKSLASH]].concat())
+}
 
 /// The root of the drive of a path (that of the current folder if there is none), with its null.
-fn root_of(path: *const u16) -> [u16; 4] {
-    const BACKSLASH: u16 = b'\\' as u16;
+fn root_of(path: *const u16) -> Vec<u16> {
     let path = match path.is_null() {
         true => &[][..],
         // SAFETY: whoever calls has been given a text by the program.
         false => unsafe { wide(path) },
     };
+    if let Some(mut root) = network_root(path) {
+        root.push(0);
+        return root;
+    }
     let path = match path {
         [BACKSLASH, BACKSLASH, 0x3F | 0x2E, BACKSLASH, rest @ ..] => rest,
         path => path,
@@ -80,14 +128,18 @@ fn root_of(path: *const u16) -> [u16; 4] {
         _ => {
             let mut current = alloc::vec![0; MAX_NAME];
             // SAFETY: it says how much fits.
-            unsafe { GetCurrentDirectoryW(MAX_NAME as u32, current.as_mut_ptr()) };
+            let size = unsafe { GetCurrentDirectoryW(MAX_NAME as u32, current.as_mut_ptr()) };
+            if let Some(mut root) = network_root(&current[..size as usize]) {
+                root.push(0);
+                return root;
+            }
             match current[1] {
                 COLON => current[0],
                 _ => b'C' as u16,
             }
         }
     };
-    [letter, COLON, BACKSLASH, 0]
+    [letter, COLON, BACKSLASH, 0].into()
 }
 
 /// The drives there are.
@@ -468,8 +520,7 @@ pub unsafe extern "system" fn GetFinalPathNameByHandleW(
             let prefix = if flags & NO_VOLUME != 0 {
                 Vec::new()
             } else {
-                let prefix = r"\\?\".encode_utf16();
-                prefix.chain([letter_of(&device), COLON]).collect()
+                prefix_of(&device)
             };
             let text = [prefix, path].concat();
             unsafe { copy_text(&text, buffer, size) }
@@ -581,18 +632,35 @@ unsafe fn replace(old: *const u16, new: *const u16, backup: *const u16) -> Resul
         ..Default::default()
     };
     set(replacement.0, file::BASIC_INFORMATION, kept).map_err(code)?;
+    // It also keeps its permissions, if it has any of its own.
+    let permissions = unsafe { open_existing(old, file::READ_CONTROL, 0) };
+    let permissions = permissions.ok().and_then(|old| permissions::decided(old.0));
+    let place = old;
+    // Whoever can replace it may not be able to change them: then it has those of its folder.
+    let keep = || {
+        if let Some(permissions) = permissions {
+            // SAFETY: the caller guarantees the path.
+            let new = unsafe { open_existing(place, file::WRITE_DAC, 0) };
+            let _ = new
+                .and_then(|new| permissions::write(new.0, access::LIST_PART, permissions.as_ptr()));
+        }
+    };
     // SAFETY: they are texts ending in a null; the caller guarantees it.
     let (old, backup) = unsafe { (wide(old), (!backup.is_null()).then(|| wide(backup))) };
     let Some(backup) = backup else {
         drop(replaced);
-        return rename(replacement.0, old, true).map_err(code);
+        rename(replacement.0, old, true).map_err(code)?;
+        keep();
+        return Ok(());
     };
     rename(replaced.0, backup, true).map_err(|_| CANNOT_REMOVE)?;
     rename(replacement.0, old, false).map_err(|_| {
         // Neither of the two may be missing.
         let _ = rename(replaced.0, old, false);
         CANNOT_MOVE
-    })
+    })?;
+    keep();
+    Ok(())
 }
 
 #[unsafe(no_mangle)]
@@ -895,8 +963,13 @@ pub unsafe extern "system" fn GetDriveTypeW(root: *const u16) -> u32 {
         false => unsafe { wide(root) },
     };
     match text {
-        [] | [_, COLON, ..] => kind_of(root_of(root)[0]).unwrap_or(NO_ROOT),
+        [] | [_, COLON, ..] => match root_of(root)[..] {
+            [BACKSLASH, ..] => DriveMap::REMOTE as u32,
+            ref root => kind_of(root[0]).unwrap_or(NO_ROOT),
+        },
         volume if VOLUME.encode_utf16().eq(volume.iter().copied()) => DriveMap::FIXED as u32,
+        // Without asking whether it is there, as in Windows.
+        folder if network_root(folder).is_some() => DriveMap::REMOTE as u32,
         _ => NO_ROOT,
     }
 }
@@ -1084,7 +1157,13 @@ pub unsafe extern "system" fn GetVolumePathNameW(
     size: u32,
 ) -> Bool {
     let root = root_of(path);
-    unsafe { give(&String::from_utf16_lossy(&root[..3]), target, size) }
+    unsafe {
+        give(
+            &String::from_utf16_lossy(&root[..root.len() - 1]),
+            target,
+            size,
+        )
+    }
 }
 
 #[unsafe(no_mangle)]

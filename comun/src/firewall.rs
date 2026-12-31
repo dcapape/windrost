@@ -1,5 +1,5 @@
 //! The firewall: what `NtQueryFirewall` gives and `NtSetFirewall` takes. In Windows they are requests
-//! to a service, so these calls are specific to mi-os.
+//! to a service, so these calls are specific to windrost.
 //!
 //! The rules travel all together, after a `Policy`. Whoever changes them sends back the number that
 //! came with the ones it read, so that two programs cannot undo each other's changes unawares.

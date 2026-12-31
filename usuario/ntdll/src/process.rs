@@ -18,7 +18,7 @@ const NORMALIZED: u32 = 1;
 /// An environment without variables.
 static NOTHING: [u16; 2] = [0; 2];
 
-/// The rest of `RTL_USER_PROCESS_PARAMETERS`, which nobody else in mi-os looks at.
+/// The rest of `RTL_USER_PROCESS_PARAMETERS`, which nobody else in windrost looks at.
 #[repr(C)]
 pub struct Parameters {
     known: ProcessParameters,

@@ -135,6 +135,16 @@ ECHO [ON | OFF]
 ECHO [message]
 = endlocal: Ends localization of environment changes in a batch file.
 ENDLOCAL
+= eventcreate: Writes an event in the event log.
+EVENTCREATE [/L APPLICATION | SYSTEM] [/SO source] /T type /ID number
+            /D description
+
+  /L   The log. By default, APPLICATION.
+  /SO  The program that it is from. By default, EventCreate.
+  /T   SUCCESS, ERROR, WARNING or INFORMATION.
+  /ID  From 1 to 1000.
+
+Only an administrator can use a new source, or write in the SYSTEM log.
 = exit: Quits the command interpreter.
 EXIT [/B] [exitCode]
 
@@ -231,6 +241,38 @@ GOTO :EOF
 A label is a line that begins with a colon. :EOF is the end of the file.
 = help: Provides help information for commands.
 HELP [command]
+= icacls: Displays or modifies the permissions of files and folders.
+ICACLS name [/T] [/C] [/L] [/Q]
+ICACLS name /grant[:r] user:rights... | /deny user:rights...
+         | /remove[:g | :d] user... [/T] [/C] [/L] [/Q]
+ICACLS name /inheritance:e | d | r [/T] [/C] [/L] [/Q]
+ICACLS name /setintegritylevel [(CI)(OI)]level [/T] [/C] [/L] [/Q]
+ICACLS name /setowner user | /findsid user | /verify | /reset
+         [/T] [/C] [/L] [/Q]
+ICACLS name /save file [/T] [/C] [/L] [/Q]
+ICACLS folder [/substitute old new...] /restore file [/C] [/L] [/Q]
+
+  /grant         Adds rights. With :r they replace those that the user had.
+  /deny          Denies rights, and removes them from what the user had.
+  /remove        Removes the user: with :g what it is granted, with :d what it
+                 is denied.
+  /inheritance   e: inherits from the folder. d: stops, and keeps a copy.
+                 r: stops, and removes what it inherited.
+  /reset         Leaves only what the folder gives.
+  /T             Also what is inside the folder.
+  /C             Goes on after an error.
+  /L             The link itself, and not where it leads.
+  /Q             Does not say what it has done.
+
+A user is a name, or an asterisk and a SID (*S-1-1-0). Rights are letters:
+N (none), F (full), M (modify), RX, R, W and D (delete); or a list in
+parentheses: DE, RC, WDAC, WO, S, AS, MA, GR, GW, GE, GA, RD, WD, AD, REA,
+WEA, X, DC, RA, WA. For folders, in front of them: (OI) files inherit it,
+(CI) folders inherit it, (IO) only what is inside and (NP) only the first
+level. The levels are L, M and H.
+
+Those of C:\Windows, C:\Windows\System32, C:\Users, C:\ProgramData, the
+folder of the user and the files windrost depends on cannot be changed.
 = if: Performs conditional processing in batch programs.
 IF [NOT] ERRORLEVEL number command
 IF [/I] [NOT] string1==string2 command
@@ -258,6 +300,33 @@ MOVE [/Y | /-Y] source destination
 
   /Y   Does not ask before overwriting a file.
   /-Y  Asks before overwriting a file.
+= net: Manages services, shared folders and users.
+NET START [service [/options]]
+NET STOP service [/Y]
+NET PAUSE | CONTINUE service
+NET USER [name [password | *]]
+NET USE [device: | *] [\\computer\folder [password | *]] [/USER:[domain\]user]
+        [/SAVECRED] [/PERSISTENT:YES | /PERSISTENT:NO]
+NET USE {device: | \\computer\folder | *} /DELETE [/Y]
+NET USE /PERSISTENT:{YES | NO}
+NET SHARE [name]
+NET SHARE name=drive:path [/GRANT:user,{READ | CHANGE | FULL}] [/REMARK:"text"]
+NET SHARE name [/GRANT:user,{READ | CHANGE | FULL}] [/REMARK:"text"]
+NET SHARE {name | drive:path} /DELETE
+NET VIEW \\computer [/ALL]
+NET LOCALGROUP [name]
+NET SESSION
+NET HELPMSG number
+
+  START    Without a service, lists the ones that are started.
+  STOP     Also stops the services that depend on it. With /Y, without asking.
+  USER     The password is the one with which others use the shared folders.
+  USE      Gives a letter to a folder of another computer. Without arguments,
+           lists them. With *, the last free letter.
+  SHARE    Shares a folder. Without arguments, lists the ones that are shared.
+  VIEW     Lists the folders that a computer shares.
+  SESSION  Fails without administrator rights.
+  HELPMSG  Explains an error.
 = netstat: Displays protocol statistics and network connections.
 NETSTAT [-a] [-b] [-e] [-n] [-o] [-p proto] [-q] [-r] [-s] [interval]
 
@@ -312,6 +381,8 @@ PROMPT [text]
   $H backspace     $_ new line       $$ $
 = pushd: Saves the current directory, then changes it.
 PUSHD [path]
+
+  \\server\share\folder is given the last free drive letter until POPD.
 = rd: Removes a directory.
 RMDIR [/S] [/Q] [drive:]path
 RD [/S] [/Q] [drive:]path
@@ -381,6 +452,67 @@ The addresses are written with numbers. To have a different gateway always,
 use NETSH INTERFACE IP SET ADDRESS.
 = rundll32: Calls a function of a DLL.
 RUNDLL32 dllname,entrypoint [arguments]
+= sc: Displays and configures services.
+SC query | queryex [name] [type= service|own|share|driver|all]
+   [state= active|inactive|all] [group= name]
+SC create name binPath= path [options]
+SC config name [options]
+SC start name [arguments]
+SC stop | pause | continue | interrogate | delete name
+SC control name code
+SC qc | qdescription | qfailure | qfailureflag | enumdepend | sdshow name
+SC sdset name descriptor
+SC description name [text]
+SC failure name reset= seconds actions= action/delay[/action/delay...]
+   [command= line] [reboot= message]
+SC failureflag name 0|1
+SC getdisplayname | getkeyname name
+
+Options:
+  type= own|share|interact    Whether its program has other services.
+  start= auto|delayed-auto|demand|disabled
+                              When it starts.
+  error= normal|severe|critical|ignore
+  binPath= path               Its program, with its arguments.
+  group= name                 The group that it belongs to.
+  depend= name[/name...]      Those that it needs. Groups start with +.
+  obj= account                LocalSystem, NT AUTHORITY\LocalService or
+                              NT AUTHORITY\NetworkService.
+  DisplayName= name           The name that is shown.
+
+  An action is restart, run, reboot or nothing, and its delay is in
+  milliseconds.
+= schtasks: Creates, changes, shows and runs scheduled tasks.
+SCHTASKS /CREATE /TN name /TR program /SC schedule [options]
+SCHTASKS /CREATE /TN name /XML file [/RU user] [/F]
+SCHTASKS /CHANGE /TN name [/TR program] [/RU user] [/RL level] [/ST time]
+         [/SD date] [/ED date] [/RI minutes] [/ET time | /DU hhhh:mm] [/K]
+         [/Z] [/DELAY mmmm:ss] [/ENABLE | /DISABLE]
+SCHTASKS /QUERY [/FO TABLE | LIST | CSV] [/NH] [/V] [/TN name] [/XML [ONE]]
+SCHTASKS /RUN /TN name
+SCHTASKS /END /TN name
+SCHTASKS /DELETE /TN name | * [/F]
+
+  /SC schedule   MINUTE, HOURLY, DAILY, WEEKLY, MONTHLY, ONCE, ONSTART,
+                 ONLOGON, ONIDLE or ONEVENT.
+  /MO modifier   Every how many minutes, hours, days, weeks or months. For
+                 MONTHLY, also FIRST, SECOND, THIRD, FOURTH, LAST or LASTDAY.
+                 For ONEVENT, which events, in XPath: *[System/EventID=101].
+  /EC log        The log of the events, for ONEVENT: see WEVTUTIL EL.
+  /D days        MON to SUN, 1 to 31, or *.
+  /M months      JAN to DEC, or *.
+  /I minutes     How long the computer has to be idle, for ONIDLE.
+  /ST time       When it starts: HH:mm.
+  /SD, /ED date  The first and the last day, as dates are written here or as
+                 yyyy/mm/dd.
+  /RI minutes    Repeats it, during /DU or until /ET. /K stops it then.
+  /RU user       Who it runs as: SYSTEM, or the only user there is.
+  /RL level      LIMITED (default), or HIGHEST for administrator rights.
+  /Z             Deletes the task after its last run.
+  /F             Does not ask.
+
+Tasks with administrator rights, as SYSTEM, for ONSTART or for ONLOGON of any
+user can only be created by an administrator.
 = set: Displays, sets, or removes environment variables.
 SET [variable=[string]]
 SET /A expression
@@ -425,6 +557,17 @@ SYSTEMINFO [/FO format] [/NH]
 
   /FO format  LIST, TABLE or CSV.
   /NH         Without the header, for TABLE and CSV.
+= takeown: Makes a file or folder belong to you or to the administrators.
+TAKEOWN /F name [/A] [/R [/D Y | N]] [/SKIPSL]
+
+  /F name    What to take. It can have wildcards.
+  /A         Gives it to the administrators, and not to you.
+  /R         Also what is inside the folder.
+  /D answer  What to answer when a folder cannot be read: Y gives you full
+             control of it, and N skips it.
+  /SKIPSL    Does not follow links.
+
+After taking it, use ICACLS to give yourself permissions.
 = taskkill: Terminates tasks by process id or image name.
 TASKKILL [/F] [/T] {/PID processid | /IM imagename}
 
@@ -459,12 +602,34 @@ TREE [path] [/F] [/A]
   /A  Uses ASCII instead of extended characters.
 = type: Displays the contents of a text file or files.
 TYPE [path]filename
-= ver: Displays the version of mi-os.
+= ver: Displays the version of windrost.
 VER
 = verify: Accepted for compatibility: it changes nothing.
 VERIFY [ON | OFF]
 = vol: Displays a disk volume label and serial number.
 VOL [drive:]
+= wevtutil: Shows and changes the event log.
+WEVTUTIL EL                                  Lists the logs.
+WEVTUTIL GL log [/F:XML]                     Shows how one is.
+WEVTUTIL SL log [/E:TRUE | FALSE] [/MS:size] Changes it.
+WEVTUTIL GLI log | file /LF:TRUE             Shows how much it has.
+WEVTUTIL EP                                  Lists who writes events.
+WEVTUTIL GP publisher                        Shows one of them.
+WEVTUTIL QE log [options]                    Shows events.
+WEVTUTIL EPL log file [/Q:query] [/OW:TRUE]  Copies events to a file.
+WEVTUTIL CL log [/BU:file]                   Deletes them all.
+
+Options of QE:
+  /Q:query   Only those that it says, as XPath:
+             /Q:"*[System[(EventID=7036) and (Level=4)]]"
+  /SQ:TRUE   The query is in a file, whose path goes in place of the log.
+  /LF:TRUE   The events are in a file written by EPL, instead of in a log.
+  /RD:TRUE   The newest ones first.
+  /C:number  How many.
+  /F:format  XML, TEXT or RENDEREDXML.
+  /E:name    Puts them inside an element, so that they are only one XML.
+
+The files are XML, and not the .evtx of Windows.
 = where: Displays the location of files that match a pattern.
 WHERE pattern ...
 = xcopy: Copies files and directory trees.

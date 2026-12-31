@@ -6,7 +6,7 @@
 //! that only one is looking or writing.
 //!
 //! ```text
-//! header     "mi-os registro 2", generation (8 bytes), checksum (8 bytes)
+//! header     "windrost registro 2", generation (8 bytes), checksum (8 bytes)
 //! block      size (4 bytes), checksum (8 bytes), changes (see `tree.rs`)
 //! block      …
 //! zeros      up to the end of the file: room for the next ones
@@ -36,7 +36,7 @@
 //! Without files, the registry only has the factory contents: the fixed keys, the time zone and the
 //! Visual C++ package. The first write creates the first one.
 
-use super::tree::{Change, Id, Tree, VISUAL_C, Value, decode};
+use super::tree::{Change, Tree, VISUAL_C, Value, decode};
 use super::{SZ, broker, to_bytes, zone};
 use crate::file::{
     CreateDirectoryW, DeleteFileW, FlushFileBuffers, Handle, Request, open, query, set,
@@ -64,7 +64,7 @@ const FILES: [&str; 2] = [
 ];
 
 const MAGIC: &[u8; 16] = b"mi-os registro 2";
-/// Without authors. Nothing can be added to it: the mi-os that wrote it would not understand it.
+/// Without authors. Nothing can be added to it: the windrost that wrote it would not understand it.
 const OLD_MAGIC: &[u8; 16] = b"mi-os registro 1";
 const HEADER: usize = 32;
 /// What goes before the changes of a block.
@@ -279,10 +279,10 @@ fn factory() -> Tree {
         }
     }
     for (name, text) in [
-        ("DisplayName", "Visual C++ v14 (incluido en mi-os)"),
+        ("DisplayName", "Visual C++ v14 (incluido en windrost)"),
         // Higher than the real ones: there is nothing to bring up to date.
         ("DisplayVersion", "14.99.0.0"),
-        ("Publisher", "mi-os"),
+        ("Publisher", "windrost"),
     ] {
         let (name, data) = (name.encode_utf16().collect(), terminated(text));
         let value = Value::new(name, SZ, to_bytes(&data));
@@ -485,7 +485,7 @@ impl Store {
         data.resize((end + 1).next_multiple_of(STEP), 0);
         if first {
             // If it already exists, it does not matter. SAFETY: the path ends in a null.
-            unsafe { CreateDirectoryW(terminated(FOLDER).as_ptr(), 0) };
+            unsafe { CreateDirectoryW(terminated(FOLDER).as_ptr(), ptr::null()) };
         }
         let handle = open_to_write(index, file::OVERWRITE_IF)?;
         write(&handle, 0, &data)?;
@@ -507,11 +507,6 @@ impl Store {
     /// same.
     pub fn point(&self) -> [u64; 2] {
         [self.position.generation, self.position.end as u64]
-    }
-
-    /// Whether this program can change a key.
-    pub fn may_change(&self, id: Id) -> bool {
-        !self.only_reads || broker::may_ask() && broker::is_open(&self.tree, id)
     }
 
     /// Waits until everything written is on disk.

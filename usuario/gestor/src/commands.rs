@@ -53,8 +53,13 @@ fn add_to_start(app: &App, installed: &Installed) -> Result {
         return Ok(());
     }
     let data = link::create(&installed.program);
-    if system::exists(&path) && system::read(&path)? == data {
-        return Ok(());
+    if system::exists(&path) {
+        let old = system::read(&path)?;
+        // Another app may be called the same.
+        let is_taken = |program: &str| !store::is_inside(app, program) && system::exists(program);
+        if old == data || link::program(&old).is_some_and(is_taken) {
+            return Ok(());
+        }
     }
     system::create_folder(link::START_MENU)?;
     system::write(&path, &data)

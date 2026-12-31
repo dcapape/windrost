@@ -422,7 +422,7 @@ pub extern "C" fn _W_Gettnames() -> *mut u8 {
 // --- Exceptions, in pieces ---
 
 /// `_se_translator_function`: the program that converts CPU faults into C++ exceptions. It is
-/// stored, but mi-os does not call it: faults remain what they are.
+/// stored, but windrost does not call it: faults remain what they are.
 #[unsafe(no_mangle)]
 pub extern "C" fn _set_se_translator(new: u64) -> u64 {
     static TRANSLATOR: AtomicU64 = AtomicU64::new(0);

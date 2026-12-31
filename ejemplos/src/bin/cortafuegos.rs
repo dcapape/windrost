@@ -1,4 +1,4 @@
-//! Firewall test. Only on mi-os: it changes its rules, and on Windows they would be the user's.
+//! Firewall test. Only on windrost: it changes its rules, and on Windows they would be the user's.
 //!
 //! With no arguments it checks the rules with `netsh` and the languages of the window, and opens `firewall.exe` for
 //! `cargo xtask test` to make one with the keyboard. With `servir <port>` it waits for connections
@@ -165,7 +165,7 @@ fn serve(port: &str) -> io::Result<()> {
 fn main() -> ExitCode {
     // Before anything else: the Windows firewall is not touched.
     if !is_mios() {
-        eprintln!("Esta prueba solo se puede hacer en mi-os.");
+        eprintln!("Esta prueba solo se puede hacer en windrost.");
         return ExitCode::from(2);
     }
     let arguments: Vec<String> = env::args().skip(1).collect();

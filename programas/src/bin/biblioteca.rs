@@ -1,4 +1,4 @@
-//! The C library (`msvcrt.dll`): the result must be the same on Windows and on mi-os. It writes
+//! The C library (`msvcrt.dll`): the result must be the same on Windows and on windrost. It writes
 //! everything with its own `printf`.
 
 #![no_std]

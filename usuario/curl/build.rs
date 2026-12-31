@@ -43,7 +43,7 @@ fn main() {
     // `include!` does not accept the documentation at the beginning of the file.
     let lines = text.lines().filter(|line| !line.starts_with("//!"));
     let mut text = lines.collect::<Vec<_>>().join("\n");
-    let about = format!("curl {{VERSION}} (mi-os) rsurl/{{VERSION}}\\nProtocols: {PROTOCOLS}");
+    let about = format!("curl {{VERSION}} (windrost) rsurl/{{VERSION}}\\nProtocols: {PROTOCOLS}");
     for (old, new) in [
         (VERSION, format!("\"{version}\"")),
         (
@@ -57,6 +57,16 @@ fn main() {
         ("Usage: rsurl ", "Usage: curl ".to_owned()),
         ("try 'rsurl --help'", "try 'curl --help'".to_owned()),
         ("\"rsurl: ", "\"curl: ".to_owned()),
+        // With `--fail` or `--location` it would keep the whole answer in memory, and give up at
+        // 256 MB.
+        (
+            "    if streams_to_file(args) {\n",
+            "    let req = downloads::in_parts(req, args);\n    \
+             if downloads::fails(args) {\n        \
+             return downloads::download(req, &parsed_url, args, jar);\n    }\n    \
+             if streams_to_file(args) {\n"
+                .to_owned(),
+        ),
     ] {
         assert!(
             text.contains(old),

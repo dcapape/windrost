@@ -9,6 +9,7 @@ use crate::unwind::{
 };
 use alloc::vec::Vec;
 use comun::nt::{Context, Dispatcher, ExceptionFrame, ExceptionRecord, Status};
+use comun::unwind::{CONTINUE_EXECUTION, ExceptionPointers, Handler, c_handler};
 use core::arch::{global_asm, naked_asm};
 use core::sync::atomic::{AtomicU64, Ordering};
 
@@ -21,20 +22,9 @@ const UNWIND: Status = Status(0xC000_0027);
 const LONG_JUMP: Status = Status(0x8000_0026);
 const UNWIND_CONSOLIDATE: Status = Status(0x8000_0029);
 
-/// Answer of a function handler.
-const CONTINUE_EXECUTION: i32 = 0;
 // Answers of a filter and of a vectored handler.
 const FILTER_CONTINUE_EXECUTION: i32 = -1;
 const FILTER_EXECUTE_HANDLER: i32 = 1;
-
-type Handler =
-    unsafe extern "system" fn(*mut ExceptionRecord, u64, *mut Context, *mut Dispatcher) -> i32;
-
-#[repr(C)]
-pub struct ExceptionPointers {
-    record: *mut ExceptionRecord,
-    context: *mut Context,
-}
 
 type Filter = unsafe extern "system" fn(*const ExceptionPointers) -> i32;
 
@@ -398,6 +388,9 @@ global_asm!(
 
 unsafe extern "system" {
     fn RtlRaiseException(record: *mut ExceptionRecord) -> !;
+}
+
+unsafe extern "win64" {
     fn RtlUnwindEx(
         target_frame: u64,
         target_ip: u64,
@@ -575,15 +568,6 @@ pub unsafe extern "system" fn RtlRestoreContext(
     unreachable!()
 }
 
-/// Table of the `__try` blocks of a function.
-#[repr(C)]
-struct Scope {
-    begin: u32,
-    end: u32,
-    handler: u32,
-    target: u32,
-}
-
 /// Handler of C functions with `__try`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn __C_specific_handler(
@@ -592,65 +576,5 @@ pub unsafe extern "system" fn __C_specific_handler(
     context: *mut Context,
     dispatcher: *mut Dispatcher,
 ) -> i32 {
-    const CONTINUE_SEARCH: i32 = 1;
-    const ALWAYS: u32 = 1;
-    let dispatcher = unsafe { &mut *dispatcher };
-    let base = dispatcher.image_base;
-    let pc = (dispatcher.control_pc - base) as u32;
-    let count = unsafe { *(dispatcher.handler_data as *const u32) };
-    let scopes = (dispatcher.handler_data + 4) as *const Scope;
-    let flags = unsafe { (*record).flags };
-    for index in dispatcher.scope_index..count {
-        let scope = unsafe { &*scopes.add(index as usize) };
-        if !(scope.begin..scope.end).contains(&pc) {
-            continue;
-        }
-        if flags & (UNWINDING | EXIT_UNWIND) == 0 {
-            if scope.target == 0 {
-                continue; // it is a `__finally`
-            }
-            let answer = if scope.handler == ALWAYS {
-                FILTER_EXECUTE_HANDLER
-            } else {
-                let pointers = ExceptionPointers { record, context };
-                // SAFETY: it is the expression of an `__except`, which has this form.
-                unsafe {
-                    let filter: unsafe extern "system" fn(*const ExceptionPointers, u64) -> i32 =
-                        core::mem::transmute(base + scope.handler as u64);
-                    filter(&pointers, frame)
-                }
-            };
-            if answer < 0 {
-                return CONTINUE_EXECUTION;
-            }
-            if answer > 0 {
-                unsafe {
-                    RtlUnwindEx(
-                        frame,
-                        base + scope.target as u64,
-                        record,
-                        (*record).code as u64,
-                        dispatcher.context,
-                        0,
-                    )
-                };
-            }
-        } else if scope.target == 0 {
-            // If repeating it passes through here again, it continues with the next one.
-            dispatcher.scope_index = index + 1;
-            // SAFETY: it is a `__finally` block, which has this form.
-            unsafe {
-                let finally: unsafe extern "system" fn(u8, u64) =
-                    core::mem::transmute(base + scope.handler as u64);
-                finally(1, frame);
-            }
-        } else if flags & TARGET_UNWIND != 0 {
-            // The target is inside this block: the outer ones are not touched.
-            let target = (dispatcher.target_ip - base) as u32;
-            if scope.target == target || (scope.begin..scope.end).contains(&target) {
-                break;
-            }
-        }
-    }
-    CONTINUE_SEARCH
+    unsafe { c_handler(record, frame, context, &mut *dispatcher, RtlUnwindEx) }
 }

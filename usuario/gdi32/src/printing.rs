@@ -239,7 +239,7 @@ fn describe(writer: &mut Writer, level: u32) -> bool {
     match level {
         1 => writer.add(&[
             Number(FOR_PROGRAMS),
-            Text("Guardar como PDF,mi-os PDF,"),
+            Text("Guardar como PDF,windrost PDF,"),
             Text(NAME),
             Text(""),
         ]),

@@ -1,4 +1,4 @@
-//! `xaudio2_9.dll` of mi-os: XAudio2, which is how games of the last fifteen years sound. The names
+//! `xaudio2_9.dll` of windrost: XAudio2, which is how games of the last fifteen years sound. The names
 //! of the previous versions lead here, and so do X3DAudio and the effects of XAPOFX.
 //!
 //! Compressed sound (xWMA and XMA) is missing: `CreateSourceVoice` says so.

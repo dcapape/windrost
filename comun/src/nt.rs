@@ -4,7 +4,7 @@
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
 
 /// System call numbers. On Windows they change from one version to another and only `ntdll` knows
-/// them, so these are specific to mi-os.
+/// them, so these are specific to windrost.
 pub mod syscall {
     pub const TERMINATE_PROCESS: u32 = 0;
     pub const DISPLAY_STRING: u32 = 1;
@@ -122,6 +122,12 @@ pub mod syscall {
 
     pub const CREATE_PAGING_FILE: u32 = 123;
 
+    pub const COMPARE_OBJECTS: u32 = 126;
+    pub const CREATE_WAIT_PACKET: u32 = 127;
+    pub const ASSOCIATE_WAIT_PACKET: u32 = 128;
+    pub const CANCEL_WAIT_PACKET: u32 = 129;
+    pub const QUERY_IO_COMPLETION: u32 = 130;
+
     // Bluetooth. On Windows, also requests to its driver.
     pub const CONTROL_BLUETOOTH: u32 = 99;
     pub const QUERY_BLUETOOTH: u32 = 100;
@@ -134,9 +140,10 @@ pub mod syscall {
     pub const WAIT_WIFI: u32 = 108;
 
     pub const TOKEN_CONTROL: u32 = 104;
-    /// Whether two handles are of the same object.
-    pub const COMPARE_OBJECTS: u32 = 124;
-    pub const QUERY_IO_COMPLETION: u32 = 125;
+    pub const SECURITY_CONTROL: u32 = 109;
+    pub const REDIRECTOR_CONTROL: u32 = 124;
+    /// Specific to windrost: the drivers (`comun::driver`).
+    pub const DRIVER_CONTROL: u32 = 125;
 
     // Ventanas.
     pub const WINDOW_CONTROL: u32 = 70;
@@ -211,6 +218,10 @@ impl Status {
     pub const SHARING_VIOLATION: Self = Self(0xC000_0043);
     pub const INVALID_PAGE_PROTECTION: Self = Self(0xC000_0045);
     pub const DELETE_PENDING: Self = Self(0xC000_0056);
+    pub const INVALID_OWNER: Self = Self(0xC000_005A);
+    pub const INVALID_ACL: Self = Self(0xC000_0077);
+    pub const INVALID_SID: Self = Self(0xC000_0078);
+    pub const INVALID_SECURITY_DESCRIPTOR: Self = Self(0xC000_0079);
     pub const MUTANT_NOT_OWNED: Self = Self(0xC000_0046);
     pub const PROCESS_IS_TERMINATING: Self = Self(0xC000_010A);
     pub const SEMAPHORE_LIMIT_EXCEEDED: Self = Self(0xC000_0047);
@@ -224,6 +235,7 @@ impl Status {
     pub const INTEGER_OVERFLOW: Self = Self(0xC000_0095);
     pub const PRIVILEGED_INSTRUCTION: Self = Self(0xC000_0096);
     pub const FILE_IS_A_DIRECTORY: Self = Self(0xC000_00BA);
+    pub const BUFFER_TOO_SMALL: Self = Self(0xC000_0023);
     pub const NOT_SUPPORTED: Self = Self(0xC000_00BB);
     pub const INSTANCE_NOT_AVAILABLE: Self = Self(0xC000_00AB);
     pub const PIPE_NOT_AVAILABLE: Self = Self(0xC000_00AC);
@@ -268,11 +280,30 @@ impl Status {
     pub const CONNECTION_REFUSED: Self = Self(0xC000_0236);
     pub const CONNECTION_INVALID: Self = Self(0xC000_023A);
     pub const CONNECTION_ACTIVE: Self = Self(0xC000_023B);
+    /// The computer has not been found, or it does not answer.
+    pub const BAD_NETWORK_PATH: Self = Self(0xC000_00BE);
+    /// It has nothing shared with that name.
+    pub const BAD_NETWORK_NAME: Self = Self(0xC000_00CC);
+    pub const NETWORK_ACCESS_DENIED: Self = Self(0xC000_00CA);
+    pub const LOGON_FAILURE: Self = Self(0xC000_006D);
+    pub const ACCOUNT_RESTRICTION: Self = Self(0xC000_006E);
     pub const NETWORK_UNREACHABLE: Self = Self(0xC000_023C);
     pub const PORT_UNREACHABLE: Self = Self(0xC000_023F);
     pub const CONNECTION_ABORTED: Self = Self(0xC000_0241);
     pub const STACK_BUFFER_OVERRUN: Self = Self(0xC000_0409);
     pub const HOPLIMIT_EXCEEDED: Self = Self(0xC000_A012);
+    /// A driver is not going to finish with a request yet.
+    pub const MORE_PROCESSING_REQUIRED: Self = Self(0xC000_0016);
+    pub const DEVICE_NOT_READY: Self = Self(0xC000_00A3);
+    pub const INSUFFICIENT_RESOURCES: Self = Self(0xC000_009A);
+    pub const IMAGE_ALREADY_LOADED: Self = Self(0xC000_010E);
+    pub const DRIVER_UNABLE_TO_LOAD: Self = Self(0xC000_026C);
+    pub const DRIVER_ORDINAL_NOT_FOUND: Self = Self(0xC000_0262);
+    /// It uses a function that is not there.
+    pub const DRIVER_ENTRYPOINT_NOT_FOUND: Self = Self(0xC000_0263);
+    pub const DRIVER_FAILED_PRIOR_UNLOAD: Self = Self(0xC000_038E);
+    pub const NO_MORE_ENTRIES: Self = Self(0x8000_001A);
+    pub const ALERTED: Self = Self(0x0000_0101);
 
     /// Success or information; warnings and errors have the high bit set.
     pub fn is_success(self) -> bool {
@@ -295,7 +326,7 @@ impl Status {
 
 /// What is asked of `NtShutdownSystem`.
 pub mod power {
-    /// Leave everything ready for power-off. mi-os also powers off.
+    /// Leave everything ready for power-off. windrost also powers off.
     pub const STOP: u32 = 0;
     pub const REBOOT: u32 = 1;
     pub const OFF: u32 = 2;
@@ -386,7 +417,7 @@ pub mod rights {
     }
 }
 
-/// Operations of `TOKEN_CONTROL`, specific to mi-os. The first argument is the operation, and the
+/// Operations of `TOKEN_CONTROL`, specific to windrost. The first argument is the operation, and the
 /// second, the object.
 pub mod token {
     /// (process, access, *token)
@@ -409,6 +440,16 @@ pub mod token {
     pub const OF_PROCESS: u64 = -4_i64 as u64;
     pub const OF_THREAD: u64 = -5_i64 as u64;
     pub const IN_USE: u64 = -6_i64 as u64;
+}
+
+/// Operations of `SECURITY_CONTROL`, specific to windrost. The first argument is the operation, and the
+/// second, the file.
+pub mod security {
+    /// (file, which parts, *descriptor, size, *needed). In a single block, with positions instead
+    /// of pointers.
+    pub const QUERY: u32 = 0;
+    /// (file, which parts, *descriptor). In any of the two forms.
+    pub const SET: u32 = 1;
 }
 
 /// What a sound stream is told, or the card if there is no handle.
@@ -1271,7 +1312,7 @@ pub mod memory {
     pub const RESERVE: u32 = 0x2000;
     pub const DECOMMIT: u32 = 0x4000;
     pub const RELEASE: u32 = 0x8000;
-    /// Specific to mi-os, with `RESERVE`: a stack, which receives memory as it is used. The start
+    /// Specific to windrost, with `RESERVE`: a stack, which receives memory as it is used. The start
     /// and size it returns are those of the whole reservation.
     pub const STACK: u32 = 0x0800_0000;
 
@@ -1303,6 +1344,7 @@ pub mod notify {
     pub const SIZE: u32 = 8;
     pub const LAST_WRITE: u32 = 0x10;
     pub const CREATION: u32 = 0x40;
+    pub const SECURITY: u32 = 0x100;
     pub const ALL: u32 = 0xFFF;
 
     // What has happened.
@@ -1319,9 +1361,16 @@ pub mod file {
     pub const APPEND_DATA: u32 = 0x0004;
     pub const READ_ATTRIBUTES: u32 = 0x0080;
     pub const WRITE_ATTRIBUTES: u32 = 0x0100;
+    pub const EXECUTE: u32 = 0x0020;
+    /// Deleting anything that is in the folder.
+    pub const DELETE_CHILD: u32 = 0x0040;
     pub const DELETE: u32 = 0x0001_0000;
+    pub const READ_CONTROL: u32 = 0x0002_0000;
+    pub const WRITE_DAC: u32 = 0x0004_0000;
+    pub const WRITE_OWNER: u32 = 0x0008_0000;
     pub const SYNCHRONIZE: u32 = 0x0010_0000;
     pub const GENERIC_ALL: u32 = 0x1000_0000;
+    pub const GENERIC_EXECUTE: u32 = 0x2000_0000;
     pub const GENERIC_WRITE: u32 = 0x4000_0000;
     pub const GENERIC_READ: u32 = 0x8000_0000;
 
@@ -1359,18 +1408,35 @@ pub mod file {
 
     // Information classes.
     pub const DIRECTORY_INFORMATION: u32 = 1;
+    /// The same with more data before the name: that of the extended attributes, the short name
+    /// and the number of the file, or only the name.
+    pub const FULL_DIRECTORY_INFORMATION: u32 = 2;
+    pub const BOTH_DIRECTORY_INFORMATION: u32 = 3;
+    pub const NAMES_INFORMATION: u32 = 12;
+    pub const ID_BOTH_DIRECTORY_INFORMATION: u32 = 37;
+    pub const ID_FULL_DIRECTORY_INFORMATION: u32 = 38;
     pub const BASIC_INFORMATION: u32 = 4;
     pub const STANDARD_INFORMATION: u32 = 5;
     pub const DISPOSITION_INFORMATION: u32 = 13;
     pub const POSITION_INFORMATION: u32 = 14;
+    /// The number that identifies the file in its volume.
+    pub const INTERNAL_INFORMATION: u32 = 6;
+    pub const EXTENDED_ATTRIBUTES_INFORMATION: u32 = 7;
+    pub const ACCESS_INFORMATION: u32 = 8;
+    pub const MODE_INFORMATION: u32 = 16;
+    pub const ALIGNMENT_INFORMATION: u32 = 17;
+    /// `AllInformation` and, after it, what `NAME_INFORMATION` gives.
+    pub const ALL_INFORMATION: u32 = 18;
     /// Path without the drive: its length in bytes and the text.
     pub const NAME_INFORMATION: u32 = 9;
+    /// The same, as it is written in the folders.
+    pub const NORMALIZED_NAME_INFORMATION: u32 = 48;
     pub const RENAME_INFORMATION: u32 = 10;
     /// One more name for the file: the same data as for changing the one it has.
     pub const LINK_INFORMATION: u32 = 11;
     /// The device of its drive: its length in bytes and the text.
     pub const VOLUME_NAME_INFORMATION: u32 = 58;
-    /// Specific to mi-os: the number that identifies the file in its volume.
+    /// Specific to windrost: the number that identifies the file in its volume.
     pub const IDENTITY_INFORMATION: u32 = 1000;
     pub const END_OF_FILE_INFORMATION: u32 = 20;
     /// Associates the file with a port: its handle and the key of the notifications.
@@ -1379,7 +1445,7 @@ pub mod file {
     /// How one end of a pipe reads and how it waits: two numbers.
     pub const PIPE_INFORMATION: u32 = 23;
     pub const PIPE_LOCAL_INFORMATION: u32 = 24;
-    /// Specific to mi-os: the processes of the client and of the server of a pipe. Zero if there is
+    /// Specific to windrost: the processes of the client and of the server of a pipe. Zero if there is
     /// no client.
     pub const PIPE_PROCESSES: u32 = 1001;
     /// Do not notify the port of what completes before the call returns.
@@ -1389,6 +1455,7 @@ pub mod file {
     pub const SIZE_INFORMATION: u32 = 3;
     pub const DEVICE_INFORMATION: u32 = 4;
     pub const ATTRIBUTE_INFORMATION: u32 = 5;
+    pub const FULL_SIZE_INFORMATION: u32 = 7;
 
     /// Special positions of `NtReadFile` and `NtWriteFile`.
     pub const AT_END: i64 = -1;
@@ -1525,6 +1592,20 @@ pub struct CompletionPacket {
     pub information: u64,
 }
 
+/// The beginning of `FILE_ALL_INFORMATION`: the name goes after it.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct AllInformation {
+    pub basic: FileBasicInformation,
+    pub standard: FileStandardInformation,
+    pub number: u64,
+    pub extended_attributes: u32,
+    pub access: u32,
+    pub position: u64,
+    pub mode: u32,
+    pub alignment: u32,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct FileBasicInformation {
@@ -1583,6 +1664,17 @@ impl FileRenameInformation {
 pub struct VolumeSizeInformation {
     pub total: i64,
     pub free: i64,
+    pub sectors_per_unit: u32,
+    pub sector_size: u32,
+}
+
+/// `FILE_FS_FULL_SIZE_INFORMATION`: the free space for whoever asks, and that of all.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct VolumeFullSizeInformation {
+    pub total: i64,
+    pub free: i64,
+    pub free_for_all: i64,
     pub sectors_per_unit: u32,
     pub sector_size: u32,
 }
@@ -1696,13 +1788,15 @@ pub mod system {
     pub const PAGE_FILE: u32 = 18;
     /// The path of a process's program, given its identifier: `ProcessImageName`.
     pub const PROCESS_IMAGE_NAME: u32 = 88;
-    // Specific to mi-os: how much the disk has worked and who owns each connection.
+    // Specific to windrost: how much the disk has worked and who owns each connection.
     pub const DISK: u32 = 1000;
     pub const CONNECTIONS: u32 = 1001;
 }
 
 /// The name Windows gives to the `C:` volume in kernel paths.
 pub const VOLUME_DEVICE: &str = r"\Device\HarddiskVolume1";
+/// That of the folders of other computers.
+pub const NETWORK_DEVICE: &str = r"\Device\Mup";
 
 /// Question and answer of `system::PROCESS_IMAGE_NAME`.
 #[repr(C)]
@@ -2196,7 +2290,7 @@ impl Peb {
     pub const PROCESSORS: u64 = 0xB8;
 }
 
-/// Request of `CREATE_USER_PROCESS`, specific to mi-os.
+/// Request of `CREATE_USER_PROCESS`, specific to windrost.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct NewProcess {
@@ -2246,7 +2340,7 @@ impl NewProcess {
     pub const PRIORITY: u32 = 8;
 }
 
-/// Console: operations of `CONSOLE_CONTROL`, specific to mi-os, and their data, which is that of
+/// Console: operations of `CONSOLE_CONTROL`, specific to windrost, and their data, which is that of
 /// Win32.
 pub mod console {
     /// Reads UTF-16 text: (destination, maximum, *`ReadControl`).
@@ -2430,6 +2524,8 @@ pub mod console {
         pub wakeup: u32,
         /// Result: units read.
         pub count: u32,
+        /// Result: the state of the keys, such as Shift, when one of those characters ended it.
+        pub state: u32,
     }
 
     #[repr(C)]

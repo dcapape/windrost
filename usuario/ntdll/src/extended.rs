@@ -273,7 +273,7 @@ pub unsafe extern "system" fn RtlVirtualUnwind2(
 
 // --- Entrances ---
 
-/// In mi-os it is the wait itself that makes the pending calls. This one makes the one that is at
+/// In windrost it is the wait itself that makes the pending calls. This one makes the one that is at
 /// the start of a context on the stack, as in Windows, and continues with it.
 #[unsafe(no_mangle)]
 #[unsafe(naked)]
@@ -295,7 +295,7 @@ pub unsafe extern "system" fn KiUserApcDispatcher() -> ! {
     )
 }
 
-/// The functions that the kernel asks `user32` for. In mi-os there are none, because its windows are
+/// The functions that the kernel asks `user32` for. In windrost there are none, because its windows are
 /// not in the kernel.
 #[unsafe(no_mangle)]
 #[unsafe(naked)]

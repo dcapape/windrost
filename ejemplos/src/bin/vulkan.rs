@@ -1,7 +1,7 @@
 //! One triangle with Vulkan. With `compare`, it draws it in memory and describes the result, which
-//! must be the same on Windows and on mi-os. With nothing, it spins it in a window.
+//! must be the same on Windows and on windrost. With nothing, it spins it in a window.
 //!
-//! The `vulkan-1.dll` of mi-os uses lavapipe, the part of Mesa that draws it with the CPU.
+//! The `vulkan-1.dll` of windrost uses lavapipe, the part of Mesa that draws it with the CPU.
 
 use ash::{Device, Entry, Instance, khr, vk};
 use std::error::Error;

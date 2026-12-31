@@ -1,4 +1,4 @@
-//! `kernel32.dll` of mi-os: the part of the Win32 API used by simple console programs. Everything
+//! `kernel32.dll` of windrost: the part of the Win32 API used by simple console programs. Everything
 //! relies on `ntdll.dll`.
 //!
 //! Functions ending in `A` interpret the text as UTF-8, which is also the code page declared by
@@ -34,6 +34,7 @@ mod dump;
 mod elevation;
 mod entries;
 mod environment;
+mod event_log;
 mod exception;
 mod fiber;
 mod file;
@@ -55,10 +56,12 @@ mod module;
 mod national;
 mod nations;
 mod native;
+mod net_folders;
 mod other;
 mod overlapped;
 mod pages;
 mod paths;
+mod permissions;
 mod pipe;
 mod pool;
 mod port;

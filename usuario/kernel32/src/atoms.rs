@@ -151,7 +151,7 @@ pub unsafe extern "system" fn GlobalFindAtomW(name: *const u16) -> u16 {
     }
 }
 
-/// Specific to mi-os, for `NtQueryInformationAtom`: how many times it has been added, or zero.
+/// Specific to windrost, for `NtQueryInformationAtom`: how many times it has been added, or zero.
 #[unsafe(no_mangle)]
 pub extern "system" fn MiOsGlobalAtomUses(atom: u16) -> u32 {
     let Some(at) = (atom as usize).checked_sub(FIRST) else {

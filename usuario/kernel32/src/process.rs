@@ -649,10 +649,6 @@ pub extern "system" fn SetThreadExecutionState(_state: u32) -> u32 {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn CompareObjectHandles(a: u64, b: u64) -> Bool {
-    const NOT_SAME_OBJECT: u32 = 1656;
-    // SAFETY: no pointer is passed to it.
-    match unsafe { NtCompareObjects(a, b) } {
-        Status::NOT_SAME_OBJECT => fail(NOT_SAME_OBJECT),
-        status => check(status),
-    }
+    // SAFETY: the kernel checks the handles.
+    check(unsafe { NtCompareObjects(a, b) })
 }

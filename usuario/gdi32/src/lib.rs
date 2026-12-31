@@ -1,4 +1,4 @@
-//! `gdi32.dll` of mi-os: draws on bitmaps in the program's memory. The contexts of a window use its
+//! `gdi32.dll` of windrost: draws on bitmaps in the program's memory. The contexts of a window use its
 //! own, and `present` passes it to the kernel.
 //!
 //! A pixel is `0xAARRGGBB`, as in the 32-bit bitmaps of Windows; a `COLORREF` has red and blue

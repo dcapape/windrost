@@ -1,0 +1,100 @@
+diff -urN --no-dereference -x '*.orig' -x '*.rej' -x target -x .cargo-ok -x .cargo_vcs_info.json a/src/cd.rs b/src/cd.rs
+--- a/src/cd.rs
++++ b/src/cd.rs
+@@ -80,7 +80,7 @@
+                 return error::unimp("cd -e");
+             }
+ 
+-            target_dir = context.shell.absolute_path(target_dir).canonicalize()?;
++            target_dir = brush_core::sys::fs::physical_path(&context.shell.absolute_path(target_dir))?;
+         }
+ 
+         context.shell.set_working_dir(&target_dir)?;
+diff -urN --no-dereference -x '*.orig' -x '*.rej' -x target -x .cargo-ok -x .cargo_vcs_info.json a/src/factory.rs b/src/factory.rs
+--- a/src/factory.rs
++++ b/src/factory.rs
+@@ -155,7 +155,7 @@
+         "jobs".into(),
+         builtins::Registration::of::<jobs::JobsCommand>(),
+     );
+-    #[cfg(all(feature = "builtin.kill", unix))]
++    #[cfg(all(feature = "builtin.kill", any(unix, windows)))]
+     m.insert(
+         "kill".into(),
+         builtins::Registration::of::<kill::KillCommand>(),
+diff -urN --no-dereference -x '*.orig' -x '*.rej' -x target -x .cargo-ok -x .cargo_vcs_info.json a/src/kill.rs b/src/kill.rs
+--- a/src/kill.rs
++++ b/src/kill.rs
+@@ -44,7 +44,7 @@
+         let mut signal_zero = false;
+ 
+         // Default signal is SIGKILL.
+-        let mut trap_signal = TrapSignal::Signal(nix::sys::signal::Signal::SIGKILL);
++        let mut trap_signal = TrapSignal::Signal(sys::signal::Signal::SIGKILL);
+ 
+         // Try parsing the signal name (if specified).
+         if let Some(signal_name) = &self.signal_name {
+@@ -144,8 +144,12 @@
+         } else {
+             let pid = brush_core::int_utils::parse(pid_or_job_spec.as_str(), 10)?;
+ 
+-            // It's a pid.
+-            if signal_zero {
++            // It's a pid, or the number of a background job.
++            if let Some(job) = context.shell.jobs_mut().running_by_number(pid) {
++                if !signal_zero {
++                    job.kill(trap_signal)?;
++                }
++            } else if signal_zero {
+                 sys::signal::check_signalable(pid)?;
+             } else {
+                 sys::signal::kill_process(pid, trap_signal)?;
+diff -urN --no-dereference -x '*.orig' -x '*.rej' -x target -x .cargo-ok -x .cargo_vcs_info.json a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -69,7 +69,7 @@
+ mod history;
+ #[cfg(feature = "builtin.jobs")]
+ mod jobs;
+-#[cfg(all(feature = "builtin.kill", unix))]
++#[cfg(all(feature = "builtin.kill", any(unix, windows)))]
+ mod kill;
+ #[cfg(feature = "builtin.let")]
+ mod let_;
+diff -urN --no-dereference -x '*.orig' -x '*.rej' -x target -x .cargo-ok -x .cargo_vcs_info.json a/src/pwd.rs b/src/pwd.rs
+--- a/src/pwd.rs
++++ b/src/pwd.rs
+@@ -37,7 +37,7 @@
+                 .do_not_resolve_symlinks_when_changing_dir;
+ 
+         if should_canonicalize {
+-            cwd = cwd.canonicalize()?.into();
++            cwd = brush_core::sys::fs::physical_path(&cwd)?.into();
+         }
+ 
+         writeln!(context.stdout(), "{}", cwd.to_string_lossy())?;
+diff -urN --no-dereference -x '*.orig' -x '*.rej' -x target -x .cargo-ok -x .cargo_vcs_info.json a/src/wait.rs b/src/wait.rs
+--- a/src/wait.rs
++++ b/src/wait.rs
+@@ -64,8 +64,19 @@
+                         result = ExecutionExitCode::GeneralError.into();
+                     }
+                 } else {
+-                    // It's a process ID.
+-                    return error::unimp("wait with process IDs");
++                    // It's the number of a background job.
++                    let number = brush_core::int_utils::parse(id.as_str(), 10)?;
++                    let code = context.shell.jobs_mut().wait_by_number(number).await?;
++                    result = if let Some(code) = code {
++                        code.into()
++                    } else {
++                        writeln!(
++                            context.stderr(),
++                            "{}: pid {id} is not a child of this shell",
++                            context.command_name,
++                        )?;
++                        ExecutionExitCode::NotFound.into()
++                    };
+                 }
+             }
+         } else {

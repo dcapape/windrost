@@ -1,6 +1,6 @@
 //! Opens the settings window, says how long it takes and what it shows, and checks that what is
 //! chosen in it changes the system: the time zone, the country and all the formats. Who types is
-//! `cargo xtask test settings`. It leaves things changed: only for mi-os.
+//! `cargo xtask test settings`. It leaves things changed: only for windrost.
 
 #![allow(non_snake_case)]
 
