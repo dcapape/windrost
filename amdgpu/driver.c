@@ -248,6 +248,8 @@ static int
 check_memory(void)
 {
 	struct vm_page *page, *several[64];
+	static char *pieces[4096];
+	int at_page = 0;
 	char *memory, *view;
 	dma_addr_t address;
 	int i;
@@ -256,6 +258,19 @@ check_memory(void)
 	CHECK(memory != NULL && memory[0] == 0 && memory[99] == 0);
 	memset(memory, 1, 100);
 	kfree(memory);
+
+	/* Of all sizes: the data of some of them starts at a page by chance. */
+	for (i = 0; i < nitems(pieces); i++) {
+		pieces[i] = kmalloc(i % 64 * 16 + 16, GFP_KERNEL);
+		CHECK(pieces[i] != NULL);
+		memset(pieces[i], i, i % 64 * 16 + 16);
+	}
+	for (i = 0; i < nitems(pieces); i++) {
+		CHECK(pieces[i][0] == (char)i);
+		at_page += ((vaddr_t)pieces[i] & PAGE_MASK) == 0;
+		kfree(pieces[i]);
+	}
+	CHECK(at_page > 0);
 
 	memory = vmalloc(300000);
 	CHECK(memory != NULL && ((vaddr_t)memory & PAGE_MASK) == 0);
@@ -338,7 +353,10 @@ static struct mutex pretend_lock = MUTEX_INITIALIZER(IPL_TTY);
 static atomic_t pretend_ran, pretend_freed;
 
 static const char *pretend_name(struct dma_fence *fence) { return "pretend"; }
+/* They are inside the jobs, which stay. */
+static void pretend_release(struct dma_fence *fence) {}
 static const struct dma_fence_ops pretend_fence = {
+	.release = pretend_release,
 	.get_driver_name = pretend_name,
 	.get_timeline_name = pretend_name,
 };

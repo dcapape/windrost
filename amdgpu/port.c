@@ -857,9 +857,10 @@ km_free(void *start, size_t size, const struct kmem_va_mode *kv, const struct km
 
 /*
  * Those of a page or more start at a page, as in OpenBSD: their size is in a page before them. In the
- * others it is in the sixteen bytes before.
+ * others it is in the sixteen bytes before, with a mark: their data may also happen to start at a page.
  */
 #define HEADER 16
+#define SMALL 0x6c6c616d73UL
 
 void *
 malloc(size_t size, int type, int flags)
@@ -875,7 +876,8 @@ malloc(size_t size, int type, int flags)
 	} else {
 		header = host->allocate(size + HEADER);
 		if (header != NULL) {
-			*header = size + HEADER;
+			header[0] = size + HEADER;
+			header[1] = SMALL;
 			return (char *)header + HEADER;
 		}
 	}
@@ -889,8 +891,11 @@ free(void *piece, int type, size_t unused)
 {
 	if (piece == NULL)
 		return;
-	if (((vaddr_t)piece & PAGE_MASK) == 0) {
+	if (((size_t *)piece)[-1] != SMALL) {
 		size_t *header = (size_t *)((char *)piece - PAGE_SIZE);
+
+		if (((vaddr_t)piece & PAGE_MASK) != 0)
+			panic("free: %p is not a piece (%lx %lx), from %p", piece, ((size_t *)piece)[-2], ((size_t *)piece)[-1], __builtin_return_address(0));
 		km_free(header, *header, &kv_any, &kp_zero);
 	} else {
 		size_t *header = (size_t *)((char *)piece - HEADER);
