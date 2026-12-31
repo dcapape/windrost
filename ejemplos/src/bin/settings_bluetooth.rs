@@ -7,7 +7,7 @@ mod window;
 
 use std::thread::sleep;
 use std::time::Duration;
-use window::{Result, after, controls, open, press, wait};
+use window::{Result, after, controls, open, press, title, wait};
 
 const DEVICES: &str = "Bluetooth";
 const ADD: &str = "Agregar dispositivo";
@@ -16,10 +16,6 @@ const PHONE: &str = "Móvil de prueba";
 const OLD_MOUSE: &str = "Ratón antiguo";
 const LOW_MOUSE: &str = "Ratón de bajo consumo";
 
-fn title() -> String {
-    controls().get(1).cloned().unwrap_or_default().1
-}
-
 /// What it says next to a device.
 fn state(device: &str) -> String {
     after(device, 1).1
@@ -27,7 +23,7 @@ fn state(device: &str) -> String {
 
 /// The control of the page that says that. The title may say the same.
 fn find(text: &str) -> usize {
-    let found = controls().into_iter().skip(2).find(|one| one.1 == text);
+    let found = controls().into_iter().skip(3).find(|one| one.1 == text);
     found.unwrap_or_default().0
 }
 

@@ -14,23 +14,24 @@ use std::ptr::null_mut;
 use std::thread::sleep;
 use std::time::Duration;
 use window::{
-    List, Result, after, choose, drag, is_checked, open, press, row_of, rows, wait, wide,
+    List, Result, after, choose, drag, is_checked, open, press, press_tile, tiles, wait, wide,
 };
 
 const DESKTOP: &str = r"C:\Windows\RustShell\rust-shell.exe";
 const PICTURES: &str = r"C:\Windows\Web\Wallpaper\Theme1\";
 
 const KIND: List = ("Tipo", 370);
-/// Its name is also what the list before it says, and its row is chosen apart.
-const PICTURE: List = ("Imagen", 371);
+const PICTURE: &str = "Imagen elegida";
 const FIT: List = ("Ajuste", 373);
-const COLOR: List = ("Color", 374);
+const COLOR: &str = "Color de fondo";
 const SYSTEM_MODE: List = ("Barra e Inicio", 380);
 const PROGRAMS_MODE: List = ("Aplicaciones", 381);
-const ACCENT: List = ("Color de énfasis", 382);
+const ACCENT: &str = "Color de énfasis";
 const ICON_SIZE: List = ("Tamaño", 390);
-const POINTER_COLOR: List = ("Color", 400);
-const THEME: List = ("Tema", 360);
+const POINTER_COLOR: &str = "Color";
+const THEME: &str = "Tema";
+/// The grids go after the name of what they have and what is chosen in them.
+const GRID: usize = 2;
 
 const THEMES: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 const DWM: &str = r"Software\Microsoft\Windows\DWM";
@@ -126,14 +127,14 @@ fn background() -> Result {
     println!("fondo: «{}» {}", wallpaper(), after(KIND.0, 1).1);
     choose(KIND, 0);
     says("imagen", || wallpaper() == format!("{PICTURES}Aurora.jpg"));
-    let is_there = (0..4).any(|row| {
-        const SELECT: u32 = 0x14E;
-        unsafe { SendMessageW(after(PICTURE.0, 2).0, SELECT, row, 0) };
-        after(PICTURE.0, 2).1 == "Flor"
+    // The last one is to look for others.
+    let count = tiles(PICTURE, GRID).max(1) as usize - 1;
+    let is_there = (0..count).any(|tile| {
+        press_tile(PICTURE, GRID, tile);
+        sleep(Duration::from_millis(1500));
+        after(PICTURE, 1).1 == "Flor"
     });
     println!("está: {is_there}");
-    // Only the notice that it has changed: the list already has it.
-    choose(PICTURE, 0);
     says("otra imagen", || {
         wallpaper() == format!("{PICTURES}Flor.jpg")
     });
@@ -141,7 +142,7 @@ fn background() -> Result {
     say("foto fondo.");
     choose(KIND, 1);
     says("color liso", || wallpaper().is_empty());
-    choose(COLOR, 6);
+    press_tile(COLOR, GRID, 6);
     // Of the palette of the page, as `0xBBGGRR`.
     says("verde", || unsafe { GetSysColor(1) } == 0x10_7C10);
     choose(KIND, 0);
@@ -161,13 +162,14 @@ fn colors() -> Result {
     says("aplicaciones oscuras", || {
         number(THEMES, "AppsUseLightTheme") == Some(0)
     });
-    let row = row_of(ACCENT.0, "Oro").ok_or("no está el oro")?;
-    choose(ACCENT, row);
-    says("oro", || accent() == 0xFF_B900);
+    press_tile(ACCENT, GRID, 7);
+    says("oro", || {
+        accent() == 0xFF_B900 && after(ACCENT, 1).1 == "Oro"
+    });
     press(after("Barras de título", 0).0);
     says("títulos", || number(DWM, "ColorPrevalence") == Some(1));
     say("foto colores.");
-    choose(ACCENT, 0);
+    press(after("Según la imagen de fondo", 0).0);
     says("según el fondo", || {
         ![0xFF_B900, 0x00_78D7].contains(&accent())
     });
@@ -202,8 +204,7 @@ fn pointers() -> Result {
     println!("puntero: {:?}", pointer());
     drag(after("Tamaño", 1).0, 15, 400);
     says("grande", || pointer().0 == 6);
-    let row = row_of(POINTER_COLOR.0, "Amarillo").ok_or("no está el amarillo")?;
-    choose(POINTER_COLOR, row);
+    press_tile(POINTER_COLOR, GRID, 2);
     sleep(Duration::from_secs(1));
     println!("amarillo: {:?}", pointer());
     say("foto puntero.");
@@ -214,12 +215,12 @@ fn pointers() -> Result {
 fn themes() -> Result {
     const SET_TEXT: u32 = 0xC;
     let mut page = open("ms-settings:themes", "Personalización")?;
-    let (own, before) = (rows(THEME.0), pointer());
+    let (own, before) = (tiles(THEME, GRID), pointer());
     let name = wide("De prueba");
     unsafe { SendMessageW(after("Nombre", 1).0, SET_TEXT, 0, name.as_ptr() as usize) };
     press(after("Guardar", 0).0);
-    says("guardado", || rows(THEME.0) == own + 1);
-    choose(THEME, 0);
+    says("guardado", || tiles(THEME, GRID) == own + 1);
+    press_tile(THEME, GRID, 0);
     says("el de siempre", || {
         wallpaper() != format!("{PICTURES}Flor.jpg")
             && pointer().0 == 1
@@ -227,7 +228,7 @@ fn themes() -> Result {
             && number(THEMES, "AppsUseLightTheme") == Some(1)
     });
     say("foto tema.");
-    choose(THEME, own as usize);
+    press_tile(THEME, GRID, own as usize);
     says("el guardado", || {
         wallpaper() == format!("{PICTURES}Flor.jpg")
             && pointer() == before
@@ -238,7 +239,7 @@ fn themes() -> Result {
     println!("archivo: {}", Path::new(&file).exists());
     press(after("Borrar el tema", 0).0);
     says("borrado", || {
-        !Path::new(&file).exists() && rows(THEME.0) == own
+        !Path::new(&file).exists() && tiles(THEME, GRID) == own
     });
     page.kill()?;
     file_pointer(Path::new(&file))
@@ -279,7 +280,7 @@ fn file_pointer(theme: &Path) -> Result {
     let theme = theme.with_file_name("Con puntero.theme");
     std::fs::write(&theme, text.join("\r\n"))?;
     let mut page = open("ms-settings:themes", "Personalización")?;
-    choose(THEME, rows(THEME.0) as usize - 1);
+    press_tile(THEME, GRID, tiles(THEME, GRID) as usize - 1);
     sleep(Duration::from_secs(2));
     page.kill()?;
     let mut page = open("puntero", "Puntero")?;

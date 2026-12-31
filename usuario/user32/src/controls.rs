@@ -332,6 +332,67 @@ fn covered(window: u64) -> Vec<Rect> {
         .collect()
 }
 
+/// Asks the window that contains a button whether it draws it, with `NM_CUSTOMDRAW`, as the buttons
+/// of the current common controls do. What it changes in the context does not stay.
+fn is_drawn_by_parent(
+    window: u64,
+    context: u64,
+    area: &Rect,
+    enabled: bool,
+    focused: bool,
+) -> bool {
+    /// `NMHDR`. It goes apart because it ends with a gap.
+    #[repr(C)]
+    struct Header {
+        window: u64,
+        id: u64,
+        code: i32,
+    }
+    /// `NMCUSTOMDRAW`.
+    #[repr(C)]
+    struct Custom {
+        header: Header,
+        stage: u32,
+        context: u64,
+        area: Rect,
+        item: u64,
+        state: u32,
+        data: u64,
+    }
+    const _: () = assert!(size_of::<Custom>() == 80);
+    const NOTIFY: u32 = 0x4E;
+    const CUSTOM_DRAW: i32 = -12;
+    const BEFORE: u32 = 1;
+    const SKIP: u64 = 4;
+    let states = [
+        (get(window, PRESSED) != 0, 0x1),
+        (!enabled, 0x4),
+        (focused, 0x10),
+    ];
+    let states = states.iter().filter(|(is_so, _)| *is_so);
+    let id = with(window, |window| window.id).unwrap_or(0) & 0xFFFF;
+    let mut custom = Custom {
+        header: Header {
+            window,
+            id,
+            code: CUSTOM_DRAW,
+        },
+        stage: BEFORE,
+        context,
+        area: *area,
+        item: 0,
+        state: states.fold(0, |all, (_, bit)| all | bit),
+        data: 0,
+    };
+    unsafe {
+        let saved = SaveDC(context);
+        let pointer = address(&mut custom);
+        let answer = send(notified(window), NOTIFY, id, pointer);
+        RestoreDC(context, saved);
+        answer & SKIP != 0
+    }
+}
+
 fn draw_button(window: u64, context: u64, area: &Rect) {
     use button_kind::*;
     let style = info(window).map_or(0, |info| info.style);
@@ -372,6 +433,9 @@ fn draw_button(window: u64, context: u64, area: &Rect) {
         graphics::fill(context, area, SEE_THROUGH);
     } else {
         unsafe { graphics::FillRect(context, area, brush) };
+        if is_drawn_by_parent(window, context, area, enabled, focused) {
+            return;
+        }
     }
     if !enabled {
         unsafe { SetTextColor(context, graphics::GetSysColor(graphics::GRAY_TEXT)) };

@@ -22,6 +22,16 @@ const ALL: [(u32, u32, &str); 11] = [
     (32649, cursor::HAND, "Hand"),
 ];
 
+/// How the kernel draws them.
+pub fn look() -> PointerLook {
+    let mut numbers = PointerLook::USUAL.numbers();
+    let asked = [address(&mut numbers), 0, 0, 0];
+    match request(operation::POINTER_LOOK, 0, asked) {
+        Ok(_) => PointerLook::from_numbers(numbers),
+        Err(_) => PointerLook::USUAL,
+    }
+}
+
 /// `(size, fill, line)`: see `PointerLook`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn MiosGetPointerLook(look: *mut [u32; LOOK]) -> Bool {

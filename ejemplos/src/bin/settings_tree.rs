@@ -37,7 +37,7 @@ const PAGES: [(&str, &str); 30] = [
     ("Luz nocturna", "Horario"),
     ("Tono", "Tono de pantalla"),
     ("Personalización", "Tema"),
-    ("Fondo", "Ajuste"),
+    ("Fondo", "Color de fondo"),
     ("Colores", "Color de énfasis"),
     ("Escritorio", "Ordenar por"),
     ("Inicio", "Contenido en reproducción"),
@@ -141,7 +141,8 @@ fn window() -> Option<usize> {
     }
 }
 
-/// What its controls say, in order: the tree, the title and those of the page.
+/// What its controls say, in order: the box to search, the tree, the title and those of the
+/// page.
 fn texts(window: usize) -> Vec<String> {
     const GET_TEXT: u32 = 0xD;
     let mut all = Vec::new();
@@ -197,17 +198,27 @@ fn rows(window: usize) -> (Option<usize>, Vec<usize>) {
     (all.iter().position(|&row| row == wanted), open)
 }
 
+/// How many rows the tree has, with those that are hidden.
+fn count(window: usize) -> isize {
+    const COUNT: u32 = 0x1105;
+    // SAFETY: the name ends in a null, and only numbers are sent.
+    unsafe {
+        let tree = FindWindowExW(window, 0, wide("SysTreeView32").as_ptr(), null());
+        SendMessageW(tree, COUNT, 0, 0)
+    }
+}
+
 /// The row, the title, the pages whose controls are there and the rows that are open.
 type State = (Option<usize>, String, Vec<usize>, Vec<usize>);
 
 fn state(window: usize) -> State {
     let all = texts(window);
     let mut pages = Vec::new();
-    for text in all.iter().skip(2) {
+    for text in all.iter().skip(3) {
         pages.extend(PAGES.iter().position(|(_, name)| name == text));
     }
     let (chosen, open) = rows(window);
-    let title = all.get(1).cloned().unwrap_or_default();
+    let title = all.get(2).cloned().unwrap_or_default();
     (chosen, title, pages, open)
 }
 
@@ -301,9 +312,18 @@ fn main() {
     }
     println!("árbol: {} pasos, {failures} fallos", STEPS.len());
 
+    // What is written leaves only the pages that have it, and Enter opens the first one.
+    const COLORS: usize = 17;
+    let title = |name| state(open).1 == name;
+    println!("escribe énfasis.");
+    let is_found = wait(SHORT, || title(PAGES[COLORS].0));
+    println!("buscado: {is_found} {}", count(open));
+    println!("borra lo escrito.");
+    println!("todas: {}", wait(SHORT, || is(COLORS) && count(open) == 30));
+
     // From each row to each of the others, going there and back.
     let (mut jumps, mut slowest) = (0, Duration::ZERO);
-    let mut at = STEPS[STEPS.len() - 1].1;
+    let mut at = COLORS;
     for first in 0..PAGES.len() {
         // On a busy computer they take long: what is written says that it has not hung.
         println!("desde {}", PAGES[first].0);

@@ -13,6 +13,7 @@ use crate::window;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::mouse::PointerLook;
+use comun::pointer;
 use comun::window::{DisplayMode, Rect, cursor};
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
@@ -296,70 +297,6 @@ pub fn compose(
     canvas.show(&area);
 }
 
-const CURSOR_SIZE: i32 = 16;
-
-/// Pointer shapes: `#` is the border, `.` the fill. The first line has the column and row of the
-/// hot spot.
-#[rustfmt::skip]
-static SHAPES: [((i32, i32), [&str; CURSOR_SIZE as usize]); cursor::LAST as usize] = [
-    ((0, 0), [
-        "#", "##", "#.#", "#..#", "#...#", "#....#", "#.....#", "#......#", "#.......#",
-        "#........#", "#.....#####", "#..#..#", "#.# #..#", "##  #..#", "#    #..#", "     ###",
-    ]),
-    ((4, 8), [
-        "#### ####", "#...#...#", "####.####", "   #.#", "   #.#", "   #.#", "   #.#", "   #.#",
-        "   #.#", "   #.#", "   #.#", "   #.#", "   #.#", "####.####", "#...#...#", "#### ####",
-    ]),
-    ((6, 8), [
-        "#############", "#...........#", "#############", " #.........#", " #.#.#.#.#.#", "  #.#.#.#.#",
-        "   #.#.#.#", "    #.#.#", "    #...#", "   #..#..#", "  #...#...#", " #...#.#...#",
-        " #..#.#.#..#", "#############", "#...........#", "#############",
-    ]),
-    ((7, 7), [
-        "      ###", "      #.#", "      #.#", "      #.#", "      #.#", "      #.#", "#######.#######",
-        "#.............#", "#######.#######", "      #.#", "      #.#", "      #.#", "      #.#",
-        "      #.#", "      ###", "",
-    ]),
-    ((5, 0), [
-        "     ##", "    #..#", "    #..#", "    #..#", "    #..###", "    #..#..###", "    #..#..#..#",
-        " ## #..#..#..#", "#..##........#", "#...#........#", " #...........#", "  #..........#",
-        "  #.........#", "   #........#", "    #......#", "    ########",
-    ]),
-    ((7, 7), [
-        "       #", "      #.#", "     #...#", "    #.....#", "   ####.####", "      #.#", "      #.#",
-        "      #.#", "      #.#", "      #.#", "   ####.####", "    #.....#", "     #...#", "      #.#",
-        "       #", "",
-    ]),
-    ((7, 7), [
-        "", "", "", "    #     #", "   ##     ##", "  #.#     #.#", " #..#######..#", "#.............#",
-        " #..#######..#", "  #.#     #.#", "   ##     ##", "    #     #", "", "", "", "",
-    ]),
-    ((7, 7), [
-        "########", "#.....#", "#....#", "#.....#", "#......#", "#.#.....#", "## #.....#", "#   #.....#   #",
-        "     #.....# ##", "      #.....#.#", "       #......#", "        #.....#", "         #....#",
-        "        #.....#", "       ########", "",
-    ]),
-    ((7, 7), [
-        "       ########", "        #.....#", "         #....#", "        #.....#", "       #......#",
-        "      #.....#.#", "     #.....# ##", "#   #.....#   #", "## #.....#", "#.#.....#", "#......#",
-        "#.....#", "#....#", "#.....#", "########", "",
-    ]),
-    ((7, 7), [
-        "       #", "      #.#", "     #...#", "    #######", "   #  #.#  #", "  ##  #.#  ##", " #.####.####.#",
-        "#.............#", " #.####.####.#", "  ##  #.#  ##", "   #  #.#  #", "    #######", "     #...#",
-        "      #.#", "       #", "",
-    ]),
-    ((7, 7), [
-        "    #######", "  ##.......##", " #....###....#", " #..##   #...#", "#..#    #.....#", "#..#   #...#..#",
-        "#.#   #...# #.#", "#.#  #...#  #.#", "#.# #...#   #.#", "#..#...#   #..#", "#.....#    #..#",
-        " #...#   ##..#", " #....###....#", "  ##.......##", "    #######", "",
-    ]),
-];
-
-fn shape(shape: u32) -> Option<&'static ((i32, i32), [&'static str; CURSOR_SIZE as usize])> {
-    SHAPES.get((shape as usize).wrapping_sub(1))
-}
-
 /// How the pointer looks.
 #[derive(PartialEq)]
 pub enum Pointer {
@@ -384,10 +321,10 @@ impl Pointer {
     pub fn area(&self, x: i32, y: i32) -> Rect {
         match self {
             Self::Hidden => Rect::default(),
-            Self::Shape(kind, look) => match shape(*kind) {
+            Self::Shape(kind, look) => match pointer::shape(*kind) {
                 Some(((left, top), _)) => {
                     let size = look.size as i32;
-                    let side = CURSOR_SIZE * size;
+                    let side = pointer::SIDE * size;
                     // The middle of the point that marks the place.
                     let at = |start| start * size + size / 2;
                     Rect::sized(x - at(left), y - at(top), side, side)
@@ -451,43 +388,15 @@ pub fn over_with_alpha(over: u32, under: u32, alpha: u32) -> u32 {
     part(16) | part(8) | part(0)
 }
 
-/// What there is at a point of a shape that has been enlarged. Each of its points is a square of
-/// `size` pixels, and the corners of the squares are cut where two of the same meet diagonally: that
-/// way the slanted lines have no steps.
-fn enlarged(rows: &[&str], (x, y): (i32, i32), size: i32) -> u8 {
-    let dot = |column: i32, row: i32| -> u8 {
-        let line = usize::try_from(row).ok().and_then(|row| rows.get(row));
-        let dot = line.and_then(|line| line.as_bytes().get(usize::try_from(column).ok()?));
-        dot.copied().unwrap_or(b' ')
-    };
-    let (column, row) = (x / size, y / size);
-    let own = dot(column, row);
-    // How far it is from the nearest corner, and which one it is.
-    let from_side = |at: i32| match 2 * at + 1 < size {
-        true => (at, -1),
-        false => (size - 1 - at, 1),
-    };
-    let ((across, side), (down, end)) = (from_side(x % size), from_side(y % size));
-    if 2 * (across + down + 1) > size {
-        return own;
-    }
-    let (beside, above) = (dot(column + side, row), dot(column, row + end));
-    let (other_side, other_end) = (dot(column - side, row), dot(column, row - end));
-    match beside == above && beside != other_side && above != other_end {
-        true => beside,
-        false => own,
-    }
-}
-
 fn draw_cursor(canvas: &mut Canvas, area: &Rect, kind: u32, look: &PointerLook, at: Rect) {
-    let Some((_, rows)) = shape(kind) else {
+    let Some((_, rows)) = pointer::shape(kind) else {
         return;
     };
     let shown = at.intersect(area);
     for row in shown.top..shown.bottom {
         for column in shown.left..shown.right {
             let place = (column - at.left, row - at.top);
-            let color = match enlarged(rows, place, look.size as i32) {
+            let color = match pointer::enlarged(rows, place, look.size as i32) {
                 b'#' => look.line,
                 b'.' => look.fill,
                 _ => continue,
