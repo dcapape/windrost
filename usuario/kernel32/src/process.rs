@@ -10,6 +10,7 @@ use alloc::vec::Vec;
 use comun::nt::{
     self, CURRENT_PROCESS, NewProcess, ProcessBasicInformation, Status, UnicodeString, integrity,
 };
+use comun::user::Lock;
 use core::ptr;
 use core::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 
@@ -654,10 +655,49 @@ pub unsafe extern "system" fn SetThreadErrorMode(mode: u32, old: *mut u32) -> Bo
     TRUE
 }
 
-/// The machine does not sleep. Returns the previous state, which is the normal one.
+/// What each thread needs, while it is not the usual.
+static NEEDS: Lock<Vec<(u32, u32)>> = Lock::new(Vec::new());
+const CONTINUOUS: u32 = 0x8000_0000;
+
+/// Asks for the machine or the screen to stay on, which here they always do. Returns what the thread
+/// had asked for before, or zero if it makes no sense.
 #[unsafe(no_mangle)]
-pub extern "system" fn SetThreadExecutionState(_state: u32) -> u32 {
-    0x8000_0000
+pub extern "system" fn SetThreadExecutionState(state: u32) -> u32 {
+    const SYSTEM: u32 = 1;
+    const DISPLAY: u32 = 2;
+    const USER: u32 = 4;
+    const AWAY: u32 = 0x40;
+    let is_known = state & !(CONTINUOUS | SYSTEM | DISPLAY | USER | AWAY) == 0;
+    // Being away is only for as long as it is said.
+    if state == 0 || !is_known || state & AWAY != 0 && state & CONTINUOUS == 0 {
+        return 0;
+    }
+    let thread = crate::thread::GetCurrentThreadId();
+    let mut needs = NEEDS.lock();
+    let at = needs.iter().position(|&(owner, _)| owner == thread);
+    let before = at.map_or(CONTINUOUS, |at| needs[at].1);
+    // Without that flag, it is only for a moment.
+    if state & CONTINUOUS != 0 {
+        if let Some(at) = at {
+            needs.swap_remove(at);
+        }
+        if state != CONTINUOUS {
+            needs.push((thread, state));
+        }
+    }
+    before
+}
+
+/// What a thread had asked for ends with it.
+pub fn forget_needs(thread: u32) {
+    NEEDS.lock().retain(|&(owner, _)| owner != thread);
+}
+
+/// Everything that is being asked for.
+pub fn needs() -> u32 {
+    let all = NEEDS.lock();
+    all.iter()
+        .fold(0, |all, &(_, state)| all | state & !CONTINUOUS)
 }
 
 #[unsafe(no_mangle)]

@@ -408,6 +408,19 @@ pub extern "system" fn RtlGetSystemTimePrecise() -> i64 {
     time
 }
 
+/// Here `powrprof.dll` is in `kernel32`, which knows all of it.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn NtPowerInformation(
+    level: u32,
+    input: u64,
+    input_size: u32,
+    target: u64,
+    size: u32,
+) -> Status {
+    let ask = kernel32!("CallNtPowerInformation" as fn(u32, u64, u32, u64, u32) -> u32);
+    Status(unsafe { ask(level, input, input_size, target, size) })
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtSetThreadExecutionState(new: u32, old: *mut u32) -> Status {
     let before = unsafe { kernel32!("SetThreadExecutionState" as fn(u32) -> u32)(new) };

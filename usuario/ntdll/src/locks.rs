@@ -44,6 +44,19 @@ pub unsafe extern "system" fn RtlInitializeResource(resource: *mut Resource) {
     unsafe { resource.write(new) };
 }
 
+/// For whoever is debugging the program.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RtlDumpResource(resource: *const Resource) {
+    unsafe {
+        let active = (*resource).active.load(Relaxed);
+        let owner = (*resource).owner.load(Relaxed);
+        let text = alloc::format!(
+            "Resource {resource:p}: NumberOfActive {active}, ExclusiveOwnerThread {owner:x}\n\0"
+        );
+        crate::debug::write(text.as_bytes());
+    }
+}
+
 /// Nothing outside of it has to be freed.
 #[unsafe(no_mangle)]
 pub extern "system" fn RtlDeleteResource(_resource: *mut Resource) {}

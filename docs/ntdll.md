@@ -31,9 +31,6 @@ Each `Nt` function also has its `Zw` name, which is the same function and is not
 | Functions | What really happens |
 |---|---|
 | `NtFlushInstructionCache` | Nothing is needed: x64 processors see the changes in the code |
-| `NtSetTimerResolution`, `NtQueryTimerResolution` | The resolution is always the same, and that is what they return |
-| `NtSetThreadExecutionState` | It does not keep the computer awake |
-| `RtlZombifyActivationContext` | The context stays as it was |
 | `RtlSetCurrentTransaction` | There are no transactions: nothing is part of one |
 | `TpSetPoolMinThreads` | The threads are created when they are needed |
 | `WinSqmStartSession`, `WinSqmEndSession`, `WinSqmIncrementDWORD`, `WinSqmSetIfMaxDWORD`, `WinSqmSetDWORD`, `WinSqmIsOptedIn` | Usage data for Microsoft: it is not collected |
@@ -112,10 +109,8 @@ windrost only runs 64-bit programs.
     `RtlSubscribeWnfStateChangeNotification`, `RtlUnsubscribeWnfStateChangeNotification`.
   - Traces and measurements: `NtTraceControl`, `NtTraceEvent`, `NtSetIntervalProfile`,
     `RtlRaiseCustomSystemEventTrigger`.
-  - The language tables of Windows, which are not in files here: `NtGetNlsSectionPtr`,
-    `NtInitializeNlsFiles`, `RtlGetLocaleFileMappingAddress`.
-  - `NtPowerInformation`, `NtRaiseHardError`,
-    `NtConvertBetweenAuxiliaryCounterAndPerformanceCounter`.
+  - The language tables of Windows, which are not in files here: `NtInitializeNlsFiles`, `RtlGetLocaleFileMappingAddress`.
+  - `NtConvertBetweenAuxiliaryCounterAndPerformanceCounter`.
 - The variables of the firmware. Not implemented: `NtQuerySystemEnvironmentValue`,
   `NtQuerySystemEnvironmentValueEx`.
 - Name not found: `NtQueryLicenseValue`. Not found: `NtApphelpCacheControl` (the compatibility
@@ -144,7 +139,7 @@ Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumeratePrope
 |---|---|
 | `CsrAllocateCapturePointer`, `CsrClientMaxMessage`, `CsrClientSendMessage`, `CsrpProcessCallbackRequest` | There is no `csrss` to send messages to |
 | `RtlIsEcCode`, `RtlOpenCrossProcessEmulatorWorkConnection`, `RtlWow64PopAllCrossProcessWorkFromWorkList`, `RtlWow64PopCrossProcessWorkFromFreeList`, `RtlWow64PushCrossProcessWorkOntoFreeList`, `RtlWow64PushCrossProcessWorkOntoWorkList`, `RtlWow64RequestCrossProcessHeavyFlush`, `RtlWow64GetSharedInfoProcess` | No other processor is imitated |
-| `RtlDebugPrintTimes`, `RtlDumpResource`, `DbgPrompt` | There is no debugger |
+| `RtlDebugPrintTimes`, `DbgPrompt` | There is no debugger |
 | `RtlFreeActivationContextStack`, `RtlFreeThreadActivationContextStack`, `RtlResetRtlTranslations`, `RtlSetUnicodeCallouts`, `LdrSetDllManifestProber` | They return nothing, and here they have nothing to do |
 | `RtlGetCurrentTransaction` | There are no transactions |
 | `EtwGetTraceEnableLevel` | Nobody listens to the traces |
@@ -184,6 +179,13 @@ Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumeratePrope
   and security do not travel in their attributes, and `NtAlpcConnectPort` always has to wait for the
   answer (`ALPC_MSGFLG_SYNC_REQUEST`). `NtAlpcQueryInformation` only knows the basic class. What Microsoft
   does not document of them has not been compared with Windows.
+- **`NtPowerInformation`** knows the processors, the battery, what the machine can do and what is asked of
+  it. The computer never sleeps, so `NtSetThreadExecutionState` only keeps what each thread asks for.
+- **The resolution of the timers** is always one millisecond: `NtSetTimerResolution` does not change it.
+- **`NtRaiseHardError`** shows the message and waits for the answer, but does not stop the computer
+  (`OptionShutdownSystem`).
+- **`NtGetNlsSectionPtr`** gives the tables of the code pages and of capital letters, which are made when
+  they are asked for. Those for sorting and normalizing are not described anywhere.
 - **Mailslots** (`NtCreateMailslotFile`) only take messages of this computer: neither `\\*\mailslot` nor
   another computer.
 - **Several heaps**: `RtlCreateHeap` ignores the routine that asks for more memory. `RtlWalkHeap` does

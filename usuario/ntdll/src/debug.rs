@@ -75,14 +75,23 @@ unsafe fn print(
     }
     let mut text = unsafe { compose(prefix, format, arguments) };
     text.push(0);
+    write(&text);
+    Status::SUCCESS
+}
+
+/// Something that ends in a zero, for whoever debugs this program.
+pub fn write(text: &[u8]) {
+    if !is_being_debugged() {
+        return;
+    }
     let mut record = ExceptionRecord {
         code: MESSAGE,
         ..ExceptionRecord::default()
     };
     record.parameter_count = 2;
     record.parameters[..2].copy_from_slice(&[text.len() as u64, text.as_ptr() as u64]);
+    // SAFETY: the text is valid while the exception is handled.
     unsafe { RtlRaiseException(&mut record) };
-    Status::SUCCESS
 }
 
 #[unsafe(no_mangle)]

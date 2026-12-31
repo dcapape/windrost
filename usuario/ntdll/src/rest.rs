@@ -1487,7 +1487,7 @@ nothing! {
     CsrAllocateCapturePointer CsrClientMaxMessage CsrClientSendMessage CsrpProcessCallbackRequest
 
     // They return nothing and here they have nothing to do.
-    LdrSetDllManifestProber RtlDebugPrintTimes RtlDumpResource
+    LdrSetDllManifestProber RtlDebugPrintTimes
     RtlFreeActivationContextStack RtlFreeThreadActivationContextStack RtlResetRtlTranslations
     RtlSetUnicodeCallouts
 }
@@ -1506,8 +1506,8 @@ answers! {
         CsrIdentifyAlertableThread CsrNewThread CsrSetPriorityClass
         LdrInitShimEngineDynamic LdrSetAppCompatDllRedirectionCallback
         NtConvertBetweenAuxiliaryCounterAndPerformanceCounter
-        NtGetNlsSectionPtr NtInitializeNlsFiles RtlGetLocaleFileMappingAddress
-        NtMapUserPhysicalPagesScatter NtRaiseHardError
+        NtInitializeNlsFiles RtlGetLocaleFileMappingAddress
+        NtMapUserPhysicalPagesScatter
         NtSetIntervalProfile NtTraceControl NtTraceEvent
         // The one of before `NtCreateUserProcess`.
         NtCreateProcessEx

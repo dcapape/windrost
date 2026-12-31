@@ -390,6 +390,8 @@ mod hives;
 mod memory;
 #[path = "nativas/names.rs"]
 mod names;
+#[path = "nativas/odds.rs"]
+mod odds;
 #[path = "nativas/ports.rs"]
 mod ports;
 #[path = "nativas/rights.rs"]
@@ -3160,7 +3162,7 @@ extern "system" fn inicio() -> ! {
         }
     }
     say!("{count} funciones");
-    let tests: [(&str, fn()); 46] = [
+    let tests: [(&str, fn()); 50] = [
         ("mapas de bits", bitmaps),
         ("textos", texts),
         ("fechas", dates),
@@ -3201,6 +3203,10 @@ extern "system" fn inicio() -> ! {
         ("cerrojos", memory::locks),
         ("buzones", slots::all),
         ("puertos", ports::lpc),
+        ("energía", odds::power),
+        ("tablas de letras", odds::tables),
+        ("contextos de activación", odds::contexts),
+        ("avisos de error", odds::hard_errors),
         ("puertos ALPC", ports::alpc),
         ("copias para csrss", ports::captures),
         ("otros hilos", debugger::threads),

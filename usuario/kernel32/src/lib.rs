@@ -157,9 +157,14 @@ comun::runtime!();
 #[unsafe(no_mangle)]
 pub extern "system" fn inicio_kernel32(_module: u64, reason: u32, _reserved: u64) -> Bool {
     const PROCESS_ATTACH: u32 = 1;
-    if reason == PROCESS_ATTACH {
-        console::start();
-        environment::start();
+    const THREAD_DETACH: u32 = 3;
+    match reason {
+        PROCESS_ATTACH => {
+            console::start();
+            environment::start();
+        }
+        THREAD_DETACH => process::forget_needs(thread::GetCurrentThreadId()),
+        _ => {}
     }
     TRUE
 }

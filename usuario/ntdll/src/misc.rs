@@ -7,6 +7,7 @@ use crate::syscalls::{NtClose, NtDriverControl, NtOpenFile, NtQueryInformationFi
 use comun::nt::{
     Context, FileBasicInformation, IoStatus, ObjectAttributes, Status, UnicodeString, file,
 };
+use core::sync::atomic::{AtomicU32, Ordering};
 
 // --- The version ---
 
@@ -215,7 +216,7 @@ answers! {
     // What only a Windows with 32-bit programs has.
     Status(0xC000_0002) => { RtlWow64EnableFsRedirection RtlWow64EnableFsRedirectionEx }
     Status::NOT_SUPPORTED => {
-        NtCreateTransaction NtCommitTransaction NtRollbackTransaction NtPowerInformation
+        NtCreateTransaction NtCommitTransaction NtRollbackTransaction
         NtQueryWnfStateData NtUpdateWnfStateData
         RtlSubscribeWnfStateChangeNotification
         RtlUnsubscribeWnfStateChangeNotification
@@ -266,8 +267,12 @@ pub extern "system" fn WinSqmIsOptedIn() -> u32 {
 
 // --- The clock ---
 
-/// How often a timer can fire, in units of 100 ns. Here it is fixed.
+/// How often a timer can fire, in units of 100 ns. It is always the best that Windows gives with this
+/// function called, so asking for it changes nothing.
 const RESOLUTION: u32 = 10_000;
+
+/// How many times it has been asked for and not given back.
+static ASKED: AtomicU32 = AtomicU32::new(0);
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtQueryTimerResolution(
@@ -282,11 +287,20 @@ pub unsafe extern "system" fn NtQueryTimerResolution(
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtSetTimerResolution(
     _wanted: u32,
-    _set: u8,
+    set: u8,
     current: *mut u32,
 ) -> Status {
+    const NOT_SET: Status = Status(0xC000_0245);
     unsafe { *current = RESOLUTION };
-    Status::SUCCESS
+    if set != 0 {
+        ASKED.fetch_add(1, Ordering::Relaxed);
+        return Status::SUCCESS;
+    }
+    let less = |count: u32| count.checked_sub(1);
+    match ASKED.fetch_update(Ordering::Relaxed, Ordering::Relaxed, less) {
+        Ok(_) => Status::SUCCESS,
+        Err(_) => NOT_SET,
+    }
 }
 
 // --- Process locks ---

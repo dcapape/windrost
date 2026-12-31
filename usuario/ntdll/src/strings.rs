@@ -31,7 +31,7 @@ pub fn upper(unit: u16) -> u16 {
     }
 }
 
-fn lower(unit: u16) -> u16 {
+pub fn lower(unit: u16) -> u16 {
     let mut lower = match char::from_u32(unit as u32) {
         Some(c) => c.to_lowercase(),
         None => return unit,

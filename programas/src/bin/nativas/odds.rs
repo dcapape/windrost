@@ -1,0 +1,242 @@
+//! Power, the tables of letters, activation contexts and errors that someone has to see.
+
+use super::*;
+use core::ptr;
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn SetThreadExecutionState(state: u32) -> u32;
+    fn CreateThread(s: u64, stack: usize, f: u64, a: u64, flags: u32, id: *mut u32) -> u64;
+    fn WaitForSingleObject(handle: u64, ms: u32) -> u32;
+    fn GetExitCodeThread(thread: u64, code: *mut u32) -> i32;
+    fn Sleep(ms: u32);
+    fn SetErrorMode(mode: u32) -> u32;
+    fn CreateActCtxW(request: *const [u64; 7]) -> u64;
+    fn ZombifyActCtx(handle: u64) -> i32;
+    fn ActivateActCtx(handle: u64, cookie: *mut u64) -> i32;
+    fn DeactivateActCtx(flags: u32, cookie: u64) -> i32;
+    fn ReleaseActCtx(handle: u64);
+}
+
+fn wait(thread: u64) -> u32 {
+    let mut code = 0;
+    // SAFETY: the handle is that of a thread of ours.
+    unsafe {
+        check!(WaitForSingleObject(thread, 10_000), 0);
+        GetExitCodeThread(thread, &mut code);
+        CloseHandle(thread);
+    }
+    code
+}
+
+fn run(function: unsafe extern "system" fn(u64) -> u32) -> u64 {
+    // SAFETY: the function is one of ours.
+    unsafe { CreateThread(0, 0, function as *const () as u64, 0, 0, ptr::null_mut()) }
+}
+
+const CONTINUOUS: u32 = 0x8000_0000;
+
+fn asked() -> u32 {
+    let mut state = u32::MAX;
+    check!(number!(NtPowerInformation, 16, 0, 0, at(&mut state), 4), 0);
+    state
+}
+
+unsafe extern "system" fn keep_on(_: u64) -> u32 {
+    // SAFETY: it has no requirements.
+    let before = unsafe { SetThreadExecutionState(CONTINUOUS | 1) };
+    check!(asked(), 3);
+    before
+}
+
+pub fn power() {
+    let mut old = 0_u32;
+    let place = at(&mut old);
+    check!(number!(NtSetThreadExecutionState, CONTINUOUS | 2, place), 0);
+    check!((old, asked()), (CONTINUOUS, 2));
+    // Only for a moment.
+    check!(number!(NtSetThreadExecutionState, 1, place), 0);
+    check!((old, asked()), (CONTINUOUS | 2, 2));
+    // What another thread asks for ends with it.
+    check!(wait(run(keep_on)), CONTINUOUS);
+    check!(asked(), 2);
+    check!(number!(NtSetThreadExecutionState, CONTINUOUS, place), 0);
+    check!((old, asked()), (CONTINUOUS | 2, 0));
+    check!(
+        number!(NtSetThreadExecutionState, 0x100, place),
+        0xC000_000D
+    );
+
+    let mut battery = [0xFF_u8; 32];
+    let target = at(&mut battery);
+    check!(
+        number!(NtPowerInformation, 5, 0, 0, target, 31),
+        0xC000_0023
+    );
+    check!(number!(NtPowerInformation, 5, 0, 0, target, 32), 0);
+    check!(battery[..3], [1, 0, 0]);
+
+    let mut current = 0_u32;
+    let place = at(&mut current);
+    check!(number!(NtSetTimerResolution, 5000, 0, place), 0xC000_0245);
+    check!(number!(NtSetTimerResolution, 5000, 1, place), 0);
+    check!(number!(NtSetTimerResolution, 5000, 0, place), 0);
+    check!(current, 10_000);
+}
+
+fn section(kind: u32, page: u32) -> u64 {
+    let (mut base, mut size) = (0_u64, 0_u64);
+    let (to, size_at) = (at(&mut base), at(&mut size));
+    check!(number!(NtGetNlsSectionPtr, kind, page, 0, to, size_at), 0);
+    check!(base != 0 && size >= 0x1000, true);
+    base
+}
+
+pub fn tables() {
+    /// The text of each page, and how it is written in it.
+    const TEXTS: [(u32, &str, &[u8]); 3] = [
+        (1252, "año €", b"a\xF1o \x80"),
+        (850, "año", b"a\xA4o"),
+        (932, "aあ漢", b"a\x82\xA0\x8A\xBF"),
+    ];
+    for (page, text, bytes) in TEXTS {
+        let file = section(11, page);
+        let mut table = [0_u64; 8];
+        call!(RtlInitCodePageTable, file, at(&mut table));
+        let mut units = [0_u16; 8];
+        let (mut written, place) = (0_u32, at(&mut units));
+        let (count, from) = (at(&mut written), bytes.as_ptr() as u64);
+        let info = at(&mut table);
+        let status = number!(
+            RtlCustomCPToUnicodeN,
+            info,
+            place,
+            16,
+            count,
+            from,
+            bytes.len()
+        );
+        check!(status, 0);
+        let mut wanted = [0_u16; 8];
+        let length = wide(&mut wanted, text).length;
+        check!((written, units), (length as u32, wanted));
+        let mut back = [0_u8; 8];
+        let target = at(&mut back);
+        let status = number!(RtlUnicodeToCustomCPN, info, target, 8, count, place, length);
+        check!((status, &back[..written as usize]), (0, bytes));
+        check!(number!(NtUnmapViewOfSection, u64::MAX, file), 0);
+    }
+    let file = section(10, 0) as *const u16;
+    // SAFETY: each number says where the next one is.
+    let change = |table: usize, unit: u16| unsafe {
+        let start = file.add(table);
+        let list = *start.add((unit >> 8) as usize) as usize;
+        let group = *start.add(list + (unit >> 4 & 15) as usize) as usize;
+        unit.wrapping_add(*start.add(group + (unit & 15) as usize))
+    };
+    // SAFETY: it says where the second one is.
+    let second = unsafe { *file.add(1) } as usize + 2;
+    let unit = |letter: char| letter as u16;
+    check!(change(2, unit('ñ')), unit('Ñ'));
+    check!(change(2, unit('Ω')), unit('Ω'));
+    check!(change(second, unit('Ω')), unit('ω'));
+    check!(change(second, unit('Z')), unit('z'));
+    let (mut base, mut size) = (0_u64, 0_u64);
+    let (to, size) = (at(&mut base), at(&mut size));
+    check!(
+        number!(NtGetNlsSectionPtr, 11, 12345, 0, to, size),
+        0xC000_0034
+    );
+}
+
+pub fn contexts() {
+    let mut units = [0; 60];
+    wide(&mut units, r"C:\Pruebas\nativas.exe");
+    let request = [56, units.as_ptr() as u64, 0, 0, 0, 0, 0];
+    let mut cookie = 0;
+    // SAFETY: the pointers are valid during each call.
+    unsafe {
+        let context = CreateActCtxW(&request);
+        check!(context != u64::MAX, true);
+        check!(ActivateActCtx(context, &mut cookie), 1);
+        check!(DeactivateActCtx(0, cookie), 1);
+        check!(ZombifyActCtx(context), 1);
+        check!(ActivateActCtx(context, &mut cookie), 0);
+        ReleaseActCtx(context);
+    }
+}
+
+fn from_user32(name: &core::ffi::CStr) -> u64 {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LoadLibraryW(name: *const u16) -> u64;
+        fn GetProcAddress(module: u64, name: *const u8) -> u64;
+    }
+    let mut units = [0; 20];
+    wide(&mut units, "user32.dll");
+    // SAFETY: the names end in a zero.
+    unsafe { GetProcAddress(LoadLibraryW(units.as_ptr()), name.as_ptr().cast()) }
+}
+
+const TITLE: &str = "Aviso de prueba";
+
+unsafe extern "system" fn ask(_: u64) -> u32 {
+    const NOTIFICATION: u32 = 0x5000_0018;
+    const YES_NO: u64 = 4;
+    let (mut text, mut title) = ([0; 40], [0; 40]);
+    let (mut text, mut title) = (wide(&mut text, "¿Sigo?"), wide(&mut title, TITLE));
+    let mut parameters = [at(&mut text), at(&mut title), YES_NO];
+    let mut chosen = 0_u32;
+    let (list, to) = (at(&mut parameters), at(&mut chosen));
+    check!(
+        number!(NtRaiseHardError, NOTIFICATION, 3, 3, list, 1, to),
+        0
+    );
+    chosen
+}
+
+pub fn hard_errors() {
+    const FILE_CORRUPT: u32 = 0xC000_0102;
+    let mut chosen = 9_u32;
+    let to = at(&mut chosen);
+    // SAFETY: it has no requirements.
+    let before = unsafe { SetErrorMode(1) };
+    check!(number!(NtRaiseHardError, FILE_CORRUPT, 0, 0, 0, 1, to), 0);
+    check!(chosen, 0);
+    // SAFETY: likewise.
+    unsafe { SetErrorMode(before) };
+    check!(
+        number!(NtRaiseHardError, FILE_CORRUPT, 0, 0, 0, 9, to),
+        0xC000_000D
+    );
+
+    type Find = unsafe extern "system" fn(u64, *const u16) -> u64;
+    type Post = unsafe extern "system" fn(u64, u32, u64, u64) -> i32;
+    let (find, post) = (from_user32(c"FindWindowW"), from_user32(c"PostMessageW"));
+    if find == 0 || post == 0 {
+        say!("sin user32.dll: no se prueba la ventana");
+        return;
+    }
+    let thread = run(ask);
+    let mut title = [0; 40];
+    wide(&mut title, TITLE);
+    let mut window = 0;
+    for _ in 0..100 {
+        // SAFETY: it is that function, and the title ends in a zero.
+        window = unsafe { core::mem::transmute::<u64, Find>(find)(0, title.as_ptr()) };
+        if window != 0 {
+            break;
+        }
+        // SAFETY: it has no requirements.
+        unsafe { Sleep(50) };
+    }
+    check!(window != 0, true);
+    if window == 0 {
+        return;
+    }
+    const COMMAND: u32 = 0x111;
+    const YES: u64 = 6;
+    // SAFETY: it is that function.
+    unsafe { core::mem::transmute::<u64, Post>(post)(window, COMMAND, YES, 0) };
+    check!(wait(thread), 8);
+}
