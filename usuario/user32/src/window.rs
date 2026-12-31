@@ -11,6 +11,7 @@ use crate::{Bool, FALSE, Procedure, TRUE, frame, mdi, menu, notice, paint};
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use comun::nt::Status;
 use comun::user::{Guard, Lock};
 use core::ptr::{null, null_mut};
 use core::sync::atomic::{AtomicI32, Ordering::Relaxed};
@@ -347,7 +348,13 @@ pub unsafe extern "system" fn CreateWindowExW(
     // Here the place is relative to the screen, also in a child one.
     let origin = info(parent).map_or((0, 0), |parent| (parent.client.left, parent.client.top));
     let client = client_for(window, &frame.offset(origin.0, origin.1), None);
-    move_to(window, &frame, &client);
+    if !move_to(window, &frame, &client) {
+        let error = unsafe { GetLastError() };
+        send(window, wm::NC_DESTROY, 0, 0);
+        discard(window);
+        set_error(error);
+        return 0;
+    }
     if send(window, wm::CREATE, 0, create) as i32 == -1 {
         DestroyWindow(window);
         return 0;
@@ -630,22 +637,31 @@ fn client_for(window: u64, frame: &Rect, position: Option<(&mut Position, Rect, 
     client.offset(-frame.left, -frame.top)
 }
 
-/// Takes the new place to the kernel and prepares where to draw.
-fn move_to(window: u64, frame: &Rect, client: &Rect) {
-    paint::resize(window, (frame.width(), frame.height()), client);
+/// Takes the new place to the kernel and prepares where to draw. If there is no memory for that
+/// size, nothing changes and it says so.
+fn move_to(window: u64, frame: &Rect, client: &Rect) -> bool {
+    const NOT_ENOUGH_MEMORY: u32 = 8;
+    let size = (frame.width(), frame.height());
+    let Some(new) = paint::prepare(window, size) else {
+        set_error(NOT_ENOUGH_MEMORY);
+        return false;
+    };
     let placement = Placement {
         frame: *frame,
         client: *client,
         flags: Placement::BOUNDS,
         ..Placement::default()
     };
-    let _ = request(
-        operation::PLACE,
-        window,
-        [&raw const placement as u64, 0, 0, 0],
-    );
+    let asked = [&raw const placement as u64, 0, 0, 0];
+    if request(operation::PLACE, window, asked) == Err(Status::NO_MEMORY) {
+        paint::give_up(window, new);
+        set_error(NOT_ENOUGH_MEMORY);
+        return false;
+    }
+    paint::resize(window, new, size, client);
     let margin = info(window).map_or(0, |info| frame::margin(info.style));
     let _ = request(operation::SET_MARGIN, window, [margin as u64, 0, 0, 0]);
+    true
 }
 
 pub fn set_styles(window: u64, style: u32, ex_style: u32) {
@@ -728,7 +744,9 @@ pub extern "system" fn SetWindowPos(
     let hiding = flags & swp::HIDE != 0 && before.style & style::VISIBLE != 0;
     let reframed = client != old_client || flags & swp::FRAME_CHANGED != 0;
     if resized || moved || reframed {
-        move_to(window, &frame, &client);
+        if !move_to(window, &frame, &client) {
+            return FALSE;
+        }
         if before.style & (style::MINIMIZED | ws::MAXIMIZED) == 0 {
             with(window, |window| window.normal = frame);
         }

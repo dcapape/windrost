@@ -161,7 +161,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 180] = [
+const PROGRAMS: [(&str, &str); 181] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -244,6 +244,7 @@ const PROGRAMS: [(&str, &str); 180] = [
     ("teclado.exe", TESTS),
     ("dibujo.exe", TESTS),
     ("ventanas.exe", TESTS),
+    ("huge_window.exe", TESTS),
     ("letras.exe", TESTS),
     ("directwrite.exe", TESTS),
     ("direct2d.exe", TESTS),
@@ -820,8 +821,8 @@ const RUN_MEMORY_MEGABYTES: u32 = 2048;
 /// With 512 even arke works, a file explorer that draws with Direct3D, but at
 /// startup the whole image has to fit.
 const MEMORY_MEGABYTES: u32 = 1024;
-/// In the tests, so several machines fit at once.
-const TEST_MEMORY_MEGABYTES: u32 = 320;
+/// In the tests, so several machines fit at once. The whole image has to fit, with room to spare.
+const TEST_MEMORY_MEGABYTES: u32 = 512;
 /// The ones that draw with the Mesa DLLs, which are twice: in the ISO and in the program.
 const DRAWING_MEMORY_MEGABYTES: u32 = 512;
 /// The UEFI ones: the firmware keeps a part, and Limine needs room for the whole image.
@@ -2114,7 +2115,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 161] = [
+const SCENARIOS: [Scenario; 162] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -3405,6 +3406,23 @@ const SCENARIOS: [Scenario; 161] = [
             "destruida",
             "fin: 0",
             "[código de salida: 0x0]",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: "huge-window",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\huge_window.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "huge windows end: true, error 8",
+            "still usable: true",
+            "resized or untouched: true",
+            "too large to resize: true, error 8",
+            "still usable: true",
+            "a program after it: true",
             PROGRAMS_DONE,
         ],
     },
