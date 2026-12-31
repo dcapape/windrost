@@ -733,7 +733,7 @@ The [README](../README.md#application-compatibility) has the summary of results.
 - The kernel loads 64-bit `.sys` files: a service of kind `kernel` or `filesys`, with `sc create name type= kernel`,
   `CreateService` or `NtLoadDriver`. Those with `boot`, `system` or `auto` start are loaded when windrost starts,
   before the other services.
-- They have some 330 functions of `ntoskrnl.exe`, those that Microsoft documents for a driver that is only software:
+- They have some 420 functions of `ntoskrnl.exe`, those that Microsoft documents for a driver that is only software:
   devices and requests, also in layers, cancellation, events and the other waits, timers, DPC, threads, memory, files, the
   registry, texts and exceptions. The programs use them with `CreateFile`, `ReadFile`, `WriteFile` and
   `DeviceIoControl`, also asynchronously.
