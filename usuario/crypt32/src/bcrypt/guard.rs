@@ -346,7 +346,7 @@ fn ask(client: &Client, saved: &Saved, place: &Place, wanted: Use, each_time: bo
         Use::Decrypt => "Abrirá con ella lo que está cifrado para ti.",
         Use::Agree => "Acordará con ella una clave con otra persona u otro equipo.",
         Use::Export => {
-            "Tendrá una copia, y mi-os ya no podrá protegerla: hazlo solo si lo has pedido tú."
+            "Tendrá una copia, y windrost ya no podrá protegerla: hazlo solo si lo has pedido tú."
         }
         Use::Remove => "Lo que esté cifrado para ella no se podrá volver a abrir.",
     };
@@ -400,7 +400,7 @@ fn trust(client: &Client, certificate: &[u8], is_new: bool) -> Done {
         true => choose(
             &alloc::format!("«{program}» quiere que confíes en esta entidad de certificación"),
             &alloc::format!(
-                "{who}\n\nmi-os no puede comprobar que sea de quien dice. Si la añades, se dará por \
+                "{who}\n\nwindrost no puede comprobar que sea de quien dice. Si la añades, se dará por \
                  bueno cualquier programa o servidor que ella certifique. Hazlo solo si la \
                  esperabas y su huella es la que te han dado."
             ),

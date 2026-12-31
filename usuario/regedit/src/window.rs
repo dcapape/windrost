@@ -5,7 +5,7 @@ use crate::list::{self, List};
 use crate::native::*;
 use crate::search::{Found, Search};
 use crate::tree::{self, Tree};
-use crate::{CLASS, TITLE, icons, system_error};
+use crate::{CLASS, TITLE, icons, permissions, system_error};
 use ordenes::authors::describe;
 use ordenes::registry::{self, Answer, Authors, Key, Path, READ, WRITE, units, wide};
 use std::cell::{Cell, OnceCell, RefCell};
@@ -24,6 +24,7 @@ mod id {
     pub const FIND_NEXT: u16 = 1016;
     pub const REFRESH: u16 = 1017;
     pub const ABOUT: u16 = 1018;
+    pub const PERMISSIONS: u16 = 1019;
     pub const NEW_KEY: u16 = 1020;
     /// Plus the type.
     pub const NEW_VALUE: u16 = 1100;
@@ -72,6 +73,8 @@ const MENU: &[Entry] = &[
             Line,
             Menu("&Nuevo", NEW),
             Line,
+            Command("&Permisos…", id::PERMISSIONS),
+            Line,
             Command("&Eliminar\tSupr", id::DELETE),
             Command("&Cambiar nombre\tF2", id::RENAME),
             Line,
@@ -93,6 +96,8 @@ const KEY_MENU: &[Entry] = &[
     Command("&Cambiar nombre", id::RENAME),
     Line,
     Command("E&xportar…", id::EXPORT),
+    Command("&Permisos…", id::PERMISSIONS),
+    Line,
     Command("C&opiar nombre de clave", id::COPY_NAME),
 ];
 
@@ -618,10 +623,18 @@ impl App {
                 self.show_key(&chosen);
             }
             id::ABOUT => self.window.inform(
-                "Editor del Registro de mi-os\r\n\r\nAdemás de cambiar el registro, enseña qué \
+                "Editor del Registro de windrost\r\n\r\nAdemás de cambiar el registro, enseña qué \
                  programa y qué usuario crearon cada clave y cada valor, quién los cambió por \
                  última vez, y cuándo.",
             ),
+            id::PERMISSIONS => {
+                let path = self.path.borrow().clone();
+                if let Some(path) = path {
+                    permissions::open(self.window, &path);
+                    // It may no longer let itself be read, or do it again.
+                    self.show_key(&self.list.chosen_names());
+                }
+            }
             id::NEW_KEY => self.new_key(),
             kind if (id::NEW_VALUE..id::NEW_VALUE + 12).contains(&kind) => {
                 self.new_value((kind - id::NEW_VALUE).into());

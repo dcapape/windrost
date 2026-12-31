@@ -1,5 +1,5 @@
 //! What `user32` and `gdi32` ask of the kernel. On Windows it is the `win32k.sys` part, which is
-//! not documented: the operations are specific to mi-os.
+//! not documented: the operations are specific to windrost.
 
 /// Windows `RECT`. The right and bottom edges are excluded.
 #[repr(C)]

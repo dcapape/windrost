@@ -1,5 +1,5 @@
 //! How what it has to open is recorded at the end of a copy of `lanzador.exe`. It is also used by
-//! `xtask`, for the Windows names, and by `shell32.dll`, for its icons. Windows and mi-os ignore
+//! `xtask`, for the Windows names, and by `shell32.dll`, for its icons. Windows and windrost ignore
 //! whatever comes after an executable.
 
 use alloc::string::{String, ToString};
@@ -16,6 +16,11 @@ pub const COREUTILS: &str = "arch b2sum base32 base64 basename basenc cat cksum 
     seq sha1sum sha224sum sha256sum sha384sum sha512sum shred shuf sleep sort split \
     stdbuf sum sync tac tail tee test timeout touch tr true truncate tsort tty uname \
     unexpand uniq unlink uptime vdir wc whoami yes";
+
+/// The ones `unix.exe` contains, which is ours.
+#[allow(dead_code)]
+pub const OUR_UNIX: &str = "awk bunzip2 bzcat bzip2 column cygpath dos2unix envsubst file gawk getopt \
+    gunzip gzip iconv less patch ps tput unix2dos unxz unzip which xxd xz xzcat zcat";
 
 pub struct Target {
     /// Full path of the program.

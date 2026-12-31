@@ -1,5 +1,5 @@
 //! `authz`: what a user could do with something, without being that user. As in `AccessCheck`,
-//! mi-os does not enforce permissions: anyone can do whatever they ask for.
+//! windrost does not enforce permissions: anyone can do whatever they ask for.
 
 use crate::memory::{LocalAlloc, LocalFree};
 use crate::{Bool, FALSE, TRUE, error, fail};

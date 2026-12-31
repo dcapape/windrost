@@ -1,4 +1,4 @@
-//! `ntdll.dll` of mi-os: the boundary between the programs and the kernel. It contains the system
+//! `ntdll.dll` of windrost: the boundary between the programs and the kernel. It contains the system
 //! calls, the DLL loader, the process heap, the synchronization between threads and the exception
 //! dispatch.
 

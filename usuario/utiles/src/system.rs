@@ -121,7 +121,7 @@ fn collect() -> Vec<(&'static str, Vec<String>)> {
     let (major, minor, build) = ordenes::version();
     let mut all = vec![
         ("Host Name", vec![host]),
-        ("OS Name", vec!["mi-os".to_owned()]),
+        ("OS Name", vec!["windrost".to_owned()]),
         (
             "OS Version",
             vec![format!(
@@ -171,7 +171,7 @@ fn collect() -> Vec<(&'static str, Vec<String>)> {
         ),
         ("Virtual Memory: In Use", vec![megabytes(used)]),
     ];
-    // Only mi-os tells this.
+    // Only windrost tells this.
     if let Ok(Some(card)) = ordenes::network::information() {
         let mut lines = vec!["1 NIC(s) Installed.".to_owned()];
         lines.push(format!("[01]: {}", ordenes::network::name(&card)));

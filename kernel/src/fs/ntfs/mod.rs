@@ -100,7 +100,7 @@ pub struct Volume {
     clusters: u32,
     record_size: usize,
     serial: u32,
-    /// It is of mi-os: it can be changed.
+    /// It is of windrost: it can be changed.
     own: bool,
     /// Where the MFT is, how many records it has and where its copy starts.
     mft: Arc<Vec<Run>>,
@@ -1540,6 +1540,47 @@ impl Volume {
         let file = self.file_of(entry)?;
         let names = file.names().filter(|name| name[NAME_SPACE] != DOS);
         Ok(names.count().max(1) as u32)
+    }
+
+    /// The paths of a file that has several names, without the drive. Empty if it only has one.
+    pub fn paths(&mut self, entry: &Entry) -> Result<Vec<String>> {
+        let file = self.file_of(entry)?;
+        let names = file.names().filter(|name| name[NAME_SPACE] != DOS);
+        let names: Vec<Vec<u8>> = names.map(<[u8]>::to_vec).collect();
+        if names.len() < 2 {
+            return Ok(Vec::new());
+        }
+        names.iter().map(|name| self.path_of(name)).collect()
+    }
+
+    /// The path of a name, going up from its folder.
+    fn path_of(&mut self, name: &[u8]) -> Result<String> {
+        /// More than fit in the longest path.
+        const MAX_DEPTH: usize = 1 << 14;
+        let mut parts = alloc::vec![index::text(name)];
+        let mut folder = number_of(u64_at(name, 0));
+        while folder != ROOT {
+            if parts.len() > MAX_DEPTH {
+                return Err(Status::FILE_CORRUPT);
+            }
+            let file = self.load(folder)?;
+            let own = corrupt(file.names().find(|name| name[NAME_SPACE] != DOS))?;
+            parts.push(index::text(own));
+            folder = number_of(u64_at(own, 0));
+        }
+        let mut path = String::new();
+        for part in parts.iter().rev() {
+            path.push('\\');
+            path += part;
+        }
+        Ok(path)
+    }
+
+    pub fn make_room(&mut self) -> Result {
+        if self.journal.is_filling() {
+            self.flush()?;
+        }
+        Ok(())
     }
 
     pub fn update(&mut self, entry: &Entry) -> Result {

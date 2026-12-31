@@ -1,4 +1,4 @@
-//! Test of the font pack and of `fontview.exe`. Only on mi-os: it installs a font in the system.
+//! Test of the font pack and of `fontview.exe`. Only on windrost: it installs a font in the system.
 //!
 //! It asks for the fonts of the pack with GDI, DirectWrite and GDI+, puts another one and removes it,
 //! and opens the viewer for `cargo xtask test` to go through its pages.

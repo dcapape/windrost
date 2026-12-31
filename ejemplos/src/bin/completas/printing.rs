@@ -1,4 +1,4 @@
-//! Printing: the only printer of mi-os saves to PDF. `run` checks it without asking anything, and
+//! Printing: the only printer of windrost saves to PDF. `run` checks it without asking anything, and
 //! `dialogs` shows the two dialog boxes and prints what the user chooses.
 
 use crate::own::check;
@@ -224,7 +224,7 @@ unsafe fn list() {
             &mut needed,
         ));
         let texts = [1, 3, 4].map(|at| read(data[at] as *const u16));
-        let expected = [PRINTER, "PORTPROMPT:", "mi-os PDF"].map(String::from);
+        let expected = [PRINTER, "PORTPROMPT:", "windrost PDF"].map(String::from);
         check("sus datos", (ok, texts), (Ok(()), expected));
         // The settings also travel there.
         check("sus ajustes", read(data[7] as *const u16), PRINTER.into());

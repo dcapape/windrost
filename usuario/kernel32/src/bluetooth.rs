@@ -973,7 +973,7 @@ pub unsafe extern "system" fn BluetoothSendAuthenticationResponseEx(
     }))
 }
 
-// What only mi-os has: on Windows, only its own settings can do these things.
+// What only windrost has: on Windows, only its own settings can do these things.
 
 /// Whether there is a radio: 0, and otherwise how it is, plus one (see `comun::nt::bluetooth`).
 #[unsafe(no_mangle)]

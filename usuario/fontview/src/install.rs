@@ -77,7 +77,7 @@ impl Outcome {
     }
 }
 
-/// Whether the file, by its name, is one of those that mi-os puts in the folder. What it has put is
+/// Whether the file, by its name, is one of those that windrost puts in the folder. What it has put is
 /// in a list; without it, nothing is known to be of the user.
 pub fn is_of_the_system(name: &str) -> bool {
     const INSTALLED: &str = r"C:\Windows\System32\config\files.txt";

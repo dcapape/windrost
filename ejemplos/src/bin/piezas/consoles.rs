@@ -314,7 +314,7 @@ pub fn run() {
     }
     check("lectura interrumpida", thread.join().unwrap(), Some(995));
 
-    // The same, with another mi-os program run the ordinary way.
+    // The same, with another windrost program run the ordinary way.
     let answer = Command::new("ver").output();
     check("sin consola virtual", answer.is_ok(), true);
 }

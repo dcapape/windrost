@@ -64,7 +64,7 @@ impl Service {
 
 fn main() {
     let Some(disk) = Disk::open() else {
-        eprintln!("Esto solo funciona en mi-os.");
+        eprintln!("Esto solo funciona en windrost.");
         process::exit(1);
     };
     let service: &Service = Box::leak(Box::new(Service {

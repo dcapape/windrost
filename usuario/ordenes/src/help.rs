@@ -1,4 +1,4 @@
-//! The help of each command: `help`, `help dir` and `dir /?`. Only what mi-os does is there.
+//! The help of each command: `help`, `help dir` and `dir /?`. Only what windrost does is there.
 
 use crate::{Result, failure, say};
 

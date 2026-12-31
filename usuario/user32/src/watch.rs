@@ -1,5 +1,5 @@
 //! The notifications a program requests about the computer: that it is suspended, that the power
-//! changes or that something is plugged in. mi-os does none of that, so they are registered and
+//! changes or that something is plugged in. windrost does none of that, so they are registered and
 //! none arrives. There is no pointer other than the mouse either.
 
 use crate::native::set_error;

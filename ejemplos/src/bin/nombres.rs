@@ -1,4 +1,4 @@
-//! Test of the Windows commands that are programs in mi-os (`copy`, `del`, `tasklist`…). On Windows
+//! Test of the Windows commands that are programs in windrost (`copy`, `del`, `tasklist`…). On Windows
 //! the real `cmd` performs them: the result must be the same.
 
 use std::os::windows::process::CommandExt;

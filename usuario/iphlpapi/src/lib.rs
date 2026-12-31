@@ -1,4 +1,4 @@
-//! `iphlpapi.dll` of mi-os: which network cards there are and how they are configured. There is at
+//! `iphlpapi.dll` of windrost: which network cards there are and how they are configured. There is at
 //! most one, besides the one that every machine has for itself (`127.0.0.1`).
 
 #![no_std]

@@ -1,17 +1,21 @@
-//! The Windows commands that are not a separate program (`dir`, `copy`, `cls`…) or that mi-os names
+//! The Windows commands that are not a separate program (`dir`, `copy`, `cls`…) or that windrost names
 //! differently, and some of its own, such as `autoria`. They are used by `ordenes.exe` and
 //! `cmd.exe`.
 //!
 //! They accept the Windows options (`/s`, `/q`) and end with the same codes.
 
+pub mod accounts;
 pub mod authors;
+pub mod descriptor;
 pub mod elevation;
+pub mod events;
 mod files;
 pub mod firewall;
 pub mod folders;
 pub mod help;
 pub mod language;
 pub mod line;
+pub mod manager;
 pub mod manifest;
 pub mod network;
 pub mod pages;
@@ -20,7 +24,9 @@ pub mod regfile;
 pub mod registry;
 mod runas;
 pub mod secret;
+pub mod services;
 mod sudo;
+pub mod tasks;
 pub mod winget;
 pub mod wlan;
 pub mod words;
@@ -162,7 +168,10 @@ fn open(name: &str, apps: &[(&str, &str)], arguments: &[String]) -> Result<u8> {
         }
     }
     let app = apps[0].0;
-    Err(format!("en mi-os, {name} abre {app}, que no está instalada: gestor install {app}").into())
+    Err(
+        format!("en windrost, {name} abre {app}, que no está instalada: gestor install {app}")
+            .into(),
+    )
 }
 
 /// Runs a command and returns its code.
@@ -198,7 +207,7 @@ pub fn run(order: &str, arguments: &[String]) -> Result<u8> {
                 order,
                 &[
                     ("taskman", "taskman"),
-                    // The one that comes with mi-os, which is not in `PATH`.
+                    // The one that comes with windrost, which is not in `PATH`.
                     ("taskman", r"C:\Windows\Taskman\taskman.exe"),
                     ("bottom", "btm"),
                 ],
@@ -210,7 +219,7 @@ pub fn run(order: &str, arguments: &[String]) -> Result<u8> {
             let (major, minor, build) = processes::version();
             let own = env!("CARGO_PKG_VERSION");
             say!("");
-            say!("mi-os {own} [Versión {major}.{minor}.{build}]");
+            say!("windrost {own} [Versión {major}.{minor}.{build}]");
         }
         "where" => files::find(arguments)?,
         _ => return Err(format!("«{order}» no es una orden de ordenes.exe").into()),

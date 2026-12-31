@@ -1,7 +1,7 @@
 //! Changing the settings of the network: with `netsh`, which is what the settings window uses, and
 //! the proxy with `wininet`. It says what does not go as expected and ends with an error. It leaves
 //! everything automatic. With `internet`, it goes to a real server through its own proxy. It only
-//! runs on mi-os.
+//! runs on windrost.
 
 mod card;
 mod proxy;

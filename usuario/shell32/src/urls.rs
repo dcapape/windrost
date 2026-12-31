@@ -24,7 +24,7 @@ fn ends_in_dots(path: &[u16]) -> bool {
 }
 
 /// Writes `%XX` in place of what cannot go in an address. What is not ASCII goes in UTF-8, which is
-/// the mi-os code page.
+/// the windrost code page.
 pub fn from_path(path: &[u16]) -> String {
     const BLANK: u16 = b' ' as u16;
     let start = path.iter().position(|&c| c > BLANK).unwrap_or(path.len());

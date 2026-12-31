@@ -1,5 +1,5 @@
 //! The `Schannel` protocol: TLS for programs that do not bring their own. Only on the caller's
-//! side, which is what mi-os can do on the network.
+//! side, which is what windrost can do on the network.
 
 use crate::tls::{Channel, Options, State};
 use crate::{allocate, status, trust};

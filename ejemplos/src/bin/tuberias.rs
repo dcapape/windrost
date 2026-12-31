@@ -1,6 +1,6 @@
 //! Named pipes: bytes and messages, several instances, limits, errors and half-done closes, always
 //! with calls that wait. The overlapped ones are in `tuberias_asincronas.rs`. It must give the same
-//! on Windows and on mi-os.
+//! on Windows and on windrost.
 
 use std::process::{Command, Stdio};
 use std::time::Duration;

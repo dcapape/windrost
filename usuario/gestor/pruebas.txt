@@ -1,4 +1,4 @@
-# Cómo se prueba cada app del catálogo dentro de mi-os, para `cargo xtask apps`.
+# Cómo se prueba cada app del catálogo dentro de windrost, para `cargo xtask apps`.
 #
 # identificador | órdenes, separadas por « ;; » | texto que debe dar la última
 #
@@ -111,7 +111,7 @@ rustyard-escritorio | gestor info coreutils ;; orden C:\Windows\RustShell\rust-s
   tras rust-shell.exe | <esperar 8000><win><esperar 1500><foto inicio-anclados>rustyard<esperar 1500><intro><esperar 9000><foto rustyard-abierto>
 playforge | gestor info playforge ;; orden "C:\Users\usuario\AppData\Local\rustyard\apps\playforge\PlayForge.exe" "C:\Users\usuario\Music\Prueba de sonido.wav" | pantalla
   tras Prueba de sonido.wav | <esperar 9000><foto playforge-instalado>
-# Lo trae mi-os, y Rustyard lo quita y lo vuelve a poner como a los suyos.
+# Lo trae windrost, y Rustyard lo quita y lo vuelve a poner como a los suyos.
 rustyard-playforge | orden C:\Windows\Unix\rustyard.exe list --json => playforge ;; orden C:\Windows\Unix\rustyard.exe uninstall playforge --yes => PlayForge ;; orden C:\Windows\System32\cmd.exe /c if not exist "C:\Users\usuario\AppData\Local\rustyard\apps\playforge" echo quitado => quitado ;; orden C:\Windows\Unix\rustyard.exe install playforge --yes => PlayForge ;; orden C:\Windows\System32\cmd.exe /c dir /b "C:\Users\usuario\AppData\Local\rustyard\apps\playforge" | libmpv-2.dll
 # Cada programa sale una sola vez.
 inicio-escritorio | gestor info coreutils ;; orden C:\Windows\RustShell\rust-shell.exe | pantalla

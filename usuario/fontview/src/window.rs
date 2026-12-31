@@ -843,10 +843,10 @@ impl App {
                 }
             }
             id::ABOUT => self.window.inform(either!(
-                "Fuentes, de mi-os\r\n\r\nCada muestra se dibuja con el contorno que hay en el \
+                "Fuentes, de windrost\r\n\r\nCada muestra se dibuja con el contorno que hay en el \
                  archivo de la fuente: si le falta una letra, se ve que falta. Los demás \
                  programas la toman de otra.",
-                "Fonts, from mi-os\r\n\r\nEach sample is drawn with the outline that is in the \
+                "Fonts, from windrost\r\n\r\nEach sample is drawn with the outline that is in the \
                  file of the font: if a letter is missing, it is seen to be missing. The other \
                  programs take it from another font."
             )),

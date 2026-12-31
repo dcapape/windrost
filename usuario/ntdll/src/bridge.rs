@@ -1,4 +1,4 @@
-//! What on Windows is here and in mi-os is done by `kernel32`: permissions, the registry and
+//! What on Windows is here and in windrost is done by `kernel32`: permissions, the registry and
 //! events. It is looked up when called, and its Win32 error is changed to an `NTSTATUS`.
 
 use crate::path::units;
@@ -297,7 +297,7 @@ pub unsafe extern "system" fn NtOpenThreadTokenEx(
     unsafe { NtOpenThreadToken(thread, access, own, token) }
 }
 
-/// Those of any object are the same.
+/// Only files and registry keys have their own: those of any other object are the same.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtQuerySecurityObject(
     object: u64,
@@ -311,8 +311,13 @@ pub unsafe extern "system" fn NtQuerySecurityObject(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn NtSetSecurityObject(_object: u64, _what: u32, _descriptor: u64) -> Status {
-    Status::NOT_SUPPORTED
+pub unsafe extern "system" fn NtSetSecurityObject(
+    object: u64,
+    parts: u32,
+    descriptor: u64,
+) -> Status {
+    let set = kernel32!("SetKernelObjectSecurity" as fn(u64, u32, u64) -> i32);
+    as_status(|| unsafe { set(object, parts, descriptor) })
 }
 
 #[unsafe(no_mangle)]
@@ -466,6 +471,8 @@ pub unsafe extern "system" fn NtCreateKey(
             "RegCreateKeyExW"
                 as fn(u64, *const u16, u32, u64, u32, u32, u64, *mut u64, *mut u32) -> u32
         );
+        // `SECURITY_ATTRIBUTES`, with the descriptor for the new one.
+        let security = [24, (*attributes).security_descriptor, 0];
         status_of(create(
             root,
             path.as_ptr(),
@@ -473,7 +480,7 @@ pub unsafe extern "system" fn NtCreateKey(
             0,
             options,
             access,
-            0,
+            security.as_ptr() as u64,
             key,
             result,
         ))

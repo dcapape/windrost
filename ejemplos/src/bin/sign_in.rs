@@ -82,7 +82,7 @@ impl Side {
                     None,
                 )?;
             } else {
-                // Everything in the user, as some programs give it. The page of mi-os is UTF-8.
+                // Everything in the user, as some programs give it. The page of windrost is UTF-8.
                 let mut user = format!("{DOMAIN}\\{USER}").into_bytes();
                 let mut password = password.as_bytes().to_vec();
                 let identity = SEC_WINNT_AUTH_IDENTITY_W {

@@ -1,5 +1,5 @@
 //! Completion ports and waits with `RegisterWaitForSingleObject`, which many Rust programs use
-//! underneath. It must give the same on Windows and on mi-os.
+//! underneath. It must give the same on Windows and on windrost.
 
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;

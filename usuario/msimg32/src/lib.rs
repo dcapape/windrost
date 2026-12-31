@@ -1,4 +1,4 @@
-//! `msimg32.dll` of mi-os: the names by which three functions of `gdi32.dll` are known.
+//! `msimg32.dll` of windrost: the names by which three functions of `gdi32.dll` are known.
 
 #![no_std]
 #![allow(non_snake_case)]

@@ -1,5 +1,5 @@
 //! USB sticks for the tests, made as other systems make them, and what is in them afterwards: with
-//! nothing in common with the file system of mi-os. The volume for records of the image for real
+//! nothing in common with the file system of windrost. The volume for records of the image for real
 //! computers is made in the same way.
 
 use crate::{Result, vbox};

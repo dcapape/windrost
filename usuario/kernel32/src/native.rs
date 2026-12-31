@@ -285,6 +285,15 @@ unsafe extern "system" {
         options: u32,
     ) -> Status;
     pub fn NtTokenControl(operation: u32, object: u64, a: u64, b: u64) -> Status;
+    pub fn NtCompareObjects(first: u64, second: u64) -> Status;
+    pub fn NtSecurityControl(
+        operation: u32,
+        object: u64,
+        parts: u32,
+        descriptor: u64,
+        size: u64,
+        needed: *mut u32,
+    ) -> Status;
     pub fn NtSetHandleInherit(handle: u64, inherit: u32, now: *mut u32) -> Status;
     pub fn NtCreateProcessFromRequest(request: *mut NewProcess) -> Status;
     pub fn NtCreateAnonymousPipe(reader: *mut u64, writer: *mut u64, inherit: u32) -> Status;
@@ -305,6 +314,18 @@ unsafe extern "system" {
         timeout: *const i64,
     ) -> Status;
     pub fn NtFsControlFile(
+        file: u64,
+        event: u64,
+        routine: u64,
+        context: u64,
+        io: *mut IoStatus,
+        code: u32,
+        input: *const u8,
+        input_size: u32,
+        output: *mut u8,
+        output_size: u32,
+    ) -> Status;
+    pub fn NtDeviceIoControlFile(
         file: u64,
         event: u64,
         routine: u64,

@@ -1,4 +1,4 @@
-//! `mfcodecs.dll` of mi-os: opening video and sound files and decoding what is in them. The formats
+//! `mfcodecs.dll` of windrost: opening video and sound files and decoding what is in them. The formats
 //! are those of other projects in Rust; here they are only joined to `mfplat.dll`, which loads this
 //! DLL the first time it is needed. It is separate because it is large and brings Rust's standard
 //! library.

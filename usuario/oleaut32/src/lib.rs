@@ -1,4 +1,4 @@
-//! `oleaut32.dll` of mi-os: COM texts (`BSTR`), typed values (`VARIANT`) and their conversions,
+//! `oleaut32.dll` of windrost: COM texts (`BSTR`), typed values (`VARIANT`) and their conversions,
 //! arrays (`SAFEARRAY`), dates, the thread's error and type libraries. Programs usually ask for its
 //! functions by number.
 

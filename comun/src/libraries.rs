@@ -1,4 +1,4 @@
-//! The Windows DLLs that mi-os does not have, and which one has their functions. Used by the loader
+//! The Windows DLLs that windrost does not have, and which one has their functions. Used by the loader
 //! and by `gestor`, the package manager, which has to know what an app is missing.
 
 /// Only valid for programs that state in their file which functions they are going to use.

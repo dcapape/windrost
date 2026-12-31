@@ -19,7 +19,7 @@ const FOLDERS: [&str; 5] = [
     r"C:\Program Files (x86)",
     r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs",
 ];
-/// What mi-os has put on the disk, one path per line.
+/// What windrost has put on the disk, one path per line.
 const INSTALLED: &str = r"C:\Windows\System32\config\files.txt";
 /// The same for the versions that did not write it down. It comes in the ISO.
 const RETIRED: &str = r"C:\Windows\System32\config\retired.txt";
@@ -54,7 +54,7 @@ struct Given {
     key: &'static str,
 }
 
-const GIVEN: [Given; 2] = [
+const GIVEN: [Given; 3] = [
     Given {
         mark: r"C:\Windows\System32\config\given-playforge.txt",
         files: &[
@@ -74,6 +74,16 @@ const GIVEN: [Given; 2] = [
             r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Sanderling.lnk",
         ],
         record: r"C:\Program Files\Gestor\sanderling\gestor.txt",
+        key: "version=",
+    },
+    Given {
+        mark: r"C:\Windows\System32\config\given-arke.txt",
+        files: &[
+            r"C:\Program Files\Gestor\arke\",
+            r"C:\Program Files\Gestor\bin\arke.exe",
+            r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Arke.lnk",
+        ],
+        record: r"C:\Program Files\Gestor\arke\gestor.txt",
         key: "version=",
     },
 ];

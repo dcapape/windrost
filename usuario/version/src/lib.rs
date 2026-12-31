@@ -1,4 +1,4 @@
-//! `version.dll` of mi-os: what a program or a DLL says about itself in its version resource
+//! `version.dll` of windrost: what a program or a DLL says about itself in its version resource
 //! (number, name, company...). `file` extracts it from the file, without loading it, and `block`
 //! searches inside.
 //!

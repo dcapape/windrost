@@ -142,7 +142,7 @@ pub unsafe extern "system" fn ShellAboutW(
         None => ([&wide("Acerca de ")[..], title].concat(), title.to_vec()),
     };
     let other = String::from_utf16_lossy(unsafe { units(other) });
-    let system = "mi-os, compatible con los programas de Windows 10";
+    let system = "windrost, compatible con los programas de Windows 10";
     let content = match other.is_empty() {
         true => system.into(),
         false => format!("{other}\n\n{system}"),

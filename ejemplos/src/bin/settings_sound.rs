@@ -136,7 +136,7 @@ fn silence() -> Vec<u8> {
 
 /// Whether both sides play the same.
 fn is_mono() -> bool {
-    // SAFETY: it is a function that only the `mmdevapi.dll` of mi-os has, already loaded.
+    // SAFETY: it is a function that only the `mmdevapi.dll` of windrost has, already loaded.
     unsafe {
         let module = GetModuleHandleA(c"mmdevapi.dll".as_ptr());
         let address = GetProcAddress(module, c"MiosIsMono".as_ptr());

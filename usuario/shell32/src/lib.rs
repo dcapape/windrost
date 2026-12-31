@@ -1,4 +1,4 @@
-//! mi-os `shell32.dll`: where the user's folders are, how files are named, copied and shown, and
+//! windrost `shell32.dll`: where the user's folders are, how files are named, copied and shown, and
 //! how a command line is split. It also acts as `shlwapi.dll`, with its path and text operations.
 
 #![no_std]

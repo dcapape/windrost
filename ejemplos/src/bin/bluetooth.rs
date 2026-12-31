@@ -1,4 +1,4 @@
-//! Bluetooth, through `bthprops.cpl` and `bluetoothapis.dll`. Only in mi-os, and with the made-up
+//! Bluetooth, through `bthprops.cpl` and `bluetoothapis.dll`. Only in windrost, and with the made-up
 //! radio of `xtask/src/radio.rs`: it changes how the radio is and pairs with the devices around.
 
 #[path = "settings/window.rs"]
@@ -219,7 +219,7 @@ fn blank(address: u64) -> Device {
     device
 }
 
-/// A function that only mi-os has.
+/// A function that only windrost has.
 fn own<T: Copy>(name: &CStr) -> T {
     // SAFETY: both names have their ending, and whoever calls knows what it takes.
     unsafe {
@@ -434,20 +434,36 @@ fn two_fingers() {
     struct Message(u64, u32, u64, u64, u32, [i32; 2]);
     #[link(name = "user32")]
     unsafe extern "system" {
+        fn GetSystemMetrics(which: i32) -> i32;
         fn PeekMessageW(target: *mut Message, window: u64, first: u32, last: u32, how: u32) -> i32;
     }
-    const VISIBLE: u32 = 0x1000_0000;
+    const VISIBLE_POPUP: u32 = 0x9000_0000;
     const REMOVE: u32 = 1;
     const MOUSE: [u32; 2] = [0x200, 0x20E];
     const RIGHT_DOWN: u32 = 0x204;
     const RIGHT_UP: u32 = 0x205;
     const WHEEL: u32 = 0x20A;
     let class: Vec<u16> = "BUTTON\0".encode_utf16().collect();
-    // As large as any screen: wherever the pointer is, it is on it.
+    // As large as the screen: wherever the pointer is, it is on it. Without a frame, which
+    // gets other messages.
     // SAFETY: the name of the class ends in zero.
     let window = unsafe {
         let class = class.as_ptr();
-        CreateWindowExW(0, class, null(), VISIBLE, 0, 0, 8000, 8000, 0, 0, 0, null())
+        let (width, height) = (GetSystemMetrics(0), GetSystemMetrics(1));
+        CreateWindowExW(
+            0,
+            class,
+            null(),
+            VISIBLE_POPUP,
+            0,
+            0,
+            width,
+            height,
+            0,
+            0,
+            0,
+            null(),
+        )
     };
     let mut turned = Vec::new();
     let mut pressed = Vec::new();
@@ -474,7 +490,7 @@ fn two_fingers() {
     unsafe { DestroyWindow(window) };
 }
 
-/// The speed of the touchpad, which only mi-os gives.
+/// The speed of the touchpad, which only windrost gives.
 fn touchpad_speed() {
     // SAFETY: the names end in zero, and it is the type of that function.
     let speed: extern "system" fn(u32) -> u32 = unsafe {
@@ -485,6 +501,8 @@ fn touchpad_speed() {
         assert!(!found.is_null());
         std::mem::transmute(found)
     };
+    // It starts at the same time as this program.
+    wait("el panel táctil", || speed(0) != 0);
     println!(
         "velocidad del panel: {:?}",
         [0, 15, 21, 0].map(|new| speed(new))

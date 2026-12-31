@@ -1,4 +1,4 @@
-//! The firewall as the window sees it, whether it is that of mi-os (`mios.rs`) or that of Windows
+//! The firewall as the window sees it, whether it is that of windrost (`mios.rs`) or that of Windows
 //! (`windows.rs`).
 
 use crate::windows::Native;
@@ -41,7 +41,7 @@ pub struct Rule {
     pub local_ports: String,
     pub remote_ports: String,
     pub remotes: String,
-    /// The bits of the profiles in which it is applied. Zero in mi-os, which has none.
+    /// The bits of the profiles in which it is applied. Zero in windrost, which has none.
     pub profiles: u32,
     /// What else it asks for. Here it is only shown.
     pub extra: String,
@@ -98,7 +98,7 @@ pub enum Field {
     Profiles,
 }
 
-/// What is done in each kind of network. mi-os has a single one.
+/// What is done in each kind of network. windrost has a single one.
 #[derive(Clone, PartialEq)]
 pub struct Profile {
     /// Empty if it is the only one.

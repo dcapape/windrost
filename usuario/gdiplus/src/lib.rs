@@ -1,4 +1,4 @@
-//! `gdiplus.dll` of mi-os (GDI+): fills, strokes, text and images with antialiased edges, in a GDI
+//! `gdiplus.dll` of windrost (GDI+): fills, strokes, text and images with antialiased edges, in a GDI
 //! context, in a bitmap or in a metafile.
 //!
 //! It has all the documented functions. The colors always have 8 bits per channel: the formats of 48

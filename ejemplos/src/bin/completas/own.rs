@@ -1,4 +1,4 @@
-//! What can only be tested on mi-os: the registry functions, and what does not exist here and has
+//! What can only be tested on windrost: the registry functions, and what does not exist here and has
 //! to say so with the right error. If something does not go as expected, it says so and the program
 //! ends with an error.
 
@@ -275,7 +275,7 @@ unsafe fn accounts() {
             &mut kind,
         );
         let found = (done(status), size, narrow(&domain), kind);
-        check("cuenta", found, (Ok(()), 28, "MI-OS".into(), 1));
+        check("cuenta", found, (Ok(()), 28, "WINDROST".into(), 1));
         let (mut name, mut length) = ([0; 40], 40);
         domain_size = 40;
         let status = LookupAccountSidA(
@@ -353,8 +353,9 @@ unsafe fn missing() {
     unsafe {
         let name = wide("completas");
         let log = RegisterEventSourceW(null(), name.as_ptr());
-        check("registro de sucesos", (log, done(0)), (0, Err(1722)));
-        check("que no se cierra", done(DeregisterEventSource(log)), Err(6));
+        check("registro de sucesos", log != 0, true);
+        check("que se cierra", done(DeregisterEventSource(log)), Ok(()));
+        check("una vez", done(DeregisterEventSource(log)), Err(6));
         let (mut provider, mut key, mut kind, mut size) = (0, 0, 0, 0);
         CryptAcquireContextW(&mut provider, null(), null(), 24, 0xF000_0000);
         check(

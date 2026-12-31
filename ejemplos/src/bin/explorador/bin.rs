@@ -1,4 +1,4 @@
-//! The Recycle Bin, the properties of a file and the folder window. Only for mi-os: it empties the
+//! The Recycle Bin, the properties of a file and the folder window. Only for windrost: it empties the
 //! Recycle Bin, which on Windows belongs to whoever is in front of it.
 
 #![allow(non_snake_case)]

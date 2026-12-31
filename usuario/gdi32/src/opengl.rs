@@ -1,4 +1,4 @@
-//! Drawing with the graphics card, which mi-os does not have: `opengl32`.
+//! Drawing with the graphics card, which windrost does not have: `opengl32`.
 //!
 //! OpenGL is provided by whoever wants it with their own `opengl32.dll`, such as the one from Mesa,
 //! which draws with the CPU. As in Windows, the pixel format and the buffer swap are requested

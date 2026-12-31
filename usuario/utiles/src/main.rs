@@ -3,7 +3,7 @@
 //!
 //! As with `ordenes.exe`, in `C:\Windows\System32` there is a copy of `lanzador.exe` for each name,
 //! which gives it as the first argument. Those of `sort` and `timeout` are in a folder that only
-//! `cmd` looks at, because elsewhere those names are the Unix ones. Unlike the rest of mi-os, they
+//! `cmd` looks at, because elsewhere those names are the Unix ones. Unlike the rest of windrost, they
 //! write in English and with the words of Windows: there are scripts that look for them.
 
 mod attributes;
@@ -13,11 +13,19 @@ mod compare;
 mod console;
 mod findstr;
 mod forfiles;
+mod icacls;
+mod net;
+mod net_folders;
+mod protection;
 mod robocopy;
+mod sc;
+mod schtasks;
 mod setx;
 mod sort;
 mod system;
+mod takeown;
 mod tree;
+mod wevtutil;
 mod xcopy;
 
 use ordenes::{Result, failure, help, report};
@@ -35,12 +43,19 @@ fn run(order: &str, arguments: &[String]) -> Result<u8> {
         "findstr" => findstr::run,
         "forfiles" => forfiles::run,
         "help" => help::run,
+        "icacls" => icacls::run,
+        "net" => net::run,
         "robocopy" => robocopy::run,
+        "sc" => sc::run,
+        "schtasks" => schtasks::run,
         "setx" => setx::run,
         "sort" => sort::run,
         "systeminfo" => system::run,
+        "takeown" => takeown::run,
         "timeout" => console::timeout,
         "tree" => tree::run,
+        "wevtutil" => wevtutil::run,
+        "eventcreate" => wevtutil::create,
         "xcopy" => xcopy::run,
         _ => {
             return Err(failure(

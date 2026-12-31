@@ -43,7 +43,7 @@ fn listed() -> &'static [Entry<'static>] {
 const JUST_LANGUAGE: u32 = 0x3FF;
 
 impl Language {
-    /// The one of the texts of mi-os.
+    /// The one of the texts of windrost.
     pub const SYSTEM: Self = Self::Spanish;
 
     /// The list is not read until one of its languages is wanted.

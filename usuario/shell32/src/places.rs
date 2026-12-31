@@ -1,5 +1,5 @@
 //! What was left of `shell32`: folders, items, icons of a file, properties and what does not exist
-//! in mi-os.
+//! in windrost.
 
 use crate::items::{content, elements, from_path, give};
 use crate::object::guid;

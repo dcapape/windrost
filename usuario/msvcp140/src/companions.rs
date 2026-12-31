@@ -429,7 +429,7 @@ pub unsafe extern "C" fn __std_release_shared_mutex_for_instance(buffer: usize) 
 
 // --- Time zones ---
 //
-// Windows takes them from `icu.dll`, which mi-os does not have: the answer is that of the Windows
+// Windows takes them from `icu.dll`, which windrost does not have: the answer is that of the Windows
 // versions without it, and the headers turn it into an exception.
 
 const WINDOWS_ERROR: i32 = 1;
