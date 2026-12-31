@@ -147,6 +147,8 @@ pub mod syscall {
     pub const ALERT_THREAD: u32 = 154;
     /// (operation of `lpc::operation`, port, *structure)
     pub const PORT_CONTROL: u32 = 155;
+    /// (operation of `memory::physical`, process, *count or count, *numbers, *addresses)
+    pub const PHYSICAL_PAGES: u32 = 156;
 
     // Bluetooth. On Windows, also requests to its driver.
     pub const CONTROL_BLUETOOTH: u32 = 99;
@@ -1444,6 +1446,19 @@ pub mod memory {
     pub const RESERVE: u32 = 0x2000;
     /// Whoever reserves it wants to know which pages are written to.
     pub const WRITE_WATCH: u32 = 0x20_0000;
+    /// The program itself will put there the pages that it has asked for.
+    pub const PHYSICAL: u32 = 0x40_0000;
+
+    /// What is done with the pages that a program hands out itself.
+    pub mod physical {
+        pub const ALLOCATE: u32 = 0;
+        pub const FREE: u32 = 1;
+        /// In a row from the first address.
+        pub const MAP: u32 = 2;
+        /// Each one in its address.
+        pub const SCATTER: u32 = 3;
+    }
+
     pub const DECOMMIT: u32 = 0x4000;
     pub const RELEASE: u32 = 0x8000;
     /// Specific to windrost, with `RESERVE`: a stack, which receives memory as it is used. The start

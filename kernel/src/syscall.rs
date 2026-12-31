@@ -47,6 +47,7 @@ mod debugging;
 mod lpc;
 mod mailslots;
 mod objects;
+mod physical;
 mod pipes;
 mod state;
 mod token;
@@ -308,6 +309,7 @@ impl Call<'_> {
             syscall::SET_CONTEXT_THREAD => self.set_thread_context(),
             syscall::ALERT_THREAD => self.alert_thread(),
             syscall::PORT_CONTROL => self.port_control(),
+            syscall::PHYSICAL_PAGES => self.physical_pages(),
             _ => Err(Status::INVALID_SYSTEM_SERVICE),
         }
     }
@@ -1515,6 +1517,19 @@ impl Call<'_> {
         let kind = kind & !memory::WRITE_WATCH;
         if is_watched && kind & memory::RESERVE == 0 {
             return Err(Status::INVALID_PARAMETER);
+        }
+        if kind & memory::PHYSICAL != 0 {
+            let is_right = kind == memory::RESERVE | memory::PHYSICAL
+                && protection == memory::READ_WRITE
+                && !is_watched;
+            if !is_right {
+                return Err(Status::INVALID_PARAMETER);
+            }
+            let wanted = (base != 0).then_some(base);
+            (base, size) = process.space.lock().reserve_physical(wanted, size)?;
+            self.write(base_at, base)?;
+            self.write(size_at, size)?;
+            return Ok(Status::SUCCESS);
         }
         if kind == memory::RESERVE | memory::STACK && base == 0 {
             let (start, top) = process.space.lock().reserve_stack(size)?;

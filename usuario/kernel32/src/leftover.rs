@@ -72,7 +72,6 @@ absent! {
         GetMemoryErrorHandlingCapabilities UnregisterBadMemoryNotification
         SetFileBandwidthReservation GetFileBandwidthReservation SetFileIoOverlappedRange
         SetIoRateControlInformationJobObject ReplacePartitionUnit CreateJobSet
-        AllocateUserPhysicalPagesNuma MapUserPhysicalPagesScatter
         // The configuration of a serial port is changed with `SetCommState`.
         CommConfigDialogA CommConfigDialogW GetDefaultCommConfigA GetDefaultCommConfigW
         SetDefaultCommConfigA SetDefaultCommConfigW

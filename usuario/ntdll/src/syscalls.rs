@@ -164,6 +164,8 @@ system_calls! {
         kind: u32, data: *const u8, size: u32) = CREATE_EXTRA;
     #[unsafe(no_mangle)] NtObjectControl(operation: u32, object: u64, a: u64, b: u64, c: u64, d: u64)
         = OBJECT_CONTROL;
+    NtControlPhysicalPages(operation: u32, process: u64, count: u64, numbers: *mut u64, place: u64)
+        = PHYSICAL_PAGES;
     NtControlPort(operation: u32, port: u64, place: u64) = PORT_CONTROL;
     #[unsafe(no_mangle)] NtGetNextProcess(process: u64, access: u32, attributes: u32, flags: u32,
         next: *mut u64) = NEXT_PROCESS;

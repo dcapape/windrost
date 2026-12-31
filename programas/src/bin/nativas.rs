@@ -83,7 +83,8 @@ const UNPUBLISHED: &str = "
     NtQueryLicenseValue NtQuerySystemEnvironmentValue NtQuerySystemEnvironmentValueEx
     NtQuerySystemInformationEx NtQueueApcThreadEx NtQueueApcThreadEx2 NtRaiseHardError
     NtReadFileScatter NtReadRequestData NtRegisterThreadTerminatePort NtReleaseKeyedEvent
-    NtRemoveIoCompletion NtRemoveProcessDebug NtReplaceKey NtRequestPort NtReplyPort NtReplyWaitReceivePort
+    NtRemoveIoCompletion NtRemoveProcessDebug NtReplaceKey NtAllocateUserPhysicalPages NtFreeUserPhysicalPages
+    NtMapUserPhysicalPages NtRequestPort NtReplyPort NtReplyWaitReceivePort
     NtReplyWaitReceivePortEx NtRequestWaitReplyPort NtResetWriteWatch NtSetContextThread
     NtSetDebugFilterState NtSetDefaultLocale NtSetDefaultUILanguage NtSetEventBoostPriority
     NtSetInformationDebugObject NtSetInformationObject NtSetIntervalProfile NtSetLdtEntries
@@ -3162,7 +3163,7 @@ extern "system" fn inicio() -> ! {
         }
     }
     say!("{count} funciones");
-    let tests: [(&str, fn()); 50] = [
+    let tests: [(&str, fn()); 51] = [
         ("mapas de bits", bitmaps),
         ("textos", texts),
         ("fechas", dates),
@@ -3204,6 +3205,7 @@ extern "system" fn inicio() -> ! {
         ("buzones", slots::all),
         ("puertos", ports::lpc),
         ("energía", odds::power),
+        ("páginas repartidas", memory::physical),
         ("tablas de letras", odds::tables),
         ("contextos de activación", odds::contexts),
         ("avisos de error", odds::hard_errors),

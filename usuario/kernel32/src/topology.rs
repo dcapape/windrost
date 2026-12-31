@@ -3,8 +3,9 @@
 
 use crate::machine::processor_speed;
 use crate::native::{
-    NtQuerySystemInformation, NtSetSystemInformation, RtlAcquireSRWLockExclusive,
-    RtlReleaseSRWLockExclusive,
+    NtAllocateUserPhysicalPages, NtFreeUserPhysicalPages, NtMapUserPhysicalPages,
+    NtMapUserPhysicalPagesScatter, NtQuerySystemInformation, NtSetSystemInformation,
+    RtlAcquireSRWLockExclusive, RtlReleaseSRWLockExclusive,
 };
 use crate::processes::{GetProcessTimes, GetThreadTimes};
 use crate::sync::ListHeader;
@@ -564,18 +565,57 @@ pub unsafe extern "system" fn QueryDepthSList(list: *mut ListHeader) -> u16 {
     }
 }
 
-/// Physical pages handed out by the program itself: not allowed.
-macro_rules! no_physical_pages {
-    ($($name:ident)*) => { $(
-        #[unsafe(no_mangle)]
-        pub extern "system" fn $name() -> Bool {
-            const PRIVILEGE_NOT_HELD: u32 = 1314;
-            fail(PRIVILEGE_NOT_HELD)
-        }
-    )* };
+// --- Physical pages handed out by the program itself ---
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn AllocateUserPhysicalPages(
+    process: u64,
+    count: *mut u64,
+    numbers: *mut u64,
+) -> Bool {
+    check(unsafe { NtAllocateUserPhysicalPages(process, count, numbers) })
 }
 
-no_physical_pages! { AllocateUserPhysicalPages FreeUserPhysicalPages MapUserPhysicalPages }
+/// There is only one node.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn AllocateUserPhysicalPagesNuma(
+    process: u64,
+    count: *mut u64,
+    numbers: *mut u64,
+    node: u32,
+) -> Bool {
+    match node {
+        0 => check(unsafe { NtAllocateUserPhysicalPages(process, count, numbers) }),
+        _ => fail(error::INVALID_PARAMETER),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn FreeUserPhysicalPages(
+    process: u64,
+    count: *mut u64,
+    numbers: *mut u64,
+) -> Bool {
+    check(unsafe { NtFreeUserPhysicalPages(process, count, numbers) })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn MapUserPhysicalPages(
+    address: u64,
+    count: u64,
+    numbers: *mut u64,
+) -> Bool {
+    check(unsafe { NtMapUserPhysicalPages(address, count, numbers) })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn MapUserPhysicalPagesScatter(
+    addresses: *const u64,
+    count: u64,
+    numbers: *mut u64,
+) -> Bool {
+    check(unsafe { NtMapUserPhysicalPagesScatter(addresses, count, numbers) })
+}
 
 /// Like `memmove`.
 #[unsafe(no_mangle)]

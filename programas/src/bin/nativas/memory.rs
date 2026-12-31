@@ -523,3 +523,88 @@ pub fn locks() {
         INVALID_PARAMETER
     );
 }
+
+/// The pages that the program itself hands out.
+pub fn physical() {
+    const LOCK_MEMORY: u32 = 4;
+    const PRIVILEGE_NOT_HELD: u32 = 0xC000_0061;
+    const RESERVE: u32 = 0x40_2000;
+    const PAGE: u64 = 0x1000;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn VirtualAlloc(address: u64, size: u64, kind: u32, protection: u32) -> u64;
+        fn VirtualFree(address: u64, size: u64, kind: u32) -> i32;
+        fn MapUserPhysicalPagesScatter(places: u64, count: u64, numbers: u64) -> i32;
+    }
+    let (mut numbers, mut count, mut was) = ([0_u64; 4], 4_u64, 0_u8);
+    let (list, count_at, was_at) = (at(&mut numbers), at(&mut count), at(&mut was));
+    let own = u64::MAX;
+    // Not even an administrator has it, unless someone gives it.
+    if number!(RtlAdjustPrivilege, LOCK_MEMORY, 1, 0, was_at) != 0 {
+        let status = number!(NtAllocateUserPhysicalPages, own, count_at, list);
+        check!(status, PRIVILEGE_NOT_HELD);
+        say!("sin permiso para repartir páginas: solo se prueba que no deja");
+        return;
+    }
+    check!(number!(NtAllocateUserPhysicalPages, own, count_at, list), 0);
+    check!((count, numbers.contains(&0)), (4, false));
+    // SAFETY: the places are those that have just been reserved.
+    unsafe {
+        let base = VirtualAlloc(0, 8 * PAGE, RESERVE, 4);
+        check!(base != 0, true);
+        check!(VirtualAlloc(base, PAGE, 0x1000, 4), 0);
+        let word = |page: u64| (base + page * PAGE) as *mut u64;
+        check!(number!(NtMapUserPhysicalPages, base, 4, list), 0);
+        for page in 0..4 {
+            check!(word(page).read_volatile(), 0);
+            word(page).write_volatile(100 + page);
+        }
+        // The same ones in another order: what they had goes with them.
+        numbers.reverse();
+        check!(number!(NtMapUserPhysicalPages, base, 4, list), 0);
+        check!(word(0).read_volatile(), 103);
+        // It is already in another place.
+        check!(
+            number!(NtMapUserPhysicalPages, base + 4 * PAGE, 1, list),
+            0xC000_0018
+        );
+        check!(number!(NtMapUserPhysicalPages, base, 4, 0), 0);
+        let mut places = [base + 7 * PAGE, base + 5 * PAGE];
+        let places = at(&mut places);
+        check!(MapUserPhysicalPagesScatter(places, 2, list), 1);
+        check!(
+            (word(7).read_volatile(), word(5).read_volatile()),
+            (103, 102)
+        );
+        let mut known = [0_u64; 6];
+        let known_at = at(&mut known);
+        check!(
+            number!(
+                NtQueryVirtualMemory,
+                own,
+                base + 6 * PAGE,
+                0,
+                known_at,
+                48,
+                0
+            ),
+            0
+        );
+        check!(known[4] as u32, 0x2000);
+        // What is reserved is removed, and the pages are still there.
+        check!(VirtualFree(base, 0, 0x8000), 1);
+        let base = VirtualAlloc(0, PAGE, RESERVE, 4);
+        check!(number!(NtMapUserPhysicalPages, base, 1, list), 0);
+        check!((base as *const u64).read_volatile(), 103);
+        check!(number!(NtFreeUserPhysicalPages, own, count_at, list), 0);
+        check!(count, 4);
+        check!(number!(NtMapUserPhysicalPages, base, 1, list), 0xC000_000D);
+        check!(
+            number!(NtFreeUserPhysicalPages, own, count_at, list),
+            0xC000_000D
+        );
+        check!(count, 0);
+        check!(VirtualFree(base, 0, 0x8000), 1);
+    }
+    check!(number!(RtlAdjustPrivilege, LOCK_MEMORY, 0, 0, was_at), 0);
+}

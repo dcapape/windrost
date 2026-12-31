@@ -82,7 +82,7 @@ All of them are not supported.
 
 All of them are not supported.
 
-- `NtMapUserPhysicalPagesScatter`, `NtManagePartition`.
+- `NtManagePartition`.
 - Memory that is not erased on shutdown: `RtlGetNonVolatileToken`, because no memory here is of that
   kind, and `RtlFreeNonVolatileToken`. The others do write to memory what is in the caches.
 

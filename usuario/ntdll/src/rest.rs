@@ -1507,7 +1507,7 @@ answers! {
         LdrInitShimEngineDynamic LdrSetAppCompatDllRedirectionCallback
         NtConvertBetweenAuxiliaryCounterAndPerformanceCounter
         NtInitializeNlsFiles RtlGetLocaleFileMappingAddress
-        NtMapUserPhysicalPagesScatter
+
         NtSetIntervalProfile NtTraceControl NtTraceEvent
         // The one of before `NtCreateUserProcess`.
         NtCreateProcessEx

@@ -6,9 +6,11 @@ use crate::rtl::RtlSetLastWin32Error;
 use crate::strings::upper;
 use crate::sync::CriticalSection;
 use crate::syscalls::{
-    NtContinue, NtMapViewOfSection, NtQueueApcThread, NtResumeThread, NtUnmapViewOfSection,
+    NtContinue, NtControlPhysicalPages, NtMapViewOfSection, NtQueueApcThread, NtResumeThread,
+    NtUnmapViewOfSection,
 };
 use crate::teb;
+use comun::nt::memory::physical;
 use comun::nt::{
     ClientId, CompletionPacket, Context, IoStatus, ObjectAttributes, Status, Teb, UnicodeString,
 };
@@ -429,6 +431,46 @@ pub unsafe extern "system" fn NtSetThreadExecutionState(new: u32, old: *mut u32)
     }
     unsafe { *old = before };
     Status::SUCCESS
+}
+
+// --- The pages that the program hands out itself ---
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn NtAllocateUserPhysicalPages(
+    process: u64,
+    count: *mut u64,
+    numbers: *mut u64,
+) -> Status {
+    unsafe { NtControlPhysicalPages(physical::ALLOCATE, process, count as u64, numbers, 0) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn NtFreeUserPhysicalPages(
+    process: u64,
+    count: *mut u64,
+    numbers: *mut u64,
+) -> Status {
+    unsafe { NtControlPhysicalPages(physical::FREE, process, count as u64, numbers, 0) }
+}
+
+/// Without numbers, it takes away those that there are.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn NtMapUserPhysicalPages(
+    address: u64,
+    count: u64,
+    numbers: *mut u64,
+) -> Status {
+    unsafe { NtControlPhysicalPages(physical::MAP, u64::MAX, count, numbers, address) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn NtMapUserPhysicalPagesScatter(
+    addresses: *const u64,
+    count: u64,
+    numbers: *mut u64,
+) -> Status {
+    let place = addresses as u64;
+    unsafe { NtControlPhysicalPages(physical::SCATTER, u64::MAX, count, numbers, place) }
 }
 
 // --- Permissions ---
