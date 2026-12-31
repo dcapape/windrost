@@ -384,7 +384,8 @@ behind them, and say so with the error that Windows gives in that case:
 ### USB and Bluetooth
 
 - USB works through xHCI controllers, which is what `cargo xtask run` gives the virtual machine. Only
-  keyboards, mice, sticks and Bluetooth and wifi adapters are used, plugged into the computer or into a
+  keyboards, mice, sticks and Bluetooth and wifi adapters are used, and programs can talk to
+  [some others](#system-limitations) on their own. They are plugged into the computer or into a
   hub, with up to five hubs in a row and the first 15 ports of each one. No real hub has been tried yet.
 - USB sticks, and the disks and card readers that work like them (bulk-only SCSI), are drives if they have
   FAT32 or NTFS, with an MBR partition table or none, and sectors of 512 bytes. Only the first partition of
@@ -774,8 +775,17 @@ with the real ones, on Linux and with Wine, and tested in windrost.
 - `setupapi` and `cfgmgr32` tell the programs which devices there are: PCI, USB, disks, processors, screen,
   keyboard, mouse, sound, network and serial ports. Each one has its IDs, its class, its place in the tree, its driver,
   its resources and its problem, with the numbers of Windows.
-- They do not say how to open a device: the lists of interfaces come out empty, so programs that talk to a USB
-  device or to a game controller do not find it.
+- Programs find and open two kinds of USB devices. They read, write and control them with `CreateFile`, also
+  asynchronously, and it fails with `ERROR_DEVICE_NOT_CONNECTED` once it is unplugged:
+  - Those of HID that windrost does not use itself (game controllers, displays, security keys), with `hid.dll`
+    (`HidD_*` and `HidP_*`). Keyboards and mice are not among them.
+  - Those that say that they are for WinUSB, with the descriptors of Microsoft (1.0 or 2.0), with `winusb.dll`.
+    The others need an `INF` file, and are not found.
+- Of those, only the first alternate setting of each interface works, and there are no isochronous transfers. Some
+  policies of WinUSB fail with `ERROR_NOT_SUPPORTED`, and `HidP_GetExtendedAttributes` and the conversion to
+  keyboard codes are not there. Programs without rights (low integrity) do not open them.
+- The other kinds of interface (`GUID_DEVINTERFACE_USB_DEVICE`, `COMPORT`, `DISK`...) come out empty. It has been
+  tested with devices made up in QEMU, not with real ones yet.
 - The drivers are inside the kernel. Disabling a device fails with `ERROR_NOT_DISABLEABLE`, and installing or
   uninstalling its driver, with `newdev`, with `ERROR_NOT_SUPPORTED`.
 - `services.exe` notes the devices down in the registry (`HKLM\SYSTEM\CurrentControlSet\Enum`), but nothing is

@@ -115,6 +115,9 @@ jobs:
           - name: devices
             artifact: tests
             arguments: 'windrost-test-dispositivos.iso "devices: 0 wrong" output --disk 4096 --timeout 600'
+          - name: direct
+            artifact: tests
+            arguments: 'windrost-test-acceso.iso "direct: 0 wrong" output --disk 4096 --devices --timeout 600'
     steps:
       - uses: actions/checkout@v7
         with:

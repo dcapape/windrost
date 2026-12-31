@@ -4,6 +4,7 @@
 mod hub;
 mod mediatek;
 mod memory;
+mod offered;
 mod radio;
 mod storage;
 pub mod tests;
@@ -20,7 +21,7 @@ use crate::second::Second;
 use crate::sync::Mutex;
 use crate::{println, report};
 use ::bluetooth::hid::{self, Input, Keyboard};
-use ::usb::{Place, Speed};
+use ::usb::{Place, Speed, msos};
 use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -28,6 +29,7 @@ use alloc::vec::Vec;
 use comun::device::{Device, function, kind, put_text, state};
 use core::sync::atomic::{AtomicBool, Ordering};
 use hub::{Hub, Way};
+use offered::{About, Offered};
 use radio::Radio;
 use storage::Storage;
 use wireless::Wireless;
@@ -54,6 +56,8 @@ enum Use {
     Storage(Storage),
     Wireless(Wireless),
     Hub(Hub),
+    /// What programs use on their own.
+    Offered(Offered),
 }
 
 /// Everything that was plugged in at power-on has already been looked at.
@@ -74,6 +78,7 @@ struct Plugged {
     /// It got stuck when it was asked for its texts.
     is_mute: bool,
     slot: Option<u8>,
+    speed: Option<Speed>,
     uses: Vec<Use>,
 }
 
@@ -172,7 +177,7 @@ fn serve(found: Vec<Pci>, mut serial: Option<bluetooth::Port>) {
             }
             bus.look_at_hubs(number);
             if core::mem::take(&mut bus.has_news) {
-                let all = bus.plugged.iter().map(Plugged::describe).collect();
+                let all = bus.plugged.iter().flat_map(Plugged::describe).collect();
                 inventory::set_plugged(bus.device.number(), all);
             }
             let new = core::mem::take(&mut bus.new);
@@ -197,7 +202,9 @@ fn serve(found: Vec<Pci>, mut serial: Option<bluetooth::Port>) {
             is_alive
         });
         let next = ticks() + if is_busy { 1 } else { CALM };
-        scheduler::block(WaitFor::Key(0), Some(next), || ticks() < next);
+        let key = WaitFor::Key(offered::work_key());
+        scheduler::block(key, Some(next), || ticks() < next && !offered::has_work());
+        offered::take_work();
     }
 }
 
@@ -213,8 +220,8 @@ impl Plugged {
         })
     }
 
-    /// What the inventory says of it.
-    fn describe(&self) -> Device {
+    /// What the inventory says of it, and of its parts.
+    fn describe(&self) -> Vec<Device> {
         let mut device = self.device;
         device.functions = self.uses.iter().fold(0, |all, one| {
             all | match one {
@@ -224,14 +231,22 @@ impl Plugged {
                 Use::Storage(_) => function::STORAGE,
                 Use::Wireless(_) => function::WIFI,
                 Use::Hub(_) => function::HUB,
+                Use::Offered(_) => 0,
             }
         });
+        let parts = self.uses.iter().filter_map(|one| match one {
+            Use::Offered(one) => Some(&one.parts),
+            _ => None,
+        });
+        let parts: Vec<Device> = parts.flatten().copied().collect();
         device.state = match (self.slot, device.functions) {
             (None, _) => state::FAILED,
-            (_, 0) => state::UNKNOWN,
+            (_, 0) if parts.is_empty() => state::UNKNOWN,
             _ => state::WORKS,
         };
-        device
+        let mut all = alloc::vec![device];
+        all.extend(parts);
+        all
     }
 
     /// It is no longer used. If the controller has not let go of its memory, it is left as it is.
@@ -247,6 +262,7 @@ impl Plugged {
                 Use::Radio(radio) => radio.stop(),
                 // Whoever uses it will see that it is no longer there.
                 Use::Storage(_) | Use::Wireless(_) | Use::Hub(_) => {}
+                Use::Offered(one) => one.stop(),
             }
             if !is_free {
                 core::mem::forget(one);
@@ -378,6 +394,7 @@ impl Bus {
             },
             is_mute: false,
             slot: None,
+            speed: None,
             uses: Vec::new(),
         };
         /// The first time, some do not answer.
@@ -437,6 +454,7 @@ impl Bus {
         plugged.stage = "dirección";
         let slot = self.controller.open(&plugged.place, speed)?;
         plugged.slot = Some(slot);
+        plugged.speed = Some(speed);
         plugged.stage = "descripción";
         let about = identify(&mut self.controller, slot)?;
         about.tell(&mut plugged.device);
@@ -458,6 +476,7 @@ impl Bus {
             plugged.is_mute = true;
             about.ask_texts(&mut self.controller, slot, &mut plugged.device)?;
             plugged.is_mute = false;
+            self.make_unique(&mut plugged.device);
         }
         let mut kinds: Vec<_> = interfaces.iter().map(Interface::kind).collect();
         let mut known = None;
@@ -472,6 +491,11 @@ impl Bus {
                     known = known.or(found);
                 }
             }
+        }
+        let offered =
+            self.look_for_offered(plugged, &about, &configuration, &interfaces, &kinds)?;
+        for (kind, about) in kinds.iter_mut().zip(&offered) {
+            *kind = kind.or(about.as_ref().map(|_| Kind::Offered));
         }
         if report::is_on() {
             for (one, kind) in interfaces.iter().zip(&kinds) {
@@ -489,7 +513,7 @@ impl Bus {
             .iter()
             .zip(&kinds)
             .filter(|(_, kind)| kind.is_some());
-        let endpoints: Vec<Endpoint> = used.flat_map(|(one, _)| one.used()).collect();
+        let endpoints: Vec<Endpoint> = used.flat_map(|(one, kind)| one.used_for(*kind)).collect();
         plugged.stage = "configuración";
         let [a, b] = SET_CONFIGURATION;
         self.controller
@@ -505,8 +529,9 @@ impl Bus {
             .configure(slot, speed, &endpoints, hub.as_ref())?
             .into_iter();
         // First they all get an owner: the controller already knows where their memory is.
-        let used = interfaces.iter().zip(kinds);
-        for (interface, kind) in used.filter_map(|(one, kind)| Some((one, kind?))) {
+        let used = interfaces.iter().zip(kinds).zip(offered);
+        let used = used.filter_map(|((one, kind), about)| Some((one, kind?, about)));
+        for (interface, kind, about) in used {
             let mut next = || pipes.next().expect("one for each endpoint");
             plugged.uses.push(match kind {
                 Kind::Radio => Use::Radio(Radio::new(slot, next(), next(), next())),
@@ -523,6 +548,14 @@ impl Bus {
                     pipe: next(),
                     changed: 0,
                 }),
+                Kind::Offered => {
+                    let count = interface.used_for(Some(Kind::Offered)).len();
+                    let own = (0..count).map(|_| next()).collect();
+                    let place = (interface.number, interfaces.len() > 1);
+                    let about = about.ok_or(Failure::Nonsense)?;
+                    let device = &plugged.device;
+                    Use::Offered(Offered::new(slot, device, place, about, own))
+                }
                 Kind::Keyboard => Use::Keyboard {
                     pipe: next(),
                     keyboard: Keyboard::default(),
@@ -564,11 +597,164 @@ impl Bus {
                     hub.pipe.listen(&self.controller);
                     continue;
                 }
+                // It is listened to when someone opens it.
+                Use::Offered(_) => continue,
             };
             self.simplify(slot, interface)?;
             pipe.listen(&self.controller);
         }
         Ok(())
+    }
+
+    /// Two of the same brand may say that they have the same number: the second one is known by where
+    /// it is plugged in.
+    fn make_unique(&self, device: &mut Device) {
+        let id = |one: &Device| (one.kind, one.vendor, one.product, one.serial);
+        let known = inventory::all();
+        let here = self.plugged.iter().map(|one| &one.device);
+        let is_other =
+            |one: &&Device| (one.controller, one.place) != (device.controller, device.place);
+        if known
+            .iter()
+            .chain(here)
+            .filter(is_other)
+            .any(|one| id(one) == id(device))
+        {
+            device.serial = Device::EMPTY.serial;
+        }
+    }
+
+    /// What windrost does not use itself and programs can use on their own: the HID interfaces, and
+    /// those that say that they want WinUSB. One for each interface.
+    fn look_for_offered(
+        &mut self,
+        plugged: &Plugged,
+        about: &Identity,
+        configuration: &[u8],
+        interfaces: &[Interface],
+        kinds: &[Option<Kind>],
+    ) -> Result<Vec<Option<About>>> {
+        let Some(slot) = plugged.slot else {
+            return Ok(Vec::new());
+        };
+        let mut wanted = None;
+        let mut all = Vec::new();
+        for (one, kind) in interfaces.iter().zip(kinds) {
+            if kind.is_some() {
+                all.push(None);
+                continue;
+            }
+            if one.class[0] == HID {
+                all.push(self.read_reports(slot, one)?);
+                continue;
+            }
+            if wanted.is_none() {
+                wanted = Some(self.ask_for_windows(slot, about)?);
+            }
+            let is_it = |found: &&msos::Interface| {
+                found.is_winusb && found.number.is_none_or(|number| number == one.number)
+            };
+            let found = wanted.as_ref().and_then(|all| all.iter().find(is_it));
+            all.push(match found {
+                Some(found) => {
+                    let guid = match &found.guid {
+                        Some(guid) => Some(guid.clone()),
+                        None => self.ask_for_guid(slot, about, one.number)?,
+                    };
+                    // `GUID_DEVINTERFACE_USB_DEVICE`, if it does not say it.
+                    const ANY: &str = "{a5dcbf10-6530-11d2-901f-00c04fb951ed}";
+                    let speed = plugged.speed.map_or(0, |speed| speed as u8);
+                    let guid = guid.unwrap_or_else(|| ANY.into());
+                    Some(About::Raw(guid, configuration.to_vec(), speed))
+                }
+                None => None,
+            });
+        }
+        Ok(all)
+    }
+
+    /// Asks something that it may not know how to answer.
+    fn ask(&mut self, slot: u8, request: [u8; 6], size: usize) -> Result<Vec<u8>> {
+        let mut data = alloc::vec![0; size.min(4096)];
+        let [a, b, c, d, e, f] = request;
+        let [low, high] = (data.len() as u16).to_le_bytes();
+        let request = [a, b, c, d, e, f, low, high];
+        match self.controller.control(slot, request, &mut data) {
+            Ok(size) => {
+                data.truncate(size);
+                Ok(data)
+            }
+            Err(Failure::Transfer(_)) => Ok(Vec::new()),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The descriptor of the reports of an HID interface, if it is well made.
+    fn read_reports(&mut self, slot: u8, one: &Interface) -> Result<Option<About>> {
+        let is_right = matches!(one.used_for(Some(Kind::Offered))[..], [first, ..] if first.is_in);
+        if !is_right || one.report_size == 0 {
+            return Ok(None);
+        }
+        let data = self.ask(slot, [0x81, 6, 0, 0x22, one.number, 0], one.report_size)?;
+        let reports = ::usb::hid::parse(&data);
+        Ok(reports.map(|reports| About::Hid(data, reports)))
+    }
+
+    /// What it says for Windows (`usb::msos`), if it says anything.
+    fn ask_for_windows(&mut self, slot: u8, about: &Identity) -> Result<Vec<msos::Interface>> {
+        const VERSION: usize = 2;
+        let version = about.number(VERSION);
+        if version < 0x200 {
+            return Ok(Vec::new());
+        }
+        if version > 0x200 {
+            let start = self.ask(slot, [0x80, 6, 0, 15, 0, 0], 5)?;
+            if let &[_, _, low, high, ..] = &start[..] {
+                let size = usize::from(u16::from_le_bytes([low, high]));
+                let whole = self.ask(slot, [0x80, 6, 0, 15, 0, 0], size)?;
+                if let Some((code, size)) = msos::capability(&whole) {
+                    let set = self.ask(slot, [0xC0, code, 0, 0, 7, 0], size.into())?;
+                    return Ok(msos::set(&set));
+                }
+            }
+        }
+        let Some(code) = self.windows_code(slot)? else {
+            return Ok(Vec::new());
+        };
+        let start = self.ask(slot, [0xC0, code, 0, 0, 4, 0], 16)?;
+        let Some(&size) = start.first_chunk() else {
+            return Ok(Vec::new());
+        };
+        let size = u32::from_le_bytes(size) as usize;
+        let whole = self.ask(slot, [0xC0, code, 0, 0, 4, 0], size)?;
+        Ok(msos::compatible(&whole))
+    }
+
+    fn windows_code(&mut self, slot: u8) -> Result<Option<u8>> {
+        let text = self.ask(slot, [0x80, 6, msos::TEXT, 3, 0, 0], 18)?;
+        Ok(msos::vendor_code(&text))
+    }
+
+    /// With the first version, the GUID is asked for apart.
+    fn ask_for_guid(
+        &mut self,
+        slot: u8,
+        about: &Identity,
+        interface: u8,
+    ) -> Result<Option<String>> {
+        if about.number(2) < 0x200 {
+            return Ok(None);
+        }
+        let Some(code) = self.windows_code(slot)? else {
+            return Ok(None);
+        };
+        let start = self.ask(slot, [0xC1, code, 0, interface, 5, 0], 10)?;
+        let Some(&size) = start.first_chunk() else {
+            return Ok(None);
+        };
+        let size = u32::from_le_bytes(size) as usize;
+        let whole = self.ask(slot, [0xC1, code, 0, interface, 5, 0], size)?;
+        Ok(msos::properties(&whole))
     }
 
     /// The mode in which all of them say the same, and only when something changes.
@@ -635,6 +821,13 @@ impl Bus {
                 }
                 Use::Hub(hub) => {
                     is_broken |= hub.listen(controller).is_err();
+                    continue;
+                }
+                Use::Offered(one) => {
+                    match one.serve(controller) {
+                        Ok(is_open) => is_busy |= is_open,
+                        Err(_) => is_broken = true,
+                    }
                     continue;
                 }
             };
@@ -742,6 +935,8 @@ fn describe(controller: &mut Controller, slot: u8) -> Result<Vec<u8>> {
     Ok(whole)
 }
 
+/// The class of keyboards, mice, game controllers…
+const HID: u8 = 3;
 /// The class of the USB sticks.
 const STORAGE: u8 = 8;
 /// That of what each manufacturer does in its own way.
@@ -752,6 +947,8 @@ struct Interface {
     number: u8,
     class: [u8; 3],
     endpoints: Vec<Endpoint>,
+    /// How much the descriptor of its reports takes up, if it is an HID one.
+    report_size: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -762,6 +959,8 @@ enum Kind {
     Storage,
     Wireless,
     Hub,
+    /// For the programs. It is not known by its class alone.
+    Offered,
 }
 
 impl Interface {
@@ -790,6 +989,22 @@ impl Interface {
         (self.used().len() == count).then_some(kind)
     }
 
+    /// The same, for what it is going to be used for.
+    fn used_for(&self, kind: Option<Kind>) -> Vec<Endpoint> {
+        if kind != Some(Kind::Offered) {
+            return self.used();
+        }
+        if self.class[0] != HID {
+            return self.endpoints.clone();
+        }
+        // The reports that come and, if it has it, where the others go.
+        let first = |is_in: bool| {
+            let mut all = self.endpoints.iter();
+            all.find(|one| !one.is_bulk && one.is_in == is_in).copied()
+        };
+        [first(true), first(false)].into_iter().flatten().collect()
+    }
+
     /// The endpoints that matter, always in the same order: events, input and output.
     fn used(&self) -> Vec<Endpoint> {
         let all = |is_bulk: bool, is_in: bool| {
@@ -814,6 +1029,8 @@ impl Interface {
 fn parse(mut data: &[u8]) -> Option<(u8, Vec<Interface>)> {
     const INTERFACE: u8 = 4;
     const ENDPOINT: u8 = 5;
+    const HID_DESCRIPTOR: u8 = 0x21;
+    const REPORTS: u8 = 0x22;
     let number = *data.get(5)?;
     let mut interfaces: Vec<Interface> = Vec::new();
     let mut is_first = false;
@@ -830,7 +1047,13 @@ fn parse(mut data: &[u8]) -> Option<(u8, Vec<Interface>)> {
                         number,
                         class: [a, b, c],
                         endpoints: Vec::new(),
+                        report_size: 0,
                     });
+                }
+            }
+            (HID_DESCRIPTOR, &[_, _, _, _, _, _, REPORTS, low, high, ..]) if is_first => {
+                if let Some(last) = interfaces.last_mut() {
+                    last.report_size = u16::from_le_bytes([low, high]).into();
                 }
             }
             (ENDPOINT, &[_, _, address, kind, low, high, interval, ..]) if is_first => {

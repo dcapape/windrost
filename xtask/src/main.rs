@@ -166,7 +166,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 187] = [
+const PROGRAMS: [(&str, &str); 188] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -335,6 +335,7 @@ const PROGRAMS: [(&str, &str); 187] = [
     ("old_tasks.exe", TESTS),
     ("service_control.exe", TESTS),
     ("devices.exe", TESTS),
+    ("direct.exe", TESTS),
     ("network_settings.exe", TESTS),
     ("bluetooth.exe", TESTS),
     ("wifi.exe", TESTS),
@@ -1895,6 +1896,7 @@ fn build_tests() -> Result {
     for (name, program) in [
         ("servicios", r"C:\Pruebas\service_control.exe"),
         ("dispositivos", r"C:\Pruebas\devices.exe"),
+        ("acceso", r"C:\Pruebas\direct.exe"),
     ] {
         let iso = root().join(format!("target/windrost-test-{name}.iso"));
         write_iso(&iso, &build, &execute(program, &[])?)?;

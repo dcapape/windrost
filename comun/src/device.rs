@@ -2,6 +2,8 @@
 //! another. On Windows they are kept by its Plug and Play manager; here `setupapi` and `cfgmgr32` make
 //! what the programs see from this (`usuario/kernel32/src/devices`).
 
+use core::fmt::{self, Write};
+
 /// What there is behind a `Device`.
 pub mod kind {
     pub const PCI: u32 = 1;
@@ -17,6 +19,14 @@ pub mod kind {
     pub const TOUCHPAD: u32 = 7;
     pub const POWER_BUTTON: u32 = 8;
     pub const SCREEN: u32 = 9;
+    /// Part of a USB device that programs talk to on their own: one of the collections of an HID
+    /// interface, or a whole interface with WinUSB. `line` is the number of the interface, and
+    /// `reserved`, not zero if the device has more.
+    /// - HID: `functions` has what it is for, with the page in the upper half, and `behind`, which
+    ///   collection it is, from one, if there are several.
+    /// - WinUSB: `name` has the GUID that it is found by.
+    pub const HID: u32 = 10;
+    pub const WINUSB: u32 = 11;
 }
 
 /// How it is.
@@ -130,5 +140,63 @@ pub fn put_text(target: &mut [u16], text: &str) {
     let room = target.len().saturating_sub(1);
     for (to, unit) in target[..room].iter_mut().zip(units.encode_utf16()) {
         *to = unit;
+    }
+}
+
+/// `GUID_DEVINTERFACE_HID`.
+pub const HID_INTERFACE: &str = "{4d1e55b2-f16f-11cf-88cb-001111000030}";
+
+/// The instance ID of what is plugged in through USB, and of its parts. The kernel makes with it the
+/// name by which programs open them, so it has to be the same on both sides.
+pub struct Id<'a>(pub &'a Device);
+
+/// The same, of the interface of a USB device with several.
+pub struct InterfaceId<'a>(pub &'a Device);
+
+impl fmt::Display for InterfaceId<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let one = self.0;
+        write!(
+            f,
+            r"USB\VID_{:04X}&PID_{:04X}&MI_{:02X}\6&{:X}&{:X}&{:X}",
+            one.vendor, one.product, one.line, one.controller, one.place, one.line
+        )
+    }
+}
+
+impl fmt::Display for Id<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let one = self.0;
+        let (vendor, product) = (one.vendor, one.product);
+        if one.kind == kind::HID {
+            write!(f, r"HID\VID_{vendor:04X}&PID_{product:04X}")?;
+            if one.reserved != 0 {
+                write!(f, "&MI_{:02X}", one.line)?;
+            }
+            if one.behind != 0 {
+                write!(f, "&COL{:02X}", one.behind)?;
+            }
+            return write!(
+                f,
+                r"\7&{:X}&{:X}&{:X}&{:04X}",
+                one.controller, one.place, one.line, one.behind
+            );
+        }
+        if one.kind == kind::WINUSB && one.reserved != 0 {
+            return InterfaceId(one).fmt(f);
+        }
+        write!(f, r"USB\VID_{vendor:04X}&PID_{product:04X}\")?;
+        if one.serial[0] == 0 {
+            return write!(f, "5&{:X}&0&{:X}", one.controller, one.place);
+        }
+        // Neither spaces nor bars, and in capital letters.
+        let units = one.serial.iter().copied().take_while(|&unit| unit != 0);
+        for c in char::decode_utf16(units) {
+            f.write_char(match c.unwrap_or('_') {
+                c @ '!'..='~' if !matches!(c, '\\' | ',' | '&' | '#') => c.to_ascii_uppercase(),
+                _ => '_',
+            })?;
+        }
+        Ok(())
     }
 }

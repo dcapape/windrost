@@ -26,6 +26,13 @@ impl Overlapped {
             event: 0,
         }
     }
+
+    pub fn with_event(event: u64) -> Self {
+        Self {
+            event,
+            ..Self::at(0)
+        }
+    }
 }
 
 /// How an operation is requested from the kernel.

@@ -1006,6 +1006,36 @@ pub unsafe extern "win64" fn cancel_irp(irp: *mut Irp) -> u8 {
     1
 }
 
+/// For those that keep requests without a queue of theirs. `false` if it has already been cancelled.
+///
+/// # Safety
+/// The request must be valid, and belong to the caller.
+pub unsafe fn allow_cancel(irp: *mut Irp, routine: super::layout::Cancel) -> bool {
+    unsafe {
+        set_cancel_routine(irp, Some(routine));
+        let is_cancelled = AtomicU8::from_ptr(&raw mut (*irp).cancel).load(SeqCst) != 0;
+        // If it is no longer there, whoever cancels it has seen it.
+        !is_cancelled || !forbid_cancel(irp)
+    }
+}
+
+/// `false` if someone is already cancelling it.
+///
+/// # Safety
+/// As in `allow_cancel`.
+pub unsafe fn forbid_cancel(irp: *mut Irp) -> bool {
+    let before = unsafe { cancel_routine(irp) }.swap(core::ptr::null_mut(), SeqCst);
+    !before.is_null()
+}
+
+/// One more name for a device. They go away with it.
+///
+/// # Safety
+/// The device must exist.
+pub unsafe fn name_device(name: &str, device: *mut DeviceObject) -> Result {
+    add_name(name, Name::Device(device as u64))
+}
+
 // What the programs ask for.
 
 pub const METHOD_BUFFERED: u32 = 0;

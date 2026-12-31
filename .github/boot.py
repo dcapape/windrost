@@ -13,6 +13,8 @@ import subprocess
 import sys
 import time
 
+import usb_devices
+
 # What says that something has broken, as in `xtask/src/main.rs`.
 BROKEN = ("PÁNICO", "EXCEPCIÓN")
 # The only disks that windrost formats are those that start with this. See `xtask/src/disk.rs`.
@@ -56,6 +58,8 @@ def main():
     parser.add_argument("--enter", metavar="TEXT", help="press Enter when this comes out")
     parser.add_argument("--hubs", action="store_true",
                         help="USB hubs, with a keyboard and a mouse, and what `prueba=concentradores` asks for")
+    parser.add_argument("--devices", action="store_true",
+                        help="those of `usb_devices.py`, and unplugs the first one when it is asked for")
     options = parser.parse_args()
 
     folder = options.output.absolute()
@@ -88,6 +92,9 @@ def main():
                        "usb-hub,port=1.2", "usb-mouse,port=1.2.1"):
             command += ["-device", device]
         orders += [("Pulsa Intro.", "sendkey ret"), ("Quita el concentrador.", "device_del hub")]
+    if options.devices:
+        command += usb_devices.arguments(folder)
+        orders.append(("Quita el mando.", "device_del pad"))
     if options.disk:
         disk = folder / "disk.img"
         make_disk(disk, options.disk)
@@ -125,8 +132,10 @@ def main():
     finally:
         qemu.kill()
         qemu.wait()
-        for name in ("disk.img", "variables.fd", "monitor"):
-            (folder / name).unlink(missing_ok=True)
+        for path in [folder / name for name in ("disk.img", "variables.fd", "monitor")]:
+            path.unlink(missing_ok=True)
+        for path in folder.glob("usb-*"):
+            path.unlink()
 
     print(log.read_bytes().decode(errors="replace"))
     if error:

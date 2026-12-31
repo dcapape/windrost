@@ -122,6 +122,8 @@ pub extern "system" fn RtlNtStatusToDosErrorNoTeb(status: Status) -> u32 {
         Status::END_OF_FILE => 38,
         Status::PIPE_BROKEN => 109,
         Status::IO_TIMEOUT => 121,
+        Status::DEVICE_NOT_CONNECTED => 1167,
+        Status::INVALID_BUFFER_SIZE => 1784,
         Status::INVALID_PIPE_STATE | Status::INVALID_READ_MODE => 230,
         Status::INSTANCE_NOT_AVAILABLE | Status::PIPE_NOT_AVAILABLE | Status::PIPE_BUSY => 231,
         Status::PIPE_CLOSING | Status::PIPE_EMPTY => 232,

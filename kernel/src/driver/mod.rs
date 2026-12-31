@@ -9,10 +9,12 @@
 //! - `image` loads the file, and `exports` has the functions that it finds.
 //! - `layout` has the structures that both sides share.
 //! - `io` has the devices and the requests; `files`, `registry` and `objects`, what they open.
+//! - `direct` has those that the kernel itself offers in the same way.
 //! - `dispatcher` has what they wait for, the timers and the priorities; `threads`, their threads.
 //! - `memory` and `strings` are what their names say.
 //! - `seh` has their exceptions, and `leaf`, what may cause them on their behalf.
 
+pub mod direct;
 mod dispatcher;
 mod exports;
 mod files;

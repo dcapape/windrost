@@ -203,7 +203,7 @@ const OF_DRIVER: Guid = Guid(
     0x4094,
     [0xAD, 0x97, 0xE5, 0x93, 0xA7, 0x0C, 0x75, 0xD6],
 );
-const INSTANCE: Key = key(
+pub const INSTANCE: Key = key(
     Guid(
         0x78C3_4FC8,
         0x104A,

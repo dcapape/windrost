@@ -277,7 +277,7 @@ These seven are not ours. They are included as their projects publish them:
 | [`wifi/`](wifi) | The wifi protocols and, apart, the keys of WPA2 and WPA3 and the drivers of the real cards, with made-up access points and chips to test them |
 | [`programas/`](programas), [`ejemplos/`](ejemplos) | Test programs |
 | [`i2c/`](i2c) | The touchpad and the loudspeaker amplifiers of some laptops, with a made-up laptop to test them |
-| [`usb/`](usb) | The USB hubs, with made-up ones to test them |
+| [`usb/`](usb) | The USB hubs, the reports of HID devices and the descriptors for WinUSB, with made-up ones to test them |
 | [`cortes/`](cortes) | Power-loss simulator for the file system |
 | [`xtask/`](xtask) | Build tool: generates the ISO, controls VirtualBox and runs the tests |
 
@@ -306,7 +306,7 @@ Registry tests run only inside windrost, never on the host. [CLAUDE.md](CLAUDE.m
   [the image that keeps `C:` in memory](docs/user-guide.md#without-any-disk) on them: the normal one looks
   for disks.
 - **USB and Bluetooth:** only keyboards, mice, USB sticks with FAT32, or NTFS only to read, and, over Bluetooth, also
-  loudspeakers and headphones.
+  loudspeakers and headphones. Programs can talk on their own to HID and WinUSB devices.
   Of the Bluetooth adapters that need a firmware file, only those of MediaTek have it, and no real
   adapter has been tested yet.
 - **Wifi:** there is a driver only for the MediaTek MT7921, by USB or inside the computer, and MT7922, for

@@ -8,7 +8,24 @@ pub struct Guid(pub u32, pub u16, pub u16, pub [u8; 8]);
 
 impl Guid {
     pub const NONE: Self = Self(0, 0, 0, [0; 8]);
+
+    /// From `{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}`.
+    pub fn read(text: &str) -> Option<Self> {
+        let digits = text.strip_prefix('{')?.strip_suffix('}')?.replace('-', "");
+        let whole = u128::from_str_radix(&digits, 16).ok();
+        let whole = whole.filter(|_| digits.len() == 32)?;
+        let mut rest = [0; 8];
+        rest.copy_from_slice(&whole.to_be_bytes()[8..]);
+        Some(Self(
+            (whole >> 96) as u32,
+            (whole >> 80) as u16,
+            (whole >> 64) as u16,
+            rest,
+        ))
+    }
 }
+
+pub const STANDARD_HID: Words = ("(Dispositivos HID estándar)", "(Standard HID devices)");
 
 /// In Spanish and in English.
 pub type Words = (&'static str, &'static str);
@@ -134,6 +151,20 @@ pub static USB: Class = class(
         "Universal Serial Bus controllers",
     ),
 );
+/// Those that programs use on their own.
+pub static USB_DEVICE: Class = class(
+    Guid(
+        0x88BA_E032,
+        0x5A81,
+        0x49F0,
+        [0xBC, 0x3D, 0xA4, 0xFF, 0x13, 0x82, 0x16, 0xD6],
+    ),
+    "USBDevice",
+    (
+        "Dispositivos de bus serie universal",
+        "Universal Serial Bus devices",
+    ),
+);
 /// Nothing is of this one: those without a driver have no class.
 pub static UNKNOWN: Class = usual(
     0x4D36_E97E,
@@ -141,9 +172,25 @@ pub static UNKNOWN: Class = usual(
     ("Otros dispositivos", "Other devices"),
 );
 
-pub static CLASSES: [&Class; 17] = [
-    &BLUETOOTH, &COMPUTER, &DISK, &DISPLAY, &IDE, &HID, &KEYBOARD, &MEDIA, &MONITOR, &MOUSE, &NET,
-    &PORTS, &PROCESSOR, &STORAGE, &SYSTEM, &USB, &UNKNOWN,
+pub static CLASSES: [&Class; 18] = [
+    &BLUETOOTH,
+    &COMPUTER,
+    &DISK,
+    &DISPLAY,
+    &IDE,
+    &HID,
+    &KEYBOARD,
+    &MEDIA,
+    &MONITOR,
+    &MOUSE,
+    &NET,
+    &PORTS,
+    &PROCESSOR,
+    &STORAGE,
+    &SYSTEM,
+    &USB,
+    &USB_DEVICE,
+    &UNKNOWN,
 ];
 
 /// Those who make what is known here, by their number in PCI.

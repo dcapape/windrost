@@ -1,7 +1,8 @@
 //! `setupapi` and `cfgmgr32`: the devices of the machine and the drivers. The drivers are part of the
 //! kernel, which says what there is (`nodes.rs`): the devices are listed and looked at as in Windows,
-//! but nothing can be installed, and no program can talk to one, so there are no interfaces.
+//! but nothing can be installed. Those that programs can open have an interface (`interfaces.rs`).
 
+mod interfaces;
 mod manager;
 mod names;
 mod nodes;
@@ -10,7 +11,7 @@ mod resources;
 mod setup;
 
 use crate::{Bool, TRUE, error, fail};
-use manager::{BUFFER_SMALL, NO_SUCH_DEVICE_INTERFACE, NO_SUCH_DEVICE_NODE};
+use manager::{NO_SUCH_DEVICE_INTERFACE, NO_SUCH_DEVICE_NODE};
 use manager::{NO_SUCH_REGISTRY_KEY, SUCCESS};
 
 const NO_MORE_ITEMS: u32 = 259;
@@ -32,11 +33,9 @@ macro_rules! failing {
 
 failing! {
     NO_MORE_ITEMS => Bool {
-        SetupDiEnumDeviceInterfaces SetupDiEnumDriverInfoW
-        SetupDiEnumDriverInfoA
+        SetupDiEnumDriverInfoW SetupDiEnumDriverInfoA
     }
     NO_SUCH_DEVICE => Bool {
-        SetupDiGetDeviceInterfaceDetailW SetupDiGetDeviceInterfaceDetailA
         SetupDiSetDevicePropertyW
         SetupDiGetDeviceInstallParamsW SetupDiGetDeviceInstallParamsA
         SetupDiSetDeviceInstallParamsW SetupDiSetDeviceInstallParamsA
@@ -46,9 +45,7 @@ failing! {
         SetupDiRestartDevices SetupDiBuildDriverInfoList SetupDiDestroyDriverInfoList
     }
     NO_SUCH_INTERFACE => Bool {
-        SetupDiOpenDeviceInterfaceW SetupDiOpenDeviceInterfaceA
-        SetupDiDeleteDeviceInterfaceData SetupDiGetDeviceInterfacePropertyW
-        SetupDiGetDeviceInterfaceAlias
+        SetupDiDeleteDeviceInterfaceData SetupDiGetDeviceInterfaceAlias
     }
     NO_SELECTED_DRIVER => Bool {
         SetupDiGetDriverInfoDetailW SetupDiGetDriverInfoDetailA SetupDiSetSelectedDriverW
@@ -127,41 +124,6 @@ pub extern "system" fn SetupDefaultQueueCallbackA() -> u32 {
 
 // --- `cfgmgr32` ---
 
-/// Empty lists of texts are a lone null.
-macro_rules! empty_texts {
-    ($($size:ident($($size_extra:ident: $size_kind:ty),*)
-        $list:ident($($extra:ident: $kind:ty),*);)*) => { $(
-        #[unsafe(no_mangle)]
-        pub unsafe extern "system" fn $size(
-            size: *mut u32,
-            $($size_extra: $size_kind,)*
-            _flags: u32,
-        ) -> u32 {
-            unsafe { *size = 1 };
-            SUCCESS
-        }
-
-        #[unsafe(no_mangle)]
-        pub unsafe extern "system" fn $list(
-            $($extra: $kind,)*
-            target: *mut u16,
-            size: u32,
-            _flags: u32,
-        ) -> u32 {
-            if size == 0 {
-                return BUFFER_SMALL;
-            }
-            unsafe { *target = 0 };
-            SUCCESS
-        }
-    )* };
-}
-
-empty_texts! {
-    CM_Get_Device_Interface_List_SizeW(_class: u64, _device: *const u16)
-        CM_Get_Device_Interface_ListW(_class: u64, _device: *const u16);
-}
-
 macro_rules! answers {
     ($($error:expr => { $($name:ident)* })*) => { $($(
         #[unsafe(no_mangle)]
@@ -174,8 +136,7 @@ macro_rules! answers {
 answers! {
     NO_SUCH_REGISTRY_KEY => { CM_Open_DevNode_Key }
     NO_SUCH_DEVICE_INTERFACE => {
-        CM_Get_Device_Interface_PropertyW CM_Get_Device_Interface_AliasW
-        CM_Open_Device_Interface_KeyW
+        CM_Get_Device_Interface_AliasW CM_Open_Device_Interface_KeyW
     }
     NO_SUCH_DEVICE_NODE => {
         CM_Request_Device_EjectW

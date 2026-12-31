@@ -302,6 +302,8 @@ impl Status {
     pub const REPARSE_POINT_NOT_RESOLVED: Self = Self(0xC000_0280);
     pub const FILE_CORRUPT: Self = Self(0xC000_0102);
     pub const NO_SUCH_DEVICE: Self = Self(0xC000_000E);
+    pub const DEVICE_NOT_CONNECTED: Self = Self(0xC000_009D);
+    pub const DEVICE_DATA_ERROR: Self = Self(0xC000_009C);
     pub const TOO_MANY_LINKS: Self = Self(0xC000_0265);
     pub const NOT_SAME_DEVICE: Self = Self(0xC000_00D4);
     pub const FILE_LOCK_CONFLICT: Self = Self(0xC000_0054);

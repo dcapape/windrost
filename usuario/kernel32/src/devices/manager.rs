@@ -285,7 +285,7 @@ registry_properties! {
     CM_Get_DevNode_Registry_PropertyA: false;
 }
 
-unsafe fn deliver_value(
+pub unsafe fn deliver_value(
     value: Option<Value>,
     kind: *mut u32,
     target: *mut u8,

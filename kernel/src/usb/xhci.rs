@@ -751,6 +751,15 @@ impl Pipe {
         self.queued += 1;
     }
 
+    /// Its number, with the direction in the highest bit.
+    pub fn address(&self) -> u8 {
+        self.endpoint.number | (self.endpoint.is_in as u8) << 7
+    }
+
+    pub fn packet(&self) -> usize {
+        usize::from(self.endpoint.packet & 0x7FF).max(1)
+    }
+
     /// From now on, whatever the device has to say is received.
     pub fn listen(&mut self, controller: &Controller) {
         self.is_listening = self.endpoint.is_in;
@@ -823,6 +832,14 @@ impl Pipe {
         core::mem::take(&mut self.has_refused)
     }
 
+    /// Tells the device that it can go on after having refused something.
+    pub fn clear_halt(&self, controller: &mut Controller) -> Result {
+        const CLEAR_HALT: [u8; 4] = [0x02, 1, 0, 0];
+        let [a, b, c, d] = CLEAR_HALT;
+        let request = [a, b, c, d, self.address(), 0, 0, 0];
+        controller.control(self.slot, request, &mut []).map(drop)
+    }
+
     fn next_ended(&mut self, controller: &mut Controller) -> Result<Option<Ended>> {
         let index = self.endpoint.index();
         let Some(ended) = controller.take(self.slot, index) else {
@@ -836,12 +853,8 @@ impl Pipe {
             }
             // It says that it cannot. It is told that it is known, and starts again.
             STALLED => {
-                const CLEAR_HALT: [u8; 4] = [0x02, 1, 0, 0];
-                let way = if self.endpoint.is_in { 0x80 } else { 0 };
-                let [a, b, c, d] = CLEAR_HALT;
-                let request = [a, b, c, d, self.endpoint.number | way, 0, 0, 0];
                 controller.restart(self.slot, index, self.ring.next())?;
-                controller.control(self.slot, request, &mut [])?;
+                self.clear_halt(controller)?;
                 self.queued = 0;
                 self.has_refused = true;
                 self.fill(controller);

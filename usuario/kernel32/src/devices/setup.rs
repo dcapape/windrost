@@ -11,23 +11,25 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::user::Lock;
 
-const INVALID_USER_BUFFER: u32 = 1784;
+pub const INVALID_USER_BUFFER: u32 = 1784;
 const INVALID_CLASS: u32 = 0xE000_0206;
 const NOT_DISABLEABLE: u32 = 0xE000_0231;
 
 /// `SP_DEVINFO_DATA`.
 #[repr(C)]
 pub struct Info {
-    size: u32,
+    pub size: u32,
     class: Guid,
-    number: u32,
+    pub number: u32,
     reserved: u64,
 }
 
-struct List {
+pub struct List {
     handle: u64,
     class: Guid,
-    members: Vec<u32>,
+    pub members: Vec<u32>,
+    /// It is of what can be opened.
+    pub has_interfaces: bool,
 }
 
 static LISTS: Lock<Vec<List>> = Lock::new(Vec::new());
@@ -41,11 +43,12 @@ fn keep(class: Guid, members: Vec<u32>) -> u64 {
         handle,
         class,
         members,
+        has_interfaces: false,
     });
     handle
 }
 
-fn with_list<T>(handle: u64, action: impl FnOnce(&mut List) -> T) -> Option<T> {
+pub fn with_list<T>(handle: u64, action: impl FnOnce(&mut List) -> T) -> Option<T> {
     let mut lists = LISTS.lock();
     let list = lists.iter_mut().find(|one| one.handle == handle);
     if list.is_none() {
@@ -55,7 +58,7 @@ fn with_list<T>(handle: u64, action: impl FnOnce(&mut List) -> T) -> Option<T> {
 }
 
 /// The device of an element of a list. It fails if it is not one.
-unsafe fn member(list: u64, info: *const Info) -> Option<Arc<Node>> {
+pub unsafe fn member(list: u64, info: *const Info) -> Option<Arc<Node>> {
     if info.is_null() || unsafe { (*info).size } as usize != size_of::<Info>() {
         fail(INVALID_USER_BUFFER);
         return None;
@@ -72,7 +75,7 @@ unsafe fn member(list: u64, info: *const Info) -> Option<Arc<Node>> {
     node
 }
 
-unsafe fn fill(target: *mut Info, number: u32, node: &Node) {
+pub unsafe fn fill(target: *mut Info, number: u32, node: &Node) {
     unsafe {
         (*target).class = node.class.map_or(Guid::NONE, |class| class.id);
         (*target).number = number;
@@ -147,10 +150,7 @@ pub unsafe extern "system" fn SetupDiGetClassDevsW(
         fail(error::INVALID_PARAMETER);
         return u64::MAX;
     }
-    // Nobody can talk to a device from a program: there are no interfaces.
-    if flags & INTERFACES != 0 {
-        return keep(Guid::NONE, Vec::new());
-    }
+    let has_interfaces = flags & INTERFACES != 0;
     nodes::refresh();
     let from = String::from_utf16_lossy(unsafe { wide(from) });
     let is_wanted = |node: &Node| {
@@ -159,7 +159,15 @@ pub unsafe extern "system" fn SetupDiGetClassDevsW(
         if node.id == ROOT {
             return false;
         }
-        let is_class = class.is_none_or(|id| node.class.is_some_and(|one| one.id == *id));
+        // In a list of what can be opened, it is the class of the interface.
+        let own = match has_interfaces {
+            true => node.interface.as_ref().map(|one| one.0),
+            false => node.class.map(|one| one.id),
+        };
+        if has_interfaces && own.is_none() {
+            return false;
+        }
+        let is_class = class.is_none_or(|id| own == Some(*id));
         // It can also be a whole ID.
         let is_from = from.is_empty()
             || node.bus_name().eq_ignore_ascii_case(&from)
@@ -169,7 +177,10 @@ pub unsafe extern "system" fn SetupDiGetClassDevsW(
     let all = nodes::all().into_iter();
     let found = all.filter(|(_, node)| is_wanted(node));
     let members = found.map(|(number, _)| number).collect();
-    keep(class.copied().unwrap_or(Guid::NONE), members)
+    let class = class.filter(|_| !has_interfaces);
+    let list = keep(class.copied().unwrap_or(Guid::NONE), members);
+    with_list(list, |list| list.has_interfaces = has_interfaces);
+    list
 }
 
 #[unsafe(no_mangle)]
@@ -203,6 +214,7 @@ pub unsafe extern "system" fn SetupDiGetClassDevsExW(
     let members = with_list(new, |new| core::mem::take(&mut new.members));
     SetupDiDestroyDeviceInfoList(new);
     let add = |list: &mut List| {
+        list.has_interfaces |= flags & 0x10 != 0;
         for one in members.unwrap_or_default() {
             if !list.members.contains(&one) {
                 list.members.push(one);
@@ -444,7 +456,7 @@ registry_properties! {
 }
 
 /// The same as in the others, for the properties with a key.
-unsafe fn deliver_value(
+pub unsafe fn deliver_value(
     value: Option<Value>,
     kind: *mut u32,
     target: *mut u8,

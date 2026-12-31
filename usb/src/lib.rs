@@ -3,7 +3,11 @@
 
 #![no_std]
 
+extern crate alloc;
+
+pub mod hid;
 pub mod hub;
+pub mod msos;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Speed {

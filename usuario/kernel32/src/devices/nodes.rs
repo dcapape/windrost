@@ -2,14 +2,14 @@
 //! Windows, each one has its instance ID, which says which one it is, and a number, which in a
 //! program is always the same one.
 
-use super::names::{self, Class, Words};
+use super::names::{self, Class, Guid, Words};
 use crate::native::NtQuerySystemInformation;
 use crate::processes::ask;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use comun::device::{self, Device, Region, function, kind, state};
+use comun::device::{self, Device, HID_INTERFACE, Id, InterfaceId, Region, function, kind, state};
 use comun::nt::system;
 use comun::user::Lock;
 use core::arch::x86_64::__cpuid;
@@ -50,6 +50,8 @@ pub struct Node {
     pub problem: u32,
     pub regions: Vec<Region>,
     pub line: Option<u32>,
+    /// The class by which programs find it to open it, and by what name they do.
+    pub interface: Option<(Guid, String)>,
 }
 
 impl Node {
@@ -220,13 +222,68 @@ fn hub_of(place: u32) -> (u32, u32) {
 }
 
 fn usb_id(one: &Device) -> String {
-    let serial = for_id(&text(&one.serial));
-    let instance = match serial.is_empty() {
-        true => format!("5&{:X}&0&{:X}", one.controller, one.place),
-        false => serial,
-    };
-    let (vendor, product) = (one.vendor, one.product);
-    format!(r"USB\VID_{vendor:04X}&PID_{product:04X}\{instance}")
+    Id(one).to_string()
+}
+
+/// The name by which the kernel opens it, which has its ID and the class.
+fn interface(one: &Device, id: &str) -> Option<(Guid, String)> {
+    let path = format!(r"{}#{id}", Id(one)).replace('\\', "#");
+    let path = format!(r"\\?\{}", path.to_ascii_lowercase());
+    Some((Guid::read(id)?, path))
+}
+
+/// What a collection of an HID device is for, by its page and its usage.
+fn input_of(functions: u32) -> (&'static Class, Words, &'static str) {
+    let (page, usage) = (functions >> 16, functions & 0xFFFF);
+    match (page, usage) {
+        (1, 2) => (
+            &names::MOUSE,
+            ("Mouse compatible con HID", "HID-compliant mouse"),
+            "HID_DEVICE_SYSTEM_MOUSE",
+        ),
+        (1, 6 | 7) => (
+            &names::KEYBOARD,
+            ("Dispositivo de teclado HID", "HID Keyboard Device"),
+            "HID_DEVICE_SYSTEM_KEYBOARD",
+        ),
+        (1, 4 | 5) => (
+            &names::HID,
+            (
+                "Dispositivo de juego compatible con HID",
+                "HID-compliant game controller",
+            ),
+            "HID_DEVICE_SYSTEM_GAME",
+        ),
+        (1, 0x80) => (
+            &names::HID,
+            (
+                "Controlador de sistema compatible con HID",
+                "HID-compliant system controller",
+            ),
+            "HID_DEVICE_SYSTEM_CONTROL",
+        ),
+        (0x0C, 1) => (
+            &names::HID,
+            (
+                "Dispositivo de control del consumidor compatible con HID",
+                "HID-compliant consumer control device",
+            ),
+            "HID_DEVICE_SYSTEM_CONSUMER",
+        ),
+        (0xFF00.., _) => (
+            &names::HID,
+            (
+                "Dispositivo compatible con HID definido por el proveedor",
+                "HID-compliant vendor-defined device",
+            ),
+            "",
+        ),
+        _ => (
+            &names::HID,
+            ("Dispositivo compatible con HID", "HID-compliant device"),
+            "",
+        ),
+    }
 }
 
 impl Builder {
@@ -535,7 +592,18 @@ impl Builder {
         let path = above.map(|node| format!("{}#USB({port})", node.path));
         let (maker, name) = (text(&one.maker), text(&one.name));
         let has = |function: u32| one.functions & function != 0;
-        let is_input = has(function::KEYBOARD | function::MOUSE);
+        // Those that programs use on their own.
+        let parts: Vec<&Device> = all
+            .iter()
+            .filter(|part| {
+                [kind::HID, kind::WINUSB].contains(&part.kind)
+                    && (part.controller, part.place) == (one.controller, one.place)
+            })
+            .collect();
+        let is_whole = parts.iter().all(|part| part.reserved == 0);
+        let is_free = parts.iter().any(|part| part.kind == kind::WINUSB) && is_whole;
+        let is_composite = !parts.is_empty() && !is_whole && one.functions == 0;
+        let is_input = has(function::KEYBOARD | function::MOUSE) || !parts.is_empty();
         let named = |words: Words| match name.is_empty() {
             true => self.say(words),
             false => name.clone(),
@@ -566,6 +634,14 @@ impl Builder {
                 "USB Wireless Network Adapter",
             );
             (Some(&names::NET), named(words))
+        } else if is_free {
+            (
+                Some(&names::USB_DEVICE),
+                named(("Dispositivo WinUsb", "WinUsb Device")),
+            )
+        } else if is_composite {
+            let words = ("Dispositivo compuesto USB", "USB Composite Device");
+            (Some(&names::USB), self.say(words))
         } else if is_input {
             let words = ("Dispositivo de entrada USB", "USB Input Device");
             (Some(&names::HID), self.say(words))
@@ -577,6 +653,8 @@ impl Builder {
             _ if has(function::STORAGE) => "usbstor",
             _ if has(function::BLUETOOTH) => "bthusb",
             _ if has(function::WIFI) => "wifi",
+            _ if is_free => "WinUSB",
+            _ if is_composite => "usbccgp",
             _ if is_input => "hidusb",
             _ => "",
         };
@@ -613,9 +691,17 @@ impl Builder {
                 state::UNKNOWN => problem::NO_DRIVER,
                 _ => 0,
             },
+            interface: match parts[..] {
+                [part] if is_free => interface(part, &text(&part.name)),
+                _ => None,
+            },
             ..Node::default()
         };
+        let place = (node.location.clone(), node.path.clone());
         let id = self.add(node);
+        for part in parts {
+            self.add_part(part, &id, &place);
+        }
         let instance = format!("6&{:X}&{:X}&0", one.controller, one.place);
         if has(function::STORAGE) {
             let whole = format!("{maker} {name}");
@@ -662,6 +748,73 @@ impl Builder {
         }
     }
 
+    /// One of those that programs use on their own, and the interface that it is in if the device has
+    /// more.
+    fn add_part(&mut self, part: &Device, whole: &str, (location, path): &(String, String)) {
+        let is_hid = part.kind == kind::HID;
+        let (vendor, product, revision) = (part.vendor, part.product, part.revision);
+        let mut parent = whole.to_string();
+        let start = match part.reserved {
+            0 => format!("VID_{vendor:04X}&PID_{product:04X}"),
+            _ => format!("VID_{vendor:04X}&PID_{product:04X}&MI_{:02X}", part.line),
+        };
+        if part.reserved != 0 {
+            parent = InterfaceId(part).to_string();
+            if !self.nodes.iter().any(|node| node.id == parent) {
+                let words = match is_hid {
+                    true => ("Dispositivo de entrada USB", "USB Input Device"),
+                    false => ("Dispositivo WinUsb", "WinUsb Device"),
+                };
+                let class = if is_hid {
+                    &names::HID
+                } else {
+                    &names::USB_DEVICE
+                };
+                let mut node = self.standard(&parent, whole, class, words);
+                node.maker = match is_hid {
+                    true => self.say(names::STANDARD_HID),
+                    false => text(&part.maker),
+                };
+                node.service = if is_hid { "hidusb" } else { "WinUSB" }.into();
+                node.location.clone_from(location);
+                node.path = format!("{path}#USBMI({})", part.line);
+                node.address = Some(part.line);
+                if !is_hid {
+                    node.interface = interface(part, &text(&part.name));
+                }
+                self.add(node);
+            }
+        }
+        if !is_hid {
+            return;
+        }
+        let (class, words, what) = input_of(part.functions);
+        let mut node = self.standard(&Id(part).to_string(), &parent, class, words);
+        let start = match part.behind {
+            0 => start,
+            one => format!("{start}&Col{one:02X}"),
+        };
+        let (page, usage) = (part.functions >> 16, part.functions & 0xFFFF);
+        node.hardware = alloc::vec![
+            format!(r"HID\{start}&REV_{revision:04X}"),
+            format!(r"HID\{start}"),
+            format!("HID_DEVICE_UP:{page:04X}_U:{usage:04X}"),
+        ];
+        if !what.is_empty() {
+            node.hardware.push(what.into());
+        }
+        node.hardware.push("HID_DEVICE".into());
+        node.maker = self.say(names::STANDARD_HID);
+        node.service = match class.name {
+            "Keyboard" => "kbdhid",
+            "Mouse" => "mouhid",
+            _ => "",
+        }
+        .into();
+        node.interface = interface(part, HID_INTERFACE);
+        self.add(node);
+    }
+
     /// Those that are not found on any bus.
     fn add_other(&mut self, one: &Device, all: &[Device]) {
         let (id, class, words, maker, regions, line): (_, _, _, Words, Vec<Region>, _) =
@@ -701,7 +854,7 @@ impl Builder {
                     format!(r"ACPI\I2C{:04X}{:04X}\4&0&0", one.vendor, one.product),
                     &names::HID,
                     ("Dispositivo I2C HID", "I2C HID Device"),
-                    ("(Dispositivos HID estándar)", "(Standard HID devices)"),
+                    names::STANDARD_HID,
                     Vec::new(),
                     None,
                 ),

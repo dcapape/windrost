@@ -31,6 +31,7 @@ pub mod sort;
 pub mod trace;
 pub mod transaction;
 pub mod unwind;
+pub mod usb;
 #[cfg(windows)]
 pub mod user;
 pub mod utf7;
