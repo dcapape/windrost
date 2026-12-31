@@ -638,6 +638,10 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   yet. Files can be over 4 GB. Permissions are not enforced, `$LogFile` is not used (what protects the disk is
   windrost's own journal, before the partition), compressed and encrypted files are not supported, and sparse ones can only be read.
   Disks that an earlier version formatted stay FAT32.
+- The date of a folder changes when something in it is created, deleted, moved or renamed. On FAT32 (USB
+  sticks and those old disks) it is kept in steps of two seconds: a program that compares it to know if its
+  list of files is still good, such as Python, does not notice a second change within the same step. NTFS
+  does not have that problem. The root of a FAT32 drive has no date.
 - Named pipes only connect programs on the same computer, cannot be listed, and do not support
   impersonation.
 
