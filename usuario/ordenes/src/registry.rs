@@ -1,6 +1,8 @@
 //! The registry, for `autoria`, `reg.exe` and `regedit.exe`: the Windows functions with Rust types,
 //! the names of the keys and how the data is shown.
 
+use crate::descriptor::Descriptor;
+use comun::access;
 use std::ffi::{c_char, c_void};
 use std::ptr::{null, null_mut};
 
@@ -121,6 +123,8 @@ unsafe extern "system" {
     fn RegDeleteValueW(key: RawKey, name: *const u16) -> u32;
     fn RegDeleteTreeW(key: RawKey, path: *const u16) -> u32;
     fn RegDeleteKeyExW(key: RawKey, path: *const u16, view: u32, reserved: u32) -> u32;
+    fn RegGetKeySecurity(key: RawKey, parts: u32, target: *mut u8, size: *mut u32) -> u32;
+    fn RegSetKeySecurity(key: RawKey, parts: u32, descriptor: *const u8) -> u32;
     fn RegRenameKey(key: RawKey, path: *const u16, name: *const u16) -> u32;
     fn ConvertStringSidToSidW(text: *const u16, sid: *mut *mut c_void) -> i32;
     fn LookupAccountSidW(
@@ -470,6 +474,28 @@ impl Key {
         let value = self.value(name)?;
         self.set(new, value.kind, &value.data)?;
         self.delete_value(name)
+    }
+
+    /// Its owner and its list, as a descriptor. It needs `READ_CONTROL`.
+    pub fn security(&self) -> Answer<Descriptor> {
+        const PARTS: u32 = access::OWNER_PART | access::LIST_PART;
+        const BUFFER_TOO_SMALL: u32 = 122;
+        let mut data = vec![0; 1024];
+        loop {
+            let mut size = data.len() as u32;
+            // SAFETY: the size is that of the block.
+            match unsafe { RegGetKeySecurity(self.raw, PARTS, data.as_mut_ptr(), &mut size) } {
+                0 => return Descriptor::parse(&data).ok_or(INVALID_DATA),
+                BUFFER_TOO_SMALL if size as usize > data.len() => data.resize(size as usize, 0),
+                code => return Err(code),
+            }
+        }
+    }
+
+    pub fn set_security(&self, parts: u32, new: &Descriptor) -> Answer {
+        let data = new.bytes(0);
+        // SAFETY: the descriptor is whole.
+        check(unsafe { RegSetKeySecurity(self.raw, parts, data.as_ptr()) })
     }
 
     /// Renames a key inside it.

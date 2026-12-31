@@ -10,7 +10,8 @@ use ordenes::manager::Answer;
 use ordenes::registry::{self, Key, Path, READ, Value, WRITE};
 
 const ROOT: &str = r"HKLM\SYSTEM\CurrentControlSet\Services";
-const INVALID_PARAMETER: u32 = 87;
+pub const INVALID_PARAMETER: u32 = 87;
+pub const INVALID_OWNER: u32 = 1307;
 const NOT_SUPPORTED: u32 = 50;
 
 /// What `services.exe` does when a service ends on its own: `SC_ACTION`.
@@ -135,7 +136,6 @@ impl Settings {
 
     /// Changes the parts that are given.
     pub fn protect(&mut self, level: u32, parts: u32, new: &[u8]) -> Answer {
-        const INVALID_OWNER: u32 = 1307;
         const KNOWN: u32 = access::OWNER_PART
             | access::GROUP_PART
             | access::LIST_PART

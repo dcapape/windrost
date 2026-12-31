@@ -11,6 +11,7 @@ mod manager;
 mod native;
 mod session;
 mod store;
+mod task_rights;
 mod tasks;
 
 use comun::access;
@@ -62,7 +63,7 @@ fn attend(client: &Client, request: &mut Reader) -> Answer<Parts> {
         }
         _ => {}
     }
-    if (what::TASKS..=what::RUNNING_TASKS).contains(&operation) {
+    if (what::TASKS..=what::SET_TASK_SECURITY).contains(&operation) {
         return tasks::attend(client.level, operation, request);
     }
     if (what::CHANNELS..=what::WAIT_EVENTS).contains(&operation) {

@@ -5,8 +5,12 @@
 
 use crate::ending::is_on_battery;
 use crate::events;
-use crate::native::{Console, Process, expand};
+use crate::native::{self, Console, Process, expand};
+use crate::task_rights;
+use comun::access;
+use comun::nt::file;
 use comun::nt::integrity::{HIGH, MEDIUM};
+use ordenes::descriptor::Descriptor;
 use ordenes::events::messages::SCHEDULER;
 use ordenes::events::query::{Path as ValuePath, Query};
 use ordenes::events::{self as log, TASKS, level};
@@ -439,7 +443,7 @@ fn rights_of(task: &Task) -> Answer<(u32, bool)> {
     is_known.then_some((level, true)).ok_or(NONE_MAPPED)
 }
 
-/// Whoever wants to touch one needs at least the rights that it runs with.
+/// Whoever writes down what one does needs at least the rights that it runs with.
 fn need(client: u32, task: &Task) -> Answer {
     match client >= rights_of(task).map_or(HIGH, |rights| rights.0) {
         true => Ok(()),
@@ -447,9 +451,54 @@ fn need(client: u32, task: &Task) -> Answer {
     }
 }
 
+/// Who can use a task.
+fn security_of(task: &Task) -> Descriptor {
+    let level = rights_of(task).map_or(HIGH, |rights| rights.0);
+    task_rights::of_task(&task.security, level)
+}
+
+fn may(client: u32, task: &Task, rights: u32) -> Answer {
+    task_rights::need(&security_of(task), client, rights)
+}
+
+/// The value of the registry with who can use a folder.
+const FOLDER_SECURITY: &str = "Security";
+
+fn security_of_folder(path: &str) -> Descriptor {
+    let key = key_of(path).and_then(|key| key.open(READ).ok());
+    let value = key.and_then(|key| key.value(FOLDER_SECURITY).ok());
+    let text = value.map(|value| {
+        let units = registry::units(&value.data);
+        String::from_utf16_lossy(units.split(|&c| c == 0).next().unwrap_or_default())
+    });
+    task_rights::of_folder(&text.unwrap_or_default(), path)
+}
+
+fn keep_security(path: &str, own: &Descriptor) -> Answer {
+    let key = key_of(path).ok_or(INVALID_NAME)?.create(WRITE)?.0;
+    let data = registry::text_data(&task_rights::text_of(own));
+    key.set(FOLDER_SECURITY, registry::SZ, &data)
+}
+
+fn folder_of(path: &str) -> &str {
+    match path.rsplit_once('\\') {
+        None | Some(("", _)) => "\\",
+        Some((folder, _)) => folder,
+    }
+}
+
+/// The closest folder that exists, and who can use it.
+fn closest(path: &str) -> Descriptor {
+    let mut folder = folder_of(path);
+    while folder != "\\" && !file_of(folder).is_dir() {
+        folder = folder_of(folder);
+    }
+    security_of_folder(folder)
+}
+
 // --- What is asked for ---
 
-pub fn list(folder: &str, with_inside: bool) -> Answer<Parts> {
+pub fn list(client: u32, folder: &str, with_inside: bool) -> Answer<Parts> {
     let folder = check_path(folder)?.to_lowercase();
     if !file_of(&folder).is_dir() && folder != "\\" {
         return Err(PATH_NOT_FOUND);
@@ -463,7 +512,7 @@ pub fn list(folder: &str, with_inside: bool) -> Answer<Parts> {
         let found: Vec<&Entry> = all
             .tasks
             .iter()
-            .filter(|(path, _)| is_in(path))
+            .filter(|(path, one)| is_in(path) && may(client, &one.task, task_rights::READ).is_ok())
             .map(|one| one.1)
             .collect();
         let parts = Parts::default().number(found.len() as u64);
@@ -478,10 +527,11 @@ fn find<'a>(all: &'a mut All, path: &str) -> Answer<&'a mut Entry> {
     all.tasks.get_mut(&path).ok_or(FILE_NOT_FOUND)
 }
 
-pub fn get(path: &str) -> Answer<Parts> {
+pub fn get(client: u32, path: &str) -> Answer<Parts> {
     with(|all| {
         let boot = all.boot;
         let entry = find(all, path)?;
+        may(client, &entry.task, task_rights::READ)?;
         Ok(entry
             .status(boot)
             .write(Parts::default())
@@ -495,7 +545,15 @@ fn save(path: &str, task: &Task) -> Answer {
     let units = [0xFEFF].into_iter().chain(units.encode_utf16());
     let data: Vec<u8> = units.flat_map(u16::to_le_bytes).collect();
     let folder = file.parent().unwrap_or(Path::new(FOLDER));
-    let saved = fs::create_dir_all(folder).and_then(|()| fs::write(&file, data));
+    let saved = fs::create_dir_all(folder).and_then(|()| {
+        if !file.exists() {
+            fs::write(&file, [])?;
+        }
+        // Whoever cannot see the task cannot read its file either.
+        let is_seen = may(MEDIUM, task, task_rights::READ).is_ok();
+        native::protect_file(&file, !is_seen)?;
+        fs::write(&file, data)
+    });
     saved.map_err(|error| code(&error))
 }
 
@@ -537,7 +595,7 @@ pub fn register(client: u32, path: &str, xml: &str, flags: u32) -> Answer {
         let old = all.tasks.get(&path.to_lowercase());
         match old {
             Some(old) => {
-                need(client, &old.task)?;
+                may(client, &old.task, task_rights::WRITE)?;
                 if flags & UPDATE == 0 {
                     return Err(EXISTS);
                 }
@@ -545,7 +603,19 @@ pub fn register(client: u32, path: &str, xml: &str, flags: u32) -> Answer {
             None if flags & CREATE == 0 => return Err(FILE_NOT_FOUND),
             // There may be one that is not understood, or a folder.
             None if client < HIGH && file_of(&path).exists() => return Err(ACCESS_DENIED),
-            None => {}
+            None => task_rights::need(&closest(&path), client, task_rights::ADD)?,
+        }
+        let old_security = old.map(|old| old.task.security.clone());
+        if task.security.is_empty() {
+            task.security = old_security.unwrap_or_else(|| {
+                let given = task_rights::inherited(&closest(&path), false, client);
+                given.as_ref().map(task_rights::text_of).unwrap_or_default()
+            });
+        } else if old_security.as_ref() != Some(&task.security) {
+            let old = old.map(|old| security_of(&old.task));
+            let principal = principal_of(&task, flags);
+            let new = task_rights::change(old.as_ref(), &task.security, client, principal)?;
+            task.security = task_rights::text_of(&new);
         }
         save(&path, &task)?;
         let now = now();
@@ -571,6 +641,58 @@ pub fn register(client: u32, path: &str, xml: &str, flags: u32) -> Answer {
     })
 }
 
+/// Who a task runs as, if whoever gives its permissions has not said that it is not to be added.
+fn principal_of(task: &Task, flags: u32) -> Option<&'static [u8]> {
+    const DO_NOT_ADD: u32 = 0x10;
+    if flags & DO_NOT_ADD != 0 {
+        return None;
+    }
+    match rights_of(task) {
+        Ok((_, true)) => Some(access::USER),
+        Ok((HIGH, false)) => Some(access::SYSTEM),
+        _ => None,
+    }
+}
+
+/// The permissions of a task or of a folder, as text.
+pub fn security(client: u32, path: &str, is_folder: bool) -> Answer<Parts> {
+    let own = match is_folder {
+        true => {
+            let path = check_path(path)?;
+            if path != "\\" && !file_of(&path).is_dir() {
+                return Err(PATH_NOT_FOUND);
+            }
+            security_of_folder(&path)
+        }
+        false => with(|all| find(all, path).map(|one| security_of(&one.task)))?,
+    };
+    task_rights::need(&own, client, file::READ_CONTROL)?;
+    Ok(Parts::default().text(&task_rights::text_of(&own)))
+}
+
+pub fn set_security(client: u32, path: &str, is_folder: bool, given: &str, flags: u32) -> Answer {
+    if is_folder {
+        let path = check_path(path)?;
+        if path != "\\" && !file_of(&path).is_dir() {
+            return Err(PATH_NOT_FOUND);
+        }
+        let old = security_of_folder(&path);
+        let new = task_rights::change(Some(&old), given, client, None)?;
+        return keep_security(&path, &new);
+    }
+    with(|all| {
+        let entry = find(all, path)?;
+        let old = security_of(&entry.task);
+        let mut task = entry.task.clone();
+        let principal = principal_of(&task, flags);
+        let new = task_rights::change(Some(&old), given, client, principal)?;
+        task.security = task_rights::text_of(&new);
+        save(&entry.path, &task)?;
+        entry.task = task;
+        Ok(())
+    })
+}
+
 fn remove(all: &mut All, path: &str) -> Answer {
     match fs::remove_file(file_of(path)) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(code(&error)),
@@ -586,7 +708,7 @@ fn remove(all: &mut All, path: &str) -> Answer {
 pub fn delete(client: u32, path: &str) -> Answer {
     with(|all| {
         let entry = find(all, path)?;
-        need(client, &entry.task)?;
+        may(client, &entry.task, task_rights::DELETE)?;
         let path = entry.path.clone();
         remove(all, &path)?;
         let user = registry::account(user_sid());
@@ -602,7 +724,7 @@ pub fn delete(client: u32, path: &str) -> Answer {
 pub fn enable(client: u32, path: &str, is_enabled: bool) -> Answer {
     with(|all| {
         let entry = find(all, path)?;
-        need(client, &entry.task)?;
+        may(client, &entry.task, task_rights::WRITE)?;
         let mut task = entry.task.clone();
         task.settings.is_enabled = is_enabled;
         save(&entry.path, &task)?;
@@ -623,7 +745,7 @@ pub fn enable(client: u32, path: &str, is_enabled: bool) -> Answer {
 pub fn run(client: u32, path: &str, arguments: Vec<String>) -> Answer<Parts> {
     with(|all| {
         let entry = find(all, path)?;
-        need(client, &entry.task)?;
+        may(client, &entry.task, task_rights::RUN)?;
         if !entry.task.settings.is_enabled {
             return Err(IS_DISABLED);
         }
@@ -640,7 +762,7 @@ pub fn end(client: u32, path: &str, number: u64) -> Answer {
     with(|all| {
         let boot = all.boot;
         let entry = find(all, path)?;
-        need(client, &entry.task)?;
+        may(client, &entry.task, task_rights::RUN)?;
         entry.queued.clear();
         stop(entry, number, 111, boot)
     })
@@ -666,7 +788,7 @@ fn stop(entry: &mut Entry, number: u64, id: u16, boot: i64) -> Answer {
     is_one.then_some(()).ok_or(NOT_RUNNING)
 }
 
-pub fn running(path: &str) -> Answer<Parts> {
+pub fn running(client: u32, path: &str) -> Answer<Parts> {
     let path = if path.is_empty() {
         None
     } else {
@@ -674,7 +796,10 @@ pub fn running(path: &str) -> Answer<Parts> {
     };
     Ok(with(|all| {
         let all = all.tasks.iter();
-        let found = all.filter(|(own, _)| path.as_ref().is_none_or(|path| path == *own));
+        let found = all.filter(|(own, one)| {
+            path.as_ref().is_none_or(|path| path == *own)
+                && may(client, &one.task, task_rights::READ).is_ok()
+        });
         let found = found.flat_map(|(_, one)| one.runs.iter().map(move |run| (&one.path, run)));
         let found: Vec<_> = found.collect();
         let parts = Parts::default().number(found.len() as u64);
@@ -686,7 +811,7 @@ pub fn running(path: &str) -> Answer<Parts> {
     }))
 }
 
-pub fn folders(path: &str) -> Answer<Parts> {
+pub fn folders(client: u32, path: &str) -> Answer<Parts> {
     let path = check_path(path)?;
     let entries = match fs::read_dir(file_of(&path)) {
         Ok(entries) => entries,
@@ -694,6 +819,7 @@ pub fn folders(path: &str) -> Answer<Parts> {
         Err(_) if path == "\\" => return Ok(Parts::default().list(&[])),
         Err(_) => return Err(PATH_NOT_FOUND),
     };
+    task_rights::need(&security_of_folder(&path), client, file::READ_DATA)?;
     let folders = entries.flatten().filter(|entry| entry.path().is_dir());
     let mut names: Vec<String> = folders
         .filter_map(|one| one.file_name().into_string().ok())
@@ -702,27 +828,40 @@ pub fn folders(path: &str) -> Answer<Parts> {
     Ok(Parts::default().list(&names))
 }
 
-pub fn create_folder(path: &str) -> Answer {
-    let folder = file_of(&check_path(path)?);
+pub fn create_folder(client: u32, path: &str, given: &str) -> Answer {
+    let path = check_path(path)?;
+    let folder = file_of(&path);
     if folder.exists() {
         return Err(EXISTS);
     }
-    fs::create_dir_all(folder).map_err(|error| code(&error))
+    let above = closest(&path);
+    task_rights::need(&above, client, task_rights::ADD)?;
+    let from_above = task_rights::inherited(&above, true, client);
+    let own = match given {
+        "" => from_above,
+        given => Some(task_rights::change(None, given, client, None)?),
+    };
+    fs::create_dir_all(folder).map_err(|error| code(&error))?;
+    own.map_or(Ok(()), |own| keep_security(&path, &own))
 }
 
 pub fn delete_folder(client: u32, path: &str) -> Answer {
     let path = check_path(path)?;
-    if path == "\\" || client < HIGH && path.to_lowercase().starts_with(r"\microsoft") {
+    if path == "\\" {
         return Err(ACCESS_DENIED);
     }
     let folder = file_of(&path);
-    match fs::read_dir(&folder) {
-        Err(_) => Err(PATH_NOT_FOUND),
-        Ok(entries) => match entries.count() {
-            0 => fs::remove_dir(folder).map_err(|error| code(&error)),
-            _ => Err(NOT_EMPTY),
-        },
+    let count = fs::read_dir(&folder).map(Iterator::count);
+    let count = count.map_err(|_| PATH_NOT_FOUND)?;
+    task_rights::need(&security_of_folder(&path), client, task_rights::DELETE)?;
+    if count != 0 {
+        return Err(NOT_EMPTY);
     }
+    fs::remove_dir(folder).map_err(|error| code(&error))?;
+    if let Some(key) = key_of(&path) {
+        _ = registry::delete(&key, 0);
+    }
+    Ok(())
 }
 
 // --- Running them ---
@@ -1176,8 +1315,8 @@ pub fn attend(client: u32, operation: u64, request: &mut Reader) -> Answer<Parts
     let nothing = |()| Parts::default();
     let path = request.text()?;
     match operation {
-        what::TASKS => list(&path, request.number()? != 0),
-        what::TASK => get(&path),
+        what::TASKS => list(client, &path, request.number()? != 0),
+        what::TASK => get(client, &path),
         what::REGISTER_TASK => {
             let (xml, flags) = (request.text()?, request.small()?);
             register(client, &path, &xml, flags).map(nothing)
@@ -1186,10 +1325,15 @@ pub fn attend(client: u32, operation: u64, request: &mut Reader) -> Answer<Parts
         what::RUN_TASK => run(client, &path, request.list()?),
         what::END_TASK => end(client, &path, request.number()?).map(nothing),
         what::ENABLE_TASK => enable(client, &path, request.number()? != 0).map(nothing),
-        what::TASK_FOLDERS => folders(&path),
-        what::CREATE_TASK_FOLDER => create_folder(&path).map(nothing),
+        what::TASK_FOLDERS => folders(client, &path),
+        what::CREATE_TASK_FOLDER => create_folder(client, &path, &request.text()?).map(nothing),
         what::DELETE_TASK_FOLDER => delete_folder(client, &path).map(nothing),
-        what::RUNNING_TASKS => running(&path),
+        what::RUNNING_TASKS => running(client, &path),
+        what::TASK_SECURITY => security(client, &path, request.number()? != 0),
+        what::SET_TASK_SECURITY => {
+            let (is_folder, flags) = (request.number()? != 0, request.small()?);
+            set_security(client, &path, is_folder, &request.text()?, flags).map(nothing)
+        }
         _ => Err(50),
     }
 }

@@ -565,7 +565,7 @@ impl App {
             return;
         };
         let path = self.path_of(&name);
-        let result = tasks::create_folder(&path);
+        let result = tasks::create_folder(&path, "");
         self.refresh(true);
         match result {
             Ok(()) => self.tree.choose(&path),

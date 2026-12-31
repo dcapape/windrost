@@ -244,6 +244,8 @@ pub struct Task {
     pub documentation: String,
     pub version: String,
     pub uri: String,
+    /// Who can use it, as text (SDDL). Empty if nobody has decided it.
+    pub security: String,
     pub triggers: Vec<Trigger>,
     pub user: String,
     pub group: String,
@@ -646,6 +648,7 @@ impl Task {
                     task.documentation = text("Documentation");
                     task.version = text("Version");
                     task.uri = text("URI");
+                    task.security = text("SecurityDescriptor");
                 }
                 "Triggers" => {
                     let all = node.children.iter().map(read_trigger);
@@ -726,6 +729,7 @@ impl Task {
                 ("URI", &self.uri),
                 ("Source", &self.source),
                 ("Documentation", &self.documentation),
+                ("SecurityDescriptor", &self.security),
             ],
         ));
         let mut triggers = Node::new("Triggers");

@@ -155,7 +155,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 171] = [
+const PROGRAMS: [(&str, &str); 172] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -302,6 +302,7 @@ const PROGRAMS: [(&str, &str); 171] = [
     ("saved_keys.exe", TESTS),
     ("account_control.exe", TESTS),
     ("file_permissions.exe", TESTS),
+    ("object_permissions.exe", TESTS),
     ("tab_key.exe", TESTS),
     ("dll_service.dll", TESTS),
     ("event_log.exe", TESTS),
@@ -1973,7 +1974,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 154] = [
+const SCENARIOS: [Scenario; 156] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -4541,6 +4542,27 @@ const SCENARIOS: [Scenario; 154] = [
         network: false,
         keys: &[],
         expected: &["permissions: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "object-permissions",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\object_permissions.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["object permissions: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "key-permissions-window",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\object_permissions.exe window",
+        disk: true,
+        network: false,
+        keys: &[(
+            "editor open",
+            "<alt+d>HKLM/SOFTWARE/mi-os-permissions/window<intro><alt+e>p<foto permisos-clave><alt+g>Everyone<alt+t><tab><tab><intro><alt+g>Users<tab><abajo><alt+l><tab><tab> <tab><tab><tab> <tab> <tab><tab> <tab><tab><tab> <foto permisos-entrada><tab><tab><tab><intro><alt+h><foto permisos-propios><mayús+tab><mayús+tab><mayús+tab><mayús+tab><mayús+tab><ctrl+a>system<intro><alt+f4>",
+        )],
+        expected: &["key permissions window: 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
         name: PERMISSIONS_RESTART,

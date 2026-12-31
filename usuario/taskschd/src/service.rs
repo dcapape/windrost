@@ -3,6 +3,7 @@
 use crate::common::*;
 use crate::definition::{Definition, State, logon_name};
 use crate::lists;
+use ordenes::descriptor;
 use ordenes::tasks::time::{day_number, parts};
 use ordenes::tasks::{
     self, IS_DISABLED, Instance, NOT_RUNNING, Task, VALIDATE, full_path, state, user_sid,
@@ -12,6 +13,9 @@ use std::hash::{BuildHasher, RandomState};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use windows::Win32::Foundation::{E_OUTOFMEMORY, SYSTEMTIME};
 use windows::Win32::System::Com::CoTaskMemAlloc;
+
+/// The owner, the group and the list of a descriptor.
+const ALL_PARTS: u32 = 7;
 
 /// `ERROR_ONLY_IF_CONNECTED`.
 const NOT_CONNECTED: u32 = 1251;
@@ -142,10 +146,10 @@ impl Folder_Impl {
         (user, logon, descriptor): (&VARIANT, TASK_LOGON_TYPE, &VARIANT),
     ) -> Result<IRegisteredTask> {
         let (user, descriptor) = (text_of(user), text_of(descriptor));
-        if !descriptor?.is_empty() {
-            return Err(error(NOT_SUPPORTED));
+        let (user, descriptor, mut task) = (user?, descriptor?, task?);
+        if !descriptor.is_empty() {
+            task.security = descriptor;
         }
-        let (user, mut task) = (user?, task?);
         if !user.is_empty() {
             let is_group = logon == TASK_LOGON_GROUP;
             (task.user, task.group) = match is_group {
@@ -178,6 +182,14 @@ impl Folder_Impl {
     }
 }
 
+/// The parts that are asked for of the permissions of a task or of a folder.
+fn security(path: &str, is_folder: bool, wanted: i32) -> Result<BSTR> {
+    let text = answer(tasks::security(path, is_folder))?;
+    let own = descriptor::from_text(&text)
+        .and_then(|whole| descriptor::to_text(&whole, wanted as u32 & ALL_PARTS));
+    Ok(own.map_err(Error::from)?.into())
+}
+
 impl ITaskFolder_Impl for Folder_Impl {
     fn Name(&self) -> Result<BSTR> {
         Ok(name_of(&self.0))
@@ -194,11 +206,8 @@ impl ITaskFolder_Impl for Folder_Impl {
         Ok(Folders(paths.collect()).into())
     }
     fn CreateFolder(&self, name: &BSTR, descriptor: &VARIANT) -> Result<ITaskFolder> {
-        if !text_of(descriptor)?.is_empty() {
-            return Err(error(NOT_SUPPORTED));
-        }
         let path = self.join(name);
-        answer(tasks::create_folder(&path))?;
+        answer(tasks::create_folder(&path, &text_of(descriptor)?))?;
         Ok(Folder(path).into())
     }
     fn DeleteFolder(&self, name: &BSTR, _flags: i32) -> Result<()> {
@@ -255,11 +264,12 @@ impl ITaskFolder_Impl for Folder_Impl {
         let task = definition.map(|definition| definition.0.whole());
         self.register(path, task, flags, (user, logon, descriptor))
     }
-    fn GetSecurityDescriptor(&self, _wanted: i32) -> Result<BSTR> {
-        Err(error(NOT_SUPPORTED))
+    fn GetSecurityDescriptor(&self, wanted: i32) -> Result<BSTR> {
+        security(&self.0, true, wanted)
     }
-    fn SetSecurityDescriptor(&self, _descriptor: &BSTR, _flags: i32) -> Result<()> {
-        Err(error(NOT_SUPPORTED))
+    fn SetSecurityDescriptor(&self, descriptor: &BSTR, flags: i32) -> Result<()> {
+        let text = descriptor.to_string();
+        answer(tasks::set_security(&self.0, true, &text, flags as u32))
     }
 }
 
@@ -421,11 +431,12 @@ impl IRegisteredTask_Impl for Registered_Impl {
     fn Xml(&self) -> Result<BSTR> {
         Ok(answer(tasks::get(&self.0))?.1.into())
     }
-    fn GetSecurityDescriptor(&self, _wanted: i32) -> Result<BSTR> {
-        Err(error(NOT_SUPPORTED))
+    fn GetSecurityDescriptor(&self, wanted: i32) -> Result<BSTR> {
+        security(&self.0, false, wanted)
     }
-    fn SetSecurityDescriptor(&self, _descriptor: &BSTR, _flags: i32) -> Result<()> {
-        Err(error(NOT_SUPPORTED))
+    fn SetSecurityDescriptor(&self, descriptor: &BSTR, flags: i32) -> Result<()> {
+        let text = descriptor.to_string();
+        answer(tasks::set_security(&self.0, false, &text, flags as u32))
     }
     fn Stop(&self, _flags: i32) -> Result<()> {
         match tasks::end(&self.0, 0) {

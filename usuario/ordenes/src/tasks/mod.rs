@@ -166,8 +166,23 @@ pub fn folders(path: &str) -> Answer<Vec<String>> {
     Reader(&ask(what::TASK_FOLDERS, Parts::default().text(path))?).list()
 }
 
-pub fn create_folder(path: &str) -> Answer {
-    ask(what::CREATE_TASK_FOLDER, Parts::default().text(path)).map(drop)
+/// With those permissions, as text, or with the usual ones if it is empty.
+pub fn create_folder(path: &str, security: &str) -> Answer {
+    let parts = Parts::default().text(path).text(security);
+    ask(what::CREATE_TASK_FOLDER, parts).map(drop)
+}
+
+/// The permissions of a task or of a folder, as text (SDDL).
+pub fn security(path: &str, is_folder: bool) -> Answer<String> {
+    let parts = Parts::default().text(path).number(is_folder);
+    Reader(&ask(what::TASK_SECURITY, parts)?).text()
+}
+
+/// Changes the parts that the text has. `flags` are those of `register`.
+pub fn set_security(path: &str, is_folder: bool, security: &str, flags: u32) -> Answer {
+    let parts = Parts::default().text(path).number(is_folder);
+    let parts = parts.number(flags).text(security);
+    ask(what::SET_TASK_SECURITY, parts).map(drop)
 }
 
 pub fn delete_folder(path: &str) -> Answer {

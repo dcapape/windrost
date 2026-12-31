@@ -8,6 +8,7 @@ mod form;
 mod icons;
 mod list;
 mod native;
+mod permissions;
 mod search;
 mod tree;
 mod window;

@@ -6,8 +6,9 @@ use crate::entries::Whole;
 use crate::file::{CreateFileW, Handle};
 use crate::memory::LocalAlloc;
 use crate::native::NtSecurityControl;
+use crate::registry::{RegCloseKey, security as keys};
 use crate::security::{GetLengthSid, IsValidSid, level_of};
-use crate::text::{pointer, to_wide};
+use crate::text::{pointer, to_wide, wide};
 use crate::{Bool, FALSE, GetLastError, TRUE, check, error, fail};
 use alloc::vec::Vec;
 use comun::access::{self, EVERYONE, Rules};
@@ -19,6 +20,9 @@ const INVALID_DESCRIPTOR: u32 = 1338;
 /// `SE_FILE_OBJECT` and `SE_KERNEL_OBJECT`.
 const IS_FILE: u32 = 1;
 const IS_KERNEL_OBJECT: u32 = 6;
+/// `SE_REGISTRY_KEY` and `SE_REGISTRY_WOW64_32KEY`.
+const IS_KEY: u32 = 4;
+const IS_KEY_32: u32 = 12;
 
 // --- Leer ---
 
@@ -37,6 +41,11 @@ fn of_everyone(wanted: u32) -> Vec<u8> {
     whole.bytes()
 }
 
+/// Those of a registry key, if it is one.
+fn of_key(object: u64, wanted: u32) -> Option<Result<Vec<u8>, u32>> {
+    keys::is_key(object).then(|| keys::read(object, wanted))
+}
+
 /// Copies it if it fits, and says how much it takes.
 unsafe fn give(data: &[u8], target: *mut u8, size: u32, needed: *mut u32) -> Bool {
     unsafe {
@@ -49,11 +58,6 @@ unsafe fn give(data: &[u8], target: *mut u8, size: u32, needed: *mut u32) -> Boo
         target.copy_from_nonoverlapping(data.as_ptr(), data.len());
     }
     TRUE
-}
-
-/// That of a registry key and that of other things that do not have their own.
-pub unsafe fn describe(wanted: u32, target: *mut u8, size: u32, needed: *mut u32) -> Bool {
-    unsafe { give(&of_everyone(wanted), target, size, needed) }
 }
 
 /// The parts that are asked for, in a single block.
@@ -113,6 +117,26 @@ unsafe fn open(name: *const u16, access: u32) -> Option<Handle> {
     (handle != u64::MAX).then(|| Handle(handle))
 }
 
+/// A key that is closed when it is no longer used.
+struct Key(u64);
+
+impl Drop for Key {
+    fn drop(&mut self) {
+        RegCloseKey(self.0);
+    }
+}
+
+/// The one with a name such as `MACHINE\SOFTWARE`, only for its permissions.
+unsafe fn open_key(name: *const u16, kind: u32, access: u32) -> Result<Key, u32> {
+    const VIEW_32: u32 = 0x200;
+    if name.is_null() {
+        return Err(error::INVALID_PARAMETER);
+    }
+    let view = if kind == IS_KEY_32 { VIEW_32 } else { 0 };
+    // SAFETY: the caller guarantees the name.
+    keys::open_named(unsafe { wide(name) }, access, view).map(Key)
+}
+
 /// What the handle needs for those changes.
 fn needed_for(given: u32) -> u32 {
     const BY_OWNER: u32 = access::OWNER_PART | access::GROUP_PART | access::LABEL_PART;
@@ -134,6 +158,11 @@ pub unsafe extern "system" fn GetKernelObjectSecurity(
     size: u32,
     needed: *mut u32,
 ) -> Bool {
+    match of_key(object, wanted) {
+        Some(Ok(data)) => return unsafe { give(&data, target, size, needed) },
+        Some(Err(code)) => return fail(code),
+        None => {}
+    }
     match read(object, wanted) {
         Ok(data) => unsafe { give(&data, target, size, needed) },
         Err(status) => check(status),
@@ -184,6 +213,14 @@ pub unsafe extern "system" fn GetSecurityInfo(
     descriptor: *mut u64,
 ) -> u32 {
     let data = match kind {
+        IS_KEY | IS_KEY_32 => match keys::read(object, wanted) {
+            Ok(data) => data,
+            Err(code) => return code,
+        },
+        IS_KERNEL_OBJECT if keys::is_key(object) => match keys::read(object, wanted) {
+            Ok(data) => data,
+            Err(code) => return code,
+        },
         IS_FILE | IS_KERNEL_OBJECT => match read(object, wanted) {
             Ok(data) => data,
             Err(status) => {
@@ -230,6 +267,16 @@ pub unsafe extern "system" fn GetNamedSecurityInfoW(
     audit: *mut u64,
     descriptor: *mut u64,
 ) -> u32 {
+    if kind == IS_KEY || kind == IS_KEY_32 {
+        return match unsafe { open_key(name, kind, file::READ_CONTROL) } {
+            Ok(key) => {
+                let (key, kind) = (key.0, IS_KEY);
+                // SAFETY: the caller guarantees the pointers.
+                unsafe { GetSecurityInfo(key, kind, wanted, owner, group, list, audit, descriptor) }
+            }
+            Err(code) => code,
+        };
+    }
     unsafe {
         match open(name, file::READ_CONTROL) {
             Some(opened) => {
@@ -251,6 +298,13 @@ pub unsafe extern "system" fn SetKernelObjectSecurity(
     given: u32,
     descriptor: *const u8,
 ) -> Bool {
+    if keys::is_key(object) {
+        // SAFETY: the caller guarantees the descriptor.
+        return match unsafe { keys::RegSetKeySecurity(object, given, descriptor) } {
+            0 => TRUE,
+            code => fail(code),
+        };
+    }
     match write(object, given, descriptor) {
         Ok(()) => TRUE,
         Err(status) => check(status),
@@ -294,7 +348,9 @@ pub unsafe extern "system" fn SetSecurityInfo(
     list: *const u8,
     audit: *const u8,
 ) -> u32 {
-    if kind != IS_FILE && kind != IS_KERNEL_OBJECT {
+    let is_key =
+        matches!(kind, IS_KEY | IS_KEY_32) || kind == IS_KERNEL_OBJECT && keys::is_key(object);
+    if kind != IS_FILE && kind != IS_KERNEL_OBJECT && !is_key {
         return error::NOT_SUPPORTED;
     }
     let sid = |part, sid: *const u8| {
@@ -327,6 +383,9 @@ pub unsafe extern "system" fn SetSecurityInfo(
             rules(access::LIST_PART, list),
         ],
     };
+    if is_key {
+        return keys::write(object, given, &whole).err().unwrap_or(0);
+    }
     match write(object, given, whole.bytes().as_ptr()) {
         Ok(()) => 0,
         Err(status) => {
@@ -346,6 +405,13 @@ pub unsafe extern "system" fn SetNamedSecurityInfoW(
     list: *const u8,
     audit: *const u8,
 ) -> u32 {
+    if kind == IS_KEY || kind == IS_KEY_32 {
+        return match unsafe { open_key(name, kind, keys::needed_for(given)) } {
+            // SAFETY: the caller guarantees the pointers.
+            Ok(key) => unsafe { SetSecurityInfo(key.0, IS_KEY, given, owner, group, list, audit) },
+            Err(code) => code,
+        };
+    }
     if kind != IS_FILE {
         return error::NOT_SUPPORTED;
     }

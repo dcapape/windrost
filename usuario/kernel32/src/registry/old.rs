@@ -193,27 +193,3 @@ pub unsafe extern "system" fn RegQueryInfoKeyA(
 pub extern "system" fn RegDisablePredefinedCache() -> u32 {
     0
 }
-
-/// Keys do not have permissions of their own: they belong to everyone.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn RegGetKeySecurity(
-    key: u64,
-    wanted: u32,
-    target: *mut u8,
-    size: *mut u32,
-) -> u32 {
-    if size.is_null() {
-        return error::INVALID_PARAMETER;
-    }
-    let exists = finish(with(|store| places(&store.tree, key, 0).map(drop)));
-    if exists != 0 {
-        return exists;
-    }
-    unsafe {
-        let room = *size;
-        match crate::permissions::describe(wanted, target, room, size) {
-            0 => error::INSUFFICIENT_BUFFER,
-            _ => 0,
-        }
-    }
-}

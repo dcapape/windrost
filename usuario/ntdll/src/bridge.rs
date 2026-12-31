@@ -3,9 +3,8 @@
 
 use crate::path::units;
 use crate::rtl::{RtlGetLastWin32Error, RtlSetLastWin32Error};
-use crate::syscalls::NtSecurityControl;
 use alloc::vec::Vec;
-use comun::nt::{ObjectAttributes, Status, UnicodeString, security};
+use comun::nt::{ObjectAttributes, Status, UnicodeString};
 use core::ffi::CStr;
 use core::ptr;
 
@@ -298,7 +297,7 @@ pub unsafe extern "system" fn NtOpenThreadTokenEx(
     unsafe { NtOpenThreadToken(thread, access, own, token) }
 }
 
-/// Only files have their own: those of any other object are the same.
+/// Only files and registry keys have their own: those of any other object are the same.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtQuerySecurityObject(
     object: u64,
@@ -317,12 +316,8 @@ pub unsafe extern "system" fn NtSetSecurityObject(
     parts: u32,
     descriptor: u64,
 ) -> Status {
-    let none = ptr::null_mut();
-    // SAFETY: the kernel checks the handle and the addresses.
-    match unsafe { NtSecurityControl(security::SET, object, parts, descriptor, 0, none) } {
-        Status::OBJECT_TYPE_MISMATCH => Status::NOT_SUPPORTED,
-        status => status,
-    }
+    let set = kernel32!("SetKernelObjectSecurity" as fn(u64, u32, u64) -> i32);
+    as_status(|| unsafe { set(object, parts, descriptor) })
 }
 
 #[unsafe(no_mangle)]
@@ -476,6 +471,8 @@ pub unsafe extern "system" fn NtCreateKey(
             "RegCreateKeyExW"
                 as fn(u64, *const u16, u32, u64, u32, u32, u64, *mut u64, *mut u32) -> u32
         );
+        // `SECURITY_ATTRIBUTES`, with the descriptor for the new one.
+        let security = [24, (*attributes).security_descriptor, 0];
         status_of(create(
             root,
             path.as_ptr(),
@@ -483,7 +480,7 @@ pub unsafe extern "system" fn NtCreateKey(
             0,
             options,
             access,
-            0,
+            security.as_ptr() as u64,
             key,
             result,
         ))

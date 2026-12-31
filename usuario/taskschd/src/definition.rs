@@ -205,14 +205,16 @@ impl IRegistrationInfo_Impl for Information_Impl {
         fail(E_NOTIMPL)
     }
     fn SecurityDescriptor(&self, target: *mut VARIANT) -> Result<()> {
-        put(target, VARIANT::default())
+        let text = lock(&self.0.task).security.clone();
+        let value = match text.is_empty() {
+            true => VARIANT::default(),
+            false => VARIANT::from(BSTR::from(text)),
+        };
+        put(target, value)
     }
-    /// Who can touch a task depends on the rights that it runs with, and nothing else.
     fn SetSecurityDescriptor(&self, descriptor: &VARIANT) -> Result<()> {
-        match text_of(descriptor)?.is_empty() {
-            true => Ok(()),
-            false => Err(error(NOT_SUPPORTED)),
-        }
+        lock(&self.0.task).security = text_of(descriptor)?;
+        Ok(())
     }
 }
 

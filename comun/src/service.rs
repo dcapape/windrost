@@ -36,6 +36,8 @@ pub mod operation {
     pub const CREATE_TASK_FOLDER: u64 = 48;
     pub const DELETE_TASK_FOLDER: u64 = 49;
     pub const RUNNING_TASKS: u64 = 50;
+    pub const TASK_SECURITY: u64 = 51;
+    pub const SET_TASK_SECURITY: u64 = 52;
 
     // Those of the event log.
     pub const CHANNELS: u64 = 70;

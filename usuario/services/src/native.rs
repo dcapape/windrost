@@ -230,3 +230,49 @@ pub fn expand(text: &str) -> String {
     target.truncate((size as usize).saturating_sub(1));
     String::from_utf16_lossy(&target)
 }
+
+/// Only the system and the administrators can read a file, or it goes back to having what its
+/// folder gives.
+pub fn protect_file(path: &std::path::Path, is_closed: bool) -> std::io::Result<()> {
+    use comun::access::{LIST_PART, PROTECTED};
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn GetFileSecurityW(
+            name: *const u16,
+            parts: u32,
+            target: *mut u8,
+            size: u32,
+            needed: *mut u32,
+        ) -> i32;
+        fn SetFileSecurityW(name: *const u16, parts: u32, descriptor: *const u8) -> i32;
+    }
+    let name = wide(&path.to_string_lossy());
+    let (mut data, mut needed) = (vec![0u8; 0x1_0000], 0);
+    // SAFETY: the name ends in a null and the size is that of the data.
+    unsafe {
+        let size = data.len() as u32;
+        if GetFileSecurityW(
+            name.as_ptr(),
+            LIST_PART,
+            data.as_mut_ptr(),
+            size,
+            &mut needed,
+        ) == 0
+        {
+            return Err(Error::last_os_error());
+        }
+    }
+    let was_closed = u16::from_le_bytes([data[2], data[3]]) & PROTECTED != 0;
+    if was_closed == is_closed {
+        return Ok(());
+    }
+    let new = ordenes::descriptor::from_text(match is_closed {
+        true => "D:P(A;;FA;;;SY)(A;;FA;;;BA)",
+        false => "D:AI",
+    })?;
+    // SAFETY: the name ends in a null and the descriptor is whole.
+    match unsafe { SetFileSecurityW(name.as_ptr(), LIST_PART, new.as_ptr()) } {
+        0 => Err(Error::last_os_error()),
+        _ => Ok(()),
+    }
+}
