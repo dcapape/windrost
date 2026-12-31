@@ -6,6 +6,7 @@
 mod limited;
 
 use std::ffi::c_void;
+use std::os::windows::fs::MetadataExt;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 use std::ptr::{null, null_mut};
@@ -105,6 +106,52 @@ unsafe extern "system" {
 #[link(name = "shell32", kind = "raw-dylib")]
 unsafe extern "system" {
     fn SHObjectProperties(window: usize, kind: u32, name: *const u16, page: *const u16) -> i32;
+    fn ILCreateFromPathW(path: *const u16) -> *const u8;
+    fn ILFindLastID(list: *const u8) -> *const u8;
+    fn SHCreateDataObject(
+        folder: *const u8,
+        count: u32,
+        children: *const *const u8,
+        inner: usize,
+        id: *const [u8; 16],
+        target: *mut usize,
+    ) -> i32;
+    fn SHMultiFileProperties(data: usize, flags: u32) -> i32;
+}
+
+#[link(name = "authz", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn AuthzInitializeResourceManager(
+        flags: u32,
+        check: usize,
+        groups: usize,
+        free: usize,
+        name: *const u16,
+        manager: *mut usize,
+    ) -> i32;
+    fn AuthzInitializeContextFromToken(
+        flags: u32,
+        token: isize,
+        manager: usize,
+        expiration: *const i64,
+        identifier: u64,
+        arguments: usize,
+        context: *mut usize,
+    ) -> i32;
+    fn AuthzAccessCheck(
+        flags: u32,
+        context: usize,
+        request: *const [u64; 5],
+        audit: usize,
+        descriptor: *const c_void,
+        more: usize,
+        more_count: u32,
+        reply: *mut [u64; 4],
+        results: *mut usize,
+    ) -> i32;
+    fn AuthzFreeContext(context: usize) -> i32;
+    fn AuthzFreeResourceManager(manager: usize) -> i32;
+    fn AuthzFreeHandle(results: usize) -> i32;
 }
 
 static WRONG: AtomicU32 = AtomicU32::new(0);
@@ -447,6 +494,42 @@ fn levels() {
     check("a level above one's own", (set, error), (0, Some(1314)));
 }
 
+/// What `authz` lets a program of that level do with something, and the error.
+fn authorized(level: u32, descriptor: *const c_void, wanted: u32) -> (u32, u32) {
+    let (mut granted, mut error) = (u32::MAX, u32::MAX);
+    let (mut manager, mut context, mut results) = (0, 0, 0);
+    let request = [wanted as u64, 0, 0, 0, 0];
+    let mut reply = [1, &raw mut granted as u64, 0, &raw mut error as u64];
+    with(level, || {
+        let mut token = 0;
+        // SAFETY: the pointers are valid during the calls, and each thing is freed once.
+        unsafe {
+            assert!(OpenThreadToken(-2, 8, 1, &mut token) != 0);
+            assert!(AuthzInitializeResourceManager(1, 0, 0, 0, null(), &mut manager) != 0);
+            let made =
+                AuthzInitializeContextFromToken(0, token, manager, null(), 0, 0, &mut context);
+            assert!(made != 0);
+            let done = AuthzAccessCheck(
+                0,
+                context,
+                &request,
+                0,
+                descriptor,
+                0,
+                0,
+                &mut reply,
+                &mut results,
+            );
+            assert!(done != 0);
+            AuthzFreeHandle(results);
+            AuthzFreeContext(context);
+            AuthzFreeResourceManager(manager);
+            CloseHandle(token);
+        }
+    });
+    (granted, error)
+}
+
 fn functions() {
     // The descriptor with which something is created.
     let folder = at("created");
@@ -485,6 +568,16 @@ fn functions() {
 
     let mapping = [0x12_0089, 0x12_0116, 0x12_00A0, 0x1F_01FF];
     let only = descriptor("O:BAG:BAD:(A;;FA;;;BA)(A;;FR;;;WD)");
+    for (level, wanted, expected) in [
+        (MEDIUM, mapping[0], (mapping[0], 0)),
+        (MEDIUM, mapping[1], (0, DENIED as u32)),
+        (HIGH, mapping[1], (mapping[1], 0)),
+        (MEDIUM, 0x200_0000, (mapping[0], 0)),
+        (HIGH, 0x200_0000, (mapping[3], 0)),
+    ] {
+        let what = format!("authz, {wanted:#x} from {level:#x}");
+        check(&what, authorized(level, only, wanted), expected);
+    }
     let allowed = |level, wanted| {
         with(level, || {
             let (mut token, mut granted, mut result, mut size) = (0, 0, 0, 0);
@@ -681,27 +774,80 @@ impl Page {
 
     fn open(path: &str) -> Self {
         const PATH: u32 = 2;
-        const SET_CURRENT: u32 = 0x465;
+        let name = path.rsplit('\\').next().unwrap_or(path);
+        // SAFETY: the text ends in a null.
+        unsafe { SHObjectProperties(0, PATH, wide(path).as_ptr(), null()) };
+        Self::find(name, 3)
+    }
+
+    /// That of several things in the folder of the test.
+    fn open_several(names: &[&str]) -> Self {
+        const DATA_OBJECT: [u8; 16] = [0xE, 1, 0, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46];
+        // SAFETY: the texts end in a null, and the lists are not freed.
+        unsafe {
+            let list = |path: &str| ILCreateFromPathW(wide(path).as_ptr());
+            let children = names.iter().map(|name| ILFindLastID(list(&at(name))));
+            let children: Vec<_> = children.collect();
+            let (count, mut data) = (children.len() as u32, 0);
+            let from = children.as_ptr();
+            SHCreateDataObject(list(FOLDER), count, from, 0, &DATA_OBJECT, &mut data);
+            check("several at once", SHMultiFileProperties(data, 0), 0);
+        }
+        Self::find(&format!("{}, …", names[0]), 2)
+    }
+
+    fn find(name: &str, tab_count: isize) -> Self {
         const GET_TABS: u32 = 0x474;
         const COUNT_TABS: u32 = 0x1304;
-        let name = path.rsplit('\\').next().unwrap_or(path);
         let title = wide(&format!("Propiedades: {name}"));
         // SAFETY: the texts end in a null, and the windows are of this program.
         unsafe {
-            SHObjectProperties(0, PATH, wide(path).as_ptr(), null());
             let find = || FindWindowW(null(), title.as_ptr());
             check("the properties open", wait(|| find() != 0), true);
             let sheet = find();
             let tabs = SendMessageW(sheet, GET_TABS, 0, 0) as usize;
-            check("its tabs", SendMessageW(tabs, COUNT_TABS, 0, 0), 2);
-            SendMessageW(sheet, SET_CURRENT, 1, 0);
+            check("its tabs", SendMessageW(tabs, COUNT_TABS, 0, 0), tab_count);
+            let own = Self { sheet, page: 0 };
+            own.turn(1, Self::GROUPS)
+        }
+    }
+
+    /// Goes to another page, which has that control.
+    fn turn(&self, to: usize, control: i32) -> Self {
+        const SET_CURRENT: u32 = 0x465;
+        // SAFETY: the windows are of this program.
+        unsafe {
+            SendMessageW(self.sheet, SET_CURRENT, to, 0);
             let mut page = 0;
             loop {
-                page = FindWindowExW(sheet, page, null(), null());
-                if page == 0 || GetDlgItem(page, Self::GROUPS) != 0 {
-                    return Self { sheet, page };
+                page = FindWindowExW(self.sheet, page, null(), null());
+                if page == 0 || GetDlgItem(page, control) != 0 {
+                    return Self {
+                        sheet: self.sheet,
+                        page,
+                    };
                 }
             }
+        }
+    }
+
+    /// What the page "Acceso efectivo" says that somebody can do, one letter for each right after
+    /// the one of everything.
+    fn effective(&self, who: &str) -> String {
+        const SET_TEXT: u32 = 0xC;
+        const COMMAND: u32 = 0x111;
+        const GET_CHECK: u32 = 0xF0;
+        const WHO: i32 = 301;
+        const SEE: usize = 302;
+        let page = self.turn(2, WHO).page;
+        // SAFETY: the text ends in a null.
+        unsafe {
+            let name = wide(who);
+            SendMessageW(GetDlgItem(page, WHO), SET_TEXT, 0, name.as_ptr() as isize);
+            SendMessageW(page, COMMAND, SEE, 0);
+            let is_marked = |id| SendMessageW(GetDlgItem(page, id), GET_CHECK, 0, 0) == 1;
+            let marks = (310..324).map(|id| if is_marked(id) { '+' } else { '.' });
+            marks.collect()
         }
     }
 
@@ -798,6 +944,18 @@ fn pages() {
     let shown = [r"WINDROST\usuario", r"BUILTIN\Users"].map(|who| page.marks(who));
     println!("{:?} {shown:?}", page.groups());
     check("the user can do everything", &shown[0][..5], "+++++");
+    check(
+        "effective, the user",
+        page.effective("usuario"),
+        "+".repeat(14),
+    );
+    check(
+        "effective, a group",
+        page.effective("Users"),
+        ".".repeat(14),
+    );
+    check("effective, nobody", page.effective("nadie"), ".".repeat(14));
+    page.turn(1, Page::GROUPS);
     page.wait_for_change(1);
     check(
         "everyone can modify",
@@ -816,6 +974,20 @@ fn pages() {
     let marks = page.marks(r"BUILTIN\Users");
     check("the users cannot read", marks.get(3..4), Some("-"));
     check("nor more than that", marks.get(4..), Some(".."));
+    // What is denied to its group is denied to the user, except what the owner always can. It can
+    // be asked for by its identifier too.
+    for who in ["usuario", "S-1-5-21-0-0-0-1000"] {
+        check(
+            "effective, denied",
+            page.effective(who),
+            ".+...+++++++++".into(),
+        );
+    }
+    // Waiting for the file is not denied.
+    let note = text(&at("note"), 4);
+    let denies = note.contains("(D;;CCSWLORC;;;BU)");
+    check("the one that denies", denies, true);
+    check("and is seen", code(fs::read(at("note"))), DENIED);
     page.close();
 
     // Without the rights of an administrator it can be seen, and to change it they are asked for.
@@ -824,6 +996,68 @@ fn pages() {
     page.wait_for_change(3);
     check("everyone can read", page.marks("Everyone"), "...+..".into());
     page.close();
+    several();
+}
+
+/// Those of several things at once: two files and a folder.
+fn several() {
+    const GET_TEXT: u32 = 0xD;
+    const GET_CHECK: u32 = 0xF0;
+    const SET_CHECK: u32 = 0xF1;
+    const PRESS: u32 = 0x471;
+    const ACCEPT: usize = 3;
+    const HIDDEN: i32 = 112;
+    let hide = |name| Command::new("attrib").args(["+h", &at(name)]).status();
+    check("hidden", hide("b.txt").unwrap().success(), true);
+    let page = Page::open_several(&["a.txt", "b.txt", "sub"]);
+    let general = page.turn(0, HIDDEN);
+    let count = || general.text(GET_TEXT, 102, 512);
+    let is_counted = wait(|| count() == "3 archivos, 1 carpeta");
+    check(
+        "what there is",
+        (is_counted, count()),
+        (true, "3 archivos, 1 carpeta".into()),
+    );
+    check(
+        "its size",
+        general.text(GET_TEXT, 105, 512),
+        "12 bytes".into(),
+    );
+    check(
+        "of what kind",
+        general.text(GET_TEXT, 103, 512),
+        "Varios tipos".into(),
+    );
+    let place = format!("Todos en {FOLDER}");
+    check("where", general.text(GET_TEXT, 104, 512), place);
+    // SAFETY: they carry no pointers.
+    let hidden = |message, value| unsafe {
+        SendMessageW(GetDlgItem(general.page, HIDDEN), message, value, 0)
+    };
+    check("only one is hidden", hidden(GET_CHECK, 0), 2);
+    let page = page.turn(1, Page::GROUPS);
+    check("all the same", page.marks("Everyone"), ".++++.".into());
+    page.wait_for_change(4);
+    check("one more", page.marks(r"BUILTIN\Users"), "..++..".into());
+    hidden(SET_CHECK, 1);
+    // SAFETY: it carries no pointers.
+    unsafe { SendMessageW(page.sheet, PRESS, ACCEPT, 0) };
+    let is_hidden = |name| {
+        const HIDDEN: u32 = 2;
+        fs::metadata(at(name)).unwrap().file_attributes() & HIDDEN != 0
+    };
+    let are_hidden = || ["a.txt", "b.txt", "sub"].iter().all(|name| is_hidden(name));
+    check("all are hidden", wait(are_hidden), true);
+
+    let page = Page::open_several(&["sub", "note"]);
+    check(
+        "they differ",
+        (page.owner(), page.groups().len()),
+        ("(varios)".into(), 0),
+    );
+    page.wait_for_change(5);
+    check("no longer", page.marks(r"BUILTIN\Users"), "..++..".into());
+    page.close();
 }
 
 fn window() {
@@ -831,7 +1065,10 @@ fn window() {
     clean();
     fs::create_dir(FOLDER).unwrap();
     fs::create_dir(SYSTEM_FOLDER).unwrap();
-    fs::write(at("note"), "text").unwrap();
+    fs::create_dir(at("sub")).unwrap();
+    for name in ["note", "a.txt", "b.txt", r"sub\c.txt"] {
+        fs::write(at(name), "text").unwrap();
+    }
     WRONG.fetch_add(limited::run_as_user(), Relaxed);
     let folder = text(FOLDER, LIST);
     check(
@@ -842,15 +1079,20 @@ fn window() {
     let rule = "(A;OICI;0x1301bf;;;WD)";
     check("its new rule", folder.contains(rule), true);
     println!("{folder}");
-    // Waiting for the file is not denied.
-    let note = text(&at("note"), LIST);
-    println!("{note}");
-    check(
-        "the one that denies",
-        note.contains("(D;;CCSWLORC;;;BU)"),
-        true,
-    );
-    check("and is seen", read(MEDIUM, &at("note")), DENIED);
+    // Each one inherits as before, and has the rule that all of them have been given.
+    let rule = "(A;OICI;0x1200a9;;;BU)";
+    for (name, rule) in [
+        ("a.txt", "(A;;0x1200a9;;;BU)"),
+        ("b.txt", "(A;;0x1200a9;;;BU)"),
+        ("sub", rule),
+        ("note", "(A;;0x1200a9;;;BU)"),
+    ] {
+        let own = text(&at(name), LIST);
+        println!("{name}: {own}");
+        let is_so = own.contains(rule) && own.contains("ID;0x1301bf;;;WD)");
+        check(name, is_so, true);
+    }
+    check("what denied is gone", read(MEDIUM, &at("note")), 0);
     let system = text(SYSTEM_FOLDER, LIST);
     check(
         "as an administrator",

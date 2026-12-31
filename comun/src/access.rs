@@ -202,16 +202,86 @@ pub fn is_member(level: u32, who: &[u8], kind: u8) -> bool {
     }
 }
 
+/// One of the four parts of a descriptor in a single block, from where it starts: owner, group, audit
+/// and list.
+pub fn part(descriptor: &[u8], index: usize) -> Option<&[u8]> {
+    let at = *descriptor.get(4 + index * 4..)?.first_chunk()?;
+    match u32::from_le_bytes(at) as usize {
+        0 => None,
+        at => descriptor.get(at..),
+    }
+}
+
+/// Whether two descriptors in a single block have the same owner and the same rules. Between a file
+/// and a folder, what the rules say about what is inside does not count.
+pub fn are_alike(one: &[u8], other: &[u8], are_same_kind: bool) -> bool {
+    let is_protected = |data: &[u8]| {
+        data.get(3)
+            .is_some_and(|high| high & (PROTECTED >> 8) as u8 != 0)
+    };
+    fn owner(data: &[u8]) -> Option<&[u8]> {
+        part(data, 0).and_then(sid)
+    }
+    if (owner(one), is_protected(one)) != (owner(other), is_protected(other)) {
+        return false;
+    }
+    let (one, other) = match (part(one, 3), part(other, 3)) {
+        (None, None) => return true,
+        (Some(one), Some(other)) => (one, other),
+        _ => return false,
+    };
+    let (Some(one), Some(other)) = (rules_of(one), rules_of(other)) else {
+        return false;
+    };
+    let told = |rule: &Rule| are_same_kind || rule.flags & ONLY_INHERITED == 0;
+    let mask = if are_same_kind { !0 } else { INHERITED };
+    let (mut one, mut other) = (Rules(one).filter(told), Rules(other).filter(told));
+    loop {
+        match (one.next(), other.next()) {
+            (None, None) => return true,
+            (Some(a), Some(b))
+                if (a.kind, a.flags & mask, a.rights, a.who)
+                    == (b.kind, b.flags & mask, b.rights, b.who) => {}
+            _ => return false,
+        }
+    }
+}
+
 /// Everything that some rules let a program of that level do. Each right is decided by the first
 /// rule that mentions it. `map` gives the meaning of the generic ones.
 pub fn granted(rules: Rules, owner: &[u8], level: u32, map: impl Fn(u32) -> u32) -> u32 {
+    decide(rules, owner, map, |who, kind| is_member(level, who, kind))
+}
+
+/// The same for an account, without any program of it running: the user counts as the administrator
+/// that it can become.
+pub fn granted_to(rules: Rules, owner: &[u8], who: &[u8], map: impl Fn(u32) -> u32) -> u32 {
+    decide(rules, owner, map, |other, kind| belongs(who, other, kind))
+}
+
+/// Whether an account is, or belongs to, another one. Everybody is in the first one.
+fn belongs(who: &[u8], other: &[u8], kind: u8) -> bool {
+    match who {
+        _ if who == other || other == EVERYONE => true,
+        USER => is_member(integrity::HIGH, other, kind),
+        SYSTEM => [ADMINISTRATORS, AUTHENTICATED].contains(&other),
+        _ => false,
+    }
+}
+
+fn decide(
+    rules: Rules,
+    owner: &[u8],
+    map: impl Fn(u32) -> u32,
+    is_member: impl Fn(&[u8], u8) -> bool,
+) -> u32 {
     let (mut allowed, mut denied) = (0, 0);
-    let is_owner = is_member(level, owner, ALLOW);
+    let is_owner = is_member(owner, ALLOW);
     let mut limits_owner = false;
     for rule in rules.filter(|rule| rule.flags & ONLY_INHERITED == 0) {
         let is_for_owner = rule.who == OWNER_RIGHTS;
         limits_owner |= is_for_owner;
-        if !(is_for_owner && is_owner || is_member(level, rule.who, rule.kind)) {
+        if !(is_for_owner && is_owner || is_member(rule.who, rule.kind)) {
             continue;
         }
         match rule.kind {

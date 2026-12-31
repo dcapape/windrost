@@ -12,7 +12,7 @@ use crate::object::{interface, method};
 use crate::operation::{self, Operation, numbered_name, within};
 use crate::owned::{Owned, ask, id_bytes};
 use crate::text::*;
-use crate::{S_OK, bin, paths, sheet};
+use crate::{S_OK, bin, paths};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::ptr;
@@ -94,7 +94,7 @@ pub unsafe fn run(this: &State, command: u32) {
                     files => files,
                 };
                 if !files.is_empty() {
-                    sheet::properties_of(this.window.get(), &files);
+                    crate::property_sheet::open(&files);
                 }
             }
             EMPTY_BIN => {
