@@ -23,6 +23,7 @@ mod desktop;
 mod drag_image;
 mod drop;
 mod dropped;
+mod effective_page;
 mod engine;
 mod escape;
 mod execute;

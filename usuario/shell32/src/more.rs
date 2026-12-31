@@ -9,7 +9,7 @@ use crate::lazy::lazy;
 use crate::object::{interface, method};
 use crate::operation::*;
 use crate::owned::{Owned, id_bytes};
-use crate::sheet::{asks, properties_of, warns};
+use crate::sheet::{asks, warns};
 use crate::text::*;
 use crate::words::from_narrow;
 use crate::{E_FAIL, E_INVALIDARG, E_NOTIMPL, E_OUTOFMEMORY, FILE_NOT_FOUND, S_FALSE, S_OK};
@@ -585,7 +585,7 @@ unsafe extern "system" fn SHMultiFileProperties(data: u64, _flags: u32) -> i32 {
         return E_INVALIDARG;
     }
     let files = unsafe { data::files_in(data) };
-    match !files.is_empty() && properties_of(0, &files) {
+    match !files.is_empty() && crate::property_sheet::open(&files) {
         true => S_OK,
         false => E_FAIL,
     }

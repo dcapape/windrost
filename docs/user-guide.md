@@ -691,7 +691,13 @@ Each file of `C:` can say who can read it, change it, run it or delete it, and w
 inherits it. They are the ones of Windows. **Propiedades** in the menu of a file or a folder shows them in the
 page **Seguridad**: whose it is and, for each user or group, what is allowed and denied. **Editar** changes the
 owner and the rules, one by one, and stops inheriting them. If its button has a shield, it asks for the rights of an
-administrator. Of several files at once, only their size is shown.
+administrator. The page **Acceso efectivo** says what a user or a group ends up being able to do, with all the
+rules added up.
+
+With several files and folders chosen, **Propiedades** adds up their size, and changes the attributes and the
+permissions of all of them. If their permissions differ, **Editar** asks first, and leaves them all the same. The
+main folders of the system, such as `C:\Windows`, show their permissions but do not let anyone change them, even if
+**Acceso efectivo** says that an administrator can.
 
 `icacls` does the same with commands, and can also reach everything inside a folder:
 

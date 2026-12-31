@@ -546,7 +546,7 @@ unsafe fn open(information: &Information) -> Result<u64> {
     }
     let mut path = locate(&name, &folder)?;
     if properties {
-        return match property_sheet::open(&crate::operation::full(&path)?) {
+        return match property_sheet::open(&[crate::operation::full(&path)?]) {
             true => Ok(0),
             false => Err(FILE_NOT_FOUND),
         };

@@ -2,7 +2,7 @@
 
 use crate::class::{self, ClassEx};
 use crate::default::DefWindowProcW;
-use crate::graphics::{self, draw_text, mark, measure, push_button};
+use crate::graphics::{self, draw_text, half_mark, mark, measure, push_button};
 use crate::icon;
 use crate::message::send;
 use crate::native::*;
@@ -452,7 +452,11 @@ fn draw_button(window: u64, context: u64, area: &Rect) {
             let top = area.top + (area.height() - SIZE) / 2;
             let round = matches!(style & 0xF, RADIO | AUTO_RADIO);
             let place = Rect::sized(area.left, top, SIZE, SIZE);
-            mark(context, &place, round, get(window, CHECKED) != 0);
+            const HALF: u32 = 2;
+            match get(window, CHECKED) {
+                HALF => half_mark(context, &place),
+                checked => mark(context, &place, round, checked != 0),
+            }
             let label = Rect::new(area.left + SIZE + 5, area.top, area.right, area.bottom);
             draw_text(context, &text, &label, ONE_LINE);
             if focused {
