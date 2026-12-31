@@ -142,7 +142,7 @@ Run these on Windows, from the root of the repository:
 | `cargo xtask run --efi` | The same, with UEFI firmware |
 | `cargo xtask run C:\path\program.exe a b` | Copies a program into windrost and runs it at startup |
 | `cargo xtask build` | Only generates `target/windrost.iso` |
-| `cargo xtask build --memory` | Generates `target/windrost-memory.iso`, which keeps `C:` in memory, shows and records what it finds in the computer, and [does not touch its disks](docs/user-guide.md#without-any-disk) |
+| `cargo xtask build --livecd` | Generates `target/windrost-livecd.iso`, which keeps `C:` in memory, shows and records what it finds in the computer, and [does not touch its disks](docs/user-guide.md#without-any-disk) |
 | `cargo xtask components prepare` | Downloads the third-party components and builds the desktop |
 | `cargo xtask components update <library>` | Updates one, runs all the tests, and undoes the change if any fails |
 | `cargo xtask gestor install ripgrep` | Starts windrost and runs its package manager |
