@@ -699,6 +699,13 @@ fn map_file(dos_path: &[u16]) -> Result<u64> {
         );
         NtClose(handle);
         status.ok()?;
+        // A debugger looks there for the name of what is mapped.
+        let place = crate::teb()
+            .cast::<u8>()
+            .add(comun::nt::Teb::ARBITRARY as usize);
+        let place = place.cast::<*const u16>();
+        let path: Vec<u16> = dos_path.iter().copied().chain([0]).collect();
+        let before = place.replace(path.as_ptr());
         let status = NtMapViewOfSection(
             section,
             CURRENT_PROCESS,
@@ -711,6 +718,7 @@ fn map_file(dos_path: &[u16]) -> Result<u64> {
             0,
             memory::EXECUTE_READ,
         );
+        *place = before;
         NtClose(section);
         status.ok()?;
     }
@@ -1152,7 +1160,32 @@ fn start(peb: &mut Peb) -> Result {
     let mut pending = Vec::new();
     link_imports(program, &mut pending)?;
     pending.push(program);
+    if crate::debug::is_being_debugged() {
+        // Everything is in its place, and nothing has started yet.
+        crate::debugger::stop();
+    }
     initialize(pending)
+}
+
+/// Whether the program has been prepared: not yet, someone is on it or yes.
+static PREPARED: AtomicU32 = AtomicU32::new(0);
+static HAS_MAIN: AtomicBool = AtomicBool::new(false);
+
+pub fn has_main_thread() -> bool {
+    HAS_MAIN.load(Ordering::Relaxed)
+}
+
+/// The first thread to arrive prepares the program. It is almost always its own, but another
+/// program can put one there before that one starts.
+pub fn start_if_needed() -> Result {
+    const READY: u32 = 2;
+    let first = PREPARED.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire);
+    if first.is_ok() {
+        // SAFETY: nobody else is using the block yet.
+        start(unsafe { &mut *crate::peb() })?;
+        PREPARED.store(READY, Ordering::Release);
+    }
+    Ok(())
 }
 
 /// First user code of each process. It receives from the kernel the program's entry point and the
@@ -1163,8 +1196,14 @@ pub unsafe extern "system" fn LdrInitializeThunk(
     peb: *mut Peb,
 ) -> ! {
     thread::attach();
-    // SAFETY: nobody else is using the block yet.
-    let status = match start(unsafe { &mut *peb }) {
+    HAS_MAIN.store(true, Ordering::Relaxed);
+    let result = start_if_needed();
+    while result.is_ok() && PREPARED.load(Ordering::Acquire) == 1 {
+        // Another one is still on it.
+        const SHORT: i64 = -10_000;
+        unsafe { crate::syscalls::NtDelayExecution(0, &SHORT) };
+    }
+    let status = match result {
         Ok(()) => entry(peb),
         Err(status) => status.0,
     };

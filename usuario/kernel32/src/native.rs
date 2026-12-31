@@ -2,7 +2,7 @@
 
 use comun::nt::{
     ClientId, CompletionPacket, Context, ExceptionRecord, IoStatus, NewProcess, ObjectAttributes,
-    Peb, ProcessParameters, Status, UnicodeString,
+    Peb, ProcessParameters, StateChange, Status, UnicodeString,
 };
 
 #[repr(C)]
@@ -553,6 +553,22 @@ unsafe extern "system" {
     pub fn RtlUsageHeap(heap: u64, flags: u32, target: *mut u64) -> Status;
     pub fn RtlValidateHeap(heap: u64, flags: u32, block: u64) -> u8;
     pub fn RtlCompactHeap(heap: u64, flags: u32) -> usize;
+    pub fn NtSetContextThread(thread: u64, context: *const Context) -> Status;
+    pub fn NtSetInformationDebugObject(
+        object: u64,
+        class: u32,
+        data: *const u32,
+        size: u32,
+        needed: *mut u32,
+    ) -> Status;
+    pub safe fn DbgUiConnectToDbg() -> Status;
+    pub safe fn DbgUiGetThreadDebugObject() -> u64;
+    pub fn DbgUiWaitStateChange(change: *mut StateChange, timeout: *const i64) -> Status;
+    pub fn DbgUiConvertStateChangeStructure(change: *const StateChange, event: *mut u64) -> Status;
+    pub fn DbgUiContinue(who: *const ClientId, answer: Status) -> Status;
+    pub fn DbgUiDebugActiveProcess(process: u64) -> Status;
+    pub fn DbgUiStopDebugging(process: u64) -> Status;
+    pub fn DbgUiIssueRemoteBreakin(process: u64) -> Status;
     pub fn NtCreateMailslotFile(
         handle: *mut u64,
         access: u32,

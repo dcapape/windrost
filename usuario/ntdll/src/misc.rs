@@ -224,8 +224,6 @@ answers! {
         NtQueryWnfStateData NtUpdateWnfStateData
         RtlSubscribeWnfStateChangeNotification
         RtlUnsubscribeWnfStateChangeNotification RtlQueryProcessDebugInformation
-        NtSetContextThread NtCreateDebugObject NtDebugActiveProcess NtDebugContinue
-        NtRemoveProcessDebug NtWaitForDebugEvent NtSetInformationDebugObject
         NtSetLdtEntries NtCreatePort NtCreateLowBoxToken
 
         NtManagePartition

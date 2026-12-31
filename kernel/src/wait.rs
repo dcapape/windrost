@@ -363,7 +363,7 @@ pub fn wait_for(
     if alertable {
         keys.push(thread.apc_key());
     }
-    let interrupted = || alertable && thread.has_apc();
+    let interrupted = || alertable && (thread.has_apc() || thread.is_alerted());
     let ready = || {
         let mut signaled = objects.iter().map(|object| object.is_signaled(thread));
         if all {
@@ -400,7 +400,12 @@ pub fn wait_for(
             return Outcome::Other(Status::THREAD_IS_TERMINATING);
         }
         if interrupted() {
-            return Outcome::Other(Status::USER_APC);
+            let is_alert = thread.take_alert();
+            return Outcome::Other(if is_alert {
+                Status::ALERTED
+            } else {
+                Status::USER_APC
+            });
         }
         if until.is_some_and(|until| scheduler::ticks() >= until) {
             return Outcome::Other(Status::TIMEOUT);

@@ -757,11 +757,6 @@ pub unsafe extern "system" fn NtSetInformationObject(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn NtAlertResumeThread(thread: u64, before: *mut u32) -> Status {
-    unsafe { NtResumeThread(thread, before) }
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtUnmapViewOfSectionEx(
     process: u64,
     base: u64,

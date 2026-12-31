@@ -377,6 +377,8 @@ pub unsafe fn create_with(
     const UNICODE_ENVIRONMENT: u32 = 0x400;
     const USE_STANDARD: u32 = 0x100;
     const NEW_GROUP: u32 = 0x200;
+    const DEBUG: u32 = 1;
+    const DEBUG_ONLY_THIS: u32 = 2;
     /// `DETACHED_PROCESS` and `CREATE_NO_WINDOW`: the process is left without a console.
     const NO_CONSOLE: u32 = 0x8 | 0x0800_0000;
     const NEW_CONSOLE: u32 = 0x10;
@@ -489,6 +491,7 @@ pub unsafe fn create_with(
         jobs: ptr::null(),
         job_count: 0,
         token,
+        debug: 0,
     };
     if let Some((jobs, count)) = wanted.jobs {
         (request.jobs, request.job_count) = (jobs, count);
@@ -496,6 +499,15 @@ pub unsafe fn create_with(
     (request.pseudo_console, request.parent) = (wanted.console, wanted.parent);
     if let Some((handles, count)) = wanted.handles {
         (request.handles, request.handle_count) = (handles, count);
+    }
+    if flags & (DEBUG | DEBUG_ONLY_THIS) != 0 {
+        if check(DbgUiConnectToDbg()) == FALSE {
+            return FALSE;
+        }
+        request.debug = DbgUiGetThreadDebugObject();
+        if flags & DEBUG_ONLY_THIS != 0 {
+            request.flags |= NewProcess::DEBUG_ONLY_THIS;
+        }
     }
     if check(unsafe { NtCreateProcessFromRequest(&mut request) }) == FALSE {
         return FALSE;
@@ -546,6 +558,7 @@ pub fn show_console(console: u32, token: u64) {
         jobs: ptr::null(),
         job_count: 0,
         token,
+        debug: 0,
     };
     // SAFETY: the texts last as long as the call, and the handles belong to this process.
     unsafe {

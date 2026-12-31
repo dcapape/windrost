@@ -23,7 +23,9 @@ use crate::process::{self, Apc, Creation, Process, UserThread};
 use crate::section::{self, Section};
 use crate::sound::{self, Recording, Stream};
 use crate::wait::{self, Event, Mutant, Semaphore, Timer};
-use crate::{desktop, exception, information, power, redirector, scheduler, security, time, wifi};
+use crate::{
+    debug, desktop, exception, information, power, redirector, scheduler, security, time, wifi,
+};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -41,6 +43,7 @@ use core::net::SocketAddr;
 /// Largest chunk copied at once between the process and the kernel.
 const CHUNK: usize = 64 * 1024;
 
+mod debugging;
 mod mailslots;
 mod objects;
 mod pipes;
@@ -71,6 +74,8 @@ pub fn dispatch(frame: &mut TrapFrame) {
         if frame.rax as u32 == syscall::CONTINUE {
             // Replaces all the registers, including the one for the result.
             let address = frame.r10;
+            // If it does not bring the general ones, it is what it gets.
+            frame.rax = 0;
             if let Err(error) = exception::resume(&thread.process, frame, address) {
                 frame.rax = error.0 as u64;
             }
@@ -80,6 +85,25 @@ pub fn dispatch(frame: &mut TrapFrame) {
                 code: Status::ACCESS_VIOLATION.0,
                 ..ExceptionRecord::default()
             });
+            // It is the first time if the program itself raises it and has a debugger, which has to
+            // see it before anyone else.
+            let (context, is_first) = (frame.rdx, frame.r8 as u8 != 0);
+            if is_first || debug::exception(&thread, &record, false) {
+                let frame = core::hint::black_box(&mut *frame);
+                match exception::resume(&thread.process, frame, context) {
+                    Ok(()) if is_first => {
+                        drop(thread);
+                        return exception::raise_with(frame, &record, 0);
+                    }
+                    Ok(()) => return thread.park(),
+                    Err(_) => {}
+                }
+            }
+            let call = Call {
+                thread: &thread,
+                process: &thread.process,
+                frame,
+            };
             // A call to nowhere does not say who made it: that is still on the stack.
             if record.address == 0
                 && let Ok(context) = call.read::<Context>(call.frame.rdx)
@@ -280,6 +304,8 @@ impl Call<'_> {
             syscall::DRIVER_CONTROL => self.driver_control(),
             syscall::CREATE_EXTRA => self.create_extra(),
             syscall::OBJECT_CONTROL => self.object_control(),
+            syscall::SET_CONTEXT_THREAD => self.set_thread_context(),
+            syscall::ALERT_THREAD => self.alert_thread(),
             _ => Err(Status::INVALID_SYSTEM_SERVICE),
         }
     }
@@ -1340,6 +1366,7 @@ impl Call<'_> {
             self.process.space.lock().release(mapped.base)?;
             return Err(error);
         }
+        debug::image_mapped(self.thread, mapped.base, &image);
         Ok(if mapped.relocated {
             Status::IMAGE_NOT_AT_BASE
         } else {
@@ -1394,7 +1421,12 @@ impl Call<'_> {
         let address = self.arg(1)?;
         let mut space = process.space.lock();
         let base = space.region_of(address).ok_or(Status::NOT_MAPPED_VIEW)?;
+        let is_image = space.is_image(base);
         space.release(base)?;
+        drop(space);
+        if is_image && Arc::ptr_eq(&process, self.process) {
+            debug::image_leaves(self.thread, base);
+        }
         Ok(Status::SUCCESS)
     }
 
@@ -1409,7 +1441,7 @@ impl Call<'_> {
         let alertable = self.arg(0)? as u8 != 0;
         Ok(
             match wait::wait(self.thread, &[], false, alertable, until) {
-                Status::USER_APC => Status::USER_APC,
+                ended @ (Status::USER_APC | Status::ALERTED) => ended,
                 _ => Status::SUCCESS,
             },
         )
@@ -1757,7 +1789,7 @@ impl Call<'_> {
     fn create_thread(&self) -> Result<Status> {
         const SUSPENDED: u32 = 1;
         const DEFAULT_STACK: u64 = 1 << 20;
-        self.check_process(3)?;
+        let process = self.memory_owner(3, rights::process::CREATE_THREAD)?;
         let attributes = match self.arg(2)? {
             0 => 0,
             address => self.read::<ObjectAttributes>(address)?.attributes,
@@ -1767,9 +1799,7 @@ impl Call<'_> {
             size => size,
         };
         let suspended = self.arg(6)? as u32 & SUSPENDED != 0;
-        let thread =
-            self.process
-                .create_thread(self.arg(4)?, self.arg(5)?, stack_size, suspended)?;
+        let thread = process.create_thread(self.arg(4)?, self.arg(5)?, stack_size, suspended)?;
         self.insert(self.arg(0)?, Object::Thread(thread), attributes)?;
         Ok(Status::SUCCESS)
     }
@@ -1810,7 +1840,8 @@ impl Call<'_> {
         let thread = self.thread_arg(0, rights::thread::GET_CONTEXT)?;
         if thread.id == self.thread.id {
             let float = FpuState::current();
-            let context = exception::context(self.frame, &float);
+            let debug = *thread.debug_registers.lock();
+            let context = exception::context(self.frame, &float, debug);
             exception::give(self.process, self.arg(1)?, context, &float)?;
             return Ok(Status::SUCCESS);
         }
@@ -1911,6 +1942,18 @@ impl Call<'_> {
     fn query_process(&self) -> Result<Status> {
         let process = self.process_arg(0, rights::process::QUERY_LIMITED)?;
         let class = self.arg(1)? as u32;
+        if class == nt::process::DEBUG_OBJECT {
+            let object = process.debugger().and_then(|it| it.object());
+            let object = Object::Extra(object.ok_or(debug::NOT_DEBUGGED)?);
+            if self.arg(3)? as u32 != 8 {
+                return Err(Status::INFO_LENGTH_MISMATCH);
+            }
+            // The same rights as whoever wants to be its debugger.
+            let owner = process.level();
+            let access = security::grant(&object, rights::GENERIC_ALL, owner)?;
+            self.insert_with(self.arg(2)?, object, access, 0)?;
+            return Ok(Status::SUCCESS);
+        }
         let mut answer = information::process(&process, class, self.arg(2)?)?;
         // `VM_COUNTERS` is the same without the last field.
         let length = self.arg(3)? as u32 as usize;
@@ -2921,7 +2964,22 @@ impl Call<'_> {
             new.command_line.buffer as u64,
             new.command_line.length as usize / 2,
         )?;
+        let only_this = new.flags & NewProcess::DEBUG_ONLY_THIS != 0;
+        let debugger = match new.debug {
+            0 if rises => None,
+            0 => parent.debugger_of_children().map(|it| (it, false)),
+            handle => {
+                let object = self
+                    .process
+                    .handles
+                    .lock()
+                    .get_for(handle, debugging::ATTACH)?;
+                let object = names::cast::<debug::DebugObject>(object)?;
+                Some((object.0.clone(), only_this))
+            }
+        };
         let (process, thread) = process::create(Creation {
+            debugger,
             path,
             command_line: &command_line,
             directory: &text(new.current_directory)?,

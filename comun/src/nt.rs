@@ -143,6 +143,8 @@ pub mod syscall {
     /// Specific to windrost: folders of objects, links and the like.
     pub const CREATE_EXTRA: u32 = 151;
     pub const OBJECT_CONTROL: u32 = 152;
+    pub const SET_CONTEXT_THREAD: u32 = 153;
+    pub const ALERT_THREAD: u32 = 154;
 
     // Bluetooth. On Windows, also requests to its driver.
     pub const CONTROL_BLUETOOTH: u32 = 99;
@@ -390,6 +392,8 @@ pub mod object {
     pub const NAMESPACE: u32 = 11;
     pub const MAILSLOT: u32 = 12;
     pub const MAILSLOT_SENDER: u32 = 13;
+    /// Its data is a byte: whether what is being debugged ends with it.
+    pub const DEBUG: u32 = 14;
     /// Attribute of `ObjectAttributes`: child processes receive it.
     pub const INHERIT: u32 = 2;
 }
@@ -414,6 +418,52 @@ pub mod control {
     /// Instead of the object, where its handle goes: (*attributes, largest message, *timeout, options
     /// in the low half and capacity in the high one)
     pub const CREATE_MAILSLOT: u32 = 8;
+    /// (process): the debug object gets what happens in it.
+    pub const DEBUG_PROCESS: u32 = 9;
+    /// (process): it stops getting it.
+    pub const LEAVE_PROCESS: u32 = 10;
+    /// (*what happens, whether calls can interrupt it, *timeout)
+    pub const WAIT_DEBUG_EVENT: u32 = 11;
+    /// (*who, status)
+    pub const ANSWER_DEBUG_EVENT: u32 = 12;
+    /// (whether what is being debugged ends with it)
+    pub const SET_DEBUG_FLAGS: u32 = 13;
+}
+
+/// `DBGUI_WAIT_STATE_CHANGE`: something that has happened in a program that is being debugged.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct StateChange {
+    /// One of the constants.
+    pub state: u32,
+    pub fill: u32,
+    pub who: ClientId,
+    /// What each one says.
+    pub data: [u64; 20],
+}
+
+impl StateChange {
+    pub const NEW_THREAD: u32 = 2;
+    pub const NEW_PROCESS: u32 = 3;
+    pub const THREAD_ENDS: u32 = 4;
+    pub const PROCESS_ENDS: u32 = 5;
+    pub const EXCEPTION: u32 = 6;
+    pub const BREAKPOINT: u32 = 7;
+    pub const STEP: u32 = 8;
+    pub const NEW_IMAGE: u32 = 9;
+    pub const IMAGE_LEAVES: u32 = 10;
+}
+
+/// What a debugger answers.
+pub mod answer {
+    use super::Status;
+
+    pub const HANDLED: Status = Status(0x1_0001);
+    pub const CONTINUE: Status = Status(0x1_0002);
+    pub const LATER: Status = Status(0x4001_0001);
+    pub const END_THREAD: Status = Status(0x4001_0003);
+    pub const END_PROCESS: Status = Status(0x4001_0004);
+    pub const NOT_HANDLED: Status = Status(0x8001_0001);
 }
 
 /// Integrity levels, the last number of their `S-1-16-…`.
@@ -439,6 +489,7 @@ pub mod rights {
 
     pub mod process {
         pub const TERMINATE: u32 = 1;
+        pub const CREATE_THREAD: u32 = 2;
         pub const MEMORY: u32 = 8;
         pub const READ_MEMORY: u32 = 0x10;
         pub const WRITE_MEMORY: u32 = 0x20;
@@ -1939,6 +1990,11 @@ pub mod process {
     pub const DRIVES: u32 = 23;
     pub const SESSION: u32 = 24;
     pub const WOW64: u32 = 26;
+    /// All ones if it is being debugged.
+    pub const DEBUG_PORT: u32 = 7;
+    pub const DEBUG_OBJECT: u32 = 30;
+    /// Whether the programs that it opens would be debugged too.
+    pub const DEBUG_FLAGS: u32 = 31;
     /// The path it was opened with, like `C:\\...`.
     pub const WIN32_IMAGE_NAME: u32 = 43;
     pub const COMMAND_LINE: u32 = 60;
@@ -2209,6 +2265,10 @@ pub struct Context {
 impl Context {
     /// Full context: control, integer, segments and floating point.
     pub const FULL: u32 = 0x10_000F;
+    pub const CONTROL: u32 = 0x10_0001;
+    pub const INTEGER: u32 = 0x10_0002;
+    pub const FLOAT: u32 = 0x10_0008;
+    pub const DEBUG: u32 = 0x10_0010;
     /// `CONTEXT_XSTATE`: a `ContextExtension` comes right after it.
     pub const EXTENDED: u32 = 0x10_0040;
     pub const RSP: usize = 4;
@@ -2350,6 +2410,8 @@ impl Teb {
     pub const TLS_SLOTS: usize = 0x1480;
     pub const TLS_EXPANSION: usize = 0x1780;
     pub const FLS_SLOTS: usize = 0x17C8;
+    /// Where anyone can leave a pointer. The loader leaves there the name of what it maps.
+    pub const ARBITRARY: u64 = 0x28;
     /// The running fiber. If the thread is not a fiber, `NO_FIBER`.
     pub const FIBER: usize = 0x20;
     pub const NO_FIBER: u64 = 0x1E00;
@@ -2413,6 +2475,8 @@ pub struct NewProcess {
     pub job_count: u64,
     /// The credentials it runs with, or zero for those of its creator.
     pub token: u64,
+    /// The debug object that gets what happens in it, or zero.
+    pub debug: u64,
 }
 
 impl NewProcess {
@@ -2424,6 +2488,8 @@ impl NewProcess {
     pub const NEW_CONSOLE: u64 = 4;
     /// Outside the jobs of its creator, if they allow it.
     pub const LEAVES_JOBS: u64 = 8;
+    /// The programs that it opens are not debugged.
+    pub const DEBUG_ONLY_THIS: u64 = 16;
     /// Bit where the priority class starts.
     pub const PRIORITY: u32 = 8;
 }

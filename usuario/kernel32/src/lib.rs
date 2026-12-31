@@ -28,6 +28,7 @@ mod counters;
 mod credentials;
 mod crypto;
 mod dates;
+mod debugger;
 mod descriptor;
 mod devices;
 mod dos;

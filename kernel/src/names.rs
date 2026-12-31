@@ -5,6 +5,7 @@
 //! rest keep their whole path. The folders that Windows always has and the letters of the drives
 //! are not kept: they are worked out.
 
+use crate::debug::DebugObject;
 use crate::fs;
 use crate::object::{self, Object};
 use crate::process::UserThread;
@@ -551,6 +552,10 @@ pub fn create(wanted: u32, path: Option<&str>, data: &[u8]) -> Result<Object, St
         kind::RESERVE => Arc::new(Reserve {
             is_of_port: data.first() == Some(&1),
         }),
+        kind::DEBUG => {
+            let ends_with_it = data.first() == Some(&1);
+            DebugObject::new(ends_with_it)
+        }
         _ => return Err(Status::INVALID_PARAMETER),
     };
     Ok(Object::Extra(object))

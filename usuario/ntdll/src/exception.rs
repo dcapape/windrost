@@ -407,6 +407,10 @@ unsafe extern "win64" {
 unsafe extern "system" fn raise(record: *mut ExceptionRecord, context: *mut Context) -> ! {
     unsafe {
         (*record).address = (*context).rip;
+        if debug::is_being_debugged() {
+            // The debugger sees it first, and then it comes back through the dispatcher.
+            NtRaiseException(record, context, 1);
+        }
         dispatch_and_continue(record, context)
     }
 }

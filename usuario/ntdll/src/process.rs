@@ -289,6 +289,7 @@ unsafe fn request(parameters: &Parameters) -> NewProcess {
         jobs: ptr::null(),
         job_count: 0,
         token: 0,
+        debug: 0,
     }
 }
 

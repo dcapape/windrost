@@ -1367,145 +1367,6 @@ pub unsafe extern "system" fn TpWaitForIoCompletion(io: *const Io, cancel: u8) {
     unsafe { wait((*io).own.load(Relaxed), (cancel != 0) as i32) };
 }
 
-// --- Debugging ---
-
-/// `TEB.DbgSsReserved[1]`.
-const DEBUG_OBJECT: usize = 0x16A8;
-
-fn debug_object() -> *mut u64 {
-    crate::teb().cast::<u8>().wrapping_add(DEBUG_OBJECT).cast()
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn DbgUiGetThreadDebugObject() -> u64 {
-    // SAFETY: the environment block is always valid.
-    unsafe { *debug_object() }
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn DbgUiSetThreadDebugObject(object: u64) {
-    // SAFETY: only this thread looks at it.
-    unsafe { *debug_object() = object };
-}
-
-/// The thread that a debugger creates to stop a program.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn DbgUiRemoteBreakin(_argument: u64) -> ! {
-    unsafe {
-        if (*crate::peb()).flags >> 16 & 0xFF != 0 {
-            core::arch::asm!("int3");
-        }
-        crate::thread::RtlExitUserThread(0)
-    }
-}
-
-/// `kernel32` cannot create threads in other programs yet, and then this one fails too. This DLL is
-/// at the same address in all of them.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn DbgUiIssueRemoteBreakin(process: u64) -> Status {
-    let start = DbgUiRemoteBreakin as *const () as u64;
-    let (mut thread, mut who) = (
-        0,
-        ClientId {
-            process: 0,
-            thread: 0,
-        },
-    );
-    unsafe {
-        let status = crate::more::RtlCreateUserThread(
-            process,
-            0,
-            0,
-            0,
-            0,
-            0,
-            start,
-            0,
-            &mut thread,
-            &mut who,
-        );
-        if status.is_success() {
-            NtClose(thread);
-        }
-        status
-    }
-}
-
-/// From `DBGUI_WAIT_STATE_CHANGE` to `DEBUG_EVENT`.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn DbgUiConvertStateChangeStructure(
-    change: *const u64,
-    target: *mut u64,
-) -> Status {
-    const THREAD: u32 = 2;
-    const PROCESS: u32 = 3;
-    const THREAD_ENDS: u32 = 4;
-    const PROCESS_ENDS: u32 = 5;
-    const EXCEPTION: u32 = 6;
-    const BREAKPOINT: u32 = 7;
-    const STEP: u32 = 8;
-    const DLL: u32 = 9;
-    const DLL_LEAVES: u32 = 10;
-    unsafe {
-        let state = *change as u32;
-        let (process, thread) = (*change.add(1), *change.add(2));
-        let data = change.add(3);
-        // Each event takes up at most 0xA0 bytes after its code and who it is about.
-        let mut event = [0_u64; 20];
-        let low = |value: u64| value & 0xFFFF_FFFF;
-        let code = match state {
-            // Thread; then its subsystem and its start. Where its block is, is not known.
-            THREAD => {
-                event[..3].copy_from_slice(&[*data, 0, *data.add(2)]);
-                2
-            }
-            // Process and thread; then subsystem, file, base, debug information and start.
-            PROCESS => {
-                event[..5].copy_from_slice(&[
-                    *data.add(3),
-                    *data,
-                    *data.add(1),
-                    *data.add(4),
-                    *data.add(5),
-                ]);
-                event[6] = *data.add(7);
-                3
-            }
-            THREAD_ENDS => {
-                event[0] = low(*data);
-                4
-            }
-            PROCESS_ENDS => {
-                event[0] = low(*data);
-                5
-            }
-            // The record of the exception, and whether it is the first time.
-            EXCEPTION | BREAKPOINT | STEP => {
-                event.copy_from_slice(core::slice::from_raw_parts(data, 20));
-                event[19] = low(event[19]);
-                1
-            }
-            // File, base and debug information.
-            DLL => {
-                event[..4].copy_from_slice(&[*data, *data.add(1), *data.add(2), *data.add(3)]);
-                event[4] = 1;
-                6
-            }
-            DLL_LEAVES => {
-                event[0] = *data;
-                7
-            }
-            _ => return Status::UNSUCCESSFUL,
-        };
-        *target = code | low(process) << 32;
-        *target.add(1) = low(thread);
-        target
-            .add(2)
-            .copy_from_nonoverlapping(event.as_ptr(), event.len());
-    }
-    Status::SUCCESS
-}
-
 // --- Messages between programs ---
 
 /// The attributes of an ALPC message, from the highest bit down, and what each one takes up:
@@ -1648,23 +1509,20 @@ answers! {
         NtAcceptConnectPort NtCompleteConnectPort NtImpersonateClientOfPort NtListenPort
         NtReadRequestData NtRegisterThreadTerminatePort NtReplyPort NtReplyWaitReceivePort
         NtReplyWaitReceivePortEx NtRequestWaitReplyPort NtWriteRequestData
-        // There are no debuggers.
-        DbgUiConnectToDbg DbgUiContinue DbgUiDebugActiveProcess DbgUiStopDebugging
-        DbgUiWaitStateChange
         LdrInitShimEngineDynamic LdrSetAppCompatDllRedirectionCallback
-        NtAlertThread NtConvertBetweenAuxiliaryCounterAndPerformanceCounter
+        NtConvertBetweenAuxiliaryCounterAndPerformanceCounter
         NtGetNlsSectionPtr NtInitializeNlsFiles RtlGetLocaleFileMappingAddress
         NtMapUserPhysicalPagesScatter NtRaiseHardError
         NtSetIntervalProfile NtTraceControl NtTraceEvent
-        // Those of before `NtCreateUserProcess` and `NtCreateThreadEx`.
-        NtCreateProcessEx NtCreateThread
+        // The one of before `NtCreateUserProcess`.
+        NtCreateProcessEx
         // Changes to the registry that are all made or none.
         RtlClosePropertySet RtlCreatePropertySet RtlEnumerateProperties RtlFlushPropertySet
         RtlQueryProperties RtlQueryPropertyNames RtlQueryPropertySet
         RtlSetProperties RtlSetPropertyClassId RtlSetPropertyNames RtlSetPropertySetClassId
         RtlQueryProcessBackTraceInformation RtlQueryProcessHeapInformation
         RtlQueryProcessLockInformation
-        RtlQueueApcWow64Thread RtlRemoteCall
+        RtlQueueApcWow64Thread
 
         RtlWow64GetCpuAreaInfo RtlWow64GetCurrentCpuArea RtlWow64GetThreadContext
         RtlWow64GetThreadSelectorEntry RtlWow64SetThreadContext RtlWow64SuspendThread

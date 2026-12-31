@@ -382,6 +382,8 @@ macro_rules! check {
     }};
 }
 
+#[path = "nativas/debugger.rs"]
+mod debugger;
 #[path = "nativas/hives.rs"]
 mod hives;
 #[path = "nativas/memory.rs"]
@@ -2081,7 +2083,7 @@ fn others() {
     let table = call!(RtlLookupFunctionTable, code, at(&mut base), at(&mut size));
     check!(table > base && size > 0 && size.is_multiple_of(12), true);
     check!(number!(RtlWow64EnableFsRedirection, 0), 0xC000_0002);
-    check!(number!(NtSetContextThread, 0, 0), 0xC000_00BB);
+    check!(number!(NtAlertThread, 0), 0xC000_0008);
     check!(number!(ZwLoadKey, 0, 0), INVALID_PARAMETER);
 }
 
@@ -3132,6 +3134,12 @@ extern "system" fn inicio() -> ! {
         // SAFETY: it has no requirements.
         unsafe { ExitProcess(CHILD) };
     }
+    if asks("depurado") {
+        debugger::be_debugged();
+    }
+    if asks("espera") {
+        debugger::wait_forever();
+    }
     let mut count = 0;
     for name in NAMES
         .split_ascii_whitespace()
@@ -3144,7 +3152,7 @@ extern "system" fn inicio() -> ! {
         }
     }
     say!("{count} funciones");
-    let tests: [(&str, fn()); 39] = [
+    let tests: [(&str, fn()); 42] = [
         ("mapas de bits", bitmaps),
         ("textos", texts),
         ("fechas", dates),
@@ -3184,6 +3192,9 @@ extern "system" fn inicio() -> ! {
         ("tabla de recursos", memory::resources),
         ("cerrojos", memory::locks),
         ("buzones", slots::all),
+        ("otros hilos", debugger::threads),
+        ("depurar", debugger::whole),
+        ("depurar uno que ya estaba", debugger::running),
     ];
     for (name, test) in tests {
         let before = WRONG.load(Relaxed);

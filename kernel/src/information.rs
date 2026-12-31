@@ -300,6 +300,15 @@ pub fn process(process: &Process, class: u32, at: u64) -> Result<Vec<u8>, Status
             }
             bytes_of(&map).to_vec()
         }
+        class_of::DEBUG_PORT => match process.debugger() {
+            Some(_) => u64::MAX.to_le_bytes().to_vec(),
+            None => 0u64.to_le_bytes().to_vec(),
+        },
+        class_of::DEBUG_FLAGS => {
+            let is_only_this =
+                process.debugger().is_some() && process.debugger_of_children().is_none();
+            (!is_only_this as u32).to_le_bytes().to_vec()
+        }
         class_of::SESSION => SESSION.to_le_bytes().to_vec(),
         // There are no 32-bit programs.
         class_of::WOW64 => 0u64.to_le_bytes().to_vec(),

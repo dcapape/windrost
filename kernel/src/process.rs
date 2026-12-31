@@ -2,6 +2,7 @@
 
 use crate::arch::processor;
 use crate::console::{self, Shared};
+use crate::debug::{self, Debugger};
 use crate::fs::{self, OpenOptions};
 use crate::job::{self, Job};
 use crate::memory::user::AddressSpace;
@@ -65,6 +66,17 @@ pub struct Process {
     pub token: Arc<Token>,
     /// Stopped for a moment for spending more CPU than its share.
     frozen: AtomicBool,
+    /// Its debugger, and whether it does not care about the programs that this one opens.
+    debugger: SpinLock<Option<(Arc<Debugger>, bool)>>,
+    /// How many things its debugger still has to answer. Meanwhile it is stopped.
+    debug_holds: AtomicU32,
+    /// Its debugger knows it.
+    pub is_announced: AtomicBool,
+    /// The threads it has had, and those that have ended or are about to.
+    started: AtomicU32,
+    left: AtomicU32,
+    /// Where `ntdll` is.
+    pub library: u64,
 }
 
 /// Whether something must finish, and with which code. They go together: that way nobody sees the
@@ -213,6 +225,13 @@ pub struct UserThread {
     io_key: AtomicUsize,
     /// It has been asked to abandon it.
     io_cancelled: AtomicBool,
+    /// Someone wants it to stop waiting, if its wait can be interrupted.
+    is_alerted: AtomicBool,
+    /// The debugger of its process knows it.
+    pub is_announced: AtomicBool,
+    /// Its four addresses, what has happened and what is watched.
+    pub debug_registers: SpinLock<[u64; 6]>,
+    pub uses_debug_registers: AtomicBool,
 }
 
 /// Process and thread identifiers come from the same series. The first one given is the one after
@@ -247,6 +266,12 @@ impl Process {
             closing: AtomicBool::new(false),
             live: AtomicU32::new(0),
             ended: AtomicBool::new(false),
+            debugger: SpinLock::new(None),
+            debug_holds: AtomicU32::new(0),
+            is_announced: AtomicBool::new(false),
+            started: AtomicU32::new(0),
+            left: AtomicU32::new(0),
+            library: 0,
             jobs: Mutex::new(Vec::new()),
             ended_by_job: AtomicBool::new(false),
             token: Token::new(integrity::HIGH),
@@ -263,6 +288,44 @@ impl Process {
     pub fn freeze(&self, frozen: bool) {
         self.frozen.store(frozen, Ordering::Release);
         scheduler::interrupt(self);
+    }
+
+    pub fn debugger(&self) -> Option<Arc<Debugger>> {
+        self.debugger.lock().as_ref().map(|(it, _)| it.clone())
+    }
+
+    /// The one that the programs it opens have.
+    pub fn debugger_of_children(&self) -> Option<Arc<Debugger>> {
+        let debugger = self.debugger.lock();
+        let (it, only_this) = debugger.as_ref()?;
+        (!only_this).then(|| it.clone())
+    }
+
+    /// `false` if it already had one.
+    pub fn set_debugger(&self, new: &Arc<Debugger>, only_this: bool) -> bool {
+        let mut debugger = self.debugger.lock();
+        let is_free = debugger.is_none();
+        if is_free {
+            *debugger = Some((new.clone(), only_this));
+        }
+        is_free
+    }
+
+    pub fn forget_debugger(&self) {
+        let old = self.debugger.lock().take();
+        drop(old);
+    }
+
+    /// Stops it until `leave_hold`, as many times as it is asked for.
+    pub fn hold_for_debugger(&self) {
+        self.debug_holds.fetch_add(1, Ordering::AcqRel);
+        scheduler::interrupt(self);
+    }
+
+    pub fn leave_hold(&self) {
+        if self.debug_holds.fetch_sub(1, Ordering::AcqRel) == 1 {
+            scheduler::interrupt(self);
+        }
     }
 
     /// Resumes the stopped threads, if they have not been stopped more times.
@@ -339,10 +402,23 @@ impl Process {
             exited: AtomicBool::new(false),
             io_key: AtomicUsize::new(0),
             io_cancelled: AtomicBool::new(false),
+            is_alerted: AtomicBool::new(false),
+            is_announced: AtomicBool::new(false),
+            debug_registers: SpinLock::new([0; 6]),
+            uses_debug_registers: AtomicBool::new(false),
         });
         self.live.fetch_add(1, Ordering::Relaxed);
-        scheduler::spawn_user(thread.clone(), entry, suspended).map_err(|_| {
+        self.started.fetch_add(1, Ordering::AcqRel);
+        // Its debugger must know about it before it does anything.
+        self.hold_for_debugger();
+        let spawned = scheduler::spawn_user(thread.clone(), entry, suspended);
+        if spawned.is_ok() {
+            debug::announce(&thread);
+        }
+        self.leave_hold();
+        spawned.map_err(|_| {
             self.live.fetch_sub(1, Ordering::Relaxed);
+            self.started.fetch_sub(1, Ordering::AcqRel);
             Status::NO_MEMORY
         })?;
         // Whoever terminates the process, or its other threads, first records it and then notifies
@@ -559,6 +635,20 @@ impl UserThread {
         apc
     }
 
+    pub fn alert(&self) {
+        self.is_alerted.store(true, Ordering::Release);
+        scheduler::wake(self.apc_key());
+    }
+
+    pub fn is_alerted(&self) -> bool {
+        self.is_alerted.load(Ordering::Acquire)
+    }
+
+    /// Whether it had been alerted. From then on it is not.
+    pub fn take_alert(&self) -> bool {
+        self.is_alerted.swap(false, Ordering::AcqRel)
+    }
+
     pub fn has_apc(&self) -> bool {
         self.apc_count.load(Ordering::Relaxed) > 0
     }
@@ -586,7 +676,8 @@ impl UserThread {
     /// Whether it must not return to the program until it is resumed.
     pub fn is_held(&self) -> bool {
         let is_frozen = self.process.frozen.load(Ordering::Acquire);
-        (self.is_suspended() || is_frozen) && !self.is_doomed()
+        let is_debugged = self.process.debug_holds.load(Ordering::Acquire) > 0;
+        (self.is_suspended() || is_frozen || is_debugged) && !self.is_doomed()
     }
 
     /// Records that it must stop. Returns how many times it was already stopped.
@@ -735,6 +826,8 @@ pub fn exit_thread() -> ! {
     {
         let thread = scheduler::current_thread().expect("solo para hilos de usuario");
         let process = &thread.process;
+        let left = process.left.fetch_add(1, Ordering::AcqRel) + 1;
+        debug::thread_ends(&thread, left == process.started.load(Ordering::Acquire));
         let mutants = core::mem::take(&mut *thread.mutants.lock());
         mutants.iter().for_each(|mutant| mutant.abandon());
         crate::window::thread_ended(&thread);
@@ -877,6 +970,8 @@ pub struct Creation<'a> {
     /// The jobs in which it is born.
     pub jobs: Vec<Arc<Job>>,
     pub token: Arc<Token>,
+    /// And whether it does not care about the programs that this one opens.
+    pub debugger: Option<(Arc<Debugger>, bool)>,
 }
 
 /// Runs an `.exe` on the console and waits for it to finish.
@@ -901,6 +996,7 @@ pub fn run(path: &str, arguments: &str, interactive: bool, level: u32) -> Result
         console: None,
         jobs: Vec::new(),
         token: Token::new(level),
+        debugger: None,
     })?;
     Ok(wait(&process))
 }
@@ -930,6 +1026,7 @@ pub fn start_service(which: usize) -> Result<(), Status> {
         console: None,
         jobs: Vec::new(),
         token: Token::new(integrity::SYSTEM),
+        debugger: None,
     })?;
     *open = Some(process);
     Ok(())
@@ -1062,6 +1159,7 @@ pub fn create(mut new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Stat
         thread: library.base + thread_start,
         exception: library.base + exception,
     };
+    process.library = library.base;
     process.console = Mutex::new(console);
     process.token = new.token;
     let new_group = new.flags & NewProcess::NEW_GROUP != 0;
@@ -1091,6 +1189,9 @@ pub fn create(mut new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Stat
         all.push(Arc::downgrade(&process));
     }
     let start_first = || {
+        if let Some((debugger, only_this)) = &new.debugger {
+            debugger.start(&process, *only_this, || {})?;
+        }
         new.jobs
             .iter()
             .try_for_each(|one| job::assign(one, &process))?;

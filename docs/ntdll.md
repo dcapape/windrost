@@ -57,12 +57,8 @@ Windows uses these ports inside. windrost has neither the ports nor the `csrss` 
 
 ### Debuggers
 
-A program cannot debug another one. All of them are not supported.
+All of them are not supported.
 
-- `NtCreateDebugObject`, `NtDebugActiveProcess`, `NtDebugContinue`, `NtRemoveProcessDebug`,
-  `NtWaitForDebugEvent`, `NtSetInformationDebugObject`, `NtSetContextThread`.
-- `DbgUiConnectToDbg`, `DbgUiContinue`, `DbgUiDebugActiveProcess`, `DbgUiStopDebugging`,
-  `DbgUiWaitStateChange`.
 - `RtlQueryProcessDebugInformation`, `RtlQueryProcessBackTraceInformation`,
   `RtlQueryProcessHeapInformation`, `RtlQueryProcessLockInformation`.
 
@@ -100,9 +96,8 @@ Neither files nor the registry have them. All of them are not supported.
 
 All of them are not supported.
 
-- `NtCreateProcessEx` and `NtCreateThread`, those from before `NtCreateUserProcess` and
-  `NtCreateThreadEx`, which do work.
-- `NtAlertThread`, `NtSetLdtEntries`, `RtlRemoteCall`.
+- `NtCreateProcessEx`, the one from before `NtCreateUserProcess`, which does work.
+- `NtSetLdtEntries`.
 
 ### Memory and heap
 

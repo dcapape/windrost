@@ -91,6 +91,8 @@ system_calls! {
     #[unsafe(no_mangle)] NtSuspendThread(thread: u64, before: *mut u32) = SUSPEND_THREAD;
     #[unsafe(no_mangle)] NtSuspendProcess(process: u64) = SUSPEND_PROCESS;
     #[unsafe(no_mangle)] NtGetContextThread(thread: u64, context: *mut Context) = GET_CONTEXT_THREAD;
+    NtSetThreadRegisters(thread: u64, context: *const Context) = SET_CONTEXT_THREAD;
+    NtControlThreadAlert(thread: u64) = ALERT_THREAD;
     #[unsafe(no_mangle)] NtCreateTimer(timer: *mut u64, access: u32, attributes: *const ObjectAttributes,
         kind: u32) = CREATE_TIMER;
     #[unsafe(no_mangle)] NtSetTimer(timer: u64, due: *const i64, routine: u64, context: u64, resume: u8,
@@ -244,7 +246,7 @@ system_calls! {
 }
 
 /// Serves the pending calls if the wait has ended because of them.
-fn deliver(status: Status) -> Status {
+pub fn deliver(status: Status) -> Status {
     if status == Status::USER_APC {
         let mut apc = [0; 4];
         // SAFETY: the target is valid and the program chose the function.
@@ -298,8 +300,10 @@ pub unsafe extern "system" fn NtRemoveIoCompletionEx(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn NtTestAlert() -> Status {
+    // SAFETY: it is about this thread.
+    let status = unsafe { NtControlThreadAlert(0) };
     deliver(Status::USER_APC);
-    Status::SUCCESS
+    status
 }
 
 #[unsafe(no_mangle)]

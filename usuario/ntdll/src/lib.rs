@@ -17,6 +17,7 @@ mod bitmap;
 mod clock;
 mod compress;
 mod debug;
+mod debugger;
 mod exception;
 mod extended;
 mod extra;

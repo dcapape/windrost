@@ -10,7 +10,7 @@ use super::paging::{self, AWAY, COPY, NO_EXECUTE, PRESENT, SHARED, USER, WRITE};
 use super::{PAGE_SIZE, frames, phys_to_virt, swap};
 use crate::arch::processor;
 use crate::job::Job;
-use crate::pe::Placement;
+use crate::pe::{Image, Placement};
 use crate::scheduler;
 use crate::section::{Body, Section};
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -965,6 +965,21 @@ impl AddressSpace {
     }
 
     /// Start of the reservation that contains an address.
+    /// The programs and DLLs it has, and where.
+    pub fn images(&self) -> Vec<(u64, Arc<Image>)> {
+        let regions = self.regions.iter();
+        let images = regions.filter_map(|(&base, region)| Some((base, region.image.as_ref()?)));
+        images
+            .map(|(base, placement)| (base, placement.image().clone()))
+            .collect()
+    }
+
+    pub fn is_image(&self, base: u64) -> bool {
+        self.regions
+            .get(&base)
+            .is_some_and(|region| region.image.is_some())
+    }
+
     pub fn region_of(&self, address: u64) -> Option<u64> {
         self.region(address).map(|(start, _)| start)
     }

@@ -144,6 +144,11 @@ impl Call<'_> {
                 object::forget(&folder.path);
                 Ok(Status::SUCCESS)
             }
+            control::DEBUG_PROCESS
+            | control::LEAVE_PROCESS
+            | control::WAIT_DEBUG_EVENT
+            | control::ANSWER_DEBUG_EVENT
+            | control::SET_DEBUG_FLAGS => self.debug_control(),
             control::SET_CLOCK_RATE => {
                 security::need(comun::privilege::SYSTEM_TIME)?;
                 let rate = self.arg(1)? as u32;

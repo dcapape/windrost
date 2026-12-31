@@ -45,10 +45,8 @@ macro_rules! answers {
 }
 
 absent! {
-    // A program cannot debug another, nor store things on tape.
+    // Nor can things be stored on tape.
     error::NOT_SUPPORTED => Bool {
-        DebugActiveProcess DebugActiveProcessStop ContinueDebugEvent WaitForDebugEvent
-        WaitForDebugEventEx DebugSetProcessKillOnExit DebugBreakProcess
         BackupRead BackupWrite BackupSeek DefineDosDeviceW DefineDosDeviceA SetVolumeLabelW
         SetFileShortNameW SetSystemFileCacheSize
         SetCachedSigningLevel GetCachedSigningLevel
