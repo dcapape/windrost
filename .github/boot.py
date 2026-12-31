@@ -67,15 +67,21 @@ def main():
         "qemu-system-x86_64", "-M", "pc", "-smp", "2", "-m", str(options.memory),
         "-accel", "kvm" if fast else "tcg", "-cpu", "host" if fast else "max",
         "-display", "none", "-vga", "std", "-no-reboot", "-boot", "d",
-        "-cdrom", str(options.iso), "-serial", f"file:{log}",
+        "-serial", f"file:{log}",
         "-monitor", f"unix:{monitor},server,nowait",
         "-netdev", "user,id=network", "-device", "e1000,netdev=network",
     ]
     if options.efi:
+        # The firmware is very slow with an IDE drive, and the whole image is loaded at startup: it
+        # took from four to ten minutes, depending on the computer that GitHub gave.
+        command += ["-drive", f"file={options.iso},format=raw,if=none,id=iso,media=cdrom,readonly=on",
+                    "-device", "virtio-scsi-pci", "-device", "scsi-cd,drive=iso,bootindex=0"]
         variables = folder / "variables.fd"
         variables.write_bytes(pathlib.Path(FIRMWARE_VARIABLES).read_bytes())
         command += ["-drive", f"if=pflash,format=raw,readonly=on,file={FIRMWARE}",
                     "-drive", f"if=pflash,format=raw,file={variables}"]
+    else:
+        command += ["-cdrom", str(options.iso)]
     orders = [(options.enter, "sendkey ret")] if options.enter else []
     if options.hubs:
         for device in ("qemu-xhci", "usb-hub,id=hub,port=1", "usb-kbd,port=1.1",
