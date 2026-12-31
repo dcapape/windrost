@@ -6729,7 +6729,14 @@ fn wait_output(vm: &Vm, scenario: &Scenario, radio: Option<&Radio>) -> Result {
         if bytes.len() != written {
             (written, last_change) = (bytes.len(), Instant::now());
         }
-        let is_late = start.elapsed() > timeout && last_change.elapsed() > BOOT_TIMEOUT / 2;
+        // Deleting a folder with many files is silent for some 14 s, and with several machines
+        // starting at once, the first line takes even longer.
+        let silence = if written == 0 {
+            2 * BOOT_TIMEOUT
+        } else {
+            BOOT_TIMEOUT
+        };
+        let is_late = start.elapsed() > timeout && last_change.elapsed() > silence;
         let output = String::from_utf8_lossy(&bytes);
         if let Some((_, typed)) = keys.next_if(|(after, _)| output.contains(after)) {
             match (radio, typed.strip_prefix("radio: ")) {
