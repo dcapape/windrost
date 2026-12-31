@@ -36,7 +36,7 @@
 //! Without files, the registry only has the factory contents: the fixed keys, the time zone and the
 //! Visual C++ package. The first write creates the first one.
 
-use super::tree::{Change, Id, Tree, VISUAL_C, Value, decode};
+use super::tree::{Change, Tree, VISUAL_C, Value, decode};
 use super::{SZ, broker, to_bytes, zone};
 use crate::file::{
     CreateDirectoryW, DeleteFileW, FlushFileBuffers, Handle, Request, open, query, set,
@@ -485,7 +485,7 @@ impl Store {
         data.resize((end + 1).next_multiple_of(STEP), 0);
         if first {
             // If it already exists, it does not matter. SAFETY: the path ends in a null.
-            unsafe { CreateDirectoryW(terminated(FOLDER).as_ptr(), 0) };
+            unsafe { CreateDirectoryW(terminated(FOLDER).as_ptr(), ptr::null()) };
         }
         let handle = open_to_write(index, file::OVERWRITE_IF)?;
         write(&handle, 0, &data)?;
@@ -507,11 +507,6 @@ impl Store {
     /// same.
     pub fn point(&self) -> [u64; 2] {
         [self.position.generation, self.position.end as u64]
-    }
-
-    /// Whether this program can change a key.
-    pub fn may_change(&self, id: Id) -> bool {
-        !self.only_reads || broker::may_ask() && broker::is_open(&self.tree, id)
     }
 
     /// Waits until everything written is on disk.

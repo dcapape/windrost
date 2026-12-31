@@ -180,13 +180,14 @@ unsafe fn shares() {
         let (mut list, mut count) = (0, u32::MAX);
         let status = WNetOpenEnumW(1, 0, 0, 0, &mut list);
         check("lista de conexiones", (status, list != 0), (0, true));
-        let status = WNetEnumResourceW(list, &mut count, null_mut(), &mut size);
+        size = place.len() as u32;
+        let status = WNetEnumResourceW(list, &mut count, place.as_mut_ptr().cast(), &mut size);
         check("lista vacía", (status, count), (259, 0));
         check("lista cerrada", WNetCloseEnum(list), 0);
         check("lista que no lo es", WNetCloseEnum(0), 6);
         let status = WNetOpenEnumW(2, 0, 0, 0, &mut list);
         check("toda la red", (status, list), (1222, 0));
-        check("conectar", WNetAddConnection2W(0, 0, 0, 0), 1203);
+        check("conectar a nada", WNetAddConnection2W(0, 0, 0, 0), 87);
     }
 }
 
@@ -206,7 +207,7 @@ unsafe fn others() {
         let status = BluetoothGATTGetServices(0, 0, 0, &mut 0, 0);
         check("aparato Bluetooth", hex(status as u32), hex(0x8007_0006));
 
-        let found = EvtQuery(0, wide("Application").as_ptr(), null(), 1);
+        let found = EvtQuery(0, wide("Nothing").as_ptr(), null(), 1);
         check("registro de sucesos", (found, last()), (0, 15007));
 
         let (mut user, mut domain) = ([0u16; 16], [0u16; 16]);

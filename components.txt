@@ -92,7 +92,9 @@ symphonia | read MP3, AAC, FLAC, Ogg and WAV files, and decode their sound, in `
 tar | read and write tar archives in `tar.exe`
 tar-no-std | read tar archives in the manager
 tiny-skia | fill Direct2D shapes, in `d2d1.dll`
-tokio | test named pipes from `tuberias_tokio.exe`, as Rust programs use them
+smb-server | share folders with other computers, in `lanman.exe`
+smb2 | use the shared folders of other computers, in `lanman.exe`
+tokio | the connections of `lanman.exe`, and test named pipes from `tuberias_tokio.exe`, as Rust programs use them
 ttf-parser | read font metrics and outlines in `dwrite.dll`
 unicode-bidi | order texts that mix both directions, in `dwrite.dll` and `usp10.dll`
 unicode-linebreak | where a line can be broken, in `dwrite.dll`

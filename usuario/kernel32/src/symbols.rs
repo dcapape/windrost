@@ -538,7 +538,7 @@ pub unsafe extern "system" fn MakeSureDirectoryPathExists(path: *const u8) -> Bo
         let mut folder = path[..end].to_vec();
         folder.push(0);
         // SAFETY: the path ends in a null.
-        let made = unsafe { crate::file::CreateDirectoryW(folder.as_ptr(), 0) };
+        let made = unsafe { crate::file::CreateDirectoryW(folder.as_ptr(), core::ptr::null()) };
         if made == FALSE && crate::GetLastError() != ALREADY_EXISTS {
             return FALSE;
         }

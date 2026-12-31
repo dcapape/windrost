@@ -1,0 +1,172 @@
+//! `services.exe`: the service manager, and the task scheduler. The kernel opens it when it turns
+//! on, or the first time that a program asks for it, above all the others: they can only ask it for
+//! things, and who can change something is said by each service. What `advapi32` does is in
+//! `usuario/kernel32/src/services.rs`.
+
+#![windows_subsystem = "windows"]
+
+mod drivers;
+mod ending;
+mod events;
+mod manager;
+mod native;
+mod session;
+mod store;
+mod task_rights;
+mod tasks;
+
+use comun::access;
+use comun::nt::integrity;
+use comun::service::{operation as what, right};
+use ordenes::line::function;
+use ordenes::manager::{Answer, Parts, Reader};
+use std::ffi::c_void;
+use std::thread;
+
+const ACCESS_DENIED: u32 = 5;
+const NOT_SUPPORTED: u32 = 50;
+const INVALID_PARAMETER: u32 = 87;
+
+/// Who asks.
+struct Client {
+    process: usize,
+    level: u32,
+}
+
+impl Client {
+    fn need_administrator(&self) -> Answer {
+        match self.level >= integrity::HIGH {
+            true => Ok(()),
+            false => Err(ACCESS_DENIED),
+        }
+    }
+}
+
+fn attend(client: &Client, request: &mut Reader) -> Answer<Parts> {
+    let operation = request.number()?;
+    let nothing = |()| Parts::default();
+    match operation {
+        what::LIST => return manager::list(client.level, request),
+        what::NEXT => {
+            let (number, result) = (request.number()?, request.small()?);
+            return manager::next(native::id_of(client.process), number, result);
+        }
+        what::LOCK_SESSION => {
+            return session::lock(request.number()? != 0).map(nothing);
+        }
+        what::SESSION_WINDOW => {
+            session::listen(request.number()? as usize, request.number()? != 0);
+            return Ok(Parts::default());
+        }
+        what::SESSION_STATE => {
+            let (is_locked, is_disconnected) = session::is_locked();
+            return Ok(Parts::default().number(is_locked).number(is_disconnected));
+        }
+        _ => {}
+    }
+    if (what::TASKS..=what::SET_TASK_SECURITY).contains(&operation) {
+        return tasks::attend(client.level, operation, request);
+    }
+    if (what::CHANNELS..=what::WAIT_EVENTS).contains(&operation) {
+        let process = native::id_of(client.process);
+        return events::attend(client.level, process, operation, request);
+    }
+    let name = request.text()?;
+    // What each thing needs, of who can use that service.
+    let need = |right| manager::need(&name, client.level, right);
+    match operation {
+        what::OPEN => return manager::own_name(&name, client.level),
+        what::DISPLAY_NAME => return manager::display_name(&name),
+        what::KEY_NAME => return manager::key_name(&name),
+        what::STATUS => need(right::QUERY_STATUS)?,
+        what::CONFIGURATION | what::MORE => need(right::QUERY_CONFIG)?,
+        what::DEPENDENTS => need(right::ENUMERATE_DEPENDENTS)?,
+        what::SECURITY => need(right::READ_CONTROL)?,
+        what::START => need(right::START)?,
+        what::CHANGE | what::CHANGE_MORE => need(right::CHANGE_CONFIG)?,
+        what::DELETE => need(right::DELETE)?,
+        // It has its own program.
+        what::REPORT => {}
+        what::CONTROL | what::SET_SECURITY => {}
+        _ => client.need_administrator()?,
+    }
+    match operation {
+        what::STATUS => return manager::status(&name),
+        what::CONFIGURATION => return manager::configuration(&name),
+        what::MORE => return manager::more(&name, request.small()?),
+        what::DEPENDENTS => return manager::dependents(&name, request.small()?),
+        what::SECURITY => return manager::security(&name),
+        what::REPORT => {
+            let program = native::id_of(client.process);
+            manager::report(program, &name, request.take()?)
+        }
+        what::CONTROL => {
+            let code = request.small()?;
+            need(right::of_order(code).ok_or(INVALID_PARAMETER)?)?;
+            manager::control(&name, code)
+        }
+        what::SET_SECURITY => {
+            let parts = request.small()?;
+            if parts & access::LIST_PART != 0 {
+                need(right::WRITE_DAC)?;
+            }
+            if parts & (access::OWNER_PART | access::GROUP_PART) != 0 {
+                need(right::WRITE_OWNER)?;
+            }
+            manager::set_security(&name, client.level, parts, request.take()?)
+        }
+        what::CREATE => manager::create(&name, request),
+        what::DELETE => manager::delete(&name),
+        what::START => {
+            let count = request.number()?;
+            let arguments: Answer<Vec<String>> = (0..count).map(|_| request.text()).collect();
+            manager::start(&name, &arguments?)
+        }
+        what::CHANGE => manager::change(&name, request),
+        what::CHANGE_MORE => manager::change_more(&name, request.small()?, request),
+        _ => Err(NOT_SUPPORTED),
+    }
+    .map(nothing)
+}
+
+type Give = unsafe extern "system" fn(*mut c_void, *const u8, usize);
+type Serve =
+    unsafe extern "system" fn(usize, u32, *const u16, *const u8, usize, Give, *mut c_void) -> u32;
+
+/// What `kernel32.dll` calls with each request, each one in its own thread.
+unsafe extern "system" fn serve(
+    process: usize,
+    level: u32,
+    _path: *const u16,
+    request: *const u8,
+    size: usize,
+    give: Give,
+    target: *mut c_void,
+) -> u32 {
+    // SAFETY: it is what `kernel32.dll` gives, and it lasts until this returns.
+    let request = unsafe { std::slice::from_raw_parts(request, size) };
+    match attend(&Client { process, level }, &mut Reader(request)) {
+        Ok(Parts(answer)) => {
+            // SAFETY: the same.
+            unsafe { give(target, answer.as_ptr(), answer.len()) };
+            0
+        }
+        Err(error) => error,
+    }
+}
+
+fn main() {
+    let Some(start) = function(c"kernel32.dll", c"MiosServeServices") else {
+        return;
+    };
+    // The kernel asks here for what the drivers want: it goes before any of them.
+    thread::spawn(drivers::serve);
+    thread::spawn(events::started);
+    thread::spawn(ending::watch);
+    thread::spawn(manager::start_automatic);
+    thread::spawn(tasks::watch);
+    thread::spawn(tasks::listen);
+    thread::spawn(session::watch);
+    // SAFETY: it is of that type. It only returns if this is not the one that the kernel has opened.
+    unsafe { std::mem::transmute::<*const c_void, extern "system" fn(Serve)>(start)(serve) };
+}

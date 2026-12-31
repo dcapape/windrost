@@ -122,10 +122,10 @@ pub mod syscall {
 
     pub const CREATE_PAGING_FILE: u32 = 123;
 
-    pub const COMPARE_OBJECTS: u32 = 124;
-    pub const CREATE_WAIT_PACKET: u32 = 125;
-    pub const ASSOCIATE_WAIT_PACKET: u32 = 126;
-    pub const CANCEL_WAIT_PACKET: u32 = 127;
+    pub const COMPARE_OBJECTS: u32 = 126;
+    pub const CREATE_WAIT_PACKET: u32 = 127;
+    pub const ASSOCIATE_WAIT_PACKET: u32 = 128;
+    pub const CANCEL_WAIT_PACKET: u32 = 129;
 
     // Bluetooth. On Windows, also requests to its driver.
     pub const CONTROL_BLUETOOTH: u32 = 99;
@@ -139,6 +139,10 @@ pub mod syscall {
     pub const WAIT_WIFI: u32 = 108;
 
     pub const TOKEN_CONTROL: u32 = 104;
+    pub const SECURITY_CONTROL: u32 = 109;
+    pub const REDIRECTOR_CONTROL: u32 = 124;
+    /// Specific to windrost: the drivers (`comun::driver`).
+    pub const DRIVER_CONTROL: u32 = 125;
 
     // Ventanas.
     pub const WINDOW_CONTROL: u32 = 70;
@@ -211,6 +215,10 @@ impl Status {
     pub const SHARING_VIOLATION: Self = Self(0xC000_0043);
     pub const INVALID_PAGE_PROTECTION: Self = Self(0xC000_0045);
     pub const DELETE_PENDING: Self = Self(0xC000_0056);
+    pub const INVALID_OWNER: Self = Self(0xC000_005A);
+    pub const INVALID_ACL: Self = Self(0xC000_0077);
+    pub const INVALID_SID: Self = Self(0xC000_0078);
+    pub const INVALID_SECURITY_DESCRIPTOR: Self = Self(0xC000_0079);
     pub const MUTANT_NOT_OWNED: Self = Self(0xC000_0046);
     pub const PROCESS_IS_TERMINATING: Self = Self(0xC000_010A);
     pub const SEMAPHORE_LIMIT_EXCEEDED: Self = Self(0xC000_0047);
@@ -224,6 +232,7 @@ impl Status {
     pub const INTEGER_OVERFLOW: Self = Self(0xC000_0095);
     pub const PRIVILEGED_INSTRUCTION: Self = Self(0xC000_0096);
     pub const FILE_IS_A_DIRECTORY: Self = Self(0xC000_00BA);
+    pub const BUFFER_TOO_SMALL: Self = Self(0xC000_0023);
     pub const NOT_SUPPORTED: Self = Self(0xC000_00BB);
     pub const INSTANCE_NOT_AVAILABLE: Self = Self(0xC000_00AB);
     pub const PIPE_NOT_AVAILABLE: Self = Self(0xC000_00AC);
@@ -269,11 +278,30 @@ impl Status {
     pub const CONNECTION_REFUSED: Self = Self(0xC000_0236);
     pub const CONNECTION_INVALID: Self = Self(0xC000_023A);
     pub const CONNECTION_ACTIVE: Self = Self(0xC000_023B);
+    /// The computer has not been found, or it does not answer.
+    pub const BAD_NETWORK_PATH: Self = Self(0xC000_00BE);
+    /// It has nothing shared with that name.
+    pub const BAD_NETWORK_NAME: Self = Self(0xC000_00CC);
+    pub const NETWORK_ACCESS_DENIED: Self = Self(0xC000_00CA);
+    pub const LOGON_FAILURE: Self = Self(0xC000_006D);
+    pub const ACCOUNT_RESTRICTION: Self = Self(0xC000_006E);
     pub const NETWORK_UNREACHABLE: Self = Self(0xC000_023C);
     pub const PORT_UNREACHABLE: Self = Self(0xC000_023F);
     pub const CONNECTION_ABORTED: Self = Self(0xC000_0241);
     pub const STACK_BUFFER_OVERRUN: Self = Self(0xC000_0409);
     pub const HOPLIMIT_EXCEEDED: Self = Self(0xC000_A012);
+    /// A driver is not going to finish with a request yet.
+    pub const MORE_PROCESSING_REQUIRED: Self = Self(0xC000_0016);
+    pub const DEVICE_NOT_READY: Self = Self(0xC000_00A3);
+    pub const INSUFFICIENT_RESOURCES: Self = Self(0xC000_009A);
+    pub const IMAGE_ALREADY_LOADED: Self = Self(0xC000_010E);
+    pub const DRIVER_UNABLE_TO_LOAD: Self = Self(0xC000_026C);
+    pub const DRIVER_ORDINAL_NOT_FOUND: Self = Self(0xC000_0262);
+    /// It uses a function that is not there.
+    pub const DRIVER_ENTRYPOINT_NOT_FOUND: Self = Self(0xC000_0263);
+    pub const DRIVER_FAILED_PRIOR_UNLOAD: Self = Self(0xC000_038E);
+    pub const NO_MORE_ENTRIES: Self = Self(0x8000_001A);
+    pub const ALERTED: Self = Self(0x0000_0101);
 
     /// Success or information; warnings and errors have the high bit set.
     pub fn is_success(self) -> bool {
@@ -409,6 +437,16 @@ pub mod token {
     pub const OF_PROCESS: u64 = -4_i64 as u64;
     pub const OF_THREAD: u64 = -5_i64 as u64;
     pub const IN_USE: u64 = -6_i64 as u64;
+}
+
+/// Operations of `SECURITY_CONTROL`, specific to windrost. The first argument is the operation, and the
+/// second, the file.
+pub mod security {
+    /// (file, which parts, *descriptor, size, *needed). In a single block, with positions instead
+    /// of pointers.
+    pub const QUERY: u32 = 0;
+    /// (file, which parts, *descriptor). In any of the two forms.
+    pub const SET: u32 = 1;
 }
 
 /// What a sound stream is told, or the card if there is no handle.
@@ -1303,6 +1341,7 @@ pub mod notify {
     pub const SIZE: u32 = 8;
     pub const LAST_WRITE: u32 = 0x10;
     pub const CREATION: u32 = 0x40;
+    pub const SECURITY: u32 = 0x100;
     pub const ALL: u32 = 0xFFF;
 
     // What has happened.
@@ -1319,9 +1358,16 @@ pub mod file {
     pub const APPEND_DATA: u32 = 0x0004;
     pub const READ_ATTRIBUTES: u32 = 0x0080;
     pub const WRITE_ATTRIBUTES: u32 = 0x0100;
+    pub const EXECUTE: u32 = 0x0020;
+    /// Deleting anything that is in the folder.
+    pub const DELETE_CHILD: u32 = 0x0040;
     pub const DELETE: u32 = 0x0001_0000;
+    pub const READ_CONTROL: u32 = 0x0002_0000;
+    pub const WRITE_DAC: u32 = 0x0004_0000;
+    pub const WRITE_OWNER: u32 = 0x0008_0000;
     pub const SYNCHRONIZE: u32 = 0x0010_0000;
     pub const GENERIC_ALL: u32 = 0x1000_0000;
+    pub const GENERIC_EXECUTE: u32 = 0x2000_0000;
     pub const GENERIC_WRITE: u32 = 0x4000_0000;
     pub const GENERIC_READ: u32 = 0x8000_0000;
 
@@ -1359,6 +1405,13 @@ pub mod file {
 
     // Information classes.
     pub const DIRECTORY_INFORMATION: u32 = 1;
+    /// The same with more data before the name: that of the extended attributes, the short name
+    /// and the number of the file, or only the name.
+    pub const FULL_DIRECTORY_INFORMATION: u32 = 2;
+    pub const BOTH_DIRECTORY_INFORMATION: u32 = 3;
+    pub const NAMES_INFORMATION: u32 = 12;
+    pub const ID_BOTH_DIRECTORY_INFORMATION: u32 = 37;
+    pub const ID_FULL_DIRECTORY_INFORMATION: u32 = 38;
     pub const BASIC_INFORMATION: u32 = 4;
     pub const STANDARD_INFORMATION: u32 = 5;
     pub const DISPOSITION_INFORMATION: u32 = 13;
@@ -1373,6 +1426,8 @@ pub mod file {
     pub const ALL_INFORMATION: u32 = 18;
     /// Path without the drive: its length in bytes and the text.
     pub const NAME_INFORMATION: u32 = 9;
+    /// The same, as it is written in the folders.
+    pub const NORMALIZED_NAME_INFORMATION: u32 = 48;
     pub const RENAME_INFORMATION: u32 = 10;
     /// One more name for the file: the same data as for changing the one it has.
     pub const LINK_INFORMATION: u32 = 11;
@@ -1397,6 +1452,7 @@ pub mod file {
     pub const SIZE_INFORMATION: u32 = 3;
     pub const DEVICE_INFORMATION: u32 = 4;
     pub const ATTRIBUTE_INFORMATION: u32 = 5;
+    pub const FULL_SIZE_INFORMATION: u32 = 7;
 
     /// Special positions of `NtReadFile` and `NtWriteFile`.
     pub const AT_END: i64 = -1;
@@ -1609,6 +1665,17 @@ pub struct VolumeSizeInformation {
     pub sector_size: u32,
 }
 
+/// `FILE_FS_FULL_SIZE_INFORMATION`: the free space for whoever asks, and that of all.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct VolumeFullSizeInformation {
+    pub total: i64,
+    pub free: i64,
+    pub free_for_all: i64,
+    pub sectors_per_unit: u32,
+    pub sector_size: u32,
+}
+
 /// `FILE_FS_VOLUME_INFORMATION`; the label goes after it, in UTF-16.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -1725,6 +1792,8 @@ pub mod system {
 
 /// The name Windows gives to the `C:` volume in kernel paths.
 pub const VOLUME_DEVICE: &str = r"\Device\HarddiskVolume1";
+/// That of the folders of other computers.
+pub const NETWORK_DEVICE: &str = r"\Device\Mup";
 
 /// Question and answer of `system::PROCESS_IMAGE_NAME`.
 #[repr(C)]
@@ -2452,6 +2521,8 @@ pub mod console {
         pub wakeup: u32,
         /// Result: units read.
         pub count: u32,
+        /// Result: the state of the keys, such as Shift, when one of those characters ended it.
+        pub state: u32,
     }
 
     #[repr(C)]

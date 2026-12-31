@@ -15,6 +15,11 @@ mod window;
 ordenes::manifest!("manifest.xml");
 
 const TITLE: &str = "Windrost Update";
+
+/// That of the messages.
+fn title() -> &'static str {
+    TITLE
+}
 const CLASS: &str = "WindrostUpdate";
 /// How the kernel opens the service.
 const SERVICE: &str = "/servicio";
@@ -24,7 +29,7 @@ fn main() {
         return service::run();
     }
     ordenes::language::follow_user();
-    match native::Window::find(CLASS) {
+    match native::Window::find(CLASS, None) {
         Some(window) => window.bring_to_front(),
         None => window::run(),
     }

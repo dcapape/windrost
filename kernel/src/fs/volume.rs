@@ -224,6 +224,19 @@ impl Volume {
         }
     }
 
+    /// The paths of a file that has several names. Empty if it only has one.
+    pub fn paths(&mut self, entry: &Entry) -> Result<Vec<String>> {
+        match self {
+            Self::Fat(_) => Ok(Vec::new()),
+            Self::Ntfs(volume) => volume.paths(entry),
+        }
+    }
+
+    /// If there are many changes, saves them: what is done next will be saved in the same step.
+    pub fn make_room(&mut self) -> Result {
+        both!(self, volume => volume.make_room())
+    }
+
     /// Changes the data of an entry, except the name.
     pub fn update(&mut self, entry: &Entry) -> Result {
         both!(self, volume => volume.update(entry))

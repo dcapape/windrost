@@ -35,6 +35,8 @@ your computer, see [Getting started](../README.md#getting-started).
 | `information.rs` | What programs can find out about other processes |
 | `section.rs` | Memory shared between programs |
 | `shared_page.rs` | The page with the time and the version that all programs see (`KUSER_SHARED_DATA`) |
+| `driver/` | The drivers of Windows: what they find in `ntoskrnl.exe` (`exports.rs`), their devices and requests (`io.rs`), waits, timers and DPC (`dispatcher.rs`), memory, and loading them (`image.rs`). What they share with it is in `layout.rs`, as `wdm.h` has it |
+| `helper.rs`, `redirector.rs` | What the kernel asks of a program because it does not know how to do it: the folders of other computers, of `lanman.exe`, and the registry, for the drivers, of `services.exe` |
 | `job.rs` | Job objects: groups of processes and their limits |
 | `pipe.rs`, `pipe/` | Anonymous and named pipes |
 | `window.rs`, `desktop.rs`, `input.rs`, `keyboard.rs` | Windows, screen composition, keyboard and mouse |
@@ -70,6 +72,11 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | `consola/` | Console window |
 | `regedit/` | Registry editor |
 | `firewall/` | Rules of the firewall, that of windrost (`mios.rs`) or that of Windows (`windows.rs`). It shares `native.rs` and `form.rs` with `regedit/` |
+| `mmc/` | `mmc.exe`, the windows that `services.msc` and `taskschd.msc` open. It shares files with `regedit/` and `firewall/` |
+| `services/` | `services.exe`, the service manager, the task scheduler and the event log. It also locks the session (`session.rs`) and has the drivers loaded (`drivers.rs`). What the programs ask it is in `usuario/kernel32/src/services.rs`, and what is said between them, in `comun/src/service.rs` |
+| `taskschd/`, `mstask/` | The objects with which programs make tasks, those of now and those of before Windows Vista |
+| `wevtapi/` | The event log, for the programs |
+| `lanman/` | `lanman.exe`, the shared folders: the client and the server of SMB, each one in its service |
 | `explorer/` | File window |
 | `player/` | Plays `.wav` files |
 | `msiexec/` | `.msi` installer |
@@ -136,8 +143,17 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `types`, `model`, `jobs` | Type libraries, text object model and job objects |
 | `registry`, `reg`, `regedit` | Registry, only inside windrost |
 | `windows-commands` | The Windows commands that are programs, called from `cmd`. Some write in the registry, so it is not compared with Windows |
+| `tab-key` | The Tab key in `cmd`, which completes the names of the files |
 | `saved-keys` | The guardian of the private keys: who can use them, its questions, answered with the keyboard, and what the other programs cannot touch |
 | `signed-messages` | Messages that are signed and encrypted, and certificates made by windrost |
+| `services`, `services-restart`, `services-window` | The services, also after restarting, and their window |
+| `drivers`, `drivers-restart` | A driver of Windows, `ejemplos/test_driver`: loading it, what a program asks of it and what it finds out about the kernel on its own |
+| `tasks`, `tasks-restart`, `tasks-window`, `old-tasks` | Scheduled tasks, with `schtasks`, with their objects, also those of `mstask.dll`, and with their window |
+| `event-log` | The event log, with `advapi32`, `wevtapi` and its commands |
+| `session` | Locking and unlocking the session, and who is told |
+| `permissions`, `permissions-restart` | The permissions of the files, with `icacls`, `takeown` and `advapi32` |
+| `object-permissions`, `key-permissions-window` | Those of the registry keys and of the tasks, and the window of `regedit` |
+| `network-folders` | Shared folders: the computer uses its own |
 | `firewall` | Rules of the firewall with `netsh` and with its window, only inside windrost |
 | `virtualbox-window`, `shared-clipboard`, `power-button` | What is done from the window of VirtualBox. The clipboard is one for the test, not yours |
 | `shared-folders` | The folders that VirtualBox shares, made for the test, as drives |

@@ -2,7 +2,7 @@
 //! the version and a few facts of the machine, without calling the kernel. Programs made with Go
 //! read the time only from there. Its layout is documented in `ntddk.h`.
 //!
-//! What mi-os does not know is left at zero: the time zone, which is in the registry, which
+//! What windrost does not know is left at zero: the time zone, which is in the registry, which
 //! instructions the processor has (`IsProcessorFeaturePresent` does say it), and the shortcut for
 //! `QueryPerformanceCounter`, which Windows also leaves turned off on some machines.
 

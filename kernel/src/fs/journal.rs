@@ -265,6 +265,11 @@ impl Journal {
         self.pending.len() >= MANY_SECTORS
     }
 
+    /// A few more small operations and there will be many.
+    pub fn is_filling(&self) -> bool {
+        self.pending.len() >= MANY_SECTORS / 2
+    }
+
     /// Saves all the changes at once. When it returns, they can no longer be lost.
     pub fn commit(&mut self) -> Result {
         debug_assert!(self.undo.is_none(), "se guarda algo a medias");

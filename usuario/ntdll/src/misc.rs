@@ -4,8 +4,10 @@
 use crate::path::from_pointer;
 use crate::rtl::RtlGetCurrentPeb;
 use crate::sync::CriticalSection;
-use crate::syscalls::{NtClose, NtOpenFile, NtQueryInformationFile};
-use comun::nt::{Context, FileBasicInformation, IoStatus, ObjectAttributes, Status, file};
+use crate::syscalls::{NtClose, NtDriverControl, NtOpenFile, NtQueryInformationFile};
+use comun::nt::{
+    Context, FileBasicInformation, IoStatus, ObjectAttributes, Status, UnicodeString, file,
+};
 use core::ptr;
 
 // --- The version ---
@@ -446,6 +448,17 @@ pub unsafe extern "system" fn RtlConvertDeviceFamilyInfoToString(
 pub extern "system" fn LdrResSearchResource() -> Status {
     const NOT_IMPLEMENTED: Status = Status(0xC000_0002);
     NOT_IMPLEMENTED
+}
+
+/// Loads the driver of a service, by the path of its key.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn NtLoadDriver(service: *const UnicodeString) -> Status {
+    NtDriverControl(comun::driver::control::LOAD, service as u64, 0, 0, 0)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn NtUnloadDriver(service: *const UnicodeString) -> Status {
+    NtDriverControl(comun::driver::control::UNLOAD, service as u64, 0, 0, 0)
 }
 
 /// Touches each page a function with many variables is going to use, in order, so that the stack

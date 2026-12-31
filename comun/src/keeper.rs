@@ -2,7 +2,7 @@
 //! someone needs them: the guardian of the private keys and of the authorities that the user trusts,
 //! which `crypt32.dll` talks to; the one that asks whether a program can have more rights, and the
 //! one that writes in the registry for those that cannot do it on their own, both for
-//! `kernel32.dll`.
+//! `kernel32.dll`. The last one opens services and scheduled tasks.
 
 /// What pipes that only the system can create start with. Windows has the same rule with
 /// `ProtectedPrefix`.
@@ -13,12 +13,17 @@ pub const PIPE: &str = r"protectedprefix\mi-os\keeper";
 pub const CONSENT: &str = r"protectedprefix\mi-os\consent";
 /// The one for writing in the part of the registry that belongs to the user.
 pub const REGISTRY: &str = r"protectedprefix\mi-os\registry";
+/// The one for the services and the scheduled tasks.
+pub const MANAGER: &str = r"protectedprefix\mi-os\services";
+/// Its place in the list.
+pub const MANAGER_INDEX: usize = 3;
 
 /// Each pipe, and the program that listens on it.
-pub const SERVICES: [(&str, &str); 3] = [
+pub const SERVICES: [(&str, &str); 4] = [
     (PIPE, r"C:\Windows\System32\keeper.exe"),
     (CONSENT, r"C:\Windows\System32\consent.exe"),
     (REGISTRY, r"C:\Windows\System32\regserver.exe"),
+    (MANAGER, r"C:\Windows\System32\services.exe"),
 ];
 
 /// Whoever has it is the only one that writes in the registry. Only those of a high level, or they
@@ -40,10 +45,11 @@ pub const FOLDER: &str = r"\windows\keeper";
 /// Where they are, and the files that they are made of: if someone else could change them, they
 /// would do what that one wanted.
 pub const SYSTEM: &str = r"\windows\system32";
-pub const FILES: [&str; 12] = [
+pub const FILES: [&str; 13] = [
     "keeper.exe",
     "consent.exe",
     "regserver.exe",
+    "services.exe",
     "ntdll.dll",
     "kernel32.dll",
     "msvcrt.dll",

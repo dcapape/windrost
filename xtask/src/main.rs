@@ -51,7 +51,8 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// The DLLs and the programs that only use them.
-const PACKAGES: [&str; 44] = [
+const PACKAGES: [&str; 45] = [
+    "test_driver",
     "ntdll",
     "kernel32",
     "msvcrt",
@@ -106,12 +107,16 @@ const SCP: &str = "scp";
 const ORDERS: &str = "ordenes";
 /// The one that knows the passwords of the wifi networks.
 const WIFI_SERVICE: &str = "wlansvc";
+/// The one that shares files with other computers.
+const SHARING: &str = "lanman";
 /// The rest of the Windows commands: those of files, text and system (`utiles.exe`), those of the
 /// network (`redes.exe`), `rundll32.exe`, `regsvr32.exe` and the guardian of the keys
 /// (`keeper.exe`) and the one that writes in the registry for the programs (`regserver.exe`).
 const TOOLS: &str = "utiles";
 /// The one that asks the user whether a program can have more rights.
 const CONTROL: &str = "uac";
+/// The one that opens the services and the scheduled tasks.
+const SERVICES: &str = "services";
 /// `curl.exe`, `tar.exe`, the `find.exe` of DOS and the Unix commands that are ours (`awk`, `gzip`
 /// or `less`).
 const OTHER_TOOLS: [&str; 4] = ["curl", "tar-mios", "ntfind", "unix"];
@@ -119,6 +124,8 @@ const OTHER_TOOLS: [&str; 4] = ["curl", "tar-mios", "ntfind", "unix"];
 const EDITOR: &str = "regedit";
 /// The rules of the firewall.
 const FIREWALL: &str = "firewall";
+/// The window of the services and the one of the tasks, which `services.msc` and `taskschd.msc` open.
+const CONSOLE: &str = "mmc";
 /// What keeps the apps up to date: its service and its window.
 const UPDATE: &str = "windrost-update";
 /// The folders window, which is with it.
@@ -131,6 +138,14 @@ const SAMPLE: &str = r"C:\Users\usuario\Music\Prueba de sonido.wav";
 const INSTALLER: &str = "msiexec";
 /// What `secur32.dll` loads to sign in with NTLM and Kerberos: a DLL, but with the standard library.
 const SIGN_IN: &str = "sspi_rs";
+/// The objects of the scheduled tasks, for the programs. With the standard library.
+const TASK_OBJECTS: &str = "taskschd";
+/// And those that they had before Windows Vista.
+const OLD_TASK_OBJECTS: &str = "mstask";
+/// The event log, for the programs. With the standard library.
+const EVENT_LOG: &str = "wevtapi";
+/// The service that is a DLL, for the tests.
+const DLL_SERVICE: &str = "dll_service";
 /// Media Foundation, and what decodes for it. Also with the standard library.
 const VIDEO: [&str; 2] = ["mfplat", "mfcodecs"];
 const WINDOWS_FOLDER: &str = r"C:\Windows";
@@ -146,7 +161,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 160] = [
+const PROGRAMS: [(&str, &str); 179] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -167,6 +182,9 @@ const PROGRAMS: [(&str, &str); 160] = [
     ("secur32.dll", SYSTEM),
     ("sspi_rs.dll", SYSTEM),
     ("mfplat.dll", SYSTEM),
+    ("taskschd.dll", SYSTEM),
+    ("mstask.dll", SYSTEM),
+    ("wevtapi.dll", SYSTEM),
     ("mfcodecs.dll", SYSTEM),
     ("shell32.dll", SYSTEM),
     ("version.dll", SYSTEM),
@@ -210,9 +228,11 @@ const PROGRAMS: [(&str, &str); 160] = [
     ("smss.exe", SYSTEM),
     ("netsh.exe", SYSTEM),
     ("wlansvc.exe", SYSTEM),
+    ("lanman.exe", SYSTEM),
     ("ipconfig.exe", SYSTEM),
     ("regedit.exe", WINDOWS_FOLDER),
     ("firewall.exe", SYSTEM),
+    ("mmc.exe", SYSTEM),
     ("windrost-update.exe", SYSTEM),
     ("explorer.exe", WINDOWS_FOLDER),
     ("player.exe", SYSTEM),
@@ -291,6 +311,17 @@ const PROGRAMS: [(&str, &str); 160] = [
     ("signed_messages.exe", TESTS),
     ("saved_keys.exe", TESTS),
     ("account_control.exe", TESTS),
+    ("file_permissions.exe", TESTS),
+    ("object_permissions.exe", TESTS),
+    ("tab_key.exe", TESTS),
+    ("dll_service.dll", TESTS),
+    ("test_driver.dll", TESTS),
+    ("drivers.exe", TESTS),
+    ("event_log.exe", TESTS),
+    ("scheduled_tasks.exe", TESTS),
+    ("session.exe", TESTS),
+    ("old_tasks.exe", TESTS),
+    ("service_control.exe", TESTS),
     ("network_settings.exe", TESTS),
     ("bluetooth.exe", TESTS),
     ("wifi.exe", TESTS),
@@ -302,11 +333,14 @@ const PROGRAMS: [(&str, &str); 160] = [
     ("regsvr32.exe", SYSTEM),
     ("keeper.exe", SYSTEM),
     ("regserver.exe", SYSTEM),
+    ("services.exe", SYSTEM),
+    ("svchost.exe", SYSTEM),
     ("consent.exe", SYSTEM),
     ("UserAccountControlSettings.exe", SYSTEM),
     ("curl.exe", SYSTEM),
     ("tar.exe", SYSTEM),
     ("windows_commands.exe", TESTS),
+    ("network_folders.exe", TESTS),
 ];
 /// Other names of `shutdown.exe`, which looks at which name it was called by.
 const POWER: &str = "shutdown.exe";
@@ -324,20 +358,27 @@ const ORDER_NAMES: [&str; 23] = [
 ];
 
 /// The commands of `utiles.exe` and those of `redes.exe`.
-const TOOL_NAMES: [&str; 14] = [
+const TOOL_NAMES: [&str; 21] = [
     "attrib",
     "certutil",
     "chcp",
     "choice",
     "clip",
+    "eventcreate",
     "fc",
     "findstr",
     "forfiles",
     "help",
+    "icacls",
+    "net",
     "robocopy",
+    "sc",
+    "schtasks",
     "setx",
     "systeminfo",
+    "takeown",
     "tree",
+    "wevtutil",
     "xcopy",
 ];
 const NETWORK_NAMES: [&str; 6] = ["arp", "netstat", "nslookup", "ping", "route", "tracert"];
@@ -681,7 +722,7 @@ fn sound_folder(folder: &Path, name: &str) -> PathBuf {
 const STRESS: [&str; 2] = ["bios-stress", "efi-stress"];
 
 /// Tests in which windrost restarts and then shuts itself down.
-const SHUTDOWN: [&str; 14] = [
+const SHUTDOWN: [&str; 18] = [
     OLD_DISK,
     "bios-shutdown",
     "efi-shutdown",
@@ -696,7 +737,15 @@ const SHUTDOWN: [&str; 14] = [
     SETTINGS_LANGUAGE,
     POWER_BUTTON,
     BLUETOOTH,
+    SERVICES_RESTART,
+    TASKS_RESTART,
+    PERMISSIONS_RESTART,
+    DRIVERS_RESTART,
 ];
+const DRIVERS_RESTART: &str = "drivers-restart";
+const PERMISSIONS_RESTART: &str = "permissions-restart";
+const TASKS_RESTART: &str = "tasks-restart";
+const SERVICES_RESTART: &str = "services-restart";
 const POWER_BUTTON: &str = "power-button";
 /// The machine shares a clipboard that is only for the test.
 const SHARED_CLIPBOARD: &str = "shared-clipboard";
@@ -1059,17 +1108,31 @@ fn build_programs() -> Result<Vec<Installed>> {
     // The default linker adds the startup of the C library.
     let with_startup = [dlltool, format!("-Clink-arg=-B{}", llvm_linker(&tools)?)];
     let ordinary = [
-        EXAMPLES, SCP, EXPLORER, PLAYER, INSTALLER, SIGN_IN, VIDEO[0], VIDEO[1],
+        EXAMPLES,
+        SCP,
+        EXPLORER,
+        PLAYER,
+        INSTALLER,
+        SIGN_IN,
+        TASK_OBJECTS,
+        OLD_TASK_OBJECTS,
+        EVENT_LOG,
+        DLL_SERVICE,
+        VIDEO[0],
+        VIDEO[1],
     ];
     build(&ordinary, &with_startup, "unwind")?.map_err(failed)?;
     let mut commands = vec![
         ORDERS,
         EDITOR,
         WIFI_SERVICE,
+        SHARING,
         FIREWALL,
+        CONSOLE,
         UPDATE,
         TOOLS,
         CONTROL,
+        SERVICES,
     ];
     commands.extend(OTHER_TOOLS);
     build(&commands, &[], "unwind")?.map_err(failed)?;
@@ -1139,7 +1202,14 @@ fn build_programs() -> Result<Vec<Installed>> {
         destination: SAMPLE.into(),
         data: sound::sample(),
     };
-    let programs = PROGRAMS.iter().map(install);
+    let console = |name: &str| {
+        Ok(Installed {
+            destination: format!("{SYSTEM}\\{name}"),
+            data: read(&root().join("usuario/mmc/src").join(name))?,
+        })
+    };
+    let consoles = ["services.msc", "taskschd.msc"].map(console);
+    let programs = PROGRAMS.iter().map(install).chain(consoles);
     let files = programs
         .chain(power)
         .chain(vulkan)
@@ -1523,9 +1593,9 @@ fn as_gestor(id: &str, title: &str, record: String) -> Result<[Installed; 3]> {
     ])
 }
 
-/// What the Start menu shows of the programs that come with windrost, besides the media player, the
-/// web browser and the file manager. The names are those that the desktop gives them, so that they do not appear twice.
-const START_PROGRAMS: [(&str, &str); 9] = [
+/// What the Start menu shows of the programs that come with windrost, besides the media player and the
+/// web browser. The names are those that the desktop gives them, so that they do not appear twice.
+const START_PROGRAMS: [(&str, &str); 11] = [
     ("Archivos", r"C:\Windows\explorer.exe"),
     ("Terminal", r"C:\Windows\System32\consola.exe"),
     ("Bloc de notas", r"C:\Windows\System32\notepad.exe"),
@@ -1536,6 +1606,8 @@ const START_PROGRAMS: [(&str, &str); 9] = [
     ),
     ("Editor del registro", r"C:\Windows\regedit.exe"),
     ("Firewall", r"C:\Windows\System32\firewall.exe"),
+    ("Servicios", r"C:\Windows\System32\mmc.exe"),
+    ("Programador de tareas", r"C:\Windows\System32\taskschd.msc"),
     (
         "Windrost Update",
         r"C:\Windows\System32\windrost-update.exe",
@@ -2026,7 +2098,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 143] = [
+const SCENARIOS: [Scenario; 160] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -2378,6 +2450,14 @@ const SCENARIOS: [Scenario; 143] = [
             "otra carpeta: 0",
             "quitar con el paquete: 0",
             r#"["accion.txt"]"#,
+            "con servicio: 0",
+            r#"servicio Some(0) Some("STATE              : 4  RUNNING")"#,
+            r#"Some("Servicio de Prueba") Some("Lo pone un paquete")"#,
+            "encima: 0",
+            r#"servicio Some(0) Some("STATE              : 4  RUNNING")"#,
+            "quitar el del servicio: 0",
+            "servicio Some(1060) None",
+            "queda su programa: false",
             PROGRAMS_DONE,
         ],
     },
@@ -2990,6 +3070,15 @@ const SCENARIOS: [Scenario; 143] = [
             ("question 9 on", "<esperar 2500><izquierda><intro>"),
         ],
         expected: &["lines, 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "tab-key",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\tab_key.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["tab key: 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
         name: "extras",
@@ -4482,6 +4571,186 @@ const SCENARIOS: [Scenario; 143] = [
             "opening it for the user: ok",
             PROGRAMS_DONE,
             "account control: 0 wrong",
+        ],
+    },
+    Scenario {
+        name: "services",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\service_control.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["services: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "network-folders",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\network_folders.exe",
+        disk: true,
+        network: true,
+        keys: &[],
+        expected: &["network folders: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "drivers",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\drivers.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["drivers: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: DRIVERS_RESTART,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\drivers.exe restart",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "Reiniciando.",
+            "it is loaded on its own: ok",
+            "drivers: 0 wrong",
+            "Apagando.",
+        ],
+    },
+    Scenario {
+        name: "services-window",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\service_control.exe window",
+        disk: true,
+        network: false,
+        // It starts one of them and, in its properties, disables it.
+        keys: &[(
+            "services window: open",
+            "<esperar 1000><inicio><abajo><foto servicios><alt+c>i<esperar 3000><foto servicios-iniciado><intro><esperar 1000><foto servicios-propiedades><alt+t><fin><intro><esperar 3000><alt+f4>",
+        )],
+        expected: &["services window: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: SERVICES_RESTART,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\service_control.exe restart",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "Reiniciando.",
+            "it runs on its own: ok",
+            "it was told of the end: ok",
+            "services: 0 wrong",
+            "Apagando.",
+        ],
+    },
+    Scenario {
+        name: "event-log",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\event_log.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["event log: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "tasks",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\scheduled_tasks.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["tasks: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "old-tasks",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\old_tasks.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["old tasks: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "session",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\session.exe",
+        disk: true,
+        network: false,
+        keys: &[(
+            "session: locked",
+            "<esperar 3000><foto session-locked><intro>",
+        )],
+        expected: &["session: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "tasks-window",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\scheduled_tasks.exe window",
+        disk: true,
+        network: false,
+        // It runs one of them, disables it, creates another one, gives it another trigger, and
+        // creates a folder.
+        keys: &[(
+            "tasks window: open",
+            "<esperar 2000><inicio><esperar 1000><alt+c>e<esperar 4000><foto tareas><alt+c>d<esperar 2000><alt+a>c<esperar 2000>made<tab><tab><abajo><tab><tab><tab>cmd<foto tareas-crear><intro><esperar 3000><foto tareas-creada><intro><esperar 3000><foto tareas-propiedades><mayús+tab><esperar 1000><derecha><esperar 1000><alt+n><esperar 2000><abajo><abajo><abajo><abajo><esperar 1000><foto tareas-evento><abajo><abajo><abajo><abajo><abajo><abajo><esperar 1000><intro><esperar 2000><foto tareas-desencadenadores><tab><tab><tab><intro><esperar 3000><alt+a>n<esperar 2000>folder<intro><esperar 3000><foto tareas-carpeta><alt+f4>",
+        )],
+        expected: &["tasks window: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: TASKS_RESTART,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\scheduled_tasks.exe restart",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "Reiniciando.",
+            "it runs on turning on: ok",
+            "tasks: 0 wrong",
+            "Apagando.",
+        ],
+    },
+    Scenario {
+        name: "permissions",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\file_permissions.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["permissions: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "object-permissions",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\object_permissions.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["object permissions: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "key-permissions-window",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\object_permissions.exe window",
+        disk: true,
+        network: false,
+        keys: &[(
+            "editor open",
+            "<esperar 5000><alt+d>HKLM/SOFTWARE/mi-os-permissions/window<intro><esperar 2000><alt+e>p<esperar 2000><foto permisos-clave><alt+g>Everyone<alt+t><tab><tab><intro><alt+g>Users<tab><abajo><tab><tab> <tab><tab><tab> <tab> <tab><tab> <tab><tab><tab> <foto permisos-entrada><tab><tab><tab><intro><esperar 1000><alt+h><esperar 1000><foto permisos-propios><mayús+tab><mayús+tab><mayús+tab><mayús+tab><mayús+tab><ctrl+a>system<intro><alt+f4>",
+        )],
+        expected: &["key permissions window: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: PERMISSIONS_RESTART,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\file_permissions.exe restart",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "Reiniciando.",
+            "kept, level: ok",
+            "permissions: 0 wrong",
+            "Apagando.",
         ],
     },
     Scenario {

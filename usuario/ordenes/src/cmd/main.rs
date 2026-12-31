@@ -11,6 +11,7 @@
 mod arithmetic;
 mod assoc;
 mod batch;
+mod complete;
 mod expand;
 mod inside;
 mod launch;
@@ -19,6 +20,7 @@ mod loops;
 mod parse;
 
 use batch::{Batch, INTERRUPTED};
+use complete::Typed;
 use expand::{Values, letters};
 use launch::{Child, Redirected};
 use ordenes::pages;
@@ -53,7 +55,7 @@ pub struct Shell {
     /// The letters of the running `for`.
     letters: Vec<(char, String)>,
     /// The folders of `pushd`.
-    folders: Vec<PathBuf>,
+    folders: Vec<inside::Pushed>,
     /// That the rest of the line is not to be run: it has jumped to another part of the batch file,
     /// or has left it.
     stopping: bool,
@@ -371,8 +373,17 @@ impl Shell {
             put(&format!("{space}{}", inside::prompt()));
             let mut text = String::new();
             loop {
-                let Some(line) = ordenes::read_line() else {
-                    return self.values.error_level;
+                let typed = match echoes {
+                    true => ordenes::read_line().map_or(Typed::End, Typed::Line),
+                    false => complete::read_line(),
+                };
+                let line = match typed {
+                    Typed::Line(line) => line,
+                    Typed::Interrupted => {
+                        text.clear();
+                        break;
+                    }
+                    Typed::End => return self.values.error_level,
                 };
                 if echoes && self.echo {
                     put(&format!("{line}\r\n"));
@@ -411,7 +422,7 @@ fn explain(error: &Error) {
     }
 }
 
-/// Searches for a program, a batch file or a shortcut.
+/// Searches for a program, a batch file, a shortcut or a console such as `services.msc`.
 fn locate(name: &str) -> Result<PathBuf, CannotOpen> {
     let path = launch::find(name).ok_or_else(|| {
         let text = format!(
@@ -439,7 +450,7 @@ fn is_batch(path: &Path) -> bool {
 }
 
 fn is_program(path: &Path) -> bool {
-    is_batch(path) || has_extension(path, &["exe", "com", "lnk"])
+    is_batch(path) || has_extension(path, &["exe", "com", "lnk", "msc"])
 }
 
 /// Opens a shortcut, a document or an address.
@@ -453,7 +464,7 @@ fn open_with_its_program(
 
 fn spawn(path: &Path, name: &str, rest: &str, folder: Option<&str>) -> Result<Child, CannotOpen> {
     const ELEVATION_REQUIRED: i32 = 740;
-    if has_extension(path, &["lnk"]) {
+    if has_extension(path, &["lnk", "msc"]) {
         return open_with_its_program(path, rest, folder);
     }
     // Windows always puts a space after the name, even if there is already another.

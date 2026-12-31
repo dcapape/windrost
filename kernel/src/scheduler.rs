@@ -101,6 +101,12 @@ struct Thread {
     stack: Option<KernelStack>,
     /// `None` in kernel threads.
     user: Option<UserState>,
+    /// Its x87, SSE and AVX registers, if they are used: all but the kernel's own code does.
+    fpu: Option<Box<FpuState>>,
+    /// The priority that a driver has raised it to (`cpu::irql`), if it has.
+    irql: u8,
+    /// What the drivers know it by.
+    object: u64,
     /// CPU time spent, if it belongs to the kernel. That of the others is in `UserThread`.
     time: i64,
     /// Times it has started running.
@@ -113,7 +119,6 @@ struct Thread {
 
 struct UserState {
     thread: Arc<UserThread>,
-    fpu: Box<FpuState>,
 }
 
 /// Which registers a user thread starts with.
@@ -518,6 +523,9 @@ impl Thread {
             frame: ptr::null_mut(),
             stack: None,
             user: None,
+            fpu: None,
+            irql: 0,
+            object: 0,
             time: 0,
             switches: 0,
             position: 0,
@@ -657,12 +665,11 @@ pub fn spawn_user(
         },
         false => State::Ready,
     };
-    let user = Some(UserState {
-        thread,
-        fpu: Box::new(FpuState::new()),
-    });
+    let object = Arc::as_ptr(&thread) as u64;
     let thread = Thread {
-        user,
+        user: Some(UserState { thread }),
+        fpu: Some(Box::new(FpuState::new())),
+        object,
         ..Thread::new("programa", NORMAL, state, u64::MAX)
     };
     start(thread, registers, stack);
@@ -674,6 +681,9 @@ fn start(mut thread: Thread, registers: TrapFrame, stack: KernelStack) -> Thread
     let frame = (stack.top() - 256) as *mut TrapFrame;
     // SAFETY: it is the upper part of a newly mapped stack that nobody uses.
     unsafe { frame.write(registers) };
+    if thread.object == 0 {
+        thread.object = stack.top();
+    }
     (thread.frame, thread.stack) = (frame, Some(stack));
     let ready = matches!(thread.state, State::Ready);
     let (id, preempt) = {
@@ -845,12 +855,25 @@ pub fn tick() {
         apic::note_tick(next);
         TICKS.store(next, Ordering::Release);
         shared_page::update();
+        crate::driver::tick(next);
     }
 }
 
 /// Saves the interrupted thread and returns the frame of the one that must continue. It is only
 /// called from an interrupt, and `arrived` has to be called when the interrupt ends.
 pub fn switch(frame: *mut TrapFrame) -> *mut TrapFrame {
+    if cpu::irql() >= cpu::DISPATCH_LEVEL {
+        // A driver does not let it be switched. The timer comes again as soon as it does.
+        let mut scheduler = SCHEDULER.lock();
+        let state = scheduler.current().state;
+        drop(scheduler);
+        assert!(
+            matches!(state, State::Running),
+            "un controlador espera con el IRQL en {} (IRQL_NOT_LESS_OR_EQUAL)",
+            cpu::irql()
+        );
+        return frame;
+    }
     let now = ticks();
     let mut guard = SCHEDULER.lock();
     let scheduler = &mut *guard;
@@ -864,9 +887,10 @@ pub fn switch(frame: *mut TrapFrame) -> *mut TrapFrame {
     current.frame = frame;
     current.running = false;
     current.position = position;
-    if let Some(user) = &mut current.user {
-        user.fpu.save();
+    if let Some(fpu) = &mut current.fpu {
+        fpu.save();
     }
+    current.irql = cpu::irql();
     if matches!(current.state, State::Running) {
         scheduler.set_ready(before);
     }
@@ -938,9 +962,14 @@ pub fn switch(frame: *mut TrapFrame) -> *mut TrapFrame {
             *frame = kernel_frame(process::exit_thread as *const () as u64, stack);
         }
     }
+    if let Some(fpu) = &thread.fpu {
+        fpu.restore();
+    }
+    if thread.irql != cpu::irql() {
+        cpu::set_irql(thread.irql);
+    }
     let root = match &thread.user {
         Some(user) => {
-            user.fpu.restore();
             cpu::set_user_gs(user.thread.teb);
             user.thread.process.root
         }
@@ -952,6 +981,7 @@ pub fn switch(frame: *mut TrapFrame) -> *mut TrapFrame {
         let processor = processor::current();
         processor.set_root(root);
         processor.set_thread_name(thread.name);
+        processor.set_thread_object(thread.object);
         if let Some(stack) = &thread.stack {
             processor.set_kernel_stack(stack.top());
         }
@@ -1080,7 +1110,7 @@ pub fn context(target: &UserThread) -> Result<Option<(Context, FpuState)>, Statu
     let (Some(thread), false) = (thread, target.has_exited()) else {
         return Err(Status::THREAD_IS_TERMINATING);
     };
-    let (Some(user), Some(stack), false) = (&thread.user, &thread.stack, thread.running) else {
+    let (Some(fpu), Some(stack), false) = (&thread.fpu, &thread.stack, thread.running) else {
         return Ok(None);
     };
     let frame = match thread.is_outside_kernel() {
@@ -1089,8 +1119,8 @@ pub fn context(target: &UserThread) -> Result<Option<(Context, FpuState)>, Statu
         false => (stack.top() - size_of::<TrapFrame>() as u64) as *mut TrapFrame,
     };
     // SAFETY: it is stopped, so nobody changes its stack.
-    let context = exception::context(unsafe { &*frame }, &user.fpu);
-    Ok(Some((context, user.fpu.as_ref().clone())))
+    let context = exception::context(unsafe { &*frame }, fpu);
+    Ok(Some((context, fpu.as_ref().clone())))
 }
 
 /// Whether the thread is blocked waiting for something with that key.
@@ -1205,6 +1235,71 @@ pub fn threads() -> Vec<SystemThreadInformation> {
         }
     };
     alive.map(describe).collect()
+}
+
+/// Does something that uses the x87, SSE and AVX registers, which is what the code of the drivers
+/// does. Those of the program, if there is one, stay as they were.
+pub fn with_float<T>(action: impl FnOnce() -> T) -> T {
+    let new = Box::new(FpuState::new());
+    let is_first = {
+        let mut scheduler = SCHEDULER.lock();
+        let thread = scheduler.current();
+        let is_first = thread.fpu.is_none();
+        if is_first {
+            thread.fpu = Some(new.clone());
+        }
+        is_first
+    };
+    let before = (!is_first).then(|| Box::new(FpuState::current()));
+    new.restore();
+    let result = action();
+    match before {
+        Some(before) => before.restore(),
+        None => {
+            // It is freed without the lock.
+            let own = SCHEDULER.lock().current().fpu.take();
+            drop(own);
+        }
+    }
+    result
+}
+
+/// Whether what is being executed has a thread that can wait.
+pub fn can_wait() -> bool {
+    cpu::interrupts_enabled() && cpu::irql() < cpu::DISPATCH_LEVEL
+}
+
+/// The one that the drivers know the current thread by.
+pub fn current_object() -> u64 {
+    SCHEDULER.lock().current().object
+}
+
+/// Changes it, for the threads that they create.
+pub fn set_current_object(object: u64) {
+    let mut scheduler = SCHEDULER.lock();
+    scheduler.current().object = object;
+    // With the lock there is no way to change processor.
+    processor::current().set_thread_object(object);
+}
+
+/// Priority of the thread that the drivers know by that, and it changes if it is one of those that
+/// are not of a program.
+pub fn priority_of(object: u64, new: Option<u8>) -> Option<u8> {
+    let mut scheduler = SCHEDULER.lock();
+    let mut threads = scheduler.threads.iter_mut().flatten();
+    let thread = threads.find(|thread| thread.object == object)?;
+    let before = thread.priority;
+    if let Some(new) = new.filter(|_| thread.user.is_none()) {
+        thread.priority = new.clamp(IDLE + 1, HIGHEST);
+    }
+    Some(before)
+}
+
+/// The top and the bottom of the current stack.
+pub fn current_stack() -> Option<(u64, u64)> {
+    let mut scheduler = SCHEDULER.lock();
+    let stack = scheduler.current().stack.as_ref()?;
+    Some((stack.bottom(), stack.top()))
 }
 
 /// The current thread, if it is a user one.

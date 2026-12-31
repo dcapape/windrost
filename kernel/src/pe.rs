@@ -145,6 +145,7 @@ fn require(condition: bool) -> Result {
 impl Image {
     /// Prepares an executable on disk. If someone is already using it, it is the same one.
     pub fn open(file: &OpenFile) -> Result<Arc<Self>> {
+        file.check_run()?;
         let path = file.full_path()?;
         let name = path.to_uppercase();
         let mut images = IMAGES.lock();
@@ -156,7 +157,7 @@ impl Image {
         let size = file.entry()?.size as usize;
         let own = match file.can_leave() {
             true => None,
-            false => fs::open(&alloc::format!(r"\??\{path}"), &OpenOptions::read_only()).ok(),
+            false => fs::open(&alloc::format!(r"\??\{path}"), &OpenOptions::to_run()).ok(),
         };
         let Some((own, _)) = own else {
             // Someone can write to it, here or in the computer: what it has now must be kept.
