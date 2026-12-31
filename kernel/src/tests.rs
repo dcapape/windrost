@@ -119,6 +119,12 @@ const DISK: [Test; 12] = [
 ];
 
 fn run_all(tests: &[Test]) {
+    // The network is configured in the background, and what it learns stays in the heap: the tests
+    // that measure the memory would count it as lost. If nobody answers, nothing more arrives.
+    const PATIENCE_MS: u64 = 15_000;
+    if !crate::net::wait_until_configured(scheduler::deadline(PATIENCE_MS)) {
+        println!("Red: sigue sin configurar");
+    }
     for (name, test) in tests {
         let start = scheduler::ticks();
         test();

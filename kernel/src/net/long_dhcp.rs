@@ -155,6 +155,14 @@ impl LongDhcp {
         }
     }
 
+    /// Whether something is still being asked for.
+    pub fn is_asking(&self) -> bool {
+        matches!(
+            self.state,
+            State::Searching | State::Requesting(_) | State::Asking
+        )
+    }
+
     /// Starts another conversation.
     fn turn(&mut self, state: State) {
         self.state = state;
