@@ -1833,7 +1833,7 @@ impl Call<'_> {
     fn wake_by_address(&self) -> Result<Status> {
         let key = self.address_key(self.arg(0)?);
         match self.arg(1)? {
-            0 => scheduler::wake_one(key),
+            0 => _ = scheduler::wake_one(key),
             _ => scheduler::wake(key),
         }
         Ok(Status::SUCCESS)
