@@ -78,6 +78,7 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | `aclui/` | The page with the permissions of what each program keeps, with the dialogs of `regedit/` |
 | `taskschd/`, `mstask/` | The objects with which programs make tasks, those of now and those of before Windows Vista |
 | `wevtapi/` | The event log, for the programs |
+| `tdh/` | What the events of the traces have inside. The classes of the kernel are in `comun/src/mof.rs` |
 | `lanman/` | `lanman.exe`, the shared folders: the client and the server of SMB, each one in its service |
 | `update/` | `windrost-update.exe`, Windrost Update: its service, `wuauserv`, which `services.exe` creates the first time (`store.rs`), and its window |
 | `fontview/` | Font viewer. It draws the samples itself, from the outlines of each file (`font.rs`), and shares `native.rs` with `regedit/` and `folder.rs`, which knows what there is in `C:\Windows\Fonts`, with `gdi32/`, `dwrite/` and `gdiplus/` |
@@ -157,6 +158,7 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `property-pages` | The pages that other programs add to the properties, the DLLs with COM classes that they install, and `aclui.dll` |
 | `tasks`, `tasks-restart`, `tasks-window`, `old-tasks` | Scheduled tasks, with `schtasks`, with their objects, also those of `mstask.dll`, and with their window |
 | `event-log` | The event log, with `advapi32`, `wevtapi` and its commands |
+| `event-schemas` | What the events of the traces have inside, with `tdh` |
 | `session` | Locking and unlocking the session, and who is told |
 | `permissions`, `permissions-restart` | The permissions of the files, with `icacls`, `takeown` and `advapi32` |
 | `file-permissions-window` | The pages "Seguridad" and "Acceso efectivo" of the properties of a file, those of several at once, and the dialog that changes them |
@@ -295,10 +297,13 @@ and 11. It only talks to windrost through Windows functions and three of `kernel
 not have: `MiosVersion`, which it also uses to know where it is, `MiosSetUserLocale`, which chooses
 the language of the formats, and `MiosSetUserLanguages`, which chooses those of the programs. The list
 of all the keyboard layouts comes from `MiosListKeyboards`, in `user32.dll`. The taskbar and Internet time have no
-functions in Windows: the window writes registry values, which RustShell and `w32tm` read. They are the
-same as in Windows for the clock, the alignment, the grouping of windows and Internet time. The rest of
-the taskbar is in `HKCU\Software\RustShell\Taskbar`; `src/options.rs`, in RustShell, says what each
-number means.
+functions in Windows: the window writes registry values, which RustShell and `w32tm` read. What Windows
+also has is under its names and with its numbers: the clock, the position, the size, the alignment, the
+search, the grouping of windows and the small icons of the taskbar, the size of the icons of the desktop,
+the slideshow and Internet time. Only what Windows does not have, such as which icons the notification
+area shows, is in `HKCU\Software\RustShell`. RustShell looks first at the value of Windows, then at the
+one that it used to keep there and last at its own file; `src/options.rs`, `src/shown.rs` and
+`src/background.rs` say what each number means.
 The network is changed on both with `netsh` and `ipconfig`, and the proxy with `wininet.dll`. To change
 the window, push the change there, update its commit in `components.txt` and run
 `cargo xtask components prepare`.

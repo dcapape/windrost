@@ -12,6 +12,7 @@ extern crate alloc;
 
 #[macro_use]
 mod bridge;
+mod alpc;
 mod atoms;
 mod bitmap;
 mod clock;
@@ -20,6 +21,7 @@ mod debug;
 mod debugger;
 mod exception;
 mod extended;
+mod extended_memory;
 mod extra;
 mod file;
 mod firmware;
@@ -39,6 +41,7 @@ mod names;
 mod namespace;
 mod narrow;
 mod nls;
+mod notification;
 mod objects;
 mod parse;
 mod path;
@@ -142,8 +145,13 @@ zw! {
     "AddAtom" "AdjustGroupsToken" "AdjustPrivilegesToken" "AlertMultipleThreadByThreadId"
     "AlertResumeThread" "AlertThread" "AlertThreadByThreadId" "AllocateLocallyUniqueId"
     "AllocateReserveObject" "AllocateUuids" "AllocateVirtualMemory" "AllocateVirtualMemoryEx"
-    "AlpcAcceptConnectPort" "AlpcConnectPort" "AlpcCreatePort" "AlpcDisconnectPort"
-    "AlpcImpersonateClientOfPort" "AlpcQueryInformation" "AlpcSendWaitReceivePort"
+    "AlpcAcceptConnectPort" "AlpcCancelMessage" "AlpcConnectPort" "AlpcConnectPortEx"
+    "AlpcCreatePort" "AlpcCreatePortSection" "AlpcCreateResourceReserve" "AlpcCreateSectionView"
+    "AlpcCreateSecurityContext" "AlpcDeletePortSection" "AlpcDeleteResourceReserve"
+    "AlpcDeleteSectionView" "AlpcDeleteSecurityContext" "AlpcDisconnectPort"
+    "AlpcImpersonateClientContainerOfPort" "AlpcImpersonateClientOfPort" "AlpcOpenSenderProcess"
+    "AlpcOpenSenderThread" "AlpcQueryInformation" "AlpcQueryInformationMessage"
+    "AlpcRevokeSecurityContext" "AlpcSendWaitReceivePort" "AlpcSetInformation"
     "ApphelpCacheControl" "AreMappedFilesTheSame" "AssignProcessToJobObject"
     "AssociateWaitCompletionPacket" "CallbackReturn" "CancelIoFile" "CancelIoFileEx" "CancelSynchronousIoFile"
     "CancelTimer" "CancelWaitCompletionPacket" "ClearEvent" "Close" "CloseObjectAuditAlarm"
@@ -191,7 +199,10 @@ zw! {
     "QuerySystemEnvironmentValue" "QuerySystemEnvironmentValueEx" "SetSystemEnvironmentValueEx"
     "EnumerateSystemEnvironmentValuesEx" "QuerySystemInformation"
     "QuerySystemInformationEx" "QuerySystemTime" "QueryTimer" "QueryTimerResolution" "QueryValueKey"
-    "QueryVirtualMemory" "QueryVolumeInformationFile" "QueryWnfStateData" "QueueApcThread"
+    "QueryVirtualMemory" "QueryVolumeInformationFile" "CreateWnfStateName"
+    "DeleteWnfStateName" "DeleteWnfStateData" "QueryWnfStateData" "QueryWnfStateNameInformation"
+    "SubscribeWnfStateChange" "UnsubscribeWnfStateChange" "GetCompleteWnfStateSubscription"
+    "SetWnfProcessNotificationEvent" "QueueApcThread"
     "QueueApcThreadEx" "QueueApcThreadEx2" "RaiseException" "RaiseHardError" "ReadFile"
     "ReadFileScatter" "ReadOnlyEnlistment" "ReadRequestData" "ReadVirtualMemory" "RecoverEnlistment"
     "RecoverResourceManager" "RecoverTransactionManager" "RegisterProtocolAddressInformation"

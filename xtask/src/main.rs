@@ -155,6 +155,8 @@ const PROTECTED: &str = "sfc";
 const PERMISSIONS_PAGE: &str = "aclui";
 /// The event log, for the programs. With the standard library.
 const EVENT_LOG: &str = "wevtapi";
+/// What the events of the traces have inside. With the standard library.
+const TRACE_SCHEMAS: &str = "tdh";
 /// The service that is a DLL, for the tests.
 const DLL_SERVICE: &str = "dll_service";
 /// The program that adds a page to the properties, for the tests.
@@ -174,7 +176,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 191] = [
+const PROGRAMS: [(&str, &str); 193] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -200,6 +202,7 @@ const PROGRAMS: [(&str, &str); 191] = [
     ("sfc.dll", SYSTEM),
     ("aclui.dll", SYSTEM),
     ("wevtapi.dll", SYSTEM),
+    ("tdh.dll", SYSTEM),
     ("mfcodecs.dll", SYSTEM),
     ("shell32.dll", SYSTEM),
     ("version.dll", SYSTEM),
@@ -343,6 +346,7 @@ const PROGRAMS: [(&str, &str); 191] = [
     ("test_driver.dll", TESTS),
     ("drivers.exe", TESTS),
     ("event_log.exe", TESTS),
+    ("event_schemas.exe", TESTS),
     ("scheduled_tasks.exe", TESTS),
     ("session.exe", TESTS),
     ("old_tasks.exe", TESTS),
@@ -1155,6 +1159,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         PROTECTED,
         PERMISSIONS_PAGE,
         EVENT_LOG,
+        TRACE_SCHEMAS,
         DLL_SERVICE,
         PAGE_HANDLER,
         SHARING,
@@ -2198,7 +2203,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 170] = [
+const SCENARIOS: [Scenario; 171] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -4874,6 +4879,15 @@ const SCENARIOS: [Scenario; 170] = [
         expected: &["events window: 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
+        name: "event-schemas",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\event_schemas.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["event schemas: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
         name: "tasks",
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\scheduled_tasks.exe",
@@ -5485,7 +5499,7 @@ const SCENARIOS: [Scenario; 170] = [
         ],
         expected: &[
             "antes: - - - - - - - - - - -",
-            "de antes: 1 1 0 3 0 1 0 1 0 1 1 true",
+            "de antes: 1 1 0 2 0 2 0 1 0 1 1 true",
             "se ve: Arriba, En el centro, Normal, Cuadro de búsqueda, Siempre, sin etiquetas, Cuando se llene la barra | [false, true, false, true, true]",
             "izquierda: true",
             "al principio: true true",
@@ -5497,8 +5511,8 @@ const SCENARIOS: [Scenario; 170] = [
             "sin red: true",
             "escondida: true",
             "se ve: Abajo, A la izquierda, Pequeño, Oculta, Nunca, Siempre | [true, false, true, false, false]",
-            "queda: 0 0 1 0 2 0 1 0 1 0 0",
-            "otra vez: 0 0 1 0 2 0 1 0 1 0 0 true",
+            "queda: 3 0 1 0 2 0 1 0 1 0 0",
+            "otra vez: 3 0 1 0 2 0 1 0 1 0 0 true",
             "desde el menú: true",
             PROGRAMS_DONE,
         ],

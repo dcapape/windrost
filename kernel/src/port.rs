@@ -221,7 +221,7 @@ impl Port {
 }
 
 /// A port and the key with which a file notifies.
-type Target = (Arc<Port>, u64);
+pub type Target = (Arc<Port>, u64);
 
 /// The port of a file or of a pipe end, if it has one.
 pub struct Link {

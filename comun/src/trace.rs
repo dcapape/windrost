@@ -1,6 +1,5 @@
-//! Traces (ETW): what `kernel32` and the kernel say to each other, and how they are kept in a file.
-//!
-//! The format of the files of Windows is not described anywhere, so this one is of our own.
+//! Traces (ETW): what `kernel32` and the kernel say to each other. How they are kept in a file is in
+//! `etl`.
 
 pub type Guid = [u8; 16];
 
@@ -24,7 +23,7 @@ pub mod operation {
     /// The same, for a session.
     pub const WRITE_TO: u32 = 8;
     /// Where the handle goes, the name of the session and its length, and where the
-    /// `FileHeader` goes.
+    /// `etl::Live` goes.
     pub const OPEN_READER: u32 = 9;
     /// A reader, and where a block goes and how much fits.
     pub const READ: u32 = 10;
@@ -63,14 +62,67 @@ pub mod mode {
     pub const BUFFERING: u32 = 0x400;
     pub const PRIVATE: u32 = 0x800;
     pub const USE_KBYTES: u32 = 0x2000;
+    pub const GLOBAL_SEQUENCE: u32 = 0x4000;
+    pub const LOCAL_SEQUENCE: u32 = 0x8000;
     pub const PRIVATE_IN_PROCESS: u32 = 0x2_0000;
     pub const SYSTEM_LOGGER: u32 = 0x200_0000;
+    pub const COMPRESSED: u32 = 0x400_0000;
+    pub const NO_PER_PROCESSOR: u32 = 0x1000_0000;
+}
+
+/// The only one that can be called like that, and its identifier: `SystemTraceControlGuid`,
+/// 9e814aad-3204-11d2-9a82-006008a86939.
+pub const KERNEL_LOGGER: &str = "NT Kernel Logger";
+pub const SYSTEM_CONTROL: Guid = [
+    0xAD, 0x4A, 0x81, 0x9E, 0x04, 0x32, 0xD2, 0x11, 0x9A, 0x82, 0x00, 0x60, 0x08, 0xA8, 0x69, 0x39,
+];
+
+/// `EnableFlags`: what is wanted of what the kernel does.
+pub mod source {
+    pub const PROCESS: u32 = 0x1;
+    pub const THREAD: u32 = 0x2;
+    pub const IMAGE_LOAD: u32 = 0x4;
+    pub const SWITCH: u32 = 0x10;
+    pub const SYSTEM_CALL: u32 = 0x80;
+    pub const DISK_IO: u32 = 0x100;
+    pub const DISK_FILE_IO: u32 = 0x200;
+    pub const DISK_IO_INIT: u32 = 0x400;
+    pub const DISPATCHER: u32 = 0x800;
+    pub const PAGE_FAULTS: u32 = 0x1000;
+    pub const VIRTUAL_ALLOC: u32 = 0x4000;
+    pub const NETWORK: u32 = 0x1_0000;
+    pub const ALPC: u32 = 0x10_0000;
+    pub const PROFILE: u32 = 0x100_0000;
+    pub const FILE_IO: u32 = 0x200_0000;
+    pub const FILE_IO_INIT: u32 = 0x400_0000;
+    /// It is not one: the configuration of the machine is not wanted.
+    pub const NO_CONFIG: u32 = 0x1000_0000;
+    /// Those that there are.
+    pub const ALL: u32 = PROCESS
+        | THREAD
+        | IMAGE_LOAD
+        | SWITCH
+        | SYSTEM_CALL
+        | DISK_IO
+        | DISK_FILE_IO
+        | DISK_IO_INIT
+        | DISPATCHER
+        | PAGE_FAULTS
+        | VIRTUAL_ALLOC
+        | NETWORK
+        | ALPC
+        | PROFILE
+        | FILE_IO
+        | FILE_IO_INIT
+        | NO_CONFIG;
 }
 
 /// `ClientContext`: with what the events are dated.
 pub mod clock {
     pub const COUNTER: u32 = 1;
     pub const SYSTEM_TIME: u32 = 2;
+    /// The cycles of the processor.
+    pub const CYCLES: u32 = 3;
 }
 
 /// `EnableProperty`: what is added to the events.
@@ -96,6 +148,7 @@ pub mod header_flag {
     pub const EXTENDED: u16 = 1;
     pub const STRING_ONLY: u16 = 4;
     pub const MESSAGE: u16 = 8;
+    pub const IS_32_BIT: u16 = 0x20;
     pub const IS_64_BIT: u16 = 0x40;
     pub const CLASSIC: u16 = 0x100;
 }
@@ -135,6 +188,8 @@ pub struct Settings {
     pub lost_real_time: u32,
     pub unused: u32,
     pub started: i64,
+    /// Where the time zone is (`etl::Zone`), or zero.
+    pub zone: u64,
 }
 
 pub const TEXT: usize = 1024;
@@ -231,68 +286,6 @@ pub struct Piece {
     pub kind: u32,
 }
 
-/// Of a file, or of a session that is read while it runs. The first block of a file has it, and
-/// then the name of the session and that of the file.
-#[derive(Clone, Copy, Default, Debug)]
-#[repr(C)]
-pub struct FileHeader {
-    pub magic: [u8; 8],
-    pub block_size: u32,
-    pub mode: u32,
-    pub guid: Guid,
-    pub started: i64,
-    pub ended: i64,
-    pub booted: i64,
-    /// What the counter said when it started.
-    pub counter: i64,
-    pub frequency: i64,
-    pub clock: u32,
-    pub processors: u32,
-    pub max_file: u32,
-    pub blocks: u32,
-    pub lost_events: u32,
-    pub lost_blocks: u32,
-    pub session: u32,
-    pub name_length: u32,
-    pub file_length: u32,
-    pub unused: u32,
-}
-
-pub const MAGIC: [u8; 8] = *b"WINDROST";
-
-/// Of each block of events.
-#[derive(Clone, Copy, Default, Debug)]
-#[repr(C)]
-pub struct BlockHeader {
-    /// How much of it is used, this included.
-    pub used: u32,
-    pub session: u32,
-    /// They grow. In a circular file, the first one can be anywhere.
-    pub number: u32,
-    pub lost_events: u32,
-}
-
-/// Before each event. Then come its header, the extra pieces, each one with its `ExtraHeader`, and
-/// the data. Everything starts at a multiple of 8.
-#[derive(Clone, Copy, Default, Debug)]
-#[repr(C)]
-pub struct Record {
-    /// All of it, with what is left up to a multiple of 8.
-    pub size: u32,
-    pub data_size: u32,
-    pub extras: u16,
-    pub processor: u16,
-    pub unused: u32,
-}
-
-#[derive(Clone, Copy, Default, Debug)]
-#[repr(C)]
-pub struct ExtraHeader {
-    pub kind: u16,
-    pub size: u16,
-    pub unused: u32,
-}
-
 /// Whether an event is one of those asked for.
 pub fn is_wanted(state: &State, level: u8, keyword: u64) -> bool {
     let is_level = level == 0 || state.level == 0 || u32::from(level) <= state.level;
@@ -310,8 +303,6 @@ mod tests {
     #[test]
     fn layouts() {
         assert_eq!(size_of::<EventHeader>(), 80);
-        assert_eq!(size_of::<Record>() % 8, 0);
-        assert_eq!(size_of::<BlockHeader>() % 8, 0);
     }
 
     #[test]

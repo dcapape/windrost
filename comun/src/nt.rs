@@ -157,6 +157,9 @@ pub mod syscall {
     pub const TRACE: u32 = 158;
     pub const FIRMWARE_VARIABLE: u32 = 159;
     pub const PROFILE: u32 = 160;
+    pub const QUEUE_SPECIAL_APC: u32 = 161;
+    /// What `notification::operation` says.
+    pub const NOTIFICATION: u32 = 162;
 
     // Bluetooth. On Windows, also requests to its driver.
     pub const CONTROL_BLUETOOTH: u32 = 99;
@@ -348,6 +351,7 @@ impl Status {
     pub const DRIVER_ENTRYPOINT_NOT_FOUND: Self = Self(0xC000_0263);
     pub const DRIVER_FAILED_PRIOR_UNLOAD: Self = Self(0xC000_038E);
     pub const NO_MORE_ENTRIES: Self = Self(0x8000_001A);
+    pub const RETRY: Self = Self(0xC000_022D);
     pub const ALERTED: Self = Self(0x0000_0101);
 
     /// Success or information; warnings and errors have the high bit set.
@@ -418,7 +422,7 @@ pub mod object {
     pub const MAILSLOT_SENDER: u32 = 13;
     /// Its data is a byte: whether what is being debugged ends with it.
     pub const DEBUG: u32 = 14;
-    /// Its data is the largest message, in four bytes.
+    /// Its data is `lpc::Options`.
     pub const PORT: u32 = 15;
     pub const TRANSACTION: u32 = 16;
     pub const TRANSACTION_MANAGER: u32 = 17;
@@ -2422,6 +2426,9 @@ impl ExtendedRegisters {
 
 /// What is on the stack on entry to the exception dispatcher: the context, the exception, a frame
 /// like the one an interrupt leaves and the AVX registers.
+/// What `KiUserApcDispatcher` finds in the fifth `home` of a context if the call was a special one.
+pub const SPECIAL_APC: u64 = 1;
+
 #[repr(C, align(64))]
 #[derive(Clone, Copy)]
 pub struct ExceptionFrame {
@@ -2574,6 +2581,8 @@ impl NewProcess {
     pub const DEBUG_ONLY_THIS: u64 = 16;
     /// Someone else will put its threads. What is not given is the usual.
     pub const WITHOUT_THREAD: u64 = 32;
+    /// Without a thread either: its memory is a copy of that of its parent.
+    pub const COPY: u64 = 64;
     /// Bit where the priority class starts.
     pub const PRIORITY: u32 = 8;
 }

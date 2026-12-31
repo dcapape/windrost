@@ -54,6 +54,7 @@ fn free() -> [i32; 4] {
 fn kept() -> Vec<Option<u32>> {
     const USER: isize = 0x8000_0001_u32 as i32 as isize;
     const WINDOWS: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
+    const SEARCH: &str = r"Software\Microsoft\Windows\CurrentVersion\Search";
     const OWN: &str = r"Software\RustShell\Taskbar";
     let read = |(path, name): (&str, &str)| {
         let (mut number, mut size) = (0, 4);
@@ -64,12 +65,12 @@ fn kept() -> Vec<Option<u32>> {
         (status == 0).then_some(number)
     };
     let all = [
-        (OWN, "Side"),
+        (WINDOWS, "TaskbarLocation"),
         (WINDOWS, "TaskbarAl"),
-        (OWN, "Small"),
-        (OWN, "Search"),
+        (WINDOWS, "TaskbarSize"),
+        (SEARCH, "SearchboxTaskbarMode"),
         (WINDOWS, "TaskbarGlomLevel"),
-        (OWN, "SmallIcons"),
+        (WINDOWS, "IconSizePreference"),
         (OWN, "AutoHide"),
         (OWN, "ShowNetwork"),
         (OWN, "ShowVolume"),

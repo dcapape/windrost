@@ -33,6 +33,7 @@ mod mailslot;
 mod memory;
 mod names;
 mod net;
+mod notification;
 mod object;
 mod pe;
 mod picture;

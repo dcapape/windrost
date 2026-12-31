@@ -82,6 +82,8 @@ pub struct Work {
     /// Event to be set when there are none left, or zero.
     notify: AtomicU64,
     group: Option<Arc<Group>>,
+    /// The threads that do it.
+    pool: Arc<Pool>,
 }
 
 #[derive(Clone, Copy)]
@@ -92,12 +94,11 @@ struct Alarm {
     period: i64,
 }
 
-/// `TP_CALLBACK_ENVIRON`, up to what is used. A private thread pool is accepted, but all jobs go to
-/// the same one.
+/// `TP_CALLBACK_ENVIRON`, up to what is used.
 #[repr(C)]
 pub struct Environment {
     version: u32,
-    pool: u64,
+    pool: *const Pool,
     group: *const Group,
     cancelled: Option<extern "system" fn(u64, u64)>,
 }
@@ -116,7 +117,7 @@ struct Member {
 unsafe impl Send for Member {}
 
 impl Work {
-    fn new(action: Action, context: u64, group: Option<Arc<Group>>) -> Arc<Self> {
+    fn new(action: Action, context: u64, group: Option<Arc<Group>>, pool: Arc<Pool>) -> Arc<Self> {
         Arc::new(Self {
             action,
             context,
@@ -128,6 +129,7 @@ impl Work {
             active: AtomicU32::new(0),
             notify: AtomicU64::new(0),
             group,
+            pool,
         })
     }
 
@@ -139,7 +141,8 @@ impl Work {
             Arc::increment_strong_count(environment.group);
             Arc::from_raw(environment.group)
         });
-        let work = Arc::into_raw(Self::new(action, context, shared.clone()));
+        let pool = Pool::of(environment);
+        let work = Arc::into_raw(Self::new(action, context, shared.clone(), pool));
         if let (Some(shared), Some(environment)) = (shared, environment) {
             shared.members.lock().push(Member {
                 work,
@@ -175,7 +178,7 @@ impl Work {
 
     /// Forgets the times it is requested and has not started yet. Says whether there were any.
     fn forget(&self) -> bool {
-        let mut pool = POOL.lock();
+        let mut pool = self.pool.0.lock();
         let before = pool.pending.len();
         pool.pending.retain(|(work, _)| !ptr::eq(&**work, self));
         let forgotten = before - pool.pending.len();
@@ -220,44 +223,125 @@ impl Work {
     }
 }
 
-struct Pool {
+/// Some threads and what they have left to do. The program can have several.
+pub struct Pool(Lock<PoolState>);
+
+struct PoolState {
     /// Each one with whatever it has to be told.
     pending: VecDeque<(Arc<Work>, u32)>,
     threads: usize,
     /// Those waiting for a job.
     idle: usize,
+    /// How many there always are, even with nothing to do, and how many there can be.
+    minimum: usize,
+    maximum: usize,
     /// Counts the pending jobs. Zero until there is one.
     semaphore: u64,
+    /// The program no longer wants it. It lasts as long as there is something to do.
+    is_closed: bool,
 }
-
-static POOL: Lock<Pool> = Lock::new(Pool {
-    pending: VecDeque::new(),
-    threads: 0,
-    idle: 0,
-    semaphore: 0,
-});
 
 /// A job may be left waiting for another, so quite a few have to fit at once.
 const MAXIMUM_THREADS: usize = 64;
 
-extern "system" fn run(semaphore: u64) -> u32 {
+impl Pool {
+    fn new() -> Arc<Self> {
+        Arc::new(Self(Lock::new(PoolState {
+            pending: VecDeque::new(),
+            threads: 0,
+            idle: 0,
+            minimum: 0,
+            maximum: MAXIMUM_THREADS,
+            semaphore: 0,
+            is_closed: false,
+        })))
+    }
+
+    /// The one of whoever does not ask for any.
+    fn common() -> Arc<Self> {
+        static COMMON: Lock<Option<Arc<Pool>>> = Lock::new(None);
+        COMMON.lock().get_or_insert_with(Self::new).clone()
+    }
+
+    fn of(environment: Option<&Environment>) -> Arc<Self> {
+        match environment.filter(|environment| !environment.pool.is_null()) {
+            // SAFETY: the program has not closed it.
+            Some(environment) => unsafe { Self::shared(environment.pool) },
+            None => Self::common(),
+        }
+    }
+
+    unsafe fn shared(pool: *const Self) -> Arc<Self> {
+        unsafe {
+            Arc::increment_strong_count(pool);
+            Arc::from_raw(pool)
+        }
+    }
+
+    /// One more thread, which keeps the pool for as long as it lasts. Says whether it could be
+    /// created.
+    fn grow(self: &Arc<Self>, state: &mut PoolState) -> bool {
+        let own = Arc::into_raw(self.clone());
+        let is_done = launch(run, own as u64);
+        match is_done {
+            true => state.threads += 1,
+            // SAFETY: nobody has received it.
+            false => drop(unsafe { Arc::from_raw(own) }),
+        }
+        is_done
+    }
+
+    /// The threads that are missing for what is pending, up to the most there can be.
+    fn fill(self: &Arc<Self>, state: &mut PoolState) {
+        let mut missing = state.pending.len().saturating_sub(state.idle);
+        while missing > 0 && state.threads < state.maximum && self.grow(state) {
+            missing -= 1;
+        }
+    }
+}
+
+impl PoolState {
+    fn semaphore(&mut self) -> u64 {
+        if self.semaphore == 0 {
+            // SAFETY: no pointer is passed to it.
+            self.semaphore = unsafe { CreateSemaphoreW(ptr::null(), 0, i32::MAX, ptr::null()) };
+        }
+        self.semaphore
+    }
+}
+
+impl Drop for PoolState {
+    fn drop(&mut self) {
+        if self.semaphore != 0 {
+            CloseHandle(self.semaphore);
+        }
+    }
+}
+
+extern "system" fn run(pool: u64) -> u32 {
     /// How long a thread lasts with nothing to do, in milliseconds.
     const PATIENCE: u32 = 5000;
     const SIGNALED: u32 = 0;
+    // SAFETY: whoever launches it gives it a reference.
+    let own = unsafe { Arc::from_raw(pool as *const Pool) };
+    let semaphore = own.0.lock().semaphore();
     loop {
-        POOL.lock().idle += 1;
+        own.0.lock().idle += 1;
         let result = WaitForSingleObject(semaphore, PATIENCE);
         let work = {
-            let mut pool = POOL.lock();
+            let mut pool = own.0.lock();
             pool.idle -= 1;
             // If a job has arrived just when it got tired of waiting, its notification is still
             // there.
-            if result != SIGNALED {
-                if !pool.pending.is_empty() {
-                    continue;
+            if pool.pending.is_empty() && (result != SIGNALED || pool.is_closed) {
+                if pool.threads > pool.minimum {
+                    pool.threads -= 1;
+                    return 0;
                 }
-                pool.threads -= 1;
-                return 0;
+                continue;
+            }
+            if result != SIGNALED {
+                continue;
             }
             pool.pending.pop_front()
         };
@@ -272,8 +356,7 @@ extern "system" fn run(semaphore: u64) -> u32 {
     }
 }
 
-/// The options of `environment` (priority, private thread pool) are not taken into account, except
-/// the group with which it is closed.
+/// The priority of `environment` is not taken into account.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateThreadpoolWork(
     callback: Callback,
@@ -300,19 +383,13 @@ unsafe fn shared(work: *const Work) -> Arc<Work> {
 
 fn submit(work: Arc<Work>, result: u32) {
     work.active.fetch_add(1, Ordering::AcqRel);
-    let mut pool = POOL.lock();
-    if pool.semaphore == 0 {
-        // SAFETY: no pointer is passed to it.
-        pool.semaphore = unsafe { CreateSemaphoreW(ptr::null(), 0, i32::MAX, ptr::null()) };
-    }
+    let own = work.pool.clone();
+    let mut pool = own.0.lock();
     pool.pending.push_back((work, result));
-    // SAFETY: same as above.
-    unsafe { ReleaseSemaphore(pool.semaphore, 1, ptr::null_mut()) };
-    if pool.pending.len() > pool.idle
-        && pool.threads < MAXIMUM_THREADS
-        && launch(run, pool.semaphore)
-    {
-        pool.threads += 1;
+    // SAFETY: no pointer is passed to it.
+    unsafe { ReleaseSemaphore(pool.semaphore(), 1, ptr::null_mut()) };
+    if pool.pending.len() > pool.idle && pool.threads < pool.maximum {
+        own.grow(&mut pool);
     }
 }
 
@@ -370,14 +447,15 @@ same_for_each_kind! {
 
 /// A one-time job, with nothing to close afterwards.
 #[unsafe(no_mangle)]
-pub extern "system" fn TrySubmitThreadpoolCallback(
+pub unsafe extern "system" fn TrySubmitThreadpoolCallback(
     callback: extern "system" fn(*mut Instance, u64),
     context: u64,
-    _environment: *const Environment,
+    environment: *const Environment,
 ) -> Bool {
+    let pool = Pool::of(unsafe { environment.as_ref() });
     // SAFETY: only the extra arguments change, which go in registers that it does not look at.
     let callback = unsafe { core::mem::transmute::<*const (), Callback>(callback as *const ()) };
-    submit(Work::new(Action::Modern(callback), context, None), 0);
+    submit(Work::new(Action::Modern(callback), context, None, pool), 0);
     TRUE
 }
 
@@ -388,7 +466,8 @@ pub extern "system" fn QueueUserWorkItem(
     context: u64,
     _flags: u32,
 ) -> Bool {
-    submit(Work::new(Action::Item(callback), context, None), 0);
+    let pool = Pool::common();
+    submit(Work::new(Action::Item(callback), context, None, pool), 0);
     TRUE
 }
 
@@ -429,20 +508,45 @@ pub unsafe extern "system" fn CloseThreadpoolCleanupGroup(group: *const Group) {
     drop(unsafe { Arc::from_raw(group) });
 }
 
-/// All jobs go to the same thread pool: this one only serves to not be null.
 #[unsafe(no_mangle)]
-pub extern "system" fn CreateThreadpool(_reserved: u64) -> u64 {
-    1
+pub extern "system" fn CreateThreadpool(_reserved: u64) -> *const Pool {
+    Arc::into_raw(Pool::new())
+}
+
+/// What has already been requested is still done.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CloseThreadpool(pool: *const Pool) {
+    // SAFETY: the program gives back its reference.
+    let own = unsafe { Arc::from_raw(pool) };
+    let mut pool = own.0.lock();
+    (pool.is_closed, pool.minimum) = (true, 0);
+    if pool.idle > 0 {
+        // SAFETY: no pointer is passed to it.
+        unsafe { ReleaseSemaphore(pool.semaphore, pool.idle as i32, ptr::null_mut()) };
+    }
+}
+
+/// Those that are left over end when they have nothing to do.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SetThreadpoolThreadMaximum(pool: *const Pool, count: u32) {
+    let own = unsafe { Pool::shared(pool) };
+    let mut pool = own.0.lock();
+    pool.maximum = count.max(1) as usize;
+    pool.minimum = pool.minimum.min(pool.maximum);
+    own.fill(&mut pool);
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn CloseThreadpool(_pool: u64) {}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn SetThreadpoolThreadMaximum(_pool: u64, _count: u32) {}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn SetThreadpoolThreadMinimum(_pool: u64, _count: u32) -> Bool {
+pub unsafe extern "system" fn SetThreadpoolThreadMinimum(pool: *const Pool, count: u32) -> Bool {
+    let own = unsafe { Pool::shared(pool) };
+    let mut pool = own.0.lock();
+    while pool.threads < count as usize {
+        if !own.grow(&mut pool) {
+            return FALSE;
+        }
+    }
+    pool.minimum = count as usize;
+    pool.maximum = pool.maximum.max(pool.minimum);
     TRUE
 }
 
@@ -673,7 +777,7 @@ pub unsafe fn call_at(
         is_off: AtomicBool::new(false),
     });
     let context = Arc::as_ptr(&routine) as u64;
-    let work = Work::new(Action::Modern(hand_over), context, None);
+    let work = Work::new(Action::Modern(hand_over), context, None, Pool::common());
     {
         let mut routines = ROUTINES.lock();
         routines.push((routine, work.clone()));
@@ -707,7 +811,7 @@ pub unsafe extern "system" fn CreateTimerQueueTimer(
     const ONLY_ONCE: u32 = 8;
     let environment = Environment {
         version: 1,
-        pool: 0,
+        pool: ptr::null(),
         group: queue,
         cancelled: None,
     };

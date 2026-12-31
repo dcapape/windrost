@@ -6,7 +6,9 @@
 //! What a program requests takes up no memory until it touches it. What it reads from an executable
 //! is the same memory for all the programs that use it, and on writing to it, it gets a copy.
 
-use super::paging::{self, AWAY, COPY, NO_EXECUTE, PRESENT, SHARED, USER, WRITE};
+use super::paging::{
+    self, AWAY, COPY, NO_CACHE, NO_EXECUTE, PRESENT, SHARED, USER, WRITE, WRITE_COMBINING,
+};
 use super::{PAGE_SIZE, frames, phys_to_virt, swap};
 use crate::arch::processor;
 use crate::job::Job;
@@ -148,6 +150,8 @@ struct View {
     writes: bool,
     /// Whether it can be given write permission.
     can_write: bool,
+    /// Whether a copy of the process also has it.
+    is_inherited: bool,
 }
 
 impl Drop for View {
@@ -653,6 +657,7 @@ impl AddressSpace {
             copies,
             writes,
             can_write,
+            is_inherited: true,
         };
         if let Some(region) = self.regions.get_mut(&base) {
             region.view = Some(view);
@@ -665,6 +670,87 @@ impl AddressSpace {
             }
         }
         Ok((base, size))
+    }
+
+    /// Whether that piece of a section is there.
+    pub fn shows(&self, base: u64, body: &Arc<Body>) -> bool {
+        let region = self.regions.get(&base);
+        let view = region.and_then(|region| region.view.as_ref());
+        view.is_some_and(|view| Arc::ptr_eq(&view.body, body))
+    }
+
+    /// The copies of the process will not have this piece of a section.
+    pub fn keep_apart(&mut self, base: u64) {
+        let region = self.regions.get_mut(&base);
+        if let Some(view) = region.and_then(|region| region.view.as_mut()) {
+            view.is_inherited = false;
+        }
+    }
+
+    /// Another one with the same in the same places. What is only of this one is copied, and what
+    /// it shares is shared by both. Nobody may be using it meanwhile.
+    pub fn duplicate(&self) -> Result<Self, Status> {
+        const KEPT: u64 = USER | WRITE | COPY | NO_EXECUTE | NO_CACHE | WRITE_COMBINING;
+        let own = self.committed.load(Ordering::Relaxed);
+        let (committed, limit) = commitment();
+        if committed + own > limit {
+            return Err(Status::COMMITMENT_LIMIT);
+        }
+        let mut new = Self::new(self.scatter)?;
+        new.lowest = self.lowest;
+        for (&start, region) in &self.regions {
+            let view = region.view.as_ref();
+            // The pages that the program hands out are only its own.
+            if region.is_physical || view.is_some_and(|view| !view.is_inherited) {
+                continue;
+            }
+            let view = view.map(|view| {
+                if view.writes {
+                    view.body.add_writer();
+                }
+                View {
+                    body: view.body.clone(),
+                    ..*view
+                }
+            });
+            let copy = Region {
+                view,
+                image: region.image.clone(),
+                ..*region
+            };
+            let is_private = region.is_private();
+            new.regions.insert(start, copy);
+            new.reserved += region.size;
+            let end = start + region.size;
+            let mut page = start;
+            while page < end {
+                let Some(mut entry) = paging::entry(self.root, page) else {
+                    let step = paging::granularity(self.root, page);
+                    page = (page / step + 1) * step;
+                    continue;
+                };
+                if entry & (PRESENT | AWAY) == AWAY {
+                    entry = self.settle(page, entry, false)?;
+                }
+                let flags = entry & KEPT;
+                let source = paging::address_of(entry);
+                let is_own = entry & PRESENT != 0 && entry & SHARED == 0;
+                if is_own {
+                    new.with_room(|| new.add_private(page, Some(source), flags))?;
+                } else if entry & PRESENT != 0 {
+                    new.add_page(page, source, flags | SHARED)?;
+                } else {
+                    paging::promise(new.root, page, flags).map_err(|_| Status::NO_MEMORY)?;
+                }
+                // Of an image or a section, only the pages it has copied count.
+                if is_private || is_own {
+                    new.charge(1);
+                }
+                page += PAGE_SIZE;
+            }
+        }
+        new.peak_reserved = new.reserved;
+        Ok(new)
     }
 
     /// Whether it is a piece of a section, which is only removed whole and in its own way.
@@ -697,6 +783,23 @@ impl AddressSpace {
     }
 
     /// Handles a page fault. `error` is the code the CPU gives.
+    /// Which of the kinds of `PageFault_TypeGroup1` it is going to be, if it can be solved.
+    pub fn fault_kind(&self, address: u64, error: u64) -> u8 {
+        const TRANSITION: u8 = 10;
+        const DEMAND_ZERO: u8 = 11;
+        const COPY_ON_WRITE: u8 = 12;
+        const HARD: u8 = 14;
+        let page = address / PAGE_SIZE * PAGE_SIZE;
+        match paging::entry(self.root, page) {
+            Some(entry) if entry & PRESENT != 0 && error & WRITING != 0 => COPY_ON_WRITE,
+            Some(entry) if entry & (PRESENT | AWAY) == AWAY => HARD,
+            _ => match self.region(address) {
+                Some((_, region)) if !region.is_private() => TRANSITION,
+                _ => DEMAND_ZERO,
+            },
+        }
+    }
+
     pub fn touch(&mut self, address: u64, error: u64) -> Touch {
         // Another thread of the process may have fixed it between the fault and now.
         if self.allows(address, error) {

@@ -23,6 +23,7 @@ use crate::port::{Link, Port, WaitPacket};
 use crate::process::{self, Apc, Creation, Process, UserThread};
 use crate::section::{self, Section};
 use crate::sound::{self, Recording, Stream};
+use crate::trace::system;
 use crate::wait::{self, Event, Mutant, Semaphore, Timer};
 use crate::{
     debug, desktop, exception, information, power, redirector, scheduler, security, time, wifi,
@@ -46,8 +47,10 @@ const CHUNK: usize = 64 * 1024;
 
 mod debugging;
 mod efi;
+mod events;
 mod lpc;
 mod mailslots;
+mod notifications;
 mod objects;
 mod physical;
 mod pipes;
@@ -71,7 +74,7 @@ fn not_negative(value: i64) -> Result<u64> {
 }
 
 pub fn dispatch(frame: &mut TrapFrame) {
-    let doomed = {
+    {
         let thread = scheduler::current_thread().expect("un hilo de usuario");
         let call = Call {
             thread: &thread,
@@ -102,7 +105,10 @@ pub fn dispatch(frame: &mut TrapFrame) {
                         drop(thread);
                         return exception::raise_with(frame, &record, 0);
                     }
-                    Ok(()) => return thread.park(),
+                    Ok(()) => {
+                        drop(thread);
+                        return before_leaving(frame);
+                    }
                     Err(_) => {}
                 }
             }
@@ -121,10 +127,28 @@ pub fn dispatch(frame: &mut TrapFrame) {
             drop(thread);
             exception::crash(&record);
         } else {
-            let status = call.run().unwrap_or_else(|error| error);
+            let status = match events::is_on() {
+                true => call.run_traced(),
+                false => call.run().unwrap_or_else(|error| error),
+            };
             frame.rax = status.0 as u64;
         }
+        drop(thread);
+    }
+    before_leaving(frame);
+}
+
+/// What is left to do before a thread returns to its program.
+pub fn before_leaving(frame: &mut TrapFrame) {
+    let doomed = {
+        let thread = scheduler::current_thread().expect("un hilo de usuario");
         thread.park();
+        if !thread.is_doomed()
+            && let Some(apc) = thread.take_special_apc()
+        {
+            // Without room on its stack, there is no way to call it.
+            _ = exception::call(&thread, frame, &apc);
+        }
         thread.is_doomed()
     };
     // At this point there is nothing left to free on this thread's stack.
@@ -259,7 +283,8 @@ impl Call<'_> {
             syscall::RESET_WRITE_WATCH => self.forget_written(),
             syscall::CANCEL_IO => self.cancel_io(),
             syscall::DEVICE_IO_CONTROL => self.control_device(),
-            syscall::QUEUE_APC => self.queue_apc(),
+            syscall::QUEUE_APC => self.queue_apc(false),
+            syscall::QUEUE_SPECIAL_APC => self.queue_apc(true),
             syscall::TAKE_APC => self.take_apc(),
             syscall::CREATE_IO_COMPLETION => self.create_port(),
             syscall::QUERY_IO_COMPLETION => self.query_port(),
@@ -315,6 +340,7 @@ impl Call<'_> {
             syscall::ALERT_THREAD => self.alert_thread(),
             syscall::PORT_CONTROL => self.port_control(),
             syscall::PROFILE => self.profile(),
+            syscall::NOTIFICATION => self.notification(),
             syscall::FIRMWARE_VARIABLE => self.firmware_variable(),
             syscall::TRACE => self.trace(),
             syscall::TRANSACTION_CONTROL => self.transaction_control(),
@@ -1482,6 +1508,7 @@ impl Call<'_> {
             self.process.space.lock().release(mapped.base)?;
             return Err(error);
         }
+        system::image(self.process.id, mapped.base, &image, system::kind::LOAD);
         debug::image_mapped(self.thread, mapped.base, &image);
         Ok(if mapped.relocated {
             Status::IMAGE_NOT_AT_BASE
@@ -1512,6 +1539,10 @@ impl Call<'_> {
             access & rights::section::WRITE != 0,
         );
         let (base, size) = mapped?;
+        const NOT_INHERITED: u32 = 2;
+        if self.arg(7)? as u32 == NOT_INHERITED {
+            process.space.lock().keep_apart(base);
+        }
         let written = self
             .write(base_at, base)
             .and_then(|()| self.write(size_at, size));
@@ -1538,8 +1569,15 @@ impl Call<'_> {
         let mut space = process.space.lock();
         let base = space.region_of(address).ok_or(Status::NOT_MAPPED_VIEW)?;
         let is_image = space.is_image(base);
+        let gone = match system::is_on(comun::trace::source::IMAGE_LOAD) && is_image {
+            true => space.images().into_iter().find(|one| one.0 == base),
+            false => None,
+        };
         space.release(base)?;
         drop(space);
+        if let Some((_, image)) = gone {
+            system::image(process.id, base, &image, system::kind::END);
+        }
         if is_image && Arc::ptr_eq(&process, self.process) {
             debug::image_leaves(self.thread, base);
         }
@@ -1671,6 +1709,7 @@ impl Call<'_> {
         }
         self.write(base_at, base)?;
         self.write(size_at, size)?;
+        system::memory(process.id, base, size, kind, true);
         Ok(Status::SUCCESS)
     }
 
@@ -1689,6 +1728,8 @@ impl Call<'_> {
         };
         self.write(base_at, range.start)?;
         self.write(size_at, range.end - range.start)?;
+        let (base, size) = (range.start, range.end - range.start);
+        system::memory(process.id, base, size, self.arg(3)? as u32, false);
         Ok(Status::SUCCESS)
     }
 
@@ -2732,12 +2773,16 @@ impl Call<'_> {
     }
 
     // NtQueueApcThread(thread, function, three arguments)
-    fn queue_apc(&self) -> Result<Status> {
-        self.thread_arg(0, rights::thread::SET_CONTEXT)?
-            .queue_apc(Apc {
-                routine: self.arg(1)?,
-                arguments: [self.arg(2)?, self.arg(3)?, self.arg(4)?],
-            });
+    fn queue_apc(&self, is_special: bool) -> Result<Status> {
+        let thread = self.thread_arg(0, rights::thread::SET_CONTEXT)?;
+        let apc = Apc {
+            routine: self.arg(1)?,
+            arguments: [self.arg(2)?, self.arg(3)?, self.arg(4)?],
+        };
+        match is_special {
+            true => thread.queue_special_apc(apc),
+            false => thread.queue_apc(apc),
+        }
         Ok(Status::SUCCESS)
     }
 
@@ -3031,7 +3076,8 @@ impl Call<'_> {
             let text = units(string.buffer as u64, string.length as usize / 2)?;
             Ok(String::from_utf16_lossy(&text))
         };
-        let is_empty = new.flags & NewProcess::WITHOUT_THREAD != 0;
+        let is_copy = new.flags & NewProcess::COPY != 0;
+        let is_empty = is_copy || new.flags & NewProcess::WITHOUT_THREAD != 0;
         let image = match new.section {
             0 => None,
             handle => match self.process.handles.lock().get(handle)? {
@@ -3040,11 +3086,6 @@ impl Call<'_> {
                 _ => return Err(Status::OBJECT_TYPE_MISMATCH),
             },
         };
-        let path = match &image {
-            Some(image) => image.path().ok_or(Status::INVALID_PARAMETER)?,
-            None => text(new.image_path)?,
-        };
-        let path = path.strip_prefix(r"\??\").unwrap_or(&path);
         let other = match new.parent {
             0 => None,
             handle => {
@@ -3056,6 +3097,12 @@ impl Call<'_> {
             }
         };
         let parent = other.as_deref().unwrap_or(self.process);
+        let path = match &image {
+            _ if is_copy => parent.path.clone(),
+            Some(image) => image.path().ok_or(Status::INVALID_PARAMETER)?,
+            None => text(new.image_path)?,
+        };
+        let path = path.strip_prefix(r"\??\").unwrap_or(&path);
         let own = self.thread.level();
         let mut level = own.min(parent.level());
         // The system, once the user has agreed, opens programs with more rights than those of the
@@ -3154,6 +3201,7 @@ impl Call<'_> {
             console,
             jobs,
             token: source.copy(level),
+            asks: Some(self.thread.id),
         })?;
         (new.process_id, new.thread_id) = (process.id, thread.as_ref().map_or(0, |one| one.id));
         let own_console = process.console();

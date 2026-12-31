@@ -67,6 +67,7 @@ members = [
     "usuario/mstask",
     "usuario/sfc",
     "usuario/aclui",
+    "usuario/tdh",
     "usuario/wevtapi",
     "usuario/tar",
     "usuario/tzutil",

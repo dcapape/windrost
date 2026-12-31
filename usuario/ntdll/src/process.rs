@@ -682,12 +682,13 @@ pub unsafe extern "system" fn NtCreateProcessEx(
     if flags & !(LEAVES_JOBS | DO_NOT_DEBUG_CHILDREN | INHERIT_HANDLES) != 0 {
         return Status::INVALID_PARAMETER;
     }
-    if section == 0 {
-        return Status::NOT_SUPPORTED;
-    }
     // SAFETY: it is a structure of integers and pointers, which can be zero.
     let mut request: NewProcess = unsafe { core::mem::zeroed() };
-    request.flags = NewProcess::WITHOUT_THREAD;
+    // Without a program, it is a copy of its parent.
+    request.flags = match section {
+        0 => NewProcess::COPY,
+        _ => NewProcess::WITHOUT_THREAD,
+    };
     if flags & LEAVES_JOBS != 0 {
         request.flags |= NewProcess::LEAVES_JOBS;
     }

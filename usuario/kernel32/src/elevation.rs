@@ -51,7 +51,8 @@ fn word(data: &[u8], at: usize) -> Option<u32> {
 }
 
 /// The manifest of a program, without loading it: it is not known yet whether it can be opened.
-fn manifest(file: &Handle) -> Option<Vec<u8>> {
+/// Without a number, the first one, which is that of the program.
+fn manifest(file: &Handle, wanted: Option<u32>) -> Option<Vec<u8>> {
     const HEADER: usize = 4096;
     const IS_FOLDER: u32 = 1 << 31;
     /// `RT_MANIFEST`.
@@ -92,19 +93,48 @@ fn manifest(file: &Handle) -> Option<Vec<u8>> {
         word(entry?, 4)
     };
     let names = find(0, Some(MANIFEST)).filter(|at| at & IS_FOLDER != 0)?;
-    // The first one of its kind is that of the program, number 1.
-    let languages = find(names, None).filter(|at| at & IS_FOLDER != 0)?;
+    let languages = find(names, wanted).filter(|at| at & IS_FOLDER != 0)?;
     let entry = find(languages, None).filter(|at| at & IS_FOLDER == 0)?;
     let entry = read_at(resources.checked_add(entry)?, 8)?;
     read_at(word(&entry, 0)?, (word(&entry, 4)? as usize).min(LARGEST))
 }
 
+fn text_of(manifest: &[u8]) -> String {
+    match manifest {
+        [0xFF, 0xFE, rest @ ..] => String::from_utf16_lossy(&registry::units(rest)),
+        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
+        _ => String::from_utf8_lossy(manifest).into_owned(),
+    }
+}
+
+/// The text of the manifest of a program or of a DLL, or of a file that is a manifest. The path ends
+/// in a null.
+pub fn manifest_at(path: &[u16], wanted: Option<u32>) -> Option<String> {
+    const LARGEST: usize = 1 << 20;
+    let file = to_read(path)?;
+    let found = match read(&file, 0, 2)?.starts_with(b"MZ") {
+        true => manifest(&file, wanted),
+        false => read(&file, 0, LARGEST),
+    };
+    found.map(|found| text_of(&found))
+}
+
+fn to_read(path: &[u16]) -> Option<Handle> {
+    let request = Request {
+        access: file::GENERIC_READ,
+        attributes: 0,
+        share: file::SHARE_READ | file::SHARE_WRITE | file::SHARE_DELETE,
+        disposition: file::OPEN,
+        options: file::NON_DIRECTORY_FILE,
+    };
+    // SAFETY: the path ends in a null.
+    let (file, _) = unsafe { open(path.as_ptr(), &request) }.ok()?;
+    Some(file)
+}
+
 /// Whether a manifest asks for all the rights that the user can have, who is an administrator.
 fn asks_for_more(manifest: &[u8]) -> bool {
-    let text = match manifest {
-        [0xFF, 0xFE, rest @ ..] => String::from_utf16_lossy(&registry::units(rest)),
-        _ => String::from_utf8_lossy(manifest).into_owned(),
-    };
+    let text = text_of(manifest);
     let mut rest = &text[..];
     // What is commented out does not count.
     while let Some(at) = rest.find('<') {
@@ -160,18 +190,10 @@ pub fn is_required(path: &[u16], level: u32) -> bool {
         return true;
     }
     let path: Vec<u16> = path.iter().copied().chain([0]).collect();
-    let request = Request {
-        access: file::GENERIC_READ,
-        attributes: 0,
-        share: file::SHARE_READ | file::SHARE_WRITE | file::SHARE_DELETE,
-        disposition: file::OPEN,
-        options: file::NON_DIRECTORY_FILE,
-    };
-    // SAFETY: the path ends in a null.
-    let Ok((file, _)) = (unsafe { open(path.as_ptr(), &request) }) else {
+    let Some(file) = to_read(&path) else {
         return false;
     };
-    manifest(&file).is_some_and(|manifest| asks_for_more(&manifest))
+    manifest(&file, None).is_some_and(|manifest| asks_for_more(&manifest))
 }
 
 /// What `CreateProcess` returns then.

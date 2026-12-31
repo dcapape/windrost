@@ -35,7 +35,7 @@ behind them, and say so with the error that Windows gives in that case:
 - Sound, video and graphics: `dcomp`, `dxva2`, `msacm32`, `msvfw32`, `avifil32` and `avicap32`
   (cameras).
 - Network: `wldap32`, `httpapi`, `fwpuclnt`, `ndfapi` and `nci`.
-- Services: `tdh` (the format of ETW events), `cldapi` (files in the cloud), `rstrtmgr`, `dbgeng` and `sas`.
+- Services: `cldapi` (files in the cloud), `rstrtmgr`, `dbgeng` and `sas`.
 - Windows that windrost does not draw yet: `credui` (asking for a password), `cryptui` (certificates)
   and `oledlg` (inserting objects).
 
@@ -636,6 +636,9 @@ with the real ones, on Linux and with Wine, and tested in windrost.
 - Up to 64 processors, in a single group. All threads share one table and one lock, but
   it is held for a moment: only the threads that are ready, or that wait for what has just happened, are
   looked at.
+- In VirtualBox, programs do not use the last processor unless they ask for that one alone. VirtualBox
+  keeps the clock of the machine there, and on top of Hyper-V a program that never calls the system almost
+  stops it. With a single processor, that can still happen.
 - The first processor handles all device interrupts.
 - There is no priority inheritance for mutexes. Instead, a thread that has waited one second runs
   briefly ahead of the others. The real-time class is limited to high priority.

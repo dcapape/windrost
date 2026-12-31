@@ -1,5 +1,8 @@
 //! Traces (ETW): the sessions that collect events, the programs that emit them and those that read
-//! them while they arrive. What there is in a file is in `comun::trace`.
+//! them while they arrive. What there is in a file is in `comun::etl`, and what the kernel says of
+//! itself, in `system`.
+
+pub mod system;
 
 use crate::arch::processor;
 use crate::fs::{self, OpenFile, OpenOptions};
@@ -13,10 +16,11 @@ use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
+use comun::etl::{self, BlockHeader, Live, LogHeader, New, Zone, block_flag, block_kind, message};
 use comun::nt::{Status, file, integrity};
 use comun::trace::{
-    BlockHeader, Enable, EventHeader, ExtraHeader, FileHeader, Guid, MAGIC, Notice, Record,
-    Settings, State, clock, control, extra, header_flag, is_wanted, mode, property,
+    Enable, EventHeader, Guid, Notice, Settings, State, clock, control, extra, header_flag,
+    is_wanted, mode, property,
 };
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 
@@ -24,10 +28,16 @@ type Result<T = ()> = core::result::Result<T, Status>;
 
 /// As in Windows.
 const MOST_SESSIONS: usize = 64;
+/// And of those that receive what the kernel does.
+const MOST_SYSTEMS: usize = 8;
 /// Of the blocks of a session that wait to be written or read.
 const MOST_MEMORY: u32 = 8 << 20;
 const BLOCK_SIZES: [u32; 2] = [4 << 10, 1 << 20];
 const USUAL_BLOCK: u32 = 64 << 10;
+/// Of the name of a session and of that of its file, in the header.
+const MOST_IN_HEADER: usize = 512;
+/// How often the clock of the system advances in Windows, in units of 100 ns.
+const TICK: u32 = 156_250;
 
 /// Who wants the events of a provider, and which ones.
 struct Wanted {
@@ -43,9 +53,13 @@ struct Session {
     file_name: String,
     settings: Settings,
     wanted: Vec<Wanted>,
-    /// The one that is being filled, with its header.
-    block: Vec<u8>,
+    /// Those that are being filled, one for each processor, with room for their header.
+    blocks: BTreeMap<u16, Vec<u8>>,
     next: u32,
+    /// Whether it has lost events that no block has told yet.
+    has_lost: bool,
+    /// Of the last message, with `LOCAL_SEQUENCE`.
+    sequence: u32,
     /// With `BUFFERING`, the last ones, which are only written if they are asked for.
     waiting: VecDeque<Arc<Vec<u8>>>,
     /// Until someone reads them.
@@ -54,7 +68,10 @@ struct Session {
     output: Option<Arc<Output>>,
     /// When what there is has to be delivered, even if the block is not full.
     flush_at: u64,
-    header: FileHeader,
+    header: Live,
+    /// It receives what the kernel does, and not what the programs say.
+    is_system: bool,
+    is_closing: bool,
 }
 
 /// What a reader has to read.
@@ -99,24 +116,10 @@ fn changed() {
     shared_page::set_trace_generation(GENERATION.fetch_add(1, SeqCst) + 1);
 }
 
-fn bytes_of<T: Copy>(value: &T) -> &[u8] {
-    // SAFETY: it is only used with the structures of `comun::trace`, which have no gaps.
-    unsafe { core::slice::from_raw_parts((&raw const *value).cast(), size_of::<T>()) }
-}
-
 // --- Sessions ---
 
-fn new_block(session: u32, number: u32, size: u32) -> Vec<u8> {
-    let mut block = Vec::with_capacity(size as usize);
-    let header = BlockHeader {
-        used: 0,
-        session,
-        number,
-        lost_events: 0,
-    };
-    block.extend_from_slice(bytes_of(&header));
-    block
-}
+/// The header of a block, which it receives when it is delivered.
+const HEADER: usize = size_of::<BlockHeader>();
 
 impl Session {
     fn has(&self, mode: u32) -> bool {
@@ -128,32 +131,63 @@ impl Session {
         self.output.is_some() && !self.has(mode::BUFFERING)
     }
 
-    /// Delivers the block that is being filled. Fails if there are too many waiting.
-    fn deliver(&mut self) -> Result {
-        if self.block.len() <= size_of::<BlockHeader>() {
-            return Ok(());
+    fn now(&self) -> i64 {
+        match self.settings.clock {
+            clock::SYSTEM_TIME => time::now(),
+            _ => time::uptime(),
         }
+    }
+
+    /// Delivers the blocks that are being filled. Fails if there are too many waiting.
+    fn deliver(&mut self) -> Result {
+        let used: Vec<u16> = self.blocks.keys().copied().collect();
+        let most = self.settings.most as usize;
+        if self.is_written() && self.waiting.len() + used.len() > most.max(used.len()) {
+            return Err(Status::NO_MEMORY);
+        }
+        for (index, processor) in used.iter().enumerate() {
+            let flags = match index + 1 == used.len() {
+                true => block_flag::FLUSH_MARKER,
+                false => 0,
+            };
+            self.deliver_one(*processor, flags)?;
+        }
+        Ok(())
+    }
+
+    /// Delivers that of a processor.
+    fn deliver_one(&mut self, processor: u16, flags: u16) -> Result {
         let most = self.settings.most as usize;
         if self.is_written() && self.waiting.len() >= most {
             return Err(Status::NO_MEMORY);
         }
-        let next = new_block(self.settings.id, self.next + 1, self.settings.block_size);
-        let mut block = core::mem::replace(&mut self.block, next);
-        let header = BlockHeader {
-            used: block.len() as u32,
-            session: self.settings.id,
-            number: self.next,
-            lost_events: self.settings.lost_events,
+        let Some(mut block) = self.blocks.remove(&processor) else {
+            return Ok(());
         };
-        block[..size_of::<BlockHeader>()].copy_from_slice(bytes_of(&header));
+        let has_lost = core::mem::take(&mut self.has_lost);
+        let used = block.len() as u32;
+        let header = BlockHeader {
+            size: self.settings.block_size,
+            saved: used,
+            current: used,
+            time: self.now(),
+            number: self.next.into(),
+            processor,
+            session: self.settings.id as u16,
+            state: etl::XPRESS,
+            filled: used,
+            flags: flags
+                | block_flag::PROCESSOR_INDEX
+                | if has_lost { block_flag::EVENTS_LOST } else { 0 },
+            kind: block_kind::GENERIC,
+            ..BlockHeader::default()
+        };
+        block[..HEADER].copy_from_slice(etl::bytes_of(&header));
         self.next += 1;
         let block = Arc::new(block);
         if self.has(mode::REAL_TIME) {
-            let queues: &mut dyn Iterator<Item = &Arc<Queue>> = &mut self.readers.iter();
             let mut lost = 0;
-            let mut is_read = false;
-            for reader in queues {
-                is_read = true;
+            for reader in &self.readers {
                 let mut blocks = reader.blocks.lock();
                 if blocks.len() >= most {
                     blocks.pop_front();
@@ -162,7 +196,7 @@ impl Session {
                 blocks.push_back(block.clone());
                 reader.event.set(true);
             }
-            if !is_read {
+            if self.readers.is_empty() {
                 if self.unread.len() >= most {
                     self.unread.pop_front();
                     lost += 1;
@@ -181,90 +215,101 @@ impl Session {
         Ok(())
     }
 
-    fn put(
-        &mut self,
-        header: &EventHeader,
-        processor: u16,
-        extras: &[(u16, Vec<u8>)],
-        data: &[u8],
-        properties: u32,
-    ) -> Result {
+    /// Keeps an event. Those of the kernel say how with `hook`.
+    fn put(&mut self, event: &Emitted, properties: u32, hook: Option<u16>) -> Result {
+        let answer = self.try_put(event, properties, hook);
+        if answer.is_err() {
+            self.settings.lost_events += 1;
+            self.has_lost = true;
+        }
+        answer
+    }
+
+    fn try_put(&mut self, event: &Emitted, properties: u32, hook: Option<u16>) -> Result {
+        /// Of all the sessions with `GLOBAL_SEQUENCE`.
+        static SEQUENCE: AtomicU32 = AtomicU32::new(0);
         let is_kept = |kind: u16| match kind {
             extra::SID => properties & property::SID != 0,
             extra::TERMINAL_SESSION => properties & property::TERMINAL_SESSION != 0,
             extra::STACK => properties & property::STACK != 0,
             _ => true,
         };
-        let extras: Vec<_> = extras.iter().filter(|(kind, _)| is_kept(*kind)).collect();
-        let round = |size: usize| size.next_multiple_of(8);
-        let extra_size = |(_, data): &&(u16, Vec<u8>)| size_of::<ExtraHeader>() + round(data.len());
-        let size = size_of::<Record>()
-            + size_of::<EventHeader>()
-            + extras.iter().map(extra_size).sum::<usize>()
-            + round(data.len());
+        let mut header = event.header;
+        if header.time == 0 {
+            header.time = self.now();
+        }
+        let mut sequence = 0;
+        if header.flags & header_flag::MESSAGE != 0 && header.property & message::SEQUENCE != 0 {
+            if self.has(mode::GLOBAL_SEQUENCE) {
+                sequence = SEQUENCE.fetch_add(1, SeqCst) + 1;
+            } else if self.has(mode::LOCAL_SEQUENCE) {
+                self.sequence += 1;
+                sequence = self.sequence;
+            } else {
+                header.property &= !message::SEQUENCE;
+            }
+        }
+        let extras = event.extras.iter().filter(|(kind, _)| is_kept(*kind));
+        let new = New {
+            header: &header,
+            extras: extras.map(|(kind, data)| (*kind, &data[..])),
+            data: event.data,
+            hook,
+            sequence,
+        };
+        let size = new.size();
         let room = self.settings.block_size as usize;
-        if size + size_of::<BlockHeader>() > room {
-            self.settings.lost_events += 1;
+        if size > u16::MAX.into() || HEADER + size.next_multiple_of(8) > room {
             return Err(Status::BUFFER_OVERFLOW);
         }
-        if self.block.len() + size > room {
-            self.deliver()
-                .inspect_err(|_| self.settings.lost_events += 1)?;
-        }
-        let record = Record {
-            size: size as u32,
-            data_size: data.len() as u32,
-            extras: extras.len() as u16,
-            processor,
-            unused: 0,
+        let processor = match self.has(mode::NO_PER_PROCESSOR) {
+            true => 0,
+            false => event.processor % processor::count() as u16,
         };
-        let mut header = *header;
-        if header.time == 0 {
-            header.time = match self.settings.clock {
-                clock::SYSTEM_TIME => time::now(),
-                _ => time::uptime(),
-            };
+        let is_full = |block: &Vec<u8>| block.len() + size.next_multiple_of(8) > room;
+        if self.blocks.get(&processor).is_some_and(is_full) {
+            // Whoever reads them while they arrive needs all of them, to put them in order.
+            match self.has(mode::REAL_TIME) {
+                true => self.deliver()?,
+                false => self.deliver_one(processor, 0)?,
+            }
         }
-        if !extras.is_empty() {
-            header.flags |= header_flag::EXTENDED;
+        if !self.blocks.contains_key(&processor) {
+            let mut block = Vec::new();
+            let result = block.try_reserve_exact(room);
+            result.map_err(|_| Status::NO_MEMORY)?;
+            block.resize(HEADER, 0);
+            self.blocks.insert(processor, block);
         }
-        let start = self.block.len();
-        self.block.extend_from_slice(bytes_of(&record));
-        self.block.extend_from_slice(bytes_of(&header));
-        for (kind, data) in extras {
-            let header = ExtraHeader {
-                kind: *kind,
-                size: data.len() as u16,
-                unused: 0,
-            };
-            self.block.extend_from_slice(bytes_of(&header));
-            self.block.extend_from_slice(data);
-            self.block.resize(self.block.len().next_multiple_of(8), 0);
+        if let Some(block) = self.blocks.get_mut(&processor) {
+            new.write(|piece| block.extend_from_slice(piece));
+            block.resize(block.len().next_multiple_of(8), 0);
         }
-        self.block.extend_from_slice(data);
-        self.block.resize(start + size, 0);
         Ok(())
     }
 
     fn facts(&self) -> Settings {
         let mut facts = self.settings;
-        let kept = self.waiting.len().max(self.unread.len()) as u32 + 1;
+        let kept = (self.waiting.len().max(self.unread.len()) + self.blocks.len()) as u32;
         facts.blocks = kept.max(facts.least);
         facts.free_blocks = facts.blocks - kept;
         facts
     }
 
     /// That of the file, or that of whoever reads it.
-    fn file_header(&self, ended: i64) -> FileHeader {
+    fn file_header(&self, ended: i64) -> Live {
         let facts = &self.settings;
-        FileHeader {
+        let header = LogHeader {
             mode: facts.mode,
             ended,
-            blocks: facts.written_blocks,
+            // It is one of them too.
+            blocks: facts.written_blocks + 1,
             lost_events: facts.lost_events,
             lost_blocks: facts.lost_blocks,
-            name_length: self.name.encode_utf16().count() as u32,
-            file_length: self.file_name.encode_utf16().count() as u32,
+            ..self.header.header
+        };
+        Live {
+            header,
             ..self.header
         }
     }
@@ -340,13 +385,15 @@ impl All {
 }
 
 /// Starts one. Its settings receive what is chosen in the end.
-pub fn start(settings: &mut Settings, name: String, file_name: String) -> Result {
+pub fn start(settings: &mut Settings, name: String, file_name: String, zone: Zone) -> Result {
     security::require(integrity::HIGH)?;
     let has = |mode: u32| settings.mode & mode != 0;
-    if has(mode::PRIVATE | mode::PRIVATE_IN_PROCESS | mode::SYSTEM_LOGGER)
-        || settings.enable_flags != 0
-    {
+    if has(mode::PRIVATE | mode::PRIVATE_IN_PROCESS | mode::COMPRESSED) {
         return Err(Status::NOT_SUPPORTED);
+    }
+    let is_system = system::check(settings, &name)?;
+    if is_same(&name, comun::trace::KERNEL_LOGGER) {
+        settings.guid = comun::trace::SYSTEM_CONTROL;
     }
     let has_file = !file_name.is_empty();
     let is_limited = has(mode::CIRCULAR | mode::NEW_FILE | mode::PREALLOCATE);
@@ -368,7 +415,8 @@ pub fn start(settings: &mut Settings, name: String, file_name: String) -> Result
     };
     let processors = processor::count() as u32;
     settings.least = settings.least.max(2 * processors);
-    let limit = (MOST_MEMORY / settings.block_size).max(2);
+    // All the processors have to be able to deliver theirs at once.
+    let limit = (MOST_MEMORY / settings.block_size).max(2 * processors);
     settings.least = settings.least.min(limit);
     settings.most = settings.most.max(settings.least + 20).min(limit);
     if settings.clock != clock::SYSTEM_TIME {
@@ -378,19 +426,30 @@ pub fn start(settings: &mut Settings, name: String, file_name: String) -> Result
         comun::random::fill(&mut settings.guid);
     }
     settings.started = time::now();
-    let mut header = FileHeader {
-        magic: MAGIC,
-        block_size: settings.block_size,
-        mode: settings.mode,
-        guid: settings.guid,
-        started: settings.started,
-        booted: time::boot_time(),
-        counter: time::uptime(),
-        frequency: time::UNITS_PER_SECOND,
-        clock: settings.clock,
-        processors,
-        max_file: settings.max_file,
-        ..FileHeader::default()
+    let [major, minor, build] = comun::nt::WINDOWS_VERSION;
+    let mut header = Live {
+        header: LogHeader {
+            block_size: settings.block_size,
+            // The last two are those of the format.
+            version: [major as u8, minor as u8, 1, 5],
+            build,
+            processors,
+            tick: TICK,
+            max_file: settings.max_file,
+            mode: settings.mode,
+            start_blocks: 1,
+            pointer_size: 8,
+            zone,
+            booted: time::boot_time(),
+            frequency: time::UNITS_PER_SECOND,
+            started: settings.started,
+            clock: settings.clock,
+            ..LogHeader::default()
+        },
+        counter: match settings.clock {
+            clock::SYSTEM_TIME => settings.started,
+            _ => time::uptime(),
+        },
     };
     // It is looked at again later: opening a file takes a while.
     let is_taken = |all: &All| all.find(0, &name).is_ok();
@@ -421,21 +480,28 @@ pub fn start(settings: &mut Settings, name: String, file_name: String) -> Result
         }
         let mut free = 1..=MOST_SESSIONS as u32;
         let id = free.find(|id| !all.sessions.contains_key(id));
+        let systems = all.sessions.values().filter(|one| one.is_system).count();
+        if is_system && systems >= MOST_SYSTEMS {
+            return Err(Status::INSUFFICIENT_RESOURCES);
+        }
         settings.id = id.ok_or(Status::INSUFFICIENT_RESOURCES)?;
-        header.session = settings.id;
         let mut session = Session {
             name,
             file_name,
             settings: *settings,
             wanted: Vec::new(),
-            block: new_block(settings.id, first, settings.block_size),
-            next: first,
+            blocks: BTreeMap::new(),
+            next: first + 1,
+            has_lost: false,
+            sequence: 0,
             waiting: VecDeque::new(),
             unread: VecDeque::new(),
             readers: Vec::new(),
             output,
             flush_at: 0,
             header,
+            is_system,
+            is_closing: false,
         };
         session.set_next_flush();
         all.sessions.insert(settings.id, session);
@@ -443,12 +509,18 @@ pub fn start(settings: &mut Settings, name: String, file_name: String) -> Result
     if let Some(output) = output_for_header {
         output.place.lock().write_header(settings.id, 0);
     }
-    start_writing()
+    start_writing()?;
+    if is_system {
+        system::begin(settings.id).inspect_err(|_| {
+            _ = stop(settings.id);
+        })?;
+    }
+    Ok(())
 }
 
 impl Place {
     /// Opens the file, and gives the number of the block that follows those that it has.
-    fn open(&mut self, settings: &Settings, name: &str, header: &mut FileHeader) -> Result<u32> {
+    fn open(&mut self, settings: &Settings, name: &str, header: &mut Live) -> Result<u32> {
         let is_added = settings.mode & mode::APPEND != 0;
         let options = OpenOptions {
             access: file::GENERIC_WRITE | file::GENERIC_READ,
@@ -466,21 +538,24 @@ impl Place {
         self.first = 0;
         let size = opened.entry()?.size;
         if is_added && size != 0 {
-            let mut old = [0_u8; size_of::<FileHeader>()];
-            let read = opened.read(0, &mut old)?;
-            // SAFETY: it is a structure of integers, and any value is valid.
-            let old: FileHeader = unsafe { old.as_ptr().cast::<FileHeader>().read_unaligned() };
+            let mut first = alloc::vec![0_u8; settings.block_size as usize];
+            let read = opened.read(0, &mut first)?;
+            let block = BlockHeader::read(&first[..read]).ok_or(Status::INVALID_PARAMETER)?;
+            let old = Live::read(&first[..read]);
+            let (old, _) = old.ok_or(Status::INVALID_PARAMETER)?;
+            let (before, new) = (&old.header, &header.header);
             // What is added has to be read in the same way.
-            if read != size_of::<FileHeader>()
-                || old.magic != MAGIC
-                || old.block_size != settings.block_size
-                || old.clock != settings.clock
-                || old.booted != header.booted && settings.clock == clock::COUNTER
+            if block.size != settings.block_size
+                || before.block_size != settings.block_size
+                || before.pointer_size != new.pointer_size
+                || before.mode & mode::COMPRESSED != 0
+                || (before.clock, before.frequency) != (new.clock, new.frequency)
+                || before.booted != new.booted && settings.clock == clock::COUNTER
             {
                 return Err(Status::INVALID_PARAMETER);
             }
             self.blocks = (size / u64::from(settings.block_size)).saturating_sub(1) as u32;
-            header.started = old.started;
+            header.header.started = old.header.started;
             header.counter = old.counter;
         }
         if settings.mode & mode::PREALLOCATE != 0 {
@@ -507,17 +582,57 @@ impl Place {
         };
         _ = self.write(0, block.len() as u32, &block);
     }
+
+    /// Nothing else is going to be written in it. What was taken in advance is given back.
+    fn finish(&mut self, id: u32, settings: &Settings) {
+        self.write_header(id, time::now());
+        if settings.mode & mode::PREALLOCATE != 0
+            && let Some(file) = &self.file
+        {
+            let blocks = most_blocks(settings).map_or(self.blocks, |most| most.min(self.blocks));
+            let size = u64::from(blocks + 1) * u64::from(settings.block_size);
+            // If it cannot be, it stays with room that has nothing.
+            _ = file.set_size(size);
+        }
+    }
+}
+
+/// How many blocks of events fit in its file, if it has a limit.
+fn most_blocks(settings: &Settings) -> Option<u32> {
+    let limit = largest_file(settings)?;
+    let blocks = limit / u64::from(settings.block_size);
+    Some(blocks.saturating_sub(1).max(1) as u32)
 }
 
 fn header_block(session: &Session, ended: i64) -> Vec<u8> {
     let size = session.settings.block_size as usize;
     let mut block = Vec::with_capacity(size);
-    block.extend_from_slice(bytes_of(&session.file_header(ended)));
-    let units = session.name.encode_utf16();
-    for unit in units.chain(session.file_name.encode_utf16()) {
-        block.extend_from_slice(&unit.to_le_bytes());
+    block.resize(HEADER, 0);
+    let mut texts = Vec::new();
+    for text in [&session.name, &session.file_name] {
+        // Together they always fit in the smallest block.
+        let units = text.encode_utf16().take(MOST_IN_HEADER).chain([0]);
+        texts.extend(units.flat_map(u16::to_le_bytes));
     }
-    block.resize(size, 0);
+    etl::write_first(&session.file_header(ended), texts.len(), |piece| {
+        block.extend_from_slice(piece);
+    });
+    block.extend_from_slice(&texts);
+    block.resize(block.len().next_multiple_of(8), 0);
+    let used = block.len() as u32;
+    let header = BlockHeader {
+        size: size as u32,
+        saved: used,
+        current: used,
+        session: session.settings.id as u16,
+        state: etl::XPRESS,
+        filled: used,
+        flags: block_flag::FLUSH_MARKER | block_flag::PROCESSOR_INDEX,
+        kind: block_kind::HEADER,
+        ..BlockHeader::default()
+    };
+    block[..HEADER].copy_from_slice(etl::bytes_of(&header));
+    block.resize(size, etl::FILLER);
     block
 }
 
@@ -555,15 +670,14 @@ fn write_waiting(id: u32) {
                 (block, session.settings, session.file_name.clone())
             };
             let size = settings.block_size;
-            let most = largest_file(&settings)
-                .map(|limit| (limit / u64::from(size)).saturating_sub(1).max(1) as u32);
+            let most = most_blocks(&settings);
             let has = |mode: u32| settings.mode & mode != 0;
             let mut at = place.blocks;
             if most.is_some_and(|most| at >= most) {
                 if has(mode::CIRCULAR) {
                     at %= most.unwrap_or(1);
                 } else if has(mode::NEW_FILE) {
-                    place.write_header(id, time::now());
+                    place.finish(id, &settings);
                     if !open_next(&mut place, id, &settings, &name) {
                         is_full = true;
                         break;
@@ -577,7 +691,7 @@ fn write_waiting(id: u32) {
             // Whole, so that each one is where it is expected.
             let mut whole = Vec::with_capacity(size as usize);
             whole.extend_from_slice(&block);
-            whole.resize(size as usize, 0);
+            whole.resize(size as usize, etl::FILLER);
             let is_written = place.write(at + 1, size, &whole).is_ok();
             place.blocks += 1;
             if let Some(session) = ALL.lock().sessions.get_mut(&id) {
@@ -612,18 +726,22 @@ fn open_next(place: &mut Place, id: u32, settings: &Settings, name: &str) -> boo
 
 /// Delivers what a session has, even if its block is not full, and writes it.
 fn flush(id: u32) {
-    if let Some(session) = ALL.lock().sessions.get_mut(&id) {
-        // If there is no room, it goes with the next one.
-        _ = session.deliver();
-        session.set_next_flush();
-    }
-    let is_written = {
-        let all = ALL.lock();
-        let session = all.sessions.get(&id);
-        session.is_some_and(Session::is_written)
-    };
-    if is_written {
-        write_waiting(id);
+    // If there is no room, there is once what was waiting has been written.
+    for _ in 0..2 {
+        let (is_delivered, is_written) = {
+            let mut all = ALL.lock();
+            let Some(session) = all.sessions.get_mut(&id) else {
+                return;
+            };
+            session.set_next_flush();
+            (session.deliver().is_ok(), session.is_written())
+        };
+        if is_written {
+            write_waiting(id);
+        }
+        if is_delivered {
+            return;
+        }
     }
 }
 
@@ -675,6 +793,9 @@ fn start_writing() -> Result {
 
 /// Ends it, with everything that it had written. Gives how it was.
 fn stop(id: u32) -> Result<(Settings, String, String)> {
+    if is_system(id) {
+        system::end(id);
+    }
     if let Some(session) = ALL.lock().sessions.get_mut(&id) {
         // Nothing else enters.
         session
@@ -683,16 +804,14 @@ fn stop(id: u32) -> Result<(Settings, String, String)> {
             .for_each(|one| one.state.is_on = 0);
     }
     flush(id);
-    let output = {
+    let (output, settings) = {
         let all = ALL.lock();
         let session = all.sessions.get(&id);
-        session
-            .ok_or(Status::WMI_INSTANCE_NOT_FOUND)?
-            .output
-            .clone()
+        let session = session.ok_or(Status::WMI_INSTANCE_NOT_FOUND)?;
+        (session.output.clone(), session.settings)
     };
     if let Some(output) = output {
-        output.place.lock().write_header(id, time::now());
+        output.place.lock().finish(id, &settings);
     }
     let session = {
         let mut all = ALL.lock();
@@ -708,6 +827,11 @@ fn stop(id: u32) -> Result<(Settings, String, String)> {
         tell(one.provider, 0, None);
     }
     Ok((session.facts(), session.name, session.file_name))
+}
+
+fn is_system(id: u32) -> bool {
+    let all = ALL.lock();
+    all.sessions.get(&id).is_some_and(|one| one.is_system)
 }
 
 /// Ends all of them, when the machine is turned off.
@@ -727,6 +851,9 @@ pub fn control(
 ) -> Result<(Settings, String, String)> {
     security::require(integrity::HIGH)?;
     let id = ALL.lock().find(settings.id, name)?;
+    if is_system(id) && what != control::STOP {
+        system::collect();
+    }
     match what {
         control::QUERY => {}
         control::STOP => return stop(id),
@@ -775,11 +902,11 @@ fn flush_to(id: u32, settings: &Settings, file_name: &str) -> Result {
         which: settings.id,
     };
     let own = Settings { mode: 0, ..own };
-    place.open(&own, file_name, &mut FileHeader::default())?;
+    place.open(&own, file_name, &mut Live::default())?;
     place.write(0, own.block_size, &header)?;
     for (index, block) in blocks.iter().enumerate() {
         let mut whole = block.to_vec();
-        whole.resize(own.block_size as usize, 0);
+        whole.resize(own.block_size as usize, etl::FILLER);
         place.write(index as u32 + 1, own.block_size, &whole)?;
     }
     Ok(())
@@ -799,7 +926,7 @@ fn next_file(id: u32) -> Result {
         (output, session.settings, session.file_name.clone())
     };
     let mut place = output.place.lock();
-    place.write_header(id, time::now());
+    place.finish(id, &settings);
     match open_next(&mut place, id, &settings, &name) {
         true => Ok(()),
         false => Err(Status::DISK_FULL),
@@ -813,7 +940,10 @@ fn update(id: u32, new: &Settings, file_name: String) -> Result {
         let mut all = ALL.lock();
         let session = all.sessions.get_mut(&id);
         let session = session.ok_or(Status::WMI_INSTANCE_NOT_FOUND)?;
-        if new.enable_flags != 0 {
+        if new.enable_flags != 0 && !session.is_system {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        if new.enable_flags & !comun::trace::source::ALL != 0 {
             return Err(Status::NOT_SUPPORTED);
         }
         if session.output.is_some() || new.mode & mode::REAL_TIME != 0 {
@@ -821,7 +951,8 @@ fn update(id: u32, new: &Settings, file_name: String) -> Result {
             session.settings.mode = session.settings.mode & !changed | new.mode & changed;
         }
         if new.most != 0 {
-            let limit = (MOST_MEMORY / session.settings.block_size).max(2);
+            let processors = processor::count() as u32;
+            let limit = (MOST_MEMORY / session.settings.block_size).max(2 * processors);
             session.settings.most = new.most.clamp(session.settings.least, limit);
         }
         if new.flush_timer != 0 {
@@ -830,6 +961,9 @@ fn update(id: u32, new: &Settings, file_name: String) -> Result {
         session.set_next_flush();
         !file_name.is_empty() && !is_same(&file_name, &session.file_name)
     };
+    if new.enable_flags != 0 {
+        system::change(id, new.enable_flags)?;
+    }
     scheduler::wake(FILLED.as_ptr() as usize);
     if !is_other {
         return Ok(());
@@ -855,7 +989,7 @@ fn update(id: u32, new: &Settings, file_name: String) -> Result {
     other.open(&settings, &file_name, &mut header)?;
     if let Some(output) = output {
         let mut place = output.place.lock();
-        place.write_header(id, time::now());
+        place.finish(id, &settings);
         *place = other;
         if let Some(session) = ALL.lock().sessions.get_mut(&id) {
             session.file_name = file_name;
@@ -1040,6 +1174,9 @@ pub fn enable(
         let is_old = new.is_classic != 0 && all.providers_of(new.provider).iter().any(is_classic);
         let session = all.sessions.get_mut(&id);
         let session = session.ok_or(Status::WMI_INSTANCE_NOT_FOUND)?;
+        if session.is_system {
+            return Err(Status::INVALID_PARAMETER);
+        }
         let index = session
             .wanted
             .iter()
@@ -1114,13 +1251,7 @@ pub fn write(provider: &Provider, event: &Emitted) -> Result {
                 provider: provider.guid,
                 ..event.header
             };
-            let put = session.put(
-                &header,
-                event.processor,
-                event.extras,
-                event.data,
-                properties,
-            );
+            let put = session.put(&Emitted { header, ..*event }, properties, None);
             result = result.and(put);
         }
     }
@@ -1134,7 +1265,7 @@ pub fn write_to(id: u32, event: &Emitted) -> Result {
     {
         let mut all = ALL.lock();
         let session = all.sessions.get_mut(&id).ok_or(Status::INVALID_HANDLE)?;
-        session.put(&event.header, event.processor, event.extras, event.data, 0)?;
+        session.put(event, 0, None)?;
     }
     wake_if_filled(before);
     Ok(())
@@ -1234,7 +1365,7 @@ impl Drop for Reader {
     }
 }
 
-pub fn read(name: &str) -> Result<(Arc<Reader>, FileHeader)> {
+pub fn read(name: &str) -> Result<(Arc<Reader>, Live)> {
     security::require(integrity::HIGH)?;
     let mut all = ALL.lock();
     let id = all.find(0, name)?;
