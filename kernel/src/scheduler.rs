@@ -1240,6 +1240,14 @@ pub fn threads() -> Vec<SystemThreadInformation> {
 /// Does something that uses the x87, SSE and AVX registers, which is what the code of the drivers
 /// does. Those of the program, if there is one, stay as they were.
 pub fn with_float<T>(action: impl FnOnce() -> T) -> T {
+    let before = start_float();
+    let result = action();
+    end_float(before);
+    result
+}
+
+/// The two halves of `with_float`. The second one takes what the first one returns, in the same thread.
+pub fn start_float() -> Option<Box<FpuState>> {
     let new = Box::new(FpuState::new());
     let is_first = {
         let mut scheduler = SCHEDULER.lock();
@@ -1252,7 +1260,10 @@ pub fn with_float<T>(action: impl FnOnce() -> T) -> T {
     };
     let before = (!is_first).then(|| Box::new(FpuState::current()));
     new.restore();
-    let result = action();
+    before
+}
+
+pub fn end_float(before: Option<Box<FpuState>>) {
     match before {
         Some(before) => before.restore(),
         None => {
@@ -1261,7 +1272,6 @@ pub fn with_float<T>(action: impl FnOnce() -> T) -> T {
             drop(own);
         }
     }
-    result
 }
 
 /// Whether what is being executed has a thread that can wait.

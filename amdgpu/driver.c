@@ -545,7 +545,8 @@ test(void)
 	if (system_wq == NULL)
 		drm_linux_init();
 	printf("driver: checking the layer\n");
-	failed = check_memory() || check_time() || check_scheduler();
+	failed = check_memory() || check_time() || check_float() || check_scheduler() ||
+	    check_modes();
 	port_leave();
 	/* It enters by itself, as the kernel does. */
 	return failed || check_start();

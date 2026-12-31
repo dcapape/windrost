@@ -1,6 +1,4 @@
 mem_range_attr_set
-fpu_kernel_enter
-fpu_kernel_exit
 logwakeup
 reboot
 tputchar

@@ -122,6 +122,9 @@ struct thread {
 	volatile int asleep;
 	void (*function)(void *);
 	void *argument;
+	/* How many times it has asked for the SSE registers, and what there was in them. */
+	int floats;
+	void *before;
 };
 
 /* In the interrupts of threads that are not of the driver, and in those that only pass by. */
@@ -199,6 +202,31 @@ port_leave(void)
 	THREAD(p)->id = 1;
 	mtx_leave(&threads_lock);
 }
+
+/* The code of the screens uses them for its sums. */
+void
+fpu_kernel_enter(void)
+{
+	struct thread *t = THREAD(curproc);
+
+	KASSERT(t != &nobody);
+	if (t->floats++ == 0)
+		t->before = host->start_float();
+}
+
+void
+fpu_kernel_exit(void)
+{
+	struct thread *t = THREAD(curproc);
+
+	KASSERT(t->floats > 0);
+	if (--t->floats == 0)
+		host->end_float(t->before);
+}
+
+void dc_fpu_begin(const char *function, const int line) { fpu_kernel_enter(); }
+void dc_fpu_end(const char *function, const int line) { fpu_kernel_exit(); }
+void dc_assert_fp_enabled(void) { KASSERT(THREAD(curproc)->floats > 0); }
 
 struct birth {
 	void (*function)(void *);

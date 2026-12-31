@@ -4,6 +4,7 @@
 //! Here it is loaded, and it is given what it asks of the kernel. The table is that of
 //! `amdgpu/host.h`: both change together, and the version with them.
 
+use crate::arch::cpu::FpuState;
 use crate::arch::pci::{self, Device};
 use crate::arch::{cpu, messages, processor};
 use crate::display::{self, Lines};
@@ -22,7 +23,7 @@ use core::ffi::{CStr, c_char, c_int, c_uint, c_ulong, c_void};
 use core::slice;
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
-const VERSION: u64 = 4;
+const VERSION: u64 = 5;
 /// How the folder of its files is called, which is that of Linux.
 const MAKER: &str = "amdgpu";
 const FILE: &str = "amdgpu.elf";
@@ -67,6 +68,8 @@ struct Host {
     spawn: extern "C" fn(extern "C" fn(*mut c_void), *mut c_void) -> c_int,
     exit: extern "C" fn() -> !,
     give_way: extern "C" fn(),
+    start_float: extern "C" fn() -> *mut FpuState,
+    end_float: extern "C" fn(*mut FpuState),
     pci_read: extern "C" fn(c_uint, c_uint) -> c_uint,
     pci_write: extern "C" fn(c_uint, c_uint, c_uint),
     listen: extern "C" fn(c_uint, extern "C" fn(*mut c_void), *mut c_void) -> c_int,
@@ -372,6 +375,8 @@ fn host() -> Host {
         spawn,
         exit,
         give_way,
+        start_float,
+        end_float,
         pci_read,
         pci_write,
         listen,
@@ -582,6 +587,15 @@ extern "C" fn exit() -> ! {
 
 extern "C" fn give_way() {
     scheduler::yield_now();
+}
+
+extern "C" fn start_float() -> *mut FpuState {
+    scheduler::start_float().map_or(core::ptr::null_mut(), Box::into_raw)
+}
+
+extern "C" fn end_float(before: *mut FpuState) {
+    // SAFETY: it is what `start_float` has given, and it is only given back once.
+    scheduler::end_float((!before.is_null()).then(|| unsafe { Box::from_raw(before) }));
 }
 
 extern "C" fn pci_read(place: c_uint, register: c_uint) -> c_uint {

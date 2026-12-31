@@ -152,7 +152,7 @@ pub const SANDERLING_FILES: [&str; 9] = [
 /// lets it be distributed as it is.
 const FIRMWARE: &str = "https://gitlab.com/kernel-firmware/linux-firmware";
 const FIRMWARE_NAME: &str = "linux-firmware";
-const FIRMWARE_FILES: [&str; 46] = [
+const FIRMWARE_FILES: [&str; 47] = [
     "LICENSES/LICENCE.iwlwifi-firmware",
     "LICENSES/LICENCE.mediatek",
     "intel/iwlwifi/iwlwifi-3160-17.ucode",
@@ -190,6 +190,7 @@ const FIRMWARE_FILES: [&str; 46] = [
     "mediatek/mt7925/BT_RAM_CODE_MT7925_1_1_hdr.bin",
     // Of the Radeon of the Ryzen 6000.
     "amdgpu/yellow_carp_ce.bin",
+    "amdgpu/yellow_carp_dmcub.bin",
     "amdgpu/yellow_carp_me.bin",
     "amdgpu/yellow_carp_mec.bin",
     "amdgpu/yellow_carp_mec2.bin",

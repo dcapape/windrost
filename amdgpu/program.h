@@ -28,6 +28,11 @@ int program_fault(void *, unsigned long long, unsigned long long, unsigned long,
 /* A card made only of memory, to check all this. Zero if it is there. */
 int pretend_card(int with_screen);
 
+/* That the sums of several threads do not get mixed. Zero if they do not. */
+int check_float(void);
+/* The sums for the modes of the screen of a Ryzen 6000. Zero if they are right. */
+int check_modes(void);
+
 struct drm_device;
 int pretend_screen(struct drm_device *);
 

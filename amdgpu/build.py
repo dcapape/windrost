@@ -65,6 +65,8 @@ RENAMED = {
     "subr_prf": ["printf", "vprintf", "panic", "__assert"],
     "bus_space": ["bus_space_map", "bus_space_unmap"],
     "amdgpu_drv": ["drm_client_setup"],
+    # It counts for all the threads together.
+    "dc_fpu": ["dc_assert_fp_enabled", "dc_fpu_begin", "dc_fpu_end"],
 }
 
 # Cards and parts that are left out: those of other makers, very old ones, and tests.
@@ -192,7 +194,7 @@ struct cpu_info *port_curcpu(void);
     includes = includes.replace("-nostdinc", "").replace("$S", system)
     includes = [f"-I{made}", f"-I{here}", *includes.replace("${.OBJDIR}", made).split()]
     with_floats = set(re.findall(
-        r"^(\S+)\.o: \S+\n\t\$\{NORMAL_C\} \$\{HARDFLOAT_CFLAGS\}", makefile, re.M))
+        r"^(\S+)\.o: \S+\n\t\$\{NORMAL_C\} \$\{HARDFLOAT_CFLAGS\}", makefile, re.M)) | {"float"}
 
     files = [f"{system}/{name}" for name in KERNEL]
     for line in read(system + "/dev/pci/drm/files.drm").splitlines():
@@ -201,7 +203,8 @@ struct cpu_info *port_curcpu(void);
             files.append(f"{system}/{words[1]}")
     files += [f"{here}/port.c", f"{here}/driver.c",
               f"{here}/program.c", f"{here}/pretend.c",
-              f"{here}/screen.c", f"{here}/pretend_screen.c"]
+              f"{here}/screen.c", f"{here}/pretend_screen.c", f"{here}/float.c",
+              f"{here}/pretend_modes.c"]
 
     # What nobody should call: if someone does, it says what it is.
     missing = """

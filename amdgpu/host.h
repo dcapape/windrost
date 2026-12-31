@@ -5,7 +5,7 @@
 #ifndef MIOS_HOST_H
 #define MIOS_HOST_H
 
-#define HOST_VERSION 4
+#define HOST_VERSION 5
 
 #define HOST_WRITE 1
 #define HOST_NO_CACHE 2
@@ -63,6 +63,10 @@ struct host {
 	int (*spawn)(void (*)(void *), void *);
 	void (*exit)(void) __attribute__((noreturn));
 	void (*yield)(void);
+	/* From one to the other, the thread can use the SSE registers, and nobody else changes them. The second
+	   one takes what the first one gives. */
+	void *(*start_float)(void);
+	void (*end_float)(void *);
 
 	unsigned int (*pci_read)(unsigned int, unsigned int);
 	void (*pci_write)(unsigned int, unsigned int, unsigned int);

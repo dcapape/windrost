@@ -264,7 +264,8 @@ With `radeon=pretend` there is a card made only of memory instead (`amdgpu/prete
 Radeon of a Ryzen 6000 would, so RADV, DXVK and vkd3d-proton work with it, but it draws nothing: what is
 drawn stays black. With `radeon-screen` it has a screen too (`amdgpu/pretend_screen.c`), which is seen, and
 `cargo xtask test radeon-screen` changes its mode. `prueba=radeon` checks the layer below. `cargo xtask test radeon-layer radeon-programs`
-runs both, and `cargo xtask build --tests` makes `windrost-test-radeon.iso` and `windrost-test-drm.iso`.
+runs both, and `cargo xtask build --tests` makes `windrost-test-radeon.iso` and `windrost-test-drm.iso`. It also does the sums that
+`amdgpu` does before changing the mode of a screen of a Ryzen 6000 (`amdgpu/pretend_modes.c`).
 
 ### Comparing with Windows
 
