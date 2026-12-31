@@ -109,6 +109,9 @@ jobs:
           - name: hubs
             artifact: tests
             arguments: windrost-test-concentradores.iso "[ok] pruebas completadas" output --hubs
+          - name: services
+            artifact: tests
+            arguments: windrost-test-servicios.iso "services: 0 wrong" output --disk 4096 --timeout 600
     steps:
       - uses: actions/checkout@v7
         with:

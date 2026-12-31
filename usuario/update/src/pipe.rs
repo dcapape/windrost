@@ -20,6 +20,8 @@ unsafe extern "system" {
     fn DisconnectNamedPipe(pipe: usize) -> i32;
     fn FlushFileBuffers(pipe: usize) -> i32;
     fn CloseHandle(handle: usize) -> i32;
+    fn GetNamedPipeClientProcessId(pipe: usize, id: *mut u32) -> i32;
+    fn OpenProcess(access: u32, inherit: i32, id: u32) -> usize;
     fn ReadFile(file: usize, data: *mut u8, size: u32, read: *mut u32, overlapped: usize) -> i32;
     fn WriteFile(
         file: usize,
@@ -37,6 +39,46 @@ unsafe extern "system" {
         read: *mut u32,
         ms: u32,
     ) -> i32;
+}
+
+#[link(name = "advapi32")]
+unsafe extern "system" {
+    fn GetTokenInformation(
+        token: usize,
+        class: u32,
+        data: *mut u32,
+        size: u32,
+        needed: *mut u32,
+    ) -> i32;
+    fn OpenProcessToken(process: usize, access: u32, token: *mut usize) -> i32;
+}
+
+/// The integrity level of a program.
+fn level_of(id: u32) -> Option<u32> {
+    const QUERY_LIMITED: u32 = 0x1000;
+    const QUERY: u32 = 8;
+    const INTEGRITY: u32 = 25;
+    // SAFETY: the pointers are valid during the calls, with their sizes, and what is opened is closed.
+    unsafe {
+        let process = OpenProcess(QUERY_LIMITED, 0, id);
+        if process == 0 {
+            return None;
+        }
+        let (mut token, mut needed, mut data) = (0, 0, [0u64; 8]);
+        let is_open = OpenProcessToken(process, QUERY, &mut token) != 0;
+        CloseHandle(process);
+        if !is_open {
+            return None;
+        }
+        let (target, size) = (data.as_mut_ptr().cast(), size_of_val(&data) as u32);
+        let is_known = GetTokenInformation(token, INTEGRITY, target, size, &mut needed) != 0;
+        CloseHandle(token);
+        // The level is the last number of the identifier that goes at the end.
+        let last = (needed as usize / 4).checked_sub(1)?;
+        let number = data.get(last / 2)?.to_le_bytes();
+        let number = number.as_chunks().0.get(last % 2)?;
+        is_known.then(|| u32::from_le_bytes(*number))
+    }
 }
 
 /// A program that has connected to the service.
@@ -82,6 +124,14 @@ impl Client {
             unsafe { ReadFile(self.0, data.as_mut_ptr(), data.len() as u32, &mut count, 0) };
         let text = str::from_utf8(&data[..count as usize]).ok()?;
         Request::read(text).filter(|_| is_read != 0)
+    }
+
+    pub fn is_administrator(&self) -> bool {
+        const HIGH: u32 = 0x3000;
+        let mut id = 0;
+        // SAFETY: the pointer is valid during the call.
+        let is_known = unsafe { GetNamedPipeClientProcessId(self.0, &mut id) } != 0;
+        is_known && level_of(id).is_some_and(|level| level >= HIGH)
     }
 
     pub fn answer(&self, state: &str) {

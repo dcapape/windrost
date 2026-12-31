@@ -77,6 +77,7 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | `taskschd/`, `mstask/` | The objects with which programs make tasks, those of now and those of before Windows Vista |
 | `wevtapi/` | The event log, for the programs |
 | `lanman/` | `lanman.exe`, the shared folders: the client and the server of SMB, each one in its service |
+| `update/` | `windrost-update.exe`, Windrost Update: its service, `wuauserv`, which `services.exe` creates the first time (`store.rs`), and its window |
 | `explorer/` | File window |
 | `player/` | Plays `.wav` files |
 | `msiexec/` | `.msi` installer |
@@ -146,7 +147,7 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `tab-key` | The Tab key in `cmd`, which completes the names of the files |
 | `saved-keys` | The guardian of the private keys: who can use them, its questions, answered with the keyboard, and what the other programs cannot touch |
 | `signed-messages` | Messages that are signed and encrypted, and certificates made by windrost |
-| `services`, `services-restart`, `services-window` | The services, also after restarting, and their window |
+| `services`, `services-restart`, `services-window` | The services, also after restarting, and their window. The first one also tests that of Windrost Update |
 | `drivers`, `drivers-restart` | A driver of Windows, `ejemplos/test_driver`: loading it, what a program asks of it and what it finds out about the kernel on its own |
 | `tasks`, `tasks-restart`, `tasks-window`, `old-tasks` | Scheduled tasks, with `schtasks`, with their objects, also those of `mstask.dll`, and with their window |
 | `event-log` | The event log, with `advapi32`, `wevtapi` and its commands |
