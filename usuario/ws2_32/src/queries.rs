@@ -435,6 +435,14 @@ pub unsafe extern "system" fn DnsRecordListFree(records: *mut Record, _kind: u32
     unsafe { free_records(records) };
 }
 
+/// Forgets the answers of the servers. None is kept: each query asks again, so there is nothing to
+/// empty and it cannot fail.
+#[unsafe(no_mangle)]
+pub extern "system" fn DnsFlushResolverCache() -> i32 {
+    const TRUE: i32 = 1;
+    TRUE
+}
+
 /// The same name, even if only one of them says that it is complete.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DnsNameCompare_W(one: *const u16, other: *const u16) -> i32 {
