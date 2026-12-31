@@ -161,7 +161,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 179] = [
+const PROGRAMS: [(&str, &str); 180] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -244,6 +244,7 @@ const PROGRAMS: [(&str, &str); 179] = [
     ("teclado.exe", TESTS),
     ("dibujo.exe", TESTS),
     ("ventanas.exe", TESTS),
+    ("huge_window.exe", TESTS),
     ("letras.exe", TESTS),
     ("directwrite.exe", TESTS),
     ("direct2d.exe", TESTS),
@@ -2098,7 +2099,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 160] = [
+const SCENARIOS: [Scenario; 161] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -3389,6 +3390,23 @@ const SCENARIOS: [Scenario; 160] = [
             "destruida",
             "fin: 0",
             "[código de salida: 0x0]",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: "huge-window",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\huge_window.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "huge windows end: true, error 8",
+            "still usable: true",
+            "resized or untouched: true",
+            "too large to resize: true, error 8",
+            "still usable: true",
+            "a program after it: true",
             PROGRAMS_DONE,
         ],
     },
