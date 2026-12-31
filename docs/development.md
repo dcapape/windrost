@@ -176,6 +176,18 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `direct3d`, `vulkan`, `opengl` | 3D graphics |
 | `network`, `manager` | Network and package manager. They need the Internet |
 
+### On GitHub
+
+Each push runs `.github/workflows/ci.yml`. A Windows machine checks the format, runs the unit tests and
+builds the ISOs, which can be downloaded for 14 days from the page of that run. There is no VirtualBox there, so
+Linux machines start them in QEMU, with `.github/boot.py`: the desktop, with BIOS and UEFI and with and
+without a disk, and the tests that the kernel runs by itself, which `cargo xtask build --tests` puts in ISOs
+of their own. The rest of the scenarios only run with `cargo xtask test`.
+
+A tag that starts with `v` also publishes both ISOs as a release, if everything else has passed. The lists
+that come from the Windows that builds are different there: the names of countries, languages and time
+zones are in English, and the time zone at the start is UTC.
+
 ### Comparing with Windows
 
 `compare` runs the same programs on mi-os and on your Windows, and requires the same output and exit
