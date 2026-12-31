@@ -20,7 +20,8 @@ const ALL_ACCESS: u32 = 0xF001F;
 /// The protections; the other bits are `SEC_*`.
 const PROTECTIONS: u32 = 0xFF;
 const SEC_COMMIT: u32 = 0x0800_0000;
-const VIEW_UNMAP: u32 = 2;
+/// The copies of the program also have it.
+const VIEW_SHARE: u32 = 1;
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateFileMappingW(
@@ -107,7 +108,7 @@ fn map(
             0,
             &mut offset,
             &mut size,
-            VIEW_UNMAP,
+            VIEW_SHARE,
             kind,
             protection,
         )
@@ -190,13 +191,35 @@ pub extern "system" fn MapViewOfFile3(
     size: usize,
     kind: u32,
     protection: u32,
-    _parameters: u64,
+    parameters: u64,
     count: u32,
 ) -> u64 {
-    if count != 0 {
-        return fail(error::NOT_SUPPORTED) as u64;
+    #[link(name = "ntdll", kind = "raw-dylib")]
+    unsafe extern "system" {
+        fn NtMapViewOfSectionEx(
+            section: u64,
+            process: u64,
+            base: *mut u64,
+            offset: *mut i64,
+            size: *mut u64,
+            kind: u32,
+            protection: u32,
+            parameters: u64,
+            count: u32,
+        ) -> Status;
     }
-    map(mapping, process, address, offset, size, kind, protection)
+    if count == 0 {
+        return map(mapping, process, address, offset, size, kind, protection);
+    }
+    let (mut base, mut offset, mut size) = (address, offset as i64, size as u64);
+    // SAFETY: the pointers are valid during the call.
+    let status = unsafe {
+        let (base, offset, size) = (&mut base, &mut offset, &mut size);
+        NtMapViewOfSectionEx(
+            mapping, process, base, offset, size, kind, protection, parameters, count,
+        )
+    };
+    if check(status) == 0 { 0 } else { base }
 }
 
 #[unsafe(no_mangle)]

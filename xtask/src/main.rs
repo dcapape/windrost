@@ -148,6 +148,8 @@ const TASK_OBJECTS: &str = "taskschd";
 const OLD_TASK_OBJECTS: &str = "mstask";
 /// The event log, for the programs. With the standard library.
 const EVENT_LOG: &str = "wevtapi";
+/// What the events of the traces have inside. With the standard library.
+const TRACE_SCHEMAS: &str = "tdh";
 /// The service that is a DLL, for the tests.
 const DLL_SERVICE: &str = "dll_service";
 /// Media Foundation, and what decodes for it. Also with the standard library.
@@ -165,7 +167,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 186] = [
+const PROGRAMS: [(&str, &str); 188] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -189,6 +191,7 @@ const PROGRAMS: [(&str, &str); 186] = [
     ("taskschd.dll", SYSTEM),
     ("mstask.dll", SYSTEM),
     ("wevtapi.dll", SYSTEM),
+    ("tdh.dll", SYSTEM),
     ("mfcodecs.dll", SYSTEM),
     ("shell32.dll", SYSTEM),
     ("version.dll", SYSTEM),
@@ -329,6 +332,7 @@ const PROGRAMS: [(&str, &str); 186] = [
     ("test_driver.dll", TESTS),
     ("drivers.exe", TESTS),
     ("event_log.exe", TESTS),
+    ("event_schemas.exe", TESTS),
     ("scheduled_tasks.exe", TESTS),
     ("session.exe", TESTS),
     ("old_tasks.exe", TESTS),
@@ -1134,6 +1138,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         TASK_OBJECTS,
         OLD_TASK_OBJECTS,
         EVENT_LOG,
+        TRACE_SCHEMAS,
         DLL_SERVICE,
         SHARING,
         VIDEO[0],
@@ -2151,7 +2156,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 165] = [
+const SCENARIOS: [Scenario; 166] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -4811,6 +4816,15 @@ const SCENARIOS: [Scenario; 165] = [
         network: false,
         keys: &[],
         expected: &["event log: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "event-schemas",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\event_schemas.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["event schemas: 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
         name: "tasks",

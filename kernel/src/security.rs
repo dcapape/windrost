@@ -20,10 +20,14 @@ use comun::keeper;
 use comun::nt::{Status, file, integrity, rights};
 use comun::privilege;
 use core::net::{IpAddr, SocketAddr};
-use core::sync::atomic::{AtomicU32, Ordering::SeqCst};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::SeqCst};
 
 /// The credentials of a process, or those that one of its threads takes for a while.
 pub struct Token {
+    /// It and its copies have different ones.
+    pub id: u64,
+    /// Another number each time that it changes.
+    modified: AtomicU64,
     level: AtomicU32,
     /// Those that it has and those that are on (`comun::privilege`).
     privileges: SpinLock<[u64; 2]>,
@@ -55,13 +59,21 @@ impl Container {
     }
 }
 
+fn next_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(0x1_0001);
+    NEXT.fetch_add(1, SeqCst)
+}
+
 impl Token {
     pub fn new(level: u32) -> Arc<Self> {
         let privileges = [
             privilege::of_level(level),
             privilege::enabled_at_start(level),
         ];
+        let id = next_id();
         Arc::new(Self {
+            id,
+            modified: AtomicU64::new(id),
             level: AtomicU32::new(level),
             privileges: SpinLock::new(privileges),
             container: None,
@@ -76,7 +88,10 @@ impl Token {
     /// Another one, of a program that is confined.
     pub fn confined(&self, level: u32, container: Option<Arc<Container>>) -> Arc<Self> {
         let level = self.level().min(level);
+        let id = next_id();
         let copy = Arc::new(Self {
+            id,
+            modified: AtomicU64::new(id),
             level: AtomicU32::new(level),
             privileges: SpinLock::new([0; 2]),
             container,
@@ -110,6 +125,21 @@ impl Token {
         let [present, enabled] = &mut *privileges;
         *present &= !gone;
         *enabled = (*enabled & !off | on) & *present;
+        self.modified.store(next_id(), SeqCst);
+    }
+
+    pub fn modified(&self) -> u64 {
+        self.modified.load(SeqCst)
+    }
+
+    /// The session that whoever has it started: that of the system or that of the user.
+    pub fn logon(&self) -> u64 {
+        const SYSTEM: u64 = 0x3E7;
+        const USER: u64 = 0x1_0000;
+        match self.level() >= integrity::SYSTEM {
+            true => SYSTEM,
+            false => USER,
+        }
     }
 
     pub fn level(&self) -> u32 {

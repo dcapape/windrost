@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::trace::{self, Emitted, Provider, Reader};
+use comun::etl::Zone;
 use comun::trace::{
     Enable, EventHeader, LARGEST_EVENT, Piece, Settings, TEXT, operation, question,
 };
@@ -22,7 +23,11 @@ impl Call<'_> {
                 let mut settings: Settings = self.read(self.arg(1)?)?;
                 let name = self.units_at(settings.name, settings.name_length)?;
                 let file = self.units_at(settings.file, settings.file_length)?;
-                trace::start(&mut settings, name, file)?;
+                let zone: Zone = match settings.zone {
+                    0 => [0; _],
+                    at => self.read(at)?,
+                };
+                trace::start(&mut settings, name, file, zone)?;
                 self.write(self.arg(1)?, settings)?;
             }
             operation::CONTROL => {

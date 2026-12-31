@@ -276,8 +276,8 @@ wrappers! {
         (buffer: *mut u8, flags: u32, target: *mut *mut comun::nt::Context, size: *mut u32,
          _compact: u64),
         (buffer, flags, target, size) -> Bool;
-    QueueUserAPC2 = apc, (routine: u64, thread: u64, data: u64, _flags: u32),
-        (routine, thread, data) -> Bool;
+    QueueUserAPC2 = apc, (routine: u64, thread: u64, data: u64, flags: u32),
+        (routine, thread, data, flags) -> Bool;
     // Here there is no system-wide key.
     ReadDirectoryChangesExW = directory_changes,
         (folder: u64, target: u64, size: u32, inside: Bool, filter: u32, returned: *mut u32,
@@ -287,8 +287,24 @@ wrappers! {
 
 const WIN_INI: &[u8] = b"win.ini\0";
 
-fn apc(routine: u64, thread: u64, data: u64) -> Bool {
-    (crate::overlapped::QueueUserAPC(routine, thread, data) != 0) as Bool
+fn apc(routine: u64, thread: u64, data: u64, flags: u32) -> Bool {
+    if flags == 0 {
+        return (crate::overlapped::QueueUserAPC(routine, thread, data) != 0) as Bool;
+    }
+    #[link(name = "ntdll", kind = "raw-dylib")]
+    unsafe extern "system" {
+        fn NtQueueApcThreadEx2(
+            thread: u64,
+            reserve: u64,
+            flags: u32,
+            routine: u64,
+            a: u64,
+            b: u64,
+            c: u64,
+        ) -> Status;
+    }
+    // SAFETY: the program chooses the function.
+    check(unsafe { NtQueueApcThreadEx2(thread, 0, flags, routine, data, 0, 0) })
 }
 
 /// The long list, with dates and sizes, is not here.

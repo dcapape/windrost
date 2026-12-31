@@ -5,7 +5,8 @@ use super::*;
 use crate::file::{CloseHandle, CreateFileW};
 use crate::overlapped::ReadFile;
 use alloc::vec;
-use comun::trace::{BlockHeader, ExtraHeader, FileHeader, MAGIC, Record, clock};
+use comun::etl::{self, BlockHeader, Found, INSTANCE_INFO, Live, LogHeader, block_flag};
+use comun::trace::clock;
 
 /// `EVENT_TRACE_HEADER` and what follows it: how the old functions receive each event.
 #[derive(Clone, Copy, Default)]
@@ -31,34 +32,6 @@ pub struct OldEvent {
     session: u16,
 }
 
-/// `TRACE_LOGFILE_HEADER`
-#[derive(Clone, Copy)]
-#[repr(C)]
-struct LogHeader {
-    block_size: u32,
-    version: [u8; 4],
-    build: u32,
-    processors: u32,
-    ended: i64,
-    tick: u32,
-    max_file: u32,
-    mode: u32,
-    blocks: u32,
-    start_blocks: u32,
-    pointer_size: u32,
-    lost_events: u32,
-    speed_mhz: u32,
-    name: u64,
-    file: u64,
-    /// `TIME_ZONE_INFORMATION`
-    zone: [u32; 43],
-    booted: i64,
-    frequency: i64,
-    started: i64,
-    clock: u32,
-    lost_blocks: u32,
-}
-
 /// `EVENT_TRACE_LOGFILE`
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -80,7 +53,10 @@ pub struct LogFile {
     context: u64,
 }
 
-const _: () = assert!(size_of::<LogHeader>() == 280 && size_of::<LogFile>() == 448);
+const _: () = assert!(size_of::<LogFile>() == 448);
+
+const HEADER: usize = size_of::<BlockHeader>();
+const LARGEST_BLOCK: u32 = 16 << 20;
 
 /// `EVENT_RECORD`
 #[repr(C)]
@@ -110,23 +86,43 @@ const REAL_TIME: u32 = 0x100;
 const RAW_TIME: u32 = 0x1000;
 const EVENT_RECORD: u32 = 0x1000_0000;
 
+/// Where a block is in the file.
+#[derive(Clone, Copy)]
+struct Place {
+    /// When its first event was, in the time of the system.
+    time: i64,
+    number: i64,
+    at: u64,
+}
+
 /// Where the blocks come from.
 enum Source {
-    /// The file, and the place of each block, in the order in which they were filled.
-    File(u64, Vec<u32>),
+    /// The file, and its blocks, from the last one to the first one.
+    File(u64, Vec<Place>),
     /// The handle of the kernel.
     Session(u64),
+}
+
+/// One that is being read.
+struct Block {
+    header: BlockHeader,
+    /// Whole, and without compressing.
+    bytes: Vec<u8>,
+    /// Where the next event is in it, and when it was, in the time of the system.
+    next: usize,
+    time: i64,
 }
 
 struct Opened {
     source: Source,
     log: LogFile,
-    facts: FileHeader,
+    facts: Live,
     /// Those of the session and of the file, each one with its null.
     texts: Vec<u8>,
-    block: Vec<u8>,
-    /// Where the next event is in it. Zero if it has to be read.
-    next: usize,
+    /// Those that have events at the same time as others. Each processor fills its own.
+    blocks: Vec<Block>,
+    /// Of a session, whether those of all the processors have arrived.
+    is_whole: bool,
     has_started: bool,
     has_ended: bool,
 }
@@ -140,6 +136,13 @@ static OPENED: Lock<BTreeMap<u64, Arc<Trace>>> = Lock::new(BTreeMap::new());
 /// What the program has given for some classes of old events.
 static OF_CLASSES: Lock<BTreeMap<Guid, u64>> = Lock::new(BTreeMap::new());
 
+impl Block {
+    /// Those that have not been read yet.
+    fn events(&self) -> Option<&[u8]> {
+        self.bytes.get(self.next..self.header.used() as usize)
+    }
+}
+
 impl Drop for Opened {
     fn drop(&mut self) {
         match self.source {
@@ -148,13 +151,6 @@ impl Drop for Opened {
             Source::Session(handle) => drop(unsafe { NtClose(handle) }),
         }
     }
-}
-
-/// A structure at the start of some bytes.
-fn read<T: Copy + Default>(bytes: &[u8]) -> Option<T> {
-    let bytes = bytes.get(..size_of::<T>())?;
-    // SAFETY: it is only used with those of `comun::trace`, which are made of integers.
-    Some(unsafe { bytes.as_ptr().cast::<T>().read_unaligned() })
 }
 
 fn read_at(file: u64, offset: u64, target: &mut [u8]) -> Result<usize, u32> {
@@ -182,7 +178,56 @@ fn read_at(file: u64, offset: u64, target: &mut [u8]) -> Result<usize, u32> {
     }
 }
 
-fn open_file(path: &[u16]) -> Result<(Source, FileHeader, Vec<u8>), u32> {
+/// With the clock of a trace, in the time of the system.
+fn time_in(facts: &Live, time: i64) -> i64 {
+    let header = &facts.header;
+    let frequency = match header.clock {
+        clock::SYSTEM_TIME => return time,
+        clock::CYCLES => i64::from(header.speed_mhz) * 1_000_000,
+        _ => header.frequency,
+    };
+    let passed = i128::from(time) - i128::from(facts.counter);
+    let units = passed * 10_000_000 / i128::from(frequency.max(1));
+    header.started.saturating_add(units as i64)
+}
+
+/// When a block was delivered. Some of those that are put together from others already have it in
+/// the time of the system.
+fn delivered_at(facts: &Live, header: &BlockHeader) -> i64 {
+    match header.time >= facts.header.started {
+        true => header.time,
+        false => time_in(facts, header.time),
+    }
+}
+
+/// A block of a file, without compressing.
+fn read_block(file: u64, at: u64) -> Result<Block, u32> {
+    let mut start = [0; HEADER];
+    let count = read_at(file, at, &mut start)?;
+    let mut header = BlockHeader::read(&start[..count]).ok_or(error::INVALID_DATA)?;
+    let mut bytes = vec![0; header.size.min(LARGEST_BLOCK) as usize];
+    let count = read_at(file, at, &mut bytes)?;
+    bytes.truncate(count);
+    if header.flags & block_flag::COMPRESSED != 0 {
+        let source = bytes.get(HEADER..).ok_or(error::INVALID_DATA)?;
+        let mut whole = vec![0; header.used().clamp(HEADER as u32, LARGEST_BLOCK) as usize];
+        let count = etl::expand(source, &mut whole[HEADER..]).ok_or(error::INVALID_DATA)?;
+        whole.truncate(HEADER + count);
+        bytes = whole;
+    }
+    // If the file is cut, it has what it has.
+    header.filled = header.used().min(bytes.len() as u32);
+    Ok(Block {
+        header,
+        bytes,
+        next: HEADER,
+        time: i64::MIN,
+    })
+}
+
+type Start = (Source, Live, Vec<u8>);
+
+fn open_file(path: &[u16]) -> Result<Start, u32> {
     const GENERIC_READ: u32 = 0x8000_0000;
     const SHARE_EVERYTHING: u32 = 7;
     const OPEN_EXISTING: u32 = 3;
@@ -202,53 +247,84 @@ fn open_file(path: &[u16]) -> Result<(Source, FileHeader, Vec<u8>), u32> {
     if handle == u64::MAX {
         return Err(crate::GetLastError());
     }
-    let mut source = Source::File(handle, Vec::new());
-    let answer = (|| {
-        let mut start = vec![0; size_of::<FileHeader>() + 4 * comun::trace::TEXT];
-        let count = read_at(handle, 0, &mut start)?;
-        let facts: FileHeader = read(&start[..count]).ok_or(error::INVALID_DATA)?;
-        // Those of Windows have a format that is not described anywhere.
-        if facts.magic != MAGIC {
-            return Err(error::NOT_SUPPORTED);
-        }
-        if facts.block_size < 4096 || facts.block_size > 16 << 20 {
-            return Err(error::INVALID_DATA);
-        }
-        let texts = start.split_off(size_of::<FileHeader>());
-        let mut places = Vec::new();
-        for place in 1.. {
-            let mut header = [0; size_of::<BlockHeader>()];
-            let at = u64::from(facts.block_size) * u64::from(place);
-            let count = read_at(handle, at, &mut header)?;
-            let Some(header) = read::<BlockHeader>(&header[..count]) else {
-                break;
-            };
-            // One made in advance has room that has not been used yet.
-            if header.used as usize > size_of::<BlockHeader>() && header.used <= facts.block_size {
-                places.push((header.number, place));
-            }
-        }
-        places.sort_unstable();
-        Ok((facts, texts, places))
-    })();
-    match answer {
-        Ok((facts, texts, places)) => {
-            // From the last one to the first one, to take them from the end.
-            let places = places.iter().rev().map(|&(_, place)| place).collect();
-            source = Source::File(handle, places);
-            Ok((source, facts, texts))
-        }
+    match look_at(handle) {
+        Ok((places, facts, texts)) => Ok((Source::File(handle, places), facts, texts)),
         Err(error) => {
-            if let Source::File(handle, _) = source {
-                CloseHandle(handle);
-            }
+            CloseHandle(handle);
             Err(error)
         }
     }
 }
 
-fn open_session(name: &[u16]) -> Result<(Source, FileHeader, Vec<u8>), u32> {
-    let (mut handle, mut facts) = (0_u64, FileHeader::default());
+/// What a file says that it is, and where its blocks are.
+fn look_at(file: u64) -> Result<(Vec<Place>, Live, Vec<u8>), u32> {
+    /// As much as the header can be, and enough to know when the first event of a block was, even
+    /// if it is compressed.
+    const FIRST: usize = 64 << 10;
+    const START: usize = HEADER + 64;
+    let mut bytes = vec![0; FIRST];
+    let count = read_at(file, 0, &mut bytes)?;
+    let bytes = &bytes[..count];
+    let first = BlockHeader::read(bytes).ok_or(error::INVALID_DATA)?;
+    let (facts, texts) = Live::read(bytes).ok_or(error::INVALID_DATA)?;
+    let block_size = facts.header.block_size;
+    if !first.is_valid() || !(1 << 10..=LARGEST_BLOCK).contains(&block_size) {
+        return Err(error::INVALID_DATA);
+    }
+    let mut places = Vec::new();
+    let mut at = u64::from(first.size);
+    loop {
+        let mut start = [0; START];
+        let count = read_at(file, at, &mut start)?;
+        let Some(header) = BlockHeader::read(&start[..count]) else {
+            break;
+        };
+        // All of them take the same, unless they are compressed or the file has been put together
+        // from others. One made in advance has room that has not been used yet.
+        if !header.is_valid() {
+            if first.size != block_size {
+                break;
+            }
+            at += u64::from(block_size);
+            continue;
+        }
+        if header.flags & block_flag::COMPRESSED != 0 && first.state != etl::XPRESS {
+            return Err(error::NOT_SUPPORTED);
+        }
+        if header.size > LARGEST_BLOCK || header.used() > LARGEST_BLOCK {
+            return Err(error::INVALID_DATA);
+        }
+        if header.used() as usize > HEADER {
+            let mut events = [0; 64];
+            let end = count.min(header.size as usize);
+            let count = match header.flags & block_flag::COMPRESSED {
+                0 => {
+                    let events = &mut events[..end - HEADER];
+                    events.copy_from_slice(&start[HEADER..end]);
+                    events.len()
+                }
+                // What does not fit is only what comes later.
+                _ => etl::expand_start(&start[HEADER..end], &mut events),
+            };
+            let time = match etl::first_time(&events[..count]) {
+                Some(time) => time_in(&facts, time),
+                None => delivered_at(&facts, &header),
+            };
+            places.push(Place {
+                time,
+                number: header.number,
+                at,
+            });
+        }
+        at += u64::from(header.size);
+    }
+    // To take them from the end.
+    places.sort_by_key(|place| core::cmp::Reverse((place.time, place.number)));
+    Ok((places, facts, texts.to_vec()))
+}
+
+fn open_session(name: &[u16]) -> Result<Start, u32> {
+    let (mut handle, mut facts) = (0_u64, Live::default());
     // SAFETY: there is room for the answer.
     let status = unsafe {
         let (to, from) = (room_of(&mut handle), name.as_ptr() as u64);
@@ -265,40 +341,9 @@ fn open_session(name: &[u16]) -> Result<(Source, FileHeader, Vec<u8>), u32> {
     if status != Status::SUCCESS {
         return Err(error_of(status));
     }
-    facts.name_length = name.len() as u32;
-    facts.file_length = 0;
-    let texts = name.iter().flat_map(|unit| unit.to_le_bytes()).collect();
+    let units = name.iter().chain(&[0, 0]);
+    let texts = units.flat_map(|unit| unit.to_le_bytes()).collect();
     Ok((Source::Session(handle), facts, texts))
-}
-
-fn log_header(facts: &FileHeader) -> LogHeader {
-    let [major, minor, build] = comun::nt::WINDOWS_VERSION;
-    let mut zone = [0; 43];
-    // SAFETY: there is room for it.
-    unsafe { crate::zone::GetTimeZoneInformation((&raw mut zone).cast()) };
-    LogHeader {
-        block_size: facts.block_size,
-        version: [major as u8, minor as u8, 0, 0],
-        build,
-        processors: facts.processors,
-        ended: facts.ended,
-        tick: 156_250,
-        max_file: facts.max_file,
-        mode: facts.mode,
-        blocks: facts.blocks,
-        start_blocks: 1,
-        pointer_size: 8,
-        lost_events: facts.lost_events,
-        speed_mhz: 0,
-        name: 0,
-        file: 0,
-        zone,
-        booted: facts.booted,
-        frequency: facts.frequency,
-        started: facts.started,
-        clock: facts.clock,
-        lost_blocks: facts.lost_blocks,
-    }
 }
 
 unsafe fn open(log: *mut LogFile, is_wide: bool) -> u64 {
@@ -316,34 +361,29 @@ unsafe fn open(log: *mut LogFile, is_wide: bool) -> u64 {
         true => open_session(&name),
         false => open_file(&name),
     };
-    let (source, facts, mut texts) = match answer {
+    let (source, facts, texts) = match answer {
         Ok(answer) => answer,
         Err(error) => {
             fail(error);
             return u64::MAX;
         }
     };
-    log.header = log_header(&facts);
-    log.block_size = facts.block_size;
-    log.is_kernel = 0;
+    log.header = facts.header;
+    (log.header.name, log.header.file) = (0, 0);
+    log.block_size = facts.header.block_size;
+    let units = texts
+        .chunks_exact(2)
+        .map(|two| u16::from_le_bytes([two[0], two[1]]));
+    let of_kernel = comun::trace::KERNEL_LOGGER.encode_utf16();
+    log.is_kernel = units.take_while(|&unit| unit != 0).eq(of_kernel).into();
     log.blocks_read = 0;
-    let (name, file) = (
-        facts.name_length as usize * 2,
-        facts.file_length as usize * 2,
-    );
-    let end = (name + file).min(texts.len());
-    texts.truncate(end);
-    let file = texts.split_off(name.min(end));
-    texts.extend([0, 0]);
-    texts.extend(file);
-    texts.extend([0, 0]);
     let opened = Opened {
         source,
         log: *log,
         facts,
         texts,
-        block: Vec::new(),
-        next: 0,
+        blocks: Vec::new(),
+        is_whole: false,
         has_started: false,
         has_ended: false,
     };
@@ -388,32 +428,40 @@ enum Stop {
 }
 
 impl Opened {
-    /// Reads the next block. False if there are no more.
+    /// Reads another block. False if there are no more.
     fn load(&mut self, trace: &Trace) -> Result<bool, u32> {
-        self.next = 0;
         if self.has_ended || trace.is_closed.load(SeqCst) {
             return Ok(false);
         }
-        let size = self.facts.block_size as usize;
-        self.block.resize(size, 0);
-        match &mut self.source {
+        let block = match &mut self.source {
             Source::File(handle, places) => {
                 let Some(place) = places.pop() else {
                     self.has_ended = true;
                     return Ok(false);
                 };
-                read_at(*handle, size as u64 * u64::from(place), &mut self.block)?;
+                read_block(*handle, place.at)?
             }
             Source::Session(handle) => loop {
+                let mut bytes = vec![0; self.facts.header.block_size as usize];
                 // From time to time, it is seen whether it has been closed.
                 let wait = -2_000_000_i64;
                 // SAFETY: there is as much room as it is told.
                 let status = unsafe {
-                    let (to, until) = (self.block.as_mut_ptr() as u64, address(&wait));
-                    NtTrace(operation::READ, *handle, to, size as u64, until, 0)
+                    let (to, until) = (bytes.as_mut_ptr() as u64, address(&wait));
+                    let size = bytes.len() as u64;
+                    NtTrace(operation::READ, *handle, to, size, until, 0)
                 };
                 match status {
-                    Status::SUCCESS => break,
+                    Status::SUCCESS => {
+                        let header = BlockHeader::read(&bytes).ok_or(error::INVALID_DATA)?;
+                        self.is_whole = header.flags & block_flag::FLUSH_MARKER != 0;
+                        break Block {
+                            header,
+                            bytes,
+                            next: HEADER,
+                            time: i64::MIN,
+                        };
+                    }
                     Status::TIMEOUT if !trace.is_closed.load(SeqCst) => {}
                     Status::TIMEOUT | Status::NO_MORE_ENTRIES => {
                         self.has_ended = true;
@@ -422,40 +470,67 @@ impl Opened {
                     other => return Err(error_of(other)),
                 }
             },
-        }
-        self.next = size_of::<BlockHeader>();
+        };
+        self.blocks.push(block);
         Ok(true)
     }
 
-    fn block_header(&self) -> BlockHeader {
-        read(&self.block).unwrap_or_default()
+    /// Whether there can be, in what has not been read yet, something from before that time.
+    fn has_before(&self, time: Option<i64>) -> bool {
+        match &self.source {
+            Source::File(_, places) => places
+                .last()
+                .is_some_and(|place| time.is_none_or(|time| place.time <= time)),
+            Source::Session(_) => !self.is_whole,
+        }
     }
 
-    /// When the next event was, in the time of the system. Reads blocks until there is one.
-    fn peek(&mut self, trace: &Trace) -> Result<Option<i64>, Stop> {
-        loop {
-            if self.next != 0 {
-                let used = self.block_header().used as usize;
-                if self.next + size_of::<Record>() + size_of::<EventHeader>() <= used {
-                    let rest = &self.block[self.next + size_of::<Record>()..];
-                    let header: EventHeader = read(rest).unwrap_or_default();
-                    return Ok(Some(self.time_of(header.time)));
+    /// When the next event of a block was. False if it has no more.
+    fn look(&mut self, index: usize) -> Result<bool, Stop> {
+        let facts = self.facts;
+        let block = &mut self.blocks[index];
+        match block.events().and_then(Found::read) {
+            None => Ok(false),
+            Some(Err(_)) => Err(Stop::Error(error::INVALID_DATA)),
+            Some(Ok(found)) => {
+                if found.has_time {
+                    block.time = time_in(&facts, found.header.time);
+                } else if block.time == i64::MIN {
+                    // It is the only thing that is known.
+                    block.time = delivered_at(&facts, &block.header);
                 }
-                self.finish_block()?;
+                Ok(true)
+            }
+        }
+    }
+
+    /// When the next event was, in the time of the system, and the block that has it. Reads until
+    /// there is one.
+    fn peek(&mut self, trace: &Trace) -> Result<Option<(i64, usize)>, Stop> {
+        loop {
+            let times = self.blocks.iter().enumerate();
+            let first = times.map(|(index, one)| (one.time, index)).min();
+            if first.is_some() && !self.has_before(first.map(|one| one.0)) {
+                return Ok(first);
             }
             if !self.load(trace).map_err(Stop::Error)? {
-                return Ok(None);
+                return Ok(first);
+            }
+            let last = self.blocks.len() - 1;
+            if !self.look(last)? {
+                self.finish_block(last)?;
             }
         }
     }
 
     /// Tells the program that a block has been read.
-    fn finish_block(&mut self) -> Result<(), Stop> {
-        let header = self.block_header();
-        self.next = 0;
+    fn finish_block(&mut self, index: usize) -> Result<(), Stop> {
+        let block = self.blocks.remove(index);
         self.log.blocks_read += 1;
-        self.log.filled = header.used;
-        self.log.lost_events = header.lost_events;
+        self.log.filled = block.header.used();
+        // The processors deliver theirs at once, and the next ones are of another time.
+        self.is_whole &= !self.blocks.is_empty();
+        self.log.lost_events = self.facts.header.lost_events;
         let Some(callback) = self.log.block_callback else {
             return Ok(());
         };
@@ -465,67 +540,49 @@ impl Opened {
         }
     }
 
-    fn time_of(&self, time: i64) -> i64 {
-        match self.facts.clock {
-            clock::SYSTEM_TIME => time,
-            // Both count in the same units.
-            _ => self.facts.started + (time - self.facts.counter),
-        }
-    }
-
     /// Gives the program the event that `peek` has found, if it is one of those it wants.
-    fn deliver(&mut self, is_wanted: bool) -> Result<(), Stop> {
+    fn deliver(&mut self, index: usize, is_wanted: bool) -> Result<(), Stop> {
         let wrong = || Stop::Error(error::INVALID_DATA);
-        let block = core::mem::take(&mut self.block);
-        let answer = (|| {
-            let used = block.get(self.next..).ok_or_else(wrong)?;
-            let record: Record = read(used).ok_or_else(wrong)?;
-            let event = used.get(..record.size as usize).ok_or_else(wrong)?;
-            if (record.size as usize) < size_of::<Record>() + size_of::<EventHeader>() {
-                return Err(wrong());
+        let block = &mut self.blocks[index];
+        let bytes = core::mem::take(&mut block.bytes);
+        let (start, end) = (block.next, block.header.used() as usize);
+        let found = bytes.get(start..end).and_then(Found::read);
+        let found = found.ok_or_else(wrong)?.map_err(|_| wrong())?;
+        block.next += found.size;
+        let (time, place) = (block.time, (block.header.processor(), block.header.session));
+        if is_wanted {
+            let mut header = found.header;
+            // One that does not say when it was does not say it here either.
+            if self.log.mode & RAW_TIME == 0 && found.has_time {
+                header.time = time;
             }
-            let mut header: EventHeader = read(&event[size_of::<Record>()..]).ok_or_else(wrong)?;
-            if self.log.mode & RAW_TIME == 0 {
-                header.time = self.time_of(header.time);
-            }
-            let mut at = size_of::<Record>() + size_of::<EventHeader>();
-            let mut extras = Vec::new();
-            for index in 1..=record.extras {
-                let extra: ExtraHeader =
-                    read(event.get(at..).ok_or_else(wrong)?).ok_or_else(wrong)?;
-                at += size_of::<ExtraHeader>();
-                let data = event.get(at..at + extra.size as usize).ok_or_else(wrong)?;
-                extras.push(Extra {
-                    unused: 0,
-                    kind: extra.kind,
-                    is_followed: (index != record.extras).into(),
-                    size: extra.size,
-                    at: data.as_ptr(),
-                });
-                at += data.len().next_multiple_of(8);
-            }
-            let data = event
-                .get(at..at + record.data_size as usize)
-                .ok_or_else(wrong)?;
-            self.next += record.size as usize;
-            Ok((header, record.processor, extras, data))
-        })();
-        let result = match answer {
-            Ok((header, processor, extras, data)) => {
-                if is_wanted {
-                    self.call(&header, processor, &extras, data);
-                }
-                Ok(())
-            }
-            Err(stop) => Err(stop),
-        };
-        self.block = block;
-        result
+            let count = found.extras().count();
+            let extras = found.extras().enumerate().map(|(at, (kind, data))| Extra {
+                unused: 0,
+                kind,
+                is_followed: (at + 1 != count).into(),
+                size: data.len() as u16,
+                at: data.as_ptr(),
+            });
+            let extras: Vec<_> = extras.collect();
+            self.call(&header, place, &extras, found.data);
+        }
+        self.blocks[index].bytes = bytes;
+        if !self.look(index)? {
+            self.finish_block(index)?;
+        }
+        Ok(())
     }
 
-    fn call(&mut self, header: &EventHeader, processor: u16, extras: &[Extra], data: &[u8]) {
+    /// Gives it, with the processor and the session that it is of.
+    fn call(
+        &mut self,
+        header: &EventHeader,
+        (processor, session): (u16, u16),
+        extras: &[Extra],
+        data: &[u8],
+    ) {
         self.log.time = header.time;
-        let session = self.facts.session as u16;
         if self.log.mode & EVENT_RECORD != 0 {
             let mut record = EventRecord {
                 header: *header,
@@ -560,14 +617,15 @@ impl Opened {
             session,
             ..OldEvent::default()
         };
-        if let Some(instance) = extras.iter().find(|one| one.kind == INSTANCE) {
-            // SAFETY: this is how `TraceEventInstance` writes it, and it has been checked that it
-            // is inside.
+        if let Some(instance) = extras.iter().find(|one| one.kind == INSTANCE_INFO) {
+            // SAFETY: it has been checked that it is inside.
             let data = unsafe { core::slice::from_raw_parts(instance.at, instance.size.into()) };
-            if let Some([number, parent]) = read::<[u32; 2]>(data) {
-                (event.instance, event.parent) = (number, parent);
+            if let Some((numbers, class)) = data.split_first_chunk::<8>() {
+                let [a, b, c, d, rest @ ..] = *numbers;
+                event.instance = u32::from_le_bytes([a, b, c, d]);
+                event.parent = u32::from_le_bytes(rest);
+                event.parent_guid = class.try_into().unwrap_or_default();
             }
-            event.parent_guid = data.get(8..).and_then(read).unwrap_or_default();
         }
         self.log.event = event;
         let of_class = OF_CLASSES.lock().get(&event.guid).copied();
@@ -580,53 +638,63 @@ impl Opened {
     }
 
     /// The first event says what the trace is like.
-    fn start(&mut self) {
+    fn start(&mut self) -> Result<(), Stop> {
         /// `EventTraceGuid`: 68fdd900-4a3e-11d1-84f4-0000f80464e3.
         const EVENT_TRACE: Guid = [
             0x00, 0xD9, 0xFD, 0x68, 0x3E, 0x4A, 0xD1, 0x11, 0x84, 0xF4, 0x00, 0x00, 0xF8, 0x04,
             0x64, 0xE3,
         ];
         if core::mem::replace(&mut self.has_started, true) {
-            return;
+            return Ok(());
         }
         let own = &self.log.header;
-        // SAFETY: only its bytes are read, and it has no gaps.
-        let own = unsafe {
-            core::slice::from_raw_parts((&raw const *own).cast::<u8>(), size_of::<LogHeader>())
-        };
-        let data = [own, &self.texts].concat();
+        let data = [etl::bytes_of(own), &self.texts].concat();
         let header = EventHeader {
             size: size_of::<EventHeader>() as u16,
             flags: header_flag::CLASSIC | header_flag::IS_64_BIT,
-            time: self.facts.started,
+            time: self.facts.header.started,
             provider: EVENT_TRACE,
             version: 2,
             ..EventHeader::default()
         };
-        self.call(&header, 0, &[], &data);
+        self.call(&header, (0, 0), &[], &data);
+        // Windows writes others behind it, in the same block.
+        if let Source::File(file, _) = self.source {
+            let mut block = read_block(file, 0).map_err(Stop::Error)?;
+            let first = block.events().and_then(Found::read);
+            let first = first.and_then(Result::ok).map_or(0, |found| found.size);
+            block.next += first;
+            self.blocks.push(block);
+            if !self.look(0)? {
+                self.finish_block(0)?;
+            }
+        }
+        Ok(())
     }
 }
 
 /// Reads several at once, in the order in which things happened.
 fn process(traces: &[Arc<Trace>], all: &mut [Opened], from: i64, to: i64) -> Result<(), Stop> {
-    all.iter_mut().for_each(Opened::start);
+    for one in all.iter_mut() {
+        one.start()?;
+    }
     loop {
-        let mut first: Option<(i64, usize)> = None;
+        let mut first: Option<(i64, usize, usize)> = None;
         for (index, (one, trace)) in all.iter_mut().zip(traces).enumerate() {
-            if let Some(time) = one.peek(trace)? {
+            if let Some((time, block)) = one.peek(trace)? {
                 first = match first {
                     Some(first) if first.0 <= time => Some(first),
-                    _ => Some((time, index)),
+                    _ => Some((time, index, block)),
                 };
             }
         }
-        let Some((time, index)) = first else {
+        let Some((time, index, block)) = first else {
             return Ok(());
         };
         if traces[index].is_closed.load(SeqCst) {
             return Ok(());
         }
-        all[index].deliver((from..=to).contains(&time))?;
+        all[index].deliver(block, (from..=to).contains(&time))?;
     }
 }
 

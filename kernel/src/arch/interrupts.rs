@@ -8,7 +8,8 @@
 
 use super::{apic, cpu, gdt, lines, pic, processor};
 use crate::memory::user::{AddressSpace, Touch};
-use crate::{console, driver, exception, fs, input, println, scheduler, stack};
+use crate::trace::system;
+use crate::{console, driver, exception, fs, input, println, process, scheduler, stack, syscall};
 use comun::nt::{ExceptionRecord, Status};
 use core::arch::{asm, naked_asm};
 use core::mem::size_of;
@@ -96,12 +97,13 @@ extern "C" fn common() {
         // Until it is on the stack of the next thread, nobody else can take the one being left.
         "cli",
         "mov rsp, rax",
+        "mov rdi, rax",
         "call {arrived}",
         "mov rax, rsp",
         "jmp {resume}",
         gs_base = const cpu::MSR_GS_BASE,
         dispatch = sym dispatch,
-        arrived = sym scheduler::arrived,
+        arrived = sym arrived,
         resume = sym resume,
     )
 }
@@ -133,6 +135,24 @@ pub(super) extern "C" fn resume() {
         "2:",
         "iretq",
     )
+}
+
+/// Already on the stack of the thread that continues. If it returns to its program and something
+/// special has been queued for it, that goes first.
+extern "C" fn arrived(frame: *mut TrapFrame) {
+    scheduler::arrived();
+    // SAFETY: it is the frame with which this same thread is going to continue.
+    let frame = unsafe { &mut *frame };
+    if frame.cs & 3 != 3 || !process::has_special_apcs() {
+        return;
+    }
+    let is_for_it = scheduler::current_thread().is_some_and(|thread| thread.has_special_apc());
+    if is_for_it {
+        // SAFETY: it was going to its program: no lock is held.
+        unsafe { cpu::enable_interrupts() };
+        syscall::before_leaving(frame);
+        cpu::disable_interrupts();
+    }
 }
 
 /// Entry of the vectors without an error code: it pushes a zero in its place.
@@ -255,6 +275,7 @@ extern "C" fn dispatch(frame: *mut TrapFrame) -> *mut TrapFrame {
         TIMER => {
             scheduler::tick();
             crate::profile::tick(trap);
+            system::sample(trap);
             // Devices are the first one's business.
             if processor::index() == 0 {
                 input::poll();
@@ -325,7 +346,22 @@ fn user_exception(vector: u8, frame: &mut TrapFrame) {
                 e if e & 2 != 0 => 1,  // escribir
                 _ => 0,
             };
-            match with_space(|space| space.touch(address, frame.error)) {
+            let is_traced = system::is_on(comun::trace::source::PAGE_FAULTS);
+            let (touched, kind) = with_space(|space| {
+                let kind = is_traced.then(|| space.fault_kind(address, frame.error));
+                (space.touch(address, frame.error), kind)
+            });
+            if let Some(kind) = kind {
+                const GUARD: u8 = 13;
+                const VIOLATION: u8 = 15;
+                let kind = match touched {
+                    Touch::Overflow => GUARD,
+                    Touch::NotMine => VIOLATION,
+                    _ => kind,
+                };
+                system::fault(kind, address, frame.rip);
+            }
+            match touched {
                 Touch::Done => return,
                 Touch::Overflow => return exception::raise(frame, Status::STACK_OVERFLOW, &[]),
                 Touch::Failed(error) => {

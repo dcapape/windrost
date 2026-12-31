@@ -1,8 +1,13 @@
 //! What is asked of ports.
 
+mod attributes;
+
+use self::attributes::Delivery;
 use super::*;
 use crate::lpc::{self, LARGEST, Message, Port, Shown};
-use comun::lpc::{Accept, Connect, Exchange, Header, Known, Piece, View, operation};
+use comun::lpc::{
+    Accept, Connect, Exchange, Header, Known, Options, Piece, View, attribute, kind, operation,
+};
 use core::mem::offset_of;
 use core::sync::atomic::Ordering::Relaxed;
 
@@ -21,7 +26,8 @@ impl Call<'_> {
             operation::EXCHANGE => return self.exchange(&port()?, place),
             operation::COPY => self.copy_piece(&*port()?, place)?,
             operation::IMPERSONATE => {
-                let token = port()?.asked(place as u32)?.token;
+                let message = port()?.asked(place as u32)?;
+                let token = message.credentials(message.impersonation())?;
                 // It is for doing less than its process can, not more.
                 let own = &self.process.token;
                 let token = match own.escapes(&token) {
@@ -31,7 +37,7 @@ impl Call<'_> {
                 let old = self.thread.token.lock().replace(token);
                 drop(old);
             }
-            operation::DISCONNECT => port()?.close(),
+            operation::DISCONNECT => port()?.close()?,
             operation::TELL_END => {
                 let port = Arc::downgrade(&port()?);
                 self.thread.end_ports.lock().push(port);
@@ -42,10 +48,12 @@ impl Call<'_> {
                     context: port.context.load(Relaxed),
                     sequence: port.sequence(),
                     is_connected: port.is_connected() as u32,
+                    flags: port.options().flags & !Options::IS_OLD,
+                    other: port.other_process().map_or(0, |process| process.id as u32),
                 };
                 self.write(place, known)?;
             }
-            _ => return Err(Status::INVALID_PARAMETER),
+            other => self.port_resources(other, &port()?, place)?,
         }
         Ok(Status::SUCCESS)
     }
@@ -61,18 +69,31 @@ impl Call<'_> {
         if view.section == 0 {
             return Ok(None);
         }
-        let mut handles = self.process.handles.lock();
-        let object = handles.get_for(view.section, rights::section::READ)?;
-        let Object::Section(section) = object else {
-            return Err(Status::OBJECT_TYPE_MISMATCH);
-        };
-        let (_, access) = handles.get_with(view.section)?;
+        let (section, may_write) = self.section_of(view.section)?;
         Ok(Some(Shown {
             section,
             offset: view.offset,
             size: view.size,
-            may_write: access & rights::section::WRITE != 0,
+            may_write,
         }))
+    }
+
+    /// It, and whether it can be written to.
+    fn section_of(&self, handle: u64) -> Result<(Arc<Section>, bool)> {
+        let mut handles = self.process.handles.lock();
+        let object = handles.get_for(handle, rights::section::READ)?;
+        let Object::Section(section) = object else {
+            return Err(Status::OBJECT_TYPE_MISMATCH);
+        };
+        let (_, access) = handles.get_with(handle)?;
+        Ok((section, access & rights::section::WRITE != 0))
+    }
+
+    fn options(&self, address: u64) -> Result<Option<Options>> {
+        match address {
+            0 => Ok(None),
+            address => self.read(address).map(Some),
+        }
     }
 
     /// The handle goes where the second argument says.
@@ -80,8 +101,13 @@ impl Call<'_> {
         let handle_at = self.arg(1)?;
         let mut wanted: Connect = self.read(place)?;
         self.write(handle_at, 0_u64)?;
-        let name = names::resolve(&self.read_string(wanted.name)?, true)?;
-        let name = security::own_name(name);
+        let name = match wanted.name {
+            0 => {
+                let (name, _) = self.object_name(wanted.attributes, Purpose::Existing)?;
+                name.ok_or(Status::INVALID_PARAMETER)?
+            }
+            name => security::own_name(names::resolve(&self.read_string(name)?, true)?),
+        };
         let (object, _) = object::find(&name, nt::object::PORT)?;
         let listener = names::cast::<Port>(object)?;
         let is_right = match wanted.server {
@@ -97,9 +123,14 @@ impl Call<'_> {
         }
         let data = self.bytes(wanted.data, wanted.size as usize)?;
         let shown = self.shown(&wanted.view)?;
-        let until = self.deadline(wanted.timeout)?;
-        let (result, answer) = listener.connect(self.thread, data, shown, until);
-        if let Some(answer) = answer {
+        let options = self.options(wanted.options)?;
+        let (carried, _) = self.capture(None, wanted.sent, Some(listener.options()))?;
+        let until = match wanted.is_asynchronous {
+            0 => Some(self.deadline(wanted.timeout)?),
+            _ => None,
+        };
+        let (result, answer) = listener.connect(self.thread, data, carried, shown, options, until);
+        if let Some(answer) = &answer {
             let size = answer.data.len().min(wanted.room as usize);
             self.process
                 .space
@@ -107,6 +138,7 @@ impl Call<'_> {
                 .write(wanted.data, &answer.data[..size])?;
             wanted.size = answer.data.len() as u32;
             wanted.largest = answer.largest;
+            wanted.id = answer.id;
             [wanted.view, wanted.other_view] = answer.views;
         } else {
             wanted.size = 0;
@@ -114,7 +146,18 @@ impl Call<'_> {
         self.write(place, wanted)?;
         let client = result?;
         client.context.store(wanted.context, Relaxed);
-        self.insert(handle_at, Object::Extra(client), 0)?;
+        self.insert(handle_at, Object::Extra(client.clone()), 0)?;
+        if let Some(answer) = answer {
+            let what = Delivery {
+                id: answer.id,
+                callback: 0,
+                contexts: [wanted.context, 0],
+                carried: &answer.carried,
+                token: None,
+                may_leave: true,
+            };
+            self.deliver(&client, wanted.received, &what)?;
+        }
         Ok(Status::SUCCESS)
     }
 
@@ -131,6 +174,9 @@ impl Call<'_> {
             connection.reject(data);
             return Ok(());
         }
+        let options = self.options(wanted.options)?;
+        let allowed = connection.client_options();
+        let (carried, _) = self.capture(Some(&listener), wanted.sent, allowed)?;
         // Each one sees what the other one shows.
         let client = connection.client().filter(|client| !client.is_finished());
         let views = client
@@ -146,8 +192,8 @@ impl Call<'_> {
             },
             of_client,
         );
-        let (context, largest) = (wanted.context, wanted.largest);
-        let port = connection.accept(&listener, context, data, for_client, largest);
+        let (context, data) = (wanted.context, (data, carried));
+        let port = connection.accept(&listener, context, data, for_client, options)?;
         // If something fails from here on, the port is closed and the client finds out.
         self.write(place, wanted)?;
         let is_complete = wanted.is_complete != 0;
@@ -211,6 +257,12 @@ impl Call<'_> {
     fn exchange(&self, port: &Arc<Port>, place: u64) -> Result<Status> {
         let mut wanted: Exchange = self.read(place)?;
         let until = self.deadline(wanted.timeout)?;
+        let has = |flag: u32| wanted.flags & flag != 0;
+        let (is_new, is_alertable) = (has(Exchange::IS_NEW), has(Exchange::IS_ALERTABLE));
+        let (goes_to, comes_to) = match is_new {
+            true => (wanted.sent_attributes, wanted.received_attributes),
+            false => (0, 0),
+        };
         let mut answer = None;
         if wanted.sent != 0 {
             let header: Header = self.read(wanted.sent)?;
@@ -218,28 +270,37 @@ impl Call<'_> {
                 return Err(Status::INVALID_PARAMETER);
             }
             let data = self.bytes(wanted.sent + Header::SIZE as u64, header.data as usize)?;
+            system::message(header.id, true);
             if wanted.flags & Exchange::REPLY != 0 {
-                port.answer(self.thread, header, data)?;
+                let sender = port.asked(header.id)?.sender();
+                let target = sender.map(|sender| sender.options());
+                let (carried, removes) = self.capture(Some(port), goes_to, target)?;
+                port.answer(self.thread, header, data, carried, removes)?;
             } else if wanted.flags & Exchange::REQUEST != 0 {
                 let header = Header {
-                    kind: comun::lpc::kind::REQUEST,
+                    kind: kind::REQUEST,
                     ..header
                 };
-                answer = Some(port.ask(self.thread, header, data, until)?);
+                let target = port.other_options()?;
+                let (carried, _) = self.capture(Some(port), goes_to, Some(target))?;
+                answer = Some(port.ask(self.thread, header, data, carried, until)?);
             } else {
                 let is_answered = wanted.flags & Exchange::ASYNC != 0;
                 let header = Header {
                     kind: match is_answered {
-                        true => comun::lpc::kind::REQUEST,
-                        false => comun::lpc::kind::DATAGRAM,
+                        true => kind::REQUEST,
+                        false => kind::DATAGRAM,
                     },
                     ..header
                 };
-                port.send(self.thread, header, data, is_answered)?;
+                let target = port.other_options()?;
+                let (carried, _) = self.capture(Some(port), goes_to, Some(target))?;
+                let id = port.send(self.thread, header, data, carried, is_answered)?;
+                self.tell_number(port, goes_to, id)?;
             }
         }
         if answer.is_none() && wanted.flags & Exchange::RECEIVE != 0 {
-            match port.receive(self.thread, wanted.room as usize, until) {
+            match port.receive(self.thread, wanted.room as usize, is_alertable, until) {
                 Ok((message, context)) => {
                     wanted.context = context;
                     answer = Some(message);
@@ -256,14 +317,47 @@ impl Call<'_> {
             if size > wanted.room as usize {
                 return Err(Status::BUFFER_TOO_SMALL);
             }
-            self.write(wanted.received, message.header)?;
+            system::message(message.header.id, false);
             let data_at = wanted.received + Header::SIZE as u64;
             self.process.space.lock().write(data_at, &message.data)?;
+            let mut header = message.header;
+            if is_new {
+                let is_made = matches!(header.kind, kind::CANCELED | kind::PORT_CLOSED);
+                let what = Delivery {
+                    id: header.id,
+                    callback: header.view as u32,
+                    contexts: [wanted.context, message.context],
+                    carried: &message.carried,
+                    token: (!is_made).then_some(&*message.token),
+                    may_leave: !message.is_answered() && !message.is_connection(),
+                };
+                if self.deliver(port, comes_to, &what)? {
+                    header.kind |= kind::IS_HELD;
+                }
+            } else if message.carried.stays() {
+                port.let_go(header.id);
+            }
+            self.write(wanted.received, header)?;
             wanted.room = size as u32;
             wanted.sequence = port.sequence();
             self.write(place, wanted)?;
         }
         Ok(Status::SUCCESS)
+    }
+
+    /// To be able to take back what has just been sent.
+    fn tell_number(&self, port: &Port, attributes: u64, id: u32) -> Result {
+        if attributes == 0 {
+            return Ok(());
+        }
+        let room: u32 = self.read(attributes)?;
+        let Some(start) = attribute::place(room, attribute::CONTEXT) else {
+            return Ok(());
+        };
+        let place = attributes + start as u64;
+        let mut context: attribute::Context = self.read(place)?;
+        (context.id, context.sequence) = (id, port.sequence());
+        self.write(place, context)
     }
 
     fn copy_piece(&self, port: &Port, place: u64) -> Result {

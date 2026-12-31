@@ -32,8 +32,22 @@ impl Call<'_> {
                 [access as u64, count as u64, attributes as u64, 0]
             }
             (TYPE, _) => {
-                text = utf16(object.type_name());
-                [security::all_rights(&object) as u64, 0, 0, 0]
+                let name = object.type_name();
+                text = utf16(name);
+                // Those that are only used inside the kernel are not known.
+                let mut found: Vec<Object> = Vec::new();
+                let mut handles = 0_u64;
+                for process in process::all() {
+                    let all = process.handles.lock().of_type(name);
+                    handles += all.len() as u64;
+                    for one in all {
+                        if !found.iter().any(|other| other.is_same(&one)) {
+                            found.push(one);
+                        }
+                    }
+                }
+                let rights = security::all_rights(&object) as u64;
+                [rights, found.len() as u64, handles, 0]
             }
             (EVENT, Object::Event(event)) => {
                 let (turns_off, is_active) = event.state();

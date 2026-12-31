@@ -285,11 +285,15 @@ pub unsafe extern "system" fn KiUserApcDispatcher() -> ! {
         "mov r9, rsp",
         "call qword ptr [rsp + 24]",
         "mov rcx, rsp",
-        "mov edx, 1",
+        // After a special one, the others keep waiting.
+        "xor edx, edx",
+        "cmp qword ptr [rsp + 32], {special}",
+        "setne dl",
         "call {go}",
         "mov ecx, eax",
         "call {fail}",
         "int3",
+        special = const comun::nt::SPECIAL_APC,
         go = sym NtContinue,
         fail = sym crate::exception::RtlRaiseStatus,
     )

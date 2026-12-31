@@ -293,7 +293,16 @@ fn ask_key(key: u64, is_type: bool) -> Result<([u64; 4], Vec<u8>), Status> {
     } else {
         unsafe { access(key) }.into()
     };
-    Ok(([access, 1, 0, 0], text))
+    // Of the keys, only those of this program are known.
+    let count = kernel32!("MiOsCountKeys" as fn() -> u32);
+    let (second, third) = match is_type {
+        true => {
+            let count = unsafe { count() }.into();
+            (count, count)
+        }
+        false => (1, 0),
+    };
+    Ok(([access, second, third, 0], text))
 }
 
 #[unsafe(no_mangle)]
@@ -320,7 +329,7 @@ pub unsafe extern "system" fn NtQueryObject(
         true => ask_key(handle, class == TYPE),
         false => ask(handle, what),
     };
-    let ([first, handles, attributes, _], text) = match found {
+    let ([first, second, third, _], text) = match found {
         Ok(answer) => answer,
         Err(status) => return status,
     };
@@ -332,12 +341,7 @@ pub unsafe extern "system" fn NtQueryObject(
             } else {
                 text.len() as u32 + 18
             };
-            let numbers = [
-                attributes as u32,
-                first as u32,
-                handles as u32,
-                handles as u32 + 1,
-            ];
+            let numbers = [third as u32, first as u32, second as u32, second as u32 + 1];
             let rest = [0, 0, 0, 0, 0, name, 0, 0, 0, 0];
             let numbers = numbers.iter().chain(&rest);
             let data: Vec<u8> = numbers.flat_map(|n| n.to_le_bytes()).collect();
@@ -352,9 +356,10 @@ pub unsafe extern "system" fn NtQueryObject(
             unsafe { give(&data, target, size, needed) }
         }
         _ => {
-            // OBJECT_TYPE_INFORMATION: after the name come the counts, which are not kept, the
-            // attributes that are not valid, the rights and the kind of memory.
+            // OBJECT_TYPE_INFORMATION: after the name come how many objects and handles there are,
+            // the attributes that are not valid, the rights and the kind of memory.
             let mut numbers = [0_u32; 22];
+            (numbers[0], numbers[1]) = (second as u32, third as u32);
             numbers[13..17].copy_from_slice(&generic(&text, first as u32));
             numbers[17] = first as u32;
             let middle: Vec<u8> = numbers.iter().flat_map(|n| n.to_le_bytes()).collect();

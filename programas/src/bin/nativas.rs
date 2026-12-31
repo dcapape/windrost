@@ -383,6 +383,8 @@ macro_rules! check {
     }};
 }
 
+#[path = "nativas/alpc.rs"]
+mod alpc;
 #[path = "nativas/confined.rs"]
 mod confined;
 #[path = "nativas/deals.rs"]
@@ -397,6 +399,8 @@ mod hives;
 mod memory;
 #[path = "nativas/names.rs"]
 mod names;
+#[path = "nativas/notices.rs"]
+mod notices;
 #[path = "nativas/odds.rs"]
 mod odds;
 #[path = "nativas/ports.rs"]
@@ -3156,6 +3160,19 @@ extern "system" fn inicio() -> ! {
         // SAFETY: it has no requirements.
         unsafe { ExitProcess(confined::child()) };
     }
+    if asks("publica") {
+        notices::child();
+    }
+    if asks("duran") {
+        notices::lasting();
+        // SAFETY: it has no requirements.
+        unsafe { ExitProcess(WRONG.load(Relaxed)) };
+    }
+    if asks("nucleo") {
+        traces::kernel::sessions();
+        // SAFETY: it has no requirements.
+        unsafe { ExitProcess(WRONG.load(Relaxed)) };
+    }
     if asks("espera") {
         debugger::wait_forever();
     }
@@ -3171,7 +3188,7 @@ extern "system" fn inicio() -> ! {
         }
     }
     say!("{count} funciones");
-    let tests: [(&str, fn()); 59] = [
+    let tests: [(&str, fn()); 68] = [
         ("mapas de bits", bitmaps),
         ("textos", texts),
         ("fechas", dates),
@@ -3220,11 +3237,20 @@ extern "system" fn inicio() -> ! {
         ("avisos de error", odds::hard_errors),
         ("variables del firmware", firmware::variables),
         ("medidas", odds::profiles),
+        ("hilos propios", odds::private_pools),
+        ("lugares de la memoria", odds::places),
+        ("ajustes del manifiesto", odds::manifests),
+        ("copias de un programa", debugger::copies),
+        ("llamadas especiales", odds::special_calls),
+        ("nombres de avisos", notices::names),
+        ("avisos que duran", notices::lasting),
+        ("avisos de cambios", notices::subscriptions),
         ("confinamiento", confined::tokens),
         ("trazas", traces::traces),
         ("transacciones", deals::transactions),
         ("participantes", deals::participants),
         ("puertos ALPC", ports::alpc),
+        ("lo que llevan los mensajes", alpc::extras),
         ("copias para csrss", ports::captures),
         ("otros hilos", debugger::threads),
         ("depurar", debugger::whole),
@@ -3243,6 +3269,7 @@ extern "system" fn inicio() -> ! {
         registry();
         wrapped_registry();
         deals::registry();
+        traces::kernel::sessions();
         hives::all();
         names::of_administrators();
         confined::profiles();

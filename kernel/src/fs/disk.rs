@@ -8,6 +8,7 @@ use super::memory::Memory;
 use super::nvme::Nvme;
 use super::virtio_scsi::VirtioScsi;
 use crate::sync::SpinLock;
+use crate::trace::system;
 use crate::{println, time};
 use alloc::boxed::Box;
 use alloc::sync::Arc;
@@ -96,22 +97,28 @@ const READS: Counters = (&USAGE.reads, &USAGE.read_bytes, &USAGE.read_time);
 const WRITES: Counters = (&USAGE.writes, &USAGE.write_bytes, &USAGE.write_time);
 
 /// Does a request to the disk of `C:` and counts it.
-fn count((count, bytes, spent): Counters, size: usize, request: impl FnOnce() -> Result) -> Result {
+fn count(is_write: bool, (sector, size): (u32, usize), request: impl FnOnce() -> Result) -> Result {
+    let (count, bytes, spent) = if is_write { WRITES } else { READS };
+    let number = system::new_request();
+    system::disk_starts(number, is_write);
     let start = time::uptime();
     Busy::change(1);
     let result = request();
     Busy::change(-1);
     if result.is_ok() {
+        let elapsed = time::uptime() - start;
         count.fetch_add(1, Relaxed);
         bytes.fetch_add(size as u64, Relaxed);
-        spent.fetch_add(time::uptime() - start, Relaxed);
+        spent.fetch_add(elapsed, Relaxed);
+        let place = u64::from(sector) * SECTOR as u64;
+        system::disk_ends(number, is_write, place, size, elapsed);
     }
     result
 }
 
 /// One of the reads that nobody holds the disk for.
-pub fn count_read(size: usize, request: impl FnOnce() -> Result) -> Result {
-    count(READS, size, request)
+pub fn count_read(sector: u32, size: usize, request: impl FnOnce() -> Result) -> Result {
+    count(false, (sector, size), request)
 }
 
 /// A disk with its controller. Each request is of up to `MAX_SECTORS`, which exist.
@@ -218,7 +225,9 @@ impl Disk {
         for chunk in buffer.as_chunks_mut().0.chunks_mut(MAX_SECTORS) {
             let sectors = chunk.len();
             match self.is_main {
-                true => count(READS, sectors * SECTOR, || self.drive.read(sector, chunk))?,
+                true => count(false, (sector, sectors * SECTOR), || {
+                    self.drive.read(sector, chunk)
+                })?,
                 false => self.drive.read(sector, chunk)?,
             }
             sector += sectors as u32;
@@ -235,7 +244,7 @@ impl Disk {
         }
         for chunk in data.as_chunks().0.chunks(MAX_SECTORS) {
             match self.is_main {
-                true => count(WRITES, chunk.len() * SECTOR, || {
+                true => count(true, (sector, chunk.len() * SECTOR), || {
                     self.drive.write(sector, chunk)
                 })?,
                 false => self.drive.write(sector, chunk)?,
@@ -249,13 +258,17 @@ impl Disk {
         if !self.is_main {
             return self.drive.flush();
         }
+        let number = system::new_request();
+        system::disk_flush_starts(number);
         let start = time::uptime();
         Busy::change(1);
         let result = self.drive.flush();
         Busy::change(-1);
         // It writes nothing more, but keeps it busy.
         if result.is_ok() {
-            USAGE.write_time.fetch_add(time::uptime() - start, Relaxed);
+            let elapsed = time::uptime() - start;
+            USAGE.write_time.fetch_add(elapsed, Relaxed);
+            system::disk_flushed(number, elapsed);
         }
         result
     }

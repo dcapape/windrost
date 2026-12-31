@@ -30,6 +30,7 @@ use crate::scheduler;
 use crate::section::Body;
 use crate::security;
 use crate::sync::Mutex;
+use crate::trace::system;
 use alloc::string::String;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
@@ -1143,6 +1144,26 @@ fn detach_images(path: &str, follow: bool, with_folders: bool) {
 
 /// Opens a file. The number tells what has happened: opened, created…
 pub fn open(path: &str, options: &OpenOptions) -> Result<(OpenFile, u64)> {
+    let opened = open_any(path, options);
+    system::file_opened(path, options, &opened);
+    opened
+}
+
+/// Those that are open in `C:`: their number and their path.
+pub fn open_files() -> Vec<(u64, String)> {
+    let found = with_files(|files| {
+        let handles = files.open.iter().flat_map(|one| &one.handles);
+        let all: Vec<u64> = handles.map(|one| one.id).collect();
+        let paths = all.into_iter().filter_map(|id| {
+            let path = files.path(id).ok()?;
+            Some((id, alloc::format!("C:{path}")))
+        });
+        Ok(paths.collect())
+    });
+    found.unwrap_or_default()
+}
+
+fn open_any(path: &str, options: &OpenOptions) -> Result<(OpenFile, u64)> {
     let access = expand_access(options.access);
     let new = |id, access, outside, local| OpenFile {
         id,
@@ -1182,6 +1203,11 @@ impl OpenFile {
             Some(local) => local.with(action),
             None => with_files(action),
         }
+    }
+
+    /// What it is known by in the traces.
+    pub fn number(&self) -> u64 {
+        self.id
     }
 
     /// Up-to-date data of the file.
@@ -1769,6 +1795,7 @@ pub struct VolumeName {
 impl Drop for OpenFile {
     fn drop(&mut self) {
         locks::forget_file(self.id);
+        system::file_closed(self.id);
         if self.outside.is_some() {
             return;
         }

@@ -486,6 +486,12 @@ pub extern "system" fn MiOsAccessOfKey(key: u64) -> u32 {
     handles.open.get(&key).map_or(0, |open| open.access)
 }
 
+/// Likewise: how many keys this program has open.
+#[unsafe(no_mangle)]
+pub extern "system" fn MiOsCountKeys() -> u32 {
+    HANDLES.lock().open.len() as u32
+}
+
 /// Specific to windrost, for `NtSetInformationKey`: changes the date of the last change.
 #[unsafe(no_mangle)]
 pub extern "system" fn MiOsTouchKey(key: u64, time: i64) -> u32 {

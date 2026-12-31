@@ -589,6 +589,13 @@ impl HandleTable {
         entries.filter(|entry| entry.object.is_same(object)).count()
     }
 
+    /// Those that are of a type, once for each handle.
+    pub fn of_type(&self, name: &str) -> Vec<Object> {
+        let objects = self.entries.iter().flatten().map(|entry| &entry.object);
+        let is_it = |object: &&Object| object.type_name() == name;
+        objects.filter(is_it).cloned().collect()
+    }
+
     /// How many are open.
     pub fn count(&self) -> usize {
         self.entries.iter().flatten().count()

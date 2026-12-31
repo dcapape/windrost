@@ -206,6 +206,8 @@ pub struct Tcp {
     round_trip: Option<(u64, u64)>,
     /// The program has already closed it: when it is abandoned.
     abandoned: Option<u64>,
+    /// The traces have been told that it is open.
+    pub is_told: bool,
 }
 
 /// `a - b` in the circular arithmetic of sequence numbers.
@@ -279,6 +281,7 @@ impl Tcp {
             sample: Some((sequence.wrapping_add(1), ticks())),
             round_trip: None,
             abandoned: None,
+            is_told: false,
         }
     }
 
@@ -288,6 +291,19 @@ impl Tcp {
 
     pub fn local(&self) -> SocketAddr {
         self.local
+    }
+
+    /// The next byte that the program will send, and the next one that it will read.
+    pub fn sequences(&self) -> [u32; 2] {
+        [
+            self.unacknowledged.wrapping_add(self.outgoing.len() as u32),
+            self.next_in.wrapping_sub(self.incoming.len() as u32),
+        ]
+    }
+
+    /// How many times the same thing has been sent again.
+    pub fn retries(&self) -> u32 {
+        self.retries
     }
 
     /// The two sides have not agreed yet.

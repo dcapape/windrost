@@ -851,13 +851,17 @@ pub unsafe extern "system" fn NtQueryKey(
 
 /// The identifier of the user of this process.
 pub fn own_user() -> Result<Vec<u8>, Status> {
+    user_of(u64::MAX)
+}
+
+pub fn user_of(process: u64) -> Result<Vec<u8>, Status> {
     const TOKEN_USER: u32 = 1;
     let mut token = 0_u64;
     // The address of the identifier goes at the beginning, followed by the identifier itself.
     let (mut user, mut size) = ([0_u64; 32], 0_u32);
     // SAFETY: the pointers are valid during each call, and an identifier says how long it is.
     unsafe {
-        NtOpenProcessToken(u64::MAX, 8, &raw mut token as u64).ok()?;
+        NtOpenProcessToken(process, 8, &raw mut token as u64).ok()?;
         let (to, length) = (user.as_mut_ptr() as u64, size_of_val(&user) as u32);
         let status = NtQueryInformationToken(token, TOKEN_USER, to, length, &raw mut size as u64);
         crate::syscalls::NtClose(token);
