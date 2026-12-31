@@ -9,7 +9,7 @@ use std::cell::{RefCell, RefMut};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use wifi::Mac;
-use wifi_intel::{ALIGNMENT, Chip, Clock, MEMORY, REGISTERS, Slot};
+use wifi_intel::{ALIGNMENT, Chip, Clock, MEMORY, Slot, registers};
 
 pub const OWN: Mac = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55];
 /// Where the memory is, for the card.
@@ -1111,7 +1111,7 @@ impl Fake {
 
 impl Slot for Board {
     fn read(&mut self, register: u32) -> u32 {
-        assert!(register.is_multiple_of(4) && u64::from(register) < REGISTERS);
+        assert!(register.is_multiple_of(4) && u64::from(register) < registers(0x2723));
         if self.fake().is_gone {
             return !0;
         }
@@ -1166,7 +1166,7 @@ impl Slot for Board {
     }
 
     fn write(&mut self, register: u32, value: u32) {
-        assert!(register.is_multiple_of(4) && u64::from(register) < REGISTERS);
+        assert!(register.is_multiple_of(4) && u64::from(register) < registers(0x2723));
         if self.fake().is_gone {
             return;
         }

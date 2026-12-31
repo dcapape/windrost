@@ -74,9 +74,9 @@ fn known_ones() {
     ] {
         assert!(is_one(0x8086, product));
     }
-    // The programs of the next ones are told everything in another way, and the previous ones start in
-    // another one.
-    assert!(!is_one(0x8086, 0x2729) && !is_one(0x8086, 0x7E40) && !is_one(0x8086, 0x24FD));
+    // The programs of the next ones are told everything in another way, and those from before the 7260 are
+    // another thing.
+    assert!(!is_one(0x8086, 0x2729) && !is_one(0x8086, 0x7E40) && !is_one(0x8086, 0x0085));
     assert!(!is_one(0x14C3, 0x2723));
 }
 
