@@ -359,6 +359,12 @@ pub mod operation {
     /// `(*MouseOptions)`
     pub const MOUSE_OPTIONS: u32 = 62;
     pub const SET_MOUSE_OPTIONS: u32 = 63;
+    /// `(*PointerLook)`
+    pub const POINTER_LOOK: u32 = 64;
+    pub const SET_POINTER_LOOK: u32 = 65;
+    /// Puts an image in the place of one of the shapes of the system, which goes where the window
+    /// does. The rest is as in `CURSOR_IMAGE`. Without a shape, it puts back those of mi-os.
+    pub const SYSTEM_CURSOR: u32 = 66;
 
     /// For `GET_MESSAGE`.
     pub const WAIT: u32 = 1;

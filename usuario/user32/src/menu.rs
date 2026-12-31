@@ -1,7 +1,7 @@
 //! Menus, their bars and the keyboard shortcuts.
 
 use crate::frame::{self, command};
-use crate::graphics::{self, draw_text, fill, measure, without_prefix};
+use crate::graphics::{self, draw_text, fill, measure, theme, without_prefix};
 use crate::icon::resource;
 use crate::message::{DispatchMessageW, GetMessageW, PostQuitMessage, post, send};
 use crate::native::*;
@@ -845,8 +845,6 @@ pub unsafe extern "system" fn GetMenuBarInfo(
 const ONE_LINE_CENTERED: u32 = 0x25;
 const ONE_LINE_LEFT: u32 = 0x24;
 const ONE_LINE_RIGHT: u32 = 0x26;
-const HOVERED: u32 = 0xF7_E8D9;
-const BACK: u32 = 0xF9_F9F9;
 
 /// The background, with the brush the program has set.
 fn fill_back(context: u64, area: &Rect, menu: u64, color: u32) {
@@ -861,15 +859,15 @@ fn fill_back(context: u64, area: &Rect, menu: u64, color: u32) {
 
 pub fn draw_bar(context: u64, menu: u64, area: &Rect, selected: Option<usize>) {
     let items = items(menu);
-    fill_back(context, area, menu, 0xFF_FFFF);
+    fill_back(context, area, menu, theme::window());
     let font = use_font(context);
     let places = bar_places(context, &items, area);
     for (at, (item, place)) in items.iter().zip(places).enumerate() {
         if selected == Some(at) {
-            fill(context, &place, HOVERED);
+            fill(context, &place, theme::menu_hot());
         }
         let color = if item.is_enabled() {
-            0
+            theme::text()
         } else {
             graphics::GetSysColor(graphics::GRAY_TEXT)
         };
@@ -958,8 +956,8 @@ fn draw_popup(window: u64, context: u64) {
     };
     let mut area = Rect::default();
     unsafe { window::GetClientRect(window, &mut area) };
-    fill_back(context, &area, menu, BACK);
-    graphics::frame(context, &area, 0xA0_A0A0);
+    fill_back(context, &area, menu, theme::menu());
+    graphics::frame(context, &area, theme::menu_border());
     let font = use_font(context);
     let items = items(menu);
     let places = popup_places(&items, &area);
@@ -969,16 +967,16 @@ fn draw_popup(window: u64, context: u64) {
             fill(
                 context,
                 &Rect::new(line.left + MARKS, middle, line.right, middle + 1),
-                0xD7_D7D7,
+                theme::menu_line(),
             );
             continue;
         }
         // The position plus one is stored, so that zero means none.
         if selected == at as u64 + 1 {
-            fill(context, &line, HOVERED);
+            fill(context, &line, theme::menu_hot());
         }
         let color = match item.is_enabled() {
-            true => 0,
+            true => theme::text(),
             false => graphics::GetSysColor(graphics::GRAY_TEXT),
         };
         unsafe { SetTextColor(context, color) };
@@ -989,9 +987,9 @@ fn draw_popup(window: u64, context: u64) {
             0 => {}
             bitmap => {
                 let back = if selected == at as u64 + 1 {
-                    HOVERED
+                    theme::menu_hot()
                 } else {
-                    BACK
+                    theme::menu()
                 };
                 draw_bitmap(context, &mark, bitmap, back);
             }

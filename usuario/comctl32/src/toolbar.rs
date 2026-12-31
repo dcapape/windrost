@@ -904,7 +904,7 @@ fn draw(window: u64, context: u64, whole: &Rect) {
             _ => button.area.right,
         };
         let color = match found.mark_color {
-            DEFAULT_COLOR => theme::ACCENT,
+            DEFAULT_COLOR => theme::accent(),
             color => color,
         };
         let line = Rect::new(x - 1, button.area.top, x + 1, button.area.bottom);
@@ -944,7 +944,7 @@ fn draw_button(window: u64, context: u64, at: usize, style: u32, asked: u64, who
                 Rect::new(area.left + 2, y, whole.right - 2, y + 1)
             }
         };
-        fill(context, &line, theme::BORDER);
+        fill(context, &line, theme::border());
         return;
     }
     let is_usable = button.is(is::ENABLED) && is_enabled(window);
@@ -973,8 +973,8 @@ fn draw_button(window: u64, context: u64, at: usize, style: u32, asked: u64, who
             data: button.data,
             ..Custom::default()
         },
-        text: theme::TEXT,
-        face: theme::FACE,
+        text: theme::text(),
+        face: theme::face(),
         gap: LIST_GAP,
         ..CustomButton::default()
     };
@@ -994,16 +994,20 @@ fn draw_button(window: u64, context: u64, at: usize, style: u32, asked: u64, who
     };
     let arrow = found.arrow_of(button);
     let back = if is_pressed {
-        Some((theme::PRESSED, theme::ACCENT))
+        Some((theme::pressed(), theme::accent()))
     } else if is_checked && is_usable {
         Some((
-            theme::PRESSED,
-            if is_hot { theme::ACCENT } else { 0xE8_C499 },
+            theme::pressed(),
+            if is_hot {
+                theme::accent()
+            } else {
+                theme::checked_border()
+            },
         ))
     } else if is_checked {
-        Some((theme::LINE, theme::BORDER))
+        Some((theme::line(), theme::border()))
     } else if is_hot || is_marked {
-        Some((theme::HOT, 0xE8_C499))
+        Some((theme::hot(), theme::checked_border()))
     } else {
         None
     };
@@ -1066,11 +1070,11 @@ fn draw_button(window: u64, context: u64, at: usize, style: u32, asked: u64, who
         );
     }
     let color = if !is_usable {
-        theme::TEXT_FAINT
+        theme::text_faint()
     } else if reply & OWN_COLORS != 0 {
         custom.text
     } else {
-        theme::TEXT
+        theme::text()
     };
     if !caption.is_empty() {
         let prefix = match button.has(kind::NO_PREFIX) {
@@ -1095,9 +1099,9 @@ fn draw_button(window: u64, context: u64, at: usize, style: u32, asked: u64, who
     if arrow > 0 {
         let place = Rect::new(inside.right, area.top, area.right, area.bottom);
         let color = if is_usable {
-            theme::TEXT
+            theme::text()
         } else {
-            theme::TEXT_FAINT
+            theme::text_faint()
         };
         chevron(context, &place, Direction::Down, 2, color);
     }

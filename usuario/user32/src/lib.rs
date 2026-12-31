@@ -9,6 +9,7 @@
 
 extern crate alloc;
 
+mod appearance;
 mod automation;
 mod class;
 mod clipboard;
@@ -49,6 +50,7 @@ mod other;
 mod owner;
 mod paint;
 mod png;
+mod pointers;
 mod print;
 mod raw;
 mod rect;
@@ -58,6 +60,7 @@ mod shared;
 mod symbol;
 mod system;
 mod text;
+mod theme;
 mod touch;
 mod watch;
 mod window;
@@ -68,6 +71,9 @@ const FALSE: Bool = 0;
 
 /// Function of a window (`WNDPROC`).
 type Procedure = unsafe extern "system" fn(u64, u32, u64, u64) -> u64;
+
+/// What `theme` asks for.
+use appearance::palette;
 
 comun::runtime!();
 

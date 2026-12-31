@@ -32,6 +32,13 @@ unsafe extern "system" {
     fn TrackMouseEvent(track: *mut Track) -> i32;
 }
 
+// Only the one of mi-os has them.
+#[link(name = "user32", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn MiosPalette() -> u64;
+    fn MiosUseDarkColors(uses: i32) -> i32;
+}
+
 #[link(name = "gdi32")]
 unsafe extern "system" {
     fn SelectObject(context: usize, object: usize) -> usize;
@@ -48,12 +55,26 @@ unsafe extern "system" {
 pub const WM_PAINT: u32 = 0x0F;
 pub const WM_MOUSE_LEAVE: u32 = 0x2A3;
 
-/// Colors, as `BBGGRR`.
-pub const BLACK: u32 = 0;
-pub const GRAY: u32 = 0x60_6060;
-pub const BLUE: u32 = 0x9E_5A00;
-pub const RED: u32 = 0x1D_3BC4;
-pub const GREEN: u32 = 0x3A_7D1F;
+/// Colors, as `BBGGRR`: on the light background and on the dark one.
+#[derive(Clone, Copy)]
+pub struct Color(u32, u32);
+
+pub const BLACK: Color = Color(0, 0xFF_FFFF);
+pub const GRAY: Color = Color(0x60_6060, 0xB4_B4B4);
+pub const BLUE: Color = Color(0x9E_5A00, 0xFF_C27A);
+pub const RED: Color = Color(0x1D_3BC4, 0x7A_84FF);
+pub const GREEN: Color = Color(0x3A_7D1F, 0x86_D27A);
+
+/// The program knows how to draw itself with dark colors, if they are chosen.
+pub fn use_dark_colors() {
+    // SAFETY: it carries no pointers.
+    unsafe { MiosUseDarkColors(1) };
+}
+
+fn is_dark() -> bool {
+    // SAFETY: it has no requirements.
+    unsafe { MiosPalette() >> 32 != 0 }
+}
 
 pub const ONE_LINE: u32 = 0x8000 | 0x20 | 0x4 | 0x800;
 pub const SEVERAL_LINES: u32 = 0x10 | 0x800;
@@ -62,14 +83,14 @@ pub struct Canvas(pub usize);
 
 impl Canvas {
     /// Draws a text in an area and returns how high it is.
-    pub fn text(&self, text: &str, mut area: Rect, font: usize, color: u32, how: u32) -> i32 {
+    pub fn text(&self, text: &str, mut area: Rect, font: usize, color: Color, how: u32) -> i32 {
         const TRANSPARENT: i32 = 1;
         let text = wide(text);
         // SAFETY: the text ends in a null, and the font is one of those of the program.
         unsafe {
             let old = SelectObject(self.0, font);
             SetBkMode(self.0, TRANSPARENT);
-            SetTextColor(self.0, color);
+            SetTextColor(self.0, if is_dark() { color.1 } else { color.0 });
             let height = DrawTextW(self.0, text.as_ptr(), -1, &mut area, how);
             SelectObject(self.0, old);
             height

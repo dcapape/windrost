@@ -78,6 +78,7 @@ e7b3 eye
 e7b8 box
 e7ba warning
 e7c3 document
+e7c9 cursor_hover
 e7e8 power
 e7f4 desktop
 e7f8 laptop

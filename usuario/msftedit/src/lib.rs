@@ -27,6 +27,9 @@ mod native;
 #[allow(dead_code)]
 #[path = "../../combase/src/object.rs"]
 mod object;
+#[allow(dead_code)]
+#[path = "../../user32/src/theme.rs"]
+mod theme;
 
 mod clipboard;
 mod document;

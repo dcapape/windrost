@@ -1,6 +1,8 @@
 //! The symbol of a message: a circle or a triangle with a sign. It is shared by `MessageBox` and
 //! the `TaskDialog` of `comctl32`.
 
+use crate::theme::{accent, text_on};
+
 pub const SIZE: i32 = 32;
 
 /// The numbers are those of `MessageBox`.
@@ -23,15 +25,15 @@ pub struct Symbol {
 pub fn symbol(kind: u32) -> Symbol {
     let (color, sign) = match kind {
         WRONG => (0x23_11E8, b'x'),
-        QUESTION => (0xD7_7800, b'?'),
+        QUESTION => (accent(), b'?'),
         WARNING => (0x00_B9FF, b'!'),
-        _ => (0xD7_7800, b'i'),
+        _ => (accent(), b'i'),
     };
     let is_triangle = kind == WARNING;
     Symbol {
         color,
         sign: sign as u16,
-        sign_color: if is_triangle { 0 } else { 0xFF_FFFF },
+        sign_color: text_on(color),
         sign_top: if is_triangle { 5 } else { 0 },
         halves: core::array::from_fn(|row| {
             let row = row as i32;

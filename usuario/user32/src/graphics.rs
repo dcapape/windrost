@@ -2,6 +2,7 @@
 
 use crate::native::*;
 use crate::text::wide;
+pub(crate) use crate::theme;
 use crate::{Bool, FALSE, TRUE};
 use alloc::vec::Vec;
 use comun::user::Lock;
@@ -11,17 +12,40 @@ pub const WINDOW_TEXT: i32 = 8;
 pub const BUTTON_FACE: i32 = 15;
 pub const GRAY_TEXT: i32 = 17;
 
-/// Those of Windows 11, from 0 to 30.
-const COLORS: [u32; 31] = [
+const COUNT: usize = 31;
+
+/// Those of Windows 11.
+const COLORS: [u32; COUNT] = [
     0xC8_C8C8, 0x00_0000, 0xD1_B499, 0xDB_CDBF, 0xF0_F0F0, 0xFF_FFFF, 0x64_6464, 0x00_0000,
     0x00_0000, 0x00_0000, 0xB4_B4B4, 0xFC_F7F4, 0xAB_ABAB, 0xD7_7800, 0xFF_FFFF, 0xF0_F0F0,
     0xA0_A0A0, 0x6D_6D6D, 0x00_0000, 0x00_0000, 0xFF_FFFF, 0x69_6969, 0xE3_E3E3, 0x00_0000,
     0xE1_FFFF, 0x00_0000, 0xCC_6600, 0xEA_D1B9, 0xF2_E4D7, 0xD7_7800, 0xF0_F0F0,
 ];
 
+/// For the programs that ask for them with `MiosUseDarkColors`.
+const DARK_COLORS: [u32; COUNT] = [
+    0x4D_4D4D, 0x00_0000, 0x3A_3A3A, 0x2B_2B2B, 0x2B_2B2B, 0x20_2020, 0x9A_9A9A, 0xF0_F0F0,
+    0xF0_F0F0, 0xF0_F0F0, 0x50_5050, 0x3A_3A3A, 0x18_1818, 0xD7_7800, 0xFF_FFFF, 0x2B_2B2B,
+    0x50_5050, 0x9A_9A9A, 0xF0_F0F0, 0x9A_9A9A, 0x4A_4A4A, 0x10_1010, 0x3D_3D3D, 0xF0_F0F0,
+    0x2B_2B2B, 0x00_0000, 0xFF_C24C, 0x4A_4A4A, 0x3A_3A3A, 0xD7_7800, 0x2B_2B2B,
+];
+
 #[unsafe(no_mangle)]
 pub extern "system" fn GetSysColor(index: i32) -> u32 {
-    COLORS.get(index as usize).copied().unwrap_or(0)
+    const BACKGROUND: i32 = 1;
+    const HIGHLIGHT: i32 = 13;
+    const HIGHLIGHT_TEXT: i32 = 14;
+    const MENU_HIGHLIGHT: i32 = 29;
+    let colors = match crate::palette().is_dark {
+        true => &DARK_COLORS,
+        false => &COLORS,
+    };
+    match index {
+        BACKGROUND => crate::appearance::background(),
+        HIGHLIGHT | MENU_HIGHLIGHT => theme::accent(),
+        HIGHLIGHT_TEXT => theme::accent_text(),
+        _ => colors.get(index as usize).copied().unwrap_or(0),
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -31,13 +55,17 @@ pub extern "system" fn SetSysColors(_: i32, _: u64, _: u64) -> Bool {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn GetSysColorBrush(index: i32) -> u64 {
-    static BRUSHES: Lock<[u64; COLORS.len()]> = Lock::new([0; COLORS.len()]);
+    /// The brush of each one and its color. When it changes there is another brush: the old one is
+    /// not deleted, because a program may be keeping it.
+    static BRUSHES: Lock<[(u64, u32); COUNT]> = Lock::new([(0, 0); COUNT]);
+    let color = GetSysColor(index);
     let mut brushes = BRUSHES.lock();
-    let Some(brush) = brushes.get_mut(index as usize) else {
+    let Some((brush, painted)) = brushes.get_mut(index as usize) else {
         return 0;
     };
-    if *brush == 0 {
-        *brush = unsafe { CreateSolidBrush(COLORS[index as usize]) };
+    if *brush == 0 || *painted != color {
+        *brush = unsafe { CreateSolidBrush(color) };
+        *painted = color;
     }
     *brush
 }
@@ -141,7 +169,7 @@ pub unsafe extern "system" fn DrawEdge(
     const MIDDLE: u32 = 0x800;
     const ADJUST: u32 = 0x2000;
     let area = unsafe { &mut *area };
-    let (light, dark) = (0xFF_FFFF, 0xA0_A0A0);
+    let (light, dark) = (theme::light_edge(), theme::dark_edge());
     let raised = edge & RAISED != 0;
     let mut inner = *area;
     // The two lines: outer and inner, if requested.
@@ -206,11 +234,13 @@ pub unsafe extern "system" fn DrawFrameControl(
 }
 
 pub fn push_button(context: u64, area: &Rect, pressed: bool, highlighted: bool) {
-    let back = if pressed { 0xF7_E4CC } else { 0xE1_E1E1 };
-    let border = if pressed || highlighted {
-        0xD7_7800
-    } else {
-        0xAD_ADAD
+    let back = match pressed {
+        true => theme::pressed(),
+        false => theme::button(),
+    };
+    let border = match pressed || highlighted {
+        true => theme::accent(),
+        false => theme::button_border(),
     };
     fill(context, area, back);
     frame(context, area, border);
@@ -218,8 +248,7 @@ pub fn push_button(context: u64, area: &Rect, pressed: bool, highlighted: bool) 
 
 /// Radio button, with its edges smoothed over whatever is underneath.
 fn round_mark(context: u64, area: &Rect, checked: bool) {
-    const BACK: u32 = 0xFF_FFFF;
-    const INK: u32 = 0x33_3333;
+    let (back, ink) = (theme::window(), theme::mark());
     /// In each pixel 4 × 4 points are examined. Distances are in eighths of a pixel, so each point
     /// falls on an odd number.
     const POINTS: i32 = 4;
@@ -244,9 +273,9 @@ fn round_mark(context: u64, area: &Rect, checked: bool) {
             let color = if far > radius * radius {
                 under
             } else if far > line * line || checked && far < dot * dot {
-                INK
+                ink
             } else {
-                BACK
+                back
             };
             for (at, part) in total.iter_mut().enumerate() {
                 *part += color >> (8 * at) & 0xFF;
@@ -262,8 +291,8 @@ pub fn mark(context: u64, area: &Rect, round: bool, checked: bool) {
     if round {
         return round_mark(context, area, checked);
     }
-    fill(context, area, 0xFF_FFFF);
-    frame(context, area, 0x33_3333);
+    fill(context, area, theme::window());
+    frame(context, area, theme::mark());
     if checked {
         let size = area.width().min(area.height());
         for at in 0..size - 4 {
@@ -274,7 +303,7 @@ pub fn mark(context: u64, area: &Rect, round: bool, checked: bool) {
                 false => size / 2 + turn - (at - turn),
             };
             let point = Rect::sized(area.left + 2 + at, area.top + y - 1, 1, 2);
-            fill(context, &point, 0x33_3333);
+            fill(context, &point, theme::mark());
         }
     }
 }
@@ -305,33 +334,6 @@ pub fn chevron(context: u64, area: &Rect, direction: Direction, color: u32) {
             Direction::Right => Rect::sized(x - back, y + at, 2, 1),
         };
         fill(context, &point, color);
-    }
-}
-
-/// Common colors of the controls.
-pub mod theme {
-    pub const ACCENT: u32 = 0xD7_7800;
-    pub const BORDER: u32 = 0x7A_7A7A;
-    pub const BORDER_HOT: u32 = 0x17_1717;
-    pub const BORDER_DISABLED: u32 = 0xCC_CCCC;
-    pub const TRACK: u32 = 0xF0_F0F0;
-    pub const THUMB: u32 = 0xCD_CDCD;
-    pub const THUMB_HOT: u32 = 0xA6_A6A6;
-    pub const THUMB_PRESSED: u32 = 0x60_6060;
-    pub const ARROW: u32 = 0x60_6060;
-    pub const ARROW_HOT: u32 = 0xDA_DADA;
-    pub const ARROW_DISABLED: u32 = 0xBF_BFBF;
-    pub const BUTTON_HOT: u32 = 0xFB_F1E5;
-    pub const BUTTON_DISABLED: u32 = 0xCC_CCCC;
-
-    /// Border of a text box or a list.
-    pub const fn border(enabled: bool, focused: bool, hot: bool) -> u32 {
-        match (enabled, focused, hot) {
-            (false, ..) => BORDER_DISABLED,
-            (_, true, _) => ACCENT,
-            (.., true) => BORDER_HOT,
-            _ => BORDER,
-        }
     }
 }
 

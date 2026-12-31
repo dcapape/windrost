@@ -459,6 +459,8 @@ fn folder_icon() -> u64 {
 }
 
 fn main() {
+    // SAFETY: it carries no pointers.
+    unsafe { MiosUseDarkColors(1) };
     // SAFETY: the line lasts as long as the program.
     let request = line::parse(&unsafe { text(GetCommandLineW()) });
     if !open(&request) {

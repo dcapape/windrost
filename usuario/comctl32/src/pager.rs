@@ -291,8 +291,8 @@ fn draw_buttons(window: u64) {
         }
         let area = place_of(pager, window, is_last);
         let back = match (pager.pressed == Some(is_last), pager.hot == Some(is_last)) {
-            (true, _) => theme::PRESSED,
-            (_, true) => theme::HOT,
+            (true, _) => theme::pressed(),
+            (_, true) => theme::hot(),
             _ => pager.color,
         };
         fill(context, &area, back);
@@ -303,8 +303,8 @@ fn draw_buttons(window: u64) {
             (false, true) => Direction::Down,
         };
         let color = match is_enabled(window) {
-            true => theme::ARROW,
-            false => theme::TEXT_FAINT,
+            true => theme::arrow(),
+            false => theme::text_faint(),
         };
         chevron(context, &area, direction, 3, color);
     }
@@ -333,7 +333,7 @@ impl Control for Pager {
             length: 0,
             button: SMALLEST,
             border: 0,
-            color: theme::FACE,
+            color: theme::face(),
             scroll: [0; 3],
             forwards_mouse: false,
             pressed: None,

@@ -402,6 +402,12 @@ something, except the addresses, the proxy and the page file, which have a **Gua
 | `configuracion pantalla` | Brightness, resolution and orientation of the screen. A new resolution goes back by itself after 15 seconds unless you press **Conservar** |
 | `configuracion luz` | Night light: how warm it is, and the hours it turns on and off |
 | `configuracion tono` | A tint for the whole screen, for reading with less contrast |
+| `configuracion personalización` | [Themes](#themes): choosing one, saving how everything looks now, and deleting it |
+| `configuracion fondo` | What is behind the icons: a picture, a plain color or the pictures of a folder by turns, and how they fit the screen |
+| `configuracion colores` | Light or dark, for the taskbar and Start and for the programs, and the accent color: one of the list, another one, or that of the background |
+| `configuracion escritorio` | Showing the icons and the extensions of the files, the size of the icons and their order |
+| `configuracion inicio` | Whether Start shows what is playing. Without it, more programs fit |
+| `configuracion puntero` | Size and color of the pointer, and a `.cur` or `.ani` file for each shape |
 | `configuracion barra` | The taskbar: position, alignment, size, search, grouping of windows, small icons, auto-hide and which icons it shows |
 | `configuracion sonido` | Volume, balance, mute and mono sound, and a test sound. The settings button of the sound panel opens this page |
 | `configuracion programas` | The volume of everything and of each program that is using the sound. **Restablecer** puts all the programs back |
@@ -426,6 +432,19 @@ languages and countries. Programs notice the change without being reopened.
 
 The languages come from the Windows computer mi-os was built on. The ones with letters that the
 mi-os fonts do not have, such as Arabic or Chinese, are not included, nor are other calendars.
+
+### Themes
+
+A theme keeps the background, the colors and the pointer together. There are two that cannot be deleted,
+**mi-os claro** and **mi-os oscuro**. The others are `.theme` files, like those of Windows, in
+`C:\Users\usuario\AppData\Local\Microsoft\Windows\Themes`. One of Windows that is copied there also
+appears in the list: its pictures and pointers have to be where it says, and its sounds are not used.
+
+The programs that say they know how to be dark change at once: the desktop, the settings, `regedit`,
+the firewall, the console and the questions of the system. The others stay light, as on Windows.
+
+The pictures that mi-os brings are in `C:\Windows\Web\Wallpaper\mi-os`. **Siguiente fondo**, in the menu
+of the desktop, changes the picture when they take turns.
 
 ### Wifi
 

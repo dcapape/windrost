@@ -122,6 +122,8 @@ behind them, and say so with the error that Windows gives in that case:
 - `Edit` only undoes the last change and does not support right-to-left text.
 - Keyboard layouts are those of Windows, with their accents (`ToUnicodeEx`, `LoadKeyboardLayout`). The
   layout in use is the same for all programs, and there are no input methods.
+- `SystemParametersInfo` changes the background of the desktop (`SPI_SETDESKWALLPAPER`) and loads the
+  pointers of the registry again (`SPI_SETCURSORS`). `SetSystemCursor` changes one of them.
 - `SystemParametersInfo` changes the repetition of the keyboard, the sticky keys, the filter keys and
   the toggle keys, and the speed, the buttons, the wheel and the double click of the mouse. The other
   accessibility options are not available.
@@ -160,8 +162,12 @@ behind them, and say so with the error that Windows gives in that case:
   supported, and requesting them fails.
 
 **`dwmapi`, `uxtheme` and `imm32`**
-- There is no desktop composition, so there are no transparent frames or dark title bars.
+- There is no desktop composition, so there are no transparent frames. `DwmSetWindowAttribute` does give
+  a window the dark title bar and its own colors for the title, its text and the border.
 - There are no visual styles, and programs draw in the classic way.
+- `DwmGetColorizationColor` and `GetSysColor` say the accent that has been chosen, and
+  `AppsUseLightTheme` whether programs should be dark. The changes are told with `WM_SETTINGCHANGE` and
+  `ImmersiveColorSet`.
 - There is no input method editor for Chinese, Japanese or Korean.
 
 ### Screen

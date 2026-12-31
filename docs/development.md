@@ -89,6 +89,7 @@ Other folders:
 | `i2c/` | What laptops have connected through I2C, the touchpad and the amplifiers of some loudspeakers: how they are found in the ACPI tables, their controller, how each one is used, and what the fingers mean. The kernel uses it, and so do its tests, with a made-up laptop: `cargo test -p i2c` |
 | `programas/`, `ejemplos/` | Test programs. Those in `ejemplos/` are linked like any Rust program. `ejemplos/videos/` has the clips of `video.exe`, made with FFmpeg |
 | `cortes/` | Simulates power cuts on a disk in memory, using the kernel's file system code. With `--save FILE` it leaves an NTFS image for another system to check, and with `--read FILE [NEW]` it reads one, and changes it into `NEW` |
+| `recursos/fondos/` | The pictures for the desktop, which are our own, and `generar.py`, which draws them |
 | `xtask/` | Generates the ISO, controls VirtualBox, runs the tests and manages components |
 
 `vm/`, `target/` and `third_party/` are generated and are not in the repository.
@@ -163,6 +164,7 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `settings-memory` | The page file chosen in the settings window: a custom size, none and the one the system manages, each after a restart |
 | `settings-keyboard` | Keyboard layouts, their accents and how to change them, the repetition, and the sticky, filter and toggle keys, also after a restart |
 | `settings-taskbar` | The options of the taskbar in the settings window, which it follows at once, and those kept by earlier versions |
+| `settings-personalization` | The background, the colors, the icons of the desktop, Start, the pointer and the themes in the settings window |
 | `taskbar-keyboard` | The layout in use, in the taskbar, and changing it with a click |
 | `settings-language` | Which of the texts of a program is given, those that are apart in `.mui` files, and changing the language from the settings window |
 | `settings-display` | Modes and colors of the screen, from programs and from the settings window, with the desktop open, and after a restart |

@@ -105,15 +105,18 @@ impl View {
     }
 }
 
-/// The colors that can be changed, in their order.
-const COLORS: [u32; 6] = [
-    theme::WINDOW,
-    theme::TEXT,
-    theme::WINDOW,
-    theme::TEXT,
-    theme::WINDOW,
-    theme::TEXT_FAINT,
-];
+/// The colors that can be changed, in their order. Those that have not been are the usual ones.
+fn all_colors(changed: &[Option<u32>; 6]) -> [u32; 6] {
+    let usual = [
+        theme::window(),
+        theme::text(),
+        theme::window(),
+        theme::text(),
+        theme::window(),
+        theme::text_faint(),
+    ];
+    core::array::from_fn(|at| changed[at].unwrap_or(usual[at]))
+}
 
 struct Calendar {
     /// Who is notified. If the calendar is a standalone window, it is not the one that contains it.
@@ -139,7 +142,7 @@ struct Calendar {
     view: View,
     /// How many months it moves forward, or zero for those that are shown.
     delta: i32,
-    colors: [u32; 6],
+    colors: [Option<u32>; 6],
     /// The bold days of each month shown, one bit per day.
     states: Vec<u32>,
     id: u32,
@@ -784,7 +787,7 @@ fn draw_days(window: u64, context: u64, panel: &Rect, sizes: &Sizes, at: i32, co
         return;
     };
     let style = style_of(window);
-    let [_, plain, _, _, _, faint] = calendar.colors;
+    let [_, plain, _, _, _, faint] = all_colors(&calendar.colors);
     let month = calendar.first_of(at);
     let start = calendar.grid_start(month);
     let today = calendar.today();
@@ -796,7 +799,7 @@ fn draw_days(window: u64, context: u64, panel: &Rect, sizes: &Sizes, at: i32, co
     }
     let line = panel.top + sizes.title + sizes.cell.y - 1;
     let rule = Rect::new(panel.left + sizes.weeks, line, panel.right, line + 1);
-    fill(context, &rule, theme::LINE);
+    fill(context, &rule, theme::line());
     for row in 0..WEEKS {
         let first = start + row * 7;
         let shows = |column: i32| shown_day(style, at, count, month, first + column);
@@ -816,15 +819,15 @@ fn draw_days(window: u64, context: u64, panel: &Rect, sizes: &Sizes, at: i32, co
             let is_other = month_of(day) != month;
             let is_chosen = (calendar.start..=calendar.end).contains(&day);
             if is_chosen {
-                fill(context, &place, theme::PRESSED);
+                fill(context, &place, theme::pressed());
                 if has_focus(window) || style & ws::CHILD == 0 {
-                    frame(context, &place, theme::ACCENT);
+                    frame(context, &place, theme::accent());
                 }
             } else if matches!(calendar.hot, Hit::Day(hot, _) if hot == day) && enabled {
-                fill(context, &place, theme::HOT);
+                fill(context, &place, theme::hot());
             }
             if day == today && style & style::NO_TODAY_CIRCLE == 0 {
-                frame(context, &place, theme::ACCENT);
+                frame(context, &place, theme::accent());
             }
             let color = match enabled && !is_other && calendar.range().contains(&day) {
                 true => plain,
@@ -853,7 +856,7 @@ fn draw(window: u64, context: u64, area: &Rect) {
     };
     let style = style_of(window);
     let sizes = calendar.sizes(style);
-    let [back, plain, title_back, title_color, month_back, faint] = calendar.colors;
+    let [back, plain, title_back, title_color, month_back, faint] = all_colors(&calendar.colors);
     fill(context, area, back);
     let (across, down) = calendar.shape(area, &sizes);
     let count = across * down;
@@ -863,7 +866,7 @@ fn draw(window: u64, context: u64, area: &Rect) {
         fill(context, &panel, month_back);
         fill(context, &title, title_back);
         let color = match calendar.hot == Hit::Title(at) {
-            true => theme::ACCENT,
+            true => theme::accent_ink(),
             false => title_color,
         };
         text(context, &title_of(calendar, at), &title, CENTERED, color);
@@ -881,9 +884,9 @@ fn draw(window: u64, context: u64, area: &Rect) {
                 _ => 1,
             };
             if (month..month + unit).contains(&chosen) {
-                fill(context, &place, theme::PRESSED);
+                fill(context, &place, theme::pressed());
             } else if calendar.hot == Hit::Group(month) {
-                fill(context, &place, theme::HOT);
+                fill(context, &place, theme::hot());
             }
             let mut inside = place;
             let mut options = CENTERED;
@@ -909,15 +912,15 @@ fn draw(window: u64, context: u64, area: &Rect) {
         (arrows[1], Direction::Right, Hit::Next),
     ] {
         let color = match calendar.hot == own {
-            true => theme::ACCENT,
-            false => theme::ARROW,
+            true => theme::accent_ink(),
+            false => theme::arrow(),
         };
         chevron(context, &place, direction, 4, color);
     }
     if sizes.today > 0 {
         let place = today_place(calendar, area, &sizes);
         let color = match calendar.hot == Hit::Today {
-            true => theme::ACCENT,
+            true => theme::accent_ink(),
             false => plain,
         };
         text(context, &calendar.today_text(), &place, CENTERED, color);
@@ -1179,7 +1182,7 @@ impl Control for Calendar {
             month: month_of(today),
             view: View::Month,
             delta: 0,
-            colors: COLORS,
+            colors: [None; 6],
             states: Vec::new(),
             id: 0,
             border: 4,
@@ -1314,12 +1317,12 @@ impl Control for Calendar {
                 measuring(calendar.font, |context| measure(context, &text).x) as u64
             }
             mcm::SET_COLOR | mcm::GET_COLOR => {
-                let Some(color) = calendar.colors.get_mut(w as usize) else {
+                let at = w as usize;
+                let Some(&old) = all_colors(&calendar.colors).get(at) else {
                     return -1i64 as u64;
                 };
-                let old = *color;
                 if message == mcm::SET_COLOR {
-                    *color = l as u32;
+                    calendar.colors[at] = Some(l as u32);
                     redraw(window);
                 }
                 old as u64

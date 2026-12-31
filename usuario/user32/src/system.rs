@@ -159,15 +159,40 @@ pub unsafe extern "system" fn SystemParametersInfoW(
             }
             TRUE
         }
-        0x26 => write(1), // SPI_GETDRAGFULLWINDOWS
-        0x4A => write(1), // SPI_GETFONTSMOOTHING
-        0x42 => FALSE,    // SPI_GETHIGHCONTRAST
+        // SPI_GETDESKWALLPAPER, with the size in units.
+        0x73 => unsafe { crate::appearance::wallpaper(target.cast(), parameter) },
+        0x14 => unsafe { set_wallpaper(target.cast(), flags) }, // SPI_SETDESKWALLPAPER
+        0x57 => crate::pointers::load() as Bool,                // SPI_SETCURSORS
+        0x26 => write(1),                                       // SPI_GETDRAGFULLWINDOWS
+        0x4A => write(1),                                       // SPI_GETFONTSMOOTHING
+        0x42 => FALSE,                                          // SPI_GETHIGHCONTRAST
         // With grays: mi-os fonts do not use the three colors of each pixel.
         0x200A => write(1),          // SPI_GETFONTSMOOTHINGTYPE
         0x200C => write(1400),       // SPI_GETFONTSMOOTHINGCONTRAST
         0x1002..=0x2000 => write(0), // efectos: ninguno
         _ => FALSE,
     }
+}
+
+unsafe fn set_wallpaper(path: *const u16, flags: u32) -> Bool {
+    /// `SPIF_SENDCHANGE`.
+    const TELL_ALL: u32 = 2;
+    const SET_WALLPAPER: u64 = 0x14;
+    // Null, and also -1, ask for the one of the system, which has none.
+    let path = match path as i64 {
+        0 | -1 => &[],
+        // SAFETY: whoever calls ends the text in a null.
+        _ => unsafe { crate::text::units(path) },
+    };
+    if !crate::appearance::set_wallpaper(path) {
+        return FALSE;
+    }
+    if flags & TELL_ALL != 0 {
+        for window in children(0) {
+            crate::message::post(window, wm::SETTING_CHANGE, SET_WALLPAPER, 0);
+        }
+    }
+    TRUE
 }
 
 /// `LOGFONTA` from `LOGFONTW`: 28 bytes of numbers and 32 of the name.
@@ -182,7 +207,7 @@ unsafe fn narrow_font(source: *const u8, target: *mut u8) {
     }
 }
 
-/// Only what carries texts changes: the fonts.
+/// Only what carries texts changes: the fonts and the wallpaper.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SystemParametersInfoA(
     action: u32,
@@ -190,12 +215,26 @@ pub unsafe extern "system" fn SystemParametersInfoA(
     target: *mut u8,
     flags: u32,
 ) -> Bool {
+    const SET_WALLPAPER: u32 = 0x14;
+    const GET_WALLPAPER: u32 = 0x73;
     const ICON_FONT: u32 = 0x1F;
     const METRICS: u32 = 0x29;
     const WIDE_FONT: usize = 92;
     const NARROW_FONT: usize = 60;
     const LEAST: u32 = 340;
     match action {
+        SET_WALLPAPER if !matches!(target as i64, 0 | -1) => unsafe {
+            let path = crate::text::wide(target);
+            SystemParametersInfoW(action, parameter, path.as_ptr() as *mut u8, flags)
+        },
+        GET_WALLPAPER if !target.is_null() && parameter != 0 => unsafe {
+            let mut path = [0u16; 1024];
+            let done = SystemParametersInfoW(action, 1024, path.as_mut_ptr().cast(), flags);
+            let length = path.iter().position(|&unit| unit == 0).unwrap_or(0);
+            target.write_bytes(0, parameter as usize);
+            give_narrow(&path[..length], target, parameter as i32);
+            done
+        },
         ICON_FONT => unsafe {
             let mut font = [0u8; WIDE_FONT];
             let done = SystemParametersInfoW(action, 0, font.as_mut_ptr(), flags);

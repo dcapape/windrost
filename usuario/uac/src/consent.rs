@@ -16,6 +16,12 @@ use std::sync::Mutex;
 use uac::policy::Policy;
 use uac::task::{NO, Question, SHIELD, WARNING, YES};
 
+// Only the one of mi-os has it.
+#[link(name = "user32", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn MiosUseDarkColors(uses: i32) -> i32;
+}
+
 #[link(name = "user32")]
 unsafe extern "system" {
     fn CreateWindowExW(
@@ -278,6 +284,9 @@ unsafe extern "system" fn decide(program: *const u16, line: *const u16, asker: *
 }
 
 fn main() {
+    // Dark, if that is what is chosen.
+    // SAFETY: it carries no pointers.
+    unsafe { MiosUseDarkColors(1) };
     type Decide = unsafe extern "system" fn(*const u16, *const u16, *const u16) -> i32;
     type Serve = unsafe extern "system" fn(Decide);
     // If someone else opens it, it cannot listen, and it ends.
