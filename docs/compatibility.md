@@ -359,8 +359,8 @@ behind them, and say so with the error that Windows gives in that case:
   keyboards, mice, sticks and Bluetooth adapters are used, and only when they are plugged straight into
   the computer: those behind a hub are not seen.
 - USB sticks, and the disks and card readers that work like them (bulk-only SCSI), are drives if they have
-  FAT32, with an MBR partition table or none, and sectors of 512 bytes. Only the first FAT32 partition is
-  seen. exFAT, NTFS, FAT16, GPT tables and disc drives are not supported. They have been tested with those
+  FAT32 or NTFS, with an MBR partition table or none, and sectors of 512 bytes. Only the first partition of
+  those is seen, and those with NTFS can only be read. exFAT, FAT16, GPT tables and disc drives are not supported. They have been tested with those
   that VirtualBox emulates, not with a real one yet.
 - What is written to a stick is saved within a second or so. They have no journal, no links and no Recycle
   Bin, and they cannot be ejected or formatted. If one is unplugged, what was open in it gives an error.
@@ -565,7 +565,7 @@ The [README](../README.md#application-compatibility) has the summary of results.
   do not go there, and with `C:` in memory there is no page file.
   Its size is chosen [in Settings](user-guide.md#page-file) or in `PagingFiles`, in the registry, as on Windows, and
   `EnumPageFiles` says how it is. Unlike there, it can only be on `C:`, there is only one, it reaches 4095 MB at
-  most, because of FAT32, and it does not keep what was in memory when the system fails.
+  most, and it does not keep what was in memory when the system fails.
 - mi-os keeps using Limine's page tables and does not reclaim their memory.
 
 **Disk and files**
@@ -579,7 +579,12 @@ The [README](../README.md#application-compatibility) has the summary of results.
 - The folders that VirtualBox shares are network drives. Programs cannot be told what changes in them
   (`ReadDirectoryChangesW` gives an error), and there are no links in them.
 - There are symbolic links to files and folders, and junctions, which file listings show as links. There
-  are no hard links. Other systems see the links as ordinary files, because FAT does not support them.
+  are also hard links on `C:`. Those of a disk that is still FAT32 are seen by other systems as ordinary files, and
+  it has no hard links.
+- `C:` is NTFS 3.1, written from its public documentation and checked against ntfs-3g, not against a real Windows
+  yet. Files can be over 4 GB. Permissions are not enforced, `$LogFile` is not used (what protects the disk is
+  mi-os's own journal, before the partition), compressed and encrypted files are not supported, and sparse ones can only be read.
+  Disks that an earlier version formatted stay FAT32.
 - Named pipes only connect programs on the same computer, cannot be listed, and do not support
   impersonation.
 
@@ -604,8 +609,8 @@ The [README](../README.md#application-compatibility) has the summary of results.
   Platform. This has only been tested on Wine, with libraries that imitate them.
 
 **Security**
-- There is a single user, who is an administrator, and no passwords. FAT32 cannot store the owner or
-  the permissions of a file, so access control lists are not enforced.
+- There is a single user, who is an administrator, and no passwords. The owner and
+  the permissions of a file are not kept, so access control lists are not enforced.
 - Programs do have integrity levels, as on Windows, and the kernel enforces them. The desktop and what it
   opens run at the medium level, and the high one, that of an administrator, has to be asked for with
   [User Account Control](user-guide.md#user-account-control). What a program opens inherits its level.

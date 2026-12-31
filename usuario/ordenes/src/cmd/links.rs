@@ -103,7 +103,7 @@ pub fn mklink(arguments: &[String]) -> Result<u8> {
         }
         // SAFETY: the texts end in a null.
         if unsafe { CreateHardLinkW(wide(&link).as_ptr(), wide(&target).as_ptr(), 0) } == 0 {
-            return Err(failure(1, "The volume does not support hard links."));
+            return Err(last_error());
         }
         "Hardlink"
     } else if line.has("d") {

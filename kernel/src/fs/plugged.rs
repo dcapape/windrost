@@ -15,7 +15,9 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 pub struct Local {
     pub letter: char,
     is_removable: bool,
-    can_write: bool,
+    pub can_write: bool,
+    /// Its format.
+    pub system: &'static str,
     /// Which volume of the computer it is: that of `C:` is the first one.
     number: u32,
     pub serial: u32,
@@ -101,6 +103,7 @@ pub fn plug(drive: Box<dyn Drive>, is_removable: bool, can_write: bool) -> Resul
         }
         false => Volume::open(disk)?,
     };
+    let can_write = can_write && volume.can_write();
     let (serial, label) = volume.identity()?;
     let letters = LETTERS.lock();
     let is_free = |&letter: &char| find(letter).is_none() && shared::drive(letter).is_none();
@@ -112,6 +115,7 @@ pub fn plug(drive: Box<dyn Drive>, is_removable: bool, can_write: bool) -> Resul
         letter,
         is_removable,
         can_write,
+        system: volume.system(),
         number: NEXT_NUMBER.fetch_add(1, Ordering::Relaxed),
         serial,
         label,

@@ -137,6 +137,11 @@ const LINES: &[(&str, i32, &str)] = &[
         "symbolic link created for l.txt <<===>> a.txt\none…",
     ),
     (
+        "mklink /h h.txt a.txt & type h.txt & del h.txt & type a.txt",
+        0,
+        "Hardlink created for h.txt <<===>> a.txt\none…one…",
+    ),
+    (
         "mklink /j j d & dir /b j",
         0,
         "Junction created for j <<===>> d\nout.log\nsub",

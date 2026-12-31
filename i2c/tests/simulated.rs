@@ -4,7 +4,7 @@ use i2c::Error;
 use i2c::acpi::{self, Missing, Place, Signal};
 use i2c::controller::{Chip, Controller};
 use i2c::panel::{Bus, Panel};
-use i2c::report::{Mouse, Movement};
+use i2c::report::{Mouse, Movement, NOTCH};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -25,6 +25,8 @@ const LONGEST: usize = 40;
 
 #[derive(Default)]
 struct Touchpad {
+    /// If it is not `REPORTS`.
+    reports: Option<Vec<u8>>,
     register: Option<u16>,
     /// How many times it will not be ready for after being reset.
     delay: usize,
@@ -47,6 +49,27 @@ impl Touchpad {
                     _ => panic!("another order: {data:?}"),
                 }
             }
+            // The report 3 of the features, or 0x20, with what it is told to be.
+            [0x22, 0, 0x33, 3, 0x23, 0, length, 0, 3, ref value @ ..] => {
+                assert_eq!(usize::from(length), 3 + value.len());
+                self.orders.push([&[3], value].concat());
+            }
+            [
+                0x22,
+                0,
+                0x3F,
+                3,
+                0x20,
+                0x23,
+                0,
+                length,
+                0,
+                0x20,
+                ref value @ ..,
+            ] => {
+                assert_eq!(usize::from(length), 3 + value.len());
+                self.orders.push([&[0x20], value].concat());
+            }
             _ => panic!("it writes something else: {data:?}"),
         }
     }
@@ -55,7 +78,7 @@ impl Touchpad {
     fn read(&mut self) -> Vec<u8> {
         match self.register.take() {
             Some(0x20) => {
-                let length = REPORTS.len() as u16;
+                let length = self.reports.as_deref().unwrap_or(REPORTS).len() as u16;
                 let all = [
                     30,
                     0x100,
@@ -75,7 +98,7 @@ impl Touchpad {
                 ];
                 all.iter().flat_map(|number| number.to_le_bytes()).collect()
             }
-            Some(0x21) => REPORTS.to_vec(),
+            Some(0x21) => self.reports.clone().unwrap_or(REPORTS.to_vec()),
             Some(other) => panic!("it asks for {other:#x}, which is that of the other maker"),
             None if self.delay > 0 => {
                 self.delay -= 1;
@@ -252,9 +275,10 @@ fn moves() {
                 (ADDRESS, 0x06CB, 0x1234)
             );
             assert_eq!(panel.has_signal, has_signal);
+            assert!(!panel.has_fingers());
             assert_eq!(touchpad.borrow().orders, [[8, 0], [1, 0]]);
 
-            assert_eq!(panel.read(&mut bus), Ok(None));
+            assert_eq!(panel.read(&mut bus, 0), Ok(None));
             let say = |data: &[u8]| {
                 let mut all = (data.len() as u16 + 2).to_le_bytes().to_vec();
                 all.extend(data);
@@ -264,27 +288,354 @@ fn moves() {
             say(&[2, 0b10, 0x81, 0x7F, 0]);
             say(&[4, 1, 2]);
             let expected = |x, y, buttons, wheel| {
-                Ok(Some(Movement {
+                Ok(Some(vec![Movement {
                     x,
                     y,
                     buttons,
-                    wheel,
-                }))
+                    wheel: wheel * NOTCH,
+                }]))
             };
-            assert_eq!(panel.read(&mut bus), expected(5, -3, 1, -1));
-            assert_eq!(panel.read(&mut bus), expected(-127, 127, 2, 0));
-            assert_eq!(panel.read(&mut bus), Ok(None), "it is not of the mouse");
+            assert_eq!(panel.read(&mut bus, 0), expected(5, -3, 1, -1));
+            assert_eq!(panel.read(&mut bus, 0), expected(-127, 127, 2, 0));
+            assert_eq!(
+                panel.read(&mut bus, 0),
+                Ok(Some(vec![])),
+                "it is not of the mouse"
+            );
             // Lengths that cannot be.
             for length in [1_u16, LONGEST as u16 + 1, 0xFFFF] {
                 touchpad
                     .borrow_mut()
                     .waiting
                     .push_back(length.to_le_bytes().to_vec());
-                assert_eq!(panel.read(&mut bus), Err(Error::Strange));
+                assert_eq!(panel.read(&mut bus, 0), Err(Error::Strange));
             }
-            assert_eq!(panel.read(&mut bus), Ok(None));
+            assert_eq!(panel.read(&mut bus, 0), Ok(None));
         }
     }
+}
+
+/// The mouse of `REPORTS` and next to it a precision touchpad of 100 by 60 millimetres, with room for two
+/// fingers in each report, and the two features that it is told.
+fn precision() -> Vec<u8> {
+    let finger: &[u8] = &[
+        0x05, 0x0D, 0x09, 0x22, 0xA1, 0x02, // finger
+        0x15, 0, 0x25, 1, 0x09, 0x47, 0x09, 0x42, 0x95, 2, 0x75, 1, 0x81,
+        0x02, // finger, touching
+        0x95, 1, 0x75, 4, 0x25, 0x0F, 0x09, 0x51, 0x81, 0x02, // its number
+        0x75, 2, 0x81, 0x03, // the rest of the byte
+        0x05, 0x01, 0x75, 16, 0x55, 0x0E, 0x65, 0x11, // hundredths of a centimetre
+        0x26, 0xB0, 0x04, 0x46, 0xE8, 0x03, 0x09, 0x30, 0x81, 0x02, // 1200, 10 cm
+        0x26, 0xD0, 0x02, 0x46, 0x58, 0x02, 0x09, 0x31, 0x81, 0x02, // 720, 6 cm
+        0xC0,
+    ];
+    let whole = [
+        &[0x05, 0x0D, 0x09, 0x05, 0xA1, 0x01, 0x85, 0x04][..],
+        finger,
+        finger,
+        &[
+            0x05, 0x0D, 0x09, 0x54, 0x25, 5, 0x75, 7, 0x95, 1, 0x81, 0x02, // how many
+            0x05, 0x09, 0x09, 0x01, 0x25, 1, 0x75, 1, 0x81, 0x02, 0xC0, // the button
+            0x05, 0x0D, 0x09, 0x0E, 0xA1, 0x01, 0x85, 0x03, 0x09, 0x22, 0xA1,
+            0x02, // settings
+            0x09, 0x52, 0x25, 10, 0x75, 16, 0x95, 1, 0xB1, 0x02, 0xC0, // which mode
+            0x85, 0x20, 0x09, 0x22, 0xA1, 0x00, 0x09, 0x57, 0x09, 0x58, 0x75, 1, 0x95, 2, 0xB1,
+            0x02, 0x95, 6, 0xB1, 0x03, 0xC0,
+            0xC0, // whether it tells about the fingers and the button
+        ],
+    ];
+    // All but the finger mode that says nothing.
+    [&REPORTS[..52], &whole.concat()].concat()
+}
+
+/// A report with up to two fingers: its number, where it is, in twelfths of a millimetre, and whether it
+/// touches. Then how many there are in all.
+fn fingers(places: &[(u8, u16, u16, bool)], count: u8, button: bool) -> Vec<u8> {
+    let mut data = vec![4];
+    for which in 0..2 {
+        let (number, x, y, is_touching) = places.get(which).copied().unwrap_or_default();
+        data.push(1 | u8::from(is_touching) << 1 | number << 2);
+        data.extend(x.to_le_bytes());
+        data.extend(y.to_le_bytes());
+    }
+    data.push(count | u8::from(button) << 7);
+    data
+}
+
+/// What a hand does on it, from a thing to the next one: the time, the fingers and the button.
+struct Hand<'a> {
+    touchpad: &'a Shared,
+    bus: Controller<Simulated>,
+    panel: Panel,
+    time: u64,
+}
+
+impl Hand<'_> {
+    fn new(touchpad: &Shared) -> Hand<'_> {
+        touchpad.borrow_mut().reports = Some(precision());
+        let mut bus = Controller::new(Simulated::new(touchpad, 16)).unwrap();
+        let panel = Panel::start(&mut bus, &place(), None::<fn() -> bool>).unwrap();
+        assert!(panel.has_fingers());
+        Hand {
+            touchpad,
+            bus,
+            panel,
+            time: 1000,
+        }
+    }
+
+    fn hear(&mut self, report: &[u8]) -> Vec<Movement> {
+        let mut all = (report.len() as u16 + 2).to_le_bytes().to_vec();
+        all.extend(report);
+        self.touchpad.borrow_mut().waiting.push_back(all);
+        self.panel.read(&mut self.bus, self.time).unwrap().unwrap()
+    }
+
+    fn put(&mut self, places: &[(u8, u16, u16)], button: bool) -> Vec<Movement> {
+        self.time += 8;
+        let places: Vec<_> = places.iter().map(|&(n, x, y)| (n, x, y, true)).collect();
+        self.hear(&fingers(&places, places.len() as u8, button))
+    }
+
+    /// The last one goes away.
+    fn lift(&mut self) -> Vec<Movement> {
+        self.time += 8;
+        self.hear(&fingers(&[(0, 0, 0, false)], 1, false))
+    }
+
+    /// Those fingers go from a place to another one, and lift.
+    fn slide(&mut self, from: &[(u8, u16, u16)], by: (i16, i16), button: bool) -> Vec<Movement> {
+        const STEPS: i16 = 20;
+        let mut said = Vec::new();
+        for step in 0..=STEPS {
+            let at = |start: u16, by: i16| start.wrapping_add_signed(by * step / STEPS);
+            let places: Vec<_> = from
+                .iter()
+                .map(|&(n, x, y)| (n, at(x, by.0), at(y, by.1)))
+                .collect();
+            said.extend(self.put(&places, button));
+        }
+        said.extend(self.lift());
+        said
+    }
+
+    fn pass(&mut self, ms: u64) -> Vec<Movement> {
+        self.time += ms;
+        self.panel.wait(self.time).into_iter().collect()
+    }
+}
+
+/// What all of them add up to: to the right, down and the wheel.
+fn sum(said: &[Movement]) -> (i32, i32, i32) {
+    said.iter().fold((0, 0, 0), |all, one| {
+        (all.0 + one.x, all.1 + one.y, all.2 + one.wheel)
+    })
+}
+
+/// The buttons, each time that they change.
+fn buttons(said: &[Movement]) -> Vec<u8> {
+    let mut all: Vec<u8> = said.iter().map(|one| one.buttons).collect();
+    all.dedup();
+    all
+}
+
+#[test]
+fn finger_mode() {
+    let touchpad = Shared::default();
+    let mut hand = Hand::new(&touchpad);
+    // The mode of the fingers, and that it tells about them and about the button.
+    let expected = [vec![3, 3, 0], vec![0x20, 0b11]];
+    assert_eq!(touchpad.borrow().orders[2..], expected);
+    // If it goes on as a mouse, it is still heard.
+    let say = Movement {
+        x: 5,
+        y: -3,
+        buttons: 1,
+        wheel: 0,
+    };
+    assert_eq!(hand.hear(&[2, 1, 5, 0xFD, 0]), [say]);
+}
+
+#[test]
+fn two_fingers_scroll() {
+    let touchpad = Shared::default();
+    let mut hand = Hand::new(&touchpad);
+    let two = [(1, 300, 300), (2, 600, 310)];
+    // 30 millimetres down, of which the first one only starts it: 29 are about 4 notches.
+    let (x, y, wheel) = sum(&hand.slide(&two, (0, 360), false));
+    assert_eq!((x, y), (0, 0), "the pointer stays");
+    assert!((420..=470).contains(&wheel), "{wheel}");
+    let said = hand.slide(&two, (0, -240), false);
+    assert!((-310..=-270).contains(&sum(&said).2));
+    assert_eq!(buttons(&said), [0], "it is not a click");
+    // Sideways, nothing.
+    assert_eq!(sum(&hand.slide(&two, (240, 0), false)), (0, 0, 0));
+
+    // One is lifted before the other one, which then does not take the pointer with it.
+    hand.put(&two, false);
+    let mut said = Vec::new();
+    for y in 0..30 {
+        said.extend(hand.put(&[(1, 300, 300 + y * 6), (2, 600, 310 + y * 6)], false));
+    }
+    said.extend(hand.put(&[(2, 600, 480)], false));
+    said.extend(hand.lift());
+    said.extend(hand.pass(1000));
+    assert_eq!((sum(&said).0, sum(&said).1), (0, 0));
+    assert!(sum(&said).2 > 0);
+    assert_eq!(buttons(&said), [0]);
+}
+
+#[test]
+fn one_finger_points() {
+    let touchpad = Shared::default();
+    let mut hand = Hand::new(&touchpad);
+    // 20 millimetres to the right and 10 up, a point for each twelfth.
+    let said = hand.slide(&[(1, 300, 300)], (240, -120), false);
+    let (x, y, wheel) = sum(&said);
+    assert!(
+        (220..=240).contains(&x) && (-120..=-108).contains(&y),
+        "{x} {y}"
+    );
+    assert_eq!((wheel, buttons(&said)), (0, vec![0]));
+    // Put somewhere else, it does not jump.
+    assert_eq!(hand.put(&[(2, 900, 600)], false), []);
+    hand.time += 1000;
+    assert_eq!(hand.lift(), [], "too long for a tap");
+    // Neither do more than two do anything, even if they do not fit in a report.
+    for y in 0..20 {
+        hand.time += 8;
+        let first = [(1, 100, 300 + y * 9, true), (2, 400, 300 + y * 9, true)];
+        assert_eq!(hand.hear(&fingers(&first, 3, false)), []);
+        assert_eq!(
+            hand.hear(&fingers(&[(3, 700, 300 + y * 9, true)], 0, false)),
+            []
+        );
+    }
+    assert_eq!(hand.lift(), []);
+}
+
+#[test]
+fn taps() {
+    let touchpad = Shared::default();
+    let mut hand = Hand::new(&touchpad);
+    let one = [(1, 300, 300)];
+    hand.put(&one, false);
+    assert_eq!(buttons(&hand.lift()), [1]);
+    assert_eq!(hand.pass(50), []);
+    assert_eq!(buttons(&hand.pass(200)), [0]);
+
+    // Twice is a double click.
+    let mut said = hand.put(&one, false);
+    said.extend(hand.lift());
+    hand.time += 60;
+    said.extend(hand.put(&one, false));
+    said.extend(hand.lift());
+    said.extend(hand.pass(200));
+    assert_eq!(buttons(&said), [1, 0, 1, 0]);
+
+    // And staying the second time, it drags.
+    let mut said = hand.put(&one, false);
+    said.extend(hand.lift());
+    hand.time += 60;
+    said.extend(hand.slide(&one, (240, 0), false));
+    said.extend(hand.pass(1000));
+    assert_eq!(buttons(&said), [1, 0]);
+    assert!(
+        said.iter()
+            .filter(|one| one.x != 0)
+            .all(|one| one.buttons == 1)
+    );
+    assert!(sum(&said).0 > 200);
+
+    // With two, not both at exactly the same time, it is the right one.
+    let mut said = hand.put(&one, false);
+    said.extend(hand.put(&[(1, 300, 300), (2, 600, 300)], false));
+    said.extend(hand.put(&[(2, 600, 300)], false));
+    said.extend(hand.lift());
+    assert_eq!(buttons(&said), [2, 0]);
+    assert_eq!(hand.pass(1000), []);
+}
+
+#[test]
+fn whole_button() {
+    let touchpad = Shared::default();
+    let mut hand = Hand::new(&touchpad);
+    for (places, expected) in [
+        (vec![(1, 300, 300)], 1),
+        (vec![(1, 1000, 700)], 2),
+        (vec![(1, 200, 700)], 1),
+        (vec![(1, 300, 300), (2, 600, 300)], 2),
+    ] {
+        let mut said = hand.put(&places, false);
+        said.extend(hand.put(&places, true));
+        said.extend(hand.put(&places, true));
+        said.extend(hand.put(&places, false));
+        said.extend(hand.lift());
+        said.extend(hand.pass(1000));
+        assert_eq!(buttons(&said), [expected, 0], "{places:?}");
+    }
+    // A finger presses and another one drags.
+    let mut said = hand.put(&[(1, 200, 700)], true);
+    for x in 0..20 {
+        said.extend(hand.put(&[(1, 200, 700), (2, 400 + x * 12, 300)], true));
+    }
+    said.extend(hand.lift());
+    assert_eq!(buttons(&said), [1, 0]);
+    assert!(sum(&said).0 > 200);
+    assert_eq!(sum(&said).2, 0);
+}
+
+/// Descriptions of precision ones that are cut short or changed neither fail nor take forever.
+#[test]
+fn damaged_precision() {
+    let whole = precision();
+    for length in 0..whole.len() {
+        for byte in [0, 1, 0x7F, 0xFF, 0x85, 0xA1, 0xC0] {
+            let mut changed = whole.clone();
+            changed[length] = byte;
+            for reports in [&changed[..], &whole[..length]] {
+                let touchpad = Shared::default();
+                touchpad.borrow_mut().reports = Some(reports.to_vec());
+                let mut bus = Loose(touchpad);
+                let start = Panel::start(&mut bus, &place(), None::<fn() -> bool>);
+                let Ok(mut panel) = start else { continue };
+                for report in [
+                    &fingers(&[(1, 9, 9, true)], 1, true)[..],
+                    &[0xFF; 38],
+                    &[3; 9],
+                ] {
+                    let mut all = (report.len() as u16 + 2).to_le_bytes().to_vec();
+                    all.extend(report);
+                    bus.0.borrow_mut().waiting.push_back(all);
+                    _ = panel.read(&mut bus, 0);
+                }
+            }
+        }
+    }
+}
+
+/// Straight to the touchpad, whatever the order is.
+struct Loose(Shared);
+
+impl Bus for Loose {
+    fn exchange(&mut self, address: u8, sent: &[u8], received: &mut [u8]) -> Result<(), Error> {
+        if address != ADDRESS {
+            return Err(Error::NoAnswer);
+        }
+        let mut touchpad = self.0.borrow_mut();
+        if !sent.is_empty() && !matches!(sent, [0x22, 0, _, 3, ..]) {
+            touchpad.write(sent);
+        }
+        if !received.is_empty() {
+            let answer = touchpad.read();
+            received.fill(0);
+            let count = answer.len().min(received.len());
+            received[..count].copy_from_slice(&answer[..count]);
+        }
+        Ok(())
+    }
+
+    fn pause(&mut self, _ms: u64) {}
 }
 
 /// A pin that never changes is not that of the touchpad: it cannot be relied on.

@@ -18,7 +18,7 @@ The state of the Windows commands, the certificates and the private keys of mi-o
 | Files and text | `findstr`, `fc`, `xcopy`, `robocopy`, `attrib`, `tree`, `forfiles`, `tar`, `certutil`, and `find`, `sort` and `timeout`, the Windows ones only inside `cmd` |
 | Network | `ping`, `tracert`, `nslookup`, `netstat`, `arp`, `route`, `curl` |
 | System | `setx`, `systeminfo`, `clip`, `choice`, `chcp`, `help`, `rundll32`, `regsvr32` |
-| Inside `cmd` | `assoc`, `ftype`, `mklink` (`/d` and `/j`), and the help of each command with `/?` |
+| Inside `cmd` | `assoc`, `ftype`, `mklink` (`/d`, `/h` and `/j`), and the help of each command with `/?` |
 
 - They are written in Rust, and their messages are in English. What already existed has been used: `find`
   is the one by Microsoft (MIT) and `curl` is [rsurl](https://github.com/KarpelesLab/rsurl) (MIT).
@@ -110,7 +110,6 @@ decrypt or agree on a key. It also knows which authorities the user has decided 
 
 ### Commands
 
-- `mklink /h`: the disk has no hard links.
 - PowerShell, `wmic`, `sc`, `net start`, `schtasks`, `icacls`, `takeown`, `chkdsk`, `diskpart`, `sfc`,
   `dism` and `bcdedit`.
 - `certreq`, and asking an authority for a certificate.

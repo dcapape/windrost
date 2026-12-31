@@ -1050,8 +1050,12 @@ fn draw_check(context: u64, area: &Rect, color: u32) {
 
 impl Tracker {
     /// Opens a menu with a corner at that point of the screen. If it does not fit, it goes to the
-    /// other side of `avoid`.
-    fn open(&mut self, menu: u64, at: usize, corner: Point, avoid: Rect) {
+    /// other side of `avoid`. `align` says which corner it is, as in `TrackPopupMenu`.
+    fn open(&mut self, menu: u64, at: usize, corner: Point, avoid: Rect, align: u32) {
+        const CENTER: u32 = 0x04;
+        const RIGHT: u32 = 0x08;
+        const MIDDLE: u32 = 0x10;
+        const BOTTOM: u32 = 0x20;
         send(self.owner, wm::INIT_MENU_POPUP, menu, at as u64);
         let items = items(menu);
         let context = GetDC(0);
@@ -1072,7 +1076,13 @@ impl Tracker {
         let gap = if shortcuts > 0 { 24 } else { 0 };
         let width = 2 * EDGE + MARKS + texts + gap + shortcuts + 24;
         let screen = window::screen();
-        let (mut x, mut y) = (corner.x, corner.y);
+        let before = |size: i32, half: u32, whole: u32| match align {
+            align if align & half != 0 => size / 2,
+            align if align & whole != 0 => size,
+            _ => 0,
+        };
+        let mut x = corner.x - before(width, CENTER, RIGHT);
+        let mut y = corner.y - before(height, MIDDLE, BOTTOM);
         if x + width > screen.right {
             x = if avoid.is_empty() || avoid.width() > width {
                 screen.right
@@ -1164,7 +1174,7 @@ impl Tracker {
                 x: place.right,
                 y: place.top - EDGE,
             };
-            self.open(item.submenu, at, corner, place);
+            self.open(item.submenu, at, corner, place, 0);
         }
     }
 
@@ -1190,7 +1200,7 @@ impl Tracker {
                 x: place.left,
                 y: place.bottom,
             };
-            self.open(item.submenu, at, corner, place);
+            self.open(item.submenu, at, corner, place, 0);
         }
     }
 
@@ -1424,7 +1434,7 @@ fn with_letter(items: &[Item], unit: u16) -> Option<usize> {
 }
 
 /// Opens a standalone menu and returns what was chosen.
-fn track(menu: u64, owner: u64, corner: Point, avoid: Rect) -> u64 {
+fn track(menu: u64, owner: u64, corner: Point, align: u32) -> u64 {
     send(owner, wm::ENTER_MENU_LOOP, 1, 0);
     send(owner, wm::INIT_MENU, menu, 0);
     let mut tracker = Tracker {
@@ -1433,7 +1443,7 @@ fn track(menu: u64, owner: u64, corner: Point, avoid: Rect) -> u64 {
         bar: None,
         opens: true,
     };
-    tracker.open(menu, 0, corner, avoid);
+    tracker.open(menu, 0, corner, Rect::default(), align);
     let chosen = tracker.run();
     send(owner, wm::EXIT_MENU_LOOP, 1, 0);
     chosen
@@ -1454,7 +1464,7 @@ pub unsafe extern "system" fn TrackPopupMenuEx(
         set_error(error::INVALID_MENU);
         return FALSE;
     }
-    let chosen = track(menu, owner, Point { x, y }, Rect::default());
+    let chosen = track(menu, owner, Point { x, y }, flags);
     if flags & RETURN_COMMAND != 0 {
         return chosen as Bool;
     }
@@ -1582,7 +1592,7 @@ pub fn track_system(window: u64, x: i32, y: i32) {
     ] {
         EnableMenuItem(menu, id as u32, if enabled { 0 } else { mf::GRAYED });
     }
-    let chosen = track(menu, window, Point { x, y }, Rect::default());
+    let chosen = track(menu, window, Point { x, y }, 0);
     if chosen != 0 {
         send(window, wm::SYSTEM_COMMAND, chosen, pack(x, y));
     }

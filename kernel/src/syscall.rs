@@ -578,7 +578,7 @@ impl Call<'_> {
             file::STANDARD_INFORMATION => self.answer(FileStandardInformation {
                 allocation_size: entry.length().next_multiple_of(512) as i64,
                 end_of_file: entry.length() as i64,
-                links: 1,
+                links: opened.names()?,
                 delete_pending: opened.is_delete_pending()? as u8,
                 directory: entry.is_folder() as u8,
                 reserved: 0,
@@ -681,7 +681,7 @@ impl Call<'_> {
                 }
                 opened.set_size(size)?;
             }
-            file::RENAME_INFORMATION => {
+            class @ (file::RENAME_INFORMATION | file::LINK_INFORMATION) => {
                 let new: FileRenameInformation = self.question()?;
                 let (start, length) = (FileRenameInformation::NAME as u64, new.name_length);
                 if !(2..=2048).contains(&length)
@@ -695,7 +695,11 @@ impl Call<'_> {
                 let units = name.as_chunks::<2>().0.iter();
                 let units: Vec<u16> = units.map(|&pair| u16::from_le_bytes(pair)).collect();
                 let target = String::from_utf16(&units).map_err(|_| Status::OBJECT_NAME_INVALID)?;
-                opened.rename(&target, new.replace & 1 != 0)?;
+                let replace = new.replace & 1 != 0;
+                match class {
+                    file::LINK_INFORMATION => opened.add_name(&target, replace)?,
+                    _ => opened.rename(&target, replace)?,
+                }
             }
             _ => return Err(Status::INVALID_INFO_CLASS),
         }
@@ -789,11 +793,10 @@ impl Call<'_> {
                 self.answer_bytes(&[header, &label].concat())
             }
             file::ATTRIBUTE_INFORMATION if device_type == file::DEVICE_DISK => {
-                /// The names keep their case and are in Unicode.
-                const ATTRIBUTES: u32 = 6;
-                let name = utf16(self.file(0)?.volume()?.system);
+                let volume = self.file(0)?.volume()?;
+                let name = utf16(volume.system);
                 let header = VolumeAttributes {
-                    attributes: ATTRIBUTES,
+                    attributes: volume.attributes,
                     maximum_name: 255,
                     name_length: name.len() as u32,
                 };
