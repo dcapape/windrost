@@ -826,8 +826,8 @@ fn vm_name() -> String {
 const DISK_MEGABYTES: u32 = 4096;
 /// Each test's, which is created and deleted.
 const TEST_DISK_MEGABYTES: u32 = 1024;
-/// One of the tests', with a different cluster size and that can be filled.
-const SMALL_DISK_MEGABYTES: u32 = 160;
+/// One of the tests', with a different size. The programs of the `quick` build, some 210 MB, have to fit.
+const SMALL_DISK_MEGABYTES: u32 = 384;
 /// The user's machine. A YouTube video takes the browser past 1 GB, and there is no page file.
 const RUN_MEMORY_MEGABYTES: u32 = 2048;
 /// With 512 even arke works, a file explorer that draws with Direct3D, but at
@@ -2798,7 +2798,7 @@ const SCENARIOS: [Scenario; 165] = [
             ),
             (
                 "cuadro de abrir",
-                "<ir 250,399><clic><ir 420,276><doble><ir 420,295><clic><mayús+abajo><mayús+abajo><foto cuadros-varios><ir 700,592><clic>",
+                "<ir 250,399><clic><ir 420,557><clic>C:\\Pruebas<intro><esperar 1000><ir 420,295><clic><mayús+abajo><mayús+abajo><foto cuadros-varios><ir 700,592><clic>",
             ),
         ],
         expected: &[
@@ -3009,7 +3009,7 @@ const SCENARIOS: [Scenario; 165] = [
         expected: &[
             "Al encender: sí",
             "Reiniciando.",
-            "Última sincronización: 14/03/2031 10:",
+            "Última vez: 14/03/2031 10:",
         ],
     },
     Scenario {
@@ -3217,12 +3217,13 @@ const SCENARIOS: [Scenario; 165] = [
             "abrir acceso: 1 \"uno dos\"",
             "programas cargados para leerlos: bien",
             "enlaces: bien",
-            "940 funciones\nmapas de bits: 0 mal\ntextos: 0 mal\nfechas: 0 mal",
-            "compresión: 0 mal\ntablas: 0 mal\ndispersión: 0 mal\nárboles: 0 mal",
-            "permisos: 0 mal\narchivos: 0 mal\nobjetos: 0 mal\nsistema: 0 mal",
-            "átomos: 0 mal\nvariables: 0 mal\nimágenes: 0 mal\ntareas: 0 mal\nesperas: 0 mal",
-            "varias: 0 mal\nprocesos: 0 mal\ncontextos: 0 mal\nrojos y negros: 0 mal",
-            "citas: 0 mal\núltimas: 0 mal\nregistro: 0 mal",
+            "945 funciones\r\nmapas de bits: 0 mal\r\ntextos: 0 mal\r\nfechas: 0 mal",
+            "compresión: 0 mal\r\ntablas: 0 mal\r\ndispersión: 0 mal\r\nárboles: 0 mal",
+            "permisos: 0 mal\r\narchivos: 0 mal\r\nobjetos: 0 mal\r\nsistema: 0 mal",
+            "átomos: 0 mal\r\nvariables: 0 mal\r\nimágenes: 0 mal\r\ntareas: 0 mal\r\nesperas: 0 mal",
+            "varias: 0 mal\r\nprocesos: 0 mal\r\ncontextos: 0 mal\r\nrojos y negros: 0 mal",
+            "citas: 0 mal\r\núltimas: 0 mal\r\nestados: 0 mal",
+            "registro: 0 mal",
             "cadena del portapapeles: bien",
             "ratón fingido y última ventana activa: bien",
             "ventana de otro programa: bien",
@@ -6750,6 +6751,9 @@ fn wait_output(vm: &Vm, scenario: &Scenario, radio: Option<&Radio>) -> Result {
     } else if !scenario.keys.is_empty() {
         // It types and takes photos along the way, and with other machines on it is slow.
         3 * BOOT_TIMEOUT
+    } else if matches!(scenario.firmware, Firmware::Efi) {
+        // Its firmware reads the whole image from the IDE drive, which is slow.
+        5 * BOOT_TIMEOUT
     } else {
         BOOT_TIMEOUT
     };
