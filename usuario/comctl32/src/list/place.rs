@@ -383,7 +383,10 @@ impl List {
                 };
                 let left = x + (most - width) / 2;
                 let top = icon.bottom + 1;
-                let label = Rect::sized(left, top, width, lines * place.line + 2);
+                let label = match self.has_extended(extended::HIDE_LABELS) {
+                    true => Rect::new(x, icon.bottom, x + most, icon.bottom),
+                    false => Rect::sized(left, top, width, lines * place.line + 2),
+                };
                 Parts {
                     bounds: Rect::new(x, y, x + most, label.bottom),
                     icon,
