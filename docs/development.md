@@ -65,6 +65,7 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | `uac/` | `consent.exe`, which asks whether a program can have the rights of an administrator, and `UserAccountControlSettings.exe`. The programs ask it through `usuario/kernel32/src/elevation.rs`, and the kernel says who is asking |
 | `ntfind/` | The `find` of DOS, by Microsoft. Only `main.rs` is ours: do not change the rest |
 | `curl/`, `tar/` | `curl.exe`, which is the program of `rsurl` with another name (`build.rs`), and `tar.exe` |
+| `unix/` | `unix.exe`: `awk`, `gzip`, `less`, `patch` and the other Unix commands that `coreutils` does not have. It also builds for Linux, to compare them with the real ones. The list of launchers is in `usuario/gestor/src/shortcut.rs` |
 | `sevenzip/` | A library that reads and writes `.7z` files, for the manager and `tar.exe` |
 | `consola/` | Console window |
 | `regedit/` | Registry editor |
@@ -90,6 +91,7 @@ Other folders:
 | `i2c/` | What laptops have connected through I2C, the touchpad and the amplifiers of some loudspeakers: how they are found in the ACPI tables, their controller, and how each one is used. The kernel uses it, and so do its tests, with a made-up laptop: `cargo test -p i2c` |
 | `programas/`, `ejemplos/` | Test programs. Those in `ejemplos/` are linked like any Rust program. `ejemplos/videos/` has the clips of `video.exe`, made with FFmpeg |
 | `cortes/` | Simulates power cuts on a disk in memory, using the kernel's file system code |
+| `terceros/` | Our changes to `brush`, which is `bash`, and to Grit, which is `git`, with the versions that they are for. `cargo xtask components prepare` downloads their code, applies them and builds it: see its [README](../terceros/README.md) |
 | `xtask/` | Generates the ISO, controls VirtualBox, runs the tests and manages components |
 
 `vm/`, `target/` and `third_party/` are generated and are not in the repository.
@@ -226,7 +228,7 @@ hand. The tests fail if it is out of date.
 | Command | What it does |
 |---|---|
 | `cargo xtask components` | Regenerate the inventory |
-| `cargo xtask components prepare` | Download the required versions, and build the desktop and the settings window |
+| `cargo xtask components prepare` | Download the required versions, and build the desktop, the settings window, `bash` and `git`. The first time, `git` takes several minutes |
 | `cargo xtask components news` | List components with a new version |
 | `cargo xtask components update rustls` | Update one and run all the tests |
 | `cargo xtask components update` | Update all those that do not break compatibility |

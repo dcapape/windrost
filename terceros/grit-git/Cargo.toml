@@ -1,0 +1,13 @@
+[workspace]
+members = ["grit-git-0.5.0", "grit-lib-0.5.0"]
+resolver = "2"
+
+[patch.crates-io]
+grit-lib = { path = "grit-lib-0.5.0" }
+
+# It is a lot of code: with this it takes a few minutes and not a quarter of an hour.
+[profile.release]
+codegen-units = 16
+lto = false
+opt-level = 1
+strip = true

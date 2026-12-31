@@ -236,13 +236,33 @@ without `/b`.
 ### Unix commands
 
 `ls`, `cp`, `cat`, `rm`, `sort` and the rest of
-[uutils coreutils](https://github.com/uutils/coreutils) are included. `find` is installed with
-`gestor install findutils`.
+[uutils coreutils](https://github.com/uutils/coreutils) are included. So are, written in Rust for
+mi-os, most of the others that come with Git Bash: there is no need to install it.
 
-If you use `brush`:
+| What | Commands |
+|---|---|
+| `bash` and `sh` | [brush](https://github.com/reubeno/brush), with changes for Windows |
+| `git` | [Grit](https://github.com/gitbutlerapp/grit), with changes for Windows. It is not Git for Windows: [what it lacks](compatibility.md#git-and-bash) |
+| Text | `awk` (also `gawk`), `less`, `column`, `patch`, `xxd`, `iconv`, `dos2unix`, `unix2dos`, `envsubst` |
+| Compressed files | `gzip`, `bzip2`, `xz`, `zcat`, `bzcat`, `xzcat`, `unzip`, and `tar` |
+| Others | `cygpath`, `file`, `getopt`, `ps`, `tput`, `which` |
+
+These are installed with `gestor`, all with one command:
+
+```
+gestor install grep sed findutils diffutils puressh
+```
+
+`bash` and `git` are in `C:\Program Files\Git`, where Git for Windows puts them, so that the programs
+that look for them there find them. Claude Code uses that `bash` without any settings.
+
+If you use `bash`:
+
+- `/c/Users` is `C:\Users`, and `/tmp` is the folder of the temporary files. They are
+  translated too when they are given to a program, as in Git Bash.
 
 - Write `\` twice or inside quotes, or use `/`: `dir C:/Windows`.
-- `type` is a `brush` command that identifies other commands. Use `cat` to show a file.
+- `type` is a `bash` command that identifies other commands. Use `cat` to show a file.
 - `dir` is the Windows command, not the coreutils one.
 
 ## Installing software
@@ -566,6 +586,7 @@ not delete anything else.
 | `C:\Program Files\Gestor` | Apps installed with `gestor`, and their commands in `bin` |
 | `AppData\Local\rustyard`, in the folder of the user | Rustyard, and the programs that it installs in `apps` |
 | `C:\Program Files\Pinget` | Pinget, which is `winget` |
+| `C:\Program Files\Git` | `bash`, `sh` and `git` |
 | `C:\ProgramData` | What is shared by all users, such as the shortcuts of the Start menu |
 | `C:\Users\usuario` | User files: `AppData`, `Documents`… Some programs install themselves in `AppData` |
 | `C:\Temp` | Temporary files. mi-os does not empty it |

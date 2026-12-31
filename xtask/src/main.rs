@@ -112,8 +112,9 @@ const WIFI_SERVICE: &str = "wlansvc";
 const TOOLS: &str = "utiles";
 /// The one that asks the user whether a program can have more rights.
 const CONTROL: &str = "uac";
-/// `curl.exe`, `tar.exe` and the `find.exe` of DOS.
-const OTHER_TOOLS: [&str; 3] = ["curl", "tar-mios", "ntfind"];
+/// `curl.exe`, `tar.exe`, the `find.exe` of DOS and the Unix commands that are ours (`awk`, `gzip`
+/// or `less`).
+const OTHER_TOOLS: [&str; 4] = ["curl", "tar-mios", "ntfind", "unix"];
 /// And the registry editor, which on Windows is not in `System32`.
 const EDITOR: &str = "regedit";
 /// The rules of the firewall.
@@ -348,6 +349,8 @@ const ONLY_CMD_NAMES: [&str; 2] = ["sort", "timeout"];
 const UNIX: &str = r"C:\Windows\Unix";
 /// The test that carries them: the others do not need them, and they are 17 MB for each disk.
 const WITH_COREUTILS: &str = "coreutils";
+/// The one that has `bash`, `git` and our own Unix commands.
+const WITH_BASH: &str = "bash";
 /// The DLLs that draw in 3D, with a folder for the licence of each one. It is also in the `PATH`.
 const GRAPHICS: &str = r"C:\Windows\Graphics";
 
@@ -1206,6 +1209,8 @@ fn build_all() -> Result<Build> {
 fn build_complete() -> Result<Build> {
     let mut build = build_all()?;
     build.files.extend(coreutils()?);
+    build.files.extend(unix()?);
+    build.files.extend(bash_and_git()?);
     build.files.extend(firmware()?);
     build.files.extend(separate()?);
     build.files.extend(playforge()?);
@@ -1603,6 +1608,65 @@ fn coreutils() -> Result<Vec<Installed>> {
     Ok(files)
 }
 
+/// Our own Unix commands, which `coreutils` does not have, with a launcher for each one.
+fn unix() -> Result<Vec<Installed>> {
+    let program = format!("{SYSTEM}\\unix.exe");
+    let launcher = read(&programs_dir().join("lanzador.exe"))?;
+    let mut files = vec![Installed {
+        destination: program.clone(),
+        data: read(&programs_dir().join("unix.exe"))?,
+    }];
+    files.extend(shortcut::OUR_UNIX.split(' ').map(|name| {
+        let target = shortcut::Target {
+            program: program.clone(),
+            argument: Some(name.into()),
+        };
+        Installed {
+            destination: format!("{UNIX}\\{name}.exe"),
+            data: shortcut::create(&launcher, &target),
+        }
+    }));
+    Ok(files)
+}
+
+/// `bash` and `git`, in the folders where Git for Windows puts them, because there are programs that
+/// look for them there and not in the `PATH`: Claude Code, for example.
+fn bash_and_git() -> Result<Vec<Installed>> {
+    let launcher = read(&programs_dir().join("lanzador.exe"))?;
+    let folder = format!("{PROGRAM_FILES}\\Git");
+    let mut files = Vec::new();
+    for (name, place, names, ([program, license], origin)) in [
+        ("bash", "bin", &["bash", "sh"][..], components::bash()?),
+        ("git", "cmd", &["git"][..], components::git()?),
+    ] {
+        let destination = format!("{folder}\\{place}\\{name}.exe");
+        let target = shortcut::Target {
+            program: destination.clone(),
+            argument: None,
+        };
+        let shortcut = |destination| Installed {
+            destination,
+            data: shortcut::create(&launcher, &target),
+        };
+        files.extend(
+            names
+                .iter()
+                .map(|name| shortcut(format!("{UNIX}\\{name}.exe"))),
+        );
+        if name == "bash" {
+            files.push(shortcut(format!("{folder}\\{place}\\sh.exe")));
+        }
+        for (destination, data) in [
+            (destination, read(&program)?),
+            (format!("{folder}\\LICENSE-{name}.txt"), read(&license)?),
+            (format!("{folder}\\ORIGEN-{name}.txt"), origin.into_bytes()),
+        ] {
+            files.push(Installed { destination, data });
+        }
+    }
+    Ok(files)
+}
+
 fn build() -> Result<PathBuf> {
     build_iso(&[])
 }
@@ -1893,7 +1957,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 142] = [
+const SCENARIOS: [Scenario; 143] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -2274,6 +2338,25 @@ const SCENARIOS: [Scenario; 142] = [
             r"C:\Windows\Unix\rustyard.exe",
             "[ya viene en el sistema]",
             "rustyard 0.",
+            "[código de salida: 0x0]",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: WITH_BASH,
+        firmware: Firmware::Bios,
+        command_line: r#"run=C:\Windows\Unix\bash.exe -c "echo a-$((40+2)) b | awk '{ print $1 }' | gzip | zcat";C:\Windows\Unix\cygpath.exe -u C:\Windows;C:\Windows\Unix\git.exe init C:\Temp\r;C:\Windows\Unix\sh.exe -c "cd /tmp/r && echo x > f && git add f && git -c user.name=yo -c user.email=y commit -qm primera && git log --format=%an:%s && git status --short | wc -l""#,
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "a-42\n",
+            "[código de salida: 0x0]",
+            "/c/Windows\n",
+            "[código de salida: 0x0]",
+            "Initialized empty Git repository in C:/Temp/r/.git/",
+            "[código de salida: 0x0]",
+            "yo:primera\n0\n",
             "[código de salida: 0x0]",
             PROGRAMS_DONE,
         ],
@@ -5239,6 +5322,11 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     let mut build = build.clone();
     if scenario.name == WITH_COREUTILS {
         build.files.extend(coreutils()?);
+    }
+    if scenario.name == WITH_BASH {
+        build.files.extend(coreutils()?);
+        build.files.extend(unix()?);
+        build.files.extend(bash_and_git()?);
     }
     // In the other one, to see its icons.
     if [WITH_COREUTILS, WATCHING].contains(&scenario.name) {

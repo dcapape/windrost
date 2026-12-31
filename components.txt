@@ -21,6 +21,8 @@ windrost-settings | bdb614a3b02d | https://github.com/dcapape/windrost-settings 
 rustyard | 0.55.0-mios.1 | https://github.com/dcapape/rustyard | MIT | store for programs written in Rust, with a window and with commands; shipped with mi-os, a separate program; it is Rustyard (rustyardorg/rustyard) with the changes on branch `mi-os` of that copy, which builds it
 playforge | 1.2.0 | https://github.com/zheerkhalid/playforge | MIT AND LGPL-2.1-or-later | the video and music player shipped with mi-os, a separate program that opens those files; it plays with libmpv (https://github.com/mpv-player/mpv), which is LGPL and goes in a DLL of its own, `libmpv-2.dll`, with FFmpeg inside
 sanderling | 0.1.0-preview.22-mios.1 | https://github.com/dcapape/sanderling | MIT AND MPL-2.0 AND (GPL-3.0-or-later OR CC-BY-SA-3.0) | the web browser shipped with mi-os, a separate program that opens addresses and pages; it is Sanderling (sanderlingbrowser/sanderling) with the changes on branch `mi-os` of that copy, which builds it; its engine is Servo, and its ad blocker uses the lists of EasyList
+brush-shell | 0.5.0-mios.1 | https://github.com/reubeno/brush | MIT | the `bash` and the `sh` shipped with mi-os, a separate program in the folder where Git for Windows has it; it is brush, from its code on crates.io, with the changes of `terceros/brush-shell`: the paths of Unix (`/c/Users`, `/tmp`), scripts by their first line and `$!`
+grit-git | 0.5.0-mios.1 | https://github.com/gitbutlerapp/grit | GPL-2.0-only | the `git` shipped with mi-os, a separate program; it is Grit, a git written in Rust that is not made for Windows, from its code on crates.io, with the changes of `terceros/grit-git`, which make it work there
 brotli | RFC 7932 | https://github.com/google/brotli | MIT | only its word dictionary (`usuario/dwrite/brotli/diccionario.bin`), with which `dwrite.dll` opens WOFF2 fonts; the code that uses it is our own
 microsoft-coreutils | b8c356bd596d | https://github.com/microsoft/coreutils | MIT | the DOS `find`, which only `cmd` uses (`usuario/ntfind`): its folder `deps/ntfind`, as it is, with a `main.rs` of ours
 microsoft-stl | f023531d8fd0 | https://github.com/microsoft/STL | Apache-2.0 WITH LLVM-exception | parts of `msvcp140.dll` are adapted from it to Rust, and each file says which; nothing of it is shipped as is
@@ -48,10 +50,10 @@ iconos | b9d852d0c2b4 | https://github.com/microsoft/fluentui-system-icons | MIT
 aes | AES encryption of `BCryptEncrypt` and `BCryptDecrypt`, in `crypt32.dll`, of the `.7z` with a password, and of the wifi keys, in `wifi/keys`
 ash | talk to Vulkan from `vulkan.exe`, the test program
 cab | create the compressed files of the test `.msi` packages, in `paquetes.exe`
-compcol | decompress 7z files in the manager, and compress and decompress 7z, bzip2, xz, lzma and zstd in `tar.exe`
+compcol | decompress 7z files in the manager, and compress and decompress 7z, bzip2, xz, lzma and zstd in `tar.exe`, `bzip2` and `xz`
 des | open old `.pfx` files, encrypted with 3DES, in `crypt32.dll`
-encoding_rs | convert the text of other code pages, in `codepages.dll`
-flate2 | compress and decompress gzip in `tar.exe`
+encoding_rs | convert the text of other code pages, in `codepages.dll` and in `iconv`
+flate2 | compress and decompress gzip in `tar.exe` and in `gzip`
 fontdue | draw font glyphs
 getrandom | entry point for random numbers, provided by the CPU
 ghash | check in AES-GCM that the data has not changed, in `crypt32.dll`
@@ -69,6 +71,7 @@ p521 | P-521 curve signatures and keys, in `crypt32.dll`
 puressh | the `scp.exe` program, to copy files over SSH
 rav1d | decode AV1 video, in `mfcodecs.dll`, which `mfplat.dll` loads when needed
 rc2 | open old `.pfx` files, encrypted with RC2, in `crypt32.dll`
+regex-automata | search text with the regular expressions of `awk`, `less` and the other Unix commands of ours
 rsa | RSA signatures and encryption of the `BCrypt` functions, in `crypt32.dll`
 rsurl | the `curl.exe` program
 rust_h264 | decode H.264 video, in `mfcodecs.dll`
@@ -101,6 +104,6 @@ weezl | decompress GIFs in `oleaut32.dll`, and TIFFs too in `gdiplus.dll`
 windows | the interfaces of Media Foundation in `mfplat.dll`, and testing them and Direct3D 12 from `video.exe` and `direct3d12.exe`
 windows-core | the COM objects of `mfplat.dll`
 windows-sys | the Windows functions that the `find.exe` of Microsoft calls
-zip | read and write ZIPs in `tar.exe`
+zip | read and write ZIPs in `tar.exe`, and read them in `unzip`
 zune-core | what `zune-jpeg` has in common
 zune-jpeg | read JPEGs in `oleaut32.dll` and `gdiplus.dll`, and Motion JPEG video in `mfcodecs.dll`

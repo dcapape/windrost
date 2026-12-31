@@ -57,6 +57,7 @@ members = [
     "usuario/tar",
     "usuario/tzutil",
     "usuario/uac",
+    "usuario/unix",
     "usuario/user32",
     "usuario/usp10",
     "usuario/dwrite",
@@ -112,6 +113,7 @@ p521 = { version = "=0.14.1", default-features = false, features = ["ecdsa"] }
 puressh = { version = "=0.2.10", default-features = false, features = ["client", "compress"] }
 rav1d = { version = "=1.1.0", default-features = false, features = ["bitdepth_8", "bitdepth_16"] }
 rc2 = { version = "=0.9.0", default-features = false }
+regex-automata = { version = "=0.4.19" }
 rsa = { version = "=0.10.0", default-features = false }
 # Con lo que da de la configuración de cada vídeo, que no está en lo de siempre.
 rust_h264 = { version = "=0.6.1", features = ["dev-internals"] }

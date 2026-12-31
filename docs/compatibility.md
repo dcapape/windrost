@@ -548,9 +548,30 @@ The [README](../README.md#application-compatibility) has the summary of results.
   it will no longer open, because that mode needs Direct3D 12. To fix it, delete
   `AppData\Roaming\Photocraft`.
 - **skim:** needs a list from another command, so use it from a shell such as `brush`: `ls | sk`.
-- **just:** add `set shell := ["brush", "-c"]` to your `justfile`, because mi-os does not include `sh`.
+- **just:** add `set shell := ["bash", "-c"]` to your `justfile`.
 - **procs and bottom:** show processes and usage, but not which program owns each network connection,
   temperatures or the activity of each disk.
+
+## Git and Bash
+
+`bash` is brush and `git` is Grit, both with changes for Windows (`terceros/`). They have been compared
+with the real ones, on Linux and with Wine, and tested in mi-os.
+
+- **git:** creating, committing, branches, merges, rebase, stash, tags, worktrees, submodules, hooks,
+  and cloning, fetching and pushing to a folder and by HTTPS give the same commits as git 2.43. Some
+  messages are worded differently.
+- **git by SSH** needs `gestor install puressh`, and has not been tested. Neither have servers that
+  ask for a user and password.
+- There is no git-lfs, `gitk`, `git gui` or window for the passwords.
+- As in Git for Windows without the rights to create them, links are written as normal files with
+  where they point inside, and `git` still knows that they are links.
+- **bash:** `$PWD` and `pwd` are Windows paths (`C:\Users`), not `/c/Users`. `wait -n` and `wait -p` are
+  missing. Everything that runs with `&` has a number in `$!`, but when it is `bash` itself that runs
+  it, that number is not in `ps`.
+- **awk:** passes 277 of the 316 tests of GNU awk that the real one passes in the same conditions. It
+  lacks arrays inside arrays, `@include`, `|&` and extensions.
+- **Not included, from what Git Bash has:** `perl`, `vim`, `nano`, `openssl`, `gpg`, `zip`, `diff3`, `sdiff`,
+  `egrep`, `fgrep`, `stty` and `reset`.
 
 ## System limitations
 

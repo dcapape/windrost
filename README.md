@@ -44,7 +44,9 @@ UEFI and is developed and tested on VirtualBox.
 - **A complete desktop.** Taskbar, Start menu with search, desktop icons, console windows, task
   manager, settings, text editor, registry editor, video and music player and an early web browser.
 - **The Windows command line.** `cmd` with its `.bat` files, and commands such as `robocopy`, `findstr`,
-  `tar`, `certutil`, `netsh`, `netstat` and `curl`, with the usual options. The Unix ones are there too.
+  `tar`, `certutil`, `netsh`, `netstat` and `curl`, with the usual options.
+- **The Unix one.** `bash`, `git`, `ls`, `awk` and the rest of what programs expect from Git Bash, without
+  installing it.
 - **User Account Control and a firewall.** Programs cannot change the system without asking you first, in a
   window that no program can answer, and nothing comes in from the network without a rule.
 - **Private keys that programs cannot take.** Only a guardian reads them. It asks before a program uses the
@@ -331,6 +333,8 @@ mi-os builds on the work of other open-source projects, including
 [rav1d](https://github.com/memorysafety/rav1d),
 [Symphonia](https://github.com/pdeljanov/Symphonia),
 [uutils coreutils](https://github.com/uutils/coreutils),
+[brush](https://github.com/reubeno/brush),
+[Grit](https://github.com/gitbutlerapp/grit),
 [Microsoft's coreutils](https://github.com/microsoft/coreutils),
 [rsurl](https://github.com/KarpelesLab/rsurl),
 [Pinget](https://github.com/Devolutions/pinget),
