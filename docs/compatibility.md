@@ -394,8 +394,12 @@ behind them, and say so with the error that Windows gives in that case:
     and `A0F0`).
   - The Intel AX210 (`8086:2725`), and the AX211, the AX411, the AX201, the AX101, the 9560 and the 9461
     of later processors (`8086:51F0`, `51F1`, `54F0`, `7A70`, `7AF0` and `7F70`).
+  - The Intel cards from before the AX200: 7260 (`8086:08B1`, `08B2`), 3160 (`08B3`, `08B4`), 7265
+    (`095A`, `095B`), 3165 (`3165`, `3166`), 3168 (`24FB`), 8260 (`24F3` to `24F6`), 8265 (`24FD`), 9260
+    (`2526`, `271B`, `271C`), and the 9560 and the 9461 of earlier processors (`9DF0`, `A370`, `30DC` and
+    `31DC`).
 - No other card works: neither the other ones of MediaTek and Intel, such as the BE200, those before the
-  AX200 and those that say `8086:2729` or `8086:7E40`, nor those of Realtek, Qualcomm and the rest. When
+  7260 and those that say `8086:2729` or `8086:7E40`, nor those of Realtek, Qualcomm and the rest. When
   it starts, mi-os writes which one there is, if it is inside the computer.
 - With these cards, the 2.4 and 5 GHz bands are used, with channels of 20 MHz and 802.11n, so it goes much
   slower than the card can. The 6 GHz band is not used, and neither are 802.11ac and 802.11ax. Those of

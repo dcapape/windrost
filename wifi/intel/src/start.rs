@@ -24,7 +24,7 @@ pub enum Step {
     Ready,
 }
 
-fn word(data: &[u8], at: usize) -> Result<u32> {
+pub(crate) fn word(data: &[u8], at: usize) -> Result<u32> {
     let bytes = data.get(at..at + 4).ok_or(Failure::Nonsense)?;
     Ok(u32::from_le_bytes(bytes.try_into().expect("it has four")))
 }
@@ -48,13 +48,20 @@ impl<S: Slot> Chip<S> {
     /// Leaves it as when the computer is turned on, and with its program working. The second file is
     /// only for those that need it, and without it they work worse, if they do.
     pub fn start(&mut self, file: &[u8], more: Option<&[u8]>) -> Result<()> {
-        const TRIES: u32 = 3;
+        if let Some(old) = self.card.kind.old {
+            return self.start_old(file, old);
+        }
         let firmware = Firmware::read(file, self.card.kind.is_new)?;
         self.identify()?;
+        self.keep_trying(|chip| chip.start_once(&firmware, more))
+    }
+
+    pub(crate) fn keep_trying(&mut self, start: impl Fn(&mut Self) -> Result<()>) -> Result<()> {
+        const TRIES: u32 = 3;
         let mut tries = 1;
         loop {
             self.forget();
-            let result = self.start_once(&firmware, more);
+            let result = start(self);
             if result.is_err() {
                 // It has to let go of the memory.
                 self.card.stop();
@@ -143,35 +150,47 @@ impl<S: Slot> Chip<S> {
         let all = self.ask(Order::FIND_OUT, &[0; 4])?;
         let about = word(&all, ABOUT)?;
         let [sends, receives] = firmware.antennas();
-        // What its program can do, and what this card has soldered.
-        let both = |own: u32, theirs: u32| match own & theirs {
-            0 => own,
-            both => both,
-        };
-        self.sends = both(sends, word(&all, SENDS)?);
-        self.receives = both(receives, word(&all, RECEIVES)?);
-        let has_two = [self.sends, self.receives].map(|one| one.count_ones() > 1) == [true; 2];
-        let has_two = has_two && about & HAS_ONLY_ONE == 0;
-        self.antennas = if has_two { 2 } else { 1 };
+        let soldered = [word(&all, SENDS)?, word(&all, RECEIVES)?];
+        self.know_antennas([sends, receives], soldered, about & HAS_ONLY_ONE != 0);
         self.is_faster = about & IS_FASTER != 0;
         self.has_laws = word(&all, HAS_LAWS)? != 0;
         self.has_five = about & HAS_FIVE != 0;
-        self.know_channels(all.get(CHANNELS..).unwrap_or(&[]))?;
+        self.know_channels(allowed(all.get(CHANNELS..).unwrap_or(&[])))?;
         self.is_double = firmware.is_double;
         self.mac = self.read_mac().ok_or(Failure::Nonsense)?;
         Ok(())
     }
 
+    /// With which antennas it sends and receives, by what its program can do and by what this card has
+    /// soldered, if it says it.
+    pub(crate) fn know_antennas(
+        &mut self,
+        [sends, receives]: [u32; 2],
+        soldered: [u32; 2],
+        has_only_one: bool,
+    ) {
+        let both = |own: u32, theirs: u32| match own & theirs {
+            0 => own,
+            both => both,
+        };
+        self.sends = both(sends, soldered[0]);
+        self.receives = both(receives, soldered[1]);
+        let has_two = [self.sends, self.receives].map(|one| one.count_ones() > 1) == [true; 2];
+        self.antennas = if has_two && !has_only_one { 2 } else { 1 };
+    }
+
     /// Where it can be, as it is said by what it has written inside or by the laws of where it is.
-    fn know_channels(&mut self, flags: &[u8]) -> Result<()> {
-        const IS_ALLOWED: u8 = 1;
-        /// How it has them in order.
-        fn order() -> impl Iterator<Item = u8> {
-            let five = (36..=144).step_by(4);
-            (1..=14).chain(five).chain((149..=181).step_by(4))
+    pub(crate) fn know_channels(&mut self, allowed: impl Iterator<Item = bool>) -> Result<()> {
+        /// How it has them in order. The first families do not have those that hardly anyone uses.
+        fn order(is_early: bool) -> impl Iterator<Item = u8> {
+            const UNUSED: core::ops::Range<u8> = 65..100;
+            const LAST: u8 = 165;
+            let five = (36..=144).step_by(4).chain((149..=181).step_by(4));
+            let is_there = move |one: &u8| !is_early || !UNUSED.contains(one) && *one <= LAST;
+            (1..=14).chain(five.filter(is_there))
         }
-        let allowed = flags.as_chunks::<4>().0.iter().zip(order());
-        let allowed = allowed.filter(|(flags, _)| flags[0] & IS_ALLOWED != 0);
+        let allowed = allowed.zip(order(self.card.is_early()));
+        let allowed = allowed.filter(|(is_allowed, _)| *is_allowed);
         let allowed: Vec<u8> = allowed.map(|(_, number)| number).collect();
         let known = channels(self.has_five).filter(|one| allowed.contains(&one.number));
         self.channels = known.collect();
@@ -182,15 +201,12 @@ impl<S: Slot> Chip<S> {
     }
 
     fn read_mac(&mut self) -> Option<Mac> {
-        /// The one that all those that nobody has given one to have.
-        const NOBODY: Mac = [0x02, 0xCC, 0xAA, 0xFF, 0xEE, 0x00];
         let places = [register::GIVEN_ADDRESS, register::OWN_ADDRESS];
         places.into_iter().find_map(|place| {
             let [a, b, c, d] = self.card.slot.read(place).to_be_bytes();
             let [_, _, e, f] = self.card.slot.read(place + 4).to_be_bytes();
             let mac = [a, b, c, d, e, f];
-            let is_one = mac != [0; 6] && mac[0] & 1 == 0 && mac != NOBODY;
-            is_one.then_some(mac)
+            is_mac(mac).then_some(mac)
         })
     }
 
@@ -229,16 +245,21 @@ impl<S: Slot> Chip<S> {
     }
 
     /// It finds out in which country it is by what the networks nearby say, and so it is not told any.
-    fn ask_laws(&mut self) -> Result<()> {
+    pub(crate) fn ask_laws(&mut self) -> Result<()> {
         const ANY: &[u8; 2] = b"ZZ";
         const WHAT_IS_KNOWN: u8 = 0x10;
+        /// How many channels there are, and just afterwards, how each one is.
         const COUNT: usize = 16;
-        const CHANNELS: usize = 20;
+        const OLD_COUNT: usize = 12;
         let body = Body::new(ANY).bytes(&[WHAT_IS_KNOWN, 0]).zeros(24);
         let answer = self.ask(Order::COUNTRY, &body.0)?;
-        let count = word(&answer, COUNT)? as usize;
-        let flags = answer.get(CHANNELS..).unwrap_or(&[]);
-        self.know_channels(&flags[..flags.len().min(count.saturating_mul(4))])
+        let at = if self.card.kind.old.is_some() {
+            OLD_COUNT
+        } else {
+            COUNT
+        };
+        let count = word(&answer, at)? as usize;
+        self.know_channels(allowed(&answer[at + 4..]).take(count))
     }
 
     pub fn tell(&mut self, order: Order, data: &[u8]) -> Result<()> {
@@ -278,8 +299,22 @@ impl<S: Slot> Chip<S> {
     }
 }
 
+/// Which channels are allowed, in the order in which the card has them.
+fn allowed(flags: &[u8]) -> impl Iterator<Item = bool> {
+    const IS_ALLOWED: u8 = 1;
+    let flags = flags.as_chunks::<4>().0.iter();
+    flags.map(|one| one[0] & IS_ALLOWED != 0)
+}
+
+/// Whether it can be the address of a card.
+pub(crate) fn is_mac(mac: Mac) -> bool {
+    /// The one that all those that nobody has given one to have.
+    const NOBODY: Mac = [0x02, 0xCC, 0xAA, 0xFF, 0xEE, 0x00];
+    mac != [0; 6] && mac[0] & 1 == 0 && mac != NOBODY
+}
+
 /// How the half that is in the processor's chip is woken up, which its program does on its own.
-fn chip(kind: Kind) -> Vec<u8> {
+pub(crate) fn chip(kind: Kind) -> Vec<u8> {
     const IS_WHOLE: u32 = 1 << 0;
     const IS_QUICK: u32 = 1 << 1;
     let how = match kind.inside {

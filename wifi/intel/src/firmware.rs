@@ -72,13 +72,13 @@ pub struct Firmware<'a> {
     pub is_double: bool,
 }
 
-fn word(data: &[u8], at: usize) -> Option<u32> {
+pub fn word(data: &[u8], at: usize) -> Option<u32> {
     let bytes = data.get(at..at + 4)?.try_into().ok()?;
     Some(u32::from_le_bytes(bytes))
 }
 
 /// Takes the next part of a file, with its number, and leaves the rest.
-fn part<'a>(rest: &mut &'a [u8]) -> Option<(u32, &'a [u8])> {
+pub fn part<'a>(rest: &mut &'a [u8]) -> Option<(u32, &'a [u8])> {
     let (kind, size) = (word(rest, 0)?, word(rest, 4)? as usize);
     let body = rest.get(8..)?.get(..size)?;
     // The last one may not be filled up.
@@ -87,7 +87,14 @@ fn part<'a>(rest: &mut &'a [u8]) -> Option<(u32, &'a [u8])> {
     Some((kind, body))
 }
 
-const SECTION: u32 = 19;
+/// How every file starts, and where its parts are.
+pub const MARK: [u8; 8] = [0, 0, 0, 0, 0x49, 0x57, 0x4C, 0x0A];
+pub const START: usize = 88;
+pub const SECTION: u32 = 19;
+/// What goes in the place of a section to say that those of the other one start, and that those that
+/// are brought do.
+pub const NEXT: u32 = 0xFFFF_CCCC;
+pub const BROUGHT: u32 = 0xAAAA_BBBB;
 
 /// What its radio is told besides its program, from the second file, which has it for several cards:
 /// for each one, what it is allowed to be, which it says when it starts, and which chips it goes with.
@@ -132,8 +139,6 @@ impl<'a> Firmware<'a> {
     }
 
     fn parse(file: &'a [u8], is_new: bool) -> Option<Self> {
-        const MARK: [u8; 8] = [0, 0, 0, 0, 0x49, 0x57, 0x4C, 0x0A];
-        const HEADER: usize = 88;
         const ADJUSTS: u32 = 22;
         const RADIO: u32 = 23;
         const ABILITIES: u32 = 30;
@@ -141,15 +146,12 @@ impl<'a> Firmware<'a> {
         const LOADER: u32 = 52;
         /// Which one of its abilities, which come 32 at a time.
         const IS_DOUBLE: u32 = 40;
-        /// What goes in the place of a section to say that those of the other one start.
-        const NEXT: u32 = 0xFFFF_CCCC;
-        const BROUGHT: u32 = 0xAAAA_BBBB;
         /// The table that the card reads has no room for more.
         const MOST: usize = 64;
         if !file.starts_with(&MARK) {
             return None;
         }
-        let mut rest = file.get(HEADER..)?;
+        let mut rest = file.get(START..)?;
         let mut parts = [Vec::new(), Vec::new(), Vec::new()];
         let mut which = 0;
         let (mut radio, mut adjusts) = (None, None);

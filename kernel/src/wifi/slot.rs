@@ -1,5 +1,5 @@
 //! The wifi cards that go inside the computer, by PCI Express. For now, those of MediaTek with an
-//! MT7921 or an MT7922, and those of Intel from the AX200 to the AX211.
+//! MT7921 or an MT7922, and those of Intel from the 7260 to the AX211.
 
 use super::now;
 use super::real::{self, Starting};
@@ -108,7 +108,7 @@ impl Clock for Board {
 fn attend(device: Device, maker: Maker, starting: Starting) {
     let (memory, registers) = match maker {
         Maker::MediaTek => (mediatek::MEMORY, mediatek::REGISTERS),
-        Maker::Intel => (wifi_intel::MEMORY, wifi_intel::REGISTERS),
+        Maker::Intel => (wifi_intel::MEMORY, wifi_intel::registers(device.id().1)),
     };
     let board = match Board::new(device, memory, registers) {
         Ok(Some(board)) => board,
