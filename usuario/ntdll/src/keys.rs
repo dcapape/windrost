@@ -12,13 +12,23 @@ use alloc::vec::Vec;
 use comun::nt::{IoStatus, Status, UnicodeString};
 use core::ptr;
 
-const READ: u32 = 0x2_0019;
-const WRITE: u32 = 0x2_0006;
+pub const READ: u32 = 0x2_0019;
+pub const WRITE: u32 = 0x2_0006;
 
 /// A key, which is closed at the end unless it belongs to the program.
-struct Key {
-    handle: u64,
+pub struct Key {
+    pub handle: u64,
     is_own: bool,
+}
+
+impl Key {
+    /// One that has just been opened.
+    pub fn own(handle: u64) -> Self {
+        Self {
+            handle,
+            is_own: true,
+        }
+    }
 }
 
 impl Drop for Key {
@@ -63,7 +73,7 @@ unsafe fn whole_path(relative: u32, path: &[u16]) -> Result<Vec<u16>, Status> {
 }
 
 /// The key of those functions: `path` can also be the key itself.
-unsafe fn find_key(
+pub unsafe fn find_key(
     relative: u32,
     path: *const u16,
     access: u32,

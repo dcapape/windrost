@@ -1698,8 +1698,6 @@ answers! {
         // Those of before `NtCreateUserProcess` and `NtCreateThreadEx`.
         NtCreateProcessEx NtCreateThread
         // Changes to the registry that are all made or none.
-        RtlAbortRXact RtlAddActionToRXact RtlAddAttributeActionToRXact RtlApplyRXact
-        RtlApplyRXactNoFlush RtlInitializeRXact RtlStartRXact
         RtlClosePropertySet RtlCreatePropertySet RtlEnumerateProperties RtlFlushPropertySet
         RtlPropertySetNameToGuid RtlQueryProperties RtlQueryPropertyNames RtlQueryPropertySet
         RtlSetProperties RtlSetPropertyClassId RtlSetPropertyNames RtlSetPropertySetClassId

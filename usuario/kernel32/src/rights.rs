@@ -161,9 +161,7 @@ answers! {
         OpenTraceFromRealTimeLoggerWithAllocationOptions
     }
     NO_PRIVILEGE => u32 {
-        RegLoadKeyA RegUnLoadKeyA RegSaveKeyA RegSaveKeyExA RegRestoreKeyA RegReplaceKeyA
-        RegReplaceKeyW
-        // A part of the registry read from a file is not possible either.
+        // A part of the registry read from a file and only for one program.
         RegLoadAppKeyA RegLoadAppKeyW
     }
     // The accounts of a company's network.

@@ -49,10 +49,14 @@ behind them, and say so with the error that Windows gives in that case:
   them. The [event log](#system-limitations) is there, with its functions of before and since Windows Vista.
 - Services and permissions work, with the limits in [System limitations](#system-limitations).
 - `NotifyServiceStatusChange` fails, and so do the functions for whole trees
-  (`TreeSetNamedSecurityInfo`). There are no privileges: `AdjustTokenPrivileges` says that none was given.
+  (`TreeSetNamedSecurityInfo`).
+- Privileges are those that Windows gives to each integrity level, and can be turned on, off and
+  removed. Many operations do not ask for theirs yet.
 - The old cryptography functions (`Crypt*`) provide hashes and random numbers, but no keys.
-- Loading or saving part of the registry as a file (`RegLoadKeyW`, `RegSaveKeyW`) and
-  `InitiateShutdownW` fail with a missing-privilege error.
+- Parts of the registry are saved, restored and loaded as files in the format of Windows
+  (`RegSaveKeyW`, `RegRestoreKeyW`, `RegLoadKeyW`). A file that Windows left half written, whose last
+  changes are in its `.LOG1` and `.LOG2`, is rejected.
+- `InitiateShutdownW` fails with a missing-privilege error.
 - `CreateRestrictedToken` only accepts `LUA_TOKEN`, which gives a medium integrity token. It fails
   when asked to disable or restrict identifiers: windrost cannot enforce that, and claiming otherwise
   would be misleading.

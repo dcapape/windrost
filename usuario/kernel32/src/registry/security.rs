@@ -451,7 +451,7 @@ pub fn need(tree: &Tree, id: Id, access: u32) -> Result {
 }
 
 /// The parts that are asked for, in a single block.
-fn describe(tree: &Tree, id: Id, wanted: u32) -> Vec<u8> {
+pub fn describe(tree: &Tree, id: Id, wanted: u32) -> Vec<u8> {
     let own = rights_of(tree, id);
     let mut control = access::LIST_PRESENT;
     if own.is_protected {

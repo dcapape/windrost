@@ -93,15 +93,10 @@ Neither files nor the registry have them. All of them are not supported.
 - In the registry: `NtCreateRegistryTransaction`, `NtOpenRegistryTransaction`,
   `NtCommitRegistryTransaction`, `NtRollbackRegistryTransaction`, `NtCreateKeyTransacted`,
   `NtOpenKeyTransacted`, `NtOpenKeyTransactedEx`.
-- Changes to the registry that are all made or none: `RtlInitializeRXact`, `RtlStartRXact`,
-  `RtlAbortRXact`, `RtlAddActionToRXact`, `RtlAddAttributeActionToRXact`, `RtlApplyRXact`,
-  `RtlApplyRXactNoFlush`.
 
 ### Privileges and security
 
 - Missing privilege:
-  - The registry as a file: `NtLoadKey`, `NtLoadKey2`, `NtLoadKeyEx`, `NtUnloadKey`, `NtReplaceKey`,
-    `NtSaveKey`, `NtSaveKeyEx`, `NtRestoreKey`.
   - The security log: `NtAccessCheckAndAuditAlarm`, `NtAccessCheckByTypeAndAuditAlarm`,
     `NtAccessCheckByTypeResultListAndAuditAlarm`,
     `NtAccessCheckByTypeResultListAndAuditAlarmByHandle`, `NtOpenObjectAuditAlarm`,
@@ -110,8 +105,6 @@ Neither files nor the registry have them. All of them are not supported.
   - The system: `NtSetSystemInformation`, `NtSystemDebugControl`, `NtSetDebugFilterState`,
     `DbgSetDebugFilterState`, `NtMakePermanentObject`, `NtSetDefaultLocale`,
     `NtSetDefaultUILanguage`.
-  - Asking for a privilege: .  has
-    nothing to release.
 - Not supported: `NtCreateLowBoxToken`.
 
 ### Kernel objects
@@ -154,11 +147,6 @@ All of them are not supported.
 - Memory streams, with the error of COM (`0x80004001`, `E_NOTIMPL`):
   `RtlQueryInterfaceMemoryStream`, `RtlReadMemoryStream`, `RtlReadOutOfProcessMemoryStream`,
   `RtlRevertMemoryStream`, `RtlWriteMemoryStream`.
-
-### Registry
-
-Not supported: `NtNotifyChangeMultipleKeys`, `NtSetInformationKey`, `RtlQueryRegistryValues` and
-`RtlQueryRegistryValuesEx`.
 
 ### 32-bit programs
 
@@ -226,9 +214,13 @@ Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumeratePrope
 
 ## They work in part
 
-- **`NtQueryObject`** does not count how much each type is used, and the names of keys are not known.
+- **`NtQueryObject`** does not count how much each type is used, nor how many handles a key has.
 - **Keyed events** (`NtWaitForKeyedEvent`, `NtReleaseKeyedEvent`) only work inside one program.
 - **Threads in another program** cannot be created yet, so `DbgUiIssueRemoteBreakin` fails.
+- **Notices of changes in a key** (`NtNotifyChangeKey`, `NtNotifyChangeMultipleKeys`) can set an event
+  or wait, but not call a routine.
+- **`NtLoadKeyEx`** only hangs files that are written back later, and for every program.
+- **`NtSetInformationKey`** only changes the date.
 - **`RtlFormatMessage`** accepts neither a line width nor ANSI arguments.
 - **`NtCompareTokens`** compares the user, the groups and the integrity level, which is all that they
   have here.

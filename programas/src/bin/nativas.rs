@@ -370,6 +370,8 @@ macro_rules! check {
     }};
 }
 
+#[path = "nativas/hives.rs"]
+mod hives;
 #[path = "nativas/rights.rs"]
 mod rights;
 #[path = "nativas/state.rs"]
@@ -2062,7 +2064,7 @@ fn others() {
     check!(table > base && size > 0 && size.is_multiple_of(12), true);
     check!(number!(RtlWow64EnableFsRedirection, 0), 0xC000_0002);
     check!(number!(NtSetContextThread, 0, 0), 0xC000_00BB);
-    check!(number!(ZwLoadKey, 0, 0), 0xC000_0061);
+    check!(number!(ZwLoadKey, 0, 0), INVALID_PARAMETER);
 }
 
 fn registry() {
@@ -3165,6 +3167,7 @@ extern "system" fn inicio() -> ! {
         let before = WRONG.load(Relaxed);
         registry();
         wrapped_registry();
+        hives::all();
         say!("registro: {} mal", WRONG.load(Relaxed) - before);
     }
     // SAFETY: it has no requirements.

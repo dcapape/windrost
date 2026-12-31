@@ -1,5 +1,6 @@
 //! What is known about an object: its state, its name and its type.
 
+use crate::bridge::{is_key, key_name};
 use crate::syscalls::NtQueryStateOfObject;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -276,6 +277,25 @@ unsafe fn with_text(
     Status::SUCCESS
 }
 
+/// The kernel does not know the keys: `kernel32` does. How many handles each one has is not known.
+fn ask_key(key: u64, is_type: bool) -> Result<([u64; 4], Vec<u8>), Status> {
+    const ALL_ACCESS: u64 = 0xF_003F;
+    let name = key_name(key)?;
+    let text = match is_type {
+        true => "Key".encode_utf16().collect(),
+        false => name,
+    };
+    let text = text.iter().flat_map(|unit| unit.to_le_bytes()).collect();
+    let access = kernel32!("MiOsAccessOfKey" as fn(u64) -> u32);
+    // SAFETY: it has no requirements.
+    let access = if is_type {
+        ALL_ACCESS
+    } else {
+        unsafe { access(key) }.into()
+    };
+    Ok(([access, 1, 0, 0], text))
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtQueryObject(
     handle: u64,
@@ -296,7 +316,11 @@ pub unsafe extern "system" fn NtQueryObject(
     if !matches!(class, BASIC | NAME | TYPE | HANDLE_FLAGS) {
         return Status::INVALID_INFO_CLASS;
     }
-    let ([first, handles, attributes, _], text) = match ask(handle, what) {
+    let found = match is_key(handle) {
+        true => ask_key(handle, class == TYPE),
+        false => ask(handle, what),
+    };
+    let ([first, handles, attributes, _], text) = match found {
         Ok(answer) => answer,
         Err(status) => return status,
     };

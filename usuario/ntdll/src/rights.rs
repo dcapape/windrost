@@ -101,7 +101,7 @@ pub unsafe extern "system" fn RtlAdjustPrivilege(
 }
 
 /// What `RtlAcquirePrivilege` has done, to undo it.
-struct Acquired {
+pub struct Acquired {
     token: u64,
     turned_on: u64,
     /// The thread has taken a copy of the credentials of its process only for this.

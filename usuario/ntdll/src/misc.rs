@@ -217,9 +217,9 @@ answers! {
     // Only for administrators with privileges that nobody has here: drivers, whole pieces of the
     // registry and the security log.
     Status::PRIVILEGE_NOT_HELD => {
-        NtLoadKey NtLoadKey2 NtLoadKeyEx NtUnloadKey NtReplaceKey NtMakePermanentObject
+        NtMakePermanentObject
         NtSetSystemInformation NtSystemDebugControl NtSetDebugFilterState
-        DbgSetDebugFilterState NtSaveKey NtSaveKeyEx NtRestoreKey
+        DbgSetDebugFilterState
         NtAccessCheckAndAuditAlarm NtAccessCheckByTypeAndAuditAlarm
         NtAccessCheckByTypeResultListAndAuditAlarm
         NtAccessCheckByTypeResultListAndAuditAlarmByHandle NtOpenObjectAuditAlarm
@@ -237,16 +237,16 @@ answers! {
         NtCreateSymbolicLinkObject
         NtCreateTransaction NtCommitTransaction NtRollbackTransaction NtPowerInformation
         NtAlpcAcceptConnectPort NtAlpcCreatePort NtAlpcDisconnectPort NtAlpcQueryInformation
-        NtAlpcImpersonateClientOfPort NtAlpcSendWaitReceivePort NtNotifyChangeMultipleKeys
+        NtAlpcImpersonateClientOfPort NtAlpcSendWaitReceivePort
         NtQueryWnfStateData NtUpdateWnfStateData
         NtAllocateReserveObject NtSetIoCompletionEx
         RtlSubscribeWnfStateChangeNotification
         RtlUnsubscribeWnfStateChangeNotification RtlQueryProcessDebugInformation
-        RtlQueryRegistryValues RtlQueryRegistryValuesEx NtSetContextThread NtCreateDebugObject NtDebugActiveProcess NtDebugContinue
+        NtSetContextThread NtCreateDebugObject NtDebugActiveProcess NtDebugContinue
         NtRemoveProcessDebug NtWaitForDebugEvent NtSetInformationDebugObject
         NtSetLdtEntries NtCreatePort NtCreateLowBoxToken
 
-        NtManagePartition NtSetInformationKey
+        NtManagePartition
         // Transactions, on disk and in the registry: as those of `kernel32`.
         NtOpenTransaction NtQueryInformationTransaction NtSetInformationTransaction
         NtEnumerateTransactionObject

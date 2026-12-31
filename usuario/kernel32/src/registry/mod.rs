@@ -13,9 +13,11 @@
 mod broker;
 mod formats;
 mod former;
+mod hive;
 pub mod more;
 mod notify;
 mod old;
+mod saved;
 pub mod security;
 mod store;
 mod tree;
@@ -383,7 +385,10 @@ fn create(
         current = next;
         parts.next();
     }
-    if !volatile && store.tree.get(current).is_some_and(|key| key.volatile) {
+    if !volatile
+        && store.tree.get(current).is_some_and(|key| key.volatile)
+        && !saved::is_hung(&store.tree, current)
+    {
         return Err(CHILD_MUST_BE_VOLATILE);
     }
     security::need(&store.tree, current, security::CREATE_SUB_KEY)?;
@@ -541,7 +546,8 @@ pub extern "system" fn RegCloseKey(key: u64) -> u32 {
 #[unsafe(no_mangle)]
 pub extern "system" fn RegFlushKey(key: u64) -> u32 {
     finish(with(|store| {
-        places(&store.tree, key, 0)?;
+        let place = places(&store.tree, key, 0)?[0];
+        saved::flush(&store.tree, place)?;
         store.flush()
     }))
 }

@@ -20,6 +20,7 @@ mod exception;
 mod extended;
 mod file;
 mod heap;
+mod hives;
 mod image;
 mod keys;
 mod links;
