@@ -70,6 +70,11 @@ impl Dhcp {
         self.next = 0;
     }
 
+    /// Whether an address is still being asked for.
+    pub fn is_asking(&self) -> bool {
+        matches!(self.state, State::Searching | State::Requesting(..))
+    }
+
     /// Gives the address back.
     pub fn release(&mut self, link: &mut Link) {
         if let State::Bound(_) = self.state {
