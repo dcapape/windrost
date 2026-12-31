@@ -56,6 +56,12 @@ behind them, and say so with the error that Windows gives in that case:
   when asked to disable or restrict identifiers: mi-os cannot enforce that, and claiming otherwise
   would be misleading.
 
+**`ntdll`**
+- It exports what the tested programs have needed, not everything that Windows has.
+- The page at `0x7FFE0000` (`KUSER_SHARED_DATA`) gives the time and the version, but not the time zone or the
+  features of the processor. Programs made with Go need it.
+- `NtAssociateWaitCompletionPacket` does not accept mutexes or completion ports.
+
 **`kernel32`**
 - Job objects group processes, limit their memory, processor time and number, and end them together.
 - Memory can be shared between programs, by name or through a file (`CreateFileMapping`).

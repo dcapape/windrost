@@ -187,8 +187,7 @@ answers! {
         NtAlpcImpersonateClientOfPort NtAlpcSendWaitReceivePort NtNotifyChangeMultipleKeys
         NtQueryWnfStateData NtUpdateWnfStateData NtQuerySection NtQueryEvent NtQuerySemaphore
         NtQueryTimer NtQueryMutant NtAllocateReserveObject NtSetIoCompletionEx
-        NtCreateWaitCompletionPacket NtAssociateWaitCompletionPacket
-        NtCancelWaitCompletionPacket RtlSubscribeWnfStateChangeNotification
+        RtlSubscribeWnfStateChangeNotification
         RtlUnsubscribeWnfStateChangeNotification RtlQueryProcessDebugInformation
         RtlQueryRegistryValues RtlQueryRegistryValuesEx
     }

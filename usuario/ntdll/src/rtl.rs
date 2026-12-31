@@ -128,6 +128,7 @@ pub extern "system" fn RtlNtStatusToDosError(status: Status) -> u32 {
         Status::ACCESS_VIOLATION => 998,
         Status::DLL_INIT_FAILED => 1114,
         Status::IO_DEVICE_ERROR => 1117,
+        Status::NOT_SAME_OBJECT => 1656,
         Status::FILE_CORRUPT => 1392,
         Status::REPARSE_POINT_NOT_RESOLVED => 1921,
         Status::NOT_A_REPARSE_POINT => 4390,

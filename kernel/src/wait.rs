@@ -57,6 +57,8 @@ pub enum Waitable {
     ConsoleInput(Shared),
     Messages(Arc<crate::window::Signal>),
     Port(Arc<crate::port::Port>),
+    /// The associations of a port are no longer the ones there were.
+    PortChange(Arc<crate::port::Port>, usize),
     /// Files: every operation finishes before returning.
     Always,
 }
@@ -227,6 +229,11 @@ impl Waitable {
         }
     }
 
+    /// Whether both are the same object.
+    pub fn is_same(&self, other: &Self) -> bool {
+        core::mem::discriminant(self) == core::mem::discriminant(other) && self.key() == other.key()
+    }
+
     /// Key used to wake whoever waits for this object.
     fn key(&self) -> usize {
         match self {
@@ -238,7 +245,7 @@ impl Waitable {
             Self::Process(process) => process.exit_key(),
             Self::ConsoleInput(console) => console.input.wait_key(),
             Self::Messages(signal) => signal.key(),
-            Self::Port(port) => port.key(),
+            Self::Port(port) | Self::PortChange(port, _) => port.key(),
             Self::Always => 0,
         }
     }
@@ -257,6 +264,7 @@ impl Waitable {
             Self::ConsoleInput(console) => console.input.has_input(),
             Self::Messages(signal) => signal.is_ready(),
             Self::Port(port) => port.is_ready(),
+            Self::PortChange(port, seen) => port.changes() != *seen,
             Self::Always => true,
         }
     }
@@ -279,8 +287,14 @@ impl Waitable {
     }
 }
 
-/// Waits for one of the objects or for all. `until` is the tick at which it gives up. If it is
-/// alertable, it also ends when the thread has pending calls.
+/// How a wait has ended.
+pub enum Outcome {
+    /// Because of the object in that position, and whether it was abandoned.
+    Object(usize, bool),
+    Other(Status),
+}
+
+/// As `wait_for`, with the result that programs expect.
 pub fn wait(
     thread: &Arc<UserThread>,
     objects: &[Waitable],
@@ -289,6 +303,23 @@ pub fn wait(
     until: Option<u64>,
 ) -> Status {
     const ABANDONED: u32 = 0x80;
+    match wait_for(thread, objects, all, alertable, until) {
+        Outcome::Object(index, abandoned) => {
+            Status(index as u32 + if abandoned { ABANDONED } else { 0 })
+        }
+        Outcome::Other(status) => status,
+    }
+}
+
+/// Waits for one of the objects or for all. `until` is the tick at which it gives up. If it is
+/// alertable, it also ends when the thread has pending calls.
+pub fn wait_for(
+    thread: &Arc<UserThread>,
+    objects: &[Waitable],
+    all: bool,
+    alertable: bool,
+    until: Option<u64>,
+) -> Outcome {
     let mut keys: Vec<usize> = objects.iter().map(Waitable::key).collect();
     if alertable {
         keys.push(thread.apc_key());
@@ -323,17 +354,17 @@ pub fn wait(
                         signal.touch();
                     }
                 }
-                return Status(index as u32 + if abandoned { ABANDONED } else { 0 });
+                return Outcome::Object(index, abandoned);
             }
         }
         if thread.is_doomed() {
-            return Status::THREAD_IS_TERMINATING;
+            return Outcome::Other(Status::THREAD_IS_TERMINATING);
         }
         if interrupted() {
-            return Status::USER_APC;
+            return Outcome::Other(Status::USER_APC);
         }
         if until.is_some_and(|until| scheduler::ticks() >= until) {
-            return Status::TIMEOUT;
+            return Outcome::Other(Status::TIMEOUT);
         }
         let next_timer = || objects.iter().filter_map(Waitable::due).min();
         let alarm = next_timer();

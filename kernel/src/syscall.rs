@@ -15,7 +15,7 @@ use crate::net::{self, Afd, Socket};
 use crate::object::{self, Object};
 use crate::pe::Image;
 use crate::pipe::{self, Access, Completion, Operation, PipeEnd};
-use crate::port::{Link, Port};
+use crate::port::{Link, Port, WaitPacket};
 use crate::process::{self, Apc, Creation, Process, UserThread};
 use crate::section::{self, Section};
 use crate::sound::{self, Recording, Stream};
@@ -144,6 +144,7 @@ impl Call<'_> {
             syscall::OPEN_OBJECT => self.open_object(),
             syscall::DUPLICATE_OBJECT => self.duplicate(),
             syscall::SET_INFORMATION_OBJECT => self.set_object(),
+            syscall::COMPARE_OBJECTS => self.compare_objects(),
             syscall::WAIT_ON_ADDRESS => self.wait_on_address(),
             syscall::WAKE_BY_ADDRESS => self.wake_by_address(),
             syscall::CREATE_USER_PROCESS => self.create_process(),
@@ -223,6 +224,9 @@ impl Call<'_> {
             syscall::SUSPEND_THREAD => self.suspend_thread(),
             syscall::SUSPEND_PROCESS => self.suspend_process(),
             syscall::GET_CONTEXT_THREAD => self.thread_context(),
+            syscall::CREATE_WAIT_PACKET => self.create_wait_packet(),
+            syscall::ASSOCIATE_WAIT_PACKET => self.associate_wait_packet(),
+            syscall::CANCEL_WAIT_PACKET => self.cancel_wait_packet(),
             syscall::CREATE_TIMER => self.create_timer(),
             syscall::SET_TIMER => self.set_timer(),
             syscall::CANCEL_TIMER => self.cancel_timer(),
@@ -1721,6 +1725,44 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
+    // NtCreateWaitCompletionPacket(*packet, access, *attributes)
+    fn create_wait_packet(&self) -> Result<Status> {
+        let object = Object::WaitPacket(Arc::new(WaitPacket::new()));
+        self.insert(self.arg(0)?, object, 0)?;
+        Ok(Status::SUCCESS)
+    }
+
+    fn wait_packet(&self) -> Result<Arc<WaitPacket>> {
+        match self.object(0)? {
+            Object::WaitPacket(packet) => Ok(packet),
+            _ => Err(Status::OBJECT_TYPE_MISMATCH),
+        }
+    }
+
+    // NtAssociateWaitCompletionPacket(packet, port, object, key, context, status, information,
+    // *whether it was active)
+    fn associate_wait_packet(&self) -> Result<Status> {
+        let packet = self.wait_packet()?;
+        let Object::Port(port) = self.object(1)? else {
+            return Err(Status::OBJECT_TYPE_MISMATCH);
+        };
+        let target = self.waitable(self.arg(2)?)?;
+        let notification = CompletionPacket {
+            key: self.arg(3)?,
+            context: self.arg(4)?,
+            status: self.arg(5)? as u32 as u64,
+            information: self.arg(6)?,
+        };
+        let signaled = packet.associate(self.thread, &port, target, notification)?;
+        self.write_optional(self.arg(7)?, signaled as u8)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // NtCancelWaitCompletionPacket(packet, also if it is already in the port)
+    fn cancel_wait_packet(&self) -> Result<Status> {
+        Ok(self.wait_packet()?.cancel(self.arg(1)? as u8 != 0))
+    }
+
     // NtDuplicateObject(proceso, objeto, otro proceso, *copia, acceso, atributos,
     // opciones)
     fn duplicate(&self) -> Result<Status> {
@@ -1787,6 +1829,20 @@ impl Call<'_> {
         let inherit = self.process.handles.lock().inherit(self.arg(0)?, new)?;
         self.write_optional(self.arg(2)?, inherit as u32)?;
         Ok(Status::SUCCESS)
+    }
+
+    // (handle, handle)
+    fn compare_objects(&self) -> Result<Status> {
+        let find = |handle| match handle {
+            CURRENT_PROCESS => Ok(Object::Process(self.process.clone())),
+            CURRENT_THREAD => Ok(Object::Thread(self.thread.clone())),
+            handle => self.process.handles.lock().get(handle),
+        };
+        let (first, second) = (find(self.arg(0)?)?, find(self.arg(1)?)?);
+        match first.is_same(&second) {
+            true => Ok(Status::SUCCESS),
+            false => Err(Status::NOT_SAME_OBJECT),
+        }
     }
 
     /// Wait key of an address of this process. If it matched another one, it would only wake

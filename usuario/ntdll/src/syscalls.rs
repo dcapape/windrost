@@ -117,6 +117,13 @@ system_calls! {
         access: u32, attributes: u32, options: u32) = DUPLICATE_OBJECT;
     #[unsafe(no_mangle)] NtTokenControl(operation: u32, object: u64, a: u64, b: u64) = TOKEN_CONTROL;
     #[unsafe(no_mangle)] NtSetHandleInherit(handle: u64, inherit: u32, now: *mut u32) = SET_INFORMATION_OBJECT;
+    #[unsafe(no_mangle)] NtCompareObjects(first: u64, second: u64) = COMPARE_OBJECTS;
+    #[unsafe(no_mangle)] NtCreateWaitCompletionPacket(packet: *mut u64, access: u32,
+        attributes: *const ObjectAttributes) = CREATE_WAIT_PACKET;
+    #[unsafe(no_mangle)] NtAssociateWaitCompletionPacket(packet: u64, port: u64, object: u64,
+        key: u64, context: u64, status: u32, information: u64,
+        signaled: *mut u8) = ASSOCIATE_WAIT_PACKET;
+    #[unsafe(no_mangle)] NtCancelWaitCompletionPacket(packet: u64, queued: u8) = CANCEL_WAIT_PACKET;
     #[unsafe(no_mangle)] NtWaitOnAddress(address: *const u8, undesired: *const u8, size: u64, timeout: *const i64)
         = WAIT_ON_ADDRESS;
     #[unsafe(no_mangle)] NtWakeByAddress(address: *const u8, all: u64) = WAKE_BY_ADDRESS;

@@ -38,10 +38,10 @@ const RELOCATION_64_BITS: u16 = 10;
 /// Where the headers must fit; in a normal program they do not reach 4 KB.
 const MAX_HEADERS_SIZE: usize = 64 << 10;
 /// There are huge ones, with all their data inside. Only what is touched is read.
+///
+/// They can take up much more than their file: that of Claude Code leaves out almost 100 MB that it
+/// does not use, but keeps their addresses. That costs nothing until someone touches it.
 const MAX_IMAGE_SIZE: usize = 1 << 30;
-/// How much more a program can take up than its file. Without this cap, a tiny damaged one could
-/// use up all the memory.
-const MAX_EXTRA_SIZE: usize = 64 << 20;
 
 type Result<T = ()> = core::result::Result<T, Status>;
 const INVALID: Status = Status::INVALID_IMAGE_FORMAT;
@@ -193,8 +193,7 @@ impl Image {
         require(preferred_base.is_multiple_of(0x1_0000))?;
         let size = u32_at(file, optional + 56)? as usize;
         let headers_size = u32_at(file, optional + 60)? as usize;
-        let largest = MAX_IMAGE_SIZE.min(file_size + MAX_EXTRA_SIZE);
-        require(size > 0 && size <= largest && headers_size <= size)?;
+        require(size > 0 && size <= MAX_IMAGE_SIZE && headers_size <= size)?;
         let entry = u32_at(file, optional + 16)? as u64;
         require(entry < size as u64)?;
 

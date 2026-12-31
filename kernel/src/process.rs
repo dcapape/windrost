@@ -9,6 +9,7 @@ use crate::object::HandleTable;
 use crate::pe::Image;
 use crate::scheduler::{self, UserEntry, WaitFor};
 use crate::security::Token;
+use crate::shared_page;
 use crate::sync::{Mutex, SpinLock};
 use crate::time;
 use crate::wait::Mutant;
@@ -982,6 +983,7 @@ pub fn create(mut new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Stat
     };
 
     let mut space = AddressSpace::new(program.scatter)?;
+    shared_page::attach(&mut space)?;
     let program = program.map(&mut space)?;
     let library = library.map(&mut space)?;
     let (stack, stack_top) = space.reserve_stack(stack_size)?;

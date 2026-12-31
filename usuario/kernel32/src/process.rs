@@ -647,9 +647,8 @@ pub extern "system" fn SetThreadExecutionState(_state: u32) -> u32 {
     0x8000_0000
 }
 
-/// Without asking the kernel: it only recognizes the same handle.
 #[unsafe(no_mangle)]
 pub extern "system" fn CompareObjectHandles(a: u64, b: u64) -> Bool {
-    const NOT_SAME_OBJECT: u32 = 1656;
-    if a == b { TRUE } else { fail(NOT_SAME_OBJECT) }
+    // SAFETY: the kernel checks the handles.
+    check(unsafe { NtCompareObjects(a, b) })
 }

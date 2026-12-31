@@ -39,6 +39,7 @@ mod second;
 mod section;
 mod security;
 mod serial;
+mod shared_page;
 mod sound;
 mod stack;
 mod stress;
@@ -110,6 +111,7 @@ extern "C" fn kmain() -> ! {
         1 => println!("Procesadores: 1"),
         count => println!("Procesadores: {count}, todos en marcha"),
     }
+    shared_page::init().expect("sin memoria para la página compartida");
     report::step("teclado y ratón PS/2");
     desktop::init().expect("sin memoria para el escritorio");
     input::init().expect("sin memoria para la entrada");

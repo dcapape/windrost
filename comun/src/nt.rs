@@ -122,6 +122,11 @@ pub mod syscall {
 
     pub const CREATE_PAGING_FILE: u32 = 123;
 
+    pub const COMPARE_OBJECTS: u32 = 124;
+    pub const CREATE_WAIT_PACKET: u32 = 125;
+    pub const ASSOCIATE_WAIT_PACKET: u32 = 126;
+    pub const CANCEL_WAIT_PACKET: u32 = 127;
+
     // Bluetooth. On Windows, also requests to its driver.
     pub const CONTROL_BLUETOOTH: u32 = 99;
     pub const QUERY_BLUETOOTH: u32 = 100;
@@ -253,6 +258,7 @@ impl Status {
     pub const ENTRYPOINT_NOT_FOUND: Self = Self(0xC000_0139);
     pub const DLL_INIT_FAILED: Self = Self(0xC000_0142);
     pub const IO_DEVICE_ERROR: Self = Self(0xC000_0185);
+    pub const NOT_SAME_OBJECT: Self = Self(0xC000_01AC);
     pub const IO_TIMEOUT: Self = Self(0xC000_00B5);
     pub const INVALID_BUFFER_SIZE: Self = Self(0xC000_0206);
     pub const INVALID_ADDRESS_COMPONENT: Self = Self(0xC000_0207);

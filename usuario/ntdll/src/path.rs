@@ -250,6 +250,46 @@ pub unsafe extern "system" fn RtlDosPathNameToNtPathName_U(
     1
 }
 
+/// `RTL_RELATIVE_NAME_U`: how to reach the same file from the current folder.
+#[repr(C)]
+pub struct RelativeName {
+    name: UnicodeString,
+    folder: u64,
+    reference: u64,
+}
+
+/// The full path is always given: the relative one is left empty, as Windows does when the file is
+/// not inside the current folder, and then nobody uses it.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RtlDosPathNameToRelativeNtPathName_U_WithStatus(
+    path: *const u16,
+    result: *mut UnicodeString,
+    file_part: *mut *mut u16,
+    relative: *mut RelativeName,
+) -> Status {
+    if !relative.is_null() {
+        let name = UnicodeString {
+            length: 0,
+            maximum_length: 0,
+            buffer: core::ptr::null_mut(),
+        };
+        let empty = RelativeName {
+            name,
+            folder: 0,
+            reference: 0,
+        };
+        unsafe { relative.write(empty) };
+    }
+    match unsafe { RtlDosPathNameToNtPathName_U(path, result, file_part, 0) } {
+        0 => Status::OBJECT_NAME_INVALID,
+        _ => Status::SUCCESS,
+    }
+}
+
+/// The one above does not keep the current folder open: there is nothing to release.
+#[unsafe(no_mangle)]
+pub extern "system" fn RtlReleaseRelativeName(_relative: *mut RelativeName) {}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlGetCurrentDirectory_U(size: u32, buffer: *mut u16) -> u32 {
     let directory = current_directory();

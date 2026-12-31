@@ -22,6 +22,7 @@ use crate::exception;
 use crate::fs;
 use crate::memory::{OutOfMemory, paging};
 use crate::process::{self, Process, UserThread};
+use crate::shared_page;
 use crate::stack::KernelStack;
 use crate::sync::SpinLock;
 use crate::time;
@@ -841,6 +842,7 @@ pub fn tick() {
         let next = ticks() + 1;
         apic::note_tick(next);
         TICKS.store(next, Ordering::Release);
+        shared_page::update();
     }
 }
 
