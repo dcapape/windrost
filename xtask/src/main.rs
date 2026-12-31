@@ -845,8 +845,8 @@ const USAGE: &str = "\
 Usage: cargo xtask <command>
 
   build         builds the kernel and generates target/windrost.iso
-  build --memory
-                generates target/windrost-memory.iso, which keeps «C:» in memory and
+  build --livecd
+                generates target/windrost-livecd.iso, which keeps «C:» in memory and
                 does not touch any disk, except to record in its own stick what
                 it finds: for a real computer
   build --tests generates target/windrost-test-*.iso, which run the tests of the kernel in a
@@ -907,7 +907,7 @@ fn main() -> ExitCode {
     }
     let result = match args[..] {
         ["build"] => build().map(|iso| println!("{}", iso.display())),
-        ["build", "--memory"] => build_in_memory().map(|iso| println!("{}", iso.display())),
+        ["build", "--livecd" | "--memory"] => build_in_memory().map(|iso| println!("{}", iso.display())),
         ["build", "--tests"] => build_tests(),
         ["run", "--efi", ref program @ ..] => run(Firmware::Efi, program),
         ["run", ref program @ ..] => run(Firmware::Bios, program),
@@ -1861,7 +1861,7 @@ fn commit() -> Result<String> {
 fn build_in_memory() -> Result<PathBuf> {
     let mut build = build_complete()?;
     build.remove_tests();
-    let iso = root().join("target/windrost-memory.iso");
+    let iso = root().join("target/windrost-livecd.iso");
     let commit = commit()?;
     let options = format!("{IN_MEMORY} {SHOW_REPORT} commit={commit}");
     write_iso(&iso, &build, &options)?;
