@@ -99,6 +99,15 @@ const SETTINGS: &str = "https://github.com/dcapape/windrost-settings";
 const SETTINGS_BRANCH: &str = "main";
 const SETTINGS_NAME: &str = "windrost-settings";
 const SETTINGS_FILES: [&str; 2] = ["windrost-settings.exe", "LICENSE"];
+/// And `bash` and `git`, from the code their authors publish on crates.io, with the changes of
+/// `terceros`, which has a folder for each one. They are built here too.
+const BASH: &str = "brush-shell";
+const BASH_FILES: [&str; 2] = ["brush.exe", "LICENSE"];
+const GIT: &str = "grit-git";
+const GIT_FILES: [&str; 2] = ["grit-git.exe", "LICENSE"];
+/// The folder of the changes to the code of others.
+const CHANGED: &str = "terceros";
+const CRATES: &str = "https://static.crates.io/crates";
 /// And the font the icons come from, which publishes no releases.
 const ICONS: &str = "https://github.com/microsoft/fluentui-system-icons";
 const ICONS_NAME: &str = "iconos";
@@ -527,10 +536,13 @@ fn pinned_files() -> impl Iterator<Item = (&'static str, &'static [&'static str]
     let arke: (_, &'static [_]) = ("arke", &ARKE_FILES);
     let desktop: (_, &'static [_]) = (DESKTOP_NAME, &DESKTOP_FILES);
     let settings: (_, &'static [_]) = (SETTINGS_NAME, &SETTINGS_FILES);
+    let bash: (_, &'static [_]) = (BASH, &BASH_FILES);
+    let git: (_, &'static [_]) = (GIT, &GIT_FILES);
     let icons: (_, &'static [_]) = (ICONS_NAME, &ICONS_FILES);
     let firmware: (_, &'static [_]) = (FIRMWARE_NAME, &FIRMWARE_FILES);
     let programs = [
-        coreutils, notepad, tasks, pinget, rustyard, playforge, sanderling, arke, desktop, settings,
+        coreutils, notepad, tasks, pinget, rustyard, playforge, sanderling, arke, desktop,
+        settings, bash, git,
     ];
     FONTS
         .into_iter()
@@ -701,6 +713,46 @@ pub fn settings() -> Result<([PathBuf; 2], String)> {
     Ok((files, origin))
 }
 
+/// `brush.exe`, which is the `bash` of windrost, its license and where it comes from.
+pub fn bash() -> Result<([PathBuf; 2], String)> {
+    let (version, files) = built_here(BASH, BASH_FILES)?;
+    let origin = format!(
+        "brush {version}, with changes for Windows and windrost, and under the MIT license \
+         (LICENSE.txt).\r\nIts source code: {}\r\n{}",
+        "https://github.com/reubeno/brush",
+        changes(BASH)
+    );
+    Ok((files, origin))
+}
+
+/// `grit-git.exe`, which is the `git` of windrost, its license and where its code comes from, which
+/// the GPL requires stating.
+pub fn git() -> Result<([PathBuf; 2], String)> {
+    let (version, files) = built_here(GIT, GIT_FILES)?;
+    let origin = format!(
+        "Grit {version}, a git written in Rust, with changes for Windows and windrost. It is free \
+         software, under the GPL, version 2 (LICENSE.txt). It is not Git for Windows.\r\n\
+         Its source code: {CRATES}/{GIT}/{GIT}-{0}.crate and {CRATES}/grit-lib/grit-lib-{0}.crate\
+         \r\n{1}",
+        official(&version),
+        changes(GIT)
+    );
+    Ok((files, origin))
+}
+
+/// Where the changes to a program are, for its `ORIGEN.txt`.
+fn changes(name: &str) -> String {
+    format!(
+        "The changes, and how it is built: https://github.com/dcapape/windrost/tree/main/\
+         {CHANGED}/{name}\r\n"
+    )
+}
+
+/// The version of its author, without the number of our changes.
+fn official(version: &str) -> &str {
+    version.split("-mios").next().unwrap_or(version)
+}
+
 /// The version and the files of a program that `prepare` builds.
 fn built_here(name: &str, files: [&str; 2]) -> Result<(String, [PathBuf; 2])> {
     let version = tool(name)?.version;
@@ -717,17 +769,64 @@ fn built_here(name: &str, files: [&str; 2]) -> Result<(String, [PathBuf; 2])> {
 fn build_source(folder: &Path, repository: &str, version: &str, files: [&str; 2]) -> Result {
     let archive = folder.join("source.zip");
     save(&format!("{repository}/archive/{version}.zip"), &archive)?;
-    let source = folder.join("source");
-    // Without leaving half-done remains.
-    if source.exists() {
-        fs::remove_dir_all(&source)?;
-    }
-    fs::create_dir(&source)?;
+    let source = empty(folder.join("source"))?;
     extract(&archive, &source)?;
     let inner = fs::read_dir(&source)?.next();
     let inner = inner
         .ok_or_else(|| format!("the source of {repository} is empty"))??
         .path();
+    build_in(&inner, folder, repository, files)
+}
+
+/// Downloads from crates.io the code that the folder of `name` in `terceros` says, puts its changes
+/// on it and builds it in `folder`.
+fn build_changed(folder: &Path, name: &str, version: &str, files: [&str; 2]) -> Result {
+    let ours = root().join(CHANGED).join(name);
+    let list = fs::read_to_string(ours.join("SHA256SUMS"))?;
+    let main = format!("{name}-{}.crate", official(version));
+    if !list.lines().any(|line| line.ends_with(&main)) {
+        let text = format!("the changes of {CHANGED}/{name} are not for its version {version}");
+        return Err(text.into());
+    }
+    let source = empty(folder.join("source"))?;
+    for file in list
+        .lines()
+        .filter_map(|line| line.split_whitespace().last())
+    {
+        let unknown = || format!("{file} has no version");
+        let whole = file.strip_suffix(".crate").ok_or_else(unknown)?;
+        let (library, _) = whole.rsplit_once('-').ok_or_else(unknown)?;
+        let archive = folder.join(file);
+        save(&format!("{CRATES}/{library}/{file}"), &archive)?;
+        check_hash(&archive, &list, file)?;
+        extract(&archive, &source)?;
+        let patch = ours.join(format!("{library}.patch"));
+        if patch.exists() {
+            let mut git = Command::new("git");
+            git.arg("-C").arg(source.join(whole));
+            git.args(["apply", "--whitespace=nowarn"]).arg(&patch);
+            // As if it were in no repository: otherwise it would look for the files in ours.
+            git.env("GIT_CEILING_DIRECTORIES", &source);
+            output(&mut git)?;
+        }
+    }
+    for file in ["Cargo.toml", "Cargo.lock", files[1]] {
+        fs::copy(ours.join(file), source.join(file))?;
+    }
+    build_in(&source, folder, name, files)
+}
+
+/// The folder, without what a previous attempt could have left.
+fn empty(folder: PathBuf) -> Result<PathBuf> {
+    if folder.exists() {
+        fs::remove_dir_all(&folder)?;
+    }
+    fs::create_dir(&folder)?;
+    Ok(folder)
+}
+
+/// Builds the code of `source` and leaves in `folder` the program and its license.
+fn build_in(source: &Path, folder: &Path, name: &str, files: [&str; 2]) -> Result {
     let target = folder.join("built");
     let dlltool = format!("-Cdlltool={}", std::env::current_exe()?.display());
     let mut cargo = Command::new(env!("CARGO"));
@@ -741,12 +840,12 @@ fn build_source(folder: &Path, repository: &str, version: &str, files: [&str; 2]
             "CARGO_ENCODED_RUSTFLAGS",
             format!("{dlltool}\x1F-Awarnings"),
         );
-    if !cargo.current_dir(&inner).status()?.success() {
-        return Err(format!("{repository} cannot be built").into());
+    if !cargo.current_dir(source).status()?.success() {
+        return Err(format!("{name} cannot be built").into());
     }
     let program = target.join(WINDOWS).join("release").join(files[0]);
     fs::copy(program, folder.join(files[0]))?;
-    fs::copy(inner.join(files[1]), folder.join(files[1]))?;
+    fs::copy(source.join(files[1]), folder.join(files[1]))?;
     Ok(())
 }
 
@@ -1111,6 +1210,11 @@ fn latest(name: &str) -> Result<String> {
         }
         DESKTOP_NAME => latest_change(DESKTOP, DESKTOP_BRANCH),
         SETTINGS_NAME => latest_change(SETTINGS, SETTINGS_BRANCH),
+        BASH | GIT => {
+            let current = tool(name)?.version;
+            let next = newest(&published(name)?, official(&current), false);
+            Ok(next.unwrap_or(current))
+        }
         FIRMWARE_NAME => latest_date(FIRMWARE),
         ICONS_NAME => latest_change(ICONS, &format!("main/fonts/{}", ICONS_FILES[0])),
         _ => Err(format!("do not know how to look up versions of {name}").into()),
@@ -1552,6 +1656,8 @@ fn download(name: &str, version: &str) -> Result<PathBuf> {
         FIRMWARE_NAME => save_from_git(&folder, FIRMWARE, version, &FIRMWARE_FILES)?,
         DESKTOP_NAME => build_source(&folder, DESKTOP, version, DESKTOP_FILES)?,
         SETTINGS_NAME => build_source(&folder, SETTINGS, version, SETTINGS_FILES)?,
+        BASH => build_changed(&folder, BASH, version, BASH_FILES)?,
+        GIT => build_changed(&folder, GIT, version, GIT_FILES)?,
         ICONS_NAME => {
             for (inner, file) in [("fonts/", ICONS_FILES[0]), ("", ICONS_FILES[1])] {
                 let url = format!("{RAW}/microsoft/fluentui-system-icons/{version}/{inner}{file}");

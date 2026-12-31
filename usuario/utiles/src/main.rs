@@ -13,11 +13,19 @@ mod compare;
 mod console;
 mod findstr;
 mod forfiles;
+mod icacls;
+mod net;
+mod net_folders;
+mod protection;
 mod robocopy;
+mod sc;
+mod schtasks;
 mod setx;
 mod sort;
 mod system;
+mod takeown;
 mod tree;
+mod wevtutil;
 mod xcopy;
 
 use ordenes::{Result, failure, help, report};
@@ -35,12 +43,19 @@ fn run(order: &str, arguments: &[String]) -> Result<u8> {
         "findstr" => findstr::run,
         "forfiles" => forfiles::run,
         "help" => help::run,
+        "icacls" => icacls::run,
+        "net" => net::run,
         "robocopy" => robocopy::run,
+        "sc" => sc::run,
+        "schtasks" => schtasks::run,
         "setx" => setx::run,
         "sort" => sort::run,
         "systeminfo" => system::run,
+        "takeown" => takeown::run,
         "timeout" => console::timeout,
         "tree" => tree::run,
+        "wevtutil" => wevtutil::run,
+        "eventcreate" => wevtutil::create,
         "xcopy" => xcopy::run,
         _ => {
             return Err(failure(

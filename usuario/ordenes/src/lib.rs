@@ -4,14 +4,18 @@
 //!
 //! They accept the Windows options (`/s`, `/q`) and end with the same codes.
 
+pub mod accounts;
 pub mod authors;
+pub mod descriptor;
 pub mod elevation;
+pub mod events;
 mod files;
 pub mod firewall;
 pub mod folders;
 pub mod help;
 pub mod language;
 pub mod line;
+pub mod manager;
 pub mod manifest;
 pub mod network;
 pub mod pages;
@@ -20,7 +24,9 @@ pub mod regfile;
 pub mod registry;
 mod runas;
 pub mod secret;
+pub mod services;
 mod sudo;
+pub mod tasks;
 pub mod winget;
 pub mod wlan;
 pub mod words;

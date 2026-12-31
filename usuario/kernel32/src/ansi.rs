@@ -45,7 +45,8 @@ wrappers! {
     ReplaceFileA = ReplaceFileW, (replaced: Text, replacement: Text, backup: Text, flags: u32,
         exclude: u64, reserved: u64),
         (w!(replaced), w!(replacement), w!(backup), flags, exclude, reserved) -> Bool;
-    CreateDirectoryExA = CreateDirectoryExW, (like: Text, path: Text, security: u64),
+    CreateDirectoryExA = CreateDirectoryExW, (like: Text, path: Text,
+        security: *const Security),
         (w!(like), w!(path), security) -> Bool;
     SetDllDirectoryA = crate::module::SetDllDirectoryW, (path: Text), (w!(path)) -> Bool;
     GetPrivateProfileIntA = crate::profile::GetPrivateProfileIntW, (section: Text, key: Text,

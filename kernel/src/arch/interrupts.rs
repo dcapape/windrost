@@ -8,7 +8,7 @@
 
 use super::{apic, cpu, gdt, lines, pic, processor};
 use crate::memory::user::{AddressSpace, Touch};
-use crate::{console, exception, fs, input, println, scheduler, stack};
+use crate::{console, driver, exception, fs, input, println, scheduler, stack};
 use comun::nt::{ExceptionRecord, Status};
 use core::arch::{asm, naked_asm};
 use core::mem::size_of;
@@ -18,8 +18,9 @@ pub const TIMER: u8 = 0x20;
 pub const YIELD: u8 = 0x21;
 /// Another processor asks for a thread to be chosen again.
 pub const WAKE: u8 = 0x22;
-/// Another processor has changed the page tables.
-pub const FORGET: u8 = 0x23;
+/// Another processor has changed the page tables, and waits. That is why it is above the priority
+/// that the drivers work with.
+pub const FORGET: u8 = 0x43;
 /// Limine leaves this vector configured for spurious interrupts.
 const SPURIOUS: u8 = 0xFF;
 /// Shared by all the vectors nobody uses.
@@ -287,6 +288,13 @@ extern "C" fn dispatch(frame: *mut TrapFrame) -> *mut TrapFrame {
             user_exception(vector, unsafe { &mut *frame });
             frame
         }
+        vector
+            if trap.rflags & cpu::RFLAGS_USER_ACCESS != 0
+            // SAFETY: as above.
+            && driver::fault(vector, cpu::cr2(), unsafe { &mut *frame }) =>
+        {
+            frame
+        }
         BREAKPOINT => {
             BREAKPOINTS.fetch_add(1, Ordering::Relaxed);
             println!("Punto de interrupción en {:#x}", trap.rip);
@@ -417,6 +425,7 @@ fn fatal(vector: u8, f: &TrapFrame) -> ! {
         }
     }
 
+    driver::blame(f.rip);
     println!(
         "rip={:016x} rsp={:016x} rflags={:08x}",
         f.rip, f.rsp, f.rflags

@@ -40,6 +40,11 @@ pub struct Processor {
     /// complied.
     flushes_wanted: AtomicU64,
     flushes_done: AtomicU64,
+    reserved: [u8; 0x184 - 0x40],
+    // The drivers read the next two there themselves, because Microsoft's headers do so: the number
+    // of the processor and what identifies its thread.
+    shown_index: u32,
+    thread_object: AtomicU64,
     segments: UnsafeCell<Segments>,
     /// That of its thread, for error messages.
     thread_name: UnsafeCell<&'static str>,
@@ -48,6 +53,9 @@ pub struct Processor {
 /// Distancias desde GS.
 pub const KERNEL_STACK: usize = 8;
 pub const USER_STACK: usize = 16;
+
+const _: () = assert!(core::mem::offset_of!(Processor, shown_index) == 0x184);
+const _: () = assert!(core::mem::offset_of!(Processor, thread_object) == 0x188);
 
 // SAFETY: what the others see are atomics; the rest is only touched by its own processor.
 unsafe impl Sync for Processor {}
@@ -72,6 +80,9 @@ impl Processor {
             root: AtomicU64::new(0),
             flushes_wanted: AtomicU64::new(0),
             flushes_done: AtomicU64::new(0),
+            reserved: [0; _],
+            shown_index: index as u32,
+            thread_object: AtomicU64::new(0),
             segments: UnsafeCell::new(Segments::new()),
             thread_name: UnsafeCell::new("desconocido"),
         }
@@ -111,6 +122,11 @@ impl Processor {
     pub unsafe fn set_thread_name(&self, name: &'static str) {
         // SAFETY: nobody else touches it, and nothing can interrupt it.
         unsafe { *self.thread_name.get() = name };
+    }
+
+    /// Records what the drivers know the thread that is about to continue by.
+    pub fn set_thread_object(&self, object: u64) {
+        self.thread_object.store(object, Ordering::Relaxed);
     }
 
     /// Name of its thread. It is known without any lock: after an error, the scheduler's may have

@@ -1,5 +1,5 @@
-//! Permission lists (`ACL`) and security descriptors: making and reading them. windrost does not apply
-//! them to anything, but programs prepare them and look at the result.
+//! Permission lists (`ACL`) and security descriptors: making and reading them.
+//! windrost applies those of files (see `permissions.rs`).
 //!
 //! The formats are in "[MS-DTYP]", from Microsoft's documentation.
 

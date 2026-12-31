@@ -10,9 +10,11 @@ mod console;
 mod desktop;
 mod device;
 mod display;
+mod driver;
 mod exception;
 mod firmware;
 mod fs;
+mod helper;
 mod host;
 mod i2c;
 mod information;
@@ -33,12 +35,14 @@ mod pointer;
 mod port;
 mod power;
 mod process;
+mod redirector;
 mod report;
 mod scheduler;
 mod second;
 mod section;
 mod security;
 mod serial;
+mod shared_page;
 mod sound;
 mod stack;
 mod stress;
@@ -110,6 +114,7 @@ extern "C" fn kmain() -> ! {
         1 => println!("Procesadores: 1"),
         count => println!("Procesadores: {count}, todos en marcha"),
     }
+    shared_page::init().expect("sin memoria para la página compartida");
     report::step("teclado y ratón PS/2");
     desktop::init().expect("sin memoria para el escritorio");
     input::init().expect("sin memoria para la entrada");
@@ -198,6 +203,9 @@ extern "C" fn kmain() -> ! {
             if start.is_err() {
                 net::go_on();
             }
+            // The services and the scheduled tasks that start on their own. Without it, whoever
+            // needs one opens it.
+            _ = process::start_service(comun::keeper::MANAGER_INDEX);
             if is_installed(UPDATES) {
                 // Without memory for it, the apps stay as they are.
                 _ = scheduler::spawn("actualizaciones", scheduler::NORMAL, keep_updates);

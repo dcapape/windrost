@@ -1,9 +1,14 @@
 //! The folders shared by the computer, each one as a drive: with the letter that the user has given
 //! it in VirtualBox or, without one, from `Z:` backwards. The files are always in the computer:
 //! nothing is kept here.
+//!
+//! And those of other computers of the network, which `lanman.exe` connects (`redirector.rs`): with
+//! the letter that it says, or without any, for the paths that say the computer, such as
+//! `\\server\share\file`.
 
 use super::{Entry, OpenOptions, READ_ACCESS, Result, SHARED_ACCESS, WRITE_ACCESS, fat, plugged};
 use crate::host::folders::{self, Info, Outcome, Space, flag};
+use crate::redirector;
 use crate::section::Body;
 use crate::sync::Mutex;
 use crate::{println, scheduler, security, window};
@@ -11,7 +16,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
-use comun::nt::{Status, file};
+use comun::nt::{NETWORK_DEVICE, Status, file, integrity};
 
 const CHECK_EVERY_MS: u64 = 2000;
 
@@ -21,9 +26,32 @@ pub struct Drive {
     pub name: String,
     place: String,
     is_writable: bool,
+    /// The computer that has it, if it is another one of the network.
+    pub server: Option<String>,
 }
 
+/// The letters that are not seen: those of the folders of the network that are used by their name.
+const UNSEEN: core::ops::RangeInclusive<char> = '\u{E000}'..='\u{F8FF}';
+
 impl Drive {
+    pub fn is_seen(&self) -> bool {
+        self.letter.is_ascii()
+    }
+
+    /// What its paths start with, after `\??\`.
+    pub fn start(&self) -> String {
+        match &self.server {
+            Some(server) if !self.is_seen() => alloc::format!(r"UNC\{server}\{}", self.name),
+            _ => alloc::format!("{}:", self.letter),
+        }
+    }
+
+    fn is_named(&self, server: &str, share: &str) -> bool {
+        let own = self.server.as_ref().map(|own| own.to_uppercase());
+        own.is_some_and(|own| own == server.to_uppercase())
+            && self.name.to_uppercase() == share.to_uppercase()
+    }
+
     fn is(&self, mapping: &folders::Mapping) -> bool {
         self.root == mapping.root
             && self.name == mapping.name
@@ -40,11 +68,17 @@ impl Drive {
 
     /// How Windows names the device of one of these drives.
     pub fn device(&self) -> String {
-        alloc::format!(
-            r"\Device\VBoxMiniRdr\;{}:\VBoxSvr\{}",
-            self.letter,
-            self.name
-        )
+        let (letter, name) = (self.letter, &self.name);
+        match &self.server {
+            Some(server) if self.is_seen() => {
+                alloc::format!(
+                    r"\Device\LanmanRedirector\;{letter}:{:016x}\{server}\{name}",
+                    0
+                )
+            }
+            Some(server) => alloc::format!(r"{NETWORK_DEVICE}\{server}\{name}"),
+            None => alloc::format!(r"\Device\VBoxMiniRdr\;{letter}:\VBoxSvr\{name}"),
+        }
     }
 }
 
@@ -58,6 +92,96 @@ pub fn drive(letter: char) -> Option<Arc<Drive>> {
     let letter = letter.to_ascii_uppercase();
     let drives = DRIVES.lock();
     drives.iter().find(|drive| drive.letter == letter).cloned()
+}
+
+/// The one of a folder of another computer, which is connected if it was not.
+pub fn reach(server: &str, share: &str) -> Result<char> {
+    // Whoever is confined tells nothing to anybody outside.
+    security::require(integrity::MEDIUM)?;
+    let find = || {
+        let drives = DRIVES.lock();
+        let own = drives.iter().filter(|drive| !drive.is_seen());
+        let mut own = own.filter(|drive| drive.is_named(server, share));
+        own.next().map(|drive| drive.letter)
+    };
+    if redirector::is_served()
+        && let Some(letter) = find()
+    {
+        return Ok(letter);
+    }
+    let root = redirector::connect(server, share)?;
+    match find() {
+        Some(letter) => Ok(letter),
+        None => attach(None, root, server, share),
+    }
+}
+
+/// Gives a letter to a folder of another computer or, without one, lets it be used by its name.
+pub fn attach(letter: Option<char>, root: u32, server: &str, share: &str) -> Result<char> {
+    let _letters = plugged::LETTERS.lock();
+    let mut drives = DRIVES.lock();
+    let is_free = |letter: &char| drives.iter().all(|drive| drive.letter != *letter);
+    let letter = match letter {
+        Some(letter) => {
+            let is_other = letter != 'C' && plugged::find(letter).is_none();
+            Some(letter).filter(|letter| is_other && is_free(letter))
+        }
+        None => UNSEEN.into_iter().find(is_free),
+    };
+    let letter = letter.ok_or(Status::OBJECT_NAME_COLLISION)?;
+    let drive = Drive {
+        letter,
+        root,
+        name: share.into(),
+        place: String::new(),
+        is_writable: true,
+        server: Some(server.into()),
+    };
+    drives.push(Arc::new(drive));
+    drop(drives);
+    if letter.is_ascii() {
+        window::drives_changed();
+    }
+    Ok(letter)
+}
+
+/// Takes away that letter or, without one, all that is used by its name of that root. If nothing
+/// is forced, there cannot be anything open in it.
+pub fn detach(letter: Option<char>, root: u32, force: bool) -> Result {
+    let mut drives = DRIVES.lock();
+    let is_it = |drive: &Arc<Drive>| {
+        drive.server.is_some()
+            && match letter {
+                Some(letter) => drive.letter == letter,
+                None => drive.root == root && !drive.is_seen(),
+            }
+    };
+    // Each open file has its own.
+    let is_used = |drive: &Arc<Drive>| is_it(drive) && Arc::strong_count(drive) > 1;
+    if !force && drives.iter().any(is_used) {
+        return Err(Status::SHARING_VIOLATION);
+    }
+    let before = drives.len();
+    drives.retain(|drive| !is_it(drive));
+    let found = drives.len() != before;
+    drop(drives);
+    match (letter, found) {
+        (Some(_), false) => return Err(Status::OBJECT_NAME_NOT_FOUND),
+        (Some(_), true) => window::drives_changed(),
+        _ => {}
+    }
+    Ok(())
+}
+
+/// There is nobody left to look after those of the network.
+pub fn forget_network() {
+    let mut drives = DRIVES.lock();
+    let was_seen = drives.iter().any(|d| d.server.is_some() && d.is_seen());
+    drives.retain(|drive| drive.server.is_none());
+    drop(drives);
+    if was_seen {
+        window::drives_changed();
+    }
 }
 
 /// Keeps the drives up to date: folders can be shared, and stop being so, at any time.
@@ -85,6 +209,7 @@ fn is_there(root: u32) -> bool {
 /// Returns whether anything has changed.
 fn update(mappings: Vec<folders::Mapping>) -> bool {
     let mut present = drives();
+    present.retain(|drive| drive.server.is_none());
     let before = present.len();
     present.retain(|drive| {
         // While it is used here, the computer goes on giving its name.
@@ -97,6 +222,8 @@ fn update(mappings: Vec<folders::Mapping>) -> bool {
     });
     let mut changed = present.len() != before;
     let letters = plugged::LETTERS.lock();
+    let mut network = drives();
+    network.retain(|drive| drive.server.is_some());
     let new = mappings.into_iter();
     let new = new.filter(|mapping| !present.iter().any(|drive| drive.is(mapping)));
     let (chosen, rest): (Vec<_>, Vec<_>) = new.partition(|mapping| !mapping.place.is_empty());
@@ -105,7 +232,10 @@ fn update(mappings: Vec<folders::Mapping>) -> bool {
         let is_free = |&letter: &char| {
             letter != 'C'
                 && plugged::find(letter).is_none()
-                && present.iter().all(|drive| drive.letter != letter)
+                && present
+                    .iter()
+                    .chain(&network)
+                    .all(|drive| drive.letter != letter)
         };
         let mut place = mapping.place.chars().map(|c| c.to_ascii_uppercase());
         let wanted = place.next().filter(char::is_ascii_uppercase);
@@ -133,10 +263,14 @@ fn update(mappings: Vec<folders::Mapping>) -> bool {
             name: mapping.name,
             place: mapping.place,
             is_writable: mapping.is_writable,
+            server: None,
         }));
         changed = true;
     }
-    *DRIVES.lock() = present;
+    let mut drives = DRIVES.lock();
+    drives.retain(|drive| drive.server.is_some());
+    drives.append(&mut present);
+    drop(drives);
     drop(letters);
     changed
 }
@@ -195,6 +329,9 @@ pub fn open(
     access: u32,
     request: &OpenOptions,
 ) -> Result<(File, u64)> {
+    if drive.server.is_some() {
+        security::require(integrity::MEDIUM)?;
+    }
     let options = request.options;
     let wants_directory = options & file::DIRECTORY_FILE != 0;
     let delete = options & file::DELETE_ON_CLOSE != 0;
@@ -213,7 +350,7 @@ pub fn open(
     if USES.lock().get(&key).is_some_and(|uses| uses.delete) {
         return Err(Status::DELETE_PENDING);
     }
-    let (_, found, info) = folders::create(drive.root, &path, flag::LOOK_UP, 0)?;
+    let (_, found, info) = redirector::create(drive.root, &path, flag::LOOK_UP, 0)?;
     let exists = match found {
         Outcome::NoPath => return Err(Status::OBJECT_PATH_NOT_FOUND),
         Outcome::NoFile => false,
@@ -300,11 +437,11 @@ pub fn open(
         // It is not created only to look at its attributes.
         first |= flag::READ | flag::WRITE_ATTRIBUTES;
     }
-    let session = folders::session();
+    let session = redirector::session(drive.root);
     const KEPT: u32 = 0x07;
     let own = request.attributes & KEPT;
     let (number, outcome, _) =
-        folders::create(drive.root, &path, first, own | file::ATTRIBUTE_ARCHIVE)?;
+        redirector::create(drive.root, &path, first, own | file::ATTRIBUTE_ARCHIVE)?;
     let information = match outcome {
         Outcome::NoPath => return Err(Status::OBJECT_PATH_NOT_FOUND),
         Outcome::NoFile => return Err(Status::OBJECT_NAME_NOT_FOUND),
@@ -318,7 +455,7 @@ pub fn open(
     if outcome == Outcome::Created && own != 0 && !is_directory {
         // When creating it, only the computer decides them.
         let attributes = own | file::ATTRIBUTE_ARCHIVE;
-        _ = folders::set_info(drive.root, number, attributes, 0, 0);
+        _ = redirector::set_info(drive.root, number, attributes, 0, 0);
     }
     USES.lock().entry(key).or_default().count += 1;
     let file = File {
@@ -336,7 +473,7 @@ impl File {
     /// Does something with the handle, after opening it again if it is from before the machine
     /// recovered its state.
     fn with<T>(&self, action: impl FnOnce(u32, u64) -> Result<T>) -> Result<T> {
-        let session = folders::session();
+        let session = redirector::session(self.drive.root);
         let mut handle = self.handle.lock();
         let number = match *handle {
             Some(handle) if handle.session == session => handle.number,
@@ -348,7 +485,7 @@ impl File {
     fn open_again(&self, handle: &mut Option<Handle>, session: u64) -> Result<u64> {
         *handle = None;
         let path = self.path.lock().clone();
-        let (number, outcome, _) = folders::create(self.drive.root, &path, self.flags, 0)?;
+        let (number, outcome, _) = redirector::create(self.drive.root, &path, self.flags, 0)?;
         if number == u64::MAX || outcome != Outcome::Exists {
             return Err(Status::OBJECT_NAME_NOT_FOUND);
         }
@@ -359,9 +496,9 @@ impl File {
     /// Closes it in the computer, which does not let some things be done with it open.
     fn close(&self, handle: &mut Option<Handle>) {
         if let Some(handle) = handle.take()
-            && handle.session == folders::session()
+            && handle.session == redirector::session(self.drive.root)
         {
-            folders::close(self.drive.root, handle.number);
+            redirector::close(self.drive.root, handle.number);
         }
     }
 
@@ -372,7 +509,7 @@ impl File {
     }
 
     pub fn entry(&self) -> Result<Entry> {
-        let info = self.with(folders::info)?;
+        let info = self.with(redirector::info)?;
         let path = self.path();
         let name = path.rsplit('\\').next().unwrap_or_default();
         Ok(self.describe(&path, name, &info))
@@ -394,7 +531,7 @@ impl File {
         if self.is_directory {
             return Err(Status::INVALID_PARAMETER);
         }
-        self.with(|root, handle| folders::read(root, handle, offset, buffer))
+        self.with(|root, handle| redirector::read(root, handle, offset, buffer))
     }
 
     /// Writes at `offset`, or at the end if it is `None`. Returns where it has written.
@@ -405,22 +542,22 @@ impl File {
         self.with(|root, handle| {
             let offset = match offset {
                 Some(offset) => offset,
-                None => folders::info(root, handle)?.size,
+                None => redirector::info(root, handle)?.size,
             };
-            folders::write(root, handle, offset, data)?;
+            redirector::write(root, handle, offset, data)?;
             Ok(offset)
         })
     }
 
     pub fn flush(&self) -> Result {
-        self.with(folders::flush)
+        self.with(redirector::flush)
     }
 
     pub fn set_size(&self, size: u64) -> Result {
         if self.is_directory {
             return Err(Status::INVALID_PARAMETER);
         }
-        self.with(|root, handle| folders::set_size(root, handle, size))
+        self.with(|root, handle| redirector::set_size(root, handle, size))
     }
 
     pub fn set_basic(&self, attributes: u32, created: i64, modified: i64) -> Result {
@@ -433,8 +570,8 @@ impl File {
                 some => some,
             },
         };
-        let left =
-            self.with(|root, handle| folders::set_info(root, handle, wanted, created, modified))?;
+        let left = self
+            .with(|root, handle| redirector::set_info(root, handle, wanted, created, modified))?;
         // The computer does not say if it has not been able to.
         if attributes != 0 && (left.attributes as u32 ^ attributes) & SETTABLE != 0 {
             return Err(Status::ACCESS_DENIED);
@@ -466,7 +603,7 @@ impl File {
         let path = self.path();
         let folder = path.trim_end_matches('\\');
         let all = alloc::format!("{folder}\\*");
-        let found = self.with(|root, handle| folders::list(root, handle, &all))?;
+        let found = self.with(|root, handle| redirector::list(root, handle, &all))?;
         let is_root = folder.is_empty();
         let found = found.iter();
         let found = found.filter(|(name, _)| !is_root || name != "." && name != "..");
@@ -484,7 +621,7 @@ impl File {
         let new = alloc::format!("\\{}", parts.join("\\"));
         let old = self.path();
         let is_same = new.to_uppercase() == old.to_uppercase();
-        let (_, found, info) = folders::create(self.drive.root, &new, flag::LOOK_UP, 0)?;
+        let (_, found, info) = redirector::create(self.drive.root, &new, flag::LOOK_UP, 0)?;
         match found {
             Outcome::NoPath => return Err(Status::OBJECT_PATH_NOT_FOUND),
             Outcome::Exists if !is_same => {
@@ -499,7 +636,7 @@ impl File {
         }
         let mut handle = self.handle.lock();
         self.close(&mut handle);
-        let done = folders::rename(self.drive.root, &old, &new, self.is_directory, replace);
+        let done = redirector::rename(self.drive.root, &old, &new, self.is_directory, replace);
         if done.is_ok() {
             let mut uses = USES.lock();
             if let Some(known) = uses.remove(&self.key()) {
@@ -508,12 +645,13 @@ impl File {
             *self.path.lock() = new;
         }
         // If this fails, it will be tried again when it is needed.
-        _ = self.open_again(&mut handle, folders::session());
+        _ = self.open_again(&mut handle, redirector::session(self.drive.root));
         done
     }
 
-    pub fn space(&self) -> Result<Space> {
-        self.with(folders::space)
+    /// And what the volume is called, if it is known.
+    pub fn space(&self) -> Result<(Space, Option<String>)> {
+        self.with(redirector::space)
     }
 
     fn key(&self) -> String {
@@ -554,13 +692,16 @@ impl Drop for File {
         if known.count > 0 {
             return;
         }
-        // Nobody opens it again while it is being deleted.
+        // Nobody opens it again while it is being deleted, but the others do not have to wait for
+        // a computer that may take long.
         if known.delete {
+            drop(uses);
             let path = self.path.lock();
-            if let Err(error) = folders::remove(self.drive.root, &path, self.is_directory) {
+            if let Err(error) = redirector::remove(self.drive.root, &path, self.is_directory) {
                 let letter = self.drive.letter;
                 println!("{letter}: error {:#x} al borrar {}", error.0, *path);
             }
+            uses = USES.lock();
         }
         uses.remove(&key);
     }

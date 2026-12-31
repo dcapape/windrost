@@ -1,4 +1,4 @@
-//! Dialogs whose templates are made when opening them. `firewall.exe` also uses this file.
+//! Dialogs whose templates are made when opening them. `firewall.exe` and `mmc.exe` also use this file.
 
 use crate::native::*;
 use ordenes::registry::wide;
@@ -9,6 +9,9 @@ pub const CANCEL: u16 = 2;
 /// The "command" for when a little time passes.
 pub const TICK: u16 = 0xFFFF;
 
+/// What a row of tabs notifies when another one is chosen, which comes as its "command".
+pub const TAB_CHANGED: i32 = -551;
+
 pub const BUTTON: u16 = 0x80;
 pub const EDIT: u16 = 0x81;
 pub const STATIC: u16 = 0x82;
@@ -16,7 +19,7 @@ pub const STATIC: u16 = 0x82;
 pub struct Item<'a> {
     class: u16,
     style: u32,
-    id: u16,
+    pub id: u16,
     /// Position and size, in dialog units.
     area: [i16; 4],
     text: &'a str,
@@ -120,6 +123,14 @@ unsafe extern "system" fn procedure(dialog: usize, message: u32, w: usize, l: is
         // Fields notify of other things in the upper half, with higher numbers.
         wm::COMMAND if w >> 16 <= SELECTION_CHANGED => w as u16,
         wm::TIMER => TICK,
+        wm::NOTIFY => {
+            // SAFETY: it is what all the notifications start with.
+            let notice = unsafe { &*(l as *const Notice) };
+            match notice.code {
+                TAB_CHANGED => notice.id as u16,
+                _ => return 0,
+            }
+        }
         _ => return 0,
     };
     // SAFETY: as above. It is zero if it has not been opened yet.

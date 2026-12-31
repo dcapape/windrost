@@ -309,6 +309,9 @@ pub fn associated(extension: &[u16]) -> Option<Vec<u16>> {
         if same(extension, &wide(".msi")) {
             return Some(wide(r#""C:\Windows\System32\msiexec.exe" /i "%1""#));
         }
+        if same(extension, &wide(".msc")) {
+            return Some(wide(r#""C:\Windows\System32\mmc.exe" "%1" %*"#));
+        }
         if is_media(extension)
             && let Some(player) = media_player()
         {

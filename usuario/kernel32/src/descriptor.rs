@@ -2,8 +2,8 @@
 //!
 //! The permission language is in "Security Descriptor String Format", from Microsoft's
 //! documentation. Everything is understood except the rules that refer to an object type (`OA`,
-//! `OD`…) or that have conditions, which give `ERROR_NOT_SUPPORTED`. In windrost the result is not
-//! applied to anything, but programs prepare it all the same.
+//! `OD`…) or that have conditions, which give `ERROR_NOT_SUPPORTED`. In windrost only
+//! the permissions of files are applied.
 
 use crate::memory::{LocalAlloc, LocalFree};
 use crate::security::{ConvertSidToStringSidW, IsValidSid};
@@ -110,7 +110,7 @@ fn build_sid(authority: u64, numbers: &[u32]) -> Vec<u8> {
     sid
 }
 
-fn parse_sid(text: &str) -> Result<Vec<u8>> {
+pub fn parse_sid(text: &str) -> Result<Vec<u8>> {
     const MAX_NUMBERS: usize = 15;
     let mut aliases = ALIASES.iter();
     if let Some((_, authority, numbers)) =
@@ -172,16 +172,8 @@ pub unsafe extern "system" fn ConvertSidToStringSidA(sid: *const u8, target: *mu
 
 // --- Permisos ---
 
-/// The permissions that can be named with two letters.
+/// The permissions that can be named with two letters, in the order in which Windows writes them.
 const RIGHTS: [(&str, u32); 29] = [
-    ("GA", 0x1000_0000),
-    ("GX", 0x2000_0000),
-    ("GW", 0x4000_0000),
-    ("GR", 0x8000_0000),
-    ("RC", 0x2_0000),
-    ("SD", 0x1_0000),
-    ("WD", 0x4_0000),
-    ("WO", 0x8_0000),
     ("CC", 1),
     ("DC", 2),
     ("LC", 4),
@@ -191,6 +183,14 @@ const RIGHTS: [(&str, u32); 29] = [
     ("DT", 0x40),
     ("LO", 0x80),
     ("CR", 0x100),
+    ("SD", 0x1_0000),
+    ("RC", 0x2_0000),
+    ("WD", 0x4_0000),
+    ("WO", 0x8_0000),
+    ("GA", 0x1000_0000),
+    ("GX", 0x2000_0000),
+    ("GW", 0x4000_0000),
+    ("GR", 0x8000_0000),
     ("FA", 0x1F_01FF),
     ("FR", 0x12_0089),
     ("FW", 0x12_0116),

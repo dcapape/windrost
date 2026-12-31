@@ -11,6 +11,8 @@ How to use windrost once it is running. To build and start it, see
 - [Settings](#settings)
 - [Registry](#registry)
 - [User Account Control](#user-account-control)
+- [Services and scheduled tasks](#services-and-scheduled-tasks)
+- [Shared folders of the network](#shared-folders-of-the-network)
 - [Disk](#disk)
 - [Time zone](#time-zone)
 - [Copying files over SSH](#copying-files-over-ssh)
@@ -152,6 +154,11 @@ return the same exit codes.
 | `clip`, `choice`, `chcp`, `help` | Copy to the clipboard, ask in a `.bat`, show and change the code page of the console (65001, UTF-8, at the start) and list the commands |
 | `systeminfo` | Show the system, the processor, the memory and the network cards |
 | `setx` | Save an environment variable for the programs that are opened later |
+| `sc`, `net start`, `net stop` | Create, start, stop and configure services; see [Services and scheduled tasks](#services-and-scheduled-tasks) |
+| `schtasks` | Programs that open on their own at a certain time, when the computer starts or when something happens |
+| `net use`, `net share`, `net view` | The folders of other computers, and sharing yours; see [Shared folders](#shared-folders-of-the-network) |
+| `wevtutil`, `eventcreate` | Look at the event log, and write in it |
+| `icacls`, `takeown` | Show and change who can use a file, and make it yours; see [Permissions of files](#permissions-of-files) |
 | `rundll32`, `regsvr32` | Call a function of a DLL, and register one |
 | `sudo` | Do something with the rights of an administrator; see [User Account Control](#user-account-control) |
 | `runas` | Open a program with fewer rights; see [Programs with fewer rights](#programs-with-fewer-rights) |
@@ -172,8 +179,7 @@ return the same exit codes.
 Each one shows its options with `/?`, or with `--help` in the case of `curl` and `tar`. `sort`, `find`
 and `timeout` are also there, but only inside `cmd`: see below.
 
-PowerShell, `wmic`, `sc`, `schtasks`, `icacls`, `takeown`, `chkdsk`, `diskpart`, `sfc`, `dism` and
-`bcdedit` are not available.
+PowerShell, `wmic`, `chkdsk`, `diskpart`, `sfc`, `dism` and `bcdedit` are not available.
 
 The task manager lists, ends and suspends processes, and shows processor, memory, disk and network
 usage. It does not show the graphics card or the disk and network usage of each program.
@@ -219,6 +225,8 @@ certutil -user -exportpfx "My name" copy.pfx
 windrost has its own `cmd.exe`, written from scratch, because many Windows programs run commands with
 `cmd /c`. It supports:
 
+- The Tab key completes the name of a file or a folder, and pressed again goes to the next one. Shift+Tab goes
+  back. After `cd`, `md`, `rd` and `pushd` there are only folders.
 - `&`, `&&`, `||`, `|`, redirection and parentheses.
 - `if`, and `for` with `/d`, `/r`, `/l` and `/f`.
 - `set /a`, `set /p`, `%VARIABLE:~2,3%`, `%~nxi` and, with `/v:on`, `!VARIABLE!`.
@@ -240,13 +248,33 @@ without `/b`.
 ### Unix commands
 
 `ls`, `cp`, `cat`, `rm`, `sort` and the rest of
-[uutils coreutils](https://github.com/uutils/coreutils) are included. `find` is installed with
-`gestor install findutils`.
+[uutils coreutils](https://github.com/uutils/coreutils) are included. So are, written in Rust for
+windrost, most of the others that come with Git Bash: there is no need to install it.
 
-If you use `brush`:
+| What | Commands |
+|---|---|
+| `bash` and `sh` | [brush](https://github.com/reubeno/brush), with changes for Windows |
+| `git` | [Grit](https://github.com/gitbutlerapp/grit), with changes for Windows. It is not Git for Windows: [what it lacks](compatibility.md#git-and-bash) |
+| Text | `awk` (also `gawk`), `less`, `column`, `patch`, `xxd`, `iconv`, `dos2unix`, `unix2dos`, `envsubst` |
+| Compressed files | `gzip`, `bzip2`, `xz`, `zcat`, `bzcat`, `xzcat`, `unzip`, and `tar` |
+| Others | `cygpath`, `file`, `getopt`, `ps`, `tput`, `which` |
+
+These are installed with `gestor`, all with one command:
+
+```
+gestor install grep sed findutils diffutils puressh
+```
+
+`bash` and `git` are in `C:\Program Files\Git`, where Git for Windows puts them, so that the programs
+that look for them there find them. Claude Code uses that `bash` without any settings.
+
+If you use `bash`:
+
+- `/c/Users` is `C:\Users`, and `/tmp` is the folder of the temporary files. They are
+  translated too when they are given to a program, as in Git Bash.
 
 - Write `\` twice or inside quotes, or use `/`: `dir C:/Windows`.
-- `type` is a `brush` command that identifies other commands. Use `cat` to show a file.
+- `type` is a `bash` command that identifies other commands. Use `cat` to show a file.
 - `dir` is the Windows command, not the coreutils one.
 
 ## Installing software
@@ -417,8 +445,8 @@ msiexec                                 list installed products
 - It never replaces a file that already exists in `C:\Windows`.
 - It does not show the package's own windows. To choose the folder, set its property, usually
   `INSTALLFOLDER` or `INSTALLDIR`.
-- It does not run custom actions written as DLLs or scripts, and it does not register services, fonts
-  or COM objects. If the package contains any, it tells you which ones at the end.
+- It does not run custom actions written as DLLs or scripts, and it does not register fonts or
+  COM objects. If the package contains any, it tells you which ones at the end.
 - Environment variables are saved in the registry. Programs opened afterwards from the desktop receive
   them; the consoles that were already open do not, as on Windows.
 - The package itself is not kept, so you need the `.msi` file to install it again.
@@ -595,6 +623,79 @@ Both open in a console of their own if they need one. What they open has the sam
 cannot touch the programs that have more rights nor change the firewall. They can still read all your files and use the
 network. `runas /showtrustlevels` lists the levels. There is only one user, so `/user` does not work.
 
+### Permissions of files
+
+Each file of `C:` can say who can read it, change it, run it or delete it, and what is inside a folder
+inherits it. They are the ones of Windows, and are shown and changed with `icacls`:
+
+```
+icacls notes.txt
+icacls notes.txt /deny Everyone:R
+icacls "C:\Program Files\Game" /grant Users:(OI)(CI)M
+icacls notes.txt /reset
+takeown /f folder /r /d y
+```
+
+- There is only one user, `usuario`, so the names that matter are that one, `Administrators`, which are the
+  programs with the rights of an administrator, `SYSTEM`, `Users` and `Everyone`.
+- As long as nobody changes them, everything is as described in
+  [User Account Control](#user-account-control).
+- If you lock yourself out of something, `takeown` from a console of an administrator gives it back to you,
+  and `icacls /reset` leaves it as it was.
+- They cannot be changed in `C:\Windows`, `C:\Windows\System32`, `C:\Users`, `C:\ProgramData`, your own
+  folder and what windrost depends on, nor in USB sticks and other drives.
+
+## Services and scheduled tasks
+
+Services are programs that work without a window, and that can start with the computer. Installers create
+them, and `sc create` too.
+
+`services.msc`, or **Servicios** in Start, shows them in a window like the one of Windows, in Spanish or in
+English. The buttons above, the menu **Acción**, the panel on the right and the right button start, stop,
+pause and restart the chosen one. **Propiedades**, or a double click, also changes how it starts, who it runs
+as and what is done if it fails. It can be looked at without being an administrator; to change something, it
+offers to open again with [those rights](#user-account-control).
+
+`taskschd.msc`, or **Programador de tareas** in Start, shows the scheduled tasks: when each one starts, how
+the last time went and which programs it opens. **Crear tarea** makes one that opens a program at a time, at
+startup, when you log on, when the session is locked or when an event is written in the log. The panel on the right runs,
+ends, disables, exports and deletes the chosen one. **Propiedades** changes it, and shows its history. The folders
+are made and deleted there too.
+
+Win+L locks the session. There is no password: a key or a click unlocks it.
+
+| Command | What it does |
+|---|---|
+| `sc query`, `net start` | The services that are running. `sc query state= all` shows all of them |
+| `net start name`, `net stop name` | Start or stop one, and wait for it |
+| `sudo sc create name binPath= "C:\folder\program.exe" start= auto` | Create one that starts with the computer |
+| `sudo sc delete name` | Delete it |
+| `schtasks /create /tn Copy /tr "C:\folder\copy.bat" /sc daily /st 21:00` | Open a program every day at nine in the evening |
+| `schtasks /create /tn Warn /tr "C:\folder\warn.bat" /sc onevent /ec System /mo "*[System[EventID=7000]]"` | Open a program when a service does not start |
+| `wevtutil qe System /c:5 /rd:true /f:text` | The last five things that have happened |
+| `sudo sc create name type= kernel binPath= C:\folder\driver.sys`, `sudo sc start name` | Load a Windows driver. Only those that are software work, and one that fails stops the computer: see [Compatibility](compatibility.md#system-limitations) |
+| `schtasks /query`, `schtasks /run /tn Copy`, `schtasks /delete /tn Copy` | Show the tasks, run one now and delete it |
+
+A task that needs the rights of an administrator, or that opens when the computer starts, can only be created
+by one: put `sudo` in front.
+
+## Shared folders of the network
+
+| Command | What it does |
+|---|---|
+| `net view \\computer` | What another computer shares |
+| `net use z: \\computer\folder * /user:name` | Use one of its folders as the drive `Z:`. The `*` asks for the password |
+| `net use z: \\computer\folder * /user:name /savecred /persistent:yes` | The same, and the drive is there again after a restart |
+| `net use`, `net use z: /delete` | Show the ones in use, and stop using one |
+| `sudo net share Photos=C:\folder` | Share a folder of yours. With `/grant:Everyone,read` it can only be read |
+| `net share`, `sudo net share Photos /delete` | Show those that you share, and stop sharing one |
+
+- To share folders, you need a password that the other computers will ask for: `sudo net user usuario *`.
+  It is only for that. When sharing the first one, the firewall gets a rule that lets in the computers that are
+  near, unless there is already another one for port 445.
+- The other computer is written with its address, or with its name if the network knows it.
+- Paths such as `\\computer\folder` can also be used directly, once `net use` has given the password.
+
 ## Disk
 
 Drive `C:` is the file `vm/disco.vhd`, a 4 GB NTFS disk (those of earlier versions stay FAT32). windrost formats it the first time and keeps
@@ -608,6 +709,7 @@ not delete anything else.
 | `C:\Program Files\Gestor` | Apps installed with `gestor`, and their commands in `bin` |
 | `AppData\Local\rustyard`, in the folder of the user | Rustyard, and the programs that it installs in `apps` |
 | `C:\Program Files\Pinget` | Pinget, which is `winget` |
+| `C:\Program Files\Git` | `bash`, `sh` and `git` |
 | `C:\ProgramData` | What is shared by all users, such as the shortcuts of the Start menu |
 | `C:\Users\usuario` | User files: `AppData`, `Documents`… Some programs install themselves in `AppData` |
 | `C:\Temp` | Temporary files. windrost does not empty it |

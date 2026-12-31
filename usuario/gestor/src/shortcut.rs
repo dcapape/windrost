@@ -17,6 +17,11 @@ pub const COREUTILS: &str = "arch b2sum base32 base64 basename basenc cat cksum 
     stdbuf sum sync tac tail tee test timeout touch tr true truncate tsort tty uname \
     unexpand uniq unlink uptime vdir wc whoami yes";
 
+/// The ones `unix.exe` contains, which is ours.
+#[allow(dead_code)]
+pub const OUR_UNIX: &str = "awk bunzip2 bzcat bzip2 column cygpath dos2unix envsubst file gawk getopt \
+    gunzip gzip iconv less patch ps tput unix2dos unxz unzip which xxd xz xzcat zcat";
+
 pub struct Target {
     /// Full path of the program.
     pub program: String,

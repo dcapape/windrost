@@ -29,6 +29,7 @@ unsafe extern "system" {
     ) -> u64;
     fn GetFileAttributesW(path: *const u16) -> u32;
     fn GetDriveTypeW(root: *const u16) -> u32;
+    fn QueryDosDeviceW(name: *const u16, target: *mut u16, size: u32) -> u32;
     fn GetVolumeInformationW(
         root: *const u16,
         name: *mut u16,
@@ -158,6 +159,23 @@ pub fn shell_attributes(place: &Place) -> u32 {
     }
 }
 
+/// The folder that a drive of another computer is, and which computer it is: `music (\\nas)`.
+fn origin(letter: u16) -> Option<Vec<u16>> {
+    let mut device = [0u16; 600];
+    // SAFETY: the name ends in a null and how much fits is given.
+    let length = unsafe {
+        QueryDosDeviceW(
+            [letter, COLON, 0].as_ptr(),
+            device.as_mut_ptr(),
+            device.len() as u32,
+        )
+    };
+    let end = device.iter().position(|&c| c == 0)?;
+    let mut parts = device[..end].rsplit(|&c| c == BACKSLASH);
+    let (share, server) = (parts.next()?, parts.next()?);
+    (length != 0).then(|| [share, &wide(r" (\\"), server, &wide(")")].concat())
+}
+
 pub fn shown_name(path: &[u16]) -> Vec<u16> {
     if !is_drive(path) {
         let name = path.strip_suffix(&[BACKSLASH]).unwrap_or(path);
@@ -174,10 +192,10 @@ pub fn shown_name(path: &[u16]) -> Vec<u16> {
     let shared = wide("VBOX_");
     let label = match end {
         // As Windows: the folder, and the computer that has it.
-        _ if is_remote(path) => {
+        _ if is_remote(path) => origin(path[0]).unwrap_or_else(|| {
             let name = label[..end].strip_prefix(&shared[..]);
-            [name.unwrap_or(&label[..end]), &wide(r" (\\VBoxSvr)")].concat()
-        }
+            name.unwrap_or(&label[..end]).to_vec()
+        }),
         0 if is_removable(path) => wide("Unidad USB"),
         0 => wide("Disco local"),
         _ => label[..end].to_vec(),
