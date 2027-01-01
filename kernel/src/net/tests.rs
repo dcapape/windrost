@@ -1,8 +1,11 @@
 //! IPv6 tests between two fake machines, which share a cable that is also fake: the network of a
 //! virtual machine does not always have it.
 
+use super::cabled::{self, Cabled};
 use super::packet::{ETHERTYPE_LONG, ICMP6, Link, Mac, Nic, Packet, UDP};
 use super::{Class, Entry, Family, Kind, Owner, Stack, discovery, fragments, packet};
+use crate::arch::{lines, pci};
+use crate::println;
 use crate::scheduler::{self, TICKS_PER_SECOND, ticks};
 use crate::sync::Mutex;
 use alloc::boxed::Box;
@@ -11,7 +14,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::nt::{Endpoint, NetworkSettings, StaticRoute, Status, Traffic, network};
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 /// The frames that a card has sent and those that have reached it.
 #[derive(Default)]
@@ -920,4 +923,104 @@ pub fn two_cards() {
     assert!(!computer.stack.add_card(card(Driver)));
     assert!(computer.stack.add_card(card(Wireless)));
     assert!(!is_used(&computer.stack, Wireless));
+}
+
+/// Those with a cable that nobody is using are started twice, and they ask who the router is more times
+/// than there is room in their rings.
+pub fn cables() {
+    const PATIENCE: u64 = 10 * TICKS_PER_SECOND;
+    const TIMES: u16 = 300;
+    let in_use = super::STACK.lock().as_ref().and_then(|stack| {
+        let device = stack.own_card()?.device()?;
+        Some(device.number())
+    });
+    let wait = |what: &str, is_done: &mut dyn FnMut() -> bool| {
+        let end = ticks() + PATIENCE;
+        while !is_done() {
+            assert!(ticks() < end, "{what}");
+            scheduler::sleep_ms(1);
+        }
+    };
+    let others = pci::devices().filter(|device| Some(device.number()) != in_use);
+    for device in others {
+        let (vendor, product) = device.id();
+        for _ in 0..2 {
+            let Some(mut card) = Cabled::oldest(device).unwrap() else {
+                assert!(
+                    !cabled::free(None)
+                        .iter()
+                        .any(|one| one.number() == device.number())
+                );
+                break;
+            };
+            println!("{vendor:04x}:{product:04x}");
+            let count = Arc::new(AtomicU64::new(0));
+            let (_, attend) = card.interrupts().unwrap();
+            let counter = count.clone();
+            let listener = lines::listen_for_now(
+                device,
+                Box::new(move || {
+                    let is_own = attend();
+                    counter.fetch_add(is_own as u64, Relaxed);
+                    is_own
+                }),
+            );
+            wait("el cable no lleva a ninguna parte", &mut || card.is_up());
+            let mac = card.mac();
+            let mut answer = Vec::new();
+            for turn in 0..TIMES {
+                // Each time another one asks, to tell the answers apart.
+                let [high, low] = turn.to_be_bytes();
+                let own = [10, 1, high, low];
+                let mut question = Vec::from([0xFF; 6]);
+                question.extend(mac);
+                question.extend([0x08, 0x06, 0, 1, 8, 0, 6, 4, 0, 1]);
+                question.extend(mac);
+                question.extend(own);
+                question.extend([0; 6]);
+                question.extend([10, 0, 2, 2]);
+                card.rearm();
+                card.send(&question);
+                wait("no contesta nadie", &mut || {
+                    card.receive(&mut answer)
+                        && answer[..6] == mac
+                        && answer[12..14] == [0x08, 0x06]
+                        && answer[20..22] == [0, 2]
+                        && answer[38..42] == own
+                });
+            }
+            let traffic = card.traffic();
+            assert!(traffic.sent == TIMES.into() && traffic.received >= TIMES.into());
+            if let Some((_, listener)) = listener {
+                wait("no interrumpe", &mut || {
+                    card.rearm();
+                    count.load(Relaxed) > 0
+                });
+                card.stop();
+                lines::leave(listener);
+            }
+            println!("{} interrupciones", count.load(Relaxed));
+        }
+    }
+}
+
+/// Without a cable in the card that is used, it is the turn of another one.
+pub fn turns() {
+    const PATIENCE: u64 = 60 * TICKS_PER_SECOND;
+    let current = || {
+        let stack = super::STACK.lock();
+        let card = stack.as_ref()?.own_card()?;
+        Some((card.device()?.number(), card.is_up()))
+    };
+    let Some((first, true)) = current().filter(|_| cabled::free(None).len() > 1) else {
+        return;
+    };
+    // Whoever has started the machine reads it, and unplugs it.
+    println!("Quita el cable.");
+    let end = ticks() + PATIENCE;
+    while !current().is_some_and(|(device, is_up)| device != first && is_up) {
+        assert!(ticks() < end, "sigue con la misma");
+        scheduler::sleep_ms(50);
+    }
+    assert!(super::wait_until_configured(end), "sin dirección");
 }

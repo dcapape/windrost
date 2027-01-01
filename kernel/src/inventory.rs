@@ -38,7 +38,7 @@ pub enum Group {
 pub fn group(device: &Device) -> Option<Group> {
     match device.driver() {
         _ if device.functions & function::FOREIGN != 0 => None,
-        "e1000" | "virtio-net" | "pcnet" => Some(Group::Network),
+        "e1000" | "rtl8169" | "virtio-net" | "pcnet" => Some(Group::Network),
         "hda" | "ac97" => Some(Group::Sound),
         "xhci" => Some(Group::Usb),
         _ => None,

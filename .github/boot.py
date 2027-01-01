@@ -96,6 +96,8 @@ def main():
     parser.add_argument("--miniport", action="store_true",
                         help="the network card is one for which windrost has no driver, and 10.0.2.100 repeats "
                              "what it is told")
+    parser.add_argument("--cards", action="store_true",
+                        help="three more network cards, each one with its own network")
     parser.add_argument("--twice", action="store_true",
                         help="restart it after the text, which has to come out again")
     options = parser.parse_args()
@@ -117,6 +119,9 @@ def main():
                     "-device", "rtl8139,netdev=network"]
     else:
         command += ["-netdev", "user,id=network", "-device", "e1000,netdev=network"]
+    if options.cards:
+        for card in ("e1000e", "igb", "rtl8139"):
+            command += ["-netdev", f"user,id={card}", "-device", f"{card},netdev={card}"]
     if not options.twice:
         command.append("-no-reboot")
     if options.efi:
@@ -146,6 +151,8 @@ def main():
     if options.edu:
         # `edu` only reaches the first 256 MB if nothing else is said. `igb` has several messages.
         command += ["-device", "edu,dma_mask=0xffffffff", "-device", "igb"]
+    if options.cards:
+        orders.append(("Quita el cable.", "set_link network off"))
     if options.miniport:
         orders += [("Desconecta el cable.", "set_link network off"),
                    ("Conecta el cable.", "set_link network on")]

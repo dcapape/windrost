@@ -667,9 +667,18 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   impersonation.
 
 **Network**
-- The Intel e1000, AMD PCnet and VirtIO network cards are supported, tested only with those that VirtualBox
-  emulates. They interrupt when something arrives; if their interrupts do not get through, they are
-  checked one hundred times per second.
+- Cards with a cable: those of Intel from the PRO/1000 to the I219, I211 and I226; those of Realtek from the
+  RTL8169 to the RTL8168/8111, RTL8125 and RTL8126; AMD PCnet; and VirtIO. They interrupt when something
+  arrives; if their interrupts do not get through, they are checked one hundred times per second.
+  - None has been tested on a real computer. In virtual machines, the PRO/1000, 82574, 82576, PCnet and VirtIO
+    have, and the rings of those of Realtek, with an RTL8139C+. How the rest start has only been tested with
+    made-up chips.
+  - The RTL8127, of 10 gigabits, is missing, and so are the chips of Intel from before the 82577 that are part
+    of the chipset.
+  - Only one is used at a time. If its cable leads nowhere for eight seconds, the next one is tried. Until its
+    turn comes, Device Manager shows the other one without a driver.
+  - The files with which Realtek corrects its chips are not loaded: the firmware of the computer usually
+    loads some of them.
 - IPv6 addresses come from the router or from DHCPv6. The VirtualBox network has no IPv6, so outside the
   computer itself it has only been tested in the kernel, between two simulated computers.
 - The firewall belongs to the kernel and starts on: nothing comes in without a rule, except the replies to
@@ -817,7 +826,7 @@ with the real ones, on Linux and with Wine, and tested in windrost.
     time that it starts. Revoked certificates are only known if they already were.
   - `DiRollbackDriver` goes back to the driver that the device had before, once. There is none if it has been removed
     from the store.
-  - Drivers of USB devices, of printers, and those without a device (`root\...`) are added to the store but not
+  - Drivers of printers and those without a device (`root\...`) are added to the store but not
     installed.
   - `SetupDiBuildDriverInfoList` lists the drivers that are good for a device, from the store or from one `.inf`. It does not
     list all those of a class (`SPDIT_CLASSDRIVER`) nor those of a folder, so a device cannot be given a driver that does

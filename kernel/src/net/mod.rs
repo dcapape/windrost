@@ -7,10 +7,10 @@
 //! state of some socket changes.
 
 mod afd;
+mod cabled;
 mod counters;
 mod dhcp;
 mod discovery;
-mod e1000;
 pub mod firewall;
 mod fragments;
 mod long_dhcp;
@@ -37,6 +37,7 @@ use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
 use alloc::vec::Vec;
+use cabled::Cabled;
 use comun::nt::{
     ConnectionInformation, Endpoint, NetworkInformation, NetworkSettings, SocketInformation,
     StaticRoute, Status, counter, network,
@@ -46,7 +47,6 @@ use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
 use core::sync::atomic::{AtomicU64, Ordering};
 pub use counters::read as counters;
 use dhcp::Dhcp;
-use e1000::E1000;
 use firewall::{Asked, Firewall, Traffic};
 use fragments::{Added, Fragments};
 use long_dhcp::LongDhcp;
@@ -258,6 +258,8 @@ struct Stack {
     /// The interrupt line of the card of the kernel, if it has one that can be used, and who listens to
     /// it.
     line: Option<(u8, u64)>,
+    /// Whether the cable of that card led somewhere the last time that it was looked at.
+    had_cable: Option<bool>,
     /// The addresses that were being used the last time they were looked at, and how many times
     /// they have changed.
     last: (Config, Vec<IpAddr>),
@@ -274,8 +276,9 @@ fn boxed<T: Nic + 'static>(nic: Option<T>) -> Option<Box<dyn Nic>> {
     nic.map(|nic| Box::new(nic) as Box<dyn Nic>)
 }
 
-fn find_card() -> core::result::Result<Option<Box<dyn Nic>>, OutOfMemory> {
-    if let Some(nic) = boxed(E1000::find()?) {
+/// Starting after that one, which is not wanted now.
+fn find_card(after: Option<u32>) -> core::result::Result<Option<Box<dyn Nic>>, OutOfMemory> {
+    if let Some(nic) = boxed(Cabled::find(after)?) {
         return Ok(Some(nic));
     }
     if let Some(nic) = boxed(VirtioNet::find()?) {
@@ -298,6 +301,10 @@ fn listen((device, attend): (Device, Attend)) -> Option<(u8, u64)> {
 /// Looks for a card again, if none with a cable is being used: one may have been enabled, or the one
 /// that there was may have been disabled.
 pub fn look_for_card() {
+    look_for_card_after(None);
+}
+
+fn look_for_card_after(after: Option<u32>) {
     let has_cable = |stack: &Stack| {
         let mut all = stack.link.nic.iter().chain(&stack.spare);
         all.any(|nic| !nic.is_wireless())
@@ -306,7 +313,7 @@ pub fn look_for_card() {
         return;
     }
     // Without memory for it, it is as if it were not there.
-    let Ok(Some(nic)) = find_card() else {
+    let Ok(Some(nic)) = find_card(after) else {
         return;
     };
     let interrupts = nic.interrupts();
@@ -315,10 +322,38 @@ pub fn look_for_card() {
     // One of a driver may have arrived meanwhile.
     if stack.add_card(nic) {
         stack.line = interrupts.and_then(listen);
-        stack.link_changed(Owner::Kernel, true);
+        stack.had_cable = None;
         look_now();
     }
 }
+
+/// Only one of the cards with a cable is used at a time. If nobody is on the other end of its cable, it is
+/// the turn of the next one, because it may be in another one.
+fn turn_cards() {
+    /// Those of 2.5 gigabits take up to five seconds to agree on the speed.
+    const PATIENCE: usize = 8;
+    let mut idle = 0;
+    loop {
+        scheduler::sleep_ms(1000);
+        let alone = STACK.lock().as_ref().and_then(Stack::card_without_cable);
+        idle = if alone.is_some() { idle + 1 } else { 0 };
+        let Some(device) = alone.filter(|_| idle >= PATIENCE) else {
+            continue;
+        };
+        idle = 0;
+        let _changing = CHANGING.lock();
+        if cabled::free(Some(device))
+            .iter()
+            .any(|one| one.number() != device)
+        {
+            leave_card(device);
+            look_for_card_after(Some(device));
+        }
+    }
+}
+
+/// Held while a card with a cable is being changed for another one.
+pub static CHANGING: Mutex<()> = Mutex::new(());
 
 /// Lets go of that device, if it is the card that the kernel uses.
 pub fn leave_card(device: u32) {
@@ -344,7 +379,7 @@ pub fn leave_card(device: u32) {
 
 /// Finds the card and starts the network. Returns its physical address, if any.
 pub fn init() -> core::result::Result<Option<Mac>, OutOfMemory> {
-    let nic = find_card()?;
+    let nic = find_card(None)?;
     let mac = nic.as_ref().map(|nic| nic.mac());
     let interrupts = nic.as_ref().and_then(|nic| nic.interrupts());
     let mut stack = Stack::new(nic);
@@ -356,6 +391,7 @@ pub fn init() -> core::result::Result<Option<Mac>, OutOfMemory> {
             let seen = NOTICES.load(Ordering::Relaxed);
             let next = match &mut *STACK.lock() {
                 Some(stack) => {
+                    stack.look_at_cable();
                     stack.poll();
                     stack.next_look()
                 }
@@ -367,6 +403,9 @@ pub fn init() -> core::result::Result<Option<Mac>, OutOfMemory> {
             });
         }
     })?;
+    if cabled::free(None).len() > 1 {
+        scheduler::spawn("tarjetas de red", PRIORITY, turn_cards)?;
+    }
     Ok(mac)
 }
 
@@ -405,6 +444,7 @@ impl Stack {
             buffer: Vec::new(),
             is_held: false,
             line: None,
+            had_cable: None,
             last: (Config::NONE, Vec::new()),
             changes: 0,
         }
@@ -1372,6 +1412,29 @@ impl Stack {
             core::mem::swap(&mut self.link.nic, &mut self.spare);
         }
         changes
+    }
+
+    /// The card with a cable that the kernel drives, whether or not it is the one that is used.
+    fn own_card(&self) -> Option<&dyn Nic> {
+        let mut all = self.link.nic.iter().chain(&self.spare);
+        let own = all.find(|nic| Owner::Kernel.has(&***nic));
+        own.map(|nic| &**nic)
+    }
+
+    fn card_without_cable(&self) -> Option<u32> {
+        let card = self.own_card().filter(|nic| !nic.is_up())?;
+        card.device().map(|device| device.number())
+    }
+
+    /// Notices when the cable is plugged in or out.
+    fn look_at_cable(&mut self) {
+        let has_cable = self.own_card().map(|nic| nic.is_up());
+        if has_cable != self.had_cable {
+            self.had_cable = has_cable;
+            if let Some(is_up) = has_cable {
+                self.link_changed(Owner::Kernel, is_up);
+            }
+        }
     }
 
     /// Everything is found out again.

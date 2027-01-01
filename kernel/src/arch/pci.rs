@@ -319,6 +319,25 @@ impl Device {
         }
     }
 
+    /// Whether it responds in memory.
+    pub fn is_enabled(self) -> bool {
+        self.read(COMMAND) & COMMAND_MEMORY != 0
+    }
+
+    /// It does not leave the bus asleep when it has nothing to say.
+    pub fn stay_awake(self) {
+        const EXPRESS: u32 = 0x10;
+        const LINK: u8 = 0x10;
+        /// Both ways of sleeping, and stopping the clock.
+        const SLEEPS: u32 = 0b11 | 1 << 8;
+        let mut all = self.capabilities();
+        let at = all.find(|&at| self.read(at) & 0xFF == EXPRESS);
+        if let Some(link) = at.and_then(|at| at.checked_add(LINK)) {
+            // The upper half is its state.
+            self.write(link, self.read(link) & 0xFFFF & !SLEEPS);
+        }
+    }
+
     /// The second register of what a PCI Express device is told.
     fn express_control(self) -> Option<u8> {
         const EXPRESS: u32 = 0x10;

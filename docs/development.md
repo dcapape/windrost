@@ -47,7 +47,7 @@ your computer, see [Getting started](../README.md#getting-started).
 | `switching.rs` | Disabling and enabling the devices that windrost drives itself: the network card, the sound card and those of USB. `inventory.rs` keeps which ones are. `.github/boot.py --peripherals --twice` tests it with `windrost-test-dispositivos.iso` |
 | `device.rs`, `virtio.rs` | What the drivers of the devices have in common |
 | `fs/` | IDE, SATA, NVMe and VirtIO disks, NTFS (`ntfs/`) and FAT32, journal, open files, change notifications, USB sticks and shared folders as drives |
-| `net/` | Intel e1000, AMD PCnet and VirtIO cards, IPv4, IPv6, UDP, TCP, DHCP, the firewall and `\Device\Afd` |
+| `net/` | The cards with a cable of Intel and Realtek, which are in `ethernet/`, AMD PCnet and VirtIO, IPv4, IPv6, UDP, TCP, DHCP, the firewall and `\Device\Afd` |
 | `wifi/`, `second.rs` | The wifi card and what goes through it, and the second serial port, where the tests put made-up adapters. The passwords are not here, but in the service |
 | `power.rs` | Shutdown and restart, through ACPI, after asking the programs; the power button |
 | `host.rs`, `host/` | VirtualBox: pointer, size of the window, clock, shared clipboard and shared folders |
@@ -98,6 +98,7 @@ Other folders:
 |---|---|
 | `comun/` | NT constants and structures shared by the kernel and the libraries |
 | `bluetooth/` | The Bluetooth protocols, from the radio up, without any input or output of their own. The kernel uses them, and so do their tests, which run on this Windows: `cargo test -p bluetooth`. It also has a made-up radio with devices around it |
+| `ethernet/` | The network cards with a cable of Intel and Realtek. It does not know how they are plugged in: the kernel reaches them in `kernel/src/net/cabled.rs`. `cargo test -p ethernet` tests them with made-up chips, and the kernel tests, with the cards that `boot.py --cards` puts in the virtual machine |
 | `firmware/` | Where the files that adapters need each time they are turned on are kept, and how they are compressed. `cargo xtask components prepare` downloads them, `xtask` puts them in the image with their licenses, and the kernel reads them. They never go inside the kernel: their licenses do not allow it to be under the GPL |
 | `inf/` | The `.inf` files, which say how a driver is installed: what they copy and write, and which model is for a device. `cargo test -p inf` tests it |
 | `kmdf/` | KMDF, installed as `System32\drivers\wdfldr.sys`: what Windows has in `wdfldr.sys` and `Wdf01000.sys`. It is a driver like those that use it: it only asks `ntoskrnl.exe` for things, and the kernel knows nothing about it except how to load a driver that uses another one. It is written from the headers of Microsoft (`wdf*.h`). `table.rs` has the functions by their number, and says which are missing; `names.rs`, their names. Everything is an object with a parent (`object.rs`); starting and stopping a device is in `pnp.rs`, and the requests, in `queue.rs` and `request.rs`. `ejemplos/kmdf_driver` tests it, with the `edu` device of QEMU and, for having several messages, its `igb` card: `windrost-test-kmdf.iso` |

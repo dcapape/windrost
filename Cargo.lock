@@ -1046,6 +1046,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ethernet"
+version = "0.1.0"
+
+[[package]]
 name = "explorer"
 version = "0.1.0"
 
@@ -1699,6 +1703,7 @@ version = "0.1.0"
 dependencies = [
  "bluetooth",
  "comun",
+ "ethernet",
  "firmware",
  "fontdue",
  "i2c",

@@ -52,6 +52,8 @@ fn switch_usb(device: &Device, is_on: bool) -> Result<(), Status> {
 fn switch_pci(device: &Device, is_on: bool) -> Result<(), Status> {
     let place = device.place;
     let group = inventory::group(device).ok_or(Status::NOT_SUPPORTED)?;
+    // Nobody starts it again meanwhile.
+    let _changing = (group == Group::Network).then(|| net::CHANGING.lock());
     if is_on {
         inventory::enable(place);
     } else {

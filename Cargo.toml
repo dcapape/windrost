@@ -13,6 +13,7 @@ members = [
     "ejemplos/test_driver",
     "ejemplos/usb_driver",
     "ejemplos/usb_framework_driver",
+    "ethernet",
     "firmware",
     "kernel",
     "kmdf",
