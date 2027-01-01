@@ -4,6 +4,7 @@
 //! is the background.
 
 use crate::console;
+use crate::direct;
 use crate::display::{self, Lines};
 use crate::limine;
 use crate::memory::OutOfMemory;
@@ -116,6 +117,11 @@ impl Canvas {
         }
     }
 
+    /// Whether the screen shows the pixels as they are.
+    pub fn is_plain(&self) -> bool {
+        self.shifts == [16, 8, 0] && self.across == 4 && self.table.is_none()
+    }
+
     /// Copies opaque pixels. `area` is on the screen and `(x, y)` is where the corner of the source
     /// falls.
     pub fn copy(&mut self, source: &[u32], width: i32, (x, y): (i32, i32), area: &Rect) {
@@ -149,7 +155,7 @@ impl Canvas {
 
     /// Passes an area to the screen.
     fn show(&self, area: &Rect) {
-        let native = self.shifts == [16, 8, 0] && self.across == 4 && self.table.is_none();
+        let native = self.is_plain();
         for row in area.top..area.bottom {
             let from = (row * self.width + area.left) as usize;
             let line = &self.pixels[from..from + area.width() as usize];
@@ -267,7 +273,9 @@ fn serve() {
             window::ring();
         }
         if count > 0 {
-            window::compose(&areas[..count]);
+            if !direct::covers_all() {
+                window::compose(&areas[..count]);
+            }
             // There is no need to compose faster than can be seen.
             scheduler::sleep_ms(10);
             continue;

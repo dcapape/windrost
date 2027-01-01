@@ -5,6 +5,7 @@
 
 use crate::console::Shared;
 use crate::desktop::{self, Canvas, Picture, Pointer};
+use crate::direct;
 use crate::keyboard::Switch;
 use crate::layouts;
 use crate::memory::heap;
@@ -318,6 +319,58 @@ pub fn change_canvas(change: impl FnOnce(&mut Canvas) -> Result) -> Result {
     }
     desktop::damage(desktop.canvas.bounds());
     result
+}
+
+/// Whether an image of that size would fill the screen without any change.
+pub fn is_screen_size(width: u32, height: u32) -> bool {
+    let canvas = &DESKTOP.lock().canvas;
+    canvas.is_plain() && (canvas.width as u32, canvas.height as u32) == (width, height)
+}
+
+/// Whether nothing but what its program draws in that window is seen on the screen. With a process, the
+/// window has to be of it, and its first image counts as drawn.
+pub fn is_alone(handle: u32, process: Option<u64>) -> bool {
+    let mut desktop = DESKTOP.lock();
+    let screen = desktop.canvas.bounds();
+    let Some(window) = desktop.find(handle) else {
+        return false;
+    };
+    let fills = window.parent == 0
+        && window.frame == screen
+        && window.client == screen
+        && window.size == (screen.right, screen.bottom);
+    let is_plain = window.layer.flags == 0
+        && window.margin == 0
+        && window.region.is_none()
+        && window.console.is_none();
+    let is_bare = window.children.iter().all(|&child| {
+        let child = desktop.find(child);
+        child.is_none_or(|child| child.style & style::VISIBLE == 0)
+    });
+    let is_first = desktop.top.iter().find(|&&other| {
+        let is_drawn = |window: &Window| !window.blank || !window.children.is_empty();
+        other == handle
+            || desktop
+                .find(other)
+                .is_some_and(|window| is_drawn(window) && !desktop.visible_area(window).is_empty())
+    }) == Some(&handle);
+    let (x, y) = desktop.pointer;
+    let pointer = desktop.shape.area(x, y).intersect(&screen);
+    let is_alone = process.is_none_or(|process| process == window.process)
+        && desktop.is_visible(window)
+        && desktop.canvas.is_plain()
+        && !desktop.console_on_top
+        && pointer.is_empty()
+        && fills
+        && is_plain
+        && is_bare
+        && is_first;
+    if is_alone && process.is_some() {
+        _ = desktop
+            .window_mut(handle)
+            .map(|window| window.blank = false);
+    }
+    is_alone
 }
 
 /// Tells all the main windows the new size of the screen.
@@ -2036,10 +2089,13 @@ pub fn present(
     pixels: u64,
     (width, height): (u32, u32),
     changed: &Rect,
-    by_itself: bool,
+    (by_itself, is_background): (bool, bool),
 ) -> Result {
     let mut desktop = DESKTOP.lock();
     let window = desktop.owned(thread, handle)?;
+    if !is_background {
+        direct::drawn(handle);
+    }
     let source = Rect::new(0, 0, width as i32, height as i32);
     let changed =
         changed

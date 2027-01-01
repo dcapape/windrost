@@ -23,7 +23,7 @@ use core::ffi::{CStr, c_char, c_int, c_uint, c_ulong, c_void};
 use core::slice;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 
-const VERSION: u64 = 5;
+const VERSION: u64 = 6;
 /// How the folder of its files is called, which is that of Linux.
 const MAKER: &str = "amdgpu";
 const FILE: &str = "amdgpu.elf";
@@ -97,6 +97,7 @@ pub struct Driver {
     pretend: extern "C" fn(c_int) -> c_int,
     sizes: extern "C" fn(*mut [c_uint; 2], c_uint) -> c_uint,
     resize: extern "C" fn(c_uint, c_uint, *mut u64, *mut c_uint) -> c_int,
+    picture: extern "C" fn(*mut c_void, u64, c_uint, c_uint, c_uint) -> c_int,
     stop: extern "C" fn(),
     pub open: extern "C" fn(c_uint) -> c_uint,
     pub close: extern "C" fn(c_uint),
@@ -196,6 +197,27 @@ pub fn resize_screen(width: u32, height: u32) -> Option<Lines> {
         width,
         height,
         pitch: pitch as usize,
+    })
+}
+
+/// Whether the screen is of the driver.
+pub fn has_screen() -> bool {
+    with_screen() != 0 && ready().is_some()
+}
+
+/// The screen shows what there is in one of the objects of the driver, from that place on, until it is told
+/// something else. The object may be forgotten meanwhile. The error is one of Unix, or zero.
+pub fn show_picture(object: usize, from: u64, (width, height): (u32, u32), pitch: u32) -> c_int {
+    const ENXIO: c_int = 6;
+    ready().map_or(ENXIO, |driver| {
+        (driver.picture)(object as *mut c_void, from, width, height, pitch)
+    })
+}
+
+/// The screen shows again what the kernel draws.
+pub fn show_windows() -> c_int {
+    ready().map_or(0, |driver| {
+        (driver.picture)(core::ptr::null_mut(), 0, 0, 0, 0)
     })
 }
 

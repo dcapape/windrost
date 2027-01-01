@@ -5,7 +5,7 @@
 #ifndef MIOS_HOST_H
 #define MIOS_HOST_H
 
-#define HOST_VERSION 5
+#define HOST_VERSION 6
 
 #define HOST_WRITE 1
 #define HOST_NO_CACHE 2
@@ -108,6 +108,11 @@ struct driver {
 	/* Changes the size. Gives where to draw, 32 bits for each pixel with blue first, and the bytes of each
 	   line. What it gave before is no longer there, unless it fails: then nothing changes. */
 	int (*resize)(unsigned int, unsigned int, unsigned long long *, unsigned int *);
+	/* The screen shows what there is in an object that `look` has given: from which byte, the width and the
+	   height, which are those of the screen, and the bytes of each line. The object can be forgotten
+	   meanwhile. It waits until what was seen before no longer is. With a null one, it shows again what the
+	   kernel draws. If it fails, nothing changes. */
+	int (*picture)(void *, unsigned long long, unsigned int, unsigned int, unsigned int);
 	/* Leaves the card at rest, before turning off or restarting. It cannot be used afterwards. */
 	void (*stop)(void);
 

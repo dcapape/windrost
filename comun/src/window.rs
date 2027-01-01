@@ -241,7 +241,7 @@ pub mod operation {
     pub const GET_TEXT: u32 = 5;
     /// `(*Placement)`
     pub const PLACE: u32 = 6;
-    /// `(*Present)`
+    /// `(*Present, whether it may not be of the program, whether it is only the background)`
     pub const PRESENT: u32 = 7;
     /// `(*Rect o cero, borrar)`
     pub const INVALIDATE: u32 = 8;

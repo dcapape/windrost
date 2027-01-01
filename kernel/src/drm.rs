@@ -145,6 +145,10 @@ struct View {
 }
 
 impl Shown for View {
+    fn object(&self) -> Option<usize> {
+        Some(self.object)
+    }
+
     fn touch(&self, address: u64, writing: bool) -> Result<bool, Status> {
         let start = self.start.load(Ordering::Acquire);
         if start == 0 {

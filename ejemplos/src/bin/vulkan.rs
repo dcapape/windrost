@@ -1,5 +1,6 @@
 //! One triangle with Vulkan. With `compare`, it draws it in memory and describes the result, which
-//! must be the same on Windows and on windrost. With nothing, it spins it in a window.
+//! must be the same on Windows and on windrost. With nothing, it spins it in a window,
+//! and with `screen`, for ten seconds on the whole screen.
 //!
 //! The `vulkan-1.dll` of windrost uses lavapipe, the part of Mesa that draws it with the CPU.
 
@@ -65,10 +66,12 @@ unsafe extern "system" {
     ) -> Handle;
     fn DefWindowProcW(window: Handle, message: u32, wparam: usize, lparam: isize) -> isize;
     fn DispatchMessageW(message: *const Message) -> isize;
+    fn GetSystemMetrics(which: i32) -> i32;
     fn LoadCursorW(instance: Handle, name: usize) -> Handle;
     fn PeekMessageW(m: *mut Message, window: Handle, first: u32, last: u32, how: u32) -> i32;
     fn PostQuitMessage(code: i32);
     fn RegisterClassW(class: *const Class) -> u16;
+    fn ShowCursor(shown: i32) -> i32;
     fn TranslateMessage(message: *const Message) -> i32;
 }
 
@@ -651,9 +654,11 @@ unsafe extern "system" fn procedure(window: Handle, message: u32, w: usize, l: i
     unsafe { DefWindowProcW(window, message, w, l) }
 }
 
-unsafe fn create_window(width: i32, height: i32) -> Result<(Handle, Handle)> {
+/// Without a size, it covers the whole screen and has no pointer.
+unsafe fn create_window(size: Option<(i32, i32)>) -> Result<(Handle, Handle)> {
     const OVERLAPPED_WINDOW: u32 = 0x00CF_0000;
     const VISIBLE: u32 = 0x1000_0000;
+    const POPUP: u32 = 0x8000_0000;
     const ARROW: usize = 32512;
     unsafe {
         let own = GetModuleHandleW(ptr::null());
@@ -664,21 +669,30 @@ unsafe fn create_window(width: i32, height: i32) -> Result<(Handle, Handle)> {
             extra: [0; 2],
             instance: own,
             icon: 0,
-            cursor: LoadCursorW(0, ARROW),
+            cursor: size.map_or(0, |_| LoadCursorW(0, ARROW)),
             background: 0,
             menu: ptr::null(),
             name: name.as_ptr(),
         };
         RegisterClassW(&class);
-        let mut area = [0, 0, width, height];
-        AdjustWindowRectEx(&mut area, OVERLAPPED_WINDOW, 0, 0);
+        let (style, place, area) = match size {
+            Some((width, height)) => {
+                let mut area = [0, 0, width, height];
+                AdjustWindowRectEx(&mut area, OVERLAPPED_WINDOW, 0, 0);
+                (OVERLAPPED_WINDOW, 50, area)
+            }
+            None => {
+                ShowCursor(0);
+                (POPUP, 0, [0, 0, GetSystemMetrics(0), GetSystemMetrics(1)])
+            }
+        };
         let window = CreateWindowExW(
             0,
             name.as_ptr(),
             wide("Triángulo con Vulkan").as_ptr(),
-            OVERLAPPED_WINDOW | VISIBLE,
-            50,
-            50,
+            style | VISIBLE,
+            place,
+            place,
             area[2] - area[0],
             area[3] - area[1],
             0,
@@ -702,8 +716,9 @@ struct Chain {
     drawn: Vec<vk::Semaphore>,
 }
 
-/// Draws in the window until it is closed.
-unsafe fn show() -> Result {
+/// Draws in the window until it is closed, or on the whole screen for a few seconds.
+unsafe fn show(covers_all: bool) -> Result {
+    const LONGEST: f32 = 10.0;
     unsafe {
         let entry = entry()?;
         let names = [
@@ -711,7 +726,7 @@ unsafe fn show() -> Result {
             khr::win32_surface::NAME.as_ptr(),
         ];
         let instance = instance(&entry, &names)?;
-        let (own, window) = create_window(400, 300)?;
+        let (own, window) = create_window((!covers_all).then_some((400, 300)))?;
         let info = vk::Win32SurfaceCreateInfoKHR::default()
             .hinstance(own)
             .hwnd(window);
@@ -797,7 +812,8 @@ unsafe fn show() -> Result {
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
             }
-            if CLOSED.load(Relaxed) {
+            let is_over = covers_all && start.elapsed().as_secs_f32() > LONGEST;
+            if is_over || CLOSED.load(Relaxed) {
                 break;
             }
             if RESIZED.swap(false, Relaxed) {
@@ -864,7 +880,8 @@ fn main() -> Result {
     unsafe {
         match std::env::args().nth(1).as_deref() {
             Some("compare") => compare(),
-            _ => show(),
+            Some("screen") => show(true),
+            _ => show(false),
         }
     }
 }

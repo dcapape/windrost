@@ -270,12 +270,17 @@ The card saves power by itself, as in Linux. Before turning off or restarting, o
 left at rest for the next system, and it is waited for five seconds at most.
 
 The window takes each image from the memory that it shares with the card, and from there it goes to the
-kernel and to the screen. Even when the screen is the driver's, an image cannot be shown without copying it.
+kernel and to the screen. When the screen is the driver's and the window covers it whole, as games do, nobody
+copies it: the screen reads it from where it was drawn (`NtShowPicture`, `kernel/src/direct.rs`). As soon as
+something else has to be seen, such as the pointer or another window, or the colors change, it is copied again.
+Whoever goes back to such a window finds what it had before, until its program draws again. If the kernel fails
+meanwhile, what it writes is not seen. `C:\Pruebas\vulkan.exe screen` tries it.
 
 With `radeon=pretend` there is a card made only of memory instead (`amdgpu/pretend.c`). It answers what the
 Radeon of a Ryzen 6000 would, so RADV, DXVK and vkd3d-proton work with it, but it draws nothing: what is
 drawn stays black. With `radeon-screen` it has a screen too (`amdgpu/pretend_screen.c`), which is seen, and
-`cargo xtask test radeon-screen` changes its mode. `prueba=radeon` checks the layer below. `cargo xtask test radeon-layer radeon-programs`
+`cargo xtask test radeon-screen` changes its mode. `cargo xtask test radeon-picture` shows images in it without
+copying them. `prueba=radeon` checks the layer below. `cargo xtask test radeon-layer radeon-programs`
 runs both, and `cargo xtask build --tests` makes `windrost-test-radeon.iso` and `windrost-test-drm.iso`. It also does the sums that
 `amdgpu` does before changing the mode of a screen of a Ryzen 6000 (`amdgpu/pretend_modes.c`).
 

@@ -73,6 +73,10 @@ system_calls! {
     #[unsafe(no_mangle)] NtControlDrm(drm: u64, number: u32, data: *mut u8, size: u32, error: *mut u32)
         = CONTROL_DRM;
     #[unsafe(no_mangle)] NtMapDrm(drm: u64, offset: u64, size: u64, address: *mut u64) = MAP_DRM;
+    // A whole image in that memory, to see it in a window without copying it. If it cannot be, it has to be
+    // drawn. With no address, it only says whether the screen could show one of that size.
+    #[unsafe(no_mangle)] NtShowPicture(window: u64, address: *const u8, pitch: u32, width: u32, height: u32)
+        = SHOW_PICTURE;
     #[unsafe(no_mangle)] NtFlushVirtualMemory(process: u64, base: *mut u64, size: *mut u64, io: *mut IoStatus)
         = FLUSH_VIRTUAL_MEMORY;
     #[unsafe(no_mangle)] NtYieldExecution() = YIELD_EXECUTION;

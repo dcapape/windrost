@@ -176,7 +176,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 196] = [
+const PROGRAMS: [(&str, &str); 197] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -305,6 +305,7 @@ const PROGRAMS: [(&str, &str); 196] = [
     ("vulkan.exe", TESTS),
     ("graphics_card.exe", TESTS),
     ("radeon.exe", TESTS),
+    ("show_picture.exe", TESTS),
     ("opengl.exe", TESTS),
     ("apagado.exe", TESTS),
     ("extras.exe", TESTS),
@@ -665,6 +666,8 @@ const RADEON_LAYER: &str = "radeon-layer";
 const RADEON_PROGRAMS: &str = "radeon-programs";
 /// Changing the mode of the screen of one.
 const RADEON_SCREEN: &str = "radeon-screen";
+/// Showing in it what is drawn, without copying it.
+const RADEON_PICTURE: &str = "radeon-picture";
 const OPENGL: &str = "opengl";
 
 /// Those tests, what has to be heard in each one, and how much it can be off.
@@ -2402,7 +2405,7 @@ const DISPLAY_OUTPUT: &[&str] = &[
     "Apagando.",
 ];
 
-const SCENARIOS: [Scenario; 176] = [
+const SCENARIOS: [Scenario; 177] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -4747,6 +4750,39 @@ const SCENARIOS: [Scenario; 176] = [
         keys: &[],
         expected: &["[ok] pruebas completadas"],
     },
+    // Images of the card that the screen shows by itself. Those of Vulkan are black, because nobody draws.
+    Scenario {
+        name: RADEON_PICTURE,
+        firmware: Firmware::Bios,
+        command_line: r"radeon=pretend radeon-screen run=C:\Pruebas\vulkan.exe screen <nul;C:\Pruebas\show_picture.exe <nul;C:\Windows\System32\shutdown.exe /s /t 0",
+        disk: true,
+        network: false,
+        keys: &[
+            ("photo: first.", "<foto picture-first>"),
+            ("photo: second.", "<foto picture-second>"),
+            ("photo: covered.", "<foto picture-covered>"),
+            ("photo: uncovered.", "<foto picture-uncovered>"),
+            ("photo: drawn.", "<foto picture-drawn>"),
+            ("photo: end.", "<foto picture-end>"),
+        ],
+        expected: &[
+            "en pantalla: 1024x768",
+            "Radeon: una ventana se enseña sin copiarla",
+            "ventana cerrada",
+            "possible: true",
+            "another size: false",
+            "shown: true",
+            "another: true",
+            "covered: false",
+            "uncovered: true",
+            "not of the card: false",
+            "half of it: false",
+            "a smaller window: false",
+            "many: true",
+            "[ok] show_picture",
+            "Apagando.",
+        ],
+    },
     // What the programs see of it, with a card made only of memory.
     Scenario {
         name: RADEON_PROGRAMS,
@@ -6337,7 +6373,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     if scenario.name == RADEON_LAYER {
         build.files.extend(firmware()?);
     }
-    if scenario.name == RADEON_PROGRAMS {
+    if [RADEON_PROGRAMS, RADEON_PICTURE].contains(&scenario.name) {
         build.add_graphics(DIRECT3D)?;
     }
     let plays = [PLAYFORGE, PLAYFORGE_FILE].contains(&scenario.name);
@@ -6362,7 +6398,14 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         });
     }
     let draws_much = draws
-        || [GRAPHICS_CARD, RADEON_LAYER, RADEON_PROGRAMS, RADEON_SCREEN].contains(&scenario.name);
+        || [
+            GRAPHICS_CARD,
+            RADEON_LAYER,
+            RADEON_PROGRAMS,
+            RADEON_SCREEN,
+            RADEON_PICTURE,
+        ]
+        .contains(&scenario.name);
     // The whole disk, or the pretend card, is in memory too.
     let holds_much = plays || [OLD_DISK, MEMORY_DISK, RADEON_LAYER].contains(&scenario.name);
     let memory = match (holds_much, draws_much) {

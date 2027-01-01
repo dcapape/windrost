@@ -149,6 +149,11 @@ pub trait Shown: Send + Sync {
     fn touch(&self, _address: u64, _writing: bool) -> Result<bool, Status> {
         Ok(false)
     }
+
+    /// How the driver of the card calls what is shown, if it is of the card.
+    fn object(&self) -> Option<usize> {
+        None
+    }
 }
 
 /// A piece of a section placed in a process.
@@ -720,6 +725,12 @@ impl AddressSpace {
         }
         self.describe(base, memory::MAPPED, memory::READ_WRITE);
         Ok((base, size))
+    }
+
+    /// What device is shown at an address, and from which one.
+    pub fn device_at(&self, address: u64) -> Option<(u64, Arc<dyn Shown>)> {
+        let (start, region) = self.region(address)?;
+        Some((start, region.device.clone()?))
     }
 
     /// Puts a page of a device where `owner` is shown, if it still is.

@@ -353,7 +353,7 @@ fn send(table: &objects::Table, pending: &Pending) {
                 pending.window,
                 request,
                 by_itself as u64,
-                0,
+                pending.only_background as u64,
                 0,
             )
         };

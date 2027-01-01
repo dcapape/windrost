@@ -127,6 +127,18 @@ diff --git a/src/amd/vulkan/radv_device.c b/src/amd/vulkan/radv_device.c
     return VK_ERROR_INCOMPATIBLE_DRIVER;
  #else
     const struct radv_physical_device *pdev = radv_device_physical(device);
+diff --git a/src/amd/vulkan/radv_device_memory.c b/src/amd/vulkan/radv_device_memory.c
+--- a/src/amd/vulkan/radv_device_memory.c
++++ b/src/amd/vulkan/radv_device_memory.c
+@@ -170,7 +170,7 @@ radv_alloc_memory(struct radv_device *device, const VkMemoryAllocateInfo *pAlloc
+           */
+          if (domain == RADEON_DOMAIN_VRAM)
+             flags |= RADEON_FLAG_GTT_WC;
+-      } else if (!import_info) {
++      } else if (!import_info && !(wsi_info && wsi_info->shown)) {
+          /* neither export nor import */
+          flags |= RADEON_FLAG_NO_INTERPROCESS_SHARING | RADEON_FLAG_PREFER_LOCAL_BO;
+       }
 diff --git a/src/amd/vulkan/radv_instance.c b/src/amd/vulkan/radv_instance.c
 --- a/src/amd/vulkan/radv_instance.c
 +++ b/src/amd/vulkan/radv_instance.c
@@ -466,10 +478,115 @@ diff --git a/src/vulkan/runtime/meson.build b/src/vulkan/runtime/meson.build
  endif
  
  if with_platform_android
+diff --git a/src/vulkan/util/vk_internal_exts.h b/src/vulkan/util/vk_internal_exts.h
+--- a/src/vulkan/util/vk_internal_exts.h
++++ b/src/vulkan/util/vk_internal_exts.h
+@@ -52,6 +52,9 @@ struct wsi_memory_allocate_info {
+      */
+     bool implicit_sync;
+ 
++    /** windrost: the screen may show this memory. */
++    bool shown;
++
+     /**
+      * If set, then the WSI will attach implicit synchronization's fences to
+      * (and reference implicit sync fences from) the dma-buf for this memory, to
+diff --git a/src/vulkan/wsi/wsi_common.c b/src/vulkan/wsi/wsi_common.c
+--- a/src/vulkan/wsi/wsi_common.c
++++ b/src/vulkan/wsi/wsi_common.c
+@@ -3088,6 +3088,15 @@ wsi_select_host_memory_type(const struct wsi_device *wsi,
+    return wsi_select_memory_type(wsi, req_props, 0 /* deny_props */, type_bits);
+ }
+ 
++/* windrost: the screens of AMD do not read memory that the processor has in its caches. */
++static uint32_t
++wsi_select_shown_memory_type(const struct wsi_device *wsi,
++                             uint32_t type_bits)
++{
++   return wsi_select_memory_type(wsi, VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
++                                 VK_MEMORY_PROPERTY_HOST_CACHED_BIT, type_bits);
++}
++
+ VkResult
+ wsi_create_buffer_blit_context(const struct wsi_swapchain *chain,
+                                const struct wsi_image_info *info,
+@@ -3130,6 +3139,7 @@ wsi_create_buffer_blit_context(const struct wsi_swapchain *chain,
+       .implicit_sync = info->image_type == WSI_IMAGE_TYPE_DRM &&
+                        !info->explicit_sync && !chain->dma_buf_semaphore,
+       .dma_buf_sync_file = chain->dma_buf_semaphore,
++      .shown = info->shown,
+    };
+    VkMemoryDedicatedAllocateInfo buf_mem_dedicated_info = {
+       .sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO,
+@@ -3628,11 +3638,13 @@ wsi_configure_cpu_image(const struct wsi_swapchain *chain,
+ 
+    if (chain->blit.type != WSI_SWAPCHAIN_NO_BLIT) {
+       wsi_configure_buffer_image(chain, pCreateInfo,
+-                                 1 /* stride_align */,
+-                                 1 /* size_align */,
++                                 params->shown ? 256 : 1 /* stride_align */,
++                                 params->shown ? 4096 : 1 /* size_align */,
+                                  info);
+ 
+-      info->select_blit_dst_memory_type = wsi_select_host_memory_type;
++      info->shown = params->shown;
++      info->select_blit_dst_memory_type =
++         params->shown ? wsi_select_shown_memory_type : wsi_select_host_memory_type;
+       info->select_image_memory_type = wsi_select_device_memory_type;
+       info->create_mem = wsi_create_cpu_buffer_image_mem;
+    } else {
+diff --git a/src/vulkan/wsi/wsi_common_private.h b/src/vulkan/wsi/wsi_common_private.h
+--- a/src/vulkan/wsi/wsi_common_private.h
++++ b/src/vulkan/wsi/wsi_common_private.h
+@@ -59,6 +59,9 @@ struct wsi_cpu_image_params {
+    struct wsi_base_image_params base;
+ 
+    uint8_t *(*alloc_shm)(struct wsi_image *image, unsigned size);
++
++   /* windrost: the screen may show the images. */
++   bool shown;
+ };
+ 
+ struct wsi_drm_image_params {
+@@ -121,6 +124,9 @@ struct wsi_image_info {
+    /* For buffer blit images, the size of the buffer in bytes */
+    uint64_t linear_size;
+ 
++   /* windrost: the screen may show the buffer. */
++   bool shown;
++
+    wsi_memory_type_select_cb select_image_memory_type;
+    wsi_memory_type_select_cb select_blit_dst_memory_type;
+ 
 diff --git a/src/vulkan/wsi/wsi_common_win32.cpp b/src/vulkan/wsi/wsi_common_win32.cpp
 --- a/src/vulkan/wsi/wsi_common_win32.cpp
 +++ b/src/vulkan/wsi/wsi_common_win32.cpp
-@@ -600,27 +600,6 @@
+@@ -109,9 +109,24 @@ struct wsi_win32_swapchain {
+    VkExtent2D                 extent;
+    HWND wnd;
+    HDC chain_dc;
++   /* windrost: the images are such that the screen can show them, and the one that it may be showing. */
++   bool shown;
++   struct wsi_win32_image     *on_screen;
+    struct wsi_win32_image     images[0];
+ };
+ 
++/* windrost: the screen shows the image itself, without copying it. The kernel only does so when the window
++ * covers the whole screen, and it says so every time. Without an image, it says whether it could be. */
++static bool
++wsi_win32_show_picture(HWND window, const void *picture, uint32_t pitch, VkExtent2D extent)
++{
++   typedef LONG(WINAPI *PFN_SHOW_PICTURE)(HWND, const void *, ULONG, ULONG, ULONG);
++   static PFN_SHOW_PICTURE show = (PFN_SHOW_PICTURE)(void *)
++      GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtShowPicture");
++
++   return show && show(window, picture, pitch, extent.width, extent.height) == 0;
++}
++
+ VKAPI_ATTR VkBool32 VKAPI_CALL
+ wsi_GetPhysicalDeviceWin32PresentationSupportKHR(VkPhysicalDevice physicalDevice,
+                                                  uint32_t queueFamilyIndex)
+@@ -600,27 +615,6 @@ wsi_win32_image_init(VkDevice device_h,
        return VK_SUCCESS;
  
     chain->chain_dc = GetDC(chain->wnd);
@@ -497,19 +614,29 @@ diff --git a/src/vulkan/wsi/wsi_common_win32.cpp b/src/vulkan/wsi/wsi_common_win
  
     return VK_SUCCESS;
  }
-@@ -860,15 +839,18 @@
+@@ -860,18 +854,37 @@ wsi_win32_queue_present(struct wsi_swapchain *drv_chain,
     if (chain->dxgi)
        return wsi_win32_queue_present_dxgi(chain, image, damage);
  
 -   char *ptr = (char *)image->base.cpu_map;
 -   char *dptr = (char *)image->sw.ppvBits;
--
++   if (chain->shown &&
++       wsi_win32_show_picture(chain->wnd, image->base.cpu_map, image->base.row_pitches[0], chain->extent)) {
++      struct wsi_win32_image *before = chain->on_screen;
+ 
 -   for (unsigned h = 0; h < chain->extent.height; h++) {
 -      memcpy(dptr, ptr, chain->extent.width * 4);
 -      dptr += image->sw.bmp_row_pitch;
 -      ptr += image->base.row_pitches[0];
--   }
++      /* Nobody can draw in this one until another one is shown. */
++      chain->on_screen = image;
++      image->state = WSI_IMAGE_QUEUED;
++      if (before != NULL && before != image)
++         wsi_win32_set_image_idle(chain, before);
++      return chain->status;
+    }
 -   if (!StretchBlt(chain->chain_dc, 0, 0, chain->extent.width, chain->extent.height, image->sw.dc, 0, 0, chain->extent.width, chain->extent.height, SRCCOPY))
++
 +   /* windrost: the window takes the image from the memory that it shares with the card, without a bitmap
 +    * in between. */
 +   BITMAPINFO info = { 0 };
@@ -525,3 +652,39 @@ diff --git a/src/vulkan/wsi/wsi_common_win32.cpp b/src/vulkan/wsi/wsi_common_win
        chain->status = VK_ERROR_MEMORY_MAP_FAILED;
  
     wsi_win32_set_image_idle(chain, image);
++   if (chain->on_screen != NULL) {
++      wsi_win32_set_image_idle(chain, chain->on_screen);
++      chain->on_screen = NULL;
++   }
+ 
+    return chain->status;
+ }
+@@ -965,7 +978,11 @@ wsi_win32_surface_create_swapchain(
+ 
+    assert(create_info->sType == VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR);
+ 
+-   const unsigned num_images = create_info->minImageCount;
++   /* windrost: one more, which is the one that is seen. */
++   const bool shown = wsi_device->sw &&
++      vk_format_get_blocksize(create_info->imageFormat) == 4 &&
++      wsi_win32_show_picture(((VkIcdSurfaceWin32 *)icd_surface)->hwnd, NULL, 0, create_info->imageExtent);
++   const unsigned num_images = create_info->minImageCount + shown;
+    struct wsi_win32_swapchain *chain;
+    size_t size = sizeof(*chain) + num_images * sizeof(chain->images[0]);
+ 
+@@ -998,6 +1015,7 @@ wsi_win32_surface_create_swapchain(
+    struct wsi_cpu_image_params cpu_image_params = {
+       { WSI_IMAGE_TYPE_CPU },
+    };
++   cpu_image_params.shown = shown;
+ 
+    bool supports_dxgi = wsi->dxgi.factory &&
+                         wsi->dxgi.dcomp &&
+@@ -1022,6 +1040,7 @@ wsi_win32_surface_create_swapchain(
+    chain->base.queue_present = wsi_win32_queue_present;
+    chain->base.present_mode = wsi_swapchain_get_present_mode(wsi_device, create_info);
+    chain->extent = create_info->imageExtent;
++   chain->shown = shown;
+ 
+    chain->wsi = wsi;
+    chain->status = VK_SUCCESS;

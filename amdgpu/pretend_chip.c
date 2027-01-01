@@ -234,12 +234,26 @@ answer_psp(void)
 	}
 }
 
+/* Whether it may turn off the part that draws, which the driver has to say. */
+static int may_rest;
+
+int
+chip_may_rest(void)
+{
+	return READ_ONCE(may_rest);
+}
+
 static void
 answer_smu(void)
 {
+	/* `PPSMC_MSG_AllowGfxOff` and the opposite one. */
+	enum { ALLOW_REST = 0x19, FORBID_REST };
+
 	if (registers[SMU(90)] != 0 || registers[SMU(66)] == 0)
 		return;
 	count.messages++;
+	if (registers[SMU(66)] == ALLOW_REST || registers[SMU(66)] == FORBID_REST)
+		WRITE_ONCE(may_rest, registers[SMU(66)] == ALLOW_REST);
 	registers[SMU(66)] = 0;
 	wmb();
 	registers[SMU(90)] = 1;

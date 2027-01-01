@@ -12,5 +12,6 @@ void chip_start(unsigned long long at, unsigned long long size, unsigned long lo
 /* Whom it interrupts. */
 void chip_listen(void (*function)(void *), void *argument);
 void chip_describe(void);
+int chip_may_rest(void);
 
 #endif

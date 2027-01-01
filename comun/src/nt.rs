@@ -181,6 +181,7 @@ pub mod syscall {
     pub const OPEN_DRM: u32 = 168;
     pub const CONTROL_DRM: u32 = 169;
     pub const MAP_DRM: u32 = 170;
+    pub const SHOW_PICTURE: u32 = 171;
 
     pub const TOKEN_CONTROL: u32 = 104;
     pub const SECURITY_CONTROL: u32 = 109;

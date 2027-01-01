@@ -11,6 +11,7 @@ mod console;
 mod debug;
 mod desktop;
 mod device;
+mod direct;
 mod display;
 mod driver;
 mod drm;

@@ -27,7 +27,8 @@ use crate::sound::{self, Recording, Stream};
 use crate::trace::system;
 use crate::wait::{self, Event, Mutant, Semaphore, Timer};
 use crate::{
-    debug, desktop, drm, exception, information, power, redirector, scheduler, security, time, wifi,
+    debug, desktop, direct, drm, exception, information, power, redirector, scheduler, security,
+    time, wifi,
 };
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -263,6 +264,7 @@ impl Call<'_> {
             syscall::OPEN_DRM => self.open_drm(),
             syscall::CONTROL_DRM => self.control_drm(),
             syscall::MAP_DRM => self.map_drm(),
+            syscall::SHOW_PICTURE => self.show_picture(),
             syscall::CREATE_SOCKET => self.create_socket(),
             syscall::BIND_SOCKET => self.bind_socket(),
             syscall::CONNECT_SOCKET => self.connect_socket(),
@@ -3606,6 +3608,14 @@ impl Call<'_> {
         self.write(self.arg(3)?, base).inspect_err(|_| {
             let _ = self.process.space.lock().release(base);
         })?;
+        Ok(Status::SUCCESS)
+    }
+
+    // (window, address, pitch, width, height)
+    fn show_picture(&self) -> Result<Status> {
+        let size = (self.arg(3)? as u32, self.arg(4)? as u32);
+        let (window, pitch) = (self.arg(0)? as u32, self.arg(2)? as u32);
+        direct::show(self.thread, window, self.arg(1)?, pitch, size)?;
         Ok(Status::SUCCESS)
     }
 

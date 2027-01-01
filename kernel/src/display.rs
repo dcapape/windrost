@@ -10,7 +10,7 @@ use crate::desktop::Canvas;
 use crate::memory::paging::{self, NO_EXECUTE, WRITE, WRITE_COMBINING};
 use crate::memory::{DISPLAY_BASE, PAGE_SIZE, frames};
 use crate::sync::Mutex;
-use crate::{console, desktop, kept, limine, println, radeon, window};
+use crate::{console, desktop, direct, kept, limine, println, radeon, window};
 use alloc::vec::Vec;
 use comun::nt::Status;
 use comun::window::{DisplayColors, DisplayMode, display};
@@ -289,7 +289,7 @@ impl Display {
             true => radeon::resize_screen(width, height).ok_or(Status::NOT_SUPPORTED),
             false => set_card(width, height),
         };
-        window::change_canvas(|canvas| {
+        let change = |canvas: &mut Canvas| {
             if (width, height) != old {
                 set_lines(&set_card(width, height).or_else(|error| {
                     // It stays as it was.
@@ -299,7 +299,8 @@ impl Display {
             }
             *canvas = Canvas::new(&mode, lines(), canvas);
             Ok(())
-        })?;
+        };
+        direct::without(|| window::change_canvas(change))?;
         self.mode = mode;
         console::fit(mode.width as usize, mode.height as usize);
         window::display_changed(mode.width, mode.height);

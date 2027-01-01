@@ -66,7 +66,7 @@ impl Call<'_> {
                     present.pixels as u64,
                     size,
                     &present.changed,
-                    b as u32 != 0,
+                    (b as u32 != 0, c as u32 != 0),
                 )?;
             }
             INVALIDATE => {

@@ -39,5 +39,6 @@ int pretend_screen(struct drm_device *);
 int screen_start(struct drm_device *);
 unsigned int screen_sizes(unsigned int (*)[2], unsigned int);
 int screen_set(unsigned int, unsigned int, unsigned long long *, unsigned int *);
+int screen_picture(void *, unsigned long long, unsigned int, unsigned int, unsigned int);
 
 #endif

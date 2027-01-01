@@ -13,14 +13,20 @@
 #include <drm/drm_device.h>
 #include <drm/drm_drv.h>
 #include <drm/drm_fourcc.h>
+#include <drm/drm_file.h>
 #include <drm/drm_framebuffer.h>
+#include <drm/drm_gem.h>
 #include <drm/drm_modes.h>
 #include <linux/iosys-map.h>
+
+#include <dev/pci/drm/drm_crtc_internal.h>
 
 static struct drm_client_dev client;
 static const struct drm_client_funcs functions;
 static struct drm_client_buffer *shown;
 static struct iosys_map shown_map;
+/* What a program has drawn, if that is what is seen instead. */
+static struct drm_framebuffer *picture;
 
 /* `amdgpu` would put here the console of OpenBSD. */
 void
@@ -151,6 +157,83 @@ discard(struct drm_client_buffer *buffer)
 {
 	drm_client_buffer_vunmap(buffer);
 	drm_client_buffer_delete(buffer);
+}
+
+/* The screens that are on show it from now on. With `port_enter`. */
+static int
+put(struct drm_framebuffer *fb)
+{
+	struct drm_mode_set *set;
+
+	mutex_lock(&client.modeset_mutex);
+	drm_client_for_each_modeset(set, &client) {
+		if (set->mode != NULL)
+			set->fb = fb;
+	}
+	mutex_unlock(&client.modeset_mutex);
+	/* It waits for the screens to have changed. */
+	return drm_client_modeset_commit_locked(&client);
+}
+
+static struct drm_framebuffer *
+wrap(struct drm_gem_object *object, unsigned long long from, unsigned int width, unsigned int height,
+    unsigned int pitch)
+{
+	struct drm_mode_fb_cmd2 request = {
+		.width = width,
+		.height = height,
+		.pixel_format = DRM_FORMAT_XRGB8888,
+		.pitches = { pitch },
+		.offsets = { from },
+	};
+	struct drm_framebuffer *fb;
+	int error;
+
+	/* The DRM of OpenBSD does not look at whether it is all there. */
+	if (width == 0 || height == 0 || pitch < width * 4ULL || from > UINT_MAX ||
+	    from + (height - 1ULL) * pitch + width * 4ULL > object->size)
+		return ERR_PTR(-EINVAL);
+	error = drm_gem_handle_create(client.file, object, &request.handles[0]);
+	if (error)
+		return ERR_PTR(error);
+	fb = drm_internal_framebuffer_create(client.dev, &request, client.file);
+	drm_gem_handle_delete(client.file, request.handles[0]);
+	return fb;
+}
+
+int
+screen_picture(void *what, unsigned long long from, unsigned int width, unsigned int height,
+    unsigned int pitch)
+{
+	struct drm_framebuffer *fb = NULL, *before = picture;
+	int error = 0;
+
+	if (client.dev == NULL || shown == NULL)
+		return ENXIO;
+	if (!port_enter("picture"))
+		return EBUSY;
+	if (what != NULL) {
+		error = -EINVAL;
+		if (shown->fb->width != width || shown->fb->height != height)
+			goto out;
+		fb = wrap(container_of((struct uvm_object *)what, struct drm_gem_object, uobj), from,
+		    width, height, pitch);
+		if (IS_ERR(fb)) {
+			error = PTR_ERR(fb);
+			goto out;
+		}
+	}
+	error = put(fb != NULL ? fb : shown->fb);
+	if (error) {
+		(void)put(before != NULL ? before : shown->fb);
+		before = fb;
+	} else
+		picture = fb;
+	if (before != NULL)
+		drm_framebuffer_put(before);
+out:
+	port_leave();
+	return -error;
 }
 
 /*

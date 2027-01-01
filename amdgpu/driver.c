@@ -537,6 +537,27 @@ check_copies(struct amdgpu_device *adev)
 	return 0;
 }
 
+/* When there is nothing to draw, the chip is told that it can turn that part off, and before drawing, that it
+ * cannot. */
+static int
+check_rest(struct amdgpu_device *adev)
+{
+	static int never;
+	int i;
+
+	for (i = 0; i < 300 && !chip_may_rest(); i++)
+		tsleep_nsec(&never, PWAIT, "rest", MSEC_TO_NSEC(10));
+	CHECK(chip_may_rest());
+	amdgpu_gfx_off_ctrl(adev, false);
+	CHECK(!chip_may_rest());
+	amdgpu_gfx_off_ctrl(adev, true);
+	for (i = 0; i < 300 && !chip_may_rest(); i++)
+		tsleep_nsec(&never, PWAIT, "rest", MSEC_TO_NSEC(10));
+	CHECK(chip_may_rest());
+	printf("driver: it rests when there is nothing to draw\n");
+	return 0;
+}
+
 static int
 check_work(struct amdgpu_device *adev)
 {
@@ -551,7 +572,8 @@ check_work(struct amdgpu_device *adev)
 	}
 	/* The one that manages the others is not for anybody else. */
 	CHECK(adev->accel_working && ready >= adev->num_rings - 1);
-	return check_copies(adev);
+	CHECK(check_copies(adev) == 0);
+	return check_rest(adev);
 }
 
 /* A wait with a lock taken, which turns interrupts off, in the processor that counts the time of the kernel. */
@@ -676,6 +698,7 @@ __attribute__((used)) const struct driver mios_driver = {
 	.stop = stop,
 	.sizes = screen_sizes,
 	.resize = screen_set,
+	.picture = screen_picture,
 	.open = program_open,
 	.close = program_close,
 	.control = program_control,
