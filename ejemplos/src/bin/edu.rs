@@ -8,13 +8,21 @@ mod driver_question;
 mod edu_device;
 #[path = "../messages.rs"]
 mod messages;
+#[allow(dead_code)]
+#[path = "../../../usuario/mmc/src/devices/online.rs"]
+mod online;
 
 use edu_device::*;
+use inf::catalogue::{self, Entry};
+use online::{Problem, Progress};
 use ordenes::devices::{self, Sheet, Value, key};
 use ordenes::drivers::{self, Available, State};
 use ordenes::line::function;
-use ordenes::registry::{Path as Key, READ, units};
+use ordenes::registry::{Path as Key, READ, SZ, WRITE, text_data, units};
 use ordenes::services::Manager;
+use sha2::{Digest, Sha256};
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
 use std::process::{Command, ExitCode};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
@@ -171,6 +179,121 @@ fn pnputil(arguments: &[&str]) -> (Option<i32>, String) {
     (output.status.code(), text)
 }
 
+/// A catalogue that is in this same program, with a package that is not in this computer.
+fn look_online(id: &str) {
+    const ZIP: &str = r"C:\Pruebas\edu\edu_driver.zip";
+    const HARDWARE: &str = r"PCI\VEN_1234&DEV_11E8";
+    let status = Command::new("tar")
+        .args(["-a", "-c", "-f", ZIP, "-C", FOLDER])
+        .args(["edu_driver.inf", "edu_driver.dll"])
+        .status();
+    check("the package", status.is_ok_and(|one| one.success()), true);
+    let package = fs::read(ZIP).unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let server = format!("http://{}", listener.local_addr().unwrap());
+    let good = Entry {
+        id: HARDWARE.into(),
+        date: "12/31/2026".into(),
+        version: "1.2.3.4".into(),
+        size: package.len() as u64,
+        hash: Sha256::digest(&package).into(),
+        address: format!("{server}/edu.zip"),
+    };
+    let index = |change: &dyn Fn(&mut Entry)| {
+        let mut entry = good.clone();
+        change(&mut entry);
+        catalogue::write(&[entry]).into_bytes()
+    };
+    let pages = [
+        ("/edu.zip", package.clone()),
+        ("/good", index(&|_| {})),
+        (
+            "/another",
+            index(&|one| one.id = r"PCI\VEN_1234&DEV_0001".into()),
+        ),
+        ("/hash", index(&|one| one.hash[31] ^= 1)),
+        ("/short", index(&|one| one.size -= 1)),
+        ("/long", index(&|one| one.size += 1)),
+        ("/missing", index(&|one| one.address += "x")),
+        (
+            "/far",
+            index(&|one| one.address = "http://10.0.2.2/a".into()),
+        ),
+        ("/page", b"<html></html>".to_vec()),
+    ];
+    thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+            let first = lines.next().and_then(Result::ok).unwrap_or_default();
+            for line in lines.map_while(Result::ok) {
+                if line.is_empty() {
+                    break;
+                }
+            }
+            let path = first.split(' ').nth(1).unwrap_or_default();
+            let page = pages.iter().find(|one| one.0 == path);
+            let (status, data) = match page {
+                Some((_, data)) => ("200 OK", &data[..]),
+                None => ("404 Not Found", &b"nothing"[..]),
+            };
+            let length = data.len();
+            _ = write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
+            );
+            _ = stream.write_all(data);
+        }
+    });
+
+    let key = Key::parse(r"HKLM\SOFTWARE\windrost\Drivers").unwrap();
+    let (key, _) = key.create(WRITE).unwrap();
+    let look = |page: &str| {
+        let address = text_data(&format!("{server}{page}"));
+        key.set("Catalog", SZ, &address).unwrap();
+        online::search(id, &Progress::default())
+    };
+    for (page, expected) in [
+        ("/nothing", Problem::Status(404)),
+        ("/page", Problem::NoCatalogue),
+        ("/hash", Problem::Changed),
+        ("/short", Problem::Changed),
+        ("/long", Problem::Changed),
+        ("/missing", Problem::Status(404)),
+        ("/far", Problem::Insecure),
+    ] {
+        check(page, look(page).err(), Some(expected));
+    }
+    check(
+        "/another",
+        look("/another").map(|one| one.is_none()),
+        Ok(true),
+    );
+    let stopped = Progress::default();
+    stopped.stop();
+    let result = online::search(id, &stopped).err();
+    check("stopping it", result, Some(Problem::Cancelled));
+
+    let found = look("/good").expect("it is there").expect("it is good");
+    let folder = found.folder();
+    let inf = folder.join("edu_driver.inf");
+    driver_question::asked();
+    let result = drivers::update_with(0, id, &inf.to_string_lossy());
+    check("installing it from the catalogue", result, Ok(false));
+    check("it has been asked", driver_question::asked(), 1);
+    check_state("it works", 0);
+    drop(found);
+    check("nothing is left", folder.exists(), false);
+    check(
+        "it already has it",
+        look("/good").map(|one| one.is_none()),
+        Ok(true),
+    );
+    _ = key.delete_value("Catalog");
+    check("removing it", drivers::remove("oem0.inf", true), Ok(()));
+    check_state("without a driver again", NO_DRIVER);
+}
+
 fn has_service() -> bool {
     Manager::open(1).unwrap().service(SERVICE, 1).is_ok()
 }
@@ -301,6 +424,7 @@ fn main() -> ExitCode {
     check("its service", has_service(), false);
     let (_, text) = pnputil(&["/enum-drivers"]);
     check("there are none", text.contains("oem0.inf"), false);
+    look_online(&id);
     let (code, _) = pnputil(&["/add-driver", INF, "/install"]);
     check("with the command", code, Some(0));
     check_state("and it stays", 0);

@@ -6,6 +6,7 @@
 
 extern crate alloc;
 
+pub mod catalogue;
 mod read;
 #[cfg(test)]
 mod tests;

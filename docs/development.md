@@ -75,7 +75,7 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | `regedit/` | Registry editor |
 | `permissions/` | `permissions.exe`, the dialog that changes the permissions of one or several files. The page "Seguridad" of the properties, in `shell32/src/security_page.rs`, only shows them and opens it, as an administrator if needed. The dialog is that of `regedit/`, in `rules.rs` |
 | `firewall/` | Rules of the firewall, that of windrost (`mios.rs`) or that of Windows (`windows.rs`). It shares `native.rs` and `form.rs` with `regedit/` |
-| `mmc/` | `mmc.exe`, the windows that `services.msc`, `taskschd.msc` and `devmgmt.msc` open. It shares files with `regedit/` and `firewall/`. The Device Manager is in `src/devices/`, and only uses functions that Windows also has |
+| `mmc/` | `mmc.exe`, the windows that `services.msc`, `taskschd.msc` and `devmgmt.msc` open. It shares files with `regedit/` and `firewall/`. The Device Manager is in `src/devices/`, and only uses functions that Windows also has. `online.rs` looks for drivers on the Internet, in an index that `inf/src/catalogue.rs` reads and `cargo xtask drivers` makes |
 | `services/` | `services.exe`, the service manager, the task scheduler and the event log. It also locks the session (`session.rs`) and has the drivers loaded (`drivers.rs`). What the programs ask it is in `usuario/kernel32/src/services.rs`, and what is said between them, in `comun/src/service.rs` |
 | `taskschd/`, `mstask/` | The objects with which programs make tasks, those of now and those of before Windows Vista |
 | `wevtapi/` | The event log, for the programs |

@@ -828,6 +828,13 @@ with the real ones, on Linux and with Wine, and tested in windrost.
     from the store.
   - Drivers of printers and those without a device (`root\...`) are added to the store but not
     installed.
+  - In the Device Manager, *Search automatically for drivers* also looks on the Internet: in a catalogue of drivers
+    of windrost, not in Windows Update. Nothing is downloaded on its own when a device is plugged in.
+    - **That catalogue is not published yet.** Until it is, the window says that the server answers with error 404 and
+      only looks in the computer. `Catalog`, in `HKLM\SOFTWARE\windrost\Drivers`, can have the address of another one.
+    - The list of drivers is downloaded whole and looked at here, so the server is not told what the computer has.
+    - It only downloads with HTTPS, and a package whose SHA-256 is not that of the list is not opened. Its signature is
+      then checked like that of any other.
   - `SetupDiBuildDriverInfoList` lists the drivers that are good for a device, from the store or from one `.inf`. It does not
     list all those of a class (`SPDIT_CLASSDRIVER`) nor those of a folder, so a device cannot be given a driver that does
     not know it.

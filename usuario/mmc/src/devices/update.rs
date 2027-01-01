@@ -1,7 +1,8 @@
-//! The assistant that gives a driver to a device: the best one of those that the computer has, one
-//! chosen among them, or that of a folder. Windows has its own one, `DiShowUpdateDevice`.
+//! The assistant that gives a driver to a device: the best one of the Internet and of those that the
+//! computer has, one chosen among the latter, or that of a folder. Windows has its own one, `DiShowUpdateDevice`.
 
 use super::model::{self, Device};
+use super::online::{self, Package, Problem, Progress};
 use super::window::{Outcome, tell_restart, why};
 use super::words;
 use crate::form::*;
@@ -13,6 +14,9 @@ use std::cell::{Cell, RefCell};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::ptr::null;
+use std::sync::Arc;
+use std::sync::mpsc::{TryRecvError, channel};
+use std::thread;
 
 const SEARCH: u16 = 100;
 const BROWSE: u16 = 101;
@@ -22,6 +26,7 @@ const DEEP: u16 = 104;
 const PICK: u16 = 105;
 const DRIVERS: u16 = 106;
 const SIGNED: u16 = 107;
+const STATE: u16 = 108;
 
 /// `BROWSEINFOW`.
 #[repr(C)]
@@ -146,8 +151,8 @@ fn choose_way(owner: Window, name: &str) -> Option<Way> {
         ),
         label(
             either!(
-                "Elige el mejor de los que ya se han añadido a este equipo.",
-                "Chooses the best one of those already added to this computer."
+                "Busca el mejor en Internet y entre los que ya tiene este equipo.",
+                "Looks for the best one on the Internet and among those of this computer."
             ),
             [20, 65, 228, 10],
         ),
@@ -339,9 +344,136 @@ fn pick(owner: Window, device: &Device) -> Option<Result<bool, u32>> {
     Some(available.install(owner.0, at))
 }
 
+/// Looks on the Internet, showing how it goes. `None` if it is canceled.
+fn look_online(owner: Window, device: &Device) -> Option<Result<Option<Package>, Problem>> {
+    const PERIOD: u32 = 100;
+    let progress = Arc::new(Progress::default());
+    let (sender, receiver) = channel();
+    let (id, own) = (device.id.clone(), progress.clone());
+    // If it is canceled, it ends on its own, and lets go of what it had downloaded.
+    thread::spawn(move || _ = sender.send(online::search(&id, &own)));
+    let items = [
+        label(&device.name, [12, 10, 236, 10]),
+        item(
+            STATIC,
+            0,
+            STATE,
+            either!(
+                "Buscando controladores en Internet…",
+                "Searching for drivers on the Internet…"
+            ),
+            [12, 26, 236, 10],
+        ),
+        button_of_cancel([194, 46, 54, 15]),
+    ];
+    let begin = |dialog: Window| {
+        // SAFETY: it has no requirements.
+        unsafe { SetTimer(dialog.0, 1, PERIOD, 0) };
+    };
+    let (mut found, mut shown) = (None, None);
+    let mut act = |dialog: Window, id: u16| {
+        if id != TICK {
+            return None;
+        }
+        match receiver.try_recv() {
+            Ok(result) => found = Some(result),
+            Err(TryRecvError::Empty) => {
+                let percent = progress.percent();
+                if percent != shown
+                    && let Some(percent) = percent
+                {
+                    dialog.item(STATE).set_text(&either!(
+                        format!("Descargando el controlador: {percent} %"),
+                        format!("Downloading the driver: {percent}%")
+                    ));
+                }
+                shown = percent;
+                return None;
+            }
+            Err(TryRecvError::Disconnected) => found = Some(Err(Problem::Damaged)),
+        }
+        Some(1)
+    };
+    let title = either!("Actualizar controladores", "Update Drivers");
+    open(owner, title, [260, 69], &items, &begin, &mut act);
+    if found.is_none() {
+        progress.stop();
+    }
+    found
+}
+
+fn why_not(problem: Problem) -> String {
+    let text = match problem {
+        Problem::Connection(code) => {
+            return either!(
+                format!("no hay conexión con el servidor (error {code})."),
+                format!("the server cannot be reached (error {code}).")
+            );
+        }
+        Problem::Status(code) => {
+            return either!(
+                format!("el servidor responde con el error {code}."),
+                format!("the server answers with error {code}.")
+            );
+        }
+        Problem::Disk(code) => {
+            return either!(
+                format!("no se puede guardar en el disco (error {code})."),
+                format!("it cannot be saved to the disk (error {code}).")
+            );
+        }
+        Problem::Cancelled => either!("se ha cancelado.", "it has been canceled."),
+        Problem::NoCatalogue => either!(
+            "lo que hay en su dirección no es un catálogo de controladores.",
+            "what is at its address is not a catalog of drivers."
+        ),
+        Problem::Insecure => either!(
+            "la dirección de la descarga no es segura.",
+            "the address of the download is not secure."
+        ),
+        Problem::Changed => either!(
+            "lo que se ha descargado no es lo que dice el catálogo, y no se ha instalado.",
+            "what has been downloaded is not what the catalog says, and it has not been installed."
+        ),
+        Problem::Damaged => either!("el paquete está dañado.", "the package is damaged."),
+    };
+    text.into()
+}
+
+/// The best one of the Internet and of this computer, and why the Internet could not be looked at.
+fn search(owner: Window, device: &Device) -> Option<(Result<bool, u32>, Option<Problem>)> {
+    let own = || drivers::update(owner.0, &device.id);
+    let package = match look_online(owner, device)? {
+        Ok(Some(package)) => package,
+        Ok(None) => return Some((own(), None)),
+        Err(problem) => return Some((own(), Some(problem))),
+    };
+    let result = match install_from(owner, device, &package.folder(), true) {
+        Err(drivers::CANCELLED) => Err(drivers::CANCELLED),
+        // This computer may have a better one.
+        result => match own() {
+            Ok(needs_restart) => Ok(needs_restart || result == Ok(true)),
+            Err(_) if result.is_ok() => result,
+            Err(code @ (drivers::ALREADY_BEST | drivers::NO_DRIVER)) => match result {
+                Err(drivers::NO_DRIVER) => Err(code),
+                result => result,
+            },
+            Err(code) => Err(code),
+        },
+    };
+    Some((result, None))
+}
+
 pub fn ask(owner: Window, device: &Device) -> Outcome {
+    let mut problem = None;
     let result = match choose_way(owner, &device.name) {
-        Some(Way::Search) => drivers::update(owner.0, &device.id),
+        Some(Way::Search) => match search(owner, device) {
+            Some((result, found)) => {
+                problem = found;
+                result
+            }
+            None => return Outcome::Nothing,
+        },
         Some(Way::Browse) => match ask_folder(owner) {
             Some((folder, is_deep)) => install_from(owner, device, &folder, is_deep),
             None => return Outcome::Nothing,
@@ -352,7 +484,17 @@ pub fn ask(owner: Window, device: &Device) -> Outcome {
         },
         None => return Outcome::Nothing,
     };
-    let say = |text: &str| owner.inform(&format!("{}\r\n\r\n{text}", device.name));
+    let say = |text: &str| {
+        let text = format!("{}\r\n\r\n{text}", device.name);
+        let Some(problem) = problem else {
+            return owner.inform(&text);
+        };
+        let reason = why_not(problem);
+        owner.error(&either!(
+            format!("{text}\r\n\r\nSolo se ha buscado en este equipo. En Internet no se ha podido: {reason}"),
+            format!("{text}\r\n\r\nOnly this computer has been searched. The Internet could not be: {reason}")
+        ));
+    };
     match result {
         Ok(needs_restart) => {
             let now = model::list(false)

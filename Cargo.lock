@@ -985,9 +985,11 @@ version = "0.1.0"
 dependencies = [
  "ash",
  "cab",
+ "inf",
  "msi",
  "ordenes",
  "schannel",
+ "sha2 0.11.3",
  "tokio",
  "windows",
  "windows-core",
@@ -1937,7 +1939,9 @@ name = "mmc"
 version = "0.1.0"
 dependencies = [
  "comun",
+ "inf",
  "ordenes",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -4529,6 +4533,7 @@ dependencies = [
  "bluetooth",
  "comun",
  "firmware",
+ "inf",
  "miniz_oxide",
  "wifi",
  "wifi-keys",

@@ -1947,12 +1947,26 @@ fn check_hash(path: &Path, list: &str, name: &str) -> Result {
     Ok(())
 }
 
-fn hash(path: &Path) -> Result<String> {
+pub fn hash(path: &Path) -> Result<String> {
     let mut command = Command::new("certutil");
     let text = output(command.arg("-hashfile").arg(path).arg("SHA256"))?;
     let is_hash = |line: &&str| line.len() == 64 && line.bytes().all(|b| b.is_ascii_hexdigit());
     let found = text.lines().map(str::trim).find(is_hash);
     Ok(found.ok_or("certutil gives no SHA-256")?.to_lowercase())
+}
+
+/// Windows' `tar` also works with ZIPs; Git's does not.
+fn tar() -> Command {
+    let system = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    Command::new(Path::new(&system).join(r"System32\tar.exe"))
+}
+
+/// Puts in a ZIP what a folder has inside.
+pub fn pack(folder: &Path, archive: &Path) -> Result {
+    let mut command = tar();
+    command.args(["-a", "-c", "-f"]).arg(archive);
+    command.arg("-C").arg(folder).arg(".");
+    output(&mut command).map(drop)
 }
 
 fn extract(archive: &Path, folder: &Path) -> Result {
@@ -1961,9 +1975,7 @@ fn extract(archive: &Path, folder: &Path) -> Result {
 
 /// Extracts from an archive only what is asked for, or everything if nothing is.
 fn extract_only(archive: &Path, folder: &Path, files: &[&str]) -> Result {
-    // Windows' `tar` also opens ZIPs; Git's does not.
-    let system = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-    let mut command = Command::new(Path::new(&system).join(r"System32\tar.exe"));
+    let mut command = tar();
     command
         .arg("-xf")
         .arg(archive)

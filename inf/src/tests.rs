@@ -195,3 +195,49 @@ fn winusb() {
     );
     assert_eq!(names("Other.Services"), []);
 }
+
+#[test]
+fn a_catalogue() {
+    use crate::catalogue::{best, entries_of, read, write};
+    let inf = Inf::read(
+        include_bytes!("../../ejemplos/edu_driver/edu_driver.inf"),
+        0x409,
+    );
+    let own = entries_of(
+        &inf,
+        SYSTEM,
+        1234,
+        [0xA5; 32],
+        "https://example.com/edu.zip",
+    );
+    assert!(own.iter().any(|one| one.id == r"PCI\VEN_1234&DEV_11E8"));
+    assert_eq!(own[0].version, "1.2.3.4");
+    assert_eq!(read(&write(&own)).as_ref(), Some(&own));
+
+    let mut all = own.clone();
+    for (id, date, version) in [
+        (r"pci\ven_1234&dev_11e8", "01/01/2027", "1.0"),
+        (r"PCI\VEN_1234&DEV_11E8", "01/01/2027", "1.0.0.10"),
+        (r"PCI\VEN_1234&DEV_11E8", "12/31/2026", "9.0"),
+        (r"PCI\VEN_1234&CC_00FF", "01/01/2028", "3.0"),
+    ] {
+        let mut one = own[0].clone();
+        (one.id, one.date, one.version) = (id.into(), date.into(), version.into());
+        all.push(one);
+    }
+    let ids = [
+        r"PCI\VEN_1234&DEV_11E8&REV_10",
+        r"PCI\VEN_1234&DEV_11E8",
+        r"PCI\VEN_1234&CC_00FF",
+    ];
+    let ids = ids.map(String::from);
+    let version = |ids: &[String]| best(&all, ids).map(|one| one.version.as_str());
+    assert_eq!(version(&ids), Some("1.0.0.10"));
+    assert_eq!(version(&ids[2..]), Some("3.0"));
+    assert_eq!(version(&ids[..1]), None);
+
+    assert_eq!(read("<html>Not found</html>"), None);
+    assert_eq!(read("windrost-drivers 2\n"), None);
+    let strange = "windrost-drivers 1\r\n# nothing\r\nPCI\\X | 1 | 2 | 3 | zz | https://a\r\n\r\n";
+    assert_eq!(read(strange), Some(Vec::new()));
+}

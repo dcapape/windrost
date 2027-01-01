@@ -56,7 +56,7 @@ UEFI and is developed and tested on VirtualBox.
   problems that it has, like the one of Windows. The programs also find it, with `setupapi` and `cfgmgr32`.
 - **Shared folders.** `net use` and `net share` use the folders of other computers and share yours, with
   SMB 2 and 3.
-- **Windows drivers, some of them.** The kernel loads `.sys` files as services, and those of PCI devices, with
+- **Windows drivers, some of them.** The kernel loads `.sys` files as services, and those of PCI and USB devices, with
   their `.inf`, from the Device Manager or `pnputil`. They can be made with WDM or with KMDF. Many of those of
   manufacturers still do not work.
 - **User Account Control and a firewall.** Programs cannot change the system without asking you first, in a

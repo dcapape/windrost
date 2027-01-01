@@ -8,6 +8,7 @@ mod benchmark;
 mod clipboard;
 mod components;
 mod disk;
+mod drivers;
 mod folder;
 mod foreign;
 // The same conversion the manager does.
@@ -892,6 +893,9 @@ Usage: cargo xtask <command>
                 tries a real USB adapter of this computer, such as 0489:e0d8, in a
                 temporary machine. Meanwhile, Windows does not have it
   test [name]   runs the tests in temporary virtual machines
+  drivers <folder> <https://address>
+                prepares in target/drivers a catalogue of drivers, to publish it at that
+                address: each one in a folder, with its license
   disk <file.vhd>
                 makes a disk for a machine made by hand: windrost does not format any other
   measure [times] measures how fast windrost runs in a temporary machine
@@ -943,6 +947,7 @@ fn main() -> ExitCode {
         ["try", folder, command, ref steps @ ..] => folder::run(folder, command, steps),
         ["adapter", device] => adapter::run(device),
         ["apps", ref names @ ..] => apps::run(names),
+        ["drivers", folder, address] => drivers::run(Path::new(folder), address),
         ["disk", path] => new_disk(Path::new(path)),
         ["measure", ref arguments @ ..] => benchmark::run(arguments),
         ["components", ref arguments @ ..] => components::run(arguments),

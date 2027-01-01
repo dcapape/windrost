@@ -3,6 +3,7 @@
 mod events;
 mod icons;
 mod model;
+mod online;
 mod properties;
 mod tree;
 mod uninstall;

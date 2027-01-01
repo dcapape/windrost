@@ -1,0 +1,119 @@
+//! `cargo xtask drivers`: prepares a catalogue of drivers to publish it, for example in the *releases* of a
+//! repository of GitHub. The Device Manager looks for drivers in its `index.txt`.
+//!
+//! Each driver is in a folder of its own, with its `.inf` and the license that allows it to be given to
+//! others. Those whose license does not are only in `links.txt`, whose lines are like those of the index, with
+//! the address of their maker.
+
+use crate::components::{hash, pack};
+use crate::{Result, read, root};
+use comun::nt::WINDOWS_VERSION;
+use inf::catalogue::{self, Entry};
+use inf::{Inf, System};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const ENGLISH: u16 = 0x409;
+
+/// All the files that it has inside.
+fn files(folder: &Path) -> Result<Vec<PathBuf>> {
+    let mut all = Vec::new();
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        match entry.file_type()?.is_dir() {
+            true => all.extend(files(&entry.path())?),
+            false => all.push(entry.path()),
+        }
+    }
+    all.sort();
+    Ok(all)
+}
+
+fn is_license(path: &Path) -> bool {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let name = name.to_ascii_lowercase();
+    ["license", "licence", "licencia", "copying", "eula"]
+        .iter()
+        .any(|start| name.starts_with(start))
+}
+
+fn add(folder: &Path, name: &str, target: &Path, address: &str) -> Result<Vec<Entry>> {
+    let is_good = |byte: u8| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte);
+    if !name.bytes().all(is_good) {
+        return Err(
+            format!("the folder «{name}» can only have letters, numbers, - _ and .").into(),
+        );
+    }
+    let all = files(folder)?;
+    if !all.iter().any(|path| is_license(path)) {
+        return Err(format!(
+            "«{name}» has no license. If it cannot be given to others, it goes in links.txt"
+        )
+        .into());
+    }
+    let package = target.join(format!("{name}.zip"));
+    pack(folder, &package)?;
+    let size = fs::metadata(&package)?.len();
+    let hash = catalogue::read_hash(&hash(&package)?).ok_or("it is not a SHA-256")?;
+    let [major, minor, build] = WINDOWS_VERSION;
+    let system = System {
+        major,
+        minor,
+        build,
+    };
+    let is_inf = |path: &&PathBuf| {
+        let extension = path.extension();
+        extension.is_some_and(|one| one.eq_ignore_ascii_case("inf"))
+    };
+    let address = format!("{}/{name}.zip", address.trim_end_matches('/'));
+    let mut entries = Vec::new();
+    for path in all.iter().filter(is_inf) {
+        let inf = Inf::read(&read(path)?, ENGLISH);
+        entries.extend(catalogue::entries_of(&inf, system, size, hash, &address));
+    }
+    match entries.is_empty() {
+        true => Err(format!("«{name}» is not for any device of this kind of computer").into()),
+        false => Ok(entries),
+    }
+}
+
+/// `address`: where the packages are going to be.
+pub fn run(folder: &Path, address: &str) -> Result {
+    if !address.starts_with("https://") {
+        return Err("the address has to start with https://".into());
+    }
+    let target = root().join("target/drivers");
+    fs::create_dir_all(&target)?;
+    // Another time there may have been others.
+    for path in files(&target)? {
+        fs::remove_file(path)?;
+    }
+    let mut all = Vec::new();
+    let mut inside: Vec<_> = fs::read_dir(folder)?.collect::<std::io::Result<_>>()?;
+    inside.sort_by_key(|entry| entry.file_name());
+    for entry in inside {
+        let name = entry.file_name();
+        let name = name.to_str().ok_or("a name is not Unicode")?;
+        // `.git` and the like.
+        if entry.file_type()?.is_dir() && !name.starts_with('.') {
+            let entries = add(&entry.path(), name, &target, address)?;
+            println!("{name}: {} devices", entries.len());
+            all.extend(entries);
+        }
+    }
+    let links = folder.join("links.txt");
+    if links.exists() {
+        let text = fs::read_to_string(links)?;
+        let wanted = text.lines().map(str::trim);
+        let wanted = wanted.filter(|line| !line.is_empty() && !line.starts_with('#'));
+        for line in wanted {
+            let one = catalogue::read(&(catalogue::write(&[]) + line));
+            let one = one.and_then(|mut one| one.pop());
+            let one = one.filter(|one| one.address.starts_with("https://"));
+            all.push(one.ok_or_else(|| format!("links.txt: this is not understood: {line}"))?);
+        }
+    }
+    fs::write(target.join("index.txt"), catalogue::write(&all))?;
+    println!("{}", target.display());
+    Ok(())
+}
