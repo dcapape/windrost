@@ -325,7 +325,7 @@ static int
 check_time(void)
 {
 	struct job job;
-	u64 before;
+	unsigned long before;
 	int i;
 
 	init_completion(&job.done);
@@ -340,18 +340,19 @@ check_time(void)
 	CHECK(wait_for_completion_timeout(&job.done, HZ) != 0);
 	CHECK(atomic_read(&job.count) == 100);
 
-	before = ktime_get_ns();
+	/* In ticks, as it is asked for: a virtual machine may give several late ones together. */
+	before = jiffies;
 	reinit_completion(&job.done);
 	schedule_delayed_work(&job.later, msecs_to_jiffies(50));
 	CHECK(wait_for_completion_timeout(&job.done, HZ) != 0);
-	CHECK(ktime_get_ns() - before >= 40 * NSEC_PER_MSEC);
+	CHECK(jiffies - before >= msecs_to_jiffies(40));
 
 	/* And one that nobody finishes. */
 	reinit_completion(&job.done);
-	before = ktime_get_ns();
+	before = jiffies;
 	CHECK(wait_for_completion_timeout(&job.done, msecs_to_jiffies(30)) == 0);
-	before = ktime_get_ns() - before;
-	CHECK(before >= 20 * NSEC_PER_MSEC && before < 2 * NSEC_PER_SEC);
+	before = jiffies - before;
+	CHECK(before >= msecs_to_jiffies(20) && before < 2 * HZ);
 
 	schedule_delayed_work(&job.later, HZ * 60);
 	CHECK(cancel_delayed_work_sync(&job.later));

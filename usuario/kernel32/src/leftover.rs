@@ -1,7 +1,6 @@
 //! What was left to answer from `kernel32` and `psapi`: versions in single-byte letters,
 //! notifications of things that do not change and parts of Windows that windrost does not have.
 
-use crate::exception::{DecodePointer, EncodePointer};
 use crate::locale::Language;
 use crate::misc::{
     _lread, _lwrite, CreateBoundaryDescriptorW, CreatePrivateNamespaceW, OpenPrivateNamespaceW,
@@ -12,9 +11,10 @@ use crate::pool::{DeleteTimerQueueTimer, Group, Work};
 use crate::sync::{CreateMutexExW, CreateSemaphoreExW, Security};
 use crate::text::{copy_text, pointer, to_wide, wide};
 use crate::volume::*;
-use crate::{Bool, FALSE, INVALID_HANDLE, SetLastError, TRUE, error, fail};
+use crate::{Bool, FALSE, INVALID_HANDLE, SetLastError, TRUE, check, error, fail};
 use alloc::string::String;
 use alloc::vec::Vec;
+use comun::nt::{Status, UnicodeString};
 use core::ptr;
 
 /// What always answers the same, with the error recorded.
@@ -34,16 +34,16 @@ const INVALID_FUNCTION: u32 = 1;
 const NO_PRIVILEGE: u32 = 1314;
 
 absent! {
-    // There is no transaction manager (`CreateTransaction`), so none is valid.
-    error::INVALID_HANDLE => u64 = INVALID_HANDLE; {
+    // The disk has no transactions, as in any volume that is not NTFS.
+    error::NOT_SUPPORTED => u64 = INVALID_HANDLE; {
         CreateFileTransactedA CreateFileTransactedW FindFirstFileTransactedA
         FindFirstFileTransactedW FindFirstFileNameTransactedW FindFirstStreamTransactedW
     }
-    error::INVALID_HANDLE => u32 = u32::MAX; {
+    error::NOT_SUPPORTED => u32 = u32::MAX; {
          GetCompressedFileSizeTransactedA
         GetCompressedFileSizeTransactedW
     }
-    error::INVALID_HANDLE => Bool = FALSE; {
+    error::NOT_SUPPORTED => Bool = FALSE; {
         CopyFileTransactedA CopyFileTransactedW CreateDirectoryTransactedA
         CreateDirectoryTransactedW CreateHardLinkTransactedA CreateHardLinkTransactedW
         CreateSymbolicLinkTransactedA CreateSymbolicLinkTransactedW DeleteFileTransactedA
@@ -58,7 +58,7 @@ absent! {
         FindFirstVolumeMountPointA FindFirstVolumeMountPointW
     }
     error::NOT_SUPPORTED => Bool = FALSE; {
-        SetVolumeMountPointA DeleteVolumeMountPointA SetVolumeLabelA SetFileShortNameA
+        SetVolumeMountPointA DeleteVolumeMountPointA SetFileShortNameA
         AddConsoleAliasA
         // Threads scheduled by the program (UMS), which are no longer in Windows 11 either.
         CreateUmsCompletionList CreateUmsThreadContext DeleteUmsCompletionList
@@ -71,33 +71,24 @@ absent! {
         // Enclaves, failing memory and disk reservations.
         InitializeEnclave LoadEnclaveData
         GetMemoryErrorHandlingCapabilities UnregisterBadMemoryNotification
-        AddSecureMemoryCacheCallback RemoveSecureMemoryCacheCallback
         SetFileBandwidthReservation GetFileBandwidthReservation SetFileIoOverlappedRange
         SetIoRateControlInformationJobObject ReplacePartitionUnit CreateJobSet
-        AllocateUserPhysicalPagesNuma MapUserPhysicalPagesScatter
         // The configuration of a serial port is changed with `SetCommState`.
         CommConfigDialogA CommConfigDialogW GetDefaultCommConfigA GetDefaultCommConfigW
         SetDefaultCommConfigA SetDefaultCommConfigW
-        AddResourceAttributeAce AddScopedPolicyIDAce GetAppContainerAce
+        AddResourceAttributeAce AddScopedPolicyIDAce
         SetProtectedPolicy QueryProtectedPolicy InstallELAMCertificateInfo
         SetProcessDynamicEHContinuationTargets SetProcessDynamicEnforcedCetCompatibleRanges
     }
     error::NOT_SUPPORTED => u64 = 0; {
         CreateEnclave GetCurrentUmsThread GetNextUmsListItem RegisterBadMemoryNotification
-        QueryIoRateControlInformationJobObject CreateMailslotA
+        QueryIoRateControlInformationJobObject
 
     }
     // The program cannot change the machine.
     NO_PRIVILEGE => Bool = FALSE; {
-        SetFileValidData SetSystemTimeAdjustment SetSystemPowerState SetComputerNameA
+        SetFileValidData SetSystemPowerState SetComputerNameA
         SetComputerNameW SetComputerNameExA SetComputerNameEx2W
-    }
-    INVALID_FUNCTION => u32 = 0; {
-        GetFirmwareEnvironmentVariableA GetFirmwareEnvironmentVariableW
-        GetFirmwareEnvironmentVariableExA GetFirmwareEnvironmentVariableExW
-        SetFirmwareEnvironmentVariableA SetFirmwareEnvironmentVariableW
-        SetFirmwareEnvironmentVariableExA SetFirmwareEnvironmentVariableExW
-
     }
     error::INVALID_PARAMETER => Bool = FALSE; {
         // The segment tables, which only 32-bit programs have.
@@ -285,11 +276,9 @@ wrappers! {
         (buffer: *mut u8, flags: u32, target: *mut *mut comun::nt::Context, size: *mut u32,
          _compact: u64),
         (buffer, flags, target, size) -> Bool;
-    QueueUserAPC2 = apc, (routine: u64, thread: u64, data: u64, _flags: u32),
-        (routine, thread, data) -> Bool;
+    QueueUserAPC2 = apc, (routine: u64, thread: u64, data: u64, flags: u32),
+        (routine, thread, data, flags) -> Bool;
     // Here there is no system-wide key.
-    EncodeSystemPointer = EncodePointer, (pointer: u64), (pointer) -> u64;
-    DecodeSystemPointer = DecodePointer, (pointer: u64), (pointer) -> u64;
     ReadDirectoryChangesExW = directory_changes,
         (folder: u64, target: u64, size: u32, inside: Bool, filter: u32, returned: *mut u32,
          overlapped: u64, routine: u64, class: u32),
@@ -298,8 +287,24 @@ wrappers! {
 
 const WIN_INI: &[u8] = b"win.ini\0";
 
-fn apc(routine: u64, thread: u64, data: u64) -> Bool {
-    (crate::overlapped::QueueUserAPC(routine, thread, data) != 0) as Bool
+fn apc(routine: u64, thread: u64, data: u64, flags: u32) -> Bool {
+    if flags == 0 {
+        return (crate::overlapped::QueueUserAPC(routine, thread, data) != 0) as Bool;
+    }
+    #[link(name = "ntdll", kind = "raw-dylib")]
+    unsafe extern "system" {
+        fn NtQueueApcThreadEx2(
+            thread: u64,
+            reserve: u64,
+            flags: u32,
+            routine: u64,
+            a: u64,
+            b: u64,
+            c: u64,
+        ) -> Status;
+    }
+    // SAFETY: the program chooses the function.
+    check(unsafe { NtQueueApcThreadEx2(thread, 0, flags, routine, data, 0, 0) })
 }
 
 /// The long list, with dates and sizes, is not here.
@@ -1087,15 +1092,184 @@ pub unsafe extern "system" fn SetEnvironmentStringsA(new: *const u8) -> Bool {
 
 // --- The machine ---
 
-/// `FirmwareTypeUnknown`: the kernel does not tell.
+#[link(name = "ntdll")]
+unsafe extern "system" {
+    fn MiosHasEfi() -> u32;
+    fn NtQuerySystemEnvironmentValueEx(
+        name: *const UnicodeString,
+        owner: *const Guid,
+        value: *mut u8,
+        length: *mut u32,
+        attributes: *mut u32,
+    ) -> Status;
+    fn NtSetSystemEnvironmentValueEx(
+        name: *const UnicodeString,
+        owner: *const Guid,
+        value: *const u8,
+        length: u32,
+        attributes: u32,
+    ) -> Status;
+}
+
+type Guid = [u8; 16];
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetFirmwareType(target: *mut u32) -> Bool {
+    const BIOS: u32 = 1;
+    const UEFI: u32 = 2;
     if target.is_null() {
         return fail(error::INVALID_PARAMETER);
     }
     // SAFETY: the caller guarantees it.
-    unsafe { *target = 0 };
+    unsafe {
+        *target = match MiosHasEfi() {
+            0 => BIOS,
+            _ => UEFI,
+        };
+    }
     TRUE
+}
+
+/// The owner of a variable, written between braces.
+fn owner_of(text: &[u16]) -> Option<Guid> {
+    let text = String::from_utf16(text).ok()?;
+    let inner = text.strip_prefix('{')?.strip_suffix('}')?;
+    let parts: Vec<&str> = inner.split('-').collect();
+    if !parts.iter().map(|part| part.len()).eq([8, 4, 4, 4, 12]) {
+        return None;
+    }
+    let digits = parts.concat();
+    let mut guid = Guid::default();
+    for (index, byte) in guid.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(digits.get(index * 2..index * 2 + 2)?, 16).ok()?;
+    }
+    // The first three are numbers, which are kept the other way round.
+    guid[..4].reverse();
+    guid[4..6].reverse();
+    guid[6..8].reverse();
+    Some(guid)
+}
+
+/// What kind of firmware there is is known before anything else: with a BIOS, there are none.
+fn named(name: &[u16], owner: &[u16]) -> Result<(UnicodeString, Guid), u32> {
+    // SAFETY: it takes nothing.
+    if unsafe { MiosHasEfi() } == 0 {
+        return Err(INVALID_FUNCTION);
+    }
+    let owner = owner_of(owner).ok_or(error::INVALID_PARAMETER)?;
+    if name.is_empty() || name.len() > 1024 {
+        return Err(error::INVALID_PARAMETER);
+    }
+    let length = name.len() as u16 * 2;
+    let name = UnicodeString {
+        length,
+        maximum_length: length,
+        buffer: name.as_ptr().cast_mut(),
+    };
+    Ok((name, owner))
+}
+
+fn get_variable(name: &[u16], owner: &[u16], to: *mut u8, size: u32, attributes: *mut u32) -> u32 {
+    let (name, owner) = match named(name, owner) {
+        Ok(named) => named,
+        Err(error) => {
+            fail(error);
+            return 0;
+        }
+    };
+    let mut length = size;
+    // SAFETY: whoever calls guarantees it, with the size.
+    let status =
+        unsafe { NtQuerySystemEnvironmentValueEx(&name, &owner, to, &mut length, attributes) };
+    match check(status) {
+        FALSE => 0,
+        _ => {
+            crate::SetLastError(0);
+            length
+        }
+    }
+}
+
+fn set_variable(name: &[u16], owner: &[u16], from: *const u8, size: u32, attributes: u32) -> Bool {
+    let (name, owner) = match named(name, owner) {
+        Ok(named) => named,
+        Err(error) => return fail(error),
+    };
+    let size = if from.is_null() { 0 } else { size };
+    // SAFETY: whoever calls guarantees it, with the size.
+    check(unsafe { NtSetSystemEnvironmentValueEx(&name, &owner, from, size, attributes) })
+}
+
+/// Kept, and seen both before the system starts and after.
+const USUAL: u32 = 7;
+
+macro_rules! variables {
+    ($($unit:ty, $text:ident: $get:ident $get_ex:ident $set:ident $set_ex:ident;)*) => { $(
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $get(
+            name: *const $unit,
+            owner: *const $unit,
+            target: *mut u8,
+            size: u32,
+        ) -> u32 {
+            unsafe { $get_ex(name, owner, target, size, core::ptr::null_mut()) }
+        }
+
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $get_ex(
+            name: *const $unit,
+            owner: *const $unit,
+            target: *mut u8,
+            size: u32,
+            attributes: *mut u32,
+        ) -> u32 {
+            let (name, owner) = unsafe { ($text(name), $text(owner)) };
+            get_variable(&name, &owner, target, size, attributes)
+        }
+
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $set(
+            name: *const $unit,
+            owner: *const $unit,
+            value: *const u8,
+            size: u32,
+        ) -> Bool {
+            unsafe { $set_ex(name, owner, value, size, USUAL) }
+        }
+
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $set_ex(
+            name: *const $unit,
+            owner: *const $unit,
+            value: *const u8,
+            size: u32,
+            attributes: u32,
+        ) -> Bool {
+            let (name, owner) = unsafe { ($text(name), $text(owner)) };
+            set_variable(&name, &owner, value, size, attributes)
+        }
+    )* };
+}
+
+unsafe fn wide_text(text: *const u16) -> Vec<u16> {
+    match text.is_null() {
+        true => Vec::new(),
+        // SAFETY: the caller guarantees that it ends in a null.
+        false => unsafe { crate::text::wide(text) }.to_vec(),
+    }
+}
+
+unsafe fn narrow_text(text: *const u8) -> Vec<u16> {
+    let mut text = unsafe { crate::text::to_wide(text) };
+    text.pop();
+    text
+}
+
+variables! {
+    u16, wide_text: GetFirmwareEnvironmentVariableW GetFirmwareEnvironmentVariableExW
+        SetFirmwareEnvironmentVariableW SetFirmwareEnvironmentVariableExW;
+    u8, narrow_text: GetFirmwareEnvironmentVariableA GetFirmwareEnvironmentVariableExA
+        SetFirmwareEnvironmentVariableA SetFirmwareEnvironmentVariableExA;
 }
 
 /// It is always on: data memory is not executed.

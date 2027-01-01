@@ -7,12 +7,15 @@ use crate::arch::processor;
 use crate::bluetooth;
 use crate::console::{self, Pseudo, Shared, pages::Page};
 use crate::driver::{self, io::DeviceFile};
+use crate::fs::extended::Which;
 use crate::fs::{self, OpenFile, OpenOptions};
 use crate::gpu;
 use crate::job;
+use crate::mailslot::{self, Mailslot};
 use crate::memory::swap;
 use crate::memory::user;
 use crate::memory::user::bytes_of;
+use crate::names;
 use crate::net::{self, Afd, Socket};
 use crate::object::{self, Object};
 use crate::pe::Image;
@@ -21,9 +24,10 @@ use crate::port::{Link, Port, WaitPacket};
 use crate::process::{self, Apc, Creation, Process, UserThread};
 use crate::section::{self, Section};
 use crate::sound::{self, Recording, Stream};
+use crate::trace::system;
 use crate::wait::{self, Event, Mutant, Semaphore, Timer};
 use crate::{
-    desktop, drm, exception, information, power, redirector, scheduler, security, time, wifi,
+    debug, desktop, drm, exception, information, power, redirector, scheduler, security, time, wifi,
 };
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -42,8 +46,20 @@ use core::net::SocketAddr;
 /// Largest chunk copied at once between the process and the kernel.
 const CHUNK: usize = 64 * 1024;
 
+mod debugging;
+mod efi;
+mod events;
+mod lpc;
+mod mailslots;
+mod notifications;
+mod objects;
+mod physical;
 mod pipes;
+mod profiles;
+mod state;
 mod token;
+mod traces;
+mod transactions;
 mod window;
 
 type Result<T = ()> = core::result::Result<T, Status>;
@@ -59,7 +75,7 @@ fn not_negative(value: i64) -> Result<u64> {
 }
 
 pub fn dispatch(frame: &mut TrapFrame) {
-    let doomed = {
+    {
         let thread = scheduler::current_thread().expect("un hilo de usuario");
         let call = Call {
             thread: &thread,
@@ -69,6 +85,8 @@ pub fn dispatch(frame: &mut TrapFrame) {
         if frame.rax as u32 == syscall::CONTINUE {
             // Replaces all the registers, including the one for the result.
             let address = frame.r10;
+            // If it does not bring the general ones, it is what it gets.
+            frame.rax = 0;
             if let Err(error) = exception::resume(&thread.process, frame, address) {
                 frame.rax = error.0 as u64;
             }
@@ -78,6 +96,28 @@ pub fn dispatch(frame: &mut TrapFrame) {
                 code: Status::ACCESS_VIOLATION.0,
                 ..ExceptionRecord::default()
             });
+            // It is the first time if the program itself raises it and has a debugger, which has to
+            // see it before anyone else.
+            let (context, is_first) = (frame.rdx, frame.r8 as u8 != 0);
+            if is_first || debug::exception(&thread, &record, false) {
+                let frame = core::hint::black_box(&mut *frame);
+                match exception::resume(&thread.process, frame, context) {
+                    Ok(()) if is_first => {
+                        drop(thread);
+                        return exception::raise_with(frame, &record, 0);
+                    }
+                    Ok(()) => {
+                        drop(thread);
+                        return before_leaving(frame);
+                    }
+                    Err(_) => {}
+                }
+            }
+            let call = Call {
+                thread: &thread,
+                process: &thread.process,
+                frame,
+            };
             // A call to nowhere does not say who made it: that is still on the stack.
             if record.address == 0
                 && let Ok(context) = call.read::<Context>(call.frame.rdx)
@@ -88,15 +128,58 @@ pub fn dispatch(frame: &mut TrapFrame) {
             drop(thread);
             exception::crash(&record);
         } else {
-            let status = call.run().unwrap_or_else(|error| error);
+            let status = match events::is_on() {
+                true => call.run_traced(),
+                false => call.run().unwrap_or_else(|error| error),
+            };
             frame.rax = status.0 as u64;
         }
+        drop(thread);
+    }
+    before_leaving(frame);
+}
+
+/// What is left to do before a thread returns to its program.
+pub fn before_leaving(frame: &mut TrapFrame) {
+    let doomed = {
+        let thread = scheduler::current_thread().expect("un hilo de usuario");
         thread.park();
+        if !thread.is_doomed()
+            && let Some(apc) = thread.take_special_apc()
+        {
+            // Without room on its stack, there is no way to call it.
+            _ = exception::call(&thread, frame, &apc);
+        }
         thread.is_doomed()
     };
     // At this point there is nothing left to free on this thread's stack.
     if doomed {
         process::exit_thread();
+    }
+}
+
+/// What the name of an object is looked at for.
+enum Purpose {
+    /// One that may already exist.
+    Any,
+    /// One of `names.rs`, which is put exactly there.
+    New,
+    Existing,
+    /// A link itself, and not where it leads.
+    Link,
+}
+
+/// The pages in which the data of a read or a write is, if it is not all together.
+struct Pages(Option<Vec<u64>>);
+
+impl Pages {
+    /// Where the next piece goes, and how much it takes.
+    fn at(&self, buffer: u64, done: u64, length: u64) -> (u64, usize) {
+        use crate::memory::PAGE_SIZE;
+        match &self.0 {
+            Some(pages) => (pages[(done / PAGE_SIZE) as usize], PAGE_SIZE as usize),
+            None => (buffer + done, CHUNK.min((length - done) as usize)),
+        }
     }
 }
 
@@ -196,11 +279,24 @@ impl Call<'_> {
             syscall::CREATE_PIPE => self.create_pipe(),
             syscall::FS_CONTROL_FILE => self.control_file(),
             syscall::CREATE_NAMED_PIPE => self.create_named_pipe(),
+            syscall::LOCK_FILE => self.lock_file(),
+            syscall::UNLOCK_FILE => self.unlock_file(),
+            syscall::QUERY_STATE => self.query_state(),
+            syscall::NEXT_PROCESS => self.next_process(),
+            syscall::NEXT_THREAD => self.next_thread(),
+            syscall::READ_FILE_SCATTER => self.read_file(),
+            syscall::WRITE_FILE_GATHER => self.write_file(),
+            syscall::LOCK_VIRTUAL_MEMORY => self.lock_memory(true),
+            syscall::UNLOCK_VIRTUAL_MEMORY => self.lock_memory(false),
+            syscall::GET_WRITE_WATCH => self.written_memory(),
+            syscall::RESET_WRITE_WATCH => self.forget_written(),
             syscall::CANCEL_IO => self.cancel_io(),
             syscall::DEVICE_IO_CONTROL => self.control_device(),
-            syscall::QUEUE_APC => self.queue_apc(),
+            syscall::QUEUE_APC => self.queue_apc(false),
+            syscall::QUEUE_SPECIAL_APC => self.queue_apc(true),
             syscall::TAKE_APC => self.take_apc(),
             syscall::CREATE_IO_COMPLETION => self.create_port(),
+            syscall::QUERY_IO_COMPLETION => self.query_port(),
             syscall::SET_IO_COMPLETION => self.post_to_port(),
             syscall::REMOVE_IO_COMPLETION => self.take_from_port(),
             syscall::WINDOW_CONTROL => self.window_control(),
@@ -247,6 +343,20 @@ impl Call<'_> {
             syscall::SECURITY_CONTROL => self.security_control(),
             syscall::REDIRECTOR_CONTROL => self.redirector_control(),
             syscall::DRIVER_CONTROL => self.driver_control(),
+            syscall::CREATE_EXTRA => self.create_extra(),
+            syscall::OBJECT_CONTROL => self.object_control(),
+            syscall::SET_CONTEXT_THREAD => self.set_thread_context(),
+            syscall::ALERT_THREAD => self.alert_thread(),
+            syscall::PORT_CONTROL => self.port_control(),
+            syscall::PROFILE => self.profile(),
+            syscall::NOTIFICATION => self.notification(),
+            syscall::FIRMWARE_VARIABLE => self.firmware_variable(),
+            syscall::TRACE => self.trace(),
+            syscall::TRANSACTION_CONTROL => self.transaction_control(),
+            syscall::QUERY_EA_FILE => self.query_extended(),
+            syscall::SET_EA_FILE => self.set_extended(),
+            syscall::SET_VOLUME_INFORMATION_FILE => self.set_volume(),
+            syscall::PHYSICAL_PAGES => self.physical_pages(),
             _ => Err(Status::INVALID_SYSTEM_SERVICE),
         }
     }
@@ -359,8 +469,18 @@ impl Call<'_> {
     }
 
     fn close(&self) -> Result<Status> {
-        let object = self.process.handles.lock().remove(self.arg(0)?);
-        object.map(|_| Status::SUCCESS)
+        let (object, is_last) = {
+            let mut handles = self.process.handles.lock();
+            let object = handles.remove(self.arg(0)?)?;
+            let is_last = matches!(object, Object::File(_)) && !handles.has(&object);
+            (object, is_last)
+        };
+        if let Object::File(file) = &object
+            && is_last
+        {
+            file.drop_locks(self.process.id);
+        }
+        Ok(Status::SUCCESS)
     }
 
     fn file(&self, index: u64) -> Result<Arc<OpenFile>> {
@@ -541,6 +661,7 @@ impl Call<'_> {
     // NtCreateFile(*file, access, *attributes, *status, *allocation, file attributes, share,
     // disposition, options, *extended, size)
     fn create_file(&self) -> Result<Status> {
+        self.check_transaction()?;
         let (handle_at, io_status) = (self.arg(0)?, self.arg(3)?);
         let attributes: ObjectAttributes = self.read(self.arg(2)?)?;
         let mut path = self.read_string(attributes.object_name as u64)?;
@@ -577,6 +698,9 @@ impl Call<'_> {
         let console = || self.process.console().unwrap_or(Shared::MAIN);
         let (object, information) = if let Some(name) = pipes::name(&path) {
             (self.open_pipe(name)?, file::OPENED)
+        } else if let Some(name) = mailslot::name(&path) {
+            let sender = mailslot::Sender::open(name)?;
+            (Object::Extra(Arc::new(sender)), file::OPENED)
         } else if Afd::is_path(&path) {
             (Object::Afd(Arc::new(Afd::open())), file::OPENED)
         } else if path.starts_with(r"\Device\") {
@@ -599,6 +723,10 @@ impl Call<'_> {
                 0 => None,
                 at => Some(self.descriptor(at)?),
             };
+            let extended = match (self.arg(9)?, self.arg(10)? as u32 as usize) {
+                (0, _) | (_, 0) => Vec::new(),
+                (at, length) => fs::extended::decode(&self.read_many(at, length.min(0x1_0000))?)?,
+            };
             let result = fs::open(&path, &options).map_err(|status| {
                 // `\\.\Name`, of a device that is not there.
                 let is_device = !device.is_empty() && !device.contains([':', '\\']);
@@ -610,6 +738,13 @@ impl Call<'_> {
             let (opened, information) = result?;
             if let Some(descriptor) = descriptor.filter(|_| information == file::CREATED) {
                 opened.set_first_security(&descriptor)?;
+            }
+            // What is replaced loses those that it had.
+            let is_new = [file::CREATED, file::OVERWRITTEN, file::SUPERSEDED];
+            if is_new.contains(&information)
+                && !(extended.is_empty() && information == file::CREATED)
+            {
+                opened.replace_extended(extended)?;
             }
             (Object::File(Arc::new(opened)), information)
         };
@@ -659,11 +794,17 @@ impl Call<'_> {
         if let Object::Socket(socket) = &object {
             return self.use_socket(socket, network::SEND);
         }
+        if let Object::Extra(_) = &object {
+            return self.write_mailslot(object);
+        }
         let requested = self.offset()?;
+        let key = self.lock_key()?;
+        let pages = self.pages(&object)?;
         let mut done = 0;
         while done < length as u64 {
-            let mut chunk: Vec<u8> = alloc::vec![0; CHUNK.min((length as u64 - done) as usize)];
-            self.process.space.lock().read(buffer + done, &mut chunk)?;
+            let (at, size) = pages.at(buffer, done, length as u64);
+            let mut chunk: Vec<u8> = alloc::vec![0; size];
+            self.process.space.lock().read(at, &mut chunk)?;
             match &object {
                 Object::ConsoleOutput(console) => console.write_bytes(&chunk),
                 Object::Null => {}
@@ -675,6 +816,14 @@ impl Call<'_> {
                         Some(offset) if offset < 0 => return Err(Status::INVALID_PARAMETER),
                         _ => Some(*position),
                     };
+                    if fs::locks::any() {
+                        let place = match at {
+                            Some(at) => at,
+                            None => opened.entry()?.size,
+                        };
+                        let size = chunk.len() as u64;
+                        opened.check_locks(self.process, key, place, size, true)?;
+                    }
                     let at = opened.write(at, &chunk)?;
                     section::written(opened, at, &chunk);
                     *position = at + chunk.len() as u64;
@@ -695,11 +844,13 @@ impl Call<'_> {
     fn read_file(&self) -> Result<Status> {
         let object = self.object(0)?;
         let (io_status, buffer, length) = (self.arg(4)?, self.arg(5)?, self.arg(6)? as u32);
+        let pages = self.pages(&object)?;
         let opened = match object {
             Object::File(opened) => opened,
             Object::Null => return Err(Status::END_OF_FILE),
             Object::Socket(socket) => return self.use_socket(&socket, network::RECEIVE),
             Object::Device(device) => return self.transfer(device.file(), false),
+            Object::Extra(_) => return self.read_mailslot(object),
             Object::Pipe(pipe) => {
                 let operation = Operation::Read(length as usize);
                 return self.operate_pipe(&pipe, operation, buffer);
@@ -720,15 +871,15 @@ impl Call<'_> {
             None => *position,
             Some(offset) => u64::try_from(offset).map_err(|_| Status::INVALID_PARAMETER)?,
         };
+        let key = self.lock_key()?;
         let mut done = 0;
         while done < length as u64 {
-            let mut chunk = alloc::vec![0; CHUNK.min((length as u64 - done) as usize)];
+            let (at, size) = pages.at(buffer, done, length as u64);
+            let mut chunk = alloc::vec![0; size];
+            opened.check_locks(self.process, key, start + done, chunk.len() as u64, false)?;
             let count = opened.read(start + done, &mut chunk)?;
             section::refresh(&opened, start + done, &mut chunk[..count]);
-            self.process
-                .space
-                .lock()
-                .write(buffer + done, &chunk[..count])?;
+            self.process.space.lock().write(at, &chunk[..count])?;
             done += count as u64;
             if count < chunk.len() {
                 break;
@@ -740,6 +891,30 @@ impl Call<'_> {
         *position = start + done;
         self.process.io.add_read(done);
         self.complete_io(Some(&opened.link), io_status, done)
+    }
+
+    /// Where the data is. In `NtReadFileScatter` and `NtWriteFileGather`, in separate pages.
+    fn pages(&self, object: &Object) -> Result<Pages> {
+        use crate::memory::PAGE_SIZE;
+        let number = self.frame.rax as u32;
+        if !matches!(
+            number,
+            syscall::READ_FILE_SCATTER | syscall::WRITE_FILE_GATHER
+        ) {
+            return Ok(Pages(None));
+        }
+        let (list, length) = (self.arg(5)?, self.arg(6)? as u32 as u64);
+        if !matches!(object, Object::File(_)) || !length.is_multiple_of(PAGE_SIZE) {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let mut data = alloc::vec![0; (length / PAGE_SIZE * 8) as usize];
+        self.process.space.lock().read(list, &mut data)?;
+        let (pages, _) = data.as_chunks();
+        let pages: Vec<u64> = pages.iter().map(|&page| u64::from_le_bytes(page)).collect();
+        match pages.iter().all(|page| page.is_multiple_of(PAGE_SIZE)) {
+            true => Ok(Pages(Some(pages))),
+            false => Err(Status::INVALID_PARAMETER),
+        }
     }
 
     /// Reads or writes in the device of a driver.
@@ -775,6 +950,50 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
+    /// The number with which `NtReadFile` and `NtWriteFile` say whose locks they respect.
+    fn lock_key(&self) -> Result<u32> {
+        match self.arg(8)? {
+            0 => Ok(0),
+            at => self.read(at),
+        }
+    }
+
+    /// The two numbers that say which part of a file is locked, starting with that argument.
+    fn lock_range(&self, first: u64) -> Result<(u64, u64)> {
+        let (start, length) = (self.arg(first)?, self.arg(first + 1)?);
+        Ok((self.read(start)?, self.read(length)?))
+    }
+
+    // NtLockFile(file, event, routine, context, *status, *start, *length, key, fail if it is
+    // taken, for writing)
+    fn lock_file(&self) -> Result<Status> {
+        let file = self.file(0)?;
+        let is_exclusive = self.arg(9)? as u8 != 0;
+        let (key, range) = (self.arg(7)? as u32, self.lock_range(5)?);
+        let lock = file.new_lock(self.process, key, range, is_exclusive)?;
+        if self.arg(8)? as u8 != 0 {
+            if !lock.take() {
+                return Err(Status::LOCK_NOT_GRANTED);
+            }
+        } else if file.is_asynchronous() {
+            let completion = self.completion(Some(&file.link))?;
+            return match lock.take_later(completion)? {
+                Some(completion) => completion.finish_early(Status::SUCCESS, 0),
+                None => Ok(Status::PENDING),
+            };
+        } else {
+            lock.wait(|| self.thread.is_doomed())?;
+        }
+        self.complete_io(Some(&file.link), self.arg(4)?, 0)
+    }
+
+    // NtUnlockFile(file, *status, *start, *length, key)
+    fn unlock_file(&self) -> Result<Status> {
+        let file = self.file(0)?;
+        file.unlock(self.process, self.arg(4)? as u32, self.lock_range(2)?)?;
+        self.finish_io(self.arg(1)?, 0)
+    }
+
     // NtFlushBuffersFile(archivo, *estado)
     fn flush_file(&self) -> Result<Status> {
         if let Object::Pipe(pipe) = self.object(0)? {
@@ -792,6 +1011,9 @@ impl Call<'_> {
     fn query_file(&self) -> Result<Status> {
         if let Object::Pipe(pipe) = self.object(0)? {
             return self.query_pipe(&pipe);
+        }
+        if let object @ Object::Extra(_) = self.object(0)? {
+            return self.query_mailslot(object);
         }
         if let Object::Device(device) = self.object(0)? {
             let class = self.arg(4)? as u32;
@@ -824,13 +1046,12 @@ impl Call<'_> {
                 reserved: 0,
             })
         };
-        // There are no extended attributes, the operations need no alignment and nothing remembers
-        // how it was opened.
+        // The operations need no alignment and nothing remembers how it was opened.
         const NONE: u32 = 0;
         match self.arg(4)? as u32 {
             file::BASIC_INFORMATION => self.answer(basic),
             file::STANDARD_INFORMATION => self.answer(standard()?),
-            file::EXTENDED_ATTRIBUTES_INFORMATION => self.answer(NONE),
+            file::EXTENDED_ATTRIBUTES_INFORMATION => self.answer(opened.extended_size()),
             file::ACCESS_INFORMATION => self.answer(opened.access()),
             file::ALIGNMENT_INFORMATION => self.answer(NONE),
             file::ALL_INFORMATION => {
@@ -838,7 +1059,7 @@ impl Call<'_> {
                     basic,
                     standard: standard()?,
                     number: entry.location.number(),
-                    extended_attributes: NONE,
+                    extended_attributes: opened.extended_size(),
                     access: opened.access(),
                     position: *opened.position.lock(),
                     mode: NONE,
@@ -926,12 +1147,17 @@ impl Call<'_> {
             return Ok(false);
         }
         let object = self.object(0)?;
+        let slot;
         let link = match &object {
             Object::File(opened) => &opened.link,
             Object::Device(device) => &device.file().link,
             Object::Pipe(pipe) => &pipe.link,
             Object::Afd(afd) => &afd.link,
             Object::Socket(socket) => &socket.link,
+            Object::Extra(_) => {
+                slot = names::cast::<Mailslot>(object.clone())?;
+                &slot.link
+            }
             _ => return Err(Status::INVALID_PARAMETER),
         };
         if class == file::COMPLETION_INFORMATION {
@@ -953,6 +1179,9 @@ impl Call<'_> {
         }
         if let Object::Pipe(pipe) = self.object(0)? {
             return self.set_pipe(&pipe);
+        }
+        if let object @ Object::Extra(_) = self.object(0)? {
+            return self.set_mailslot(object);
         }
         if let Object::Device(device) = self.object(0)? {
             let class = self.arg(4)? as u32;
@@ -1091,12 +1320,77 @@ impl Call<'_> {
         Ok(Status::PENDING)
     }
 
+    // NtQueryEaFile(file, status, data, size, single, names, size of the names, *index, restart)
+    fn query_extended(&self) -> Result<Status> {
+        const MOST: usize = 0x1_0000;
+        let opened = self.file(0)?;
+        let single = self.arg(4)? as u8 != 0;
+        let which = match (self.arg(5)?, self.arg(7)?) {
+            (0, 0) => Which::Next {
+                restart: self.arg(8)? as u8 != 0,
+            },
+            (0, index) => Which::From(self.read(index)?),
+            (names, _) => {
+                let length = self.arg(6)? as u32 as usize;
+                Which::Named(self.read_many(names, length.min(MOST))?)
+            }
+        };
+        let space = self.arg(3)? as u32 as usize;
+        let (data, status) = opened.query_extended(&which, single, space)?;
+        self.process.space.lock().write(self.arg(2)?, &data)?;
+        let result = IoStatus {
+            status: status.0 as u64,
+            information: data.len() as u64,
+        };
+        self.write(self.arg(1)?, result)?;
+        Ok(status)
+    }
+
+    // NtSetEaFile(file, status, data, size)
+    fn set_extended(&self) -> Result<Status> {
+        const MOST: usize = 0x1_0000;
+        let opened = self.file(0)?;
+        let length = self.arg(3)? as u32 as usize;
+        if length > MOST {
+            return Err(Status::EXTENDED_TOO_LARGE);
+        }
+        let data: Vec<u8> = self.read_many(self.arg(2)?, length)?;
+        opened.set_extended(fs::extended::decode(&data)?)?;
+        self.finish_io(self.arg(1)?, 0)
+    }
+
+    // NtSetVolumeInformationFile(file, status, data, size, class)
+    fn set_volume(&self) -> Result<Status> {
+        const LABEL_INFORMATION: u32 = 2;
+        const HEADER: usize = 4;
+        let opened = self.file(0)?;
+        if self.arg(4)? as u32 != LABEL_INFORMATION {
+            return Err(Status::INVALID_INFO_CLASS);
+        }
+        let (at, size) = (self.arg(2)?, self.arg(3)? as u32 as usize);
+        if size < HEADER {
+            return Err(Status::INFO_LENGTH_MISMATCH);
+        }
+        let length = self.read::<u32>(at)? as usize;
+        if length > size - HEADER || !length.is_multiple_of(2) {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        const LONGEST: usize = 256;
+        if length > LONGEST {
+            return Err(Status::INVALID_VOLUME_LABEL);
+        }
+        let label: Vec<u16> = self.read_many(at + HEADER as u64, length / 2)?;
+        opened.set_label(&String::from_utf16_lossy(&label))?;
+        self.finish_io(self.arg(1)?, 0)
+    }
+
     // NtQueryVolumeInformationFile(file, status, data, size, class)
     fn query_volume(&self) -> Result<Status> {
         let device_type = match self.object(0)? {
             Object::ConsoleInput(_) | Object::ConsoleOutput(_) => file::DEVICE_CONSOLE,
             Object::Null => file::DEVICE_NULL,
             Object::Pipe(_) | Object::PipeFolder => file::DEVICE_PIPE,
+            Object::Extra(extra) if extra.kind() == nt::object::MAILSLOT => file::DEVICE_MAILSLOT,
             Object::File(_) => file::DEVICE_DISK,
             Object::Device(device) => device.file().kind().0,
             _ => return Err(Status::OBJECT_TYPE_MISMATCH),
@@ -1198,6 +1492,8 @@ impl Call<'_> {
             self.process.space.lock().release(mapped.base)?;
             return Err(error);
         }
+        system::image(self.process.id, mapped.base, &image, system::kind::LOAD);
+        debug::image_mapped(self.thread, mapped.base, &image);
         Ok(if mapped.relocated {
             Status::IMAGE_NOT_AT_BASE
         } else {
@@ -1227,6 +1523,10 @@ impl Call<'_> {
             access & rights::section::WRITE != 0,
         );
         let (base, size) = mapped?;
+        const NOT_INHERITED: u32 = 2;
+        if self.arg(7)? as u32 == NOT_INHERITED {
+            process.space.lock().keep_apart(base);
+        }
         let written = self
             .write(base_at, base)
             .and_then(|()| self.write(size_at, size));
@@ -1252,7 +1552,19 @@ impl Call<'_> {
         let address = self.arg(1)?;
         let mut space = process.space.lock();
         let base = space.region_of(address).ok_or(Status::NOT_MAPPED_VIEW)?;
+        let is_image = space.is_image(base);
+        let gone = match system::is_on(comun::trace::source::IMAGE_LOAD) && is_image {
+            true => space.images().into_iter().find(|one| one.0 == base),
+            false => None,
+        };
         space.release(base)?;
+        drop(space);
+        if let Some((_, image)) = gone {
+            system::image(process.id, base, &image, system::kind::END);
+        }
+        if is_image && Arc::ptr_eq(&process, self.process) {
+            debug::image_leaves(self.thread, base);
+        }
         Ok(Status::SUCCESS)
     }
 
@@ -1267,7 +1579,7 @@ impl Call<'_> {
         let alertable = self.arg(0)? as u8 != 0;
         Ok(
             match wait::wait(self.thread, &[], false, alertable, until) {
-                Status::USER_APC => Status::USER_APC,
+                ended @ (Status::USER_APC | Status::ALERTED) => ended,
                 _ => Status::SUCCESS,
             },
         )
@@ -1335,6 +1647,24 @@ impl Call<'_> {
         let (base_at, size_at) = (self.arg(1)?, self.arg(3)?);
         let (mut base, mut size): (u64, u64) = (self.read(base_at)?, self.read(size_at)?);
         let (kind, protection) = (self.arg(4)? as u32, self.arg(5)? as u32);
+        let is_watched = kind & memory::WRITE_WATCH != 0;
+        let kind = kind & !memory::WRITE_WATCH;
+        if is_watched && kind & memory::RESERVE == 0 {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        if kind & memory::PHYSICAL != 0 {
+            let is_right = kind == memory::RESERVE | memory::PHYSICAL
+                && protection == memory::READ_WRITE
+                && !is_watched;
+            if !is_right {
+                return Err(Status::INVALID_PARAMETER);
+            }
+            let wanted = (base != 0).then_some(base);
+            (base, size) = process.space.lock().reserve_physical(wanted, size)?;
+            self.write(base_at, base)?;
+            self.write(size_at, size)?;
+            return Ok(Status::SUCCESS);
+        }
         if kind == memory::RESERVE | memory::STACK && base == 0 {
             let (start, top) = process.space.lock().reserve_stack(size)?;
             (base, size) = (start, top - start);
@@ -1345,6 +1675,9 @@ impl Call<'_> {
             let reserve = kind & memory::RESERVE != 0 || base == 0;
             if reserve {
                 (base, size) = space.reserve((base != 0).then_some(base), size)?;
+                if is_watched {
+                    space.watch(base);
+                }
             }
             if kind & memory::COMMIT != 0 {
                 match space.commit(base, size, protection) {
@@ -1360,6 +1693,7 @@ impl Call<'_> {
         }
         self.write(base_at, base)?;
         self.write(size_at, size)?;
+        system::memory(process.id, base, size, kind, true);
         Ok(Status::SUCCESS)
     }
 
@@ -1378,6 +1712,51 @@ impl Call<'_> {
         };
         self.write(base_at, range.start)?;
         self.write(size_at, range.end - range.start)?;
+        let (base, size) = (range.start, range.end - range.start);
+        system::memory(process.id, base, size, self.arg(3)? as u32, false);
+        Ok(Status::SUCCESS)
+    }
+
+    // NtLockVirtualMemory and NtUnlockVirtualMemory(process, *start, *size, which list)
+    fn lock_memory(&self, locks: bool) -> Result<Status> {
+        let process = self.memory_owner(0, rights::process::MEMORY)?;
+        let (base_at, size_at) = (self.arg(1)?, self.arg(2)?);
+        let (base, size): (u64, u64) = (self.read(base_at)?, self.read(size_at)?);
+        let range = match locks {
+            true => process.space.lock().lock(base, size)?,
+            false => process.space.lock().unlock(base, size)?,
+        };
+        self.write(base_at, range.start)?;
+        self.write(size_at, range.end - range.start)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // NtGetWriteWatch(process, forget them, start, size, *addresses, *how many, *size of a page)
+    fn written_memory(&self) -> Result<Status> {
+        const RESET: u32 = 1;
+        let process = self.memory_owner(0, rights::process::MEMORY)?;
+        let (flags, base, size) = (self.arg(1)? as u32, self.arg(2)?, self.arg(3)?);
+        if flags & !RESET != 0 {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let (target, count_at) = (self.arg(4)?, self.arg(5)?);
+        let most: u64 = self.read(count_at)?;
+        let forgetting = flags & RESET != 0;
+        let space = process.space.lock();
+        let written = space.written(base, size, most as usize, forgetting)?;
+        drop(space);
+        let bytes: Vec<u8> = written.iter().flat_map(|page| page.to_le_bytes()).collect();
+        self.process.space.lock().write(target, &bytes)?;
+        self.write(count_at, written.len() as u64)?;
+        self.write(self.arg(6)?, crate::memory::PAGE_SIZE as u32)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // NtResetWriteWatch(process, start, size)
+    fn forget_written(&self) -> Result<Status> {
+        let process = self.memory_owner(0, rights::process::MEMORY)?;
+        let space = process.space.lock();
+        space.written(self.arg(1)?, self.arg(2)?, usize::MAX, true)?;
         Ok(Status::SUCCESS)
     }
 
@@ -1564,16 +1943,17 @@ impl Call<'_> {
     fn create_thread(&self) -> Result<Status> {
         const SUSPENDED: u32 = 1;
         const DEFAULT_STACK: u64 = 1 << 20;
-        self.check_process(3)?;
-        let (_, attributes) = self.object_name(self.arg(2)?)?;
+        let process = self.memory_owner(3, rights::process::CREATE_THREAD)?;
+        let attributes = match self.arg(2)? {
+            0 => 0,
+            address => self.read::<ObjectAttributes>(address)?.attributes,
+        };
         let stack_size = match self.arg(8)?.max(self.arg(9)?) {
             0 => DEFAULT_STACK,
             size => size,
         };
         let suspended = self.arg(6)? as u32 & SUSPENDED != 0;
-        let thread =
-            self.process
-                .create_thread(self.arg(4)?, self.arg(5)?, stack_size, suspended)?;
+        let thread = process.create_thread(self.arg(4)?, self.arg(5)?, stack_size, suspended)?;
         self.insert(self.arg(0)?, Object::Thread(thread), attributes)?;
         Ok(Status::SUCCESS)
     }
@@ -1614,7 +1994,8 @@ impl Call<'_> {
         let thread = self.thread_arg(0, rights::thread::GET_CONTEXT)?;
         if thread.id == self.thread.id {
             let float = FpuState::current();
-            let context = exception::context(self.frame, &float);
+            let debug = *thread.debug_registers.lock();
+            let context = exception::context(self.frame, &float, debug);
             exception::give(self.process, self.arg(1)?, context, &float)?;
             return Ok(Status::SUCCESS);
         }
@@ -1677,6 +2058,14 @@ impl Call<'_> {
 
     // NtSetInformationThread(thread, class, data, size)
     fn set_thread(&self) -> Result<Status> {
+        if self.arg(1)? as u32 == nt::thread::IMPERSONATION_TOKEN {
+            let thread = self.thread_arg(0, rights::thread::SET_TOKEN)?;
+            if self.arg(3)? as u32 != 8 {
+                return Err(Status::INFO_LENGTH_MISMATCH);
+            }
+            self.impersonate(&thread, self.read(self.arg(2)?)?)?;
+            return Ok(Status::SUCCESS);
+        }
         let thread = self.thread_arg(0, rights::thread::SET_LIMITED)?;
         match self.arg(1)? as u32 {
             nt::thread::AFFINITY => {
@@ -1715,6 +2104,18 @@ impl Call<'_> {
     fn query_process(&self) -> Result<Status> {
         let process = self.process_arg(0, rights::process::QUERY_LIMITED)?;
         let class = self.arg(1)? as u32;
+        if class == nt::process::DEBUG_OBJECT {
+            let object = process.debugger().and_then(|it| it.object());
+            let object = Object::Extra(object.ok_or(debug::NOT_DEBUGGED)?);
+            if self.arg(3)? as u32 != 8 {
+                return Err(Status::INFO_LENGTH_MISMATCH);
+            }
+            // The same rights as whoever wants to be its debugger.
+            let owner = process.level();
+            let access = security::grant(&object, rights::GENERIC_ALL, owner)?;
+            self.insert_with(self.arg(2)?, object, access, 0)?;
+            return Ok(Status::SUCCESS);
+        }
         let mut answer = information::process(&process, class, self.arg(2)?)?;
         // `VM_COUNTERS` is the same without the last field.
         let length = self.arg(3)? as u32 as usize;
@@ -1779,26 +2180,43 @@ impl Call<'_> {
     }
 
     /// Name and attributes of some `OBJECT_ATTRIBUTES`, which may be missing.
-    fn object_name(&self, address: u64) -> Result<(Option<String>, u32)> {
+    fn object_name(&self, address: u64, purpose: Purpose) -> Result<(Option<String>, u32)> {
         if address == 0 {
             return Ok((None, 0));
         }
         let attributes: ObjectAttributes = self.read(address)?;
         let name = match attributes.object_name.is_null() {
-            true => None,
-            false => Some(self.read_string(attributes.object_name as u64)?),
+            true => String::new(),
+            false => self.read_string(attributes.object_name as u64)?,
         };
-        Ok((name, attributes.attributes))
+        if name.is_empty() {
+            return Ok((None, attributes.attributes));
+        }
+        let follow = matches!(purpose, Purpose::Any | Purpose::Existing);
+        let name = match attributes.root_directory {
+            0 => names::resolve(&name, follow)?,
+            root => {
+                let needed = match purpose {
+                    Purpose::New | Purpose::Any => names::CREATE_OBJECT,
+                    _ => names::TRAVERSE,
+                };
+                let folder = self.process.handles.lock().get_for(root, needed)?;
+                names::inside(&*names::cast(folder)?, &name, follow)?
+            }
+        };
+        Ok((Some(security::own_name(name)), attributes.attributes))
     }
 
     /// Gives a handle, and a name if requested, to a newly created object. The arguments are always
     /// (*handle, access, *attributes, …).
     fn create_object(&self, object: Object) -> Result<Status> {
-        let (name, attributes) = self.object_name(self.arg(2)?)?;
+        let (name, attributes) = self.object_name(self.arg(2)?, Purpose::Any)?;
+        let name_of_new = name.clone();
         let (object, existed) = match name {
             Some(name) => object::name(name, object)?,
             None => (object, false),
         };
+        self.check_folder(name_of_new.as_deref(), existed)?;
         self.insert(self.arg(0)?, object, attributes)?;
         Ok(match existed {
             true => Status::OBJECT_NAME_EXISTS,
@@ -1808,9 +2226,14 @@ impl Call<'_> {
 
     // Specific to windrost: (*handle, access, *attributes, type)
     fn open_object(&self) -> Result<Status> {
-        let (name, attributes) = self.object_name(self.arg(2)?)?;
+        let kind = self.arg(3)? as u32;
+        let purpose = match kind {
+            nt::object::SYMBOLIC_LINK => Purpose::Link,
+            _ => Purpose::Existing,
+        };
+        let (name, attributes) = self.object_name(self.arg(2)?, purpose)?;
         let name = name.ok_or(Status::INVALID_PARAMETER)?;
-        let (object, owner) = object::find(&name, self.arg(3)? as u32)?;
+        let (object, owner) = object::find(&name, kind)?;
         self.open(object, owner, attributes)
     }
 
@@ -1903,8 +2326,24 @@ impl Call<'_> {
 
     // NtCreateIoCompletion(*port, access, *attributes, threads at once)
     fn create_port(&self) -> Result<Status> {
-        let object = Object::Port(Arc::new(Port::new()));
-        self.insert(self.arg(0)?, object, 0)?;
+        self.create_object(Object::Port(Arc::new(Port::new())))
+    }
+
+    // NtQueryIoCompletion(port, class, *target, size, *needed)
+    fn query_port(&self) -> Result<Status> {
+        const SIZE: u32 = size_of::<u32>() as u32;
+        let port = self.port()?;
+        if self.arg(1)? as u32 != 0 {
+            return Err(Status::INVALID_INFO_CLASS);
+        }
+        let needed = self.arg(4)?;
+        if needed != 0 {
+            self.write(needed, SIZE)?;
+        }
+        if self.arg(3)? as u32 != SIZE {
+            return Err(Status::INFO_LENGTH_MISMATCH);
+        }
+        self.write(self.arg(2)?, port.pending() as u32)?;
         Ok(Status::SUCCESS)
     }
 
@@ -2240,6 +2679,9 @@ impl Call<'_> {
     fn cancel_io(&self) -> Result<Status> {
         let any = match self.object(0)? {
             Object::Pipe(pipe) => pipe.cancel(self.process, self.arg(1)?),
+            object @ Object::Extra(_) => {
+                names::cast::<Mailslot>(object)?.cancel(self.process.id, self.arg(1)?)
+            }
             Object::Afd(afd) => afd.via().cancel(self.process, self.arg(1)?),
             Object::Socket(socket) => {
                 let io_status = self.arg(1)?;
@@ -2247,7 +2689,10 @@ impl Call<'_> {
                 socket.cancel(self.process, io_status) | polls
             }
             Object::ConsoleInput(console) => console.input.cancel(),
-            Object::File(file) => file.cancel(self.process, self.arg(1)?),
+            Object::File(file) => {
+                let io_status = self.arg(1)?;
+                file.cancel(self.process, io_status) | file.cancel_locks(self.process, io_status)
+            }
             Object::Device(device) => {
                 let io_status = self.arg(1)?;
                 driver::io::cancel(device.file(), |one| one.is(self.process, io_status))
@@ -2312,12 +2757,16 @@ impl Call<'_> {
     }
 
     // NtQueueApcThread(thread, function, three arguments)
-    fn queue_apc(&self) -> Result<Status> {
-        self.thread_arg(0, rights::thread::SET_CONTEXT)?
-            .queue_apc(Apc {
-                routine: self.arg(1)?,
-                arguments: [self.arg(2)?, self.arg(3)?, self.arg(4)?],
-            });
+    fn queue_apc(&self, is_special: bool) -> Result<Status> {
+        let thread = self.thread_arg(0, rights::thread::SET_CONTEXT)?;
+        let apc = Apc {
+            routine: self.arg(1)?,
+            arguments: [self.arg(2)?, self.arg(3)?, self.arg(4)?],
+        };
+        match is_special {
+            true => thread.queue_special_apc(apc),
+            false => thread.queue_apc(apc),
+        }
         Ok(Status::SUCCESS)
     }
 
@@ -2611,8 +3060,16 @@ impl Call<'_> {
             let text = units(string.buffer as u64, string.length as usize / 2)?;
             Ok(String::from_utf16_lossy(&text))
         };
-        let path = text(new.image_path)?;
-        let path = path.strip_prefix(r"\??\").unwrap_or(&path);
+        let is_copy = new.flags & NewProcess::COPY != 0;
+        let is_empty = is_copy || new.flags & NewProcess::WITHOUT_THREAD != 0;
+        let image = match new.section {
+            0 => None,
+            handle => match self.process.handles.lock().get(handle)? {
+                Object::Image(image) => Some(image),
+                Object::Section(_) => return Err(Status::SECTION_NOT_IMAGE),
+                _ => return Err(Status::OBJECT_TYPE_MISMATCH),
+            },
+        };
         let other = match new.parent {
             0 => None,
             handle => {
@@ -2624,13 +3081,21 @@ impl Call<'_> {
             }
         };
         let parent = other.as_deref().unwrap_or(self.process);
+        let path = match &image {
+            _ if is_copy => parent.path.clone(),
+            Some(image) => image.path().ok_or(Status::INVALID_PARAMETER)?,
+            None => text(new.image_path)?,
+        };
+        let path = path.strip_prefix(r"\??\").unwrap_or(&path);
         let own = self.thread.level();
         let mut level = own.min(parent.level());
         // The system, once the user has agreed, opens programs with more rights than those of the
         // one that asked for them.
         let mut rises = false;
+        let mut source = parent.token.clone();
         if new.token != 0 {
-            let given = self.token(new.token, rights::token::ASSIGN)?.level();
+            source = self.token(new.token, rights::token::ASSIGN)?;
+            let given = source.level();
             rises = own >= integrity::SYSTEM && given > parent.level();
             level = match rises {
                 true => given,
@@ -2675,15 +3140,43 @@ impl Call<'_> {
                 }
             }
         }
-        let command_line = units(
-            new.command_line.buffer as u64,
-            new.command_line.length as usize / 2,
-        )?;
+        // Whoever puts its threads can write other ones.
+        let (command_line, folder, environment) = match is_empty {
+            true => {
+                let line = alloc::format!("\"{path}\"").encode_utf16().collect();
+                let environment = process::DEFAULT_ENVIRONMENT.encode_utf16().collect();
+                (line, String::from(r"C:\"), environment)
+            }
+            false => (
+                units(
+                    new.command_line.buffer as u64,
+                    new.command_line.length as usize / 2,
+                )?,
+                text(new.current_directory)?,
+                units(new.environment as u64, new.environment_length as usize)?,
+            ),
+        };
+        let only_this = new.flags & NewProcess::DEBUG_ONLY_THIS != 0;
+        let debugger = match new.debug {
+            0 if rises => None,
+            0 => parent.debugger_of_children().map(|it| (it, false)),
+            handle => {
+                let object = self
+                    .process
+                    .handles
+                    .lock()
+                    .get_for(handle, debugging::ATTACH)?;
+                let object = names::cast::<debug::DebugObject>(object)?;
+                Some((object.0.clone(), only_this))
+            }
+        };
         let (process, thread) = process::create(Creation {
+            debugger,
+            image,
             path,
             command_line: &command_line,
-            directory: &text(new.current_directory)?,
-            environment: &units(new.environment as u64, new.environment_length as usize)?,
+            directory: &folder,
+            environment: &environment,
             handles,
             standard: new.standard,
             suspended: new.suspended != 0,
@@ -2691,15 +3184,19 @@ impl Call<'_> {
             flags: new.flags,
             console,
             jobs,
-            level,
+            token: source.copy(level),
+            asks: Some(self.thread.id),
         })?;
-        (new.process_id, new.thread_id) = (process.id, thread.id);
+        (new.process_id, new.thread_id) = (process.id, thread.as_ref().map_or(0, |one| one.id));
         let own_console = process.console();
         let is_new_console = !is_pseudo && own_console != parent.console();
         {
             let mut handles = self.process.handles.lock();
             new.process = handles.insert(Object::Process(process), false)?;
-            new.thread = handles.insert(Object::Thread(thread), false)?;
+            new.thread = match thread {
+                Some(thread) => handles.insert(Object::Thread(thread), false)?,
+                None => 0,
+            };
         }
         new.console = own_console
             .filter(|_| is_new_console)
@@ -3107,13 +3604,17 @@ impl Call<'_> {
     // (socket, *extremo)
     fn bind_socket(&self) -> Result<Status> {
         let local = self.endpoint(self.arg(1)?)?;
-        self.socket()?
-            .bind(local.ok_or(Status::INVALID_PARAMETER)?)?;
+        let local = local.ok_or(Status::INVALID_PARAMETER)?;
+        if local.port() != 0 {
+            security::may_listen()?;
+        }
+        self.socket()?.bind(local)?;
         Ok(Status::SUCCESS)
     }
 
     // (socket, how many connections can wait)
     fn listen_socket(&self) -> Result<Status> {
+        security::may_listen()?;
         self.socket()?.listen(self.arg(1)? as u32 as usize)?;
         Ok(Status::SUCCESS)
     }
@@ -3154,6 +3655,7 @@ impl Call<'_> {
             parts.push((address, size as u32 as usize));
         }
         let to = self.endpoint(request.to)?;
+        to.map_or(Ok(()), security::may_reach)?;
         let accepting = match request.socket {
             0 => None,
             handle => match self.process.handles.lock().get(handle)? {
@@ -3170,6 +3672,7 @@ impl Call<'_> {
     fn connect_socket(&self) -> Result<Status> {
         let to = self.endpoint(self.arg(1)?)?;
         let to = to.ok_or(Status::INVALID_PARAMETER)?;
+        security::may_reach(to)?;
         let until = self.deadline(self.arg(2)?)?;
         self.socket()?.connect(self.thread, to, until)?;
         Ok(Status::SUCCESS)
@@ -3181,6 +3684,7 @@ impl Call<'_> {
         let mut data = alloc::vec![0; CHUNK.min(self.arg(2)? as u32 as usize)];
         self.process.space.lock().read(self.arg(1)?, &mut data)?;
         let to = self.endpoint(self.arg(3)?)?;
+        to.map_or(Ok(()), security::may_reach)?;
         let until = self.deadline(self.arg(5)?)?;
         let count = socket.send(self.thread, &data, to, until)?;
         self.write(self.arg(4)?, count as u32)?;

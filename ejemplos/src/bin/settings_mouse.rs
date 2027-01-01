@@ -28,7 +28,7 @@ const SET_CHARACTERS: u32 = 0x6D;
 const GET_SPEED: u32 = 0x70;
 const SET_SPEED: u32 = 0x71;
 
-const PRECISE: &str = "Más rápido cuanto más deprisa se mueve";
+const PRECISE: &str = "Mejorar la precisión del puntero";
 
 #[link(name = "user32")]
 unsafe extern "system" {

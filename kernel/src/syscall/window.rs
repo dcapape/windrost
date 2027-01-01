@@ -1,14 +1,15 @@
 //! What `user32` and `gdi32` ask for.
 
 use super::{Call, Result};
+use crate::desktop::Picture;
 use crate::object::Object;
 use crate::{display, input, layouts, pointer, power, process, scheduler, security, window};
 use alloc::vec::Vec;
 use comun::keyboard::{Chosen, KeyboardOptions, OPTIONS};
-use comun::mouse::{self, MouseOptions};
+use comun::mouse::{self, MouseOptions, PointerLook};
 use comun::nt::{Status, integrity, job};
 use comun::window::operation::*;
-use comun::window::{DisplayColors, NewWindow, Placement, Present, Rect};
+use comun::window::{DisplayColors, NewWindow, Placement, Present, Rect, cursor};
 
 /// No text or list from the program can be larger.
 const MAXIMUM: usize = 1 << 16;
@@ -221,7 +222,16 @@ impl Call<'_> {
                 }
                 window::set_low_hook(thread, a as u32, b as u32 != 0)?;
             }
-            CURSOR_IMAGE => {
+            SYSTEM_CURSOR if window == cursor::NONE => {
+                security::require(integrity::MEDIUM)?;
+                window::restore_cursors();
+            }
+            CURSOR_IMAGE | SYSTEM_CURSOR => {
+                // With one of the system, the window is which one.
+                let instead_of = (operation == SYSTEM_CURSOR).then_some(window);
+                if instead_of.is_some() {
+                    security::require(integrity::MEDIUM)?;
+                }
                 let (width, height) = (b as u32 as i32, (b >> 32) as i32);
                 let allowed = 1..=window::LARGEST_CURSOR;
                 if !allowed.contains(&width) || !allowed.contains(&height) {
@@ -245,7 +255,13 @@ impl Call<'_> {
                 }
                 let pixels = self.read_many(a, (frames * area) as usize)?;
                 let hot = (c as i32, (c >> 32) as i32);
-                window::set_cursor_image(pixels, (width, height), hot, steps);
+                let picture = Picture {
+                    pixels,
+                    size: (width, height),
+                    hot,
+                    steps,
+                };
+                window::set_cursor_image(picture, instead_of)?;
             }
             SET_REGION => {
                 let region = match (c as u32 != 0, b as u32 as usize) {
@@ -320,6 +336,13 @@ impl Call<'_> {
                 let numbers = self.read_many(a, mouse::OPTIONS)?;
                 let numbers = *numbers.first_chunk().ok_or(Status::INVALID_PARAMETER)?;
                 pointer::set_options(MouseOptions::from_numbers(numbers))?;
+            }
+            POINTER_LOOK => self.write_many(a, &pointer::look().numbers())?,
+            SET_POINTER_LOOK => {
+                security::require(integrity::MEDIUM)?;
+                let numbers = self.read_many(a, mouse::LOOK)?;
+                let numbers = *numbers.first_chunk().ok_or(Status::INVALID_PARAMETER)?;
+                pointer::set_look(PointerLook::from_numbers(numbers))?;
             }
             END => {
                 self.check_job(job::NO_EXIT_WINDOWS)?;

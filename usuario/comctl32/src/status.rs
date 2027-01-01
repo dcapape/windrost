@@ -401,16 +401,19 @@ pub struct DrawItem {
 }
 
 fn draw(window: u64, context: u64, whole: &Rect) {
-    const LINE: u32 = 0xD7_D7D7;
     let Some(bar) = state::<Status>(window) else {
         return;
     };
     let back = match bar.back {
-        DEFAULT_COLOR => theme::FACE,
+        DEFAULT_COLOR => theme::face(),
         back => back,
     };
     fill(context, whole, back);
-    fill(context, &Rect::new(0, 0, whole.right, 1), LINE);
+    fill(
+        context,
+        &Rect::new(0, 0, whole.right, 1),
+        theme::status_line(),
+    );
     let count = if bar.is_simple { 1 } else { bar.parts.len() };
     for at in 0..count {
         let Some(bar) = state::<Status>(window) else {
@@ -424,7 +427,7 @@ fn draw(window: u64, context: u64, whole: &Rect) {
         };
         if at + 1 < count && part.kind & kind::NO_BORDERS == 0 {
             let line = Rect::new(area.right, area.top + 1, area.right + 1, area.bottom - 3);
-            fill(context, &line, LINE);
+            fill(context, &line, theme::status_line());
         }
         if part.kind & kind::OWNER_DRAWN != 0 {
             let id = crate::base::id_of(window);
@@ -455,7 +458,7 @@ fn draw(window: u64, context: u64, whole: &Rect) {
     if has_grip(window) {
         for (x, y) in [(1, 3), (2, 2), (2, 3), (3, 1), (3, 2), (3, 3)] {
             let dot = Rect::sized(whole.right - 14 + 3 * x, whole.bottom - 14 + 3 * y, 2, 2);
-            fill(context, &dot, 0xBF_BFBF);
+            fill(context, &dot, theme::grip());
         }
     }
 }
@@ -465,12 +468,12 @@ fn draw_text(context: u64, whole: &[u16], area: &Rect, kind: u32) {
     const TAB: u16 = 9;
     let options = format::ONE_LINE | format::MIDDLE | format::NO_PREFIX;
     if kind & kind::NO_TABS != 0 {
-        text(context, whole, area, options, theme::TEXT);
+        text(context, whole, area, options, theme::text());
         return;
     }
     let places = [0, format::CENTER, format::RIGHT];
     for (part, place) in whole.splitn(3, |&unit| unit == TAB).zip(places) {
-        text(context, part, area, options | place, theme::TEXT);
+        text(context, part, area, options | place, theme::text());
     }
 }
 

@@ -33,6 +33,8 @@ pub(super) const AWAY: u64 = 1 << 52;
 pub(super) const DEVICE: u64 = 1 << 53;
 /// The CPU sets it when the page is used.
 const ACCESSED: u64 = 1 << 5;
+/// And this one, when it is written to.
+const DIRTY: u64 = 1 << 6;
 pub const NO_EXECUTE: u64 = 1 << 63;
 const ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
 
@@ -78,7 +80,7 @@ pub fn current_root() -> u64 {
 }
 
 /// Creates the root of a process, with the lower half empty.
-pub(super) fn new_root() -> Result<u64, OutOfMemory> {
+pub fn new_root() -> Result<u64, OutOfMemory> {
     let root = frames::allocate()?;
     // SAFETY: both tables have 512 entries and do not overlap.
     unsafe {
@@ -296,6 +298,31 @@ pub(super) fn is_idle(root: u64, virt: u64) -> bool {
     entry.fetch_and(!ACCESSED, Ordering::Relaxed) & ACCESSED == 0
 }
 
+/// Whether the page has been written to. With `forgetting`, from now on it has not: some processor
+/// may not notice until `processor::forget`.
+pub(super) fn is_written(root: u64, virt: u64, forgetting: bool) -> bool {
+    let _lock = TABLES.lock();
+    let Some(entry) = last(root, virt) else {
+        return false;
+    };
+    // SAFETY: as in `is_idle`.
+    let entry = unsafe { AtomicU64::from_ptr(entry) };
+    let before = match forgetting {
+        true => entry.fetch_and(!DIRTY, Ordering::Relaxed),
+        false => entry.load(Ordering::Relaxed),
+    };
+    before & PRESENT != 0 && before & DIRTY != 0
+}
+
+/// Notes down that the kernel has written to a page of the program, which the CPU does not see.
+pub(super) fn note_written(root: u64, virt: u64) {
+    let _lock = TABLES.lock();
+    if let Some(entry) = last(root, virt) {
+        // SAFETY: as in `is_idle`.
+        unsafe { AtomicU64::from_ptr(entry) }.fetch_or(DIRTY, Ordering::Relaxed);
+    }
+}
+
 /// Takes the frame away from a page, which keeps its permissions, and returns its entry. Until
 /// `processor::forget` is called, some processor may keep using it.
 pub(super) fn send_away(root: u64, virt: u64) -> u64 {
@@ -352,7 +379,7 @@ pub(super) fn set_flags(root: u64, virt: u64, flags: u64) -> Option<u64> {
         false => flags,
     };
     // SAFETY: same as above.
-    unsafe { *entry = old & (ADDRESS | PRESENT | SHARED | LAZY | AWAY) | flags };
+    unsafe { *entry = old & (ADDRESS | PRESENT | SHARED | LAZY | AWAY | DIRTY) | flags };
     Some(old)
 }
 

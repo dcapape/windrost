@@ -118,6 +118,27 @@ impl Volume {
         both!(self, volume => volume.identity())
     }
 
+    /// Changes its name.
+    pub fn set_label(&mut self, label: &str) -> Result {
+        both!(self, volume => volume.set_label(label))
+    }
+
+    /// The extended attributes of a file, as they are in the disk.
+    pub fn extended(&mut self, entry: &Entry) -> Result<Vec<u8>> {
+        match self {
+            Self::Fat(_) => Err(Status::EXTENDED_NOT_SUPPORTED),
+            Self::Ntfs(volume) => volume.extended(entry),
+        }
+    }
+
+    pub fn set_extended(&mut self, entry: &Entry, data: &[u8], summary: &[u8]) -> Result {
+        match self {
+            Self::Fat(_) if data.is_empty() => Ok(()),
+            Self::Fat(_) => Err(Status::EXTENDED_NOT_SUPPORTED),
+            Self::Ntfs(volume) => volume.set_extended(entry, data, summary),
+        }
+    }
+
     pub fn capacity(&self) -> u64 {
         both!(self, volume => volume.capacity())
     }
@@ -188,6 +209,20 @@ impl Volume {
 
     pub fn find(&mut self, directory: &Entry, name: &str) -> Result<Option<Entry>> {
         both!(self, volume => volume.find(directory, name))
+    }
+
+    /// Whether an entry is one of those of a folder.
+    pub fn is_in(&self, entry: &Entry, folder: &Entry) -> bool {
+        match self {
+            Self::Fat(_) => fat::Volume::is_in(entry, folder),
+            Self::Ntfs(_) => ntfs::Volume::is_in(entry, folder),
+        }
+    }
+
+    /// When a folder was created and when it changed, as the disk says. The root of FAT32 has no
+    /// dates.
+    pub fn times(&mut self, folder: &Entry) -> Result<[i64; 2]> {
+        both!(self, volume => volume.times(folder))
     }
 
     /// Creates a file or a folder. The name must not already exist.

@@ -633,7 +633,7 @@ unsafe extern "system" fn watch_edit(
                 // SAFETY: the context is given back here.
                 unsafe {
                     let context = GetDC(edit);
-                    fill(context, &place, theme::WINDOW);
+                    fill(context, &place, theme::window());
                     draw_image(window, context, &item, false, (place.left, place.top));
                     ReleaseDC(edit, context);
                 }
@@ -711,9 +711,9 @@ fn draw(window: u64, drawn: &Drawn) {
     let area = drawn.area;
     if !is_field {
         let back = if is_marked {
-            theme::ACCENT
+            theme::accent()
         } else {
-            theme::WINDOW
+            theme::window()
         };
         fill(drawn.context, &area, back);
     }
@@ -740,9 +740,9 @@ fn draw(window: u64, drawn: &Drawn) {
             ..area
         };
         let color = match (is_marked, drawn.state & DISABLED != 0) {
-            (_, true) => theme::TEXT_DISABLED,
-            (true, _) => theme::WINDOW,
-            _ => theme::TEXT,
+            (_, true) => theme::text_disabled(),
+            (true, _) => theme::accent_text(),
+            _ => theme::text(),
         };
         let options = match is_cut {
             true => format::LINE,

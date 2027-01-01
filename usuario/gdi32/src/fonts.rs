@@ -116,8 +116,16 @@ unsafe fn tell<T: Unit>(name: &[u16], script: u8, by_script: bool, told: u64, da
     // SAFETY: it is the function given by the program.
     let told: Told = unsafe { core::mem::transmute(told) };
     let mut result = 1;
-    // The usual ones and those the program may have brought.
+    // The usual ones, the rest of those installed and those the program may have brought.
     let mut families: Vec<String> = FAMILIES.iter().map(|&family| family.into()).collect();
+    if !families.iter().any(|family| same(family, name)) {
+        for family in crate::face::other_families() {
+            if !families.contains(&family) {
+                families.push(family);
+            }
+        }
+        families.sort_by_key(|family| family.to_lowercase());
+    }
     for (family, ..) in crate::face::installed() {
         let family = String::from_utf16_lossy(&family);
         if !families.contains(&family) {

@@ -815,8 +815,8 @@ pub fn draw(window: u64, context: u64, whole: &Rect, update: &Rect) {
         return;
     };
     let back = match is_enabled(window) {
-        true => color_or(found.back, theme::WINDOW),
-        false => theme::FACE,
+        true => color_or(found.back, theme::window()),
+        false => theme::face(),
     };
     fill(context, whole, back);
     let mut custom = CustomItem {
@@ -856,7 +856,7 @@ pub fn draw(window: u64, context: u64, whole: &Rect, update: &Rect) {
             row.whole.top
         };
         let line = Rect::new(row.icon.left, y - 1, whole.right - 4, y + 1);
-        fill(context, &line, theme::ACCENT);
+        fill(context, &line, theme::accent());
     }
     if asked & answer::AFTER != 0 {
         custom.base.stage = stage::AFTER;
@@ -878,14 +878,14 @@ fn draw_item(window: u64, context: u64, item: u64, row: &Row, asked: u64, back: 
     let is_strong = found.has_focus || state & is::DROP_TARGET != 0;
     let is_full = style & style::FULL_ROW != 0 && style & style::LINES == 0;
     let normal = match is_enabled(window) {
-        true => color_or(found.text_color, theme::TEXT),
-        false => theme::TEXT_DISABLED,
+        true => color_or(found.text_color, theme::text()),
+        false => theme::text_disabled(),
     };
     let (mut text_color, mut label_back) = match (shows, is_strong) {
-        (true, true) if is_full => (theme::TEXT, theme::SELECTED_ROW),
-        (true, true) => (theme::WINDOW, theme::ACCENT),
-        (true, false) => (theme::TEXT, theme::SELECTED_AWAY),
-        _ if found.hot == item => (theme::ACCENT, back),
+        (true, true) if is_full => (theme::text(), theme::selected_row()),
+        (true, true) => (theme::accent_text(), theme::accent()),
+        (true, false) => (theme::text(), theme::selected_away()),
+        _ if found.hot == item => (theme::accent_ink(), back),
         _ => (normal, back),
     };
     let mut flags = 0;
@@ -974,8 +974,8 @@ fn draw_parts(window: u64, context: u64, item: u64, row: &Row, given: &Answer, s
     }
     if has_button && (found.level(item) > 0 || style & style::LINES_AT_ROOT != 0) {
         let (direction, color) = match state & is::OPEN {
-            0 => (Direction::Right, 0xA6_A6A6),
-            _ => (Direction::Down, 0x40_4040),
+            0 => (Direction::Right, theme::branch_closed()),
+            _ => (Direction::Down, theme::branch_open()),
         };
         let area = Rect::new(
             row.button.left + 1,
@@ -986,7 +986,7 @@ fn draw_parts(window: u64, context: u64, item: u64, row: &Row, given: &Answer, s
         if style & style::LINES != 0 {
             // So that the line does not cross the arrow.
             let (x, y) = ((area.left + area.right) / 2, (area.top + area.bottom) / 2);
-            let back = color_or(found.back, theme::WINDOW);
+            let back = color_or(found.back, theme::window());
             fill(context, &Rect::new(x - 6, y - 6, x + 6, y + 6), back);
         }
         chevron(context, &area, direction, 4, color);
@@ -1027,8 +1027,7 @@ fn draw_parts(window: u64, context: u64, item: u64, row: &Row, given: &Answer, s
 
 /// The lines that join an item with those of its level and with those that contain it.
 fn draw_lines(found: &Tree, context: u64, item: u64, row: &Row, style: u32) {
-    const LINE: u32 = 0xC8_C8C8;
-    let color = color_or(found.line_color, LINE);
+    let color = color_or(found.line_color, theme::branch_line());
     let at_root = style & style::LINES_AT_ROOT != 0;
     let Some(node) = found.node(item) else {
         return;

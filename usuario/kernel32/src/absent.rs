@@ -1,7 +1,7 @@
 //! Services of Windows that windrost does not have. Programs ask for them in their file, and would not
 //! start without their DLLs, but they know how to do without them if they are told so.
 
-use crate::{Bool, INVALID_HANDLE, error, fail};
+use crate::{Bool, error, fail};
 
 /// Functions that give the error themselves.
 macro_rules! answers {
@@ -26,15 +26,6 @@ macro_rules! refuses {
 
 const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
 const E_HANDLE: i32 = 0x8007_0006_u32 as i32;
-
-// --- `tdh`: the meaning of the events that others record ---
-
-answers! {
-    error::NOT_FOUND => u32 {
-        TdhGetEventInformation TdhGetEventMapInformation TdhGetProperty TdhGetPropertySize
-        TdhFormatProperty TdhEnumerateProviders TdhGetManifestEventInformation
-    }
-}
 
 // --- `cldapi`: folders stored in the cloud that are downloaded when they are opened ---
 
@@ -62,27 +53,6 @@ answers! {
     0 => u32 {
         CfGetPlaceholderStateFromAttributeTag CfGetPlaceholderStateFromFileInfo
         CfGetPlaceholderStateFromFindData
-    }
-}
-
-// --- `ktmw32`: changes to several files that are made all at once or not at all ---
-
-macro_rules! no_transactions {
-    ($($name:ident)*) => { $(
-        #[unsafe(no_mangle)]
-        pub extern "system" fn $name() -> u64 {
-            fail(error::NOT_SUPPORTED);
-            INVALID_HANDLE
-        }
-    )* };
-}
-
-no_transactions! { CreateTransaction OpenTransaction CreateTransactionManager OpenTransactionManager }
-
-refuses! {
-    error::INVALID_HANDLE => Bool {
-        CommitTransaction CommitTransactionAsync RollbackTransaction RollbackTransactionAsync
-        GetTransactionId GetTransactionInformation SetTransactionInformation
     }
 }
 

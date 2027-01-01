@@ -67,36 +67,61 @@ pub fn install_own() {
     const CONTROL: &str = r"HKLM\SYSTEM\CurrentControlSet\Control";
     /// Up to which ones have been created.
     const MARK: &str = "OwnServices";
-    const LATEST: u32 = 1;
+    const LATEST: u32 = 2;
     let Some((key, _)) = Path::parse(CONTROL).and_then(|path| path.create(READ | WRITE).ok())
     else {
         return;
     };
     let known = key.value(MARK).ok();
     let known = known.and_then(|value| registry::number(value.kind, &value.data));
-    if known.is_some_and(|known| known >= LATEST.into()) {
-        return;
-    }
-    for (name, display, description, argument) in [
+    let known = known.unwrap_or(0);
+    // If it fails, it is opened again a minute later, however many times it happens.
+    let again = Failures {
+        reset: 24 * 60 * 60,
+        actions: vec![Action {
+            kind: Action::RESTART,
+            delay: 60_000,
+        }],
+        ..Failures::default()
+    };
+    for (since, name, display, description, program, failures) in [
         (
+            1,
             "LanmanWorkstation",
             "Workstation",
             "Uses the shared folders of other computers, with the SMB protocol. If it is stopped, \
              those connections are not available.",
-            "workstation",
+            "lanman.exe workstation",
+            Failures::default(),
         ),
         (
+            1,
             "LanmanServer",
             "Server",
             "Shares folders of this computer with others, with the SMB protocol. If it is stopped, \
              nobody can use them.",
-            "server",
+            "lanman.exe server",
+            Failures::default(),
+        ),
+        // The name is that of Windows Update, for whoever looks for it.
+        (
+            2,
+            "wuauserv",
+            "Windrost Update",
+            "Looks for new versions of the apps installed with gestor, and installs them. If it is \
+             stopped, they are not kept up to date.",
+            "windrost-update.exe /servicio",
+            again,
         ),
     ] {
+        if known >= since {
+            continue;
+        }
         let mut new = Settings::new(name);
         new.display = display.into();
         new.description = description.into();
-        new.path = format!(r"%SystemRoot%\System32\lanman.exe {argument}");
+        new.path = format!(r"%SystemRoot%\System32\{program}");
+        new.failures = failures;
         new.start = start::AUTOMATIC;
         if new.save().is_err() {
             return;

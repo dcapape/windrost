@@ -122,8 +122,12 @@ const SERVICES: &str = "services";
 const OTHER_TOOLS: [&str; 4] = ["curl", "tar-mios", "ntfind", "unix"];
 /// And the registry editor, which on Windows is not in `System32`.
 const EDITOR: &str = "regedit";
+/// The permissions of a file, which its properties open.
+const PERMISSIONS: &str = "permissions";
 /// The rules of the firewall.
 const FIREWALL: &str = "firewall";
+/// The fonts, one by one.
+const FONT_VIEWER: &str = "fontview";
 /// The window of the services and the one of the tasks, which `services.msc` and `taskschd.msc` open.
 const CONSOLE: &str = "mmc";
 /// What keeps the apps up to date: its service and its window.
@@ -144,6 +148,8 @@ const TASK_OBJECTS: &str = "taskschd";
 const OLD_TASK_OBJECTS: &str = "mstask";
 /// The event log, for the programs. With the standard library.
 const EVENT_LOG: &str = "wevtapi";
+/// What the events of the traces have inside. With the standard library.
+const TRACE_SCHEMAS: &str = "tdh";
 /// The service that is a DLL, for the tests.
 const DLL_SERVICE: &str = "dll_service";
 /// Media Foundation, and what decodes for it. Also with the standard library.
@@ -161,7 +167,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 182] = [
+const PROGRAMS: [(&str, &str); 190] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -185,6 +191,7 @@ const PROGRAMS: [(&str, &str); 182] = [
     ("taskschd.dll", SYSTEM),
     ("mstask.dll", SYSTEM),
     ("wevtapi.dll", SYSTEM),
+    ("tdh.dll", SYSTEM),
     ("mfcodecs.dll", SYSTEM),
     ("shell32.dll", SYSTEM),
     ("version.dll", SYSTEM),
@@ -211,6 +218,7 @@ const PROGRAMS: [(&str, &str); 182] = [
     ("hola-nt.exe", TESTS),
     ("hola.exe", TESTS),
     ("pruebas.exe", TESTS),
+    ("nativas.exe", TESTS),
     ("excepciones.exe", TESTS),
     ("com.exe", TESTS),
     ("hilos.exe", TESTS),
@@ -232,6 +240,8 @@ const PROGRAMS: [(&str, &str); 182] = [
     ("ipconfig.exe", SYSTEM),
     ("regedit.exe", WINDOWS_FOLDER),
     ("firewall.exe", SYSTEM),
+    ("permissions.exe", SYSTEM),
+    ("fontview.exe", SYSTEM),
     ("mmc.exe", SYSTEM),
     ("windrost-update.exe", SYSTEM),
     ("explorer.exe", WINDOWS_FOLDER),
@@ -270,6 +280,7 @@ const PROGRAMS: [(&str, &str); 182] = [
     ("settings_memory.exe", TESTS),
     ("settings_language.exe", TESTS),
     ("settings_taskbar.exe", TESTS),
+    ("settings_personalization.exe", TESTS),
     ("clock_after_pause.exe", TESTS),
     ("virtualbox.exe", TESTS),
     ("shared_folders.exe", TESTS),
@@ -287,6 +298,7 @@ const PROGRAMS: [(&str, &str); 182] = [
     ("extras.exe", TESTS),
     ("registro.exe", TESTS),
     ("cortafuegos.exe", TESTS),
+    ("fuentes.exe", TESTS),
     ("paquetes.exe", TESTS),
     ("permisos.exe", TESTS),
     ("nombres.exe", TESTS),
@@ -304,6 +316,7 @@ const PROGRAMS: [(&str, &str); 182] = [
     ("tzutil.exe", SYSTEM),
     ("zona.exe", TESTS),
     ("old_disk.exe", TESTS),
+    ("folder_dates.exe", TESTS),
     ("hora.exe", TESTS),
     ("languages.exe", TESTS),
     ("notification-area.exe", TESTS),
@@ -321,6 +334,7 @@ const PROGRAMS: [(&str, &str); 182] = [
     ("test_driver.dll", TESTS),
     ("drivers.exe", TESTS),
     ("event_log.exe", TESTS),
+    ("event_schemas.exe", TESTS),
     ("scheduled_tasks.exe", TESTS),
     ("session.exe", TESTS),
     ("old_tasks.exe", TESTS),
@@ -396,6 +410,9 @@ const ONLY_CMD_NAMES: [&str; 2] = ["sort", "timeout"];
 const UNIX: &str = r"C:\Windows\Unix";
 /// The test that carries them: the others do not need them, and they are 17 MB for each disk.
 const WITH_COREUTILS: &str = "coreutils";
+/// With the font pack.
+const FONTS: &str = "fonts";
+const FONT_FAMILIES: &str = r#"familias: 33 ["Abril Fatface", "Alegreya Sans", "Arial", "Arimo", "Atkinson Hyperlegible", "Bebas Neue", "Caladea", "Calibri", "Cambria", "Carlito", "Comic Neue", "Courier New", "Courier Prime", "Cousine", "Crimson Text", "Gelasio", "Gentium Plus", "Georgia", "IBM Plex Mono", "IM FELL English", "Lobster", "Noto Sans Symbols", "Noto Sans Symbols 2", "Patrick Hand", "Press Start 2P", "Segoe Fluent Icons", "Segoe MDL2 Assets", "Segoe UI", "Selawik", "Times New Roman", "Tinos", "UnifrakturMaguntia", "VT323"]"#;
 /// The one that has `bash`, `git` and our own Unix commands.
 const WITH_BASH: &str = "bash";
 /// The DLLs that draw in 3D, with a folder for the licence of each one. It is also in the `PATH`.
@@ -409,6 +426,7 @@ const GESTOR: &str = r"C:\Program Files\Gestor";
 const STARTUP: &str = "startup";
 /// The folders of a disk from another version are moved, and what is no longer brought is deleted.
 const OLD_DISK: &str = "old-disk";
+const MEMORY_DISK: &str = "memory-disk";
 /// Test in which it starts with the desktop.
 const DESKTOP: &str = "desktop";
 /// The one with the settings window, which is not in the others either.
@@ -434,6 +452,7 @@ const TASKBAR_KEYBOARD: &str = "taskbar-keyboard";
 /// The icon of Bluetooth in the taskbar.
 const TASKBAR_BLUETOOTH: &str = "taskbar-bluetooth";
 const SETTINGS_TASKBAR: &str = "settings-taskbar";
+const SETTINGS_PERSONALIZATION: &str = "settings-personalization";
 const VOLUME_SLIDER: &str = "volume-slider";
 /// And so is using the address that has been chosen for the card.
 const NETWORK_STARTUP: &str = "network-startup";
@@ -823,8 +842,8 @@ fn vm_name() -> String {
 const DISK_MEGABYTES: u32 = 4096;
 /// Each test's, which is created and deleted.
 const TEST_DISK_MEGABYTES: u32 = 1024;
-/// One of the tests', with a different cluster size and that can be filled.
-const SMALL_DISK_MEGABYTES: u32 = 160;
+/// One of the tests', with a different size. The programs of the `quick` build, some 210 MB, have to fit.
+const SMALL_DISK_MEGABYTES: u32 = 384;
 /// The user's machine. A YouTube video takes the browser past 1 GB, and there is no page file.
 const RUN_MEMORY_MEGABYTES: u32 = 2048;
 /// With 512 even arke works, a file explorer that draws with Direct3D, but at
@@ -845,8 +864,8 @@ const USAGE: &str = "\
 Usage: cargo xtask <command>
 
   build         builds the kernel and generates target/windrost.iso
-  build --memory
-                generates target/windrost-memory.iso, which keeps «C:» in memory and
+  build --livecd
+                generates target/windrost-livecd.iso, which keeps «C:» in memory and
                 does not touch any disk, except to record in its own stick what
                 it finds: for a real computer
   build --tests generates target/windrost-test-*.iso, which run the tests of the kernel in a
@@ -907,7 +926,9 @@ fn main() -> ExitCode {
     }
     let result = match args[..] {
         ["build"] => build().map(|iso| println!("{}", iso.display())),
-        ["build", "--memory"] => build_in_memory(false).map(|iso| println!("{}", iso.display())),
+        ["build", "--livecd" | "--memory"] => {
+            build_in_memory(false).map(|iso| println!("{}", iso.display()))
+        }
         ["build", "--memory", "--radeon"] => {
             build_in_memory(true).map(|iso| println!("{}", iso.display()))
         }
@@ -1132,7 +1153,9 @@ fn build_programs() -> Result<Vec<Installed>> {
         TASK_OBJECTS,
         OLD_TASK_OBJECTS,
         EVENT_LOG,
+        TRACE_SCHEMAS,
         DLL_SERVICE,
+        SHARING,
         VIDEO[0],
         VIDEO[1],
     ];
@@ -1141,8 +1164,9 @@ fn build_programs() -> Result<Vec<Installed>> {
         ORDERS,
         EDITOR,
         WIFI_SERVICE,
-        SHARING,
         FIREWALL,
+        PERMISSIONS,
+        FONT_VIEWER,
         CONSOLE,
         UPDATE,
         TOOLS,
@@ -1310,6 +1334,17 @@ fn radeon() -> Result<Vec<Installed>> {
     ])
 }
 
+/// The fonts to write with, and their licenses. They are not in the tests, which count those there are.
+fn font_pack() -> Result<Vec<Installed>> {
+    let install = |(name, path): (String, PathBuf)| {
+        Ok(Installed {
+            destination: format!(r"C:\Windows\Fonts\{name}"),
+            data: read(&path)?,
+        })
+    };
+    components::font_pack().map(install).collect()
+}
+
 fn programs_dir() -> PathBuf {
     root().join("target").join(WINDOWS).join(profile())
 }
@@ -1338,7 +1373,9 @@ fn build_complete() -> Result<Build> {
     build.files.extend(sanderling()?);
     build.files.extend(arke()?);
     build.files.extend(desktop()?);
+    build.files.extend(wallpapers()?);
     build.files.extend(settings()?);
+    build.files.extend(font_pack()?);
     build.files.extend(start_menu());
     build.files.push(retired());
     build.add_graphics(DIRECT3D)?;
@@ -1636,7 +1673,7 @@ fn as_gestor(id: &str, title: &str, record: String) -> Result<[Installed; 3]> {
 
 /// What the Start menu shows of the programs that come with windrost, besides the media player and the
 /// web browser. The names are those that the desktop gives them, so that they do not appear twice.
-const START_PROGRAMS: [(&str, &str); 11] = [
+const START_PROGRAMS: [(&str, &str); 12] = [
     ("Archivos", r"C:\Windows\explorer.exe"),
     ("Terminal", r"C:\Windows\System32\consola.exe"),
     ("Bloc de notas", r"C:\Windows\System32\notepad.exe"),
@@ -1647,6 +1684,7 @@ const START_PROGRAMS: [(&str, &str); 11] = [
     ),
     ("Editor del registro", r"C:\Windows\regedit.exe"),
     ("Firewall", r"C:\Windows\System32\firewall.exe"),
+    ("Fuentes", r"C:\Windows\System32\fontview.exe"),
     ("Servicios", r"C:\Windows\System32\mmc.exe"),
     ("Programador de tareas", r"C:\Windows\System32\taskschd.msc"),
     (
@@ -1701,6 +1739,19 @@ fn retired() -> Installed {
         destination: r"C:\Windows\System32\config\retired.txt".into(),
         data: paths.join("\n").into_bytes(),
     }
+}
+
+/// The pictures for the desktop, which `recursos/fondos/generar.py` draws.
+fn wallpapers() -> Result<Vec<Installed>> {
+    let folder = Path::new("recursos/fondos");
+    let names = ["Aurora", "Dunas", "Flor", "Mareas"];
+    let files = names.map(|name| {
+        Ok(Installed {
+            destination: format!("C:\\Windows\\Web\\Wallpaper\\Theme1\\{name}.jpg"),
+            data: read(&folder.join(format!("{name}.jpg")))?,
+        })
+    });
+    files.into_iter().collect()
 }
 
 /// The desktop, which the kernel opens at startup if present.
@@ -1872,7 +1923,7 @@ fn build_in_memory(with_radeon: bool) -> Result<PathBuf> {
         "windrost-radeon.iso"
     } else {
         build.remove_tests();
-        "windrost-memory.iso"
+        "windrost-livecd.iso"
     };
     let iso = root().join("target").join(name);
     write_iso(&iso, &build, &options)?;
@@ -1882,9 +1933,9 @@ fn build_in_memory(with_radeon: bool) -> Result<PathBuf> {
     Ok(iso)
 }
 
-/// The tests that the kernel runs by itself, for when there is no VirtualBox. Their machine needs a
-/// disk that windrost may format. That of the graphics card also needs one that VirtualBox does not have:
-/// the virtio of QEMU, with Venus.
+/// The tests that the kernel runs by itself, and that of the services, for when there is no VirtualBox.
+/// Their machine needs a disk that windrost may format. That of the graphics card also needs one that
+/// VirtualBox does not have: the virtio of QEMU, with Venus.
 fn build_tests() -> Result {
     let mut build = build_all()?;
     for name in ["nucleo", "usuario", "disco", "concentradores", "radeon"] {
@@ -1896,6 +1947,13 @@ fn build_tests() -> Result {
         write_iso(&iso, &build, &format!("prueba={name}"))?;
         println!("{}", iso.display());
     }
+    let iso = root().join("target/windrost-test-servicios.iso");
+    write_iso(
+        &iso,
+        &build,
+        &execute(r"C:\Pruebas\service_control.exe", &[])?,
+    )?;
+    println!("{}", iso.display());
     build.add_graphics(DIRECT3D)?;
     // The pretend card does not draw: of what is drawn, only that it ends matters.
     let iso = root().join("target/windrost-test-drm.iso");
@@ -2265,7 +2323,7 @@ const DISPLAY_OUTPUT: &[&str] = &[
     "Apagando.",
 ];
 
-const SCENARIOS: [Scenario; 165] = [
+const SCENARIOS: [Scenario; 170] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -2322,7 +2380,7 @@ const SCENARIOS: [Scenario; 165] = [
         ],
     },
     Scenario {
-        name: "memory-disk",
+        name: MEMORY_DISK,
         firmware: Firmware::Efi,
         command_line: "memory prueba=disco",
         disk: false,
@@ -2520,6 +2578,41 @@ const SCENARIOS: [Scenario; 165] = [
         ],
     },
     Scenario {
+        name: FONTS,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\fuentes.exe",
+        disk: true,
+        network: false,
+        keys: &[(
+            "visor abierto",
+            "<foto fuentes-archivo><ctrl+f>calibri<foto fuentes-muestra><ctrl+2><foto fuentes-caracteres><ctrl+3><foto fuentes-detalles><alt+f4>",
+        )],
+        expected: &[
+            FONT_FAMILIES,
+            "Calibri: Calibri, mide como Carlito: true, línea de 39",
+            "Cambria: Cambria, mide como Caladea: true, línea de 37",
+            "Georgia: Georgia, mide como Gelasio: true, línea de 36",
+            "sin alguna letra del español: []",
+            "espacio que no se parte: true",
+            "no son los del Mac: true",
+            "faltan: \"ªº\"",
+            "Gentium Plus: Gentium Plus",
+            "DirectWrite: [true, true, true, true, true, false]",
+            "GDI+: [true, true, true, true, true, false]",
+            "licencias: 18",
+            "no es una fuente: Some(11)",
+            "instalar: Some(0)",
+            "está: true",
+            "otra vez: Some(12)",
+            "quitar: Some(0)",
+            "sigue: false",
+            "quitar una del sistema: Some(14)",
+            "fuera de la carpeta: Some(14)",
+            "visor cerrado: 0",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
         name: SETTINGS,
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\ajustes.exe",
@@ -2543,7 +2636,7 @@ const SCENARIOS: [Scenario; 165] = [
             "cambia el verano: true",
             r#"Mostrar los segundos: Some("0x1") y luego Some("0x0")"#,
             r#"Mostrar la hora y la fecha: Some("0x0") y luego Some("0x1")"#,
-            r#"Poner en hora al encender: Some("NTP") y luego Some("NoSync")"#,
+            r#"Sincronizar al iniciar: Some("NTP") y luego Some("NoSync")"#,
             "sin red: No se encuentra time.cloudflare.com\n",
             "de fábrica: es-ES 05/04/2026 | domingo, 5 de abril de 2026 | 9:40 | 9:40:07 | \
              -1.234.567,89 | -1.234.567,89 €",
@@ -2877,7 +2970,7 @@ const SCENARIOS: [Scenario; 165] = [
             ),
             (
                 "cuadro de abrir",
-                "<ir 250,399><clic><ir 420,276><doble><ir 420,295><clic><mayús+abajo><mayús+abajo><foto cuadros-varios><ir 700,592><clic>",
+                "<ir 250,399><clic><ir 420,557><clic>C:\\Pruebas<intro><esperar 1000><ir 420,295><clic><mayús+abajo><mayús+abajo><foto cuadros-varios><ir 700,592><clic>",
             ),
         ],
         expected: &[
@@ -3031,8 +3124,12 @@ const SCENARIOS: [Scenario; 165] = [
                 "\\Mis cosas - copia\\carta.txt",
                 "<esperar 2000><ir 300,100><derecho><esperar 1000><arriba><arriba><arriba><derecha><abajo><esperar 500><foto escritorio-efectos><intro><esperar 1000><derecho><esperar 1000><arriba><arriba><intro><esperar 1500><foto escritorio-tiempo><esc><esperar 1000><ir 647,744><esperar 500><foto escritorio-barra><win><esperar 1500><ir 400,280><esperar 500><foto escritorio-anclado>terminal<esperar 1000><intro>",
             ),
-            // Its settings, in the user's folder.
-            (r"C:\>", r"dir /b %LOCALAPPDATA%\RustShell<intro>"),
+            // Its settings, in the user's folder. The other terminal has already written that, and this
+            // one is still opening.
+            (
+                r"C:\>",
+                r"<esperar 3000>dir /b %LOCALAPPDATA%\RustShell<intro>",
+            ),
         ],
         expected: &[
             "\nhola desde su ventana",
@@ -3261,7 +3358,7 @@ const SCENARIOS: [Scenario; 165] = [
             "composición: 0x0 0",
             "marco pintado: 0x0 0",
             "límites: 0x0 true",
-            "oscuro: 0x80263001",
+            "oscuro: 0x0",
             "extender: 0x80263001",
             "esperar: 0x80263001",
             "temas: 0 0",
@@ -3284,7 +3381,7 @@ const SCENARIOS: [Scenario; 165] = [
     Scenario {
         name: "loose",
         firmware: Firmware::Bios,
-        command_line: r"run=C:\Pruebas\sueltas.exe",
+        command_line: r"run=C:\Pruebas\sueltas.exe;C:\Pruebas\nativas.exe registry",
         disk: true,
         network: true,
         keys: &[],
@@ -3292,6 +3389,13 @@ const SCENARIOS: [Scenario; 165] = [
             "abrir acceso: 1 \"uno dos\"",
             "programas cargados para leerlos: bien",
             "enlaces: bien",
+            "945 funciones\r\nmapas de bits: 0 mal\r\ntextos: 0 mal\r\nfechas: 0 mal",
+            "compresión: 0 mal\r\ntablas: 0 mal\r\ndispersión: 0 mal\r\nárboles: 0 mal",
+            "permisos: 0 mal\r\narchivos: 0 mal\r\nobjetos: 0 mal\r\nsistema: 0 mal",
+            "átomos: 0 mal\r\nvariables: 0 mal\r\nimágenes: 0 mal\r\ntareas: 0 mal\r\nesperas: 0 mal",
+            "varias: 0 mal\r\nprocesos: 0 mal\r\ncontextos: 0 mal\r\nrojos y negros: 0 mal",
+            "citas: 0 mal\r\núltimas: 0 mal\r\nestados: 0 mal",
+            "registro: 0 mal",
             "cadena del portapapeles: bien",
             "ratón fingido y última ventana activa: bien",
             "ventana de otro programa: bien",
@@ -3300,7 +3404,7 @@ const SCENARIOS: [Scenario; 165] = [
             "atajos del registro: bien",
             "teclado en la ventana activa: bien",
             "dibujos del programa: bien",
-            r#"letras: 110 ["Arial", "Arimo", "Courier New", "Cousine", "Segoe Fluent Icons", "Segoe MDL2 Assets", "Segoe UI", "Selawik", "Times New Roman", "Tinos"]"#,
+            r#"letras: 112 ["Arial", "Arimo", "Courier New", "Cousine", "Noto Sans Symbols", "Noto Sans Symbols 2", "Segoe Fluent Icons", "Segoe MDL2 Assets", "Segoe UI", "Selawik", "Times New Roman", "Tinos"]"#,
             r#"[("Segoe UI", "Normal", 400, 4), ("Segoe UI", "Cursiva", 400, 4), ("Segoe UI", "Negrita", 700, 4)"#,
             "hay red: 1 1",
             "[código de salida: 0x0]",
@@ -3499,7 +3603,12 @@ const SCENARIOS: [Scenario; 165] = [
         disk: true,
         network: false,
         keys: &[("letras dibujadas", "<foto letras-ventana><alt+f4>")],
-        expected: &["[código de salida: 0x0]", PROGRAMS_DONE],
+        expected: &[
+            "espacio de no separación: bien",
+            "fuente de símbolos: bien",
+            "[código de salida: 0x0]",
+            PROGRAMS_DONE,
+        ],
     },
     Scenario {
         name: "windows",
@@ -3786,7 +3895,7 @@ const SCENARIOS: [Scenario; 165] = [
             "Sonido: Intel HD Audio",
             "ondas reproducidas",
             "sonido compartido",
-            "1 para grabar: Micrófono (windrost)",
+            "1 para grabar: Micrófono",
             "48000 Hz, 2 canales, 16 bits: cerrar mientras: 33",
             "enteros: true, silencio: true, a su ritmo: true, posición: 19200",
             "enteros: true, silencio: true, a su ritmo: true, posición: 6400",
@@ -3817,9 +3926,9 @@ const SCENARIOS: [Scenario; 165] = [
             "la reverberación sigue: true, y se apaga: true",
             "fuentes al final: 0",
             "otros nombres: 4 de 4",
-            "la 2.7: 1 dispositivo, Altavoces (windrost)",
+            "la 2.7: 1 dispositivo, Altavoces",
             "sonido de XAudio2",
-            "1 para grabar: Micrófono (windrost)",
+            "1 para grabar: Micrófono",
             "sonido grabado",
             PROGRAMS_DONE,
         ],
@@ -3835,7 +3944,7 @@ const SCENARIOS: [Scenario; 165] = [
             "Sonido: AC'97",
             "ondas reproducidas",
             "sonido compartido",
-            "1 para grabar: Micrófono (windrost)",
+            "1 para grabar: Micrófono",
             "48000 Hz, 2 canales, 16 bits: cerrar mientras: 33",
             "enteros: true, silencio: true, a su ritmo: true, posición: 19200",
             "enteros: true, silencio: true, a su ritmo: true, posición: 6400",
@@ -3886,7 +3995,7 @@ const SCENARIOS: [Scenario; 165] = [
             "la reverberación sigue: true, y se apaga: true",
             "fuentes al final: 0",
             "otros nombres: 4 de 4",
-            "la 2.7: 1 dispositivo, Altavoces (windrost)",
+            "la 2.7: 1 dispositivo, Altavoces",
             "sonido de XAudio2",
             PROGRAMS_DONE,
         ],
@@ -4454,6 +4563,31 @@ const SCENARIOS: [Scenario; 165] = [
         expected: &["Disco: con DMA", "[ok] pruebas completadas"],
     },
     Scenario {
+        name: "folder-dates",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\folder_dates.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "crear: [true, false]",
+            "escribir: [false, false]",
+            "vaciar: [false, false]",
+            "leer: [false, false]",
+            "cambiar el nombre: [true, false]",
+            "mover: [true, true]",
+            "borrar: [false, true]",
+            "crear una carpeta: [true, false]",
+            "más abajo: [false, true]",
+            "abierta, crear: [true, false]",
+            "abierta, se ve lo mismo: true",
+            "abierta, no vuelve atrás: true",
+            "seguidos, se distinguen: true",
+            "fechas de carpetas: bien",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
         name: "efi-kernel",
         firmware: Firmware::Efi,
         command_line: "prueba=nucleo",
@@ -4573,7 +4707,8 @@ const SCENARIOS: [Scenario; 165] = [
     Scenario {
         name: USB_STICK,
         firmware: Firmware::Bios,
-        command_line: r"run=C:\Pruebas\shared_folders.exe usb",
+        // The one that stays plugged in is FAT32, which keeps the dates in steps of two seconds.
+        command_line: r"run=C:\Pruebas\shared_folders.exe usb;C:\Pruebas\folder_dates.exe D:\",
         disk: true,
         network: false,
         keys: &[
@@ -4602,6 +4737,20 @@ const SCENARIOS: [Scenario; 165] = [
             "lo demás: 3",
             "vuelve: true",
             "la otra sigue: true",
+            "crear: [true, false]",
+            "escribir: [false, false]",
+            "vaciar: [false, false]",
+            "leer: [false, false]",
+            "cambiar el nombre: [true, false]",
+            "mover: [true, true]",
+            "borrar: [false, true]",
+            "crear una carpeta: [true, false]",
+            "más abajo: [false, true]",
+            "abierta, crear: [true, false]",
+            "abierta, se ve lo mismo: true",
+            "abierta, no vuelve atrás: true",
+            "seguidos, se distinguen: false",
+            "fechas de carpetas: bien",
             PROGRAMS_DONE,
         ],
     },
@@ -4875,6 +5024,15 @@ const SCENARIOS: [Scenario; 165] = [
         expected: &["event log: 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
+        name: "event-schemas",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\event_schemas.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["event schemas: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
         name: "tasks",
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\scheduled_tasks.exe",
@@ -4949,6 +5107,39 @@ const SCENARIOS: [Scenario; 165] = [
         network: false,
         keys: &[],
         expected: &["object permissions: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "file-permissions-window",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\file_permissions.exe window",
+        disk: true,
+        network: false,
+        // The page of the properties of a folder, of a file and of a folder that needs the rights of
+        // an administrator, which are asked for.
+        keys: &[
+            (
+                "security page 1: open",
+                "<esperar 1000><foto permisos-pagina><alt+e><esperar 4000><foto permisos-carpeta><alt+g><esperar 1000>Everyone<alt+m><foto permisos-regla><tab><tab><tab><intro><esperar 1000><alt+h><esperar 500><foto permisos-sin-heredar><intro>",
+            ),
+            (
+                "security page 2: open",
+                "<esperar 1000><alt+e><esperar 4000><alt+g><esperar 1000>Users<tab><abajo><alt+l><tab><intro><esperar 1000><foto permisos-archivo><tab><tab><tab><tab><intro>",
+            ),
+            (
+                "security page 3: open",
+                "<esperar 1000><foto permisos-escudo><ctrl+tab><foto acceso-efectivo><ctrl+mayús+tab><alt+e><esperar 5000><foto permisos-administrador><izquierda><intro><esperar 5000><alt+g><esperar 1000>Everyone<alt+l><tab><intro><esperar 1000><tab><tab><tab><tab><intro>",
+            ),
+            // Of several things at once, which had the same ones and which did not.
+            (
+                "security page 4: open",
+                "<esperar 1000><foto permisos-varios><ctrl+mayús+tab><foto varios-general><ctrl+tab><alt+e><esperar 4000><alt+g><esperar 1000>Users<alt+e><tab><tab><intro><esperar 1000><foto permisos-varios-regla><tab><tab><tab><tab><intro>",
+            ),
+            (
+                "security page 5: open",
+                "<esperar 1000><foto permisos-distintos><alt+e><esperar 4000><foto permisos-pregunta><intro><esperar 2000><foto permisos-igualar><tab><tab><tab><tab><tab><tab><intro>",
+            ),
+        ],
+        expected: &["file permissions window: 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
         name: "key-permissions-window",
@@ -5064,27 +5255,34 @@ const SCENARIOS: [Scenario; 165] = [
         network: true,
         keys: &[
             // The rows go every 32 pixels, and the others close when one opens.
-            ("pulsa Sonido.", "<ir 110,303><clic>"),
-            ("pulsa Programas.", "<ir 110,335><clic>"),
-            ("pulsa Red.", "<foto settings-tree><ir 110,175><clic>"),
-            ("pulsa Proxy.", "<ir 110,303><clic>"),
-            ("pulsa Región.", "<ir 110,111><clic>"),
-            ("pulsa Moneda.", "<ir 110,175><clic>"),
-            ("pulsa plegar.", "<ir 44,111><clic>"),
+            ("pulsa Sonido.", "<ir 110,341><clic>"),
+            ("pulsa Programas.", "<ir 110,373><clic>"),
+            ("pulsa Red.", "<foto settings-tree><ir 110,213><clic>"),
+            ("pulsa Proxy.", "<ir 110,341><clic>"),
+            ("pulsa Región.", "<ir 110,149><clic>"),
+            ("pulsa Moneda.", "<ir 110,213><clic>"),
+            ("pulsa plegar.", "<ir 44,149><clic>"),
             ("pulsa desplegar.", "<foto settings-tree-closed><clic>"),
-            ("pulsa la marca de Teclado.", "<ir 44,399><clic>"),
+            ("pulsa la marca de Teclado.", "<ir 44,437><clic>"),
             ("pulsa tres abajo.", "<abajo><abajo><abajo>"),
             ("pulsa dos arriba.", "<arriba><arriba>"),
-            ("pulsa doble en Teclado.", "<ir 110,367><doble>"),
-            ("pulsa Fecha y hora.", "<ir 110,79><clic>"),
-            ("pulsa Idioma.", "<ir 110,143><clic>"),
+            ("pulsa doble en Teclado.", "<ir 110,405><doble>"),
+            ("pulsa Fecha y hora.", "<ir 110,117><clic>"),
+            ("pulsa Idioma.", "<ir 110,181><clic>"),
+            (
+                "escribe énfasis.",
+                "<ctrl+f>enfasis<foto settings-tree-search><intro>",
+            ),
+            ("borra lo escrito.", "<ctrl+f><esc>"),
             ("cerrar", "<alt+f4>"),
         ],
         expected: &[
             "empieza bien: true",
             "árbol: 14 pasos, 0 fallos",
-            "saltos: 506 de 506",
-            "ráfagas: 23 de 23",
+            "buscado: true 1",
+            "todas: true",
+            "saltos: 812 de 812",
+            "ráfagas: 29 de 29",
             "cerrada: Ok(Some(0))",
             PROGRAMS_DONE,
         ],
@@ -5182,7 +5380,7 @@ const SCENARIOS: [Scenario; 165] = [
         ],
         expected: &[
             "al empezar: [100, 100]",
-            "salida: Altavoces (windrost)",
+            "salida: Altavoces",
             "formato: 2 canales, 16 bits, 48000 Hz",
             "volumen: 100 %",
             "balance: Centro",
@@ -5388,7 +5586,7 @@ const SCENARIOS: [Scenario; 165] = [
         ],
         expected: &[
             "antes: - - - - - - - - - - -",
-            "de antes: 1 1 0 3 0 1 0 1 0 1 1 true",
+            "de antes: 1 1 0 2 0 2 0 1 0 1 1 true",
             "se ve: Arriba, En el centro, Normal, Cuadro de búsqueda, Siempre, sin etiquetas, Cuando se llene la barra | [false, true, false, true, true]",
             "izquierda: true",
             "al principio: true true",
@@ -5400,9 +5598,66 @@ const SCENARIOS: [Scenario; 165] = [
             "sin red: true",
             "escondida: true",
             "se ve: Abajo, A la izquierda, Pequeño, Oculta, Nunca, Siempre | [true, false, true, false, false]",
-            "queda: 0 0 1 0 2 0 1 0 1 0 0",
-            "otra vez: 0 0 1 0 2 0 1 0 1 0 0 true",
+            "queda: 3 0 1 0 2 0 1 0 1 0 0",
+            "otra vez: 3 0 1 0 2 0 1 0 1 0 0 true",
             "desde el menú: true",
+            PROGRAMS_DONE,
+        ],
+    },
+    // The background, the colors, the desktop, Start, the pointer and the themes.
+    Scenario {
+        name: SETTINGS_PERSONALIZATION,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\settings_personalization.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            ("foto fondo.", "<foto settings-personalization-background>"),
+            ("foto colores.", "<foto settings-personalization-colors>"),
+            (
+                "foto iconos grandes.",
+                "<foto settings-personalization-large-icons>",
+            ),
+            (
+                "foto sin iconos.",
+                "<foto settings-personalization-no-icons>",
+            ),
+            ("foto puntero.", "<foto settings-personalization-pointer>"),
+            ("foto tema.", "<foto settings-personalization-theme>"),
+            ("foto archivo.", "<foto settings-personalization-file>"),
+            (
+                "foto sin archivo.",
+                "<foto settings-personalization-no-file>",
+            ),
+        ],
+        expected: &[
+            "fondo: «» Color liso",
+            "imagen: true",
+            "está: true",
+            "otra imagen: true",
+            "color liso: true",
+            "verde: true",
+            "vuelve: true",
+            "énfasis: 0078d7",
+            "barra oscura: true",
+            "aplicaciones oscuras: true",
+            "oro: true",
+            "títulos: true",
+            "según el fondo: true",
+            "escritorio: [true, false]",
+            "sin iconos: true",
+            "con iconos: true",
+            "sin lo que suena: true",
+            "puntero: (1, 16777215, 0)",
+            "grande: true",
+            "amarillo: (6, 16776960, 0)",
+            "guardado: true",
+            "el de siempre: true",
+            "el guardado: true",
+            "archivo: true",
+            "borrado: true",
+            "de archivo: true",
+            "predeterminados: true",
             PROGRAMS_DONE,
         ],
     },
@@ -5837,6 +6092,9 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     if scenario.name == WITH_COREUTILS {
         build.files.extend(coreutils()?);
     }
+    if scenario.name == FONTS {
+        build.files.extend(font_pack()?);
+    }
     if scenario.name == WITH_BASH {
         build.files.extend(coreutils()?);
         build.files.extend(unix()?);
@@ -5854,6 +6112,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         TASKBAR_KEYBOARD,
         TASKBAR_BLUETOOTH,
         SETTINGS_TASKBAR,
+        SETTINGS_PERSONALIZATION,
         TIME_STARTUP,
         NETWORK_STARTUP,
         TASKBAR,
@@ -5864,6 +6123,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     .contains(&scenario.name)
     {
         build.files.extend(desktop()?);
+        build.files.extend(wallpapers()?);
         build.files.extend(separate()?);
     }
     if [
@@ -5882,6 +6142,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         TASKBAR_KEYBOARD,
         TASKBAR_BLUETOOTH,
         SETTINGS_TASKBAR,
+        SETTINGS_PERSONALIZATION,
         DESKTOP_SETTINGS,
         VOLUME_SLIDER,
     ]
@@ -5926,7 +6187,9 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     }
     let draws_much = draws
         || [GRAPHICS_CARD, RADEON_LAYER, RADEON_PROGRAMS, RADEON_SCREEN].contains(&scenario.name);
-    let memory = match (plays || scenario.name == OLD_DISK, draws_much) {
+    // The whole disk, or the pretend card, is in memory too.
+    let holds_much = plays || [OLD_DISK, MEMORY_DISK, RADEON_LAYER].contains(&scenario.name);
+    let memory = match (holds_much, draws_much) {
         (true, _) => MEMORY_MEGABYTES,
         (false, true) => DRAWING_MEMORY_MEGABYTES,
         (false, false) if matches!(scenario.firmware, Firmware::Efi) => EFI_MEMORY_MEGABYTES,
@@ -6684,6 +6947,9 @@ fn wait_output(vm: &Vm, scenario: &Scenario, radio: Option<&Radio>) -> Result {
     } else if !scenario.keys.is_empty() {
         // It types and takes photos along the way, and with other machines on it is slow.
         3 * BOOT_TIMEOUT
+    } else if matches!(scenario.firmware, Firmware::Efi) {
+        // Its firmware reads the whole image from the IDE drive, which is slow.
+        5 * BOOT_TIMEOUT
     } else {
         BOOT_TIMEOUT
     };
@@ -6705,13 +6971,22 @@ fn wait_output(vm: &Vm, scenario: &Scenario, radio: Option<&Radio>) -> Result {
             vm.wake_clocks();
             last_wake = Instant::now();
         }
-        let is_late = start.elapsed() > timeout && last_change.elapsed() > BOOT_TIMEOUT / 2;
+        // Deleting a folder with many files is silent for some 14 s, and with several machines
+        // starting at once, the first line takes even longer.
+        let silence = if written == 0 {
+            2 * BOOT_TIMEOUT
+        } else {
+            BOOT_TIMEOUT
+        };
+        let is_late = start.elapsed() > timeout && last_change.elapsed() > silence;
         let output = String::from_utf8_lossy(&bytes);
         if let Some((_, typed)) = keys.next_if(|(after, _)| output.contains(after)) {
             match (radio, typed.strip_prefix("radio: ")) {
                 (Some(radio), Some(actions)) => radio.act(actions)?,
                 _ => vm.type_keys(typed)?,
             }
+            // It may have taken a long time, and what it causes has yet to come.
+            last_change = Instant::now();
             continue;
         }
         let missing = expected.iter().find(|text| !output.contains(**text));

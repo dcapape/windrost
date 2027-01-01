@@ -312,7 +312,18 @@ fn shown() -> Vec<String> {
         .iter()
         .enumerate()
         .filter(|(_, (_, text))| text == "Quitar");
-    buttons.map(|(at, _)| all[at - 1].1.clone()).collect()
+    buttons.map(|(at, _)| all[at - 3].1.clone()).collect()
+}
+
+/// Presses the button that raises it until it is the first one.
+fn raise(name: &str) {
+    let place = || shown().iter().position(|one| one == name);
+    while let Some(at @ 1..) = place() {
+        press(after(name, 1).0);
+        if !wait(|| place() == Some(at - 1)) {
+            return println!("no sube {name}: {:?}", shown());
+        }
+    }
 }
 
 fn add(name: &str) {
@@ -348,7 +359,7 @@ fn main() -> Result {
     say_texts()?;
     add("Francés (Francia)");
     println!("añadido: {:?}", shown());
-    choose(("Preferir", 280), 2);
+    raise("Francés (Francia)");
     let is_first = wait(|| {
         shown()
             .first()
@@ -359,10 +370,10 @@ fn main() -> Result {
     sleep(Duration::from_millis(2500));
     say_texts()?;
     // The one that was first.
-    press(after("Español (España)", 1).0);
+    press(after("Español (España)", 3).0);
     println!("quitado: {} {:?}", wait(|| shown().len() == 2), shown());
     add("Alemán (Alemania)");
-    choose(("Preferir", 280), 2);
+    raise("Alemán (Alemania)");
     println!(
         "alemán: {}",
         wait(|| shown().first().is_some_and(|one| one.starts_with("Alemán")))

@@ -159,17 +159,6 @@ pub unsafe extern "system" fn GetNumaHighestNodeNumber(node: *mut u32) -> Bool {
     TRUE
 }
 
-/// Memory never goes out to disk, so it is already locked.
-#[unsafe(no_mangle)]
-pub extern "system" fn VirtualLock(_address: u64, _size: usize) -> Bool {
-    TRUE
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn VirtualUnlock(_address: u64, _size: usize) -> Bool {
-    TRUE
-}
-
 // --- Rutas ---
 
 #[unsafe(no_mangle)]

@@ -11,7 +11,7 @@ use core::ptr;
 const BUFFER_TOO_SMALL: Status = Status(0xC000_0023);
 const NO_MORE_ENTRIES: Status = Status(0x8000_001A);
 
-fn find<T: Copy>(name: &CStr) -> T {
+pub fn find<T: Copy>(name: &CStr) -> T {
     const { assert!(size_of::<T>() == size_of::<u64>()) };
     let address = crate::loader::from_kernel32(name);
     // SAFETY: the macro only uses it with functions, and they are declared as they are there. If
@@ -22,39 +22,44 @@ fn find<T: Copy>(name: &CStr) -> T {
 /// A function of `kernel32`, with the given form.
 macro_rules! kernel32 {
     ($name:literal as fn($($kind:ty),* $(,)?) -> $result:ty) => {{
-        const NAME: &CStr = match CStr::from_bytes_with_nul(concat!($name, "\0").as_bytes()) {
+        const NAME: &core::ffi::CStr = match core::ffi::CStr::from_bytes_with_nul(concat!($name, "\0").as_bytes()) {
             Ok(name) => name,
             Err(_) => panic!(),
         };
-        find::<unsafe extern "system" fn($($kind),*) -> $result>(NAME)
+        $crate::bridge::find::<unsafe extern "system" fn($($kind),*) -> $result>(NAME)
     }};
 }
 
-fn status_of(error: u32) -> Status {
+pub fn status_of(error: u32) -> Status {
     match error {
         0 => Status::SUCCESS,
         2 | 1018 => Status::OBJECT_NAME_NOT_FOUND,
         5 => Status::ACCESS_DENIED,
         6 => Status::INVALID_HANDLE,
         8 | 14 => Status::NO_MEMORY,
+        38 => Status::END_OF_FILE,
         50 => Status::NOT_SUPPORTED,
         122 => BUFFER_TOO_SMALL,
         234 => Status::BUFFER_OVERFLOW,
         259 => NO_MORE_ENTRIES,
+        997 => Status(0x103), // STATUS_PENDING
         1008 => Status::NO_TOKEN,
         1314 => Status::PRIVILEGE_NOT_HELD,
-        1021 => Status(0xC000_0181), // STATUS_CHILD_MUST_BE_VOLATILE
-        1336 => Status(0xC000_0077), // STATUS_INVALID_ACL
-        1337 => Status(0xC000_0078), // STATUS_INVALID_SID
-        1338 => Status(0xC000_0079), // STATUS_INVALID_SECURITY_DESCR
-        1344 => Status(0xC000_0099), // STATUS_ALLOTTED_SPACE_EXCEEDED
-        _ => Status::INVALID_PARAMETER,
+        1021 => Status(0xC000_0181),  // STATUS_CHILD_MUST_BE_VOLATILE
+        1336 => Status(0xC000_0077),  // STATUS_INVALID_ACL
+        1337 => Status(0xC000_0078),  // STATUS_INVALID_SID
+        1338 => Status(0xC000_0079),  // STATUS_INVALID_SECURITY_DESCR
+        1361 => Status(0xC000_00E7),  // STATUS_BAD_DESCRIPTOR_FORMAT
+        14000 => Status(0xC015_0001), // STATUS_SXS_SECTION_NOT_FOUND
+        14007 => Status(0xC015_0008), // STATUS_SXS_KEY_NOT_FOUND
+        1344 => Status(0xC000_0099),  // STATUS_ALLOTTED_SPACE_EXCEEDED
+        _ => comun::transaction::status_of(error).unwrap_or(Status::INVALID_PARAMETER),
     }
 }
 
 /// The result of a function that returns whether it succeeded. The Win32 error is left as it was,
 /// which is what callers of this DLL expect.
-fn as_status(call: impl FnOnce() -> i32) -> Status {
+pub fn as_status(call: impl FnOnce() -> i32) -> Status {
     let before = RtlGetLastWin32Error();
     let done = call() != 0;
     let error = RtlGetLastWin32Error();
@@ -84,6 +89,16 @@ macro_rules! renamed {
             unsafe { kernel32!($old as fn($($kind),*) -> $result)($($arg),*) }
         }
     )* };
+}
+
+/// The fixed answers: the objects and the file system classes that do not exist.
+macro_rules! answers {
+    ($($status:expr => { $($name:ident)* })*) => { $($(
+        #[unsafe(no_mangle)]
+        pub extern "system" fn $name() -> Status {
+            $status
+        }
+    )*)* };
 }
 
 same! {
@@ -122,8 +137,6 @@ same! {
     NtQueryInformationToken = "GetTokenInformation"(token: u64, class: u32, target: u64,
         size: u32, needed: u64);
     NtSetInformationToken = "SetTokenInformation"(token: u64, class: u32, data: u64, size: u32);
-    NtAdjustPrivilegesToken = "AdjustTokenPrivileges"(token: u64, disable: u8, new: u64,
-        size: u32, old: u64, needed: u64);
     NtAllocateLocallyUniqueId = "AllocateLocallyUniqueId"(id: u64);
 }
 
@@ -334,37 +347,10 @@ pub unsafe extern "system" fn RtlConvertSidToUnicodeString(
         return status;
     }
     unsafe {
-        let mut string = crate::path::unicode(crate::path::from_pointer(text));
-        string.maximum_length = string.length;
-        let result = crate::strings::copy(target, &string, is_new);
+        let result = crate::strings::give(target, crate::path::from_pointer(text), is_new);
         kernel32!("LocalFree" as fn(*mut u16) -> u64)(text);
         result
     }
-}
-
-/// An ordinary user has none of the privileges requested this way.
-#[unsafe(no_mangle)]
-pub extern "system" fn RtlAcquirePrivilege(
-    _wanted: *const u32,
-    _count: u32,
-    _flags: u32,
-    _state: *mut u64,
-) -> Status {
-    Status::PRIVILEGE_NOT_HELD
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn RtlReleasePrivilege(_state: u64) {}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn RtlAdjustPrivilege(
-    _privilege: u32,
-    _enable: u8,
-    _thread: u8,
-    before: *mut u8,
-) -> Status {
-    unsafe { *before = 0 };
-    Status::PRIVILEGE_NOT_HELD
 }
 
 // --- The registry ---
@@ -384,7 +370,7 @@ const LOCAL_MACHINE: u64 = 0xFFFF_FFFF_8000_0002;
 const USERS: u64 = 0xFFFF_FFFF_8000_0003;
 
 /// Changes an NT path, `\Registry\Machine\…`, to a key and what follows, with its null.
-unsafe fn locate(attributes: *const ObjectAttributes) -> Result<(u64, Vec<u16>), Status> {
+pub unsafe fn locate(attributes: *const ObjectAttributes) -> Result<(u64, Vec<u16>), Status> {
     const NAME_INVALID: Status = Status(0xC000_0033);
     const SYNTAX_BAD: Status = Status(0xC000_003B);
     let (root, name) = unsafe {
@@ -488,7 +474,7 @@ pub unsafe extern "system" fn NtCreateKey(
 }
 
 /// The text of a name with its null.
-unsafe fn terminated(name: *const UnicodeString) -> Vec<u16> {
+pub unsafe fn terminated(name: *const UnicodeString) -> Vec<u16> {
     let name = unsafe { name.as_ref() }.map_or(&[][..], units);
     name.iter().copied().chain([0]).collect()
 }
@@ -606,6 +592,18 @@ fn read_all(mut read: impl FnMut(*mut u8, *mut u32) -> u32) -> Result<Vec<u8>, S
     }
 }
 
+/// The type and the data of a value.
+pub unsafe fn read_value(key: u64, name: *const UnicodeString) -> Result<(u32, Vec<u8>), Status> {
+    let query = kernel32!(
+        "RegQueryValueExW" as fn(u64, *const u16, u64, *mut u32, *mut u8, *mut u32) -> u32
+    );
+    let name = unsafe { terminated(name) };
+    let mut kind = 0;
+    let data =
+        read_all(|data, size| unsafe { query(key, name.as_ptr(), 0, &mut kind, data, size) })?;
+    Ok((kind, data))
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtQueryValueKey(
     key: u64,
@@ -615,24 +613,37 @@ pub unsafe extern "system" fn NtQueryValueKey(
     size: u32,
     needed: *mut u32,
 ) -> Status {
-    let query = kernel32!(
-        "RegQueryValueExW" as fn(u64, *const u16, u64, *mut u32, *mut u8, *mut u32) -> u32
-    );
-    let name = unsafe { terminated(name) };
-    let mut kind = 0;
-    let data =
-        read_all(|data, size| unsafe { query(key, name.as_ptr(), 0, &mut kind, data, size) });
-    match data {
-        Ok(data) => unsafe {
-            let name = &name[..name.len() - 1];
-            describe_value(name, kind, &data, class, target, size, needed)
-        },
-        Err(status) => status,
+    unsafe {
+        match read_value(key, name) {
+            Ok((kind, data)) => {
+                let name = name.as_ref().map_or(&[][..], units);
+                describe_value(name, kind, &data, class, target, size, needed)
+            }
+            Err(status) => status,
+        }
     }
 }
 
 /// The longest a name can be, with the null.
 const LONGEST_NAME: usize = 16384;
+
+/// One of the values of a key, by its position.
+pub fn value_at(key: u64, index: u32) -> Result<(Vec<u16>, u32, Vec<u8>), Status> {
+    let next = kernel32!(
+        "RegEnumValueW"
+            as fn(u64, u32, *mut u16, *mut u32, u64, *mut u32, *mut u8, *mut u32) -> u32
+    );
+    let mut name = alloc::vec![0; LONGEST_NAME];
+    let (mut length, mut kind) = (0, 0);
+    let place = name.as_mut_ptr();
+    let data = read_all(|data, size| {
+        length = LONGEST_NAME as u32;
+        // SAFETY: the sizes are those of the blocks.
+        unsafe { next(key, index, place, &mut length, 0, &mut kind, data, size) }
+    })?;
+    name.truncate(length as usize);
+    Ok((name, kind, data))
+}
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtEnumerateValueKey(
@@ -643,34 +654,146 @@ pub unsafe extern "system" fn NtEnumerateValueKey(
     size: u32,
     needed: *mut u32,
 ) -> Status {
-    let next = kernel32!(
-        "RegEnumValueW"
-            as fn(u64, u32, *mut u16, *mut u32, u64, *mut u32, *mut u8, *mut u32) -> u32
-    );
-    let mut name = alloc::vec![0; LONGEST_NAME];
-    let (mut length, mut kind) = (0, 0);
-    let data = read_all(|data, size| {
-        length = LONGEST_NAME as u32;
-        unsafe {
-            next(
-                key,
-                index,
-                name.as_mut_ptr(),
-                &mut length,
-                0,
-                &mut kind,
-                data,
-                size,
-            )
-        }
-    });
-    match data {
-        Ok(data) => unsafe {
-            let name = &name[..length as usize];
-            describe_value(name, kind, &data, class, target, size, needed)
+    match value_at(key, index) {
+        Ok((name, kind, data)) => unsafe {
+            describe_value(&name, kind, &data, class, target, size, needed)
         },
         Err(status) => status,
     }
+}
+
+/// The whole name of a key: `\REGISTRY\MACHINE\…`.
+pub fn key_name(key: u64) -> Result<Vec<u16>, Status> {
+    let ask = kernel32!("MiOsNameOfKey" as fn(u64, *mut u16, *mut u32) -> u32);
+    let mut name = alloc::vec![0; 1024];
+    loop {
+        let mut length = name.len() as u32;
+        // SAFETY: the size is that of the block.
+        match unsafe { ask(key, name.as_mut_ptr(), &mut length) } {
+            0 => {
+                name.truncate(length as usize);
+                return Ok(name);
+            }
+            234 => name.resize(length as usize, 0),
+            error => return Err(status_of(error)),
+        }
+    }
+}
+
+/// `KEY_…_INFORMATION`, depending on the class.
+unsafe fn describe_key(
+    key: u64,
+    class: u32,
+    target: *mut u8,
+    size: u32,
+    needed: *mut u32,
+) -> Status {
+    const BASIC: u32 = 0;
+    const NODE: u32 = 1;
+    const FULL: u32 = 2;
+    const NAME: u32 = 3;
+    const CACHED: u32 = 4;
+    const FLAGS: u32 = 5;
+    const VIRTUALIZATION: u32 = 6;
+    const HANDLE_TAGS: u32 = 7;
+    let query = kernel32!(
+        "RegQueryInfoKeyW"
+            as fn(
+                u64,
+                *mut u16,
+                *mut u32,
+                u64,
+                *mut u32,
+                *mut u32,
+                *mut u32,
+                *mut u32,
+                *mut u32,
+                *mut u32,
+                u64,
+                *mut i64,
+            ) -> u32
+    );
+    if class > HANDLE_TAGS {
+        return Status::INVALID_PARAMETER;
+    }
+    let whole = match key_name(key) {
+        Ok(name) => name,
+        Err(status) => return status,
+    };
+    let bytes =
+        |text: &[u16]| -> Vec<u8> { text.iter().flat_map(|unit| unit.to_le_bytes()).collect() };
+    let start = whole.iter().rposition(|&unit| unit == b'\\' as u16);
+    let name = bytes(&whole[start.map_or(0, |at| at + 1)..]);
+    let (mut n, mut written) = ([0_u32; 6], 0_i64);
+    let mut text = alloc::vec![0; LONGEST_NAME];
+    let mut length = text.len() as u32;
+    // Those of the whole name and the marks are given to anyone who has opened it.
+    if class <= CACHED && class != NAME {
+        let place = text.as_mut_ptr();
+        let [children, child, longest, values, value, data] = &mut n;
+        // SAFETY: the pointers are valid during the call.
+        let error = unsafe {
+            query(
+                key,
+                place,
+                &mut length,
+                0,
+                children,
+                child,
+                longest,
+                values,
+                value,
+                data,
+                0,
+                &mut written,
+            )
+        };
+        if error != 0 {
+            return status_of(error);
+        }
+    }
+    let own = bytes(&text[..length as usize]);
+    let [children, child, longest, values, value, data] = n;
+    let (child, longest, value) = (child * 2, longest * 2, value * 2);
+    let length = name.len() as u32;
+    // Where the class is, or that there is none.
+    let class_at = |start: u32| if own.is_empty() { u32::MAX } else { start };
+    let own_length = own.len() as u32;
+    let (numbers, texts): (Vec<u32>, [&[u8]; 2]) = match class {
+        BASIC => (alloc::vec![0, length], [&name, &[]]),
+        NODE => {
+            let at = class_at(24 + length);
+            (alloc::vec![0, at, own_length, length], [&name, &own])
+        }
+        FULL => {
+            let at = class_at(44);
+            let numbers = [
+                0, at, own_length, children, child, longest, values, value, data,
+            ];
+            (numbers.to_vec(), [&own, &[]])
+        }
+        NAME => {
+            let mut all = (whole.len() as u32 * 2).to_le_bytes().to_vec();
+            all.extend(bytes(&whole));
+            return unsafe { answer(&all, 4, target, size, needed) };
+        }
+        CACHED => (
+            alloc::vec![0, children, child, values, value, data, length],
+            [&name, &[]],
+        ),
+        // None of these marks exist here.
+        FLAGS => return unsafe { answer(&[0; 12], 12, target, size, needed) },
+        VIRTUALIZATION | HANDLE_TAGS => {
+            return unsafe { answer(&[0; 4], 4, target, size, needed) };
+        }
+        _ => return Status::INVALID_PARAMETER,
+    };
+    let mut all = written.to_le_bytes().to_vec();
+    all.extend(numbers.iter().flat_map(|number| number.to_le_bytes()));
+    let header = all.len();
+    all.extend(texts[0]);
+    all.extend(texts[1]);
+    unsafe { answer(&all, header, target, size, needed) }
 }
 
 #[unsafe(no_mangle)]
@@ -683,27 +806,28 @@ pub unsafe extern "system" fn NtEnumerateKey(
     needed: *mut u32,
 ) -> Status {
     const BASIC: u32 = 0;
+    const MAXIMUM_ALLOWED: u32 = 0x200_0000;
     let next = kernel32!(
         "RegEnumKeyExW" as fn(u64, u32, *mut u16, *mut u32, u64, u64, u64, *mut i64) -> u32
     );
-    if class != BASIC {
-        return Status::NOT_SUPPORTED;
-    }
-    let (mut name, mut length, mut written) = ([0; 256], 256, 0);
-    let error = unsafe {
-        next(
-            key,
-            index,
-            name.as_mut_ptr(),
-            &mut length,
-            0,
-            0,
-            0,
-            &mut written,
-        )
-    };
+    let (mut name, mut length, mut written) = ([0; 257], 257, 0);
+    let place = name.as_mut_ptr();
+    let error = unsafe { next(key, index, place, &mut length, 0, 0, 0, &mut written) };
     if error != 0 {
         return status_of(error);
+    }
+    if class != BASIC {
+        let open = kernel32!("RegOpenKeyExW" as fn(u64, *const u16, u32, u32, *mut u64) -> u32);
+        let mut child = 0;
+        unsafe {
+            let error = open(key, name.as_ptr(), 0, MAXIMUM_ALLOWED, &mut child);
+            if error != 0 {
+                return status_of(error);
+            }
+            let status = describe_key(child, class, target, size, needed);
+            close_key(child);
+            return status;
+        }
     }
     let mut all = written.to_le_bytes().to_vec();
     all.extend([0; 4]);
@@ -713,7 +837,6 @@ pub unsafe extern "system" fn NtEnumerateKey(
     unsafe { answer(&all, 16, target, size, needed) }
 }
 
-/// How many keys and values it has inside (`KEY_FULL_INFORMATION`), which is what is usually asked.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtQueryKey(
     key: u64,
@@ -722,91 +845,48 @@ pub unsafe extern "system" fn NtQueryKey(
     size: u32,
     needed: *mut u32,
 ) -> Status {
-    const FULL: u32 = 2;
-    let query = kernel32!(
-        "RegQueryInfoKeyW"
-            as fn(
-                u64,
-                u64,
-                u64,
-                u64,
-                *mut u32,
-                *mut u32,
-                *mut u32,
-                *mut u32,
-                *mut u32,
-                *mut u32,
-                u64,
-                *mut i64,
-            ) -> u32
-    );
-    if class != FULL {
-        return Status::NOT_SUPPORTED;
+    // SAFETY: the same requirements.
+    unsafe { describe_key(key, class, target, size, needed) }
+}
+
+/// The identifier of the user of this process.
+pub fn own_user() -> Result<Vec<u8>, Status> {
+    user_of(u64::MAX)
+}
+
+pub fn user_of(process: u64) -> Result<Vec<u8>, Status> {
+    const TOKEN_USER: u32 = 1;
+    let mut token = 0_u64;
+    // The address of the identifier goes at the beginning, followed by the identifier itself.
+    let (mut user, mut size) = ([0_u64; 32], 0_u32);
+    // SAFETY: the pointers are valid during each call, and an identifier says how long it is.
+    unsafe {
+        NtOpenProcessToken(process, 8, &raw mut token as u64).ok()?;
+        let (to, length) = (user.as_mut_ptr() as u64, size_of_val(&user) as u32);
+        let status = NtQueryInformationToken(token, TOKEN_USER, to, length, &raw mut size as u64);
+        crate::syscalls::NtClose(token);
+        status.ok()?;
+        let sid = user[0] as *const u8;
+        Ok(core::slice::from_raw_parts(sid, 8 + 4 * *sid.add(1) as usize).to_vec())
     }
-    let (mut n, mut written) = ([0_u32; 6], 0);
-    let error = unsafe {
-        let [children, child, class, values, name, data] = &mut n;
-        query(
-            key,
-            0,
-            0,
-            0,
-            children,
-            child,
-            class,
-            values,
-            name,
-            data,
-            0,
-            &mut written,
-        )
-    };
-    if error != 0 {
-        return status_of(error);
-    }
-    let [children, child, _, values, name, data] = n;
-    let mut all = written.to_le_bytes().to_vec();
-    // The gap, where the class starts and how long it is: it has none.
-    let numbers = [
-        0,
-        u32::MAX,
-        0,
-        children,
-        child * 2,
-        0,
-        values,
-        name * 2,
-        data,
-        0,
-    ];
-    all.extend(numbers.iter().flat_map(|number: &u32| number.to_le_bytes()));
-    unsafe { answer(&all, 44, target, size, needed) }
 }
 
 /// `\REGISTRY\USER\S-1-5-…`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlFormatCurrentUserKeyPath(target: *mut UnicodeString) -> Status {
-    const TOKEN_USER: u32 = 1;
-    let mut token = 0_u64;
-    // The address of the identifier goes at the beginning, followed by the identifier itself.
-    let (mut user, mut size) = ([0_u64; 32], 0_u32);
-    let mut name = crate::path::unicode(&[]);
+    let user = match own_user() {
+        Ok(user) => user,
+        Err(status) => return status,
+    };
+    let mut name = crate::strings::EMPTY;
     unsafe {
-        let mut status = NtOpenProcessToken(u64::MAX, 8, &raw mut token as u64);
-        if status == Status::SUCCESS {
-            let (to, length) = (user.as_mut_ptr() as u64, size_of_val(&user) as u32);
-            status = NtQueryInformationToken(token, TOKEN_USER, to, length, &raw mut size as u64);
-            crate::syscalls::NtClose(token);
-        }
-        if status == Status::SUCCESS {
-            status = RtlConvertSidToUnicodeString(&mut name, user[0], 1);
-        }
+        let status = RtlConvertSidToUnicodeString(&mut name, user.as_ptr() as u64, 1);
         if status != Status::SUCCESS {
             return status;
         }
         let path: Vec<u16> = r"\REGISTRY\USER\".encode_utf16().collect();
         let path = [&path, units(&name)].concat();
         crate::rtl::RtlFreeUnicodeString(&mut name);
-        crate::strings::copy(target, &crate::path::unicode(&path), 1)
+        crate::strings::give(target, &path, 1)
     }
 }

@@ -730,7 +730,7 @@ fn draw(asked: &Drawing) -> Bool {
         };
         if eighths > 0 && asked.fore != NO_COLOR {
             let color = match asked.fore {
-                DEFAULT_COLOR => theme::ACCENT,
+                DEFAULT_COLOR => theme::accent(),
                 color => color,
             };
             for pixel in &mut image {

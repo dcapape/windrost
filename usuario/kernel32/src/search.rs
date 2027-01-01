@@ -27,6 +27,14 @@ pub struct FindData<T> {
     short_name: [T; 14],
 }
 
+impl FindData<u16> {
+    /// The attributes and the name.
+    pub fn what(&self) -> (u32, &[u16]) {
+        let end = self.name.iter().position(|&unit| unit == 0);
+        (self.attributes, &self.name[..end.unwrap_or(MAX_PATH)])
+    }
+}
+
 /// Response of `NtQueryDirectoryFile`: the header and the name.
 #[repr(C)]
 struct Answer {

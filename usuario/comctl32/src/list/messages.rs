@@ -575,8 +575,11 @@ pub unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
                 DestroyIcon(icon);
                 new
             }
-            lvm::BACK_COLOR => found.back as u64,
-            lvm::TEXT_COLOR => color_or(found.text_color, theme::TEXT) as u64,
+            lvm::BACK_COLOR => match found.back {
+                DEFAULT_COLOR => theme::window() as u64,
+                back => back as u64,
+            },
+            lvm::TEXT_COLOR => color_or(found.text_color, theme::text()) as u64,
             lvm::TEXT_BACK => match found.text_back {
                 DEFAULT_COLOR => NO_COLOR as u64,
                 back => back as u64,

@@ -1140,6 +1140,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fontview"
+version = "0.1.0"
+dependencies = [
+ "harfrust",
+ "ordenes",
+ "tiny-skia",
+ "ttf-parser",
+]
+
+[[package]]
 name = "form_urlencoded"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1689,6 +1699,7 @@ dependencies = [
  "wifi-card",
  "wifi-intel",
  "wifi-mediatek",
+ "wifi-realtek",
 ]
 
 [[package]]
@@ -2005,6 +2016,8 @@ name = "ntdll"
 version = "0.1.0"
 dependencies = [
  "comun",
+ "sha1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -2226,6 +2239,14 @@ name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
+
+[[package]]
+name = "permissions"
+version = "0.1.0"
+dependencies = [
+ "comun",
+ "ordenes",
+]
 
 [[package]]
 name = "picky"
@@ -3515,6 +3536,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tdh"
+version = "0.1.0"
+dependencies = [
+ "comun",
+ "ordenes",
+]
+
+[[package]]
 name = "test_driver"
 version = "0.1.0"
 
@@ -4099,6 +4128,15 @@ dependencies = [
 
 [[package]]
 name = "wifi-mediatek"
+version = "0.1.0"
+dependencies = [
+ "wifi",
+ "wifi-card",
+ "wifi-keys",
+]
+
+[[package]]
+name = "wifi-realtek"
 version = "0.1.0"
 dependencies = [
  "wifi",

@@ -126,6 +126,40 @@ pub mod syscall {
     pub const CREATE_WAIT_PACKET: u32 = 127;
     pub const ASSOCIATE_WAIT_PACKET: u32 = 128;
     pub const CANCEL_WAIT_PACKET: u32 = 129;
+    pub const QUERY_IO_COMPLETION: u32 = 130;
+    pub const QUERY_EA_FILE: u32 = 131;
+    pub const SET_EA_FILE: u32 = 132;
+    pub const SET_VOLUME_INFORMATION_FILE: u32 = 133;
+
+    pub const LOCK_FILE: u32 = 140;
+    pub const UNLOCK_FILE: u32 = 141;
+    /// Specific to windrost: what is known about an object (`comun::nt::state`).
+    pub const QUERY_STATE: u32 = 142;
+    pub const LOCK_VIRTUAL_MEMORY: u32 = 143;
+    pub const UNLOCK_VIRTUAL_MEMORY: u32 = 144;
+    pub const GET_WRITE_WATCH: u32 = 145;
+    pub const RESET_WRITE_WATCH: u32 = 146;
+    pub const NEXT_PROCESS: u32 = 147;
+    pub const NEXT_THREAD: u32 = 148;
+    pub const READ_FILE_SCATTER: u32 = 149;
+    pub const WRITE_FILE_GATHER: u32 = 150;
+    /// Specific to windrost: folders of objects, links and the like.
+    pub const CREATE_EXTRA: u32 = 151;
+    pub const OBJECT_CONTROL: u32 = 152;
+    pub const SET_CONTEXT_THREAD: u32 = 153;
+    pub const ALERT_THREAD: u32 = 154;
+    /// (operation of `lpc::operation`, port, *structure)
+    pub const PORT_CONTROL: u32 = 155;
+    /// (operation of `memory::physical`, process, *count or count, *numbers, *addresses)
+    pub const PHYSICAL_PAGES: u32 = 156;
+    /// What `transaction::operation` says.
+    pub const TRANSACTION_CONTROL: u32 = 157;
+    pub const TRACE: u32 = 158;
+    pub const FIRMWARE_VARIABLE: u32 = 159;
+    pub const PROFILE: u32 = 160;
+    pub const QUEUE_SPECIAL_APC: u32 = 161;
+    /// What `notification::operation` says.
+    pub const NOTIFICATION: u32 = 162;
 
     // Bluetooth. On Windows, also requests to its driver.
     pub const CONTROL_BLUETOOTH: u32 = 99;
@@ -139,14 +173,14 @@ pub mod syscall {
     pub const WAIT_WIFI: u32 = 108;
 
     // The graphics card. On Windows, also requests to its driver.
-    pub const OPEN_GPU: u32 = 140;
-    pub const SUBMIT_GPU: u32 = 141;
-    pub const WAIT_GPU: u32 = 142;
-    pub const CREATE_GPU_MEMORY: u32 = 143;
-    pub const MAP_GPU_MEMORY: u32 = 144;
-    pub const OPEN_DRM: u32 = 145;
-    pub const CONTROL_DRM: u32 = 146;
-    pub const MAP_DRM: u32 = 147;
+    pub const OPEN_GPU: u32 = 163;
+    pub const SUBMIT_GPU: u32 = 164;
+    pub const WAIT_GPU: u32 = 165;
+    pub const CREATE_GPU_MEMORY: u32 = 166;
+    pub const MAP_GPU_MEMORY: u32 = 167;
+    pub const OPEN_DRM: u32 = 168;
+    pub const CONTROL_DRM: u32 = 169;
+    pub const MAP_DRM: u32 = 170;
 
     pub const TOKEN_CONTROL: u32 = 104;
     pub const SECURITY_CONTROL: u32 = 109;
@@ -194,10 +228,21 @@ impl Status {
     pub const UNRECOGNIZED_VOLUME: Self = Self(0xC000_014F);
     pub const END_OF_FILE: Self = Self(0xC000_0011);
     pub const NO_MEMORY: Self = Self(0xC000_0017);
+    /// Two handles of different objects.
+    pub const NOT_SAME_OBJECT: Self = Self(0xC000_01AC);
     pub const NOT_MAPPED_VIEW: Self = Self(0xC000_0019);
     /// A section cannot be viewed in a piece like that.
     pub const INVALID_VIEW_SIZE: Self = Self(0xC000_001F);
     pub const SECTION_TOO_BIG: Self = Self(0xC000_0040);
+    pub const EXTENDED_NOT_SUPPORTED: Self = Self(0xC000_004F);
+    pub const EXTENDED_TOO_LARGE: Self = Self(0xC000_0050);
+    pub const NONEXISTENT_EXTENDED: Self = Self(0xC000_0051);
+    pub const NO_EXTENDED_ON_FILE: Self = Self(0xC000_0052);
+    pub const NO_MORE_EXTENDED: Self = Self(0x8000_0012);
+    pub const INVALID_EXTENDED_NAME: Self = Self(0x8000_0013);
+    pub const EXTENDED_LIST_INCONSISTENT: Self = Self(0x8000_0014);
+    pub const INVALID_VOLUME_LABEL: Self = Self(0xC000_0086);
+    pub const SECTION_NOT_IMAGE: Self = Self(0xC000_0049);
     /// The section does not allow those permissions.
     pub const SECTION_PROTECTION: Self = Self(0xC000_004E);
     pub const MAPPED_FILE_SIZE_ZERO: Self = Self(0xC000_011E);
@@ -256,6 +301,10 @@ impl Status {
     pub const INVALID_READ_MODE: Self = Self(0xC000_00B4);
     pub const PIPE_EMPTY: Self = Self(0xC000_00D9);
     pub const NOT_FOUND: Self = Self(0xC000_0225);
+    pub const MEDIA_WRITE_PROTECTED: Self = Self(0xC000_00A2);
+    pub const VARIABLE_NOT_FOUND: Self = Self(0xC000_0100);
+    pub const WMI_GUID_NOT_FOUND: Self = Self(0xC000_0295);
+    pub const WMI_INSTANCE_NOT_FOUND: Self = Self(0xC000_0296);
     pub const CANCELLED: Self = Self(0xC000_0120);
     pub const PIPE_BROKEN: Self = Self(0xC000_014B);
     pub const CONTROL_C_EXIT: Self = Self(0xC000_013A);
@@ -266,10 +315,12 @@ impl Status {
     pub const REPARSE_POINT_NOT_RESOLVED: Self = Self(0xC000_0280);
     pub const FILE_CORRUPT: Self = Self(0xC000_0102);
     pub const NO_SUCH_DEVICE: Self = Self(0xC000_000E);
-    pub const MEDIA_WRITE_PROTECTED: Self = Self(0xC000_00A2);
     pub const TOO_MANY_LINKS: Self = Self(0xC000_0265);
     pub const NOT_SAME_DEVICE: Self = Self(0xC000_00D4);
     pub const FILE_LOCK_CONFLICT: Self = Self(0xC000_0054);
+    pub const NOT_LOCKED: Self = Self(0xC000_002A);
+    pub const LOCK_NOT_GRANTED: Self = Self(0xC000_0055);
+    pub const RANGE_NOT_LOCKED: Self = Self(0xC000_007E);
     pub const NAME_TOO_LONG: Self = Self(0xC000_0106);
     pub const NOT_A_DIRECTORY: Self = Self(0xC000_0103);
     pub const CANNOT_DELETE: Self = Self(0xC000_0121);
@@ -278,7 +329,6 @@ impl Status {
     pub const ENTRYPOINT_NOT_FOUND: Self = Self(0xC000_0139);
     pub const DLL_INIT_FAILED: Self = Self(0xC000_0142);
     pub const IO_DEVICE_ERROR: Self = Self(0xC000_0185);
-    pub const NOT_SAME_OBJECT: Self = Self(0xC000_01AC);
     pub const IO_TIMEOUT: Self = Self(0xC000_00B5);
     pub const INVALID_BUFFER_SIZE: Self = Self(0xC000_0206);
     pub const INVALID_ADDRESS_COMPONENT: Self = Self(0xC000_0207);
@@ -311,6 +361,7 @@ impl Status {
     pub const DRIVER_ENTRYPOINT_NOT_FOUND: Self = Self(0xC000_0263);
     pub const DRIVER_FAILED_PRIOR_UNLOAD: Self = Self(0xC000_038E);
     pub const NO_MORE_ENTRIES: Self = Self(0x8000_001A);
+    pub const RETRY: Self = Self(0xC000_022D);
     pub const ALERTED: Self = Self(0x0000_0101);
 
     /// Success or information; warnings and errors have the high bit set.
@@ -341,6 +392,28 @@ pub mod power {
 }
 
 /// Types of named object, for `OPEN_OBJECT`.
+/// What `QUERY_STATE` can be asked: (handle, what, *four numbers, *text, bytes, *needed).
+pub mod state {
+    /// Any object: the rights of the handle, how many handles it has and its attributes. The text is
+    /// its name.
+    pub const OBJECT: u32 = 0;
+    /// The text is the name of its type.
+    pub const TYPE: u32 = 1;
+    /// Whether it turns itself off, and whether it is active.
+    pub const EVENT: u32 = 2;
+    /// How many times it can still be taken without waiting, whether this thread has it, whether it
+    /// was abandoned and which thread has it.
+    pub const MUTANT: u32 = 3;
+    /// The counter and its maximum.
+    pub const SEMAPHORE: u32 = 4;
+    /// How long is left, in units of 100 ns, and whether it is active.
+    pub const TIMER: u32 = 5;
+    /// The attributes and the size.
+    pub const SECTION: u32 = 6;
+    /// The headers of the program of a section, instead of a text.
+    pub const IMAGE: u32 = 7;
+}
+
 pub mod object {
     pub const EVENT: u32 = 0;
     pub const MUTANT: u32 = 1;
@@ -348,8 +421,98 @@ pub mod object {
     pub const TIMER: u32 = 3;
     pub const JOB: u32 = 4;
     pub const SECTION: u32 = 5;
+    pub const IO_COMPLETION: u32 = 6;
+    pub const DIRECTORY: u32 = 7;
+    pub const SYMBOLIC_LINK: u32 = 8;
+    pub const KEYED_EVENT: u32 = 9;
+    pub const RESERVE: u32 = 10;
+    /// A folder that is found by who can enter it.
+    pub const NAMESPACE: u32 = 11;
+    pub const MAILSLOT: u32 = 12;
+    pub const MAILSLOT_SENDER: u32 = 13;
+    /// Its data is a byte: whether what is being debugged ends with it.
+    pub const DEBUG: u32 = 14;
+    /// Its data is `lpc::Options`.
+    pub const PORT: u32 = 15;
+    pub const TRANSACTION: u32 = 16;
+    pub const TRANSACTION_MANAGER: u32 = 17;
+    pub const RESOURCE_MANAGER: u32 = 18;
+    pub const ENLISTMENT: u32 = 19;
+    /// One only for the registry.
+    pub const REGISTRY_TRANSACTION: u32 = 20;
+    pub const TRACE_PROVIDER: u32 = 21;
+    pub const TRACE_READER: u32 = 22;
+    pub const PROFILE: u32 = 23;
     /// Attribute of `ObjectAttributes`: child processes receive it.
     pub const INHERIT: u32 = 2;
+}
+
+/// What `NtObjectControl` does, which takes an object and up to four more arguments.
+pub mod control {
+    /// (index, *text, bytes, *needed): a name and its type, separated by a zero.
+    pub const LIST_DIRECTORY: u32 = 0;
+    /// (zero, *text, bytes, *needed): where a link leads.
+    pub const READ_LINK: u32 = 1;
+    /// (key, 1 to release and 2 if calls can interrupt it, *timeout)
+    pub const MEET: u32 = 2;
+    /// (whether it stays without anyone having it open)
+    pub const MAKE_PERMANENT: u32 = 3;
+    /// Instead of the object, a component: (level, whether it is shown)
+    pub const SET_FILTER: u32 = 4;
+    /// (level). It answers with one or zero.
+    pub const QUERY_FILTER: u32 = 5;
+    pub const DELETE_NAMESPACE: u32 = 6;
+    /// Instead of the object, how much the time advances in each tick, or zero for it to be right.
+    pub const SET_CLOCK_RATE: u32 = 7;
+    /// Instead of the object, where its handle goes: (*attributes, largest message, *timeout, options
+    /// in the low half and capacity in the high one)
+    pub const CREATE_MAILSLOT: u32 = 8;
+    /// (process): the debug object gets what happens in it.
+    pub const DEBUG_PROCESS: u32 = 9;
+    /// (process): it stops getting it.
+    pub const LEAVE_PROCESS: u32 = 10;
+    /// (*what happens, whether calls can interrupt it, *timeout)
+    pub const WAIT_DEBUG_EVENT: u32 = 11;
+    /// (*who, status)
+    pub const ANSWER_DEBUG_EVENT: u32 = 12;
+    /// (whether what is being debugged ends with it)
+    pub const SET_DEBUG_FLAGS: u32 = 13;
+}
+
+/// `DBGUI_WAIT_STATE_CHANGE`: something that has happened in a program that is being debugged.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct StateChange {
+    /// One of the constants.
+    pub state: u32,
+    pub fill: u32,
+    pub who: ClientId,
+    /// What each one says.
+    pub data: [u64; 20],
+}
+
+impl StateChange {
+    pub const NEW_THREAD: u32 = 2;
+    pub const NEW_PROCESS: u32 = 3;
+    pub const THREAD_ENDS: u32 = 4;
+    pub const PROCESS_ENDS: u32 = 5;
+    pub const EXCEPTION: u32 = 6;
+    pub const BREAKPOINT: u32 = 7;
+    pub const STEP: u32 = 8;
+    pub const NEW_IMAGE: u32 = 9;
+    pub const IMAGE_LEAVES: u32 = 10;
+}
+
+/// What a debugger answers.
+pub mod answer {
+    use super::Status;
+
+    pub const HANDLED: Status = Status(0x1_0001);
+    pub const CONTINUE: Status = Status(0x1_0002);
+    pub const LATER: Status = Status(0x4001_0001);
+    pub const END_THREAD: Status = Status(0x4001_0003);
+    pub const END_PROCESS: Status = Status(0x4001_0004);
+    pub const NOT_HANDLED: Status = Status(0x8001_0001);
 }
 
 /// Integrity levels, the last number of their `S-1-16-…`.
@@ -375,6 +538,7 @@ pub mod rights {
 
     pub mod process {
         pub const TERMINATE: u32 = 1;
+        pub const CREATE_THREAD: u32 = 2;
         pub const MEMORY: u32 = 8;
         pub const READ_MEMORY: u32 = 0x10;
         pub const WRITE_MEMORY: u32 = 0x20;
@@ -405,6 +569,7 @@ pub mod rights {
         pub const DUPLICATE: u32 = 2;
         pub const IMPERSONATE: u32 = 4;
         pub const QUERY: u32 = 8;
+        pub const ADJUST_PRIVILEGES: u32 = 0x20;
         pub const ADJUST_DEFAULT: u32 = 0x80;
     }
 
@@ -442,6 +607,31 @@ pub mod token {
     /// (token, 0, *token). The other one of the user: that of an administrator for one of those
     /// that have fewer rights, which is only for looking at it, or the other way round.
     pub const LINKED: u32 = 6;
+
+    /// (token, *two numbers: the privileges that it has and those that are on, a bit for each).
+    pub const PRIVILEGES: u32 = 7;
+    /// (token, *three numbers: which ones to turn on, to turn off and to take away).
+    pub const ADJUST_PRIVILEGES: u32 = 8;
+
+    /// (token, *`Confinement`, *token). Another one like it, but of a program that is confined.
+    pub const CONFINE: u32 = 9;
+    /// (token, *data, *size). What `access::Confined` reads; nothing if it is not confined.
+    pub const CONFINED: u32 = 10;
+
+    /// What a program is confined to. The capabilities are `SID_AND_ATTRIBUTES`.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct Confinement {
+        pub package: u64,
+        pub capabilities: u64,
+        pub capability_count: u32,
+        /// It does not belong to the group of all of them either, only to that of the most confined.
+        pub is_less: u32,
+        /// Handles that the token keeps open.
+        pub handles: u64,
+        pub handle_count: u32,
+        pub access: u32,
+    }
 
     /// Handles that nobody has to open.
     pub const OF_PROCESS: u64 = -4_i64 as u64;
@@ -1368,6 +1558,21 @@ pub const CURRENT_THREAD: u64 = u64::MAX - 1;
 pub mod memory {
     pub const COMMIT: u32 = 0x1000;
     pub const RESERVE: u32 = 0x2000;
+    /// Whoever reserves it wants to know which pages are written to.
+    pub const WRITE_WATCH: u32 = 0x20_0000;
+    /// The program itself will put there the pages that it has asked for.
+    pub const PHYSICAL: u32 = 0x40_0000;
+
+    /// What is done with the pages that a program hands out itself.
+    pub mod physical {
+        pub const ALLOCATE: u32 = 0;
+        pub const FREE: u32 = 1;
+        /// In a row from the first address.
+        pub const MAP: u32 = 2;
+        /// Each one in its address.
+        pub const SCATTER: u32 = 3;
+    }
+
     pub const DECOMMIT: u32 = 0x4000;
     pub const RELEASE: u32 = 0x8000;
     /// Specific to windrost, with `RESERVE`: a stack, which receives memory as it is used. The start
@@ -1419,6 +1624,8 @@ pub mod file {
     pub const APPEND_DATA: u32 = 0x0004;
     pub const READ_ATTRIBUTES: u32 = 0x0080;
     pub const WRITE_ATTRIBUTES: u32 = 0x0100;
+    pub const READ_EXTENDED: u32 = 0x0008;
+    pub const WRITE_EXTENDED: u32 = 0x0010;
     pub const EXECUTE: u32 = 0x0020;
     /// Deleting anything that is in the folder.
     pub const DELETE_CHILD: u32 = 0x0040;
@@ -1503,6 +1710,11 @@ pub mod file {
     /// How one end of a pipe reads and how it waits: two numbers.
     pub const PIPE_INFORMATION: u32 = 23;
     pub const PIPE_LOCAL_INFORMATION: u32 = 24;
+    /// The largest message, the capacity, the size of the next one, how many there are and how long
+    /// a read waits.
+    pub const MAILSLOT_INFORMATION: u32 = 26;
+    /// How long a read waits, as in `NtDelayExecution`.
+    pub const MAILSLOT_TIMEOUT: u32 = 27;
     /// Specific to windrost: the processes of the client and of the server of a pipe. Zero if there is
     /// no client.
     pub const PIPE_PROCESSES: u32 = 1001;
@@ -1521,6 +1733,7 @@ pub mod file {
 
     pub const DEVICE_DISK: u32 = 0x07;
     pub const DEVICE_PIPE: u32 = 0x11;
+    pub const DEVICE_MAILSLOT: u32 = 0x0C;
     pub const DEVICE_NULL: u32 = 0x15;
     pub const DEVICE_CONSOLE: u32 = 0x50;
     /// One of the characteristics: it is in another computer.
@@ -1844,6 +2057,9 @@ pub mod system {
     pub const PROCESSES: u32 = 5;
     pub const PROCESSOR_PERFORMANCE: u32 = 8;
     pub const PAGE_FILE: u32 = 18;
+    /// How much the time advances in each tick, how much it should and, in a byte, whether it is
+    /// right.
+    pub const TIME_ADJUSTMENT: u32 = 28;
     /// The path of a process's program, given its identifier: `ProcessImageName`.
     pub const PROCESS_IMAGE_NAME: u32 = 88;
     // Specific to windrost: how much the disk has worked and who owns each connection.
@@ -1909,6 +2125,11 @@ pub mod process {
     pub const DRIVES: u32 = 23;
     pub const SESSION: u32 = 24;
     pub const WOW64: u32 = 26;
+    /// All ones if it is being debugged.
+    pub const DEBUG_PORT: u32 = 7;
+    pub const DEBUG_OBJECT: u32 = 30;
+    /// Whether the programs that it opens would be debugged too.
+    pub const DEBUG_FLAGS: u32 = 31;
     /// The path it was opened with, like `C:\\...`.
     pub const WIN32_IMAGE_NAME: u32 = 43;
     pub const COMMAND_LINE: u32 = 60;
@@ -1931,6 +2152,7 @@ pub mod thread {
     pub const LOWEST_PRIORITY: i32 = -16;
     pub const HIGHEST_PRIORITY: i32 = 16;
     pub const AFFINITY: u32 = 4;
+    pub const IMPERSONATION_TOKEN: u32 = 5;
 }
 
 /// There is only one session, that of whoever uses the machine.
@@ -2179,6 +2401,10 @@ pub struct Context {
 impl Context {
     /// Full context: control, integer, segments and floating point.
     pub const FULL: u32 = 0x10_000F;
+    pub const CONTROL: u32 = 0x10_0001;
+    pub const INTEGER: u32 = 0x10_0002;
+    pub const FLOAT: u32 = 0x10_0008;
+    pub const DEBUG: u32 = 0x10_0010;
     /// `CONTEXT_XSTATE`: a `ContextExtension` comes right after it.
     pub const EXTENDED: u32 = 0x10_0040;
     pub const RSP: usize = 4;
@@ -2252,6 +2478,9 @@ impl ExtendedRegisters {
 
 /// What is on the stack on entry to the exception dispatcher: the context, the exception, a frame
 /// like the one an interrupt leaves and the AVX registers.
+/// What `KiUserApcDispatcher` finds in the fifth `home` of a context if the call was a special one.
+pub const SPECIAL_APC: u64 = 1;
+
 #[repr(C, align(64))]
 #[derive(Clone, Copy)]
 pub struct ExceptionFrame {
@@ -2320,6 +2549,8 @@ impl Teb {
     pub const TLS_SLOTS: usize = 0x1480;
     pub const TLS_EXPANSION: usize = 0x1780;
     pub const FLS_SLOTS: usize = 0x17C8;
+    /// Where anyone can leave a pointer. The loader leaves there the name of what it maps.
+    pub const ARBITRARY: u64 = 0x28;
     /// The running fiber. If the thread is not a fiber, `NO_FIBER`.
     pub const FIBER: usize = 0x20;
     pub const NO_FIBER: u64 = 0x1E00;
@@ -2383,6 +2614,10 @@ pub struct NewProcess {
     pub job_count: u64,
     /// The credentials it runs with, or zero for those of its creator.
     pub token: u64,
+    /// The debug object that gets what happens in it, or zero.
+    pub debug: u64,
+    /// The program, instead of its path, or zero.
+    pub section: u64,
 }
 
 impl NewProcess {
@@ -2394,6 +2629,12 @@ impl NewProcess {
     pub const NEW_CONSOLE: u64 = 4;
     /// Outside the jobs of its creator, if they allow it.
     pub const LEAVES_JOBS: u64 = 8;
+    /// The programs that it opens are not debugged.
+    pub const DEBUG_ONLY_THIS: u64 = 16;
+    /// Someone else will put its threads. What is not given is the usual.
+    pub const WITHOUT_THREAD: u64 = 32;
+    /// Without a thread either: its memory is a copy of that of its parent.
+    pub const COPY: u64 = 64;
     /// Bit where the priority class starts.
     pub const PRIORITY: u32 = 8;
 }

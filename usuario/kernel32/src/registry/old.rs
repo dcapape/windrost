@@ -160,7 +160,7 @@ pub unsafe extern "system" fn RegQueryInfoKeyA(
     if status != 0 {
         return status;
     }
-    finish(with(|store| {
+    finish(with_key(key, |store| {
         let tree = &store.tree;
         let places = places(tree, key, QUERY_VALUE)?;
         let children = children(tree, &places);

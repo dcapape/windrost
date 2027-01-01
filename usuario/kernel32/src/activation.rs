@@ -1,14 +1,17 @@
 //! Activation contexts: which version of each component the manifest of a program asks for. In
 //! windrost there is only one version of each thing (of the controls, the new ones), so they are
-//! created, activated and deactivated, but searching them never finds anything.
+//! created, activated and deactivated, but searching them only finds the settings of the program.
 
+use crate::elevation::manifest_at;
 use crate::file::GetFileAttributesW;
+use crate::module::GetModuleFileNameW;
 use crate::text::{pointer, to_wide, wide};
-use crate::{Bool, FALSE, INVALID_HANDLE, TRUE, error, fail};
+use crate::{Bool, INVALID_HANDLE, TRUE, error, fail};
 use alloc::boxed::Box;
+use alloc::string::String;
 use alloc::vec::Vec;
 use comun::user::Lock;
-use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 /// `ACTCTX`, the same with texts of both sizes.
 #[repr(C)]
@@ -26,6 +29,11 @@ pub struct Request<T> {
 
 struct Context {
     uses: AtomicU32,
+    /// It is no longer activated, although someone still has it.
+    is_dead: AtomicBool,
+    /// Where its manifest is: the file, and which one of those it has inside.
+    source: Vec<u16>,
+    resource: Option<u32>,
 }
 
 const HAS_FOLDER: u32 = 4;
@@ -40,13 +48,13 @@ unsafe fn create(request: &Request<u16>) -> u64 {
         fail(error::INVALID_PARAMETER);
         return INVALID_HANDLE;
     }
+    let mut path: Vec<u16> = Vec::new();
     if has_source {
         // If it is relative and says from which folder, it is from that one.
         let folder = match request.flags & HAS_FOLDER {
             0 => &[],
             _ => unsafe { wide(request.folder) },
         };
-        let mut path: Vec<u16> = Vec::new();
         let source = unsafe { wide(request.source) };
         let is_absolute = source.get(1) == Some(&(b':' as u16)) || source.starts_with(&[92, 92]);
         if !folder.is_empty() && !is_absolute {
@@ -60,8 +68,16 @@ unsafe fn create(request: &Request<u16>) -> u64 {
             return INVALID_HANDLE;
         }
     }
+    if !has_source {
+        path = path_of(request.module);
+    }
+    let resource = request.flags & HAS_RESOURCE != 0;
     let context = Context {
+        source: path,
+        // Those that have a name instead of a number are not looked for.
+        resource: resource.then_some(request.resource as u32),
         uses: AtomicU32::new(1),
+        is_dead: AtomicBool::new(false),
     };
     Box::into_raw(Box::new(context)) as u64
 }
@@ -98,7 +114,7 @@ pub unsafe extern "system" fn CreateActCtxA(request: *const Request<u8>) -> u64 
             processor: 0,
             language: 0,
             folder: pointer(&folder),
-            resource: 0,
+            resource: request.resource,
             application: core::ptr::null(),
             module: request.module,
         })
@@ -128,8 +144,14 @@ pub unsafe extern "system" fn ReleaseActCtx(handle: u64) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn ZombifyActCtx(_handle: u64) -> Bool {
-    TRUE
+pub unsafe extern "system" fn ZombifyActCtx(handle: u64) -> Bool {
+    match unsafe { context(handle) } {
+        Some(context) => {
+            context.is_dead.store(true, Ordering::Relaxed);
+            TRUE
+        }
+        None => fail(error::INVALID_PARAMETER),
+    }
 }
 
 /// The active ones: the thread, the number it was given and the context.
@@ -140,6 +162,9 @@ static ACTIVE: Lock<Vec<(u32, u64, u64)>> = Lock::new(Vec::new());
 pub unsafe extern "system" fn ActivateActCtx(handle: u64, cookie: *mut u64) -> Bool {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     if cookie.is_null() || handle == INVALID_HANDLE {
+        return fail(error::INVALID_PARAMETER);
+    }
+    if unsafe { context(handle) }.is_some_and(|one| one.is_dead.load(Ordering::Relaxed)) {
         return fail(error::INVALID_PARAMETER);
     }
     let number = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -256,18 +281,126 @@ pub unsafe extern "system" fn QueryActCtxW(
     TRUE
 }
 
-/// As if there were none active.
+/// What a program says about itself in its manifest: whether it copes with long paths, with each
+/// screen having its own scale… Without a context, that of the program.
 #[unsafe(no_mangle)]
-pub extern "system" fn QueryActCtxSettingsW(
-    _flags: u32,
-    _handle: u64,
-    _space: *const u16,
-    _name: *const u16,
-    _target: *mut u16,
-    _size: usize,
-    _written: *mut usize,
+pub unsafe extern "system" fn QueryActCtxSettingsW(
+    flags: u32,
+    handle: u64,
+    space: *const u16,
+    name: *const u16,
+    target: *mut u16,
+    size: usize,
+    written: *mut usize,
 ) -> Bool {
     const KEY_NOT_FOUND: u32 = 14007;
-    fail(KEY_NOT_FOUND);
-    FALSE
+    const USUAL: &str = "http://schemas.microsoft.com/SMI/2005/WindowsSettings";
+    if flags != 0 || name.is_null() || handle == INVALID_HANDLE {
+        return fail(error::INVALID_PARAMETER);
+    }
+    // SAFETY: the caller guarantees that they are texts and a context.
+    let (space, name, manifest) = unsafe {
+        let space = match space.is_null() {
+            true => String::from(USUAL),
+            false => String::from_utf16_lossy(wide(space)),
+        };
+        let manifest = match context(handle) {
+            Some(context) => manifest_at(&context.source, context.resource),
+            None => manifest_at(&path_of(0), None),
+        };
+        (space, String::from_utf16_lossy(wide(name)), manifest)
+    };
+    let found = manifest.and_then(|manifest| setting(&manifest, &space, &name));
+    let Some(value) = found else {
+        return fail(KEY_NOT_FOUND);
+    };
+    let value: Vec<u16> = value.encode_utf16().chain([0]).collect();
+    // SAFETY: the caller guarantees that there is room for as much as it says.
+    unsafe {
+        if !written.is_null() {
+            *written = value.len();
+        }
+        if target.is_null() || size < value.len() {
+            return fail(error::INSUFFICIENT_BUFFER);
+        }
+        target.copy_from_nonoverlapping(value.as_ptr(), value.len());
+    }
+    TRUE
+}
+
+/// The path of a module, ending in a null.
+fn path_of(module: u64) -> Vec<u16> {
+    const LONGEST: usize = 32768;
+    let mut path = alloc::vec![0; LONGEST];
+    // SAFETY: there is room.
+    let length = unsafe { GetModuleFileNameW(module, path.as_mut_ptr(), LONGEST as u32) };
+    path.truncate(length as usize);
+    path.push(0);
+    path
+}
+
+/// The text of an element of `windowsSettings` that is in a namespace.
+fn setting(manifest: &str, space: &str, name: &str) -> Option<String> {
+    /// One that is open: its name and what its namespaces are called.
+    struct Open<'a> {
+        name: &'a str,
+        spaces: Vec<(&'a str, &'a str)>,
+    }
+    let mut open: Vec<Open> = Vec::new();
+    let mut rest = manifest;
+    while let Some(at) = rest.find('<') {
+        rest = &rest[at..];
+        let end = match rest.starts_with("<!--") {
+            true => "-->",
+            false => ">",
+        };
+        let (tag, after) = rest.split_once(end)?;
+        rest = after;
+        let tag = &tag[1..];
+        if tag.starts_with(['!', '?']) {
+            continue;
+        }
+        if tag.starts_with('/') {
+            open.pop();
+            continue;
+        }
+        let is_empty = tag.ends_with('/');
+        let tag = tag.trim_end_matches('/');
+        let (whole, mut attributes) = tag.split_once(char::is_whitespace).unwrap_or((tag, ""));
+        let mut spaces = Vec::new();
+        while let Some((key, value)) = attributes.split_once('=') {
+            let value = value.trim_start();
+            let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+            let (value, after) = value[1..].split_once(quote)?;
+            attributes = after;
+            let key = key.trim();
+            if key == "xmlns" {
+                spaces.push(("", value));
+            } else if let Some(prefix) = key.strip_prefix("xmlns:") {
+                spaces.push((prefix, value));
+            }
+        }
+        let (prefix, local) = whole.split_once(':').unwrap_or(("", whole));
+        let is_inside = open.last().is_some_and(|one| one.name == "windowsSettings");
+        if is_inside && local == name {
+            let outer = open.iter().rev().flat_map(|one| &one.spaces);
+            let mut known = spaces.iter().chain(outer);
+            let own = known.find(|(one, _)| *one == prefix).map(|(_, own)| *own);
+            if own == Some(space) {
+                let text = if is_empty {
+                    ""
+                } else {
+                    rest.split('<').next()?
+                };
+                return Some(String::from(text.trim()));
+            }
+        }
+        if !is_empty {
+            open.push(Open {
+                name: local,
+                spaces,
+            });
+        }
+    }
+    None
 }

@@ -105,11 +105,12 @@ const USER: [Test; 7] = [
     ("PE con huecos", trimmed_image),
     ("programas", programs),
 ];
-const DISK: [Test; 12] = [
+const DISK: [Test; 13] = [
     ("fechas", dates),
     ("carpetas del sistema", system_folders),
     ("archivos", files),
     ("nombres de archivo", file_names),
+    ("fechas de carpetas", folder_dates),
     ("compartir y borrar", sharing),
     ("enlaces", links),
     ("enlaces duros", hard_links),
@@ -1143,6 +1144,130 @@ fn file_names() {
     }
     assert_eq!(list(r"C:\Carpeta de prueba"), [".", ".."]);
     delete("Carpeta de prueba").unwrap();
+    assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
+}
+
+/// The date of a folder changes with the names it has, and only with them.
+fn folder_dates() {
+    grow_root();
+    let free = fs::free_clusters().unwrap();
+    // Any date will do, if it is not that of today: this way there is nothing to wait for, although
+    // FAT32 keeps them in steps of two seconds.
+    let old = Date {
+        year: 2001,
+        month: 2,
+        day: 3,
+        hour: 4,
+        minute: 5,
+        second: 6,
+    }
+    .to_units();
+    let folder = |name: &str| {
+        let access = READ_WRITE | file::DELETE;
+        open(name, access, SHARE_ALL, file::OPEN_IF, file::DIRECTORY_FILE).unwrap()
+    };
+    let date = |name: &str| folder(name).entry().unwrap().modified;
+    let nt = |name: &str| alloc::format!(r"\??\C:\{name}");
+    let rename = |from: &str, to: &str| {
+        let access = READ_WRITE | file::DELETE;
+        let opened = open(from, access, SHARE_ALL, file::OPEN, 0).unwrap();
+        opened.rename(&nt(to), true).unwrap();
+    };
+    const ALL: [&str; 3] = ["fechas", r"fechas\dentro", "otra"];
+    ALL.iter().for_each(|name| drop(folder(name)));
+
+    // Which of them change, with all of them closed and with all of them open.
+    let check = |what: &str, changed: [bool; 3], action: &dyn Fn()| {
+        for is_open in [false, true] {
+            let opened = ALL.map(folder);
+            for folder in &opened {
+                folder.set_basic(0, 0, old).unwrap();
+            }
+            let kept = is_open.then_some(opened);
+            action();
+            let now = time::now();
+            for (at, name) in ALL.into_iter().enumerate() {
+                let found = date(name);
+                assert_eq!(found != old, changed[at], "{what}: {name}, {is_open}");
+                let is_recent = (now - 60 * time::UNITS_PER_SECOND..=now).contains(&found);
+                assert!(is_recent || !changed[at], "{what}: {name}: {found}");
+                if let Some(opened) = &kept {
+                    // Changing something else does not put the old one back.
+                    opened[at].set_basic(0x22, 0, 0).unwrap();
+                    assert_eq!(date(name), found, "{what}: {name}");
+                }
+            }
+        }
+    };
+    let (first, both) = ([true, false, false], [true, false, true]);
+    check("crear", first, &|| {
+        drop(create(r"fechas\a.txt"));
+        // The second time it already exists.
+        delete(r"fechas\a.txt").unwrap();
+        drop(create(r"fechas\a.txt"));
+    });
+    check("escribir", [false; 3], &|| {
+        let opened = create(r"fechas\a.txt");
+        opened.write(Some(0), &pattern(20_000, 3)).unwrap();
+        opened.set_size(10).unwrap();
+        opened.set_basic(0, 0, old).unwrap();
+    });
+    check("cambiar el nombre", first, &|| {
+        rename(r"fechas\a.txt", r"fechas\un nombre más largo.txt");
+        rename(r"fechas\un nombre más largo.txt", r"fechas\a.txt");
+    });
+    check("mover", both, &|| {
+        rename(r"fechas\a.txt", r"otra\b.txt");
+        rename(r"otra\b.txt", r"fechas\a.txt");
+    });
+    check("poner encima", both, &|| {
+        drop(create(r"otra\b.txt"));
+        rename(r"otra\b.txt", r"fechas\a.txt");
+    });
+    check("más abajo", [false, true, false], &|| {
+        drop(create(r"fechas\dentro\c.txt"));
+        delete(r"fechas\dentro\c.txt").unwrap();
+    });
+    check("una carpeta", first, &|| {
+        drop(folder(r"fechas\más"));
+        delete(r"fechas\más").unwrap();
+    });
+    if folder("otra").volume().unwrap().system == "NTFS" {
+        check("otro nombre", [false, false, true], &|| {
+            let opened = open(r"fechas\a.txt", READ_WRITE, SHARE_ALL, file::OPEN, 0).unwrap();
+            opened.add_name(&nt(r"otra\d.txt"), true).unwrap();
+            drop(opened);
+            delete(r"otra\d.txt").unwrap();
+        });
+        // The root has a date too, and FAT32 has nowhere to keep it.
+        let before = date("");
+        scheduler::sleep_ms(1);
+        drop(create("e.txt"));
+        assert!(date("") > before);
+        delete("e.txt").unwrap();
+    }
+
+    // A folder that moves keeps its date, and it is still found where it is now.
+    folder(r"fechas\dentro").set_basic(0, 0, old).unwrap();
+    drop(create(r"fechas\dentro\c.txt"));
+    folder(r"fechas\dentro").set_basic(0, 0, old).unwrap();
+    rename(r"fechas\dentro", r"otra\dentro");
+    assert_eq!(date(r"otra\dentro"), old);
+    delete(r"otra\dentro\c.txt").unwrap();
+    let moved = date(r"otra\dentro");
+    assert!(moved > old);
+    folder("fechas").set_basic(0, 0, old).unwrap();
+    delete(r"fechas\a.txt").unwrap();
+    let deleted = date("fechas");
+    assert!(deleted > old);
+    fs::remount().unwrap();
+    assert_eq!((date(r"otra\dentro"), date("fechas")), (moved, deleted));
+
+    for name in [r"otra\dentro", "otra", "fechas"] {
+        delete(name).unwrap();
+    }
+    assert_eq!(fs::check().unwrap(), Vec::<String>::new());
+    fs::flush().unwrap();
     assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
 }
 

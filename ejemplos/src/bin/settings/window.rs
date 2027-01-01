@@ -17,6 +17,7 @@ const CORNER: (i32, i32) = (34, 27);
 #[link(name = "user32")]
 unsafe extern "system" {
     fn FindWindowW(class: *const u16, title: *const u16) -> usize;
+    fn GetClientRect(window: usize, area: *mut i32) -> i32;
     fn IsWindow(window: usize) -> i32;
     fn FindWindowExW(parent: usize, after: usize, class: *const u16, title: *const u16) -> usize;
     fn IsWindowVisible(window: usize) -> i32;
@@ -72,6 +73,11 @@ pub fn controls() -> Vec<(usize, String)> {
     }
 }
 
+/// What the title of the page says. Before it there are the box to search and the tree.
+pub fn title() -> String {
+    controls().get(2).cloned().unwrap_or_default().1
+}
+
 /// The control that comes that many places after the one that says that.
 pub fn after(name: &str, places: usize) -> (usize, String) {
     let all = controls();
@@ -122,7 +128,7 @@ pub fn wait(what: impl Fn() -> bool) -> bool {
 pub fn open(page: &str, title: &str) -> Result<Child> {
     const NO_SIZE_OR_ORDER: u32 = 0x1 | 0x4;
     let child = Command::new(PROGRAM).arg(page).spawn()?;
-    if !wait(|| controls().get(1).is_some_and(|(_, text)| text == title)) {
+    if !wait(|| self::title() == title) {
         return Err(format!("no se abre {title}").into());
     }
     let window = window().unwrap_or_default();
@@ -160,6 +166,32 @@ pub fn choose((name, id): List, row: usize) {
             list,
         );
     }
+}
+
+/// Presses a tile of a grid with the mouse: that many places after the one that says that.
+pub fn press_tile(name: &str, places: usize, tile: usize) {
+    const DOWN: u32 = 0x201;
+    const UP: u32 = 0x202;
+    const SPACING: u32 = 0x1033;
+    wait(|| after(name, places).0 != 0);
+    let grid = after(name, places).0;
+    let mut area = [0; 4];
+    unsafe {
+        let cell = SendMessageW(grid, SPACING, 0, 0) as usize;
+        let (width, height) = (cell & 0xFFFF, cell >> 16 & 0xFFFF);
+        GetClientRect(grid, area.as_mut_ptr());
+        let columns = (area[2] as usize / width.max(1)).max(1);
+        let x = tile % columns * width + width / 2;
+        let y = tile / columns * height + 20;
+        PostMessageW(grid, DOWN, 1, y << 16 | x);
+        PostMessageW(grid, UP, 0, y << 16 | x);
+    }
+}
+
+/// How many tiles a grid has.
+pub fn tiles(name: &str, places: usize) -> isize {
+    const COUNT: u32 = 0x1004;
+    unsafe { SendMessageW(after(name, places).0, COUNT, 0, 0) }
 }
 
 /// How many rows a list has.

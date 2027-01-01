@@ -9,6 +9,7 @@ How to use windrost once it is running. To build and start it, see
 - [Command line](#command-line)
 - [Installing software](#installing-software)
 - [Settings](#settings)
+- [Fonts](#fonts)
 - [Registry](#registry)
 - [User Account Control](#user-account-control)
 - [Services and scheduled tasks](#services-and-scheduled-tasks)
@@ -341,9 +342,11 @@ updates it.
 ### Windrost Update
 
 It works like Windows Update, for the apps installed with `gestor`: it does not update windrost itself. Its
-service opens when windrost starts and looks for new versions every 12 hours. What it finds stays pending
-until you install it from its window, **Windrost Update** in Start, which does not need
-[the rights of an administrator](#user-account-control). It is in Spanish and in English; here are its
+[service](#services-and-scheduled-tasks), `wuauserv`, starts with windrost and looks for new versions every
+12 hours. If it is stopped or disabled in `services.msc`, the apps are not kept up to date. What it finds stays pending
+until you install it from its window, **Windrost Update** in Start. Only what leaves the apps without updates
+asks for [the rights of an administrator](#user-account-control): pausing them, and turning off the automatic
+mode. It is in Spanish and in English; here are its
 Spanish names:
 
 - **Buscar actualizaciones** looks for them now.
@@ -416,7 +419,7 @@ as `0.1.0-preview.22-mios.1`. The changes are:
 
 - The first time, it opens maximized if the screen is small. Later it opens as you left it, like
   the original.
-- **Web pages run without the sandbox**, because windrost does not have the app containers it needs. A
+- **Web pages run without the sandbox**, because windrost did not have app containers when it was built. A
   malicious page that takes over the engine can reach everything you can. The settings of the browser
   say so too.
 - It does not count its users and does not update itself. Use `gestor update sanderling`.
@@ -470,6 +473,12 @@ something, except the addresses, the proxy and the page file, which have a **Gua
 | `configuracion pantalla` | Brightness, resolution and orientation of the screen. A new resolution goes back by itself after 15 seconds unless you press **Conservar** |
 | `configuracion luz` | Night light: how warm it is, and the hours it turns on and off |
 | `configuracion tono` | A tint for the whole screen, for reading with less contrast |
+| `configuracion personalización` | [Themes](#themes): choosing one by how it looks, saving how everything looks now, and deleting it |
+| `configuracion fondo` | What is behind the icons: a picture, a plain color or the pictures of a folder by turns, and how they fit the screen |
+| `configuracion colores` | Light or dark, for the taskbar and Start and for the programs, and the accent color: one of those shown, another one with the **+**, or that of the background |
+| `configuracion escritorio` | Showing the icons and the extensions of the files, the size of the icons and their order |
+| `configuracion inicio` | Whether Start shows what is playing. Without it, more programs fit |
+| `configuracion puntero` | Size and color of the pointer, and a `.cur` or `.ani` file for each shape |
 | `configuracion barra` | The taskbar: position, alignment, size, search, grouping of windows, small icons, auto-hide and which icons it shows |
 | `configuracion sonido` | Volume, balance, mute and mono sound, and a test sound. The settings button of the sound panel opens this page |
 | `configuracion programas` | The volume of everything and of each program that is using the sound. **Restablecer** puts all the programs back |
@@ -483,7 +492,10 @@ something, except the addresses, the proxy and the page file, which have a **Gua
 
 The Windows names, such as `configuracion ms-settings:about`, are also valid.
 
-In the window, the pages are in a tree. Pressing one shows those inside it, and closes the others.
+In the window, the pages are in a tree. Pressing one shows those inside it, and closes the others. The box
+above it, which is also reached with **Ctrl+F**, leaves only the pages that have what you write, with or
+without accents: `resolución` finds **Pantalla**. **Enter** opens the first one and **Esc** shows all of them
+again.
 
 The program is [Windrost Settings](https://github.com/dcapape/windrost-settings), which has its own
 repository because it is also for Windows 10 and 11. On Windows it changes the settings of that
@@ -494,6 +506,19 @@ languages and countries. Programs notice the change without being reopened.
 
 The languages come from the Windows computer windrost was built on. The ones with letters that the
 windrost fonts do not have, such as Arabic or Chinese, are not included, nor are other calendars.
+
+### Themes
+
+A theme keeps the background, the colors and the pointer together. There are two that cannot be deleted,
+**Claro** and **Oscuro**. The others are `.theme` files, like those of Windows, in
+`C:\Users\usuario\AppData\Local\Microsoft\Windows\Themes`. One of Windows that is copied there also
+appears with them: its pictures and pointers have to be where it says, and its sounds are not used.
+
+The programs that say they know how to be dark change at once: the desktop, the settings, `regedit`,
+the firewall, the console and the questions of the system. The others stay light, as on Windows.
+
+The pictures that windrost brings are in `C:\Windows\Web\Wallpaper\Theme1`. **Siguiente fondo**, in the menu
+of the desktop, changes the picture when they take turns.
 
 ### Wifi
 
@@ -531,7 +556,7 @@ devices. `configuracion barra` can hide the icon.
 ### Language of the programs
 
 Each program uses the first of your languages that it has, when it is opened again. The desktop has
-Spanish, English and Turkish. `firewall.exe` has Spanish and English, and uses English if you have neither. The rest of the texts of windrost itself, such as those of the commands and the buttons of the messages,
+Spanish, English and Turkish. `firewall.exe` and `fontview.exe` have Spanish and English, and use English if you have neither. The rest of the texts of windrost itself, such as those of the commands and the buttons of the messages,
 are only in Spanish.
 
 ### Keyboard
@@ -544,6 +569,43 @@ taskbar shows the one in use, such as `ESP`, and a click changes it. The order, 
 the sticky and filter keys are kept between restarts.
 
 Input methods for Chinese, Japanese and Korean are not available.
+
+## Fonts
+
+`fontview`, which is "Fuentes" in Start, shows the fonts of the system and what each one has. It also
+opens with a double click on a `.ttf`, `.otf` or `.ttc` file.
+
+| Tab | What it shows |
+|---|---|
+| Muestra (Ctrl+1) | A text, which you can change, in the size you choose and in eight more, and the alphabet |
+| Caracteres (Ctrl+2) | All the characters of the font, by Unicode blocks. Typing one goes to it, and a double click or Ctrl+C copies it |
+| Detalles (Ctrl+3) | Who made it, its license, its file, the blocks it covers and its OpenType features |
+
+- **Every letter is drawn from the font file.** If the font does not have one, you see that it is
+  missing. The rest of the programs take it from another font.
+- Ctrl+F looks for a family, also by the font of Windows it stands for, such as `calibri`. In the
+  list, left and right change the style.
+- Ctrl++ and Ctrl+-, or Ctrl and the mouse wheel, change the size of the sample.
+- **To install a font,** open its file and press "Instalar…". It needs the rights of an administrator.
+  Copying the file to `C:\Windows\Fonts` does the same. The programs that were already open see it when
+  they are opened again.
+- **To remove it,** use "Quitar del sistema…" in the Archivo menu. Those that come with windrost cannot be
+  removed, because it puts them back at startup.
+
+### The font pack
+
+All of them are free, under the [SIL Open Font License](https://openfontlicense.org), and any program can
+use them. The license of each one is in `C:\Windows\Fonts\Licenses`.
+
+| For | Families |
+|---|---|
+| Documents made on Windows | Carlito, Caladea and Gelasio, which are given to whoever asks for Calibri, Cambria and Georgia |
+| Long texts | Alegreya Sans, Crimson Text, Gentium Plus, which also has phonetics, Greek and Cyrillic, and IM FELL English, with types of the 17th century |
+| Reading with low vision | Atkinson Hyperlegible, of the Braille Institute |
+| Code and scripts | IBM Plex Mono and Courier Prime |
+| Headlines and signs | Bebas Neue, Abril Fatface, Lobster and UnifrakturMaguntia, which is blackletter |
+| Notes | Comic Neue and Patrick Hand |
+| Old screens | VT323, of the DEC terminals, and Press Start 2P, of the arcade games |
 
 ## Registry
 
@@ -575,7 +637,7 @@ The registry is stored in `C:\Windows\System32\config`, as a journal: an interru
 that change. A power cut can lose the last second, except for what a program saved with
 `RegFlushKey`. To empty the registry, delete those files while no program is open.
 
-Not supported: permissions on keys, links between keys, `HKEY_CURRENT_CONFIG` and performance data.
+Not supported: links between keys, `HKEY_CURRENT_CONFIG` and performance data.
 
 ## User Account Control
 
@@ -626,7 +688,16 @@ network. `runas /showtrustlevels` lists the levels. There is only one user, so `
 ### Permissions of files
 
 Each file of `C:` can say who can read it, change it, run it or delete it, and what is inside a folder
-inherits it. They are the ones of Windows, and are shown and changed with `icacls`:
+inherits it. They are the ones of Windows. **Propiedades** in the menu of a file or a folder shows them in the
+page **Seguridad**: whose it is and, for each user or group, what is allowed and denied. **Editar** changes the
+owner and the rules, one by one, and stops inheriting them. If its button has a shield, it asks for the rights of an
+administrator. The page **Acceso efectivo** says what a user or a group ends up being able to do, with all the
+rules added up.
+
+With several files and folders chosen, **Propiedades** adds up their size, and changes the attributes and the
+permissions of all of them. If their permissions differ, **Editar** asks first, and leaves them all the same.
+
+`icacls` does the same with commands, and can also reach everything inside a folder:
 
 ```
 icacls notes.txt
@@ -642,8 +713,30 @@ takeown /f folder /r /d y
   [User Account Control](#user-account-control).
 - If you lock yourself out of something, `takeown` from a console of an administrator gives it back to you,
   and `icacls /reset` leaves it as it was.
-- They cannot be changed in `C:\Windows`, `C:\Windows\System32`, `C:\Users`, `C:\ProgramData`, your own
-  folder and what windrost depends on, nor in USB sticks and other drives.
+- They cannot be changed in the few files that windrost itself depends on, such as `kernel32.dll`, nor in
+  USB sticks and other drives.
+
+### The folders of the system
+
+`C:\Windows`, `C:\Windows\System32`, `C:\Program Files` and `C:\Program Files (x86)` belong to
+`NT SERVICE\TrustedInstaller`, as in Windows. An administrator can put files in them, but has to take them before
+changing their permissions. In the window, write `Administrators` as the owner. With commands:
+
+```
+takeown /f C:\Windows /a
+icacls C:\Windows /grant Users:(OI)(CI)M
+```
+
+**This can leave windrost unusable, or let any program change the system.** To leave a folder as it was:
+
+```
+icacls C:\Windows /reset
+icacls C:\Windows /setowner "NT SERVICE\TrustedInstaller"
+```
+
+If you can no longer read `C:\Windows`, `C:\Windows\System32` or `C:\Program Files`, or change your own folder,
+restart: windrost gives that folder its original permissions back when it starts. It does not do so with what is
+inside if you changed it separately, for example with `icacls /t`.
 
 ## Services and scheduled tasks
 
@@ -740,7 +833,7 @@ cargo xtask disk C:\folder\disk.vhd
 
 ### Without any disk
 
-`cargo xtask build --memory` generates `target/windrost-memory.iso`, meant for a real computer. With it:
+`cargo xtask build --livecd` generates `target/windrost-livecd.iso`, meant for a real computer. With it:
 
 - `C:` is in memory, up to 4 GB. **Everything that you do is lost when you turn it off.**
 - windrost does not look for the disks of the computer nor write on them.

@@ -55,8 +55,6 @@ const FAR: Point = Point {
     x: 0,
     y: i32::MIN / 4,
 };
-/// The blue of the titles, which in Windows is `#003399`.
-const TITLE: u32 = 0x99_3300;
 const MARGIN: i32 = 8;
 const BUTTON: i32 = 24;
 
@@ -749,11 +747,11 @@ pub fn draw(window: u64, context: u64) {
                 link => link,
             };
             let options = format::ONE_LINE | format::MIDDLE | format::END_ELLIPSIS;
-            text(context, link, &area, options, theme::ACCENT);
+            text(context, link, &area, options, theme::accent_ink());
         }
         if !areas.footer.is_empty() {
             let color = match found.groups.metrics.footer_color {
-                0 => theme::TEXT,
+                0 => theme::text(),
                 color => color,
             };
             let area = Rect {
@@ -784,7 +782,7 @@ fn draw_header(window: u64, found: &List, context: u64, at: usize, group: &Group
         ..*header
     };
     if group.is(state::FOCUSED) && found.has_focus {
-        frame(context, header, theme::ACCENT);
+        frame(context, header, theme::accent());
     }
     let middle = header.top + 5 + line / 2;
     if group.is(state::COLLAPSIBLE) {
@@ -793,12 +791,18 @@ fn draw_header(window: u64, found: &List, context: u64, at: usize, group: &Group
             true => Direction::Down,
             false => Direction::Up,
         };
-        chevron(context, &button, direction, 4, theme::ARROW);
+        chevron(context, &button, direction, 4, theme::arrow());
         area.right = header.right - BUTTON - MARGIN;
     }
     if let Some(task) = found.task_area(window, at) {
         let options = format::ONE_LINE | format::MIDDLE;
-        text(context, &group.texts[TASK], &task, options, theme::ACCENT);
+        text(
+            context,
+            &group.texts[TASK],
+            &task,
+            options,
+            theme::accent_ink(),
+        );
         area.right = task.left - MARGIN;
     }
     if let (Some(image @ 0..), Some((width, height))) =
@@ -816,7 +820,7 @@ fn draw_header(window: u64, found: &List, context: u64, at: usize, group: &Group
         area.left += width + MARGIN;
     }
     let color = match found.groups.metrics.header_color {
-        0 => TITLE,
+        0 => theme::title(),
         color => color,
     };
     // SAFETY: it is the list's font.
@@ -837,7 +841,7 @@ fn draw_header(window: u64, found: &List, context: u64, at: usize, group: &Group
     for (left, right) in [(title.left, start - MARGIN), (end + MARGIN, title.right)] {
         if right > left {
             let rule = Rect::new(left, middle, right, middle + 1);
-            fill(context, &rule, theme::LINE);
+            fill(context, &rule, theme::line());
         }
     }
     let subtitle = &group.texts[SUBTITLE][..];
@@ -849,7 +853,7 @@ fn draw_header(window: u64, found: &List, context: u64, at: usize, group: &Group
             bottom: top + line,
             ..title
         };
-        text(context, line_text, &below, options, theme::TEXT);
+        text(context, line_text, &below, options, theme::text());
         top += line;
     }
 }

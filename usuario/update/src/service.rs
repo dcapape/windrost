@@ -2,6 +2,7 @@
 //! downloads, and answers the window.
 
 use crate::pipe::Client;
+use ordenes::manager::Answer;
 use std::io::{self, Read};
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
@@ -81,7 +82,7 @@ impl Service {
     }
 
     /// Does what there is to do, one thing at a time.
-    fn work(&self) -> ! {
+    fn work(&self) {
         /// The clock may be changed: it is looked at now and then.
         const PAUSE: Duration = Duration::from_secs(30);
         loop {
@@ -112,9 +113,10 @@ impl Service {
         };
         let answer = {
             let mut state = self.state();
-            let changes = request != updates::Request::Status;
-            state.ask(request, now());
+            let is_allowed = !request.needs_administrator() || client.is_administrator();
+            let changes = is_allowed && request != updates::Request::Status;
             if changes {
+                state.ask(request, now());
                 save(&state);
                 self.has_requests.notify_all();
             }
@@ -133,7 +135,8 @@ fn save(state: &State) {
     }
 }
 
-pub fn run() {
+/// Opens it. If it is stopped halfway through an installation, `gestor` finishes it on its own.
+pub fn start() -> Answer {
     let mut state = State::read(&fs::read_to_string(FILE).unwrap_or_default());
     state.restart();
     let _ = fs::create_dir_all(FOLDER);
@@ -155,5 +158,6 @@ pub fn run() {
             }
         }
     });
-    service.work()
+    thread::spawn(|| service.work());
+    Ok(())
 }

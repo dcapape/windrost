@@ -2,7 +2,7 @@
 
 use crate::class::{self, ClassEx};
 use crate::default::DefWindowProcW;
-use crate::graphics::{self, draw_text, mark, measure, push_button};
+use crate::graphics::{self, draw_text, half_mark, mark, measure, push_button};
 use crate::icon;
 use crate::message::send;
 use crate::native::*;
@@ -235,6 +235,8 @@ mod button_kind {
 
 const CHECKED: usize = 0;
 const PRESSED: usize = 1;
+/// Whether it has the shield of what asks for the rights of an administrator.
+const SHIELD: usize = 2;
 
 /// Notifies the window that contains a control.
 pub fn notify(window: u64, code: u64) {
@@ -332,6 +334,67 @@ fn covered(window: u64) -> Vec<Rect> {
         .collect()
 }
 
+/// Asks the window that contains a button whether it draws it, with `NM_CUSTOMDRAW`, as the buttons
+/// of the current common controls do. What it changes in the context does not stay.
+fn is_drawn_by_parent(
+    window: u64,
+    context: u64,
+    area: &Rect,
+    enabled: bool,
+    focused: bool,
+) -> bool {
+    /// `NMHDR`. It goes apart because it ends with a gap.
+    #[repr(C)]
+    struct Header {
+        window: u64,
+        id: u64,
+        code: i32,
+    }
+    /// `NMCUSTOMDRAW`.
+    #[repr(C)]
+    struct Custom {
+        header: Header,
+        stage: u32,
+        context: u64,
+        area: Rect,
+        item: u64,
+        state: u32,
+        data: u64,
+    }
+    const _: () = assert!(size_of::<Custom>() == 80);
+    const NOTIFY: u32 = 0x4E;
+    const CUSTOM_DRAW: i32 = -12;
+    const BEFORE: u32 = 1;
+    const SKIP: u64 = 4;
+    let states = [
+        (get(window, PRESSED) != 0, 0x1),
+        (!enabled, 0x4),
+        (focused, 0x10),
+    ];
+    let states = states.iter().filter(|(is_so, _)| *is_so);
+    let id = with(window, |window| window.id).unwrap_or(0) & 0xFFFF;
+    let mut custom = Custom {
+        header: Header {
+            window,
+            id,
+            code: CUSTOM_DRAW,
+        },
+        stage: BEFORE,
+        context,
+        area: *area,
+        item: 0,
+        state: states.fold(0, |all, (_, bit)| all | bit),
+        data: 0,
+    };
+    unsafe {
+        let saved = SaveDC(context);
+        let pointer = address(&mut custom);
+        let answer = send(notified(window), NOTIFY, id, pointer);
+        RestoreDC(context, saved);
+        answer & SKIP != 0
+    }
+}
+
 fn draw_button(window: u64, context: u64, area: &Rect) {
     use button_kind::*;
     let style = info(window).map_or(0, |info| info.style);
@@ -372,6 +435,9 @@ fn draw_button(window: u64, context: u64, area: &Rect) {
         graphics::fill(context, area, SEE_THROUGH);
     } else {
         unsafe { graphics::FillRect(context, area, brush) };
+        if is_drawn_by_parent(window, context, area, enabled, focused) {
+            return;
+        }
     }
     if !enabled {
         unsafe { SetTextColor(context, graphics::GetSysColor(graphics::GRAY_TEXT)) };
@@ -386,7 +452,11 @@ fn draw_button(window: u64, context: u64, area: &Rect) {
             let top = area.top + (area.height() - SIZE) / 2;
             let round = matches!(style & 0xF, RADIO | AUTO_RADIO);
             let place = Rect::sized(area.left, top, SIZE, SIZE);
-            mark(context, &place, round, get(window, CHECKED) != 0);
+            const HALF: u32 = 2;
+            match get(window, CHECKED) {
+                HALF => half_mark(context, &place),
+                checked => mark(context, &place, round, checked != 0),
+            }
             let label = Rect::new(area.left + SIZE + 5, area.top, area.right, area.bottom);
             draw_text(context, &text, &label, ONE_LINE);
             if focused {
@@ -399,7 +469,7 @@ fn draw_button(window: u64, context: u64, area: &Rect) {
         GROUP => {
             let size = measure(context, &graphics::without_prefix(&text).0);
             let line = Rect::new(area.left, area.top + size.y / 2, area.right, area.bottom);
-            graphics::frame(context, &line, 0xDC_DCDC);
+            graphics::frame(context, &line, graphics::theme::group());
             if !text.is_empty() {
                 let label = Rect::sized(area.left + 9, area.top, size.x + 4, size.y);
                 unsafe { graphics::FillRect(context, &label, brush) };
@@ -416,6 +486,21 @@ fn draw_button(window: u64, context: u64, area: &Rect) {
                 let height = draw_text(context, &text, &label, WRAP | MEASURE).y;
                 label.top += ((area.height() - height) / 2).max(0);
                 draw_text(context, &text, &label, WRAP | CENTER);
+            } else if get(window, SHIELD) != 0 {
+                const SIZE: i32 = 16;
+                const GAP: i32 = 4;
+                const NAME: u64 = 32518;
+                let width = measure(context, &graphics::without_prefix(&text).0).x;
+                let left = area.left + (area.width() - width - SIZE - GAP) / 2;
+                let left = left.max(area.left + GAP);
+                let top = area.top + (area.height() - SIZE) / 2;
+                // SAFETY: the shield is one of the icons of the system.
+                unsafe {
+                    let shield = icon::LoadIconW(0, NAME);
+                    icon::DrawIconEx(context, left, top, shield, SIZE, SIZE, 0, 0, 3);
+                }
+                let label = Rect::new(left + SIZE + GAP, area.top, area.right, area.bottom);
+                draw_text(context, &text, &label, ONE_LINE);
             } else {
                 draw_text(context, &text, area, ONE_LINE | CENTER);
             }
@@ -430,6 +515,8 @@ fn draw_button(window: u64, context: u64, area: &Rect) {
 unsafe extern "system" fn button(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
     const GET_STATE: u32 = 0xF2;
     const SET_STATE: u32 = 0xF3;
+    /// `BCM_SETSHIELD`.
+    const SET_SHIELD: u32 = 0x160C;
     let press = |pressed: bool| {
         set(window, PRESSED, pressed as u32);
         invalidate(window, None, true);
@@ -527,6 +614,11 @@ unsafe extern "system" fn button(window: u64, message: u32, wparam: u64, lparam:
         SET_STATE => {
             press(wparam != 0);
             0
+        }
+        SET_SHIELD => {
+            set(window, SHIELD, (lparam != 0) as u32);
+            invalidate(window, None, true);
+            1
         }
         SET_STYLE => {
             if let Some(info) = info(window) {

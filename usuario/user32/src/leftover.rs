@@ -531,13 +531,6 @@ pub unsafe extern "system" fn PrivateExtractIconsA(
     }
 }
 
-/// The pointers of the whole system cannot be changed: it disposes of the given one, as if it had
-/// been set, and says no.
-#[unsafe(no_mangle)]
-pub extern "system" fn SetSystemCursor(_cursor: u64, _which: u32) -> Bool {
-    refuse(NOT_SUPPORTED) as Bool
-}
-
 #[unsafe(no_mangle)]
 pub extern "system" fn SetDoubleClickTime(time: u32) -> Bool {
     crate::mouse::set_double_click(time) as Bool

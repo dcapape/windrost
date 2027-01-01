@@ -12,7 +12,7 @@ use std::process::{Child, Command};
 use std::ptr::null_mut;
 use std::thread::sleep;
 use std::time::Duration;
-use window::{List, Result, after, choose, controls, is_checked, open, press, rows, wait, wide};
+use window::{List, Result, after, choose, is_checked, open, press, rows, title, wait, wide};
 
 const DESKTOP: &str = r"C:\Windows\RustShell\rust-shell.exe";
 /// Where the options were before, with some that are not the usual ones.
@@ -54,6 +54,7 @@ fn free() -> [i32; 4] {
 fn kept() -> Vec<Option<u32>> {
     const USER: isize = 0x8000_0001_u32 as i32 as isize;
     const WINDOWS: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
+    const SEARCH: &str = r"Software\Microsoft\Windows\CurrentVersion\Search";
     const OWN: &str = r"Software\RustShell\Taskbar";
     let read = |(path, name): (&str, &str)| {
         let (mut number, mut size) = (0, 4);
@@ -64,12 +65,12 @@ fn kept() -> Vec<Option<u32>> {
         (status == 0).then_some(number)
     };
     let all = [
-        (OWN, "Side"),
+        (WINDOWS, "TaskbarLocation"),
         (WINDOWS, "TaskbarAl"),
-        (OWN, "Small"),
-        (OWN, "Search"),
+        (WINDOWS, "TaskbarSize"),
+        (SEARCH, "SearchboxTaskbarMode"),
         (WINDOWS, "TaskbarGlomLevel"),
-        (OWN, "SmallIcons"),
+        (WINDOWS, "IconSizePreference"),
         (OWN, "AutoHide"),
         (OWN, "ShowNetwork"),
         (OWN, "ShowVolume"),
@@ -90,10 +91,10 @@ fn write_kept() -> String {
 /// What the page shows of each option.
 fn shown() -> String {
     let lists = [SIDE, PLACE, SIZE, SEARCH, GROUP, SMALL].map(|(name, _)| after(name, 1).1);
-    let boxes = ["Cuando no se usa", "Red", "Volumen"];
+    let boxes = ["Automáticamente", "Red", "Volumen"];
     let mut boxes = boxes.map(is_on).to_vec();
     boxes.push(is_on("Flecha de los iconos ocultos"));
-    boxes.push(is_on("Bluetooth, si hay"));
+    boxes.push(is_on("Bluetooth (si está disponible)"));
     format!("{} | {boxes:?}", lists.join(", "))
 }
 
@@ -164,13 +165,13 @@ fn main() -> Result {
     choose(SEARCH, 0);
     press(after("Red", 0).0);
     press(after("Flecha de los iconos ocultos", 0).0);
-    press(after("Bluetooth, si hay", 0).0);
+    press(after("Bluetooth (si está disponible)", 0).0);
     println!(
         "sin red: {}",
         wait(|| [7, 9, 10].iter().all(|&at| kept()[at] == Some(0)))
     );
     say("foto pequeña.");
-    press(after("Cuando no se usa", 0).0);
+    press(after("Automáticamente", 0).0);
     println!("escondida: {}", leaves([0, 0, 1024, 768]));
     say("foto escondida.");
     say("foto asomada.");
@@ -185,11 +186,7 @@ fn main() -> Result {
     println!("otra vez: {} {}", write_kept(), leaves([0, 0, 1024, 768]));
     // From its menu, with the page closed.
     say("pulsa el menú.");
-    let is_open = wait(|| {
-        controls()
-            .get(1)
-            .is_some_and(|(_, text)| text == "Barra de tareas")
-    });
+    let is_open = wait(|| title() == "Barra de tareas");
     println!("desde el menú: {is_open}");
     desktop.kill()?;
     Ok(())

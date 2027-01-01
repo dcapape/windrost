@@ -26,6 +26,9 @@ open! {
     NtOpenMutant: object::MUTANT;
     NtOpenSemaphore: object::SEMAPHORE;
     NtOpenSection: object::SECTION;
+    NtOpenTimer: object::TIMER;
+    NtOpenJobObject: object::JOB;
+    NtOpenIoCompletion: object::IO_COMPLETION;
 }
 
 /// Like `NtResetEvent`, without saying what state it was in.
@@ -88,15 +91,77 @@ pub unsafe extern "system" fn RtlInitializeSidEx(
     Status::SUCCESS
 }
 
-/// Manifests are not kept here, but in `kernel32`.
+/// The same as `EtwTraceMessageVa`, with the pieces as arguments: they are on the stack, after the
+/// four that go in registers.
 #[unsafe(no_mangle)]
-pub extern "system" fn RtlReleaseActivationContext(_context: u64) {}
+#[unsafe(naked)]
+pub unsafe extern "C" fn EtwTraceMessage(session: u64, flags: u32, who: u64, number: u16) -> u32 {
+    core::arch::naked_asm!(
+        "lea rax, [rsp + 0x28]",
+        "sub rsp, 0x38",
+        "mov [rsp + 0x20], rax",
+        "call {list}",
+        "add rsp, 0x38",
+        "ret",
+        list = sym crate::rest::EtwTraceMessageVa,
+    )
+}
 
-/// Traces for another program, which nobody collects.
+/// An event of the old ones, as `TraceEvent` takes it. Programs do not call this one, and what else
+/// can be done with it is not documented.
 #[unsafe(no_mangle)]
-pub extern "system" fn EtwTraceMessage() -> u32 {
-    const INVALID_HANDLE: u32 = 6;
-    INVALID_HANDLE
+pub unsafe extern "system" fn NtTraceEvent(
+    session: u64,
+    _flags: u32,
+    size: u32,
+    event: *const u16,
+) -> Status {
+    /// Of `EVENT_TRACE_HEADER`.
+    const HEADER: u32 = 48;
+    if event.is_null() {
+        return Status::INVALID_PARAMETER;
+    }
+    // SAFETY: the caller guarantees it, with the size.
+    let is_event = size >= HEADER && u32::from(unsafe { event.read_unaligned() }) == size;
+    if !is_event {
+        return Status::NOT_SUPPORTED;
+    }
+    match unsafe { crate::more::EtwLogTraceEvent(session, event as u64) } {
+        0 => Status::SUCCESS,
+        6 => Status::INVALID_HANDLE,
+        234 => Status::BUFFER_OVERFLOW,
+        _ => Status::INVALID_PARAMETER,
+    }
+}
+
+/// The only operation whose form is known without having to look inside Windows is creating the
+/// identifier of an activity. The sessions are handled with the functions of `advapi32`.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn NtTraceControl(
+    code: u32,
+    _given: *const u8,
+    _given_size: u32,
+    target: *mut [u8; 16],
+    room: u32,
+    written: *mut u32,
+) -> Status {
+    const CREATE_ACTIVITY: u32 = 12;
+    if code != CREATE_ACTIVITY {
+        return Status::NOT_SUPPORTED;
+    }
+    if target.is_null() || room != 16 {
+        return Status::INVALID_PARAMETER;
+    }
+    let mut id = [0; 16];
+    comun::random::fill(&mut id);
+    // SAFETY: the caller guarantees it, with the size.
+    unsafe {
+        target.write_unaligned(id);
+        if !written.is_null() {
+            written.write(16);
+        }
+    }
+    Status::SUCCESS
 }
 
 // --- Direcciones ---

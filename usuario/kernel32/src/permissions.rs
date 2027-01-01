@@ -494,7 +494,11 @@ pub unsafe extern "system" fn AccessCheck(
     let Some(level) = level_of(client) else {
         return FALSE;
     };
+    let Some(confined) = crate::container::data_of(client) else {
+        return FALSE;
+    };
     let all = match &whole.parts[3] {
+        None if !confined.is_empty() => 0,
         // Without a list everything is allowed.
         None => mapping[3] | wanted & !rights::GENERIC,
         Some(list) => {
@@ -505,6 +509,10 @@ pub unsafe extern "system" fn AccessCheck(
             let mut all = access::granted(Rules(rules), owner, level, |given| map(given, mapping));
             if level >= integrity::HIGH {
                 all |= file::WRITE_OWNER;
+            }
+            if !confined.is_empty() {
+                all &=
+                    access::Confined(&confined).granted(Rules(rules), |given| map(given, mapping));
             }
             all
         }
@@ -565,19 +573,8 @@ pub unsafe fn effective(
         let Some(rules) = access::rules_of(list) else {
             return INVALID_ACL;
         };
-        let (mut allowed, mut denied) = (0, 0);
-        for rule in Rules(rules).filter(|rule| rule.flags & access::ONLY_INHERITED == 0) {
-            // The user belongs to all of them, and a group only to everyone.
-            let is_it = rule.who == who
-                || rule.who == EVERYONE
-                || who == access::USER && access::is_member(integrity::HIGH, rule.who, rule.kind);
-            match rule.kind {
-                access::ALLOW if is_it => allowed |= access::map_generic(rule.rights) & !denied,
-                access::DENY if is_it => denied |= access::map_generic(rule.rights) & !allowed,
-                _ => {}
-            }
-        }
-        *target = allowed;
+        // Who owns it is not known here.
+        *target = access::granted_to(Rules(rules), &[], &who, access::map_generic);
     }
     0
 }

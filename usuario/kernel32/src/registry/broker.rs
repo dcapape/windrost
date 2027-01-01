@@ -29,7 +29,7 @@ fn depth_of(tree: &Tree, id: Id) -> usize {
 }
 
 /// Whether a program of that level can make the whole of a batch of changes.
-fn check(tree: &Tree, changes: &[Change], level: u32) -> Result {
+pub fn check(tree: &Tree, changes: &[Change], level: u32) -> Result {
     // The ones it creates, with how deep they are, and those that it deletes and may create again:
     // this is how a key changes its name.
     let (mut created, mut deleted) = (BTreeMap::new(), BTreeSet::new());

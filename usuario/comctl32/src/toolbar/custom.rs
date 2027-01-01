@@ -553,8 +553,8 @@ fn draw_row(window: u64, drawn: &crate::status::DrawItem) {
     };
     let is_chosen = drawn.state & SELECTED != 0;
     let (back, color) = match is_chosen {
-        true => (theme::ACCENT, theme::WINDOW),
-        false => (theme::WINDOW, theme::TEXT),
+        true => (theme::accent(), theme::accent_text()),
+        false => (theme::window(), theme::text()),
     };
     fill(drawn.context, &drawn.area, back);
     let at = drawn.item as usize;
@@ -875,14 +875,14 @@ pub fn add_common(list: u64, number: u64) -> Option<usize> {
         for &glyph in glyphs {
             let area = Rect::sized(0, 0, width, height);
             let mut pixels = crate::images::rendered(&area, font, |context| {
-                fill(context, &area, theme::TEXT);
+                fill(context, &area, theme::text());
                 let options = format::CENTER | format::MIDDLE | format::ONE_LINE;
-                text(context, &[glyph], &area, options, theme::WINDOW);
+                text(context, &[glyph], &area, options, theme::window());
             });
             // White on black: how light each pixel ends up is its opacity.
             for pixel in &mut pixels {
                 let alpha = *pixel >> 8 & 0xFF;
-                let part = (theme::MARK & 0xFF) * alpha / 255;
+                let part = (theme::mark() & 0xFF) * alpha / 255;
                 *pixel = alpha << 24 | part << 16 | part << 8 | part;
             }
             crate::images::append(list, pixels);

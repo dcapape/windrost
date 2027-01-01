@@ -48,11 +48,15 @@ mod symbol;
 mod tab;
 mod task;
 mod template;
+#[path = "../../user32/src/theme.rs"]
+mod theme;
 mod tip;
 mod toolbar;
 mod tree;
 
 use native::*;
+
+use native::palette;
 
 comun::runtime!();
 comun::numbers_above!(1000);

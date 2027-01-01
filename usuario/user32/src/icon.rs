@@ -3,9 +3,10 @@
 use crate::native::*;
 use crate::text::{is_number, units, wide};
 use crate::window::with;
-use crate::{Bool, FALSE, TRUE, png};
+use crate::{Bool, FALSE, TRUE, png, pointers};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use comun::pointer;
 use comun::user::Lock;
 use core::sync::atomic::Ordering::Relaxed;
 
@@ -150,8 +151,45 @@ pub fn shape(cursor: u64) -> u32 {
     }
 }
 
+/// One of the system pointers as an image, to draw it in a window of about that size. It is always the
+/// shape of the system, even if there is a picture in its place: that one only the kernel has.
+fn system_pointer(handle: u64, size: i32) -> Option<Arc<Icon>> {
+    const USUAL: i32 = 32;
+    const OPAQUE: u32 = 0xFF00_0000;
+    let kind = u32::try_from(handle.checked_sub(FIRST_CURSOR)?).ok()?;
+    let (hot, rows) = pointer::shape(kind)?;
+    let size = if size > 0 { size.min(256) } else { USUAL };
+    let times = (size / pointer::SIDE).max(1);
+    let side = pointer::SIDE * times;
+    let look = pointers::look();
+    let points = (0..side).flat_map(|y| (0..side).map(move |x| (x, y)));
+    let pixels = points.map(|at| match pointer::enlarged(rows, at, times) {
+        b'#' => OPAQUE | look.line,
+        b'.' => OPAQUE | look.fill,
+        _ => 0,
+    });
+    Some(Arc::new(Icon {
+        width: side,
+        height: side,
+        pixels: pixels.collect(),
+        hot: (hot.0 * times, hot.1 * times),
+        is_icon: false,
+        moving: None,
+        given: None,
+    }))
+}
+
 /// Sets a drawing of a program as the pointer. Answers whether it was one.
 pub fn show_as_pointer(handle: u64) -> bool {
+    ask_with_image(handle, operation::CURSOR_IMAGE, 0)
+}
+
+/// And in the place of one of those of the system.
+pub fn show_as_system_pointer(handle: u64, shape: u32) -> bool {
+    ask_with_image(handle, operation::SYSTEM_CURSOR, shape)
+}
+
+fn ask_with_image(handle: u64, what: u32, shape: u32) -> bool {
     let Some(icon) = find(handle) else {
         return false;
     };
@@ -168,7 +206,7 @@ pub fn show_as_pointer(handle: u64) -> bool {
             [moving.pixels.as_ptr() as u64, size, hot, frames]
         }
     };
-    request(operation::CURSOR_IMAGE, 0, values).is_ok()
+    request(what, shape.into(), values).is_ok()
 }
 
 /// Interprets an icon stored as a BMP without a file header: the colors and, after them, a one-bit
@@ -1334,7 +1372,7 @@ pub unsafe extern "system" fn DrawIconEx(
     const DEFAULT_SIZE: u32 = 8;
     /// Opacity of each pixel, with the color already multiplied.
     const BLEND: u32 = 0x01FF_0000;
-    let Some(icon) = find(icon) else {
+    let Some(icon) = find(icon).or_else(|| system_pointer(icon, width.max(height))) else {
         return FALSE;
     };
     let choose = |size: i32, own: i32| match size {

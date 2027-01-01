@@ -5,9 +5,11 @@ mod ata;
 mod bounds;
 mod disk;
 mod dma;
+pub mod extended;
 mod fat;
 mod flight;
 mod journal;
+pub mod locks;
 mod memory;
 mod ntfs;
 mod nvme;
@@ -28,6 +30,7 @@ use crate::scheduler;
 use crate::section::Body;
 use crate::security;
 use crate::sync::Mutex;
+use crate::trace::system;
 use alloc::string::String;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
@@ -171,7 +174,11 @@ pub struct OpenFile {
     access: u32,
     pub position: Mutex<u64>,
     pub scan: Mutex<Option<Scan>>,
+    /// The extended attribute that follows the last one given.
+    next_extended: Mutex<usize>,
     pub link: Link,
+    /// Its operations may finish later than the call.
+    is_asynchronous: bool,
     /// It is in the computer, and not in a disk of the machine.
     outside: Option<Arc<shared::File>>,
     /// It is in something that has been plugged in, and not in `C:`.
@@ -632,6 +639,7 @@ impl Files {
                     // Another one may have been deleted from outside windrost.
                     self.permissions.forgotten(&mut self.volume, &path)?;
                     let entry = self.volume.create(&parent, &name, kind | given)?;
+                    self.refresh_folder(&entry);
                     self.note_name(&path, notify::ADDED, wants_directory);
                     Ok((self.register(entry, path, access, request), file::CREATED))
                 }
@@ -744,8 +752,20 @@ impl Files {
 
     /// What a path allows the current thread to do.
     fn granted(&self, path: &str, is_folder: bool, specific: u32, maximum: bool) -> u32 {
-        if self.permissions.has(path) {
-            return self.permissions.granted(path, is_folder, security::level());
+        let container = security::container();
+        if container.is_some() && self.letter != 'C' {
+            // The permissions of the others are not looked at, so nobody has let it.
+            return 0;
+        }
+        // Those that the shortcut below does not know that are missing.
+        const OF_INSTALLER: u32 = file::WRITE_DAC | file::DELETE_CHILD;
+        let needs_taking = (maximum || specific & OF_INSTALLER != 0)
+            && self.letter == 'C'
+            && security::is_of_installer(path);
+        if self.permissions.has(path) || needs_taking || container.is_some() {
+            let level = security::level();
+            let what = container.as_ref().map(|container| container.what());
+            return self.permissions.granted(path, is_folder, level, what);
         }
         // Nobody has decided anything: it is enough to look at where it is.
         let changes = || security::may_change(self.letter, path, kind_of(is_folder)).is_ok();
@@ -758,7 +778,11 @@ impl Files {
     /// Whether the current thread can create something in that path.
     fn check_new(&self, path: &str, is_folder: bool) -> Result {
         let folder = path.rfind('\\').map_or("", |at| &path[..at]);
-        if !self.permissions.has(folder) {
+        let container = security::container();
+        if container.is_some() && self.letter != 'C' {
+            return Err(Status::ACCESS_DENIED);
+        }
+        if !self.permissions.has(folder) && container.is_none() {
             return security::may_change(self.letter, path, kind_of(is_folder));
         }
         security::may_open(self.letter, path, file::WRITE_DATA)?;
@@ -766,7 +790,9 @@ impl Files {
             true => file::APPEND_DATA,
             false => file::WRITE_DATA,
         };
-        match self.permissions.granted(folder, true, security::level()) & needed {
+        let level = security::level();
+        let what = container.as_ref().map(|container| container.what());
+        match self.permissions.granted(folder, true, level, what) & needed {
             0 => Err(Status::ACCESS_DENIED),
             _ => Ok(()),
         }
@@ -837,6 +863,9 @@ impl Files {
         }
         if parts.is_empty() {
             path.push('\\');
+            if let Some(root) = &mut existing {
+                [root.created, root.modified] = self.volume.times(root)?;
+            }
         }
         Ok(Step::Found(Found {
             parent,
@@ -922,6 +951,8 @@ impl Files {
                 return Err(error);
             }
         };
+        self.refresh_folder(&entry);
+        self.refresh_folder(&renamed);
         if replaced.is_some() {
             self.note_name(&path, notify::REMOVED, false);
         }
@@ -973,15 +1004,19 @@ impl Files {
             }
             self.check(&existing, &found.path, file::DELETE)?;
             self.volume.remove(&existing)?;
+            self.refresh_folder(&existing);
             self.note_name(&found.path, notify::REMOVED, false);
         }
         // First, because it can fail without consequences.
         self.permissions
             .linked(&mut self.volume, &path, &found.path)?;
         let linked = self.volume.link(&entry, &found.parent, &found.name);
-        if let Err(error) = linked {
-            let _ = self.permissions.forgotten(&mut self.volume, &found.path);
-            return Err(error);
+        match linked {
+            Ok(linked) => self.refresh_folder(&linked),
+            Err(error) => {
+                let _ = self.permissions.forgotten(&mut self.volume, &found.path);
+                return Err(error);
+            }
         }
         self.note_name(&found.path, notify::ADDED, false);
         Ok(())
@@ -1023,7 +1058,21 @@ impl Files {
             return Err(Status::DIRECTORY_NOT_EMPTY);
         }
         self.volume.remove(entry)?;
+        self.refresh_folder(entry);
         self.permissions.forgotten(&mut self.volume, path)
+    }
+
+    /// The folder of an entry that comes, goes or changes its name has a new date. Whoever has it
+    /// open has to see it, and must not put the old one back when changing something else.
+    fn refresh_folder(&mut self, entry: &Entry) {
+        let is_it = |shared: &&mut Shared| {
+            shared.entry.is_directory() && self.volume.is_in(entry, &shared.entry)
+        };
+        if let Some(folder) = self.open.iter_mut().find(is_it)
+            && let Ok([_, modified]) = self.volume.times(&folder.entry)
+        {
+            folder.entry.modified = modified;
+        }
     }
 
     /// Deletes what would have been deleted on closing.
@@ -1095,13 +1144,35 @@ fn detach_images(path: &str, follow: bool, with_folders: bool) {
 
 /// Opens a file. The number tells what has happened: opened, created…
 pub fn open(path: &str, options: &OpenOptions) -> Result<(OpenFile, u64)> {
+    let opened = open_any(path, options);
+    system::file_opened(path, options, &opened);
+    opened
+}
+
+/// Those that are open in `C:`: their number and their path.
+pub fn open_files() -> Vec<(u64, String)> {
+    let found = with_files(|files| {
+        let handles = files.open.iter().flat_map(|one| &one.handles);
+        let all: Vec<u64> = handles.map(|one| one.id).collect();
+        let paths = all.into_iter().filter_map(|id| {
+            let path = files.path(id).ok()?;
+            Some((id, alloc::format!("C:{path}")))
+        });
+        Ok(paths.collect())
+    });
+    found.unwrap_or_default()
+}
+
+fn open_any(path: &str, options: &OpenOptions) -> Result<(OpenFile, u64)> {
     let access = expand_access(options.access);
     let new = |id, access, outside, local| OpenFile {
         id,
         access,
         position: Mutex::new(0),
         scan: Mutex::new(None),
+        next_extended: Mutex::new(0),
         link: Link::new(),
+        is_asynchronous: options.options & file::SYNCHRONOUS_ANY == 0,
         outside,
         local,
     };
@@ -1132,6 +1203,11 @@ impl OpenFile {
             Some(local) => local.with(action),
             None => with_files(action),
         }
+    }
+
+    /// What it is known by in the traces.
+    pub fn number(&self) -> u64 {
+        self.id
     }
 
     /// Up-to-date data of the file.
@@ -1165,6 +1241,10 @@ impl OpenFile {
             (None, Some(local)) => local.letter,
             (None, None) => 'C',
         }
+    }
+
+    pub fn is_asynchronous(&self) -> bool {
+        self.is_asynchronous
     }
 
     /// The rights it was opened with.
@@ -1254,7 +1334,9 @@ impl OpenFile {
             access: self.access & (READ_ACCESS | WRITE_ACCESS),
             position: Mutex::new(0),
             scan: Mutex::new(None),
+            next_extended: Mutex::new(0),
             link: Link::new(),
+            is_asynchronous: false,
             outside: self.outside.clone(),
             local: self.local.clone(),
         })
@@ -1640,7 +1722,7 @@ impl OpenFile {
         if let Some(local) = &self.local {
             return Ok(VolumeName {
                 serial: local.serial,
-                label: local.label.clone(),
+                label: local.label.lock().clone(),
                 system: local.system,
                 attributes: attributes_of(local.system),
                 device: local.device(),
@@ -1663,10 +1745,15 @@ impl OpenFile {
                 }
             }
             None => {
-                let system = self.files(|files| Ok(files.volume.system()))?;
+                let (system, label) = self.files(|files| {
+                    let (_, label) = files.volume.identity()?;
+                    Ok((files.volume.system(), label))
+                })?;
+                // Older versions gave no name to theirs.
+                let is_old = system != "NTFS" && label.is_empty();
                 VolumeName {
                     serial: SERIAL,
-                    label: "WINDROST".into(),
+                    label: if is_old { "WINDROST".into() } else { label },
                     system,
                     attributes: attributes_of(system) | HAS_PERMISSIONS,
                     device: VOLUME_DEVICE.into(),
@@ -1685,8 +1772,9 @@ fn attributes_of(system: &str) -> u32 {
     const NAMES: u32 = 6;
     const LINKS: u32 = 0x80;
     const HARD_LINKS: u32 = 0x40_0000;
+    const EXTENDED: u32 = 0x80_0000;
     match system {
-        "NTFS" => NAMES | LINKS | HARD_LINKS,
+        "NTFS" => NAMES | LINKS | HARD_LINKS | EXTENDED,
         _ => NAMES,
     }
 }
@@ -1706,6 +1794,8 @@ pub struct VolumeName {
 
 impl Drop for OpenFile {
     fn drop(&mut self) {
+        locks::forget_file(self.id);
+        system::file_closed(self.id);
         if self.outside.is_some() {
             return;
         }

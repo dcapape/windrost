@@ -17,6 +17,8 @@ pub const INDEX_ROOT: u32 = 0x90;
 pub const INDEX_ALLOCATION: u32 = 0xA0;
 pub const BITMAP: u32 = 0xB0;
 pub const REPARSE: u32 = 0xC0;
+pub const EXTENDED_SUMMARY: u32 = 0xD0;
+pub const EXTENDED: u32 = 0xE0;
 const END: u32 = 0xFFFF_FFFF;
 
 /// Of a record.

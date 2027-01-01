@@ -13,7 +13,7 @@ const UNITS_PER_MS: i64 = 10_000;
 pub struct Security {
     length: u32,
     descriptor: u64,
-    inherit: Bool,
+    pub inherit: Bool,
 }
 
 pub unsafe fn inherits(security: *const Security) -> bool {
@@ -107,6 +107,7 @@ pub unsafe fn named(
     };
     let skip = ["Global\\", "Local\\"].into_iter().find(|p| is_prefix(p));
     let text = &text[skip.map_or(0, str::len)..];
+    let (root_directory, text) = crate::misc::namespace_of(text).unwrap_or((0, text));
     let string = UnicodeString {
         length: text.len() as u16 * 2,
         maximum_length: text.len() as u16 * 2,
@@ -114,7 +115,7 @@ pub unsafe fn named(
     };
     let attributes = ObjectAttributes {
         length: size_of::<ObjectAttributes>() as u32,
-        root_directory: 0,
+        root_directory,
         object_name: if text.is_empty() {
             ptr::null()
         } else {
@@ -310,20 +311,27 @@ pub unsafe extern "system" fn InitializeCriticalSection(section: u64) {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn InitializeCriticalSectionAndSpinCount(section: u64, _: u32) -> Bool {
-    unsafe { RtlInitializeCriticalSection(section) };
+pub unsafe extern "system" fn InitializeCriticalSectionAndSpinCount(
+    section: u64,
+    spins: u32,
+) -> Bool {
+    unsafe { RtlInitializeCriticalSectionAndSpinCount(section, spins) };
     TRUE
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn InitializeCriticalSectionEx(section: u64, _: u32, _: u32) -> Bool {
-    unsafe { RtlInitializeCriticalSection(section) };
+pub unsafe extern "system" fn InitializeCriticalSectionEx(
+    section: u64,
+    spins: u32,
+    _flags: u32,
+) -> Bool {
+    unsafe { RtlInitializeCriticalSectionAndSpinCount(section, spins) };
     TRUE
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn SetCriticalSectionSpinCount(_section: u64, _count: u32) -> u32 {
-    0
+pub unsafe extern "system" fn SetCriticalSectionSpinCount(section: u64, count: u32) -> u32 {
+    unsafe { RtlSetCriticalSectionSpinCount(section, count) }
 }
 
 /// Functions that only change name with respect to those of `ntdll`.

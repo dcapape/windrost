@@ -179,6 +179,9 @@ pub struct Volume {
     /// Clusters that have been freed and not yet saved: beginning and end of each run. They cannot
     /// be reused, because a power cut would return them to their owner.
     released: BTreeMap<u32, u32>,
+    /// The first cluster of the last folder in which something changed, and where its entry is.
+    /// Without this, each new file would search the folder above.
+    last_folder: Option<(u32, Location)>,
 }
 
 fn u16_at(data: &[u8], at: usize) -> u16 {
@@ -416,6 +419,7 @@ impl Volume {
             chains: Vec::new(),
             next_free: FIRST_CLUSTER,
             released: BTreeMap::new(),
+            last_folder: None,
         };
         volume.check_cluster(root)?;
         volume.load_fat(root)?;
@@ -506,6 +510,43 @@ impl Volume {
                 .collect()
         });
         Ok((self.serial, label.unwrap_or_default()))
+    }
+
+    /// The name of a FAT32 volume is one more entry of its root folder.
+    pub fn set_label(&mut self, label: &str) -> Result {
+        const LONGEST: usize = 11;
+        const FORBIDDEN: &str = "\"&*+,./:;<=>?[\\]^|";
+        let is_valid = |c: char| (' '..='~').contains(&c) && !FORBIDDEN.contains(c);
+        if label.len() > LONGEST || !label.chars().all(is_valid) {
+            return Err(Status::INVALID_VOLUME_LABEL);
+        }
+        let mut raw = [0; ENTRY];
+        raw[..LONGEST].fill(b' ');
+        raw[..label.len()].copy_from_slice(label.to_ascii_uppercase().as_bytes());
+        raw[11] = VOLUME_LABEL;
+        if label.is_empty() {
+            raw[0] = DELETED;
+        }
+        let (mut chain, data) = self.read_directory(self.root)?;
+        let (entries, _) = data.as_chunks::<ENTRY>();
+        let used = entries.iter().take_while(|raw| raw[0] != 0);
+        let is_label = |raw: &[u8; ENTRY]| {
+            raw[0] != DELETED && raw[11] != LONG_NAME && raw[11] & VOLUME_LABEL != 0
+        };
+        let place = match used.clone().position(is_label) {
+            Some(at) => at,
+            None if label.is_empty() => return Ok(()),
+            None => {
+                let free = used.clone().position(|raw| raw[0] == DELETED);
+                free.unwrap_or(used.count())
+            }
+        };
+        if place == entries.len() {
+            chain.push(self.allocate_zeroed(chain.last().copied())?);
+        }
+        self.forget_folder(self.root);
+        self.change_range(&chain, place * ENTRY, &raw)?;
+        self.flush_if_many()
     }
 
     pub fn capacity(&self) -> u64 {
@@ -710,6 +751,7 @@ impl Volume {
     /// Frees the clusters of something that is no longer in any folder. If there are many, it saves
     /// along the way, and a power cut would only leave the remaining ones in use.
     fn free_chain(&mut self, first: u32) -> Result {
+        self.forget_folder(first);
         let mut chain = self.chain(first)?;
         while !chain.is_empty() {
             self.free_last(&mut chain, 0)?;
@@ -988,17 +1030,18 @@ impl Volume {
             if raw[11] & VOLUME_LABEL != 0 {
                 continue;
             }
+            let [created, modified] = times_of(raw);
             entries.push(Entry {
                 name,
                 attributes: raw[11],
                 size: u32_at(raw, 28) as u64,
-                created: decode_time(u16_at(raw, 16), u16_at(raw, 14)),
-                modified: decode_time(u16_at(raw, 24), u16_at(raw, 22)),
+                created,
+                modified,
                 location: Location {
                     directory: directory.first,
                     index: index as u32,
                 },
-                first: (u16_at(raw, 20) as u32) << 16 | u16_at(raw, 26) as u32,
+                first: first_cluster(raw),
                 long_entries,
                 parent: 0,
             });
@@ -1011,6 +1054,79 @@ impl Volume {
         Ok(entries
             .into_iter()
             .find(|entry| same_name(&entry.name, name)))
+    }
+
+    /// Whether an entry is one of those of a folder.
+    pub fn is_in(entry: &Entry, folder: &Entry) -> bool {
+        entry.location.directory == folder.first
+    }
+
+    /// When a folder was created and when it changed, as the disk says.
+    pub fn times(&mut self, folder: &Entry) -> Result<[i64; 2]> {
+        if Self::is_root(folder) {
+            return Ok([folder.created, folder.modified]);
+        }
+        let (.., raw) = self.raw_entry(folder.location)?;
+        Ok(times_of(&raw))
+    }
+
+    /// Where the entry of a folder is, from its first cluster. The root has none, and on someone
+    /// else's disk `..` may lead nowhere.
+    fn place_of(&mut self, folder: u32) -> Result<Option<Location>> {
+        if folder == self.root {
+            return Ok(None);
+        }
+        if let Some((last, place)) = self.last_folder
+            && last == folder
+        {
+            return Ok(Some(place));
+        }
+        let mut dots = [0; ENTRY];
+        self.read_range(&[folder], ENTRY, &mut dots)?;
+        if dots[..11] != *b"..         " {
+            return Ok(None);
+        }
+        let above = match first_cluster(&dots) {
+            0 => self.root,
+            above => above,
+        };
+        let data = match self.read_directory(above) {
+            Ok((_, data)) => data,
+            Err(Status::FILE_CORRUPT) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let entries = data.as_chunks::<ENTRY>().0.iter();
+        let mut entries = entries.take_while(|raw| raw[0] != 0);
+        let index = entries.position(|raw| {
+            raw[0] != DELETED
+                && raw[11] & (DIRECTORY | VOLUME_LABEL) == DIRECTORY
+                && first_cluster(raw) == folder
+        });
+        let place = index.map(|index| Location {
+            directory: above,
+            index: index as u32,
+        });
+        self.last_folder = place.map(|place| (folder, place));
+        Ok(place)
+    }
+
+    /// Notes down that what a folder has is changing now. It is saved together with that change.
+    fn touch(&mut self, folder: u32) -> Result {
+        let Some(place) = self.place_of(folder)? else {
+            return Ok(());
+        };
+        let (date, time) = encode_time(time::now());
+        let (chain, at, mut raw) = self.raw_entry(place)?;
+        if (u16_at(&raw, 24), u16_at(&raw, 22)) == (date, time) {
+            return Ok(());
+        }
+        put_modified(&mut raw, (date, time));
+        self.change_range(&chain, at, &raw)
+    }
+
+    /// The entry of that folder is no longer where it was, or its cluster is of nobody.
+    fn forget_folder(&mut self, first: u32) {
+        self.last_folder.take_if(|(last, _)| *last == first);
     }
 
     /// Creates a file or a folder. The name must not already exist.
@@ -1199,6 +1315,7 @@ impl Volume {
         let last = &mut raw[long_entries * ENTRY..];
         last[..11].copy_from_slice(&short);
         encode_entry(last, &entry);
+        self.touch(parent.first)?;
         self.change_range(&chain, start * ENTRY, &raw)?;
         Ok(entry)
     }
@@ -1236,12 +1353,18 @@ impl Volume {
         if Self::is_root(entry) {
             return Ok(());
         }
-        let chain = self.chain(entry.location.directory)?;
-        let at = entry.location.index as usize * ENTRY;
-        let mut raw = [0; ENTRY];
-        self.read_range(&chain, at, &mut raw)?;
+        let (chain, at, mut raw) = self.raw_entry(entry.location)?;
         encode_entry(&mut raw, entry);
         self.change_range(&chain, at, &raw)
+    }
+
+    /// What there is in a place, with the clusters of its folder and the position among them.
+    fn raw_entry(&mut self, place: Location) -> Result<(Vec<u32>, usize, [u8; ENTRY])> {
+        let chain = self.chain(place.directory)?;
+        let at = place.index as usize * ENTRY;
+        let mut raw = [0; ENTRY];
+        self.read_range(&chain, at, &mut raw)?;
+        Ok((chain, at, raw))
     }
 
     /// Deletes a file, or a folder that is already empty.
@@ -1258,6 +1381,8 @@ impl Volume {
 
     /// Removes a file from its folder, without touching its data.
     fn unlink(&mut self, entry: &Entry) -> Result {
+        self.touch(entry.location.directory)?;
+        self.forget_folder(entry.first);
         let chain = self.chain(entry.location.directory)?;
         let last = entry.location.index;
         for index in last - entry.long_entries..=last {
@@ -1345,16 +1470,30 @@ impl Volume {
     }
 }
 
+/// The first cluster that an entry names.
+fn first_cluster(raw: &[u8]) -> u32 {
+    (u16_at(raw, 20) as u32) << 16 | u16_at(raw, 26) as u32
+}
+
+/// When it was created and when it changed.
+fn times_of(raw: &[u8]) -> [i64; 2] {
+    [(16, 14), (24, 22)].map(|(date, time)| decode_time(u16_at(raw, date), u16_at(raw, time)))
+}
+
+fn put_modified(raw: &mut [u8], (date, time): (u16, u16)) {
+    put16(raw, 18, date); // last access
+    put16(raw, 22, time);
+    put16(raw, 24, date);
+}
+
 /// Fills in all the fields of an entry except the name.
 fn encode_entry(raw: &mut [u8], entry: &Entry) {
-    let (created, modified) = (encode_time(entry.created), encode_time(entry.modified));
+    let created = encode_time(entry.created);
     raw[11] = entry.attributes;
     put16(raw, 14, created.1);
     put16(raw, 16, created.0);
-    put16(raw, 18, modified.0); // last access
+    put_modified(raw, encode_time(entry.modified));
     put16(raw, 20, (entry.first >> 16) as u16);
-    put16(raw, 22, modified.1);
-    put16(raw, 24, modified.0);
     put16(raw, 26, entry.first as u16);
     put32(raw, 28, entry.size as u32);
 }

@@ -1,5 +1,6 @@
 //! The fonts there are: those in `C:\Windows\Fonts` and those the program brings.
 
+use crate::folder::{self, SUBSTITUTES};
 use alloc::boxed::Box;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -15,9 +16,11 @@ pub struct File {
 
 impl File {
     pub fn new(data: Vec<u8>) -> &'static Self {
-        Box::leak(Box::new(Self {
-            data: Box::leak(data.into_boxed_slice()),
-        }))
+        Self::here(Box::leak(data.into_boxed_slice()))
+    }
+
+    fn here(data: &'static [u8]) -> &'static Self {
+        Box::leak(Box::new(Self { data }))
     }
 }
 
@@ -202,6 +205,22 @@ pub fn system() -> &'static [&'static Font] {
             for file in &files {
                 fonts.extend(Font::both(file, 0, Some(name)));
             }
+        }
+    }
+    // The rest say their name.
+    for data in folder::others(&folder::SYMBOLS)
+        .iter()
+        .filter_map(|path| folder::map(path))
+    {
+        let file = File::here(data);
+        let own = Font::all(file);
+        let substitute = own.first().and_then(|font| {
+            let mut known = SUBSTITUTES.iter();
+            known.find(|one| one.own == font.family)
+        });
+        fonts.extend(own);
+        if let Some(one) = substitute {
+            fonts.extend(Font::both(file, 0, Some(one.windows)));
         }
     }
     let fonts: &'static [&'static Font] = Box::leak(fonts.into_boxed_slice());
