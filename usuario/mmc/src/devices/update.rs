@@ -422,6 +422,20 @@ fn why_not(problem: Problem) -> String {
                 format!("it cannot be saved to the disk (error {code}).")
             );
         }
+        Problem::Later([major, minor, patch, _]) => {
+            return either!(
+                format!(
+                    "En Internet hay un controlador, pero necesita windrost {major}.{minor}.{patch} \
+                     o posterior. Este es {}.",
+                    env!("CARGO_PKG_VERSION")
+                ),
+                format!(
+                    "There is a driver on the Internet, but it needs windrost \
+                     {major}.{minor}.{patch} or later. This is {}.",
+                    env!("CARGO_PKG_VERSION")
+                )
+            );
+        }
         Problem::Cancelled => either!("se ha cancelado.", "it has been canceled."),
         Problem::NoCatalogue => either!(
             "lo que hay en su dirección no es un catálogo de controladores.",
@@ -484,12 +498,20 @@ pub fn ask(owner: Window, device: &Device) -> Outcome {
         },
         None => return Outcome::Nothing,
     };
+    let is_without = matches!(result, Err(drivers::NO_DRIVER));
     let say = |text: &str| {
         let text = format!("{}\r\n\r\n{text}", device.name);
         let Some(problem) = problem else {
             return owner.inform(&text);
         };
         let reason = why_not(problem);
+        if let Problem::Later(_) = problem {
+            // Without any in this computer, that is all that there is to say.
+            return owner.inform(&match is_without {
+                true => format!("{}\r\n\r\n{reason}", device.name),
+                false => format!("{text}\r\n\r\n{reason}"),
+            });
+        }
         owner.error(&either!(
             format!("{text}\r\n\r\nSolo se ha buscado en este equipo. En Internet no se ha podido: {reason}"),
             format!("{text}\r\n\r\nOnly this computer has been searched. The Internet could not be: {reason}")

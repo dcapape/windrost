@@ -833,6 +833,8 @@ with the real ones, on Linux and with Wine, and tested in windrost.
     - It is in [windrost-drivers](https://github.com/dcapape/windrost-drivers), and it has few: random numbers,
       memory balloon, serial ports and `pvpanic` of QEMU, by Red Hat, and a link to Google's for Android phones, tested only with a
       simulated one. `Catalog`, in `HKLM\SOFTWARE\windrost\Drivers`, can have the address of another one.
+    - Each driver says from which version of windrost it works. One that needs a later version is not downloaded: the
+      Device Manager says which version it needs. A line of the list that is not right is left out.
     - The list of drivers is downloaded whole and looked at here, so the server is not told what the computer has.
     - It only downloads with HTTPS, and a package whose SHA-256 is not that of the list is not opened. Its signature is
       then checked like that of any other.

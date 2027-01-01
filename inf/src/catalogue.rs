@@ -1,7 +1,10 @@
 //! The index of a catalogue of drivers that is published on the Internet: which package has the driver of
 //! each device. It is a text, with a line for each device that each package knows:
 //!
-//! `PCI\VEN_1234&DEV_11E8 | 12/31/2026 | 1.2.3.4 | 10240 | (its SHA-256) | https://…/package.zip`
+//! `PCI\VEN_1234&DEV_11E8 | 12/31/2026 | 1.2.3.4 | 10240 | (its SHA-256) | https://…/package.zip | 0.2.0`
+//!
+//! The last one is the first version of windrost in which it works. What may come after it is for later
+//! versions, and a line that is not right is as if it were not there.
 //!
 //! Whoever looks for a driver downloads all of it and looks here, so nobody is told what the computer has.
 
@@ -9,9 +12,10 @@ use crate::{Inf, System};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::ops::RangeInclusive;
 
 /// The first line. With another number, it would have to be read in another way.
-const HEADER: &str = "windrost-drivers 1";
+const HEADER: &str = "windrost-drivers 2";
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Entry {
@@ -24,6 +28,8 @@ pub struct Entry {
     pub size: u64,
     pub hash: [u8; 32],
     pub address: String,
+    /// The first version of windrost in which it works.
+    pub since: String,
 }
 
 impl Entry {
@@ -37,15 +43,29 @@ impl Entry {
             size: next()?.parse().ok()?,
             hash: read_hash(next()?)?,
             address: next()?.into(),
+            since: next()?.into(),
         };
-        Some(entry)
+        entry.is_right().then_some(entry)
+    }
+
+    fn is_right(&self) -> bool {
+        let ([year, month, day], _) = self.age();
+        let is_date = self.date.split(['/', '-']).count() == 3
+            && year >= 1601
+            && (1..=12).contains(&month)
+            && (1..=31).contains(&day);
+        is_date
+            && is_numbers(&self.version, 1..=4)
+            && is_version(&self.since)
+            && self.size != 0
+            && self.id.contains('\\')
     }
 
     pub fn write(&self) -> String {
         let hash: String = self.hash.iter().map(|byte| format!("{byte:02x}")).collect();
         format!(
-            "{} | {} | {} | {} | {hash} | {}",
-            self.id, self.date, self.version, self.size, self.address
+            "{} | {} | {} | {} | {hash} | {} | {}",
+            self.id, self.date, self.version, self.size, self.address, self.since
         )
     }
 
@@ -61,6 +81,16 @@ impl Entry {
     pub fn numbers(&self) -> [u32; 4] {
         numbers(&self.version)
     }
+}
+
+/// Whether it is like those of windrost: `0.2.0`.
+pub fn is_version(text: &str) -> bool {
+    is_numbers(text, 3..=3)
+}
+
+fn is_numbers(text: &str, count: RangeInclusive<usize>) -> bool {
+    let is_part = |part: &str| part.trim().parse::<u32>().is_ok();
+    count.contains(&text.split('.').count()) && text.split('.').all(is_part)
 }
 
 /// The parts of a version, with zeros for those that it does not have.
@@ -104,11 +134,36 @@ pub fn write(entries: &[Entry]) -> String {
     all.map(|line| line + "\n").collect()
 }
 
+/// What there is for a device.
+#[derive(PartialEq, Debug)]
+pub enum Found<'a> {
+    Nothing,
+    This(&'a Entry),
+    /// There is one, but for a later version of windrost.
+    Later(&'a Entry),
+}
+
+/// The best one that works in a version of windrost.
+pub fn find<'a>(entries: &'a [Entry], ids: &[String], windrost: &str) -> Found<'a> {
+    let now = numbers(windrost);
+    let works = |one: &Entry| numbers(&one.since) <= now;
+    match (best(entries, ids, works), best(entries, ids, |_| true)) {
+        (Some(one), _) => Found::This(one),
+        (None, Some(one)) => Found::Later(one),
+        (None, None) => Found::Nothing,
+    }
+}
+
 /// The best one for a device, whose IDs go from the most exact one to the least. Among those of the same
 /// ID, the newest.
-pub fn best<'a>(entries: &'a [Entry], ids: &[String]) -> Option<&'a Entry> {
+fn best<'a>(
+    entries: &'a [Entry],
+    ids: &[String],
+    is_wanted: impl Fn(&Entry) -> bool,
+) -> Option<&'a Entry> {
     ids.iter().find_map(|id| {
         let same = entries.iter().filter(|one| one.id.eq_ignore_ascii_case(id));
+        let same = same.filter(|one| is_wanted(one));
         same.max_by_key(|one| one.age())
     })
 }
@@ -120,6 +175,7 @@ pub fn entries_of(
     size: u64,
     hash: [u8; 32],
     address: &str,
+    since: &str,
 ) -> Vec<Entry> {
     let (date, version) = inf.version();
     let mut ids: Vec<String> = Vec::new();
@@ -135,6 +191,7 @@ pub fn entries_of(
         size,
         hash,
         address: address.into(),
+        since: since.into(),
     };
     ids.into_iter().map(entry).collect()
 }

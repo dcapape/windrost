@@ -2,7 +2,7 @@
 //! downloaded whole so that nobody is told what this computer has. The test of the drivers, `edu.exe`, also
 //! uses this file.
 
-use inf::catalogue::{self, Entry};
+use inf::catalogue::{self, Entry, Found};
 use ordenes::devices::{Sheet, Value, key};
 use ordenes::drivers::Available;
 use ordenes::registry::{self, Path as Key, wide};
@@ -84,6 +84,8 @@ pub enum Problem {
     /// It cannot be opened.
     Damaged,
     Disk(u32),
+    /// There is a driver, but for windrost from this version on.
+    Later([u32; 4]),
 }
 
 type Result<T = ()> = std::result::Result<T, Problem>;
@@ -252,7 +254,10 @@ fn catalogue(progress: &Progress) -> Result<Vec<Entry>> {
         }
     })?;
     let text = String::from_utf8(data).map_err(|_| Problem::NoCatalogue)?;
-    catalogue::read(&text).ok_or(Problem::NoCatalogue)
+    let mut all = catalogue::read(&text).ok_or(Problem::NoCatalogue)?;
+    // Another one may be downloaded as it should.
+    all.retain(|one| split(&one.address).is_ok());
+    Ok(all)
 }
 
 /// A folder with the files of a driver, for as long as it is needed.
@@ -335,8 +340,10 @@ pub fn search(id: &str, progress: &Progress) -> Result<Option<Package>> {
         Some(Value::Texts(texts)) => texts,
         _ => Vec::new(),
     });
-    let Some(best) = catalogue::best(&all, &ids.concat()) else {
-        return Ok(None);
+    let best = match catalogue::find(&all, &ids.concat(), env!("CARGO_PKG_VERSION")) {
+        Found::This(best) => best,
+        Found::Later(one) => return Err(Problem::Later(catalogue::numbers(&one.since))),
+        Found::Nothing => return Ok(None),
     };
     let known = Available::of(id).map_or(Vec::new(), |known| known.drivers);
     let is_same = |version: &str| catalogue::numbers(version) == best.numbers();

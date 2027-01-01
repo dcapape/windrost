@@ -2,7 +2,7 @@
 //! repository of GitHub. The Device Manager looks for drivers in its `index.txt`.
 //!
 //! Each driver is in a folder of its own, with its `.inf` and the license that allows it to be given to
-//! others. Those whose license does not are only in `links.txt`, whose lines are like those of the index, with
+//! others. `versions.txt` says from which version of windrost each one works: `folder | 0.2.0`. Those whose license does not are only in `links.txt`, whose lines are like those of the index, with
 //! the address of their maker.
 
 use crate::components::{hash, pack};
@@ -10,6 +10,7 @@ use crate::{Result, read, root};
 use comun::nt::WINDOWS_VERSION;
 use inf::catalogue::{self, Entry};
 use inf::{Inf, System};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -37,7 +38,31 @@ fn is_license(path: &Path) -> bool {
         .any(|start| name.starts_with(start))
 }
 
-fn add(folder: &Path, name: &str, target: &Path, address: &str) -> Result<Vec<Entry>> {
+/// From which version of windrost each folder works.
+fn versions(folder: &Path) -> Result<BTreeMap<String, String>> {
+    let text = fs::read_to_string(folder.join("versions.txt"))
+        .map_err(|error| format!("versions.txt: {error}"))?;
+    let mut all = BTreeMap::new();
+    for line in lines(&text) {
+        let (name, since) = line
+            .split_once('|')
+            .map(|(name, since)| (name.trim(), since.trim()))
+            .filter(|(_, since)| catalogue::is_version(since))
+            .ok_or_else(|| format!("versions.txt: this is not understood: {line}"))?;
+        if all.insert(name.to_owned(), since.to_owned()).is_some() {
+            return Err(format!("versions.txt: «{name}» is twice").into());
+        }
+    }
+    Ok(all)
+}
+
+/// Those that say something.
+fn lines(text: &str) -> impl Iterator<Item = &str> {
+    let all = text.lines().map(str::trim);
+    all.filter(|line| !line.is_empty() && !line.starts_with('#'))
+}
+
+fn add(folder: &Path, name: &str, target: &Path, address: &str, since: &str) -> Result<Vec<Entry>> {
     let is_good = |byte: u8| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte);
     if !name.bytes().all(is_good) {
         return Err(
@@ -69,7 +94,9 @@ fn add(folder: &Path, name: &str, target: &Path, address: &str) -> Result<Vec<En
     let mut entries = Vec::new();
     for path in all.iter().filter(is_inf) {
         let inf = Inf::read(&read(path)?, ENGLISH);
-        entries.extend(catalogue::entries_of(&inf, system, size, hash, &address));
+        entries.extend(catalogue::entries_of(
+            &inf, system, size, hash, &address, since,
+        ));
     }
     match entries.is_empty() {
         true => Err(format!("«{name}» is not for any device of this kind of computer").into()),
@@ -89,6 +116,7 @@ pub fn run(folder: &Path, address: &str) -> Result {
         fs::remove_file(path)?;
     }
     let mut all = Vec::new();
+    let mut versions = versions(folder)?;
     let mut inside: Vec<_> = fs::read_dir(folder)?.collect::<std::io::Result<_>>()?;
     inside.sort_by_key(|entry| entry.file_name());
     for entry in inside {
@@ -96,24 +124,36 @@ pub fn run(folder: &Path, address: &str) -> Result {
         let name = name.to_str().ok_or("a name is not Unicode")?;
         // `.git` and the like.
         if entry.file_type()?.is_dir() && !name.starts_with('.') {
-            let entries = add(&entry.path(), name, &target, address)?;
-            println!("{name}: {} devices", entries.len());
+            let since = versions.remove(name).ok_or_else(|| {
+                format!("versions.txt does not say from which windrost «{name}» works")
+            })?;
+            let entries = add(&entry.path(), name, &target, address, &since)?;
+            println!(
+                "{name}: {} devices, from windrost {since} on",
+                entries.len()
+            );
             all.extend(entries);
         }
+    }
+    if let Some(name) = versions.keys().next() {
+        return Err(format!("versions.txt has «{name}», and there is no such folder").into());
     }
     let links = folder.join("links.txt");
     if links.exists() {
         let text = fs::read_to_string(links)?;
-        let wanted = text.lines().map(str::trim);
-        let wanted = wanted.filter(|line| !line.is_empty() && !line.starts_with('#'));
-        for line in wanted {
+        for line in lines(&text) {
             let one = catalogue::read(&(catalogue::write(&[]) + line));
             let one = one.and_then(|mut one| one.pop());
             let one = one.filter(|one| one.address.starts_with("https://"));
             all.push(one.ok_or_else(|| format!("links.txt: this is not understood: {line}"))?);
         }
     }
-    fs::write(target.join("index.txt"), catalogue::write(&all))?;
+    let index = catalogue::write(&all);
+    // windrost leaves out the lines that are not right.
+    if catalogue::read(&index).as_ref() != Some(&all) {
+        return Err("a driver has no date, version or identifier that is understood".into());
+    }
+    fs::write(target.join("index.txt"), index)?;
     println!("{}", target.display());
     Ok(())
 }

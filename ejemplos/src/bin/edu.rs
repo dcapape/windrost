@@ -199,6 +199,7 @@ fn look_online(id: &str) {
         size: package.len() as u64,
         hash: Sha256::digest(&package).into(),
         address: format!("{server}/edu.zip"),
+        since: env!("CARGO_PKG_VERSION").into(),
     };
     let index = |change: &dyn Fn(&mut Entry)| {
         let mut entry = good.clone();
@@ -220,6 +221,8 @@ fn look_online(id: &str) {
             "/far",
             index(&|one| one.address = "http://10.0.2.2/a".into()),
         ),
+        ("/wrong", index(&|one| one.since = "soon".into())),
+        ("/later", index(&|one| one.since = "99.1.2".into())),
         ("/page", b"<html></html>".to_vec()),
     ];
     thread::spawn(move || {
@@ -260,15 +263,14 @@ fn look_online(id: &str) {
         ("/short", Problem::Changed),
         ("/long", Problem::Changed),
         ("/missing", Problem::Status(404)),
-        ("/far", Problem::Insecure),
+        ("/later", Problem::Later([99, 1, 2, 0])),
     ] {
         check(page, look(page).err(), Some(expected));
     }
-    check(
-        "/another",
-        look("/another").map(|one| one.is_none()),
-        Ok(true),
-    );
+    // For another device, or what is not right.
+    for page in ["/another", "/far", "/wrong"] {
+        check(page, look(page).map(|one| one.is_none()), Ok(true));
+    }
     let stopped = Progress::default();
     stopped.stop();
     let result = online::search(id, &stopped).err();

@@ -281,7 +281,7 @@ dependencies = [
 
 [[package]]
 name = "bluetooth"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bluetooth",
 ]
@@ -513,7 +513,7 @@ checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
 name = "codepages"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
  "encoding_rs",
@@ -521,21 +521,21 @@ dependencies = [
 
 [[package]]
 name = "combase"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
 ]
 
 [[package]]
 name = "comctl32"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
 ]
 
 [[package]]
 name = "comdlg32"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
 ]
@@ -554,11 +554,11 @@ checksum = "bbbbf6bd3532a52d89b1247fce23780714c161dbd6adbaca6760517e1d61bafc"
 
 [[package]]
 name = "comun"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "consola"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
 ]
@@ -595,7 +595,7 @@ dependencies = [
 
 [[package]]
 name = "cortes"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
 ]
@@ -635,7 +635,7 @@ dependencies = [
 
 [[package]]
 name = "crypt32"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aes 0.9.4",
  "comun",
@@ -746,7 +746,7 @@ dependencies = [
 
 [[package]]
 name = "curl"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rsurl",
 ]
@@ -781,7 +781,7 @@ dependencies = [
 
 [[package]]
 name = "d2d1"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
  "libm",
@@ -790,14 +790,14 @@ dependencies = [
 
 [[package]]
 name = "d3d12"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
 ]
 
 [[package]]
 name = "d3dcompiler"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
  "libm",
@@ -890,11 +890,11 @@ dependencies = [
 
 [[package]]
 name = "dll_service"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "dsound"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
  "libm",
@@ -902,14 +902,14 @@ dependencies = [
 
 [[package]]
 name = "dwmapi"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
 ]
 
 [[package]]
 name = "dwrite"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
  "harfrust",
@@ -923,7 +923,7 @@ dependencies = [
 
 [[package]]
 name = "dxgi"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
 ]
@@ -971,7 +971,7 @@ dependencies = [
 
 [[package]]
 name = "edu_driver"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "either"
@@ -981,7 +981,7 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "ejemplos"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ash",
  "cab",
@@ -1049,11 +1049,11 @@ dependencies = [
 
 [[package]]
 name = "ethernet"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "explorer"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "extended"
@@ -1095,7 +1095,7 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
 name = "firewall"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
  "ordenes",
@@ -1103,7 +1103,7 @@ dependencies = [
 
 [[package]]
 name = "firmware"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "miniz_oxide",
 ]
@@ -1151,7 +1151,7 @@ dependencies = [
 
 [[package]]
 name = "fontview"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "harfrust",
  "ordenes",
@@ -1269,7 +1269,7 @@ dependencies = [
 
 [[package]]
 name = "gdi32"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
  "fontdue",
@@ -1280,7 +1280,7 @@ dependencies = [
 
 [[package]]
 name = "gdiplus"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
  "libm",
@@ -1303,7 +1303,7 @@ dependencies = [
 
 [[package]]
 name = "gestor"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
  "getrandom 0.4.4",
@@ -1478,7 +1478,7 @@ dependencies = [
 
 [[package]]
 name = "i2c"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "icu_collections"
@@ -1586,7 +1586,7 @@ dependencies = [
 
 [[package]]
 name = "imm32"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
 ]
@@ -1603,7 +1603,7 @@ dependencies = [
 
 [[package]]
 name = "inf"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "inout"
@@ -1626,7 +1626,7 @@ dependencies = [
 
 [[package]]
 name = "input"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
 ]
@@ -1655,7 +1655,7 @@ checksum = "06432fb54d3be7964ecd3649233cddf80db2832f47fec34c01f65b3d9d774983"
 
 [[package]]
 name = "iphlpapi"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
  "wifi",
@@ -1701,7 +1701,7 @@ dependencies = [
 
 [[package]]
 name = "kernel"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bluetooth",
  "comun",
@@ -1719,7 +1719,7 @@ dependencies = [
 
 [[package]]
 name = "kernel32"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
  "inf",
@@ -1732,15 +1732,15 @@ dependencies = [
 
 [[package]]
 name = "kmdf"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "kmdf_driver"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "lanman"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
  "ordenes",
@@ -1887,11 +1887,11 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "message_driver"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "mfcodecs"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rav1d",
  "rust_h264",
@@ -1907,7 +1907,7 @@ dependencies = [
 
 [[package]]
 name = "mfplat"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "windows",
  "windows-core",
@@ -1936,7 +1936,7 @@ dependencies = [
 
 [[package]]
 name = "mmc"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
  "inf",
@@ -1946,7 +1946,7 @@ dependencies = [
 
 [[package]]
 name = "mmdevapi"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
  "libm",
@@ -1954,7 +1954,7 @@ dependencies = [
 
 [[package]]
 name = "msftedit"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
 ]
@@ -1973,7 +1973,7 @@ dependencies = [
 
 [[package]]
 name = "msiexec"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
  "lzxd",
@@ -1984,14 +1984,14 @@ dependencies = [
 
 [[package]]
 name = "msimg32"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
 ]
 
 [[package]]
 name = "mstask"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ordenes",
  "windows",
@@ -2000,7 +2000,7 @@ dependencies = [
 
 [[package]]
 name = "msvcp140"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
  "libm",
@@ -2008,7 +2008,7 @@ dependencies = [
 
 [[package]]
 name = "msvcrt"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
  "libm",
@@ -2032,11 +2032,11 @@ dependencies = [
 
 [[package]]
 name = "ndis"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "ndis_driver"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "nix"
@@ -2052,7 +2052,7 @@ dependencies = [
 
 [[package]]
 name = "ntdll"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
  "sha1",
@@ -2061,7 +2061,7 @@ dependencies = [
 
 [[package]]
 name = "ntfind"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "windows-sys 0.61.2",
 ]
@@ -2143,14 +2143,14 @@ dependencies = [
 
 [[package]]
 name = "oleacc"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
 ]
 
 [[package]]
 name = "oleaut32"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
  "weezl",
@@ -2172,7 +2172,7 @@ checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
 
 [[package]]
 name = "ordenes"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
 ]
@@ -2281,7 +2281,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "permissions"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
  "ordenes",
@@ -2428,7 +2428,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "player"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "poly1305"
@@ -2534,7 +2534,7 @@ dependencies = [
 
 [[package]]
 name = "programas"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
 ]
@@ -2674,7 +2674,7 @@ dependencies = [
 
 [[package]]
 name = "regedit"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
  "ordenes",
@@ -2729,7 +2729,7 @@ dependencies = [
 
 [[package]]
 name = "rpcrt4"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
 ]
@@ -2933,7 +2933,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "scp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "puressh",
 ]
@@ -2963,7 +2963,7 @@ dependencies = [
 
 [[package]]
 name = "secur32"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
  "getrandom 0.4.4",
@@ -3029,7 +3029,7 @@ dependencies = [
 
 [[package]]
 name = "services"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
  "ordenes",
@@ -3037,7 +3037,7 @@ dependencies = [
 
 [[package]]
 name = "sevenzip"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aes 0.9.4",
  "compcol 0.8.3",
@@ -3090,7 +3090,7 @@ dependencies = [
 
 [[package]]
 name = "shell32"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
 ]
@@ -3103,7 +3103,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "shutdown"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
  "programas",
@@ -3287,7 +3287,7 @@ dependencies = [
 
 [[package]]
 name = "sspi_rs"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "secrecy",
  "sspi",
@@ -3544,7 +3544,7 @@ dependencies = [
 
 [[package]]
 name = "tar-mios"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "compcol 0.8.3",
  "flate2",
@@ -3567,7 +3567,7 @@ dependencies = [
 
 [[package]]
 name = "taskschd"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ordenes",
  "windows",
@@ -3576,7 +3576,7 @@ dependencies = [
 
 [[package]]
 name = "test_driver"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "thiserror"
@@ -3805,14 +3805,14 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "tzutil"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
 ]
 
 [[package]]
 name = "uac"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ordenes",
 ]
@@ -3872,7 +3872,7 @@ dependencies = [
 
 [[package]]
 name = "unix"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "compcol 0.8.3",
  "encoding_rs",
@@ -3901,23 +3901,23 @@ dependencies = [
 
 [[package]]
 name = "usb"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "usb_driver"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "usb_framework_driver"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "usbd"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "user32"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
  "miniz_oxide",
@@ -3925,7 +3925,7 @@ dependencies = [
 
 [[package]]
 name = "usp10"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
  "unicode-bidi",
@@ -3948,7 +3948,7 @@ checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
 
 [[package]]
 name = "utiles"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
  "inf",
@@ -3979,14 +3979,14 @@ dependencies = [
 
 [[package]]
 name = "uxtheme"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
 ]
 
 [[package]]
 name = "version"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
 ]
@@ -4005,7 +4005,7 @@ checksum = "7011d3a4631e53d8384affbae3a64d40434740d546ec618e31080eb433ebe3e0"
 
 [[package]]
 name = "vulkan-1"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
 ]
@@ -4125,7 +4125,7 @@ checksum = "d4ca08e5ef825b65b056d9efbd95c8750683f0a6d0466d02e96dc2e4e360f3d2"
 
 [[package]]
 name = "wevtapi"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ordenes",
 ]
@@ -4138,18 +4138,18 @@ checksum = "72069c3113ab32ab29e5584db3c6ec55d416895e60715417b5b883a357c3e471"
 
 [[package]]
 name = "wifi"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "wifi-card"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "wifi",
 ]
 
 [[package]]
 name = "wifi-intel"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "wifi",
  "wifi-card",
@@ -4158,7 +4158,7 @@ dependencies = [
 
 [[package]]
 name = "wifi-keys"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aes 0.9.4",
  "hash2curve",
@@ -4172,7 +4172,7 @@ dependencies = [
 
 [[package]]
 name = "wifi-mediatek"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "wifi",
  "wifi-card",
@@ -4181,7 +4181,7 @@ dependencies = [
 
 [[package]]
 name = "wifi-realtek"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "wifi",
  "wifi-card",
@@ -4421,14 +4421,14 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 
 [[package]]
 name = "windrost-update"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ordenes",
 ]
 
 [[package]]
 name = "winmm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
  "libm",
@@ -4461,7 +4461,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "wlansvc"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
  "wifi",
@@ -4470,7 +4470,7 @@ dependencies = [
 
 [[package]]
 name = "wldap32"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
 ]
@@ -4495,14 +4495,14 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "ws2_32"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
 ]
 
 [[package]]
 name = "wsock32"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
 ]
@@ -4520,7 +4520,7 @@ dependencies = [
 
 [[package]]
 name = "xaudio2"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "comun",
  "libm",
@@ -4528,7 +4528,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bluetooth",
  "comun",

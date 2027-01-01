@@ -198,7 +198,7 @@ fn winusb() {
 
 #[test]
 fn a_catalogue() {
-    use crate::catalogue::{best, entries_of, read, write};
+    use crate::catalogue::{Found, entries_of, find, read, write};
     let inf = Inf::read(
         include_bytes!("../../ejemplos/edu_driver/edu_driver.inf"),
         0x409,
@@ -209,6 +209,7 @@ fn a_catalogue() {
         1234,
         [0xA5; 32],
         "https://example.com/edu.zip",
+        "0.2.0",
     );
     assert!(own.iter().any(|one| one.id == r"PCI\VEN_1234&DEV_11E8"));
     assert_eq!(own[0].version, "1.2.3.4");
@@ -231,13 +232,41 @@ fn a_catalogue() {
         r"PCI\VEN_1234&CC_00FF",
     ];
     let ids = ids.map(String::from);
-    let version = |ids: &[String]| best(&all, ids).map(|one| one.version.as_str());
+    let version = |ids: &[String]| match find(&all, ids, "0.2.0") {
+        Found::This(one) => Some(one.version.as_str()),
+        _ => None,
+    };
     assert_eq!(version(&ids), Some("1.0.0.10"));
     assert_eq!(version(&ids[2..]), Some("3.0"));
     assert_eq!(version(&ids[..1]), None);
 
+    // The newest one does not work yet: first the other, and if there is none, it is said.
+    let mut two = [own[0].clone(), own[0].clone()];
+    two[0].id = ids[1].clone();
+    (two[1].id, two[1].date, two[1].since) = (ids[1].clone(), "01/01/2030".into(), "0.10.0".into());
+    assert_eq!(find(&two, &ids, "0.9.3"), Found::This(&two[0]));
+    assert_eq!(find(&two, &ids, "0.10.0"), Found::This(&two[1]));
+    assert_eq!(find(&two[1..], &ids, "0.9.3"), Found::Later(&two[1]));
+    assert_eq!(find(&two, &ids[2..], "1.0.0"), Found::Nothing);
+    // What is not right is left out, and what is after the version is for later ones.
+    let good = two[0].write();
+    for (from, to) in [
+        ("0.2.0", "soon"),
+        ("0.2.0", "2"),
+        (" | 0.2.0", ""),
+        ("1.2.3.4", "1.x"),
+        ("/20", "/x"),
+        ("| 1234 |", "| 0 |"),
+        ("a5a5", "zzzz"),
+    ] {
+        let wrong = good.replace(from, to);
+        assert_ne!(wrong, good);
+        let text = format!("windrost-drivers 2\n{wrong}\n{good} | more\n");
+        assert_eq!(read(&text).as_deref(), Some(&two[..1]), "{wrong}");
+    }
+
     assert_eq!(read("<html>Not found</html>"), None);
-    assert_eq!(read("windrost-drivers 2\n"), None);
-    let strange = "windrost-drivers 1\r\n# nothing\r\nPCI\\X | 1 | 2 | 3 | zz | https://a\r\n\r\n";
+    assert_eq!(read("windrost-drivers 1\n"), None);
+    let strange = "windrost-drivers 2\r\n# nothing\r\nPCI\\X | 1 | 2 | 3 | zz | https://a\r\n\r\n";
     assert_eq!(read(strange), Some(Vec::new()));
 }
