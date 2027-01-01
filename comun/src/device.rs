@@ -39,6 +39,8 @@ pub mod state {
     pub const WORKS: u32 = 1;
     /// There is one, and it has not been able to start it.
     pub const FAILED: u32 = 2;
+    /// Somebody has disabled it, and it is left alone until it is enabled.
+    pub const DISABLED: u32 = 3;
 }
 
 /// What a USB device is used for. One can be several things.
@@ -51,6 +53,13 @@ pub mod function {
     pub const HUB: u32 = 1 << 5;
     /// Of a PCI device: its driver is one of Windows.
     pub const FOREIGN: u32 = 1 << 6;
+    /// Of those of windrost, PCI or USB: it can be disabled (`driver::control::SWITCH_DEVICE`).
+    pub const DISABLEABLE: u32 = 1 << 7;
+    /// Of a USB device that is disabled, what programs would use on their own: an HID interface, one
+    /// with WinUSB, and whether it has more than one interface.
+    pub const INPUT: u32 = 1 << 8;
+    pub const WINUSB: u32 = 1 << 9;
+    pub const COMPOSITE: u32 = 1 << 10;
 }
 
 /// Without a controller, or without an interrupt line.

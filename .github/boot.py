@@ -31,6 +31,30 @@ def make_disk(path, megabytes):
         disk.write(FORMAT + struct.pack("<I", size // 512))
 
 
+def make_stick(path):
+    """An empty FAT32 volume of 64 MB, without partitions."""
+    total, reserved, table = 131072, 32, 1016
+    boot = bytearray(512)
+    boot[:11] = b"\xEB\x58\x90MSDOS5.0"
+    # Sectors of 512 bytes, one in each cluster, and two tables. The root is in the cluster 2.
+    boot[11:36] = struct.pack("<HBHBHHBHHHII", 512, 1, reserved, 2, 0, 0, 0xF8, 0, 63, 255, 0, total)
+    boot[36:52] = struct.pack("<IHHIHH", table, 0, 0, 2, 1, 6)
+    boot[64:90] = struct.pack("<BBBI11s8s", 0x80, 0, 0x29, 0x1234ABCD, b"MEMORIA    ", b"FAT32   ")
+    boot[510:] = b"\x55\xAA"
+    info = bytearray(512)
+    info[:4], info[484:488] = b"RRaA", b"rrAa"
+    info[488:496] = b"\xFF" * 8
+    info[508:] = b"\x00\x00\x55\xAA"
+    label = b"MEMORIA    \x08"
+    first = struct.pack("<III", 0x0FFFFFF8, 0x0FFFFFFF, 0x0FFFFFFF)
+    with open(path, "wb") as disk:
+        disk.truncate(total * 512)
+        for at, data in [(0, boot), (1, info), (6, boot), (7, info),
+                         (reserved, first), (reserved + table, first), (reserved + 2 * table, label)]:
+            disk.seek(at * 512)
+            disk.write(data)
+
+
 def screenshot(monitor, path):
     with socket.socket(socket.AF_UNIX) as qemu:
         qemu.connect(str(monitor))
@@ -61,6 +85,9 @@ def main():
                         help="USB hubs, with a keyboard and a mouse, and what `prueba=concentradores` asks for")
     parser.add_argument("--devices", action="store_true",
                         help="those of `usb_devices.py`, and unplugs the first one when it is asked for")
+    parser.add_argument("--peripherals", action="store_true",
+                        help="a sound card, and two USB controllers: one with a keyboard, and the other one "
+                             "with a mouse and a stick")
     parser.add_argument("--edu", action="store_true",
                         help="two devices of PCI for which windrost has no driver")
     parser.add_argument("--miniport", action="store_true",
@@ -106,6 +133,13 @@ def main():
                        "usb-hub,port=1.2", "usb-mouse,port=1.2.1"):
             command += ["-device", device]
         orders += [("Pulsa Intro.", "sendkey ret"), ("Quita el concentrador.", "device_del hub")]
+    if options.peripherals:
+        make_stick(folder / "stick.img")
+        command += ["-audiodev", "none,id=sound", "-device", "intel-hda", "-device", "hda-duplex,audiodev=sound",
+                    "-drive", f"file={folder / 'stick.img'},format=raw,if=none,id=stick"]
+        for device in ("qemu-xhci,id=one", "usb-kbd,bus=one.0", "qemu-xhci,id=two", "usb-mouse,bus=two.0",
+                       "usb-storage,bus=two.0,drive=stick,removable=on,serial=WINDROST1"):
+            command += ["-device", device]
     if options.edu:
         # `edu` only reaches the first 256 MB if nothing else is said. `igb` has several messages.
         command += ["-device", "edu,dma_mask=0xffffffff", "-device", "igb"]

@@ -787,8 +787,15 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   keyboard codes are not there. Programs without rights (low integrity) do not open them.
 - The other kinds of interface (`GUID_DEVINTERFACE_USB_DEVICE`, `COMPORT`, `DISK`...) come out empty. It has been
   tested with devices made up in QEMU, not with real ones yet.
-- The drivers of windrost are inside the kernel. Disabling a device that has one of them fails with
-  `ERROR_NOT_DISABLEABLE`, and giving it another driver, with `ERROR_NOT_SUPPORTED`.
+- The drivers of windrost are inside the kernel. Giving another one to a device that has one of them fails with
+  `ERROR_NOT_SUPPORTED`. Of those devices, the network card, the sound card, the USB controllers and what is plugged
+  into them can be disabled, and it is remembered. The others fail with `ERROR_NOT_DISABLEABLE`: the disks, the screen,
+  the processors, the internal WiFi card and, as in Windows, the USB keyboards and what they are plugged into.
+  - The kernel remembers it in `C:\Windows\System32\config`. `ConfigFlags`, in the registry, is only a copy: writing it
+    there does nothing.
+  - A device that a program has open, or a stick with a file open, is not disabled: it fails with `CR_REMOVE_VETOED`.
+    Windows would leave it for when the computer is restarted.
+  - Programs that are playing when the sound card is disabled go on, in silence.
 - The PCI devices that windrost does not drive can have a driver of Windows, installed from its `.inf` with `newdev`,
   `setupapi`, `pnputil` or the Device Manager:
   - The store is where Windows has it (`DriverStore\FileRepository`, and `oem0.inf` in `C:\Windows\INF`). The best driver

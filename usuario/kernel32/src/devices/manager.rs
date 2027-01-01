@@ -157,7 +157,7 @@ fn change(device: u32, action: impl FnOnce(&Node) -> saved::Result) -> u32 {
     }
 }
 
-/// The drivers that are part of the kernel do not let go of what they have.
+/// Those on which the computer depends, such as its disk, cannot be.
 #[unsafe(no_mangle)]
 pub extern "system" fn CM_Disable_DevNode(device: u32, _flags: u32) -> u32 {
     change(device, install::disable)

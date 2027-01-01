@@ -33,7 +33,8 @@ pub fn take_work() {
     HAS_WORK.store(false, SeqCst);
 }
 
-fn call() {
+/// There is something for the thread of the USB.
+pub fn call() {
     HAS_WORK.store(true, SeqCst);
     scheduler::wake(work_key());
 }
@@ -574,6 +575,11 @@ impl Offered {
             doors,
             parts,
         }
+    }
+
+    /// Whether some program has it open.
+    pub fn is_open(&self) -> bool {
+        !self.shared.state.lock().files.is_empty()
     }
 
     /// It is no longer there.

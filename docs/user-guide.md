@@ -763,14 +763,18 @@ The menu **Ver** also shows the devices by what they are plugged into, the inter
 that each one uses, and the hidden devices. **Buscar cambios de hardware** looks again, although what is plugged
 in or unplugged by USB appears and disappears on its own.
 
-Most drivers are part of windrost: they are updated with it, and they cannot be uninstalled or disabled. A PCI device
-for which windrost has none can be given one of Windows, with **Actualizar controlador**: the best one of those already
-added, or that of a folder with its `.inf`. Then it can also be disabled and uninstalled. All of that needs an
-administrator.
+**Deshabilitar el dispositivo** stops using one until it is enabled again, also after restarting. It can be done with the
+network card, the sound card, the USB controllers and what is plugged into them, except a keyboard. A stick with a file
+open has to be closed first.
+
+Most drivers are part of windrost: they are updated with it, and they cannot be uninstalled. A PCI device for which
+windrost has none can be given one of Windows, with **Actualizar controlador**: the best one of those already added, or
+that of a folder with its `.inf`. Then it can also be disabled and uninstalled. All of that needs an administrator.
 
 | Command | What it does |
 |---|---|
 | `pnputil /enum-devices /problem` | The devices that do not work |
+| `sudo pnputil /disable-device "ID"`, `sudo pnputil /enable-device "ID"` | Disable a device and enable it, with the ID that `pnputil /enum-devices` gives |
 | `sudo pnputil /add-driver C:\folder\driver.inf /install` | Add a driver, and install it where it is good |
 | `pnputil /enum-drivers` | The ones that have been added |
 | `sudo pnputil /delete-driver oem0.inf /uninstall` | Remove one, also from the devices that have it |

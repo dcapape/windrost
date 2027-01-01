@@ -53,6 +53,7 @@ mod shared_page;
 mod sound;
 mod stack;
 mod stress;
+mod switching;
 mod sync;
 mod syscall;
 mod terminal;
@@ -158,6 +159,7 @@ extern "C" fn kmain() -> ! {
     layouts::restore();
     pointer::restore();
     kept::init();
+    inventory::restore();
     host::init();
     power::init().expect("sin memoria para el apagado");
 

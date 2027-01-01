@@ -44,6 +44,7 @@ your computer, see [Getting started](../README.md#getting-started).
 | `kept.rs` | The volume and the screen settings that are kept on disk |
 | `console.rs`, `terminal.rs`, `letters.rs` | Text consoles |
 | `inventory.rs` | Which devices there are, which driver has each one and what goes wrong. `usuario/kernel32/src/devices/` tells it to the programs as `setupapi` and `cfgmgr32` do, and installs the drivers of Windows (`install.rs`), which `inf/` knows how to read |
+| `switching.rs` | Disabling and enabling the devices that windrost drives itself: the network card, the sound card and those of USB. `inventory.rs` keeps which ones are. `.github/boot.py --peripherals --twice` tests it with `windrost-test-dispositivos.iso` |
 | `device.rs`, `virtio.rs` | What the drivers of the devices have in common |
 | `fs/` | IDE, SATA, NVMe and VirtIO disks, NTFS (`ntfs/`) and FAT32, journal, open files, change notifications, USB sticks and shared folders as drives |
 | `net/` | Intel e1000, AMD PCnet and VirtIO cards, IPv4, IPv6, UDP, TCP, DHCP, the firewall and `\Device\Afd` |

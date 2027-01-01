@@ -1,5 +1,6 @@
-//! Installing a driver for a device, and starting and stopping it. Only those of PCI for which
-//! windrost has none: the others are of the kernel, which does not let go of them.
+//! Installing a driver for a device, and starting and stopping it. Drivers are only installed for those
+//! of PCI for which windrost has none: the others are of the kernel, which disables and enables them
+//! itself, and remembers it.
 //!
 //! What is installed is in the registry, as in Windows: `Enum`, with a key for each device; `Class`,
 //! with one for each installed driver; and `Services`.
@@ -84,9 +85,27 @@ fn stop(node: &Node) -> Result {
     saved::worked(check(status))
 }
 
+/// One that windrost drives itself. The kernel is who remembers it: what is written in the registry is for
+/// the programs that read it there.
+fn switch(node: &Node, is_on: bool) -> Result {
+    let [kind, place, controller] = node.own.ok_or(NOT_DISABLEABLE)?.map(u64::from);
+    // SAFETY: it only takes numbers.
+    let status = unsafe {
+        let operation = control::SWITCH_DEVICE;
+        NtDriverControl(operation, kind, place, controller, is_on.into())
+    };
+    match saved::worked(check(status)) {
+        Err(error::NOT_SUPPORTED) => return Err(NOT_DISABLEABLE),
+        result => result?,
+    }
+    let key = own_key(node)?;
+    let flags = key.number("ConfigFlags") & !DISABLED;
+    key.set_number("ConfigFlags", flags | if is_on { 0 } else { DISABLED })
+}
+
 pub fn disable(node: &Node) -> Result {
     if node.installed.is_none() {
-        return Err(NOT_DISABLEABLE);
+        return switch(node, false);
     }
     if is_running(node) {
         stop(node)?;
@@ -98,8 +117,11 @@ pub fn disable(node: &Node) -> Result {
 /// If it was not disabled, only starts it if it was stopped.
 pub fn enable(node: &Node) -> Result {
     if node.installed.is_none() {
-        // Those of the kernel already are.
-        return Ok(());
+        // Those that cannot be disabled already are.
+        return match node.own {
+            Some(_) => switch(node, true),
+            None => Ok(()),
+        };
     }
     let key = own_key(node)?;
     let flags = key.number("ConfigFlags");
@@ -114,6 +136,12 @@ pub fn enable(node: &Node) -> Result {
 }
 
 pub fn restart(node: &Node) -> Result {
+    if node.installed.is_none() {
+        if node.problem != nodes::problem::DISABLED {
+            switch(node, false)?;
+        }
+        return switch(node, true);
+    }
     if !is_running(node) {
         return enable(node);
     }

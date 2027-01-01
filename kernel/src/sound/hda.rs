@@ -9,8 +9,8 @@
 use super::amplifiers;
 use super::card::{Card, FRAMES, Failure, Frame, PAGES, Result, wait};
 use crate::arch::pci;
+use crate::device::map_in_place;
 use crate::inventory;
-use crate::memory::paging::{self, NO_CACHE, NO_EXECUTE, WRITE};
 use crate::memory::{OutOfMemory, PAGE_SIZE, SOUND_BASE, frames, phys_to_virt};
 use crate::{limine, println, report, scheduler};
 use alloc::vec::Vec;
@@ -55,6 +55,8 @@ const PIECES: u64 = 0x18;
 const OUT_OF_RESET: u32 = 1;
 const RESET_POINTER: u16 = 1 << 15;
 const RUN: u8 = 1 << 1;
+/// Of the answers.
+const NOTIFY: u8 = 1;
 const STREAM_RESET: u16 = 1;
 const STREAM_RUN: u16 = 1 << 1;
 /// The status notifications, which are cleared by writing ones.
@@ -139,6 +141,8 @@ fn write_address(register: u64, phys: u64) {
 
 /// The rings through which the codecs are talked to.
 struct Codecs {
+    /// The page where both are.
+    page: u64,
     commands: *mut u32,
     answers: *mut [u32; 2],
     command_count: u16,
@@ -184,8 +188,11 @@ impl Codecs {
         write(ANSWERS_WRITTEN, RESET_POINTER);
         write(ANSWERS_BEFORE_NOTICE, 1u16);
         write(COMMANDS_CONTROL, RUN);
-        write(ANSWERS_CONTROL, RUN);
+        // The card only marks the answers as seen, and some do not go on without that, if it may notify of
+        // them. It does not interrupt: nobody has allowed it in the register of all the interrupts.
+        write(ANSWERS_CONTROL, RUN | NOTIFY);
         Ok(Self {
+            page,
             commands: phys_to_virt(page),
             answers: phys_to_virt(page + half),
             command_count,
@@ -540,13 +547,16 @@ impl Line {
 }
 
 pub struct Hda {
+    device: pci::Device,
+    /// The page of the rings of the codecs.
+    rings: u64,
     output: Line,
     input: Option<Line>,
 }
 
 impl Hda {
     /// Finds a card with somewhere to sound and starts it. Many computers have one just for the sound of
-    /// the screen, and it often goes first. It is only called once: its memory is never freed.
+    /// the screen, and it often goes first. There can only be one at a time.
     pub fn find() -> Result<Option<Self>> {
         let cards = pci::devices().filter(|device| device.class().0 == CLASS);
         let mut cards: Vec<_> = cards
@@ -558,6 +568,9 @@ impl Hda {
         }
         let mut failure = None;
         for (index, (device, phys)) in cards.into_iter().enumerate() {
+            if !inventory::is_usable(&device) {
+                continue;
+            }
             let is_discarded = has_two && index == 0;
             let opened = Self::open_card(device, phys, index as u64).and_then(|card| {
                 let kept = (!is_discarded).then_some(card);
@@ -585,16 +598,9 @@ impl Hda {
         device.enable();
         device.share_sound_memory();
         let base = SOUND_BASE + index * REGISTERS_SIZE;
-        for offset in (0..REGISTERS_SIZE).step_by(PAGE_SIZE as usize) {
-            paging::map(
-                paging::current_root(),
-                base + offset,
-                phys + offset,
-                WRITE | NO_EXECUTE | NO_CACHE,
-            )?;
-        }
+        map_in_place(base, phys, REGISTERS_SIZE)?;
         BASE.store(base, Ordering::Relaxed);
-        Self::start()
+        Self::start(device)
     }
 
     fn turn_off() -> Result {
@@ -604,7 +610,7 @@ impl Hda {
         })
     }
 
-    fn start() -> Result<Self> {
+    fn start(device: pci::Device) -> Result<Self> {
         Self::turn_off()?;
         scheduler::sleep_ms(1);
         write(GLOBAL_CONTROL, OUT_OF_RESET);
@@ -640,15 +646,35 @@ impl Hda {
             false => None,
         };
         Ok(Self {
+            device,
+            rings: codecs.page,
             output: Line::new(inputs, NUMBER << 4 | OUTWARDS, reaches_all)?,
             input,
         })
     }
 }
 
+impl Drop for Hda {
+    fn drop(&mut self) {
+        // One that does not want to stops reaching the memory all the same.
+        _ = Self::turn_off();
+        self.device.disable();
+        let lines = self.input.iter().chain([&self.output]);
+        let pages = lines.flat_map(|line| line.pages.iter().chain([&line.list]));
+        for &page in pages.chain([&self.rings]) {
+            // SAFETY: it was ours, and the card can no longer reach it.
+            unsafe { frames::free(page) };
+        }
+    }
+}
+
 impl Card for Hda {
     fn name(&self) -> &'static str {
         "Intel HD Audio"
+    }
+
+    fn device(&self) -> Option<u32> {
+        Some(self.device.number())
     }
 
     fn play(&self) -> Result {

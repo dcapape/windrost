@@ -22,6 +22,11 @@ pub mod control {
     pub const START_DEVICE: u32 = 5;
     /// (place). It leaves it. It fails if something has it open.
     pub const STOP_DEVICE: u32 = 6;
+    /// (kind, place, controller, whether it is enabled). Of a device that windrost drives itself, with
+    /// the numbers of `crate::device::Device`. It is remembered. Disabling it fails with
+    /// `NOT_SUPPORTED` if it is not one of those that can be, and with `DEVICE_BUSY` if something has
+    /// it open.
+    pub const SWITCH_DEVICE: u32 = 7;
 }
 
 /// The bits that say how a driver is. None if it is not loaded.

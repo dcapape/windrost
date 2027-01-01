@@ -48,7 +48,7 @@ pub use memory::taken as frames_of_disk;
 pub use page_file::PageFile;
 use permissions::Permissions;
 use plugged::Local;
-pub use plugged::{plug, records, save, unplug};
+pub use plugged::{is_used, let_go, plug, records, save, unplug};
 pub use setup::{create_folders, install};
 pub use shared::{attach, detach, forget_network, share};
 use volume::Volume;

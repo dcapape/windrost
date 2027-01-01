@@ -7,9 +7,9 @@
 use super::packet::{Mac, Nic};
 use crate::arch::lines::Attend;
 use crate::arch::pci::{self, Device};
+use crate::device::map_in_place;
 use crate::inventory;
-use crate::memory::paging::{self, NO_CACHE, NO_EXECUTE, WRITE};
-use crate::memory::{NETWORK_BASE, OutOfMemory, PAGE_SIZE, frames, phys_to_virt};
+use crate::memory::{NETWORK_BASE, OutOfMemory, frames, phys_to_virt};
 use crate::scheduler;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -102,6 +102,8 @@ pub struct E1000 {
     receive_next: usize,
     transmit: *mut TransmitDescriptor,
     transmit_next: usize,
+    /// The frames of the rings and of the buffers.
+    frames: Vec<u64>,
 }
 
 // SAFETY: the rings are only touched through this structure, which has a single owner.
@@ -117,11 +119,13 @@ fn write(register: u64, value: u32) {
     unsafe { ptr::write_volatile((NETWORK_BASE + register) as *mut u32, value) };
 }
 
-/// Allocates the buffers of a ring, two per frame, and returns their addresses.
-fn buffers(count: usize) -> Result<Vec<u64>, OutOfMemory> {
+/// Allocates the buffers of a ring, two per frame, and returns their addresses. The frames are added to
+/// `all`.
+fn buffers(count: usize, all: &mut Vec<u64>) -> Result<Vec<u64>, OutOfMemory> {
     let mut addresses = Vec::with_capacity(count);
     for _ in 0..count / 2 {
         let frame = frames::allocate()?;
+        all.push(frame);
         addresses.extend([frame, frame + BUFFER_SIZE as u64]);
     }
     Ok(addresses)
@@ -136,11 +140,11 @@ fn set_ring(ring: u64, phys: u64, bytes: usize) {
 }
 
 impl E1000 {
-    /// Finds a card and starts it. It is only called once: the rings are never freed.
+    /// Finds a card and starts it. There can only be one at a time.
     pub fn find() -> Result<Option<Self>, OutOfMemory> {
         let known = |device: &Device| {
             let (vendor, model) = device.id();
-            vendor == INTEL && MODELS.contains(&model)
+            vendor == INTEL && MODELS.contains(&model) && inventory::is_usable(device)
         };
         let Some(device) = pci::devices().find(known) else {
             return Ok(None);
@@ -149,14 +153,7 @@ impl E1000 {
             return Ok(None);
         };
         device.enable();
-        for offset in (0..REGISTERS_SIZE).step_by(PAGE_SIZE as usize) {
-            paging::map(
-                paging::current_root(),
-                NETWORK_BASE + offset,
-                phys + offset,
-                WRITE | NO_EXECUTE | NO_CACHE,
-            )?;
-        }
+        map_in_place(NETWORK_BASE, phys, REGISTERS_SIZE)?;
         let card = Self::start(device)?;
         inventory::attach(device, "e1000");
         Ok(Some(card))
@@ -179,8 +176,9 @@ impl E1000 {
 
         // One frame per ring: 256 descriptors fit.
         let ring = frames::allocate()?;
+        let mut all = Vec::from([ring]);
         let receive = phys_to_virt::<ReceiveDescriptor>(ring);
-        for (index, address) in buffers(RECEIVE_COUNT)?.into_iter().enumerate() {
+        for (index, address) in buffers(RECEIVE_COUNT, &mut all)?.into_iter().enumerate() {
             let descriptor = ReceiveDescriptor {
                 address,
                 length: 0,
@@ -199,8 +197,9 @@ impl E1000 {
         );
 
         let ring = frames::allocate()?;
+        all.push(ring);
         let transmit = phys_to_virt::<TransmitDescriptor>(ring);
-        for (index, address) in buffers(TRANSMIT_COUNT)?.into_iter().enumerate() {
+        for (index, address) in buffers(TRANSMIT_COUNT, &mut all)?.into_iter().enumerate() {
             let descriptor = TransmitDescriptor {
                 address,
                 length: 0,
@@ -241,7 +240,18 @@ impl E1000 {
             receive_next: 0,
             transmit,
             transmit_next: 0,
+            frames: all,
         })
+    }
+}
+
+impl Drop for E1000 {
+    fn drop(&mut self) {
+        self.stop();
+        for &frame in &self.frames {
+            // SAFETY: it was ours, and the card can no longer reach the memory.
+            unsafe { frames::free(frame) };
+        }
     }
 }
 
@@ -315,6 +325,20 @@ impl Nic for E1000 {
         self.traffic.sent_bytes += frame.len() as u64;
         self.transmit_next = (self.transmit_next + 1) % TRANSMIT_COUNT;
         write(TRANSMIT_RING + TAIL, self.transmit_next as u32);
+    }
+
+    fn device(&self) -> Option<Device> {
+        Some(self.device)
+    }
+
+    fn stop(&mut self) {
+        // The second time it no longer answers.
+        write(INTERRUPT_MASK_CLEAR, u32::MAX);
+        write(RECEIVE_CONTROL, 0);
+        write(TRANSMIT_CONTROL, 0);
+        // What it was doing.
+        scheduler::sleep_ms(1);
+        self.device.disable();
     }
 
     fn interrupts(&self) -> Option<(Device, Attend)> {

@@ -24,7 +24,8 @@ mod tcp;
 pub mod tests;
 mod virtio;
 
-use crate::arch::lines;
+use crate::arch::lines::{self, Attend};
+use crate::arch::pci::Device;
 use crate::memory::OutOfMemory;
 use crate::port;
 use crate::process::{Process, UserThread};
@@ -238,7 +239,7 @@ struct Incoming {
 
 struct Stack {
     link: Link,
-    /// With a wireless card and that of a driver, the one that is not used now.
+    /// With a wireless card and one with a cable, the one that is not used now.
     spare: Option<Box<dyn Nic>>,
     firewall: Firewall,
     dhcp: Dhcp,
@@ -254,8 +255,9 @@ struct Stack {
     buffer: Vec<u8>,
     /// Nothing is done with the card until it is known what has been chosen for it.
     is_held: bool,
-    /// The interrupt line of the card, if it has one that can be used.
-    line: Option<u8>,
+    /// The interrupt line of the card of the kernel, if it has one that can be used, and who listens to
+    /// it.
+    line: Option<(u8, u64)>,
     /// The addresses that were being used the last time they were looked at, and how many times
     /// they have changed.
     last: (Config, Vec<IpAddr>),
@@ -282,6 +284,64 @@ fn find_card() -> core::result::Result<Option<Box<dyn Nic>>, OutOfMemory> {
     Ok(boxed(Pcnet::find()?))
 }
 
+fn listen((device, attend): (Device, Attend)) -> Option<(u8, u64)> {
+    let attend = move || {
+        let is_own = attend();
+        if is_own {
+            look_now();
+        }
+        is_own
+    };
+    lines::listen_for_now(device, Box::new(attend))
+}
+
+/// Looks for a card again, if none with a cable is being used: one may have been enabled, or the one
+/// that there was may have been disabled.
+pub fn look_for_card() {
+    let has_cable = |stack: &Stack| {
+        let mut all = stack.link.nic.iter().chain(&stack.spare);
+        all.any(|nic| !nic.is_wireless())
+    };
+    if STACK.lock().as_ref().is_none_or(has_cable) {
+        return;
+    }
+    // Without memory for it, it is as if it were not there.
+    let Ok(Some(nic)) = find_card() else {
+        return;
+    };
+    let interrupts = nic.interrupts();
+    let mut stack = STACK.lock();
+    let Some(stack) = stack.as_mut() else { return };
+    // One of a driver may have arrived meanwhile.
+    if stack.add_card(nic) {
+        stack.line = interrupts.and_then(listen);
+        stack.link_changed(Owner::Kernel, true);
+        look_now();
+    }
+}
+
+/// Lets go of that device, if it is the card that the kernel uses.
+pub fn leave_card(device: u32) {
+    let gone = {
+        let mut stack = STACK.lock();
+        let Some(stack) = stack.as_mut() else { return };
+        let mut all = stack.link.nic.iter().chain(&stack.spare);
+        if !all.any(|nic| nic.device().is_some_and(|one| one.number() == device)) {
+            return;
+        }
+        let mut gone = stack.remove_card(Owner::Kernel);
+        if let Some(nic) = &mut gone {
+            nic.stop();
+        }
+        if let Some((_, listener)) = stack.line.take() {
+            lines::leave(listener);
+        }
+        gone
+    };
+    drop(gone);
+    notify();
+}
+
 /// Finds the card and starts the network. Returns its physical address, if any.
 pub fn init() -> core::result::Result<Option<Mac>, OutOfMemory> {
     let nic = find_card()?;
@@ -289,16 +349,7 @@ pub fn init() -> core::result::Result<Option<Mac>, OutOfMemory> {
     let interrupts = nic.as_ref().and_then(|nic| nic.interrupts());
     let mut stack = Stack::new(nic);
     stack.firewall = firewall::restore();
-    stack.line = interrupts.and_then(|(device, attend)| {
-        let attend = move || {
-            let is_own = attend();
-            if is_own {
-                look_now();
-            }
-            is_own
-        };
-        lines::listen(device, Box::new(attend))
-    });
+    stack.line = interrupts.and_then(listen);
     *STACK.lock() = Some(stack);
     scheduler::spawn("red", PRIORITY, || {
         loop {
@@ -413,7 +464,7 @@ impl Stack {
             // An interrupt may be lost, but not for long.
             Some(nic) => self
                 .line
-                .is_some_and(|line| nic.rearm() && lines::works(line)),
+                .is_some_and(|(line, _)| nic.rearm() && lines::works(line)),
             None => true,
         };
         // Those that wait for an address.
@@ -1274,11 +1325,13 @@ pub fn attach(nic: Box<dyn Nic>) -> bool {
     stack.as_mut().is_some_and(|stack| stack.add_card(nic))
 }
 
-/// Those that can come and go, each with who attends to it.
+/// Who attends to a card.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Owner {
     Wireless,
     Driver,
+    /// One with a cable that windrost drives itself.
+    Kernel,
 }
 
 impl Owner {
@@ -1286,20 +1339,19 @@ impl Owner {
         match self {
             Self::Wireless => nic.is_wireless(),
             Self::Driver => nic.is_of_driver(),
+            Self::Kernel => nic.device().is_some(),
         }
     }
 }
 
 impl Stack {
-    /// Of those that can come and go, there can be one of each.
+    /// There can be a wireless one and another one with a cable.
     fn add_card(&mut self, nic: Box<dyn Nic>) -> bool {
         let Some(now) = &self.link.nic else {
             self.link.nic = Some(nic);
             return true;
         };
-        let is_other =
-            (now.is_wireless() && nic.is_of_driver()) || (now.is_of_driver() && nic.is_wireless());
-        if !is_other || self.spare.is_some() {
+        if now.is_wireless() == nic.is_wireless() || self.spare.is_some() {
             return false;
         }
         self.spare = Some(nic);
@@ -1313,8 +1365,8 @@ impl Stack {
             return false;
         };
         let changes = self.link.nic.as_ref().is_none_or(|now| {
-            let cable = if now.is_of_driver() { now } else { other };
-            cable.is_up() != now.is_of_driver()
+            let cable = if now.is_wireless() { other } else { now };
+            cable.is_up() == now.is_wireless()
         });
         if changes {
             core::mem::swap(&mut self.link.nic, &mut self.spare);
@@ -1348,21 +1400,24 @@ impl Stack {
         }
     }
 
-    fn remove_card(&mut self, owner: Owner) {
-        if self.spare.take_if(|nic| owner.has(&**nic)).is_some() {
-            return;
+    fn remove_card(&mut self, owner: Owner) -> Option<Box<dyn Nic>> {
+        let gone = self.spare.take_if(|nic| owner.has(&**nic));
+        if gone.is_some() {
+            return gone;
         }
         self.link_changed(owner, false);
-        self.spare.take_if(|nic| owner.has(&**nic));
-        if self.link.nic.take_if(|nic| owner.has(&**nic)).is_none() {
-            return;
+        let gone = self.spare.take_if(|nic| owner.has(&**nic));
+        if gone.is_some() {
+            return gone;
         }
+        let gone = self.link.nic.take_if(|nic| owner.has(&**nic))?;
         if self.choose_card() {
             let is_up = self.link.nic.as_ref().is_some_and(|nic| nic.is_up());
             self.start_again(is_up);
         } else {
             self.settle(true);
         }
+        Some(gone)
     }
 }
 

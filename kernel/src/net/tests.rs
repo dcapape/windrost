@@ -915,7 +915,9 @@ pub fn two_cards() {
         stack.remove_card(Driver);
         assert!(stack.link.nic.is_none());
     }
-    // One of the kernel does not leave its place.
+    // One of the kernel does not leave its place to another one with a cable, but it does when it goes.
     let mut computer = Computer::new(1);
     assert!(!computer.stack.add_card(card(Driver)));
+    assert!(computer.stack.add_card(card(Wireless)));
+    assert!(!is_used(&computer.stack, Wireless));
 }

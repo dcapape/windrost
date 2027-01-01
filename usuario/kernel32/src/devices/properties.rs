@@ -119,7 +119,7 @@ pub fn status(node: &Node) -> u32 {
     if node.is_root() {
         return ROOT_ENUMERATED | DRIVER_LOADED | STARTED;
     }
-    let own = if node.installed.is_some() {
+    let own = if node.installed.is_some() || node.own.is_some() {
         DISABLEABLE
     } else {
         0

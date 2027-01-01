@@ -273,6 +273,15 @@ pub trait Nic: Send {
         None
     }
 
+    /// Which device it is, if its driver is one of the kernel.
+    fn device(&self) -> Option<Device> {
+        None
+    }
+
+    /// It is going to be let go of: it no longer interrupts nor touches the memory. Dropping it gives
+    /// back what it used.
+    fn stop(&mut self) {}
+
     /// Asks it to interrupt with the next frame. False if some have already arrived.
     fn rearm(&mut self) -> bool {
         true

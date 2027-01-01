@@ -49,9 +49,14 @@ static STATES: [AtomicU8; COUNT] = [const { AtomicU8::new(UNKNOWN) }; COUNT];
 /// From now on, `attend` is called when the device interrupts. Returns its line, or `None` if it has
 /// none that can be used.
 pub fn listen(device: Device, attend: Attend) -> Option<u8> {
+    listen_for_now(device, attend).map(|(line, _)| line)
+}
+
+/// The same, for those that may stop: it also returns what `leave` wants.
+pub fn listen_for_now(device: Device, attend: Attend) -> Option<(u8, u64)> {
     let line = usable(device)?;
-    add(&mut LINES.lock(), device, Some(line), false, attend);
-    Some(line)
+    let id = add(&mut LINES.lock(), device, Some(line), false, attend);
+    Some((line, id))
 }
 
 /// The same, for those that do not look at the device on their own: while its interrupts are not

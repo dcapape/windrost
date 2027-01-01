@@ -596,6 +596,11 @@ impl Call<'_> {
                 driver::pnp::start(&service, &id, &self.read_string(key?)?, self.arg(4)? as u32)?;
             }
             control::STOP_DEVICE => driver::pnp::stop(self.arg(1)? as u32)?,
+            control::SWITCH_DEVICE => {
+                let [kind, place, controller] = [1, 2, 3].map(|at| self.arg(at));
+                let device = [kind? as u32, place? as u32, controller? as u32];
+                crate::switching::switch(device, self.arg(4)? as u32 != 0)?;
+            }
             control::NEXT => {
                 crate::security::require(integrity::SYSTEM)?;
                 let (at, size) = (self.arg(1)?, self.arg(2)?);

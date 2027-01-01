@@ -13,6 +13,7 @@ mod xhci;
 
 use crate::arch::pci::{self, Device as Pci};
 use crate::bluetooth;
+use crate::fs;
 use crate::input;
 use crate::inventory;
 use crate::limine;
@@ -27,7 +28,8 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::device::{Device, function, kind, put_text, state};
-use core::sync::atomic::{AtomicBool, Ordering};
+use comun::nt::Status;
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use hub::{Hub, Way};
 use offered::{About, Offered};
 use radio::Radio;
@@ -80,6 +82,8 @@ struct Plugged {
     slot: Option<u8>,
     speed: Option<Speed>,
     uses: Vec<Use>,
+    /// It is only known who it is.
+    is_disabled: bool,
 }
 
 struct Bus {
@@ -113,6 +117,36 @@ pub fn init(serial: Option<Second>) -> usize {
     count
 }
 
+/// What somebody wants of the thread.
+#[derive(Clone, Copy)]
+pub enum Switch {
+    /// To use a controller or to let go of it, by its number on the PCI bus.
+    Controller(u32, bool),
+    /// To meet again, or to let go of it first, what is in a place of a controller: it is already noted
+    /// down whether it is disabled.
+    Device(u32, u32, bool),
+}
+
+static WANTED: Mutex<Option<Switch>> = Mutex::new(None);
+static RESULT: Mutex<fs::Result> = Mutex::new(Ok(()));
+/// How many have been attended to. Its address is also the wait key.
+static ATTENDED: AtomicU64 = AtomicU64::new(0);
+static IS_SERVING: AtomicBool = AtomicBool::new(false);
+
+/// Does it, and waits for it. Only one at a time.
+pub fn switch(what: Switch) -> fs::Result {
+    if !IS_SERVING.load(Ordering::SeqCst) {
+        return Err(Status::NOT_SUPPORTED);
+    }
+    let seen = ATTENDED.load(Ordering::SeqCst);
+    *WANTED.lock() = Some(what);
+    offered::call();
+    scheduler::block_while(ATTENDED.as_ptr() as usize, || {
+        ATTENDED.load(Ordering::SeqCst) == seen
+    });
+    *RESULT.lock()
+}
+
 pub fn has_looked() -> bool {
     HAS_LOOKED.load(Ordering::Relaxed)
 }
@@ -137,20 +171,70 @@ fn start(device: Pci, number: u64) -> Option<Controller> {
     result.ok()
 }
 
-fn serve(found: Vec<Pci>, mut serial: Option<bluetooth::Port>) {
-    let each = found.into_iter().enumerate();
-    let start = |(number, device)| {
-        let controller = start(device, number as u64)?;
-        Some(Arc::new(Mutex::new(Bus {
-            device,
-            has_news: false,
-            controller,
-            plugged: Vec::new(),
-            new: Vec::new(),
-            new_wireless: Vec::new(),
-        })))
+type Buses = Vec<Arc<Mutex<Bus>>>;
+
+fn open((number, &device): (usize, &Pci)) -> Option<Arc<Mutex<Bus>>> {
+    let controller = start(device, number as u64)?;
+    Some(Arc::new(Mutex::new(Bus {
+        device,
+        has_news: false,
+        controller,
+        plugged: Vec::new(),
+        new: Vec::new(),
+        new_wireless: Vec::new(),
+    })))
+}
+
+/// Does what somebody wants. `found` are all the controllers that there are.
+fn attend_switch(found: &[Pci], all: &mut Buses, what: Switch) -> fs::Result {
+    let (Switch::Controller(own, is_on) | Switch::Device(own, _, is_on)) = what;
+    let at = all.iter().position(|bus| bus.lock().device.number() == own);
+    let (at, place) = match (what, at) {
+        (Switch::Controller(..), None) => {
+            let mut each = found.iter().enumerate();
+            let one = each.find(|(_, one)| is_on && one.number() == own);
+            // If it does not start, its state says it.
+            all.extend(one.and_then(open));
+            return Ok(());
+        }
+        (Switch::Controller(..), Some(_)) if is_on => return Ok(()),
+        (Switch::Controller(..), Some(at)) => (at, None),
+        (Switch::Device(..), None) => return Err(Status::NO_SUCH_DEVICE),
+        (Switch::Device(_, number, _), Some(at)) => {
+            let bus = all[at].lock();
+            let mut plugged = bus.plugged.iter().map(|one| (one.device.place, one.place));
+            let found = plugged.find(|one| one.0 == number);
+            (at, Some(found.ok_or(Status::NO_SUCH_DEVICE)?.1))
+        }
     };
-    let mut all: Vec<Arc<Mutex<Bus>>> = each.filter_map(start).collect();
+    if !is_on {
+        all[at].lock().can_leave(place.as_ref())?;
+        let sticks = all[at].lock().sticks(place.as_ref());
+        // Whoever reads or writes wants the bus.
+        storage::let_go(&sticks)?;
+    }
+    if let Some(place) = place {
+        let mut bus = all[at].lock();
+        bus.remove(&place);
+        bus.update(at, place, true, true);
+        return Ok(());
+    }
+    let bus = all.remove(at);
+    let mut bus = bus.lock();
+    let device = bus.device;
+    bus.controller.stop(device);
+    for mut one in bus.plugged.drain(..) {
+        one.leave(true);
+    }
+    inventory::set_plugged(own, Vec::new());
+    Ok(())
+}
+
+fn serve(found: Vec<Pci>, mut serial: Option<bluetooth::Port>) {
+    let each = found.iter().enumerate();
+    let usable = each.filter(|(_, one)| inventory::is_usable(one));
+    let mut all: Buses = usable.filter_map(open).collect();
+    IS_SERVING.store(true, Ordering::SeqCst);
     // It is only a radio if it answers like one.
     if serial.as_mut().is_some_and(|port| !port.is_radio()) {
         serial = None;
@@ -159,6 +243,8 @@ fn serve(found: Vec<Pci>, mut serial: Option<bluetooth::Port>) {
         bluetooth::attach();
     }
     loop {
+        let wanted = WANTED.lock().take();
+        let result = wanted.map(|what| attend_switch(&found, &mut all, what));
         let mut is_busy = serial.is_some();
         if let Some(port) = &mut serial {
             port.serve();
@@ -191,6 +277,12 @@ fn serve(found: Vec<Pci>, mut serial: Option<bluetooth::Port>) {
             }
         }
         HAS_LOOKED.store(true, Ordering::Relaxed);
+        if let Some(result) = result {
+            // The inventory already says how everything has been left.
+            *RESULT.lock() = result;
+            ATTENDED.fetch_add(1, Ordering::SeqCst);
+            scheduler::wake(ATTENDED.as_ptr() as usize);
+        }
         all.retain(|bus| {
             let mut bus = bus.lock();
             let is_alive = bus.controller.is_alive();
@@ -223,6 +315,11 @@ impl Plugged {
     /// What the inventory says of it, and of its parts.
     fn describe(&self) -> Vec<Device> {
         let mut device = self.device;
+        if self.is_disabled {
+            device.state = state::DISABLED;
+            device.functions |= function::DISABLEABLE;
+            return alloc::vec![device];
+        }
         device.functions = self.uses.iter().fold(0, |all, one| {
             all | match one {
                 Use::Keyboard { .. } => function::KEYBOARD,
@@ -244,6 +341,10 @@ impl Plugged {
             (_, 0) if parts.is_empty() => state::UNKNOWN,
             _ => state::WORKS,
         };
+        // One that does not say who it is could not be told from another one.
+        if (device.vendor, device.product) != (0, 0) {
+            device.functions |= function::DISABLEABLE;
+        }
         let mut all = alloc::vec![device];
         all.extend(parts);
         all
@@ -272,6 +373,34 @@ impl Plugged {
 }
 
 impl Bus {
+    /// What is in a place and behind it, or everything.
+    fn at(&self, place: Option<&Place>) -> impl Iterator<Item = &Plugged> {
+        self.plugged.iter().filter(move |one| {
+            place.is_none_or(|place| one.place.is_same(place) || one.place.is_behind(place))
+        })
+    }
+
+    /// Whether it can be disabled now.
+    fn can_leave(&self, place: Option<&Place>) -> fs::Result {
+        for one in self.at(place).flat_map(|one| &one.uses) {
+            match one {
+                Use::Keyboard { .. } => return Err(Status::NOT_SUPPORTED),
+                Use::Offered(one) if one.is_open() => return Err(Status::DEVICE_BUSY),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn sticks(&self, place: Option<&Place>) -> Vec<u64> {
+        let uses = self.at(place).flat_map(|one| &one.uses);
+        let sticks = uses.filter_map(|one| match one {
+            Use::Storage(storage) => Some(storage.id),
+            _ => None,
+        });
+        sticks.collect()
+    }
+
     /// Sees what has been plugged into the computer and what is no longer there. The number is that of
     /// the bus.
     fn look(&mut self, number: usize) {
@@ -396,6 +525,7 @@ impl Bus {
             slot: None,
             speed: None,
             uses: Vec::new(),
+            is_disabled: false,
         };
         /// The first time, some do not answer.
         const TRIES: u32 = 3;
@@ -496,6 +626,12 @@ impl Bus {
             self.look_for_offered(plugged, &about, &configuration, &interfaces, &kinds)?;
         for (kind, about) in kinds.iter_mut().zip(&offered) {
             *kind = kind.or(about.as_ref().map(|_| Kind::Offered));
+        }
+        if inventory::is_disabled(&plugged.device) {
+            // It is left without a configuration: it only answers who it is.
+            plugged.is_disabled = true;
+            plugged.device.functions = functions(&kinds, &offered);
+            return Ok(());
         }
         if report::is_on() {
             for (one, kind) in interfaces.iter().zip(&kinds) {
@@ -851,6 +987,29 @@ impl Bus {
         }
         is_busy
     }
+}
+
+/// What a device would be used for.
+fn functions(kinds: &[Option<Kind>], offered: &[Option<About>]) -> u32 {
+    let of_kind = |kind: &Option<Kind>| match kind {
+        Some(Kind::Keyboard) => function::KEYBOARD,
+        Some(Kind::Mouse) => function::MOUSE,
+        Some(Kind::Radio) => function::BLUETOOTH,
+        Some(Kind::Storage) => function::STORAGE,
+        Some(Kind::Wireless) => function::WIFI,
+        Some(Kind::Hub) => function::HUB,
+        Some(Kind::Offered) | None => 0,
+    };
+    let of_offered = |about: &Option<About>| match about {
+        Some(About::Hid(..)) => function::INPUT,
+        Some(About::Raw(..)) => function::WINUSB,
+        None => 0,
+    };
+    let all = kinds.iter().map(of_kind);
+    let all = all.chain(offered.iter().map(of_offered));
+    let is_composite = kinds.len() > 1 && offered.iter().any(Option::is_some);
+    let composite = if is_composite { function::COMPOSITE } else { 0 };
+    all.fold(composite, |all, one| all | one)
 }
 
 fn read(controller: &mut Controller, pipe: &mut Pipe, mut take: impl FnMut(&[u8])) -> Result {

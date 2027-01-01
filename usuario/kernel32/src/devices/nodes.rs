@@ -60,6 +60,9 @@ pub struct Node {
     pub place: Option<u32>,
     /// The driver of Windows that it has.
     pub installed: Option<Installed>,
+    /// Of those that windrost drives and can leave: the kind, the place and the controller, as the kernel
+    /// wants them.
+    pub own: Option<[u32; 3]>,
 }
 
 /// A driver of Windows, as its key in the class of the device says.
@@ -208,6 +211,12 @@ fn from_kernel() -> Vec<Device> {
 fn text(units: &[u16]) -> String {
     let end = units.iter().position(|&unit| unit == 0);
     String::from_utf16_lossy(&units[..end.unwrap_or(units.len())])
+}
+
+/// What the kernel wants to disable it or to enable it, if it can be.
+fn switch_of(one: &Device) -> Option<[u32; 3]> {
+    let can_be = one.functions & function::DISABLEABLE != 0;
+    can_be.then_some([one.kind, one.place, one.controller])
 }
 
 /// What can be part of an ID: neither spaces nor bars, and in capital letters.
@@ -591,6 +600,7 @@ impl Builder {
             address: Some(slot << 16 | part),
             problem: match one.state {
                 state::FAILED => problem::CANNOT_START,
+                state::DISABLED => problem::DISABLED,
                 state::WORKS if is_foreign => 0,
                 _ if is_unknown => problem::NO_DRIVER,
                 _ => 0,
@@ -608,10 +618,11 @@ impl Builder {
                 .copied()
                 .collect(),
             line: (one.line != device::NONE).then_some(one.line),
+            own: switch_of(one),
             ..Node::default()
         };
         self.add(node);
-        if one.driver() == "xhci" {
+        if one.driver() == "xhci" && one.state != state::DISABLED {
             let hub = Node {
                 maker: self.say(("(Concentradores USB estándar)", "(Standard USB HUBs)")),
                 service: "usbhub".into(),
@@ -671,6 +682,13 @@ impl Builder {
         let above = self.nodes.iter().find(|node| node.id == parent);
         let path = above.map(|node| format!("{}#USB({port})", node.path));
         let (maker, name) = (text(&one.maker), text(&one.name));
+        /// Those that windrost uses itself.
+        const KNOWN: u32 = function::KEYBOARD
+            | function::MOUSE
+            | function::BLUETOOTH
+            | function::STORAGE
+            | function::WIFI
+            | function::HUB;
         let has = |function: u32| one.functions & function != 0;
         // Those that programs use on their own.
         let parts: Vec<&Device> = all
@@ -681,9 +699,13 @@ impl Builder {
             })
             .collect();
         let is_whole = parts.iter().all(|part| part.reserved == 0);
-        let is_free = parts.iter().any(|part| part.kind == kind::WINUSB) && is_whole;
-        let is_composite = !parts.is_empty() && !is_whole && one.functions == 0;
-        let is_input = has(function::KEYBOARD | function::MOUSE) || !parts.is_empty();
+        // Of one that is disabled only the kinds of its parts are known.
+        let is_composite = has(function::COMPOSITE) || !parts.is_empty() && !is_whole;
+        let is_composite = is_composite && !has(KNOWN);
+        let has_raw = parts.iter().any(|part| part.kind == kind::WINUSB);
+        let is_free = (has_raw || has(function::WINUSB)) && is_whole && !has(function::COMPOSITE);
+        let is_input = has(function::KEYBOARD | function::MOUSE | function::INPUT);
+        let is_input = is_input || !parts.is_empty();
         let named = |words: Words| match name.is_empty() {
             true => self.say(words),
             false => name.clone(),
@@ -767,6 +789,7 @@ impl Builder {
             address: Some(port),
             problem: match one.state {
                 _ if (vendor, product) == (0, 0) => problem::REPORTED,
+                state::DISABLED => problem::DISABLED,
                 state::FAILED => problem::CANNOT_START,
                 state::UNKNOWN => problem::NO_DRIVER,
                 _ => 0,
@@ -775,10 +798,15 @@ impl Builder {
                 [part] if is_free => interface(part, &text(&part.name)).into_iter().collect(),
                 _ => Vec::new(),
             },
+            own: switch_of(one),
             ..Node::default()
         };
         let place = (node.location.clone(), node.path.clone());
         let id = self.add(node);
+        if one.state == state::DISABLED {
+            // Nothing hangs from it.
+            return;
+        }
         for part in parts {
             self.add_part(part, &id, &place);
         }

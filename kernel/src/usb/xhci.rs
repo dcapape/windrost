@@ -5,7 +5,7 @@
 
 use super::memory::{Page, Ring};
 use crate::arch::pci::Device;
-use crate::memory::paging::{self, NO_CACHE, NO_EXECUTE, WRITE};
+use crate::device::map_in_place;
 use crate::memory::{OutOfMemory, PAGE_SIZE, USB_BASE};
 use crate::scheduler;
 use crate::time;
@@ -217,10 +217,7 @@ impl Controller {
         let phys = device.memory(0).ok_or(Failure::Nonsense)?;
         let base = USB_BASE + number * REGISTERS_SIZE;
         device.enable();
-        for offset in (0..REGISTERS_SIZE).step_by(PAGE_SIZE as usize) {
-            let flags = WRITE | NO_EXECUTE | NO_CACHE;
-            paging::map(paging::current_root(), base + offset, phys + offset, flags)?;
-        }
+        map_in_place(base, phys, REGISTERS_SIZE)?;
         *stage = "registros";
         let registers = Registers(base);
         let abilities = registers.read(ABILITIES);
@@ -321,6 +318,16 @@ impl Controller {
             let next = u64::from(value >> 8 & 0xFF) * 4;
             at = if next == 0 { 0 } else { at + next };
         }
+    }
+
+    /// It no longer does anything, nor touches the memory. It cannot be used again.
+    pub fn stop(&mut self, device: Device) {
+        self.operational
+            .write(COMMAND, self.operational.read(COMMAND) & !RUN);
+        // One that does not answer stops reaching the memory all the same.
+        _ = wait(1000, || self.operational.read(STATUS) & HALTED != 0);
+        device.disable();
+        self.slots.clear();
     }
 
     /// Whether it still works. One that is unplugged reads as all ones.

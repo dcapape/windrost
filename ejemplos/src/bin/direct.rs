@@ -4,7 +4,7 @@
 use std::ffi::c_void;
 use std::io;
 use std::os::windows::ffi::OsStrExt;
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::thread;
@@ -808,6 +808,48 @@ fn parts(keys: &str, own: &str) {
     check("the other", keys.read(), Ok(vec![1, 1]));
 }
 
+/// Disabled, and enabled again, with `pnputil`. `product`: that of the whole device.
+fn disabled(product: &str, path: &str) {
+    println!("direct: disabled: {product}");
+    let pnputil = |arguments: &[&str]| {
+        let output = Command::new("pnputil").args(arguments).output().unwrap();
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        (output.status.success(), text)
+    };
+    let start = format!(r"USB\VID_1209&PID_{product}\");
+    let (_, all) = pnputil(&["/enum-devices"]);
+    let mut words = all.split_whitespace();
+    let Some(id) = words.find(|word| word.starts_with(&start)) else {
+        check("its ID", false, true);
+        return;
+    };
+    let file = File::open(path, ALL, OVERLAPPED).unwrap();
+    check("with it open", pnputil(&["/disable-device", id]).0, false);
+    drop(file);
+    let before = pnputil(&["/enum-devices", "/instanceid", id]).1;
+    check("disabling it", pnputil(&["/disable-device", id]).0, true);
+    check(
+        "it is not opened",
+        File::open(path, ALL, OVERLAPPED).is_err(),
+        true,
+    );
+    let after = pnputil(&["/enum-devices", "/instanceid", id]).1;
+    let same = |text: &str| {
+        let lines = text
+            .lines()
+            .filter(|line| !line.starts_with("Status") && !line.starts_with("Problem"));
+        lines.map(str::to_owned).collect::<Vec<_>>()
+    };
+    check("it is still the same", same(&after), same(&before));
+    check("but disabled", after.contains("Disabled"), true);
+    check("enabling it", pnputil(&["/enable-device", id]).0, true);
+    let is_back = (0..50).any(|_| {
+        thread::sleep(Duration::from_millis(100));
+        File::open(path, ALL, OVERLAPPED).is_ok()
+    });
+    check("it is back", is_back, true);
+}
+
 fn unplugged(path: &str) {
     let file = File::open(path, ALL, 0).unwrap();
     println!("Quita el mando.");
@@ -881,6 +923,19 @@ fn main() -> ExitCode {
                 check("one of each", found.len(), 1);
                 found.iter().for_each(|(path, _)| free(path));
             }
+            disabled("0001", &one);
+            disabled("0003", &keys);
+            for class in [LOOP, BOTH] {
+                let found = find(&class);
+                check("one of each, again", found.len(), 1);
+                if let ([(path, _)], LOOP) = (&*found, class) {
+                    disabled("0002", path);
+                }
+            }
+            // They work as before.
+            pad(&one);
+            parts(&keys, &own);
+            find(&BOTH).iter().for_each(|(path, _)| free(path));
             unplugged(&one);
         }
         _ => check("they are there", false, true),

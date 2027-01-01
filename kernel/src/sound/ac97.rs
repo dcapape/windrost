@@ -75,7 +75,7 @@ impl Line {
 
     fn start(&self) -> Result {
         self.stop();
-        // SAFETY: they are the ports of the card, and the list and the buffer are never freed.
+        // SAFETY: they are the ports of the card, and the list and the buffer last as long as this.
         unsafe {
             outb(self.ports + COMMAND, START_OVER);
             wait("la tarjeta no se reinicia", || {
@@ -115,14 +115,17 @@ impl Line {
 }
 
 pub struct Ac97 {
+    device: pci::Device,
     output: Line,
     input: Line,
 }
 
 impl Ac97 {
-    /// Finds a card and starts it. It is only called once: its memory is never freed.
+    /// Finds a card and starts it.
     pub fn find() -> Result<Option<Self>> {
-        let is_known = |device: &pci::Device| device.class().0 == CLASS && device.id().0 == INTEL;
+        let is_known = |device: &pci::Device| {
+            device.class().0 == CLASS && device.id().0 == INTEL && inventory::is_usable(device)
+        };
         let Some(device) = pci::devices().find(is_known) else {
             return Ok(None);
         };
@@ -146,15 +149,36 @@ impl Ac97 {
         }
         inventory::attach(device, "ac97");
         Ok(Some(Self {
+            device,
             output: Line::new(controller + OUTPUT)?,
             input: Line::new(controller + INPUT)?,
         }))
     }
 }
 
+impl Drop for Ac97 {
+    fn drop(&mut self) {
+        for line in [&self.output, &self.input] {
+            line.stop();
+        }
+        self.device.disable();
+        for line in [&self.output, &self.input] {
+            // SAFETY: the card can no longer reach them, and nobody else has them.
+            unsafe {
+                line.buffer.free();
+                line.list.free();
+            }
+        }
+    }
+}
+
 impl Card for Ac97 {
     fn name(&self) -> &'static str {
         "AC'97"
+    }
+
+    fn device(&self) -> Option<u32> {
+        Some(self.device.number())
     }
 
     fn play(&self) -> Result {

@@ -2,11 +2,12 @@
 //! Windows both of them read the registry, so it is only for windrost: it must never be among the
 //! ones that are compared with Windows.
 
+use std::net::UdpSocket;
 use std::process::{Command, ExitCode};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::time::Duration;
-use std::{env, thread};
+use std::{env, fs, thread};
 
 const NOT_DISABLEABLE: u32 = 0xE000_0231;
 const NO_MORE_ITEMS: u32 = 259;
@@ -236,7 +237,6 @@ fn some() {
         check("how they are", hardware.iter().all(is_pci), true);
         let whole = List::new(None, Some(&cards.id(info)), PRESENT | ALL_CLASSES);
         check("only it, by its ID", whole.all().len(), 1);
-        disable(&cards, info);
     }
     let interfaces = List::new(Some(&NET), None, PRESENT | INTERFACES);
     check("the interfaces", interfaces.all().len(), 0);
@@ -270,22 +270,293 @@ fn some() {
     check("its depth", depth(child), Some(1));
 }
 
-/// The drivers of windrost cannot be stopped, and it has to say so.
-fn disable(list: &List, info: &Info) {
+// --- Disabling those that windrost drives itself ---
+
+const DISABLED: u32 = 22;
+const DISABLEABLE: u32 = 0x2000;
+
+#[derive(Clone, Copy, PartialEq)]
+enum State {
+    Enabled = 1,
+    Disabled = 2,
+    Restarted = 3,
+}
+
+/// Asks for it as the Device Manager does, and returns the error.
+fn ask(list: &List, info: &Info, state: State) -> u32 {
     const PROPERTY_CHANGE: u32 = 0x12;
-    /// The size of the header, the function, disabling it, everywhere and the profile.
-    const CHANGE: [u32; 5] = [8, PROPERTY_CHANGE, 2, 1, 0];
+    // The size of the header, the function, what is wanted, everywhere and the profile.
+    let change = [8, PROPERTY_CHANGE, state as u32, 1, 0];
     // SAFETY: the structures last until the end.
     unsafe {
-        let size = size_of_val(&CHANGE) as u32;
-        let is_set = SetupDiSetClassInstallParamsW(list.0, info, &CHANGE, size) != 0;
+        let size = size_of_val(&change) as u32;
+        let is_set = SetupDiSetClassInstallParamsW(list.0, info, &change, size) != 0;
         check("what is asked", is_set, true);
-        let is_done = SetupDiCallClassInstaller(PROPERTY_CHANGE, list.0, info) != 0;
-        check(
-            "disabling it",
-            (is_done, last_error()),
-            (false, NOT_DISABLEABLE),
-        );
+        match SetupDiCallClassInstaller(PROPERTY_CHANGE, list.0, info) {
+            0 => last_error(),
+            _ => 0,
+        }
+    }
+}
+
+struct Device {
+    id: String,
+    service: String,
+    status: u32,
+    problem: u32,
+}
+
+impl Device {
+    fn can_disable(&self) -> bool {
+        self.status & DISABLEABLE != 0
+    }
+}
+
+fn devices() -> Vec<Device> {
+    const SERVICE: u32 = 4;
+    let list = List::new(None, None, PRESENT | ALL_CLASSES);
+    let read = |info: &Info| {
+        let (mut status, mut problem) = (0, 0);
+        // SAFETY: the pointers are valid.
+        unsafe { CM_Get_DevNode_Status(&mut status, &mut problem, info.number, 0) };
+        Device {
+            id: list.id(info),
+            service: list.property(info, SERVICE).concat(),
+            status,
+            problem,
+        }
+    };
+    list.all().iter().map(read).collect()
+}
+
+fn problem(id: &str) -> Option<u32> {
+    let all = devices().into_iter();
+    all.filter(|one| one.id == id).map(|one| one.problem).next()
+}
+
+/// The first one whose ID starts like that, if it can be disabled.
+fn find(start: &str, service: &str) -> Option<String> {
+    let is_it = |one: &Device| one.id.starts_with(start) && one.service == service;
+    let mut all = devices().into_iter();
+    all.find(|one| is_it(one) && one.can_disable())
+        .map(|one| one.id)
+}
+
+fn change_by_id(id: &str, state: State) -> u32 {
+    let list = List::new(None, Some(id), PRESENT | ALL_CLASSES);
+    list.all()
+        .first()
+        .map_or(NO_MORE_ITEMS, |info| ask(&list, info, state))
+}
+
+fn wait(what: &str, is_done: impl Fn() -> bool) {
+    for _ in 0..300 {
+        if is_done() {
+            return;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    check(what, false, true);
+}
+
+fn change(what: &str, id: &str, state: State) {
+    check(what, change_by_id(id, state), 0);
+    let expected = match state {
+        State::Disabled => DISABLED,
+        _ => 0,
+    };
+    check(what, problem(id), Some(expected));
+}
+
+/// Whether there is a way to the router of the virtual machine.
+fn has_network() -> bool {
+    let socket = UdpSocket::bind("0.0.0.0:0");
+    socket.is_ok_and(|socket| socket.connect("10.0.2.2:9").is_ok())
+}
+
+/// Those on which the computer depends.
+fn others() {
+    let mut count = 0;
+    for one in devices() {
+        if !one.can_disable() && one.problem == 0 {
+            let what = format!("{}: disabling it", one.id);
+            check(
+                &what,
+                change_by_id(&one.id, State::Disabled),
+                NOT_DISABLEABLE,
+            );
+            count += 1;
+        }
+    }
+    check("there are some that cannot be", count > 0, true);
+}
+
+/// The network card. It is left disabled, for the next time.
+fn network(card: &str) {
+    wait("the network", has_network);
+    change("the card, disabled", card, State::Disabled);
+    check("without a network", has_network(), false);
+    change("again", card, State::Disabled);
+    change("the card, enabled", card, State::Enabled);
+    wait("the network is back", has_network);
+    change("the card, restarted", card, State::Restarted);
+    wait("the network after restarting it", has_network);
+    change("the card, for the next time", card, State::Disabled);
+}
+
+#[repr(C)]
+struct Format(u16, u16, u32, u32, u16, u16, u16);
+#[repr(C)]
+struct Header(*const i16, u32, u32, usize, u32, u32, usize, usize);
+
+#[link(name = "winmm")]
+unsafe extern "system" {
+    fn waveOutGetNumDevs() -> u32;
+    fn waveOutOpen(
+        device: *mut u64,
+        number: u32,
+        format: *const Format,
+        callback: u64,
+        instance: u64,
+        flags: u32,
+    ) -> u32;
+    fn waveOutPrepareHeader(device: u64, header: *mut Header, size: u32) -> u32;
+    fn waveOutWrite(device: u64, header: *mut Header, size: u32) -> u32;
+    fn waveOutClose(device: u64) -> u32;
+}
+
+/// Two seconds, with something to do meanwhile.
+fn play(meanwhile: impl FnOnce()) {
+    const RATE: u32 = 48_000;
+    let samples = vec![0i16; RATE as usize * 2];
+    let format = Format(1, 1, RATE, RATE * 2, 2, 16, 0);
+    let mut header = Header(samples.as_ptr(), RATE * 4, 0, 0, 0, 0, 0, 0);
+    let (mut device, size) = (0, size_of::<Header>() as u32);
+    // SAFETY: the samples and the header are there until it finishes.
+    unsafe {
+        let open = waveOutOpen(&mut device, u32::MAX, &format, 0, 0, 0);
+        check("opening the sound", open, 0);
+        waveOutPrepareHeader(device, &mut header, size);
+        check("playing", waveOutWrite(device, &mut header, size), 0);
+        thread::sleep(Duration::from_millis(300));
+        meanwhile();
+        let flags = &raw const header.4;
+        wait("the end of the sound", || flags.read_volatile() & 1 != 0);
+        check("closing the sound", waveOutClose(device), 0);
+    }
+}
+
+fn sound(card: &str) {
+    // SAFETY: it has no requirements.
+    let count = || unsafe { waveOutGetNumDevs() };
+    check("the sound cards", count(), 1);
+    play(|| change("the sound, disabled", card, State::Disabled));
+    check("none is left", count(), 0);
+    change("the sound, enabled", card, State::Enabled);
+    check("it is back", count(), 1);
+    play(|| {});
+    play(|| change("the sound, restarted", card, State::Restarted));
+    check("it is still there", count(), 1);
+}
+
+const ON_STICK: &str = "windrost.txt";
+
+/// The path of the file in the stick, wherever it is.
+fn on_stick() -> Option<String> {
+    let paths = ('D'..='Z').map(|letter| format!("{letter}:\\{ON_STICK}"));
+    paths
+        .into_iter()
+        .find(|path| fs::exists(path).is_ok_and(|is_there| is_there))
+}
+
+/// The label that `.github/boot.py` gives it.
+fn find_stick() -> Option<String> {
+    let has_label = |letter: &char| {
+        let drive = format!("{letter}:");
+        let output = Command::new("cmd")
+            .args(["/c", "vol", &drive])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).contains("MEMORIA")
+    };
+    ('D'..='Z')
+        .find(has_label)
+        .map(|letter| format!("{letter}:\\{ON_STICK}"))
+}
+
+fn stick(id: &str) {
+    const TEXT: &str = "de la memoria";
+    wait("the drive of the stick", || find_stick().is_some());
+    let Some(path) = find_stick() else { return };
+    fs::write(&path, TEXT).unwrap();
+    let file = fs::File::open(&path).unwrap();
+    check(
+        "with a file open",
+        change_by_id(id, State::Disabled) != 0,
+        true,
+    );
+    check("it goes on", problem(id), Some(0));
+    check(
+        "its file",
+        fs::read_to_string(&path).ok().as_deref(),
+        Some(TEXT),
+    );
+    drop(file);
+    change("the stick, disabled", id, State::Disabled);
+    check("its drive is gone", on_stick(), None);
+    change("the stick, enabled", id, State::Enabled);
+    wait("its drive is back", || on_stick().is_some());
+    let text = on_stick().and_then(|path| fs::read_to_string(path).ok());
+    check("what it had", text.as_deref(), Some(TEXT));
+}
+
+/// With all that hangs from it.
+fn controller(id: &str, mouse: &str) {
+    change("the controller, disabled", id, State::Disabled);
+    check("what it had plugged in", problem(mouse), None);
+    change("the controller, enabled", id, State::Enabled);
+    wait("what it has plugged in", || problem(mouse).is_some());
+}
+
+/// The first time it leaves some disabled, and the second one it looks at them.
+fn own() {
+    let all = devices();
+    let disabled: Vec<&Device> = all.iter().filter(|one| one.problem == DISABLED).collect();
+    if !disabled.is_empty() {
+        println!("After restarting:");
+        check("without a network", has_network(), false);
+        for one in disabled {
+            let parts: Vec<&str> = one.id.split('\\').collect();
+            println!("{}: still disabled", parts.concat());
+            change("one of before", &one.id, State::Enabled);
+        }
+        wait("the network", has_network);
+        return;
+    }
+    others();
+    events();
+    if let Some(card) = find("PCI", "hda").or_else(|| find("PCI", "ac97")) {
+        sound(&card);
+    }
+    // Those of `--peripherals`: the mouse and the stick are in the controller without a keyboard.
+    if let Some(id) = find("USB\\", "usbstor") {
+        stick(&id);
+    }
+    let mouse = all
+        .iter()
+        .find(|one| one.id.starts_with(r"USB\VID_0627") && one.can_disable());
+    if let Some(mouse) = mouse {
+        change("the mouse, disabled", &mouse.id, State::Disabled);
+        change("the mouse, enabled", &mouse.id, State::Enabled);
+        if let Some(id) = find("PCI", "xhci") {
+            controller(&id, &mouse.id);
+        }
+        change("the mouse, for the next time", &mouse.id, State::Disabled);
+    }
+    let cards = ["e1000", "virtio-net", "pcnet"];
+    match cards.into_iter().find_map(|service| find("PCI", service)) {
+        Some(card) => network(&card),
+        None => check("a network card that can be disabled", false, true),
     }
 }
 
@@ -365,7 +636,7 @@ fn main() -> ExitCode {
     }
     every_one();
     some();
-    events();
+    own();
     let wrong = WRONG.load(Relaxed);
     println!("devices: {wrong} wrong");
     ExitCode::from(wrong.min(1) as u8)

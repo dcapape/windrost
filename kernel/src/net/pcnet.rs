@@ -107,7 +107,8 @@ fn size(bytes: usize) -> u32 {
 impl Pcnet {
     /// Finds a card and starts it.
     pub fn find() -> Result<Option<Self>, OutOfMemory> {
-        let Some(device) = pci::devices().find(|device| device.id() == MODEL) else {
+        let is_it = |device: &Device| device.id() == MODEL && inventory::is_usable(device);
+        let Some(device) = pci::devices().find(is_it) else {
             return Ok(None);
         };
         let Some(ports) = device.ports(0) else {
@@ -186,6 +187,16 @@ impl Pcnet {
     }
 }
 
+impl Drop for Pcnet {
+    fn drop(&mut self) {
+        self.stop();
+        for memory in [self.rings, self.received, self.sent] {
+            // SAFETY: the card can no longer reach it, and nobody else has it.
+            unsafe { memory.free() };
+        }
+    }
+}
+
 impl Nic for Pcnet {
     fn mac(&self) -> Mac {
         self.mac
@@ -245,6 +256,15 @@ impl Nic for Pcnet {
         self.transmit_next = (index + 1) % COUNT;
         self.traffic.sent += 1;
         self.traffic.sent_bytes += frame.len() as u64;
+    }
+
+    fn device(&self) -> Option<Device> {
+        Some(self.device)
+    }
+
+    fn stop(&mut self) {
+        self.write(STATUS, STOP);
+        self.device.disable();
     }
 
     fn interrupts(&self) -> Option<(Device, Attend)> {

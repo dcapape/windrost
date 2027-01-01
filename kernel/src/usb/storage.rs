@@ -448,6 +448,28 @@ impl fs::Drive for Disk {
     }
 }
 
+/// The letters of those that are a drive now.
+static LETTERS: Mutex<Vec<(u64, char)>> = Mutex::new(Vec::new());
+
+/// Before taking them out: it leaves their drives as any other system expects them. Fails if something is
+/// open in any of them.
+pub fn let_go(sticks: &[u64]) -> fs::Result {
+    let letters: Vec<char> = {
+        let all = LETTERS.lock();
+        let own = all.iter().filter(|one| sticks.contains(&one.0));
+        own.map(|one| one.1).collect()
+    };
+    if letters.iter().any(|&letter| fs::is_used(letter)) {
+        return Err(Status::DEVICE_BUSY);
+    }
+    letters.into_iter().try_for_each(fs::let_go)
+}
+
+fn unplug(letter: char) {
+    fs::unplug(letter);
+    LETTERS.lock().retain(|one| one.1 != letter);
+}
+
 /// Makes a drive of each of the units, and takes them away when they leave.
 fn look_after(stick: Arc<Stick>, units: u8) {
     /// What there is in a unit.
@@ -481,7 +503,7 @@ fn look_after(stick: Arc<Stick>, units: u8) {
             let Ok(is_ready) = is_ready else {
                 for (place, _) in places {
                     if let Place::Drive(letter) = place {
-                        fs::unplug(letter);
+                        unplug(letter);
                     }
                 }
                 return;
@@ -489,7 +511,7 @@ fn look_after(stick: Arc<Stick>, units: u8) {
             let now = stick.card(unit);
             if !is_ready || now != *card {
                 if let Place::Drive(letter) = place {
-                    fs::unplug(*letter);
+                    unplug(*letter);
                 }
                 (*place, *card) = (Place::Empty, now);
             }
@@ -516,7 +538,10 @@ fn mount(stick: &Arc<Stick>, unit: u8, card: u32, is_removable: bool) -> Option<
     let mode = stick.ask::<4>(unit, &[MODE_SENSE, 0, ALL_PAGES, 0, 4, 0]);
     let can_write = !matches!(mode, Ok(Some([_, _, flags, _])) if flags & PROTECTED != 0);
     match fs::plug(Box::new(disk), is_removable, can_write) {
-        Ok(letter) => Some(letter),
+        Ok(letter) => {
+            LETTERS.lock().push((stick.id, letter));
+            Some(letter)
+        }
         Err(Status::UNRECOGNIZED_VOLUME) => {
             println!("USB: una unidad que no es para los registros de windrost: no se toca");
             None

@@ -569,7 +569,7 @@ pub unsafe extern "system" fn SetupDiSetClassInstallParamsA(
 }
 
 /// Of `function`, the ones that change something. The drivers that are part of the kernel cannot be
-/// stopped, removed or changed for others.
+/// removed or changed for others.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetupDiCallClassInstaller(
     function: u32,
@@ -591,7 +591,7 @@ pub unsafe extern "system" fn SetupDiCallClassInstaller(
     let result = match (function, change) {
         (REMOVE, _) => install::uninstall(&node),
         (PROPERTY_CHANGE, Some([PROPERTY_CHANGE, to])) => match to {
-            _ if node.installed.is_none() => Err(install::NOT_DISABLEABLE),
+            _ if node.installed.is_none() && node.own.is_none() => Err(install::NOT_DISABLEABLE),
             ENABLE | START => install::enable(&node),
             DISABLE | STOP => install::disable(&node),
             RESTART => install::restart(&node),
@@ -620,10 +620,7 @@ pub unsafe extern "system" fn SetupDiRestartDevices(list: u64, info: *const Info
     let Some(node) = (unsafe { member(list, info) }) else {
         return 0;
     };
-    let result = match node.installed {
-        Some(_) => install::restart(&node),
-        None => Err(install::NOT_DISABLEABLE),
-    };
+    let result = install::restart(&node);
     nodes::refresh();
     finished(result)
 }
