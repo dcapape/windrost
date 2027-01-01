@@ -30,7 +30,7 @@ pub struct Extra {
     pub is_split: bool,
 }
 
-pub struct Board {
+pub struct Board<const SINGLE: bool = false> {
     fake: Rc<RefCell<Fake>>,
     extra: Rc<RefCell<Extra>>,
     memory: Vec<u8>,
@@ -40,10 +40,13 @@ fn word(memory: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(*memory[at..].first_chunk().unwrap())
 }
 
-impl Board {
+impl<const SINGLE: bool> Board<SINGLE> {
     pub fn new(fake: Rc<RefCell<Fake>>) -> (Self, Rc<RefCell<Extra>>) {
         // Those of PCI have in it that they were made up, and it is not so.
-        fake.borrow_mut().inside[4] |= 0b10;
+        if !SINGLE {
+            fake.borrow_mut().inside[4] |= 0b10;
+        }
+        fake.borrow_mut().radio.is_slot = true;
         let extra = Rc::new(RefCell::new(Extra::default()));
         let board = Self {
             fake,
@@ -111,7 +114,7 @@ impl Board {
                 let Some(answer) = fake.answers.pop_front() else {
                     return;
                 };
-                (answer, vec![0; 4])
+                answer
             } else {
                 let Some((_, packet)) = fake.arrivals.pop_front() else {
                     return;
@@ -169,8 +172,17 @@ impl Board {
                     fake.registers.insert(ring, 0);
                 }
             }
+            0x70C if SINGLE => {
+                assert_eq!((value, fake.register(0x74C)), (0x300, 0));
+                assert!(!fake.card.is_shared());
+                fake.start_single(None);
+            }
             0x718 => match value {
                 1 => fake.is_working = false,
+                3 if SINGLE => {
+                    assert!(fake.register(0x74C) == 0 && fake.card.is_shared());
+                    fake.start_single(None);
+                }
                 2 => {
                     assert_eq!(fake.register(0x74C), 0);
                     fake.start_program();
@@ -183,7 +195,7 @@ impl Board {
             },
             0x8_0000.. => {
                 let part = fake.register(0x74C);
-                assert_ne!(part, 0);
+                assert!(part != 0 || SINGLE);
                 let at = part + (register - 0x8_0000);
                 fake.memory.extend((at..).zip(value.to_le_bytes()));
             }
@@ -219,7 +231,7 @@ impl Board {
     }
 }
 
-impl Slot for Board {
+impl<const SINGLE: bool> Slot for Board<SINGLE> {
     fn read(&mut self, register: u32) -> u32 {
         self.look(register)
     }
@@ -249,7 +261,7 @@ impl Slot for Board {
     }
 }
 
-impl Clock for Board {
+impl<const SINGLE: bool> Clock for Board<SINGLE> {
     fn now(&self) -> u64 {
         self.fake.borrow().now()
     }
@@ -264,6 +276,14 @@ impl Clock for Board {
         for (note, how) in self.extra.borrow_mut().late.drain(..) {
             self.memory[note..note + 4].copy_from_slice(&how.to_le_bytes());
         }
+    }
+}
+
+impl Reach for Pci<Board<true>> {
+    const CARDS: &[Card] = &super::single::SINGLE_BY_PCI;
+
+    fn new(fake: Rc<RefCell<Fake>>) -> Self {
+        Pci::new(Board::new(fake).0)
     }
 }
 

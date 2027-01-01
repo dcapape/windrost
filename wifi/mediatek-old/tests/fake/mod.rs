@@ -3,6 +3,7 @@
 #![allow(dead_code)]
 
 pub mod board;
+pub mod single;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -51,7 +52,7 @@ impl Card {
     }
 
     pub fn has_five(&self) -> bool {
-        self.first & ONLY_TWO == 0
+        self.first & ONLY_TWO == 0 && self.who >> 16 != 0x7630
     }
 
     pub fn has_ac(&self) -> bool {
@@ -59,6 +60,9 @@ impl Card {
     }
 
     fn inside(&self) -> [u8; 512] {
+        if self.is_single() {
+            return self.inside_single();
+        }
         let mut inside = [0; 512];
         let mut half = |at: usize, value: u16| {
             inside[at..at + 2].copy_from_slice(&value.to_le_bytes());
@@ -126,6 +130,15 @@ pub fn program() -> Vec<u8> {
     file
 }
 
+/// One of the files of `linux-firmware`, if they are at hand.
+pub fn real(name: &str) -> Option<Vec<u8>> {
+    let folder = std::env::var("WIFI_FIRMWARE").ok()?;
+    let folder = std::path::Path::new(&folder);
+    let places = [folder.join(name), folder.join("mediatek").join(name)];
+    let found = places.iter().find_map(|place| std::fs::read(place).ok());
+    Some(found.unwrap_or_else(|| panic!("{name} is not there")))
+}
+
 /// Something that has gone out.
 #[derive(Clone, Debug)]
 pub struct Sent {
@@ -181,7 +194,11 @@ pub struct Fake {
     pub news: VecDeque<(u32, u32)>,
     /// What arrives, with the input through which it does.
     pub arrivals: VecDeque<(usize, Vec<u8>)>,
-    pub answers: VecDeque<u32>,
+    pub answers: VecDeque<(u32, Vec<u8>)>,
+    /// Which program it expects, in those with a single antenna.
+    pub program: Vec<u8>,
+    /// Only in them, too.
+    pub radio: single::Radio,
 }
 
 pub fn next(speed: u16) -> u16 {
@@ -221,6 +238,8 @@ impl Fake {
             news: VecDeque::new(),
             arrivals: VecDeque::new(),
             answers: VecDeque::new(),
+            program: program(),
+            radio: single::Radio::default(),
         }
     }
 
@@ -253,15 +272,21 @@ impl Fake {
             0 => self.card.who,
             0x1000 if self.is_powered => self.card.who,
             0x1000 => 0,
-            0x7BC => u32::from(!std::mem::replace(&mut self.is_taken, true)),
+            0x7BC if !self.card.is_single() => {
+                u32::from(!std::mem::replace(&mut self.is_taken, true))
+            }
             0x1718 => self.news.pop_front().map_or(0, |(value, _)| value),
             0x1798 => self.news.front().map_or(0, |&(_, more)| more),
+            _ if self.card.is_single() => self.read_single(at),
             _ => self.register(at),
         }
     }
 
     pub fn write(&mut self, at: u32, value: u32) {
         assert_eq!(at % 4, 0, "{at:#x}");
+        if self.card.is_single() {
+            return self.write_single(at, value);
+        }
         const PARTS: u32 = CONFIG | 0x148;
         let mut value = value;
         match at {
@@ -334,6 +359,10 @@ impl Fake {
     }
 
     pub fn order(&mut self, about: u32, data: &[u8]) {
+        if self.card.is_single() {
+            let said = self.order_single(about, data);
+            return self.answer(about, said);
+        }
         assert!(self.is_working, "nobody hears it");
         assert_eq!(about & 0xF800_0000, 1 << 30 | 2 << 27);
         assert_eq!(about & 0xFFFF, data.len() as u32);
@@ -365,10 +394,16 @@ impl Fake {
         }
         let turn = about >> 16 & 0xF;
         assert_eq!(turn == 0, [1, 20].contains(&number));
+        self.answer(about, vec![0; 4]);
+    }
+
+    fn answer(&mut self, about: u32, said: Vec<u8>) {
+        let turn = about >> 16 & 0xF;
         if turn != 0 && !self.is_mute {
             // Something that is no longer waited for comes before.
-            self.answers.push_back(((turn + 1) % 16) << 16);
-            self.answers.push_back(turn << 16);
+            self.answers
+                .push_back((((turn + 1) % 16) << 16, vec![0xEE; 8]));
+            self.answers.push_back((turn << 16, said));
         }
     }
 
@@ -404,6 +439,9 @@ impl Fake {
     /// How much what is heard there is amplified before.
     fn gain(&self) -> i8 {
         let &(is_five, center, _) = self.channels.last().unwrap();
+        if self.card.is_single() {
+            return Card::gain_single(center) - if is_five { -2 } else { 2 };
+        }
         match center {
             _ if self.card.second & HEARERS != 0 => 0,
             _ if !is_five => 4,
@@ -437,7 +475,11 @@ impl Fake {
         packet.extend((0xFF | (frame.len() as u32) << 16).to_le_bytes());
         packet.extend([0; 4]);
         let heard = signal.saturating_add(self.gain());
-        packet.extend([heard.saturating_sub(9) as u8, heard as u8, 0, 0]);
+        packet.extend(match self.card.is_single() {
+            // There is no other antenna, whatever it says of it.
+            true => [heard as u8, 0xF7, 0, 0],
+            false => [heard.saturating_sub(9) as u8, heard as u8, 0, 0],
+        });
         packet.extend([0; 16]);
         packet.extend(body);
         packet.resize(packet.len().next_multiple_of(4), 0);
@@ -450,6 +492,9 @@ impl Fake {
     pub fn send(&mut self, queue: usize, data: &[u8]) {
         assert_eq!(self.register(0x1004) & 1 << 2, 1 << 2, "it does not speak");
         let about: [u8; 20] = *data.first_chunk().unwrap();
+        if self.card.is_single() {
+            self.check_power();
+        }
         let size = usize::from(u16::from_le_bytes([about[6], about[7]]));
         let mut frame = data[20..].to_vec();
         let header = wifi_card::air::header(&frame).unwrap_or(size);
@@ -470,6 +515,7 @@ impl Fake {
         let speed = u16::from_le_bytes([about[2], about[3]]);
         let is_old = speed >> 13 < 2;
         let antennas = match self.card.version() {
+            _ if self.card.is_single() => 0,
             0x33.. => 0x13,
             0x22.. if is_old => 0x93,
             _ => 0,
@@ -514,9 +560,9 @@ impl Fake {
 pub struct Broken;
 
 /// The way by USB.
-pub struct Wire(pub Rc<RefCell<Fake>>);
+pub struct Wire<const SINGLE: bool = false>(pub Rc<RefCell<Fake>>);
 
-impl Clock for Wire {
+impl<const SINGLE: bool> Clock for Wire<SINGLE> {
     fn now(&self) -> u64 {
         self.0.borrow().time
     }
@@ -534,6 +580,7 @@ impl Clock for Wire {
 impl Fake {
     /// What has to be so for something to come in for its memory.
     fn can_load(&self) -> bool {
+        let port = self.register(CONFIG | 0x9018);
         let known = [
             (0x800, 1),
             (0x9A0, 0x40_0230),
@@ -542,11 +589,12 @@ impl Fake {
             (0xA6C, 3),
         ];
         known.iter().all(|&(at, value)| self.register(at) == value)
-            && self.register(CONFIG | 0x9018) == 0b11 << 22 | 0x20
+            && port == 0b11 << 22 | 0x20
+            && (!self.card.is_single() || self.can_load_single())
     }
 }
 
-impl Bus for Wire {
+impl<const SINGLE: bool> Bus for Wire<SINGLE> {
     type Error = Broken;
 
     fn control(&mut self, request: [u8; 8], data: &mut [u8]) -> Result<usize, Broken> {
@@ -565,6 +613,7 @@ impl Bus for Wire {
                     0x07 => fake.read(at),
                     0x47 => fake.read(CONFIG | at),
                     _ => {
+                        assert!(!fake.radio.is_only_there, "it is not there");
                         let four = fake.inside[at as usize..].first_chunk().unwrap();
                         u32::from_le_bytes(*four)
                     }
@@ -594,6 +643,7 @@ impl Bus for Wire {
             (0x40, 0x01) => match (at, data.len()) {
                 (0x01_0000, 0) => fake.memory.clear(),
                 (0x12_0000, 0) => fake.start_program(),
+                (0x12_0000, 64) => fake.start_single(Some(data)),
                 other => panic!("{other:?}"),
             },
             (0x20, 0x01) => {
@@ -646,7 +696,7 @@ impl Bus for Wire {
             return Ok(Some(packet));
         }
         let answer = fake.answers.pop_front();
-        Ok(answer.map(|answer| (1, [answer.to_le_bytes(), [0; 4]].concat())))
+        Ok(answer.map(|(about, said)| (1, [&about.to_le_bytes()[..], &said, &[0; 4]].concat())))
     }
 }
 
@@ -654,6 +704,14 @@ impl Bus for Wire {
 pub trait Reach: Link + Sized {
     const CARDS: &[Card];
     fn new(fake: Rc<RefCell<Fake>>) -> Self;
+}
+
+impl Reach for Usb<Wire<true>> {
+    const CARDS: &[Card] = &single::SINGLE_BY_USB;
+
+    fn new(fake: Rc<RefCell<Fake>>) -> Self {
+        Usb::new(Wire(fake))
+    }
 }
 
 impl Reach for Usb<Wire> {

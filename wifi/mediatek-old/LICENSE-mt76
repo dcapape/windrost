@@ -1,6 +1,7 @@
 The code of `src` is adapted from the `mt76` driver of Linux, `drivers/net/wireless/mediatek/mt76`:
-`usb.c`, `dma.c`, `dma.h`, `mt76.h`, the files that begin with `mt76x02` and those of the folder
-`mt76x2`. Nothing comes from the folder `mt76x0`, which has another license
+`usb.c`, `dma.c`, `dma.h`, `mt76.h`, the files that begin with `mt76x02`, those of the folder `mt76x2`
+and, of the folder `mt76x0`, only `pci.c`, `pci_mcu.c` and `usb_mcu.c`. Nothing comes from the others of
+that folder, which have another license
 (https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git, commit f69035c81d74), under this
 license:
 

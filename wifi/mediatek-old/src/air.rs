@@ -198,7 +198,8 @@ pub(crate) fn read(packet: &[u8], hears: &Hears) -> Option<Arrival> {
         frame.extend(body.get(header + skipped..length + skipped)?);
     }
     let heard = word(12)?.to_le_bytes();
-    let all = heard.into_iter().zip(hears.offsets);
+    let antennas = if hears.is_single { 1 } else { 2 };
+    let all = heard.into_iter().zip(hears.offsets).take(antennas);
     let all = all.filter(|&(heard, _)| heard != 0);
     let all = all.map(|(heard, more)| i32::from(heard as i8) + more - hears.gain);
     Some(Arrival {

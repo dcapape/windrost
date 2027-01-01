@@ -5,7 +5,7 @@ use crate::firmware::Program;
 use crate::fuse::Fuse;
 use crate::link::{CONFIG, Link, Way};
 use crate::mac::register;
-use crate::{Failure, Result, firmware};
+use crate::{Failure, Model, Result, firmware};
 use wifi::{Band, Channel};
 use wifi_card::wide::Place;
 
@@ -27,8 +27,14 @@ pub enum Step {
 }
 
 /// The others have another radio, and with the numbers of this one it could be damaged.
-fn is_known(chip: u16) -> bool {
-    matches!(chip, 0x7602 | 0x7612 | 0x7632 | 0x7662)
+fn model(chip: u16, way: Way) -> Option<Model> {
+    match (chip, way) {
+        (0x7602 | 0x7612 | 0x7632 | 0x7662, _) => Some(Model::Mt76x2),
+        (0x7610, _) => Some(Model::Mt76x0),
+        // By USB nobody says which program they need.
+        (0x7630 | 0x7650, Way::Pci) => Some(Model::Mt76x0),
+        _ => None,
+    }
 }
 
 impl<L: Link> Chip<L> {
@@ -49,15 +55,30 @@ impl<L: Link> Chip<L> {
             return Err(Failure::Silent);
         }
         let [chip, version] = [(value >> 16) as u16, value as u16];
-        if !is_known(chip) {
+        if model(chip, L::WAY).is_none() {
             return Err(Failure::Model(value));
         }
         (self.chip, self.version) = (chip, version);
         Ok(())
     }
 
+    /// Which family it is of, once it has been identified.
+    pub fn model(&self) -> Option<Model> {
+        model(self.chip, L::WAY)
+    }
+
+    /// The files that it needs, by their names in `linux-firmware`, once it has been identified.
+    pub fn names(&self) -> &'static [&'static str] {
+        match (self.chip, L::WAY) {
+            (0x7610, Way::Usb) => &firmware::USB_SINGLE,
+            (0x7610, Way::Pci) => &firmware::PCI_SINGLE,
+            _ if self.is_single() => &firmware::SHARED_SINGLE,
+            _ => &firmware::NAMES,
+        }
+    }
+
     /// Leaves it as when the computer is turned on, and with its program working. The files are the
-    /// ones of `NAMES`, in that order.
+    /// ones of `names`, in that order. Those that only need one do not look at the first.
     pub fn start(&mut self, patch: &[u8], program: &[u8]) -> Result<(), L::Error> {
         const TRIES: u32 = 3;
         let mut tries = 1;
@@ -77,6 +98,10 @@ impl<L: Link> Chip<L> {
         self.link.restart()?;
         self.step = Step::Identify;
         self.identify()?;
+        if self.is_single() {
+            self.start_single(program)?;
+            return self.begin();
+        }
         if L::WAY == Way::Pci {
             self.reset(false)?;
         }
@@ -136,10 +161,15 @@ impl<L: Link> Chip<L> {
                 self.save_bus()?;
             }
         }
+        self.begin()
+    }
+
+    /// From here on it can already hear.
+    fn begin(&mut self) -> Result<(), L::Error> {
         self.set_network(None)?;
         let first = [Band::Two, Band::Five]
             .into_iter()
-            .find(|&band| self.fuse.has(band));
+            .find(|&band| self.has(band));
         let channel = match first {
             Some(Band::Five) => Channel {
                 band: Band::Five,
@@ -175,14 +205,14 @@ impl<L: Link> Chip<L> {
         // Some have it written by who made the computer, somewhere else.
         self.mac = fuse.mac().ok_or(Failure::Nonsense)?;
         let card = fuse.card();
-        if L::WAY == Way::Pci && !is_known(card) {
+        if L::WAY == Way::Pci && model(card, L::WAY) != Some(Model::Mt76x2) {
             return Err(Failure::Model(card.into()));
         }
         self.fuse = fuse;
         Ok(())
     }
 
-    fn stop_dma(&mut self) -> Result<(), L::Error> {
+    pub(crate) fn stop_dma(&mut self) -> Result<(), L::Error> {
         const KEPT: u32 = 0b11 << 4 | 1 << 7 | 0xFF << 8;
         const WRITES_BACK: u32 = 1 << 6;
         self.link.change(register::DMA, !KEPT, WRITES_BACK)
@@ -302,6 +332,9 @@ impl<L: Link> Chip<L> {
 
     fn turn_off(&mut self) -> Result<(), L::Error> {
         const SIGNAL: u32 = 0x718;
+        if self.is_single() {
+            return self.turn_off_single();
+        }
         // If it did not get to work, there is nobody to tell it to.
         if self.step == Step::Ready {
             self.set_radio(false)?;

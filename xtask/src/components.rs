@@ -281,7 +281,7 @@ pub const SANDERLING_FILES: [&str; 9] = [
 /// lets it be distributed as it is.
 const FIRMWARE: &str = "https://gitlab.com/kernel-firmware/linux-firmware";
 const FIRMWARE_NAME: &str = "linux-firmware";
-const FIRMWARE_FILES: [&str; 154] = [
+const FIRMWARE_FILES: [&str; 157] = [
     "LICENSES/LICENCE.NXP",
     "LICENSES/LICENCE.broadcom-bcm43xx",
     "LICENSES/LICENCE.cypress",
@@ -386,6 +386,9 @@ const FIRMWARE_FILES: [&str; 154] = [
     "intel/iwlwifi/iwlwifi-ty-a0-gf-a0-72.ucode",
     "intel/iwlwifi/iwlwifi-ty-a0-gf-a0.pnvm",
     "mediatek/mt7601u.bin",
+    "mediatek/mt7610e.bin",
+    "mediatek/mt7610u.bin",
+    "mediatek/mt7650e.bin",
     "mediatek/mt7662.bin",
     "mediatek/mt7662_rom_patch.bin",
     "mediatek/mt7927/WIFI_MT6639_PATCH_MCU_2_1_hdr.bin",
