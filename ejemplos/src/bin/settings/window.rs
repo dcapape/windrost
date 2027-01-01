@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 
 pub type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 
-const PROGRAM: &str = r"C:\Windows\configuracion.exe";
+// That of `C:\Windows` opens this one and ends, so it could not be closed from here.
+const PROGRAM: &str = r"C:\Program Files\Gestor\configuracion\configuracion.exe";
 const CLASS: &str = "WindrostSettings";
 const CORNER: (i32, i32) = (34, 27);
 

@@ -224,9 +224,8 @@ const DESKTOP_BRANCH: &str = "mi-os";
 const DESKTOP_NAME: &str = "rustshell";
 const DESKTOP_FILES: [&str; 2] = ["rust-shell.exe", "LICENSE"];
 /// And the settings, which are ours but are also for Windows, and so have a repository of their own.
-/// They are built here too.
+/// They are built and published there.
 const SETTINGS: &str = "https://github.com/dcapape/windrost-settings";
-const SETTINGS_BRANCH: &str = "main";
 const SETTINGS_NAME: &str = "windrost-settings";
 const SETTINGS_FILES: [&str; 2] = ["windrost-settings.exe", "LICENSE"];
 /// And `bash` and `git`, from the code their authors publish on crates.io, with the changes of
@@ -840,14 +839,31 @@ pub fn desktop() -> Result<([PathBuf; 2], String)> {
     Ok((files, origin))
 }
 
-/// `windrost-settings.exe`, its license and where it comes from.
-pub fn settings() -> Result<([PathBuf; 2], String)> {
-    let (version, files) = built_here(SETTINGS_NAME, SETTINGS_FILES)?;
+/// The settings window.
+pub struct Settings {
+    /// As it is published, which is how the manager writes it down.
+    pub tag: String,
+    pub program: PathBuf,
+    pub license: PathBuf,
+    /// Where its code comes from, which the GPL requires stating.
+    pub origin: String,
+    pub digest: String,
+}
+
+pub fn settings() -> Result<Settings> {
+    let version = tool(SETTINGS_NAME)?.version;
+    let [program, license] = SETTINGS_FILES.map(|file| font_folder(SETTINGS_NAME).join(file));
     let origin = format!(
-        "Windrost Settings. It is free software, under the GPL, version 3 or later \
-         (LICENSE.txt).\r\nIts source code: {SETTINGS}/tree/{version}\r\n"
+        "Windrost Settings {version}. It is free software, under the GPL, version 3 or later \
+         (LICENSE.txt).\r\nIts source code: {SETTINGS}/tree/v{version}\r\n"
     );
-    Ok((files, origin))
+    Ok(Settings {
+        tag: format!("v{version}"),
+        program,
+        license,
+        origin,
+        digest: digest(SETTINGS_NAME)?,
+    })
 }
 
 /// `brush.exe`, which is the `bash` of windrost, its license and where it comes from.
@@ -1160,7 +1176,7 @@ fn font_folder(name: &str) -> PathBuf {
 }
 
 /// Those that carry the SHA-256 of their download, and the file it is in.
-const WITH_DIGEST: [&str; 3] = ["playforge", "sanderling", "arke"];
+const WITH_DIGEST: [&str; 4] = ["playforge", "sanderling", "arke", SETTINGS_NAME];
 const DIGEST: &str = "digest.txt";
 
 /// A font is there if it has all its files and they are of that version.
@@ -1343,8 +1359,8 @@ fn is_of_google(name: &str) -> bool {
         || name != "gelasio" && FONT_PACK.iter().any(|font| font.0 == name)
 }
 
-/// Latest version of a tool or a font. Google's fonts, the desktop,
-/// the settings and the icons, which publish no number, are the start of the latest change.
+/// Latest version of a tool or a font. Google's fonts, the desktop
+/// and the icons, which publish no number, are the start of the latest change.
 fn latest(name: &str) -> Result<String> {
     match name {
         "limine" => Ok(latest_release(LIMINE)?.trim_start_matches('v').into()),
@@ -1366,7 +1382,7 @@ fn latest(name: &str) -> Result<String> {
             latest_change(&format!("{GOOGLE_FONTS_SOURCES}/{name}"), "main/fonts/ttf")
         }
         DESKTOP_NAME => latest_change(DESKTOP, DESKTOP_BRANCH),
-        SETTINGS_NAME => latest_change(SETTINGS, SETTINGS_BRANCH),
+        SETTINGS_NAME => Ok(latest_release(SETTINGS)?.trim_start_matches('v').into()),
         BASH | GIT => {
             let current = tool(name)?.version;
             let next = newest(&published(name)?, official(&current), false);
@@ -1813,7 +1829,16 @@ fn download(name: &str, version: &str) -> Result<PathBuf> {
         }
         FIRMWARE_NAME => save_from_git(&folder, FIRMWARE, version, &FIRMWARE_FILES)?,
         DESKTOP_NAME => build_source(&folder, DESKTOP, version, DESKTOP_FILES)?,
-        SETTINGS_NAME => build_source(&folder, SETTINGS, version, SETTINGS_FILES)?,
+        SETTINGS_NAME => {
+            let tag = format!("v{version}");
+            for file in SETTINGS_FILES {
+                let path = folder.join(file);
+                save(&format!("{SETTINGS}/releases/download/{tag}/{file}"), &path)?;
+                check_published(&path, SETTINGS, &tag, file)?;
+            }
+            // The program itself is what is downloaded.
+            fs::write(folder.join(DIGEST), hash(&folder.join(SETTINGS_FILES[0]))?)?;
+        }
         BASH => build_changed(&folder, BASH, version, BASH_FILES)?,
         GIT => build_changed(&folder, GIT, version, GIT_FILES)?,
         ICONS_NAME => {
@@ -2042,6 +2067,21 @@ mod tests {
         let app = catalog::find(id).unwrap();
         let index = catalog::choose(&app, names.iter().copied())?;
         Some(names[index].into())
+    }
+
+    /// Of the settings, the program and not its checksum, with the name that it has in windrost.
+    #[test]
+    fn settings_are_an_app() {
+        let names = [
+            "LICENSE",
+            "windrost-settings.exe.sha256",
+            "windrost-settings.exe",
+        ];
+        let file = chosen("configuracion", &names);
+        assert_eq!(file.as_deref(), Some("windrost-settings.exe"));
+        let app = catalog::find("configuracion").unwrap();
+        assert_eq!(app.program, Ok("configuracion.exe"));
+        assert!(SETTINGS.ends_with(app.repository));
     }
 
     /// What `gestor` keeps of the list of Rustyard, with one app of each kind.

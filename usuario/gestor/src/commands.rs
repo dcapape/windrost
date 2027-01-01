@@ -31,8 +31,11 @@ fn belongs(target: &Target, app: &App) -> bool {
 }
 
 /// The shortcut of an app in the Start menu, which everyone sees: `sumatrapdf` is `SumatraPDF`, as
-/// its program.
+/// its program. That of the settings is always there, with its accent.
 fn start_link(app: &App) -> Option<String> {
+    if app.id == "configuracion" {
+        return None;
+    }
     let program = app.program.ok()?;
     let name = program.rsplit(['/', '\\']).next()?;
     let name = name.strip_suffix(".exe")?;
