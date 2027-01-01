@@ -872,6 +872,8 @@ const LOG_NAME: &str = "Log";
 const REMOVE: u32 = 1;
 const SET: u32 = 2;
 const INVALID_STATE: Status = Status(0xC000_011C);
+/// Instead of the operation.
+const WITHOUT_KEY: u32 = 0;
 const COMMIT_FAILURE: Status = Status(0xC000_011D);
 const STATE_CREATED: Status = Status(0x4000_0004);
 const COMMIT_NECESSARY: Status = Status(0x8000_0018);
@@ -957,6 +959,17 @@ impl<'a> Change<'a> {
             }
         }
     }
+}
+
+/// Whether any of them was added without a key.
+fn lacks_key(mut left: &[u8]) -> bool {
+    while let Some((change, rest)) = Change::read(left) {
+        if change.operation == WITHOUT_KEY {
+            return true;
+        }
+        left = rest;
+    }
+    false
 }
 
 /// Makes every noted change.
@@ -1067,7 +1080,7 @@ pub unsafe extern "system" fn RtlAbortRXact(context: *mut Changes) -> Status {
 /// The path of a key from the root, with something after it.
 unsafe fn path_from(root: u64, key: u64, rest: &[u16]) -> Result<Vec<u16>, Status> {
     const SEPARATOR: u16 = b'\\' as u16;
-    if key == 0 || key == u64::MAX {
+    if key == u64::MAX {
         return Ok(rest.to_vec());
     }
     let (root, key) = (key_name(root)?, key_name(key)?);
@@ -1105,9 +1118,13 @@ pub unsafe extern "system" fn RtlAddAttributeActionToRXact(
             return Status::INVALID_PARAMETER;
         }
         let rest = path.as_ref().map_or(&[][..], units);
-        let path = match path_from(context.root, key, rest) {
-            Ok(path) => path,
-            Err(status) => return status,
+        // Without a key nothing is said until it is applied, as in Windows.
+        let (operation, path) = match key {
+            0 => (WITHOUT_KEY, Vec::new()),
+            _ => match path_from(context.root, key, rest) {
+                Ok(path) => (operation, path),
+                Err(status) => return status,
+            },
         };
         let change = Change {
             operation,
@@ -1156,7 +1173,7 @@ pub unsafe extern "system" fn RtlAddActionToRXact(
     // SAFETY: the same requirements.
     unsafe {
         let none = ptr::null();
-        RtlAddAttributeActionToRXact(context, operation, path, 0, none, kind, data, size)
+        RtlAddAttributeActionToRXact(context, operation, path, u64::MAX, none, kind, data, size)
     }
 }
 
@@ -1170,6 +1187,9 @@ unsafe fn apply(context: *mut Changes, flush: bool) -> Status {
         }
         let size = (*log).used as usize - HEADER;
         let data = slice::from_raw_parts(log.cast::<u8>().add(HEADER), size);
+        if lacks_key(data) {
+            return Status::INVALID_HANDLE;
+        }
         let name = log_name();
         let name = string(&name);
         let status = NtSetValueKey(own, &name, 0, BINARY, data.as_ptr(), size as u32);

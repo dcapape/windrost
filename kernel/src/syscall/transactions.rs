@@ -2,10 +2,11 @@
 
 use super::*;
 use crate::transaction::{self, Handle};
-use comun::transaction::{New, action, operation};
+use comun::transaction::{Claim, New, action, operation};
 
 /// Of the changes and of the texts.
 const MOST: usize = 4 << 20;
+const MOST_CLAIMS: usize = 1 << 17;
 const QUERY: u32 = 1;
 const SET: u32 = 2;
 /// Of a transaction.
@@ -77,7 +78,13 @@ impl Call<'_> {
             }
             operation::ADD_CHANGES => {
                 let data = self.data_of(2)?;
-                object(SET)?.add_changes(data, self.arg(4)? as u32 as usize)?;
+                let counts = self.arg(4)?;
+                let claims = self.claims(self.arg(5)?, (counts >> 32) as usize)?;
+                object(SET)?.add_changes(data, counts as u32 as usize, claims)?;
+            }
+            operation::CLAIM => {
+                let claims = self.claims(self.arg(2)?, self.arg(3)? as usize)?;
+                transaction::claim(&claims)?;
             }
             operation::OBSERVE => {
                 let observer = object(ENLIST)?.observer()?;
@@ -99,6 +106,13 @@ impl Call<'_> {
         match size > MOST {
             true => Err(Status::INVALID_PARAMETER),
             false => self.read_many(at, size),
+        }
+    }
+
+    fn claims(&self, at: u64, count: usize) -> Result<Vec<Claim>> {
+        match count > MOST_CLAIMS {
+            true => Err(Status::INVALID_PARAMETER),
+            false => self.read_many(at, count),
         }
     }
 

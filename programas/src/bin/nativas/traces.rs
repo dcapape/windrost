@@ -72,8 +72,9 @@ struct Session {
     thread: u64,
     file_at: u32,
     name_at: u32,
-    file: [u16; 60],
+    /// `StartTraceW` always puts it first.
     name: [u16; 60],
+    file: [u16; 60],
 }
 
 impl Session {

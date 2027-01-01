@@ -946,6 +946,10 @@ fn update(id: u32, new: &Settings, file_name: String) -> Result {
         if new.enable_flags & !comun::trace::source::ALL != 0 {
             return Err(Status::NOT_SUPPORTED);
         }
+        // It is open, even if it is by the session itself.
+        if !file_name.is_empty() && is_same(&file_name, &session.file_name) {
+            return Err(Status::SHARING_VIOLATION);
+        }
         if session.output.is_some() || new.mode & mode::REAL_TIME != 0 {
             let changed = mode::REAL_TIME;
             session.settings.mode = session.settings.mode & !changed | new.mode & changed;
@@ -959,7 +963,7 @@ fn update(id: u32, new: &Settings, file_name: String) -> Result {
             session.settings.flush_timer = new.flush_timer;
         }
         session.set_next_flush();
-        !file_name.is_empty() && !is_same(&file_name, &session.file_name)
+        !file_name.is_empty()
     };
     if new.enable_flags != 0 {
         system::change(id, new.enable_flags)?;
@@ -1174,8 +1178,9 @@ pub fn enable(
         let is_old = new.is_classic != 0 && all.providers_of(new.provider).iter().any(is_classic);
         let session = all.sessions.get_mut(&id);
         let session = session.ok_or(Status::WMI_INSTANCE_NOT_FOUND)?;
+        // The events of programs are not for it.
         if session.is_system {
-            return Err(Status::INVALID_PARAMETER);
+            return Err(Status::ACCESS_DENIED);
         }
         let index = session
             .wanted

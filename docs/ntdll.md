@@ -278,9 +278,12 @@ Windows:
 A session called `NT Kernel Logger`, or another one with `EVENT_TRACE_SYSTEM_LOGGER_MODE` (eight in all),
 receives what `EnableFlags` asks for: processes, threads, images, thread switches and those that become
 ready, system calls, the disk, files, page faults, `VirtualAlloc`, the network, ALPC messages and the
-samples of the clock. The events are those of the MOF classes that Microsoft documents
-(`comun/src/mof.rs`), and nativas checks the size of each one. None has been compared with those of a
-real Windows, whose latest versions add newer ones that are not documented. What is different:
+samples of the clock. The events have the versions and the contents of those of Windows 11
+(`comun/src/mof.rs`), with which the ones that nativas checks have been compared. Paths are those of the
+device (`\Device\HarddiskVolume1\…`), and as in Windows some events do not say who causes them: system
+calls, the network, the end of what the disk does and the processes that there already were. The samples
+need `SeSystemProfilePrivilege`; they are the only ones not compared, because the virtual machine with
+Windows had none to give. What is different:
 
 - These flags give `ERROR_NOT_SUPPORTED`: `DPC`, `INTERRUPT`, `DRIVER`, `SPLIT_IO`, `VAMAP`, `JOB`,
   `DBGPRINT`, `PROCESS_COUNTERS`, `MEMORY_HARD_FAULTS` and `REGISTRY`. The registry is kept by a program,
@@ -294,8 +297,12 @@ real Windows, whose latest versions add newer ones that are not documented. What
 - The clock samples 100 times a second, not 1000.
 - `TcpIp` says that something has been received when the program reads it, and `ALPC` gives only what is
   sent and received.
+- The switches of threads are those of version 2. Windows 11 uses the fifth one, which it does not declare.
+- Windows also tells other kinds of event, such as the path of what is deleted or renamed
+  (`FileIo_PathOperation`), the changes of the name of a thread and the rest of the configuration of the
+  machine.
 - In the threads, where the stack of the kernel is stays at 0, and so does the speed of the processor in
-  `SystemConfig_CPU`. The only configuration that is told is that one.
+  `SystemConfig_CPU`. The only configuration that is told is that one. Their names are empty.
 - If there are more events than fit in 1 MB for each processor in 20 ms, or than the disk can write, they
   are lost and counted in `EventsLost`.
 
@@ -309,9 +316,10 @@ at once when it is committed. What is different from Windows:
   is left to recover after turning the computer off.
 - The disk does not take part. With a transaction in the thread (`RtlSetCurrentTransaction`), files can
   only be opened to read them: anything else is not supported.
-- In the registry, nothing is locked. If someone from outside changes the same thing, it is known when
-  the transaction is committed, which is then rolled back with `STATUS_TRANSACTION_ALREADY_ABORTED`.
-  On Windows, nobody from outside can create a key that a transaction has already created.
+- In the registry, as in Windows, whoever changes from outside what a transaction has touched rolls it
+  back, and nobody else can create a key that a transaction has already created
+  (`STATUS_OBJECT_NAME_NOT_FOUND`). Of two transactions, only the first one can change a key: the other
+  gets `STATUS_TRANSACTIONAL_CONFLICT`.
 - Transactions are not sent to other computers: `NtPropagationComplete` and `NtPropagationFailed` say
   that nobody has asked for it.
 - `NtGetNotificationResourceManager` cannot be asynchronous. A completion port does work.

@@ -18,6 +18,7 @@ const ALL: u32 = 0x1F_003F;
 const PENDING: u32 = 0x103;
 const TIMEOUT: u32 = 0x102;
 const NOT_ACTIVE: u32 = 0xC019_0003;
+const CONFLICT: u32 = 0xC019_0001;
 const ALREADY_ABORTED: u32 = 0xC019_0015;
 const ALREADY_COMMITTED: u32 = 0xC019_0016;
 const NOT_REQUESTED: u32 = 0xC019_0014;
@@ -29,6 +30,7 @@ const COMMIT: u32 = 4;
 const ROLLBACK: u32 = 8;
 const SINGLE: u32 = 0x200;
 
+const OPEN: u32 = 1;
 const COMMITTED: u32 = 2;
 const ABORTED: u32 = 3;
 
@@ -568,19 +570,52 @@ pub fn registry() {
     let deal = new();
     let own = place.open("", deal, false).unwrap_or(0);
     check!(set(own, "antes", 7), 0);
+    check!(basic(deal).1, OPEN);
     check!(set(base, "otro", 33), 0);
+    check!(basic(deal).1, ABORTED);
     check!(number!(NtCommitTransaction, deal, 1), ALREADY_ABORTED);
     check!(basic(deal).1, ABORTED);
     check!((get(base, "antes"), get(base, "otro")), (Ok(2), Ok(33)));
     [own, deal].map(close);
 
-    // Or puts another one with the same name. In Windows it is the other one that cannot.
+    // Nobody else can create one that is already created, with or without another transaction. Another
+    // one beside it can be.
+    let (deal, other) = (new(), new());
+    let own = place.open(r"\repetida", deal, true).unwrap_or(0);
+    check!(set(own, "valor", 1), 0);
+    for outside in [0, other] {
+        check!(place.open(r"\repetida", outside, true), Err(NOT_FOUND));
+        check!(
+            place.open(r"\REPETIDA\dentro", outside, true),
+            Err(NOT_FOUND)
+        );
+    }
+    let beside = place.open(r"\otra", 0, true).unwrap_or(0);
+    check!((basic(deal).1, basic(other).1), (OPEN, OPEN));
+    check!(number!(NtCommitTransaction, deal, 1), 0);
+    [own, deal, other].map(close);
+    let own = place.open(r"\repetida", 0, false).unwrap_or(0);
+    check!(get(own, "valor"), Ok(1));
+    [own, beside].map(delete);
+
+    // Of two, only the first one can change something.
+    let (deal, other) = (new(), new());
+    let own = place.open("", deal, false).unwrap_or(0);
+    let second = place.open("", other, false).unwrap_or(0);
+    check!(
+        (set(own, "antes", 77), set(second, "otro", 1)),
+        (0, CONFLICT)
+    );
+    check!(number!(NtRollbackTransaction, deal, 1), 0);
+    check!(set(second, "otro", 33), 0);
+    check!(number!(NtCommitTransaction, other, 1), 0);
+    [own, second, deal, other].map(close);
+
+    // If the one that created it does not go on, its name is free.
     let deal = new();
     let own = place.open(r"\repetida", deal, true).unwrap_or(0);
-    let other = place.open(r"\repetida", 0, true).unwrap_or(0);
-    check!(number!(NtCommitTransaction, deal, 1), ALREADY_ABORTED);
     [own, deal].map(close);
-    delete(other);
+    delete(place.open(r"\repetida", 0, true).unwrap_or(0));
 
     // With someone else who has to agree, and without waiting.
     let (mut root, mut manager) = (0_u64, 0_u64);
@@ -590,8 +625,10 @@ pub fn registry() {
         0
     );
     let to = at(&mut manager);
+    let mut id = [7_u32; 4];
+    let id = at(&mut id);
     check!(
-        number!(NtCreateResourceManager, to, 0x1F_007F, root, 0, 0, 1, 0),
+        number!(NtCreateResourceManager, to, 0x1F_007F, root, id, 0, 1, 0),
         0
     );
     let deal = new();
@@ -601,7 +638,9 @@ pub fn registry() {
     check!(number!(NtCommitTransaction, deal, 0), PENDING);
     check!(next(manager), (10, PREPARE));
     check!(get(base, "antes"), Ok(2));
-    check!(number!(NtPrepareComplete, a, 0), 0);
+    // In Windows the registry may still be preparing its own part.
+    let status = number!(NtPrepareComplete, a, 0);
+    check!(status == 0 || status == PENDING, true);
     check!(next(manager), (10, COMMIT));
     check!(get(base, "antes"), Ok(44));
     check!(number!(NtCommitComplete, a, 0), 0);

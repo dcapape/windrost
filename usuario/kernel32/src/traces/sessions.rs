@@ -199,7 +199,7 @@ unsafe fn start(handle: *mut u64, name: u64, target: *mut Properties, is_wide: b
     }
     let name = unsafe { text_at(name, is_wide) };
     if CIRCULAR.encode_utf16().eq(name.iter().copied()) {
-        return error::NOT_SUPPORTED;
+        return error::ALREADY_EXISTS;
     }
     let file = match new.file_at {
         0 => Vec::new(),

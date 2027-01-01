@@ -15,6 +15,7 @@ use crate::process;
 use crate::sync::SpinLock;
 use comun::mof::class;
 use comun::nt::{Peb, ProcessParameters, SYSTEM_PROCESS};
+use comun::privilege;
 use comun::trace::source;
 use core::net::{IpAddr, SocketAddr};
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -154,6 +155,16 @@ impl Data {
     }
 }
 
+/// A path as the kernel sees it: `\Device\HarddiskVolume1\…`.
+fn device_path(path: &str) -> String {
+    let path = path.strip_prefix(r"\??\").unwrap_or(path);
+    if path.as_bytes().get(1) != Some(&b':') && !path.starts_with(r"\\") {
+        return path.into();
+    }
+    let (device, rest) = fs::device(path);
+    device + rest
+}
+
 pub fn is_on(any: u32) -> bool {
     WANTED.load(Relaxed) & any != 0
 }
@@ -164,6 +175,10 @@ fn note(source: u32, session: u32, (class, version, kind): (Guid, u8, u8), who: 
     let size = (size_of::<Noted>() + data.len()).next_multiple_of(8);
     // If it changes processor before the lock is held, it is only noted in another one.
     let mut ring = RINGS[processor::index()].lock();
+    // The last session has ended in the meantime: it is not lost for the next one.
+    if ring.data.capacity() == 0 {
+        return;
+    }
     if ring.data.len() + size > ring.data.capacity() {
         ring.lost += 1;
         return;
@@ -195,23 +210,30 @@ fn emit(source: u32, event: (Guid, u8, u8), data: &Data) {
 impl Session {
     /// Those of a session, without what is not one.
     fn sources(&self) -> u32 {
-        match self.is_closing {
+        match self.is_closing || !self.is_system {
             true => 0,
             false => self.settings.enable_flags & !source::NO_CONFIG,
         }
     }
 }
 
-/// Whether it is one of those that receive what the kernel does. An error if it cannot be so.
+/// Whether it is one of those that receive what the kernel does. An error if it cannot be so. In
+/// the rest, what they ask of it does not count.
 pub fn check(settings: &Settings, name: &str) -> Result<bool> {
     let has_name = is_same(name, comun::trace::KERNEL_LOGGER);
     let has_guid = settings.guid == comun::trace::SYSTEM_CONTROL;
     let is_system = has_name || settings.mode & mode::SYSTEM_LOGGER != 0;
-    if has_guid && !has_name || !is_system && settings.enable_flags != 0 {
+    if has_guid && !has_name {
         return Err(Status::INVALID_PARAMETER);
     }
+    if !is_system {
+        return Ok(false);
+    }
+    if settings.enable_flags & source::PROFILE != 0 {
+        security::need(privilege::SYSTEM_PROFILE)?;
+    }
     match settings.enable_flags & !source::ALL {
-        0 => Ok(is_system),
+        0 => Ok(true),
         _ => Err(Status::NOT_SUPPORTED),
     }
 }
@@ -416,9 +438,12 @@ fn note_all(id: u32, flags: u32, kind: u8) {
             .number(Status::PENDING.0)
             .long(0)
             .number(0)
+            .number(0)
             .short_text("System")
+            .text("")
+            .text("")
             .text("");
-        let event = (class::PROCESS, 3, kind);
+        let event = (class::PROCESS, 4, kind);
         note(source::PROCESS, id, event, Who::default(), &system.0);
     }
     if flags & source::THREAD != 0 {
@@ -429,7 +454,11 @@ fn note_all(id: u32, flags: u32, kind: u8) {
             let priority = one.base_priority as u8;
             let data = thread_data(one.id.process, one.id.thread, [0; 2], 0, 0, priority);
             let event = (class::THREAD, 3, kind);
-            note(source::THREAD, id, event, Who::default(), &data.0);
+            let who = Who {
+                process: one.id.process as u32,
+                thread: one.id.thread as u32,
+            };
+            note(source::THREAD, id, event, who, &data.0);
         }
     }
     for process in process::all() {
@@ -441,12 +470,17 @@ fn note_all(id: u32, flags: u32, kind: u8) {
             thread: 0,
         };
         if flags & source::PROCESS != 0 {
-            let event = (class::PROCESS, 3, kind);
-            note(source::PROCESS, id, event, who, &process_data(&process).0);
+            let event = (class::PROCESS, 4, kind);
+            let data = process_data(&process);
+            note(source::PROCESS, id, event, Who::default(), &data.0);
         }
         if flags & source::THREAD != 0 {
             for thread in scheduler::threads_of(&process) {
                 let event = (class::THREAD, 3, kind);
+                let who = Who {
+                    thread: thread.id as u32,
+                    ..who
+                };
                 note(source::THREAD, id, event, who, &data_of(&thread).0);
             }
         }
@@ -454,8 +488,8 @@ fn note_all(id: u32, flags: u32, kind: u8) {
             let images = process.space.lock().images();
             for (base, image) in images {
                 let data = image_data(process.id, base, &image);
-                let event = (class::IMAGE, 2, kind);
-                note(source::IMAGE_LOAD, id, event, who, &data.0);
+                let event = (class::IMAGE, 3, kind);
+                note(source::IMAGE_LOAD, id, event, scheduler::who(), &data.0);
             }
         }
         collect();
@@ -463,7 +497,7 @@ fn note_all(id: u32, flags: u32, kind: u8) {
     if flags & source::DISK_FILE_IO != 0 && kind == kind::AFTER {
         const RUNDOWN: u8 = 36;
         for (file, path) in crate::fs::open_files() {
-            let data = Data::default().long(file).text(&path);
+            let data = Data::default().long(file).text(&device_path(&path));
             let event = (class::FILE_IO, 2, RUNDOWN);
             note(source::DISK_FILE_IO, id, event, Who::default(), &data.0);
         }
@@ -474,6 +508,7 @@ fn note_all(id: u32, flags: u32, kind: u8) {
 fn note_machine(id: u32) {
     const CPU: u8 = 10;
     const GRANULARITY: u32 = 64 << 10;
+    const HIGHEST_USER_ADDRESS: u64 = 0x7FFF_FFFE_FFFF;
     let (_, total) = frames::stats();
     let data = Data::default()
         // How fast it goes is not known.
@@ -483,9 +518,18 @@ fn note_machine(id: u32) {
         .number(PAGE_SIZE as u32)
         .number(GRANULARITY)
         .fixed_text(comun::COMPUTER, 256)
-        .fixed_text("", 132)
-        .long(0);
-    note(0, id, (class::CONFIG, 2, CPU), Who::default(), &data.0);
+        .fixed_text("", 134)
+        .long(0)
+        .long(HIGHEST_USER_ADDRESS)
+        // `PROCESSOR_ARCHITECTURE_AMD64`.
+        .short(9)
+        // The same as `GetSystemInfo`.
+        .short(6)
+        .short(0)
+        .byte(1)
+        .byte(1)
+        .number(0);
+    note(0, id, (class::CONFIG, 3, CPU), scheduler::who(), &data.0);
 }
 
 // --- Processes, threads and programs ---
@@ -526,6 +570,8 @@ fn process_data(process: &Process) -> Data {
         .number(comun::nt::SESSION)
         .number(status.0)
         .long(process.root)
+        // Neither protected nor of 32 bits.
+        .number(0)
         // `TOKEN_USER`, which only counts for not being zero, and then the identifier.
         .long(1)
         .long(0);
@@ -536,6 +582,9 @@ fn process_data(process: &Process) -> Data {
     };
     data.short_text(&process.name)
         .text(line.as_deref().unwrap_or(""))
+        // The package and the application that it belongs to.
+        .text("")
+        .text("")
 }
 
 fn thread_data(
@@ -564,6 +613,8 @@ fn thread_data(
         .byte(USUAL_PAGE_PRIORITY)
         .byte(USUAL_IO_PRIORITY)
         .byte(0)
+        // Its name, which the program keeps.
+        .text("")
 }
 
 fn data_of(thread: &UserThread) -> Data {
@@ -595,13 +646,14 @@ fn image_data(process: u64, base: u64, image: &Image) -> Data {
         .number(process as u32)
         .number(number(start + 24 + 64).unwrap_or(0))
         .number(number(start + 8).unwrap_or(0))
+        // `SE_SIGNING_LEVEL_UNCHECKED`, of no type.
         .number(0)
         .long(image.wanted_base())
         .number(0)
         .number(0)
         .number(0)
         .number(0)
-        .text(&path)
+        .text(&device_path(&path))
 }
 
 /// One starts, or ends.
@@ -620,7 +672,7 @@ pub fn process(process: &Process, kind: u8) {
     if is_on(source::PROCESS) {
         emit(
             source::PROCESS,
-            (class::PROCESS, 3, kind),
+            (class::PROCESS, 4, kind),
             &process_data(process),
         );
     }
@@ -635,7 +687,7 @@ pub fn thread(thread: &UserThread, kind: u8) {
 pub fn image(process: u64, base: u64, image: &Image, kind: u8) {
     if is_on(source::IMAGE_LOAD) {
         let data = image_data(process, base, image);
-        emit(source::IMAGE_LOAD, (class::IMAGE, 2, kind), &data);
+        emit(source::IMAGE_LOAD, (class::IMAGE, 3, kind), &data);
     }
 }
 
@@ -669,7 +721,13 @@ pub fn switched(old: &Turned, new: &Turned) {
         old.processor as u8,
     ]);
     data[16..20].copy_from_slice(&(new.waited as u32).to_le_bytes());
-    note(source::SWITCH, 0, (class::THREAD, 2, 36), new.who, &data);
+    note(
+        source::SWITCH,
+        0,
+        (class::THREAD, 2, 36),
+        Who::default(),
+        &data,
+    );
 }
 
 /// It could continue. It is told by whoever is running now.
@@ -694,15 +752,18 @@ pub fn sample(frame: &TrapFrame) {
 
 // --- Calls and memory ---
 
-/// `place` is where the program called from, which is in the function of `ntdll`.
+/// `place` is where the program called from, which is in the function of `ntdll`. As in Windows, it
+/// is not said who calls: that is known from the switches.
 pub fn call_starts(place: u64) {
     let data = Data::default().long(place);
-    emit(source::SYSTEM_CALL, (class::PERF_INFO, 2, 51), &data);
+    let event = (class::PERF_INFO, 2, 51);
+    note(source::SYSTEM_CALL, 0, event, Who::default(), &data.0);
 }
 
 pub fn call_ends(status: Status) {
     let data = Data::default().number(status.0);
-    emit(source::SYSTEM_CALL, (class::PERF_INFO, 2, 52), &data);
+    let event = (class::PERF_INFO, 2, 52);
+    note(source::SYSTEM_CALL, 0, event, Who::default(), &data.0);
 }
 
 /// `kind` is one of those of `PageFault_TypeGroup1`.
@@ -738,7 +799,7 @@ pub fn disk_starts(request: u64, is_write: bool) {
             .long(request)
             .number(scheduler::who().thread);
         let kind = 12 + u8::from(is_write);
-        emit(source::DISK_IO_INIT, (class::DISK_IO, 2, kind), &data);
+        emit(source::DISK_IO_INIT, (class::DISK_IO, 3, kind), &data);
     }
 }
 
@@ -756,8 +817,13 @@ pub fn disk_ends(request: u64, is_write: bool, place: u64, size: usize, spent: i
             .long(spent as u64)
             .number(scheduler::who().thread);
         let kind = 10 + u8::from(is_write);
-        emit(source::DISK_IO, (class::DISK_IO, 2, kind), &data);
+        disk_done((class::DISK_IO, 3, kind), &data);
     }
+}
+
+/// Nobody does it: the disk tells it. Which thread had asked for it goes inside.
+fn disk_done(event: (Guid, u8, u8), data: &Data) {
+    note(source::DISK_IO, 0, event, Who::default(), &data.0);
 }
 
 pub fn disk_flush_starts(request: u64) {
@@ -765,7 +831,7 @@ pub fn disk_flush_starts(request: u64) {
         let data = Data::default()
             .long(request)
             .number(scheduler::who().thread);
-        emit(source::DISK_IO_INIT, (class::DISK_IO, 2, 15), &data);
+        emit(source::DISK_IO_INIT, (class::DISK_IO, 3, 15), &data);
     }
 }
 
@@ -777,7 +843,7 @@ pub fn disk_flushed(request: u64, spent: i64) {
             .long(spent as u64)
             .long(request)
             .number(scheduler::who().thread);
-        emit(source::DISK_IO, (class::DISK_IO, 2, 14), &data);
+        disk_done((class::DISK_IO, 3, 14), &data);
     }
 }
 
@@ -793,22 +859,23 @@ pub fn file_opened(path: &str, options: &fs::OpenOptions, opened: &Result<(OpenF
         Ok((file, information)) => (file.number(), Status::SUCCESS, *information),
         Err(error) => (0, *error, 0),
     };
-    let path = path.strip_prefix(r"\??\").unwrap_or(path);
+    let path = &device_path(path);
     let request = new_request();
     if is_on(source::FILE_IO_INIT) {
         let options = Data::default()
             .long(request)
-            .long(scheduler::who().thread.into())
             .long(file)
+            .number(scheduler::who().thread)
             .number(options.options & 0xFF_FFFF | options.disposition << 24)
             .number(options.attributes)
             .number(options.share)
             .text(path);
-        emit(source::FILE_IO_INIT, (class::FILE_IO, 2, 64), &options);
+        emit(source::FILE_IO_INIT, (class::FILE_IO, 3, 64), &options);
     }
     if is_on(source::DISK_FILE_IO) && file != 0 {
         let data = Data::default().long(file).text(path);
-        emit(source::DISK_FILE_IO, (class::FILE_IO, 2, 32), &data);
+        let event = (class::FILE_IO, 2, 32);
+        note(source::DISK_FILE_IO, 0, event, Who::default(), &data.0);
     }
     file_done(request, information, status);
 }
@@ -825,45 +892,47 @@ pub fn file_closed(file: u64) {
 
 /// `FileIo_SimpleOp`.
 pub fn file_simple(request: u64, file: u64, kind: u8) {
-    let data = file_start(request, file);
-    emit(source::FILE_IO_INIT, (class::FILE_IO, 2, kind), &data);
+    let data = file_start(request, file).number(scheduler::who().thread);
+    emit(source::FILE_IO_INIT, (class::FILE_IO, 3, kind), &data);
 }
 
 fn file_start(request: u64, file: u64) -> Data {
-    Data::default()
-        .long(request)
-        .long(scheduler::who().thread.into())
-        .long(file)
-        .long(file)
+    Data::default().long(request).long(file).long(file)
 }
 
 pub fn file_moved(request: u64, file: u64, offset: u64, size: u32, is_write: bool) {
     let data = Data::default()
         .long(offset)
         .long(request)
-        .long(scheduler::who().thread.into())
         .long(file)
         .long(file)
+        .number(scheduler::who().thread)
         .number(size)
+        .number(0)
+        // Windows has something more, which its class does not declare.
         .number(0);
     let kind = 67 + u8::from(is_write);
-    emit(source::FILE_IO_INIT, (class::FILE_IO, 2, kind), &data);
+    emit(source::FILE_IO_INIT, (class::FILE_IO, 3, kind), &data);
 }
 
 /// `FileIo_Info`.
 pub fn file_asked(request: u64, file: u64, information: u32, kind: u8) {
-    let data = file_start(request, file).long(0).number(information);
-    emit(source::FILE_IO_INIT, (class::FILE_IO, 2, kind), &data);
+    let data = file_start(request, file)
+        .long(0)
+        .number(scheduler::who().thread)
+        .number(information);
+    emit(source::FILE_IO_INIT, (class::FILE_IO, 3, kind), &data);
 }
 
 /// `FileIo_DirEnum`.
 pub fn file_listed(request: u64, file: u64, size: u32, information: u32, pattern: &str) {
     let data = file_start(request, file)
+        .number(scheduler::who().thread)
         .number(size)
         .number(information)
         .number(0)
         .text(pattern);
-    emit(source::FILE_IO_INIT, (class::FILE_IO, 2, 72), &data);
+    emit(source::FILE_IO_INIT, (class::FILE_IO, 3, 72), &data);
 }
 
 pub fn file_done(request: u64, information: u64, status: Status) {
@@ -872,7 +941,7 @@ pub fn file_done(request: u64, information: u64, status: Status) {
             .long(request)
             .long(information)
             .number(status.0);
-        emit(source::FILE_IO, (class::FILE_IO, 2, 76), &data);
+        emit(source::FILE_IO, (class::FILE_IO, 3, 76), &data);
     }
 }
 
@@ -919,18 +988,20 @@ pub fn network(line: &Line, is_udp: bool, kind: u8, size: usize, sequence: u32) 
         }
         _ => data,
     };
-    let data = data.number(sequence).long(line.id);
+    let data = data.number(sequence).number(line.id as u32);
     let kind = match line.peer {
         SocketAddr::V4(_) => kind,
         SocketAddr::V6(_) => kind + 16,
     };
     let class = if is_udp { class::UDP_IP } else { class::TCP_IP };
-    // The network has a thread of its own: it is said whose it is.
-    let who = Who {
-        process: owner,
-        ..scheduler::who()
-    };
-    note(source::NETWORK, 0, (class, 2, kind), who, &data.0);
+    // The network has a thread of its own. Whose it is goes inside.
+    note(
+        source::NETWORK,
+        0,
+        (class, 2, kind),
+        Who::default(),
+        &data.0,
+    );
 }
 
 // --- Messages between processes ---

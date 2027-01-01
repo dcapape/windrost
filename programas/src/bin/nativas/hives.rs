@@ -236,8 +236,12 @@ fn files() {
     close(loaded);
     let (_, list) = open(r"\Registry\Machine\SYSTEM\CurrentControlSet\Control\hivelist");
     let noted = get(list, r"\REGISTRY\MACHINE\Colmena de prueba");
-    let device = "\\Device\\HarddiskVolume1\\Pruebas\\colmena.dat\0";
-    check!(noted, Some((SZ, text(device))));
+    // The number of the volume depends on the disk.
+    let is_it = (1..10).any(|volume| {
+        let device = format!("\\Device\\HarddiskVolume{volume}\\Pruebas\\colmena.dat\0");
+        noted == Some((SZ, text(&device)))
+    });
+    check!(is_it, true);
     // The one that contains it has to be there.
     let (mut new, inside) = (0_u64, format!(r"{hung}\Nueva\Más"));
     let place = name(&inside).at_leaked();
@@ -470,15 +474,16 @@ fn together() {
     check!(number!(RtlInitializeRXact, root, 0, result), 0x4000_0004);
     let empty = name("").string_leaked();
     let mut wanted = 9_u32;
-    check!(number!(RtlApplyRXact, context), 0xC000_011C);
-    let add = |context, operation: u32, path: &str, value: &str, data| {
+    // Without a key: from the root.
+    let root_itself = u64::MAX;
+    let add = |context, operation: u32, key: u64, path: &str, value: &str, data| {
         let (path, value) = (name(path).string_leaked(), name(value).string_leaked());
         number!(
             RtlAddAttributeActionToRXact,
             context,
             operation,
             path,
-            0,
+            key,
             value,
             DWORD,
             data,
@@ -489,10 +494,17 @@ fn together() {
     check!(number!(RtlStartRXact, context), 0xC000_011C);
     close(create(&format!(r"{FOLDER}\Juntos")));
     check!(
-        add(context, 2, r"Juntos\Dentro", "Valor", at(&mut wanted)),
+        add(
+            context,
+            2,
+            root_itself,
+            r"Juntos\Dentro",
+            "Valor",
+            at(&mut wanted)
+        ),
         0
     );
-    check!(add(context, 1, "Tabla", "", 0), 0);
+    check!(add(context, 1, root_itself, "Tabla", "", 0), 0);
     check!(open(&format!(r"{FOLDER}\Juntos\Dentro")).0, MISSING);
     check!(number!(RtlApplyRXact, context), 0);
     let (status, key) = open(&format!(r"{FOLDER}\Juntos\Dentro"));
@@ -501,6 +513,12 @@ fn together() {
         (0, Some((DWORD, vec![9, 0, 0, 0])))
     );
     check!(open(&format!(r"{FOLDER}\Tabla")).0, MISSING);
+    check!(number!(RtlStartRXact, context), 0);
+    // A handle of zero is not noticed until the end, and the list stays.
+    check!(add(context, 2, 0, "Juntos", "Valor", at(&mut wanted)), 0);
+    check!(number!(RtlApplyRXact, context), 0xC000_0008);
+    check!(number!(RtlStartRXact, context), 0xC000_011C);
+    check!(number!(RtlAbortRXact, context), 0);
     check!(number!(RtlStartRXact, context), 0);
     let data = at(&mut wanted);
     let status = number!(RtlAddActionToRXact, context, 2, empty, DWORD, data, 4);

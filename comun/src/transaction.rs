@@ -52,12 +52,82 @@ pub mod operation {
     pub const SET_PORT: u32 = 8;
     /// (type, *identifiers, how many fit, *how many there are): the ones of an object, or all.
     pub const LIST: u32 = 9;
-    /// (*changes, bytes, how many there must be already)
+    /// (*changes, bytes, how many there must be already and how many claims in the high half,
+    /// *`Claim`)
     pub const ADD_CHANGES: u32 = 10;
     /// (which, *bytes, bytes, *needed)
     pub const READ_CHANGES: u32 = 11;
     /// (*handle): another one that does not keep it from ending when the rest are closed.
     pub const OBSERVE: u32 = 12;
+    /// Without an object: (*`Claim`, how many): what is going to be written without a transaction.
+    /// It fails if a transaction has reserved it, and rolls back those that had touched the same.
+    pub const CLAIM: u32 = 13;
+}
+
+/// A key of the registry that a transaction has touched, or that someone is going to touch.
+#[repr(C)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Claim {
+    pub key: u64,
+    /// One of `claim`.
+    pub kind: u64,
+    /// That of the new one, in a number.
+    pub name: u64,
+}
+
+pub mod claim {
+    /// Another one is created inside.
+    pub const NEW: u64 = 0;
+    /// Its values, or who can use it.
+    pub const CONTENT: u64 = 1;
+    /// It is deleted.
+    pub const WHOLE: u64 = 2;
+}
+
+impl Claim {
+    /// All those of a key, when they are in order.
+    pub fn of_key(key: u64) -> core::ops::RangeInclusive<Self> {
+        let [first, last] = [0, u64::MAX].map(|end| Self {
+            key,
+            kind: end,
+            name: end,
+        });
+        first..=last
+    }
+
+    /// Whether both create the same key: only the first one can.
+    pub fn is_same_new(&self, other: &Self) -> bool {
+        self.kind == claim::NEW && self == other
+    }
+
+    /// Whether what one does changes what the other had found.
+    pub fn disturbs(&self, other: &Self) -> bool {
+        let is_any = |kind: u64| self.kind == kind || other.kind == kind;
+        let are_contents = self.kind == claim::CONTENT && other.kind == claim::CONTENT;
+        self.key == other.key && (is_any(claim::WHOLE) || are_contents)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn claims() {
+        let one = |kind, key, name| Claim { kind, key, name };
+        let (new, content, whole) = (claim::NEW, claim::CONTENT, claim::WHOLE);
+        assert!(one(new, 1, 5).is_same_new(&one(new, 1, 5)));
+        assert!(!one(new, 1, 5).is_same_new(&one(new, 1, 6)));
+        assert!(!one(content, 1, 0).is_same_new(&one(content, 1, 0)));
+        assert!(one(content, 1, 0).disturbs(&one(content, 1, 0)));
+        assert!(!one(content, 1, 0).disturbs(&one(content, 2, 0)));
+        // A new key inside does not change the values of the one that has it.
+        assert!(!one(new, 1, 5).disturbs(&one(content, 1, 0)));
+        assert!(!one(new, 1, 5).disturbs(&one(new, 1, 6)));
+        for other in [one(new, 1, 5), one(content, 1, 0), one(whole, 1, 0)] {
+            assert!(one(whole, 1, 0).disturbs(&other) && other.disturbs(&one(whole, 1, 0)));
+        }
+    }
 }
 
 /// What can be read and changed whole.
