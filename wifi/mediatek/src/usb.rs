@@ -11,6 +11,8 @@ mod register {
     pub use super::common::*;
 
     pub const RESET: u32 = 0x7000_2600;
+    pub const NEWER_RESET: u32 = 0x7002_8600;
+    pub const NEWER_RESET_STATE: u32 = 0x184C_1604;
     pub const ENDPOINTS: u32 = 0x7401_1890;
 
     pub const DOWNLOAD: u32 = 0x7400_0008;
@@ -64,8 +66,9 @@ pub trait Bus: Clock {
 /// Whether an adapter with that maker and product is one of these. They do not say it in any other
 /// way: their class is that of each manufacturer.
 pub fn is_one(vendor: u16, product: u16) -> bool {
-    const ALL: [(u16, u16); 5] = [
+    const ALL: [(u16, u16); 10] = [
         (0x0E8D, 0x7961),
+        (0x0E8D, 0x7902),
         // Comfast CF-952AX.
         (0x3574, 0x6211),
         // Netgear A8000 and A7500.
@@ -73,6 +76,12 @@ pub fn is_one(vendor: u16, product: u16) -> bool {
         (0x0846, 0x9065),
         // TP-Link TXE50UH.
         (0x35BC, 0x0107),
+        (0x0E8D, 0x7925),
+        // The MT7927.
+        (0x0E8D, 0x6639),
+        // Netgear A8500 and A9000.
+        (0x0846, 0x9050),
+        (0x0846, 0x9072),
     ];
     ALL.contains(&(vendor, product))
 }
@@ -88,11 +97,21 @@ fn wrap(parts: &[&[u8]]) -> Vec<u8> {
     whole
 }
 
-pub struct Usb<B>(B);
+pub struct Usb<B> {
+    bus: B,
+    /// It is one of the newer ones, which are reset in another way.
+    is_newer: bool,
+    /// Everything goes out through the same output, except for the orders.
+    is_single: bool,
+}
 
 impl<B: Bus> Usb<B> {
     pub fn new(bus: B) -> Self {
-        Self(bus)
+        Self {
+            bus,
+            is_newer: false,
+            is_single: false,
+        }
     }
 
     /// Some are not answered the first time.
@@ -100,7 +119,7 @@ impl<B: Bus> Usb<B> {
         const TRIES: u32 = 10;
         let mut tries = 1;
         loop {
-            match self.0.control(request, data) {
+            match self.bus.control(request, data) {
                 Ok(size) => return Ok(size),
                 Err(_) if tries < TRIES => tries += 1,
                 Err(error) => return Err(error.into()),
@@ -144,9 +163,7 @@ impl<B: Bus> Usb<B> {
     fn reset(&mut self) -> Result<(), B::Error> {
         const THROWS_AWAY: u32 = 1 << 19;
         const IS_BUSY: u32 = 0b11 << 30;
-        const WHOLE: u32 = 1 << 0;
         const IS_DONE: u32 = 1 << 22;
-        const PATIENCE: u64 = 1000;
         self.change(register::USB, 0, THROWS_AWAY)?;
         match self.until(register::USB, IS_BUSY, 0, SOON) {
             // It is reset all the same.
@@ -154,26 +171,43 @@ impl<B: Bus> Usb<B> {
             Err(error) => return Err(error),
         }
         self.keep_endpoints()?;
-        let value = self.peek(register::RESET)?;
-        self.poke(register::RESET, value | WHOLE)?;
-        self.sleep(1);
-        let value = self.peek(register::RESET)?;
-        self.poke(register::RESET, value & !WHOLE)?;
-        self.poke(register::RESET_CHOICE, 0)?;
+        if self.is_newer {
+            /// What it says when it has finished, whole.
+            const IS_STARTED: u32 = 0x1D1E;
+            self.reset_with(register::NEWER_RESET, 20)?;
+            self.wait_for_reset(register::NEWER_RESET_STATE, !0, IS_STARTED)?;
+        } else {
+            self.reset_with(register::RESET, 1)?;
+            self.poke(register::RESET_CHOICE, 0)?;
+            self.wait_for_reset(register::RESET_STATE, IS_DONE, IS_DONE)?;
+        }
+        // What it had to say belongs to before.
+        while self.receive()?.is_some() {}
+        Ok(())
+    }
+
+    fn reset_with(&mut self, register: u32, milliseconds: u64) -> Result<(), B::Error> {
+        const WHOLE: u32 = 1 << 0;
+        let value = self.peek(register)?;
+        self.poke(register, value | WHOLE)?;
+        self.sleep(milliseconds);
+        let value = self.peek(register)?;
+        self.poke(register, value & !WHOLE)
+    }
+
+    fn wait_for_reset(&mut self, register: u32, mask: u32, value: u32) -> Result<(), B::Error> {
+        const PATIENCE: u64 = 1000;
         let start = self.now();
         loop {
             let waited = self.now().saturating_sub(start);
-            if self.peek(register::RESET_STATE)? & IS_DONE != 0 {
-                break;
+            if self.peek(register)? & mask == value {
+                return Ok(());
             }
             if waited >= PATIENCE {
                 return Err(Failure::Silent);
             }
             self.sleep(20);
         }
-        // What it had to say belongs to before.
-        while self.receive()?.is_some() {}
-        Ok(())
     }
 
     /// The endpoints are not reset with the rest.
@@ -264,7 +298,16 @@ impl<B: Bus> Link for Usb<B> {
     }
 
     fn model(&mut self) -> Result<u32, B::Error> {
-        Ok(self.read(register::MODEL)? & 0xFFFF)
+        let model = match self.read(register::MODEL)? & 0xFFFF {
+            // How the maker calls it.
+            0x6639 => 0x7927,
+            // Nobody has seen one of these outside a computer, and it is not known how it would go.
+            0x7928 => return Err(Failure::Model(0x7928)),
+            model => model,
+        };
+        self.is_newer = [0x7925, 0x7927].contains(&model);
+        self.is_single = model == 0x7927;
+        Ok(model)
     }
 
     fn open(&mut self, is_again: bool) -> Result<(), B::Error> {
@@ -287,11 +330,11 @@ impl<B: Bus> Link for Usb<B> {
     }
 
     fn order(&mut self, message: &[u8]) -> Result<(), B::Error> {
-        Ok(self.0.send(output::ORDERS, &wrap(&[message]))?)
+        Ok(self.bus.send(output::ORDERS, &wrap(&[message]))?)
     }
 
     fn load(&mut self, piece: &[u8]) -> Result<(), B::Error> {
-        Ok(self.0.send(output::DATA, &wrap(&[piece]))?)
+        Ok(self.bus.send(output::DATA, &wrap(&[piece]))?)
     }
 
     fn send(&mut self, before: &Before, frame: &[u8]) -> Result<(), B::Error> {
@@ -302,32 +345,32 @@ impl<B: Bus> Link for Usb<B> {
         words[0] |= (BEFORE + frame.len()) as u32 | IS_WHOLE;
         words[KIND] = before.kind;
         let message = wrap(&[words.map(u32::to_le_bytes).as_flattened(), frame]);
-        let output = match before.is_data {
+        let output = match before.is_data || self.is_single {
             true => output::DATA,
             false => output::MANAGEMENT,
         };
         // No frame is so long: it would be a mistake of whoever writes it.
         if message.len() <= LONGEST {
-            self.0.send(output, &message)?;
+            self.bus.send(output, &message)?;
         }
         Ok(())
     }
 
     fn receive(&mut self) -> Result<Option<Vec<u8>>, B::Error> {
-        Ok(self.0.receive()?)
+        Ok(self.bus.receive()?)
     }
 }
 
 impl<B: Bus> Clock for Usb<B> {
     fn now(&self) -> u64 {
-        self.0.now()
+        self.bus.now()
     }
 
     fn rest(&mut self, waited: u64) {
-        self.0.rest(waited);
+        self.bus.rest(waited);
     }
 
     fn sleep(&mut self, milliseconds: u64) {
-        self.0.sleep(milliseconds);
+        self.bus.sleep(milliseconds);
     }
 }

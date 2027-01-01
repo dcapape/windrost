@@ -3,7 +3,8 @@
 use crate::air::{self, Kind};
 use crate::link::Link;
 use crate::message::{News, Order, Told, Waited};
-use crate::records::{self, Peer};
+use crate::newer::{self, Family, Known};
+use crate::records::{self, Peer, Row};
 use crate::start::Step;
 use crate::{Failure, Result};
 use alloc::vec::Vec;
@@ -13,7 +14,9 @@ use wifi::station::{Action, Key, KeyKind, Network, rates};
 use wifi::wire::Report;
 use wifi::{Band, Mac};
 use wifi_card::air::channels;
+use wifi_card::group::Order as Group;
 use wifi_card::network::{Body, Faster};
+use wifi_card::wide::{Own, Place, Used};
 use wifi_card::{Due, State};
 
 pub struct Chip<L> {
@@ -28,12 +31,20 @@ pub struct Chip<L> {
     pub(crate) antennas: u8,
     pub(crate) has_correction: bool,
     pub(crate) has_five: bool,
+    /// It is spoken to in the way of the newer ones, and what is known of those.
+    pub(crate) is_newer: bool,
+    pub(crate) family: Family,
+    pub(crate) known: Known,
     state: State,
-    is_fallen: bool,
+    pub(crate) is_fallen: bool,
     /// The number of the last search.
     search_turn: u8,
     /// The last key of the data for everyone.
     group: Option<(u8, [u8; 16])>,
+    /// Where it has been told to be.
+    pub(crate) place: Option<Place>,
+    /// It sleeps when there is nothing to do.
+    saves: bool,
 }
 
 impl<L: Link> Chip<L> {
@@ -48,10 +59,15 @@ impl<L: Link> Chip<L> {
             antennas: 1,
             has_correction: false,
             has_five: false,
-            state: State::default(),
+            is_newer: false,
+            family: Family::First,
+            known: Known::default(),
+            state: State::with_groups(),
             is_fallen: false,
             search_turn: 0,
             group: None,
+            place: None,
+            saves: false,
         }
     }
 
@@ -64,17 +80,19 @@ impl<L: Link> Chip<L> {
         self.refusals
     }
 
-    /// The elements that say what it can do, in each band. It knows more than what is said: 6 GHz and
-    /// more width are not used yet.
+    /// The elements that say what it can do, in each band. It knows more than what is said: 6 GHz,
+    /// 802.11ax and 160 MHz are not used yet.
     pub fn abilities(&self) -> Vec<(Band, Vec<u8>)> {
-        let own = self.faster().element();
         let bands = [Some(Band::Two), self.has_five.then_some(Band::Five)];
         let bands = bands.into_iter().flatten();
-        bands.map(|band| (band, own.clone())).collect()
+        bands
+            .map(|band| (band, self.own(band).elements()))
+            .collect()
     }
 
-    fn faster(&self) -> Faster {
-        Faster::own(self.antennas, self.has_correction)
+    fn own(&self, band: Band) -> Own {
+        let faster = Faster::own(self.antennas, self.has_correction);
+        Own::new(band, faster, self.has_correction, true)
     }
 
     /// What it was doing no longer matters: it is going to start again. Whoever was waiting for it has
@@ -83,7 +101,8 @@ impl<L: Link> Chip<L> {
         self.waited = None;
         self.is_fallen = false;
         self.state.forget();
-        self.group = None;
+        (self.group, self.place, self.saves) = (None, None, false);
+        self.known = Known::default();
     }
 
     /// Reads the next thing that has arrived. False if there is nothing.
@@ -93,13 +112,18 @@ impl<L: Link> Chip<L> {
         };
         match air::kind_of(&packet) {
             Kind::Frame => {
-                if let Some(received) = air::read(&packet, self.antennas) {
+                let read = if self.is_newer {
+                    newer::read
+                } else {
+                    air::read
+                };
+                if let Some(received) = read(&packet, self.antennas) {
                     let now = self.link.now();
                     self.state.hear(received, now);
                 }
             }
             Kind::Told => {
-                if let Some(told) = Told::read(&packet) {
+                if let Some(told) = Told::read(&packet, self.is_newer) {
                     self.listen(&told);
                 }
             }
@@ -112,6 +136,10 @@ impl<L: Link> Chip<L> {
         match told.news() {
             Some(News::Scanned) => self.finish_search(),
             Some(News::Fallen) => self.is_fallen = true,
+            Some(News::Stays { number, most }) => {
+                let now = self.link.now();
+                self.known.stay.begin(number, most, now);
+            }
             Some(News::Other) => {}
             None => {
                 if let Some(waited) = &mut self.waited {
@@ -139,6 +167,9 @@ impl<L: Link> Chip<L> {
         if self.is_fallen {
             return Err(Failure::Fallen);
         }
+        if self.known.stay.is_over(self.link.now()) {
+            self.stop_staying()?;
+        }
         match self.state.due(self.link.now()) {
             Some(Due::StopSearch) => self.stop_search()?,
             Some(Due::Leave) => {
@@ -147,7 +178,50 @@ impl<L: Link> Chip<L> {
             }
             None => {}
         }
+        while let Some(order) = self.state.next_order() {
+            self.arrange(order)?;
+        }
         Ok(self.state.take())
+    }
+
+    /// What the network says of the frames that go in a row. The chip has to know it before anything
+    /// else goes out.
+    fn arrange(&mut self, order: Group) -> Result<(), L::Error> {
+        let Some(network) = self.state.joined().map(|one| one.network.mac) else {
+            return Ok(());
+        };
+        let row = match order {
+            Group::Begin(begin) => Row::receive(begin.priority, begin.first, begin.size),
+            Group::End(priority) => Row::receive(priority, 0, 0),
+            Group::Accept {
+                priority,
+                first,
+                size,
+            } => Row::send(priority, first, size),
+            Group::Refuse(priority) => Row::send(priority, 0, 0),
+        };
+        let records = match self.is_newer {
+            true => Vec::from([newer::row(&row)]),
+            false => row.records(network).into(),
+        };
+        for record in records {
+            self.ask(Order::STATION, &record)?;
+        }
+        match order {
+            Group::Begin(begin) => {
+                if let Some((frame, is_protected)) = self.state.begin(&begin, self.mac) {
+                    self.send_now(&frame, is_protected)?;
+                }
+            }
+            Group::End(_) => {}
+            Group::Accept { .. } | Group::Refuse(_) => {
+                let is_in_a_row = matches!(order, Group::Accept { .. });
+                for (frame, is_protected) in self.state.go_on(is_in_a_row) {
+                    self.send_now(&frame, is_protected)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn perform(&mut self, action: &Action) -> Result<(), L::Error> {
@@ -179,6 +253,11 @@ impl<L: Link> Chip<L> {
             return Ok(());
         }
         self.search_turn = (self.search_turn + 1) & 0x7F;
+        if self.is_newer {
+            // It may finish before it is known that it has begun.
+            self.state.search(self.link.now());
+            return self.search_newer(self.search_turn, name);
+        }
         let has_name = !name.is_empty() && name.len() <= 32;
         const ASKS: u8 = 1;
         const TIMES: u8 = 2;
@@ -208,7 +287,7 @@ impl<L: Link> Chip<L> {
         // It is only in 2.4 GHz where it speaks first.
         let mut pieces = Vec::new();
         element::write_rates(&mut pieces, rates(Band::Two));
-        pieces.extend(self.faster().element());
+        pieces.extend(self.own(Band::Two).elements());
         body = body.half(pieces.len() as u16).bytes(&pieces);
         body = body.zeros(PIECES - pieces.len());
         body = list(body.bytes(&[more.len() as u8, 0]).zeros(2), more);
@@ -221,7 +300,10 @@ impl<L: Link> Chip<L> {
 
     fn stop_search(&mut self) -> Result<(), L::Error> {
         if self.state.is_searching() {
-            self.tell(Order::CANCEL_SCAN, &[self.search_turn, 0, 0, 0])?;
+            match self.is_newer {
+                true => self.stop_search_newer(self.search_turn)?,
+                false => _ = self.tell(Order::CANCEL_SCAN, &[self.search_turn, 0, 0, 0])?,
+            }
             self.finish_search();
         }
         Ok(())
@@ -230,15 +312,23 @@ impl<L: Link> Chip<L> {
     fn join(&mut self, network: &Network) -> Result<(), L::Error> {
         self.stop_search()?;
         self.leave()?;
-        self.go_to(network)?;
+        let used = self.own(network.channel.band);
+        let used = used.shared(network.channel, [&[], &network.elements]);
+        if !self.is_newer {
+            self.go_to(network, used.place)?;
+        }
+        self.place = Some(used.place);
         self.state.join(network, self.link.now());
-        self.clear_counts(air::NETWORK.into())?;
         let peer = Peer {
             network,
             number: None,
             has_priorities: false,
-            faster: None,
+            used: Used::little(network.channel),
         };
+        if self.is_newer {
+            return self.join_newer(&peer);
+        }
+        self.clear_counts(air::NETWORK.into())?;
         self.ask(Order::STATION, &peer.record())?;
         Ok(())
     }
@@ -254,19 +344,51 @@ impl<L: Link> Chip<L> {
         };
         let known = [elements, &network.elements];
         // Without priorities there is none of this either.
-        let own = self.faster();
-        let faster = known.iter().find_map(|one| own.shared(one));
+        let used = match has_priorities {
+            true => self
+                .own(network.channel.band)
+                .shared(network.channel, known),
+            false => Used::little(network.channel),
+        };
+        if self.place != Some(used.place) {
+            if !self.is_newer {
+                self.go_to(network, used.place)?;
+            }
+            self.place = Some(used.place);
+        }
         let peer = Peer {
             network,
             number: Some(number),
             has_priorities,
-            faster: faster.filter(|_| has_priorities),
+            used,
         };
         let has_said = |one: &&&[u8]| element::find(one, piece::VENDOR).is_some();
         let said = known.iter().find(has_said).copied().unwrap_or(&[]);
+        // If it has keys, they still have to be agreed on, and that is better done awake.
+        self.saves = network.kind == wifi::security::Kind::Open;
+        if self.is_newer {
+            self.enter_newer(&peer, said, self.saves)?;
+        } else {
+            self.tell_all(&peer, said)?;
+        }
+        self.state.stay_in(used.place);
+        if used.faster.is_some() {
+            self.state.send_groups();
+        }
+        Ok(())
+    }
+
+    /// Tells it of the network where it is now, and of who is in it.
+    fn tell_all(&mut self, peer: &Peer, said: &[u8]) -> Result<(), L::Error> {
+        let Peer {
+            network,
+            has_priorities,
+            used,
+            ..
+        } = *peer;
         let records = [
             records::own_network(network, has_priorities, true),
-            records::own_channel(network, self.antennas),
+            records::own_channel(used.place, self.antennas),
         ];
         let (peer, everyone) = (peer.record(), records::everyone(network.mac));
         let priorities = records::priorities(said, has_priorities);
@@ -277,24 +399,58 @@ impl<L: Link> Chip<L> {
         self.ask(Order::STATION, &peer)?;
         self.tell(Order::PRIORITIES, &priorities)?;
         self.ask(Order::STATION, &everyone)?;
-        self.ask(Order::NETWORK, &records::awake())?;
+        self.ask(Order::NETWORK, &records::power(self.saves))?;
         Ok(())
     }
 
     fn install(&mut self, key: &Key) -> Result<(), L::Error> {
-        let Some(record) = records::key(key, self.group) else {
+        let network = match self.state.joined() {
+            Some(joined) if self.is_newer => Some(joined.network.clone()),
+            None if self.is_newer => return Ok(()),
+            _ => None,
+        };
+        let record = match &network {
+            Some(network) => newer::key(key, network.mac, self.group),
+            None => records::key(key, self.group),
+        };
+        let Some(record) = record else {
             return Ok(());
         };
+        if let Some(network) = &network {
+            self.protect(network)?;
+        }
         self.ask(Order::STATION, &record)?;
         // That of the orders only goes with one of AES.
         if key.kind == KeyKind::Group && key.signing.is_none() {
             self.group = Some((key.number, key.key));
         }
         self.state.install(key);
+        // That of everyone is the last one that is agreed on.
+        if key.kind == KeyKind::Group && !self.saves {
+            self.stop_staying()?;
+            self.ask(Order::NETWORK, &records::power(true))?;
+            self.saves = true;
+        }
         Ok(())
     }
 
     fn send(&mut self, frame: &[u8], is_protected: bool) -> Result<(), L::Error> {
+        let now = self.link.now();
+        let (is_kept, asks) = self.state.hold(frame, is_protected, self.mac, now);
+        if let Some((frame, is_protected)) = asks {
+            self.send_now(&frame, is_protected)?;
+        }
+        match is_kept {
+            true => Ok(()),
+            false => self.send_now(frame, is_protected),
+        }
+    }
+
+    fn send_now(&mut self, frame: &[u8], is_protected: bool) -> Result<(), L::Error> {
+        // Before it is in, it has to be there each time that it speaks.
+        if self.is_newer && self.state.joined().is_some_and(|one| !one.is_in) {
+            self.stay()?;
+        }
         let Some(joined) = self.state.joined() else {
             return Ok(());
         };
@@ -303,7 +459,11 @@ impl<L: Link> Chip<L> {
             *flags |= flag::PROTECTED;
         }
         let band = joined.network.channel.band;
-        let Some(before) = air::write(&frame, band, self.antennas, is_protected) else {
+        let before = match self.is_newer {
+            true => newer::write(&frame, band, is_protected, self.family),
+            false => air::write(&frame, band, self.antennas, is_protected),
+        };
+        let Some(before) = before else {
             return Ok(());
         };
         self.link.send(&before, &frame)
@@ -313,7 +473,10 @@ impl<L: Link> Chip<L> {
         let Some(joined) = self.state.leave() else {
             return Ok(());
         };
-        self.group = None;
+        (self.group, self.place, self.saves) = (None, None, false);
+        if self.is_newer {
+            return self.leave_newer(&joined);
+        }
         self.ask(Order::STATION, &records::forget(joined.network.mac))?;
         self.clear_counts(air::NETWORK.into())?;
         if joined.is_in {

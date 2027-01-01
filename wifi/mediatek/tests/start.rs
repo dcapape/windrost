@@ -12,8 +12,9 @@ use wifi_mediatek::{Chip, Failure};
 #[test]
 fn known_ones() {
     assert!(is_one(0x0E8D, 0x7961) && is_one(0x0846, 0x9060));
-    // It has another firmware.
-    assert!(!is_one(0x0E8D, 0x7902));
+    assert!(is_one(0x0E8D, 0x7902));
+    // Only its Bluetooth goes through USB.
+    assert!(!is_one(0x0E8D, 0x7922));
 }
 
 #[test]
@@ -149,8 +150,8 @@ fn what_cannot_be() {
         Chip::new(Usb::new(Wire(Rc::new(RefCell::new(fake))))).start(patch, code)
     };
     let ((patch, _), (code, _)) = (patch(), code());
-    let set = |fake: &mut Fake| _ = fake.registers.insert(0x7001_0200, 0x7902);
-    assert_eq!(start(&set, &patch, &code), Err(Failure::Model(0x7902)));
+    let set = |fake: &mut Fake| _ = fake.registers.insert(0x7001_0200, 0x7928);
+    assert_eq!(start(&set, &patch, &code), Err(Failure::Model(0x7928)));
     let set = |fake: &mut Fake| fake.stalls = 100;
     assert_eq!(start(&set, &patch, &code), Err(Failure::Bus(Stall)));
     let set = |fake: &mut Fake| fake.fails_to_start = 100;

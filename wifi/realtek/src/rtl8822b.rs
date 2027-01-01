@@ -1,10 +1,11 @@
 //! What the radio of the RTL8822B has of its own. It has two, which can be used at once.
 
-use crate::Result;
 use crate::chip::Chip;
 use crate::link::Link;
-use crate::radio::{RADIOS, inside};
+use crate::radio::{RADIOS, inside, middle, piece};
+use crate::{Model, Result};
 use wifi::{Band, Channel};
+use wifi_card::wide::{Place, Width};
 
 /// The amplifiers of a board: outside the chip, inside it, or inside with another switch.
 #[derive(Clone, Copy, PartialEq)]
@@ -79,13 +80,13 @@ impl<L: Link> Chip<L> {
             self.write_radio(0, at, !0, value)?;
         }
 
-        const FIRST: Channel = Channel {
+        let first = Channel {
             band: Band::Two,
             number: 1,
         };
         self.shake_gain()?;
-        self.set_thresholds(FIRST)?;
-        self.connect_amplifiers(FIRST)
+        self.set_thresholds(Place::narrow(first))?;
+        self.connect_amplifiers(first)
     }
 
     /// Moves the gain and puts it back, so that the radios take note of the rest.
@@ -122,16 +123,21 @@ impl<L: Link> Chip<L> {
 
     /// From how much up it is that somebody speaks, and from how much down, that they no longer do.
     pub(crate) fn set_silence(&mut self, [up, down]: [u8; 2]) -> Result<(), L::Error> {
+        if self.model == Model::Rtl8822c {
+            const ZERO: u32 = 0x80;
+            self.link.put(0x84C, 0xFF << 16, ZERO + u32::from(up))?;
+            return self.link.put(0x84C, 0xFF << 24, ZERO + u32::from(down));
+        }
         self.link.put(0x8A4, 0xFF, up.into())?;
         self.link.put(0x8A4, 0xFF00, down.into())
     }
 
-    pub(crate) fn go_with_two(&mut self, channel: Channel) -> Result<(), L::Error> {
-        let is_two = channel.band == Band::Two;
-        self.tune_both_bases(channel)?;
-        self.set_mac_channel(is_two)?;
+    pub(crate) fn go_with_two(&mut self, place: Place) -> Result<(), L::Error> {
+        let channel = middle(place);
+        self.tune_both_bases(place)?;
+        self.set_mac_channel(place)?;
 
-        let number = self.tuned(channel)?;
+        let number = self.tuned(place)?;
         let mixer = mixer(channel);
         self.write_radio(0, inside::MIXER, 0b111 << 15, mixer)?;
         // This one is in two parts of the band.
@@ -141,16 +147,22 @@ impl<L: Link> Chip<L> {
         }
         self.wake_crystal()?;
 
-        // The filters of 20 MHz.
-        self.link.put(0x948, 0b11 << 28, 2)?;
-        self.link.put(0x94C, 0b11 << 28, 2)?;
-        self.put_twice(0xC20, 1 << 31, 1)?;
+        // The filters of its width.
+        let (first, second, is_narrow) = match place.width {
+            Width::Twenty => (2, 2, 1),
+            Width::Forty => (1, 0, 0),
+            Width::Eighty => (2, 1, 0),
+        };
+        self.link.put(0x948, 0b11 << 28, first)?;
+        self.link.put(0x94C, 0b11 << 28, second)?;
+        self.put_twice(0xC20, 1 << 31, is_narrow)?;
         self.shake_gain()?;
-        self.set_thresholds(channel)?;
+        self.set_thresholds(place)?;
         self.connect_amplifiers(channel)
     }
 
-    fn tune_both_bases(&mut self, channel: Channel) -> Result<(), L::Error> {
+    fn tune_both_bases(&mut self, place: Place) -> Result<(), L::Error> {
+        let channel = middle(place);
         let is_two = channel.band == Band::Two;
         self.link.put(0x808, 1 << 28, is_two.into())?;
         self.link.put(0x454, 1 << 7, (!is_two).into())?;
@@ -164,8 +176,21 @@ impl<L: Link> Chip<L> {
             self.link.put(0xA28, 0xFFFF, 0x1525)?;
         }
         self.link.put(0xCBC, 0x300, if is_two { 2 } else { 1 })?;
-        self.link.change(0x8AC, !0xFFCF_FC00, 0)?;
-        self.link.put(0x8C4, 1 << 30, 1)
+        let (kept, set) = match place.width {
+            Width::Twenty => (0xFFCF_FC00, 0),
+            Width::Forty => (0xFF3F_F300, 1),
+            Width::Eighty => (0xFCEF_CF00, 2),
+        };
+        if place.width == Width::Forty {
+            self.link.put(0xA00, 1 << 4, (piece(place) == 1).into())?;
+        }
+        self.link.change(0x8AC, !kept, set | piece(place) << 2)?;
+        self.link.put(0x8C4, 1 << 30, 1)?;
+        if place.width == Width::Eighty && matches!(self.fuse.board, 2 | 3) {
+            self.link.put(0x840, 0xF000, 6)?;
+            self.link.put(0x8C8, 1 << 10, 1)?;
+        }
+        Ok(())
     }
 
     fn amplifiers(&self, is_two: bool) -> Amplifiers {
@@ -177,7 +202,7 @@ impl<L: Link> Chip<L> {
     }
 
     /// From what level up it takes something for a frame.
-    fn set_thresholds(&mut self, channel: Channel) -> Result<(), L::Error> {
+    fn set_thresholds(&mut self, place: Place) -> Result<(), L::Error> {
         const B: u8 = 1;
         const REGISTERS: [u16; 3] = [0x82C, 0x830, 0x838];
         // With one radio in 2.4 GHz, with two, and the same in 5.
@@ -196,6 +221,7 @@ impl<L: Link> Chip<L> {
             [0x79A0_EAAA, 0x97A0_EAAC, 0x79A0_EAAA, 0x79A0_EAAA],
             [0x8776_5541, 0x8666_6341, 0x8776_5561, 0x8666_6361],
         ];
+        let channel = middle(place);
         let is_two = channel.band == Band::Two;
         let has_both = self.has_both();
         let amplifiers = self.amplifiers(is_two);
@@ -206,7 +232,14 @@ impl<L: Link> Chip<L> {
         };
         let which = 2 * usize::from(!is_two) + usize::from(has_both);
         let mut values = own.map(|row| row[which]);
-        if self.fuse.board == 5 && !is_two && has_both {
+        // Without an amplifier outside, some need to listen in another way.
+        let is_forty = place.width == Width::Forty;
+        let needs_it = match amplifiers {
+            Amplifiers::Outside => false,
+            Amplifiers::Inside => is_forty,
+            Amplifiers::InsideWithSwitch => is_forty && self.cut == B || self.fuse.board == 5,
+        };
+        if needs_it && !is_two && has_both {
             values[1] = 0x79A0_EA28;
         }
         for (register, value) in REGISTERS.into_iter().zip(values) {
@@ -215,7 +248,8 @@ impl<L: Link> Chip<L> {
         if amplifiers == Amplifiers::Outside && self.cut != B {
             self.link.write(0x83C, 0x9194_B2B9)?;
         }
-        if !is_two && (52..=144).contains(&channel.number) {
+        let is_narrow = place.width == Width::Twenty;
+        if is_narrow && !is_two && (52..=144).contains(&channel.number) {
             self.link.put(0x838, 0xF0, 4)?;
         }
         Ok(())
@@ -277,16 +311,21 @@ pub(crate) fn signal(heard: &[u8; 32]) -> Option<i8> {
     Some((i16::from(strongest) - 110).clamp(-120, 0) as i8)
 }
 
-/// The same, but between the two radios, which is what the chip has to know.
-pub(crate) fn mean(heard: &[u8; 32]) -> Option<i8> {
+/// How much worse it is heard between the two radios than by the best one, which is what the chip has to
+/// know.
+pub(crate) fn lost(heard: &[u8; 32]) -> i8 {
+    match heard[0] & 0xF {
+        0 => 0,
+        _ => lost_between(heard[1], heard[2]),
+    }
+}
+
+pub(crate) fn lost_between(one: u8, other: u8) -> i8 {
     /// How much is lost when one hears so many decibels less than the other.
     const LOST: [i8; 10] = [0, 0, 1, 1, 1, 2, 2, 2, 2, 2];
     const MOST: i8 = 3;
-    let strongest = signal(heard)?;
-    let differs = usize::from(heard[1].abs_diff(heard[2]));
-    let is_old = heard[0] & 0xF == 0;
-    let lost = LOST.get(differs).copied().unwrap_or(MOST);
-    Some(strongest.saturating_sub(if is_old { 0 } else { lost }))
+    let differs = usize::from(one.abs_diff(other));
+    LOST.get(differs).copied().unwrap_or(MOST)
 }
 
 #[cfg(test)]
@@ -313,8 +352,8 @@ mod tests {
     fn the_signal_is_that_of_the_best_radio() {
         let mut heard = [0; 32];
         heard[..3].copy_from_slice(&[1, 40, 70]);
-        assert_eq!((signal(&heard), mean(&heard)), (Some(-40), Some(-43)));
+        assert_eq!((signal(&heard), lost(&heard)), (Some(-40), 3));
         heard[0] = 0;
-        assert_eq!((signal(&heard), mean(&heard)), (Some(-70), Some(-70)));
+        assert_eq!((signal(&heard), lost(&heard)), (Some(-70), 0));
     }
 }

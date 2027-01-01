@@ -1,0 +1,15 @@
+[package]
+name = "wifi-realtek-ax"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+wifi = { path = ".." }
+wifi-card = { path = "../card" }
+
+[dev-dependencies]
+wifi-keys = { path = "../keys", features = ["simulator"] }
+
+[lib]
+doctest = false

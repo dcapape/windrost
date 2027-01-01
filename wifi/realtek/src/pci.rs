@@ -30,6 +30,9 @@ pub fn find(vendor: u16, product: u16) -> Option<Model> {
     match (vendor, product) {
         (0x10EC, 0xC821 | 0xB821) => Some(Model::Rtl8821c),
         (0x10EC, 0xB822) => Some(Model::Rtl8822b),
+        (0x10EC, 0xC822 | 0xC82F) => Some(Model::Rtl8822c),
+        (0x10EC, 0xD723) => Some(Model::Rtl8723d),
+        (0x10EC, 0x8813) => Some(Model::Rtl8814a),
         _ => None,
     }
 }
@@ -81,6 +84,7 @@ const fn place(registers: (u16, u16, u16), count: u16, notes: usize, data: usize
 }
 
 const MEMORY_RING: usize = 0;
+const ORDERS_RING: usize = 1;
 const PLACES: [Place; 8] = [
     Place {
         start: 0x308,
@@ -103,7 +107,7 @@ const PLACES: [Place; 8] = [
 fn ring_of(queue: Queue) -> usize {
     match queue {
         Queue::Memory => MEMORY_RING,
-        Queue::Orders => 1,
+        Queue::Orders => ORDERS_RING,
         Queue::Management => 2,
         Queue::Voice => 3,
         Queue::Video => 4,
@@ -114,6 +118,10 @@ fn ring_of(queue: Queue) -> usize {
 
 pub struct Pci<S> {
     slot: S,
+    /// It has a small processor: it knows nothing of long orders, and it is told less.
+    is_small: bool,
+    /// How much goes before each thing.
+    before: usize,
     sent: [u16; 8],
     received: u16,
     /// Each thing that arrives has the next number, up to 8192.
@@ -131,6 +139,8 @@ impl<S: Slot> Pci<S> {
     pub fn new(slot: S) -> Self {
         Self {
             slot,
+            is_small: false,
+            before: BEFORE,
             sent: [0; 8],
             received: 0,
             number: 0,
@@ -178,6 +188,22 @@ impl<S: Slot> Pci<S> {
                 return Ok(false);
             }
             self.rest(waited);
+        }
+    }
+
+    /// Writes a byte of what the chip tells the computer of itself.
+    fn adjust_link(&mut self, at: u16, value: u8) -> Result<(), Gone> {
+        const VALUE: u16 = 0x3E8;
+        const PLACE: u16 = 0x3F0;
+        const WRITES: u8 = 1 << 0;
+        let which = at & 0b11;
+        self.write_byte(VALUE + which, value)?;
+        self.write_half(PLACE, at & 0xFFC | 1 << (12 + which))?;
+        self.write_byte(PLACE + 2, WRITES)?;
+        // It is only so that it goes better.
+        match self.until_byte(PLACE + 2, 0xFF, 0, 2) {
+            Err(Failure::Silent) => Ok(()),
+            result => result,
         }
     }
 
@@ -229,22 +255,33 @@ impl<S: Slot> Link for Pci<S> {
         Ok(())
     }
 
+    fn know(&mut self, model: Model) {
+        (self.is_small, self.before) = (model.has_small_processor(), model.before());
+    }
+
     fn outputs(&self) -> usize {
         1
     }
 
     fn restart(&mut self) -> Result<(), Gone> {
         const STOPS: u8 = 0xF7;
-        const INTERRUPTS: [u16; 3] = [0xB0, 0xB8, 0x10B8];
+        const INTERRUPTS: [u16; 2] = [0xB0, 0xB8];
+        const MORE_INTERRUPTS: u16 = 0x10B8;
         const BEGINS_AGAIN: u32 = 1 << 20;
         const NUMBERS: u32 = 1 << 15;
         const ORDERS_AGAIN: u32 = 1 << 16 | 1 << 8;
         for at in INTERRUPTS {
             self.write(at, 0)?;
         }
+        if !self.is_small {
+            self.write(MORE_INTERRUPTS, 0)?;
+        }
         self.change_byte(register::HOW + 3, 0, STOPS)?;
         let address = self.slot.address();
-        for place in &PLACES {
+        for (which, place) in PLACES.iter().enumerate() {
+            if self.is_small && which == ORDERS_RING {
+                continue;
+            }
             for at in 0..usize::from(place.count) * NOTE / 4 {
                 self.slot.set_word(place.notes + at * 4, 0);
             }
@@ -259,15 +296,18 @@ impl<S: Slot> Link for Pci<S> {
         self.write_half(register::RECEIVED_COUNT, RECEIVED_COUNT)?;
         self.write(register::RECEIVED, address + RECEIVED_NOTES as u32)?;
         self.write(register::TURNS_RESET, !0)?;
-        self.change(register::ORDERS, 0, ORDERS_AGAIN)?;
+        if !self.is_small {
+            self.change(register::ORDERS, 0, ORDERS_AGAIN)?;
+        }
         self.change(register::HOW, 0, BEGINS_AGAIN | NUMBERS)?;
         (self.sent, self.received, self.number) = Default::default();
         self.moved = self.now();
         Ok(())
     }
 
-    fn adjust(&mut self, model: Model, cut: u8) -> Result<(), Gone> {
+    fn adjust(&mut self, model: Model, cut: u8, board: u8) -> Result<(), Gone> {
         const THIRD: u8 = 2;
+        const FOURTH: u8 = 3;
         const FIRST: [(u8, u16); 1] = [(0x09, 0x6380)];
         const SECOND: [(u8, u16, u16); 10] = [
             (0x01, 0xA841, 0xA841),
@@ -287,13 +327,31 @@ impl<S: Slot> Link for Pci<S> {
                     self.adjust_part(false, at, value)?;
                 }
             }
+            Model::Rtl8822c => {
+                if cut >= FOURTH {
+                    self.change(0x3FC, 0, 1 << 26)?;
+                }
+                // It already adjusts its clock by itself, and it does not need to wait for it.
+                const DELAY: u16 = 0x725;
+                self.adjust_link(DELAY, 0)?;
+                if board == 5 {
+                    self.put(0x1010, 0b11 << 28, 1)?;
+                }
+            }
             Model::Rtl8822b if cut == THIRD => {
                 for (at, slow, fast) in SECOND {
                     self.adjust_part(false, at, slow)?;
                     self.adjust_part(true, at, fast)?;
                 }
             }
-            Model::Rtl8822b => {}
+            Model::Rtl8723d => {
+                self.adjust_part(false, 0x08, 0x4A22)?;
+                if cut >= THIRD {
+                    self.adjust_part(false, 0x09, 0x1000)?;
+                }
+            }
+            // Nothing is said of the last one, and the older ones are only known by USB.
+            Model::Rtl8822b | Model::Rtl8814a | Model::Rtl8812a | Model::Rtl8821a => {}
         }
         Ok(())
     }
@@ -305,7 +363,8 @@ impl<S: Slot> Link for Pci<S> {
     fn send(&mut self, queue: Queue, before: &[u8; BEFORE], data: &[u8]) -> Result<(), Gone> {
         let which = ring_of(queue);
         let (place, at) = (&PLACES[which], self.sent[which]);
-        let size = BEFORE + data.len();
+        let start = self.before;
+        let size = start + data.len();
         let each = if which == MEMORY_RING {
             2 * EACH + BEFORE
         } else {
@@ -316,8 +375,8 @@ impl<S: Slot> Link for Pci<S> {
             return Ok(());
         }
         let own = place.data + usize::from(at) * EACH;
-        self.slot.store(own, before);
-        self.slot.store(own + BEFORE, data);
+        self.slot.store(own, &before[..start]);
+        self.slot.store(own + start, data);
         let address = self.slot.address() + own as u32;
         const PAGE: usize = 128;
         const IS_MEMORY: u32 = 1 << 15;
@@ -326,10 +385,10 @@ impl<S: Slot> Link for Pci<S> {
             pages |= IS_MEMORY;
         }
         let note = place.notes + usize::from(at) * NOTE;
-        self.slot.set_word(note, pages << 16 | BEFORE as u32);
+        self.slot.set_word(note, pages << 16 | start as u32);
         self.slot.set_word(note + 4, address);
         self.slot.set_word(note + 8, data.len() as u32);
-        self.slot.set_word(note + 12, address + BEFORE as u32);
+        self.slot.set_word(note + 12, address + start as u32);
         match place.turn_at {
             Some(turn_at) => {
                 self.sent[which] = (at + 1) % place.count;

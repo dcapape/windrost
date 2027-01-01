@@ -6,7 +6,7 @@ use crate::handshake::{self, Agreed, Handshake, Install};
 use crate::sae::{self, PasswordPoint, Sae};
 use crate::{Mac, Method};
 use alloc::vec::Vec;
-use wifi::security::{self, Kind};
+use wifi::security::{self, Kind, Skills};
 use wifi::station::{Event, Key, KeyKind, Network, Reason, Way};
 
 /// The answers to the first message of WPA3 (9.4.1.9).
@@ -80,6 +80,17 @@ impl<R: FnMut(&mut [u8; 32]) -> bool> Guest<R> {
         password: &[u8],
         network: Network,
         own: Mac,
+        random: R,
+    ) -> Result<(Self, Way, Vec<Order>), Failure> {
+        Self::with_skills(password, network, own, Skills::ALL, random)
+    }
+
+    /// The same, with a card that may not be able to do everything.
+    pub fn with_skills(
+        password: &[u8],
+        network: Network,
+        own: Mac,
+        skills: Skills,
         mut random: R,
     ) -> Result<(Self, Way, Vec<Order>), Failure> {
         let Kind::Password(method) = network.kind else {
@@ -110,7 +121,7 @@ impl<R: FnMut(&mut [u8; 32]) -> bool> Guest<R> {
         } else {
             main = Some(main_key(password, &network.name).ok_or(Failure::Password)?);
         }
-        let asked = security::ask(method, &network.elements);
+        let asked = security::ask(method, &network.elements, skills);
         let way = Way::Protected {
             asked: asked.clone(),
             has_proof,

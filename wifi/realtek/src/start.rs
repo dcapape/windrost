@@ -6,6 +6,7 @@ use crate::link::{Link, Way};
 use crate::mac::{FILTER, ITS_BEACONS, LETS_IN};
 use crate::{Failure, Model, Result};
 use wifi::{Band, Channel};
+use wifi_card::wide::Place;
 
 /// What is being done with it, to know where it has failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,8 +39,14 @@ impl<L: Link> Chip<L> {
             return Err(Failure::Silent);
         }
         self.cut = (version >> 12 & 0xF) as u8;
+        if self.model == Model::Rtl8812a {
+            // It counts them from one less.
+            self.cut = (self.cut + 1) & 0xF;
+        }
         self.radios = match self.model {
-            Model::Rtl8822b if version & HAS_TWO != 0 => 2,
+            Model::Rtl8821c | Model::Rtl8821a | Model::Rtl8723d => 1,
+            Model::Rtl8814a => 4,
+            _ if version & HAS_TWO != 0 => 2,
             _ => 1,
         };
         Ok(self.model)
@@ -61,6 +68,12 @@ impl<L: Link> Chip<L> {
 
     fn start_once(&mut self, file: &[u8]) -> Result<(), L::Error> {
         self.identify()?;
+        if self.model.is_older() {
+            return self.start_older(file);
+        }
+        if self.model == Model::Rtl8723d {
+            return self.start_8723d(file);
+        }
         let firmware = Firmware::read(file)?;
         if !self.is_known {
             const NEWS: u16 = 0x1A0;
@@ -72,8 +85,13 @@ impl<L: Link> Chip<L> {
             self.step = Step::FindOut;
             self.fuse = self.read_fuse()?;
             self.radios = self.radios.min(self.fuse.antennas);
+            if self.model == Model::Rtl8822c && self.radios != 2 {
+                // Nobody has said how one with a single radio is measured.
+                return Err(Failure::Model(self.fuse.board.into()));
+            }
             self.turn_off()?;
-            self.link.adjust(self.model, self.cut)?;
+            self.link.adjust(self.model, self.cut, self.fuse.board)?;
+            self.go_faster()?;
             self.is_known = true;
         }
         self.radios = self.radios.min(self.fuse.antennas);
@@ -85,12 +103,46 @@ impl<L: Link> Chip<L> {
         self.step = Step::Radio;
         self.prepare_radio()?;
         self.introduce()?;
+        self.finish()
+    }
+
+    fn start_older(&mut self, file: &[u8]) -> Result<(), L::Error> {
+        if !self.is_known {
+            self.ask_older(file)?;
+            self.go_faster()?;
+            self.is_known = true;
+        }
+        self.prepare_older(file)?;
+        self.finish()
+    }
+
+    fn start_8723d(&mut self, file: &[u8]) -> Result<(), L::Error> {
+        if !self.is_known {
+            self.ask_8723d(file)?;
+            self.is_known = true;
+        }
+        self.prepare_8723d(file)?;
+        self.finish()
+    }
+
+    /// In a port that can, it goes at the speed of USB 3.
+    fn go_faster(&mut self) -> Result<(), L::Error> {
+        if self.fuse.can_speed_up && self.link.speed_up(self.model)? {
+            // From here on it is not known when it will go away, nor whether it will.
+            const PATIENCE: u64 = 2000;
+            self.link.sleep(PATIENCE);
+            self.identify()?;
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self) -> Result<(), L::Error> {
         self.prepare_antenna()?;
         self.open_door()?;
-        self.go(Channel {
+        self.go(Place::narrow(Channel {
             band: Band::Two,
             number: 1,
-        })?;
+        }))?;
         self.step = Step::Ready;
         Ok(())
     }
@@ -120,7 +172,9 @@ impl<L: Link> Chip<L> {
 
     /// It is not going to be used again. By USB it may already have been taken out.
     pub fn stop(&mut self) {
-        let _ = self.return_antenna();
+        if !self.model.is_older() && !self.model.has_four() {
+            let _ = self.return_antenna();
+        }
         let _ = self.turn_off();
         if L::WAY == Way::Pci {
             let _ = self.link.restart();

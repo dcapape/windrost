@@ -3,7 +3,8 @@
 mod fake;
 
 use fake::{
-    Board, DECRYPTED, Fake, Heard, OWN, WHOLE, file, half, is_new, searched, started, word,
+    Board, DECRYPTED, Fake, Family, Heard, OWN, WHOLE, family, file, half, has_others, is_apart,
+    is_new, searched, started, word,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -309,11 +310,16 @@ fn whole_connections() {
         world.station.leave();
         world.settle();
         let fake = world.fake.borrow();
-        assert!(fake.peer.is_none() && fake.queue.is_none() && !fake.is_staying);
+        assert!(fake.peer.is_none() && fake.queues.is_empty() && !fake.is_staying);
         assert!(fake.network.is_none() && fake.place.is_none());
         // Before that, it was told that it was no longer in it.
-        let all = fake.orders.iter().filter(|one| one.0 == (1, 0x28));
-        let all: Vec<_> = all.map(|one| (one.1[4], one.1[100])).collect();
+        let (order, at) = if is_apart() {
+            ((3, 0x08), 36)
+        } else {
+            ((1, 0x28), 100)
+        };
+        let all = fake.orders.iter().filter(|one| one.0 == order);
+        let all: Vec<_> = all.map(|one| (one.1[4], one.1[at])).collect();
         assert_eq!(all, [(1, 0), (2, 1), (2, 0), (3, 0)]);
     }
 }
@@ -406,7 +412,9 @@ fn searches() {
     let expected = expected.chain((36..=64).step_by(4));
     let expected = expected.chain((100..=140).step_by(4));
     assert_eq!(searched(&asked), expected.collect());
-    assert_eq!(asked[48..56], [1, 0, 0, 0, 1, 1, 1, 0]);
+    // That it is of the first band is said in one place or in another.
+    let [above, own] = if is_apart() { [1 << 6, 0] } else { [0, 1] };
+    assert_eq!(asked[48..56], [1, 0, 0, above, 1, own, 1, 0]);
     assert_eq!(asked[48 + 12 * 8..][..8], [1, 0, 0, 0, 36, 0, 1, 0]);
     // Once.
     assert_eq!(asked[584..596], [0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
@@ -436,7 +444,7 @@ fn searches() {
     let asked = fake.borrow().search.clone().unwrap();
     // For any, it only listens.
     assert_eq!(half(&asked, 8), 0b1000_1000_0110);
-    assert_eq!(asked[48..52], [0; 4]);
+    assert_eq!(asked[48..52], [0, 0, 0, above]);
 }
 
 /// One with everything that this card knows how to do, and more.
@@ -498,8 +506,128 @@ fn enter(network: &Network) -> (Chip<Board>, Rc<RefCell<Fake>>) {
     (chip, fake)
 }
 
+/// The same as in the next one, told in several orders.
+#[test]
+fn what_it_is_told_apart() {
+    if !is_apart() {
+        return;
+    }
+    let (_, fake) = enter(&fast(Band::Five, 100));
+    let fake = fake.borrow();
+    let asked: Vec<_> = fake.orders.iter().map(|one| one.0).collect();
+    let meets = [
+        (1, 0x08),
+        (5, 0x08),
+        (3, 0x08),
+        (3, 0x09),
+        (3, 0x09),
+        (3, 0x09),
+        (3, 0x0A),
+        (5, 0x17),
+        (3, 0x05),
+    ];
+    let enters = [
+        (1, 0x08),
+        (5, 0x08),
+        (3, 0x0A),
+        (3, 0x08),
+        (3, 0x09),
+        (1, 0xD1),
+        (1, 0xD0),
+        (1, 0xA9),
+        (5, 0x0F),
+        (5, 0x17),
+        // It has no keys, and so there is nothing to wait for.
+        (3, 0x0A),
+        // And so it can already sleep.
+        (1, 0x77),
+        (1, 0xA9),
+    ];
+    assert_eq!(asked, [&meets[..], &enters].concat());
+
+    let own = fake.network.as_ref().unwrap();
+    let start = [&[0, 0, 0, 0, 2, 0, 0, 0, 5, 0, 0, 0][..], &OWN, &[0, 0]].concat();
+    assert_eq!(own[..20], start);
+    let rest: Vec<_> = (5..13).map(|at| word(own, at * 4)).collect();
+    assert_eq!(rest, [1 << 2, 0, 0, 1, 1, 5, 0, 0]);
+
+    let join = fake.join.as_ref().unwrap();
+    assert_eq!([0, 4, 8, 12].map(|at| word(join, at)), [2, 0, 0, 0]);
+    assert_eq!(join[16..22], OWN);
+    // 6, 12 and 24 Mb/s are needed, its slots are the short ones, and there are old ones in it.
+    let how: Vec<_> = (6..15).map(|at| word(join, at * 4)).collect();
+    assert_eq!(how, [0b1_1110, 1, 0, 1, 0b1_0101, 0, 1, 0b111, 0b11]);
+    let queue = |number: u8| match family() {
+        Family::Newest => 1 << (number - 1),
+        _ => 1 << number,
+    };
+    let [video, voice] = [94_u16 * 32, 47 * 32].map(u16::to_le_bytes);
+    let waits = [
+        [15, 0, 255, 3, 7, queue(1), 0, 0],
+        [15, 0, 255, 3, 3, queue(2), 0, 0],
+        [7, 0, 15, 0, 2, queue(3), video[0], video[1]],
+        [3, 0, 7, 0, 2, queue(4), voice[0], voice[1]],
+        [0; 8],
+    ];
+    assert_eq!(join[60..100], waits.concat());
+    assert!(join[100..136].iter().all(|&one| one == 0));
+    assert_eq!([word(join, 136), word(join, 140)], [100, 300]);
+    assert!(join[144..].iter().all(|&one| one == 0));
+
+    let (met, peer) = fake.peer.as_ref().unwrap();
+    assert_eq!(*met, NETWORK);
+    // Two at the same time, 4 µs, 64 KB, and it does not protect its orders.
+    let how: Vec<_> = (7..17).map(|at| word(peer, at * 4)).collect();
+    assert_eq!(how, [5, 0, 0, 1, 0, 0, 0, 5, 3, 128]);
+    assert!(peer[68..].iter().all(|&one| one == 0));
+    check_rest(&fake);
+}
+
+/// Until it is trusted, all its orders are taken as protected, and then, only if they are.
+#[test]
+fn when_it_is_trusted() {
+    if !is_apart() {
+        return;
+    }
+    for (method, protects) in [(Method::Password, 0), (Method::Sae, 1)] {
+        let mut world = World::new(Some(method));
+        world.find();
+        world.join();
+        let fake = world.fake.borrow();
+        let all = fake.orders.iter().filter(|one| one.0 == (3, 0x0A));
+        let all: Vec<_> = all.map(|one| word(&one.1, 36)).collect();
+        assert!(all.len() >= 2 && all[..2] == [1, 1]);
+        assert_eq!(all.last(), Some(&protects));
+    }
+}
+
+/// It only sleeps when it has the keys, and it stops doing so when it leaves.
+#[test]
+fn when_it_sleeps() {
+    let mut world = World::new(Some(Method::Password));
+    world.find();
+    world.fake.borrow_mut().orders.clear();
+    world.join();
+    {
+        let fake = world.fake.borrow();
+        let at = |order| fake.orders.iter().rposition(|one| one.0 == order);
+        let key = if has_others() { (1, 0x17) } else { (5, 0x18) };
+        assert!(at((1, 0x77)) > at(key));
+        let all = fake.orders.iter().filter(|one| one.0 == (1, 0xA9));
+        assert_eq!(all.map(|one| one.1[4]).collect::<Vec<_>>(), [0, 3]);
+    }
+    world.station.leave();
+    world.settle();
+    let fake = world.fake.borrow();
+    assert_eq!(fake.has(1, 0x77).unwrap(), &[0; 4]);
+    assert_eq!(fake.has(1, 0xA9).unwrap()[4], 0);
+}
+
 #[test]
 fn what_it_is_told_of_a_network() {
+    if is_apart() {
+        return;
+    }
     let (_, fake) = enter(&fast(Band::Five, 100));
     let fake = fake.borrow();
     let asked: Vec<_> = fake.orders.iter().map(|one| one.0).collect();
@@ -521,21 +649,26 @@ fn what_it_is_told_of_a_network() {
         (1, 0xD0),
         (1, 0xA9),
         (5, 0x0F),
+        // The queue of the data.
+        if is_new() { (1, 0x1D) } else { (5, 0x17) },
+        // It has no keys, and so it can already sleep.
+        (1, 0x77),
+        (1, 0xA9),
     ];
     assert_eq!(asked, [&meets[..], &enters].concat());
 
     let place = fake.place.as_ref().unwrap();
     assert_eq!(
         place[..16],
-        [0, 0, 0, 0, 2, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0]
+        [0, 0, 0, 0, 2, 0, 0, 0, 100, 0, 0, 0, 0, 1, 0, 0]
     );
     // Its two antennas, both when it saves power and when it does not.
     assert_eq!(word(&fake.reception, 4), 3 << 1 | 2 << 10 | 2 << 12);
     assert_eq!(word(fake.has(3, 5).unwrap(), 12), 900);
     let (met, peer) = fake.peer.as_ref().unwrap();
     assert_eq!(*met, NETWORK);
-    // 64 KB with 4 µs, and two at the same time.
-    assert_eq!(word(peer, 20), 1 << 28 | 3 << 19 | 5 << 23);
+    // 40 MHz, 64 KB with 4 µs, and two at the same time.
+    assert_eq!(word(peer, 20), 1 << 26 | 1 << 28 | 3 << 19 | 5 << 23);
     assert_eq!(word(peer, 24), 3 << 26 | 3 << 28 | 0xF << 19 | 7 << 23);
 
     let own = fake.network.as_ref().unwrap();
@@ -562,6 +695,11 @@ fn what_it_is_told_of_a_network() {
     let expected = [1, 1000 + next, next, 1, 100, 0, 300, 0, 10, 5, 1000, 0];
     assert_eq!(rest, expected);
 
+    check_rest(&fake);
+}
+
+/// What is told in the same way in all the families.
+fn check_rest(fake: &Fake) {
     let kept = fake.has(1, 0xD1).unwrap();
     assert_eq!(
         [0, 4, 8, 12].map(|at| word(kept, at)),
@@ -574,11 +712,90 @@ fn what_it_is_told_of_a_network() {
     );
     let groups = [&[1, 0, 0, 1][..], &NETWORK, &[0, 0]].concat();
     assert_eq!(fake.has(1, 0xD0).unwrap(), &groups);
-    assert_eq!(fake.has(1, 0xA9).unwrap()[4..8], [0, 0, 25, 0]);
+    assert_eq!(fake.has(1, 0x77).unwrap(), &[1, 0, 0, 0]);
+    let power = fake.has(1, 0xA9).unwrap();
+    assert_eq!(power[..8], [0, 0, 0, 0, 3, 0, 25, 0]);
+    assert_eq!([8, 12].map(|at| word(power, at)), [100_000; 2]);
+    assert_eq!(power[16..], [0; 24]);
     let speeds = fake.has(5, 0x0F).unwrap();
-    assert_eq!(speeds[..12], [0, 0, 0, 0, 0, 1, 0b11, 1, 0, 0, 0xF0, 0x0F]);
+    assert_eq!(
+        speeds[..12],
+        [0, 0, 0, 0, 1, 1, 0b11, 0b11, 2, 0, 0xF0, 0x0F]
+    );
     let rest = [255, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0xFF, 14, 0, 0];
     assert_eq!(speeds[12..], rest);
+}
+
+/// One of 802.11ac with 80 MHz.
+fn wide(number: u8, how: u8) -> Network {
+    let mut network = fast(Band::Five, number);
+    let place = wifi::element::find(&network.elements, 61).unwrap().whole;
+    let at = place.as_ptr().addr() - network.elements.as_ptr().addr();
+    let size = place.len();
+    network.elements.drain(at..at + size);
+    let rest = [61, 3, number, how, 0, 192, 5, 1, 0, 0, 0, 0];
+    network.elements.extend(rest);
+    let ability = [0xB2, 0x79, 0x8B, 0x03, 0xEA, 0xFF, 0, 0, 0xEA, 0xFF, 0, 0];
+    network.elements.extend([191, 12]);
+    network.elements.extend(ability);
+    network
+}
+
+#[test]
+fn a_wide_network() {
+    for (number, how, far) in [(36, 5, 1), (40, 7, 0), (44, 5, 4), (48, 7, 5)] {
+        let (_, fake) = enter(&wide(number, how));
+        let fake = fake.borrow();
+        let place = fake.place.as_ref().unwrap();
+        assert_eq!(place[8..16], [number, 0, 0, 0, 0, 2, far, 0]);
+        let peer = &fake.peer.as_ref().unwrap().1;
+        let expected = 0b11 << 26 | 1 << 28 | 7 << 19 | 5 << 23;
+        match is_apart() {
+            true => assert_eq!([40, 56, 60].map(|at| word(peer, at)), [1, 5, 7]),
+            false => assert_eq!(word(peer, 20), expected),
+        }
+        let speeds = fake.has(5, 0x0F).unwrap();
+        assert_eq!(speeds[4..10], [2, 2, 0b11, 0b111, 2, 0]);
+        let speeds = [12, 14, 18, 20].map(|at| half(speeds, at));
+        assert_eq!(speeds, [0x3FF, 0, 0x3FF, 0]);
+    }
+}
+
+#[test]
+fn several_that_come_in_a_row() {
+    let (mut chip, fake) = enter(&wide(36, 5));
+    let say = |chip: &mut Chip<Board>, body: &[u8]| {
+        let start = [&[0xD0, 0, 0, 0][..], &OWN, &NETWORK, &NETWORK, &[0, 0]].concat();
+        let frame = [&start[..], body].concat();
+        fake.borrow_mut().hear(&Heard::default(), &frame);
+        assert!(chip.receive().unwrap().is_empty());
+        let sent = std::mem::take(&mut fake.borrow_mut().sent);
+        sent.into_iter().map(|one| one.1).collect::<Vec<_>>()
+    };
+    let asks = [3, 0, 9, 2 | 5 << 2, 16, 0, 0, 0x50, 0];
+    let answers = say(&mut chip, &asks);
+    assert_eq!(answers.len(), 1);
+    assert_eq!(answers[0][24..], [3, 1, 9, 0, 0, 2 | 5 << 2, 16, 0, 0]);
+    let row = fake.borrow().has(5, 0x16).unwrap().clone();
+    assert_eq!(row[8..], [5, 0, 0, 0, 5, 0, 64, 0]);
+    let mut hear = |order: u8| {
+        let start = [&[0x88, 2, 0, 0][..], &OWN, &NETWORK, &OTHER].concat();
+        let frame = [&start[..], &[order << 4, 0, 5, 0], b"data"].concat();
+        fake.borrow_mut().hear(&Heard::default(), &frame);
+        let order = |(frame, _): (Vec<u8>, station::Heard)| frame[22] >> 4;
+        read(&mut chip).into_iter().map(order).collect::<Vec<_>>()
+    };
+    assert_eq!(hear(5), [5]);
+    assert!(hear(7).is_empty());
+    assert_eq!(hear(6), [6, 7]);
+    // It ends, and another one is still there when it leaves.
+    assert!(say(&mut chip, &[3, 2, 0, 1 << 3 | 5 << 4, 1, 0]).is_empty());
+    assert!(fake.borrow().rows.is_empty());
+    say(&mut chip, &asks);
+    assert_eq!(fake.borrow().rows.len(), 1);
+    chip.perform(&Action::Leave).unwrap();
+    let fake = fake.borrow();
+    assert!(fake.rows.is_empty() && fake.queues.is_empty() && fake.peer.is_none());
 }
 
 #[test]
@@ -593,13 +810,20 @@ fn an_old_one() {
     assert_eq!(place[8..16], [6, 0, 0, 0, 1, 0, 0, 0]);
     // It listens as when it met it.
     assert_eq!(word(&fake.reception, 4), 3 << 1 | 1 << 10 | 1 << 12);
-    let own = fake.network.as_ref().unwrap();
-    // 1, 2 and 6 Mb/s are needed.
-    assert_eq!([word(own, 32), word(own, 36)], [0b11, 1]);
-    let how: Vec<_> = (10..15).map(|at| word(own, at * 4)).collect();
-    // Its start is the short one, and its slots are the long ones.
-    assert_eq!(how, [0, 1 << 5, 0, 1 << 2, 1]);
-    assert_eq!(word(&fake.peer.as_ref().unwrap().1, 20), 0);
+    let peer = &fake.peer.as_ref().unwrap().1;
+    // 1, 2 and 6 Mb/s are needed. Its start is the short one, and its slots are the long ones.
+    if is_apart() {
+        let join = fake.join.as_ref().unwrap();
+        let how: Vec<_> = (9..15).map(|at| word(join, at * 4)).collect();
+        assert_eq!(how, [0b11, 1, 1, 0, 0, 1]);
+        assert_eq!([40, 56, 60].map(|at| word(peer, at)), [0; 3]);
+    } else {
+        let own = fake.network.as_ref().unwrap();
+        assert_eq!([word(own, 32), word(own, 36)], [0b11, 1]);
+        let how: Vec<_> = (10..15).map(|at| word(own, at * 4)).collect();
+        assert_eq!(how, [0, 1 << 5, 0, 1 << 2, 1]);
+        assert_eq!(word(peer, 20), 0);
+    }
     let speeds = fake.has(5, 0x0F).unwrap();
     assert_eq!(speeds[..12], [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0xFF, 0]);
     assert_eq!(speeds[12..24], [0; 12]);
@@ -620,7 +844,11 @@ fn without_its_beacons() {
     assert!((300..400).contains(&(fake.borrow().now - start)));
     let fake = fake.borrow();
     let own = fake.network.as_ref().unwrap();
-    assert_eq!([100, 104, 108, 112].map(|at| word(own, at)), [1, 0, 0, 0]);
+    // Those that are told of it apart find out on their own.
+    match is_apart() {
+        true => assert_eq!(word(own, 36), 1),
+        false => assert_eq!([100, 104, 108, 112].map(|at| word(own, at)), [1, 0, 0, 0]),
+    }
 }
 
 #[test]
@@ -805,7 +1033,7 @@ fn keys_start_where_they_are() {
         [&[byte; 16][..], &[0; 16 + 16], &used].concat()
     };
     // The new family is not told where that of the data starts, but it is known here.
-    let start = if is_new() { [0, 0] } else { [5, 1] };
+    let start = if has_others() { [0, 0] } else { [5, 1] };
     assert_eq!(keys[&(GROUP, 1)], key(2, start[0], start[1]));
     assert_eq!(keys[&(GROUP | PROTECTS, 4)], key(5, 7, 0));
     assert_eq!(keys[&(PAIRWISE, 0)], key(1, 0, 0));

@@ -22,8 +22,9 @@ const LARGEST: usize = 16 << 20;
 const START: usize = 10;
 const END: usize = 8;
 
-/// Where the file that its manufacturer calls `name` is.
+/// Where the file that its manufacturer calls `name` is. The name can have folders, with `/`.
 pub fn path(maker: &str, name: &str) -> String {
+    let name = name.replace('/', r"\");
     format!(r"{FOLDER}\{maker}\{name}.gz")
 }
 

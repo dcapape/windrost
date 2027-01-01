@@ -1,15 +1,17 @@
 //! What is written in each order.
 
 use crate::air::Beat;
+use crate::card::Line;
 use alloc::vec::Vec;
 use wifi::element::{self, kind as piece};
 use wifi::frame::{self, kind};
 use wifi::station::{Key, KeyKind, Network, rates};
 use wifi::{Band, Channel, Mac};
 use wifi_card::network::{Body, Faster, ability, every, speeds, waits};
+use wifi_card::wide::{self, Place, Used, Width};
 
 /// Each order, with its group and its number. The programs of the new family that are used have
-/// different ones for the queue and for the keys.
+/// different ones for the queue and for the keys, if they are not the newest ones.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Order(pub u8, pub u8);
 
@@ -39,9 +41,15 @@ impl Order {
     pub const CHIP: Self = Self(2, 0x01);
     pub const BEGIN: Self = Self(2, 0x03);
     pub const STAY: Self = Self(3, 0x05);
+    /// Those that tell the newest programs of a network.
+    pub const OWN: Self = Self(3, 0x08);
+    pub const JOIN: Self = Self(3, 0x09);
+    pub const POINT: Self = Self(3, 0x0A);
+    pub const FORGET_POINT: Self = Self(3, 0x0C);
     pub const HEAT: Self = Self(4, 0x04);
     pub const RECEPTION: Self = Self(5, 0x08);
     pub const SPEEDS: Self = Self(5, 0x0F);
+    pub const ROW: Self = Self(5, 0x16);
     pub const QUEUE: Self = Self(5, 0x17);
     pub const KEY: Self = Self(5, 0x18);
     pub const READ_ALL: Self = Self(0xC, 0x00);
@@ -73,11 +81,19 @@ pub const NONE: u32 = !0;
 /// The same one, where they are said as bits.
 const ONLY_ONE: u32 = 1 << ONLY;
 
-/// The channel, always with 20 MHz, and which half of the card takes care of it.
-pub fn place(channel: Channel, half: u32, action: Do) -> Vec<u8> {
+/// Where a network is, and which half of the card takes care of it.
+pub fn place(place: Place, half: u32, action: Do) -> Vec<u8> {
+    const IS_ABOVE: u8 = 4;
+    let channel = place.channel;
     let band = u8::from(channel.band == Band::Two);
+    // How far its channel is from the middle, in pieces of 20 MHz.
+    let (own, middle) = (channel.number, place.center());
+    let far = own.abs_diff(middle).saturating_sub(2) / 4;
+    let far = far | if own > middle { IS_ABOVE } else { 0 };
     let body = Body::default().word(ONLY).word(action as u32);
-    let body = body.word(channel.number.into()).bytes(&[band, 0, 0, 0]);
+    let body = body
+        .word(channel.number.into())
+        .bytes(&[band, place.width as u8, far, 0]);
     body.word(half).zeros(4 * 3).0
 }
 
@@ -105,7 +121,7 @@ pub struct Entered<'a> {
 
 /// Which speeds the answers may go with: those that everyone has to have, and those below them that
 /// the standard wants.
-fn answers(network: &Network) -> [u32; 2] {
+pub fn answers(network: &Network) -> [u32; 2] {
     /// 1, 2, 5.5 and 11 Mb/s are the first four; and of the others, 6, 12 and 24.
     const OLD: u32 = 4;
     const ALWAYS: [u32; 3] = [0, 2, 4];
@@ -119,6 +135,17 @@ fn answers(network: &Network) -> [u32; 2] {
     let old = below(old).fold(old | 1, |all, at| all | 1 << at);
     let lower = ALWAYS.into_iter().filter(|&at| at < least(new));
     [old, lower.fold(new | 1, |all, at| all | 1 << at)]
+}
+
+/// Which queue inside the chip each traffic goes through: that of the usual one, that of the background,
+/// that of video and that of voice.
+pub const QUEUES: [usize; 4] = [2, 1, 3, 4];
+
+/// Where the network says how long each traffic waits: in what it has answered, or in its beacons.
+pub fn said_priorities<'a>(network: &'a Network, answered: &'a [u8]) -> &'a [u8] {
+    let says = |one: &[u8]| element::find(one, piece::VENDOR).is_some();
+    let said = [answered, &network.elements];
+    said.into_iter().find(|one| says(one)).unwrap_or(&[])
 }
 
 pub fn network(
@@ -140,9 +167,6 @@ pub fn network(
     const TAKES_BEACONS: u32 = 1 << 6;
     const HAS_PRIORITIES: u32 = 1 << 0;
     const IS_FASTER: u32 = 1 << 1;
-    /// Which queue inside the chip each traffic goes through: that of the usual one, that of the
-    /// background, that of video and that of voice.
-    const QUEUES: [usize; 4] = [2, 1, 3, 4];
     /// In the older ones, all of them are one before.
     const OLD_QUEUES: [usize; 4] = [1, 0, 2, 3];
     const NETWORK: usize = 148;
@@ -157,7 +181,10 @@ pub fn network(
     let body = body.bytes(&own).zeros(2).bytes(&network.mac).zeros(2);
     let [old, new] = answers(network);
     let body = body.word(old).word(new);
-    let body = body.word(protection(&network.elements, is_faster));
+    const FROM_OLD: u32 = 1 << 3;
+    const WHEN_FASTER: u32 = 0b11 << 23;
+    let [from_old, when_faster] = protection(&network.elements, is_faster);
+    let body = body.word(flag(from_old, FROM_OLD) | flag(when_faster, WHEN_FASTER));
     let body = body.word(flag(is_two && has(SHORT_START), HAS_SHORT_START));
     let body = body.word(flag(!is_two || has(SHORT_SLOT), HAS_SHORT_SLOT));
     let body = body.word(TAKES_GROUPS | flag(entered.is_none(), TAKES_BEACONS));
@@ -165,9 +192,7 @@ pub fn network(
     let mut body = body.word(how);
 
     let answered = entered.map_or(&[][..], |one| one.elements);
-    let says = |one: &[u8]| element::find(one, piece::VENDOR).is_some();
-    let said = [answered, &network.elements];
-    let said = said.into_iter().find(|one| says(one)).unwrap_or(&[]);
+    let said = said_priorities(network, answered);
     let mut all = [const { [0; 8] }; 5];
     let queues = if is_old { OLD_QUEUES } else { QUEUES };
     for (queue, wait) in queues.into_iter().zip(waits(said, has_priorities)) {
@@ -205,40 +230,48 @@ pub fn network(
     body.word(beat.at).zeros(size).0
 }
 
-/// Whether those that only understand the old have to be told before something is sent.
-fn protection(elements: &[u8], is_faster: bool) -> u32 {
+/// Whether those that only understand the old have to be told before something is sent: those from before
+/// 802.11g, and those from before 802.11n.
+pub fn protection(elements: &[u8], is_faster: bool) -> [bool; 2] {
     const OLD_ONES: u8 = 42;
     const PROTECT: u8 = 1 << 1;
-    const FROM_OLD: u32 = 1 << 3;
-    const WHEN_FASTER: u32 = 0b11 << 23;
     /// Who is there: only those that have the new, others nearby, or also old ones in the network.
     const WHO: u8 = 0b11;
     let byte = |kind, at: usize| element::find(elements, kind)?.body.get(at).copied();
-    let mut protection = 0;
-    if byte(OLD_ONES, 0).is_some_and(|one| one & PROTECT != 0) {
-        protection |= FROM_OLD;
-    }
-    if is_faster && byte(piece::HT_OPERATION, 2).is_some_and(|one| [1, 3].contains(&(one & WHO))) {
-        protection |= WHEN_FASTER;
-    }
-    protection
+    let from_old = byte(OLD_ONES, 0).is_some_and(|one| one & PROTECT != 0);
+    let who = byte(piece::HT_OPERATION, 2);
+    let when_faster = is_faster && who.is_some_and(|one| [1, 3].contains(&(one & WHO)));
+    [from_old, when_faster]
 }
 
 /// The access point: when it is met, and when it has already accepted.
-pub fn peer(mac: Option<Mac>, faster: Option<Faster>) -> Vec<u8> {
+pub fn peer(mac: Option<Mac>, used: &Used) -> Vec<u8> {
     const WIDTH: u32 = 0b11 << 26;
     const SEVERAL: u32 = 0b11 << 28;
     const TWO: u32 = 1 << 28;
     const IN_A_ROW: u32 = 0xF << 19;
     const BETWEEN: u32 = 0b111 << 23;
     let (mut flags, mut known) = (0, WIDTH | SEVERAL);
-    if let Some(faster) = faster {
+    // With 80 MHz, those of 40 are also said.
+    flags |= match used.place.width {
+        Width::Twenty => 0,
+        Width::Forty => 1 << 26,
+        Width::Eighty => 0b11 << 26,
+    };
+    if let Some(faster) = used.faster {
         known |= IN_A_ROW | BETWEEN;
-        flags |= u32::from(faster.limits & 3) << 19;
+        let in_a_row = used
+            .fastest
+            .map_or(0, |one| (one.abilities & wide::ability::IN_A_ROW) >> 23);
+        flags |= u32::from(faster.limits & 3).max(in_a_row) << 19;
         // Less than 2 µs does not matter to it.
         let between = u32::from(faster.limits >> 2 & 7);
         flags |= if between >= 4 { between } else { 0 } << 23;
-        flags |= if faster.speeds[1] != 0 { TWO } else { 0 };
+        let has_two = match used.fastest {
+            Some(fastest) => fastest.antennas() > 1,
+            None => faster.speeds[1] != 0,
+        };
+        flags |= if has_two { TWO } else { 0 };
     }
     change_peer(mac, flags, known)
 }
@@ -270,29 +303,56 @@ pub fn empty() -> Vec<u8> {
 /// That of the frames without their own, which here are all of them.
 const TRAFFIC: u8 = 15;
 
+/// Of which priority what goes through each queue is.
+fn traffic(line: Line) -> u8 {
+    match line {
+        Line::Rest => TRAFFIC,
+        Line::Data => 0,
+    }
+}
+
 /// 256 places, as an exponent of two that is counted from eight.
 const PLACES: u32 = 8 - 3;
 
-pub fn open_queue(notes: u32, sizes: u32) -> Vec<u8> {
+/// Its notes and its sizes are there.
+pub fn open_queue(line: Line, [notes, sizes]: [u32; 2]) -> Vec<u8> {
     let body = Body::default().word(0).word(ONLY_ONE);
-    let body = body.bytes(&[TRAFFIC, 0, 0, 0]).word(0).word(PLACES);
+    let body = body.bytes(&[traffic(line), 0, 0, 0]).word(0).word(PLACES);
     body.word(sizes).word(0).word(notes).word(0).0
 }
 
-pub fn close_queue() -> Vec<u8> {
+pub fn close_queue(line: Line) -> Vec<u8> {
     const REMOVES: u32 = 1;
     let body = Body::default().word(REMOVES).word(ONLY_ONE);
-    body.word(TRAFFIC.into()).zeros(4 * 6).0
+    body.word(traffic(line).into()).zeros(4 * 6).0
 }
 
-pub fn open_new_queue(notes: u32, sizes: u32) -> Vec<u8> {
+pub fn open_new_queue(line: Line, [notes, sizes]: [u32; 2]) -> Vec<u8> {
     const IS_OPEN: u16 = 1;
-    let body = Body::new(&[ONLY as u8, TRAFFIC]).half(IS_OPEN);
+    let body = Body::new(&[ONLY as u8, traffic(line)]).half(IS_OPEN);
     body.word(PLACES).word(sizes).word(0).word(notes).word(0).0
 }
 
-pub fn close_new_queue() -> Vec<u8> {
-    Body::new(&[ONLY as u8, TRAFFIC]).zeros(22).0
+pub fn close_new_queue(line: Line) -> Vec<u8> {
+    Body::new(&[ONLY as u8, traffic(line)]).zeros(22).0
+}
+
+/// The network is going to send several in a row, from that one on.
+pub fn begin_row(priority: u8, first: u16, size: u16) -> Vec<u8> {
+    const ADDS: u32 = 0;
+    let body = Body::default().word(ADDS).word(ONLY_ONE);
+    body.bytes(&[priority, 0, 0, 0]).half(first).half(size).0
+}
+
+/// It no longer does. The programs of the AX210 and the AX211 that are used are from before, and want the
+/// number that they had given it.
+pub fn end_row(priority: u8, row: u32, by_number: bool) -> Vec<u8> {
+    const REMOVES: u32 = 2;
+    let body = Body::default().word(REMOVES);
+    match by_number {
+        true => body.word(row).zeros(8).0,
+        false => body.word(ONLY_ONE).word(priority.into()).zeros(4).0,
+    }
 }
 
 /// It stays in the channel of the network for a while, although it is not in it yet.
@@ -302,7 +362,7 @@ pub fn stay(action: Do, time: u32) -> Vec<u8> {
 }
 
 /// With which speeds it can send: its program chooses among them.
-pub fn speeds_of(network: &Network, faster: Option<Faster>, antennas: u8) -> Vec<u8> {
+pub fn speeds_of(network: &Network, used: &Used, antennas: u8) -> Vec<u8> {
     const LONGEST: u16 = 2346;
     const LONGEST_FASTER: u16 = 3839;
     let all = speeds(network).all;
@@ -311,18 +371,33 @@ pub fn speeds_of(network: &Network, faster: Option<Faster>, antennas: u8) -> Vec
         Band::Five | Band::Six => all << 4,
     };
     let start = Body::new(&[ONLY as u8, 0, 0, 0]);
-    let Some(faster) = faster else {
+    let Some(faster) = used.faster else {
         let body = start.bytes(&[0, 0, 0b01, 0]).half(0).half(all);
         return body.zeros(2 * 6).half(LONGEST).half(0).0;
     };
     let several = antennas > 1;
     let chains = if several { 0b11 } else { 0b01 };
-    let is_short = faster.abilities & ability::SHORT_PAUSE != 0;
-    let second = if several { faster.speeds[1] } else { 0 };
-    let body = start.bytes(&[0, 1, chains, is_short.into()]);
-    let body = body.half(0).half(all);
-    let body = body.half(faster.speeds[0].into()).zeros(4);
-    let body = body.half(second.into()).zeros(4);
+    const FORTY_SHORT: u16 = 1 << 6;
+    let fast = |bit: u16| u8::from(faster.abilities & bit != 0);
+    // With which widths the pauses can be short, as bits.
+    let mut short = fast(ability::SHORT_PAUSE);
+    let mut speeds = [0, 1].map(|at| u16::from(faster.speeds[at]));
+    let width = used.place.width;
+    if width > Width::Twenty {
+        short |= fast(FORTY_SHORT) << 1;
+    }
+    let (mut mode, mut corrects) = (1, faster.abilities & ability::CORRECTION != 0);
+    if let Some(fastest) = used.fastest {
+        mode = 2;
+        speeds = [1, 2].map(|antennas| fastest.speeds(antennas, width));
+        short |= u8::from(fastest.abilities & wide::ability::SHORT_PAUSE != 0) << 2;
+        corrects |= fastest.abilities & wide::ability::CORRECTION != 0;
+    }
+    let second = if several { speeds[1] } else { 0 };
+    let body = start.bytes(&[width as u8, mode, chains, short]);
+    let body = body.half(u16::from(corrects) << 1).half(all);
+    let body = body.half(speeds[0]).zeros(4);
+    let body = body.half(second).zeros(4);
     body.half(LONGEST_FASTER).half(0).0
 }
 
@@ -362,13 +437,28 @@ pub fn groups(network: Mac) -> Vec<u8> {
     Body::new(&[1, 0, 0, 1]).bytes(&network).zeros(2).0
 }
 
-/// It never sleeps while it is in a network, and now and then it says that it is still there.
-pub fn network_power(network: &Network) -> Vec<u8> {
+/// Whether the card can switch parts of it off when it has nothing to do.
+pub fn power(saves: bool) -> [u8; 4] {
+    [saves.into(), 0, 0, 0]
+}
+
+/// Now and then it says that it is still in the network. If it saves power, it tells the network that it
+/// sleeps when nothing has come or gone for a while, and it wakes up to hear whether there is something
+/// for it, or for everyone.
+pub fn network_power(network: &Network, saves: bool) -> Vec<u8> {
     const LEAST: u32 = 25;
+    const SWITCHES_OFF: u16 = 1 << 0;
+    const TELLS_THE_NETWORK: u16 = 1 << 1;
+    /// In µs.
+    const A_WHILE: u32 = 100_000;
     let every = u32::from(network.interval) * u32::from(every(network));
     let seconds = (3 * every).div_ceil(1000).max(LEAST);
-    let body = Body::default().word(ONLY).half(0).half(seconds as u16);
-    body.zeros(32).0
+    let (how, wait) = match saves {
+        true => (SWITCHES_OFF | TELLS_THE_NETWORK, A_WHILE),
+        false => (0, 0),
+    };
+    let body = Body::default().word(ONLY).half(how).half(seconds as u16);
+    body.word(wait).word(wait).zeros(24).0
 }
 
 /// How the card is told what each key is of.
@@ -432,13 +522,15 @@ pub fn new_management_key(key: &Key) -> Vec<u8> {
     body.bytes(&used).0
 }
 
-/// A search in those channels, for one network or for any.
+/// A search in those channels, for one network or for any. The newest programs are told the band of each
+/// one in another place.
 pub fn search(
     channels: &[Channel],
     name: &[u8],
     own: Mac,
     faster: &Faster,
     is_in_network: bool,
+    is_apart: bool,
 ) -> Vec<u8> {
     const PRIORITY: u32 = 6;
     const EVERYTHING: u16 = 1 << 1;
@@ -469,8 +561,9 @@ pub fn search(
     let mut body = body.bytes(&[IN_ORDER, count as u8, 10, 2]);
     for channel in &channels[..count] {
         let band = u8::from(channel.band == Band::Two);
-        body = body.word(has_name.into());
-        body = body.bytes(&[channel.number, band, 1, 0]);
+        let (above, own) = if is_apart { (band, 0) } else { (0, band) };
+        body = body.word(u32::from(has_name) | u32::from(above) << 30);
+        body = body.bytes(&[channel.number, own, 1, 0]);
     }
     let body = body.zeros((CHANNELS - count) * 8);
     // Only once.

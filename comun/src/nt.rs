@@ -954,6 +954,10 @@ pub struct WifiInformation {
     pub mac: [u8; 6],
     /// The one that it is in, or that it is coming into.
     pub network: [u8; 6],
+    /// The card cannot do WPA3, or protect the management frames.
+    /// It does if it is 1. With 2, it is not known, and it is better to come in another way.
+    pub lacks_proof: u32,
+    pub lacks_protection: u32,
 }
 
 #[repr(C)]

@@ -3,7 +3,7 @@
 use crate::card::{Card, happened, place, register, state};
 use crate::firmware::Firmware;
 use crate::old::Age;
-use crate::{Failure, Result, Slot};
+use crate::{Failure, LATER_HALF, Result, Slot, chip_of};
 
 /// The registers from further inside that are used here. In the new family, those of the second
 /// processor are in another place: see [`Card::second`].
@@ -21,6 +21,8 @@ mod inside {
     pub const RINGS_STATE: u32 = 0xA0_9808;
     pub const NEW_RINGS: u32 = 0xA0_7880;
     pub const NEW_RINGS_STATE: u32 = 0xA0_7824;
+    pub const SHARED: u32 = 0xA0_3030;
+    pub const ABOUT: u32 = 0xA2_00B0;
 }
 
 /// The bits of [`register::HOW`].
@@ -82,6 +84,11 @@ impl<S: Slot> Card<S> {
     }
 
     fn reset(&mut self) {
+        if self.kind.is_newest {
+            self.change(register::STATE, 0, state::newest::WHOLE_RESET);
+            self.slot.sleep(20);
+            return;
+        }
         self.change(register::RESET, 0, reset::WHOLE);
         self.slot.sleep(6);
     }
@@ -94,6 +101,12 @@ impl<S: Slot> Card<S> {
     }
 
     fn start_clock(&mut self) -> Result<()> {
+        if self.kind.is_newest {
+            // It stays awake until the first time that it is let go of.
+            use state::newest::{IS_AWAKE, IS_STARTED, STAYS_AWAKE};
+            self.change(register::STATE, 0, IS_STARTED | STAYS_AWAKE);
+            return self.until(register::STATE, IS_AWAKE, IS_AWAKE, 25);
+        }
         self.change(register::STATE, 0, state::IS_STARTED);
         if !self.is_early() {
             self.slot.rest(0);
@@ -153,6 +166,10 @@ impl<S: Slot> Card<S> {
             self.let_it_forget()?;
         }
         self.reset();
+        if self.kind.is_newest {
+            // With that it has let go of it.
+            self.take()?;
+        }
         let needs_switching_off = !self.kind.is_new && self.kind.old.is_none();
         if needs_switching_off && self.kind.inside.is_some() {
             self.start_clock()?;
@@ -214,9 +231,29 @@ impl<S: Slot> Card<S> {
             true => self.write_new_table(firmware)?,
             false => self.write_table(firmware)?,
         }
-        let falls_asleep = self.kind.is_new && self.kind.inside.is_some();
+        let falls_asleep = self.kind.is_newest || self.kind.is_new && self.kind.inside.is_some();
         if falls_asleep {
             self.slot.write(register::HAPPENED_APART, HAS_LOADER);
+        }
+        self.run()?;
+        if falls_asleep {
+            self.keep_busy();
+        }
+        self.wait(1000, |card| {
+            let happened = card.check()?;
+            Ok((happened & happened::LOADED != 0).then_some(()))
+        })?;
+        self.open_rings();
+        Ok(())
+    }
+
+    /// It begins to read its program.
+    fn run(&mut self) -> Result<()> {
+        if self.kind.is_newest {
+            const ALL: u32 = 0x0101_0101;
+            self.slot.write(register::PARTS, ALL);
+            self.change(register::STATE, 0, state::newest::RUNS);
+            return Ok(());
         }
         self.awake(|card| {
             // Until its program says something else, it may be made to wait for 250 µs.
@@ -232,16 +269,37 @@ impl<S: Slot> Card<S> {
             }
             card.write_inside(card.second(inside::START), 1);
             Ok(())
-        })?;
-        if falls_asleep {
-            self.keep_busy();
-        }
-        self.wait(1000, |card| {
-            let happened = card.check()?;
-            Ok((happened & happened::LOADED != 0).then_some(()))
-        })?;
-        self.open_rings();
-        Ok(())
+        })
+    }
+
+    /// Which one it is, for its table. The halves of the newest ones only say further inside of which
+    /// batch they are.
+    fn revision(&mut self) -> Result<u16> {
+        const FIRST_HALF: u32 = 0x46;
+        const SECOND_BATCH: u32 = 1;
+        /// One of the first batch that works as those of the second one.
+        const AS_SECOND: u32 = 0x930;
+        const FOR_THE_COMPUTER: u32 = 1 << 31;
+        let revision = self.slot.read(register::REVISION);
+        let batch = match chip_of(revision) {
+            LATER_HALF => SECOND_BATCH,
+            FIRST_HALF => {
+                let about = self.awake(|card| {
+                    let shared = card.second(inside::SHARED);
+                    let value = card.read_inside(shared);
+                    card.write_inside(shared, value | FOR_THE_COMPUTER);
+                    Ok(card.read_inside(inside::ABOUT))
+                })?;
+                match about >> 24 & 0xF {
+                    0 if about & 0xFFF == AS_SECOND => SECOND_BATCH,
+                    // There is no program for those, which were not sold.
+                    0 => return Err(Failure::Model(about)),
+                    batch => batch,
+                }
+            }
+            _ => 0,
+        };
+        Ok((revision | batch) as u16)
     }
 
     /// While the half that is in the processor's chip reads its loader, it would be left waiting for the
@@ -284,7 +342,7 @@ impl<S: Slot> Card<S> {
     fn add(&mut self, data: &[u8]) -> Result<u32> {
         let at = self.free;
         let end = at + data.len().next_multiple_of(crate::ALIGNMENT);
-        if end > crate::MEMORY {
+        if end > place::PROGRAM_END {
             return Err(Failure::File);
         }
         self.slot.store(at, data);
@@ -346,7 +404,7 @@ impl<S: Slot> Card<S> {
         const PLACES: [u8; 4] = [8 - 3, 0, 9, 0];
 
         let mut more = alloc::vec![0; MORE_SIZE];
-        let revision = self.slot.read(register::REVISION) as u16;
+        let revision = self.revision()?;
         more[..2].copy_from_slice(&revision.to_le_bytes());
         more[4..6].copy_from_slice(&(MORE_SIZE as u16 / 4).to_le_bytes());
         let how = match self.kind.inside {
@@ -391,15 +449,29 @@ impl<S: Slot> Card<S> {
     }
 
     /// Its program works, and before anything else it waits for what its radio is told besides, if there
-    /// is anything.
-    pub fn tell_radio(&mut self, more: Option<&[u8]>) -> Result<()> {
+    /// is anything. Some want it whole and others want each part apart, with a list of where they are.
+    pub fn tell_radio(&mut self, more: Option<&[&[u8]]>, in_parts: bool) -> Result<()> {
         const WHERE: usize = place::MORE + 16;
         const SIZE: usize = place::MORE + 24;
         const IS_THERE: u32 = 1 << 20;
         if let Some(more) = more {
-            let address = self.add(more)?;
+            const PARTS: usize = 64;
+            let address = if in_parts {
+                let mut list = [0; PARTS * 8];
+                if more.len() > PARTS {
+                    return Err(Failure::File);
+                }
+                for (part, place) in more.iter().zip(list.as_chunks_mut::<8>().0) {
+                    let address = self.add(part)?;
+                    place[..4].copy_from_slice(&address.to_le_bytes());
+                }
+                self.add(&list)?
+            } else {
+                self.add(&more.concat())?
+            };
+            let size: usize = more.iter().map(|part| part.len()).sum();
             self.slot.set_word(WHERE, address);
-            self.slot.set_word(SIZE, more.len() as u32);
+            self.slot.set_word(SIZE, size as u32);
         }
         self.awake(|card| {
             card.write_inside(card.second(inside::CALL), IS_THERE);
@@ -419,12 +491,21 @@ impl<S: Slot> Card<S> {
         self.slot.sleep(1);
         self.change(register::LINK_POWER, WITHOUT_SAVING, 0);
         self.slot.sleep(5);
-        self.change(register::RESET, 0, reset::STAY_STILL);
-        let _ = self.until(register::RESET, reset::IS_STILL, reset::IS_STILL, 1);
-        self.change(register::STATE, state::IS_STARTED, 0);
-        self.reset();
+        if self.kind.is_newest {
+            use state::newest::{IS_STARTED, IS_STILL, STAY_STILL, STAYS_AWAKE};
+            self.change(register::STATE, 0, STAY_STILL);
+            let _ = self.until(register::STATE, IS_STILL, IS_STILL, 1);
+            self.slot.sleep(10);
+            self.reset();
+            self.change(register::STATE, IS_STARTED | STAYS_AWAKE, 0);
+        } else {
+            self.change(register::RESET, 0, reset::STAY_STILL);
+            let _ = self.until(register::RESET, reset::IS_STILL, reset::IS_STILL, 1);
+            self.change(register::STATE, state::IS_STARTED, 0);
+            self.reset();
+        }
         self.hush();
-        self.close_queue();
+        self.close_queues();
     }
 
     fn stop_rings(&mut self) {

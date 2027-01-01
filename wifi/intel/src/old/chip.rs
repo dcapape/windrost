@@ -9,7 +9,7 @@ use super::rings::FRAMES;
 use super::speeds::{Speeds, slowest};
 use super::{Age, orders as old};
 use crate::air::{self, Decrypted};
-use crate::card::Packet;
+use crate::card::{Line, Packet};
 use crate::chip::{Chip, Stay};
 use crate::orders::{self, Do, ONLY, Order, news};
 use crate::start::word;
@@ -21,6 +21,7 @@ use wifi::station::{Key, KeyKind, Network};
 use wifi_card::air::{header, priority};
 use wifi_card::network::Faster;
 use wifi_card::tkip;
+use wifi_card::wide::Used;
 
 /// What is kept of the network where it is.
 #[derive(Default)]
@@ -176,7 +177,7 @@ impl<S: Slot> Chip<S> {
         let own = orders::network(network, self.mac, Do::Add, false, false, None, true);
         self.tell(Order::NETWORK, &own)?;
         self.ask_for(Order::TOGETHER, &together(Do::Add), TOGETHER)?;
-        let peer = orders::peer(Some(network.mac), None);
+        let peer = orders::peer(Some(network.mac), &Used::little(network.channel));
         self.ask_for(Order::PEER, &old::peer(age, peer, FRAMES), IS_THERE)?;
         self.start_speeds(network, None)?;
 
@@ -267,7 +268,7 @@ impl<S: Slot> Chip<S> {
             return Ok(());
         };
         let chooses = old_air::chooses_speed(&frame);
-        if let Some(place) = self.card.send(&about, &frame)? {
+        if let Some(place) = self.card.send(Line::Rest, &about, &frame)? {
             self.old.turns.remove(&place);
             if chooses && let Some(speeds) = &self.old.speeds {
                 self.old.turns.insert(place, speeds.turn);

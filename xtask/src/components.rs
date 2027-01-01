@@ -281,10 +281,53 @@ pub const SANDERLING_FILES: [&str; 9] = [
 /// lets it be distributed as it is.
 const FIRMWARE: &str = "https://gitlab.com/kernel-firmware/linux-firmware";
 const FIRMWARE_NAME: &str = "linux-firmware";
-const FIRMWARE_FILES: [&str; 50] = [
+const FIRMWARE_FILES: [&str; 146] = [
+    "LICENSES/LICENCE.NXP",
     "LICENSES/LICENCE.iwlwifi-firmware",
     "LICENSES/LICENCE.mediatek",
+    "LICENSES/LICENCE.open-ath9k-htc-firmware",
+    "LICENSES/LICENCE.ralink-a-mediatek-company-firmware",
+    "LICENSES/LICENCE.ralink-firmware.txt",
     "LICENSES/LICENCE.rtlwifi-firmware.txt",
+    "LICENSES/LICENSE.QualcommAtheros-ath10k",
+    "ath10k/QCA6174/hw2.1/board-2.bin",
+    "ath10k/QCA6174/hw2.1/firmware-5.bin",
+    "ath10k/QCA6174/hw2.1/notice_ath10k_firmware-5.txt",
+    "ath10k/QCA6174/hw3.0/board-2.bin",
+    "ath10k/QCA6174/hw3.0/firmware-6.bin",
+    "ath10k/QCA6174/hw3.0/notice_ath10k_firmware-6.txt",
+    "ath10k/QCA9377/hw1.0/board-2.bin",
+    "ath10k/QCA9377/hw1.0/firmware-6.bin",
+    "ath10k/QCA9377/hw1.0/notice_ath10k_firmware-6.txt",
+    "ath10k/QCA9887/hw1.0/board.bin",
+    "ath10k/QCA9887/hw1.0/firmware-5.bin",
+    "ath10k/QCA9887/hw1.0/notice_ath10k_firmware-5.txt",
+    "ath10k/QCA988X/hw2.0/board.bin",
+    "ath10k/QCA988X/hw2.0/firmware-5.bin",
+    "ath10k/QCA988X/hw2.0/notice_ath10k_firmware-5.txt",
+    "ath11k/QCA2066/hw2.1/Notice.txt",
+    "ath11k/QCA2066/hw2.1/amss.bin",
+    "ath11k/QCA2066/hw2.1/board-2.bin",
+    "ath11k/QCA2066/hw2.1/m3.bin",
+    "ath11k/QCA6390/hw2.0/Notice.txt",
+    "ath11k/QCA6390/hw2.0/amss.bin",
+    "ath11k/QCA6390/hw2.0/board-2.bin",
+    "ath11k/QCA6390/hw2.0/m3.bin",
+    "ath11k/QCA6698AQ/hw2.1/Notice.txt",
+    "ath11k/QCA6698AQ/hw2.1/amss.bin",
+    "ath11k/QCA6698AQ/hw2.1/board-2.bin",
+    "ath11k/QCA6698AQ/hw2.1/m3.bin",
+    "ath11k/WCN6855/hw2.0/Notice.txt",
+    "ath11k/WCN6855/hw2.0/amss.bin",
+    "ath11k/WCN6855/hw2.0/board-2.bin",
+    "ath11k/WCN6855/hw2.0/m3.bin",
+    "ath11k/WCN6855/hw2.0/regdb.bin",
+    "ath12k/WCN7850/hw2.0/Notice.txt",
+    "ath12k/WCN7850/hw2.0/amss.bin",
+    "ath12k/WCN7850/hw2.0/board-2.bin",
+    "ath12k/WCN7850/hw2.0/m3.bin",
+    "ath9k_htc/htc_7010-1.4.0.fw",
+    "ath9k_htc/htc_9271-1.4.0.fw",
     "intel/iwlwifi/iwlwifi-3160-17.ucode",
     "intel/iwlwifi/iwlwifi-3168-29.ucode",
     "intel/iwlwifi/iwlwifi-7260-17.ucode",
@@ -300,7 +343,20 @@ const FIRMWARE_FILES: [&str; 50] = [
     "intel/iwlwifi/iwlwifi-Qu-c0-jf-b0-77.ucode",
     "intel/iwlwifi/iwlwifi-QuZ-a0-hr-b0-77.ucode",
     "intel/iwlwifi/iwlwifi-QuZ-a0-jf-b0-77.ucode",
+    "intel/iwlwifi/iwlwifi-bz-b0-fm-c0-93.ucode",
+    "intel/iwlwifi/iwlwifi-bz-b0-fm-c0.pnvm",
+    "intel/iwlwifi/iwlwifi-bz-b0-gf-a0-92.ucode",
+    "intel/iwlwifi/iwlwifi-bz-b0-gf-a0.pnvm",
+    "intel/iwlwifi/iwlwifi-bz-b0-hr-b0-93.ucode",
+    "intel/iwlwifi/iwlwifi-bz-b0-hr-b0.pnvm",
     "intel/iwlwifi/iwlwifi-cc-a0-77.ucode",
+    "intel/iwlwifi/iwlwifi-gl-c0-fm-c0-92.ucode",
+    "intel/iwlwifi/iwlwifi-gl-c0-fm-c0.pnvm",
+    "intel/iwlwifi/iwlwifi-ma-b0-gf-a0-89.ucode",
+    "intel/iwlwifi/iwlwifi-ma-b0-gf-a0.pnvm",
+    "intel/iwlwifi/iwlwifi-ma-b0-gf4-a0-89.ucode",
+    "intel/iwlwifi/iwlwifi-ma-b0-gf4-a0.pnvm",
+    "intel/iwlwifi/iwlwifi-ma-b0-hr-b0-89.ucode",
     "intel/iwlwifi/iwlwifi-so-a0-gf-a0-72.ucode",
     "intel/iwlwifi/iwlwifi-so-a0-gf-a0.pnvm",
     "intel/iwlwifi/iwlwifi-so-a0-gf4-a0-72.ucode",
@@ -309,15 +365,48 @@ const FIRMWARE_FILES: [&str; 50] = [
     "intel/iwlwifi/iwlwifi-so-a0-jf-b0-72.ucode",
     "intel/iwlwifi/iwlwifi-ty-a0-gf-a0-72.ucode",
     "intel/iwlwifi/iwlwifi-ty-a0-gf-a0.pnvm",
+    "mediatek/mt7601u.bin",
+    "mediatek/mt7662.bin",
+    "mediatek/mt7662_rom_patch.bin",
+    "mediatek/mt7927/WIFI_MT6639_PATCH_MCU_2_1_hdr.bin",
+    "mediatek/mt7927/WIFI_RAM_CODE_MT6639_2_1.bin",
+    "mediatek/mt7928/CBMCU_CODE_MT7935_1_1.bin",
+    "mediatek/mt7928/WIFI_MT7935_PATCH_MCU_1_1_hdr.bin",
+    "mediatek/mt7928/WIFI_MT7935_PHY_RAM_CODE_1_1.bin",
+    "mediatek/mt7928/WIFI_RAM_CODE_MT7935_1_1.bin",
     "mediatek/BT_RAM_CODE_MT7902_1_1_hdr.bin",
     "mediatek/BT_RAM_CODE_MT7922_1_1_hdr.bin",
     "mediatek/BT_RAM_CODE_MT7961_1_2_hdr.bin",
     "mediatek/BT_RAM_CODE_MT7961_1a_2_hdr.bin",
+    "mediatek/WIFI_MT7902_patch_mcu_1_1_hdr.bin",
     "mediatek/WIFI_MT7922_patch_mcu_1_1_hdr.bin",
     "mediatek/WIFI_MT7961_patch_mcu_1_2_hdr.bin",
+    "mediatek/WIFI_MT7961_patch_mcu_1a_2_hdr.bin",
+    "mediatek/WIFI_RAM_CODE_MT7902_1.bin",
     "mediatek/WIFI_RAM_CODE_MT7922_1.bin",
     "mediatek/WIFI_RAM_CODE_MT7961_1.bin",
+    "mediatek/WIFI_RAM_CODE_MT7961_1a.bin",
     "mediatek/mt7925/BT_RAM_CODE_MT7925_1_1_hdr.bin",
+    "mediatek/mt7925/WIFI_MT7925_PATCH_MCU_1_1_hdr.bin",
+    "mediatek/mt7925/WIFI_RAM_CODE_MT7925_1_1.bin",
+    "mrvl/pcie8897_uapsta.bin",
+    "mrvl/pcieuart8997_combo_v4.bin",
+    "mrvl/pcieusb8997_combo_v4.bin",
+    "mrvl/usb8766_uapsta.bin",
+    "mrvl/usb8797_uapsta.bin",
+    "mrvl/usb8801_uapsta.bin",
+    "mrvl/usbusb8997_combo_v4.bin",
+    "rt2561.bin",
+    "rt2561s.bin",
+    "rt2661.bin",
+    "rt2860.bin",
+    "rt2870.bin",
+    "rt3290.bin",
+    "rt73.bin",
+    "rtw88/rtw8723d_fw.bin",
+    "rtw88/rtw8812a_fw.bin",
+    "rtw88/rtw8814a_fw.bin",
+    "rtw88/rtw8821a_fw.bin",
     "rtw88/rtw8821c_fw.bin",
     "rtw88/rtw8822b_fw.bin",
     // Of the Radeon of the Ryzen 6000.
@@ -333,6 +422,13 @@ const FIRMWARE_FILES: [&str; 50] = [
     "amdgpu/yellow_carp_toc.bin",
     "amdgpu/yellow_carp_vcn.bin",
     "LICENSES/LICENSE.amdgpu",
+    "rtw88/rtw8822c_fw.bin",
+    "rtw89/rtw8851b_fw-1.bin",
+    "rtw89/rtw8852a_fw-1.bin",
+    "rtw89/rtw8852b_fw-2.bin",
+    "rtw89/rtw8852bt_fw-1.bin",
+    "rtw89/rtw8852c_fw-2.bin",
+    "rtw89/rtw8922a_fw-4.bin",
 ];
 /// Next to each font and third-party program, the version that was downloaded.
 const FONT_VERSION: &str = "version.txt";
@@ -739,7 +835,7 @@ pub fn pinget() -> Result<([PathBuf; 2], String)> {
 /// A file of the firmware of a manufacturer, or its license.
 pub struct Firmware {
     pub maker: &'static str,
-    /// Without the folders it is in there.
+    /// Without the folders it is in there, unless they are needed to tell it apart.
     pub name: &'static str,
     pub path: PathBuf,
     pub is_license: bool,
@@ -754,29 +850,71 @@ pub fn firmware() -> Result<(Vec<Firmware>, String)> {
         return Err(format!("{FIRMWARE_NAME} is not up to date: run «{order}»").into());
     }
     let files = FIRMWARE_FILES.map(|file| {
-        let name = file.rsplit('/').next().unwrap_or(file);
+        // Those of Qualcomm are called the same for every chip: only their folder tells them apart.
+        let name = match file.split_once('/') {
+            Some(("ath10k" | "ath11k" | "ath12k", name)) => name,
+            _ => file.rsplit('/').next().unwrap_or(file),
+        };
         // They are called as each manufacturer has wanted.
-        let license = file.strip_prefix("LICENSES/LICENCE.");
-        let license = license.or(file.strip_prefix("LICENSES/LICENSE."));
-        let license = license.map(|of| match of {
-            "iwlwifi-firmware" => "intel",
-            "rtlwifi-firmware.txt" => "rtw88",
-            maker => maker,
-        });
-        let maker = license.or_else(|| file.split('/').next());
+        let license = file
+            .strip_prefix("LICENSES/LICEN")
+            .map(|of| match &of[3..] {
+                "NXP" => "mrvl",
+                "QualcommAtheros-ath10k" => "ath10k",
+                "iwlwifi-firmware" => "intel",
+                "open-ath9k-htc-firmware" => "ath9k_htc",
+                "ralink-a-mediatek-company-firmware" => "mediatek-old",
+                "ralink-firmware.txt" => "ralink",
+                "rtlwifi-firmware.txt" => "rtw88",
+                maker => maker,
+            });
+        // Those of Ralink are not in any folder.
+        let own = match file.split_once('/') {
+            // They have a license of their own.
+            Some((_, "mt7601u.bin" | "mt7662.bin" | "mt7662_rom_patch.bin")) => "mediatek-old",
+            Some((first, _)) => first,
+            None => "ralink",
+        };
         Firmware {
-            maker: maker.unwrap_or_default(),
+            maker: license.unwrap_or(own),
             name,
             path: folder.join(file),
             is_license: license.is_some(),
         }
     });
+    let mut files = Vec::from(files);
+    // One license is that of several folders, and each one has to have its own.
+    for (from, to) in [
+        ("ath10k", "ath11k"),
+        ("ath10k", "ath12k"),
+        ("rtw88", "rtw89"),
+    ] {
+        let one = files.iter().find(|one| one.is_license && one.maker == from);
+        let path = one
+            .ok_or("a license of the firmware is missing")?
+            .path
+            .clone();
+        files.push(Firmware {
+            maker: to,
+            name: "LICENSE.txt",
+            path,
+            is_license: true,
+        });
+    }
+    // None of them can be given without it.
+    let has_license = |maker| {
+        let mut all = files.iter();
+        all.any(|one| one.is_license && one.maker == maker)
+    };
+    if let Some(one) = files.iter().find(|one| !has_license(one.maker)) {
+        return Err(format!("the firmware of {} has no license", one.maker).into());
+    }
     let origin = format!(
         "Firmware of the adapters, from each manufacturer, unchanged and only compressed. It is not \
          part of windrost nor under its license: that of each one is in its folder (LICENSE.txt).\r\n\
          Where it comes from: {FIRMWARE}/-/tree/{version}\r\n"
     );
-    Ok((files.into(), origin))
+    Ok((files, origin))
 }
 
 /// Of a repository that does not serve individual files, brings only the ones asked for.

@@ -24,12 +24,14 @@ struct World {
 impl World {
     /// Before it has been given its program.
     fn off() -> Self {
-        let mut fake = Fake::new();
-        fake.registers.insert(0x7001_0200, 0x7922);
-        let fake = Rc::new(RefCell::new(fake));
+        Self::off_as(0x7922)
+    }
+
+    fn off_as(model: u32) -> Self {
+        let fake = Rc::new(RefCell::new(Fake::of(model)));
         let (board, extra) = Board::new(fake.clone());
         Self {
-            chip: Chip::new(Pci::new(board)),
+            chip: Chip::new(Pci::of(board, model as u16)),
             fake,
             extra,
         }
@@ -46,7 +48,12 @@ impl World {
     }
 
     fn joined() -> Self {
-        let mut world = Self::on();
+        Self::joined_as(0x7922)
+    }
+
+    fn joined_as(model: u32) -> Self {
+        let mut world = Self::off_as(model);
+        world.start().unwrap();
         world.join();
         world
     }
@@ -160,8 +167,47 @@ fn models() {
     let old = ("MediaTek MT7921", "WIFI_RAM_CODE_MT7961_1.bin");
     assert_eq!(names(0x7961, 0), Ok(old));
     // It says that it is the same one, and it is not.
-    assert_eq!(names(0x7961, 1 << 7), Err(Failure::Model(0x7920)));
-    assert_eq!(names(0x7902, 0), Err(Failure::Model(0x7902)));
+    let other = ("MediaTek MT7920", "WIFI_RAM_CODE_MT7961_1a.bin");
+    assert_eq!(names(0x7961, 1 << 7), Ok(other));
+    let single = ("MediaTek MT7902", "WIFI_RAM_CODE_MT7902_1.bin");
+    assert_eq!(names(0x7902, 0), Ok(single));
+    assert_eq!(names(0x7928, 0), Err(Failure::Model(0x7928)));
+}
+
+/// The MT7902 has its rings in other places, and one less.
+#[test]
+fn a_single_ring_for_what_is_told() {
+    let mut world = World::off_as(0x7902);
+    // Whoever used it before may have left it as it wanted.
+    for register in [0x7C02_4410, 0x7C02_4540] {
+        world.fake.borrow_mut().registers.insert(register, 0xDEAD);
+    }
+    world.start().unwrap();
+    let fake = world.fake.borrow();
+    let all = [
+        (0x7C02_4600, 0x0100_0004),
+        (0x7C02_4604, 0x0140_0004),
+        (0x7C02_4608, 0x0180_0004),
+        (0x7C02_460C, 0x01C0_0004),
+        (0x7C02_4610, 0x0200_0004),
+        (0x7C02_4614, 0x0240_0004),
+        (0x7C02_4618, 0x0280_0004),
+        (0x7C02_463C, 0x02C0_0004),
+        (0x7C02_4640, 0x0300_0004),
+        (0x7C02_4644, 0),
+        (0x7C02_4680, 0x0000_0004),
+        (0x7C02_4684, 0x0040_0004),
+        (0x7C02_4688, 0x0080_0004),
+        (0x7C02_468C, 0x00C0_0004),
+        (0x7C02_4690, 0),
+        // Nobody has touched those that it does not have.
+        (0x7C02_4410, 0xDEAD),
+        (0x7C02_4540, 0xDEAD),
+    ];
+    for (register, value) in all {
+        assert_eq!(fake.register(register), value, "{register:#x}");
+    }
+    assert_ne!(fake.register(0x7C02_43F0), 0);
 }
 
 #[test]
@@ -224,7 +270,13 @@ fn what_goes_out() {
 
 #[test]
 fn the_rings_go_around() {
-    let mut world = World::joined();
+    for model in [0x7922, 0x7902, 0x7925] {
+        the_rings_go_around_in(model);
+    }
+}
+
+fn the_rings_go_around_in(model: u32) {
+    let mut world = World::joined_as(model);
     // More than there are places, in both directions.
     for order in 0..1200 {
         world.send(data(1500, order)).unwrap();
@@ -247,7 +299,8 @@ fn the_rings_go_around() {
     }
     assert!(all == (0..1000).map(|order| data(100, order)).collect::<Vec<_>>());
     // And so do the orders.
-    let mut world = World::on();
+    let mut world = World::off_as(model);
+    world.start().unwrap();
     for _ in 0..50 {
         world.chip.perform(&Action::Scan(Vec::new())).unwrap();
         world.fake.borrow_mut().finish_search();
@@ -370,16 +423,19 @@ fn real_files() {
     let Ok(folder) = std::env::var("WIFI_FIRMWARE") else {
         return;
     };
-    let mut world = World::off();
-    let model = world.chip.identify().unwrap();
-    let read = |name| std::fs::read(format!("{folder}/{name}")).unwrap();
-    world
-        .chip
-        .start(&read(model.patch), &read(model.code))
-        .unwrap();
-    let fake = world.fake.borrow();
-    for (address, mode, data) in &fake.sections {
-        println!("{address:#x} {mode:#x} {}", data.len());
+    for number in [0x7961, 0x7922, 0x7920, 0x7902] {
+        let mut world = World::off_as(number);
+        let model = world.chip.identify().unwrap();
+        let read = |name| std::fs::read(format!("{folder}/{name}")).unwrap();
+        world
+            .chip
+            .start(&read(model.patch), &read(model.code))
+            .unwrap();
+        let fake = world.fake.borrow();
+        println!("{}", model.name);
+        for (address, mode, data) in &fake.sections {
+            println!("{address:#x} {mode:#x} {}", data.len());
+        }
+        println!("{:x?}", fake.start);
     }
-    println!("{:x?}", fake.start);
 }

@@ -7,6 +7,7 @@ mod arch;
 mod audit;
 mod benchmark;
 mod bluetooth;
+mod computer;
 mod console;
 mod debug;
 mod desktop;
