@@ -62,14 +62,16 @@ pub fn publisher(program: &str) -> Option<String> {
     const CLOSE: u32 = 2;
     /// The question does not wait for the network.
     const ONLY_KNOWN: u32 = 0x1000;
-    let verify = load!(c"wintrust.dll", c"WinVerifyTrust" as Verify);
+    // In Windows, those of the signature are in `wintrust.dll`. Here that is not a file, and only
+    // programs that declare it in theirs get `crypt32.dll` in its place: see `stand_in`, in `ntdll`.
+    let verify = load!(c"crypt32.dll", c"WinVerifyTrust" as Verify);
     let from_state = load!(
-        c"wintrust.dll",
+        c"crypt32.dll",
         c"WTHelperProvDataFromStateData" as FromState
     );
-    let signer = load!(c"wintrust.dll", c"WTHelperGetProvSignerFromChain" as Signer);
+    let signer = load!(c"crypt32.dll", c"WTHelperGetProvSignerFromChain" as Signer);
     let certificate = load!(
-        c"wintrust.dll",
+        c"crypt32.dll",
         c"WTHelperGetProvCertFromChain" as Certificate
     );
     let name = load!(c"crypt32.dll", c"CertGetNameStringW" as Name);
