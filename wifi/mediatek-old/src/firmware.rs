@@ -1,6 +1,6 @@
 //! The files: what corrects the program that the chip has inside, and the program that goes on top.
 
-/// The files that any of the chips needs, by their names in `linux-firmware`. There are others there
+/// The files that any of the MT76x2 needs, by their names in `linux-firmware`. There are others there
 /// for USB, with an `u`, but Linux does not use them.
 pub const NAMES: [&str; 2] = ["mt7662_rom_patch.bin", "mt7662.bin"];
 
@@ -12,6 +12,15 @@ pub struct Program<'a> {
     /// The crystal of this card is of the other kind, and the program has to be told.
     pub has_other_crystal: bool,
 }
+
+/// What is done first in those with a single antenna, which goes apart from the rest of the code.
+pub(crate) const FIRST: usize = 64;
+
+/// The program of those with a single antenna is called in another way in each one.
+pub(crate) const USB_SINGLE: [&str; 1] = ["mt7610u.bin"];
+pub(crate) const PCI_SINGLE: [&str; 1] = ["mt7610e.bin"];
+/// And that of those that share the chip with Bluetooth.
+pub(crate) const SHARED_SINGLE: [&str; 1] = ["mt7650e.bin"];
 
 /// Where each part goes has room for this much.
 const MOST_CODE: usize = 0x1_0000;
@@ -32,11 +41,21 @@ pub(crate) fn patch(file: &[u8]) -> Option<&[u8]> {
 
 /// `None` if the file is not right.
 pub(crate) fn program(file: &[u8]) -> Option<Program<'_>> {
+    parts(file, MOST_CODE)
+}
+
+/// The same for those with a single antenna, which have more room.
+pub(crate) fn single(file: &[u8]) -> Option<Program<'_>> {
+    const MOST: usize = 0x5_4000 - FIRST;
+    parts(file, MOST).filter(|program| program.code.len() > FIRST)
+}
+
+fn parts(file: &[u8], most_code: usize) -> Option<Program<'_>> {
     const HEADER: usize = 32;
     let word = |at: usize| Some(u32::from_le_bytes(*file.get(at..)?.first_chunk()?) as usize);
     let (code, data) = (word(0)?, word(4)?);
     let is_right = |size: usize, most: usize| size != 0 && size.is_multiple_of(4) && size <= most;
-    if !is_right(code, MOST_CODE) || !is_right(data, MOST_DATA) {
+    if !is_right(code, most_code) || !is_right(data, MOST_DATA) {
         return None;
     }
     if file.len() != HEADER + code + data {

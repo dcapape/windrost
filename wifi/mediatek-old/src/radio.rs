@@ -52,6 +52,11 @@ impl Watch {
     pub fn forget_network(&mut self) {
         self.average = None;
     }
+
+    /// How strongly the network is heard.
+    pub fn signal(&self) -> Option<i32> {
+        self.average.map(|average| average / 16)
+    }
 }
 
 /// How the power of each speed is told to the chip.
@@ -342,6 +347,9 @@ impl<L: Link> Chip<L> {
     /// Once a second, while it is not looking for anything.
     pub(crate) fn look_after(&mut self) -> Result<(), L::Error> {
         const EACH: u64 = 1000;
+        if self.is_single() {
+            return self.look_after_single();
+        }
         let now = self.link.now();
         let Some(place) = self.place else {
             return Ok(());
