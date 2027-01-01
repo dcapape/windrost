@@ -2,7 +2,10 @@
 //! Windows, each one has its instance ID, which says which one it is, and a number, which in a
 //! program is always the same one.
 
+use super::drivers::read_date;
+use super::install::{CLASS, DISABLED, ENUM};
 use super::names::{self, Class, Guid, Words};
+use super::saved::{self, Key};
 use crate::native::NtQuerySystemInformation;
 use crate::processes::ask;
 use alloc::format;
@@ -17,6 +20,7 @@ use core::arch::x86_64::__cpuid;
 /// Why one does not work, as in the Device Manager of Windows.
 pub mod problem {
     pub const CANNOT_START: u32 = 10;
+    pub const DISABLED: u32 = 22;
     pub const NO_DRIVER: u32 = 28;
     /// It says that it does not work, or it does not even say who it is.
     pub const REPORTED: u32 = 43;
@@ -51,7 +55,26 @@ pub struct Node {
     pub regions: Vec<Region>,
     pub line: Option<u32>,
     /// The class by which programs find it to open it, and by what name they do.
-    pub interface: Option<(Guid, String)>,
+    pub interfaces: Vec<(Guid, String)>,
+    /// Of those of PCI that windrost does not drive: where it is, as the kernel wants it.
+    pub place: Option<u32>,
+    /// The driver of Windows that it has.
+    pub installed: Option<Installed>,
+}
+
+/// A driver of Windows, as its key in the class of the device says.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Installed {
+    /// The class and a number.
+    pub key: String,
+    /// The `.inf`, by its name in the store, and the section that installs it.
+    pub inf: String,
+    pub section: String,
+    pub extension: String,
+    pub matching: String,
+    pub provider: String,
+    pub version: String,
+    pub date: i64,
 }
 
 impl Node {
@@ -79,7 +102,10 @@ static TABLE: Lock<Vec<(Arc<Node>, bool)>> = Lock::new(Vec::new());
 
 /// Looks again at what there is.
 pub fn refresh() {
-    let new = build(&from_kernel(), crate::ui_languages::is_spanish());
+    let mut new = build(&from_kernel(), crate::ui_languages::is_spanish());
+    for node in new.iter_mut().filter(|node| node.place.is_some()) {
+        put_driver(node);
+    }
     let mut table = TABLE.lock();
     table.iter_mut().for_each(|one| one.1 = false);
     for node in new {
@@ -122,6 +148,41 @@ pub fn children(id: &str) -> Vec<(u32, Arc<Node>)> {
     let mut all = all();
     all.retain(|(_, node)| node.parent == id);
     all
+}
+
+/// What has been installed for one that windrost does not drive.
+fn put_driver(node: &mut Node) {
+    let own = Key::open(saved::MACHINE, &format!(r"{ENUM}\{}", node.id));
+    let name = own.as_ref().map_or(String::new(), |own| own.text("Driver"));
+    let key = Key::open(saved::MACHINE, &format!(r"{CLASS}\{name}"));
+    let (Ok(own), Some(key)) = (own, key.ok().filter(|_| !name.is_empty())) else {
+        // The kernel remembers that the last one that it had did not start.
+        if node.problem == problem::CANNOT_START {
+            node.problem = problem::NO_DRIVER;
+            node.service.clear();
+        }
+        return;
+    };
+    let text = |value: &str| key.text(value);
+    node.installed = Some(Installed {
+        inf: text("InfPath"),
+        section: text("InfSection"),
+        extension: text("InfSectionExt"),
+        matching: text("MatchingDeviceId"),
+        provider: text("ProviderName"),
+        version: text("DriverVersion"),
+        date: read_date(&text("DriverDate")),
+        key: name,
+    });
+    node.class = Guid::read(&own.text("ClassGUID")).and_then(names::find);
+    node.description = own.text("DeviceDesc");
+    node.maker = own.text("Mfg");
+    node.service = own.text("Service");
+    if own.number("ConfigFlags") & DISABLED != 0 {
+        node.problem = problem::DISABLED;
+    } else if node.problem == problem::NO_DRIVER {
+        node.problem = problem::CANNOT_START;
+    }
 }
 
 fn from_kernel() -> Vec<Device> {
@@ -230,6 +291,17 @@ fn interface(one: &Device, id: &str) -> Option<(Guid, String)> {
     let path = format!(r"{}#{id}", Id(one)).replace('\\', "#");
     let path = format!(r"\\?\{}", path.to_ascii_lowercase());
     Some((Guid::read(id)?, path))
+}
+
+/// The same, of those that a driver of Windows gives to its device.
+fn given_interface(one: &Device, id: &str) -> Option<(Guid, String)> {
+    let (class, rest) = (text(&one.name), text(&one.serial));
+    let path = format!(r"\\?\{}#{class}", id.replace('\\', "#")).to_ascii_lowercase();
+    let path = match rest.is_empty() {
+        true => path,
+        false => format!(r"{path}\{rest}"),
+    };
+    Some((Guid::read(&class)?, path))
 }
 
 /// What a collection of an HID device is for, by its page and its usage.
@@ -451,7 +523,8 @@ impl Builder {
         let (vendor, product, class) = (one.vendor, one.product, one.class);
         let (bus, slot, part) = (one.place >> 8, one.place >> 3 & 0x1F, one.place & 7);
         let is_bridge = class >> 16 == BRIDGE;
-        let is_unknown = one.state == state::UNKNOWN && !is_bridge;
+        let is_foreign = one.functions & function::FOREIGN != 0;
+        let is_unknown = (one.state == state::UNKNOWN || is_foreign) && !is_bridge;
         let (known, words) = names::by_class(class);
         let maker = names::maker(vendor).unwrap_or_default();
         let description = match names::product(vendor, product) {
@@ -518,9 +591,16 @@ impl Builder {
             address: Some(slot << 16 | part),
             problem: match one.state {
                 state::FAILED => problem::CANNOT_START,
+                state::WORKS if is_foreign => 0,
                 _ if is_unknown => problem::NO_DRIVER,
                 _ => 0,
             },
+            place: is_unknown.then_some(one.place),
+            interfaces: all
+                .iter()
+                .filter(|other| (other.kind, other.controller) == (kind::INTERFACE, one.place))
+                .filter_map(|other| given_interface(other, &pci_id(one)))
+                .collect(),
             regions: one
                 .regions
                 .iter()
@@ -691,9 +771,9 @@ impl Builder {
                 state::UNKNOWN => problem::NO_DRIVER,
                 _ => 0,
             },
-            interface: match parts[..] {
-                [part] if is_free => interface(part, &text(&part.name)),
-                _ => None,
+            interfaces: match parts[..] {
+                [part] if is_free => interface(part, &text(&part.name)).into_iter().collect(),
+                _ => Vec::new(),
             },
             ..Node::default()
         };
@@ -780,7 +860,7 @@ impl Builder {
                 node.path = format!("{path}#USBMI({})", part.line);
                 node.address = Some(part.line);
                 if !is_hid {
-                    node.interface = interface(part, &text(&part.name));
+                    node.interfaces.extend(interface(part, &text(&part.name)));
                 }
                 self.add(node);
             }
@@ -811,7 +891,7 @@ impl Builder {
             _ => "",
         }
         .into();
-        node.interface = interface(part, HID_INTERFACE);
+        node.interfaces.extend(interface(part, HID_INTERFACE));
         self.add(node);
     }
 

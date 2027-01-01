@@ -1,5 +1,6 @@
 //! The part of `setupapi` that lists the devices and says what each one is.
 
+use super::install;
 use super::names::{self, Class, Guid};
 use super::nodes::{self, Node};
 use super::properties::{self, Key, Value};
@@ -13,7 +14,6 @@ use comun::user::Lock;
 
 pub const INVALID_USER_BUFFER: u32 = 1784;
 const INVALID_CLASS: u32 = 0xE000_0206;
-const NOT_DISABLEABLE: u32 = 0xE000_0231;
 
 /// `SP_DEVINFO_DATA`.
 #[repr(C)]
@@ -28,6 +28,9 @@ pub struct List {
     handle: u64,
     class: Guid,
     pub members: Vec<u32>,
+    /// What `SetupDiSetClassInstallParams` has left for a device: the function that it is for, and
+    /// what it has to become.
+    change: Option<(u32, [u32; 2])>,
     /// It is of what can be opened.
     pub has_interfaces: bool,
 }
@@ -43,6 +46,7 @@ fn keep(class: Guid, members: Vec<u32>) -> u64 {
         handle,
         class,
         members,
+        change: None,
         has_interfaces: false,
     });
     handle
@@ -161,13 +165,13 @@ pub unsafe extern "system" fn SetupDiGetClassDevsW(
         }
         // In a list of what can be opened, it is the class of the interface.
         let own = match has_interfaces {
-            true => node.interface.as_ref().map(|one| one.0),
-            false => node.class.map(|one| one.id),
+            true => node.interfaces.iter().map(|one| one.0).collect(),
+            false => node.class.map(|one| one.id).into_iter().collect::<Vec<_>>(),
         };
-        if has_interfaces && own.is_none() {
+        if has_interfaces && own.is_empty() {
             return false;
         }
-        let is_class = class.is_none_or(|id| own == Some(*id));
+        let is_class = class.is_none_or(|id| own.contains(id));
         // It can also be a whole ID.
         let is_from = from.is_empty()
             || node.bus_name().eq_ignore_ascii_case(&from)
@@ -517,42 +521,111 @@ pub unsafe extern "system" fn SetupDiGetDevicePropertyKeys(
 
 // --- Changing them ---
 
-/// It is accepted, but what counts is what `SetupDiCallClassInstaller` says then.
+const PROPERTY_CHANGE: u32 = 0x12;
+
+/// `SP_CLASSINSTALL_HEADER`: its size, and the function that it is for. Behind it, for the only one
+/// that is known (`SP_PROPCHANGE_PARAMS`), what it has to become.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetupDiSetClassInstallParamsW(
     list: u64,
     info: *const Info,
-    _parameters: u64,
-    _size: u32,
+    parameters: *const u32,
+    size: u32,
 ) -> Bool {
-    unsafe { member(list, info) }.is_some().into()
+    const HEAD: u32 = 8;
+    const WHOLE: u32 = 20;
+    // Without a device, they are for the whole list: nobody uses them.
+    let number = match unsafe { info.as_ref() } {
+        Some(info) if unsafe { member(list, info) }.is_some() => info.number,
+        Some(_) => return 0,
+        None => 0,
+    };
+    if parameters.is_null() {
+        with_list(list, |list| list.change = None);
+        return TRUE;
+    }
+    // SAFETY: the caller says how much there is.
+    let change = unsafe {
+        if size < HEAD || *parameters != HEAD {
+            return fail(INVALID_USER_BUFFER);
+        }
+        match *parameters.add(1) {
+            PROPERTY_CHANGE if size < WHOLE => return fail(INVALID_USER_BUFFER),
+            PROPERTY_CHANGE => [PROPERTY_CHANGE, *parameters.add(2)],
+            other => [other, 0],
+        }
+    };
+    with_list(list, |list| list.change = Some((number, change))).map_or(0, |()| TRUE)
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetupDiSetClassInstallParamsA(
     list: u64,
     info: *const Info,
-    parameters: u64,
+    parameters: *const u32,
     size: u32,
 ) -> Bool {
     unsafe { SetupDiSetClassInstallParamsW(list, info, parameters, size) }
 }
 
-/// The drivers are part of the kernel: they cannot be stopped, removed or changed for others.
+/// Of `function`, the ones that change something. The drivers that are part of the kernel cannot be
+/// stopped, removed or changed for others.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetupDiCallClassInstaller(
     function: u32,
     list: u64,
     info: *const Info,
 ) -> Bool {
-    const PROPERTY_CHANGE: u32 = 0x12;
-    if unsafe { member(list, info) }.is_none() {
+    const REMOVE: u32 = 0x05;
+    const ENABLE: u32 = 1;
+    const DISABLE: u32 = 2;
+    const RESTART: u32 = 3;
+    const START: u32 = 4;
+    const STOP: u32 = 5;
+    let Some(node) = (unsafe { member(list, info) }) else {
         return 0;
-    }
-    fail(match function {
-        PROPERTY_CHANGE => NOT_DISABLEABLE,
-        _ => error::NOT_SUPPORTED,
-    })
+    };
+    let number = unsafe { (*info).number };
+    let change = with_list(list, |list| list.change).flatten();
+    let change = change.filter(|one| one.0 == number).map(|one| one.1);
+    let result = match (function, change) {
+        (REMOVE, _) => install::uninstall(&node),
+        (PROPERTY_CHANGE, Some([PROPERTY_CHANGE, to])) => match to {
+            _ if node.installed.is_none() => Err(install::NOT_DISABLEABLE),
+            ENABLE | START => install::enable(&node),
+            DISABLE | STOP => install::disable(&node),
+            RESTART => install::restart(&node),
+            _ => Err(error::INVALID_PARAMETER),
+        },
+        (PROPERTY_CHANGE, _) => Err(error::INVALID_PARAMETER),
+        _ => Err(error::NOT_SUPPORTED),
+    };
+    nodes::refresh();
+    finished(result)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SetupDiChangeState(list: u64, info: *const Info) -> Bool {
+    unsafe { SetupDiCallClassInstaller(PROPERTY_CHANGE, list, info) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SetupDiRemoveDevice(list: u64, info: *const Info) -> Bool {
+    const REMOVE: u32 = 0x05;
+    unsafe { SetupDiCallClassInstaller(REMOVE, list, info) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SetupDiRestartDevices(list: u64, info: *const Info) -> Bool {
+    let Some(node) = (unsafe { member(list, info) }) else {
+        return 0;
+    };
+    let result = match node.installed {
+        Some(_) => install::restart(&node),
+        None => Err(install::NOT_DISABLEABLE),
+    };
+    nodes::refresh();
+    finished(result)
 }
 
 // --- The classes ---
@@ -560,7 +633,7 @@ pub unsafe extern "system" fn SetupDiCallClassInstaller(
 fn by_id(id: *const Guid) -> Option<&'static Class> {
     // SAFETY: whoever calls gives a valid one, or none.
     let id = unsafe { id.as_ref() }?;
-    names::CLASSES.into_iter().find(|class| class.id == *id)
+    names::find(*id)
 }
 
 unsafe fn deliver_classes(
@@ -592,7 +665,7 @@ pub unsafe extern "system" fn SetupDiBuildClassInfoList(
     size: u32,
     needed: *mut u32,
 ) -> Bool {
-    unsafe { deliver_classes(names::CLASSES.into_iter(), target, size, needed) }
+    unsafe { deliver_classes(names::all().into_iter(), target, size, needed) }
 }
 
 #[unsafe(no_mangle)]
@@ -616,7 +689,7 @@ pub unsafe extern "system" fn SetupDiClassGuidsFromNameW(
     needed: *mut u32,
 ) -> Bool {
     let name = String::from_utf16_lossy(unsafe { wide(name) });
-    let classes = names::CLASSES.into_iter();
+    let classes = names::all().into_iter();
     let found = classes.filter(|class| class.name.eq_ignore_ascii_case(&name));
     unsafe { deliver_classes(found, target, size, needed) }
 }

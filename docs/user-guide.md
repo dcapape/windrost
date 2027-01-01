@@ -746,7 +746,7 @@ Win+L locks the session. There is no password: a key or a click unlocks it.
 | `schtasks /create /tn Copy /tr "C:\folder\copy.bat" /sc daily /st 21:00` | Open a program every day at nine in the evening |
 | `schtasks /create /tn Warn /tr "C:\folder\warn.bat" /sc onevent /ec System /mo "*[System[EventID=7000]]"` | Open a program when a service does not start |
 | `wevtutil qe System /c:5 /rd:true /f:text` | The last five things that have happened |
-| `sudo sc create name type= kernel binPath= C:\folder\driver.sys`, `sudo sc start name` | Load a Windows driver. Only those that are software work, and one that fails stops the computer: see [Compatibility](compatibility.md#system-limitations) |
+| `sudo sc create name type= kernel binPath= C:\folder\driver.sys`, `sudo sc start name` | Load a Windows driver. Those of a device are installed in the [Device Manager](#device-manager). One that fails stops the computer: see [Compatibility](compatibility.md#system-limitations) |
 | `schtasks /query`, `schtasks /run /tn Copy`, `schtasks /delete /tn Copy` | Show the tasks, run one now and delete it |
 
 A task that needs the rights of an administrator, or that opens when the computer starts, can only be created
@@ -763,7 +763,21 @@ The menu **Ver** also shows the devices by what they are plugged into, the inter
 that each one uses, and the hidden devices. **Buscar cambios de hardware** looks again, although what is plugged
 in or unplugged by USB appears and disappears on its own.
 
-The drivers are part of windrost: they are updated with it, and they cannot be uninstalled or disabled.
+Most drivers are part of windrost: they are updated with it, and they cannot be uninstalled or disabled. A PCI device
+for which windrost has none can be given one of Windows, with **Actualizar controlador**: the best one of those already
+added, or that of a folder with its `.inf`. Then it can also be disabled and uninstalled. All of that needs an
+administrator.
+
+| Command | What it does |
+|---|---|
+| `pnputil /enum-devices /problem` | The devices that do not work |
+| `sudo pnputil /add-driver C:\folder\driver.inf /install` | Add a driver, and install it where it is good |
+| `pnputil /enum-drivers` | The ones that have been added |
+| `sudo pnputil /delete-driver oem0.inf /uninstall` | Remove one, also from the devices that have it |
+
+Few drivers of manufacturers work yet: see [Compatibility](compatibility.md#system-limitations). windrost does not
+check who has signed them, and one that fails stops the computer. If that happens when it starts, the device is left
+stopped the next time.
 
 ## Shared folders of the network
 

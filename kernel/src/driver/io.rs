@@ -161,6 +161,16 @@ pub unsafe extern "win64" fn delete_link(link: *const UnicodeString) -> Status {
     remove_name(&link).map_or_else(|error| error, |()| Status::SUCCESS)
 }
 
+/// The same, for the kernel.
+pub fn link(name: &str, target: &str) -> Result {
+    add_name(name, Name::Link(target.into()))
+}
+
+pub fn unlink(name: &str) {
+    // If it was not there, there is nothing to do.
+    _ = remove_name(name);
+}
+
 // Devices.
 
 /// Serializes the lists of devices and what they are attached to.
@@ -266,6 +276,26 @@ unsafe fn leave_device(device: *mut DeviceObject) {
     if is_free {
         unsafe { memory::free(device.cast()) };
     }
+}
+
+/// Whether some program has that device open, or something of the kernel does.
+///
+/// # Safety
+/// Both must exist, and the second one, be on top of the first.
+pub unsafe fn is_open(device: *mut DeviceObject) -> bool {
+    let _guard = DEVICES.lock();
+    unsafe {
+        let mut device = device;
+        while !device.is_null() {
+            // Whoever is on top counts as one.
+            let own = i32::from(!(*device).attached.is_null());
+            if (*device).references > own {
+                return true;
+            }
+            device = (*device).attached;
+        }
+    }
+    false
 }
 
 /// Whether some of its devices is in use.
@@ -819,6 +849,49 @@ unsafe fn give_buffer(
         }
     }
     true
+}
+
+/// Asks a device of the kernel for something and waits, at most some milliseconds. `status` is what
+/// there is if nobody says anything.
+///
+/// # Safety
+/// The device must last until it ends, and `parameters` must be those of that kind of request.
+pub unsafe fn ask(
+    device: *mut DeviceObject,
+    [major, minor]: [u8; 2],
+    parameters: [u64; 4],
+    status: Status,
+    limit_ms: Option<u64>,
+) -> Result<u64> {
+    struct Waiting {
+        event: Header,
+        outcome: IoStatusBlock,
+    }
+    unsafe {
+        // If it is no longer waited for, it stays there for the driver.
+        let waiting = Box::into_raw(Box::new(core::mem::zeroed::<Waiting>()));
+        let event = &raw mut (*waiting).event;
+        dispatcher::initialize_event(event, waitable::NOTIFICATION_EVENT as u32, 0);
+        let irp = allocate_irp((*device).stack_size, 0);
+        if irp.is_null() {
+            drop(Box::from_raw(waiting));
+            return Err(Status::INSUFFICIENT_RESOURCES);
+        }
+        let stack = (*irp).stack.sub(1);
+        ((*stack).major, (*stack).minor, (*stack).parameters) = (major, minor, parameters);
+        (*irp).io_status.status = status;
+        ((*irp).user_event, (*irp).user_iosb) = (event, &raw mut (*waiting).outcome);
+        (*irp).thread = dispatcher::processor_thread();
+        (*irp).tail = BUILT;
+        super::enter(|| call_driver(device, irp));
+        let limit = limit_ms.map(scheduler::deadline);
+        if dispatcher::wait(&[event], false, false, limit) == Status::TIMEOUT {
+            return Err(Status::TIMEOUT);
+        }
+        let waiting = Box::from_raw(waiting);
+        waiting.outcome.status.ok()?;
+        Ok(waiting.outcome.information)
+    }
 }
 
 pub unsafe extern "win64" fn build_control_request(

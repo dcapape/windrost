@@ -3,11 +3,12 @@
 use super::model::{self, Device, Outline};
 use super::tree::{self, Tree};
 use super::view::{self, Classes, View};
-use super::{icons, properties};
+use super::{icons, properties, uninstall, update};
 use crate::native::*;
 use crate::paint::{self, Canvas};
 use crate::window::open_elevated;
 use crate::{CLASS, title};
+use ordenes::drivers::{self, State};
 use ordenes::either;
 use ordenes::elevation::is_elevated;
 use ordenes::registry::wide;
@@ -358,7 +359,7 @@ impl App {
             ));
         }
         // The drivers of windrost are not installed, so they cannot be removed either.
-        if !paint::is_windrost() {
+        if model::has_installed(&device) {
             all.push(Command(
                 either!("Desi&nstalar el dispositivo", "&Uninstall device"),
                 id::UNINSTALL,
@@ -479,7 +480,7 @@ impl App {
             if device.is_present {
                 tools.push((icons::UPDATE, id::UPDATE, true));
             }
-            if !paint::is_windrost() {
+            if model::has_installed(device) {
                 tools.push((icons::UNINSTALL, id::UNINSTALL, true));
             }
             if device.can_disable() {
@@ -551,7 +552,11 @@ impl App {
         match message.w {
             F5 => self.command(id::SCAN),
             ENTER if self.chosen().is_some() => self.command(id::PROPERTIES),
-            DELETE if self.chosen().is_some() && !paint::is_windrost() => {
+            DELETE
+                if self
+                    .chosen()
+                    .is_some_and(|device| model::has_installed(&device)) =>
+            {
                 self.command(id::UNINSTALL)
             }
             _ => return false,
@@ -615,7 +620,7 @@ impl App {
 
     fn scan(&self) {
         set_cursor(cursor::WAIT);
-        let result = model::scan();
+        let result = drivers::scan();
         self.refresh(true);
         set_cursor(cursor::ARROW);
         if let Err(code) = result {
@@ -681,21 +686,45 @@ pub enum Outcome {
 }
 
 /// Why something could not be done.
-fn why(code: u32) -> String {
-    const NOT_DISABLEABLE: u32 = 0xE000_0231;
-    match code {
-        NOT_DISABLEABLE => either!(
+pub fn why(code: u32) -> String {
+    const NOT_SUPPORTED: u32 = 50;
+    let text = match code {
+        drivers::NOT_DISABLEABLE => either!(
             "Este dispositivo no se puede deshabilitar.",
             "This device cannot be disabled."
-        )
-        .into(),
-        _ => crate::model::words(code),
-    }
+        ),
+        drivers::BUSY => either!(
+            "Algún programa está usando el dispositivo. Ciérralo y vuelve a probar.",
+            "A program is using the device. Close it and try again."
+        ),
+        drivers::IN_USE => either!(
+            "Otro dispositivo usa el mismo controlador, así que no se ha eliminado.",
+            "Another device uses the same driver, so it has not been removed."
+        ),
+        NOT_SUPPORTED if paint::is_windrost() => either!(
+            "windrost solo puede instalar controladores de dispositivos PCI.",
+            "windrost can only install drivers of PCI devices."
+        ),
+        0xE000_0100 => either!(
+            "El archivo .inf no es el de un controlador.",
+            "The .inf file is not that of a driver."
+        ),
+        0xE000_022F => either!(
+            "El controlador no es para esta versión de Windows.",
+            "The driver is not for this version of Windows."
+        ),
+        0xE000_0219 => either!(
+            "El archivo .inf no dice qué servicio hay que instalar.",
+            "The .inf file does not say which service has to be installed."
+        ),
+        _ => return crate::model::words(code),
+    };
+    text.into()
 }
 
 /// Does it with a device, after asking.
 pub fn perform(window: Window, device: &Device, action: Action, is_elevated: bool) -> Outcome {
-    if action == Action::Update && paint::is_windrost() {
+    if action == Action::Update && !model::can_update(device) {
         window.inform(either!(
             "Los controladores de windrost forman parte del sistema, y se actualizan con él.",
             "The drivers of windrost are part of the system, and they are updated with it."
@@ -726,31 +755,39 @@ pub fn perform(window: Window, device: &Device, action: Action, is_elevated: boo
                  really want to disable it?"
             )
         )),
-        Action::Uninstall => Some(either!(
-            format!("{name}\r\n\r\nVas a desinstalar este dispositivo del sistema. ¿Continuar?"),
-            format!(
-                "{name}\r\n\r\nYou are about to uninstall this device from your system. Continue?"
-            )
-        )),
-        Action::Update | Action::Enable => None,
+        // These two have their own windows.
+        Action::Uninstall | Action::Update | Action::Enable => None,
     };
     if question.is_some_and(|question| !window.ask(&question)) {
         return Outcome::Nothing;
     }
     let result = match action {
-        Action::Update => model::update(window, &device.id),
-        Action::Disable => model::set_enabled(&device.id, false),
-        Action::Enable => model::set_enabled(&device.id, true),
-        Action::Uninstall => model::uninstall(window, &device.id),
+        Action::Update if paint::is_windrost() => return update::ask(window, device),
+        Action::Update => drivers::show_update(window.0, &device.id),
+        Action::Disable => drivers::change(&device.id, State::Disabled).map(|()| false),
+        Action::Enable => drivers::change(&device.id, State::Enabled).map(|()| false),
+        Action::Uninstall => return uninstall::ask(window, device),
     };
     /// The assistant has been closed.
     const CANCELLED: u32 = 1223;
     match result {
-        Ok(()) => Outcome::Done,
+        Ok(needs_restart) => {
+            tell_restart(window, needs_restart);
+            Outcome::Done
+        }
         Err(CANCELLED | 0) => Outcome::Nothing,
         Err(code) => {
             window.error(&format!("{name}\r\n\r\n{}", why(code)));
             Outcome::Nothing
         }
+    }
+}
+
+pub fn tell_restart(window: Window, needs_restart: bool) {
+    if needs_restart {
+        window.inform(either!(
+            "Reinicia el equipo para que el cambio termine de aplicarse.",
+            "Restart the computer for the change to take full effect."
+        ));
     }
 }

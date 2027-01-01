@@ -56,8 +56,8 @@ UEFI and is developed and tested on VirtualBox.
   problems that it has, like the one of Windows. The programs also find it, with `setupapi` and `cfgmgr32`.
 - **Shared folders.** `net use` and `net share` use the folders of other computers and share yours, with
   SMB 2 and 3.
-- **Windows drivers, those that are only software.** The kernel loads `.sys` files as services, but not
-  those of hardware.
+- **Windows drivers, some of them.** The kernel loads `.sys` files as services, and those of PCI devices, with
+  their `.inf`, from the Device Manager or `pnputil`. Most of those of manufacturers still do not work.
 - **User Account Control and a firewall.** Programs cannot change the system without asking you first, in a
   window that no program can answer, and nothing comes in from the network without a rule.
 - **Private keys that programs cannot take.** Only a guardian reads them. It asks before a program uses the
@@ -274,6 +274,7 @@ These seven are not ours. They are included as their projects publish them:
 | [`comun/`](comun) | NT constants and structures shared by the kernel and the libraries |
 | [`bluetooth/`](bluetooth) | The Bluetooth protocols, and a made-up radio to test them |
 | [`firmware/`](firmware) | Where the files that adapters need are kept, and how they are read |
+| [`inf/`](inf) | How the files that install drivers are read |
 | [`wifi/`](wifi) | The wifi protocols and, apart, the keys of WPA2 and WPA3 and the drivers of the real cards, with made-up access points and chips to test them |
 | [`programas/`](programas), [`ejemplos/`](ejemplos) | Test programs |
 | [`i2c/`](i2c) | The touchpad and the loudspeaker amplifiers of some laptops, with a made-up laptop to test them |
@@ -314,8 +315,9 @@ Registry tests run only inside windrost, never on the host. [CLAUDE.md](CLAUDE.m
   the computer. Of the real ones, only an MT7922 has been tried: it finds
   networks, but nobody has come into one with it yet. Everything else is there, with WPA2 and WPA3, and
   is tested with a made-up card.
-- **Windows drivers:** only those that are software. None of a device works: there are no Plug and Play,
-  interrupts, KMDF or minifilters. A driver that fails stops the whole system, as on Windows.
+- **Windows drivers:** those that are software and those of PCI devices, if they are only made with WDM. There is
+  no KMDF, network, sound, disk, display or USB drivers of Windows, nor minifilters, so most of those of manufacturers do
+  not work. A driver that fails stops the whole system, as on Windows.
 - **Shared folders:** only files, not printers. The computers of the network are not found by themselves:
   their name or address has to be known.
 - **Programs:** only 64-bit ones. Direct3D 12 stops at feature level 11_1.

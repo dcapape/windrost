@@ -1,6 +1,6 @@
 //! PCI bus, through the classic configuration ports.
 
-use super::port::{inl, outl};
+use super::port::{inl, outb, outl, outw};
 use crate::sync::SpinLock;
 use comun::device::Region;
 
@@ -13,6 +13,7 @@ const COMMAND_MEMORY: u32 = 1 << 1;
 const COMMAND_BUS_MASTER: u32 = 1 << 2;
 const COMMAND_SILENT: u32 = 1 << 10;
 const FIRST_BAR: u8 = 0x10;
+const CONFIGURATION: usize = 256;
 
 /// The two ports are always used together.
 static PORTS: SpinLock<()> = SpinLock::new(());
@@ -38,6 +39,51 @@ impl Device {
             outl(ADDRESS, self.0 | register as u32);
             outl(DATA, value);
         }
+    }
+
+    /// The one that has those three numbers, if it is there.
+    pub fn at(number: u32) -> Option<Self> {
+        let device = Self(1 << 31 | (number & 0xFFFF) << 8);
+        (device.id().0 != 0xFFFF).then_some(device)
+    }
+
+    /// Part of its configuration, which is 256 bytes long. Returns how much there was.
+    pub fn read_bytes(self, from: usize, target: &mut [u8]) -> usize {
+        let mut count = 0;
+        for (at, byte) in (from..CONFIGURATION).zip(target) {
+            *byte = self.read(at as u8 & !3).to_le_bytes()[at % 4];
+            count += 1;
+        }
+        count
+    }
+
+    /// The registers next to what is written, which may do something when they are written, are not
+    /// touched. Returns how much fitted.
+    pub fn write_bytes(self, from: usize, data: &[u8]) -> usize {
+        let count = data.len().min(CONFIGURATION.saturating_sub(from));
+        let mut at = 0;
+        while at < count {
+            let (place, left) = (from + at, count - at);
+            let size = match place % 4 {
+                0 if left >= 4 => 4,
+                0 | 2 if left >= 2 => 2,
+                _ => 1,
+            };
+            let _lock = PORTS.lock();
+            let port = DATA + place as u16 % 4;
+            // SAFETY: whoever asks for it knows what it does to its device.
+            unsafe {
+                outl(ADDRESS, self.0 | place as u32 & 0xFC);
+                match data[at..at + size] {
+                    [a, b, c, d] => outl(port, u32::from_le_bytes([a, b, c, d])),
+                    [a, b] => outw(port, u16::from_le_bytes([a, b])),
+                    [a, ..] => outb(port, a),
+                    [] => {}
+                }
+            }
+            at += size;
+        }
+        count
     }
 
     /// Bus, device and function, as they are usually written.
@@ -194,6 +240,13 @@ impl Device {
     /// Lets it respond in memory and read and write RAM on its own.
     pub fn enable(self) {
         self.allow(COMMAND_MEMORY | COMMAND_BUS_MASTER);
+    }
+
+    /// It no longer responds nor touches the RAM.
+    pub fn disable(self) {
+        let command = self.read(COMMAND) & 0xFFFF;
+        let all = COMMAND_PORTS | COMMAND_MEMORY | COMMAND_BUS_MASTER;
+        self.write(COMMAND, command & !all | COMMAND_SILENT);
     }
 
     /// Like `enable`, for those that respond on ports.

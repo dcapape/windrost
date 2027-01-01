@@ -31,6 +31,8 @@ pub const USB_BASE: u64 = DISPLAY_BASE + (1 << 36);
 pub const DEVICES_BASE: u64 = USB_BASE + (1 << 30);
 /// The images of the drivers, and what they map.
 pub const DRIVERS_BASE: u64 = 0xFFFF_F800_0000_0000;
+/// The registers of the devices that they map.
+pub const DRIVERS_IO_BASE: u64 = DRIVERS_BASE + (1 << 38);
 /// Where the drivers read the time (`KUSER_SHARED_DATA`), because Microsoft's headers do so.
 pub const SHARED_DATA: u64 = 0xFFFF_F780_0000_0000;
 /// For the paging tests.

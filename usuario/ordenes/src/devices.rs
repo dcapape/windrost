@@ -1,5 +1,8 @@
 //! The devices, as `setupapi` and `cfgmgr32` tell them. Everything here is of Windows, so what uses it
 //! also works there.
+//!
+//! What uses this crate must not link `setupapi` or `cfgmgr32` with `raw-dylib` on its own: the linker of
+//! MinGW only keeps one of the two tables, and the functions of the other one are not found.
 
 use crate::either;
 use crate::registry::{until_null, wide};
@@ -126,6 +129,19 @@ unsafe extern "system" {
     fn CM_Free_Res_Des_Handle(handle: usize) -> u32;
     fn CM_Get_Res_Des_Data_Size(size: *mut u32, handle: usize, flags: u32) -> u32;
     fn CM_Get_Res_Des_Data(handle: usize, target: *mut u8, size: u32, flags: u32) -> u32;
+    fn CM_Get_Device_Interface_List_SizeW(
+        size: *mut u32,
+        class: *const Guid,
+        device: *const u16,
+        flags: u32,
+    ) -> u32;
+    fn CM_Get_Device_Interface_ListW(
+        class: *const Guid,
+        device: *const u16,
+        target: *mut u16,
+        size: u32,
+        flags: u32,
+    ) -> u32;
 }
 
 #[link(name = "kernel32")]
@@ -503,6 +519,23 @@ pub fn outline(has_absent: bool) -> Outline {
         (info.number, is_there.then_some((status, problem)))
     })
     .collect()
+}
+
+/// The path by which a device is opened, if it has that interface.
+pub fn interface(id: &str, class: &Guid) -> Option<String> {
+    let (id, mut size) = (wide(id), 0);
+    // SAFETY: the texts end in a null, and the size is that of the buffer.
+    unsafe {
+        if CM_Get_Device_Interface_List_SizeW(&mut size, class, id.as_ptr(), 0) != 0 {
+            return None;
+        }
+        let mut list = vec![0; size as usize];
+        let target = list.as_mut_ptr();
+        if CM_Get_Device_Interface_ListW(class, id.as_ptr(), target, size, 0) != 0 {
+            return None;
+        }
+        Some(until_null(&list)).filter(|path| !path.is_empty())
+    }
 }
 
 /// The properties of a device, by its ID.

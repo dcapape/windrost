@@ -970,6 +970,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "edu_driver"
+version = "0.1.0"
+
+[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1592,6 +1596,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "inf"
+version = "0.1.0"
+
+[[package]]
 name = "inout"
 version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1707,10 +1715,12 @@ name = "kernel32"
 version = "0.1.0"
 dependencies = [
  "comun",
+ "inf",
  "md-5 0.11.0",
  "sha1",
  "sha2 0.11.3",
  "unicode-normalization",
+ "usb",
 ]
 
 [[package]]
@@ -3900,6 +3910,7 @@ name = "utiles"
 version = "0.1.0"
 dependencies = [
  "comun",
+ "inf",
  "ordenes",
 ]
 

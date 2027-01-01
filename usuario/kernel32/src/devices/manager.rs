@@ -3,6 +3,7 @@
 use super::names::{self, Guid};
 use super::nodes::{self, Node, ROOT};
 use super::properties::{self, Key, Value};
+use super::{install, saved};
 use crate::error;
 use crate::text::{pointer, to_wide, wide};
 use alloc::string::String;
@@ -128,32 +129,57 @@ pub unsafe extern "system" fn CM_Get_Depth(depth: *mut u32, device: u32, _flags:
     SUCCESS
 }
 
-/// They are all looked at again.
+/// They are all looked at again, and those that have no driver get one if there is one for them.
 #[unsafe(no_mangle)]
 pub extern "system" fn CM_Reenumerate_DevNode(device: u32, _flags: u32) -> u32 {
-    nodes::refresh();
+    install::start_all(false);
     match nodes::get(device) {
         Some(_) => SUCCESS,
         None => INVALID_DEVICE,
     }
 }
 
-/// The drivers are part of the kernel, and do not let go of what they have.
+fn change(device: u32, action: impl FnOnce(&Node) -> saved::Result) -> u32 {
+    const REMOVE_VETOED: u32 = 0x17;
+    const FAILURE: u32 = 0x13;
+    const ACCESS_DENIED: u32 = 0x33;
+    let Some(node) = nodes::get(device) else {
+        return INVALID_DEVICE;
+    };
+    let result = action(&node);
+    nodes::refresh();
+    match result {
+        Ok(()) => SUCCESS,
+        Err(install::NOT_DISABLEABLE) => NOT_DISABLEABLE,
+        Err(error::ACCESS_DENIED) => ACCESS_DENIED,
+        Err(error::BUSY) => REMOVE_VETOED,
+        Err(_) => FAILURE,
+    }
+}
+
+/// The drivers that are part of the kernel do not let go of what they have.
 #[unsafe(no_mangle)]
 pub extern "system" fn CM_Disable_DevNode(device: u32, _flags: u32) -> u32 {
-    match nodes::get(device) {
-        Some(_) => NOT_DISABLEABLE,
-        None => INVALID_DEVICE,
-    }
+    change(device, install::disable)
 }
 
-/// None is disabled.
 #[unsafe(no_mangle)]
 pub extern "system" fn CM_Enable_DevNode(device: u32, _flags: u32) -> u32 {
-    match nodes::get(device) {
-        Some(_) => SUCCESS,
-        None => INVALID_DEVICE,
-    }
+    change(device, install::enable)
+}
+
+/// Starts it, if it was stopped.
+#[unsafe(no_mangle)]
+pub extern "system" fn CM_Setup_DevNode(device: u32, _flags: u32) -> u32 {
+    change(device, |node| match node.problem {
+        nodes::problem::DISABLED => Ok(()),
+        _ => install::enable(node),
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn CM_Uninstall_DevNode(device: u32, _flags: u32) -> u32 {
+    change(device, install::uninstall)
 }
 
 // --- What each one is ---
@@ -344,7 +370,7 @@ pub unsafe extern "system" fn CM_Get_DevNode_Property_Keys(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CM_Enumerate_Classes(at: u32, target: *mut Guid, _flags: u32) -> u32 {
-    match names::CLASSES.get(at as usize) {
+    match names::all().get(at as usize) {
         Some(class) => {
             unsafe { *target = class.id };
             SUCCESS
@@ -366,8 +392,7 @@ pub unsafe extern "system" fn CM_Get_Class_PropertyW(
         return INVALID_POINTER;
     }
     unsafe {
-        let mut classes = names::CLASSES.into_iter();
-        let Some(class) = classes.find(|class| class.id == *id) else {
+        let Some(class) = names::find(*id) else {
             return NO_SUCH_REGISTRY_KEY;
         };
         deliver_value(properties::of_class(class, &*key), kind, target, size)

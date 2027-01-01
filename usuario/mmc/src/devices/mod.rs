@@ -5,6 +5,8 @@ mod icons;
 mod model;
 mod properties;
 mod tree;
+mod uninstall;
+mod update;
 mod view;
 mod window;
 mod words;

@@ -27,6 +27,9 @@ pub mod kind {
     /// - WinUSB: `name` has the GUID that it is found by.
     pub const HID: u32 = 10;
     pub const WINUSB: u32 = 11;
+    /// One of the names by which programs open a PCI device, that of `controller`, which its driver
+    /// has given it. `name` has its GUID, and `serial`, what goes after it.
+    pub const INTERFACE: u32 = 12;
 }
 
 /// How it is.
@@ -46,6 +49,8 @@ pub mod function {
     pub const STORAGE: u32 = 1 << 3;
     pub const WIFI: u32 = 1 << 4;
     pub const HUB: u32 = 1 << 5;
+    /// Of a PCI device: its driver is one of Windows.
+    pub const FOREIGN: u32 = 1 << 6;
 }
 
 /// Without a controller, or without an interrupt line.

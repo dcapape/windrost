@@ -16,12 +16,17 @@ use core::sync::atomic::{AtomicU8, Ordering};
 pub type Attend = Box<dyn Fn() -> bool + Send>;
 
 struct Listener {
-    line: u8,
+    id: u64,
+    /// `None` if the device has none that can be used.
+    line: Option<u8>,
+    /// It is also called every so often, while its line is not known to work.
+    is_polled: bool,
     attend: Attend,
 }
 
 struct Lines {
     listeners: Vec<Listener>,
+    next: u64,
     /// Interrupts in a row that were nobody's, in each line.
     strange: [u32; COUNT],
 }
@@ -32,6 +37,7 @@ const TOO_MANY: u32 = 1000;
 
 static LINES: SpinLock<Lines> = SpinLock::new(Lines {
     listeners: Vec::new(),
+    next: 1,
     strange: [0; COUNT],
 });
 
@@ -43,23 +49,84 @@ static STATES: [AtomicU8; COUNT] = [const { AtomicU8::new(UNKNOWN) }; COUNT];
 /// From now on, `attend` is called when the device interrupts. Returns its line, or `None` if it has
 /// none that can be used.
 pub fn listen(device: Device, attend: Attend) -> Option<u8> {
-    let line = device.line().filter(|&line| pic::is_for_devices(line))?;
-    if STATES[line as usize].load(Ordering::Relaxed) == BROKEN {
-        return None;
+    let line = usable(device)?;
+    add(&mut LINES.lock(), device, Some(line), false, attend);
+    Some(line)
+}
+
+/// The same, for those that do not look at the device on their own: while its interrupts are not
+/// known to arrive, `attend` is called every so often. Until `leave`, which wants what it returns.
+pub fn listen_always(device: Device, attend: Attend) -> u64 {
+    let line = usable(device);
+    if line.is_some() {
+        return add(&mut LINES.lock(), device, line, true, attend);
     }
     let mut lines = LINES.lock();
-    let is_new = lines.listeners.iter().all(|other| other.line != line);
+    let id = lines.next;
+    lines.next += 1;
+    lines.listeners.push(Listener {
+        id,
+        line,
+        is_polled: true,
+        attend,
+    });
+    id
+}
+
+fn usable(device: Device) -> Option<u8> {
+    let line = device.line().filter(|&line| pic::is_for_devices(line))?;
+    (STATES[line as usize].load(Ordering::Relaxed) != BROKEN).then_some(line)
+}
+
+fn add(lines: &mut Lines, device: Device, own: Option<u8>, is_polled: bool, attend: Attend) -> u64 {
+    let line = own.unwrap_or_default();
+    let is_new = lines.listeners.iter().all(|other| other.line != own);
     if is_new {
         // The rest of those that share it are only looked at.
         let others = pci::devices().filter(|other| other.line() == Some(line));
         others.for_each(Device::silence);
     }
-    lines.listeners.push(Listener { line, attend });
+    let id = lines.next;
+    lines.next += 1;
+    lines.listeners.push(Listener {
+        id,
+        line: own,
+        is_polled,
+        attend,
+    });
     device.speak();
     if is_new {
         pic::allow(line);
     }
-    Some(line)
+    id
+}
+
+/// Stops listening. When it returns, `attend` is not running nor will it. The device has to be
+/// quiet already, or nobody would attend it.
+pub fn leave(id: u64) {
+    let gone = {
+        let mut lines = LINES.lock();
+        let at = lines.listeners.iter().position(|one| one.id == id);
+        let gone = at.map(|at| lines.listeners.swap_remove(at));
+        if let Some(line) = gone.as_ref().and_then(|gone| gone.line)
+            && lines.listeners.iter().all(|other| other.line != Some(line))
+        {
+            pic::forbid(line);
+        }
+        gone
+    };
+    // It is freed without the lock.
+    drop(gone);
+}
+
+/// From the interrupt of the clock.
+pub fn poll() {
+    let lines = LINES.lock();
+    for listener in lines.listeners.iter().filter(|one| one.is_polled) {
+        if !listener.line.is_some_and(works) {
+            (listener.attend)();
+        }
+    }
 }
 
 /// Whether the interrupts of a line are known to arrive.
@@ -71,10 +138,15 @@ pub fn works(line: u8) -> bool {
 pub fn serve(line: u8) {
     let index = line as usize;
     let mut lines = LINES.lock();
-    let Lines { listeners, strange } = &mut *lines;
+    let Lines {
+        listeners, strange, ..
+    } = &mut *lines;
     let mut is_known = false;
     // All of them: more than one may have called.
-    for listener in listeners.iter().filter(|listener| listener.line == line) {
+    for listener in listeners
+        .iter()
+        .filter(|listener| listener.line == Some(line))
+    {
         is_known |= (listener.attend)();
     }
     if is_known {

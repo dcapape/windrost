@@ -1,6 +1,13 @@
 //! The classes of devices, with the numbers that Microsoft documents, and how things are called: by
 //! what drives them, by who makes them or by what they say that they are.
 
+use super::install::CLASS;
+use super::saved::{Key, MACHINE};
+use alloc::boxed::Box;
+use alloc::string::String;
+use alloc::vec::Vec;
+use comun::user::Lock;
+
 /// `GUID`.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -26,6 +33,53 @@ impl Guid {
 }
 
 pub const STANDARD_HID: Words = ("(Dispositivos HID estándar)", "(Standard HID devices)");
+
+/// The class with that number, which may be one that a driver has brought.
+pub fn find(id: Guid) -> Option<&'static Class> {
+    let known = CLASSES.into_iter().find(|class| class.id == id);
+    known.or_else(|| brought(id))
+}
+
+/// All of them.
+pub fn all() -> Vec<&'static Class> {
+    let mut all = CLASSES.to_vec();
+    let keys = Key::open(MACHINE, CLASS).map(|key| key.children());
+    for id in keys
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|id| Guid::read(id))
+    {
+        if !all.iter().any(|class| class.id == id) {
+            all.extend(brought(id));
+        }
+    }
+    all
+}
+
+/// Those of the registry. They last as long as the program, as the others do.
+fn brought(id: Guid) -> Option<&'static Class> {
+    static KNOWN: Lock<Vec<&'static Class>> = Lock::new(Vec::new());
+    let known = KNOWN.lock().iter().find(|class| class.id == id).copied();
+    if known.is_some() {
+        return known;
+    }
+    let path = alloc::format!(r"{CLASS}\{}", super::properties::id_text(&id));
+    let key = Key::open(MACHINE, &path).ok()?;
+    let name = key.text("Class");
+    if name.is_empty() {
+        return None;
+    }
+    let shown = Some(key.text("")).filter(|text| !text.is_empty());
+    let keep = |text: String| -> &'static str { Box::leak(text.into_boxed_str()) };
+    let shown = keep(shown.unwrap_or_else(|| name.clone()));
+    let class: &'static Class = Box::leak(Box::new(Class {
+        id,
+        name: keep(name),
+        words: (shown, shown),
+    }));
+    KNOWN.lock().push(class);
+    Some(class)
+}
 
 /// In Spanish and in English.
 pub type Words = (&'static str, &'static str);

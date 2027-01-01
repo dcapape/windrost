@@ -30,8 +30,8 @@ Some of them are provided by another library. For example, `advapi32` is part of
 Some are there only so that the programs that ask for them can start. They have no device or service
 behind them, and say so with the error that Windows gives in that case:
 
-- Devices: `hid`, `winusb`, `winscard` (smart cards), `winbio` (fingerprints), `tbs` (security chip),
-  `dinput8` and `newdev` (drivers).
+- Devices: `hid`, `winusb`, `winscard` (smart cards), `winbio` (fingerprints), `tbs` (security chip)
+  and `dinput8`.
 - Sound, video and graphics: `dcomp`, `dxva2`, `msacm32`, `msvfw32`, `avifil32` and `avicap32`
   (cameras).
 - Network: `wldap32`, `httpapi`, `fwpuclnt`, `ndfapi` and `nci`.
@@ -786,11 +786,23 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   keyboard codes are not there. Programs without rights (low integrity) do not open them.
 - The other kinds of interface (`GUID_DEVINTERFACE_USB_DEVICE`, `COMPORT`, `DISK`...) come out empty. It has been
   tested with devices made up in QEMU, not with real ones yet.
-- The drivers are inside the kernel. Disabling a device fails with `ERROR_NOT_DISABLEABLE`, and installing or
-  uninstalling its driver, with `newdev`, with `ERROR_NOT_SUPPORTED`.
-- `services.exe` notes the devices down in the registry (`HKLM\SYSTEM\CurrentControlSet\Enum`), but nothing is
-  read from there, and those that are unplugged are not listed. Nobody is told with `WM_DEVICECHANGE` that
-  something has been plugged in.
+- The drivers of windrost are inside the kernel. Disabling a device that has one of them fails with
+  `ERROR_NOT_DISABLEABLE`, and giving it another driver, with `ERROR_NOT_SUPPORTED`.
+- The PCI devices that windrost does not drive can have a driver of Windows, installed from its `.inf` with `newdev`,
+  `setupapi`, `pnputil` or the Device Manager:
+  - The store is where Windows has it (`DriverStore\FileRepository`, and `oem0.inf` in `C:\Windows\INF`). The best driver
+    is chosen by its IDs and then by its date and version, and a device without one gets it when the computer
+    starts or when it is asked to look for changes.
+  - Of an `.inf`, the sections that are followed are `Models`, `CopyFiles`, `AddReg`, `DelReg`, `ClassInstall32`, `.HW` and
+    `.Services`. `Include` and `Needs`, which take pieces of the files of Windows, co-installers, filters, `.Interfaces`
+    and extension drivers are ignored.
+  - **The signature is not checked**, and nobody says so when installing.
+  - Drivers of USB devices, of printers, and those without a device (`root\...`) are added to the store but not
+    installed.
+  - Programs cannot read an `.inf` in pieces (`SetupOpenInfFile`) or list the drivers to choose one
+    (`SetupDiBuildDriverInfoList`), and there is no going back to the previous one (`DiRollbackDriver`).
+- `services.exe` notes the devices down in the registry (`HKLM\SYSTEM\CurrentControlSet\Enum`). Those that are
+  unplugged are not listed. Nobody is told with `WM_DEVICECHANGE` that something has been plugged in.
 - What happens to them is in the log `Microsoft-Windows-Kernel-PnP/Configuration`: when one is configured for
   the first time (400), when it starts (410) and when it does not (411). They are noted up to two seconds late.
 - The Device Manager does not manage other computers.
@@ -826,12 +838,20 @@ with the real ones, on Linux and with Wine, and tested in windrost.
 - The kernel loads 64-bit `.sys` files: a service of kind `kernel` or `filesys`, with `sc create name type= kernel`,
   `CreateService` or `NtLoadDriver`. Those with `boot`, `system` or `auto` start are loaded when windrost starts,
   before the other services.
-- They have some 420 functions of `ntoskrnl.exe`, those that Microsoft documents for a driver that is only software:
+- They have some 450 functions of `ntoskrnl.exe`, those that Microsoft documents for a driver that is only software:
   devices and requests, also in layers, cancellation, events and the other waits, timers, DPC, threads, memory, files, the
   registry, texts and exceptions. The programs use them with `CreateFile`, `ReadFile`, `WriteFile` and
   `DeviceIoControl`, also asynchronously.
-- **None of a device works.** There is no Plug and Play, `INF` files, interrupts, DMA, ports, KMDF (`wdf01000`),
-  minifilters (`fltmgr`), network (`ndis`) or display drivers.
+- Those of a PCI device work if they are of WDM: Plug and Play, power, interrupts, registers and DMA. They are installed
+  with their `.inf` (see **Devices**, above). windrost keeps its own driver for what it already knows how to use.
+- **Most of those that manufacturers give do not work yet**, because they are not made only with `ntoskrnl.exe`: there is no
+  KMDF (`wdf01000`), network (`ndis`), sound (`portcls`), disks (`storport`), USB, minifilters (`fltmgr`) or
+  display drivers.
+- Interrupts go by line: a driver that only accepts messages (MSI) does not start. There is no version 3 of the
+  DMA functions, and a device never goes to sleep. It has only been tested with our own driver for the `edu` of
+  QEMU, never with one of a manufacturer or a real device.
+- If the computer does not survive the start of the driver of a device, it is not started the next time until
+  someone enables it or installs it again.
 - One that asks for a function that is not there is not loaded, and the kernel says which on the console. So
   antivirus, anti-cheat and virtualization drivers do not load.
 - The memory of a program that is given to a driver is copied when the request starts and ends: neither sees what
@@ -841,7 +861,8 @@ with the real ones, on Linux and with Wine, and tested in windrost.
 - Neither the signature is checked nor the order of the groups followed. What `DbgPrint` says goes to the
   serial port. The local time of the kernel is UTC.
 - **A driver can do anything, and one that fails stops the system**, which says which one it was. If it starts with the
-  computer, it will do so each time, and there is no safe mode: only load those that you trust.
+  computer and is not of a device, it will do so each time, and there is no safe mode: only load those that you
+  trust.
 
 **Consoles**
 - Console windows have no menu of their own and a fixed font size.

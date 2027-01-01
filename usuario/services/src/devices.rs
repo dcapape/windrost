@@ -6,8 +6,10 @@ use crate::events::log;
 use ordenes::devices::{Device, Sheet, Value, key, list, outline};
 use ordenes::events::messages::PNP;
 use ordenes::events::{DEVICES, level};
+use ordenes::line::function;
 use ordenes::registry::{DWORD, MULTI_SZ, Path as Key, READ, SZ, WRITE, multi_data, text_data};
 use std::collections::HashMap;
+use std::ffi::c_void;
 use std::thread;
 use std::time::Duration;
 
@@ -19,6 +21,11 @@ const NOT_STARTED: u16 = 411;
 
 /// There is nobody to wait for: the kernel does not say when something is plugged in.
 pub fn watch() {
+    // The drivers that have been installed do not start by themselves.
+    if let Some(start) = function(c"kernel32.dll", c"MiosStartDevices") {
+        // SAFETY: it is of that type.
+        unsafe { std::mem::transmute::<*const c_void, extern "system" fn()>(start)() };
+    }
     const EVERY: Duration = Duration::from_secs(2);
     let mut before = Vec::new();
     let mut present: HashMap<String, u32> = HashMap::new();
@@ -62,7 +69,10 @@ fn note(device: &Device) {
             ("DriverDate", &date),
             ("DriverVersion", &sheet.text(&key::DRIVER_VERSION)),
             ("DriverProvider", &sheet.text(&key::DRIVER_PROVIDER)),
-            ("DriverInbox", "true"),
+            (
+                "DriverInbox",
+                if driver.is_empty() { "true" } else { "false" },
+            ),
             ("DriverSection", &sheet.text(&key::DRIVER_SECTION)),
             ("DriverRank", "0x0"),
             ("MatchingDeviceId", &sheet.text(&key::DRIVER_MATCH)),

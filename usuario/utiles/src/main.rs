@@ -16,6 +16,7 @@ mod forfiles;
 mod icacls;
 mod net;
 mod net_folders;
+mod pnputil;
 mod protection;
 mod robocopy;
 mod sc;
@@ -45,6 +46,7 @@ fn run(order: &str, arguments: &[String]) -> Result<u8> {
         "help" => help::run,
         "icacls" => icacls::run,
         "net" => net::run,
+        "pnputil" => pnputil::run,
         "robocopy" => robocopy::run,
         "sc" => sc::run,
         "schtasks" => schtasks::run,

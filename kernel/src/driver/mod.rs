@@ -3,12 +3,12 @@
 //!
 //! They run in the kernel, with nothing between them and the rest: only administrators load them,
 //! and a wrong one stops the system, as in Windows. Everything here follows Microsoft's public
-//! documentation of the driver kit. It is for software drivers: there is no Plug and Play, nor
-//! interrupts for them.
+//! documentation of the driver kit. Those of devices are only for the ones of PCI.
 //!
 //! - `image` loads the file, and `exports` has the functions that it finds.
 //! - `layout` has the structures that both sides share.
 //! - `io` has the devices and the requests; `files`, `registry` and `objects`, what they open.
+//! - `pnp` gives them their devices; `interrupts` and `hardware`, what they need to talk to them.
 //! - `direct` has those that the kernel itself offers in the same way.
 //! - `dispatcher` has what they wait for, the timers and the priorities; `threads`, their threads.
 //! - `memory` and `strings` are what their names say.
@@ -19,12 +19,15 @@ mod dispatcher;
 mod exports;
 mod files;
 mod format;
+mod hardware;
 mod image;
+mod interrupts;
 pub mod io;
 mod layout;
 mod leaf;
 mod memory;
 mod objects;
+pub mod pnp;
 mod registry;
 mod seh;
 mod strings;
@@ -118,6 +121,37 @@ fn string(text: &mut [u16]) -> UnicodeString {
     }
 }
 
+/// The object of a driver that is part of the kernel. It is for good.
+fn built_in(name: &str, dispatch: layout::Dispatch) -> *mut DriverObject {
+    let text = |text: &str| string(Box::leak(wide(text).into_boxed_slice()));
+    let extension = Box::leak(Box::new(DriverExtension {
+        driver: null_mut(),
+        add_device: None,
+        count: 0,
+        key: text(name),
+    }));
+    let object = Box::leak(Box::new(DriverObject {
+        kind: DriverObject::TYPE,
+        size: size_of::<DriverObject>() as i16,
+        device: null_mut(),
+        flags: 0,
+        start: 0,
+        image_size: 0,
+        section: 0,
+        extension: null_mut(),
+        name: text(&alloc::format!(r"\Driver\{name}")),
+        hardware: core::ptr::null(),
+        fast_io: 0,
+        init: 0,
+        start_io: None,
+        unload: None,
+        major: [Some(dispatch); major::COUNT],
+    }));
+    object.extension = extension;
+    extension.driver = object;
+    object
+}
+
 /// `KUSER_SHARED_DATA`: the drivers read the time there.
 static SHARED_FRAME: AtomicU64 = AtomicU64::new(0);
 
@@ -158,6 +192,7 @@ pub fn tick(now: u64) {
     let frame = SHARED_FRAME.load(SeqCst);
     if frame != 0 {
         support::update_shared(phys_to_virt(frame), now);
+        crate::arch::lines::poll();
         if dispatcher::tick(now) {
             dispatcher::wake_deferred();
         }
@@ -251,7 +286,7 @@ fn start(key: &str, name: &str, base_name: &str, image: Image, lower: String) ->
     let (service_name, hardware) = (string(service_name), string(hardware));
     let mut extension = Box::new(DriverExtension {
         driver: null_mut(),
-        add_device: 0,
+        add_device: None,
         count: 0,
         key: service_name,
     });
@@ -344,6 +379,10 @@ pub fn unload(key: &str) -> Result {
         let mut all = loaded.iter_mut();
         let found = all.find(|driver| driver.key == lower);
         let found = found.ok_or(Status::OBJECT_NAME_NOT_FOUND)?;
+        // Those of devices end when there are none left for them.
+        if pnp::drives(&*found.object) {
+            return Err(Status::INVALID_DEVICE_REQUEST);
+        }
         // Without a way to end it, it stays until the machine is turned off.
         if found.object.unload.is_none() {
             return Err(Status::INVALID_DEVICE_REQUEST);
@@ -401,6 +440,9 @@ unsafe fn take_out(driver: *mut DriverObject) {
     while is_busy() && scheduler::ticks() < until {
         scheduler::sleep_ms(10);
     }
+    // SAFETY: it is still loaded.
+    let range = unsafe { (*driver).start..(*driver).start + u64::from((*driver).image_size) };
+    interrupts::driver_ended(&range);
     dispatcher::flush_dpcs();
     let loaded = {
         let mut all = LOADED.lock();
@@ -411,7 +453,6 @@ unsafe fn take_out(driver: *mut DriverObject) {
     };
     ENDING.lock().retain(|&one| one != driver as u64);
     let Some(loaded) = loaded else { return };
-    let range = loaded.image.base..loaded.image.base + loaded.image.size as u64;
     while threads::uses(&range) && scheduler::ticks() < until {
         scheduler::sleep_ms(10);
     }
@@ -463,6 +504,7 @@ pub fn thread_ended(thread: &alloc::sync::Arc<process::UserThread>) {
 /// The machine is about to be turned off: it is told to those that have asked for it.
 pub fn shut_down() {
     support::shut_down();
+    pnp::shut_down();
 }
 
 use support::stop_device_timer;

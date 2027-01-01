@@ -51,7 +51,8 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// The DLLs and the programs that only use them.
-const PACKAGES: [&str; 45] = [
+const PACKAGES: [&str; 46] = [
+    "edu_driver",
     "test_driver",
     "ntdll",
     "kernel32",
@@ -166,7 +167,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 188] = [
+const PROGRAMS: [(&str, &str); 190] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -328,6 +329,8 @@ const PROGRAMS: [(&str, &str); 188] = [
     ("tab_key.exe", TESTS),
     ("dll_service.dll", TESTS),
     ("test_driver.dll", TESTS),
+    ("edu_driver.dll", TESTS),
+    ("edu.exe", TESTS),
     ("drivers.exe", TESTS),
     ("event_log.exe", TESTS),
     ("scheduled_tasks.exe", TESTS),
@@ -372,7 +375,7 @@ const ORDER_NAMES: [&str; 23] = [
 ];
 
 /// The commands of `utiles.exe` and those of `redes.exe`.
-const TOOL_NAMES: [&str; 21] = [
+const TOOL_NAMES: [&str; 22] = [
     "attrib",
     "certutil",
     "chcp",
@@ -385,6 +388,7 @@ const TOOL_NAMES: [&str; 21] = [
     "help",
     "icacls",
     "net",
+    "pnputil",
     "robocopy",
     "sc",
     "schtasks",
@@ -1897,6 +1901,7 @@ fn build_tests() -> Result {
         ("servicios", r"C:\Pruebas\service_control.exe"),
         ("dispositivos", r"C:\Pruebas\devices.exe"),
         ("acceso", r"C:\Pruebas\direct.exe"),
+        ("edu", r"C:\Pruebas\edu.exe"),
     ] {
         let iso = root().join(format!("target/windrost-test-{name}.iso"));
         write_iso(&iso, &build, &execute(program, &[])?)?;

@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 comun = { path = "../../comun" }
+inf = { path = "../../inf" }
 usb = { path = "../../usb" }
 md-5.workspace = true
 sha1.workspace = true

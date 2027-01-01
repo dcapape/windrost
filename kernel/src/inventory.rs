@@ -6,7 +6,7 @@ use crate::arch::pci::{self, Device as Pci};
 use crate::sync::Mutex;
 use crate::{limine, serial};
 use alloc::vec::Vec;
-use comun::device::{Device, kind, put_text, state};
+use comun::device::{Device, function, kind, put_text, state};
 
 /// Those that are always there, and those of each USB controller, by its place.
 struct Inventory {
@@ -75,6 +75,38 @@ pub fn attach(device: Pci, driver: &str) {
 /// A driver knows that device, and has not been able to start it.
 pub fn fail(device: Pci, driver: &str) {
     set(device, driver, state::FAILED);
+}
+
+/// The same, with a driver of Windows.
+pub fn attach_foreign(device: Pci, driver: &str) {
+    set(device, driver, state::WORKS);
+    set_foreign(device, function::FOREIGN);
+}
+
+pub fn fail_foreign(device: Pci, driver: &str) {
+    set(device, driver, state::FAILED);
+    set_foreign(device, function::FOREIGN);
+}
+
+/// Its driver has left it.
+pub fn detach(device: Pci) {
+    set(device, "", state::UNKNOWN);
+    set_foreign(device, 0);
+}
+
+fn set_foreign(device: Pci, functions: u32) {
+    let mut all = ALL.lock();
+    let is_it = |one: &&mut Device| one.kind == kind::PCI && one.place == device.number();
+    if let Some(one) = all.fixed.iter_mut().find(is_it) {
+        one.functions = functions;
+    }
+}
+
+/// The PCI device of that place.
+pub fn find(place: u32) -> Option<Device> {
+    let all = ALL.lock();
+    let is_it = |one: &&Device| one.kind == kind::PCI && one.place == place;
+    all.fixed.iter().find(is_it).copied()
 }
 
 fn set(device: Pci, driver: &str, state: u32) {

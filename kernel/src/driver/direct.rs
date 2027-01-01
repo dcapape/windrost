@@ -3,12 +3,9 @@
 //! be cancelled meanwhile.
 
 use super::io::{self, METHOD_BUFFERED, METHOD_IN_DIRECT, METHOD_NEITHER};
-use super::layout::{
-    DeviceObject, DriverExtension, DriverObject, FileObject, Irp, Mdl, StackLocation, major,
-};
+use super::layout::{DeviceObject, DriverObject, FileObject, Irp, Mdl, StackLocation, major};
 use crate::process::Process;
 use crate::sync::Mutex;
-use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use comun::nt::{Status, UnicodeString};
@@ -247,33 +244,7 @@ fn driver() -> *mut DriverObject {
     static KEPT: Mutex<u64> = Mutex::new(0);
     let mut kept = KEPT.lock();
     if *kept == 0 {
-        let text = |text: &str| super::string(Box::leak(super::wide(text).into_boxed_slice()));
-        let extension = Box::leak(Box::new(DriverExtension {
-            driver: null_mut(),
-            add_device: 0,
-            count: 0,
-            key: text("HidUsb"),
-        }));
-        let object = Box::leak(Box::new(DriverObject {
-            kind: DriverObject::TYPE,
-            size: size_of::<DriverObject>() as i16,
-            device: null_mut(),
-            flags: 0,
-            start: 0,
-            image_size: 0,
-            section: 0,
-            extension: null_mut(),
-            name: text(r"\Driver\HidUsb"),
-            hardware: core::ptr::null(),
-            fast_io: 0,
-            init: 0,
-            start_io: None,
-            unload: None,
-            major: [Some(dispatch); major::COUNT],
-        }));
-        object.extension = extension;
-        extension.driver = object;
-        *kept = &raw mut *object as u64;
+        *kept = super::built_in("HidUsb", dispatch) as u64;
     }
     *kept as *mut DriverObject
 }

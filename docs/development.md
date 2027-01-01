@@ -35,7 +35,7 @@ your computer, see [Getting started](../README.md#getting-started).
 | `information.rs` | What programs can find out about other processes |
 | `section.rs` | Memory shared between programs |
 | `shared_page.rs` | The page with the time and the version that all programs see (`KUSER_SHARED_DATA`) |
-| `driver/` | The drivers of Windows: what they find in `ntoskrnl.exe` (`exports.rs`), their devices and requests (`io.rs`), waits, timers and DPC (`dispatcher.rs`), memory, and loading them (`image.rs`). What they share with it is in `layout.rs`, as `wdm.h` has it |
+| `driver/` | The drivers of Windows: what they find in `ntoskrnl.exe` (`exports.rs`), their devices and requests (`io.rs`), waits, timers and DPC (`dispatcher.rs`), memory, and loading them (`image.rs`). What they share with it is in `layout.rs`, as `wdm.h` has it. Those of a device of PCI have besides Plug and Play (`pnp.rs`), interrupts (`interrupts.rs`), and registers and DMA (`hardware.rs`) |
 | `helper.rs`, `redirector.rs` | What the kernel asks of a program because it does not know how to do it: the folders of other computers, of `lanman.exe`, and the registry, for the drivers, of `services.exe` |
 | `job.rs` | Job objects: groups of processes and their limits |
 | `pipe.rs`, `pipe/` | Anonymous and named pipes |
@@ -43,7 +43,7 @@ your computer, see [Getting started](../README.md#getting-started).
 | `display.rs` | Modes, orientation and colors of the screen |
 | `kept.rs` | The volume and the screen settings that are kept on disk |
 | `console.rs`, `terminal.rs`, `letters.rs` | Text consoles |
-| `inventory.rs` | Which devices there are, which driver has each one and what goes wrong. `usuario/kernel32/src/devices/` tells it to the programs as `setupapi` and `cfgmgr32` do |
+| `inventory.rs` | Which devices there are, which driver has each one and what goes wrong. `usuario/kernel32/src/devices/` tells it to the programs as `setupapi` and `cfgmgr32` do, and installs the drivers of Windows (`install.rs`), which `inf/` knows how to read |
 | `device.rs`, `virtio.rs` | What the drivers of the devices have in common |
 | `fs/` | IDE, SATA, NVMe and VirtIO disks, NTFS (`ntfs/`) and FAT32, journal, open files, change notifications, USB sticks and shared folders as drives |
 | `net/` | Intel e1000, AMD PCnet and VirtIO cards, IPv4, IPv6, UDP, TCP, DHCP, the firewall and `\Device\Afd` |
@@ -98,6 +98,7 @@ Other folders:
 | `comun/` | NT constants and structures shared by the kernel and the libraries |
 | `bluetooth/` | The Bluetooth protocols, from the radio up, without any input or output of their own. The kernel uses them, and so do their tests, which run on this Windows: `cargo test -p bluetooth`. It also has a made-up radio with devices around it |
 | `firmware/` | Where the files that adapters need each time they are turned on are kept, and how they are compressed. `cargo xtask components prepare` downloads them, `xtask` puts them in the image with their licenses, and the kernel reads them. They never go inside the kernel: their licenses do not allow it to be under the GPL |
+| `inf/` | The `.inf` files, which say how a driver is installed: what they copy and write, and which model is for a device. `cargo test -p inf` tests it |
 | `wifi/` | The wifi protocols, like `bluetooth/`: frames, networks and coming into one. The passwords and the keys of WPA2 and WPA3 are apart, in `wifi/keys`, because they need libraries, and the kernel has none. `cargo test -p wifi -p wifi-keys` tests them with the examples of the standard and a made-up access point. The drivers of the real cards are libraries too, and do not know how they are plugged in: `wifi/mediatek` is that of the MT7921 and MT7922, by USB and by PCI Express; `wifi/intel`, that of the cards from the 7260 to the AX211, with those from before the AX200 in `wifi/intel/src/old`; `wifi/realtek`, that of the RTL8821C and RTL8822B, by USB and by PCI Express; and `wifi/card`, what they have in common. `cargo test -p wifi-card -p wifi-mediatek -p wifi-intel -p wifi-realtek` tests them with made-up chips and, if `WIFI_FIRMWARE` says in which folder they are, also with the real files. The kernel reaches those that go by USB in `kernel/src/usb/wireless.rs` and those inside the computer in `kernel/src/wifi/slot.rs` |
 | `i2c/` | What laptops have connected through I2C, the touchpad and the amplifiers of some loudspeakers: how they are found in the ACPI tables, their controller, how each one is used, and what the fingers mean. The kernel uses it, and so do its tests, with a made-up laptop: `cargo test -p i2c` |
 | `usb/` | Where each USB device is plugged in, and how the hubs are used, without any controller. The kernel uses it, and so do its tests, with made-up hubs: `cargo test -p usb`. VirtualBox has no hubs, so what the controller is told is tested on GitHub, with those of QEMU (`.github/boot.py --hubs`). It also reads what the reports of a HID device have inside, and the descriptors that ask for WinUSB: `.github/boot.py --devices` plugs in some of them, made up by `.github/usb_devices.py` |

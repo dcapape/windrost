@@ -25,6 +25,8 @@ pub enum Value {
     Number(u32),
     Id(Guid),
     Truth(bool),
+    /// `FILETIME`.
+    Time(i64),
 }
 
 fn wide_bytes(units: impl Iterator<Item = u16>) -> Vec<u8> {
@@ -46,7 +48,7 @@ impl Value {
     pub fn registry_kind(&self) -> u32 {
         match self {
             Self::Text(_) => 1,
-            Self::Id(_) | Self::Truth(_) => 3,
+            Self::Id(_) | Self::Truth(_) | Self::Time(_) => 3,
             Self::Number(_) => 4,
             Self::Texts(_) => 7,
         }
@@ -57,6 +59,7 @@ impl Value {
         match self {
             Self::Number(_) => 0x07,
             Self::Id(_) => 0x0D,
+            Self::Time(_) => 0x10,
             Self::Truth(_) => 0x11,
             Self::Text(_) => 0x12,
             Self::Texts(_) => 0x2012,
@@ -80,6 +83,7 @@ impl Value {
     pub fn bytes(&self, is_wide: bool) -> Vec<u8> {
         match self {
             Self::Number(number) => number.to_le_bytes().to_vec(),
+            Self::Time(time) => time.to_le_bytes().to_vec(),
             Self::Truth(value) => alloc::vec![if *value { 0xFF } else { 0 }],
             Self::Id(Guid(a, b, c, rest)) => {
                 let mut bytes = a.to_le_bytes().to_vec();
@@ -111,12 +115,18 @@ pub fn status(node: &Node) -> u32 {
     const ENUMERATOR_LOADED: u32 = 0x4;
     const STARTED: u32 = 0x8;
     const HAS_PROBLEM: u32 = 0x400;
+    const DISABLEABLE: u32 = 0x2000;
     if node.is_root() {
         return ROOT_ENUMERATED | DRIVER_LOADED | STARTED;
     }
-    match node.problem {
+    let own = if node.installed.is_some() {
+        DISABLEABLE
+    } else {
+        0
+    };
+    own | match node.problem {
         0 => DRIVER_LOADED | ENUMERATOR_LOADED | STARTED,
-        problem::NO_DRIVER => HAS_PROBLEM,
+        problem::NO_DRIVER | problem::DISABLED => HAS_PROBLEM,
         _ => DRIVER_LOADED | ENUMERATOR_LOADED | HAS_PROBLEM,
     }
 }
@@ -134,9 +144,14 @@ fn abilities(node: &Node) -> u32 {
 
 /// Its key in the registry of Windows: the class and a number.
 fn driver_key(node: &Node) -> Option<Value> {
+    if let Some(installed) = &node.installed {
+        return Value::text(&installed.key);
+    }
     let class = node.class?;
     let all = nodes::all();
-    let mut same = all.iter().filter(|(_, one)| one.class == Some(class));
+    let mut same = all
+        .iter()
+        .filter(|(_, one)| one.class == Some(class) && one.installed.is_none());
     let at = same.position(|(_, one)| one.id == node.id)?;
     Value::text(format!("{}\\{at:04}", id_text(&class.id)))
 }
@@ -155,7 +170,7 @@ pub fn by_number(node: &Node, number: u32) -> Option<Value> {
         0x07 => Value::text(node.class?.name),
         0x08 => Value::text(id_text(&node.class?.id)),
         0x09 => driver_key(node),
-        0x0A => Some(Value::Number(0)),
+        0x0A => Some(Value::Number((node.problem == problem::DISABLED).into())),
         0x0B => Value::text(&node.maker),
         0x0C => Value::text(&node.name),
         0x0D => Value::text(&node.location),
@@ -262,6 +277,20 @@ pub fn by_key(node: &Node, asked: &Key) -> Option<Value> {
         (OF_PRESENCE, 4) => Value::text(&node.reported),
         (OF_PRESENCE, 5) => Some(Value::Truth(true)),
         (OF_PRESENCE, 6) => Some(Value::Truth(node.problem != 0)),
+        (OF_DRIVER, number) if node.installed.is_some() => {
+            let own = node.installed.as_ref()?;
+            match number {
+                2 => (own.date != 0).then_some(Value::Time(own.date)),
+                3 => Value::text(&own.version),
+                4 => Value::text(&node.description),
+                5 => Value::text(&own.inf),
+                6 => Value::text(&own.section),
+                7 => Value::text(&own.extension),
+                8 => Value::text(&own.matching),
+                9 => Value::text(&own.provider),
+                _ => None,
+            }
+        }
         // The drivers are part of the kernel, with its version. They have no date and no `.inf`.
         (OF_DRIVER, 3) if has_driver => Value::text(env!("CARGO_PKG_VERSION")),
         (OF_DRIVER, 4) if has_driver => Value::text(&node.description),
@@ -279,7 +308,7 @@ pub fn keys(node: &Node) -> Vec<Key> {
     all.extend(SAME.iter().map(|&(number, _)| key(OF_DEVICE, number)));
     all.extend(of(OF_STATE, &[2, 3, 7, 8, 9, 10]));
     all.extend(of(OF_PRESENCE, &[4, 5, 6]));
-    all.extend(of(OF_DRIVER, &[3, 4, 9]));
+    all.extend(of(OF_DRIVER, &[2, 3, 4, 5, 6, 7, 8, 9]));
     all.retain(|key| by_key(node, key).is_some());
     all
 }

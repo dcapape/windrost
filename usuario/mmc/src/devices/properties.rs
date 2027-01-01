@@ -1,7 +1,7 @@
 //! The properties of a device: what it is and how it is, its driver, everything that is known of it
 //! and what it has reserved. The pages are in the same dialog, and only one is seen.
 
-use super::model::{self, Device, Key, Resource, Sheet, Value, key, problem};
+use super::model::{self, Device, Key, Resource, Sheet, Value, has_installed, key, problem};
 use super::window::{Action, Outcome, perform};
 use super::words::{self, Bits};
 use super::{events, icons};
@@ -454,7 +454,7 @@ fn show_files(dialog: Window, sheet: &Sheet) {
         Some(service.configuration().ok()?.path)
     };
     let place = match () {
-        _ if is_windrost() => either!(
+        _ if is_windrost() && sheet.text(&key::DRIVER_FILE).is_empty() => either!(
             "Forma parte del núcleo de windrost.",
             "It is part of the kernel of windrost."
         )
@@ -678,7 +678,7 @@ pub fn open_for(
         set_enabled(dialog.item(UPDATE), device.is_present);
         let can_switch = device.can_disable() || device.is_disabled();
         set_enabled(dialog.item(SWITCH), can_switch);
-        set_enabled(dialog.item(UNINSTALL), !is_windrost());
+        set_enabled(dialog.item(UNINSTALL), has_installed(device));
         let names = properties.iter().map(|one| one.0);
         put_choices(dialog.item(PROPERTY), names, 0);
         show_value(dialog);

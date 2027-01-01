@@ -301,6 +301,7 @@ impl Status {
     pub const REPARSE_DATA_INVALID: Self = Self(0xC000_0278);
     pub const REPARSE_POINT_NOT_RESOLVED: Self = Self(0xC000_0280);
     pub const FILE_CORRUPT: Self = Self(0xC000_0102);
+    pub const DEVICE_BUSY: Self = Self(0x8000_0011);
     pub const NO_SUCH_DEVICE: Self = Self(0xC000_000E);
     pub const DEVICE_NOT_CONNECTED: Self = Self(0xC000_009D);
     pub const DEVICE_DATA_ERROR: Self = Self(0xC000_009C);

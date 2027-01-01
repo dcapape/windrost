@@ -60,6 +60,10 @@ def main():
                         help="USB hubs, with a keyboard and a mouse, and what `prueba=concentradores` asks for")
     parser.add_argument("--devices", action="store_true",
                         help="those of `usb_devices.py`, and unplugs the first one when it is asked for")
+    parser.add_argument("--edu", action="store_true",
+                        help="a device of PCI for which windrost has no driver")
+    parser.add_argument("--twice", action="store_true",
+                        help="restart it after the text, which has to come out again")
     options = parser.parse_args()
 
     folder = options.output.absolute()
@@ -70,11 +74,13 @@ def main():
     command = [
         "qemu-system-x86_64", "-M", "pc", "-smp", "2", "-m", str(options.memory),
         "-accel", "kvm" if fast else "tcg", "-cpu", "host" if fast else "max",
-        "-display", "none", "-vga", "std", "-no-reboot", "-boot", "d",
+        "-display", "none", "-vga", "std", "-boot", "d",
         "-serial", f"file:{log}",
         "-monitor", f"unix:{monitor},server,nowait",
         "-netdev", "user,id=network", "-device", "e1000,netdev=network",
     ]
+    if not options.twice:
+        command.append("-no-reboot")
     if options.efi:
         variables = folder / "variables.fd"
         variables.write_bytes(pathlib.Path(FIRMWARE_VARIABLES).read_bytes())
@@ -92,6 +98,9 @@ def main():
                        "usb-hub,port=1.2", "usb-mouse,port=1.2.1"):
             command += ["-device", device]
         orders += [("Pulsa Intro.", "sendkey ret"), ("Quita el concentrador.", "device_del hub")]
+    if options.edu:
+        # It only reaches the first 256 MB if nothing else is said.
+        command += ["-device", "edu,dma_mask=0xffffffff"]
     if options.devices:
         command += usb_devices.arguments(folder)
         orders.append(("Quita el mando.", "device_del pad"))
@@ -103,6 +112,7 @@ def main():
     print(f"{options.iso.name}: {'KVM' if fast else 'without KVM'}", flush=True)
     start = time.monotonic()
     found_at = None
+    wanted, restarted = 2 if options.twice else 1, False
     error = f"«{options.expected}» has not come out in {options.timeout} s"
     qemu = subprocess.Popen(command)
     try:
@@ -120,7 +130,12 @@ def main():
             if orders and orders[0][0] in text:
                 time.sleep(1)
                 tell(monitor, orders.pop(0)[1])
-            if found_at is None and options.expected in text:
+            count = text.count(options.expected)
+            if options.twice and count == 1 and not restarted:
+                time.sleep(5)  # What it has written has to reach the disk.
+                tell(monitor, "system_reset")
+                restarted = True
+            if found_at is None and count >= wanted:
                 found_at = time.monotonic()
             if found_at and time.monotonic() - found_at >= options.settle:
                 error = None

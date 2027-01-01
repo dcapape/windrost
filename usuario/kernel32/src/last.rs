@@ -496,7 +496,7 @@ refusals! {
         SetupSetFileQueueAlternatePlatformA SetupSetFileQueueAlternatePlatformW
         SetupSetFileQueueFlags SetupSetNonInteractiveMode SetupSetPlatformPathOverrideA
         SetupSetPlatformPathOverrideW SetupSetSourceListA SetupSetSourceListW
-        SetupTerminateFileLog SetupUninstallNewlyCopiedInfs SetupUninstallOEMInfA
+        SetupTerminateFileLog SetupUninstallNewlyCopiedInfs
         SetupVerifyInfFileA SetupGetThreadLogToken SetupDiDrawMiniIcon SetupGetFieldCount
         SetupDiGetWizardPage SetupCreateDiskSpaceListA SetupCreateDiskSpaceListW
         SetupDuplicateDiskSpaceListA SetupDuplicateDiskSpaceListW
@@ -683,8 +683,8 @@ answers! {
         CM_Set_DevNode_Registry_Property_ExA CM_Set_DevNode_Registry_Property_ExW
         CM_Set_Device_Interface_PropertyW CM_Set_Device_Interface_Property_ExW
         CM_Set_HW_Prof CM_Set_HW_Prof_Ex CM_Set_HW_Prof_FlagsA CM_Set_HW_Prof_FlagsW
-        CM_Set_HW_Prof_Flags_ExA CM_Set_HW_Prof_Flags_ExW CM_Setup_DevNode
-        CM_Setup_DevNode_Ex CM_Test_Range_Available CM_Uninstall_DevNode
+        CM_Set_HW_Prof_Flags_ExA CM_Set_HW_Prof_Flags_ExW
+        CM_Setup_DevNode_Ex CM_Test_Range_Available
         CM_Uninstall_DevNode_Ex CM_Unregister_Device_InterfaceA
         CM_Unregister_Device_InterfaceW CM_Unregister_Device_Interface_ExA
         CM_Unregister_Device_Interface_ExW

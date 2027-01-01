@@ -21,7 +21,7 @@ pub struct Interface {
     size: u32,
     class: Guid,
     flags: u32,
-    /// The number of its device.
+    /// The number of its device and, in the high half, its place among those that it has.
     reserved: u64,
 }
 
@@ -33,12 +33,12 @@ fn is_right(target: *const Interface) -> bool {
     size == Some(size_of::<Interface>())
 }
 
-unsafe fn write(target: *mut Interface, class: Guid, number: u32) {
+unsafe fn write(target: *mut Interface, class: Guid, (number, at): (u32, usize)) {
     // SAFETY: `is_right` has looked at it.
     unsafe {
         (*target).class = class;
         (*target).flags = ACTIVE;
-        (*target).reserved = number.into();
+        (*target).reserved = u64::from(number) | (at as u64) << 32;
     }
 }
 
@@ -69,14 +69,17 @@ pub unsafe extern "system" fn SetupDiEnumDeviceInterfaces(
     let Some(members) = members else {
         return 0;
     };
-    let has = |number: &u32| {
-        let node = nodes::get(*number);
-        only.is_none_or(|only| only == *number)
-            && node.is_some_and(|node| node.interface.as_ref().is_some_and(|one| one.0 == class))
-    };
-    match members.into_iter().filter(has).nth(at as usize) {
-        Some(number) => {
-            unsafe { write(target, class, number) };
+    let members = members.into_iter();
+    let wanted = members.filter(|number| only.is_none_or(|only| only == *number));
+    let mut found = Vec::new();
+    for (number, node) in wanted.filter_map(|number| Some((number, nodes::get(number)?))) {
+        let own = node.interfaces.iter().enumerate();
+        let same = own.filter(|(_, one)| one.0 == class);
+        found.extend(same.map(|(at, _)| (number, at)));
+    }
+    match found.get(at as usize) {
+        Some(&one) => {
+            unsafe { write(target, class, one) };
             TRUE
         }
         None => fail(error::NO_MORE_ITEMS),
@@ -89,11 +92,12 @@ unsafe fn opened(list: u64, from: *const Interface) -> Option<(u32, Arc<Node>, G
         fail(INVALID_USER_BUFFER);
         return None;
     }
-    let number = unsafe { (*from).reserved } as u32;
+    let reserved = unsafe { (*from).reserved };
+    let (number, at) = (reserved as u32, (reserved >> 32) as usize);
     let is_member = with_list(list, |list| list.members.contains(&number))?;
     let node = nodes::get(number).filter(|_| is_member);
     let found = node.and_then(|node| {
-        let (class, path) = node.interface.clone()?;
+        let (class, path) = node.interfaces.get(at)?.clone();
         Some((number, node, class, path))
     });
     if found.is_none() {
@@ -155,13 +159,13 @@ details! {
 }
 
 /// The device that is opened with that name.
-fn by_path(path: &str) -> Option<(u32, Arc<Node>, Guid)> {
+fn by_path(path: &str) -> Option<((u32, usize), Arc<Node>, Guid)> {
     let mut all = nodes::all().into_iter();
     all.find_map(|(number, node)| {
-        let (class, own) = node.interface.as_ref()?;
-        let class = *class;
-        own.eq_ignore_ascii_case(path)
-            .then_some((number, node, class))
+        let mut own = node.interfaces.iter();
+        let at = own.position(|(_, own)| own.eq_ignore_ascii_case(path))?;
+        let class = node.interfaces[at].0;
+        Some(((number, at), node, class))
     })
 }
 
@@ -178,20 +182,20 @@ pub unsafe extern "system" fn SetupDiOpenDeviceInterfaceW(
     }
     nodes::refresh();
     let path = String::from_utf16_lossy(unsafe { wide(path) });
-    let Some((number, _, class)) = by_path(&path) else {
+    let Some((one, _, class)) = by_path(&path) else {
         return fail(NO_SUCH_INTERFACE);
     };
     let add = |list: &mut setup::List| {
         list.has_interfaces = true;
-        if !list.members.contains(&number) {
-            list.members.push(number);
+        if !list.members.contains(&one.0) {
+            list.members.push(one.0);
         }
     };
     if with_list(list, add).is_none() {
         return 0;
     }
     if !target.is_null() {
-        unsafe { write(target, class, number) };
+        unsafe { write(target, class, one) };
     }
     TRUE
 }
@@ -250,13 +254,14 @@ unsafe fn listed(class: *const Guid, device: *const u16) -> Vec<u16> {
     nodes::refresh();
     let mut list = Vec::new();
     for (_, node) in nodes::all() {
-        let Some((own, path)) = &node.interface else {
+        if !device.is_empty() && !node.id.eq_ignore_ascii_case(&device) {
             continue;
-        };
-        // SAFETY: the caller guarantees it.
-        let is_class = unsafe { class.as_ref() }.is_some_and(|class| class == own);
-        if is_class && (device.is_empty() || node.id.eq_ignore_ascii_case(&device)) {
-            list.extend(path.encode_utf16().chain([0]));
+        }
+        for (own, path) in &node.interfaces {
+            // SAFETY: the caller guarantees it.
+            if unsafe { class.as_ref() } == Some(own) {
+                list.extend(path.encode_utf16().chain([0]));
+            }
         }
     }
     list.push(0);

@@ -8,6 +8,7 @@ pub mod accounts;
 pub mod authors;
 pub mod descriptor;
 pub mod devices;
+pub mod drivers;
 pub mod elevation;
 pub mod events;
 mod files;

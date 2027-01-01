@@ -139,6 +139,7 @@ mod error {
     pub const IO_PENDING: u32 = 997;
     pub const DIRECTORY: u32 = 267;
     pub const NO_MORE_FILES: u32 = 18;
+    pub const BUSY: u32 = 170;
     pub const NO_MORE_ITEMS: u32 = 259;
     pub const NOT_OWNER: u32 = 288;
     pub const BAD_LENGTH: u32 = 24;

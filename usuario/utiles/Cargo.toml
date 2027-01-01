@@ -34,3 +34,4 @@ test = false
 [dependencies]
 ordenes = { path = "../ordenes" }
 comun = { path = "../../comun" }
+inf = { path = "../../inf" }

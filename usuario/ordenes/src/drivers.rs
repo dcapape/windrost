@@ -1,0 +1,225 @@
+//! What can be changed of the devices: which drivers they have, and whether they work. Reading them
+//! is in `devices`. Everything here is of Windows.
+
+use crate::devices::{Info, List, Sheet, Value, key, last_error};
+use crate::line::function;
+use crate::registry::wide;
+use std::ffi::{CStr, c_void};
+use std::ptr::{null, null_mut};
+
+pub const NO_SUCH_FUNCTION: u32 = 127;
+/// `ERROR_NO_MORE_ITEMS`: it already has the best one.
+pub const ALREADY_BEST: u32 = 259;
+/// `ERROR_NO_SUCH_DEVINST`: it is not for any device that there is.
+pub const FOR_NONE: u32 = 0xE000_020B;
+/// `ERROR_NO_COMPATIBLE_DRIVERS`.
+pub const NO_DRIVER: u32 = 0xE000_0228;
+pub const NOT_DISABLEABLE: u32 = 0xE000_0231;
+/// `ERROR_DRIVER_PACKAGE_IN_USE` or the like: some device has it.
+pub const IN_USE: u32 = 0xE000_023D;
+/// Something has the device open.
+pub const BUSY: u32 = 170;
+
+/// `SP_PROPCHANGE_PARAMS`.
+#[repr(C)]
+struct Change {
+    size: u32,
+    function: u32,
+    state: u32,
+    scope: u32,
+    profile: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+#[repr(u32)]
+pub enum State {
+    Enabled = 1,
+    Disabled = 2,
+    Restarted = 3,
+}
+
+#[link(name = "setupapi", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn SetupDiSetClassInstallParamsW(
+        list: usize,
+        info: *const Info,
+        parameters: *const Change,
+        size: u32,
+    ) -> i32;
+    fn SetupDiCallClassInstaller(function: u32, list: usize, info: *const Info) -> i32;
+    fn SetupCopyOEMInfW(
+        path: *const u16,
+        from: *const u16,
+        kind: u32,
+        style: u32,
+        name: *mut u16,
+        size: u32,
+        needed: *mut u32,
+        last: *mut *mut u16,
+    ) -> i32;
+    fn SetupUninstallOEMInfW(name: *const u16, flags: u32, reserved: usize) -> i32;
+}
+
+#[link(name = "cfgmgr32", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn CM_Locate_DevNodeW(device: *mut u32, id: *const u16, flags: u32) -> u32;
+    fn CM_Reenumerate_DevNode(device: u32, flags: u32) -> u32;
+    fn CM_MapCrToWin32Err(result: u32, other: u32) -> u32;
+}
+
+fn done(result: i32) -> Result<(), u32> {
+    match result {
+        0 => Err(last_error()),
+        _ => Ok(()),
+    }
+}
+
+/// Looks again at everything.
+pub fn scan() -> Result<(), u32> {
+    let mut root = 0;
+    // SAFETY: without an ID, it is the root.
+    let result = unsafe {
+        match CM_Locate_DevNodeW(&mut root, null(), 0) {
+            0 => CM_Reenumerate_DevNode(root, 0),
+            error => error,
+        }
+    };
+    match result {
+        0 => Ok(()),
+        // SAFETY: it has no requirements.
+        error => Err(unsafe { CM_MapCrToWin32Err(error, error) }),
+    }
+}
+
+pub fn change(id: &str, state: State) -> Result<(), u32> {
+    const PROPERTY_CHANGE: u32 = 0x12;
+    const EVERYWHERE: u32 = 1;
+    /// Of what all these structures start with.
+    const HEADER: u32 = 8;
+    let (list, info) = List::with(id)?;
+    let change = Change {
+        size: HEADER,
+        function: PROPERTY_CHANGE,
+        state: state as u32,
+        scope: EVERYWHERE,
+        profile: 0,
+    };
+    let size = size_of::<Change>() as u32;
+    // SAFETY: the structures say their sizes, and last until the end.
+    done(unsafe {
+        let is_put = SetupDiSetClassInstallParamsW(list.0, &info, &change, size) != 0;
+        (is_put && SetupDiCallClassInstaller(PROPERTY_CHANGE, list.0, &info) != 0).into()
+    })
+}
+
+/// `newdev.dll` does not have everything in every Windows.
+fn newdev(name: &CStr) -> Result<*const c_void, u32> {
+    function(c"newdev.dll", name).ok_or(NO_SUCH_FUNCTION)
+}
+
+/// Those that ask or tell the user have `window`. They return whether the computer has to restart.
+pub fn uninstall(window: usize, id: &str) -> Result<bool, u32> {
+    of_device(c"DiUninstallDevice", window, id)
+}
+
+/// Opens the assistant of Windows.
+pub fn show_update(window: usize, id: &str) -> Result<bool, u32> {
+    of_device(c"DiShowUpdateDevice", window, id)
+}
+
+fn of_device(name: &CStr, window: usize, id: &str) -> Result<bool, u32> {
+    type Function = unsafe extern "system" fn(usize, usize, *const Info, u32, *mut i32) -> i32;
+    // SAFETY: both have this shape.
+    let function: Function = unsafe { std::mem::transmute(newdev(name)?) };
+    let (list, info) = List::with(id)?;
+    let mut needs_restart = 0;
+    // SAFETY: the structure says its size.
+    done(unsafe { function(window, list.0, &info, 0, &mut needs_restart) })?;
+    Ok(needs_restart != 0)
+}
+
+/// Gives it the best driver of the store.
+pub fn update(window: usize, id: &str) -> Result<bool, u32> {
+    type Function =
+        unsafe extern "system" fn(usize, usize, *const Info, usize, u32, *mut i32) -> i32;
+    // SAFETY: it has this shape.
+    let function: Function = unsafe { std::mem::transmute(newdev(c"DiInstallDevice")?) };
+    let (list, info) = List::with(id)?;
+    let mut needs_restart = 0;
+    // SAFETY: the structure says its size.
+    done(unsafe { function(window, list.0, &info, 0, 0, &mut needs_restart) })?;
+    Ok(needs_restart != 0)
+}
+
+/// Gives it that driver, if it is for it and better than its own.
+pub fn update_with(window: usize, id: &str, path: &str) -> Result<bool, u32> {
+    type Function = unsafe extern "system" fn(usize, *const u16, *const u16, u32, *mut i32) -> i32;
+    let name = newdev(c"UpdateDriverForPlugAndPlayDevicesW")?;
+    // SAFETY: it has this shape.
+    let function: Function = unsafe { std::mem::transmute(name) };
+    let sheet = Sheet::open(id);
+    let path = wide(path);
+    let ids = [key::HARDWARE, key::COMPATIBLE].map(|key| match sheet.get(&key) {
+        Some(Value::Texts(texts)) => texts,
+        _ => Vec::new(),
+    });
+    for one in ids.concat() {
+        let mut needs_restart = 0;
+        // SAFETY: the texts end in a null.
+        let result = done(unsafe {
+            function(
+                window,
+                wide(&one).as_ptr(),
+                path.as_ptr(),
+                0,
+                &mut needs_restart,
+            )
+        });
+        match result {
+            Err(FOR_NONE) => {}
+            result => return result.map(|()| needs_restart != 0),
+        }
+    }
+    Err(FOR_NONE)
+}
+
+/// Adds it to the store, and gives it to the devices for which it is the best one.
+pub fn install(window: usize, path: &str) -> Result<bool, u32> {
+    type Function = unsafe extern "system" fn(usize, *const u16, u32, *mut i32) -> i32;
+    // SAFETY: it has this shape.
+    let function: Function = unsafe { std::mem::transmute(newdev(c"DiInstallDriverW")?) };
+    let mut needs_restart = 0;
+    // SAFETY: the text ends in a null.
+    done(unsafe { function(window, wide(path).as_ptr(), 0, &mut needs_restart) })?;
+    Ok(needs_restart != 0)
+}
+
+/// Only adds it to the store. Returns the name that it has there.
+pub fn add(path: &str) -> Result<String, u32> {
+    const FROM_PATH: u32 = 1;
+    let mut name = [0; 260];
+    let path = wide(path);
+    let (target, size) = (name.as_mut_ptr(), name.len() as u32);
+    // SAFETY: the text ends in a null, and the size is that of the buffer.
+    done(unsafe {
+        let (needed, last) = (null_mut(), null_mut());
+        SetupCopyOEMInfW(
+            path.as_ptr(),
+            null(),
+            FROM_PATH,
+            0,
+            target,
+            size,
+            needed,
+            last,
+        )
+    })?;
+    let name = crate::registry::until_null(&name);
+    Ok(name.rsplit('\\').next().unwrap_or_default().to_owned())
+}
+
+/// Takes it out of the store. `is_forced`: also from the devices that have it.
+pub fn remove(name: &str, is_forced: bool) -> Result<(), u32> {
+    // SAFETY: the text ends in a null.
+    done(unsafe { SetupUninstallOEMInfW(wide(name).as_ptr(), is_forced.into(), 0) })
+}

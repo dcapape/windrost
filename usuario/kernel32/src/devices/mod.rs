@@ -1,13 +1,18 @@
 //! `setupapi` and `cfgmgr32`: the devices of the machine and the drivers. The drivers are part of the
-//! kernel, which says what there is (`nodes.rs`): the devices are listed and looked at as in Windows,
-//! but nothing can be installed. Those that programs can open have an interface (`interfaces.rs`).
+//! kernel, which says what there is (`nodes.rs`), or of Windows, which are installed for the devices
+//! of PCI that windrost does not drive (`install.rs`), from a store (`drivers.rs`). The devices that
+//! programs can open have an interface (`interfaces.rs`).
 
+mod drivers;
+mod install;
 mod interfaces;
 mod manager;
 mod names;
+mod newdev;
 mod nodes;
 mod properties;
 mod resources;
+mod saved;
 mod setup;
 
 use crate::{Bool, TRUE, error, fail};
@@ -41,8 +46,7 @@ failing! {
         SetupDiSetDeviceInstallParamsW SetupDiSetDeviceInstallParamsA
         SetupDiGetClassInstallParamsW SetupDiSetDeviceRegistryPropertyW
         SetupDiSetDeviceRegistryPropertyA SetupDiSetSelectedDevice SetupDiGetSelectedDevice
-        SetupDiChangeState SetupDiRemoveDevice
-        SetupDiRestartDevices SetupDiBuildDriverInfoList SetupDiDestroyDriverInfoList
+        SetupDiBuildDriverInfoList SetupDiDestroyDriverInfoList
     }
     NO_SUCH_INTERFACE => Bool {
         SetupDiDeleteDeviceInterfaceData SetupDiGetDeviceInterfaceAlias
@@ -52,10 +56,10 @@ failing! {
         SetupDiGetSelectedDriverW SetupDiGetDriverInstallParamsW
         SetupDiSetDriverInstallParamsW
     }
-    // Drivers and their `.inf` files: installing one is up to Windows.
+    // The parts of an `.inf` file one by one: they are only read whole.
     error::NOT_SUPPORTED => Bool {
         SetupDiCreateDeviceInfoW SetupDiCreateDeviceInfoA SetupDiRegisterDeviceInfo
-        SetupCopyOEMInfW SetupCopyOEMInfA SetupUninstallOEMInfW SetupDiGetINFClassW
+        SetupDiGetINFClassW
         SetupInstallFromInfSectionW SetupInstallServicesFromInfSectionW
         SetupInstallFilesFromInfSectionW SetupGetInfInformationW SetupGetInfFileListW
         SetupQueryInfVersionInformationW SetupFindFirstLineW SetupFindNextLine

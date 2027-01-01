@@ -399,11 +399,8 @@ pub unsafe extern "win64" fn hash_unicode(
     Status::SUCCESS
 }
 
-pub unsafe extern "win64" fn guid_to_unicode(
-    guid: *const [u8; 16],
-    target: *mut UnicodeString,
-) -> Status {
-    let g = unsafe { *guid };
+/// As it is written, between braces.
+pub fn guid_text(g: &[u8; 16]) -> String {
     let mut text = alloc::format!(
         "{{{:08X}-{:04X}-{:04X}-{:02X}{:02X}-",
         u32::from_le_bytes([g[0], g[1], g[2], g[3]]),
@@ -416,6 +413,14 @@ pub unsafe extern "win64" fn guid_to_unicode(
         text += &alloc::format!("{byte:02X}");
     }
     text.push('}');
+    text
+}
+
+pub unsafe extern "win64" fn guid_to_unicode(
+    guid: *const [u8; 16],
+    target: *mut UnicodeString,
+) -> Status {
+    let text = guid_text(unsafe { &*guid });
     let wide: Vec<u16> = text.encode_utf16().collect();
     let status = unsafe { allocate_for(target, wide.len() * 2 + 2) };
     if status == Status::SUCCESS {

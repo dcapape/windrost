@@ -17,6 +17,11 @@ pub mod control {
     pub const NEXT: u32 = 3;
     /// (number, status, *answer, size). Only for `services.exe`.
     pub const REPLY: u32 = 4;
+    /// (*name, *instance ID, *key of the driver, place). The driver of that service takes charge of a
+    /// PCI device, whose `place` is that of `crate::device::Device`. The key is the one of its class.
+    pub const START_DEVICE: u32 = 5;
+    /// (place). It leaves it. It fails if something has it open.
+    pub const STOP_DEVICE: u32 = 6;
 }
 
 /// The bits that say how a driver is. None if it is not loaded.

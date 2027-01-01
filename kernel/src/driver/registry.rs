@@ -69,6 +69,17 @@ fn optional(path: &str, name: &str) -> Result<Option<Value>> {
     }
 }
 
+/// The type of a value, and its data as it is.
+pub fn raw(path: &str, name: &str) -> Result<Option<(u32, Vec<u8>)>> {
+    Ok(optional(path, name)?.map(|value| (value.kind, value.data)))
+}
+
+/// Opens a key, for a driver, and makes it if it is not there.
+pub fn create(path: &str) -> Result<u64> {
+    ask(operation::CREATE, path, "", 0, &[])?;
+    Ok(objects::open(Kernel::Key(path.into())))
+}
+
 pub fn number(path: &str, name: &str) -> Result<Option<u32>> {
     let value = optional(path, name)?.filter(|value| value.kind == DWORD);
     let number = value.and_then(|value| Some(*value.data.first_chunk()?));

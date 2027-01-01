@@ -589,6 +589,13 @@ impl Call<'_> {
                 let state = driver::query(&self.read_string(self.arg(1)?)?);
                 self.write(self.arg(2)?, state)?;
             }
+            control::START_DEVICE => {
+                let [service, id, key] = [1, 2, 3].map(|at| self.arg(at));
+                let service = self.read_string(service?)?;
+                let id = self.read_string(id?)?;
+                driver::pnp::start(&service, &id, &self.read_string(key?)?, self.arg(4)? as u32)?;
+            }
+            control::STOP_DEVICE => driver::pnp::stop(self.arg(1)? as u32)?,
             control::NEXT => {
                 crate::security::require(integrity::SYSTEM)?;
                 let (at, size) = (self.arg(1)?, self.arg(2)?);

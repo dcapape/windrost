@@ -371,6 +371,18 @@ PING [-t] [-a] [-n count] [-l size] [-f] [-i TTL] [-w timeout] [-4] [-6]
   -i TTL      Time To Live.
   -w timeout  Milliseconds to wait for each reply.
   -4, -6      Forces using IPv4 or IPv6.
+= pnputil: Adds, removes and lists driver packages, and manages devices.
+PNPUTIL /add-driver file.inf | *.inf [/subdirs] [/install]
+PNPUTIL /delete-driver oem#.inf [/uninstall] [/force]
+PNPUTIL /enum-drivers
+PNPUTIL /enum-devices [/connected | /disconnected] [/instanceid id]
+        [/class name | GUID] [/problem]
+PNPUTIL /disable-device | /enable-device | /restart-device | /remove-device id
+PNPUTIL /scan-devices
+
+  /install    Installs it on the devices for which it is the best one.
+  /subdirs    Looks in the subfolders too.
+  /uninstall  Uninstalls it from the devices that use it.
 = popd: Restores the previous directory saved by PUSHD.
 POPD
 = prompt: Changes the command prompt.

@@ -115,6 +115,7 @@ pub extern "system" fn RtlNtStatusToDosErrorNoTeb(status: Status) -> u32 {
         Status::TOO_MANY_LINKS => 1142,
         Status::MEDIA_WRITE_PROTECTED => 19,
         Status::NO_SUCH_DEVICE => 433,
+        Status::DEVICE_BUSY => 170,
         Status::UNRECOGNIZED_VOLUME => 1005,
         Status::FILE_LOCK_CONFLICT | Status::LOCK_NOT_GRANTED => 33,
         Status::RANGE_NOT_LOCKED | Status::NOT_LOCKED => 158,

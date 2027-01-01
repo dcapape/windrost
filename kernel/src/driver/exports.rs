@@ -5,7 +5,8 @@
 use super::layout::{ListEntry, text};
 use super::leaf::{driver_equal, driver_move, driver_set};
 use super::objects::{KINDS, Kind};
-use super::{dispatcher as d, files as f, io, leaf, memory as m, objects as o};
+use super::{dispatcher as d, files as f, hardware, interrupts, io, leaf, memory as m};
+use super::{objects as o, pnp};
 use super::{registry as r, seh, strings as s, support as p, threads as t};
 use crate::sync::SpinLock;
 use comun::nt::{Status, UnicodeString};
@@ -471,6 +472,35 @@ functions {
     IoGetStackLimits = p::stack_limits;
     IoGetRemainingStackSize = p::remaining_stack;
     IoIsWdmVersionAvailable = p::is_wdm_version;
+
+    // Those that a bus has found, and what they use.
+    IoGetDeviceProperty = pnp::property;
+    IoOpenDeviceRegistryKey = pnp::open_key;
+    IoRegisterDeviceInterface = pnp::register_interface;
+    IoSetDeviceInterfaceState = pnp::set_interface;
+    IoInvalidateDeviceRelations = p::nothing;
+    IoInvalidateDeviceState = p::nothing;
+    IoWMIRegistrationControl = p::zero;
+    PoRequestPowerIrp = pnp::request_power;
+    PoSetPowerState = pnp::set_power_state;
+    PoCallDriver = io::call_driver;
+    PoStartNextPowerIrp = p::nothing;
+    PoRegisterDeviceForIdleDetection = p::zero;
+    IoConnectInterrupt = interrupts::connect_old;
+    IoConnectInterruptEx = interrupts::connect_new;
+    IoDisconnectInterrupt = interrupts::disconnect;
+    IoDisconnectInterruptEx = interrupts::disconnect_new;
+    KeSynchronizeExecution = interrupts::synchronize_execution;
+    KeAcquireInterruptSpinLock = interrupts::acquire_lock;
+    KeReleaseInterruptSpinLock = interrupts::release_lock;
+    IoGetDmaAdapter = hardware::adapter;
+    MmMapIoSpace = hardware::map_io;
+    MmMapIoSpaceEx = hardware::map_io_protected;
+    MmUnmapIoSpace = hardware::unmap_io;
+    MmAllocateContiguousMemory = hardware::allocate_together;
+    MmAllocateContiguousMemorySpecifyCache = hardware::allocate_together_cached;
+    MmFreeContiguousMemory = hardware::free_together;
+    MmFreeContiguousMemorySpecifyCache = hardware::free_together_cached;
 
     // Files and events by their name.
     ZwCreateFile = f::create_file;
