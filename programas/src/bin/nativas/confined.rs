@@ -6,6 +6,8 @@ use core::ptr;
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetLastError() -> u32;
+    fn GetEnvironmentVariableW(name: *const u16, to: *mut u16, room: u32) -> u32;
+    fn Sleep(time: u32);
     fn CreateFileW(
         name: *const u16,
         access: u32,
@@ -97,14 +99,23 @@ unsafe extern "system" {
     fn socket(family: i32, kind: i32, protocol: i32) -> u64;
     fn sendto(s: u64, data: *const u8, size: i32, flags: i32, to: *const u8, length: i32) -> i32;
     fn WSAGetLastError() -> i32;
+    fn bind(s: u64, to: *const u8, length: i32) -> i32;
+    fn listen(s: u64, most: i32) -> i32;
+    fn connect(s: u64, to: *const u8, length: i32) -> i32;
+    fn accept(s: u64, from: u64, length: u64) -> u64;
+    fn recv(s: u64, data: *mut u8, size: i32, flags: i32) -> i32;
+    fn ioctlsocket(s: u64, what: i32, value: *mut u32) -> i32;
+    fn closesocket(s: u64) -> i32;
 }
 
 const NONE: u64 = u64::MAX;
 const ACCESS_DENIED: u32 = 5;
 const NAME: &str = "Windrost.Nativas";
-/// `S-1-15-3-1`, for going out to the Internet.
-const INTERNET: [u8; 16] = [1, 2, 0, 0, 0, 0, 0, 15, 3, 0, 0, 0, 1, 0, 0, 0];
-const PRIVATE_NETWORK: [u8; 16] = [1, 2, 0, 0, 0, 0, 0, 15, 3, 0, 0, 0, 3, 0, 0, 0];
+/// Its folder is called this way.
+const FOLDER: &str = "windrost.nativas";
+/// `S-1-15-3-1`, for going out to the Internet. In numbers of 32 bits, because Windows wants them aligned.
+const INTERNET: [u32; 4] = [0x201, 0xF00_0000, 3, 1];
+const PRIVATE_NETWORK: [u32; 4] = [0x201, 0xF00_0000, 3, 3];
 
 /// The error of opening a file, or of creating it.
 fn open(path: &str, access: u32, disposition: u32) -> u32 {
@@ -128,8 +139,13 @@ const ALWAYS: u32 = 2;
 /// What nobody confined can do, whether it is a thread or a whole program.
 fn limits() {
     check!(open(r"C:\Windows\System32\ntdll.dll", READ, EXISTING), 0);
+    let mut home = [0; 260];
+    // SAFETY: there is room.
+    let length = unsafe { GetEnvironmentVariableW(w("USERPROFILE").ptr(), home.as_mut_ptr(), 260) };
+    let home = String::from_utf16_lossy(&home[..length as usize]);
+    check!(home.starts_with(r"C:\Users\"), true);
     check!(
-        open(r"C:\Users\usuario\confinado.txt", WRITE, ALWAYS),
+        open(&format!(r"{home}\confinado.txt"), WRITE, ALWAYS),
         ACCESS_DENIED
     );
     check!(
@@ -156,6 +172,13 @@ fn limits() {
         };
         check!(pipe(r"\\.\pipe\nativas"), ACCESS_DENIED);
         check!(pipe(r"\\.\pipe\LOCAL\nativas"), 0);
+        // Nor does it reach the service manager, or stand in for whoever asks for names.
+        if traces::kernel::is_windrost() {
+            let prefix = r"\\.\pipe\protectedprefix\mi-os";
+            let manager = format!(r"{prefix}\services");
+            check!(open(&manager, READ | WRITE, EXISTING), ACCESS_DENIED);
+            check!(pipe(&format!(r"{prefix}\names")), ACCESS_DENIED);
+        }
 
         let mut data = [0; 64];
         check!(WSAStartup(0x202, &mut data), 0);
@@ -170,17 +193,84 @@ fn limits() {
             }
         };
         const WSAEACCES: i32 = 10013;
-        // This computer, and the local network, for which it has no capability.
-        check!(send([127, 0, 0, 1], 9), WSAEACCES);
-        check!(send([10, 0, 2, 2], 9), WSAEACCES);
-        check!(send([10, 0, 2, 3], 53) != WSAEACCES, true);
+        // In this computer it is not told that it does not arrive.
+        check!(send([127, 0, 0, 1], 9), 0);
+        // Nor outside: what it may not reach depends on the network, and there may be none.
+        check!(send([10, 0, 2, 2], 9) != WSAEACCES, true);
         check!(send([192, 0, 2, 1], 9) != WSAEACCES, true);
+    }
+}
+
+/// An address of this computer.
+fn here(port: u16) -> [u8; 16] {
+    let mut to = [0_u8; 16];
+    to[0] = 2;
+    to[2..4].copy_from_slice(&port.to_be_bytes());
+    to[4..8].copy_from_slice(&[127, 0, 0, 1]);
+    to
+}
+
+const DATAGRAMS: u16 = 47001;
+const CONNECTIONS: u16 = 47002;
+const OF_CHILD: u16 = 47003;
+
+/// Sends something to the one that waits outside, and calls it without waiting for an answer.
+fn call_outside() {
+    // SAFETY: the pointers are valid during the calls.
+    unsafe {
+        let mut data = [0; 64];
+        check!(WSAStartup(0x202, &mut data), 0);
+        let one = socket(2, 2, 17);
+        let to = here(DATAGRAMS);
+        check!(sendto(one, b"hola".as_ptr(), 4, 0, to.as_ptr(), 16), 4);
+        closesocket(one);
+        let one = without_waiting(socket(2, 1, 6));
+        check!(connect(one, here(CONNECTIONS).as_ptr(), 16), -1);
+        check!(WSAGetLastError(), 10035);
+        Sleep(300);
+        closesocket(one);
+    }
+}
+
+fn without_waiting(socket: u64) -> u64 {
+    // SAFETY: the value is valid during the call.
+    check!(
+        unsafe { ioctlsocket(socket, 0x8004_667E_u32 as i32, &mut 1) },
+        0
+    );
+    socket
+}
+
+/// What has arrived at those two: how many datagrams, and whether someone has called.
+fn arrived(datagrams: u64, connections: u64) -> (u32, bool) {
+    let (mut count, mut data) = (0, [0_u8; 16]);
+    // SAFETY: there is room.
+    unsafe {
+        while recv(datagrams, data.as_mut_ptr(), 16, 0) > 0 {
+            count += 1;
+        }
+        let called = accept(connections, 0, 0);
+        if called != NONE {
+            closesocket(called);
+        }
+        (count, called != NONE)
     }
 }
 
 /// What the program that `inside` opens does.
 pub fn child() -> u32 {
     limits();
+    call_outside();
+    // It does reach itself.
+    // SAFETY: the pointers are valid during the calls.
+    unsafe {
+        let (one, to) = (socket(2, 2, 17), here(OF_CHILD));
+        check!(bind(one, to.as_ptr(), 16), 0);
+        check!(sendto(one, b"hola".as_ptr(), 4, 0, to.as_ptr(), 16), 4);
+        let mut data = [0_u8; 16];
+        check!(recv(one, data.as_mut_ptr(), 16, 0), 4);
+        closesocket(one);
+    }
     let class = |class: u32| {
         let (mut token, mut value, mut needed) = (0, 0_u64, 0);
         // SAFETY: there is room for everything.
@@ -201,7 +291,7 @@ pub fn child() -> u32 {
         // SAFETY: there is room.
         let length = unsafe { GetTempPathW(260, path.as_mut_ptr()) } as usize;
         let mut path = String::from_utf16_lossy(&path[..length]);
-        check!(path.contains(NAME), true);
+        check!(path.contains(FOLDER), true);
         path += "dentro.txt";
         check!(open(&path, WRITE, ALWAYS), 0);
         check!(open(&path, READ, EXISTING), 0);
@@ -226,6 +316,16 @@ fn inside(package: *const u8, argument: &str) {
     let mut started = debugger::Started::default();
     // SAFETY: the pointers are valid during the calls.
     unsafe {
+        let mut data = [0; 64];
+        check!(WSAStartup(0x202, &mut data), 0);
+        let datagrams = without_waiting(socket(2, 2, 17));
+        let connections = without_waiting(socket(2, 1, 6));
+        check!(bind(datagrams, here(DATAGRAMS).as_ptr(), 16), 0);
+        check!(bind(connections, here(CONNECTIONS).as_ptr(), 16), 0);
+        check!(listen(connections, 5), 0);
+        // From here it does arrive.
+        call_outside();
+        check!(arrived(datagrams, connections), (1, true));
         let list = list.as_mut_ptr();
         check!(InitializeProcThreadAttributeList(list, 1, 0, &mut size), 1);
         let to = capabilities.as_ptr();
@@ -247,10 +347,14 @@ fn inside(package: *const u8, argument: &str) {
             startup.as_ptr(),
             &mut started,
         );
-        check!(is_started, 1);
+        let error = if is_started == 0 { GetLastError() } else { 0 };
+        check!((is_started, error), (1, 0));
         if is_started != 0 {
             check!(debugger::end_of(&started), 0);
         }
+        check!(arrived(datagrams, connections), (0, false));
+        closesocket(datagrams);
+        closesocket(connections);
     }
 }
 
@@ -387,7 +491,8 @@ pub fn profiles() {
         if !path.is_null() {
             let length = (0..).find(|&at| *path.add(at) == 0).unwrap_or(0);
             let path = String::from_utf16_lossy(core::slice::from_raw_parts(path, length));
-            check!(path.ends_with(r"\Packages\Windrost.Nativas\AC"), true);
+            let end = format!(r"\Packages\{FOLDER}\AC");
+            check!(path.ends_with(&end), true);
         }
         inside(package, "con perfil confinado");
         check!(DeleteAppContainerProfile(name.ptr()), 0);

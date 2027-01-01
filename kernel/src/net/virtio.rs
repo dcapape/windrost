@@ -7,6 +7,7 @@ use super::packet::{Mac, Nic};
 use crate::arch::lines::Attend;
 use crate::arch::pci::Device;
 use crate::device::Shared;
+use crate::inventory;
 use crate::memory::OutOfMemory;
 use crate::virtio::{Queue, Virtio};
 use alloc::boxed::Box;
@@ -37,6 +38,7 @@ pub struct VirtioNet {
     sent: (Shared, Vec<usize>),
     /// The ones that are not being sent.
     free: Vec<usize>,
+    is_stopped: bool,
 }
 
 impl VirtioNet {
@@ -51,6 +53,7 @@ impl VirtioNet {
             return Ok(None);
         };
         device.run();
+        inventory::attach(device.device, "virtio-net");
         // The number of a request is always less than that.
         let owners = || alloc::vec![0; 256];
         let mut card = Self {
@@ -62,6 +65,7 @@ impl VirtioNet {
             received: (Shared::new(COUNT * BUFFER)?, owners()),
             sent: (Shared::new(COUNT * BUFFER)?, owners()),
             free: (0..COUNT).collect(),
+            is_stopped: false,
         };
         for index in 0..COUNT {
             card.expect(index);
@@ -77,6 +81,20 @@ impl VirtioNet {
         let address = self.received.0.address + (index * BUFFER) as u64;
         if let Some(number) = self.receive.offer(&[(address, BUFFER as u32, true)]) {
             self.received.1[number as usize] = index;
+        }
+    }
+}
+
+impl Drop for VirtioNet {
+    fn drop(&mut self) {
+        self.stop();
+        // SAFETY: the card can no longer reach any of it, and whoever attended its interrupts has
+        // already been told to leave.
+        unsafe {
+            self.receive.free();
+            self.transmit.free();
+            self.received.0.free();
+            self.sent.0.free();
         }
     }
 }
@@ -132,6 +150,16 @@ impl Nic for VirtioNet {
         self.transmit.ring();
         self.traffic.sent += 1;
         self.traffic.sent_bytes += frame.len() as u64;
+    }
+
+    fn device(&self) -> Option<Device> {
+        Some(self.device.device)
+    }
+
+    fn stop(&mut self) {
+        if !core::mem::replace(&mut self.is_stopped, true) {
+            self.device.stop();
+        }
     }
 
     fn interrupts(&self) -> Option<(Device, Attend)> {

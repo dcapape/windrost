@@ -7,9 +7,11 @@ use super::fragments::{seal, split};
 use super::routes::Routes;
 use crate::arch::lines::Attend;
 use crate::arch::pci::Device;
+use crate::scheduler::{TICKS_PER_SECOND, ticks};
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
+use comun::firewall;
 use comun::nt::{Endpoint, NEIGHBORS, Neighbor, NetworkSettings, Status, Traffic, counter};
 use comun::random;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -273,12 +275,26 @@ pub trait Nic: Send {
         None
     }
 
+    /// Which device it is, if its driver is one of the kernel.
+    fn device(&self) -> Option<Device> {
+        None
+    }
+
+    /// It is going to be let go of: it no longer interrupts nor touches the memory. Dropping it gives
+    /// back what it used.
+    fn stop(&mut self) {}
+
     /// Asks it to interrupt with the next frame. False if some have already arrived.
     fn rearm(&mut self) -> bool {
         true
     }
 
     fn is_wireless(&self) -> bool {
+        false
+    }
+
+    /// Whether it is that of a driver of Windows, which can go away.
+    fn is_of_driver(&self) -> bool {
         false
     }
 
@@ -295,6 +311,7 @@ pub struct Link {
     pub config: Config,
     given: Config,
     pub settings: NetworkSettings,
+    pub place: Place,
     pub routes: Routes,
     pub discovery: Discovery,
     neighbors: Vec<(IpAddr, Mac)>,
@@ -312,6 +329,32 @@ pub struct Link {
     identifier: u16,
 }
 
+/// The network that the card is in. It is told from others by the physical address of its router, as
+/// Windows does.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Place {
+    address: Ipv4Addr,
+    gateway: Option<IpAddr>,
+    /// Zeros until it answers.
+    pub router: Mac,
+    /// Someone has said of which kind it is. Until then, it is a public one.
+    pub is_recognized: bool,
+    pub is_private: bool,
+    /// When the router is asked for again.
+    next: u64,
+}
+
+impl Place {
+    pub const NONE: Self = Self {
+        address: Ipv4Addr::UNSPECIFIED,
+        gateway: None,
+        router: [0; 6],
+        is_recognized: false,
+        is_private: false,
+        next: 0,
+    };
+}
+
 /// Who a packet is given to.
 enum Hop {
     /// To several, with a physical address that comes from theirs.
@@ -326,6 +369,7 @@ impl Link {
             config: Config::NONE,
             given: Config::NONE,
             settings: NetworkSettings::NONE,
+            place: Place::NONE,
             routes: Vec::new(),
             discovery: Discovery::new(),
             neighbors: Vec::new(),
@@ -342,6 +386,57 @@ impl Link {
     /// The physical address, or zeros if there is no card.
     pub fn mac(&self) -> Mac {
         self.nic.as_ref().map_or([0; 6], |nic| nic.mac())
+    }
+
+    /// Is it in a private network, and not in a public one?
+    pub fn is_private(&self) -> bool {
+        self.place.is_private
+    }
+
+    /// What the firewall does in this kind of network.
+    pub fn profile(&self) -> usize {
+        match self.is_private() {
+            true => firewall::PRIVATE,
+            false => firewall::PUBLIC,
+        }
+    }
+
+    /// Finds out whether it is still in the same network. In another one, or while it is not known,
+    /// it is in a public one. Says whether it is of another kind than before.
+    pub fn look_at_place(&mut self) -> bool {
+        let was_private = self.place.is_private;
+        let is_out = self.is_off() || !self.is_up();
+        let gateway = self.gateway(true).or_else(|| self.gateway(false));
+        let (address, gateway) = match is_out {
+            true => (Ipv4Addr::UNSPECIFIED, None),
+            false => (self.config.address, gateway),
+        };
+        if (address, gateway) != (self.place.address, self.place.gateway) {
+            self.place = Place {
+                address,
+                gateway,
+                ..Place::NONE
+            };
+        }
+        if let Some(gateway) = gateway {
+            let known = self.neighbors.iter().find(|one| one.0 == gateway);
+            match known.map(|one| one.1) {
+                Some(router) if router != self.place.router => {
+                    self.place = Place {
+                        address,
+                        gateway: self.place.gateway,
+                        router,
+                        ..Place::NONE
+                    };
+                }
+                None if self.place.router == [0; 6] && self.place.next <= ticks() => {
+                    self.place.next = ticks() + TICKS_PER_SECOND;
+                    self.ask_for(gateway);
+                }
+                _ => {}
+            }
+        }
+        was_private != self.place.is_private
     }
 
     /// Is it an address of this machine?
@@ -559,11 +654,16 @@ impl Link {
                     self.waiting.remove(0);
                 }
                 self.waiting.push((hop, packet));
-                match hop {
-                    IpAddr::V4(hop) => self.send_arp(1, BROADCAST, [0; 6], hop),
-                    IpAddr::V6(hop) => discovery::solicit(self, hop),
-                }
+                self.ask_for(hop);
             }
+        }
+    }
+
+    /// Asks a neighbor for its physical address.
+    fn ask_for(&mut self, neighbor: IpAddr) {
+        match neighbor {
+            IpAddr::V4(neighbor) => self.send_arp(1, BROADCAST, [0; 6], neighbor),
+            IpAddr::V6(neighbor) => discovery::solicit(self, neighbor),
         }
     }
 

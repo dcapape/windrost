@@ -1,7 +1,8 @@
 //! Drawing texts, and what is only needed here of what the windows can do.
 
-use crate::native::{Rect, Window};
+use crate::native::{self, Rect, Window};
 use ordenes::registry::wide;
+use std::sync::OnceLock;
 
 /// `PAINTSTRUCT`.
 #[repr(C)]
@@ -30,13 +31,6 @@ unsafe extern "system" {
     fn ShowWindow(window: usize, how: i32) -> i32;
     fn EnableWindow(window: usize, enable: i32) -> i32;
     fn TrackMouseEvent(track: *mut Track) -> i32;
-}
-
-// Only the one of windrost has them.
-#[link(name = "user32", kind = "raw-dylib")]
-unsafe extern "system" {
-    fn MiosPalette() -> u64;
-    fn MiosUseDarkColors(uses: i32) -> i32;
 }
 
 #[link(name = "gdi32")]
@@ -73,15 +67,27 @@ pub const BLUE: Color = Color(0x9E_5A00, 0xFF_C27A);
 pub const RED: Color = Color(0x1D_3BC4, 0x7A_84FF);
 pub const GREEN: Color = Color(0x3A_7D1F, 0x86_D27A);
 
-/// The program knows how to draw itself with dark colors, if they are chosen.
-pub fn use_dark_colors() {
-    // SAFETY: it carries no pointers.
-    unsafe { MiosUseDarkColors(1) };
+/// The one that says which colors are in use, which only windrost has.
+fn palette() -> usize {
+    static FOUND: OnceLock<usize> = OnceLock::new();
+    *FOUND.get_or_init(|| native::lookup("user32.dll", c"MiosPalette"))
+}
+
+/// Whether this is windrost, and not Windows.
+#[allow(dead_code)]
+pub fn is_windrost() -> bool {
+    palette() != 0
 }
 
 fn is_dark() -> bool {
-    // SAFETY: it has no requirements.
-    unsafe { MiosPalette() >> 32 != 0 }
+    match palette() {
+        0 => false,
+        // SAFETY: it is the one of windrost, which has no requirements.
+        function => unsafe {
+            let palette: extern "system" fn() -> u64 = std::mem::transmute(function);
+            palette() >> 32 != 0
+        },
+    }
 }
 
 pub const ONE_LINE: u32 = 0x8000 | 0x20 | 0x4 | 0x800;

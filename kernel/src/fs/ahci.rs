@@ -4,6 +4,7 @@
 use super::disk::{Drive, MAX_SECTORS, Result, SECTOR};
 use crate::arch::pci::{self, Device};
 use crate::device::{Bell, Registers, Shared, wait};
+use crate::inventory;
 use crate::memory::OutOfMemory;
 use crate::sync::SpinLock;
 use alloc::sync::Arc;
@@ -56,6 +57,8 @@ const FAILED: u32 = 0x7800_0000;
 const FINISHED: u32 = 0b1111;
 
 const IDENTIFY: u8 = 0xEC;
+/// Where it says what it is called.
+const NAME: usize = 27 * 2;
 const READ: u8 = 0x25;
 const WRITE: u8 = 0x35;
 const FLUSH: u8 = 0xEA;
@@ -94,6 +97,7 @@ impl Ahci {
     fn find() -> core::result::Result<Option<Self>, OutOfMemory> {
         for device in pci::devices().filter(|device| device.class() == CLASS) {
             device.enable();
+            inventory::attach(device, "ahci");
             let size = FIRST_PORT + PORTS * PORT_SIZE;
             let Some(registers) = Registers::map(device, REGIONS, 0, size)? else {
                 continue;
@@ -124,6 +128,14 @@ impl Ahci {
                     sectors: 0,
                 };
                 if disk.start().is_ok() && disk.identify().is_ok() && disk.sectors != 0 {
+                    // As in IDE, with the letters of each pair the other way round.
+                    let mut name = [0; 40];
+                    disk.data.copy_to(NAME, &mut name);
+                    name.as_chunks_mut::<2>()
+                        .0
+                        .iter_mut()
+                        .for_each(|pair| pair.reverse());
+                    inventory::add_disk(Some(device), &name, disk.sectors);
                     disk.listen(device);
                     return Ok(Some(disk));
                 }

@@ -21,7 +21,7 @@ pub const ADD: u32 = file::WRITE_DATA;
 /// Everything but deciding who can use it and deleting it.
 const USE: u32 = READ | WRITE | RUN;
 
-fn rule(flags: u8, rights: u32, who: &[u8]) -> Entry {
+pub fn rule(flags: u8, rights: u32, who: &[u8]) -> Entry {
     Entry {
         kind: access::ALLOW,
         flags,
@@ -46,21 +46,50 @@ fn creator(level: u32) -> &'static [u8] {
     }
 }
 
-/// What a task has if nobody has decided anything: everyone sees it, and whoever has at least the
-/// rights that it runs with can do the rest.
-pub fn of_task(own: &str, level: u32) -> Descriptor {
+/// What a task has if nobody has decided anything: what the first folder gives, and being seen by
+/// whoever it runs as. Those that run as the system are seen by everyone.
+pub fn of_task(own: &str, level: u32, is_of_user: bool) -> Descriptor {
     if let Some(own) = parse(own) {
         return own;
     }
-    let mut rules = vec![
-        rule(0, access::ALL, access::ADMINISTRATORS),
-        rule(0, access::ALL, access::SYSTEM),
-    ];
-    if level < HIGH {
-        rules.push(rule(0, access::ALL, access::USER));
-    }
-    rules.push(rule(0, READ, access::USERS));
+    let mut rules = usual(level);
+    let who = if is_of_user {
+        access::USER
+    } else {
+        access::USERS
+    };
+    rules.push(rule(0, READ, who));
     with(creator(level), rules)
+}
+
+/// What the folder of the tasks of Windows gives to those that are created inside by someone of that
+/// level: everything to whoever creates them, and not quite to the rest.
+fn usual(level: u32) -> Vec<Entry> {
+    /// Without running it nor deleting what is inside.
+    const MOST: u32 = 0x1F_019F;
+    let from_above = |rights, who| rule(access::INHERITED, rights, who);
+    vec![
+        from_above(MOST, access::ADMINISTRATORS),
+        from_above(MOST, access::SYSTEM),
+        from_above(access::ALL, creator(level)),
+    ]
+}
+
+/// Whether a task belongs to the user, and not to the administrators. What it runs then has no more
+/// rights than those of the user, whatever it asks for.
+pub fn is_of_user(own: &str) -> bool {
+    parse(own).is_some_and(|own| own.owner == access::USER)
+}
+
+/// A descriptor as text, now of the administrators.
+pub fn taken(own: &str) -> String {
+    match parse(own) {
+        Some(own) => text_of(&Descriptor {
+            owner: access::ADMINISTRATORS.to_vec(),
+            ..own
+        }),
+        None => own.to_owned(),
+    }
 }
 
 /// And a folder: everyone can put tasks in it, but only the administrators can take away those that
@@ -126,12 +155,14 @@ pub fn need(own: &Descriptor, level: u32, rights: u32) -> Answer {
     }
 }
 
-/// What someone gives over what there was. `principal` also has to be able to see it and run it.
+/// What someone gives over what there was. `principal` also has to be able to see it, and what is
+/// `above`, which is what its folder gives, is added unless it is protected.
 pub fn change(
     old: Option<&Descriptor>,
     given: &str,
     level: u32,
     principal: Option<&[u8]>,
+    above: &[Entry],
 ) -> Answer<Descriptor> {
     let given = from_text(given).map_err(|_| INVALID_PARAMETER)?;
     // Whether it has a list, which may be there and be empty.
@@ -165,11 +196,20 @@ pub fn change(
             let list = descriptor::list(rules);
             let mut rules_of_who = Rules(&list[access::LIST..]);
             if !rules_of_who.any(|one| one.who == who && one.kind == access::ALLOW) {
-                rules.push(rule(0, READ | RUN, who));
+                rules.push(rule(0, READ, who));
             }
+        }
+        if let Some(rules) = new.list.as_mut().filter(|_| !new.is_protected) {
+            rules.extend(above.iter().cloned());
         }
     }
     Ok(new)
+}
+
+/// What a new task gets from its folder, or from the first one if that one gives nothing.
+pub fn given_by(folder: &Descriptor, level: u32) -> Vec<Entry> {
+    let given = inherited(folder, false, level).and_then(|given| given.list);
+    given.unwrap_or_else(|| usual(level))
 }
 
 /// What something new gets from its folder, or nothing.

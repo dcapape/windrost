@@ -1,16 +1,22 @@
 //! IPv6 tests between two fake machines, which share a cable that is also fake: the network of a
 //! virtual machine does not always have it.
 
+use super::cabled::{self, Cabled};
 use super::packet::{ETHERTYPE_LONG, ICMP6, Link, Mac, Nic, Packet, UDP};
-use super::{Class, Entry, Family, Kind, Stack, discovery, fragments, packet};
+use super::{Class, Entry, Family, Kind, Owner, Stack, discovery, fragments, packet};
+use crate::arch::{lines, pci};
+use crate::println;
 use crate::scheduler::{self, TICKS_PER_SECOND, ticks};
+use crate::security::Container;
 use crate::sync::Mutex;
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use comun::nt::{Endpoint, NetworkSettings, StaticRoute, Status, Traffic, network};
+use comun::access;
+use comun::nt::{Category, Endpoint, NetworkSettings, StaticRoute, Status, Traffic, network};
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 /// The frames that a card has sent and those that have reached it.
 #[derive(Default)]
@@ -695,7 +701,7 @@ pub fn routes() {
 pub fn firewall() {
     use super::firewall::Firewall;
     use comun::firewall::{ANY, BLOCKS, HAS_CHANGED, Network, OUTBOUND, Policy, Ports, Rule};
-    use comun::firewall::{TCP as RULE_TCP, put};
+    use comun::firewall::{EVERYWHERE, PRIVATE, PUBLIC, TCP as RULE_TCP, applies_in, put};
 
     const SERVER: &str = r"C:\Program Files\Señal\Server.exe";
     let rule = |flags: u32, program: &str| {
@@ -773,10 +779,8 @@ pub fn firewall() {
     assert_eq!(connect(&mut a, &mut b, 80).1, Ok(false));
     // Turned off, everything goes through, and what is not there is rejected.
     let policy = b.stack.firewall.policy();
-    let off = Policy {
-        is_off: 1,
-        ..policy
-    };
+    let mut off = policy;
+    off.profiles[PUBLIC].is_off = 1;
     assert_eq!(b.stack.set_firewall(off, Vec::new()), Ok(()));
     assert_eq!(connect(&mut a, &mut b, 80).1, Ok(true));
     let refused = Err(Status::CONNECTION_REFUSED);
@@ -784,10 +788,51 @@ pub fn firewall() {
     // Whoever had read the previous ones has to read them again.
     assert_eq!(b.stack.set_firewall(policy, Vec::new()), Err(HAS_CHANGED));
     let on = Policy {
-        is_off: 0,
+        profiles: policy.profiles,
         ..b.stack.firewall.policy()
     };
     assert_eq!(b.stack.set_firewall(on, Vec::new()), Ok(()));
+
+    // What is for a kind of network is only for it, and going into another one cuts what was open.
+    let mut at_home = rule(0, SERVER);
+    at_home.flags ^= EVERYWHERE ^ applies_in(PRIVATE);
+    change(&mut b, &[at_home]);
+    assert_eq!(connect(&mut a, &mut b, 80).1, Ok(false));
+    let recognize = |computer: &mut Computer, is_private| {
+        let router = computer.stack.link.place.router;
+        let category = Category { router, is_private };
+        assert_eq!(computer.stack.recognize(&category), Ok(()));
+    };
+    recognize(&mut b, 1);
+    let (open_one, outcome) = connect(&mut a, &mut b, 80);
+    assert_eq!(outcome, Ok(true));
+    recognize(&mut b, 1);
+    settle(&mut a, &mut b);
+    assert_eq!(a.stack.entry(open_one).0.tcp().unwrap().is_open(), Ok(true));
+    recognize(&mut b, 0);
+    settle(&mut a, &mut b);
+    let entry = a.stack.entry(open_one).0;
+    assert!(entry.tcp().unwrap().is_open().is_err());
+    change(&mut b, &[]);
+    // The network is the one of its router. With another one, it is a public one again.
+    b.stack.link.settings.long_gateway = a.local().octets();
+    discovery::choose(&mut b.stack.link);
+    settle(&mut a, &mut b);
+    let router = a.stack.link.mac();
+    assert!(b.stack.link.place.router == router && !b.stack.link.is_private());
+    let wrong = Category {
+        router: [9; 6],
+        is_private: 1,
+    };
+    assert!(b.stack.recognize(&wrong).is_err() && !b.stack.link.is_private());
+    recognize(&mut b, 1);
+    settle(&mut a, &mut b);
+    assert!(b.stack.link.is_private() && b.stack.link.place.is_recognized);
+    b.stack.link.learn(here, [9; 6]);
+    settle(&mut a, &mut b);
+    assert!(!b.stack.link.is_private() && !b.stack.link.place.is_recognized);
+    b.stack.link.learn(here, router);
+    b.stack.link.discovery.forget_gateway();
 
     // A datagram only comes in if it is an answer.
     let (one, two) = (
@@ -840,4 +885,287 @@ pub fn firewall() {
 
     // What is kept is what is read again.
     b.stack.firewall.check_numbers();
+}
+
+/// Those that come and go: a wireless one and that of a driver.
+pub fn two_cards() {
+    struct Card {
+        owner: Owner,
+        is_up: Arc<AtomicBool>,
+    }
+    impl Nic for Card {
+        fn mac(&self) -> Mac {
+            [2, 0, 0, 0, 1, self.is_wireless() as u8]
+        }
+
+        fn traffic(&self) -> Traffic {
+            Traffic::default()
+        }
+
+        fn receive(&mut self, _: &mut Vec<u8>) -> bool {
+            false
+        }
+
+        fn send(&mut self, _: &[u8]) {}
+
+        fn is_wireless(&self) -> bool {
+            self.owner == Owner::Wireless
+        }
+
+        fn is_of_driver(&self) -> bool {
+            self.owner == Owner::Driver
+        }
+
+        fn is_up(&self) -> bool {
+            self.is_up.load(Relaxed)
+        }
+    }
+    let up = [(); 2].map(|()| Arc::new(AtomicBool::new(false)));
+    let card = |owner: Owner| {
+        Box::new(Card {
+            owner,
+            is_up: up[owner as usize].clone(),
+        })
+    };
+    let set = |stack: &mut Stack, owner: Owner, is_up: bool| {
+        up[owner as usize].store(is_up, Relaxed);
+        stack.link_changed(owner, is_up);
+    };
+    let is_used = |stack: &Stack, owner: Owner| {
+        let nic = stack.link.nic.as_ref();
+        nic.is_some_and(|nic| owner.has(&**nic))
+    };
+    use Owner::{Driver, Wireless};
+    for (first, second) in [(Wireless, Driver), (Driver, Wireless)] {
+        let mut stack = Stack::new(None);
+        assert!(stack.add_card(card(first)) && is_used(&stack, first));
+        assert!(stack.add_card(card(second)) && is_used(&stack, Wireless));
+        assert!(!stack.add_card(card(second)));
+        set(&mut stack, Wireless, true);
+        assert!(is_used(&stack, Wireless));
+        set(&mut stack, Driver, true);
+        assert!(is_used(&stack, Driver));
+        set(&mut stack, Wireless, false);
+        assert!(is_used(&stack, Driver));
+        set(&mut stack, Driver, false);
+        assert!(is_used(&stack, Wireless));
+        set(&mut stack, Driver, true);
+        up[Driver as usize].store(false, Relaxed);
+        stack.remove_card(Driver);
+        assert!(is_used(&stack, Wireless) && stack.spare.is_none());
+        assert!(stack.add_card(card(Driver)));
+        stack.remove_card(Wireless);
+        assert!(is_used(&stack, Driver) && stack.spare.is_none());
+        stack.remove_card(Driver);
+        assert!(stack.link.nic.is_none());
+    }
+    // One of the kernel does not leave its place to another one with a cable, but it does when it goes.
+    let mut computer = Computer::new(1);
+    assert!(!computer.stack.add_card(card(Driver)));
+    assert!(computer.stack.add_card(card(Wireless)));
+    assert!(!is_used(&computer.stack, Wireless));
+}
+
+/// Those with a cable that nobody is using are started twice, and they ask who the router is more times
+/// than there is room in their rings.
+pub fn cables() {
+    const PATIENCE: u64 = 10 * TICKS_PER_SECOND;
+    const TIMES: u16 = 300;
+    let in_use = super::STACK.lock().as_ref().and_then(|stack| {
+        let device = stack.own_card()?.device()?;
+        Some(device.number())
+    });
+    let wait = |what: &str, is_done: &mut dyn FnMut() -> bool| {
+        let end = ticks() + PATIENCE;
+        while !is_done() {
+            assert!(ticks() < end, "{what}");
+            scheduler::sleep_ms(1);
+        }
+    };
+    let others = pci::devices().filter(|device| Some(device.number()) != in_use);
+    for device in others {
+        let (vendor, product) = device.id();
+        for _ in 0..2 {
+            let Some(mut card) = Cabled::oldest(device).unwrap() else {
+                assert!(
+                    !cabled::free(None)
+                        .iter()
+                        .any(|one| one.number() == device.number())
+                );
+                break;
+            };
+            println!("{vendor:04x}:{product:04x}");
+            let count = Arc::new(AtomicU64::new(0));
+            let (_, attend) = card.interrupts().unwrap();
+            let counter = count.clone();
+            let listener = lines::listen_for_now(
+                device,
+                Box::new(move || {
+                    let is_own = attend();
+                    counter.fetch_add(is_own as u64, Relaxed);
+                    is_own
+                }),
+            );
+            wait("el cable no lleva a ninguna parte", &mut || card.is_up());
+            let mac = card.mac();
+            let mut answer = Vec::new();
+            for turn in 0..TIMES {
+                // Each time another one asks, to tell the answers apart.
+                let [high, low] = turn.to_be_bytes();
+                let own = [10, 1, high, low];
+                let mut question = Vec::from([0xFF; 6]);
+                question.extend(mac);
+                question.extend([0x08, 0x06, 0, 1, 8, 0, 6, 4, 0, 1]);
+                question.extend(mac);
+                question.extend(own);
+                question.extend([0; 6]);
+                question.extend([10, 0, 2, 2]);
+                card.rearm();
+                card.send(&question);
+                wait("no contesta nadie", &mut || {
+                    card.receive(&mut answer)
+                        && answer[..6] == mac
+                        && answer[12..14] == [0x08, 0x06]
+                        && answer[20..22] == [0, 2]
+                        && answer[38..42] == own
+                });
+            }
+            let traffic = card.traffic();
+            assert!(traffic.sent == TIMES.into() && traffic.received >= TIMES.into());
+            if let Some((_, listener)) = listener {
+                wait("no interrumpe", &mut || {
+                    card.rearm();
+                    count.load(Relaxed) > 0
+                });
+                card.stop();
+                lines::leave(listener);
+            }
+            println!("{} interrupciones", count.load(Relaxed));
+        }
+    }
+}
+
+/// Without a cable in the card that is used, it is the turn of another one.
+pub fn turns() {
+    const PATIENCE: u64 = 60 * TICKS_PER_SECOND;
+    let current = || {
+        let stack = super::STACK.lock();
+        let card = stack.as_ref()?.own_card()?;
+        Some((card.device()?.number(), card.is_up()))
+    };
+    let Some((first, true)) = current().filter(|_| cabled::free(None).len() > 1) else {
+        return;
+    };
+    // Whoever has started the machine reads it, and unplugs it.
+    println!("Quita el cable.");
+    let end = ticks() + PATIENCE;
+    while !current().is_some_and(|(device, is_up)| device != first && is_up) {
+        assert!(ticks() < end, "sigue con la misma");
+        scheduler::sleep_ms(50);
+    }
+    assert!(super::wait_until_configured(end), "sin dirección");
+}
+
+/// What confined programs reach, and who can call them.
+pub fn confined() {
+    let container = |package: u8, capabilities: &[&[u8]]| {
+        let mut data = alloc::vec![0; 12];
+        data[8] = capabilities.len() as u8;
+        data.extend([1, 2, 0, 0, 0, 0, 0, 15, 2, 0, 0, 0, package, 0, 0, 0]);
+        for one in capabilities {
+            data.extend([4, 0, 0, 0]);
+            data.extend_from_slice(one);
+        }
+        Some(Container::new(data, Vec::new()))
+    };
+    let (mut a, mut b) = (Computer::new(1), Computer::new(2));
+    run(&mut [&mut a, &mut b], |all| {
+        all.iter().all(|one| !one.local().is_unspecified())
+    });
+    let (here, there): (IpAddr, IpAddr) = (a.local().into(), b.local().into());
+    let settle = |a: &mut Computer, b: &mut Computer| {
+        let end = ticks() + TICKS_PER_SECOND / 5;
+        run(&mut [a, b], |_| ticks() >= end);
+    };
+    let to_a = SocketAddr::new(here, 6000);
+    let outside = a.open(datagrams(false), 6000);
+    a.open(Kind::Listening(20), 90);
+
+    // To whom it can talk and who can call it, first in a public network and then in a private one.
+    let mut port = 7000;
+    let cases: [(&[&[u8]], _, _); 4] = [
+        (&[], [false, false], [false, false]),
+        (&[access::INTERNET], [true, false], [false, false]),
+        (&[access::INTERNET_SERVER], [true, false], [true, false]),
+        (&[access::PRIVATE_NETWORK], [false, true], [false, true]),
+    ];
+    for (capabilities, goes_out, comes_in) in cases {
+        for in_private in [false, true] {
+            port += 10;
+            b.stack.link.place.is_private = in_private;
+            let (goes_out, comes_in) =
+                (goes_out[in_private as usize], comes_in[in_private as usize]);
+            let open = |computer: &mut Computer, kind, port| {
+                let id = computer.open(kind, port);
+                computer.stack.entry(id).0.container = container(1, capabilities);
+                id
+            };
+            let own = open(&mut b, datagrams(false), port);
+            let to_own = SocketAddr::new(there, port);
+            assert_eq!(a.stack.send(outside, b"hola", Some(to_own)), Ok(Some(4)));
+            settle(&mut a, &mut b);
+            assert_eq!(b.read(own, 10).is_some(), comes_in);
+            // What is not allowed is lost without an error.
+            assert_eq!(b.stack.send(own, b"hola", Some(to_a)), Ok(Some(4)));
+            settle(&mut a, &mut b);
+            assert_eq!(a.read(outside, 10).is_some(), goes_out);
+            // And now it is an answer.
+            assert_eq!(a.stack.send(outside, b"hola", Some(to_own)), Ok(Some(4)));
+            settle(&mut a, &mut b);
+            assert_eq!(b.read(own, 10).is_some(), goes_out);
+            // But it does know that it cannot connect.
+            let caller = open(&mut b, Kind::Idle, port + 1);
+            let outcome = b.stack.connect(caller, SocketAddr::new(here, 90));
+            let denied = Err(Status::ACCESS_DENIED);
+            assert_eq!(outcome, if goes_out { Ok(None) } else { denied });
+            open(&mut b, Kind::Listening(4), port + 2);
+            let caller = a.open(Kind::Idle, port);
+            _ = a.stack.connect(caller, SocketAddr::new(there, port + 2));
+            settle(&mut a, &mut b);
+            let outcome = a.stack.entry(caller).0.tcp().unwrap().is_open();
+            assert_eq!(outcome, Ok(comes_in));
+        }
+    }
+
+    // In the same computer, only those of the same package, whatever they can do.
+    let sides = [
+        None,
+        container(1, &[]),
+        container(1, &[]),
+        container(2, &[]),
+    ];
+    for (from, one) in sides.iter().enumerate() {
+        for (to, other) in sides.iter().enumerate() {
+            port += 10;
+            let mut open = |kind, port, container: &Option<Arc<Container>>| {
+                let id = b.open(kind, port);
+                b.stack.entry(id).0.container = container.clone();
+                id
+            };
+            let (sender, caller) = (
+                open(datagrams(false), port, one),
+                open(Kind::Idle, port, one),
+            );
+            let receiver = open(datagrams(false), port + 1, other);
+            open(Kind::Listening(4), port + 1, other);
+            let place = SocketAddr::new(there, port + 1);
+            assert_eq!(b.stack.send(sender, b"hola", Some(place)), Ok(Some(4)));
+            assert_eq!(b.stack.connect(caller, place), Ok(None));
+            b.stack.settle(false);
+            let is_let = from == to || from + to == 3 && from != 0 && to != 0;
+            assert_eq!(b.read(receiver, 10).is_some(), is_let);
+            let outcome = b.stack.entry(caller).0.tcp().unwrap().is_open();
+            assert_eq!(outcome, Ok(is_let));
+        }
+    }
 }

@@ -1,5 +1,5 @@
-//! What the kernel does ("NT Kernel Logger"). It only runs in windrost: there may be only one session
-//! like this, and in a real Windows someone may be using it.
+//! What the kernel does ("NT Kernel Logger"). There may be only one session like this: in a real
+//! Windows, only in a virtual machine for this.
 
 use super::super::{CHILD, debugger};
 use super::*;
@@ -10,6 +10,8 @@ const FILE: &str = r"C:\Pruebas\nativas.nucleo.etl";
 const LOGGER: &str = "NT Kernel Logger";
 const SYSTEM_LOGGER: u32 = 0x200_0000;
 const UPDATE: u32 = 2;
+/// `ERROR_PRIVILEGE_NOT_HELD`
+const NOT_HELD: u32 = 1314;
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -81,9 +83,12 @@ extern "system" fn keep(record: &Record) {
 }
 
 impl Seen {
-    /// Where each field is, if everything adds up.
+    /// Where each field is, if everything adds up. There may be something more behind, that the class
+    /// does not declare.
     fn fields(&self) -> Option<Vec<(&'static str, &[u8])>> {
-        let (_, group, _) = mof::find(&self.provider, self.version, self.kind)?;
+        // A later version has the same, and something behind.
+        let find = |version| mof::find(&self.provider, version, self.kind);
+        let (_, group, _) = (0..=self.version).rev().find_map(find)?;
         let mut rest = &self.data[..];
         let mut found = Vec::new();
         for field in group.fields {
@@ -108,7 +113,7 @@ impl Seen {
             found.push((field.name, own));
             rest = others;
         }
-        rest.is_empty().then_some(found)
+        Some(found)
     }
 
     fn number(&self, name: &str) -> u64 {
@@ -173,12 +178,27 @@ fn count(all: &[Seen], provider: [u8; 16], kind: u8, is_it: impl Fn(&Seen) -> bo
     all.iter().filter(is_kind).filter(|one| is_it(one)).count()
 }
 
+/// Only its `advapi32` has this function.
+pub fn is_windrost() -> bool {
+    // SAFETY: the names end in zero.
+    unsafe {
+        let library = GetModuleHandleW(w("advapi32.dll").ptr());
+        GetProcAddress(library, c"MiosRegQueryAuthors".as_ptr().cast()) != 0
+    }
+}
+
 /// Everything has to be as its class says.
 fn check_shapes(all: &[Seen], provider: Option<[u8; 16]>) {
     let mut wrong = Vec::new();
     for one in all {
         // The first one of all has the names behind.
         if one.provider == class::EVENT_TRACE {
+            continue;
+        }
+        // Windows has more kinds than those that are known here.
+        let is_known =
+            (0..=one.version).any(|version| mof::find(&one.provider, version, one.kind).is_some());
+        if !is_windrost() && !is_known {
             continue;
         }
         if one.fields().is_none() && !wrong.contains(&(one.provider, one.kind)) {
@@ -203,10 +223,20 @@ pub fn sessions() {
     memory_and_calls();
     network();
     several();
+    without_privilege();
+}
+
+/// `SeSystemProfilePrivilege`
+fn privilege(is_on: bool) {
+    let mut before = 0_u32;
+    let status = number!(RtlAdjustPrivilege, 11, is_on as u64, 0, at(&mut before));
+    check!(status, 0);
 }
 
 /// What cannot be asked for.
 fn limits() {
+    /// Windows takes a while to let go of it.
+    const FILE: &str = r"C:\Pruebas\nativas.limites.etl";
     let own_guid = |guid: Guid, name: &str| {
         let mut session = 0;
         let mut settings = Session::new(SEQUENTIAL, FILE);
@@ -217,22 +247,55 @@ fn limits() {
     // `SystemTraceControlGuid` with another name.
     const CONTROL: Guid = [0x9E81_4AAD, 0x11D2_3204, 0x6000_829A, 0x3969_A808];
     check!(own_guid(CONTROL, "nativas otra"), 87);
-    // The registry and the interrupts are not noted.
-    check!(start(LOGGER, 0x2_0000, 0, FILE).0, 50);
-    check!(start(LOGGER, 0x40, 0, FILE).0, 50);
-    check!(start("Circular Kernel Context Logger", 1, 0, FILE).0, 50);
-    check!(start("nativas otra", 1, 0, FILE).0, 87);
+    // In windrost, the registry and the interrupts are not noted.
+    if is_windrost() {
+        check!(start(LOGGER, 0x2_0000, 0, FILE).0, 50);
+        check!(start(LOGGER, 0x40, 0, FILE).0, 50);
+    }
+    check!(start("Circular Kernel Context Logger", 1, 0, FILE).0, 183);
+    // To one that is not of the system, what it asks of the kernel does not matter.
+    let (result, session, settings) = start("nativas otra", source::PROCESS, 0, FILE);
+    check!(result, 0);
+    check!(debugger::end_of(&debugger::start("hija", 0)), CHILD);
+    check!(end(settings, session), 0);
+    check!(count(read_all(FILE), class::PROCESS, 1, |_| true), 0);
+}
+
+/// The samples need a privilege. It goes last: in Windows, the next session of the kernel does not
+/// start for a while after this.
+fn without_privilege() {
+    const FILE: &str = r"C:\Pruebas\nativas.muestras.etl";
+    privilege(false);
+    check!(start(LOGGER, source::PROFILE, 0, FILE).0, NOT_HELD);
+    privilege(true);
 }
 
 /// Processes, threads, images and what the scheduler does.
 fn programs() {
-    let flags = source::PROCESS
+    let mut flags = source::PROCESS
         | source::THREAD
         | source::IMAGE_LOAD
         | source::SWITCH
         | source::DISPATCHER
         | source::PROFILE;
-    let (result, session, settings) = start(LOGGER, flags, 0, FILE);
+    // For the samples. It is off until someone asks for it.
+    privilege(true);
+    let mut started = start(LOGGER, flags, 0, FILE);
+    // A virtual machine may have no samples to give to Windows.
+    if !is_windrost() && started.0 == 50 {
+        flags &= !source::PROFILE;
+        started = start(LOGGER, flags, 0, FILE);
+        // It takes a moment to forget the one that it has just refused.
+        for _ in 0..50 {
+            if started.0 != 183 {
+                break;
+            }
+            // SAFETY: it takes no pointers.
+            unsafe { Sleep(100) };
+            started = start(LOGGER, flags, 0, FILE);
+        }
+    }
+    let (result, session, settings) = started;
     check!((result, settings.enable), (0, flags));
     check!(settings.guid[0], 0x9E81_4AAD);
     check!(start(LOGGER, flags, 0, FILE).0, 183);
@@ -240,7 +303,7 @@ fn programs() {
     let none = core::ptr::null();
     // SAFETY: the provider is valid.
     let enabled = unsafe { EnableTraceEx2(session, &OWN, 1, 0, 0, 0, 0, none) };
-    check!(enabled, 87);
+    check!(enabled, 5);
     let child = debugger::start("hija", 0);
     let (child_id, child_thread) = (child.process_id, child.thread_id);
     check!(debugger::end_of(&child), CHILD);
@@ -288,13 +351,20 @@ fn programs() {
     let is_ntdll = |one: &Seen| is_own(one) && one.text("FileName").ends_with("ntdll.dll");
     check!(count(all, class::IMAGE, 3, is_ntdll), 1);
     let own_thread = u64::from(thread);
-    let is_back = |one: &Seen| one.number("NewThreadId") == own_thread && one.version == 2;
+    let is_back = |one: &Seen| one.number("NewThreadId") == own_thread;
     check!(count(all, class::THREAD, 36, is_back) >= 10, true);
     let is_ready = |one: &Seen| one.number("TThreadId") == own_thread;
     check!(count(all, class::THREAD, 50, is_ready) >= 10, true);
     let is_sample = |one: &Seen| one.number("ThreadId") == own_thread;
-    check!(count(all, class::PERF_INFO, 46, is_sample) >= 1, true);
+    let samples = count(all, class::PERF_INFO, 46, is_sample);
+    check!(samples >= 1, flags & source::PROFILE != 0);
     check!(count(all, class::CONFIG, 10, |_| true), 1);
+}
+
+/// Whether a text is that path, as the kernel sees it: with the device instead of the drive.
+fn is_path(one: &Seen, name: &str, path: &str) -> bool {
+    let text = one.text(name);
+    text.starts_with(r"\Device\HarddiskVolume") && text.ends_with(&path[2..])
 }
 
 fn files() {
@@ -334,21 +404,37 @@ fn files() {
     check_shapes(all, None);
     // SAFETY: it takes no pointers.
     let own = unsafe { GetCurrentProcessId() };
-    let is_one = |one: &Seen| one.process == own && one.text("OpenPath") == ONE;
+    let is_one = |one: &Seen| one.process == own && is_path(one, "OpenPath", ONE);
     check!(count(all, class::FILE_IO, 64, is_one) >= 3, true);
     let created = all
         .iter()
         .find(|one| one.provider == class::FILE_IO && one.kind == 64 && is_one(one));
     let Some(created) = created else { return };
     let file = created.number("FileObject");
+    // What it is called goes with the file, not with who has it open.
+    let written = all
+        .iter()
+        .find(|one| one.kind == 68 && one.number("FileObject") == file);
+    let key = written.map_or(0, |one| one.number("FileKey"));
     let of_file = |one: &Seen| one.number("FileObject") == file;
     let is_write = |one: &Seen| of_file(one) && one.number("IoSize") == 5000;
     check!(count(all, class::FILE_IO, 68, is_write), 1);
     let is_read =
         |one: &Seen| of_file(one) && (one.number("Offset"), one.number("IoSize")) == (1000, 3000);
     check!(count(all, class::FILE_IO, 67, is_read), 1);
+    // Windows uses the same place again for another one that is opened later.
     for kind in [65, 66, 73] {
-        check!((kind, count(all, class::FILE_IO, kind, of_file)), (kind, 1));
+        let found = count(all, class::FILE_IO, kind, of_file);
+        // There, what was written may keep the file open after its last handle.
+        let may_be_later = !is_windrost() && kind == 66;
+        check!(
+            (
+                kind,
+                found >= 1 || may_be_later,
+                !is_windrost() || found == 1
+            ),
+            (kind, true, true)
+        );
     }
     check!(
         count(all, class::FILE_IO, 71, |one| one.process == own) >= 1,
@@ -357,11 +443,12 @@ fn files() {
     // Each request ends, and the last one was not there.
     let irp = created.number("IrpPtr");
     let is_end = |one: &Seen| one.number("IrpPtr") == irp && one.number("NtStatus") == 0;
-    check!(count(all, class::FILE_IO, 76, is_end), 1);
+    let ended = count(all, class::FILE_IO, 76, is_end);
+    check!((ended >= 1, !is_windrost() || ended == 1), (true, true));
     let is_absent = |one: &Seen| one.number("NtStatus") == 0xC000_0034;
     check!(count(all, class::FILE_IO, 76, is_absent) >= 1, true);
-    let is_name = |one: &Seen| of_file(one) && one.text("FileName") == ONE;
-    check!(count(all, class::FILE_IO, 32, is_name), 1);
+    let is_name = |one: &Seen| one.number("FileObject") == key && is_path(one, "FileName", ONE);
+    check!(count(all, class::FILE_IO, 32, is_name) >= 1, true);
     // The disk: what was written has got there.
     let is_large = |one: &Seen| one.number("TransferSize") >= 4096;
     check!(count(all, class::DISK_IO, 11, is_large) >= 1, true);
@@ -400,15 +487,19 @@ fn memory_and_calls() {
     let is_inside = |one: &Seen| {
         one.process == own && (base..base + SIZE).contains(&one.number("VirtualAddress"))
     };
-    check!(
-        count(all, class::PAGE_FAULT, 11, is_inside),
-        SIZE as usize / 4096
-    );
-    let mine = |one: &Seen| one.process == own;
+    // Windows brings several at once.
+    let faults = count(all, class::PAGE_FAULT, 11, is_inside);
+    let pages = SIZE as usize / 4096;
+    check!((1..=pages).contains(&faults), true);
+    check!(!is_windrost() || faults == pages, true);
+    // It is not said who makes the calls.
+    let mine = |one: &Seen| one.process == u32::MAX;
     let starts = count(all, class::PERF_INFO, 51, mine);
     let ends = count(all, class::PERF_INFO, 52, mine);
-    // The one that starts it and the one that stops it are cut.
-    check!(starts >= 3 && starts.abs_diff(ends) <= 2, true);
+    // The one that starts it and the one that stops it are cut. In Windows there are many more
+    // programs in the middle of one.
+    let cut = if is_windrost() { 2 } else { starts / 10 };
+    check!(starts >= 3 && starts.abs_diff(ends) <= cut, true);
 }
 
 fn network() {
@@ -484,6 +575,9 @@ fn several() {
     check!(result, 0);
     check!(debugger::end_of(&debugger::start("hija", 0)), CHILD);
     other.enable = source::PROCESS | source::NO_CONFIG;
+    // The file is another one, or none: that one is open.
+    check!(other.control(second, UPDATE), 32);
+    other.file_at = 0;
     check!(other.control(second, UPDATE), 0);
     let child = debugger::start("hija", 0);
     let id = child.process_id;

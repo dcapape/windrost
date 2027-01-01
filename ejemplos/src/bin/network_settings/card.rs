@@ -193,7 +193,8 @@ fn chosen_names() -> String {
 
 pub fn run() {
     let ip = |text: &str| text.parse::<IpAddr>().unwrap();
-    let before = wait(|card| card.short.is_some());
+    // The servers of IPv6 come later than the address.
+    let before = wait(|card| card.short.is_some() && card.names.iter().any(IpAddr::is_ipv6));
     check("automática al empezar", before.is_automatic, true);
     let mut handle = 0;
     unsafe { NotifyIpInterfaceChange(0, notice, 0, 0, &mut handle) };
@@ -311,7 +312,7 @@ pub fn run() {
     let status = unsafe { SetInterfaceDnsSettings(&GUID, &none) };
     check("quitar los DNS", status, 0);
     netsh(&["interface", "set", "interface", name, "newname=Ethernet"]);
-    let now = wait(|card| card.is_automatic && card.short.is_some());
+    let now = wait(|card| card.is_automatic && card.short.is_some() && card.names == before.names);
     check("la de la red otra vez", now.short, before.short);
     check("su nombre", now.name, "Ethernet".into());
     check("sus DNS", now.names, before.names);

@@ -63,6 +63,7 @@ unsafe extern "system" {
         copy: *mut Handle,
     ) -> i32;
     fn OpenProcessToken(process: Handle, access: u32, token: *mut Handle) -> i32;
+    fn CheckTokenCapability(token: Handle, capability: *const u8, has_it: *mut i32) -> i32;
     fn SetTokenInformation(token: Handle, class: u32, data: *const c_void, size: u32) -> i32;
 }
 
@@ -217,6 +218,24 @@ impl Process {
 pub fn id_of(process: usize) -> u32 {
     // SAFETY: it fails if it is not a process.
     unsafe { GetProcessId(process as Handle) }
+}
+
+/// Whether a process that somebody else has open has any of those capabilities. One that is not
+/// confined has them all.
+pub fn has_any(process: usize, capabilities: &[&[u8]]) -> bool {
+    const QUERY: u32 = 8;
+    let mut token = std::ptr::null_mut();
+    // SAFETY: the pointers are valid during each call, and the capabilities are identifiers.
+    unsafe {
+        if OpenProcessToken(process as Handle, QUERY, &mut token) == 0 {
+            return false;
+        }
+        let token = Owned(token);
+        capabilities.iter().any(|one| {
+            let mut has_it = 0;
+            CheckTokenCapability(token.0, one.as_ptr(), &mut has_it) != 0 && has_it != 0
+        })
+    }
 }
 
 /// With the variables of this program, which are those of the system.

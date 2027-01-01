@@ -392,7 +392,8 @@ pub unsafe extern "system" fn SetSecurityInfo(
         ],
     };
     if is_key {
-        return keys::write(object, given, &whole).err().unwrap_or(0);
+        let result = keys::write(object, given, &whole, keys::Way::Inherit);
+        return result.err().unwrap_or(0);
     }
     match write(object, given, whole.bytes().as_ptr()) {
         Ok(()) => 0,

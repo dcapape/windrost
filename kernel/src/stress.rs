@@ -3,10 +3,10 @@
 
 use crate::arch::{cpu, processor};
 use crate::code;
-use crate::memory::{SCRATCH_BASE, frames, heap, paging, phys_to_virt};
+use crate::memory::{SCRATCH_BASE, frames, paging, phys_to_virt};
 use crate::scheduler::{self, NORMAL, ThreadId, spawn};
 use crate::sync::{Mutex, SpinLock};
-use crate::tests::{Test, available_frames, next_random, start_code};
+use crate::tests::{Test, next_random, start_code, without_leaks};
 use crate::{fs, process, time};
 use alloc::vec::Vec;
 use comun::nt::{Status, integrity};
@@ -188,25 +188,6 @@ fn changing_pages() {
         // SAFETY: it is no longer in any table.
         unsafe { frames::free(frame) };
     }
-}
-
-/// Repeats something until it no longer uses new memory, and checks that none is lost.
-fn without_leaks(action: impl Fn()) {
-    // Depending on how the threads coincide, more or fewer page tables are needed, and they are
-    // kept. What is really lost is lost in every round.
-    let mut measures: Vec<(usize, usize)> = Vec::with_capacity(6);
-    while measures.len() < measures.capacity() {
-        action();
-        // What belongs to the last threads is freed when some processor has nothing to do.
-        scheduler::sleep_ms(50);
-        drop(process::all()); // forgets the finished ones
-        let now = (available_frames(), heap::stats().0);
-        if measures.iter().any(|old| now.0 >= old.0 && now.1 <= old.1) {
-            return;
-        }
-        measures.push(now);
-    }
-    panic!("se pierde memoria: {measures:?}");
 }
 
 fn brief_threads() {

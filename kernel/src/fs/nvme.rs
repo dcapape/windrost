@@ -5,6 +5,7 @@ use super::disk::{Drive, MAX_SECTORS, Result, SECTOR};
 use super::flight::Reads;
 use crate::arch::pci;
 use crate::device::{Bell, Registers, Shared, wait};
+use crate::inventory;
 use crate::memory::{OutOfMemory, PAGE_SIZE};
 use crate::println;
 use crate::scheduler;
@@ -84,6 +85,7 @@ pub struct Nvme {
     /// The pages of the data from the second one on, which is what each request needs.
     list: Shared,
     sectors: u64,
+    name: [u8; 40],
     /// The most that it moves at once.
     most: usize,
 }
@@ -94,8 +96,15 @@ impl Nvme {
         found.find_map(|device| {
             device.enable();
             match Self::start(device) {
-                Ok(disk) => disk,
+                Ok(disk) => {
+                    if let Some(disk) = &disk {
+                        inventory::attach(device, "nvme");
+                        inventory::add_disk(Some(device), &disk.name, disk.sectors);
+                    }
+                    disk
+                }
                 Err(error) => {
+                    inventory::fail(device, "nvme");
                     println!("NVMe: error {:#x}", error.0);
                     None
                 }
@@ -120,6 +129,7 @@ impl Nvme {
             data: Shared::new(MAX_SECTORS * SECTOR).map_err(memory)?,
             list: Shared::new(PAGE).map_err(memory)?,
             sectors: 0,
+            name: [0; 40],
             most: MAX_SECTORS,
         };
         fill_list(&disk.data, &disk.list);
@@ -285,9 +295,11 @@ impl Nvme {
 
     fn identify(&mut self) -> Result {
         const MOST: usize = 77;
+        const NAME: usize = 24;
         const FORMAT: usize = 26;
         const FORMATS: usize = 128;
         self.ask(1)?;
+        self.data.copy_to(NAME, &mut self.name);
         // A power of two, in pages, or zero if it has no limit.
         let most = self.data.read::<u8>(MOST) as u32;
         if most != 0 {

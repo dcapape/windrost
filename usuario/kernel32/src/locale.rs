@@ -679,7 +679,16 @@ unsafe fn change(locale: Option<Locale>, kind: u32, text: Option<String>) -> Boo
     if !limit.accepts(&text) {
         return fail(error::INVALID_PARAMETER);
     }
-    match save_formats(&[(name, Some(&text))]) {
+    // The number goes with the name.
+    let number = (wanted == LANGUAGE)
+        .then(|| Language::by_name(&text))
+        .flatten()
+        .map(|language| crate::locale_numbers::as_text(language.number()));
+    let mut changes = alloc::vec![(*name, Some(&*text))];
+    if let Some(number) = &number {
+        changes.push(("Locale", Some(number)));
+    }
+    match save_formats(&changes) {
         Ok(()) => TRUE,
         Err(error) => fail(error),
     }
@@ -703,28 +712,5 @@ pub unsafe extern "system" fn SetLocaleInfoA(locale: u32, kind: u32, text: *cons
             String::from_utf16_lossy(&text)
         });
         change(Locale::by_number(locale), kind, text)
-    }
-}
-
-/// Chooses the language of the formats, and leaves them as that language has them. In Windows only
-/// its own settings can do it, so this one has a name of its own.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn MiosSetUserLocale(name: *const u16) -> Bool {
-    let name = String::from_utf16_lossy(unsafe { wide(name) });
-    let Some(language) = Language::by_name(&name) else {
-        return fail(error::INVALID_PARAMETER);
-    };
-    let changes = CHANGEABLE.map(|(kind, name, _)| match kind {
-        LANGUAGE => (name, Some(language.name())),
-        _ => (name, None),
-    });
-    // The country is chosen separately.
-    let changes: Vec<_> = changes
-        .into_iter()
-        .filter(|(name, _)| !name.starts_with("Geo"))
-        .collect();
-    match save_formats(&changes) {
-        Ok(()) => TRUE,
-        Err(error) => fail(error),
     }
 }

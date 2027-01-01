@@ -1,0 +1,86 @@
+; The driver of `edu`, as the documentation of Microsoft says that these files are written.
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = WindrostTests
+ClassGuid   = {D5C36A3E-0B0E-4B6E-9C5A-1F2E6E0B7A41}
+Provider    = %Maker%
+DriverVer   = 12/31/2026,1.2.3.4
+CatalogFile = edu_driver.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[SourceDisksNames]
+1 = %Disk%
+
+[SourceDisksFiles]
+edu_driver.dll = 1
+
+[ClassInstall32]
+AddReg = Class.Keys
+
+[Class.Keys]
+HKR,,, 0, %ClassName%
+HKR,, IconPath, 0x10000, "%%SystemRoot%%\System32\setupapi.dll,-20"
+
+[Manufacturer]
+%Maker% = Models, NTamd64, NTamd64.10.0...99999
+
+; It is not for this version: whoever chooses it gets no driver.
+[Models.NTamd64.10.0...99999]
+%Wrong% = Nothing, PCI\VEN_1234&DEV_11E8
+
+[Models.NTamd64]
+%Device% = Edu, PCI\VEN_1234&DEV_11E8
+
+[Edu.NTamd64]
+CopyFiles = Edu.Files
+AddReg    = Edu.Keys
+
+[Edu.Files]
+edu_driver.sys, edu_driver.dll
+
+[Edu.Keys]
+HKR,, Setting, 0x00010001, 1234
+
+[Edu.NTamd64.HW]
+AddReg = Edu.Hardware
+
+[Edu.Hardware]
+HKR,, Several, 0x00010000, "one", "two"
+HKR, "Interrupt Management\MessageSignaledInterruptProperties", MSISupported, 0x00010001, 1
+
+[Edu.NTamd64.Services]
+AddService = windrost_edu, 0x00000002, Edu.Service
+
+[Edu.Service]
+DisplayName   = %Service%
+Description   = %About%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %12%\edu_driver.sys
+AddReg        = Edu.Parameters
+
+[Edu.Parameters]
+HKR, Parameters, Level, 0x00010001, 0x7
+
+[Strings]
+Maker     = "windrost"
+Disk      = "Tests"
+ClassName = "Test devices"
+Device    = "Educational device"
+Wrong     = "Of another version"
+Service   = "Educational driver"
+About     = "Drives the edu device of QEMU."
+
+[Strings.0C0A]
+Maker     = "windrost"
+Disk      = "Pruebas"
+ClassName = "Dispositivos de prueba"
+Device    = "Dispositivo educativo"
+Wrong     = "De otra versión"
+Service   = "Controlador educativo"
+About     = "Maneja el dispositivo edu de QEMU."

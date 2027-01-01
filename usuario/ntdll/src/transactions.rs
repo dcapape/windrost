@@ -164,7 +164,11 @@ fn finish(handle: u64, is_waiting: bool) -> Option<Status> {
                 // SAFETY: it only takes the handle.
                 let error = unsafe { kernel32!("MiosWriteTransaction" as fn(u64) -> u32)(handle) };
                 if error != 0 {
-                    answer = Some(crate::bridge::status_of(error));
+                    answer = Some(match crate::bridge::status_of(error) {
+                        // In Windows, whoever changed the same thing had already rolled it back.
+                        status::CONFLICT => status::ALREADY_ABORTED,
+                        other => other,
+                    });
                 }
                 act(handle, action::WRITTEN, (error == 0) as u64);
             }
@@ -993,43 +997,12 @@ pub unsafe extern "system" fn NtCreateKeyTransacted(
     transaction: u64,
     result: *mut u32,
 ) -> Status {
+    if transaction == 0 {
+        return Status::INVALID_HANDLE;
+    }
+    // SAFETY: the same requirements.
     unsafe {
-        let (root, path) = match crate::bridge::locate(attributes) {
-            Ok(found) => found,
-            Err(status) => return status,
-        };
-        let create = kernel32!(
-            "RegCreateKeyTransactedW"
-                as fn(
-                    u64,
-                    *const u16,
-                    u32,
-                    *const u16,
-                    u32,
-                    u32,
-                    *const u64,
-                    *mut u64,
-                    *mut u32,
-                    u64,
-                    u64,
-                ) -> u32
-        );
-        let class = crate::bridge::terminated(class);
-        // `SECURITY_ATTRIBUTES`, with the descriptor for the new one.
-        let security = [24, (*attributes).security_descriptor, 0];
-        crate::bridge::status_of(create(
-            root,
-            path.as_ptr(),
-            0,
-            class.as_ptr(),
-            options,
-            access,
-            security.as_ptr(),
-            key,
-            result,
-            transaction,
-            0,
-        ))
+        crate::bridge::create_key(key, access, attributes, class, options, result, transaction)
     }
 }
 

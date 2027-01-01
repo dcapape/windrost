@@ -19,27 +19,54 @@ pub const HAS_CHANGED: Status = Status(0xC000_0059);
 /// How many rules there can be.
 pub const MOST_RULES: usize = 512;
 
+/// What is done in one kind of network.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Policy {
-    /// It changes every time that something is changed.
-    pub version: u32,
+pub struct Profile {
     pub is_off: u32,
     /// What is done with what no rule mentions: let it through or not. Replies always come in.
     pub blocks_inbound: u32,
     pub blocks_outbound: u32,
 }
 
-impl Policy {
+impl Profile {
     pub const INITIAL: Self = Self {
-        version: 1,
         is_off: 0,
         blocks_inbound: 1,
         blocks_outbound: 0,
     };
 }
 
-// `Rule::flags`.
+// The place of each kind in `Policy::profiles`.
+/// Those of a company. windrost is never in one, but it keeps what is chosen for them.
+pub const DOMAIN: usize = 0;
+pub const PRIVATE: usize = 1;
+pub const PUBLIC: usize = 2;
+pub const PROFILES: usize = 3;
+
+/// The one of `Rule::flags` that says that it is applied in that kind of network.
+pub const fn applies_in(profile: usize) -> u32 {
+    1 << (8 + profile)
+}
+
+pub const EVERYWHERE: u32 = applies_in(DOMAIN) | applies_in(PRIVATE) | applies_in(PUBLIC);
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Policy {
+    /// It changes every time that something is changed.
+    pub version: u32,
+    pub profiles: [Profile; PROFILES],
+}
+
+impl Policy {
+    pub const INITIAL: Self = Self {
+        version: 1,
+        profiles: [Profile::INITIAL; PROFILES],
+    };
+}
+
+// `Rule::flags`, with `applies_in`.
 pub const ENABLED: u32 = 1;
 /// About what goes out. Without it, about what comes in.
 pub const OUTBOUND: u32 = 2;
@@ -183,7 +210,7 @@ pub fn letters(units: &[u16]) -> impl Iterator<Item = char> + '_ {
 
 impl Rule {
     pub const EMPTY: Self = Self {
-        flags: ENABLED,
+        flags: ENABLED | EVERYWHERE,
         protocol: ANY,
         local_ports: [Ports { first: 0, last: 0 }; PORTS],
         remote_ports: [Ports { first: 0, last: 0 }; PORTS],
@@ -209,7 +236,8 @@ impl Rule {
         let no_ports = |all: &[Ports]| all.iter().all(|one| one.is_unused());
         let ports = [self.local_ports, self.remote_ports];
         let has_end = |units: &[u16]| units.last() == Some(&0);
-        self.flags & !(ENABLED | OUTBOUND | BLOCKS) == 0
+        self.flags & !(ENABLED | OUTBOUND | BLOCKS | EVERYWHERE) == 0
+            && self.is(EVERYWHERE)
             && self.protocol <= ANY
             && ports.as_flattened().iter().all(|one| one.first <= one.last)
             && (Self::has_ports(self.protocol) || ports.iter().all(|all| no_ports(all)))

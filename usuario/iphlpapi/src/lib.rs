@@ -26,6 +26,7 @@ mod dhcp;
 mod echo;
 mod interfaces;
 mod leftover;
+mod networks;
 mod old;
 mod routes;
 mod settings;

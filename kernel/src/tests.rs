@@ -74,7 +74,7 @@ pub fn run(command: &str) {
 pub type Test = (&'static str, fn());
 
 // Independent groups: each one is tested in a different machine, at the same time.
-const KERNEL: [Test; 21] = [
+const KERNEL: [Test; 26] = [
     ("excepciones", exceptions),
     ("marcos", physical_frames),
     ("paginación", page_tables),
@@ -87,15 +87,20 @@ const KERNEL: [Test; 21] = [
     ("prioridades", || on_first_processor(priorities)),
     ("exclusión mutua", mutual_exclusion),
     ("fin de hilos", thread_cleanup),
+    ("interrupciones por mensaje", interrupts_by_message),
     ("IPv6", crate::net::tests::long_addresses),
     ("DHCPv6", crate::net::tests::long_dhcp),
     ("red elegida", crate::net::tests::chosen),
     ("rutas", crate::net::tests::routes),
+    ("dos tarjetas", crate::net::tests::two_cards),
+    ("tarjetas con cable", crate::net::tests::cables),
+    ("turno de otra tarjeta", crate::net::tests::turns),
     ("páginas de códigos", crate::console::pages::check),
     ("paquetes partidos", crate::net::tests::pieces),
     ("adaptadores USB", crate::usb::tests::adapters),
     ("quitar la tarjeta wifi", crate::wifi::tests::unplugging),
     ("firewall", crate::net::tests::firewall),
+    ("red confinada", crate::net::tests::confined),
 ];
 const USER: [Test; 7] = [
     ("modo usuario", user_mode),
@@ -142,6 +147,28 @@ fn run_all(tests: &[Test]) {
 /// Free frames, counting as free those the heap has kept, and those of `C:` if it is in memory.
 pub fn available_frames() -> usize {
     frames::stats().0 + heap::stats().1 / PAGE_SIZE as usize + fs::frames_of_disk()
+}
+
+/// Repeats something until it no longer uses new memory, and checks that none is lost.
+pub fn without_leaks(action: impl Fn()) {
+    // Depending on how the threads coincide, more or fewer page tables are needed, and they are
+    // kept. The network also keeps what it learns, such as its address, which may arrive halfway.
+    // What is really lost is lost in every round.
+    let mut measures: Vec<(usize, usize)> = Vec::with_capacity(6);
+    while measures.len() < measures.capacity() {
+        action();
+        // What belongs to the last threads is freed when some processor has nothing to do.
+        scheduler::sleep_ms(50);
+        // Forgets the finished processes. Otherwise, it is done when creating another, and how many
+        // remain depends on how long they take to be freed.
+        drop(crate::process::all());
+        let now = (available_frames(), heap::stats().0);
+        if measures.iter().any(|old| now.0 >= old.0 && now.1 <= old.1) {
+            return;
+        }
+        measures.push(now);
+    }
+    panic!("se pierde memoria: {measures:?}");
 }
 
 /// Xorshift generator: it always gives the same sequence.
@@ -316,6 +343,42 @@ fn sleep() {
     );
 }
 
+/// The numbers are given in blocks or one by one, and each one calls whoever attends it.
+fn interrupts_by_message() {
+    use crate::arch::messages;
+    static ARRIVED: AtomicU64 = AtomicU64::new(0);
+    ARRIVED.store(0, Ordering::SeqCst);
+    let block = messages::reserve(8, true).expect("quedan números");
+    assert!(block[0].is_multiple_of(8), "el bloque no está alineado");
+    assert!(block.iter().zip(block[0]..).all(|(&one, at)| one == at));
+    let loose = messages::reserve(3, false).expect("quedan números");
+    assert!(loose.iter().all(|one| !block.contains(one)), "repetidos");
+    assert!(messages::reserve(messages::COUNT, false).is_none());
+    let number = block[5];
+    messages::attend(
+        number,
+        Box::new(|| _ = ARRIVED.fetch_add(1, Ordering::SeqCst)),
+    );
+    for turn in 1..=3 {
+        messages::imitate(number);
+        for _ in 0..100 {
+            if ARRIVED.load(Ordering::SeqCst) == turn {
+                break;
+            }
+            scheduler::sleep_ms(1);
+        }
+        assert_eq!(ARRIVED.load(Ordering::SeqCst), turn, "no ha llegado");
+    }
+    messages::leave(number);
+    // Nobody's: it is only answered.
+    messages::imitate(number);
+    messages::imitate(loose[0]);
+    scheduler::sleep_ms(10);
+    assert_eq!(ARRIVED.load(Ordering::SeqCst), 3, "ha llegado una de nadie");
+    messages::free(&block);
+    messages::free(&loose);
+}
+
 /// Threads that never yield the CPU: they only all advance if the timer preempts them, and they
 /// only get the calculation right if their registers are preserved. Another one with higher
 /// priority interrupts them on every tick, and even so they all get their turn.
@@ -384,21 +447,11 @@ fn mutual_exclusion() {
 }
 
 fn thread_cleanup() {
-    let churn = || {
+    without_leaks(|| {
         for _ in 0..200 {
             scheduler::join(spawn("efimero", NORMAL, || {}).unwrap());
         }
-        // Lets the idle thread run, which frees the last one.
-        scheduler::sleep_ms(20);
-    };
-    churn();
-    let before = (available_frames(), heap::stats().0);
-    churn();
-    assert_eq!(
-        (available_frames(), heap::stats().0),
-        before,
-        "se pierde memoria por hilo"
-    );
+    });
 }
 
 fn bad_write() {
@@ -527,7 +580,6 @@ fn user_mode() {
             "ud2"
         );
         assert_eq!(run_code(bad_number, 0), Status::INVALID_SYSTEM_SERVICE);
-        scheduler::sleep_ms(20);
     };
     // The process list grows if several wait at once to be reaped, and it no longer shrinks. Let
     // that happen before measuring.
@@ -543,22 +595,7 @@ fn user_mode() {
         crate::process::wait(process);
     }
     drop(many);
-    churn();
-    let measure = || (available_frames(), heap::stats().0);
-    // The idle thread frees the last ones, and it may take a while to get its turn. What is really
-    // lost does not come back however long one waits.
-    scheduler::sleep_ms(500);
-    let before = measure();
-    churn();
-    let mut after = measure();
-    for _ in 0..100 {
-        if after == before {
-            break;
-        }
-        scheduler::sleep_ms(20);
-        after = measure();
-    }
-    assert_eq!(after, before, "se pierde memoria por proceso");
+    without_leaks(churn);
 }
 
 /// Several processes in a loop, each with a value in a general register and in an SSE one: if the
@@ -795,19 +832,8 @@ fn programs() {
         }
         // What is still to be saved to disk also takes memory.
         fs::flush().unwrap();
-        scheduler::sleep_ms(20);
-        // Forgets the finished processes. Otherwise, it is done when creating another, and how many
-        // remain depends on how long they take to be freed.
-        drop(crate::process::all());
     };
-    round();
-    let before = (available_frames(), heap::stats().0);
-    round();
-    assert_eq!(
-        (available_frames(), heap::stats().0),
-        before,
-        "se pierde memoria por proceso"
-    );
+    without_leaks(round);
 }
 
 fn dates() {

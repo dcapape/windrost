@@ -30,8 +30,8 @@ Some of them are provided by another library. For example, `advapi32` is part of
 Some are there only so that the programs that ask for them can start. They have no device or service
 behind them, and say so with the error that Windows gives in that case:
 
-- Devices: `hid`, `winusb`, `winscard` (smart cards), `winbio` (fingerprints), `tbs` (security chip),
-  `dinput8` and `newdev` (drivers).
+- Devices: `hid`, `winusb`, `winscard` (smart cards), `winbio` (fingerprints), `tbs` (security chip)
+  and `dinput8`.
 - Sound, video and graphics: `dcomp`, `dxva2`, `msacm32`, `msvfw32`, `avifil32` and `avicap32`
   (cameras).
 - Network: `wldap32`, `httpapi`, `fwpuclnt`, `ndfapi` and `nci`.
@@ -315,7 +315,7 @@ behind them, and say so with the error that Windows gives in that case:
 - The DNS servers can be chosen with `SetInterfaceDnsSettings`, and the DHCP address asked for or given
   back. Functions that create addresses one by one are not supported: that is done with
   `netsh`, which only has `advfirewall`, `wlan` and `interface`, the latter with addresses, DNS servers,
-  routes to everywhere, name and state.
+  routes to everywhere, name, state and kind of network.
 
 **`wininet` and `winhttp`**
 - They use the proxy the user has chosen or the one of the program, also for encrypted connections
@@ -356,8 +356,9 @@ behind them, and say so with the error that Windows gives in that case:
 - `WinVerifyTrust` trusts a program if its signature is intact and leads to one of the authorities that
   Microsoft accepts for signing software, whose list comes from the .NET SDK, or to one added to `ROOT`. An expired certificate
   is accepted if a trusted authority vouches that it was signed before. Not trusted: signatures or dates
-  with SHA-1 or MD5, and RSA-PSS. Signatures in a separate catalog, which is how most of the files of
-  Windows are signed, are not looked at. It does not know which authorities Microsoft has stopped
+  with SHA-1 or MD5, and RSA-PSS. A file that is signed in a separate catalog, as drivers are, is checked if the
+  program says which catalog it is. There is no list of catalogs in which to look for it, which is how most of the files
+  of Windows are signed. It does not know which authorities Microsoft has stopped
   accepting only from a certain date.
 - It is the program that asks who decides what to do with the answer: windrost opens unsigned programs
   without warning.
@@ -397,7 +398,8 @@ behind them, and say so with the error that Windows gives in that case:
 ### USB and Bluetooth
 
 - USB works through xHCI controllers, which is what `cargo xtask run` gives the virtual machine. Only
-  keyboards, mice, sticks and Bluetooth and wifi adapters are used, plugged into the computer or into a
+  keyboards, mice, sticks and Bluetooth and wifi adapters are used, and programs can talk to
+  [some others](#system-limitations) on their own. They are plugged into the computer or into a
   hub, with up to five hubs in a row and the first 15 ports of each one. No real hub has been tried yet.
 - USB sticks, and the disks and card readers that work like them (bulk-only SCSI), are drives if they have
   FAT32 or NTFS, with an MBR partition table or none, and sectors of 512 bytes. Only the first partition of
@@ -511,7 +513,8 @@ behind them, and say so with the error that Windows gives in that case:
   and the old ones, with WEP or WPA, are listed but cannot be used. Neither can the open ones that
   encrypt (OWE).
 - Only one card is used for the network at a time, and the cable goes first: with both, wifi can be
-  turned on and into a network, but nothing goes through it.
+  turned on and into a network, but nothing goes through it. If the one of the cable has a driver of Windows, wifi is
+  used while there is no cable.
 - windrost stays with the access point that it chose until it loses it. It does not change to a better one
   of the same network while it is connected.
 - `wlanapi` lists the networks, goes in and out of them, keeps their profiles and tells what happens.
@@ -729,15 +732,24 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   impersonation.
 
 **Network**
-- The Intel e1000, AMD PCnet and VirtIO network cards are supported, tested only with those that VirtualBox
-  emulates. They interrupt when something arrives; if their interrupts do not get through, they are
-  checked one hundred times per second.
+- Cards with a cable: those of Intel from the PRO/1000 to the I219, I211 and I226; those of Realtek from the
+  RTL8169 to the RTL8168/8111, RTL8125 and RTL8126; AMD PCnet; and VirtIO. They interrupt when something
+  arrives; if their interrupts do not get through, they are checked one hundred times per second.
+  - None has been tested on a real computer. In virtual machines, the PRO/1000, 82574, 82576, PCnet and VirtIO
+    have, and the rings of those of Realtek, with an RTL8139C+. How the rest start has only been tested with
+    made-up chips.
+  - The RTL8127, of 10 gigabits, is missing, and so are the chips of Intel from before the 82577 that are part
+    of the chipset.
+  - Only one is used at a time. If its cable leads nowhere for eight seconds, the next one is tried. Until its
+    turn comes, Device Manager shows the other one without a driver.
+  - The files with which Realtek corrects its chips are not loaded: the firmware of the computer usually
+    loads some of them.
 - IPv6 addresses come from the router or from DHCPv6. The VirtualBox network has no IPv6, so outside the
   computer itself it has only been tested in the kernel, between two simulated computers.
 - The firewall belongs to the kernel and starts on: nothing comes in without a rule, except the replies to
   what was asked for and what comes from the computer itself. `firewall.exe` and `netsh advfirewall` change
   it. Compared with the one in Windows:
-  - There is a single network, without domain, private and public profiles.
+  - It has the same three profiles, but the computer is never in a network of a domain.
   - It does not ask when a program starts listening: what it blocks is in its list, and can be allowed from
     there.
   - Rules cannot mention services, interfaces, local addresses, ICMP types or IPsec.
@@ -778,7 +790,10 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   - When a folder with many files changes, those files get theirs in the disk a little later. windrost itself
     uses the new ones at once.
 - The keys of the registry have an owner and permissions too, which are changed in `regedit` or with
-  `RegSetKeySecurity` and `SetNamedSecurityInfo`. A key inherits from the one above, worked out each time.
+  `RegSetKeySecurity` and `SetNamedSecurityInfo`. As on Windows, the first one changes only that key, and the
+  second one also what is inside.
+  - Giving a key to somebody else needs `SeRestorePrivilege` turned on, and taking it, `SeTakeOwnershipPrivilege`.
+  - Restoring or unloading a key is refused while one inside is open, but only those of the same program are known.
   - Writing is checked by `regserver.exe`, which no program gets around. **Reading is only refused by the
     library**: a program that reads the file of the registry on its own sees everything.
 - Files and keys have audit lists, and what they ask for is noted in the log of security if the policy of `auditpol`
@@ -789,7 +804,8 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   - Keys are noted by the functions of the program itself: one that reads or writes the file of the registry on its
     own is not noted.
   - The numbers of the handles and of the session are not those of Windows.
-  - Of the subcategories, only "File System" and "Registry" are chosen. What services audit, changes in the policy
+  - Of the subcategories, only "File System", "Registry" and "Handle Manipulation" are chosen. As on Windows,
+    what is refused is only noted with the last one too. The closing of handles (4658) is not noted. What services audit, changes in the policy
     and the clearing of the log are always noted. Nothing is noted for the others: there are no logons or processes.
   - There are no policies for each user, nor an audit of all the files at once (global lists).
 - Programs do have integrity levels, as on Windows, and the kernel enforces them. The desktop and what it
@@ -854,22 +870,90 @@ with the real ones, on Linux and with Wine, and tested in windrost.
     session, so of those changes only locking and unlocking it happen.
   - Each task and each folder says who can see it, run it, change it and delete it. It is changed with the
     objects of `taskschd.dll` (`SetSecurityDescriptor`): the window does not show it.
+  - A program that is not of an administrator can register a task that asks for the highest rights, as on Windows,
+    but windrost runs it without them: otherwise it would be a way around User Account Control.
   - What happens to them is in the log `Microsoft-Windows-TaskScheduler/Operational`, which is their history.
   - They open programs. They do not call COM objects, send mail or show messages. `WakeToRun` does nothing.
   - Scripts can use the objects by name, from `Schedule.Service`, but these do not describe their types
     (`ITypeInfo`), and the numbers of their members are not those of Windows.
   - `mstask.dll` has the objects of before Windows Vista (`ITaskScheduler`, `ITask`, `ITaskTrigger`), but not the
     pages of the properties: `EditWorkItem` opens the window of the tasks.
-- `mmc.exe` only has three consoles: `services.msc`, `taskschd.msc` and `eventvwr.msc`. The one of the tasks creates them,
+- `mmc.exe` only has four consoles: `services.msc`, `taskschd.msc`, `eventvwr.msc` and `devmgmt.msc`. The one of the tasks creates them,
   changes them, imports and exports them, makes and deletes folders and shows the history of each one.
+
+**Devices**
+- `setupapi` and `cfgmgr32` tell the programs which devices there are: PCI, USB, disks, processors, screen,
+  keyboard, mouse, sound, network and serial ports. Each one has its IDs, its class, its place in the tree, its driver,
+  its resources and its problem, with the numbers of Windows.
+- Programs find and open two kinds of USB devices. They read, write and control them with `CreateFile`, also
+  asynchronously, and it fails with `ERROR_DEVICE_NOT_CONNECTED` once it is unplugged:
+  - Those of HID that windrost does not use itself (game controllers, displays, security keys), with `hid.dll`
+    (`HidD_*` and `HidP_*`). Keyboards and mice are not among them.
+  - Those that say that they are for WinUSB, with the descriptors of Microsoft (1.0 or 2.0), with `winusb.dll`.
+    The others need an `.inf` that gives them WinUSB, like those of many boards and phones: see below.
+- Of those, only the first alternate setting of each interface works, and there are no isochronous transfers. Some
+  policies of WinUSB fail with `ERROR_NOT_SUPPORTED`, and `HidP_GetExtendedAttributes` and the conversion to
+  keyboard codes are not there. Programs without rights (low integrity) do not open them.
+- The other kinds of interface (`GUID_DEVINTERFACE_USB_DEVICE`, `COMPORT`, `DISK`...) come out empty. It has been
+  tested with devices made up in QEMU, not with real ones yet.
+- The drivers of windrost are inside the kernel. Giving another one to a device that has one of them fails with
+  `ERROR_NOT_SUPPORTED`. Of those devices, the network card, the sound card, the USB controllers and what is plugged
+  into them can be disabled, and it is remembered. The others fail with `ERROR_NOT_DISABLEABLE`: the disks, the screen,
+  the processors, the internal WiFi card and, as in Windows, the USB keyboards and what they are plugged into.
+  - The kernel remembers it in `C:\Windows\System32\config`. `ConfigFlags`, in the registry, is only a copy: writing it
+    there does nothing.
+  - A device that a program has open, or a stick with a file open, is not disabled: it fails with `CR_REMOVE_VETOED`.
+    Windows would leave it for when the computer is restarted.
+  - Programs that are playing when the sound card is disabled go on, in silence.
+- The PCI and USB devices that windrost does not drive can have a driver of Windows, installed from its `.inf` with `newdev`,
+  `setupapi`, `pnputil` or the Device Manager:
+  - The store is where Windows has it (`DriverStore\FileRepository`, and `oem0.inf` in `C:\Windows\INF`). The best driver
+    is chosen by its IDs and then by its date and version, and a device without one gets it when the computer
+    starts or when it is asked to look for changes.
+  - Of an `.inf`, the sections that are followed are `Models`, `CopyFiles`, `AddReg`, `DelReg`, `ClassInstall32`, `.HW` and
+    `.Services`. `Include` and `Needs`, which take pieces of the files of Windows, only work for WinUSB. Co-installers,
+    filters, `.Interfaces` and extension drivers are ignored.
+  - Of a USB device that has several functions, each one that windrost does not use can have its own driver, with its
+    `MI_`. An `.inf` that only asks for WinUSB has no driver: programs use the device with `winusb.dll`, by the first
+    GUID of `DeviceInterfaceGUIDs`.
+  - Before adding one to the store, its signature is checked: the catalog (`.cat`) that the `.inf` names has to have
+    the hash (SHA-256) of each of its files, and be signed by someone who is trusted for programs. If it is not, a
+    box says so and asks whether to install it anyway, as Windows 7 did, also with `pnputil`. Programs that ask for
+    nothing to be asked (`SetupSetNonInteractiveMode`) get the error.
+  - **A driver that is not signed can be installed**, which 64-bit Windows does not allow. One that is signed by any company
+    that is trusted installs without asking, not only those of Microsoft, and it is only checked when it is added, not each
+    time that it starts. Revoked certificates are only known if they already were.
+  - `DiRollbackDriver` goes back to the driver that the device had before, once. There is none if it has been removed
+    from the store.
+  - Drivers of printers and those without a device (`root\...`) are added to the store but not
+    installed.
+  - In the Device Manager, *Search automatically for drivers* also looks on the Internet: in a catalogue of drivers
+    of windrost, not in Windows Update. Nothing is downloaded on its own when a device is plugged in.
+    - It is in [windrost-drivers](https://github.com/dcapape/windrost-drivers), and it has few: random numbers,
+      memory balloon, serial ports and `pvpanic` of QEMU, by Red Hat, and a link to Google's for Android phones, tested only with a
+      simulated one. `Catalog`, in `HKLM\SOFTWARE\windrost\Drivers`, can have the address of another one.
+    - Each driver says from which version of windrost it works. One that needs a later version is not downloaded: the
+      Device Manager says which version it needs. A line of the list that is not right is left out.
+    - The list of drivers is downloaded whole and looked at here, so the server is not told what the computer has.
+    - It only downloads with HTTPS, and a package whose SHA-256 is not that of the list is not opened. Its signature is
+      then checked like that of any other.
+  - `SetupDiBuildDriverInfoList` lists the drivers that are good for a device, from the store or from one `.inf`. It does not
+    list all those of a class (`SPDIT_CLASSDRIVER`) nor those of a folder, so a device cannot be given a driver that does
+    not know it.
+  - Programs cannot read an `.inf` in pieces (`SetupOpenInfFile`).
+- `services.exe` notes the devices down in the registry (`HKLM\SYSTEM\CurrentControlSet\Enum`). Those that are
+  unplugged are not listed. Nobody is told with `WM_DEVICECHANGE` that something has been plugged in.
+- What happens to them is in the log `Microsoft-Windows-Kernel-PnP/Configuration`: when one is configured for
+  the first time (400), when it starts (410) and when it does not (411). They are noted up to two seconds late.
+- The Device Manager does not manage other computers.
 
 **Event log**
 - `services.exe` keeps it, in `C:\Windows\System32\winevt\Logs`. The programs use it with `advapi32` or with
   `wevtapi`, which has XPath queries, subscriptions and bookmarks, and there are `wevtutil` and `eventcreate`.
 - The files are **not** in the format of Windows (`.evtx`), and those of Windows cannot be opened. `wevtutil epl`
   writes them as XML, and `BackupEventLog`, as `.evt`.
-- windrost writes in it when it is turned on and off, what happens to the services and to the tasks, and when a
-  log is cleared. In the log of security there are the audits of files and keys, and those that services with that
+- windrost writes in it when it is turned on and off, what happens to the services, to the tasks and to the
+  devices, and when a log is cleared. In the log of security there are the audits of files and keys, and those that services with that
   privilege ask for with `AccessCheckAndAuditAlarm` and the like. There are no logons.
 - `eventvwr` shows the logs, filters them, saves them as XML and clears them, and opens those that were saved. It
   shows the last 2000 events of each one. It has no custom views, and does not attach tasks to an event.
@@ -896,12 +980,52 @@ with the real ones, on Linux and with Wine, and tested in windrost.
 - The kernel loads 64-bit `.sys` files: a service of kind `kernel` or `filesys`, with `sc create name type= kernel`,
   `CreateService` or `NtLoadDriver`. Those with `boot`, `system` or `auto` start are loaded when windrost starts,
   before the other services.
-- They have some 420 functions of `ntoskrnl.exe`, those that Microsoft documents for a driver that is only software:
+- They have some 490 functions of `ntoskrnl.exe`, those that Microsoft documents for a driver that is only software:
   devices and requests, also in layers, cancellation, events and the other waits, timers, DPC, threads, memory, files, the
   registry, texts and exceptions. The programs use them with `CreateFile`, `ReadFile`, `WriteFile` and
   `DeviceIoControl`, also asynchronously.
-- **None of a device works.** There is no Plug and Play, `INF` files, interrupts, DMA, ports, KMDF (`wdf01000`),
-  minifilters (`fltmgr`), network (`ndis`) or display drivers.
+- Those of a PCI device work if they are made with WDM, with KMDF or, if it is a network card, with NDIS: Plug and
+  Play, power, interrupts, registers and DMA. They are installed with their `.inf` (see **Devices**, above). windrost
+  keeps its own driver for what it already knows how to use.
+- Those of a USB device work too, with WDM or KMDF: they send requests (URB) to the bus, and `usbd.sys` is our own.
+  There are no isochronous transfers, which are those of cameras and sound, streams of USB 3, nor suspending a device
+  (`STATUS_NOT_SUPPORTED`). A driver that only has a function of a device cannot reset it.
+  `libusb0.sys` 1.2.6 and `libusbK.sys` 3.0.7 work without changes, tested only with devices made up in QEMU.
+- KMDF is our own: `wdfldr.sys`, from the headers that Microsoft publishes, up to version 1.33 and with 352 of its 458
+  functions. Missing are the devices that a driver adds below its own by hand (static children), WMI, the class
+  extensions (such as those of SPI, GPIO and network cards, `NetAdapterCx`) and interrupts handled in a thread. A driver that
+  calls one that is missing gets `STATUS_NOT_SUPPORTED`, and the kernel says which on the console.
+- A driver can be that of a bus, with WDM or with KMDF (child lists): the devices that it finds in its own appear
+  below it in the Device Manager and come and go while it works. Only those that their bus drives by itself (*raw*
+  devices) start: one that needs another driver is shown without it, and none can be installed. They cannot be disabled
+  on their own, nor have others below them, and an instance ID that does not fit in 63 characters is refused.
+  It has only been tested with KMDF.
+- `ndis.sys` is also our own, from the documentation of Microsoft: that of Windows 10 22H2 (6.83), for the drivers of
+  network cards (miniports) of NDIS 6. The card gives its network to windrost as one of ours does, with its address,
+  its cable and its counters. Only Ethernet cards, and only one card at a time, as with ours: if the kernel already
+  has one, that of the driver does not start, and the console says why. With wifi, the cable is used while it is
+  connected, and wifi otherwise.
+- Missing in NDIS are the drivers of wifi, those of protocols, which register but are never joined to a card, those of
+  filters, those made for NDIS 5, receiving in several processors at once (RSS), the virtual functions of a card
+  (SR-IOV) and waking the computer. The card does no work for the network, neither sums nor large frames: it is told
+  not to. What a driver says about its errors comes out on the console.
+- **Many of those that manufacturers give do not work yet**, because they need other parts of Windows: there is no
+  wifi, sound (`portcls`), disks (`storport`), HID (`hidclass`), serial ports (`usbser`, `serenum`),
+  minifilters (`fltmgr`) or display drivers.
+- Interrupts go by line or, if the `.inf` asks for it (`MSISupported`), by message: MSI, and MSI-X with its table,
+  also in WDM, KMDF and NDIS. `MessageNumberLimit`, `DevicePolicy` and `AssignmentSetOverride` are heeded. A device
+  has up to 64 messages, and all the devices together, 128; if there are not as many left as one can write, it gets a
+  single one. A driver is not asked about what it is going to be given (`IRP_MN_FILTER_RESOURCE_REQUIREMENTS`), so it
+  cannot choose more messages, nor the processor of each one.
+- There is no version 3 of the DMA functions, and a device never goes to sleep. It has been tested in QEMU with
+  our own drivers for its `edu` device and its 82576 and RTL8139 network cards, and with five of Red Hat, whose `.sys`
+  are unchanged: those of the network (NetKVM), the random numbers, the memory balloon, `pvpanic` and the serial
+  ports of virtio (`vioser`), with two ports. The `.inf` of
+  NetKVM also installs a program for groups of cards, which was left out. Never with a real device.
+- The drivers are never told that memory is short, and those that want to add something to a memory dump
+  (`KeRegisterBugCheckReasonCallback`) are not called: none is made.
+- If the computer does not survive the start of the driver of a device, it is not started the next time until
+  someone enables it or installs it again.
 - One that asks for a function that is not there is not loaded, and the kernel says which on the console. So
   antivirus, anti-cheat and virtualization drivers do not load.
 - The memory of a program that is given to a driver is copied when the request starts and ends: neither sees what
@@ -911,7 +1035,8 @@ with the real ones, on Linux and with Wine, and tested in windrost.
 - Neither the signature is checked nor the order of the groups followed. What `DbgPrint` says goes to the
   serial port. The local time of the kernel is UTC.
 - **A driver can do anything, and one that fails stops the system**, which says which one it was. If it starts with the
-  computer, it will do so each time, and there is no safe mode: only load those that you trust.
+  computer and is not of a device, it will do so each time, and there is no safe mode: only load those that you
+  trust.
 
 **Consoles**
 - Console windows have no menu of their own and a fixed font size.

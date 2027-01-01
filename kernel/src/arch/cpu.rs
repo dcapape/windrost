@@ -27,6 +27,14 @@ pub unsafe fn enable_interrupts() {
     unsafe { asm!("sti", options(nostack)) };
 }
 
+/// Whether it is the processor of a virtual machine, on one of AMD.
+pub fn is_virtual_amd() -> bool {
+    const HYPERVISOR: u32 = 1 << 31;
+    let maker = __cpuid(0);
+    let name = [maker.ebx, maker.edx, maker.ecx].map(u32::to_le_bytes);
+    name.as_flattened() == b"AuthenticAMD" && __cpuid(1).ecx & HYPERVISOR != 0
+}
+
 /// The priority of what the processor is doing (IRQL). It is 0 except in the drivers: from
 /// `DISPATCH_LEVEL` on, the thread is not switched.
 pub fn irql() -> u8 {
@@ -40,8 +48,25 @@ pub const DISPATCH_LEVEL: u8 = 2;
 
 /// The interrupts that are not above that level wait until it goes down.
 pub fn set_irql(level: u8) {
-    // SAFETY: any level from 0 to 15 is valid.
-    unsafe { asm!("mov cr8, {}", in(reg) level as u64 & 15, options(nostack, preserves_flags)) };
+    let set = || {
+        // SAFETY: any level from 0 to 15 is valid.
+        unsafe {
+            asm!("mov cr8, {}", in(reg) level as u64 & 15, options(nostack, preserves_flags))
+        };
+    };
+    let before = irql();
+    // Below that one, no interrupt waits.
+    if before < DISPATCH_LEVEL || level >= before || !super::apic::forgets_priority() {
+        return set();
+    }
+    let enabled = interrupts_enabled();
+    disable_interrupts();
+    set();
+    super::apic::set_priority(level);
+    if enabled {
+        // SAFETY: they were enabled.
+        unsafe { enable_interrupts() };
+    }
 }
 
 /// Set while a driver runs, which does touch the memory of the programs on its own.

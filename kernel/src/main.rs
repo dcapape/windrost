@@ -26,6 +26,7 @@ mod host;
 mod i2c;
 mod information;
 mod input;
+mod inventory;
 mod job;
 mod kept;
 mod keyboard;
@@ -59,6 +60,7 @@ mod shared_page;
 mod sound;
 mod stack;
 mod stress;
+mod switching;
 mod sync;
 mod syscall;
 mod terminal;
@@ -130,6 +132,7 @@ extern "C" fn kmain() -> ! {
         1 => println!("Procesadores: 1"),
         count => println!("Procesadores: {count}, todos en marcha"),
     }
+    inventory::init();
     shared_page::init().expect("sin memoria para la página compartida");
     report::step("teclado y ratón PS/2");
     desktop::init().expect("sin memoria para el escritorio");
@@ -163,6 +166,7 @@ extern "C" fn kmain() -> ! {
     layouts::restore();
     pointer::restore();
     kept::init();
+    inventory::restore();
     host::init();
     power::init().expect("sin memoria para el apagado");
 
@@ -191,7 +195,11 @@ extern "C" fn kmain() -> ! {
     }
 
     report::step("wifi");
-    let (wireless, serial) = wifi::init(second::Second::find());
+    let (wireless, serial) = wifi::init({
+        let second = second::Second::find();
+        inventory::add_serial(2, second.is_some());
+        second
+    });
     if let Some((name, [a, b, c, d, e, f])) = wireless {
         println!("Wifi: tarjeta {name}, {a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}");
     }
@@ -372,5 +380,7 @@ fn panic(info: &PanicInfo) -> ! {
     // SAFETY: `enter_panic` has disabled interrupts.
     let name = unsafe { scheduler::current_name() };
     println!("\n*** PÁNICO DEL NÚCLEO ***\nHilo: {name}\n{info}");
+    // SAFETY: the others have been stopped.
+    unsafe { driver::tell_broken() };
     cpu::halt()
 }

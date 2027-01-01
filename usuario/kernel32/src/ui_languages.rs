@@ -94,6 +94,11 @@ pub fn folders() -> Names {
     with_neutral(all)
 }
 
+/// Whether the texts of windrost itself, which are only in two languages, are given in Spanish.
+pub fn is_spanish() -> bool {
+    in_use().first().is_some_and(|name| name.starts_with("es"))
+}
+
 /// And the numbers those texts have inside a file.
 pub fn numbers() -> Vec<u16> {
     in_use().iter().map(|name| number(name)).collect()

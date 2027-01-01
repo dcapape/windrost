@@ -29,7 +29,7 @@ jobs:
       - run: rustup set default-host x86_64-pc-windows-gnu
       - run: rustup show
       - run: cargo fmt --all --check
-      - run: cargo test --locked -p bluetooth -p firmware -p unix -p usb -p windrost-update
+      - run: cargo test --locked -p bluetooth -p ethernet -p firmware -p inf -p unix -p usb -p windrost-update
 
   venus:
     name: Build the Vulkan drivers of the graphics cards
@@ -128,7 +128,7 @@ jobs:
             arguments: windrost.iso rust-shell.exe output --settle 30 --disk 4096
           - name: kernel
             artifact: tests
-            arguments: windrost-test-nucleo.iso "[ok] pruebas completadas" output --disk 160
+            arguments: windrost-test-nucleo.iso "[ok] pruebas completadas" output --disk 160 --cards
           - name: user
             artifact: tests
             arguments: windrost-test-usuario.iso "[ok] pruebas completadas" output --disk 1024
@@ -141,6 +141,24 @@ jobs:
           - name: services
             artifact: tests
             arguments: 'windrost-test-servicios.iso "services: 0 wrong" output --disk 4096 --timeout 600'
+          - name: devices
+            artifact: tests
+            arguments: 'windrost-test-dispositivos.iso "devices: 0 wrong" output --disk 4096 --peripherals --twice --timeout 900'
+          - name: direct
+            artifact: tests
+            arguments: 'windrost-test-acceso.iso "direct: 0 wrong" output --disk 4096 --devices --timeout 600'
+          - name: drivers
+            artifact: tests
+            arguments: 'windrost-test-edu.iso "edu: 0 wrong" output --disk 4096 --edu --twice --timeout 900'
+          - name: kmdf
+            artifact: tests
+            arguments: 'windrost-test-kmdf.iso "framework: 0 wrong" output --disk 4096 --edu --timeout 400'
+          - name: ndis
+            artifact: tests
+            arguments: 'windrost-test-ndis.iso "miniport: 0 wrong" output --disk 4096 --miniport --timeout 300'
+          - name: usb
+            artifact: tests
+            arguments: 'windrost-test-usb.iso "usb: 0 wrong" output --disk 4096 --usb --timeout 600'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -153,6 +171,7 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends qemu-system-x86 ovmf
           if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
+          grep -m1 "model name" /proc/cpuinfo
       - run: python3 .github/boot.py ${{ matrix.arguments }}
       - uses: actions/upload-artifact@v7
         if: always()

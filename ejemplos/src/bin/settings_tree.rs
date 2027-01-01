@@ -16,7 +16,7 @@ const CLASS: &str = "WindrostSettings";
 const CORNER: (i32, i32) = (34, 27);
 
 /// The title of each page and a name that only that one has.
-const PAGES: [(&str, &str); 29] = [
+const PAGES: [(&str, &str); 30] = [
     ("Fecha y hora", "Zona horaria"),
     ("Región", "País o región"),
     ("Números", "Separador de listas"),
@@ -47,6 +47,10 @@ const PAGES: [(&str, &str); 29] = [
     ("Distribuciones", "Añadir una distribución"),
     ("Accesibilidad", "Teclas especiales"),
     ("Ratón", "Botón principal"),
+    (
+        "Aplicaciones",
+        "Al quitar una se abre su desinstalador, que es el que sabe qué puso.",
+    ),
     ("Sistema", "Archivo de paginación"),
     ("Acerca de", "Licencia"),
 ];
@@ -70,7 +74,7 @@ const INSIDE: [(usize, usize); 18] = [
     (22, 21),
     (24, 23),
     (25, 23),
-    (28, 27),
+    (29, 28),
 ];
 
 /// What is done in the tree with the mouse and the keyboard, the page that has to be left, and

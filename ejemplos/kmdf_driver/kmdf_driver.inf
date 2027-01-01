@@ -1,0 +1,81 @@
+; The driver of `edu` made with KMDF, as the documentation of Microsoft says that these files are
+; written.
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider    = %Maker%
+DriverVer   = 01/01/2027,1.0.0.0
+CatalogFile = kmdf_driver.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %Disk%
+
+[SourceDisksFiles]
+kmdf_driver.dll = 1
+
+[Manufacturer]
+%Maker% = Models, NTamd64
+
+[Models.NTamd64]
+%Device% = Edu, PCI\VEN_1234&DEV_11E8
+%Card%   = Card, PCI\VEN_8086&DEV_10C9
+
+[Edu.NT]
+CopyFiles = Edu.Files
+AddReg    = Edu.Keys
+
+[Edu.Files]
+kmdf_driver.sys, kmdf_driver.dll
+
+[Edu.Keys]
+HKR,, Setting, 0x00010001, 1234
+
+[Edu.NT.HW]
+AddReg = Edu.Messages
+
+[Edu.Messages]
+HKR, Interrupt Management\MessageSignaledInterruptProperties, MSISupported, 0x00010001, 1
+
+[Edu.NT.Services]
+AddService = windrost_kmdf, 0x00000002, Edu.Service
+
+[Edu.Service]
+DisplayName   = %Service%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\kmdf_driver.sys
+
+[Edu.NT.Wdf]
+KmdfService = windrost_kmdf, Edu.Framework
+
+[Edu.Framework]
+KmdfLibraryVersion = 1.15
+
+[Card.NT]
+CopyFiles = Edu.Files
+
+[Card.NT.HW]
+AddReg = Edu.Messages, Card.Limit
+
+[Card.Limit]
+HKR, Interrupt Management\MessageSignaledInterruptProperties, MessageNumberLimit, 0x00010001, 3
+
+[Card.NT.Services]
+AddService = windrost_kmdf, 0x00000002, Edu.Service
+
+[Card.NT.Wdf]
+KmdfService = windrost_kmdf, Edu.Framework
+
+[Strings]
+Maker   = "windrost"
+Disk    = "Tests"
+Device  = "Educational device (KMDF)"
+Card    = "Card with messages (KMDF)"
+Service = "Educational driver (KMDF)"

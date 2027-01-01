@@ -28,6 +28,8 @@ pub struct HeapWalkEntry {
 unsafe extern "system" {
     pub fn RtlGetCurrentTransaction() -> u64;
     pub fn RtlSetCurrentTransaction(transaction: u64) -> u8;
+    pub fn RtlInitUnicodeString(string: *mut UnicodeString, text: *const u16);
+    pub fn NtDriverControl(operation: u32, a: u64, b: u64, c: u64, d: u64) -> Status;
     pub fn NtTransactionControl(
         operation: u32,
         object: u64,

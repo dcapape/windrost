@@ -443,6 +443,7 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
             "setupapi.dll",
             "cfgmgr32.dll",
             "netapi32.dll",
+            "newdev.dll",
             "hid.dll",
             "winusb.dll",
             "authz.dll",

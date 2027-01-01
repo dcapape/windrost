@@ -162,7 +162,7 @@ fn start(card: Device) {
         Ok(driver) if (driver.knows)(card.read(0)) == 0 => {
             println!("Radeon: el controlador no conoce esta tarjeta");
         }
-        Ok(driver) => match (driver.attach)(card.number(), with_screen()) {
+        Ok(driver) => match (driver.attach)(card.tag(), with_screen()) {
             0 => {
                 println!("Radeon: en marcha");
                 start_programs();
@@ -636,7 +636,7 @@ extern "C" fn end_float(before: *mut FpuState) {
 
 extern "C" fn pci_read(place: c_uint, register: c_uint) -> c_uint {
     match u8::try_from(register) {
-        Ok(register) => Device::from_number(place).read(register),
+        Ok(register) => Device::from_tag(place).read(register),
         // The long part of the configuration is not reached: as if it had nothing.
         Err(_) => 0,
     }
@@ -644,7 +644,7 @@ extern "C" fn pci_read(place: c_uint, register: c_uint) -> c_uint {
 
 extern "C" fn pci_write(place: c_uint, register: c_uint, value: c_uint) {
     if let Ok(register) = u8::try_from(register) {
-        Device::from_number(place).write(register, value);
+        Device::from_tag(place).write(register, value);
     }
 }
 
@@ -653,7 +653,7 @@ extern "C" fn listen(
     function: extern "C" fn(*mut c_void),
     argument: *mut c_void,
 ) -> c_int {
-    let device = Device::from_number(place);
+    let device = Device::from_tag(place);
     device.enable();
     let argument = argument as usize;
     let attend = move || function(argument as *mut c_void);

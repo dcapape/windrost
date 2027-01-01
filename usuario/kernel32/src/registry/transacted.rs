@@ -5,21 +5,24 @@
 //! a key of a transaction works on a copy of the registry to which they have been applied. The keys
 //! that are created there have numbers of their own, which are changed for real ones when writing.
 //!
-//! Nothing is locked: each batch notes how what it touches was, and if it is no longer so when it is
-//! committed, everything is rolled back with `ERROR_TRANSACTIONAL_CONFLICT`. In Windows it is
-//! whoever comes from outside that rolls it back, as soon as it touches the same thing.
+//! Nothing is locked, but the kernel knows what each transaction touches (`Claim`). As in Windows,
+//! whoever comes from outside and changes the same thing rolls it back at once, and cannot create a key
+//! that a transaction has already created; and of two transactions, only the first one can change
+//! something. Each batch also notes how what it touches was, in case it is no longer so when it is
+//! committed.
 
 use super::store::{SUM_START, Store, change, sum, with};
 use super::tree::{Change, Id, TRANSACTED, Tree, decode};
 use super::{HANDLES, Result, broker, finish};
 use crate::error;
 use crate::file::Handle;
+use crate::national::upper;
 use crate::native::NtTransactionControl;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::nt::{Status, integrity};
-use comun::transaction::{Facts, operation, point};
+use comun::transaction::{Claim, Facts, claim, operation, point};
 use comun::user::Lock;
 
 const NOT_ACTIVE: u32 = 6701;
@@ -124,6 +127,43 @@ fn prints(tree: &Tree, changes: &[Change]) -> Vec<Print> {
     all
 }
 
+/// What some changes touch of what there already is. What is new in a transaction is only its own.
+fn claims(tree: &Tree, changes: &[Change]) -> Vec<Claim> {
+    let mut all = BTreeSet::new();
+    for change in changes {
+        let (kind, key, name) = match change {
+            Change::Create { parent, name, .. } => (claim::NEW, *parent, &name[..]),
+            Change::DeleteKey(id) => (claim::WHOLE, *id, &[][..]),
+            Change::Set(id, _) | Change::DeleteValue(id, _) | Change::Protect(id, _) => {
+                (claim::CONTENT, *id, &[][..])
+            }
+            _ => continue,
+        };
+        if (TRANSACTED..super::tree::LATER).contains(&key) {
+            continue;
+        }
+        let name = name.iter().flat_map(|&unit| upper(unit).to_le_bytes());
+        let name: Vec<u8> = name.collect();
+        all.insert(Claim {
+            key: tree.actual(key),
+            kind,
+            name: sum(SUM_START, &name),
+        });
+    }
+    all.into_iter().collect()
+}
+
+/// Before writing some changes: the transactions that had touched the same are rolled back. It fails
+/// if one of them has already created the same key.
+pub fn announce(tree: &Tree, changes: &[Change]) -> Result {
+    /// The kernel takes up to twice as many at once.
+    const MOST: usize = 1 << 16;
+    claims(tree, changes).chunks(MOST).try_for_each(|some| {
+        let (at, count) = (some.as_ptr() as u64, some.len() as u64);
+        control(operation::CLAIM, 0, at, count, 0, 0)
+    })
+}
+
 fn encode(tree: &Tree, changes: &[Change]) -> Vec<u8> {
     let prints = prints(tree, changes);
     let mut data = (prints.len() as u32).to_le_bytes().to_vec();
@@ -200,11 +240,18 @@ impl Deal {
             if !changes.is_empty() {
                 let data = encode(&real.tree, &changes);
                 let (at, size) = (data.as_ptr() as u64, data.len() as u64);
-                let add = operation::ADD_CHANGES;
-                match control(add, self.handle.0, at, size, known as u64, 0) {
+                let claims = claims(&real.tree, &changes);
+                let counts = known as u64 | (claims.len() as u64) << 32;
+                let (add, claims_at) = (operation::ADD_CHANGES, claims.as_ptr() as u64);
+                // SAFETY: the pointers are valid during the call.
+                let status = unsafe {
+                    NtTransactionControl(add, self.handle.0, at, size, counts, claims_at)
+                };
+                match status {
+                    Status::SUCCESS => {}
                     // Another thread or another program has added something.
-                    Err(CONFLICT) => return Err(broker::CHANGED),
-                    result => result?,
+                    Status::INFO_LENGTH_MISMATCH => return Err(broker::CHANGED),
+                    status => return Err(to_error(status)),
                 }
             }
             Ok(result)

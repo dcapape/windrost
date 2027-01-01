@@ -51,8 +51,11 @@ fn is_mios() -> bool {
 
 /// What `netsh advfirewall` says, without the lines that are only decoration.
 fn netsh(order: &str) -> io::Result<String> {
-    let mut command = Command::new("netsh");
-    let output = command.arg("advfirewall").args(order.split(' ')).output()?;
+    run("netsh", &format!("advfirewall {order}"))
+}
+
+fn run(program: &str, order: &str) -> io::Result<String> {
+    let output = Command::new(program).args(order.split(' ')).output()?;
     let text = String::from_utf8_lossy(&output.stdout).into_owned();
     let lines = text.lines().map(str::trim);
     let lines = lines.filter(|line| !line.is_empty() && !line.starts_with("--"));
@@ -76,6 +79,8 @@ fn rules() -> io::Result<()> {
     let rule = "firewall add rule name=Fuera dir=out action=block protocol=tcp \
                 remoteip=192.0.2.0/24 remoteport=9";
     println!("añadir: {}", netsh(rule)?);
+    // The card takes a few seconds to see its cable, and there is no way out until then.
+    wait(|| Ok(connect(NOBODY) != Some(10051)))?;
     println!("prohibido: {:?}", connect(NOBODY));
     let blocked = netsh("show blocked")?;
     let is_noted = |line: &str| line.contains("Salida") && line.contains("192.0.2.1 puerto 9");
@@ -86,6 +91,113 @@ fn rules() -> io::Result<()> {
         connect(NOBODY) == Some(10013)
     );
     println!("quitar: {}", netsh("firewall delete rule name=fuera")?);
+    Ok(())
+}
+
+/// Waits for something that the system does on its own.
+fn wait(what: impl Fn() -> io::Result<bool>) -> io::Result<bool> {
+    for _ in 0..100 {
+        if what()? {
+            return Ok(true);
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+    Ok(false)
+}
+
+/// The keys of the networks that are kept.
+const PROFILES: &str = r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\NetworkList\Profiles";
+const SIGNATURES: &str =
+    r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\NetworkList\Signatures\Unmanaged";
+
+fn reg(arguments: &[&str]) -> io::Result<String> {
+    let output = Command::new("reg").args(arguments).output()?;
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// The keys inside another.
+fn keys(path: &str) -> io::Result<Vec<String>> {
+    let text = reg(&["query", path])?;
+    let inside = text.lines().map(str::trim);
+    let inside =
+        inside.filter(|line| line.to_uppercase().contains(r"\{") || line.contains(r"\0101"));
+    Ok(inside.map(String::from).collect())
+}
+
+fn value(key: &str, name: &str) -> io::Result<String> {
+    let text = reg(&["query", key, "/v", name])?;
+    let line = text.lines().find(|line| line.contains(" REG_"));
+    let value = line.and_then(|line| line.split("REG_").nth(1)?.split_once(' '));
+    Ok(value.map_or("", |value| value.1.trim()).into())
+}
+
+fn card(what: &str) -> io::Result<String> {
+    run("netsh", &format!("interface set interface Ethernet {what}"))
+}
+
+/// The card is out of the network for a moment.
+fn leave_and_return() -> io::Result<()> {
+    card("admin=disabled")?;
+    card("admin=enabled").map(|_| ())
+}
+
+/// The rules of a kind of network, and how each network keeps its own.
+fn networks() -> io::Result<()> {
+    const ROUTER: &str = "DefaultGatewayMac";
+    let is_private = || Ok(netsh("show currentprofile")?.contains("Perfil privado"));
+    let is_forbidden = || connect(NOBODY) == Some(10013);
+
+    // Without a desktop, `services.exe`, which watches the network, is only opened when it is needed.
+    run("sc", "query")?;
+    println!(
+        "red guardada: {}",
+        wait(|| Ok(keys(SIGNATURES)?.len() == 1))?
+    );
+    let rule = "firewall add rule name=Casa dir=out action=block protocol=tcp \
+                remoteip=192.0.2.0/24 remoteport=9 profile=private";
+    netsh(rule)?;
+    println!("en la pública se prohíbe: {}", is_forbidden());
+    card("category=private")?;
+    println!("es privada: {}", is_private()?);
+    println!("en la privada se prohíbe: {}", is_forbidden());
+    netsh("set privateprofile state off")?;
+    println!("sin firewall se prohíbe: {}", is_forbidden());
+    netsh("set privateprofile state on")?;
+
+    // As if the router were another one, and then the same one again.
+    let old = keys(SIGNATURES)?.into_iter().next().unwrap_or_default();
+    let router = value(&old, ROUTER)?;
+    let put = |router: &str| {
+        reg(&[
+            "add",
+            &old,
+            "/v",
+            ROUTER,
+            "/t",
+            "REG_BINARY",
+            "/d",
+            router,
+            "/f",
+        ])
+    };
+    put("020304050607")?;
+    leave_and_return()?;
+    println!("red nueva: {}", wait(|| Ok(keys(SIGNATURES)?.len() == 2))?);
+    println!("la nueva es privada: {}", is_private()?);
+    let mut names = Vec::new();
+    for profile in keys(PROFILES)? {
+        names.push(value(&profile, "ProfileName")?);
+    }
+    names.sort();
+    println!("redes: {}", names.join(", "));
+    for new in keys(SIGNATURES)?.iter().filter(|key| **key != old) {
+        reg(&["delete", new, "/f"])?;
+    }
+    put(&router)?;
+    leave_and_return()?;
+    println!("la de antes es privada: {}", wait(is_private)?);
+    card("category=public")?;
+    println!("quitar: {}", netsh("firewall delete rule name=casa")?);
     Ok(())
 }
 
@@ -170,7 +282,10 @@ fn main() -> ExitCode {
     }
     let arguments: Vec<String> = env::args().skip(1).collect();
     let result = match &arguments[..] {
-        [] => rules().and_then(|()| languages()).and_then(|()| window()),
+        [] => rules()
+            .and_then(|()| networks())
+            .and_then(|()| languages())
+            .and_then(|()| window()),
         [order, port] if order == "servir" => serve(port),
         _ => return ExitCode::from(2),
     };

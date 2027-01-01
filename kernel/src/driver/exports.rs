@@ -5,7 +5,8 @@
 use super::layout::{ListEntry, text};
 use super::leaf::{driver_equal, driver_move, driver_set};
 use super::objects::{KINDS, Kind};
-use super::{dispatcher as d, files as f, io, leaf, memory as m, objects as o};
+use super::{dispatcher as d, files as f, hardware, interrupts, io, leaf, memory as m};
+use super::{network, objects as o, pnp};
 use super::{registry as r, seh, strings as s, support as p, threads as t};
 use crate::sync::SpinLock;
 use comun::nt::{Status, UnicodeString};
@@ -396,6 +397,7 @@ functions {
     KeSetPriorityThread = t::set_priority;
     KeQueryPriorityThread = t::query_priority;
     ObReferenceObjectByHandle = o::reference_by_handle;
+    ObQueryNameString = io::query_name;
     ObReferenceObjectByPointer = o::reference_by_pointer;
     ObfReferenceObject = o::reference;
     ObfDereferenceObject = o::dereference;
@@ -472,6 +474,45 @@ functions {
     IoGetRemainingStackSize = p::remaining_stack;
     IoIsWdmVersionAvailable = p::is_wdm_version;
 
+    // Those that a bus has found, and what they use.
+    IoGetDeviceProperty = pnp::property;
+    IoOpenDeviceRegistryKey = pnp::open_key;
+    IoRegisterDeviceInterface = pnp::register_interface;
+    IoOpenDeviceInterfaceRegistryKey = pnp::open_interface_key;
+    IoSetDeviceInterfaceState = pnp::set_interface;
+    IoInvalidateDeviceRelations = pnp::invalidate_relations;
+    IoReportTargetDeviceChangeAsynchronous = pnp::report_change;
+    IoInvalidateDeviceState = p::nothing;
+    IoWMIRegistrationControl = p::zero;
+    PoRequestPowerIrp = pnp::request_power;
+    PoSetPowerState = pnp::set_power_state;
+    PoCallDriver = io::call_driver;
+    PoStartNextPowerIrp = p::nothing;
+    PoRegisterDeviceForIdleDetection = p::zero;
+    IoConnectInterrupt = interrupts::connect_old;
+    IoConnectInterruptEx = interrupts::connect_new;
+    IoDisconnectInterrupt = interrupts::disconnect;
+    IoDisconnectInterruptEx = interrupts::disconnect_new;
+    KeSynchronizeExecution = interrupts::synchronize_execution;
+    KeAcquireInterruptSpinLock = interrupts::acquire_lock;
+    KeReleaseInterruptSpinLock = interrupts::release_lock;
+    IoGetDmaAdapter = hardware::adapter;
+    MmMapIoSpace = hardware::map_io;
+    MmMapIoSpaceEx = hardware::map_io_protected;
+    MmUnmapIoSpace = hardware::unmap_io;
+    MmAllocatePagesForMdlEx = m::allocate_pages;
+    MmFreePagesFromMdl = m::free_pages;
+    MmAllocateContiguousMemory = hardware::allocate_together;
+    MmAllocateContiguousMemorySpecifyCache = hardware::allocate_together_cached;
+    MmFreeContiguousMemory = hardware::free_together;
+    MmFreeContiguousMemorySpecifyCache = hardware::free_together_cached;
+
+    // Only of windrost: what `ndis.sys` uses to offer a card to the network.
+    WindrostAttachNetwork = network::attach;
+    WindrostDetachNetwork = network::detach;
+    WindrostReceiveNetwork = network::receive;
+    WindrostChangeNetworkLink = network::change_link;
+
     // Files and events by their name.
     ZwCreateFile = f::create_file;
     NtCreateFile = f::create_file;
@@ -490,6 +531,7 @@ functions {
     ZwDeviceIoControlFile = f::control_file;
     NtDeviceIoControlFile = f::control_file;
     ZwCreateEvent = f::create_event;
+    IoCreateNotificationEvent = f::create_notification;
     ZwOpenEvent = f::open_event;
     ZwSetEvent = f::set_event;
     ZwResetEvent = f::reset_event;
@@ -535,6 +577,11 @@ functions {
     RtlAnsiStringToUnicodeString = s::ansi_to_unicode;
     RtlUnicodeStringToAnsiString = s::unicode_to_ansi;
     RtlFreeUnicodeString = s::free_unicode;
+    RtlUnicodeToMultiByteN = s::unicode_to_multi_byte;
+    RtlMultiByteToUnicodeN = s::multi_byte_to_unicode;
+    RtlUTF8ToUnicodeN = s::utf8_to_unicode;
+    RtlUnicodeToUTF8N = s::unicode_to_utf8;
+    RtlAnsiCharToUnicodeChar = s::next_char;
     RtlFreeAnsiString = s::free_ansi;
     RtlIntegerToUnicodeString = s::integer_to_unicode;
     RtlInt64ToUnicodeString = s::int64_to_unicode;
@@ -547,6 +594,8 @@ functions {
     strcmp = s::strcmp;
     strncmp = s::strncmp;
     _stricmp = s::stricmp;
+    _strlwr = s::strlwr;
+    _strupr = s::strupr;
     _strnicmp = s::strnicmp;
     strcpy = s::strcpy;
     strncpy = s::strncpy;
@@ -594,6 +643,7 @@ functions {
     _snwprintf = s::snwprintf;
     vsprintf = s::vsprintf;
     _vsnprintf = s::vsnprintf;
+    _vsnprintf_s = s::vsnprintf_s;
     _vsnwprintf = s::vsnwprintf;
     DbgPrint = s::print;
     DbgPrintEx = s::print_ex;
@@ -615,6 +665,8 @@ functions {
     RtlTimeFieldsToTime = p::fields_to_time;
     KeGetCurrentProcessorNumber = p::processor_number;
     KeGetCurrentProcessorNumberEx = p::processor_number_ex;
+    KeGetProcessorNumberFromIndex = p::number_from_index;
+    KeGetProcessorIndexFromNumber = p::index_from_number;
     KeQueryActiveProcessorCount = p::processor_count;
     KeQueryActiveProcessorCountEx = p::processor_count_ex;
     KeQueryMaximumProcessorCount = p::processor_count_ex;
@@ -656,10 +708,17 @@ functions {
     ExRaiseDatatypeMisalignment = raise_misalignment;
     KeBugCheck = p::bug_check;
     KeBugCheckEx = p::bug_check_ex;
+    _purecall = p::pure_call;
+    KeRegisterBugCheckCallback = p::register_broken;
+    KeDeregisterBugCheckCallback = p::unregister_broken;
+    KeRegisterBugCheckReasonCallback = p::register_reason;
+    KeDeregisterBugCheckReasonCallback = p::unregister_reason;
     RtlAssert = p::assertion_failed;
 
     // Traces, which nobody listens to.
     EtwRegister = p::register_events;
+    WmiTraceMessage = p::trace;
+    WmiTraceMessageVa = p::trace;
     EtwUnregister = p::zero;
     EtwSetInformation = p::zero;
     EtwWrite = p::zero;

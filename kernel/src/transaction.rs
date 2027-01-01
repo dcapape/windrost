@@ -13,12 +13,12 @@ use crate::scheduler::{self, WaitFor};
 use crate::security;
 use crate::sync::Mutex;
 use crate::wait::{self, Event, Waitable};
-use alloc::collections::{BTreeMap, VecDeque};
+use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use comun::nt::{CompletionPacket, Status, object as kind};
+use comun::nt::{CompletionPacket, Status, integrity, object as kind};
 use comun::random;
-use comun::transaction::{Facts, Guid, New, Notice, action, notice, point, status, text};
+use comun::transaction::{Claim, Facts, Guid, New, Notice, action, notice, point, status, text};
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 
 type Result<T = ()> = core::result::Result<T, Status>;
@@ -47,6 +47,8 @@ struct Transaction {
     /// Tick at which it is rolled back.
     until: Option<u64>,
     changes: Vec<Vec<u8>>,
+    /// What they touch.
+    claims: BTreeSet<Claim>,
     /// The lowest of those who have made them.
     level: u32,
 }
@@ -86,6 +88,15 @@ struct One {
     /// On when a transaction has ended, or while there are notices for a manager.
     event: Arc<Event>,
     what: What,
+}
+
+/// A transaction that is in the way of someone.
+struct Against {
+    number: u64,
+    /// It has created the same key.
+    is_reserved: bool,
+    /// Who made it cannot write in the registry, and whoever comes now can.
+    is_weak: bool,
 }
 
 struct All {
@@ -414,7 +425,7 @@ impl All {
         };
         one.point = point;
         one.until = None;
-        one.changes = Vec::new();
+        (one.changes, one.claims) = (Vec::new(), BTreeSet::new());
         let mut all = core::mem::take(&mut one.enlistments);
         all.extend(one.superior.take());
         for one in all {
@@ -434,6 +445,35 @@ impl All {
             point::COMMITTED => Err(status::ALREADY_COMMITTED),
             _ => Err(status::REQUEST_NOT_VALID),
         }
+    }
+
+    /// The transactions that have touched something that someone is going to touch, and still do not
+    /// write it.
+    fn against(&self, claims: &[Claim], except: u64) -> Vec<Against> {
+        // What a program says that it touches is not checked here: whoever can write in the registry
+        // does not stop because of one that cannot.
+        let is_strong = security::level() >= integrity::HIGH;
+        let found = self.all.iter().filter_map(|(&number, one)| {
+            let What::Transaction(one) = &one.what else {
+                return None;
+            };
+            if number == except || one.point >= point::WRITING || one.claims.is_empty() {
+                return None;
+            }
+            let of_key = |claim: &Claim| one.claims.range(Claim::of_key(claim.key));
+            let is_reserved = claims
+                .iter()
+                .any(|claim| of_key(claim).any(|held| claim.is_same_new(held)));
+            let is_touched = claims
+                .iter()
+                .any(|claim| of_key(claim).any(|held| claim.disturbs(held)));
+            (is_reserved || is_touched).then_some(Against {
+                number,
+                is_reserved,
+                is_weak: is_strong && one.level < integrity::HIGH,
+            })
+        });
+        found.collect()
     }
 
     fn commit(&mut self, number: u64) -> Result {
@@ -476,7 +516,7 @@ impl All {
         }
         one.point = point::ROLLING_BACK;
         one.writing.set(false);
-        one.changes = Vec::new();
+        (one.changes, one.claims) = (Vec::new(), BTreeSet::new());
         for one in one.enlistments.clone() {
             if let Ok(one) = self.enlistment(one) {
                 one.asked = 0;
@@ -639,6 +679,7 @@ pub fn create(new: &New, parent: Option<&Handle>, other: Option<&Handle>) -> Res
                 timeout: 0,
                 until: None,
                 changes: Vec::new(),
+                claims: BTreeSet::new(),
                 level: u32::MAX,
             })
         }
@@ -718,6 +759,23 @@ pub fn list(wanted: u32, parent: Option<&Handle>) -> Vec<Guid> {
     let found = all.all.values();
     let found = found.filter(|one| one.kind == wanted && is_of_it(one));
     found.map(|one| one.id).collect()
+}
+
+/// Someone is going to write that in the registry, without a transaction or when committing one.
+pub fn claim(claims: &[Claim]) -> Result {
+    let mut all = ALL.lock();
+    let against = all.against(claims, 0);
+    // Nobody else can create a key that a transaction has already created.
+    if against.iter().any(|one| one.is_reserved && !one.is_weak) {
+        return Err(Status::OBJECT_NAME_NOT_FOUND);
+    }
+    // Only whoever can write in the registry can spoil what others are doing.
+    if security::level() >= integrity::HIGH {
+        for one in against {
+            _ = all.roll_back(one.number);
+        }
+    }
+    Ok(())
 }
 
 impl Handle {
@@ -923,17 +981,30 @@ impl Handle {
     }
 
     /// Adds changes to it. Whoever has worked them out has to know all the previous ones.
-    pub fn add_changes(&self, data: Vec<u8>, known: usize) -> Result {
+    pub fn add_changes(&self, data: Vec<u8>, known: usize, claims: Vec<Claim>) -> Result {
         let mut all = ALL.lock();
         all.check_active(self.number)?;
         let one = all.transaction(self.number)?;
         if one.changes.len() != known {
-            return Err(status::CONFLICT);
+            return Err(Status::INFO_LENGTH_MISMATCH);
         }
         let size: usize = one.changes.iter().map(Vec::len).sum();
         if size + data.len() > MOST_CHANGES {
             return Err(Status::QUOTA_EXCEEDED);
         }
+        // Between two transactions, the first one that touches something keeps it.
+        let against = all.against(&claims, self.number);
+        if let Some(one) = against.iter().find(|one| !one.is_weak) {
+            return Err(match one.is_reserved {
+                true => Status::OBJECT_NAME_NOT_FOUND,
+                false => status::CONFLICT,
+            });
+        }
+        for one in against {
+            _ = all.roll_back(one.number);
+        }
+        let one = all.transaction(self.number)?;
+        one.claims.extend(claims);
         one.changes.push(data);
         one.level = one.level.min(security::level());
         Ok(())

@@ -7,10 +7,10 @@
 //! state of some socket changes.
 
 mod afd;
+mod cabled;
 mod counters;
 mod dhcp;
 mod discovery;
-mod e1000;
 pub mod firewall;
 mod fragments;
 mod long_dhcp;
@@ -24,11 +24,13 @@ mod tcp;
 pub mod tests;
 mod virtio;
 
-use crate::arch::lines;
+use crate::arch::lines::{self, Attend};
+use crate::arch::pci::Device;
 use crate::memory::OutOfMemory;
 use crate::port;
 use crate::process::{Process, UserThread};
 use crate::scheduler::{self, WaitFor, ticks};
+use crate::security::{self, Container};
 use crate::sync::Mutex;
 use crate::time;
 use crate::trace::system::{self, kind};
@@ -36,17 +38,18 @@ pub use afd::Afd;
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
+use cabled::Cabled;
 use comun::nt::{
-    ConnectionInformation, Endpoint, NetworkInformation, NetworkSettings, SocketInformation,
-    StaticRoute, Status, counter, network,
+    Category, ConnectionInformation, Endpoint, NetworkInformation, NetworkSettings,
+    SocketInformation, StaticRoute, Status, counter, network,
 };
 use comun::random;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
 use core::sync::atomic::{AtomicU64, Ordering};
 pub use counters::read as counters;
 use dhcp::Dhcp;
-use e1000::E1000;
 use firewall::{Asked, Firewall, Traffic};
 use fragments::{Added, Fragments};
 use long_dhcp::LongDhcp;
@@ -64,6 +67,8 @@ type Result<T = ()> = core::result::Result<T, Status>;
 
 /// Above the programs: if the card fills up, packets are lost.
 const PRIORITY: u8 = 16;
+/// What a card may take to agree with who is on the other end of its cable, in ticks.
+const NEGOTIATION: u64 = 6 * scheduler::TICKS_PER_SECOND;
 /// How long everything can go without being looked at, in ticks: what is counted in seconds does not
 /// need more.
 const REST: u64 = scheduler::TICKS_PER_SECOND / 10;
@@ -143,6 +148,8 @@ struct Entry {
     owner: u64,
     /// And its path, for the firewall.
     program: String,
+    /// What whoever has opened it was confined to.
+    container: Option<Arc<Container>>,
     asked: Asked,
     created: i64,
 }
@@ -154,6 +161,18 @@ fn clean(address: SocketAddr) -> SocketAddr {
 }
 
 impl Entry {
+    /// Inside this computer, confined programs only talk to those of their own package.
+    fn is_apart(&self, other: &Self) -> bool {
+        let [own, other] = [self, other].map(|one| one.container.as_ref());
+        own.map(|one| one.what().package()) != other.map(|one| one.what().package())
+    }
+
+    /// Whether what it is confined to lets another computer call it.
+    pub fn may_be_called(&self, from: IpAddr, in_private: bool) -> bool {
+        let container = self.container.as_ref();
+        container.is_none_or(|container| container.may_be_called(from, in_private))
+    }
+
     /// Can it talk to that address?
     fn admits(&self, address: IpAddr) -> bool {
         match self.family {
@@ -239,6 +258,8 @@ struct Incoming {
 
 struct Stack {
     link: Link,
+    /// With a wireless card and one with a cable, the one that is not used now.
+    spare: Option<Box<dyn Nic>>,
     firewall: Firewall,
     dhcp: Dhcp,
     long_dhcp: LongDhcp,
@@ -253,8 +274,14 @@ struct Stack {
     buffer: Vec<u8>,
     /// Nothing is done with the card until it is known what has been chosen for it.
     is_held: bool,
-    /// The interrupt line of the card, if it has one that can be used.
-    line: Option<u8>,
+    /// The interrupt line of the card of the kernel, if it has one that can be used, and who listens to
+    /// it.
+    line: Option<(u8, u64)>,
+    /// Whether the cable of that card led somewhere the last time that it was looked at.
+    had_cable: Option<bool>,
+    /// Until when a card that has just started may say that it has no cable and have one. Zero if
+    /// it is not waited for.
+    negotiates_until: u64,
     /// The addresses that were being used the last time they were looked at, and how many times
     /// they have changed.
     last: (Config, Vec<IpAddr>),
@@ -271,8 +298,9 @@ fn boxed<T: Nic + 'static>(nic: Option<T>) -> Option<Box<dyn Nic>> {
     nic.map(|nic| Box::new(nic) as Box<dyn Nic>)
 }
 
-fn find_card() -> core::result::Result<Option<Box<dyn Nic>>, OutOfMemory> {
-    if let Some(nic) = boxed(E1000::find()?) {
+/// Starting after that one, which is not wanted now.
+fn find_card(after: Option<u32>) -> core::result::Result<Option<Box<dyn Nic>>, OutOfMemory> {
+    if let Some(nic) = boxed(Cabled::find(after)?) {
         return Ok(Some(nic));
     }
     if let Some(nic) = boxed(VirtioNet::find()?) {
@@ -281,29 +309,112 @@ fn find_card() -> core::result::Result<Option<Box<dyn Nic>>, OutOfMemory> {
     Ok(boxed(Pcnet::find()?))
 }
 
+fn listen((device, attend): (Device, Attend)) -> Option<(u8, u64)> {
+    let attend = move || {
+        let is_own = attend();
+        if is_own {
+            look_now();
+        }
+        is_own
+    };
+    lines::listen_for_now(device, Box::new(attend))
+}
+
+/// Looks for a card again, if none with a cable is being used: one may have been enabled, or the one
+/// that there was may have been disabled.
+pub fn look_for_card() {
+    look_for_card_after(None);
+}
+
+fn look_for_card_after(after: Option<u32>) {
+    let has_cable = |stack: &Stack| {
+        let mut all = stack.link.nic.iter().chain(&stack.spare);
+        all.any(|nic| !nic.is_wireless())
+    };
+    if STACK.lock().as_ref().is_none_or(has_cable) {
+        return;
+    }
+    // Without memory for it, it is as if it were not there.
+    let Ok(Some(nic)) = find_card(after) else {
+        return;
+    };
+    let interrupts = nic.interrupts();
+    let mut stack = STACK.lock();
+    let Some(stack) = stack.as_mut() else { return };
+    // One of a driver may have arrived meanwhile.
+    if stack.add_card(nic) {
+        stack.line = interrupts.and_then(listen);
+        stack.had_cable = None;
+        stack.negotiates_until = ticks() + NEGOTIATION;
+        look_now();
+    }
+}
+
+/// Only one of the cards with a cable is used at a time. If nobody is on the other end of its cable, it is
+/// the turn of the next one, because it may be in another one.
+fn turn_cards() {
+    /// Those of 2.5 gigabits take up to five seconds to agree on the speed.
+    const PATIENCE: usize = 8;
+    let mut idle = 0;
+    loop {
+        scheduler::sleep_ms(1000);
+        let alone = STACK.lock().as_ref().and_then(Stack::card_without_cable);
+        idle = if alone.is_some() { idle + 1 } else { 0 };
+        let Some(device) = alone.filter(|_| idle >= PATIENCE) else {
+            continue;
+        };
+        idle = 0;
+        let _changing = CHANGING.lock();
+        if cabled::free(Some(device))
+            .iter()
+            .any(|one| one.number() != device)
+        {
+            leave_card(device);
+            look_for_card_after(Some(device));
+        }
+    }
+}
+
+/// Held while a card with a cable is being changed for another one.
+pub static CHANGING: Mutex<()> = Mutex::new(());
+
+/// Lets go of that device, if it is the card that the kernel uses.
+pub fn leave_card(device: u32) {
+    let gone = {
+        let mut stack = STACK.lock();
+        let Some(stack) = stack.as_mut() else { return };
+        let mut all = stack.link.nic.iter().chain(&stack.spare);
+        if !all.any(|nic| nic.device().is_some_and(|one| one.number() == device)) {
+            return;
+        }
+        let mut gone = stack.remove_card(Owner::Kernel);
+        if let Some(nic) = &mut gone {
+            nic.stop();
+        }
+        if let Some((_, listener)) = stack.line.take() {
+            lines::leave(listener);
+        }
+        gone
+    };
+    drop(gone);
+    notify();
+}
+
 /// Finds the card and starts the network. Returns its physical address, if any.
 pub fn init() -> core::result::Result<Option<Mac>, OutOfMemory> {
-    let nic = find_card()?;
+    let nic = find_card(None)?;
     let mac = nic.as_ref().map(|nic| nic.mac());
     let interrupts = nic.as_ref().and_then(|nic| nic.interrupts());
     let mut stack = Stack::new(nic);
     stack.firewall = firewall::restore();
-    stack.line = interrupts.and_then(|(device, attend)| {
-        let attend = move || {
-            let is_own = attend();
-            if is_own {
-                look_now();
-            }
-            is_own
-        };
-        lines::listen(device, Box::new(attend))
-    });
+    stack.line = interrupts.and_then(listen);
     *STACK.lock() = Some(stack);
     scheduler::spawn("red", PRIORITY, || {
         loop {
             let seen = NOTICES.load(Ordering::Relaxed);
             let next = match &mut *STACK.lock() {
                 Some(stack) => {
+                    stack.look_at_cable();
                     stack.poll();
                     stack.next_look()
                 }
@@ -315,6 +426,9 @@ pub fn init() -> core::result::Result<Option<Mac>, OutOfMemory> {
             });
         }
     })?;
+    if cabled::free(None).len() > 1 {
+        scheduler::spawn("tarjetas de red", PRIORITY, turn_cards)?;
+    }
     Ok(mac)
 }
 
@@ -322,7 +436,7 @@ pub fn init() -> core::result::Result<Option<Mac>, OutOfMemory> {
 static NOTICES: AtomicU64 = AtomicU64::new(0);
 
 /// Wakes the thread of the network. Interrupts also call it.
-fn look_now() {
+pub fn look_now() {
     NOTICES.fetch_add(1, Ordering::Relaxed);
     scheduler::wake(NOTICES.as_ptr() as usize);
 }
@@ -340,6 +454,7 @@ impl Stack {
     fn new(nic: Option<Box<dyn Nic>>) -> Self {
         Self {
             link: Link::new(nic),
+            spare: None,
             firewall: Firewall::off(),
             dhcp: Dhcp::new(random::next() as u32),
             long_dhcp: LongDhcp::new(),
@@ -352,6 +467,8 @@ impl Stack {
             buffer: Vec::new(),
             is_held: false,
             line: None,
+            had_cable: None,
+            negotiates_until: ticks() + NEGOTIATION,
             last: (Config::NONE, Vec::new()),
             changes: 0,
         }
@@ -377,6 +494,33 @@ impl Stack {
         discovery::choose(&mut self.link);
         self.look_at_addresses();
         self.settle(true);
+    }
+
+    /// If the card is in another kind of network, what the firewall does not allow there is over. Says
+    /// whether it is so.
+    fn look_at_place(&mut self) -> bool {
+        let is_other = self.link.look_at_place();
+        if is_other {
+            self.cut_forbidden();
+        }
+        is_other
+    }
+
+    /// Someone says of which kind the network with that router is.
+    fn recognize(&mut self, category: &Category) -> Result {
+        self.look_at_place();
+        let place = &mut self.link.place;
+        if category.router != place.router {
+            return Err(Status::NETWORK_UNREACHABLE);
+        }
+        let is_private = category.is_private != 0;
+        let is_other = is_private != place.is_private;
+        (place.is_recognized, place.is_private) = (true, is_private);
+        if is_other {
+            self.cut_forbidden();
+            self.settle(true);
+        }
+        Ok(())
     }
 
     /// If the addresses are no longer the same, the connections of those that are gone are over.
@@ -406,10 +550,12 @@ impl Stack {
     fn next_look(&mut self) -> u64 {
         let now = ticks();
         let is_waited_for = match &mut self.link.nic {
+            // Its driver calls.
+            Some(nic) if nic.is_of_driver() => nic.rearm(),
             // An interrupt may be lost, but not for long.
             Some(nic) => self
                 .line
-                .is_some_and(|line| nic.rearm() && lines::works(line)),
+                .is_some_and(|(line, _)| nic.rearm() && lines::works(line)),
             None => true,
         };
         // Those that wait for an address.
@@ -484,6 +630,7 @@ impl Stack {
             self.long_dhcp.tick(&mut self.link);
         }
         news |= self.look_at_addresses();
+        news |= !is_closed && self.look_at_place();
         for (&id, entry) in &mut self.sockets {
             entry.start(&mut self.link);
             let owner = entry.owner;
@@ -806,6 +953,11 @@ impl Stack {
         }
         let from = SocketAddr::new(packet.from, from);
         let local = SocketAddr::new(packet.to, to);
+        let sender = self.sockets.values().find(|entry| {
+            let is_udp =
+                matches!(&entry.kind, Kind::Udp { class, .. } if *class == Class::Datagrams);
+            !is_foreign && is_udp && entry.port == from.port() && entry.attends(from.ip())
+        });
         let mut listeners = Vec::new();
         for (&id, entry) in &self.sockets {
             // Broadcasts do not reach those who only listen inside here, nor does group traffic
@@ -825,6 +977,10 @@ impl Stack {
                 && *class == Class::Datagrams
                 && peer.is_none_or(|peer| peer == from)
             {
+                // As in Windows, whoever sends it does not get to know.
+                if sender.is_some_and(|sender| sender.is_apart(entry)) {
+                    return counters::add(packet.to, counter::DATAGRAMS);
+                }
                 listeners.push(id);
             }
         }
@@ -863,7 +1019,20 @@ impl Stack {
         }
         match self.listener(local).filter(|_| segment.is_request()) {
             Some(listener) => {
+                let caller = self
+                    .sockets
+                    .values()
+                    .find(|entry| matches!(&entry.kind, Kind::Tcp(tcp) if tcp.is(peer, local)));
+                // As in Windows, nobody answers, and the one that calls gets tired.
+                if !is_foreign
+                    && caller.is_some_and(|caller| caller.is_apart(&self.sockets[&listener]))
+                {
+                    return;
+                }
                 if is_foreign {
+                    if !self.sockets[&listener].may_be_called(peer.ip(), self.link.is_private()) {
+                        return;
+                    }
                     let program = self.entry(listener).0.program.clone();
                     let traffic = Traffic {
                         is_outbound: false,
@@ -941,6 +1110,7 @@ impl Stack {
             is_accepted: false,
             owner,
             program: String::new(),
+            container: None,
             asked: Asked::default(),
             created: time::now(),
         };
@@ -1007,6 +1177,18 @@ pub struct Received {
 
 /// What is done with the sockets, without waiting: nothing if it is not possible yet.
 impl Stack {
+    /// Whether what it is confined to lets it. Inside this computer, it is when it arrives that it is
+    /// looked at who it is for.
+    fn may_reach(&self, id: u64, to: SocketAddr) -> bool {
+        let container = self
+            .sockets
+            .get(&id)
+            .and_then(|entry| entry.container.as_ref());
+        let in_private = self.link.is_private();
+        self.link.is_here(to.ip())
+            || container.is_none_or(|container| container.may_reach(to.ip(), in_private))
+    }
+
     fn connect(&mut self, id: u64, to: SocketAddr) -> Result<Option<()>> {
         let is_broadcast = matches!(to.ip(), IpAddr::V4(ip) if ip.is_broadcast());
         let is_nobody = to.ip().is_unspecified();
@@ -1024,6 +1206,9 @@ impl Stack {
         }
         if !self.entry(id).0.admits(to.ip()) {
             return Err(Status::NETWORK_UNREACHABLE);
+        }
+        if matches!(self.entry(id).0.kind, Kind::Idle) && !self.may_reach(id, to) {
+            return Err(Status::ACCESS_DENIED);
         }
         let is_reachable = self.link.reaches(to.ip())?;
         self.assign_port(id)?;
@@ -1080,6 +1265,13 @@ impl Stack {
                 return Err(Status::INVALID_BUFFER_SIZE);
             }
             let port = self.assign_port(id)?;
+            if !self.may_reach(id, to) {
+                // As in Windows, a confined program does not get to know that it is lost.
+                return match class {
+                    Class::Datagrams => Ok(Some(data.len())),
+                    _ => Err(Status::ACCESS_DENIED),
+                };
+            }
             self.check_outbound(id, to)?;
             if class == Class::Datagrams {
                 self.note_asked(id, to);
@@ -1261,12 +1453,13 @@ impl Stack {
         let long = self.link.discovery.information();
         // There are networks on which only IPv6 addresses are handed out.
         let has_address = config.is_ready() || long.addresses[0].length != 0;
-        // While it is off, or out of every network, there is nothing to wait for.
-        let is_idle = self.link.is_off() || !nic.is_up();
+        let is_idle = self.is_idle(&**nic);
         let is_ready = (has_address || is_idle) && !self.is_held;
         let states = [
             (network::IS_WIRELESS, nic.is_wireless()),
             (network::IS_DOWN, !nic.is_up()),
+            (network::IS_PRIVATE, self.link.place.is_private),
+            (network::IS_RECOGNIZED, self.link.place.is_recognized),
         ];
         let states = states.into_iter().filter(|(_, is_so)| *is_so);
         let [dns, other_dns] = config.dns.map(|one| one.octets());
@@ -1282,6 +1475,8 @@ impl Stack {
             other_dns,
             changes: self.changes,
             leases: self.dhcp.leases,
+            router: self.link.place.router,
+            reserved: 0,
             settings: self.link.settings,
             neighbors: self.link.known_neighbors(),
             routes: self.link.known_routes(),
@@ -1291,13 +1486,19 @@ impl Stack {
 }
 
 impl Stack {
+    /// While it is off, or out of every network, there is nothing to wait for.
+    fn is_idle(&self, nic: &dyn Nic) -> bool {
+        let may_have_cable = self.negotiates_until != 0 && Owner::Kernel.has(nic);
+        self.link.is_off() || !nic.is_up() && !may_have_cable
+    }
+
     /// Whether nothing is left to find out about the network. What it keeps in memory has then
     /// stopped growing, if no program uses it.
     fn is_configured(&self) -> bool {
         let Some(nic) = &self.link.nic else {
             return true;
         };
-        let is_idle = self.link.is_off() || !nic.is_up();
+        let is_idle = self.is_idle(&**nic);
         let is_asking = self.link.wants_dhcp() && self.dhcp.is_asking()
             || self.link.discovery.is_asking()
             || self.long_dhcp.is_asking();
@@ -1325,46 +1526,152 @@ pub fn wait_until_configured(until: u64) -> bool {
     }
 }
 
-/// Another card has been found. False if there was already one, which is the one that is used.
+/// Another card has been found. False if it is not wanted, because there was already one.
 pub fn attach(nic: Box<dyn Nic>) -> bool {
     let mut stack = STACK.lock();
-    let link = stack.as_mut().map(|stack| &mut stack.link);
-    let Some(link) = link.filter(|link| link.nic.is_none()) else {
-        return false;
-    };
-    link.nic = Some(nic);
-    true
+    stack.as_mut().is_some_and(|stack| stack.add_card(nic))
 }
 
-/// The wireless card has come into a network, or has left it: everything is found out again.
-pub fn link_changed(is_up: bool) {
-    let mut stack = STACK.lock();
-    let is_wireless = |stack: &&mut Stack| {
-        let nic = stack.link.nic.as_ref();
-        nic.is_some_and(|nic| nic.is_wireless())
-    };
-    let Some(stack) = stack.as_mut().filter(is_wireless) else {
-        return;
-    };
-    stack.link.forget_neighbors();
-    stack.link.discovery = discovery::Discovery::new();
-    stack.long_dhcp = LongDhcp::new();
-    stack.dhcp.restart(&mut stack.link);
-    if is_up {
-        discovery::choose(&mut stack.link);
+/// Who attends to a card.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Owner {
+    Wireless,
+    Driver,
+    /// One with a cable that windrost drives itself.
+    Kernel,
+}
+
+impl Owner {
+    fn has(self, nic: &dyn Nic) -> bool {
+        match self {
+            Self::Wireless => nic.is_wireless(),
+            Self::Driver => nic.is_of_driver(),
+            Self::Kernel => nic.device().is_some(),
+        }
     }
-    stack.look_at_addresses();
-    stack.settle(true);
 }
 
-/// The wireless card is no longer there.
-pub fn detach() {
-    link_changed(false);
-    let mut stack = STACK.lock();
-    if let Some(stack) = &mut *stack
-        && stack.link.nic.take_if(|nic| nic.is_wireless()).is_some()
-    {
-        stack.settle(true);
+impl Stack {
+    /// There can be a wireless one and another one with a cable.
+    fn add_card(&mut self, nic: Box<dyn Nic>) -> bool {
+        let Some(now) = &self.link.nic else {
+            self.link.nic = Some(nic);
+            return true;
+        };
+        if now.is_wireless() == nic.is_wireless() || self.spare.is_some() {
+            return false;
+        }
+        self.spare = Some(nic);
+        self.choose_card();
+        true
+    }
+
+    /// The cable goes first, if there is one. True if the card is now another one.
+    fn choose_card(&mut self) -> bool {
+        let Some(other) = &self.spare else {
+            return false;
+        };
+        let changes = self.link.nic.as_ref().is_none_or(|now| {
+            let cable = if now.is_wireless() { other } else { now };
+            cable.is_up() == now.is_wireless()
+        });
+        if changes {
+            core::mem::swap(&mut self.link.nic, &mut self.spare);
+        }
+        changes
+    }
+
+    /// The card with a cable that the kernel drives, whether or not it is the one that is used.
+    fn own_card(&self) -> Option<&dyn Nic> {
+        let mut all = self.link.nic.iter().chain(&self.spare);
+        let own = all.find(|nic| Owner::Kernel.has(&***nic));
+        own.map(|nic| &**nic)
+    }
+
+    fn card_without_cable(&self) -> Option<u32> {
+        let card = self.own_card().filter(|nic| !nic.is_up())?;
+        card.device().map(|device| device.number())
+    }
+
+    /// Notices when the cable is plugged in or out.
+    fn look_at_cable(&mut self) {
+        let has_cable = self.own_card().map(|nic| nic.is_up());
+        if self.negotiates_until != 0
+            && (has_cable != Some(false) || ticks() >= self.negotiates_until)
+        {
+            self.negotiates_until = 0;
+            // Whoever waits for the network no longer has to, if there is no cable.
+            notify();
+        }
+        if has_cable != self.had_cable {
+            self.had_cable = has_cable;
+            if let Some(is_up) = has_cable {
+                self.link_changed(Owner::Kernel, is_up);
+            }
+        }
+    }
+
+    /// Everything is found out again.
+    fn start_again(&mut self, is_up: bool) {
+        self.link.forget_neighbors();
+        self.link.discovery = discovery::Discovery::new();
+        self.long_dhcp = LongDhcp::new();
+        self.dhcp.restart(&mut self.link);
+        if is_up {
+            discovery::choose(&mut self.link);
+        }
+        self.look_at_addresses();
+        // It may have the same router and not be the same one.
+        self.link.place = packet::Place::NONE;
+        self.cut_forbidden();
+        self.settle(true);
+    }
+
+    fn link_changed(&mut self, owner: Owner, is_up: bool) {
+        let is_another = self.choose_card();
+        let Some(nic) = &self.link.nic else {
+            return;
+        };
+        if is_another {
+            let is_up = nic.is_up();
+            self.start_again(is_up);
+        } else if owner.has(&**nic) {
+            self.start_again(is_up);
+        }
+    }
+
+    fn remove_card(&mut self, owner: Owner) -> Option<Box<dyn Nic>> {
+        let gone = self.spare.take_if(|nic| owner.has(&**nic));
+        if gone.is_some() {
+            return gone;
+        }
+        self.link_changed(owner, false);
+        let gone = self.spare.take_if(|nic| owner.has(&**nic));
+        if gone.is_some() {
+            return gone;
+        }
+        let gone = self.link.nic.take_if(|nic| owner.has(&**nic))?;
+        if self.choose_card() {
+            let is_up = self.link.nic.as_ref().is_some_and(|nic| nic.is_up());
+            self.start_again(is_up);
+        } else {
+            self.settle(true);
+        }
+        Some(gone)
+    }
+}
+
+/// The card has come into a network, or has left it.
+pub fn link_changed(owner: Owner, is_up: bool) {
+    if let Some(stack) = &mut *STACK.lock() {
+        stack.link_changed(owner, is_up);
+    }
+}
+
+/// The card is no longer there.
+pub fn detach(owner: Owner) {
+    if let Some(stack) = &mut *STACK.lock() {
+        stack.remove_card(owner);
     }
 }
 
@@ -1401,6 +1708,19 @@ pub fn choose(settings: NetworkSettings) -> Result {
     let stack = stack.as_mut().ok_or(Status::NETWORK_UNREACHABLE)?;
     stack.choose(settings);
     Ok(())
+}
+
+/// Says of which kind the network is.
+pub fn recognize(category: &Category) -> Result {
+    let mut stack = STACK.lock();
+    let stack = stack.as_mut().ok_or(Status::NETWORK_UNREACHABLE)?;
+    stack.recognize(category)
+}
+
+/// Whether this computer is in a private network, and not in a public one.
+pub fn is_private() -> bool {
+    let stack = STACK.lock();
+    stack.as_ref().is_some_and(|stack| stack.link.is_private())
 }
 
 /// Adds, removes or changes a route: the operation is one of `network`.
@@ -1516,7 +1836,9 @@ impl Socket {
         let mut stack = STACK.lock();
         let stack = stack.as_mut().ok_or(Status::NETWORK_UNREACHABLE)?;
         let id = stack.add(kind, family, owner.id);
-        stack.entry(id).0.program = owner.path.clone();
+        let entry = stack.entry(id).0;
+        entry.program = owner.path.clone();
+        entry.container = security::container();
         Ok(Self::with(id))
     }
 
@@ -1525,6 +1847,13 @@ impl Socket {
             id,
             link: port::Link::new(),
         }
+    }
+
+    /// Whether whoever opened it was confined.
+    pub fn is_confined(&self) -> bool {
+        let mut stack = STACK.lock();
+        let stack = stack.as_mut();
+        stack.is_some_and(|stack| stack.entry(self.id).0.container.is_some())
     }
 
     /// Chooses its own address and port; with zero, any port.
@@ -1594,7 +1923,9 @@ impl Socket {
             };
             let family = stack.entry(self.id).0.family;
             let id = stack.add(Kind::Idle, family, owner);
-            stack.entry(id).0.program = thread.process.path.clone();
+            let container = stack.entry(self.id).0.container.clone();
+            let entry = stack.entry(id).0;
+            (entry.program, entry.container) = (thread.process.path.clone(), container);
             let peer = stack.give(at, id);
             Ok(Some((Self::with(id), peer)))
         })

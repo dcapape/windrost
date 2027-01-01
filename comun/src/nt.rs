@@ -200,6 +200,7 @@ pub struct Status(pub u32);
 
 impl Status {
     pub const SUCCESS: Self = Self(0);
+    pub const SOME_NOT_MAPPED: Self = Self(0x107);
     /// A wait has ended to serve pending calls of the thread.
     pub const USER_APC: Self = Self(0xC0);
     pub const TIMEOUT: Self = Self(0x102);
@@ -315,7 +316,10 @@ impl Status {
     pub const REPARSE_DATA_INVALID: Self = Self(0xC000_0278);
     pub const REPARSE_POINT_NOT_RESOLVED: Self = Self(0xC000_0280);
     pub const FILE_CORRUPT: Self = Self(0xC000_0102);
+    pub const DEVICE_BUSY: Self = Self(0x8000_0011);
     pub const NO_SUCH_DEVICE: Self = Self(0xC000_000E);
+    pub const DEVICE_NOT_CONNECTED: Self = Self(0xC000_009D);
+    pub const DEVICE_DATA_ERROR: Self = Self(0xC000_009C);
     pub const TOO_MANY_LINKS: Self = Self(0xC000_0265);
     pub const NOT_SAME_DEVICE: Self = Self(0xC000_00D4);
     pub const FILE_LOCK_CONFLICT: Self = Self(0xC000_0054);
@@ -1154,6 +1158,8 @@ pub mod network {
     pub const REMOVE_ROUTE: u32 = 5;
     /// Changes the metric.
     pub const CHANGE_ROUTE: u32 = 6;
+    /// Of which kind the network is. A `Category` goes with it.
+    pub const SET_CATEGORY: u32 = 7;
 
     pub const TCP: u32 = 1;
     pub const UDP: u32 = 2;
@@ -1208,6 +1214,10 @@ pub mod network {
     pub const IS_WIRELESS: u16 = 1;
     /// It is in no network.
     pub const IS_DOWN: u16 = 2;
+    /// The network is one of those that are trusted. Until someone says it, it is a public one.
+    pub const IS_PRIVATE: u16 = 4;
+    /// Someone has said of which kind it is.
+    pub const IS_RECOGNIZED: u16 = 8;
 
     /// Read option: leaves the data where it is.
     pub const PEEK: u32 = 1;
@@ -1369,7 +1379,7 @@ pub struct NetworkInformation {
     pub gateway: [u8; 4],
     pub dns: [u8; 4],
     pub mac: [u8; 6],
-    /// `network::IS_WIRELESS` and `network::IS_DOWN`.
+    /// Those of `network` that start with `IS_`.
     pub flags: u16,
     pub traffic: Traffic,
     pub long: LongInformation,
@@ -1379,9 +1389,21 @@ pub struct NetworkInformation {
     pub changes: u32,
     /// How many times the DHCP server has given or extended the address.
     pub leases: u32,
+    /// The physical address of the router, which tells one network from another. Zeros until it
+    /// answers, or if there is none.
+    pub router: [u8; 6],
+    pub reserved: u16,
     pub settings: NetworkSettings,
     pub neighbors: [Neighbor; NEIGHBORS],
     pub routes: [StaticRoute; ROUTES],
+}
+
+/// Of which kind the network with that router is. If it is no longer there, nothing is changed.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Category {
+    pub router: [u8; 6],
+    pub is_private: u16,
 }
 
 /// What someone has chosen for the card. What is left at zero is asked of the network.
@@ -2076,9 +2098,11 @@ pub mod system {
     pub const TIME_ADJUSTMENT: u32 = 28;
     /// The path of a process's program, given its identifier: `ProcessImageName`.
     pub const PROCESS_IMAGE_NAME: u32 = 88;
-    // Specific to windrost: how much the disk has worked and who owns each connection.
+    // Specific to windrost: how much the disk has worked, who owns each connection and the devices
+    // (`comun::device`).
     pub const DISK: u32 = 1000;
     pub const CONNECTIONS: u32 = 1001;
+    pub const DEVICES: u32 = 1002;
 }
 
 /// The name Windows gives to the `C:` volume in kernel paths.

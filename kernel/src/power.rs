@@ -6,11 +6,13 @@
 
 use crate::arch::cpu;
 use crate::arch::port::{inb, inw, outb, outw};
+use crate::inventory;
 use crate::memory::phys_to_virt;
 use crate::scheduler::WaitFor;
 use crate::{fs, kept, limine, println, process, scheduler, window};
 use alloc::format;
 use alloc::string::String;
+use comun::device::kind;
 use comun::nt::{Status, power};
 use core::arch::asm;
 use core::slice;
@@ -138,6 +140,9 @@ pub fn init() -> Result<(), crate::memory::OutOfMemory> {
 fn serve() {
     const LOOK_EVERY_MS: u64 = 100;
     let mut button = Button::find();
+    if button.is_some() {
+        inventory::add(kind::POWER_BUTTON, "acpi");
+    }
     let mut next = || {
         let order = match ORDER.swap(NOTHING, SeqCst) {
             NOTHING => button.as_mut()?.order()?,

@@ -1,5 +1,6 @@
 //! The events of the kernel ("NT Kernel Logger"): their classes, and what each one has inside. They
-//! are the MOF classes that Microsoft documents, in their last version.
+//! are the MOF classes that Microsoft documents, and the versions that Windows 11 uses now, as it
+//! declares them itself (`root\wmi`). An event may have something more behind.
 
 use crate::trace::Guid;
 
@@ -208,7 +209,7 @@ pub fn find(
     })
 }
 
-pub static CLASSES: [Class; 15] = [
+pub static CLASSES: [Class; 20] = [
     Class {
         name: "EventTraceEvent",
         guid: class::EVENT_TRACE,
@@ -237,6 +238,34 @@ pub static CLASSES: [Class; 15] = [
                 field("StartTime", input::UINT64, output::NONE, 1),
                 field("ReservedFlags", input::UINT32, output::NONE, 1),
                 field("BuffersLost", input::UINT32, output::NONE, 1),
+            ],
+        }],
+    },
+    Class {
+        name: "Process",
+        guid: class::PROCESS,
+        version: 4,
+        groups: &[Group {
+            events: &[
+                (1, "Start"),
+                (2, "End"),
+                (3, "DCStart"),
+                (4, "DCEnd"),
+                (39, "Defunct"),
+            ],
+            fields: &[
+                field("UniqueProcessKey", input::POINTER, output::NONE, 1),
+                field("ProcessId", input::UINT32, output::HEX32, 1),
+                field("ParentId", input::UINT32, output::HEX32, 1),
+                field("SessionId", input::UINT32, output::NONE, 1),
+                field("ExitStatus", input::INT32, output::NONE, 1),
+                field("DirectoryTableBase", input::POINTER, output::NONE, 1),
+                field("Flags", input::UINT32, output::NONE, 1),
+                field("UserSID", input::WBEM_SID, output::STRING, 1),
+                field("ImageFileName", input::ANSI_STRING, output::NONE, 1),
+                field("CommandLine", input::UNICODE_STRING, output::NONE, 1),
+                field("PackageFullName", input::UNICODE_STRING, output::NONE, 1),
+                field("ApplicationId", input::UNICODE_STRING, output::NONE, 1),
             ],
         }],
     },
@@ -286,6 +315,8 @@ pub static CLASSES: [Class; 15] = [
                 field("PagePriority", input::UINT8, output::NONE, 1),
                 field("IoPriority", input::UINT8, output::NONE, 1),
                 field("ThreadFlags", input::UINT8, output::NONE, 1),
+                // Windows declares it in the fourth one, but it is already in this one.
+                field("ThreadName", input::UNICODE_STRING, output::NONE, 1),
             ],
         }],
     },
@@ -326,6 +357,30 @@ pub static CLASSES: [Class; 15] = [
     Class {
         name: "Image",
         guid: class::IMAGE,
+        version: 3,
+        groups: &[Group {
+            events: &[(10, "Load"), (2, "Unload"), (3, "DCStart"), (4, "DCEnd")],
+            fields: &[
+                field("ImageBase", input::POINTER, output::NONE, 1),
+                field("ImageSize", input::POINTER, output::NONE, 1),
+                field("ProcessId", input::UINT32, output::NONE, 1),
+                field("ImageChecksum", input::UINT32, output::NONE, 1),
+                field("TimeDateStamp", input::UINT32, output::NONE, 1),
+                field("SignatureLevel", input::UINT8, output::NONE, 1),
+                field("SignatureType", input::UINT8, output::NONE, 1),
+                field("Reserved0", input::UINT16, output::NONE, 1),
+                field("DefaultBase", input::POINTER, output::NONE, 1),
+                field("Reserved1", input::UINT32, output::NONE, 1),
+                field("Reserved2", input::UINT32, output::NONE, 1),
+                field("Reserved3", input::UINT32, output::NONE, 1),
+                field("Reserved4", input::UINT32, output::NONE, 1),
+                field("FileName", input::UNICODE_STRING, output::NONE, 1),
+            ],
+        }],
+    },
+    Class {
+        name: "Image",
+        guid: class::IMAGE,
         version: 2,
         groups: &[Group {
             events: &[(10, "Load"), (2, "Unload"), (3, "DCStart"), (4, "DCEnd")],
@@ -344,6 +399,44 @@ pub static CLASSES: [Class; 15] = [
                 field("FileName", input::UNICODE_STRING, output::NONE, 1),
             ],
         }],
+    },
+    Class {
+        name: "DiskIo",
+        guid: class::DISK_IO,
+        version: 3,
+        groups: &[
+            Group {
+                events: &[(10, "Read"), (11, "Write")],
+                fields: &[
+                    field("DiskNumber", input::UINT32, output::NONE, 1),
+                    field("IrpFlags", input::UINT32, output::HEX32, 1),
+                    field("TransferSize", input::UINT32, output::NONE, 1),
+                    field("Reserved", input::UINT32, output::NONE, 1),
+                    field("ByteOffset", input::INT64, output::NONE, 1),
+                    field("FileObject", input::POINTER, output::NONE, 1),
+                    field("Irp", input::POINTER, output::NONE, 1),
+                    field("HighResResponseTime", input::UINT64, output::NONE, 1),
+                    field("IssuingThreadId", input::UINT32, output::NONE, 1),
+                ],
+            },
+            Group {
+                events: &[(12, "ReadInit"), (13, "WriteInit"), (15, "FlushInit")],
+                fields: &[
+                    field("Irp", input::POINTER, output::NONE, 1),
+                    field("IssuingThreadId", input::UINT32, output::NONE, 1),
+                ],
+            },
+            Group {
+                events: &[(14, "FlushBuffers")],
+                fields: &[
+                    field("DiskNumber", input::UINT32, output::NONE, 1),
+                    field("IrpFlags", input::UINT32, output::HEX32, 1),
+                    field("HighResResponseTime", input::UINT64, output::NONE, 1),
+                    field("Irp", input::POINTER, output::NONE, 1),
+                    field("IssuingThreadId", input::UINT32, output::NONE, 1),
+                ],
+            },
+        ],
     },
     Class {
         name: "DiskIo",
@@ -379,6 +472,84 @@ pub static CLASSES: [Class; 15] = [
                     field("HighResResponseTime", input::UINT64, output::NONE, 1),
                     field("Irp", input::POINTER, output::NONE, 1),
                     field("IssuingThreadId", input::UINT32, output::NONE, 1),
+                ],
+            },
+        ],
+    },
+    Class {
+        name: "FileIo",
+        guid: class::FILE_IO,
+        version: 3,
+        groups: &[
+            Group {
+                events: &[(64, "Create")],
+                fields: &[
+                    field("IrpPtr", input::POINTER, output::NONE, 1),
+                    field("FileObject", input::POINTER, output::NONE, 1),
+                    field("TTID", input::UINT32, output::NONE, 1),
+                    field("CreateOptions", input::UINT32, output::NONE, 1),
+                    field("FileAttributes", input::UINT32, output::NONE, 1),
+                    field("ShareAccess", input::UINT32, output::NONE, 1),
+                    field("OpenPath", input::UNICODE_STRING, output::NONE, 1),
+                ],
+            },
+            Group {
+                events: &[(67, "Read"), (68, "Write")],
+                fields: &[
+                    field("Offset", input::UINT64, output::NONE, 1),
+                    field("IrpPtr", input::POINTER, output::NONE, 1),
+                    field("FileObject", input::POINTER, output::NONE, 1),
+                    field("FileKey", input::POINTER, output::NONE, 1),
+                    field("TTID", input::UINT32, output::NONE, 1),
+                    field("IoSize", input::UINT32, output::NONE, 1),
+                    field("IoFlags", input::UINT32, output::NONE, 1),
+                ],
+            },
+            Group {
+                events: &[(65, "Cleanup"), (66, "Close"), (73, "Flush")],
+                fields: &[
+                    field("IrpPtr", input::POINTER, output::NONE, 1),
+                    field("FileObject", input::POINTER, output::NONE, 1),
+                    field("FileKey", input::POINTER, output::NONE, 1),
+                    field("TTID", input::UINT32, output::NONE, 1),
+                ],
+            },
+            Group {
+                events: &[
+                    (69, "SetInfo"),
+                    (70, "Delete"),
+                    (71, "Rename"),
+                    (74, "QueryInfo"),
+                    (75, "FSControl"),
+                ],
+                fields: &[
+                    field("IrpPtr", input::POINTER, output::NONE, 1),
+                    field("FileObject", input::POINTER, output::NONE, 1),
+                    field("FileKey", input::POINTER, output::NONE, 1),
+                    field("ExtraInfo", input::POINTER, output::NONE, 1),
+                    field("TTID", input::UINT32, output::NONE, 1),
+                    field("InfoClass", input::UINT32, output::NONE, 1),
+                ],
+            },
+            Group {
+                events: &[(72, "DirEnum"), (77, "DirNotify")],
+                fields: &[
+                    field("IrpPtr", input::POINTER, output::NONE, 1),
+                    field("FileObject", input::POINTER, output::NONE, 1),
+                    field("FileKey", input::POINTER, output::NONE, 1),
+                    field("TTID", input::UINT32, output::NONE, 1),
+                    field("Length", input::UINT32, output::NONE, 1),
+                    field("InfoClass", input::UINT32, output::NONE, 1),
+                    field("FileIndex", input::UINT32, output::NONE, 1),
+                    field("FileName", input::UNICODE_STRING, output::NONE, 1),
+                ],
+            },
+            Group {
+                events: &[(76, "OperationEnd")],
+                fields: &[
+                    field("IrpPtr", input::POINTER, output::NONE, 1),
+                    field("ExtraInfo", input::POINTER, output::NONE, 1),
+                    field("NtStatus", input::UINT32, output::NONE, 1),
                 ],
             },
         ],
@@ -544,7 +715,7 @@ pub static CLASSES: [Class; 15] = [
                     field("dport", input::UINT16, output::PORT, 1),
                     field("sport", input::UINT16, output::PORT, 1),
                     field("seqnum", input::UINT32, output::NONE, 1),
-                    field("connid", input::POINTER, output::NONE, 1),
+                    field("connid", input::UINT32, output::NONE, 1),
                 ],
             },
             Group {
@@ -564,7 +735,7 @@ pub static CLASSES: [Class; 15] = [
                     field("rcvwinscale", input::INT16, output::NONE, 1),
                     field("sndwinscale", input::INT16, output::NONE, 1),
                     field("seqnum", input::UINT32, output::NONE, 1),
-                    field("connid", input::POINTER, output::NONE, 1),
+                    field("connid", input::UINT32, output::NONE, 1),
                 ],
             },
             Group {
@@ -579,7 +750,7 @@ pub static CLASSES: [Class; 15] = [
                     field("startime", input::UINT32, output::NONE, 1),
                     field("endtime", input::UINT32, output::NONE, 1),
                     field("seqnum", input::UINT32, output::NONE, 1),
-                    field("connid", input::POINTER, output::NONE, 1),
+                    field("connid", input::UINT32, output::NONE, 1),
                 ],
             },
             Group {
@@ -598,7 +769,7 @@ pub static CLASSES: [Class; 15] = [
                     field("dport", input::UINT16, output::PORT, 1),
                     field("sport", input::UINT16, output::PORT, 1),
                     field("seqnum", input::UINT32, output::NONE, 1),
-                    field("connid", input::POINTER, output::NONE, 1),
+                    field("connid", input::UINT32, output::NONE, 1),
                 ],
             },
             Group {
@@ -618,7 +789,7 @@ pub static CLASSES: [Class; 15] = [
                     field("rcvwinscale", input::INT16, output::NONE, 1),
                     field("sndwinscale", input::INT16, output::NONE, 1),
                     field("seqnum", input::UINT32, output::NONE, 1),
-                    field("connid", input::POINTER, output::NONE, 1),
+                    field("connid", input::UINT32, output::NONE, 1),
                 ],
             },
             Group {
@@ -633,7 +804,7 @@ pub static CLASSES: [Class; 15] = [
                     field("startime", input::UINT32, output::NONE, 1),
                     field("endtime", input::UINT32, output::NONE, 1),
                     field("seqnum", input::UINT32, output::NONE, 1),
-                    field("connid", input::POINTER, output::NONE, 1),
+                    field("connid", input::UINT32, output::NONE, 1),
                 ],
             },
             Group {
@@ -660,7 +831,7 @@ pub static CLASSES: [Class; 15] = [
                     field("dport", input::UINT16, output::PORT, 1),
                     field("sport", input::UINT16, output::PORT, 1),
                     field("seqnum", input::UINT32, output::NONE, 1),
-                    field("connid", input::POINTER, output::NONE, 1),
+                    field("connid", input::UINT32, output::NONE, 1),
                 ],
             },
             Group {
@@ -673,7 +844,7 @@ pub static CLASSES: [Class; 15] = [
                     field("dport", input::UINT16, output::PORT, 1),
                     field("sport", input::UINT16, output::PORT, 1),
                     field("seqnum", input::UINT32, output::NONE, 1),
-                    field("connid", input::POINTER, output::NONE, 1),
+                    field("connid", input::UINT32, output::NONE, 1),
                 ],
             },
             Group {
@@ -756,6 +927,31 @@ pub static CLASSES: [Class; 15] = [
                 field("Index", input::UINT32, output::NONE, 1),
                 field("KeyHandle", input::POINTER, output::NONE, 1),
                 field("KeyName", input::UNICODE_STRING, output::NONE, 1),
+            ],
+        }],
+    },
+    Class {
+        name: "SystemConfig",
+        guid: class::CONFIG,
+        version: 3,
+        groups: &[Group {
+            events: &[(10, "CPU")],
+            fields: &[
+                field("MHz", input::UINT32, output::NONE, 1),
+                field("NumberOfProcessors", input::UINT32, output::NONE, 1),
+                field("MemSize", input::UINT32, output::NONE, 1),
+                field("PageSize", input::UINT32, output::NONE, 1),
+                field("AllocationGranularity", input::UINT32, output::NONE, 1),
+                field("ComputerName", input::UNICODE_CHAR, output::STRING, 256),
+                field("DomainName", input::UNICODE_CHAR, output::STRING, 134),
+                field("HyperThreadingFlag", input::POINTER, output::NONE, 1),
+                field("HighestUserAddress", input::POINTER, output::NONE, 1),
+                field("ProcessorArchitecture", input::UINT16, output::NONE, 1),
+                field("ProcessorLevel", input::UINT16, output::NONE, 1),
+                field("ProcessorRevision", input::UINT16, output::NONE, 1),
+                field("PaeEnabled", input::UINT8, output::NONE, 1),
+                field("NxEnabled", input::UINT8, output::NONE, 1),
+                field("MemorySpeed", input::UINT32, output::NONE, 1),
             ],
         }],
     },

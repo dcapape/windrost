@@ -446,6 +446,8 @@ impl Store {
             return Ok(());
         }
         if self.only_reads {
+            // `regserver.exe` can do more: it would not stop because of the transactions of others.
+            super::transacted::announce(&self.tree, &changes)?;
             broker::ask(self, &changes)?;
             // It has to have what has just been written.
             return self.refresh();
@@ -455,6 +457,7 @@ impl Store {
 
     /// The same, for that program.
     pub fn commit_as(&mut self, program: &[u16], changes: Vec<Change>) -> Result {
+        super::transacted::announce(&self.tree, &changes)?;
         let mut all = Vec::new();
         if self.tree.boot != boot() {
             all.push(Change::Boot(boot()));

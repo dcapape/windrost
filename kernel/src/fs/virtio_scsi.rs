@@ -2,6 +2,7 @@
 
 use super::disk::{Drive, MAX_SECTORS, Result, SECTOR};
 use crate::device::{Bell, Shared, wait};
+use crate::inventory;
 use crate::memory::OutOfMemory;
 use crate::println;
 use crate::virtio::{Queue, Virtio};
@@ -39,6 +40,8 @@ pub struct VirtioScsi {
     data: Shared,
     target: u8,
     sectors: u64,
+    /// Who makes it and what it is called.
+    name: [u8; 24],
 }
 
 impl VirtioScsi {
@@ -63,6 +66,7 @@ impl VirtioScsi {
         };
         let last: u16 = device.own.read(LAST_TARGET);
         device.run();
+        inventory::attach(device.device, "virtio-scsi");
         let mut disk = Self {
             device,
             bell: None,
@@ -71,10 +75,12 @@ impl VirtioScsi {
             data: Shared::new(MAX_SECTORS * SECTOR)?,
             target: 0,
             sectors: 0,
+            name: [0; 24],
         };
         for target in 0..=last.min(255) as u8 {
             disk.target = target;
             if disk.identify().is_ok() && disk.sectors != 0 {
+                inventory::add_disk(Some(disk.device.device), &disk.name, disk.sectors);
                 disk.listen();
                 return Ok(Some(disk));
             }
@@ -154,6 +160,7 @@ impl VirtioScsi {
         if self.data.read::<u8>(0) & NOT_A_DISK != 0 {
             return Ok(());
         }
+        self.data.copy_to(8, &mut self.name);
         self.insist(&[READ_CAPACITY, 0, 0, 0, 0, 0, 0, 0, 0, 0], 8)?;
         let [last, size] = self.data.read::<[u32; 2]>(0).map(u32::from_be);
         if size as usize != SECTOR {

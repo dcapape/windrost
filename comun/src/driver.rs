@@ -17,6 +17,72 @@ pub mod control {
     pub const NEXT: u32 = 3;
     /// (number, status, *answer, size). Only for `services.exe`.
     pub const REPLY: u32 = 4;
+    /// (*name, *instance ID, *key of the driver, place). The driver of that service takes charge of a
+    /// device, which is the one of that `super::Place`. The key is the one of its class. With `super::WINUSB`,
+    /// which is for USB and is part of the kernel, instead of the key there is the GUID of its interface.
+    pub const START_DEVICE: u32 = 5;
+    /// (place). It leaves it. It fails if something has it open.
+    pub const STOP_DEVICE: u32 = 6;
+    /// (kind, place, controller, whether it is enabled). Of a device that windrost drives itself, with
+    /// the numbers of `crate::device::Device`. It is remembered. Disabling it fails with
+    /// `NOT_SUPPORTED` if it is not one of those that can be, and with `DEVICE_BUSY` if something has
+    /// it open.
+    pub const SWITCH_DEVICE: u32 = 7;
+}
+
+/// The service that leaves a USB device to the programs.
+pub const WINUSB: &str = "WinUSB";
+
+/// Where a device is that a driver of Windows can take charge of, as it is told: in a single number.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Place {
+    /// The `place` of `crate::device::Device`.
+    Pci(u32),
+    /// Of a USB one: that of its controller, its own, and the first of the interfaces if it is only
+    /// one of its functions.
+    Usb(u32, u32, Option<u8>),
+}
+
+impl Place {
+    const USB: u64 = 1 << 56;
+    const WHOLE: u64 = 0xFF;
+
+    pub fn to_bits(self) -> u64 {
+        match self {
+            Self::Pci(place) => place.into(),
+            Self::Usb(controller, place, interface) => {
+                let interface = interface.map_or(Self::WHOLE, u64::from);
+                Self::USB
+                    | interface << 48
+                    | u64::from(controller & 0xFFFF) << 32
+                    | u64::from(place)
+            }
+        }
+    }
+
+    pub fn from_bits(bits: u64) -> Self {
+        let (place, controller) = (bits as u32, (bits >> 32) as u32 & 0xFFFF);
+        match bits & Self::USB {
+            0 => Self::Pci(place),
+            _ => {
+                let interface = bits >> 48 & 0xFF;
+                let interface = (interface != Self::WHOLE).then_some(interface as u8);
+                Self::Usb(controller, place, interface)
+            }
+        }
+    }
+
+    /// That of one of the devices that the kernel tells.
+    pub fn of(device: &crate::device::Device) -> Option<Self> {
+        use crate::device::kind;
+        let usb = |interface| Some(Self::Usb(device.controller, device.place, interface));
+        match device.kind {
+            kind::PCI => Some(Self::Pci(device.place)),
+            kind::USB => usb(None),
+            kind::FUNCTION => usb(Some(device.line as u8)),
+            _ => None,
+        }
+    }
 }
 
 /// The bits that say how a driver is. None if it is not loaded.

@@ -8,6 +8,7 @@ license.workspace = true
 bluetooth = { path = "../bluetooth", features = ["simulator"] }
 comun = { path = "../comun" }
 firmware = { path = "../firmware" }
+inf = { path = "../inf" }
 miniz_oxide.workspace = true
 wifi = { path = "../wifi" }
 wifi-keys = { path = "../wifi/keys", features = ["simulator"] }

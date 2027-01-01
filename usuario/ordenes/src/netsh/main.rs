@@ -18,6 +18,8 @@ const USAGE: &str = r#"Cambia la configuración de la red.
   netsh interface show interface
   netsh interface set interface "Ethernet" admin=enabled|disabled
   netsh interface set interface "Ethernet" newname="Otro nombre"
+  netsh interface set interface "Ethernet" category=private|public
+  netsh interface show category
 
   netsh interface ipv4 show config
   netsh interface ipv4 set address "Ethernet" dhcp
@@ -229,6 +231,18 @@ fn change_route(is_new: bool, values: &Values, settings: &mut NetworkSettings) -
     Ok(())
 }
 
+/// Whether the network is to be a private one. It is specific to windrost: in Windows it is not done
+/// here.
+fn read_category(values: &Values) -> Result<Option<bool>> {
+    let category = values.get(usize::MAX, &["category"]);
+    match category.map(str::to_lowercase).as_deref() {
+        Some("private") => Ok(Some(true)),
+        Some("public") => Ok(Some(false)),
+        None => Ok(None),
+        _ => Err(failure(1, USAGE)),
+    }
+}
+
 fn change_card(values: &Values, settings: &mut NetworkSettings) -> Result {
     let is_on = values.get(1, &["admin"]);
     let name = values.get(usize::MAX, &["newname"]);
@@ -257,6 +271,19 @@ fn show_cards() -> Result {
         let name = network::name(&found);
         say!("{wanted:<15}{state:<15}{:<15}{name}", "Dedicado");
     }
+    say!("");
+    Ok(())
+}
+
+/// Of which kind the network is, for the firewall and for confined programs.
+fn show_category() -> Result {
+    let found = card()?;
+    let category = match found.flags & comun::nt::network::IS_PRIVATE {
+        0 => "pública",
+        _ => "privada",
+    };
+    say!("");
+    say!("{}: red {category}", network::name(&found));
     say!("");
     Ok(())
 }
@@ -340,7 +367,20 @@ fn change(is_long: Option<bool>, order: &str, what: &[String]) -> Result {
     let place = if what == "route" { 1 } else { 0 };
     check_card(values.need(place, &INTERFACE)?, &found)?;
     match (is_long, order, what) {
-        (None, "set", "interface") => change_card(&values, &mut settings)?,
+        (None, "set", "interface") => {
+            let category = read_category(&values)?;
+            if let Some(is_private) = category {
+                network::set_category(is_private)?;
+            }
+            let has_more = ["admin", "newname"].iter().any(|name| {
+                let named = values.get(usize::MAX, &[name]);
+                named.is_some()
+            });
+            if category.is_some() && !has_more {
+                return Ok(());
+            }
+            change_card(&values, &mut settings)?
+        }
         (Some(false), "set", "address") => set_address(&values, &mut settings)?,
         (Some(true), "add" | "set", "address") => {
             let address = with_length(values.need(1, &["address"])?)?;
@@ -391,6 +431,7 @@ fn run(arguments: &[String]) -> Result {
         return change(is_long, order, what);
     }
     match is_long {
+        None if what[0].eq_ignore_ascii_case("category") => show_category()?,
         None => show_cards()?,
         Some(is_long) => show(&card()?, is_long),
     }

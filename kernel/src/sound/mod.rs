@@ -23,7 +23,7 @@ use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
-use card::{Card, FRAMES, Failure};
+use card::{Card, FRAMES, Failure, Silence};
 pub use card::{Frame, RATE};
 use comun::nt::{SoundInformation, SoundSession, Status, sound};
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -107,20 +107,28 @@ fn find_card() -> core::result::Result<Option<Box<dyn Card>>, Failure> {
 }
 
 /// Starts the card, if there is one, with the volume it had, and returns its name. The disk has to
-/// be there already.
+/// be there already. It can be called again if none is being used: one may have been enabled, or the one
+/// that there was may have been disabled.
 pub fn init() -> core::result::Result<Option<&'static str>, &'static str> {
+    if ENGINE.lock().as_ref().is_some_and(Engine::has_card) {
+        return Ok(None);
+    }
     let card = match find_card() {
         Ok(Some(card)) => card,
         Ok(None) => return Ok(None),
         Err(Failure::NoMemory) => return Err("no hay memoria"),
         Err(Failure::Broken(what)) => return Err(what),
     };
+    let name = card.name();
+    if let Some(engine) = ENGINE.lock().as_mut() {
+        engine.change(card);
+        return Ok(Some(name));
+    }
     let chosen = saved::read().unwrap_or(Saved {
         volume: [sound::FULL; 2],
         is_muted: false,
         is_mono: false,
     });
-    let name = card.name();
     *ENGINE.lock() = Some(Engine {
         card,
         streams: Vec::new(),
@@ -151,6 +159,17 @@ pub fn init() -> core::result::Result<Option<&'static str>, &'static str> {
     thread.map(|_| Some(name)).map_err(|_| "no hay memoria")
 }
 
+/// Lets go of that device, if it is the card in use. What was open goes on, in silence.
+pub fn leave_card(device: u32) {
+    let gone = {
+        let mut engine = ENGINE.lock();
+        let engine = engine.as_mut();
+        let engine = engine.filter(|engine| engine.card.device() == Some(device));
+        engine.map(|engine| engine.change(Box::new(Silence::default())))
+    };
+    drop(gone);
+}
+
 fn scale(sample: i32, volume: u32) -> i32 {
     (sample as i64 * volume as i64 / sound::FULL as i64) as i32
 }
@@ -162,6 +181,24 @@ fn wake_engine() {
 }
 
 impl Engine {
+    fn has_card(&self) -> bool {
+        self.card.device().is_some()
+    }
+
+    /// What is sounding or being recorded goes on with the new one. Returns the one that there was, which
+    /// is still.
+    fn change(&mut self, new: Box<dyn Card>) -> Box<dyn Card> {
+        if core::mem::take(&mut self.is_playing) {
+            self.card.stop();
+        }
+        if self.recorded.take().is_some() {
+            self.card.stop_recording();
+        }
+        self.resting = 0;
+        wake_engine();
+        core::mem::replace(&mut self.card, new)
+    }
+
     /// Does what there is to do. Returns whether there has to be another round.
     fn round(&mut self) -> bool {
         let records = self.listen();
@@ -334,7 +371,7 @@ fn check_volume(value: u64) -> Result<[u32; 2]> {
 /// Whether there is a card, and its volume.
 pub fn information() -> SoundInformation {
     match &*ENGINE.lock() {
-        Some(engine) => SoundInformation {
+        Some(engine) if engine.has_card() => SoundInformation {
             is_present: 1,
             is_running: engine.is_playing as u32,
             is_muted: engine.chosen.is_muted as u32,
@@ -346,14 +383,15 @@ pub fn information() -> SoundInformation {
             can_record: engine.card.can_record() as u32,
             ..SoundInformation::default()
         },
-        None => SoundInformation::default(),
+        _ => SoundInformation::default(),
     }
 }
 
 /// Changes something of the card itself.
 pub fn control(action: u32, value: u64) -> Result {
     let mut engine = ENGINE.lock();
-    let engine = engine.as_mut().ok_or(Status::INVALID_DEVICE_REQUEST)?;
+    let engine = engine.as_mut().filter(|engine| engine.has_card());
+    let engine = engine.ok_or(Status::INVALID_DEVICE_REQUEST)?;
     match action {
         sound::VOLUME => {
             engine.chosen.volume = check_volume(value)?;
@@ -448,7 +486,8 @@ impl Stream {
             return Err(Status::INVALID_PARAMETER);
         }
         let mut engine = ENGINE.lock();
-        let engine = engine.as_mut().ok_or(Status::INVALID_DEVICE_REQUEST)?;
+        let engine = engine.as_mut().filter(|engine| engine.has_card());
+        let engine = engine.ok_or(Status::INVALID_DEVICE_REQUEST)?;
         let stream = Arc::new(Self {
             owner,
             state: Mutex::new(State {

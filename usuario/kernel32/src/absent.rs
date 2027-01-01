@@ -68,17 +68,9 @@ answers! {
 
 // --- `newdev`: installing drivers of Windows ---
 
-/// `ERROR_NO_SUCH_DEVINST`: no device waits for that driver.
-const NO_SUCH_DEVICE: u32 = 0xE000_020B;
-
 refuses! {
-    NO_SUCH_DEVICE => Bool {
-        UpdateDriverForPlugAndPlayDevicesA UpdateDriverForPlugAndPlayDevicesW DiInstallDevice
-        DiUninstallDevice DiRollbackDriver DiShowUpdateDevice
-    }
-    error::NOT_SUPPORTED => Bool {
-        DiInstallDriverA DiInstallDriverW DiUninstallDriverA DiUninstallDriverW
-    }
+    // The rest is in `devices/newdev.rs`. The Device Manager has its own assistant.
+    error::NOT_SUPPORTED => Bool { DiShowUpdateDevice }
 }
 
 // --- `tbs`: the security chip of the computer ---

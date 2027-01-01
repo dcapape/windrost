@@ -7,7 +7,7 @@ use comun::nt::integrity::{self, HIGH};
 use ordenes::events::messages::{AUDITING, CLEARED, LOG};
 use ordenes::events::{
     APPLICATION, AUDIT_SUCCESS, CHANNEL_NOT_FOUND, CHANNELS, CHANNELS_KEY, CLASSIC, CLASSIC_KEY,
-    Event, Info, SECURITY, SYSTEM, TASKS, level, now,
+    DEVICES, Event, Info, SECURITY, SYSTEM, TASKS, is_modern, level, now,
 };
 use ordenes::manager::{Answer, Parts, Reader};
 use ordenes::registry::{self, Path as Key, READ, WRITE};
@@ -89,9 +89,9 @@ impl Channel {
             places: VecDeque::new(),
             oldest: 1,
             size: 0,
-            largest: if name == TASKS { 10 << 20 } else { 20 << 20 },
+            largest: if is_modern(name) { 10 << 20 } else { 20 << 20 },
             is_enabled: true,
-            is_classic: name != TASKS,
+            is_classic: !is_modern(name),
         };
         if let Some((key, is_classic)) = key_of(name) {
             new.is_classic = is_classic;
@@ -325,7 +325,7 @@ pub fn add(event: Event) {
 /// One of windrost itself.
 pub fn log(channel: &str, provider: &str, id: u16, level: u8, data: &[(&str, &str)]) {
     // Those of before Windows Vista have half of the level in their number.
-    let is_classic = channel != TASKS;
+    let is_classic = !is_modern(channel);
     let severity = match level {
         level::ERROR => 0xC000,
         level::WARNING => 0x8000,
@@ -339,7 +339,7 @@ pub fn log(channel: &str, provider: &str, id: u16, level: u8, data: &[(&str, &st
         qualifiers: if is_classic { severity } else { 0 },
         level,
         keywords: match channel {
-            TASKS => 0x8000_0000_0000_0000,
+            TASKS | DEVICES => 0x8000_0000_0000_0000,
             SECURITY => CLASSIC | AUDIT_SUCCESS,
             _ => CLASSIC,
         },
@@ -437,7 +437,7 @@ fn write(who: &Client, process: u32, user: String, name: &str, event: &[u8]) -> 
     // Services can also write in the security one, always as the audit.
     let is_audit = client >= integrity::SYSTEM && is(SECURITY) && event.provider == AUDITING;
     if !is_audit {
-        if is(SECURITY) || is(TASKS) || is(SYSTEM) && client < HIGH {
+        if is(SECURITY) || is(TASKS) || is(DEVICES) || is(SYSTEM) && client < HIGH {
             return Err(ACCESS_DENIED);
         }
         if ordenes::events::messages::is_own(&event.provider) {

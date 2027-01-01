@@ -233,13 +233,14 @@ pub unsafe fn init() {
     set(FORGET, entry::<FORGET>, 0);
     set(SPURIOUS, entry::<SPURIOUS>, 0);
     macro_rules! devices {
-        ($($line:literal)*) => { $( set(pic::FIRST + $line, entry::<{ pic::FIRST + $line }>, 0); )* };
+        ($($first:expr),*) => { $( devices!(
+            $first; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15
+        ); )* };
+        ($first:expr; $($which:literal)*) => { $( set($first + $which, entry::<{ $first + $which }>, 0); )* };
     }
-    devices!(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15);
-    macro_rules! messages {
-        ($($number:literal)*) => { $( set(messages::FIRST + $number, entry::<{ messages::FIRST + $number }>, 0); )* };
-    }
-    messages!(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15);
+    devices!(pic::FIRST);
+    const _: () = assert!(messages::FIRST == 0x60 && messages::LAST == 0xDF);
+    devices!(0x60, 0x70, 0x80, 0x90, 0xA0, 0xB0, 0xC0, 0xD0);
     set(FAST_FAIL, entry::<FAST_FAIL>, 0);
     for vector in [BREAKPOINT, FAST_FAIL] {
         // The only ones a program can trigger with the `int` instruction. SAFETY: same as above.
@@ -505,6 +506,9 @@ fn fatal(vector: u8, f: &TrapFrame) -> ! {
     println!("rbp={:016x} r8 ={:016x} r9 ={:016x}", f.rbp, f.r8, f.r9);
     println!("r10={:016x} r11={:016x} r12={:016x}", f.r10, f.r11, f.r12);
     println!("r13={:016x} r14={:016x} r15={:016x}", f.r13, f.r14, f.r15);
+    if vector == NMI {
+        scheduler::describe();
+    }
     println!("Sistema detenido.");
     cpu::halt()
 }

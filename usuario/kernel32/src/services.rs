@@ -1304,6 +1304,7 @@ type Serve = unsafe extern "system" fn(
 ) -> u32;
 
 static SERVE: Lock<Option<Serve>> = Lock::new(None);
+static SERVE_NAMES: Lock<Option<Serve>> = Lock::new(None);
 
 unsafe extern "system" fn give(target: *mut Vec<u8>, data: *const u8, size: usize) {
     // SAFETY: it is what `serve` gives.
@@ -1311,7 +1312,17 @@ unsafe extern "system" fn give(target: *mut Vec<u8>, data: *const u8, size: usiz
 }
 
 fn serve(client: &Client, request: &mut Reader) -> Result<Parts> {
-    let serve = (*SERVE.lock()).ok_or(error::NOT_SUPPORTED)?;
+    let serve = *SERVE.lock();
+    pass(serve, client, request)
+}
+
+fn serve_names(client: &Client, request: &mut Reader) -> Result<Parts> {
+    let serve = *SERVE_NAMES.lock();
+    pass(serve, client, request)
+}
+
+fn pass(serve: Option<Serve>, client: &Client, request: &mut Reader) -> Result<Parts> {
+    let serve = serve.ok_or(error::NOT_SUPPORTED)?;
     let level = level_of_process(client.process.0)?;
     let path: Vec<u16> = client.path.iter().copied().chain([0]).collect();
     let mut answer = Vec::new();
@@ -1332,6 +1343,13 @@ pub extern "system" fn MiosServeServices(serve: Serve) {
     crate::registry::note_nothing();
     *SERVE.lock() = Some(serve);
     service::serve(keeper::MANAGER, self::serve);
+}
+
+/// The same for what confined programs ask the DNS servers.
+#[unsafe(no_mangle)]
+pub extern "system" fn MiosServeNames(serve: Serve) {
+    *SERVE_NAMES.lock() = Some(serve);
+    service::serve(keeper::NAMES, serve_names);
 }
 
 /// The same for the pipe that is said, which has to be one that only the system can create.

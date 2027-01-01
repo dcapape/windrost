@@ -1,16 +1,13 @@
 //! `auditpol`: says what is noted in the security log, and changes it. What can be chosen is what
-//! is done with the files and with the keys; for the rest it says what windrost does, and it is an error
+//! is done with the files, with the keys and with the handles; for the rest it says what windrost does, and it is an error
 //! to ask for something else.
 
-use comun::audit::{CATEGORIES, FAILURE, KEYS, Noted, SUCCESS, Subcategory};
+use comun::audit::{CATEGORIES, FAILURE, Noted, Policy, SUCCESS, Subcategory, place};
 use comun::service::operation as what;
 use ordenes::line::Output;
 use ordenes::manager::{Parts, Reader, ask};
 use ordenes::{Failure, Result, ask_letter, elevation, failure, help, say};
 use std::fs;
-
-/// What is chosen: for the files and for the keys.
-type Policy = [u32; 2];
 
 const DONE: &str = "The command was successfully executed.";
 const HEADER: &str = "Machine Name,Policy Target,Subcategory,Subcategory GUID,Inclusion \
@@ -31,12 +28,16 @@ fn failed(code: u32) -> Failure {
 fn read() -> Result<Policy> {
     let answer = ask(what::AUDIT_POLICY, Parts::default().text("")).map_err(failed)?;
     let mut reader = Reader(&answer);
-    let mut next = || reader.small().map_err(failed);
-    Ok([next()?, next()?])
+    let mut all = Policy::default();
+    for one in &mut all {
+        *one = reader.small().map_err(failed)?;
+    }
+    Ok(all)
 }
 
 fn write(new: Policy) -> Result {
-    let parts = Parts::default().text("").number(new[0]).number(new[1]);
+    let parts = Parts::default().text("");
+    let parts = new.iter().fold(parts, |parts, bits| parts.number(*bits));
     ask(what::SET_AUDIT_POLICY, parts).map(drop).map_err(failed)
 }
 
@@ -46,10 +47,6 @@ fn guid(number: u8) -> String {
 
 fn category_guid(at: usize) -> String {
     format!("{{6997984{at:X}-797A-11D9-BED3-505054503030}}")
-}
-
-fn place(name: &str) -> usize {
-    usize::from(name == KEYS)
 }
 
 fn setting(one: &Subcategory, policy: Policy) -> u32 {
@@ -264,7 +261,7 @@ fn clear(arguments: &[String]) -> Result<u8> {
     if !options.has("y") && ask_letter(question) == 'N' {
         return Ok(0);
     }
-    write([0; 2])?;
+    write(Policy::default())?;
     say!("{DONE}");
     Ok(0)
 }

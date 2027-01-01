@@ -119,6 +119,10 @@ fn main() {
     println!("encender la tarjeta");
     println!("se enciende: {}", state("Conectado"));
     println!("otra vez con dirección: {}", wait(|| has(&["10.0.2.15"])));
+    println!("elegir la red privada");
+    let category = || output("netsh", &["interface", "show", "category"]);
+    println!("es privada: {}", wait(|| category().contains("privada")));
+    sleep(Duration::from_secs(2));
 
     page("ipv4", "Máscara de subred");
     println!("IPv4 a mano: {}", wait(|| has(&["10.0.2.77", "9.9.9.9"])));

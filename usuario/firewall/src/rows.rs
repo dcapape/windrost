@@ -34,11 +34,10 @@ impl View {
         matches!(self, Self::Inbound | Self::Outbound)
     }
 
-    /// The name of each column and how wide it is. `has_profiles`: whether there are several kinds of
-    /// network, as in Windows, where the rules have more things.
-    pub fn columns(self, has_profiles: bool) -> Vec<(&'static str, i32)> {
+    /// The name of each column and how wide it is. `has_groups`: that of `Policy`.
+    pub fn columns(self, has_groups: bool) -> Vec<(&'static str, i32)> {
         match self {
-            Self::Inbound | Self::Outbound if has_profiles => vec![
+            Self::Inbound | Self::Outbound if has_groups => vec![
                 (either!("Nombre", "Name"), 230),
                 (either!("Grupo", "Group"), 130),
                 (either!("Redes", "Networks"), 110),
@@ -54,6 +53,7 @@ impl View {
             Self::Overview => Vec::new(),
             Self::Inbound | Self::Outbound => vec![
                 (either!("Nombre", "Name"), 180),
+                (either!("Redes", "Networks"), 110),
                 (either!("Habilitada", "Enabled"), 70),
                 (either!("Acción", "Action"), 62),
                 (either!("Programa", "Program"), 126),
@@ -190,6 +190,7 @@ fn of_rule(rule: &Rule, policy: &Policy) -> Row {
         path => path,
     });
     let mut cells = vec![
+        plain(networks(rule, policy)),
         plain(text::yes_or_no(rule.is_enabled)),
         plain(if rule.blocks {
             either!("Bloquear", "Block")
@@ -202,13 +203,11 @@ fn of_rule(rule: &Rule, policy: &Policy) -> Row {
         ports(&rule.remote_ports),
         plain(&rule.remotes),
     ];
-    if policy.profiles.len() > 1 {
-        let own = [name, plain(&rule.group), plain(networks(rule, policy))];
-        cells.splice(..0, own);
+    if policy.has_groups {
+        cells.insert(0, plain(&rule.group));
         cells.push(plain(&rule.extra));
-    } else {
-        cells.insert(0, name);
     }
+    cells.insert(0, name);
     Row {
         cells,
         image: match (rule.blocks, rule.is_enabled) {

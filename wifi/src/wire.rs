@@ -167,6 +167,31 @@ impl Joiner {
         self.bytes.extend(bytes);
     }
 
+    /// The first greeting that is whole, and what comes after it. What was left halfway before it, as
+    /// when the computer is restarted, says that it is longer than it is: waiting for its end would
+    /// swallow the greetings. The address cannot have a mark: it would be that of the next one.
+    pub fn take_hello(&mut self) -> Option<Mac> {
+        const START: [u8; HEADER] = [MARK, kind::HELLO, size_of::<Mac>() as u8, 0];
+        const SIZE: usize = HEADER + size_of::<Mac>();
+        let read = |one: &[u8]| -> Option<Mac> {
+            let mac: Mac = one.strip_prefix(&START)?.try_into().ok()?;
+            (!mac.contains(&MARK)).then_some(mac)
+        };
+        let mut all = self.bytes.windows(SIZE).enumerate();
+        let (at, mac) = all.find_map(|(at, one)| Some((at, read(one)?)))?;
+        self.bytes.drain(..at + SIZE);
+        Some(mac)
+    }
+
+    /// The same for the card: if it is told to start, what came before no longer matters.
+    pub fn skip_to_start(&mut self) {
+        let start = start();
+        let mut all = self.bytes.windows(start.len());
+        if let Some(at) = all.position(|one| one == start) {
+            self.bytes.drain(..at);
+        }
+    }
+
     fn take(&mut self) -> Option<(u8, Vec<u8>)> {
         // What is before the mark is of something that was already half sent.
         let start = self.bytes.iter().position(|&byte| byte == MARK);

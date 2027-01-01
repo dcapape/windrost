@@ -1,0 +1,62 @@
+; A driver of a network card, as the documentation of Microsoft says that these files are written.
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Net
+ClassGuid   = {4D36E972-E325-11CE-BFC1-08002BE10318}
+Provider    = %Maker%
+DriverVer   = 01/01/2027,1.0.0.0
+CatalogFile = ndis_driver.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %Disk%
+
+[SourceDisksFiles]
+ndis_driver.dll = 1
+
+[Manufacturer]
+%Maker% = Models, NTamd64
+
+[Models.NTamd64]
+%Device% = Card, PCI\VEN_10EC&DEV_8139
+
+[Card.NT]
+Characteristics = 0x84
+BusType         = 5
+*IfType         = 6
+*MediaType      = 0
+*PhysicalMediaType = 14
+CopyFiles       = Card.Files
+AddReg          = Card.Keys
+
+[Card.Files]
+ndis_driver.sys, ndis_driver.dll
+
+[Card.Keys]
+HKR, Ndi,            Service,    0, "windrost_ndis"
+HKR, Ndi\Interfaces, UpperRange, 0, "ndis5"
+HKR, Ndi\Interfaces, LowerRange, 0, "ethernet"
+HKR,, Written, 0, "42"
+HKR, Ndi\Params\OnlyDefault, ParamDesc, 0, "A setting that nobody has changed"
+HKR, Ndi\Params\OnlyDefault, default,   0, "1234"
+HKR, Ndi\Params\OnlyDefault, type,      0, "int"
+
+[Card.NT.Services]
+AddService = windrost_ndis, 0x00000002, Card.Service
+
+[Card.Service]
+DisplayName   = %Service%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\ndis_driver.sys
+
+[Strings]
+Maker   = "windrost"
+Disk    = "Tests"
+Device  = "RTL8139 network card (test)"
+Service = "RTL8139 network card (test)"

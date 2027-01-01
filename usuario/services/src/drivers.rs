@@ -172,6 +172,10 @@ fn attend(request: &Request, data: &[u8]) -> Result<Vec<u8>, Status> {
         match request.operation {
             operation::OPEN => drop(path.open(READ)?),
             operation::CREATE => {
+                // The one that contains it has to be there, as in Windows.
+                if let Some((above, _)) = path.split() {
+                    above.open(READ)?;
+                }
                 let (_, is_new) = path.create(READ | WRITE)?;
                 answer = u64::from(is_new).to_le_bytes().to_vec();
             }

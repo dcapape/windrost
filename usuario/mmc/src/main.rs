@@ -1,13 +1,14 @@
 //! `mmc.exe`: the management console, which opens files ending in `.msc`. Of all the consoles of
 //! Windows there are only the ones of the services, `services.msc`, the scheduled tasks,
-//! `taskschd.msc`, and the event log, `eventvwr.msc`, which also has a program: it is this one with
-//! another name.
+//! `taskschd.msc`, the Device Manager, `devmgmt.msc`, and the event log, `eventvwr.msc`, which also has a
+//! program: it is this one with another name.
 
 #![windows_subsystem = "windows"]
 
 // They are shared with the registry editor, which uses other parts of them.
 #[allow(dead_code)]
 mod action_dialog;
+mod devices;
 mod event_filter;
 #[path = "../../regedit/src/form.rs"]
 mod form;
@@ -50,6 +51,8 @@ const CLASS: &str = "MMCMainFrame";
 const SERVICES: &str = "{58221C66-EA27-11CF-ADCF-00AA00A80033}";
 /// And the scheduled tasks.
 const TASKS: &str = "{C7B8FB06-BFE1-4C2E-9217-7A69A95BBAC4}";
+/// And the Device Manager.
+const DEVICES: &str = "{74246BFC-4C96-11D0-ABEF-0020AF6B0B7A}";
 /// And the event log, which has had two.
 const EVENTS: [&str; 2] = [
     "{B05566AD-FE9C-4363-BE05-7A4CBB7CB510}",
@@ -72,6 +75,7 @@ const PROPERTIES: &str = "/properties:";
 enum Console {
     Services,
     Tasks,
+    Devices,
     Events,
 }
 
@@ -82,6 +86,7 @@ fn title() -> &'static str {
     match CONSOLE.get() {
         Some(Console::Services) => either!("Servicios", "Services"),
         Some(Console::Tasks) => either!("Programador de tareas", "Task Scheduler"),
+        Some(Console::Devices) => either!("Administrador de dispositivos", "Device Manager"),
         Some(Console::Events) => either!("Visor de eventos", "Event Viewer"),
         None => "mmc",
     }
@@ -104,17 +109,20 @@ fn read(file: &str) -> Result<Console, String> {
     if text.contains(TASKS) {
         return Ok(Console::Tasks);
     }
+    if text.contains(DEVICES) {
+        return Ok(Console::Devices);
+    }
     if EVENTS.iter().any(|one| text.contains(one)) {
         return Ok(Console::Events);
     }
     Err(either!(
         format!(
             "{file} usa complementos que windrost no tiene. Solo están los servicios, las tareas \
-             programadas y los eventos."
+             programadas, los eventos y el Administrador de dispositivos."
         ),
         format!(
             "{file} uses snap-ins that windrost does not have. There are only the services, the \
-             scheduled tasks and the events."
+             scheduled tasks, the events and the Device Manager."
         )
     ))
 }
@@ -163,6 +171,7 @@ fn main() {
         (Some(window), _) if !is_elevated => window.bring_to_front(),
         (_, Console::Services) => window::run(chosen),
         (_, Console::Tasks) => scheduler::run(chosen),
+        (_, Console::Devices) => devices::run(chosen),
         (_, Console::Events) => viewer::run(chosen),
     }
 }

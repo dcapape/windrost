@@ -15,17 +15,21 @@ const MSR_APIC_BASE: u32 = 0x1B;
 const X2APIC_ENABLED: u64 = 1 << 10;
 
 const ID: u32 = 0x20;
+const TASK_PRIORITY: u32 = 0x80;
 const END_OF_INTERRUPT: u32 = 0xB0;
 const COMMAND: u32 = 0x300;
 const COMMAND_TARGET: u32 = 0x310;
 const LVT_TIMER: u32 = 0x320;
 const LVT_LINT0: u32 = 0x350;
+const LVT_LINT1: u32 = 0x360;
 const INITIAL_COUNT: u32 = 0x380;
 const CURRENT_COUNT: u32 = 0x390;
 const DIVIDE: u32 = 0x3E0;
 
 /// LINT0 requests come from the 8259s, which supply the vector.
 const LVT_EXTERNAL: u32 = 0b111 << 8;
+/// LINT1 is the button that some computers have to ask what is going on.
+const LVT_NMI: u32 = 0b100 << 8;
 const LVT_MASKED: u32 = 1 << 16;
 const LVT_PERIODIC: u32 = 1 << 17;
 const DIVIDE_BY_16: u32 = 0b0011;
@@ -40,6 +44,7 @@ const CALIBRATION_MS: u64 = 10;
 
 /// In x2APIC mode the registers are MSRs; in the classic one, memory.
 static X2APIC: AtomicBool = AtomicBool::new(false);
+static FORGETS_PRIORITY: AtomicBool = AtomicBool::new(false);
 /// Value the counter goes down from on each tick.
 static TICK_COUNT: AtomicU32 = AtomicU32::new(1);
 /// How much `cpu::timestamp` advances on each tick.
@@ -57,6 +62,19 @@ fn read(register: u32) -> u32 {
             ptr::read_volatile((APIC_BASE + register as u64) as *const u32)
         }
     }
+}
+
+/// Whether what is written to CR8 may be lost. KVM keeps the level in the APIC as well, and on the AMD
+/// machines of GitHub, where it runs inside another hypervisor, it sometimes does not find out that CR8
+/// has been lowered while an interrupt waited: a while later it puts the old level back, and nothing
+/// else reaches that processor. What is written to the APIC does get there.
+pub fn forgets_priority() -> bool {
+    FORGETS_PRIORITY.load(Ordering::Relaxed)
+}
+
+/// The same as writing it to CR8, but it always stops the virtual machine.
+pub fn set_priority(level: u8) {
+    write(TASK_PRIORITY, (level as u32) << 4);
 }
 
 fn write(register: u32, value: u32) {
@@ -118,6 +136,7 @@ fn command(target: u32, what: u32) {
 
 /// Starts the timer and returns its frequency in Hz.
 pub fn init() -> Result<u64, OutOfMemory> {
+    FORGETS_PRIORITY.store(cpu::is_virtual_amd(), Ordering::Relaxed);
     // SAFETY: all 64-bit CPUs have this MSR.
     let base = unsafe { cpu::read_msr(MSR_APIC_BASE) };
     if base & X2APIC_ENABLED != 0 {
@@ -143,6 +162,7 @@ pub fn init() -> Result<u64, OutOfMemory> {
 
     // Only this processor receives the device interrupts.
     write(LVT_LINT0, LVT_EXTERNAL);
+    write(LVT_LINT1, LVT_NMI);
     start_timer();
     Ok(hz)
 }
@@ -179,6 +199,12 @@ pub fn elapsed_units(units_per_second: u64) -> u64 {
     let inside = cpu::timestamp().saturating_sub(start).min(cycles);
     let units_per_tick = units_per_second / TICKS_PER_SECOND;
     tick * units_per_tick + inside * units_per_tick / cycles
+}
+
+/// How much `cpu::timestamp` advances in that time.
+pub fn cycles(microseconds: u32) -> u64 {
+    const TICK: u64 = 1_000_000 / TICKS_PER_SECOND;
+    u64::from(microseconds) * TICK_CYCLES.load(Ordering::Relaxed) / TICK
 }
 
 /// What tells how long an interval lasts.

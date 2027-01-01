@@ -15,10 +15,10 @@ type Result<T = ()> = core::result::Result<T, Status>;
 
 pub static HELPER: Helper = Helper::new(Status::CONNECTION_DISCONNECTED, || {});
 
-const SZ: u32 = 1;
+pub const SZ: u32 = 1;
 const EXPAND_SZ: u32 = 2;
 const DWORD: u32 = 4;
-const MULTI_SZ: u32 = 7;
+pub const MULTI_SZ: u32 = 7;
 
 fn ask(what: u32, path: &str, name: &str, kind: u32, data: &[u8]) -> Result<Vec<u8>> {
     let request = Request {
@@ -67,6 +67,35 @@ fn optional(path: &str, name: &str) -> Result<Option<Value>> {
         Err(Status::OBJECT_NAME_NOT_FOUND) => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+/// The type of a value, and its data as it is.
+pub fn raw(path: &str, name: &str) -> Result<Option<(u32, Vec<u8>)>> {
+    Ok(optional(path, name)?.map(|value| (value.kind, value.data)))
+}
+
+/// Makes a key if it is not there, and those that contain it.
+fn make(path: &str) -> Result {
+    let create = || ask(operation::CREATE, path, "", 0, &[]).map(drop);
+    match (create(), path.rsplit_once('\\')) {
+        (Err(Status::OBJECT_NAME_NOT_FOUND), Some((above, _))) if !above.is_empty() => {
+            make(above)?;
+            create()
+        }
+        (result, _) => result,
+    }
+}
+
+/// Opens a key, for a driver, and makes it if it is not there.
+pub fn create(path: &str) -> Result<u64> {
+    make(path)?;
+    Ok(objects::open(Kernel::Key(path.into())))
+}
+
+/// Writes a value, and makes its key if it is not there.
+pub fn set(path: &str, name: &str, kind: u32, data: &[u8]) -> Result {
+    make(path)?;
+    ask(operation::SET, path, name, kind, data).map(drop)
 }
 
 pub fn number(path: &str, name: &str) -> Result<Option<u32>> {

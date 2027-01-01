@@ -1,7 +1,7 @@
 //! `wlanapi.dll`: the wifi networks. What there is around comes from the kernel. The profiles, and
 //! coming in and out, are of the service (`wlansvc.exe`), which answers through a pipe.
 
-mod networks;
+pub mod networks;
 mod notices;
 mod profiles;
 mod reasons;

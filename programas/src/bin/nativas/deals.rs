@@ -18,9 +18,9 @@ const ALL: u32 = 0x1F_003F;
 const PENDING: u32 = 0x103;
 const TIMEOUT: u32 = 0x102;
 const NOT_ACTIVE: u32 = 0xC019_0003;
+const CONFLICT: u32 = 0xC019_0001;
 const ALREADY_ABORTED: u32 = 0xC019_0015;
 const ALREADY_COMMITTED: u32 = 0xC019_0016;
-const CONFLICT: u32 = 0xC019_0001;
 const NOT_REQUESTED: u32 = 0xC019_0014;
 const NOT_SUPERIOR: u32 = 0xC019_0033;
 
@@ -30,8 +30,11 @@ const COMMIT: u32 = 4;
 const ROLLBACK: u32 = 8;
 const SINGLE: u32 = 0x200;
 
+const OPEN: u32 = 1;
 const COMMITTED: u32 = 2;
 const ABORTED: u32 = 3;
+
+const NOT_IMPLEMENTED: u32 = 0xC000_0002;
 
 fn close(handle: u64) {
     check!(number!(NtClose, handle), 0);
@@ -500,6 +503,8 @@ pub fn registry() {
 
     // Nobody sees anything until it is committed.
     let deal = new_of_registry();
+    check!(place.open(r"\nueva\dentro", deal, true), Err(NOT_FOUND));
+    close(place.open(r"\nueva", deal, true).unwrap_or(0));
     let inside = place.open(r"\nueva\dentro", deal, true).unwrap_or(0);
     check!(set(inside, "valor", 5), 0);
     check!(get(inside, "valor"), Ok(5));
@@ -542,8 +547,9 @@ pub fn registry() {
         [own, gone].map(close);
     }
 
-    // What is created and deleted, and what changes its name.
+    // What is created and deleted. Changing a name is not for transactions.
     let deal = new();
+    close(place.open(r"\pasajera", deal, true).unwrap_or(0));
     let gone = place.open(r"\pasajera\otra", deal, true).unwrap_or(0);
     check!(set(gone, "valor", 1), 0);
     delete(gone);
@@ -553,32 +559,63 @@ pub fn registry() {
     let mut units = [0; 20];
     let mut name = wide(&mut units, "fuera");
     check!(set(own, "valor", 6), 0);
-    check!(number!(NtRenameKey, own, at(&mut name)), 0);
+    check!(number!(NtRenameKey, own, at(&mut name)), NOT_IMPLEMENTED);
     check!(set(own, "más", 8), 0);
     check!(number!(NtCommitTransaction, deal, 1), 0);
     check!(place.open(r"\pasajera", 0, false), Err(NOT_FOUND));
-    check!(place.open(r"\nueva\dentro", 0, false), Err(NOT_FOUND));
-    let renamed = place.open(r"\nueva\fuera", 0, false).unwrap_or(0);
-    check!((get(renamed, "valor"), get(renamed, "más")), (Ok(6), Ok(8)));
-    [own, deal, real].map(close);
+    check!((get(real, "valor"), get(real, "más")), (Ok(6), Ok(8)));
+    [own, deal].map(close);
 
     // Someone from outside changes the same thing.
     let deal = new();
     let own = place.open("", deal, false).unwrap_or(0);
     check!(set(own, "antes", 7), 0);
+    check!(basic(deal).1, OPEN);
     check!(set(base, "otro", 33), 0);
-    check!(number!(NtCommitTransaction, deal, 1), CONFLICT);
+    check!(basic(deal).1, ABORTED);
+    check!(number!(NtCommitTransaction, deal, 1), ALREADY_ABORTED);
     check!(basic(deal).1, ABORTED);
     check!((get(base, "antes"), get(base, "otro")), (Ok(2), Ok(33)));
     [own, deal].map(close);
 
-    // Or puts another one with the same name.
+    // Nobody else can create one that is already created, with or without another transaction. Another
+    // one beside it can be.
+    let (deal, other) = (new(), new());
+    let own = place.open(r"\repetida", deal, true).unwrap_or(0);
+    check!(set(own, "valor", 1), 0);
+    for outside in [0, other] {
+        check!(place.open(r"\repetida", outside, true), Err(NOT_FOUND));
+        check!(
+            place.open(r"\REPETIDA\dentro", outside, true),
+            Err(NOT_FOUND)
+        );
+    }
+    let beside = place.open(r"\otra", 0, true).unwrap_or(0);
+    check!((basic(deal).1, basic(other).1), (OPEN, OPEN));
+    check!(number!(NtCommitTransaction, deal, 1), 0);
+    [own, deal, other].map(close);
+    let own = place.open(r"\repetida", 0, false).unwrap_or(0);
+    check!(get(own, "valor"), Ok(1));
+    [own, beside].map(delete);
+
+    // Of two, only the first one can change something.
+    let (deal, other) = (new(), new());
+    let own = place.open("", deal, false).unwrap_or(0);
+    let second = place.open("", other, false).unwrap_or(0);
+    check!(
+        (set(own, "antes", 77), set(second, "otro", 1)),
+        (0, CONFLICT)
+    );
+    check!(number!(NtRollbackTransaction, deal, 1), 0);
+    check!(set(second, "otro", 33), 0);
+    check!(number!(NtCommitTransaction, other, 1), 0);
+    [own, second, deal, other].map(close);
+
+    // If the one that created it does not go on, its name is free.
     let deal = new();
     let own = place.open(r"\repetida", deal, true).unwrap_or(0);
-    let other = place.open(r"\repetida", 0, true).unwrap_or(0);
-    check!(number!(NtCommitTransaction, deal, 1), CONFLICT);
     [own, deal].map(close);
-    delete(other);
+    delete(place.open(r"\repetida", 0, true).unwrap_or(0));
 
     // With someone else who has to agree, and without waiting.
     let (mut root, mut manager) = (0_u64, 0_u64);
@@ -588,8 +625,10 @@ pub fn registry() {
         0
     );
     let to = at(&mut manager);
+    let mut id = [7_u32; 4];
+    let id = at(&mut id);
     check!(
-        number!(NtCreateResourceManager, to, 0x1F_007F, root, 0, 0, 1, 0),
+        number!(NtCreateResourceManager, to, 0x1F_007F, root, id, 0, 1, 0),
         0
     );
     let deal = new();
@@ -599,14 +638,16 @@ pub fn registry() {
     check!(number!(NtCommitTransaction, deal, 0), PENDING);
     check!(next(manager), (10, PREPARE));
     check!(get(base, "antes"), Ok(2));
-    check!(number!(NtPrepareComplete, a, 0), 0);
+    // In Windows the registry may still be preparing its own part.
+    let status = number!(NtPrepareComplete, a, 0);
+    check!(status == 0 || status == PENDING, true);
     check!(next(manager), (10, COMMIT));
     check!(get(base, "antes"), Ok(44));
     check!(number!(NtCommitComplete, a, 0), 0);
     check!(is_over(deal, 1000), true);
     [a, own, deal, manager, root].map(close);
 
-    delete(renamed);
+    delete(real);
     let upper = place.open(r"\nueva", 0, false).unwrap_or(0);
     delete(upper);
     delete(base);

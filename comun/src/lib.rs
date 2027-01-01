@@ -8,6 +8,7 @@ pub mod audit;
 #[cfg(windows)]
 pub mod crt;
 pub mod date;
+pub mod device;
 pub mod driver;
 pub mod etl;
 pub mod firewall;
@@ -34,6 +35,7 @@ pub mod sort;
 pub mod trace;
 pub mod transaction;
 pub mod unwind;
+pub mod usb;
 #[cfg(windows)]
 pub mod user;
 pub mod utf7;

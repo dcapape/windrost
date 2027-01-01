@@ -11,7 +11,7 @@ use comun::nt::{Endpoint, NetworkSettings, StaticRoute, Status, network};
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use core::ptr;
 
-const MACHINE: u64 = 0xFFFF_FFFF_8000_0002;
+pub const MACHINE: u64 = 0xFFFF_FFFF_8000_0002;
 const SHORT: &str = r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces";
 const LONG: &str = r"SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters\Interfaces";
 /// The network cards, in the class with that number.
@@ -27,8 +27,8 @@ const ROUTES: [&str; 2] = [
     r"SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters\PersistentRoutes",
 ];
 
-const TEXT: u32 = 1;
-const NUMBER: u32 = 4;
+pub const TEXT: u32 = 1;
+pub const NUMBER: u32 = 4;
 const TEXTS: u32 = 7;
 
 #[link(name = "kernel32")]
@@ -66,12 +66,12 @@ unsafe extern "system" {
     fn Sleep(ms: u32);
 }
 
-fn wide(text: &str) -> Vec<u16> {
+pub fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
 /// The first text of a value, or none if there is no such value.
-fn read(path: &str, name: &str) -> Option<String> {
+pub fn read(path: &str, name: &str) -> Option<String> {
     const ANY_TEXT: u32 = 0x2 | 0x20;
     let (path, name) = (wide(path), wide(name));
     let mut data = [0u16; 256];
@@ -94,7 +94,7 @@ fn read(path: &str, name: &str) -> Option<String> {
     (status == 0 && end > 0).then(|| String::from_utf16_lossy(&data[..end]))
 }
 
-fn read_number(path: &str, name: &str) -> Option<u32> {
+pub fn read_number(path: &str, name: &str) -> Option<u32> {
     const ONLY_DWORD: u32 = 0x10;
     let (path, name) = (wide(path), wide(name));
     let (mut number, mut size) = (0u32, 4);
@@ -115,7 +115,7 @@ fn read_number(path: &str, name: &str) -> Option<u32> {
     (status == 0).then_some(number)
 }
 
-fn write(path: &str, name: &str, kind: u32, data: &[u8]) -> u32 {
+pub fn write(path: &str, name: &str, kind: u32, data: &[u8]) -> u32 {
     let (path, name) = (wide(path), wide(name));
     // SAFETY: the texts end in a null, and the size is that of the data.
     unsafe {
@@ -125,7 +125,7 @@ fn write(path: &str, name: &str, kind: u32, data: &[u8]) -> u32 {
 }
 
 /// An empty text removes the value.
-fn write_text(path: &str, name: &str, kind: u32, text: &str) -> u32 {
+pub fn write_text(path: &str, name: &str, kind: u32, text: &str) -> u32 {
     if text.is_empty() {
         let (path, name) = (wide(path), wide(name));
         // SAFETY: the texts end in a null.
@@ -252,7 +252,7 @@ fn set_name(settings: &mut NetworkSettings, name: &str) {
     }
 }
 
-fn ask(operation: u32, settings: *const NetworkSettings) -> u32 {
+pub fn ask(operation: u32, settings: *const NetworkSettings) -> u32 {
     // SAFETY: the pointer is valid during the call, or is not looked at.
     match unsafe { NtSetNetwork(operation, settings) } {
         Status::SUCCESS => 0,

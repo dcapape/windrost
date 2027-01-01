@@ -16,6 +16,7 @@ const TIMEOUT: u32 = 1460;
 const NOT_ENOUGH_MEMORY: u32 = 8;
 const SERVER_FAILURE: u32 = 9002;
 const NAME_ERROR: u32 = 9003;
+const ACCESS_DENIED: u32 = 5;
 const NO_RECORDS: u32 = 9501;
 const NOT_CACHED: u32 = 9701;
 const NO_SERVERS: u32 = 9852;
@@ -303,6 +304,7 @@ fn windows_error(error: i32) -> u32 {
         error::NO_DATA => NO_RECORDS,
         error::NO_RECOVERY => NO_SERVERS,
         error::TRY_AGAIN => TIMEOUT,
+        error::ACCESS_DENIED => ACCESS_DENIED,
         _ => SERVER_FAILURE,
     }
 }

@@ -454,3 +454,50 @@ pub extern "win64" fn check_user_write(address: u64, length: usize, alignment: u
     }
     Status::SUCCESS
 }
+
+// Whole pages, which are not of the pool.
+
+/// `MmAllocatePagesForMdlEx`: here they are also mapped, and in a row. Without enough of them, none.
+pub unsafe extern "win64" fn allocate_pages(
+    first: u64,
+    last: u64,
+    _skip: u64,
+    size: usize,
+    _cache: u32,
+    flags: u32,
+) -> *mut Mdl {
+    const DOES_NOT_ZERO: u32 = 1;
+    let size = size.next_multiple_of(PAGE);
+    let Some(length) = u32::try_from(size).ok().filter(|&length| length != 0) else {
+        return core::ptr::null_mut();
+    };
+    let block = allocate(size, flags & DOES_NOT_ZERO == 0);
+    if block.is_null() {
+        return core::ptr::null_mut();
+    }
+    unsafe {
+        let mdl = allocate_mdl(0, length, 0, 0, core::ptr::null_mut());
+        if mdl.is_null() {
+            free(block);
+            return mdl;
+        }
+        set_mapped(mdl, block as u64, Mdl::MAPPED | Mdl::LOCKED);
+        let pages = mdl.add(1).cast::<u64>();
+        let pages = core::slice::from_raw_parts(pages, size / PAGE);
+        let range = first / PAGE_SIZE..=last / PAGE_SIZE;
+        if !pages.iter().all(|page| range.contains(page)) {
+            free(block);
+            free_mdl(mdl);
+            return core::ptr::null_mut();
+        }
+        mdl
+    }
+}
+
+/// `MmFreePagesFromMdl`. The description is still of the driver.
+pub unsafe extern "win64" fn free_pages(mdl: *mut Mdl) {
+    unsafe {
+        (*mdl).flags &= !(Mdl::MAPPED | Mdl::LOCKED);
+        free(core::mem::take(&mut (*mdl).mapped) as *mut u8);
+    }
+}

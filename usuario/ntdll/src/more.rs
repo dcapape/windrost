@@ -724,12 +724,7 @@ pub unsafe extern "system" fn RtlLcidToLocaleName(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtQueryDefaultLocale(of_user: u8, number: *mut u32) -> Status {
-    unsafe {
-        *number = match of_user {
-            0 => kernel32!("GetSystemDefaultLCID" as fn() -> u32)(),
-            _ => kernel32!("GetUserDefaultLCID" as fn() -> u32)(),
-        };
-    }
+    unsafe { *number = kernel32!("MiosLocaleNumber" as fn(u8) -> u32)(of_user) };
     Status::SUCCESS
 }
 

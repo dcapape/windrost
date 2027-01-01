@@ -1,30 +1,64 @@
-//! `netsh advfirewall`: the firewall, with the words of the Windows one. windrost has a single network,
-//! so there are no profiles: what is said for all of them or for the current one is the same.
+//! `netsh advfirewall`: the firewall, with the words of the Windows one.
 
 use crate::{Values, word};
-use comun::firewall::{BLOCKS, ENABLED, OUTBOUND, Policy, Rule};
+use comun::firewall::{
+    BLOCKS, DOMAIN, ENABLED, EVERYWHERE, OUTBOUND, PRIVATE, PROFILES, PUBLIC, Profile, Rule,
+    applies_in,
+};
 use ordenes::firewall::{self, Rules, set_name, set_program, text, written};
 use ordenes::{Result, failure, folders, say};
 
 const USAGE: &str = r#"Cambia el firewall.
 
-  netsh advfirewall show allprofiles
+  netsh advfirewall show allprofiles|currentprofile|domainprofile|privateprofile|publicprofile
+      [state|firewallpolicy]
   netsh advfirewall show blocked
-  netsh advfirewall set allprofiles state on|off
-  netsh advfirewall set allprofiles firewallpolicy blockinbound|allowinbound,blockoutbound|allowoutbound
+  netsh advfirewall set allprofiles|currentprofile|… state on|off
+  netsh advfirewall set allprofiles|currentprofile|… firewallpolicy
+      blockinbound|allowinbound,blockoutbound|allowoutbound
   netsh advfirewall reset
 
   netsh advfirewall firewall show rule name=all|"Nombre" [dir=in|out]
   netsh advfirewall firewall add rule name="Nombre" dir=in|out action=allow|block
       [program="C:\carpeta\programa.exe"] [protocol=any|tcp|udp|icmpv4|icmpv6|número]
       [localport=80,5000-5010] [remoteport=…] [remoteip=any|localsubnet|10.0.0.0/24,…]
-      [enable=yes|no]
+      [profile=any|domain,private,public] [enable=yes|no]
   netsh advfirewall firewall set rule name="Nombre" [dir=in|out] new enable=yes|no [action=…] …
   netsh advfirewall firewall delete rule name=all|"Nombre" [dir=in|out] [program=…]
-      [protocol=…] [localport=…] [remoteport=…]"#;
+      [profile=…] [protocol=…] [localport=…] [remoteport=…]"#;
 
 fn wrong() -> ordenes::Failure {
     failure(1, USAGE)
+}
+
+/// The flags of the kinds of network, separated by commas.
+fn read_profiles(text: &str) -> Result<u32> {
+    let text = text.to_lowercase();
+    if text.trim() == "any" {
+        return Ok(EVERYWHERE);
+    }
+    let one = |name: &str| match name.trim() {
+        "domain" => Ok(applies_in(DOMAIN)),
+        "private" => Ok(applies_in(PRIVATE)),
+        "public" => Ok(applies_in(PUBLIC)),
+        _ => Err(failure(
+            1,
+            "Uno o varios de los perfiles no valen: son any, o domain, private y public.",
+        )),
+    };
+    text.split(',')
+        .try_fold(0, |all, name| Ok(all | one(name)?))
+}
+
+/// `Privada,Pública`.
+fn write_profiles(rule: &Rule) -> String {
+    let all = [
+        (DOMAIN, "Dominio"),
+        (PRIVATE, "Privada"),
+        (PUBLIC, "Pública"),
+    ];
+    let all = all.iter().filter(|one| rule.is(applies_in(one.0)));
+    all.map(|one| one.1).collect::<Vec<_>>().join(",")
 }
 
 /// What the typed values say, `name=value`, on top of a rule.
@@ -63,15 +97,7 @@ fn apply(rule: &mut Rule, values: &[String]) -> Result {
             "localport" => rule.local_ports = text::read_ports(value)?,
             "remoteport" => rule.remote_ports = text::read_ports(value)?,
             "remoteip" => rule.remotes = text::read_networks(value)?,
-            // There is a single network, and it is treated as a public one.
-            "profile" => {
-                let mut all = value.split(',').map(|one| one.trim().to_lowercase());
-                if !all.any(|one| ["any", "public", "private"].contains(&one.as_str())) {
-                    let why =
-                        "windrost no tiene perfiles: la regla valdría también fuera del dominio.";
-                    return Err(failure(1, why));
-                }
-            }
+            "profile" => rule.flags = rule.flags & !EVERYWHERE | read_profiles(value)?,
             // They change nothing here.
             "description" | "edge" => {}
             "localip" | "interfacetype" if value.eq_ignore_ascii_case("any") => {}
@@ -163,6 +189,7 @@ fn show_rule(rule: &Rule) {
             "Entrada"
         },
     );
+    line("Perfiles:", &write_profiles(rule));
     let program = written(&rule.program);
     line(
         "Programa:",
@@ -268,34 +295,38 @@ fn rules(order: &str, values: &[String]) -> Result {
     Ok(())
 }
 
-fn show_policy(rules: &Rules) {
-    let Policy {
+/// `what`: only that part of it, or nothing for all of it.
+fn show_profile(rules: &Rules, at: usize, what: Option<&str>) {
+    let Profile {
         is_off,
         blocks_inbound,
         blocks_outbound,
-        ..
-    } = rules.policy;
+    } = rules.policy.profiles[at];
+    let name = ["de dominio", "privado", "público"][at];
     let line = |name: &str, value: &str| say!("{name:<38}{value}");
     let outcome = |blocks| if blocks != 0 { "Bloquear" } else { "Permitir" };
-    let used = rules.all.iter().filter(|rule| rule.is(ENABLED)).count();
+    let mine = rules.all.iter().filter(|rule| rule.is(applies_in(at)));
+    let used = mine.clone().filter(|rule| rule.is(ENABLED)).count();
     say!("");
-    say!("Configuración del firewall:");
+    say!("Configuración de Perfil {name}:");
     say!("{}", "-".repeat(70));
-    line(
-        "Estado",
-        if is_off == 0 {
-            "Activado"
-        } else {
-            "Desactivado"
-        },
-    );
-    line("Entrada sin ninguna regla", outcome(blocks_inbound));
-    line("Salida sin ninguna regla", outcome(blocks_outbound));
-    line(
-        "Reglas",
-        &format!("{} ({used} habilitadas)", rules.all.len()),
-    );
-    say!("");
+    if what != Some("firewallpolicy") {
+        line(
+            "Estado",
+            if is_off == 0 {
+                "Activado"
+            } else {
+                "Desactivado"
+            },
+        );
+    }
+    if what != Some("state") {
+        line("Entrada sin ninguna regla", outcome(blocks_inbound));
+        line("Salida sin ninguna regla", outcome(blocks_outbound));
+    }
+    if what.is_none() {
+        line("Reglas", &format!("{} ({used} habilitadas)", mine.count()));
+    }
 }
 
 fn show_blocked() -> Result {
@@ -332,10 +363,10 @@ fn show_blocked() -> Result {
     Ok(())
 }
 
-fn set_policy(values: &Values) -> Result {
+fn set_policy(chosen: &[usize], values: &Values) -> Result {
     let value = values.need(2, &[])?.to_lowercase();
     let what = values.need(1, &[])?.to_lowercase();
-    let mut policy = Policy::INITIAL;
+    let mut policy = Profile::INITIAL;
     match (what.as_str(), value.as_str()) {
         ("state", "on" | "off") => {}
         ("firewallpolicy", both) => {
@@ -354,11 +385,14 @@ fn set_policy(values: &Values) -> Result {
         _ => return Err(wrong()),
     }
     firewall::change(|rules| {
-        if what == "state" {
-            rules.policy.is_off = (value == "off").into();
-        } else {
-            rules.policy.blocks_inbound = policy.blocks_inbound;
-            rules.policy.blocks_outbound = policy.blocks_outbound;
+        for &at in chosen {
+            let profile = &mut rules.policy.profiles[at];
+            if what == "state" {
+                profile.is_off = (value == "off").into();
+            } else {
+                profile.blocks_inbound = policy.blocks_inbound;
+                profile.blocks_outbound = policy.blocks_outbound;
+            }
         }
         Ok(())
     })?;
@@ -366,16 +400,16 @@ fn set_policy(values: &Values) -> Result {
     Ok(())
 }
 
-/// The ones that are the same here.
-fn check_profile(name: &str) -> Result {
-    match name.to_lowercase().as_str() {
-        "allprofiles" | "currentprofile" => Ok(()),
-        "domainprofile" | "privateprofile" | "publicprofile" => Err(failure(
-            1,
-            "windrost no tiene perfiles de red: usa allprofiles.",
-        )),
-        _ => Err(wrong()),
-    }
+/// The places of the kinds of network that are named.
+fn profiles(name: Option<&String>) -> Result<Vec<usize>> {
+    Ok(match name.ok_or_else(wrong)?.to_lowercase().as_str() {
+        "allprofiles" => (0..PROFILES).collect(),
+        "currentprofile" => vec![firewall::current_profile()?],
+        "domainprofile" => vec![DOMAIN],
+        "privateprofile" => vec![PRIVATE],
+        "publicprofile" => vec![PUBLIC],
+        _ => return Err(wrong()),
+    })
 }
 
 pub fn run(arguments: &[String]) -> Result {
@@ -401,14 +435,19 @@ pub fn run(arguments: &[String]) -> Result {
             show_blocked()
         }
         Some("show") => {
-            check_profile(rest.first().ok_or_else(wrong)?)?;
-            show_policy(&firewall::load()?);
+            let chosen = profiles(rest.first())?;
+            let what = rest.get(1).map(|what| what.to_lowercase());
+            if !matches!(what.as_deref(), None | Some("state" | "firewallpolicy")) {
+                return Err(wrong());
+            }
+            let rules = firewall::load()?;
+            for at in chosen {
+                show_profile(&rules, at, what.as_deref());
+            }
+            say!("");
             Ok(())
         }
-        Some("set") => {
-            check_profile(rest.first().ok_or_else(wrong)?)?;
-            set_policy(&Values { all: rest })
-        }
+        Some("set") => set_policy(&profiles(rest.first())?, &Values { all: rest }),
         Some("reset") if rest.is_empty() => {
             firewall::change(|rules| {
                 rules.reset();
@@ -448,7 +487,12 @@ mod tests {
             "profile=private,public",
         ]);
         let web = web.unwrap();
-        assert!(web.is_valid() && web.flags == ENABLED);
+        assert!(web.is_valid());
+        assert_eq!(
+            web.flags,
+            ENABLED | applies_in(PRIVATE) | applies_in(PUBLIC)
+        );
+        assert_eq!(write_profiles(&web), "Privada,Pública");
         assert_eq!(written(&web.program), r"C:\web\web.exe");
         assert_eq!(text::ports(&web.local_ports), "80, 443");
         for bad in [
@@ -456,7 +500,9 @@ mod tests {
             &["name="],
             &["name=Web", "program=web.exe"],
             &["name=Web", "dir=both"],
-            &["name=Web", "profile=domain"],
+            &["name=Web", "profile=home"],
+            &["name=Web", "profile=any,public"],
+            &["name=Web", "profile="],
             &["name=Web", "security=authenticate"],
             &["Web"],
         ] {
@@ -483,6 +529,9 @@ mod tests {
         );
         assert_eq!(is(&["name=web", "localport=81"]), Some(false));
         assert_eq!(is(&["name=web", "protocol=udp"]), Some(false));
+        // They have to be the same ones, as in Windows.
+        assert_eq!(is(&["name=web", "profile=any"]), Some(true));
+        assert_eq!(is(&["name=web", "profile=public"]), Some(false));
         assert_eq!(is(&["name=all", r"program=c:\web.EXE"]), Some(true));
         assert_eq!(is(&["name=other"]), Some(false));
         assert_eq!(is(&["name=web", "color=red"]), None);

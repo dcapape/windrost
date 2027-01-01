@@ -324,7 +324,9 @@ commands are:
 From Windows, use `cargo xtask gestor <command>`.
 
 - Installed apps are run by the name of their program, such as `rg` or `bat`. Those with windows are
-  also in the Start menu.
+  also in the Start menu. Each one is also recorded in the registry, where the other installers
+  record theirs, so it is in [Settings](#settings), in **Aplicaciones**, and removing it there
+  runs `gestor remove`.
 - Downloads use HTTPS, with certificate validation. The SHA-256 published by GitHub is checked; if an
   old file does not have one, `gestor` warns you.
 - If the author does not publish on GitHub, the address and SHA-256 come from the winget repository,
@@ -490,6 +492,7 @@ something, except the addresses, the proxy and the page file, which have a **Gua
 | `configuracion distribuciones` | The keyboard layouts you type with, and which one goes first |
 | `configuracion accesibilidad` | Sticky keys, filter keys and a sound for the lock keys |
 | `configuracion ratón` | Speed of the pointer, main button, lines of the wheel and time of the double click. With a touchpad, also its own speed |
+| `configuracion aplicaciones` | Those that are installed, with their version, what they take up and when they were installed. **Desinstalar** opens the uninstaller of each one |
 | `configuracion sistema` | The memory, and the [page file](#page-file): its size, or having none |
 | `configuracion acerca` | Version, processor, memory and disk. **Copiar** copies them as text |
 
@@ -783,11 +786,48 @@ Win+L locks the session. There is no password: a key or a click unlocks it.
 | `schtasks /create /tn Copy /tr "C:\folder\copy.bat" /sc daily /st 21:00` | Open a program every day at nine in the evening |
 | `schtasks /create /tn Warn /tr "C:\folder\warn.bat" /sc onevent /ec System /mo "*[System[EventID=7000]]"` | Open a program when a service does not start |
 | `wevtutil qe System /c:5 /rd:true /f:text` | The last five things that have happened |
-| `sudo sc create name type= kernel binPath= C:\folder\driver.sys`, `sudo sc start name` | Load a Windows driver. Only those that are software work, and one that fails stops the computer: see [Compatibility](compatibility.md#system-limitations) |
+| `sudo sc create name type= kernel binPath= C:\folder\driver.sys`, `sudo sc start name` | Load a Windows driver. Those of a device are installed in the [Device Manager](#device-manager). One that fails stops the computer: see [Compatibility](compatibility.md#system-limitations) |
 | `schtasks /query`, `schtasks /run /tn Copy`, `schtasks /delete /tn Copy` | Show the tasks, run one now and delete it |
 
 A task that needs the rights of an administrator, or that opens when the computer starts, can only be created
 by one: put `sudo` in front.
+
+## Device Manager
+
+`devmgmt.msc`, or **Administrador de dispositivos** in Start, shows the hardware of the computer in a window
+like the one of Windows, in Spanish or in English. A device with a yellow mark has a problem, or windrost has no
+driver for it; **Propiedades**, or a double click, says which one, with the number that Windows gives it. The page
+**Eventos** has when it was configured and each time that it has started or failed.
+
+The menu **Ver** also shows the devices by what they are plugged into, the interrupts, the memory and the ports
+that each one uses, and the hidden devices. **Buscar cambios de hardware** looks again, although what is plugged
+in or unplugged by USB appears and disappears on its own.
+
+**Deshabilitar dispositivo** stops using one until it is enabled again, also after restarting. It can be done with the
+network card, the sound card, the USB controllers and what is plugged into them, except a keyboard. A stick with a file
+open has to be closed first.
+
+Most drivers are part of windrost: they are updated with it, and they cannot be uninstalled. A PCI or USB device for which
+windrost has none can be given one of Windows, with **Actualizar controlador**: the best one of those already added, that
+of a folder with its `.inf`, or the one that you choose in a list of those that are good for it. Then it can also be
+disabled and uninstalled, and **Revertir controlador**, in its properties, goes back to the one that it had before. All
+of that needs an administrator.
+
+If a driver is not signed by someone who is trusted, or its files have been changed, windrost says so and asks before
+adding it. Say yes only if you trust whoever gave it to you: a driver can do anything to the computer. **Firmante
+digital**, in the properties, says who has signed the one that a device has.
+
+| Command | What it does |
+|---|---|
+| `pnputil /enum-devices /problem` | The devices that do not work |
+| `sudo pnputil /disable-device "ID"`, `sudo pnputil /enable-device "ID"` | Disable a device and enable it, with the ID that `pnputil /enum-devices` gives |
+| `sudo pnputil /add-driver C:\folder\driver.inf /install` | Add a driver, and install it where it is good |
+| `pnputil /enum-drivers` | The ones that have been added |
+| `sudo pnputil /delete-driver oem0.inf /uninstall` | Remove one, also from the devices that have it |
+
+Many drivers of manufacturers do not work yet: see [Compatibility](compatibility.md#system-limitations). One
+that fails stops the computer, even if it is signed. If that happens when it starts, the device is left
+stopped the next time.
 
 ## What has happened
 
@@ -801,6 +841,7 @@ The log of security needs [the rights of an administrator](#user-account-control
 To know who uses a file or a folder:
 
 1. Say that files are audited: `sudo auditpol /set /subcategory:"File System" /success:enable /failure:enable`.
+   For what is refused, as on Windows, `/subcategory:"Handle Manipulation" /failure:enable` is needed too.
 2. In its properties, **Seguridad**, **Editar**, **Auditoría**, add who and what is to be noted. For a key it is in the
    permissions of `regedit`. It takes the rights of an administrator.
 3. Look at the log **Seguridad** in the event viewer. `sudo auditpol /clear /y` stops it.
@@ -996,6 +1037,7 @@ or `configuracion ipv6`, or use the command line:
 | `netsh interface ipv4 set dnsservers "Ethernet" static 1.1.1.1` | Choose the DNS server. `add dnsservers` adds the second one |
 | `netsh interface set interface "Ethernet" disabled` | Turn the card off. With `enabled`, turn it on |
 | `netsh interface set interface "Ethernet" newname=Casa` | Change its name |
+| `netsh interface set interface "Ethernet" category=private` | Say that the network is one you trust, and not a public one, which is what a new one is: the [firewall](#firewall) then uses the rules of the private ones, and confined programs that ask for the local network can use it. With `public`, back to that. Each network keeps its own, even if the card goes into another one in between. `netsh interface show category` shows it. It is specific to windrost |
 
 Changing it needs [the rights of an administrator](#user-account-control): put `sudo` in front of the command.
 What you choose is kept between restarts. Each card has one chosen address of each version and two DNS
@@ -1013,9 +1055,11 @@ does come back, and they can connect to each other inside the computer. The only
 `firewall`, also in Start, shows and changes it. It is in Spanish and in English, depending on the
 [languages you have chosen](#language-of-the-programs); here are its Spanish names:
 
-- **Firewall de este equipo:** turns it on and off, and chooses what is done with what no rule mentions.
+- **Firewall de este equipo:** turns it on and off, and chooses what is done with what no rule mentions. There
+  is one of each for the private networks, for the public ones and for those of a domain, where windrost never
+  is. It says which one is in use.
 - **Reglas de entrada** and **Reglas de salida:** what can come in and go out. Each rule allows or blocks, and
-  can be for one program, protocol, ports and addresses. If one allows something and another blocks it, the
+  can be for one program, protocol, ports, addresses and kinds of network. If one allows something and another blocks it, the
   one that blocks wins.
 - **Conexiones:** which programs are connected or waiting. A rule can be made from any of them.
 - **Bloqueos:** what has not been let through since the computer started. To let a program receive
@@ -1024,17 +1068,18 @@ does come back, and they can connect to each other inside the computer. The only
 The actions are on the right, in the menus and with the right button. `Ctrl+1` to `Ctrl+5` change what is
 shown, `Ctrl+N` makes a rule, `Ctrl+H` enables or disables it, and `Supr` deletes it.
 
-Changes take effect at once, also for the connections that are already open, and are kept after restarting.
+Changes take effect at once, also for the connections that are already open and when going into a network of
+another kind, and are kept after restarting.
 They need [the rights of an administrator](#user-account-control): the window offers to open again with them,
 and the commands need `sudo` in front.
 
 | Command | What it does |
 |---|---|
-| `netsh advfirewall show allprofiles` | Whether it is on, and what it does without a rule |
+| `netsh advfirewall show allprofiles` | Whether it is on, and what it does without a rule, in each kind of network. There are also `currentprofile`, `privateprofile`, `publicprofile` and `domainprofile`, here and in the next one |
 | `netsh advfirewall set allprofiles state off` | Turn it off. With `on`, turn it on |
 | `netsh advfirewall show blocked` | What it has blocked. It is specific to windrost |
 | `netsh advfirewall firewall show rule name=all` | The rules |
-| `netsh advfirewall firewall add rule name="Web" dir=in action=allow protocol=tcp localport=80,443` | Add one. It also takes `program`, `remoteip`, `remoteport` and `enable` |
+| `netsh advfirewall firewall add rule name="Web" dir=in action=allow protocol=tcp localport=80,443` | Add one. It also takes `profile=private,public`, `program`, `remoteip`, `remoteport` and `enable` |
 | `netsh advfirewall firewall set rule name="Web" new enable=no` | Change it |
 | `netsh advfirewall firewall delete rule name="Web"` | Delete it |
 | `netsh advfirewall reset` | Go back to the rules at the start |
@@ -1043,8 +1088,6 @@ and the commands need `sudo` in front.
 
 `firewall.exe` can be copied to Windows 11, where it shows and changes the firewall of Windows. There:
 
-- Each kind of network (domain, private and public) is turned on and off separately, and each rule says in
-  which ones it applies.
 - What a rule asks for that cannot be changed here, such as a service, is shown in **Además** and kept.
 - Looking at the rules is allowed to anyone. Changing them, and seeing **Bloqueos**, needs an administrator:
   the program offers to open again as one.

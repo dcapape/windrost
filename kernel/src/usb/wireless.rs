@@ -512,41 +512,41 @@ pub(super) fn start(bus: &Arc<Mutex<Bus>>, (id, known): (u64, Known)) {
     // Without memory for it, it is as if it were not there.
     _ = scheduler::spawn("wifi USB", scheduler::NORMAL, move || {
         let unplugged = Some(Failure::Gone);
-        match known.maker {
+        _ = match known.maker {
             Maker::MediaTek => {
                 let make = || Some(wifi_mediatek::Chip::new(mediatek::Usb::new(wire)));
-                real::attend(make, unplugged, None);
+                real::attend(make, unplugged, None)
             }
             Maker::MediaTekOld => {
                 let make = || Some(wifi_mediatek_old::Chip::new(mediatek_old::Usb::new(wire)));
-                real::attend(make, unplugged, None);
+                real::attend(make, unplugged, None)
             }
             Maker::MediaTek7601 => {
                 let make = || Some(wifi_mediatek_7601::Chip::new(wire, real::random_mac()));
-                real::attend(make, unplugged, None);
+                real::attend(make, unplugged, None)
             }
             Maker::Marvell(model) => {
                 let make = || Some(marvell::Stick::new(wire, model));
-                real::attend(make, unplugged, None);
+                real::attend(make, unplugged, None)
             }
             Maker::Broadcom => {
                 let make = || Some(broadcom::Stick::new(wire, real::random_mac()));
-                real::attend(make, unplugged, None);
+                real::attend(make, unplugged, None)
             }
             Maker::Atheros(model) => {
                 let link = atheros::Usb::new(wire);
                 let make = || Some(wifi_atheros::Chip::new(link, model, real::random_mac()));
-                real::attend(make, unplugged, None);
+                real::attend(make, unplugged, None)
             }
             Maker::Ralink(model) => {
                 let link = ralink::Usb::new(wire);
                 let make = || Some(wifi_ralink::Chip::new(link, model, real::random_mac()));
-                real::attend(make, unplugged, None);
+                real::attend(make, unplugged, None)
             }
             Maker::RealtekAx(model) => {
                 let link = realtek_ax::Usb::new(wire);
                 let make = || Some(wifi_realtek_ax::Chip::new(link, model, real::random_mac()));
-                real::attend(make, unplugged, None);
+                real::attend(make, unplugged, None)
             }
             Maker::Realtek(model) => {
                 let make = || {
@@ -556,8 +556,8 @@ pub(super) fn start(bus: &Arc<Mutex<Bus>>, (id, known): (u64, Known)) {
                         real::random_mac(),
                     ))
                 };
-                real::attend(make, unplugged, None);
+                real::attend(make, unplugged, None)
             }
-        }
+        };
     });
 }

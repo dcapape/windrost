@@ -36,7 +36,8 @@ pub unsafe extern "system" fn IsValidLocaleName(name: *const u16) -> Bool {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetSystemDefaultLocaleName(target: *mut u16, size: i32) -> i32 {
-    let name = Language::SYSTEM.name().encode_utf16().chain([0]);
+    let name = crate::locale_numbers::system_language().name();
+    let name = name.encode_utf16().chain([0]);
     unsafe { deliver(&name.collect::<Vec<u16>>(), target, size) }
 }
 
@@ -123,7 +124,7 @@ pub extern "system" fn EnumSystemCodePagesA(
 pub extern "system" fn ConvertDefaultLocale(locale: u32) -> u32 {
     match locale {
         0 | 0x400 => locale::user_language().number(),
-        0x800 => Language::SYSTEM.number(),
+        0x800 => crate::locale_numbers::system_language().number(),
         ..0x400 => Language::by_number(locale).map_or(locale, Language::number),
         _ => locale,
     }

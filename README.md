@@ -52,10 +52,13 @@ UEFI and is developed and tested on VirtualBox.
 - **Services, scheduled tasks and permissions.** With `sc`, `schtasks` and `icacls`, and with the
   windows of the services (`services.msc`) and the tasks (`taskschd.msc`). There is an event log, with
   its window (`eventvwr`), and registry keys have permissions too. Who uses a file or a key can be audited. Those of a file are also in its properties.
+- **Device Manager.** `devmgmt.msc` shows the hardware of the computer, the driver of each device and the
+  problems that it has, like the one of Windows. The programs also find it, with `setupapi` and `cfgmgr32`.
 - **Shared folders.** `net use` and `net share` use the folders of other computers and share yours, with
   SMB 2 and 3.
-- **Windows drivers, those that are only software.** The kernel loads `.sys` files as services, but not
-  those of hardware.
+- **Windows drivers, some of them.** The kernel loads `.sys` files as services, and those of PCI and USB devices, with
+  their `.inf`, from the Device Manager or `pnputil`. They can be made with WDM or with KMDF. Many of those of
+  manufacturers still do not work.
 - **User Account Control and a firewall.** Programs cannot change the system without asking you first, in a
   window that no program can answer, and nothing comes in from the network without a rule.
 - **Private keys that programs cannot take.** Only a guardian reads them. It asks before a program uses the
@@ -275,10 +278,14 @@ These seven are not ours. They are included as their projects publish them:
 | [`comun/`](comun) | NT constants and structures shared by the kernel and the libraries |
 | [`bluetooth/`](bluetooth) | The Bluetooth protocols, and a made-up radio to test them |
 | [`firmware/`](firmware) | Where the files that adapters need are kept, and how they are read |
+| [`inf/`](inf) | How the files that install drivers are read |
+| [`kmdf/`](kmdf) | The framework that most of today's Windows drivers are made with |
+| [`ndis/`](ndis) | What the Windows drivers of network cards are made with |
+| [`usbd/`](usbd) | What the Windows drivers of USB devices are made with |
 | [`wifi/`](wifi) | The wifi protocols and, apart, the keys of WPA2 and WPA3 and the drivers of the real cards, with made-up access points and chips to test them |
 | [`programas/`](programas), [`ejemplos/`](ejemplos) | Test programs |
 | [`i2c/`](i2c) | The touchpad and the loudspeaker amplifiers of some laptops, with a made-up laptop to test them |
-| [`usb/`](usb) | The USB hubs, with made-up ones to test them |
+| [`usb/`](usb) | The USB hubs, the reports of HID devices and the descriptors for WinUSB, with made-up ones to test them |
 | [`cortes/`](cortes) | Power-loss simulator for the file system |
 | [`xtask/`](xtask) | Build tool: generates the ISO, controls VirtualBox and runs the tests |
 
@@ -307,15 +314,16 @@ Registry tests run only inside windrost, never on the host. [CLAUDE.md](CLAUDE.m
   [the image that keeps `C:` in memory](docs/user-guide.md#without-any-disk) on them: the normal one looks
   for disks.
 - **USB and Bluetooth:** only keyboards, mice, USB sticks with FAT32, or NTFS only to read, and, over Bluetooth, also
-  loudspeakers and headphones.
+  loudspeakers and headphones. Programs can talk on their own to HID and WinUSB devices.
   Of the Bluetooth adapters that need a firmware file, only those of MediaTek have it, and no real
   adapter has been tested yet.
 - **Wifi:** there is a driver for many cards of MediaTek, Intel, Realtek, Qualcomm Atheros and Ralink, inside
   the computer or by USB: [the list](docs/compatibility.md#wifi). Of the real ones, only an MT7922 has been tried: it finds
   networks, but nobody has come into one with it yet. Everything else is there, with WPA2 and WPA3, and
   is tested with a made-up card.
-- **Windows drivers:** only those that are software. None of a device works: there are no Plug and Play,
-  interrupts, KMDF or minifilters. A driver that fails stops the whole system, as on Windows.
+- **Windows drivers:** those that are software and those of PCI devices, if they are made with WDM or KMDF.
+  There are no network, sound, disk, display or USB drivers of Windows, nor minifilters, so many of those of manufacturers
+  do not work. A driver that fails stops the whole system, as on Windows.
 - **Shared folders:** only files, not printers. The computers of the network are not found by themselves:
   their name or address has to be known.
 - **Programs:** only 64-bit ones. Direct3D 12 stops at feature level 11_1.

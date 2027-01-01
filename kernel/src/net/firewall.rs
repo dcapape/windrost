@@ -12,8 +12,8 @@ use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
 use alloc::vec::Vec;
 use comun::firewall::{
-    self, ANY, BLOCKS, Blocked, ENABLED, HAS_CHANGED, ICMP, LONG_ICMP, MOST_RULES, OUTBOUND,
-    Policy, Ports, Rule, UNUSED,
+    self, ANY, BLOCKS, Blocked, ENABLED, EVERYWHERE, HAS_CHANGED, ICMP, LONG_ICMP, MOST_RULES,
+    OUTBOUND, PROFILES, Policy, Ports, Profile, Rule, UNUSED,
 };
 use comun::nt::Status;
 use core::net::{IpAddr, SocketAddr};
@@ -21,7 +21,9 @@ use core::net::{IpAddr, SocketAddr};
 /// The file with the rules.
 const NAME: &str = "firewall";
 /// It goes first in it, and changes if the rules change shape.
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
+/// The one before there were kinds of network: all of them were the same.
+const WITHOUT_PROFILES: u32 = 1;
 /// How many of the ones not let through are remembered.
 const REMEMBERED: usize = 128;
 
@@ -61,8 +63,12 @@ fn is_among(ports: &[Ports], port: u16) -> bool {
 impl Firewall {
     /// It lets everything through. The one of each test, until it says otherwise.
     pub fn off() -> Self {
-        let policy = Policy {
+        let profile = Profile {
             is_off: 1,
+            ..Profile::INITIAL
+        };
+        let policy = Policy {
+            profiles: [profile; PROFILES],
             ..Policy::INITIAL
         };
         Self::with(policy, Vec::new())
@@ -94,25 +100,36 @@ impl Firewall {
         let (policy, rules) = read(&self.numbers()).expect("está entero");
         assert!(policy == self.policy && rules == self.rules);
         assert!(read(&self.numbers()[1..]).is_none());
+        // What there was before the kinds of network, which is for all of them.
+        let mut old = self.numbers();
+        old.drain(4..POLICY);
+        for flags in old[4..].iter_mut().step_by(RULE) {
+            *flags &= !EVERYWHERE;
+        }
+        let (policy, rules) = read_without_profiles(&old).expect("está entero");
+        assert!(policy.profiles == [self.policy.profiles[0]; PROFILES]);
+        assert!(rules.iter().all(|rule| rule.is_valid()) && rules.len() == self.rules.len());
     }
 
-    pub fn is_on(&self) -> bool {
-        self.policy.is_off == 0
+    pub fn is_on(&self, profile: usize) -> bool {
+        self.policy.profiles[profile].is_off == 0
     }
 
-    /// Can it go through? `is_near`: the other machine is on the same network.
-    pub fn allows(&self, traffic: &Traffic, is_near: bool) -> bool {
-        if !self.is_on() {
+    /// Can it go through in that kind of network? `is_near`: the other machine is on the same one.
+    pub fn allows(&self, traffic: &Traffic, profile: usize, is_near: bool) -> bool {
+        if !self.is_on(profile) {
             return true;
         }
+        let policy = &self.policy.profiles[profile];
         let direction = if traffic.is_outbound { OUTBOUND } else { 0 };
         let mut is_allowed = match traffic.is_outbound {
-            true => self.policy.blocks_outbound == 0,
-            false => self.policy.blocks_inbound == 0,
+            true => policy.blocks_outbound == 0,
+            false => policy.blocks_inbound == 0,
         };
         for (rule, program) in self.rules.iter().zip(&self.programs) {
             let mut remotes = rule.remotes.iter().filter(|one| one.kind != UNUSED);
             let is_about = rule.is(ENABLED)
+                && rule.is(firewall::applies_in(profile))
                 && rule.flags & OUTBOUND == direction
                 && [ANY, traffic.protocol].contains(&rule.protocol)
                 && is_among(&rule.local_ports, traffic.local.port())
@@ -183,14 +200,9 @@ impl Firewall {
 
     /// As it goes to the disk and to the programs.
     fn numbers(&self) -> Vec<u32> {
-        let policy = &self.policy;
-        let mut all = Vec::with_capacity(4 + self.rules.len() * RULE);
-        all.extend([
-            policy.version,
-            policy.is_off,
-            policy.blocks_inbound,
-            policy.blocks_outbound,
-        ]);
+        let mut all = Vec::with_capacity(POLICY + self.rules.len() * RULE);
+        // SAFETY: the same as the rules, below.
+        all.extend(unsafe { *(&raw const self.policy).cast::<[u32; POLICY]>() });
         for rule in &self.rules {
             // SAFETY: the rule is made of whole numbers, without gaps, and its size and alignment
             // are those of an array of them.
@@ -202,26 +214,37 @@ impl Firewall {
 
 const RULE: usize = size_of::<Rule>() / 4;
 const _: () = assert!(size_of::<Rule>() % 4 == 0 && align_of::<Rule>() == 4);
-const _: () = assert!(size_of::<Policy>() == 16);
+const POLICY: usize = size_of::<Policy>() / 4;
+const _: () = assert!(size_of::<Policy>() == 4 + PROFILES * 12 && align_of::<Policy>() == 4);
 
 /// The opposite of `numbers`. `None` if something is missing or left over.
 fn read(numbers: &[u32]) -> Option<(Policy, Vec<Rule>)> {
-    let (&[version, is_off, blocks_inbound, blocks_outbound], rest) =
-        numbers.split_first_chunk::<4>()?;
+    let (policy, rest) = numbers.split_first_chunk::<POLICY>()?;
     let (rules, []) = rest.as_chunks::<RULE>() else {
         return None;
     };
-    let policy = Policy {
-        version,
-        is_off,
-        blocks_inbound,
-        blocks_outbound,
-    };
-    // SAFETY: they have the same size and alignment, and any number is valid in all its fields.
+    // SAFETY: both have the same size and alignment, and any number is valid in all their fields.
+    let policy = unsafe { *(&raw const *policy).cast::<Policy>() };
+    // SAFETY: as above.
     let rules = rules
         .iter()
         .map(|rule| unsafe { *(&raw const *rule).cast::<Rule>() });
     Some((policy, rules.collect()))
+}
+
+/// What a version without kinds of network kept: now it is for all of them.
+fn read_without_profiles(numbers: &[u32]) -> Option<(Policy, Vec<Rule>)> {
+    let (&[version, is_off, blocks_inbound, blocks_outbound], rules) =
+        numbers.split_first_chunk::<4>()?;
+    let profile = [is_off, blocks_inbound, blocks_outbound];
+    let mut now = alloc::vec![version];
+    now.extend([profile; PROFILES].as_flattened());
+    now.extend(rules);
+    let (policy, mut rules) = read(&now)?;
+    for rule in &mut rules {
+        rule.flags |= EVERYWHERE;
+    }
+    Some((policy, rules))
 }
 
 /// Whom a UDP socket has talked to, who can answer it.
@@ -280,11 +303,14 @@ impl Stack {
         }
     }
 
+    fn allows(&self, traffic: &Traffic) -> bool {
+        let is_near = self.is_near(traffic.peer.ip());
+        self.firewall.allows(traffic, self.link.profile(), is_near)
+    }
+
     /// Lets it through or not and, if not, remembers it.
     pub fn filter(&mut self, traffic: &Traffic) -> bool {
-        let is_allowed = self
-            .firewall
-            .allows(traffic, self.is_near(traffic.peer.ip()));
+        let is_allowed = self.allows(traffic);
         if !is_allowed {
             self.firewall.remember(traffic);
         }
@@ -301,12 +327,12 @@ impl Stack {
             local,
             peer,
         };
-        self.firewall.allows(&traffic, self.is_near(peer.ip()))
+        self.allows(&traffic)
     }
 
     /// Before a program talks to someone.
     pub fn check_outbound(&mut self, id: u64, to: SocketAddr) -> Result {
-        if self.link.is_here(to.ip()) || !self.firewall.is_on() {
+        if self.link.is_here(to.ip()) || !self.firewall.is_on(self.link.profile()) {
             return Ok(());
         }
         let source = self.link.source_for(to.ip());
@@ -355,9 +381,13 @@ impl Stack {
 
     /// Can this datagram, which comes from outside, go to that socket?
     pub fn lets_datagram_in(&mut self, id: u64, local: SocketAddr, peer: SocketAddr) -> bool {
+        let in_private = self.link.is_private();
         let entry = self.entry(id).0;
         if entry.asked.expects(peer) {
             return true;
+        }
+        if !entry.may_be_called(peer.ip(), in_private) {
+            return false;
         }
         let program = entry.program.clone();
         self.filter(&Traffic {
@@ -369,8 +399,9 @@ impl Stack {
         })
     }
 
-    /// The rules have changed: the connections that they no longer allow are cut.
-    fn cut_forbidden(&mut self) {
+    /// The rules or the kind of network have changed: the connections that are no longer allowed are
+    /// cut.
+    pub fn cut_forbidden(&mut self) {
         let is_forbidden = |stack: &Self, entry: &Entry, local, peer: SocketAddr, is_outbound| {
             let traffic = Traffic {
                 is_outbound,
@@ -379,8 +410,7 @@ impl Stack {
                 local,
                 peer,
             };
-            let is_near = stack.is_near(peer.ip());
-            !stack.link.is_here(peer.ip()) && !stack.firewall.allows(&traffic, is_near)
+            !stack.link.is_here(peer.ip()) && !stack.allows(&traffic)
         };
         let mut open = Vec::new();
         for (&id, entry) in &self.sockets {
@@ -439,6 +469,7 @@ pub fn restore() -> Firewall {
     };
     let found = match saved.split_first() {
         Some((&FORMAT, rest)) => read(rest),
+        Some((&WITHOUT_PROFILES, rest)) => read_without_profiles(rest),
         _ => None,
     };
     let is_valid = |rules: &[Rule]| rules.len() <= MOST_RULES && rules.iter().all(Rule::is_valid);

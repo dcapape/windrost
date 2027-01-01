@@ -45,6 +45,7 @@ unsafe extern "system" {
     fn GetCommandLineW() -> *const u16;
     fn GetEnvironmentVariableW(name: *const u16, value: *mut u16, size: u32) -> u32;
     fn GetSystemTimeAsFileTime(time: *mut u64);
+    fn GetLocalTime(time: *mut u16);
     fn LoadLibraryW(name: *const u16) -> u64;
     fn GetProcAddress(module: u64, name: *const u8) -> u64;
     fn CreateProcessW(
@@ -336,8 +337,8 @@ pub fn delete_file(path: &str) -> Result {
     }
 }
 
-/// Name, and whether it is a real folder (not a link to another).
-fn list(folder: &str) -> Vec<(String, bool)> {
+/// Name, whether it is a real folder (not a link to another), and its size if it is a file.
+fn list(folder: &str) -> Vec<(String, bool, u64)> {
     const FOLDER: u32 = 0x10;
     const LINK: u32 = 0x400;
     let mut names = Vec::new();
@@ -353,7 +354,8 @@ fn list(folder: &str) -> Vec<(String, bool)> {
             let end = found.name.iter().position(|&c| c == 0).unwrap_or(260);
             let name = String::from_utf16_lossy(&found.name[..end]);
             if name != "." && name != ".." {
-                names.push((name, found.attributes & (FOLDER | LINK) == FOLDER));
+                let size = ((found.size_high as u64) << 32) | found.size_low as u64;
+                names.push((name, found.attributes & (FOLDER | LINK) == FOLDER, size));
             }
             if FindNextFileW(search, &mut found) == 0 {
                 break;
@@ -366,14 +368,18 @@ fn list(folder: &str) -> Vec<(String, bool)> {
 
 /// Names of the files in a folder.
 pub fn files(folder: &str) -> Vec<String> {
-    let files = list(folder).into_iter().filter(|(_, is_folder)| !is_folder);
-    files.map(|(name, _)| name).collect()
+    let files = list(folder)
+        .into_iter()
+        .filter(|(_, is_folder, _)| !is_folder);
+    files.map(|(name, _, _)| name).collect()
 }
 
 /// Names of the folders in a folder.
 pub fn folders(folder: &str) -> Vec<String> {
-    let folders = list(folder).into_iter().filter(|(_, is_folder)| *is_folder);
-    folders.map(|(name, _)| name).collect()
+    let folders = list(folder)
+        .into_iter()
+        .filter(|(_, is_folder, _)| *is_folder);
+    folders.map(|(name, _, _)| name).collect()
 }
 
 /// While it lasts, no other `gestor` changes what is installed.
@@ -422,7 +428,7 @@ pub fn is_open(path: &str) -> bool {
 
 /// Deletes a folder with everything in it.
 pub fn delete_folder(path: &str) -> Result {
-    for (name, is_folder) in list(path) {
+    for (name, is_folder, _) in list(path) {
         let inner = alloc::format!("{path}\\{name}");
         match is_folder {
             true => delete_folder(&inner)?,
@@ -449,10 +455,37 @@ pub fn free_space(folder: &str) -> Result<u64> {
     }
 }
 
+/// What a folder takes up, with everything inside it.
+pub fn folder_size(folder: &str) -> u64 {
+    list(folder)
+        .into_iter()
+        .map(|(name, is_folder, size)| match is_folder {
+            true => folder_size(&alloc::format!("{folder}\\{name}")),
+            false => size,
+        })
+        .sum()
+}
+
+/// Today, as `20270101`, which is how the registry writes the day an app was installed.
+pub fn today() -> String {
+    let mut time = [0; 8];
+    // SAFETY: they are the eight numbers of `SYSTEMTIME`.
+    unsafe { GetLocalTime(time.as_mut_ptr()) };
+    let [year, month, _, day, ..] = time;
+    alloc::format!("{year}{month:02}{day:02}")
+}
+
 /// System DLL. `None` if it does not exist.
 pub fn library(name: &str) -> Option<u64> {
     // SAFETY: they are system DLLs, which can be loaded at any time.
     Some(unsafe { LoadLibraryW(wide(name).as_ptr()) }).filter(|&module| module != 0)
+}
+
+/// A function of a loaded DLL, by its name.
+pub fn function(module: u64, name: &str) -> Option<u64> {
+    let name = alloc::format!("{name}\0");
+    // SAFETY: the module is loaded, and the text ends in a null.
+    Some(unsafe { GetProcAddress(module, name.as_ptr()) }).filter(|&found| found != 0)
 }
 
 pub enum Symbol<'a> {
