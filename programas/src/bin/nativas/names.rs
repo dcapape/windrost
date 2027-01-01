@@ -283,16 +283,19 @@ fn privilege(number: u32, on: bool) {
     check!(number!(RtlAdjustPrivilege, number, on, 0, at(&mut was)), 0);
 }
 
-/// Only in windrost: they change how the whole system works.
+/// They change how the whole system works.
 pub fn of_administrators() {
     const SYSTEM_TIME: u32 = 12;
     const PERMANENT: u32 = 16;
     const DEBUG: u32 = 20;
+    let is_windrost = traces::kernel::is_windrost();
+    // Whoever starts this may have it on, as PowerShell does.
+    privilege(DEBUG, false);
     // Which messages are shown.
     let shown = |level: u32| number!(DbgQueryDebugFilterState, 77, level);
     check!((shown(0), shown(3)), (1, 0));
     check!(number!(NtSetDebugFilterState, 77, 3, 1), 0xC000_0022);
-    check!(number!(NtSystemDebugControl, 0, 0, 0, 0, 0, 0), 0xC000_0022);
+    check!(number!(NtSystemDebugControl, 0, 0, 0, 0, 0, 0), 0xC000_0354);
     privilege(DEBUG, true);
     check!(number!(NtSetDebugFilterState, 77, 3, 1), 0);
     check!((shown(3), shown(4)), (1, 0));
@@ -335,7 +338,9 @@ pub fn of_administrators() {
     // SAFETY: the places are valid.
     unsafe {
         check!(GetSystemTimeAdjustment(&mut now, &mut tick, &mut off), 1);
-        check!((now, tick, off), (156_250, 156_250, 1));
+        check!(tick, 156_250);
+        // Windows may be putting it right by itself.
+        check!((now, off) == (156_250, 1) || !is_windrost, true);
         check!(SetSystemTimeAdjustment(tick * 4, 0), 0);
         check!(GetLastError(), 1314);
         privilege(SYSTEM_TIME, true);
@@ -353,12 +358,16 @@ pub fn of_administrators() {
     check!(number!(NtQueryDefaultLocale, 0, at(&mut locale)), 0);
     check!(number!(NtSetDefaultLocale, 0, locale), 0);
     privilege(SYSTEM_TIME, false);
-    check!(number!(NtSetDefaultLocale, 0, locale), NOT_HELD);
+    check!(number!(NtSetDefaultLocale, 0, locale), 0);
+    check!(number!(NtSetDefaultLocale, 0, 0), 0);
     check!(number!(NtQueryDefaultLocale, 1, at(&mut locale)), 0);
     check!(number!(NtSetDefaultLocale, 1, locale), 0);
-    check!(number!(NtSetDefaultLocale, 1, 0x7777_7777), 0xC000_000D);
+    if is_windrost {
+        check!(number!(NtSetDefaultLocale, 1, 0x7777_7777), 0xC000_000D);
+    }
     check!(number!(NtQueryDefaultUILanguage, at(&mut language)), 0);
     check!(number!(NtSetDefaultUILanguage, language), 0);
+    check!(number!(NtSetDefaultUILanguage, 0), 0x8000_001A);
     check!(number!(NtSetSystemInformation, 9999, 0, 0), 0xC000_0003);
 
     // The security log is only for whoever has that privilege.

@@ -29,6 +29,7 @@ use crate::memory::OutOfMemory;
 use crate::port;
 use crate::process::{Process, UserThread};
 use crate::scheduler::{self, WaitFor, ticks};
+use crate::security::{self, Container};
 use crate::sync::Mutex;
 use crate::time;
 use crate::trace::system::{self, kind};
@@ -36,6 +37,7 @@ pub use afd::Afd;
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::nt::{
     ConnectionInformation, Endpoint, NetworkInformation, NetworkSettings, SocketInformation,
@@ -143,6 +145,8 @@ struct Entry {
     owner: u64,
     /// And its path, for the firewall.
     program: String,
+    /// What whoever has opened it was confined to.
+    container: Option<Arc<Container>>,
     asked: Asked,
     created: i64,
 }
@@ -154,6 +158,12 @@ fn clean(address: SocketAddr) -> SocketAddr {
 }
 
 impl Entry {
+    /// Inside this computer, confined programs only talk to those of their own package.
+    fn is_apart(&self, other: &Self) -> bool {
+        let [own, other] = [self, other].map(|one| one.container.as_ref());
+        own.map(|one| one.what().package()) != other.map(|one| one.what().package())
+    }
+
     /// Can it talk to that address?
     fn admits(&self, address: IpAddr) -> bool {
         match self.family {
@@ -806,6 +816,11 @@ impl Stack {
         }
         let from = SocketAddr::new(packet.from, from);
         let local = SocketAddr::new(packet.to, to);
+        let sender = self.sockets.values().find(|entry| {
+            let is_udp =
+                matches!(&entry.kind, Kind::Udp { class, .. } if *class == Class::Datagrams);
+            !is_foreign && is_udp && entry.port == from.port() && entry.attends(from.ip())
+        });
         let mut listeners = Vec::new();
         for (&id, entry) in &self.sockets {
             // Broadcasts do not reach those who only listen inside here, nor does group traffic
@@ -825,6 +840,10 @@ impl Stack {
                 && *class == Class::Datagrams
                 && peer.is_none_or(|peer| peer == from)
             {
+                // As in Windows, whoever sends it does not get to know.
+                if sender.is_some_and(|sender| sender.is_apart(entry)) {
+                    return counters::add(packet.to, counter::DATAGRAMS);
+                }
                 listeners.push(id);
             }
         }
@@ -863,6 +882,16 @@ impl Stack {
         }
         match self.listener(local).filter(|_| segment.is_request()) {
             Some(listener) => {
+                let caller = self
+                    .sockets
+                    .values()
+                    .find(|entry| matches!(&entry.kind, Kind::Tcp(tcp) if tcp.is(peer, local)));
+                // As in Windows, nobody answers, and the one that calls gets tired.
+                if !is_foreign
+                    && caller.is_some_and(|caller| caller.is_apart(&self.sockets[&listener]))
+                {
+                    return;
+                }
                 if is_foreign {
                     let program = self.entry(listener).0.program.clone();
                     let traffic = Traffic {
@@ -941,6 +970,7 @@ impl Stack {
             is_accepted: false,
             owner,
             program: String::new(),
+            container: None,
             asked: Asked::default(),
             created: time::now(),
         };
@@ -1516,7 +1546,9 @@ impl Socket {
         let mut stack = STACK.lock();
         let stack = stack.as_mut().ok_or(Status::NETWORK_UNREACHABLE)?;
         let id = stack.add(kind, family, owner.id);
-        stack.entry(id).0.program = owner.path.clone();
+        let entry = stack.entry(id).0;
+        entry.program = owner.path.clone();
+        entry.container = security::container();
         Ok(Self::with(id))
     }
 
@@ -1594,7 +1626,9 @@ impl Socket {
             };
             let family = stack.entry(self.id).0.family;
             let id = stack.add(Kind::Idle, family, owner);
-            stack.entry(id).0.program = thread.process.path.clone();
+            let container = stack.entry(self.id).0.container.clone();
+            let entry = stack.entry(id).0;
+            (entry.program, entry.container) = (thread.process.path.clone(), container);
             let peer = stack.give(at, id);
             Ok(Some((Self::with(id), peer)))
         })

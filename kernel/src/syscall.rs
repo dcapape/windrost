@@ -3499,7 +3499,7 @@ impl Call<'_> {
     fn bind_socket(&self) -> Result<Status> {
         let local = self.endpoint(self.arg(1)?)?;
         let local = local.ok_or(Status::INVALID_PARAMETER)?;
-        if local.port() != 0 {
+        if local.port() != 0 && !local.ip().to_canonical().is_loopback() {
             security::may_listen()?;
         }
         self.socket()?.bind(local)?;

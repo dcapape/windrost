@@ -179,7 +179,7 @@ fn count(all: &[Seen], provider: [u8; 16], kind: u8, is_it: impl Fn(&Seen) -> bo
 }
 
 /// Only its `advapi32` has this function.
-fn is_windrost() -> bool {
+pub fn is_windrost() -> bool {
     // SAFETY: the names end in zero.
     unsafe {
         let library = GetModuleHandleW(w("advapi32.dll").ptr());

@@ -128,7 +128,7 @@ Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumeratePrope
   supported.
 - **`NtSystemDebugControl`** always says that the machine did not start with a debugger.
 - **`NtSetDefaultLocale`** changes the formats of the user. Those of the system are the ones of the
-  installation.
+  installation. Windows also accepts numbers of no language; here they give `STATUS_INVALID_PARAMETER`.
 - **`NtWorkerFactoryWorkerReady`** never finds the object that it needs: `ntdll` makes the threads of the
   pool, and there is no function to create one.
 - **`DbgPrint`** and the like only write when the program is being debugged.
@@ -178,8 +178,9 @@ integrity already does:
 - Objects with a name are their own, and so are pipes, which have to start with `LOCAL\`. They cannot
   open other processes nor use mailslots.
 - Network: `internetClient`, `internetClientServer` and `privateNetworkClientServer` decide where they can
-  connect, and they never reach this computer. Any of the first two also lets them ask for names in the
-  local network.
+  connect. Any of the first two also lets them ask for names in the local network. In this computer they
+  only reach those of their own package: as in Windows, what they send to others is lost without an error,
+  and connections get no answer.
 
 What is different from Windows: the registry can still be read whole, because each program reads its files,
 and cannot be written, so there is no place in it for each package (`GetAppContainerRegistryLocation`).

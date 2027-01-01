@@ -204,7 +204,8 @@ fn is_foreign(other: &Token) -> bool {
     own.as_ref().unwrap_or(&thread.process.token).escapes(other)
 }
 
-/// Whether the current thread can talk to that address. This computer is not in its network.
+/// Whether the current thread can talk to that address. Inside this computer, it is when it arrives
+/// that it is looked at who it is for.
 pub fn may_reach(to: SocketAddr) -> Result<(), Status> {
     /// Names have to be asked for, and it is in the local network where they usually are.
     const NAMES: u16 = 53;
@@ -221,7 +222,8 @@ pub fn may_reach(to: SocketAddr) -> Result<(), Status> {
     };
     let goes_out = what.can(access::INTERNET) || what.can(access::INTERNET_SERVER);
     let is_allowed = match is_private {
-        _ if ip.is_loopback() || ip.is_unspecified() => false,
+        _ if ip.is_loopback() => true,
+        _ if ip.is_unspecified() => false,
         true => what.can(access::PRIVATE_NETWORK) || goes_out && to.port() == NAMES,
         false => goes_out,
     };
