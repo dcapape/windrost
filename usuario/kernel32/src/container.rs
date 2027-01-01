@@ -6,6 +6,7 @@ use crate::file::{CreateDirectoryW, DeleteFileW, RemoveDirectoryW};
 use crate::native::NtTokenControl;
 use crate::registry::{RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegGetValueW, RegSetValueExW};
 use crate::security::ConvertSidToStringSidW;
+use crate::service::{Parts, Reader};
 use crate::text::{pointer, wide};
 use crate::{Bool, FALSE, GetLastError, TRUE, check, error, fail};
 use alloc::string::String;
@@ -64,6 +65,51 @@ pub fn data_of(token: u64) -> Option<Vec<u8>> {
             }
         }
     }
+}
+
+/// Only in windrost, for `ws2_32.dll`: asks the DNS servers through `services.exe`, if this program
+/// is confined. It returns an error of Winsock, or -1 if it is not and can ask by itself.
+///
+/// # Safety
+///
+/// What there is and what fits have to be stated.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn MiosAskNames(
+    question: *const u8,
+    length: usize,
+    target: *mut u8,
+    room: usize,
+    size: *mut usize,
+) -> i32 {
+    const NOT_CONFINED: i32 = -1;
+    const NO_RECOVERY: i32 = 11003;
+    /// Ten seconds, if the service is being opened.
+    const TRIES: u32 = 2000;
+    const NOT_ALLOWED: i32 = 10013;
+    if data_of(operation::OF_PROCESS).is_none_or(|data| data.is_empty()) {
+        return NOT_CONFINED;
+    }
+    // SAFETY: the caller guarantees it.
+    let question = unsafe { core::slice::from_raw_parts(question, length) };
+    let request = Parts::default().put(question);
+    let answer = match crate::service::ask_soon(comun::keeper::NAMES, TRIES, request) {
+        Ok(answer) => answer,
+        Err(error::ACCESS_DENIED) => return NOT_ALLOWED,
+        Err(_) => return NO_RECOVERY,
+    };
+    let mut answer = Reader(&answer);
+    let (Ok(error), Ok(data)) = (answer.number(), answer.take()) else {
+        return NO_RECOVERY;
+    };
+    if data.len() > room {
+        return NO_RECOVERY;
+    }
+    // SAFETY: it fits.
+    unsafe {
+        target.copy_from_nonoverlapping(data.as_ptr(), data.len());
+        *size = data.len();
+    }
+    error as i32
 }
 
 /// The credentials of a program that is going to be confined, made out of `token` or, if it is

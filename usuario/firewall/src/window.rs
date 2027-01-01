@@ -375,13 +375,10 @@ impl App {
     }
 
     /// Where the part of a kind of network starts, and that of its button and its boxes from there.
-    fn place_of(&self, at: usize) -> (i32, i32, i32) {
+    fn place_of(at: usize) -> (i32, i32, i32) {
         const FIRST: i32 = 84;
         const EACH: i32 = 112;
-        match self.settings.len() {
-            1 => (FIRST, 4, 48),
-            _ => (FIRST + EACH * at as i32, 72, 22),
-        }
+        (FIRST + EACH * at as i32, 72, 22)
     }
 
     fn arrange(&self) {
@@ -400,7 +397,7 @@ impl App {
         });
         let left = middle.left + MARGIN;
         for (at, [switch, boxes @ ..]) in self.settings.iter().enumerate() {
-            let (top, button_top, boxes_top) = self.place_of(at);
+            let (top, button_top, boxes_top) = Self::place_of(at);
             let top = middle.top + top;
             switch.place(Rect {
                 left,
@@ -474,7 +471,7 @@ impl App {
         let is_other = self.view.replace(view) != view;
         let is_overview = view == View::Overview;
         if is_other {
-            self.table.show(view, self.settings.len() > 1);
+            self.table.show(view, self.policy.borrow().has_groups);
         }
         set_visible(self.table.window, !is_overview);
         for control in self.settings.as_flattened() {
@@ -661,9 +658,8 @@ impl App {
         canvas.text(title, title_area, self.large_font, color, paint::ONE_LINE);
         let lines = paint::SEVERAL_LINES;
         canvas.text(what, area(left, 48, 84), self.font, paint::BLACK, lines);
-        let has_profiles = policy.profiles.len() > 1;
-        for (at, profile) in policy.profiles.iter().enumerate().filter(|_| has_profiles) {
-            let top = self.place_of(at).0;
+        for (at, profile) in policy.profiles.iter().enumerate() {
+            let top = Self::place_of(at).0;
             let state = match profile.is_on {
                 _ if profile.blocks_everything && profile.is_on => {
                     either!(
@@ -731,7 +727,7 @@ impl App {
             "\r\nIf one rule blocks something and another allows it, the one that blocks wins. \
              The programs on this computer can always connect to each other."
         );
-        let (top, button, boxes) = self.place_of(self.settings.len() - 1);
+        let (top, button, boxes) = Self::place_of(self.settings.len() - 1);
         let top = top + button.max(boxes + 20) + 44;
         let place = area(left, top, top + 160);
         canvas.text(&summary, place, self.font, paint::GRAY, lines);
@@ -765,10 +761,6 @@ impl App {
                         id::NEW_OUTBOUND,
                     ),
                 ]);
-                // With several, each one has its own button.
-                if let [only] = &self.policy.borrow().profiles[..] {
-                    lines.push(Action(switch_text(only), id::SWITCH));
-                }
                 lines.push(Action(either!("Restaurar…", "Restore…"), id::RESET));
             }
             View::Inbound | View::Outbound => {

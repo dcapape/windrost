@@ -185,11 +185,20 @@ integrity already does:
   reach those of their own package, and are only reached by them: what others send is lost, and connections
   get no answer.
 
-In the network there are two differences. Windows takes everything for Internet when the network is a public
-one, and here it is always a private one. And with the first two capabilities they can ask for names in the
-local network, because here it is not a service that does it.
+What counts as the local network depends on the kind of network, as in Windows: in a public one, which is what
+it is until someone says otherwise, everything counts as the Internet. `netsh interface set interface
+"Ethernet" category=private` makes it private.
 
-Besides, the registry can still be read whole, because each program reads its files,
+Each network keeps its own kind. It is told from the others by the physical address of its router and, if it
+is a wireless one, by its name. The kernel finds out that address, and takes the network for a public one until
+`services.exe` tells it otherwise (`NtSetNetwork`, `SET_CATEGORY`), which looks for it in
+`HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\NetworkList`. `Profiles` and `Signatures\Unmanaged` have there
+the same values as in Windows. A network without a router is not kept.
+
+Names are asked for by `services.exe`, as the `Dnscache` service does in Windows, so they work with any of the
+three capabilities, wherever the DNS server is. Without any, there are no names.
+
+What is different from Windows: the registry can still be read whole, because each program reads its files,
 and cannot be written, so there is no place in it for each package (`GetAppContainerRegistryLocation`).
 Windows and the clipboard are only protected by the integrity level.
 

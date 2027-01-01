@@ -132,23 +132,21 @@ fn protocols(rule: &Rule) -> Vec<u32> {
     all
 }
 
-/// The kinds of network, if there are several, what else the rule asks for and the buttons. It also
+/// The kinds of network, what else the rule asks for and the buttons. It also
 /// returns the height.
 fn last_items<'a>(policy: &Policy, extra: &'a str) -> (Vec<Item<'a>>, i16) {
     let mut items = Vec::new();
     let mut top = END;
-    if policy.profiles.len() > 1 {
-        items.push(label(either!("Redes:", "Networks:"), [8, top + 1, 62, 10]));
-        for (at, profile) in (0..).zip(&policy.profiles) {
-            let left = 72 + 70 * at;
-            items.push(check(
-                profile.name,
-                PROFILE + at as u16,
-                [left, top, 70, 11],
-            ));
-        }
-        top += 17;
+    items.push(label(either!("Redes:", "Networks:"), [8, top + 1, 62, 10]));
+    for (at, profile) in (0..).zip(&policy.profiles) {
+        let left = 72 + 70 * at;
+        items.push(check(
+            profile.name,
+            PROFILE + at as u16,
+            [left, top, 70, 11],
+        ));
     }
+    top += 17;
     if !extra.is_empty() {
         items.push(label(either!("Además:", "Also:"), [8, top, 62, 10]));
         items.push(label(extra, [72, top, 210, 28]));
@@ -169,8 +167,7 @@ fn last_items<'a>(policy: &Policy, extra: &'a str) -> (Vec<Item<'a>>, i16) {
 fn read(dialog: Window, old: &Rule, policy: &Policy) -> Rule {
     let text = |id: u16| dialog.item(id).text();
     let profiles = (0..).zip(&policy.profiles);
-    let chosen =
-        profiles.filter(|(at, _)| policy.profiles.len() > 1 && is_checked(dialog, PROFILE + at));
+    let chosen = profiles.filter(|(at, _)| is_checked(dialog, PROFILE + at));
     Rule {
         name: text(NAME),
         is_enabled: is_checked(dialog, IS_ENABLED),
@@ -248,10 +245,8 @@ pub fn edit(
         let at = all.iter().position(|number| *number == rule.protocol);
         list.send(SET_CHOSEN, at.unwrap_or(0), 0);
         follow_protocol(dialog, rule);
-        if policy.profiles.len() > 1 {
-            for (at, profile) in (0..).zip(&policy.profiles) {
-                set_checked(dialog, PROFILE + at, rule.profiles & profile.bit != 0);
-            }
+        for (at, profile) in (0..).zip(&policy.profiles) {
+            set_checked(dialog, PROFILE + at, rule.profiles & profile.bit != 0);
         }
     };
     let mut result = None;

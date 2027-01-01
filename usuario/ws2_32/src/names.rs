@@ -143,7 +143,11 @@ fn answers<T>(data: &[u8], question: &[u8], wanted: u16, read: Read<T>) -> Optio
 
 fn ask<T>(name: &str, kind: u16, read: Read<T>) -> Result<Vec<T>> {
     let question = question(name, kind).ok_or(error::HOST_NOT_FOUND)?;
-    let answer = converse(&question)?;
+    let answer = converse(&question).map_err(|error| match error {
+        // As in Windows, a confined program does not get to know why.
+        error::ACCESS_DENIED => error::HOST_NOT_FOUND,
+        error => error,
+    })?;
     answers(&answer, &question, kind, read).unwrap_or(Err(error::TRY_AGAIN))
 }
 
@@ -160,8 +164,61 @@ pub fn servers(information: &NetworkInformation) -> Vec<IpAddr> {
     all
 }
 
-/// Asks the DNS servers, one after another, and returns the whole answer.
+/// The whole answer of a DNS server. For a confined program, which may not reach them, it is
+/// `services.exe` that asks.
 pub fn converse(question: &[u8]) -> Result<Vec<u8>> {
+    let mut answer = alloc::vec![0; LONGEST_ANSWER];
+    let mut size = 0;
+    // SAFETY: what there is and what fits are stated.
+    match unsafe {
+        let (data, length) = (question.as_ptr(), question.len());
+        native::MiosAskNames(data, length, answer.as_mut_ptr(), answer.len(), &mut size)
+    } {
+        NOT_CONFINED => converse_directly(question),
+        0 if is_answer(&answer[..size], question) => {
+            answer.truncate(size);
+            Ok(answer)
+        }
+        0 => Err(error::TRY_AGAIN),
+        error => Err(error),
+    }
+}
+
+/// What `MiosAskNames` says to those that can ask by themselves.
+const NOT_CONFINED: i32 = -1;
+/// Its size goes in 16 bits.
+const LONGEST_ANSWER: usize = 0xFFFF;
+
+/// Only in windrost: for `services.exe`, which asks for others. It returns an error of Winsock.
+///
+/// # Safety
+///
+/// What there is and what fits have to be stated.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn MiosConverse(
+    question: *const u8,
+    length: usize,
+    target: *mut u8,
+    room: usize,
+    size: *mut usize,
+) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        *size = 0;
+        match converse_directly(core::slice::from_raw_parts(question, length)) {
+            Ok(answer) if answer.len() <= room => {
+                target.copy_from_nonoverlapping(answer.as_ptr(), answer.len());
+                *size = answer.len();
+                0
+            }
+            Ok(_) => error::NO_RECOVERY,
+            Err(error) => error,
+        }
+    }
+}
+
+/// Asks the DNS servers, one after another.
+fn converse_directly(question: &[u8]) -> Result<Vec<u8>> {
     const ROUNDS: usize = 2;
     const ANSWER_LIMIT: u32 = 2_000;
     let servers = servers(&network_ready()?);

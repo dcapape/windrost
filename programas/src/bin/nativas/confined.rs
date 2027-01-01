@@ -172,6 +172,13 @@ fn limits() {
         };
         check!(pipe(r"\\.\pipe\nativas"), ACCESS_DENIED);
         check!(pipe(r"\\.\pipe\LOCAL\nativas"), 0);
+        // Nor does it reach the service manager, or stand in for whoever asks for names.
+        if traces::kernel::is_windrost() {
+            let prefix = r"\\.\pipe\protectedprefix\mi-os";
+            let manager = format!(r"{prefix}\services");
+            check!(open(&manager, READ | WRITE, EXISTING), ACCESS_DENIED);
+            check!(pipe(&format!(r"{prefix}\names")), ACCESS_DENIED);
+        }
 
         let mut data = [0; 64];
         check!(WSAStartup(0x202, &mut data), 0);
@@ -188,20 +195,8 @@ fn limits() {
         const WSAEACCES: i32 = 10013;
         // In this computer it is not told that it does not arrive.
         check!(send([127, 0, 0, 1], 9), 0);
-        // Nor in the local network, for which it has no capability. Connections do fail there, but
-        // Windows makes no difference if the network is a public one, and it may have none.
+        // Nor outside: what it may not reach depends on the network, and there may be none.
         check!(send([10, 0, 2, 2], 9) != WSAEACCES, true);
-        check!(send([10, 0, 2, 3], 53) != WSAEACCES, true);
-        if traces::kernel::is_windrost() {
-            let mut to = here(9);
-            to[4..8].copy_from_slice(&[10, 0, 2, 2]);
-            let one = self::socket(2, 1, 6);
-            check!(
-                (connect(one, to.as_ptr(), 16), WSAGetLastError()),
-                (-1, WSAEACCES)
-            );
-            closesocket(one);
-        }
         check!(send([192, 0, 2, 1], 9) != WSAEACCES, true);
     }
 }

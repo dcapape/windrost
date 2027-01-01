@@ -888,6 +888,7 @@ impl Windows {
         let state = get::<i32>(&self.policy, policy::MODIFY_STATE).unwrap_or(0);
         Ok(Policy {
             profiles,
+            has_groups: true,
             warning: match state {
                 0 => "",
                 1 => {

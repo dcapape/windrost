@@ -121,11 +121,11 @@ impl Table {
     }
 
     /// Empties it and puts the columns of another view.
-    pub fn show(&self, view: View, has_profiles: bool) {
+    pub fn show(&self, view: View, has_groups: bool) {
         self.rows.take();
         self.window.send(DELETE_ALL, 0, 0);
         self.order.set(view.has_rules().then_some((0, false)));
-        let columns = view.columns(has_profiles);
+        let columns = view.columns(has_groups);
         if columns != *self.columns.borrow() {
             self.window.quietly(|| self.put_columns(columns));
         }

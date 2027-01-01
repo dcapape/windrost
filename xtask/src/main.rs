@@ -2519,6 +2519,15 @@ const SCENARIOS: [Scenario; 172] = [
             "anotado: true",
             "sin la regla se prohíbe: false",
             "quitar: Reglas eliminadas: 1.",
+            "red guardada: true",
+            "en la pública se prohíbe: false",
+            "es privada: true",
+            "en la privada se prohíbe: true",
+            "sin firewall se prohíbe: false",
+            "red nueva: true",
+            "la nueva es privada: false",
+            "redes: Red, Red 2",
+            "la de antes es privada: true",
             "en-US, es-ES: Turn the firewall off",
             "es-ES, en-US: Desactivar el firewall",
             "firewall cerrado: exit code: 0",
@@ -5843,6 +5852,11 @@ const SCENARIOS: [Scenario; 172] = [
                 "<mayús+tab> <esperar 3000><foto settings-network-off>",
             ),
             ("encender la tarjeta", " "),
+            // The button that changes the name is off, and is skipped.
+            (
+                "elegir la red privada",
+                "<tab><tab><abajo><esperar 1500><foto settings-network-private>",
+            ),
             (
                 "escribe en ipv4",
                 "<foto settings-ipv4><tab><tab><abajo><tab>10.0.2.77<tab><tab><tab><tab>9.9.9.9<esperar 300><foto settings-ipv4-manual><tab> ",
@@ -5870,6 +5884,7 @@ const SCENARIOS: [Scenario; 172] = [
             "se apaga: true",
             "se enciende: true",
             "otra vez con dirección: true",
+            "es privada: true",
             "IPv4 a mano: true",
             "IPv4 automática: true",
             "IPv6 a mano: true",
@@ -5894,19 +5909,20 @@ const SCENARIOS: [Scenario; 172] = [
             ),
             (
                 r"C:\>",
-                r#"sudo cmd /c "netsh interface ipv4 set address Ethernet static 10.0.2.88 255.255.255.0 10.0.2.2 & netsh interface set interface Ethernet newname=Casa"<intro><esperar 5000><izquierda><intro><esperar 5000>reboot<intro>"#,
+                r#"sudo cmd /c "netsh interface ipv4 set address Ethernet static 10.0.2.88 255.255.255.0 10.0.2.2 & netsh interface set interface Ethernet newname=Casa category=private"<intro><esperar 5000><izquierda><intro><esperar 5000>reboot<intro>"#,
             ),
             ("Reiniciando.", "<esperar 100>"),
             (
                 r"> C:\Windows\RustShell\rust-shell.exe",
                 // What it waits for is already there from the first time.
-                "<esperar 20000><win><esperar 1500>terminal<esperar 1000><intro><esperar 5000>ipconfig /all<intro>",
+                "<esperar 20000><win><esperar 1500>terminal<esperar 1000><intro><esperar 5000>ipconfig /all<intro><esperar 2000>netsh interface show category<intro>",
             ),
         ],
         expected: &[
             "Reiniciando.",
             "Adaptador de Ethernet Casa:",
             ".: 10.0.2.88",
+            "Casa: red privada",
         ],
     },
     Scenario {

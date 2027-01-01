@@ -11,7 +11,7 @@ use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::access;
-use comun::nt::{Endpoint, NetworkSettings, StaticRoute, Status, Traffic, network};
+use comun::nt::{Category, Endpoint, NetworkSettings, StaticRoute, Status, Traffic, network};
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 /// The frames that a card has sent and those that have reached it.
@@ -697,7 +697,7 @@ pub fn routes() {
 pub fn firewall() {
     use super::firewall::Firewall;
     use comun::firewall::{ANY, BLOCKS, HAS_CHANGED, Network, OUTBOUND, Policy, Ports, Rule};
-    use comun::firewall::{TCP as RULE_TCP, put};
+    use comun::firewall::{EVERYWHERE, PRIVATE, PUBLIC, TCP as RULE_TCP, applies_in, put};
 
     const SERVER: &str = r"C:\Program Files\Señal\Server.exe";
     let rule = |flags: u32, program: &str| {
@@ -775,10 +775,8 @@ pub fn firewall() {
     assert_eq!(connect(&mut a, &mut b, 80).1, Ok(false));
     // Turned off, everything goes through, and what is not there is rejected.
     let policy = b.stack.firewall.policy();
-    let off = Policy {
-        is_off: 1,
-        ..policy
-    };
+    let mut off = policy;
+    off.profiles[PUBLIC].is_off = 1;
     assert_eq!(b.stack.set_firewall(off, Vec::new()), Ok(()));
     assert_eq!(connect(&mut a, &mut b, 80).1, Ok(true));
     let refused = Err(Status::CONNECTION_REFUSED);
@@ -786,10 +784,51 @@ pub fn firewall() {
     // Whoever had read the previous ones has to read them again.
     assert_eq!(b.stack.set_firewall(policy, Vec::new()), Err(HAS_CHANGED));
     let on = Policy {
-        is_off: 0,
+        profiles: policy.profiles,
         ..b.stack.firewall.policy()
     };
     assert_eq!(b.stack.set_firewall(on, Vec::new()), Ok(()));
+
+    // What is for a kind of network is only for it, and going into another one cuts what was open.
+    let mut at_home = rule(0, SERVER);
+    at_home.flags ^= EVERYWHERE ^ applies_in(PRIVATE);
+    change(&mut b, &[at_home]);
+    assert_eq!(connect(&mut a, &mut b, 80).1, Ok(false));
+    let recognize = |computer: &mut Computer, is_private| {
+        let router = computer.stack.link.place.router;
+        let category = Category { router, is_private };
+        assert_eq!(computer.stack.recognize(&category), Ok(()));
+    };
+    recognize(&mut b, 1);
+    let (open_one, outcome) = connect(&mut a, &mut b, 80);
+    assert_eq!(outcome, Ok(true));
+    recognize(&mut b, 1);
+    settle(&mut a, &mut b);
+    assert_eq!(a.stack.entry(open_one).0.tcp().unwrap().is_open(), Ok(true));
+    recognize(&mut b, 0);
+    settle(&mut a, &mut b);
+    let entry = a.stack.entry(open_one).0;
+    assert!(entry.tcp().unwrap().is_open().is_err());
+    change(&mut b, &[]);
+    // The network is the one of its router. With another one, it is a public one again.
+    b.stack.link.settings.long_gateway = a.local().octets();
+    discovery::choose(&mut b.stack.link);
+    settle(&mut a, &mut b);
+    let router = a.stack.link.mac();
+    assert!(b.stack.link.place.router == router && !b.stack.link.is_private());
+    let wrong = Category {
+        router: [9; 6],
+        is_private: 1,
+    };
+    assert!(b.stack.recognize(&wrong).is_err() && !b.stack.link.is_private());
+    recognize(&mut b, 1);
+    settle(&mut a, &mut b);
+    assert!(b.stack.link.is_private() && b.stack.link.place.is_recognized);
+    b.stack.link.learn(here, [9; 6]);
+    settle(&mut a, &mut b);
+    assert!(!b.stack.link.is_private() && !b.stack.link.place.is_recognized);
+    b.stack.link.learn(here, router);
+    b.stack.link.discovery.forget_gateway();
 
     // A datagram only comes in if it is an answer.
     let (one, two) = (
@@ -869,39 +908,50 @@ pub fn confined() {
     let outside = a.open(datagrams(false), 6000);
     a.open(Kind::Listening(20), 90);
 
-    // The other computer is in the local network.
+    // To whom it can talk and who can call it, first in a public network and then in a private one.
     let mut port = 7000;
-    for (capabilities, is_let) in [
-        (&[][..], false),
-        (&[access::INTERNET, access::INTERNET_SERVER], false),
-        (&[access::PRIVATE_NETWORK], true),
-    ] {
-        port += 10;
-        let mut open = |computer: &mut Computer, kind, port| {
-            let id = computer.open(kind, port);
-            computer.stack.entry(id).0.container = container(1, capabilities);
-            id
-        };
-        // What it sends is lost without an error, and nobody can send it anything.
-        let own = open(&mut b, datagrams(false), port);
-        let to_own = SocketAddr::new(there, port);
-        assert_eq!(a.stack.send(outside, b"hola", Some(to_own)), Ok(Some(4)));
-        settle(&mut a, &mut b);
-        assert_eq!(b.read(own, 10).is_some(), is_let);
-        assert_eq!(b.stack.send(own, b"hola", Some(to_a)), Ok(Some(4)));
-        settle(&mut a, &mut b);
-        assert_eq!(a.read(outside, 10).is_some(), is_let);
-        // But it does know that it cannot connect.
-        let caller = open(&mut b, Kind::Idle, port + 1);
-        let outcome = b.stack.connect(caller, SocketAddr::new(here, 90));
-        let denied = Err(Status::ACCESS_DENIED);
-        assert_eq!(outcome, if is_let { Ok(None) } else { denied });
-        open(&mut b, Kind::Listening(4), port + 2);
-        let caller = a.open(Kind::Idle, port);
-        _ = a.stack.connect(caller, SocketAddr::new(there, port + 2));
-        settle(&mut a, &mut b);
-        let outcome = a.stack.entry(caller).0.tcp().unwrap().is_open();
-        assert_eq!(outcome, Ok(is_let));
+    let cases: [(&[&[u8]], _, _); 4] = [
+        (&[], [false, false], [false, false]),
+        (&[access::INTERNET], [true, false], [false, false]),
+        (&[access::INTERNET_SERVER], [true, false], [true, false]),
+        (&[access::PRIVATE_NETWORK], [false, true], [false, true]),
+    ];
+    for (capabilities, goes_out, comes_in) in cases {
+        for in_private in [false, true] {
+            port += 10;
+            b.stack.link.place.is_private = in_private;
+            let (goes_out, comes_in) =
+                (goes_out[in_private as usize], comes_in[in_private as usize]);
+            let open = |computer: &mut Computer, kind, port| {
+                let id = computer.open(kind, port);
+                computer.stack.entry(id).0.container = container(1, capabilities);
+                id
+            };
+            let own = open(&mut b, datagrams(false), port);
+            let to_own = SocketAddr::new(there, port);
+            assert_eq!(a.stack.send(outside, b"hola", Some(to_own)), Ok(Some(4)));
+            settle(&mut a, &mut b);
+            assert_eq!(b.read(own, 10).is_some(), comes_in);
+            // What is not allowed is lost without an error.
+            assert_eq!(b.stack.send(own, b"hola", Some(to_a)), Ok(Some(4)));
+            settle(&mut a, &mut b);
+            assert_eq!(a.read(outside, 10).is_some(), goes_out);
+            // And now it is an answer.
+            assert_eq!(a.stack.send(outside, b"hola", Some(to_own)), Ok(Some(4)));
+            settle(&mut a, &mut b);
+            assert_eq!(b.read(own, 10).is_some(), goes_out);
+            // But it does know that it cannot connect.
+            let caller = open(&mut b, Kind::Idle, port + 1);
+            let outcome = b.stack.connect(caller, SocketAddr::new(here, 90));
+            let denied = Err(Status::ACCESS_DENIED);
+            assert_eq!(outcome, if goes_out { Ok(None) } else { denied });
+            open(&mut b, Kind::Listening(4), port + 2);
+            let caller = a.open(Kind::Idle, port);
+            _ = a.stack.connect(caller, SocketAddr::new(there, port + 2));
+            settle(&mut a, &mut b);
+            let outcome = a.stack.entry(caller).0.tcp().unwrap().is_open();
+            assert_eq!(outcome, Ok(comes_in));
+        }
     }
 
     // In the same computer, only those of the same package, whatever they can do.

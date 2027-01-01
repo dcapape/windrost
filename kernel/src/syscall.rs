@@ -3267,6 +3267,7 @@ impl Call<'_> {
             operation @ network::ADD_ROUTE..=network::CHANGE_ROUTE => {
                 net::change_routes(operation, &self.read(self.arg(1)?)?)?;
             }
+            network::SET_CATEGORY => net::recognize(&self.read(self.arg(1)?)?)?,
             _ => return Err(Status::INVALID_PARAMETER),
         }
         Ok(Status::SUCCESS)

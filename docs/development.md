@@ -213,7 +213,7 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `ac97-sound` | The same as `sound`, with the other sound card |
 | `sound-file` | The same, with the test sound that comes with windrost, opened with a double click |
 | `playforge`, `playforge-file` | A video and that same sound, in the media player that comes with windrost |
-| `network-settings`, `network-startup` | Choosing the address, the DNS servers and the proxy, and keeping them after a restart |
+| `network-settings`, `network-startup` | Choosing the address, the DNS servers, the kind of network and the proxy, and keeping them after a restart. Also what confined programs reach |
 | `packages` | `.msi` packages |
 | `direct3d`, `vulkan`, `opengl` | 3D graphics |
 | `network`, `manager` | Network and package manager. They need the Internet |

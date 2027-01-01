@@ -40,8 +40,8 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::nt::{
-    ConnectionInformation, Endpoint, NetworkInformation, NetworkSettings, SocketInformation,
-    StaticRoute, Status, counter, network,
+    Category, ConnectionInformation, Endpoint, NetworkInformation, NetworkSettings,
+    SocketInformation, StaticRoute, Status, counter, network,
 };
 use comun::random;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
@@ -165,9 +165,9 @@ impl Entry {
     }
 
     /// Whether what it is confined to lets another computer call it.
-    pub fn may_be_called(&self, from: IpAddr) -> bool {
+    pub fn may_be_called(&self, from: IpAddr, in_private: bool) -> bool {
         let container = self.container.as_ref();
-        container.is_none_or(|container| container.may_be_called(from))
+        container.is_none_or(|container| container.may_be_called(from, in_private))
     }
 
     /// Can it talk to that address?
@@ -395,6 +395,33 @@ impl Stack {
         self.settle(true);
     }
 
+    /// If the card is in another kind of network, what the firewall does not allow there is over. Says
+    /// whether it is so.
+    fn look_at_place(&mut self) -> bool {
+        let is_other = self.link.look_at_place();
+        if is_other {
+            self.cut_forbidden();
+        }
+        is_other
+    }
+
+    /// Someone says of which kind the network with that router is.
+    fn recognize(&mut self, category: &Category) -> Result {
+        self.look_at_place();
+        let place = &mut self.link.place;
+        if category.router != place.router {
+            return Err(Status::NETWORK_UNREACHABLE);
+        }
+        let is_private = category.is_private != 0;
+        let is_other = is_private != place.is_private;
+        (place.is_recognized, place.is_private) = (true, is_private);
+        if is_other {
+            self.cut_forbidden();
+            self.settle(true);
+        }
+        Ok(())
+    }
+
     /// If the addresses are no longer the same, the connections of those that are gone are over.
     /// Says whether anything has changed.
     fn look_at_addresses(&mut self) -> bool {
@@ -500,6 +527,7 @@ impl Stack {
             self.long_dhcp.tick(&mut self.link);
         }
         news |= self.look_at_addresses();
+        news |= !is_closed && self.look_at_place();
         for (&id, entry) in &mut self.sockets {
             entry.start(&mut self.link);
             let owner = entry.owner;
@@ -899,7 +927,7 @@ impl Stack {
                     return;
                 }
                 if is_foreign {
-                    if !self.sockets[&listener].may_be_called(peer.ip()) {
+                    if !self.sockets[&listener].may_be_called(peer.ip(), self.link.is_private()) {
                         return;
                     }
                     let program = self.entry(listener).0.program.clone();
@@ -1053,7 +1081,9 @@ impl Stack {
             .sockets
             .get(&id)
             .and_then(|entry| entry.container.as_ref());
-        self.link.is_here(to.ip()) || container.is_none_or(|container| container.may_reach(to))
+        let in_private = self.link.is_private();
+        self.link.is_here(to.ip())
+            || container.is_none_or(|container| container.may_reach(to.ip(), in_private))
     }
 
     fn connect(&mut self, id: u64, to: SocketAddr) -> Result<Option<()>> {
@@ -1326,6 +1356,8 @@ impl Stack {
         let states = [
             (network::IS_WIRELESS, nic.is_wireless()),
             (network::IS_DOWN, !nic.is_up()),
+            (network::IS_PRIVATE, self.link.place.is_private),
+            (network::IS_RECOGNIZED, self.link.place.is_recognized),
         ];
         let states = states.into_iter().filter(|(_, is_so)| *is_so);
         let [dns, other_dns] = config.dns.map(|one| one.octets());
@@ -1341,6 +1373,8 @@ impl Stack {
             other_dns,
             changes: self.changes,
             leases: self.dhcp.leases,
+            router: self.link.place.router,
+            reserved: 0,
             settings: self.link.settings,
             neighbors: self.link.known_neighbors(),
             routes: self.link.known_routes(),
@@ -1413,6 +1447,9 @@ pub fn link_changed(is_up: bool) {
         discovery::choose(&mut stack.link);
     }
     stack.look_at_addresses();
+    // It may have the same router and not be the same one.
+    stack.link.place = packet::Place::NONE;
+    stack.cut_forbidden();
     stack.settle(true);
 }
 
@@ -1460,6 +1497,19 @@ pub fn choose(settings: NetworkSettings) -> Result {
     let stack = stack.as_mut().ok_or(Status::NETWORK_UNREACHABLE)?;
     stack.choose(settings);
     Ok(())
+}
+
+/// Says of which kind the network is.
+pub fn recognize(category: &Category) -> Result {
+    let mut stack = STACK.lock();
+    let stack = stack.as_mut().ok_or(Status::NETWORK_UNREACHABLE)?;
+    stack.recognize(category)
+}
+
+/// Whether this computer is in a private network, and not in a public one.
+pub fn is_private() -> bool {
+    let stack = STACK.lock();
+    stack.as_ref().is_some_and(|stack| stack.link.is_private())
 }
 
 /// Adds, removes or changes a route: the operation is one of `network`.

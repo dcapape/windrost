@@ -1092,6 +1092,8 @@ pub mod network {
     pub const REMOVE_ROUTE: u32 = 5;
     /// Changes the metric.
     pub const CHANGE_ROUTE: u32 = 6;
+    /// Of which kind the network is. A `Category` goes with it.
+    pub const SET_CATEGORY: u32 = 7;
 
     pub const TCP: u32 = 1;
     pub const UDP: u32 = 2;
@@ -1146,6 +1148,10 @@ pub mod network {
     pub const IS_WIRELESS: u16 = 1;
     /// It is in no network.
     pub const IS_DOWN: u16 = 2;
+    /// The network is one of those that are trusted. Until someone says it, it is a public one.
+    pub const IS_PRIVATE: u16 = 4;
+    /// Someone has said of which kind it is.
+    pub const IS_RECOGNIZED: u16 = 8;
 
     /// Read option: leaves the data where it is.
     pub const PEEK: u32 = 1;
@@ -1307,7 +1313,7 @@ pub struct NetworkInformation {
     pub gateway: [u8; 4],
     pub dns: [u8; 4],
     pub mac: [u8; 6],
-    /// `network::IS_WIRELESS` and `network::IS_DOWN`.
+    /// Those of `network` that start with `IS_`.
     pub flags: u16,
     pub traffic: Traffic,
     pub long: LongInformation,
@@ -1317,9 +1323,21 @@ pub struct NetworkInformation {
     pub changes: u32,
     /// How many times the DHCP server has given or extended the address.
     pub leases: u32,
+    /// The physical address of the router, which tells one network from another. Zeros until it
+    /// answers, or if there is none.
+    pub router: [u8; 6],
+    pub reserved: u16,
     pub settings: NetworkSettings,
     pub neighbors: [Neighbor; NEIGHBORS],
     pub routes: [StaticRoute; ROUTES],
+}
+
+/// Of which kind the network with that router is. If it is no longer there, nothing is changed.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Category {
+    pub router: [u8; 6],
+    pub is_private: u16,
 }
 
 /// What someone has chosen for the card. What is left at zero is asked of the network.

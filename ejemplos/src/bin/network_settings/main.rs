@@ -4,6 +4,7 @@
 //! runs on windrost.
 
 mod card;
+mod confined;
 mod proxy;
 
 use std::cell::Cell;
@@ -40,9 +41,16 @@ unsafe fn read(text: *const u16) -> String {
 }
 
 fn main() {
-    let is_online = std::env::args().nth(1).as_deref() == Some("internet");
+    let mut arguments = std::env::args().skip(1);
+    let what = arguments.next();
+    if what.as_deref() == Some("confined") {
+        let internet = arguments.next().unwrap_or_default();
+        std::process::exit(confined::child(&internet) as i32);
+    }
+    let is_online = what.as_deref() == Some("internet");
     if is_online {
         proxy::online();
+        confined::run();
     } else {
         proxy::run();
         card::run();

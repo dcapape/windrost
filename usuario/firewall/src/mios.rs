@@ -1,7 +1,9 @@
 //! The firewall of windrost, which belongs to its kernel.
 
 use crate::model::{Blocked, Field, Origin, Policy, Profile, Result, Rule, Setting, System};
-use comun::firewall::{BLOCKS, ENABLED, OUTBOUND, Rule as KernelRule};
+use comun::firewall::{
+    BLOCKS, DOMAIN, ENABLED, OUTBOUND, PRIVATE, PROFILES, PUBLIC, Rule as KernelRule, applies_in,
+};
 use ordenes::firewall::{self, Rules, text, written};
 use ordenes::{either, failure};
 
@@ -26,6 +28,11 @@ fn kept_name(name: &str) -> &str {
     known.map_or(name, |one| one.0)
 }
 
+/// The bit that `Rule::profiles` has for each one, which is that of Windows.
+fn bit(at: usize) -> u32 {
+    1 << at
+}
+
 fn from_kernel(rule: &KernelRule) -> Rule {
     let has_ports = KernelRule::has_ports(rule.protocol);
     let ports = |all| {
@@ -45,7 +52,10 @@ fn from_kernel(rule: &KernelRule) -> Rule {
         local_ports: ports(&rule.local_ports),
         remote_ports: ports(&rule.remote_ports),
         remotes: text::networks(&rule.remotes),
-        profiles: 0,
+        profiles: (0..PROFILES)
+            .filter(|&at| rule.is(applies_in(at)))
+            .map(bit)
+            .sum(),
         extra: String::new(),
         group: String::new(),
         origin: Origin::MiOs(Box::new(*rule)),
@@ -61,6 +71,16 @@ fn to_kernel(rule: &Rule) -> std::result::Result<KernelRule, (Field, String)> {
         (BLOCKS, rule.blocks),
     ] {
         new.flags |= if value { flag } else { 0 };
+    }
+    for at in (0..PROFILES).filter(|&at| rule.profiles & bit(at) != 0) {
+        new.flags |= applies_in(at);
+    }
+    if rule.profiles == 0 {
+        let why = either!(
+            "Elige al menos una clase de red.",
+            "Choose at least one kind of network."
+        );
+        return Err((Field::Profiles, why.into()));
     }
     firewall::set_name(&mut new, kept_name(&rule.name))
         .map_err(|error| (Field::Name, error.text))?;
@@ -105,16 +125,27 @@ fn change(edit: impl FnMut(&mut Rules) -> ordenes::Result) -> Result {
 impl System for MiOs {
     fn policy(&self) -> Result<Policy> {
         let policy = firewall::load().map_err(|error| error.text)?.policy;
-        Ok(Policy {
-            profiles: vec![Profile {
-                name: "",
-                bit: 0,
-                is_in_use: true,
-                is_on: policy.is_off == 0,
-                blocks_inbound: policy.blocks_inbound != 0,
-                blocks_outbound: policy.blocks_outbound != 0,
+        let current = firewall::current_profile().map_err(|error| error.text)?;
+        let names = [
+            (DOMAIN, either!("Dominio", "Domain")),
+            (PRIVATE, either!("Privada", "Private")),
+            (PUBLIC, either!("Pública", "Public")),
+        ];
+        let profiles = names.map(|(at, name)| {
+            let profile = &policy.profiles[at];
+            Profile {
+                name,
+                bit: bit(at),
+                is_in_use: at == current,
+                is_on: profile.is_off == 0,
+                blocks_inbound: profile.blocks_inbound != 0,
+                blocks_outbound: profile.blocks_outbound != 0,
                 blocks_everything: false,
-            }],
+            }
+        });
+        Ok(Policy {
+            profiles: profiles.into(),
+            has_groups: false,
             warning: "",
         })
     }
@@ -155,13 +186,15 @@ impl System for MiOs {
         })
     }
 
-    fn set(&self, _: u32, setting: Setting, value: bool) -> Result {
+    fn set(&self, chosen: u32, setting: Setting, value: bool) -> Result {
         change(|rules| {
-            let policy = &mut rules.policy;
-            match setting {
-                Setting::IsOn => policy.is_off = (!value).into(),
-                Setting::BlocksInbound => policy.blocks_inbound = value.into(),
-                Setting::BlocksOutbound => policy.blocks_outbound = value.into(),
+            for at in (0..PROFILES).filter(|&at| chosen & bit(at) != 0) {
+                let profile = &mut rules.policy.profiles[at];
+                match setting {
+                    Setting::IsOn => profile.is_off = (!value).into(),
+                    Setting::BlocksInbound => profile.blocks_inbound = value.into(),
+                    Setting::BlocksOutbound => profile.blocks_outbound = value.into(),
+                }
             }
             Ok(())
         })

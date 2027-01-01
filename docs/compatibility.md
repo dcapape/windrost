@@ -315,7 +315,7 @@ behind them, and say so with the error that Windows gives in that case:
 - The DNS servers can be chosen with `SetInterfaceDnsSettings`, and the DHCP address asked for or given
   back. Functions that create addresses one by one are not supported: that is done with
   `netsh`, which only has `advfirewall`, `wlan` and `interface`, the latter with addresses, DNS servers,
-  routes to everywhere, name and state.
+  routes to everywhere, name, state and kind of network.
 
 **`wininet` and `winhttp`**
 - They use the proxy the user has chosen or the one of the program, also for encrypted connections
@@ -729,7 +729,7 @@ with the real ones, on Linux and with Wine, and tested in windrost.
 - The firewall belongs to the kernel and starts on: nothing comes in without a rule, except the replies to
   what was asked for and what comes from the computer itself. `firewall.exe` and `netsh advfirewall` change
   it. Compared with the one in Windows:
-  - There is a single network, without domain, private and public profiles.
+  - It has the same three profiles, but the computer is never in a network of a domain.
   - It does not ask when a program starts listening: what it blocks is in its list, and can be allowed from
     there.
   - Rules cannot mention services, interfaces, local addresses, ICMP types or IPsec.

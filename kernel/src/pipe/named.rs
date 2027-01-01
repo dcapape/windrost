@@ -151,7 +151,9 @@ pub fn create(name: &str, creation: &Creation) -> Result<PipeEnd, Status> {
     // Whoever talks to one of these knows that the system is on the other side: for those that the kernel
     // opens, nothing less than them.
     if name.starts_with(keeper::PREFIX) {
-        security::require(match keeper::SERVICES.iter().any(|one| one.0 == name) {
+        let is_of_system =
+            name == keeper::NAMES || keeper::SERVICES.iter().any(|one| one.0 == name);
+        security::require(match is_of_system {
             true => integrity::SYSTEM,
             false => integrity::HIGH,
         })?;
@@ -204,10 +206,18 @@ pub fn anonymous(process: u64) -> Result<(PipeEnd, PipeEnd), Status> {
 
 /// Opens a named pipe as a client.
 pub fn open(name: &str, access: Access, disposition: u32, process: u64) -> Result<PipeEnd, Status> {
-    let name = own_name(name)?;
+    let for_all = name.eq_ignore_ascii_case(keeper::NAMES);
+    let name = match for_all {
+        true => keeper::NAMES.into(),
+        false => own_name(name)?,
+    };
     let family = NAMES.lock().get(&name).cloned();
+    let which = match for_all {
+        true => Some(keeper::MANAGER_INDEX),
+        false => keeper::SERVICES.iter().position(|one| one.0 == name),
+    };
     if family.is_none()
-        && let Some(which) = keeper::SERVICES.iter().position(|one| one.0 == name)
+        && let Some(which) = which
     {
         // Whoever asks for it tries again until it listens.
         crate::process::start_service(which)?;
@@ -219,6 +229,7 @@ pub fn open(name: &str, access: Access, disposition: u32, process: u64) -> Resul
     if access.writes || access.changes {
         // Those are for being asked things, except by someone who has been confined.
         security::require(match name.starts_with(keeper::PREFIX) {
+            true if for_all => integrity::LOW,
             true => integrity::MEDIUM,
             false => family.level,
         })?;

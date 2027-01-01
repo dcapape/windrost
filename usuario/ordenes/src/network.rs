@@ -65,6 +65,15 @@ pub fn set(settings: &NetworkSettings) -> Result {
     finish(set(settings))
 }
 
+/// Of which kind the network is, from now on and every time the card is in it.
+pub fn set_category(is_private: bool) -> Result {
+    crate::elevation::need()?;
+    let set = function(c"iphlpapi.dll", c"MiosSetCategory")?;
+    // SAFETY: same as above.
+    let set: extern "system" fn(u32) -> u32 = unsafe { std::mem::transmute(set) };
+    finish(set(is_private.into()))
+}
+
 /// Uses the saved ones.
 pub fn load() -> Result {
     let load = function(c"iphlpapi.dll", c"MiosLoadNetwork")?;

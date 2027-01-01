@@ -41,7 +41,7 @@ pub struct Rule {
     pub local_ports: String,
     pub remote_ports: String,
     pub remotes: String,
-    /// The bits of the profiles in which it is applied. Zero in windrost, which has none.
+    /// The bits of the profiles in which it is applied.
     pub profiles: u32,
     /// What else it asks for. Here it is only shown.
     pub extra: String,
@@ -98,10 +98,9 @@ pub enum Field {
     Profiles,
 }
 
-/// What is done in each kind of network. windrost has a single one.
+/// What is done in each kind of network.
 #[derive(Clone, PartialEq)]
 pub struct Profile {
-    /// Empty if it is the only one.
     pub name: &'static str,
     /// Its bit in `Rule::profiles`.
     pub bit: u32,
@@ -123,6 +122,8 @@ pub enum Setting {
 #[derive(Clone, PartialEq)]
 pub struct Policy {
     pub profiles: Vec<Profile>,
+    /// The rules are in groups and can ask for more things than the ones written here, as in Windows.
+    pub has_groups: bool,
     /// Something that whoever changes it should know.
     pub warning: &'static str,
 }

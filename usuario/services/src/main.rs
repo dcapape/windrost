@@ -10,6 +10,7 @@ mod drivers;
 mod ending;
 mod events;
 mod manager;
+mod names;
 mod native;
 mod session;
 mod store;
@@ -171,13 +172,29 @@ unsafe extern "system" fn serve(
         level,
         program,
     };
-    match attend(&client, &mut Reader(request)) {
+    // SAFETY: the same.
+    unsafe { reply(attend(&client, &mut Reader(request)), give, target) }
+}
+
+/// # Safety
+///
+/// `give` and `target` are those of `kernel32.dll`.
+unsafe fn reply(answer: Answer<Parts>, give: Give, target: *mut c_void) -> u32 {
+    match answer {
         Ok(Parts(answer)) => {
-            // SAFETY: the same.
+            // SAFETY: the caller guarantees it.
             unsafe { give(target, answer.as_ptr(), answer.len()) };
             0
         }
         Err(error) => error,
+    }
+}
+
+/// Says of which kind each network is, as the network list service does in Windows.
+fn watch_networks() {
+    if let Some(watch) = function(c"iphlpapi.dll", c"MiosWatchNetworks") {
+        // SAFETY: it is of that type.
+        unsafe { std::mem::transmute::<*const c_void, extern "system" fn()>(watch)() };
     }
 }
 
@@ -194,6 +211,8 @@ fn main() {
     thread::spawn(tasks::watch);
     thread::spawn(tasks::listen);
     thread::spawn(session::watch);
+    thread::spawn(names::serve);
+    thread::spawn(watch_networks);
     // SAFETY: it is of that type. It only returns if this is not the one that the kernel has opened.
     unsafe { std::mem::transmute::<*const c_void, extern "system" fn(Serve)>(start)(serve) };
 }

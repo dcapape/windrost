@@ -3,10 +3,10 @@
 
 pub mod text;
 
-use crate::network::function;
+use crate::network::{self, function};
 use crate::{Result, either, failure};
 use comun::firewall::{self, Blocked, HAS_CHANGED, MOST_RULES, Policy, Rule};
-use comun::nt::Status;
+use comun::nt::{Status, network::IS_PRIVATE};
 use std::ffi::c_void;
 use std::mem::transmute;
 
@@ -107,6 +107,16 @@ pub fn load() -> Result<Rules> {
                 .collect(),
         })
     }
+}
+
+/// The place of the kind of network in which the computer is. Without a card, that of the public ones.
+pub fn current_profile() -> Result<usize> {
+    let found = network::information()?;
+    let is_private = found.is_some_and(|found| found.flags & IS_PRIVATE != 0);
+    Ok(match is_private {
+        true => firewall::PRIVATE,
+        false => firewall::PUBLIC,
+    })
 }
 
 /// What has not been let through lately, the newest first.

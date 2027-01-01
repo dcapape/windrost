@@ -18,6 +18,10 @@ pub const MANAGER: &str = r"protectedprefix\mi-os\services";
 /// Its place in the list.
 pub const MANAGER_INDEX: usize = 3;
 
+/// The one where `services.exe` asks the DNS servers for the confined programs. It is the only one
+/// that they reach.
+pub const NAMES: &str = r"protectedprefix\mi-os\names";
+
 /// Each pipe, and the program that listens on it.
 pub const SERVICES: [(&str, &str); 4] = [
     (PIPE, r"C:\Windows\System32\keeper.exe"),

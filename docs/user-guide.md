@@ -997,6 +997,7 @@ or `configuracion ipv6`, or use the command line:
 | `netsh interface ipv4 set dnsservers "Ethernet" static 1.1.1.1` | Choose the DNS server. `add dnsservers` adds the second one |
 | `netsh interface set interface "Ethernet" disabled` | Turn the card off. With `enabled`, turn it on |
 | `netsh interface set interface "Ethernet" newname=Casa` | Change its name |
+| `netsh interface set interface "Ethernet" category=private` | Say that the network is one you trust, and not a public one, which is what a new one is: the [firewall](#firewall) then uses the rules of the private ones, and confined programs that ask for the local network can use it. With `public`, back to that. Each network keeps its own, even if the card goes into another one in between. `netsh interface show category` shows it. It is specific to windrost |
 
 Changing it needs [the rights of an administrator](#user-account-control): put `sudo` in front of the command.
 What you choose is kept between restarts. Each card has one chosen address of each version and two DNS
@@ -1014,9 +1015,11 @@ does come back, and they can connect to each other inside the computer. The only
 `firewall`, also in Start, shows and changes it. It is in Spanish and in English, depending on the
 [languages you have chosen](#language-of-the-programs); here are its Spanish names:
 
-- **Firewall de este equipo:** turns it on and off, and chooses what is done with what no rule mentions.
+- **Firewall de este equipo:** turns it on and off, and chooses what is done with what no rule mentions. There
+  is one of each for the private networks, for the public ones and for those of a domain, where windrost never
+  is. It says which one is in use.
 - **Reglas de entrada** and **Reglas de salida:** what can come in and go out. Each rule allows or blocks, and
-  can be for one program, protocol, ports and addresses. If one allows something and another blocks it, the
+  can be for one program, protocol, ports, addresses and kinds of network. If one allows something and another blocks it, the
   one that blocks wins.
 - **Conexiones:** which programs are connected or waiting. A rule can be made from any of them.
 - **Bloqueos:** what has not been let through since the computer started. To let a program receive
@@ -1025,17 +1028,18 @@ does come back, and they can connect to each other inside the computer. The only
 The actions are on the right, in the menus and with the right button. `Ctrl+1` to `Ctrl+5` change what is
 shown, `Ctrl+N` makes a rule, `Ctrl+H` enables or disables it, and `Supr` deletes it.
 
-Changes take effect at once, also for the connections that are already open, and are kept after restarting.
+Changes take effect at once, also for the connections that are already open and when going into a network of
+another kind, and are kept after restarting.
 They need [the rights of an administrator](#user-account-control): the window offers to open again with them,
 and the commands need `sudo` in front.
 
 | Command | What it does |
 |---|---|
-| `netsh advfirewall show allprofiles` | Whether it is on, and what it does without a rule |
+| `netsh advfirewall show allprofiles` | Whether it is on, and what it does without a rule, in each kind of network. There are also `currentprofile`, `privateprofile`, `publicprofile` and `domainprofile`, here and in the next one |
 | `netsh advfirewall set allprofiles state off` | Turn it off. With `on`, turn it on |
 | `netsh advfirewall show blocked` | What it has blocked. It is specific to windrost |
 | `netsh advfirewall firewall show rule name=all` | The rules |
-| `netsh advfirewall firewall add rule name="Web" dir=in action=allow protocol=tcp localport=80,443` | Add one. It also takes `program`, `remoteip`, `remoteport` and `enable` |
+| `netsh advfirewall firewall add rule name="Web" dir=in action=allow protocol=tcp localport=80,443` | Add one. It also takes `profile=private,public`, `program`, `remoteip`, `remoteport` and `enable` |
 | `netsh advfirewall firewall set rule name="Web" new enable=no` | Change it |
 | `netsh advfirewall firewall delete rule name="Web"` | Delete it |
 | `netsh advfirewall reset` | Go back to the rules at the start |
@@ -1044,8 +1048,6 @@ and the commands need `sudo` in front.
 
 `firewall.exe` can be copied to Windows 11, where it shows and changes the firewall of Windows. There:
 
-- Each kind of network (domain, private and public) is turned on and off separately, and each rule says in
-  which ones it applies.
 - What a rule asks for that cannot be changed here, such as a service, is shown in **Además** and kept.
 - Looking at the rules is allowed to anyone. Changing them, and seeing **Bloqueos**, needs an administrator:
   the program offers to open again as one.

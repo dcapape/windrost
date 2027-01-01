@@ -204,34 +204,34 @@ fn is_foreign(other: &Token) -> bool {
     own.as_ref().unwrap_or(&thread.process.token).escapes(other)
 }
 
-/// Whether that address is in the local network. Windows only makes a difference if the network is a
-/// private one, and here they all are.
-fn is_private(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => {
-            ip.is_private() || ip.is_link_local() || ip.is_broadcast() || ip.is_multicast()
+/// Whether what is at that address counts as the local network. As in Windows, in a public network
+/// everything counts as the Internet.
+fn is_local(ip: IpAddr, in_private: bool) -> bool {
+    in_private
+        && match ip.to_canonical() {
+            IpAddr::V4(ip) => {
+                ip.is_private() || ip.is_link_local() || ip.is_broadcast() || ip.is_multicast()
+            }
+            IpAddr::V6(ip) => {
+                ip.is_unique_local() || ip.is_unicast_link_local() || ip.is_multicast()
+            }
         }
-        IpAddr::V6(ip) => ip.is_unique_local() || ip.is_unicast_link_local() || ip.is_multicast(),
-    }
 }
 
 impl Container {
-    /// Whether it can talk to that address of another computer.
-    pub fn may_reach(&self, to: SocketAddr) -> bool {
-        /// Names have to be asked for, and it is in the local network where they usually are. In
-        /// Windows it is a service that asks.
-        const NAMES: u16 = 53;
+    /// Whether it can talk to that address of another computer. `in_private`: whether this one is in
+    /// a private network.
+    pub fn may_reach(&self, to: IpAddr, in_private: bool) -> bool {
         let what = self.what();
-        let goes_out = what.can(access::INTERNET) || what.can(access::INTERNET_SERVER);
-        match is_private(to.ip().to_canonical()) {
-            true => what.can(access::PRIVATE_NETWORK) || goes_out && to.port() == NAMES,
-            false => goes_out,
+        match is_local(to, in_private) {
+            true => what.can(access::PRIVATE_NETWORK),
+            false => what.can(access::INTERNET) || what.can(access::INTERNET_SERVER),
         }
     }
 
     /// Whether another computer can call it.
-    pub fn may_be_called(&self, from: IpAddr) -> bool {
-        self.what().can(match is_private(from.to_canonical()) {
+    pub fn may_be_called(&self, from: IpAddr, in_private: bool) -> bool {
+        self.what().can(match is_local(from, in_private) {
             true => access::PRIVATE_NETWORK,
             false => access::INTERNET_SERVER,
         })
@@ -241,7 +241,8 @@ impl Container {
 /// Whether the current thread can talk to that address with a socket that is not confined. Those that
 /// are, are looked at when they do it.
 pub fn may_reach(to: SocketAddr) -> Result<(), Status> {
-    match container().is_none_or(|container| container.may_reach(to)) {
+    match container().is_none_or(|container| container.may_reach(to.ip(), crate::net::is_private()))
+    {
         true => Ok(()),
         false => Err(Status::ACCESS_DENIED),
     }
