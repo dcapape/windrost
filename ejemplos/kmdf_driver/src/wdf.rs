@@ -94,6 +94,11 @@ macro_rules! functions {
 }
 
 functions! {
+    6 WdfChildListBeginIteration(list: Handle, iterator: Handle);
+    7 WdfChildListRetrieveNextDevice(list: Handle, iterator: Handle, device: *mut Handle, info: *mut RetrieveInfo) -> i32;
+    8 WdfChildListEndIteration(list: Handle, iterator: Handle);
+    9 WdfChildListAddOrUpdateChildDescriptionAsPresent(list: Handle, id: Handle, address: Handle) -> i32;
+    10 WdfChildListUpdateChildDescriptionAsMissing(list: Handle, id: Handle) -> i32;
     21 WdfCommonBufferCreate(enabler: Handle, size: usize, attributes: *const Attributes, buffer: *mut Handle) -> i32;
     22 WdfCommonBufferGetAlignedVirtualAddress(buffer: Handle) -> *mut u8;
     23 WdfCommonBufferGetAlignedLogicalAddress(buffer: Handle) -> u64;
@@ -113,7 +118,9 @@ functions! {
     106 WdfDmaTransactionGetBytesTransferred(transaction: Handle) -> usize;
     108 WdfDmaTransactionGetRequest(transaction: Handle) -> Handle;
     116 WdfDriverCreate(driver: Handle, key: *const Text, attributes: *const Attributes, config: *const DriverConfig, handle: *mut Handle) -> i32;
+    130 WdfFdoInitSetDefaultChildListConfig(init: Handle, config: *const ChildListConfig, attributes: *const Attributes);
     131 WdfFdoQueryForInterface(device: Handle, kind: *const Guid, target: Handle, size: u16, version: u16, data: Handle) -> i32;
+    132 WdfFdoGetDefaultChildList(device: Handle) -> Handle;
     139 WdfFileObjectGetDevice(file: Handle) -> Handle;
     141 WdfInterruptCreate(device: Handle, config: *const InterruptConfig, attributes: *const Attributes, interrupt: *mut Handle) -> i32;
     142 WdfInterruptQueueDpcForIsr(interrupt: Handle) -> u8;
@@ -130,6 +137,13 @@ functions! {
     197 WdfMemoryCopyFromBuffer(memory: Handle, offset: usize, source: *const u8, size: usize) -> i32;
     202 WdfObjectGetTypedContextWorker(object: Handle, kind: *const ContextType) -> Handle;
     208 WdfObjectDelete(object: Handle);
+    212 WdfPdoInitAssignDeviceID(init: Handle, text: *const Text) -> i32;
+    213 WdfPdoInitAssignInstanceID(init: Handle, text: *const Text) -> i32;
+    214 WdfPdoInitAddHardwareID(init: Handle, text: *const Text) -> i32;
+    216 WdfPdoInitAddDeviceText(init: Handle, what: *const Text, place: *const Text, language: u32) -> i32;
+    217 WdfPdoInitSetDefaultLocale(init: Handle, language: u32);
+    218 WdfPdoInitAssignRawDevice(init: Handle, class: *const Guid) -> i32;
+    221 WdfPdoGetParent(device: Handle) -> Handle;
     231 WdfRegistryClose(key: Handle);
     240 WdfRegistryQueryULong(key: Handle, name: *const Text, value: *mut u32) -> i32;
     253 WdfRequestSend(request: Handle, target: Handle, options: *const SendOptions) -> u8;
@@ -223,6 +237,26 @@ impl Attributes {
             context,
         }
     }
+}
+
+/// `WDF_CHILD_LIST_CONFIG`.
+#[repr(C)]
+pub struct ChildListConfig {
+    pub size: u32,
+    pub id_size: u32,
+    pub address_size: u32,
+    pub create: unsafe extern "win64" fn(Handle, Handle, Handle) -> i32,
+    pub others: [usize; 9],
+}
+
+/// `WDF_CHILD_RETRIEVE_INFO`.
+#[repr(C)]
+pub struct RetrieveInfo {
+    pub size: u32,
+    pub id: Handle,
+    pub address: Handle,
+    pub status: u32,
+    pub compare: usize,
 }
 
 /// `WDF_DRIVER_CONFIG`.

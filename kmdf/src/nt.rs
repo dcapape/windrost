@@ -13,6 +13,7 @@ pub const BUFFER_OVERFLOW: i32 = 0x8000_0005_u32 as i32;
 pub const NO_MORE_ENTRIES: i32 = 0x8000_001A_u32 as i32;
 pub const UNSUCCESSFUL: i32 = 0xC000_0001_u32 as i32;
 pub const INVALID_PARAMETER: i32 = 0xC000_000D_u32 as i32;
+pub const NO_SUCH_DEVICE: i32 = 0xC000_000E_u32 as i32;
 pub const INVALID_DEVICE_REQUEST: i32 = 0xC000_0010_u32 as i32;
 pub const MORE_PROCESSING_REQUIRED: i32 = 0xC000_0016_u32 as i32;
 pub const BUFFER_TOO_SMALL: i32 = 0xC000_0023_u32 as i32;
@@ -503,6 +504,7 @@ unsafe extern "win64" {
     pub fn IoSetDeviceInterfaceState(name: *const UnicodeString, on: u8) -> i32;
     pub fn IoRegisterShutdownNotification(device: *mut Device) -> i32;
     pub fn IoUnregisterShutdownNotification(device: *mut Device);
+    pub fn IoInvalidateDeviceRelations(device: *mut Device, kind: u32);
     pub fn IoGetDeviceProperty(
         device: *mut Device,
         property: u32,
@@ -568,6 +570,7 @@ unsafe extern "win64" {
         priority: u32,
     ) -> *mut u8;
     fn MmProbeAndLockPages(mdl: *mut Mdl, mode: u8, operation: u32);
+    pub fn ObfReferenceObject(object: *mut c_void) -> i64;
     pub fn ObfDereferenceObject(object: *mut c_void) -> i64;
     pub fn PoStartNextPowerIrp(irp: *mut Irp);
     pub fn PoCallDriver(device: *mut Device, irp: *mut Irp) -> i32;

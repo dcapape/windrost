@@ -30,10 +30,15 @@ pub mod kind {
     /// One of the names by which programs open a device, which its driver of Windows has given it.
     /// `name` has its GUID, and `serial`, what goes after it. Of a PCI one, `controller` is its place.
     /// Of a USB one, `reserved` is not zero, and `controller`, `place` and `line` are its own.
+    /// Of a `CHILD`, `reserved` is two, and `controller`, its number.
     pub const INTERFACE: u32 = 12;
     /// Some interfaces of a USB device with several, which do something together and windrost does not
     /// use. `line` is the number of the first one, and `class`, that of all of them.
     pub const FUNCTION: u32 = 13;
+    /// One that the driver of Windows of another device has found in it. `behind` is its number. `name` has
+    /// what it is, and `serial`, which one: its instance ID is both. `controller`, `place`, `line` and
+    /// `reserved` say what it is in, as in `INTERFACE`.
+    pub const CHILD: u32 = 14;
 }
 
 /// How it is.
@@ -165,7 +170,7 @@ pub fn put_text(target: &mut [u16], text: &str) {
 /// `GUID_DEVINTERFACE_HID`.
 pub const HID_INTERFACE: &str = "{4d1e55b2-f16f-11cf-88cb-001111000030}";
 
-/// The instance ID of what is plugged in through USB, and of its parts. The kernel makes with it the
+/// The instance ID of what is plugged in through USB, of its parts, and of a `kind::CHILD`. The kernel makes with it the
 /// name by which programs open them, so it has to be the same on both sides.
 pub struct Id<'a>(pub &'a Device);
 
@@ -187,6 +192,15 @@ impl fmt::Display for Id<'_> {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let one = self.0;
         let (vendor, product) = (one.vendor, one.product);
+        if one.kind == kind::CHILD {
+            let text = |units: &[u16], f: &mut fmt::Formatter| {
+                let units = units.iter().copied().take_while(|&unit| unit != 0);
+                char::decode_utf16(units).try_for_each(|c| f.write_char(c.unwrap_or('_')))
+            };
+            text(&one.name, f)?;
+            f.write_char('\\')?;
+            return text(&one.serial, f);
+        }
         if one.kind == kind::HID {
             write!(f, r"HID\VID_{vendor:04X}&PID_{product:04X}")?;
             if one.reserved != 0 {

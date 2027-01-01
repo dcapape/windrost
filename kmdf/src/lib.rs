@@ -8,6 +8,7 @@
 //!
 //! - `object` has what is common to everything: the tree, the contexts and the references.
 //! - `driver`, `device`, `pnp` and `interrupt` are what their names say.
+//! - `children` has what a driver finds in its device, if it is a bus.
 //! - `queue` and `request`, what the programs ask; `target`, what the driver asks of others, and
 //!   `usb`, of a USB device.
 //! - `work` has what is left for later, and `locks`, what they wait for.
@@ -25,6 +26,7 @@
 
 extern crate alloc;
 
+mod children;
 mod device;
 mod dma;
 mod driver;

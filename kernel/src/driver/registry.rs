@@ -15,10 +15,10 @@ type Result<T = ()> = core::result::Result<T, Status>;
 
 pub static HELPER: Helper = Helper::new(Status::CONNECTION_DISCONNECTED, || {});
 
-const SZ: u32 = 1;
+pub const SZ: u32 = 1;
 const EXPAND_SZ: u32 = 2;
 const DWORD: u32 = 4;
-const MULTI_SZ: u32 = 7;
+pub const MULTI_SZ: u32 = 7;
 
 fn ask(what: u32, path: &str, name: &str, kind: u32, data: &[u8]) -> Result<Vec<u8>> {
     let request = Request {
@@ -78,6 +78,12 @@ pub fn raw(path: &str, name: &str) -> Result<Option<(u32, Vec<u8>)>> {
 pub fn create(path: &str) -> Result<u64> {
     ask(operation::CREATE, path, "", 0, &[])?;
     Ok(objects::open(Kernel::Key(path.into())))
+}
+
+/// Writes a value, and makes its key if it is not there.
+pub fn set(path: &str, name: &str, kind: u32, data: &[u8]) -> Result {
+    ask(operation::CREATE, path, "", 0, &[])?;
+    ask(operation::SET, path, name, kind, data).map(drop)
 }
 
 pub fn number(path: &str, name: &str) -> Result<Option<u32>> {

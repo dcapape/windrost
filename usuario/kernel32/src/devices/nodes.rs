@@ -61,6 +61,8 @@ pub struct Node {
     pub place: Option<Place>,
     /// Of those of USB: it has been plugged in and no driver has tried to start it yet.
     pub is_new: bool,
+    /// The driver of what it is in has found it, and what it is called is in the registry.
+    pub is_child: bool,
     /// The driver of Windows that it has.
     pub installed: Option<Installed>,
     /// Of those that windrost drives and can leave: the kind, the place and the controller, as the kernel
@@ -112,6 +114,9 @@ pub fn refresh() {
     for node in new.iter_mut().filter(|node| node.place.is_some()) {
         put_driver(node);
     }
+    new.iter_mut()
+        .filter(|node| node.is_child)
+        .for_each(put_texts);
     let mut table = TABLE.lock();
     table.iter_mut().for_each(|one| one.1 = false);
     for node in new {
@@ -191,6 +196,20 @@ fn put_driver(node: &mut Node) {
     }
 }
 
+/// What the kernel has written down of one that a driver has found.
+fn put_texts(node: &mut Node) {
+    let Ok(own) = Key::open(saved::MACHINE, &format!(r"{ENUM}\{}", node.id)) else {
+        return;
+    };
+    let description = own.text("DeviceDesc");
+    if !description.is_empty() {
+        node.description = description;
+    }
+    node.location = own.text("LocationInformation");
+    node.hardware = own.texts("HardwareID");
+    node.compatible = own.texts("CompatibleIDs");
+}
+
 fn from_kernel() -> Vec<Device> {
     let mut size = 0;
     let answer = ask(|buffer, room, needed| {
@@ -254,6 +273,9 @@ fn build(all: &[Device], is_spanish: bool) -> Vec<Node> {
     plugged.sort_by_key(|one| one.place >> 8);
     for one in plugged {
         builder.add_usb(one, all);
+    }
+    for one in of_kind(kind::CHILD) {
+        builder.add_child(one, all);
     }
     for one in all {
         builder.add_other(one, all);
@@ -1010,6 +1032,47 @@ impl Builder {
         }
         .into();
         node.interfaces.extend(interface(part, HID_INTERFACE));
+        self.add(node);
+    }
+
+    /// What the driver of another one has found in it.
+    fn add_child(&mut self, one: &Device, all: &[Device]) {
+        let is_parent = |other: &&Device| match one.reserved {
+            0 => (other.kind, other.place) == (kind::PCI, one.controller),
+            _ => {
+                let line = match other.kind {
+                    kind::USB => device::NONE,
+                    kind::FUNCTION => other.line,
+                    _ => return false,
+                };
+                (other.controller, other.place, line) == (one.controller, one.place, one.line)
+            }
+        };
+        let Some(parent) = all.iter().find(is_parent) else {
+            return;
+        };
+        let id = Id(one).to_string();
+        let interfaces = all.iter().filter(|other| {
+            (other.kind, other.reserved, other.controller) == (kind::INTERFACE, 2, one.behind)
+        });
+        let node = Node {
+            parent: match parent.kind {
+                kind::PCI => pci_id(parent),
+                _ => usb_id(parent),
+            },
+            description: self.say(("Dispositivo desconocido", "Unknown device")),
+            problem: match one.state {
+                state::WORKS => 0,
+                state::FAILED => problem::CANNOT_START,
+                _ => problem::NO_DRIVER,
+            },
+            interfaces: interfaces
+                .filter_map(|other| given_interface(other, &id))
+                .collect(),
+            is_child: true,
+            id,
+            ..Node::default()
+        };
         self.add(node);
     }
 

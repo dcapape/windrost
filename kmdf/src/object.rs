@@ -44,6 +44,7 @@ pub enum Kind {
     Key,
     Resources,
     UsbInterface,
+    ChildList,
     /// Those that only have contexts.
     Plain,
 }

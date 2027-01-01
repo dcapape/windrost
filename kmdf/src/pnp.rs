@@ -4,7 +4,7 @@
 use crate::device::{self, Own};
 use crate::nt::*;
 use crate::object::{self, Handle, body};
-use crate::{dma, interrupt, queue, resources};
+use crate::{children, dma, interrupt, queue, resources};
 use core::cell::Cell;
 use core::ffi::c_void;
 use core::ptr::null_mut;
@@ -172,19 +172,25 @@ unsafe fn plug_and_play(device: Handle, irp: *mut Irp) -> i32 {
         pub const STOP: u8 = 4;
         pub const QUERY_STOP: u8 = 5;
         pub const CANCEL_STOP: u8 = 6;
+        pub const RELATIONS: u8 = 7;
         pub const CAPABILITIES: u8 = 9;
         pub const STATE: u8 = 0x14;
         pub const SURPRISE: u8 = 0x17;
     }
+    /// `BusRelations`.
+    const OF_BUS: u32 = 0;
     let own = body::<Own>(device);
-    if own.below.is_null() {
+    if own.below.is_null() && own.identity.is_none() {
         return Irp::finish(irp, NOT_SUPPORTED, 0);
     }
     let calls = &own.options.callbacks;
     let stack = *(*irp).stack;
     match stack.minor {
         minor::START => {
-            let mut status = pass_and_wait(own, irp);
+            let mut status = match own.identity {
+                Some(_) => SUCCESS,
+                None => pass_and_wait(own, irp),
+            };
             if is_good(status) {
                 let [raw, translated, ..] = stack.parameters;
                 status = start(device, own, raw as *const u32, translated as *const u32)
@@ -204,16 +210,16 @@ unsafe fn plug_and_play(device: Handle, irp: *mut Irp) -> i32 {
                 return Irp::finish(irp, status, 0);
             }
             (*irp).io.status = SUCCESS;
-            pass(own, irp)
+            pass_down(own, irp)
         }
         minor::CANCEL_REMOVE | minor::CANCEL_STOP => {
             (*irp).io.status = SUCCESS;
-            pass(own, irp)
+            pass_down(own, irp)
         }
         minor::STOP => {
             stop(device, own);
             (*irp).io.status = SUCCESS;
-            pass(own, irp)
+            pass_down(own, irp)
         }
         minor::SURPRISE => {
             if let Some(call) = calls.surprise {
@@ -221,7 +227,7 @@ unsafe fn plug_and_play(device: Handle, irp: *mut Irp) -> i32 {
             }
             stop(device, own);
             (*irp).io.status = SUCCESS;
-            pass(own, irp)
+            pass_down(own, irp)
         }
         minor::REMOVE => {
             stop(device, own);
@@ -233,14 +239,35 @@ unsafe fn plug_and_play(device: Handle, irp: *mut Irp) -> i32 {
                     call(device);
                 }
             }
+            if let Some(identity) = &own.identity {
+                children::removed(device, identity);
+                return Irp::finish(irp, SUCCESS, 0);
+            }
             (*irp).io.status = SUCCESS;
             let status = pass(own, irp);
             forget(device);
             status
         }
+        minor::RELATIONS if stack.parameters[0] as u32 == OF_BUS => {
+            match children::relations(device, (*irp).io.information) {
+                Some(Ok(list)) => {
+                    (*irp).io = IoStatus {
+                        status: SUCCESS,
+                        information: list,
+                    };
+                }
+                Some(Err(error)) => return Irp::finish(irp, error, 0),
+                None => {}
+            }
+            pass_down(own, irp)
+        }
         minor::CAPABILITIES => {
-            let status = pass_and_wait(own, irp);
             let target = stack.parameters[0] as *mut u32;
+            if let Some(identity) = own.identity.as_ref().filter(|_| !target.is_null()) {
+                children::capabilities(device, identity, target);
+                return Irp::finish(irp, SUCCESS, 0);
+            }
+            let status = pass_and_wait(own, irp);
             if is_good(status) && !target.is_null() {
                 device::add_capabilities(device, target);
             }
@@ -248,21 +275,48 @@ unsafe fn plug_and_play(device: Handle, irp: *mut Irp) -> i32 {
             Irp::finish(irp, status, information)
         }
         minor::STATE => {
-            pass_and_wait(own, irp);
+            if own.identity.is_none() {
+                pass_and_wait(own, irp);
+            }
             let state = device::add_state(device, (*irp).io.information);
             Irp::finish(irp, SUCCESS, state)
         }
-        _ => pass(own, irp),
+        _ => {
+            let answer = match &own.identity {
+                Some(identity) => children::answer(own, identity, &stack),
+                None => None,
+            };
+            match answer {
+                Some(Ok(information)) => Irp::finish(irp, SUCCESS, information),
+                Some(Err(error)) => Irp::finish(irp, error, 0),
+                None => pass_down(own, irp),
+            }
+        }
     }
+}
+
+/// To the one below. If it is the last one, it ends as it is.
+unsafe fn pass_down(own: &Own, irp: *mut Irp) -> i32 {
+    if own.identity.is_none() {
+        return pass(own, irp);
+    }
+    let IoStatus {
+        status,
+        information,
+    } = (*irp).io;
+    Irp::finish(irp, status, information)
 }
 
 /// It goes away for good: also from the kernel.
 pub unsafe fn forget(device: Handle) {
     let own = body::<Own>(device);
-    let (object, below) = (own.object, own.below);
+    let (object, below, has_bus) = (own.object, own.below, !own.bus.is_null());
+    children::forget_all(device);
     object::delete(device);
     if !below.is_null() {
         IoDetachDevice(below);
+    }
+    if has_bus {
         IoDeleteDevice(object);
     }
 }
@@ -293,6 +347,7 @@ unsafe fn start(device: Handle, own: &Own, raw: *const u32, translated: *const u
     }
     own.phase.is_started.set(true);
     device::set_interfaces(own, true);
+    children::scan_all(device);
     Ok(())
 }
 

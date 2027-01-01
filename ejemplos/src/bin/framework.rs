@@ -8,6 +8,7 @@ mod driver_question;
 mod edu_device;
 
 use edu_device::*;
+use ordenes::devices;
 use ordenes::drivers::{self, State};
 use std::ffi::c_void;
 use std::process::ExitCode;
@@ -71,6 +72,120 @@ fn together(id: &str) {
     let threads: Vec<_> = threads.collect();
     let all = threads.into_iter().all(|one| one.join().unwrap());
     check("several at once", all, true);
+}
+
+/// The driver is also that of a bus, with what the program says in it.
+fn children(id: &str) {
+    const ADD: u32 = order(0x80A, 0);
+    const REMOVE: u32 = order(0x80B, 0);
+    const CHILDREN: u32 = order(0x80C, 0);
+    const EXISTS: u32 = 0x4000_0000;
+    const NO_SUCH_DEVICE: u32 = 0xC000_000E;
+    /// That of each one of them.
+    static INTERFACE: devices::Guid = devices::Guid(
+        0x8C2B_1E5B,
+        0x6D0F,
+        0x4C37,
+        [0x9E, 0x42, 0x5A, 0x77, 0x10, 0xC3, 0xE0, 0xD1],
+    );
+    let all = || -> Vec<devices::Device> {
+        let all = devices::list(false).into_iter();
+        all.filter(|one| one.parent == id).collect()
+    };
+    let path = |number: u32| -> String {
+        let end = format!("&{number}");
+        let one = all().into_iter().find(|one| one.id.ends_with(&end));
+        let path = one.and_then(|one| devices::interface(&one.id, &INTERFACE));
+        path.unwrap_or_default()
+    };
+    let open = |path: &str| Device::open(path).expect("it works");
+    let number = |device: &Device| {
+        let mut data = [0; 4];
+        let result = device.ask(0x0022_2000, &[], &mut data);
+        (result, u32::from_le_bytes(data))
+    };
+    let device = open(&path_of(id));
+    let order = |code: u32, number: u32| {
+        let mut data = [0; 4];
+        let result = device.ask(code, &number.to_le_bytes(), &mut data);
+        check("the order", result, (0, 4));
+        u32::from_le_bytes(data)
+    };
+    let count = || {
+        let mut data = [0; 8];
+        check("counting", device.ask(CHILDREN, &[], &mut data), (0, 8));
+        let (numbers, _) = data.as_chunks();
+        [0, 1].map(|at| u32::from_le_bytes(numbers[at]))
+    };
+
+    check("there is always one", all().len(), 1);
+    check(
+        "the number of that one",
+        number(&open(&path(0))),
+        ((0, 4), 0),
+    );
+    check("adding one", order(ADD, 1), 0);
+    check("adding it again", order(ADD, 1), EXISTS);
+    check("one that does not work", order(ADD, 9), 0);
+    check("adding another", order(ADD, 2), 0);
+    let is_there = |number: u32| !path(number).is_empty();
+    check("they arrive", soon(|| is_there(1) && is_there(2)), true);
+    check("how many", (all().len(), count()), (3, [3, 3]));
+    for one in [1, 2] {
+        check("its number", number(&open(&path(one))), ((0, 4), one));
+        let link = format!(r"\\.\windrost_port_{one}");
+        check("by its name", number(&open(&link)), ((0, 4), one));
+    }
+    let one = all().into_iter().find(|one| one.id.ends_with("&1"));
+    let one = one.expect("it has been opened");
+    println!("{}", one.id);
+    check(
+        "how it is",
+        (&one.name[..], one.problem, one.is_disabled()),
+        ("Test port", 0, false),
+    );
+    check("its name", one.id.starts_with(r"WINDROST\TestPort\"), true);
+
+    check("removing one", order(REMOVE, 1), 0);
+    check("it goes", soon(|| all().len() == 2), true);
+    check("removing it again", order(REMOVE, 1), NO_SUCH_DEVICE);
+    check(
+        "its link",
+        Device::open(r"\\.\windrost_port_1").err(),
+        Some(2),
+    );
+    let opened = open(&path(2));
+    check("removing one which is open", order(REMOVE, 2), 0);
+    check("nobody else opens it", soon(|| !is_there(2)), true);
+    check("it no longer answers", number(&opened).0.0 != 0, true);
+    drop(opened);
+    check(
+        "one is left",
+        (soon(|| all().len() == 1), count()),
+        (true, [1, 0]),
+    );
+    check("it comes back", order(ADD, 2), 0);
+    check("it can be opened", soon(|| is_there(2)), true);
+    drop(device);
+
+    let opened = open(&path(2));
+    let result = drivers::change(id, State::Restarted);
+    check("with one open", result, Err(drivers::BUSY));
+    check("it still works", number(&opened), ((0, 4), 2));
+    drop(opened);
+    check(
+        "disabling the bus",
+        drivers::change(id, State::Disabled),
+        Ok(()),
+    );
+    check("with all that it has", all().len(), 0);
+    check(
+        "enabling the bus",
+        drivers::change(id, State::Enabled),
+        Ok(()),
+    );
+    check("as at the start", all().len(), 1);
+    check("the same as before", number(&open(&path(0))), ((0, 4), 0));
 }
 
 /// The other device that it drives has three interrupts, and the driver makes one more.
@@ -165,6 +280,7 @@ fn main() -> ExitCode {
     use_it(&device, true);
     check("it is another", counts(&device), [1, 1, 0, 1, 0, 0]);
     drop(device);
+    children(&id);
     use_line(&id);
     several_messages();
     check("removing it", drivers::remove("oem0.inf", true), Ok(()));

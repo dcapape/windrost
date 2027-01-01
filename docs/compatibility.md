@@ -831,7 +831,7 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   - In the Device Manager, *Search automatically for drivers* also looks on the Internet: in a catalogue of drivers
     of windrost, not in Windows Update. Nothing is downloaded on its own when a device is plugged in.
     - It is in [windrost-drivers](https://github.com/dcapape/windrost-drivers), and it has few: random numbers,
-      memory balloon and `pvpanic` of QEMU, by Red Hat, and a link to Google's for Android phones, tested only with a
+      memory balloon, serial ports and `pvpanic` of QEMU, by Red Hat, and a link to Google's for Android phones, tested only with a
       simulated one. `Catalog`, in `HKLM\SOFTWARE\windrost\Drivers`, can have the address of another one.
     - The list of drivers is downloaded whole and looked at here, so the server is not told what the computer has.
     - It only downloads with HTTPS, and a package whose SHA-256 is not that of the list is not opened. Its signature is
@@ -888,10 +888,15 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   There are no isochronous transfers, which are those of cameras and sound, streams of USB 3, nor suspending a device
   (`STATUS_NOT_SUPPORTED`). A driver that only has a function of a device cannot reset it.
   `libusb0.sys` 1.2.6 and `libusbK.sys` 3.0.7 work without changes, tested only with devices made up in QEMU.
-- KMDF is our own: `wdfldr.sys`, from the headers that Microsoft publishes, up to version 1.33 and with 324 of its 458
-  functions. Missing are the devices that a driver creates below its own (child lists), WMI, the class extensions
-  (such as those of SPI, GPIO and network cards, `NetAdapterCx`) and interrupts handled in a thread. A driver that
+- KMDF is our own: `wdfldr.sys`, from the headers that Microsoft publishes, up to version 1.33 and with 352 of its 458
+  functions. Missing are the devices that a driver adds below its own by hand (static children), WMI, the class
+  extensions (such as those of SPI, GPIO and network cards, `NetAdapterCx`) and interrupts handled in a thread. A driver that
   calls one that is missing gets `STATUS_NOT_SUPPORTED`, and the kernel says which on the console.
+- A driver can be that of a bus, with WDM or with KMDF (child lists): the devices that it finds in its own appear
+  below it in the Device Manager and come and go while it works. Only those that their bus drives by itself (*raw*
+  devices) start: one that needs another driver is shown without it, and none can be installed. They cannot be disabled
+  on their own, nor have others below them, and an instance ID that does not fit in 63 characters is refused.
+  It has only been tested with KMDF.
 - `ndis.sys` is also our own, from the documentation of Microsoft: that of Windows 10 22H2 (6.83), for the drivers of
   network cards (miniports) of NDIS 6. The card gives its network to windrost as one of ours does, with its address,
   its cable and its counters. Only Ethernet cards, and only one card at a time, as with ours: if the kernel already
@@ -910,8 +915,9 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   single one. A driver is not asked about what it is going to be given (`IRP_MN_FILTER_RESOURCE_REQUIREMENTS`), so it
   cannot choose more messages, nor the processor of each one.
 - There is no version 3 of the DMA functions, and a device never goes to sleep. It has been tested in QEMU with
-  our own drivers for its `edu` device and its 82576 and RTL8139 network cards, and with four of Red Hat, whose `.sys`
-  are unchanged: those of the network (NetKVM), the random numbers, the memory balloon and `pvpanic`. The `.inf` of
+  our own drivers for its `edu` device and its 82576 and RTL8139 network cards, and with five of Red Hat, whose `.sys`
+  are unchanged: those of the network (NetKVM), the random numbers, the memory balloon, `pvpanic` and the serial
+  ports of virtio (`vioser`), with two ports. The `.inf` of
   NetKVM also installs a program for groups of cards, which was left out. Never with a real device.
 - The drivers are never told that memory is short, and those that want to add something to a memory dump
   (`KeRegisterBugCheckReasonCallback`) are not called: none is made.

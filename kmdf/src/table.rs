@@ -3,8 +3,8 @@
 use crate::names::NAMES;
 use crate::nt::*;
 use crate::{
-    device, dma, driver, interrupt, locks, memory, object, pnp, properties, queue, registry,
-    request, resources, target, usb, work,
+    children, device, dma, driver, interrupt, locks, memory, object, pnp, properties, queue,
+    registry, request, resources, target, usb, work,
 };
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -80,6 +80,18 @@ table! {
     387 388 389 390 391 392 393 394 395 396 397 398 399 400 401 402 403 404 405 406 407 408 409 410
     411 412 413 414 415 416 417 418 419 420 421 422 423 424 425 426 427 428 429 430 431 432 433 434
     435 436 437 438 439 440 441 442 443 444 445 446 447 448 449 450 451 452 453 454 455 456 457;
+    0 = children::create;
+    1 = children::get_device;
+    2 = children::get_child;
+    3 = children::get_address;
+    4 = children::begin_scan;
+    5 = children::end_scan;
+    6 = children::begin;
+    7 = children::next;
+    8 = children::end;
+    9 = children::add;
+    10 = children::remove;
+    11 = children::all_seen;
     13 = memory::create_collection;
     14 = memory::count;
     15 = memory::add;
@@ -139,6 +151,7 @@ table! {
     82 = properties::query_memory;
     83 = device::set_capabilities;
     84 = nothing;
+    85 = children::set_bus;
     87 = device::set_failed;
     88 = nothing;
     89 = nothing;
@@ -181,7 +194,9 @@ table! {
     126 = device::init_property;
     127 = device::init_property_memory;
     129 = device::init_filter;
+    130 = children::init_default;
     131 = pnp::fdo_query_interface;
+    132 = children::get_default;
     137 = device::file_name;
     138 = device::file_flags;
     139 = device::file_device;
@@ -250,6 +265,19 @@ table! {
     206 = object::leave_object;
     207 = object::create;
     208 = object::delete_object;
+    211 = children::init_callbacks;
+    212 = children::init_device;
+    213 = children::init_instance;
+    214 = children::init_hardware;
+    215 = children::init_compatible;
+    216 = children::init_text;
+    217 = children::init_language;
+    218 = children::init_raw;
+    219 = children::mark_missing;
+    221 = children::get_parent;
+    222 = children::get_id;
+    223 = children::get_place;
+    224 = children::set_place;
     229 = registry::open;
     230 = registry::create;
     231 = registry::close;

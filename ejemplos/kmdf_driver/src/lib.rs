@@ -5,6 +5,7 @@
 #![no_std]
 
 mod card;
+mod children;
 #[allow(dead_code, reason = "`usb_framework_driver` uses the rest")]
 mod wdf;
 
@@ -33,6 +34,11 @@ mod order {
     // Those of the card, which has several interrupts.
     pub const RAISE: u32 = code(0x808, 0);
     pub const REPORT: u32 = code(0x809, 0);
+    // Those of the devices that there are in this one: their number is what it is given.
+    pub const ADD: u32 = code(0x80A, 0);
+    pub const REMOVE: u32 = code(0x80B, 0);
+    /// How many there are, and the sum of their numbers.
+    pub const CHILDREN: u32 = code(0x80C, 0);
 }
 
 mod register {
@@ -686,6 +692,20 @@ unsafe extern "win64" fn control(
             order::WAIT => WdfRequestMarkCancelableEx(request, cancelled),
             order::LATER => later(device, request),
             order::COUNTS => show(request, &own.counts),
+            order::ADD | order::REMOVE if !own.is_card => {
+                let mut buffer = null_mut();
+                let mut status = WdfRequestRetrieveInputBuffer(request, 4, &mut buffer, null_mut());
+                if status >= 0 {
+                    let number = buffer.cast::<u32>().read_unaligned();
+                    let result = match code {
+                        order::ADD => children::add(device, number),
+                        _ => children::remove(device, number),
+                    };
+                    status = show(request, &result);
+                }
+                status
+            }
+            order::CHILDREN if !own.is_card => show(request, &children::count(device)),
             order::RAISE if own.is_card => card::raise(own, request),
             order::REPORT if own.is_card => show(request, &own.card),
             _ => INVALID_DEVICE_REQUEST,
@@ -756,6 +776,8 @@ unsafe fn furnish(device: Handle) -> i32 {
         if own.is_card {
             return card::furnish(device);
         }
+        // There is always one.
+        children::add(device, 0);
         let config = QueueConfig {
             dispatch: ONE_AT_A_TIME,
             control: Some(copy),
@@ -825,6 +847,7 @@ unsafe extern "win64" fn add_device(_: Handle, mut init: Handle) -> i32 {
             class: 4,
         };
         WdfDeviceInitSetFileObjectConfig(init, &files, null());
+        children::prepare(init);
         let mut device = null_mut();
         let status = WdfDeviceCreate(&mut init, &Attributes::new(null_mut(), &OWN), &mut device);
         if status < 0 {

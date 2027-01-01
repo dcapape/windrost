@@ -95,6 +95,15 @@ fn remove_name(name: &str) -> Result {
     Ok(())
 }
 
+/// The name that a device was given, or that it has if it asked for one.
+pub fn name_of(device: *mut DeviceObject) -> Option<String> {
+    let names = NAMES.lock();
+    names.values().find_map(|one| match one {
+        Name::Device(own, name) if *own == device as u64 => Some(name.clone()),
+        _ => None,
+    })
+}
+
 /// `ObQueryNameString`. Of the objects that drivers see, only devices have a name here: of the others
 /// it says that they have none.
 pub unsafe extern "win64" fn query_name(
@@ -104,15 +113,8 @@ pub unsafe extern "win64" fn query_name(
     needed: *mut u32,
 ) -> Status {
     const HEAD: usize = size_of::<UnicodeString>();
-    let units: Vec<u16> = {
-        let names = NAMES.lock();
-        let found = names.values().find_map(|one| match one {
-            Name::Device(device, name) if *device == object => Some(name),
-            _ => None,
-        });
-        let units = found.map(|name| name.encode_utf16().chain([0]).collect());
-        units.unwrap_or_default()
-    };
+    let name = name_of(object as *mut DeviceObject);
+    let units: Vec<u16> = name.map_or(Vec::new(), |name| name.encode_utf16().chain([0]).collect());
     let bytes = units.len() * 2;
     unsafe {
         if !needed.is_null() {

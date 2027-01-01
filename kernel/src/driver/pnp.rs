@@ -17,7 +17,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use comun::device::{Device, Region, function, kind, put_text, state};
+use comun::device::{Device, Id, Region, function, kind, put_text, state};
 use comun::driver::Place;
 use comun::nt::{Status, UnicodeString};
 use core::ptr::{null_mut, slice_from_raw_parts};
@@ -37,6 +37,7 @@ mod minor {
     pub const RELATIONS: u8 = 0x07;
     pub const INTERFACE: u8 = 0x08;
     pub const CAPABILITIES: u8 = 0x09;
+    pub const TEXT: u8 = 0x0C;
     pub const READ_CONFIGURATION: u8 = 0x0F;
     pub const WRITE_CONFIGURATION: u8 = 0x10;
     pub const ID: u8 = 0x13;
@@ -73,20 +74,37 @@ struct Interface {
 enum Hardware {
     Pci(Pci),
     Usb(Arc<Port>),
+    Child(Box<Child>),
+}
+
+/// One that the driver of another device has found in it: that one is its bus, and its object is of that
+/// driver.
+struct Child {
+    /// The object of the bus for the device that it is in.
+    parent: u64,
+    /// `PNP_BUS_INFORMATION`, if the driver says it.
+    bus: Option<[u32; 6]>,
+    /// In its bus.
+    address: u32,
+    /// As the programs are told: what it is called, and where it is.
+    about: Device,
+    state: AtomicU32,
 }
 
 impl Hardware {
-    fn place(&self) -> Place {
+    /// Nothing, if it is not installed or stopped on its own.
+    fn place(&self) -> Option<Place> {
         match self {
-            Self::Pci(pci) => Place::Pci(pci.number()),
-            Self::Usb(port) => port.place,
+            Self::Pci(pci) => Some(Place::Pci(pci.number())),
+            Self::Usb(port) => Some(port.place),
+            Self::Child(_) => None,
         }
     }
 
     fn pci(&self) -> Option<Pci> {
         match self {
             Self::Pci(pci) => Some(*pci),
-            Self::Usb(_) => None,
+            Self::Usb(_) | Self::Child(_) => None,
         }
     }
 
@@ -98,6 +116,7 @@ impl Hardware {
                 let (vendor, product) = (port.device.vendor, port.device.product);
                 format!("USB {vendor:04x}:{product:04x}")
             }
+            Self::Child(child) => format!("{}", Id(&child.about)),
         }
     }
 
@@ -114,6 +133,7 @@ impl Hardware {
                 let own = place.hub().map_or(place.port, |(_, port)| port);
                 [0, own.into()]
             }
+            Self::Child(child) => [child.bus.map_or(0, |bus| bus[5]), child.address],
         }
     }
 }
@@ -173,7 +193,7 @@ pub fn pci(object: *mut DeviceObject) -> Option<Pci> {
 pub fn port(object: *mut DeviceObject) -> Option<Arc<Port>> {
     match &node(object)?.hardware {
         Hardware::Usb(port) => Some(port.clone()),
-        Hardware::Pci(_) => None,
+        Hardware::Pci(_) | Hardware::Child(_) => None,
     }
 }
 
@@ -359,7 +379,7 @@ fn say_failed(hardware: &Hardware, name: &str, error: Status) {
 
 /// The one that is in a place now.
 fn at(place: Place) -> Option<Arc<Node>> {
-    find(|node| node.hardware.place() == place && !node.is_gone.load(SeqCst))
+    find(|node| node.hardware.place() == Some(place) && !node.is_gone.load(SeqCst))
 }
 
 fn start_usb(service: &str, id: &str, key: &str, place: Place) -> Result {
@@ -514,13 +534,17 @@ fn add(
         forget(&node);
         return Err(error);
     }
+    look_inside(&node);
     Ok(())
 }
 
 /// Asks the ones that are on top of it.
 fn ask(node: &Node, minor: u8, parameters: [u64; 4]) -> Result<u64> {
-    let object = node.object as *mut DeviceObject;
-    // SAFETY: it lasts until `forget`.
+    ask_object(node.object as *mut DeviceObject, minor, parameters)
+}
+
+fn ask_object(object: *mut DeviceObject, minor: u8, parameters: [u64; 4]) -> Result<u64> {
+    // SAFETY: it lasts until `forget`, or until its bus says that it is not there.
     unsafe {
         let top = io::attached_device(object);
         let status = Status::NOT_SUPPORTED;
@@ -537,9 +561,14 @@ fn forget(node: &Arc<Node>) {
         Hardware::Pci(pci) => pci.disable(),
         Hardware::Usb(port) if port.is_over() => {}
         Hardware::Usb(port) => ports::leave(port),
+        Hardware::Child(_) => {}
     }
     close_interfaces(node);
     NODES.lock().retain(|other| !Arc::ptr_eq(other, node));
+    if let Hardware::Child(_) = node.hardware {
+        // Its bus deletes it.
+        return;
+    }
     // SAFETY: it was made in `add`. If something still has it, it goes away when it lets go.
     unsafe { io::delete_device(node.object as *mut DeviceObject) };
 }
@@ -560,12 +589,13 @@ pub fn unplugged(port: Arc<Port>) {
         let _changing = CHANGING.lock();
         let is_it = |node: &Node| match &node.hardware {
             Hardware::Usb(own) => Arc::ptr_eq(own, &port),
-            Hardware::Pci(_) => false,
+            Hardware::Pci(_) | Hardware::Child(_) => false,
         };
         let Some(node) = find(is_it) else {
             return;
         };
         node.is_gone.store(true, SeqCst);
+        children(&node).iter().for_each(lose);
         _ = ask(&node, minor::SURPRISE, [0; 4]);
         close_interfaces(&node);
         take_away(&node);
@@ -575,7 +605,7 @@ pub fn unplugged(port: Arc<Port>) {
 /// The last step, for when nobody has it open any more. With `CHANGING` held.
 fn take_away(node: &Arc<Node>) {
     // SAFETY: it lasts until `forget`.
-    if unsafe { io::is_open(node.object as *mut DeviceObject) } {
+    if unsafe { io::is_open(node.object as *mut DeviceObject) } || !children(node).is_empty() {
         return;
     }
     _ = ask(node, minor::REMOVE, [0; 4]);
@@ -595,8 +625,10 @@ pub fn file_closed() {
     threads::GONE.push(Box::new(move || {
         let _changing = CHANGING.lock();
         let nodes = NODES.lock().clone();
+        // Those that are in another one, before it.
         nodes
             .iter()
+            .rev()
             .filter(|node| is_gone(node))
             .for_each(take_away);
     }));
@@ -608,8 +640,7 @@ pub fn stop_plugged(controller: u32, number: Option<u32>) -> Result {
     let hub = number.map(usb_place);
     let nodes = NODES.lock().clone();
     for node in nodes {
-        let place = node.hardware.place();
-        let Place::Usb(own, number, _) = place else {
+        let Some(place @ Place::Usb(own, number, _)) = node.hardware.place() else {
             continue;
         };
         let own_place = usb_place(number);
@@ -631,14 +662,26 @@ pub fn stop(place: Place) -> Result {
     let Some(node) = at(place) else {
         return ports::withdraw(place);
     };
-    let object = node.object as *mut DeviceObject;
+    // First those that are in it.
+    let mut all = children(&node);
+    all.push(node.clone());
     // SAFETY: it lasts until `forget`.
-    if unsafe { io::is_open(object) } {
+    let is_open = |one: &Arc<Node>| unsafe { io::is_open(one.object as *mut DeviceObject) };
+    if all.iter().any(is_open) {
         return Err(Status::DEVICE_BUSY);
     }
-    if let Err(error) = ask(&node, minor::QUERY_REMOVE, [0; 4]) {
-        _ = ask(&node, minor::CANCEL_REMOVE, [0; 4]);
-        return Err(error);
+    for (at, one) in all.iter().enumerate() {
+        if let Err(error) = ask(one, minor::QUERY_REMOVE, [0; 4]) {
+            for asked in &all[..=at] {
+                _ = ask(asked, minor::CANCEL_REMOVE, [0; 4]);
+            }
+            return Err(error);
+        }
+    }
+    all.pop();
+    for child in &all {
+        _ = ask(child, minor::REMOVE, [0; 4]);
+        forget(child);
     }
     ask(&node, minor::REMOVE, [0; 4])?;
     let driver = node.driver as *mut DriverObject;
@@ -650,6 +693,270 @@ pub fn stop(place: Place) -> Result {
     if let Some(service) = service {
         leave(driver, &service);
     }
+    Ok(())
+}
+
+// Those that the drivers find: theirs is the bus.
+
+/// Those that there are in a device.
+fn children(node: &Node) -> Vec<Arc<Node>> {
+    let is_in = |one: &&Arc<Node>| match &one.hardware {
+        Hardware::Child(child) => child.parent == node.object,
+        _ => false,
+    };
+    NODES.lock().iter().filter(is_in).cloned().collect()
+}
+
+/// `IoInvalidateDeviceRelations`: what there is in a device has changed. It can be called from anywhere.
+pub extern "win64" fn invalidate_relations(object: *mut DeviceObject, kind: u32) {
+    /// `BusRelations`. The others are not kept here.
+    const OF_BUS: u32 = 0;
+    if kind != OF_BUS {
+        return;
+    }
+    let object = object as u64;
+    threads::GONE.push(Box::new(move || {
+        let _changing = CHANGING.lock();
+        if let Some(node) = node(object as *mut DeviceObject)
+            && !node.is_gone.load(SeqCst)
+        {
+            look_inside(&node);
+        }
+    }));
+}
+
+type Reported = unsafe extern "win64" fn(u64);
+
+/// `IoReportTargetDeviceChangeAsynchronous`: something of its own has happened to a device. Nobody can ask to
+/// be told, so there is only whoever reports it to tell that it has been done.
+pub unsafe extern "win64" fn report_change(
+    object: *mut DeviceObject,
+    change: *const u8,
+    done: Option<Reported>,
+    context: u64,
+) -> Status {
+    if node(object).is_none() || change.is_null() {
+        return Status::INVALID_DEVICE_REQUEST;
+    }
+    if let Some(done) = done {
+        // SAFETY: it is the function of the driver, which is still loaded.
+        threads::WORK.push(Box::new(move || enter(|| unsafe { done(context) })));
+    }
+    Status::SUCCESS
+}
+
+/// Asks the driver of a device what there is in it, and takes charge of what is new and of what is no
+/// longer there. With `CHANGING` held.
+fn look_inside(node: &Arc<Node>) {
+    // Most of them have nothing, and do not even answer.
+    let Ok(list @ 1..) = ask(node, minor::RELATIONS, [0; 4]) else {
+        return;
+    };
+    // SAFETY: it is a `DEVICE_RELATIONS`, which is freed by whoever asks.
+    let found: Vec<u64> = unsafe {
+        let list = list as *mut u64;
+        let count = list.cast::<u32>().read() as usize;
+        let found = (1..=count).map(|at| list.add(at).read()).collect();
+        memory::free(list.cast());
+        found
+    };
+    let known = children(node);
+    for child in &known {
+        if !found.contains(&child.object) && !child.is_gone.load(SeqCst) {
+            lose(child);
+        }
+    }
+    for &object in &found {
+        if !known.iter().any(|one| one.object == object)
+            && let Err(error) = meet(node, object as *mut DeviceObject)
+        {
+            let name = node.hardware.name();
+            println!(
+                "Dispositivo {name}: lo que tiene dentro no se puede usar, error {:#x}.",
+                error.0
+            );
+        }
+        // SAFETY: the driver gives them with a reference.
+        unsafe { objects::dereference(object) };
+    }
+}
+
+/// One is no longer there.
+fn lose(child: &Arc<Node>) {
+    child.is_gone.store(true, SeqCst);
+    _ = ask(child, minor::SURPRISE, [0; 4]);
+    close_interfaces(child);
+    take_away(child);
+}
+
+/// Some texts that a driver has given, up to an empty one if there are `several`.
+unsafe fn taken(address: u64, several: bool) -> Vec<u16> {
+    /// A driver that forgets the null does not take all of the memory.
+    const MOST: usize = 4096;
+    let mut units: Vec<u16> = Vec::new();
+    let from = address as *mut u16;
+    if from.is_null() {
+        return units;
+    }
+    unsafe {
+        while units.len() < MOST {
+            let unit = from.add(units.len()).read();
+            let is_end = unit == 0 && (!several || units.last().is_none_or(|&last| last == 0));
+            units.push(unit);
+            if is_end {
+                break;
+            }
+        }
+        memory::free(from.cast());
+    }
+    units
+}
+
+/// There is a new one: it is given its name and, if its bus can drive it, it starts. With `CHANGING` held.
+fn meet(parent: &Arc<Node>, object: *mut DeviceObject) -> Result {
+    const ENGLISH: u64 = 0x409;
+    const DEVICE: u64 = 0;
+    const HARDWARE: u64 = 1;
+    const COMPATIBLE: u64 = 2;
+    const INSTANCE: u64 = 3;
+    // Of its capabilities.
+    const UNIQUE: u32 = 1 << 6;
+    const RAW: u32 = 1 << 8;
+    let ask = |minor: u8, parameters: [u64; 2]| {
+        ask_object(object, minor, [parameters[0], parameters[1], 0, 0])
+    };
+    let text = |minor: u8, parameters: [u64; 2], several: bool| {
+        // SAFETY: what it answers is that.
+        ask(minor, parameters).map(|found| unsafe { taken(found, several) })
+    };
+    let one = |units: Vec<u16>| {
+        let units = units.strip_suffix(&[0]).unwrap_or(&units);
+        String::from_utf16_lossy(units)
+    };
+    let device = one(text(minor::ID, [DEVICE, 0], false)?);
+    let instance = one(text(minor::ID, [INSTANCE, 0], false)?);
+    let is_right = |text: &str| !text.contains(|c: char| c <= ' ' || matches!(c, ',' | '\u{7F}'..));
+    if device.split('\\').count() != 2 || !is_right(&device) || !is_right(&instance) {
+        return Err(Status::INVALID_PARAMETER);
+    }
+    // The size, and the version.
+    let mut able = [0u32; 16];
+    able[0] = 64 | 1 << 16;
+    // Neither its address nor its number are known.
+    (able[2], able[3]) = (u32::MAX, u32::MAX);
+    ask(minor::CAPABILITIES, [able.as_mut_ptr() as u64, 0])?;
+    let bus = ask(minor::BUS, [0; 2]).ok().filter(|&found| found != 0);
+    let bus = bus.map(|found| {
+        let found = found as *mut [u32; 6];
+        // SAFETY: it is a `PNP_BUS_INFORMATION`, which is freed by whoever asks.
+        unsafe {
+            let own = found.read();
+            memory::free(found.cast());
+            own
+        }
+    });
+    // Without a name for the whole computer, it has one that depends on where it is.
+    let instance = match able[1] & UNIQUE {
+        0 => {
+            let start = 0x811C_9DC5_u32;
+            let mix = |now: u32, byte: u8| (now ^ u32::from(byte)).wrapping_mul(0x0100_0193);
+            format!("7&{:x}&0&{instance}", parent.id.bytes().fold(start, mix))
+        }
+        _ => instance,
+    };
+    let mut about = Device {
+        kind: kind::CHILD,
+        ..Device::EMPTY
+    };
+    match parent.hardware.place() {
+        Some(Place::Pci(place)) => about.controller = place,
+        Some(Place::Usb(controller, place, interface)) => {
+            (about.controller, about.place, about.reserved) = (controller, place, 1);
+            about.line = interface.map_or(comun::device::NONE, u32::from);
+        }
+        // Another driver would have to be on top of this one.
+        None => return Err(Status::NOT_SUPPORTED),
+    }
+    put_text(&mut about.name, &device);
+    put_text(&mut about.serial, &instance);
+    let id = format!(r"{device}\{instance}");
+    if format!("{}", Id(&about)) != id {
+        return Err(Status::NAME_TOO_LONG);
+    }
+    if find(|node| node.id.eq_ignore_ascii_case(&id)).is_some() {
+        return Err(Status::OBJECT_NAME_COLLISION);
+    }
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let number = NEXT.fetch_add(1, SeqCst);
+    about.behind = number;
+    // What the programs are told of it is in the registry.
+    let key = enum_key(&id);
+    for (name, kind, found) in [
+        (
+            "DeviceDesc",
+            registry::SZ,
+            text(minor::TEXT, [0, ENGLISH], false),
+        ),
+        (
+            "LocationInformation",
+            registry::SZ,
+            text(minor::TEXT, [1, ENGLISH], false),
+        ),
+        (
+            "HardwareID",
+            registry::MULTI_SZ,
+            text(minor::ID, [HARDWARE, 0], true),
+        ),
+        (
+            "CompatibleIDs",
+            registry::MULTI_SZ,
+            text(minor::ID, [COMPATIBLE, 0], true),
+        ),
+    ] {
+        if let Ok(units) = found
+            && units.len() > 1
+        {
+            let data: Vec<u8> = units.iter().flat_map(|unit| unit.to_le_bytes()).collect();
+            registry::set(&key, name, kind, &data)?;
+        }
+    }
+    let node = Arc::new(Node {
+        hardware: Hardware::Child(Box::new(Child {
+            parent: parent.object,
+            bus,
+            address: able[2],
+            about,
+            state: AtomicU32::new(state::UNKNOWN),
+        })),
+        number,
+        is_gone: AtomicBool::new(false),
+        id,
+        key: String::new(),
+        driver: parent.driver,
+        object: object as u64,
+        name: io::name_of(object).unwrap_or_default(),
+        resources: [Vec::new(), Vec::new()],
+        vector: None,
+        messages: None,
+        interfaces: Mutex::new(Vec::new()),
+    });
+    NODES.lock().push(node.clone());
+    if able[1] & RAW != 0 {
+        // Without any other driver: its bus drives it.
+        let started = ask(minor::START, [0; 2]);
+        let state = match started {
+            Ok(_) => state::WORKS,
+            Err(error) => {
+                say_failed(&node.hardware, "su bus", error);
+                _ = ask(minor::REMOVE, [0; 2]);
+                state::FAILED
+            }
+        };
+        if let Hardware::Child(child) = &node.hardware {
+            child.state.store(state, SeqCst);
+        }
+    }
+    tell(&node, &node.interfaces.lock());
     Ok(())
 }
 
@@ -698,7 +1005,7 @@ unsafe extern "win64" fn dispatch(object: *mut DeviceObject, irp: *mut Irp) -> S
             (major::INTERNAL_DEVICE_CONTROL, Some(node)) => match &node.hardware {
                 // It ends by itself.
                 Hardware::Usb(port) => return usb::dispatch(port, irp),
-                Hardware::Pci(_) => Some(Err(Status::INVALID_DEVICE_REQUEST)),
+                Hardware::Pci(_) | Hardware::Child(_) => Some(Err(Status::INVALID_DEVICE_REQUEST)),
             },
             (major::POWER, _) if matches!(stack.minor, power::SET | power::QUERY) => Some(Ok(0)),
             // What is not known stays as it came.
@@ -804,7 +1111,7 @@ unsafe fn answer(
         }
         minor::BUS => {
             let mut data = [0u32; 6];
-            let (guid, bus) = bus_of(node);
+            let (guid, bus) = bus_of(node)?;
             let guid = guid.as_chunks::<4>().0;
             for (to, from) in data.iter_mut().zip(guid) {
                 *to = u32::from_le_bytes(*from);
@@ -827,10 +1134,18 @@ const USB_TYPE: [u8; 16] = [
 ];
 
 /// Of what kind it is, in both ways of saying it.
-fn bus_of(node: &Node) -> ([u8; 16], u32) {
-    match node.hardware {
-        Hardware::Pci(_) => (BUS_TYPE, PCI_BUS),
-        Hardware::Usb(_) => (USB_TYPE, USB_BUS),
+fn bus_of(node: &Node) -> Option<([u8; 16], u32)> {
+    match &node.hardware {
+        Hardware::Pci(_) => Some((BUS_TYPE, PCI_BUS)),
+        Hardware::Usb(_) => Some((USB_TYPE, USB_BUS)),
+        Hardware::Child(child) => {
+            let bus = child.bus?;
+            let mut guid = [0; 16];
+            for (to, from) in guid.as_chunks_mut::<4>().0.iter_mut().zip(bus) {
+                *to = from.to_le_bytes();
+            }
+            Some((guid, bus[4]))
+        }
     }
 }
 
@@ -1064,13 +1379,26 @@ pub unsafe extern "win64" fn property(
     target: *mut u8,
     needed: *mut u32,
 ) -> Status {
-    let Some(node) = node(object) else {
-        return Status::INVALID_DEVICE_REQUEST;
-    };
-    let [bus, place] = node.hardware.numbers();
-    let (guid, kind) = bus_of(&node);
+    const NAME: u32 = 11;
     let of_text =
         |text: &str| -> Vec<u8> { wide(text).iter().flat_map(|c| c.to_le_bytes()).collect() };
+    let give = |data: Vec<u8>| unsafe {
+        *needed = data.len() as u32;
+        if (size as usize) < data.len() {
+            return Status::BUFFER_TOO_SMALL;
+        }
+        target.copy_from_nonoverlapping(data.as_ptr(), data.len());
+        Status::SUCCESS
+    };
+    let Some(node) = node(object) else {
+        // A bus asks for the name of what it has found before anyone else knows it.
+        return match io::name_of(object).filter(|_| which == NAME) {
+            Some(name) => give(of_text(&name)),
+            None => Status::INVALID_DEVICE_REQUEST,
+        };
+    };
+    let [bus, place] = node.hardware.numbers();
+    let of_bus = bus_of(&node);
     let of_list = |which: usize| {
         let list = resource_list(node.hardware.pci()?, &node.resources[which]);
         Some(list.iter().flat_map(|one| one.to_le_bytes()).collect())
@@ -1088,9 +1416,9 @@ pub unsafe extern "win64" fn property(
         8 => kept("Mfg"),
         9 => kept("FriendlyName"),
         10 => kept("LocationInformation"),
-        11 => Ok(Some(of_text(&node.name))),
-        12 => Ok(Some(guid.to_vec())),
-        13 => Ok(Some(kind.to_le_bytes().to_vec())),
+        NAME => Ok(Some(of_text(&node.name))),
+        12 => Ok(of_bus.map(|one| one.0.to_vec())),
+        13 => Ok(of_bus.map(|one| one.1.to_le_bytes().to_vec())),
         14 => Ok(Some(bus.to_le_bytes().to_vec())),
         15 => Ok(Some(of_text(
             node.id.split('\\').next().unwrap_or_default(),
@@ -1100,19 +1428,11 @@ pub unsafe extern "win64" fn property(
         18 => Ok(Some(alloc::vec![0; 4])),
         _ => Err(Status::INVALID_PARAMETER),
     };
-    let data = match found {
-        Ok(Some(data)) => data,
-        Ok(None) => return Status::OBJECT_NAME_NOT_FOUND,
-        Err(error) => return error,
-    };
-    unsafe {
-        *needed = data.len() as u32;
-        if (size as usize) < data.len() {
-            return Status::BUFFER_TOO_SMALL;
-        }
-        target.copy_from_nonoverlapping(data.as_ptr(), data.len());
+    match found {
+        Ok(Some(data)) => give(data),
+        Ok(None) => Status::OBJECT_NAME_NOT_FOUND,
+        Err(error) => error,
     }
-    Status::SUCCESS
 }
 
 /// `IoOpenDeviceRegistryKey`.
@@ -1129,6 +1449,7 @@ pub unsafe extern "win64" fn open_key(
     };
     let path = match which & 0xF {
         OF_DEVICE => enum_key(&node.id) + r"\Device Parameters",
+        OF_DRIVER if node.key.is_empty() => return Status::OBJECT_NAME_NOT_FOUND,
         OF_DRIVER => node.key.clone(),
         _ => return Status::INVALID_PARAMETER,
     };
@@ -1152,9 +1473,11 @@ fn inventory_key(node: &Node) -> u32 {
     // Those of the USB controllers have the number of each one.
     const OF_DRIVERS: u32 = 1 << 31;
     const OF_USB: u32 = 1 << 30;
+    const OF_CHILDREN: u32 = 1 << 29;
     match node.hardware {
         Hardware::Pci(_) => OF_DRIVERS | node.number,
         Hardware::Usb(_) => OF_DRIVERS | OF_USB | node.number,
+        Hardware::Child(_) => OF_DRIVERS | OF_CHILDREN | node.number,
     }
 }
 
@@ -1168,15 +1491,27 @@ fn tell(node: &Node, interfaces: &[Interface]) {
             controller: node.number,
             ..Device::EMPTY
         };
-        if let Place::Usb(controller, place, interface) = node.hardware.place() {
-            (device.controller, device.place, device.reserved) = (controller, place, 1);
-            device.line = interface.map_or(comun::device::NONE, u32::from);
+        match node.hardware.place() {
+            Some(Place::Pci(_)) => {}
+            Some(Place::Usb(controller, place, interface)) => {
+                (device.controller, device.place, device.reserved) = (controller, place, 1);
+                device.line = interface.map_or(comun::device::NONE, u32::from);
+            }
+            None => device.reserved = 2,
         }
         put_text(&mut device.name, &one.class);
         put_text(&mut device.serial, &one.rest);
         device
     });
-    inventory::set_plugged(inventory_key(node), all.collect());
+    // Of those that another driver has found, also that they are there.
+    let own = match &node.hardware {
+        Hardware::Child(child) if !node.is_gone.load(SeqCst) => Some(Device {
+            state: child.state.load(SeqCst),
+            ..child.about
+        }),
+        _ => None,
+    };
+    inventory::set_plugged(inventory_key(node), own.into_iter().chain(all).collect());
 }
 
 /// `IoRegisterDeviceInterface`. The name is freed by the driver.
@@ -1188,7 +1523,7 @@ pub unsafe extern "win64" fn register_interface(
 ) -> Status {
     /// What fits in what the programs are told, without its null.
     const LONGEST: usize = 31;
-    let Some(node) = node(object) else {
+    let Some(node) = node(object).filter(|node| !node.name.is_empty()) else {
         return Status::INVALID_DEVICE_REQUEST;
     };
     let rest = unsafe { text(rest) };

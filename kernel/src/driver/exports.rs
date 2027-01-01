@@ -480,7 +480,8 @@ functions {
     IoRegisterDeviceInterface = pnp::register_interface;
     IoOpenDeviceInterfaceRegistryKey = pnp::open_interface_key;
     IoSetDeviceInterfaceState = pnp::set_interface;
-    IoInvalidateDeviceRelations = p::nothing;
+    IoInvalidateDeviceRelations = pnp::invalidate_relations;
+    IoReportTargetDeviceChangeAsynchronous = pnp::report_change;
     IoInvalidateDeviceState = p::nothing;
     IoWMIRegistrationControl = p::zero;
     PoRequestPowerIrp = pnp::request_power;
