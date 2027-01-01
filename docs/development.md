@@ -122,6 +122,16 @@ cargo xtask test --final bios-disk        # with the same build as the ISO
 Scenarios run in temporary virtual machines that are deleted afterwards. Logs and screenshots are kept
 in `target/test-vm`. The scenarios are defined in `xtask/src/main.rs`, and several run at once.
 
+Each machine that is on boots from an image of its own, `machine-0.iso` and those that follow, and the next
+test uses it again: only the lines that tell windrost what to run are written. They are in the same
+folder, and can be deleted when no test is running.
+
+The scenarios that only run programs and look at what they write share a machine with those of their
+group, in `TOGETHER`, if more than one of them is asked for. Each one still has its own log. One that
+fails there is run again in a machine of its own, and that is the result that counts; the same goes
+for those that the group did not get to. If it only fails in the group, it says so: one of the
+programs before it has probably left something behind.
+
 With names, the tests use the `quick` build: a change in a DLL is compiled in seconds instead of half a
 minute. `--final` uses the optimised one of the ISO, which is worth running before publishing. Without
 names it is always the optimised one.
