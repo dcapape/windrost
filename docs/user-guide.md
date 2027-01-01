@@ -763,7 +763,7 @@ The menu **Ver** also shows the devices by what they are plugged into, the inter
 that each one uses, and the hidden devices. **Buscar cambios de hardware** looks again, although what is plugged
 in or unplugged by USB appears and disappears on its own.
 
-**Deshabilitar el dispositivo** stops using one until it is enabled again, also after restarting. It can be done with the
+**Deshabilitar dispositivo** stops using one until it is enabled again, also after restarting. It can be done with the
 network card, the sound card, the USB controllers and what is plugged into them, except a keyboard. A stick with a file
 open has to be closed first.
 
