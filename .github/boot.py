@@ -62,6 +62,9 @@ def main():
                         help="those of `usb_devices.py`, and unplugs the first one when it is asked for")
     parser.add_argument("--edu", action="store_true",
                         help="a device of PCI for which windrost has no driver")
+    parser.add_argument("--miniport", action="store_true",
+                        help="the network card is one for which windrost has no driver, and 10.0.2.100 repeats "
+                             "what it is told")
     parser.add_argument("--twice", action="store_true",
                         help="restart it after the text, which has to come out again")
     options = parser.parse_args()
@@ -77,8 +80,12 @@ def main():
         "-display", "none", "-vga", "std", "-boot", "d",
         "-serial", f"file:{log}",
         "-monitor", f"unix:{monitor},server,nowait",
-        "-netdev", "user,id=network", "-device", "e1000,netdev=network",
     ]
+    if options.miniport:
+        command += ["-netdev", "user,id=network,guestfwd=tcp:10.0.2.100:7-cmd:cat",
+                    "-device", "rtl8139,netdev=network"]
+    else:
+        command += ["-netdev", "user,id=network", "-device", "e1000,netdev=network"]
     if not options.twice:
         command.append("-no-reboot")
     if options.efi:
@@ -101,6 +108,9 @@ def main():
     if options.edu:
         # It only reaches the first 256 MB if nothing else is said.
         command += ["-device", "edu,dma_mask=0xffffffff"]
+    if options.miniport:
+        orders += [("Desconecta el cable.", "set_link network off"),
+                   ("Conecta el cable.", "set_link network on")]
     if options.devices:
         command += usb_devices.arguments(folder)
         orders.append(("Quita el mando.", "device_del pad"))

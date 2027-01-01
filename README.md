@@ -277,6 +277,7 @@ These seven are not ours. They are included as their projects publish them:
 | [`firmware/`](firmware) | Where the files that adapters need are kept, and how they are read |
 | [`inf/`](inf) | How the files that install drivers are read |
 | [`kmdf/`](kmdf) | The framework that most of today's Windows drivers are made with |
+| [`ndis/`](ndis) | What the Windows drivers of network cards are made with |
 | [`wifi/`](wifi) | The wifi protocols and, apart, the keys of WPA2 and WPA3 and the drivers of the real cards, with made-up access points and chips to test them |
 | [`programas/`](programas), [`ejemplos/`](ejemplos) | Test programs |
 | [`i2c/`](i2c) | The touchpad and the loudspeaker amplifiers of some laptops, with a made-up laptop to test them |

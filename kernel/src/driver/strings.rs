@@ -827,6 +827,29 @@ unsafe extern "win64" fn vsprintf_s(
     unsafe { leave_safe(target, size, &narrow_format(text, arguments)) }
 }
 
+/// With all the bits on in `count`, as much as fits is wanted.
+pub unsafe extern "win64" fn vsnprintf_s(
+    target: *mut u8,
+    size: usize,
+    count: usize,
+    text: *const u8,
+    arguments: *const u64,
+) -> i32 {
+    const WHAT_FITS: usize = usize::MAX;
+    unsafe {
+        let whole = narrow_format(text, arguments);
+        let wanted = match count {
+            WHAT_FITS => size.saturating_sub(1),
+            count => count,
+        };
+        if whole.len() <= wanted {
+            return leave_safe(target, size, &whole);
+        }
+        leave_safe(target, size, &whole[..wanted]);
+        -1
+    }
+}
+
 unsafe extern "win64" fn vswprintf_s(
     target: *mut u16,
     size: usize,

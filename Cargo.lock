@@ -2018,6 +2018,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ndis"
+version = "0.1.0"
+
+[[package]]
+name = "ndis_driver"
+version = "0.1.0"
+
+[[package]]
 name = "nix"
 version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

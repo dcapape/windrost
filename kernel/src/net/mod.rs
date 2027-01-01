@@ -238,6 +238,8 @@ struct Incoming {
 
 struct Stack {
     link: Link,
+    /// With a wireless card and that of a driver, the one that is not used now.
+    spare: Option<Box<dyn Nic>>,
     firewall: Firewall,
     dhcp: Dhcp,
     long_dhcp: LongDhcp,
@@ -321,7 +323,7 @@ pub fn init() -> core::result::Result<Option<Mac>, OutOfMemory> {
 static NOTICES: AtomicU64 = AtomicU64::new(0);
 
 /// Wakes the thread of the network. Interrupts also call it.
-fn look_now() {
+pub fn look_now() {
     NOTICES.fetch_add(1, Ordering::Relaxed);
     scheduler::wake(NOTICES.as_ptr() as usize);
 }
@@ -339,6 +341,7 @@ impl Stack {
     fn new(nic: Option<Box<dyn Nic>>) -> Self {
         Self {
             link: Link::new(nic),
+            spare: None,
             firewall: Firewall::off(),
             dhcp: Dhcp::new(random::next() as u32),
             long_dhcp: LongDhcp::new(),
@@ -405,6 +408,8 @@ impl Stack {
     fn next_look(&mut self) -> u64 {
         let now = ticks();
         let is_waited_for = match &mut self.link.nic {
+            // Its driver calls.
+            Some(nic) if nic.is_of_driver() => nic.rearm(),
             // An interrupt may be lost, but not for long.
             Some(nic) => self
                 .line
@@ -1263,46 +1268,115 @@ pub fn wait_until_configured(until: u64) -> bool {
     }
 }
 
-/// Another card has been found. False if there was already one, which is the one that is used.
+/// Another card has been found. False if it is not wanted, because there was already one.
 pub fn attach(nic: Box<dyn Nic>) -> bool {
     let mut stack = STACK.lock();
-    let link = stack.as_mut().map(|stack| &mut stack.link);
-    let Some(link) = link.filter(|link| link.nic.is_none()) else {
-        return false;
-    };
-    link.nic = Some(nic);
-    true
+    stack.as_mut().is_some_and(|stack| stack.add_card(nic))
 }
 
-/// The wireless card has come into a network, or has left it: everything is found out again.
-pub fn link_changed(is_up: bool) {
-    let mut stack = STACK.lock();
-    let is_wireless = |stack: &&mut Stack| {
-        let nic = stack.link.nic.as_ref();
-        nic.is_some_and(|nic| nic.is_wireless())
-    };
-    let Some(stack) = stack.as_mut().filter(is_wireless) else {
-        return;
-    };
-    stack.link.forget_neighbors();
-    stack.link.discovery = discovery::Discovery::new();
-    stack.long_dhcp = LongDhcp::new();
-    stack.dhcp.restart(&mut stack.link);
-    if is_up {
-        discovery::choose(&mut stack.link);
+/// Those that can come and go, each with who attends to it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Owner {
+    Wireless,
+    Driver,
+}
+
+impl Owner {
+    fn has(self, nic: &dyn Nic) -> bool {
+        match self {
+            Self::Wireless => nic.is_wireless(),
+            Self::Driver => nic.is_of_driver(),
+        }
     }
-    stack.look_at_addresses();
-    stack.settle(true);
 }
 
-/// The wireless card is no longer there.
-pub fn detach() {
-    link_changed(false);
-    let mut stack = STACK.lock();
-    if let Some(stack) = &mut *stack
-        && stack.link.nic.take_if(|nic| nic.is_wireless()).is_some()
-    {
-        stack.settle(true);
+impl Stack {
+    /// Of those that can come and go, there can be one of each.
+    fn add_card(&mut self, nic: Box<dyn Nic>) -> bool {
+        let Some(now) = &self.link.nic else {
+            self.link.nic = Some(nic);
+            return true;
+        };
+        let is_other =
+            (now.is_wireless() && nic.is_of_driver()) || (now.is_of_driver() && nic.is_wireless());
+        if !is_other || self.spare.is_some() {
+            return false;
+        }
+        self.spare = Some(nic);
+        self.choose_card();
+        true
+    }
+
+    /// The cable goes first, if there is one. True if the card is now another one.
+    fn choose_card(&mut self) -> bool {
+        let Some(other) = &self.spare else {
+            return false;
+        };
+        let changes = self.link.nic.as_ref().is_none_or(|now| {
+            let cable = if now.is_of_driver() { now } else { other };
+            cable.is_up() != now.is_of_driver()
+        });
+        if changes {
+            core::mem::swap(&mut self.link.nic, &mut self.spare);
+        }
+        changes
+    }
+
+    /// Everything is found out again.
+    fn start_again(&mut self, is_up: bool) {
+        self.link.forget_neighbors();
+        self.link.discovery = discovery::Discovery::new();
+        self.long_dhcp = LongDhcp::new();
+        self.dhcp.restart(&mut self.link);
+        if is_up {
+            discovery::choose(&mut self.link);
+        }
+        self.look_at_addresses();
+        self.settle(true);
+    }
+
+    fn link_changed(&mut self, owner: Owner, is_up: bool) {
+        let is_another = self.choose_card();
+        let Some(nic) = &self.link.nic else {
+            return;
+        };
+        if is_another {
+            let is_up = nic.is_up();
+            self.start_again(is_up);
+        } else if owner.has(&**nic) {
+            self.start_again(is_up);
+        }
+    }
+
+    fn remove_card(&mut self, owner: Owner) {
+        if self.spare.take_if(|nic| owner.has(&**nic)).is_some() {
+            return;
+        }
+        self.link_changed(owner, false);
+        self.spare.take_if(|nic| owner.has(&**nic));
+        if self.link.nic.take_if(|nic| owner.has(&**nic)).is_none() {
+            return;
+        }
+        if self.choose_card() {
+            let is_up = self.link.nic.as_ref().is_some_and(|nic| nic.is_up());
+            self.start_again(is_up);
+        } else {
+            self.settle(true);
+        }
+    }
+}
+
+/// The card has come into a network, or has left it.
+pub fn link_changed(owner: Owner, is_up: bool) {
+    if let Some(stack) = &mut *STACK.lock() {
+        stack.link_changed(owner, is_up);
+    }
+}
+
+/// The card is no longer there.
+pub fn detach(owner: Owner) {
+    if let Some(stack) = &mut *STACK.lock() {
+        stack.remove_card(owner);
     }
 }
 

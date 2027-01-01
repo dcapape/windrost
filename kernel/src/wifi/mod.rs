@@ -142,7 +142,7 @@ pub fn plug(mut card: Box<dyn Card>) -> bool {
     net::attach(Box::new(Wireless { mac }));
     let leave = || {
         // The network goes first: otherwise it would keep this one when there is another.
-        net::detach();
+        net::detach(net::Owner::Wireless);
         *STATE.lock() = None;
         // Whoever was waiting for something of it, no longer does.
         notify(&NEWS);
@@ -248,7 +248,7 @@ fn serve(card: &mut dyn Card) -> bool {
     }
     // The network looks at the card with its own lock: this one must not be held.
     if let Some(is_up) = link {
-        net::link_changed(is_up);
+        net::link_changed(net::Owner::Wireless, is_up);
     }
     let next = ticks() + 1;
     let key = WaitFor::Key(WORK.as_ptr() as usize);

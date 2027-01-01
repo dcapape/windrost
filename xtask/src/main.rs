@@ -51,10 +51,12 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// The DLLs and the programs that only use them.
-const PACKAGES: [&str; 48] = [
+const PACKAGES: [&str; 50] = [
     "edu_driver",
     "kmdf",
     "kmdf_driver",
+    "ndis",
+    "ndis_driver",
     "test_driver",
     "ntdll",
     "kernel32",
@@ -169,7 +171,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 192] = [
+const PROGRAMS: [(&str, &str); 194] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -335,6 +337,8 @@ const PROGRAMS: [(&str, &str); 192] = [
     ("edu.exe", TESTS),
     ("kmdf_driver.dll", TESTS),
     ("framework.exe", TESTS),
+    ("ndis_driver.dll", TESTS),
+    ("miniport.exe", TESTS),
     ("drivers.exe", TESTS),
     ("event_log.exe", TESTS),
     ("scheduled_tasks.exe", TESTS),
@@ -1239,16 +1243,19 @@ fn build_programs() -> Result<Vec<Installed>> {
         })
     };
     let consoles = ["services.msc", "taskschd.msc", "devmgmt.msc"].map(console);
-    // The drivers made with KMDF look for it by this name.
-    let framework = Ok(Installed {
-        destination: format!("{SYSTEM}\\drivers\\wdfldr.sys"),
-        data: read(&programs_dir().join("kmdf.dll"))?,
-    });
+    // Other drivers look for them by these names.
+    let library = |(ours, theirs): (&str, &str)| {
+        Ok(Installed {
+            destination: format!("{SYSTEM}\\drivers\\{theirs}"),
+            data: read(&programs_dir().join(ours))?,
+        })
+    };
+    let libraries = [("kmdf.dll", "wdfldr.sys"), ("ndis.dll", "ndis.sys")].map(library);
     let programs = PROGRAMS
         .iter()
         .map(install)
         .chain(consoles)
-        .chain([framework]);
+        .chain(libraries);
     let files = programs
         .chain(power)
         .chain(vulkan)
@@ -1916,6 +1923,7 @@ fn build_tests() -> Result {
         ("acceso", r"C:\Pruebas\direct.exe"),
         ("edu", r"C:\Pruebas\edu.exe"),
         ("kmdf", r"C:\Pruebas\framework.exe"),
+        ("ndis", r"C:\Pruebas\miniport.exe"),
     ] {
         let iso = root().join(format!("target/windrost-test-{name}.iso"));
         write_iso(&iso, &build, &execute(program, &[])?)?;

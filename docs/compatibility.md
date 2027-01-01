@@ -458,7 +458,8 @@ behind them, and say so with the error that Windows gives in that case:
   and the old ones, with WEP or WPA, are listed but cannot be used. Neither can the open ones that
   encrypt (OWE).
 - Only one card is used for the network at a time, and the cable goes first: with both, wifi can be
-  turned on and into a network, but nothing goes through it.
+  turned on and into a network, but nothing goes through it. If the one of the cable has a driver of Windows, wifi is
+  used while there is no cable.
 - windrost stays with the access point that it chose until it loses it. It does not change to a better one
   of the same network while it is connected.
 - `wlanapi` lists the networks, goes in and out of them, keeps their profiles and tells what happens.
@@ -842,20 +843,29 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   devices and requests, also in layers, cancellation, events and the other waits, timers, DPC, threads, memory, files, the
   registry, texts and exceptions. The programs use them with `CreateFile`, `ReadFile`, `WriteFile` and
   `DeviceIoControl`, also asynchronously.
-- Those of a PCI device work if they are made with WDM or with KMDF: Plug and Play, power, interrupts, registers and DMA.
-  They are installed with their `.inf` (see **Devices**, above). windrost keeps its own driver for what it already knows
-  how to use.
+- Those of a PCI device work if they are made with WDM, with KMDF or, if it is a network card, with NDIS: Plug and
+  Play, power, interrupts, registers and DMA. They are installed with their `.inf` (see **Devices**, above). windrost
+  keeps its own driver for what it already knows how to use.
 - KMDF is our own: `wdfldr.sys`, from the headers that Microsoft publishes, up to version 1.33 and with 274 of its 458
   functions. Missing are the devices that a driver creates below its own (child lists), USB, WMI, the class extensions
-  (such as those of SPI, GPIO and network cards) and interrupts handled in a thread. A driver that calls one that is
-  missing gets `STATUS_NOT_SUPPORTED`, and the kernel says which on the console.
+  (such as those of SPI, GPIO and network cards, `NetAdapterCx`) and interrupts handled in a thread. A driver that
+  calls one that is missing gets `STATUS_NOT_SUPPORTED`, and the kernel says which on the console.
+- `ndis.sys` is also our own, from the documentation of Microsoft: that of Windows 10 22H2 (6.83), for the drivers of
+  network cards (miniports) of NDIS 6. The card gives its network to windrost as one of ours does, with its address,
+  its cable and its counters. Only Ethernet cards, and only one card at a time, as with ours: if the kernel already
+  has one, that of the driver does not start, and the console says why. With wifi, the cable is used while it is
+  connected, and wifi otherwise.
+- Missing in NDIS are the drivers of wifi, those of protocols, which register but are never joined to a card, those of
+  filters, those made for NDIS 5, receiving in several processors at once (RSS), the virtual functions of a card
+  (SR-IOV) and waking the computer. The card does no work for the network, neither sums nor large frames: it is told
+  not to. What a driver says about its errors comes out on the console.
 - **Many of those that manufacturers give do not work yet**, because they need other parts of Windows: there is no
-  network (`ndis`), sound (`portcls`), disks (`storport`), HID (`hidclass`), USB, minifilters (`fltmgr`) or display
-  drivers.
-- Interrupts go by line: a driver that only accepts messages (MSI) does not start. There is no version 3 of the
-  DMA functions, and a device never goes to sleep. It has been tested in QEMU with our own drivers for its `edu` device
-  and with three of Red Hat, unchanged: those of the random numbers, the memory balloon and `pvpanic`. Never with a real
-  device.
+  wifi, sound (`portcls`), disks (`storport`), HID (`hidclass`), USB, minifilters (`fltmgr`) or display drivers.
+- Interrupts go by line: a driver that only accepts messages (MSI) does not start, and some modern cards have nothing
+  else. There is no version 3 of the DMA functions, and a device never goes to sleep. It has been tested in QEMU with
+  our own drivers for its `edu` device and its RTL8139 network card, and with four of Red Hat, whose `.sys` are
+  unchanged: those of the network (NetKVM), the random numbers, the memory balloon and `pvpanic`. The `.inf` of NetKVM
+  also installs a program for groups of cards, which was left out. Never with a real device.
 - The drivers are never told that memory is short, and those that want to add something to a memory dump
   (`KeRegisterBugCheckReasonCallback`) are not called: none is made.
 - If the computer does not survive the start of the driver of a device, it is not started the next time until

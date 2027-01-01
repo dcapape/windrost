@@ -4,7 +4,7 @@ use super::dispatcher;
 use super::io;
 use super::layout::{DeviceObject, Dpc, DriverObject, Timer};
 use super::memory;
-use crate::arch::processor;
+use crate::arch::{apic, cpu, processor};
 use crate::println;
 use crate::sync::{Mutex, SpinLock};
 use crate::{scheduler, time};
@@ -157,10 +157,11 @@ pub unsafe extern "win64" fn fields_to_time(fields: *const [i16; 8], time: *mut 
     is_valid as u8
 }
 
-/// It waits doing nothing else.
+/// It waits doing nothing else. The ticks do not count: the processor that has them may be waiting for
+/// a lock of whoever is here, and it gets none until then.
 pub extern "win64" fn stall(microseconds: u32) {
-    let end = time::uptime() + microseconds as i64 * 10;
-    while time::uptime() < end {
+    let (start, cycles) = (cpu::timestamp(), apic::cycles(microseconds));
+    while cpu::timestamp().saturating_sub(start) < cycles {
         processor::serve();
         core::hint::spin_loop();
     }
@@ -179,6 +180,22 @@ pub unsafe extern "win64" fn processor_number_ex(target: *mut [u8; 4]) -> u32 {
         unsafe { *target = [0, 0, index as u8, 0] };
     }
     index
+}
+
+pub unsafe extern "win64" fn number_from_index(index: u32, target: *mut [u8; 4]) -> Status {
+    if index as usize >= processor::count() {
+        return Status::INVALID_PARAMETER;
+    }
+    unsafe { *target = [0, 0, index as u8, 0] };
+    Status::SUCCESS
+}
+
+pub unsafe extern "win64" fn index_from_number(number: *const [u8; 4]) -> u32 {
+    const NONE: u32 = u32::MAX;
+    match unsafe { *number } {
+        [0, 0, index, _] if usize::from(index) < processor::count() => index.into(),
+        _ => NONE,
+    }
 }
 
 pub unsafe extern "win64" fn processor_count(affinity: *mut u64) -> u32 {
@@ -464,11 +481,22 @@ pub extern "win64" fn bug_check_ex(code: u32, one: u64, two: u64, three: u64, fo
     panic!("un controlador para el sistema: {code:#x} ({one:#x}, {two:#x}, {three:#x}, {four:#x})");
 }
 
+/// Someone has called a virtual function that nobody has written.
+pub extern "win64" fn pure_call() {
+    panic!("un controlador ha llamado a una función virtual pura");
+}
+
 pub extern "win64" fn assertion_failed(_what: *const u8, _file: *const u8, line: u32, _m: u64) {
     println!("Controlador: no se cumple lo que espera en su línea {line}.");
 }
 
 pub extern "win64" fn nothing() {}
+
+/// What a driver writes for whoever traces it, which is nobody. They call it without looking at whether
+/// it is there.
+pub extern "win64" fn trace() -> Status {
+    Status::INVALID_HANDLE
+}
 
 /// What answers "no" or "none".
 pub extern "win64" fn zero() -> u64 {

@@ -282,6 +282,11 @@ pub trait Nic: Send {
         false
     }
 
+    /// Whether it is that of a driver of Windows, which can go away.
+    fn is_of_driver(&self) -> bool {
+        false
+    }
+
     /// Whether it is in some network. That of a cable is not looked at.
     fn is_up(&self) -> bool {
         true

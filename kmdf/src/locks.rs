@@ -1,64 +1,12 @@
 //! The locks: those that only are used here, and those that the drivers ask for.
 
+pub use crate::guarded::Guarded;
 use crate::nt::*;
 use crate::object::{self, Body, Handle, Kind, Settings, body};
 use crate::violation;
 use core::cell::{Cell, UnsafeCell};
 use core::ffi::c_void;
-use core::ops::{Deref, DerefMut};
 use core::sync::atomic::{AtomicU64, Ordering::SeqCst};
-
-/// Something that is only touched with its lock, which can be taken from a DPC.
-pub struct Guarded<T> {
-    lock: UnsafeCell<u64>,
-    value: UnsafeCell<T>,
-}
-
-// SAFETY: the lock makes sure that there is only one at a time.
-unsafe impl<T> Sync for Guarded<T> {}
-
-pub struct Guard<'a, T> {
-    owner: &'a Guarded<T>,
-    irql: u8,
-}
-
-impl<T> Guarded<T> {
-    pub const fn new(value: T) -> Self {
-        Self {
-            lock: UnsafeCell::new(0),
-            value: UnsafeCell::new(value),
-        }
-    }
-
-    pub fn lock(&self) -> Guard<'_, T> {
-        // SAFETY: the lock lives as long as the reference.
-        let irql = unsafe { KeAcquireSpinLockRaiseToDpc(self.lock.get()) };
-        Guard { owner: self, irql }
-    }
-}
-
-impl<T> Deref for Guard<'_, T> {
-    type Target = T;
-
-    fn deref(&self) -> &T {
-        // SAFETY: it has the lock.
-        unsafe { &*self.owner.value.get() }
-    }
-}
-
-impl<T> DerefMut for Guard<'_, T> {
-    fn deref_mut(&mut self) -> &mut T {
-        // SAFETY: it has the lock.
-        unsafe { &mut *self.owner.value.get() }
-    }
-}
-
-impl<T> Drop for Guard<'_, T> {
-    fn drop(&mut self) {
-        // SAFETY: it was taken in `lock`.
-        unsafe { KeReleaseSpinLock(self.owner.lock.get(), self.irql) };
-    }
-}
 
 /// The one that makes the functions of a driver go one at a time: those of a device, or those of a queue.
 /// At the passive level it lets its owner wait meanwhile.

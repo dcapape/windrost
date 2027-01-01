@@ -2,7 +2,7 @@
 //! virtual machine does not always have it.
 
 use super::packet::{ETHERTYPE_LONG, ICMP6, Link, Mac, Nic, Packet, UDP};
-use super::{Class, Entry, Family, Kind, Stack, discovery, fragments, packet};
+use super::{Class, Entry, Family, Kind, Owner, Stack, discovery, fragments, packet};
 use crate::scheduler::{self, TICKS_PER_SECOND, ticks};
 use crate::sync::Mutex;
 use alloc::boxed::Box;
@@ -11,6 +11,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::nt::{Endpoint, NetworkSettings, StaticRoute, Status, Traffic, network};
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 /// The frames that a card has sent and those that have reached it.
 #[derive(Default)]
@@ -840,4 +841,81 @@ pub fn firewall() {
 
     // What is kept is what is read again.
     b.stack.firewall.check_numbers();
+}
+
+/// Those that come and go: a wireless one and that of a driver.
+pub fn two_cards() {
+    struct Card {
+        owner: Owner,
+        is_up: Arc<AtomicBool>,
+    }
+    impl Nic for Card {
+        fn mac(&self) -> Mac {
+            [2, 0, 0, 0, 1, self.is_wireless() as u8]
+        }
+
+        fn traffic(&self) -> Traffic {
+            Traffic::default()
+        }
+
+        fn receive(&mut self, _: &mut Vec<u8>) -> bool {
+            false
+        }
+
+        fn send(&mut self, _: &[u8]) {}
+
+        fn is_wireless(&self) -> bool {
+            self.owner == Owner::Wireless
+        }
+
+        fn is_of_driver(&self) -> bool {
+            self.owner == Owner::Driver
+        }
+
+        fn is_up(&self) -> bool {
+            self.is_up.load(Relaxed)
+        }
+    }
+    let up = [(); 2].map(|()| Arc::new(AtomicBool::new(false)));
+    let card = |owner: Owner| {
+        Box::new(Card {
+            owner,
+            is_up: up[owner as usize].clone(),
+        })
+    };
+    let set = |stack: &mut Stack, owner: Owner, is_up: bool| {
+        up[owner as usize].store(is_up, Relaxed);
+        stack.link_changed(owner, is_up);
+    };
+    let is_used = |stack: &Stack, owner: Owner| {
+        let nic = stack.link.nic.as_ref();
+        nic.is_some_and(|nic| owner.has(&**nic))
+    };
+    use Owner::{Driver, Wireless};
+    for (first, second) in [(Wireless, Driver), (Driver, Wireless)] {
+        let mut stack = Stack::new(None);
+        assert!(stack.add_card(card(first)) && is_used(&stack, first));
+        assert!(stack.add_card(card(second)) && is_used(&stack, Wireless));
+        assert!(!stack.add_card(card(second)));
+        set(&mut stack, Wireless, true);
+        assert!(is_used(&stack, Wireless));
+        set(&mut stack, Driver, true);
+        assert!(is_used(&stack, Driver));
+        set(&mut stack, Wireless, false);
+        assert!(is_used(&stack, Driver));
+        set(&mut stack, Driver, false);
+        assert!(is_used(&stack, Wireless));
+        set(&mut stack, Driver, true);
+        up[Driver as usize].store(false, Relaxed);
+        stack.remove_card(Driver);
+        assert!(is_used(&stack, Wireless) && stack.spare.is_none());
+        assert!(stack.add_card(card(Driver)));
+        stack.remove_card(Wireless);
+        assert!(is_used(&stack, Driver) && stack.spare.is_none());
+        stack.remove_card(Driver);
+        assert!(stack.link.nic.is_none());
+    }
+    // One of the kernel does not leave its place.
+    let mut computer = Computer::new(1);
+    assert!(!computer.stack.add_card(card(Driver)));
 }

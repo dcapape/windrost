@@ -27,6 +27,7 @@ extern crate alloc;
 mod device;
 mod dma;
 mod driver;
+mod guarded;
 mod interrupt;
 mod locks;
 mod memory;

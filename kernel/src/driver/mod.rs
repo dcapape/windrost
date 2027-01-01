@@ -9,6 +9,7 @@
 //! - `layout` has the structures that both sides share.
 //! - `io` has the devices and the requests; `files`, `registry` and `objects`, what they open.
 //! - `pnp` gives them their devices; `interrupts` and `hardware`, what they need to talk to them.
+//! - `network` has the cards that they offer, which `ndis.sys` brings.
 //! - `direct` has those that the kernel itself offers in the same way.
 //! - `dispatcher` has what they wait for, the timers and the priorities; `threads`, their threads.
 //! - `memory` and `strings` are what their names say.
@@ -26,6 +27,7 @@ pub mod io;
 mod layout;
 mod leaf;
 mod memory;
+mod network;
 mod objects;
 pub mod pnp;
 mod registry;

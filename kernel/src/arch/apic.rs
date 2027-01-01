@@ -176,6 +176,12 @@ pub fn elapsed_units(units_per_second: u64) -> u64 {
     tick * units_per_tick + inside * units_per_tick / cycles
 }
 
+/// How much `cpu::timestamp` advances in that time.
+pub fn cycles(microseconds: u32) -> u64 {
+    const TICK: u64 = 1_000_000 / TICKS_PER_SECOND;
+    u64::from(microseconds) * TICK_CYCLES.load(Ordering::Relaxed) / TICK
+}
+
 /// What tells how long an interval lasts.
 #[derive(Clone, Copy)]
 enum Reference {

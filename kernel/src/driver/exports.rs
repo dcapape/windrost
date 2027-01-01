@@ -6,7 +6,7 @@ use super::layout::{ListEntry, text};
 use super::leaf::{driver_equal, driver_move, driver_set};
 use super::objects::{KINDS, Kind};
 use super::{dispatcher as d, files as f, hardware, interrupts, io, leaf, memory as m};
-use super::{objects as o, pnp};
+use super::{network, objects as o, pnp};
 use super::{registry as r, seh, strings as s, support as p, threads as t};
 use crate::sync::SpinLock;
 use comun::nt::{Status, UnicodeString};
@@ -504,6 +504,12 @@ functions {
     MmFreeContiguousMemory = hardware::free_together;
     MmFreeContiguousMemorySpecifyCache = hardware::free_together_cached;
 
+    // Only of windrost: what `ndis.sys` uses to offer a card to the network.
+    WindrostAttachNetwork = network::attach;
+    WindrostDetachNetwork = network::detach;
+    WindrostReceiveNetwork = network::receive;
+    WindrostChangeNetworkLink = network::change_link;
+
     // Files and events by their name.
     ZwCreateFile = f::create_file;
     NtCreateFile = f::create_file;
@@ -632,6 +638,7 @@ functions {
     _snwprintf = s::snwprintf;
     vsprintf = s::vsprintf;
     _vsnprintf = s::vsnprintf;
+    _vsnprintf_s = s::vsnprintf_s;
     _vsnwprintf = s::vsnwprintf;
     DbgPrint = s::print;
     DbgPrintEx = s::print_ex;
@@ -653,6 +660,8 @@ functions {
     RtlTimeFieldsToTime = p::fields_to_time;
     KeGetCurrentProcessorNumber = p::processor_number;
     KeGetCurrentProcessorNumberEx = p::processor_number_ex;
+    KeGetProcessorNumberFromIndex = p::number_from_index;
+    KeGetProcessorIndexFromNumber = p::index_from_number;
     KeQueryActiveProcessorCount = p::processor_count;
     KeQueryActiveProcessorCountEx = p::processor_count_ex;
     KeQueryMaximumProcessorCount = p::processor_count_ex;
@@ -694,6 +703,7 @@ functions {
     ExRaiseDatatypeMisalignment = raise_misalignment;
     KeBugCheck = p::bug_check;
     KeBugCheckEx = p::bug_check_ex;
+    _purecall = p::pure_call;
     KeRegisterBugCheckCallback = p::register_broken;
     KeDeregisterBugCheckCallback = p::unregister_broken;
     KeRegisterBugCheckReasonCallback = p::register_reason;
@@ -702,6 +712,8 @@ functions {
 
     // Traces, which nobody listens to.
     EtwRegister = p::register_events;
+    WmiTraceMessage = p::trace;
+    WmiTraceMessageVa = p::trace;
     EtwUnregister = p::zero;
     EtwSetInformation = p::zero;
     EtwWrite = p::zero;

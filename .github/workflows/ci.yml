@@ -124,6 +124,9 @@ jobs:
           - name: kmdf
             artifact: tests
             arguments: 'windrost-test-kmdf.iso "framework: 0 wrong" output --disk 4096 --edu --timeout 600'
+          - name: ndis
+            artifact: tests
+            arguments: 'windrost-test-ndis.iso "miniport: 0 wrong" output --disk 4096 --miniport --timeout 600'
     steps:
       - uses: actions/checkout@v7
         with:
