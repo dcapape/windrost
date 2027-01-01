@@ -7,9 +7,11 @@ license.workspace = true
 [dependencies]
 ash = { workspace = true }
 cab = { workspace = true }
+inf = { path = "../inf" }
 msi = { workspace = true }
 ordenes = { path = "../usuario/ordenes" }
 schannel = { workspace = true }
+sha2 = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
 windows = { workspace = true, features = [
     "Win32_Graphics_Direct3D11",

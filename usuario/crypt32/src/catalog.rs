@@ -1,5 +1,5 @@
 //! Catalogs (`CryptCATAdmin*`, from `wintrust.dll`): signed lists of files that Windows uses for
-//! its own. Here there are none.
+//! its own. Here there are none to look in: a program can give its own to `WinVerifyTrust`.
 
 use crate::layout::give;
 use crate::{Bool, error, file, finish, hash, signed};

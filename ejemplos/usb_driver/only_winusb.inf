@@ -1,0 +1,36 @@
+; The same devices as `usb_driver.inf`, for the programs: it has no driver, and it only asks for the one
+; of Windows, as those of many boards do.
+
+[Version]
+Signature   = "$Windows NT$"
+Class       = USBDevice
+ClassGuid   = {88BAE032-5A81-49F0-BC3D-A4FF138216D6}
+Provider    = %Maker%
+DriverVer   = 01/01/2027,1.0.0.3
+CatalogFile = only_winusb.cat
+
+[Manufacturer]
+%Maker% = Models, NTamd64
+
+[Models.NTamd64]
+%Whole%    = Usb, USB\VID_1209&PID_0004
+%Function% = Usb, USB\VID_1209&PID_0005&MI_01
+
+[Usb.NT]
+Include = winusb.inf
+Needs   = WINUSB.NT
+
+[Usb.NT.Services]
+Include = winusb.inf
+Needs   = WINUSB.NT.Services
+
+[Usb.NT.HW]
+AddReg = Usb.Interface
+
+[Usb.Interface]
+HKR,, DeviceInterfaceGUIDs, 0x00010000, "{6E45736A-2B1B-4078-B772-B3AF2B6FDE1C}"
+
+[Strings]
+Maker    = "windrost"
+Whole    = "Test USB device (WinUSB)"
+Function = "Test USB function (WinUSB)"

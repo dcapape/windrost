@@ -10,7 +10,7 @@ use crate::memory::user::{GRANULARITY, HIGHEST, Usage, bytes_of, commitment};
 use crate::process::{self, Process};
 use crate::scheduler::{self, TICKS_PER_SECOND};
 use crate::time::{self, UNITS_PER_SECOND};
-use crate::{fs, net};
+use crate::{fs, inventory, net};
 use alloc::vec::Vec;
 use comun::nt::{
     self, DriveMap, IDLE_PROCESS, IoCounters, Peb, ProcessBasicInformation, ProcessParameters,
@@ -52,6 +52,10 @@ pub fn system(class: u32, at: u64) -> Result<Vec<u8>, Status> {
         system::DISK => bytes_of(&fs::disk_usage()).to_vec(),
         system::CONNECTIONS => {
             let all = net::connections();
+            all.iter().flat_map(bytes_of).copied().collect()
+        }
+        system::DEVICES => {
+            let all = inventory::all();
             all.iter().flat_map(bytes_of).copied().collect()
         }
         _ => return Err(Status::INVALID_INFO_CLASS),

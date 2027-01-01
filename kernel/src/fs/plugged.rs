@@ -144,6 +144,32 @@ pub fn unplug(letter: char) {
     window::drives_changed();
 }
 
+/// Whether something is open in it.
+pub fn is_used(letter: char) -> bool {
+    let is_open = |files: &mut Files| Ok(!files.open.is_empty());
+    find(letter).is_some_and(|local| local.with(is_open) == Ok(true))
+}
+
+/// Leaves it as any other system expects it and takes it away, unless something is open in it.
+pub fn let_go(letter: char) -> Result {
+    let Some(local) = find(letter) else {
+        return Ok(());
+    };
+    local.with(|files| {
+        if !files.open.is_empty() {
+            return Err(Status::DEVICE_BUSY);
+        }
+        files.volume.flush()?;
+        files.remove_pending();
+        files.volume.finish()?;
+        // Nobody opens anything between both things.
+        local.is_gone.store(true, Ordering::Relaxed);
+        Ok(())
+    })?;
+    unplug(letter);
+    Ok(())
+}
+
 /// Saves whatever has changed in one of them. It has to be called every so often. If it fails,
 /// whoever calls will notice that it is no longer there.
 pub fn save(letter: char) {

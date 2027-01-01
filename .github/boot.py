@@ -13,6 +13,9 @@ import subprocess
 import sys
 import time
 
+import usb_devices
+import where
+
 # What says that something has broken, as in `xtask/src/main.rs`.
 BROKEN = ("PÁNICO", "EXCEPCIÓN")
 # The only disks that windrost formats are those that start with this. See `xtask/src/disk.rs`.
@@ -26,6 +29,30 @@ def make_disk(path, megabytes):
     with open(path, "wb") as disk:
         disk.truncate(size)
         disk.write(FORMAT + struct.pack("<I", size // 512))
+
+
+def make_stick(path):
+    """An empty FAT32 volume of 64 MB, without partitions."""
+    total, reserved, table = 131072, 32, 1016
+    boot = bytearray(512)
+    boot[:11] = b"\xEB\x58\x90MSDOS5.0"
+    # Sectors of 512 bytes, one in each cluster, and two tables. The root is in the cluster 2.
+    boot[11:36] = struct.pack("<HBHBHHBHHHII", 512, 1, reserved, 2, 0, 0, 0xF8, 0, 63, 255, 0, total)
+    boot[36:52] = struct.pack("<IHHIHH", table, 0, 0, 2, 1, 6)
+    boot[64:90] = struct.pack("<BBBI11s8s", 0x80, 0, 0x29, 0x1234ABCD, b"MEMORIA    ", b"FAT32   ")
+    boot[510:] = b"\x55\xAA"
+    info = bytearray(512)
+    info[:4], info[484:488] = b"RRaA", b"rrAa"
+    info[488:496] = b"\xFF" * 8
+    info[508:] = b"\x00\x00\x55\xAA"
+    label = b"MEMORIA    \x08"
+    first = struct.pack("<III", 0x0FFFFFF8, 0x0FFFFFFF, 0x0FFFFFFF)
+    with open(path, "wb") as disk:
+        disk.truncate(total * 512)
+        for at, data in [(0, boot), (1, info), (6, boot), (7, info),
+                         (reserved, first), (reserved + table, first), (reserved + 2 * table, label)]:
+            disk.seek(at * 512)
+            disk.write(data)
 
 
 def screenshot(monitor, path):
@@ -56,6 +83,23 @@ def main():
     parser.add_argument("--enter", metavar="TEXT", help="press Enter when this comes out")
     parser.add_argument("--hubs", action="store_true",
                         help="USB hubs, with a keyboard and a mouse, and what `prueba=concentradores` asks for")
+    parser.add_argument("--devices", action="store_true",
+                        help="those of `usb_devices.py`, and unplugs the first one when it is asked for")
+    parser.add_argument("--peripherals", action="store_true",
+                        help="a sound card, and two USB controllers: one with a keyboard, and the other one "
+                             "with a mouse and a stick")
+    parser.add_argument("--edu", action="store_true",
+                        help="two devices of PCI for which windrost has no driver")
+    parser.add_argument("--usb", action="store_true",
+                        help="two USB devices for which windrost has no driver, and unplugs the first one "
+                             "and plugs it in again when it is asked for")
+    parser.add_argument("--miniport", action="store_true",
+                        help="the network card is one for which windrost has no driver, and 10.0.2.100 repeats "
+                             "what it is told")
+    parser.add_argument("--cards", action="store_true",
+                        help="three more network cards, each one with its own network")
+    parser.add_argument("--twice", action="store_true",
+                        help="restart it after the text, which has to come out again")
     options = parser.parse_args()
 
     folder = options.output.absolute()
@@ -66,11 +110,20 @@ def main():
     command = [
         "qemu-system-x86_64", "-M", "pc", "-smp", "2", "-m", str(options.memory),
         "-accel", "kvm" if fast else "tcg", "-cpu", "host" if fast else "max",
-        "-display", "none", "-vga", "std", "-no-reboot", "-boot", "d",
+        "-display", "none", "-vga", "std", "-boot", "d",
         "-serial", f"file:{log}",
         "-monitor", f"unix:{monitor},server,nowait",
-        "-netdev", "user,id=network", "-device", "e1000,netdev=network",
     ]
+    if options.miniport:
+        command += ["-netdev", "user,id=network,guestfwd=tcp:10.0.2.100:7-cmd:cat",
+                    "-device", "rtl8139,netdev=network"]
+    else:
+        command += ["-netdev", "user,id=network", "-device", "e1000,netdev=network"]
+    if options.cards:
+        for card in ("e1000e", "igb", "rtl8139"):
+            command += ["-netdev", f"user,id={card}", "-device", f"{card},netdev={card}"]
+    if not options.twice:
+        command.append("-no-reboot")
     if options.efi:
         variables = folder / "variables.fd"
         variables.write_bytes(pathlib.Path(FIRMWARE_VARIABLES).read_bytes())
@@ -88,6 +141,30 @@ def main():
                        "usb-hub,port=1.2", "usb-mouse,port=1.2.1"):
             command += ["-device", device]
         orders += [("Pulsa Intro.", "sendkey ret"), ("Quita el concentrador.", "device_del hub")]
+    if options.peripherals:
+        make_stick(folder / "stick.img")
+        command += ["-audiodev", "none,id=sound", "-device", "intel-hda", "-device", "hda-duplex,audiodev=sound",
+                    "-drive", f"file={folder / 'stick.img'},format=raw,if=none,id=stick"]
+        for device in ("qemu-xhci,id=one", "usb-kbd,bus=one.0", "qemu-xhci,id=two", "usb-mouse,bus=two.0",
+                       "usb-storage,bus=two.0,drive=stick,removable=on,serial=WINDROST1"):
+            command += ["-device", device]
+    if options.edu:
+        # `edu` only reaches the first 256 MB if nothing else is said. `igb` has several messages.
+        command += ["-device", "edu,dma_mask=0xffffffff", "-device", "igb"]
+    if options.cards:
+        orders.append(("Quita el cable.", "set_link network off"))
+    if options.miniport:
+        orders += [("Desconecta el cable.", "set_link network off"),
+                   ("Conecta el cable.", "set_link network on")]
+    if options.devices:
+        command += usb_devices.arguments(folder, False)
+        orders.append(("Quita el mando.", "device_del pad"))
+    if options.usb:
+        command += usb_devices.arguments(folder, True)
+        # Once with each driver.
+        for turn in (1, 2, 3):
+            orders += [(f"Quita el dispositivo {turn}.", "device_del plain"),
+                       (f"Pon el dispositivo {turn}.", usb_devices.plug(folder, "plain", 1, turn))]
     if options.disk:
         disk = folder / "disk.img"
         make_disk(disk, options.disk)
@@ -96,6 +173,8 @@ def main():
     print(f"{options.iso.name}: {'KVM' if fast else 'without KVM'}", flush=True)
     start = time.monotonic()
     found_at = None
+    places, broken = "", None
+    wanted, restarted = 2 if options.twice else 1, False
     error = f"«{options.expected}» has not come out in {options.timeout} s"
     qemu = subprocess.Popen(command)
     try:
@@ -113,7 +192,12 @@ def main():
             if orders and orders[0][0] in text:
                 time.sleep(1)
                 tell(monitor, orders.pop(0)[1])
-            if found_at is None and options.expected in text:
+            count = text.count(options.expected)
+            if options.twice and count == 1 and not restarted:
+                time.sleep(5)  # What it has written has to reach the disk.
+                tell(monitor, "system_reset")
+                restarted = True
+            if found_at is None and count >= wanted:
                 found_at = time.monotonic()
             if found_at and time.monotonic() - found_at >= options.settle:
                 error = None
@@ -122,14 +206,25 @@ def main():
                 break
         if qemu.poll() is None:
             screenshot(monitor, folder / "screen.png")
+            if error:
+                name = where.namer(options.iso)
+                places = where.describe(monitor, name)
+                if not broken:
+                    # It makes the kernel say what each thread is waiting for.
+                    tell(monitor, "nmi")
+                    time.sleep(3)
     finally:
         qemu.kill()
         qemu.wait()
-        for name in ("disk.img", "variables.fd", "monitor"):
-            (folder / name).unlink(missing_ok=True)
+        for path in [folder / name for name in ("disk.img", "variables.fd", "monitor")]:
+            path.unlink(missing_ok=True)
+        for path in folder.glob("usb-*"):
+            path.unlink()
 
-    print(log.read_bytes().decode(errors="replace"))
+    text = log.read_bytes().decode(errors="replace")
+    print(where.translate(text, name) if error and places else text)
     if error:
+        print(places)
         sys.exit(f"ERROR: {error}")
     print(f"Good, in {time.monotonic() - start:.0f} s")
 

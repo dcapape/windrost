@@ -1,7 +1,7 @@
 //! What an event means, in words. The events of windrost have their texts here; those of the programs
 //! are in the DLL or in the program that their source says in the registry.
 
-use super::{AUDIT_FAILURE, AUDIT_SUCCESS, CLASSIC_KEY, Event, TASKS, level};
+use super::{AUDIT_FAILURE, AUDIT_SUCCESS, CLASSIC_KEY, DEVICES, Event, TASKS, level};
 use crate::either;
 use crate::registry::{Path, READ, until_null, wide};
 
@@ -10,10 +10,11 @@ pub const CLEARED: &str = "Microsoft-Windows-Eventlog";
 pub const SERVICES: &str = "Service Control Manager";
 pub const AUDITING: &str = "Microsoft-Windows-Security-Auditing";
 pub const SCHEDULER: &str = "Microsoft-Windows-TaskScheduler";
+pub const PNP: &str = "Microsoft-Windows-Kernel-PnP";
 
 /// Those of windrost: the source, the number, and the text in Spanish and in English. The numbers and
 /// the order of the data are those of Windows.
-const OWN: [(&str, u16, &str, &str); 60] = [
+const OWN: [(&str, u16, &str, &str); 63] = [
     (
         AUDITING,
         4656,
@@ -369,6 +370,24 @@ const OWN: [(&str, u16, &str, &str); 60] = [
         "No se inició la tarea «%1» porque no se cumplían sus condiciones.",
         "Task Scheduler did not launch task \"%1\"  because its conditions were not met.",
     ),
+    (
+        PNP,
+        400,
+        "Se configuró el dispositivo %1.%n%nNombre del controlador: %2%nGUID de clase: %3%nFecha del controlador: %4%nVersión del controlador: %5%nProveedor del controlador: %6%nSección del controlador: %8%nId. de dispositivo coincidente: %10%nEstado: %13%nDispositivo primario: %14",
+        "Device %1 was configured.%n%nDriver Name: %2%nClass Guid: %3%nDriver Date: %4%nDriver Version: %5%nDriver Provider: %6%nDriver Section: %8%nMatching Device Id: %10%nStatus: %13%nParent Device: %14",
+    ),
+    (
+        PNP,
+        410,
+        "Se inició el dispositivo %1.%n%nNombre del controlador: %2%nGUID de clase: %3%nServicio: %4%nFiltros inferiores: %5%nFiltros superiores: %6",
+        "Device %1 was started.%n%nDriver Name: %2%nClass Guid: %3%nService: %4%nLower Filters: %5%nUpper Filters: %6",
+    ),
+    (
+        PNP,
+        411,
+        "El dispositivo %1 tuvo un problema al iniciarse.%n%nNombre del controlador: %2%nGUID de clase: %3%nServicio: %4%nFiltros inferiores: %5%nFiltros superiores: %6%nProblema: %7%nEstado: %8",
+        "Device %1 had a problem starting.%n%nDriver Name: %2%nClass Guid: %3%nService: %4%nLower Filters: %5%nUpper Filters: %6%nProblem: %7%nProblem Status: %8",
+    ),
 ];
 
 /// What the events of the audit say with the number of a text, as `%%4416`.
@@ -574,10 +593,11 @@ pub fn files_of(channel: &str, source: &str) -> Vec<String> {
 pub fn publishers() -> Vec<(String, String)> {
     let channel = |source| match source {
         SCHEDULER => TASKS,
+        PNP => DEVICES,
         AUDITING => super::SECURITY,
         _ => super::SYSTEM,
     };
-    let own = [LOG, CLEARED, SERVICES, SCHEDULER, AUDITING];
+    let own = [LOG, CLEARED, SERVICES, SCHEDULER, PNP, AUDITING];
     let mut all: Vec<_> = own
         .map(|one| (one.to_owned(), channel(one).to_owned()))
         .into();
@@ -682,6 +702,14 @@ pub fn level_text(event: &Event) -> &'static str {
 
 /// What the task of an event is called, or nothing.
 pub fn task_text(event: &Event) -> &'static str {
+    if event.channel == DEVICES {
+        return match event.id {
+            400 => either!("Dispositivo configurado", "Device configured"),
+            410 => either!("Dispositivo iniciado", "Device started"),
+            411 => either!("Dispositivo no iniciado", "Device not started"),
+            _ => "",
+        };
+    }
     if event.channel != TASKS {
         return "";
     }

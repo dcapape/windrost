@@ -3,6 +3,7 @@
 
 use crate::arch::pci::{self, Device};
 use crate::device::{Registers, Shared, wait};
+use crate::inventory;
 use crate::memory::OutOfMemory;
 use alloc::vec::Vec;
 use core::sync::atomic::{Ordering, fence};
@@ -49,7 +50,7 @@ impl Virtio {
     pub fn find(models: &[u16], wanted: u64) -> Result<Option<Self>, OutOfMemory> {
         let is_known = |device: &Device| {
             let (vendor, model) = device.id();
-            vendor == VENDOR && models.contains(&model)
+            vendor == VENDOR && models.contains(&model) && inventory::is_usable(device)
         };
         for device in pci::devices().filter(is_known) {
             device.enable();
@@ -133,6 +134,14 @@ impl Virtio {
         self.common.write(STATUS, SEEN | KNOWN | AGREED | RUNNING);
     }
 
+    /// It no longer does anything, nor touches the memory.
+    pub fn stop(&self) {
+        self.common.write(STATUS, 0_u8);
+        // One that does not answer stops reaching the memory all the same.
+        _ = wait(1000, || self.common.read::<u8>(STATUS) == 0);
+        self.device.disable();
+    }
+
     pub fn queue(&self, number: u16) -> Result<Option<Queue>, OutOfMemory> {
         let common = self.common;
         common.write(QUEUE, number);
@@ -200,6 +209,15 @@ impl Queue {
 
     const CONTINUES: u16 = 1;
     const WRITTEN: u16 = 2;
+
+    /// Gives back its memory.
+    ///
+    /// # Safety
+    /// The device has stopped, and nobody uses the queue or its `notices` again.
+    pub unsafe fn free(&mut self) {
+        // SAFETY: the caller guarantees it.
+        unsafe { self.memory.free() };
+    }
 
     /// Hands over a request, and returns the number with which it will come back, or nothing if
     /// there is no room.

@@ -9,6 +9,7 @@ mod clipboard;
 mod components;
 mod digest;
 mod disk;
+mod drivers;
 mod folder;
 mod foreign;
 // The same conversion the manager does.
@@ -55,7 +56,16 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// The DLLs and the programs that only use them.
-const PACKAGES: [&str; 45] = [
+const PACKAGES: [&str; 54] = [
+    "edu_driver",
+    "message_driver",
+    "kmdf",
+    "kmdf_driver",
+    "ndis",
+    "ndis_driver",
+    "usbd",
+    "usb_driver",
+    "usb_framework_driver",
     "test_driver",
     "ntdll",
     "kernel32",
@@ -132,8 +142,8 @@ const PERMISSIONS: &str = "permissions";
 const FIREWALL: &str = "firewall";
 /// The fonts, one by one.
 const FONT_VIEWER: &str = "fontview";
-/// The windows of the services, the tasks and the events, which `services.msc`, `taskschd.msc` and
-/// `eventvwr.msc` open.
+/// The windows of the services, the tasks, the events and the Device Manager, which `services.msc`,
+/// `taskschd.msc`, `eventvwr.msc` and `devmgmt.msc` open.
 const CONSOLE: &str = "mmc";
 /// What keeps the apps up to date: its service and its window.
 const UPDATE: &str = "windrost-update";
@@ -178,7 +188,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 194] = [
+const PROGRAMS: [(&str, &str); 206] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -347,6 +357,16 @@ const PROGRAMS: [(&str, &str); 194] = [
     ("page_handler.dll", TESTS),
     ("property_pages.exe", TESTS),
     ("test_driver.dll", TESTS),
+    ("edu_driver.dll", TESTS),
+    ("edu.exe", TESTS),
+    ("message_driver.dll", TESTS),
+    ("kmdf_driver.dll", TESTS),
+    ("framework.exe", TESTS),
+    ("ndis_driver.dll", TESTS),
+    ("miniport.exe", TESTS),
+    ("usb_driver.dll", TESTS),
+    ("usb_framework_driver.dll", TESTS),
+    ("usb_drivers.exe", TESTS),
     ("drivers.exe", TESTS),
     ("event_log.exe", TESTS),
     ("event_schemas.exe", TESTS),
@@ -354,6 +374,8 @@ const PROGRAMS: [(&str, &str); 194] = [
     ("session.exe", TESTS),
     ("old_tasks.exe", TESTS),
     ("service_control.exe", TESTS),
+    ("devices.exe", TESTS),
+    ("direct.exe", TESTS),
     ("network_settings.exe", TESTS),
     ("bluetooth.exe", TESTS),
     ("wifi.exe", TESTS),
@@ -390,7 +412,7 @@ const ORDER_NAMES: [&str; 23] = [
 ];
 
 /// The commands of `utiles.exe` and those of `redes.exe`.
-const TOOL_NAMES: [&str; 24] = [
+const TOOL_NAMES: [&str; 25] = [
     "attrib",
     "auditpol",
     "certutil",
@@ -404,6 +426,7 @@ const TOOL_NAMES: [&str; 24] = [
     "help",
     "icacls",
     "net",
+    "pnputil",
     "robocopy",
     "sc",
     "schtasks",
@@ -897,6 +920,9 @@ Usage: cargo xtask <command>
                 tries a real USB adapter of this computer, such as 0489:e0d8, in a
                 temporary machine. Meanwhile, Windows does not have it
   test [name]   runs the tests in temporary virtual machines
+  drivers <folder> <https://address>
+                prepares in target/drivers a catalogue of drivers, to publish it at that
+                address: each one in a folder, with its license
   disk <file.vhd>
                 makes a disk for a machine made by hand: windrost does not format any other
   measure [times] measures how fast windrost runs in a temporary machine
@@ -948,6 +974,7 @@ fn main() -> ExitCode {
         ["try", folder, command, ref steps @ ..] => folder::run(folder, command, steps),
         ["adapter", device] => adapter::run(device),
         ["apps", ref names @ ..] => apps::run(names),
+        ["drivers", folder, address] => drivers::run(Path::new(folder), address),
         ["disk", path] => new_disk(Path::new(path)),
         ["measure", ref arguments @ ..] => benchmark::run(arguments),
         ["components", ref arguments @ ..] => components::run(arguments),
@@ -1259,14 +1286,37 @@ fn build_programs() -> Result<Vec<Installed>> {
             data: read(&root().join("usuario/mmc/src").join(name))?,
         })
     };
-    let consoles = ["services.msc", "taskschd.msc", "eventvwr.msc"].map(console);
+    let consoles = [
+        "services.msc",
+        "taskschd.msc",
+        "eventvwr.msc",
+        "devmgmt.msc",
+    ]
+    .map(console);
     // The event log also opens with the name of its program, which is the same one.
     let viewer = Installed {
         destination: format!(r"{SYSTEM}\eventvwr.exe"),
         data: read(&programs_dir().join("mmc.exe"))?,
     };
-    let programs = PROGRAMS.iter().map(install).chain(consoles);
-    let programs = programs.chain([Ok(viewer)]);
+    // Other drivers look for them by these names.
+    let library = |(ours, theirs): (&str, &str)| {
+        Ok(Installed {
+            destination: format!("{SYSTEM}\\drivers\\{theirs}"),
+            data: read(&programs_dir().join(ours))?,
+        })
+    };
+    let libraries = [
+        ("kmdf.dll", "wdfldr.sys"),
+        ("ndis.dll", "ndis.sys"),
+        ("usbd.dll", "usbd.sys"),
+    ]
+    .map(library);
+    let programs = PROGRAMS
+        .iter()
+        .map(install)
+        .chain(consoles)
+        .chain(libraries)
+        .chain([Ok(viewer)]);
     let files = programs
         .chain(power)
         .chain(vulkan)
@@ -1701,7 +1751,7 @@ fn as_gestor(id: &str, title: &str, record: String) -> Result<[Installed; 3]> {
 
 /// What the Start menu shows of the programs that come with windrost, besides the media player and the
 /// web browser. The names are those that the desktop gives them, so that they do not appear twice.
-const START_PROGRAMS: [(&str, &str); 13] = [
+const START_PROGRAMS: [(&str, &str); 14] = [
     ("Archivos", r"C:\Windows\explorer.exe"),
     ("Terminal", r"C:\Windows\System32\consola.exe"),
     ("Bloc de notas", r"C:\Windows\System32\notepad.exe"),
@@ -1709,6 +1759,10 @@ const START_PROGRAMS: [(&str, &str); 13] = [
     (
         "Administrador de tareas",
         r"C:\Windows\System32\taskmgr.exe",
+    ),
+    (
+        "Administrador de dispositivos",
+        r"C:\Windows\System32\devmgmt.msc",
     ),
     ("Editor del registro", r"C:\Windows\regedit.exe"),
     ("Firewall", r"C:\Windows\System32\firewall.exe"),
@@ -1952,8 +2006,8 @@ fn build_in_memory() -> Result<PathBuf> {
     Ok(iso)
 }
 
-/// The tests that the kernel runs by itself, and that of the services, for when there is no VirtualBox. Their machine needs a
-/// disk that windrost may format.
+/// The tests that the kernel runs by itself, that of the services and that of the devices, for when
+/// there is no VirtualBox. Their machine needs a disk that windrost may format.
 fn build_tests() -> Result {
     let build = build_all()?;
     for name in ["nucleo", "usuario", "disco", "concentradores"] {
@@ -1961,13 +2015,19 @@ fn build_tests() -> Result {
         write_iso(&iso, &build, &format!("prueba={name}"))?;
         println!("{}", iso.display());
     }
-    let iso = root().join("target/windrost-test-servicios.iso");
-    write_iso(
-        &iso,
-        &build,
-        &execute(r"C:\Pruebas\service_control.exe", &[])?,
-    )?;
-    println!("{}", iso.display());
+    for (name, program) in [
+        ("servicios", r"C:\Pruebas\service_control.exe"),
+        ("dispositivos", r"C:\Pruebas\devices.exe"),
+        ("acceso", r"C:\Pruebas\direct.exe"),
+        ("edu", r"C:\Pruebas\edu.exe"),
+        ("kmdf", r"C:\Pruebas\framework.exe"),
+        ("ndis", r"C:\Pruebas\miniport.exe"),
+        ("usb", r"C:\Pruebas\usb_drivers.exe"),
+    ] {
+        let iso = root().join(format!("target/windrost-test-{name}.iso"));
+        write_iso(&iso, &build, &execute(program, &[])?)?;
+        println!("{}", iso.display());
+    }
     Ok(())
 }
 
@@ -2272,7 +2332,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 172] = [
+const SCENARIOS: [Scenario; 174] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -4933,6 +4993,28 @@ const SCENARIOS: [Scenario; 172] = [
             "services: 0 wrong",
             "Apagando.",
         ],
+    },
+    Scenario {
+        name: "devices",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\devices.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["devices: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "devices-window",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\devices.exe window",
+        disk: true,
+        network: false,
+        // The properties of the first device, and the devices by connection.
+        keys: &[(
+            "devices window: open",
+            "<esperar 1000><foto dispositivos><abajo><derecha><abajo><intro><esperar 1000><foto dispositivo><esc><esperar 500><alt+v>c<esperar 1000><foto dispositivos-conexion><alt+f4>",
+        )],
+        expected: &["devices window: closed", PROGRAMS_DONE],
     },
     Scenario {
         name: "event-log",

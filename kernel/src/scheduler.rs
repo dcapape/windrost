@@ -21,6 +21,7 @@ use crate::console;
 use crate::exception::{self, Given};
 use crate::fs;
 use crate::memory::{OutOfMemory, paging};
+use crate::println;
 use crate::process::{self, Process, UserThread};
 use crate::shared_page;
 use crate::stack::KernelStack;
@@ -956,10 +957,16 @@ pub fn switch(frame: *mut TrapFrame) -> *mut TrapFrame {
         let mut scheduler = SCHEDULER.lock();
         let state = scheduler.current().state;
         drop(scheduler);
+        // SAFETY: it is the frame that the interrupt has just saved.
+        let trap = unsafe { &*frame };
         assert!(
             matches!(state, State::Running),
-            "un controlador espera con el IRQL en {} (IRQL_NOT_LESS_OR_EQUAL)",
-            cpu::irql()
+            "un controlador espera con el IRQL en {} (IRQL_NOT_LESS_OR_EQUAL): vector {:#x}, \
+             rip {:#x}, rflags {:#x}",
+            cpu::irql(),
+            trap.vector,
+            trap.rip,
+            trap.rflags
         );
         return frame;
     }
@@ -1478,6 +1485,53 @@ pub fn current_thread() -> Option<Arc<UserThread>> {
     let mut scheduler = SCHEDULER.lock();
     let user = scheduler.current().user.as_ref()?;
     Some(user.thread.clone())
+}
+
+/// Writes what each thread is waiting for, and what its stack has of the kernel. Whoever reads it has
+/// to translate the addresses.
+pub fn describe() {
+    macro_rules! print {
+        ($($arg:tt)*) => { console::print(format_args!($($arg)*)) };
+    }
+    /// How much of each stack is looked at, and how many addresses are written.
+    const DEPTH: u64 = 4096;
+    const MOST: usize = 40;
+    const KERNEL: u64 = 0xFFFF_FFFF_8000_0000;
+    let scheduler = SCHEDULER.lock();
+    for thread in scheduler.threads.iter().flatten() {
+        let program = match &thread.user {
+            Some(user) => user.thread.process.name.as_str(),
+            None => "",
+        };
+        print!(
+            "Hilo {} {} {program}: IRQL {}, procesador {}, ",
+            thread.id.0, thread.name, thread.irql, thread.processor
+        );
+        match thread.state {
+            _ if thread.running => println!("en marcha"),
+            State::Ready | State::Running => println!("listo"),
+            State::Dead => println!("terminado"),
+            State::Blocked { on, until } => match on {
+                Some(WaitFor::Key(key)) => println!("espera {key:#x} hasta {until:?}"),
+                Some(WaitFor::Any(_)) => println!("espera varios hasta {until:?}"),
+                Some(WaitFor::Exit(id)) => println!("espera al hilo {}", id.0),
+                None => println!("duerme hasta {until:?}"),
+            },
+        }
+        let Some(stack) = thread.stack.as_ref().filter(|_| !thread.running) else {
+            continue;
+        };
+        // SAFETY: it is stopped, and everything is between its registers and the top of its stack.
+        let rip = unsafe { (*thread.frame).rip };
+        let start = thread.frame as u64 + size_of::<TrapFrame>() as u64;
+        let places = (start..stack.top().min(start + DEPTH)).step_by(8);
+        // SAFETY: as above.
+        let values = places.map(|place| unsafe { *(place as *const u64) });
+        let calls = core::iter::once(rip).chain(values.filter(|&value| value >= KERNEL));
+        calls.take(MOST).for_each(|one| print!(" {one:#x}"));
+        println!("");
+    }
+    println!("Tic {}", ticks());
 }
 
 /// Name of the current thread, for error messages.

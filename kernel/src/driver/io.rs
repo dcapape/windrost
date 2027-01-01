@@ -33,8 +33,8 @@ type Result<T = ()> = core::result::Result<T, Status>;
 // Names.
 
 enum Name {
-    /// The address of the device.
-    Device(u64),
+    /// The address of the device, and its name as it was given.
+    Device(u64, String),
     /// Another name.
     Link(String),
 }
@@ -95,6 +95,49 @@ fn remove_name(name: &str) -> Result {
     Ok(())
 }
 
+/// The name that a device was given, or that it has if it asked for one.
+pub fn name_of(device: *mut DeviceObject) -> Option<String> {
+    let names = NAMES.lock();
+    names.values().find_map(|one| match one {
+        Name::Device(own, name) if *own == device as u64 => Some(name.clone()),
+        _ => None,
+    })
+}
+
+/// `ObQueryNameString`. Of the objects that drivers see, only devices have a name here: of the others
+/// it says that they have none.
+pub unsafe extern "win64" fn query_name(
+    object: u64,
+    target: *mut UnicodeString,
+    size: u32,
+    needed: *mut u32,
+) -> Status {
+    const HEAD: usize = size_of::<UnicodeString>();
+    let name = name_of(object as *mut DeviceObject);
+    let units: Vec<u16> = name.map_or(Vec::new(), |name| name.encode_utf16().chain([0]).collect());
+    let bytes = units.len() * 2;
+    unsafe {
+        if !needed.is_null() {
+            *needed = (HEAD + bytes) as u32;
+        }
+        if (size as usize) < HEAD + bytes || target.is_null() {
+            return Status::INFO_LENGTH_MISMATCH;
+        }
+        let buffer = target.add(1).cast::<u16>();
+        buffer.copy_from_nonoverlapping(units.as_ptr(), units.len());
+        target.write(UnicodeString {
+            length: bytes.saturating_sub(2) as u16,
+            maximum_length: bytes as u16,
+            buffer: if bytes == 0 {
+                core::ptr::null_mut()
+            } else {
+                buffer
+            },
+        });
+    }
+    Status::SUCCESS
+}
+
 /// The device of a path, and what is left of the path for it.
 fn find_device(path: &str) -> Option<(*mut DeviceObject, String)> {
     const MOST_LINKS: usize = 16;
@@ -119,7 +162,7 @@ fn find_device(path: &str) -> Option<(*mut DeviceObject, String)> {
         let ends = ends.chain([whole.len()]).filter(|&at| at > 0);
         let found = ends.rev_find(&whole, &names)?;
         match found {
-            (Name::Device(device), length) => {
+            (Name::Device(device, _), length) => {
                 return Some((*device as *mut DeviceObject, rest_of(length)));
             }
             (Name::Link(target), length) => path = target.clone() + &rest_of(length),
@@ -159,6 +202,16 @@ pub unsafe extern "win64" fn create_link(
 pub unsafe extern "win64" fn delete_link(link: *const UnicodeString) -> Status {
     let link = unsafe { super::layout::text(link) };
     remove_name(&link).map_or_else(|error| error, |()| Status::SUCCESS)
+}
+
+/// The same, for the kernel.
+pub fn link(name: &str, target: &str) -> Result {
+    add_name(name, Name::Link(target.into()))
+}
+
+pub fn unlink(name: &str) {
+    // If it was not there, there is nothing to do.
+    _ = remove_name(name);
 }
 
 // Devices.
@@ -214,7 +267,7 @@ pub unsafe extern "win64" fn create_device(
             name => name,
         };
         if !name.is_empty()
-            && let Err(error) = add_name(&name, Name::Device(device as u64))
+            && let Err(error) = add_name(&name, Name::Device(device as u64, name.clone()))
         {
             memory::free(block);
             return error;
@@ -231,7 +284,7 @@ pub unsafe extern "win64" fn create_device(
 pub unsafe extern "win64" fn delete_device(device: *mut DeviceObject) {
     super::stop_device_timer(device);
     let mut names = NAMES.lock();
-    names.retain(|_, name| !matches!(name, Name::Device(one) if *one == device as u64));
+    names.retain(|_, name| !matches!(name, Name::Device(one, _) if *one == device as u64));
     NAME_COUNT.store(names.len(), SeqCst);
     drop(names);
     let is_free = unsafe {
@@ -266,6 +319,26 @@ unsafe fn leave_device(device: *mut DeviceObject) {
     if is_free {
         unsafe { memory::free(device.cast()) };
     }
+}
+
+/// Whether some program has that device open, or something of the kernel does.
+///
+/// # Safety
+/// Both must exist, and the second one, be on top of the first.
+pub unsafe fn is_open(device: *mut DeviceObject) -> bool {
+    let _guard = DEVICES.lock();
+    unsafe {
+        let mut device = device;
+        while !device.is_null() {
+            // Whoever is on top counts as one.
+            let own = i32::from(!(*device).attached.is_null());
+            if (*device).references > own {
+                return true;
+            }
+            device = (*device).attached;
+        }
+    }
+    false
 }
 
 /// Whether some of its devices is in use.
@@ -821,6 +894,49 @@ unsafe fn give_buffer(
     true
 }
 
+/// Asks a device of the kernel for something and waits, at most some milliseconds. `status` is what
+/// there is if nobody says anything.
+///
+/// # Safety
+/// The device must last until it ends, and `parameters` must be those of that kind of request.
+pub unsafe fn ask(
+    device: *mut DeviceObject,
+    [major, minor]: [u8; 2],
+    parameters: [u64; 4],
+    status: Status,
+    limit_ms: Option<u64>,
+) -> Result<u64> {
+    struct Waiting {
+        event: Header,
+        outcome: IoStatusBlock,
+    }
+    unsafe {
+        // If it is no longer waited for, it stays there for the driver.
+        let waiting = Box::into_raw(Box::new(core::mem::zeroed::<Waiting>()));
+        let event = &raw mut (*waiting).event;
+        dispatcher::initialize_event(event, waitable::NOTIFICATION_EVENT as u32, 0);
+        let irp = allocate_irp((*device).stack_size, 0);
+        if irp.is_null() {
+            drop(Box::from_raw(waiting));
+            return Err(Status::INSUFFICIENT_RESOURCES);
+        }
+        let stack = (*irp).stack.sub(1);
+        ((*stack).major, (*stack).minor, (*stack).parameters) = (major, minor, parameters);
+        (*irp).io_status.status = status;
+        ((*irp).user_event, (*irp).user_iosb) = (event, &raw mut (*waiting).outcome);
+        (*irp).thread = dispatcher::processor_thread();
+        (*irp).tail = BUILT;
+        super::enter(|| call_driver(device, irp));
+        let limit = limit_ms.map(scheduler::deadline);
+        if dispatcher::wait(&[event], false, false, limit) == Status::TIMEOUT {
+            return Err(Status::TIMEOUT);
+        }
+        let waiting = Box::from_raw(waiting);
+        waiting.outcome.status.ok()?;
+        Ok(waiting.outcome.information)
+    }
+}
+
 pub unsafe extern "win64" fn build_control_request(
     code: u32,
     device: *mut DeviceObject,
@@ -1004,6 +1120,36 @@ pub unsafe extern "win64" fn cancel_irp(irp: *mut Irp) -> u8 {
         routine((*location(irp, place)).device, irp);
     }
     1
+}
+
+/// For those that keep requests without a queue of theirs. `false` if it has already been cancelled.
+///
+/// # Safety
+/// The request must be valid, and belong to the caller.
+pub unsafe fn allow_cancel(irp: *mut Irp, routine: super::layout::Cancel) -> bool {
+    unsafe {
+        set_cancel_routine(irp, Some(routine));
+        let is_cancelled = AtomicU8::from_ptr(&raw mut (*irp).cancel).load(SeqCst) != 0;
+        // If it is no longer there, whoever cancels it has seen it.
+        !is_cancelled || !forbid_cancel(irp)
+    }
+}
+
+/// `false` if someone is already cancelling it.
+///
+/// # Safety
+/// As in `allow_cancel`.
+pub unsafe fn forbid_cancel(irp: *mut Irp) -> bool {
+    let before = unsafe { cancel_routine(irp) }.swap(core::ptr::null_mut(), SeqCst);
+    !before.is_null()
+}
+
+/// One more name for a device. They go away with it.
+///
+/// # Safety
+/// The device must exist.
+pub unsafe fn name_device(name: &str, device: *mut DeviceObject) -> Result {
+    add_name(name, Name::Device(device as u64, name.into()))
 }
 
 // What the programs ask for.

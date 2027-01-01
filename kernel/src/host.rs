@@ -16,6 +16,7 @@ mod service;
 use crate::arch::port::outl;
 use crate::arch::{lines, pci};
 use crate::device::Registers;
+use crate::inventory;
 use crate::memory::frames;
 use crate::memory::{PAGE_SIZE, phys_to_virt};
 use crate::sync::Mutex;
@@ -91,6 +92,7 @@ impl Host {
         let host = Self::on(port, 1)?;
         // The other number is the kind of system: unknown.
         host.ask(GUEST_INFO, [GUEST_VERSION, 0])?;
+        inventory::attach(device, "virtualbox");
         Some(host)
     }
 

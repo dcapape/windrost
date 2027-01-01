@@ -6,6 +6,7 @@
 #![windows_subsystem = "windows"]
 
 mod audit;
+mod devices;
 mod drivers;
 mod ending;
 mod events;
@@ -206,6 +207,7 @@ fn main() {
     thread::spawn(drivers::serve);
     thread::spawn(audit::serve);
     thread::spawn(events::started);
+    thread::spawn(devices::watch);
     thread::spawn(ending::watch);
     thread::spawn(manager::start_automatic);
     thread::spawn(tasks::watch);

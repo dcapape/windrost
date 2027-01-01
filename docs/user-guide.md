@@ -783,11 +783,48 @@ Win+L locks the session. There is no password: a key or a click unlocks it.
 | `schtasks /create /tn Copy /tr "C:\folder\copy.bat" /sc daily /st 21:00` | Open a program every day at nine in the evening |
 | `schtasks /create /tn Warn /tr "C:\folder\warn.bat" /sc onevent /ec System /mo "*[System[EventID=7000]]"` | Open a program when a service does not start |
 | `wevtutil qe System /c:5 /rd:true /f:text` | The last five things that have happened |
-| `sudo sc create name type= kernel binPath= C:\folder\driver.sys`, `sudo sc start name` | Load a Windows driver. Only those that are software work, and one that fails stops the computer: see [Compatibility](compatibility.md#system-limitations) |
+| `sudo sc create name type= kernel binPath= C:\folder\driver.sys`, `sudo sc start name` | Load a Windows driver. Those of a device are installed in the [Device Manager](#device-manager). One that fails stops the computer: see [Compatibility](compatibility.md#system-limitations) |
 | `schtasks /query`, `schtasks /run /tn Copy`, `schtasks /delete /tn Copy` | Show the tasks, run one now and delete it |
 
 A task that needs the rights of an administrator, or that opens when the computer starts, can only be created
 by one: put `sudo` in front.
+
+## Device Manager
+
+`devmgmt.msc`, or **Administrador de dispositivos** in Start, shows the hardware of the computer in a window
+like the one of Windows, in Spanish or in English. A device with a yellow mark has a problem, or windrost has no
+driver for it; **Propiedades**, or a double click, says which one, with the number that Windows gives it. The page
+**Eventos** has when it was configured and each time that it has started or failed.
+
+The menu **Ver** also shows the devices by what they are plugged into, the interrupts, the memory and the ports
+that each one uses, and the hidden devices. **Buscar cambios de hardware** looks again, although what is plugged
+in or unplugged by USB appears and disappears on its own.
+
+**Deshabilitar dispositivo** stops using one until it is enabled again, also after restarting. It can be done with the
+network card, the sound card, the USB controllers and what is plugged into them, except a keyboard. A stick with a file
+open has to be closed first.
+
+Most drivers are part of windrost: they are updated with it, and they cannot be uninstalled. A PCI or USB device for which
+windrost has none can be given one of Windows, with **Actualizar controlador**: the best one of those already added, that
+of a folder with its `.inf`, or the one that you choose in a list of those that are good for it. Then it can also be
+disabled and uninstalled, and **Revertir controlador**, in its properties, goes back to the one that it had before. All
+of that needs an administrator.
+
+If a driver is not signed by someone who is trusted, or its files have been changed, windrost says so and asks before
+adding it. Say yes only if you trust whoever gave it to you: a driver can do anything to the computer. **Firmante
+digital**, in the properties, says who has signed the one that a device has.
+
+| Command | What it does |
+|---|---|
+| `pnputil /enum-devices /problem` | The devices that do not work |
+| `sudo pnputil /disable-device "ID"`, `sudo pnputil /enable-device "ID"` | Disable a device and enable it, with the ID that `pnputil /enum-devices` gives |
+| `sudo pnputil /add-driver C:\folder\driver.inf /install` | Add a driver, and install it where it is good |
+| `pnputil /enum-drivers` | The ones that have been added |
+| `sudo pnputil /delete-driver oem0.inf /uninstall` | Remove one, also from the devices that have it |
+
+Many drivers of manufacturers do not work yet: see [Compatibility](compatibility.md#system-limitations). One
+that fails stops the computer, even if it is signed. If that happens when it starts, the device is left
+stopped the next time.
 
 ## What has happened
 

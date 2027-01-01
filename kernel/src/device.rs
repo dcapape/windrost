@@ -70,8 +70,25 @@ impl Registers {
     }
 }
 
-/// Memory in a row that a device reads and writes. It is never given back: the device may still be
-/// touching it.
+/// Maps the registers of a device in a place that is always the same. Those of another one may have been
+/// there before, which is no longer used.
+pub fn map_in_place(base: u64, start: u64, size: u64) -> Result<(), OutOfMemory> {
+    let root = paging::current_root();
+    for offset in (0..size).step_by(PAGE_SIZE as usize) {
+        let (virt, phys) = (base + offset, start + offset);
+        match paging::translate(root, virt) {
+            Some(known) if known == phys => continue,
+            // SAFETY: whoever used the other one has finished with it.
+            Some(_) => _ = unsafe { paging::unmap(root, virt) },
+            None => {}
+        }
+        paging::map(root, virt, phys, WRITE | NO_EXECUTE | NO_CACHE)?;
+    }
+    Ok(())
+}
+
+/// Memory in a row that a device reads and writes. It is only given back with `free`: the device may
+/// still be touching it.
 #[derive(Clone, Copy)]
 pub struct Shared {
     pub address: u64,
@@ -85,6 +102,15 @@ impl Shared {
             address: frames::allocate_together(pages)?,
             size: pages * PAGE_SIZE as usize,
         })
+    }
+
+    /// Gives it back.
+    ///
+    /// # Safety
+    /// Neither the device nor any copy of this touches it again.
+    pub unsafe fn free(self) {
+        // SAFETY: it was allocated in `new`, and the caller guarantees the rest.
+        unsafe { frames::free_together(self.address, self.size / PAGE_SIZE as usize) };
     }
 
     /// Whether the devices with 32-bit addresses can reach it.

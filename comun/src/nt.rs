@@ -189,6 +189,7 @@ pub struct Status(pub u32);
 
 impl Status {
     pub const SUCCESS: Self = Self(0);
+    pub const SOME_NOT_MAPPED: Self = Self(0x107);
     /// A wait has ended to serve pending calls of the thread.
     pub const USER_APC: Self = Self(0xC0);
     pub const TIMEOUT: Self = Self(0x102);
@@ -304,7 +305,10 @@ impl Status {
     pub const REPARSE_DATA_INVALID: Self = Self(0xC000_0278);
     pub const REPARSE_POINT_NOT_RESOLVED: Self = Self(0xC000_0280);
     pub const FILE_CORRUPT: Self = Self(0xC000_0102);
+    pub const DEVICE_BUSY: Self = Self(0x8000_0011);
     pub const NO_SUCH_DEVICE: Self = Self(0xC000_000E);
+    pub const DEVICE_NOT_CONNECTED: Self = Self(0xC000_009D);
+    pub const DEVICE_DATA_ERROR: Self = Self(0xC000_009C);
     pub const TOO_MANY_LINKS: Self = Self(0xC000_0265);
     pub const NOT_SAME_DEVICE: Self = Self(0xC000_00D4);
     pub const FILE_LOCK_CONFLICT: Self = Self(0xC000_0054);
@@ -2032,9 +2036,11 @@ pub mod system {
     pub const TIME_ADJUSTMENT: u32 = 28;
     /// The path of a process's program, given its identifier: `ProcessImageName`.
     pub const PROCESS_IMAGE_NAME: u32 = 88;
-    // Specific to windrost: how much the disk has worked and who owns each connection.
+    // Specific to windrost: how much the disk has worked, who owns each connection and the devices
+    // (`comun::device`).
     pub const DISK: u32 = 1000;
     pub const CONNECTIONS: u32 = 1001;
+    pub const DEVICES: u32 = 1002;
 }
 
 /// The name Windows gives to the `C:` volume in kernel paths.

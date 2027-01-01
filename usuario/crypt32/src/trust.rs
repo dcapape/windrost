@@ -8,7 +8,7 @@ use crate::layout::Layout;
 use crate::message::{put_signer, reversed};
 use crate::publisher::{self, Verdict};
 use crate::revoked::Search;
-use crate::signed::{Algorithm, Signed, embedded};
+use crate::signed::{Algorithm, Signed, embedded, unsigned_parts};
 use crate::{Bool, GetSystemTimeAsFileTime, SetLastError, error, file, finish, hash};
 use alloc::boxed::Box;
 use alloc::sync::Arc;
@@ -31,6 +31,16 @@ struct File {
     path: *const u16,
 }
 
+/// `WINTRUST_CATALOG_INFO`: a file that is not signed itself, but is in a signed list.
+#[repr(C)]
+struct Listed {
+    size: u32,
+    version: u32,
+    catalog: *const u16,
+    tag: *const u16,
+    path: *const u16,
+}
+
 /// `WINTRUST_DATA`, as far as it is looked at.
 #[repr(C)]
 pub struct Data {
@@ -40,6 +50,7 @@ pub struct Data {
     window_choice: u32,
     revocation: u32,
     kind: u32,
+    /// What it points to depends on `kind`.
     file: *const File,
     action: u32,
     /// What has been found, for asking about it later.
@@ -363,6 +374,80 @@ fn nested<'a>(message: &Signed<'a>) -> Vec<&'a [u8]> {
     lists.flat_map(|one| one.values.iter().copied()).collect()
 }
 
+/// Each file of a catalog, with what it is hashed with. It is a `CertificateTrustList`, and the hash is
+/// among the attributes of each one, as that of a program that signs itself.
+fn listed<'a>(catalog: &'a [u8]) -> Option<Vec<(u32, &'a [u8])>> {
+    const HASH: &str = "1.3.6.1.4.1.311.2.1.4\0";
+    let mut fields = Reader(Reader(catalog).expect(der::SEQUENCE)?.content);
+    fields.optional(der::INTEGER);
+    // What it is for, its name, its number, its dates, and what its names are made with.
+    fields.expect(der::SEQUENCE)?;
+    fields.optional(der::OCTET_STRING);
+    fields.optional(der::INTEGER);
+    for _ in 0..2 {
+        fields.optional(der::UTC_TIME);
+        fields.optional(der::GENERALIZED_TIME);
+    }
+    fields.expect(der::SEQUENCE)?;
+    let files = der::elements(fields.expect(der::SEQUENCE)?.content);
+    let hash = |file: der::Item<'a>| {
+        let mut file = Reader(file.content);
+        file.expect(der::OCTET_STRING)?;
+        der::elements(file.expect(der::SET)?.content).find_map(|one| {
+            let mut one = Reader(one.content);
+            let name = der::oid_to_text(one.expect(der::OID)?.content)?;
+            (name == HASH).then(|| expected(one.expect(der::SET)?.content))?
+        })
+    };
+    Some(files.filter_map(hash).collect())
+}
+
+/// The same as `check`, for a file that is in a catalog.
+fn check_listed<'a>(
+    file: &[u8],
+    catalog: &'a [u8],
+    wishes: &Wishes,
+) -> (Verdict, Option<&'a [u8]>) {
+    const LIST: &str = "1.3.6.1.4.1.311.10.1\0";
+    let refused = |error| Verdict {
+        error,
+        path: Vec::new(),
+        signed: None,
+    };
+    let list = || {
+        let message = Signed::parse(catalog)?;
+        let is_list = der::oid_to_text(message.kind).as_deref() == Some(LIST);
+        let files = listed(message.payload()).filter(|_| is_list)?;
+        Some((message, files))
+    };
+    let Some((message, files)) = list() else {
+        return (refused(NO_SIGNATURE), None);
+    };
+    let program = embedded(file);
+    let parts: Vec<&[u8]> = match &program {
+        Some(Some(program)) => program.hashed.to_vec(),
+        Some(None) => unsigned_parts(file).to_vec(),
+        None => Vec::from([file]),
+    };
+    // Those of MD5 and SHA-1 could be those of another file.
+    let is_safe = |algorithm| !matches!(algorithm, hash::MD5 | hash::SHA1);
+    let mut safe = files.iter().filter(|one| is_safe(one.0));
+    let mut known: Vec<(u32, Vec<u8>)> = Vec::new();
+    let is_there = safe.any(|&(algorithm, digest)| {
+        if !known.iter().any(|one| one.0 == algorithm) {
+            known.push((algorithm, hash::of(algorithm, &parts)));
+        }
+        known
+            .iter()
+            .any(|one| one.0 == algorithm && one.1 == digest)
+    });
+    if !is_there {
+        return (refused(NO_SIGNATURE), None);
+    }
+    let verdict = publisher::check(&message, wishes.revocation, wishes.expires);
+    (verdict, Some(catalog))
+}
+
 fn check_message(message: &Signed, parts: &[&[u8]], wishes: &Wishes) -> Verdict {
     /// `SpcIndirectDataContent`: the hash of a program.
     const PROGRAM: &str = "1.3.6.1.4.1.311.2.1.4\0";
@@ -397,6 +482,11 @@ const GENERIC: [u8; 16] = [
     0x6B, 0xC5, 0xAA, 0x00, 0x44, 0xCD, 0xD0, 0x11, 0x8C, 0xC2, 0x00, 0xC0, 0x4F, 0xC2, 0x95, 0xEE,
 ];
 
+/// `DRIVER_ACTION_VERIFY`. Any company that is trusted for programs will do, not only Microsoft.
+const OF_DRIVER: [u8; 16] = [
+    0xC3, 0xE6, 0x50, 0xF7, 0xEE, 0x38, 0xD1, 0x11, 0x85, 0xE5, 0x00, 0xC0, 0x4F, 0xC2, 0x95, 0xEE,
+];
+
 /// It asks the user nothing, even if the program allows it.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn WinVerifyTrust(
@@ -405,6 +495,7 @@ pub unsafe extern "system" fn WinVerifyTrust(
     data: *mut Data,
 ) -> u32 {
     const FILE: u32 = 1;
+    const CATALOG: u32 = 2;
     /// Stores what is found, and releases it.
     const VERIFY: u32 = 1;
     const CLOSE: u32 = 2;
@@ -419,20 +510,28 @@ pub unsafe extern "system" fn WinVerifyTrust(
                 }
                 OK
             }
-            (Some(&action), _) if action != GENERIC => UNKNOWN_PROVIDER,
-            (_, Some(data)) if data.kind != FILE => UNKNOWN_FORM,
+            (Some(&action), _) if ![GENERIC, OF_DRIVER].contains(&action) => UNKNOWN_PROVIDER,
+            (_, Some(data)) if ![FILE, CATALOG].contains(&data.kind) => UNKNOWN_FORM,
             (_, Some(data)) => match data.file.as_ref() {
                 Some(description) => {
-                    let file = file::read(description.path);
+                    let (path, catalog) = match data.kind {
+                        CATALOG => {
+                            let listed = &*data.file.cast::<Listed>();
+                            (listed.path, Some(file::read(listed.catalog)))
+                        }
+                        _ => (description.path, None),
+                    };
+                    let file = file::read(path);
                     let wishes = Wishes::read(data);
                     let unread = Verdict {
                         error: FILE_ERROR,
                         path: Vec::new(),
                         signed: None,
                     };
-                    let (verdict, message) = match &file {
-                        Some(file) => check(file, &wishes),
-                        None => (unread, None),
+                    let (verdict, message) = match (&file, &catalog) {
+                        (Some(file), None) => check(file, &wishes),
+                        (Some(file), Some(Some(catalog))) => check_listed(file, catalog, &wishes),
+                        _ => (unread, None),
                     };
                     if data.action == VERIFY {
                         data.state = Box::into_raw(State::new(message, &verdict));

@@ -1,0 +1,54 @@
+; The driver of `igb`, with its interrupts by message, as the documentation of Microsoft says that
+; they are asked for.
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider    = %Maker%
+DriverVer   = 01/01/2027,1.0.0.0
+CatalogFile = message_driver.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %Disk%
+
+[SourceDisksFiles]
+message_driver.dll = 1
+
+[Manufacturer]
+%Maker% = Models, NTamd64
+
+[Models.NTamd64]
+%Device% = Card, PCI\VEN_8086&DEV_10C9
+
+[Card.NT]
+CopyFiles = Card.Files
+
+[Card.Files]
+message_driver.sys, message_driver.dll
+
+[Card.NT.HW]
+AddReg = Card.Hardware
+
+[Card.Hardware]
+HKR, Interrupt Management\MessageSignaledInterruptProperties, MSISupported, 0x00010001, 1
+
+[Card.NT.Services]
+AddService = windrost_messages, 0x00000002, Card.Service
+
+[Card.Service]
+DisplayName   = %Service%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\message_driver.sys
+
+[Strings]
+Maker   = "windrost"
+Disk    = "Tests"
+Device  = "Card with messages"
+Service = "Messages driver"

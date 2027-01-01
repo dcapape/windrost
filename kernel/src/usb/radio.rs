@@ -36,7 +36,7 @@ impl Radio {
 
     /// With `can_retry`, it may ask to be met again.
     pub fn start(&mut self, controller: &mut Controller, can_retry: bool) -> Result {
-        let (vendor, product) = super::identify(controller, self.slot)?;
+        let (vendor, product) = super::identify(controller, self.slot)?.id();
         if mediatek::is_one(vendor, product) {
             match mediatek::prepare(controller, self.slot, can_retry) {
                 Outcome::Ready => {}

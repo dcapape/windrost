@@ -26,7 +26,7 @@ type Result<T = ()> = core::result::Result<T, Status>;
 
 /// Repeats a query with more room until the answer fits. It is stored in eight-byte integers so
 /// that it is aligned, and the pointers inside point right there.
-fn ask(mut question: impl FnMut(*mut u8, u32, *mut u32) -> Status) -> Result<Vec<u64>> {
+pub fn ask(mut question: impl FnMut(*mut u8, u32, *mut u32) -> Status) -> Result<Vec<u64>> {
     let mut needed = 1024;
     loop {
         let mut answer = alloc::vec![0u64; needed as usize / 8 + 1];

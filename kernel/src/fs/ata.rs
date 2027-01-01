@@ -7,7 +7,9 @@
 
 use super::disk::{Drive, Result, SECTOR};
 use super::dma::{Dma, Outcome};
+use crate::arch::pci;
 use crate::arch::port::{inb, outb};
+use crate::inventory;
 use crate::{println, scheduler};
 use comun::nt::Status;
 use core::arch::asm;
@@ -148,6 +150,20 @@ impl Ide {
         if data[127] & 0b111 != 0 || data[177] != 0 {
             disk.start_dma();
         }
+        const IDE: u16 = 0x0101;
+        const NAME: usize = 27 * 2;
+        let controller = pci::devices().find(|device| device.class().0 == IDE);
+        if let Some(controller) = controller {
+            inventory::attach(controller, "ide");
+        }
+        // The letters of each pair come the other way round.
+        let mut name = [0; 40];
+        name.copy_from_slice(&data[NAME..][..40]);
+        name.as_chunks_mut::<2>()
+            .0
+            .iter_mut()
+            .for_each(|pair| pair.reverse());
+        inventory::add_disk(controller, &name, sectors.into());
         Some(disk)
     }
 

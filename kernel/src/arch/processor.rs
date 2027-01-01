@@ -160,7 +160,9 @@ impl Processor {
         let wanted = self.flushes_wanted.load(Ordering::SeqCst);
         if self.flushes_done.load(Ordering::Relaxed) != wanted {
             cpu::flush_all();
-            self.flushes_done.store(wanted, Ordering::Release);
+            // An interrupt may have served a later one meanwhile: that is not taken back, or whoever
+            // asked for it would wait forever.
+            self.flushes_done.fetch_max(wanted, Ordering::AcqRel);
         }
     }
 }
@@ -190,6 +192,11 @@ pub fn count() -> usize {
 /// One bit for each running processor.
 pub fn all() -> u64 {
     u64::MAX >> (MAX - count())
+}
+
+/// The identifier of its APIC.
+pub fn apic_id(index: usize) -> u32 {
+    get(index).apic_id.load(Ordering::Relaxed)
 }
 
 fn get(index: usize) -> &'static Processor {

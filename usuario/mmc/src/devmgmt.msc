@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<!-- What mmc.exe opens as the Device Manager. -->
+<MMC_ConsoleFile ConsoleVersion="3.0" ProgramMode="UserSDI">
+  <SnapinCache>
+    <Snapin CLSID="{74246BFC-4C96-11D0-ABEF-0020AF6B0B7A}" AllExtensionsEnabled="true"/>
+  </SnapinCache>
+</MMC_ConsoleFile>

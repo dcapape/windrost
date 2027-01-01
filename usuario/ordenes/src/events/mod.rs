@@ -19,7 +19,13 @@ pub const APPLICATION: &str = "Application";
 pub const SECURITY: &str = "Security";
 pub const SYSTEM: &str = "System";
 pub const TASKS: &str = "Microsoft-Windows-TaskScheduler/Operational";
-pub const CHANNELS: [&str; 4] = [APPLICATION, SECURITY, SYSTEM, TASKS];
+pub const DEVICES: &str = "Microsoft-Windows-Kernel-PnP/Configuration";
+pub const CHANNELS: [&str; 5] = [APPLICATION, SECURITY, SYSTEM, TASKS, DEVICES];
+
+/// Whether it is one of windrost with the names of its data, as they are since Windows Vista.
+pub fn is_modern(channel: &str) -> bool {
+    [TASKS, DEVICES].contains(&channel)
+}
 
 /// Where the ones that are asked for by the name of their sources are, and the others.
 pub const CLASSIC_KEY: &str = r"HKLM\SYSTEM\CurrentControlSet\Services\EventLog";

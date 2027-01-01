@@ -5,6 +5,7 @@ use super::now;
 use super::real::{self, Starting};
 use crate::arch::pci::{self, Device};
 use crate::device::{Registers, Shared};
+use crate::inventory;
 use crate::memory::OutOfMemory;
 use crate::{computer, println, scheduler};
 use alloc::string::String;
@@ -23,6 +24,7 @@ use wifi_realtek_ax::pci as realtek_ax;
 
 /// What they say that they are: something of a network that is not Ethernet.
 const CLASS: u16 = 0x0280;
+const DRIVER: &str = "wifi";
 
 #[derive(Clone, Copy)]
 enum Maker {
@@ -363,7 +365,9 @@ fn attend(device: Device, maker: Maker, starting: Starting) {
         }
     };
     let starting = Some(starting);
-    match maker {
+    // While it is switched off, it is also its own.
+    inventory::attach(device, DRIVER);
+    let works = match maker {
         Maker::MediaTek { .. } => {
             /// The MT7927, which gets lost if its connection sleeps.
             const RESTLESS: [u16; 3] = [0x7927, 0x6639, 0x0738];
@@ -372,12 +376,12 @@ fn attend(device: Device, maker: Maker, starting: Starting) {
                 device.keep_link_awake();
             }
             let make = || Some(wifi_mediatek::Chip::new(mediatek::Pci::of(board, product)));
-            real::attend(make, None, starting);
+            real::attend(make, None, starting)
         }
         Maker::MediaTekOld => {
             device.keep_link_awake();
             let make = || Some(wifi_mediatek_old::Chip::new(mediatek_old::Pci::new(board)));
-            real::attend(make, None, starting);
+            real::attend(make, None, starting)
         }
         Maker::Intel => {
             let (_, product) = device.id();
@@ -388,7 +392,7 @@ fn attend(device: Device, maker: Maker, starting: Starting) {
                     device.tells_latency(),
                 ))
             };
-            real::attend(make, None, starting);
+            real::attend(make, None, starting)
         }
         Maker::Qualcomm => {
             // While it starts, it does not always wake it up.
@@ -400,7 +404,7 @@ fn attend(device: Device, maker: Maker, starting: Starting) {
                 model,
                 variant: variant(),
             };
-            real::attend(|| wifi_qualcomm::Chip::new(board, about), None, starting);
+            real::attend(|| wifi_qualcomm::Chip::new(board, about), None, starting)
         }
         Maker::QualcommAx => {
             // Its program does not always arrive whole if it sleeps meanwhile.
@@ -412,7 +416,7 @@ fn attend(device: Device, maker: Maker, starting: Starting) {
                 model,
                 variant: variant(),
             };
-            real::attend(|| wifi_qualcomm_ax::Chip::new(board, about), None, starting);
+            real::attend(|| wifi_qualcomm_ax::Chip::new(board, about), None, starting)
         }
         Maker::Atheros(model) => {
             if !device.is_express() {
@@ -425,24 +429,25 @@ fn attend(device: Device, maker: Maker, starting: Starting) {
                     real::random_mac(),
                 ))
             };
-            real::attend(make, None, starting);
+            real::attend(make, None, starting)
         }
         Maker::Ralink(model) => {
             let link = ralink::Pci::new(board, device.is_express());
             let make = || Some(wifi_ralink::Chip::new(link, model, real::random_mac()));
-            real::attend(make, None, starting);
+            real::attend(make, None, starting)
         }
         Maker::Marvell(model) => {
             // It may not be able to wake it up again.
             device.keep_link_awake();
             let make = || Some(wifi_marvell::Chip::new(board, model));
-            real::attend(make, None, starting);
+            real::attend(make, None, starting)
         }
         Maker::Broadcom => {
             let window = match Window::new(device, board, size as u32) {
                 Ok(Some(window)) => window,
                 _ => {
                     println!("Wifi: no se llega a la memoria de la tarjeta");
+                    inventory::fail(device, DRIVER);
                     return;
                 }
             };
@@ -463,12 +468,12 @@ fn attend(device: Device, maker: Maker, starting: Starting) {
                 },
                 spare: real::random_mac(),
             };
-            real::attend(|| wifi_broadcom::Chip::new(window, about), None, starting);
+            real::attend(|| wifi_broadcom::Chip::new(window, about), None, starting)
         }
         Maker::RealtekAx(model) => {
             let link = realtek_ax::Pci::new(board);
             let make = || Some(wifi_realtek_ax::Chip::new(link, model, real::random_mac()));
-            real::attend(make, None, starting);
+            real::attend(make, None, starting)
         }
         Maker::Realtek(model) => {
             if model == Model::Rtl8821c {
@@ -482,8 +487,11 @@ fn attend(device: Device, maker: Maker, starting: Starting) {
                     real::random_mac(),
                 ))
             };
-            real::attend(make, None, starting);
+            real::attend(make, None, starting)
         }
+    };
+    if !works {
+        inventory::fail(device, DRIVER);
     }
 }
 

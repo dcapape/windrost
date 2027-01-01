@@ -75,6 +75,7 @@ impl ListEntry {
 
 pub type Unload = unsafe extern "win64" fn(*mut DriverObject);
 pub type Dispatch = unsafe extern "win64" fn(*mut DeviceObject, *mut Irp) -> Status;
+pub type AddDevice = unsafe extern "win64" fn(*mut DriverObject, *mut DeviceObject) -> Status;
 pub type StartIo = unsafe extern "win64" fn(*mut DeviceObject, *mut Irp);
 pub type Cancel = StartIo;
 pub type Completion = unsafe extern "win64" fn(*mut DeviceObject, *mut Irp, u64) -> Status;
@@ -93,6 +94,9 @@ pub mod major {
     pub const INTERNAL_DEVICE_CONTROL: u8 = 15;
     pub const SHUTDOWN: u8 = 16;
     pub const CLEANUP: u8 = 18;
+    pub const POWER: u8 = 22;
+    pub const SYSTEM_CONTROL: u8 = 23;
+    pub const PNP: u8 = 27;
     pub const COUNT: usize = 28;
 }
 
@@ -124,7 +128,7 @@ impl DriverObject {
 #[repr(C)]
 pub struct DriverExtension {
     pub driver: *mut DriverObject,
-    pub add_device: u64,
+    pub add_device: Option<AddDevice>,
     pub count: u32,
     pub key: UnicodeString,
 }
@@ -165,6 +169,8 @@ impl DeviceObject {
     pub const EXCLUSIVE: u32 = 8;
     pub const DIRECT_IO: u32 = 0x10;
     pub const INITIALIZING: u32 = 0x80;
+    /// It is the one that a bus has found.
+    pub const FROM_BUS: u32 = 0x1000;
 }
 
 /// What only the kernel knows of a device (`DEVOBJ_EXTENSION`, which is not documented).

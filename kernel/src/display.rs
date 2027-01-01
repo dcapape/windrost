@@ -7,6 +7,7 @@
 use crate::arch::pci::{self, Device};
 use crate::arch::port::{inl, inw, outw};
 use crate::desktop::Canvas;
+use crate::inventory;
 use crate::memory::paging::{self, NO_EXECUTE, WRITE, WRITE_COMBINING};
 use crate::memory::{DISPLAY_BASE, PAGE_SIZE, frames};
 use crate::sync::Mutex;
@@ -162,6 +163,7 @@ fn find_card() -> Option<(u64, u64)> {
         VIRTUALBOX | VMWARE => (unsafe { inl(card::DATA) }) as u64,
         _ => (read(card::MEMORY) as u64) << 16,
     };
+    inventory::attach(device, "display");
     // The first region of the VMware one is that of its own ports.
     let region = (device.id() == VMWARE) as u8;
     Some((

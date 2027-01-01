@@ -73,7 +73,7 @@ pub fn run(command: &str) {
 pub type Test = (&'static str, fn());
 
 // Independent groups: each one is tested in a different machine, at the same time.
-const KERNEL: [Test; 22] = [
+const KERNEL: [Test; 26] = [
     ("excepciones", exceptions),
     ("marcos", physical_frames),
     ("paginación", page_tables),
@@ -86,10 +86,14 @@ const KERNEL: [Test; 22] = [
     ("prioridades", || on_first_processor(priorities)),
     ("exclusión mutua", mutual_exclusion),
     ("fin de hilos", thread_cleanup),
+    ("interrupciones por mensaje", interrupts_by_message),
     ("IPv6", crate::net::tests::long_addresses),
     ("DHCPv6", crate::net::tests::long_dhcp),
     ("red elegida", crate::net::tests::chosen),
     ("rutas", crate::net::tests::routes),
+    ("dos tarjetas", crate::net::tests::two_cards),
+    ("tarjetas con cable", crate::net::tests::cables),
+    ("turno de otra tarjeta", crate::net::tests::turns),
     ("páginas de códigos", crate::console::pages::check),
     ("paquetes partidos", crate::net::tests::pieces),
     ("adaptadores USB", crate::usb::tests::adapters),
@@ -314,6 +318,42 @@ fn sleep() {
         (10..=13).contains(&elapsed),
         "100 ms han durado {elapsed} tics"
     );
+}
+
+/// The numbers are given in blocks or one by one, and each one calls whoever attends it.
+fn interrupts_by_message() {
+    use crate::arch::messages;
+    static ARRIVED: AtomicU64 = AtomicU64::new(0);
+    ARRIVED.store(0, Ordering::SeqCst);
+    let block = messages::reserve(8, true).expect("quedan números");
+    assert!(block[0].is_multiple_of(8), "el bloque no está alineado");
+    assert!(block.iter().zip(block[0]..).all(|(&one, at)| one == at));
+    let loose = messages::reserve(3, false).expect("quedan números");
+    assert!(loose.iter().all(|one| !block.contains(one)), "repetidos");
+    assert!(messages::reserve(messages::COUNT, false).is_none());
+    let number = block[5];
+    messages::attend(
+        number,
+        Box::new(|| _ = ARRIVED.fetch_add(1, Ordering::SeqCst)),
+    );
+    for turn in 1..=3 {
+        messages::imitate(number);
+        for _ in 0..100 {
+            if ARRIVED.load(Ordering::SeqCst) == turn {
+                break;
+            }
+            scheduler::sleep_ms(1);
+        }
+        assert_eq!(ARRIVED.load(Ordering::SeqCst), turn, "no ha llegado");
+    }
+    messages::leave(number);
+    // Nobody's: it is only answered.
+    messages::imitate(number);
+    messages::imitate(loose[0]);
+    scheduler::sleep_ms(10);
+    assert_eq!(ARRIVED.load(Ordering::SeqCst), 3, "ha llegado una de nadie");
+    messages::free(&block);
+    messages::free(&loose);
 }
 
 /// Threads that never yield the CPU: they only all advance if the timer preempts them, and they

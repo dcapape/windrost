@@ -5,6 +5,7 @@
 pub mod tests;
 
 use crate::device::Registers;
+use crate::inventory;
 use crate::memory::OutOfMemory;
 use crate::{i2c, input, pointer};
 use crate::{power, println, scheduler, time};
@@ -90,6 +91,7 @@ fn serve(
             "como un ratón"
         }
     );
+    inventory::add_touchpad(panel.vendor, panel.product);
     pointer::has_touchpad();
     let mut signal = signal.filter(|_| panel.has_signal);
 

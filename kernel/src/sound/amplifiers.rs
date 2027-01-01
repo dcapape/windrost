@@ -25,8 +25,12 @@ pub fn set_playing(is_playing: bool) {
     scheduler::wake(key());
 }
 
-/// Looks for them and, if there are any, handles them from a thread of its own.
+/// Looks for them and, if there are any, handles them from a thread of its own. Only the first time.
 pub fn init() -> Result<(), OutOfMemory> {
+    static HAS_LOOKED: AtomicBool = AtomicBool::new(false);
+    if HAS_LOOKED.swap(true, Relaxed) {
+        return Ok(());
+    }
     let tables: Vec<&[u8]> = power::tables_with_code().collect();
     let Some((controller, addresses)) = acpi::amplifiers(&tables) else {
         return Ok(());

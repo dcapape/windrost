@@ -334,26 +334,27 @@ fn hold<D: Driver>(
 
 /// Starts the one that `make` gives, and leaves it in use if there is not another one already. `unplugged` is what it fails
 /// with when it has been unplugged, if it can be; and `starting` is let go of once it has started, or
-/// when it is not known when it is going to.
+/// when it is not known when it is going to. It says whether it is left in use.
 pub fn attend<D>(
     make: impl FnOnce() -> Option<D>,
     unplugged: Option<D::Error>,
     mut starting: Option<Starting>,
-) where
+) -> bool
+where
     D: Driver<Error: Send> + Send + 'static,
 {
     const ANOTHER: &str = "Wifi: ya hay otra tarjeta, y solo se usa una";
     if is_there() {
         println!("{ANOTHER}");
-        return;
+        return false;
     }
     let Some(mut card) = hold(make, unplugged) else {
-        return;
+        return false;
     };
     loop {
         match card.start() {
             Outcome::Works => break,
-            Outcome::Useless => return,
+            Outcome::Useless => return false,
             // Until it starts it does not say its address, and without it there is no card.
             Outcome::SwitchedOff => {
                 starting = None;
@@ -364,7 +365,7 @@ pub fn attend<D>(
     let (name, [a, b, c, ..]) = (card.name, card.driver.mac());
     if !plug(card) {
         println!("{ANOTHER}");
-        return;
+        return false;
     }
     // What is said may be shared: only who has made it.
     println!("Wifi: tarjeta {name}, {a:02x}:{b:02x}:{c:02x}…");
@@ -378,4 +379,5 @@ pub fn attend<D>(
         }
     }
     drop(starting);
+    true
 }

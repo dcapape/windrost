@@ -3,6 +3,7 @@
 use super::{OutOfMemory, PAGE_SIZE, phys_to_virt};
 use crate::limine;
 use crate::sync::SpinLock;
+use core::ops::Range;
 
 struct Frames {
     bitmap: &'static mut [u64],
@@ -70,11 +71,16 @@ impl Frames {
         Some((word * 64 + bit) as u64 * PAGE_SIZE)
     }
 
-    /// Several in a row.
-    fn take_together(&mut self, count: usize) -> Option<u64> {
+    /// Several in a row, between two addresses, without crossing any multiple of `boundary`.
+    fn take_together(&mut self, count: usize, range: Range<u64>, boundary: u64) -> Option<u64> {
         let is_free = |frame: usize| self.bitmap[frame / 64] >> (frame % 64) & 1 == 0;
         let (mut first, mut length) = (0, 0);
-        for frame in 0..self.bitmap.len() * 64 {
+        let start = range.start.div_ceil(PAGE_SIZE) as usize;
+        let end = (range.end / PAGE_SIZE) as usize;
+        for frame in start..end.min(self.bitmap.len() * 64) {
+            if boundary != 0 && (frame as u64 * PAGE_SIZE).is_multiple_of(boundary) {
+                length = 0;
+            }
             if !is_free(frame) {
                 length = 0;
                 continue;
@@ -124,7 +130,13 @@ pub fn allocate_together(count: usize) -> Result<u64, OutOfMemory> {
     if count == 1 {
         return allocate();
     }
-    let phys = FRAMES.lock().take_together(count).ok_or(OutOfMemory)?;
+    allocate_within(count, 0..u64::MAX, 0)
+}
+
+/// The same, between two addresses and without crossing any multiple of `boundary`, if it is not zero.
+pub fn allocate_within(count: usize, range: Range<u64>, boundary: u64) -> Result<u64, OutOfMemory> {
+    let found = FRAMES.lock().take_together(count, range, boundary);
+    let phys = found.ok_or(OutOfMemory)?;
     // SAFETY: the frames have just been allocated and are in the direct map.
     unsafe { phys_to_virt::<u8>(phys).write_bytes(0, count * PAGE_SIZE as usize) };
     Ok(phys)

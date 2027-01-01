@@ -3,12 +3,14 @@
 
 use crate::arch::port::{inb, outb};
 use crate::host;
+use crate::inventory;
 use crate::keyboard::{self, Keyboard};
 use crate::pointer;
 use crate::scheduler::{self, WaitFor};
 use crate::sync::SpinLock;
 use crate::window::{self, Movement};
 use ::bluetooth::hid::Input;
+use comun::device::kind;
 use comun::mouse::NOTCH;
 use comun::nt::console::InputRecord;
 use comun::window::pretended;
@@ -235,6 +237,10 @@ pub fn init() -> Result<(), crate::memory::OutOfMemory> {
     send(DATA, (configuration | TRANSLATION | INTERRUPTS) & !DISABLED);
     if !has_mouse {
         crate::println!("Ratón: no hay");
+    }
+    inventory::add(kind::KEYBOARD, "i8042");
+    if has_mouse {
+        inventory::add(kind::MOUSE, "i8042");
     }
     READY.store(true, Ordering::Relaxed);
     scheduler::spawn("entrada", PRIORITY, serve)?;
