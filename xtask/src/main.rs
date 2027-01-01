@@ -5407,6 +5407,10 @@ const SCENARIOS: [Scenario; 166] = [
         network: false,
         keys: &[
             ("foto fondo.", "<foto settings-personalization-background>"),
+            (
+                "foto presentación.",
+                "<foto settings-personalization-slides>",
+            ),
             ("foto colores.", "<foto settings-personalization-colors>"),
             (
                 "foto iconos grandes.",
@@ -5431,6 +5435,7 @@ const SCENARIOS: [Scenario; 166] = [
             "otra imagen: true",
             "color liso: true",
             "verde: true",
+            "presentación: true",
             "vuelve: true",
             "énfasis: 0078d7",
             "barra oscura: true",
