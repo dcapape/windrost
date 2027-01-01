@@ -10,19 +10,22 @@ use super::names::Guid;
 use super::nodes::{self, Installed, Node};
 use super::properties::id_text;
 use super::saved::{self, Key, MACHINE, MULTI_SZ, Result, to_units};
+use crate::file::CloseHandle;
 use crate::native::{NtDriverControl, RtlInitUnicodeString};
 use crate::services::{
     ChangeServiceConfigW, CloseServiceHandle, CreateServiceW, DeleteService, OpenSCManagerW,
     OpenServiceW,
 };
+use crate::sync::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
 use crate::{GetLastError, check, error};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use comun::driver::{Place, WINUSB, control};
 use comun::nt::UnicodeString;
+use comun::user::Lock;
 use core::ptr::{null, null_mut};
-use inf::{Action, Change, Inf, Root, Service, When};
+use inf::{Action, Change, Inf, Root, Service, When as Condition};
 
 pub const ENUM: &str = r"SYSTEM\CurrentControlSet\Enum";
 pub const CLASS: &str = r"SYSTEM\CurrentControlSet\Control\Class";
@@ -44,6 +47,42 @@ fn own_key(node: &Node) -> Result<Key> {
 
 fn is_running(node: &Node) -> bool {
     node.installed.is_some() && node.problem == 0
+}
+
+// --- One at a time ---
+
+/// Several programs can change the devices, and `services.exe` starts what is plugged in meanwhile. The
+/// same thread can have it more than once.
+struct Turn(u64);
+
+impl Turn {
+    /// Whoever may not have it may not change the devices either: that is told by what comes later.
+    fn wait() -> Self {
+        const FOREVER: u32 = u32::MAX;
+        let name = to_units(r"Global\windrost-devices");
+        // SAFETY: the name ends in a null.
+        let mutex = unsafe { CreateMutexW(null(), 0, name.as_ptr()) };
+        if mutex != 0 {
+            WaitForSingleObject(mutex, FOREVER);
+        }
+        Self(mutex)
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        if self.0 != 0 {
+            ReleaseMutex(self.0);
+            CloseHandle(self.0);
+        }
+    }
+}
+
+/// As it is now: another one may have changed it before its turn came.
+fn current(node: &Node) -> Node {
+    nodes::refresh();
+    let now = nodes::find(&node.id).and_then(nodes::get);
+    now.map_or_else(|| node.clone(), |now| (*now).clone())
 }
 
 // --- Starting and stopping ---
@@ -127,6 +166,8 @@ fn switch(node: &Node, is_on: bool) -> Result {
 }
 
 pub fn disable(node: &Node) -> Result {
+    let _turn = Turn::wait();
+    let node = &current(node);
     if node.installed.is_none() {
         return switch(node, false);
     }
@@ -139,6 +180,8 @@ pub fn disable(node: &Node) -> Result {
 
 /// If it was not disabled, only starts it if it was stopped.
 pub fn enable(node: &Node) -> Result {
+    let _turn = Turn::wait();
+    let node = &current(node);
     if node.installed.is_none() {
         // Those that cannot be disabled already are.
         return match node.own {
@@ -159,6 +202,8 @@ pub fn enable(node: &Node) -> Result {
 }
 
 pub fn restart(node: &Node) -> Result {
+    let _turn = Turn::wait();
+    let node = &current(node);
     if node.installed.is_none() {
         if node.problem != nodes::problem::DISABLED {
             switch(node, false)?;
@@ -172,11 +217,27 @@ pub fn restart(node: &Node) -> Result {
     start(node)
 }
 
-/// When the computer starts, when something is plugged in or when it is asked to look again: those that
-/// are installed start, and those that have no driver get the best one of the store.
-pub fn start_all(is_boot: bool) {
+/// Which ones to start.
+#[derive(Clone, Copy, PartialEq)]
+pub enum When {
+    /// The computer starts: all of them.
+    Boot,
+    /// Something may have been plugged in. What was already there without a driver goes on like that: it
+    /// may have just been uninstalled.
+    Plugged,
+    /// Somebody asks to look again.
+    Asked,
+}
+
+/// Those that are installed start, and those that have no driver get the best one of the store.
+pub fn start_all(when: When) {
+    /// Those that there were the last time, for `When::Plugged`.
+    static SEEN: Lock<Vec<u32>> = Lock::new(Vec::new());
+    let _turn = Turn::wait();
     nodes::refresh();
-    for (number, _) in nodes::all() {
+    let all: Vec<u32> = nodes::all().into_iter().map(|(number, _)| number).collect();
+    let seen = core::mem::replace(&mut *SEEN.lock(), all.clone());
+    for number in all {
         // The one before may have taken charge of the whole device that it was part of.
         let Some(node) = nodes::get(number) else {
             continue;
@@ -188,12 +249,13 @@ pub fn start_all(is_boot: bool) {
         _ = match &node.installed {
             // The last time, the computer did not survive it.
             Some(_) if own_key(&node).is_ok_and(|key| key.number(ATTEMPT) != 0) => Ok(()),
-            Some(_) if is_boot || node.is_new => {
+            Some(_) if when == When::Boot || node.is_new => {
                 let result = start(&node);
                 nodes::refresh();
                 result
             }
             Some(_) => Ok(()),
+            None if when == When::Plugged && seen.contains(&number) => Ok(()),
             None => match drivers::best(&node) {
                 Some(choice) => install(&node, &choice),
                 None => Ok(()),
@@ -250,9 +312,9 @@ fn apply(inf: &Inf, section: &str, own: &str) -> Result {
                 let key = Key::create(root, &path)?;
                 let is_there = || key.value(name).is_some();
                 let is_wanted = match when {
-                    When::Always => true,
-                    When::IfAbsent => !is_there(),
-                    When::IfPresent => is_there(),
+                    Condition::Always => true,
+                    Condition::IfAbsent => !is_there(),
+                    Condition::IfPresent => is_there(),
                 };
                 if is_wanted {
                     key.set(name, *kind, data)?;
@@ -411,6 +473,8 @@ fn previous(node: &Node, choice: &Choice) -> Option<[String; 3]> {
 
 /// Gives back to the device the driver that it had before. Only once: there is not one before that.
 pub fn roll_back(node: &Node) -> Result {
+    let _turn = Turn::wait();
+    let node = &current(node);
     let installed = node.installed.as_ref().ok_or(NO_PREVIOUS)?;
     let key = Key::open(MACHINE, &format!(r"{CLASS}\{}", installed.key))?;
     let [folder, section, description] = PREVIOUS.map(|name| key.text(name));
@@ -436,6 +500,8 @@ pub fn has_previous(node: &Node) -> bool {
 
 /// Leaves the device with that driver, started if it can.
 pub fn install(node: &Node, choice: &Choice) -> Result {
+    let _turn = Turn::wait();
+    let node = &current(node);
     if node.place.is_none() {
         return Err(error::NOT_SUPPORTED);
     }
@@ -531,6 +597,8 @@ pub fn install(node: &Node, choice: &Choice) -> Result {
 
 /// The device is left without a driver, which stays in the store.
 pub fn uninstall(node: &Node) -> Result {
+    let _turn = Turn::wait();
+    let node = &current(node);
     let installed: &Installed = node.installed.as_ref().ok_or(error::NOT_SUPPORTED)?;
     if is_running(node) {
         stop(node)?;
@@ -547,6 +615,7 @@ pub fn uninstall(node: &Node) -> Result {
 /// Takes a driver out of the store, with its services. `is_forced`: also from the devices that use
 /// it.
 pub fn remove(package: &Package, is_forced: bool) -> Result {
+    let _turn = Turn::wait();
     let uses = |node: &Node| {
         let own = node.installed.as_ref();
         own.is_some_and(|own| own.inf.eq_ignore_ascii_case(&package.name))

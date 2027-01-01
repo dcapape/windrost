@@ -132,7 +132,7 @@ pub unsafe extern "system" fn CM_Get_Depth(depth: *mut u32, device: u32, _flags:
 /// They are all looked at again, and those that have no driver get one if there is one for them.
 #[unsafe(no_mangle)]
 pub extern "system" fn CM_Reenumerate_DevNode(device: u32, _flags: u32) -> u32 {
-    install::start_all(false);
+    install::start_all(install::When::Asked);
     match nodes::get(device) {
         Some(_) => SUCCESS,
         None => INVALID_DEVICE,

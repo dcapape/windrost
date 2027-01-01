@@ -27,11 +27,11 @@ pub fn watch() {
     let mut before = Vec::new();
     let mut present: HashMap<String, u32> = HashMap::new();
     loop {
-        let mut now = outline(false);
+        let now = outline(false);
         if now != before {
-            // What has been plugged in may have a driver.
+            // What has been plugged in may have a driver. What changes meanwhile, or because of this, is
+            // looked at the next time.
             start(false);
-            now = outline(false);
             before = now;
             let all = list(false);
             for device in &all {
