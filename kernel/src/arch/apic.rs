@@ -159,6 +159,11 @@ pub fn note_tick(tick: u64) {
     STARTS[tick as usize % 2].store(cpu::timestamp(), Ordering::Release);
 }
 
+/// How much `cpu::timestamp` advances in a second.
+pub fn timestamps_per_second() -> u64 {
+    TICK_CYCLES.load(Ordering::Relaxed) * TICKS_PER_SECOND
+}
+
 /// Time since boot, with more precision than that of the ticks, and the same from any processor.
 pub fn elapsed_units(units_per_second: u64) -> u64 {
     let (tick, start) = loop {

@@ -6,7 +6,7 @@
 
 use crate::arch::cpu::FpuState;
 use crate::arch::pci::{self, Device};
-use crate::arch::{cpu, messages, processor};
+use crate::arch::{apic, cpu, messages, processor};
 use crate::display::{self, Lines};
 use crate::memory::paging::{self, NO_CACHE, NO_EXECUTE, WRITE, WRITE_COMBINING};
 use crate::memory::{OutOfMemory, PAGE_SIZE, RADEON_BASE, STACKS_BASE, frames, phys_to_virt};
@@ -21,7 +21,7 @@ use comun::random;
 use core::alloc::Layout;
 use core::ffi::{CStr, c_char, c_int, c_uint, c_ulong, c_void};
 use core::slice;
-use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 
 const VERSION: u64 = 5;
 /// How the folder of its files is called, which is that of Linux.
@@ -274,6 +274,8 @@ fn load() -> Result<&'static Driver> {
     if driver.version != VERSION {
         return Err("el controlador es de otra versión");
     }
+    START_TIME.store(time::uptime() as u64 * 100, Ordering::Relaxed);
+    START_COUNTER.store(cpu::timestamp(), Ordering::Relaxed);
     if (driver.start)(Box::leak(Box::new(host()))) == 0 {
         return Err("el controlador no arranca");
     }
@@ -527,9 +529,21 @@ extern "C" fn translate(place: u64) -> u64 {
     paging::translate(paging::current_root(), place).unwrap_or(NOTHING)
 }
 
+/// The time of the kernel needs the ticks, which the first processor counts in an interrupt. The driver
+/// waits with interrupts disabled, and there that time would stop, and the wait would never end: this one
+/// only needs the counter of the processor.
 extern "C" fn uptime() -> u64 {
-    time::uptime() as u64 * 100
+    static LATEST: AtomicU64 = AtomicU64::new(0);
+    let passed = cpu::timestamp().saturating_sub(START_COUNTER.load(Ordering::Relaxed));
+    let passed = passed as u128 * 1_000_000_000 / apic::timestamps_per_second() as u128;
+    let now = START_TIME.load(Ordering::Relaxed) + passed as u64;
+    // The counters of two processors might not be entirely in step.
+    now.max(LATEST.fetch_max(now, Ordering::Relaxed))
 }
+
+/// When the driver was loaded, in nanoseconds, and what the counter read.
+static START_TIME: AtomicU64 = AtomicU64::new(0);
+static START_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 extern "C" fn date() -> u64 {
     /// From 1601 to 1970, in the units of the kernel.

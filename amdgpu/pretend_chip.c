@@ -51,6 +51,7 @@ static struct { u32 commands, messages, packets, copies, interrupts, lost; } cou
 #define SDMA(number) REG(SDMA0, 0, number)
 #define VIDEO(number) REG(VCN, 1, number)
 #define PHOTO(number) REG(VCN, 0, number)
+#define SCREEN(number) REG(DCN, 2, number)
 #define IH(number) REG(OSSSYS, 0, number)
 
 /* ---- Its memory ---- */
@@ -879,19 +880,37 @@ answer_video(void)
 	}
 }
 
+/* The processor of the screens says that it is ready, and that it has done all that it is told. */
+static void
+answer_screen(void)
+{
+	bool on = registers[SCREEN(0x1f6)] & 1 << 16 && !(registers[SCREEN(0x200)] & 1);
+
+	registers[SCREEN(0x1e3)] = on ? 7 : 0;
+	if (on)
+		registers[SCREEN(0x1d7)] = registers[SCREEN(0x1d6)];
+	registers[SCREEN(0x1f8)] &= ~(1U << 31);
+}
+
 static void
 answer(void)
 {
 	static unsigned int busy;
+	/* Whoever waits may not let others run: this one cannot be left halfway. */
+	u_long state = intr_disable();
 
-	if (atomic_swap_uint(&busy, 1))
+	if (atomic_swap_uint(&busy, 1)) {
+		intr_restore(state);
 		return;
+	}
 	answer_psp();
 	answer_smu();
 	answer_lists();
 	answer_queues();
 	answer_video();
+	answer_screen();
 	atomic_swap_uint(&busy, 0);
+	intr_restore(state);
 }
 
 /* ---- What it says of itself ---- */
@@ -1108,6 +1127,9 @@ chip_start(unsigned long long at, unsigned long long size, unsigned long long re
 	answer_lists();
 	/* The firmware of the part that draws has been loaded. */
 	registers[REG(GC, 1, 0x4e8d)] = 0x80000000;
+	/* It has a processor for the screens, and its clock is on. */
+	registers[SCREEN(0xca)] = 1 << 16;
+	registers[SCREEN(0x524)] = 1 << 12;
 	port_waiting = answer;
 	kthread_create(work, NULL, NULL, "chip");
 }

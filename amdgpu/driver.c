@@ -553,6 +553,32 @@ check_work(struct amdgpu_device *adev)
 	return check_copies(adev);
 }
 
+/* A wait with a lock taken, which turns interrupts off, in the processor that counts the time of the kernel. */
+static int
+check_wait(void)
+{
+	static struct mutex lock = MUTEX_INITIALIZER(IPL_HIGH);
+	static int never;
+	uint64_t start, passed;
+	int i;
+
+	for (i = 0; i < 500; i++) {
+		mtx_enter(&lock);
+		if (curcpu()->ci_cpuid == 0) {
+			start = host->uptime();
+			delay(35000);
+			passed = host->uptime() - start;
+			mtx_leave(&lock);
+			CHECK(passed >= 35000000 && passed < 1000000000);
+			return 0;
+		}
+		mtx_leave(&lock);
+		tsleep_nsec(&never, PWAIT, "wait", MSEC_TO_NSEC(1));
+	}
+	printf("driver: never in the first processor, the wait is not checked\n");
+	return 0;
+}
+
 static int
 check_start(void)
 {
@@ -562,6 +588,10 @@ check_start(void)
 	u_int32_t *configuration = pretend_configuration;
 	int error;
 
+	CHECK(port_enter("test") != 0);
+	error = check_wait();
+	port_leave();
+	CHECK(error == 0);
 	/* Aligned to their size, as those of PCI. */
 	memory = real->frames(2 * atop(PRETEND_MEMORY), 1UL << 32);
 	registers = real->frames(2 * atop(PRETEND_REGISTERS), 1UL << 32);
@@ -601,7 +631,8 @@ check_start(void)
 	    pretend_place);
 	host = &pretend;
 	chip_start(memory, PRETEND_MEMORY, registers, bells);
-	error = attach(pretend_place, 0);
+	/* The pretend BIOS says nothing of screens. */
+	error = attach(pretend_place, real->vfct != NULL);
 	chip_describe();
 	printf("driver: the pretend card ends with %d\n", error);
 	CHECK(error == 0);

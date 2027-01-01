@@ -271,6 +271,8 @@ The same check starts the whole `amdgpu` on a pretend chip (`amdgpu/pretend_chip
 processors of a Ryzen 6000 do: it takes their firmware, follows the page tables, reads the queues, copies memory
 and interrupts. It neither draws nor decodes video, and it accepts any firmware and any value in most registers,
 so it finds mistakes of the layer below the driver, not those that only a real card shows.
+If the machine has the table `VFCT` of a real computer (`-acpitable file=…` in QEMU), it uses that BIOS, and
+starts the part of the screens too, with none connected. That table is of its maker: do not publish it.
 
 ### Comparing with Windows
 
