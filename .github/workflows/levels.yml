@@ -1,0 +1,72 @@
+# Temporary: runs the tests of the drivers many times with the ISOs of a run that is over.
+name: Levels
+
+on:
+  push:
+    branches: [claude/bold-bell-71957q]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  find:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      run: ${{ steps.find.outputs.run }}
+    steps:
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          while sleep 15; do
+            run=$(gh api "repos/${{ github.repository }}/actions/runs?head_sha=${{ github.sha }}" --jq '.workflow_runs[] | select(.name == "CI") | .id' | head -1)
+            [ -n "$run" ] || continue
+            found=$(gh api "repos/${{ github.repository }}/actions/runs/$run/artifacts" --jq '[.artifacts[] | select(.name == "tests")] | length')
+            [ "$found" = 1 ] && break
+          done
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  boot:
+    needs: find
+    name: ${{ matrix.test }} ${{ matrix.turn }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [direct]
+        turn: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        include:
+          - { test: kmdf, turn: 1 }
+          - { test: kmdf, turn: 2 }
+          - { test: kmdf, turn: 3 }
+          - { test: kmdf, turn: 4 }
+          - { test: ndis, turn: 1 }
+          - { test: ndis, turn: 2 }
+          - { test: ndis, turn: 3 }
+          - { test: ndis, turn: 4 }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: tests
+          run-id: ${{ needs.find.outputs.run }}
+          github-token: ${{ github.token }}
+      - name: Install QEMU
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends qemu-system-x86
+          if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
+          grep -m1 "model name" /proc/cpuinfo
+      - name: Boot
+        run: |
+          case ${{ matrix.test }} in
+            direct) arguments=(windrost-test-acceso.iso "direct: 0 wrong" output --devices) ;;
+            kmdf) arguments=(windrost-test-kmdf.iso "framework: 0 wrong" output --edu) ;;
+            ndis) arguments=(windrost-test-ndis.iso "miniport: 0 wrong" output --miniport) ;;
+          esac
+          python3 .github/boot.py "${arguments[@]}" --disk 4096 --timeout 200
