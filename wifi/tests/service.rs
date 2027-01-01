@@ -261,3 +261,42 @@ fn messages_of_the_card() {
         assert_eq!(joiner.take_told(), Some(told));
     }
 }
+
+#[test]
+fn a_restart_cuts_what_was_being_said() {
+    let own = [2, 0x4D, 0x49, 0x4F, 0x53, 1];
+    let hello = wire::write_report(&Report::Hello(own));
+    let heard = Heard {
+        channel: Channel {
+            band: Band::Five,
+            number: 36,
+        },
+        signal: -50,
+        was_protected: false,
+    };
+    let frame = wire::write_report(&Report::Frame(vec![7; 200], heard));
+    for cut in 0..frame.len() {
+        let mut joiner = Joiner::default();
+        joiner.push(&frame[..cut]);
+        assert_eq!(joiner.take_hello(), None);
+        // The greeting is also cut the first time.
+        joiner.push(&hello[..cut % hello.len()]);
+        joiner.push(&hello);
+        assert_eq!(joiner.take_hello(), Some(own), "{cut}");
+        // And what comes next is understood.
+        joiner.push(&wire::write_report(&Report::Scanned));
+        assert!(matches!(joiner.take_report(), Some(Report::Scanned)));
+    }
+
+    let send = wire::write_action(&Action::Send {
+        frame: vec![7; 200],
+        is_protected: true,
+    });
+    for cut in 0..send.len() {
+        let mut joiner = Joiner::default();
+        joiner.push(&send[..cut]);
+        joiner.push(&wire::start());
+        joiner.skip_to_start();
+        assert_eq!(joiner.take_told(), Some(Told::Start), "{cut}");
+    }
+}

@@ -261,6 +261,7 @@ impl Side for Air {
             self.last_heard = now;
         }
         self.joiner.push(bytes);
+        self.joiner.skip_to_start();
         while let Some(told) = self.joiner.take_told() {
             self.obey(told);
         }
