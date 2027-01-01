@@ -54,7 +54,7 @@ struct Given {
     key: &'static str,
 }
 
-const GIVEN: [Given; 3] = [
+const GIVEN: [Given; 4] = [
     Given {
         mark: r"C:\Windows\System32\config\given-playforge.txt",
         files: &[
@@ -84,6 +84,15 @@ const GIVEN: [Given; 3] = [
             r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Arke.lnk",
         ],
         record: r"C:\Program Files\Gestor\arke\gestor.txt",
+        key: "version=",
+    },
+    Given {
+        mark: r"C:\Windows\System32\config\given-configuracion.txt",
+        files: &[
+            r"C:\Program Files\Gestor\configuracion\",
+            r"C:\Program Files\Gestor\bin\configuracion.exe",
+        ],
+        record: r"C:\Program Files\Gestor\configuracion\gestor.txt",
         key: "version=",
     },
 ];

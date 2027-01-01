@@ -178,7 +178,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 193] = [
+const PROGRAMS: [(&str, &str); 194] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -290,6 +290,7 @@ const PROGRAMS: [(&str, &str); 193] = [
     ("settings_network.exe", TESTS),
     ("settings_keyboard.exe", TESTS),
     ("settings_mouse.exe", TESTS),
+    ("settings_manager.exe", TESTS),
     ("settings_memory.exe", TESTS),
     ("settings_language.exe", TESTS),
     ("settings_taskbar.exe", TESTS),
@@ -455,6 +456,8 @@ const TIME_STARTUP: &str = "time-startup";
 const SETTINGS_NETWORK: &str = "settings-network";
 /// The tree of the settings, with the mouse.
 const SETTINGS_TREE: &str = "settings-tree";
+/// The settings as an app of `gestor`, and without it.
+const SETTINGS_MANAGER: &str = "settings-manager";
 const SETTINGS_BLUETOOTH: &str = "settings-bluetooth";
 /// And that of wifi, with the made-up card.
 const SETTINGS_WIFI: &str = "settings-wifi";
@@ -1446,19 +1449,48 @@ fn file_name(path: &Path) -> std::borrow::Cow<'_, str> {
     path.file_name().unwrap_or_default().to_string_lossy()
 }
 
-/// The settings, which work on Windows too and are built separately. They are opened by their name
-/// in windrost, without a launcher: they have to appear at once.
+/// The settings, which work on Windows too and have their own repository. They are as `gestor` would
+/// leave them, which updates them, and also in the folder of Windows: that one is what the system
+/// opens, and it opens the other one unless the user has removed it. Without the settings there would
+/// be no way to configure the network to install them again.
 fn settings() -> Result<Vec<Installed>> {
-    let ([program, license], origin) = components::settings()?;
-    let file = |name: &str, data| Installed {
-        destination: format!("{WINDOWS_FOLDER}\\{name}"),
-        data,
-    };
-    Ok(vec![
-        file("configuracion.exe", read(&program)?),
-        file(r"Configuracion\LICENSE.txt", read(&license)?),
-        file(r"Configuracion\ORIGEN.txt", origin.into_bytes()),
-    ])
+    let components::Settings {
+        tag,
+        program,
+        license,
+        origin,
+        digest,
+    } = components::settings()?;
+    if !program.exists() {
+        return Err("missing windrost-settings: run «cargo xtask components prepare»".into());
+    }
+    let (program, license) = (read(&program)?, read(&license)?);
+    let file = |destination: String, data| Installed { destination, data };
+    let mut all = vec![file(
+        format!(r"{WINDOWS_FOLDER}\configuracion.exe"),
+        program.clone(),
+    )];
+    for folder in [
+        format!(r"{WINDOWS_FOLDER}\Configuracion"),
+        format!(r"{GESTOR}\configuracion"),
+    ] {
+        all.push(file(format!(r"{folder}\LICENSE.txt"), license.clone()));
+        let origin = origin.clone().into_bytes();
+        all.push(file(format!(r"{folder}\ORIGEN.txt"), origin));
+    }
+    all.push(file(
+        format!(r"{GESTOR}\configuracion\configuracion.exe"),
+        program,
+    ));
+    let record = format!(
+        "version={tag}\r\narchivo=windrost-settings.exe\r\nsha256={digest}\r\n\
+         programa=configuracion.exe\r\n\
+         origen=https://github.com/dcapape/windrost-settings\r\nlicencia=GPL-3.0-or-later\r\n"
+    );
+    // Its shortcut is the one of the system, in `START_PROGRAMS`.
+    let [command, _, record] = as_gestor("configuracion", "", record)?;
+    all.extend([command, record]);
+    Ok(all)
 }
 
 type Bundled = ([PathBuf; 2], String);
@@ -2233,7 +2265,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 171] = [
+const SCENARIOS: [Scenario; 172] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -5189,6 +5221,25 @@ const SCENARIOS: [Scenario; 171] = [
         // The rest is seen in the pictures: `watch_slider`.
         expected: &[r"> C:\Windows\RustShell\rust-shell.exe"],
     },
+    // The one of `gestor` is opened while it is there, and that of the system without it.
+    Scenario {
+        name: SETTINGS_MANAGER,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\settings_manager.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            r"instalada, el programa: C:\Program Files\Gestor\configuracion\configuracion.exe",
+            r"instalada, ms-settings: C:\Program Files\Gestor\configuracion\configuracion.exe",
+            r"instalada, la orden: C:\Program Files\Gestor\configuracion\configuracion.exe",
+            "quitada: Ok(Some(0))",
+            "queda algo: [false, false]",
+            r"quitada, el programa: C:\Windows\configuracion.exe",
+            r"quitada, ms-settings: C:\Windows\configuracion.exe",
+            PROGRAMS_DONE,
+        ],
+    },
     // Each row of the tree opens its page, however fast they are pressed.
     Scenario {
         name: SETTINGS_TREE,
@@ -6293,6 +6344,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         SETTINGS,
         SETTINGS_NETWORK,
         SETTINGS_TREE,
+        SETTINGS_MANAGER,
         SETTINGS_BLUETOOTH,
         SETTINGS_WIFI,
         SETTINGS_SOUND,

@@ -343,7 +343,8 @@ updates it.
 
 ### Windrost Update
 
-It works like Windows Update, for the apps installed with `gestor`: it does not update windrost itself. Its
+It works like Windows Update, for the apps installed with `gestor`, which include the
+[settings window](#settings): it does not update windrost itself. Its
 [service](#services-and-scheduled-tasks), `wuauserv`, starts with windrost and looks for new versions every
 12 hours. If it is stopped or disabled in `services.msc`, the apps are not kept up to date. What it finds stays pending
 until you install it from its window, **Windrost Update** in Start. Only what leaves the apps without updates
@@ -502,6 +503,11 @@ again.
 The program is [Windrost Settings](https://github.com/dcapape/windrost-settings), which has its own
 repository because it is also for Windows 10 and 11. On Windows it changes the settings of that
 computer.
+
+It comes with windrost, as if `gestor` had installed it: `gestor update configuracion` or
+[Windrost Update](#windrost-update) updates it, without waiting for a new ISO. If you remove it with
+`gestor remove configuracion`, the version that came in the ISO opens instead, so there are always
+settings.
 
 Formats start as they are written in Spain, and can be changed to those of more than 180 other
 languages and countries. Programs notice the change without being reopened.

@@ -315,8 +315,13 @@ area shows, is in `HKCU\Software\RustShell`. RustShell looks first at the value 
 one that it used to keep there and last at its own file; `src/options.rs`, `src/shown.rs` and
 `src/background.rs` say what each number means.
 The network is changed on both with `netsh` and `ipconfig`, and the proxy with `wininet.dll`. To change
-the window, push the change there, update its commit in `components.txt` and run
-`cargo xtask components prepare`.
+the window, publish a version there, from **Actions**, update it in `components.txt` and run
+`cargo xtask components prepare`. An installed windrost does not need the last two: `gestor` offers the
+latest version that is published.
+
+The ISO brings the window twice: as an app of `gestor`, in `C:\Program Files\Gestor\configuracion`, and in
+`C:\Windows\configuracion.exe`. The system always opens the second one, which opens the first one if it is
+installed.
 
 The languages of the formats, like the time zones and the countries, are not in the repository:
 `xtask` extracts them from the Windows where windrost is built (`xtask/src/languages.rs`). So are the

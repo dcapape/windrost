@@ -9,7 +9,8 @@ use std::ptr::null;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-const PROGRAM: &str = r"C:\Windows\configuracion.exe";
+// That of `C:\Windows` opens this one and ends, so it could not be closed from here.
+const PROGRAM: &str = r"C:\Program Files\Gestor\configuracion\configuracion.exe";
 const CLASS: &str = "WindrostSettings";
 
 #[link(name = "user32")]
