@@ -2,8 +2,8 @@
 //! ones from other versions that it no longer brings, and moves the folders that used to be
 //! somewhere else.
 
-use super::{OpenFile, OpenOptions, flush, open, read_file};
-use crate::println;
+use super::{OpenFile, OpenOptions, flush, open, read_file, rescue};
+use crate::{println, security};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -54,7 +54,7 @@ struct Given {
     key: &'static str,
 }
 
-const GIVEN: [Given; 3] = [
+const GIVEN: [Given; 4] = [
     Given {
         mark: r"C:\Windows\System32\config\given-playforge.txt",
         files: &[
@@ -84,6 +84,15 @@ const GIVEN: [Given; 3] = [
             r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Arke.lnk",
         ],
         record: r"C:\Program Files\Gestor\arke\gestor.txt",
+        key: "version=",
+    },
+    Given {
+        mark: r"C:\Windows\System32\config\given-configuracion.txt",
+        files: &[
+            r"C:\Program Files\Gestor\configuracion\",
+            r"C:\Program Files\Gestor\bin\configuracion.exe",
+        ],
+        record: r"C:\Program Files\Gestor\configuracion\gestor.txt",
         key: "version=",
     },
 ];
@@ -378,6 +387,7 @@ pub fn install(files: impl Iterator<Item = (&'static str, &'static [u8])>) -> Re
         (program, version.filter(|_| is_new), wanted)
     });
 
+    security::set_installed(files.iter().map(|file| file.0));
     let (mut written, mut own) = (0, Vec::new());
     for &(path, data) in &files {
         let program = given.iter().find(|(program, ..)| program.has(path));
@@ -416,6 +426,7 @@ pub fn install(files: impl Iterator<Item = (&'static str, &'static [u8])>) -> Re
             write(INSTALLED, list.as_bytes())?;
         }
     }
+    rescue(&security::installed());
     flush()?;
     Ok(written)
 }

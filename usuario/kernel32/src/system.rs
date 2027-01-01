@@ -314,6 +314,8 @@ fn message(code: u32) -> Option<&'static str> {
         998 => "Acceso no válido a una posición de memoria.",
         1155 => "Ninguna aplicación está asociada a este tipo de archivo.",
         1223 => "El usuario ha cancelado la operación.",
+        1300 => "El programa no tiene todos los privilegios pedidos.",
+        1314 => "El programa no tiene un privilegio necesario.",
         1460 => "Se agotó el tiempo de espera de la operación.",
         // The socket ones.
         10014 => "La dirección de los datos no es válida.",

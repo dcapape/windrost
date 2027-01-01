@@ -22,6 +22,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
+use comun::access;
 use comun::nt::{Status, file, integrity, memory};
 use comun::random;
 use core::arch::asm;
@@ -105,7 +106,7 @@ const USER: [Test; 7] = [
     ("PE con huecos", trimmed_image),
     ("programas", programs),
 ];
-const DISK: [Test; 13] = [
+const DISK: [Test; 14] = [
     ("fechas", dates),
     ("carpetas del sistema", system_folders),
     ("archivos", files),
@@ -114,6 +115,7 @@ const DISK: [Test; 13] = [
     ("compartir y borrar", sharing),
     ("enlaces", links),
     ("enlaces duros", hard_links),
+    ("permisos en el disco", security_in_disk),
     ("leer mientras se corta", reading_while_cutting),
     ("disco lleno", full_disk),
     ("archivos al azar", random_files),
@@ -1145,6 +1147,113 @@ fn file_names() {
     assert_eq!(list(r"C:\Carpeta de prueba"), [".", ".."]);
     delete("Carpeta de prueba").unwrap();
     assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
+}
+
+/// Each file has in the disk the security that it has here, for other systems, and what they change
+/// counts here.
+fn security_in_disk() {
+    if !fs::has_security() {
+        return;
+    }
+    const FOLDER: &str = "Con permisos";
+    let check = || assert_eq!(fs::check().unwrap(), Vec::<String>::new());
+    let any = |name: &str, access: u32, disposition: u32, options: u32| {
+        let opened = open(name, access, SHARE_ALL, disposition, options);
+        opened.unwrap_or_else(|error| panic!("{name}: {error:?}"))
+    };
+    let folder = |name: &str| drop(any(name, READ_WRITE, file::CREATE, file::DIRECTORY_FILE));
+    let make = |name: &str| drop(any(name, READ_WRITE, file::CREATE, 0));
+    let part = |name: &str| {
+        let access = file::READ_CONTROL;
+        any(name, access, file::OPEN, 0)
+            .security(access::LIST_PART)
+            .unwrap()
+    };
+    // Only the system, and what is inside inherits it.
+    let only = |flags: u8, control: u16| {
+        let mut data = vec![1, 0];
+        data.extend((access::SELF_RELATIVE | access::LIST_PRESENT | control).to_le_bytes());
+        data.extend([0, 0, 0, 20].iter().flat_map(|at: &u32| at.to_le_bytes()));
+        let rule = [
+            &[0, flags, 20, 0][..],
+            &access::ALL.to_le_bytes(),
+            access::SYSTEM,
+        ]
+        .concat();
+        data.extend(
+            [2, 8 + rule.len() as u16, 1, 0]
+                .iter()
+                .flat_map(|n| n.to_le_bytes()),
+        );
+        data.extend(rule);
+        data
+    };
+    let closed = only(access::FILES | access::FOLDERS, access::PROTECTED);
+
+    folder(FOLDER);
+    folder(r"Con permisos\dentro");
+    for i in 0..100 {
+        make(&alloc::format!(r"Con permisos\dentro\{i}.txt"));
+    }
+    make("suelto.txt");
+    check();
+    let before = part(r"Con permisos\dentro\7.txt");
+    let access = file::WRITE_DAC | file::DELETE | file::READ_CONTROL;
+    let opened = any(FOLDER, access, file::OPEN, file::DIRECTORY_FILE);
+    opened.set_security(access::LIST_PART, &closed).unwrap();
+    // It is not known what was left to do, only that there was something.
+    drop(opened);
+    fs::remount().unwrap();
+    check();
+    let after = part(r"Con permisos\dentro\7.txt");
+    assert!(before != after, "no hereda lo nuevo");
+
+    // Those that move inherit from the other folder, and those that have several names have one.
+    let moved = any(
+        r"Con permisos\dentro",
+        access,
+        file::OPEN,
+        file::DIRECTORY_FILE,
+    );
+    moved.rename(r"\??\C:\Fuera", false).unwrap();
+    drop(moved);
+    check();
+    assert!(part(r"Fuera\7.txt") != after, "hereda de donde estaba");
+    let linked = any("suelto.txt", READ_WRITE | file::DELETE, file::OPEN, 0);
+    linked
+        .add_name(r"\??\C:\Con permisos\otro.txt", false)
+        .unwrap();
+    drop(linked);
+    check();
+    delete("suelto.txt").unwrap();
+    check();
+
+    // Another system closes a file and a folder.
+    fs::change_from_outside(r"\Fuera\7.txt", &{
+        let mut all = any(r"Fuera\7.txt", file::READ_CONTROL, file::OPEN, 0)
+            .security(access::OWNER_PART | access::GROUP_PART)
+            .unwrap();
+        // The list goes behind.
+        let at = all.len() as u32;
+        let control = access::SELF_RELATIVE | access::LIST_PRESENT | access::PROTECTED;
+        all[2..4].copy_from_slice(&control.to_le_bytes());
+        all[16..20].copy_from_slice(&at.to_le_bytes());
+        all.extend(&only(0, 0)[20..]);
+        all
+    })
+    .unwrap();
+    let taken = part(r"Fuera\7.txt");
+    assert_eq!(taken[20..], only(0, 0)[20..], "no se toma lo de otro");
+    assert_eq!(part(r"Fuera\8.txt"), part(r"Fuera\9.txt"));
+    check();
+
+    for i in 0..100 {
+        delete(&alloc::format!(r"Fuera\{i}.txt")).unwrap();
+    }
+    for name in [r"Con permisos\otro.txt", "Fuera", FOLDER] {
+        delete(name).unwrap();
+    }
+    check();
 }
 
 /// The date of a folder changes with the names it has, and only with them.

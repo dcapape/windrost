@@ -35,15 +35,12 @@ const NO_PRIVILEGE: u32 = 1314;
 const NO_SHUTDOWN: u32 = 1116;
 
 absent! {
-    // There is no audit policy, and nobody can sign in with a password.
+    // The audit policy is only that of `audit_policy.rs`, and nobody can sign in with a password.
     NO_PRIVILEGE => {
         AuditComputeEffectivePolicyBySid AuditComputeEffectivePolicyByToken
-        AuditEnumerateCategories AuditEnumeratePerUserPolicy AuditEnumerateSubCategories
-        AuditLookupCategoryGuidFromCategoryId AuditLookupCategoryIdFromCategoryGuid
-        AuditLookupCategoryNameA AuditLookupCategoryNameW AuditLookupSubCategoryNameA
-        AuditLookupSubCategoryNameW AuditQueryGlobalSaclA AuditQueryGlobalSaclW
-        AuditQueryPerUserPolicy AuditQuerySecurity AuditQuerySystemPolicy AuditSetGlobalSaclA
-        AuditSetGlobalSaclW AuditSetPerUserPolicy AuditSetSecurity AuditSetSystemPolicy
+        AuditEnumeratePerUserPolicy AuditQueryGlobalSaclA AuditQueryGlobalSaclW
+        AuditQueryPerUserPolicy AuditQuerySecurity AuditSetGlobalSaclA AuditSetGlobalSaclW
+        AuditSetPerUserPolicy AuditSetSecurity
         InitiateSystemShutdownExA InitiateSystemShutdownExW WTSShutdownSystem
         LogonUserA LogonUserExA CreateProfile DeleteProfileA DeleteProfileW
     }

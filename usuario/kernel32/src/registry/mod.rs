@@ -15,6 +15,7 @@ mod formats;
 mod former;
 mod hive;
 pub mod more;
+mod noted;
 mod notify;
 mod old;
 mod saved;
@@ -37,6 +38,7 @@ use core::slice;
 pub use formats::{
     compatibility, read_environment, read_formats, read_languages, save_formats, save_languages,
 };
+pub use noted::turn_off as note_nothing;
 use store::Store;
 use transacted::{Deal, change_in, change_key, deal_of, with_key};
 use tree::{Change, Id, Key, Tree, Value};
@@ -101,6 +103,7 @@ static HANDLES: Lock<Handles> = Lock::new(Handles {
 });
 
 fn finish(result: Result) -> u32 {
+    noted::flush();
     result.err().unwrap_or(0)
 }
 
@@ -207,13 +210,17 @@ fn allowed(store: &Store, places: &[Id], access: u32) -> Result<u32> {
     };
     let granted = security::granted(&store.tree, id, crate::security::level());
     let wanted = expand_access(access & !MAXIMUM_ALLOWED);
+    if wanted & SYSTEM_SECURITY != 0 {
+        security::need_audit()?;
+    }
     if wanted & !granted & ALL_ACCESS != 0 {
+        noted::used(&store.tree, id, wanted, None);
         return Err(error::ACCESS_DENIED);
     }
     match access & MAXIMUM_ALLOWED {
         0 => Ok(wanted),
         _ if granted == 0 => Err(error::ACCESS_DENIED),
-        _ => Ok(granted),
+        _ => Ok(granted | wanted),
     }
 }
 
@@ -227,7 +234,12 @@ fn new_handle(store: &Store, places: Vec<Id>, access: u32) -> u64 {
         watches: Vec::new(),
         deal: store.deal.clone(),
     };
+    let (first, access) = (open.places.first().copied(), open.access);
     handles.open.insert(key, open);
+    drop(handles);
+    if let Some(id) = first {
+        noted::used(&store.tree, id, access, Some(key));
+    }
     key
 }
 
@@ -359,6 +371,7 @@ pub unsafe extern "system" fn RegOpenKeyExA(
 }
 
 const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
+const SYSTEM_SECURITY: u32 = comun::nt::rights::SYSTEM_SECURITY;
 
 /// The old ones, without a path, return the same key they receive.
 unsafe fn open_old(key: u64, path: Option<Vec<u16>>, result: *mut u64) -> u32 {
@@ -1184,7 +1197,7 @@ unsafe fn received(kind: u32, data: *const u8, size: u32, unit: usize) -> Result
     Ok(copy)
 }
 
-fn set_value(store: &mut Store, places: &[Id], value: Value) -> Result {
+fn set_value(store: &mut Store, key: u64, places: &[Id], value: Value) -> Result {
     if value.name.len() > MAX_VALUE_NAME {
         return Err(error::INVALID_PARAMETER);
     }
@@ -1195,6 +1208,7 @@ fn set_value(store: &mut Store, places: &[Id], value: Value) -> Result {
     if old.is_some_and(|old| old.holds(&value)) {
         return Ok(());
     }
+    noted::changed(&store.tree, id, key, old, Some(&value));
     store.commit(alloc::vec![
         Change::Set(id, value),
         Change::Touch(id, time::now()),
@@ -1215,7 +1229,7 @@ pub unsafe extern "system" fn RegSetValueExW(
     finish(change_key(key, |store| {
         let places = places(&store.tree, key, SET_VALUE)?;
         let data = data.clone()?;
-        set_value(store, &places, Value::new(name.clone(), kind, data))
+        set_value(store, key, &places, Value::new(name.clone(), kind, data))
     }))
 }
 
@@ -1240,7 +1254,7 @@ pub unsafe extern "system" fn RegSetValueExA(
     finish(change_key(key, |store| {
         let places = places(&store.tree, key, SET_VALUE)?;
         let data = data.clone()?;
-        set_value(store, &places, Value::new(name.clone(), kind, data))
+        set_value(store, key, &places, Value::new(name.clone(), kind, data))
     }))
 }
 
@@ -1271,7 +1285,7 @@ pub unsafe extern "system" fn RegSetKeyValueW(
         if !path.is_empty() {
             security::need(&store.tree, places[0], SET_VALUE)?;
         }
-        set_value(store, &places, Value::new(name.clone(), kind, data))
+        set_value(store, key, &places, Value::new(name.clone(), kind, data))
     }))
 }
 
@@ -1289,6 +1303,8 @@ pub unsafe extern "system" fn RegDeleteValueW(key: u64, name: *const u16) -> u32
                 .is_some_and(|k| k.value(&name).is_some())
         };
         let id = places.into_iter().find(has).ok_or(error::FILE_NOT_FOUND)?;
+        let old = store.tree.get(id).and_then(|key| key.value(&name));
+        noted::changed(&store.tree, id, key, old, None);
         store.commit(alloc::vec![
             Change::DeleteValue(id, name.clone()),
             Change::Touch(id, time::now()),

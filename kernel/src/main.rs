@@ -4,6 +4,7 @@
 extern crate alloc;
 
 mod arch;
+mod audit;
 mod benchmark;
 mod bluetooth;
 mod console;

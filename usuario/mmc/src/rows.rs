@@ -13,13 +13,15 @@ pub enum View {
     Tasks,
     /// What a task has done.
     History,
+    /// Those of a log.
+    Events,
 }
 
 impl View {
     /// Whether it is sorted by the first column.
     pub fn has_rules(self) -> bool {
         // The events come from the newest one.
-        !matches!(self, Self::History)
+        !matches!(self, Self::History | Self::Events)
     }
 
     pub fn columns(self, _: bool) -> Vec<(&'static str, i32)> {
@@ -32,6 +34,15 @@ impl View {
                 (either!("Última ejecución", "Last Run Time"), 125),
                 (either!("Último resultado", "Last Run Result"), 150),
                 (either!("Autor", "Author"), 100),
+            ];
+        }
+        if let Self::Events = self {
+            return vec![
+                (either!("Nivel", "Level"), 130),
+                (either!("Fecha y hora", "Date and Time"), 130),
+                (either!("Origen", "Source"), 220),
+                (either!("Id. del evento", "Event ID"), 90),
+                (either!("Categoría de la tarea", "Task Category"), 150),
             ];
         }
         if let Self::History = self {
@@ -70,12 +81,25 @@ pub struct Row {
     pub cells: Vec<Cell>,
     pub image: i32,
     pub thing: Thing,
+    /// When it was, if it has its date in `DATE`. Otherwise, zero.
+    pub time: u64,
 }
+
+/// The column with the date of what has one.
+const DATE: usize = 1;
 
 impl Row {
     pub fn compare(&self, other: &Self, column: usize) -> Ordering {
+        if column == DATE && self.time != 0 {
+            return self.time.cmp(&other.time);
+        }
         let text = |row: &Self| row.cells[column].0.to_lowercase();
-        text(self).cmp(&text(other))
+        let number = |text: &str| text.parse::<u64>().ok();
+        let (own, other) = (text(self), text(other));
+        match (number(&own), number(&other)) {
+            (Some(own), Some(other)) => own.cmp(&other),
+            _ => own.cmp(&other),
+        }
     }
 }
 
@@ -94,5 +118,6 @@ pub fn of(info: &Info) -> Row {
             _ => icons::SERVICE,
         },
         thing: Thing(info.name.clone()),
+        time: 0,
     }
 }

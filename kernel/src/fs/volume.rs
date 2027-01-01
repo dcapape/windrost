@@ -227,7 +227,53 @@ impl Volume {
 
     /// Creates a file or a folder. The name must not already exist.
     pub fn create(&mut self, parent: &Entry, name: &str, attributes: u8) -> Result<Entry> {
-        both!(self, volume => volume.create(parent, name, attributes))
+        self.create_with(parent, name, attributes, None)
+    }
+
+    /// The same, and it has that security if the volume keeps it.
+    pub fn create_with(
+        &mut self,
+        parent: &Entry,
+        name: &str,
+        attributes: u8,
+        descriptor: Option<&[u8]>,
+    ) -> Result<Entry> {
+        match self {
+            Self::Fat(volume) => volume.create(parent, name, attributes),
+            Self::Ntfs(volume) => volume.create(parent, name, attributes, descriptor),
+        }
+    }
+
+    /// Whether each file has its security in the disk. Only in those that can be changed.
+    pub fn has_security(&self) -> bool {
+        matches!(self, Self::Ntfs(volume) if volume.is_own())
+    }
+
+    /// The security descriptor of a file as the disk has it.
+    pub fn security(&mut self, entry: &Entry) -> Result<Option<Vec<u8>>> {
+        match self {
+            Self::Fat(_) => Ok(None),
+            Self::Ntfs(volume) => volume.security(entry),
+        }
+    }
+
+    pub fn set_security(&mut self, entry: &Entry, descriptor: &[u8]) -> Result {
+        match self {
+            Self::Fat(_) => Err(Status::NOT_SUPPORTED),
+            Self::Ntfs(volume) => volume.set_security(entry, descriptor),
+        }
+    }
+
+    /// As if another system had used it. For the tests.
+    pub fn set_out(&mut self) {
+        if let Self::Ntfs(volume) = self {
+            volume.set_out();
+        }
+    }
+
+    /// Whether another system had used it before it was mounted. Of FAT32 it is not known.
+    pub fn was_out(&self) -> bool {
+        matches!(self, Self::Ntfs(volume) if volume.was_out())
     }
 
     /// Renames a file or moves it to another folder. The new name must not exist, unless it is its

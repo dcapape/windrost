@@ -54,11 +54,8 @@ comun::numbered! {
     WriteCabinetState: WriteCabinetState = 652;
     SHAlloc: SHAlloc = 196;
     SHMultiFileProperties: SHMultiFileProperties = 716;
-    SHOpenPropSheetW: SHOpenPropSheetW = 80;
     SHFind_InitMenuPopup: SHFind_InitMenuPopup = 149;
     SHFindFiles: SHFindFiles = 90;
-    SHAddFromPropSheetExtArray: SHAddFromPropSheetExtArray = 167;
-    SHReplaceFromPropSheetExtArray: SHReplaceFromPropSheetExtArray = 170;
     Shell_MergeMenus: Shell_MergeMenus = 67;
 }
 
@@ -593,40 +590,6 @@ unsafe extern "system" fn SHMultiFileProperties(data: u64, _flags: u32) -> i32 {
 
 // Those exported only by name share a number with others from `shlwapi`, which here is the same
 // DLL.
-
-/// The pages are provided by extensions, and none is loaded: there is nothing to open.
-extern "system" fn SHOpenPropSheetW(
-    _title: u64,
-    _keys: u64,
-    _count: u32,
-    _class: u64,
-    _data: u64,
-    _browser: u64,
-    _page: u64,
-) -> i32 {
-    0
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn SHCreatePropSheetExtArray(_key: u64, _name: u64, _most: u32) -> u64 {
-    0
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn SHDestroyPropSheetExtArray(_all: u64) {}
-
-extern "system" fn SHAddFromPropSheetExtArray(_all: u64, _add: u64, _parameter: u64) -> u32 {
-    0
-}
-
-extern "system" fn SHReplaceFromPropSheetExtArray(
-    _all: u64,
-    _page: u32,
-    _replace: u64,
-    _parameter: u64,
-) -> u32 {
-    0
-}
 
 // --- Folders and names ---
 

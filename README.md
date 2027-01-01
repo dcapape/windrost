@@ -50,8 +50,8 @@ UEFI and is developed and tested on VirtualBox.
 - **The Unix one.** `bash`, `git`, `ls`, `awk` and the rest of what programs expect from Git Bash, without
   installing it.
 - **Services, scheduled tasks and permissions.** With `sc`, `schtasks` and `icacls`, and with the
-  windows of the services (`services.msc`) and the tasks (`taskschd.msc`). There is an event log, and
-  registry keys have permissions too. Those of a file are also in its properties.
+  windows of the services (`services.msc`) and the tasks (`taskschd.msc`). There is an event log, with
+  its window (`eventvwr`), and registry keys have permissions too. Who uses a file or a key can be audited. Those of a file are also in its properties.
 - **Shared folders.** `net use` and `net share` use the folders of other computers and share yours, with
   SMB 2 and 3.
 - **Windows drivers, those that are only software.** The kernel loads `.sys` files as services, but not
@@ -186,6 +186,8 @@ missing.
 | `ntdll` | System calls, DLL loader, heap, thread synchronization, exceptions | |
 | `kernel32` | Processes, threads, files, memory, consoles, the registry | `kernelbase`, `advapi32`, `userenv`, `bcryptprimitives`, `psapi`, `pdh`, `powrprof`, `setupapi`, `cfgmgr32`, `netapi32`, `authz`, `avrt`, `cryptsp`, `imagehlp`, `normaliz`, `dbghelp`, `lz32`, `wtsapi32`, `hid`¹, `winusb`¹, `bluetoothapis`, `bthprops.cpl`, `winscard`¹, `winbio`¹, `tbs`¹, `newdev`¹, `credui`¹, `mpr`, `httpapi`¹, `fwpuclnt`¹, `ndfapi`¹, `nci`¹, `cldapi`¹, `ktmw32`¹, `rstrtmgr`¹, `dbgeng`¹, `sas`¹ |
 | `wevtapi` | The event log: queries, subscriptions and bookmarks | |
+| `aclui` | The page with the permissions of what each program keeps | |
+| `sfc` | Which files belong to the system, for the installers | |
 | `tdh` | What the events of a trace have inside: those of the kernel, those of TraceLogging and those of XML manifests | |
 | `taskschd`, `mstask` | The scheduled tasks, for the programs | |
 | `rpcrt4` | Unique identifiers (UUID) and the addresses of remote services; calls always fail | |

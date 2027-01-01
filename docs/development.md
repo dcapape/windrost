@@ -74,8 +74,9 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | `regedit/` | Registry editor |
 | `permissions/` | `permissions.exe`, the dialog that changes the permissions of one or several files. The page "Seguridad" of the properties, in `shell32/src/security_page.rs`, only shows them and opens it, as an administrator if needed. The dialog is that of `regedit/`, in `rules.rs` |
 | `firewall/` | Rules of the firewall, that of windrost (`mios.rs`) or that of Windows (`windows.rs`). It shares `native.rs` and `form.rs` with `regedit/` |
-| `mmc/` | `mmc.exe`, the windows that `services.msc` and `taskschd.msc` open. It shares files with `regedit/` and `firewall/` |
+| `mmc/` | `mmc.exe`, the windows that `services.msc`, `taskschd.msc` and `eventvwr.msc` open. `eventvwr.exe` is a copy of it. It shares files with `regedit/` and `firewall/` |
 | `services/` | `services.exe`, the service manager, the task scheduler and the event log. It also locks the session (`session.rs`) and has the drivers loaded (`drivers.rs`). What the programs ask it is in `usuario/kernel32/src/services.rs`, and what is said between them, in `comun/src/service.rs` |
+| `aclui/` | The page with the permissions of what each program keeps, with the dialogs of `regedit/` |
 | `taskschd/`, `mstask/` | The objects with which programs make tasks, those of now and those of before Windows Vista |
 | `wevtapi/` | The event log, for the programs |
 | `tdh/` | What the events of the traces have inside. The classes of the kernel are in `comun/src/mof.rs` |
@@ -155,6 +156,7 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `signed-messages` | Messages that are signed and encrypted, and certificates made by windrost |
 | `services`, `services-restart`, `services-window` | The services, also after restarting, and their window. The first one also tests that of Windrost Update |
 | `drivers`, `drivers-restart` | A driver of Windows, `ejemplos/test_driver`: loading it, what a program asks of it and what it finds out about the kernel on its own |
+| `property-pages` | The pages that other programs add to the properties, the DLLs with COM classes that they install, and `aclui.dll` |
 | `tasks`, `tasks-restart`, `tasks-window`, `old-tasks` | Scheduled tasks, with `schtasks`, with their objects, also those of `mstask.dll`, and with their window |
 | `event-log` | The event log, with `advapi32`, `wevtapi` and its commands |
 | `event-schemas` | What the events of the traces have inside, with `tdh` |
@@ -369,8 +371,13 @@ area shows, is in `HKCU\Software\RustShell`. RustShell looks first at the value 
 one that it used to keep there and last at its own file; `src/options.rs`, `src/shown.rs` and
 `src/background.rs` say what each number means.
 The network is changed on both with `netsh` and `ipconfig`, and the proxy with `wininet.dll`. To change
-the window, push the change there, update its commit in `components.txt` and run
-`cargo xtask components prepare`.
+the window, publish a version there, from **Actions**, update it in `components.txt` and run
+`cargo xtask components prepare`. An installed windrost does not need the last two: `gestor` offers the
+latest version that is published.
+
+The ISO brings the window twice: as an app of `gestor`, in `C:\Program Files\Gestor\configuracion`, and in
+`C:\Windows\configuracion.exe`. The system always opens the second one, which opens the first one if it is
+installed.
 
 The languages of the formats, like the time zones and the countries, are not in the repository:
 `xtask` extracts them from the Windows where windrost is built (`xtask/src/languages.rs`). So are the

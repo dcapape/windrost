@@ -47,6 +47,9 @@ pub mod operation {
     pub const READ_EVENTS: u64 = 74;
     pub const WRITE_EVENT: u64 = 75;
     pub const WAIT_EVENTS: u64 = 76;
+    /// What is noted: nothing, or what it has to be for each one of `audit`.
+    pub const AUDIT_POLICY: u64 = 77;
+    pub const SET_AUDIT_POLICY: u64 = 78;
 
     // Those of the session.
     /// Whether it is also disconnected follows.
