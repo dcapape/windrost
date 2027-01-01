@@ -324,7 +324,9 @@ commands are:
 From Windows, use `cargo xtask gestor <command>`.
 
 - Installed apps are run by the name of their program, such as `rg` or `bat`. Those with windows are
-  also in the Start menu.
+  also in the Start menu. Each one is also recorded in the registry, where the other installers
+  record theirs, so it is in [Settings](#settings), in **Aplicaciones**, and removing it there
+  runs `gestor remove`.
 - Downloads use HTTPS, with certificate validation. The SHA-256 published by GitHub is checked; if an
   old file does not have one, `gestor` warns you.
 - If the author does not publish on GitHub, the address and SHA-256 come from the winget repository,
@@ -490,6 +492,7 @@ something, except the addresses, the proxy and the page file, which have a **Gua
 | `configuracion distribuciones` | The keyboard layouts you type with, and which one goes first |
 | `configuracion accesibilidad` | Sticky keys, filter keys and a sound for the lock keys |
 | `configuracion ratón` | Speed of the pointer, main button, lines of the wheel and time of the double click. With a touchpad, also its own speed |
+| `configuracion aplicaciones` | Those that are installed, with their version, what they take up and when they were installed. **Desinstalar** opens the uninstaller of each one |
 | `configuracion sistema` | The memory, and the [page file](#page-file): its size, or having none |
 | `configuracion acerca` | Version, processor, memory and disk. **Copiar** copies them as text |
 
