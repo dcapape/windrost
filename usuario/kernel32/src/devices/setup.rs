@@ -5,10 +5,12 @@ use super::install;
 use super::names::{self, Class, Guid};
 use super::nodes::{self, Node};
 use super::properties::{self, Key, Value};
+use super::saved;
 use super::{NO_SUCH_CLASS, NO_SUCH_DEVICE};
 use crate::text::{pointer, to_wide, wide};
 use crate::{Bool, TRUE, error, fail};
 use alloc::collections::BTreeMap;
+use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -430,6 +432,49 @@ pub unsafe extern "system" fn SetupDiGetDeviceInstanceIdA(
         None => 0,
     }
 }
+
+/// The settings of a device, or those of its driver.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SetupDiOpenDevRegKey(
+    list: u64,
+    info: *const Info,
+    scope: u32,
+    _profile: u32,
+    which: u32,
+    access: u32,
+) -> u64 {
+    const GLOBAL: u32 = 1;
+    const OF_DEVICE: u32 = 1;
+    const OF_DRIVER: u32 = 2;
+    const NO_KEY: u32 = 0xE000_0204;
+    let Some(node) = (unsafe { member(list, info) }) else {
+        return INVALID_HANDLE;
+    };
+    let path = match which {
+        // Those of each hardware profile are not there.
+        _ if scope != GLOBAL => Err(NO_KEY),
+        OF_DEVICE => Ok(format!(r"{}\{}\Device Parameters", install::ENUM, node.id)),
+        OF_DRIVER => match &node.installed {
+            Some(installed) => Ok(format!(r"{}\{}", install::CLASS, installed.key)),
+            None => Err(NO_KEY),
+        },
+        _ => Err(error::INVALID_PARAMETER),
+    };
+    give_key(path, access)
+}
+
+/// The key, or an invalid handle with its error.
+pub fn give_key(path: saved::Result<String>, access: u32) -> u64 {
+    match path.and_then(|path| saved::Key::open_for(saved::MACHINE, &path, access)) {
+        Ok(key) => key,
+        Err(error) => {
+            fail(error);
+            INVALID_HANDLE
+        }
+    }
+}
+
+const INVALID_HANDLE: u64 = u64::MAX;
 
 /// `SetupDiGetDeviceRegistryPropertyW` and `A`.
 macro_rules! registry_properties {

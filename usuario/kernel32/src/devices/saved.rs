@@ -80,6 +80,14 @@ impl Key {
         Ok(Self(key))
     }
 
+    /// With the rights that a program asks for, which is the one that will close it.
+    pub fn open_for(root: u64, path: &str, access: u32) -> Result<u64> {
+        let (path, mut key) = (to_units(path), 0);
+        // SAFETY: as above.
+        done(unsafe { RegOpenKeyExW(root, path.as_ptr(), 0, access, &mut key) })?;
+        Ok(key)
+    }
+
     /// To write in it.
     pub fn create(root: u64, path: &str) -> Result<Self> {
         const READ_AND_WRITE: u32 = 0x2_001F;

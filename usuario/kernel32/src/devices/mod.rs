@@ -1,6 +1,6 @@
 //! `setupapi` and `cfgmgr32`: the devices of the machine and the drivers. The drivers are part of the
 //! kernel, which says what there is (`nodes.rs`), or of Windows, which are installed for the devices
-//! of PCI that windrost does not drive (`install.rs`), from a store (`drivers.rs`). The devices that
+//! of PCI and USB that windrost does not drive (`install.rs`), from a store (`drivers.rs`). The devices that
 //! programs can open have an interface (`interfaces.rs`).
 
 mod choosing;
@@ -76,8 +76,8 @@ macro_rules! no_handles {
 }
 
 no_handles! {
-    NO_SUCH_DEVICE => { SetupDiOpenDevRegKey SetupDiCreateDevRegKeyW }
-    NO_SUCH_INTERFACE => { SetupDiOpenDeviceInterfaceRegKey SetupDiCreateDeviceInterfaceRegKeyW }
+    NO_SUCH_DEVICE => { SetupDiCreateDevRegKeyW }
+    NO_SUCH_INTERFACE => { SetupDiCreateDeviceInterfaceRegKeyW }
     NO_SUCH_CLASS => { SetupDiOpenClassRegKey SetupDiOpenClassRegKeyExW }
     error::FILE_NOT_FOUND => { SetupOpenInfFileW SetupOpenInfFileA SetupOpenMasterInf }
     error::NOT_SUPPORTED => { SetupOpenFileQueue }

@@ -6,11 +6,12 @@ use super::manager::{
 };
 use super::names::Guid;
 use super::nodes::{self, Node};
-use super::properties::{INSTANCE, Key, Value};
+use super::properties::{INSTANCE, Key, Value, id_text};
 use super::setup::{INVALID_USER_BUFFER, Info, fill, member, with_list};
 use super::{NO_SUCH_INTERFACE, setup};
 use crate::text::{pointer, to_wide, wide};
 use crate::{Bool, TRUE, error, fail};
+use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -104,6 +105,26 @@ unsafe fn opened(list: u64, from: *const Interface) -> Option<(u32, Arc<Node>, G
         fail(NO_SUCH_INTERFACE);
     }
     found
+}
+
+/// What a driver keeps of one of them (`IoOpenDeviceInterfaceRegistryKey`).
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SetupDiOpenDeviceInterfaceRegKey(
+    list: u64,
+    from: *const Interface,
+    _reserved: u32,
+    access: u32,
+) -> u64 {
+    const CLASSES: &str = r"SYSTEM\CurrentControlSet\Control\DeviceClasses";
+    let Some((_, _, class, path)) = (unsafe { opened(list, from) }) else {
+        return u64::MAX;
+    };
+    // After the GUID there may be something of the driver.
+    let own = path.trim_start_matches(r"\\?\");
+    let (device, rest) = own.split_once('\\').unwrap_or((own, ""));
+    let class = id_text(&class);
+    let path = format!(r"{CLASSES}\{class}\##?#{device}\#{rest}\Device Parameters");
+    setup::give_key(Ok(path), access)
 }
 
 /// `SetupDiGetDeviceInterfaceDetailW` and `A`: a number with the size, and the name behind it.
