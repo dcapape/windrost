@@ -923,6 +923,9 @@ cargo xtask disk C:\folder\disk.vhd
     without waiting drags.
   - If the whole touchpad is a button, pressing it with two fingers, or in its bottom right corner, is
     the right one.
+  - With a finger resting, another one that comes a moment later clicks with the left button, whether it
+    taps or presses, and the first one can drag meanwhile. In the bottom right corner, pressing is still
+    the right one.
   - The others work as a plain mouse, with only what they do on their own.
 - The sound comes out of the first Intel HD Audio card that has loudspeakers or headphones. The TAS2563
   amplifiers that some laptops have are turned on only while something sounds, and at nearly their lowest
