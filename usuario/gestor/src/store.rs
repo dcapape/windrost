@@ -31,6 +31,11 @@ pub fn root() -> String {
     chosen_root().unwrap_or_else(|| r"C:\Program Files\Gestor".into())
 }
 
+/// Whether the apps are in a folder chosen to test `gestor`, outside the system.
+pub fn is_chosen() -> bool {
+    chosen_root().is_some()
+}
+
 /// Whether the apps are where only an administrator can change them, and this program is not one.
 pub fn needs_permission() -> bool {
     chosen_root().is_none() && system::needs_permission()
