@@ -9,6 +9,7 @@ use alloc::vec::Vec;
 use wifi::{Band, Channel, Mac};
 use wifi_card::air::channels;
 use wifi_card::network::Body;
+use wifi_card::wide::Place;
 
 /// What is being done with it, to know where it has failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,7 +52,7 @@ impl<S: Slot> Chip<S> {
         if let Some(old) = self.card.kind.old {
             return self.start_old(file, old);
         }
-        let firmware = Firmware::read(file, self.card.kind.is_new)?;
+        let firmware = Firmware::read(file, self.card.kind)?;
         self.identify()?;
         self.keep_trying(|chip| chip.start_once(&firmware, more))
     }
@@ -107,14 +108,14 @@ impl<S: Slot> Chip<S> {
         }
         if self.card.kind.is_new {
             let [first, second, third] = ALLOWED.map(|at| word(&about, at));
-            self.tell_radio([first?, second?, third?], more)?;
+            self.tell_radio([first?, second?, third?], more, firmware.takes_parts)?;
         }
         Ok(())
     }
 
     /// Those of the new family that say what they are allowed to be wait for what is for them in the
     /// second file. If there is nothing, they have to be told that too.
-    fn tell_radio(&mut self, allowed: [u32; 3], more: Option<&[u8]>) -> Result<()> {
+    fn tell_radio(&mut self, allowed: [u32; 3], more: Option<&[u8]>, in_parts: bool) -> Result<()> {
         const PATIENCE: u64 = 2000;
         if allowed == [0; 3] {
             return Ok(());
@@ -125,7 +126,7 @@ impl<S: Slot> Chip<S> {
             Some(file) => firmware::more(file, allowed, chip, radio)?,
             None => None,
         };
-        self.card.tell_radio(own.as_deref())?;
+        self.card.tell_radio(own.as_deref(), in_parts)?;
         let (group, code) = news::RADIO_READY;
         self.card.listen(group, code, PATIENCE).map(|_| ())
     }
@@ -201,7 +202,11 @@ impl<S: Slot> Chip<S> {
     }
 
     fn read_mac(&mut self) -> Option<Mac> {
-        let places = [register::GIVEN_ADDRESS, register::OWN_ADDRESS];
+        let own = match self.card.kind.is_newest {
+            true => register::NEWEST_ADDRESS,
+            false => register::OWN_ADDRESS,
+        };
+        let places = [own + 8, own];
         places.into_iter().find_map(|place| {
             let [a, b, c, d] = self.card.slot.read(place).to_be_bytes();
             let [_, _, e, f] = self.card.slot.read(place + 4).to_be_bytes();
@@ -234,9 +239,9 @@ impl<S: Slot> Chip<S> {
         // It takes care of its own heat, and does not have to say how much it is.
         self.tell(Order::HEAT, &[0; 20])?;
         // It never saves power.
-        self.tell(Order::POWER, &[0; 4])?;
+        self.tell(Order::POWER, &orders::power(false))?;
         if self.has_laws {
-            self.ask_laws()?;
+            self.ask_laws(firmware.laws_at)?;
         }
         let searches = Body::default().word(0).word(self.sends);
         self.tell(Order::SEARCHES, &searches.word(self.receives).0)?;
@@ -245,19 +250,12 @@ impl<S: Slot> Chip<S> {
     }
 
     /// It finds out in which country it is by what the networks nearby say, and so it is not told any.
-    pub(crate) fn ask_laws(&mut self) -> Result<()> {
+    pub(crate) fn ask_laws(&mut self, at: usize) -> Result<()> {
         const ANY: &[u8; 2] = b"ZZ";
         const WHAT_IS_KNOWN: u8 = 0x10;
-        /// How many channels there are, and just afterwards, how each one is.
-        const COUNT: usize = 16;
-        const OLD_COUNT: usize = 12;
         let body = Body::new(ANY).bytes(&[WHAT_IS_KNOWN, 0]).zeros(24);
         let answer = self.ask(Order::COUNTRY, &body.0)?;
-        let at = if self.card.kind.old.is_some() {
-            OLD_COUNT
-        } else {
-            COUNT
-        };
+        // How many channels there are, and just afterwards, how each one is.
         let count = word(&answer, at)? as usize;
         self.know_channels(allowed(&answer[at + 4..]).take(count))
     }
@@ -280,10 +278,10 @@ impl<S: Slot> Chip<S> {
         }
     }
 
-    /// Goes to the channel of a network, or changes with how many antennas it listens there.
-    pub fn go_to(&mut self, channel: Channel, action: orders::Do, count: u32) -> Result<()> {
-        let half = self.half(channel);
-        self.tell(Order::PLACE, &orders::place(channel, half, action))?;
+    /// Goes to where a network is, or changes with how many antennas it listens there.
+    pub fn go_to(&mut self, place: Place, action: orders::Do, count: u32) -> Result<()> {
+        let half = self.half(place.channel);
+        self.tell(Order::PLACE, &orders::place(place, half, action))?;
         self.tell(Order::RECEPTION, &orders::reception(self.receives, count))
     }
 
@@ -318,6 +316,7 @@ pub(crate) fn chip(kind: Kind) -> Vec<u8> {
     const IS_WHOLE: u32 = 1 << 0;
     const IS_QUICK: u32 = 1 << 1;
     let how = match kind.inside {
+        None if kind.is_newest => IS_WHOLE | IS_QUICK,
         None => IS_WHOLE,
         Some(inside) => inside.delay << 2 | if inside.is_quick { IS_QUICK } else { 0 },
     };

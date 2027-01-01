@@ -206,7 +206,12 @@ pub struct Controller {
     pub has_changes: bool,
     /// Many requests in a row are going to be made: it does not sleep while it waits for each one.
     pub is_hurried: bool,
+    /// In milliseconds, what a device is given to answer a request.
+    pub patience: i64,
 }
+
+/// The usual one.
+pub const PATIENCE: i64 = 1000;
 
 const EVENT_COUNT: usize = PAGE_SIZE as usize / 16;
 
@@ -296,6 +301,7 @@ impl Controller {
             answer: None,
             has_changes: true,
             is_hurried: false,
+            patience: PATIENCE,
         })
     }
 
@@ -567,7 +573,7 @@ impl Controller {
         let awake = AWAKE[usize::from(self.is_hurried)];
         loop {
             let mut ended = None;
-            wait_awake(awake, 1000, || {
+            wait_awake(awake, self.patience, || {
                 self.poll();
                 ended = self.take(number, CONTROL);
                 ended.is_some()
@@ -695,7 +701,8 @@ pub struct Pipe {
 impl Pipe {
     fn new(slot: u8, endpoint: Endpoint) -> Result<Self> {
         let packet = usize::from(endpoint.packet & 0x7FF);
-        let (pages, room) = match endpoint.is_bulk {
+        // What goes out through one of interrupts can be longer than its packets.
+        let (pages, room) = match endpoint.is_bulk || !endpoint.is_in {
             true => (BULK_PAGES, PAGE_SIZE as usize),
             false => (1, packet.next_power_of_two().max(64)),
         };
@@ -715,9 +722,10 @@ impl Pipe {
         })
     }
 
-    /// Gives it more buffers, a page for each one. It cannot be in use yet.
+    /// Gives it more buffers, a page for each one, also if it is one of interrupts. It cannot be in use yet.
     pub fn enlarge(&mut self, count: usize) -> core::result::Result<(), OutOfMemory> {
-        assert!(self.endpoint.is_bulk && self.queued == 0);
+        assert!(self.queued == 0);
+        self.room = PAGE_SIZE as usize;
         while self.pages.len() < count {
             self.pages.push(Page::new(true)?);
         }
@@ -725,10 +733,10 @@ impl Pipe {
         Ok(())
     }
 
-    /// What is asked for each time: whole packets.
+    /// What is asked for each time: whole packets, and only one if they do not have a page for each.
     fn size(&self) -> usize {
         let packet = usize::from(self.endpoint.packet & 0x7FF).max(1);
-        match self.endpoint.is_bulk {
+        match self.room == PAGE_SIZE as usize {
             true => PAGE_SIZE as usize / packet * packet,
             false => packet,
         }

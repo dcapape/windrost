@@ -6,8 +6,9 @@ use crate::link::Link;
 use crate::mac::{FILTER, ITS_BEACONS};
 use crate::order::Orders;
 use crate::start::Step;
+use crate::turns::Turns;
 use crate::watch::{Average, FARTHEST, Spoken, Watch};
-use crate::{Model, Result, rtl8821c, rtl8822b};
+use crate::{Model, Result, older, rtl8723d, rtl8814a, rtl8821c, rtl8822b, rtl8822c};
 use alloc::vec::Vec;
 use wifi::element::{self, kind as piece};
 use wifi::frame::{self, flag, kind};
@@ -15,7 +16,9 @@ use wifi::station::{Action, Key, KeyKind, Network, rates};
 use wifi::wire::Report;
 use wifi::{Band, Channel, EVERYONE, Mac};
 use wifi_card::air::{Received, channels, header, is_data, priority};
+use wifi_card::group::Order as Group;
 use wifi_card::network::{self, Faster};
+use wifi_card::wide::{Own, Place, Used, Width};
 use wifi_card::{Due, State, ccmp, tkip};
 
 /// A search in progress. This computer goes from channel to channel on its own.
@@ -28,6 +31,10 @@ struct Search {
     is_away: bool,
     /// How many it has been in since it was last with its network.
     since_home: u32,
+    /// Where it is, somebody has already been asked.
+    has_asked: bool,
+    /// And a network has been heard there.
+    hears_network: bool,
 }
 
 /// The keys that the chip does not have, or that it is not enough that it has.
@@ -48,15 +55,24 @@ pub struct Chip<L> {
     pub(crate) cut: u8,
     pub(crate) radios: u8,
     pub(crate) fuse: Fuse,
+    /// The address for one that does not have its own.
+    pub(crate) spare: Mac,
     /// What it has written inside has already been read.
     pub(crate) is_known: bool,
     pub(crate) orders: Orders,
     /// What Bluetooth has been told.
     pub(crate) said: u16,
-    pub(crate) channel: Option<Channel>,
+    pub(crate) turns: Turns,
+    /// Where the radio is, and where its network is.
+    pub(crate) place: Option<Place>,
+    home: Option<Place>,
     /// How the tables leave the filters of 802.11b.
     pub(crate) filters: [u32; 3],
     pub(crate) watch: Watch,
+    pub(crate) care: rtl8822c::Care,
+    pub(crate) older: older::Care,
+    /// How the RTL8814A was before it went to a channel that needs something else.
+    pub(crate) usual: Option<[u32; 2]>,
     pub(crate) spoken: Option<Spoken>,
     state: State,
     search: Option<Search>,
@@ -70,7 +86,13 @@ pub struct Chip<L> {
 const NOT_HEARD: i8 = -100;
 
 impl<L: Link> Chip<L> {
-    pub fn new(link: L, model: Model) -> Self {
+    /// `random` is for the address of one that does not have its own.
+    pub fn new(mut link: L, model: Model, random: Mac) -> Self {
+        const IS_FOR_MANY: u8 = 1 << 0;
+        const IS_MADE_UP: u8 = 1 << 1;
+        let mut spare = random;
+        link.know(model);
+        spare[0] = spare[0] & !IS_FOR_MANY | IS_MADE_UP;
         Self {
             link,
             model,
@@ -78,14 +100,20 @@ impl<L: Link> Chip<L> {
             cut: 0,
             radios: 1,
             fuse: Fuse::EMPTY,
+            spare,
             is_known: false,
             orders: Orders::default(),
             said: 0,
-            channel: None,
+            turns: Turns::default(),
+            place: None,
+            home: None,
             filters: [0; 3],
             watch: Watch::default(),
+            care: rtl8822c::Care::default(),
+            older: older::Care::default(),
+            usual: None,
             spoken: None,
-            state: State::default(),
+            state: State::with_groups(),
             search: None,
             keys: Keys::default(),
             numbers: [0; 17],
@@ -97,25 +125,41 @@ impl<L: Link> Chip<L> {
         self.fuse.mac
     }
 
-    /// The elements that say what it can do, in each band. It knows more than what is said: more width
-    /// and 802.11ac are not used yet.
+    /// The elements that say what it can do, in each band.
     pub fn abilities(&self) -> Vec<(Band, Vec<u8>)> {
-        let own = self.faster().element();
-        [Band::Two, Band::Five]
-            .map(|band| (band, own.clone()))
-            .into()
+        let bands = [Band::Two, Band::Five].into_iter();
+        bands
+            .filter(|&band| band == Band::Two || self.model.has_five())
+            .map(|band| (band, self.own_in(band).elements()))
+            .collect()
     }
 
-    fn faster(&self) -> Faster {
-        Faster::own(self.fuse.streams, self.model == Model::Rtl8822b)
+    /// What it can do in a band beyond 802.11g.
+    fn own_in(&self, band: Band) -> Own {
+        let has_correction = self.model.traits().has_correction;
+        let faster = Faster::own(self.fuse.streams, has_correction);
+        let (width, is_fastest) = (self.fuse.width, self.fuse.is_fastest);
+        let mut faster = faster;
+        if self.model.has_small_processor() {
+            /// It needs 16 µs between two that come in a row.
+            const PAUSE: u8 = 7 << 2;
+            faster.limits = faster.limits & 0b11 | PAUSE;
+        }
+        let mut own = Own::new(band, faster, has_correction, width > Width::Twenty);
+        own.width = own.width.min(width);
+        if !is_fastest || own.width < Width::Eighty {
+            own.fastest = None;
+        }
+        own
     }
 
     /// What it was doing no longer matters: it is going to start again. Whoever was waiting for it has
     /// to know.
     pub(crate) fn forget(&mut self) {
         self.state.forget();
-        (self.search, self.spoken, self.channel) = (None, None, None);
-        (self.keys, self.said) = Default::default();
+        (self.search, self.spoken) = (None, None);
+        (self.place, self.home) = (None, None);
+        (self.keys, self.said, self.turns) = Default::default();
         self.forget_orders();
     }
 
@@ -123,8 +167,17 @@ impl<L: Link> Chip<L> {
         self.state.joined().is_some_and(|joined| joined.is_in)
     }
 
+    pub(crate) fn joined(&self) -> Option<&wifi_card::Joined> {
+        self.state.joined()
+    }
+
+    pub(crate) fn is_searching(&self) -> bool {
+        self.search.is_some()
+    }
+
     pub(crate) fn is_in_two(&self) -> bool {
-        self.channel.is_none_or(|channel| channel.band == Band::Two)
+        self.channel()
+            .is_none_or(|channel| channel.band == Band::Two)
     }
 
     /// Reads what has arrived. False if there is nothing.
@@ -144,14 +197,28 @@ impl<L: Link> Chip<L> {
     fn listen(&mut self, number: u8, about: &[u8]) {
         /// With which speed it is sending.
         const SPEED: u8 = 0x0C;
-        if let (SPEED, &[speed, crate::order::OWN, ..]) = (number, about) {
-            self.watch.speed = Some(speed & 0x7F);
+        const BLUETOOTH: u8 = 0x09;
+        match (number, about) {
+            (SPEED, &[said, crate::order::OWN, ..]) => {
+                let said = said & 0x7F;
+                if matches!(said, speed::ONE..=speed::TWICE_LAST | speed::FASTEST..=speed::FASTEST_TWICE_LAST)
+                {
+                    self.watch.speed = Some(said);
+                }
+            }
+            (BLUETOOTH, &[from, a, b, c, d, _, e]) if self.model == Model::Rtl8821a => {
+                // The Bluetooth of this one does not say that byte as the others do.
+                let about = [from, a, b, c, d, 0, e];
+                self.turns.hear(&about, self.link.now());
+            }
+            (BLUETOOTH, about) => self.turns.hear(about, self.link.now()),
+            _ => {}
         }
     }
 
     fn hear(&mut self, arrival: &Arrival) {
         const IS_CONTROL: u8 = 0x04;
-        let (Some(channel), Some(_)) = (self.channel, header(arrival.frame)) else {
+        let (Some(channel), Some(_)) = (self.channel(), header(arrival.frame)) else {
             return;
         };
         if arrival.frame[0] & 0x0C == IS_CONTROL {
@@ -160,6 +227,13 @@ impl<L: Link> Chip<L> {
         let heard = arrival.heard.and_then(|heard| match self.model {
             Model::Rtl8821c => rtl8821c::signal(heard, self.fuse.board),
             Model::Rtl8822b => rtl8822b::signal(heard),
+            Model::Rtl8822c => rtl8822c::signal(heard, self.care.bounds),
+            Model::Rtl8723d => rtl8723d::signal(heard),
+            Model::Rtl8814a => Some(rtl8814a::signal(heard, arrival.speed)),
+            Model::Rtl8812a | Model::Rtl8821a => {
+                let is_high = self.older.is_high;
+                older::signal(heard, arrival.speed, self.model, self.radios, is_high)
+            }
         });
         self.signal = heard.unwrap_or(self.signal);
         let mut frame = Vec::from(arrival.frame);
@@ -174,13 +248,23 @@ impl<L: Link> Chip<L> {
         let from_network = |one: &wifi_card::Joined| one.network.mac == frame[10..16];
         if heard.is_some() && self.state.joined().is_some_and(from_network) {
             const WEIGHT: u32 = 16;
-            let mean = match (self.model, arrival.heard) {
-                (Model::Rtl8822b, Some(heard)) => rtl8822b::mean(heard),
-                _ => None,
+            let lost = match (self.model, arrival.heard) {
+                (Model::Rtl8822b | Model::Rtl8822c, Some(heard)) => rtl8822b::lost(heard),
+                // The other one has a single radio, and so do things of 802.11b.
+                (Model::Rtl8812a, Some(heard))
+                    if self.radios > 1 && arrival.speed > speed::ELEVEN =>
+                {
+                    rtl8822b::lost_between(heard[0] & 0x7F, heard[1] & 0x7F)
+                }
+                _ => 0,
             };
-            let signal = i16::from(mean.unwrap_or(self.signal));
+            let signal = i16::from(self.signal) - i16::from(lost);
             let signal = (100 + signal).clamp(0, 100) as u8;
             self.watch.signal.add(signal, WEIGHT);
+        }
+        if is_data(&frame) && frame[4] & 1 == 0 {
+            self.turns.count(true);
+            self.turns.is_old = arrival.speed <= speed::ELEVEN;
         }
         let received = Received {
             frame,
@@ -191,6 +275,13 @@ impl<L: Link> Chip<L> {
             number,
             is_next: false,
         };
+        if let Some(search) = &mut self.search
+            && search.is_away
+            && !search.name.is_empty()
+            && says_channel(&received.frame, channel)
+        {
+            search.hears_network = true;
+        }
         let now = self.link.now();
         self.state.hear(received, now);
     }
@@ -238,11 +329,38 @@ impl<L: Link> Chip<L> {
             }
             None => {}
         }
+        while let Some(order) = self.state.next_order() {
+            self.arrange(order)?;
+        }
         match self.search {
             Some(_) => self.go_on_searching()?,
             None => self.look_after()?,
         }
+        self.take_turns()?;
         Ok(self.state.take())
+    }
+
+    /// What the network says of the frames that go in a row. When they come, the chip answers them by
+    /// itself; when they go, it is told with each one.
+    fn arrange(&mut self, order: Group) -> Result<(), L::Error> {
+        let size = match order {
+            Group::Begin(begin) => {
+                return match self.state.begin(&begin, self.fuse.mac) {
+                    Some((frame, is_protected)) => self.send_now(&frame, is_protected),
+                    None => Ok(()),
+                };
+            }
+            Group::End(_) => return Ok(()),
+            Group::Accept { size, .. } => Some(size),
+            Group::Refuse(_) => None,
+        };
+        if let Some(spoken) = &mut self.spoken {
+            spoken.send_in_a_row(size);
+        }
+        for (frame, is_protected) in self.state.go_on(size.is_some()) {
+            self.send_now(&frame, is_protected)?;
+        }
+        Ok(())
     }
 
     pub fn perform(&mut self, action: &Action) -> Result<(), L::Error> {
@@ -278,6 +396,8 @@ impl<L: Link> Chip<L> {
             until: now,
             is_away: false,
             since_home: 0,
+            has_asked: false,
+            hears_network: false,
         });
         self.state.search(now);
         self.link.change(FILTER, ITS_BEACONS, 0)?;
@@ -293,11 +413,12 @@ impl<L: Link> Chip<L> {
         /// come ten times each second.
         const ASKING: u64 = 60;
         const LISTENING: u64 = 115;
+        self.ask_by_name()?;
         let now = self.link.now();
         let Some(search) = self.search.as_ref().filter(|search| now >= search.until) else {
             return Ok(());
         };
-        let next = channels(true).nth(search.done);
+        let next = channels(self.model.has_five()).nth(search.done);
         if next.is_some() && self.is_in() && search.since_home >= AWAY {
             self.come_home()?;
             let now = self.link.now();
@@ -313,7 +434,7 @@ impl<L: Link> Chip<L> {
             // The network keeps what is for this computer.
             self.say_awake(false)?;
         }
-        self.go(channel)?;
+        self.go(Place::narrow(channel))?;
         self.set_gain(FARTHEST)?;
         // In some countries nobody can speak in the last ones, or not before hearing a network.
         const LAST: u8 = 11;
@@ -326,9 +447,29 @@ impl<L: Link> Chip<L> {
             search.is_away = true;
             search.done += 1;
             search.since_home += 1;
+            (search.has_asked, search.hears_network) = (asks, false);
             search.until = now + if asks { ASKING } else { LISTENING };
         }
         Ok(())
+    }
+
+    /// Where nobody can speak before hearing a network, once one has been heard it is asked for the
+    /// one that does not say its name.
+    fn ask_by_name(&mut self) -> Result<(), L::Error> {
+        const ASKING: u64 = 60;
+        let now = self.link.now();
+        let Some(search) = &mut self.search else {
+            return Ok(());
+        };
+        if search.has_asked || !search.hears_network {
+            return Ok(());
+        }
+        search.has_asked = true;
+        search.until = search.until.max(now + ASKING);
+        match self.channel() {
+            Some(channel) => self.ask_who_is_there(channel),
+            None => Ok(()),
+        }
     }
 
     fn ask_who_is_there(&mut self, channel: Channel) -> Result<(), L::Error> {
@@ -336,7 +477,7 @@ impl<L: Link> Chip<L> {
         let name = self.search.as_ref().map_or(&[][..], |search| &search.name);
         element::write(&mut body, piece::NAME, name);
         element::write_rates(&mut body, rates(channel.band));
-        body.extend(self.faster().element());
+        body.extend(self.own_in(channel.band).elements());
         let asks = frame::management(kind::PROBE, EVERYONE, self.fuse.mac, EVERYONE, &body);
         self.put_out(&asks, channel.band, false)
     }
@@ -347,10 +488,10 @@ impl<L: Link> Chip<L> {
         if !is_away.is_some_and(core::mem::take) {
             return Ok(());
         }
-        let Some(channel) = self.state.joined().map(|joined| joined.network.channel) else {
+        let Some(home) = self.home.filter(|_| self.state.joined().is_some()) else {
             return Ok(());
         };
-        self.go(channel)?;
+        self.go(home)?;
         self.set_gain(self.watch.gain())?;
         if self.is_in() {
             self.say_awake(true)?;
@@ -387,9 +528,16 @@ impl<L: Link> Chip<L> {
     }
 
     fn join(&mut self, network: &Network) -> Result<(), L::Error> {
+        self.check_band(network.channel.band)?;
         self.stop_search()?;
         self.leave()?;
-        self.go(network.channel)?;
+        self.turns.start_joining(self.link.now());
+        // Since the first thing that is said to it, everything goes where it says that it is.
+        let own = self.own_in(network.channel.band);
+        let place = own.shared(network.channel, [&[], &network.elements]).place;
+        self.home = Some(place);
+        self.go(place)?;
+        self.take_turns()?;
         self.calibrate()?;
         self.set_network(network.mac)?;
         self.watch.forget_network();
@@ -425,26 +573,48 @@ impl<L: Link> Chip<L> {
         };
         let known = [elements, &network.elements];
         // Without priorities there is none of this either.
-        let own = self.faster();
-        let faster = known.iter().find_map(|one| own.shared(one));
-        let faster = faster.filter(|_| has_priorities);
+        let own = self.own_in(network.channel.band);
+        let used = match has_priorities {
+            true => own.shared(network.channel, known),
+            false => Used::little(network.channel),
+        };
+        if self.home != Some(used.place) {
+            // It was not as it seemed.
+            self.home = Some(used.place);
+            self.go(used.place)?;
+            self.calibrate()?;
+        }
         let is_two = network.channel.band == Band::Two;
         let legacy = u32::from(network::speeds(&network).all);
         // Those of 802.11b are counted even where there are none.
-        let mut speeds = if is_two { legacy } else { legacy << 4 };
-        if let Some(faster) = &faster {
-            speeds |= u32::from(faster.speeds[0]) << 12 | u32::from(faster.speeds[1]) << 20;
+        let legacy = if is_two { legacy } else { legacy << 4 };
+        self.spoken = Some(Spoken::new(legacy, &used, self.fuse.streams));
+        self.numbers = [0; 17];
+        self.state.stay_in(used.place);
+        if used.faster.is_some() {
+            self.state.send_groups();
         }
-        let abilities = faster.map_or(0, |faster| faster.abilities);
-        self.spoken = Some(Spoken::new(speeds, is_two, self.fuse.streams, abilities));
 
         const NUMBER: u16 = 0x6A8;
+        if self.model.is_older()
+            && let Some(faster) = &used.faster
+        {
+            self.limit_older_rows(faster.limits)?;
+        }
+        if self.model.has_four()
+            && let Some(faster) = &used.faster
+        {
+            self.limit_rows_8814a(faster.limits)?;
+        }
         self.set_in(true)?;
         self.link.put(NUMBER, 0x7FF, number.into())?;
         self.say_connected(true)?;
         self.say_speeds(true)?;
         let signal = (100 + i16::from(self.signal)).clamp(0, 100) as u8;
         self.say_signal(self.watch.signal.read().unwrap_or(signal))?;
+        self.turns.finish_joining();
+        self.say_place(true)?;
+        self.take_turns()?;
         self.set_answers()?;
         let has_said = |one: &&&[u8]| element::find(one, piece::VENDOR).is_some();
         let said = known.iter().find(has_said).copied().unwrap_or(&[]);
@@ -543,6 +713,18 @@ impl<L: Link> Chip<L> {
     }
 
     fn send(&mut self, frame: &[u8], is_protected: bool) -> Result<(), L::Error> {
+        let (now, mac) = (self.link.now(), self.fuse.mac);
+        let (is_kept, asks) = self.state.hold(frame, is_protected, mac, now);
+        if let Some((frame, is_protected)) = asks {
+            self.send_now(&frame, is_protected)?;
+        }
+        match is_kept {
+            true => Ok(()),
+            false => self.send_now(frame, is_protected),
+        }
+    }
+
+    fn send_now(&mut self, frame: &[u8], is_protected: bool) -> Result<(), L::Error> {
         let Some(joined) = self.state.joined() else {
             return Ok(());
         };
@@ -595,9 +777,13 @@ impl<L: Link> Chip<L> {
             _ => first + needed.trailing_zeros() as u8,
         };
         let place = (band, slowest);
-        let Some((queue, before)) = air::frame(&frame, place, manner, by_chip, L::WAY) else {
+        let way = (L::WAY, self.model);
+        let Some((queue, before)) = air::frame(&frame, place, manner, by_chip, way) else {
             return Ok(());
         };
+        if is_data {
+            self.turns.count(false);
+        }
         self.link.send(queue, &before, &frame)
     }
 
@@ -606,16 +792,31 @@ impl<L: Link> Chip<L> {
             return Ok(());
         };
         const PLACES: u8 = 5;
-        self.spoken = None;
+        (self.spoken, self.home) = (None, None);
         self.keys = Keys::default();
+        self.turns.finish_joining();
         for place in 0..PLACES {
             self.write_key(place, None)?;
         }
         if joined.is_in {
             self.say_connected(false)?;
             self.set_in(false)?;
+            self.say_place(false)?;
         }
         self.watch.signal = Average::default();
         self.set_network([0; 6])
     }
+}
+
+/// Whether it is the beacon of a network of that channel. In 2.4 GHz those of the ones next to it are
+/// also heard.
+fn says_channel(frame: &[u8], channel: Channel) -> bool {
+    const BEACON: u8 = 0x80;
+    /// The header, and the time, how often it comes and what it can do.
+    const BEFORE: usize = 24 + 12;
+    let Some(elements) = frame.get(BEFORE..).filter(|_| frame[0] == BEACON) else {
+        return false;
+    };
+    let said = element::find(elements, piece::CHANNEL);
+    said.is_none_or(|own| own.body == [channel.number])
 }

@@ -16,14 +16,19 @@ impl<L: Link<Error: Debug + PartialEq>> Driver for Chip<L> {
 
     fn identify(&mut self) -> Result<(&'static str, Vec<&'static str>), Failure<L::Error>> {
         let model = self.identify()?;
-        Ok((model.name, [model.patch, model.code].into()))
+        // Here all of them are together, without the folders that some have in linux-firmware.
+        let own = |file: &'static str| file.rsplit('/').next().unwrap_or(file);
+        let files = [model.patch, model.code].into_iter();
+        let files = files.chain(model.more.iter().copied()).map(own);
+        Ok((model.name, files.collect()))
     }
 
     fn start(&mut self, files: &[Vec<u8>]) -> Result<(), Failure<L::Error>> {
-        let [patch, code] = files else {
+        let [patch, code, more @ ..] = files else {
             return Err(Failure::File);
         };
-        self.start(patch, code)
+        let more: Vec<&[u8]> = more.iter().map(Vec::as_slice).collect();
+        self.start_with(patch, code, &more)
     }
 
     fn step(&self) -> impl Debug {

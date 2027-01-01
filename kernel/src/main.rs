@@ -6,6 +6,7 @@ extern crate alloc;
 mod arch;
 mod benchmark;
 mod bluetooth;
+mod computer;
 mod console;
 mod desktop;
 mod device;

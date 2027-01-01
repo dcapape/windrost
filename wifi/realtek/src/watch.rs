@@ -1,21 +1,26 @@
 //! What has to be looked after every two seconds, because nobody else does it: how much the radio
 //! listens, how warm it is, and which speeds are worth trying.
 
-use crate::air::{family, speed};
+use crate::air::{Manner, Row, family, speed};
 use crate::chip::Chip;
 use crate::link::Link;
 use crate::order::OWN;
-use crate::radio::{RADIOS, SCALE, SCALE_PART, inside};
-use crate::strength::MOST;
-use crate::tables::{Region, SCALES, region, rtl8821c, rtl8822b};
+use crate::radio::{SCALE, SCALE_PART, away, inside, middle};
+use crate::tables::{
+    Region, SCALES, region, rtl8723d, rtl8812a, rtl8814a, rtl8821a, rtl8821c, rtl8822b,
+};
 use crate::{Model, Result};
 use wifi::Band;
+use wifi_card::wide::{Used, Width};
 
 /// Between two times, in milliseconds.
 pub(crate) const EACH: u64 = 2000;
 /// With this gain the farthest things are heard.
 pub(crate) const FARTHEST: u8 = 0x1C;
-const ANSWERS: u16 = 0x440;
+pub(crate) const ANSWERS: u16 = 0x440;
+/// How many things of 802.11b it has heard, the good ones and the bad ones.
+const ALL_OLD: u16 = 0xF04;
+const ALL_OLD_8723D: [u16; 2] = [0xF84, 0xF88];
 
 /// An average that changes little by little. It keeps ten bits more than it says.
 #[derive(Clone, Copy, Default)]
@@ -63,8 +68,8 @@ pub(crate) struct Watch {
     /// How warm it was when it was last calibrated.
     calibrated: Option<u8>,
     /// Which of the scales is the usual one, and what is being corrected in each radio.
-    scale: usize,
-    corrected: [i8; 2],
+    pub scale: usize,
+    corrected: [i8; 4],
     /// The speed with which it last sent, when its program says so.
     pub speed: Option<u8>,
 }
@@ -122,8 +127,9 @@ impl Watch {
         is_swinging
     }
 
-    /// Which gain it should have now, from how many times it has been wrong.
-    fn next_gain(&mut self, mistakes: u32, signal: Option<u8>) -> Option<u8> {
+    /// Which gain it should have now, from how many times it has been wrong. With a network it does not go
+    /// below `least`.
+    fn next_gain(&mut self, mistakes: u32, signal: Option<u8>, least: u8) -> Option<u8> {
         const SPAN: u8 = 15;
         let before = self.before;
         self.before = signal;
@@ -139,10 +145,11 @@ impl Watch {
         let mut rows = limits.into_iter().zip(steps);
         let step = rows.find(|&(limit, _)| mistakes > limit);
         let gain = self.gain() + step.map_or(0, |(_, step)| step);
-        let least = signal.unwrap_or(0).max(FARTHEST);
-        let most = (least + SPAN).min(most);
-        let lower = least.clamp(FARTHEST, middle);
-        let upper = (lower + SPAN).clamp(FARTHEST, most);
+        let least = if signal.is_some() { least } else { FARTHEST };
+        let own = signal.unwrap_or(0).max(least);
+        let most = (own + SPAN).min(most);
+        let lower = own.clamp(least, middle);
+        let upper = (lower + SPAN).clamp(least, most);
         let gain = gain.saturating_sub(2).min(upper).max(lower);
 
         self.rises = self.rises << 1 | u8::from(gain > self.gain());
@@ -172,6 +179,23 @@ impl Watch {
         (self.old != Some(level)).then_some(level)
     }
 
+    /// The same for the older ones, where how the network is heard counts more.
+    fn next_older_old(&mut self, mistakes: u32, signal: Option<u8>) -> Option<u8> {
+        const FEW: u32 = 250;
+        const MANY: u32 = 500;
+        let usual = self.next_old(mistakes, signal);
+        let average = self.old_mistakes.unwrap_or(mistakes);
+        let level = match signal {
+            None => return usual,
+            Some(61..) => 3,
+            Some(36..) => 2,
+            Some(21..) if average > MANY => 2,
+            Some(21..) if average >= FEW => return None,
+            Some(_) => 1,
+        };
+        (self.old != Some(level)).then_some(level)
+    }
+
     /// From worst to best, with some margin so that it does not change all the time.
     fn next_level(&mut self, signal: u8) {
         const STEPS: [u8; 7] = [20, 34, 38, 42, 46, 50, 100];
@@ -187,11 +211,12 @@ impl Watch {
 }
 
 /// Which speeds are worth trying, from those that there are and from how the network is heard.
-fn worth_trying(all: u32, level: u8, is_two: bool) -> (u32, bool) {
+fn worth_trying(all: u32, level: u8, is_two: bool, is_fastest: bool) -> (u32, bool) {
     const OLD: u32 = 0xF;
     const LEGACY: u32 = 0xFFF;
     let has_faster = all & !LEGACY != 0;
     let mut mask = match (has_faster, is_two) {
+        (true, false) if is_fastest => all & (!LEGACY | 0x10),
         (true, true) => all & (!LEGACY | 0x15),
         (true, false) => all & (!LEGACY | 0x30),
         (false, true) if all & !OLD != 0 => all & 0xFF5,
@@ -222,6 +247,8 @@ fn worth_trying(all: u32, level: u8, is_two: bool) -> (u32, bool) {
 fn answers(is_two: bool, speed: u8) -> u32 {
     let all = if is_two { 0x15F } else { 0x150 };
     let order = match speed {
+        speed::FASTEST_TWICE.. => speed - speed::FASTEST_TWICE + 1,
+        speed::FASTEST.. => speed - speed::FASTEST + 1,
         speed::TWICE.. => (speed - speed::TWICE) % 8 + 1,
         speed::FASTER.. => speed - speed::FASTER + 1,
         speed::SIX.. => (speed - speed::SIX).max(1),
@@ -239,14 +266,15 @@ impl<L: Link> Chip<L> {
         watch.scale = scale.unwrap_or(USUAL);
         (watch.warmth, watch.corrected) = Default::default();
         watch.is_measured = false;
-        watch.calibrated = self.fuse.warmth;
+        (self.older.rests, self.older.found) = Default::default();
+        watch.calibrated = self.fuse.warmth[0];
         Ok(())
     }
 
     /// Everything that is looked after, if it is already time.
     pub(crate) fn look_after(&mut self) -> Result<(), L::Error> {
         let now = self.link.now();
-        if now < self.watch.next || self.channel.is_none() {
+        if now < self.watch.next || self.place.is_none() {
             return Ok(());
         }
         self.watch.next = now + EACH;
@@ -260,20 +288,42 @@ impl<L: Link> Chip<L> {
             self.say_signal(signal)?;
         }
 
+        let all_old = match self.model {
+            Model::Rtl8723d => {
+                let [wrong, right] = ALL_OLD_8723D;
+                let right = self.link.read(right)?;
+                self.link.read(wrong)?.saturating_add(right)
+            }
+            _ => {
+                let both = self.link.read(ALL_OLD)?;
+                (both & 0xFFFF) + (both >> 16)
+            }
+        };
         let (old, all) = self.count_mistakes()?;
+        self.look_at_both(signal, all_old)?;
         let before = self.watch.gain();
+        let least = self.model.traits().least_gain;
         if let Some(gain) = self
             .watch
-            .next_gain(all, signal)
+            .next_gain(all, signal, least)
             .filter(|&one| one != before)
         {
             self.set_gain(gain)?;
         }
-        if self.model == Model::Rtl8821c
+        if self.model != Model::Rtl8822b
             && is_two
-            && let Some(level) = self.watch.next_old(old, signal)
+            && let Some(level) = match self.model.is_older() || self.model.has_four() {
+                true => self.watch.next_older_old(old, signal),
+                false => self.watch.next_old(old, signal),
+            }
         {
-            self.set_old_level(level)?;
+            match self.model {
+                Model::Rtl8812a | Model::Rtl8821a | Model::Rtl8814a => {
+                    self.set_older_old_level(level)?
+                }
+                Model::Rtl8822c => self.set_old_level_8822c(level)?,
+                _ => self.set_old_level(level)?,
+            }
             (self.watch.old, self.watch.old_mistakes) = (Some(level), None);
         }
         if signal.is_some() {
@@ -283,7 +333,7 @@ impl<L: Link> Chip<L> {
             self.set_answers()?;
         }
         self.follow_warmth()?;
-        if self.model == Model::Rtl8822b {
+        if matches!(self.model, Model::Rtl8822b | Model::Rtl8822c) {
             self.follow_silence(is_two)?;
         }
         self.watch.turn = self.watch.turn.wrapping_add(1);
@@ -297,7 +347,7 @@ impl<L: Link> Chip<L> {
 
     /// Among which speeds its program has to choose.
     pub(crate) fn say_speeds(&mut self, is_first: bool) -> Result<(), L::Error> {
-        const NARROW: u8 = 0;
+        const IS_FASTEST: u8 = 1 << 4;
         const WITHOUT_SAVING: u8 = 1 << 6;
         /// It goes on from the speed that it had already chosen.
         const GOES_ON: u8 = 1 << 3;
@@ -305,14 +355,30 @@ impl<L: Link> Chip<L> {
             return Ok(());
         };
         let is_two = self.is_in_two();
-        let (mask, _) = worth_trying(spoken.speeds, self.watch.level, is_two);
+        let (mask, _) = worth_trying(
+            spoken.speeds,
+            self.watch.level,
+            is_two,
+            spoken.manner.is_fastest(),
+        );
         let first = u8::from(is_first) << 5;
         let pause = u8::from(spoken.has_short_pause) << 7;
         let correction = u8::from(spoken.manner.has_correction) << 2;
         let [a, b, c, d] = mask.to_le_bytes();
         let family = spoken.manner.family;
-        let how = NARROW | correction | WITHOUT_SAVING | if is_first { 0 } else { GOES_ON };
-        self.order(0x40, &[OWN, family | first | pause, how, a, b, c, d])
+        let fastest = if spoken.manner.is_fastest() {
+            IS_FASTEST
+        } else {
+            0
+        };
+        let goes_on = if is_first { 0 } else { GOES_ON };
+        let how = spoken.manner.width as u8 | correction | fastest | WITHOUT_SAVING | goes_on;
+        self.order(0x40, &[OWN, family | first | pause, how, a, b, c, d])?;
+        if self.model.has_four() {
+            // Those of three streams, which are not used.
+            self.order(0x46, &[OWN, family | first | pause, how, 0, 0, 0, 0])?;
+        }
+        Ok(())
     }
 
     /// The warmer it is, the less it gives.
@@ -320,7 +386,12 @@ impl<L: Link> Chip<L> {
         const MEASURED: u32 = 0x3F << 10;
         const WEIGHT: u32 = 4;
         const TOO_DIFFERENT: u8 = 8;
-        let Some(usual) = self.fuse.warmth else {
+        if self.model == Model::Rtl8822c {
+            let is_asked = self.watch.is_measured;
+            self.watch.is_measured = !is_asked;
+            return self.follow_warmth_8822c(is_asked);
+        }
+        let Some(usual) = self.fuse.warmth[0] else {
             return Ok(());
         };
         if !self.watch.is_measured {
@@ -333,26 +404,51 @@ impl<L: Link> Chip<L> {
         let is_first = self.watch.warmth.read().is_none();
         self.watch.warmth.add(now, WEIGHT);
         let average = self.watch.warmth.read().unwrap_or(now);
+        let calibrated = self.watch.calibrated.unwrap_or(usual);
+        let is_different = average.abs_diff(calibrated) >= TOO_DIFFERENT;
+        let is_older = self.model.is_older();
+        if is_older && is_different {
+            self.adjust_older_crystal()?;
+        }
+        if self.model == Model::Rtl8723d && is_different {
+            self.find_frequency()?;
+        }
+        let rests = self.older.rests;
         if is_first || average != now {
             for radio in 0..self.radios {
                 self.correct(radio, usual, average)?;
             }
+            if self.model == Model::Rtl8723d {
+                self.follow_crystal(usual, average)?;
+            }
         }
-        let calibrated = self.watch.calibrated.unwrap_or(usual);
-        if average.abs_diff(calibrated) >= TOO_DIFFERENT {
+        if let Some(place) = self.place.filter(|_| rests != self.older.rests) {
+            self.set_powers(place)?;
+        }
+        if is_different {
             self.watch.calibrated = Some(average);
-            self.calibrate()?;
+            match is_older {
+                true => self.measure_older()?,
+                false => self.calibrate()?,
+            }
         }
         Ok(())
     }
 
     fn correct(&mut self, radio: u8, usual: u8, now: u8) -> Result<(), L::Error> {
-        let Some(channel) = self.channel else {
+        let Some(place) = self.place else {
             return Ok(());
         };
+        let channel = middle(place);
         let tables = match self.model {
-            Model::Rtl8821c => &rtl8821c::WARMTH,
-            Model::Rtl8822b => &rtl8822b::WARMTH,
+            Model::Rtl8821c => &rtl8821c::WARMTH[..],
+            Model::Rtl8812a if self.fuse.board == 3 => &rtl8812a::WARMTH_3,
+            Model::Rtl8812a => &rtl8812a::WARMTH,
+            Model::Rtl8821a => &rtl8821a::WARMTH,
+            Model::Rtl8814a if self.fuse.board == 0 => &rtl8814a::WARMTH_0,
+            Model::Rtl8814a => &rtl8814a::WARMTH_1,
+            Model::Rtl8723d => core::slice::from_ref(&rtl8723d::WARMTH),
+            _ => &rtl8822b::WARMTH,
         };
         let which = usize::from(radio);
         let speed = self.watch.speed.unwrap_or(speed::ONE);
@@ -369,25 +465,31 @@ impl<L: Link> Chip<L> {
             return Ok(());
         }
         self.watch.corrected[which] = wanted;
+        if self.model.is_older() {
+            return self.correct_older(radio, wanted);
+        }
+        if self.model == Model::Rtl8723d {
+            return self.correct_8723d(wanted);
+        }
 
         // First with the power, and what does not fit, with the scale.
         const FARTHEST: i16 = 15;
         const ABOVE: i16 = 10;
-        let power = i16::from(self.power(radio, speed, channel));
-        let most = (MOST - power).min(FARTHEST);
+        let power = i16::from(self.power(radio, speed, place));
+        let most = (self.model.traits().most - power).min(FARTHEST);
         let least = match self.model {
             Model::Rtl8821c => (-power).max(-FARTHEST),
-            Model::Rtl8822b => 0,
+            _ => 0,
         };
         let wanted = i16::from(wanted);
         let by_power = wanted.clamp(least, most);
         let usual = self.watch.scale as i16;
         let scale = (usual + wanted - by_power).clamp(0, usual + ABOVE);
         let scale = SCALES[(scale as usize).min(SCALES.len() - 1)];
-        let more = u16::from(radio) * RADIOS;
+        let more = away(radio);
         let part = match self.model {
             Model::Rtl8821c => 0x3F << 1,
-            Model::Rtl8822b => 0x1F << 25,
+            _ => 0x1F << 25,
         };
         self.link.put(0xC94 + more, part, by_power as u32 & 0x3F)?;
         self.link.put(SCALE + more, SCALE_PART, scale)
@@ -395,21 +497,30 @@ impl<L: Link> Chip<L> {
 
     /// From when on it is taken that somebody else is speaking. Some countries have their rules.
     fn follow_silence(&mut self, is_two: bool) -> Result<(), L::Error> {
-        const EUROPE: u8 = 36;
         const EUROPE_IN_TWO: u8 = 50;
         const JAPAN: u8 = 60;
         let gain = self.watch.gain();
+        let europe = self.model.traits().silence;
+        let is_newest = self.model == Model::Rtl8822c;
+        // As far as each country lets it, going with the gain.
+        let up_to = |most: u8| {
+            let up = match is_newest {
+                true => (gain + 12).min(most),
+                false => gain.min(most),
+            };
+            [up, up - 7]
+        };
         let usual = (gain + 8).max(48);
         let band = if is_two { Band::Two } else { Band::Five };
         // Those that have their own powers follow the rules of one of the others in this.
         use Region::{Acma, Chile, Etsi, Kcc, Mkk, Qatar, Uk, Ukraine};
         let silence = match region(self.fuse.country, band) {
-            Etsi | Uk | Acma | Ukraine | Qatar if is_two => {
+            Etsi | Uk | Acma | Ukraine | Qatar if is_two && !is_newest => {
                 let up = usual.min(EUROPE_IN_TWO);
                 [up, up - 7]
             }
-            Etsi | Uk | Acma | Ukraine | Qatar => [gain.min(EUROPE), gain.min(EUROPE) - 7],
-            Mkk | Kcc | Chile => [gain.min(JAPAN), gain.min(JAPAN) - 7],
+            Etsi | Uk | Acma | Ukraine | Qatar => up_to(europe),
+            Mkk | Kcc | Chile => up_to(JAPAN),
             _ => [usual, usual - 8],
         };
         self.set_silence(silence)
@@ -419,16 +530,40 @@ impl<L: Link> Chip<L> {
 /// What is known of how to speak to the network where it is.
 pub(crate) struct Spoken {
     pub manner: crate::air::Manner,
-    /// As bits: 802.11b, 802.11g, and the two streams of 802.11n.
+    /// As bits: 802.11b, 802.11g, and the two streams of 802.11n or those of 802.11ac.
     pub speeds: u32,
     pub has_short_pause: bool,
+    /// How many of them the network takes in a row, and how long it needs between two.
+    limits: u8,
 }
 
 impl Spoken {
-    pub fn new(speeds: u32, is_two: bool, antennas: u8, abilities: u16) -> Self {
+    /// `legacy` are the speeds of before 802.11n, as bits, always with those of 802.11b.
+    pub fn new(legacy: u32, used: &Used, antennas: u8) -> Self {
         use wifi_card::network::ability;
+        use wifi_card::wide::ability as wide;
+        /// The first one with one stream, and the first ones with two.
+        const FASTER: u32 = 12;
+        const TWICE: u32 = 20;
+        const FASTEST_TWICE: u32 = 22;
+        const SHORT_WITH_FORTY: u16 = 1 << 6;
+        let is_two = used.place.channel.band == Band::Two;
         let has_two = antennas == 2;
-        let family = match (speeds >> 12 != 0, is_two) {
+        let width = used.place.width;
+        let more = match (&used.fastest, &used.faster) {
+            (Some(fastest), _) => {
+                let of = |antennas| u32::from(fastest.speeds(antennas, width));
+                of(1) << FASTER | if has_two { of(2) << FASTEST_TWICE } else { 0 }
+            }
+            (None, Some(faster)) => {
+                u32::from(faster.speeds[0]) << FASTER | u32::from(faster.speeds[1]) << TWICE
+            }
+            (None, None) => 0,
+        };
+        let speeds = legacy | more;
+        let family = match (more != 0, is_two) {
+            (true, _) if used.fastest.is_some() && has_two => family::TWO_STREAMS_FASTEST,
+            (true, _) if used.fastest.is_some() => family::ONE_STREAM_FASTEST,
             (true, true) if has_two => family::TWO_STREAMS,
             (true, true) => family::ONE_STREAM,
             (true, false) if has_two => family::TWO_STREAMS_WITHOUT_OLD,
@@ -437,17 +572,50 @@ impl Spoken {
             (false, true) => family::BOTH,
             (false, false) => family::ONLY_G,
         };
-        // The bits are in the same order as the speeds.
-        let fastest = speeds.checked_ilog2().unwrap_or(0) as u8;
+        // The bits are in the same order as the speeds, but those of 802.11ac are in the place of those
+        // of 802.11n.
+        let last = speeds.checked_ilog2().unwrap_or(0) as u8;
+        let fastest = match used.fastest {
+            Some(_) if more != 0 => last - speed::FASTER + speed::FASTEST,
+            _ => last,
+        };
+        let abilities = used.faster.as_ref().map_or(0, |faster| faster.abilities);
+        let wide_abilities = used.fastest.map(|fastest| fastest.abilities);
+        let (has_correction, has_short_pause) = (
+            match wide_abilities {
+                Some(own) => own & wide::CORRECTION != 0,
+                None => abilities & ability::CORRECTION != 0,
+            },
+            match (width, wide_abilities) {
+                (Width::Twenty, _) => abilities & ability::SHORT_PAUSE != 0,
+                (Width::Forty, _) => abilities & SHORT_WITH_FORTY != 0,
+                (Width::Eighty, own) => own.unwrap_or(0) & wide::SHORT_PAUSE != 0,
+            },
+        );
         Self {
-            manner: crate::air::Manner {
+            manner: Manner {
                 family,
                 fastest,
-                has_correction: abilities & ability::CORRECTION != 0,
+                has_correction,
+                width,
+                row: None,
             },
             speeds,
-            has_short_pause: abilities & ability::SHORT_PAUSE != 0,
+            has_short_pause,
+            limits: used.faster.as_ref().map_or(0, |faster| faster.limits),
         }
+    }
+
+    /// The network takes so many frames in a row, or none.
+    pub fn send_in_a_row(&mut self, size: Option<u16>) {
+        self.manner.row = size.map(|size| {
+            // The chip counts them in pairs.
+            let most = (4 << (self.limits & 0b11)) - 1;
+            Row {
+                pairs: (size / 2).clamp(1, most) as u8,
+                pause: self.limits >> 2 & 0b111,
+            }
+        });
     }
 }
 
@@ -459,15 +627,15 @@ mod tests {
     fn it_listens_less_when_it_is_wrong_too_often() {
         let mut watch = Watch::default();
         watch.start(0x20);
-        assert_eq!(watch.next_gain(6000, None), Some(0x22));
-        assert_eq!(watch.next_gain(0, None), Some(0x20));
+        assert_eq!(watch.next_gain(6000, None, FARTHEST), Some(0x22));
+        assert_eq!(watch.next_gain(0, None, FARTHEST), Some(0x20));
         // Never below what is known to be the best, nor far above the network.
         for _ in 0..9 {
-            watch.next_gain(0, None);
+            watch.next_gain(0, None, FARTHEST);
         }
         assert_eq!(watch.gain(), FARTHEST);
         for _ in 0..99 {
-            watch.next_gain(800, Some(50));
+            watch.next_gain(800, Some(50), FARTHEST);
         }
         assert!((50..=65).contains(&watch.gain()), "{}", watch.gain());
     }
@@ -475,12 +643,17 @@ mod tests {
     #[test]
     fn the_speeds_depend_on_how_it_is_heard() {
         const ALL: u32 = 0xFFF_FFFF;
-        assert_eq!(worth_trying(ALL, 0, true), (0xFFF_F015, false));
-        assert_eq!(worth_trying(ALL, 5, true), (0xFFF_0000, false));
-        assert_eq!(worth_trying(0xF_FFF0, 0, false), (0xF_F030, false));
+        assert_eq!(worth_trying(ALL, 0, true, false), (0xFFF_F015, false));
+        assert_eq!(worth_trying(ALL, 5, true, false), (0xFFF_0000, false));
+        assert_eq!(worth_trying(0xF_FFF0, 0, false, false), (0xF_F030, false));
         // With a single stream not everything can be taken away.
-        assert_eq!(worth_trying(0xFFF, 5, true), (0xF00, false));
-        assert_eq!(worth_trying(0xF, 5, true), (0xF, true));
+        assert_eq!(worth_trying(0xFFF, 5, true, false), (0xF00, false));
+        assert_eq!(worth_trying(0xF, 5, true, false), (0xF, true));
+        // With 802.11ac, only the slowest one of before.
+        assert_eq!(
+            worth_trying(0xFFFF_FFF0, 0, false, true),
+            (0xFFFF_F010, false)
+        );
     }
 
     #[test]
@@ -489,5 +662,7 @@ mod tests {
         assert_eq!(answers(true, speed::ONE), 0x1F);
         assert_eq!(answers(false, speed::TWICE), 0x10);
         assert_eq!(answers(false, speed::TWICE_LAST), 0x150);
+        assert_eq!(answers(false, speed::FASTEST), 0x10);
+        assert_eq!(answers(false, speed::FASTEST_TWICE_LAST), 0x150);
     }
 }

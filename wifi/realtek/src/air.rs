@@ -1,11 +1,13 @@
 //! What goes before each thing that is sent, and before each thing that arrives.
 
+use crate::Model;
 use crate::link::{BEFORE, Queue, Way};
 use crate::order::OWN;
 use alloc::vec::Vec;
 use wifi::Band;
 use wifi::frame::{flag, kind};
 use wifi_card::air::{header, is_of_keys, priority};
+use wifi_card::wide::Width;
 
 /// The speeds, as the chip counts them: 802.11b, 802.11g, and the 16 of 802.11n with one and with two
 /// streams.
@@ -19,6 +21,11 @@ pub(crate) mod speed {
     pub const FASTER_LAST: u8 = 0x13;
     pub const TWICE: u8 = 0x14;
     pub const TWICE_LAST: u8 = 0x1B;
+    /// The ten of 802.11ac, with one stream and with two.
+    pub const FASTEST: u8 = 0x2C;
+    pub const FASTEST_LAST: u8 = 0x35;
+    pub const FASTEST_TWICE: u8 = 0x36;
+    pub const FASTEST_TWICE_LAST: u8 = 0x3F;
 }
 
 /// Among which speeds its program chooses.
@@ -30,6 +37,8 @@ pub(crate) mod family {
     pub const BOTH: u8 = 6;
     pub const ONLY_G: u8 = 7;
     pub const ONLY_B: u8 = 8;
+    pub const TWO_STREAMS_FASTEST: u8 = 9;
+    pub const ONE_STREAM_FASTEST: u8 = 10;
 }
 
 /// What is sent to the network once the computer is in it.
@@ -38,6 +47,24 @@ pub(crate) struct Manner {
     pub family: u8,
     pub fastest: u8,
     pub has_correction: bool,
+    pub width: Width,
+    /// The usual traffic goes several in a row.
+    pub row: Option<Row>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Row {
+    /// How many go together at most, in pairs.
+    pub pairs: u8,
+    /// How long the network needs between two, as an exponent.
+    pub pause: u8,
+}
+
+impl Manner {
+    /// It goes with 802.11ac.
+    pub fn is_fastest(&self) -> bool {
+        self.fastest >= speed::FASTEST
+    }
 }
 
 /// What is said of a thing before it, while it is written.
@@ -52,7 +79,7 @@ impl Before {
     }
 
     /// It has a sum, without which nothing of USB is believed.
-    fn bytes(self, way: Way) -> [u8; BEFORE] {
+    fn bytes(self, way: Way, model: Option<Model>) -> [u8; BEFORE] {
         let Self(mut words) = self;
         const SUMMED: usize = 8;
         const SUM: usize = 7;
@@ -60,7 +87,11 @@ impl Before {
             let sum = words[..SUMMED]
                 .iter()
                 .fold(0, |all, word| all ^ word & 0xFFFF ^ word >> 16);
-            words[SUM] |= sum;
+            // One of them wants it the other way round.
+            words[SUM] |= match model {
+                Some(Model::Rtl8723d) => !sum & 0xFFFF,
+                _ => sum,
+            };
         }
         let mut bytes = [0; BEFORE];
         bytes.copy_from_slice(words.map(u32::to_le_bytes).as_flattened());
@@ -71,17 +102,21 @@ impl Before {
 const IS_FOR_MANY: u32 = 1 << 24;
 const IS_LAST: u32 = 1 << 26;
 const HAS_NUMBER: u32 = 1 << 31;
-const FROM: u32 = (BEFORE as u32) << 16;
 /// Of what is said of the speed.
 const IS_FIXED: u32 = 1 << 8;
 const DOES_NOT_SLOW_DOWN: u32 = 1 << 10;
 /// The chip gives it its number.
 const NUMBERS: u32 = 1 << 15;
 
+/// Where the thing itself begins.
+fn from(model: Model) -> u32 {
+    (model.before() as u32) << 16
+}
+
 /// For something that stays in its memory.
-pub(crate) fn stored(data: &[u8], way: Way) -> [u8; BEFORE] {
+pub(crate) fn stored(data: &[u8], (way, model): (Way, Model)) -> [u8; BEFORE] {
     let mut before = Before::new(data.len(), Queue::Memory);
-    before.0[0] |= FROM | IS_LAST;
+    before.0[0] |= from(model) | IS_LAST;
     if way == Way::Pci {
         let is_for_many = data.get(4).is_some_and(|byte| byte & 1 != 0);
         before.0[0] |= HAS_NUMBER | if is_for_many { IS_FOR_MANY } else { 0 };
@@ -89,11 +124,11 @@ pub(crate) fn stored(data: &[u8], way: Way) -> [u8; BEFORE] {
         before.0[3] |= IS_FIXED | DOES_NOT_SLOW_DOWN;
         before.0[8] |= NUMBERS;
     }
-    before.bytes(way)
+    before.bytes(way, None)
 }
 
 pub(crate) fn order(data: &[u8], way: Way) -> [u8; BEFORE] {
-    Before::new(data.len(), Queue::Orders).bytes(way)
+    Before::new(data.len(), Queue::Orders).bytes(way, None)
 }
 
 /// For a frame, with the queue where it has to wait. `None` if it is not one. What everyone has to
@@ -103,10 +138,11 @@ pub(crate) fn frame(
     (band, slowest): (Band, u8),
     manner: Option<Manner>,
     is_encrypted: bool,
-    way: Way,
+    (way, model): (Way, Model),
 ) -> Option<(Queue, [u8; BEFORE])> {
     const AES: u32 = 3 << 22;
     const CORRECTS: u32 = 1 << 7;
+    const IS_IN_A_ROW: u32 = 1 << 12;
     header(frame)?;
     let is_for_many = frame[4] & 1 != 0;
     let is_data = matches!(frame[0], kind::DATA | kind::PRIORITY_DATA);
@@ -119,7 +155,12 @@ pub(crate) fn frame(
     };
     let mut before = Before::new(frame.len(), queue);
     let words = &mut before.0;
-    words[0] |= FROM | IS_LAST | if is_for_many { IS_FOR_MANY } else { 0 };
+    words[0] |= from(model) | IS_LAST | if is_for_many { IS_FOR_MANY } else { 0 };
+    if model.has_small_processor() {
+        /// Down to which speed it goes when it is not answered: to the slowest one.
+        const DOWN_TO_ANY: u32 = 0x1F << 8;
+        words[4] |= DOWN_TO_ANY;
+    }
     words[1] |= u32::from(OWN);
     if is_data {
         let number = u16::from_le_bytes([frame[22], frame[23]]) >> 4;
@@ -133,6 +174,11 @@ pub(crate) fn frame(
         words[1] |= u32::from(manner.family) << 16;
         words[4] |= u32::from(manner.fastest) | u32::from(speed::TWENTY_FOUR) << 24;
         words[5] |= if manner.has_correction { CORRECTS } else { 0 };
+        words[5] |= (manner.width as u32) << 5;
+        if let Some(row) = manner.row.filter(|_| priority(frame) == Some(0)) {
+            words[2] |= IS_IN_A_ROW | u32::from(row.pause) << 20;
+            words[3] |= u32::from(row.pairs) << 17;
+        }
     } else {
         let family = match band {
             Band::Two => family::ONLY_B,
@@ -145,7 +191,7 @@ pub(crate) fn frame(
     if is_encrypted {
         words[1] |= AES;
     }
-    Some((queue, before.bytes(way)))
+    Some((queue, before.bytes(way, Some(model))))
 }
 
 /// Something that has arrived.

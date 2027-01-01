@@ -4,6 +4,7 @@ use super::{Fake, Reach, word};
 use std::cell::RefCell;
 use std::rc::Rc;
 use wifi_realtek::Clock;
+use wifi_realtek::Model;
 use wifi_realtek::pci::{MEMORY, Pci, Slot};
 
 /// Where the memory is, for the chip.
@@ -59,13 +60,14 @@ impl Board {
     /// Takes what one of the notes says.
     fn carry(&mut self, note: usize) {
         let first = word(&self.memory, note);
-        assert_eq!(first & 0xFFFF, 48);
+        let start = self.fake.borrow().before();
+        assert_eq!(first & 0xFFFF, start as u32);
         let size = word(&self.memory, note + 8) as usize;
         let pages = first >> 16 & 0x7FFF;
-        assert_eq!(pages as usize, (48 + size - 1) / 128 + 1);
+        assert_eq!(pages as usize, (start + size - 1) / 128 + 1);
         let before = Self::at(word(&self.memory, note + 4));
-        assert_eq!(Self::at(word(&self.memory, note + 12)), before + 48);
-        let whole = self.memory[before..before + 48 + size].to_vec();
+        assert_eq!(Self::at(word(&self.memory, note + 12)), before + start);
+        let whole = self.memory[before..before + start + size].to_vec();
         self.fake.borrow_mut().take(0, &whole);
     }
 
@@ -161,6 +163,10 @@ impl Board {
             assert_ne!(word(&self.memory, Self::at(start)) & 1 << 31, 0);
             self.carry(Self::at(start));
         }
+        // An RTL8723D has its program there, and no ring of long orders.
+        if self.fake.borrow().is_small() && register >= 0x1000 {
+            return;
+        }
         if let Some(ring) = RINGS.into_iter().find(|ring| ring.2 == register) {
             self.follow(ring);
         }
@@ -246,6 +252,14 @@ impl Clock for Board {
 }
 
 impl Reach for Pci<Board> {
+    const MODELS: &[Model] = &[
+        Model::Rtl8821c,
+        Model::Rtl8822b,
+        Model::Rtl8822c,
+        Model::Rtl8723d,
+        Model::Rtl8814a,
+    ];
+
     fn new(fake: Rc<RefCell<Fake>>) -> Self {
         Pci::new(Board::new(fake).0)
     }

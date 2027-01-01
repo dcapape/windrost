@@ -497,7 +497,7 @@ windrost fonts do not have, such as Arabic or Chinese, are not included, nor are
 
 ### Wifi
 
-No real wifi card has been tested yet; [Compatibility](compatibility.md#wifi) says which ones have a
+Only one real wifi card has been tried yet; [Compatibility](compatibility.md#wifi) says which ones have a
 driver. With one:
 
 1. Open `configuracion wifi`, choose a network and press **Conectar**.

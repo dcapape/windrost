@@ -5,7 +5,7 @@
 
 use crate::element::{self, kind as piece};
 use crate::frame::{self, Frame, flag, kind};
-use crate::security::{self, Kind};
+use crate::security::{self, Kind, Skills};
 use crate::{Band, Channel, EVERYONE, Mac};
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
@@ -184,10 +184,24 @@ struct Target {
     has_pairwise: bool,
 }
 
+impl Target {
+    /// Both have said that they can, and there already is a key for it.
+    fn protects_orders(&self) -> bool {
+        let is_agreed = match &self.way {
+            Way::Open => false,
+            Way::Protected { asked, .. } => security::is_protected(asked),
+        };
+        self.has_pairwise && is_agreed
+    }
+}
+
 pub struct Station {
     own: Mac,
     /// The elements that say what the card can do, in each band.
     abilities: Vec<(Band, Vec<u8>)>,
+    skills: Skills,
+    /// The card does by itself what goes before being in, when it is asked to come in.
+    is_slow: bool,
     networks: Vec<Network>,
     is_scanning: bool,
     state: State,
@@ -201,6 +215,8 @@ impl Station {
         Self {
             own,
             abilities,
+            skills: Skills::ALL,
+            is_slow: false,
             networks: Vec::new(),
             is_scanning: false,
             state: State::Out,
@@ -208,6 +224,16 @@ impl Station {
             actions: VecDeque::new(),
             events: VecDeque::new(),
         }
+    }
+
+    /// With a card that may not be able to do everything.
+    pub fn with_skills(self, skills: Skills) -> Self {
+        Self { skills, ..self }
+    }
+
+    /// With a card that comes in by itself when the frame that asks for it is sent, and only then answers.
+    pub fn with_slow_entry(self, is_slow: bool) -> Self {
+        Self { is_slow, ..self }
     }
 
     pub fn state(&self) -> State {
@@ -326,14 +352,18 @@ impl Station {
     }
 
     /// Sends the network something that has an answer.
-    fn ask(&mut self, kind: u8, body: &[u8], now: u64) {
+    fn ask(&mut self, what: u8, body: &[u8], now: u64) {
         let Some(target) = &mut self.target else {
             return;
         };
         let network = target.network.mac;
-        target.last = frame::management(kind, network, self.own, network, body);
-        target.tries = 1;
-        target.deadline = Some(now + ANSWER);
+        target.last = frame::management(what, network, self.own, network, body);
+        let takes_long = self.is_slow && what == kind::ASK_IN;
+        // There it is the card that repeats what is needed.
+        (target.tries, target.deadline) = match takes_long {
+            true => (TRIES, Some(now + KEYS)),
+            false => (1, Some(now + ANSWER)),
+        };
         let (frame, is_protected) = (target.last.clone(), false);
         self.actions.push_back(Action::Send {
             frame,
@@ -459,8 +489,7 @@ impl Station {
             let body = number.to_le_bytes();
             self.actions.push_back(Action::Send {
                 frame: frame::management(kind::PUT_OUT, network, self.own, network, &body),
-                is_protected: target.has_pairwise
-                    && security::is_protected(&target.network.elements),
+                is_protected: target.protects_orders(),
             });
         }
         self.state = State::Out;
@@ -552,7 +581,7 @@ impl Station {
             name: name.into(),
             channel,
             signal: heard.signal,
-            kind: security::kind_of(elements, abilities & IS_PRIVATE != 0),
+            kind: security::kind_for(elements, abilities & IS_PRIVATE != 0, self.skills),
             abilities,
             interval,
             elements: elements.into(),
@@ -650,10 +679,7 @@ impl Station {
     /// not.
     fn is_believed(&self, heard: Heard) -> bool {
         let target = self.target.as_ref();
-        heard.was_protected
-            || !target.is_some_and(|target| {
-                target.has_pairwise && security::is_protected(&target.network.elements)
-            })
+        heard.was_protected || !target.is_some_and(Target::protects_orders)
     }
 
     fn put_out(&mut self, frame: &Frame, heard: Heard) {
@@ -688,7 +714,7 @@ impl Station {
         let network = target.network.mac;
         self.actions.push_back(Action::Send {
             frame: frame::management(kind::ACTION, network, self.own, network, &answer),
-            is_protected: target.has_pairwise && security::is_protected(&target.network.elements),
+            is_protected: target.protects_orders(),
         });
     }
 

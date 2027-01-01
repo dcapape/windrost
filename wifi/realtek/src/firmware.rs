@@ -4,7 +4,7 @@
 
 use crate::air;
 use crate::chip::Chip;
-use crate::link::{BEFORE, Link, Queue, Way};
+use crate::link::{Link, Queue, Way};
 use crate::mac::{BEACONS, WITH_BEACONS, WITHOUT_ITS_CLOCK};
 use crate::{Failure, Model, Result};
 
@@ -117,7 +117,11 @@ impl<L: Link> Chip<L> {
         const HIGH: u8 = 3 << 6;
         const ALL: u16 = 0x200;
 
-        let antenna = self.read_shared(ANTENNA)?;
+        // The one with four radios has nothing to share.
+        let antenna = match self.model.has_four() {
+            true => None,
+            false => Some(self.read_shared(ANTENNA)?),
+        };
         self.let_think(false)?;
 
         // Meanwhile, the queue through which it goes has all the memory that it needs.
@@ -161,7 +165,9 @@ impl<L: Link> Chip<L> {
             (state | state::IS_LOADED) & !state::LOADS,
         )?;
         self.let_think(true)?;
-        self.write_shared(ANTENNA, antenna)?;
+        if let Some(antenna) = antenna {
+            self.write_shared(ANTENNA, antenna)?;
+        }
 
         const PATIENCE: u64 = 500;
         let mask = u32::from(!state::CLOCK);
@@ -194,6 +200,7 @@ impl<L: Link> Chip<L> {
         const FORGETS_SUM: u32 = 1 << 25;
         const FOLLOWS: u32 = 1 << 24;
         const PATIENCE: u64 = 20;
+        let start = SENT + self.model.before() as u32;
         self.link.change(register::COPY, 0, FORGETS_SUM)?;
         for (at, piece) in part.chunks(PIECE).enumerate() {
             self.store(0, piece)?;
@@ -201,7 +208,7 @@ impl<L: Link> Chip<L> {
             let follows = if at > 0 { FOLLOWS } else { 0 };
             let order = IS_BUSY | ADDS | follows | piece.len() as u32;
             let target = place + (at * PIECE) as u32;
-            self.link.write(register::COPY_FROM, SENT + BEFORE as u32)?;
+            self.link.write(register::COPY_FROM, start)?;
             self.link.write(register::COPY_TO, target)?;
             self.link.write(register::COPY, order)?;
             self.link.until(register::COPY, IS_BUSY, 0, PATIENCE)?;
@@ -247,7 +254,7 @@ impl<L: Link> Chip<L> {
 
         // An exact number of packets confuses it.
         const PACKET: usize = 512;
-        let is_exact = (data.len() + BEFORE).is_multiple_of(PACKET);
+        let is_exact = (data.len() + self.model.before()).is_multiple_of(PACKET);
         let mut longer;
         let data = if L::WAY == Way::Usb && is_exact {
             longer = alloc::vec::Vec::from(data);
@@ -256,7 +263,7 @@ impl<L: Link> Chip<L> {
         } else {
             data
         };
-        let before = air::stored(data, L::WAY);
+        let before = air::stored(data, (L::WAY, self.model));
         self.link.send(Queue::Memory, &before, data)?;
 
         const PATIENCE: u64 = 50;

@@ -4,6 +4,7 @@
 use crate::chip::Chip;
 use crate::link::Link;
 use crate::message::Order;
+use crate::newer::Family;
 use crate::{Failure, Result};
 use alloc::vec::Vec;
 
@@ -13,6 +14,8 @@ const PIECE: usize = 4080;
 mod mode {
     pub const IS_ENCRYPTED: u32 = 1 << 0;
     pub const FROM_THE_START: u32 = 1 << 3;
+    /// It is for another part of the chip.
+    pub const IS_FOR_OTHER: u32 = 1 << 4;
     pub const IS_SCRAMBLED: u32 = 1 << 6;
     pub const ANSWERS: u32 = 1 << 31;
 
@@ -63,7 +66,12 @@ fn read_patch(file: &[u8]) -> Option<Vec<Section<'_>>> {
             data: file.get(start..start.checked_add(length)?)?,
         })
     };
-    let all: Option<Vec<_>> = list.chunks_exact(ENTRY).map(section).collect();
+    let all: Option<Vec<_>> = list
+        .as_chunks::<ENTRY>()
+        .0
+        .iter()
+        .map(|entry| section(entry))
+        .collect();
     all.filter(|all| !all.is_empty())
 }
 
@@ -82,7 +90,7 @@ fn read_code(file: &[u8]) -> Option<(Vec<Section<'_>>, Option<u32>)> {
     let count = usize::from(trailer[2]);
     let (mut data, list) = rest.split_at_checked(rest.len().checked_sub(count * ENTRY)?)?;
     let (mut all, mut start) = (Vec::new(), None);
-    for entry in list.chunks_exact(ENTRY) {
+    for entry in list.as_chunks::<ENTRY>().0 {
         let (address, size) = (read(entry, 16)?, read(entry, 20)?);
         let flags = entry[24];
         let (own, rest) = data.split_at_checked(usize::try_from(size).ok()?)?;
@@ -109,6 +117,31 @@ fn read_code(file: &[u8]) -> Option<(Vec<Section<'_>>, Option<u32>)> {
     (!all.is_empty()).then_some((all, start))
 }
 
+/// That of the part that is shared starts with a header and a list. The first section, which is what
+/// it is signed with, goes with part of them; the others follow.
+fn read_shared(file: &[u8]) -> Option<Vec<&[u8]>> {
+    const START: usize = 32;
+    const COUNT: usize = 44;
+    const HEADER: usize = 96;
+    const ENTRY: usize = 64;
+    const KIND: u32 = 0xFF_FFFF;
+    const IS_SIGNATURE: u32 = 1 << 16 | 5;
+    let read = |at: usize| Some(u32::from_le_bytes(number(file, at)?));
+    let size = |at: usize| usize::try_from(read(at)?).ok();
+    let count = size(COUNT)?;
+    let list = file.get(HEADER..)?.get(..count.checked_mul(ENTRY)?)?;
+    if count < 2 || read(HEADER)? & KIND != IS_SIGNATURE {
+        return None;
+    }
+    let end = HEADER + list.len();
+    let first = file.get(START..end.checked_add(size(HEADER + 8)?)?)?;
+    let others = (1..count).map(|which| {
+        let entry = HEADER + which * ENTRY;
+        file.get(size(entry + 4)?..)?.get(..size(entry + 8)?)
+    });
+    core::iter::once(Some(first)).chain(others).collect()
+}
+
 fn words(all: &[u32]) -> Vec<u8> {
     all.iter().flat_map(|word| word.to_le_bytes()).collect()
 }
@@ -117,16 +150,61 @@ impl<L: Link> Chip<L> {
     fn load(&mut self, section: &Section) -> Result<(), L::Error> {
         /// Those of the patch are told in another way.
         const OF_PATCH: [u32; 2] = [0x20_0000, 0x90_0000];
-        let order = match OF_PATCH.contains(&section.address) {
+        let of_newer_patch = match self.family {
+            Family::First | Family::Double => 0xE000_2800,
+            Family::Last => 0xE000_2000,
+        };
+        let is_of_patch = OF_PATCH.contains(&section.address)
+            || self.is_newer && section.address == of_newer_patch;
+        let order = match is_of_patch {
             true => Order::START_PATCH,
             false => Order::ADDRESS,
         };
         let size = section.data.len() as u32;
         self.ask_loader(order, &words(&[section.address, size, section.mode]))?;
-        for piece in section.data.chunks(PIECE) {
-            self.link.load(piece)?;
+        self.give(section.data)
+    }
+
+    fn give(&mut self, data: &[u8]) -> Result<(), L::Error> {
+        data.chunks(PIECE)
+            .try_for_each(|piece| self.link.load(piece))
+    }
+
+    /// The patch of the part that is shared, unless the other half of the chip has already put it.
+    pub fn load_shared(&mut self, file: &[u8]) -> Result<(), L::Error> {
+        const RELEASE: u32 = 0;
+        const TAKE: u32 = 1;
+        /// They are not the same numbers as with the other patch.
+        const IS_TAKEN: u8 = 0;
+        const IS_LOADED: u8 = 1;
+        const IS_RELEASED: u8 = 3;
+        let sections = read_shared(file).ok_or(Failure::File)?;
+        match self.ask_loader(Order::SHARED_TURN, &words(&[TAKE]))? {
+            IS_LOADED => return Ok(()),
+            IS_TAKEN => {}
+            _ => return Err(Failure::Refused),
         }
-        Ok(())
+        let last = sections.len() - 1;
+        let load = |chip: &mut Self| {
+            for (at, section) in sections.iter().enumerate() {
+                // It decides on its own where it goes.
+                let place = words(&[0, section.len() as u32]);
+                chip.ask_loader(Order::START_SHARED, &place)?;
+                chip.give(section)?;
+                // It checks who has signed it before it takes the rest, and that rest at the end.
+                if (at == 0 || at == last) && chip.ask_loader(Order::FINISH_SHARED, &[0; 4])? != 0 {
+                    return Err(Failure::Refused);
+                }
+            }
+            Ok(())
+        };
+        let loaded = load(self);
+        let released = self.ask_loader(Order::SHARED_TURN, &words(&[RELEASE]));
+        loaded?;
+        match released? {
+            IS_RELEASED => Ok(()),
+            _ => Err(Failure::Refused),
+        }
     }
 
     /// The patch, unless the other half of the chip, that of Bluetooth, has already put it.
@@ -160,10 +238,21 @@ impl<L: Link> Chip<L> {
     }
 
     pub fn load_code(&mut self, file: &[u8]) -> Result<(), L::Error> {
+        self.load_program(file, 0, 0)
+    }
+
+    /// The program of the radio, which is written like the other one.
+    pub fn load_radio(&mut self, file: &[u8]) -> Result<(), L::Error> {
+        const IS_OF_RADIO: u32 = 1 << 3;
+        self.load_program(file, mode::IS_FOR_OTHER, IS_OF_RADIO)
+    }
+
+    fn load_program(&mut self, file: &[u8], mode: u32, flags: u32) -> Result<(), L::Error> {
         const HAS_START: u32 = 1;
-        let (sections, start) = read_code(file).ok_or(Failure::File)?;
+        let (mut sections, start) = read_code(file).ok_or(Failure::File)?;
+        sections.iter_mut().for_each(|one| one.mode |= mode);
         sections.iter().try_for_each(|one| self.load(one))?;
-        let flags = if start.is_some() { HAS_START } else { 0 };
+        let flags = flags | if start.is_some() { HAS_START } else { 0 };
         self.ask_loader(Order::START, &words(&[flags, start.unwrap_or(0)]))?;
         Ok(())
     }

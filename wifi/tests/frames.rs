@@ -2,7 +2,9 @@
 
 use wifi::element::{self, kind as piece};
 use wifi::frame::{self, Frame, flag, kind};
-use wifi::security::{Kind, Method, ask, has_old_group, is_direct, is_protected, kind_of};
+use wifi::security::{
+    Kind, Method, Skills, ask, has_old_group, is_direct, is_protected, kind_for, kind_of,
+};
 use wifi::station::{Heard, Station};
 use wifi::{Band, Channel, Mac};
 
@@ -175,13 +177,51 @@ fn kinds_of_networks() {
     assert!(is_direct(&[244, 1, 0x20]) && !is_direct(&[244, 1, 0]) && !is_direct(&[244, 0]));
 }
 
+/// Some cards cannot do everything, and then a network that also has another way is entered by it.
+#[test]
+fn cards_that_cannot_do_everything() {
+    const CAN: u16 = 0x80;
+    const MUST: u16 = 0xC0;
+    let without_proof = Skills {
+        has_proof: false,
+        ..Skills::ALL
+    };
+    let without_protection = Skills {
+        protects: false,
+        ..Skills::ALL
+    };
+    let mixed = security(4, &[4], &[2, 8], CAN);
+    let new = security(4, &[4], &[8], MUST);
+    let strict = security(4, &[4], &[2, 6], MUST);
+    for skills in [without_proof, without_protection] {
+        let kind = |elements: &[u8]| kind_for(elements, true, skills);
+        assert_eq!(kind(&mixed), Kind::Password(Method::Password));
+        assert_eq!(kind(&new), Kind::Unknown);
+    }
+    let kind = |skills| kind_for(&strict, true, skills);
+    assert_eq!(kind(without_proof), Kind::Password(Method::PasswordSha256));
+    assert_eq!(kind(without_protection), Kind::Unknown);
+    // It is not known whether it can, and it is only tried if there is no other way.
+    let doubtful = Skills {
+        doubts_proof: true,
+        ..Skills::ALL
+    };
+    let kind = |elements: &[u8]| kind_for(elements, true, doubtful);
+    assert_eq!(kind(&mixed), Kind::Password(Method::Password));
+    assert_eq!(kind(&new), Kind::Password(Method::Sae));
+    // It is only said that the orders are protected if they are going to be.
+    let asked = |skills| ask(Method::Password, &mixed, skills);
+    assert!(is_protected(&asked(without_proof)));
+    assert!(!is_protected(&asked(without_protection)));
+}
+
 #[test]
 fn asking_to_come_in() {
     let suite = |number| [0x00, 0x0F, 0xAC, number];
     let start = [&[1, 0][..], &suite(4), &[1, 0], &suite(4), &[1, 0]].concat();
     let network = security(4, &[4], &[2], 0);
     let expected = [&[48, 20][..], &start, &suite(2), &[0, 0]].concat();
-    assert_eq!(ask(Method::Password, &network), expected);
+    assert_eq!(ask(Method::Password, &network, Skills::ALL), expected);
     let network = security(4, &[4], &[8], 0xC0);
     assert!(is_protected(&network));
     let expected = [
@@ -192,7 +232,7 @@ fn asking_to_come_in() {
         &suite(6),
     ]
     .concat();
-    assert_eq!(ask(Method::Sae, &network), expected);
+    assert_eq!(ask(Method::Sae, &network, Skills::ALL), expected);
 
     // What a router of a company says: the key of everyone has to be repeated to it as it is, and that
     // of this computer is the good one.
@@ -200,7 +240,7 @@ fn asking_to_come_in() {
     assert!(has_old_group(&network) && !is_protected(&network));
     let ways = [&suite(2)[..], &[1, 0], &suite(4), &[1, 0], &suite(2)].concat();
     let expected = [&[48, 20, 1, 0][..], &ways, &[0, 0]].concat();
-    assert_eq!(ask(Method::Password, &network), expected);
+    assert_eq!(ask(Method::Password, &network, Skills::ALL), expected);
     let network = security(2, &[4], &[2], 0x80);
     assert!(!is_protected(&network));
 }

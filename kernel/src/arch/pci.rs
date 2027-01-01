@@ -80,6 +80,47 @@ impl Device {
         (address != 0).then_some(address)
     }
 
+    /// How big one of its memory regions is. It must not be in use yet: for a moment, it does not answer.
+    pub fn size(self, bar: u8) -> Option<u64> {
+        let region = self.memory(bar)?;
+        let register = FIRST_BAR + bar * 4;
+        let command = self.read(COMMAND) & 0xFFFF;
+        self.write(COMMAND, command & !COMMAND_MEMORY);
+        self.write(register, !0);
+        let fixed = self.read(register) & !0xF;
+        self.write(register, region as u32);
+        self.write(COMMAND, command);
+        // Those of more than four gigabytes are not used by anyone here.
+        (fixed != 0).then(|| u64::from(fixed.wrapping_neg()))
+    }
+
+    /// For the few that keep something of their own in their configuration.
+    pub fn set(self, register: u8, value: u32) {
+        self.write(register, value);
+    }
+
+    /// For the oldest ones, which are not PCI Express and take turns on their bus: they can keep it for
+    /// a while, they know how much is read at once, and they insist if they are not attended to.
+    pub fn prepare_turns(self) {
+        const TURNS: u8 = 0x0C;
+        const INSISTENCE: u8 = 0x40;
+        const LINE: u32 = 64 / 4;
+        const LATENCY: u32 = 0xA8;
+        let usual = self.read(TURNS);
+        let line = if usual & 0xFF == 0 {
+            LINE
+        } else {
+            usual & 0xFF
+        };
+        self.write(TURNS, usual & 0xFFFF_0000 | LATENCY << 8 | line);
+        self.write(INSISTENCE, self.read(INSISTENCE) & !0xFF00);
+    }
+
+    /// The number of its bus.
+    pub fn bus(self) -> u8 {
+        (self.0 >> 16) as u8
+    }
+
     /// Where each of its capabilities is in its configuration.
     pub fn capabilities(self) -> impl Iterator<Item = u8> {
         const HAS_THEM: u32 = 1 << 20;
@@ -167,13 +208,37 @@ impl Device {
         }
     }
 
+    /// Its connection does not sleep between one thing and the next (ASPM).
+    pub fn keep_link_awake(self) {
+        const LINK: u8 = 0x10;
+        const SLEEPS: u32 = 0b11;
+        if let Some(link) = self.express().and_then(|at| at.checked_add(LINK)) {
+            // The upper half is the state, where writing ones clears notifications.
+            self.write(link, self.read(link) & 0xFFFF & !SLEEPS);
+        }
+    }
+
+    /// Who made the whole card, and which one of theirs it is.
+    pub fn card(self) -> (u16, u16) {
+        let card = self.read(0x2C);
+        (card as u16, (card >> 16) as u16)
+    }
+
     /// The second register of what a PCI Express device is told.
     fn express_control(self) -> Option<u8> {
-        const EXPRESS: u32 = 0x10;
         const CONTROL: u8 = 0x28;
+        self.express()?.checked_add(CONTROL)
+    }
+
+    pub fn is_express(self) -> bool {
+        self.express().is_some()
+    }
+
+    /// Where what it has as a PCI Express device is.
+    fn express(self) -> Option<u8> {
+        const EXPRESS: u32 = 0x10;
         let mut all = self.capabilities();
-        let at = all.find(|&at| self.read(at) & 0xFF == EXPRESS)?;
-        at.checked_add(CONTROL)
+        all.find(|&at| self.read(at) & 0xFF == EXPRESS)
     }
 
     fn allow(self, what: u32) {

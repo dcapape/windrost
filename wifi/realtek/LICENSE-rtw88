@@ -1,13 +1,15 @@
 The code of `src` is adapted from the `rtw88` driver of Linux,
 `drivers/net/wireless/realtek/rtw88`: `main.c`, `mac.c`, `fw.c`, `phy.c`, `coex.c`, `tx.c`, `rx.c`,
-`sec.c`, `efuse.c`, `regd.c`, `usb.c`, `pci.c`, `rtw8821c.c`, `rtw8821c_table.c`, `rtw8822b.c`,
-`rtw8822b_table.c` and their headers
+`sec.c`, `efuse.c`, `regd.c`, `usb.c`, `pci.c`, `rtw88xxa.c`, `rtw8723x.c`, the `.c`, `_table.c`, `u.c`
+and `e.c` files of the `rtw8723d`, `rtw8812a`, `rtw8814a`, `rtw8821a`, `rtw8821c`, `rtw8822b` and
+`rtw8822c`, and their headers
 (https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git, commit f69035c81d74). They can be
 used under the GPL version 2 or under this license, which is the one that is used here:
 
 The BSD 3-Clause License
 
-Copyright(c) 2018-2019  Realtek Corporation. All rights reserved.
+Copyright(c) 2018-2025  Realtek Corporation. All rights reserved.
+Copyright 2024 Fiona Klute (rtw8723x.c)
 
 Redistribution and use in source and binary forms, with or without modification,
 are permitted provided that the following conditions are met:

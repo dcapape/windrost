@@ -1,17 +1,21 @@
 //! The card, for whoever uses it: it is told what to do and it says what it hears.
 
 use crate::air::{self, Beat};
-use crate::card::{Card, Packet, place};
+use crate::card::{Card, Line, Packet};
 use crate::old::{self, Own};
 use crate::orders::{self, Do, Entered, Order, news};
 use crate::start::Step;
 use crate::{Failure, Result, Slot};
 use alloc::vec::Vec;
 use wifi::frame::flag;
+use wifi::security::Kind;
 use wifi::station::{Action, Key, KeyKind, Network};
 use wifi::wire::Report;
 use wifi::{Band, Channel, Mac};
+use wifi_card::air::priority;
+use wifi_card::group::Order as Group;
 use wifi_card::network::Faster;
+use wifi_card::wide::{self, Place, Used, Width};
 use wifi_card::{Due, State};
 
 pub struct Chip<S> {
@@ -35,8 +39,14 @@ pub struct Chip<S> {
     pub(crate) stay: Stay,
     /// When the network sends its beacons.
     pub(crate) beat: Option<Beat>,
+    /// What was last said of the access point, for those that are told it apart.
+    pub(crate) peer: Vec<u8>,
+    /// It sleeps when there is nothing to do.
+    saves: bool,
     /// The network also protects its orders.
     pub(crate) protects_orders: bool,
+    /// Which number it has given to what comes in a row with each priority.
+    rows: [Option<u32>; 8],
     /// What the computer has to keep for the older ones.
     pub(crate) old: Own,
 }
@@ -51,8 +61,13 @@ pub(crate) enum Stay {
 impl<S: Slot> Chip<S> {
     /// The card that has that product number. The bus may want to know how long each thing may wait.
     pub fn new(slot: S, product: u16, has_latency: bool) -> Self {
+        let card = Card::new(slot, product, has_latency);
+        let state = match card.kind.old {
+            Some(_) => State::default(),
+            None => State::with_groups(),
+        };
         Self {
-            card: Card::new(slot, product, has_latency),
+            card,
             step: Step::Identify,
             mac: [0; 6],
             sends: 1,
@@ -63,10 +78,13 @@ impl<S: Slot> Chip<S> {
             has_laws: false,
             is_double: false,
             channels: Vec::new(),
-            state: State::default(),
+            state,
             stay: Stay::No,
             beat: None,
+            peer: Vec::new(),
+            saves: false,
             protects_orders: false,
+            rows: [None; 8],
             old: Own::default(),
         }
     }
@@ -86,14 +104,19 @@ impl<S: Slot> Chip<S> {
         self.forget();
     }
 
-    /// The elements that say what it can do, in each band. It knows more than what is said: more width
-    /// is not used yet.
+    /// The elements that say what it can do, in each band. It knows more than what is said: neither
+    /// 802.11ax nor 160 MHz are used yet, nor in the older ones more than 20.
     pub fn abilities(&self) -> Vec<(Band, Vec<u8>)> {
-        let own = match self.is_faster {
-            true => self.faster().element(),
+        let own = |band| match self.is_faster {
+            true => self.own(band).elements(),
             false => Vec::new(),
         };
-        self.bands().map(|band| (band, own.clone())).collect()
+        self.bands().map(|band| (band, own(band))).collect()
+    }
+
+    fn own(&self, band: Band) -> wide::Own {
+        let is_wide = self.card.kind.old.is_none();
+        wide::Own::new(band, self.faster(), is_wide, is_wide)
     }
 
     pub(crate) fn faster(&self) -> Faster {
@@ -111,7 +134,10 @@ impl<S: Slot> Chip<S> {
     fn forget_network(&mut self) {
         self.stay = Stay::No;
         self.beat = None;
+        self.peer = Vec::new();
+        self.saves = false;
         self.protects_orders = false;
+        self.rows = [None; 8];
         self.old = Own::default();
     }
 
@@ -194,7 +220,47 @@ impl<S: Slot> Chip<S> {
             }
             None => {}
         }
+        while let Some(order) = self.state.next_order() {
+            self.arrange(order)?;
+        }
         Ok(self.state.take())
+    }
+
+    /// The network is going to send several frames in a row, or it no longer is. What goes out in a row
+    /// is arranged by its program.
+    fn arrange(&mut self, order: Group) -> Result<()> {
+        match order {
+            Group::Begin(begin) => {
+                self.end_row(begin.priority)?;
+                let row = orders::begin_row(begin.priority, begin.first, begin.size);
+                // If it does not want it, the network is not answered, and it goes on as before.
+                let row = match self.ask(Order::ROW, &row) {
+                    Ok(answer) => answer.first_chunk().map(|one| u32::from_le_bytes(*one)),
+                    Err(Failure::Nonsense) => None,
+                    Err(failure) => return Err(failure),
+                };
+                const ROWS: u32 = 32;
+                let Some(row) = row.filter(|&row| row < ROWS) else {
+                    return Ok(());
+                };
+                self.rows[usize::from(begin.priority & 7)] = Some(row);
+                if let Some((frame, is_protected)) = self.state.begin(&begin, self.mac) {
+                    self.send(&frame, is_protected)?;
+                }
+                Ok(())
+            }
+            Group::End(priority) => self.end_row(priority),
+            Group::Accept { .. } | Group::Refuse(_) => Ok(()),
+        }
+    }
+
+    fn end_row(&mut self, priority: u8) -> Result<()> {
+        let Some(row) = self.rows[usize::from(priority & 7)].take() else {
+            return Ok(());
+        };
+        let by_number = self.card.kind.has_other_orders();
+        self.ask(Order::ROW, &orders::end_row(priority, row, by_number))
+            .map(|_| ())
     }
 
     pub fn perform(&mut self, action: &Action) -> Result<()> {
@@ -228,7 +294,15 @@ impl<S: Slot> Chip<S> {
         } else {
             let is_in_network = self.state.joined().is_some();
             let faster = self.faster();
-            let order = orders::search(&self.channels, name, self.mac, &faster, is_in_network);
+            let is_apart = self.card.kind.is_apart;
+            let order = orders::search(
+                &self.channels,
+                name,
+                self.mac,
+                &faster,
+                is_in_network,
+                is_apart,
+            );
             self.tell(Order::SEARCH, &order)?;
         }
         let now = self.now();
@@ -257,35 +331,42 @@ impl<S: Slot> Chip<S> {
     }
 
     fn join(&mut self, network: &Network) -> Result<()> {
-        const TOGETHER: u32 = 0;
-        const IS_THERE: u32 = 1;
         self.stop_search()?;
         self.leave()?;
         if let Some(old) = self.card.kind.old {
             return self.join_old(network, old.age);
         }
-        self.go_to(network.channel, Do::Add, 1)?;
+        self.go_to(Place::narrow(network.channel), Do::Add, 1)?;
         let now = self.now();
         self.state.join(network, now);
+        match self.card.kind.is_apart {
+            true => self.join_apart(network)?,
+            false => self.join_together(network)?,
+        }
+        self.card.close_queues();
+        self.open_queue(Line::Rest)?;
+        self.stay(network)
+    }
+
+    fn join_together(&mut self, network: &Network) -> Result<()> {
+        const TOGETHER: u32 = 0;
+        const IS_THERE: u32 = 1;
         let own = orders::network(network, self.mac, Do::Add, false, false, None, false);
         self.tell(Order::NETWORK, &own)?;
         let together = orders::together(self.half(network.channel), Do::Add);
         self.ask_for(Order::TOGETHER, &together, TOGETHER)?;
         self.ask_for(
             Order::PEER,
-            &orders::peer(Some(network.mac), None),
+            &orders::peer(Some(network.mac), &Used::little(network.channel)),
             IS_THERE,
-        )?;
-        self.open_queue()?;
-        self.stay(network)
+        )
     }
 
-    fn open_queue(&mut self) -> Result<()> {
-        let [notes, sizes] = [place::FRAMES, place::SIZES].map(|one| self.card.address(one));
-        self.card.close_queue();
-        let answer = match self.card.kind.is_new {
-            true => self.ask(Order::NEW_QUEUE, &orders::open_new_queue(notes, sizes))?,
-            false => self.ask(Order::QUEUE, &orders::open_queue(notes, sizes))?,
+    fn open_queue(&mut self, line: Line) -> Result<()> {
+        let at = line.places().map(|one| self.card.address(one));
+        let answer = match self.card.kind.has_other_orders() {
+            true => self.ask(Order::NEW_QUEUE, &orders::open_new_queue(line, at))?,
+            false => self.ask(Order::QUEUE, &orders::open_queue(line, at))?,
         };
         // Which one it is, something else, and where it starts.
         let &[a, b, _, _, c, d, ..] = &answer[..] else {
@@ -297,7 +378,8 @@ impl<S: Slot> Chip<S> {
         if !QUEUES.contains(&queue) {
             return Err(Failure::Nonsense);
         }
-        self.card.open_queue(queue, u16::from_le_bytes([c, d]));
+        self.card
+            .open_queue(line, queue, u16::from_le_bytes([c, d]));
         Ok(())
     }
 
@@ -321,49 +403,82 @@ impl<S: Slot> Chip<S> {
         self.look_until(patience, |chip| chip.beat.is_some())?;
         let known = [elements, &network.elements];
         // Without priorities there is none of this either.
-        let own = self.faster();
-        let faster = known.iter().find_map(|one| own.shared(one));
-        let faster = faster.filter(|_| has_priorities && self.is_faster);
+        let used = match has_priorities && self.is_faster {
+            true => self
+                .own(network.channel.band)
+                .shared(network.channel, known),
+            false => Used::little(network.channel),
+        };
+        let faster = used.faster;
         let has_two = self.antennas > 1 && faster.is_some();
 
         const IS_THERE: u32 = 1;
         let old = self.card.kind.old;
-        let mut peer = orders::peer(None, faster);
-        if let Some(old) = old {
-            peer = old::orders::peer(old.age, peer, old::FRAMES);
-        }
         match old {
-            _ if !has_two => {}
+            _ if !has_two && used.place.width == Width::Twenty => {}
             Some(_) => self.tell_place(orders::ONLY, network.channel, Do::Change, 2)?,
-            None => self.go_to(network.channel, Do::Change, 2)?,
+            None => self.go_to(used.place, Do::Change, 1 + u32::from(has_two))?,
         }
-        self.ask_for(Order::PEER, &peer, IS_THERE)?;
-        let entered = Entered {
-            number,
-            beat: self.beat.unwrap_or_default(),
-            elements,
-        };
-        let own = orders::network(
-            network,
-            self.mac,
-            Do::Change,
-            has_priorities,
-            faster.is_some(),
-            Some(entered),
-            old.is_some(),
-        );
-        self.tell(Order::NETWORK, &own)?;
+        if self.card.kind.is_apart {
+            self.enter_apart(network, number, elements, has_priorities, &used)?;
+        } else {
+            let mut peer = orders::peer(None, &used);
+            if let Some(old) = old {
+                peer = old::orders::peer(old.age, peer, old::FRAMES);
+            }
+            self.ask_for(Order::PEER, &peer, IS_THERE)?;
+            let entered = Entered {
+                number,
+                beat: self.beat.unwrap_or_default(),
+                elements,
+            };
+            let own = orders::network(
+                network,
+                self.mac,
+                Do::Change,
+                has_priorities,
+                faster.is_some(),
+                Some(entered),
+                old.is_some(),
+            );
+            self.tell(Order::NETWORK, &own)?;
+        }
         self.tell(Order::KEPT, &orders::kept(true, has_two))?;
         self.tell(Order::GROUPS, &orders::groups(network.mac))?;
-        self.tell(Order::NETWORK_POWER, &orders::network_power(network))?;
+        self.tell(Order::NETWORK_POWER, &orders::network_power(network, false))?;
         if let Some(old) = old {
             self.tell_turns(old.age, true)?;
             self.start_speeds(network, faster)?;
         } else {
-            let speeds = orders::speeds_of(network, faster, self.antennas);
+            let speeds = orders::speeds_of(network, &used, self.antennas);
             self.tell(Order::SPEEDS, &speeds)?;
+            if faster.is_some() {
+                self.open_queue(Line::Data)?;
+            }
         }
+        self.state.stay_in(used.place);
         self.protects_orders = wifi::security::is_protected(&network.elements);
+        // If it has keys, they still have to be agreed on.
+        match network.kind == Kind::Open {
+            true => self.settle(),
+            false => Ok(()),
+        }
+    }
+
+    /// It is in the network, and there is nothing left to agree on: from now on it can sleep when there
+    /// is nothing to do. Those from before the AX200 never do.
+    fn settle(&mut self) -> Result<()> {
+        self.trust()?;
+        let Some(joined) = self.state.joined() else {
+            return Ok(());
+        };
+        if self.saves || self.card.kind.old.is_some() {
+            return Ok(());
+        }
+        let order = orders::network_power(&joined.network, true);
+        self.tell(Order::POWER, &orders::power(true))?;
+        self.tell(Order::NETWORK_POWER, &order)?;
+        self.saves = true;
         Ok(())
     }
 
@@ -378,7 +493,7 @@ impl<S: Slot> Chip<S> {
         }
         const IS_THERE: u32 = 1;
         match key.kind {
-            _ if !self.card.kind.is_new => {
+            _ if !self.card.kind.has_other_orders() => {
                 self.tell(Order::KEY, &orders::key(key, self.protects_orders))?;
             }
             KeyKind::Management => {
@@ -388,6 +503,10 @@ impl<S: Slot> Chip<S> {
                 let own = orders::new_key(key, self.protects_orders);
                 self.ask_for(Order::NEW_KEY, &own, IS_THERE)?;
             }
+        }
+        // That of everyone is the last one that is agreed on.
+        if key.kind == KeyKind::Group {
+            self.settle()?;
         }
         self.state.install(key);
         Ok(())
@@ -408,7 +527,13 @@ impl<S: Slot> Chip<S> {
         let Some(about) = air::write(&frame, &joined.network, is_protected, is_new) else {
             return Ok(());
         };
-        self.card.send(&about, &frame).map(|_| ())
+        // Those of the usual priority have their own, if the network takes them in a row.
+        let is_usual = priority(&frame) == Some(0) && frame[4] & 1 == 0;
+        let line = match is_usual && self.card.is_open(Line::Data) {
+            true => Line::Data,
+            false => Line::Rest,
+        };
+        self.card.send(line, &about, &frame).map(|_| ())
     }
 
     /// Forgets the network, from the last thing that it was told to the first one.
@@ -425,35 +550,61 @@ impl<S: Slot> Chip<S> {
             return Ok(());
         }
         let stay = core::mem::replace(&mut self.stay, Stay::No);
-        self.ask_for(Order::PEER, &orders::drain(true), IS_THERE)?;
-        self.tell(Order::EMPTY, &orders::empty())?;
-        self.ask_for(Order::PEER, &orders::drain(false), IS_THERE)?;
+        for priority in 0..8 {
+            self.end_row(priority)?;
+        }
+        if core::mem::take(&mut self.saves) {
+            let order = orders::network_power(network, false);
+            self.tell(Order::NETWORK_POWER, &order)?;
+            self.tell(Order::POWER, &orders::power(false))?;
+        }
+        let is_apart = self.card.kind.is_apart;
+        if is_apart {
+            self.tell(Order::EMPTY, &orders::empty())?;
+        } else {
+            self.ask_for(Order::PEER, &orders::drain(true), IS_THERE)?;
+            self.tell(Order::EMPTY, &orders::empty())?;
+            self.ask_for(Order::PEER, &orders::drain(false), IS_THERE)?;
+        }
         if joined.is_in {
             self.tell(Order::KEPT, &orders::kept(false, false))?;
-            let own = orders::network(network, self.mac, Do::Change, false, false, None, false);
-            self.tell(Order::NETWORK, &own)?;
+            if is_apart {
+                self.go_out_apart()?;
+            } else {
+                let own = orders::network(network, self.mac, Do::Change, false, false, None, false);
+                self.tell(Order::NETWORK, &own)?;
+            }
         }
         // If it has already finished, there is nothing to take away.
         if stay != Stay::No {
             self.tell(Order::STAY, &orders::stay(Do::Remove, 0))?;
         }
-        match self.card.kind.is_new {
-            true => self.tell(Order::NEW_QUEUE, &orders::close_new_queue())?,
-            false => self.tell(Order::QUEUE, &orders::close_queue())?,
+        for line in [Line::Data, Line::Rest] {
+            if !self.card.is_open(line) {
+                continue;
+            }
+            match self.card.kind.has_other_orders() {
+                true => self.tell(Order::NEW_QUEUE, &orders::close_new_queue(line))?,
+                false => self.tell(Order::QUEUE, &orders::close_queue(line))?,
+            }
         }
-        self.card.close_queue();
-        self.tell(Order::FORGET_PEER, &orders::forget_peer())?;
+        self.card.close_queues();
         let half = self.half(network.channel);
-        self.ask_for(
-            Order::TOGETHER,
-            &orders::together(half, Do::Remove),
-            TOGETHER,
-        )?;
-        let own = orders::network(network, self.mac, Do::Remove, false, false, None, false);
-        self.tell(Order::NETWORK, &own)?;
+        if is_apart {
+            self.forget_apart(network)?;
+        } else {
+            self.tell(Order::FORGET_PEER, &orders::forget_peer())?;
+            self.ask_for(
+                Order::TOGETHER,
+                &orders::together(half, Do::Remove),
+                TOGETHER,
+            )?;
+            let own = orders::network(network, self.mac, Do::Remove, false, false, None, false);
+            self.tell(Order::NETWORK, &own)?;
+        }
         self.tell(
             Order::PLACE,
-            &orders::place(network.channel, half, Do::Remove),
+            &orders::place(Place::narrow(network.channel), half, Do::Remove),
         )?;
         self.forget_network();
         Ok(())

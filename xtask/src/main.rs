@@ -1232,6 +1232,13 @@ fn firmware() -> Result<Vec<Installed>> {
                 destination: format!(r"{folder}\{}\LICENSE.txt", file.maker),
                 data,
             }
+        } else if file.name.ends_with(".txt") {
+            // What some have to say of what others have written in it.
+            let name = file.name.replace('/', r"\");
+            Installed {
+                destination: format!(r"{folder}\{}\{name}", file.maker),
+                data,
+            }
         } else {
             let compressed = miniz_oxide::deflate::compress_to_vec(&data, 9);
             Installed {
@@ -6315,13 +6322,20 @@ fn run_temporary(
                 let _ = fs::copy(log, file(copy));
             }
         }
-        let mut shot = Ok(());
-        if vm.is_on()? {
+        let (mut shot, mut cut) = (Ok(()), Ok(()));
+        // While it closes, VirtualBox may reject the query. Then it is only waited for.
+        if vm.is_on().unwrap_or(false) {
             shot = vm.screenshot(&png);
-            vm.power_off()?;
+            cut = vm.power_off();
         }
         clipboard::stop();
-        wait_off(&vm)?;
+        // What it refuses does not matter if it was already turning itself off.
+        if let Err(error) = wait_off(&vm) {
+            return cut.and(Err(error));
+        }
+        if cut.is_err() {
+            shot = Ok(());
+        }
         output.and(shot)
     })();
     // Deleting the machine also deletes the attached disk.
@@ -6499,6 +6513,9 @@ fn wait_output(vm: &Vm, scenario: &Scenario, radio: Option<&Radio>) -> Result {
         2 * NETWORK_TIMEOUT
     } else if scenario.network {
         NETWORK_TIMEOUT
+    } else if scenario.name == WIFI {
+        // It starts twice, and it also waits without writing to see that nothing happens.
+        2 * NETWORK_TIMEOUT
     } else if scenario.name == benchmark::NAME {
         // Here slowness is not a failure.
         5 * BOOT_TIMEOUT

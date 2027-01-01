@@ -1,5 +1,5 @@
-//! How the chip is turned on and off: a list of small steps, which are not the same for the two chips
-//! nor through the two ways.
+//! How the chip is turned on and off: a list of small steps, which are not the same for each chip nor
+//! through the two ways.
 
 use crate::chip::Chip;
 use crate::link::{Link, Way};
@@ -7,7 +7,7 @@ use crate::{Failure, Model, Result};
 
 /// For which way a step is.
 #[derive(Clone, Copy, PartialEq)]
-enum For {
+pub(crate) enum For {
     Both,
     Usb,
     Pci,
@@ -15,7 +15,7 @@ enum For {
 use For::{Both, Pci as OnPci, Usb as OnUsb};
 
 #[derive(Clone, Copy)]
-enum Do {
+pub(crate) enum Do {
     /// Changes some bits of a register of a byte.
     Set(u16, u8, u8),
     /// Waits until they have that value.
@@ -129,6 +129,116 @@ const RTL8822B_OFF: &[(For, Do)] = &[
     (Both, Set(0x90, 1 << 1, 0)),
 ];
 
+const RTL8822C_ON: &[(For, Do)] = &[
+    (Both, Set(0x2E, 1 << 2, 1 << 2)),
+    (Both, Set(0x2D, 1 << 0, 0)),
+    (Both, Set(0x7F, 1 << 7, 0)),
+    (OnUsb, Set(0x4A, 1 << 0, 0)),
+    (Both, Set(0x05, 1 << 3 | 1 << 4 | 1 << 7, 0)),
+    (OnUsb, Set(0x00, 1 << 5, 0)),
+    (Both, Set(0x05, 1 << 2 | 1 << 3 | 1 << 4, 0)),
+    (OnPci, Set(0x75, 1 << 0, 1 << 0)),
+    (Both, Wait(0x06, 1 << 1, 1 << 1)),
+    (OnPci, Set(0x75, 1 << 0, 0)),
+    (OnUsb, Set(0xFF1A, 0xFF, 0)),
+    (Both, Set(0x2E, 1 << 3, 0)),
+    (Both, Set(0x06, 1 << 0, 1 << 0)),
+    (Both, Set(0x05, 1 << 3 | 1 << 4, 0)),
+    (Both, Set(0x1018, 1 << 2, 1 << 2)),
+    (Both, Set(0x05, 1 << 0, 1 << 0)),
+    (Both, Wait(0x05, 1 << 0, 0)),
+    (OnPci, Set(0x74, 1 << 5, 1 << 5)),
+    (OnPci, Set(0x71, 1 << 4, 0)),
+    (OnPci, Set(0x62, 0b111 << 5, 0b111 << 5)),
+    (OnPci, Set(0x61, 0b111 << 5, 0)),
+    (Both, Set(0x1F, 0b11 << 6, 1 << 7)),
+    (Both, Set(0xEF, 0b11 << 6, 1 << 7)),
+    (Both, Set(0x1045, 1 << 4, 1 << 4)),
+    (Both, Set(0x10, 1 << 2, 1 << 2)),
+    (Both, Set(0x1064, 1 << 1, 1 << 1)),
+];
+
+const RTL8822C_OFF: &[(For, Do)] = &[
+    (Both, Set(0x93, 1 << 3, 0)),
+    (Both, Set(0x1F, 0xFF, 0)),
+    (Both, Set(0xEF, 0xFF, 0)),
+    (Both, Set(0x1045, 1 << 4, 0)),
+    (OnUsb, Set(0xFF1A, 0xFF, 0x30)),
+    (Both, Set(0x49, 1 << 1, 0)),
+    (Both, Set(0x06, 1 << 0, 1 << 0)),
+    (Both, Set(0x02, 1 << 1, 0)),
+    (Both, Set(0x05, 1 << 1, 1 << 1)),
+    (Both, Wait(0x05, 1 << 1, 0)),
+    (OnUsb, Set(0x00, 1 << 5, 1 << 5)),
+    (OnUsb, Set(0x07, 0xFF, 0)),
+    (Both, Set(0x67, 1 << 5, 0)),
+    (OnUsb, Set(0x4A, 1 << 0, 0)),
+    (Both, Set(0x81, 1 << 6 | 1 << 7, 0)),
+    (Both, Set(0x90, 1 << 1, 0)),
+    (OnPci, Set(0x92, 0xFF, 0x20)),
+    (OnPci, Set(0x93, 0xFF, 0x04)),
+    (OnUsb, Set(0x05, 1 << 3 | 1 << 4, 1 << 3)),
+    (OnPci, Set(0x05, 1 << 2, 1 << 2)),
+];
+
+const RTL8814A_ON: &[(For, Do)] = &[
+    (OnUsb, Set(0x10C2, 1 << 1, 1 << 1)),
+    (Both, Set(0x12, 1 << 6, 1 << 6)),
+    (Both, Set(0x15, 1 << 5, 0)),
+    (Both, Set(0x15, 1 << 6, 0)),
+    (Both, Set(0x23, 1 << 4, 0)),
+    (Both, Set(0x46, 0xFF, 0)),
+    (Both, Set(0x62, 0xFF, 0)),
+    (OnPci, Set(0x05, 1 << 2, 0)),
+    (Both, Set(0x05, 1 << 3, 0)),
+    (OnPci, Set(0x301, 0xFF, 0)),
+    (OnPci, Set(0x71, 1 << 2, 0)),
+    (Both, Set(0x05, 1 << 2, 0)),
+    (Both, Wait(0x06, 1 << 1, 1 << 1)),
+    (Both, Set(0x05, 1 << 3, 0)),
+    (Both, Set(0xF0, 1 << 7, 0)),
+    (Both, Set(0x81, 0b11 << 4, 1 << 5)),
+    (Both, Set(0x05, 1 << 0, 1 << 0)),
+    (Both, Wait(0x05, 1 << 0, 0)),
+];
+
+const RTL8814A_OFF: &[(For, Do)] = &[
+    (Both, Set(0xC00, 0xFF, 4)),
+    (Both, Set(0xE00, 0xFF, 4)),
+    (Both, Set(0x1002, 1 << 0, 0)),
+    (Both, Rest),
+    (OnPci, Set(0x1002, 1 << 1, 0)),
+    (Both, Set(0x1F, 0xFF, 0)),
+    (Both, Set(0x07, 0xFF, 0x28)),
+    (OnUsb, Set(0x08, 1 << 1, 0)),
+    (OnUsb, Set(0x66, 1 << 7, 0)),
+    (OnUsb, Set(0x41, 1 << 4, 0)),
+    (OnUsb, Set(0x42, 1 << 1, 0)),
+    (OnUsb, Set(0x4E, 1 << 5, 1 << 5)),
+    (OnUsb, Set(0x41, 1 << 0, 0)),
+    (Both, Set(0x05, 1 << 1, 1 << 1)),
+    (Both, Wait(0x05, 1 << 1, 0)),
+    (Both, Set(0x03, 1 << 2, 0)),
+    (Both, Set(0x80, 0xFF, 1)),
+    (Both, Set(0x81, 0xFF, 0x30)),
+    (Both, Set(0x45, 0xFF, 0)),
+    (Both, Set(0x46, 0xFF, 0xFF)),
+    (Both, Set(0x47, 0xFF, 0)),
+    (Both, Set(0x15, 1 << 6, 1 << 6)),
+    (Both, Set(0x15, 1 << 5, 1 << 5)),
+    (Both, Set(0x12, 1 << 6, 0)),
+    (Both, Set(0x23, 1 << 4, 1 << 4)),
+    (Both, Set(0x08, 1 << 1, 0)),
+    (Both, Set(0x07, 0xFF, 0x20)),
+    (Both, Set(0x1F, 1 << 1, 0)),
+    (Both, Set(0x20, 1 << 1, 0)),
+    (Both, Set(0x21, 1 << 1, 0)),
+    (Both, Set(0x76, 1 << 1, 0)),
+    (Both, Set(0x91, 0xA0, 0xA0)),
+    (Both, Set(0x70, 1 << 3, 1 << 3)),
+    (Both, Set(0x05, 1 << 3, 1 << 3)),
+];
+
 mod register {
     pub const FUNCTIONS: u16 = 0x02;
     pub const POWER: u16 = 0x04;
@@ -147,7 +257,7 @@ mod register {
 }
 
 impl<L: Link> Chip<L> {
-    fn follow(&mut self, steps: &[(For, Do)]) -> Result<(), L::Error> {
+    pub(crate) fn follow(&mut self, steps: &[(For, Do)]) -> Result<(), L::Error> {
         let own = match L::WAY {
             Way::Usb => OnUsb,
             Way::Pci => OnPci,
@@ -165,8 +275,14 @@ impl<L: Link> Chip<L> {
                         Err(Failure::Silent) if L::WAY == Way::Pci => {
                             // This wakes it up.
                             const WAKES: u8 = 1 << 3;
+                            if self.model == Model::Rtl8723d {
+                                self.link.change_byte(register::POWER, WAKES, 0)?;
+                            }
                             self.link.change_byte(register::POWER, 0, WAKES)?;
                             self.link.change_byte(register::POWER, WAKES, 0)?;
+                            if self.model == Model::Rtl8723d {
+                                self.link.change_byte(register::POWER, 0, WAKES)?;
+                            }
                             self.link.until_byte(register, mask, value, PATIENCE)?;
                         }
                         result => result?,
@@ -211,8 +327,9 @@ impl<L: Link> Chip<L> {
         if self.link.read_byte(register::WORKS)? == NOTHING {
             return Ok(false);
         }
-        let is_usb = L::WAY == Way::Usb;
-        Ok(!is_usb || self.link.read_byte(register::HAS_POWER)? & 1 == 0)
+        // The one with four radios does not say it there.
+        let says_more = L::WAY == Way::Usb && !self.model.has_four();
+        Ok(!says_more || self.link.read_byte(register::HAS_POWER)? & 1 == 0)
     }
 
     pub(crate) fn turn_on(&mut self) -> Result<(), L::Error> {
@@ -235,18 +352,17 @@ impl<L: Link> Chip<L> {
                 }
                 self.follow(RTL8822B_ON_END)?;
             }
+            Model::Rtl8814a => self.follow(RTL8814A_ON)?,
+            _ => self.follow(RTL8822C_ON)?,
         }
-        if L::WAY == Way::Usb {
+        if L::WAY == Way::Usb && !self.model.has_four() {
             self.link.change_byte(register::HAS_POWER, 1, 0)?;
         }
 
         const PLATFORM: u32 = 1 << 16 | 1 << 8;
         const FROM_ITS_FLASH: u32 = 1 << 20;
         const HAS_FLASH: u32 = 1 << 19;
-        let functions = match self.model {
-            Model::Rtl8821c => 0xD8,
-            Model::Rtl8822b => 0xDC,
-        };
+        let functions = self.model.traits().functions;
         self.link.change(register::MEMORY, 0, PLATFORM)?;
         self.link
             .change_byte(register::FUNCTIONS + 1, 0, functions)?;
@@ -264,10 +380,18 @@ impl<L: Link> Chip<L> {
         match self.model {
             Model::Rtl8821c => RTL8821C_OFF,
             Model::Rtl8822b => RTL8822B_OFF,
+            Model::Rtl8814a => RTL8814A_OFF,
+            _ => RTL8822C_OFF,
         }
     }
 
     pub(crate) fn turn_off(&mut self) -> Result<(), L::Error> {
+        if self.model.is_older() {
+            return self.turn_off_older();
+        }
+        if self.model == Model::Rtl8723d {
+            return self.turn_off_after_asking();
+        }
         match self.has_power()? {
             true => self.follow(self.off()),
             false => Ok(()),

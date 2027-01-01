@@ -5,6 +5,10 @@
 #![allow(dead_code)]
 
 pub mod board;
+pub mod four;
+pub mod newest;
+pub mod older;
+pub mod single;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -14,6 +18,8 @@ use wifi_realtek::usb::{Bus, Usb};
 use wifi_realtek::{Chip, Clock, Link, Model};
 
 pub const OWN: Mac = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55];
+/// By chance. Its first bit would say that it is for many.
+pub const SPARE: Mac = [0x41, 1, 2, 3, 4, 5];
 
 pub const PROGRAM: u16 = 0x80;
 const POWER: u16 = 0x05;
@@ -38,7 +44,7 @@ pub type Sent = (usize, [u32; 12], Vec<u8>);
 pub struct Fake {
     pub model: Model,
     pub registers: HashMap<u16, u8>,
-    pub radios: [HashMap<u8, u32>; 2],
+    pub radios: [HashMap<u8, u32>; 4],
     pub now: u64,
     pub outputs: usize,
     pub packet: usize,
@@ -66,6 +72,15 @@ pub struct Fake {
     pub sent: Vec<Sent>,
     /// Every channel where it has been.
     pub channels: Vec<u8>,
+    /// What Bluetooth leaves written for wifi, which does not read what it writes itself.
+    pub bluetooth: u16,
+    /// What its program says that it can do, if it is not everything that its model can.
+    pub abilities: [u8; 2],
+    /// What only the RTL8822C has.
+    pub newest: newest::Newest,
+    pub older: older::Older,
+    pub single: single::Single,
+    pub four: four::Four,
 }
 
 pub fn word(data: &[u8], at: usize) -> u32 {
@@ -73,7 +88,7 @@ pub fn word(data: &[u8], at: usize) -> u32 {
 }
 
 /// What is written inside, as it is understood, turned into how it is written.
-fn write_fuse(whole: &[u8]) -> Vec<u8> {
+pub fn write_fuse(whole: &[u8]) -> Vec<u8> {
     let mut written = Vec::new();
     for (block, data) in whole.chunks(8).enumerate() {
         let is_missing = |pair: usize| data[pair * 2..pair * 2 + 2] == [0xFF; 2];
@@ -98,7 +113,9 @@ fn write_fuse(whole: &[u8]) -> Vec<u8> {
 
 /// What a chip of that model has written.
 pub fn whole_fuse(model: Model) -> Vec<u8> {
-    let mut whole = vec![0xFF; if model == Model::Rtl8821c { 512 } else { 768 }];
+    let has_little = !matches!(model, Model::Rtl8822b | Model::Rtl8822c);
+    let has_one = matches!(model, Model::Rtl8821c | Model::Rtl8821a | Model::Rtl8723d);
+    let mut whole = vec![0xFF; if has_little { 512 } else { 768 }];
     for radio in 0..4 {
         let own = &mut whole[0x10 + radio * 42..][..42];
         own[..6].fill(0x28);
@@ -109,10 +126,30 @@ pub fn whole_fuse(model: Model) -> Vec<u8> {
     }
     (whole[0xB9], whole[0xBA]) = (0x20, 0x1A);
     (whole[0xC1], whole[0xC3], whole[0xC6], whole[0xC7]) = (0x20, 0, 0, 0);
-    whole[0xCA] = if model == Model::Rtl8821c { 0 } else { 3 };
+    whole[0xCA] = match model {
+        _ if has_one => 0,
+        Model::Rtl8814a => 1,
+        _ => 3,
+    };
     whole[0xCB..0xCD].copy_from_slice(b"ES");
-    whole[0xD0..0xD6].copy_from_slice(&OWN);
-    whole[0x107..0x10D].copy_from_slice(&OWN);
+    let places = match model {
+        Model::Rtl8822c => [0x120, 0x157],
+        Model::Rtl8812a => [0xD7; 2],
+        Model::Rtl8821a => [0x107; 2],
+        Model::Rtl8814a => [0xD0, 0xD8],
+        _ => [0xD0, 0x107],
+    };
+    for at in places {
+        whole[at..at + 6].copy_from_slice(&OWN);
+    }
+    if model == Model::Rtl8822c {
+        whole[0xC8] = 0;
+        whole[0xD0..0xD2].fill(0x1A);
+    }
+    if model == Model::Rtl8814a {
+        // It does not ask for USB 3.
+        whole[0x0E] = 0;
+    }
     whole
 }
 
@@ -129,7 +166,7 @@ impl Fake {
             out: VecDeque::new(),
             is_on: false,
             times_on: 0,
-            fuse: write_fuse(&whole_fuse(model)),
+            fuse: Vec::new(),
             stored: Vec::new(),
             parts: Vec::new(),
             is_wrong: 0,
@@ -141,16 +178,32 @@ impl Fake {
             keys: HashMap::new(),
             sent: Vec::new(),
             channels: Vec::new(),
+            bluetooth: 0,
+            abilities: [0; 2],
+            newest: newest::Newest::default(),
+            older: older::Older::default(),
+            single: single::Single::default(),
+            four: four::Four::default(),
         };
+        fake.write_inside(&whole_fuse(model));
+        fake.abilities[0] = if fake.has_one_radio() { 1 } else { 2 } << 5;
         // The fourth cut, and two radios if it can have them.
-        let two = if model == Model::Rtl8822b { 1 << 27 } else { 0 };
-        fake.set(0xF0, 3 << 12 | two | 1);
+        let two = if fake.has_one_radio() { 0 } else { 1 << 27 };
+        let cut = if model == Model::Rtl8812a { 1 } else { 3 };
+        fake.set(0xF0, cut << 12 | two | 1);
+        if model == Model::Rtl8821a {
+            // It has Bluetooth.
+            fake.set(0x68, 1 << 18);
+        }
         fake.go_off();
         fake
     }
 
     pub fn write_inside(&mut self, whole: &[u8]) {
         self.fuse = write_fuse(whole);
+        if self.model == Model::Rtl8822c {
+            newest::write_trims(&mut self.fuse);
+        }
     }
 
     /// Everything that needs power is forgotten.
@@ -173,10 +226,23 @@ impl Fake {
         self.is_on = true;
         self.times_on += 1;
         self.registers.insert(0x100, 0);
-        self.registers.insert(SHARED + 3, 1 << 5);
+        if self.has_four() {
+            self.wake_four();
+        } else {
+            self.registers.insert(self.shared_at() + 3, 1 << 5);
+        }
         // The gain that it has at the start.
-        for register in [0xC50, 0xE50] {
+        for register in [0xC50, 0xE50, 0x1D70, 0x1D71] {
             self.registers.insert(register, 0x20);
+        }
+        if self.model == Model::Rtl8822c {
+            self.wake_newest();
+        }
+        if self.is_older() {
+            self.wake_older();
+        }
+        if self.is_single() {
+            self.wake_single();
         }
     }
 
@@ -205,8 +271,16 @@ impl Fake {
         }
     }
 
+    /// Where the registers that it shares with Bluetooth are asked for.
+    fn shared_at(&self) -> u16 {
+        if self.is_single() { 0x7C0 } else { SHARED }
+    }
+
     pub fn is_working(&self) -> bool {
-        self.half(PROGRAM) == 0xC078
+        match self.is_small() {
+            true => self.byte(PROGRAM) == 0xC6,
+            false => self.half(PROGRAM) == 0xC078,
+        }
     }
 
     pub fn read(&mut self, register: u16, target: &mut [u8]) {
@@ -216,7 +290,32 @@ impl Fake {
         for (at, byte) in (register..).zip(target.iter_mut()) {
             *byte = self.byte(at);
         }
-        if let 0x2800..=0x2FFF = register {
+        assert!(
+            !self.is_older() || register != 0xAA,
+            "it leaves nothing written"
+        );
+        if self.has_four() {
+            self.read_four(register, target);
+        }
+        if self.is_small() {
+            self.read_older(register, target);
+        }
+        if self.is_single() {
+            self.read_single(register, target);
+        }
+        if register == 0xAA {
+            target.copy_from_slice(&self.bluetooth.to_le_bytes());
+        }
+        if self.model == Model::Rtl8822c {
+            self.read_newest(register, target);
+        } else if self.has_four()
+            && let 0x3800..=0x3FFF | 0x2800..=0x2FFF = register
+        {
+            assert_eq!(target.len(), 4);
+            let radio = four::READ.iter().position(|at| at >> 10 == register >> 10);
+            let value = self.radios[radio.unwrap()].get(&((register >> 2) as u8));
+            target.copy_from_slice(&value.copied().unwrap_or(0).to_le_bytes());
+        } else if let 0x2800..=0x2FFF = register {
             assert_eq!(target.len(), 4);
             let (radio, at) = (usize::from(register >> 10 & 1), (register >> 2) as u8);
             assert_eq!(register >> 2 & 0x100, 0);
@@ -232,8 +331,23 @@ impl Fake {
             self.is_on || Self::is_always(register),
             "{register:#x} has no power"
         );
+        if self.is_older() && self.write_older(register, value) {
+            return;
+        }
+        if self.is_single() && self.write_single(register, value) {
+            return;
+        }
         for (at, byte) in (register..).zip(value) {
             self.registers.insert(at, *byte);
+        }
+        if self.has_four() {
+            self.write_four(register, value);
+        }
+        if self.is_small() {
+            self.change_older(register);
+        }
+        if self.is_single() {
+            self.change_single(register);
         }
         let last = register + value.len() as u16;
         let touches = |one: u16| (register..last).contains(&one);
@@ -247,7 +361,7 @@ impl Fake {
             self.registers
                 .insert(FUSE + 3, self.byte(FUSE + 3) | 1 << 7);
         }
-        if touches(PROGRAM + 1) || touches(0x03) {
+        if !self.is_small() && (touches(PROGRAM + 1) || touches(0x03)) {
             self.start_program();
         }
         if touches(STORED + 1) && self.byte(STORED + 1) & 1 << 7 != 0 {
@@ -255,7 +369,7 @@ impl Fake {
             self.registers
                 .insert(STORED + 1, self.byte(STORED + 1) & 0x7F);
         }
-        if touches(COPY + 3) && self.byte(COPY + 3) & 1 << 7 != 0 {
+        if !self.is_small() && touches(COPY + 3) && self.byte(COPY + 3) & 1 << 7 != 0 {
             self.copy();
         }
         if (BOXES..BOXES + 16).contains(&register) {
@@ -264,22 +378,37 @@ impl Fake {
         }
         if touches(KEY + 3) && self.byte(KEY + 3) & 1 << 7 != 0 {
             let order = self.register(KEY);
+            if self.is_older() && order == 0b11 << 30 {
+                self.keys.clear();
+                return;
+            }
             assert_eq!(order & !0xFF, 1 << 31 | 1 << 16);
             let value = self.register(KEY + 4);
             let entry = self.keys.entry((order >> 3) as u8 & 0x1F).or_default();
             entry[(order & 7) as usize] = value;
         }
-        if touches(SHARED + 3) {
-            self.share(self.register(SHARED));
+        if !self.has_four() && touches(self.shared_at() + 3) {
+            self.share(self.register(self.shared_at()));
         }
         if touches(0x208) {
             self.registers.insert(0x208, self.byte(0x208) & !1);
         }
-        for (radio, own) in [0xC90, 0xE90].into_iter().enumerate() {
+        let radios: &[u16] = match self.model {
+            Model::Rtl8822c => &[0x1808, 0x4108],
+            Model::Rtl8723d => &[0x840, 0x844],
+            Model::Rtl8814a => &four::WRITTEN,
+            _ => &[0xC90, 0xE90],
+        };
+        if self.model == Model::Rtl8822c {
+            self.write_newest(register, value);
+        }
+        for (radio, &own) in radios.iter().enumerate() {
             if register == own {
                 assert_eq!(value.len(), 4);
                 let value = word(value, 0);
                 assert_eq!(value >> 28, 0);
+                // The newest one is only given the first one this way.
+                assert!(self.model != Model::Rtl8822c || value >> 20 == 0);
                 self.change_radio(radio, (value >> 20) as u8, value & 0xF_FFFF);
             }
         }
@@ -287,6 +416,9 @@ impl Fake {
 
     fn change_radio(&mut self, radio: usize, at: u8, value: u32) {
         const CHANNEL: u8 = 0x18;
+        // It has already adjusted its crystal.
+        let is_done = self.is_small() && at == CHANNEL;
+        let value = if is_done { value & !(1 << 15) } else { value };
         self.radios[radio].insert(at, value);
         if radio == 0 && at == CHANNEL && self.channels.last() != Some(&(value as u8)) {
             self.channels.push(value as u8);
@@ -308,18 +440,28 @@ impl Fake {
     }
 
     fn share(&mut self, order: u32) {
+        let at = self.shared_at();
         let register = order as u16;
         match order >> 16 {
             0x800F => {
                 let value = self.shared.get(&register).copied().unwrap_or(0);
-                self.set(SHARED + 8, value);
+                self.set(at + 8, value);
             }
-            0xC00F => {
-                self.shared.insert(register, self.register(SHARED + 4));
+            // Only some of its bytes.
+            how @ 0xC000..=0xC00F => {
+                let own = self.shared.entry(register).or_default();
+                let mut all = own.to_le_bytes();
+                for (which, one) in all.iter_mut().enumerate() {
+                    if how & 1 << which != 0 {
+                        let from = at + 4 + which as u16;
+                        *one = self.registers.get(&from).copied().unwrap_or(0);
+                    }
+                }
+                *own = u32::from_le_bytes(all);
             }
             other => panic!("{other:#x}"),
         }
-        self.registers.insert(SHARED + 3, 1 << 5);
+        self.registers.insert(at + 3, 1 << 5);
     }
 
     /// A piece of its program, from the memory of what is sent to its place.
@@ -327,7 +469,7 @@ impl Fake {
         const FOLLOWS: u32 = 1 << 24;
         let order = self.register(COPY);
         let (from, to) = (self.register(COPY - 8), self.register(COPY - 4));
-        assert_eq!(from, SENT + BEFORE as u32);
+        assert_eq!(from, SENT + self.before() as u32);
         assert_eq!(self.byte(0x03) & 1 << 2, 0, "it is still thinking");
         assert_eq!(self.byte(PROGRAM) & 1, 1);
         let size = (order & 0x3_FFFF) as usize;
@@ -356,11 +498,15 @@ impl Fake {
         assert_eq!(state & 0x79, 0x78, "it has not arrived well");
         assert!(self.is_on && self.parts.len() >= 2);
         self.registers.insert(PROGRAM + 1, 0xC0);
+        self.say_abilities();
+    }
+
+    fn say_abilities(&mut self) {
         // What it can do, if it has been asked: which antennas it has goes in the sixth.
-        if self.byte(NEWS) == 0xFD {
-            let antennas = if self.model == Model::Rtl8821c { 1 } else { 2 };
+        if self.byte(NEWS) == 0xFD && !self.has_four() {
             self.registers.insert(NEWS, 0x19);
-            self.registers.insert(NEWS + 8, antennas << 5);
+            self.registers.insert(NEWS + 8, self.abilities[0]);
+            self.registers.insert(NEWS + 9, self.abilities[1]);
         }
     }
 
@@ -371,21 +517,92 @@ impl Fake {
         let first = self.register(BOXES + which * 4).to_le_bytes();
         let rest = self.register(0x1F0 + which * 4).to_le_bytes();
         self.orders.push([first, rest].concat());
+        if first[0] == 0x6D {
+            // The one of measuring is noted.
+            self.registers.insert(0x49C, self.byte(0x49C) | 1);
+        }
         if self.is_fallen {
             self.registers.insert(0x1CC, 0xF);
+        }
+    }
+
+    /// How wide its channel is, as the descriptors say it, if everything in it agrees; and the piece of
+    /// it where its network is.
+    pub fn width(&self) -> (u32, u8) {
+        let place = self.radios[0].get(&0x18).copied().unwrap_or(0);
+        let place = if self.model == Model::Rtl8822c {
+            place >> 12
+        } else {
+            place >> 10
+        };
+        if self.has_four() {
+            // Of the channel, all of them have been told the same.
+            let own = |one: &HashMap<u8, u32>| one.get(&0x18).map(|place| place & 0x7_0FFF);
+            let first = own(&self.radios[0]);
+            assert!(self.radios.iter().all(|one| own(one) == first));
+        }
+        let width = match (self.is_older() || self.has_four(), place & 0b11) {
+            (true, 1) => 1,
+            (true, 0) => 2,
+            (_, how) => 3 - how,
+        };
+        assert!(width < 3, "it is not in any channel");
+        assert_eq!(self.register(0x668) >> 7 & 0b11, width);
+        let whole = self.byte(0x483);
+        let half = match (width, whole & 0xF) {
+            (2, 1 | 3) => 9,
+            (2, 2 | 4) => 10,
+            (1, 1 | 2) | (0, 0) => 0,
+            other => panic!("there is no such piece: {other:?}"),
+        };
+        assert_eq!(whole >> 4, half);
+        let piece = u32::from(whole & 0xF);
+        if self.model == Model::Rtl8822c {
+            let filter = self.register(0x9B0);
+            assert_eq!(filter & 0xF, [0, 5, 0xA][width as usize]);
+            assert_eq!(filter >> 8 & 0xFF, piece << 4 | piece);
+        } else if self.is_single() {
+            assert_eq!(
+                (width, self.byte(0x800) & 1, self.byte(0x900) & 1),
+                (0, 0, 0)
+            );
+        } else {
+            let base = self.register(0x8AC);
+            assert_eq!(base & 0b11, width);
+            if width > 0 {
+                assert_eq!(base >> 2 & 0xF, piece);
+            }
+        }
+        (width, whole & 0xF)
+    }
+
+    /// How much goes before each thing that is sent.
+    pub fn before(&self) -> usize {
+        if self.is_small() || self.has_four() {
+            40
+        } else {
+            BEFORE
         }
     }
 
     /// Something that arrives to be sent, or to stay in it.
     pub fn take(&mut self, output: usize, whole: &[u8]) {
         assert!(self.is_on);
-        let (before, data) = whole.split_at(BEFORE);
-        let words: [u32; 12] = core::array::from_fn(|at| word(before, at * 4));
+        let size = self.before();
+        let (before, data) = whole.split_at(size);
+        let words: [u32; 12] = core::array::from_fn(|at| {
+            before.get(at * 4..).map_or(0, |one| match one {
+                [] => 0,
+                one => word(one, 0),
+            })
+        });
         let queue = words[1] >> 8 & 0x1F;
         match queue {
+            16 | 19 if self.is_small() => panic!("it does not know them"),
             16 => {
                 assert_eq!(self.byte(0x101) & 1, 1);
                 assert!(!self.is_working());
+                assert_eq!(words[0] >> 16 & 0xFF, size as u32);
                 self.stored = data.to_vec();
                 self.registers
                     .insert(STORED + 1, self.byte(STORED + 1) | 1 << 7);
@@ -394,18 +611,19 @@ impl Fake {
                 assert!(self.is_working());
                 assert_eq!((words[0], data.len()), (32, 32));
                 assert_eq!(data[..2], [1, 0xFF]);
-                let number = u16::from_le_bytes([data[6], data[7]]);
                 self.long_orders.push(data.to_vec());
-                let _ = number;
                 const CALIBRATES: u8 = 0x0E;
                 if data[2] == CALIBRATES {
+                    self.registers.insert(0x2D9C, 0xAA);
                     self.radios[0].insert(0x08, 0xABCDE);
                 }
             }
             0 | 1 | 4 | 6 | 18 => {
                 assert!(self.is_working());
                 assert_eq!(words[0] & 0xFFFF, data.len() as u32);
-                assert_eq!(words[0] >> 16 & 0xFF, BEFORE as u32);
+                assert_eq!(words[0] >> 16 & 0xFF, size as u32);
+                let (width, _) = self.width();
+                assert!(words[5] >> 5 & 0b11 <= width, "wider than its channel");
                 self.sent.push((output, words, data.to_vec()));
             }
             other => panic!("nobody uses {other}"),
@@ -414,7 +632,11 @@ impl Fake {
 
     /// Something from the air: what goes in its first word, how it has been heard, and the frame.
     pub fn hear(&mut self, about: u32, heard: &[u8], frame: &[u8]) {
-        let packet = arrived(about, heard, frame);
+        let mut packet = arrived(about, heard, frame);
+        if self.is_older() || self.has_four() {
+            // At 6, that says it as the others do.
+            packet[12] = 4;
+        }
         self.out.push_back(packet);
     }
 
@@ -431,8 +653,16 @@ impl Fake {
     pub fn heard(&self, signal: i8) -> Vec<u8> {
         let mut heard = vec![0; 32];
         let strength = (i16::from(signal) + 110) as u8;
+        if self.has_four() {
+            // One of them hears it better, and another one worse.
+            heard[..2].fill(strength);
+            heard[23..25].copy_from_slice(&[strength - 9, strength + 5]);
+            return heard;
+        }
         // The second radio hears it worse.
-        heard[..3].copy_from_slice(&[1, strength, strength - 9]);
+        let place = usize::from(!self.is_older());
+        heard[0] = 1;
+        heard[place..place + 2].copy_from_slice(&[strength, strength - 9]);
         heard
     }
 }
@@ -466,8 +696,12 @@ impl Bus for Wire {
         let [kind, order, low, high, c, d, size, e] = request;
         assert_eq!((order, c, d, e), (5, 0, 0, 0));
         assert_eq!(usize::from(size), data.len());
-        assert!([1, 2, 4].contains(&size));
         let register = u16::from_le_bytes([low, high]);
+        if kind == 0x40 && fake.is_small() && (older::PAGE..older::PAGE * 2).contains(&register) {
+            fake.write_page(register, data);
+            return Ok(data.len());
+        }
+        assert!([1, 2, 4].contains(&size));
         if register >= 0xFF00 {
             // Those of USB can only be used byte by byte.
             assert_eq!(size, 1);
@@ -499,7 +733,8 @@ impl Bus for Wire {
         // Without its sum it is not believed.
         let halves = data[..32].chunks(2);
         let sum = halves.fold(0, |all, two| all ^ u16::from_le_bytes([two[0], two[1]]));
-        assert_eq!(sum, 0, "its sum is wrong");
+        let right = if fake.is_single() { 0xFFFF } else { 0 };
+        assert_eq!(sum, right, "its sum is wrong");
         fake.take(output, data);
         Ok(())
     }
@@ -559,12 +794,32 @@ pub fn file() -> (Vec<u8>, Vec<(u32, Vec<u8>)>) {
     (file, all.into())
 }
 
+pub fn file_of(model: Model) -> (Vec<u8>, Vec<(u32, Vec<u8>)>) {
+    match model {
+        Model::Rtl8812a | Model::Rtl8821a | Model::Rtl8723d => older::file(model),
+        _ => file(),
+    }
+}
+
 /// The same chip through each of the two ways.
 pub trait Reach: Link<Error: std::fmt::Debug + PartialEq> + Sized {
+    /// Those that there are of that way.
+    const MODELS: &[Model];
+
     fn new(fake: Rc<RefCell<Fake>>) -> Self;
 }
 
 impl Reach for Usb<Wire> {
+    const MODELS: &[Model] = &[
+        Model::Rtl8821c,
+        Model::Rtl8822b,
+        Model::Rtl8822c,
+        Model::Rtl8812a,
+        Model::Rtl8821a,
+        Model::Rtl8723d,
+        Model::Rtl8814a,
+    ];
+
     fn new(fake: Rc<RefCell<Fake>>) -> Self {
         Usb::new(Wire(fake))
     }
@@ -572,11 +827,11 @@ impl Reach for Usb<Wire> {
 
 pub fn off<L: Reach>(model: Model) -> (Chip<L>, Rc<RefCell<Fake>>) {
     let fake = Rc::new(RefCell::new(Fake::new(model)));
-    (Chip::new(L::new(fake.clone()), model), fake)
+    (Chip::new(L::new(fake.clone()), model, SPARE), fake)
 }
 
 pub fn started<L: Reach>(model: Model) -> (Chip<L>, Rc<RefCell<Fake>>) {
     let (mut chip, fake) = off(model);
-    chip.start(&file().0).unwrap();
+    chip.start(&file_of(model).0).unwrap();
     (chip, fake)
 }

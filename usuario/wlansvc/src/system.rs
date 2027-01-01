@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 use std::{env, fs, ptr, slice};
 use wifi::profile::{Profile, Secret};
-use wifi::security::{Kind, Method};
+use wifi::security::{Kind, Method, Skills};
 use wifi::service;
 use wifi::station::{self, Network, Reason, Way};
 use wifi::{Band, Channel, Mac};
@@ -232,6 +232,15 @@ impl Card for Radio {
 
     fn mac(&self) -> Mac {
         self.information().mac
+    }
+
+    fn skills(&self) -> Skills {
+        let information = self.information();
+        Skills {
+            has_proof: information.lacks_proof != 1,
+            doubts_proof: information.lacks_proof == 2,
+            protects: information.lacks_protection == 0,
+        }
     }
 
     fn networks(&self) -> Vec<Network> {

@@ -1,0 +1,27 @@
+The code of `src` is adapted from the `rt2x00` driver of Linux, `drivers/net/wireless/ralink/rt2x00`:
+`rt2800lib.c`, `rt2800usb.c`, `rt2800pci.c`, `rt2800mmio.c`, `rt73usb.c`, `rt61pci.c`, `rt2500usb.c`,
+`rt2500pci.c`, `rt2400pci.c`, `rt2x00dev.c`, `rt2x00queue.c`, `rt2x00config.c`, `rt2x00link.c`,
+`rt2x00usb.c`, `rt2x00mmio.c` and their headers
+(https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git, commit f69035c81d74). They say
+`GPL-2.0-or-later`, and here they are used under version 3 or any later one, whose text is in the file
+`LICENSE` of this project.
+
+Copyright (C) 2004 - 2010 Ivo van Doorn <IvDoorn@gmail.com>
+Copyright (C) 2004 - 2009 Gertjan van Wingerde <gwingerde@gmail.com>
+Copyright (C) 2009 Alban Browaeys <prahal@yahoo.com>
+Copyright (C) 2009 Axel Kollhofer <rain_maker@root-forum.org>
+Copyright (C) 2009 Bartlomiej Zolnierkiewicz <bzolnier@gmail.com>
+Copyright (C) 2009 Felix Fietkau <nbd@openwrt.org>
+Copyright (C) 2009 Luis Correia <luis.f.correia@gmail.com>
+Copyright (C) 2009 Mark Asselstine <asselsm@gmail.com>
+Copyright (C) 2009 Mattias Nissler <mattias.nissler@gmx.de>
+Copyright (C) 2009 Xose Vazquez Perez <xose.vazquez@gmail.com>
+Copyright (C) 2010 Willow Garage <http://www.willowgarage.com>
+
+This program is free software; you can redistribute it and/or modify it under the terms of the GNU
+General Public License as published by the Free Software Foundation; either version 2 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even
+the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public
+License for more details.

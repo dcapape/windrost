@@ -1,0 +1,25 @@
+The code of `src` is adapted from the `brcmfmac` driver of Linux,
+`drivers/net/wireless/broadcom/brcm80211/brcmfmac`: `bcdc.c`, `cfg80211.c`, `cfg80211.h`, `chip.c`, `chip.h`,
+`common.c`, `commonring.c`, `dmi.c`, `feature.c`, `firmware.c`, `flowring.c`, `fweh.c`, `fweh.h`, `fwil.c`,
+`fwil.h`, `fwil_types.h`, `msgbuf.c`, `msgbuf.h`, `pcie.c`, `scan_param.c`, `usb.c` and `usb.h`; and from
+`../include` (`brcm_hw_ids.h`, `brcmu_d11.h`, `brcmu_wifi.h`, `chipcommon.h`) and `../brcmutil/d11.c`
+(https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git), under this license:
+
+ISC License
+
+Copyright (c) 2010-2016, 2019, 2022 Broadcom Corporation
+Copyright (c) 2023 Daniel Berlin
+Copyright 2018 Hans de Goede <hdegoede@redhat.com>
+Copyright The Asahi Linux Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
