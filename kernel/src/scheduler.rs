@@ -870,9 +870,6 @@ pub fn switch(frame: *mut TrapFrame) -> *mut TrapFrame {
         drop(scheduler);
         // SAFETY: it is the frame that the interrupt has just saved.
         let trap = unsafe { &*frame };
-        if !matches!(state, State::Running) {
-            cpu::levels::describe();
-        }
         assert!(
             matches!(state, State::Running),
             "un controlador espera con el IRQL en {} (IRQL_NOT_LESS_OR_EQUAL): vector {:#x}, \
@@ -1426,7 +1423,6 @@ pub fn describe() {
         println!("");
     }
     println!("Tic {}", ticks());
-    cpu::levels::describe();
 }
 
 /// Name of the current thread, for error messages.

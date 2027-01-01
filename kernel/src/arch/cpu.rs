@@ -27,6 +27,14 @@ pub unsafe fn enable_interrupts() {
     unsafe { asm!("sti", options(nostack)) };
 }
 
+/// Whether it is the processor of a virtual machine, on one of AMD.
+pub fn is_virtual_amd() -> bool {
+    const HYPERVISOR: u32 = 1 << 31;
+    let maker = __cpuid(0);
+    let name = [maker.ebx, maker.edx, maker.ecx].map(u32::to_le_bytes);
+    name.as_flattened() == b"AuthenticAMD" && __cpuid(1).ecx & HYPERVISOR != 0
+}
+
 /// The priority of what the processor is doing (IRQL). It is 0 except in the drivers: from
 /// `DISPATCH_LEVEL` on, the thread is not switched.
 pub fn irql() -> u8 {
@@ -40,87 +48,24 @@ pub const DISPATCH_LEVEL: u8 = 2;
 
 /// The interrupts that are not above that level wait until it goes down.
 pub fn set_irql(level: u8) {
+    let set = || {
+        // SAFETY: any level from 0 to 15 is valid.
+        unsafe {
+            asm!("mov cr8, {}", in(reg) level as u64 & 15, options(nostack, preserves_flags))
+        };
+    };
+    let before = irql();
+    // Below that one, no interrupt waits.
+    if before < DISPATCH_LEVEL || level >= before || !super::apic::forgets_priority() {
+        return set();
+    }
     let enabled = interrupts_enabled();
     disable_interrupts();
-    let before = irql();
-    // SAFETY: any level from 0 to 15 is valid.
-    unsafe { asm!("mov cr8, {}", in(reg) level as u64 & 15, options(nostack, preserves_flags)) };
-    levels::note(level);
-    if level < before {
-        let found = super::apic::settle_priority(level);
-        levels::settled(before, found == level);
-    }
+    set();
+    super::apic::set_priority(level);
     if enabled {
         // SAFETY: they were enabled.
         unsafe { enable_interrupts() };
-    }
-}
-
-/// The last levels that each processor has been given, to find out who leaves one behind.
-pub mod levels {
-    use super::irql;
-    use crate::arch::processor;
-    use crate::println;
-    use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
-
-    const KEPT: usize = 12;
-
-    struct Last {
-        count: AtomicU64,
-        /// The time, what was written and what was read right after.
-        entries: [[AtomicU64; 2]; KEPT],
-    }
-
-    static LAST: [Last; 64] = [const {
-        Last {
-            count: AtomicU64::new(0),
-            entries: [const { [AtomicU64::new(0), AtomicU64::new(0)] }; KEPT],
-        }
-    }; 64];
-
-    pub(super) fn note(written: u8) {
-        let last = &LAST[processor::index()];
-        let count = last.count.fetch_add(1, Relaxed);
-        let [when, what] = &last.entries[count as usize % KEPT];
-        when.store(super::timestamp(), Relaxed);
-        what.store((written as u64) << 8 | irql() as u64, Relaxed);
-    }
-
-    static SETTLED: [[AtomicU64; 2]; 16] = [const { [AtomicU64::new(0), AtomicU64::new(0)] }; 16];
-
-    /// Whether the APIC knew that it had been lowered from that level.
-    pub(super) fn settled(from: u8, knew: bool) {
-        let count = SETTLED[from as usize][knew as usize].fetch_add(1, Relaxed);
-        if !knew && count.is_power_of_two() {
-            let all = SETTLED[from as usize][1].load(Relaxed) + count + 1;
-            println!(
-                "CR8: el APIC no sabía que se bajaba de {from}: {} de {all}",
-                count + 1
-            );
-        }
-    }
-
-    pub fn describe() {
-        println!(
-            "CR8 {} en el procesador {}, instante {}",
-            irql(),
-            processor::index(),
-            super::timestamp()
-        );
-        for (index, last) in LAST.iter().enumerate().take(processor::count()) {
-            let count = last.count.load(Relaxed);
-            println!("Niveles del procesador {index}: {count}");
-            for at in count.saturating_sub(KEPT as u64)..count {
-                let [when, what] = &last.entries[at as usize % KEPT];
-                let what = what.load(Relaxed);
-                println!(
-                    "  {}: escrito {}, leído {}",
-                    when.load(Relaxed),
-                    what >> 8,
-                    what & 0xFF
-                );
-            }
-        }
     }
 }
 

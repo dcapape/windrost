@@ -139,9 +139,7 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends qemu-system-x86 ovmf
           if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
-          uname -r
           grep -m1 "model name" /proc/cpuinfo
-          grep -H . /sys/module/kvm*/parameters/{avic,enable_apicv,vgif,nested} 2>/dev/null || true
       - run: python3 .github/boot.py ${{ matrix.arguments }}
       - uses: actions/upload-artifact@v7
         if: always()

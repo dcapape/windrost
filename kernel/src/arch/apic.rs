@@ -44,6 +44,7 @@ const CALIBRATION_MS: u64 = 10;
 
 /// In x2APIC mode the registers are MSRs; in the classic one, memory.
 static X2APIC: AtomicBool = AtomicBool::new(false);
+static FORGETS_PRIORITY: AtomicBool = AtomicBool::new(false);
 /// Value the counter goes down from on each tick.
 static TICK_COUNT: AtomicU32 = AtomicU32::new(1);
 /// How much `cpu::timestamp` advances on each tick.
@@ -63,13 +64,17 @@ fn read(register: u32) -> u32 {
     }
 }
 
-/// The level that the APIC has, and it is given that one if it is another.
-pub fn settle_priority(level: u8) -> u8 {
-    let found = (read(TASK_PRIORITY) >> 4) as u8;
-    if found != level {
-        write(TASK_PRIORITY, (level as u32) << 4);
-    }
-    found
+/// Whether what is written to CR8 may be lost. KVM keeps the level in the APIC as well, and on the AMD
+/// machines of GitHub, where it runs inside another hypervisor, it sometimes does not find out that CR8
+/// has been lowered while an interrupt waited: a while later it puts the old level back, and nothing
+/// else reaches that processor. What is written to the APIC does get there.
+pub fn forgets_priority() -> bool {
+    FORGETS_PRIORITY.load(Ordering::Relaxed)
+}
+
+/// The same as writing it to CR8, but it always stops the virtual machine.
+pub fn set_priority(level: u8) {
+    write(TASK_PRIORITY, (level as u32) << 4);
 }
 
 fn write(register: u32, value: u32) {
@@ -131,6 +136,7 @@ fn command(target: u32, what: u32) {
 
 /// Starts the timer and returns its frequency in Hz.
 pub fn init() -> Result<u64, OutOfMemory> {
+    FORGETS_PRIORITY.store(cpu::is_virtual_amd(), Ordering::Relaxed);
     // SAFETY: all 64-bit CPUs have this MSR.
     let base = unsafe { cpu::read_msr(MSR_APIC_BASE) };
     if base & X2APIC_ENABLED != 0 {
