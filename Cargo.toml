@@ -7,6 +7,7 @@ members = [
     "ejemplos",
     "ejemplos/dll_service",
     "ejemplos/edu_driver",
+    "ejemplos/message_driver",
     "ejemplos/kmdf_driver",
     "ejemplos/ndis_driver",
     "ejemplos/test_driver",

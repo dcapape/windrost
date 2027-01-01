@@ -264,8 +264,8 @@ unsafe fn plug_and_play(device: *mut Device, adapter: *mut Adapter, irp: *mut Ir
                 status = start(own.add_context.get(), irp);
             }
             if is_good(status) {
-                let [_, translated, ..] = stack.parameters;
-                status = own.start(translated as *const u32);
+                let [raw, translated, ..] = stack.parameters;
+                status = own.start(raw as *const u32, translated as *const u32);
             }
             let information = (*irp).io.information;
             Irp::finish(irp, status, information)

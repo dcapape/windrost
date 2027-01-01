@@ -1,4 +1,4 @@
-//! `WDFINTERRUPT`. The kernel only gives those of a line, one for each resource.
+//! `WDFINTERRUPT`: that of a line, or that of each message that the device writes (MSI).
 
 use crate::device::{self, Own};
 use crate::locks;
@@ -66,6 +66,8 @@ struct Interrupt {
     wants_dpc: AtomicBool,
     wants_work: AtomicBool,
     resource: Cell<Option<Resource>>,
+    /// Its turn among those of the device, which does not change.
+    message: u32,
 }
 
 impl Body for Interrupt {
@@ -129,6 +131,7 @@ pub unsafe extern "win64" fn create(
         wants_dpc: AtomicBool::new(false),
         wants_work: AtomicBool::new(false),
         resource: Cell::new(None),
+        message: body::<Own>(device).interrupts.lock().len() as u32,
     };
     let interrupt = match object::create_under(device, settings, own) {
         Ok(interrupt) => interrupt,
@@ -137,21 +140,33 @@ pub unsafe extern "win64" fn create(
     let own = body::<Interrupt>(interrupt);
     KeInitializeDpc(own.dpc.get(), deferred, interrupt.cast());
     if !config.translated.is_null() {
-        own.resource.set(Some(config.translated.read_unaligned()));
+        let raw = config
+            .raw
+            .as_ref()
+            .map(|raw| core::ptr::read_unaligned(raw));
+        let translated = config.translated.read_unaligned();
+        let count = raw.map_or(1, |raw| raw.messages());
+        own.resource.set(Some(translated.message(match count {
+            1 => 0,
+            _ => own.message,
+        })));
     }
     body::<Own>(device).interrupts.lock().push(interrupt);
     *result = interrupt;
     SUCCESS
 }
 
-/// Each one has that of its turn.
-pub unsafe fn assign(device: &Own, translated: Handle) {
-    let all = resources::all(translated);
-    let mut left = all.iter().filter(|one| one.kind == INTERRUPT);
+/// Each one has that of its turn. Those of a block of messages (MSI) are in a single resource.
+pub unsafe fn assign(device: &Own, raw: Handle, translated: Handle) {
+    let pairs = resources::all(raw).iter().zip(resources::all(translated));
+    let pairs = pairs.filter(|(_, translated)| translated.kind == INTERRUPT);
+    let mut left = pairs.flat_map(|(raw, translated)| {
+        (0..raw.messages()).map(|message| translated.message(message))
+    });
     for &interrupt in device.interrupts.lock().iter() {
         let own = body::<Interrupt>(interrupt);
         if own.config.translated.is_null() {
-            own.resource.set(left.next().copied());
+            own.resource.set(left.next());
         }
     }
 }
@@ -173,8 +188,9 @@ pub unsafe fn disconnect_all(_: Handle, own: &Own) {
 
 unsafe extern "win64" fn service(_: u64, interrupt: *mut c_void) -> u8 {
     let interrupt: Handle = interrupt.cast();
-    match body::<Interrupt>(interrupt).config.service {
-        Some(service) => service(interrupt, 0),
+    let own = body::<Interrupt>(interrupt);
+    match own.config.service {
+        Some(service) => service(interrupt, own.message),
         None => 0,
     }
 }
@@ -212,7 +228,7 @@ impl Interrupt {
             lock: self.lock.get(),
             synchronize_level: level as u8,
             saves_float: 0,
-            is_shared: 1,
+            is_shared: u8::from(!resource.is_message()),
             vector: (resource.first >> 32) as u32,
             level: level as u8,
             mode: (resource.flags & 1).into(),
@@ -327,7 +343,10 @@ pub unsafe extern "win64" fn get_device(_: Handle, interrupt: Handle) -> Handle 
 
 pub unsafe extern "win64" fn information(_: Handle, interrupt: Handle, target: *mut Information) {
     let mut found = core::mem::zeroed::<Information>();
-    if let Some(resource) = body::<Interrupt>(interrupt).resource.get() {
+    let own = body::<Interrupt>(interrupt);
+    found.message = own.message;
+    if let Some(resource) = own.resource.get() {
+        found.is_message = resource.is_message().into();
         found.processors = resource.second;
         found.vector = (resource.first >> 32) as u32;
         found.irql = resource.first as u8;

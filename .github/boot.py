@@ -62,7 +62,7 @@ def main():
     parser.add_argument("--devices", action="store_true",
                         help="those of `usb_devices.py`, and unplugs the first one when it is asked for")
     parser.add_argument("--edu", action="store_true",
-                        help="a device of PCI for which windrost has no driver")
+                        help="two devices of PCI for which windrost has no driver")
     parser.add_argument("--miniport", action="store_true",
                         help="the network card is one for which windrost has no driver, and 10.0.2.100 repeats "
                              "what it is told")
@@ -107,8 +107,8 @@ def main():
             command += ["-device", device]
         orders += [("Pulsa Intro.", "sendkey ret"), ("Quita el concentrador.", "device_del hub")]
     if options.edu:
-        # It only reaches the first 256 MB if nothing else is said.
-        command += ["-device", "edu,dma_mask=0xffffffff"]
+        # `edu` only reaches the first 256 MB if nothing else is said. `igb` has several messages.
+        command += ["-device", "edu,dma_mask=0xffffffff", "-device", "igb"]
     if options.miniport:
         orders += [("Desconecta el cable.", "set_link network off"),
                    ("Conecta el cable.", "set_link network on")]

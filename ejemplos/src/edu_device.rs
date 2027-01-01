@@ -1,9 +1,13 @@
 //! What the tests of the two drivers of the `edu` of QEMU share: both are asked for the same.
 
 use ordenes::devices;
+use ordenes::drivers::{self, State};
+use ordenes::registry::{Key, Path, READ, WRITE};
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::thread;
+use std::time::{Duration, Instant};
 
 pub const fn order(number: u32, method: u32) -> u32 {
     0x22 << 16 | number << 2 | method
@@ -105,8 +109,8 @@ impl Drop for Device {
     }
 }
 
-/// What the driver does with the device.
-pub fn use_it(device: &Device) {
+/// What the driver does with the device. Its interrupts can be that of its line, or messages (MSI).
+pub fn use_it(device: &Device, has_messages: bool) {
     let mut output = [0u8; 512];
     let (error, count) = device.ask(INFORMATION, &[], &mut output);
     check("information", (error, count > 16), (0, true));
@@ -157,6 +161,61 @@ pub fn use_it(device: &Device) {
     let (_, _) = device.ask(INFORMATION, &[], &mut output);
     // The factorial, two of `COPY`, and one for each piece, which can be together.
     check("how many have arrived", output[4] >= 5, true);
+    check("whether they are messages", output[5] != 0, has_messages);
+}
+
+/// The key where the system reads how a device interrupts.
+fn interrupts_key(id: &str, key: &str) -> Result<Key, u32> {
+    let path = format!(
+        r"HKLM\SYSTEM\CurrentControlSet\Enum\{id}\Device Parameters\Interrupt Management\{key}"
+    );
+    let path = Path::parse(&path).ok_or(0u32)?;
+    path.create(READ | WRITE).map(|(key, _)| key)
+}
+
+pub fn set_interrupts(id: &str, key: &str, name: &str, value: u32) {
+    const DWORD: u32 = 4;
+    let key = interrupts_key(id, key);
+    let result = key.and_then(|key| key.set(name, DWORD, &value.to_le_bytes()));
+    check("writing it in its key", result, Ok(()));
+}
+
+/// As if it had not been written: it stays there when the driver is removed.
+pub fn forget_interrupts(id: &str, key: &str, name: &str) {
+    let result = interrupts_key(id, key).and_then(|key| key.delete_value(name));
+    check("removing it from its key", result, Ok(()));
+}
+
+pub const PROPERTIES: &str = "MessageSignaledInterruptProperties";
+
+/// The same device without messages, and with them again.
+pub fn use_line(id: &str) {
+    for has_messages in [false, true] {
+        set_interrupts(id, PROPERTIES, "MSISupported", has_messages.into());
+        let result = drivers::change(id, State::Restarted);
+        check("restarting it with the other", result, Ok(()));
+        use_it(&Device::open(&path_of(id)).expect("it works"), has_messages);
+    }
+}
+
+/// Waits until it is so, which has to be soon.
+pub fn soon(is_so: impl Fn() -> bool) -> bool {
+    let start = Instant::now();
+    while !is_so() {
+        if start.elapsed() > Duration::from_secs(5) {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    true
+}
+
+/// The one of QEMU that has several messages.
+pub fn find_card() -> devices::Device {
+    let all = devices::list(false).into_iter();
+    let mut all = all.filter(|one| one.id.starts_with(r"PCI\VEN_8086&DEV_10C9&"));
+    all.next()
+        .expect("QEMU has to be opened with `-device igb`")
 }
 
 pub const NO_DRIVER: u32 = 28;

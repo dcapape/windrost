@@ -273,7 +273,7 @@ unsafe fn start(device: Handle, own: &Own, raw: *const u32, translated: *const u
     own.phase
         .translated
         .set(Some((raw as u64, translated as u64)));
-    interrupt::assign(own, translated);
+    interrupt::assign(own, raw, translated);
     own.phase.is_prepared.set(true);
     let result = match own.options.callbacks.prepare {
         Some(prepare) => check(prepare(device, raw, translated)),
@@ -282,7 +282,7 @@ unsafe fn start(device: Handle, own: &Own, raw: *const u32, translated: *const u
     let result = match result {
         Ok(()) => {
             // Those created just now.
-            interrupt::assign(own, translated);
+            interrupt::assign(own, raw, translated);
             turn_on(device, own)
         }
         error => error,

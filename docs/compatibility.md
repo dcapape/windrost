@@ -861,11 +861,15 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   not to. What a driver says about its errors comes out on the console.
 - **Many of those that manufacturers give do not work yet**, because they need other parts of Windows: there is no
   wifi, sound (`portcls`), disks (`storport`), HID (`hidclass`), USB, minifilters (`fltmgr`) or display drivers.
-- Interrupts go by line: a driver that only accepts messages (MSI) does not start, and some modern cards have nothing
-  else. There is no version 3 of the DMA functions, and a device never goes to sleep. It has been tested in QEMU with
-  our own drivers for its `edu` device and its RTL8139 network card, and with four of Red Hat, whose `.sys` are
-  unchanged: those of the network (NetKVM), the random numbers, the memory balloon and `pvpanic`. The `.inf` of NetKVM
-  also installs a program for groups of cards, which was left out. Never with a real device.
+- Interrupts go by line or, if the `.inf` asks for it (`MSISupported`), by message: MSI, and MSI-X with its table,
+  also in WDM, KMDF and NDIS. `MessageNumberLimit`, `DevicePolicy` and `AssignmentSetOverride` are heeded. A device
+  has up to 64 messages, and all the devices together, 128; if there are not as many left as one can write, it gets a
+  single one. A driver is not asked about what it is going to be given (`IRP_MN_FILTER_RESOURCE_REQUIREMENTS`), so it
+  cannot choose more messages, nor the processor of each one.
+- There is no version 3 of the DMA functions, and a device never goes to sleep. It has been tested in QEMU with
+  our own drivers for its `edu` device and its 82576 and RTL8139 network cards, and with four of Red Hat, whose `.sys`
+  are unchanged: those of the network (NetKVM), the random numbers, the memory balloon and `pvpanic`. The `.inf` of
+  NetKVM also installs a program for groups of cards, which was left out. Never with a real device.
 - The drivers are never told that memory is short, and those that want to add something to a memory dump
   (`KeRegisterBugCheckReasonCallback`) are not called: none is made.
 - If the computer does not survive the start of the driver of a device, it is not started the next time until

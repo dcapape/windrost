@@ -50,6 +50,7 @@ AddReg = Edu.Hardware
 
 [Edu.Hardware]
 HKR,, Several, 0x00010000, "one", "two"
+HKR, "Interrupt Management\MessageSignaledInterruptProperties", MSISupported, 0x00010001, 1
 
 [Edu.NTamd64.Services]
 AddService = windrost_edu, 0x00000002, Edu.Service

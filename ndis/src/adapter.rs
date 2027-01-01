@@ -3,7 +3,7 @@
 
 use crate::driver::Miniport;
 use crate::guarded::Guarded;
-use crate::hardware::Bus;
+use crate::hardware::{Bus, MessageTable};
 use crate::kernel::*;
 use crate::layout::*;
 use crate::nt::{Adapter as Channel, *};
@@ -61,6 +61,8 @@ const DISCONNECTED: u32 = 2;
 
 /// `CmResourceTypeInterrupt`.
 pub const INTERRUPT: u8 = 2;
+/// `CM_RESOURCE_INTERRUPT_MESSAGE`, in its flags.
+pub const RESOURCE_MESSAGE: u16 = 2;
 
 /// `CM_PARTIAL_RESOURCE_DESCRIPTOR`.
 #[repr(C, packed(4))]
@@ -126,6 +128,9 @@ pub struct Adapter {
     pub below: *mut Device,
     pub add_context: Cell<Context>,
     pub interface: Cell<Bus>,
+    /// How many it writes, and how their table is changed.
+    pub messages: Cell<u32>,
+    pub message_table: Cell<MessageTable>,
     /// For the shared memory.
     pub channel: Cell<*mut Channel>,
     /// The list, as the kernel gives it.
@@ -165,6 +170,8 @@ impl Adapter {
             below,
             add_context: Cell::new(null_mut()),
             interface: Cell::new(Bus::NONE),
+            messages: Cell::new(0),
+            message_table: Cell::new(MessageTable::NONE),
             channel: Cell::new(null_mut()),
             resources: UnsafeCell::new(Vec::new()),
             registration: Cell::new(None),
@@ -247,13 +254,26 @@ impl Adapter {
         all.extend((0..size).map(|at| *list.add(at)));
     }
 
+    /// How many messages the device writes. Only the list as it has them says it.
+    unsafe fn count_messages(list: *const u32) -> u32 {
+        if list.is_null() || *list == 0 {
+            return 0;
+        }
+        let first = list.add(5).cast::<Resource>();
+        let all = (0..*list.add(4) as usize).map(|at| first.add(at).read_unaligned());
+        let all = all.filter(|one| one.kind == INTERRUPT && one.flags & RESOURCE_MESSAGE != 0);
+        all.map(|one| (one.first as u32 >> 16).max(1)).sum()
+    }
+
     /// From nothing to being the card of the network.
-    pub unsafe fn start(&self, resources: *const u32) -> i32 {
+    pub unsafe fn start(&self, raw: *const u32, resources: *const u32) -> i32 {
         if !self.is(State::Off) {
             return SUCCESS;
         }
         self.keep_resources(resources);
+        self.messages.set(Self::count_messages(raw));
         self.interface.set(Bus::ask(self.below));
+        self.message_table.set(MessageTable::ask(self.below));
         self.registration.set(None);
         self.general.set(None);
         let all = &*self.resources.get();

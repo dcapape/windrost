@@ -17,6 +17,29 @@ pub struct Resource {
     pub second: u64,
 }
 
+impl Resource {
+    /// `CM_RESOURCE_INTERRUPT_MESSAGE`, if it is an interrupt.
+    pub fn is_message(&self) -> bool {
+        self.flags & 2 != 0
+    }
+
+    /// How many messages there are in an interrupt as the device has it.
+    pub fn messages(&self) -> u32 {
+        match self.is_message() {
+            true => (self.first as u32 >> 16).max(1),
+            false => 1,
+        }
+    }
+
+    /// One of them, in an interrupt as the processor sees it.
+    pub fn message(self, which: u32) -> Self {
+        Self {
+            first: self.first + (u64::from(which) << 32),
+            ..self
+        }
+    }
+}
+
 struct List {
     all: UnsafeCell<Vec<Resource>>,
 }

@@ -4,6 +4,8 @@
 
 #[path = "../edu_device.rs"]
 mod edu_device;
+#[path = "../messages.rs"]
+mod messages;
 
 use edu_device::*;
 use ordenes::devices::{self, Sheet, Value, key};
@@ -107,7 +109,7 @@ fn main() -> ExitCode {
         println!("after {} ms", start.elapsed().as_millis());
         check_state("it has started on its own", 0);
         check_installed(&id);
-        use_it(&Device::open(&path_of(&id)).expect("it works"));
+        use_it(&Device::open(&path_of(&id)).expect("it works"), true);
         check("removing it", drivers::remove("oem0.inf", true), Ok(()));
     }
     // What is in the store is installed when the computer starts: that has to have ended.
@@ -148,7 +150,7 @@ fn main() -> ExitCode {
     );
 
     let device = Device::open(&path_of(&id)).expect("it works");
-    use_it(&device);
+    use_it(&device, true);
     let result = drivers::change(&id, State::Disabled);
     check("disabling it while it is open", result, Err(drivers::BUSY));
     check_state("it goes on", 0);
@@ -163,7 +165,9 @@ fn main() -> ExitCode {
     check_state("enabled", 0);
     let result = drivers::change(&id, State::Restarted);
     check("restarting it", result, Ok(()));
-    use_it(&Device::open(&path_of(&id)).expect("it works"));
+    use_it(&Device::open(&path_of(&id)).expect("it works"), true);
+
+    use_line(&id);
 
     let (code, text) = pnputil(&["/enum-drivers"]);
     check(
@@ -197,6 +201,7 @@ fn main() -> ExitCode {
     let (code, _) = pnputil(&["/add-driver", INF, "/install"]);
     check("with the command", code, Some(0));
     check_state("and it stays", 0);
+    messages::test();
     println!("edu: {} wrong", WRONG.load(Relaxed));
     ExitCode::from((WRONG.load(Relaxed) != 0) as u8)
 }

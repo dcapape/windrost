@@ -4,6 +4,7 @@
 
 #![no_std]
 
+mod card;
 mod wdf;
 
 use core::ffi::c_void;
@@ -28,6 +29,9 @@ mod order {
     pub const LATER: u32 = code(0x806, 0);
     /// How many times each thing has happened: `Counts`.
     pub const COUNTS: u32 = code(0x807, 0);
+    // Those of the card, which has several interrupts.
+    pub const RAISE: u32 = code(0x808, 0);
+    pub const REPORT: u32 = code(0x809, 0);
 }
 
 mod register {
@@ -155,6 +159,9 @@ struct Own {
     interrupts: u32,
     pending: u32,
     counts: Counts,
+    /// Whether it is the card, and not `edu`.
+    is_card: bool,
+    card: card::Report,
 }
 
 static OWN: ContextType = ContextType {
@@ -456,6 +463,10 @@ unsafe extern "win64" fn enter(device: Handle, _: u32) -> i32 {
     unsafe {
         let own = own(device);
         own.counts.entered.fetch_add(1, SeqCst);
+        if own.is_card {
+            card::enter(own);
+            return SUCCESS;
+        }
         // Prepared, and identified by its registers.
         if own.read(register::IDENTITY) & 0xFF == 0xED {
             SUCCESS
@@ -538,8 +549,14 @@ unsafe fn information(device: Handle, request: Handle) -> (i32, u64) {
             return (status, 0);
         }
         WdfInterruptAcquireLock(own.interrupt);
-        let interrupts = own.interrupts;
+        let mut interrupts = own.interrupts & 0xFF;
         WdfInterruptReleaseLock(own.interrupt);
+        let mut about = InterruptInfo {
+            size: size_of::<InterruptInfo>() as u32,
+            ..InterruptInfo::default()
+        };
+        WdfInterruptGetInfo(own.interrupt, &mut about);
+        interrupts |= u32::from(about.is_message) << 8;
         let identity = own.read(register::IDENTITY);
         let numbers = [identity, interrupts, vendor(device), setting(device)];
         buffer.cast::<[u32; 4]>().write_unaligned(numbers);
@@ -621,6 +638,19 @@ unsafe fn later(device: Handle, request: Handle) -> i32 {
     }
 }
 
+/// Gives the program what has been counted.
+unsafe fn show<T>(request: Handle, counts: &T) -> i32 {
+    unsafe {
+        let (mut buffer, size) = (null_mut(), size_of::<T>());
+        let status = WdfRequestRetrieveOutputBuffer(request, size, &mut buffer, null_mut());
+        if status >= 0 {
+            buffer.copy_from_nonoverlapping(core::ptr::from_ref(counts).cast(), size);
+            WdfRequestCompleteWithInformation(request, SUCCESS, size as u64);
+        }
+        status
+    }
+}
+
 unsafe extern "win64" fn control(
     queue: Handle,
     request: Handle,
@@ -654,16 +684,9 @@ unsafe extern "win64" fn control(
             }
             order::WAIT => WdfRequestMarkCancelableEx(request, cancelled),
             order::LATER => later(device, request),
-            order::COUNTS => {
-                let (mut buffer, size) = (null_mut(), size_of::<Counts>());
-                let status = WdfRequestRetrieveOutputBuffer(request, size, &mut buffer, null_mut());
-                if status >= 0 {
-                    let counts = (&raw const own.counts).cast::<u8>();
-                    buffer.copy_from_nonoverlapping(counts, size);
-                    WdfRequestCompleteWithInformation(request, SUCCESS, size as u64);
-                }
-                status
-            }
+            order::COUNTS => show(request, &own.counts),
+            order::RAISE if own.is_card => card::raise(own, request),
+            order::REPORT if own.is_card => show(request, &own.card),
             _ => INVALID_DEVICE_REQUEST,
         };
         if status < 0 {
@@ -691,6 +714,18 @@ const QUEUE: QueueConfig = QueueConfig {
     limit: 0,
     driver: null_mut(),
 };
+const INTERRUPT: InterruptConfig = InterruptConfig {
+    size: size_of::<InterruptConfig>() as u32,
+    lock: null_mut(),
+    is_shared: 2,
+    saves_float: 0,
+    takes_turns: 0,
+    service: interrupted,
+    dpc: deferred,
+    enable,
+    disable,
+    others: [0, 0, 0, 0, 2 << 32, 0],
+};
 const ONE_AT_A_TIME: u32 = 1;
 const ALL_AT_ONCE: u32 = 2;
 const BY_HAND: u32 = 3;
@@ -716,6 +751,10 @@ unsafe fn furnish(device: Handle) -> i32 {
             ..QUEUE
         };
         attempt!(WdfIoQueueCreate(device, &config, null(), null_mut()));
+        own.is_card = vendor(device) as u16 == INTEL;
+        if own.is_card {
+            return card::furnish(device);
+        }
         let config = QueueConfig {
             dispatch: ONE_AT_A_TIME,
             control: Some(copy),
@@ -729,18 +768,7 @@ unsafe fn furnish(device: Handle) -> i32 {
         attempt!(WdfIoQueueCreate(device, &config, null(), &mut own.waiting));
         let attributes = Attributes::new(device, null());
         attempt!(WdfSpinLockCreate(&attributes, &mut own.lock));
-        let config = InterruptConfig {
-            size: size_of::<InterruptConfig>() as u32,
-            lock: null_mut(),
-            is_shared: 2,
-            saves_float: 0,
-            takes_turns: 0,
-            service: interrupted,
-            dpc: deferred,
-            enable,
-            disable,
-            others: [0, 0, 0, 0, 2 << 32, 0],
-        };
+        let config = INTERRUPT;
         attempt!(WdfInterruptCreate(
             device,
             &config,
@@ -773,6 +801,8 @@ unsafe fn furnish(device: Handle) -> i32 {
         WdfDeviceCreateDeviceInterface(device, &INTERFACE, null())
     }
 }
+
+const INTEL: u16 = 0x8086;
 
 unsafe extern "win64" fn add_device(_: Handle, mut init: Handle) -> i32 {
     unsafe {

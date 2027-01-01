@@ -6,7 +6,7 @@
 //! On coming from user mode `swapgs` is done, so that GS points to the processor's data, and on
 //! returning to it, it is undone. The kernel always runs with its own.
 
-use super::{apic, cpu, gdt, lines, pic, processor};
+use super::{apic, cpu, gdt, lines, messages, pic, processor};
 use crate::memory::user::{AddressSpace, Touch};
 use crate::{console, driver, exception, fs, input, println, scheduler, stack};
 use comun::nt::{ExceptionRecord, Status};
@@ -211,9 +211,14 @@ pub unsafe fn init() {
     set(FORGET, entry::<FORGET>, 0);
     set(SPURIOUS, entry::<SPURIOUS>, 0);
     macro_rules! devices {
-        ($($line:literal)*) => { $( set(pic::FIRST + $line, entry::<{ pic::FIRST + $line }>, 0); )* };
+        ($($first:expr),*) => { $( devices!(
+            $first; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15
+        ); )* };
+        ($first:expr; $($which:literal)*) => { $( set($first + $which, entry::<{ $first + $which }>, 0); )* };
     }
-    devices!(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15);
+    devices!(pic::FIRST);
+    const _: () = assert!(messages::FIRST == 0x60 && messages::LAST == 0xDF);
+    devices!(0x60, 0x70, 0x80, 0x90, 0xA0, 0xB0, 0xC0, 0xD0);
     set(FAST_FAIL, entry::<FAST_FAIL>, 0);
     for vector in [BREAKPOINT, FAST_FAIL] {
         // The only ones a program can trigger with the `int` instruction. SAFETY: same as above.
@@ -281,6 +286,11 @@ extern "C" fn dispatch(frame: *mut TrapFrame) -> *mut TrapFrame {
                 _ => lines::serve(vector - pic::FIRST),
             }
             pic::end_of_interrupt(vector);
+            scheduler::switch(frame)
+        }
+        vector @ messages::FIRST..=messages::LAST => {
+            messages::serve(vector);
+            apic::end_of_interrupt();
             scheduler::switch(frame)
         }
         SPURIOUS => frame,

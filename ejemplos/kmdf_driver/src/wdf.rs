@@ -118,6 +118,7 @@ functions! {
     142 WdfInterruptQueueDpcForIsr(interrupt: Handle) -> u8;
     144 WdfInterruptAcquireLock(interrupt: Handle);
     145 WdfInterruptReleaseLock(interrupt: Handle);
+    149 WdfInterruptGetInfo(interrupt: Handle, target: *mut InterruptInfo);
     151 WdfInterruptGetDevice(interrupt: Handle) -> Handle;
     152 WdfIoQueueCreate(device: Handle, config: *const QueueConfig, attributes: *const Attributes, queue: *mut Handle) -> i32;
     157 WdfIoQueueGetDevice(queue: Handle) -> Handle;
@@ -267,6 +268,24 @@ pub struct InterruptConfig {
     pub enable: unsafe extern "win64" fn(Handle, Handle) -> i32,
     pub disable: unsafe extern "win64" fn(Handle, Handle) -> i32,
     pub others: [usize; 6],
+}
+
+/// `WDF_INTERRUPT_INFO`.
+#[repr(C)]
+#[derive(Default)]
+pub struct InterruptInfo {
+    pub size: u32,
+    pub reserved: u64,
+    pub processors: u64,
+    pub other: u32,
+    pub message: u32,
+    pub vector: u32,
+    pub irql: u8,
+    pub mode: u32,
+    pub polarity: u32,
+    pub is_message: u8,
+    pub sharing: u8,
+    pub group: u16,
 }
 
 /// `WDF_DMA_ENABLER_CONFIG`.

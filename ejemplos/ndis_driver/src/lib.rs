@@ -718,7 +718,9 @@ unsafe fn prepare(card: &mut Card, parameters: *mut Init) -> Result {
         enable: None,
         wants_messages: 0,
         synchronizes_messages: 0,
-        messages: [0; 4],
+        message_service: None,
+        message_dpc: None,
+        message_changes: [0; 2],
         given: 0,
         table: 0,
     };

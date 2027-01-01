@@ -5,10 +5,12 @@
 
 #![no_std]
 
+mod bus;
 #[path = "../../test_driver/src/ntoskrnl.rs"]
 #[allow(dead_code, reason = "it is shared with the other one")]
 mod ntoskrnl;
 
+use bus::*;
 use core::ffi::c_void;
 use core::ptr::{null, null_mut};
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::SeqCst};
@@ -19,8 +21,9 @@ mod order {
     const fn code(number: u32, method: u32) -> u32 {
         0x22 << 16 | number << 2 | method
     }
-    /// What it says that it is, how many times it has interrupted, its maker according to the bus,
-    /// the setting of its key, and its hardware IDs.
+    /// What it says that it is, how many times it has interrupted (and in the second byte, whether it
+    /// does with messages), its maker according to the bus, the setting of its key, and its hardware
+    /// IDs.
     pub const INFORMATION: u32 = code(0x800, 0);
     /// It is calculated by the device, which interrupts when it ends.
     pub const FACTORIAL: u32 = code(0x801, 0);
@@ -34,16 +37,6 @@ mod order {
 /// What it uses besides `test_driver`.
 #[link(name = "ntoskrnl.exe", kind = "raw-dylib", modifiers = "+verbatim")]
 unsafe extern "win64" {
-    fn IoAttachDeviceToDeviceStack(source: *mut Device, target: *mut Device) -> *mut Device;
-    fn IoDetachDevice(target: *mut Device);
-    fn IoRegisterDeviceInterface(
-        device: *mut Device,
-        class: *const Guid,
-        rest: *const UnicodeString,
-        name: *mut UnicodeString,
-    ) -> i32;
-    fn IoSetDeviceInterfaceState(name: *mut UnicodeString, on: u8) -> i32;
-    fn RtlFreeUnicodeString(text: *mut UnicodeString);
     fn IoGetDeviceProperty(
         device: *mut Device,
         property: u32,
@@ -57,17 +50,6 @@ unsafe extern "win64" {
         access: u32,
         handle: *mut u64,
     ) -> i32;
-    fn IoBuildSynchronousFsdRequest(
-        major: u32,
-        device: *mut Device,
-        buffer: *mut c_void,
-        size: u32,
-        offset: *const i64,
-        event: *mut Event,
-        status: *mut IoStatus,
-    ) -> *mut Irp;
-    fn MmMapIoSpace(address: u64, size: usize, cache: u32) -> *mut u8;
-    fn MmUnmapIoSpace(address: *mut u8, size: usize);
     fn IoConnectInterruptEx(parameters: *mut Connect) -> i32;
     fn IoDisconnectInterruptEx(parameters: *mut Disconnect);
     fn KeSynchronizeExecution(
@@ -80,13 +62,9 @@ unsafe extern "win64" {
         description: *const Description,
         registers: *mut u32,
     ) -> *mut Adapter;
-    fn PoStartNextPowerIrp(irp: *mut Irp);
-    fn PoCallDriver(device: *mut Device, irp: *mut Irp) -> i32;
     fn KeLowerIrql(irql: u8);
     fn KeRaiseIrqlToDpcLevel() -> u8;
 }
-
-type Guid = [u8; 16];
 
 /// `{8C2B1E5A-6D0F-4C37-9E42-5A7710C3E0D1}`.
 static INTERFACE: Guid = [
@@ -185,16 +163,6 @@ struct Transfer {
     pieces: *mut Pieces,
 }
 
-/// What follows what `test_driver` knows of an `IO_STACK_LOCATION`.
-#[repr(C)]
-struct WholeStack {
-    stack: Stack,
-    device: *mut Device,
-    file: u64,
-    completion: Option<unsafe extern "win64" fn(*mut Device, *mut Irp, *mut c_void) -> i32>,
-    context: *mut c_void,
-}
-
 mod register {
     pub const IDENTITY: usize = 0x00;
     pub const FACTORIAL: usize = 0x08;
@@ -228,6 +196,8 @@ struct Own {
     adapter: *mut Adapter,
     common: *mut u8,
     common_place: u64,
+    /// Whether it writes it (MSI), instead of pulling from its line.
+    is_message: bool,
     interrupts: u32,
     pending: AtomicU32,
     dpc: Dpc,
@@ -275,60 +245,8 @@ impl Own {
     }
 }
 
-core::arch::global_asm!(".globl rust_eh_personality", "rust_eh_personality:", "ud2",);
-
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo) -> ! {
-    // SAFETY: it stops the system.
-    unsafe { KeBugCheckEx(0xE2, 0, 0, 0, 0) };
-    loop {}
-}
-
 unsafe fn own<'a>(device: *mut Device) -> &'a mut Own {
     unsafe { &mut *(*device).extension.cast::<Own>() }
-}
-
-unsafe fn finish(irp: *mut Irp, status: i32, information: u64) -> i32 {
-    unsafe {
-        (*irp).status = status;
-        (*irp).information = information;
-        IofCompleteRequest(irp, 0);
-    }
-    status
-}
-
-/// `IoSkipCurrentIrpStackLocation`.
-unsafe fn skip(irp: *mut Irp) {
-    unsafe {
-        (*irp).modes[3] += 1;
-        (*irp).stack = (*irp).stack.cast::<WholeStack>().add(1).cast();
-    }
-}
-
-unsafe extern "win64" fn arrived(_: *mut Device, _: *mut Irp, event: *mut c_void) -> i32 {
-    const MORE_PROCESSING_REQUIRED: i32 = 0xC000_0016_u32 as i32;
-    unsafe { KeSetEvent(event.cast(), 0, 0) };
-    MORE_PROCESSING_REQUIRED
-}
-
-/// Gives it to those below, and waits until they end.
-unsafe fn forward(own: &Own, irp: *mut Irp) -> i32 {
-    const ALWAYS: u8 = 0xE0;
-    unsafe {
-        let mut event = Event([0; 3]);
-        KeInitializeEvent(&mut event, 0, 0);
-        // `IoCopyCurrentIrpStackLocationToNext` and `IoSetCompletionRoutine`.
-        let current = (*irp).stack.cast::<WholeStack>();
-        let next = current.sub(1);
-        next.copy_from_nonoverlapping(current, 1);
-        (*next).stack.control = ALWAYS;
-        (*next).completion = Some(arrived);
-        (*next).context = (&raw mut event).cast();
-        if IofCallDriver(own.below, irp) == PENDING {
-            KeWaitForSingleObject((&raw mut event).cast(), 0, 0, 0, null());
-        }
-        (*irp).status
-    }
 }
 
 // The interrupts.
@@ -373,27 +291,14 @@ unsafe extern "win64" fn count_interrupts(own: *mut Own) -> u8 {
 
 // Starting and stopping.
 
-/// `CM_PARTIAL_RESOURCE_DESCRIPTOR`.
-#[repr(C, packed(4))]
-#[derive(Clone, Copy)]
-struct Resource {
-    kind: u8,
-    sharing: u8,
-    flags: u16,
-    first: u64,
-    second: u64,
-}
-
 unsafe fn start(device: *mut Device, list: *const u32) -> i32 {
-    const INTERRUPT: u8 = 2;
-    const MEMORY_KIND: u8 = 3;
     const WHOLE: u32 = 1;
     unsafe {
         let own = own(device);
-        let count = *list.add(4) as usize;
-        let resources = core::slice::from_raw_parts(list.add(5).cast::<Resource>(), count);
+        let resources = Given::all(list);
         let of_kind = |kind: u8| resources.iter().find(|one| one.kind == kind).copied();
-        let (Some(memory), Some(interrupt)) = (of_kind(MEMORY_KIND), of_kind(INTERRUPT)) else {
+        let (Some(memory), Some(interrupt)) = (of_kind(Given::MEMORY), of_kind(Given::INTERRUPT))
+        else {
             return INSUFFICIENT_RESOURCES;
         };
         own.size = memory.second as u32 as usize;
@@ -426,12 +331,13 @@ unsafe fn start(device: *mut Device, list: *const u32) -> i32 {
             lock: null_mut(),
             synchronize_level: interrupt.first as u8,
             saves_float: 0,
-            is_shared: 1,
+            is_shared: u8::from(!interrupt.is_message()),
             vector: (interrupt.first >> 32) as u32,
             level: interrupt.first as u8,
-            mode: 0,
+            mode: (interrupt.flags & 1).into(),
             affinity: interrupt.second,
         };
+        own.is_message = interrupt.is_message();
         let status = IoConnectInterruptEx(&mut connect);
         if status < 0 {
             return status;
@@ -477,7 +383,7 @@ unsafe extern "win64" fn plug_and_play(device: *mut Device, irp: *mut Irp) -> i3
         let own = own(device);
         match (*(*irp).stack).minor {
             STARTS => {
-                let mut status = forward(own, irp);
+                let mut status = forward(own.below, irp);
                 if status >= 0 {
                     status = start(device, (*(*irp).stack).parameters[1] as *const u32);
                 }
@@ -486,9 +392,8 @@ unsafe extern "win64" fn plug_and_play(device: *mut Device, irp: *mut Irp) -> i3
             REMOVES => {
                 stop(own);
                 (*irp).status = SUCCESS;
-                skip(irp);
                 let below = own.below;
-                let status = IofCallDriver(below, irp);
+                let status = pass(below, irp);
                 RtlFreeUnicodeString(&mut own.interface);
                 IoDetachDevice(below);
                 IoDeleteDevice(device);
@@ -497,23 +402,15 @@ unsafe extern "win64" fn plug_and_play(device: *mut Device, irp: *mut Irp) -> i3
             // Querying it, or cancelling: it always can.
             1 | 3 => {
                 (*irp).status = SUCCESS;
-                skip(irp);
-                IofCallDriver(own.below, irp)
+                pass(own.below, irp)
             }
-            _ => {
-                skip(irp);
-                IofCallDriver(own.below, irp)
-            }
+            _ => pass(own.below, irp),
         }
     }
 }
 
 unsafe extern "win64" fn power(device: *mut Device, irp: *mut Irp) -> i32 {
-    unsafe {
-        PoStartNextPowerIrp(irp);
-        skip(irp);
-        PoCallDriver(own(device).below, irp)
-    }
+    unsafe { pass_power(own(device).below, irp) }
 }
 
 unsafe extern "win64" fn open_or_close(_: *mut Device, irp: *mut Irp) -> i32 {
@@ -524,9 +421,6 @@ unsafe extern "win64" fn open_or_close(_: *mut Device, irp: *mut Irp) -> i32 {
 
 /// The maker, which is read with the interface of the bus.
 unsafe fn vendor(own: &Own) -> u32 {
-    const PNP: u32 = 27;
-    const QUERY_INTERFACE: u8 = 8;
-    const NOT_SUPPORTED: i32 = 0xC000_00BB_u32 as i32;
     /// `GUID_BUS_INTERFACE_STANDARD`.
     static STANDARD: Guid = [
         0x80, 0x82, 0x6B, 0x49, 0x25, 0x6F, 0xD0, 0x11, 0xBE, 0xAF, 0x08, 0x00, 0x2B, 0xE2, 0x09,
@@ -535,27 +429,9 @@ unsafe fn vendor(own: &Own) -> u32 {
     type Read = unsafe extern "win64" fn(u64, u32, *mut u32, u32, u32) -> u32;
     type Leave = unsafe extern "win64" fn(u64);
     unsafe {
-        let mut event = Event([0; 3]);
-        KeInitializeEvent(&mut event, 0, 0);
-        let mut status = IoStatus::default();
-        let none = null_mut();
-        let irp =
-            IoBuildSynchronousFsdRequest(PNP, own.below, none, 0, null(), &mut event, &mut status);
-        if irp.is_null() {
-            return 0;
-        }
         // Size and version, context, the two that count, and the four of the bus.
         let mut interface = [0u64; 8];
-        let size = size_of_val(&interface) as u64;
-        let stack = (*irp).stack.cast::<WholeStack>().sub(1);
-        (*stack).stack.minor = QUERY_INTERFACE;
-        let target = interface.as_mut_ptr() as u64;
-        (*stack).stack.parameters = [STANDARD.as_ptr() as u64, size | 1 << 16, target, 0];
-        (*irp).status = NOT_SUPPORTED;
-        if IofCallDriver(own.below, irp) == PENDING {
-            KeWaitForSingleObject((&raw mut event).cast(), 0, 0, 0, null());
-        }
-        if status.status < 0 {
+        if !query_interface(own.below, &STANDARD, &mut interface) {
             return 0;
         }
         let mut found = 0;
@@ -658,7 +534,8 @@ unsafe extern "win64" fn control(device: *mut Device, irp: *mut Irp) -> i32 {
                 const HARDWARE: u32 = 1;
                 let identity = own.read(register::IDENTITY);
                 let interrupts = KeSynchronizeExecution(own.interrupt, count_interrupts, own);
-                let numbers = [identity, interrupts.into(), vendor(own), setting(own)];
+                let interrupts = u32::from(interrupts) | u32::from(own.is_message) << 8;
+                let numbers = [identity, interrupts, vendor(own), setting(own)];
                 buffer.cast::<[u32; 4]>().write_unaligned(numbers);
                 let (target, mut needed) = (buffer.add(16).cast(), 0);
                 let status =

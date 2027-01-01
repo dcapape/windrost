@@ -242,10 +242,22 @@ pub struct InterruptCharacteristics {
     pub enable: Option<unsafe extern "win64" fn(Context)>,
     pub wants_messages: u8,
     pub synchronizes_messages: u8,
-    pub messages: [u64; 4],
+    pub message_service: Option<unsafe extern "win64" fn(Context, u32, *mut u8, *mut u32) -> u8>,
+    pub message_dpc:
+        Option<unsafe extern "win64" fn(Context, u32, Context, *mut Throttle, *mut c_void)>,
+    pub message_changes: [u64; 2],
     /// What it has been given.
     pub given: u32,
     pub table: u64,
+}
+
+/// `NDIS_MSIX_CONFIG_PARAMETERS`.
+#[repr(C)]
+pub struct TableChange {
+    pub header: Header,
+    pub operation: u32,
+    pub entry: u32,
+    pub message: u32,
 }
 
 /// `NDIS_RECEIVE_THROTTLE_PARAMETERS`.

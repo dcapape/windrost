@@ -71,6 +71,43 @@ fn together(id: &str) {
     check("several at once", all, true);
 }
 
+/// The other device that it drives has three interrupts, and the driver makes one more.
+fn several_messages() {
+    const RAISE: u32 = order(0x808, 0);
+    const REPORT: u32 = order(0x809, 0);
+    let id = find_card().id;
+    println!("{id}");
+    // The system may have found it in the store before.
+    let result = drivers::update_with(0, &id, INF);
+    let has_it = matches!(result, Ok(false) | Err(drivers::ALREADY_BEST));
+    check("the card", has_it, true);
+    for turn in 0..2 {
+        let device = Device::open(&path_of(&id)).expect("it works");
+        // What was not right, those that are on, how many of each one, and how many were left for later.
+        let report = || {
+            let mut data = [0; 40];
+            assert_eq!(device.ask(REPORT, &[], &mut data), (0, 40));
+            let (numbers, _) = data.as_chunks();
+            std::array::from_fn(|at| u32::from_le_bytes(numbers[at]))
+        };
+        check("three are on", report(), [0, 3, 0, 0, 0, 0, 0, 0, 0, 0]);
+        for message in [0u32, 1, 2, 2, 3] {
+            let before = report().iter().sum::<u32>();
+            let result = device.ask(RAISE, &message.to_le_bytes(), &mut []);
+            check("raising it", result, (0, 0));
+            if message != 3 {
+                soon(|| report().iter().sum::<u32>() == before + 2);
+            }
+        }
+        check("each one its own", report(), [0, 3, 1, 1, 2, 0, 1, 1, 2, 0]);
+        drop(device);
+        if turn == 0 {
+            let result = drivers::change(&id, State::Restarted);
+            check("restarting the card", result, Ok(()));
+        }
+    }
+}
+
 fn main() -> ExitCode {
     const INVALID_PARAMETER: u32 = 87;
     const INVALID_FUNCTION: u32 = 1;
@@ -93,7 +130,7 @@ fn main() -> ExitCode {
     check_state("installed", 0);
 
     let device = Device::open(&path_of(&id)).expect("it works");
-    use_it(&device);
+    use_it(&device, true);
     check(
         "prepared, on, and opened",
         counts(&device),
@@ -122,9 +159,11 @@ fn main() -> ExitCode {
         check_state("enabled", 0);
     }
     let device = Device::open(&path_of(&id)).expect("it works");
-    use_it(&device);
+    use_it(&device, true);
     check("it is another", counts(&device), [1, 1, 0, 1, 0, 0]);
     drop(device);
+    use_line(&id);
+    several_messages();
     check("removing it", drivers::remove("oem0.inf", true), Ok(()));
     check_state("removed", NO_DRIVER);
     println!("framework: {} wrong", WRONG.load(Relaxed));

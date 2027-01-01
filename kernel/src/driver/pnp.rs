@@ -5,6 +5,7 @@
 
 use super::io;
 use super::layout::{DeviceObject, DriverObject, IoStatusBlock, Irp, StackLocation, major, text};
+use super::messages::Messages;
 use super::{dispatcher, enter, interrupts, memory, objects, registry, wide, with};
 use crate::arch::pci::Device as Pci;
 use crate::sync::{Mutex, SpinLock};
@@ -74,8 +75,11 @@ struct Node {
     object: u64,
     /// That of the bus, by its name.
     name: String,
-    resources: Vec<Resource>,
+    /// As the device has them, and as the processor sees them. Only those of the messages differ.
+    resources: [Vec<Resource>; 2],
+    /// That of its line, if it does not interrupt with messages.
     vector: Option<u32>,
+    messages: Option<Arc<Messages>>,
     interfaces: Mutex<Vec<Interface>>,
 }
 
@@ -98,21 +102,41 @@ pub fn pci(object: *mut DeviceObject) -> Option<Pci> {
     node(object).map(|node| node.pci)
 }
 
-/// The same, if it can interrupt.
-pub fn interrupting(object: *mut DeviceObject) -> Option<Pci> {
-    let node = node(object)?;
-    node.vector.map(|_| node.pci)
+/// With what a device interrupts.
+pub enum Source {
+    Line(Pci),
+    Messages(Arc<Messages>),
+}
+
+impl Node {
+    fn source(&self) -> Option<Source> {
+        match &self.messages {
+            Some(messages) => Some(Source::Messages(messages.clone())),
+            None => self.vector.map(|_| Source::Line(self.pci)),
+        }
+    }
+}
+
+/// That of one of the objects of the bus.
+pub fn interrupting(object: *mut DeviceObject) -> Option<Source> {
+    node(object)?.source()
 }
 
 /// The one that interrupts with that number, whose driver has that function.
-pub fn with_vector(vector: u32, function: u64) -> Option<Pci> {
+pub fn with_vector(vector: u32, function: u64) -> Option<Source> {
     let has_function = |driver: u64| {
         // SAFETY: its driver is loaded as long as it has devices.
         let driver = unsafe { &*(driver as *const DriverObject) };
         (driver.start..driver.start + u64::from(driver.image_size)).contains(&function)
     };
-    let found = find(|node| node.vector == Some(vector) && has_function(node.driver));
-    found.map(|node| node.pci)
+    let has_vector = |node: &Node| match &node.messages {
+        Some(messages) => messages
+            .all
+            .iter()
+            .any(|one| u32::from(one.vector) == vector),
+        None => node.vector == Some(vector),
+    };
+    find(|node| has_vector(node) && has_function(node.driver))?.source()
 }
 
 /// Whether a driver has some device.
@@ -137,13 +161,19 @@ struct Resource {
 
 const _: () = assert!(size_of::<Resource>() == 20);
 
-fn resources_of(device: &Device, vector: Option<u32>) -> Vec<Resource> {
+fn resources_of(
+    device: &Device,
+    vector: Option<u32>,
+    messages: Option<&Messages>,
+) -> [Vec<Resource>; 2] {
     const PORTS: u8 = 1;
     const INTERRUPT: u8 = 2;
     const MEMORY: u8 = 3;
     const EXCLUSIVE: u8 = 1;
     const SHARED: u8 = 3;
     const ANY_PROCESSOR: u64 = 1;
+    const LATCHED: u16 = 1;
+    const MESSAGE: u16 = 2;
     let of_region = |region: &Region| {
         let is_ports = region.is_ports != 0;
         Resource {
@@ -165,16 +195,38 @@ fn resources_of(device: &Device, vector: Option<u32>) -> Vec<Resource> {
             second: ANY_PROCESSOR,
         });
     }
-    all
+    let mut translated = all.clone();
+    if let Some(messages) = messages {
+        // Those of a block are a single resource.
+        let count = if messages.is_block() {
+            messages.all.len()
+        } else {
+            1
+        };
+        for one in messages.all.iter().step_by(count) {
+            let vector = u64::from(one.vector) << 32;
+            let of_first = |first: u64| Resource {
+                kind: INTERRUPT,
+                sharing: EXCLUSIVE,
+                flags: LATCHED | MESSAGE,
+                first,
+                second: one.affinity(),
+            };
+            // The group of processors, and how many they are.
+            all.push(of_first((count as u64) << 16 | vector));
+            translated.push(of_first(u64::from(one.level()) | vector));
+        }
+    }
+    [all, translated]
 }
 
 /// `CM_RESOURCE_LIST` with a single list.
-fn resource_list(node: &Node) -> Vec<u32> {
+fn resource_list(node: &Node, resources: &[Resource]) -> Vec<u32> {
     const VERSION: u32 = 1 | 1 << 16;
     let bus = node.pci.number() >> 8;
-    let count = node.resources.len() as u32;
+    let count = resources.len() as u32;
     let mut list = alloc::vec![1, PCI_BUS, bus, VERSION, count];
-    for one in &node.resources {
+    for one in resources {
         let (first, second) = (one.first, one.second);
         list.extend([
             u32::from(one.kind) | u32::from(one.sharing) << 8 | u32::from(one.flags) << 16,
@@ -202,7 +254,10 @@ pub fn start(service: &str, id: &str, key: &str, place: u32) -> Result {
     }
     let result = start_new(service, id, key, pci, &device);
     match result {
-        Ok(()) => inventory::attach_foreign(pci, name),
+        Ok(()) => {
+            let messages = find(|node| node.pci.number() == place && node.messages.is_some());
+            inventory::attach_foreign(pci, name, messages.is_some());
+        }
         Err(error) => {
             println!(
                 "Dispositivo {}: {name} no lo arranca, error {:#x}.",
@@ -252,7 +307,9 @@ fn add(driver: *mut DriverObject, id: &str, key: &str, pci: Pci, device: &Device
     let add_device = unsafe { (*(*driver).extension).add_device };
     // It is not one of devices.
     let add_device = add_device.ok_or(Status::INVALID_DEVICE_REQUEST)?;
-    let vector = pci.line().map(interrupts::vector_of);
+    let messages = Messages::choose(pci, &enum_key(id)).map(Arc::new);
+    let vector = pci.line().filter(|_| messages.is_none());
+    let vector = vector.map(interrupts::vector_of);
     let name = format!(r"\Device\NTPNP_PCI{:04x}", pci.number());
     let mut wide_name = wide(&name);
     let own_name = super::string(&mut wide_name);
@@ -272,8 +329,9 @@ fn add(driver: *mut DriverObject, id: &str, key: &str, pci: Pci, device: &Device
         driver: driver as u64,
         object: object as u64,
         name,
-        resources: resources_of(device, vector),
+        resources: resources_of(device, vector, messages.as_deref()),
         vector,
+        messages,
         interfaces: Mutex::new(Vec::new()),
     });
     NODES.lock().push(node.clone());
@@ -290,9 +348,9 @@ fn add(driver: *mut DriverObject, id: &str, key: &str, pci: Pci, device: &Device
             (*one).flags &= !DeviceObject::INITIALIZING;
         }
     }
-    let list = resource_list(&node);
-    let list = list.as_ptr() as u64;
-    let started = ask(&node, minor::START, [list, list, 0, 0]).and_then(|_| {
+    let lists = [0, 1].map(|which| resource_list(&node, &node.resources[which]));
+    let [raw, translated] = [0, 1].map(|which: usize| lists[which].as_ptr() as u64);
+    let started = ask(&node, minor::START, [raw, translated, 0, 0]).and_then(|_| {
         // It can say afterwards that it does not work.
         const FAILED: u64 = 0x04;
         const DISABLED: u64 = 0x01;
@@ -324,6 +382,9 @@ fn ask(node: &Node, minor: u8, parameters: [u64; 4]) -> Result<u64> {
 
 /// Its driver has finished with it, or has never started.
 fn forget(node: &Arc<Node>) {
+    if let Some(messages) = &node.messages {
+        messages.stop();
+    }
     node.pci.disable();
     let on = core::mem::take(&mut *node.interfaces.lock());
     for one in on.iter().filter(|one| one.is_on) {
@@ -434,10 +495,13 @@ unsafe fn answer(
     let object = node.object;
     Some(match stack.minor {
         minor::START => {
-            let has_ports = node.resources.iter().any(|one| one.kind == 1);
+            let has_ports = node.resources[0].iter().any(|one| one.kind == 1);
             node.pci.enable();
             if has_ports {
                 node.pci.enable_ports();
+            }
+            if let Some(messages) = &node.messages {
+                messages.start();
             }
             Ok(0)
         }
@@ -465,12 +529,10 @@ unsafe fn answer(
         }
         minor::INTERFACE => unsafe {
             let size = two as u16;
-            if !give_bus(
-                node,
-                one as *const [u8; 16],
-                size,
-                three as *mut BusInterface,
-            ) {
+            let which = *(one as *const [u8; 16]);
+            if !give_bus(node, which, size, three as *mut BusInterface)
+                && !give_table(node, which, size, three as *mut TableInterface)
+            {
                 return None;
             }
             Ok(outcome.information)
@@ -582,19 +644,14 @@ pub struct BusInterface {
     read: Configure,
 }
 
-unsafe fn give_bus(
-    node: &Node,
-    which: *const [u8; 16],
-    size: u16,
-    target: *mut BusInterface,
-) -> bool {
+unsafe fn give_bus(node: &Node, which: [u8; 16], size: u16, target: *mut BusInterface) -> bool {
     /// `GUID_BUS_INTERFACE_STANDARD`.
     const STANDARD: [u8; 16] = [
         0x80, 0x82, 0x6B, 0x49, 0x25, 0x6F, 0xD0, 0x11, 0xBE, 0xAF, 0x08, 0x00, 0x2B, 0xE2, 0x09,
         0x2F,
     ];
     let own = size_of::<BusInterface>() as u16;
-    if unsafe { *which } != STANDARD || size < own {
+    if which != STANDARD || size < own {
         return false;
     }
     unsafe {
@@ -611,6 +668,63 @@ unsafe fn give_bus(
         });
     }
     true
+}
+
+/// `PCI_MSIX_TABLE_CONFIG_INTERFACE`, up to what Microsoft has not reserved.
+#[repr(C)]
+pub struct TableInterface {
+    size: u16,
+    version: u16,
+    context: u64,
+    refer: extern "win64" fn(u64),
+    leave: extern "win64" fn(u64),
+    set: unsafe extern "win64" fn(u64, u32, u32) -> Status,
+    mask: unsafe extern "win64" fn(u64, u32) -> Status,
+    unmask: unsafe extern "win64" fn(u64, u32) -> Status,
+}
+
+unsafe fn give_table(node: &Node, which: [u8; 16], size: u16, target: *mut TableInterface) -> bool {
+    /// `GUID_MSIX_TABLE_CONFIG_INTERFACE`.
+    const TABLE: [u8; 16] = [
+        0x0B, 0x46, 0x6A, 0x1A, 0x4F, 0x19, 0x5D, 0x45, 0xB3, 0x4B, 0xB8, 0x4C, 0x5B, 0x05, 0x71,
+        0x2B,
+    ];
+    let own = size_of::<TableInterface>() as u16;
+    if which != TABLE || size < own {
+        return false;
+    }
+    unsafe {
+        target.write(TableInterface {
+            size: own,
+            version: 1,
+            context: node.object,
+            refer: nothing,
+            leave: nothing,
+            set: set_entry,
+            mask: mask_entry,
+            unmask: unmask_entry,
+        });
+    }
+    true
+}
+
+fn with_table(context: u64, action: impl FnOnce(&Messages) -> Status) -> Status {
+    match node(context as *mut DeviceObject).map(|node| node.messages.clone()) {
+        Some(Some(messages)) => action(&messages),
+        _ => Status::INVALID_PARAMETER,
+    }
+}
+
+unsafe extern "win64" fn set_entry(context: u64, entry: u32, message: u32) -> Status {
+    with_table(context, |table| table.set_entry(entry, message))
+}
+
+unsafe extern "win64" fn mask_entry(context: u64, entry: u32) -> Status {
+    with_table(context, |table| table.mask_entry(entry, true))
+}
+
+unsafe extern "win64" fn unmask_entry(context: u64, entry: u32) -> Status {
+    with_table(context, |table| table.mask_entry(entry, false))
 }
 
 extern "win64" fn nothing(_context: u64) {}
@@ -681,8 +795,8 @@ pub unsafe extern "win64" fn property(
     let number = node.pci.number();
     let of_text =
         |text: &str| -> Vec<u8> { wide(text).iter().flat_map(|c| c.to_le_bytes()).collect() };
-    let of_list = || {
-        resource_list(&node)
+    let of_list = |which: usize| {
+        resource_list(&node, &node.resources[which])
             .iter()
             .flat_map(|one| one.to_le_bytes())
             .collect()
@@ -692,7 +806,8 @@ pub unsafe extern "win64" fn property(
         0 => kept("DeviceDesc"),
         1 => kept("HardwareID"),
         2 => kept("CompatibleIDs"),
-        3 | 4 | 21 => Ok(Some(of_list())),
+        3 | 21 => Ok(Some(of_list(0))),
+        4 => Ok(Some(of_list(1))),
         5 => kept("Class"),
         6 => kept("ClassGUID"),
         7 => kept("Driver"),

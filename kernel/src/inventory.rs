@@ -47,6 +47,14 @@ pub fn init() {
     add_serial(1, serial::is_present());
 }
 
+/// The "line" of a device that interrupts with messages: they are negative, as in Windows.
+const BY_MESSAGE: u32 = -2_i32 as u32;
+
+fn line_of(device: Pci) -> u32 {
+    let line = device.line().filter(|&line| line != 0xFF);
+    line.map_or(comun::device::NONE, u32::from)
+}
+
 fn describe(device: Pci) -> Device {
     let ((vendor, product), (class, revision)) = (device.id(), device.whole_class());
     Device {
@@ -57,10 +65,7 @@ fn describe(device: Pci) -> Device {
         class,
         revision: revision.into(),
         subsystem: device.subsystem(),
-        line: device
-            .line()
-            .filter(|&line| line != 0xFF)
-            .map_or(comun::device::NONE, u32::from),
+        line: line_of(device),
         regions: device.regions(),
         behind: device.behind().unwrap_or(comun::device::NONE),
         ..Device::EMPTY
@@ -78,9 +83,12 @@ pub fn fail(device: Pci, driver: &str) {
 }
 
 /// The same, with a driver of Windows.
-pub fn attach_foreign(device: Pci, driver: &str) {
+pub fn attach_foreign(device: Pci, driver: &str, has_messages: bool) {
     set(device, driver, state::WORKS);
     set_foreign(device, function::FOREIGN);
+    if has_messages {
+        set_line(device, BY_MESSAGE);
+    }
 }
 
 pub fn fail_foreign(device: Pci, driver: &str) {
@@ -92,13 +100,22 @@ pub fn fail_foreign(device: Pci, driver: &str) {
 pub fn detach(device: Pci) {
     set(device, "", state::UNKNOWN);
     set_foreign(device, 0);
+    set_line(device, line_of(device));
 }
 
 fn set_foreign(device: Pci, functions: u32) {
+    change(device, |one| one.functions = functions);
+}
+
+fn set_line(device: Pci, line: u32) {
+    change(device, |one| one.line = line);
+}
+
+fn change(device: Pci, action: impl FnOnce(&mut Device)) {
     let mut all = ALL.lock();
     let is_it = |one: &&mut Device| one.kind == kind::PCI && one.place == device.number();
     if let Some(one) = all.fixed.iter_mut().find(is_it) {
-        one.functions = functions;
+        action(one);
     }
 }
 
