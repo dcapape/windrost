@@ -51,8 +51,8 @@ def symbols(iso):
     return []
 
 
-def describe(monitor, iso):
-    """A text with all of it."""
+def namer(iso):
+    """What says in which function an address is, or `None`."""
     functions = symbols(iso)
     starts = [start for start, *_ in functions]
 
@@ -62,6 +62,19 @@ def describe(monitor, iso):
             return None
         return f"{functions[at][2]}+{address - starts[at]:#x}"
 
+    return name
+
+
+def translate(text, name):
+    """The same text, with a line for each address of the kernel that is known."""
+    def put(found):
+        called = name(int(found[0], 16))
+        return f"\n   {called}" if called else found[0]
+    return re.sub(r"0xffffffff[0-9a-f]{8}\b", put, text)
+
+
+def describe(monitor, name):
+    """A text with all of it."""
     lines = []
     count = len(re.findall(r"CPU #", ask(monitor, "info cpus")))
     # Twice, in case it goes round.

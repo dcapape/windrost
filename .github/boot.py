@@ -123,7 +123,7 @@ def main():
     print(f"{options.iso.name}: {'KVM' if fast else 'without KVM'}", flush=True)
     start = time.monotonic()
     found_at = None
-    places = ""
+    places, broken = "", None
     wanted, restarted = 2 if options.twice else 1, False
     error = f"«{options.expected}» has not come out in {options.timeout} s"
     qemu = subprocess.Popen(command)
@@ -157,7 +157,12 @@ def main():
         if qemu.poll() is None:
             screenshot(monitor, folder / "screen.png")
             if error:
-                places = where.describe(monitor, options.iso)
+                name = where.namer(options.iso)
+                places = where.describe(monitor, name)
+                if not broken:
+                    # It makes the kernel say what each thread is waiting for.
+                    tell(monitor, "nmi")
+                    time.sleep(3)
     finally:
         qemu.kill()
         qemu.wait()
@@ -166,7 +171,8 @@ def main():
         for path in folder.glob("usb-*"):
             path.unlink()
 
-    print(log.read_bytes().decode(errors="replace"))
+    text = log.read_bytes().decode(errors="replace")
+    print(where.translate(text, name) if error and places else text)
     if error:
         print(places)
         sys.exit(f"ERROR: {error}")

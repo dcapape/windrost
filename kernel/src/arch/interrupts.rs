@@ -458,6 +458,9 @@ fn fatal(vector: u8, f: &TrapFrame) -> ! {
     println!("rbp={:016x} r8 ={:016x} r9 ={:016x}", f.rbp, f.r8, f.r9);
     println!("r10={:016x} r11={:016x} r12={:016x}", f.r10, f.r11, f.r12);
     println!("r13={:016x} r14={:016x} r15={:016x}", f.r13, f.r14, f.r15);
+    if vector == NMI {
+        scheduler::describe();
+    }
     println!("Sistema detenido.");
     cpu::halt()
 }

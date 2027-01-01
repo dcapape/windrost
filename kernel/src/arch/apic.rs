@@ -20,12 +20,15 @@ const COMMAND: u32 = 0x300;
 const COMMAND_TARGET: u32 = 0x310;
 const LVT_TIMER: u32 = 0x320;
 const LVT_LINT0: u32 = 0x350;
+const LVT_LINT1: u32 = 0x360;
 const INITIAL_COUNT: u32 = 0x380;
 const CURRENT_COUNT: u32 = 0x390;
 const DIVIDE: u32 = 0x3E0;
 
 /// LINT0 requests come from the 8259s, which supply the vector.
 const LVT_EXTERNAL: u32 = 0b111 << 8;
+/// LINT1 is the button that some computers have to ask what is going on.
+const LVT_NMI: u32 = 0b100 << 8;
 const LVT_MASKED: u32 = 1 << 16;
 const LVT_PERIODIC: u32 = 1 << 17;
 const DIVIDE_BY_16: u32 = 0b0011;
@@ -143,6 +146,7 @@ pub fn init() -> Result<u64, OutOfMemory> {
 
     // Only this processor receives the device interrupts.
     write(LVT_LINT0, LVT_EXTERNAL);
+    write(LVT_LINT1, LVT_NMI);
     start_timer();
     Ok(hz)
 }
