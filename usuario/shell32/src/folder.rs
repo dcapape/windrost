@@ -829,7 +829,7 @@ fn run_command(owner: u64, verb: &str, files: &Files) -> i32 {
         return result.map_or_else(|error| (0x8007_0000 | error) as i32, |()| S_OK);
     }
     if verb == PROPERTIES_OF.0 {
-        return match crate::sheet::properties_of(owner, files) {
+        return match crate::property_sheet::open(files) {
             true => S_OK,
             false => FILE_NOT_FOUND,
         };

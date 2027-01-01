@@ -1,15 +1,15 @@
 //! NT texts: with their size in front and no null at the end, in UTF-16 or in the encoding of the
 //! functions ending in `A`, which in windrost is UTF-8.
 
+use crate::heap;
 use crate::path::{from_pointer, units};
-use crate::{heap, path};
 use alloc::string::String;
 use alloc::vec::Vec;
 use comun::nt::{Status, UnicodeString};
 use core::cmp::Ordering;
 use core::ffi::CStr;
 
-const BUFFER_TOO_SMALL: Status = Status(0xC000_0023);
+pub const BUFFER_TOO_SMALL: Status = Status(0xC000_0023);
 
 /// `ANSI_STRING`.
 #[repr(C)]
@@ -20,7 +20,7 @@ pub struct AnsiString {
 }
 
 /// As Windows compares: each unit on its own, and without changing size.
-fn upper(unit: u16) -> u16 {
+pub fn upper(unit: u16) -> u16 {
     let mut upper = match char::from_u32(unit as u32) {
         Some(c) => c.to_uppercase(),
         None => return unit,
@@ -31,7 +31,7 @@ fn upper(unit: u16) -> u16 {
     }
 }
 
-fn lower(unit: u16) -> u16 {
+pub fn lower(unit: u16) -> u16 {
     let mut lower = match char::from_u32(unit as u32) {
         Some(c) => c.to_lowercase(),
         None => return unit,
@@ -42,7 +42,7 @@ fn lower(unit: u16) -> u16 {
     }
 }
 
-fn compare(a: &[u16], b: &[u16], ignore_case: u8) -> Ordering {
+pub fn compare(a: &[u16], b: &[u16], ignore_case: u8) -> Ordering {
     if ignore_case == 0 {
         return a.cmp(b);
     }
@@ -158,7 +158,7 @@ fn allocate(text: &[u16]) -> Option<UnicodeString> {
 }
 
 /// Leaves the text in `target`, or in a new block if requested.
-unsafe fn give(target: *mut UnicodeString, text: &[u16], is_new: u8) -> Status {
+pub unsafe fn give(target: *mut UnicodeString, text: &[u16], is_new: u8) -> Status {
     const OVERFLOW: Status = Status(0x8000_0005);
     unsafe {
         if is_new != 0 {
@@ -177,6 +177,12 @@ unsafe fn give(target: *mut UnicodeString, text: &[u16], is_new: u8) -> Status {
     }
     Status::SUCCESS
 }
+
+pub const EMPTY: UnicodeString = UnicodeString {
+    length: 0,
+    maximum_length: 0,
+    buffer: core::ptr::null_mut(),
+};
 
 /// The same, from a text that is already written.
 pub unsafe fn copy(target: *mut UnicodeString, source: &UnicodeString, is_new: u8) -> Status {
@@ -230,7 +236,7 @@ pub unsafe extern "system" fn RtlDuplicateUnicodeString(
     const ALWAYS_ALLOCATE: u32 = 2;
     let text = unsafe { text(source) };
     if text.is_empty() && flags & ALWAYS_ALLOCATE == 0 {
-        unsafe { *target = path::unicode(&[]) };
+        unsafe { *target = EMPTY };
         return Status::SUCCESS;
     }
     unsafe { give(target, text, 1) }
@@ -293,7 +299,7 @@ pub unsafe extern "system" fn RtlFreeAnsiString(string: *mut AnsiString) {
     }
 }
 
-unsafe fn bytes<'a>(string: *const AnsiString) -> &'a [u8] {
+pub unsafe fn bytes<'a>(string: *const AnsiString) -> &'a [u8] {
     unsafe {
         let string = &*string;
         match string.length {

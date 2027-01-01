@@ -118,6 +118,27 @@ impl Volume {
         both!(self, volume => volume.identity())
     }
 
+    /// Changes its name.
+    pub fn set_label(&mut self, label: &str) -> Result {
+        both!(self, volume => volume.set_label(label))
+    }
+
+    /// The extended attributes of a file, as they are in the disk.
+    pub fn extended(&mut self, entry: &Entry) -> Result<Vec<u8>> {
+        match self {
+            Self::Fat(_) => Err(Status::EXTENDED_NOT_SUPPORTED),
+            Self::Ntfs(volume) => volume.extended(entry),
+        }
+    }
+
+    pub fn set_extended(&mut self, entry: &Entry, data: &[u8], summary: &[u8]) -> Result {
+        match self {
+            Self::Fat(_) if data.is_empty() => Ok(()),
+            Self::Fat(_) => Err(Status::EXTENDED_NOT_SUPPORTED),
+            Self::Ntfs(volume) => volume.set_extended(entry, data, summary),
+        }
+    }
+
     pub fn capacity(&self) -> u64 {
         both!(self, volume => volume.capacity())
     }
@@ -190,9 +211,69 @@ impl Volume {
         both!(self, volume => volume.find(directory, name))
     }
 
+    /// Whether an entry is one of those of a folder.
+    pub fn is_in(&self, entry: &Entry, folder: &Entry) -> bool {
+        match self {
+            Self::Fat(_) => fat::Volume::is_in(entry, folder),
+            Self::Ntfs(_) => ntfs::Volume::is_in(entry, folder),
+        }
+    }
+
+    /// When a folder was created and when it changed, as the disk says. The root of FAT32 has no
+    /// dates.
+    pub fn times(&mut self, folder: &Entry) -> Result<[i64; 2]> {
+        both!(self, volume => volume.times(folder))
+    }
+
     /// Creates a file or a folder. The name must not already exist.
     pub fn create(&mut self, parent: &Entry, name: &str, attributes: u8) -> Result<Entry> {
-        both!(self, volume => volume.create(parent, name, attributes))
+        self.create_with(parent, name, attributes, None)
+    }
+
+    /// The same, and it has that security if the volume keeps it.
+    pub fn create_with(
+        &mut self,
+        parent: &Entry,
+        name: &str,
+        attributes: u8,
+        descriptor: Option<&[u8]>,
+    ) -> Result<Entry> {
+        match self {
+            Self::Fat(volume) => volume.create(parent, name, attributes),
+            Self::Ntfs(volume) => volume.create(parent, name, attributes, descriptor),
+        }
+    }
+
+    /// Whether each file has its security in the disk. Only in those that can be changed.
+    pub fn has_security(&self) -> bool {
+        matches!(self, Self::Ntfs(volume) if volume.is_own())
+    }
+
+    /// The security descriptor of a file as the disk has it.
+    pub fn security(&mut self, entry: &Entry) -> Result<Option<Vec<u8>>> {
+        match self {
+            Self::Fat(_) => Ok(None),
+            Self::Ntfs(volume) => volume.security(entry),
+        }
+    }
+
+    pub fn set_security(&mut self, entry: &Entry, descriptor: &[u8]) -> Result {
+        match self {
+            Self::Fat(_) => Err(Status::NOT_SUPPORTED),
+            Self::Ntfs(volume) => volume.set_security(entry, descriptor),
+        }
+    }
+
+    /// As if another system had used it. For the tests.
+    pub fn set_out(&mut self) {
+        if let Self::Ntfs(volume) = self {
+            volume.set_out();
+        }
+    }
+
+    /// Whether another system had used it before it was mounted. Of FAT32 it is not known.
+    pub fn was_out(&self) -> bool {
+        matches!(self, Self::Ntfs(volume) if volume.was_out())
     }
 
     /// Renames a file or moves it to another folder. The new name must not exist, unless it is its

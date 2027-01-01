@@ -47,31 +47,49 @@ pub unsafe extern "system" fn AccessCheckByType(
     }
 }
 
-/// `PRIVILEGE_SET`: how many, whether all are needed, and each one with its options. The program
-/// has none.
+/// Two lists, of one identifier each. Everything is freed with `LocalFree`.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn PrivilegeCheck(
-    _token: u64,
-    wanted: *mut u32,
-    result: *mut Bool,
+pub unsafe extern "system" fn DeriveCapabilitySidsFromName(
+    name: *const u16,
+    groups: *mut *mut u64,
+    group_count: *mut u32,
+    sids: *mut *mut u64,
+    sid_count: *mut u32,
 ) -> Bool {
-    if wanted.is_null() || result.is_null() {
+    const LONGEST: usize = 48;
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn RtlDeriveCapabilitySidsFromName(
+            name: *const comun::nt::UnicodeString,
+            group: *mut u8,
+            capability: *mut u8,
+        ) -> Status;
+    }
+    if name.is_null() || groups.is_null() || sids.is_null() {
         return fail(error::INVALID_PARAMETER);
     }
-    // SAFETY: the caller guarantees it.
-    unsafe { *result = (*wanted == 0) as Bool };
-    TRUE
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn DeriveCapabilitySidsFromName(
-    _name: *const u16,
-    _groups: u64,
-    _group_count: u64,
-    _sids: u64,
-    _sid_count: u64,
-) -> Bool {
-    fail(error::NOT_SUPPORTED)
+    let new = |size| crate::memory::LocalAlloc(0, size);
+    unsafe {
+        let name = crate::text::wide(name);
+        let name = comun::nt::UnicodeString {
+            length: name.len() as u16 * 2,
+            maximum_length: name.len() as u16 * 2,
+            buffer: name.as_ptr().cast_mut(),
+        };
+        let blocks = [new(LONGEST), new(LONGEST), new(8), new(8)];
+        if blocks.iter().any(|block| block.is_null()) {
+            for block in blocks {
+                crate::memory::LocalFree(block);
+            }
+            return fail(error::NOT_ENOUGH_MEMORY);
+        }
+        let [group, sid, group_list, sid_list] = blocks;
+        *group_list.cast::<u64>() = group as u64;
+        *sid_list.cast::<u64>() = sid as u64;
+        (*groups, *sids) = (group_list.cast(), sid_list.cast());
+        (*group_count, *sid_count) = (1, 1);
+        crate::check(RtlDeriveCapabilitySidsFromName(&name, group, sid))
+    }
 }
 
 #[unsafe(no_mangle)]

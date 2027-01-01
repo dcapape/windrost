@@ -17,16 +17,20 @@ mod acl;
 mod activation;
 mod ansi;
 mod atoms;
+mod audit;
+mod audit_policy;
 mod authz;
 mod barrier;
 mod bluetooth;
 mod calendar;
 mod cards;
 mod console;
+mod container;
 mod counters;
 mod credentials;
 mod crypto;
 mod dates;
+mod debugger;
 mod descriptor;
 mod devices;
 mod dos;
@@ -49,6 +53,7 @@ mod local_atoms;
 mod locale;
 mod lz;
 mod machine;
+mod mailslot;
 mod mapping;
 mod memory;
 mod misc;
@@ -66,6 +71,7 @@ mod pipe;
 mod pool;
 mod port;
 mod power;
+mod privileges;
 mod process;
 mod processes;
 mod profile;
@@ -95,6 +101,7 @@ mod thread;
 mod time;
 mod topology;
 mod traces;
+mod transactions;
 mod ui_languages;
 mod unusual;
 mod usb;
@@ -122,7 +129,9 @@ mod error {
     pub const INVALID_PARAMETER: u32 = 87;
     pub const BUFFER_OVERFLOW: u32 = 111;
     pub const INSUFFICIENT_BUFFER: u32 = 122;
+    pub const INVALID_DATA: u32 = 13;
     pub const INVALID_NAME: u32 = 123;
+    pub const LABEL_TOO_LONG: u32 = 154;
     pub const NEGATIVE_SEEK: u32 = 131;
     pub const ALREADY_EXISTS: u32 = 183;
     pub const ENVVAR_NOT_FOUND: u32 = 203;
@@ -130,6 +139,8 @@ mod error {
     pub const IO_PENDING: u32 = 997;
     pub const DIRECTORY: u32 = 267;
     pub const NO_MORE_FILES: u32 = 18;
+    pub const NO_MORE_ITEMS: u32 = 259;
+    pub const NOT_OWNER: u32 = 288;
     pub const BAD_LENGTH: u32 = 24;
     pub const BAD_EXE_FORMAT: u32 = 193;
     pub const SEM_TIMEOUT: u32 = 121;
@@ -151,9 +162,14 @@ comun::runtime!();
 #[unsafe(no_mangle)]
 pub extern "system" fn inicio_kernel32(_module: u64, reason: u32, _reserved: u64) -> Bool {
     const PROCESS_ATTACH: u32 = 1;
-    if reason == PROCESS_ATTACH {
-        console::start();
-        environment::start();
+    const THREAD_DETACH: u32 = 3;
+    match reason {
+        PROCESS_ATTACH => {
+            console::start();
+            environment::start();
+        }
+        THREAD_DETACH => process::forget_needs(thread::GetCurrentThreadId()),
+        _ => {}
     }
     TRUE
 }

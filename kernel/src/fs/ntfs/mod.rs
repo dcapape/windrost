@@ -16,6 +16,7 @@ mod extend;
 mod format;
 mod index;
 mod record;
+mod secure;
 mod space;
 mod upcase;
 
@@ -126,6 +127,12 @@ pub struct Volume {
     releasing: Vec<Run>,
     /// The volume says that it is in use.
     marked: bool,
+    /// The security descriptors, once they have been needed, and whether what is being done now has
+    /// added any.
+    catalog: Option<secure::Catalog>,
+    is_catalog_new: bool,
+    /// Another system had used it before it was mounted.
+    was_out: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -188,6 +195,15 @@ impl Volume {
 
     pub fn is_own(&self) -> bool {
         self.own
+    }
+
+    /// Whether another system had used it before it was mounted.
+    pub fn was_out(&self) -> bool {
+        self.was_out
+    }
+
+    pub fn set_out(&mut self) {
+        self.was_out = true;
     }
 
     fn open_if(mut disk: Disk, only_ours: bool) -> Result<Self> {
@@ -259,6 +275,7 @@ impl Volume {
         volume.mirror = mirror;
         volume.load_tables(mft)?;
         if forget {
+            volume.was_out = true;
             volume.empty_log()?;
         }
         if own {
@@ -291,6 +308,9 @@ impl Volume {
             released: BTreeMap::new(),
             releasing: Vec::new(),
             marked: false,
+            catalog: None,
+            is_catalog_new: false,
+            was_out: false,
         }
     }
 
@@ -428,6 +448,7 @@ impl Volume {
 
     fn begin(&mut self) {
         self.before = self.counts;
+        self.is_catalog_new = false;
         self.journal.begin();
     }
 
@@ -460,6 +481,9 @@ impl Volume {
         self.files.clear();
         self.nodes.clear();
         self.marked = false;
+        if self.is_catalog_new {
+            self.catalog = None;
+        }
         // The MFT may have grown.
         let file = self.load(MFT);
         _ = file.and_then(|file| self.note_mft(&file));
@@ -1048,6 +1072,9 @@ impl Volume {
         if let Some(attr) = file.find(REPARSE, "").cloned() {
             let tag = self.value(&attr)?;
             summary[52..].copy_from_slice(corrupt(tag.get(..4))?);
+        } else if let Some(attr) = file.find(record::EXTENDED_SUMMARY, "").cloned() {
+            let size = self.value(&attr)?;
+            summary[52..54].copy_from_slice(corrupt(size.get(..2))?);
         }
         Ok(summary)
     }
@@ -1077,6 +1104,54 @@ impl Volume {
         let label = label.as_chunks::<2>().0.iter();
         let label: Vec<u16> = label.map(|&pair| u16::from_le_bytes(pair)).collect();
         Ok((self.serial, String::from_utf16_lossy(&label)))
+    }
+
+    pub fn set_label(&mut self, label: &str) -> Result {
+        const LONGEST: usize = 32;
+        let units = record::units(label);
+        if units.len() > LONGEST {
+            return Err(Status::INVALID_VOLUME_LABEL);
+        }
+        let data: Vec<u8> = units.iter().flat_map(|unit| unit.to_le_bytes()).collect();
+        self.whole(|volume| {
+            let mut file = File::clone(&*volume.load(VOLUME)?);
+            volume.set_value(&mut file, record::VOLUME_NAME, "", &data)?;
+            volume.save(&mut file)
+        })
+    }
+
+    /// The extended attributes of a file: names with a value each.
+    pub fn extended(&mut self, entry: &Entry) -> Result<Vec<u8>> {
+        let file = self.file_of(entry)?;
+        let data = file.find(record::EXTENDED, "");
+        let data = data.map(|attr| self.value(attr)).transpose()?;
+        Ok(data.unwrap_or_default())
+    }
+
+    pub fn set_extended(&mut self, entry: &Entry, data: &[u8], summary: &[u8]) -> Result {
+        let file = self.file_of(entry)?;
+        if data.is_empty() && file.find(record::EXTENDED, "").is_none() {
+            return Ok(());
+        }
+        self.whole(|volume| {
+            let mut file = File::clone(&*volume.file_of(entry)?);
+            for (kind, data) in [
+                (record::EXTENDED_SUMMARY, summary),
+                (record::EXTENDED, data),
+            ] {
+                // Without contents it frees what it took, also when it goes away.
+                let value = if data.is_empty() { &[][..] } else { data };
+                volume.set_value(&mut file, kind, "", value)?;
+            }
+            if data.is_empty() {
+                let is_of_these =
+                    |kind: u32| [record::EXTENDED_SUMMARY, record::EXTENDED].contains(&kind);
+                file.attrs.retain(|attr| !is_of_these(attr.kind));
+            }
+            volume.save(&mut file)?;
+            volume.stale.insert(file.number);
+            Ok(())
+        })
     }
 
     // --- Contents ---
@@ -1399,6 +1474,18 @@ impl Volume {
         self.entry(&file, &item.key).map(Some)
     }
 
+    /// Whether an entry is one of those of a folder.
+    pub fn is_in(entry: &Entry, folder: &Entry) -> bool {
+        entry.parent == Self::record_of(folder)
+    }
+
+    /// When a folder was created and when it changed, as the disk says.
+    pub fn times(&mut self, folder: &Entry) -> Result<[i64; 2]> {
+        let file = self.file_of(folder)?;
+        let standard = file.standard()?;
+        Ok([CREATED, MODIFIED].map(|at| u64_at(standard, at) as i64))
+    }
+
     /// A name of a file, for the folder and for the file itself.
     fn name_value(&mut self, folder: &File, file: &File, name: &str) -> Result<Vec<u8>> {
         if !is_valid_name(name) {
@@ -1459,7 +1546,15 @@ impl Volume {
         Ok(())
     }
 
-    pub fn create(&mut self, parent: &Entry, name: &str, attributes: u8) -> Result<Entry> {
+    /// `descriptor` is its security. Without one, it has the one that the volume started with.
+    pub fn create(
+        &mut self,
+        parent: &Entry,
+        name: &str,
+        attributes: u8,
+        descriptor: Option<&[u8]>,
+    ) -> Result<Entry> {
+        let descriptor = descriptor.filter(|_| self.has_catalog());
         self.whole(|volume| {
             let folder = volume.file_of(parent)?;
             let is_directory = attributes & fat::DIRECTORY != 0;
@@ -1469,7 +1564,11 @@ impl Volume {
                 put64(&mut standard, at, now);
             }
             put32(&mut standard, ATTRIBUTES, attributes as u32 & SIMPLE);
-            put32(&mut standard, SECURITY_ID, format::inherited(is_directory));
+            let security = match descriptor {
+                Some(descriptor) => volume.security_id(descriptor)?,
+                None => format::inherited(is_directory),
+            };
+            put32(&mut standard, SECURITY_ID, security);
             let (number, sequence) = volume.new_record()?;
             let mut flags = record::IN_USE;
             let content = match is_directory {

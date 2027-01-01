@@ -2,35 +2,7 @@
 
 use crate::base::{client, send};
 use crate::native::*;
-
-/// Colors, with blue in the high bits.
-pub mod theme {
-    pub const ACCENT: u32 = 0xD7_7800;
-    pub const WINDOW: u32 = 0xFF_FFFF;
-    pub const FACE: u32 = 0xF0_F0F0;
-    pub const TEXT: u32 = 0x00_0000;
-    pub const TEXT_DISABLED: u32 = 0x6D_6D6D;
-    pub const TEXT_FAINT: u32 = 0xA0_A0A0;
-    /// Selected without the keyboard, and under the mouse.
-    pub const SELECTED_AWAY: u32 = 0xD9_D9D9;
-    /// The whole row of a tree, with its icon and its button, which stay as they are.
-    pub const SELECTED_ROW: u32 = 0xFF_E8CC;
-    pub const HOT: u32 = 0xFB_F1E5;
-    pub const HOT_BORDER: u32 = 0xF0_B400;
-    pub const PRESSED: u32 = 0xF7_E4CC;
-    /// Separator lines.
-    pub const LINE: u32 = 0xE5_E5E5;
-    pub const EDGE: u32 = 0xD9_D9D9;
-    pub const BORDER: u32 = 0xAC_ACAC;
-    pub const BUTTON: u32 = 0xE1_E1E1;
-    pub const BUTTON_BORDER: u32 = 0xAD_ADAD;
-    pub const MARK: u32 = 0x33_3333;
-    /// The one that acts as transparent in old drawings.
-    pub const GRAY: u32 = 0xC0_C0C0;
-    pub const ARROW: u32 = 0x60_6060;
-    pub const TIP_TEXT: u32 = 0x57_5757;
-    pub const TIP_BORDER: u32 = 0x76_7676;
-}
+pub(crate) use crate::theme;
 
 /// No color: `CLR_NONE` and `CLR_DEFAULT`.
 pub const NO_COLOR: u32 = 0xFFFF_FFFF;
@@ -79,7 +51,7 @@ pub fn frame(context: u64, area: &Rect, color: u32) {
 pub fn focus(context: u64, area: &Rect) {
     // SAFETY: the pointer is valid.
     unsafe {
-        let old = SetTextColor(context, theme::TEXT);
+        let old = SetTextColor(context, theme::text());
         DrawFocusRect(context, area);
         SetTextColor(context, old);
     }
@@ -248,8 +220,8 @@ pub fn chevron(context: u64, area: &Rect, direction: Direction, reach: i32, colo
 
 /// Checkbox, empty, checked or halfway.
 pub fn check_box(context: u64, area: &Rect, checked: bool, hot: bool) {
-    fill(context, area, theme::WINDOW);
-    let color = if hot { theme::ACCENT } else { theme::MARK };
+    fill(context, area, theme::window());
+    let color = if hot { theme::accent() } else { theme::mark() };
     frame(context, area, color);
     if !checked {
         return;

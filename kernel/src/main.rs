@@ -4,14 +4,17 @@
 extern crate alloc;
 
 mod arch;
+mod audit;
 mod benchmark;
 mod bluetooth;
 mod computer;
 mod console;
+mod debug;
 mod desktop;
 mod device;
 mod display;
 mod driver;
+mod efi;
 mod exception;
 mod firmware;
 mod fs;
@@ -26,8 +29,12 @@ mod keyboard;
 mod layouts;
 mod letters;
 mod limine;
+mod lpc;
+mod mailslot;
 mod memory;
+mod names;
 mod net;
+mod notification;
 mod object;
 mod pe;
 mod picture;
@@ -36,6 +43,7 @@ mod pointer;
 mod port;
 mod power;
 mod process;
+mod profile;
 mod redirector;
 mod report;
 mod scheduler;
@@ -53,6 +61,8 @@ mod terminal;
 mod tests;
 mod time;
 mod touchpad;
+mod trace;
+mod transaction;
 mod usb;
 mod virtio;
 mod wait;
@@ -110,6 +120,7 @@ extern "C" fn kmain() -> ! {
 
     report::step("reloj");
     time::init();
+    efi::init().expect("sin memoria para el firmware");
     report::step("procesadores");
     match processor::start_others() {
         1 => println!("Procesadores: 1"),
@@ -207,10 +218,6 @@ extern "C" fn kmain() -> ! {
             // The services and the scheduled tasks that start on their own. Without it, whoever
             // needs one opens it.
             _ = process::start_service(comun::keeper::MANAGER_INDEX);
-            if is_installed(UPDATES) {
-                // Without memory for it, the apps stay as they are.
-                _ = scheduler::spawn("actualizaciones", scheduler::NORMAL, keep_updates);
-            }
             if is_installed(DESKTOP) {
                 keep_desktop();
             }
@@ -268,27 +275,6 @@ fn start_page_file() {
 
 /// It sets the time over the network, if the user has asked for it.
 const CLOCK: &str = r"C:\Windows\System32\w32tm.exe";
-
-/// It looks for new versions of the apps, and installs them if the user wants. This is its service,
-/// and the user opens its window.
-const UPDATES: &str = r"C:\Windows\System32\windrost-update.exe";
-
-/// Opens the service again if it closes, except right after opening: it would do so again.
-fn keep_updates() {
-    const TOO_SOON: u64 = 10 * scheduler::TICKS_PER_SECOND;
-    loop {
-        let start = scheduler::ticks();
-        let result = process::run(UPDATES, "/servicio", false, integrity::HIGH);
-        // It is one of the programs that are closed.
-        if power::is_ending() {
-            return;
-        }
-        if scheduler::ticks() < start + TOO_SOON {
-            println!("Windrost Update: el servicio no se queda abierto: {result:x?}");
-            return;
-        }
-    }
-}
 
 fn is_installed(program: &str) -> bool {
     let options = fs::OpenOptions {

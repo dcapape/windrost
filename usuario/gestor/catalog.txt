@@ -99,6 +99,7 @@ oculante | woelper/oculante | oculante.exe | oculante.exe | MIT | image viewer
 sumatrapdf | sumatrapdfreader/sumatrapdf | SumatraPDF-*-64.exe = SumatraPDF.exe | winget SumatraPDF.SumatraPDF sumatrapdfreader.org -64.zip | GPL-3.0-only | PDF, ePub and comic viewer
 miro | vincent-uden/miro | miro-pdf.exe | windows-msvc.exe | AGPL-3.0-only | PDF viewer
 alacritty | alacritty/alacritty | alacritty.exe | portable.exe | Apache-2.0 OR MIT | terminal
+configuracion | dcapape/windrost-settings | windrost-settings.exe = configuracion.exe | windrost-settings.exe | GPL-3.0-or-later | the settings window; already shipped with windrost
 arke | Koimsurai/Arke | arke.exe | arke.exe | AGPL-3.0-only | file explorer
 rustyfiles | gelenmedya/rustyfiles | rustyfiles.exe | win-Portable.zip | MIT | file explorer
 argus | Ray-lea/Argus | argus.exe | _x64.exe | AGPL-3.0-or-later | task manager

@@ -3,6 +3,16 @@
 version = 4
 
 [[package]]
+name = "aclui"
+version = "0.1.0"
+dependencies = [
+ "comun",
+ "ordenes",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1140,6 +1150,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fontview"
+version = "0.1.0"
+dependencies = [
+ "harfrust",
+ "ordenes",
+ "tiny-skia",
+ "ttf-parser",
+]
+
+[[package]]
 name = "form_urlencoded"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2015,6 +2035,8 @@ name = "ntdll"
 version = "0.1.0"
 dependencies = [
  "comun",
+ "sha1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -2184,6 +2206,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "page_handler"
+version = "0.1.0"
+dependencies = [
+ "windows",
+ "windows-core",
+]
+
+[[package]]
 name = "parking_lot"
 version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2236,6 +2266,14 @@ name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
+
+[[package]]
+name = "permissions"
+version = "0.1.0"
+dependencies = [
+ "comun",
+ "ordenes",
+]
 
 [[package]]
 name = "picky"
@@ -2995,6 +3033,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sfc"
+version = "0.1.0"
+dependencies = [
+ "comun",
+]
+
+[[package]]
 name = "sha1"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3522,6 +3567,14 @@ dependencies = [
  "ordenes",
  "windows",
  "windows-core",
+]
+
+[[package]]
+name = "tdh"
+version = "0.1.0"
+dependencies = [
+ "comun",
+ "ordenes",
 ]
 
 [[package]]

@@ -71,12 +71,17 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | `sevenzip/` | A library that reads and writes `.7z` files, for the manager and `tar.exe` |
 | `consola/` | Console window |
 | `regedit/` | Registry editor |
+| `permissions/` | `permissions.exe`, the dialog that changes the permissions of one or several files. The page "Seguridad" of the properties, in `shell32/src/security_page.rs`, only shows them and opens it, as an administrator if needed. The dialog is that of `regedit/`, in `rules.rs` |
 | `firewall/` | Rules of the firewall, that of windrost (`mios.rs`) or that of Windows (`windows.rs`). It shares `native.rs` and `form.rs` with `regedit/` |
-| `mmc/` | `mmc.exe`, the windows that `services.msc` and `taskschd.msc` open. It shares files with `regedit/` and `firewall/` |
+| `mmc/` | `mmc.exe`, the windows that `services.msc`, `taskschd.msc` and `eventvwr.msc` open. `eventvwr.exe` is a copy of it. It shares files with `regedit/` and `firewall/` |
 | `services/` | `services.exe`, the service manager, the task scheduler and the event log. It also locks the session (`session.rs`) and has the drivers loaded (`drivers.rs`). What the programs ask it is in `usuario/kernel32/src/services.rs`, and what is said between them, in `comun/src/service.rs` |
+| `aclui/` | The page with the permissions of what each program keeps, with the dialogs of `regedit/` |
 | `taskschd/`, `mstask/` | The objects with which programs make tasks, those of now and those of before Windows Vista |
 | `wevtapi/` | The event log, for the programs |
+| `tdh/` | What the events of the traces have inside. The classes of the kernel are in `comun/src/mof.rs` |
 | `lanman/` | `lanman.exe`, the shared folders: the client and the server of SMB, each one in its service |
+| `update/` | `windrost-update.exe`, Windrost Update: its service, `wuauserv`, which `services.exe` creates the first time (`store.rs`), and its window |
+| `fontview/` | Font viewer. It draws the samples itself, from the outlines of each file (`font.rs`), and shares `native.rs` with `regedit/` and `folder.rs`, which knows what there is in `C:\Windows\Fonts`, with `gdi32/`, `dwrite/` and `gdiplus/` |
 | `explorer/` | File window |
 | `player/` | Plays `.wav` files |
 | `msiexec/` | `.msi` installer |
@@ -99,6 +104,7 @@ Other folders:
 | `usb/` | Where each USB device is plugged in, and how the hubs are used, without any controller. The kernel uses it, and so do its tests, with made-up hubs: `cargo test -p usb`. VirtualBox has no hubs, so what the controller is told is tested on GitHub, with those of QEMU (`.github/boot.py --hubs`) |
 | `programas/`, `ejemplos/` | Test programs. Those in `ejemplos/` are linked like any Rust program. `ejemplos/videos/` has the clips of `video.exe`, made with FFmpeg |
 | `cortes/` | Simulates power cuts on a disk in memory, using the kernel's file system code. With `--save FILE` it leaves an NTFS image for another system to check, and with `--read FILE [NEW]` it reads one, and changes it into `NEW` |
+| `recursos/fondos/` | The pictures for the desktop, which are our own, and `generar.py`, which draws them |
 | `terceros/` | Our changes to `brush`, which is `bash`, and to Grit, which is `git`, with the versions that they are for. `cargo xtask components prepare` downloads their code, applies them and builds it: see its [README](../terceros/README.md) |
 | `xtask/` | Generates the ISO, controls VirtualBox, runs the tests and manages components |
 
@@ -127,6 +133,7 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `bios-kernel`, `efi-kernel` | Kernel tests |
 | `bios-user`, `efi-user` | User mode and system calls |
 | `bios-disk`, `efi-disk` | File system |
+| `folder-dates` | The date of a folder changes with the names it has, and only with them. `usb-stick` tests the same on FAT32 |
 | `old-disk` | A disk with the folders of earlier versions: they move, what is no longer used goes, and what the user removed does not come back |
 | `bios-stress` | Many threads and programs at the same time |
 | `power-cuts`, `power-cuts-registry` | Power cuts while writing to the disk and the registry. The first one also simulates them on Windows, with disks of someone else and journals that name sectors outside the partition |
@@ -146,15 +153,19 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `tab-key` | The Tab key in `cmd`, which completes the names of the files |
 | `saved-keys` | The guardian of the private keys: who can use them, its questions, answered with the keyboard, and what the other programs cannot touch |
 | `signed-messages` | Messages that are signed and encrypted, and certificates made by windrost |
-| `services`, `services-restart`, `services-window` | The services, also after restarting, and their window |
+| `services`, `services-restart`, `services-window` | The services, also after restarting, and their window. The first one also tests that of Windrost Update |
 | `drivers`, `drivers-restart` | A driver of Windows, `ejemplos/test_driver`: loading it, what a program asks of it and what it finds out about the kernel on its own |
+| `property-pages` | The pages that other programs add to the properties, the DLLs with COM classes that they install, and `aclui.dll` |
 | `tasks`, `tasks-restart`, `tasks-window`, `old-tasks` | Scheduled tasks, with `schtasks`, with their objects, also those of `mstask.dll`, and with their window |
 | `event-log` | The event log, with `advapi32`, `wevtapi` and its commands |
+| `event-schemas` | What the events of the traces have inside, with `tdh` |
 | `session` | Locking and unlocking the session, and who is told |
 | `permissions`, `permissions-restart` | The permissions of the files, with `icacls`, `takeown` and `advapi32` |
+| `file-permissions-window` | The pages "Seguridad" and "Acceso efectivo" of the properties of a file, those of several at once, and the dialog that changes them |
 | `object-permissions`, `key-permissions-window` | Those of the registry keys and of the tasks, and the window of `regedit` |
 | `network-folders` | Shared folders: the computer uses its own |
 | `firewall` | Rules of the firewall with `netsh` and with its window, only inside windrost |
+| `fonts` | The font pack with GDI, DirectWrite and GDI+, installing and removing a font, and the font viewer, only inside windrost |
 | `virtualbox-window`, `shared-clipboard`, `power-button` | What is done from the window of VirtualBox. The clipboard is one for the test, not yours |
 | `shared-folders` | The folders that VirtualBox shares, made for the test, as drives |
 | `saved-state`, `saved-state-sata`, `saved-state-nvme`, `saved-state-virtio` | Saving the state of the machine with sound, network and files in use, and going on, with each set of devices |
@@ -183,6 +194,7 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `settings-memory` | The page file chosen in the settings window: a custom size, none and the one the system manages, each after a restart |
 | `settings-keyboard` | Keyboard layouts, their accents and how to change them, the repetition, and the sticky, filter and toggle keys, also after a restart |
 | `settings-taskbar` | The options of the taskbar in the settings window, which it follows at once, and those kept by earlier versions |
+| `settings-personalization` | The background, the colors, the icons of the desktop, Start, the pointer and the themes in the settings window |
 | `taskbar-keyboard` | The layout in use, in the taskbar, and changing it with a click |
 | `settings-language` | Which of the texts of a program is given, those that are apart in `.mui` files, and changing the language from the settings window |
 | `settings-display` | Modes and colors of the screen, from programs and from the settings window, with the desktop open, and after a restart |
@@ -285,13 +297,21 @@ and 11. It only talks to windrost through Windows functions and three of `kernel
 not have: `MiosVersion`, which it also uses to know where it is, `MiosSetUserLocale`, which chooses
 the language of the formats, and `MiosSetUserLanguages`, which chooses those of the programs. The list
 of all the keyboard layouts comes from `MiosListKeyboards`, in `user32.dll`. The taskbar and Internet time have no
-functions in Windows: the window writes registry values, which RustShell and `w32tm` read. They are the
-same as in Windows for the clock, the alignment, the grouping of windows and Internet time. The rest of
-the taskbar is in `HKCU\Software\RustShell\Taskbar`; `src/options.rs`, in RustShell, says what each
-number means.
+functions in Windows: the window writes registry values, which RustShell and `w32tm` read. What Windows
+also has is under its names and with its numbers: the clock, the position, the size, the alignment, the
+search, the grouping of windows and the small icons of the taskbar, the size of the icons of the desktop,
+the slideshow and Internet time. Only what Windows does not have, such as which icons the notification
+area shows, is in `HKCU\Software\RustShell`. RustShell looks first at the value of Windows, then at the
+one that it used to keep there and last at its own file; `src/options.rs`, `src/shown.rs` and
+`src/background.rs` say what each number means.
 The network is changed on both with `netsh` and `ipconfig`, and the proxy with `wininet.dll`. To change
-the window, push the change there, update its commit in `components.txt` and run
-`cargo xtask components prepare`.
+the window, publish a version there, from **Actions**, update it in `components.txt` and run
+`cargo xtask components prepare`. An installed windrost does not need the last two: `gestor` offers the
+latest version that is published.
+
+The ISO brings the window twice: as an app of `gestor`, in `C:\Program Files\Gestor\configuracion`, and in
+`C:\Windows\configuracion.exe`. The system always opens the second one, which opens the first one if it is
+installed.
 
 The languages of the formats, like the time zones and the countries, are not in the repository:
 `xtask` extracts them from the Windows where windrost is built (`xtask/src/languages.rs`). So are the

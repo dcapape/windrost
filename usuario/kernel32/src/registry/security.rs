@@ -7,8 +7,11 @@
 //! file on its own. Writing is different: `regserver.exe` checks it for the programs without the
 //! rights of an administrator, which cannot write the file.
 
+use super::transacted::{change_key, with_key};
 use super::tree::{Change, Id, TIME_ZONE, Tree, USER, USERS};
-use super::{ALL_ACCESS, DELETE, READ, Result, SET_VALUE, WRITE, change, finish, places, with};
+use super::{
+    ALL_ACCESS, DELETE, READ, Result, SET_VALUE, SYSTEM_SECURITY, WRITE, finish, noted, places,
+};
 use crate::entries::Whole;
 use crate::error;
 use crate::security;
@@ -53,6 +56,10 @@ pub struct Own {
     is_protected: bool,
     /// It inherits nothing because whoever gave the list did not mention it.
     is_exact: bool,
+    /// The rules that say what is noted in the security log.
+    audit: Vec<u8>,
+    /// It does not inherit any of those.
+    is_audit_protected: bool,
 }
 
 /// What a key ends up with.
@@ -87,7 +94,7 @@ fn map(rights: u32) -> u32 {
 
 /// What a key receives from the one where it is.
 fn inherit(rules: &[u8], owner: &[u8], group: &[u8]) -> Vec<u8> {
-    use access::{FILES, FOLDERS, INHERITED, ONLY_CHILDREN, ONLY_INHERITED};
+    use access::{FILES, FOLDERS, INHERITED, ONLY_CHILDREN, ONLY_INHERITED, WHEN_DENIED, WHEN_LET};
     let mut own = Vec::new();
     for Rule {
         kind,
@@ -109,17 +116,14 @@ fn inherit(rules: &[u8], owner: &[u8], group: &[u8]) -> Vec<u8> {
             0 => flags & (FILES | FOLDERS),
             _ => 0,
         };
+        // Only those of the audit have them.
+        let come = INHERITED | flags & (WHEN_LET | WHEN_DENIED);
         if real == who {
-            own.extend(rule(kind, INHERITED | goes_on, rights, who));
+            own.extend(rule(kind, come | goes_on, rights, who));
         } else {
-            own.extend(rule(kind, INHERITED, rights, real));
+            own.extend(rule(kind, come, rights, real));
             if goes_on != 0 {
-                own.extend(rule(
-                    kind,
-                    INHERITED | ONLY_INHERITED | goes_on,
-                    rights,
-                    who,
-                ));
+                own.extend(rule(kind, come | ONLY_INHERITED | goes_on, rights, who));
             }
         }
     }
@@ -199,9 +203,12 @@ impl Own {
             | access::GROUP_PART
             | access::LIST_PART
             | access::PROTECT
-            | access::UNPROTECT;
+            | access::UNPROTECT
+            | access::AUDIT_PART
+            | access::PROTECT_AUDIT
+            | access::UNPROTECT_AUDIT;
         if given & !KNOWN != 0 {
-            // Nobody would write down who uses it.
+            // The keys have no level.
             return Err(PRIVILEGE_NOT_HELD);
         }
         let who = |index: usize| {
@@ -219,6 +226,7 @@ impl Own {
         if given & access::GROUP_PART != 0 {
             self.group = who(1)?;
         }
+        self.change_audit(given, new)?;
         if given & access::LIST_PART == 0 {
             return match given & (access::PROTECT | access::UNPROTECT) {
                 0 => Ok(()),
@@ -253,6 +261,38 @@ impl Own {
         Ok(())
     }
 
+    fn change_audit(&mut self, given: u32, new: &Whole) -> Result {
+        if given & access::AUDIT_PART == 0 {
+            return match given & (access::PROTECT_AUDIT | access::UNPROTECT_AUDIT) {
+                0 => Ok(()),
+                _ => Err(error::INVALID_PARAMETER),
+            };
+        }
+        self.is_audit_protected = new.control & access::AUDIT_PROTECTED != 0
+            && given & access::UNPROTECT_AUDIT == 0
+            || given & access::PROTECT_AUDIT != 0;
+        self.audit = Vec::new();
+        let list = new.parts[2].as_ref();
+        let list = list.filter(|_| new.control & access::AUDIT_PRESENT != 0);
+        let rules = list.map(|list| access::rules_of(list).ok_or(INVALID_ACL));
+        for given in Rules(rules.transpose()?.unwrap_or_default()) {
+            match given.kind {
+                access::AUDIT => {}
+                access::LABEL => continue,
+                _ => return Err(error::NOT_SUPPORTED),
+            }
+            // What it inherits is worked out each time.
+            if given.flags & access::INHERITED != 0 && !self.is_audit_protected {
+                continue;
+            }
+            let flags = given.flags & !access::INHERITED;
+            let rights = map(given.rights);
+            self.audit
+                .extend(rule(given.kind, flags, rights, given.who));
+        }
+        Ok(())
+    }
+
     /// If its rules are none and it only inherits, it is as if nobody had decided anything.
     pub fn simplify(&mut self, tree: &Tree, id: Id) {
         let is_plain = matches!(&self.list, List::These(rules) if rules.is_empty())
@@ -275,6 +315,9 @@ impl Own {
         if list(self) != list(new) {
             needed |= WRITE_DAC;
         }
+        if (&self.audit, self.is_audit_protected) != (&new.audit, new.is_audit_protected) {
+            needed |= SYSTEM_SECURITY;
+        }
         needed
     }
 
@@ -291,6 +334,8 @@ const HAS_LIST: u8 = 1;
 const IS_EVERYTHING: u8 = 2;
 const IS_PROTECTED: u8 = 4;
 const IS_EXACT: u8 = 8;
+const HAS_AUDIT: u8 = 16;
+const IS_AUDIT_PROTECTED: u8 = 32;
 
 impl Own {
     pub fn encode(&self) -> Vec<u8> {
@@ -301,11 +346,18 @@ impl Own {
         };
         let flag = |is, flag| if is { flag } else { 0 };
         let mut data = alloc::vec![
-            list | flag(self.is_protected, IS_PROTECTED) | flag(self.is_exact, IS_EXACT)
+            list | flag(self.is_protected, IS_PROTECTED)
+                | flag(self.is_exact, IS_EXACT)
+                | flag(!self.audit.is_empty(), HAS_AUDIT)
+                | flag(self.is_audit_protected, IS_AUDIT_PROTECTED)
         ];
         for part in [&self.creator, &self.owner, &self.group] {
             data.push(part.len() as u8);
             data.extend(part);
+        }
+        if !self.audit.is_empty() {
+            data.extend((self.audit.len() as u16).to_le_bytes());
+            data.extend(&self.audit);
         }
         data.extend(rules);
         data
@@ -320,9 +372,17 @@ impl Own {
             (part.is_empty() || access::sid(part) == Some(part)).then(|| part.to_vec())
         };
         let (creator, owner, group) = (who()?, who()?, who()?);
+        let mut audit = &[][..];
+        if flags & HAS_AUDIT != 0 {
+            let (size, more) = rest.split_first_chunk()?;
+            (audit, rest) = more.split_at_checked(u16::from_le_bytes(*size) as usize)?;
+        }
         // Only whole rules, one after another.
-        let size: usize = Rules(rest).map(|one| access::RULE + one.who.len()).sum();
-        if size != rest.len() || size > u16::MAX as usize - access::LIST {
+        let is_whole = |rules: &[u8]| {
+            let size: usize = Rules(rules).map(|one| access::RULE + one.who.len()).sum();
+            size == rules.len() && size <= u16::MAX as usize - access::LIST
+        };
+        if !is_whole(audit) || !is_whole(rest) {
             return None;
         }
         Some(Self {
@@ -336,6 +396,8 @@ impl Own {
             },
             is_protected: flags & IS_PROTECTED != 0,
             is_exact: flags & IS_EXACT != 0,
+            audit: audit.to_vec(),
+            is_audit_protected: flags & IS_AUDIT_PROTECTED != 0,
         })
     }
 }
@@ -421,6 +483,52 @@ fn rights_of(tree: &Tree, id: Id) -> Rights {
     })
 }
 
+/// The rules of the audit that a key ends up with. Almost never there are any.
+fn audit_of(tree: &Tree, id: Id) -> Vec<u8> {
+    let mut path = Vec::new();
+    let mut at = Some(tree.actual(id));
+    let mut has_some = false;
+    while let Some(key) = at.and_then(|id| tree.get(id)) {
+        let own = &key.security;
+        has_some |= !own.audit.is_empty();
+        path.push(own);
+        at = at.and_then(|id| tree.parent(id));
+        if own.is_audit_protected {
+            break;
+        }
+    }
+    if !has_some {
+        return Vec::new();
+    }
+    let usual = usual_owner(tree, tree.actual(id));
+    path.iter().rev().fold(Vec::new(), |above, own| {
+        let mut rules = own.audit.clone();
+        let creator = if own.creator.is_empty() {
+            usual
+        } else {
+            &own.creator[..]
+        };
+        rules.extend(inherit(&above, creator, usual));
+        rules
+    })
+}
+
+/// Which of those rights have to be noted, if a program of that level asks for them.
+pub fn audited(tree: &Tree, id: Id, level: u32, rights: u32, is_let: bool) -> u32 {
+    match audit_of(tree, id) {
+        rules if rules.is_empty() => 0,
+        rules => access::audited(Rules(&rules), level, rights, is_let, map),
+    }
+}
+
+/// Fails if this program cannot see nor change what is noted.
+pub fn need_audit() -> Result {
+    match crate::privileges::is_on(comun::privilege::SECURITY) {
+        true => Ok(()),
+        false => Err(PRIVILEGE_NOT_HELD),
+    }
+}
+
 /// Everything that a program of that level can do with a key.
 pub fn granted(tree: &Tree, id: Id, level: u32) -> u32 {
     // The system would get around it anyway, and that way nobody can lock it out.
@@ -444,14 +552,20 @@ pub fn granted(tree: &Tree, id: Id, level: u32) -> u32 {
 
 /// Fails if this program cannot do all that with it.
 pub fn need(tree: &Tree, id: Id, access: u32) -> Result {
-    match access & !granted(tree, id, security::level()) {
+    if access & SYSTEM_SECURITY != 0 {
+        need_audit()?;
+    }
+    match access & !SYSTEM_SECURITY & !granted(tree, id, security::level()) {
         0 => Ok(()),
-        _ => Err(error::ACCESS_DENIED),
+        _ => {
+            noted::used(tree, id, access, None);
+            Err(error::ACCESS_DENIED)
+        }
     }
 }
 
 /// The parts that are asked for, in a single block.
-fn describe(tree: &Tree, id: Id, wanted: u32) -> Vec<u8> {
+pub fn describe(tree: &Tree, id: Id, wanted: u32) -> Vec<u8> {
     let own = rights_of(tree, id);
     let mut control = access::LIST_PRESENT;
     if own.is_protected {
@@ -460,17 +574,36 @@ fn describe(tree: &Tree, id: Id, wanted: u32) -> Vec<u8> {
     if !own.is_exact {
         control |= access::AUTO_INHERITED;
     }
-    let list = own.rules.map(|rules| {
+    let list = |rules: Vec<u8>| {
         const REVISION: u16 = 2;
         let size = (access::LIST + rules.len()) as u16;
         let header = [REVISION, size, Rules(&rules).count() as u16, 0];
         let mut list: Vec<u8> = header.iter().flat_map(|part| part.to_le_bytes()).collect();
         list.extend(rules);
         list
-    });
+    };
+    let mut audit = None;
+    if wanted & access::AUDIT_PART != 0 {
+        let is_protected = tree
+            .get(tree.actual(id))
+            .is_some_and(|key| key.security.is_audit_protected);
+        control |= match is_protected {
+            true => access::AUDIT_PROTECTED,
+            false => access::AUDIT_AUTO_INHERITED,
+        };
+        audit = Some(audit_of(tree, id)).filter(|rules| !rules.is_empty());
+        if audit.is_some() {
+            control |= access::AUDIT_PRESENT;
+        }
+    }
     let whole = Whole {
         control,
-        parts: [Some(own.owner), Some(own.group), None, list],
+        parts: [
+            Some(own.owner),
+            Some(own.group),
+            audit.map(list),
+            own.rules.map(list),
+        ],
     };
     whole.keep(wanted).bytes()
 }
@@ -486,13 +619,20 @@ pub fn needed_for(given: u32) -> u32 {
     if given & (access::OWNER_PART | access::GROUP_PART) != 0 {
         needed |= WRITE_OWNER;
     }
+    if given & access::AUDIT_PART != 0 {
+        needed |= SYSTEM_SECURITY;
+    }
     needed
 }
 
 /// The parts of the descriptor of an open key.
 pub fn read(key: u64, wanted: u32) -> Result<Vec<u8>> {
-    with(|store| {
-        let places = places(&store.tree, key, READ_CONTROL)?;
+    with_key(key, |store| {
+        let audit = match wanted & access::AUDIT_PART {
+            0 => 0,
+            _ => SYSTEM_SECURITY,
+        };
+        let places = places(&store.tree, key, READ_CONTROL | audit)?;
         Ok(describe(&store.tree, places[0], wanted))
     })
 }
@@ -500,7 +640,7 @@ pub fn read(key: u64, wanted: u32) -> Result<Vec<u8>> {
 /// Changes them.
 pub fn write(key: u64, given: u32, new: &Whole) -> Result {
     let level = security::level();
-    change(|store| {
+    change_key(key, |store| {
         let id = places(&store.tree, key, needed_for(given))?[0];
         let id = store.tree.actual(id);
         let old = &store.tree.get(id).ok_or(super::KEY_DELETED)?.security;
@@ -543,6 +683,10 @@ pub fn for_new(tree: &Tree, parent: Id, asked: Option<&Whole>) -> Result<Option<
         // Without a list, it is as if it was not mentioned; an empty place for one allows everything.
         if asked.control & access::LIST_PRESENT != 0 {
             given |= access::LIST_PART;
+        }
+        if asked.control & access::AUDIT_PRESENT != 0 && asked.parts[2].is_some() {
+            need_audit()?;
+            given |= access::AUDIT_PART;
         }
         own.change(given, asked, level)?;
     }

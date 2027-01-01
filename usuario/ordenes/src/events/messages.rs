@@ -13,7 +13,55 @@ pub const SCHEDULER: &str = "Microsoft-Windows-TaskScheduler";
 
 /// Those of windrost: the source, the number, and the text in Spanish and in English. The numbers and
 /// the order of the data are those of Windows.
-const OWN: [(&str, u16, &str, &str); 51] = [
+const OWN: [(&str, u16, &str, &str); 60] = [
+    (
+        AUDITING,
+        4656,
+        "Se solicitó un identificador para un objeto.%n%nSujeto:%n\tId. de seguridad:\t%1%n\tNombre de cuenta:\t%2%n\tDominio de cuenta:\t%3%n\tId. de inicio de sesión:\t%4%n%nObjeto:%n\tServidor de objetos:\t%5%n\tTipo de objeto:\t%6%n\tNombre de objeto:\t%7%n\tId. de identificador:\t%8%n%nInformación de proceso:%n\tId. de proceso:\t%15%n\tNombre de proceso:\t%16%n%nInformación de solicitud de acceso:%n\tAccesos:\t%10%n\tMáscara de acceso:\t%12%n\tPrivilegios usados:\t%13",
+        "A handle to an object was requested.%n%nSubject:%n\tSecurity ID:\t\t%1%n\tAccount Name:\t\t%2%n\tAccount Domain:\t\t%3%n\tLogon ID:\t\t%4%n%nObject:%n\tObject Server:\t\t%5%n\tObject Type:\t\t%6%n\tObject Name:\t\t%7%n\tHandle ID:\t\t%8%n%nProcess Information:%n\tProcess ID:\t\t%15%n\tProcess Name:\t\t%16%n%nAccess Request Information:%n\tAccesses:\t\t%10%n\tAccess Mask:\t\t%12%n\tPrivileges Used for Access Check:\t%13",
+    ),
+    (
+        AUDITING,
+        4657,
+        "Se modificó un valor del Registro.%n%nSujeto:%n\tId. de seguridad:\t%1%n\tNombre de cuenta:\t%2%n\tDominio de cuenta:\t%3%n\tId. de inicio de sesión:\t%4%n%nObjeto:%n\tNombre de objeto:\t%5%n\tNombre de valor de objeto:\t%6%n\tId. de identificador:\t%7%n\tTipo de operación:\t%8%n%nInformación de proceso:%n\tId. de proceso:\t%13%n\tNombre de proceso:\t%14%n%nInformación de cambio:%n\tTipo de valor anterior:\t%9%n\tValor anterior:\t%10%n\tTipo de valor nuevo:\t%11%n\tValor nuevo:\t%12",
+        "A registry value was modified.%n%nSubject:%n\tSecurity ID:\t\t%1%n\tAccount Name:\t\t%2%n\tAccount Domain:\t\t%3%n\tLogon ID:\t\t%4%n%nObject:%n\tObject Name:\t\t%5%n\tObject Value Name:\t%6%n\tHandle ID:\t\t%7%n\tOperation Type:\t\t%8%n%nProcess Information:%n\tProcess ID:\t\t%13%n\tProcess Name:\t\t%14%n%nChange Information:%n\tOld Value Type:\t\t%9%n\tOld Value:\t\t%10%n\tNew Value Type:\t\t%11%n\tNew Value:\t\t%12",
+    ),
+    (
+        AUDITING,
+        4658,
+        "Se cerró un objeto de %1. Identificador: %2.",
+        "The handle to an object was closed. Object Server: %1. Handle ID: %2.",
+    ),
+    (
+        AUDITING,
+        4660,
+        "Se eliminó un objeto.%n%nSujeto:%n\tId. de seguridad:\t%1%n\tNombre de cuenta:\t%2%n\tDominio de cuenta:\t%3%n\tId. de inicio de sesión:\t%4%n%nObjeto:%n\tServidor de objetos:\t%5%n\tId. de identificador:\t%6%n%nInformación de proceso:%n\tId. de proceso:\t%7%n\tNombre de proceso:\t%8%n",
+        "An object was deleted.%n%nSubject:%n\tSecurity ID:\t\t%1%n\tAccount Name:\t\t%2%n\tAccount Domain:\t\t%3%n\tLogon ID:\t\t%4%n%nObject:%n\tObject Server:\t\t%5%n\tHandle ID:\t\t%6%n%nProcess Information:%n\tProcess ID:\t\t%7%n\tProcess Name:\t\t%8%n",
+    ),
+    (
+        AUDITING,
+        4663,
+        "Se intentó obtener acceso a un objeto.%n%nSujeto:%n\tId. de seguridad:\t%1%n\tNombre de cuenta:\t%2%n\tDominio de cuenta:\t%3%n\tId. de inicio de sesión:\t%4%n%nObjeto:%n\tServidor de objetos:\t%5%n\tTipo de objeto:\t%6%n\tNombre de objeto:\t%7%n\tId. de identificador:\t%8%n%nInformación de proceso:%n\tId. de proceso:\t%11%n\tNombre de proceso:\t%12%n%nInformación de solicitud de acceso:%n\tAccesos:\t%9%n\tMáscara de acceso:\t%10",
+        "An attempt was made to access an object.%n%nSubject:%n\tSecurity ID:\t\t%1%n\tAccount Name:\t\t%2%n\tAccount Domain:\t\t%3%n\tLogon ID:\t\t%4%n%nObject:%n\tObject Server:\t\t%5%n\tObject Type:\t\t%6%n\tObject Name:\t\t%7%n\tHandle ID:\t\t%8%n%nProcess Information:%n\tProcess ID:\t\t%11%n\tProcess Name:\t\t%12%n%nAccess Request Information:%n\tAccesses:\t\t%9%n\tAccess Mask:\t\t%10",
+    ),
+    (
+        AUDITING,
+        4673,
+        "Se llamó a un servicio con privilegios de %1. Servicio: %2. Privilegios: %3.",
+        "A privileged service was called. Object Server: %1. Service: %2. Privileges: %3.",
+    ),
+    (
+        AUDITING,
+        4674,
+        "Se usó un objeto de %1 con privilegios. Identificador: %2. Permisos: %3. Privilegios: %4.",
+        "An operation was attempted on a privileged object. Object Server: %1. Handle ID: %2. Access Mask: %3. Privileges: %4.",
+    ),
+    (
+        AUDITING,
+        4719,
+        "Se cambió la directiva de auditoría del sistema.%n%nSujeto:%n\tId. de seguridad:\t%1%n\tNombre de cuenta:\t%2%n\tDominio de cuenta:\t%3%n\tId. de inicio de sesión:\t%4%n%nDirectiva de auditoría:%n\tCategoría:\t%5%n\tSubcategoría:\t%6%n\tGUID de subcategoría:\t%7%n\tCambios:\t%8",
+        "System audit policy was changed.%n%nSubject:%n\tSecurity ID:\t\t%1%n\tAccount Name:\t\t%2%n\tAccount Domain:\t\t%3%n\tLogon ID:\t\t%4%n%nAudit Policy Change:%n\tCategory:\t\t%5%n\tSubcategory:\t\t%6%n\tSubcategory GUID:\t%7%n\tChanges:\t\t%8",
+    ),
     (
         AUDITING,
         4800,
@@ -25,6 +73,12 @@ const OWN: [(&str, u16, &str, &str); 51] = [
         4801,
         "Se desbloqueó el equipo. Usuario: %1.",
         "The workstation was unlocked. Account Name: %1.",
+    ),
+    (
+        CLEARED,
+        1101,
+        "Se perdieron sucesos de auditoría antes de poder anotarlos.",
+        "Audit events have been dropped by the transport.",
     ),
     (
         LOG,
@@ -317,6 +371,106 @@ const OWN: [(&str, u16, &str, &str); 51] = [
     ),
 ];
 
+/// What the events of the audit say with the number of a text, as `%%4416`.
+const NAMED: [(u32, &str, &str); 43] = [
+    (1537, "DELETE", "DELETE"),
+    (1538, "READ_CONTROL", "READ_CONTROL"),
+    (1539, "WRITE_DAC", "WRITE_DAC"),
+    (1540, "WRITE_OWNER", "WRITE_OWNER"),
+    (1541, "SYNCHRONIZE", "SYNCHRONIZE"),
+    (1542, "ACCESS_SYS_SEC", "ACCESS_SYS_SEC"),
+    (1872, "REG_NONE", "REG_NONE"),
+    (1873, "REG_SZ", "REG_SZ"),
+    (1874, "REG_EXPAND_SZ", "REG_EXPAND_SZ"),
+    (1875, "REG_BINARY", "REG_BINARY"),
+    (1876, "REG_DWORD", "REG_DWORD"),
+    (1877, "REG_DWORD_BIG_ENDIAN", "REG_DWORD_BIG_ENDIAN"),
+    (1878, "REG_LINK", "REG_LINK"),
+    (1879, "REG_MULTI_SZ", "REG_MULTI_SZ"),
+    (1880, "REG_RESOURCE_LIST", "REG_RESOURCE_LIST"),
+    (
+        1881,
+        "REG_FULL_RESOURCE_DESCRIPTOR",
+        "REG_FULL_RESOURCE_DESCRIPTOR",
+    ),
+    (
+        1882,
+        "REG_RESOURCE_REQUIREMENTS_LIST",
+        "REG_RESOURCE_REQUIREMENTS_LIST",
+    ),
+    (1883, "REG_QWORD", "REG_QWORD"),
+    (
+        1904,
+        "Se creó un nuevo valor del Registro",
+        "New registry value created",
+    ),
+    (
+        1905,
+        "Se modificó un valor existente del Registro",
+        "Existing registry value modified",
+    ),
+    (
+        1906,
+        "Se eliminó un valor del Registro",
+        "Registry value deleted",
+    ),
+    (
+        4416,
+        "ReadData (o ListDirectory)",
+        "ReadData (or ListDirectory)",
+    ),
+    (4417, "WriteData (o AddFile)", "WriteData (or AddFile)"),
+    (
+        4418,
+        "AppendData (o AddSubdirectory)",
+        "AppendData (or AddSubdirectory or CreatePipeInstance)",
+    ),
+    (4419, "ReadEA", "ReadEA"),
+    (4420, "WriteEA", "WriteEA"),
+    (4421, "Ejecutar o atravesar", "Execute/Traverse"),
+    (4422, "DeleteChild", "DeleteChild"),
+    (4423, "ReadAttributes", "ReadAttributes"),
+    (4424, "WriteAttributes", "WriteAttributes"),
+    (4432, "Consultar valor de clave", "Query key value"),
+    (4433, "Establecer valor de clave", "Set key value"),
+    (4434, "Crear subclave", "Create sub-key"),
+    (4435, "Enumerar subclaves", "Enumerate sub-keys"),
+    (
+        4436,
+        "Notificar cambios en las claves",
+        "Notify about changes to keys",
+    ),
+    (4437, "Crear vínculo", "Create Link"),
+    (8274, "Acceso a objetos", "Object Access"),
+    (8448, "Se quitó Aciertos", "Success removed"),
+    (8449, "Se agregó Aciertos", "Success Added"),
+    (8450, "Se quitó Errores", "Failure removed"),
+    (8451, "Se agregó Errores", "Failure added"),
+    (12800, "Sistema de archivos", "File System"),
+    (12801, "Registro", "Registry"),
+];
+
+/// Puts their texts in place of the numbers.
+fn with_names(text: &str) -> String {
+    const DIGITS: &str = "0123456789";
+    let mut result = String::new();
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once("%%") {
+        result += before;
+        let end = after
+            .find(|one| !DIGITS.contains(one))
+            .unwrap_or(after.len());
+        let number = after[..end].parse().ok();
+        let found = NAMED.iter().find(|one| Some(one.0) == number);
+        match found {
+            Some((_, spanish, english)) => result += either!(spanish, english),
+            None => result += &format!("%%{}", &after[..end]),
+        }
+        rest = &after[end..];
+    }
+    result + rest
+}
+
 /// The program whose events say whatever is wanted.
 const FREE: &str = "eventcreate.exe";
 
@@ -475,7 +629,13 @@ pub fn text(event: &Event) -> Option<String> {
                 .find_map(|file| from_file(file, event.full_id()))?
         }
     };
-    Some(fill(&found, &data).trim_end().to_owned())
+    let text = fill(&found, &data);
+    let text = match own {
+        // Only these have them: the others may say that because it is what they want to say.
+        Some(_) if event.provider == AUDITING => with_names(&text),
+        _ => text,
+    };
+    Some(text.trim_end().to_owned())
 }
 
 /// The text, or what Windows says when there is none.

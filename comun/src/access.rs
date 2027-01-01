@@ -31,6 +31,34 @@ pub const USER: &[u8] = &[
     1, 5, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xE8, 3, 0, 0,
 ];
 
+/// `S-1-15-2-1`: all the confined programs.
+pub const PACKAGES: &[u8] = &[1, 2, 0, 0, 0, 0, 0, 15, 2, 0, 0, 0, 1, 0, 0, 0];
+/// `S-1-15-2-2`: all of them, even those that ask to be confined the most.
+pub const RESTRICTED_PACKAGES: &[u8] = &[1, 2, 0, 0, 0, 0, 0, 15, 2, 0, 0, 0, 2, 0, 0, 0];
+/// `S-1-15-3-1`, `-2` and `-3`: going out to the Internet, being called from it, and the local
+/// network.
+pub const INTERNET: &[u8] = &[1, 2, 0, 0, 0, 0, 0, 15, 3, 0, 0, 0, 1, 0, 0, 0];
+pub const INTERNET_SERVER: &[u8] = &[1, 2, 0, 0, 0, 0, 0, 15, 3, 0, 0, 0, 2, 0, 0, 0];
+pub const PRIVATE_NETWORK: &[u8] = &[1, 2, 0, 0, 0, 0, 0, 15, 3, 0, 0, 0, 3, 0, 0, 0];
+
+/// `S-1-5-80-…`, the service that installs Windows: `NT SERVICE\TrustedInstaller`. The folders of the
+/// system are its own, so that not even an administrator changes who uses them without taking them
+/// first. The numbers come from its name, as those of any service.
+pub const INSTALLER: &[u8] = &[
+    1, 6, 0, 0, 0, 0, 0, 5, 80, 0, 0, 0, 181, 137, 251, 56, 25, 132, 194, 203, 92, 108, 35, 109,
+    87, 0, 119, 110, 192, 2, 100, 135,
+];
+
+/// Who can do what with each file of the system: only its owner changes it.
+pub const OF_INSTALLER: [(u32, &[u8]); 6] = [
+    (ALL, INSTALLER),
+    (READ | EXECUTE, ADMINISTRATORS),
+    (READ | EXECUTE, SYSTEM),
+    (READ | EXECUTE, USERS),
+    (READ | EXECUTE, PACKAGES),
+    (READ | EXECUTE, RESTRICTED_PACKAGES),
+];
+
 /// The groups of any program, besides the administrators.
 pub const GROUPS: [&[u8]; 4] = [EVERYONE, USERS, INTERACTIVE, AUTHENTICATED];
 
@@ -54,6 +82,8 @@ pub const CHANGES: u32 = file::WRITE_DATA
 /// Kinds of rules.
 pub const ALLOW: u8 = 0;
 pub const DENY: u8 = 1;
+/// It does not let nor deny: it says what has to be noted in the security log.
+pub const AUDIT: u8 = 2;
 pub const LABEL: u8 = 0x11;
 
 /// What a rule extends to.
@@ -65,12 +95,19 @@ pub const ONLY_INHERITED: u8 = 8;
 /// It comes from the folder.
 pub const INHERITED: u8 = 0x10;
 
+/// When a rule of those of the audit counts: with what has been let, or with what has not.
+pub const WHEN_LET: u8 = 0x40;
+pub const WHEN_DENIED: u8 = 0x80;
+
 /// The options of a descriptor.
 pub const LIST_PRESENT: u16 = 4;
 pub const AUDIT_PRESENT: u16 = 0x10;
 pub const INHERIT_REQUESTED: u16 = 0x100;
 pub const AUTO_INHERITED: u16 = 0x400;
 pub const PROTECTED: u16 = 0x1000;
+/// The same for the list of the audit.
+pub const AUDIT_AUTO_INHERITED: u16 = 0x800;
+pub const AUDIT_PROTECTED: u16 = 0x2000;
 pub const SELF_RELATIVE: u16 = 0x8000;
 
 /// Which parts of a descriptor are asked for or given.
@@ -81,6 +118,8 @@ pub const AUDIT_PART: u32 = 8;
 pub const LABEL_PART: u32 = 0x10;
 pub const PROTECT: u32 = 0x8000_0000;
 pub const UNPROTECT: u32 = 0x2000_0000;
+pub const PROTECT_AUDIT: u32 = 0x4000_0000;
+pub const UNPROTECT_AUDIT: u32 = 0x1000_0000;
 
 /// What goes before the identifier in a rule: kind, options, size and rights.
 pub const RULE: usize = 8;
@@ -125,7 +164,7 @@ impl<'a> Rule<'a> {
         let size = u16::from_le_bytes([*data.get(2)?, *data.get(3)?]) as usize;
         let (rule, rest) = data.split_at_checked(size).filter(|_| size >= RULE)?;
         let who = match rule[0] {
-            ALLOW | DENY | LABEL => sid(&rule[RULE..])?,
+            ALLOW | DENY | AUDIT | LABEL => sid(&rule[RULE..])?,
             _ => &[],
         };
         let rule = Self {
@@ -192,16 +231,108 @@ pub fn is_member(level: u32, who: &[u8], kind: u8) -> bool {
     }
 }
 
+/// One of the four parts of a descriptor in a single block, from where it starts: owner, group, audit
+/// and list.
+pub fn part(descriptor: &[u8], index: usize) -> Option<&[u8]> {
+    let at = *descriptor.get(4 + index * 4..)?.first_chunk()?;
+    match u32::from_le_bytes(at) as usize {
+        0 => None,
+        at => descriptor.get(at..),
+    }
+}
+
+/// Whether two descriptors in a single block have the same owner and the same rules. Between a file
+/// and a folder, what the rules say about what is inside does not count.
+pub fn are_alike(one: &[u8], other: &[u8], are_same_kind: bool) -> bool {
+    let is_protected = |data: &[u8]| {
+        data.get(3)
+            .is_some_and(|high| high & (PROTECTED >> 8) as u8 != 0)
+    };
+    fn owner(data: &[u8]) -> Option<&[u8]> {
+        part(data, 0).and_then(sid)
+    }
+    if (owner(one), is_protected(one)) != (owner(other), is_protected(other)) {
+        return false;
+    }
+    let (one, other) = match (part(one, 3), part(other, 3)) {
+        (None, None) => return true,
+        (Some(one), Some(other)) => (one, other),
+        _ => return false,
+    };
+    let (Some(one), Some(other)) = (rules_of(one), rules_of(other)) else {
+        return false;
+    };
+    let told = |rule: &Rule| are_same_kind || rule.flags & ONLY_INHERITED == 0;
+    let mask = if are_same_kind { !0 } else { INHERITED };
+    let (mut one, mut other) = (Rules(one).filter(told), Rules(other).filter(told));
+    loop {
+        match (one.next(), other.next()) {
+            (None, None) => return true,
+            (Some(a), Some(b))
+                if (a.kind, a.flags & mask, a.rights, a.who)
+                    == (b.kind, b.flags & mask, b.rights, b.who) => {}
+            _ => return false,
+        }
+    }
+}
+
 /// Everything that some rules let a program of that level do. Each right is decided by the first
 /// rule that mentions it. `map` gives the meaning of the generic ones.
 pub fn granted(rules: Rules, owner: &[u8], level: u32, map: impl Fn(u32) -> u32) -> u32 {
+    decide(rules, owner, map, |who, kind| is_member(level, who, kind))
+}
+
+/// Which of those rights, asked for by a program of that level, have to be noted. `is_let`: whether
+/// they have been given to it.
+pub fn audited(
+    rules: Rules,
+    level: u32,
+    rights: u32,
+    is_let: bool,
+    map: impl Fn(u32) -> u32,
+) -> u32 {
+    let when = if is_let { WHEN_LET } else { WHEN_DENIED };
+    let told = rules.filter(|rule| {
+        rule.kind == AUDIT
+            && rule.flags & when != 0
+            && rule.flags & ONLY_INHERITED == 0
+            // An administrator is one of them even if it does not act as one, but the system is
+            // not the user.
+            && is_member(level, rule.who, DENY)
+            && !(rule.who == USER && level >= integrity::SYSTEM)
+    });
+    told.fold(0, |all, rule| all | map(rule.rights) & rights)
+}
+
+/// The same for an account, without any program of it running: the user counts as the administrator
+/// that it can become.
+pub fn granted_to(rules: Rules, owner: &[u8], who: &[u8], map: impl Fn(u32) -> u32) -> u32 {
+    decide(rules, owner, map, |other, kind| belongs(who, other, kind))
+}
+
+/// Whether an account is, or belongs to, another one. Everybody is in the first one.
+fn belongs(who: &[u8], other: &[u8], kind: u8) -> bool {
+    match who {
+        _ if who == other || other == EVERYONE => true,
+        USER => is_member(integrity::HIGH, other, kind),
+        SYSTEM => [ADMINISTRATORS, AUTHENTICATED].contains(&other),
+        _ => false,
+    }
+}
+
+fn decide(
+    rules: Rules,
+    owner: &[u8],
+    map: impl Fn(u32) -> u32,
+    is_member: impl Fn(&[u8], u8) -> bool,
+) -> u32 {
     let (mut allowed, mut denied) = (0, 0);
-    let is_owner = is_member(level, owner, ALLOW);
+    let is_owner = is_member(owner, ALLOW);
     let mut limits_owner = false;
     for rule in rules.filter(|rule| rule.flags & ONLY_INHERITED == 0) {
         let is_for_owner = rule.who == OWNER_RIGHTS;
         limits_owner |= is_for_owner;
-        if !(is_for_owner && is_owner || is_member(level, rule.who, rule.kind)) {
+        if !(is_for_owner && is_owner || is_member(rule.who, rule.kind)) {
             continue;
         }
         match rule.kind {
@@ -215,4 +346,70 @@ pub fn granted(rules: Rules, owner: &[u8], level: u32, map: impl Fn(u32) -> u32)
         allowed |= file::READ_CONTROL | file::WRITE_DAC;
     }
     allowed
+}
+
+/// What a confined program is: its number, whether it asked for being confined the most, how many
+/// capabilities it has, its package, and the options and the identifier of each capability.
+#[derive(Clone, Copy)]
+pub struct Confined<'a>(pub &'a [u8]);
+
+impl<'a> Confined<'a> {
+    pub const HEADER: usize = 12;
+
+    fn number_at(&self, at: usize) -> u32 {
+        let four = self.0.get(at..).and_then(|rest| rest.first_chunk());
+        four.map_or(0, |four| u32::from_le_bytes(*four))
+    }
+
+    pub fn number(&self) -> u32 {
+        self.number_at(0)
+    }
+
+    pub fn is_less(&self) -> bool {
+        self.number_at(4) != 0
+    }
+
+    pub fn package(&self) -> &'a [u8] {
+        self.0.get(Self::HEADER..).and_then(sid).unwrap_or_default()
+    }
+
+    /// The identifier and the options of each one.
+    pub fn capabilities(&self) -> impl Iterator<Item = (&'a [u8], u32)> + use<'a> {
+        let mut rest = self.0.get(Self::HEADER + self.package().len()..);
+        core::iter::from_fn(move || {
+            let (options, after) = rest?.split_first_chunk()?;
+            let who = sid(after)?;
+            rest = Some(&after[who.len()..]);
+            Some((who, u32::from_le_bytes(*options)))
+        })
+    }
+
+    /// Whether it has a capability, and it is on.
+    pub fn can(&self, capability: &[u8]) -> bool {
+        const ENABLED: u32 = 4;
+        self.capabilities()
+            .any(|(who, options)| who == capability && options & ENABLED != 0)
+    }
+
+    /// Whether what a rule says of `who` is for it.
+    pub fn is(&self, who: &[u8]) -> bool {
+        who == self.package()
+            || who == RESTRICTED_PACKAGES
+            || who == PACKAGES && !self.is_less()
+            || self.can(who)
+    }
+
+    /// Everything that some rules let it do. It is besides what they let the user do: both have to
+    /// be allowed. Being the owner is worth nothing.
+    pub fn granted(&self, rules: Rules, map: impl Fn(u32) -> u32) -> u32 {
+        let (mut allowed, mut denied) = (0, 0);
+        for rule in rules.filter(|rule| rule.flags & ONLY_INHERITED == 0 && self.is(rule.who)) {
+            match rule.kind {
+                ALLOW => allowed |= map(rule.rights) & !denied,
+                DENY => denied |= map(rule.rights) & !allowed,
+                _ => {}
+            }
+        }
+        allowed
+    }
 }

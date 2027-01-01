@@ -1,7 +1,7 @@
 //! windrost `dwmapi.dll`. In Windows it talks to the desktop compositor, which provides the frames
-//! with shadows, the transparencies and the dark mode of the title bar. Here the windows are
-//! composed by the kernel, which has none of that: it answers like a Windows 7 with composition
-//! turned off, and the program keeps the ordinary frame.
+//! with shadows and the transparencies. Here the windows are composed by the kernel, which has none
+//! of that: it answers like a Windows 7 with composition turned off, and the program keeps the
+//! ordinary frame. Its colors and its dark mode, though, are changed, because `user32` draws it.
 
 #![no_std]
 #![allow(non_snake_case)]
@@ -23,6 +23,8 @@ unsafe extern "system" {
     fn GetWindowLongW(window: u64, index: i32) -> i32;
     fn GetWindowRect(window: u64, area: *mut [i32; 4]) -> i32;
     fn IsWindow(window: u64) -> i32;
+    fn MiosPalette() -> u64;
+    fn MiosSetFrameLook(window: u64, attribute: u32, value: u32) -> i32;
 }
 
 #[unsafe(no_mangle)]
@@ -89,6 +91,59 @@ pub unsafe extern "system" fn DwmGetWindowAttribute(
     S_OK
 }
 
+/// The dark title bar and the colors of the frame. A window that belongs to another program cannot be
+/// changed from this one.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn DwmSetWindowAttribute(
+    window: u64,
+    attribute: u32,
+    value: *const u32,
+    size: u32,
+) -> i32 {
+    const OLD_DARK: u32 = 19;
+    const DARK: u32 = 20;
+    const BORDER: u32 = 34;
+    const TITLE: u32 = 35;
+    const TEXT: u32 = 36;
+    /// `DWMWA_COLOR_NONE`: without a border. The windows of windrost always have one.
+    const NONE: u32 = 0xFFFF_FFFE;
+    if !matches!(attribute, OLD_DARK | DARK | BORDER | TITLE | TEXT) {
+        return COMPOSITION_DISABLED;
+    }
+    if value.is_null() || size < 4 {
+        return E_INVALIDARG;
+    }
+    // SAFETY: the caller guarantees `size` bytes.
+    unsafe {
+        let value = value.read_unaligned();
+        if IsWindow(window) == 0 {
+            return E_HANDLE;
+        }
+        match attribute {
+            BORDER | TITLE | TEXT if value == NONE => COMPOSITION_DISABLED,
+            _ if MiosSetFrameLook(window, attribute, value) == 0 => E_HANDLE,
+            _ => S_OK,
+        }
+    }
+}
+
+/// The accent, as `0xAARRGGBB`. Nothing lets see what is behind.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn DwmGetColorizationColor(color: *mut u32, opaque: *mut i32) -> i32 {
+    /// The one that Windows keeps with the usual accent.
+    const OPACITY: u8 = 0xC4;
+    if color.is_null() || opaque.is_null() {
+        return E_INVALIDARG;
+    }
+    // SAFETY: the caller guarantees both.
+    unsafe {
+        let [red, green, blue, _] = (MiosPalette() as u32).to_le_bytes();
+        color.write(u32::from_be_bytes([OPACITY, red, green, blue]));
+        opaque.write(1);
+    }
+    S_OK
+}
+
 /// The compositor would do the rest.
 macro_rules! no_composition {
     ($($name:ident($($kind:ty),*);)*) => { $(
@@ -100,11 +155,9 @@ macro_rules! no_composition {
 }
 
 no_composition! {
-    DwmSetWindowAttribute(u64, u32, u64, u32);
     DwmExtendFrameIntoClientArea(u64, u64);
     DwmEnableBlurBehindWindow(u64, u64);
     DwmFlush();
-    DwmGetColorizationColor(u64, u64);
     DwmGetCompositionTimingInfo(u64, u64);
     DwmSetIconicThumbnail(u64, u64, u32);
     DwmSetIconicLivePreviewBitmap(u64, u64, u64, u32);

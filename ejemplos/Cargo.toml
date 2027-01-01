@@ -13,6 +13,7 @@ schannel = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
 windows = { workspace = true, features = [
     "Win32_Graphics_Direct3D11",
+    "Win32_Security_Authorization_UI",
     "Win32_Media_KernelStreaming",
     "Win32_Media_MediaFoundation",
     "Win32_System_Com_StructuredStorage",

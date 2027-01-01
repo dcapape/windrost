@@ -86,6 +86,7 @@ struct Class {
 unsafe extern "system" {
     fn AdjustWindowRect(area: *mut Rect, style: u32, menu: i32) -> i32;
     fn CloseClipboard() -> i32;
+    fn MiosUseDarkColors(uses: i32) -> i32;
     fn CreateWindowExW(
         ex_style: u32,
         class: *const u16,
@@ -572,6 +573,8 @@ fn argument() -> Option<u32> {
 
 #[unsafe(no_mangle)]
 extern "system" fn inicio() -> ! {
+    // SAFETY: it carries no pointers.
+    unsafe { MiosUseDarkColors(1) };
     let code = match argument() {
         Some(id) => {
             show(id);

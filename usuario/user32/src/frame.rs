@@ -6,7 +6,7 @@ use crate::native::*;
 use crate::notice::{ReleaseCapture, SetCapture};
 use crate::paint::{GetWindowDC, ReleaseDC};
 use crate::window::{self, SetWindowPos, ShowWindow, swp, with};
-use crate::{Bool, FALSE, TRUE, icon, menu, scroll};
+use crate::{Bool, FALSE, TRUE, icon, menu, scroll, theme};
 
 /// Border of the windows that can be resized.
 pub const THICK: i32 = 8;
@@ -208,21 +208,123 @@ pub fn hit_test(window: u64, x: i32, y: i32) -> i32 {
     hit::BORDER
 }
 
-mod color {
-    pub const TITLE: u32 = 0xFF_FFFF;
-    pub const ACTIVE_BORDER: u32 = 0x70_7070;
-    pub const INACTIVE_BORDER: u32 = 0xBB_BBBB;
-    pub const TEXT: u32 = 0;
-    pub const INACTIVE_TEXT: u32 = 0x99_9999;
-    pub const PRESSED: u32 = 0xCC_CCCC;
-    pub const CLOSE_PRESSED: u32 = 0x7A_70F1;
+const CLOSE_PRESSED: u32 = 0x7A_70F1;
+const WHITE: u32 = 0xFF_FFFF;
+
+/// What a program has asked for the frame of a window, with `DwmSetWindowAttribute`.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Look {
+    /// If it says nothing, like the rest of the program.
+    pub is_dark: Option<bool>,
+    pub border: Option<u32>,
+    pub title: Option<u32>,
+    pub text: Option<u32>,
 }
 
-fn draw_button(context: u64, button: (i32, Rect, bool), info: &WindowInfo, active: bool) {
+/// The colors of a frame.
+struct Colors {
+    title: u32,
+    border: u32,
+    text: u32,
+    pressed: u32,
+}
+
+impl Colors {
+    fn of(window: u64, active: bool) -> Self {
+        let look = with(window, |window| window.look).unwrap_or_default();
+        let is_dark = look.is_dark.unwrap_or(crate::palette().is_dark);
+        let mut colors = Self::usual(is_dark, active);
+        if active && crate::appearance::has_colored_titles() {
+            colors.title = theme::accent();
+            colors.border = theme::accent();
+        }
+        if let Some(title) = look.title {
+            colors.title = title;
+        }
+        if look.title.is_some() || colors.title == theme::accent() {
+            let text = theme::text_on(colors.title);
+            // What is not in use is seen less.
+            let strength = if active { 100 } else { 60 };
+            colors.text = theme::mix(text, colors.title, strength);
+            colors.pressed = theme::mix(text, colors.title, 20);
+        }
+        colors.border = look.border.unwrap_or(colors.border);
+        colors.text = look.text.unwrap_or(colors.text);
+        colors
+    }
+
+    const fn usual(is_dark: bool, active: bool) -> Self {
+        match (is_dark, active) {
+            (false, true) => Self {
+                title: WHITE,
+                border: 0x70_7070,
+                text: 0,
+                pressed: 0xCC_CCCC,
+            },
+            (false, false) => Self {
+                title: WHITE,
+                border: 0xBB_BBBB,
+                text: 0x99_9999,
+                pressed: 0xCC_CCCC,
+            },
+            (true, true) => Self {
+                title: 0x20_2020,
+                border: 0x5A_5A5A,
+                text: WHITE,
+                pressed: 0x4A_4A4A,
+            },
+            (true, false) => Self {
+                title: 0x2B_2B2B,
+                border: 0x40_4040,
+                text: 0x90_9090,
+                pressed: 0x4A_4A4A,
+            },
+        }
+    }
+}
+
+/// The attributes of `DwmSetWindowAttribute` that are about the frame. For `dwmapi`, which has
+/// checked everything else.
+#[unsafe(no_mangle)]
+pub extern "system" fn MiosSetFrameLook(window: u64, attribute: u32, value: u32) -> Bool {
+    /// The first Windows 10 that had it gave it another number.
+    const OLD_DARK: u32 = 19;
+    const DARK: u32 = 20;
+    const BORDER: u32 = 34;
+    const TITLE: u32 = 35;
+    const TEXT: u32 = 36;
+    /// `DWMWA_COLOR_DEFAULT`.
+    const USUAL: u32 = u32::MAX;
+    let color = (value != USUAL).then_some(value & 0xFF_FFFF);
+    let changed = with(window, |window| {
+        let look = &mut window.look;
+        let old = *look;
+        match attribute {
+            OLD_DARK | DARK => look.is_dark = Some(value != 0),
+            BORDER => look.border = color,
+            TITLE => look.title = color,
+            TEXT => look.text = color,
+            _ => {}
+        }
+        *look != old
+    });
+    if changed == Some(true) {
+        refresh(window);
+    }
+    changed.is_some() as Bool
+}
+
+fn draw_button(
+    context: u64,
+    button: (i32, Rect, bool),
+    info: &WindowInfo,
+    colors: &Colors,
+    back: u32,
+) {
     let (zone, area, enabled) = button;
-    let color = match active && enabled {
-        true => color::TEXT,
-        false => color::INACTIVE_TEXT,
+    let color = match enabled {
+        true => colors.text,
+        false => theme::mix(colors.text, back, 40),
     };
     let maximized = info.style & ws::MAXIMIZED != 0;
     draw_symbol(context, zone, &area, maximized, color);
@@ -267,7 +369,6 @@ pub fn draw_loose_button(context: u64, area: &Rect, state: u32) {
     const INACTIVE: u32 = 0x100;
     const PRESSED: u32 = 0x200;
     const HOT: u32 = 0x1000;
-    const HOT_BACK: u32 = 0xE5_E5E5;
     const HOT_CLOSE: u32 = 0x23_11E8;
     let (zone, maximized) = match state & KIND {
         0 => (hit::CLOSE, false),
@@ -278,16 +379,15 @@ pub fn draw_loose_button(context: u64, area: &Rect, state: u32) {
         _ => (hit::CAPTION, false),
     };
     let is_close = zone == hit::CLOSE;
+    let usual = |active| Colors::usual(crate::palette().is_dark, active);
+    let text = usual(true).text;
     let (back, ink) = match () {
-        _ if state & PRESSED != 0 && is_close => (color::CLOSE_PRESSED, color::TITLE),
-        _ if state & PRESSED != 0 => (color::PRESSED, color::TEXT),
-        _ if state & HOT != 0 && is_close => (HOT_CLOSE, color::TITLE),
-        _ if state & HOT != 0 => (HOT_BACK, color::TEXT),
-        _ if state & INACTIVE != 0 => (
-            graphics::GetSysColor(graphics::BUTTON_FACE),
-            color::INACTIVE_TEXT,
-        ),
-        _ => (graphics::GetSysColor(graphics::BUTTON_FACE), color::TEXT),
+        _ if state & PRESSED != 0 && is_close => (CLOSE_PRESSED, WHITE),
+        _ if state & PRESSED != 0 => (usual(true).pressed, text),
+        _ if state & HOT != 0 && is_close => (HOT_CLOSE, WHITE),
+        _ if state & HOT != 0 => (theme::line(), text),
+        _ if state & INACTIVE != 0 => (theme::face(), usual(false).text),
+        _ => (theme::face(), text),
     };
     fill(context, area, back);
     if zone != hit::CAPTION {
@@ -329,10 +429,12 @@ fn paint(window: u64, pressed: i32) {
     let border = border(info.style, info.ex_style);
     let bar = menu::bar_of(window);
     let is_child = info.parent != 0;
+    // Those inside of others have the border as if they were in use, but not the title.
+    let colors = Colors::of(window, active);
     // The frame, around the client area.
     let title = has_caption(info.style);
     let back = match title || info.style & ws::THICK_FRAME != 0 {
-        true => color::TITLE,
+        true => colors.title,
         false => graphics::GetSysColor(graphics::BUTTON_FACE),
     };
     for side in [
@@ -345,8 +447,8 @@ fn paint(window: u64, pressed: i32) {
     }
     if border > 0 {
         let line = match active || is_child {
-            true => color::ACTIVE_BORDER,
-            false => color::INACTIVE_BORDER,
+            true => Colors::of(window, true).border,
+            false => colors.border,
         };
         let margin = margin(info.style);
         let edge = Rect::new(margin, 0, whole.right - margin, whole.bottom - margin);
@@ -359,9 +461,9 @@ fn paint(window: u64, pressed: i32) {
             client.right + 2,
             client.bottom + 2,
         );
-        graphics::frame(context, &edge, 0xA0_A0A0);
+        graphics::frame(context, &edge, theme::menu_border());
         let inner = Rect::new(edge.left + 1, edge.top + 1, edge.right - 1, edge.bottom - 1);
-        graphics::frame(context, &inner, 0x69_6969);
+        graphics::frame(context, &inner, theme::inner_edge());
     }
     // With `WM_NCCALCSIZE`, a program can remove the bar and draw there.
     if title && client.top > 0 {
@@ -379,28 +481,24 @@ fn paint(window: u64, pressed: i32) {
         let used = buttons.iter().flatten().map(|(_, area, _)| area.left).min();
         let area = Rect::new(left, top, used.unwrap_or(whole.right - border), bottom);
         let text = window::kernel_text(window, false).unwrap_or_default();
-        let text_color = if active {
-            color::TEXT
-        } else {
-            color::INACTIVE_TEXT
-        };
         unsafe {
             let font = SelectObject(context, GetStockObject(DEFAULT_GUI_FONT));
             SetBkMode(context, 1);
-            SetTextColor(context, text_color);
+            SetTextColor(context, colors.text);
             const ONE_LINE: u32 = 0x4 | 0x20 | 0x800 | 0x8000;
             draw_text(context, &text, &area, ONE_LINE);
             SelectObject(context, font);
         }
         for button in buttons.into_iter().flatten() {
+            let color = match button.0 {
+                _ if button.0 != pressed => colors.title,
+                hit::CLOSE => CLOSE_PRESSED,
+                _ => colors.pressed,
+            };
             if button.0 == pressed {
-                let color = match button.0 {
-                    hit::CLOSE => color::CLOSE_PRESSED,
-                    _ => color::PRESSED,
-                };
                 fill(context, &button.1, color);
             }
-            draw_button(context, button, &info, active);
+            draw_button(context, button, &info, &colors, color);
         }
     }
     if let Some(bar) = bar {
@@ -434,7 +532,7 @@ fn paint_flat(window: u64, info: &WindowInfo) {
     if client.top > 0 {
         let hot = with(window, |window| window.hot).unwrap_or(false);
         let focused = state().focus == window;
-        let line = graphics::theme::border(!disabled, focused, hot);
+        let line = theme::border_of(!disabled, focused, hot);
         graphics::frame(context, &whole, line);
     }
     scroll::draw_in_frame(window, info, context);

@@ -11,7 +11,7 @@ UEFI and is developed and tested on VirtualBox.
 > [!NOTE]
 > windrost is an experimental project. It is not a replacement for Windows, its security has
 > not been audited, and outside virtual machines it has only been tried on one laptop. Inside windrost the interface is
-> still in Spanish, except for some programs that also have English, such as the firewall, and so are
+> still in Spanish, except for some programs that also have English, such as the firewall and the font viewer, and so are
 > most source comments; this documentation and the build tool (`xtask`) are
 > in English.
 
@@ -43,13 +43,15 @@ UEFI and is developed and tested on VirtualBox.
   DXVK, vkd3d-proton and Mesa.
 - **A complete desktop.** Taskbar, Start menu with search, desktop icons, console windows, task
   manager, settings, text editor, registry editor, video and music player and an early web browser.
+- **Fonts to write with.** A [pack](docs/user-guide.md#fonts) of 18 free families, three of them with the
+  widths of Calibri, Cambria and Georgia, and a viewer that shows and installs fonts.
 - **The Windows command line.** `cmd` with its `.bat` files, and commands such as `robocopy`, `findstr`,
   `tar`, `certutil`, `netsh`, `netstat` and `curl`, with the usual options.
 - **The Unix one.** `bash`, `git`, `ls`, `awk` and the rest of what programs expect from Git Bash, without
   installing it.
 - **Services, scheduled tasks and permissions.** With `sc`, `schtasks` and `icacls`, and with the
-  windows of the services (`services.msc`) and the tasks (`taskschd.msc`). There is an event log, and
-  registry keys have permissions too.
+  windows of the services (`services.msc`) and the tasks (`taskschd.msc`). There is an event log, with
+  its window (`eventvwr`), and registry keys have permissions too. Who uses a file or a key can be audited. Those of a file are also in its properties.
 - **Shared folders.** `net use` and `net share` use the folders of other computers and share yours, with
   SMB 2 and 3.
 - **Windows drivers, those that are only software.** The kernel loads `.sys` files as services, but not
@@ -81,6 +83,8 @@ All of these were taken inside windrost, running in a virtual machine.
 | **App store.** [Rustyard](https://github.com/rustyardorg/rustyard), for programs written in Rust | **SumatraPDF.** An unmodified Windows program showing a PDF |
 | ![The question of User Account Control](docs/images/user-account-control.png) | ![OpenGL test program](docs/images/opengl.png) |
 | **User Account Control.** [The question](docs/user-guide.md#user-account-control) before Settings changes the Internet time | **OpenGL.** A test program drawn by Mesa's llvmpipe |
+| ![Font viewer](docs/images/fonts.png) | ![Characters of a font](docs/images/font-characters.png) |
+| **Font viewer.** [Every family](docs/user-guide.md#fonts), written with its own letters | **Characters.** Those that a font has, by Unicode blocks |
 
 ## Getting started
 
@@ -138,7 +142,7 @@ Run these on Windows, from the root of the repository:
 | `cargo xtask run --efi` | The same, with UEFI firmware |
 | `cargo xtask run C:\path\program.exe a b` | Copies a program into windrost and runs it at startup |
 | `cargo xtask build` | Only generates `target/windrost.iso` |
-| `cargo xtask build --memory` | Generates `target/windrost-memory.iso`, which keeps `C:` in memory, shows and records what it finds in the computer, and [does not touch its disks](docs/user-guide.md#without-any-disk) |
+| `cargo xtask build --livecd` | Generates `target/windrost-livecd.iso`, which keeps `C:` in memory, shows and records what it finds in the computer, and [does not touch its disks](docs/user-guide.md#without-any-disk) |
 | `cargo xtask components prepare` | Downloads the third-party components and builds the desktop |
 | `cargo xtask components update <library>` | Updates one, runs all the tests, and undoes the change if any fails |
 | `cargo xtask gestor install ripgrep` | Starts windrost and runs its package manager |
@@ -180,8 +184,11 @@ missing.
 |---|---|---|
 | **System** | | |
 | `ntdll` | System calls, DLL loader, heap, thread synchronization, exceptions | |
-| `kernel32` | Processes, threads, files, memory, consoles, the registry | `kernelbase`, `advapi32`, `userenv`, `bcryptprimitives`, `psapi`, `pdh`, `powrprof`, `setupapi`, `cfgmgr32`, `netapi32`, `authz`, `avrt`, `cryptsp`, `imagehlp`, `normaliz`, `dbghelp`, `lz32`, `wtsapi32`, `hid`¹, `winusb`¹, `bluetoothapis`, `bthprops.cpl`, `winscard`¹, `winbio`¹, `tbs`¹, `newdev`¹, `credui`¹, `mpr`, `httpapi`¹, `fwpuclnt`¹, `ndfapi`¹, `nci`¹, `tdh`¹, `cldapi`¹, `ktmw32`¹, `rstrtmgr`¹, `dbgeng`¹, `sas`¹ |
+| `kernel32` | Processes, threads, files, memory, consoles, the registry | `kernelbase`, `advapi32`, `userenv`, `bcryptprimitives`, `psapi`, `pdh`, `powrprof`, `setupapi`, `cfgmgr32`, `netapi32`, `authz`, `avrt`, `cryptsp`, `imagehlp`, `normaliz`, `dbghelp`, `lz32`, `wtsapi32`, `hid`¹, `winusb`¹, `bluetoothapis`, `bthprops.cpl`, `winscard`¹, `winbio`¹, `tbs`¹, `newdev`¹, `credui`¹, `mpr`, `httpapi`¹, `fwpuclnt`¹, `ndfapi`¹, `nci`¹, `cldapi`¹, `ktmw32`¹, `rstrtmgr`¹, `dbgeng`¹, `sas`¹ |
 | `wevtapi` | The event log: queries, subscriptions and bookmarks | |
+| `aclui` | The page with the permissions of what each program keeps | |
+| `sfc` | Which files belong to the system, for the installers | |
+| `tdh` | What the events of a trace have inside: those of the kernel, those of TraceLogging and those of XML manifests | |
 | `taskschd`, `mstask` | The scheduled tasks, for the programs | |
 | `rpcrt4` | Unique identifiers (UUID) and the addresses of remote services; calls always fail | |
 | `version` | The version information of programs and DLLs | |
@@ -328,6 +335,7 @@ The full list is in [Compatibility](docs/compatibility.md#system-limitations).
 |---|---|
 | [User guide](docs/user-guide.md) | Desktop, command line, installing software, settings, User Account Control, disk, network and shutdown |
 | [Compatibility](docs/compatibility.md) | What each library supports, graphics and known limitations |
+| [`ntdll` functions that do no real work](docs/ntdll.md) | Those that always give the same answer, what they answer and why |
 | [Commands, certificates and keys](docs/commands-and-certificates.md) | What is done and what is missing of the Windows commands, the certificates and the private keys |
 | [Development guide](docs/development.md) | Source code layout, tests and updating components |
 | [Component inventory](COMPONENTS.md) | Version, license and purpose of everything third-party |

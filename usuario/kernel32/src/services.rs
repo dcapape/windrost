@@ -1329,6 +1329,7 @@ fn serve(client: &Client, request: &mut Reader) -> Result<Parts> {
 /// It only returns if it is not the one that the kernel has opened.
 #[unsafe(no_mangle)]
 pub extern "system" fn MiosServeServices(serve: Serve) {
+    crate::registry::note_nothing();
     *SERVE.lock() = Some(serve);
     service::serve(keeper::MANAGER, self::serve);
 }
@@ -1344,22 +1345,4 @@ pub unsafe extern "system" fn MiosServePipe(name: *const u16, serve: Serve) {
     let name = alloc::string::String::from_utf16_lossy(unsafe { crate::text::wide(name) });
     *SERVE.lock() = Some(serve);
     service::serve(&name, self::serve);
-}
-
-/// These return the error instead of recording it.
-macro_rules! no_traces {
-    ($($name:ident)*) => { $(
-        #[unsafe(no_mangle)]
-        pub extern "system" fn $name() -> u32 {
-            error::NOT_SUPPORTED
-        }
-    )* };
-}
-
-no_traces! { StartTraceW ControlTraceW EnableTraceEx2 ProcessTrace CloseTrace }
-
-#[unsafe(no_mangle)]
-pub extern "system" fn OpenTraceW(_file: u64) -> u64 {
-    fail(error::NOT_SUPPORTED);
-    u64::MAX
 }

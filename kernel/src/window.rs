@@ -4,7 +4,7 @@
 //! the window, and `user32` collects them and calls its function.
 
 use crate::console::Shared;
-use crate::desktop::{self, Canvas, Pointer};
+use crate::desktop::{self, Canvas, Picture, Pointer};
 use crate::keyboard::Switch;
 use crate::layouts;
 use crate::memory::heap;
@@ -238,6 +238,10 @@ struct Desktop {
     hovered: u32,
     pointer: (i32, i32),
     shape: Pointer,
+    /// Which of those of the system has been asked for: `CUSTOM` if it is a picture of a program.
+    kind: u32,
+    /// The pictures that take the place of some of the system.
+    replaced: BTreeMap<u32, Arc<Picture>>,
     /// Which step it is at, if it is animated, and the tick at which it moves to the next.
     step: usize,
     next_step: u64,
@@ -269,7 +273,9 @@ static DESKTOP: Mutex<Desktop> = Mutex::new(Desktop {
     capture: 0,
     hovered: 0,
     pointer: (0, 0),
-    shape: Pointer::Shape(cursor::NONE),
+    shape: Pointer::Hidden,
+    kind: cursor::NONE,
+    replaced: BTreeMap::new(),
     step: 0,
     next_step: u64::MAX,
     keys: [0; 256],
@@ -777,7 +783,7 @@ impl Desktop {
             }
         }
         if self.top.is_empty() {
-            self.shape = Pointer::Shape(cursor::NONE);
+            (self.shape, self.kind) = (Pointer::Hidden, cursor::NONE);
             self.console_on_top = false;
             IN_USE.store(false, Relaxed);
             desktop::damage(self.canvas.bounds());
@@ -1033,7 +1039,7 @@ impl Desktop {
                 queue.signal.set();
             }
             if under == 0 {
-                self.set_shape(Pointer::Shape(cursor::ARROW));
+                self.show_shape(cursor::ARROW);
             }
         }
         let target = match self.captured() {
@@ -1043,6 +1049,24 @@ impl Desktop {
         if target != 0 {
             let message = self.message(target, message::MOUSE_MOVE, 0, pack(x, y));
             self.push_input(message, 0);
+        }
+    }
+
+    /// One of those of the system.
+    fn show_shape(&mut self, kind: u32) {
+        self.kind = kind;
+        let picture = self.replaced.get(&kind).cloned();
+        self.set_shape(match picture {
+            _ if kind == cursor::NONE => Pointer::Hidden,
+            Some(picture) => Pointer::Picture(picture),
+            None => Pointer::Shape(kind, pointer::look()),
+        });
+    }
+
+    /// The same one, with what has changed of how it looks.
+    fn show_shape_again(&mut self) {
+        if self.kind != CUSTOM {
+            self.show_shape(self.kind);
         }
     }
 
@@ -1631,8 +1655,8 @@ pub fn mouse(movement: Movement, buttons: u8, wheel: i32) {
     }
     if !matches!(movement, Movement::By(0, 0)) {
         let mut desktop = DESKTOP.lock();
-        if desktop.shape == Pointer::Shape(cursor::NONE) && desktop.hovered == 0 {
-            desktop.set_shape(Pointer::Shape(cursor::ARROW));
+        if desktop.kind == cursor::NONE && desktop.hovered == 0 {
+            desktop.show_shape(cursor::ARROW);
         }
         let (x, y) = match movement {
             Movement::By(dx, dy) => (desktop.pointer.0 + dx, desktop.pointer.1 + dy),
@@ -2412,21 +2436,44 @@ pub fn keys(thread: &UserThread, now: bool) -> [u8; 256] {
 }
 
 pub fn set_cursor(shape: u32) {
-    let shape = Pointer::Shape(shape.min(cursor::LAST));
-    DESKTOP.lock().set_shape(shape);
+    DESKTOP.lock().show_shape(shape.min(cursor::LAST));
+}
+
+/// Those of the system are drawn in another way.
+pub fn show_look() {
+    DESKTOP.lock().show_shape_again();
 }
 
 /// The largest a pointer drawn by a program can be.
 pub const LARGEST_CURSOR: i32 = 256;
+/// It is none of the system.
+const CUSTOM: u32 = u32::MAX;
 
-pub fn set_cursor_image(pixels: Vec<u32>, size: (i32, i32), hot: (i32, i32), steps: Vec<[u32; 2]>) {
-    let hot = (hot.0.clamp(0, size.0 - 1), hot.1.clamp(0, size.1 - 1));
-    DESKTOP.lock().set_shape(Pointer::Picture {
-        pixels,
-        size,
-        hot,
-        steps,
-    });
+pub fn set_cursor_image(mut picture: Picture, instead_of: Option<u32>) -> Result {
+    let ((width, height), (left, top)) = (picture.size, picture.hot);
+    picture.hot = (left.clamp(0, width - 1), top.clamp(0, height - 1));
+    let picture = Arc::new(picture);
+    let mut desktop = DESKTOP.lock();
+    match instead_of {
+        None => {
+            desktop.kind = CUSTOM;
+            desktop.set_shape(Pointer::Picture(picture));
+        }
+        Some(cursor::NONE) => return Err(Status::INVALID_PARAMETER),
+        Some(shape) if shape > cursor::LAST => return Err(Status::INVALID_PARAMETER),
+        Some(shape) => {
+            desktop.replaced.insert(shape, picture);
+            desktop.show_shape_again();
+        }
+    }
+    Ok(())
+}
+
+/// Puts back all those of the system.
+pub fn restore_cursors() {
+    let mut desktop = DESKTOP.lock();
+    desktop.replaced.clear();
+    desktop.show_shape_again();
 }
 
 /// A system-wide hotkey. Two programs cannot have the same one.

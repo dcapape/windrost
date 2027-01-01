@@ -2,8 +2,9 @@
 //! after another. They are not in the format of Windows, which is not one to add to little by
 //! little: `wevtutil epl` writes them as XML.
 
-use comun::nt::integrity::HIGH;
-use ordenes::events::messages::{CLEARED, LOG};
+use crate::{Client, audit};
+use comun::nt::integrity::{self, HIGH};
+use ordenes::events::messages::{AUDITING, CLEARED, LOG};
 use ordenes::events::{
     APPLICATION, AUDIT_SUCCESS, CHANNEL_NOT_FOUND, CHANNELS, CHANNELS_KEY, CLASSIC, CLASSIC_KEY,
     Event, Info, SECURITY, SYSTEM, TASKS, level, now,
@@ -310,6 +311,17 @@ fn computer() -> String {
     std::env::var("COMPUTERNAME").unwrap_or_else(|_| "WINDROST".into())
 }
 
+/// One of windrost itself that already has everything but where and when.
+pub fn add(event: Event) {
+    let event = Event {
+        time: now(),
+        computer: computer(),
+        ..event
+    };
+    // There is nobody to tell that it could not be written.
+    _ = with(|all| all.add(event));
+}
+
 /// One of windrost itself.
 pub fn log(channel: &str, provider: &str, id: u16, level: u8, data: &[(&str, &str)]) {
     // Those of before Windows Vista have half of the level in their number.
@@ -413,7 +425,8 @@ fn read(name: &str, from: u64, most: u64, is_backwards: bool) -> Answer<Parts> {
 }
 
 /// What a program writes. What it is and who it is are not for it to say.
-fn write(client: u32, process: u32, user: String, name: &str, event: &[u8]) -> Answer {
+fn write(who: &Client, process: u32, user: String, name: &str, event: &[u8]) -> Answer {
+    let client = who.level;
     let mut event = Event::read(event)?;
     event.channel = match name {
         "" => channel_of(&event.provider),
@@ -421,11 +434,18 @@ fn write(client: u32, process: u32, user: String, name: &str, event: &[u8]) -> A
     };
     let is = |name: &str| event.channel.eq_ignore_ascii_case(name);
     // Those of windrost are only written by windrost.
-    if is(SECURITY) || is(TASKS) || is(SYSTEM) && client < HIGH {
-        return Err(ACCESS_DENIED);
+    // Services can also write in the security one, always as the audit.
+    let is_audit = client >= integrity::SYSTEM && is(SECURITY) && event.provider == AUDITING;
+    if !is_audit {
+        if is(SECURITY) || is(TASKS) || is(SYSTEM) && client < HIGH {
+            return Err(ACCESS_DENIED);
+        }
+        if ordenes::events::messages::is_own(&event.provider) {
+            return Err(ACCESS_DENIED);
+        }
     }
-    if ordenes::events::messages::is_own(&event.provider) {
-        return Err(ACCESS_DENIED);
+    if is_audit {
+        audit::complete(&mut event, client, process, &who.program);
     }
     event.time = now();
     event.process = process;
@@ -484,12 +504,12 @@ fn change(name: &str, is_enabled: u64, largest: u64) -> Answer {
     })
 }
 
-pub fn attend(client: u32, process: u32, operation: u64, request: &mut Reader) -> Answer<Parts> {
+pub fn attend(who: &Client, process: u32, operation: u64, request: &mut Reader) -> Answer<Parts> {
     use comun::service::operation as what;
     const PATIENCE: Duration = Duration::from_secs(20);
     let nothing = |()| Parts::default();
     let name = request.text()?;
-    let need = |is_needed: bool| match is_needed && client < HIGH {
+    let need = |is_needed: bool| match is_needed && who.level < HIGH {
         true => Err(ACCESS_DENIED),
         false => Ok(()),
     };
@@ -512,7 +532,7 @@ pub fn attend(client: u32, process: u32, operation: u64, request: &mut Reader) -
         }
         what::WRITE_EVENT => {
             let user = ordenes::tasks::user_sid().to_owned();
-            write(client, process, user, &name, request.take()?).map(nothing)
+            write(who, process, user, &name, request.take()?).map(nothing)
         }
         what::CLEAR_EVENTS => {
             need(true)?;

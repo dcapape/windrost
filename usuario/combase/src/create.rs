@@ -1,5 +1,5 @@
-//! Creating objects. There are no installed components: there are only those of the windrost DLLs and
-//! those that each program sets for itself.
+//! Creating objects: those of the windrost DLLs, those that each program sets for itself, and those that
+//! the programs install (see `installed.rs`).
 
 use crate::object::{add_reference, guid, interface, method, release};
 use crate::{CO_E_NOTINITIALIZED, E_INVALIDARG, Guid, REGDB_E_CLASSNOTREG, S_OK, state};
@@ -132,7 +132,7 @@ type Create = unsafe extern "system" fn(u64, u64, *const Guid, *mut u64) -> i32;
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CoGetClassObject(
     class: *const Guid,
-    _context: u32,
+    context: u32,
     _server: u64,
     id: *const Guid,
     object: *mut u64,
@@ -140,7 +140,8 @@ pub unsafe extern "system" fn CoGetClassObject(
     if object.is_null() || class.is_null() || id.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: the caller guarantees it; `DllGetClassObject` is that of a windrost DLL.
+    const IN_PROCESS: u32 = 1;
+    // SAFETY: the caller guarantees it, and `DllGetClassObject` always has that form.
     unsafe {
         *object = 0;
         if state() == 0 {
@@ -153,7 +154,13 @@ pub unsafe extern "system" fn CoGetClassObject(
             return status;
         }
         let Some((_, library)) = CLASSES.iter().find(|(known, _)| *known == wanted) else {
-            return REGDB_E_CLASSNOTREG;
+            if context & IN_PROCESS == 0 {
+                return REGDB_E_CLASSNOTREG;
+            }
+            return match crate::installed::server(wanted) {
+                Ok(get) => core::mem::transmute::<u64, GetClass>(get)(class, id, object),
+                Err(status) => status,
+            };
         };
         let library = LoadLibraryA(library.as_ptr());
         let get = GetProcAddress(library, c"DllGetClassObject".as_ptr());

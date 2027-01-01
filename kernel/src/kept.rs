@@ -3,7 +3,7 @@
 
 use crate::fs::{self, OpenOptions};
 use crate::scheduler::{self, WaitFor, ticks};
-use crate::{bluetooth, display, layouts, net, pointer, sound, wifi};
+use crate::{bluetooth, display, layouts, net, notification, pointer, sound, wifi};
 use alloc::vec::Vec;
 use comun::nt::{Status, file};
 use core::sync::atomic::{AtomicU64, Ordering::SeqCst};
@@ -59,6 +59,7 @@ pub fn save() {
     pointer::save();
     wifi::save();
     net::firewall::save();
+    notification::save();
 }
 
 /// Writes it once a second has gone by without anything changing again.

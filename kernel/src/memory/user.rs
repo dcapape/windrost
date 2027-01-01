@@ -6,14 +6,16 @@
 //! What a program requests takes up no memory until it touches it. What it reads from an executable
 //! is the same memory for all the programs that use it, and on writing to it, it gets a copy.
 
-use super::paging::{self, AWAY, COPY, NO_EXECUTE, PRESENT, SHARED, USER, WRITE};
+use super::paging::{
+    self, AWAY, COPY, NO_CACHE, NO_EXECUTE, PRESENT, SHARED, USER, WRITE, WRITE_COMBINING,
+};
 use super::{PAGE_SIZE, frames, phys_to_virt, swap};
 use crate::arch::processor;
 use crate::job::Job;
-use crate::pe::Placement;
+use crate::pe::{Image, Placement};
 use crate::scheduler;
 use crate::section::{Body, Section};
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::nt::{MemoryBasicInformation, Status, memory};
@@ -92,6 +94,14 @@ pub struct AddressSpace {
     /// Bytes of reserved addresses.
     reserved: u64,
     peak_reserved: u64,
+    /// The pages that the program wants always in memory.
+    locked: BTreeSet<u64>,
+    /// The reservations of which it wants to know what has been written.
+    watched: BTreeSet<u64>,
+    /// The pages that the program hands out itself: the frame of each one, and where it is. The
+    /// number it is given is not that of the frame, which is nobody's business.
+    physical: BTreeMap<u64, (u64, Option<u64>)>,
+    next_physical: u64,
     /// Where to go on looking for pages that are not used.
     hand: AtomicU64,
     /// The jobs the process is in, which also keep count, and its number.
@@ -125,6 +135,8 @@ struct Region {
     image: Option<Arc<Placement>>,
     /// The shared memory it shows.
     view: Option<View>,
+    /// The program puts its own pages in it.
+    is_physical: bool,
 }
 
 /// A piece of a section placed in a process.
@@ -138,6 +150,8 @@ struct View {
     writes: bool,
     /// Whether it can be given write permission.
     can_write: bool,
+    /// Whether a copy of the process also has it.
+    is_inherited: bool,
 }
 
 impl Drop for View {
@@ -151,7 +165,7 @@ impl Drop for View {
 impl Region {
     /// Whether its contents belong only to the process, and not to a file or a section.
     fn is_private(&self) -> bool {
-        self.image.is_none() && self.view.is_none()
+        self.image.is_none() && self.view.is_none() && !self.is_physical
     }
 }
 
@@ -236,6 +250,10 @@ impl AddressSpace {
             peak_committed: AtomicU64::new(0),
             reserved: 0,
             peak_reserved: 0,
+            locked: BTreeSet::new(),
+            watched: BTreeSet::new(),
+            physical: BTreeMap::new(),
+            next_physical: 1,
             hand: AtomicU64::new(0),
             jobs: Vec::new(),
             process: 0,
@@ -341,7 +359,8 @@ impl AddressSpace {
             };
             page = page.max(start);
             while page < start + region.size && count < found.len() {
-                if paging::is_idle(self.root, page) && !found[..count].contains(&page) {
+                let stays = self.locked.contains(&page) || self.watched.contains(&start);
+                if !stays && paging::is_idle(self.root, page) && !found[..count].contains(&page) {
                     found[count] = page;
                     count += 1;
                 }
@@ -567,6 +586,7 @@ impl AddressSpace {
             stack_limit: None,
             image: None,
             view: None,
+            is_physical: false,
         };
         self.regions.insert(start, region);
         self.reserved += end - start;
@@ -637,6 +657,7 @@ impl AddressSpace {
             copies,
             writes,
             can_write,
+            is_inherited: true,
         };
         if let Some(region) = self.regions.get_mut(&base) {
             region.view = Some(view);
@@ -649,6 +670,87 @@ impl AddressSpace {
             }
         }
         Ok((base, size))
+    }
+
+    /// Whether that piece of a section is there.
+    pub fn shows(&self, base: u64, body: &Arc<Body>) -> bool {
+        let region = self.regions.get(&base);
+        let view = region.and_then(|region| region.view.as_ref());
+        view.is_some_and(|view| Arc::ptr_eq(&view.body, body))
+    }
+
+    /// The copies of the process will not have this piece of a section.
+    pub fn keep_apart(&mut self, base: u64) {
+        let region = self.regions.get_mut(&base);
+        if let Some(view) = region.and_then(|region| region.view.as_mut()) {
+            view.is_inherited = false;
+        }
+    }
+
+    /// Another one with the same in the same places. What is only of this one is copied, and what
+    /// it shares is shared by both. Nobody may be using it meanwhile.
+    pub fn duplicate(&self) -> Result<Self, Status> {
+        const KEPT: u64 = USER | WRITE | COPY | NO_EXECUTE | NO_CACHE | WRITE_COMBINING;
+        let own = self.committed.load(Ordering::Relaxed);
+        let (committed, limit) = commitment();
+        if committed + own > limit {
+            return Err(Status::COMMITMENT_LIMIT);
+        }
+        let mut new = Self::new(self.scatter)?;
+        new.lowest = self.lowest;
+        for (&start, region) in &self.regions {
+            let view = region.view.as_ref();
+            // The pages that the program hands out are only its own.
+            if region.is_physical || view.is_some_and(|view| !view.is_inherited) {
+                continue;
+            }
+            let view = view.map(|view| {
+                if view.writes {
+                    view.body.add_writer();
+                }
+                View {
+                    body: view.body.clone(),
+                    ..*view
+                }
+            });
+            let copy = Region {
+                view,
+                image: region.image.clone(),
+                ..*region
+            };
+            let is_private = region.is_private();
+            new.regions.insert(start, copy);
+            new.reserved += region.size;
+            let end = start + region.size;
+            let mut page = start;
+            while page < end {
+                let Some(mut entry) = paging::entry(self.root, page) else {
+                    let step = paging::granularity(self.root, page);
+                    page = (page / step + 1) * step;
+                    continue;
+                };
+                if entry & (PRESENT | AWAY) == AWAY {
+                    entry = self.settle(page, entry, false)?;
+                }
+                let flags = entry & KEPT;
+                let source = paging::address_of(entry);
+                let is_own = entry & PRESENT != 0 && entry & SHARED == 0;
+                if is_own {
+                    new.with_room(|| new.add_private(page, Some(source), flags))?;
+                } else if entry & PRESENT != 0 {
+                    new.add_page(page, source, flags | SHARED)?;
+                } else {
+                    paging::promise(new.root, page, flags).map_err(|_| Status::NO_MEMORY)?;
+                }
+                // Of an image or a section, only the pages it has copied count.
+                if is_private || is_own {
+                    new.charge(1);
+                }
+                page += PAGE_SIZE;
+            }
+        }
+        new.peak_reserved = new.reserved;
+        Ok(new)
     }
 
     /// Whether it is a piece of a section, which is only removed whole and in its own way.
@@ -681,6 +783,23 @@ impl AddressSpace {
     }
 
     /// Handles a page fault. `error` is the code the CPU gives.
+    /// Which of the kinds of `PageFault_TypeGroup1` it is going to be, if it can be solved.
+    pub fn fault_kind(&self, address: u64, error: u64) -> u8 {
+        const TRANSITION: u8 = 10;
+        const DEMAND_ZERO: u8 = 11;
+        const COPY_ON_WRITE: u8 = 12;
+        const HARD: u8 = 14;
+        let page = address / PAGE_SIZE * PAGE_SIZE;
+        match paging::entry(self.root, page) {
+            Some(entry) if entry & PRESENT != 0 && error & WRITING != 0 => COPY_ON_WRITE,
+            Some(entry) if entry & (PRESENT | AWAY) == AWAY => HARD,
+            _ => match self.region(address) {
+                Some((_, region)) if !region.is_private() => TRANSITION,
+                _ => DEMAND_ZERO,
+            },
+        }
+    }
+
     pub fn touch(&mut self, address: u64, error: u64) -> Touch {
         // Another thread of the process may have fixed it between the fault and now.
         if self.allows(address, error) {
@@ -826,6 +945,7 @@ impl AddressSpace {
         if wanted + frames::KERNEL_RESERVE > left || committed + wanted as u64 > limit {
             return Err(Status::NO_MEMORY);
         }
+        self.check_not_physical(range.start)?;
         let is_image = self.region(range.start).is_some_and(|r| !r.1.is_private());
         if !self.jobs.is_empty() && !is_image {
             let is_new = |page: &u64| paging::entry(self.root, *page).is_none();
@@ -858,6 +978,12 @@ impl AddressSpace {
     pub fn decommit(&mut self, base: u64, size: u64) -> Result<Range<u64>, Status> {
         let range = pages(base, size)?;
         self.check_reserved(&range)?;
+        for (_, place) in self.physical.values_mut() {
+            *place = place.filter(|page| !range.contains(page));
+        }
+        if !self.locked.is_empty() {
+            self.locked.retain(|page| !range.contains(page));
+        }
         // SAFETY: they are pages of the process, and only it could be using them.
         let released = unsafe { paging::release(self.root, range.clone()) };
         self.private.fetch_sub(released.private, Ordering::Relaxed);
@@ -875,8 +1001,75 @@ impl AddressSpace {
         let size = region.size;
         let range = self.decommit(base, size)?;
         self.regions.remove(&base);
+        self.watched.remove(&base);
         self.reserved -= size;
         Ok(range)
+    }
+
+    /// Keeps some pages in memory until `unlock`. Returns the whole ones.
+    pub fn lock(&mut self, base: u64, size: u64) -> Result<Range<u64>, Status> {
+        const WORKING_SET_QUOTA: Status = Status(0xC000_00A1);
+        /// Of all the memory, the part that a single program can keep.
+        const SHARE: usize = 4;
+        let range = pages(base, size)?;
+        let new = each_page(&range).filter(|page| !self.locked.contains(page));
+        let (_, total) = frames::stats();
+        if self.locked.len() + new.count() > total / SHARE {
+            return Err(WORKING_SET_QUOTA);
+        }
+        // First it is seen that all of them can be there.
+        for page in each_page(&range) {
+            let entry = paging::entry(self.root, page);
+            let entry = entry.filter(|entry| entry & USER != 0);
+            self.settle(page, entry.ok_or(Status::ACCESS_VIOLATION)?, false)?;
+        }
+        for page in each_page(&range) {
+            // Another one may have been sent away to make room for the next.
+            let entry = paging::entry(self.root, page).ok_or(Status::ACCESS_VIOLATION)?;
+            self.settle(page, entry, false)?;
+            self.locked.insert(page);
+        }
+        Ok(range)
+    }
+
+    pub fn unlock(&mut self, base: u64, size: u64) -> Result<Range<u64>, Status> {
+        let range = pages(base, size)?;
+        if each_page(&range).any(|page| !self.locked.contains(&page)) {
+            return Err(Status::NOT_LOCKED);
+        }
+        self.locked.retain(|page| !range.contains(page));
+        Ok(range)
+    }
+
+    /// From now on, `written` can be asked about that reservation.
+    pub fn watch(&mut self, base: u64) {
+        self.watched.insert(base);
+    }
+
+    /// The pages of a range that have been written to, up to `most`. With `forgetting`, from now
+    /// on those have not.
+    pub fn written(
+        &self,
+        base: u64,
+        size: u64,
+        most: usize,
+        forgetting: bool,
+    ) -> Result<Vec<u64>, Status> {
+        let range = pages(base, size)?;
+        let region = self.region(range.start);
+        let is_watched = region.is_some_and(|(start, region)| {
+            self.watched.contains(&start) && range.end <= start + region.size
+        });
+        if !is_watched {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let written = each_page(&range);
+        let written = written.filter(|&page| paging::is_written(self.root, page, forgetting));
+        let written = written.take(most).collect();
+        if forgetting {
+            processor::forget(self.root, range);
+        }
+        Ok(written)
     }
 
     /// Frees everything, when there are no threads left that use it.
@@ -885,9 +1078,132 @@ impl AddressSpace {
         for base in bases {
             let _ = self.release(base);
         }
+        let numbers: Vec<u64> = self.physical.keys().copied().collect();
+        self.free_physical(&numbers);
+    }
+
+    // --- The pages that the program hands out itself ---
+
+    fn check_not_physical(&self, address: u64) -> Result<(), Status> {
+        match self.region(address) {
+            Some((_, region)) if region.is_physical => Err(Status::INVALID_PAGE_PROTECTION),
+            _ => Ok(()),
+        }
+    }
+
+    /// Addresses in which only those pages can be put.
+    pub fn reserve_physical(&mut self, base: Option<u64>, size: u64) -> Result<(u64, u64), Status> {
+        let (base, size) = self.reserve(base, size)?;
+        if let Some(region) = self.regions.get_mut(&base) {
+            region.is_physical = true;
+        }
+        Ok((base, size))
+    }
+
+    /// Up to `wanted` pages, which will not leave the memory. Returns the number of each one.
+    pub fn allocate_physical(&mut self, wanted: usize) -> Result<Vec<u64>, Status> {
+        /// Of all the memory, the part that a single program can keep.
+        const SHARE: usize = 4;
+        let limit = frames::stats().1 / SHARE;
+        let wanted = wanted.min(limit.saturating_sub(self.physical.len()));
+        let mut numbers = Vec::new();
+        while numbers.len() < wanted {
+            let Ok(frame) = frames::allocate_spare() else {
+                break;
+            };
+            self.physical.insert(self.next_physical, (frame, None));
+            numbers.push(self.next_physical);
+            self.next_physical += 1;
+        }
+        self.charge(numbers.len() as u64);
+        self.private
+            .fetch_add(numbers.len() as u64, Ordering::Relaxed);
+        Ok(numbers)
+    }
+
+    /// Returns how many it has freed, up to the first one that does not exist.
+    pub fn free_physical(&mut self, numbers: &[u64]) -> usize {
+        for (done, number) in numbers.iter().enumerate() {
+            let Some((frame, place)) = self.physical.remove(number) else {
+                return done;
+            };
+            if let Some(page) = place {
+                self.take_physical(page);
+            }
+            // SAFETY: it was in a single place, and no processor remembers it any more.
+            unsafe { frames::free(frame) };
+            self.discharge(1);
+            self.private.fetch_sub(1, Ordering::Relaxed);
+        }
+        numbers.len()
+    }
+
+    /// Leaves an address without its page, which is still of the program.
+    fn take_physical(&self, page: u64) {
+        // SAFETY: the frame is not freed, and the other processors are told.
+        if unsafe { paging::unmap(self.root, page) }.is_some() {
+            self.shared.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Puts each page in its address, or nothing with a zero. They are all put or none is.
+    pub fn map_physical(&mut self, pages: &[u64], numbers: &[u64]) -> Result<(), Status> {
+        let targets: BTreeSet<u64> = pages.iter().copied().collect();
+        for &page in pages {
+            let is_there = self.region(page).is_some_and(|(_, one)| one.is_physical);
+            if !page.is_multiple_of(PAGE_SIZE) || !is_there {
+                return Err(Status::INVALID_PARAMETER);
+            }
+        }
+        let used: Vec<u64> = numbers.iter().copied().filter(|&one| one != 0).collect();
+        let different: BTreeSet<u64> = used.iter().copied().collect();
+        if targets.len() != pages.len() || different.len() != used.len() {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        for number in &used {
+            let (_, place) = self.physical.get(number).ok_or(Status::INVALID_PARAMETER)?;
+            // It can only be in one place at a time.
+            if place.is_some_and(|page| !targets.contains(&page)) {
+                return Err(Status::CONFLICTING_ADDRESSES);
+            }
+        }
+        for (_, place) in self.physical.values_mut() {
+            *place = place.filter(|page| !targets.contains(page));
+        }
+        pages.iter().for_each(|&page| self.take_physical(page));
+        for (&page, number) in pages.iter().zip(numbers) {
+            let Some((frame, place)) = self.physical.get_mut(number) else {
+                continue;
+            };
+            let frame = *frame;
+            *place = Some(page);
+            // It is not of the page: taking it away does not free it.
+            let flags = USER | WRITE | NO_EXECUTE | SHARED;
+            self.add_page(page, frame, flags).inspect_err(|_| {
+                if let Some((_, place)) = self.physical.get_mut(number) {
+                    *place = None;
+                }
+            })?;
+        }
+        Ok(())
     }
 
     /// Start of the reservation that contains an address.
+    /// The programs and DLLs it has, and where.
+    pub fn images(&self) -> Vec<(u64, Arc<Image>)> {
+        let regions = self.regions.iter();
+        let images = regions.filter_map(|(&base, region)| Some((base, region.image.as_ref()?)));
+        images
+            .map(|(base, placement)| (base, placement.image().clone()))
+            .collect()
+    }
+
+    pub fn is_image(&self, base: u64) -> bool {
+        self.regions
+            .get(&base)
+            .is_some_and(|region| region.image.is_some())
+    }
+
     pub fn region_of(&self, address: u64) -> Option<u64> {
         self.region(address).map(|(start, _)| start)
     }
@@ -901,6 +1217,7 @@ impl AddressSpace {
     ) -> Result<(Range<u64>, u32), Status> {
         let flags = page_flags(protection)?;
         let range = pages(base, size)?;
+        self.check_not_physical(range.start)?;
         if each_page(&range).any(|page| paging::entry(self.root, page).is_none()) {
             return Err(Status::NOT_COMMITTED);
         }
@@ -956,7 +1273,11 @@ impl AddressSpace {
             if granted & required != required {
                 return Err(Status::ACCESS_VIOLATION);
             }
-            let entry = self.settle(current / PAGE_SIZE * PAGE_SIZE, entry, writing)?;
+            let page = current / PAGE_SIZE * PAGE_SIZE;
+            let entry = self.settle(page, entry, writing)?;
+            if writing && !self.watched.is_empty() {
+                paging::note_written(self.root, page);
+            }
             let offset = current % PAGE_SIZE;
             let count = (length - done).min((PAGE_SIZE - offset) as usize);
             let pointer = phys_to_virt(paging::address_of(entry) + offset);
@@ -1045,5 +1366,9 @@ impl Drop for AddressSpace {
         self.discharge(self.committed.load(Ordering::Relaxed));
         // SAFETY: the process has finished and no CPU uses these tables any more.
         unsafe { paging::free_root(self.root) };
+        for &(frame, _) in self.physical.values() {
+            // SAFETY: likewise.
+            unsafe { frames::free(frame) };
+        }
     }
 }

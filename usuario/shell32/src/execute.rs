@@ -97,7 +97,7 @@ unsafe extern "system" {
 #[repr(C)]
 pub struct Information {
     size: u32,
-    mask: u32,
+    pub mask: u32,
     window: u64,
     pub verb: *const u16,
     pub file: *const u16,
@@ -111,13 +111,13 @@ pub struct Information {
     key: u64,
     hot_key: u32,
     icon: u64,
-    process: u64,
+    pub process: u64,
 }
 
 const _: () = assert!(size_of::<Information>() == 112);
 
 impl Information {
-    fn new(window: u64, show: i32) -> Self {
+    pub fn new(window: u64, show: i32) -> Self {
         Self {
             size: size_of::<Self>() as u32,
             mask: 0,
@@ -319,6 +319,10 @@ pub fn associated(extension: &[u16]) -> Option<Vec<u16>> {
         }
         if same(extension, &wide(".wav")) {
             return Some(wide(r#""C:\Windows\System32\player.exe" "%1""#));
+        }
+        let fonts = [".ttf", ".otf", ".ttc", ".otc"];
+        if fonts.iter().any(|kind| same(extension, &wide(kind))) {
+            return Some(wide(r#""C:\Windows\System32\fontview.exe" "%1""#));
         }
         let pages = [".htm", ".html", ".xht", ".xhtml"];
         if pages.iter().any(|kind| same(extension, &wide(kind))) {
@@ -542,7 +546,7 @@ unsafe fn open(information: &Information) -> Result<u64> {
     }
     let mut path = locate(&name, &folder)?;
     if properties {
-        return match property_sheet::open(&crate::operation::full(&path)?) {
+        return match property_sheet::open(&[crate::operation::full(&path)?]) {
             true => Ok(0),
             false => Err(FILE_NOT_FOUND),
         };

@@ -28,6 +28,8 @@ mod driver;
 mod effects;
 mod faces;
 mod fax;
+#[path = "../../gdi32/src/folder.rs"]
+mod folder;
 mod font;
 mod format;
 mod gdi;

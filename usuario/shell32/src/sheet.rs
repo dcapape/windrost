@@ -1,15 +1,10 @@
-//! The boxes that Explorer shows: the properties of several files, "Acerca de" and the questions
-//! about restarting and creating a folder.
+//! The boxes that Explorer shows: "Acerca de" and the questions about restarting and creating a
+//! folder.
 
-use crate::columns;
-use crate::info;
-use crate::items::find;
 use crate::lazy::lazy;
-use crate::operation::*;
 use crate::text::*;
 use alloc::format;
 use alloc::string::String;
-use alloc::vec::Vec;
 use core::ptr;
 
 /// `TASKDIALOGCONFIG`.
@@ -76,52 +71,6 @@ fn show(owner: u64, shown: &Shown) -> i32 {
     // SAFETY: the texts end in a null and last for the whole call.
     unsafe { TaskDialogIndirect(&config, &mut button, ptr::null_mut(), ptr::null_mut()) };
     button
-}
-
-/// The size of something and how many things it has inside: files and folders.
-fn measure(path: &[u16], found: u32, total: &mut (u64, u32, u32)) {
-    if found & (DIRECTORY | REPARSE) != DIRECTORY {
-        let size = find(path).map_or(0, |found| columns::Facts::new(&found).size);
-        total.0 += size;
-        total.1 += 1;
-        return;
-    }
-    for (name, found) in children(path).unwrap_or_default() {
-        if found & DIRECTORY != 0 {
-            total.2 += 1;
-        }
-        measure(&within(path, &name), found, total);
-    }
-}
-
-/// The properties of several things at once: how many there are and their size. Those of a single
-/// one go in its window.
-pub fn properties_of(owner: u64, files: &[Vec<u16>]) -> bool {
-    if let [one] = files {
-        return crate::property_sheet::open(one);
-    }
-    let mut total = (0, 0, 0);
-    for path in files {
-        let found = info::attributes(path);
-        if found == u32::MAX {
-            return false;
-        }
-        total.2 += (found & DIRECTORY != 0) as u32;
-        measure(path, found, &mut total);
-    }
-    let (size, files, folders) = total;
-    let count = wide(&format!("{files} archivos, {folders} carpetas"));
-    let size = String::from_utf16_lossy(&columns::size(size));
-    show(
-        owner,
-        &Shown {
-            title: &wide("Propiedades"),
-            icon: 0,
-            instruction: &count,
-            content: &wide(&format!("Tamaño: {size}")),
-        },
-    );
-    true
 }
 
 // --- "Acerca de" ---

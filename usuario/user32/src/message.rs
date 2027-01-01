@@ -28,6 +28,8 @@ fn deliver(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
         notice::PLACE => return window::place_packed(window, wparam, lparam) as u64,
         notice::SHOW => return window::ShowWindow(window, wparam as i32) as u64,
         notice::DESTROY => return window::destroy_with_parent(window) as u64,
+        // Before the program sees it, so that it already finds the new ones.
+        wm::SETTING_CHANGE => crate::appearance::refresh(),
         _ => {}
     }
     let procedure = with(window, |window| window.procedure).unwrap_or(0);
@@ -62,6 +64,7 @@ fn answer(retrieved: &Retrieved) {
         notice::COPY_DATA => copy_data::receive(window, wparam, lparam),
         notice::GET_TEXT => shared::receive_text(window, wm::GET_TEXT, wparam, lparam),
         notice::SET_TEXT => shared::receive_text(window, wm::SET_TEXT, wparam, lparam),
+        notice::SETTING_CHANGE => shared::receive_text(window, wm::SETTING_CHANGE, wparam, lparam),
         _ => deliver_sent(window, message, wparam, lparam, true),
     };
     let _ = request(operation::REPLY, 0, [retrieved.reply, result, 0, 0]);
@@ -92,7 +95,13 @@ fn send_within(
             }
             wm::SET_TEXT => {
                 let text = lparam as *const u16;
-                return unsafe { shared::set_text(window, info.process, text, ms) };
+                let what = (notice::SET_TEXT, 0);
+                return unsafe { shared::send_text(window, info.process, what, text, ms) };
+            }
+            wm::SETTING_CHANGE if lparam != 0 => {
+                let text = lparam as *const u16;
+                let what = (notice::SETTING_CHANGE, wparam);
+                return unsafe { shared::send_text(window, info.process, what, text, ms) };
             }
             copy_data::COPY_DATA => {
                 return unsafe { copy_data::send(window, info.process, wparam, lparam, ms) };
@@ -179,7 +188,12 @@ pub unsafe extern "system" fn SendMessageTimeoutW(
 ) -> u64 {
     const ABORT_IF_HUNG: u32 = 2;
     if window == BROADCAST {
-        return SendMessageW(window, message, wparam, lparam);
+        // One that does not answer does not leave the others without it.
+        for window in children(0) {
+            // SAFETY: with what the caller has given.
+            unsafe { SendMessageTimeoutW(window, message, wparam, lparam, flags, ms, result) };
+        }
+        return 1;
     }
     if flags & ABORT_IF_HUNG != 0 && crate::system::IsHungAppWindow(window) != FALSE {
         set_error(error::TIMEOUT);
@@ -207,6 +221,15 @@ pub extern "system" fn SendNotifyMessageW(
     wparam: u64,
     lparam: u64,
 ) -> Bool {
+    // Whoever receives it later could no longer read the text: they are given it now.
+    if window == BROADCAST && message == wm::SETTING_CHANGE && lparam != 0 {
+        const ABORT_IF_HUNG: u32 = 2;
+        const A_WHILE: u32 = 1000;
+        let (flags, none) = (ABORT_IF_HUNG, core::ptr::null_mut());
+        // SAFETY: nobody wants the answer.
+        unsafe { SendMessageTimeoutW(window, message, wparam, lparam, flags, A_WHILE, none) };
+        return TRUE;
+    }
     if with(window, |window| window.thread) == Some(thread_id()) {
         send(window, message, wparam, lparam);
         return TRUE;

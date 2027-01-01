@@ -35,8 +35,7 @@ behind them, and say so with the error that Windows gives in that case:
 - Sound, video and graphics: `dcomp`, `dxva2`, `msacm32`, `msvfw32`, `avifil32` and `avicap32`
   (cameras).
 - Network: `wldap32`, `httpapi`, `fwpuclnt`, `ndfapi` and `nci`.
-- Services: `tdh` (the format of ETW events), `cldapi` (files in the cloud), `ktmw32` (transactions),
-  `rstrtmgr`, `dbgeng` and `sas`.
+- Services: `cldapi` (files in the cloud), `rstrtmgr`, `dbgeng` and `sas`.
 - Windows that windrost does not draw yet: `credui` (asking for a password), `cryptui` (certificates)
   and `oledlg` (inserting objects).
 
@@ -45,20 +44,27 @@ behind them, and say so with the error that Windows gives in that case:
 ### System
 
 **`advapi32`**
-- There is no credential store (`CredWriteW` fails). ETW events are accepted, but nothing listens to
-  them. The [event log](#system-limitations) is there, with its functions of before and since Windows Vista.
+- There is no credential store (`CredWriteW` fails). ETW traces work between programs, with
+  [limits](ntdll.md#traces). The [event log](#system-limitations) is there, with its functions of before and since Windows Vista.
 - Services and permissions work, with the limits in [System limitations](#system-limitations).
 - `NotifyServiceStatusChange` fails, and so do the functions for whole trees
-  (`TreeSetNamedSecurityInfo`). There are no privileges: `AdjustTokenPrivileges` says that none was given.
+  (`TreeSetNamedSecurityInfo`).
+- Privileges are those that Windows gives to each integrity level, and can be turned on, off and
+  removed. Many operations do not ask for theirs yet.
 - The old cryptography functions (`Crypt*`) provide hashes and random numbers, but no keys.
-- Loading or saving part of the registry as a file (`RegLoadKeyW`, `RegSaveKeyW`) and
-  `InitiateShutdownW` fail with a missing-privilege error.
+- Transactions (`ktmw32` and `RegCreateKeyTransactedW`) work in the registry, but not in files: `CreateFileTransactedW`
+  and the like are not supported. See [`ntdll`](ntdll.md#transactions).
+- Parts of the registry are saved, restored and loaded as files in the format of Windows
+  (`RegSaveKeyW`, `RegRestoreKeyW`, `RegLoadKeyW`). A file that Windows left half written, whose last
+  changes are in its `.LOG1` and `.LOG2`, is rejected.
+- `InitiateShutdownW` fails with a missing-privilege error.
 - `CreateRestrictedToken` only accepts `LUA_TOKEN`, which gives a medium integrity token. It fails
   when asked to disable or restrict identifiers: windrost cannot enforce that, and claiming otherwise
   would be misleading.
 
 **`ntdll`**
-- It exports what the tested programs have needed, not everything that Windows has.
+- It exports all the functions in Wine's list that exist in 64-bit Windows, so that programs can start, but
+  some do no real work: [`ntdll` functions that do no real work](ntdll.md) lists them.
 - The page at `0x7FFE0000` (`KUSER_SHARED_DATA`) gives the time and the version, but not the time zone or the
   features of the processor. Programs made with Go need it.
 - `NtAssociateWaitCompletionPacket` does not accept mutexes or completion ports.
@@ -94,7 +100,9 @@ behind them, and say so with the error that Windows gives in that case:
 - Gives more priority to the threads that ask for it, but does not reserve processor time for them.
 
 **`authz`**
-- It grants everything. Unlike it, `AccessCheck` does look at the list.
+- It says what an account, or whoever a token is of, can do with something, from its owner and its list. It does not
+  look at the integrity level of the object, nor call the functions that the program gives it, and it does not list
+  the groups of the account.
 
 **`rpcrt4`**
 - Creates and converts identifiers (`UuidCreate`) and the texts of the addresses
@@ -129,6 +137,8 @@ behind them, and say so with the error that Windows gives in that case:
 - `Edit` only undoes the last change and does not support right-to-left text.
 - Keyboard layouts are those of Windows, with their accents (`ToUnicodeEx`, `LoadKeyboardLayout`). The
   layout in use is the same for all programs, and there are no input methods.
+- `SystemParametersInfo` changes the background of the desktop (`SPI_SETDESKWALLPAPER`) and loads the
+  pointers of the registry again (`SPI_SETCURSORS`). `SetSystemCursor` changes one of them.
 - `SystemParametersInfo` changes the repetition of the keyboard, the sticky keys, the filter keys and
   the toggle keys, and the speed, the buttons, the wheel and the double click of the mouse. The other
   accessibility options are not available.
@@ -167,8 +177,12 @@ behind them, and say so with the error that Windows gives in that case:
   supported, and requesting them fails.
 
 **`dwmapi`, `uxtheme` and `imm32`**
-- There is no desktop composition, so there are no transparent frames or dark title bars.
+- There is no desktop composition, so there are no transparent frames. `DwmSetWindowAttribute` does give
+  a window the dark title bar and its own colors for the title, its text and the border.
 - There are no visual styles, and programs draw in the classic way.
+- `DwmGetColorizationColor` and `GetSysColor` say the accent that has been chosen, and
+  `AppsUseLightTheme` whether programs should be dark. The changes are told with `WM_SETTINGCHANGE` and
+  `ImmersiveColorSet`.
 - There is no input method editor for Chinese, Japanese or Korean.
 
 ### Screen
@@ -234,15 +248,32 @@ behind them, and say so with the error that Windows gives in that case:
   `IFolderView2`) sorts and groups by any column, and programs can place it in their own windows with
   `ExplorerBrowser`. The columns are name, size, type and date.
 - Item properties (`IPropertyStore`) are limited to those columns, program versions and little else.
-- `SHObjectProperties` shows the properties of a file, folder or disk.
+- `SHObjectProperties` shows the properties of a file, folder or disk. The drives with permissions have the page
+  "Seguridad" and "Acceso efectivo". The audit is in a button of the dialog of the permissions, for one thing at a
+  time. It always opens on the first page. After them come the pages
+  that other programs add (`IShellPropSheetExt`), for a type of file, for any file, for folders and for drives. Each
+  program receives the files as a list of paths (`CF_HDROP`), and not as `Shell IDList Array`. `SHOpenPropSheet` and
+  `SHCreatePropSheetExtArray` open them for the programs too. The other extensions of the desktop, such as menus,
+  icons and columns, are not loaded.
+- `aclui.dll` shows and changes the permissions of what each program keeps (`ISecurityInformation`): `EditSecurity`,
+  `CreateSecurityPage` and `EditSecurityAdvanced`. What is accepted in the dialog is given to the program at once, and
+  not when the sheet is accepted. It has the audit (`SI_EDIT_AUDITS`), but no
+  effective access, and those that need their own
+  interfaces (`ISecurityInformation2` and later) are not used.
+- `SHMultiFileProperties` shows those of several at once. They are changed only in the ones that were chosen, not in
+  what is inside the folders, and there is no effective access.
 - Change notifications (`SHChangeNotifyRegister`) report changes made on the disk by any program. What a
   program announces with `SHChangeNotify` only reaches its own windows.
 - The notification area belongs to the desktop: without it, `Shell_NotifyIconW` fails, as in Windows
   without a taskbar.
 
 **`combase` and `ole32`**
-- COM objects can be created from windrost libraries and from classes that the program registers itself.
-  They can be used from other threads of the same program, but not from other programs.
+- COM objects can be created from windrost libraries, from classes that the program registers itself and from the
+  DLLs that programs install (`InprocServer32`), by their number or by their name (`ProgID`). As on Windows, a
+  program with the rights of an administrator only uses those installed for the whole computer.
+- They can be used from other threads of the same program, but not from other programs, so the classes that are
+  programs of their own (`LocalServer32`) are not opened. An object that asks for a single thread
+  (`ThreadingModel=Apartment`) is given as it is to whoever creates it from another kind of thread.
 - The clipboard works, and in VirtualBox its text and images are shared with the computer. Drag and drop only works between windows of the same thread.
 - Memory streams, monikers and `HSTRING` are supported. WinRT classes and embedding objects from other
   programs are not. The running object table is separate for each program.
@@ -578,8 +609,15 @@ cargo xtask run target\x86_64-pc-windows-gnu\usuario\opengl.exe
 - Programs that ask for Arial or Times New Roman get Arimo and Tinos, which have the same metrics. They
   are in `C:\Windows\Fonts` with the file names of Windows, such as `arial.ttf`, and so is Selawik, as
   `segoeui.ttf`.
-- Italics are drawn by slanting the regular font, except in Arial and Times New Roman, which have their
-  own.
+- Those that ask for Calibri, Cambria or Georgia get Carlito, Caladea and Gelasio, from the
+  [font pack](user-guide.md#the-font-pack), which have the same widths. If you install the real ones, they
+  are used instead.
+- Italics are drawn by slanting the regular font in Segoe UI and Courier New. The rest use their own, if
+  they have it.
+- GDI, GDI+ and DirectWrite also find any other font in `C:\Windows\Fonts`. A program sees those there
+  were when it first looked for one: there is no notice of new ones. `gdi32` only tells regular from
+  bold, so of a family with more weights it is better to ask for each one by its own name. The registry does
+  not have the list of installed fonts.
 - Programs can add their own fonts (`AddFontResource`), which only they can see.
 - Programs that use "Segoe Fluent Icons" or "Segoe MDL2 Assets" get equivalents from
   [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons). Only the icons listed in
@@ -633,6 +671,9 @@ with the real ones, on Linux and with Wine, and tested in windrost.
 - Up to 64 processors, in a single group. All threads share one table and one lock, but
   it is held for a moment: only the threads that are ready, or that wait for what has just happened, are
   looked at.
+- In VirtualBox, programs do not use the last processor unless they ask for that one alone. VirtualBox
+  keeps the clock of the machine there, and on top of Hyper-V a program that never calls the system almost
+  stops it. With a single processor, that can still happen.
 - The first processor handles all device interrupts.
 - There is no priority inheritance for mutexes. Instead, a thread that has waited one second runs
   briefly ahead of the others. The real-time class is limited to high priority.
@@ -666,6 +707,10 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   yet. Files can be over 4 GB. Permissions are not enforced, `$LogFile` is not used (what protects the disk is
   windrost's own journal, before the partition), compressed and encrypted files are not supported, and sparse ones can only be read.
   Disks that an earlier version formatted stay FAT32.
+- The date of a folder changes when something in it is created, deleted, moved or renamed. On FAT32 (USB
+  sticks and those old disks) it is kept in steps of two seconds: a program that compares it to know if its
+  list of files is still good, such as Python, does not notice a second change within the same step. NTFS
+  does not have that problem. The root of a FAT32 drive has no date.
 - Named pipes only connect programs on the same computer, cannot be listed, and do not support
   impersonation.
 
@@ -696,19 +741,43 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   the system, and only what somebody has changed is kept. Compared with Windows:
   - What a file inherits is worked out each time. A change in a folder reaches everything inside at once, and a
     file that is moved takes what its new folder gives.
-  - Those of the main folders (`C:\Windows`, `C:\Windows\System32`, `C:\Users`, `C:\ProgramData` and that of the
-    user) and those of the files that windrost depends on cannot be changed.
+  - `TrustedInstaller` owns the root, `C:\Windows`, `System32`, both `Program Files` and the files that windrost
+    brings in them. The other folders inside are of the administrators. The folder of the guardian and the files
+    that windrost depends on cannot be changed, not even by taking them.
+  - If the user can no longer use one of the main folders or read one of those files, it gets its permissions back
+    when the computer starts. Windows does not do that.
+  - `sfc` compares the files with the digests of the image, and the kernel repairs them when it starts. There is no
+    `CBS.log`: it names them itself. `sfc.dll` tells the installers which ones they are.
+  - `secedit` only gives the files their first permissions back: not those of the registry, nor other templates.
   - A file with several names (hard links) can only be used as all of them allow, because each one inherits from
     its own folder. On Windows, what it has is the same with any name.
   - The programs of the system get around them, and an administrator can always make something theirs.
-  - There are no audit lists, nor rules with conditions or for a type of object. The other drives have no
+  - There are no rules with conditions or for a type of object. The other drives have no
     permissions, and those of processes, events, pipes and the like cannot be changed.
-  - Another system that opens the disk does not see them.
+  - They are also written in the NTFS of `C:` (`$Secure`), so another system that opens the disk sees the same
+    owners, rules and levels. This has been checked with ntfs-3g; it has not been tested on a real Windows, so
+    make a copy of the disk before trying it.
+  - What Windows changes while it has the disk is taken in at the next start. Changes by a system that does not
+    write the log of NTFS, such as ntfs-3g, are not noticed and may be lost, and so are those made to a disk that
+    left with permissions still to be written. Conditional rules and those of objects are not understood: that
+    file keeps what it had.
+  - When a folder with many files changes, those files get theirs in the disk a little later. windrost itself
+    uses the new ones at once.
 - The keys of the registry have an owner and permissions too, which are changed in `regedit` or with
   `RegSetKeySecurity` and `SetNamedSecurityInfo`. A key inherits from the one above, worked out each time.
   - Writing is checked by `regserver.exe`, which no program gets around. **Reading is only refused by the
     library**: a program that reads the file of the registry on its own sees everything.
-  - There are no audit lists.
+- Files and keys have audit lists, and what they ask for is noted in the log of security if the policy of `auditpol`
+  says so. As on Windows, at first nothing is audited, and only an administrator can see or change any of it.
+  - Noted: what is opened (4663), what is refused (4656), what is deleted (4660), changes in the values of the
+    registry (4657), in the policy (4719) and the clearing of the log (1102). The kernel says which program did it.
+  - A file is noted **when it is opened**, with everything that was asked for, and not the first time it is used.
+  - Keys are noted by the functions of the program itself: one that reads or writes the file of the registry on its
+    own is not noted.
+  - The numbers of the handles and of the session are not those of Windows.
+  - Of the subcategories, only "File System" and "Registry" are chosen. What services audit, changes in the policy
+    and the clearing of the log are always noted. Nothing is noted for the others: there are no logons or processes.
+  - There are no policies for each user, nor an audit of all the files at once (global lists).
 - Programs do have integrity levels, as on Windows, and the kernel enforces them. The desktop and what it
   opens run at the medium level, and the high one, that of an administrator, has to be asked for with
   [User Account Control](user-guide.md#user-account-control). What a program opens inherits its level.
@@ -757,7 +826,7 @@ with the real ones, on Linux and with Wine, and tested in windrost.
     `Svchost` and the `ServiceDll` and `ServiceMain` of each one. The `CoInitializeSecurityParam` and the like of
     a group are ignored.
   - Each one says who can use it, and `services.exe` enforces it: `sc sdshow` and `sc sdset`. It looks at it in
-    each request, and not only when the service is opened. There are no audit lists. The permissions of the manager
+    each request, and not only when the service is opened. Services have no audit lists. The permissions of the manager
     itself cannot be changed.
   - A service can open windows on the desktop, which on Windows are not seen.
 - The task scheduler is part of it. Tasks are kept in `C:\Windows\System32\Tasks`, in the format of Windows, and
@@ -773,7 +842,7 @@ with the real ones, on Linux and with Wine, and tested in windrost.
     (`ITypeInfo`), and the numbers of their members are not those of Windows.
   - `mstask.dll` has the objects of before Windows Vista (`ITaskScheduler`, `ITask`, `ITaskTrigger`), but not the
     pages of the properties: `EditWorkItem` opens the window of the tasks.
-- `mmc.exe` only has two consoles: `services.msc` and `taskschd.msc`. The one of the tasks creates them,
+- `mmc.exe` only has three consoles: `services.msc`, `taskschd.msc` and `eventvwr.msc`. The one of the tasks creates them,
   changes them, imports and exports them, makes and deletes folders and shows the history of each one.
 
 **Event log**
@@ -782,9 +851,12 @@ with the real ones, on Linux and with Wine, and tested in windrost.
 - The files are **not** in the format of Windows (`.evtx`), and those of Windows cannot be opened. `wevtutil epl`
   writes them as XML, and `BackupEventLog`, as `.evt`.
 - windrost writes in it when it is turned on and off, what happens to the services and to the tasks, and when a
-  log is cleared. Almost nothing else does: the log of security has no logons or audits.
-- The events of a manifest have no text of their own, the logs of other computers cannot be read, and there is no
-  window (`eventvwr`).
+  log is cleared. In the log of security there are the audits of files and keys, and those that services with that
+  privilege ask for with `AccessCheckAndAuditAlarm` and the like. There are no logons.
+- `eventvwr` shows the logs, filters them, saves them as XML and clears them, and opens those that were saved. It
+  shows the last 2000 events of each one. It has no custom views, and does not attach tasks to an event.
+- The events of a manifest have no text of their own, and the logs of other computers
+  cannot be read.
 
 **Shared folders**
 - `lanman.exe` uses the folders of other computers and shares those of this one, with SMB 2 and 3. It is the

@@ -220,6 +220,32 @@ static END_MARKER: [u64; 2] = [0xadc0e0531bb10d03, 0x9572709f31764c62];
 static MODULES: BootCell<Request<ModulesResponse>> =
     request(0x3e7e279702be32af, 0xca1c4f3bd1280cee);
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct EfiTableResponse {
+    revision: u64,
+    address: *const u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct EfiMapResponse {
+    revision: u64,
+    map: *const u8,
+    size: u64,
+    step: u64,
+    version: u32,
+}
+
+#[used]
+#[unsafe(link_section = ".requests")]
+static EFI_TABLE: BootCell<Request<EfiTableResponse>> =
+    request(0x5ceba5163eaaf6d6, 0x0a6981610cf65fcc);
+
+#[used]
+#[unsafe(link_section = ".requests")]
+static EFI_MAP: BootCell<Request<EfiMapResponse>> = request(0x7df62a431d6872d5, 0xa4fcdfb3e57306c8);
+
 const fn request<R>(id_high: u64, id_low: u64) -> BootCell<Request<R>> {
     BootCell(UnsafeCell::new(new_request(id_high, id_low)))
 }
@@ -339,6 +365,22 @@ pub fn computer() -> Option<u64> {
     // According to the version, it is given as it is or as it is seen through the direct map.
     let offset = physical_offset().unwrap_or_default();
     Some(address.checked_sub(offset).unwrap_or(address))
+}
+
+/// `EFI_SYSTEM_TABLE`, if the firmware is UEFI.
+pub fn efi_table() -> Option<*const u8> {
+    // SAFETY: as in `framebuffer`.
+    let response = unsafe { EFI_TABLE.read().response.as_ref() };
+    response
+        .map(|response| response.address)
+        .filter(|address| !address.is_null())
+}
+
+/// The memory map of UEFI: where it is, how long it is and how long each region is.
+pub fn efi_map() -> Option<(*const u8, usize, usize)> {
+    // SAFETY: as in `framebuffer`.
+    let response = unsafe { EFI_MAP.read().response.as_ref() }?;
+    Some((response.map, response.size as usize, response.step as usize))
 }
 
 pub fn memory_map() -> impl Iterator<Item = &'static MemoryRegion> {

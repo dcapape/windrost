@@ -147,7 +147,15 @@ fn needed_for(given: u32) -> u32 {
     if given & BY_OWNER != 0 {
         needed |= file::WRITE_OWNER;
     }
-    needed
+    needed | to_read(given) & !file::READ_CONTROL
+}
+
+/// And for reading them.
+fn to_read(wanted: u32) -> u32 {
+    match wanted & access::AUDIT_PART {
+        0 => file::READ_CONTROL,
+        _ => file::READ_CONTROL | rights::SYSTEM_SECURITY,
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -178,7 +186,7 @@ pub unsafe extern "system" fn GetFileSecurityW(
     needed: *mut u32,
 ) -> Bool {
     unsafe {
-        match open(name, file::READ_CONTROL) {
+        match open(name, to_read(wanted)) {
             Some(opened) => GetKernelObjectSecurity(opened.0, wanted, target, size, needed),
             None => FALSE,
         }
@@ -268,7 +276,7 @@ pub unsafe extern "system" fn GetNamedSecurityInfoW(
     descriptor: *mut u64,
 ) -> u32 {
     if kind == IS_KEY || kind == IS_KEY_32 {
-        return match unsafe { open_key(name, kind, file::READ_CONTROL) } {
+        return match unsafe { open_key(name, kind, to_read(wanted)) } {
             Ok(key) => {
                 let (key, kind) = (key.0, IS_KEY);
                 // SAFETY: the caller guarantees the pointers.
@@ -278,7 +286,7 @@ pub unsafe extern "system" fn GetNamedSecurityInfoW(
         };
     }
     unsafe {
-        match open(name, file::READ_CONTROL) {
+        match open(name, to_read(wanted)) {
             Some(opened) => {
                 let opened = &opened;
                 GetSecurityInfo(
@@ -371,7 +379,7 @@ pub unsafe extern "system" fn SetSecurityInfo(
     if given & access::LIST_PART != 0 {
         control |= access::LIST_PRESENT | access::AUTO_INHERITED;
     }
-    if given & access::LABEL_PART != 0 {
+    if given & (access::LABEL_PART | access::AUDIT_PART) != 0 {
         control |= access::AUDIT_PRESENT;
     }
     let whole = Whole {
@@ -379,7 +387,7 @@ pub unsafe extern "system" fn SetSecurityInfo(
         parts: [
             sid(access::OWNER_PART, owner),
             sid(access::GROUP_PART, group),
-            rules(access::LABEL_PART, audit),
+            rules(access::LABEL_PART | access::AUDIT_PART, audit),
             rules(access::LIST_PART, list),
         ],
     };
@@ -494,7 +502,11 @@ pub unsafe extern "system" fn AccessCheck(
     let Some(level) = level_of(client) else {
         return FALSE;
     };
+    let Some(confined) = crate::container::data_of(client) else {
+        return FALSE;
+    };
     let all = match &whole.parts[3] {
+        None if !confined.is_empty() => 0,
         // Without a list everything is allowed.
         None => mapping[3] | wanted & !rights::GENERIC,
         Some(list) => {
@@ -505,6 +517,10 @@ pub unsafe extern "system" fn AccessCheck(
             let mut all = access::granted(Rules(rules), owner, level, |given| map(given, mapping));
             if level >= integrity::HIGH {
                 all |= file::WRITE_OWNER;
+            }
+            if !confined.is_empty() {
+                all &=
+                    access::Confined(&confined).granted(Rules(rules), |given| map(given, mapping));
             }
             all
         }
@@ -565,19 +581,8 @@ pub unsafe fn effective(
         let Some(rules) = access::rules_of(list) else {
             return INVALID_ACL;
         };
-        let (mut allowed, mut denied) = (0, 0);
-        for rule in Rules(rules).filter(|rule| rule.flags & access::ONLY_INHERITED == 0) {
-            // The user belongs to all of them, and a group only to everyone.
-            let is_it = rule.who == who
-                || rule.who == EVERYONE
-                || who == access::USER && access::is_member(integrity::HIGH, rule.who, rule.kind);
-            match rule.kind {
-                access::ALLOW if is_it => allowed |= access::map_generic(rule.rights) & !denied,
-                access::DENY if is_it => denied |= access::map_generic(rule.rights) & !allowed,
-                _ => {}
-            }
-        }
-        *target = allowed;
+        // Who owns it is not known here.
+        *target = access::granted_to(Rules(rules), &[], &who, access::map_generic);
     }
     0
 }

@@ -496,10 +496,6 @@ fn turn_page(window: u64) {
 }
 
 fn draw(window: u64, context: u64, area: &Rect) {
-    const RAIL: u32 = 0xEA_E7E7;
-    const RAIL_BORDER: u32 = 0xD6_D6D6;
-    const TICK: u32 = 0xC4_C4C4;
-    const PRESSED: u32 = 0xCC_CCCC;
     let Some(slider) = state::<Slider>(window) else {
         return;
     };
@@ -512,8 +508,8 @@ fn draw(window: u64, context: u64, area: &Rect) {
         false => area,
     };
     let channel = turned(slider.channel(area, style));
-    fill(context, &channel, RAIL);
-    frame(context, &channel, RAIL_BORDER);
+    fill(context, &channel, theme::rail());
+    frame(context, &channel, theme::rail_border());
     let length = if is_vertical {
         area.height()
     } else {
@@ -523,7 +519,7 @@ fn draw(window: u64, context: u64, area: &Rect) {
         let along = [slider.selection.0, slider.selection.1].map(|at| slider.place_of(at, length));
         let flat = slider.channel(area, style);
         let part = Rect::new(along[0], flat.top + 1, along[1], flat.bottom - 1);
-        fill(context, &turned(part), theme::ACCENT);
+        fill(context, &turned(part), theme::accent());
     }
     if style & style::NO_TICKS == 0 {
         let depth = Slider::depth(style);
@@ -537,21 +533,21 @@ fn draw(window: u64, context: u64, area: &Rect) {
             let along = slider.place_of(tick, length);
             if style & style::TOP == 0 || style & style::BOTH != 0 {
                 let line = Rect::sized(along, depth + THUMB_DEPTH + 2, 1, size);
-                fill(context, &turned(line), TICK);
+                fill(context, &turned(line), theme::tick());
             }
             if style & (style::TOP | style::BOTH) != 0 {
                 let line = Rect::sized(along, depth - 2 - size, 1, size);
-                fill(context, &turned(line), TICK);
+                fill(context, &turned(line), theme::tick());
             }
         }
     }
     if style & style::NO_THUMB == 0 {
         let color = if !is_enabled(window) || slider.dragging.is_some() {
-            PRESSED
+            theme::rail_disabled()
         } else if slider.is_hot {
-            0x17_1717
+            theme::slider_hot()
         } else {
-            theme::ACCENT
+            theme::accent()
         };
         fill(context, &slider.thumb(area, style), color);
     }

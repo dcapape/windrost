@@ -105,8 +105,36 @@ pub fn init() {
     BOOT_TIME.store(read_clock().to_units(), Ordering::Relaxed);
 }
 
+/// How much the time advances in each tick when it is right.
+pub const TICK: u32 = 156_250;
+
+/// How much it advances now, and since when. Zero while it is right.
+static RATE: SpinLock<(u32, i64)> = SpinLock::new((0, 0));
+
+fn gained((rate, since): (u32, i64)) -> i64 {
+    match rate {
+        0 => 0,
+        rate => {
+            let difference = i128::from(rate) - i128::from(TICK);
+            (i128::from(uptime() - since) * difference / i128::from(TICK)) as i64
+        }
+    }
+}
+
 pub fn now() -> i64 {
-    boot_time() + uptime()
+    let rate = RATE.lock();
+    boot_time() + uptime() + gained(*rate)
+}
+
+pub fn rate() -> Option<u32> {
+    Some(RATE.lock().0).filter(|&rate| rate != 0)
+}
+
+/// Makes the time go faster or slower, to put it right little by little.
+pub fn set_rate(new: Option<u32>) {
+    let mut rate = RATE.lock();
+    BOOT_TIME.fetch_add(gained(*rate), Ordering::Relaxed);
+    *rate = (new.unwrap_or(0), uptime());
 }
 
 /// Sets the time and returns the one there was. `None` if the machine's clock cannot keep it.

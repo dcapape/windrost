@@ -9,42 +9,42 @@ use std::ptr::null;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-const PROGRAM: &str = r"C:\Windows\configuracion.exe";
+// That of `C:\Windows` opens this one and ends, so it could not be closed from here.
+const PROGRAM: &str = r"C:\Program Files\Gestor\configuracion\configuracion.exe";
 const CLASS: &str = "WindrostSettings";
 /// The corner of the window, for the places that are pressed.
 const CORNER: (i32, i32) = (34, 27);
 
 /// The title of each page and a name that only that one has.
-const PAGES: [(&str, &str); 24] = [
+const PAGES: [(&str, &str); 29] = [
     ("Fecha y hora", "Zona horaria"),
     ("Región", "País o región"),
     ("Números", "Separador de listas"),
     ("Moneda", "Cantidades positivas"),
-    ("Idioma", "Preferir"),
+    ("Idioma", "Añadir un idioma"),
     ("Red", "Dirección física"),
     // The machine of the test has no wifi card.
-    ("Wi-Fi", "No hay ninguna tarjeta wifi."),
+    ("Wi-Fi", "No hay ninguna tarjeta wifi"),
     ("IPv4", "Máscara de subred"),
     ("IPv6", "Longitud del prefijo"),
     ("Proxy", "Excepciones"),
-    // Neither is there a radio.
-    ("Bluetooth", "No hay ningún adaptador de Bluetooth."),
-    (
-        "Agregar dispositivo",
-        "Para agregar un dispositivo hace falta un adaptador de Bluetooth.",
-    ),
+    // Neither is there a radio, so the row to add a device is not there either.
+    ("Bluetooth", "No hay ningún adaptador de Bluetooth"),
     ("Pantalla", "Resolución"),
     ("Luz nocturna", "Horario"),
     ("Tono", "Tono de pantalla"),
+    ("Personalización", "Tema"),
+    ("Fondo", "Color de fondo"),
+    ("Colores", "Color de énfasis"),
+    ("Escritorio", "Ordenar por"),
+    ("Inicio", "Contenido en reproducción"),
+    ("Puntero", "Tipo de puntero"),
     ("Barra de tareas", "Agrupar ventanas"),
     // There is no sound card here.
-    ("Sonido", "No hay ningún dispositivo"),
-    (
-        "Programas",
-        "Aquí aparecen los programas que usan el sonido. Ahora no hay ninguno.",
-    ),
-    ("Teclado", "Repetir tras"),
-    ("Distribuciones", "Predeterminada"),
+    ("Sonido", "No hay ningún dispositivo de sonido"),
+    ("Programas", "Ningún programa está usando el sonido"),
+    ("Teclado", "Retraso"),
+    ("Distribuciones", "Añadir una distribución"),
     ("Accesibilidad", "Teclas especiales"),
     ("Ratón", "Botón principal"),
     ("Sistema", "Archivo de paginación"),
@@ -52,27 +52,32 @@ const PAGES: [(&str, &str); 24] = [
 ];
 
 /// The rows that go inside another one, with the one they are in.
-const INSIDE: [(usize, usize); 13] = [
+const INSIDE: [(usize, usize); 18] = [
     (2, 1),
     (3, 1),
     (6, 5),
     (7, 5),
     (8, 5),
     (9, 5),
-    (11, 10),
-    (13, 12),
-    (14, 12),
-    (17, 16),
-    (19, 18),
-    (20, 18),
-    (23, 22),
+    (12, 11),
+    (13, 11),
+    (15, 14),
+    (16, 14),
+    (17, 14),
+    (18, 14),
+    (19, 14),
+    (20, 14),
+    (22, 21),
+    (24, 23),
+    (25, 23),
+    (28, 27),
 ];
 
 /// What is done in the tree with the mouse and the keyboard, the page that has to be left, and
 /// whether its branch is open. The others never are.
 const STEPS: [(&str, usize, bool); 14] = [
-    ("Sonido", 16, true),
-    ("Programas", 17, true),
+    ("Sonido", 21, true),
+    ("Programas", 22, true),
     ("Red", 5, true),
     ("Proxy", 9, true),
     ("Región", 1, true),
@@ -81,11 +86,11 @@ const STEPS: [(&str, usize, bool); 14] = [
     ("plegar", 1, false),
     ("desplegar", 1, true),
     // Opening another one with its mark goes to its page.
-    ("la marca de Teclado", 18, true),
-    ("tres abajo", 21, false),
-    ("dos arriba", 16, true),
+    ("la marca de Teclado", 23, true),
+    ("tres abajo", 26, false),
+    ("dos arriba", 21, true),
     // With the first click the rows move, and the second one lands on another.
-    ("doble en Teclado", 18, true),
+    ("doble en Teclado", 23, true),
     ("Fecha y hora", 0, false),
     ("Idioma", 4, false),
 ];
@@ -132,7 +137,8 @@ fn window() -> Option<usize> {
     }
 }
 
-/// What its controls say, in order: the tree, the title and those of the page.
+/// What its controls say, in order: the box to search, the tree, the title and those of the
+/// page.
 fn texts(window: usize) -> Vec<String> {
     const GET_TEXT: u32 = 0xD;
     let mut all = Vec::new();
@@ -188,17 +194,27 @@ fn rows(window: usize) -> (Option<usize>, Vec<usize>) {
     (all.iter().position(|&row| row == wanted), open)
 }
 
+/// How many rows the tree has, with those that are hidden.
+fn count(window: usize) -> isize {
+    const COUNT: u32 = 0x1105;
+    // SAFETY: the name ends in a null, and only numbers are sent.
+    unsafe {
+        let tree = FindWindowExW(window, 0, wide("SysTreeView32").as_ptr(), null());
+        SendMessageW(tree, COUNT, 0, 0)
+    }
+}
+
 /// The row, the title, the pages whose controls are there and the rows that are open.
 type State = (Option<usize>, String, Vec<usize>, Vec<usize>);
 
 fn state(window: usize) -> State {
     let all = texts(window);
     let mut pages = Vec::new();
-    for text in all.iter().skip(2) {
+    for text in all.iter().skip(3) {
         pages.extend(PAGES.iter().position(|(_, name)| name == text));
     }
     let (chosen, open) = rows(window);
-    let title = all.get(1).cloned().unwrap_or_default();
+    let title = all.get(2).cloned().unwrap_or_default();
     (chosen, title, pages, open)
 }
 
@@ -247,9 +263,11 @@ fn main() {
         .expect("no se abre");
     println!("se abre: {}", wait(LONG, || window().is_some()));
     let open = window().unwrap_or_default();
-    const NO_SIZE_OR_ORDER: u32 = 0x1 | 0x4;
+    const NO_ORDER: u32 = 0x4;
+    // All the rows have to fit: the places are counted from the first one.
+    const SIZE: (i32, i32) = (745, 700);
     // SAFETY: only numbers are given.
-    unsafe { SetWindowPos(open, 0, CORNER.0, CORNER.1, 0, 0, NO_SIZE_OR_ORDER) };
+    unsafe { SetWindowPos(open, 0, CORNER.0, CORNER.1, SIZE.0, SIZE.1, NO_ORDER) };
     let is_with = |page: usize, is_open: bool| {
         let own = branch(page);
         let has_rows = INSIDE.iter().any(|(_, parent)| *parent == own);
@@ -290,9 +308,21 @@ fn main() {
     }
     println!("árbol: {} pasos, {failures} fallos", STEPS.len());
 
+    // What is written leaves only the pages that have it, and Enter opens the first one.
+    const COLORS: usize = 16;
+    let title = |name| state(open).1 == name;
+    println!("escribe énfasis.");
+    let is_found = wait(SHORT, || title(PAGES[COLORS].0));
+    println!("buscado: {is_found} {}", count(open));
+    println!("borra lo escrito.");
+    println!(
+        "todas: {}",
+        wait(SHORT, || is(COLORS) && count(open) == PAGES.len() as isize)
+    );
+
     // From each row to each of the others, going there and back.
     let (mut jumps, mut slowest) = (0, Duration::ZERO);
-    let mut at = STEPS[STEPS.len() - 1].1;
+    let mut at = COLORS;
     for first in 0..PAGES.len() {
         // On a busy computer they take long: what is written says that it has not hung.
         println!("desde {}", PAGES[first].0);
@@ -312,7 +342,8 @@ fn main() {
         }
     }
     println!(
-        "saltos: {jumps} de 506, el más lento {} ms",
+        "saltos: {jumps} de {}, el más lento {} ms",
+        PAGES.len() * (PAGES.len() - 1),
         slowest.as_millis()
     );
     // Without waiting for any: the last one is the one that stays.
@@ -320,7 +351,7 @@ fn main() {
     for last in 0..PAGES.len() {
         println!("ráfaga hasta {}", PAGES[last].0);
         for step in 1..=PAGES.len() {
-            let to = (last + 5 * step) % PAGES.len();
+            let to = (last + 7 * step) % PAGES.len();
             press(open, at, to);
             at = to;
         }

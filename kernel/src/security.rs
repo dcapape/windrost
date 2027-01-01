@@ -11,23 +11,136 @@
 use crate::object::Object;
 use crate::process::Process;
 use crate::scheduler;
+use crate::sync::SpinLock;
+use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::sync::Arc;
-use comun::access::{self, CHANGES};
+use alloc::vec::Vec;
+use comun::access::{self, CHANGES, Confined};
 use comun::keeper;
 use comun::nt::{Status, file, integrity, rights};
-use core::sync::atomic::{AtomicU32, Ordering::SeqCst};
+use comun::privilege;
+use core::net::{IpAddr, SocketAddr};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::SeqCst};
 
 /// The credentials of a process, or those that one of its threads takes for a while.
 pub struct Token {
+    /// It and its copies have different ones.
+    pub id: u64,
+    /// Another number each time that it changes.
+    modified: AtomicU64,
     level: AtomicU32,
+    /// Those that it has and those that are on (`comun::privilege`).
+    privileges: SpinLock<[u64; 2]>,
+    container: Option<Arc<Container>>,
+}
+
+/// What a confined program (`AppContainer`) is. It can only use what says so.
+pub struct Container {
+    /// See `access::Confined`.
+    data: Vec<u8>,
+    /// What it keeps open.
+    _kept: Vec<Object>,
+}
+
+impl Container {
+    /// Without its number, which is given here.
+    pub fn new(mut data: Vec<u8>, kept: Vec<Object>) -> Arc<Self> {
+        static NEXT: AtomicU32 = AtomicU32::new(1);
+        data[..4].copy_from_slice(&NEXT.fetch_add(1, SeqCst).to_le_bytes());
+        Arc::new(Self { data, _kept: kept })
+    }
+
+    pub fn data(&self) -> &[u8] {
+        &self.data
+    }
+
+    pub fn what(&self) -> Confined<'_> {
+        Confined(&self.data)
+    }
+}
+
+fn next_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(0x1_0001);
+    NEXT.fetch_add(1, SeqCst)
 }
 
 impl Token {
     pub fn new(level: u32) -> Arc<Self> {
+        let privileges = [
+            privilege::of_level(level),
+            privilege::enabled_at_start(level),
+        ];
+        let id = next_id();
         Arc::new(Self {
+            id,
+            modified: AtomicU64::new(id),
             level: AtomicU32::new(level),
+            privileges: SpinLock::new(privileges),
+            container: None,
         })
+    }
+
+    /// Another one just like it, or with fewer rights.
+    pub fn copy(&self, level: u32) -> Arc<Self> {
+        self.confined(level, self.container.clone())
+    }
+
+    /// Another one, of a program that is confined.
+    pub fn confined(&self, level: u32, container: Option<Arc<Container>>) -> Arc<Self> {
+        let level = self.level().min(level);
+        let id = next_id();
+        let copy = Arc::new(Self {
+            id,
+            modified: AtomicU64::new(id),
+            level: AtomicU32::new(level),
+            privileges: SpinLock::new([0; 2]),
+            container,
+        });
+        let left = privilege::of_level(copy.level());
+        *copy.privileges.lock() = self.privileges().map(|bits| bits & left);
+        copy
+    }
+
+    pub fn container(&self) -> Option<&Arc<Container>> {
+        self.container.as_ref()
+    }
+
+    /// Whether the other one would take a confined program out of where it is.
+    pub fn escapes(&self, other: &Self) -> bool {
+        let package = |token: &Self| {
+            let container = token.container()?;
+            Some(container.what().package().to_vec())
+        };
+        let own = package(self);
+        own.is_some() && own != package(other)
+    }
+
+    pub fn privileges(&self) -> [u64; 2] {
+        *self.privileges.lock()
+    }
+
+    /// Turns on, turns off and takes away privileges. Those that it does not have are not given.
+    pub fn adjust(&self, [on, off, gone]: [u64; 3]) {
+        let mut privileges = self.privileges.lock();
+        let [present, enabled] = &mut *privileges;
+        *present &= !gone;
+        *enabled = (*enabled & !off | on) & *present;
+        self.modified.store(next_id(), SeqCst);
+    }
+
+    pub fn modified(&self) -> u64 {
+        self.modified.load(SeqCst)
+    }
+
+    /// The session that whoever has it started: that of the system or that of the user.
+    pub fn logon(&self) -> u64 {
+        const SYSTEM: u64 = 0x3E7;
+        const USER: u64 = 0x1_0000;
+        match self.level() >= integrity::SYSTEM {
+            true => SYSTEM,
+            false => USER,
+        }
     }
 
     pub fn level(&self) -> u32 {
@@ -37,7 +150,10 @@ impl Token {
     /// There is no way back up.
     pub fn lower(&self, level: u32) -> Result<(), Status> {
         match self.level.fetch_min(level, SeqCst) >= level {
-            true => Ok(()),
+            true => {
+                self.adjust([0, 0, !privilege::of_level(level)]);
+                Ok(())
+            }
             false => Err(Status::PRIVILEGE_NOT_HELD),
         }
     }
@@ -46,6 +162,96 @@ impl Token {
 /// The level with which the current thread acts. What the kernel does on its own has no limits.
 pub fn level() -> u32 {
     scheduler::current_thread().map_or(integrity::SYSTEM, |thread| thread.level())
+}
+
+/// Fails if the current thread does not have that privilege on.
+pub fn need(number: u32) -> Result<(), Status> {
+    let is_on = |token: &Token| token.privileges()[1] >> number & 1 != 0;
+    let held = scheduler::current_thread().is_none_or(|thread| {
+        let own = thread.token.lock().clone();
+        is_on(own.as_ref().unwrap_or(&thread.process.token))
+    });
+    match held {
+        true => Ok(()),
+        false => Err(Status::PRIVILEGE_NOT_HELD),
+    }
+}
+
+/// What the current thread is confined to, if it is.
+pub fn container() -> Option<Arc<Container>> {
+    let thread = scheduler::current_thread()?;
+    let own = thread.token.lock().clone();
+    own.as_ref()
+        .unwrap_or(&thread.process.token)
+        .container
+        .clone()
+}
+
+/// Fails if the current thread is confined.
+pub fn outside() -> Result<(), Status> {
+    match container() {
+        None => Ok(()),
+        Some(_) => Err(Status::ACCESS_DENIED),
+    }
+}
+
+/// Whether what the current thread is confined to is something else than what that is.
+fn is_foreign(other: &Token) -> bool {
+    let Some(thread) = scheduler::current_thread() else {
+        return false;
+    };
+    let own = thread.token.lock().clone();
+    own.as_ref().unwrap_or(&thread.process.token).escapes(other)
+}
+
+/// Whether the current thread can talk to that address. This computer is not in its network.
+pub fn may_reach(to: SocketAddr) -> Result<(), Status> {
+    /// Names have to be asked for, and it is in the local network where they usually are.
+    const NAMES: u16 = 53;
+    let Some(container) = container() else {
+        return Ok(());
+    };
+    let what = container.what();
+    let ip = to.ip().to_canonical();
+    let is_private = match ip {
+        IpAddr::V4(ip) => {
+            ip.is_private() || ip.is_link_local() || ip.is_broadcast() || ip.is_multicast()
+        }
+        IpAddr::V6(ip) => ip.is_unique_local() || ip.is_unicast_link_local() || ip.is_multicast(),
+    };
+    let goes_out = what.can(access::INTERNET) || what.can(access::INTERNET_SERVER);
+    let is_allowed = match is_private {
+        _ if ip.is_loopback() || ip.is_unspecified() => false,
+        true => what.can(access::PRIVATE_NETWORK) || goes_out && to.port() == NAMES,
+        false => goes_out,
+    };
+    match is_allowed {
+        true => Ok(()),
+        false => Err(Status::ACCESS_DENIED),
+    }
+}
+
+/// Whether it can wait for others to call.
+pub fn may_listen() -> Result<(), Status> {
+    let can = |container: Arc<Container>| {
+        let what = container.what();
+        what.can(access::INTERNET_SERVER) || what.can(access::PRIVATE_NETWORK)
+    };
+    match container().is_none_or(can) {
+        true => Ok(()),
+        false => Err(Status::ACCESS_DENIED),
+    }
+}
+
+/// The name that an object has for the current thread. Those of a confined program are its own, and
+/// nobody else finds them, except for what the libraries of the system share.
+pub fn own_name(name: String) -> String {
+    match container() {
+        Some(container) if !keeper::SHARED.contains(&name.as_str()) => {
+            crate::names::confined(&name, container.what().package())
+        }
+        _ => name,
+    }
 }
 
 /// Fails if the current thread has less than that level.
@@ -107,6 +313,10 @@ fn meaning(object: &Object) -> Option<Meaning> {
             rights::job::QUERY | SYNCHRONIZE,
         ),
         Object::Section(_) => new(0x2_0005, 0x2_0002, 0x2_0008, 0xF_001F, 1 | 4 | 8),
+        Object::Extra(extra) => {
+            let [read, write, execute, all, lower] = extra.rights()?;
+            new(read, write, execute, all, lower)
+        }
         _ => None,
     }
 }
@@ -116,11 +326,25 @@ pub fn is_checked(object: &Object) -> bool {
     meaning(object).is_some()
 }
 
+/// All the rights that its type has.
+pub fn all_rights(object: &Object) -> u32 {
+    const OF_FILE: u32 = 0x1F_01FF;
+    meaning(object).map_or(OF_FILE, |meaning| meaning.all)
+}
+
 /// The rights that a handle gets when `wanted` is asked for. `owner` is the level of the object.
 pub fn grant(object: &Object, wanted: u32, owner: u32) -> Result<u32, Status> {
     let Some(meaning) = meaning(object) else {
         return Ok(rights::EVERYTHING);
     };
+    let is_foreign = match object {
+        Object::Process(process) => is_foreign(&process.token),
+        Object::Thread(thread) => is_foreign(&thread.process.token),
+        _ => false,
+    };
+    if is_foreign {
+        return Err(Status::ACCESS_DENIED);
+    }
     let is_lower = level() < owner;
     let mut granted = wanted & !(rights::GENERIC | rights::MAXIMUM_ALLOWED);
     for (generic, specific) in [
@@ -188,15 +412,40 @@ pub fn may_open(drive: char, path: &str, access: u32) -> Result<(), Status> {
     }
 }
 
-/// Whether the permissions of a path can be changed. Those of the folders that everything else
-/// hangs from cannot: nobody could use the computer.
+/// Whether the permissions of a path can be changed. Those of the guardian cannot. If somebody locks
+/// the user out of the folders of the system, see `Permissions::rescue`.
 pub fn may_protect(path: &str) -> bool {
+    level() >= integrity::SYSTEM || !is_of_keeper(path)
+}
+
+/// Whether a path is of the guardian or of what it keeps.
+pub fn is_of_keeper(path: &str) -> bool {
     let path = path.trim_end_matches('\\').to_lowercase();
-    level() >= integrity::SYSTEM
-        || !(is_in(keeper::FOLDER, &path)
-            || is_in(&path, keeper::SYSTEM) && !path.is_empty()
-            || is_keeper_file(&path)
-            || FIXED_FOLDERS.contains(&path.as_str()))
+    is_in(keeper::FOLDER, &path) || is_keeper_file(&path)
+}
+
+/// The files that windrost has just put on the disk and that belong to whoever installs it, in
+/// lowercase and without the drive.
+static INSTALLED: SpinLock<BTreeSet<String>> = SpinLock::new(BTreeSet::new());
+
+/// Writes them down. They are paths with the drive.
+pub fn set_installed<'a>(files: impl Iterator<Item = &'a str>) {
+    let files = files.filter(|path| keeper::is_protected(path));
+    let files = files
+        .map(|path| path["C:".len()..].to_lowercase())
+        .collect();
+    *INSTALLED.lock() = files;
+}
+
+pub fn installed() -> BTreeSet<String> {
+    INSTALLED.lock().clone()
+}
+
+/// Whether, even if nobody has decided anything, not even an administrator can decide who uses that
+/// path without taking it first.
+pub fn is_of_installer(path: &str) -> bool {
+    let path = path.trim_end_matches('\\').to_lowercase();
+    INSTALLER_FOLDERS.contains(&path.as_str()) || INSTALLED.lock().contains(&path)
 }
 
 /// What a path is for the permissions that files have if nobody decides otherwise.
@@ -206,7 +455,11 @@ pub enum Place {
     Kept,
     /// Something that the guardian is made of.
     OfKeeper,
-    /// One of the folders of the system, that is, the first one that is.
+    /// One of the folders of the system that belong to whoever installs it.
+    Installer,
+    /// A file that windrost brings.
+    Installed,
+    /// The other folder of the system: the Start menu of all the users.
     System,
     /// The root, and the folders that cannot change their name.
     Fixed,
@@ -223,8 +476,12 @@ pub fn place(path: &str, is_folder: bool) -> Place {
         Place::Kept
     } else if is_keeper_file(path) {
         Place::OfKeeper
+    } else if INSTALLER_FOLDERS.contains(&path) {
+        Place::Installer
     } else if SYSTEM_FOLDERS.iter().any(|folder| is_system(folder)) {
         Place::System
+    } else if !is_folder && INSTALLED.lock().contains(path) {
+        Place::Installed
     } else if path.is_empty() || FIXED_FOLDERS.contains(&path) {
         Place::Fixed
     } else if !is_folder && path.rfind('\\') == Some(0) {
@@ -240,8 +497,11 @@ pub fn owner_of(place: Place, path: &str) -> &'static [u8] {
     match place {
         Place::Kept | Place::OfKeeper => access::SYSTEM,
         _ if is_in(keeper::FOLDER, path) => access::SYSTEM,
+        Place::Installer | Place::Installed => access::INSTALLER,
+        Place::Fixed if path.is_empty() => access::INSTALLER,
         Place::Fixed if path == PROFILE => access::USER,
-        Place::System | Place::Fixed | Place::RootFile => access::ADMINISTRATORS,
+        Place::Fixed => access::SYSTEM,
+        Place::System | Place::RootFile => access::ADMINISTRATORS,
         _ if SYSTEM_FOLDERS.iter().any(|folder| is_system(folder)) => access::ADMINISTRATORS,
         _ => access::USER,
     }
@@ -270,6 +530,14 @@ const SYSTEM_FOLDERS: [&str; 4] = [
     r"\program files\",
     r"\program files (x86)\",
     r"\programdata\microsoft\windows\start menu\",
+];
+
+/// Those of them that belong to whoever installs the system. What is inside inherits from them.
+const INSTALLER_FOLDERS: [&str; 4] = [
+    r"\windows",
+    r"\windows\system32",
+    r"\program files",
+    r"\program files (x86)",
 ];
 
 /// The folders that the ones above are in, and those of the users, which cannot change their name

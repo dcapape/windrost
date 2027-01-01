@@ -10,6 +10,7 @@ use alloc::vec::Vec;
 use comun::nt::{
     self, CURRENT_PROCESS, NewProcess, ProcessBasicInformation, Status, UnicodeString, integrity,
 };
+use comun::user::Lock;
 use core::ptr;
 use core::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 
@@ -377,6 +378,8 @@ pub unsafe fn create_with(
     const UNICODE_ENVIRONMENT: u32 = 0x400;
     const USE_STANDARD: u32 = 0x100;
     const NEW_GROUP: u32 = 0x200;
+    const DEBUG: u32 = 1;
+    const DEBUG_ONLY_THIS: u32 = 2;
     /// `DETACHED_PROCESS` and `CREATE_NO_WINDOW`: the process is left without a console.
     const NO_CONSOLE: u32 = 0x8 | 0x0800_0000;
     const NEW_CONSOLE: u32 = 0x10;
@@ -405,8 +408,24 @@ pub unsafe fn create_with(
     if elevation::is_required(&path, level) {
         return elevation::refuse();
     }
+    // `STARTUPINFOEX` has the list after it.
+    let wanted = match flags & EXTENDED_STARTUP {
+        0 => Default::default(),
+        _ => unsafe { crate::pseudo::wanted(*startup.add(1).cast()) },
+    };
+    let confined = match &wanted.confinement {
+        None => None,
+        Some(to) => match unsafe { crate::container::confine(token, to, wanted.is_less) } {
+            None => return FALSE,
+            Some(token) => Some(crate::file::Handle(token)),
+        },
+    };
+    let token = confined.as_ref().map_or(token, |confined| confined.0);
     let environment = if variables.is_null() {
-        environment::inherited()
+        match &confined {
+            None => environment::inherited(),
+            Some(confined) => environment::confined(confined.0),
+        }
     } else if flags & UNICODE_ENVIRONMENT != 0 {
         unsafe { environment::copy(variables) }
     } else {
@@ -439,11 +458,6 @@ pub unsafe fn create_with(
     }
 
     let own = unsafe { &*parameters() };
-    // `STARTUPINFOEX` has the list after it.
-    let wanted = match flags & EXTENDED_STARTUP {
-        0 => Default::default(),
-        _ => unsafe { crate::pseudo::wanted(*startup.add(1).cast()) },
-    };
     let standard = match unsafe { startup.as_ref() } {
         Some(startup) if startup.flags & USE_STANDARD != 0 => startup.standard,
         // All three are those of the virtual console.
@@ -489,6 +503,8 @@ pub unsafe fn create_with(
         jobs: ptr::null(),
         job_count: 0,
         token,
+        debug: 0,
+        section: 0,
     };
     if let Some((jobs, count)) = wanted.jobs {
         (request.jobs, request.job_count) = (jobs, count);
@@ -496,6 +512,15 @@ pub unsafe fn create_with(
     (request.pseudo_console, request.parent) = (wanted.console, wanted.parent);
     if let Some((handles, count)) = wanted.handles {
         (request.handles, request.handle_count) = (handles, count);
+    }
+    if flags & (DEBUG | DEBUG_ONLY_THIS) != 0 {
+        if check(DbgUiConnectToDbg()) == FALSE {
+            return FALSE;
+        }
+        request.debug = DbgUiGetThreadDebugObject();
+        if flags & DEBUG_ONLY_THIS != 0 {
+            request.flags |= NewProcess::DEBUG_ONLY_THIS;
+        }
     }
     if check(unsafe { NtCreateProcessFromRequest(&mut request) }) == FALSE {
         return FALSE;
@@ -546,6 +571,8 @@ pub fn show_console(console: u32, token: u64) {
         jobs: ptr::null(),
         job_count: 0,
         token,
+        debug: 0,
+        section: 0,
     };
     // SAFETY: the texts last as long as the call, and the handles belong to this process.
     unsafe {
@@ -641,10 +668,49 @@ pub unsafe extern "system" fn SetThreadErrorMode(mode: u32, old: *mut u32) -> Bo
     TRUE
 }
 
-/// The machine does not sleep. Returns the previous state, which is the normal one.
+/// What each thread needs, while it is not the usual.
+static NEEDS: Lock<Vec<(u32, u32)>> = Lock::new(Vec::new());
+const CONTINUOUS: u32 = 0x8000_0000;
+
+/// Asks for the machine or the screen to stay on, which here they always do. Returns what the thread
+/// had asked for before, or zero if it makes no sense.
 #[unsafe(no_mangle)]
-pub extern "system" fn SetThreadExecutionState(_state: u32) -> u32 {
-    0x8000_0000
+pub extern "system" fn SetThreadExecutionState(state: u32) -> u32 {
+    const SYSTEM: u32 = 1;
+    const DISPLAY: u32 = 2;
+    const USER: u32 = 4;
+    const AWAY: u32 = 0x40;
+    let is_known = state & !(CONTINUOUS | SYSTEM | DISPLAY | USER | AWAY) == 0;
+    // Being away is only for as long as it is said.
+    if state == 0 || !is_known || state & AWAY != 0 && state & CONTINUOUS == 0 {
+        return 0;
+    }
+    let thread = crate::thread::GetCurrentThreadId();
+    let mut needs = NEEDS.lock();
+    let at = needs.iter().position(|&(owner, _)| owner == thread);
+    let before = at.map_or(CONTINUOUS, |at| needs[at].1);
+    // Without that flag, it is only for a moment.
+    if state & CONTINUOUS != 0 {
+        if let Some(at) = at {
+            needs.swap_remove(at);
+        }
+        if state != CONTINUOUS {
+            needs.push((thread, state));
+        }
+    }
+    before
+}
+
+/// What a thread had asked for ends with it.
+pub fn forget_needs(thread: u32) {
+    NEEDS.lock().retain(|&(owner, _)| owner != thread);
+}
+
+/// Everything that is being asked for.
+pub fn needs() -> u32 {
+    let all = NEEDS.lock();
+    all.iter()
+        .fold(0, |all, &(_, state)| all | state & !CONTINUOUS)
 }
 
 #[unsafe(no_mangle)]

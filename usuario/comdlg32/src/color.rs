@@ -538,7 +538,12 @@ fn fill(context: u64, area: &Rect, color: u32) {
 }
 
 const DARK: u32 = 0x7A_7A7A;
-const ACCENT: u32 = 0xD7_7800;
+
+/// The one of the system.
+fn accent() -> u32 {
+    // SAFETY: it has no requirements.
+    unsafe { MiosPalette() as u32 }
+}
 
 /// The size of each square of a grid, with its gap.
 fn cell_of(size: &Rect, count: usize) -> Point {
@@ -560,7 +565,7 @@ fn draw_grid(context: u64, size: &Rect, colors: &[u32], mark: i32, has_focus: bo
             bottom: cell.bottom - by,
         };
         if at_ as i32 == mark {
-            fill(context, &cell, if has_focus { ACCENT } else { DARK });
+            fill(context, &cell, if has_focus { accent() } else { DARK });
             fill(context, &grown(2), 0xFF_FFFF);
             fill(context, &grown(3), *color);
         } else {

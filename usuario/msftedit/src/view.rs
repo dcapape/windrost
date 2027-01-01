@@ -66,7 +66,7 @@ impl Drawing<'_> {
         const OFF: u32 = 0x2000;
         match letter.has(effect::AUTO_COLOR) {
             _ if is_chosen => SELECTED_TEXT,
-            _ if letter.has(OFF) => theme::TEXT_DISABLED,
+            _ if letter.has(OFF) => theme::text_disabled(),
             true if letter.has(effect::LINK) => LINK,
             true => self.look.text,
             false => letter.color & 0xFF_FFFF,
@@ -132,7 +132,7 @@ impl Drawing<'_> {
         }
         let top = self.origin.y + self.line.top;
         let area = Rect::new(self.x(from), top, right, bottom);
-        draw::fill(self.context, &area, theme::ACCENT);
+        draw::fill(self.context, &area, theme::accent());
     }
 
     fn draw_text(&self, measure: &Measure, run: &Run) {
@@ -351,8 +351,8 @@ pub fn paint_edge(window: u64) {
     let corner = to_screen(window, 0, 0);
     let size = (corner.x - whole.left).max(1);
     let line = match (is_enabled(window), rich.has_focus) {
-        (false, _) => theme::EDGE,
-        (true, true) => theme::ACCENT,
+        (false, _) => theme::edge(),
+        (true, true) => theme::accent(),
         (true, false) => 0x7A_7A7A,
     };
     let back = rich.back_color();

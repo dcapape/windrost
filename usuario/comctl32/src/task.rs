@@ -306,7 +306,6 @@ struct Dialog {
 const MARGIN: i32 = 12;
 const GAP: i32 = 8;
 const BUTTON_HEIGHT: i32 = 26;
-const TITLE_COLOR: u32 = 0x99_3300;
 
 /// Split into lines and with the `&` as is.
 const WRAPPED: u32 = format::WRAP | format::NO_PREFIX;
@@ -884,18 +883,18 @@ fn paint(window: u64) {
     };
     draw::paint(window, 0, 0, |context, area, _| {
         let body = Rect::new(0, 0, area.right, dialog.body);
-        fill(context, &body, draw::theme::WINDOW);
+        fill(context, &body, draw::theme::window());
         fill(
             context,
             &Rect::new(0, dialog.body, area.right, area.bottom),
-            draw::theme::FACE,
+            draw::theme::face(),
         );
         dialog.symbol.draw(context, dialog.symbol_at);
         let drawn = dialog.slots.iter().filter(|slot| slot.link == 0);
         for slot in drawn.filter(|slot| !slot.area.is_empty()) {
             let (font, color) = match slot.is_title {
-                true => (dialog.title_font, TITLE_COLOR),
-                false => (0, draw::theme::TEXT),
+                true => (dialog.title_font, draw::theme::title()),
+                false => (0, draw::theme::text()),
             };
             // SAFETY: the font lasts as long as the dialog.
             let old = unsafe { SelectObject(context, font_or_default(font)) };
@@ -923,8 +922,8 @@ fn paint_toggle(drawn: &crate::status::DrawItem) {
     const FOCUS: u32 = 0x10;
     let area = drawn.area;
     let back = match drawn.state & SELECTED {
-        0 => draw::theme::FACE,
-        _ => draw::theme::PRESSED,
+        0 => draw::theme::face(),
+        _ => draw::theme::pressed(),
     };
     fill(drawn.context, &area, back);
     let is_hidden = dialog(crate::base::parent_of(drawn.window))
@@ -934,7 +933,7 @@ fn paint_toggle(drawn: &crate::status::DrawItem) {
         false => Direction::Up,
     };
     let arrow = Rect::sized(area.left + 2, area.top, 16, area.height());
-    chevron(drawn.context, &arrow, direction, 4, draw::theme::ARROW);
+    chevron(drawn.context, &arrow, direction, 4, draw::theme::arrow());
     let name = Rect {
         left: arrow.right + 2,
         ..area
@@ -943,7 +942,7 @@ fn paint_toggle(drawn: &crate::status::DrawItem) {
     let options = format::MIDDLE | format::ONE_LINE;
     // SAFETY: the background is not erased behind the characters.
     unsafe { SetBkMode(drawn.context, 1) };
-    draw::text(drawn.context, &label, &name, options, draw::theme::TEXT);
+    draw::text(drawn.context, &label, &name, options, draw::theme::text());
     if drawn.state & FOCUS != 0 {
         draw::focus(drawn.context, &area);
     }
@@ -1028,7 +1027,7 @@ unsafe extern "system" fn procedure(window: u64, message: u32, w: u64, l: u64) -
                 return 0;
             }
             // SAFETY: the brush lasts as long as the dialog.
-            unsafe { SetBkColor(w, draw::theme::WINDOW) };
+            unsafe { SetBkColor(w, draw::theme::window()) };
             return dialog.white;
         }
         wm::COMMAND => command(window, w as u16 as i32, (w >> 16) as u16, l),
@@ -1216,7 +1215,7 @@ impl Dialog {
                 symbol: Symbol::new(&config, config.icon),
                 symbol_at: Point::default(),
                 title_font: title_font(),
-                white: CreateSolidBrush(draw::theme::WINDOW),
+                white: CreateSolidBrush(draw::theme::window()),
                 slots: Default::default(),
                 footer_icon: small_icon(&config, config.footer_icon),
                 body: 0,

@@ -348,8 +348,32 @@ impl Simulation {
         Ok(())
     }
 
+    /// Gives a security descriptor to anything. There are few, so some files share theirs.
+    fn secure(&mut self) -> Result<(), Failure> {
+        if !self.volume.has_security() {
+            return Ok(());
+        }
+        let Some(path) = self.pick(|_, _| true) else {
+            return Ok(());
+        };
+        let entry = find(&mut self.volume, &path)?;
+        let descriptor = shapes::descriptor(self.random.below(60));
+        let error = failed("al cambiar la seguridad");
+        self.volume
+            .set_security(&entry, &descriptor)
+            .map_err(&error)?;
+        match self.volume.security(&entry).map_err(&error)? {
+            Some(found) if found == descriptor => Ok(()),
+            _ => Err(format!("{path}: no tiene la seguridad que se le ha dado")),
+        }
+    }
+
     fn step(&mut self) -> Result<(), Failure> {
         let mut saved = false;
+        if self.random.one_in(5) {
+            self.secure()?;
+            self.settle(false)?;
+        }
         let is_file = |_: &str, folder: bool| !folder;
         match self.random.below(20) {
             0..5 => {
@@ -361,8 +385,10 @@ impl Simulation {
                 let make_folder = self.random.one_in(4);
                 let kind = if make_folder { DIRECTORY } else { ARCHIVE };
                 let parent = find(&mut self.volume, &folder)?;
+                let descriptor = shapes::descriptor(self.random.below(60));
+                let descriptor = self.random.one_in(2).then_some(&descriptor[..]);
                 self.volume
-                    .create(&parent, &name, kind)
+                    .create_with(&parent, &name, kind, descriptor)
                     .map_err(failed("al crear"))?;
                 self.next_id += 1;
                 let id = self.next_id;
@@ -750,7 +776,9 @@ fn simulate() -> ExitCode {
         }));
         workers.push(thread::spawn(move || large_file(format)));
         workers.push(thread::spawn(move || shapes::shapes(format)));
+        workers.push(thread::spawn(move || shapes::folder_dates(format)));
     }
+    workers.push(thread::spawn(shapes::many_descriptors));
     workers.push(thread::spawn(other_disks));
     workers.push(thread::spawn(shapes::larger_disk));
     workers.push(thread::spawn(shapes::huge_file));

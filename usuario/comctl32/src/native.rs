@@ -247,6 +247,7 @@ unsafe extern "system" {
     pub fn ReleaseDC(window: u64, context: u64) -> i32;
     pub fn SetScrollInfo(window: u64, bar: i32, info: *const ScrollInfo, redraw: i32) -> i32;
     pub fn GetScrollInfo(window: u64, bar: i32, info: *mut ScrollInfo) -> i32;
+    pub fn MiosPalette() -> u64;
     pub fn GetSysColorBrush(index: i32) -> u64;
     pub fn FillRect(context: u64, area: *const Rect, brush: u64) -> i32;
     pub fn DrawFocusRect(context: u64, area: *const Rect) -> i32;
@@ -475,4 +476,14 @@ pub const fn low(value: u64) -> i32 {
 
 pub const fn high(value: u64) -> i32 {
     (value >> 16) as i16 as i32
+}
+
+/// What is chosen of the colors, which `user32` knows.
+pub fn palette() -> crate::theme::Palette {
+    // SAFETY: it has no requirements.
+    let palette = unsafe { MiosPalette() };
+    crate::theme::Palette {
+        accent: palette as u32,
+        is_dark: palette >> 32 != 0,
+    }
 }

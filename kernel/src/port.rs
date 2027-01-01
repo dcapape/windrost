@@ -130,6 +130,11 @@ impl Port {
         &raw const self.count as usize
     }
 
+    /// How many notifications nobody has taken yet.
+    pub fn pending(&self) -> usize {
+        self.count.load(Relaxed)
+    }
+
     pub fn is_ready(&self) -> bool {
         self.count.load(Relaxed) > 0
     }
@@ -216,7 +221,7 @@ impl Port {
 }
 
 /// A port and the key with which a file notifies.
-type Target = (Arc<Port>, u64);
+pub type Target = (Arc<Port>, u64);
 
 /// The port of a file or of a pipe end, if it has one.
 pub struct Link {

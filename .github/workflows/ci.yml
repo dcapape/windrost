@@ -62,14 +62,14 @@ jobs:
             exit 1
           }
       - run: cargo xtask build
-      - run: cargo xtask build --memory
+      - run: cargo xtask build --livecd
       - run: cargo xtask build --tests
       - uses: actions/upload-artifact@v7
         with:
           name: windrost
           path: |
             target/windrost.iso
-            target/windrost-memory.iso
+            target/windrost-livecd.iso
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v7
@@ -90,10 +90,10 @@ jobs:
         include:
           - name: desktop
             artifact: windrost
-            arguments: windrost-memory.iso rust-shell.exe output --settle 30 --enter "Intro abre el escritorio"
+            arguments: windrost-livecd.iso rust-shell.exe output --settle 30 --enter "Intro abre el escritorio"
           - name: desktop-efi
             artifact: windrost
-            arguments: windrost-memory.iso rust-shell.exe output --settle 30 --enter "Intro abre el escritorio" --efi --timeout 600
+            arguments: windrost-livecd.iso rust-shell.exe output --settle 30 --enter "Intro abre el escritorio" --efi --timeout 600
           - name: desktop-disk
             artifact: windrost
             arguments: windrost.iso rust-shell.exe output --settle 30 --disk 4096
@@ -109,6 +109,9 @@ jobs:
           - name: hubs
             artifact: tests
             arguments: windrost-test-concentradores.iso "[ok] pruebas completadas" output --hubs
+          - name: services
+            artifact: tests
+            arguments: 'windrost-test-servicios.iso "services: 0 wrong" output --disk 4096 --timeout 600'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -149,6 +152,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          sha256sum windrost.iso windrost-memory.iso > SHA256SUMS
+          sha256sum windrost.iso windrost-livecd.iso > SHA256SUMS
           gh release create "$TAG" --verify-tag --prerelease --title "windrost $TAG" \
-            --notes-file .github/release-notes.md windrost.iso windrost-memory.iso SHA256SUMS
+            --notes-file .github/release-notes.md windrost.iso windrost-livecd.iso SHA256SUMS

@@ -22,6 +22,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
+use comun::access;
 use comun::nt::{Status, file, integrity, memory};
 use comun::random;
 use core::arch::asm;
@@ -104,14 +105,16 @@ const USER: [Test; 7] = [
     ("PE con huecos", trimmed_image),
     ("programas", programs),
 ];
-const DISK: [Test; 12] = [
+const DISK: [Test; 14] = [
     ("fechas", dates),
     ("carpetas del sistema", system_folders),
     ("archivos", files),
     ("nombres de archivo", file_names),
+    ("fechas de carpetas", folder_dates),
     ("compartir y borrar", sharing),
     ("enlaces", links),
     ("enlaces duros", hard_links),
+    ("permisos en el disco", security_in_disk),
     ("leer mientras se corta", reading_while_cutting),
     ("disco lleno", full_disk),
     ("archivos al azar", random_files),
@@ -1134,6 +1137,237 @@ fn file_names() {
     }
     assert_eq!(list(r"C:\Carpeta de prueba"), [".", ".."]);
     delete("Carpeta de prueba").unwrap();
+    assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
+}
+
+/// Each file has in the disk the security that it has here, for other systems, and what they change
+/// counts here.
+fn security_in_disk() {
+    if !fs::has_security() {
+        return;
+    }
+    const FOLDER: &str = "Con permisos";
+    let check = || assert_eq!(fs::check().unwrap(), Vec::<String>::new());
+    let any = |name: &str, access: u32, disposition: u32, options: u32| {
+        let opened = open(name, access, SHARE_ALL, disposition, options);
+        opened.unwrap_or_else(|error| panic!("{name}: {error:?}"))
+    };
+    let folder = |name: &str| drop(any(name, READ_WRITE, file::CREATE, file::DIRECTORY_FILE));
+    let make = |name: &str| drop(any(name, READ_WRITE, file::CREATE, 0));
+    let part = |name: &str| {
+        let access = file::READ_CONTROL;
+        any(name, access, file::OPEN, 0)
+            .security(access::LIST_PART)
+            .unwrap()
+    };
+    // Only the system, and what is inside inherits it.
+    let only = |flags: u8, control: u16| {
+        let mut data = vec![1, 0];
+        data.extend((access::SELF_RELATIVE | access::LIST_PRESENT | control).to_le_bytes());
+        data.extend([0, 0, 0, 20].iter().flat_map(|at: &u32| at.to_le_bytes()));
+        let rule = [
+            &[0, flags, 20, 0][..],
+            &access::ALL.to_le_bytes(),
+            access::SYSTEM,
+        ]
+        .concat();
+        data.extend(
+            [2, 8 + rule.len() as u16, 1, 0]
+                .iter()
+                .flat_map(|n| n.to_le_bytes()),
+        );
+        data.extend(rule);
+        data
+    };
+    let closed = only(access::FILES | access::FOLDERS, access::PROTECTED);
+
+    folder(FOLDER);
+    folder(r"Con permisos\dentro");
+    for i in 0..100 {
+        make(&alloc::format!(r"Con permisos\dentro\{i}.txt"));
+    }
+    make("suelto.txt");
+    check();
+    let before = part(r"Con permisos\dentro\7.txt");
+    let access = file::WRITE_DAC | file::DELETE | file::READ_CONTROL;
+    let opened = any(FOLDER, access, file::OPEN, file::DIRECTORY_FILE);
+    opened.set_security(access::LIST_PART, &closed).unwrap();
+    // It is not known what was left to do, only that there was something.
+    drop(opened);
+    fs::remount().unwrap();
+    check();
+    let after = part(r"Con permisos\dentro\7.txt");
+    assert!(before != after, "no hereda lo nuevo");
+
+    // Those that move inherit from the other folder, and those that have several names have one.
+    let moved = any(
+        r"Con permisos\dentro",
+        access,
+        file::OPEN,
+        file::DIRECTORY_FILE,
+    );
+    moved.rename(r"\??\C:\Fuera", false).unwrap();
+    drop(moved);
+    check();
+    assert!(part(r"Fuera\7.txt") != after, "hereda de donde estaba");
+    let linked = any("suelto.txt", READ_WRITE | file::DELETE, file::OPEN, 0);
+    linked
+        .add_name(r"\??\C:\Con permisos\otro.txt", false)
+        .unwrap();
+    drop(linked);
+    check();
+    delete("suelto.txt").unwrap();
+    check();
+
+    // Another system closes a file and a folder.
+    fs::change_from_outside(r"\Fuera\7.txt", &{
+        let mut all = any(r"Fuera\7.txt", file::READ_CONTROL, file::OPEN, 0)
+            .security(access::OWNER_PART | access::GROUP_PART)
+            .unwrap();
+        // The list goes behind.
+        let at = all.len() as u32;
+        let control = access::SELF_RELATIVE | access::LIST_PRESENT | access::PROTECTED;
+        all[2..4].copy_from_slice(&control.to_le_bytes());
+        all[16..20].copy_from_slice(&at.to_le_bytes());
+        all.extend(&only(0, 0)[20..]);
+        all
+    })
+    .unwrap();
+    let taken = part(r"Fuera\7.txt");
+    assert_eq!(taken[20..], only(0, 0)[20..], "no se toma lo de otro");
+    assert_eq!(part(r"Fuera\8.txt"), part(r"Fuera\9.txt"));
+    check();
+
+    for i in 0..100 {
+        delete(&alloc::format!(r"Fuera\{i}.txt")).unwrap();
+    }
+    for name in [r"Con permisos\otro.txt", "Fuera", FOLDER] {
+        delete(name).unwrap();
+    }
+    check();
+}
+
+/// The date of a folder changes with the names it has, and only with them.
+fn folder_dates() {
+    grow_root();
+    let free = fs::free_clusters().unwrap();
+    // Any date will do, if it is not that of today: this way there is nothing to wait for, although
+    // FAT32 keeps them in steps of two seconds.
+    let old = Date {
+        year: 2001,
+        month: 2,
+        day: 3,
+        hour: 4,
+        minute: 5,
+        second: 6,
+    }
+    .to_units();
+    let folder = |name: &str| {
+        let access = READ_WRITE | file::DELETE;
+        open(name, access, SHARE_ALL, file::OPEN_IF, file::DIRECTORY_FILE).unwrap()
+    };
+    let date = |name: &str| folder(name).entry().unwrap().modified;
+    let nt = |name: &str| alloc::format!(r"\??\C:\{name}");
+    let rename = |from: &str, to: &str| {
+        let access = READ_WRITE | file::DELETE;
+        let opened = open(from, access, SHARE_ALL, file::OPEN, 0).unwrap();
+        opened.rename(&nt(to), true).unwrap();
+    };
+    const ALL: [&str; 3] = ["fechas", r"fechas\dentro", "otra"];
+    ALL.iter().for_each(|name| drop(folder(name)));
+
+    // Which of them change, with all of them closed and with all of them open.
+    let check = |what: &str, changed: [bool; 3], action: &dyn Fn()| {
+        for is_open in [false, true] {
+            let opened = ALL.map(folder);
+            for folder in &opened {
+                folder.set_basic(0, 0, old).unwrap();
+            }
+            let kept = is_open.then_some(opened);
+            action();
+            let now = time::now();
+            for (at, name) in ALL.into_iter().enumerate() {
+                let found = date(name);
+                assert_eq!(found != old, changed[at], "{what}: {name}, {is_open}");
+                let is_recent = (now - 60 * time::UNITS_PER_SECOND..=now).contains(&found);
+                assert!(is_recent || !changed[at], "{what}: {name}: {found}");
+                if let Some(opened) = &kept {
+                    // Changing something else does not put the old one back.
+                    opened[at].set_basic(0x22, 0, 0).unwrap();
+                    assert_eq!(date(name), found, "{what}: {name}");
+                }
+            }
+        }
+    };
+    let (first, both) = ([true, false, false], [true, false, true]);
+    check("crear", first, &|| {
+        drop(create(r"fechas\a.txt"));
+        // The second time it already exists.
+        delete(r"fechas\a.txt").unwrap();
+        drop(create(r"fechas\a.txt"));
+    });
+    check("escribir", [false; 3], &|| {
+        let opened = create(r"fechas\a.txt");
+        opened.write(Some(0), &pattern(20_000, 3)).unwrap();
+        opened.set_size(10).unwrap();
+        opened.set_basic(0, 0, old).unwrap();
+    });
+    check("cambiar el nombre", first, &|| {
+        rename(r"fechas\a.txt", r"fechas\un nombre más largo.txt");
+        rename(r"fechas\un nombre más largo.txt", r"fechas\a.txt");
+    });
+    check("mover", both, &|| {
+        rename(r"fechas\a.txt", r"otra\b.txt");
+        rename(r"otra\b.txt", r"fechas\a.txt");
+    });
+    check("poner encima", both, &|| {
+        drop(create(r"otra\b.txt"));
+        rename(r"otra\b.txt", r"fechas\a.txt");
+    });
+    check("más abajo", [false, true, false], &|| {
+        drop(create(r"fechas\dentro\c.txt"));
+        delete(r"fechas\dentro\c.txt").unwrap();
+    });
+    check("una carpeta", first, &|| {
+        drop(folder(r"fechas\más"));
+        delete(r"fechas\más").unwrap();
+    });
+    if folder("otra").volume().unwrap().system == "NTFS" {
+        check("otro nombre", [false, false, true], &|| {
+            let opened = open(r"fechas\a.txt", READ_WRITE, SHARE_ALL, file::OPEN, 0).unwrap();
+            opened.add_name(&nt(r"otra\d.txt"), true).unwrap();
+            drop(opened);
+            delete(r"otra\d.txt").unwrap();
+        });
+        // The root has a date too, and FAT32 has nowhere to keep it.
+        let before = date("");
+        scheduler::sleep_ms(1);
+        drop(create("e.txt"));
+        assert!(date("") > before);
+        delete("e.txt").unwrap();
+    }
+
+    // A folder that moves keeps its date, and it is still found where it is now.
+    folder(r"fechas\dentro").set_basic(0, 0, old).unwrap();
+    drop(create(r"fechas\dentro\c.txt"));
+    folder(r"fechas\dentro").set_basic(0, 0, old).unwrap();
+    rename(r"fechas\dentro", r"otra\dentro");
+    assert_eq!(date(r"otra\dentro"), old);
+    delete(r"otra\dentro\c.txt").unwrap();
+    let moved = date(r"otra\dentro");
+    assert!(moved > old);
+    folder("fechas").set_basic(0, 0, old).unwrap();
+    delete(r"fechas\a.txt").unwrap();
+    let deleted = date("fechas");
+    assert!(deleted > old);
+    fs::remount().unwrap();
+    assert_eq!((date(r"otra\dentro"), date("fechas")), (moved, deleted));
+
+    for name in [r"otra\dentro", "otra", "fechas"] {
+        delete(name).unwrap();
+    }
+    assert_eq!(fs::check().unwrap(), Vec::<String>::new());
+    fs::flush().unwrap();
     assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
 }
 

@@ -385,7 +385,7 @@ pub fn fault(vector: u8, address: u64, frame: &mut TrapFrame) -> bool {
         DIVISION => record.code = Status::INTEGER_DIVIDE_BY_ZERO.0,
         _ => record.code = Status::ILLEGAL_INSTRUCTION.0,
     }
-    let mut context = crate::exception::context(frame, &FpuState::current());
+    let mut context = crate::exception::context(frame, &FpuState::current(), [0; 6]);
     (context.cs, context.ss) = (gdt::KERNEL_CODE, gdt::KERNEL_DATA);
     if is_leaf {
         super::leaf::repair(&mut context);

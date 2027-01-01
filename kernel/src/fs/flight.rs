@@ -103,7 +103,7 @@ impl Flight {
     }
 
     fn read(&self, sector: u32, buffer: &mut [u8]) -> Result {
-        count_read(buffer.len(), || {
+        count_read(sector, buffer.len(), || {
             self.flights.reads.read(sector, buffer.as_chunks_mut().0)
         })
     }

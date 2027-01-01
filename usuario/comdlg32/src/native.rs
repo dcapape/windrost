@@ -207,6 +207,7 @@ unsafe extern "system" {
     pub fn GetCapture() -> u64;
     pub fn BeginPaint(window: u64, paint: *mut Paint) -> u64;
     pub fn EndPaint(window: u64, paint: *const Paint) -> i32;
+    pub fn MiosPalette() -> u64;
     pub fn InvalidateRect(window: u64, area: *const Rect, erase: i32) -> i32;
     pub fn GetDC(window: u64) -> u64;
     pub fn ReleaseDC(window: u64, context: u64) -> i32;

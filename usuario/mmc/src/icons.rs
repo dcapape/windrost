@@ -23,6 +23,15 @@ pub const TASK: i32 = 17;
 pub const OLD_TASK: i32 = 18;
 pub const FOLDER: i32 = 19;
 
+/// Those of the event log.
+pub const LOG: i32 = 20;
+pub const ERROR: i32 = 21;
+pub const WARNING: i32 = 22;
+pub const INFORMATION: i32 = 23;
+/// What has been let, and what has not.
+pub const KEY: i32 = 24;
+pub const LOCK: i32 = 25;
+
 const SIDE: usize = 16;
 
 type Image = [&'static str; SIDE];
@@ -232,6 +241,117 @@ const FOLDER_IMAGE: Image = [
     "................",
 ];
 
+const LOG_IMAGES: [Image; 6] = [
+    [
+        "................",
+        "...gggggggggg...",
+        "..ggwwwwwwwwwg..",
+        "..gbwwwwwwwwwg..",
+        "..ggwrrwnnnnwg..",
+        "..gbwwwwwwwwwg..",
+        "..ggwwwwwwwwwg..",
+        "..gbwyywnnnnwg..",
+        "..ggwwwwwwwwwg..",
+        "..gbwwwwwwwwwg..",
+        "..ggwbbwnnnnwg..",
+        "..gbwwwwwwwwwg..",
+        "..ggwwwwwwwwwg..",
+        "..gbwwwwwwwwwg..",
+        "...gggggggggg...",
+        "................",
+    ],
+    [
+        "................",
+        ".....rrrrrr.....",
+        "...rrrrrrrrrr...",
+        "..rrrrrrrrrrrr..",
+        "..rrrwrrrrwrrr..",
+        ".rrrrwwrrwwrrrr.",
+        ".rrrrrwwwwrrrrr.",
+        ".rrrrrrwwrrrrrr.",
+        ".rrrrrrwwrrrrrr.",
+        ".rrrrrwwwwrrrrr.",
+        ".rrrrwwrrwwrrrr.",
+        "..rrrwrrrrwrrr..",
+        "..rrrrrrrrrrrr..",
+        "...rrrrrrrrrr...",
+        ".....rrrrrr.....",
+        "................",
+    ],
+    [
+        "................",
+        ".......yy.......",
+        "......yyyy......",
+        "......yyyy......",
+        ".....yyggyy.....",
+        ".....yyggyy.....",
+        "....yyyggyyy....",
+        "....yyyggyyy....",
+        "...yyyyggyyyy...",
+        "...yyyyggyyyy...",
+        "..yyyyyyyyyyyy..",
+        "..yyyyyggyyyyy..",
+        ".yyyyyyggyyyyyy.",
+        ".yyyyyyyyyyyyyy.",
+        "................",
+        "................",
+    ],
+    [
+        "................",
+        ".....bbbbbb.....",
+        "...bbbbbbbbbb...",
+        "..bbbbbwwbbbbb..",
+        "..bbbbbwwbbbbb..",
+        ".bbbbbbbbbbbbbb.",
+        ".bbbbbwwwbbbbbb.",
+        ".bbbbbbwwbbbbbb.",
+        ".bbbbbbwwbbbbbb.",
+        ".bbbbbbwwbbbbbb.",
+        ".bbbbbbwwbbbbbb.",
+        "..bbbbwwwwbbbb..",
+        "..bbbbbbbbbbbb..",
+        "...bbbbbbbbbb...",
+        ".....bbbbbb.....",
+        "................",
+    ],
+    [
+        "................",
+        "................",
+        "...yyyy.........",
+        "..yyyyyy........",
+        ".yyy..yyy.......",
+        ".yy....yy.......",
+        ".yy....yyyyyyyy.",
+        ".yy....yyyyyyyy.",
+        ".yyy..yyy...yyy.",
+        "..yyyyyy....yyy.",
+        "...yyyy.....yy..",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+    ],
+    [
+        "................",
+        ".....gggggg.....",
+        "....gg....gg....",
+        "...gg......gg...",
+        "...gg......gg...",
+        "...gg......gg...",
+        "..yyyyyyyyyyyy..",
+        "..yyyyyyyyyyyy..",
+        "..yyyyyggyyyyy..",
+        "..yyyyyggyyyyy..",
+        "..yyyyyggyyyyy..",
+        "..yyyyyyyyyyyy..",
+        "..yyyyyyyyyyyy..",
+        "..yyyyyyyyyyyy..",
+        "................",
+        "................",
+    ],
+];
+
 fn color(letter: u8) -> u32 {
     match letter {
         b'g' => 0xFF5A_6470,
@@ -239,6 +359,7 @@ fn color(letter: u8) -> u32 {
         b'b' => 0xFF00_78D7,
         b'n' => 0xFF00_5A9E,
         b'v' => 0xFF2E_9E4F,
+        b'r' => 0xFFC4_3B1D,
         b'w' => 0xFFFF_FFFF,
         b'y' => 0xFFF2_C04C,
         _ => 0,
@@ -268,5 +389,6 @@ pub fn load() -> usize {
     images.extend(TOOLS.iter().map(|one| draw(one, faded)));
     images.extend([draw(&CLOCK, color), draw(&CLOCK, faded)]);
     images.push(draw(&FOLDER_IMAGE, color));
+    images.extend(LOG_IMAGES.iter().map(|one| draw(one, color)));
     native::images(SIDE, &images)
 }

@@ -139,6 +139,7 @@ pub const DSTINVERT: u32 = 0x0055_0009;
 pub const DEFAULT_GUI_FONT: i32 = 17;
 
 pub mod error {
+    pub const FILE_NOT_FOUND: u32 = 2;
     pub const INVALID_HANDLE: u32 = 6;
     pub const INVALID_PARAMETER: u32 = 87;
     pub const INSUFFICIENT_BUFFER: u32 = 122;
@@ -197,6 +198,7 @@ pub mod wm {
     pub const QUERY_OPEN: u32 = 0x0013;
     pub const ERASE_BACKGROUND: u32 = 0x0014;
     pub const SHOW_WINDOW: u32 = 0x0018;
+    pub const SYSTEM_COLOR_CHANGE: u32 = 0x0015;
     pub const SETTING_CHANGE: u32 = 0x001A;
     pub const INPUT_LANGUAGE_REQUEST: u32 = 0x0050;
     pub const INPUT_LANGUAGE_CHANGE: u32 = 0x0051;
