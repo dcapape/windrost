@@ -14,6 +14,7 @@ import sys
 import time
 
 import usb_devices
+import where
 
 # What says that something has broken, as in `xtask/src/main.rs`.
 BROKEN = ("PÁNICO", "EXCEPCIÓN")
@@ -122,6 +123,7 @@ def main():
     print(f"{options.iso.name}: {'KVM' if fast else 'without KVM'}", flush=True)
     start = time.monotonic()
     found_at = None
+    places = ""
     wanted, restarted = 2 if options.twice else 1, False
     error = f"«{options.expected}» has not come out in {options.timeout} s"
     qemu = subprocess.Popen(command)
@@ -154,6 +156,8 @@ def main():
                 break
         if qemu.poll() is None:
             screenshot(monitor, folder / "screen.png")
+            if error:
+                places = where.describe(monitor, options.iso)
     finally:
         qemu.kill()
         qemu.wait()
@@ -164,6 +168,7 @@ def main():
 
     print(log.read_bytes().decode(errors="replace"))
     if error:
+        print(places)
         sys.exit(f"ERROR: {error}")
     print(f"Good, in {time.monotonic() - start:.0f} s")
 
