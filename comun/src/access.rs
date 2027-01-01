@@ -49,6 +49,16 @@ pub const INSTALLER: &[u8] = &[
     87, 0, 119, 110, 192, 2, 100, 135,
 ];
 
+/// Who can do what with each file of the system: only its owner changes it.
+pub const OF_INSTALLER: [(u32, &[u8]); 6] = [
+    (ALL, INSTALLER),
+    (READ | EXECUTE, ADMINISTRATORS),
+    (READ | EXECUTE, SYSTEM),
+    (READ | EXECUTE, USERS),
+    (READ | EXECUTE, PACKAGES),
+    (READ | EXECUTE, RESTRICTED_PACKAGES),
+];
+
 /// The groups of any program, besides the administrators.
 pub const GROUPS: [&[u8]; 4] = [EVERYONE, USERS, INTERACTIVE, AUTHENTICATED];
 
@@ -72,6 +82,8 @@ pub const CHANGES: u32 = file::WRITE_DATA
 /// Kinds of rules.
 pub const ALLOW: u8 = 0;
 pub const DENY: u8 = 1;
+/// It does not let nor deny: it says what has to be noted in the security log.
+pub const AUDIT: u8 = 2;
 pub const LABEL: u8 = 0x11;
 
 /// What a rule extends to.
@@ -83,12 +95,19 @@ pub const ONLY_INHERITED: u8 = 8;
 /// It comes from the folder.
 pub const INHERITED: u8 = 0x10;
 
+/// When a rule of those of the audit counts: with what has been let, or with what has not.
+pub const WHEN_LET: u8 = 0x40;
+pub const WHEN_DENIED: u8 = 0x80;
+
 /// The options of a descriptor.
 pub const LIST_PRESENT: u16 = 4;
 pub const AUDIT_PRESENT: u16 = 0x10;
 pub const INHERIT_REQUESTED: u16 = 0x100;
 pub const AUTO_INHERITED: u16 = 0x400;
 pub const PROTECTED: u16 = 0x1000;
+/// The same for the list of the audit.
+pub const AUDIT_AUTO_INHERITED: u16 = 0x800;
+pub const AUDIT_PROTECTED: u16 = 0x2000;
 pub const SELF_RELATIVE: u16 = 0x8000;
 
 /// Which parts of a descriptor are asked for or given.
@@ -99,6 +118,8 @@ pub const AUDIT_PART: u32 = 8;
 pub const LABEL_PART: u32 = 0x10;
 pub const PROTECT: u32 = 0x8000_0000;
 pub const UNPROTECT: u32 = 0x2000_0000;
+pub const PROTECT_AUDIT: u32 = 0x4000_0000;
+pub const UNPROTECT_AUDIT: u32 = 0x1000_0000;
 
 /// What goes before the identifier in a rule: kind, options, size and rights.
 pub const RULE: usize = 8;
@@ -143,7 +164,7 @@ impl<'a> Rule<'a> {
         let size = u16::from_le_bytes([*data.get(2)?, *data.get(3)?]) as usize;
         let (rule, rest) = data.split_at_checked(size).filter(|_| size >= RULE)?;
         let who = match rule[0] {
-            ALLOW | DENY | LABEL => sid(&rule[RULE..])?,
+            ALLOW | DENY | AUDIT | LABEL => sid(&rule[RULE..])?,
             _ => &[],
         };
         let rule = Self {
@@ -259,6 +280,28 @@ pub fn are_alike(one: &[u8], other: &[u8], are_same_kind: bool) -> bool {
 /// rule that mentions it. `map` gives the meaning of the generic ones.
 pub fn granted(rules: Rules, owner: &[u8], level: u32, map: impl Fn(u32) -> u32) -> u32 {
     decide(rules, owner, map, |who, kind| is_member(level, who, kind))
+}
+
+/// Which of those rights, asked for by a program of that level, have to be noted. `is_let`: whether
+/// they have been given to it.
+pub fn audited(
+    rules: Rules,
+    level: u32,
+    rights: u32,
+    is_let: bool,
+    map: impl Fn(u32) -> u32,
+) -> u32 {
+    let when = if is_let { WHEN_LET } else { WHEN_DENIED };
+    let told = rules.filter(|rule| {
+        rule.kind == AUDIT
+            && rule.flags & when != 0
+            && rule.flags & ONLY_INHERITED == 0
+            // An administrator is one of them even if it does not act as one, but the system is
+            // not the user.
+            && is_member(level, rule.who, DENY)
+            && !(rule.who == USER && level >= integrity::SYSTEM)
+    });
+    told.fold(0, |all, rule| all | map(rule.rights) & rights)
 }
 
 /// The same for an account, without any program of it running: the user counts as the administrator

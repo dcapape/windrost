@@ -3,6 +3,7 @@
 #![no_std]
 
 pub mod access;
+pub mod audit;
 // The kernel uses the ones from its own target.
 #[cfg(windows)]
 pub mod crt;

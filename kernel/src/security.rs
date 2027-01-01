@@ -12,6 +12,7 @@ use crate::object::Object;
 use crate::process::Process;
 use crate::scheduler;
 use crate::sync::SpinLock;
+use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -414,15 +415,37 @@ pub fn may_open(drive: char, path: &str, access: u32) -> Result<(), Status> {
 /// Whether the permissions of a path can be changed. Those of the guardian cannot. If somebody locks
 /// the user out of the folders of the system, see `Permissions::rescue`.
 pub fn may_protect(path: &str) -> bool {
+    level() >= integrity::SYSTEM || !is_of_keeper(path)
+}
+
+/// Whether a path is of the guardian or of what it keeps.
+pub fn is_of_keeper(path: &str) -> bool {
     let path = path.trim_end_matches('\\').to_lowercase();
-    level() >= integrity::SYSTEM || !(is_in(keeper::FOLDER, &path) || is_keeper_file(&path))
+    is_in(keeper::FOLDER, &path) || is_keeper_file(&path)
+}
+
+/// The files that windrost has just put on the disk and that belong to whoever installs it, in
+/// lowercase and without the drive.
+static INSTALLED: SpinLock<BTreeSet<String>> = SpinLock::new(BTreeSet::new());
+
+/// Writes them down. They are paths with the drive.
+pub fn set_installed<'a>(files: impl Iterator<Item = &'a str>) {
+    let files = files.filter(|path| keeper::is_protected(path));
+    let files = files
+        .map(|path| path["C:".len()..].to_lowercase())
+        .collect();
+    *INSTALLED.lock() = files;
+}
+
+pub fn installed() -> BTreeSet<String> {
+    INSTALLED.lock().clone()
 }
 
 /// Whether, even if nobody has decided anything, not even an administrator can decide who uses that
 /// path without taking it first.
 pub fn is_of_installer(path: &str) -> bool {
     let path = path.trim_end_matches('\\').to_lowercase();
-    place(&path, true) == Place::Installer
+    INSTALLER_FOLDERS.contains(&path.as_str()) || INSTALLED.lock().contains(&path)
 }
 
 /// What a path is for the permissions that files have if nobody decides otherwise.
@@ -434,6 +457,8 @@ pub enum Place {
     OfKeeper,
     /// One of the folders of the system that belong to whoever installs it.
     Installer,
+    /// A file that windrost brings.
+    Installed,
     /// The other folder of the system: the Start menu of all the users.
     System,
     /// The root, and the folders that cannot change their name.
@@ -455,6 +480,8 @@ pub fn place(path: &str, is_folder: bool) -> Place {
         Place::Installer
     } else if SYSTEM_FOLDERS.iter().any(|folder| is_system(folder)) {
         Place::System
+    } else if !is_folder && INSTALLED.lock().contains(path) {
+        Place::Installed
     } else if path.is_empty() || FIXED_FOLDERS.contains(&path) {
         Place::Fixed
     } else if !is_folder && path.rfind('\\') == Some(0) {
@@ -470,7 +497,7 @@ pub fn owner_of(place: Place, path: &str) -> &'static [u8] {
     match place {
         Place::Kept | Place::OfKeeper => access::SYSTEM,
         _ if is_in(keeper::FOLDER, path) => access::SYSTEM,
-        Place::Installer => access::INSTALLER,
+        Place::Installer | Place::Installed => access::INSTALLER,
         Place::Fixed if path.is_empty() => access::INSTALLER,
         Place::Fixed if path == PROFILE => access::USER,
         Place::Fixed => access::SYSTEM,

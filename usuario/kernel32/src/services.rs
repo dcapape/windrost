@@ -1329,6 +1329,7 @@ fn serve(client: &Client, request: &mut Reader) -> Result<Parts> {
 /// It only returns if it is not the one that the kernel has opened.
 #[unsafe(no_mangle)]
 pub extern "system" fn MiosServeServices(serve: Serve) {
+    crate::registry::note_nothing();
     *SERVE.lock() = Some(serve);
     service::serve(keeper::MANAGER, self::serve);
 }

@@ -73,8 +73,9 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | `regedit/` | Registry editor |
 | `permissions/` | `permissions.exe`, the dialog that changes the permissions of one or several files. The page "Seguridad" of the properties, in `shell32/src/security_page.rs`, only shows them and opens it, as an administrator if needed. The dialog is that of `regedit/`, in `rules.rs` |
 | `firewall/` | Rules of the firewall, that of windrost (`mios.rs`) or that of Windows (`windows.rs`). It shares `native.rs` and `form.rs` with `regedit/` |
-| `mmc/` | `mmc.exe`, the windows that `services.msc` and `taskschd.msc` open. It shares files with `regedit/` and `firewall/` |
+| `mmc/` | `mmc.exe`, the windows that `services.msc`, `taskschd.msc` and `eventvwr.msc` open. `eventvwr.exe` is a copy of it. It shares files with `regedit/` and `firewall/` |
 | `services/` | `services.exe`, the service manager, the task scheduler and the event log. It also locks the session (`session.rs`) and has the drivers loaded (`drivers.rs`). What the programs ask it is in `usuario/kernel32/src/services.rs`, and what is said between them, in `comun/src/service.rs` |
+| `aclui/` | The page with the permissions of what each program keeps, with the dialogs of `regedit/` |
 | `taskschd/`, `mstask/` | The objects with which programs make tasks, those of now and those of before Windows Vista |
 | `wevtapi/` | The event log, for the programs |
 | `tdh/` | What the events of the traces have inside. The classes of the kernel are in `comun/src/mof.rs` |
@@ -154,6 +155,7 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `signed-messages` | Messages that are signed and encrypted, and certificates made by windrost |
 | `services`, `services-restart`, `services-window` | The services, also after restarting, and their window. The first one also tests that of Windrost Update |
 | `drivers`, `drivers-restart` | A driver of Windows, `ejemplos/test_driver`: loading it, what a program asks of it and what it finds out about the kernel on its own |
+| `property-pages` | The pages that other programs add to the properties, the DLLs with COM classes that they install, and `aclui.dll` |
 | `tasks`, `tasks-restart`, `tasks-window`, `old-tasks` | Scheduled tasks, with `schtasks`, with their objects, also those of `mstask.dll`, and with their window |
 | `event-log` | The event log, with `advapi32`, `wevtapi` and its commands |
 | `event-schemas` | What the events of the traces have inside, with `tdh` |

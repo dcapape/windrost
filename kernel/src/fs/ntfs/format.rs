@@ -12,7 +12,7 @@ use super::record::{
 use super::{
     ACCESSED, ATTRIBUTES, BAD, BITMAP_FILE, CHANGED, CREATED, EXTEND, FIRST_USER, LOG, MAKER,
     MAKER_AT, MFT, MIRROR, MIRRORED, MODIFIED, NAME_LENGTH, NAME_SUMMARY, RECORD, ROOT, Result,
-    SECTOR, SECURE, SECURITY_ID, STANDARD_SIZE, UPCASE, VOLUME, Volume, journal, upcase,
+    SECTOR, SECURE, SECURITY_ID, STANDARD_SIZE, UPCASE, VOLUME, Volume, journal, secure, upcase,
 };
 use crate::time;
 use alloc::vec::Vec;
@@ -41,7 +41,7 @@ const ROOT_ID: u32 = 0x102;
 const FOLDER_ID: u32 = 0x103;
 const FILE_ID: u32 = 0x104;
 
-/// The security of what is created.
+/// The security of what is created, if nobody says it.
 pub fn inherited(is_directory: bool) -> u32 {
     if is_directory { FOLDER_ID } else { FILE_ID }
 }
@@ -108,31 +108,14 @@ fn descriptors() -> [(u32, Vec<u8>); 5] {
     ]
 }
 
-fn hash(data: &[u8]) -> u32 {
-    let words = data.as_chunks::<4>().0.iter();
-    words.fold(0_u32, |hash, &word| {
-        u32::from_le_bytes(word).wrapping_add(hash.rotate_left(3))
-    })
-}
-
 /// The list of all the security descriptors, twice, and its two indexes.
 fn security() -> (Vec<u8>, Vec<(Kind, Item)>) {
-    const COPY: usize = 0x4_0000;
+    const COPY: usize = secure::COPY as usize;
     let mut data = Vec::new();
     let mut items = Vec::new();
     for (id, descriptor) in descriptors() {
-        let at = data.len();
-        let mut head = alloc::vec![0; 20];
-        put32(&mut head, 0, hash(&descriptor));
-        put32(&mut head, 4, id);
-        put64(&mut head, 8, at as u64);
-        put32(&mut head, 16, (20 + descriptor.len()) as u32);
-        let by_hash = Item::view(head[..8].to_vec(), head.clone());
-        items.push((index::SECURITY_HASHES, by_hash));
-        items.push((
-            index::SECURITY_IDS,
-            Item::view(head[4..8].to_vec(), head.clone()),
-        ));
+        let head = secure::head(id, data.len() as u64, &descriptor);
+        items.extend(secure::items(&head));
         data.extend(head);
         data.extend(descriptor);
         data.resize(data.len().next_multiple_of(16), 0);

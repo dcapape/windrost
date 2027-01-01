@@ -162,5 +162,6 @@ fn serve(client: &Client, request: &mut Reader) -> Result<Parts> {
 /// What `regserver.exe` does. It only returns if it is not the one that the kernel has opened.
 #[unsafe(no_mangle)]
 pub extern "system" fn MiosServeRegistry() {
+    super::noted::turn_off();
     service::serve(keeper::REGISTRY, serve);
 }

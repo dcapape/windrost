@@ -153,6 +153,7 @@ pub fn row(info: &Info) -> Row {
             false => icons::OLD_TASK,
         },
         thing: Thing(status.path.clone()),
+        time: 0,
     }
 }
 
