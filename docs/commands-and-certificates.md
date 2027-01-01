@@ -122,7 +122,7 @@ decrypt or agree on a key. It also knows which authorities the user has decided 
 - PowerShell, `wmic`, `chkdsk`, `diskpart`, `sfc`, `dism` and `bcdedit`.
 - Of `net`, printers, who is connected (`net session`, `net file`) and changing users or groups, except for the
   password of the user. It does show them, with `net user` and `net localgroup`.
-- `eventvwr`, `driverquery` and `pnputil`.
+- `eventvwr` and `driverquery`.
 - Managing another computer with `sc`, `schtasks`, `takeown`,
   `services.msc` or `taskschd.msc`.
 - `mmc.exe` only has the consoles of the services, the scheduled tasks and the devices, and cannot make others.
@@ -133,7 +133,7 @@ decrypt or agree on a key. It also knows which authorities the user has decided 
 - OCSP. Of the certificates that only offer that, it is not known whether they have been revoked.
 - TLS with servers whose certificate has a P-521 key (`secur32`). Everywhere else they are accepted.
 - `CertSelectCertificateChains`, and the windows of `cryptui` that show or choose certificates.
-- Signatures in a separate catalog, and RSA-PSS ones.
+- Finding which catalog a file is signed in (`CryptCATAdminEnumCatalogFromHash`), and RSA-PSS signatures.
 - The browsers and `curl` use their own roots. That is on purpose.
 
 ### Messages

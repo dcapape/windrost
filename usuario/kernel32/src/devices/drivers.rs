@@ -4,6 +4,7 @@
 
 use super::nodes::Node;
 use super::saved::{self, Key, MACHINE, Result};
+use super::signature::{self, Asking};
 use crate::error;
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -13,12 +14,12 @@ use comun::nt::WINDOWS_VERSION;
 use inf::{Inf, Model, System};
 use sha2::{Digest, Sha256};
 
-const FILES: &str = r"C:\Windows\INF";
+pub const FILES: &str = r"C:\Windows\INF";
 const STORE: &str = r"C:\Windows\System32\DriverStore\FileRepository";
 const DATABASE: &str = r"SYSTEM\DriverDatabase\DriverInfFiles";
 
 const WRONG_STYLE: u32 = 0xE000_0100;
-const NOT_OF_NT: u32 = 0xE000_022F;
+const NOT_OF_NT: u32 = 0xE000_022D;
 
 pub const SYSTEM: System = {
     let [major, minor, build] = WINDOWS_VERSION;
@@ -29,11 +30,14 @@ pub const SYSTEM: System = {
     }
 };
 
+#[derive(Clone)]
 pub struct Package {
     /// `oem1.inf`.
     pub name: String,
     /// The folder where all its files are.
     pub folder: String,
+    /// The `.inf`, in that folder.
+    pub path: String,
     pub inf: Inf,
 }
 
@@ -123,11 +127,12 @@ fn open(name: &str) -> Option<Package> {
     let own = key.text("Active");
     let folder = format!(r"{STORE}\{own}");
     let (original, _) = own.rsplit_once("_amd64_")?;
-    let data = saved::read(&format!(r"{folder}\{original}")).ok()?;
-    let inf = read_inf(&data, &folder);
+    let path = format!(r"{folder}\{original}");
+    let inf = read_inf(&saved::read(&path).ok()?, &folder);
     Some(Package {
         name: name.into(),
         folder,
+        path,
         inf,
     })
 }
@@ -165,12 +170,13 @@ pub fn outside(path: &str) -> Result<Package> {
     Ok(Package {
         name: String::new(),
         folder: from.into(),
+        path: path.into(),
         inf,
     })
 }
 
-/// Adds a driver, with its files. If it was already there, it is the same one.
-pub fn add(path: &str) -> Result<Package> {
+/// Adds a driver, with its files. If it was already there, it is the same one, and nothing is asked.
+pub fn add(path: &str, asking: Asking) -> Result<Package> {
     let (from, original) = path.rsplit_once('\\').ok_or(error::INVALID_PARAMETER)?;
     let data = saved::read(path)?;
     let inf = outside(path)?.inf;
@@ -185,7 +191,7 @@ pub fn add(path: &str) -> Result<Package> {
                 sum.update(&data);
                 contents.push((file, data));
             }
-            // Nobody looks at the signature.
+            // Then it is not signed.
             Err(_) if file.to_ascii_lowercase().ends_with(".cat") => {}
             Err(error) => return Err(error),
         }
@@ -209,6 +215,20 @@ pub fn add(path: &str) -> Result<Package> {
     let place = place(&original.to_ascii_lowercase());
     saved::make_place(&place)?;
     saved::write(&place, &data)?;
+    // What is checked is what is going to be used, and not where it comes from, which could change.
+    let allowed = signature::allow(
+        &Package {
+            name: String::new(),
+            folder: folder.clone(),
+            path: place,
+            inf,
+        },
+        asking,
+    );
+    if let Err(error) = allowed {
+        _ = saved::delete_folder(&folder);
+        return Err(error);
+    }
     let name = (0..)
         .map(|number| format!("oem{number}.inf"))
         .find(|name| !saved::exists(&format!(r"{FILES}\{name}")))
@@ -250,11 +270,44 @@ impl Choice {
         })
     }
 
-    /// Whether it is better than another: closer to the device, then newer.
-    pub fn is_better(&self, other: &Self) -> bool {
-        let order = |one: &Self| (core::cmp::Reverse(one.rank), one.package.age());
-        order(self) > order(other)
+    /// The best ones are the highest: closer to the device, then newer.
+    pub fn order(&self) -> impl Ord + use<> {
+        (core::cmp::Reverse(self.rank), self.package.age())
     }
+
+    pub fn is_better(&self, other: &Self) -> bool {
+        self.order() > other.order()
+    }
+}
+
+/// All the ways in which a driver is good for a device.
+pub fn choices(package: Package, node: &Node) -> Vec<Choice> {
+    let (hardware, compatible) = (&node.hardware, &node.compatible);
+    let fitting = package.inf.fitting(hardware, compatible, SYSTEM);
+    let choice = |(rank, model, matching)| Choice {
+        package: package.clone(),
+        model,
+        matching,
+        rank,
+    };
+    fitting.into_iter().map(choice).collect()
+}
+
+/// That one of them, by its section and its description.
+pub fn choose_model(
+    package: Package,
+    node: &Node,
+    section: &str,
+    description: &str,
+) -> Option<Choice> {
+    let mut all = choices(package, node).into_iter();
+    all.find(|one| one.model.section == section && one.model.description == description)
+}
+
+/// By the name of its folder, which no other one has, not even later: `oem1.inf` can be another one.
+pub fn in_folder(own: &str) -> Option<Package> {
+    let is_it = |one: &Package| one.folder.rsplit('\\').next() == Some(own);
+    all().into_iter().find(is_it)
 }
 
 /// `None` if it is not for that device.

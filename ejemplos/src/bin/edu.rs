@@ -2,6 +2,8 @@
 //! loads code in the kernel, so it is only for windrost: it must never be among the ones that are
 //! compared with Windows.
 
+#[path = "../driver_question.rs"]
+mod driver_question;
 #[path = "../edu_device.rs"]
 mod edu_device;
 #[path = "../messages.rs"]
@@ -9,7 +11,8 @@ mod messages;
 
 use edu_device::*;
 use ordenes::devices::{self, Sheet, Value, key};
-use ordenes::drivers::{self, State};
+use ordenes::drivers::{self, Available, State};
+use ordenes::line::function;
 use ordenes::registry::{Path as Key, READ, units};
 use ordenes::services::Manager;
 use std::process::{Command, ExitCode};
@@ -79,6 +82,88 @@ fn check_installed(id: &str) {
     check("its file", path.ends_with(r"\drivers\edu_driver.sys"), true);
 }
 
+/// What is not signed fails instead of being asked.
+fn set_silent(is_silent: bool) {
+    type Function = unsafe extern "system" fn(i32) -> i32;
+    let function = function(c"setupapi.dll", c"SetupSetNonInteractiveMode").unwrap();
+    // SAFETY: it is that function.
+    unsafe { std::mem::transmute::<_, Function>(function)(is_silent.into()) };
+}
+
+/// A newer one takes its place, it goes back to the one before, and each one is chosen from the list.
+/// It ends as it starts.
+fn change_driver(id: &str) {
+    const NEWER: &str = r"C:\Pruebas\edu\newer";
+    let version = || Sheet::open(id).text(&key::DRIVER_VERSION);
+    let none = Err(drivers::ALREADY_BEST);
+    let result = drivers::roll_back(0, id);
+    check("there is none before", result, none);
+    _ = fs::create_dir_all(NEWER);
+    let inf = format!(r"{NEWER}\edu_driver.inf");
+    let text = include_str!("../../edu_driver/edu_driver.inf");
+    let text = text.replace("12/31/2026,1.2.3.4", "01/01/2027,2.0.0.7");
+    fs::write(&inf, text).unwrap();
+    let from = format!(r"{FOLDER}\edu_driver.dll");
+    fs::copy(from, format!(r"{NEWER}\edu_driver.dll")).unwrap();
+    // It is there, but it is not the one of these files.
+    fs::write(format!(r"{NEWER}\edu_driver.cat"), "nothing").unwrap();
+    check(
+        "a false catalog",
+        drivers::signer(&inf),
+        Err(drivers::CHANGED),
+    );
+    let result = drivers::update_with(0, id, &inf);
+    check("a newer one", result, Ok(false));
+    check("its version", version().as_str(), "2.0.0.7");
+    check_state("it works", 0);
+
+    let available = Available::of(id).expect("there is a list");
+    let all: Vec<_> = available
+        .drivers
+        .iter()
+        .map(|one| {
+            let name = one.inf.rsplit('\\').next().unwrap_or_default();
+            (one.version.as_str(), name.to_owned(), one.provider.as_str())
+        })
+        .collect();
+    let expected = [("2.0.0.7", "oem1.inf"), ("1.2.3.4", "oem0.inf")];
+    let expected = expected.map(|(version, name)| (version, name.to_owned(), "windrost"));
+    check("the list", all, expected.to_vec());
+    // 31 December 2026.
+    check(
+        "its date",
+        available.drivers[1].date,
+        134_431_488_000_000_000,
+    );
+
+    driver_question::asked();
+    driver_question::say(false);
+    let result = drivers::roll_back(0, id);
+    check("not going back", result, Err(drivers::CANCELLED));
+    check("its version", version().as_str(), "2.0.0.7");
+    driver_question::say(true);
+    check("going back", drivers::roll_back(0, id), Ok(false));
+    check("its version", version().as_str(), "1.2.3.4");
+    check("asking first", driver_question::asked(), 2);
+    check_state("it works", 0);
+    check("only once", drivers::roll_back(0, id), none);
+
+    for (what, at, expected) in [
+        ("the newer one", 0, "2.0.0.7"),
+        ("the older one", 1, "1.2.3.4"),
+    ] {
+        let result = available.install(0, at);
+        check(what, result, Ok(false));
+        check("its version", version().as_str(), expected);
+        check_state("it works", 0);
+    }
+    check("they are not asked for", driver_question::asked(), 0);
+    let result = drivers::remove("oem1.inf", false);
+    check("removing the one before", result, Ok(()));
+    let result = drivers::roll_back(0, id);
+    check("there is none to go back to", result, none);
+}
+
 fn pnputil(arguments: &[&str]) -> (Option<i32>, String) {
     let output = Command::new("pnputil").args(arguments).output();
     let output = output.expect("there is a `pnputil`");
@@ -91,6 +176,7 @@ fn has_service() -> bool {
 }
 
 fn main() -> ExitCode {
+    driver_question::answer();
     const NOT_FOUND: u32 = 2;
     let id = find().id;
     println!("{id}");
@@ -135,8 +221,23 @@ fn main() -> ExitCode {
     check("without its file", drivers::add(INF), Err(NOT_FOUND));
     let driver = format!(r"{FOLDER}\edu_driver.dll");
     fs::copy(r"C:\Pruebas\edu_driver.dll", driver).unwrap();
+    check("not signed", drivers::signer(INF), Err(drivers::NOT_SIGNED));
+    set_silent(true);
+    let result = drivers::add(INF);
+    check("without asking", result, Err(drivers::NOT_SIGNED));
+    set_silent(false);
+    check("nobody has been asked", driver_question::asked(), 0);
+    driver_question::say(false);
+    let result = drivers::add(INF);
+    check("saying no", result, Err(drivers::CANCELLED));
+    check("it has been asked", driver_question::asked(), 1);
+    let result = drivers::signer("oem0.inf");
+    check("it is not in the store", result, Err(NOT_FOUND));
+    driver_question::say(true);
     check("adding it", drivers::add(INF), Ok("oem0.inf".into()));
+    check("it has been asked again", driver_question::asked(), 1);
     check("adding it again", drivers::add(INF), Ok("oem0.inf".into()));
+    check("only the first time", driver_question::asked(), 0);
     check_state("only added", NO_DRIVER);
     check("installing it", drivers::update(0, &id), Ok(false));
     check_state("installed", 0);
@@ -148,6 +249,8 @@ fn main() -> ExitCode {
         drivers::update_with(0, &id, INF),
         best,
     );
+
+    change_driver(&id);
 
     let device = Device::open(&path_of(&id)).expect("it works");
     use_it(&device, true);

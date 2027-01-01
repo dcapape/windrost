@@ -79,7 +79,7 @@ answers! {
 
 refuses! {
     // The rest is in `devices/newdev.rs`. The Device Manager has its own assistant.
-    error::NOT_SUPPORTED => Bool { DiRollbackDriver DiShowUpdateDevice }
+    error::NOT_SUPPORTED => Bool { DiShowUpdateDevice }
 }
 
 // --- `tbs`: the security chip of the computer ---

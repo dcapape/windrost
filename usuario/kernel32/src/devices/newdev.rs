@@ -1,11 +1,13 @@
 //! `newdev`, and what `setupapi` has to add drivers to the store and take them out.
 
 use super::NO_SUCH_DEVICE;
+use super::choosing;
 use super::drivers::{self, Choice, Package};
 use super::install::{self, NO_COMPATIBLE_DRIVERS};
 use super::nodes::{self, Node};
 use super::saved::{Result, to_units};
 use super::setup::{Info, member};
+use super::signature::{self, Asking};
 use crate::file::GetFullPathNameW;
 use crate::text::{pointer, to_wide, wide};
 use crate::{Bool, FALSE, TRUE, error, fail};
@@ -35,6 +37,13 @@ unsafe fn whole_path(path: *const u16) -> Result<String> {
     }
     let get = |size, target| unsafe { GetFullPathNameW(path, size, target, null_mut()) };
     crate::text::collect(get).ok_or(error::INVALID_PARAMETER)
+}
+
+fn asked_by(window: u64) -> Asking {
+    Asking {
+        window,
+        is_silent: false,
+    }
 }
 
 /// Those that can have a driver, and for which that one is good.
@@ -73,13 +82,14 @@ fn install_in(all: Vec<(Arc<Node>, Choice)>, is_forced: bool) -> Result<usize> {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn UpdateDriverForPlugAndPlayDevicesW(
-    _window: u64,
+    window: u64,
     id: *const u16,
     path: *const u16,
     flags: u32,
     restart: *mut Bool,
 ) -> Bool {
     const FORCE: u32 = 1;
+    const ASKS_NOTHING: u32 = 4;
     let update = || {
         let id = String::from_utf16_lossy(unsafe { wide(id) });
         let is_it = |node: &Node| {
@@ -101,7 +111,8 @@ pub unsafe extern "system" fn UpdateDriverForPlugAndPlayDevicesW(
         if !all.any(|node| node.place.is_some() && is_it(&node) && is_good(&node)) {
             return Err(NO_SUCH_DEVICE);
         }
-        let package = drivers::add(&path)?;
+        let is_silent = flags & ASKS_NOTHING != 0;
+        let package = drivers::add(&path, Asking { window, is_silent })?;
         let mut all = fitting(&package.name);
         all.retain(|(node, _)| is_it(node));
         match install_in(all, flags & FORCE != 0)? {
@@ -130,14 +141,14 @@ pub unsafe extern "system" fn UpdateDriverForPlugAndPlayDevicesA(
 /// Without any device for it, it stays in the store for when there is one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DiInstallDriverW(
-    _window: u64,
+    window: u64,
     path: *const u16,
     flags: u32,
     restart: *mut Bool,
 ) -> Bool {
     const FORCE: u32 = 2;
     let add = || {
-        let package = drivers::add(&unsafe { whole_path(path)? })?;
+        let package = drivers::add(&unsafe { whole_path(path)? }, asked_by(window))?;
         let all = fitting(&package.name);
         let is_for_some = !all.is_empty();
         match install_in(all, flags & FORCE != 0)? {
@@ -198,13 +209,13 @@ pub unsafe extern "system" fn DiUninstallDriverA(
     unsafe { DiUninstallDriverW(window, pointer(&to_wide(path)), flags, restart) }
 }
 
-/// The best one of the store: a chosen one cannot be given, because they are not listed.
+/// `chosen`: one of the list of the device. Without one, it is the best of the store.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DiInstallDevice(
-    _window: u64,
+    window: u64,
     list: u64,
     info: *const Info,
-    chosen: u64,
+    chosen: *mut u8,
     flags: u32,
     restart: *mut Bool,
 ) -> Bool {
@@ -213,14 +224,17 @@ pub unsafe extern "system" fn DiInstallDevice(
         return FALSE;
     };
     unsafe { say_restart(restart) };
-    if chosen != 0 {
-        return fail(error::NOT_SUPPORTED);
-    }
     if flags & NO_DRIVER != 0 {
         return finished(install::uninstall(&node));
     }
     if node.place.is_none() {
         return fail(error::NOT_SUPPORTED);
+    }
+    if !chosen.is_null() {
+        // Whoever chooses one wants that one, even if it is worse.
+        let found = unsafe { choosing::given(list, info, chosen) };
+        let choice = found.and_then(|found| found.choice(&node, asked_by(window)));
+        return finished(choice.and_then(|choice| install::install(&node, &choice)));
     }
     finished(match drivers::best(&node) {
         Some(choice) if is_better(&node, &choice) => install::install(&node, &choice),
@@ -244,6 +258,41 @@ pub unsafe extern "system" fn DiUninstallDevice(
     finished(install::uninstall(&node))
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn DiRollbackDriver(
+    list: u64,
+    info: *const Info,
+    window: u64,
+    flags: u32,
+    restart: *mut Bool,
+) -> Bool {
+    const ASKS_NOTHING: u32 = 1;
+    const CANCELLED: u32 = 1223;
+    let Some(node) = (unsafe { member(list, info) }) else {
+        return FALSE;
+    };
+    unsafe { say_restart(restart) };
+    if !install::has_previous(&node) {
+        return fail(error::NO_MORE_ITEMS);
+    }
+    let (title, text) = match crate::ui_languages::is_spanish() {
+        true => (
+            "Revertir controlador",
+            "¿Seguro que quieres volver al controlador que había antes?\r\n\r\nPuede tener menos \
+             funciones y ser menos seguro que el de ahora.",
+        ),
+        false => (
+            "Roll Back Driver",
+            "Are you sure you would like to roll back to the previously installed \
+             driver?\r\n\r\nIt may have fewer features and be less secure than the current one.",
+        ),
+    };
+    if flags & ASKS_NOTHING == 0 && signature::ask(window, title, text) != Some(true) {
+        return fail(CANCELLED);
+    }
+    finished(install::roll_back(&node))
+}
+
 // --- The store ---
 
 /// `name`: where the path that it has been given goes, and `last`, its last part.
@@ -261,7 +310,7 @@ pub unsafe extern "system" fn SetupCopyOEMInfW(
     const ONLY_IF_KNOWN: u32 = 0x8;
     const FOLDER: &str = r"C:\Windows\INF\";
     let result = unsafe { whole_path(path) }.and_then(|path| match style & ONLY_IF_KNOWN {
-        0 => drivers::add(&path),
+        0 => drivers::add(&path, asked_by(0)),
         _ => known(&path),
     });
     let package = match result {

@@ -1,11 +1,13 @@
-//! The assistant that gives a driver to a device: the best one of those that the computer has, or
-//! that of a folder. Windows has its own one, `DiShowUpdateDevice`.
+//! The assistant that gives a driver to a device: the best one of those that the computer has, one
+//! chosen among them, or that of a folder. Windows has its own one, `DiShowUpdateDevice`.
 
 use super::model::{self, Device};
 use super::window::{Outcome, tell_restart, why};
 use super::words;
 use crate::form::*;
 use crate::native::*;
+use crate::properties::{LIST, LIST_ADD};
+use ordenes::drivers::{Available, Driver};
 use ordenes::{drivers, either};
 use std::cell::{Cell, RefCell};
 use std::fs;
@@ -17,6 +19,9 @@ const BROWSE: u16 = 101;
 const FOLDER: u16 = 102;
 const CHOOSE: u16 = 103;
 const DEEP: u16 = 104;
+const PICK: u16 = 105;
+const DRIVERS: u16 = 106;
+const SIGNED: u16 = 107;
 
 /// `BROWSEINFOW`.
 #[repr(C)]
@@ -106,6 +111,7 @@ fn install_from(
             }
             // What is not for this device does not matter, but why the one that is has failed does.
             Err(drivers::FOR_NONE) => {}
+            Err(drivers::CANCELLED) => return Err(drivers::CANCELLED),
             Err(code) if !has_one => result = Err(code),
             Err(_) => {}
         }
@@ -116,6 +122,7 @@ fn install_from(
 enum Way {
     Search,
     Browse,
+    Pick,
 }
 
 fn choose_way(owner: Window, name: &str) -> Option<Way> {
@@ -159,20 +166,36 @@ fn choose_way(owner: Window, name: &str) -> Option<Way> {
             ),
             [20, 107, 228, 10],
         ),
-        button(CANCEL, either!("Cancelar", "Cancel"), [194, 128, 54, 15]),
+        button(
+            PICK,
+            either!(
+                "Elegir en una &lista de controladores disponibles",
+                "&Let me pick from a list of available drivers"
+            ),
+            [12, 126, 236, 20],
+        ),
+        label(
+            either!(
+                "Los que se han añadido a este equipo y son para el dispositivo.",
+                "Those added to this computer that are for the device."
+            ),
+            [20, 149, 228, 10],
+        ),
+        button(CANCEL, either!("Cancelar", "Cancel"), [194, 170, 54, 15]),
     ];
     let chosen = Cell::new(None);
     let mut act = |_: Window, id: u16| {
         let way = match id {
             SEARCH => Way::Search,
             BROWSE => Way::Browse,
+            PICK => Way::Pick,
             _ => return None,
         };
         chosen.set(Some(way));
         Some(1)
     };
     let title = either!("Actualizar controladores", "Update Drivers");
-    open(owner, title, [260, 151], &items, &|_| {}, &mut act);
+    open(owner, title, [260, 193], &items, &|_| {}, &mut act);
     chosen.into_inner()
 }
 
@@ -228,11 +251,103 @@ fn ask_folder(owner: Window) -> Option<(PathBuf, bool)> {
     found.into_inner()
 }
 
+/// The one of the list that is chosen.
+fn ask_which(owner: Window, all: &[Driver]) -> Option<usize> {
+    const TELLS: u32 = 1;
+    const FREE_HEIGHT: u32 = 0x100;
+    const SIDEWAYS: u32 = 0x10_0000;
+    const CHOSEN: u32 = 0x188;
+    const CHOOSE: u32 = 0x186;
+    const SET_WIDTH: u32 = 0x194;
+    let style = ws::BORDER | ws::VSCROLL | ws::TAB_STOP | TELLS | FREE_HEIGHT | SIDEWAYS;
+    let items = [
+        label(
+            either!(
+                "&Controladores compatibles con el dispositivo:",
+                "&Drivers that are compatible with the device:"
+            ),
+            [12, 12, 276, 10],
+        ),
+        item(LIST, style, DRIVERS, "", [12, 24, 276, 74]),
+        item(STATIC, 0, SIGNED, "", [12, 104, 276, 18]),
+        accept(either!("Siguiente", "Next"), [174, 128, 54, 15]),
+        button_of_cancel([234, 128, 54, 15]),
+    ];
+    let chosen = |dialog: Window| dialog.item(DRIVERS).send(CHOSEN, 0, 0) as usize;
+    let tell = |dialog: Window| {
+        let Some(one) = all.get(chosen(dialog)) else {
+            return;
+        };
+        let text = match drivers::signer(&one.inf) {
+            Ok(name) => either!(
+                format!("Este controlador está firmado digitalmente por {name}."),
+                format!("This driver is digitally signed by {name}.")
+            ),
+            Err(code) => why(code),
+        };
+        dialog.item(SIGNED).set_text(&text);
+    };
+    let begin = |dialog: Window| {
+        let list = dialog.item(DRIVERS);
+        let mut widest = 0;
+        for one in all {
+            let line = format!(
+                "{} — {} — {} ({})",
+                one.description,
+                one.provider,
+                one.version,
+                words::date(one.date, false)
+            );
+            widest = widest.max(line.chars().count());
+            let line = ordenes::registry::wide(&line);
+            list.send(LIST_ADD, 0, line.as_ptr() as isize);
+        }
+        list.send(SET_WIDTH, widest * 7, 0);
+        list.send(CHOOSE, 0, 0);
+        tell(dialog);
+    };
+    let found = Cell::new(None);
+    let mut act = |dialog: Window, id: u16| {
+        match id {
+            DRIVERS => tell(dialog),
+            OK => {
+                found.set(Some(chosen(dialog)).filter(|&at| at < all.len()));
+                return found.get().map(|_| 1);
+            }
+            _ => {}
+        }
+        None
+    };
+    let title = either!("Actualizar controladores", "Update Drivers");
+    open(owner, title, [300, 151], &items, &begin, &mut act);
+    found.into_inner()
+}
+
+fn button_of_cancel(area: [i16; 4]) -> Item<'static> {
+    let text = either!("Cancelar", "Cancel");
+    item(BUTTON, ws::TAB_STOP, CANCEL, text, area)
+}
+
+/// `None` if it is canceled.
+fn pick(owner: Window, device: &Device) -> Option<Result<bool, u32>> {
+    let available = match Available::of(&device.id) {
+        Ok(available) if available.drivers.is_empty() => return Some(Err(drivers::NO_DRIVER)),
+        Ok(available) => available,
+        Err(code) => return Some(Err(code)),
+    };
+    let at = ask_which(owner, &available.drivers)?;
+    Some(available.install(owner.0, at))
+}
+
 pub fn ask(owner: Window, device: &Device) -> Outcome {
     let result = match choose_way(owner, &device.name) {
         Some(Way::Search) => drivers::update(owner.0, &device.id),
         Some(Way::Browse) => match ask_folder(owner) {
             Some((folder, is_deep)) => install_from(owner, device, &folder, is_deep),
+            None => return Outcome::Nothing,
+        },
+        Some(Way::Pick) => match pick(owner, device) {
+            Some(result) => result,
             None => return Outcome::Nothing,
         },
         None => return Outcome::Nothing,
@@ -265,6 +380,7 @@ pub fn ask(owner: Window, device: &Device) -> Outcome {
             tell_restart(owner, needs_restart);
             Outcome::Done
         }
+        Err(drivers::CANCELLED) => Outcome::Nothing,
         Err(drivers::ALREADY_BEST) => {
             say(either!(
                 "Los mejores controladores para el dispositivo ya están instalados.",

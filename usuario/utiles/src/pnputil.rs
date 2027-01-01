@@ -22,7 +22,16 @@ fn words(code: u32) -> String {
         drivers::BUSY => "The device is in use.".into(),
         0xE000_0100 => "The style of the INF is different than what was requested.".into(),
         0xE000_0219 => "The INF does not install a service for the device.".into(),
-        0xE000_022F => "The INF is not for this version of Windows.".into(),
+        0xE000_022D => "The INF is not for this version of Windows.".into(),
+        drivers::NOT_SIGNED => {
+            "The third-party INF does not contain digital signature information.".into()
+        }
+        drivers::CHANGED => {
+            "The hash for the file is not present in the specified catalog file.".into()
+        }
+        drivers::NOT_TRUSTED => {
+            "The publisher of an Authenticode(tm) signed catalog is not trusted.".into()
+        }
         code => crate::sc::words(code),
     }
 }
@@ -241,8 +250,11 @@ fn list_drivers() -> Result<u8> {
             inf.class()
         );
         say!("Class GUID:         {}", inf.class_id().to_lowercase());
-        // Nobody looks at the signature.
-        say!("Driver Version:     {date} {version}\r\n");
+        say!("Driver Version:     {date} {version}");
+        match drivers::signer(&name) {
+            Ok(signer) => say!("Signer Name:        {signer}\r\n"),
+            Err(_) => say!("Signer Name:        Not digitally signed\r\n"),
+        }
     }
     Ok(0)
 }

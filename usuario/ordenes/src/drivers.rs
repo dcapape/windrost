@@ -3,7 +3,7 @@
 
 use crate::devices::{Info, List, Sheet, Value, key, last_error};
 use crate::line::function;
-use crate::registry::wide;
+use crate::registry::{until_null, wide};
 use std::ffi::{CStr, c_void};
 use std::ptr::{null, null_mut};
 
@@ -19,6 +19,14 @@ pub const NOT_DISABLEABLE: u32 = 0xE000_0231;
 pub const IN_USE: u32 = 0xE000_023D;
 /// Something has the device open.
 pub const BUSY: u32 = 170;
+/// Whoever was asked has said no.
+pub const CANCELLED: u32 = 1223;
+/// `ERROR_NO_CATALOG_FOR_OEM_INF`: it is not signed.
+pub const NOT_SIGNED: u32 = 0xE000_022F;
+/// `ERROR_FILE_HASH_NOT_IN_CATALOG`: its files are not those that were signed.
+pub const CHANGED: u32 = 0xE000_024B;
+/// `ERROR_AUTHENTICODE_TRUST_NOT_ESTABLISHED`: whoever signs it is not trusted.
+pub const NOT_TRUSTED: u32 = 0xE000_0242;
 
 /// `SP_PROPCHANGE_PARAMS`.
 #[repr(C)]
@@ -36,6 +44,42 @@ pub enum State {
     Enabled = 1,
     Disabled = 2,
     Restarted = 3,
+}
+
+/// `SP_DRVINFO_DATA_W`: a driver that can be chosen.
+#[repr(C)]
+#[derive(Clone)]
+struct Offered {
+    size: u32,
+    kind: u32,
+    reserved: usize,
+    description: [u16; 256],
+    maker: [u16; 256],
+    provider: [u16; 256],
+    date: [u32; 2],
+    version: u64,
+}
+
+/// `SP_DRVINFO_DETAIL_DATA_W`, with the first of its IDs.
+#[repr(C)]
+struct Detail {
+    size: u32,
+    date: [u32; 2],
+    others: [u32; 2],
+    reserved: usize,
+    section: [u16; 256],
+    file: [u16; 260],
+    description: [u16; 256],
+    ids: [u16; 1],
+}
+
+/// `SP_INF_SIGNER_INFO_W`, without what only new versions have.
+#[repr(C)]
+struct Signer {
+    size: u32,
+    catalog: [u16; 260],
+    name: [u16; 260],
+    version: [u16; 260],
 }
 
 #[link(name = "setupapi", kind = "raw-dylib")]
@@ -57,6 +101,23 @@ unsafe extern "system" {
         needed: *mut u32,
         last: *mut *mut u16,
     ) -> i32;
+    fn SetupDiBuildDriverInfoList(list: usize, info: *const Info, kind: u32) -> i32;
+    fn SetupDiEnumDriverInfoW(
+        list: usize,
+        info: *const Info,
+        kind: u32,
+        at: u32,
+        target: *mut Offered,
+    ) -> i32;
+    fn SetupDiGetDriverInfoDetailW(
+        list: usize,
+        info: *const Info,
+        driver: *const Offered,
+        target: *mut Detail,
+        size: u32,
+        needed: *mut u32,
+    ) -> i32;
+    fn SetupVerifyInfFileW(name: *const u16, platform: usize, target: *mut Signer) -> i32;
     fn SetupUninstallOEMInfW(name: *const u16, flags: u32, reserved: usize) -> i32;
 }
 
@@ -138,17 +199,145 @@ fn of_device(name: &CStr, window: usize, id: &str) -> Result<bool, u32> {
     Ok(needs_restart != 0)
 }
 
-/// Gives it the best driver of the store.
-pub fn update(window: usize, id: &str) -> Result<bool, u32> {
-    type Function =
-        unsafe extern "system" fn(usize, usize, *const Info, usize, u32, *mut i32) -> i32;
+/// Gives it back the driver that it had before. It asks first.
+pub fn roll_back(window: usize, id: &str) -> Result<bool, u32> {
+    type Function = unsafe extern "system" fn(usize, *const Info, usize, u32, *mut i32) -> i32;
     // SAFETY: it has this shape.
-    let function: Function = unsafe { std::mem::transmute(newdev(c"DiInstallDevice")?) };
+    let function: Function = unsafe { std::mem::transmute(newdev(c"DiRollbackDriver")?) };
     let (list, info) = List::with(id)?;
     let mut needs_restart = 0;
     // SAFETY: the structure says its size.
-    done(unsafe { function(window, list.0, &info, 0, 0, &mut needs_restart) })?;
+    done(unsafe { function(list.0, &info, window, 0, &mut needs_restart) })?;
     Ok(needs_restart != 0)
+}
+
+/// Who signs a driver, by its `.inf`.
+pub fn signer(inf: &str) -> Result<String, u32> {
+    /// `ERROR_AUTHENTICODE_TRUSTED_PUBLISHER`: signed, but not by Microsoft.
+    const BY_ANOTHER: u32 = 0xE000_0241;
+    let mut found = Signer {
+        size: size_of::<Signer>() as u32,
+        catalog: [0; 260],
+        name: [0; 260],
+        version: [0; 260],
+    };
+    // SAFETY: the name ends in a null, and the structure says its size.
+    match done(unsafe { SetupVerifyInfFileW(wide(inf).as_ptr(), 0, &mut found) }) {
+        Ok(()) | Err(BY_ANOTHER) => Ok(until_null(&found.name)),
+        Err(code) => Err(code),
+    }
+}
+
+/// One of those that are good for a device.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Driver {
+    pub description: String,
+    pub maker: String,
+    pub provider: String,
+    /// As `FILETIME`.
+    pub date: u64,
+    pub version: String,
+    pub inf: String,
+}
+
+/// Those that the computer has for a device, the best one first.
+pub struct Available {
+    list: List,
+    info: Info,
+    offered: Vec<Offered>,
+    pub drivers: Vec<Driver>,
+}
+
+impl Available {
+    pub fn of(id: &str) -> Result<Self, u32> {
+        const COMPATIBLE: u32 = 2;
+        let (list, info) = List::with(id)?;
+        // SAFETY: the structure says its size.
+        done(unsafe { SetupDiBuildDriverInfoList(list.0, &info, COMPATIBLE) })?;
+        let mut offered = Vec::new();
+        for at in 0.. {
+            let mut one = Offered {
+                size: size_of::<Offered>() as u32,
+                kind: 0,
+                reserved: 0,
+                description: [0; 256],
+                maker: [0; 256],
+                provider: [0; 256],
+                date: [0; 2],
+                version: 0,
+            };
+            // SAFETY: as above.
+            match unsafe { SetupDiEnumDriverInfoW(list.0, &info, COMPATIBLE, at, &mut one) } {
+                0 => break,
+                _ => offered.push(one),
+            }
+        }
+        let tell = |one: &Offered| {
+            let [low, high] = one.date.map(u64::from);
+            let version = [48, 32, 16, 0].map(|bits| (one.version >> bits & 0xFFFF).to_string());
+            Driver {
+                description: until_null(&one.description),
+                maker: until_null(&one.maker),
+                provider: until_null(&one.provider),
+                date: high << 32 | low,
+                version: version.join("."),
+                inf: file(&list, &info, one),
+            }
+        };
+        let drivers = offered.iter().map(tell).collect();
+        Ok(Self {
+            list,
+            info,
+            offered,
+            drivers,
+        })
+    }
+
+    /// Gives it that one, even if it is worse than its own.
+    pub fn install(&self, window: usize, at: usize) -> Result<bool, u32> {
+        let chosen = self.offered.get(at).ok_or(NO_DRIVER)?;
+        install_device(window, &self.list, &self.info, chosen)
+    }
+}
+
+/// The `.inf` of one of them.
+fn file(list: &List, info: &Info, one: &Offered) -> String {
+    let mut detail = Detail {
+        size: size_of::<Detail>() as u32,
+        date: [0; 2],
+        others: [0; 2],
+        reserved: 0,
+        section: [0; 256],
+        file: [0; 260],
+        description: [0; 256],
+        ids: [0],
+    };
+    let (size, mut needed) = (detail.size, 0);
+    // SAFETY: the structures say their sizes. The IDs do not fit, but everything else is given.
+    unsafe { SetupDiGetDriverInfoDetailW(list.0, info, one, &mut detail, size, &mut needed) };
+    until_null(&detail.file)
+}
+
+fn install_device(
+    window: usize,
+    list: &List,
+    info: &Info,
+    chosen: *const Offered,
+) -> Result<bool, u32> {
+    type Function =
+        unsafe extern "system" fn(usize, usize, *const Info, *const Offered, u32, *mut i32) -> i32;
+    // SAFETY: it has this shape.
+    let function: Function = unsafe { std::mem::transmute(newdev(c"DiInstallDevice")?) };
+    let mut needs_restart = 0;
+    // SAFETY: the structures say their sizes.
+    done(unsafe { function(window, list.0, info, chosen, 0, &mut needs_restart) })?;
+    Ok(needs_restart != 0)
+}
+
+/// Gives it the best driver of the store.
+pub fn update(window: usize, id: &str) -> Result<bool, u32> {
+    let (list, info) = List::with(id)?;
+    install_device(window, &list, &info, null())
 }
 
 /// Gives it that driver, if it is for it and better than its own.
@@ -214,7 +403,7 @@ pub fn add(path: &str) -> Result<String, u32> {
             last,
         )
     })?;
-    let name = crate::registry::until_null(&name);
+    let name = until_null(&name);
     Ok(name.rsplit('\\').next().unwrap_or_default().to_owned())
 }
 

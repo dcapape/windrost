@@ -355,6 +355,54 @@ const OF_DRIVER: [&str; 6] = [
     "DeviceDesc",
 ];
 
+/// In the key of the class, to go back: the folder in the store of the driver that it had before, its
+/// section and its description.
+const PREVIOUS: [&str; 3] = ["PreviousDriver", "PreviousSection", "PreviousDesc"];
+const NO_PREVIOUS: u32 = error::NO_MORE_ITEMS;
+
+/// What `PREVIOUS` has to say once a device has another driver.
+fn previous(node: &Node, choice: &Choice) -> Option<[String; 3]> {
+    let installed = node.installed.as_ref()?;
+    let key = Key::open(MACHINE, &format!(r"{CLASS}\{}", installed.key)).ok()?;
+    let package = drivers::find(&installed.inf)?;
+    let description = key.text("DriverDesc");
+    let is_same = package.folder == choice.package.folder
+        && installed.section == choice.model.section
+        && description == choice.model.description;
+    if is_same {
+        // Putting it again does not change what there was before.
+        let before = PREVIOUS.map(|name| key.text(name));
+        return (!before[0].is_empty()).then_some(before);
+    }
+    let folder = package.folder.rsplit('\\').next()?;
+    Some([folder.into(), installed.section.clone(), description])
+}
+
+/// Gives back to the device the driver that it had before. Only once: there is not one before that.
+pub fn roll_back(node: &Node) -> Result {
+    let installed = node.installed.as_ref().ok_or(NO_PREVIOUS)?;
+    let key = Key::open(MACHINE, &format!(r"{CLASS}\{}", installed.key))?;
+    let [folder, section, description] = PREVIOUS.map(|name| key.text(name));
+    drop(key);
+    // It may have been taken out of the store.
+    let package = drivers::in_folder(&folder).ok_or(NO_PREVIOUS)?;
+    let choice = drivers::choose_model(package, node, &section, &description);
+    install(node, &choice.ok_or(NO_PREVIOUS)?)?;
+    let node = nodes::find(&node.id).and_then(nodes::get);
+    if let Some(installed) = node.as_ref().and_then(|node| node.installed.as_ref()) {
+        let key = Key::create(MACHINE, &format!(r"{CLASS}\{}", installed.key))?;
+        PREVIOUS.iter().for_each(|name| key.delete(name));
+    }
+    Ok(())
+}
+
+/// Whether there is one to go back to.
+pub fn has_previous(node: &Node) -> bool {
+    let key = node.installed.as_ref().map(|own| &own.key);
+    let key = key.and_then(|own| Key::open(MACHINE, &format!(r"{CLASS}\{own}")).ok());
+    key.is_some_and(|key| drivers::in_folder(&key.text(PREVIOUS[0])).is_some())
+}
+
 /// Leaves the device with that driver, started if it can.
 pub fn install(node: &Node, choice: &Choice) -> Result {
     if node.place.is_none() {
@@ -368,6 +416,7 @@ pub fn install(node: &Node, choice: &Choice) -> Result {
     let service = service.ok_or(NO_ASSOCIATED_SERVICE)?;
     let class = Guid::read(inf.class_id()).ok_or(error::INVALID_DATA)?;
     let class = id_text(&class);
+    let previous = previous(node, choice);
     if is_running(node) {
         stop(node)?;
     }
@@ -405,6 +454,12 @@ pub fn install(node: &Node, choice: &Choice) -> Result {
         ("MatchingDeviceId", &choice.matching),
     ] {
         key.set_text(name, text)?;
+    }
+    for (at, name) in PREVIOUS.into_iter().enumerate() {
+        match &previous {
+            Some(texts) => key.set_text(name, &texts[at])?,
+            None => key.delete(name),
+        }
     }
     apply(inf, &section, &path)?;
     let of_device = format!(r"{ENUM}\{}\Device Parameters", node.id);

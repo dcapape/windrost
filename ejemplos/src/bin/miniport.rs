@@ -4,6 +4,8 @@
 //! for windrost: it must never be among the ones that are compared with Windows.
 
 #[allow(dead_code, reason = "the tests of `edu` use the rest")]
+#[path = "../driver_question.rs"]
+mod driver_question;
 #[path = "../edu_device.rs"]
 mod edu_device;
 
@@ -135,6 +137,7 @@ fn change(what: &str, state: State, problem: u32) {
 }
 
 fn main() -> ExitCode {
+    driver_question::answer();
     let id = find().id;
     println!("{id}");
     check("without a driver", find().problem, NO_DRIVER);

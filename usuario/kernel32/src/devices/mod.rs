@@ -3,6 +3,7 @@
 //! of PCI that windrost does not drive (`install.rs`), from a store (`drivers.rs`). The devices that
 //! programs can open have an interface (`interfaces.rs`).
 
+mod choosing;
 mod drivers;
 mod install;
 mod interfaces;
@@ -14,6 +15,7 @@ mod properties;
 mod resources;
 mod saved;
 mod setup;
+mod signature;
 
 use crate::{Bool, TRUE, error, fail};
 use manager::{NO_SUCH_DEVICE_INTERFACE, NO_SUCH_DEVICE_NODE};
@@ -37,23 +39,15 @@ macro_rules! failing {
 }
 
 failing! {
-    NO_MORE_ITEMS => Bool {
-        SetupDiEnumDriverInfoW SetupDiEnumDriverInfoA
-    }
     NO_SUCH_DEVICE => Bool {
         SetupDiSetDevicePropertyW
-        SetupDiGetDeviceInstallParamsW SetupDiGetDeviceInstallParamsA
-        SetupDiSetDeviceInstallParamsW SetupDiSetDeviceInstallParamsA
         SetupDiGetClassInstallParamsW SetupDiSetDeviceRegistryPropertyW
         SetupDiSetDeviceRegistryPropertyA SetupDiSetSelectedDevice SetupDiGetSelectedDevice
-        SetupDiBuildDriverInfoList SetupDiDestroyDriverInfoList
     }
     NO_SUCH_INTERFACE => Bool {
         SetupDiDeleteDeviceInterfaceData SetupDiGetDeviceInterfaceAlias
     }
     NO_SELECTED_DRIVER => Bool {
-        SetupDiGetDriverInfoDetailW SetupDiGetDriverInfoDetailA SetupDiSetSelectedDriverW
-        SetupDiGetSelectedDriverW SetupDiGetDriverInstallParamsW
         SetupDiSetDriverInstallParamsW
     }
     // The parts of an `.inf` file one by one: they are only read whole.
@@ -65,7 +59,7 @@ failing! {
         SetupQueryInfVersionInformationW SetupFindFirstLineW SetupFindNextLine
         SetupFindNextMatchLineW SetupGetIntField SetupGetStringFieldW SetupGetSourceInfoW
         SetupIterateCabinetW SetupIterateCabinetA SetupCommitFileQueueW
-        SetupCommitFileQueueA SetupScanFileQueueW SetupQueueCopyW SetupVerifyInfFileW
+        SetupCommitFileQueueA SetupScanFileQueueW SetupQueueCopyW
         SetupDecompressOrCopyFileW InstallHinfSectionW InstallHinfSectionA
     }
 }

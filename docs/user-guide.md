@@ -768,8 +768,14 @@ network card, the sound card, the USB controllers and what is plugged into them,
 open has to be closed first.
 
 Most drivers are part of windrost: they are updated with it, and they cannot be uninstalled. A PCI device for which
-windrost has none can be given one of Windows, with **Actualizar controlador**: the best one of those already added, or
-that of a folder with its `.inf`. Then it can also be disabled and uninstalled. All of that needs an administrator.
+windrost has none can be given one of Windows, with **Actualizar controlador**: the best one of those already added, that
+of a folder with its `.inf`, or the one that you choose in a list of those that are good for it. Then it can also be
+disabled and uninstalled, and **Revertir controlador**, in its properties, goes back to the one that it had before. All
+of that needs an administrator.
+
+If a driver is not signed by someone who is trusted, or its files have been changed, windrost says so and asks before
+adding it. Say yes only if you trust whoever gave it to you: a driver can do anything to the computer. **Firmante
+digital**, in the properties, says who has signed the one that a device has.
 
 | Command | What it does |
 |---|---|
@@ -779,8 +785,8 @@ that of a folder with its `.inf`. Then it can also be disabled and uninstalled. 
 | `pnputil /enum-drivers` | The ones that have been added |
 | `sudo pnputil /delete-driver oem0.inf /uninstall` | Remove one, also from the devices that have it |
 
-Many drivers of manufacturers do not work yet: see [Compatibility](compatibility.md#system-limitations). windrost does not
-check who has signed them, and one that fails stops the computer. If that happens when it starts, the device is left
+Many drivers of manufacturers do not work yet: see [Compatibility](compatibility.md#system-limitations). One
+that fails stops the computer, even if it is signed. If that happens when it starts, the device is left
 stopped the next time.
 
 ## Shared folders of the network

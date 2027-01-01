@@ -34,6 +34,7 @@ const FILES: u16 = DRIVER + 20;
 const UPDATE: u16 = DRIVER + 21;
 const SWITCH: u16 = DRIVER + 22;
 const UNINSTALL: u16 = DRIVER + 23;
+const ROLL_BACK: u16 = DRIVER + 24;
 const PROPERTY: u16 = DETAILS + 20;
 const VALUE: u16 = DETAILS + 21;
 const EVENT: u16 = EVENTS + 20;
@@ -315,6 +316,14 @@ fn driver<'a>(device: &'a Device, about: &'a [(&'a str, String)]) -> Vec<Item<'a
                 "Update the driver for this device."
             ),
         ),
+        (
+            ROLL_BACK,
+            either!("&Revertir controlador", "&Roll Back Driver"),
+            either!(
+                "Si el dispositivo falla después de actualizar el controlador, vuelve al anterior.",
+                "If the device fails after updating the driver, roll back to the previous one."
+            ),
+        ),
         (SWITCH, switch.0, switch.1),
         (
             UNINSTALL,
@@ -580,6 +589,15 @@ pub fn open_for(
             either!("Versión del controlador:", "Driver Version:"),
             or_absent(sheet.text(&key::DRIVER_VERSION)),
         ),
+        (
+            either!("Firmante digital:", "Digital Signer:"),
+            match sheet.text(&key::DRIVER_FILE) {
+                inf if inf.is_empty() => absent(),
+                inf => ordenes::drivers::signer(&inf).unwrap_or_else(|_| {
+                    either!("No está firmado digitalmente", "Not digitally signed").into()
+                }),
+            },
+        ),
     ];
     let mut pages = vec![
         general(device, &about),
@@ -678,6 +696,7 @@ pub fn open_for(
         set_enabled(dialog.item(UPDATE), device.is_present);
         let can_switch = device.can_disable() || device.is_disabled();
         set_enabled(dialog.item(SWITCH), can_switch);
+        set_enabled(dialog.item(ROLL_BACK), model::has_previous(device));
         set_enabled(dialog.item(UNINSTALL), has_installed(device));
         let names = properties.iter().map(|one| one.0);
         put_choices(dialog.item(PROPERTY), names, 0);
@@ -741,6 +760,7 @@ pub fn open_for(
             PROPERTY => show_value(dialog),
             FILES => show_files(dialog, &sheet),
             UPDATE => return perform(Action::Update),
+            ROLL_BACK => return perform(Action::RollBack),
             UNINSTALL => return perform(Action::Uninstall),
             SWITCH if device.is_disabled() => return perform(Action::Enable),
             SWITCH => return perform(Action::Disable),

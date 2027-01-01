@@ -451,7 +451,7 @@ refusals! {
         SetupDiGetHwProfileFriendlyNameA SetupDiGetHwProfileFriendlyNameExA
         SetupDiGetHwProfileFriendlyNameExW SetupDiGetHwProfileFriendlyNameW
         SetupDiGetHwProfileList SetupDiGetHwProfileListExA SetupDiGetHwProfileListExW
-        SetupDiGetINFClassA SetupDiGetSelectedDriverA SetupDiInstallClassA
+        SetupDiGetINFClassA SetupDiInstallClassA
         SetupDiInstallClassExA SetupDiInstallClassExW SetupDiInstallClassW
         SetupDiInstallDevice SetupDiInstallDeviceInterfaces SetupDiInstallDriverFiles
         SetupDiLoadClassIcon SetupDiLoadDeviceIcon SetupDiRegisterCoDeviceInstallers
@@ -459,7 +459,7 @@ refusals! {
         SetupDiSelectOEMDrv SetupDiSetClassPropertyExW SetupDiSetClassPropertyW
         SetupDiSetClassRegistryPropertyA SetupDiSetClassRegistryPropertyW
         SetupDiSetDeviceInterfaceDefault SetupDiSetDeviceInterfacePropertyW
-        SetupDiSetDriverInstallParamsA SetupDiSetSelectedDriverA SetupDiUnremoveDevice
+        SetupDiSetDriverInstallParamsA SetupDiUnremoveDevice
         SetupEnumInfSectionsA SetupEnumInfSectionsW SetupFindFirstLineA
         SetupFindNextMatchLineA SetupFreeSourceListA SetupFreeSourceListW
         SetupGetBackupInformationA SetupGetBackupInformationW SetupGetBinaryField
@@ -468,7 +468,7 @@ refusals! {
         SetupGetInfDriverStoreLocationW SetupGetInfFileListA SetupGetInfInformationA
         SetupGetInfPublishedNameA SetupGetInfPublishedNameW SetupGetLineByIndexA
         SetupGetLineByIndexW SetupGetLineTextA SetupGetLineTextW SetupGetMultiSzFieldA
-        SetupGetMultiSzFieldW SetupGetNonInteractiveMode SetupGetSourceFileLocationA
+        SetupGetMultiSzFieldW SetupGetSourceFileLocationA
         SetupGetSourceFileLocationW SetupGetSourceFileSizeA SetupGetSourceFileSizeW
         SetupGetSourceInfoA SetupGetStringFieldA SetupGetTargetPathA SetupGetTargetPathW
         SetupInstallFileA SetupInstallFileExA SetupInstallFileExW SetupInstallFileW
@@ -494,10 +494,10 @@ refusals! {
         SetupRemoveSectionFromDiskSpaceListW SetupScanFileQueueA SetupSetDirectoryIdA
         SetupSetDirectoryIdExA SetupSetDirectoryIdExW SetupSetDirectoryIdW
         SetupSetFileQueueAlternatePlatformA SetupSetFileQueueAlternatePlatformW
-        SetupSetFileQueueFlags SetupSetNonInteractiveMode SetupSetPlatformPathOverrideA
+        SetupSetFileQueueFlags SetupSetPlatformPathOverrideA
         SetupSetPlatformPathOverrideW SetupSetSourceListA SetupSetSourceListW
         SetupTerminateFileLog SetupUninstallNewlyCopiedInfs
-        SetupVerifyInfFileA SetupGetThreadLogToken SetupDiDrawMiniIcon SetupGetFieldCount
+        SetupGetThreadLogToken SetupDiDrawMiniIcon SetupGetFieldCount
         SetupDiGetWizardPage SetupCreateDiskSpaceListA SetupCreateDiskSpaceListW
         SetupDuplicateDiskSpaceListA SetupDuplicateDiskSpaceListW
     }

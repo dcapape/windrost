@@ -303,6 +303,17 @@ impl Inf {
         compatible: &[String],
         system: System,
     ) -> Option<(u32, Model, String)> {
+        let fitting = self.fitting(hardware, compatible, system);
+        fitting.into_iter().min_by_key(|one| one.0)
+    }
+
+    /// All those that are good for a device, with how good they are and the ID that they have in common.
+    pub fn fitting(
+        &self,
+        hardware: &[String],
+        compatible: &[String],
+        system: System,
+    ) -> Vec<(u32, Model, String)> {
         let rank = |model: &Model| {
             let of = |list: &[String], start: u32| {
                 let found = list.iter().enumerate().flat_map(|(at, id)| {
@@ -326,7 +337,7 @@ impl Inf {
             let (rank, id) = rank(&model)?;
             Some((rank, model, id))
         });
-        fitting.min_by_key(|one| one.0)
+        fitting.collect()
     }
 
     /// What the `CopyFiles` of a section ask for.

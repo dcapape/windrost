@@ -2,6 +2,8 @@
 //! loads code in the kernel, so it is only for windrost: it must never be among the ones that are
 //! compared with Windows.
 
+#[path = "../driver_question.rs"]
+mod driver_question;
 #[path = "../edu_device.rs"]
 mod edu_device;
 
@@ -109,6 +111,7 @@ fn several_messages() {
 }
 
 fn main() -> ExitCode {
+    driver_question::answer();
     const INVALID_PARAMETER: u32 = 87;
     const INVALID_FUNCTION: u32 = 1;
     let id = find().id;

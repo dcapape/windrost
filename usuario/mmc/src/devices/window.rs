@@ -673,6 +673,7 @@ pub enum Action {
     Update,
     Disable,
     Enable,
+    RollBack,
     Uninstall,
 }
 
@@ -709,9 +710,21 @@ pub fn why(code: u32) -> String {
             "El archivo .inf no es el de un controlador.",
             "The .inf file is not that of a driver."
         ),
-        0xE000_022F => either!(
+        0xE000_022D => either!(
             "El controlador no es para esta versión de Windows.",
             "The driver is not for this version of Windows."
+        ),
+        drivers::NOT_SIGNED => either!(
+            "El controlador no está firmado.",
+            "The driver is not digitally signed."
+        ),
+        drivers::CHANGED => either!(
+            "Los archivos del controlador no son los que se firmaron.",
+            "The files of the driver are not the ones that were signed."
+        ),
+        drivers::NOT_TRUSTED => either!(
+            "El controlador está firmado por alguien en quien este equipo no confía.",
+            "The driver is signed by someone that this computer does not trust."
         ),
         0xE000_0219 => either!(
             "El archivo .inf no dice qué servicio hay que instalar.",
@@ -755,8 +768,8 @@ pub fn perform(window: Window, device: &Device, action: Action, is_elevated: boo
                  really want to disable it?"
             )
         )),
-        // These two have their own windows.
-        Action::Uninstall | Action::Update | Action::Enable => None,
+        // These have their own windows.
+        Action::Uninstall | Action::Update | Action::RollBack | Action::Enable => None,
     };
     if question.is_some_and(|question| !window.ask(&question)) {
         return Outcome::Nothing;
@@ -767,15 +780,23 @@ pub fn perform(window: Window, device: &Device, action: Action, is_elevated: boo
         Action::Disable => drivers::change(&device.id, State::Disabled).map(|()| false),
         Action::Enable => drivers::change(&device.id, State::Enabled).map(|()| false),
         Action::Uninstall => return uninstall::ask(window, device),
+        Action::RollBack => match drivers::roll_back(window.0, &device.id) {
+            Err(drivers::ALREADY_BEST) => {
+                window.inform(either!(
+                    "No hay ningún controlador anterior al que volver.",
+                    "There is no previous driver to roll back to."
+                ));
+                return Outcome::Nothing;
+            }
+            result => result,
+        },
     };
-    /// The assistant has been closed.
-    const CANCELLED: u32 = 1223;
     match result {
         Ok(needs_restart) => {
             tell_restart(window, needs_restart);
             Outcome::Done
         }
-        Err(CANCELLED | 0) => Outcome::Nothing,
+        Err(drivers::CANCELLED | 0) => Outcome::Nothing,
         Err(code) => {
             window.error(&format!("{name}\r\n\r\n{}", why(code)));
             Outcome::Nothing

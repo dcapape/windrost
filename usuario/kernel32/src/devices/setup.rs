@@ -1,5 +1,6 @@
 //! The part of `setupapi` that lists the devices and says what each one is.
 
+use super::choosing::Drivers;
 use super::install;
 use super::names::{self, Class, Guid};
 use super::nodes::{self, Node};
@@ -7,6 +8,7 @@ use super::properties::{self, Key, Value};
 use super::{NO_SUCH_CLASS, NO_SUCH_DEVICE};
 use crate::text::{pointer, to_wide, wide};
 use crate::{Bool, TRUE, error, fail};
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -31,6 +33,8 @@ pub struct List {
     /// What `SetupDiSetClassInstallParams` has left for a device: the function that it is for, and
     /// what it has to become.
     change: Option<(u32, [u32; 2])>,
+    /// Those that can be chosen for each device.
+    pub drivers: BTreeMap<u32, Drivers>,
     /// It is of what can be opened.
     pub has_interfaces: bool,
 }
@@ -47,6 +51,7 @@ fn keep(class: Guid, members: Vec<u32>) -> u64 {
         class,
         members,
         change: None,
+        drivers: BTreeMap::new(),
         has_interfaces: false,
     });
     handle

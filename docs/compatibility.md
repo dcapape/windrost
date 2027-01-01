@@ -343,8 +343,9 @@ behind them, and say so with the error that Windows gives in that case:
 - `WinVerifyTrust` trusts a program if its signature is intact and leads to one of the authorities that
   Microsoft accepts for signing software, whose list comes from the .NET SDK, or to one added to `ROOT`. An expired certificate
   is accepted if a trusted authority vouches that it was signed before. Not trusted: signatures or dates
-  with SHA-1 or MD5, and RSA-PSS. Signatures in a separate catalog, which is how most of the files of
-  Windows are signed, are not looked at. It does not know which authorities Microsoft has stopped
+  with SHA-1 or MD5, and RSA-PSS. A file that is signed in a separate catalog, as drivers are, is checked if the
+  program says which catalog it is. There is no list of catalogs in which to look for it, which is how most of the files
+  of Windows are signed. It does not know which authorities Microsoft has stopped
   accepting only from a certain date.
 - It is the program that asks who decides what to do with the answer: windrost opens unsigned programs
   without warning.
@@ -804,11 +805,21 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   - Of an `.inf`, the sections that are followed are `Models`, `CopyFiles`, `AddReg`, `DelReg`, `ClassInstall32`, `.HW` and
     `.Services`. `Include` and `Needs`, which take pieces of the files of Windows, co-installers, filters, `.Interfaces`
     and extension drivers are ignored.
-  - **The signature is not checked**, and nobody says so when installing.
+  - Before adding one to the store, its signature is checked: the catalog (`.cat`) that the `.inf` names has to have
+    the hash (SHA-256) of each of its files, and be signed by someone who is trusted for programs. If it is not, a
+    box says so and asks whether to install it anyway, as Windows 7 did, also with `pnputil`. Programs that ask for
+    nothing to be asked (`SetupSetNonInteractiveMode`) get the error.
+  - **A driver that is not signed can be installed**, which 64-bit Windows does not allow. One that is signed by any company
+    that is trusted installs without asking, not only those of Microsoft, and it is only checked when it is added, not each
+    time that it starts. Revoked certificates are only known if they already were.
+  - `DiRollbackDriver` goes back to the driver that the device had before, once. There is none if it has been removed
+    from the store.
   - Drivers of USB devices, of printers, and those without a device (`root\...`) are added to the store but not
     installed.
-  - Programs cannot read an `.inf` in pieces (`SetupOpenInfFile`) or list the drivers to choose one
-    (`SetupDiBuildDriverInfoList`), and there is no going back to the previous one (`DiRollbackDriver`).
+  - `SetupDiBuildDriverInfoList` lists the drivers that are good for a device, from the store or from one `.inf`. It does not
+    list all those of a class (`SPDIT_CLASSDRIVER`) nor those of a folder, so a device cannot be given a driver that does
+    not know it.
+  - Programs cannot read an `.inf` in pieces (`SetupOpenInfFile`).
 - `services.exe` notes the devices down in the registry (`HKLM\SYSTEM\CurrentControlSet\Enum`). Those that are
   unplugged are not listed. Nobody is told with `WM_DEVICECHANGE` that something has been plugged in.
 - What happens to them is in the log `Microsoft-Windows-Kernel-PnP/Configuration`: when one is configured for
