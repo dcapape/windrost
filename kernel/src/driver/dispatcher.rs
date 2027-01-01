@@ -934,6 +934,10 @@ pub fn attend() {
             }
             expire();
             loop {
+                // One that goes back to the queue each time does not stop the timers.
+                if NEXT.load(SeqCst) <= scheduler::ticks() {
+                    expire();
+                }
                 let found = {
                     let mut deferred = DEFERRED.lock();
                     let found = deferred.0.pop_front();

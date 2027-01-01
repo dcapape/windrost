@@ -1023,9 +1023,12 @@ unsafe extern "win64" fn control(device: *mut Device, irp: *mut Irp) -> i32 {
             Irp::finish(irp, SUCCESS, 4)
         }
         order::HANG => {
+            // As in `start`: the DPC may be reading the ring, and it would leave it halfway.
+            let irql = KeAcquireSpinLockRaiseToDpc(&raw mut (*card).ring_lock);
             (*card).out16(register::MASK, 0);
             (*card).out8(register::COMMAND, command::RESET);
             (*card).is_hung.store(true, SeqCst);
+            KeReleaseSpinLock(&raw mut (*card).ring_lock, irql);
             Irp::finish(irp, SUCCESS, 0)
         }
         _ => Irp::finish(irp, INVALID_DEVICE_REQUEST, 0),

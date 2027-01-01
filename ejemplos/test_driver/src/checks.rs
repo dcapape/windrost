@@ -235,6 +235,20 @@ unsafe extern "win64" fn repeated(_: *mut Dpc, _: u64, _: u64, _: u64) {
     RUNS.fetch_add(1, SeqCst);
 }
 
+/// It goes back to the queue until a timer stops it, or five seconds later.
+unsafe extern "win64" fn insistent(dpc: *mut Dpc, until: u64, _: u64, _: u64) {
+    unsafe {
+        if RUNS.load(SeqCst) != 0 {
+            return;
+        }
+        if KeQueryInterruptTime() < until {
+            KeInsertQueueDpc(dpc, 0, 0);
+        } else {
+            RUNS.store(99, SeqCst);
+        }
+    }
+}
+
 unsafe extern "win64" fn worked(context: *mut c_void) {
     unsafe {
         IRQL.store(KeGetCurrentIrql().into(), SeqCst);
@@ -279,6 +293,20 @@ unsafe fn later(report: &mut Report) {
         report.check(c"repeated", (4..=12).contains(&runs).into(), 1);
         KeDelayExecutionThread(KERNEL_MODE, 0, &interval);
         report.check(c"cancelled", RUNS.load(SeqCst).into(), runs.into());
+
+        // One that never leaves the queue does not stop the timers.
+        let mut stubborn = Dpc([0; 8]);
+        let until = KeQueryInterruptTime() + 50_000_000;
+        KeInitializeDpc(&mut stubborn, insistent, until as *mut c_void);
+        RUNS.store(0, SeqCst);
+        KeSetTimer(&mut timer, 50 * MS, &mut dpc);
+        KeInsertQueueDpc(&mut stubborn, 0, 0);
+        while RUNS.load(SeqCst) == 0 {
+            KeDelayExecutionThread(KERNEL_MODE, 0, &(10 * MS));
+        }
+        KeCancelTimer(&mut timer);
+        KeFlushQueuedDpcs();
+        report.check(c"timer among dpcs", RUNS.load(SeqCst).into(), 1);
 
         let mut item = WorkItem {
             link: ListEntry::NEW,
