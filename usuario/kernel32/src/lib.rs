@@ -51,6 +51,7 @@ mod leftover;
 mod link;
 mod local_atoms;
 mod locale;
+mod locale_numbers;
 mod lz;
 mod machine;
 mod mailslot;

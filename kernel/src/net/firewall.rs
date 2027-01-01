@@ -359,6 +359,9 @@ impl Stack {
         if entry.asked.expects(peer) {
             return true;
         }
+        if !entry.may_be_called(peer.ip()) {
+            return false;
+        }
         let program = entry.program.clone();
         self.filter(&Traffic {
             is_outbound: false,

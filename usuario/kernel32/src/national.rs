@@ -536,7 +536,7 @@ pub extern "system" fn GetThreadLocale() -> u32 {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn GetSystemDefaultLCID() -> u32 {
-    Language::SYSTEM.number()
+    crate::locale_numbers::system_language().number()
 }
 
 #[unsafe(no_mangle)]

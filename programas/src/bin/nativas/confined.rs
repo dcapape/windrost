@@ -188,10 +188,20 @@ fn limits() {
         const WSAEACCES: i32 = 10013;
         // In this computer it is not told that it does not arrive.
         check!(send([127, 0, 0, 1], 9), 0);
-        // The local network, for which it has no capability. The machine with Windows has no network.
-        let is_windrost = traces::kernel::is_windrost();
-        check!(send([10, 0, 2, 2], 9) == WSAEACCES || !is_windrost, true);
+        // Nor in the local network, for which it has no capability. Connections do fail there, but
+        // Windows makes no difference if the network is a public one, and it may have none.
+        check!(send([10, 0, 2, 2], 9) != WSAEACCES, true);
         check!(send([10, 0, 2, 3], 53) != WSAEACCES, true);
+        if traces::kernel::is_windrost() {
+            let mut to = here(9);
+            to[4..8].copy_from_slice(&[10, 0, 2, 2]);
+            let one = self::socket(2, 1, 6);
+            check!(
+                (connect(one, to.as_ptr(), 16), WSAGetLastError()),
+                (-1, WSAEACCES)
+            );
+            closesocket(one);
+        }
         check!(send([192, 0, 2, 1], 9) != WSAEACCES, true);
     }
 }

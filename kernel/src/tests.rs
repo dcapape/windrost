@@ -73,7 +73,7 @@ pub fn run(command: &str) {
 pub type Test = (&'static str, fn());
 
 // Independent groups: each one is tested in a different machine, at the same time.
-const KERNEL: [Test; 21] = [
+const KERNEL: [Test; 22] = [
     ("excepciones", exceptions),
     ("marcos", physical_frames),
     ("paginación", page_tables),
@@ -95,6 +95,7 @@ const KERNEL: [Test; 21] = [
     ("adaptadores USB", crate::usb::tests::adapters),
     ("quitar la tarjeta wifi", crate::wifi::tests::unplugging),
     ("firewall", crate::net::tests::firewall),
+    ("red confinada", crate::net::tests::confined),
 ];
 const USER: [Test; 7] = [
     ("modo usuario", user_mode),

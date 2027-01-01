@@ -127,8 +127,9 @@ Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumeratePrope
   the program in front and the lists of memory it asks for the privilege, and then says that it is not
   supported.
 - **`NtSystemDebugControl`** always says that the machine did not start with a debugger.
-- **`NtSetDefaultLocale`** changes the formats of the user. Those of the system are the ones of the
-  installation. Windows also accepts numbers of no language; here they give `STATUS_INVALID_PARAMETER`.
+- **`NtSetDefaultLocale`** only notes the number, as in Windows: any is accepted, that of the user does not
+  change the formats, and that of the system counts for the programs opened later.
+  `NtSetDefaultUILanguage` ignores the languages that do not exist.
 - **`NtWorkerFactoryWorkerReady`** never finds the object that it needs: `ntdll` makes the threads of the
   pool, and there is no function to create one.
 - **`DbgPrint`** and the like only write when the program is being debugged.
@@ -177,12 +178,18 @@ integrity already does:
   folders of the system have one to read and run. They reach no other drive and no shared folder.
 - Objects with a name are their own, and so are pipes, which have to start with `LOCAL\`. They cannot
   open other processes nor use mailslots.
-- Network: `internetClient`, `internetClientServer` and `privateNetworkClientServer` decide where they can
-  connect. Any of the first two also lets them ask for names in the local network. In this computer they
-  only reach those of their own package: as in Windows, what they send to others is lost without an error,
-  and connections get no answer.
+- Network: `internetClient` and `internetClientServer` let them talk to the Internet, and
+  `privateNetworkClientServer` to the local network. They can always listen, but only the last two let others
+  call them: one from the Internet, and the other from the local network. As in Windows, a connection that is
+  not allowed fails with `WSAEACCES`, and a datagram is lost without an error. In this computer they only
+  reach those of their own package, and are only reached by them: what others send is lost, and connections
+  get no answer.
 
-What is different from Windows: the registry can still be read whole, because each program reads its files,
+In the network there are two differences. Windows takes everything for Internet when the network is a public
+one, and here it is always a private one. And with the first two capabilities they can ask for names in the
+local network, because here it is not a service that does it.
+
+Besides, the registry can still be read whole, because each program reads its files,
 and cannot be written, so there is no place in it for each package (`GetAppContainerRegistryLocation`).
 Windows and the clipboard are only protected by the integrity level.
 

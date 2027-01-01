@@ -7,6 +7,8 @@ use super::*;
 unsafe extern "system" {
     fn OpenEventW(access: u32, inherits: i32, name: *const u16) -> u64;
     fn GetLastError() -> u32;
+    fn GetUserDefaultLCID() -> u32;
+    fn GetSystemDefaultLCID() -> u32;
     fn CreateBoundaryDescriptorW(name: *const u16, flags: u32) -> u64;
     fn AddSIDToBoundaryDescriptor(descriptor: *mut u64, sid: *const u8) -> i32;
     fn DeleteBoundaryDescriptor(descriptor: u64);
@@ -353,21 +355,37 @@ pub fn of_administrators() {
         check!(GetSystemTimeAdjustment(&mut now, &mut tick, &mut off), 1);
         check!((now, off), (156_250, 1));
     }
-    // The languages, as they already are.
-    let (mut locale, mut language) = (0_u32, 0_u16);
-    check!(number!(NtQueryDefaultLocale, 0, at(&mut locale)), 0);
-    check!(number!(NtSetDefaultLocale, 0, locale), 0);
+    // The numbers of the languages are only noted, whatever they are, and no privilege is needed.
     privilege(SYSTEM_TIME, false);
-    check!(number!(NtSetDefaultLocale, 0, locale), 0);
-    check!(number!(NtSetDefaultLocale, 0, 0), 0);
-    check!(number!(NtQueryDefaultLocale, 1, at(&mut locale)), 0);
-    check!(number!(NtSetDefaultLocale, 1, locale), 0);
-    if is_windrost {
-        check!(number!(NtSetDefaultLocale, 1, 0x7777_7777), 0xC000_000D);
+    let (mut locale, mut language) = (0_u32, 0_u16);
+    let mut noted = |of_user: u32| {
+        check!(number!(NtQueryDefaultLocale, of_user, at(&mut locale)), 0);
+        locale
+    };
+    // SAFETY: they take nothing.
+    let used = || unsafe { (GetUserDefaultLCID(), GetSystemDefaultLCID()) };
+    let before = used();
+    for of_user in [1, 0] {
+        let first = noted(of_user);
+        let other = noted(1 - of_user);
+        for number in [0x407, 0x1234, 0x7777_7777, u32::MAX] {
+            check!(number!(NtSetDefaultLocale, of_user, number), 0);
+            check!((noted(of_user), noted(1 - of_user)), (number, other));
+            // The formats of this program do not change.
+            check!(used(), before);
+        }
+        // Again that of the registry, where only half of that of the system fits.
+        check!(number!(NtSetDefaultLocale, of_user, 0), 0);
+        let kept = if of_user == 1 { u32::MAX } else { 0xFFFF };
+        check!(noted(of_user), kept);
+        check!(number!(NtSetDefaultLocale, of_user, first), 0);
+        check!(noted(of_user), first);
     }
     check!(number!(NtQueryDefaultUILanguage, at(&mut language)), 0);
     check!(number!(NtSetDefaultUILanguage, language), 0);
     check!(number!(NtSetDefaultUILanguage, 0), 0x8000_001A);
+    check!(number!(NtSetDefaultUILanguage, 0x7777), 0);
+    check!(number!(NtSetDefaultUILanguage, language), 0);
     check!(number!(NtSetSystemInformation, 9999, 0, 0), 0xC000_0003);
 
     // The security log is only for whoever has that privilege.

@@ -239,7 +239,7 @@ pub extern "system" fn GetUserDefaultLCID() -> u32 {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn GetSystemDefaultLangID() -> u16 {
-    0x0C0A
+    crate::locale_numbers::system_language().number() as u16
 }
 
 /// `MEMORYSTATUSEX`. There is no page file: where Windows counts it goes what can be requested,

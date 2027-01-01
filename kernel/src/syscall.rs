@@ -3499,17 +3499,21 @@ impl Call<'_> {
     fn bind_socket(&self) -> Result<Status> {
         let local = self.endpoint(self.arg(1)?)?;
         let local = local.ok_or(Status::INVALID_PARAMETER)?;
-        if local.port() != 0 && !local.ip().to_canonical().is_loopback() {
+        let socket = self.socket()?;
+        if local.port() != 0 && !socket.is_confined() {
             security::may_listen()?;
         }
-        self.socket()?.bind(local)?;
+        socket.bind(local)?;
         Ok(Status::SUCCESS)
     }
 
     // (socket, how many connections can wait)
     fn listen_socket(&self) -> Result<Status> {
-        security::may_listen()?;
-        self.socket()?.listen(self.arg(1)? as u32 as usize)?;
+        let socket = self.socket()?;
+        if !socket.is_confined() {
+            security::may_listen()?;
+        }
+        socket.listen(self.arg(1)? as u32 as usize)?;
         Ok(Status::SUCCESS)
     }
 
@@ -3549,7 +3553,9 @@ impl Call<'_> {
             parts.push((address, size as u32 as usize));
         }
         let to = self.endpoint(request.to)?;
-        to.map_or(Ok(()), security::may_reach)?;
+        if let Some(to) = to.filter(|_| !socket.is_confined()) {
+            security::may_reach(to)?;
+        }
         let accepting = match request.socket {
             0 => None,
             handle => match self.process.handles.lock().get(handle)? {
@@ -3566,9 +3572,12 @@ impl Call<'_> {
     fn connect_socket(&self) -> Result<Status> {
         let to = self.endpoint(self.arg(1)?)?;
         let to = to.ok_or(Status::INVALID_PARAMETER)?;
-        security::may_reach(to)?;
+        let socket = self.socket()?;
+        if !socket.is_confined() {
+            security::may_reach(to)?;
+        }
         let until = self.deadline(self.arg(2)?)?;
-        self.socket()?.connect(self.thread, to, until)?;
+        socket.connect(self.thread, to, until)?;
         Ok(Status::SUCCESS)
     }
 
@@ -3578,7 +3587,9 @@ impl Call<'_> {
         let mut data = alloc::vec![0; CHUNK.min(self.arg(2)? as u32 as usize)];
         self.process.space.lock().read(self.arg(1)?, &mut data)?;
         let to = self.endpoint(self.arg(3)?)?;
-        to.map_or(Ok(()), security::may_reach)?;
+        if let Some(to) = to.filter(|_| !socket.is_confined()) {
+            security::may_reach(to)?;
+        }
         let until = self.deadline(self.arg(5)?)?;
         let count = socket.send(self.thread, &data, to, until)?;
         self.write(self.arg(4)?, count as u32)?;

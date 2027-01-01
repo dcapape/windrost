@@ -164,6 +164,12 @@ impl Entry {
         own.map(|one| one.what().package()) != other.map(|one| one.what().package())
     }
 
+    /// Whether what it is confined to lets another computer call it.
+    pub fn may_be_called(&self, from: IpAddr) -> bool {
+        let container = self.container.as_ref();
+        container.is_none_or(|container| container.may_be_called(from))
+    }
+
     /// Can it talk to that address?
     fn admits(&self, address: IpAddr) -> bool {
         match self.family {
@@ -893,6 +899,9 @@ impl Stack {
                     return;
                 }
                 if is_foreign {
+                    if !self.sockets[&listener].may_be_called(peer.ip()) {
+                        return;
+                    }
                     let program = self.entry(listener).0.program.clone();
                     let traffic = Traffic {
                         is_outbound: false,
@@ -1037,6 +1046,16 @@ pub struct Received {
 
 /// What is done with the sockets, without waiting: nothing if it is not possible yet.
 impl Stack {
+    /// Whether what it is confined to lets it. Inside this computer, it is when it arrives that it is
+    /// looked at who it is for.
+    fn may_reach(&self, id: u64, to: SocketAddr) -> bool {
+        let container = self
+            .sockets
+            .get(&id)
+            .and_then(|entry| entry.container.as_ref());
+        self.link.is_here(to.ip()) || container.is_none_or(|container| container.may_reach(to))
+    }
+
     fn connect(&mut self, id: u64, to: SocketAddr) -> Result<Option<()>> {
         let is_broadcast = matches!(to.ip(), IpAddr::V4(ip) if ip.is_broadcast());
         let is_nobody = to.ip().is_unspecified();
@@ -1054,6 +1073,9 @@ impl Stack {
         }
         if !self.entry(id).0.admits(to.ip()) {
             return Err(Status::NETWORK_UNREACHABLE);
+        }
+        if matches!(self.entry(id).0.kind, Kind::Idle) && !self.may_reach(id, to) {
+            return Err(Status::ACCESS_DENIED);
         }
         let is_reachable = self.link.reaches(to.ip())?;
         self.assign_port(id)?;
@@ -1110,6 +1132,13 @@ impl Stack {
                 return Err(Status::INVALID_BUFFER_SIZE);
             }
             let port = self.assign_port(id)?;
+            if !self.may_reach(id, to) {
+                // As in Windows, a confined program does not get to know that it is lost.
+                return match class {
+                    Class::Datagrams => Ok(Some(data.len())),
+                    _ => Err(Status::ACCESS_DENIED),
+                };
+            }
             self.check_outbound(id, to)?;
             if class == Class::Datagrams {
                 self.note_asked(id, to);
@@ -1557,6 +1586,13 @@ impl Socket {
             id,
             link: port::Link::new(),
         }
+    }
+
+    /// Whether whoever opened it was confined.
+    pub fn is_confined(&self) -> bool {
+        let mut stack = STACK.lock();
+        let stack = stack.as_mut();
+        stack.is_some_and(|stack| stack.entry(self.id).0.container.is_some())
     }
 
     /// Chooses its own address and port; with zero, any port.
