@@ -180,6 +180,8 @@ struct Card {
     place: u64,
     /// For what follows.
     lock: u64,
+    /// That of the ring of what is received.
+    ring_lock: u64,
     /// The next byte of the ring.
     read: usize,
     waiting: Vec<(*mut List, *mut Buffer)>,
@@ -234,9 +236,6 @@ impl Card {
             }
             NdisMSleep(10);
         }
-        self.read = 0;
-        self.next_free = 0;
-        self.next_done = 0;
     }
 
     unsafe fn start(&mut self) {
@@ -250,7 +249,12 @@ impl Card {
         self.out32(register::MULTICAST, u32::MAX);
         self.out32(register::MULTICAST + 4, u32::MAX);
         let filter = COUNTS[Count::Filter as usize].load(SeqCst);
+        // This takes the card back to the start of the ring, and the DPC may be reading it.
+        let irql = KeAcquireSpinLockRaiseToDpc(&raw mut self.ring_lock);
         self.out32(register::RECEIVE_SETTINGS, RECEIVE | accepted(filter));
+        self.read = 0;
+        self.out16(register::READ, 0u16.wrapping_sub(16));
+        KeReleaseSpinLock(&raw mut self.ring_lock, irql);
         self.out16(register::INTERRUPTS, u16::MAX);
         self.out16(register::MASK, WANTED);
     }
@@ -322,6 +326,13 @@ impl Card {
 
     /// The next one of the ring, in a list. Only the DPC calls it.
     unsafe fn receive(&mut self) -> Option<*mut List> {
+        let irql = KeAcquireSpinLockRaiseToDpc(&raw mut self.ring_lock);
+        let found = self.take_received();
+        KeReleaseSpinLock(&raw mut self.ring_lock, irql);
+        found
+    }
+
+    unsafe fn take_received(&mut self) -> Option<*mut List> {
         const OK: u16 = 1;
         const HEADER: usize = 4;
         const SUM: usize = 4;
@@ -608,6 +619,7 @@ unsafe extern "win64" fn initialize(
         shared: null_mut(),
         place: 0,
         lock: 0,
+        ring_lock: 0,
         read: 0,
         waiting: Vec::new(),
         slots: [None; SLOTS],
@@ -930,6 +942,7 @@ unsafe extern "win64" fn restore(card: Context, has_forgotten: *mut u8) -> i32 {
         card.reset();
         let irql = card.lock();
         let slots = core::mem::replace(&mut card.slots, [None; SLOTS]);
+        (card.next_free, card.next_done) = (0, 0);
         card.unlock(irql);
         card.give_back(slots.into_iter().flatten().collect());
         card.is_hung.store(false, SeqCst);
