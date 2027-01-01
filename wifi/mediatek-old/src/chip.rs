@@ -1,6 +1,5 @@
 //! The card, for whoever uses it: it is told what to do and it says what it hears.
 
-use crate::Result;
 use crate::air::{self, Manner, Outcome, Row, speed, version};
 use crate::fuse::{Fuse, Hears};
 use crate::link::Link;
@@ -8,6 +7,8 @@ use crate::mac::{Manners, NETWORK, NOBODY, register};
 use crate::radio::Watch;
 use crate::rates::{IS_OURS, Rates, Waiting};
 use crate::start::Step;
+use crate::x0::Single;
+use crate::{Model, Result};
 use alloc::vec::Vec;
 use wifi::element::{self, kind as piece};
 use wifi::frame::{self, flag, kind};
@@ -75,6 +76,8 @@ pub struct Chip<L> {
     /// It is not there only to look.
     pub(crate) is_adjusted: bool,
     pub(crate) watch: Watch,
+    /// What the ones with a single antenna have measured.
+    pub(crate) single: Single,
     /// Where its network is, with how wide it is.
     home: Option<Place>,
     state: State,
@@ -89,7 +92,6 @@ pub struct Chip<L> {
 }
 
 const NOT_HEARD: i8 = -100;
-const ANTENNAS: u8 = 2;
 /// Where the number of the frames that do not have a priority is.
 const WITHOUT: usize = 16;
 
@@ -108,6 +110,7 @@ impl<L: Link> Chip<L> {
             hears: Hears::default(),
             is_adjusted: false,
             watch: Watch::default(),
+            single: Single::default(),
             home: None,
             state: State::with_groups(),
             search: None,
@@ -126,7 +129,7 @@ impl<L: Link> Chip<L> {
     /// The elements that say what it can do, in each band that it has.
     pub fn abilities(&self) -> Vec<(Band, Vec<u8>)> {
         let bands = [Band::Two, Band::Five].into_iter();
-        let bands = bands.filter(|&band| self.fuse.has(band));
+        let bands = bands.filter(|&band| self.has(band));
         bands
             .map(|band| (band, self.own(band).elements()))
             .collect()
@@ -136,14 +139,29 @@ impl<L: Link> Chip<L> {
         self.chip == 0x7612
     }
 
+    /// Whether it is of those with a single antenna.
+    pub(crate) fn is_single(&self) -> bool {
+        self.model() == Some(Model::Mt76x0)
+    }
+
+    fn antennas(&self) -> u8 {
+        if self.is_single() { 1 } else { 2 }
+    }
+
+    pub(crate) fn has(&self, band: Band) -> bool {
+        /// It only has one of them, whatever is written in it.
+        const ONLY_TWO: u16 = 0x7630;
+        self.fuse.has(band) && (self.chip != ONLY_TWO || band == Band::Two)
+    }
+
     /// What it can do beyond 802.11g.
     fn own(&self, band: Band) -> Own {
         /// The one that does not know 802.11ac.
         const WITHOUT_AC: (u16, u16) = (0x7632, 0x44);
         const PAUSES: u8 = 0b111 << 2;
         // It hears the good correction of errors from the third version on.
-        let has_correction = self.version >= version::THIRD;
-        let mut faster = Faster::own(ANTENNAS, has_correction);
+        let has_correction = !self.is_single() && self.version >= version::THIRD;
+        let mut faster = Faster::own(self.antennas(), has_correction);
         // 4 µs between two of a row.
         faster.limits = faster.limits & !PAUSES | 5 << 2;
         let mut own = Own::new(band, faster, has_correction, true);
@@ -370,8 +388,12 @@ impl<L: Link> Chip<L> {
     pub(crate) fn go(&mut self, place: Place, is_search: bool) -> Result<(), L::Error> {
         self.hold()?;
         self.place = None;
-        self.tune(place, is_search)?;
-        self.finish_tuning()?;
+        if self.is_single() {
+            self.tune_single(place, is_search)?;
+        } else {
+            self.tune(place, is_search)?;
+            self.finish_tuning()?;
+        }
         self.go_on()?;
         (self.place, self.is_adjusted) = (Some(place), !is_search);
         Ok(())
@@ -379,8 +401,8 @@ impl<L: Link> Chip<L> {
 
     /// The next channel where it has to look.
     fn next_channel(&self, done: usize) -> Option<Channel> {
-        let all = channels(self.fuse.has(Band::Five));
-        all.filter(|channel| self.fuse.has(channel.band)).nth(done)
+        let all = channels(self.has(Band::Five));
+        all.filter(|channel| self.has(channel.band)).nth(done)
     }
 
     fn search(&mut self, name: &[u8]) -> Result<(), L::Error> {
@@ -597,9 +619,9 @@ impl<L: Link> Chip<L> {
             };
             let how = short | correction | speed::wide(place.width);
             if let Some(fastest) = &fastest {
-                all.extend(fast(fastest, place.width));
+                all.extend(fast(fastest, place.width, self.antennas()));
             } else {
-                for (antenna, own) in (0..ANTENNAS).zip(faster.speeds) {
+                for (antenna, own) in (0..self.antennas()).zip(faster.speeds) {
                     let numbers = (0..8).filter(|number| own & 1 << number != 0);
                     let numbers = numbers.map(|number| u16::from(antenna * 8 + number));
                     all.extend(numbers.map(|number| speed::FASTER | how | number));
@@ -754,7 +776,9 @@ impl<L: Link> Chip<L> {
         if has_short_start && matches!(manner.speed, 1..=3) {
             manner.speed |= speed::SHORT_START;
         }
-        let (before, whole) = air::write(&frame, size, manner, self.version);
+        // Those with a single antenna are as the oldest ones: they are not told which one.
+        let version = if self.is_single() { 0 } else { self.version };
+        let (before, whole) = air::write(&frame, size, manner, version);
         self.link.send(queue, &before, &whole)?;
         // What it says is lost if it is not read.
         const MANY: usize = 8;
@@ -778,13 +802,13 @@ impl<L: Link> Chip<L> {
 }
 
 /// The speeds of 802.11ac that both know, as they are said to the chip.
-fn fast(fastest: &wide::Fastest, width: Width) -> impl Iterator<Item = u16> {
+fn fast(fastest: &wide::Fastest, width: Width, antennas: u8) -> impl Iterator<Item = u16> {
     let bit = |has: u32, how: u16| if fastest.abilities & has != 0 { how } else { 0 };
     let how = speed::FASTEST
         | speed::wide(width)
         | bit(wide::ability::SHORT_PAUSE, speed::SHORT_PAUSE)
         | bit(wide::ability::CORRECTION, speed::CORRECTION);
-    (1..=ANTENNAS).flat_map(move |antennas| {
+    (1..=antennas).flat_map(move |antennas| {
         let more = u16::from(antennas - 1) * speed::SECOND;
         let known = fastest.speeds(antennas, width);
         let numbers = (0..10).filter(move |number| known & 1 << number != 0);

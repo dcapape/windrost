@@ -8,8 +8,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use wifi::station::{Action, Network};
 use wifi::{Band, Channel};
-use wifi_mediatek_old::pci::{ALIGNMENT, Gone, MEMORY, Pci, is_one};
-use wifi_mediatek_old::{Chip, Failure};
+use wifi_mediatek_old::pci::{ALIGNMENT, Gone, MEMORY, Pci, find, is_one};
+use wifi_mediatek_old::{Chip, Failure, Model};
 
 type Own = (Chip<Pci<Board>>, Rc<RefCell<Fake>>, Rc<RefCell<Extra>>);
 
@@ -184,7 +184,9 @@ fn known_ones() {
             .iter()
             .all(|&one| is_one(0x14C3, one))
     );
-    assert!(!is_one(0x14C3, 0x7610) && !is_one(0x14C3, 0x7922) && !is_one(0x1814, 0x7612));
+    let single = [0x7610, 0x7630, 0x7650].map(|one| find(0x14C3, one));
+    assert_eq!(single, [Some(Model::Mt76x0); 3]);
+    assert!(!is_one(0x14C3, 0x7603) && !is_one(0x14C3, 0x7922) && !is_one(0x1814, 0x7612));
     assert_eq!(MEMORY % 16, 0);
     assert!(MEMORY < 0x20_0000 && ALIGNMENT.is_power_of_two());
 }

@@ -44,6 +44,14 @@ impl Order<'_> {
     }
 }
 
+/// What its program says when it has done something.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Answer {
+    /// To which order it answers.
+    pub about: u32,
+    pub data: Vec<u8>,
+}
+
 pub trait Link: Clock {
     type Error;
     const WAY: Way;
@@ -60,6 +68,29 @@ pub trait Link: Clock {
 
     /// What was written in it when it was made.
     fn read_inside(&mut self) -> Result<[u8; INSIDE], Self::Error>;
+    /// The same, asking for it in its registers.
+    fn read_through(&mut self) -> Result<[u8; INSIDE], Self::Error> {
+        const REGISTER: u32 = 0x24;
+        const DATA: u32 = 0x28;
+        const EACH: usize = 16;
+        const ASKS: u32 = 1 << 30;
+        const HOW: u32 = 0b11 << 6;
+        const WHERE: u32 = 0x3FF << 16;
+        const NOTHING: u32 = 0x3F;
+        let mut all = [0xFF; INSIDE];
+        for (at, part) in (0..).step_by(EACH).zip(all.as_chunks_mut::<EACH>().0) {
+            self.change(REGISTER, HOW | WHERE, ASKS | at << 16)?;
+            self.until(REGISTER, ASKS, 0, 1000)?;
+            self.pause(2)?;
+            if self.read(REGISTER)? & NOTHING == NOTHING {
+                continue;
+            }
+            for (four, at) in part.as_chunks_mut().0.iter_mut().zip((DATA..).step_by(4)) {
+                *four = self.read(at)?.to_le_bytes();
+            }
+        }
+        Ok(all)
+    }
     /// What was going and coming no longer matters.
     fn restart(&mut self) -> Result<(), Self::Error>;
     /// Puts in what corrects the program that the chip has inside.
@@ -67,12 +98,15 @@ pub trait Link: Clock {
     /// Puts the program in and tells it to start. `is_new` is whether it is from the third version of
     /// the chip on.
     fn put_program(&mut self, program: &Program, is_new: bool) -> Result<(), Self::Error>;
+    /// The same for those with a single antenna. In those that share the chip with Bluetooth, only one
+    /// of the two can do it at once.
+    fn put_single(&mut self, program: &Program, is_shared: bool) -> Result<(), Self::Error>;
     /// From now on things can go and come.
     fn open(&mut self) -> Result<(), Self::Error>;
 
     fn order(&mut self, order: &Order) -> Result<(), Self::Error>;
-    /// What the next answer says of itself.
-    fn answer(&mut self) -> Result<Option<u32>, Self::Error>;
+    /// The next answer.
+    fn answer(&mut self) -> Result<Option<Answer>, Self::Error>;
 
     /// Sends something: the usual queue is 0, that of the background is 1, that of video is 2 and that
     /// of voice is 3.

@@ -2,8 +2,8 @@
 //! The frames and the orders go through endpoints of their own: two that come in, one for the frames
 //! and another one for the answers of its program, and six that go out, the first one for the orders.
 
-use crate::firmware::Program;
-use crate::link::{CONFIG, INSIDE, Link, Order, Way};
+use crate::firmware::{self, Program};
+use crate::link::{Answer, CONFIG, INSIDE, Link, Order, Way};
 use crate::{Failure, Model, Result};
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
@@ -59,8 +59,11 @@ pub fn find(vendor: u16, product: u16) -> Option<Model> {
         // Edimax EW-7722UAC.
         (0x7392, 0xB711),
     ];
-    let is_known = ALL.binary_search(&(vendor, product)).is_ok();
-    is_known.then_some(Model::Mt76x2)
+    match (vendor, product) {
+        (0x0E8D, 0x7610) | (0x148F, 0x7610 | 0x761A) => Some(Model::Mt76x0),
+        both if ALL.binary_search(&both).is_ok() => Some(Model::Mt76x2),
+        _ => None,
+    }
 }
 
 /// Whether an adapter with that maker and product is one of these.
@@ -102,7 +105,7 @@ pub struct Usb<B> {
     bus: B,
     /// What has arrived while something else was waited for.
     frames: VecDeque<Vec<u8>>,
-    answers: VecDeque<u32>,
+    answers: VecDeque<Answer>,
 }
 
 impl<B: Bus> Usb<B> {
@@ -220,8 +223,11 @@ impl<B: Bus> Usb<B> {
             if self.frames.len() > MOST {
                 self.frames.pop_front();
             }
-        } else if let Some(first) = data.first_chunk() {
-            self.answers.push_back(u32::from_le_bytes(*first));
+        } else if let Some((about, data)) = data.split_first_chunk() {
+            self.answers.push_back(Answer {
+                about: u32::from_le_bytes(*about),
+                data: data.into(),
+            });
             if self.answers.len() > MOST {
                 self.answers.pop_front();
             }
@@ -316,6 +322,30 @@ impl<B: Bus> Link for Usb<B> {
         self.write(0x800, 1)
     }
 
+    fn put_single(&mut self, program: &Program, _is_shared: bool) -> Result<(), B::Error> {
+        const CODE: u32 = 0x40;
+        const DATA: u32 = 0x8_0000;
+        const EACH: usize = 0x3900;
+        const WORKS: u32 = 0x730;
+        const DROPS_SENT: u32 = 1 << 16;
+        self.write(PORT, SENDS | RECEIVES)?;
+        self.write(0x1004, 0x2C)?;
+        self.open_port()?;
+        self.reset()?;
+        self.prepare_loading()?;
+        self.change(PORT, 0, DROPS_SENT)?;
+        self.change(PORT, DROPS_SENT, 0)?;
+        // What it does first goes with the request that starts it.
+        let (first, code) = program
+            .code
+            .split_at(firmware::FIRST.min(program.code.len()));
+        self.load(CODE, code, EACH)?;
+        self.load(DATA, program.data, EACH)?;
+        self.set_mode(how::WRITES, mode::PROGRAM, first)?;
+        self.until(WORKS, 1, 1, 1000)?;
+        self.write(0x800, 1)
+    }
+
     fn open(&mut self) -> Result<(), B::Error> {
         const DROPS: u32 = 1 << 18;
         const JOINS: u32 = 1 << 21;
@@ -329,7 +359,7 @@ impl<B: Bus> Link for Usb<B> {
         Ok(self.bus.send(ORDERS, &whole)?)
     }
 
-    fn answer(&mut self) -> Result<Option<u32>, B::Error> {
+    fn answer(&mut self) -> Result<Option<Answer>, B::Error> {
         const MOST: usize = 64;
         for _ in 0..MOST {
             if !self.answers.is_empty() || !self.sort()? {
@@ -412,7 +442,12 @@ mod tests {
         for (vendor, product) in [(0x045E, 0x02E6), (0x0E8D, 0x7612), (0x7392, 0xB711)] {
             assert!(is_one(vendor, product));
         }
-        // Of the newer ones, and of the MT7610.
-        assert!(!is_one(0x0E8D, 0x7961) && !is_one(0x0E8D, 0x7610));
+        for (vendor, product) in [(0x0E8D, 0x7610), (0x148F, 0x7610), (0x148F, 0x761A)] {
+            assert_eq!(find(vendor, product), Some(Model::Mt76x0));
+        }
+        // Of the newer ones, and those that share the chip with Bluetooth.
+        for product in [0x7961, 0x7630, 0x7650] {
+            assert!(!is_one(0x0E8D, product));
+        }
     }
 }

@@ -438,8 +438,12 @@ behind them, and say so with the error that Windows gives in that case:
   - The older MediaTek MT7612, MT7602, MT7632 and MT7662, inside the computer (`14C3:7662`, `7612` and
     `7602`) and by USB, such as the Netgear A6210 and the adapter of the Xbox: the list is in
     `wifi/mediatek-old/src/usb.rs`. Also the small USB
-    adapters with an MT7601 (`148F:7601` and others, in `wifi/mediatek-7601/src/usb.rs`). The MT7610 and
-    MT7630 do not work.
+    adapters with an MT7601 (`148F:7601` and others, in `wifi/mediatek-7601/src/usb.rs`).
+  - The MediaTek MT7610, by USB (`148F:7610`, `148F:761A` and `0E8D:7610`) and inside the computer
+    (`14C3:7610`), and the MT7630 and MT7650 only inside the computer (`14C3:7630` and `7650`). The driver
+    that MediaTek published is for USB, so those inside the computer are the least certain. They do not
+    take turns with Bluetooth, which the MT7630 and MT7650 also have. By USB, the MT7630 and MT7650 do not
+    work, nor does a card that does not say how its amplifiers are.
   - The Intel AX200 (`8086:2723`), and the AX201, the AX101, the 9560 and the 9461 of the
     processors of the tenth and eleventh generations (`8086:02F0`, `06F0`, `34F0`, `3DF0`, `4DF0`, `43F0`
     and `A0F0`).

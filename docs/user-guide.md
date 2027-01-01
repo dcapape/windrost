@@ -902,6 +902,9 @@ and you can keep other files there too. Writing the image to the stick again era
 Take the stick out only once the computer is off. If you take it out before, windrost says so and goes on,
 but that file may be left unfinished.
 
+With a wifi card, that file also says how coming into each network goes, step by step: it helps to find out
+why it fails.
+
 Neither the photo nor the file shows names or whole addresses of the devices around.
 
 > [!WARNING]

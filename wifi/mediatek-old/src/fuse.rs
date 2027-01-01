@@ -105,6 +105,8 @@ pub(crate) struct Hears {
     /// What is added when the signal is weak, in each antenna.
     pub high: [i32; 2],
     pub offsets: [i32; 2],
+    /// It has a single antenna, and what it says of the other one is not anything.
+    pub is_single: bool,
     /// How much is taken from what the chip says of the signal.
     pub gain: i32,
     /// All of them, as its program wants them.
@@ -144,7 +146,7 @@ impl Fuse {
         Self(all)
     }
 
-    fn byte(&self, at: usize) -> u8 {
+    pub fn byte(&self, at: usize) -> u8 {
         self.0.get(at).copied().unwrap_or(0xFF)
     }
 
@@ -362,6 +364,7 @@ impl Fuse {
         let is_outside = self.has_hearer_outside(channel.band);
         let gain = if is_outside || own == 0xFF { 0 } else { own };
         Hears {
+            is_single: false,
             high: match is_written(high) {
                 true => [signed(high & 0xF, 4), signed(high >> 4, 4)],
                 false => [0; 2],

@@ -4,8 +4,8 @@
 //!
 //! They never interrupt: whoever uses them looks now and then.
 
-use crate::firmware::Program;
-use crate::link::{CONFIG, INSIDE, Link, Order, Way};
+use crate::firmware::{self, Program};
+use crate::link::{Answer, CONFIG, INSIDE, Link, Order, Way};
 use crate::{Failure, Model, Result};
 use alloc::vec::Vec;
 use wifi_card::Clock;
@@ -20,8 +20,11 @@ pub const ALIGNMENT: usize = 4096;
 /// Which one a card with that maker and product is.
 pub fn find(vendor: u16, product: u16) -> Option<Model> {
     const MEDIATEK: u16 = 0x14C3;
-    let is_known = vendor == MEDIATEK && matches!(product, 0x7662 | 0x7612 | 0x7602);
-    is_known.then_some(Model::Mt76x2)
+    match (vendor, product) {
+        (MEDIATEK, 0x7662 | 0x7612 | 0x7602) => Some(Model::Mt76x2),
+        (MEDIATEK, 0x7610 | 0x7630 | 0x7650) => Some(Model::Mt76x0),
+        _ => None,
+    }
 }
 
 /// Whether a card with that maker and product is one of these.
@@ -30,8 +33,6 @@ pub fn is_one(vendor: u16, product: u16) -> bool {
 }
 
 mod register {
-    pub const INSIDE: u32 = 0x24;
-    pub const INSIDE_DATA: u32 = 0x28;
     pub const TURNS_RESET: u32 = 0x20C;
     pub const SENT: u32 = 0x300;
     pub const RECEIVED: u32 = 0x3C0;
@@ -182,6 +183,34 @@ impl<S: Slot> Pci<S> {
         self.write(at + 12, 0)
     }
 
+    /// Puts in the program of those with a single antenna, when nobody else is doing it.
+    fn put_alone(&mut self, program: &Program, is_shared: bool) -> Result<(), Gone> {
+        const PLACE: u32 = 0x8_0000;
+        const DATA_PART: u32 = 0x8_0000;
+        /// Where what it does first is, in those that are shared: at the end of the code.
+        const FIRST: u32 = PLACE + 0x5_4000 - firmware::FIRST as u32;
+        const HAS_PROGRAM: u32 = 3;
+        const STARTS: u32 = 0x70C;
+        self.write(register::WINDOW, 0)?;
+        if is_shared {
+            let (first, code) = program
+                .code
+                .split_at(firmware::FIRST.min(program.code.len()));
+            self.write_many(PLACE + firmware::FIRST as u32, code)?;
+            self.write_many(FIRST, first)?;
+        } else {
+            self.write_many(PLACE, program.code)?;
+        }
+        self.write(register::WINDOW, DATA_PART)?;
+        self.write_many(PLACE, program.data)?;
+        self.write(register::WINDOW, 0)?;
+        match is_shared {
+            true => self.write(register::SIGNAL, HAS_PROGRAM)?,
+            false => self.write(STARTS, 0x300)?,
+        }
+        self.until(register::WORKS, 1, 1, 1000)
+    }
+
     fn take(&mut self, ring: Ring, at: u16) -> Result<Option<Arrival>, Gone> {
         if self.turn(ring.register, ring.count)? == at {
             return Ok(None);
@@ -225,25 +254,7 @@ impl<S: Slot> Link for Pci<S> {
     }
 
     fn read_inside(&mut self) -> Result<[u8; INSIDE], Gone> {
-        const EACH: usize = 16;
-        const ASKS: u32 = 1 << 30;
-        const HOW: u32 = 0b11 << 6;
-        const WHERE: u32 = 0x3FF << 16;
-        const NOTHING: u32 = 0x3F;
-        let mut all = [0xFF; INSIDE];
-        for (at, part) in (0..).step_by(EACH).zip(all.as_chunks_mut::<EACH>().0) {
-            self.change(register::INSIDE, HOW | WHERE, ASKS | at << 16)?;
-            self.until(register::INSIDE, ASKS, 0, 1000)?;
-            self.pause(2)?;
-            if self.read(register::INSIDE)? & NOTHING == NOTHING {
-                continue;
-            }
-            let places = (register::INSIDE_DATA..).step_by(4);
-            for (four, at) in part.as_chunks_mut().0.iter_mut().zip(places) {
-                *four = self.read(at)?.to_le_bytes();
-            }
-        }
-        Ok(all)
+        self.read_through()
     }
 
     /// Its memory is prepared again when it is opened. If its program was working, it stops.
@@ -280,6 +291,18 @@ impl<S: Slot> Link for Pci<S> {
         }
         self.write(register::SIGNAL, HAS_PROGRAM)?;
         self.until(register::WORKS, 1, 1, 200)
+    }
+
+    fn put_single(&mut self, program: &Program, is_shared: bool) -> Result<(), Gone> {
+        const TURN: u32 = 0x7B0;
+        const IS_FREE: u32 = 1;
+        if !is_shared {
+            return self.put_alone(program, false);
+        }
+        self.until(TURN, IS_FREE, IS_FREE, 600)?;
+        let result = self.put_alone(program, true);
+        self.write(TURN, IS_FREE)?;
+        result
     }
 
     fn open(&mut self) -> Result<(), Gone> {
@@ -341,12 +364,13 @@ impl<S: Slot> Link for Pci<S> {
         self.write(RING + 8, self.ordered.into())
     }
 
-    fn answer(&mut self) -> Result<Option<u32>, Gone> {
+    fn answer(&mut self) -> Result<Option<Answer>, Gone> {
         let Some(arrival) = self.take(ANSWERS, self.answered)? else {
             return Ok(None);
         };
         self.answered = (self.answered + 1) % ANSWERS.count;
-        Ok(Some(arrival.about))
+        let Arrival { about, data, .. } = arrival;
+        Ok(Some(Answer { about, data }))
     }
 
     fn send(&mut self, queue: u8, before: &[u8], frame: &[u8]) -> Result<(), Gone> {

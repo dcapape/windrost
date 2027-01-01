@@ -3,12 +3,15 @@
 use crate::chip::Chip;
 use crate::link::{Link, Order, Way};
 use crate::{Failure, Result};
+use alloc::vec::Vec;
 use wifi::Band;
 
 mod number {
     pub const SET: u8 = 1;
     pub const LOAD_USUAL: u8 = 2;
     pub const SET_GAINS: u8 = 3;
+    pub const READ_MANY: u8 = 10;
+    pub const WRITE_MANY: u8 = 12;
     pub const SAVE_POWER: u8 = 20;
     pub const GO: u8 = 30;
     pub const MEASURE: u8 = 31;
@@ -30,6 +33,21 @@ pub(crate) enum Part {
     Distortion = 11,
     HeardBalance = 12,
     SentShape = 15,
+}
+
+/// The same, in those with a single antenna.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u32)]
+pub(crate) enum SinglePart {
+    Resistor = 1,
+    Offset = 2,
+    Tank = 3,
+    SentLeak = 4,
+    SentBalance = 5,
+    Distortion = 7,
+    HeardBalance = 8,
+    HeardDelay = 10,
+    SentDelay = 11,
 }
 
 /// To which channel it goes.
@@ -62,6 +80,12 @@ impl<L: Link> Chip<L> {
 
     /// Tells it something and waits until it has done it.
     fn ask(&mut self, number: u8, data: &[u8]) -> Result<(), L::Error> {
+        self.ask_for(number, data)?;
+        Ok(())
+    }
+
+    /// The same, for those whose answer says something more.
+    fn ask_for(&mut self, number: u8, data: &[u8]) -> Result<Vec<u8>, L::Error> {
         const TURN: u32 = 0xF << 16;
         const KIND: u32 = 0xF << 20;
         let patience = if L::WAY == Way::Usb { 1500 } else { 1000 };
@@ -72,8 +96,8 @@ impl<L: Link> Chip<L> {
             let waited = self.link.now().saturating_sub(start);
             while let Some(answer) = self.link.answer()? {
                 // The others are of something that is no longer waited for.
-                if answer & (TURN | KIND) == u32::from(turn) << 16 {
-                    return Ok(());
+                if answer.about & (TURN | KIND) == u32::from(turn) << 16 {
+                    return Ok(answer.data);
                 }
             }
             if waited >= patience {
@@ -142,6 +166,32 @@ impl<L: Link> Chip<L> {
         match L::WAY {
             Way::Usb => Ok(()),
             Way::Pci => self.link.until(DONE, IS_DONE, IS_DONE, 100),
+        }
+    }
+
+    pub(crate) fn measure_single(&mut self, part: SinglePart, about: u32) -> Result<(), L::Error> {
+        self.ask(number::MEASURE, &words([part as u32, about]))
+    }
+
+    /// How wide the channel is: 0, 1 and 2 for 20, 40 and 80 MHz.
+    pub(crate) fn set_width(&mut self, width: u8) -> Result<(), L::Error> {
+        const WIDTH: u32 = 2;
+        self.ask(number::SET, &words([WIDTH, width.into()]))
+    }
+
+    /// Writes in places of the radio: each one goes with its value.
+    pub(crate) fn write_radio(&mut self, pairs: &[u8], waits: bool) -> Result<(), L::Error> {
+        match waits {
+            true => self.ask(number::WRITE_MANY, pairs),
+            false => self.tell(number::WRITE_MANY, pairs),
+        }
+    }
+
+    pub(crate) fn read_radio(&mut self, place: u32) -> Result<u8, L::Error> {
+        let data = self.ask_for(number::READ_MANY, &words([place, 0]))?;
+        match data.as_chunks::<4>().0 {
+            [at, value, ..] if u32::from_le_bytes(*at) == place => Ok(value[0]),
+            _ => Err(Failure::Nonsense),
         }
     }
 

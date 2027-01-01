@@ -3,7 +3,7 @@
 mod fake;
 
 use fake::board::{BY_PCI, Board};
-use fake::{BY_USB, Card, OWN, Reach, Wire, off, patch, program, started};
+use fake::{BY_USB, Card, OWN, Reach, Wire, off, patch, program, real, started};
 use std::fmt::Debug;
 use wifi_mediatek_old::pci::Pci;
 use wifi_mediatek_old::usb::Usb;
@@ -87,13 +87,10 @@ where
     }
 
     // Those of another family, and those that nobody knows, are not touched.
-    for who in [
-        0x7610_0044,
-        0x7630_0011,
-        0x7650_0011,
-        0x7603_0011,
-        0x7961_0000,
-    ] {
+    let shared = [0x7630_0011, 0x7650_0011].into_iter();
+    // By USB nobody says what those that are shared with Bluetooth need.
+    let shared = shared.filter(|_| L::WAY == Way::Usb);
+    for who in [0x7603_0011, 0x7961_0000].into_iter().chain(shared) {
         let (mut chip, fake) = off::<L>(card);
         fake.borrow_mut().card.who = who;
         let failure = chip.start(&patch, &program).unwrap_err();
@@ -263,11 +260,9 @@ fn how_loud_it_speaks() {
 /// The files of `linux-firmware`, if they are at hand.
 #[test]
 fn real_files() {
-    let Ok(folder) = std::env::var("WIFI_FIRMWARE") else {
+    let [Some(patch), Some(program)] = wifi_mediatek_old::NAMES.map(real) else {
         return;
     };
-    let read = |name: &str| std::fs::read(std::path::Path::new(&folder).join(name)).unwrap();
-    let [patch, program] = wifi_mediatek_old::NAMES.map(read);
     // The made-up chip only wants its own, so they get as far as being put in.
     let card: Card = BY_USB[0];
     let (mut chip, _) = off::<Usb<Wire>>(card);
