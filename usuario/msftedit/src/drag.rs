@@ -17,9 +17,7 @@ lazy! { c"ole32.dll":
     fn RegisterDragDrop(window: u64, target: u64) -> i32;
     fn RevokeDragDrop(window: u64) -> i32;
     fn DoDragDrop(data: u64, source: u64, allowed: u32, effect: *mut u32) -> i32;
-}
-
-lazy! { c"urlmon.dll":
+    // In Windows it is in `urlmon.dll`, which here is not a file (see `stand_in`, in `ntdll`).
     fn CreateFormatEnumerator(count: u32, formats: *const Format, target: *mut u64) -> i32;
 }
 
