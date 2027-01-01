@@ -477,7 +477,9 @@ behind them, and say so with the error that Windows gives in that case:
     `204E` and `2052`). They do not do WPA3, except the 88W8997, which only uses it if the network has no
     other way.
   - Some of Broadcom and Cypress that come into the networks by themselves, inside the computer and by USB.
-    windrost does not bring their firmware, so for now they are recognised but **do not work**.
+    windrost brings their firmware, each with its license (`brcm` and `cypress`), except the settings of the
+    boards of the GPD Win Pocket, the Xiaomi Mi Pad 2 and the tablets with `CHERRYVIEW D1 PLATFORM`, which are
+    only under the GPL version 2: on those three, the BCM4356 is recognised but **does not work**.
 - No other card works: neither the other ones of these makers, nor those of the rest. When it starts,
   windrost writes which one there is, if it is inside the computer.
 - With these cards, the 2.4 and 5 GHz bands are used, with 802.11n in channels of 20 MHz. In 5 GHz, those of
