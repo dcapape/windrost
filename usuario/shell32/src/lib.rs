@@ -55,6 +55,7 @@ mod object;
 mod operation;
 mod others;
 mod owned;
+mod page_handlers;
 mod paths;
 mod places;
 mod properties;

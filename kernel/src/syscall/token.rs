@@ -84,7 +84,11 @@ impl Call<'_> {
                 token.lower(a as u32)?;
             }
             PRIVILEGES => {
-                let token = self.token(self.arg(1)?, rights::token::QUERY)?;
+                let needed = match self.arg(3)? {
+                    0 => rights::token::QUERY,
+                    _ => rights::token::ADJUST_PRIVILEGES,
+                };
+                let token = self.token(self.arg(1)?, needed)?;
                 self.write(a, token.privileges())?;
             }
             ADJUST_PRIVILEGES => {

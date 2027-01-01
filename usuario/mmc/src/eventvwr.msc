@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<!-- What mmc.exe opens as the console of the event log. -->
+<MMC_ConsoleFile ConsoleVersion="3.0" ProgramMode="UserSDI">
+  <SnapinCache>
+    <Snapin CLSID="{B05566AD-FE9C-4363-BE05-7A4CBB7CB510}" AllExtensionsEnabled="true"/>
+  </SnapinCache>
+</MMC_ConsoleFile>

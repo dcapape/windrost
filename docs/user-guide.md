@@ -158,7 +158,9 @@ return the same exit codes.
 | `sc`, `net start`, `net stop` | Create, start, stop and configure services; see [Services and scheduled tasks](#services-and-scheduled-tasks) |
 | `schtasks` | Programs that open on their own at a certain time, when the computer starts or when something happens |
 | `net use`, `net share`, `net view` | The folders of other computers, and sharing yours; see [Shared folders](#shared-folders-of-the-network) |
-| `wevtutil`, `eventcreate` | Look at the event log, and write in it |
+| `sfc`, `secedit` | Find and repair changed system files, and give them their permissions back; see [The folders of the system](#the-folders-of-the-system) |
+| `wevtutil`, `eventcreate`, `eventvwr` | Look at the event log, and write in it; see [What has happened](#what-has-happened) |
+| `auditpol` | Choose what is noted about who uses the files and the keys |
 | `icacls`, `takeown` | Show and change who can use a file, and make it yours; see [Permissions of files](#permissions-of-files) |
 | `rundll32`, `regsvr32` | Call a function of a DLL, and register one |
 | `sudo` | Do something with the rights of an administrator; see [User Account Control](#user-account-control) |
@@ -180,7 +182,7 @@ return the same exit codes.
 Each one shows its options with `/?`, or with `--help` in the case of `curl` and `tar`. `sort`, `find`
 and `timeout` are also there, but only inside `cmd`: see below.
 
-PowerShell, `wmic`, `chkdsk`, `diskpart`, `sfc`, `dism` and `bcdedit` are not available.
+PowerShell, `wmic`, `chkdsk`, `diskpart`, `dism` and `bcdedit` are not available.
 
 The task manager lists, ends and suspends processes, and shows processor, memory, disk and network
 usage. It does not show the graphics card or the disk and network usage of each program.
@@ -725,24 +727,33 @@ takeown /f folder /r /d y
 ### The folders of the system
 
 `C:\Windows`, `C:\Windows\System32`, `C:\Program Files` and `C:\Program Files (x86)` belong to
-`NT SERVICE\TrustedInstaller`, as in Windows. An administrator can put files in them, but has to take them before
-changing their permissions. In the window, write `Administrators` as the owner. With commands:
+`NT SERVICE\TrustedInstaller`, as in Windows, and so do the files that windrost brings. An administrator can put
+other files in them, but has to take a folder before changing its permissions, and one of those files before
+changing, renaming or deleting it. In the window, write `Administrators` as the owner. With commands:
 
 ```
 takeown /f C:\Windows /a
 icacls C:\Windows /grant Users:(OI)(CI)M
 ```
 
-**This can leave windrost unusable, or let any program change the system.** To leave a folder as it was:
+**This can leave windrost unusable, or let any program change the system.** To give all of them the
+permissions that they had:
 
 ```
-icacls C:\Windows /reset
-icacls C:\Windows /setowner "NT SERVICE\TrustedInstaller"
+secedit /configure /cfg %windir%\inf\defltbase.inf /db defltbase.sdb
 ```
+
+And to find the files that are not as windrost brought them:
+
+```
+sfc /scannow
+```
+
+Those files are repaired when the computer starts, whether you have run `sfc` or not.
 
 If you can no longer read `C:\Windows`, `C:\Windows\System32` or `C:\Program Files`, or change your own folder,
-restart: windrost gives that folder its original permissions back when it starts. It does not do so with what is
-inside if you changed it separately, for example with `icacls /t`.
+restart: windrost gives that folder its original permissions back when it starts. It does the same with each of its
+own files that you cannot read, but not with those that other programs have put there.
 
 ## Services and scheduled tasks
 
@@ -777,6 +788,22 @@ Win+L locks the session. There is no password: a key or a click unlocks it.
 
 A task that needs the rights of an administrator, or that opens when the computer starts, can only be created
 by one: put `sudo` in front.
+
+## What has happened
+
+`eventvwr`, or **Visor de eventos** in Start, shows the event logs: what windrost, the services and the programs have
+written down. On the left are the logs, in the middle the events of the chosen one, and below what the event says.
+**Filtrar registro actual** leaves only some of them, by their level, date, source or number. **Guardar eventos como**
+writes them in a file, which can be opened again there. A double click opens an event, with its XML.
+
+The log of security needs [the rights of an administrator](#user-account-control), and so does clearing any of them.
+
+To know who uses a file or a folder:
+
+1. Say that files are audited: `sudo auditpol /set /subcategory:"File System" /success:enable /failure:enable`.
+2. In its properties, **Seguridad**, **Editar**, **Auditoría**, add who and what is to be noted. For a key it is in the
+   permissions of `regedit`. It takes the rights of an administrator.
+3. Look at the log **Seguridad** in the event viewer. `sudo auditpol /clear /y` stops it.
 
 ## Shared folders of the network
 

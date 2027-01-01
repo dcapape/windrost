@@ -45,7 +45,8 @@ pub const FOLDER: &str = r"\windows\keeper";
 /// Where they are, and the files that they are made of: if someone else could change them, they
 /// would do what that one wanted.
 pub const SYSTEM: &str = r"\windows\system32";
-pub const FILES: [&str; 13] = [
+pub const FILES: [&str; 14] = [
+    "config\\digests.txt",
     "keeper.exe",
     "consent.exe",
     "regserver.exe",
@@ -60,3 +61,28 @@ pub const FILES: [&str; 13] = [
     "gdi32.dll",
     "comctl32.dll",
 ];
+
+/// The digests of the files that windrost brings, which `sfc` compares them with. One line each, with
+/// the SHA-256 and the path.
+pub const DIGESTS: &str = r"C:\Windows\System32\config\digests.txt";
+
+/// Whether it is one of `FILES`.
+pub fn is_kept(path: &str) -> bool {
+    const START: usize = r"C:\Windows\System32\".len();
+    let is_in = path.get(..START);
+    is_in.is_some_and(|start| start.eq_ignore_ascii_case(r"C:\Windows\System32\"))
+        && FILES
+            .iter()
+            .any(|file| file.eq_ignore_ascii_case(&path[START..]))
+}
+
+/// Whether a file that windrost brings belongs to whoever installs it, so that not even an
+/// administrator changes it without taking it first. The others are of the user, or are updated by
+/// a program.
+pub fn is_protected(path: &str) -> bool {
+    let is_in = |folder: &str| {
+        let start = path.get(..folder.len());
+        start.is_some_and(|start| start.eq_ignore_ascii_case(folder))
+    };
+    (is_in(r"C:\Windows\") || is_in(r"C:\Program Files\")) && !is_in(r"C:\Program Files\Gestor\")
+}

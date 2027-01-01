@@ -517,6 +517,8 @@ pub mod integrity {
 pub mod rights {
     pub const READ_CONTROL: u32 = 0x2_0000;
     pub const SYNCHRONIZE: u32 = 0x10_0000;
+    /// Seeing and changing what is noted about it. It takes a privilege.
+    pub const SYSTEM_SECURITY: u32 = 0x0100_0000;
     pub const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
     pub const GENERIC_ALL: u32 = 1 << 28;
     pub const GENERIC_EXECUTE: u32 = 1 << 29;
@@ -598,7 +600,8 @@ pub mod token {
     /// that have fewer rights, which is only for looking at it, or the other way round.
     pub const LINKED: u32 = 6;
 
-    /// (token, *two numbers: the privileges that it has and those that are on, a bit for each).
+    /// (token, *two numbers: the privileges that it has and those that are on, a bit for each, and one
+    /// if it is to adjust them, for which being able to adjust them is enough).
     pub const PRIVILEGES: u32 = 7;
     /// (token, *three numbers: which ones to turn on, to turn off and to take away).
     pub const ADJUST_PRIVILEGES: u32 = 8;
@@ -637,6 +640,12 @@ pub mod security {
     pub const QUERY: u32 = 0;
     /// (file, which parts, *descriptor). In any of the two forms.
     pub const SET: u32 = 1;
+    /// (*block, size, *needed). Waits for the next thing to note in the security log, which is
+    /// what `comun::audit` says. Only for `services.exe`.
+    pub const NEXT_NOTE: u32 = 2;
+    /// (*block, size). What this program has done with a key, for the same log. The kernel says who
+    /// it is, and `services.exe` whether it had to be noted.
+    pub const NOTE_KEY: u32 = 3;
 }
 
 /// What a sound stream is told, or the card if there is no handle.
