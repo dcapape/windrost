@@ -13,6 +13,7 @@ use crate::security::Token;
 use crate::shared_page;
 use crate::sync::{Mutex, SpinLock};
 use crate::time;
+use crate::trace::system::{self, kind};
 use crate::wait::Mutant;
 use alloc::collections::VecDeque;
 use alloc::string::String;
@@ -192,6 +193,8 @@ pub struct EntryPoints {
     pub thread: u64,
     /// The one that dispatches exceptions.
     pub exception: u64,
+    /// The one that calls what has been queued, with the context to go back to.
+    pub apc: u64,
 }
 
 /// A call that a thread handles when it waits and allows it (`APC`).
@@ -199,6 +202,20 @@ pub struct EntryPoints {
 pub struct Apc {
     pub routine: u64,
     pub arguments: [u64; 3],
+}
+
+/// How many special ones are waiting in the whole system, so that interrupts do not have to look at
+/// each thread.
+static SPECIAL_APCS: AtomicU32 = AtomicU32::new(0);
+
+pub fn has_special_apcs() -> bool {
+    SPECIAL_APCS.load(Ordering::Relaxed) > 0
+}
+
+impl Drop for UserThread {
+    fn drop(&mut self) {
+        while self.take_special_apc().is_some() {}
+    }
 }
 
 pub struct UserThread {
@@ -218,6 +235,10 @@ pub struct UserThread {
     pub mutants: SpinLock<Vec<Arc<Mutant>>>,
     apcs: SpinLock<VecDeque<Apc>>,
     apc_count: AtomicU32,
+    /// Those that do not wait for the thread to allow it: they go in as soon as it is outside the
+    /// kernel.
+    special_apcs: SpinLock<VecDeque<Apc>>,
+    special_count: AtomicU32,
     /// Times it has been told to stop. It only stops outside the kernel, where it cannot hold
     /// locks.
     suspended: AtomicU32,
@@ -411,6 +432,8 @@ impl Process {
             end_ports: SpinLock::new(Vec::new()),
             apcs: SpinLock::new(VecDeque::new()),
             apc_count: AtomicU32::new(0),
+            special_apcs: SpinLock::new(VecDeque::new()),
+            special_count: AtomicU32::new(0),
             suspended: AtomicU32::new(suspended as u32),
             relative_priority: AtomicI32::new(0),
             ending: Ending::new(),
@@ -436,6 +459,7 @@ impl Process {
             self.started.fetch_sub(1, Ordering::AcqRel);
             Status::NO_MEMORY
         })?;
+        system::thread(&thread, kind::START);
         // Whoever terminates the process, or its other threads, first records it and then notifies
         // those in the table. This one is already in it: either it has been seen, or it is seen
         // here.
@@ -509,6 +533,7 @@ impl Process {
         self.usage.finish();
         job::process_ended(self);
         crate::display::process_ended(self.id);
+        system::process(self, kind::END);
         // Frees its memory now, and with it the files of its program and its DLLs.
         self.space.lock().clear();
         self.ended.store(true, Ordering::Release);
@@ -667,6 +692,34 @@ impl UserThread {
         scheduler::wake(self.apc_key());
     }
 
+    /// Leaves a call that interrupts the program. Waits that allow calls also end.
+    pub fn queue_special_apc(&self, apc: Apc) {
+        {
+            let mut apcs = self.special_apcs.lock();
+            apcs.push_back(apc);
+            SPECIAL_APCS.fetch_add(1, Ordering::Relaxed);
+            self.special_count
+                .store(apcs.len() as u32, Ordering::Relaxed);
+        }
+        scheduler::wake(self.apc_key());
+        scheduler::interrupt_running(self);
+    }
+
+    pub fn take_special_apc(&self) -> Option<Apc> {
+        let mut apcs = self.special_apcs.lock();
+        let apc = apcs.pop_front();
+        if apc.is_some() {
+            SPECIAL_APCS.fetch_sub(1, Ordering::Relaxed);
+        }
+        self.special_count
+            .store(apcs.len() as u32, Ordering::Relaxed);
+        apc
+    }
+
+    pub fn has_special_apc(&self) -> bool {
+        self.special_count.load(Ordering::Relaxed) > 0
+    }
+
     pub fn take_apc(&self) -> Option<Apc> {
         let mut apcs = self.apcs.lock();
         let apc = apcs.pop_front();
@@ -689,7 +742,7 @@ impl UserThread {
     }
 
     pub fn has_apc(&self) -> bool {
-        self.apc_count.load(Ordering::Relaxed) > 0
+        self.apc_count.load(Ordering::Relaxed) > 0 || self.has_special_apc()
     }
 
     pub fn apc_key(&self) -> usize {
@@ -865,6 +918,7 @@ pub fn exit_thread() -> ! {
     {
         let thread = scheduler::current_thread().expect("solo para hilos de usuario");
         let process = &thread.process;
+        system::thread(&thread, kind::END);
         let left = process.left.fetch_add(1, Ordering::AcqRel) + 1;
         debug::thread_ends(&thread, left == process.started.load(Ordering::Acquire));
         let mutants = core::mem::take(&mut *thread.mutants.lock());
@@ -1004,6 +1058,8 @@ pub struct Creation<'a> {
     pub debugger: Option<(Arc<Debugger>, bool)>,
     /// The program, if it is not the one on the disk.
     pub image: Option<Arc<Image>>,
+    /// The one of these threads that is asking for a copy of its process, and goes on.
+    pub asks: Option<u64>,
 }
 
 /// Runs an `.exe` on the console and waits for it to finish.
@@ -1030,6 +1086,7 @@ pub fn run(path: &str, arguments: &str, interactive: bool, level: u32) -> Result
         token: Token::new(level),
         debugger: None,
         image: None,
+        asks: None,
     })?;
     Ok(wait(&process))
 }
@@ -1061,6 +1118,7 @@ pub fn start_service(which: usize) -> Result<(), Status> {
         token: Token::new(integrity::SYSTEM),
         debugger: None,
         image: None,
+        asks: None,
     })?;
     *open = Some(process);
     Ok(())
@@ -1094,8 +1152,84 @@ fn choose_console(new: &mut Creation) -> Option<Shared> {
     Some(console)
 }
 
+/// Finishes one with what it has from its creator: its handles, credentials, jobs and debugger.
+fn adopt(mut process: Process, new: Creation) -> Result<Arc<Process>, Status> {
+    process.handles = Mutex::new(new.handles);
+    process.token = new.token;
+    let new_group = new.flags & NewProcess::NEW_GROUP != 0;
+    if let Some(parent) = new.parent {
+        process.parent = parent.id;
+        process.affinity = AtomicU64::new(parent.affinity());
+        if !new_group {
+            process.group = parent.group;
+        }
+        // What a low-priority program opens must not get in the way either.
+        let class = parent.priority_class();
+        if matches!(class, priority::IDLE | priority::BELOW_NORMAL) {
+            process.priority_class = AtomicU8::new(class);
+        }
+        let ignores = new_group || parent.ignores_control_c.load(Ordering::Relaxed);
+        process.ignores_control_c = AtomicBool::new(ignores);
+    }
+    let process = Arc::new(process);
+    match (new.flags >> NewProcess::PRIORITY) as u8 {
+        0 => {}
+        class => process.set_priority_class(class)?,
+    }
+    {
+        // A weak reference keeps the memory of an already finished process.
+        let mut all = ALL.lock();
+        all.retain(|process| process.strong_count() > 0);
+        all.push(Arc::downgrade(&process));
+    }
+    let prepare = || {
+        if let Some((debugger, only_this)) = &new.debugger {
+            debugger.start(&process, *only_this, || {})?;
+        }
+        new.jobs
+            .iter()
+            .try_for_each(|one| job::assign(one, &process))
+    };
+    // If it never gets to start, it does not stay in any job either.
+    prepare().inspect_err(|_| job::process_ended(&process))?;
+    system::process(&process, kind::START);
+    Ok(process)
+}
+
+/// Another process with the same memory as its parent and without threads.
+fn copy(new: Creation) -> Result<Arc<Process>, Status> {
+    let parent = new.parent.ok_or(Status::INVALID_PARAMETER)?;
+    let mut threads = scheduler::threads_of(parent);
+    threads.retain(|thread| Some(thread.id) != new.asks);
+    // What they were changing would be left halfway in the copy.
+    threads.retain(|thread| thread.suspend().is_ok());
+    for thread in &threads {
+        while matches!(scheduler::context(thread), Ok(None)) {
+            scheduler::sleep_ms(1);
+        }
+    }
+    let space = parent.space.lock().duplicate();
+    for thread in &threads {
+        thread.resume();
+    }
+    let mut process = Process::new(&parent.name, space?);
+    process.path = parent.path.clone();
+    process.peb = parent.peb;
+    process.entry_points = parent.entry_points;
+    process.library = parent.library;
+    let console = match new.flags & NewProcess::NO_CONSOLE {
+        0 => parent.console(),
+        _ => None,
+    };
+    process.console = Mutex::new(console);
+    adopt(process, new)
+}
+
 /// As in NT, the kernel only maps the program and `ntdll`; the latter loads the rest.
 pub fn create(mut new: Creation) -> Result<(Arc<Process>, Option<Arc<UserThread>>), Status> {
+    if new.flags & NewProcess::COPY != 0 {
+        return Ok((copy(new)?, None));
+    }
     let load = |path: &str| {
         let (file, _) = fs::open(&alloc::format!(r"\??\{path}"), &OpenOptions::to_run())?;
         Image::open(&file)
@@ -1108,6 +1242,7 @@ pub fn create(mut new: Creation) -> Result<(Arc<Process>, Option<Arc<UserThread>
     let start = library.find_export("LdrInitializeThunk")?;
     let thread_start = library.find_export("RtlUserThreadStart")?;
     let exception = library.find_export("KiUserExceptionDispatcher")?;
+    let apc = library.find_export("KiUserApcDispatcher")?;
     let stack_size = program.stack_size;
     let subsystem = program.subsystem as u32;
 
@@ -1194,49 +1329,16 @@ pub fn create(mut new: Creation) -> Result<(Arc<Process>, Option<Arc<UserThread>
     let name = new.path.rsplit('\\').next().unwrap_or(new.path);
     let mut process = Process::new(name, space);
     process.path = new.path.into();
-    process.handles = Mutex::new(new.handles);
     process.peb = peb;
     process.entry_points = EntryPoints {
         thread: library.base + thread_start,
         exception: library.base + exception,
+        apc: library.base + apc,
     };
     process.library = library.base;
     process.console = Mutex::new(console);
-    process.token = new.token;
-    let new_group = new.flags & NewProcess::NEW_GROUP != 0;
-    if let Some(parent) = new.parent {
-        process.parent = parent.id;
-        process.affinity = AtomicU64::new(parent.affinity());
-        if !new_group {
-            process.group = parent.group;
-        }
-        // What a low-priority program opens must not get in the way either.
-        let class = parent.priority_class();
-        if matches!(class, priority::IDLE | priority::BELOW_NORMAL) {
-            process.priority_class = AtomicU8::new(class);
-        }
-        let ignores = new_group || parent.ignores_control_c.load(Ordering::Relaxed);
-        process.ignores_control_c = AtomicBool::new(ignores);
-    }
-    let process = Arc::new(process);
-    match (new.flags >> NewProcess::PRIORITY) as u8 {
-        0 => {}
-        class => process.set_priority_class(class)?,
-    }
-    {
-        // A weak reference keeps the memory of an already finished process.
-        let mut all = ALL.lock();
-        all.retain(|process| process.strong_count() > 0);
-        all.push(Arc::downgrade(&process));
-    }
-    let prepare = || {
-        if let Some((debugger, only_this)) = &new.debugger {
-            debugger.start(&process, *only_this, || {})?;
-        }
-        new.jobs
-            .iter()
-            .try_for_each(|one| job::assign(one, &process))
-    };
+    let suspended = new.suspended;
+    let process = adopt(process, new)?;
     let start_first = || {
         let id = next_id();
         let teb = create_teb(
@@ -1253,13 +1355,13 @@ pub fn create(mut new: Creation) -> Result<(Arc<Process>, Option<Arc<UserThread>
             rcx: program.entry,
             rdx: peb,
         };
-        process.start(entry, id, teb, [Some(stack), None], new.suspended)
+        process.start(entry, id, teb, [Some(stack), None], suspended)
     };
     // If it never gets to start, it does not stay in any job either.
-    let thread = prepare().and_then(|()| match is_empty {
+    let thread = match is_empty {
         true => Ok(None),
         false => start_first().map(Some),
-    });
+    };
     let thread = thread.inspect_err(|_| job::process_ended(&process))?;
     Ok((process, thread))
 }

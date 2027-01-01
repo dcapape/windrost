@@ -1,7 +1,7 @@
 //! Messages for the debugger, the levels that are shown, and what only administrators change in
 //! the whole system.
 
-use crate::bridge::as_status;
+use crate::bridge::{as_status, status_of};
 use crate::exception::RtlRaiseException;
 use crate::rights::need;
 use crate::syscalls::{NtObjectControl, NtSetSystemTime};
@@ -188,10 +188,8 @@ pub extern "system" fn NtSystemDebugControl(
     _needed: *mut u32,
 ) -> Status {
     const DEBUGGER_INACTIVE: Status = Status(0xC000_0354);
-    match need(privilege::DEBUG) {
-        Ok(()) => DEBUGGER_INACTIVE,
-        Err(_) => Status::ACCESS_DENIED,
-    }
+    // As in Windows, this is said before looking at the privilege.
+    DEBUGGER_INACTIVE
 }
 
 #[unsafe(no_mangle)]
@@ -246,31 +244,24 @@ fn name_of(number: u32) -> Option<[u16; 85]> {
     (length > 1).then_some(name)
 }
 
-/// The one of the system is that of the installation, and cannot be changed while it works.
+/// It only notes the number: see `locale_numbers.rs` in `kernel32`.
 #[unsafe(no_mangle)]
 pub extern "system" fn NtSetDefaultLocale(of_user: u8, number: u32) -> Status {
-    let Some(name) = name_of(number) else {
-        return Status::INVALID_PARAMETER;
-    };
-    if of_user == 0 {
-        let current = kernel32!("GetSystemDefaultLCID" as fn() -> u32);
-        // SAFETY: it takes nothing.
-        let is_same = unsafe { current() } == number;
-        return match need(privilege::SYSTEM_TIME) {
-            Err(status) => status,
-            Ok(()) if is_same => Status::SUCCESS,
-            Ok(()) => Status::NOT_SUPPORTED,
-        };
-    }
-    let choose = kernel32!("MiosSetUserLocale" as fn(*const u16) -> i32);
-    as_status(|| unsafe { choose(name.as_ptr()) })
+    let set = kernel32!("MiosSetLocaleNumber" as fn(u8, u32) -> u32);
+    // SAFETY: it takes no pointers.
+    status_of(unsafe { set(of_user, number) })
 }
 
 /// The language in which the user wants to see the programs. Those already open do not change.
 #[unsafe(no_mangle)]
 pub extern "system" fn NtSetDefaultUILanguage(language: u16) -> Status {
+    const NO_MORE_ENTRIES: Status = Status(0x8000_001A);
+    if language == 0 {
+        return NO_MORE_ENTRIES;
+    }
+    // As in Windows, nothing happens with that of no language.
     let Some(name) = name_of(language as u32) else {
-        return Status::INVALID_PARAMETER;
+        return Status::SUCCESS;
     };
     let mut names = [0_u16; 87];
     names[..name.len()].copy_from_slice(&name);

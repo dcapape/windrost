@@ -35,7 +35,7 @@ behind them, and say so with the error that Windows gives in that case:
 - Sound, video and graphics: `dcomp`, `dxva2`, `msacm32`, `msvfw32`, `avifil32` and `avicap32`
   (cameras).
 - Network: `wldap32`, `httpapi`, `fwpuclnt`, `ndfapi` and `nci`.
-- Services: `tdh` (the format of ETW events), `cldapi` (files in the cloud), `rstrtmgr`, `dbgeng` and `sas`.
+- Services: `cldapi` (files in the cloud), `rstrtmgr`, `dbgeng` and `sas`.
 - Windows that windrost does not draw yet: `credui` (asking for a password), `cryptui` (certificates)
   and `oledlg` (inserting objects).
 
@@ -249,8 +249,17 @@ behind them, and say so with the error that Windows gives in that case:
   `ExplorerBrowser`. The columns are name, size, type and date.
 - Item properties (`IPropertyStore`) are limited to those columns, program versions and little else.
 - `SHObjectProperties` shows the properties of a file, folder or disk. The drives with permissions have the page
-  "Seguridad" and "Acceso efectivo", without auditing. It always opens on the first page, programs cannot add their
-  own, and there is no `aclui.dll`.
+  "Seguridad" and "Acceso efectivo". The audit is in a button of the dialog of the permissions, for one thing at a
+  time. It always opens on the first page. After them come the pages
+  that other programs add (`IShellPropSheetExt`), for a type of file, for any file, for folders and for drives. Each
+  program receives the files as a list of paths (`CF_HDROP`), and not as `Shell IDList Array`. `SHOpenPropSheet` and
+  `SHCreatePropSheetExtArray` open them for the programs too. The other extensions of the desktop, such as menus,
+  icons and columns, are not loaded.
+- `aclui.dll` shows and changes the permissions of what each program keeps (`ISecurityInformation`): `EditSecurity`,
+  `CreateSecurityPage` and `EditSecurityAdvanced`. What is accepted in the dialog is given to the program at once, and
+  not when the sheet is accepted. It has the audit (`SI_EDIT_AUDITS`), but no
+  effective access, and those that need their own
+  interfaces (`ISecurityInformation2` and later) are not used.
 - `SHMultiFileProperties` shows those of several at once. They are changed only in the ones that were chosen, not in
   what is inside the folders, and there is no effective access.
 - Change notifications (`SHChangeNotifyRegister`) report changes made on the disk by any program. What a
@@ -259,8 +268,12 @@ behind them, and say so with the error that Windows gives in that case:
   without a taskbar.
 
 **`combase` and `ole32`**
-- COM objects can be created from windrost libraries and from classes that the program registers itself.
-  They can be used from other threads of the same program, but not from other programs.
+- COM objects can be created from windrost libraries, from classes that the program registers itself and from the
+  DLLs that programs install (`InprocServer32`), by their number or by their name (`ProgID`). As on Windows, a
+  program with the rights of an administrator only uses those installed for the whole computer.
+- They can be used from other threads of the same program, but not from other programs, so the classes that are
+  programs of their own (`LocalServer32`) are not opened. An object that asks for a single thread
+  (`ThreadingModel=Apartment`) is given as it is to whoever creates it from another kind of thread.
 - The clipboard works, and in VirtualBox its text and images are shared with the computer. Drag and drop only works between windows of the same thread.
 - Memory streams, monikers and `HSTRING` are supported. WinRT classes and embedding objects from other
   programs are not. The running object table is separate for each program.
@@ -414,42 +427,83 @@ behind them, and say so with the error that Windows gives in that case:
 
 - **Only one real card has been tried**, a MediaTek MT7922 inside a laptop: it starts and finds the
   networks around it, but nobody has come into one with it yet. The rest has been tested only with
-  made-up cards. There is a driver for two chips of MediaTek, for some cards of Intel and for two chips of
-  Realtek:
+  made-up cards. There is a driver for these:
   - Inside the computer, by PCI Express, the MT7921 (`14C3:7961`, and `14C3:0608`, the AMD RZ608) and
-    the MT7922 (`14C3:7922`, `0B48:7922`, and `14C3:0616`, the AMD RZ616).
+    the MT7922 (`14C3:7922`, `0B48:7922`, and `14C3:0616`, the AMD RZ616), and also the MT7902
+    (`14C3:7902`), the MT7920 (`14C3:7920`) and the MT7925 (`14C3:7925` and `0717`).
+    Also the MT7927 (`7927`, `6639` and `0738`) and
+    the MT7928 (`7928` and `7935`).
   - By USB, the MT7921 (MT7921AU): those that say `0E8D:7961`, Comfast CF-952AX, Netgear A7500 and
-    A8000, and TP-Link TXE50UH.
+    A8000, and TP-Link TXE50UH. Also the MT7902 (`0E8D:7902`), the MT7927
+    (`0E8D:6639`) and the MT7925 (`0E8D:7925`, `0846:9050`
+    and `0846:9072`).
+  - The older MediaTek MT7612, MT7602, MT7632 and MT7662, inside the computer (`14C3:7662`, `7612` and
+    `7602`) and by USB, such as the Netgear A6210 and the adapter of the Xbox: the list is in
+    `wifi/mediatek-old/src/usb.rs`. Also the small USB
+    adapters with an MT7601 (`148F:7601` and others, in `wifi/mediatek-7601/src/usb.rs`).
+  - The MediaTek MT7610, by USB (`148F:7610`, `148F:761A` and `0E8D:7610`) and inside the computer
+    (`14C3:7610`), and the MT7630 and MT7650 only inside the computer (`14C3:7630` and `7650`). The driver
+    that MediaTek published is for USB, so those inside the computer are the least certain. They do not
+    take turns with Bluetooth, which the MT7630 and MT7650 also have. By USB, the MT7630 and MT7650 do not
+    work, nor does a card that does not say how its amplifiers are.
   - The Intel AX200 (`8086:2723`), and the AX201, the AX101, the 9560 and the 9461 of the
     processors of the tenth and eleventh generations (`8086:02F0`, `06F0`, `34F0`, `3DF0`, `4DF0`, `43F0`
     and `A0F0`).
   - The Intel AX210 (`8086:2725`), and the AX211, the AX411, the AX201, the AX101, the 9560 and the 9461
-    of later processors (`8086:51F0`, `51F1`, `54F0`, `7A70`, `7AF0` and `7F70`).
+    of later processors (`8086:51F0`, `51F1`, `54F0`, `7A70`, `7AF0`, `7F70`, `2729` and `7E40`).
+  - The Intel BE200 (`8086:272B`), and the BE201 and the AX211 that go with the processors that say
+    `8086:A840` or `8086:4D40`. They are used as if they were an AX210.
   - The Intel cards from before the AX200: 7260 (`8086:08B1`, `08B2`), 3160 (`08B3`, `08B4`), 7265
     (`095A`, `095B`), 3165 (`3165`, `3166`), 3168 (`24FB`), 8260 (`24F3` to `24F6`), 8265 (`24FD`), 9260
     (`2526`, `271B`, `271C`), and the 9560 and the 9461 of earlier processors (`9DF0`, `A370`, `30DC` and
     `31DC`).
-  - The Realtek RTL8821C and RTL8822B. Inside the computer, `10EC:C821`, `10EC:B821` and `10EC:B822`. By
-    USB, the 15 and 36 adapters that Linux knows with each of them, which have those chips under many
-    brands: the list is in `wifi/realtek/src/usb.rs`. None of them has been tried yet.
-- No other card works: neither the other ones of MediaTek and Intel, such as the BE200, those before the
-  7260 and those that say `8086:2729` or `8086:7E40`, nor the other ones of Realtek, nor those of
-  Qualcomm and the rest. When
-  it starts, windrost writes which one there is, if it is inside the computer.
-- With these cards, the 2.4 and 5 GHz bands are used, with channels of 20 MHz and 802.11n, so it goes much
-  slower than the card can. The 6 GHz band is not used, and neither are 802.11ac and 802.11ax. Those of
-  MediaTek send with 20 dBm at most, those of Intel choose it on their own, and those of Realtek follow the
-  table of the country that they have written inside. In the channels where not
-  every country lets one speak first, they only listen until they hear a network. windrost does not check the
+  - The Realtek RTL8821C (`10EC:C821` and `B821`), RTL8822B (`B822`), RTL8822C (`C822` and `C82F`),
+    RTL8723D (`D723`) and RTL8814A (`8813`), inside the computer. By USB, all of those and the RTL8812A and
+    RTL8821A, under many brands: the list is in `wifi/realtek/src/usb.rs`.
+  - The Realtek of wifi 6 and 7: RTL8851B (`10EC:B851`), RTL8852A (`8852` and `A85A`), RTL8852B (`B852` and
+    `B85B`), RTL8852BT (`B520`), RTL8852C (`C852`) and RTL8922A (`8922` and `892B`), inside the computer, and all but the RTL8852BT also
+    by USB: the list is in `wifi/realtek-ax/src/usb.rs`. The Bluetooth of the same card has no turn
+    while there is a network of 2.4 GHz and, with the RTL8922A, while it is in use.
+  - The Qualcomm Atheros QCA6174 and QCA6164 (`168C:003E` and `0041`), QCA9377 (`0042`), QCA988X (`003C`,
+    and `0777:11AC`) and QCA9887 (`0050`), inside the computer. Each board needs its own numbers for the
+    radio: if those that come with the firmware do not have them, the card is not used.
+  - The Qualcomm WCN6855, QCA2066 and QCA6698AQ (`17CB:1103`), the QCA6390 (`17CB:1101`) and the WCN7850
+    (`17CB:1107`), inside the computer, such as those sold as FastConnect 6900 and 7800. Here too, a board
+    that is not in its file is not used.
+  - The Atheros with an AR5416 (`168C:0023`), AR5418 (`0024`), AR9160 (`0027`) or AR9xxx. Inside the
+    computer, the AR9280 (`0029` and `002A`), AR9285 (`002B`), AR2427 (`002C`), AR9287 (`002D` and
+    `002E`), AR9380 (`0030`), AR9485 (`0032` and `0037`), AR9580 (`0033`), AR9462 (`0034`) and AR9565
+    (`0036`). By USB, the AR9271, such as the TP-Link TL-WN722N of the first version, and
+    those with an AR7010.
+  - The Ralink of the RT2800 family, inside the computer and by USB, from the RT2860 and the RT2870 to the
+    RT5392 and the RT5572, by USB also the RT73 (RT2571W and RT2671) and the RT2570, and inside the
+    computer the RT61, RT2560 and RT2460. Many old adapters have one: the lists are in `wifi/ralink/src/adapters.rs` and `wifi/ralink/src/pci.rs`.
+  - The Marvell (now NXP) 88W8897 (`11AB:2B38`) and 88W8997 (`11AB:2B42` and `1B4B:2B42`), inside the
+    computer, and by USB the 88W8766, 88W8797, 88W8801 and 88W8997 (`1286:2041` to `2044`, `2049`, `204A`,
+    `204E` and `2052`). They do not do WPA3, except the 88W8997, which only uses it if the network has no
+    other way.
+  - Some of Broadcom and Cypress that come into the networks by themselves, inside the computer and by USB.
+    windrost brings their firmware, each with its license (`brcm` and `cypress`), except the settings of the
+    boards of the GPD Win Pocket, the Xiaomi Mi Pad 2 and the tablets with `CHERRYVIEW D1 PLATFORM`, which are
+    only under the GPL version 2: on those three, the BCM4356 is recognised but **does not work**.
+- No other card works: neither the other ones of these makers, nor those of the rest. When it starts,
+  windrost writes which one there is, if it is inside the computer.
+- With these cards, the 2.4 and 5 GHz bands are used, with 802.11n in channels of 20 MHz. In 5 GHz, those of
+  MediaTek, those of Realtek except the RTL8723D, those of Qualcomm except the AR9xxx and those of Intel from
+  the AX200 on also use 802.11ac and channels of 40 and 80 MHz. The 6 GHz band is not used, and neither are
+  the channels of 160 MHz, 802.11ax and 802.11be, so it goes slower than the card can. Those of MediaTek
+  send with 20 dBm at most, those of Intel choose it on their own, and those of Realtek follow the table of
+  the country that they have written inside. In the channels where not every country lets one speak first,
+  they only listen until they hear a network. windrost does not check the
   signature of the frames that put everyone out (BIP), and ignores them.
+- Those of MediaTek and those of Intel from the AX200 on sleep when there is nothing to send or receive. The
+  others are always awake, which uses more battery.
 - If the program of the card fails, it is loaded again. If it keeps failing, after three times in a row it
   is left alone until it is unplugged and plugged in again or, inside the computer, until windrost starts
   again.
-- With those of Realtek, the USB ones stay at the speed of the port at which they start: they are not told to
-  change to USB 3. Those that also have Bluetooth share the antenna in a fixed way, without looking at what
-  Bluetooth is doing: with both in use, either of them may go slowly or be cut off now and then. They
-  search channel by channel from this computer, which takes about four seconds, and only ask who is there
-  in channels 1 to 11 of the 2.4 GHz band.
+- Those of Realtek before wifi 6 that share the antenna with Bluetooth take turns with it. This has been tested only with
+  made-up chips, so with both in use either of them could go slowly or be cut off now and then. They search
+  channel by channel from this computer, which takes a few seconds.
 - If a card of Intel is switched off with a switch or a key of the computer, windrost says so when it starts
   and uses it as soon as it is switched on.
 - Networks can be open or have a password, with WPA2 or WPA3. Those that use the old encryption (TKIP)
@@ -626,6 +680,9 @@ with the real ones, on Linux and with Wine, and tested in windrost.
 - Up to 64 processors, in a single group. All threads share one table and one lock, but
   it is held for a moment: only the threads that are ready, or that wait for what has just happened, are
   looked at.
+- In VirtualBox, programs do not use the last processor unless they ask for that one alone. VirtualBox
+  keeps the clock of the machine there, and on top of Hyper-V a program that never calls the system almost
+  stops it. With a single processor, that can still happen.
 - The first processor handles all device interrupts.
 - There is no priority inheritance for mutexes. Instead, a thread that has waited one second runs
   briefly ahead of the others. The real-time class is limited to high priority.
@@ -702,19 +759,47 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   the system, and only what somebody has changed is kept. Compared with Windows:
   - What a file inherits is worked out each time. A change in a folder reaches everything inside at once, and a
     file that is moved takes what its new folder gives.
-  - Those of the main folders (`C:\Windows`, `C:\Windows\System32`, `C:\Users`, `C:\ProgramData` and that of the
-    user) and those of the files that windrost depends on cannot be changed.
+  - `TrustedInstaller` owns the root, `C:\Windows`, `System32`, both `Program Files` and the files that windrost
+    brings in them. The other folders inside are of the administrators. The folder of the guardian and the files
+    that windrost depends on cannot be changed, not even by taking them.
+  - If the user can no longer use one of the main folders or read one of those files, it gets its permissions back
+    when the computer starts. Windows does not do that.
+  - `sfc` compares the files with the digests of the image, and the kernel repairs them when it starts. There is no
+    `CBS.log`: it names them itself. `sfc.dll` tells the installers which ones they are.
+  - `secedit` only gives the files their first permissions back: not those of the registry, nor other templates.
   - A file with several names (hard links) can only be used as all of them allow, because each one inherits from
     its own folder. On Windows, what it has is the same with any name.
   - The programs of the system get around them, and an administrator can always make something theirs.
-  - There are no audit lists, nor rules with conditions or for a type of object. The other drives have no
+  - There are no rules with conditions or for a type of object. The other drives have no
     permissions, and those of processes, events, pipes and the like cannot be changed.
-  - Another system that opens the disk does not see them.
+  - They are also written in the NTFS of `C:` (`$Secure`), so another system that opens the disk sees the same
+    owners, rules and levels. This has been checked with ntfs-3g; it has not been tested on a real Windows, so
+    make a copy of the disk before trying it.
+  - What Windows changes while it has the disk is taken in at the next start. Changes by a system that does not
+    write the log of NTFS, such as ntfs-3g, are not noticed and may be lost, and so are those made to a disk that
+    left with permissions still to be written. Conditional rules and those of objects are not understood: that
+    file keeps what it had.
+  - When a folder with many files changes, those files get theirs in the disk a little later. windrost itself
+    uses the new ones at once.
 - The keys of the registry have an owner and permissions too, which are changed in `regedit` or with
-  `RegSetKeySecurity` and `SetNamedSecurityInfo`. A key inherits from the one above, worked out each time.
+  `RegSetKeySecurity` and `SetNamedSecurityInfo`. As on Windows, the first one changes only that key, and the
+  second one also what is inside.
+  - Giving a key to somebody else needs `SeRestorePrivilege` turned on, and taking it, `SeTakeOwnershipPrivilege`.
+  - Restoring or unloading a key is refused while one inside is open, but only those of the same program are known.
   - Writing is checked by `regserver.exe`, which no program gets around. **Reading is only refused by the
     library**: a program that reads the file of the registry on its own sees everything.
-  - There are no audit lists.
+- Files and keys have audit lists, and what they ask for is noted in the log of security if the policy of `auditpol`
+  says so. As on Windows, at first nothing is audited, and only an administrator can see or change any of it.
+  - Noted: what is opened (4663), what is refused (4656), what is deleted (4660), changes in the values of the
+    registry (4657), in the policy (4719) and the clearing of the log (1102). The kernel says which program did it.
+  - A file is noted **when it is opened**, with everything that was asked for, and not the first time it is used.
+  - Keys are noted by the functions of the program itself: one that reads or writes the file of the registry on its
+    own is not noted.
+  - The numbers of the handles and of the session are not those of Windows.
+  - Of the subcategories, only "File System", "Registry" and "Handle Manipulation" are chosen. As on Windows,
+    what is refused is only noted with the last one too. The closing of handles (4658) is not noted. What services audit, changes in the policy
+    and the clearing of the log are always noted. Nothing is noted for the others: there are no logons or processes.
+  - There are no policies for each user, nor an audit of all the files at once (global lists).
 - Programs do have integrity levels, as on Windows, and the kernel enforces them. The desktop and what it
   opens run at the medium level, and the high one, that of an administrator, has to be asked for with
   [User Account Control](user-guide.md#user-account-control). What a program opens inherits its level.
@@ -726,8 +811,12 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   - At the low level, it can only write in `AppData\LocalLow` and `AppData\Local\Temp\Low`. It can
     still **read** every file and use the network, as on Windows.
   - Neither of them can change the processes, named objects, pipes or windows of a program of a higher
-    level, read its memory, simulate keys, listen to the keyboard of the others or change the time,
-    the network, the firewall or the screen. They cannot open raw sockets either.
+    level, read its memory or change the time, the network or the firewall. They cannot open raw
+    sockets either.
+  - At the medium level, a program can change the screen, simulate keys and the mouse (`SendInput`) and listen
+    to the keyboard of the others (`WH_KEYBOARD_LL`). As on Windows, what it simulates does not reach the
+    windows of a higher level, and it does not hear what is typed in them. Here it does hear Alt+Tab and what
+    goes with the Windows key, which are for the desktop. At the low level it can do none of this.
 - Above all of them there are only four programs of the system, which the kernel opens when they are needed.
   Nobody else can change their files, open their processes or answer what they ask:
   - `keeper.exe` has [the private keys](commands-and-certificates.md#the-guardian-of-the-keys).
@@ -763,7 +852,7 @@ with the real ones, on Linux and with Wine, and tested in windrost.
     `Svchost` and the `ServiceDll` and `ServiceMain` of each one. The `CoInitializeSecurityParam` and the like of
     a group are ignored.
   - Each one says who can use it, and `services.exe` enforces it: `sc sdshow` and `sc sdset`. It looks at it in
-    each request, and not only when the service is opened. There are no audit lists. The permissions of the manager
+    each request, and not only when the service is opened. Services have no audit lists. The permissions of the manager
     itself cannot be changed.
   - A service can open windows on the desktop, which on Windows are not seen.
 - The task scheduler is part of it. Tasks are kept in `C:\Windows\System32\Tasks`, in the format of Windows, and
@@ -773,13 +862,15 @@ with the real ones, on Linux and with Wine, and tested in windrost.
     session, so of those changes only locking and unlocking it happen.
   - Each task and each folder says who can see it, run it, change it and delete it. It is changed with the
     objects of `taskschd.dll` (`SetSecurityDescriptor`): the window does not show it.
+  - A program that is not of an administrator can register a task that asks for the highest rights, as on Windows,
+    but windrost runs it without them: otherwise it would be a way around User Account Control.
   - What happens to them is in the log `Microsoft-Windows-TaskScheduler/Operational`, which is their history.
   - They open programs. They do not call COM objects, send mail or show messages. `WakeToRun` does nothing.
   - Scripts can use the objects by name, from `Schedule.Service`, but these do not describe their types
     (`ITypeInfo`), and the numbers of their members are not those of Windows.
   - `mstask.dll` has the objects of before Windows Vista (`ITaskScheduler`, `ITask`, `ITaskTrigger`), but not the
     pages of the properties: `EditWorkItem` opens the window of the tasks.
-- `mmc.exe` only has three consoles: `services.msc`, `taskschd.msc` and `devmgmt.msc`. The one of the tasks creates them,
+- `mmc.exe` only has four consoles: `services.msc`, `taskschd.msc`, `eventvwr.msc` and `devmgmt.msc`. The one of the tasks creates them,
   changes them, imports and exports them, makes and deletes folders and shows the history of each one.
 
 **Devices**
@@ -854,10 +945,12 @@ with the real ones, on Linux and with Wine, and tested in windrost.
 - The files are **not** in the format of Windows (`.evtx`), and those of Windows cannot be opened. `wevtutil epl`
   writes them as XML, and `BackupEventLog`, as `.evt`.
 - windrost writes in it when it is turned on and off, what happens to the services, to the tasks and to the
-  devices, and when a log is cleared. In the log of security there are only the audits that services with that privilege ask for with
-  `AccessCheckAndAuditAlarm` and the like: there are no logons, and opening a file or a key is not noted.
-- The events of a manifest have no text of their own, the logs of other computers cannot be read, and there is no
-  window (`eventvwr`).
+  devices, and when a log is cleared. In the log of security there are the audits of files and keys, and those that services with that
+  privilege ask for with `AccessCheckAndAuditAlarm` and the like. There are no logons.
+- `eventvwr` shows the logs, filters them, saves them as XML and clears them, and opens those that were saved. It
+  shows the last 2000 events of each one. It has no custom views, and does not attach tasks to an event.
+- The events of a manifest have no text of their own, and the logs of other computers
+  cannot be read.
 
 **Shared folders**
 - `lanman.exe` uses the folders of other computers and shares those of this one, with SMB 2 and 3. It is the

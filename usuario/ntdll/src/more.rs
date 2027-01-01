@@ -5,10 +5,9 @@ use crate::path::{from_pointer, units};
 use crate::rtl::RtlSetLastWin32Error;
 use crate::strings::upper;
 use crate::sync::CriticalSection;
-use crate::syscalls::{
-    NtContinue, NtControlPhysicalPages, NtMapViewOfSection, NtQueueApcThread, NtUnmapViewOfSection,
-};
+use crate::syscalls::{NtContinue, NtControlPhysicalPages, NtQueueApcThread, NtUnmapViewOfSection};
 use crate::teb;
+use alloc::boxed::Box;
 use comun::nt::memory::physical;
 use comun::nt::{
     ClientId, CompletionPacket, Context, IoStatus, ObjectAttributes, Status, Teb, UnicodeString,
@@ -725,12 +724,7 @@ pub unsafe extern "system" fn RtlLcidToLocaleName(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtQueryDefaultLocale(of_user: u8, number: *mut u32) -> Status {
-    unsafe {
-        *number = match of_user {
-            0 => kernel32!("GetSystemDefaultLCID" as fn() -> u32)(),
-            _ => kernel32!("GetUserDefaultLCID" as fn() -> u32)(),
-        };
-    }
+    unsafe { *number = kernel32!("MiosLocaleNumber" as fn(u8) -> u32)(of_user) };
     Status::SUCCESS
 }
 
@@ -822,40 +816,6 @@ pub unsafe extern "system" fn NtUnmapViewOfSectionEx(
     unsafe { NtUnmapViewOfSection(process, base) }
 }
 
-/// Without any of the additional parameters.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn NtMapViewOfSectionEx(
-    section: u64,
-    process: u64,
-    base: *mut u64,
-    offset: *mut i64,
-    size: *mut u64,
-    kind: u32,
-    protection: u32,
-    _parameters: u64,
-    count: u32,
-) -> Status {
-    const DO_NOT_INHERIT: u32 = 2;
-    if count != 0 {
-        return Status::NOT_SUPPORTED;
-    }
-    let map = NtMapViewOfSection;
-    unsafe {
-        map(
-            section,
-            process,
-            base,
-            0,
-            0,
-            offset,
-            size,
-            DO_NOT_INHERIT,
-            kind,
-            protection,
-        )
-    }
-}
-
 /// `KCONTINUE_ARGUMENT` or, if it is not an address, whether to attend to what is pending.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtContinueEx(
@@ -871,7 +831,6 @@ pub unsafe extern "system" fn NtContinueEx(
     unsafe { NtContinue(context, alertable) }
 }
 
-/// The special ones, which do not wait for the thread to be waiting, are not supported.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtQueueApcThreadEx(
     thread: u64,
@@ -883,7 +842,7 @@ pub unsafe extern "system" fn NtQueueApcThreadEx(
 ) -> Status {
     match reserve {
         0 => unsafe { NtQueueApcThread(thread, routine, a, b, c) },
-        1 => Status::NOT_SUPPORTED, // QUEUE_USER_APC_FLAGS_SPECIAL_USER_APC
+        SPECIAL => unsafe { crate::syscalls::queue_special_apc(thread, routine, a, b, c) },
         reserve => match crate::namespace::check_type(reserve, "UserApcReserve") {
             Status::SUCCESS => unsafe { NtQueueApcThread(thread, routine, a, b, c) },
             error => error,
@@ -901,9 +860,85 @@ pub unsafe extern "system" fn NtQueueApcThreadEx2(
     b: u64,
     c: u64,
 ) -> Status {
-    match flags {
-        0 => unsafe { NtQueueApcThreadEx(thread, reserve, routine, a, b, c) },
-        _ => Status::NOT_SUPPORTED,
+    const WITH_CONTEXT: u32 = 0x1_0000;
+    const KNOWN: u32 = SPECIAL as u32 | WITH_CONTEXT;
+    if flags & !KNOWN != 0 {
+        return Status::INVALID_PARAMETER;
+    }
+    let is_special = flags & SPECIAL as u32 != 0;
+    // Both things are asked for in the same place by the other function.
+    if is_special && reserve != 0 {
+        return Status::INVALID_PARAMETER;
+    }
+    let how = if is_special { SPECIAL } else { reserve };
+    if flags & WITH_CONTEXT == 0 {
+        return unsafe { NtQueueApcThreadEx(thread, how, routine, a, b, c) };
+    }
+    let owner = kernel32!("GetProcessIdOfThread" as fn(u64) -> u32);
+    let own = kernel32!("GetCurrentProcessId" as fn() -> u32);
+    // What is prepared here is only seen by the threads of this process.
+    if unsafe { owner(thread) != own() } {
+        return Status::NOT_SUPPORTED;
+    }
+    let start = match is_special {
+        true => call_interrupted as *const () as u64,
+        false => call_waiting as *const () as u64,
+    };
+    let call = Box::into_raw(Box::new(WithContext {
+        routine,
+        data: CallbackData {
+            parameter: a,
+            context: ptr::null(),
+            rest: [b, c],
+        },
+    }));
+    let status = unsafe { NtQueueApcThreadEx(thread, how, start, call as u64, 0, 0) };
+    if !status.is_success() {
+        // SAFETY: nobody is going to call it.
+        drop(unsafe { Box::from_raw(call) });
+    }
+    status
+}
+
+/// `QUEUE_USER_APC_FLAGS_SPECIAL_USER_APC`
+const SPECIAL: u64 = 1;
+
+/// `APC_CALLBACK_DATA`
+#[repr(C)]
+struct CallbackData {
+    parameter: u64,
+    context: *const Context,
+    rest: [u64; 2],
+}
+
+struct WithContext {
+    routine: u64,
+    data: CallbackData,
+}
+
+/// `KiUserApcDispatcher` gives the context as the fourth argument.
+unsafe extern "system" fn call_interrupted(
+    call: *mut WithContext,
+    _: u64,
+    _: u64,
+    context: *const Context,
+) {
+    // SAFETY: it was made for this call, and the program chose the function.
+    unsafe {
+        let WithContext { routine, mut data } = *Box::from_raw(call);
+        data.context = context;
+        let routine: extern "system" fn(*const CallbackData) = core::mem::transmute(routine);
+        routine(&data);
+    }
+}
+
+/// In a wait, what is interrupted is this same place.
+unsafe extern "system" fn call_waiting(call: *mut WithContext) {
+    unsafe {
+        let mut context: Context = core::mem::zeroed();
+        context.flags = Context::FULL;
+        crate::exception::RtlCaptureContext(&mut context);
+        call_interrupted(call, 0, 0, &context);
     }
 }
 

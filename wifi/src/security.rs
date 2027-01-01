@@ -28,6 +28,25 @@ pub enum Method {
     Sae = 8,
 }
 
+/// What a card can do about how a network is protected. Most can do everything.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Skills {
+    /// The messages of WPA3 can go through it.
+    pub has_proof: bool,
+    /// Nobody knows whether they really do, so they are left for when there is no other way.
+    pub doubts_proof: bool,
+    /// It protects the management frames.
+    pub protects: bool,
+}
+
+impl Skills {
+    pub const ALL: Self = Self {
+        has_proof: true,
+        doubts_proof: false,
+        protects: true,
+    };
+}
+
 /// What a network is like for whoever wants to come in.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -98,6 +117,11 @@ fn read(body: &[u8]) -> Option<Security> {
 
 /// What it takes to come into a network, from its elements and what it says that it can do.
 pub fn kind_of(elements: &[u8], is_private: bool) -> Kind {
+    kind_for(elements, is_private, Skills::ALL)
+}
+
+/// The same, with a card that may not be able to do everything.
+pub fn kind_for(elements: &[u8], is_private: bool, skills: Skills) -> Kind {
     const COMPANY: [u8; 6] = [1, 3, 5, 11, 12, 13];
     const ENHANCED: u8 = 18;
     let Some(own) = element::find(elements, kind::SECURITY) else {
@@ -122,16 +146,21 @@ pub fn kind_of(elements: &[u8], is_private: bool) -> Kind {
     let has_old_group = security.group == cipher::TKIP;
     let is_known = has_old_group || security.group == cipher::CCMP;
     // The new things do not go with TKIP.
-    if !is_known || has_old_group && security.abilities & MUST_PROTECT != 0 {
+    let cannot_protect = has_old_group || !skills.protects;
+    if !is_known || cannot_protect && security.abilities & MUST_PROTECT != 0 {
         return Kind::Unknown;
     }
     let has = |method: Method| {
         let goes = method == Method::Password || !has_old_group;
         goes && security.methods.contains(&(method as u8))
     };
-    let known = [Method::Sae, Method::PasswordSha256, Method::Password];
+    let mut known = [Method::Sae, Method::PasswordSha256, Method::Password];
+    if skills.doubts_proof {
+        known.rotate_left(1);
+    }
     // WPA3 does not exist without protecting the orders.
-    let can = |method: &Method| *method != Method::Sae || security.abilities & CAN_PROTECT != 0;
+    let has_proof = skills.has_proof && skills.protects && security.abilities & CAN_PROTECT != 0;
+    let can = |method: &Method| *method != Method::Sae || has_proof;
     if let Some(method) = known.into_iter().filter(can).find(|&method| has(method)) {
         return Kind::Password(method);
     }
@@ -146,7 +175,8 @@ pub fn kind_of(elements: &[u8], is_private: bool) -> Kind {
     }
 }
 
-/// Whether the orders of that network are going to be protected.
+/// Whether the orders of that network are going to be protected, if the card can. With what this computer
+/// has asked with, whether it has said that they are.
 pub fn is_protected(elements: &[u8]) -> bool {
     let own = element::find(elements, kind::SECURITY).and_then(|own| read(own.body));
     own.is_some_and(|own| own.abilities & CAN_PROTECT != 0 && own.group != cipher::TKIP)
@@ -167,7 +197,7 @@ pub fn is_direct(elements: &[u8]) -> bool {
 }
 
 /// The elements with which this computer asks to come in.
-pub fn ask(method: Method, elements: &[u8]) -> Vec<u8> {
+pub fn ask(method: Method, elements: &[u8], skills: Skills) -> Vec<u8> {
     let mut body = Vec::from([1, 0]);
     let suite = |body: &mut Vec<u8>, number: u8| {
         body.extend(OWNER);
@@ -183,7 +213,7 @@ pub fn ask(method: Method, elements: &[u8]) -> Vec<u8> {
         body.extend([1, 0]);
         suite(&mut body, number);
     }
-    let is_protected = is_protected(elements);
+    let is_protected = skills.protects && is_protected(elements);
     let mut abilities = 0;
     if is_protected {
         abilities |= CAN_PROTECT;

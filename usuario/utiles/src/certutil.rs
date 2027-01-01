@@ -99,6 +99,10 @@ pub fn to_hex(data: &[u8]) -> String {
     })
 }
 
+pub fn sha256(file: &mut File) -> std::io::Result<Option<Vec<u8>>> {
+    hash(file, "SHA256", 32)
+}
+
 /// With the position before and the letters after.
 pub fn hex_line(position: usize, data: &[u8]) -> String {
     let mut text = String::new();

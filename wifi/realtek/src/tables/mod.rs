@@ -2,19 +2,35 @@
 //! them is only for a certain board, or for a certain way of reaching it.
 
 mod countries;
+pub(crate) mod rtl8723d;
+pub(crate) mod rtl8812a;
+pub(crate) mod rtl8814a;
+pub(crate) mod rtl8821a;
 pub(crate) mod rtl8821c;
 pub(crate) mod rtl8822b;
+pub(crate) mod rtl8822c;
+pub(crate) mod turns;
 
 pub(crate) use countries::COUNTRIES;
 use wifi::{Band, Channel};
+use wifi_card::wide::{Place, Width};
 
-/// For each band, for each radio and for each speed: the power that the board gives by itself.
-pub(crate) type PowerByRate = [[[i8; 28]; 2]; 2];
+/// The power that the board gives by itself.
+pub(crate) struct PowerByRate {
+    /// For each band, for each radio and for each speed.
+    pub speeds: [[[i8; 28]; 2]; 2],
+    /// Those of 802.11ac, which are only in 5 GHz: for each radio, ten with one stream and ten with two.
+    pub fast: [[i8; 20]; 2],
+}
 
-/// For each region, for each kind of speed and for each channel: the most that it is allowed.
+/// For each region, for each kind of speed and for each channel: the most that it is allowed. The kinds
+/// are 802.11b, 802.11g, 802.11n with one and with two streams, and the same two of 802.11ac.
 pub(crate) struct Limits {
     pub two: [[[i8; 14]; 4]; 13],
-    pub five: [[[i8; 25]; 4]; 13],
+    pub five: [[[i8; 25]; 6]; 13],
+    /// With 40 MHz, without the first two kinds; and with 80, only those of 802.11ac.
+    pub forty: [[[i8; 12]; 4]; 13],
+    pub eighty: [[[i8; 6]; 2]; 13],
 }
 
 /// How the power is corrected for each degree that the chip is warmer, or colder, than when it was
@@ -61,13 +77,42 @@ pub(crate) fn region(country: [u8; 2], band: Band) -> Region {
 }
 
 impl Limits {
-    /// Among 0, 802.11b; 1, 802.11g; 2, one stream of 802.11n; and 3, two.
-    pub fn most(&self, region: Region, kind: usize, channel: Channel) -> Option<i8> {
+    /// The least that is allowed in any of the channels that are inside one, each one as wide as it is.
+    /// What is of before 802.11n is never wider than 20 MHz, nor that wider than 40.
+    pub fn most(&self, region: Region, kind: usize, place: Place) -> Option<i8> {
+        let widest = match kind {
+            0 | 1 => Width::Twenty,
+            2 | 3 => Width::Forty,
+            _ => Width::Eighty,
+        };
+        let used = place.width.min(widest);
+        let all = [Width::Twenty, Width::Forty, Width::Eighty].into_iter();
+        all.take_while(|&width| width <= used)
+            .map(|width| match width {
+                Width::Twenty => self.narrow(region, kind, place.channel),
+                _ => self.wide(region, kind, width, place.center_with(width)),
+            })
+            .try_fold(i8::MAX, |least, one| one.map(|one| least.min(one)))
+    }
+
+    fn wide(&self, region: Region, kind: usize, width: Width, center: u8) -> Option<i8> {
+        const FORTY: [u8; 12] = [38, 46, 54, 62, 102, 110, 118, 126, 134, 142, 151, 159];
+        const EIGHTY: [u8; 6] = [42, 58, 106, 122, 138, 155];
+        let own = |all: &[u8]| all.iter().position(|&one| one == center);
+        let region = region as usize;
+        match width {
+            Width::Eighty => Some(self.eighty[region][kind.checked_sub(4)?][own(&EIGHTY)?]),
+            _ => Some(self.forty[region][kind.checked_sub(2)?][own(&FORTY)?]),
+        }
+    }
+
+    /// Among 0, 802.11b; 1, 802.11g; 2, one stream of 802.11n; 3, two; and the same two of 802.11ac.
+    fn narrow(&self, region: Region, kind: usize, channel: Channel) -> Option<i8> {
         let region = region as usize;
         match channel.band {
             Band::Two => {
                 let at = usize::from(channel.number).checked_sub(1)?;
-                self.two[region][kind].get(at).copied()
+                self.two[region].get(kind)?.get(at).copied()
             }
             _ => {
                 let own = wifi_card::air::channels(true).filter(|one| one.band == Band::Five);
@@ -86,14 +131,21 @@ pub(crate) struct Own {
     pub way: u8,
     pub package: u8,
     pub cut: u8,
+    /// Those of the older ones do not ask about the board, but about its amplifiers: which there are, and
+    /// of what kind.
+    pub amplifiers: Option<(u8, u32)>,
 }
 
 impl Own {
-    fn meets(self, condition: u32) -> bool {
+    fn meets(self, condition: u32, kinds: u32) -> bool {
         // Those that are not said are for any.
         let is = |said: u32, own: u8| said == 0 || said == u32::from(own);
         let or_any = |own: u8| if own == 0 { 15 } else { own };
-        condition & 0xFF == u32::from(self.board)
+        let has_board = match self.amplifiers {
+            None => condition & 0xFF == u32::from(self.board),
+            Some(own) => has_amplifiers(condition & 0xFF, kinds, own),
+        };
+        has_board
             && is(condition >> 8 & 0xF, self.way)
             && is(condition >> 12 & 0xF, or_any(self.package))
             && is(condition >> 24 & 0xF, or_any(self.cut))
@@ -105,7 +157,8 @@ impl Own {
         const DECIDES: u32 = 1 << 30;
         const OTHERWISE: u32 = 2;
         const END: u32 = 3;
-        let mut condition = 0;
+        // Several conditions in a row are for any of them.
+        let mut meets = false;
         let (mut applies, mut is_chosen) = (true, false);
         list.as_chunks::<2>()
             .0
@@ -115,10 +168,10 @@ impl Own {
                     match at >> 28 & 0b11 {
                         END => (applies, is_chosen) = (true, false),
                         OTHERWISE => applies = !is_chosen,
-                        _ => condition = at,
+                        _ => meets |= self.meets(at, value),
                     }
                 } else if at & DECIDES != 0 {
-                    applies = !is_chosen && self.meets(condition);
+                    applies = core::mem::take(&mut meets) && !is_chosen;
                     is_chosen |= applies;
                 } else if applies {
                     return Some((at, value));
@@ -126,6 +179,16 @@ impl Own {
                 None
             })
     }
+}
+
+/// Whether there are all those that are asked for, and of the same kind.
+fn has_amplifiers(asked: u32, kinds: u32, (own, own_kinds): (u8, u32)) -> bool {
+    const AMPLIFIERS: u32 = 0xF;
+    let is_same = |at: u32| {
+        let kind = |all: u32| all >> (at * 8) & 0xFF;
+        asked >> at & 1 == 0 || kind(kinds) == kind(own_kinds)
+    };
+    asked & AMPLIFIERS == 0 || asked & !u32::from(own) == 0 && (0..4).all(is_same)
 }
 
 #[cfg(test)]
@@ -170,17 +233,38 @@ mod tests {
             0,
             5,
             0,
+            IF | 2,
+            0,
+            OR_IF | 9,
+            0,
+            THEN,
+            0,
+            6,
+            0,
+            END,
+            0,
         ];
         let own = |board, way| Own {
             board,
             way,
             package: 0,
             cut: 1,
+            amplifiers: None,
         };
-        assert_eq!(read(own(2, 1), LIST), [1, 2, 5]);
+        assert_eq!(read(own(2, 1), LIST), [1, 2, 5, 6]);
         assert_eq!(read(own(3, 2), LIST), [1, 3, 5]);
         assert_eq!(read(own(3, 1), LIST), [1, 4, 5]);
-        assert_eq!(read(own(9, 2), LIST), [1, 4, 5]);
+        assert_eq!(read(own(9, 2), LIST), [1, 4, 5, 6]);
+    }
+
+    #[test]
+    fn the_older_ones_ask_about_the_amplifiers() {
+        let own = (0b0_1011, 0x0100_0005);
+        assert!(has_amplifiers(0, !0, own) && has_amplifiers(0x10, !0, own));
+        assert!(has_amplifiers(0b0001, 5, own) && !has_amplifiers(0b0001, 4, own));
+        assert!(has_amplifiers(0b1001, 0x0100_0005, own));
+        // One that is not there, whatever its kind; and Bluetooth, which is not either.
+        assert!(!has_amplifiers(0b0100, 0, own) && !has_amplifiers(0b1_0001, 5, own));
     }
 
     #[test]
@@ -194,8 +278,27 @@ mod tests {
         };
         let limits = &rtl8822b::LIMITS_0;
         assert_eq!(
-            limits.most(Region::Fcc, 1, channel),
+            limits.most(Region::Fcc, 1, Place::narrow(channel)),
             Some(limits.five[0][1][24])
         );
+        // In a wide one, the strictest of all.
+        let place = Place {
+            channel: Channel {
+                band: Band::Five,
+                number: 40,
+            },
+            width: Width::Eighty,
+        };
+        let all = [
+            limits.five[0][4][1],
+            limits.forty[0][2][0],
+            limits.eighty[0][0][0],
+        ];
+        let least = |count: usize| all[..count].iter().min().copied();
+        assert_eq!(limits.most(Region::Fcc, 4, place), least(3));
+        let of_forty = limits.five[0][2][1].min(limits.forty[0][0][0]);
+        assert_eq!(limits.most(Region::Fcc, 2, place), Some(of_forty));
+        let of_twenty = Some(limits.five[0][1][1]);
+        assert_eq!(limits.most(Region::Fcc, 1, place), of_twenty);
     }
 }

@@ -71,7 +71,16 @@ pub fn create(parent: Window, images: usize) -> Window {
     window
 }
 
-/// The one of the folders of tasks.
+/// One of a tree with several.
+pub struct Node<'a> {
+    /// The path of the one that contains it, which goes before.
+    pub parent: Option<&'a str>,
+    pub path: String,
+    pub name: String,
+    pub image: i32,
+}
+
+/// The one of the folders of tasks, and the one of the logs.
 pub struct Folders {
     pub window: Window,
     /// The path of each one, in the order in which they are shown.
@@ -107,10 +116,31 @@ impl Folders {
         }
     }
 
-    /// Shows these, in which each one goes after the one that contains it. The one that was
-    /// selected still is, if it is there.
+    /// Shows these, in which each one goes after the one that contains it.
     pub fn set(&self, paths: &[String]) {
+        let nodes = paths.iter().map(|path| {
+            let (parent, name) = path.rsplit_once('\\').unwrap_or_default();
+            let parent = if parent.is_empty() { "\\" } else { parent };
+            let is_inside = path != parent && paths.iter().any(|one| one == parent);
+            let library = either!("Biblioteca de tareas", "Task Scheduler Library");
+            Node {
+                parent: is_inside.then_some(parent),
+                path: path.clone(),
+                name: if is_inside { name } else { library }.to_owned(),
+                image: if is_inside {
+                    icons::FOLDER
+                } else {
+                    icons::CONSOLE
+                },
+            }
+        });
+        self.fill(&nodes.collect::<Vec<_>>());
+    }
+
+    /// The same, with their names. The one that was selected still is, if it is there.
+    pub fn fill(&self, nodes: &[Node]) {
         const EXPANDED: usize = 2;
+        let paths = nodes.iter().map(|one| &one.path);
         if self.all.borrow().iter().map(|one| &one.1).eq(paths) {
             return;
         }
@@ -119,18 +149,11 @@ impl Folders {
         self.all.take();
         self.window.quietly(|| self.window.send(DELETE, 0, ROOT));
         let mut all: Vec<(isize, String)> = Vec::new();
-        for path in paths {
-            let (parent, name) = path.rsplit_once('\\').unwrap_or_default();
-            let parent = if parent.is_empty() { "\\" } else { parent };
-            let parent = all.iter().find(|one| one.1 == parent);
-            let (parent, name, image) = match parent {
-                Some(parent) => (parent.0, name, icons::FOLDER),
-                None => {
-                    let name = either!("Biblioteca de tareas", "Task Scheduler Library");
-                    (ROOT, name, icons::CONSOLE)
-                }
-            };
-            all.push((insert(self.window, parent, name, image), path.clone()));
+        for node in nodes {
+            let parent = all.iter().find(|one| Some(one.1.as_str()) == node.parent);
+            let parent = parent.map_or(ROOT, |one| one.0);
+            let item = insert(self.window, parent, &node.name, node.image);
+            all.push((item, node.path.clone()));
             self.window.send(EXPAND, EXPANDED, parent);
         }
         let item = all.iter().find(|one| one.1 == chosen).or(all.first());

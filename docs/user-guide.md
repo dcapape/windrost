@@ -158,7 +158,9 @@ return the same exit codes.
 | `sc`, `net start`, `net stop` | Create, start, stop and configure services; see [Services and scheduled tasks](#services-and-scheduled-tasks) |
 | `schtasks` | Programs that open on their own at a certain time, when the computer starts or when something happens |
 | `net use`, `net share`, `net view` | The folders of other computers, and sharing yours; see [Shared folders](#shared-folders-of-the-network) |
-| `wevtutil`, `eventcreate` | Look at the event log, and write in it |
+| `sfc`, `secedit` | Find and repair changed system files, and give them their permissions back; see [The folders of the system](#the-folders-of-the-system) |
+| `wevtutil`, `eventcreate`, `eventvwr` | Look at the event log, and write in it; see [What has happened](#what-has-happened) |
+| `auditpol` | Choose what is noted about who uses the files and the keys |
 | `icacls`, `takeown` | Show and change who can use a file, and make it yours; see [Permissions of files](#permissions-of-files) |
 | `rundll32`, `regsvr32` | Call a function of a DLL, and register one |
 | `sudo` | Do something with the rights of an administrator; see [User Account Control](#user-account-control) |
@@ -180,7 +182,7 @@ return the same exit codes.
 Each one shows its options with `/?`, or with `--help` in the case of `curl` and `tar`. `sort`, `find`
 and `timeout` are also there, but only inside `cmd`: see below.
 
-PowerShell, `wmic`, `chkdsk`, `diskpart`, `sfc`, `dism` and `bcdedit` are not available.
+PowerShell, `wmic`, `chkdsk`, `diskpart`, `dism` and `bcdedit` are not available.
 
 The task manager lists, ends and suspends processes, and shows processor, memory, disk and network
 usage. It does not show the graphics card or the disk and network usage of each program.
@@ -341,7 +343,8 @@ updates it.
 
 ### Windrost Update
 
-It works like Windows Update, for the apps installed with `gestor`: it does not update windrost itself. Its
+It works like Windows Update, for the apps installed with `gestor`, which include the
+[settings window](#settings): it does not update windrost itself. Its
 [service](#services-and-scheduled-tasks), `wuauserv`, starts with windrost and looks for new versions every
 12 hours. If it is stopped or disabled in `services.msc`, the apps are not kept up to date. What it finds stays pending
 until you install it from its window, **Windrost Update** in Start. Only what leaves the apps without updates
@@ -501,6 +504,11 @@ The program is [Windrost Settings](https://github.com/dcapape/windrost-settings)
 repository because it is also for Windows 10 and 11. On Windows it changes the settings of that
 computer.
 
+It comes with windrost, as if `gestor` had installed it: `gestor update configuracion` or
+[Windrost Update](#windrost-update) updates it, without waiting for a new ISO. If you remove it with
+`gestor remove configuracion`, the version that came in the ISO opens instead, so there are always
+settings.
+
 Formats start as they are written in Spain, and can be changed to those of more than 180 other
 languages and countries. Programs notice the change without being reopened.
 
@@ -522,7 +530,7 @@ of the desktop, changes the picture when they take turns.
 
 ### Wifi
 
-No real wifi card has been tested yet; [Compatibility](compatibility.md#wifi) says which ones have a
+Only one real wifi card has been tried yet; [Compatibility](compatibility.md#wifi) says which ones have a
 driver. With one:
 
 1. Open `configuracion wifi`, choose a network and press **Conectar**.
@@ -695,9 +703,7 @@ administrator. The page **Acceso efectivo** says what a user or a group ends up 
 rules added up.
 
 With several files and folders chosen, **Propiedades** adds up their size, and changes the attributes and the
-permissions of all of them. If their permissions differ, **Editar** asks first, and leaves them all the same. The
-main folders of the system, such as `C:\Windows`, show their permissions but do not let anyone change them, even if
-**Acceso efectivo** says that an administrator can.
+permissions of all of them. If their permissions differ, **Editar** asks first, and leaves them all the same.
 
 `icacls` does the same with commands, and can also reach everything inside a folder:
 
@@ -715,8 +721,39 @@ takeown /f folder /r /d y
   [User Account Control](#user-account-control).
 - If you lock yourself out of something, `takeown` from a console of an administrator gives it back to you,
   and `icacls /reset` leaves it as it was.
-- They cannot be changed in `C:\Windows`, `C:\Windows\System32`, `C:\Users`, `C:\ProgramData`, your own
-  folder and what windrost depends on, nor in USB sticks and other drives.
+- They cannot be changed in the few files that windrost itself depends on, such as `kernel32.dll`, nor in
+  USB sticks and other drives.
+
+### The folders of the system
+
+`C:\Windows`, `C:\Windows\System32`, `C:\Program Files` and `C:\Program Files (x86)` belong to
+`NT SERVICE\TrustedInstaller`, as in Windows, and so do the files that windrost brings. An administrator can put
+other files in them, but has to take a folder before changing its permissions, and one of those files before
+changing, renaming or deleting it. In the window, write `Administrators` as the owner. With commands:
+
+```
+takeown /f C:\Windows /a
+icacls C:\Windows /grant Users:(OI)(CI)M
+```
+
+**This can leave windrost unusable, or let any program change the system.** To give all of them the
+permissions that they had:
+
+```
+secedit /configure /cfg %windir%\inf\defltbase.inf /db defltbase.sdb
+```
+
+And to find the files that are not as windrost brought them:
+
+```
+sfc /scannow
+```
+
+Those files are repaired when the computer starts, whether you have run `sfc` or not.
+
+If you can no longer read `C:\Windows`, `C:\Windows\System32` or `C:\Program Files`, or change your own folder,
+restart: windrost gives that folder its original permissions back when it starts. It does the same with each of its
+own files that you cannot read, but not with those that other programs have put there.
 
 ## Services and scheduled tasks
 
@@ -788,6 +825,23 @@ digital**, in the properties, says who has signed the one that a device has.
 Many drivers of manufacturers do not work yet: see [Compatibility](compatibility.md#system-limitations). One
 that fails stops the computer, even if it is signed. If that happens when it starts, the device is left
 stopped the next time.
+
+## What has happened
+
+`eventvwr`, or **Visor de eventos** in Start, shows the event logs: what windrost, the services and the programs have
+written down. On the left are the logs, in the middle the events of the chosen one, and below what the event says.
+**Filtrar registro actual** leaves only some of them, by their level, date, source or number. **Guardar eventos como**
+writes them in a file, which can be opened again there. A double click opens an event, with its XML.
+
+The log of security needs [the rights of an administrator](#user-account-control), and so does clearing any of them.
+
+To know who uses a file or a folder:
+
+1. Say that files are audited: `sudo auditpol /set /subcategory:"File System" /success:enable /failure:enable`.
+   For what is refused, as on Windows, `/subcategory:"Handle Manipulation" /failure:enable` is needed too.
+2. In its properties, **Seguridad**, **Editar**, **Auditoría**, add who and what is to be noted. For a key it is in the
+   permissions of `regedit`. It takes the rights of an administrator.
+3. Look at the log **Seguridad** in the event viewer. `sudo auditpol /clear /y` stops it.
 
 ## Shared folders of the network
 
@@ -884,6 +938,9 @@ and you can keep other files there too. Writing the image to the stick again era
 
 Take the stick out only once the computer is off. If you take it out before, windrost says so and goes on,
 but that file may be left unfinished.
+
+With a wifi card, that file also says how coming into each network goes, step by step: it helps to find out
+why it fails.
 
 Neither the photo nor the file shows names or whole addresses of the devices around.
 

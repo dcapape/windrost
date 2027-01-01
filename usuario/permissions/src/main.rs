@@ -72,9 +72,11 @@ struct Items {
     failed: RefCell<Option<String>>,
 }
 
-/// Its owner and its list, in a single block.
-fn read(path: &Path) -> Answer<Vec<u8>> {
-    const PARTS: u32 = OWNER_PART | LIST_PART;
+/// Its owner and its list.
+const USUAL: u32 = OWNER_PART | LIST_PART;
+
+/// Those parts, in a single block.
+fn read(path: &Path, parts: u32) -> Answer<Vec<u8>> {
     const BUFFER_TOO_SMALL: u32 = 122;
     let name = wide(&path.display().to_string());
     let mut data = vec![0; 1024];
@@ -82,7 +84,7 @@ fn read(path: &Path) -> Answer<Vec<u8>> {
         let (size, mut needed) = (data.len() as u32, 0);
         // SAFETY: the name ends in a null and the block has that size.
         let result = done(unsafe {
-            GetFileSecurityW(name.as_ptr(), PARTS, data.as_mut_ptr(), size, &mut needed)
+            GetFileSecurityW(name.as_ptr(), parts, data.as_mut_ptr(), size, &mut needed)
         });
         match result {
             Ok(()) => return Ok(data),
@@ -105,8 +107,8 @@ fn for_file(new: &Descriptor) -> Descriptor {
 
 impl Items {
     fn new(all: Vec<Item>) -> Self {
-        let first = read(&all[0].path);
-        let is_like_first = |item: &Item| match (&first, read(&item.path)) {
+        let first = read(&all[0].path, USUAL);
+        let is_like_first = |item: &Item| match (&first, read(&item.path, USUAL)) {
             (Ok(first), Ok(own)) => {
                 access::are_alike(first, &own, item.is_folder == all[0].is_folder)
             }
@@ -156,9 +158,9 @@ impl Object for Items {
     fn read(&self) -> Answer<Descriptor> {
         const INVALID_DATA: u32 = 13;
         for item in &self.all {
-            read(&item.path)?;
+            read(&item.path, USUAL)?;
         }
-        Descriptor::parse(&read(&self.model().path)?).ok_or(INVALID_DATA)
+        Descriptor::parse(&read(&self.model().path, USUAL)?).ok_or(INVALID_DATA)
     }
 
     /// The rest are changed even if one fails.
@@ -180,6 +182,23 @@ impl Object for Items {
             }
         }
         result
+    }
+
+    fn has_audit(&self) -> bool {
+        self.all.len() == 1
+    }
+
+    fn read_audit(&self) -> Answer<Descriptor> {
+        const INVALID_DATA: u32 = 13;
+        let data = read(&self.all[0].path, access::AUDIT_PART)?;
+        Descriptor::parse_audit(&data).ok_or(INVALID_DATA)
+    }
+
+    fn write_audit(&self, parts: u32, new: &Descriptor) -> Answer {
+        let name = wide(&self.all[0].path.display().to_string());
+        let data = new.audit_bytes();
+        // SAFETY: the name ends in a null and the descriptor is whole.
+        done(unsafe { SetFileSecurityW(name.as_ptr(), parts, data.as_ptr()) })
     }
 
     fn differs(&self) -> bool {

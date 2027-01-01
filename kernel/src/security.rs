@@ -12,6 +12,7 @@ use crate::object::Object;
 use crate::process::Process;
 use crate::scheduler;
 use crate::sync::SpinLock;
+use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -20,10 +21,14 @@ use comun::keeper;
 use comun::nt::{Status, file, integrity, rights};
 use comun::privilege;
 use core::net::{IpAddr, SocketAddr};
-use core::sync::atomic::{AtomicU32, Ordering::SeqCst};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::SeqCst};
 
 /// The credentials of a process, or those that one of its threads takes for a while.
 pub struct Token {
+    /// It and its copies have different ones.
+    pub id: u64,
+    /// Another number each time that it changes.
+    modified: AtomicU64,
     level: AtomicU32,
     /// Those that it has and those that are on (`comun::privilege`).
     privileges: SpinLock<[u64; 2]>,
@@ -55,13 +60,21 @@ impl Container {
     }
 }
 
+fn next_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(0x1_0001);
+    NEXT.fetch_add(1, SeqCst)
+}
+
 impl Token {
     pub fn new(level: u32) -> Arc<Self> {
         let privileges = [
             privilege::of_level(level),
             privilege::enabled_at_start(level),
         ];
+        let id = next_id();
         Arc::new(Self {
+            id,
+            modified: AtomicU64::new(id),
             level: AtomicU32::new(level),
             privileges: SpinLock::new(privileges),
             container: None,
@@ -76,7 +89,10 @@ impl Token {
     /// Another one, of a program that is confined.
     pub fn confined(&self, level: u32, container: Option<Arc<Container>>) -> Arc<Self> {
         let level = self.level().min(level);
+        let id = next_id();
         let copy = Arc::new(Self {
+            id,
+            modified: AtomicU64::new(id),
             level: AtomicU32::new(level),
             privileges: SpinLock::new([0; 2]),
             container,
@@ -110,6 +126,21 @@ impl Token {
         let [present, enabled] = &mut *privileges;
         *present &= !gone;
         *enabled = (*enabled & !off | on) & *present;
+        self.modified.store(next_id(), SeqCst);
+    }
+
+    pub fn modified(&self) -> u64 {
+        self.modified.load(SeqCst)
+    }
+
+    /// The session that whoever has it started: that of the system or that of the user.
+    pub fn logon(&self) -> u64 {
+        const SYSTEM: u64 = 0x3E7;
+        const USER: u64 = 0x1_0000;
+        match self.level() >= integrity::SYSTEM {
+            true => SYSTEM,
+            false => USER,
+        }
     }
 
     pub fn level(&self) -> u32 {
@@ -173,34 +204,50 @@ fn is_foreign(other: &Token) -> bool {
     own.as_ref().unwrap_or(&thread.process.token).escapes(other)
 }
 
-/// Whether the current thread can talk to that address. This computer is not in its network.
-pub fn may_reach(to: SocketAddr) -> Result<(), Status> {
-    /// Names have to be asked for, and it is in the local network where they usually are.
-    const NAMES: u16 = 53;
-    let Some(container) = container() else {
-        return Ok(());
-    };
-    let what = container.what();
-    let ip = to.ip().to_canonical();
-    let is_private = match ip {
+/// Whether that address is in the local network. Windows only makes a difference if the network is a
+/// private one, and here they all are.
+fn is_private(ip: IpAddr) -> bool {
+    match ip {
         IpAddr::V4(ip) => {
             ip.is_private() || ip.is_link_local() || ip.is_broadcast() || ip.is_multicast()
         }
         IpAddr::V6(ip) => ip.is_unique_local() || ip.is_unicast_link_local() || ip.is_multicast(),
-    };
-    let goes_out = what.can(access::INTERNET) || what.can(access::INTERNET_SERVER);
-    let is_allowed = match is_private {
-        _ if ip.is_loopback() || ip.is_unspecified() => false,
-        true => what.can(access::PRIVATE_NETWORK) || goes_out && to.port() == NAMES,
-        false => goes_out,
-    };
-    match is_allowed {
+    }
+}
+
+impl Container {
+    /// Whether it can talk to that address of another computer.
+    pub fn may_reach(&self, to: SocketAddr) -> bool {
+        /// Names have to be asked for, and it is in the local network where they usually are. In
+        /// Windows it is a service that asks.
+        const NAMES: u16 = 53;
+        let what = self.what();
+        let goes_out = what.can(access::INTERNET) || what.can(access::INTERNET_SERVER);
+        match is_private(to.ip().to_canonical()) {
+            true => what.can(access::PRIVATE_NETWORK) || goes_out && to.port() == NAMES,
+            false => goes_out,
+        }
+    }
+
+    /// Whether another computer can call it.
+    pub fn may_be_called(&self, from: IpAddr) -> bool {
+        self.what().can(match is_private(from.to_canonical()) {
+            true => access::PRIVATE_NETWORK,
+            false => access::INTERNET_SERVER,
+        })
+    }
+}
+
+/// Whether the current thread can talk to that address with a socket that is not confined. Those that
+/// are, are looked at when they do it.
+pub fn may_reach(to: SocketAddr) -> Result<(), Status> {
+    match container().is_none_or(|container| container.may_reach(to)) {
         true => Ok(()),
         false => Err(Status::ACCESS_DENIED),
     }
 }
 
-/// Whether it can wait for others to call.
+/// Whether it can wait for others to call, also with one of those.
 pub fn may_listen() -> Result<(), Status> {
     let can = |container: Arc<Container>| {
         let what = container.what();
@@ -381,15 +428,40 @@ pub fn may_open(drive: char, path: &str, access: u32) -> Result<(), Status> {
     }
 }
 
-/// Whether the permissions of a path can be changed. Those of the folders that everything else
-/// hangs from cannot: nobody could use the computer.
+/// Whether the permissions of a path can be changed. Those of the guardian cannot. If somebody locks
+/// the user out of the folders of the system, see `Permissions::rescue`.
 pub fn may_protect(path: &str) -> bool {
+    level() >= integrity::SYSTEM || !is_of_keeper(path)
+}
+
+/// Whether a path is of the guardian or of what it keeps.
+pub fn is_of_keeper(path: &str) -> bool {
     let path = path.trim_end_matches('\\').to_lowercase();
-    level() >= integrity::SYSTEM
-        || !(is_in(keeper::FOLDER, &path)
-            || is_in(&path, keeper::SYSTEM) && !path.is_empty()
-            || is_keeper_file(&path)
-            || FIXED_FOLDERS.contains(&path.as_str()))
+    is_in(keeper::FOLDER, &path) || is_keeper_file(&path)
+}
+
+/// The files that windrost has just put on the disk and that belong to whoever installs it, in
+/// lowercase and without the drive.
+static INSTALLED: SpinLock<BTreeSet<String>> = SpinLock::new(BTreeSet::new());
+
+/// Writes them down. They are paths with the drive.
+pub fn set_installed<'a>(files: impl Iterator<Item = &'a str>) {
+    let files = files.filter(|path| keeper::is_protected(path));
+    let files = files
+        .map(|path| path["C:".len()..].to_lowercase())
+        .collect();
+    *INSTALLED.lock() = files;
+}
+
+pub fn installed() -> BTreeSet<String> {
+    INSTALLED.lock().clone()
+}
+
+/// Whether, even if nobody has decided anything, not even an administrator can decide who uses that
+/// path without taking it first.
+pub fn is_of_installer(path: &str) -> bool {
+    let path = path.trim_end_matches('\\').to_lowercase();
+    INSTALLER_FOLDERS.contains(&path.as_str()) || INSTALLED.lock().contains(&path)
 }
 
 /// What a path is for the permissions that files have if nobody decides otherwise.
@@ -399,7 +471,11 @@ pub enum Place {
     Kept,
     /// Something that the guardian is made of.
     OfKeeper,
-    /// One of the folders of the system, that is, the first one that is.
+    /// One of the folders of the system that belong to whoever installs it.
+    Installer,
+    /// A file that windrost brings.
+    Installed,
+    /// The other folder of the system: the Start menu of all the users.
     System,
     /// The root, and the folders that cannot change their name.
     Fixed,
@@ -416,8 +492,12 @@ pub fn place(path: &str, is_folder: bool) -> Place {
         Place::Kept
     } else if is_keeper_file(path) {
         Place::OfKeeper
+    } else if INSTALLER_FOLDERS.contains(&path) {
+        Place::Installer
     } else if SYSTEM_FOLDERS.iter().any(|folder| is_system(folder)) {
         Place::System
+    } else if !is_folder && INSTALLED.lock().contains(path) {
+        Place::Installed
     } else if path.is_empty() || FIXED_FOLDERS.contains(&path) {
         Place::Fixed
     } else if !is_folder && path.rfind('\\') == Some(0) {
@@ -433,8 +513,11 @@ pub fn owner_of(place: Place, path: &str) -> &'static [u8] {
     match place {
         Place::Kept | Place::OfKeeper => access::SYSTEM,
         _ if is_in(keeper::FOLDER, path) => access::SYSTEM,
+        Place::Installer | Place::Installed => access::INSTALLER,
+        Place::Fixed if path.is_empty() => access::INSTALLER,
         Place::Fixed if path == PROFILE => access::USER,
-        Place::System | Place::Fixed | Place::RootFile => access::ADMINISTRATORS,
+        Place::Fixed => access::SYSTEM,
+        Place::System | Place::RootFile => access::ADMINISTRATORS,
         _ if SYSTEM_FOLDERS.iter().any(|folder| is_system(folder)) => access::ADMINISTRATORS,
         _ => access::USER,
     }
@@ -463,6 +546,14 @@ const SYSTEM_FOLDERS: [&str; 4] = [
     r"\program files\",
     r"\program files (x86)\",
     r"\programdata\microsoft\windows\start menu\",
+];
+
+/// Those of them that belong to whoever installs the system. What is inside inherits from them.
+const INSTALLER_FOLDERS: [&str; 4] = [
+    r"\windows",
+    r"\windows\system32",
+    r"\program files",
+    r"\program files (x86)",
 ];
 
 /// The folders that the ones above are in, and those of the users, which cannot change their name

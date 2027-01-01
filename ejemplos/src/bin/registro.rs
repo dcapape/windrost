@@ -1132,7 +1132,7 @@ const AUTHORS: &str = r"Software\mi-os-autoria";
 const OTHER: &str = r"C:\Pruebas\otro.exe";
 
 /// Shows what the command `autoria` says, without the dates, which change every time, and returns
-/// it.
+/// it. Of those that the test itself has made it does not say the year either.
 fn show_authors(arguments: &[&str]) -> Vec<String> {
     let output = Command::new("autoria").args(arguments).output();
     let output = output.expect("no hay autoria");
@@ -1147,7 +1147,11 @@ fn show_authors(arguments: &[&str]) -> Vec<String> {
         let line = match (label, rest.map(str::trim_start)) {
             // "27/12/2026  14:03", and two spaces.
             (Some(label), Some(rest)) if rest.as_bytes().get(2) == Some(&b'/') => {
-                format!("{label} <{}> {}", &rest[6..10], &rest[19..])
+                let year = match &rest[6..10] {
+                    year if year >= "2026" => "now",
+                    year => year,
+                };
+                format!("{label} <{year}> {}", &rest[19..])
             }
             (Some(label), Some(rest)) => format!("{label} {rest}"),
             _ => line.to_owned(),

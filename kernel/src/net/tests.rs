@@ -7,11 +7,13 @@ use super::{Class, Entry, Family, Kind, Owner, Stack, discovery, fragments, pack
 use crate::arch::{lines, pci};
 use crate::println;
 use crate::scheduler::{self, TICKS_PER_SECOND, ticks};
+use crate::security::Container;
 use crate::sync::Mutex;
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use comun::access;
 use comun::nt::{Endpoint, NetworkSettings, StaticRoute, Status, Traffic, network};
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
@@ -1023,4 +1025,97 @@ pub fn turns() {
         scheduler::sleep_ms(50);
     }
     assert!(super::wait_until_configured(end), "sin dirección");
+}
+
+/// What confined programs reach, and who can call them.
+pub fn confined() {
+    let container = |package: u8, capabilities: &[&[u8]]| {
+        let mut data = alloc::vec![0; 12];
+        data[8] = capabilities.len() as u8;
+        data.extend([1, 2, 0, 0, 0, 0, 0, 15, 2, 0, 0, 0, package, 0, 0, 0]);
+        for one in capabilities {
+            data.extend([4, 0, 0, 0]);
+            data.extend_from_slice(one);
+        }
+        Some(Container::new(data, Vec::new()))
+    };
+    let (mut a, mut b) = (Computer::new(1), Computer::new(2));
+    run(&mut [&mut a, &mut b], |all| {
+        all.iter().all(|one| !one.local().is_unspecified())
+    });
+    let (here, there): (IpAddr, IpAddr) = (a.local().into(), b.local().into());
+    let settle = |a: &mut Computer, b: &mut Computer| {
+        let end = ticks() + TICKS_PER_SECOND / 5;
+        run(&mut [a, b], |_| ticks() >= end);
+    };
+    let to_a = SocketAddr::new(here, 6000);
+    let outside = a.open(datagrams(false), 6000);
+    a.open(Kind::Listening(20), 90);
+
+    // The other computer is in the local network.
+    let mut port = 7000;
+    for (capabilities, is_let) in [
+        (&[][..], false),
+        (&[access::INTERNET, access::INTERNET_SERVER], false),
+        (&[access::PRIVATE_NETWORK], true),
+    ] {
+        port += 10;
+        let mut open = |computer: &mut Computer, kind, port| {
+            let id = computer.open(kind, port);
+            computer.stack.entry(id).0.container = container(1, capabilities);
+            id
+        };
+        // What it sends is lost without an error, and nobody can send it anything.
+        let own = open(&mut b, datagrams(false), port);
+        let to_own = SocketAddr::new(there, port);
+        assert_eq!(a.stack.send(outside, b"hola", Some(to_own)), Ok(Some(4)));
+        settle(&mut a, &mut b);
+        assert_eq!(b.read(own, 10).is_some(), is_let);
+        assert_eq!(b.stack.send(own, b"hola", Some(to_a)), Ok(Some(4)));
+        settle(&mut a, &mut b);
+        assert_eq!(a.read(outside, 10).is_some(), is_let);
+        // But it does know that it cannot connect.
+        let caller = open(&mut b, Kind::Idle, port + 1);
+        let outcome = b.stack.connect(caller, SocketAddr::new(here, 90));
+        let denied = Err(Status::ACCESS_DENIED);
+        assert_eq!(outcome, if is_let { Ok(None) } else { denied });
+        open(&mut b, Kind::Listening(4), port + 2);
+        let caller = a.open(Kind::Idle, port);
+        _ = a.stack.connect(caller, SocketAddr::new(there, port + 2));
+        settle(&mut a, &mut b);
+        let outcome = a.stack.entry(caller).0.tcp().unwrap().is_open();
+        assert_eq!(outcome, Ok(is_let));
+    }
+
+    // In the same computer, only those of the same package, whatever they can do.
+    let sides = [
+        None,
+        container(1, &[]),
+        container(1, &[]),
+        container(2, &[]),
+    ];
+    for (from, one) in sides.iter().enumerate() {
+        for (to, other) in sides.iter().enumerate() {
+            port += 10;
+            let mut open = |kind, port, container: &Option<Arc<Container>>| {
+                let id = b.open(kind, port);
+                b.stack.entry(id).0.container = container.clone();
+                id
+            };
+            let (sender, caller) = (
+                open(datagrams(false), port, one),
+                open(Kind::Idle, port, one),
+            );
+            let receiver = open(datagrams(false), port + 1, other);
+            open(Kind::Listening(4), port + 1, other);
+            let place = SocketAddr::new(there, port + 1);
+            assert_eq!(b.stack.send(sender, b"hola", Some(place)), Ok(Some(4)));
+            assert_eq!(b.stack.connect(caller, place), Ok(None));
+            b.stack.settle(false);
+            let is_let = from == to || from + to == 3 && from != 0 && to != 0;
+            assert_eq!(b.read(receiver, 10).is_some(), is_let);
+            let outcome = b.stack.entry(caller).0.tcp().unwrap().is_open();
+            assert_eq!(outcome, Ok(is_let));
+        }
+    }
 }

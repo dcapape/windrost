@@ -1,6 +1,7 @@
 //! `mmc.exe`: the management console, which opens files ending in `.msc`. Of all the consoles of
 //! Windows there are only the ones of the services, `services.msc`, the scheduled tasks,
-//! `taskschd.msc`, and the Device Manager, `devmgmt.msc`.
+//! `taskschd.msc`, the Device Manager, `devmgmt.msc`, and the event log, `eventvwr.msc`, which also has a
+//! program: it is this one with another name.
 
 #![windows_subsystem = "windows"]
 
@@ -8,9 +9,11 @@
 #[allow(dead_code)]
 mod action_dialog;
 mod devices;
+mod event_filter;
 #[path = "../../regedit/src/form.rs"]
 mod form;
 mod icons;
+mod log_dialogs;
 mod model;
 #[allow(dead_code)]
 #[path = "../../regedit/src/native.rs"]
@@ -32,6 +35,7 @@ mod tabs;
 mod task_properties;
 mod tree;
 mod trigger_dialog;
+mod viewer;
 mod window;
 
 use native::Window;
@@ -49,10 +53,20 @@ const SERVICES: &str = "{58221C66-EA27-11CF-ADCF-00AA00A80033}";
 const TASKS: &str = "{C7B8FB06-BFE1-4C2E-9217-7A69A95BBAC4}";
 /// And the Device Manager.
 const DEVICES: &str = "{74246BFC-4C96-11D0-ABEF-0020AF6B0B7A}";
+/// And the event log, which has had two.
+const EVENTS: [&str; 2] = [
+    "{B05566AD-FE9C-4363-BE05-7A4CBB7CB510}",
+    "{975797FC-4E2A-11D0-B702-00C04FD8DBF7}",
+];
+/// The name of this program when it only opens the event log.
+const VIEWER: &str = "eventvwr";
+/// What it is told to open: a log or a file.
+const CHANNEL: &str = "/c:";
+const LOG_FILE: &str = "/l:";
 /// The argument of the window that is opened as an administrator, so that it does not give way to
 /// the one that opens it.
 const ELEVATED: &str = "/elevated";
-/// The service or the task that was chosen in it.
+/// The service, the task or the log that was chosen in it.
 const SELECT: &str = "/select:";
 /// Only the properties of a task, without the rest of the window: `EditWorkItem` of `mstask.dll`.
 const PROPERTIES: &str = "/properties:";
@@ -62,6 +76,7 @@ enum Console {
     Services,
     Tasks,
     Devices,
+    Events,
 }
 
 static CONSOLE: OnceLock<Console> = OnceLock::new();
@@ -72,6 +87,7 @@ fn title() -> &'static str {
         Some(Console::Services) => either!("Servicios", "Services"),
         Some(Console::Tasks) => either!("Programador de tareas", "Task Scheduler"),
         Some(Console::Devices) => either!("Administrador de dispositivos", "Device Manager"),
+        Some(Console::Events) => either!("Visor de eventos", "Event Viewer"),
         None => "mmc",
     }
 }
@@ -96,14 +112,17 @@ fn read(file: &str) -> Result<Console, String> {
     if text.contains(DEVICES) {
         return Ok(Console::Devices);
     }
+    if EVENTS.iter().any(|one| text.contains(one)) {
+        return Ok(Console::Events);
+    }
     Err(either!(
         format!(
             "{file} usa complementos que windrost no tiene. Solo están los servicios, las tareas \
-             programadas y el Administrador de dispositivos."
+             programadas, los eventos y el Administrador de dispositivos."
         ),
         format!(
             "{file} uses snap-ins that windrost does not have. There are only the services, the \
-             scheduled tasks and the Device Manager."
+             scheduled tasks, the events and the Device Manager."
         )
     ))
 }
@@ -111,13 +130,20 @@ fn read(file: &str) -> Result<Console, String> {
 fn main() {
     ordenes::language::follow_user();
     let (mut is_elevated, mut chosen) = (false, None);
-    let mut console = Console::Services;
+    let program = std::env::current_exe().unwrap_or_default();
+    let name = program.file_stem().unwrap_or_default();
+    let mut console = match name.eq_ignore_ascii_case(VIEWER) {
+        true => Console::Events,
+        false => Console::Services,
+    };
     for argument in std::env::args().skip(1) {
         let lower = argument.to_lowercase();
         if lower == ELEVATED {
             is_elevated = true;
         } else if let Some(name) = argument.strip_prefix(SELECT) {
             chosen = Some(name.to_owned());
+        } else if lower.starts_with(CHANNEL) || lower.starts_with(LOG_FILE) {
+            chosen = Some(argument[CHANNEL.len()..].to_owned());
         } else if let Some(path) = argument.strip_prefix(PROPERTIES) {
             native::start_controls();
             _ = CONSOLE.set(Console::Tasks);
@@ -146,5 +172,6 @@ fn main() {
         (_, Console::Services) => window::run(chosen),
         (_, Console::Tasks) => scheduler::run(chosen),
         (_, Console::Devices) => devices::run(chosen),
+        (_, Console::Events) => viewer::run(chosen),
     }
 }

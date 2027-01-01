@@ -188,6 +188,21 @@ static MEMORY_MAP: BootCell<Request<MemoryMapResponse>> =
 #[unsafe(link_section = ".requests")]
 static ACPI: BootCell<Request<AcpiResponse>> = request(0xc5e77b6b397e7b43, 0x27637845accdcf3c);
 
+/// Where the table that describes the computer (SMBIOS) starts: that of the first versions, and that of
+/// the third.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ComputerResponse {
+    revision: u64,
+    old: u64,
+    new: u64,
+}
+
+#[used]
+#[unsafe(link_section = ".requests")]
+static COMPUTER: BootCell<Request<ComputerResponse>> =
+    request(0x9e9046f11e095391, 0xaa4a520fefbde5ee);
+
 /// The only one with an extra field: it accepts that the local APICs use x2APIC mode.
 #[used]
 #[unsafe(link_section = ".requests")]
@@ -338,6 +353,18 @@ pub fn physical_offset() -> Option<u64> {
 pub fn acpi() -> Option<*const u8> {
     // SAFETY: as in `framebuffer`.
     unsafe { ACPI.read().response.as_ref() }.map(|r| r.address)
+}
+
+/// The physical address of the start of the SMBIOS table, if there is one: the newest one that it has.
+pub fn computer() -> Option<u64> {
+    // SAFETY: as in `framebuffer`.
+    let response = unsafe { COMPUTER.read().response.as_ref() }?;
+    let address = [response.new, response.old]
+        .into_iter()
+        .find(|&one| one != 0)?;
+    // According to the version, it is given as it is or as it is seen through the direct map.
+    let offset = physical_offset().unwrap_or_default();
+    Some(address.checked_sub(offset).unwrap_or(address))
 }
 
 /// `EFI_SYSTEM_TABLE`, if the firmware is UEFI.

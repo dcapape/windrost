@@ -923,7 +923,7 @@ impl Bus {
             plugged.about = format!("{vendor:04x}:{product:04x} {speed:?}");
         }
         let configuration = describe(&mut self.controller, slot)?;
-        let (number, interfaces) = parse(&configuration).ok_or(Failure::Nonsense)?;
+        let (number, mut interfaces) = parse(&configuration).ok_or(Failure::Nonsense)?;
         if plugged.device.class == 0
             && let Some(first) = interfaces.first()
         {
@@ -943,12 +943,15 @@ impl Bus {
         if kinds.contains(&Some(Kind::Wireless)) {
             // Their class only says that it is that of their manufacturer.
             let id = about.id();
-            for (one, kind) in interfaces.iter().zip(&mut kinds) {
+            for (one, kind) in interfaces.iter_mut().zip(&mut kinds) {
                 if *kind == Some(Kind::Wireless) {
                     // Of each one, only one is used.
-                    let found = wireless::find(id, &one.used()).filter(|_| known.is_none());
-                    *kind = found.map(|_| Kind::Wireless);
-                    known = known.or(found);
+                    let found = wireless::find(id, one).filter(|_| known.is_none());
+                    *kind = found.as_ref().map(|_| Kind::Wireless);
+                    if let Some((found, endpoints)) = found {
+                        one.chosen = Some(endpoints);
+                        known = Some(found);
+                    }
                 }
             }
         }
@@ -1473,6 +1476,8 @@ struct Interface {
     endpoints: Vec<Endpoint>,
     /// How much the descriptor of its reports takes up, if it is an HID one.
     report_size: usize,
+    /// Those that matter of one of a manufacturer, once it is known which one it is.
+    chosen: Option<Vec<Endpoint>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -1500,9 +1505,7 @@ impl Interface {
             [STORAGE, 6, 0x50] if !limine::has(limine::IN_MEMORY) || report::is_on() => {
                 Kind::Storage
             }
-            [OF_MAKER, OF_MAKER, OF_MAKER] => {
-                return wireless::is_possible(&self.used()).then_some(Kind::Wireless);
-            }
+            [OF_MAKER, ..] => return wireless::is_possible(self).then_some(Kind::Wireless),
             _ => return None,
         };
         let count = match kind {
@@ -1531,6 +1534,9 @@ impl Interface {
 
     /// The endpoints that matter, always in the same order: events, input and output.
     fn used(&self) -> Vec<Endpoint> {
+        if let Some(chosen) = &self.chosen {
+            return chosen.clone();
+        }
         let all = |is_bulk: bool, is_in: bool| {
             let is_it = move |one: &&Endpoint| (one.is_bulk, one.is_in) == (is_bulk, is_in);
             self.endpoints.iter().filter(is_it).copied()
@@ -1572,6 +1578,7 @@ fn parse(mut data: &[u8]) -> Option<(u8, Vec<Interface>)> {
                         class: [a, b, c],
                         endpoints: Vec::new(),
                         report_size: 0,
+                        chosen: None,
                     });
                 }
             }

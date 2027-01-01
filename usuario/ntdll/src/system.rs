@@ -4,8 +4,8 @@
 use crate::path::from_pointer;
 use crate::rtl::{RtlGetLastWin32Error, RtlSetLastWin32Error};
 use crate::strings::BUFFER_TOO_SMALL;
-use crate::syscalls::{NtAllocateVirtualMemory, NtCreateSection, NtSetTimer};
-use comun::nt::{ObjectAttributes, Status};
+use crate::syscalls::NtSetTimer;
+use comun::nt::Status;
 
 // --- Which Windows it is ---
 
@@ -108,41 +108,6 @@ pub unsafe extern "system" fn RtlGetPersistedStateLocation(
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlRunOnceInitialize(once: *mut u64) {
     unsafe { *once = 0 };
-}
-
-/// None of the extra parameters is there: ranges of addresses, nodes, partitions.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn NtAllocateVirtualMemoryEx(
-    process: u64,
-    base: *mut u64,
-    size: *mut u64,
-    kind: u32,
-    protection: u32,
-    _parameters: u64,
-    count: u32,
-) -> Status {
-    match count {
-        0 => unsafe { NtAllocateVirtualMemory(process, base, 0, size, kind, protection) },
-        _ => Status::NOT_SUPPORTED,
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn NtCreateSectionEx(
-    section: *mut u64,
-    access: u32,
-    attributes: *const ObjectAttributes,
-    size: *const i64,
-    protection: u32,
-    kind: u32,
-    file: u64,
-    _parameters: u64,
-    count: u32,
-) -> Status {
-    match count {
-        0 => unsafe { NtCreateSection(section, access, attributes, size, protection, kind, file) },
-        _ => Status::NOT_SUPPORTED,
-    }
 }
 
 /// Only the warning that some memory is going to be used, which is always there.

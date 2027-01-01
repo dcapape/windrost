@@ -193,18 +193,67 @@ pub fn adapters() {
     all.extend(interface(2, 0, [0xFF; 3], &other));
     let (_, found) = parse(&all).unwrap();
     assert_eq!(found[0].kind(), Some(Kind::Wireless));
-    let used = found[0].used();
+    let (_, used) = wireless::find((0x0BDA, 0xC811), &found[0]).unwrap();
     let numbers: Vec<_> = used.iter().map(|one| one.number).collect();
     assert_eq!(numbers, [4, 5, 6, 8]);
-    assert!(wireless::find((0x0BDA, 0xC811), &used).is_some());
     for id in [(0x0E8D, 0x7961), (0x0BDA, 0x8153)] {
-        assert!(wireless::find(id, &used).is_none());
+        assert!(wireless::find(id, &found[0]).is_none());
+    }
+    // One of Atheros, which gives its orders through one of interrupts, and has two that are not used.
+    let atheros = [
+        (0x01, BULK),
+        (0x82, BULK),
+        (0x83, INTERRUPT),
+        (0x04, INTERRUPT),
+        (0x05, BULK),
+        (0x06, BULK),
+    ];
+    // One of Broadcom, of which only the first ones are.
+    let broadcom = [(0x81, INTERRUPT), (0x82, BULK), (0x02, BULK), (0x03, BULK)];
+    let others = [
+        (
+            [0xFF, 0, 0],
+            &atheros[..],
+            (0x0CF3, 0x9271),
+            [2, 3, 1, 4].as_slice(),
+        ),
+        ([0xFF, 2, 0xFF], &broadcom[..], (0x0A5C, 0xBD1E), &[2, 2]),
+    ];
+    for (class, endpoints, id, expected) in others {
+        let mut all = Vec::from([9, 2, 0, 0, 1, 1, 0, 0xE0, 50]);
+        all.extend(interface(0, 0, class, endpoints));
+        let (_, found) = parse(&all).unwrap();
+        assert_eq!(found[0].kind(), Some(Kind::Wireless));
+        let (_, used) = wireless::find(id, &found[0]).unwrap();
+        let numbers: Vec<_> = used.iter().map(|one| one.number).collect();
+        assert_eq!(numbers, expected);
+        assert!(wireless::find((0x0E8D, 0x7961), &found[0]).is_none());
+    }
+    // One of Marvell with its program, and without it.
+    let marvell = [
+        (0x81, INTERRUPT),
+        (0x01, INTERRUPT),
+        (0x82, BULK),
+        (0x02, BULK),
+    ];
+    for (endpoints, product, expected) in [
+        (&marvell[..], 0x2044, [2, 1, 2, 1].as_slice()),
+        (&marvell[..2], 0x2043, &[1, 1]),
+    ] {
+        let mut all = Vec::from([9, 2, 0, 0, 1, 1, 0, 0xE0, 50]);
+        all.extend(interface(0, 0, [0xFF; 3], endpoints));
+        let (_, found) = parse(&all).unwrap();
+        assert_eq!(found[0].kind(), Some(Kind::Wireless));
+        let (_, used) = wireless::find((0x1286, product), &found[0]).unwrap();
+        let numbers: Vec<_> = used.iter().map(|one| one.number).collect();
+        assert_eq!(numbers, expected);
     }
     // Anything else of a manufacturer is not one of them.
     for wrong in [&wifi[..8], &wifi[1..], &bluetooth] {
         let mut all = Vec::from([9, 2, 0, 0, 1, 1, 0, 0xE0, 50]);
         all.extend(interface(0, 0, [0xFF; 3], wrong));
-        assert_eq!(parse(&all).unwrap().1[0].kind(), None);
+        let (_, found) = parse(&all).unwrap();
+        assert!(wireless::find((0x0E8D, 0x7961), &found[0]).is_none());
     }
 }
 

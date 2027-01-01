@@ -7,6 +7,7 @@
 //! write in English and with the words of Windows: there are scripts that look for them.
 
 mod attributes;
+mod auditpol;
 mod certificates;
 mod certutil;
 mod compare;
@@ -21,7 +22,9 @@ mod protection;
 mod robocopy;
 mod sc;
 mod schtasks;
+mod secedit;
 mod setx;
+mod sfc;
 mod sort;
 mod system;
 mod takeown;
@@ -36,6 +39,7 @@ use std::process::ExitCode;
 fn run(order: &str, arguments: &[String]) -> Result<u8> {
     let action = match order {
         "attrib" => attributes::run,
+        "auditpol" => auditpol::run,
         "certutil" => certutil::run,
         "chcp" => console::chcp,
         "choice" => console::choice,
@@ -50,7 +54,9 @@ fn run(order: &str, arguments: &[String]) -> Result<u8> {
         "robocopy" => robocopy::run,
         "sc" => sc::run,
         "schtasks" => schtasks::run,
+        "secedit" => secedit::run,
         "setx" => setx::run,
+        "sfc" => sfc::run,
         "sort" => sort::run,
         "systeminfo" => system::run,
         "takeown" => takeown::run,

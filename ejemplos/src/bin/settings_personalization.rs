@@ -145,6 +145,11 @@ fn background() -> Result {
     press_tile(COLOR, GRID, 6);
     // Of the palette of the page, as `0xBBGGRR`.
     says("verde", || unsafe { GetSysColor(1) } == 0x10_7C10);
+    choose(KIND, 2);
+    says("presentación", || {
+        after("Carpeta", 1).1.contains("Wallpaper") && after("Carpeta", 2).1 == "Examinar…"
+    });
+    say("foto presentación.");
     choose(KIND, 0);
     says("vuelve", || wallpaper().ends_with("Flor.jpg"));
     page.kill()?;

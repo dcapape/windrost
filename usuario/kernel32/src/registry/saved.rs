@@ -7,7 +7,7 @@
 //! machine starts nothing of it is left, as in Windows.
 
 use super::hive::{self, Node, Version};
-use super::security::Own;
+use super::security::{Own, Way};
 use super::store::{change, with};
 use super::*;
 use crate::file::{CloseHandle, CreateFileW, DeleteFileW};
@@ -17,9 +17,14 @@ use comun::nt::integrity;
 use comun::privilege::{BACKUP, RESTORE};
 use core::ptr;
 
+const COLON: u16 = b':' as u16;
 const PRIVILEGE_NOT_HELD: u32 = 1314;
 /// `ERROR_NOT_REGISTRY_FILE`.
 const NOT_A_HIVE: u32 = 1017;
+/// `ERROR_BADDB`, which is what is said of a file that is going to be hung.
+const DAMAGED: u32 = 1015;
+/// `STATUS_CANNOT_DELETE`, for `NtRestoreKey`. The others say `ERROR_ACCESS_DENIED`.
+const CANNOT_DELETE: u32 = 19;
 const LIST: &str = r"SYSTEM\CurrentControlSet\Control\hivelist";
 const EVERYTHING: u32 = 7;
 
@@ -171,7 +176,8 @@ fn protection(descriptor: &[u8]) -> Option<Own> {
     } else {
         NEEDED
     };
-    own.change(given, &whole, integrity::SYSTEM).ok()?;
+    own.change(given, &whole, integrity::SYSTEM, Way::Inherit)
+        .ok()?;
     Some(own)
 }
 
@@ -241,8 +247,8 @@ fn listed_name(tree: &Tree, id: Id) -> Option<Vec<u16>> {
     Some([&encode_text(root)[..], &key.name].concat())
 }
 
-/// The file of one that is hung, ended in zero. Without anything if it is no longer to be written.
-fn file_of(tree: &Tree, id: Id) -> Option<Vec<u16>> {
+/// What `hivelist` says of one that is hung.
+fn listed(tree: &Tree, id: Id) -> Option<Vec<u16>> {
     if !tree.get(id)?.volatile {
         return None;
     }
@@ -250,9 +256,47 @@ fn file_of(tree: &Tree, id: Id) -> Option<Vec<u16>> {
     Some(units(&value.data))
 }
 
+/// The file of one that is hung, ended in zero. Without anything if it is no longer to be written.
+fn file_of(tree: &Tree, id: Id) -> Option<Vec<u16>> {
+    listed(tree, id).map(|path| from_device(&path))
+}
+
+/// `C:\…`, ended in zero, as `hivelist` says it: `\Device\HarddiskVolume1\…`, with one more zero.
+fn to_device(path: &[u16]) -> Vec<u16> {
+    let [letter, COLON, rest @ ..] = path else {
+        return path.to_vec();
+    };
+    match crate::volume::drive_device(*letter) {
+        Ok(device) => [&device[..], rest, &[0]].concat(),
+        Err(_) => path.to_vec(),
+    }
+}
+
+/// The other way round.
+fn from_device(path: &[u16]) -> Vec<u16> {
+    const SLASH: u16 = b'\\' as u16;
+    if !path.starts_with(&encode_text(r"\Device\")) {
+        return path.to_vec();
+    }
+    let mut drives = crate::volume::letters();
+    let found = drives.find_map(|letter| {
+        let device = crate::volume::drive_device(letter).ok()?;
+        let rest = path.strip_prefix(&device[..])?;
+        (rest.first() == Some(&SLASH)).then(|| [&[letter, COLON], rest].concat())
+    });
+    found.unwrap_or_else(|| path.to_vec())
+}
+
+/// Whether two paths, each one up to its first zero, are the same file.
+fn is_same_file(one: &[u16], other: &[u16]) -> bool {
+    let until_zero = |path: &[u16]| path.split(|&unit| unit == 0).next().map(<[u16]>::to_vec);
+    let (one, other) = (until_zero(one), until_zero(other));
+    tree::same(&one.unwrap_or_default(), &other.unwrap_or_default())
+}
+
 /// Whether what is created inside lasts, although the key itself is taken away on restart.
 pub fn is_hung(tree: &Tree, id: Id) -> bool {
-    tree.get(id).is_some_and(|key| key.volatile) && file_of(tree, id).is_some()
+    listed(tree, id).is_some()
 }
 
 /// Writes the file of the one that a key belongs to, if it is one of these.
@@ -302,18 +346,23 @@ fn load(key: u64, name: &[u16], file: &[u16]) -> Result {
             write_file(&path, &hive::encode(&empty, Version::Latest), 1)?;
             empty
         }
-        data => hive::decode(&data?).ok_or(NOT_A_HIVE)?,
+        data => hive::decode(&data?).ok_or(DAMAGED)?,
     };
     change(|store| {
         let parts = split(name)?;
         let [name] = parts[..] else {
             return Err(error::INVALID_PARAMETER);
         };
-        if store.tree.child(root, name).is_some() {
-            return Err(error::ACCESS_DENIED);
+        if let Some(known) = store.tree.child(root, name) {
+            // As in Windows, hanging again the one that is already there is not an error.
+            return match file_of(&store.tree, known) {
+                Some(file) if is_same_file(&file, &path) => Ok(()),
+                _ => Err(error::ACCESS_DENIED),
+            };
         }
         let noted = encode_text(LIST);
-        let (noted, _) = create(store, alloc::vec![tree::MACHINE], &noted, &[], true, None)?;
+        let machine = alloc::vec![tree::MACHINE];
+        let (noted, _) = create(store, machine, &noted, &[], true, None, false)?;
         let id = store.tree.next();
         store.commit(alloc::vec![Change::Create {
             id,
@@ -325,8 +374,10 @@ fn load(key: u64, name: &[u16], file: &[u16]) -> Result {
         }])?;
         let name = listed_name(&store.tree, id).ok_or(error::INVALID_PARAMETER)?;
         let mut next = store.tree.next();
-        let mut changes =
-            alloc::vec![Change::Set(noted[0], Value::new(name, SZ, to_bytes(&path)),)];
+        let mut changes = alloc::vec![Change::Set(
+            noted[0],
+            Value::new(name, SZ, to_bytes(&to_device(&path)))
+        )];
         fill(id, &from, false, &mut next, &mut changes);
         store.commit(changes)
     })
@@ -339,6 +390,9 @@ fn unload(key: u64, name: &[u16]) -> Result {
     change(|store| {
         let id = find(&store.tree, &[root], name)?[0];
         let file = file_of(&store.tree, id).ok_or(error::INVALID_PARAMETER)?;
+        if has_open_inside(&store.tree, id, true) {
+            return Err(CANNOT_DELETE);
+        }
         write_back(&store.tree, id, &file)?;
         let mut changes = alloc::vec![Change::DeleteKey(id)];
         if let (Some(list), Some(name)) = (list(&store.tree), listed_name(&store.tree, id)) {
@@ -384,9 +438,22 @@ fn save(key: u64, version: Version) -> Result<Vec<u8>> {
     })
 }
 
+/// Whether this program has some key inside that one open, or that one if it `counts`. Those of the
+/// others are not known.
+fn has_open_inside(tree: &Tree, id: Id, counts: bool) -> bool {
+    let is_inside = |place: Id| {
+        let above = core::iter::successors(tree.parent(tree.actual(place)), |&at| tree.parent(at));
+        let is_it = counts && tree.actual(place) == id;
+        tree.get(place).is_some() && (is_it || above.into_iter().any(|at| at == id))
+    };
+    let handles = HANDLES.lock();
+    let mut places = handles.open.values().flat_map(|open| &open.places);
+    places.any(|&place| is_inside(place))
+}
+
 fn bring_back(key: u64, data: &[u8], flags: u32) -> Result {
     const VOLATILE: u32 = 1;
-    /// `REG_FORCE_RESTORE`: nobody is asked whether the keys inside are open, so it is always so.
+    /// `REG_FORCE_RESTORE`: even if there are keys inside that are open.
     const FORCE: u32 = 8;
     need(BACKUP)?;
     need(RESTORE)?;
@@ -396,6 +463,9 @@ fn bring_back(key: u64, data: &[u8], flags: u32) -> Result {
     let from = hive::decode(data).ok_or(NOT_A_HIVE)?;
     change(|store| {
         let id = places(&store.tree, key, 0)?[0];
+        if flags & FORCE == 0 && has_open_inside(&store.tree, id, false) {
+            return Err(CANNOT_DELETE);
+        }
         restore(store, id, &from, flags & VOLATILE != 0)
     })
 }
@@ -434,6 +504,22 @@ pub unsafe extern "system" fn MiOsHiveOfKey(
     }))
 }
 
+/// What the functions that are not of `ntdll` say when something is open.
+fn denied(code: u32) -> u32 {
+    match code {
+        CANNOT_DELETE => error::ACCESS_DENIED,
+        code => code,
+    }
+}
+
+/// Specific to windrost, for `NtUnloadKey`.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn MiOsUnloadKey(key: u64, name: *const u16) -> u32 {
+    // SAFETY: the caller guarantees it.
+    let name = unsafe { given(name) };
+    finish(unload(key, &name.unwrap_or_default()))
+}
+
 /// Specific to windrost, for `NtRestoreKey`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn MiOsKeyFromHive(
@@ -453,20 +539,7 @@ pub unsafe extern "system" fn MiOsKeyFromHive(
 pub unsafe extern "system" fn MiOsNameOfKey(key: u64, target: *mut u16, size: *mut u32) -> u32 {
     const MORE_DATA: u32 = 234;
     finish(with_key(key, |store| {
-        let mut id = places(&store.tree, key, 0)?[0];
-        let mut parts = Vec::new();
-        while let Some(parent) = store.tree.parent(id) {
-            parts.push(store.tree.get(id).ok_or(KEY_DELETED)?.name.clone());
-            id = parent;
-        }
-        let root = match id {
-            tree::MACHINE => r"\REGISTRY\MACHINE",
-            tree::USERS => r"\REGISTRY\USER",
-            _ => return Err(KEY_DELETED),
-        };
-        parts.push(encode_text(root));
-        parts.reverse();
-        let name = parts.join(&(b'\\' as u16));
+        let name = noted::path_of(&store.tree, places(&store.tree, key, 0)?[0])?;
         // SAFETY: the caller guarantees the room.
         unsafe {
             let room = core::mem::replace(&mut *size, name.len() as u32);
@@ -484,6 +557,12 @@ pub unsafe extern "system" fn MiOsNameOfKey(key: u64, target: *mut u16, size: *m
 pub extern "system" fn MiOsAccessOfKey(key: u64) -> u32 {
     let handles = HANDLES.lock();
     handles.open.get(&key).map_or(0, |open| open.access)
+}
+
+/// Likewise: how many keys this program has open.
+#[unsafe(no_mangle)]
+pub extern "system" fn MiOsCountKeys() -> u32 {
+    HANDLES.lock().open.len() as u32
 }
 
 /// Specific to windrost, for `NtSetInformationKey`: changes the date of the last change.
@@ -519,7 +598,8 @@ fn restore_from(key: u64, file: Text, flags: u32) -> u32 {
     };
     // Without the privilege nothing is said about the file.
     let result = need(RESTORE).and_then(|()| read_file(&full(&file)));
-    finish(result.and_then(|data| bring_back(key, &data, flags)))
+    let result = result.and_then(|data| bring_back(key, &data, flags));
+    finish(result.map_err(denied))
 }
 
 fn load_from(key: u64, name: Text, file: Text) -> u32 {
@@ -567,7 +647,7 @@ pairs! {
     RegRestoreKeyW RegRestoreKeyA (key: u64) (file) (flags: u32) => restore_from(key, file, flags);
     RegLoadKeyW RegLoadKeyA (key: u64) (name, file) () => load_from(key, name, file);
     RegUnLoadKeyW RegUnLoadKeyA (key: u64) (name) () => {
-        finish(unload(key, &name.unwrap_or_default()))
+        finish(unload(key, &name.unwrap_or_default()).map_err(denied))
     };
     RegReplaceKeyW RegReplaceKeyA (key: u64) (name, new, old) () => {
         replace_with(key, name, new, old)

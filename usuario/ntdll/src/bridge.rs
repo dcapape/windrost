@@ -444,31 +444,58 @@ pub unsafe extern "system" fn NtCreateKey(
     access: u32,
     attributes: *const ObjectAttributes,
     _index: u32,
-    _class: *const UnicodeString,
+    class: *const UnicodeString,
     options: u32,
     result: *mut u32,
 ) -> Status {
+    // SAFETY: the same requirements.
+    unsafe { create_key(key, access, attributes, class, options, result, 0) }
+}
+
+/// Creates a key, in a transaction if there is one. Those that contain it have to be there.
+pub unsafe fn create_key(
+    key: *mut u64,
+    access: u32,
+    attributes: *const ObjectAttributes,
+    class: *const UnicodeString,
+    options: u32,
+    result: *mut u32,
+    transaction: u64,
+) -> Status {
+    let create = kernel32!(
+        "MiOsCreateKey"
+            as fn(
+                u64,
+                *const u16,
+                *const u16,
+                u32,
+                u32,
+                *const u64,
+                *mut u64,
+                *mut u32,
+                u64,
+            ) -> u32
+    );
+    // SAFETY: the caller guarantees the pointers.
     unsafe {
         let (root, path) = match locate(attributes) {
             Ok(found) => found,
             Err(status) => return status,
         };
-        let create = kernel32!(
-            "RegCreateKeyExW"
-                as fn(u64, *const u16, u32, u64, u32, u32, u64, *mut u64, *mut u32) -> u32
-        );
+        let class = terminated(class);
         // `SECURITY_ATTRIBUTES`, with the descriptor for the new one.
         let security = [24, (*attributes).security_descriptor, 0];
+        let (path, class, security) = (path.as_ptr(), class.as_ptr(), security.as_ptr());
         status_of(create(
             root,
-            path.as_ptr(),
-            0,
-            0,
+            path,
+            class,
             options,
             access,
-            security.as_ptr() as u64,
+            security,
             key,
             result,
+            transaction,
         ))
     }
 }
@@ -495,7 +522,10 @@ pub unsafe extern "system" fn NtDeleteValueKey(key: u64, name: *const UnicodeStr
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtRenameKey(key: u64, name: *const UnicodeString) -> Status {
     let rename = kernel32!("RegRenameKey" as fn(u64, *const u16, *const u16) -> u32);
-    unsafe { status_of(rename(key, ptr::null(), terminated(name).as_ptr())) }
+    match unsafe { rename(key, ptr::null(), terminated(name).as_ptr()) } {
+        1 => Status(0xC000_0002), // STATUS_NOT_IMPLEMENTED
+        error => status_of(error),
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -851,13 +881,17 @@ pub unsafe extern "system" fn NtQueryKey(
 
 /// The identifier of the user of this process.
 pub fn own_user() -> Result<Vec<u8>, Status> {
+    user_of(u64::MAX)
+}
+
+pub fn user_of(process: u64) -> Result<Vec<u8>, Status> {
     const TOKEN_USER: u32 = 1;
     let mut token = 0_u64;
     // The address of the identifier goes at the beginning, followed by the identifier itself.
     let (mut user, mut size) = ([0_u64; 32], 0_u32);
     // SAFETY: the pointers are valid during each call, and an identifier says how long it is.
     unsafe {
-        NtOpenProcessToken(u64::MAX, 8, &raw mut token as u64).ok()?;
+        NtOpenProcessToken(process, 8, &raw mut token as u64).ok()?;
         let (to, length) = (user.as_mut_ptr() as u64, size_of_val(&user) as u32);
         let status = NtQueryInformationToken(token, TOKEN_USER, to, length, &raw mut size as u64);
         crate::syscalls::NtClose(token);

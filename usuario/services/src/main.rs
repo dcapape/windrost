@@ -5,6 +5,7 @@
 
 #![windows_subsystem = "windows"]
 
+mod audit;
 mod devices;
 mod drivers;
 mod ending;
@@ -32,6 +33,8 @@ const INVALID_PARAMETER: u32 = 87;
 struct Client {
     process: usize,
     level: u32,
+    /// The path of its program.
+    program: String,
 }
 
 impl Client {
@@ -70,7 +73,7 @@ fn attend(client: &Client, request: &mut Reader) -> Answer<Parts> {
     }
     if (what::CHANNELS..=what::WAIT_EVENTS).contains(&operation) {
         let process = native::id_of(client.process);
-        return events::attend(client.level, process, operation, request);
+        return events::attend(client, process, operation, request);
     }
     let name = request.text()?;
     // What each thing needs, of who can use that service.
@@ -125,6 +128,19 @@ fn attend(client: &Client, request: &mut Reader) -> Answer<Parts> {
         }
         what::CHANGE => manager::change(&name, request),
         what::CHANGE_MORE => manager::change_more(&name, request.small()?, request),
+        what::AUDIT_POLICY => {
+            let parts = Parts::default();
+            return Ok(audit::policy()
+                .iter()
+                .fold(parts, |all, bits| all.number(*bits)));
+        }
+        what::SET_AUDIT_POLICY => {
+            let mut new = comun::audit::Policy::default();
+            for bits in &mut new {
+                *bits = request.small()?;
+            }
+            audit::set_policy(new, client.level)
+        }
         _ => Err(NOT_SUPPORTED),
     }
     .map(nothing)
@@ -138,15 +154,25 @@ type Serve =
 unsafe extern "system" fn serve(
     process: usize,
     level: u32,
-    _path: *const u16,
+    path: *const u16,
     request: *const u8,
     size: usize,
     give: Give,
     target: *mut c_void,
 ) -> u32 {
     // SAFETY: it is what `kernel32.dll` gives, and it lasts until this returns.
-    let request = unsafe { std::slice::from_raw_parts(request, size) };
-    match attend(&Client { process, level }, &mut Reader(request)) {
+    let (request, program) = unsafe {
+        let length = (0..).take_while(|&at| *path.add(at) != 0).count();
+        let path = std::slice::from_raw_parts(path, length);
+        let request = std::slice::from_raw_parts(request, size);
+        (request, String::from_utf16_lossy(path))
+    };
+    let client = Client {
+        process,
+        level,
+        program,
+    };
+    match attend(&client, &mut Reader(request)) {
         Ok(Parts(answer)) => {
             // SAFETY: the same.
             unsafe { give(target, answer.as_ptr(), answer.len()) };
@@ -162,6 +188,7 @@ fn main() {
     };
     // The kernel asks here for what the drivers want: it goes before any of them.
     thread::spawn(drivers::serve);
+    thread::spawn(audit::serve);
     thread::spawn(events::started);
     thread::spawn(devices::watch);
     thread::spawn(ending::watch);

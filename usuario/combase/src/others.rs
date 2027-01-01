@@ -23,6 +23,7 @@ unsafe extern "system" {
 mod errors {
     crate::lazy::lazy! { c"oleaut32.dll":
         fn CreateErrorInfo(target: *mut u64) -> i32;
+        fn GetErrorInfo(reserved: u32, target: *mut u64) -> i32;
         fn SetErrorInfo(reserved: u32, error: u64) -> i32;
     }
 }
@@ -37,6 +38,12 @@ pub unsafe extern "system" fn CreateErrorInfo(target: *mut u64) -> i32 {
 pub unsafe extern "system" fn SetErrorInfo(reserved: u32, error: u64) -> i32 {
     // SAFETY: the caller guarantees it.
     unsafe { errors::SetErrorInfo(reserved, error) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetErrorInfo(reserved: u32, target: *mut u64) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe { errors::GetErrorInfo(reserved, target) }
 }
 
 /// `MULTI_QI`: an interface that is requested from an object.

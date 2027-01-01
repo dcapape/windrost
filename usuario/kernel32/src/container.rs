@@ -273,10 +273,12 @@ fn packages_folder() -> Vec<u16> {
     folder[..folder.len() - 1].to_vec()
 }
 
-/// The folder of a profile, and the one inside where the program writes.
+/// The folder of a profile, and the one inside where the program writes. In small letters, as in Windows.
 fn folders_of(name: &[u16]) -> [Vec<u16>; 2] {
     let bar = [b'\\' as u16];
-    let own = [&packages_folder()[..], &bar, name].concat();
+    let name = String::from_utf16_lossy(name).to_lowercase();
+    let name: Vec<u16> = name.encode_utf16().collect();
+    let own = [&packages_folder()[..], &bar, &name].concat();
     let inside = [&own[..], &bar, &[b'A' as u16, b'C' as u16]].concat();
     [own, inside]
 }

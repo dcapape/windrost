@@ -394,7 +394,11 @@ fn user_of(task: &Task) -> String {
 
 /// What the programs of a task can do, and whether they are for the user to see.
 fn rights_of(task: &Task) -> Answer<(u32, bool)> {
-    let level = if task.is_highest { HIGH } else { MEDIUM };
+    // That of the user may be written by any program, without anyone having allowed it to do more.
+    let level = match task.is_highest && !task_rights::is_of_user(&task.security) {
+        true => HIGH,
+        false => MEDIUM,
+    };
     let who = if task.user.is_empty() {
         &task.group
     } else {
@@ -455,11 +459,17 @@ fn need(client: u32, task: &Task) -> Answer {
 
 /// Who can use a task.
 fn security_of(task: &Task) -> Descriptor {
-    let level = rights_of(task).map_or(HIGH, |rights| rights.0);
-    task_rights::of_task(&task.security, level)
+    let (level, is_of_user) = rights_of(task).unwrap_or((HIGH, false));
+    task_rights::of_task(&task.security, level, is_of_user)
 }
 
 fn may(client: u32, task: &Task, rights: u32) -> Answer {
+    // As in Windows, whoever it runs as only needs to see it to run it.
+    let is_own = matches!(rights_of(task), Ok((_, true)));
+    let rights = match rights {
+        task_rights::RUN if is_own => task_rights::READ,
+        rights => rights,
+    };
     task_rights::need(&security_of(task), client, rights)
 }
 
@@ -563,8 +573,10 @@ pub fn register(client: u32, path: &str, xml: &str, flags: u32) -> Answer {
     let path = check_path(path)?;
     let mut task = Task::parse(xml)?;
     task.check()?;
-    rights_of(&task)?;
-    need(client, &task)?;
+    // Those of the user are looked at later, once it is known whose the task is.
+    if !rights_of(&task)?.1 {
+        need(client, &task)?;
+    }
     // As in Windows: those for turning on are not for a normal user, nor are those for when any user
     // comes in.
     let is_for_all = |one: &Trigger| {
@@ -608,17 +620,46 @@ pub fn register(client: u32, path: &str, xml: &str, flags: u32) -> Answer {
             None => task_rights::need(&closest(&path), client, task_rights::ADD)?,
         }
         let old_security = old.map(|old| old.task.security.clone());
+        let says_owner = task.security.contains("O:");
+        // It has to be written down whose it is.
+        let is_risky = client < HIGH && task.is_highest;
+        let principal = principal_of(&task, flags);
         if task.security.is_empty() {
-            task.security = old_security.unwrap_or_else(|| {
-                let given = task_rights::inherited(&closest(&path), false, client);
-                given.as_ref().map(task_rights::text_of).unwrap_or_default()
-            });
+            let folder = closest(&path);
+            task.security = match (old_security, old) {
+                (Some(text), Some(old)) if text.is_empty() && is_risky => {
+                    task_rights::text_of(&security_of(&old.task))
+                }
+                (Some(text), _) => text,
+                (None, _) => {
+                    let given = task_rights::inherited(&folder, false, client);
+                    let text = given.map(|mut given| {
+                        if let (Some(rules), Some(who)) = (&mut given.list, principal) {
+                            rules.push(task_rights::rule(0, task_rights::READ, who));
+                        }
+                        task_rights::text_of(&given)
+                    });
+                    let usual = || match is_risky {
+                        true => task_rights::text_of(&task_rights::of_task("", client, true)),
+                        false => String::new(),
+                    };
+                    text.unwrap_or_else(usual)
+                }
+            };
         } else if old_security.as_ref() != Some(&task.security) {
             let old = old.map(|old| security_of(&old.task));
-            let principal = principal_of(&task, flags);
-            let new = task_rights::change(old.as_ref(), &task.security, client, principal)?;
+            let above = task_rights::given_by(&closest(&path), client);
+            let given = &task.security;
+            let new = task_rights::change(old.as_ref(), given, client, principal, &above)?;
             task.security = task_rights::text_of(&new);
         }
+        if client >= HIGH && task.is_highest && !says_owner {
+            // It is now what an administrator has written.
+            if task_rights::is_of_user(&task.security) {
+                task.security = task_rights::taken(&task.security);
+            }
+        }
+        need(client, &task)?;
         save(&path, &task)?;
         let now = now();
         keep(&path, "Registered", now);
@@ -679,7 +720,7 @@ pub fn set_security(client: u32, path: &str, is_folder: bool, given: &str, flags
             return Err(PATH_NOT_FOUND);
         }
         let old = security_of_folder(&path);
-        let new = task_rights::change(Some(&old), given, client, None)?;
+        let new = task_rights::change(Some(&old), given, client, None, &[])?;
         return keep_security(&path, &new);
     }
     with(|all| {
@@ -687,7 +728,7 @@ pub fn set_security(client: u32, path: &str, is_folder: bool, given: &str, flags
         let old = security_of(&entry.task);
         let mut task = entry.task.clone();
         let principal = principal_of(&task, flags);
-        let new = task_rights::change(Some(&old), given, client, principal)?;
+        let new = task_rights::change(Some(&old), given, client, principal, &[])?;
         task.security = task_rights::text_of(&new);
         save(&entry.path, &task)?;
         entry.task = task;
@@ -841,7 +882,7 @@ pub fn create_folder(client: u32, path: &str, given: &str) -> Answer {
     let from_above = task_rights::inherited(&above, true, client);
     let own = match given {
         "" => from_above,
-        given => Some(task_rights::change(None, given, client, None)?),
+        given => Some(task_rights::change(None, given, client, None, &[])?),
     };
     fs::create_dir_all(folder).map_err(|error| code(&error))?;
     own.map_or(Ok(()), |own| keep_security(&path, &own))

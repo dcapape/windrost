@@ -87,8 +87,14 @@ pub unsafe extern "system" fn NtRaiseHardError(
         return Status::INVALID_PARAMETER;
     }
     if options == SHUTDOWN {
-        // Windows stops with a blue screen.
-        return Status::NOT_SUPPORTED;
+        // Windows stops with a blue screen. Here the computer restarts in an orderly way, if the
+        // program has the privilege for it.
+        const RESTART: u32 = 1;
+        let status = unsafe { crate::syscalls::NtShutdownSystem(RESTART) };
+        if status.is_success() {
+            unsafe { *chosen = response::NOTHING };
+        }
+        return status;
     }
     let given: &[u64] = match count {
         0 => &[],

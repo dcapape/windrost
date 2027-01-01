@@ -3,7 +3,7 @@
 
 use crate::own::check;
 use crate::{method, read, release, wide};
-use std::ffi::CStr;
+use std::ffi::{CStr, c_void};
 use std::io::{Read, Write};
 use std::mem::transmute;
 use std::net::TcpListener;
@@ -167,6 +167,15 @@ unsafe extern "system" {
         path: *const u16,
         reserved: u32,
         callback: u64,
+    ) -> i32;
+    // These are in `combase.dll`, and not in the DLL that takes the place of this one.
+    fn CreateFormatEnumerator(count: u32, formats: *const [u64; 4], target: *mut u64) -> i32;
+    fn CoInstall(
+        context: u64,
+        flags: u32,
+        what: *const c_void,
+        query: *const c_void,
+        place: *const u16,
     ) -> i32;
 }
 
@@ -521,6 +530,21 @@ unsafe fn addresses() {
         let data = b"GIF89a\x01\0\x01\0\0\0\0";
         FindMimeFromData(0, null(), data.as_ptr(), 13, null(), 0, &mut kind, 0);
         check("de qué clase es", taken(kind), "image/gif".into());
+
+        // `FORMATETC`: `CF_UNICODETEXT`, all of its content, in memory.
+        let format = [13, 0, 0xFFFF_FFFF_0000_0001, 1];
+        let (mut list, mut found, mut count) = (0, [0u64; 4], 0);
+        let status = CreateFormatEnumerator(1, &format, &mut list);
+        check("lista de formatos", status, 0);
+        let next: extern "system" fn(u64, u32, *mut [u64; 4], *mut u32) -> i32 =
+            transmute(method(list, 3));
+        let status = next(list, 1, &mut found, &mut count);
+        check("el formato", (status, count, found[0] as u16), (0, 1, 13));
+        let status = next(list, 1, &mut found, &mut count);
+        check("no hay más", (status, count), (1, 0));
+        release(list);
+        let status = CoInstall(0, 0, null(), null(), null());
+        check("instalar un control", status < 0, true);
 
         const CONTENT_TYPE: u32 = 14;
         let (mut kind, mut size) = ([0u16; 64], 64);

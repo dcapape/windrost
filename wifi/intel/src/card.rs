@@ -17,6 +17,10 @@ pub mod register {
     pub const RESET: u32 = 0x020;
     pub const STATE: u32 = 0x024;
     pub const REVISION: u32 = 0x028;
+    /// Which parts of the newest ones may start.
+    pub const PARTS: u32 = 0x02C;
+    /// The address of the newest ones, as in [`OWN_ADDRESS`].
+    pub const NEWEST_ADDRESS: u32 = 0x030;
     pub const LINK: u32 = 0x03C;
     pub const TABLE: u32 = 0x040;
     pub const NOT_BLOCKED: u32 = 0x05C;
@@ -32,9 +36,8 @@ pub mod register {
     pub const LOADER_SIZE: u32 = 0x128;
     pub const THRESHOLD: u32 = 0x240;
     pub const LINK_POWER: u32 = 0x250;
-    /// Its address, which is in two places: the first one is what is used if the other says nothing.
+    /// Its address. Just after it is the one that the maker of the computer has given it, if any.
     pub const OWN_ADDRESS: u32 = 0x380;
-    pub const GIVEN_ADDRESS: u32 = 0x388;
 
     /// Its memory: where to read, and what is read, which goes on to the next one.
     pub const MEMORY_AT: u32 = 0x40C;
@@ -57,6 +60,18 @@ pub mod state {
     pub const STAYS_AWAKE: u32 = 1 << 3;
     pub const FALLS_ASLEEP: u32 = 1 << 4;
     pub const IS_SWITCHED_ON: u32 = 1 << 27;
+
+    /// Those of the newest ones, which do with this register what the others do with [`super::register::RESET`]
+    /// too.
+    pub mod newest {
+        pub const IS_STARTED: u32 = 1 << 6;
+        pub const RUNS: u32 = 1 << 7;
+        pub const IS_AWAKE: u32 = 1 << 20;
+        pub const STAYS_AWAKE: u32 = 1 << 21;
+        pub const IS_STILL: u32 = 1 << 28;
+        pub const STAY_STILL: u32 = 1 << 29;
+        pub const WHOLE_RESET: u32 = 1 << 31;
+    }
 }
 
 /// Those of [`register::HAPPENED`].
@@ -72,7 +87,7 @@ pub mod happened {
 /// How much there is of registers, except in the oldest ones.
 pub const REGISTERS: u64 = 0x3000;
 /// How much memory is shared, in a row, and what its address has to be a multiple of.
-pub const MEMORY: usize = 0x47_0000;
+pub const MEMORY: usize = 0x52_1000;
 pub const ALIGNMENT: usize = 4096;
 
 /// Where each thing is in the shared memory.
@@ -98,6 +113,49 @@ pub mod place {
     pub const FRAME: usize = 0x3_0000;
     pub const PIECE: usize = 0xB_0000;
     pub const PROGRAM: usize = 0x2B_0000;
+    /// Up to where its program can reach, and after it, what the queue of the data needs.
+    pub const PROGRAM_END: usize = 0x49_0000;
+    pub const DATA_FRAMES: usize = PROGRAM_END;
+    pub const DATA_FRAME: usize = 0x4A_0000;
+    pub const DATA_SIZES: usize = 0x52_0000;
+}
+
+/// The queues of the frames. The older ones only have the first one, for everything.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Line {
+    /// Of what has no place of its own.
+    Rest,
+    /// Of the usual data, which its program can send in a row.
+    Data,
+}
+
+impl Line {
+    const ALL: [Self; 2] = [Self::Rest, Self::Data];
+
+    /// Where its notes and its sizes are.
+    pub fn places(self) -> [usize; 2] {
+        match self {
+            Self::Rest => [place::FRAMES, place::SIZES],
+            Self::Data => [place::DATA_FRAMES, place::DATA_SIZES],
+        }
+    }
+
+    fn frame(self) -> usize {
+        match self {
+            Self::Rest => place::FRAME,
+            Self::Data => place::DATA_FRAME,
+        }
+    }
+}
+
+/// One of them, while it is open: up to which frame they have been handed over and up to which one the
+/// card has finished with them.
+struct Queue {
+    number: u16,
+    sent: u32,
+    done: u32,
+    /// When there was last room for one.
+    had_room: u64,
 }
 
 /// How many places the rings have: that of the orders and that of the frames, and that of what
@@ -158,13 +216,7 @@ pub struct Card<S> {
     is_cut: bool,
     /// Where nothing else is in the shared memory, once its program is there.
     pub free: usize,
-    /// The queue of the frames, while there is one, up to which one they have been handed over and up
-    /// to which one it has finished with them.
-    queue: Option<u16>,
-    sent: u32,
-    done: u32,
-    /// When there was last room for one.
-    had_room: u64,
+    queues: [Option<Queue>; 2],
     /// Where its two processors write why they have failed, and what they have written.
     pub faults_at: [u32; 2],
     pub faults: Option<[u32; 2]>,
@@ -182,10 +234,7 @@ impl<S: Slot> Card<S> {
             arrived: 0,
             is_cut: false,
             free: place::PROGRAM,
-            queue: None,
-            sent: 0,
-            done: 0,
-            had_room: 0,
+            queues: [None, None],
             faults_at: [0; 2],
             faults: None,
         }
@@ -230,17 +279,22 @@ impl<S: Slot> Card<S> {
 
     /// Does something with the inside of the card, which meanwhile does not sleep.
     pub fn awake<T>(&mut self, work: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
-        self.change(register::STATE, 0, state::STAYS_AWAKE);
+        use state::{CLOCK_WORKS, FALLS_ASLEEP, newest};
+        // Which one asks for it, those that are looked at, and how they have to be.
+        let (stays, mask, expected) = match self.kind.is_newest {
+            true => (newest::STAYS_AWAKE, newest::IS_AWAKE, newest::IS_AWAKE),
+            false => (state::STAYS_AWAKE, CLOCK_WORKS | FALLS_ASLEEP, CLOCK_WORKS),
+        };
+        self.change(register::STATE, 0, stays);
         if !self.is_early() {
             // It takes a moment to stop saying what it said before.
             self.slot.rest(0);
         }
-        let mask = state::CLOCK_WORKS | state::FALLS_ASLEEP;
-        let result = match self.until(register::STATE, mask, state::CLOCK_WORKS, 150) {
+        let result = match self.until(register::STATE, mask, expected, 150) {
             Ok(()) => work(self),
             Err(failure) => Err(failure),
         };
-        self.change(register::STATE, state::STAYS_AWAKE, 0);
+        self.change(register::STATE, stays, 0);
         result
     }
 
@@ -274,17 +328,20 @@ impl<S: Slot> Card<S> {
         for at in 0..self.arrives() {
             self.offer(at, at);
         }
-        let ring = [0; ARRIVES as usize * LONGEST_ARRIVED];
-        self.slot.store(place::ARRIVED, &ring);
+        // One by one: whoever calls may have little room on its stack.
+        for at in 0..ARRIVES as usize {
+            let own = place::ARRIVED + at * LONGEST_ARRIVED;
+            self.slot.store(own, &[0; LONGEST_ARRIVED]);
+        }
         self.slot.store(place::TURN, &[0; 16]);
-        for ring in [place::ORDERS, place::FRAMES] {
+        for ring in [place::ORDERS, place::FRAMES, place::DATA_FRAMES] {
             for at in 0..SENDS as usize {
                 self.slot.store(ring + at * NOTE, &[0; NOTE]);
             }
         }
         (self.ordered, self.arrived, self.is_cut) = (0, 0, false);
         self.heard.clear();
-        self.close_queue();
+        self.close_queues();
     }
 
     /// Leaves one of the pieces for something to arrive.
@@ -312,7 +369,19 @@ impl<S: Slot> Card<S> {
     pub fn open_rings(&mut self) {
         /// It takes them eight at a time.
         const FIRST_ONES: u32 = 8;
-        self.slot.write(register::OFFERED, FIRST_ONES);
+        self.say_offered(FIRST_ONES);
+    }
+
+    /// It can use the pieces up to there.
+    fn say_offered(&mut self, up_to: u32) {
+        /// How the newest ones, which are told it where the others are told what is sent, know which
+        /// ring it is about.
+        const PIECES: u32 = 512 << 16;
+        let (register, value) = match self.kind.is_newest {
+            true => (register::SENT, PIECES | up_to),
+            false => (self.offered(), up_to),
+        };
+        self.slot.write(register, value);
     }
 
     /// Takes apart the next piece that has arrived. False if there is none.
@@ -330,7 +399,10 @@ impl<S: Slot> Card<S> {
         let (number, goes_on) = if self.uses_pieces_in_order() {
             (at + 1, false)
         } else if self.kind.is_new {
-            let note = place::ARRIVED + at as usize * LONGEST_ARRIVED + 4;
+            let note = match self.kind.is_newest {
+                true => place::ARRIVED + at as usize * 4,
+                false => place::ARRIVED + at as usize * LONGEST_ARRIVED + 4,
+            };
             let about = self.slot.word(note);
             (about & 0xFFFF, about & GOES_ON != 0)
         } else {
@@ -347,8 +419,7 @@ impl<S: Slot> Card<S> {
         }
         self.offer(at, piece);
         self.arrived = (at + 1) % arrives;
-        let offered = self.offered();
-        self.slot.write(offered, at & !7);
+        self.say_offered(at & !7);
         Ok(true)
     }
 
@@ -384,10 +455,11 @@ impl<S: Slot> Card<S> {
                 place: number,
                 data,
             };
-            match self.queue {
-                Some(own) if packet.is(1, code::SEND) => {
-                    if queue == own as u8 {
-                        self.release(&packet.data);
+            match self.queues {
+                [None, None] => self.heard.push_back(packet),
+                _ if packet.is(1, code::SEND) => {
+                    if let Some(line) = self.line_of(queue) {
+                        self.release(line, &packet.data);
                         // With this the computer chooses the speeds of the older ones.
                         if self.kind.old.is_some() {
                             self.heard.push_back(packet);
@@ -563,42 +635,64 @@ impl<S: Slot> Card<S> {
         self.slot.write(register::SENT, which);
     }
 
-    /// From now on the frames go through this queue, which starts there.
-    pub fn open_queue(&mut self, queue: u16, start: u16) {
+    /// From now on the frames of that line go through this queue, which starts there.
+    pub fn open_queue(&mut self, line: Line, number: u16, start: u16) {
         let start = u32::from(start) % self.lap();
-        self.queue = Some(queue);
-        (self.sent, self.done) = (start, start);
-        self.had_room = self.slot.now();
+        self.queues[line as usize] = Some(Queue {
+            number,
+            sent: start,
+            done: start,
+            had_room: self.slot.now(),
+        });
     }
 
-    pub fn close_queue(&mut self) {
-        self.queue = None;
-        self.slot.store(place::SIZES, &[0; SIZES]);
+    pub fn is_open(&self, line: Line) -> bool {
+        self.queues[line as usize].is_some()
+    }
+
+    pub fn close_queues(&mut self) {
+        self.queues = [None, None];
+        for line in Line::ALL {
+            self.slot.store(line.places()[1], &[0; SIZES]);
+        }
+    }
+
+    /// Which one the queue with that number is, as the card says it.
+    fn line_of(&self, number: u8) -> Option<Line> {
+        Line::ALL.into_iter().find(|&line| {
+            let queue = &self.queues[line as usize];
+            queue.as_ref().is_some_and(|one| one.number as u8 == number)
+        })
     }
 
     /// It says up to where it has finished, whether they have arrived or not.
-    fn release(&mut self, answer: &[u8]) {
+    fn release(&mut self, line: Line, answer: &[u8]) {
         let at = if self.kind.old.is_some() { 40 } else { 44 };
         let Some(up_to) = answer.get(at..at + 4) else {
             return;
         };
         let lap = self.lap();
         let up_to = u32::from_le_bytes([up_to[0], up_to[1], up_to[2], up_to[3]]) % lap;
-        let from = |at: u32| (at + lap - self.done) % lap;
-        if from(up_to) > from(self.sent) {
+        let Some(queue) = &mut self.queues[line as usize] else {
+            return;
+        };
+        let (number, mut done) = (queue.number, queue.done);
+        let from = |at: u32| (at + lap - done) % lap;
+        if from(up_to) > from(queue.sent) {
             return;
         }
-        while self.done != up_to {
-            match (self.kind.old, self.queue) {
-                (Some(_), Some(queue)) => self.set_old_size(queue as u8, self.done, NOTHING_LEFT),
-                _ => self.set_size(self.done, 0),
+        queue.done = up_to;
+        while done != up_to {
+            match self.kind.old {
+                Some(_) => self.set_old_size(number as u8, done, NOTHING_LEFT),
+                None => self.set_size(line, done, 0),
             }
-            self.done = (self.done + 1) % lap;
+            done = (done + 1) % lap;
         }
     }
 
-    fn set_size(&mut self, at: u32, size: u16) {
-        let place = place::SIZES + (at % SENDS) as usize * 2;
+    fn set_size(&mut self, line: Line, at: u32, size: u16) {
+        let place = line.places()[1] + (at % SENDS) as usize * 2;
         self.slot.store(place, &size.to_le_bytes());
     }
 
@@ -607,7 +701,7 @@ impl<S: Slot> Card<S> {
         const PATIENCE: u64 = 2000;
         self.wait(PATIENCE, |card| {
             loop {
-                if card.sent == card.done {
+                if card.queues.iter().flatten().all(|one| one.sent == one.done) {
                     return Ok(Some(()));
                 }
                 if !card.collect()? {
@@ -620,7 +714,7 @@ impl<S: Slot> Card<S> {
 
     /// Waits until there is room for a frame. If there is none for a while, that frame is lost, as so
     /// many are in the air; but if it is always so, the card has stopped sending.
-    fn make_room(&mut self) -> Result<bool> {
+    fn make_room(&mut self, line: Line) -> Result<bool> {
         const PATIENCE: u64 = 100;
         const TOO_LONG: u64 = 10_000;
         /// A full ring would be like an empty one.
@@ -628,7 +722,9 @@ impl<S: Slot> Card<S> {
         let lap = self.lap();
         let result = self.wait(PATIENCE, |card| {
             loop {
-                if (card.sent + lap - card.done) % lap < MOST {
+                let queue = &card.queues[line as usize];
+                let left = queue.as_ref().map(|one| (one.sent + lap - one.done) % lap);
+                if left.is_none_or(|left| left < MOST) {
                     return Ok(Some(()));
                 }
                 if !card.collect()? {
@@ -638,22 +734,25 @@ impl<S: Slot> Card<S> {
             }
         });
         let now = self.slot.now();
+        let Some(queue) = &mut self.queues[line as usize] else {
+            return Ok(false);
+        };
         match result {
             Ok(()) => {
-                self.had_room = now;
+                queue.had_room = now;
                 Ok(true)
             }
-            Err(Failure::Silent) if now.saturating_sub(self.had_room) < TOO_LONG => Ok(false),
+            Err(Failure::Silent) if now.saturating_sub(queue.had_room) < TOO_LONG => Ok(false),
             Err(failure) => Err(failure),
         }
     }
 
     /// Sends a frame, with what is said of it. Returns in which place of the queue it is, if it has not
     /// been lost.
-    pub fn send(&mut self, about: &[u8], frame: &[u8]) -> Result<Option<u8>> {
+    pub fn send(&mut self, line: Line, about: &[u8], frame: &[u8]) -> Result<Option<u8>> {
         const HEADER: usize = 4;
         let before = HEADER + about.len();
-        let (Some(queue), Some(header)) = (self.queue, header(frame)) else {
+        let Some(header) = header(frame) else {
             return Ok(None);
         };
         let Some((header, body)) = frame.split_at_checked(header) else {
@@ -662,32 +761,37 @@ impl<S: Slot> Card<S> {
         // What follows starts at a multiple of four.
         let filled = header.len().next_multiple_of(4);
         // No frame is so long: it would be a mistake of whoever writes it.
-        if before + filled + body.len() > LONGEST_FRAME || !self.make_room()? {
+        if before + filled + body.len() > LONGEST_FRAME || !self.make_room(line)? {
             return Ok(None);
         }
-        let at = self.sent % SENDS;
-        let own = place::FRAME + at as usize * LONGEST_FRAME;
+        let lap = self.lap();
+        let Some(queue) = &mut self.queues[line as usize] else {
+            return Ok(None);
+        };
+        let (number, at) = (queue.number, queue.sent % SENDS);
+        queue.sent = (queue.sent + 1) % lap;
+        let sent = queue.sent;
+        let own = line.frame() + at as usize * LONGEST_FRAME;
         self.slot
-            .store(own, &[code::SEND, 0, at as u8, queue as u8]);
+            .store(own, &[code::SEND, 0, at as u8, number as u8]);
         self.slot.store(own + HEADER, about);
         self.slot.store(own + before, header);
         let filling = &[0; 4][..filled - header.len()];
         self.slot.store(own + before + header.len(), filling);
         self.slot.store(own + before + filled, body);
         let sizes = [before + filled, body.len()];
-        self.write_note(place::FRAMES, at, own, &sizes);
+        self.write_note(line.places()[0], at, own, &sizes);
         if self.kind.old.is_some() {
-            self.finish_old_frame(queue as u8, at, own + HEADER, about);
+            self.finish_old_frame(number as u8, at, own + HEADER, about);
         } else {
-            self.say_size(at, frame.len(), 2 + usize::from(!body.is_empty()));
+            self.say_size(line, at, frame.len(), 2 + usize::from(!body.is_empty()));
         }
-        self.sent = (self.sent + 1) % self.lap();
-        self.say_sent(queue, self.sent);
+        self.say_sent(number, sent);
         Ok(Some(at as u8))
     }
 
     /// How long the frame that is in that place is, and in how many parts it goes.
-    fn say_size(&mut self, at: u32, size: usize, parts: usize) {
+    fn say_size(&mut self, line: Line, at: u32, size: usize, parts: usize) {
         // It reads the note in blocks, and wants to know how many there are besides the first one.
         const BLOCK: usize = 64;
         let blocks = (2 + 10 * parts).div_ceil(BLOCK) - 1;
@@ -696,7 +800,7 @@ impl<S: Slot> Card<S> {
             true => size | blocks << 14,
             false => size.div_ceil(4) | blocks << 12,
         };
-        self.set_size(at, size as u16);
+        self.set_size(line, at, size as u16);
     }
 }
 

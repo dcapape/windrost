@@ -14,10 +14,23 @@ const START: u32 = 0x1234_5000;
 const OWNER: u32 = 0xE_0010;
 const WINDOW: std::ops::Range<u32> = 0x4_0000..0x5_0000;
 const WINDOW_PART: u32 = 0xF_E24C;
+/// Those of the newer ones. What is seen is said in the upper half, and what it had has to come back.
+const NEWER_WINDOW: std::ops::Range<u32> = 0x13_0000..0x14_0000;
+const NEWER_WINDOW_PART: u32 = 0x15_5024;
+const NEWER_WINDOW_USUAL: u32 = 0x1805_4321;
 const QUEUES: u32 = 0xD_4208;
+/// Of the one with two halves: its reset, whose it is, what it says when it is new, and the window
+/// through which it is seen whose turn it is.
+const DOUBLE_RESET: u32 = 0x1F_8600;
+const DOUBLE_OWNER: u32 = 0x1F_5034;
+const DOUBLE_STATE: u32 = 0x8102_1604;
+const TURNS: [u32; 2] = [0x4_0000, 0x4_0400];
+const TURNS_PART: u32 = 0x820E_4008;
 const CALLS: u32 = 0xD_41F0;
 const PROGRAM: u32 = 0x7C06_00F0;
 const RESET: u32 = 0x1800_0140;
+const NEWER_RESET: u32 = 0x7C00_0140;
+const MEMORY_SLEEP: u32 = 0x1801_1100;
 const LOADER_OWNER: u32 = 0x1806_0010;
 
 const IS_DONE: u32 = 1 << 31;
@@ -34,6 +47,29 @@ const SEEN: [(u32, u32, u32); 9] = [
     (0x3_0000, 0x1_0000, 0x820D_0000),
     (0xF_0000, 0x1_0000, 0x7C00_0000),
     (0x0_C000, 0x2000, 0x820C_8000),
+];
+/// The same, of the newer ones.
+const NEWER_SEEN: [(u32, u32, u32); 9] = [
+    (0x0_2000, 0x1000, 0x5400_0000),
+    (0x0_C000, 0x2000, 0x820C_8000),
+    (0x0_E000, 0x2000, 0x820C_C000),
+    (0x1_0000, 0x1000, 0x7403_0000),
+    (0x3_0000, 0x1_0000, 0x820D_0000),
+    (0x9_0000, 0x1_0000, 0x0041_0000),
+    (0xD_0000, 0x1_0000, 0x7C02_0000),
+    (0xE_0000, 0x1_0000, 0x7C06_0000),
+    (0xF_0000, 0x1_0000, 0x7C00_0000),
+];
+/// What the last two have besides.
+const DOUBLE_SEEN: [(u32, u32, u32); 3] = [
+    (0x4_0000, 0x1000, 0x0004_0000),
+    (0xC_0000, 0x1_0000, 0x8102_0000),
+    (0x1F_0000, 0x1_0000, 0x7002_0000),
+];
+const LAST_SEEN: [(u32, u32, u32); 3] = [
+    (0x10_0000, 0x1_0000, 0x1801_0000),
+    (0x1C_0000, 0x1_0000, 0x7001_0000),
+    (0x1D_0000, 0x1_0000, 0x7404_0000),
 ];
 /// Those of each radio: where they are seen from the start of the radio, and what they are.
 const OF_RADIO: [(u32, u32, u32); 7] = [
@@ -64,6 +100,8 @@ pub struct Extra {
     numbers: HashSet<u16>,
     /// How much it puts in each place, if it is not all that fits.
     pub piece: Option<usize>,
+    /// How many times it has been seen whose turn it is.
+    pub turns: usize,
 }
 
 impl Extra {
@@ -91,6 +129,11 @@ impl Board {
         one.registers.insert(0x7C02_42B0, 1 << 6);
         one.registers.insert(0x7C02_4204, 0xFFFF);
         one.registers.insert(0x7403_0188, 0xFF);
+        if one.is_newer {
+            one.registers.insert(NEWER_WINDOW_PART, NEWER_WINDOW_USUAL);
+            one.registers.insert(TURNS_PART, 0x1234_5678);
+            one.registers.insert(0x7404_0188, 0xFF);
+        }
         drop(one);
         let board = Self {
             fake,
@@ -102,7 +145,26 @@ impl Board {
 
     /// Which register is seen in a place.
     fn known(&self, place: u32) -> u32 {
-        if WINDOW.contains(&place) {
+        let is_newer = self.fake.borrow().is_newer;
+        if is_newer {
+            let part = self.fake.borrow().register(NEWER_WINDOW_PART);
+            if NEWER_WINDOW.contains(&place) {
+                assert_eq!(part & 0xFFFF, NEWER_WINDOW_USUAL & 0xFFFF);
+                return part & 0xFFFF_0000 | (place - NEWER_WINDOW.start);
+            }
+            assert_eq!(part, NEWER_WINDOW_USUAL, "it is not as it was");
+        }
+        let more = {
+            let fake = self.fake.borrow();
+            let more = [(fake.is_double, DOUBLE_SEEN), (fake.is_last, LAST_SEEN)];
+            more.into_iter().find(|one| one.0).map(|one| one.1)
+        };
+        let mut more = more.into_iter().flatten();
+        if let Some(found) = more.find(|one| (one.0..one.0 + one.1).contains(&place)) {
+            return found.2 + (place - found.0);
+        }
+        assert!(place < 0x10_0000, "there is not so much");
+        if WINDOW.contains(&place) && !is_newer {
             let part = self.fake.borrow().register(WINDOW_PART);
             assert_eq!(part >> 16, 0);
             return part << 16 | (place - WINDOW.start);
@@ -114,7 +176,7 @@ impl Board {
                 }
             }
         }
-        let mut all = SEEN.iter();
+        let mut all = if is_newer { NEWER_SEEN } else { SEEN }.into_iter();
         let found = all.find(|one| (one.0..one.0 + one.1).contains(&place));
         let found = found.unwrap_or_else(|| panic!("{place:#x} is not known"));
         found.2 + (place - found.0)
@@ -127,6 +189,32 @@ impl Board {
     fn set(&self, place: u32, value: u32) {
         let known = self.known(place);
         self.fake.borrow_mut().registers.insert(known, value);
+    }
+
+    fn is_window(&self, place: u32) -> bool {
+        let is_newer = self.fake.borrow().is_newer;
+        place
+            == if is_newer {
+                NEWER_WINDOW_PART
+            } else {
+                WINDOW_PART
+            }
+    }
+
+    /// Whether it has a single ring for everything that it tells, and that of the orders elsewhere.
+    fn is_single(&self) -> bool {
+        let fake = self.fake.borrow();
+        fake.is_newer || fake.register(0x7001_0200) & 0xFFFF == 0x7902
+    }
+
+    /// The rings of what it tells, of what comes from the air, and of what it has finished with.
+    fn rings(&self) -> [u32; 3] {
+        let fake = self.fake.borrow();
+        match (fake.is_double, fake.is_last) {
+            (true, _) => [0xD_4560, 0xD_4540, 0xD_4570],
+            (_, true) => [0xD_4530, 0xD_4500, 0xD_4510],
+            _ => [0xD_4500, 0xD_4520, 0xD_4520],
+        }
     }
 
     fn is_open(&self, bit: u32) -> bool {
@@ -159,7 +247,8 @@ impl Board {
             self.memory[note + 4..note + 8].copy_from_slice(&(about | IS_DONE).to_le_bytes());
             self.set(ring + 12, (turn + 1) % count);
             match ring {
-                0xD_4410 => self.fake.borrow_mut().obey(&data),
+                0xD_4410 if !self.is_single() => self.fake.borrow_mut().obey(&data),
+                0xD_43F0 if self.is_single() => self.fake.borrow_mut().obey(&data),
                 0xD_4400 => self.fake.borrow_mut().load(&data),
                 0xD_4300 => self.carry(&data),
                 _ => panic!("nobody uses {ring:#x}"),
@@ -201,10 +290,12 @@ impl Board {
             .for_each(|one| assert!(extra.numbers.remove(one)));
         // Half of the times it says it through each way.
         let way = [Way::Program, Way::Air][extra.releases as usize % 2];
-        self.fake
-            .borrow_mut()
-            .out
-            .push_back((way, released(numbers)));
+        let mut fake = self.fake.borrow_mut();
+        let packet = match fake.is_newer {
+            true => newer_released(numbers),
+            false => released(numbers),
+        };
+        fake.out.push_back((way, packet));
     }
 
     /// Puts what it has to say where there is room for it.
@@ -215,9 +306,11 @@ impl Board {
                 return;
             };
             let ring = match way {
+                Way::Loader | Way::Program if self.is_single() => self.rings()[0],
                 Way::Loader => 0xD_4500,
                 Way::Program => 0xD_4540,
-                Way::Air => 0xD_4520,
+                Way::Air if packet.get(3).is_some_and(|one| one >> 3 == 6) => self.rings()[2],
+                Way::Air => self.rings()[1],
             };
             let (start, count) = (self.register(ring), self.register(ring + 4));
             let (limit, turn) = (self.register(ring + 8), self.register(ring + 12));
@@ -260,6 +353,22 @@ pub fn released(numbers: &[u16]) -> Vec<u8> {
     packet
 }
 
+/// The same, as the newer ones say it: two together, and among them of whom they are and how it went.
+pub fn newer_released(numbers: &[u16]) -> Vec<u8> {
+    const NONE: u32 = 0x7FFF;
+    let mut words = vec![(numbers.len() as u32) << 16 | 6 << 27, 5 << 16];
+    for (at, two) in numbers.chunks(2).enumerate() {
+        if at % 3 == 0 {
+            words.push(1 << 31 | 1 << 12);
+        }
+        words.push(1 << 30 | 1 << 24);
+        let second = two.get(1).map_or(NONE, |&one| one.into());
+        words.push(u32::from(two[0]) | second << 15);
+    }
+    words[0] |= words.len() as u32 * 4;
+    words.into_iter().flat_map(u32::to_le_bytes).collect()
+}
+
 impl Slot for Board {
     fn read(&mut self, place: u32) -> u32 {
         assert_eq!(place % 4, 0);
@@ -269,8 +378,16 @@ impl Slot for Board {
         }
         assert!(extra.is_ours || place == OWNER, "{place:#x} is not ours");
         drop(extra);
+        if self.fake.borrow().is_double && TURNS.contains(&place) {
+            let mut extra = self.extra.borrow_mut();
+            assert_eq!(place, TURNS[extra.turns % 2]);
+            extra.turns += 1;
+            assert_eq!(self.fake.borrow().register(TURNS_PART), 0x1234_1807);
+        }
         match place {
-            WINDOW_PART => self.fake.borrow().register(WINDOW_PART),
+            WINDOW_PART | NEWER_WINDOW_PART if self.is_window(place) => {
+                self.fake.borrow().register(place)
+            }
             _ => self.register(place),
         }
     }
@@ -299,11 +416,49 @@ impl Slot for Board {
             return self.set(OWNER, state);
         }
         assert!(self.extra.borrow().is_ours, "{place:#x} is not ours");
-        if place == WINDOW_PART {
+        if self.is_window(place) {
             self.fake.borrow_mut().registers.insert(place, value);
             return;
         }
         let known = self.known(place);
+        let is_newer = self.fake.borrow().is_newer;
+        // Each one has its own.
+        let known = match known {
+            RESET | LOADER_OWNER if is_newer => panic!("that is of the others"),
+            NEWER_RESET if self.fake.borrow().is_double => panic!("that is of the others"),
+            NEWER_RESET if is_newer => {
+                let sleeps = self.fake.borrow().register(MEMORY_SLEEP);
+                assert_eq!(sleeps & 2, 2, "its memory may be asleep");
+                RESET
+            }
+            known => known,
+        };
+        if self.fake.borrow().is_double && [DOUBLE_RESET, DOUBLE_OWNER].contains(&place) {
+            let mut fake = self.fake.borrow_mut();
+            assert_eq!(
+                fake.register(MEMORY_SLEEP) & 2,
+                2,
+                "its memory may be asleep"
+            );
+            assert_eq!(
+                fake.register(TURNS_PART),
+                0x1234_5678,
+                "it is not as it was"
+            );
+            if place == DOUBLE_RESET && value & 1 << 4 != 0 {
+                fake.reset();
+                fake.out.clear();
+                fake.registers.insert(DOUBLE_STATE, 0);
+                self.extra.borrow_mut().numbers.clear();
+                self.extra.borrow_mut().held.clear();
+            }
+            if place == DOUBLE_OWNER {
+                assert_eq!((value, fake.register(0x7002_8600)), (1, 0));
+                fake.registers.insert(DOUBLE_STATE, 0xABCD_1D1E);
+            }
+            fake.registers.insert(known, value);
+            return;
+        }
         match known {
             RESET if value & 1 == 0 => {
                 let mut fake = self.fake.borrow_mut();
@@ -327,7 +482,7 @@ impl Slot for Board {
             }
             PROGRAM => panic!("only it says that"),
             _ => {
-                let is_ring = (0xD_4300..0xD_4550).contains(&place);
+                let is_ring = (0xD_4300..0xD_4580).contains(&place);
                 if is_ring && place & 0xF != 8 {
                     assert!(!self.is_open(0b101), "it is using it");
                 }
@@ -385,6 +540,14 @@ impl Clock for Board {
 
 impl Reach for Pci<Board> {
     fn new(fake: Rc<RefCell<Fake>>) -> Self {
-        Pci::new(Board::new(fake).0)
+        let is_newer = fake.borrow().is_newer;
+        let (is_double, is_last) = (fake.borrow().is_double, fake.borrow().is_last);
+        let board = Board::new(fake).0;
+        match (is_newer, is_double, is_last) {
+            (_, true, _) => Pci::of(board, 0x7927),
+            (_, _, true) => Pci::of(board, 0x7928),
+            (true, ..) => Pci::of(board, 0x7925),
+            _ => Pci::new(board),
+        }
     }
 }

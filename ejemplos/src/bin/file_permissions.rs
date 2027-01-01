@@ -6,6 +6,7 @@
 mod limited;
 
 use std::ffi::c_void;
+use std::io::Write;
 use std::os::windows::fs::MetadataExt;
 use std::path::Path;
 use std::process::{Command, ExitCode};
@@ -16,11 +17,20 @@ use std::{env, fs, io, thread};
 
 const FOLDER: &str = r"C:\Users\usuario\permissions";
 const SYSTEM_FOLDER: &str = r"C:\Program Files\Permissions";
+const OTHER: &str = r"C:\Windows\System32\where.exe";
 const KEPT: &str = r"C:\Users\usuario\permissions-kept";
+/// What the folders of the system have until someone decides otherwise.
+const OF_INSTALLER: &str = r"NT SERVICE\TrustedInstaller:(F) NT SERVICE\TrustedInstaller:(CI)(IO)(F) NT AUTHORITY\SYSTEM:(M) NT AUTHORITY\SYSTEM:(OI)(CI)(IO)(F) BUILTIN\Administrators:(M) BUILTIN\Administrators:(OI)(CI)(IO)(F) BUILTIN\Users:(OI)(CI)(RX) APPLICATION PACKAGE AUTHORITY\ALL APPLICATION PACKAGES:(OI)(CI)(RX) APPLICATION PACKAGE AUTHORITY\ALL RESTRICTED APPLICATION PACKAGES:(OI)(CI)(RX)";
+const INSTALLER: &str = "O:S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
 const HIGH: u32 = 0x3000;
 const MEDIUM: u32 = 0x2000;
 const LOW: u32 = 0x1000;
 const DENIED: i32 = 5;
+
+#[link(name = "sfc", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn SfcIsFileProtected(rpc: usize, name: *const u16) -> i32;
+}
 
 #[link(name = "advapi32")]
 unsafe extern "system" {
@@ -307,11 +317,7 @@ fn defaults() {
     check("system, shown", shown(&system), expected.into());
     check("own, owner", text(&own, 1), "O:S-1-5-21-0-0-0-1000".into());
     check("system, owner", text(&system, 1), "O:BA".into());
-    check(
-        "windows, shown",
-        shown(r"C:\Windows"),
-        r"NT AUTHORITY\SYSTEM:(OI)(CI)(F) BUILTIN\Administrators:(OI)(CI)(F) BUILTIN\Users:(OI)(CI)(RX) APPLICATION PACKAGE AUTHORITY\ALL APPLICATION PACKAGES:(OI)(CI)(RX) APPLICATION PACKAGE AUTHORITY\ALL RESTRICTED APPLICATION PACKAGES:(OI)(CI)(RX)".into(),
-    );
+    check("windows, shown", shown(r"C:\Windows"), OF_INSTALLER.into());
 }
 
 fn grants() {
@@ -612,14 +618,6 @@ fn functions() {
         (0x12_0116, 1),
     );
 
-    for path in [
-        r"C:\Windows",
-        r"C:\Windows\System32\kernel32.dll",
-        r"C:\Users\usuario",
-    ] {
-        let (code, _) = run("icacls", &[path, "/deny", "Everyone:F"]);
-        check(&format!("{path} is not changed"), code, DENIED);
-    }
     let guarded = read(HIGH, r"C:\Windows\keeper\permissions");
     check("where they are is not read", guarded, DENIED);
     let (code, said) = run("icacls", &[FOLDER, "/grant", "nobody:F"]);
@@ -629,6 +627,138 @@ fn functions() {
         (code, said.starts_with(expected)),
         (1332, true),
     );
+}
+
+/// The folders of the system belong to whoever installs it. An administrator can take them, change
+/// them and leave them as they were.
+fn system_folders() {
+    const WINDOWS: &str = r"C:\Windows";
+    const SYSTEM32: &str = r"C:\Windows\System32";
+    const KERNEL: &str = r"C:\Windows\System32\kernel32.dll";
+    let grant = |path| run("icacls", &[path, "/grant", "Users:(OI)(CI)M"]).0;
+    for path in [WINDOWS, SYSTEM32, r"C:\Program Files"] {
+        check(path, text(path, 1), INSTALLER.into());
+        check(path, shown(path), OF_INSTALLER.into());
+        check(&format!("{path}, without taking it"), grant(path), DENIED);
+    }
+    let new = |folder| format!("{folder}\\permissions.txt");
+    check("of the installer, creating", create(HIGH, &new(WINDOWS)), 0);
+    fs::remove_file(new(WINDOWS)).unwrap();
+
+    check("taking it", run("takeown", &["/f", WINDOWS, "/a"]).0, 0);
+    check("whose it is now", text(WINDOWS, 1), "O:BA".into());
+    check("and then changing it", grant(WINDOWS), 0);
+    check("the users can write", create(MEDIUM, &new(WINDOWS)), 0);
+    fs::remove_file(new(WINDOWS)).unwrap();
+    // It inherits nothing, as in Windows, and the guardian has its own protection.
+    check("not in System32", create(MEDIUM, &new(SYSTEM32)), DENIED);
+    check("nor what the guardian uses", write(HIGH, KERNEL), DENIED);
+    for path in [KERNEL, r"C:\Windows\Keeper"] {
+        run("takeown", &["/f", path, "/a"]);
+        check(&format!("{path} is not changed"), grant(path), DENIED);
+    }
+
+    icacls(&[WINDOWS, "/reset"]);
+    icacls(&[WINDOWS, "/setowner", r"NT SERVICE\TrustedInstaller"]);
+    check("as it was", shown(WINDOWS), OF_INSTALLER.into());
+    check("whose it was", text(WINDOWS, 1), INSTALLER.into());
+    check("the users cannot", create(MEDIUM, &new(WINDOWS)), DENIED);
+    check("nor change it again", grant(WINDOWS), DENIED);
+
+    system_files();
+
+    let profile = r"C:\Users\usuario";
+    let before = shown(profile);
+    check("the folder of the user", grant(profile), 0);
+    let has_changed = shown(profile).contains(r"BUILTIN\Users:(OI)(CI)(M)");
+    check("is changed", has_changed, true);
+    icacls(&[profile, "/reset"]);
+    check("and is as it was", shown(profile), before);
+}
+
+/// One that nothing needs while the test is running.
+const VICTIM: &str = r"C:\Windows\System32\forfiles.exe";
+const VICTIM_RULES: &str = r"NT SERVICE\TrustedInstaller:(F) BUILTIN\Administrators:(RX) NT AUTHORITY\SYSTEM:(RX) BUILTIN\Users:(RX) APPLICATION PACKAGE AUTHORITY\ALL APPLICATION PACKAGES:(RX) APPLICATION PACKAGE AUTHORITY\ALL RESTRICTED APPLICATION PACKAGES:(RX)";
+
+/// Takes the file of the system and adds something at the end of it.
+fn spoil() {
+    check("taking a file", run("takeown", &["/f", VICTIM, "/a"]).0, 0);
+    icacls(&[VICTIM, "/grant", "Administrators:F"]);
+    let mut file = fs::OpenOptions::new().append(true).open(VICTIM).unwrap();
+    file.write_all(b"spoilt").unwrap();
+}
+
+/// The files that windrost brings are also of the installer. `sfc` sees which have changed, and
+/// `secedit` gives them their permissions back.
+fn system_files() {
+    let sfc = |option: &str| run("sfc", &[option]);
+    let says = |(code, text): (i32, String), words: &str| (code, text.contains(words));
+    const FINE: &str = "did not find any integrity violations";
+    check("a file, whose", text(VICTIM, 1), INSTALLER.into());
+    check("a file", shown(VICTIM), VICTIM_RULES.into());
+    check("a file, reading", read(MEDIUM, VICTIM), 0);
+    check("a file, writing", write(HIGH, VICTIM), DENIED);
+    let moved = fs::rename(VICTIM, format!("{VICTIM}.old"));
+    check("a file, renaming", moved.is_err(), true);
+    check("a file, deleting", fs::remove_file(VICTIM).is_err(), true);
+    check(
+        "a file, on top",
+        fs::copy(r"C:\Windows\System32\where.exe", VICTIM).is_err(),
+        true,
+    );
+    check("sfc, all", says(sfc("/verifyonly"), FINE), (0, true));
+    check(
+        "sfc, one",
+        says(sfc(&format!("/scanfile={VICTIM}")), FINE),
+        (0, true),
+    );
+    let other = sfc(r"/verifyfile=C:\Windows\nothing.txt");
+    check(
+        "sfc, not of the system",
+        says(other, "could not perform"),
+        (1, true),
+    );
+
+    // SAFETY: the names end in a null.
+    let is_protected = |path: &str| unsafe { SfcIsFileProtected(0, wide(path).as_ptr()) };
+    check("SfcIsFileProtected", is_protected(VICTIM), 1);
+    check(
+        "with a variable",
+        is_protected(r"%windir%\system32\FORFILES.exe"),
+        1,
+    );
+    check("not another", is_protected(r"C:\Windows\other.exe"), 0);
+
+    spoil();
+    let found = sfc("/scannow");
+    let line = format!("{VICTIM} (changed)");
+    check("sfc, spoilt", (found.0, found.1.contains(&line)), (1, true));
+    check(
+        "and says when",
+        found.1.contains("after the next reboot"),
+        true,
+    );
+    const INSIDE: &str = r"C:\Windows\permissions-test";
+    fs::create_dir(INSIDE).unwrap();
+    let before = shown(INSIDE);
+    icacls(&[INSIDE, "/grant", "Users:(OI)(CI)F"]);
+    icacls(&[INSIDE, "/setintegritylevel", "H"]);
+
+    const TEMPLATE: &str = r"C:\Windows\inf\defltbase.inf";
+    let start = Instant::now();
+    let given = run(
+        "secedit",
+        &["/configure", "/cfg", TEMPLATE, "/db", "defltbase.sdb"],
+    );
+    println!("secedit: {} ms", start.elapsed().as_millis());
+    check("secedit", says(given, "completed successfully"), (0, true));
+    check("a file, whose again", text(VICTIM, 1), INSTALLER.into());
+    check("a file again", shown(VICTIM), VICTIM_RULES.into());
+    check("and closed again", write(HIGH, VICTIM), DENIED);
+    check("a folder again", shown(INSIDE), before);
+    fs::remove_dir(INSIDE).unwrap();
+    let other = run("secedit", &["/configure", "/cfg", "other.inf"]).0;
+    check("secedit, another template", other, 1);
 }
 
 fn saves() {
@@ -743,9 +873,29 @@ fn restart() -> bool {
         icacls(&[KEPT, "/grant", "Users:(OI)(CI)RX"]);
         icacls(&[&file, "/deny", "Everyone:(WD,AD)"]);
         icacls(&[&file, "/setintegritylevel", "H"]);
+        // The user is left without the programs, and gets them back when it starts.
+        run("takeown", &["/f", r"C:\Program Files", "/a"]);
+        icacls(&[r"C:\Program Files", "/deny", "Users:(OI)(CI)RX"]);
+        // One is spoilt, and nobody can read it or another one.
+        spoil();
+        icacls(&[VICTIM, "/deny", "Everyone:RX"]);
+        run("takeown", &["/f", OTHER, "/a"]);
+        icacls(&[OTHER, "/inheritance:r"]);
         let _ = Command::new("shutdown").args(["/r", "/t", "0"]).status();
         return false;
     }
+    let programs = shown(r"C:\Program Files");
+    for path in [VICTIM, OTHER] {
+        check("a file is back", shown(path), VICTIM_RULES.into());
+        check("for the user", read(MEDIUM, path), 0);
+    }
+    let (code, said) = run("sfc", &["/verifyonly"]);
+    check(
+        "and nothing is spoilt",
+        (code, said.contains("did not")),
+        (0, true),
+    );
+    check("the programs are back", programs, OF_INSTALLER.into());
     println!("{}", shown(&file));
     check("kept, what is denied", write(HIGH, &file), DENIED);
     check("kept, reading", read(MEDIUM, &file), 0);
@@ -1126,7 +1276,17 @@ fn main() -> ExitCode {
             fs::create_dir(FOLDER).unwrap();
             fs::create_dir(SYSTEM_FOLDER).unwrap();
             for test in [
-                defaults, grants, denies, locked_out, moves, links, levels, functions, saves, many,
+                defaults,
+                grants,
+                denies,
+                locked_out,
+                moves,
+                links,
+                levels,
+                functions,
+                system_folders,
+                saves,
+                many,
             ] {
                 test();
             }

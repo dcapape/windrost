@@ -153,6 +153,11 @@ impl Image {
         self.size
     }
 
+    /// Where its file asks for it.
+    pub fn wanted_base(&self) -> u64 {
+        self.preferred_base
+    }
+
     pub fn path(&self) -> Option<String> {
         self.path.clone()
     }

@@ -7,6 +7,7 @@ mod apps;
 mod benchmark;
 mod clipboard;
 mod components;
+mod digest;
 mod disk;
 mod drivers;
 mod folder;
@@ -15,6 +16,7 @@ mod foreign;
 mod air;
 #[path = "../../usuario/gestor/src/icons.rs"]
 mod icons;
+mod images;
 mod iso;
 mod keyboards;
 mod languages;
@@ -32,6 +34,8 @@ mod vbox;
 mod zones;
 
 use components::Graphics;
+use comun::keeper;
+use images::Image;
 use link::START_MENU;
 use radio::Radio;
 use std::collections::HashSet;
@@ -138,8 +142,8 @@ const PERMISSIONS: &str = "permissions";
 const FIREWALL: &str = "firewall";
 /// The fonts, one by one.
 const FONT_VIEWER: &str = "fontview";
-/// The window of the services, the one of the tasks and the Device Manager, which `services.msc`,
-/// `taskschd.msc` and `devmgmt.msc` open.
+/// The windows of the services, the tasks, the events and the Device Manager, which `services.msc`,
+/// `taskschd.msc`, `eventvwr.msc` and `devmgmt.msc` open.
 const CONSOLE: &str = "mmc";
 /// What keeps the apps up to date: its service and its window.
 const UPDATE: &str = "windrost-update";
@@ -157,10 +161,18 @@ const SIGN_IN: &str = "sspi_rs";
 const TASK_OBJECTS: &str = "taskschd";
 /// And those that they had before Windows Vista.
 const OLD_TASK_OBJECTS: &str = "mstask";
+/// Which files are of the system.
+const PROTECTED: &str = "sfc";
+/// The page with the permissions of what each program keeps.
+const PERMISSIONS_PAGE: &str = "aclui";
 /// The event log, for the programs. With the standard library.
 const EVENT_LOG: &str = "wevtapi";
+/// What the events of the traces have inside. With the standard library.
+const TRACE_SCHEMAS: &str = "tdh";
 /// The service that is a DLL, for the tests.
 const DLL_SERVICE: &str = "dll_service";
+/// The program that adds a page to the properties, for the tests.
+const PAGE_HANDLER: &str = "page_handler";
 /// Media Foundation, and what decodes for it. Also with the standard library.
 const VIDEO: [&str; 2] = ["mfplat", "mfcodecs"];
 const WINDOWS_FOLDER: &str = r"C:\Windows";
@@ -176,7 +188,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 198] = [
+const PROGRAMS: [(&str, &str); 206] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -199,7 +211,10 @@ const PROGRAMS: [(&str, &str); 198] = [
     ("mfplat.dll", SYSTEM),
     ("taskschd.dll", SYSTEM),
     ("mstask.dll", SYSTEM),
+    ("sfc.dll", SYSTEM),
+    ("aclui.dll", SYSTEM),
     ("wevtapi.dll", SYSTEM),
+    ("tdh.dll", SYSTEM),
     ("mfcodecs.dll", SYSTEM),
     ("shell32.dll", SYSTEM),
     ("version.dll", SYSTEM),
@@ -285,6 +300,7 @@ const PROGRAMS: [(&str, &str); 198] = [
     ("settings_network.exe", TESTS),
     ("settings_keyboard.exe", TESTS),
     ("settings_mouse.exe", TESTS),
+    ("settings_manager.exe", TESTS),
     ("settings_memory.exe", TESTS),
     ("settings_language.exe", TESTS),
     ("settings_taskbar.exe", TESTS),
@@ -334,9 +350,12 @@ const PROGRAMS: [(&str, &str); 198] = [
     ("saved_keys.exe", TESTS),
     ("account_control.exe", TESTS),
     ("file_permissions.exe", TESTS),
+    ("audit.exe", TESTS),
     ("object_permissions.exe", TESTS),
     ("tab_key.exe", TESTS),
     ("dll_service.dll", TESTS),
+    ("page_handler.dll", TESTS),
+    ("property_pages.exe", TESTS),
     ("test_driver.dll", TESTS),
     ("edu_driver.dll", TESTS),
     ("edu.exe", TESTS),
@@ -350,6 +369,7 @@ const PROGRAMS: [(&str, &str); 198] = [
     ("usb_drivers.exe", TESTS),
     ("drivers.exe", TESTS),
     ("event_log.exe", TESTS),
+    ("event_schemas.exe", TESTS),
     ("scheduled_tasks.exe", TESTS),
     ("session.exe", TESTS),
     ("old_tasks.exe", TESTS),
@@ -392,8 +412,9 @@ const ORDER_NAMES: [&str; 23] = [
 ];
 
 /// The commands of `utiles.exe` and those of `redes.exe`.
-const TOOL_NAMES: [&str; 22] = [
+const TOOL_NAMES: [&str; 25] = [
     "attrib",
+    "auditpol",
     "certutil",
     "chcp",
     "choice",
@@ -409,7 +430,9 @@ const TOOL_NAMES: [&str; 22] = [
     "robocopy",
     "sc",
     "schtasks",
+    "secedit",
     "setx",
+    "sfc",
     "systeminfo",
     "takeown",
     "tree",
@@ -456,6 +479,8 @@ const TIME_STARTUP: &str = "time-startup";
 const SETTINGS_NETWORK: &str = "settings-network";
 /// The tree of the settings, with the mouse.
 const SETTINGS_TREE: &str = "settings-tree";
+/// The settings as an app of `gestor`, and without it.
+const SETTINGS_MANAGER: &str = "settings-manager";
 const SETTINGS_BLUETOOTH: &str = "settings-bluetooth";
 /// And that of wifi, with the made-up card.
 const SETTINGS_WIFI: &str = "settings-wifi";
@@ -761,7 +786,7 @@ fn sound_folder(folder: &Path, name: &str) -> PathBuf {
 const STRESS: [&str; 2] = ["bios-stress", "efi-stress"];
 
 /// Tests in which windrost restarts and then shuts itself down.
-const SHUTDOWN: [&str; 18] = [
+const SHUTDOWN: [&str; 19] = [
     OLD_DISK,
     "bios-shutdown",
     "efi-shutdown",
@@ -779,10 +804,12 @@ const SHUTDOWN: [&str; 18] = [
     SERVICES_RESTART,
     TASKS_RESTART,
     PERMISSIONS_RESTART,
+    AUDIT_RESTART,
     DRIVERS_RESTART,
 ];
 const DRIVERS_RESTART: &str = "drivers-restart";
 const PERMISSIONS_RESTART: &str = "permissions-restart";
+const AUDIT_RESTART: &str = "audit-restart";
 const TASKS_RESTART: &str = "tasks-restart";
 const SERVICES_RESTART: &str = "services-restart";
 const POWER_BUTTON: &str = "power-button";
@@ -1161,8 +1188,12 @@ fn build_programs() -> Result<Vec<Installed>> {
         SIGN_IN,
         TASK_OBJECTS,
         OLD_TASK_OBJECTS,
+        PROTECTED,
+        PERMISSIONS_PAGE,
         EVENT_LOG,
+        TRACE_SCHEMAS,
         DLL_SERVICE,
+        PAGE_HANDLER,
         SHARING,
         VIDEO[0],
         VIDEO[1],
@@ -1255,7 +1286,18 @@ fn build_programs() -> Result<Vec<Installed>> {
             data: read(&root().join("usuario/mmc/src").join(name))?,
         })
     };
-    let consoles = ["services.msc", "taskschd.msc", "devmgmt.msc"].map(console);
+    let consoles = [
+        "services.msc",
+        "taskschd.msc",
+        "eventvwr.msc",
+        "devmgmt.msc",
+    ]
+    .map(console);
+    // The event log also opens with the name of its program, which is the same one.
+    let viewer = Installed {
+        destination: format!(r"{SYSTEM}\eventvwr.exe"),
+        data: read(&programs_dir().join("mmc.exe"))?,
+    };
     // Other drivers look for them by these names.
     let library = |(ours, theirs): (&str, &str)| {
         Ok(Installed {
@@ -1273,7 +1315,8 @@ fn build_programs() -> Result<Vec<Installed>> {
         .iter()
         .map(install)
         .chain(consoles)
-        .chain(libraries);
+        .chain(libraries)
+        .chain([Ok(viewer)]);
     let files = programs
         .chain(power)
         .chain(vulkan)
@@ -1293,6 +1336,13 @@ fn firmware() -> Result<Vec<Installed>> {
         Ok(if file.is_license {
             Installed {
                 destination: format!(r"{folder}\{}\LICENSE.txt", file.maker),
+                data,
+            }
+        } else if file.name.ends_with(".txt") {
+            // What some have to say of what others have written in it.
+            let name = file.name.replace('/', r"\");
+            Installed {
+                destination: format!(r"{folder}\{}\{name}", file.maker),
                 data,
             }
         } else {
@@ -1456,19 +1506,48 @@ fn file_name(path: &Path) -> std::borrow::Cow<'_, str> {
     path.file_name().unwrap_or_default().to_string_lossy()
 }
 
-/// The settings, which work on Windows too and are built separately. They are opened by their name
-/// in windrost, without a launcher: they have to appear at once.
+/// The settings, which work on Windows too and have their own repository. They are as `gestor` would
+/// leave them, which updates them, and also in the folder of Windows: that one is what the system
+/// opens, and it opens the other one unless the user has removed it. Without the settings there would
+/// be no way to configure the network to install them again.
 fn settings() -> Result<Vec<Installed>> {
-    let ([program, license], origin) = components::settings()?;
-    let file = |name: &str, data| Installed {
-        destination: format!("{WINDOWS_FOLDER}\\{name}"),
-        data,
-    };
-    Ok(vec![
-        file("configuracion.exe", read(&program)?),
-        file(r"Configuracion\LICENSE.txt", read(&license)?),
-        file(r"Configuracion\ORIGEN.txt", origin.into_bytes()),
-    ])
+    let components::Settings {
+        tag,
+        program,
+        license,
+        origin,
+        digest,
+    } = components::settings()?;
+    if !program.exists() {
+        return Err("missing windrost-settings: run «cargo xtask components prepare»".into());
+    }
+    let (program, license) = (read(&program)?, read(&license)?);
+    let file = |destination: String, data| Installed { destination, data };
+    let mut all = vec![file(
+        format!(r"{WINDOWS_FOLDER}\configuracion.exe"),
+        program.clone(),
+    )];
+    for folder in [
+        format!(r"{WINDOWS_FOLDER}\Configuracion"),
+        format!(r"{GESTOR}\configuracion"),
+    ] {
+        all.push(file(format!(r"{folder}\LICENSE.txt"), license.clone()));
+        let origin = origin.clone().into_bytes();
+        all.push(file(format!(r"{folder}\ORIGEN.txt"), origin));
+    }
+    all.push(file(
+        format!(r"{GESTOR}\configuracion\configuracion.exe"),
+        program,
+    ));
+    let record = format!(
+        "version={tag}\r\narchivo=windrost-settings.exe\r\nsha256={digest}\r\n\
+         programa=configuracion.exe\r\n\
+         origen=https://github.com/dcapape/windrost-settings\r\nlicencia=GPL-3.0-or-later\r\n"
+    );
+    // Its shortcut is the one of the system, in `START_PROGRAMS`.
+    let [command, _, record] = as_gestor("configuracion", "", record)?;
+    all.extend([command, record]);
+    Ok(all)
 }
 
 type Bundled = ([PathBuf; 2], String);
@@ -1672,7 +1751,7 @@ fn as_gestor(id: &str, title: &str, record: String) -> Result<[Installed; 3]> {
 
 /// What the Start menu shows of the programs that come with windrost, besides the media player and the
 /// web browser. The names are those that the desktop gives them, so that they do not appear twice.
-const START_PROGRAMS: [(&str, &str); 13] = [
+const START_PROGRAMS: [(&str, &str); 14] = [
     ("Archivos", r"C:\Windows\explorer.exe"),
     ("Terminal", r"C:\Windows\System32\consola.exe"),
     ("Bloc de notas", r"C:\Windows\System32\notepad.exe"),
@@ -1690,6 +1769,7 @@ const START_PROGRAMS: [(&str, &str); 13] = [
     ("Fuentes", r"C:\Windows\System32\fontview.exe"),
     ("Servicios", r"C:\Windows\System32\mmc.exe"),
     ("Programador de tareas", r"C:\Windows\System32\taskschd.msc"),
+    ("Visor de eventos", r"C:\Windows\System32\eventvwr.exe"),
     (
         "Windrost Update",
         r"C:\Windows\System32\windrost-update.exe",
@@ -2034,11 +2114,23 @@ fn packs(files: &[Installed]) -> Vec<Vec<u8>> {
     groups.into_iter().map(pack).collect()
 }
 
-fn write_iso(iso: &Path, build: &Build, command_line: &str) -> Result {
-    let limine = root().join("third_party/limine");
-    if !limine.exists() {
-        return Err("missing Limine: run «cargo xtask components prepare»".into());
+/// The digests of the files of the system, for `sfc`.
+fn digests(files: &[Installed]) -> Installed {
+    let own = files
+        .iter()
+        .filter(|file| keeper::is_protected(&file.destination));
+    let lines = own.map(|file| {
+        let digest = digest::sha256(&file.data);
+        let digest: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        format!("{digest} {}\n", file.destination)
+    });
+    Installed {
+        destination: keeper::DIGESTS.into(),
+        data: lines.collect::<String>().into_bytes(),
     }
+}
+
+fn write_iso(iso: &Path, build: &Build, command_line: &str) -> Result {
     // Different in each image, so that each one only writes in its own volume.
     let records = command_line
         .split(' ')
@@ -2049,18 +2141,50 @@ fn write_iso(iso: &Path, build: &Build, command_line: &str) -> Result {
         let with_records = format!("{SHOW_REPORT} records={serial:08x}");
         command_line = command_line.replacen(SHOW_REPORT, &with_records, 1);
     }
+    let mut bytes = image(build, |packs| limine_config(&command_line, packs))?.bytes;
+    if let Some(serial) = records {
+        stick::add_records(&mut bytes, serial)?;
+    }
+    fs::write(iso, bytes).map_err(|e| format!("could not write {}: {e}", iso.display()).into())
+}
+
+/// What tells Limine which packs of files to load, and windrost what to do.
+fn limine_config(command_line: &str, packs: usize) -> Result<Vec<u8>> {
     let mut config = String::from_utf8(read(&root().join("limine.conf"))?)?;
-    let mut image = iso::Iso::new();
     if !command_line.is_empty() {
         config += &format!("    cmdline: {command_line}\n");
     }
-    for (index, pack) in packs(&build.files).into_iter().enumerate() {
-        let path = format!("boot/archivos/{index}");
-        config += &format!("    module_path: boot():/{path}\n");
-        image.add(&path, pack);
+    for index in 0..packs {
+        config += &format!("    module_path: boot():/boot/archivos/{index}\n");
+    }
+    Ok(config.into_bytes())
+}
+
+struct Bootable {
+    bytes: Vec<u8>,
+    /// How many packs of files it has.
+    packs: usize,
+    /// Where `limine.conf` is.
+    config: u64,
+}
+
+/// `config` gives `limine.conf` for that many packs of files.
+fn image(build: &Build, config: impl FnOnce(usize) -> Result<Vec<u8>>) -> Result<Bootable> {
+    let limine = root().join("third_party/limine");
+    if !limine.exists() {
+        return Err("missing Limine: run «cargo xtask components prepare»".into());
+    }
+    let mut files = build.files.clone();
+    files.push(digests(&files));
+    let packs = packs(&files);
+    let count = packs.len();
+    let mut image = iso::Iso::new();
+    // The first one: what is behind does not change its place.
+    image.add("boot/limine/limine.conf", config(count)?);
+    for (index, pack) in packs.into_iter().enumerate() {
+        image.add(&format!("boot/archivos/{index}"), pack);
     }
     image.add("boot/kernel.elf", build.kernel.clone());
-    image.add("boot/limine/limine.conf", config.into_bytes());
     for file in [
         "limine-bios.sys",
         "limine-bios-cd.bin",
@@ -2068,14 +2192,16 @@ fn write_iso(iso: &Path, build: &Build, command_line: &str) -> Result {
     ] {
         image.add(&format!("boot/limine/{file}"), read(&limine.join(file))?);
     }
-    let mut bytes = image.build(
+    let config = image.first_file();
+    let bytes = image.build(
         "boot/limine/limine-bios-cd.bin",
         "boot/limine/limine-uefi-cd.bin",
     );
-    if let Some(serial) = records {
-        stick::add_records(&mut bytes, serial)?;
-    }
-    fs::write(iso, bytes).map_err(|e| format!("could not write {}: {e}", iso.display()).into())
+    Ok(Bootable {
+        bytes,
+        packs: count,
+        config,
+    })
 }
 
 fn run(firmware: Firmware, program: &[&str]) -> Result {
@@ -2206,7 +2332,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 167] = [
+const SCENARIOS: [Scenario; 174] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -2428,8 +2554,9 @@ const SCENARIOS: [Scenario; 167] = [
             "\"Número\"=dword:000000ff",
             "\"Nombre\"=\"cambiado\"",
             r"[HKEY_CURRENT_USER\Software\mi-os-regedit\Delta]",
-            // The one that changed name had been created by the other program.
-            "mi-os-regedit\\Omega\n| creación: <2026> C:\\Pruebas\\registro.exe  WINDROST\\usuario\n| último cambio: <2026> C:\\Windows\\regedit.exe",
+            // The one that changed name had been created by the other program, and that does not count as
+            // a change of its own.
+            "mi-os-regedit\\Omega\n| creación: <now> C:\\Pruebas\\registro.exe  WINDROST\\usuario\n| último cambio: <now> C:\\Pruebas\\registro.exe",
             r#"de vuelta: (["Beta", "Delta", "Omega"], 259) ([("Bytes", 3, 4), ("Nombre", 1, 18), ("Número", 4, 4), ("Varios", 7, 18)], 259)"#,
             r#"importado: ["Beta", "Delta", "Omega"]"#,
             PROGRAMS_DONE,
@@ -4890,6 +5017,29 @@ const SCENARIOS: [Scenario; 167] = [
         expected: &["event log: 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
+        name: "events-window",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\event_log.exe window",
+        disk: true,
+        network: false,
+        // The log of the programs, one event and its XML, only the errors, saving them, the
+        // properties of the log, clearing it and the one of security.
+        keys: &[(
+            "events window: open",
+            "<esperar 3000><foto eventos><tab><tab><arriba><arriba><esperar 2000><tab><foto eventos-aplicacion><intro><esperar 2000><foto evento><alt+v><esperar 1000><foto evento-xml><esc><esperar 1000><alt+c>f<esperar 2000><alt+e><foto eventos-filtro><intro><esperar 2000><foto eventos-filtrados><alt+c>g<esperar 3000>kept<foto eventos-guardar><intro><esperar 3000><alt+c>q<esperar 1000><alt+c>p<esperar 2000><foto eventos-propiedades><esc><esperar 1000><alt+c>v<esperar 2000><alt+s><esperar 2000><foto eventos-vacio><tab><tab><abajo><esperar 3000><foto eventos-seguridad><alt+f4>",
+        )],
+        expected: &["events window: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "event-schemas",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\event_schemas.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["event schemas: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
         name: "tasks",
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\scheduled_tasks.exe",
@@ -4957,6 +5107,41 @@ const SCENARIOS: [Scenario; 167] = [
         expected: &["permissions: 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
+        name: "audit",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\audit.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["audit: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "audit-window",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\audit.exe window",
+        disk: true,
+        network: false,
+        keys: &[(
+            "audit window: true",
+            "<esperar 3000><foto auditoria-permisos><alt+u><esperar 2000><foto auditoria><alt+g><esperar 1000>Everyone<foto auditoria-regla><intro><esperar 1000><foto auditoria-con-regla><tab><tab><tab><tab><intro><esperar 1000><esc>",
+        )],
+        expected: &["audit: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: AUDIT_RESTART,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\audit.exe restart",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "Reiniciando.",
+            "it is noted: ok",
+            "audit: 0 wrong",
+            "Apagando.",
+        ],
+    },
+    Scenario {
         name: "object-permissions",
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\object_permissions.exe",
@@ -4997,6 +5182,29 @@ const SCENARIOS: [Scenario; 167] = [
             ),
         ],
         expected: &["file permissions window: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "property-pages",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\property_pages.exe",
+        disk: true,
+        network: false,
+        // The page of another program, the one of `aclui.dll` and its dialog on its own.
+        keys: &[
+            (
+                "another program: open",
+                "<esperar 1500><foto pagina-de-otro>",
+            ),
+            (
+                "aclui page: open",
+                "<esperar 1000><foto aclui-pagina><alt+e><esperar 3000><foto aclui-permisos><alt+g><esperar 1000>Everyone<foto aclui-regla><intro><esperar 1000><tab><tab><tab><tab><intro>",
+            ),
+            (
+                "aclui dialog: open",
+                "<esperar 3000><foto aclui-solo><alt+q><esperar 1000><tab><intro>",
+            ),
+        ],
+        expected: &["property pages: 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
         name: "key-permissions-window",
@@ -5102,6 +5310,25 @@ const SCENARIOS: [Scenario; 167] = [
         )],
         // The rest is seen in the pictures: `watch_slider`.
         expected: &[r"> C:\Windows\RustShell\rust-shell.exe"],
+    },
+    // The one of `gestor` is opened while it is there, and that of the system without it.
+    Scenario {
+        name: SETTINGS_MANAGER,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\settings_manager.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            r"instalada, el programa: C:\Program Files\Gestor\configuracion\configuracion.exe",
+            r"instalada, ms-settings: C:\Program Files\Gestor\configuracion\configuracion.exe",
+            r"instalada, la orden: C:\Program Files\Gestor\configuracion\configuracion.exe",
+            "quitada: Ok(Some(0))",
+            "queda algo: [false, false]",
+            r"quitada, el programa: C:\Windows\configuracion.exe",
+            r"quitada, ms-settings: C:\Windows\configuracion.exe",
+            PROGRAMS_DONE,
+        ],
     },
     // Each row of the tree opens its page, however fast they are pressed.
     Scenario {
@@ -5443,7 +5670,7 @@ const SCENARIOS: [Scenario; 167] = [
         ],
         expected: &[
             "antes: - - - - - - - - - - -",
-            "de antes: 1 1 0 3 0 1 0 1 0 1 1 true",
+            "de antes: 1 1 0 2 0 2 0 1 0 1 1 true",
             "se ve: Arriba, En el centro, Normal, Cuadro de búsqueda, Siempre, sin etiquetas, Cuando se llene la barra | [false, true, false, true, true]",
             "izquierda: true",
             "al principio: true true",
@@ -5455,8 +5682,8 @@ const SCENARIOS: [Scenario; 167] = [
             "sin red: true",
             "escondida: true",
             "se ve: Abajo, A la izquierda, Pequeño, Oculta, Nunca, Siempre | [true, false, true, false, false]",
-            "queda: 0 0 1 0 2 0 1 0 1 0 0",
-            "otra vez: 0 0 1 0 2 0 1 0 1 0 0 true",
+            "queda: 3 0 1 0 2 0 1 0 1 0 0",
+            "otra vez: 3 0 1 0 2 0 1 0 1 0 0 true",
             "desde el menú: true",
             PROGRAMS_DONE,
         ],
@@ -5470,6 +5697,10 @@ const SCENARIOS: [Scenario; 167] = [
         network: false,
         keys: &[
             ("foto fondo.", "<foto settings-personalization-background>"),
+            (
+                "foto presentación.",
+                "<foto settings-personalization-slides>",
+            ),
             ("foto colores.", "<foto settings-personalization-colors>"),
             (
                 "foto iconos grandes.",
@@ -5494,6 +5725,7 @@ const SCENARIOS: [Scenario; 167] = [
             "otra imagen: true",
             "color liso: true",
             "verde: true",
+            "presentación: true",
             "vuelve: true",
             "énfasis: 0078d7",
             "barra oscura: true",
@@ -5794,6 +6026,149 @@ const SCENARIOS: [Scenario; 167] = [
     },
 ];
 
+/// Tests that only run programs and look at what they write: those of each group go one after another
+/// in the same machine. Each one must leave things so that the next ones do not notice. None may
+/// restart, type, look at the sound or need a machine, files or a disk of its own.
+const TOGETHER: [(&str, &[&str]); 3] = [
+    (
+        "together-programs",
+        &[
+            "avx",
+            CPP_LIBRARY,
+            TYPES,
+            CONFINED,
+            "reg",
+            "packages",
+            "extras",
+            "tab-key",
+            "modern",
+            "folder-dates",
+        ],
+    ),
+    (
+        "together-system",
+        &[
+            JOBS,
+            "operations",
+            "signed-messages",
+            "services",
+            "drivers",
+            "event-log",
+            "event-schemas",
+            "tasks",
+            "old-tasks",
+            "permissions",
+            "object-permissions",
+            "audit",
+        ],
+    ),
+    (
+        "together-drawing",
+        &[
+            MODEL,
+            "languages",
+            "huge-window",
+            GDIPLUS,
+            DIRECTWRITE,
+            LETTERS,
+        ],
+    ),
+];
+
+/// Runs several tests in one machine, and says what has come of each. The ones that it could not get to
+/// have nothing.
+fn test_together(
+    name: &str,
+    scenarios: &[&Scenario],
+    build: &Build,
+    folder: &Path,
+) -> Vec<Option<Result>> {
+    let programs = scenarios.iter().map(|one| one.command_line);
+    let lines: Vec<&str> = programs
+        .map(|line| line.strip_prefix("run=").unwrap_or(line))
+        .collect();
+    let whole = Scenario {
+        name,
+        firmware: Firmware::Bios,
+        command_line: &format!("run={}", lines.join(";")),
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[PROGRAMS_DONE],
+    };
+    let result = run_temporary(
+        &whole,
+        build,
+        folder,
+        TEST_MEMORY_MEGABYTES,
+        None,
+        None,
+        |vm| wait_output(vm, &whole, None),
+    );
+    if let Err(error) = result {
+        println!("[{name}] {error}");
+    }
+    let log = fs::read(folder.join(format!("{name}.log"))).unwrap_or_default();
+    let parts = split_output(&String::from_utf8_lossy(&log), &lines);
+    let mut parts = parts.into_iter();
+    let check = |scenario: &&Scenario| {
+        let part = parts.next()??;
+        Some(check_part(scenario, &part, folder))
+    };
+    scenarios.iter().map(check).collect()
+}
+
+/// What each of them wrote, if it got to the end. `lines` are the programs of each one.
+fn split_output(log: &str, lines: &[&str]) -> Vec<Option<String>> {
+    let log = log.replace('\r', "");
+    let mut rest = log.as_str();
+    let mut parts = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        let start = |line: &str| format!("> {}\n", line.split(';').next().unwrap_or(line));
+        let end = match lines.get(index + 1) {
+            Some(next) => start(next),
+            None => PROGRAMS_DONE.into(),
+        };
+        let part = rest
+            .find(&start(line))
+            .and_then(|from| Some((from, from + rest[from..].find(&end)?)));
+        parts.push(part.map(|(from, to)| {
+            let part = format!("{}{PROGRAMS_DONE}\n", &rest[from..to]);
+            rest = &rest[to..];
+            part
+        }));
+    }
+    parts
+}
+
+fn check_part(scenario: &Scenario, part: &str, folder: &Path) -> Result {
+    fs::write(folder.join(format!("{}.log", scenario.name)), part)?;
+    if let Some(missing) = scenario.expected.iter().find(|text| !part.contains(**text)) {
+        return Err(format!("«{missing}» does not appear. Serial port:\n{part}").into());
+    }
+    check_saved(scenario, folder)
+}
+
+/// What is asked of a machine: a test, or several with the name of their group.
+type Round<'a> = (Option<&'static str>, Vec<&'a Scenario<'static>>);
+
+/// The chosen tests, each group first.
+fn rounds<'a>(selected: &[&'a Scenario<'static>]) -> Vec<Round<'a>> {
+    let mut alone = selected.to_vec();
+    let mut rounds = Vec::new();
+    for (name, members) in TOGETHER {
+        let chosen = |scenario: &&Scenario| members.contains(&scenario.name);
+        // One by itself has nothing to gain.
+        if alone.iter().filter(|one| chosen(one)).count() > 1 {
+            let (group, others) = alone.into_iter().partition(chosen);
+            rounds.push((Some(name), group));
+            alone = others;
+        }
+    }
+    rounds.extend(alone.into_iter().map(|one| (None, vec![one])));
+    rounds
+}
+
 fn test(names: &[&str]) -> Result {
     // To test everything, as they go in the ISO.
     PROFILE.get_or_init(|| if names.is_empty() { "usuario" } else { "quick" });
@@ -5812,21 +6187,45 @@ fn test(names: &[&str]) -> Result {
     let build = build_all()?;
     let folder = root().join("target/test-vm");
     fs::create_dir_all(&folder)?;
+    let rounds = rounds(&selected);
     let next = AtomicUsize::new(0);
     let failures = AtomicUsize::new(0);
     thread::scope(|s| {
         for _ in 0..PARALLEL_VMS {
             s.spawn(|| {
-                while let Some(scenario) = selected.get(next.fetch_add(1, Ordering::Relaxed)) {
+                let alone = |scenario: &Scenario, note: &str| {
                     let start = Instant::now();
                     match test_scenario(scenario, &build, &folder) {
                         Ok(()) => {
                             let time = start.elapsed().as_secs_f32();
-                            println!("[ok] {} ({time:.0} s)", scenario.name);
+                            println!("[ok] {} ({time:.0} s{note})", scenario.name);
                         }
                         Err(e) => {
                             failures.fetch_add(1, Ordering::Relaxed);
                             println!("[FAIL] {}: {e}", scenario.name);
+                        }
+                    }
+                };
+                while let Some((group, scenarios)) =
+                    rounds.get(next.fetch_add(1, Ordering::Relaxed))
+                {
+                    let Some(name) = group else {
+                        scenarios.iter().for_each(|scenario| alone(scenario, ""));
+                        continue;
+                    };
+                    let start = Instant::now();
+                    let results = test_together(name, scenarios, &build, &folder);
+                    let time = start.elapsed().as_secs_f32();
+                    println!("[{name}] {} tests in {time:.0} s", scenarios.len());
+                    for (scenario, result) in scenarios.iter().zip(results) {
+                        match result {
+                            Some(Ok(())) => println!("[ok] {} ({name})", scenario.name),
+                            // Whether it is its fault or that of one before it is seen on its own.
+                            Some(Err(e)) => {
+                                println!("[again] {}, which fails in {name}: {e}", scenario.name);
+                                alone(scenario, &format!(", but it fails in {name}"));
+                            }
+                            None => alone(scenario, &format!(", {name} did not get to it")),
                         }
                     }
                 }
@@ -6035,6 +6434,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         SETTINGS,
         SETTINGS_NETWORK,
         SETTINGS_TREE,
+        SETTINGS_MANAGER,
         SETTINGS_BLUETOOTH,
         SETTINGS_WIFI,
         SETTINGS_SOUND,
@@ -6117,6 +6517,51 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     if let (Some(radio), BLUETOOTH) = (radio, scenario.name) {
         sound::check_pitch(&radio.heard(), 1000.0)?;
     }
+    check_saved(scenario, folder)?;
+    if let Some((name, tones, limits)) = HEARD.iter().find(|heard| heard.0 == scenario.name) {
+        sound::check(&sound_folder(folder, name), tones, limits)?;
+    }
+    if scenario.name == DIRECT3D {
+        compare_saved(folder, DIRECT3D, "direct3d.exe surface", SURFACE_OUTPUT)?;
+    }
+    if scenario.name == COMPLETED {
+        let programs = windows_programs(&folder.join(scenario.name))?;
+        compare_with_windows(
+            scenario,
+            folder,
+            &programs,
+            &[COMPLETED_LINE],
+            server.as_ref(),
+        )?;
+    }
+    if scenario.name == DIRECT3D12 {
+        for line in [
+            "direct3d12.exe",
+            "direct3d12.exe model51",
+            "direct3d12.exe model6",
+        ] {
+            compare_saved(folder, DIRECT3D12, line, DIRECT3D12_OUTPUT)?;
+        }
+    } else if draws && scenario.name != VIDEO_TEXTURES {
+        // Windows has its own, but prefers ones next to the program. Each test
+        // uses its own folder: a DLL another test is using cannot be replaced.
+        let programs = windows_programs(&folder.join(scenario.name))?;
+        for library in graphics_sources(scenario.name)?
+            .iter()
+            .flat_map(|source| &source.libraries)
+        {
+            fs::copy(library, programs.join(&*file_name(library)))?;
+        }
+        let (built, name) = VULKAN_LIBRARY;
+        fs::copy(programs_dir().join(built), programs.join(name))?;
+        let line = format!("{}.exe compare", scenario.name);
+        compare_with_windows(scenario, folder, &programs, &[&line], None)?;
+    }
+    Ok(())
+}
+
+/// Compares what some tests wrote with what Windows answered.
+fn check_saved(scenario: &Scenario, folder: &Path) -> Result {
     if scenario.name == REGISTRY {
         compare_saved(folder, REGISTRY, "registro.exe", REGISTRY_OUTPUT)?;
     }
@@ -6191,45 +6636,6 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     }
     if scenario.name == SIGN_IN_TEST {
         compare_saved(folder, SIGN_IN_TEST, "sign_in.exe", SIGN_IN_OUTPUT)?;
-    }
-    if let Some((name, tones, limits)) = HEARD.iter().find(|heard| heard.0 == scenario.name) {
-        sound::check(&sound_folder(folder, name), tones, limits)?;
-    }
-    if scenario.name == DIRECT3D {
-        compare_saved(folder, DIRECT3D, "direct3d.exe surface", SURFACE_OUTPUT)?;
-    }
-    if scenario.name == COMPLETED {
-        let programs = windows_programs(&folder.join(scenario.name))?;
-        compare_with_windows(
-            scenario,
-            folder,
-            &programs,
-            &[COMPLETED_LINE],
-            server.as_ref(),
-        )?;
-    }
-    if scenario.name == DIRECT3D12 {
-        for line in [
-            "direct3d12.exe",
-            "direct3d12.exe model51",
-            "direct3d12.exe model6",
-        ] {
-            compare_saved(folder, DIRECT3D12, line, DIRECT3D12_OUTPUT)?;
-        }
-    } else if draws && scenario.name != VIDEO_TEXTURES {
-        // Windows has its own, but prefers ones next to the program. Each test
-        // uses its own folder: a DLL another test is using cannot be replaced.
-        let programs = windows_programs(&folder.join(scenario.name))?;
-        for library in graphics_sources(scenario.name)?
-            .iter()
-            .flat_map(|source| &source.libraries)
-        {
-            fs::copy(library, programs.join(&*file_name(library)))?;
-        }
-        let (built, name) = VULKAN_LIBRARY;
-        fs::copy(programs_dir().join(built), programs.join(name))?;
-        let line = format!("{}.exe compare", scenario.name);
-        compare_with_windows(scenario, folder, &programs, &[&line], None)?;
     }
     Ok(())
 }
@@ -6490,7 +6896,7 @@ fn run_temporary(
     watch: impl FnOnce(&Vm) -> Result,
 ) -> Result {
     let file = |extension: &str| folder.join(format!("{}.{extension}", scenario.name));
-    let (iso, serial_log, png) = (file("iso"), file("log"), file("png"));
+    let (serial_log, png) = (file("log"), file("png"));
     let temporary = file("vhd");
     let disk = kept_disk.unwrap_or(&temporary);
     let name = format!("{}-test-{}", vm_name(), scenario.name);
@@ -6519,7 +6925,17 @@ fn run_temporary(
         }
     }
 
-    write_iso(&iso, build, scenario.command_line)?;
+    // It is not let go until the machine is deleted.
+    let mut shared;
+    let iso = if [REPORT, REPORT_UNPLUGGED].contains(&scenario.name) {
+        // They write in theirs, and look at it afterwards.
+        write_iso(&file("iso"), build, scenario.command_line)?;
+        file("iso")
+    } else {
+        shared = Image::take(folder)?;
+        shared.prepare(build, scenario.command_line)?;
+        shared.path.clone()
+    };
     vm.create()?;
     let result = (|| {
         if kept_disk.is_some() {
@@ -6633,13 +7049,20 @@ fn run_temporary(
                 let _ = fs::copy(log, file(copy));
             }
         }
-        let mut shot = Ok(());
-        if vm.is_on()? {
+        let (mut shot, mut cut) = (Ok(()), Ok(()));
+        // While it closes, VirtualBox may reject the query. Then it is only waited for.
+        if vm.is_on().unwrap_or(false) {
             shot = vm.screenshot(&png);
-            vm.power_off()?;
+            cut = vm.power_off();
         }
         clipboard::stop();
-        wait_off(&vm)?;
+        // What it refuses does not matter if it was already turning itself off.
+        if let Err(error) = wait_off(&vm) {
+            return cut.and(Err(error));
+        }
+        if cut.is_err() {
+            shot = Ok(());
+        }
         output.and(shot)
     })();
     // Deleting the machine also deletes the attached disk.
@@ -6812,11 +7235,17 @@ fn no_differences(differences: &str) -> Result {
 
 fn wait_output(vm: &Vm, scenario: &Scenario, radio: Option<&Radio>) -> Result {
     let expected = scenario.expected;
-    let timeout = if scenario.name == COMPARE {
+    let timeout = if TOGETHER.iter().any(|(name, _)| *name == scenario.name) {
+        // As long as all of them need in a row.
+        6 * BOOT_TIMEOUT
+    } else if scenario.name == COMPARE {
         // Many programs in a row, and at the same time as other machines.
         2 * NETWORK_TIMEOUT
     } else if scenario.network {
         NETWORK_TIMEOUT
+    } else if scenario.name == WIFI {
+        // It starts twice, and it also waits without writing to see that nothing happens.
+        2 * NETWORK_TIMEOUT
     } else if scenario.name == benchmark::NAME {
         // Here slowness is not a failure.
         5 * BOOT_TIMEOUT
@@ -6895,5 +7324,40 @@ fn wait_output(vm: &Vm, scenario: &Scenario, radio: Option<&Radio>) -> Result {
             );
         }
         thread::sleep(Duration::from_millis(200));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tests_together_only_run_programs() {
+        for name in TOGETHER.iter().flat_map(|(_, members)| *members) {
+            let scenario = SCENARIOS.iter().find(|one| one.name == *name);
+            let scenario = scenario.unwrap_or_else(|| panic!("{name} does not exist"));
+            assert!(scenario.command_line.starts_with("run="), "{name}");
+            assert!(matches!(scenario.firmware, Firmware::Bios), "{name}");
+            assert!(scenario.disk && !scenario.network, "{name}");
+            assert!(scenario.keys.is_empty(), "{name}");
+            assert_eq!(scenario.expected.last(), Some(&PROGRAMS_DONE), "{name}");
+            assert!(PARTS.iter().all(|(part, _)| part != name), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_output_is_split_by_test() {
+        let lines = ["a.exe;b.exe", "c.exe x", "d.exe"];
+        let log = "boot\r\n> a.exe\r\n1\r\n> b.exe\r\n2\r\n> c.exe x\r\n3\r\n> d.exe\r\n4\r\n";
+        let first = Some(format!("> a.exe\n1\n> b.exe\n2\n{PROGRAMS_DONE}\n"));
+        let second = Some(format!("> c.exe x\n3\n{PROGRAMS_DONE}\n"));
+        // The last one did not finish.
+        let parts = split_output(log, &lines);
+        assert_eq!(parts, [first.clone(), second.clone(), None]);
+        let third = Some(format!("> d.exe\n4\n{PROGRAMS_DONE}\n"));
+        let parts = split_output(&format!("{log}{PROGRAMS_DONE}"), &lines);
+        assert_eq!(parts, [first, second, third]);
+        // Nor did it start.
+        assert_eq!(split_output("boot\n", &lines), [None, None, None]);
     }
 }

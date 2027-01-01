@@ -30,12 +30,15 @@ use crate::memory::OutOfMemory;
 use crate::port;
 use crate::process::{Process, UserThread};
 use crate::scheduler::{self, WaitFor, ticks};
+use crate::security::{self, Container};
 use crate::sync::Mutex;
 use crate::time;
+use crate::trace::system::{self, kind};
 pub use afd::Afd;
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use cabled::Cabled;
 use comun::nt::{
@@ -143,6 +146,8 @@ struct Entry {
     owner: u64,
     /// And its path, for the firewall.
     program: String,
+    /// What whoever has opened it was confined to.
+    container: Option<Arc<Container>>,
     asked: Asked,
     created: i64,
 }
@@ -154,6 +159,18 @@ fn clean(address: SocketAddr) -> SocketAddr {
 }
 
 impl Entry {
+    /// Inside this computer, confined programs only talk to those of their own package.
+    fn is_apart(&self, other: &Self) -> bool {
+        let [own, other] = [self, other].map(|one| one.container.as_ref());
+        own.map(|one| one.what().package()) != other.map(|one| one.what().package())
+    }
+
+    /// Whether what it is confined to lets another computer call it.
+    pub fn may_be_called(&self, from: IpAddr) -> bool {
+        let container = self.container.as_ref();
+        container.is_none_or(|container| container.may_be_called(from))
+    }
+
     /// Can it talk to that address?
     fn admits(&self, address: IpAddr) -> bool {
         match self.family {
@@ -579,12 +596,21 @@ impl Stack {
             self.long_dhcp.tick(&mut self.link);
         }
         news |= self.look_at_addresses();
-        for entry in self.sockets.values_mut() {
+        for (&id, entry) in &mut self.sockets {
             entry.start(&mut self.link);
+            let owner = entry.owner;
             if let Kind::Tcp(tcp) = &mut entry.kind {
                 let before = tcp.is_open();
+                let retries = tcp.retries();
                 tcp.tick(&mut self.link);
                 news |= tcp.is_open() != before;
+                if tcp.retries() > retries {
+                    tell(id, owner, tcp, kind::RETRANSMIT, 0);
+                }
+                if !tcp.is_told && tcp.is_open() == Ok(true) {
+                    tcp.is_told = true;
+                    tell(id, owner, tcp, kind::CONNECT, 0);
+                }
             }
         }
         for incoming in &mut self.incoming {
@@ -892,6 +918,11 @@ impl Stack {
         }
         let from = SocketAddr::new(packet.from, from);
         let local = SocketAddr::new(packet.to, to);
+        let sender = self.sockets.values().find(|entry| {
+            let is_udp =
+                matches!(&entry.kind, Kind::Udp { class, .. } if *class == Class::Datagrams);
+            !is_foreign && is_udp && entry.port == from.port() && entry.attends(from.ip())
+        });
         let mut listeners = Vec::new();
         for (&id, entry) in &self.sockets {
             // Broadcasts do not reach those who only listen inside here, nor does group traffic
@@ -911,6 +942,10 @@ impl Stack {
                 && *class == Class::Datagrams
                 && peer.is_none_or(|peer| peer == from)
             {
+                // As in Windows, whoever sends it does not get to know.
+                if sender.is_some_and(|sender| sender.is_apart(entry)) {
+                    return counters::add(packet.to, counter::DATAGRAMS);
+                }
                 listeners.push(id);
             }
         }
@@ -949,7 +984,20 @@ impl Stack {
         }
         match self.listener(local).filter(|_| segment.is_request()) {
             Some(listener) => {
+                let caller = self
+                    .sockets
+                    .values()
+                    .find(|entry| matches!(&entry.kind, Kind::Tcp(tcp) if tcp.is(peer, local)));
+                // As in Windows, nobody answers, and the one that calls gets tired.
+                if !is_foreign
+                    && caller.is_some_and(|caller| caller.is_apart(&self.sockets[&listener]))
+                {
+                    return;
+                }
                 if is_foreign {
+                    if !self.sockets[&listener].may_be_called(peer.ip()) {
+                        return;
+                    }
                     let program = self.entry(listener).0.program.clone();
                     let traffic = Traffic {
                         is_outbound: false,
@@ -998,9 +1046,11 @@ impl Stack {
 
     /// Puts a connection that has arrived into a socket.
     fn give(&mut self, at: usize, to: u64) -> Endpoint {
-        let Incoming { tcp, .. } = self.incoming.remove(at);
+        let Incoming { mut tcp, .. } = self.incoming.remove(at);
         let (local, peer) = (tcp.local(), tcp.peer());
         let entry = self.entry(to).0;
+        tcp.is_told = true;
+        tell(to, entry.owner, &tcp, kind::ACCEPT, 0);
         entry.port = local.port();
         entry.address = local.ip();
         entry.is_accepted = true;
@@ -1025,6 +1075,7 @@ impl Stack {
             is_accepted: false,
             owner,
             program: String::new(),
+            container: None,
             asked: Asked::default(),
             created: time::now(),
         };
@@ -1091,6 +1142,16 @@ pub struct Received {
 
 /// What is done with the sockets, without waiting: nothing if it is not possible yet.
 impl Stack {
+    /// Whether what it is confined to lets it. Inside this computer, it is when it arrives that it is
+    /// looked at who it is for.
+    fn may_reach(&self, id: u64, to: SocketAddr) -> bool {
+        let container = self
+            .sockets
+            .get(&id)
+            .and_then(|entry| entry.container.as_ref());
+        self.link.is_here(to.ip()) || container.is_none_or(|container| container.may_reach(to))
+    }
+
     fn connect(&mut self, id: u64, to: SocketAddr) -> Result<Option<()>> {
         let is_broadcast = matches!(to.ip(), IpAddr::V4(ip) if ip.is_broadcast());
         let is_nobody = to.ip().is_unspecified();
@@ -1108,6 +1169,9 @@ impl Stack {
         }
         if !self.entry(id).0.admits(to.ip()) {
             return Err(Status::NETWORK_UNREACHABLE);
+        }
+        if matches!(self.entry(id).0.kind, Kind::Idle) && !self.may_reach(id, to) {
+            return Err(Status::ACCESS_DENIED);
         }
         let is_reachable = self.link.reaches(to.ip())?;
         self.assign_port(id)?;
@@ -1164,6 +1228,13 @@ impl Stack {
                 return Err(Status::INVALID_BUFFER_SIZE);
             }
             let port = self.assign_port(id)?;
+            if !self.may_reach(id, to) {
+                // As in Windows, a confined program does not get to know that it is lost.
+                return match class {
+                    Class::Datagrams => Ok(Some(data.len())),
+                    _ => Err(Status::ACCESS_DENIED),
+                };
+            }
             self.check_outbound(id, to)?;
             if class == Class::Datagrams {
                 self.note_asked(id, to);
@@ -1173,12 +1244,19 @@ impl Stack {
                 Class::Datagrams => self.link.send_udp(port, to, way, data),
                 Class::Raw(protocol) => self.send_raw(id, protocol, to.ip(), data)?,
             }
+            if class == Class::Datagrams {
+                self.tell_datagram(id, to, kind::SEND, data.len());
+            }
             return Ok(Some(data.len()));
         }
         let (entry, link) = self.entry(id);
         match &mut entry.kind {
             Kind::Tcp(tcp) if tcp.can_send() => {
+                let sequence = tcp.sequences()[0];
                 let count = tcp.write(link, data)?;
+                if count > 0 {
+                    tell_part(id, entry.owner, tcp, kind::SEND, count, sequence);
+                }
                 Ok((count > 0 || data.is_empty()).then_some(count))
             }
             Kind::Waiting(_) | Kind::Tcp(_) => Ok(None),
@@ -1192,7 +1270,11 @@ impl Stack {
             Kind::Idle | Kind::Listening(_) => Err(Status::CONNECTION_INVALID),
             Kind::Waiting(_) => Ok(None),
             Kind::Tcp(tcp) => {
+                let sequence = tcp.sequences()[1];
                 let (count, peer) = (tcp.read(link, target, peek)?, tcp.peer());
+                if let Some(count) = count.filter(|&count| count > 0 && !peek) {
+                    tell_part(id, entry.owner, tcp, kind::RECEIVE, count, sequence);
+                }
                 Ok(count.map(|count| Received {
                     count,
                     from: entry.show(peer),
@@ -1200,7 +1282,8 @@ impl Stack {
                     control: Vec::new(),
                 }))
             }
-            Kind::Udp { queue, .. } => {
+            Kind::Udp { queue, class, .. } => {
+                let is_datagram = *class == Class::Datagrams;
                 let Some(message) = queue.front() else {
                     return Ok(None);
                 };
@@ -1219,14 +1302,52 @@ impl Stack {
                 if !peek {
                     queue.pop_front();
                 }
+                let shown = entry.show(from);
+                if is_datagram && !peek {
+                    self.tell_datagram(id, from, kind::RECEIVE, count);
+                }
                 Ok(Some(Received {
                     count,
-                    from: entry.show(from),
+                    from: shown,
                     is_cut,
                     control,
                 }))
             }
         }
+    }
+}
+
+/// Tells the traces what a connection does.
+fn tell(id: u64, owner: u64, tcp: &Tcp, kind: u8, size: usize) {
+    tell_part(id, owner, tcp, kind, size, 0);
+}
+
+fn tell_part(id: u64, owner: u64, tcp: &Tcp, kind: u8, size: usize, sequence: u32) {
+    let line = system::Line {
+        id,
+        owner,
+        local: tcp.local(),
+        peer: tcp.peer(),
+    };
+    system::network(&line, false, kind, size, sequence);
+}
+
+impl Stack {
+    fn tell_datagram(&mut self, id: u64, peer: SocketAddr, kind: u8, size: usize) {
+        let entry = self.entry(id).0;
+        // If it does not have an address in particular, of the same family as the other one.
+        let address = match (entry.address.to_canonical(), peer.ip()) {
+            (own, other) if own.is_ipv4() == other.is_ipv4() => own,
+            (_, IpAddr::V4(_)) => Ipv4Addr::UNSPECIFIED.into(),
+            (_, IpAddr::V6(_)) => Ipv6Addr::UNSPECIFIED.into(),
+        };
+        let line = system::Line {
+            id,
+            owner: entry.owner,
+            local: SocketAddr::new(address, entry.port),
+            peer,
+        };
+        system::network(&line, true, kind, size, 0);
     }
 }
 
@@ -1646,7 +1767,9 @@ impl Socket {
         let mut stack = STACK.lock();
         let stack = stack.as_mut().ok_or(Status::NETWORK_UNREACHABLE)?;
         let id = stack.add(kind, family, owner.id);
-        stack.entry(id).0.program = owner.path.clone();
+        let entry = stack.entry(id).0;
+        entry.program = owner.path.clone();
+        entry.container = security::container();
         Ok(Self::with(id))
     }
 
@@ -1655,6 +1778,13 @@ impl Socket {
             id,
             link: port::Link::new(),
         }
+    }
+
+    /// Whether whoever opened it was confined.
+    pub fn is_confined(&self) -> bool {
+        let mut stack = STACK.lock();
+        let stack = stack.as_mut();
+        stack.is_some_and(|stack| stack.entry(self.id).0.container.is_some())
     }
 
     /// Chooses its own address and port; with zero, any port.
@@ -1724,7 +1854,9 @@ impl Socket {
             };
             let family = stack.entry(self.id).0.family;
             let id = stack.add(Kind::Idle, family, owner);
-            stack.entry(id).0.program = thread.process.path.clone();
+            let container = stack.entry(self.id).0.container.clone();
+            let entry = stack.entry(id).0;
+            (entry.program, entry.container) = (thread.process.path.clone(), container);
             let peer = stack.give(at, id);
             Ok(Some((Self::with(id), peer)))
         })
@@ -1899,7 +2031,11 @@ impl Drop for Socket {
             }
             stack.mind_watchers();
             // An open connection stays until it finishes saying goodbye.
+            let owner = entry.owner;
             if let Kind::Tcp(tcp) = &mut entry.kind {
+                if tcp.is_told {
+                    tell(self.id, owner, tcp, kind::DISCONNECT, 0);
+                }
                 tcp.abandon(&mut stack.link);
                 if !tcp.is_over() {
                     stack.sockets.insert(self.id | ORPHAN, entry);

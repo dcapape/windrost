@@ -147,7 +147,15 @@ fn needed_for(given: u32) -> u32 {
     if given & BY_OWNER != 0 {
         needed |= file::WRITE_OWNER;
     }
-    needed
+    needed | to_read(given) & !file::READ_CONTROL
+}
+
+/// And for reading them.
+fn to_read(wanted: u32) -> u32 {
+    match wanted & access::AUDIT_PART {
+        0 => file::READ_CONTROL,
+        _ => file::READ_CONTROL | rights::SYSTEM_SECURITY,
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -178,7 +186,7 @@ pub unsafe extern "system" fn GetFileSecurityW(
     needed: *mut u32,
 ) -> Bool {
     unsafe {
-        match open(name, file::READ_CONTROL) {
+        match open(name, to_read(wanted)) {
             Some(opened) => GetKernelObjectSecurity(opened.0, wanted, target, size, needed),
             None => FALSE,
         }
@@ -268,7 +276,7 @@ pub unsafe extern "system" fn GetNamedSecurityInfoW(
     descriptor: *mut u64,
 ) -> u32 {
     if kind == IS_KEY || kind == IS_KEY_32 {
-        return match unsafe { open_key(name, kind, file::READ_CONTROL) } {
+        return match unsafe { open_key(name, kind, to_read(wanted)) } {
             Ok(key) => {
                 let (key, kind) = (key.0, IS_KEY);
                 // SAFETY: the caller guarantees the pointers.
@@ -278,7 +286,7 @@ pub unsafe extern "system" fn GetNamedSecurityInfoW(
         };
     }
     unsafe {
-        match open(name, file::READ_CONTROL) {
+        match open(name, to_read(wanted)) {
             Some(opened) => {
                 let opened = &opened;
                 GetSecurityInfo(
@@ -371,7 +379,7 @@ pub unsafe extern "system" fn SetSecurityInfo(
     if given & access::LIST_PART != 0 {
         control |= access::LIST_PRESENT | access::AUTO_INHERITED;
     }
-    if given & access::LABEL_PART != 0 {
+    if given & (access::LABEL_PART | access::AUDIT_PART) != 0 {
         control |= access::AUDIT_PRESENT;
     }
     let whole = Whole {
@@ -379,12 +387,13 @@ pub unsafe extern "system" fn SetSecurityInfo(
         parts: [
             sid(access::OWNER_PART, owner),
             sid(access::GROUP_PART, group),
-            rules(access::LABEL_PART, audit),
+            rules(access::LABEL_PART | access::AUDIT_PART, audit),
             rules(access::LIST_PART, list),
         ],
     };
     if is_key {
-        return keys::write(object, given, &whole).err().unwrap_or(0);
+        let result = keys::write(object, given, &whole, keys::Way::Inherit);
+        return result.err().unwrap_or(0);
     }
     match write(object, given, whole.bytes().as_ptr()) {
         Ok(()) => 0,

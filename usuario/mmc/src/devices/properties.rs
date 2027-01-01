@@ -702,7 +702,7 @@ pub fn open_for(
         put_choices(dialog.item(PROPERTY), names, 0);
         show_value(dialog);
         const EVERY: u32 = 200;
-        let list = list_between(dialog, [EVENTS + 2, EVENTS + 3], View::Events, font);
+        let list = list_between(dialog, [EVENTS + 2, EVENTS + 3], View::DeviceEvents, font);
         list_events(&list);
         let mut lists = vec![(PAGE_OF_EVENTS, list)];
         if !reserved.is_empty() {
@@ -794,5 +794,6 @@ fn row_of(resource: &Resource) -> Row {
         thing: Thing(format!("{kind} {setting}")),
         cells: vec![RowCell(kind.into()), RowCell(setting)],
         image: -1,
+        time: 0,
     }
 }

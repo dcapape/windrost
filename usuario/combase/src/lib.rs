@@ -23,6 +23,7 @@ mod dialogs;
 mod drag;
 mod embed;
 mod hstring;
+mod installed;
 mod lazy;
 mod marshal;
 mod medium;

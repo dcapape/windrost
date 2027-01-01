@@ -28,6 +28,44 @@ pub extern "system" fn VirtualAllocEx(
     if check(status) == FALSE { 0 } else { base }
 }
 
+/// With conditions about where it has to be.
+#[unsafe(no_mangle)]
+pub extern "system" fn VirtualAlloc2(
+    process: u64,
+    address: u64,
+    size: u64,
+    kind: u32,
+    protection: u32,
+    parameters: u64,
+    count: u32,
+) -> u64 {
+    #[link(name = "ntdll", kind = "raw-dylib")]
+    unsafe extern "system" {
+        fn NtAllocateVirtualMemoryEx(
+            process: u64,
+            base: *mut u64,
+            size: *mut u64,
+            kind: u32,
+            protection: u32,
+            parameters: u64,
+            count: u32,
+        ) -> Status;
+    }
+    // Zero is the process itself.
+    let process = if process == 0 {
+        comun::nt::CURRENT_PROCESS
+    } else {
+        process
+    };
+    let (mut base, mut size) = (address, size);
+    // SAFETY: the pointers are valid during the call.
+    let status = unsafe {
+        let (base, size) = (&mut base, &mut size);
+        NtAllocateVirtualMemoryEx(process, base, size, kind, protection, parameters, count)
+    };
+    if check(status) == FALSE { 0 } else { base }
+}
+
 /// All memory is equally close to all processors.
 #[unsafe(no_mangle)]
 pub extern "system" fn VirtualAllocExNuma(

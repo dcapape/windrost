@@ -75,10 +75,12 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | `regedit/` | Registry editor |
 | `permissions/` | `permissions.exe`, the dialog that changes the permissions of one or several files. The page "Seguridad" of the properties, in `shell32/src/security_page.rs`, only shows them and opens it, as an administrator if needed. The dialog is that of `regedit/`, in `rules.rs` |
 | `firewall/` | Rules of the firewall, that of windrost (`mios.rs`) or that of Windows (`windows.rs`). It shares `native.rs` and `form.rs` with `regedit/` |
-| `mmc/` | `mmc.exe`, the windows that `services.msc`, `taskschd.msc` and `devmgmt.msc` open. It shares files with `regedit/` and `firewall/`. The Device Manager is in `src/devices/`, and only uses functions that Windows also has. `online.rs` looks for drivers on the Internet, in an index that `inf/src/catalogue.rs` reads and `cargo xtask drivers` makes |
+| `mmc/` | `mmc.exe`, the windows that `services.msc`, `taskschd.msc`, `eventvwr.msc` and `devmgmt.msc` open. `eventvwr.exe` is a copy of it. It shares files with `regedit/` and `firewall/`. The Device Manager is in `src/devices/`, and only uses functions that Windows also has. `online.rs` looks for drivers on the Internet, in an index that `inf/src/catalogue.rs` reads and `cargo xtask drivers` makes |
 | `services/` | `services.exe`, the service manager, the task scheduler and the event log. It also locks the session (`session.rs`) and has the drivers loaded (`drivers.rs`). What the programs ask it is in `usuario/kernel32/src/services.rs`, and what is said between them, in `comun/src/service.rs` |
+| `aclui/` | The page with the permissions of what each program keeps, with the dialogs of `regedit/` |
 | `taskschd/`, `mstask/` | The objects with which programs make tasks, those of now and those of before Windows Vista |
 | `wevtapi/` | The event log, for the programs |
+| `tdh/` | What the events of the traces have inside. The classes of the kernel are in `comun/src/mof.rs` |
 | `lanman/` | `lanman.exe`, the shared folders: the client and the server of SMB, each one in its service |
 | `update/` | `windrost-update.exe`, Windrost Update: its service, `wuauserv`, which `services.exe` creates the first time (`store.rs`), and its window |
 | `fontview/` | Font viewer. It draws the samples itself, from the outlines of each file (`font.rs`), and shares `native.rs` with `regedit/` and `folder.rs`, which knows what there is in `C:\Windows\Fonts`, with `gdi32/`, `dwrite/` and `gdiplus/` |
@@ -104,7 +106,7 @@ Other folders:
 | `kmdf/` | KMDF, installed as `System32\drivers\wdfldr.sys`: what Windows has in `wdfldr.sys` and `Wdf01000.sys`. It is a driver like those that use it: it only asks `ntoskrnl.exe` for things, and the kernel knows nothing about it except how to load a driver that uses another one. It is written from the headers of Microsoft (`wdf*.h`). `table.rs` has the functions by their number, and says which are missing; `names.rs`, their names. Everything is an object with a parent (`object.rs`); `children.rs` has the devices that a driver finds in its own when it is that of a bus; starting and stopping a device is in `pnp.rs`, and the requests, in `queue.rs` and `request.rs`. `ejemplos/kmdf_driver` tests it, with the `edu` device of QEMU and, for having several messages, its `igb` card: `windrost-test-kmdf.iso` |
 | `ndis/` | NDIS, installed as `System32\drivers\ndis.sys`: what the drivers of network cards find in Windows. It is another driver, like `kmdf/`, with which it shares what the kernel offers (`kmdf/src/nt.rs`). Besides that, it uses four functions of the kernel that Windows does not have (`kernel/src/driver/network.rs`): with them it gives a card to the network, and takes it away. `layout.rs` has the structures, from the documentation of Microsoft; `driver.rs`, what a driver registers, and Plug and Play; `adapter.rs`, each card and its frames; and `buffers.rs`, what carries them. `ejemplos/ndis_driver` tests it, with the RTL8139 card of QEMU: `windrost-test-ndis.iso`, which is opened with `boot.py --miniport` |
 | `usbd/` | `System32\drivers\usbd.sys`, with the few functions that it has in Windows: reading the descriptors of a USB device and preparing requests. The requests of KMDF are in `kmdf/src/usb.rs`. `ejemplos/usb_driver`, which is made with WDM, and `ejemplos/usb_framework_driver`, with KMDF, test all of it with devices made up by `.github/usb_devices.py`: `windrost-test-usb.iso`, which is opened with `boot.py --usb` |
-| `wifi/` | The wifi protocols, like `bluetooth/`: frames, networks and coming into one. The passwords and the keys of WPA2 and WPA3 are apart, in `wifi/keys`, because they need libraries, and the kernel has none. `cargo test -p wifi -p wifi-keys` tests them with the examples of the standard and a made-up access point. The drivers of the real cards are libraries too, and do not know how they are plugged in: `wifi/mediatek` is that of the MT7921 and MT7922, by USB and by PCI Express; `wifi/intel`, that of the cards from the 7260 to the AX211, with those from before the AX200 in `wifi/intel/src/old`; `wifi/realtek`, that of the RTL8821C and RTL8822B, by USB and by PCI Express; and `wifi/card`, what they have in common. `cargo test -p wifi-card -p wifi-mediatek -p wifi-intel -p wifi-realtek` tests them with made-up chips and, if `WIFI_FIRMWARE` says in which folder they are, also with the real files. The kernel reaches those that go by USB in `kernel/src/usb/wireless.rs` and those inside the computer in `kernel/src/wifi/slot.rs` |
+| `wifi/` | The wifi protocols, like `bluetooth/`: frames, networks and coming into one. The passwords and the keys of WPA2 and WPA3 are apart, in `wifi/keys`, because they need libraries, and the kernel has none. `cargo test -p wifi -p wifi-keys` tests them with the examples of the standard and a made-up access point. The drivers of the real cards are libraries too, and do not know how they are plugged in: `wifi/mediatek` is that of the MT7902, MT7920, MT7921, MT7922, MT7925, MT7927 and MT7928, by USB and by PCI Express, with what is only of the last one in `wifi/mediatek/src/newer`; `wifi/mediatek-old`, that of the MT7612; `wifi/mediatek-7601`, that of the MT7601; `wifi/qualcomm`, that of the Qualcomm Atheros QCA6174, QCA9377 and QCA988X; `wifi/qualcomm-ax`, that of the QCA6390, WCN6855 and WCN7850; `wifi/intel`, that of the cards from the 7260 to the BE201, with those from before the AX200 in `wifi/intel/src/old`; `wifi/realtek`, that of the Realtek ones with 802.11n and 802.11ac, by USB and by PCI Express; `wifi/realtek-ax`, that of its wifi 6 and 7 ones; `wifi/atheros`, that of the AR5416 and AR9xxx; `wifi/ralink`, that of the RT2800, RT61, RT73, RT2500 and RT2400; `wifi/broadcom`, that of those of Broadcom that come into the networks by themselves; `wifi/marvell`, that of those of Marvell, which is our own code, written from a description of the chips and not from the driver of Linux, because its license does not allow it; and `wifi/card`, what they have in common. `cargo test -p wifi-card -p wifi-mediatek -p wifi-mediatek-old -p wifi-mediatek-7601 -p wifi-intel -p wifi-realtek -p wifi-realtek-ax -p wifi-qualcomm -p wifi-qualcomm-ax -p wifi-atheros -p wifi-ralink -p wifi-broadcom -p wifi-marvell` tests them with made-up chips and, if `WIFI_FIRMWARE` says in which folder they are, also with the real files. The kernel reaches those that go by USB in `kernel/src/usb/wireless.rs` and those inside the computer in `kernel/src/wifi/slot.rs` |
 | `i2c/` | What laptops have connected through I2C, the touchpad and the amplifiers of some loudspeakers: how they are found in the ACPI tables, their controller, how each one is used, and what the fingers mean. The kernel uses it, and so do its tests, with a made-up laptop: `cargo test -p i2c` |
 | `usb/` | Where each USB device is plugged in, and how the hubs are used, without any controller. The kernel uses it, and so do its tests, with made-up hubs: `cargo test -p usb`. VirtualBox has no hubs, so what the controller is told is tested on GitHub, with those of QEMU (`.github/boot.py --hubs`). It also reads what the reports of a HID device have inside, and the descriptors that ask for WinUSB: `.github/boot.py --devices` plugs in some of them, made up by `.github/usb_devices.py` |
 | `programas/`, `ejemplos/` | Test programs. Those in `ejemplos/` are linked like any Rust program. `ejemplos/videos/` has the clips of `video.exe`, made with FFmpeg |
@@ -125,6 +127,16 @@ cargo xtask test --final bios-disk        # with the same build as the ISO
 
 Scenarios run in temporary virtual machines that are deleted afterwards. Logs and screenshots are kept
 in `target/test-vm`. The scenarios are defined in `xtask/src/main.rs`, and several run at once.
+
+Each machine that is on boots from an image of its own, `machine-0.iso` and those that follow, and the next
+test uses it again: only the lines that tell windrost what to run are written. They are in the same
+folder, and can be deleted when no test is running.
+
+The scenarios that only run programs and look at what they write share a machine with those of their
+group, in `TOGETHER`, if more than one of them is asked for. Each one still has its own log. One that
+fails there is run again in a machine of its own, and that is the result that counts; the same goes
+for those that the group did not get to. If it only fails in the group, it says so: one of the
+programs before it has probably left something behind.
 
 With names, the tests use the `quick` build: a change in a DLL is compiled in seconds instead of half a
 minute. `--final` uses the optimised one of the ISO, which is worth running before publishing. Without
@@ -160,8 +172,10 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `signed-messages` | Messages that are signed and encrypted, and certificates made by windrost |
 | `services`, `services-restart`, `services-window` | The services, also after restarting, and their window. The first one also tests that of Windrost Update |
 | `drivers`, `drivers-restart` | A driver of Windows, `ejemplos/test_driver`: loading it, what a program asks of it and what it finds out about the kernel on its own |
+| `property-pages` | The pages that other programs add to the properties, the DLLs with COM classes that they install, and `aclui.dll` |
 | `tasks`, `tasks-restart`, `tasks-window`, `old-tasks` | Scheduled tasks, with `schtasks`, with their objects, also those of `mstask.dll`, and with their window |
 | `event-log` | The event log, with `advapi32`, `wevtapi` and its commands |
+| `event-schemas` | What the events of the traces have inside, with `tdh` |
 | `session` | Locking and unlocking the session, and who is told |
 | `permissions`, `permissions-restart` | The permissions of the files, with `icacls`, `takeown` and `advapi32` |
 | `file-permissions-window` | The pages "Seguridad" and "Acceso efectivo" of the properties of a file, those of several at once, and the dialog that changes them |
@@ -300,13 +314,21 @@ and 11. It only talks to windrost through Windows functions and three of `kernel
 not have: `MiosVersion`, which it also uses to know where it is, `MiosSetUserLocale`, which chooses
 the language of the formats, and `MiosSetUserLanguages`, which chooses those of the programs. The list
 of all the keyboard layouts comes from `MiosListKeyboards`, in `user32.dll`. The taskbar and Internet time have no
-functions in Windows: the window writes registry values, which RustShell and `w32tm` read. They are the
-same as in Windows for the clock, the alignment, the grouping of windows and Internet time. The rest of
-the taskbar is in `HKCU\Software\RustShell\Taskbar`; `src/options.rs`, in RustShell, says what each
-number means.
+functions in Windows: the window writes registry values, which RustShell and `w32tm` read. What Windows
+also has is under its names and with its numbers: the clock, the position, the size, the alignment, the
+search, the grouping of windows and the small icons of the taskbar, the size of the icons of the desktop,
+the slideshow and Internet time. Only what Windows does not have, such as which icons the notification
+area shows, is in `HKCU\Software\RustShell`. RustShell looks first at the value of Windows, then at the
+one that it used to keep there and last at its own file; `src/options.rs`, `src/shown.rs` and
+`src/background.rs` say what each number means.
 The network is changed on both with `netsh` and `ipconfig`, and the proxy with `wininet.dll`. To change
-the window, push the change there, update its commit in `components.txt` and run
-`cargo xtask components prepare`.
+the window, publish a version there, from **Actions**, update it in `components.txt` and run
+`cargo xtask components prepare`. An installed windrost does not need the last two: `gestor` offers the
+latest version that is published.
+
+The ISO brings the window twice: as an app of `gestor`, in `C:\Program Files\Gestor\configuracion`, and in
+`C:\Windows\configuracion.exe`. The system always opens the second one, which opens the first one if it is
+installed.
 
 The languages of the formats, like the time zones and the countries, are not in the repository:
 `xtask` extracts them from the Windows where windrost is built (`xtask/src/languages.rs`). So are the

@@ -14,6 +14,7 @@ use crate::security::{level, level_of_process};
 use crate::service::{self, Client, Parts, Reader, Result};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
+use comun::access::LIST_PART;
 use comun::keeper;
 use comun::nt::integrity;
 
@@ -45,6 +46,20 @@ pub fn check(tree: &Tree, changes: &[Change], level: u32) -> Result {
             _ => {}
         }
     }
+    // When the list of a key changes, those inside may keep what they inherited from it.
+    let protected: BTreeSet<Id> = changes
+        .iter()
+        .filter_map(|change| match change {
+            Change::Protect(id, _) => Some(tree.actual(*id)),
+            _ => None,
+        })
+        .collect();
+    let keeps = |id: Id, own: &Own| {
+        let id = tree.actual(id);
+        tree.parent(id)
+            .is_some_and(|parent| protected.contains(&parent))
+            && security::kept(tree, id, LIST_PART).as_ref() == Some(own)
+    };
     let grants = |id: Id, access: u32| security::granted(tree, id, level) & access == access;
     for change in changes {
         let may = |id: Id, access: u32| {
@@ -101,7 +116,9 @@ pub fn check(tree: &Tree, changes: &[Change], level: u32) -> Result {
                     .map_or(&none, |key| &key.security);
                 match deleted.contains(id) {
                     true => created.contains_key(id) && own == old,
-                    false => own.is_owner_allowed(old) && may(*id, old.needed(own)),
+                    false => {
+                        keeps(*id, own) || own.is_owner_allowed(old) && may(*id, old.needed(own))
+                    }
                 }
             }
             Change::Boot(_) | Change::Name(..) | Change::Author(_) => false,
@@ -162,5 +179,6 @@ fn serve(client: &Client, request: &mut Reader) -> Result<Parts> {
 /// What `regserver.exe` does. It only returns if it is not the one that the kernel has opened.
 #[unsafe(no_mangle)]
 pub extern "system" fn MiosServeRegistry() {
+    super::noted::turn_off();
     service::serve(keeper::REGISTRY, serve);
 }

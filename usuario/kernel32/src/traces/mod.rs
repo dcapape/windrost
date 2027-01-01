@@ -10,6 +10,7 @@ use crate::{error, fail};
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use comun::etl::{INSTANCE_INFO, message};
 use comun::nt::Status;
 use comun::trace::{
     EventHeader, GENERATION_AT, Guid, LARGEST_EVENT, Notice, Piece, Provider, State, extra,
@@ -771,7 +772,7 @@ unsafe fn write_old(
         pieces.push(Piece {
             at: address(instance),
             size: size_of::<Instance>() as u32,
-            kind: INSTANCE.into(),
+            kind: INSTANCE_INFO.into(),
         });
     }
     if header.flags & USE_POINTERS != 0 {
@@ -806,9 +807,6 @@ unsafe fn write_old(
     };
     unsafe { emit(operation::WRITE_TO, session, &header, &pieces) }
 }
-
-/// `EVENT_HEADER_EXT_TYPE_INSTANCE_INFO`
-const INSTANCE: u16 = 4;
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn TraceEvent(session: u64, event: *const OldHeader) -> u32 {
@@ -892,12 +890,15 @@ pub unsafe extern "system" fn TraceMessageVa(
     number: u16,
     list: *const u64,
 ) -> u32 {
-    const HAS_GUID: u32 = 2;
-    const HAS_COMPONENT: u32 = 4;
+    const HAS_GUID: u32 = message::GUID as u32;
+    const HAS_COMPONENT: u32 = message::COMPONENT as u32;
     const MOST: usize = 128;
     let Some(session) = session_of(session) else {
         return error::INVALID_HANDLE;
     };
+    if flags & (HAS_GUID | HAS_COMPONENT) == HAS_GUID | HAS_COMPONENT {
+        return error::INVALID_PARAMETER;
+    }
     let mut provider = Guid::default();
     if !who.is_null() {
         // SAFETY: the caller guarantees it, with the flags.
@@ -927,6 +928,8 @@ pub unsafe extern "system" fn TraceMessageVa(
     let header = EventHeader {
         size: GetCurrentProcessorNumber() as u16,
         flags: header_flag::MESSAGE | header_flag::IS_64_BIT,
+        // What the message says of itself.
+        property: flags as u16 | message::IS_64_BIT,
         id: number,
         provider,
         ..EventHeader::default()

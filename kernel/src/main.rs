@@ -4,8 +4,10 @@
 extern crate alloc;
 
 mod arch;
+mod audit;
 mod benchmark;
 mod bluetooth;
+mod computer;
 mod console;
 mod debug;
 mod desktop;
@@ -33,6 +35,7 @@ mod mailslot;
 mod memory;
 mod names;
 mod net;
+mod notification;
 mod object;
 mod pe;
 mod picture;

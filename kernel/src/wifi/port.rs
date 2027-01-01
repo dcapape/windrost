@@ -18,11 +18,12 @@ pub struct Port {
 impl Port {
     /// If there is something else on the port, or nothing, it gives it back.
     pub fn find(mut port: Second) -> Result<Self, Second> {
-        const TRIES: u32 = 10;
+        /// It says it every 40 ms, but with a busy computer it may take longer.
+        const TRIES: u32 = 30;
         let mut joiner = Joiner::default();
         for _ in 0..TRIES {
             port.read(|byte| joiner.push(&[byte]));
-            if let Some(Report::Hello(mac)) = joiner.take_report() {
+            if let Some(mac) = joiner.take_hello() {
                 port.queue(&wire::start());
                 return Ok(Self { port, joiner, mac });
             }

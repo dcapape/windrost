@@ -180,6 +180,58 @@ fn create(root: isize, path: &str, security: Option<&str>) -> std::result::Resul
     }
 }
 
+/// Turns on or off being able to give things to another and to take them.
+fn owning(is_on: bool) {
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn OpenProcessToken(process: isize, access: u32, token: *mut isize) -> i32;
+        fn AdjustTokenPrivileges(
+            token: isize,
+            disable_all: i32,
+            new: *const [u32; 7],
+            size: u32,
+            old: *mut c_void,
+            needed: *mut u32,
+        ) -> i32;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CloseHandle(handle: isize) -> i32;
+    }
+    const TAKE_OWNERSHIP: u32 = 9;
+    const RESTORE: u32 = 18;
+    let state = if is_on { 2 } else { 0 };
+    let (mut token, new) = (0, [2, TAKE_OWNERSHIP, 0, state, RESTORE, 0, state]);
+    // SAFETY: the pointers are valid during the calls.
+    unsafe {
+        OpenProcessToken(-1, 0x28, &mut token);
+        AdjustTokenPrivileges(token, 0, &new, 0, null_mut(), null_mut());
+        CloseHandle(token);
+    }
+}
+
+/// Changes the list by name, which also reaches what is inside.
+fn pass_on(path: &str, text: &str) -> u32 {
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn GetSecurityDescriptorDacl(
+            descriptor: *const c_void,
+            is_there: *mut i32,
+            list: *mut *mut c_void,
+            is_usual: *mut i32,
+        ) -> i32;
+    }
+    let (mut is_there, mut list, mut is_usual) = (0, null_mut(), 0);
+    let name = wide(&format!(r"MACHINE\{path}"));
+    let none = null();
+    // SAFETY: the pointers are valid during the calls.
+    unsafe {
+        let whole = descriptor(text);
+        GetSecurityDescriptorDacl(whole, &mut is_there, &mut list, &mut is_usual);
+        SetNamedSecurityInfoW(name.as_ptr(), 4, LIST, none, none, list, none)
+    }
+}
+
 fn code<T>(result: std::result::Result<T, u32>) -> u32 {
     result.err().unwrap_or(0)
 }
@@ -254,7 +306,9 @@ fn prepare() {
     check(
         "usual, of the machine",
         shown(&key, LIST),
-        "D:AI(A;CIID;KR;;;BU)(A;CIID;KA;;;BA)(A;CIID;KA;;;SY)(A;ID;KA;;;BA)(A;CIIOID;KA;;;CO)"
+        "D:AI(A;CIID;KR;;;BU)(A;CIID;KA;;;BA)(A;CIID;KA;;;SY)(A;CIIOID;KA;;;CO)\
+         (A;CIID;KR;;;AC)(A;CIID;KR;;;S-1-15-3-1024-1065365936-1281604716-3511738428-\
+         1654721687-432734479-3232135806-4053264122-3456934681)"
             .into(),
     );
     check("its owner", shown(&key, OWNER), "O:BA".into());
@@ -272,11 +326,13 @@ fn prepare() {
     let shared = protect(MACHINE, &below("shared"), LIST, "D:AI(A;CI;KA;;;BU)");
     check("sharing one", shared, 0);
     let deep = open(MACHINE, &below("shared\\deep"), READ).unwrap();
-    check(
-        "it reaches what is inside",
-        shown(&deep, LIST).contains("(A;CIID;KA;;;BU)"),
-        true,
-    );
+    let reaches = || shown(&deep, LIST).contains("(A;CIID;KA;;;BU)");
+    check("it does not reach what is inside", reaches(), false);
+    let kept = shown(&deep, LIST).starts_with("D:AI(A;CIID;KR;;;BU)(A;CIID;KA;;;BA)");
+    check("which keeps what it had", kept, true);
+    let passed = pass_on(&below("shared"), "D:(A;CI;KA;;;BU)");
+    check("sharing one by name", passed, 0);
+    check("then it reaches what is inside", reaches(), true);
     let denied = protect(
         MACHINE,
         &below("denied"),
@@ -294,8 +350,11 @@ fn prepare() {
 
     // One that not even the administrators can use, until they take it.
     let locked = below("locked");
-    let code_of = protect(MACHINE, &locked, LIST | OWNER, "O:SYD:P(A;;KA;;;SY)");
-    check("locking one", code_of, 0);
+    let lock = || protect(MACHINE, &locked, LIST | OWNER, "O:SYD:P(A;;KA;;;SY)");
+    check("giving one without the privilege", lock(), 1307);
+    owning(true);
+    check("locking one", lock(), 0);
+    owning(false);
     check(
         "locked, reading",
         code(open(MACHINE, &locked, READ)),
@@ -304,14 +363,18 @@ fn prepare() {
     check(
         "locked, whatever there may be",
         code(open(MACHINE, &locked, MAXIMUM)),
-        0,
+        DENIED,
     );
     let list = protect(MACHINE, &locked, LIST, "D:(A;;KA;;;BA)");
     check("locked, permissions", list, DENIED);
     // SAFETY: the path ends in a null.
     let deleted = unsafe { RegDeleteTreeW(MACHINE, wide(&locked).as_ptr()) };
     check("locked, deleting", deleted, DENIED);
-    check("taking it", protect(MACHINE, &locked, OWNER, "O:BA"), 0);
+    let take = || protect(MACHINE, &locked, OWNER, "O:BA");
+    check("taking it without the privilege", take(), DENIED);
+    owning(true);
+    check("taking it", take(), 0);
+    owning(false);
     check(
         "then, its permissions",
         protect(MACHINE, &locked, LIST, "D:(A;;KA;;;BA)"),
@@ -340,7 +403,9 @@ fn prepare() {
         let user = descriptor("O:S-1-5-21-0-0-0-1000");
         GetSecurityDescriptorOwner(user, &mut owner, &mut usual);
         let none = null();
+        owning(true);
         let code = SetNamedSecurityInfoW(name.as_ptr(), 4, OWNER, owner, none, none, none);
+        owning(false);
         check("giving it by name", code, 0);
     }
     let read = open(MACHINE, &below("read"), READ).unwrap();
@@ -356,7 +421,7 @@ fn prepare() {
     };
     check("changing its name", renamed, 0);
     let renamed = open(MACHINE, &below("renamed"), READ).unwrap();
-    let expected = "D:PAI(A;CI;KA;;;BA)(A;CI;KR;;;BU)";
+    let expected = "D:P(A;CI;KA;;;BA)(A;CI;KR;;;BU)";
     check("with another name", shown(&renamed, LIST), expected.into());
 }
 
@@ -415,14 +480,21 @@ fn registry_as_user() {
 
     let own = create(USER, KEY, None).unwrap();
     check("user, in its part", set(&own, "text"), 0);
-    let expected = "D:AI(A;CIID;KA;;;S-1-5-21-0-0-0-1000)(A;CIID;KA;;;SY)(A;CIID;KA;;;BA)";
+    let expected =
+        "D:(A;OICI;KA;;;S-1-5-21-0-0-0-1000)(A;OICI;KA;;;SY)(A;OICI;KA;;;BA)(A;OICI;KR;;;RC)";
     check("usual, of the user", shown(&own, LIST), expected.into());
     let closed = protect(USER, KEY, LIST, "D:P(A;;KR;;;WD)");
     check("user, only for reading", closed, 0);
     check("user, writing in it", code(open(USER, KEY, WRITE)), DENIED);
+    // What it inherited does not come back just by saying that it inherits.
     let again = protect(USER, KEY, LIST, "D:AI");
-    check("user, as it was", again, 0);
-    check("user, writing again", code(open(USER, KEY, WRITE)), 0);
+    check("user, with nothing", again, 0);
+    check("user, writing again", code(open(USER, KEY, WRITE)), DENIED);
+    let again = protect(USER, KEY, LIST, "D:(A;;KA;;;WD)");
+    check("user, for everyone", again, 0);
+    // SAFETY: the path ends in a null.
+    let deleted = unsafe { RegDeleteKeyW(USER, wide(KEY).as_ptr()) };
+    check("user, deleting it", deleted, 0);
 }
 
 fn hresult<T>(result: &Result<T>) -> u32 {
@@ -484,14 +556,16 @@ fn tasks() -> Result<()> {
         check(
             "usual, of a task",
             plain.GetSecurityDescriptor(5)?.to_string(),
-            "O:BAD:(A;;FA;;;BA)(A;;FA;;;SY)(A;;FR;;;BU)".into(),
+            "O:BAD:(A;ID;0x1f019f;;;BA)(A;ID;0x1f019f;;;SY)(A;ID;FA;;;BA)\
+             (A;;FR;;;S-1-5-21-0-0-0-1000)"
+                .into(),
         );
         let runs = register(&folder, "runs", true, "D:(A;;FA;;;BA)(A;;GRGX;;;BU)")?;
         let shown = runs.GetSecurityDescriptor(4)?.to_string();
         check(
             "whoever it runs as is added",
             shown.matches("(A;").count(),
-            3,
+            6,
         );
         register(&folder, "hidden", true, "D:P(A;;FA;;;BA)(A;;FA;;;SY)")?;
         let hidden = folder.GetTask(&"hidden".into())?;
@@ -508,7 +582,7 @@ fn tasks() -> Result<()> {
         check(
             "those of its folder",
             shown,
-            "D:(A;ID;FA;;;BA)(A;ID;FR;;;BU)".into(),
+            "D:(A;ID;FA;;;BA)(A;ID;FR;;;BU)(A;;FR;;;S-1-5-21-0-0-0-1000)".into(),
         );
     }
     Ok(())
@@ -521,11 +595,8 @@ fn tasks_as_user() -> Result<()> {
         let folder = service.GetFolder(&r"\permissions".into())?;
         let plain = folder.GetTask(&"plain".into())?;
         let empty = VARIANT::default();
-        check(
-            "user, running one",
-            hresult(&plain.Run(&empty)),
-            TASK_DENIED,
-        );
+        // It runs as the same user, although with more rights.
+        check("user, running one", hresult(&plain.Run(&empty)), 0);
         let runs = folder.GetTask(&"runs".into())?;
         check("user, running one it can", hresult(&runs.Run(&empty)), 0);
         let disabled = runs.SetEnabled(false.into());
@@ -553,7 +624,10 @@ fn tasks_as_user() -> Result<()> {
         let own = register(&folder, "own", false, "")?;
         check("user, its own", hresult(&own.SetEnabled(false.into())), 0);
         let highest = register(&folder, "own", true, "D:(A;;FA;;;WD)");
-        check("user, with more rights", hresult(&highest), TASK_DENIED);
+        // It can ask for them, and then it runs without them.
+        check("user, with more rights", hresult(&highest), 0);
+        let given = register(&folder, "runs", true, "");
+        check("user, in one of another", hresult(&given), TASK_DENIED);
         let closed = service.GetFolder(&r"\permissions\closed".into())?;
         let new = register(&closed, "new", false, "");
         check("user, in a closed folder", hresult(&new), TASK_DENIED);

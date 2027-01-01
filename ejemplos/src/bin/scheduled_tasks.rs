@@ -237,11 +237,14 @@ fn user() -> u32 {
         schtasks(&[&first[..], more].concat()).0
     };
     check("a user creates one", create(&["/sc", "daily"]), 0);
+    // As in Windows it can ask for them, but here it then runs without them.
     check(
-        "not with rights",
+        "asking for rights",
         create(&["/sc", "daily", "/rl", "highest"]),
-        1,
+        0,
     );
+    check("running it", schtasks(&["/run", "/tn", "own"]).0, 0);
+    check("it does not have them", left("own"), format!("{MEDIUM:#x}"));
     check(
         "nor of the system",
         create(&["/sc", "daily", "/ru", "SYSTEM"]),
@@ -256,9 +259,12 @@ fn user() -> u32 {
     ];
     for (what, option) in high {
         let more = if what == "change" { "/enable" } else { "/f" };
-        let more: &[&str] = if what == "run" { &[] } else { &[more] };
+        // It runs as the same user, who only needs to see it for that.
+        let is_run = what == "run";
+        let more: &[&str] = if is_run { &[] } else { &[more] };
         let all = [&[option, "/tn", r"group\high"][..], more].concat();
-        check(&format!("nor {what} one with rights"), schtasks(&all).0, 1);
+        let code = i32::from(!is_run);
+        check(&format!("{what} one with rights"), schtasks(&all).0, code);
     }
     let file = r"C:\Windows\System32\Tasks\group\high";
     check("nor write its file", fs::write(file, "x").is_err(), true);

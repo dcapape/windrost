@@ -4,9 +4,10 @@
 use crate::Result;
 use crate::chip::Chip;
 use crate::link::Link;
-use crate::radio::{SCALE, SCALE_PART, inside};
+use crate::radio::{SCALE, SCALE_PART, inside, middle, piece};
 use crate::tables::{Region, region};
-use wifi::{Band, Channel};
+use wifi::Band;
+use wifi_card::wide::{Place, Width};
 
 /// The filters with which 802.11b is sent.
 const FILTERS: [u16; 3] = [0xA24, 0xA28, 0xAAC];
@@ -20,9 +21,9 @@ impl<L: Link> Chip<L> {
         Ok(())
     }
 
-    pub(crate) fn go_with_one(&mut self, channel: Channel) -> Result<(), L::Error> {
-        let is_two = channel.band == Band::Two;
-        self.tune_base(channel)?;
+    pub(crate) fn go_with_one(&mut self, place: Place) -> Result<(), L::Error> {
+        let is_two = place.channel.band == Band::Two;
+        self.tune_base(place)?;
 
         /// 0, −3, −6 and −9 dB.
         const SCALES: [u32; 4] = [0x200, 0x16A, 0x101, 0x0B6];
@@ -33,9 +34,9 @@ impl<L: Link> Chip<L> {
         };
         self.link.put(SCALE, SCALE_PART, scale)?;
         self.forget_warmth()?;
-        self.set_mac_channel(is_two)?;
+        self.set_mac_channel(place)?;
 
-        let number = self.tuned(channel)?;
+        let number = self.tuned(place)?;
         self.connect_radio(is_two)?;
         self.write_radio(0, inside::TESTS, 1 << 6, is_two.into())?;
         if is_two {
@@ -44,14 +45,20 @@ impl<L: Link> Chip<L> {
         self.write_radio(0, inside::CHANNEL, !0, number)?;
         self.wake_crystal()?;
 
-        // The filters of 20 MHz.
+        // The filters of its width.
+        let (received, is_narrow, is_widest) = match place.width {
+            Width::Twenty => (2, 1, 0),
+            Width::Forty => (2, 0, 0),
+            Width::Eighty => (1, 0, 1),
+        };
         self.link.put(0x948, 0b11 << 28, 2)?;
-        self.link.put(0x94C, 0b11 << 28, 2)?;
-        self.link.put(0xC20, 1 << 31, 1)?;
-        self.link.put(0x8F0, 1 << 31, 0)
+        self.link.put(0x94C, 0b11 << 28, received)?;
+        self.link.put(0xC20, 1 << 31, is_narrow)?;
+        self.link.put(0x8F0, 1 << 31, is_widest)
     }
 
-    fn tune_base(&mut self, channel: Channel) -> Result<(), L::Error> {
+    fn tune_base(&mut self, place: Place) -> Result<(), L::Error> {
+        let channel = middle(place);
         let is_two = channel.band == Band::Two;
         self.link.put(0x808, 1 << 28, is_two.into())?;
         self.link.put(0x454, 1 << 7, (!is_two).into())?;
@@ -62,7 +69,15 @@ impl<L: Link> Chip<L> {
         if is_two {
             self.set_filters(channel.number)?;
         }
-        self.link.change(0x8AC, !0xFFCF_FC00, 0x1001_0000)?;
+        let (kept, set) = match place.width {
+            Width::Twenty => (0xFFCF_FC00, 0x1001_0000),
+            Width::Forty => (0xFF3F_F300, 0x2002_0000 | 1),
+            Width::Eighty => (0xFCFF_CF00, 0x4004_0000 | 2),
+        };
+        if place.width == Width::Forty {
+            self.link.put(0xA00, 1 << 4, (piece(place) == 1).into())?;
+        }
+        self.link.change(0x8AC, !kept, set | piece(place) << 2)?;
         self.link.put(0x8C4, 1 << 30, 1)
     }
 

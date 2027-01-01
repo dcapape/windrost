@@ -27,15 +27,6 @@ macro_rules! refuses {
 const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
 const E_HANDLE: i32 = 0x8007_0006_u32 as i32;
 
-// --- `tdh`: the meaning of the events that others record ---
-
-answers! {
-    error::NOT_FOUND => u32 {
-        TdhGetEventInformation TdhGetEventMapInformation TdhGetProperty TdhGetPropertySize
-        TdhFormatProperty TdhEnumerateProviders TdhGetManifestEventInformation
-    }
-}
-
 // --- `cldapi`: folders stored in the cloud that are downloaded when they are opened ---
 
 const CLOUD_NOT_SUPPORTED: i32 = 0x8007_017B_u32 as i32;

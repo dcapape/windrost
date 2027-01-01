@@ -117,6 +117,7 @@ pub fn row(at: usize, event: &Event) -> Row {
         thing: Thing(at.to_string()),
         cells: vec![Cell(words::date(event.time, true)), Cell(what)],
         image: -1,
+        time: 0,
     }
 }
 

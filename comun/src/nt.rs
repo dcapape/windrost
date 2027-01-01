@@ -157,6 +157,9 @@ pub mod syscall {
     pub const TRACE: u32 = 158;
     pub const FIRMWARE_VARIABLE: u32 = 159;
     pub const PROFILE: u32 = 160;
+    pub const QUEUE_SPECIAL_APC: u32 = 161;
+    /// What `notification::operation` says.
+    pub const NOTIFICATION: u32 = 162;
 
     // Bluetooth. On Windows, also requests to its driver.
     pub const CONTROL_BLUETOOTH: u32 = 99;
@@ -352,6 +355,7 @@ impl Status {
     pub const DRIVER_ENTRYPOINT_NOT_FOUND: Self = Self(0xC000_0263);
     pub const DRIVER_FAILED_PRIOR_UNLOAD: Self = Self(0xC000_038E);
     pub const NO_MORE_ENTRIES: Self = Self(0x8000_001A);
+    pub const RETRY: Self = Self(0xC000_022D);
     pub const ALERTED: Self = Self(0x0000_0101);
 
     /// Success or information; warnings and errors have the high bit set.
@@ -422,7 +426,7 @@ pub mod object {
     pub const MAILSLOT_SENDER: u32 = 13;
     /// Its data is a byte: whether what is being debugged ends with it.
     pub const DEBUG: u32 = 14;
-    /// Its data is the largest message, in four bytes.
+    /// Its data is `lpc::Options`.
     pub const PORT: u32 = 15;
     pub const TRANSACTION: u32 = 16;
     pub const TRANSACTION_MANAGER: u32 = 17;
@@ -517,6 +521,8 @@ pub mod integrity {
 pub mod rights {
     pub const READ_CONTROL: u32 = 0x2_0000;
     pub const SYNCHRONIZE: u32 = 0x10_0000;
+    /// Seeing and changing what is noted about it. It takes a privilege.
+    pub const SYSTEM_SECURITY: u32 = 0x0100_0000;
     pub const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
     pub const GENERIC_ALL: u32 = 1 << 28;
     pub const GENERIC_EXECUTE: u32 = 1 << 29;
@@ -598,7 +604,8 @@ pub mod token {
     /// that have fewer rights, which is only for looking at it, or the other way round.
     pub const LINKED: u32 = 6;
 
-    /// (token, *two numbers: the privileges that it has and those that are on, a bit for each).
+    /// (token, *two numbers: the privileges that it has and those that are on, a bit for each, and one
+    /// if it is to adjust them, for which being able to adjust them is enough).
     pub const PRIVILEGES: u32 = 7;
     /// (token, *three numbers: which ones to turn on, to turn off and to take away).
     pub const ADJUST_PRIVILEGES: u32 = 8;
@@ -637,6 +644,12 @@ pub mod security {
     pub const QUERY: u32 = 0;
     /// (file, which parts, *descriptor). In any of the two forms.
     pub const SET: u32 = 1;
+    /// (*block, size, *needed). Waits for the next thing to note in the security log, which is
+    /// what `comun::audit` says. Only for `services.exe`.
+    pub const NEXT_NOTE: u32 = 2;
+    /// (*block, size). What this program has done with a key, for the same log. The kernel says who
+    /// it is, and `services.exe` whether it had to be noted.
+    pub const NOTE_KEY: u32 = 3;
 }
 
 /// What a sound stream is told, or the card if there is no handle.
@@ -883,6 +896,10 @@ pub struct WifiInformation {
     pub mac: [u8; 6],
     /// The one that it is in, or that it is coming into.
     pub network: [u8; 6],
+    /// The card cannot do WPA3, or protect the management frames.
+    /// It does if it is 1. With 2, it is not known, and it is better to come in another way.
+    pub lacks_proof: u32,
+    pub lacks_protection: u32,
 }
 
 #[repr(C)]
@@ -2419,6 +2436,9 @@ impl ExtendedRegisters {
 
 /// What is on the stack on entry to the exception dispatcher: the context, the exception, a frame
 /// like the one an interrupt leaves and the AVX registers.
+/// What `KiUserApcDispatcher` finds in the fifth `home` of a context if the call was a special one.
+pub const SPECIAL_APC: u64 = 1;
+
 #[repr(C, align(64))]
 #[derive(Clone, Copy)]
 pub struct ExceptionFrame {
@@ -2571,6 +2591,8 @@ impl NewProcess {
     pub const DEBUG_ONLY_THIS: u64 = 16;
     /// Someone else will put its threads. What is not given is the usual.
     pub const WITHOUT_THREAD: u64 = 32;
+    /// Without a thread either: its memory is a copy of that of its parent.
+    pub const COPY: u64 = 64;
     /// Bit where the priority class starts.
     pub const PRIORITY: u32 = 8;
 }

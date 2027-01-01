@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 use wifi::Mac;
 use wifi::profile::{Profile, Secret, Security};
-use wifi::security::{Kind, Method};
+use wifi::security::{Kind, Method, Skills};
 use wifi::service::{Answer, Notice, Refusal, Request, Status, mode, notice, write_known};
 use wifi::station::{Event, Network, Reason, Way};
 use wifi_keys::guest::{Guest, Order};
@@ -37,6 +37,10 @@ pub mod why {
 pub trait Card {
     fn is_on(&self) -> bool;
     fn mac(&self) -> Mac;
+    /// Most cards can do everything.
+    fn skills(&self) -> Skills {
+        Skills::ALL
+    }
     fn networks(&self) -> Vec<Network>;
     /// A name makes the hidden network that has it answer.
     fn scan(&mut self, name: &[u8]);
@@ -356,7 +360,13 @@ impl<C: Card, S: Store> Keeper<C, S> {
         let (guest, way, orders) = match &goal.profile.secret {
             Secret::Plain(password) => {
                 let own = self.card.mac();
-                let guest = Guest::new(password.as_bytes(), network, own, self.store.random());
+                let guest = Guest::with_skills(
+                    password.as_bytes(),
+                    network,
+                    own,
+                    self.card.skills(),
+                    self.store.random(),
+                );
                 match guest {
                     Ok((guest, way, orders)) => (Some(guest), way, orders),
                     Err(_) => return self.fail(&goal, why::NOT_COMPATIBLE, now),

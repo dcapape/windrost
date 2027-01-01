@@ -16,6 +16,8 @@ pub enum View {
     /// What a device has reserved.
     Resources,
     /// What has happened to it.
+    DeviceEvents,
+    /// Those of a log.
     Events,
 }
 
@@ -23,7 +25,10 @@ impl View {
     /// Whether it is sorted by the first column.
     pub fn has_rules(self) -> bool {
         // The events come from the newest one.
-        !matches!(self, Self::History | Self::Resources | Self::Events)
+        !matches!(
+            self,
+            Self::History | Self::Resources | Self::DeviceEvents | Self::Events
+        )
     }
 
     pub fn columns(self, _: bool) -> Vec<(&'static str, i32)> {
@@ -44,10 +49,19 @@ impl View {
                 (either!("Configuración", "Setting"), 230),
             ];
         }
-        if let Self::Events = self {
+        if let Self::DeviceEvents = self {
             return vec![
                 (either!("Marca de tiempo", "Timestamp"), 130),
                 (either!("Descripción", "Description"), 230),
+            ];
+        }
+        if let Self::Events = self {
+            return vec![
+                (either!("Nivel", "Level"), 130),
+                (either!("Fecha y hora", "Date and Time"), 130),
+                (either!("Origen", "Source"), 220),
+                (either!("Id. del evento", "Event ID"), 90),
+                (either!("Categoría de la tarea", "Task Category"), 150),
             ];
         }
         if let Self::History = self {
@@ -86,12 +100,25 @@ pub struct Row {
     pub cells: Vec<Cell>,
     pub image: i32,
     pub thing: Thing,
+    /// When it was, if it has its date in `DATE`. Otherwise, zero.
+    pub time: u64,
 }
+
+/// The column with the date of what has one.
+const DATE: usize = 1;
 
 impl Row {
     pub fn compare(&self, other: &Self, column: usize) -> Ordering {
+        if column == DATE && self.time != 0 {
+            return self.time.cmp(&other.time);
+        }
         let text = |row: &Self| row.cells[column].0.to_lowercase();
-        text(self).cmp(&text(other))
+        let number = |text: &str| text.parse::<u64>().ok();
+        let (own, other) = (text(self), text(other));
+        match (number(&own), number(&other)) {
+            (Some(own), Some(other)) => own.cmp(&other),
+            _ => own.cmp(&other),
+        }
     }
 }
 
@@ -110,5 +137,6 @@ pub fn of(info: &Info) -> Row {
             _ => icons::SERVICE,
         },
         thing: Thing(info.name.clone()),
+        time: 0,
     }
 }

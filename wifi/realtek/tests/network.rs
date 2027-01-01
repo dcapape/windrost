@@ -5,7 +5,7 @@ mod fake;
 mod in_the_air;
 
 use fake::board::{Board, Extra};
-use fake::{Fake, OWN, Reach, Wire, file, started};
+use fake::{Fake, OWN, Reach, Wire, file, file_of, started};
 use std::cell::RefCell;
 use std::rc::Rc;
 use wifi::frame::kind;
@@ -24,7 +24,7 @@ use wifi_realtek::{Chip, Failure, Model};
 
 const NETWORK: Mac = [2, 0, 0, 0, 0, 9];
 const OTHER: Mac = [2, 0, 0, 0, 0, 7];
-const MODELS: [Model; 2] = [Model::Rtl8821c, Model::Rtl8822b];
+const BY_USB: &[Model] = <Usb<Wire>>::MODELS;
 
 const AES: u32 = 4 << 20;
 const NOT_DECRYPTED: u32 = 1 << 27;
@@ -38,6 +38,20 @@ fn random(target: &mut [u8; 32]) -> bool {
         part.copy_from_slice(&RandomState::new().hash_one(0).to_ne_bytes());
     }
     true
+}
+
+/// Where the network is: in 5 GHz, if it can go there.
+fn home(model: Model) -> Channel {
+    match model {
+        Model::Rtl8723d => Channel {
+            band: Band::Two,
+            number: 6,
+        },
+        _ => Channel {
+            band: Band::Five,
+            number: 36,
+        },
+    }
 }
 
 /// How one of its keys is written.
@@ -78,7 +92,7 @@ impl<L: Reach> World<L> {
         let station = Station::new(chip.mac(), chip.abilities());
         let password = b"contrasena";
         let mut point = AccessPoint::new(NETWORK, b"casa", method, password, random as Random);
-        point.number = 36;
+        point.number = home(model).number;
         Self {
             chip,
             fake,
@@ -235,11 +249,8 @@ impl<L: Reach> World<L> {
         self.wait(6000, true);
         assert_eq!(self.events, [Event::Scanned]);
         let found = &self.station.networks()[0];
-        let channel = Channel {
-            band: Band::Five,
-            number: 36,
-        };
-        assert_eq!((found.channel, found.signal), (channel, -35));
+        let model = self.fake.borrow().model;
+        assert_eq!((found.channel, found.signal), (home(model), -35));
     }
 
     fn join(&mut self) {
@@ -286,9 +297,9 @@ fn whole_connections_by<L: Reach>() {
     let all = methods.map(|method| (method, false));
     let old = (Some(Method::Password), true);
     let all = all.into_iter().chain([old]);
-    for (model, (method, has_old_group)) in MODELS
-        .into_iter()
-        .flat_map(|model| all.clone().map(move |one| (model, one)))
+    for (model, (method, has_old_group)) in L::MODELS
+        .iter()
+        .flat_map(|model| all.clone().map(move |one| (*model, one)))
     {
         let mut world = World::<L>::new(model, method);
         world.point.has_old_group = has_old_group;
@@ -329,7 +340,7 @@ fn whole_connections_by<L: Reach>() {
 
 #[test]
 fn a_network_that_goes_away() {
-    for model in MODELS {
+    for &model in BY_USB {
         let mut world = World::<Usb<Wire>>::new(model, Some(Method::Password));
         world.find();
         world.join();
@@ -342,8 +353,15 @@ fn a_network_that_goes_away() {
         assert_eq!(world.station.state(), State::Connected);
         assert_eq!(world.events.last(), Some(&Event::Scanned));
         let channels = world.fake.borrow().channels.clone();
-        assert!(channels.iter().filter(|&&one| one == 36).count() > 10);
-        assert_eq!(channels.last(), Some(&36));
+        let least = if home(model).band == Band::Two { 3 } else { 10 };
+        assert!(
+            channels
+                .iter()
+                .filter(|&&one| one == home(model).number)
+                .count()
+                > least
+        );
+        assert_eq!(channels.last(), Some(&home(model).number));
         world.check_data();
 
         world.wait(12_000, false);
@@ -387,6 +405,41 @@ fn a_program_that_fails() {
     world.find();
     world.join();
     world.check_data();
+}
+
+/// In 5 GHz, and in the last ones of 2.4 GHz, nobody asks before hearing a network of that channel.
+#[test]
+fn a_hidden_network_where_it_has_to_listen() {
+    let heard = |name: &[u8], number: u8, says: u8, band: Band| {
+        let (mut chip, fake) = started::<Usb<Wire>>(Model::Rtl8822b);
+        fake.borrow_mut().channels.clear();
+        chip.perform(&Action::Scan(name.into())).unwrap();
+        let mut beacon = vec![0; 36];
+        beacon[0] = kind::BEACON;
+        beacon[4..10].fill(0xFF);
+        beacon[10..16].copy_from_slice(&NETWORK);
+        beacon.extend([0, 0, 3, 1, says]);
+        let mut is_done = false;
+        while !is_done {
+            fake.borrow_mut().now += 5;
+            let is_there = fake.borrow().channels.last() == Some(&number);
+            if is_there {
+                let mut fake = fake.borrow_mut();
+                let about = fake.heard(-50);
+                fake.hear(0, &about, &beacon);
+            }
+            let reports = chip.receive().unwrap();
+            is_done = reports.iter().any(|one| matches!(one, Report::Scanned));
+        }
+        let first = if band == Band::Two { 11 } else { 0 };
+        fake.borrow().sent.len() - first.max(11)
+    };
+    assert_eq!(heard(b"Secreta", 100, 100, Band::Five), 1);
+    assert_eq!(heard(b"Secreta", 13, 13, Band::Two), 1);
+    // It is the one of the channel next to it.
+    assert_eq!(heard(b"Secreta", 12, 11, Band::Two), 0);
+    // Nobody is looked for by name.
+    assert_eq!(heard(b"", 100, 100, Band::Five), 0);
 }
 
 #[test]
@@ -689,8 +742,9 @@ fn orders_that_are_encrypted() {
 
 #[test]
 fn garbage() {
-    for model in MODELS {
-        let (mut chip, fake) = enter::<Usb<Wire>>(model, &fast(Band::Five, 36));
+    for &model in BY_USB {
+        let (mut chip, fake) =
+            enter::<Usb<Wire>>(model, &fast(home(model).band, home(model).number));
         install(&mut chip, KeyKind::Pairwise, 0, [0; 6]);
         let heard = fake.borrow().heard(-60);
         for about in [0, AES, AES | NOT_DECRYPTED, 3 << 24] {
@@ -700,6 +754,20 @@ fn garbage() {
                     fake.hear(about, &heard, &vec![first; size]);
                     fake.tell(first, &vec![first; size]);
                 }
+            }
+        }
+        // A speed that does not exist is not used to look after the radio.
+        for speed in 0..=0xFF {
+            let mut own = fake.borrow_mut();
+            own.tell(0x0C, &[speed, 0, 0, 0]);
+            own.now += 2000;
+            let warmth = u32::from(speed) % 0x40;
+            for radio in &mut own.radios {
+                radio.insert(0x42, warmth << 10 | warmth << 1);
+            }
+            drop(own);
+            while !fake.borrow().out.is_empty() {
+                chip.receive().unwrap();
             }
         }
         for size in 0..200 {
@@ -715,33 +783,55 @@ fn garbage() {
 /// Every two seconds it looks after the radio.
 #[test]
 fn it_looks_after_the_radio() {
-    for model in MODELS {
-        let (mut chip, fake) = enter::<Pci<Board>>(model, &fast(Band::Two, 6));
+    it_looks_after_the_radio_by::<Usb<Wire>>();
+    it_looks_after_the_radio_by::<Pci<Board>>();
+}
+
+fn it_looks_after_the_radio_by<L: Reach>() {
+    for &model in L::MODELS {
+        let (mut chip, fake) = enter::<L>(model, &fast(Band::Two, 6));
         let heard = fake.borrow().heard(-40);
         let beacon = [&[0x80, 0, 0, 0][..], &wifi::EVERYONE, &NETWORK, &NETWORK].concat();
-        let calibrated = |fake: &Fake| fake.long_orders.iter().filter(|one| one[2] == 0x0E).count();
+        let calibrated = |fake: &Fake| {
+            let orders = fake.long_orders.iter().filter(|one| one[2] == 0x0E);
+            // The last one is measured twice, and both agree.
+            // Twelve measurements each time: three of each of its four radios.
+            let of_four = fake.four.shots.len() / 12;
+            orders.count() + fake.older.measured + fake.single.rounds / 2 + of_four
+        };
         let before = calibrated(&fake.borrow());
         let mut turn = |warmth: u32, mistakes: u32| {
             let mut one = fake.borrow_mut();
-            one.radios[0].insert(0x42, warmth << 10);
+            let place = if model == Model::Rtl8822c { 1 } else { 10 };
+            for radio in &mut one.radios {
+                radio.insert(0x42, warmth << place);
+            }
             one.set(0xF48, mistakes);
+            one.set(0x2D08, mistakes);
+            one.set(0xDA4, mistakes);
             one.now += 2000;
             one.hear(0, &heard, &[&beacon[..], &[0; 14]].concat());
             drop(one);
             chip.receive().unwrap();
         };
         (0..4).for_each(|_| turn(0x1A, 0));
-        let scale = fake.borrow().register(0xC1C);
-        let power = fake.borrow().register(0xC94);
+        let corrected = |fake: &Fake| [0xC1C, 0xC94, 0x18A0, 0xC80].map(|at| fake.register(at));
+        let before_that = corrected(&fake.borrow());
         assert_eq!(calibrated(&fake.borrow()), before);
         (0..80).for_each(|_| turn(0x2A, 4000));
         let own = fake.borrow();
         // It is told how the network is heard, and with a strong one it listens less.
         let signal = own.orders.iter().rfind(|one| one[0] == 0x42).unwrap();
         // With two radios, what counts is what they hear between them.
-        let mean = if model == Model::Rtl8822b { 58 } else { 60 };
+        let is_alone = own.has_one_radio() || own.has_four();
+        let mean = if is_alone { 60 } else { 58 };
         assert_eq!(signal[1..4], [0, 0, mean]);
-        assert!((60..=0x5A).contains(&(own.byte(0xC50) & 0x7F)));
+        let gain = if model == Model::Rtl8822c {
+            0x1D70
+        } else {
+            0xC50
+        };
+        assert!((60..=0x5A).contains(&(own.byte(gain) & 0x7F)));
         // The first time it is told everything, and then it goes on from where it was.
         let speeds = own.orders.iter().filter(|one| one[0] == 0x40);
         let goes_on: Vec<_> = speeds.map(|one| one[3] >> 3 & 1).collect();
@@ -751,8 +841,350 @@ fn it_looks_after_the_radio() {
         );
         assert!(goes_on.len() > 9);
         // What the warmth takes away is given back, and it has been calibrated again.
-        assert_ne!((own.register(0xC1C), own.register(0xC94)), (scale, power));
-        assert_eq!(calibrated(&own), before + 1);
+        assert_ne!(corrected(&own), before_that);
+        match model {
+            // This one adjusts its crystal instead.
+            Model::Rtl8822c => assert_eq!(own.radios[1][&0xBB], 0x80010),
+            _ => assert_eq!(calibrated(&own), before + 1),
+        }
+    }
+}
+
+/// Before it uses a channel, the RTL8822C measures its amplifiers in it.
+#[test]
+fn the_newest_measures_each_channel() {
+    let (mut chip, fake) = enter::<Usb<Wire>>(Model::Rtl8822c, &fast(Band::Five, 36));
+    let own = fake.borrow();
+    for radio in 0..2 {
+        let step = |at: u32| own.newest.steps[&(radio, 0x200 + at)];
+        // What one step lacks, also those below.
+        let all: Vec<u32> = (0..11).map(step).collect();
+        let more = fake::newest::STEP | 1 << 12;
+        let same = fake::newest::STEP;
+        assert_eq!(all[..5], [same, more, more, more, same]);
+        assert!(all[5..].iter().all(|&one| one == same));
+    }
+    // The curve that it has heard is the one that it is given, with the second half turned round.
+    assert_eq!(own.register(0x1B0C), 0x0100_1FDF);
+    assert_eq!(own.byte(0x1B04), 0x5B);
+    // Its queues go out again, and Bluetooth knows that it has ended.
+    assert_eq!(own.byte(0x522), 0);
+    let warned = own.orders.iter().filter(|one| one[0] == 0x6D);
+    assert_eq!(warned.map(|one| one[1]).collect::<Vec<_>>(), [1, 0]);
+    // It is told apart what it is measured with: it is measured once in each radio.
+    let measured = |shots: &[u32]| shots.iter().filter(|&&one| one >> 1 == 0xB).count();
+    let count = measured(&own.newest.shots);
+    assert_eq!(count, 2);
+    drop(own);
+    // In the same channel it is still worth, and in another one it is not.
+    chip.perform(&Action::Leave).unwrap();
+    come_in(&mut chip, &fake, &fast(Band::Five, 36));
+    assert_eq!(measured(&fake.borrow().newest.shots), 2);
+    chip.perform(&Action::Leave).unwrap();
+    come_in(&mut chip, &fake, &fast(Band::Two, 6));
+    assert_eq!(measured(&fake.borrow().newest.shots), 4);
+}
+
+/// One of 802.11ac with 80 MHz, or with less.
+fn wide(number: u8, how: u8, width: u8) -> Network {
+    let mut network = fast(Band::Five, number);
+    let faster = network.elements.iter().position(|&one| one == 45).unwrap();
+    // Short pauses also with 40 MHz.
+    network.elements[faster + 2] |= 1 << 6;
+    let own = [0xB2, 1, 0x80, 3, 0xFA, 0xFF, 0, 0, 0xFA, 0xFF, 0, 0];
+    network.elements.extend([191, 12]);
+    network.elements.extend(own);
+    network.elements.extend([61, 3, number, how, 0]);
+    network.elements.extend([192, 5, width, 0, 0, 0, 0]);
+    network
+}
+
+/// As much as it can, where it can go.
+fn at_home(model: Model) -> Network {
+    match home(model).band {
+        Band::Two => fast(Band::Two, 6),
+        _ => wide(36, 5, 1),
+    }
+}
+
+#[test]
+fn a_wide_network() {
+    for &model in BY_USB.iter().filter(|&&one| home(one).band == Band::Five) {
+        // Each piece of the 80 MHz, and one of 40.
+        for (network, center, width, piece) in [
+            (wide(36, 5, 1), 42, 2, 4),
+            (wide(40, 7, 1), 42, 2, 2),
+            (wide(44, 5, 1), 42, 2, 1),
+            (wide(48, 7, 1), 42, 2, 3),
+            (wide(149, 5, 0), 151, 1, 2),
+            (wide(153, 7, 0), 151, 1, 1),
+            (wide(157, 0, 0), 157, 0, 0),
+        ] {
+            let (mut chip, fake) = enter::<Usb<Wire>>(model, &network);
+            assert_eq!(fake.borrow().channels.last(), Some(&center));
+            assert_eq!(fake.borrow().width(), (width, piece));
+            let powers = match model {
+                Model::Rtl8822c => 0x3A00,
+                Model::Rtl8812a | Model::Rtl8821a => 0xC10,
+                _ => 0x1D00,
+            };
+            let is_one = fake.borrow().has_one_radio();
+            let last = if is_one { 0x35 } else { 0x3F };
+            let has = |at: u16| fake.borrow().registers.contains_key(&(powers + at));
+            if model == Model::Rtl8814a {
+                let own = fake.borrow();
+                let has = |one| (0..4).all(|radio| own.four.powers.contains_key(&(radio, one)));
+                assert!((0x2C..=last as u8).all(has));
+            } else {
+                assert!((0x2C..=last).all(has));
+            }
+            {
+                let own = fake.borrow();
+                let told = own.orders.iter().rfind(|one| one[0] == 0x40).unwrap();
+                let has_correction = !is_one && !own.is_older();
+                let correction = if has_correction { 1 << 2 } else { 0 };
+                let family = if is_one { 10 } else { 9 };
+                assert_eq!(told[2], family | 1 << 5 | 1 << 7);
+                assert_eq!(told[3], width as u8 | correction | 1 << 4 | 1 << 6);
+                // The last speed does not exist with 20 MHz.
+                let of_one = if width == 0 { 0x1FF } else { 0x3FF };
+                let of_two = if is_one { 0 } else { of_one << 22 };
+                let mask = 0x10 | of_one << 12 | of_two;
+                assert_eq!(fake::word(told, 4), mask);
+            }
+            let frame = frame_to_network(0x88, b"\0\0hola");
+            let send = |chip: &mut Chip<Usb<Wire>>| {
+                let action = Action::Send {
+                    frame: frame.clone(),
+                    is_protected: false,
+                };
+                chip.perform(&action).unwrap();
+                fake.borrow_mut().sent.pop().unwrap().1
+            };
+            let words = send(&mut chip);
+            let last = match (is_one, width) {
+                (true, 0) => 0x34,
+                (true, _) => 0x35,
+                (_, 0) => 0x3E,
+                _ => 0x3F,
+            };
+            assert_eq!((words[4] & 0x7F, words[5] >> 5 & 0b11), (last, width));
+            // It comes back to the whole of it after looking in others.
+            chip.perform(&Action::Scan(Vec::new())).unwrap();
+            fake.borrow_mut().now += 200;
+            chip.receive().unwrap();
+            assert_ne!(fake.borrow().channels.last(), Some(&center));
+            assert_eq!(fake.borrow().width().0, 0);
+            send(&mut chip);
+            assert_eq!(fake.borrow().width(), (width, piece));
+        }
+    }
+}
+
+/// What the network announced was not so: it is told when it comes in.
+#[test]
+fn a_network_that_is_less_than_it_seemed() {
+    let (mut chip, fake) = started::<Usb<Wire>>(Model::Rtl8822b);
+    chip.perform(&Action::Join(wide(36, 5, 1))).unwrap();
+    assert_eq!(fake.borrow().width(), (2, 4));
+    chip.perform(&Action::Enter {
+        number: 5,
+        elements: Vec::new(),
+        has_priorities: false,
+    })
+    .unwrap();
+    assert_eq!(fake.borrow().width(), (0, 0));
+
+    // And one that becomes narrower is left, after it has said it several times.
+    let (mut chip, fake) = enter::<Usb<Wire>>(Model::Rtl8822b, &wide(40, 7, 1));
+    let now = wide(40, 0, 0);
+    let start = [&[0x80, 0, 0, 0][..], &wifi::EVERYONE, &NETWORK, &NETWORK].concat();
+    let beacon = [&start[..], &[0; 14], &now.elements].concat();
+    for expected in [0, 0, 1] {
+        fake.borrow_mut().hear(0, &[], &beacon);
+        let all = chip.receive().unwrap();
+        let lost = all.iter().filter(|one| matches!(one, Report::Lost));
+        assert_eq!(lost.count(), expected);
+    }
+}
+
+/// Some are sold with less in them.
+#[test]
+fn one_that_can_do_less() {
+    for (says, kind, has_wide, has_fastest) in [
+        (7, 3, true, true),
+        (6, 3, true, false),
+        (1, 3, false, false),
+        (0, 2, true, false),
+    ] {
+        let (mut chip, fake) = fake::off::<Usb<Wire>>(Model::Rtl8822b);
+        fake.borrow_mut().abilities = [2 << 5 | says, kind << 2];
+        chip.start(&file().0).unwrap();
+        let (band, five) = chip.abilities().pop().unwrap();
+        assert_eq!(band, Band::Five);
+        let find = |kind| wifi::element::find(&five, kind).map(|one| one.body.to_vec());
+        assert_eq!(find(45).unwrap()[0] & 1 << 1 != 0, has_wide);
+        assert_eq!(find(191).is_some(), has_fastest);
+        come_in(&mut chip, &fake, &wide(36, 5, 1));
+        let width = match (has_wide, has_fastest) {
+            (_, true) => 2,
+            (true, _) => 1,
+            _ => 0,
+        };
+        assert_eq!(fake.borrow().width().0, width);
+    }
+}
+
+/// Something of the network that is not data, and what it is answered.
+fn say<L: Reach>(chip: &mut Chip<L>, fake: &Rc<RefCell<Fake>>, body: &[u8]) -> Vec<fake::Sent> {
+    let start = [&[0xD0, 0, 0, 0][..], &OWN, &NETWORK, &NETWORK, &[0, 0]].concat();
+    fake.borrow_mut().hear(0, &[], &[&start[..], body].concat());
+    // It is not for anyone else.
+    assert!(chip.receive().unwrap().is_empty());
+    std::mem::take(&mut fake.borrow_mut().sent)
+}
+
+#[test]
+fn several_that_come_in_a_row() {
+    several_that_come_in_a_row_by::<Usb<Wire>>();
+    several_that_come_in_a_row_by::<Pci<Board>>();
+}
+
+fn several_that_come_in_a_row_by<L: Reach>() {
+    for &model in L::MODELS {
+        let (mut chip, fake) = enter::<L>(model, &at_home(model));
+        let asks = [3, 0, 9, 2 | 5 << 2, 16, 0, 0, 0x50, 0];
+        let answers = say(&mut chip, &fake, &asks);
+        assert_eq!(answers.len(), 1);
+        assert_eq!(answers[0].2[24..], [3, 1, 9, 0, 0, 2 | 5 << 2, 16, 0, 0]);
+        let mut hear = |order: u8| {
+            let start = [&[0x88, 2, 0, 0][..], &OWN, &NETWORK, &OTHER].concat();
+            let frame = [&start[..], &[order << 4, 0, 5, 0], b"data"].concat();
+            fake.borrow_mut().hear(0, &[], &frame);
+            let order = |(frame, _): (Vec<u8>, Heard)| frame[22] >> 4;
+            read(&mut chip).into_iter().map(order).collect::<Vec<_>>()
+        };
+        assert_eq!(hear(5), [5]);
+        assert!(hear(7).is_empty());
+        assert!(hear(8).is_empty());
+        assert_eq!(hear(6), [6, 7, 8]);
+        assert!(hear(6).is_empty());
+        // It ends.
+        let ends = [3, 2, 0, 1 << 3 | 5 << 4, 1, 0];
+        assert!(say(&mut chip, &fake, &ends).is_empty());
+    }
+}
+
+#[test]
+fn several_that_go_out_in_a_row() {
+    several_that_go_out_in_a_row_by::<Usb<Wire>>();
+    several_that_go_out_in_a_row_by::<Pci<Board>>();
+}
+
+fn several_that_go_out_in_a_row_by<L: Reach>() {
+    for &model in L::MODELS {
+        let (mut chip, fake) = enter::<L>(model, &at_home(model));
+        let send = |chip: &mut Chip<L>, count: u8, priority: u8| {
+            for at in 0..count {
+                let more = [&[priority, 0][..], b"data", &[at]].concat();
+                let action = Action::Send {
+                    frame: frame_to_network(0x88, &more),
+                    is_protected: false,
+                };
+                chip.perform(&action).unwrap();
+            }
+            std::mem::take(&mut fake.borrow_mut().sent)
+        };
+        let row = |one: &fake::Sent| (one.1[2] >> 12 & 1, one.1[3] >> 17 & 0x1F);
+        let order = |one: &fake::Sent| one.1[9] >> 12;
+        let sent = send(&mut chip, 20, 0);
+        // The last ones wait for the answer, and the first one that it says is the next one.
+        assert_eq!(sent.len(), 17);
+        assert!(sent.iter().all(|one| row(one) == (0, 0)));
+        assert_eq!(sent[16].2[24..], [3, 0, 1, 2, 16, 0, 0, 0, 1]);
+        let sent = say(&mut chip, &fake, &[3, 1, 1, 0, 0, 2, 8, 0, 0]);
+        assert_eq!(sent.iter().map(order).collect::<Vec<_>>(), [16, 17, 18, 19]);
+        // Thirty-two at most, with 8 microseconds between two.
+        assert!(sent.iter().all(|one| row(one) == (1, 16)));
+        assert!(sent.iter().all(|one| one.1[2] >> 20 & 0b111 == 5));
+        assert_eq!(row(&send(&mut chip, 1, 0)[0]), (1, 16));
+        // The rest of the priorities go one by one.
+        assert_eq!(row(&send(&mut chip, 1, 5)[0]), (0, 0));
+        // It no longer takes them.
+        assert!(say(&mut chip, &fake, &[3, 2, 0, 0, 1, 0]).is_empty());
+        assert_eq!(row(&send(&mut chip, 1, 0)[0]), (0, 0));
+        // When it comes in again, everything starts again.
+        chip.perform(&Action::Leave).unwrap();
+        come_in(&mut chip, &fake, &at_home(model));
+        fake.borrow_mut().sent.clear();
+        assert_eq!(order(&send(&mut chip, 1, 0)[0]), 0);
+    }
+}
+
+/// Headphones in the same chip, with one antenna for both.
+#[test]
+fn it_takes_turns_with_bluetooth() {
+    const IS_ON: u16 = 1 << 1;
+    const MUSIC: u8 = 1 << 6 | 1 << 3 | 1 << 0;
+    let has_it = |one: &&Model| **one != Model::Rtl8814a;
+    for &model in <Pci<Board>>::MODELS.iter().filter(has_it) {
+        let (mut chip, fake) = fake::off::<Usb<Wire>>(model);
+        let mut whole = fake::whole_fuse(model);
+        whole[0xC3] = 1;
+        fake.borrow_mut().write_inside(&whole);
+        fake.borrow_mut().bluetooth = IS_ON;
+        chip.start(&file_of(model).0).unwrap();
+        let has_asked = |fake: &Fake| fake.orders.iter().any(|one| one[..2] == [0x61, 1]);
+        assert!(has_asked(&fake.borrow()));
+        come_in(&mut chip, &fake, &fast(Band::Two, 6));
+        let last = |number: u8| {
+            let own = fake.borrow();
+            let one = own.orders.iter().rfind(|one| one[0] == number);
+            one.map(|one| one[1..6].to_vec())
+        };
+        let first = || {
+            let own = fake.borrow();
+            [own.register(0x6C0), own.register(0x6C4)]
+        };
+        let usual = [0x42A, 0x430, 0x434].map(|one| fake.borrow().register(one));
+        let longest = fake.borrow().byte(0x455);
+
+        // It is quiet, and Bluetooth has more time.
+        fake.borrow_mut().tell(9, &[2, MUSIC, 0, 0, 0, 0, 0]);
+        chip.receive().unwrap();
+        assert_eq!(last(0x60), Some(vec![0x51, 8, 3, 0x10, 0x55]));
+        assert_eq!(last(0x69).unwrap()[..2], [0x0B, 0xC1]);
+        assert_eq!(first(), [0x6655_5555, 0x5A5A_5A5A]);
+        assert_eq!(fake.borrow().half(0x42A), 0x0808);
+        assert_eq!(fake.borrow().byte(0x455), 0x20);
+
+        // The same thing said again changes nothing.
+        let said = fake.borrow().orders.len();
+        fake.borrow_mut().tell(9, &[2, MUSIC, 0, 0, 0, 0, 0]);
+        chip.receive().unwrap();
+        assert_eq!(fake.borrow().orders.len(), said);
+
+        // A lot goes out.
+        let action = Action::Send {
+            frame: frame_to_network(8, b"hola"),
+            is_protected: false,
+        };
+        (0..150).for_each(|_| chip.perform(&action).unwrap());
+        fake.borrow_mut().now += 2000;
+        chip.receive().unwrap();
+        chip.receive().unwrap();
+        assert_eq!(last(0x60), Some(vec![0x51, 8, 3, 0x10, 0x54]));
+        assert_eq!(fake.borrow().half(0xAA) & 1 << 9, 1 << 9);
+
+        // It is turned off, and everything is as it was.
+        fake.borrow_mut().bluetooth = 0;
+        fake.borrow_mut().tell(9, &[4, 0, 0]);
+        chip.receive().unwrap();
+        assert_eq!(last(0x60), Some(vec![0; 5]));
+        assert_eq!(first(), [0x6655_5555; 2]);
+        let now = [0x42A, 0x430, 0x434].map(|one| fake.borrow().register(one));
+        assert_eq!(now, usual);
+        assert_eq!(fake.borrow().byte(0x455), longest);
     }
 }
 
@@ -761,7 +1193,7 @@ fn it_looks_after_the_radio() {
 fn a_slow_slot() {
     let fake = Rc::new(RefCell::new(Fake::new(Model::Rtl8821c)));
     let (board, extra) = Board::new(fake.clone());
-    let mut chip = Chip::new(Pci::new(board), Model::Rtl8821c);
+    let mut chip = Chip::new(Pci::new(board), Model::Rtl8821c, fake::SPARE);
     chip.start(&file().0).unwrap();
     come_in(&mut chip, &fake, &fast(Band::Five, 36));
     let set = |change: fn(&mut Extra)| change(&mut extra.borrow_mut());
@@ -798,4 +1230,330 @@ fn a_slow_slot() {
     assert_eq!(chip.receive().err(), Some(Failure::Bus(Gone)));
     assert_eq!(chip.start(&file().0), Err(Failure::Silent));
     chip.stop();
+}
+
+/// The older ones are measured by this computer, and what is found is what they use.
+#[test]
+fn the_older_ones_are_measured() {
+    use fake::older::{HEARD, SENT};
+    for model in [Model::Rtl8812a, Model::Rtl8821a] {
+        for (is_deaf, number) in [(false, 36), (false, 100), (true, 36)] {
+            let (mut chip, fake) = started::<Usb<Wire>>(model);
+            fake.borrow_mut().older.is_deaf = is_deaf;
+            let before = fake.borrow().older.measured;
+            come_in(&mut chip, &fake, &wide(number, 5, 1));
+            let own = fake.borrow();
+            assert_eq!(own.older.measured, before + 1);
+            let radios = if model == Model::Rtl8812a { 2 } else { 1 };
+            for more in [0, 0x200].into_iter().take(radios) {
+                let sent = [0xCD4, 0xCCC].map(|at| own.older.other(at + more) & 0x7FF);
+                assert_eq!(sent, SENT);
+                let heard = own.register(0xC10 + more);
+                let expected = match is_deaf {
+                    false => [HEARD[0] >> 1, HEARD[1] >> 1],
+                    true => [0x100, 0],
+                };
+                assert_eq!([heard & 0x3FF, heard >> 16 & 0x3FF], expected);
+                // With a neutral scale it would be 0x200 over 0x200, plus what its board says.
+                assert_eq!(own.register(0xC1C + more) >> 21, 0x200);
+            }
+            // Everything that was only to measure is as it was.
+            assert_eq!(own.byte(0x82F) & 1 << 7, 0);
+            assert_eq!((own.byte(0x522), own.radios[0][&0xEF]), (0, 0));
+        }
+    }
+}
+
+/// Each of the four radios is measured, and what is found is what they use.
+#[test]
+fn the_four_radios_are_measured() {
+    use fake::four::SENT;
+    const PLACES: [u16; 4] = [0xC94, 0xE94, 0x1894, 0x1A94];
+    for (network, width) in [
+        (fast(Band::Two, 6), 0),
+        (wide(149, 5, 0), 1),
+        (wide(36, 5, 1), 2),
+    ] {
+        let (mut chip, fake) = started::<Usb<Wire>>(Model::Rtl8814a);
+        assert!(fake.borrow().four.shots.is_empty());
+        let before = [0x520, 0x808, 0x838, 0x90C, 0xA14, 0x9A4, 0xCBC]
+            .map(|at| (at, fake.borrow().register(at)));
+        chip.perform(&Action::Join(network.clone())).unwrap();
+        {
+            let own = fake.borrow();
+            let of_all = |which| (0..4).map(move |radio| (radio, which));
+            let expected = of_all(0).chain(of_all(width + 3)).chain(of_all(9 - width));
+            assert_eq!(own.four.shots, expected.collect::<Vec<_>>());
+            for (radio, at) in (0_u8..).zip(PLACES) {
+                assert_eq!(own.register(at) & 0xC01, 0x401);
+                assert_eq!(own.four.corrections[&radio], SENT | u32::from(radio));
+                let inside = &own.radios[usize::from(radio)];
+                assert_eq!(inside[&0x08] >> 10, 0b00011_00011);
+                assert_eq!([inside[&0xEF], inside[&0x8F]], [0, 0x8_8001]);
+            }
+            // What was only to measure is as it was.
+            for (at, value) in before {
+                let is_band = |at| at == 0x808 && width > 0;
+                if !is_band(at) {
+                    assert_eq!(own.register(at), value, "{at:#x}");
+                }
+            }
+            assert_eq!(own.register(0x1A60), 0x0780_8003);
+        }
+        chip.perform(&Action::Leave).unwrap();
+
+        // If they do not come out right, they are not used; and if they do not end, the same.
+        for is_stuck in [false, true] {
+            {
+                let mut one = fake.borrow_mut();
+                (one.four.is_wrong, one.four.is_stuck) = (!is_stuck, is_stuck);
+                one.four.shots.clear();
+            }
+            chip.perform(&Action::Join(network.clone())).unwrap();
+            let own = fake.borrow();
+            assert_eq!(own.four.shots.len(), 4 + 16 + 16);
+            assert!(PLACES.iter().all(|&at| own.register(at) & 0xC01 == 0));
+            assert_eq!(own.radios[3][&0x08] == 0x8400, is_stuck);
+            drop(own);
+            chip.perform(&Action::Leave).unwrap();
+        }
+    }
+}
+
+/// What the clocks of the chip put in some channels is taken away, and only in them.
+#[test]
+fn the_four_radios_avoid_its_clocks() {
+    const PLACES: [u16; 4] = [0x880, 0x884, 0x898, 0x89C];
+    let look = |board: u8, network: &Network| {
+        let (mut chip, fake) = fake::off::<Pci<Board>>(Model::Rtl8814a);
+        let mut whole = fake::whole_fuse(Model::Rtl8814a);
+        whole[0xCA] = board;
+        fake.borrow_mut().write_inside(&whole);
+        chip.start(&file_of(Model::Rtl8814a).0).unwrap();
+        chip.perform(&Action::Join(network.clone())).unwrap();
+        let own = fake.borrow();
+        let masks = PLACES.map(|at| own.register(at));
+        let has_any = own.byte(0x874) & 1;
+        (own.register(0x87C) >> 13 & 0x7F, has_any, masks)
+    };
+    let none = (0x7E, 0, [0; 4]);
+    assert_eq!(look(1, &wide(36, 5, 1)), none);
+    assert_eq!(look(1, &wide(149, 5, 1)), (0x2C, 1, [0, 0, 1 << 16, 0]));
+    assert_eq!(look(1, &wide(149, 5, 0)), (0x0E, 1, [1 << 16, 0, 0, 0]));
+    assert_eq!(look(1, &wide(153, 0, 0)), (0x0E, 1, [0, 0, 0, 1 << 16]));
+    // Some are only heard on one of the boards.
+    assert_eq!(look(1, &wide(52, 5, 1)), none);
+    assert_eq!(look(0, &wide(52, 5, 1)), (0x1C, 1, [0, 0, 0, 1]));
+    assert_eq!(look(0, &wide(52, 5, 0)), (0x1E, 1, [0, 1, 0, 0]));
+    // In 2.4 GHz, two megahertz below the middle of channel 7.
+    assert_eq!(look(1, &fast(Band::Two, 7)), (3 << 1 | 1, 0, [0; 4]));
+    assert_eq!(look(1, &fast(Band::Two, 1)), none);
+}
+
+/// One channel needs its own thresholds, and the next one those of before.
+#[test]
+fn the_four_radios_in_channel_140() {
+    let (mut chip, fake) = fake::off::<Pci<Board>>(Model::Rtl8814a);
+    let mut whole = fake::whole_fuse(Model::Rtl8814a);
+    whole[0xCA] = 0;
+    fake.borrow_mut().write_inside(&whole);
+    chip.start(&file_of(Model::Rtl8814a).0).unwrap();
+    let mut go = |network: &Network| {
+        chip.perform(&Action::Join(network.clone())).unwrap();
+        [0x82C, 0x830].map(|at| fake.borrow().register(at))
+    };
+    let before = go(&wide(132, 0, 0));
+    let own = [0x7543_8170, 0x79A1_8A0A];
+    assert_ne!(before, own);
+    assert_eq!(go(&wide(140, 0, 0)), own);
+    assert_eq!(go(&wide(132, 0, 0)), before);
+    go(&wide(140, 0, 0));
+    let wider = [before[0] & !0xF000 | 3 << 12, before[1]];
+    assert_eq!(go(&wide(36, 5, 1)), wider);
+}
+
+/// It is told twice among which speeds to choose: the second time, those that it does not have to use.
+#[test]
+fn the_speeds_of_the_four_radios() {
+    let (mut chip, fake) = enter::<Usb<Wire>>(Model::Rtl8814a, &wide(36, 5, 1));
+    let own = fake.borrow();
+    let at = own.orders.iter().rposition(|one| one[0] == 0x40).unwrap();
+    assert_eq!(own.orders[at + 1][0], 0x46);
+    assert_eq!(own.orders[at + 1][1..4], own.orders[at][1..4]);
+    assert_eq!(own.orders[at + 1][4..], [0; 4]);
+    assert_eq!(own.register(0x458), 0xFFFF);
+    drop(own);
+    chip.stop();
+    assert!(!fake.borrow().is_on);
+}
+
+/// How much goes in a row is also told to the chip itself.
+#[test]
+fn the_rows_of_the_older_ones() {
+    let (_, fake) = enter::<Usb<Wire>>(Model::Rtl8812a, &fast(Band::Five, 36));
+    assert_eq!(fake.borrow().register(0x458), 1 << 31 | 0xFFFF);
+}
+
+/// The RTL8821A does not leave written whether its Bluetooth is on.
+#[test]
+fn an_older_one_takes_turns_with_bluetooth() {
+    const MUSIC: u8 = 1 << 6 | 1 << 3 | 1 << 0;
+    let model = Model::Rtl8821a;
+    let (mut chip, fake) = fake::off::<Usb<Wire>>(model);
+    let mut whole = fake::whole_fuse(model);
+    whole[0xC3] = 1;
+    fake.borrow_mut().write_inside(&whole);
+    chip.start(&file_of(model).0).unwrap();
+    let asked = || {
+        let own = fake.borrow();
+        own.orders
+            .iter()
+            .filter(|one| one[..2] == [0x61, 1])
+            .count()
+    };
+    assert_eq!(asked(), 1);
+    let antenna = || {
+        (
+            fake.borrow().byte(0xCB4),
+            fake.borrow().byte(0xCB7) >> 4 & 0b11,
+        )
+    };
+    let turn = || {
+        let own = fake.borrow();
+        let one = own.orders.iter().rfind(|one| one[0] == 0x60);
+        one.map(|one| one[1..6].to_vec())
+    };
+    let set_busy = |is_busy: bool| {
+        let mut fake = fake.borrow_mut();
+        fake.set(0x770, if is_busy { 5 } else { 0 });
+        fake.now += 2000;
+    };
+    set_busy(true);
+    come_in(&mut chip, &fake, &fast(Band::Five, 36));
+    chip.receive().unwrap();
+    assert_eq!(antenna(), (0x77, 2));
+    chip.perform(&Action::Leave).unwrap();
+    come_in(&mut chip, &fake, &fast(Band::Two, 6));
+    set_busy(true);
+    chip.receive().unwrap();
+    assert_eq!(antenna(), (0x66, 1));
+    assert!(asked() >= 1);
+    // The sixth byte does not mean the same in this one.
+    fake.borrow_mut().tell(9, &[2, MUSIC, 0, 0, 0, 0xFF, 0]);
+    chip.receive().unwrap();
+    assert_eq!(turn(), Some(vec![0x51, 8, 3, 0x10, 0x55]));
+    // It has to do nothing ten times in a row to be off.
+    let beacon = [&[0x80, 0, 0, 0][..], &wifi::EVERYONE, &NETWORK, &NETWORK].concat();
+    let beacon = [&beacon[..], &[0; 14]].concat();
+    for left in (0..10).rev() {
+        set_busy(false);
+        fake.borrow_mut().hear(0, &[], &beacon);
+        chip.receive().unwrap();
+        chip.receive().unwrap();
+        assert_eq!(turn() == Some(vec![0; 5]), left == 0, "{left}");
+    }
+    chip.stop();
+    assert_eq!(fake.borrow().half(0xAA), 1 << 15);
+}
+
+/// The RTL8723D is measured through its two ways out, and what is found is what it uses.
+#[test]
+fn the_single_one_is_measured() {
+    use fake::single::{HEARD, SENT};
+    for is_deaf in [false, true] {
+        let (mut chip, fake) = started::<Usb<Wire>>(Model::Rtl8723d);
+        let start = {
+            let mut own = fake.borrow_mut();
+            own.single.is_deaf = is_deaf;
+            // A scale of one.
+            own.set(0xC80, 0x100 << 22);
+            own.set(0xCD4, 0x100 << 13);
+            let all = [0x522, 0x550, 0x67].map(|at| own.byte(at));
+            (all, [0x948, 0x70, 0xC04, 0x85C].map(|at| own.register(at)))
+        };
+        come_in(&mut chip, &fake, &fast(Band::Two, 6));
+        let own = fake.borrow();
+        assert_eq!(own.single.rounds, 2);
+        let first = own.register(0xC80);
+        let of_first = [
+            first & 0x3FF,
+            own.register(0xC94) >> 28 << 6 | first >> 16 & 0x3F,
+        ];
+        assert_eq!(of_first, SENT[0]);
+        let of_second = [0xCD0, 0xCD4].map(|at| own.register(at) >> 1 & 0x3FF);
+        assert_eq!(of_second, SENT[1]);
+        let heard = own.register(0xC14);
+        let of_first = [
+            heard & 0x3FF,
+            own.register(0xCA0) >> 28 << 6 | heard >> 10 & 0x3F,
+        ];
+        let of_second = own.register(0xCD8);
+        let of_second = [of_second & 0x3FF, of_second >> 12 & 0x3FF];
+        let expected = if is_deaf { [[0x100, 0]; 2] } else { HEARD };
+        assert_eq!([of_first, of_second], expected);
+        // Everything that was only to measure is as it was.
+        let all = [0x522, 0x550, 0x67].map(|at| own.byte(at));
+        assert_eq!(
+            [0x948, 0x70, 0xC04, 0x85C].map(|at| own.register(at)),
+            start.1
+        );
+        assert_eq!((all[0], all[2]), (start.0[0], start.0[2]));
+        assert_eq!(own.register(0xE28) >> 8, 0);
+    }
+}
+
+/// In its last channels it may hear its own clocks, and it does not listen where they are.
+#[test]
+fn the_single_one_avoids_its_clocks() {
+    for (number, is_disturbed, filter, place) in [
+        (13, true, 0x0B, 0xD40),
+        (13, false, 0x1F, 0),
+        (6, true, 0x1F, 0),
+    ] {
+        let (mut chip, fake) = started::<Usb<Wire>>(Model::Rtl8723d);
+        fake.borrow_mut().single.is_disturbed = is_disturbed;
+        come_in(&mut chip, &fake, &fast(Band::Two, number));
+        let own = fake.borrow();
+        assert_eq!(own.register(0xC40) >> 24 & 0x1F, filter);
+        for at in [0xD40, 0xD44, 0xD48, 0xD4C] {
+            assert_eq!(own.register(at) != 0, at == place);
+        }
+        assert_eq!(own.register(0xD2C) >> 28 & 1 != 0, place != 0);
+        assert_eq!(own.register(0x88C) >> 20 & 0b11, 0);
+    }
+}
+
+/// It does not go to 5 GHz, whoever asks for it.
+#[test]
+fn the_single_one_stays_in_its_band() {
+    let (mut chip, fake) = started::<Pci<Board>>(Model::Rtl8723d);
+    let join = Action::Join(fast(Band::Five, 36));
+    assert_eq!(chip.perform(&join), Err(Failure::Nonsense));
+    chip.perform(&Action::Scan(Vec::new())).unwrap();
+    loop {
+        fake.borrow_mut().now += 5;
+        if !chip.receive().unwrap().is_empty() {
+            break;
+        }
+    }
+    let expected: Vec<u8> = (1..=13).collect();
+    assert_eq!(fake.borrow().channels, expected);
+}
+
+/// It has a single antenna, and which way out it takes says whose it is.
+#[test]
+fn the_antenna_of_the_single_one() {
+    for (says, way) in [(0, 0), (1 << 6, 0x280), (1, 0x200), (1 | 1 << 6, 0x80)] {
+        let (mut chip, fake) = fake::off::<Usb<Wire>>(Model::Rtl8723d);
+        let mut whole = fake::whole_fuse(Model::Rtl8723d);
+        whole[0xC3] = says;
+        fake.borrow_mut().write_inside(&whole);
+        chip.start(&file_of(Model::Rtl8723d).0).unwrap();
+        come_in(&mut chip, &fake, &fast(Band::Two, 6));
+        let own = fake.borrow();
+        assert_eq!(own.half(0x948), way);
+        assert_eq!((own.byte(0x67) >> 7, own.byte(0x73) >> 2 & 1), (1, 1));
+        drop(own);
+        chip.stop();
+    }
 }

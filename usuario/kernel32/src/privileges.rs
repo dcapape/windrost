@@ -21,10 +21,16 @@ const EACH: usize = 12;
 /// The ones there are and the ones that are on, a bit for each. `None`, with the error already
 /// set, if the credentials are not valid.
 pub fn held(token: u64) -> Option<[u64; 2]> {
+    ask(token, false)
+}
+
+/// Whoever is going to adjust them does not need to be able to look at the credentials.
+fn ask(token: u64, is_to_adjust: bool) -> Option<[u64; 2]> {
     let mut bits = [0; 2];
     let at = &raw mut bits as u64;
     // SAFETY: the kernel checks the handle.
-    let done = check(unsafe { NtTokenControl(operation::PRIVILEGES, token, at, 0) });
+    let done =
+        check(unsafe { NtTokenControl(operation::PRIVILEGES, token, at, is_to_adjust.into()) });
     (done != FALSE).then_some(bits)
 }
 
@@ -102,7 +108,8 @@ pub unsafe extern "system" fn AdjustTokenPrivileges(
     if !old.is_null() && needed.is_null() {
         return fail(NOACCESS);
     }
-    let Some([present, enabled]) = held(token) else {
+    // Those of before are only told to whoever can look at them.
+    let Some([present, enabled]) = ask(token, old.is_null()) else {
         return FALSE;
     };
     let (mut on, mut off, mut gone, mut missing) = (0, 0, 0, 0);

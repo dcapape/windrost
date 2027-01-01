@@ -39,7 +39,9 @@ pub static FOLDER: Kind = Kind {
     ],
     widths: [450, 330],
     stops: [40, 275, 415, 440],
-    map: access::map_generic,
+    map: &access::map_generic,
+    has_owner: true,
+    has_inheritance: true,
 };
 
 pub static FILE: Kind = Kind {

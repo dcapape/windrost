@@ -2,7 +2,9 @@
 
 use crate::rules::{Kind, Object};
 use comun::access::{FOLDERS, ONLY_INHERITED, OWNER_PART};
+use comun::nt::rights::SYSTEM_SECURITY;
 use ordenes::descriptor::Descriptor;
+use ordenes::elevation;
 use ordenes::registry::{Answer, Path};
 
 const READ_CONTROL: u32 = 0x2_0000;
@@ -39,7 +41,9 @@ static KEY: Kind = Kind {
     ],
     widths: [360, 252],
     stops: [40, 170, 235, 260],
-    map: |rights| rights,
+    map: &|rights| rights,
+    has_owner: true,
+    has_inheritance: true,
 };
 
 impl Object for Path {
@@ -58,9 +62,26 @@ impl Object for Path {
     fn write(&self, parts: u32, new: &Descriptor) -> Answer {
         let access = match parts & OWNER_PART {
             0 => WRITE_DAC,
-            _ => WRITE_OWNER,
+            _ => {
+                // Only an administrator has them: for the rest, what they can do is enough.
+                _ = elevation::turn_on(elevation::TAKE);
+                _ = elevation::turn_on(elevation::RESTORE);
+                WRITE_OWNER
+            }
         };
         self.open(access)?.set_security(parts, new)
+    }
+
+    fn has_audit(&self) -> bool {
+        true
+    }
+
+    fn read_audit(&self) -> Answer<Descriptor> {
+        self.open(SYSTEM_SECURITY | READ_CONTROL)?.audit()
+    }
+
+    fn write_audit(&self, parts: u32, new: &Descriptor) -> Answer {
+        self.open(SYSTEM_SECURITY)?.set_audit(parts, new)
     }
 }
 

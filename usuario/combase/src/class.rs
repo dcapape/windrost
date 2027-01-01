@@ -51,8 +51,10 @@ fn named(text: &[u16]) -> Option<Guid> {
         let units = units.map(|one| one.map(|one| one.to_ascii_lowercase()));
         units.eq(name.chars().map(|one| Some(one.to_ascii_lowercase())))
     };
-    let found = NAMES.iter().find(|(name, _)| is_same(name))?;
-    Some(found.1.into())
+    match NAMES.iter().find(|(name, _)| is_same(name)) {
+        Some(found) => Some(found.1.into()),
+        None => crate::installed::named(text),
+    }
 }
 
 /// It also accepts the name of a class.

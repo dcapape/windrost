@@ -86,6 +86,7 @@ impl Host {
     /// The first one, which also says what the guest is.
     fn find() -> Option<Self> {
         let device = pci::devices().find(|device| device.id() == VIRTUALBOX)?;
+        scheduler::spare_last_processor();
         let port = device.ports(0)?;
         device.enable_ports();
         let host = Self::on(port, 1)?;

@@ -23,6 +23,23 @@ ATTRIB [+R | -R] [+A | -A] [+S | -S] [+H | -H] [+O | -O] [+I | -I]
   I   Not content indexed file attribute.
   /S  Processes matching files in the current folder and all subfolders.
   /D  Processes folders as well.
+= auditpol: Shows and changes what is noted in the security log.
+AUDITPOL /GET {/CATEGORY:name | /SUBCATEGORY:name} [/R]
+AUDITPOL /SET {/CATEGORY:name | /SUBCATEGORY:name}
+         [/SUCCESS:ENABLE | DISABLE] [/FAILURE:ENABLE | DISABLE]
+AUDITPOL /LIST {/CATEGORY | /SUBCATEGORY:category} [/V]
+AUDITPOL /CLEAR [/Y]
+AUDITPOL /BACKUP /FILE:file
+AUDITPOL /RESTORE /FILE:file
+
+  name  Its name or its GUID, * for all of them, or several with commas.
+  /R    Writes it as CSV.
+  /V    Shows the GUIDs.
+  /Y    Does not ask before turning everything off.
+
+Only "File System", "Registry" and "Handle Manipulation" can be changed. What is
+refused is noted only with the last one too. Of files and keys, it is noted what the
+audit rules of each file and key ask for: see its permissions.
 = call: Calls one batch program from another.
 CALL [path]filename [parameters]
 CALL :label [arguments]
@@ -537,6 +554,13 @@ For the programs opened later from other places, use SETX.
 = setlocal: Begins localization of environment changes in a batch file.
 SETLOCAL [ENABLEDELAYEDEXPANSION | DISABLEDELAYEDEXPANSION]
          [ENABLEEXTENSIONS | DISABLEEXTENSIONS]
+= secedit: Gives back to the files of the system the permissions they had.
+SECEDIT /CONFIGURE /CFG %windir%\inf\defltbase.inf /DB defltbase.sdb
+        [/AREAS FILESTORE] [/OVERWRITE] [/LOG file] [/QUIET] [/VERBOSE]
+
+It is the only template and the only area that there are. It does the main
+folders, and everything inside C:\Windows and C:\Program Files. The database and
+the log are not written.
 = setx: Creates or modifies environment variables permanently.
 SETX var value [/M]
 SETX var /K regpath [/M]
@@ -546,6 +570,16 @@ SETX var /K regpath [/M]
 
 The variable is available in the programs opened from then on from the
 desktop, not in this window. A saved PATH is added to that of the system.
+= sfc: Looks for system files that have changed, and repairs them.
+SFC /SCANNOW | /VERIFYONLY | /SCANFILE=file | /VERIFYFILE=file
+
+  /SCANNOW     Checks all the files of the system. Those that have changed are
+               put back when the computer restarts.
+  /VERIFYONLY  The same, without saying to restart.
+  /SCANFILE    Checks one file, with its whole path.
+  /VERIFYFILE  The same, without saying to restart.
+
+In windrost, they are also put back in each restart without running it.
 = shift: Shifts the position of parameters in batch files.
 SHIFT [/n]
 = sort: Sorts input.

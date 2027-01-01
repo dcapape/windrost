@@ -4,6 +4,7 @@
 use super::firmware::{Firmware, Program, ability};
 use super::rings::{ASKS, FRAMES};
 use super::{Old, orders as old};
+use crate::card::Line;
 use crate::chip::Chip;
 use crate::orders::{Do, Order, kept, news};
 use crate::start::{Step, chip, is_mac, word};
@@ -280,7 +281,9 @@ impl<S: Slot> Chip<S> {
         // It never saves power.
         self.tell(Order::POWER, &[0; 4])?;
         if self.has_laws {
-            self.ask_laws()?;
+            /// Where it says how many channels there are.
+            const COUNT: usize = 12;
+            self.ask_laws(COUNT)?;
         }
         if !old.is_early() {
             let antennas = [self.sends, self.receives];
@@ -289,7 +292,7 @@ impl<S: Slot> Chip<S> {
         }
         self.card.start_queue(FRAMES)?;
         self.tell(Order::FRAME_QUEUE, &old::open_queue(FRAMES, false))?;
-        self.card.open_queue(FRAMES.into(), 0);
+        self.card.open_queue(Line::Rest, FRAMES.into(), 0);
         // It hands over all the beacons.
         self.tell(Order::BEACONS, &[0; 44])
     }

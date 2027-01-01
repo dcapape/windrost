@@ -7,6 +7,8 @@ use wifi_card::Clock;
 
 /// What goes before each thing that is sent.
 pub(crate) const BEFORE: usize = 48;
+/// Some chips do not have the last two words of it.
+pub(crate) const SHORT_BEFORE: usize = 40;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Way {
@@ -39,12 +41,33 @@ pub trait Link: Clock {
     fn write_half(&mut self, register: u16, value: u16) -> Result<(), Self::Error>;
     fn write(&mut self, register: u16, value: u32) -> Result<(), Self::Error>;
 
+    /// Which chip there is behind, from the start: the older ones are spoken to in another way.
+    fn know(&mut self, _model: Model) {}
+    /// Whether it goes at the speed of USB 3.
+    fn is_super(&self) -> bool {
+        false
+    }
+    /// Writes one after another the bytes of a program, from a register on.
+    fn write_page(&mut self, register: u16, page: &[u8]) -> Result<(), Self::Error> {
+        for (at, four) in (register..).step_by(4).zip(page.chunks(4)) {
+            let mut word = [0; 4];
+            word[..four.len()].copy_from_slice(four);
+            self.write(at, u32::from_le_bytes(word))?;
+        }
+        Ok(())
+    }
+
     /// How many outputs it has, which decides how its memory is shared out.
     fn outputs(&self) -> usize;
     /// What was going and coming no longer matters: it begins from nothing.
     fn restart(&mut self) -> Result<(), Self::Error>;
     /// What its way needs once the chip has power.
-    fn adjust(&mut self, model: Model, cut: u8) -> Result<(), Self::Error>;
+    fn adjust(&mut self, model: Model, cut: u8, board: u8) -> Result<(), Self::Error>;
+    /// Asks it to go faster, if its way can. If it does, it goes away and comes back as if it had just
+    /// been plugged in.
+    fn speed_up(&mut self, _model: Model) -> Result<bool, Self::Error> {
+        Ok(false)
+    }
     /// What its way needs once the chip knows how to receive.
     fn open(&mut self) -> Result<(), Self::Error>;
 

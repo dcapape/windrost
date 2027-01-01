@@ -7,9 +7,11 @@ extern crate alloc;
 
 pub mod air;
 pub mod ccmp;
+pub mod group;
 pub mod network;
 mod state;
 pub mod tkip;
+pub mod wide;
 
 pub use state::{Due, Joined, State};
 

@@ -50,8 +50,8 @@ UEFI and is developed and tested on VirtualBox.
 - **The Unix one.** `bash`, `git`, `ls`, `awk` and the rest of what programs expect from Git Bash, without
   installing it.
 - **Services, scheduled tasks and permissions.** With `sc`, `schtasks` and `icacls`, and with the
-  windows of the services (`services.msc`) and the tasks (`taskschd.msc`). There is an event log, and
-  registry keys have permissions too. Those of a file are also in its properties.
+  windows of the services (`services.msc`) and the tasks (`taskschd.msc`). There is an event log, with
+  its window (`eventvwr`), and registry keys have permissions too. Who uses a file or a key can be audited. Those of a file are also in its properties.
 - **Device Manager.** `devmgmt.msc` shows the hardware of the computer, the driver of each device and the
   problems that it has, like the one of Windows. The programs also find it, with `setupapi` and `cfgmgr32`.
 - **Shared folders.** `net use` and `net share` use the folders of other computers and share yours, with
@@ -187,8 +187,11 @@ missing.
 |---|---|---|
 | **System** | | |
 | `ntdll` | System calls, DLL loader, heap, thread synchronization, exceptions | |
-| `kernel32` | Processes, threads, files, memory, consoles, the registry | `kernelbase`, `advapi32`, `userenv`, `bcryptprimitives`, `psapi`, `pdh`, `powrprof`, `setupapi`, `cfgmgr32`, `netapi32`, `authz`, `avrt`, `cryptsp`, `imagehlp`, `normaliz`, `dbghelp`, `lz32`, `wtsapi32`, `hid`¹, `winusb`¹, `bluetoothapis`, `bthprops.cpl`, `winscard`¹, `winbio`¹, `tbs`¹, `newdev`¹, `credui`¹, `mpr`, `httpapi`¹, `fwpuclnt`¹, `ndfapi`¹, `nci`¹, `tdh`¹, `cldapi`¹, `ktmw32`¹, `rstrtmgr`¹, `dbgeng`¹, `sas`¹ |
+| `kernel32` | Processes, threads, files, memory, consoles, the registry | `kernelbase`, `advapi32`, `userenv`, `bcryptprimitives`, `psapi`, `pdh`, `powrprof`, `setupapi`, `cfgmgr32`, `netapi32`, `authz`, `avrt`, `cryptsp`, `imagehlp`, `normaliz`, `dbghelp`, `lz32`, `wtsapi32`, `hid`¹, `winusb`¹, `bluetoothapis`, `bthprops.cpl`, `winscard`¹, `winbio`¹, `tbs`¹, `newdev`¹, `credui`¹, `mpr`, `httpapi`¹, `fwpuclnt`¹, `ndfapi`¹, `nci`¹, `cldapi`¹, `ktmw32`¹, `rstrtmgr`¹, `dbgeng`¹, `sas`¹ |
 | `wevtapi` | The event log: queries, subscriptions and bookmarks | |
+| `aclui` | The page with the permissions of what each program keeps | |
+| `sfc` | Which files belong to the system, for the installers | |
+| `tdh` | What the events of a trace have inside: those of the kernel, those of TraceLogging and those of XML manifests | |
 | `taskschd`, `mstask` | The scheduled tasks, for the programs | |
 | `rpcrt4` | Unique identifiers (UUID) and the addresses of remote services; calls always fail | |
 | `version` | The version information of programs and DLLs | |
@@ -314,9 +317,8 @@ Registry tests run only inside windrost, never on the host. [CLAUDE.md](CLAUDE.m
   loudspeakers and headphones. Programs can talk on their own to HID and WinUSB devices.
   Of the Bluetooth adapters that need a firmware file, only those of MediaTek have it, and no real
   adapter has been tested yet.
-- **Wifi:** there is a driver only for the MediaTek MT7921, by USB or inside the computer, and MT7922, for
-  those of Intel from the 7260 to the AX211, and for the Realtek RTL8821C and RTL8822B, by USB or inside
-  the computer. Of the real ones, only an MT7922 has been tried: it finds
+- **Wifi:** there is a driver for many cards of MediaTek, Intel, Realtek, Qualcomm Atheros and Ralink, inside
+  the computer or by USB: [the list](docs/compatibility.md#wifi). Of the real ones, only an MT7922 has been tried: it finds
   networks, but nobody has come into one with it yet. Everything else is there, with WPA2 and WPA3, and
   is tested with a made-up card.
 - **Windows drivers:** those that are software and those of PCI devices, if they are made with WDM or KMDF.

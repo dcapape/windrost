@@ -1,6 +1,7 @@
 The code of `src` is adapted from the `mt76` driver of Linux, `drivers/net/wireless/mediatek/mt76`:
 `usb.c`, `mt76_connac_mcu.c`, `mt76_connac_mcu.h`, `mt76_connac2_mac.h`, `mt792x_regs.h`,
-`mt792x_usb.c`, `mt792x_mac.c` and those of the folder `mt7921`
+`mt792x_usb.c`, `mt792x_mac.c`, `mt792x_dma.c`, `mt76_connac3_mac.h` and those of the folders
+`mt7921` and `mt7925`
 (https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git, commit f69035c81d74), under this
 license:
 
