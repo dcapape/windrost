@@ -67,6 +67,8 @@ type Result<T = ()> = core::result::Result<T, Status>;
 
 /// Above the programs: if the card fills up, packets are lost.
 const PRIORITY: u8 = 16;
+/// What a card may take to agree with who is on the other end of its cable, in ticks.
+const NEGOTIATION: u64 = 6 * scheduler::TICKS_PER_SECOND;
 /// How long everything can go without being looked at, in ticks: what is counted in seconds does not
 /// need more.
 const REST: u64 = scheduler::TICKS_PER_SECOND / 10;
@@ -277,6 +279,9 @@ struct Stack {
     line: Option<(u8, u64)>,
     /// Whether the cable of that card led somewhere the last time that it was looked at.
     had_cable: Option<bool>,
+    /// Until when a card that has just started may say that it has no cable and have one. Zero if
+    /// it is not waited for.
+    negotiates_until: u64,
     /// The addresses that were being used the last time they were looked at, and how many times
     /// they have changed.
     last: (Config, Vec<IpAddr>),
@@ -340,6 +345,7 @@ fn look_for_card_after(after: Option<u32>) {
     if stack.add_card(nic) {
         stack.line = interrupts.and_then(listen);
         stack.had_cable = None;
+        stack.negotiates_until = ticks() + NEGOTIATION;
         look_now();
     }
 }
@@ -462,6 +468,7 @@ impl Stack {
             is_held: false,
             line: None,
             had_cable: None,
+            negotiates_until: ticks() + NEGOTIATION,
             last: (Config::NONE, Vec::new()),
             changes: 0,
         }
@@ -1446,8 +1453,7 @@ impl Stack {
         let long = self.link.discovery.information();
         // There are networks on which only IPv6 addresses are handed out.
         let has_address = config.is_ready() || long.addresses[0].length != 0;
-        // While it is off, or out of every network, there is nothing to wait for.
-        let is_idle = self.link.is_off() || !nic.is_up();
+        let is_idle = self.is_idle(&**nic);
         let is_ready = (has_address || is_idle) && !self.is_held;
         let states = [
             (network::IS_WIRELESS, nic.is_wireless()),
@@ -1480,13 +1486,19 @@ impl Stack {
 }
 
 impl Stack {
+    /// While it is off, or out of every network, there is nothing to wait for.
+    fn is_idle(&self, nic: &dyn Nic) -> bool {
+        let may_have_cable = self.negotiates_until != 0 && Owner::Kernel.has(nic);
+        self.link.is_off() || !nic.is_up() && !may_have_cable
+    }
+
     /// Whether nothing is left to find out about the network. What it keeps in memory has then
     /// stopped growing, if no program uses it.
     fn is_configured(&self) -> bool {
         let Some(nic) = &self.link.nic else {
             return true;
         };
-        let is_idle = self.link.is_off() || !nic.is_up();
+        let is_idle = self.is_idle(&**nic);
         let is_asking = self.link.wants_dhcp() && self.dhcp.is_asking()
             || self.link.discovery.is_asking()
             || self.long_dhcp.is_asking();
@@ -1584,6 +1596,13 @@ impl Stack {
     /// Notices when the cable is plugged in or out.
     fn look_at_cable(&mut self) {
         let has_cable = self.own_card().map(|nic| nic.is_up());
+        if self.negotiates_until != 0
+            && (has_cable != Some(false) || ticks() >= self.negotiates_until)
+        {
+            self.negotiates_until = 0;
+            // Whoever waits for the network no longer has to, if there is no cable.
+            notify();
+        }
         if has_cable != self.had_cable {
             self.had_cable = has_cable;
             if let Some(is_up) = has_cable {

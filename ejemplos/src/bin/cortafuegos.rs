@@ -79,6 +79,8 @@ fn rules() -> io::Result<()> {
     let rule = "firewall add rule name=Fuera dir=out action=block protocol=tcp \
                 remoteip=192.0.2.0/24 remoteport=9";
     println!("añadir: {}", netsh(rule)?);
+    // The card takes a few seconds to see its cable, and there is no way out until then.
+    wait(|| Ok(connect(NOBODY) != Some(10051)))?;
     println!("prohibido: {:?}", connect(NOBODY));
     let blocked = netsh("show blocked")?;
     let is_noted = |line: &str| line.contains("Salida") && line.contains("192.0.2.1 puerto 9");

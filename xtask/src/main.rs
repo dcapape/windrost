@@ -4999,7 +4999,7 @@ const SCENARIOS: [Scenario; 174] = [
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\devices.exe",
         disk: true,
-        network: false,
+        network: true,
         keys: &[],
         expected: &["devices: 0 wrong", PROGRAMS_DONE],
     },
