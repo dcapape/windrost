@@ -102,7 +102,9 @@ fn note(device: &Device) {
     }
 }
 
-/// Whether there had never been one. What is known of it is written down again each time.
+/// Whether there had never been one. What is known of it is written down again each time, except what
+/// belongs to whoever installs, enables or disables its driver, who may have changed it since it was
+/// looked at.
 fn is_new(device: &Device, sheet: &Sheet, class: &str) -> bool {
     let parts = device.id.split('\\');
     let Some(key) = Key::parse(KNOWN).map(|key| parts.fold(key, |key, part| key.child(part)))
@@ -113,20 +115,27 @@ fn is_new(device: &Device, sheet: &Sheet, class: &str) -> bool {
     let Ok((key, _)) = key.create(READ | WRITE) else {
         return false;
     };
-    let texts = [
-        ("DeviceDesc", sheet.text(&key::DESCRIPTION)),
-        ("FriendlyName", sheet.text(&key::NAME)),
-        ("Mfg", sheet.text(&key::MAKER)),
-        ("Service", sheet.text(&key::SERVICE)),
-        ("LocationInformation", sheet.text(&key::LOCATION)),
-        (
-            "ClassGUID",
-            device.class.map_or(String::new(), |_| class.into()),
-        ),
-    ];
     // If it cannot be written, there is nobody to tell.
-    for (name, text) in texts.iter().filter(|(_, text)| !text.is_empty()) {
-        _ = key.set(name, SZ, &text_data(text));
+    let put = |texts: &[(&str, String)]| {
+        for (name, text) in texts.iter().filter(|(_, text)| !text.is_empty()) {
+            _ = key.set(name, SZ, &text_data(text));
+        }
+    };
+    put(&[
+        ("FriendlyName", sheet.text(&key::NAME)),
+        ("LocationInformation", sheet.text(&key::LOCATION)),
+    ]);
+    let is_installed = !sheet.text(&key::DRIVER_FILE).is_empty() || key.value("Driver").is_ok();
+    if !is_installed {
+        put(&[
+            ("DeviceDesc", sheet.text(&key::DESCRIPTION)),
+            ("Mfg", sheet.text(&key::MAKER)),
+            ("Service", sheet.text(&key::SERVICE)),
+            (
+                "ClassGUID",
+                device.class.map_or(String::new(), |_| class.into()),
+            ),
+        ]);
     }
     for (name, which) in [
         ("HardwareID", key::HARDWARE),
@@ -137,13 +146,12 @@ fn is_new(device: &Device, sheet: &Sheet, class: &str) -> bool {
             _ = key.set(name, MULTI_SZ, &data);
         }
     }
-    for (name, which) in [
-        ("Capabilities", key::ABILITIES),
-        ("ConfigFlags", key::CONFIGURATION),
-    ] {
-        if let Some(Value::Number(value)) = sheet.get(&which) {
-            _ = key.set(name, DWORD, &value.to_le_bytes());
-        }
+    if let Some(Value::Number(value)) = sheet.get(&key::ABILITIES) {
+        _ = key.set("Capabilities", DWORD, &value.to_le_bytes());
+    }
+    // Only the installed ones can be disabled.
+    if key.value("ConfigFlags").is_err() {
+        _ = key.set("ConfigFlags", DWORD, &0u32.to_le_bytes());
     }
     is_new
 }
