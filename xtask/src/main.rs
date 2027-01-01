@@ -15,6 +15,7 @@ mod foreign;
 mod air;
 #[path = "../../usuario/gestor/src/icons.rs"]
 mod icons;
+mod images;
 mod iso;
 mod keyboards;
 mod languages;
@@ -33,6 +34,7 @@ mod zones;
 
 use components::Graphics;
 use comun::keeper;
+use images::Image;
 use link::START_MENU;
 use radio::Radio;
 use std::collections::HashSet;
@@ -2030,10 +2032,6 @@ fn digests(files: &[Installed]) -> Installed {
 }
 
 fn write_iso(iso: &Path, build: &Build, command_line: &str) -> Result {
-    let limine = root().join("third_party/limine");
-    if !limine.exists() {
-        return Err("missing Limine: run «cargo xtask components prepare»".into());
-    }
     // Different in each image, so that each one only writes in its own volume.
     let records = command_line
         .split(' ')
@@ -2044,20 +2042,50 @@ fn write_iso(iso: &Path, build: &Build, command_line: &str) -> Result {
         let with_records = format!("{SHOW_REPORT} records={serial:08x}");
         command_line = command_line.replacen(SHOW_REPORT, &with_records, 1);
     }
+    let mut bytes = image(build, |packs| limine_config(&command_line, packs))?.bytes;
+    if let Some(serial) = records {
+        stick::add_records(&mut bytes, serial)?;
+    }
+    fs::write(iso, bytes).map_err(|e| format!("could not write {}: {e}", iso.display()).into())
+}
+
+/// What tells Limine which packs of files to load, and windrost what to do.
+fn limine_config(command_line: &str, packs: usize) -> Result<Vec<u8>> {
     let mut config = String::from_utf8(read(&root().join("limine.conf"))?)?;
-    let mut image = iso::Iso::new();
     if !command_line.is_empty() {
         config += &format!("    cmdline: {command_line}\n");
     }
+    for index in 0..packs {
+        config += &format!("    module_path: boot():/boot/archivos/{index}\n");
+    }
+    Ok(config.into_bytes())
+}
+
+struct Bootable {
+    bytes: Vec<u8>,
+    /// How many packs of files it has.
+    packs: usize,
+    /// Where `limine.conf` is.
+    config: u64,
+}
+
+/// `config` gives `limine.conf` for that many packs of files.
+fn image(build: &Build, config: impl FnOnce(usize) -> Result<Vec<u8>>) -> Result<Bootable> {
+    let limine = root().join("third_party/limine");
+    if !limine.exists() {
+        return Err("missing Limine: run «cargo xtask components prepare»".into());
+    }
     let mut files = build.files.clone();
     files.push(digests(&files));
-    for (index, pack) in packs(&files).into_iter().enumerate() {
-        let path = format!("boot/archivos/{index}");
-        config += &format!("    module_path: boot():/{path}\n");
-        image.add(&path, pack);
+    let packs = packs(&files);
+    let count = packs.len();
+    let mut image = iso::Iso::new();
+    // The first one: what is behind does not change its place.
+    image.add("boot/limine/limine.conf", config(count)?);
+    for (index, pack) in packs.into_iter().enumerate() {
+        image.add(&format!("boot/archivos/{index}"), pack);
     }
     image.add("boot/kernel.elf", build.kernel.clone());
-    image.add("boot/limine/limine.conf", config.into_bytes());
     for file in [
         "limine-bios.sys",
         "limine-bios-cd.bin",
@@ -2065,14 +2093,16 @@ fn write_iso(iso: &Path, build: &Build, command_line: &str) -> Result {
     ] {
         image.add(&format!("boot/limine/{file}"), read(&limine.join(file))?);
     }
-    let mut bytes = image.build(
+    let config = image.first_file();
+    let bytes = image.build(
         "boot/limine/limine-bios-cd.bin",
         "boot/limine/limine-uefi-cd.bin",
     );
-    if let Some(serial) = records {
-        stick::add_records(&mut bytes, serial)?;
-    }
-    fs::write(iso, bytes).map_err(|e| format!("could not write {}: {e}", iso.display()).into())
+    Ok(Bootable {
+        bytes,
+        packs: count,
+        config,
+    })
 }
 
 fn run(firmware: Firmware, program: &[&str]) -> Result {
@@ -5855,6 +5885,149 @@ const SCENARIOS: [Scenario; 171] = [
     },
 ];
 
+/// Tests that only run programs and look at what they write: those of each group go one after another
+/// in the same machine. Each one must leave things so that the next ones do not notice. None may
+/// restart, type, look at the sound or need a machine, files or a disk of its own.
+const TOGETHER: [(&str, &[&str]); 3] = [
+    (
+        "together-programs",
+        &[
+            "avx",
+            CPP_LIBRARY,
+            TYPES,
+            CONFINED,
+            "reg",
+            "packages",
+            "extras",
+            "tab-key",
+            "modern",
+            "folder-dates",
+        ],
+    ),
+    (
+        "together-system",
+        &[
+            JOBS,
+            "operations",
+            "signed-messages",
+            "services",
+            "drivers",
+            "event-log",
+            "event-schemas",
+            "tasks",
+            "old-tasks",
+            "permissions",
+            "object-permissions",
+            "audit",
+        ],
+    ),
+    (
+        "together-drawing",
+        &[
+            MODEL,
+            "languages",
+            "huge-window",
+            GDIPLUS,
+            DIRECTWRITE,
+            LETTERS,
+        ],
+    ),
+];
+
+/// Runs several tests in one machine, and says what has come of each. The ones that it could not get to
+/// have nothing.
+fn test_together(
+    name: &str,
+    scenarios: &[&Scenario],
+    build: &Build,
+    folder: &Path,
+) -> Vec<Option<Result>> {
+    let programs = scenarios.iter().map(|one| one.command_line);
+    let lines: Vec<&str> = programs
+        .map(|line| line.strip_prefix("run=").unwrap_or(line))
+        .collect();
+    let whole = Scenario {
+        name,
+        firmware: Firmware::Bios,
+        command_line: &format!("run={}", lines.join(";")),
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[PROGRAMS_DONE],
+    };
+    let result = run_temporary(
+        &whole,
+        build,
+        folder,
+        TEST_MEMORY_MEGABYTES,
+        None,
+        None,
+        |vm| wait_output(vm, &whole, None),
+    );
+    if let Err(error) = result {
+        println!("[{name}] {error}");
+    }
+    let log = fs::read(folder.join(format!("{name}.log"))).unwrap_or_default();
+    let parts = split_output(&String::from_utf8_lossy(&log), &lines);
+    let mut parts = parts.into_iter();
+    let check = |scenario: &&Scenario| {
+        let part = parts.next()??;
+        Some(check_part(scenario, &part, folder))
+    };
+    scenarios.iter().map(check).collect()
+}
+
+/// What each of them wrote, if it got to the end. `lines` are the programs of each one.
+fn split_output(log: &str, lines: &[&str]) -> Vec<Option<String>> {
+    let log = log.replace('\r', "");
+    let mut rest = log.as_str();
+    let mut parts = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        let start = |line: &str| format!("> {}\n", line.split(';').next().unwrap_or(line));
+        let end = match lines.get(index + 1) {
+            Some(next) => start(next),
+            None => PROGRAMS_DONE.into(),
+        };
+        let part = rest
+            .find(&start(line))
+            .and_then(|from| Some((from, from + rest[from..].find(&end)?)));
+        parts.push(part.map(|(from, to)| {
+            let part = format!("{}{PROGRAMS_DONE}\n", &rest[from..to]);
+            rest = &rest[to..];
+            part
+        }));
+    }
+    parts
+}
+
+fn check_part(scenario: &Scenario, part: &str, folder: &Path) -> Result {
+    fs::write(folder.join(format!("{}.log", scenario.name)), part)?;
+    if let Some(missing) = scenario.expected.iter().find(|text| !part.contains(**text)) {
+        return Err(format!("«{missing}» does not appear. Serial port:\n{part}").into());
+    }
+    check_saved(scenario, folder)
+}
+
+/// What is asked of a machine: a test, or several with the name of their group.
+type Round<'a> = (Option<&'static str>, Vec<&'a Scenario<'static>>);
+
+/// The chosen tests, each group first.
+fn rounds<'a>(selected: &[&'a Scenario<'static>]) -> Vec<Round<'a>> {
+    let mut alone = selected.to_vec();
+    let mut rounds = Vec::new();
+    for (name, members) in TOGETHER {
+        let chosen = |scenario: &&Scenario| members.contains(&scenario.name);
+        // One by itself has nothing to gain.
+        if alone.iter().filter(|one| chosen(one)).count() > 1 {
+            let (group, others) = alone.into_iter().partition(chosen);
+            rounds.push((Some(name), group));
+            alone = others;
+        }
+    }
+    rounds.extend(alone.into_iter().map(|one| (None, vec![one])));
+    rounds
+}
+
 fn test(names: &[&str]) -> Result {
     // To test everything, as they go in the ISO.
     PROFILE.get_or_init(|| if names.is_empty() { "usuario" } else { "quick" });
@@ -5873,21 +6046,45 @@ fn test(names: &[&str]) -> Result {
     let build = build_all()?;
     let folder = root().join("target/test-vm");
     fs::create_dir_all(&folder)?;
+    let rounds = rounds(&selected);
     let next = AtomicUsize::new(0);
     let failures = AtomicUsize::new(0);
     thread::scope(|s| {
         for _ in 0..PARALLEL_VMS {
             s.spawn(|| {
-                while let Some(scenario) = selected.get(next.fetch_add(1, Ordering::Relaxed)) {
+                let alone = |scenario: &Scenario, note: &str| {
                     let start = Instant::now();
                     match test_scenario(scenario, &build, &folder) {
                         Ok(()) => {
                             let time = start.elapsed().as_secs_f32();
-                            println!("[ok] {} ({time:.0} s)", scenario.name);
+                            println!("[ok] {} ({time:.0} s{note})", scenario.name);
                         }
                         Err(e) => {
                             failures.fetch_add(1, Ordering::Relaxed);
                             println!("[FAIL] {}: {e}", scenario.name);
+                        }
+                    }
+                };
+                while let Some((group, scenarios)) =
+                    rounds.get(next.fetch_add(1, Ordering::Relaxed))
+                {
+                    let Some(name) = group else {
+                        scenarios.iter().for_each(|scenario| alone(scenario, ""));
+                        continue;
+                    };
+                    let start = Instant::now();
+                    let results = test_together(name, scenarios, &build, &folder);
+                    let time = start.elapsed().as_secs_f32();
+                    println!("[{name}] {} tests in {time:.0} s", scenarios.len());
+                    for (scenario, result) in scenarios.iter().zip(results) {
+                        match result {
+                            Some(Ok(())) => println!("[ok] {} ({name})", scenario.name),
+                            // Whether it is its fault or that of one before it is seen on its own.
+                            Some(Err(e)) => {
+                                println!("[again] {}, which fails in {name}: {e}", scenario.name);
+                                alone(scenario, &format!(", but it fails in {name}"));
+                            }
+                            None => alone(scenario, &format!(", {name} did not get to it")),
                         }
                     }
                 }
@@ -6178,6 +6375,51 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     if let (Some(radio), BLUETOOTH) = (radio, scenario.name) {
         sound::check_pitch(&radio.heard(), 1000.0)?;
     }
+    check_saved(scenario, folder)?;
+    if let Some((name, tones, limits)) = HEARD.iter().find(|heard| heard.0 == scenario.name) {
+        sound::check(&sound_folder(folder, name), tones, limits)?;
+    }
+    if scenario.name == DIRECT3D {
+        compare_saved(folder, DIRECT3D, "direct3d.exe surface", SURFACE_OUTPUT)?;
+    }
+    if scenario.name == COMPLETED {
+        let programs = windows_programs(&folder.join(scenario.name))?;
+        compare_with_windows(
+            scenario,
+            folder,
+            &programs,
+            &[COMPLETED_LINE],
+            server.as_ref(),
+        )?;
+    }
+    if scenario.name == DIRECT3D12 {
+        for line in [
+            "direct3d12.exe",
+            "direct3d12.exe model51",
+            "direct3d12.exe model6",
+        ] {
+            compare_saved(folder, DIRECT3D12, line, DIRECT3D12_OUTPUT)?;
+        }
+    } else if draws && scenario.name != VIDEO_TEXTURES {
+        // Windows has its own, but prefers ones next to the program. Each test
+        // uses its own folder: a DLL another test is using cannot be replaced.
+        let programs = windows_programs(&folder.join(scenario.name))?;
+        for library in graphics_sources(scenario.name)?
+            .iter()
+            .flat_map(|source| &source.libraries)
+        {
+            fs::copy(library, programs.join(&*file_name(library)))?;
+        }
+        let (built, name) = VULKAN_LIBRARY;
+        fs::copy(programs_dir().join(built), programs.join(name))?;
+        let line = format!("{}.exe compare", scenario.name);
+        compare_with_windows(scenario, folder, &programs, &[&line], None)?;
+    }
+    Ok(())
+}
+
+/// Compares what some tests wrote with what Windows answered.
+fn check_saved(scenario: &Scenario, folder: &Path) -> Result {
     if scenario.name == REGISTRY {
         compare_saved(folder, REGISTRY, "registro.exe", REGISTRY_OUTPUT)?;
     }
@@ -6252,45 +6494,6 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     }
     if scenario.name == SIGN_IN_TEST {
         compare_saved(folder, SIGN_IN_TEST, "sign_in.exe", SIGN_IN_OUTPUT)?;
-    }
-    if let Some((name, tones, limits)) = HEARD.iter().find(|heard| heard.0 == scenario.name) {
-        sound::check(&sound_folder(folder, name), tones, limits)?;
-    }
-    if scenario.name == DIRECT3D {
-        compare_saved(folder, DIRECT3D, "direct3d.exe surface", SURFACE_OUTPUT)?;
-    }
-    if scenario.name == COMPLETED {
-        let programs = windows_programs(&folder.join(scenario.name))?;
-        compare_with_windows(
-            scenario,
-            folder,
-            &programs,
-            &[COMPLETED_LINE],
-            server.as_ref(),
-        )?;
-    }
-    if scenario.name == DIRECT3D12 {
-        for line in [
-            "direct3d12.exe",
-            "direct3d12.exe model51",
-            "direct3d12.exe model6",
-        ] {
-            compare_saved(folder, DIRECT3D12, line, DIRECT3D12_OUTPUT)?;
-        }
-    } else if draws && scenario.name != VIDEO_TEXTURES {
-        // Windows has its own, but prefers ones next to the program. Each test
-        // uses its own folder: a DLL another test is using cannot be replaced.
-        let programs = windows_programs(&folder.join(scenario.name))?;
-        for library in graphics_sources(scenario.name)?
-            .iter()
-            .flat_map(|source| &source.libraries)
-        {
-            fs::copy(library, programs.join(&*file_name(library)))?;
-        }
-        let (built, name) = VULKAN_LIBRARY;
-        fs::copy(programs_dir().join(built), programs.join(name))?;
-        let line = format!("{}.exe compare", scenario.name);
-        compare_with_windows(scenario, folder, &programs, &[&line], None)?;
     }
     Ok(())
 }
@@ -6551,7 +6754,7 @@ fn run_temporary(
     watch: impl FnOnce(&Vm) -> Result,
 ) -> Result {
     let file = |extension: &str| folder.join(format!("{}.{extension}", scenario.name));
-    let (iso, serial_log, png) = (file("iso"), file("log"), file("png"));
+    let (serial_log, png) = (file("log"), file("png"));
     let temporary = file("vhd");
     let disk = kept_disk.unwrap_or(&temporary);
     let name = format!("{}-test-{}", vm_name(), scenario.name);
@@ -6580,7 +6783,17 @@ fn run_temporary(
         }
     }
 
-    write_iso(&iso, build, scenario.command_line)?;
+    // It is not let go until the machine is deleted.
+    let mut shared;
+    let iso = if [REPORT, REPORT_UNPLUGGED].contains(&scenario.name) {
+        // They write in theirs, and look at it afterwards.
+        write_iso(&file("iso"), build, scenario.command_line)?;
+        file("iso")
+    } else {
+        shared = Image::take(folder)?;
+        shared.prepare(build, scenario.command_line)?;
+        shared.path.clone()
+    };
     vm.create()?;
     let result = (|| {
         if kept_disk.is_some() {
@@ -6873,7 +7086,10 @@ fn no_differences(differences: &str) -> Result {
 
 fn wait_output(vm: &Vm, scenario: &Scenario, radio: Option<&Radio>) -> Result {
     let expected = scenario.expected;
-    let timeout = if scenario.name == COMPARE {
+    let timeout = if TOGETHER.iter().any(|(name, _)| *name == scenario.name) {
+        // As long as all of them need in a row.
+        6 * BOOT_TIMEOUT
+    } else if scenario.name == COMPARE {
         // Many programs in a row, and at the same time as other machines.
         2 * NETWORK_TIMEOUT
     } else if scenario.network {
@@ -6956,5 +7172,40 @@ fn wait_output(vm: &Vm, scenario: &Scenario, radio: Option<&Radio>) -> Result {
             );
         }
         thread::sleep(Duration::from_millis(200));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tests_together_only_run_programs() {
+        for name in TOGETHER.iter().flat_map(|(_, members)| *members) {
+            let scenario = SCENARIOS.iter().find(|one| one.name == *name);
+            let scenario = scenario.unwrap_or_else(|| panic!("{name} does not exist"));
+            assert!(scenario.command_line.starts_with("run="), "{name}");
+            assert!(matches!(scenario.firmware, Firmware::Bios), "{name}");
+            assert!(scenario.disk && !scenario.network, "{name}");
+            assert!(scenario.keys.is_empty(), "{name}");
+            assert_eq!(scenario.expected.last(), Some(&PROGRAMS_DONE), "{name}");
+            assert!(PARTS.iter().all(|(part, _)| part != name), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_output_is_split_by_test() {
+        let lines = ["a.exe;b.exe", "c.exe x", "d.exe"];
+        let log = "boot\r\n> a.exe\r\n1\r\n> b.exe\r\n2\r\n> c.exe x\r\n3\r\n> d.exe\r\n4\r\n";
+        let first = Some(format!("> a.exe\n1\n> b.exe\n2\n{PROGRAMS_DONE}\n"));
+        let second = Some(format!("> c.exe x\n3\n{PROGRAMS_DONE}\n"));
+        // The last one did not finish.
+        let parts = split_output(log, &lines);
+        assert_eq!(parts, [first.clone(), second.clone(), None]);
+        let third = Some(format!("> d.exe\n4\n{PROGRAMS_DONE}\n"));
+        let parts = split_output(&format!("{log}{PROGRAMS_DONE}"), &lines);
+        assert_eq!(parts, [first, second, third]);
+        // Nor did it start.
+        assert_eq!(split_output("boot\n", &lines), [None, None, None]);
     }
 }

@@ -87,6 +87,12 @@ impl Iso {
         id
     }
 
+    /// Where the first file that was added will be, in bytes: after the directories.
+    pub fn first_file(&self) -> u64 {
+        let directories = self.nodes.iter().filter(|node| node.data.is_none());
+        (FIRST_FREE_LBA as u64 + directories.count() as u64) * SECTOR as u64
+    }
+
     /// Generates the image. `bios` and `uefi` are paths of files already added.
     pub fn build(mut self, bios: &str, uefi: &str) -> Vec<u8> {
         // The standard requires the directories sorted, level by level.
