@@ -62,6 +62,9 @@ class Device:
         self.vendor_data = b""
         self.reads = collections.defaultdict(collections.deque)
         self.data = collections.defaultdict(collections.deque)
+        # The endpoints that are being listened to, and what the others have to say.
+        self.heard = set()
+        self.held = collections.defaultdict(list)
         self.next = 0
         self.is_wide = False
         self.lock = threading.Lock()
@@ -129,6 +132,10 @@ class Device:
             self.send(11, number, bytes([SUCCESS, body[0], 0]))
         elif kind in (15, 16):
             self.send(17, number, bytes([SUCCESS, body[0]]))
+            (self.heard.add if kind == 15 else self.heard.discard)(body[0])
+            if kind == 15:
+                for data in self.held.pop(body[0], []):
+                    self.report(body[0], data)
         elif kind == 21:
             for address, reads in self.reads.items():
                 for one in [one for one in reads if one[0] == number]:
@@ -172,6 +179,11 @@ class Device:
                 self.answer_bulk(number, endpoint, SUCCESS, one[:size])
 
     def report(self, endpoint, data):
+        # QEMU throws away what it gets before it listens; a real device keeps it until it is asked.
+        if endpoint not in self.heard:
+            print(f"{self.name}: a report waits until it is listened to", flush=True)
+            self.held[endpoint].append(data)
+            return
         self.next += 1
         self.send(103, self.next, struct.pack("<BBH", endpoint, SUCCESS, len(data)) + data)
 

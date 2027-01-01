@@ -600,7 +600,19 @@ impl Offered {
         if is_open {
             self.receive(controller)?;
         }
-        while let Some(mut job) = next_of(&mut shared.state.lock().orders) {
+        loop {
+            let (next, is_stale) = {
+                let mut state = shared.state.lock();
+                (next_of(&mut state.orders), state.is_stale)
+            };
+            let Some(mut job) = next else {
+                break;
+            };
+            // If it has just been opened, what it answers to this must not be taken for something old,
+            // and someone has to be listening.
+            if is_stale {
+                self.receive(controller)?;
+            }
             let result = self.obey(controller, &mut job.pending);
             job.pending.finish(result.map_err(status_of));
             // It may have been unplugged meanwhile.
