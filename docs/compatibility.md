@@ -830,8 +830,8 @@ with the real ones, on Linux and with Wine, and tested in windrost.
     installed.
   - In the Device Manager, *Search automatically for drivers* also looks on the Internet: in a catalogue of drivers
     of windrost, not in Windows Update. Nothing is downloaded on its own when a device is plugged in.
-    - **That catalogue is not published yet.** Until it is, the window says that the server answers with error 404 and
-      only looks in the computer. `Catalog`, in `HKLM\SOFTWARE\windrost\Drivers`, can have the address of another one.
+    - It is in [windrost-drivers](https://github.com/dcapape/windrost-drivers), and **has no drivers yet**. `Catalog`, in
+      `HKLM\SOFTWARE\windrost\Drivers`, can have the address of another one.
     - The list of drivers is downloaded whole and looked at here, so the server is not told what the computer has.
     - It only downloads with HTTPS, and a package whose SHA-256 is not that of the list is not opened. Its signature is
       then checked like that of any other.
