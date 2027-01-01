@@ -4,17 +4,22 @@ use crate::air::EVERYONE;
 use crate::chip::Chip;
 use crate::link::{Link, register::PROGRAM};
 use crate::message::Order;
+use crate::newer::Family;
 use crate::records;
 use crate::{Failure, MODELS, Model, Result};
+use alloc::vec::Vec;
 use wifi::station::Network;
 use wifi::{Band, Channel};
 use wifi_card::air::channels;
 use wifi_card::network::Body;
+use wifi_card::wide::Place;
 
 mod register {
     pub const HEADERS: u32 = 0x820C_D000;
     pub const LONGEST: u32 = 0x820C_D004;
     pub const TABLE: u32 = 0x820D_4230;
+    pub const NEWER_TABLE: u32 = 0x820D_4380;
+    pub const LAST_TABLE: u32 = 0x820D_4410;
     pub const MEMORY: u32 = 0x820C_8000;
 
     pub const TIMES: u32 = 0x820E_4000;
@@ -23,9 +28,9 @@ mod register {
 }
 
 /// How many entries the table of those that it speaks to has.
-const TABLE: u32 = 20;
+pub const TABLE: u32 = 20;
 /// What goes where the letters of the country would.
-const ANYWHERE: &[u8; 4] = b"00\0\0";
+pub const ANYWHERE: &[u8; 4] = b"00\0\0";
 
 /// What is being done with it, to know where it has failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +48,42 @@ pub enum Step {
     Ready,
 }
 
+/// Its program takes some orders as text.
+pub const STAYS_AWAKE: &[u8] = b"KeepFullPwr 1";
+
+/// One of them, and how long it is said to be, which only some look at.
+pub fn setting(text: &[u8], size: u16) -> Body {
+    const LONGEST: usize = 320;
+    let body = Body::default().zeros(2 + 1 + 1).half(size).zeros(2);
+    body.bytes(text).zeros(LONGEST - text.len())
+}
+
+/// Where it can be: how many channels there are in each band, and what is said of each one. In those
+/// where it may not speak first, it only listens until someone speaks.
+pub fn all_channels(has_five: bool) -> ([u8; 2], Vec<u8>) {
+    const ONLY_LISTENS: u32 = 1 << 1;
+    const HAS_RADARS: u32 = 1 << 3;
+    let all = channels(has_five);
+    let two = all.clone().filter(|one| one.band == Band::Two).count();
+    let five = all.clone().count() - two;
+    let mut body = Body::default();
+    for channel in all {
+        let has_radars = channel.band == Band::Five && (52..=144).contains(&channel.number);
+        let mut flags = if channel.is_free() { 0 } else { ONLY_LISTENS };
+        flags |= if has_radars { HAS_RADARS } else { 0 };
+        body = body.half(channel.number.into()).zeros(2).word(flags);
+    }
+    ([two as u8, five as u8], body.0)
+}
+
+/// 20 dBm, in halves: the most that is allowed almost everywhere, because nobody has said in which
+/// country it is.
+pub const MOST_POWER: u8 = 40;
+pub const WITHOUT_LIMIT: u8 = 127;
+
+/// The channels whose power is limited.
+pub const TWO: [u8; 14] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
+
 impl<L: Link> Chip<L> {
     /// The last thing that was begun with it.
     pub fn step(&self) -> Step {
@@ -54,17 +95,32 @@ impl<L: Link> Chip<L> {
         self.step = Step::Identify;
         let number = self.link.model()?;
         let found = MODELS.iter().find(|one| one.number == number);
-        found.ok_or(Failure::Model(number))
+        let found = found.ok_or(Failure::Model(number))?;
+        self.is_newer = found.is_newer;
+        self.family = Family::of(number);
+        Ok(found)
     }
 
     /// Leaves it as when the computer is turned on, and with its program working.
     pub fn start(&mut self, patch: &[u8], code: &[u8]) -> Result<(), L::Error> {
+        self.start_with(patch, code, &[])
+    }
+
+    /// The same, for those that need more files: those of [`Model::more`].
+    pub fn start_with(
+        &mut self,
+        patch: &[u8],
+        code: &[u8],
+        more: &[&[u8]],
+    ) -> Result<(), L::Error> {
         const TRIES: u32 = 3;
-        self.identify()?;
+        if self.identify()?.more.len() != more.len() {
+            return Err(Failure::File);
+        }
         let mut tries = 1;
         loop {
             self.forget();
-            match self.start_once(patch, code, tries > 1) {
+            match self.start_once(patch, code, more, tries > 1) {
                 Err(Failure::File) => return Err(Failure::File),
                 Err(_) if tries < TRIES => tries += 1,
                 result => return result,
@@ -72,16 +128,31 @@ impl<L: Link> Chip<L> {
         }
     }
 
-    fn start_once(&mut self, patch: &[u8], code: &[u8], is_again: bool) -> Result<(), L::Error> {
+    fn start_once(
+        &mut self,
+        patch: &[u8],
+        code: &[u8],
+        more: &[&[u8]],
+        is_again: bool,
+    ) -> Result<(), L::Error> {
         const IS_READY: u32 = 0b11;
         self.step = Step::Open;
         self.link.open(is_again)?;
         self.step = Step::Patch;
+        if let [shared, _] = more {
+            self.load_shared(shared)?;
+        }
         self.load_patch(patch)?;
         self.step = Step::Code;
+        if let [_, radio] = more {
+            self.load_radio(radio)?;
+        }
         self.load_code(code)?;
         self.step = Step::Boot;
         self.link.until(PROGRAM, IS_READY, IS_READY, 1500)?;
+        if self.is_newer {
+            return self.start_newer();
+        }
         self.step = Step::FindOut;
         self.find_out()?;
         self.step = Step::Prepare;
@@ -158,7 +229,10 @@ impl<L: Link> Chip<L> {
             number: 1,
         };
         let antennas = (1 << self.antennas) - 1;
-        self.ask(Order::RECEPTION, &self.place(first, antennas, 0))?;
+        self.ask(
+            Order::RECEPTION,
+            &self.place(Place::narrow(first), antennas, 0),
+        )?;
         self.limit_power()?;
         self.clear_counts(EVERYONE.into())?;
         self.ask(Order::CARD, &records::card(self.mac))?;
@@ -170,7 +244,7 @@ impl<L: Link> Chip<L> {
         Ok(())
     }
 
-    fn prepare_radio(&mut self, radio: u32) -> Result<(), L::Error> {
+    pub fn prepare_radio(&mut self, radio: u32) -> Result<(), L::Error> {
         const EACH: u32 = 0x1_0000;
         const COUNTS: u32 = 1 << 30;
         let mut change = |register, cleared, set| {
@@ -188,50 +262,34 @@ impl<L: Link> Chip<L> {
     }
 
     pub fn clear_counts(&mut self, entry: u32) -> Result<(), L::Error> {
-        const CLEARS: u32 = 1 << 12;
         const IS_BUSY: u32 = 1 << 31;
-        self.link.change(register::TABLE, 0x3FF, entry | CLEARS)?;
-        self.link.until(register::TABLE, IS_BUSY, 0, 5)
+        let (table, all, clears) = match self.is_newer {
+            true if self.family == Family::Last => (register::LAST_TABLE, 0xFFF, 1 << 14),
+            true => (register::NEWER_TABLE, 0xFFF, 1 << 14),
+            false => (register::TABLE, 0x3FF, 1 << 12),
+        };
+        self.link.change(table, all, entry | clears)?;
+        self.link.until(table, IS_BUSY, 0, 5)
     }
 
     fn stay_awake(&mut self) -> Result<(), L::Error> {
-        const ORDER: &[u8] = b"KeepFullPwr 1";
-        let body = Body::default().zeros(2 + 1 + 1 + 2 + 2);
-        let body = body.bytes(ORDER).zeros(320 - ORDER.len());
-        self.tell(Order::SETTING, &body.0)?;
+        self.tell(Order::SETTING, &setting(STAYS_AWAKE, 0).0)?;
         Ok(())
     }
 
-    /// Where it can be. In the channels where it may not speak first, it only listens until someone
-    /// speaks.
     fn tell_channels(&mut self) -> Result<(), L::Error> {
-        const ONLY_LISTENS: u32 = 1 << 1;
-        const HAS_RADARS: u32 = 1 << 3;
-        let all = channels(self.has_five);
-        let two = all.clone().filter(|one| one.band == Band::Two).count();
-        let five = all.clone().count() - two;
-        let mut body = Body::new(ANYWHERE).bytes(&[0, 3, 3, 0]);
-        body = body.bytes(&[two as u8, five as u8, 0, 0]);
-        for channel in all {
-            let has_radars = channel.band == Band::Five && (52..=144).contains(&channel.number);
-            let mut flags = if channel.is_free() { 0 } else { ONLY_LISTENS };
-            flags |= if has_radars { HAS_RADARS } else { 0 };
-            body = body.half(channel.number.into()).zeros(2).word(flags);
-        }
+        let ([two, five], all) = all_channels(self.has_five);
+        let body = Body::new(ANYWHERE).bytes(&[0, 3, 3, 0]);
+        let body = body.bytes(&[two, five, 0, 0]).bytes(&all);
         self.tell(Order::CHANNELS, &body.0)?;
         Ok(())
     }
 
-    /// The most that is allowed almost everywhere: nobody has said in which country it is.
     fn limit_power(&mut self) -> Result<(), L::Error> {
-        /// 20 dBm, in halves.
-        const MOST: u8 = 40;
-        const WITHOUT_LIMIT: u8 = 127;
         const SPEEDS: usize = 161;
         /// Those of 802.11b, which come first.
         const OLD: usize = 4;
         const TOGETHER: usize = 8;
-        const TWO: [u8; 14] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
         // Also those that are between two, for those that use more width.
         const FIVE: [u8; 48] = [
             36, 38, 40, 42, 44, 46, 48, 50, 52, 54, 56, 58, 60, 62, 64, 100, 102, 104, 106, 108,
@@ -248,9 +306,9 @@ impl<L: Link> Chip<L> {
                 body = body.bytes(&[some.len() as u8, band, is_last.into(), 0]);
                 body = body.bytes(ANYWHERE).zeros(32);
                 for &channel in some {
-                    let old = if band == 1 { MOST } else { WITHOUT_LIMIT };
+                    let old = if band == 1 { MOST_POWER } else { WITHOUT_LIMIT };
                     body = body.bytes(&[channel]).bytes(&[old; OLD]);
-                    body = body.bytes(&[MOST; SPEEDS - OLD]);
+                    body = body.bytes(&[MOST_POWER; SPEEDS - OLD]);
                 }
                 self.tell(Order::POWER, &body.0)?;
                 // It has little memory for so much: this waits until it has read it.
@@ -261,15 +319,17 @@ impl<L: Link> Chip<L> {
         Ok(())
     }
 
-    /// What it is told to go to a channel, always with 20 MHz.
-    fn place(&self, channel: Channel, receives: u8, why: u8) -> alloc::vec::Vec<u8> {
-        let Channel { band, number } = channel;
-        let start = Body::new(&[number, number, 0, self.antennas, receives, why, 0, 0]);
+    /// What it is told to go to a place.
+    fn place(&self, place: Place, receives: u8, why: u8) -> Vec<u8> {
+        let Channel { band, number } = place.channel;
+        let (center, width) = (place.center(), place.width as u8);
+        let start = Body::new(&[number, center, width, self.antennas]);
+        let start = start.bytes(&[receives, why, 0, 0]);
         let start = start.half(0).bytes(&[band as u8, 0]).word(0);
         start.zeros(3 + 57).0
     }
 
-    pub fn go_to(&mut self, network: &Network) -> Result<(), L::Error> {
+    pub fn go_to(&mut self, network: &Network, place: Place) -> Result<(), L::Error> {
         const USUAL: u8 = 0;
         const MAY_NOT_START: u8 = 5;
         const SHORT_SLOT: u16 = 1 << 10;
@@ -279,7 +339,7 @@ impl<L: Link> Chip<L> {
         } else {
             MAY_NOT_START
         };
-        let place = self.place(channel, self.antennas, why);
+        let place = self.place(place, self.antennas, why);
         self.ask(Order::SWITCH_CHANNEL, &place)?;
         let is_two = channel.band == Band::Two;
         self.set_times(is_two, !is_two || network.abilities & SHORT_SLOT != 0)

@@ -18,7 +18,8 @@ pub struct Port {
 impl Port {
     /// If there is something else on the port, or nothing, it gives it back.
     pub fn find(mut port: Second) -> Result<Self, Second> {
-        const TRIES: u32 = 10;
+        /// It says it every 40 ms, and one that was cut by a restart spoils the next one too.
+        const TRIES: u32 = 30;
         let mut joiner = Joiner::default();
         for _ in 0..TRIES {
             port.read(|byte| joiner.push(&[byte]));

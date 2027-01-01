@@ -1706,10 +1706,19 @@ dependencies = [
  "i2c",
  "usb",
  "wifi",
+ "wifi-atheros",
+ "wifi-broadcom",
  "wifi-card",
  "wifi-intel",
+ "wifi-marvell",
  "wifi-mediatek",
+ "wifi-mediatek-7601",
+ "wifi-mediatek-old",
+ "wifi-qualcomm",
+ "wifi-qualcomm-ax",
+ "wifi-ralink",
  "wifi-realtek",
+ "wifi-realtek-ax",
 ]
 
 [[package]]
@@ -4122,6 +4131,24 @@ name = "wifi"
 version = "0.1.0"
 
 [[package]]
+name = "wifi-atheros"
+version = "0.1.0"
+dependencies = [
+ "wifi",
+ "wifi-card",
+ "wifi-keys",
+]
+
+[[package]]
+name = "wifi-broadcom"
+version = "0.1.0"
+dependencies = [
+ "wifi",
+ "wifi-card",
+ "wifi-keys",
+]
+
+[[package]]
 name = "wifi-card"
 version = "0.1.0"
 dependencies = [
@@ -4152,6 +4179,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "wifi-marvell"
+version = "0.1.0"
+dependencies = [
+ "wifi",
+ "wifi-card",
+ "wifi-keys",
+]
+
+[[package]]
 name = "wifi-mediatek"
 version = "0.1.0"
 dependencies = [
@@ -4161,7 +4197,61 @@ dependencies = [
 ]
 
 [[package]]
+name = "wifi-mediatek-7601"
+version = "0.1.0"
+dependencies = [
+ "wifi",
+ "wifi-card",
+ "wifi-keys",
+]
+
+[[package]]
+name = "wifi-mediatek-old"
+version = "0.1.0"
+dependencies = [
+ "wifi",
+ "wifi-card",
+ "wifi-keys",
+]
+
+[[package]]
+name = "wifi-qualcomm"
+version = "0.1.0"
+dependencies = [
+ "wifi",
+ "wifi-card",
+ "wifi-keys",
+]
+
+[[package]]
+name = "wifi-qualcomm-ax"
+version = "0.1.0"
+dependencies = [
+ "wifi",
+ "wifi-card",
+ "wifi-keys",
+]
+
+[[package]]
+name = "wifi-ralink"
+version = "0.1.0"
+dependencies = [
+ "wifi",
+ "wifi-card",
+ "wifi-keys",
+]
+
+[[package]]
 name = "wifi-realtek"
+version = "0.1.0"
+dependencies = [
+ "wifi",
+ "wifi-card",
+ "wifi-keys",
+]
+
+[[package]]
+name = "wifi-realtek-ax"
 version = "0.1.0"
 dependencies = [
  "wifi",

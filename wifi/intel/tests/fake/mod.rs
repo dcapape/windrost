@@ -60,29 +60,96 @@ pub fn half(data: &[u8], at: usize) -> u16 {
     u16::from_le_bytes(data[at..at + 2].try_into().unwrap())
 }
 
-/// The tests that both families have in common are gone through twice, and this says which one it is.
-pub fn is_new() -> bool {
-    env!("CARGO_CRATE_NAME") == "new_family"
+/// How it is told things: each one is like the previous one, with something else that is different.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
+pub enum Family {
+    /// The AX200 and the AX201.
+    #[default]
+    First,
+    /// The AX210 and the AX211.
+    New,
+    /// The last ones of the AX211, which are told of a network in several orders.
+    Apart,
+    /// The BE ones, which also wake up in another way.
+    Newest,
 }
 
-/// The product of the one that is whole in its slot.
-pub fn whole() -> u16 {
-    if is_new() { 0x2725 } else { 0x2723 }
+/// The tests that all the families have in common are gone through several times, and this says which one
+/// it is.
+pub fn family() -> Family {
+    match env!("CARGO_CRATE_NAME") {
+        "new_family" => Family::New,
+        "apart_family" => Family::Apart,
+        "newest_family" => Family::Newest,
+        _ => Family::First,
+    }
 }
+
+/// It uses the frames and the loader of the AX210.
+pub fn is_new() -> bool {
+    family() >= Family::New
+}
+
+/// It is told of a network in several orders.
+pub fn is_apart() -> bool {
+    family() >= Family::Apart
+}
+
+/// It has the orders for the queues and for the keys that only that family has.
+pub fn has_others() -> bool {
+    family() == Family::New
+}
+
+/// The product of the one that is whole in its slot, or of the only one that there is.
+pub fn whole() -> u16 {
+    match family() {
+        Family::First => 0x2723,
+        Family::New => 0x2725,
+        Family::Apart => 0x7E40,
+        Family::Newest => 0x272B,
+    }
+}
+
+/// Those of the ones that are told of a network in several orders. The orders of the access point do not
+/// say theirs.
+const APART_VERSIONS: [(u8, u8, u8, u8); 12] = [
+    (0x0, 0xC1, 99, 5),
+    (0x1, 0x08, 5, 0),
+    (0x1, 0x0D, 17, 0),
+    (0x1, 0x1C, 10, 7),
+    (0x1, 0x77, 7, 0),
+    (0x1, 0xC8, 1, 6),
+    (0x3, 0x05, 2, 0),
+    (0x3, 0x08, 2, 0),
+    (0x3, 0x09, 2, 0),
+    (0x3, 0xFB, 99, 3),
+    (0xC, 0xFE, 99, 1),
+    (0x5, 0x18, 1, 0),
+];
+/// Those that they no longer have.
+const GONE: [(u8, u8); 6] = [
+    (0x1, 0x17),
+    (0x1, 0x18),
+    (0x1, 0x19),
+    (0x1, 0x1D),
+    (0x1, 0x28),
+    (0x1, 0x2B),
+];
 
 /// Those of the new family that are written in another way, or that are not in the other one.
-const NEW_VERSIONS: [(u8, u8, u8, u8); 7] = [
+const NEW_VERSIONS: [(u8, u8, u8, u8); 8] = [
     (0x0, 0xC1, 99, 5),
     (0x1, 0x08, 3, 0),
     (0x1, 0x17, 3, 0),
     (0x1, 0x1C, 10, 7),
     (0x1, 0x1D, 2, 2),
     (0x1, 0xC8, 1, 6),
+    (0x5, 0x16, 1, 1),
     (0xC, 0xFE, 99, 1),
 ];
 
 /// The versions that the real files have.
-const VERSIONS: [(u8, u8, u8, u8); 32] = [
+const VERSIONS: [(u8, u8, u8, u8); 33] = [
     (0x0, 0x01, 99, 6),
     (0x0, 0xC1, 99, 4),
     (0x1, 0x08, 4, 0),
@@ -111,6 +178,7 @@ const VERSIONS: [(u8, u8, u8, u8); 32] = [
     (0x4, 0x04, 1, 0),
     (0x5, 0x08, 2, 0),
     (0x5, 0x0F, 4, 0),
+    (0x5, 0x16, 2, 1),
     (0x5, 0x17, 3, 2),
     (0x5, 0x18, 1, 0),
     (0xC, 0x00, 1, 0),
@@ -118,7 +186,7 @@ const VERSIONS: [(u8, u8, u8, u8); 32] = [
 ];
 
 /// How long each order is, for those that are used.
-const SIZES: [(u8, u8, usize); 33] = [
+const SIZES: [(u8, u8, usize); 38] = [
     (0x1, 0x08, 32),
     (0x1, 0x0C, 12),
     (0x1, 0x0D, 1940),
@@ -144,9 +212,14 @@ const SIZES: [(u8, u8, usize); 33] = [
     (0x2, 0x01, 8),
     (0x2, 0x03, 4),
     (0x3, 0x05, 24),
+    (0x3, 0x08, 52),
+    (0x3, 0x09, 208),
+    (0x3, 0x0A, 96),
+    (0x3, 0x0C, 4),
     (0x4, 0x04, 20),
     (0x5, 0x08, 32),
     (0x5, 0x0F, 28),
+    (0x5, 0x16, 16),
     (0x5, 0x17, 36),
     (0x5, 0x18, 80),
     (0xC, 0x00, 4),
@@ -196,14 +269,15 @@ pub fn radio_file() -> Vec<u8> {
         }
         part(&mut file, 19, &0xDDDD_EEEE_u32.to_le_bytes());
     };
+    let own = match family() {
+        Family::Apart => [0x44, 0x10D],
+        Family::Newest => [0x47, 0x112],
+        _ => [0x42, 0x10D],
+    };
     one(ALLOWED, &[[0x37, 0x10D]], &[b"another chip"]);
-    one([1, 2, 4], &[[0x42, 0x10D]], &[b"another one"]);
-    one(
-        ALLOWED,
-        &[[0x37, 0x10D], [0x42, 0x10D]],
-        &[b"it is ", b"this one"],
-    );
-    one(ALLOWED, &[[0x42, 0x10D]], &[b"too late"]);
+    one([1, 2, 4], &[own], &[b"another one"]);
+    one(ALLOWED, &[[0x37, 0x10D], own], &[b"it is ", b"this one"]);
+    one(ALLOWED, &[own], &[b"too late"]);
     file
 }
 
@@ -211,10 +285,11 @@ pub fn radio_file() -> Vec<u8> {
 pub const ALLOWED: [u32; 3] = [1, 2, 3];
 
 pub fn file_with(change: impl Fn(&mut (u8, u8, u8, u8))) -> Vec<u8> {
-    file_of(is_new(), change)
+    file_of(family(), change)
 }
 
-pub fn file_of(is_new: bool, change: impl Fn(&mut (u8, u8, u8, u8))) -> Vec<u8> {
+pub fn file_of(family: Family, change: impl Fn(&mut (u8, u8, u8, u8))) -> Vec<u8> {
+    let is_new = family >= Family::New;
     let mut file = vec![0; 4];
     file.extend(0x0A4C_5749_u32.to_le_bytes());
     file.resize(88, 0);
@@ -226,21 +301,29 @@ pub fn file_of(is_new: bool, change: impl Fn(&mut (u8, u8, u8, u8))) -> Vec<u8> 
         &[0, 0x51, 0x52].map(u32::to_le_bytes).concat(),
     );
     part(&mut file, 30, &[0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF]);
-    part(&mut file, 30, &[1, 0, 0, 0, 0xEE, 0xFA, 0x7F, 0xBF]);
+    // Those that are told of a network in several orders are also told of their radio in parts.
+    let takes_parts = u8::from(family >= Family::Apart);
+    let abilities = [0xEE | takes_parts, 0xFA, 0x7F, 0xBF];
+    part(&mut file, 30, &[&[1, 0, 0, 0], &abilities[..]].concat());
     if is_new {
         part(&mut file, 52, &loader());
     }
     let mut versions = Vec::new();
     let mut all = Vec::from(VERSIONS);
-    if is_new {
-        let is_other = |one: &(u8, u8, u8, u8)| {
-            [(5, 0x17), (5, 0x18)].contains(&(one.0, one.1))
-                || NEW_VERSIONS
-                    .iter()
-                    .any(|new| (new.0, new.1) == (one.0, one.1))
-        };
-        all.retain(|one| !is_other(one));
-        all.extend(NEW_VERSIONS);
+    let (own, gone): (&[_], &[_]) = match family {
+        Family::First => (&[], &[]),
+        Family::New => (&NEW_VERSIONS, &[(5, 0x17), (5, 0x18)]),
+        _ => (&APART_VERSIONS, &GONE),
+    };
+    let same = |one: &(u8, u8, u8, u8), at: (u8, u8)| (one.0, one.1) == at;
+    all.retain(|one| {
+        let is_other = own.iter().any(|new| same(new, (one.0, one.1)));
+        !is_other && !gone.iter().any(|&gone| same(one, gone))
+    });
+    all.extend(own);
+    if family == Family::Newest {
+        let laws = all.iter_mut().find(|one| same(one, (1, 0xC8)));
+        laws.unwrap().3 = 8;
     }
     for mut one in all {
         change(&mut one);
@@ -283,7 +366,7 @@ struct Rings {
     orders: u32,
 }
 
-/// The queue of the frames: where its notes and its sizes are, and up to which one it has read.
+/// One of the queues of the frames: where its notes and its sizes are, and up to which one it has read.
 #[derive(Clone, Copy)]
 pub struct Queue {
     notes: u32,
@@ -294,6 +377,7 @@ pub struct Queue {
 #[derive(Default)]
 pub struct Fake {
     is_new: bool,
+    family: Family,
     pub registers: HashMap<u32, u32>,
     pub inside: HashMap<u32, u32>,
     pub now: u64,
@@ -344,7 +428,12 @@ pub struct Fake {
     pub is_together_with: bool,
     /// How it met the access point, and what it has been told of it later.
     pub peer: Option<(Mac, Vec<u8>)>,
-    pub queue: Option<Queue>,
+    /// What joins the card to the network, for those that are told it apart.
+    pub join: Option<Vec<u8>>,
+    /// By the priority of what goes through them: that of the rest is the fifteenth.
+    pub queues: HashMap<u8, Queue>,
+    /// Those that come in a row, by the number that it has given them, and their priority.
+    pub rows: HashMap<u32, u8>,
     /// Where the next queue starts.
     pub starts_at: u32,
     pub is_staying: bool,
@@ -360,9 +449,11 @@ pub struct Fake {
 }
 
 impl Fake {
-    fn new(is_new: bool) -> Self {
+    fn new(family: Family) -> Self {
+        let is_new = family >= Family::New;
         let mut fake = Self {
             is_new,
+            family,
             // The two bands, 802.11n, and what it knows of the laws.
             about: 0b111,
             allowed: (1..=13)
@@ -380,13 +471,27 @@ impl Fake {
             (0x100, 0),
             (0x240, 0),
             (0x250, 0),
-            (REVISION, if is_new { 0x420 } else { 0x341 }),
-            (RADIO, if is_new { 0x10D } else { 0x10A } << 12),
-            // It has not been given another address.
-            (0x388, 0),
-            (0x38C, 0),
-            (0x380, 0x0211_2233),
-            (0x384, 0x0000_4455),
+        ];
+        fake.registers.extend(registers);
+        let (revision, radio) = match family {
+            Family::First => (0x341, 0x10A),
+            Family::New => (0x420, 0x10D),
+            Family::Apart => (0x441, 0x10D),
+            Family::Newest => (0x472, 0x112),
+        };
+        // It has not been given another address, whose place is the second one.
+        let own = if family == Family::Newest {
+            0x30
+        } else {
+            0x380
+        };
+        let registers = [
+            (REVISION, revision),
+            (RADIO, radio << 12),
+            (own + 8, 0),
+            (own + 12, 0),
+            (own, 0x0211_2233),
+            (own + 4, 0x0000_4455),
         ];
         fake.registers.extend(registers);
         // The new one is not asked about any of this.
@@ -477,20 +582,23 @@ impl Fake {
         self.pieces.clear();
         self.out.clear();
         (self.place, self.network, self.peer) = (None, None, None);
-        (self.queue, self.search) = (None, None);
+        self.join = None;
+        self.search = None;
+        self.queues.clear();
+        self.rows.clear();
         (self.is_together_with, self.is_staying) = (false, false);
         self.keys.clear();
         (self.waits, self.radio, self.asked) = (false, None, 0);
     }
 
     /// Opens the queue of the frames, and says which one it is and where it starts.
-    fn open(&mut self, notes: u32, sizes: u32) -> Vec<u8> {
-        assert!(self.peer.is_some() && self.queue.is_none());
+    fn open(&mut self, traffic: u8, notes: u32, sizes: u32) -> Vec<u8> {
+        assert!(self.peer.is_some() && !self.queues.contains_key(&traffic));
         assert_eq!((sizes % 64, notes % 256), (0, 0));
         let turn = self.starts_at;
-        self.queue = Some(Queue { notes, sizes, turn });
+        self.queues.insert(traffic, Queue { notes, sizes, turn });
         let [low, high] = (turn as u16).to_le_bytes();
-        vec![1, 0, 0, 0, low, high, 0, 0]
+        vec![number_of(traffic), 0, 0, 0, low, high, 0, 0]
     }
 
     /// What it answers to each order.
@@ -512,7 +620,45 @@ impl Fake {
         const DONE: u32 = 1;
         let number = |value: u32| value.to_le_bytes().to_vec();
         let action = |at: usize| word(data, at);
+        let is_apart = self.family >= Family::Apart;
         match (group, code) {
+            (1, 0x18 | 0x19 | 0x28 | 0x2B) if is_apart => panic!("it no longer has it"),
+            (3, 0x08 | 0x09 | 0x0A | 0x0C) if !is_apart => panic!("it does not have it yet"),
+            (3, 0x08) => {
+                assert_eq!(word(data, 0), 0);
+                assert_eq!(self.network.is_some(), action(4) != 1);
+                assert!(action(4) != 3 || self.join.is_none());
+                self.network = (action(4) != 3).then(|| data.into());
+            }
+            (3, 0x09) => {
+                assert!(self.network.is_some());
+                assert_eq!([word(data, 4), word(data, 8)], [0; 2]);
+                let action = action(0);
+                assert_eq!(self.join.is_some(), action != 1);
+                assert_eq!(word(data, 12), if action == 2 { 0 } else { !0 });
+                assert!(action != 2 || self.place.is_some());
+                // It can only be forgotten once it is not used, and used once it has a channel.
+                let was_open = self.join.as_ref().is_some_and(|one| word(one, 28) == 1);
+                assert!(action != 3 || !was_open && self.peer.is_none());
+                let changes = word(data, 24);
+                assert!(changes & 1 != 0 || (word(data, 28) == 1) == was_open);
+                assert_eq!(changes & !0b1_1111, 0);
+                self.join = (action != 3).then(|| data.into());
+                self.is_together_with = action == 2 && word(data, 28) == 1;
+            }
+            (3, 0x0A) => {
+                assert!(self.is_together_with);
+                assert_eq!([word(data, 0), word(data, 4), word(data, 24)], [0; 3]);
+                assert_eq!(data[8..16], data[16..24]);
+                let mac = data[8..14].try_into().unwrap();
+                self.peer = Some((mac, data.into()));
+            }
+            (3, 0x0C) => {
+                assert_eq!(data, [0; 4]);
+                assert!(self.queues.is_empty() && self.rows.is_empty());
+                self.peer.take().unwrap();
+                self.keys.clear();
+            }
             (2, 3) => {
                 assert_eq!(data, [2, 0, 0, 0]);
                 assert!(!self.waits);
@@ -559,32 +705,30 @@ impl Fake {
                 return number(DONE);
             }
             (1, 0x19) => {
-                assert!(self.queue.is_none());
+                assert!(self.queues.is_empty() && self.rows.is_empty());
                 self.peer.take().unwrap();
                 self.keys.clear();
                 return number(DONE);
             }
             (1, 0x1E) => {
                 assert_eq!(data[..6], [0, 0, 0, 0, 0xFF, 0xFF]);
-                // It is only emptied when nothing else can come in.
-                assert_eq!(
-                    self.peer.as_ref().unwrap().1[20..28],
-                    [0, 16, 0, 0, 0, 16, 0, 0]
-                );
+                // It is only emptied when nothing else can come in, if it can be told so.
+                let peer = &self.peer.as_ref().unwrap().1;
+                assert!(is_apart || peer[20..28] == [0, 16, 0, 0, 0, 16, 0, 0]);
             }
-            (5, 0x17 | 0x18) if self.is_new => panic!("it has others"),
-            (1, 0x17 | 0x1D | 0x1F) if !self.is_new => panic!("it has others"),
+            (5, 0x17 | 0x18) if self.family == Family::New => panic!("it has others"),
+            (1, 0x17 | 0x1D | 0x1F) if self.family != Family::New => panic!("it has others"),
             (1, 0x1D) => {
                 // Only for the access point.
-                assert_eq!(data[..2], [0, 15]);
+                assert!(data[0] == 0 && [0, 15].contains(&data[1]));
                 if half(data, 2) == 0 {
                     assert_eq!(data[4..], [0; 20]);
-                    assert!(self.queue.take().is_some());
+                    assert!(self.queues.remove(&data[1]).is_some());
                     return vec![0; 8];
                 }
                 assert_eq!([half(data, 2), half(data, 4), half(data, 6)], [1, 5, 0]);
                 assert_eq!([word(data, 12), word(data, 20)], [0; 2]);
-                return self.open(word(data, 16), word(data, 8));
+                return self.open(data[1], word(data, 16), word(data, 8));
             }
             // They are kept as the other family is told them, to look at them in the same way.
             (1, 0x17) => {
@@ -614,14 +758,36 @@ impl Fake {
                 self.keys.insert((2 | 1 << 6 | 1 << 5, word(data, 36)), key);
             }
             (5, 0x17) if word(data, 0) == 0 => {
-                assert_eq!([word(data, 4), word(data, 8), word(data, 12)], [1, 15, 0]);
+                assert_eq!([word(data, 4), word(data, 12)], [1, 0]);
+                assert!([0, 15].contains(&word(data, 8)));
                 assert_eq!([word(data, 16), word(data, 24), word(data, 32)], [5, 0, 0]);
                 let (sizes, notes) = (word(data, 20), word(data, 28));
-                return self.open(notes, sizes);
+                return self.open(data[8], notes, sizes);
             }
             (5, 0x17) => {
-                assert_eq!([word(data, 0), word(data, 4), word(data, 8)], [1, 1, 15]);
-                assert!(self.queue.take().is_some());
+                assert_eq!([word(data, 0), word(data, 4)], [1, 1]);
+                assert!(self.queues.remove(&data[8]).is_some());
+            }
+            (5, 0x16) if word(data, 0) == 0 => {
+                assert!(self.peer.is_some());
+                assert_eq!((word(data, 4), &data[9..12]), (1, &[0; 3][..]));
+                let is_there = self.rows.values().any(|&one| one == data[8]);
+                assert!(!is_there && self.rows.insert(7, data[8]).is_none());
+                return number(7);
+            }
+            (5, 0x16) => {
+                assert_eq!(word(data, 0), 2);
+                let row = match self.family == Family::New {
+                    true => word(data, 4),
+                    false => {
+                        assert_eq!(word(data, 4), 1);
+                        let mut all = self.rows.iter();
+                        *all.find(|one| u32::from(*one.1) == word(data, 8))
+                            .unwrap()
+                            .0
+                    }
+                };
+                assert!(self.rows.remove(&row).is_some());
             }
             (3, 0x05) => {
                 assert!(self.is_together_with);
@@ -673,13 +839,20 @@ impl Fake {
         // Here the one that is in the middle of the first band is not.
         self.allowed.retain(|&number| number != 7);
         let flags = self.flags();
-        let mut all = vec![0; 16];
+        // It depends on the radio, which has a program of its own.
+        let is_newest = self.registers[&RADIO] >> 12 & 0xFFF == 0x112;
+        let mut all = vec![0; if is_newest { 20 } else { 16 }];
         // The new one also says those of the third band, after these.
         let flags = [&flags[..], &vec![1; if self.is_new { 59 } else { 0 }]].concat();
         all.extend((flags.len() as u32).to_le_bytes());
         flags.iter().for_each(|one| all.extend(one.to_le_bytes()));
         all
     }
+}
+
+/// Which number each queue has.
+fn number_of(traffic: u8) -> u8 {
+    if traffic == 0 { 2 } else { 1 }
 }
 
 fn stays(starts: u32) -> Vec<u8> {
@@ -748,6 +921,11 @@ impl Board {
     fn state(&self) -> u32 {
         let fake = self.fake.borrow();
         let state = fake.registers.get(&STATE).copied().unwrap_or(0);
+        if fake.family == Family::Newest {
+            let is_awake = u32::from(state & (1 << 6 | 1 << 21) == 1 << 6 | 1 << 21) << 20;
+            let is_still = (state >> 29 & 1) << 28;
+            return state | is_awake | is_still | u32::from(!fake.is_switched_off) << 27;
+        }
         let works = state >> 2 & 1;
         let is_on = u32::from(!fake.is_switched_off) << 27;
         state | works | is_on
@@ -821,7 +999,12 @@ impl Board {
 
         let more = Self::at(self.long(table + 88));
         let how = [0, 4].map(|at| word(&self.memory, more + at));
-        assert_eq!(how, [registers[&REVISION] & 0xFFFF, 415]);
+        // The halves of the newest ones only say inside of which batch they are.
+        let batch = match registers[&REVISION] >> 4 {
+            0x46 | 0x4B => 1,
+            _ => 0,
+        };
+        assert_eq!(how, [registers[&REVISION] & 0xFFFF | batch, 415]);
         let has_own = self.fake().has_own_memory;
         let expected = 1 << 16 | 1 << 17 | 3 << 18 | u32::from(has_own) << 1;
         assert_eq!(word(&self.memory, more + 8), expected);
@@ -857,9 +1040,25 @@ impl Board {
     fn go_on(&mut self) {
         let more = Self::at(self.long(self.table() + 88));
         let size = word(&self.memory, more + 24) as usize;
+        let family = self.fake().family;
         let radio = (size > 0).then(|| {
             let own = Self::at(self.long(more + 16));
-            self.memory[own..own + size].to_vec()
+            if family < Family::Apart {
+                return self.memory[own..own + size].to_vec();
+            }
+            // Where each part is. How long each one is, is not said: only all of them together.
+            let all = (0..64).map(|at| self.long(own + at * 8));
+            let all: Vec<_> = all.take_while(|&one| one != 0).collect();
+            assert!((1..64).contains(&all.len()) && all.is_sorted());
+            if self.fake().is_real {
+                return vec![0; size];
+            }
+            let sizes: Vec<_> = [6, 8].into_iter().chain([0; 62]).collect();
+            let parts = all.into_iter().zip(sizes);
+            let parts = parts.map(|(at, size)| &self.memory[Self::at(at)..Self::at(at) + size]);
+            let all = parts.collect::<Vec<_>>().concat();
+            assert_eq!(all.len(), size);
+            all
         });
         let mut fake = self.fake();
         assert!(std::mem::take(&mut fake.waits));
@@ -978,7 +1177,7 @@ impl Board {
                 data.resize(data.len().next_multiple_of(64), 0xEE);
             }
             let at = fake.rings.arrived as usize;
-            let is_new = fake.is_new;
+            let (is_new, family) = (fake.is_new, fake.family);
             fake.rings.arrived = next;
             drop(fake);
             data.truncate(PIECE);
@@ -989,6 +1188,10 @@ impl Board {
             self.memory[own..own + data.len()].copy_from_slice(&data);
             let Used { arrived, turn, .. } = self.used();
             let (used, note) = match is_new {
+                true if family == Family::Newest => (
+                    arrived + at * 4,
+                    number | u32::from(goes_on) << 16 | 0xAA << 17,
+                ),
                 true => (
                     arrived + at * 32 + 4,
                     number | u32::from(goes_on) << 16 | 0xAA << 16,
@@ -1055,18 +1258,18 @@ impl Board {
         }
     }
 
-    fn take_frames(&mut self, limit: u32) {
+    fn take_frames(&mut self, traffic: u8, limit: u32) {
         let is_new = self.fake().is_new;
         let lap = self.fake().lap();
         loop {
-            let queue = self.fake().queue.expect("there is no queue");
+            let queue = *self.fake().queues.get(&traffic).expect("there is no queue");
             let at = queue.turn;
             if at == limit {
                 return;
             }
             let pieces = self.read_note(Self::at(queue.notes) + (at % PLACES) as usize * 256);
             let whole = pieces.concat();
-            assert_eq!(whole[..4], [0x1C, 0, at as u8, 1]);
+            assert_eq!(whole[..4], [0x1C, 0, at as u8, number_of(traffic)]);
             let (about, rest) = whole[4..].split_at(if is_new { 28 } else { 20 });
             // It is kept as the other family is told it, to look at it in the same way.
             let about = match is_new {
@@ -1084,6 +1287,8 @@ impl Board {
             assert_eq!(pieces[0].len(), 20);
             assert_eq!(pieces[1].len(), if is_new { 12 } else { 4 } + filled);
             let frame = [&rest[..header], &rest[filled..]].concat();
+            // Only the data of the usual priority has its own.
+            assert!(traffic == 15 || frame[0] == 0x88 && frame[24] == 0);
             assert_eq!(usize::from(half(&about, 0)), frame.len());
             let sizes = Self::at(queue.sizes);
             let size = half(&self.memory, sizes + (at % PLACES) as usize * 2);
@@ -1091,9 +1296,9 @@ impl Board {
             assert_eq!(usize::from(size), frame.len().div_ceil(each));
             let mut fake = self.fake();
             fake.sent.push((about, frame));
-            fake.queue.as_mut().unwrap().turn = (at + 1) % lap;
+            fake.queues.get_mut(&traffic).unwrap().turn = (at + 1) % lap;
             if !fake.holds {
-                fake.release((at + 1) % lap);
+                fake.release_of(traffic, (at + 1) % lap);
             }
         }
     }
@@ -1102,10 +1307,15 @@ impl Board {
 impl Fake {
     /// It has finished with those before that one.
     pub fn release(&mut self, up_to: u32) {
+        self.release_of(15, up_to);
+    }
+
+    pub fn release_of(&mut self, traffic: u8, up_to: u32) {
         let mut answer = vec![0; 48];
         (answer[0], answer[40]) = (1, 1);
         answer[44..48].copy_from_slice(&up_to.to_le_bytes());
-        self.push([0x1C, 0, up_to.wrapping_sub(1) as u8, 1], &answer);
+        let number = number_of(traffic);
+        self.push([0x1C, 0, up_to.wrapping_sub(1) as u8, number], &answer);
     }
 }
 
@@ -1138,7 +1348,12 @@ impl Slot for Board {
             }
             READ => {
                 let at = fake.registers[&READ_AT];
-                let is_awake = state & 1 << 3 != 0;
+                let awake = if fake.family == Family::Newest {
+                    1 << 20
+                } else {
+                    1 << 3
+                };
+                let is_awake = state & awake != 0;
                 assert!(is_awake || [KEEPS, PROTECTION].contains(&at), "it sleeps");
                 match at {
                     RINGS_STATE if !fake.is_new => 1 << 31,
@@ -1147,7 +1362,12 @@ impl Slot for Board {
                 }
             }
             MEMORY_READ => {
-                assert!(state & 1 << 3 != 0);
+                let awake = if fake.family == Family::Newest {
+                    1 << 20
+                } else {
+                    1 << 3
+                };
+                assert!(state & awake != 0);
                 let at = fake.registers[&MEMORY_AT];
                 fake.registers.insert(MEMORY_AT, at + 4);
                 match at {
@@ -1178,6 +1398,24 @@ impl Slot for Board {
                 fake.deaf -= 1;
                 fake.registers.insert(HOW, value & !(1 << 22));
             }
+            STATE if fake.family == Family::Newest => {
+                assert_eq!(value & !0xB830_00C0, 0);
+                if value >> 31 != 0 {
+                    fake.reset();
+                    return;
+                }
+                let had = fake.registers.get(&STATE).copied().unwrap_or(0);
+                fake.registers.insert(STATE, value & 0x2020_00C0);
+                let runs = value & !had & 1 << 7 != 0;
+                assert!(!runs || fake.registers[&0x02C] == 0x0101_0101);
+                drop(fake);
+                if runs {
+                    self.run();
+                }
+            }
+            // There it has the address that it has been given, which cannot be written.
+            0x03C if fake.family == Family::Newest => {}
+            RESET if fake.family == Family::Newest => panic!("it is not done there"),
             STATE => {
                 assert_eq!(value & !0x0800_000D, 0);
                 fake.registers.insert(STATE, value & 0b1100);
@@ -1192,9 +1430,15 @@ impl Slot for Board {
             }
             WRITTEN => {
                 let at = fake.registers[&WRITE_AT];
-                assert!(state & 1 << 3 != 0 || at == KEEPS, "it sleeps");
+                let awake = if fake.family == Family::Newest {
+                    1 << 20
+                } else {
+                    1 << 3
+                };
+                assert!(state & awake != 0 || at == KEEPS, "it sleeps");
                 fake.inside.insert(at, value);
                 let (run, is_new) = (if fake.is_new { NEW_RUN } else { RUN }, fake.is_new);
+                assert!(at != run || fake.family != Family::Newest);
                 drop(fake);
                 if (at, value) == (run, 1) {
                     self.run();
@@ -1203,8 +1447,13 @@ impl Slot for Board {
                     self.go_on();
                 }
             }
-            OFFERED => {
+            SENT if fake.family == Family::Newest && value >> 16 == 512 => {
                 assert!(fake.program >= Program::Loaded);
+                drop(fake);
+                self.take_pieces(value & 0xFFFF);
+            }
+            OFFERED => {
+                assert!(fake.program >= Program::Loaded && fake.family != Family::Newest);
                 drop(fake);
                 self.take_pieces(value);
             }
@@ -1213,7 +1462,8 @@ impl Slot for Board {
                 drop(fake);
                 match value >> 16 {
                     0 => self.take_orders(value & 0xFFFF),
-                    1 => self.take_frames(value & 0xFFFF),
+                    1 => self.take_frames(15, value & 0xFFFF),
+                    2 => self.take_frames(0, value & 0xFFFF),
                     queue => panic!("nobody uses {queue}"),
                 }
             }
@@ -1266,8 +1516,13 @@ impl Clock for Board {
 
 /// A card that has just been turned on.
 pub fn off(product: u16) -> (Chip<Board>, Rc<RefCell<Fake>>) {
-    let is_new = [0x2725, 0x7AF0, 0x7F70, 0x51F0, 0x54F0, 0x51F1, 0x7A70].contains(&product);
-    let fake = Rc::new(RefCell::new(Fake::new(is_new)));
+    let family = match product {
+        0x2725 | 0x7AF0 | 0x7F70 | 0x51F0 | 0x54F0 | 0x51F1 | 0x7A70 => Family::New,
+        0x2729 | 0x7E40 => Family::Apart,
+        0x272B | 0xA840 | 0x4D40 => Family::Newest,
+        _ => Family::First,
+    };
+    let fake = Rc::new(RefCell::new(Fake::new(family)));
     fake.borrow_mut().has_own_memory = [0x51F1, 0x7A70].contains(&product);
     let board = Board {
         fake: fake.clone(),

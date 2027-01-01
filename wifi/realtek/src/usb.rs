@@ -49,6 +49,15 @@ pub fn find(vendor: u16, product: u16) -> Option<Model> {
         (0x7392, 0xD811),
         (0x2C4E, 0x0105),
     ];
+    // 13B1:0043 is also said of one with this chip, but it is that of one with an RTL8822B.
+    const RTL8822C: [(u16, u16); 6] = [
+        (0x0BDA, 0xC82C),
+        (0x0BDA, 0xC812),
+        (0x0BDA, 0xC82E),
+        (0x0BDA, 0xD820),
+        (0x0BDA, 0xD82B),
+        (0x2001, 0x3329),
+    ];
     const RTL8822B: [(u16, u16); 36] = [
         (0x0BDA, 0xB812),
         (0x0BDA, 0xB82C),
@@ -87,19 +96,119 @@ pub fn find(vendor: u16, product: u16) -> Option<Model> {
         (0x0411, 0x03D1),
         (0x0411, 0x03D0),
     ];
+    const RTL8812A: [(u16, u16); 34] = [
+        (0x0BDA, 0x8812),
+        (0x0BDA, 0x881A),
+        (0x0BDA, 0x881B),
+        (0x0BDA, 0x881C),
+        (0x0409, 0x0408),
+        (0x0411, 0x025D),
+        (0x04BB, 0x0952),
+        (0x050D, 0x1106),
+        (0x050D, 0x1109),
+        (0x0586, 0x3426),
+        (0x0789, 0x016E),
+        (0x07B8, 0x8812),
+        (0x0846, 0x9051),
+        (0x0B05, 0x17D2),
+        (0x0DF6, 0x0074),
+        (0x0E66, 0x0022),
+        (0x1058, 0x0632),
+        (0x13B1, 0x003F),
+        (0x148F, 0x9097),
+        (0x1740, 0x0100),
+        (0x2001, 0x330E),
+        (0x2001, 0x3313),
+        (0x2001, 0x3315),
+        (0x2001, 0x3316),
+        (0x2019, 0xAB30),
+        (0x20F4, 0x805B),
+        (0x2357, 0x0101),
+        (0x2357, 0x0103),
+        (0x2357, 0x010D),
+        (0x2357, 0x010E),
+        (0x2357, 0x010F),
+        (0x2357, 0x0122),
+        (0x2604, 0x0012),
+        (0x7392, 0xA822),
+    ];
+    const RTL8821A: [(u16, u16); 26] = [
+        (0x0BDA, 0x0811),
+        (0x0BDA, 0x0820),
+        (0x0BDA, 0x0821),
+        (0x0BDA, 0x8822),
+        (0x0BDA, 0x0823),
+        (0x0BDA, 0xA811),
+        (0x0411, 0x0242),
+        (0x0411, 0x029B),
+        (0x04BB, 0x0953),
+        (0x056E, 0x4007),
+        (0x056E, 0x400E),
+        (0x056E, 0x400F),
+        (0x0846, 0x9052),
+        (0x0E66, 0x0023),
+        (0x2001, 0x3314),
+        (0x2001, 0x3318),
+        (0x2019, 0xAB32),
+        (0x20F4, 0x804B),
+        (0x2357, 0x011E),
+        (0x2357, 0x011F),
+        (0x2357, 0x0120),
+        (0x3823, 0x6249),
+        (0x7392, 0xA811),
+        (0x7392, 0xA812),
+        (0x7392, 0xA813),
+        (0x7392, 0xB611),
+    ];
+    const RTL8723D: [(u16, u16); 2] = [(0x0BDA, 0xD723), (0x7392, 0xD611)];
+    const RTL8814A: [(u16, u16); 14] = [
+        (0x0BDA, 0x8813),
+        (0x056E, 0x400B),
+        (0x056E, 0x400D),
+        (0x0846, 0x9054),
+        (0x0B05, 0x1817),
+        (0x0B05, 0x1852),
+        (0x0B05, 0x1853),
+        (0x0E66, 0x0026),
+        (0x2001, 0x331A),
+        (0x20F4, 0x809A),
+        (0x20F4, 0x809B),
+        (0x2357, 0x0106),
+        (0x7392, 0xA834),
+        (0x7392, 0xA833),
+    ];
     let own = (vendor, product);
-    if RTL8821C.contains(&own) {
-        Some(Model::Rtl8821c)
-    } else {
-        RTL8822B.contains(&own).then_some(Model::Rtl8822b)
-    }
+    let all = [
+        (Model::Rtl8821c, &RTL8821C[..]),
+        (Model::Rtl8822b, &RTL8822B),
+        (Model::Rtl8822c, &RTL8822C),
+        (Model::Rtl8812a, &RTL8812A),
+        (Model::Rtl8821a, &RTL8821A),
+        (Model::Rtl8723d, &RTL8723D),
+        (Model::Rtl8814a, &RTL8814A),
+    ];
+    let is_own = |(_, known): &(Model, &[(u16, u16)])| known.contains(&own);
+    all.into_iter().find(is_own).map(|(model, _)| model)
 }
 
-pub struct Usb<B>(B);
+/// The way, and which chip there is behind once it is known.
+pub struct Usb<B>(B, Option<Model>);
 
 impl<B: Bus> Usb<B> {
     pub fn new(bus: B) -> Self {
-        Self(bus)
+        Self(bus, None)
+    }
+
+    fn is_older(&self) -> bool {
+        self.1.is_some_and(Model::is_older)
+    }
+
+    fn has_small_processor(&self) -> bool {
+        self.1.is_some_and(Model::has_small_processor)
+    }
+
+    fn has_four(&self) -> bool {
+        self.1.is_some_and(Model::has_four)
     }
 
     /// Some are not answered the first time.
@@ -124,9 +233,13 @@ impl<B: Bus> Usb<B> {
     }
 
     /// Those that always have power need something else written after them, or what is written later
-    /// to the others may be lost.
+    /// to the others may be lost. Those with the small processor, and the one with four radios, do not
+    /// have that register.
     fn finish(&mut self, register: u16, first: u8) -> Result<(), B::Error> {
         const AFTER: u16 = 0x4E0;
+        if self.has_small_processor() || self.has_four() {
+            return Ok(());
+        }
         match register {
             0..=0xFF | 0x1000..=0x10FF => self.tell(AFTER, &mut [first]),
             _ => Ok(()),
@@ -153,6 +266,10 @@ impl<B: Bus> Usb<B> {
         self.finish(register, first)
     }
 
+    fn puts_voice_first(&self) -> bool {
+        self.is_older() || self.has_four()
+    }
+
     /// Through which of its outputs each thing goes. It has to be the same as what the chip is told
     /// in `mac.rs`.
     fn output(&self, queue: Queue) -> usize {
@@ -161,6 +278,9 @@ impl<B: Bus> Usb<B> {
         const LOW: usize = 2;
         const EXTRA: usize = 3;
         match (queue, self.0.outputs()) {
+            (Queue::Voice | Queue::Management, 4) if self.has_four() => HIGH,
+            (Queue::Voice, 2 | 3) | (Queue::Video, 2) if self.puts_voice_first() => HIGH,
+            (Queue::Background, 2) if self.puts_voice_first() => NORMAL,
             (Queue::Memory | Queue::Orders, _) => HIGH,
             (Queue::Voice | Queue::Video, _) => NORMAL,
             (Queue::Usual, 2) => NORMAL,
@@ -200,6 +320,31 @@ impl<B: Bus> Link for Usb<B> {
         self.tell_register(register, value.to_le_bytes())
     }
 
+    fn know(&mut self, model: Model) {
+        self.1 = Some(model);
+    }
+
+    fn is_super(&self) -> bool {
+        self.0.packet() == 1024
+    }
+
+    fn write_page(&mut self, register: u16, page: &[u8]) -> Result<(), B::Error> {
+        // How much it takes in one request; and at the end, less and less.
+        let most = match self.1 {
+            Some(Model::Rtl8723d) => 254,
+            _ => 196,
+        };
+        let sizes = [most, 8, 1];
+        let (mut at, mut left) = (register, page);
+        while !left.is_empty() {
+            let fits = sizes.into_iter().find(|&size| size <= left.len());
+            let (now, rest) = left.split_at(fits.unwrap_or(1));
+            self.tell(at, &mut Vec::from(now))?;
+            (at, left) = (at + now.len() as u16, rest);
+        }
+        Ok(())
+    }
+
     fn outputs(&self) -> usize {
         self.0.outputs()
     }
@@ -210,12 +355,49 @@ impl<B: Bus> Link for Usb<B> {
         Ok(())
     }
 
-    fn adjust(&mut self, model: Model, cut: u8) -> Result<(), B::Error> {
+    fn adjust(&mut self, model: Model, cut: u8, _board: u8) -> Result<(), B::Error> {
         const D: u8 = 3;
         if model == Model::Rtl8822b && cut == D {
             self.adjust_part(0x01, 0xA841)?;
         }
         Ok(())
+    }
+
+    fn speed_up(&mut self, model: Model) -> Result<bool, B::Error> {
+        const HOW_IT_IS: u16 = 0xFC;
+        const IS_FAST: u8 = 0x20;
+        const PADS: u16 = 0xC4;
+        const SPEED: u32 = 0b11 << 18;
+        const USB_3: u32 = 2 << 18;
+        const CAN_CHANGE: u32 = 1 << 20;
+        const WAKES: u32 = 1 << 16;
+        const STAYS_ON: u32 = 1 << 17;
+        const WAITS: u16 = 0x10C0;
+        const POWER: u16 = 0x04;
+        const TURNS_OFF: u16 = 1 << 9;
+        if matches!(model, Model::Rtl8812a | Model::Rtl8814a) {
+            return self.speed_up_older();
+        }
+        if matches!(model, Model::Rtl8821c | Model::Rtl8723d)
+            || self.read_byte(HOW_IT_IS + 3)? == IS_FAST
+        {
+            return Ok(false);
+        }
+        let pads = self.read(PADS)?;
+        // If it has already been told, the port does not go faster.
+        if pads & (SPEED | CAN_CHANGE) == 0 || pads & SPEED == USB_3 {
+            return Ok(false);
+        }
+        if model == Model::Rtl8822b {
+            self.change_byte(WAITS + 3, 1 << 0, 0)?;
+        }
+        self.write(PADS, pads & !SPEED | USB_3 | WAKES)?;
+        self.write_byte(PADS + 1, 4)?;
+        self.change_half(POWER, 0, TURNS_OFF)?;
+        self.sleep(1);
+        // It may already have gone.
+        _ = self.change(PADS, 0, STAYS_ON);
+        Ok(true)
     }
 
     fn open(&mut self) -> Result<(), B::Error> {
@@ -235,14 +417,20 @@ impl<B: Bus> Link for Usb<B> {
         };
         self.write_byte(HOW, IN_BURSTS | size << 4)?;
         self.change_half(SENDING, 0, DROPS_THE_WRONG)?;
+        if self.1 == Some(Model::Rtl8723d) {
+            return Ok(());
+        }
         self.change_byte(QUEUES, 0, TOGETHER)?;
-        self.change_byte(LIMITS + 3, 1 << 7, 0)?;
+        if !self.is_older() {
+            self.change_byte(LIMITS + 3, 1 << 7, 0)?;
+        }
         self.write_half(LIMITS, ONE_BY_ONE)
     }
 
     fn send(&mut self, queue: Queue, before: &[u8; BEFORE], data: &[u8]) -> Result<(), B::Error> {
         let mut whole = Vec::with_capacity(BEFORE + data.len());
-        whole.extend(before);
+        let size = self.1.map_or(BEFORE, Model::before);
+        whole.extend(&before[..size]);
         whole.extend(data);
         let output = self.output(queue);
         self.0.send(output, &whole)?;
@@ -268,6 +456,32 @@ impl<B: Bus> Link for Usb<B> {
 }
 
 impl<B: Bus> Usb<B> {
+    fn speed_up_older(&mut self) -> Result<bool, B::Error> {
+        const HOW: u16 = 0x74;
+        const KIND: u8 = 0b11 << 2;
+        const USB_3: u8 = 1 << 3;
+        const PADS: u16 = 0x70;
+        const CLOCKS: u16 = 0x3E;
+        const POWER: u16 = 0x05;
+        const HIGH: usize = 512;
+        if self.is_super() {
+            self.change_byte(PADS, 1 << 1, 0)?;
+            self.change_byte(CLOCKS, 1 << 0, 0)?;
+            return Ok(false);
+        }
+        // If it has already been told, the port does not go faster.
+        if self.0.packet() != HIGH || self.read_byte(HOW)? & KIND == USB_3 {
+            return Ok(false);
+        }
+        self.write_byte(HOW, USB_3)?;
+        self.write_byte(PADS, 1 << 1)?;
+        self.write_byte(CLOCKS, 1 << 0)?;
+        self.write_byte(CLOCKS - 1, 0b11)?;
+        // It may already have gone.
+        _ = self.write_byte(POWER, 1 << 7);
+        Ok(true)
+    }
+
     /// Writes one of the adjustments of its USB 3 part.
     fn adjust_part(&mut self, at: u8, value: u16) -> Result<(), B::Error> {
         const PLACE: u16 = 0xFF0C;

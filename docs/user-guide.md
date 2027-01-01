@@ -530,7 +530,7 @@ of the desktop, changes the picture when they take turns.
 
 ### Wifi
 
-No real wifi card has been tested yet; [Compatibility](compatibility.md#wifi) says which ones have a
+Only one real wifi card has been tried yet; [Compatibility](compatibility.md#wifi) says which ones have a
 driver. With one:
 
 1. Open `configuracion wifi`, choose a network and press **Conectar**.

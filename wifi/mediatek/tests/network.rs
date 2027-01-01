@@ -3,7 +3,7 @@
 mod fake;
 
 use fake::board::Board;
-use fake::{Asked, Fake, OWN, Reach, Wire, code, parts, patch, started, started_by, word};
+use fake::{Asked, Fake, OWN, Reach, Wire, code, parts, patch, started, started_as, word};
 use std::cell::RefCell;
 use std::rc::Rc;
 use wifi::security::{Kind, Method};
@@ -61,8 +61,8 @@ struct World<L> {
 }
 
 impl<L: Reach> World<L> {
-    fn new(method: Option<Method>) -> Self {
-        let (chip, fake) = started_by::<L>();
+    fn of(model: u32, method: Option<Method>) -> Self {
+        let (chip, fake) = started_as::<L>(model);
         let station = Station::new(chip.mac(), chip.abilities());
         let password = b"contrasena";
         let mut point = AccessPoint::new(NETWORK, b"casa", method, password, random as Random);
@@ -245,16 +245,20 @@ impl<L: Reach> World<L> {
 
 #[test]
 fn whole_connections() {
-    whole_connections_by::<Usb<Wire>>();
-    whole_connections_by::<Pci<Board>>();
+    for model in [0x7961, 0x7902, 0x7925] {
+        whole_connections_by::<Usb<Wire>>(model);
+    }
+    for model in [0x7961, 0x7920, 0x7902, 0x7925] {
+        whole_connections_by::<Pci<Board>>(model);
+    }
 }
 
-fn whole_connections_by<L: Reach>() {
+fn whole_connections_by<L: Reach>(model: u32) {
     let methods = [None, Some(Method::Password), Some(Method::Sae)];
     let all = methods.map(|method| (method, false));
     let old = (Some(Method::Password), true);
     for (method, has_old_group) in all.into_iter().chain([old]) {
-        let mut world = World::<L>::new(method);
+        let mut world = World::<L>::of(model, method);
         world.point.has_old_group = has_old_group;
         world.find();
         world.join();
@@ -291,12 +295,14 @@ fn whole_connections_by<L: Reach>() {
 
 #[test]
 fn a_network_that_goes_away() {
-    a_network_that_goes_away_by::<Usb<Wire>>();
-    a_network_that_goes_away_by::<Pci<Board>>();
+    for model in [0x7961, 0x7925] {
+        a_network_that_goes_away_by::<Usb<Wire>>(model);
+        a_network_that_goes_away_by::<Pci<Board>>(model);
+    }
 }
 
-fn a_network_that_goes_away_by<L: Reach>() {
-    let mut world = World::<L>::new(Some(Method::Password));
+fn a_network_that_goes_away_by<L: Reach>(model: u32) {
+    let mut world = World::<L>::of(model, Some(Method::Password));
     world.find();
     world.join();
     for _ in 0..5 {
@@ -319,12 +325,14 @@ fn a_network_that_goes_away_by<L: Reach>() {
 
 #[test]
 fn a_program_that_fails() {
-    a_program_that_fails_by::<Usb<Wire>>();
-    a_program_that_fails_by::<Pci<Board>>();
+    for model in [0x7961, 0x7925] {
+        a_program_that_fails_by::<Usb<Wire>>(model);
+        a_program_that_fails_by::<Pci<Board>>(model);
+    }
 }
 
-fn a_program_that_fails_by<L: Reach>() {
-    let mut world = World::<L>::new(Some(Method::Password));
+fn a_program_that_fails_by<L: Reach>(model: u32) {
+    let mut world = World::<L>::of(model, Some(Method::Password));
     world.find();
     world.join();
     world.station.scan(b"");
@@ -399,7 +407,11 @@ fn fast(band: Band, number: u8) -> Network {
 }
 
 fn enter(network: &Network) -> (Chip<Usb<Wire>>, Rc<RefCell<Fake>>) {
-    let (mut chip, fake) = started();
+    enter_as(0x7961, network)
+}
+
+fn enter_as(model: u32, network: &Network) -> (Chip<Usb<Wire>>, Rc<RefCell<Fake>>) {
+    let (mut chip, fake) = started_as(model);
     fake.borrow_mut().orders.clear();
     chip.perform(&Action::Join(network.clone())).unwrap();
     chip.perform(&Action::Enter {
@@ -426,7 +438,8 @@ fn what_it_is_told_of_a_network() {
     let own = &fake.stations[&1];
     let basic = [&[2, 0, 1, 0, 2, 1, 5, 0][..], &NETWORK, &[1, 0]].concat();
     assert_eq!(own[&0], basic);
-    assert_eq!(own[&9], [0x2D, 0, 0, 0]);
+    assert_eq!(own[&9], [0x6F, 0, 0, 0]);
+    assert!(!own.contains_key(&10) && !own.contains_key(&103));
     // 6, 12 and 24 Mb/s are needed; 802.11a and n; 64 KB with 4 µs; and its signal.
     assert_eq!(own[&0x15], [0b1_0101, 0, 0b1_1000, 0x17, 0, 120, 0, 0]);
     let mut speeds = vec![0xC0, 0x3F, 0xFF, 0xFF];
@@ -443,11 +456,12 @@ fn what_it_is_told_of_a_network() {
     assert_eq!(all[&100][..7], [2, 0, 0, 0, 0, 9, 14]);
 
     let start = [&[1, 0, 0, 0, 1, 0, 1, 0, 0, 0][..], &NETWORK].concat();
-    let rest = [19, 0, 100, 0, 3, 0b1_0001, 19, 0, 0b1_1000, 0, 0, 0];
+    let rest = [19, 0, 100, 0, 3, 0b11_0001, 19, 0, 0b11_1000, 0, 0, 0];
     assert_eq!(fake.network[&0], [&start[..], &rest].concat());
     assert_eq!(fake.network[&15], [1, 0, 0, 0]);
     assert_eq!(fake.network[&2], [100, 100, 0, 0, 2, 3, 1, 0, 0, 1, 0, 0]);
-    assert_eq!(fake.network[&21], [0; 4]);
+    // It can sleep when there is nothing to do.
+    assert_eq!(fake.network[&21], [2, 0, 0, 0]);
 
     let waits = fake
         .orders
@@ -464,6 +478,138 @@ fn what_it_is_told_of_a_network() {
         fake.register(0x820E_40A4),
         360 | 2 << 10 | 16 << 16 | 9 << 24
     );
+}
+
+/// One of 802.11ac with 80 MHz, and three antennas.
+fn wide(number: u8, how: u8) -> Network {
+    let mut network = fast(Band::Five, number);
+    let rest = [61, 3, number, how, 0, 192, 5, 1, 0, 0, 0, 0];
+    network.elements.extend(rest);
+    let ability = [0xB2, 0x79, 0x8B, 0x03, 0xEA, 0xFF, 0, 0, 0xEA, 0xFF, 0, 0];
+    network.elements.extend([191, 12]);
+    network.elements.extend(ability);
+    network
+}
+
+#[test]
+fn a_wide_network() {
+    let (mut chip, fake) = enter(&wide(40, 7));
+    let place = |fake: &Fake| {
+        let mut all = fake.orders.iter();
+        let place = all.rfind(|one| one.0 == Asked::Extended(0x08)).unwrap();
+        place.1[..3].to_vec()
+    };
+    {
+        let fake = fake.borrow();
+        assert_eq!(place(&fake), [40, 42, 2]);
+        let own = &fake.stations[&1];
+        assert_eq!(
+            own[&10],
+            [0x30, 0, 0x80, 3, 0xFA, 0xFF, 0xFA, 0xFF, 0, 0, 0, 0]
+        );
+        assert_eq!(own[&7], [0, 0, 0, 0, 2, 0x12, 0, 0]);
+        assert_eq!(own[&0x15][2], 0b11_1000);
+        assert_eq!(own[&102], [1, 1, 7, 5, 0, 0, 0, 0]);
+        assert_eq!(own[&103], [1, 0, 1, 0, 0, 0, 0, 0]);
+        // The other half of its 40 MHz is below it.
+        assert_eq!(fake.network[&2], [40, 42, 0, 2, 2, 3, 1, 4, 3, 1, 0, 0]);
+    }
+    // It goes to only its own channel, and says it several times.
+    let mut now = wide(40, 0);
+    let start = [&[0x80, 0, 0, 0][..], &wifi::EVERYONE, &NETWORK, &NETWORK].concat();
+    now.elements.splice(..0, [0; 14]);
+    let beacon = [&start[..], &now.elements].concat();
+    for expected in [0, 0, 1] {
+        fake.borrow_mut().hear([0, 0, 0, 40 << 8, 0], &[], &beacon);
+        let all = chip.receive().unwrap();
+        let lost = all.iter().filter(|one| matches!(one, Report::Lost));
+        assert_eq!(lost.count(), expected);
+    }
+    assert!(!fake.borrow().stations.contains_key(&1));
+}
+
+/// Something of the network that is not data, and what the chip has been told to answer.
+fn say(chip: &mut Chip<Usb<Wire>>, fake: &Rc<RefCell<Fake>>, body: &[u8]) -> Vec<Vec<u8>> {
+    let start = [&[0xD0, 0, 0, 0][..], &OWN, &NETWORK, &NETWORK, &[0, 0]].concat();
+    let frame = [&start[..], body].concat();
+    fake.borrow_mut().hear([0, 0, 0, 36 << 8, 0], &[], &frame);
+    // It is not for anyone else.
+    assert!(chip.receive().unwrap().is_empty());
+    let sent = std::mem::take(&mut fake.borrow_mut().sent);
+    sent.into_iter().map(|(_, _, frame)| frame).collect()
+}
+
+#[test]
+fn several_that_come_in_a_row() {
+    let (mut chip, fake) = enter(&wide(36, 5));
+    let asks = [3, 0, 9, 2 | 5 << 2, 16, 0, 0, 0x50, 0];
+    let answers = say(&mut chip, &fake, &asks);
+    assert_eq!(answers.len(), 1);
+    assert_eq!(answers[0][24..], [3, 1, 9, 0, 0, 2 | 5 << 2, 16, 0, 0]);
+    {
+        let fake = fake.borrow();
+        let own = &fake.stations[&1];
+        assert_eq!(own[&6], [5, 2, 0, 1, 5, 0, 64, 0]);
+        let table = [&[5, 2, 0, 0, 0, 0, 0, 0, 64, 0][..], &NETWORK];
+        let table = [&table.concat()[..], &[5, 0, 1, 0, 0, 0, 0, 0]].concat();
+        assert_eq!(own[&108], table);
+        assert!(own.contains_key(&100), "the rest is still there");
+    }
+    let mut hear = |order: u8| {
+        let start = [&[0x88, 2, 0, 0][..], &OWN, &NETWORK, &OTHER].concat();
+        let frame = [&start[..], &[order << 4, 0, 5, 0], b"data"].concat();
+        fake.borrow_mut().hear([0, 0, 0, 36 << 8, 0], &[], &frame);
+        let order = |(frame, _): (Vec<u8>, Heard)| frame[22] >> 4;
+        read(&mut chip).into_iter().map(order).collect::<Vec<_>>()
+    };
+    assert_eq!(hear(5), [5]);
+    assert!(hear(7).is_empty());
+    assert!(hear(8).is_empty());
+    assert_eq!(hear(6), [6, 7, 8]);
+    assert!(hear(6).is_empty());
+    // It ends.
+    let ends = [3, 2, 0, 1 << 3 | 5 << 4, 1, 0];
+    assert!(say(&mut chip, &fake, &ends).is_empty());
+    assert_eq!(fake.borrow().stations[&1][&6], [5, 2, 0, 0, 0, 0, 0, 0]);
+}
+
+#[test]
+fn several_that_go_out_in_a_row() {
+    let (mut chip, fake) = enter(&wide(36, 5));
+    let start = [&[0x88, 1, 0, 0][..], &NETWORK, &OWN, &OTHER].concat();
+    let send = |chip: &mut Chip<Usb<Wire>>, count: u8| {
+        for at in 0..count {
+            let frame = [&start[..], &[0, 0, 0, 0], b"data", &[at]].concat();
+            let action = Action::Send {
+                frame,
+                is_protected: false,
+            };
+            chip.perform(&action).unwrap();
+        }
+        let sent = std::mem::take(&mut fake.borrow_mut().sent);
+        let all = sent.into_iter().map(|(_, _, frame)| frame);
+        all.collect::<Vec<_>>()
+    };
+    let sent = send(&mut chip, 20);
+    // The last ones wait for the answer.
+    assert_eq!(sent.len(), 17);
+    assert_eq!(sent[16][24..], [3, 0, 1, 2, 16, 0, 0, 0, 1]);
+    let sent = say(&mut chip, &fake, &[3, 1, 1, 0, 0, 2, 8, 0, 0]);
+    let order: Vec<_> = sent.iter().map(|one| *one.last().unwrap()).collect();
+    assert_eq!(order, [16, 17, 18, 19]);
+    {
+        let fake = fake.borrow();
+        let own = &fake.stations[&1];
+        assert_eq!(own[&6], [0, 1, 0, 1, 16, 0, 32, 0]);
+        let mut table = vec![0, 1, 0, 0, 16, 0, 1, 0, 32, 0];
+        table.resize(24, 0);
+        assert_eq!(own[&108], table);
+    }
+    assert_eq!(send(&mut chip, 3).len(), 3);
+    // It no longer takes them.
+    assert!(say(&mut chip, &fake, &[3, 2, 0, 0, 1, 0]).is_empty());
+    assert_eq!(fake.borrow().stations[&1][&6], [0, 1, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(send(&mut chip, 3).len(), 3);
 }
 
 #[test]
@@ -537,7 +683,12 @@ fn read(chip: &mut Chip<Usb<Wire>>) -> Vec<(Vec<u8>, Heard)> {
 
 #[test]
 fn what_comes_in() {
-    let (mut chip, fake) = enter(&fast(Band::Five, 36));
+    what_comes_in_as(0x7961);
+    what_comes_in_as(0x7925);
+}
+
+fn what_comes_in_as(model: u32) {
+    let (mut chip, fake) = enter_as(model, &fast(Band::Five, 36));
     let hear = |about: u32, more: u32, last: u32, groups: &[u8], frame: &[u8]| {
         let mut fake = fake.borrow_mut();
         fake.hear([0, about, more, 157 << 8, last], groups, frame);
@@ -636,7 +787,12 @@ fn garbage() {
 
 #[test]
 fn keys_start_where_they_are() {
-    let (mut chip, fake) = enter(&fast(Band::Five, 36));
+    keys_start_where_they_are_as(0x7961);
+    keys_start_where_they_are_as(0x7925);
+}
+
+fn keys_start_where_they_are_as(model: u32) {
+    let (mut chip, fake) = enter_as(model, &fast(Band::Five, 36));
     let install = |chip: &mut Chip<Usb<Wire>>, kind, number, sequence| {
         let key = Key {
             kind,
@@ -677,7 +833,12 @@ fn keys_start_where_they_are() {
 /// With TKIP, only what goes to everyone, and well signed.
 #[test]
 fn an_old_key_for_everyone() {
-    let (mut chip, fake) = enter(&fast(Band::Five, 36));
+    an_old_key_for_everyone_as(0x7961);
+    an_old_key_for_everyone_as(0x7925);
+}
+
+fn an_old_key_for_everyone_as(model: u32) {
+    let (mut chip, fake) = enter_as(model, &fast(Band::Five, 36));
     let key = Key {
         kind: KeyKind::Group,
         number: 1,

@@ -5,6 +5,7 @@
 #![allow(dead_code)]
 
 pub mod board;
+pub mod newer;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -20,6 +21,8 @@ const DOWNLOAD: u32 = 0x7400_0008;
 const TABLE: u32 = 0x820D_4230;
 const RESET: u32 = 0x7000_2600;
 const RESET_STATE: u32 = 0x7400_0A20;
+const NEWER_RESET: u32 = 0x7002_8600;
+const NEWER_RESET_STATE: u32 = 0x184C_1604;
 
 /// The control endpoint has not wanted it.
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -49,6 +52,12 @@ pub type Section = (u32, u32, Vec<u8>);
 #[derive(Default)]
 pub struct Fake {
     pub registers: HashMap<u32, u32>,
+    /// It is one of the newer ones, and what is only of those.
+    pub is_newer: bool,
+    /// It has two halves, and it is told which one to use.
+    pub is_double: bool,
+    pub is_last: bool,
+    pub newer: newer::Newer,
     pub now: u64,
     /// The next requests that fail.
     pub stalls: u32,
@@ -58,6 +67,12 @@ pub struct Fake {
     /// The patch is already there, because of the other half of the chip.
     pub is_patched: bool,
     has_turn: bool,
+    /// It is being given the patch of what is shared, and whether it already has it.
+    is_sharing: bool,
+    is_shared: bool,
+    pub rejects_shared: bool,
+    /// The other half of the chip has it.
+    pub keeps_shared: bool,
     pub sections: Vec<Section>,
     left: usize,
     pub start: Option<(u32, u32)>,
@@ -81,7 +96,7 @@ pub struct Fake {
     pub sent: Vec<(usize, Vec<u32>, Vec<u8>)>,
 }
 
-fn half(data: &[u8], at: usize) -> u16 {
+pub fn half(data: &[u8], at: usize) -> u16 {
     u16::from_le_bytes(data[at..at + 2].try_into().unwrap())
 }
 
@@ -123,13 +138,41 @@ impl Fake {
         }
     }
 
+    /// One of the other models.
+    pub fn of(model: u32) -> Self {
+        let mut fake = Self::new();
+        // This one says that it is another one, and in what it is not.
+        let (says, variant) = match model {
+            0x7920 => (0x7961, 1 << 7),
+            0x7927 => (0x6639, 0),
+            _ => (model, 0),
+        };
+        fake.registers.insert(0x7001_0200, says);
+        fake.registers.insert(0x7001_0020, variant);
+        fake.is_newer = [0x7925, 0x7927, 0x7928].contains(&model);
+        (fake.is_double, fake.is_last) = (model == 0x7927, model == 0x7928);
+        fake
+    }
+
     pub fn register(&self, register: u32) -> u32 {
         self.registers.get(&register).copied().unwrap_or(0)
     }
 
     fn write(&mut self, register: u32, value: u32) {
         self.registers.insert(register, value);
+        if self.is_newer {
+            let is_last = self.is_last;
+            self.newer.write(&self.registers, register, value, is_last);
+        }
         match register {
+            NEWER_RESET if self.is_newer && value & 1 != 0 => {
+                self.reset();
+                self.registers.insert(NEWER_RESET_STATE, 0);
+            }
+            NEWER_RESET if self.is_newer => {
+                self.registers.insert(NEWER_RESET_STATE, 0x1D1E);
+            }
+            RESET if self.is_newer => panic!("that is of the others"),
             TABLE => assert_ne!(value & 1 << 12, 0, "without clearing anything"),
             RESET if value & 1 != 0 => {
                 self.reset();
@@ -146,11 +189,13 @@ impl Fake {
     fn reset(&mut self) {
         self.resets += 1;
         (self.is_patched, self.has_turn, self.left) = (false, false, 0);
+        (self.is_sharing, self.is_shared) = (false, self.keeps_shared);
         self.sections.clear();
         self.stations.clear();
         self.network.clear();
         self.keys.clear();
         (self.start, self.search) = (None, None);
+        self.newer = newer::Newer::default();
         self.registers.insert(PROGRAM, 0);
     }
 
@@ -162,12 +207,15 @@ impl Fake {
         self.register(PROGRAM) & 3 == 3
     }
 
-    fn tell(&mut self, kind: u8, turn: u8, flags: u8, outcome: u8, body: &[u8]) {
-        let mut packet = vec![0; 36];
-        packet[..2].copy_from_slice(&(36 + body.len() as u16).to_le_bytes());
+    pub fn tell(&mut self, kind: u8, turn: u8, flags: u8, outcome: u8, body: &[u8]) {
+        // The newer ones have two words more at the start.
+        let start = if self.is_newer { 36 } else { 28 };
+        let size = start + 8;
+        let mut packet = vec![0; size];
+        packet[..2].copy_from_slice(&((size + body.len()) as u16).to_le_bytes());
         packet[3] = 7 << 3;
-        (packet[28], packet[29], packet[30]) = (kind, turn, flags);
-        packet[32] = outcome;
+        packet[start..start + 3].copy_from_slice(&[kind, turn, flags]);
+        packet[start + 4] = outcome;
         packet.extend(body);
         let way = match self.is_working() {
             true => Way::Program,
@@ -178,10 +226,16 @@ impl Fake {
 
     pub fn finish_search(&mut self) {
         assert!(self.search.take().is_some());
+        if self.is_newer {
+            return self.finish_newer_search();
+        }
         self.tell(0x0D, 0, 0, 0, &[0; 8]);
     }
 
     pub fn fall(&mut self) {
+        if self.is_newer {
+            return self.tell_news(0x0A, b"assert");
+        }
         self.tell(0xF0, 0, 0, 0, b"assert");
     }
 
@@ -194,6 +248,7 @@ impl Fake {
         match output {
             0 => self.obey(message),
             1 if self.is_loading() => self.load(message),
+            5 if self.is_double => panic!("there everything goes together"),
             1 | 5 => {
                 let words: Vec<u32> = (0..16).map(|at| word(message, at * 4)).collect();
                 assert_eq!(words[0] & 0xFFFF, message.len() as u32);
@@ -207,6 +262,9 @@ impl Fake {
     fn load(&mut self, piece: &[u8]) {
         assert!(piece.len() <= self.left, "more than it was told");
         self.left -= piece.len();
+        if let Some(section) = self.newer.shared.last_mut().filter(|_| self.is_sharing) {
+            return section.extend(piece);
+        }
         self.sections.last_mut().unwrap().2.extend(piece);
     }
 
@@ -214,11 +272,13 @@ impl Fake {
         let first = word(message, 0);
         assert_eq!(first & 0xFFFF, message.len() as u32);
         assert_eq!(first >> 16, 0x4100, "it is not an order");
-        assert_eq!(word(message, 4), 0x8001_0000);
+        let expected = if self.is_newer { 0x4000 } else { 0x8001_0000 };
+        assert_eq!(word(message, 4), expected);
         assert_eq!(message[8..32], [0; 24]);
         let own = &message[32..];
         assert_eq!(usize::from(half(own, 0)), own.len());
-        let (asked, turn, body) = if own[11] == 7 {
+        let is_setting = self.is_newer && half(own, 2) == 0x0E;
+        let (asked, turn, body) = if own[11] == if is_setting { 6 } else { 7 } {
             assert_eq!((own[4], own[5], own[6], own[10]), (0, 0xA0, 0, 0));
             assert_eq!(own[12..16], [0; 4]);
             (Asked::Unified(half(own, 2)), own[7], &own[16..])
@@ -242,12 +302,21 @@ impl Fake {
         if self.mute.as_ref() == Some(&asked) {
             return;
         }
-        self.answer(asked, turn, body);
+        match asked {
+            Asked::Unified(number) if self.is_newer => self.answer_newer(number, turn, body),
+            Asked::Loader(_) => self.answer(asked, turn, body),
+            other if self.is_newer => panic!("it does not understand {other:x?}"),
+            asked => self.answer(asked, turn, body),
+        }
     }
 
     fn answer(&mut self, asked: Asked, turn: u8, body: &[u8]) {
         match asked {
+            Asked::Loader(which @ 0x30..=0x32) if self.is_last => {
+                self.answer_shared(which, turn, body);
+            }
             Asked::Loader(0x10) => {
+                assert_eq!(self.is_last, self.is_shared && !self.is_sharing);
                 let outcome = match word(body, 0) {
                     1 if self.is_patched => 1,
                     1 => {
@@ -266,7 +335,10 @@ impl Fake {
             Asked::Loader(kind @ (0x01 | 0x05)) => {
                 assert_eq!(self.left, 0, "the last one is not whole");
                 let [address, size, mode] = [0, 4, 8].map(|at| word(body, at));
-                assert_eq!(kind == 5, [0x20_0000, 0x90_0000].contains(&address));
+                let is_of_patch = [0x20_0000, 0x90_0000].contains(&address)
+                    || self.is_newer && !self.is_last && address == 0xE000_2800
+                    || self.is_last && address == 0xE000_2000;
+                assert_eq!(kind == 5, is_of_patch);
                 assert_ne!(mode & 1 << 31, 0);
                 self.sections.push((address, mode, Vec::new()));
                 self.left = size as usize;
@@ -275,10 +347,17 @@ impl Fake {
             Asked::Loader(0x07) => {
                 assert!(self.has_turn && self.left == 0);
                 self.is_patched = true;
+                self.newer.patch = self.sections.len();
                 self.tell(1, turn, 0, 0, &[]);
             }
             Asked::Loader(0x02) => {
                 assert!(self.is_patched && !self.has_turn && self.left == 0);
+                if word(body, 0) & 1 << 3 != 0 {
+                    assert!(self.is_last && self.newer.radio.is_empty());
+                    self.newer.radio = self.sections.split_off(self.newer.patch);
+                    return self.tell(1, turn, 0, 0, &[]);
+                }
+                assert_eq!(self.newer.radio.is_empty(), !self.is_last);
                 self.start = Some((word(body, 0), word(body, 4)));
                 self.tell(1, turn, 0, 0, &[]);
                 if self.fails_to_start > 0 {
@@ -323,6 +402,39 @@ impl Fake {
             }
             other => panic!("nobody has said what {other:x?} is"),
         }
+    }
+
+    /// The patch of what is shared: what it is signed with has to come before the rest.
+    fn answer_shared(&mut self, which: u8, turn: u8, body: &[u8]) {
+        assert_eq!(self.left, 0, "the last one is not whole");
+        let (outcome, turn) = match which {
+            0x30 if word(body, 0) == 1 => {
+                self.is_sharing = !self.is_shared;
+                (u8::from(self.is_shared), 0)
+            }
+            0x30 => {
+                assert!(self.is_sharing);
+                self.is_sharing = false;
+                (3, 0)
+            }
+            0x31 => {
+                assert_eq!(word(body, 0), 0);
+                assert!(self.is_sharing && !self.is_shared);
+                assert!(self.newer.shared.len() != 1 || self.newer.is_signed);
+                self.newer.shared.push(Vec::new());
+                self.left = word(body, 4) as usize;
+                (0, turn)
+            }
+            _ => {
+                assert_eq!(body, [0; 4]);
+                match self.newer.is_signed {
+                    true => self.is_shared = true,
+                    false => self.newer.is_signed = true,
+                }
+                (self.rejects_shared.into(), 0)
+            }
+        };
+        self.tell(1, turn, 0, outcome, &[]);
     }
 
     fn learn(&mut self, number: u16, body: &[u8]) {
@@ -373,7 +485,9 @@ impl Fake {
             return;
         }
         if kind == TABLE {
-            assert_eq!((part[0], part[1]), (whose, 1));
+            const CHANGES: u8 = 2;
+            assert_eq!(part[0], whose);
+            assert!(part[1] == 1 || part[1] == CHANGES && self.stations.contains_key(&whose));
             let all = parts(&part[8..]);
             assert_eq!(usize::from(half(&part, 2)), all.len());
             // Those of the table go apart from the others.
@@ -393,11 +507,18 @@ impl Fake {
     fn carry(&mut self, output: usize, words: Vec<u32>, frame: &[u8]) {
         assert!(self.is_working());
         assert!(self.stations.contains_key(&1), "it does not know to whom");
+        if self.is_newer {
+            self.check_place();
+        }
         self.sent.push((output, words, frame.into()));
     }
 
     /// Something from the air: what goes in each word, the groups that come with it, and the frame.
     pub fn hear(&mut self, words: [u32; 5], groups: &[u8], frame: &[u8]) {
+        if self.is_newer {
+            let (words, groups) = newer::turn_around(words, groups);
+            return self.hear_newer(words, &groups, frame);
+        }
         let size = 24 + groups.len() + frame.len();
         let mut packet = Vec::new();
         let first = size as u32 | 2 << 27;
@@ -406,6 +527,17 @@ impl Fake {
         }
         packet.extend(groups);
         packet.extend(frame);
+        self.out.push_back((Way::Air, packet));
+    }
+}
+
+impl Fake {
+    /// The same, as the newer ones say it.
+    pub fn hear_newer(&mut self, words: [u32; 5], groups: &[u8], frame: &[u8]) {
+        let first = (32 + groups.len() + frame.len()) as u32 | 2 << 27;
+        let words = [first, words[1], words[2], words[3], words[4], 0, 0, 0];
+        let words = words.map(u32::to_le_bytes);
+        let packet = [words.as_flattened(), groups, frame].concat();
         self.out.push_back((Way::Air, packet));
     }
 }
@@ -523,6 +655,28 @@ pub fn code() -> (Vec<u8>, Vec<Section>) {
     (file, sections)
 }
 
+/// That of what is shared, and what has to arrive.
+pub fn shared() -> (Vec<u8>, Vec<Vec<u8>>) {
+    let sizes = [300_u32, 5000, 64];
+    let mut file: Vec<u8> = (0..96).collect();
+    file[44..48].copy_from_slice(&3_u32.to_le_bytes());
+    let mut start = 96 + 3 * 64;
+    for (kind, size) in [0x1_0005_u32, 0x1_0002, 0x1_0002].into_iter().zip(sizes) {
+        file.extend([kind, start, size].map(u32::to_le_bytes).as_flattened());
+        file.resize(file.len() + 52, 0xAB);
+        start += size;
+    }
+    let mut data = (1..).zip(sizes).map(|(number, size)| {
+        let own = (0..size).map(|at| at as u8 ^ number);
+        own.collect::<Vec<u8>>()
+    });
+    let first = data.next().unwrap();
+    let others: Vec<_> = data.collect();
+    let whole = [&file[32..], &first].concat();
+    file.extend([first, others.concat()].concat());
+    (file, [vec![whole], others].concat())
+}
+
 /// Each of the ways to reach it.
 pub trait Reach: Link<Error: std::fmt::Debug + PartialEq> {
     fn new(fake: Rc<RefCell<Fake>>) -> Self;
@@ -535,9 +689,15 @@ impl Reach for Usb<Wire> {
 }
 
 pub fn started_by<L: Reach>() -> (Chip<L>, Rc<RefCell<Fake>>) {
-    let fake = Rc::new(RefCell::new(Fake::new()));
+    started_as(0x7961)
+}
+
+pub fn started_as<L: Reach>(model: u32) -> (Chip<L>, Rc<RefCell<Fake>>) {
+    let fake = Rc::new(RefCell::new(Fake::of(model)));
     let mut chip = Chip::new(L::new(fake.clone()));
-    chip.start(&patch().0, &code().0).unwrap();
+    let more = [&shared().0[..], &code().0];
+    let more = if model == 0x7928 { &more[..] } else { &[] };
+    chip.start_with(&patch().0, &code().0, more).unwrap();
     (chip, fake)
 }
 

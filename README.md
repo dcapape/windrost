@@ -310,9 +310,8 @@ Registry tests run only inside windrost, never on the host. [CLAUDE.md](CLAUDE.m
   loudspeakers and headphones.
   Of the Bluetooth adapters that need a firmware file, only those of MediaTek have it, and no real
   adapter has been tested yet.
-- **Wifi:** there is a driver only for the MediaTek MT7921, by USB or inside the computer, and MT7922, for
-  those of Intel from the 7260 to the AX211, and for the Realtek RTL8821C and RTL8822B, by USB or inside
-  the computer. Of the real ones, only an MT7922 has been tried: it finds
+- **Wifi:** there is a driver for many cards of MediaTek, Intel, Realtek, Qualcomm Atheros and Ralink, inside
+  the computer or by USB: [the list](docs/compatibility.md#wifi). Of the real ones, only an MT7922 has been tried: it finds
   networks, but nobody has come into one with it yet. Everything else is there, with WPA2 and WPA3, and
   is tested with a made-up card.
 - **Windows drivers:** only those that are software. None of a device works: there are no Plug and Play,

@@ -3,11 +3,13 @@
 
 use super::{Card, is_there, look_around, now, plug};
 use crate::{firmware, limine, println, scheduler, time};
+use ::wifi::security::Skills;
 use ::wifi::station::Action;
 use ::wifi::wire::Report;
 use ::wifi::{Band, Mac};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
+use comun::random;
 use core::fmt::Debug;
 use core::hint::spin_loop;
 use core::sync::atomic::{AtomicUsize, Ordering};
@@ -28,12 +30,23 @@ pub fn rest(waited: u64) {
     }
 }
 
+/// For a card that comes without its address.
+pub fn random_mac() -> Mac {
+    let mut mac = [0; 6];
+    random::fill(&mut mac);
+    mac
+}
+
 /// What the library of each maker knows how to do.
 pub trait Driver {
     type Error: Debug + PartialEq;
     /// As it is called, and as the folder of its firmware is called.
     const MAKER: &'static str;
     const FOLDER: &'static str;
+    /// For those that do not have them all in the same one.
+    fn folder(&self) -> &'static str {
+        Self::FOLDER
+    }
 
     /// What it is called, and the files that it needs.
     fn identify(&mut self) -> Result<(&'static str, Vec<&'static str>), Failure<Self::Error>>;
@@ -50,6 +63,12 @@ pub trait Driver {
 
     fn mac(&self) -> Mac;
     fn abilities(&self) -> Vec<(Band, Vec<u8>)>;
+    /// What it can do about how a network is protected.
+    fn skills(&self) -> Skills {
+        Skills::ALL
+    }
+    /// It comes in by itself, and that takes it a while.
+    const IS_SLOW: bool = false;
     fn receive(&mut self) -> Result<Vec<Report>, Failure<Self::Error>>;
     fn perform(&mut self, action: &Action) -> Result<(), Failure<Self::Error>>;
 }
@@ -182,8 +201,14 @@ impl<D: Driver> Known<D> {
     fn read_files(&mut self) -> Result<Option<Vec<Vec<u8>>>, Failure<D::Error>> {
         let (name, files) = self.driver.identify()?;
         self.name = name;
-        let read = |name| {
-            let file = firmware::read(D::FOLDER, name);
+        let own_folder = self.driver.folder();
+        let read = |name: &'static str| {
+            // Those that have files in several folders say in which one each is.
+            let (folder, own) = match name.split_once('/') {
+                Some(both) if own_folder.is_empty() => both,
+                _ => (own_folder, name),
+            };
+            let file = firmware::read(folder, own);
             if file.is_none() {
                 println!("Wifi: falta el firmware {name}, o está dañado");
             }
@@ -254,6 +279,14 @@ impl<D: Driver<Error: Send> + Send> Card for Known<D> {
         self.driver.abilities()
     }
 
+    fn skills(&self) -> Skills {
+        self.driver.skills()
+    }
+
+    fn is_slow(&self) -> bool {
+        D::IS_SLOW
+    }
+
     fn receive(&mut self) -> Vec<Report> {
         if self.is_gone {
             return Vec::new();
@@ -281,20 +314,14 @@ impl<D: Driver<Error: Send> + Send> Card for Known<D> {
     }
 }
 
-/// Starts one and leaves it in use, if there is not another one already. `unplugged` is what it fails
-/// with when it has been unplugged, if it can be; and `starting` is let go of once it has started, or
-/// when it is not known when it is going to.
-pub fn attend<D>(driver: D, unplugged: Option<D::Error>, mut starting: Option<Starting>)
-where
-    D: Driver<Error: Send> + Send + 'static,
-{
-    const ANOTHER: &str = "Wifi: ya hay otra tarjeta, y solo se usa una";
-    if is_there() {
-        println!("{ANOTHER}");
-        return;
-    }
-    let mut card = Known {
-        driver,
+/// It goes to the heap, and what making it takes on the stack, which is small, is over soon.
+#[inline(never)]
+fn hold<D: Driver>(
+    make: impl FnOnce() -> Option<D>,
+    unplugged: Option<D::Error>,
+) -> Option<Box<Known<D>>> {
+    Some(Box::new(Known {
+        driver: make()?,
         name: D::MAKER,
         unplugged,
         trouble: None,
@@ -302,6 +329,26 @@ where
         tries: 0,
         off: None,
         is_gone: false,
+    }))
+}
+
+/// Starts the one that `make` gives, and leaves it in use if there is not another one already. `unplugged` is what it fails
+/// with when it has been unplugged, if it can be; and `starting` is let go of once it has started, or
+/// when it is not known when it is going to.
+pub fn attend<D>(
+    make: impl FnOnce() -> Option<D>,
+    unplugged: Option<D::Error>,
+    mut starting: Option<Starting>,
+) where
+    D: Driver<Error: Send> + Send + 'static,
+{
+    const ANOTHER: &str = "Wifi: ya hay otra tarjeta, y solo se usa una";
+    if is_there() {
+        println!("{ANOTHER}");
+        return;
+    }
+    let Some(mut card) = hold(make, unplugged) else {
+        return;
     };
     loop {
         match card.start() {
@@ -315,7 +362,7 @@ where
         }
     }
     let (name, [a, b, c, ..]) = (card.name, card.driver.mac());
-    if !plug(Box::new(card)) {
+    if !plug(card) {
         println!("{ANOTHER}");
         return;
     }

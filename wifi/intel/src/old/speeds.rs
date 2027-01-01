@@ -104,7 +104,8 @@ impl Speeds {
             let old = of(network.channel.band).iter().enumerate();
             let old = old.filter(|(at, _)| known >> at & 1 != 0);
             let mut old: Vec<Speed> = old.map(|(_, &speed)| speed).collect();
-            old.sort_by_key(|speed| speed.0);
+            // They are all different. The other way of sorting needs too much of the stack.
+            old.sort_unstable_by_key(|speed| speed.0);
             all.extend(old.into_iter().map(|speed| speed.1));
         }
         let slowest = slowest(network, antenna);

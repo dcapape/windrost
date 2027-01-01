@@ -64,6 +64,23 @@ fn signal(heard: u32, antennas: u8) -> i8 {
     }
 }
 
+/// What the words that come before a frame say of it.
+pub struct Said {
+    /// Where the frame starts, and where everything ends.
+    pub start: usize,
+    pub size: usize,
+    /// The number of the channel, as the chip counts them.
+    pub channel: u8,
+    /// How each antenna has heard it.
+    pub heard: u32,
+    pub key: u8,
+    pub number: Option<u64>,
+    pub encryption: u32,
+    pub is_undecrypted: bool,
+    /// Which one it is of those that came together, if they did.
+    pub part: u32,
+}
+
 /// `None` if the frame is broken, or the chip has not been able to decrypt it.
 pub fn read(packet: &[u8], antennas: u8) -> Option<Received> {
     let word = |at: usize| {
@@ -106,10 +123,25 @@ pub fn read(packet: &[u8], antennas: u8) -> Option<Received> {
             at += 12;
         }
     }
-    let start = at * 4 + 2 * (more >> 14 & 3) as usize;
-    let mut frame = Vec::from(packet.get(start..size.min(packet.len()))?);
+    let said = Said {
+        start: at * 4 + 2 * (more >> 14 & 3) as usize,
+        size,
+        channel: (place >> 8) as u8,
+        heard,
+        key: (about >> 21 & 3) as u8,
+        number,
+        encryption: about >> 16 & 0x1F,
+        is_undecrypted: about & 0b11 << 23 != 0,
+        part: last & 3,
+    };
+    finish(packet, said, antennas)
+}
+
+/// Takes the frame out of what has arrived. `None` if the chip has not been able to decrypt it.
+pub fn finish(packet: &[u8], said: Said, antennas: u8) -> Option<Received> {
+    let mut frame = Vec::from(packet.get(said.start..said.size.min(packet.len()))?);
     let header = header(&frame)?;
-    let part = last & 3;
+    let part = said.part;
     if part != 0 {
         // Each part has the header of the whole one, with two bytes so that what follows starts at a
         // multiple of four.
@@ -123,10 +155,9 @@ pub fn read(packet: &[u8], antennas: u8) -> Option<Received> {
     /// That of before AES, and the same without looking at how it is signed.
     const TKIP: u32 = 2;
     const TKIP_UNSIGNED: u32 = 3;
-    let encryption = about >> 16 & 0x1F;
-    let is_undecrypted = about & 0b11 << 23 != 0;
+    let is_undecrypted = said.is_undecrypted;
     let is_for_all = frame[4] & 1 != 0;
-    let is_good = match encryption {
+    let is_good = match said.encryption {
         0 | OF_ORDERS | TKIP_UNSIGNED => false,
         // It is only for what goes to everyone.
         TKIP => is_for_all,
@@ -138,11 +169,11 @@ pub fn read(packet: &[u8], antennas: u8) -> Option<Received> {
     }
     Some(Received {
         frame,
-        channel: channel((place >> 8) as u8),
-        signal: signal(heard, antennas),
+        channel: channel(said.channel),
+        signal: signal(said.heard, antennas),
         was_protected,
-        key: (about >> 21 & 3) as u8,
-        number: number.filter(|_| was_protected),
+        key: said.key,
+        number: said.number.filter(|_| was_protected),
         is_next: part == 1 || part == 2,
     })
 }

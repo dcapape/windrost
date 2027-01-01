@@ -77,17 +77,34 @@ impl<L: Link> Chip<L> {
         self.long_order(RADIO, 16, &about)
     }
 
-    /// Its program adjusts the radio to the channel where it is. It takes a while.
-    pub(crate) fn calibrate(&mut self) -> Result<(), L::Error> {
+    /// Asks its program to adjust the radio to the channel where it is.
+    pub(crate) fn order_calibration(&mut self, how: u8) -> Result<(), L::Error> {
         const CALIBRATE: u8 = 0x0E;
+        self.long_order(CALIBRATE, 9, &[how])
+    }
+
+    /// The radio is adjusted to the channel where it is. It takes a while.
+    pub(crate) fn calibrate(&mut self) -> Result<(), L::Error> {
         const STATE: u8 = 0x08;
         const IS_DONE: u32 = 0xABCDE;
         const PATIENCE: u64 = 6000;
         const EACH: u64 = 20;
         const IN_PIECES: u8 = 1 << 1;
+        if self.model == Model::Rtl8822c {
+            return self.calibrate_8822c();
+        }
+        if self.model.has_four() {
+            return self.calibrate_8814a();
+        }
+        if self.model.is_older() {
+            return self.calibrate_older();
+        }
+        if self.model == Model::Rtl8723d {
+            return self.calibrate_8723d();
+        }
         let is_in_pieces = self.model == Model::Rtl8821c && self.is_in();
         let how = if is_in_pieces { IN_PIECES } else { 0 };
-        self.long_order(CALIBRATE, 9, &[how])?;
+        self.order_calibration(how)?;
         let start = self.link.now();
         while self.read_radio(0, STATE)? != IS_DONE {
             if self.link.now().saturating_sub(start) > PATIENCE {

@@ -425,42 +425,77 @@ behind them, and say so with the error that Windows gives in that case:
 
 - **Only one real card has been tried**, a MediaTek MT7922 inside a laptop: it starts and finds the
   networks around it, but nobody has come into one with it yet. The rest has been tested only with
-  made-up cards. There is a driver for two chips of MediaTek, for some cards of Intel and for two chips of
-  Realtek:
+  made-up cards. There is a driver for these:
   - Inside the computer, by PCI Express, the MT7921 (`14C3:7961`, and `14C3:0608`, the AMD RZ608) and
-    the MT7922 (`14C3:7922`, `0B48:7922`, and `14C3:0616`, the AMD RZ616).
+    the MT7922 (`14C3:7922`, `0B48:7922`, and `14C3:0616`, the AMD RZ616), and also the MT7902
+    (`14C3:7902`), the MT7920 (`14C3:7920`) and the MT7925 (`14C3:7925` and `0717`).
+    Also the MT7927 (`7927`, `6639` and `0738`) and
+    the MT7928 (`7928` and `7935`).
   - By USB, the MT7921 (MT7921AU): those that say `0E8D:7961`, Comfast CF-952AX, Netgear A7500 and
-    A8000, and TP-Link TXE50UH.
+    A8000, and TP-Link TXE50UH. Also the MT7902 (`0E8D:7902`), the MT7927
+    (`0E8D:6639`) and the MT7925 (`0E8D:7925`, `0846:9050`
+    and `0846:9072`).
+  - The older MediaTek MT7612, MT7602, MT7632 and MT7662, inside the computer (`14C3:7662`, `7612` and
+    `7602`) and by USB, such as the Netgear A6210 and the adapter of the Xbox: the list is in
+    `wifi/mediatek-old/src/usb.rs`. Also the small USB
+    adapters with an MT7601 (`148F:7601` and others, in `wifi/mediatek-7601/src/usb.rs`). The MT7610 and
+    MT7630 do not work.
   - The Intel AX200 (`8086:2723`), and the AX201, the AX101, the 9560 and the 9461 of the
     processors of the tenth and eleventh generations (`8086:02F0`, `06F0`, `34F0`, `3DF0`, `4DF0`, `43F0`
     and `A0F0`).
   - The Intel AX210 (`8086:2725`), and the AX211, the AX411, the AX201, the AX101, the 9560 and the 9461
-    of later processors (`8086:51F0`, `51F1`, `54F0`, `7A70`, `7AF0` and `7F70`).
+    of later processors (`8086:51F0`, `51F1`, `54F0`, `7A70`, `7AF0`, `7F70`, `2729` and `7E40`).
+  - The Intel BE200 (`8086:272B`), and the BE201 and the AX211 that go with the processors that say
+    `8086:A840` or `8086:4D40`. They are used as if they were an AX210.
   - The Intel cards from before the AX200: 7260 (`8086:08B1`, `08B2`), 3160 (`08B3`, `08B4`), 7265
     (`095A`, `095B`), 3165 (`3165`, `3166`), 3168 (`24FB`), 8260 (`24F3` to `24F6`), 8265 (`24FD`), 9260
     (`2526`, `271B`, `271C`), and the 9560 and the 9461 of earlier processors (`9DF0`, `A370`, `30DC` and
     `31DC`).
-  - The Realtek RTL8821C and RTL8822B. Inside the computer, `10EC:C821`, `10EC:B821` and `10EC:B822`. By
-    USB, the 15 and 36 adapters that Linux knows with each of them, which have those chips under many
-    brands: the list is in `wifi/realtek/src/usb.rs`. None of them has been tried yet.
-- No other card works: neither the other ones of MediaTek and Intel, such as the BE200, those before the
-  7260 and those that say `8086:2729` or `8086:7E40`, nor the other ones of Realtek, nor those of
-  Qualcomm and the rest. When
-  it starts, windrost writes which one there is, if it is inside the computer.
-- With these cards, the 2.4 and 5 GHz bands are used, with channels of 20 MHz and 802.11n, so it goes much
-  slower than the card can. The 6 GHz band is not used, and neither are 802.11ac and 802.11ax. Those of
-  MediaTek send with 20 dBm at most, those of Intel choose it on their own, and those of Realtek follow the
-  table of the country that they have written inside. In the channels where not
-  every country lets one speak first, they only listen until they hear a network. windrost does not check the
+  - The Realtek RTL8821C (`10EC:C821` and `B821`), RTL8822B (`B822`), RTL8822C (`C822` and `C82F`),
+    RTL8723D (`D723`) and RTL8814A (`8813`), inside the computer. By USB, all of those and the RTL8812A and
+    RTL8821A, under many brands: the list is in `wifi/realtek/src/usb.rs`.
+  - The Realtek of wifi 6 and 7: RTL8851B (`10EC:B851`), RTL8852A (`8852` and `A85A`), RTL8852B (`B852` and
+    `B85B`), RTL8852BT (`B520`), RTL8852C (`C852`) and RTL8922A (`8922` and `892B`), inside the computer, and all but the RTL8852BT also
+    by USB: the list is in `wifi/realtek-ax/src/usb.rs`. The Bluetooth of the same card has no turn
+    while there is a network of 2.4 GHz and, with the RTL8922A, while it is in use.
+  - The Qualcomm Atheros QCA6174 and QCA6164 (`168C:003E` and `0041`), QCA9377 (`0042`), QCA988X (`003C`,
+    and `0777:11AC`) and QCA9887 (`0050`), inside the computer. Each board needs its own numbers for the
+    radio: if those that come with the firmware do not have them, the card is not used.
+  - The Qualcomm WCN6855, QCA2066 and QCA6698AQ (`17CB:1103`), the QCA6390 (`17CB:1101`) and the WCN7850
+    (`17CB:1107`), inside the computer, such as those sold as FastConnect 6900 and 7800. Here too, a board
+    that is not in its file is not used.
+  - The Atheros with an AR5416 (`168C:0023`), AR5418 (`0024`), AR9160 (`0027`) or AR9xxx. Inside the
+    computer, the AR9280 (`0029` and `002A`), AR9285 (`002B`), AR2427 (`002C`), AR9287 (`002D` and
+    `002E`), AR9380 (`0030`), AR9485 (`0032` and `0037`), AR9580 (`0033`), AR9462 (`0034`) and AR9565
+    (`0036`). By USB, the AR9271, such as the TP-Link TL-WN722N of the first version, and
+    those with an AR7010.
+  - The Ralink of the RT2800 family, inside the computer and by USB, from the RT2860 and the RT2870 to the
+    RT5392 and the RT5572, by USB also the RT73 (RT2571W and RT2671) and the RT2570, and inside the
+    computer the RT61, RT2560 and RT2460. Many old adapters have one: the lists are in `wifi/ralink/src/adapters.rs` and `wifi/ralink/src/pci.rs`.
+  - The Marvell (now NXP) 88W8897 (`11AB:2B38`) and 88W8997 (`11AB:2B42` and `1B4B:2B42`), inside the
+    computer, and by USB the 88W8766, 88W8797, 88W8801 and 88W8997 (`1286:2041` to `2044`, `2049`, `204A`,
+    `204E` and `2052`). They do not do WPA3, except the 88W8997, which only uses it if the network has no
+    other way.
+  - Some of Broadcom and Cypress that come into the networks by themselves, inside the computer and by USB.
+    windrost does not bring their firmware, so for now they are recognised but **do not work**.
+- No other card works: neither the other ones of these makers, nor those of the rest. When it starts,
+  windrost writes which one there is, if it is inside the computer.
+- With these cards, the 2.4 and 5 GHz bands are used, with 802.11n in channels of 20 MHz. In 5 GHz, those of
+  MediaTek, those of Realtek except the RTL8723D, those of Qualcomm except the AR9xxx and those of Intel from
+  the AX200 on also use 802.11ac and channels of 40 and 80 MHz. The 6 GHz band is not used, and neither are
+  the channels of 160 MHz, 802.11ax and 802.11be, so it goes slower than the card can. Those of MediaTek
+  send with 20 dBm at most, those of Intel choose it on their own, and those of Realtek follow the table of
+  the country that they have written inside. In the channels where not every country lets one speak first,
+  they only listen until they hear a network. windrost does not check the
   signature of the frames that put everyone out (BIP), and ignores them.
+- Those of MediaTek and those of Intel from the AX200 on sleep when there is nothing to send or receive. The
+  others are always awake, which uses more battery.
 - If the program of the card fails, it is loaded again. If it keeps failing, after three times in a row it
   is left alone until it is unplugged and plugged in again or, inside the computer, until windrost starts
   again.
-- With those of Realtek, the USB ones stay at the speed of the port at which they start: they are not told to
-  change to USB 3. Those that also have Bluetooth share the antenna in a fixed way, without looking at what
-  Bluetooth is doing: with both in use, either of them may go slowly or be cut off now and then. They
-  search channel by channel from this computer, which takes about four seconds, and only ask who is there
-  in channels 1 to 11 of the 2.4 GHz band.
+- Those of Realtek before wifi 6 that share the antenna with Bluetooth take turns with it. This has been tested only with
+  made-up chips, so with both in use either of them could go slowly or be cut off now and then. They search
+  channel by channel from this computer, which takes a few seconds.
 - If a card of Intel is switched off with a switch or a key of the computer, windrost says so when it starts
   and uses it as soon as it is switched on.
 - Networks can be open or have a password, with WPA2 or WPA3. Those that use the old encryption (TKIP)

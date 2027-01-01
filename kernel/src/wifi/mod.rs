@@ -2,11 +2,20 @@
 //! any other card. The passwords are not here: a service has them, `wlansvc.exe`, which is told what
 //! happens and answers what has to be done.
 
+mod atheros;
+mod broadcom;
 mod intel;
+mod marvell;
 mod mediatek;
+mod mediatek_7601;
+mod mediatek_old;
 mod port;
+mod qualcomm;
+mod qualcomm_ax;
+mod ralink;
 pub mod real;
 mod realtek;
+mod realtek_ax;
 pub mod slot;
 pub mod tests;
 
@@ -20,7 +29,7 @@ use crate::second::Second;
 use crate::sync::Mutex;
 use ::wifi::Band;
 use ::wifi::element::{self, kind as piece};
-use ::wifi::security::{Kind, Method};
+use ::wifi::security::{Kind, Method, Skills};
 use ::wifi::station::{
     Action, Event, Key, KeyKind, Network, Reason, State as Moment, Station, Way,
 };
@@ -48,6 +57,14 @@ pub trait Card: Send {
     fn mac(&self) -> Mac;
     /// The elements that say what it can do, in each band.
     fn abilities(&self) -> Vec<(Band, Vec<u8>)>;
+    /// What it can do about how a network is protected.
+    fn skills(&self) -> Skills {
+        Skills::ALL
+    }
+    /// It comes in by itself, and that takes it a while.
+    fn is_slow(&self) -> bool {
+        false
+    }
     fn receive(&mut self) -> Vec<Report>;
     fn perform(&mut self, action: &Action);
     /// It has been unplugged, or no longer works.
@@ -58,6 +75,7 @@ pub trait Card: Send {
 
 struct State {
     station: Station,
+    skills: Skills,
     mac: Mac,
     /// The user wants it to be on.
     is_on: bool,
@@ -116,9 +134,11 @@ pub fn is_there() -> bool {
 
 /// Starts to use a card. False if there is already one, or no memory for it.
 pub fn plug(mut card: Box<dyn Card>) -> bool {
-    let mac = card.mac();
+    let (mac, skills) = (card.mac(), card.skills());
+    let station = Station::new(mac, card.abilities());
     let new = State {
-        station: Station::new(mac, card.abilities()),
+        station: station.with_skills(skills).with_slow_entry(card.is_slow()),
+        skills,
         mac,
         is_on: match IS_PENDING.load(Relaxed) {
             true => IS_ON.load(Relaxed),
@@ -385,6 +405,7 @@ pub fn information() -> WifiInformation {
     let state = STATE.lock();
     let Some(State {
         station,
+        skills,
         mac,
         is_on,
         ..
@@ -405,6 +426,12 @@ pub fn information() -> WifiInformation {
         is_scanning: station.is_scanning().into(),
         mac: *mac,
         network: station.current().map_or([0; 6], |network| network.mac),
+        lacks_proof: match (skills.has_proof, skills.doubts_proof) {
+            (false, _) => 1,
+            (true, true) => 2,
+            (true, false) => 0,
+        },
+        lacks_protection: (!skills.protects).into(),
     }
 }
 

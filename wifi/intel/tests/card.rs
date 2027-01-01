@@ -3,8 +3,8 @@
 mod fake;
 
 use fake::{
-    ALLOWED, Fake, Heard, KEEPS, OWN, PROTECTION, file, file_of, file_with, half, is_new, off,
-    part, radio_file, started, whole, word,
+    ALLOWED, Fake, Family, Heard, KEEPS, OWN, PROTECTION, family, file, file_of, file_with, half,
+    is_apart, is_new, off, part, radio_file, started, whole, word,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -70,13 +70,13 @@ fn data(size: usize, order: u16) -> Vec<u8> {
 fn known_ones() {
     for product in [
         0x2723, 0x02F0, 0x06F0, 0x34F0, 0x3DF0, 0x4DF0, 0x43F0, 0xA0F0, 0x2725, 0x7AF0, 0x7F70,
-        0x51F0, 0x51F1, 0x54F0, 0x7A70,
+        0x51F0, 0x51F1, 0x54F0, 0x7A70, 0x2729, 0x7E40, 0x272B, 0xA840, 0x4D40,
     ] {
         assert!(is_one(0x8086, product));
     }
-    // The programs of the next ones are told everything in another way, and those from before the 7260 are
+    // The programs of the BE211 are told everything in another way, and those from before the 7260 are
     // another thing.
-    assert!(!is_one(0x8086, 0x2729) && !is_one(0x8086, 0x7E40) && !is_one(0x8086, 0x0085));
+    assert!(!is_one(0x8086, 0xE440) && !is_one(0x8086, 0x0085));
     assert!(!is_one(0x14C3, 0x2723));
 }
 
@@ -144,6 +144,65 @@ fn models() {
     assert_eq!(double, Some("iwlwifi-so-a0-gf4-a0.pnvm"));
     assert_eq!(more(0x51F0, 0x370, 0x10A), None);
     assert_eq!(more(0x2723, 0x341, 0x10A), None);
+    let newest = [
+        (
+            0x7E40,
+            0x441,
+            0x10D,
+            "Intel AX211",
+            "ma-b0-gf-a0-89",
+            "ma-b0-gf-a0",
+        ),
+        (
+            0x7E40,
+            0x441,
+            0x1_010D,
+            "Intel AX411",
+            "ma-b0-gf4-a0-89",
+            "ma-b0-gf4-a0",
+        ),
+        (0x2729, 0x441, 0x10A, new, "ma-b0-hr-b0-89", ""),
+        (
+            0x272B,
+            0x472,
+            0x112,
+            "Intel BE200",
+            "gl-c0-fm-c0-92",
+            "gl-c0-fm-c0",
+        ),
+        (
+            0xA840,
+            0x460,
+            0x112,
+            "Intel BE201",
+            "bz-b0-fm-c0-93",
+            "bz-b0-fm-c0",
+        ),
+        (
+            0x4D40,
+            0x4B0,
+            0x10D,
+            "Intel AX211",
+            "bz-b0-gf-a0-92",
+            "bz-b0-gf-a0",
+        ),
+        (
+            0xA840,
+            0x460,
+            0x10C,
+            "Intel AX101",
+            "bz-b0-hr-b0-93",
+            "bz-b0-hr-b0",
+        ),
+    ];
+    for (product, revision, radio, name, own, second) in newest {
+        let expected = format!("iwlwifi-{own}.ucode");
+        assert_eq!(file(product, revision, radio), Ok((name, &expected[..])));
+        let second = (!second.is_empty()).then(|| format!("iwlwifi-{second}.pnvm"));
+        assert_eq!(more(product, revision, radio), second.as_deref());
+    }
+    assert_eq!(file(0x7E40, 0x441, 0x105), Err(Failure::Model(0x0441_0105)));
+    assert_eq!(file(0x272B, 0x472, 0x10D), Err(Failure::Model(0x0472_010D)));
     // A radio that is not known, and a card that is not known.
     assert_eq!(file(0x2725, 0x420, 0x10A), Err(Failure::Model(0x0420_010A)));
     assert_eq!(file(0x51F0, 0x440, 0x10D), Err(Failure::Model(0x0440_010D)));
@@ -156,6 +215,8 @@ fn starting() {
     let (chip, fake) = started();
     assert_eq!((chip.mac(), chip.step()), (OWN, Step::Ready));
     let fake = fake.borrow();
+    // The newest ones are taken again after they are reset.
+    let is_taken = u32::from(family() == Family::Newest) << 22;
     let how = match is_new() {
         // What it was before, less what is said of the radio: its step is the second one.
         false => 0x0010_0000 | 1 << 19 | 1 << 2 | 2 << 14 | 1 << 12,
@@ -163,26 +224,34 @@ fn starting() {
         true => 0x0010_0F00 | 1 << 19 | 1 << 1,
     };
     let registers = [
-        (0x000, how),
+        (0x000, how | is_taken),
         (0x004, 0x1234_5640),
         (0x00C, 0),
-        (0x03C, 2),
         (0x088, 1 << 5),
         (0x0A8, 0x800F_FFFF),
-        (0x0D4, 0x88FA_88FA),
         (0x100, 1 << 23),
         (0x240, 0xFFFF_0000),
     ];
     for (register, value) in registers {
         assert_eq!(fake.registers[&register], value, "{register:#x}");
     }
+    if family() != Family::Newest {
+        assert_eq!(fake.registers[&0x03C], 2);
+    }
+    // Only the ones that are whole in their slot, and before the newest ones, are told how long they wait.
+    let waits = [0x2723, 0x2725].contains(&whole()).then_some(0x88FA_88FA);
+    assert_eq!(fake.registers.get(&0x0D4).copied(), waits);
     let features = if is_new() { 0x03D0_5C00 } else { 0x0300_5C00 };
     assert_eq!(fake.inside[&features], 1 << 24);
     let order = |group, code| fake.has(group, code).unwrap();
     assert_eq!(order(1, 0x98), &[3, 0, 0, 0]);
     assert_eq!(order(1, 0x9B), &[3, 0, 0, 0, 0, 0, 0, 0]);
-    let clock = if is_new() { [0xF4, 1] } else { [0, 0] };
-    assert_eq!(order(2, 0x01), &[1, 0, 0, 0, clock[0], clock[1], 0, 0]);
+    let (how, clock) = match family() {
+        Family::First => (1, 0_u32),
+        Family::New => (1, 500),
+        _ => (3, 12000),
+    };
+    assert_eq!([0, 4].map(|at| word(order(2, 0x01), at)), [how, clock]);
     assert_eq!(order(1, 0x0C), &[0, 0, 0, 0, 3, 0, 0, 0, 3, 0, 0, 0]);
     assert_eq!(order(1, 0xEE)[..5], [1, 0, 0, 0, 0]);
     let all = chip.abilities();
@@ -200,7 +269,7 @@ fn the_one_in_the_processor() {
     fake.borrow_mut().registers.extend(given);
     // It has a single antenna and only one band, and nobody has said where it is.
     fake.borrow_mut().about = 0b10_0101;
-    chip.start(&file_of(false, |_| {}), None).unwrap();
+    chip.start(&file_of(Family::First, |_| {}), None).unwrap();
     let fake = fake.borrow();
     assert_eq!(chip.mac(), [2, 1, 2, 3, 4, 5]);
     assert_eq!(fake.inside[&0x0300_348C], 0xF);
@@ -215,13 +284,17 @@ fn the_one_in_the_processor() {
 
 #[test]
 fn the_one_that_chooses_its_antenna() {
-    let cards = [(0x4DF0, 0x331, false), (0x54F0, 0x370, true)];
+    let cards = [
+        (0x4DF0, 0x331, Family::First),
+        (0x54F0, 0x370, Family::New),
+        (0x7E40, 0x441, Family::Apart),
+    ];
     let all = cards.map(|card| [(card, 0x10C, true), (card, 0x10A, false)]);
-    for ((product, revision, is_new), radio, is_told) in all.concat() {
+    for ((product, revision, family), radio, is_told) in all.concat() {
         let (mut chip, fake) = off(product);
         fake.borrow_mut().registers.insert(0x028, revision);
         fake.borrow_mut().registers.insert(0x09C, radio << 12);
-        chip.start(&file_of(is_new, |_| {}), None).unwrap();
+        chip.start(&file_of(family, |_| {}), None).unwrap();
         let fake = fake.borrow();
         let told = fake.has(1, 0x6A);
         assert_eq!(told.is_some(), is_told);
@@ -282,7 +355,7 @@ fn the_new_one_in_the_processor() {
     ] {
         let (mut chip, fake) = off(product);
         fake.borrow_mut().registers.insert(0x028, 0x370);
-        chip.start(&file_of(true, |_| {}), None).unwrap();
+        chip.start(&file_of(Family::New, |_| {}), None).unwrap();
         let fake = fake.borrow();
         let order = fake.has(2, 0x01).unwrap();
         assert_eq!((word(order, 0), word(order, 4)), (how, clock));
@@ -294,16 +367,47 @@ fn the_new_one_in_the_processor() {
     let (mut chip, fake) = off(0x51F1);
     fake.borrow_mut().registers.insert(0x028, 0x370);
     fake.borrow_mut().hides_loader = true;
-    chip.start(&file_of(true, |_| {}), None).unwrap();
+    chip.start(&file_of(Family::New, |_| {}), None).unwrap();
     assert_eq!((fake.borrow().asked, fake.borrow().resets), (100, 1));
+}
+
+/// The half of the newest ones that is in the processor, which says inside of which batch it is.
+#[test]
+fn the_newest_one_in_the_processor() {
+    // What is said of it inside, and whether it has a program.
+    for (product, revision, about, works) in [
+        (0xA840, 0x460, 0x0100_0900, true),
+        (0xA840, 0x460, 0x0000_0930, true),
+        (0xA840, 0x460, 0x0000_0900, false),
+        (0x4D40, 0x4B0, 0x0000_0900, true),
+    ] {
+        let (mut chip, fake) = off(product);
+        fake.borrow_mut().registers.insert(0x028, revision);
+        let inside = [(0x03D0_3030, 0), (0x03A2_00B0, about)];
+        fake.borrow_mut().inside.extend(inside);
+        let result = chip.start(&file_of(Family::Newest, |_| {}), None);
+        if !works {
+            assert_eq!(result, Err(Failure::Model(about)));
+            continue;
+        }
+        result.unwrap();
+        let fake = fake.borrow();
+        let order = fake.has(2, 0x01).unwrap();
+        assert_eq!((word(order, 0), word(order, 4)), (2 << 2 | 1 << 1, 12000));
+        assert!(!fake.registers.contains_key(&0x0D4) && !fake.inside.contains_key(&0x0300_3480));
+        assert_eq!(chip.mac(), OWN);
+    }
 }
 
 #[test]
 fn what_its_radio_is_told() {
+    if !is_new() {
+        return;
+    }
     let try_with = |allowed, more: Option<&[u8]>| {
-        let (mut chip, fake) = off(0x2725);
+        let (mut chip, fake) = off(whole());
         fake.borrow_mut().allowed_to_be = allowed;
-        let result = chip.start(&file_of(true, |_| {}), more);
+        let result = chip.start(&file(), more);
         (result, fake.borrow_mut().radio.take())
     };
     let file = radio_file();
@@ -322,7 +426,7 @@ fn what_its_radio_is_told() {
 #[test]
 fn the_double_one() {
     for (is_double, expected) in [(true, 1), (false, 0)] {
-        let mut file = file_of(true, |_| {});
+        let mut file = file_of(Family::New, |_| {});
         if is_double {
             part(&mut file, 30, &[1, 0, 0, 0, 0xEE, 0xFB, 0x7F, 0xBF]);
         }
@@ -341,7 +445,7 @@ fn the_double_one() {
 #[test]
 fn what_is_too_long() {
     let (mut chip, fake) = off(0x2725);
-    chip.start(&file_of(true, |_| {}), None).unwrap();
+    chip.start(&file_of(Family::New, |_| {}), None).unwrap();
     for size in [4096, 5000, 9000, 12288] {
         let packet = [&(size as u32 - 4).to_le_bytes()[..], &[0xC1, 0, 0, 0x80]].concat();
         let packet = [&packet[..], &vec![0xC1; size - 8]].concat();
@@ -378,8 +482,9 @@ fn files() {
         assert_eq!(try_with(&whole[..size]), Err(Failure::File), "{size}");
     }
     // Orders that are written in another way.
+    let changed = if is_apart() { (3, 0x09) } else { (1, 0x28) };
     let other = file_with(|one| {
-        if (one.0, one.1) == (1, 0x28) {
+        if (one.0, one.1) == changed {
             one.2 = 6;
         }
     });
@@ -390,16 +495,24 @@ fn files() {
         }
     });
     assert_eq!(try_with(&other), Err(Failure::File));
-    // That of the other family.
-    let other = file_of(!is_new(), |_| {});
-    assert_eq!(try_with(&other), Err(Failure::File));
+    // Those of the other families.
+    let others = [
+        Family::First,
+        Family::New,
+        Family::Newest.min(family().max(Family::Apart)),
+    ];
+    for other in others {
+        let is_own = other == family();
+        let result = try_with(&file_of(other, |_| {}));
+        assert_eq!(result.is_ok(), is_own, "{other:?}");
+    }
     // More than fits.
     let mut long = whole.clone();
-    for _ in 0..58 {
+    for _ in 0..60 {
         part(&mut long, 19, &vec![0; 32772]);
     }
     assert_eq!(try_with(&long), Err(Failure::File));
-    for _ in 0..3 {
+    for _ in 0..4 {
         part(&mut long, 19, &[0; 8]);
     }
     assert_eq!(try_with(&long), Err(Failure::File));
@@ -458,7 +571,7 @@ fn stopping() {
     let (mut chip, fake) = joined();
     chip.stop();
     let own = fake.borrow();
-    assert!(own.queue.is_none() && own.network.is_none());
+    assert!(own.queues.is_empty() && own.network.is_none());
     let rings = if is_new() { 0x03D0_7880 } else { 0x0300_9820 };
     assert_eq!(own.inside[&rings], 0);
     drop(own);
@@ -627,6 +740,13 @@ fn real_files() {
         (0x51F0, 0x370, 0x1_010D),
         (0x51F0, 0x370, 0x10A),
         (0x51F0, 0x370, 0x105),
+        (0x7E40, 0x441, 0x10D),
+        (0x7E40, 0x441, 0x1_010D),
+        (0x7E40, 0x441, 0x10A),
+        (0x272B, 0x472, 0x112),
+        (0x4D40, 0x4B0, 0x112),
+        (0x4D40, 0x4B0, 0x10D),
+        (0x4D40, 0x4B0, 0x10A),
     ];
     for (product, revision, radio) in cards {
         let (mut chip, fake) = off(product);
