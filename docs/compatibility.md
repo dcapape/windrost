@@ -754,8 +754,12 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   - At the low level, it can only write in `AppData\LocalLow` and `AppData\Local\Temp\Low`. It can
     still **read** every file and use the network, as on Windows.
   - Neither of them can change the processes, named objects, pipes or windows of a program of a higher
-    level, read its memory, simulate keys, listen to the keyboard of the others or change the time,
-    the network, the firewall or the screen. They cannot open raw sockets either.
+    level, read its memory or change the time, the network or the firewall. They cannot open raw
+    sockets either.
+  - At the medium level, a program can change the screen, simulate keys and the mouse (`SendInput`) and listen
+    to the keyboard of the others (`WH_KEYBOARD_LL`). As on Windows, what it simulates does not reach the
+    windows of a higher level, and it does not hear what is typed in them. Here it does hear Alt+Tab and what
+    goes with the Windows key, which are for the desktop. At the low level it can do none of this.
 - Above all of them there are only four programs of the system, which the kernel opens when they are needed.
   Nobody else can change their files, open their processes or answer what they ask:
   - `keeper.exe` has [the private keys](commands-and-certificates.md#the-guardian-of-the-keys).
