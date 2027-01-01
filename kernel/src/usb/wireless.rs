@@ -87,15 +87,16 @@ pub fn find((vendor, product): (u16, u16), one: &Interface) -> Option<(Known, Ve
     };
     let bulk = |is_in| those(one, true, is_in);
     let (mut inputs, mut outputs) = (bulk(true), bulk(false));
+    // Those of MediaTek may have more than the ones that are used, which are the first ones.
+    let mut has_first = |count_in, count_out| {
+        inputs.truncate(count_in);
+        outputs.truncate(count_out);
+        (inputs.len(), outputs.len()) == (count_in, count_out)
+    };
     let is_right = match maker {
-        Maker::MediaTek => (inputs.len(), outputs.len()) == (mediatek::INPUTS, mediatek::OUTPUTS),
-        Maker::MediaTekOld => {
-            (inputs.len(), outputs.len()) == (mediatek_old::INPUTS, mediatek_old::OUTPUTS)
-        }
-        Maker::MediaTek7601 => {
-            (inputs.len(), outputs.len())
-                == (wifi_mediatek_7601::INPUTS, wifi_mediatek_7601::OUTPUTS)
-        }
+        Maker::MediaTek => has_first(mediatek::INPUTS, mediatek::OUTPUTS),
+        Maker::MediaTekOld => has_first(mediatek_old::INPUTS, mediatek_old::OUTPUTS),
+        Maker::MediaTek7601 => has_first(wifi_mediatek_7601::INPUTS, wifi_mediatek_7601::OUTPUTS),
         Maker::Realtek(_) => inputs.len() == 1 && realtek::OUTPUTS.contains(&outputs.len()),
         Maker::RealtekAx(_) => {
             let is_right = realtek_ax::INPUTS.contains(&inputs.len());

@@ -1,4 +1,4 @@
-//! The older cards of MediaTek, those of the MT7612, whichever way they are reached.
+//! The older cards of MediaTek, those of the MT7612 and the MT7610, whichever way they are reached.
 
 use super::real::Driver;
 use ::wifi::station::Action;
@@ -7,23 +7,36 @@ use ::wifi::{Band, Mac};
 use alloc::vec::Vec;
 use core::fmt::Debug;
 use wifi_card::Failure;
-use wifi_mediatek_old::{Chip, Link, NAMES};
+use wifi_mediatek_old::{Chip, Link, Model};
 
 impl<L: Link<Error: Debug + PartialEq>> Driver for Chip<L> {
     type Error = L::Error;
     const MAKER: &'static str = "MediaTek";
     const FOLDER: &'static str = "mediatek-old";
 
+    /// Each one is with the license that it has.
+    fn folder(&self) -> &'static str {
+        match self.model() {
+            Some(Model::Mt76x0) => "mediatek",
+            _ => Self::FOLDER,
+        }
+    }
+
     fn identify(&mut self) -> Result<(&'static str, Vec<&'static str>), Failure<L::Error>> {
         self.identify()?;
-        Ok(("MediaTek MT76x2", NAMES.into()))
+        let name = match self.model() {
+            Some(Model::Mt76x0) => "MediaTek MT76x0",
+            _ => "MediaTek MT76x2",
+        };
+        Ok((name, self.names().into()))
     }
 
     fn start(&mut self, files: &[Vec<u8>]) -> Result<(), Failure<L::Error>> {
-        let [patch, code] = files else {
-            return Err(Failure::File);
-        };
-        self.start(patch, code)
+        match files {
+            [patch, code] => self.start(patch, code),
+            [code] => self.start(&[], code),
+            _ => Err(Failure::File),
+        }
     }
 
     fn step(&self) -> impl Debug {

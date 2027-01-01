@@ -62,7 +62,8 @@ fn find(chip: u32, revision: u32) -> Option<(&'static str, &'static str)> {
         (43242, _) => ("Broadcom BCM43242", "brcm/brcmfmac43242a.bin"),
         (43566, _) => ("Broadcom BCM43566", "brcm/brcmfmac43569.bin"),
         (43569, _) => ("Broadcom BCM43569", "brcm/brcmfmac43569.bin"),
-        (0x4373, _) => ("Cypress CYW4373", "brcm/brcmfmac4373.bin"),
+        // In linux-firmware it is in the other folder, but its license is that of Cypress.
+        (0x4373, _) => ("Cypress CYW4373", "cypress/brcmfmac4373.bin"),
         _ => return None,
     })
 }

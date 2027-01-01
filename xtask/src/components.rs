@@ -281,8 +281,10 @@ pub const SANDERLING_FILES: [&str; 9] = [
 /// lets it be distributed as it is.
 const FIRMWARE: &str = "https://gitlab.com/kernel-firmware/linux-firmware";
 const FIRMWARE_NAME: &str = "linux-firmware";
-const FIRMWARE_FILES: [&str; 146] = [
+const FIRMWARE_FILES: [&str; 169] = [
     "LICENSES/LICENCE.NXP",
+    "LICENSES/LICENCE.broadcom-bcm43xx",
+    "LICENSES/LICENCE.cypress",
     "LICENSES/LICENCE.iwlwifi-firmware",
     "LICENSES/LICENCE.mediatek",
     "LICENSES/LICENCE.open-ath9k-htc-firmware",
@@ -328,6 +330,24 @@ const FIRMWARE_FILES: [&str; 146] = [
     "ath12k/WCN7850/hw2.0/m3.bin",
     "ath9k_htc/htc_7010-1.4.0.fw",
     "ath9k_htc/htc_9271-1.4.0.fw",
+    "brcm/brcmfmac43143.bin",
+    "brcm/brcmfmac43236b.bin",
+    "brcm/brcmfmac43242a.bin",
+    "brcm/brcmfmac4350-pcie.bin",
+    "brcm/brcmfmac4350c2-pcie.bin",
+    "brcm/brcmfmac43569.bin",
+    "brcm/brcmfmac4358-pcie.bin",
+    "brcm/brcmfmac43602-pcie.bin",
+    "brcm/brcmfmac4366b-pcie.bin",
+    "brcm/brcmfmac4366c-pcie.bin",
+    "brcm/brcmfmac4371-pcie.bin",
+    "brcm/brcmfmac4373.bin",
+    "cypress/cyfmac4356-pcie.bin",
+    "cypress/cyfmac4356-pcie.clm_blob",
+    "cypress/cyfmac43570-pcie.bin",
+    "cypress/cyfmac43570-pcie.clm_blob",
+    "cypress/cyfmac54591-pcie.bin",
+    "cypress/cyfmac54591-pcie.clm_blob",
     "intel/iwlwifi/iwlwifi-3160-17.ucode",
     "intel/iwlwifi/iwlwifi-3168-29.ucode",
     "intel/iwlwifi/iwlwifi-7260-17.ucode",
@@ -366,6 +386,9 @@ const FIRMWARE_FILES: [&str; 146] = [
     "intel/iwlwifi/iwlwifi-ty-a0-gf-a0-72.ucode",
     "intel/iwlwifi/iwlwifi-ty-a0-gf-a0.pnvm",
     "mediatek/mt7601u.bin",
+    "mediatek/mt7610e.bin",
+    "mediatek/mt7610u.bin",
+    "mediatek/mt7650e.bin",
     "mediatek/mt7662.bin",
     "mediatek/mt7662_rom_patch.bin",
     "mediatek/mt7927/WIFI_MT6639_PATCH_MCU_2_1_hdr.bin",
@@ -860,6 +883,7 @@ pub fn firmware() -> Result<(Vec<Firmware>, String)> {
             .strip_prefix("LICENSES/LICEN")
             .map(|of| match &of[3..] {
                 "NXP" => "mrvl",
+                "broadcom-bcm43xx" => "brcm",
                 "QualcommAtheros-ath10k" => "ath10k",
                 "iwlwifi-firmware" => "intel",
                 "open-ath9k-htc-firmware" => "ath9k_htc",
@@ -872,6 +896,7 @@ pub fn firmware() -> Result<(Vec<Firmware>, String)> {
         let own = match file.split_once('/') {
             // They have a license of their own.
             Some((_, "mt7601u.bin" | "mt7662.bin" | "mt7662_rom_patch.bin")) => "mediatek-old",
+            Some((_, "brcmfmac4373.bin")) => "cypress",
             Some((first, _)) => first,
             None => "ralink",
         };

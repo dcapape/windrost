@@ -23,10 +23,15 @@ fn start_with(kind: (u32, u32), change: impl FnOnce(&mut Fake)) -> (Result<(), F
 
 #[test]
 fn all_of_them_start() {
-    let files = ["43143", "43236b", "43242a", "43569", "4373"];
+    let files = [
+        "brcm/brcmfmac43143.bin",
+        "brcm/brcmfmac43236b.bin",
+        "brcm/brcmfmac43242a.bin",
+        "brcm/brcmfmac43569.bin",
+        "cypress/brcmfmac4373.bin",
+    ];
     for (kind, file) in ALL.into_iter().zip(files) {
         let (mut stick, fake) = made(kind);
-        let file = format!("brcm/brcmfmac{file}.bin");
         assert_eq!(stick.identify().unwrap().1, [file]);
         let file = fake.borrow().file.clone();
         assert_eq!(stick.start(&[file]), Ok(()));
@@ -243,7 +248,9 @@ fn the_real_files() {
     };
     for kind in ALL {
         let name = made(kind).0.identify().unwrap().1[0];
-        let file = std::fs::read(format!("{folder}/{name}")).unwrap();
+        // There, the one of Cypress is with those of Broadcom.
+        let path = name.replace("cypress/", "brcm/");
+        let file = std::fs::read(format!("{folder}/{path}")).unwrap();
         let (result, _) = start_with(kind, |fake| fake.file = file);
         assert_eq!(result, Ok(()), "{name}");
     }

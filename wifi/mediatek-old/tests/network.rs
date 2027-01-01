@@ -308,6 +308,8 @@ where
 fn whole_connections() {
     whole_connections_by::<Usb<Wire>>();
     whole_connections_by::<Pci<Board>>();
+    whole_connections_by::<Usb<Wire<true>>>();
+    whole_connections_by::<Pci<Board<true>>>();
 }
 
 fn a_network_that_goes_away_by<L: Reach>()
@@ -343,6 +345,8 @@ where
 fn a_network_that_goes_away() {
     a_network_that_goes_away_by::<Usb<Wire>>();
     a_network_that_goes_away_by::<Pci<Board>>();
+    a_network_that_goes_away_by::<Usb<Wire<true>>>();
+    a_network_that_goes_away_by::<Pci<Board<true>>>();
 }
 
 /// It stops answering, or it is taken out: what it was doing is lost, and it is known.
@@ -383,6 +387,8 @@ where
 fn a_chip_that_fails() {
     a_chip_that_fails_by::<Usb<Wire>>();
     a_chip_that_fails_by::<Pci<Board>>();
+    a_chip_that_fails_by::<Usb<Wire<true>>>();
+    a_chip_that_fails_by::<Pci<Board<true>>>();
 }
 
 /// In 5 GHz, and in the last ones of 2.4 GHz, nobody asks before hearing a network of that channel.
@@ -468,6 +474,8 @@ where
 fn searches() {
     searches_by::<Usb<Wire>>();
     searches_by::<Pci<Board>>();
+    searches_by::<Usb<Wire<true>>>();
+    searches_by::<Pci<Board<true>>>();
 }
 
 /// One with everything that this card knows how to do, and more.
@@ -534,7 +542,11 @@ where
 
 /// Those of the third version on know the good correction of errors.
 fn correction(card: Card) -> u16 {
-    if card.version() >= 0x22 { 1 << 6 } else { 0 }
+    if card.version() >= 0x22 && !card.is_single() {
+        1 << 6
+    } else {
+        0
+    }
 }
 
 /// What the chip is told of how everyone speaks in a network.
@@ -679,7 +691,9 @@ where
             all[10]
         };
         const SHORT: u16 = 1 << 9;
-        assert_eq!(common(|_| true), 2 << 13 | SHORT | correction(card) | 15);
+        // With each antenna, eight more.
+        let last = if card.is_single() { 7 } else { 15 };
+        assert_eq!(common(|_| true), 2 << 13 | SHORT | correction(card) | last);
         // The others arrive now and then.
         let hears = |speed: u16| speed >> 13 != 2 || speed & 0x3F <= 4;
         assert_eq!(common(hears), 2 << 13 | SHORT | correction(card) | 4);
@@ -690,6 +704,8 @@ where
 fn what_goes_out() {
     what_goes_out_by::<Usb<Wire>>();
     what_goes_out_by::<Pci<Board>>();
+    what_goes_out_by::<Usb<Wire<true>>>();
+    what_goes_out_by::<Pci<Board<true>>>();
 }
 
 fn read<L: Reach>(chip: &mut Chip<L>) -> Vec<(Vec<u8>, Heard)>
@@ -758,6 +774,8 @@ where
 fn what_comes_in() {
     what_comes_in_by::<Usb<Wire>>();
     what_comes_in_by::<Pci<Board>>();
+    what_comes_in_by::<Usb<Wire<true>>>();
+    what_comes_in_by::<Pci<Board<true>>>();
 }
 
 fn several_that_come_in_a_row_by<L: Reach>()
@@ -813,6 +831,8 @@ where
 fn several_that_come_in_a_row() {
     several_that_come_in_a_row_by::<Usb<Wire>>();
     several_that_come_in_a_row_by::<Pci<Board>>();
+    several_that_come_in_a_row_by::<Usb<Wire<true>>>();
+    several_that_come_in_a_row_by::<Pci<Board<true>>>();
 }
 
 fn several_that_go_out_in_a_row_by<L: Reach>()
@@ -872,6 +892,8 @@ where
 fn several_that_go_out_in_a_row() {
     several_that_go_out_in_a_row_by::<Usb<Wire>>();
     several_that_go_out_in_a_row_by::<Pci<Board>>();
+    several_that_go_out_in_a_row_by::<Usb<Wire<true>>>();
+    several_that_go_out_in_a_row_by::<Pci<Board<true>>>();
 }
 
 #[test]
@@ -1005,7 +1027,8 @@ where
             fake.borrow().register(0x2004) >> 3 & 3,
             fake.borrow().register(0x2300) >> 12 & 7,
         ];
-        assert_eq!(own, widths);
+        // In those with a single antenna, its program does it.
+        assert!(own == widths || card.is_single());
 
         // What it hears is still of its own channel.
         let start = [&[0x88, 2, 0, 0][..], &OWN, &NETWORK, &OTHER].concat();
@@ -1050,11 +1073,12 @@ where
         // Some wait until the network says whether they can go in a row.
         speeds.drain(..speeds.len() - 100);
         speeds.sort();
+        let second = u16::from(!card.is_single()) << 4;
         let kind = match (card.has_ac(), width) {
             (false, _) => 2 << 13 | 15,
             // The last one does not exist in 20 MHz.
-            (true, 20) => 4 << 13 | 1 << 4 | 8,
-            (true, _) => 4 << 13 | 1 << 4 | 9,
+            (true, 20) => 4 << 13 | second | 8,
+            (true, _) => 4 << 13 | second | 9,
         };
         let expected = kind | 1 << 9 | (which as u16) << 7 | correction(card);
         assert_eq!(speeds[50], expected, "{:#x} {expected:#x}", speeds[50]);
@@ -1065,6 +1089,8 @@ where
 fn wide_networks() {
     wide_networks_by::<Usb<Wire>>();
     wide_networks_by::<Pci<Board>>();
+    wide_networks_by::<Usb<Wire<true>>>();
+    wide_networks_by::<Pci<Board<true>>>();
 }
 
 /// What is heard is amplified less when the network is near, and when there is noise.
