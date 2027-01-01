@@ -74,15 +74,27 @@ pub fn raw(path: &str, name: &str) -> Result<Option<(u32, Vec<u8>)>> {
     Ok(optional(path, name)?.map(|value| (value.kind, value.data)))
 }
 
+/// Makes a key if it is not there, and those that contain it.
+fn make(path: &str) -> Result {
+    let create = || ask(operation::CREATE, path, "", 0, &[]).map(drop);
+    match (create(), path.rsplit_once('\\')) {
+        (Err(Status::OBJECT_NAME_NOT_FOUND), Some((above, _))) if !above.is_empty() => {
+            make(above)?;
+            create()
+        }
+        (result, _) => result,
+    }
+}
+
 /// Opens a key, for a driver, and makes it if it is not there.
 pub fn create(path: &str) -> Result<u64> {
-    ask(operation::CREATE, path, "", 0, &[])?;
+    make(path)?;
     Ok(objects::open(Kernel::Key(path.into())))
 }
 
 /// Writes a value, and makes its key if it is not there.
 pub fn set(path: &str, name: &str, kind: u32, data: &[u8]) -> Result {
-    ask(operation::CREATE, path, "", 0, &[])?;
+    make(path)?;
     ask(operation::SET, path, name, kind, data).map(drop)
 }
 
