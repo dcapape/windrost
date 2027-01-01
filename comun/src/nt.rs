@@ -186,6 +186,7 @@ pub struct Status(pub u32);
 
 impl Status {
     pub const SUCCESS: Self = Self(0);
+    pub const SOME_NOT_MAPPED: Self = Self(0x107);
     /// A wait has ended to serve pending calls of the thread.
     pub const USER_APC: Self = Self(0xC0);
     pub const TIMEOUT: Self = Self(0x102);

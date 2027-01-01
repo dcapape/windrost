@@ -1,12 +1,13 @@
 //! Loads the file of a driver (`.sys`): a PE of the native subsystem that asks for functions of
-//! `ntoskrnl.exe` and `hal.dll`. The kernel has its own, in `exports`.
+//! `ntoskrnl.exe` and `hal.dll`. The kernel has its own, in `exports`. It can also ask for those of other
+//! drivers, such as `wdfldr.sys`, which are loaded with it and stay.
 
 use crate::memory::{DRIVERS_BASE, PAGE_SIZE, frames, paging};
 use crate::println;
 use crate::sync::SpinLock;
 use alloc::string::String;
 use alloc::vec::Vec;
-use comun::nt::{RuntimeFunction, Status};
+use comun::nt::{RuntimeFunction, Status, UnicodeString};
 use comun::unwind;
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
@@ -18,6 +19,8 @@ pub struct Image {
     pub entry: u64,
     functions: *const RuntimeFunction,
     function_count: u32,
+    /// The place and the size of the table of what it offers.
+    exports: (usize, usize),
 }
 
 // SAFETY: the table is only read, and stays in its place while the image is loaded.
@@ -25,6 +28,9 @@ unsafe impl Send for Image {}
 
 /// Those that are loaded, to know whose an address is.
 static LOADED: SpinLock<Vec<(Image, String)>> = SpinLock::new(Vec::new());
+
+/// The start of those that others use: they cannot go away.
+static USED: SpinLock<Vec<u64>> = SpinLock::new(Vec::new());
 
 fn find(address: u64) -> Option<Image> {
     let loaded = LOADED.lock();
@@ -109,6 +115,7 @@ struct Headers {
     sections: Vec<Section>,
 }
 
+const EXPORTS: usize = 0;
 const IMPORTS: usize = 1;
 const FUNCTIONS: usize = 3;
 const RELOCATIONS: usize = 5;
@@ -238,8 +245,70 @@ fn relocate(headers: &Headers, memory: &mut [u8], base: u64) -> Result<(), Statu
     Ok(())
 }
 
-/// Puts the addresses of the functions of the kernel. If there is one that is missing, it says so.
-fn link(headers: &Headers, memory: &mut [u8], name: &str) -> Result<(), Status> {
+/// Another driver, for its functions: the one that there is, or that of the folder of the drivers.
+/// `wanting` are those that are waiting for this one.
+fn library(name: &str, wanting: &[&str]) -> Result<Image, Status> {
+    let is_same = |other: &str| other.eq_ignore_ascii_case(name);
+    if name.contains(['\\', '/', ':']) || wanting.iter().any(|other| is_same(other)) {
+        return Err(Status::DLL_NOT_FOUND);
+    }
+    let loaded = {
+        let loaded = LOADED.lock();
+        let found = loaded.iter().find(|(_, other)| is_same(other));
+        found.map(|(image, _)| *image)
+    };
+    let image = match loaded {
+        Some(image) => image,
+        None => {
+            let file = super::read(&alloc::format!(r"\??\C:\Windows\System32\drivers\{name}"))
+                .map_err(|_| Status::DLL_NOT_FOUND)?;
+            let image = Image::load_for(&file, name, wanting)?;
+            initialize(&image, name).inspect_err(|_| {
+                // SAFETY: it has refused to start, and nobody has its functions.
+                unsafe { image.unload() };
+            })?;
+            image
+        }
+    };
+    let mut used = USED.lock();
+    if !used.contains(&image.base) {
+        used.push(image.base);
+    }
+    Ok(image)
+}
+
+/// The drivers that are only for others may have something to do first (`DllInitialize`).
+fn initialize(image: &Image, name: &str) -> Result<(), Status> {
+    let Some(address) = image.export(Wanted::Name("DllInitialize")) else {
+        return Ok(());
+    };
+    let service = name.rsplit_once('.').map_or(name, |(service, _)| service);
+    let key = alloc::format!(r"\REGISTRY\MACHINE\SYSTEM\CurrentControlSet\Services\{service}");
+    let mut key = super::wide(&key);
+    let key = super::string(&mut key);
+    // SAFETY: it is the function that its name says, which has this form.
+    let status = super::enter(|| unsafe {
+        let initialize: unsafe extern "win64" fn(*const UnicodeString) -> Status =
+            core::mem::transmute(address);
+        initialize(&key)
+    });
+    if status.is_success() {
+        Ok(())
+    } else {
+        Err(status)
+    }
+}
+
+/// What a driver asks of another.
+#[derive(Clone, Copy)]
+enum Wanted<'a> {
+    Name(&'a str),
+    Number(u16),
+}
+
+/// Puts the addresses of the functions of the kernel, and of other drivers. If there is one that is
+/// missing, it says so.
+fn link(headers: &Headers, memory: &mut [u8], name: &str, wanting: &[&str]) -> Result<(), Status> {
     const BY_ORDINAL: u64 = 1 << 63;
     let (start, length) = headers.table(IMPORTS);
     if length == 0 {
@@ -258,14 +327,23 @@ fn link(headers: &Headers, memory: &mut [u8], name: &str) -> Result<(), Status> 
             0 => addresses,
             names => names,
         };
-        let is_known = ["ntoskrnl.exe", "hal.dll"]
+        let is_kernel = ["ntoskrnl.exe", "hal.dll"]
             .iter()
             .any(|known| known.eq_ignore_ascii_case(&library));
-        if !is_known {
-            println!("Controlador {name}: pide {library}, y no hay.");
-            missing = Some(Status::DLL_NOT_FOUND);
-            continue;
-        }
+        let other = if is_kernel {
+            None
+        } else {
+            let mut wanting = wanting.to_vec();
+            wanting.push(name);
+            match self::library(&library, &wanting) {
+                Ok(other) => Some(other),
+                Err(error) => {
+                    println!("Controlador {name}: pide {library}, y no hay.");
+                    missing = Some(error);
+                    continue;
+                }
+            }
+        };
         for index in 0.. {
             let bytes = Bytes(memory);
             let wanted = bytes.u64(names + index * 8)?;
@@ -274,12 +352,20 @@ fn link(headers: &Headers, memory: &mut [u8], name: &str) -> Result<(), Status> 
             }
             if wanted & BY_ORDINAL != 0 {
                 let ordinal = wanted as u16;
+                if let Some(address) = other.and_then(|one| one.export(Wanted::Number(ordinal))) {
+                    put(memory, addresses + index * 8, address)?;
+                    continue;
+                }
                 println!("Controlador {name}: pide el número {ordinal} de {library}, y no hay.");
                 missing = missing.or(Some(Status::DRIVER_ORDINAL_NOT_FOUND));
                 continue;
             }
             let function = bytes.name(wanted as usize + 2)?;
-            match super::exports::find(function) {
+            let found = match &other {
+                Some(other) => other.export(Wanted::Name(function)),
+                None => super::exports::find(function),
+            };
+            match found {
                 Some(address) => put(memory, addresses + index * 8, address)?,
                 None => {
                     println!("Controlador {name}: pide {function} de {library}, y no hay.");
@@ -320,6 +406,10 @@ impl Image {
 
     /// Loads the driver, but does not start it.
     pub fn load(file: &[u8], name: &str) -> Result<Self, Status> {
+        Self::load_for(file, name, &[])
+    }
+
+    fn load_for(file: &[u8], name: &str, wanting: &[&str]) -> Result<Self, Status> {
         /// The next free place. They are not used twice.
         static NEXT: AtomicU64 = AtomicU64::new(DRIVERS_BASE);
         const EXECUTE: u32 = 0x2000_0000;
@@ -332,7 +422,7 @@ impl Image {
             return Err(INVALID);
         }
         relocate(&headers, &mut memory, base)?;
-        link(&headers, &mut memory, name)?;
+        link(&headers, &mut memory, name, wanting)?;
         set_cookie(&headers, &mut memory, base)?;
 
         let (table, length) = headers.table(FUNCTIONS);
@@ -342,6 +432,7 @@ impl Image {
             entry: base + headers.entry as u64,
             functions: (base + table as u64) as *const RuntimeFunction,
             function_count: (length / size_of::<RuntimeFunction>()) as u32,
+            exports: headers.table(EXPORTS),
         };
         for (index, page) in memory.chunks(PAGE_SIZE as usize).enumerate() {
             let start = index * PAGE_SIZE as usize;
@@ -366,6 +457,43 @@ impl Image {
         }
         LOADED.lock().push((image, name.into()));
         Ok(image)
+    }
+
+    /// The address of something that it offers.
+    fn export(&self, wanted: Wanted) -> Option<u64> {
+        // SAFETY: the whole image is mapped, and this part is not written.
+        let bytes = Bytes(unsafe {
+            core::slice::from_raw_parts(self.base as *const u8, self.size as usize)
+        });
+        let (table, length) = self.exports;
+        if length == 0 {
+            return None;
+        }
+        let field = |at: usize| bytes.u32(table + at).ok().map(|value| value as usize);
+        let (count, name_count) = (field(20)?, field(24)?);
+        let (functions, names, numbers) = (field(28)?, field(32)?, field(36)?);
+        let index = match wanted {
+            Wanted::Number(number) => usize::from(number).checked_sub(field(16)?)?,
+            Wanted::Name(name) => {
+                let at = (0..name_count).find(|index| {
+                    let place = bytes.u32(names + index * 4);
+                    place.and_then(|place| bytes.name(place as usize)) == Ok(name)
+                })?;
+                bytes.u16(numbers + at * 2).ok()?.into()
+            }
+        };
+        if index >= count {
+            return None;
+        }
+        let place = bytes.u32(functions + index * 4).ok()? as usize;
+        // Inside the table it is the name of one of another driver, and there are none like that.
+        let is_other = (table..table + length).contains(&place);
+        (place != 0 && place < self.size as usize && !is_other).then_some(self.base + place as u64)
+    }
+
+    /// Whether another driver has been given its functions.
+    pub fn is_used(&self) -> bool {
+        USED.lock().contains(&self.base)
     }
 
     fn map_page(&self, at: u64, data: &[u8], flags: u64) -> Result<(), crate::memory::OutOfMemory> {

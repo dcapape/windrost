@@ -919,3 +919,153 @@ variadic! {
     sprintf_s = vsprintf_s after 3;
     swprintf_s = vswprintf_s after 3;
 }
+
+// Between the texts of one byte, which here are always UTF-8, and those of two. The sizes are in bytes,
+// and nothing ends in a null.
+
+/// The start of a text that fits in that, without leaving half a letter.
+fn fitting(text: &str, size: usize) -> &[u8] {
+    let end = (0..=size.min(text.len()))
+        .rev()
+        .find(|&end| text.is_char_boundary(end));
+    &text.as_bytes()[..end.unwrap_or(0)]
+}
+
+unsafe fn put_bytes(target: *mut u8, written: *mut u32, bytes: &[u8]) {
+    unsafe {
+        target.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len());
+        if !written.is_null() {
+            *written = bytes.len() as u32;
+        }
+    }
+}
+
+/// `RtlUnicodeToMultiByteN`: what does not fit is left out.
+pub unsafe extern "win64" fn unicode_to_multi_byte(
+    target: *mut u8,
+    size: u32,
+    written: *mut u32,
+    source: *const u16,
+    length: u32,
+) -> Status {
+    unsafe {
+        let text =
+            String::from_utf16_lossy(core::slice::from_raw_parts(source, length as usize / 2));
+        put_bytes(target, written, fitting(&text, size as usize));
+    }
+    Status::SUCCESS
+}
+
+/// `RtlMultiByteToUnicodeN`.
+pub unsafe extern "win64" fn multi_byte_to_unicode(
+    target: *mut u16,
+    size: u32,
+    written: *mut u32,
+    source: *const u8,
+    length: u32,
+) -> Status {
+    unsafe {
+        let bytes = core::slice::from_raw_parts(source, length as usize);
+        let wide: Vec<u16> = String::from_utf8_lossy(bytes).encode_utf16().collect();
+        let count = wide.len().min(size as usize / 2);
+        target.copy_from_nonoverlapping(wide.as_ptr(), count);
+        if !written.is_null() {
+            *written = count as u32 * 2;
+        }
+    }
+    Status::SUCCESS
+}
+
+/// What is not a letter is changed, and it is said.
+fn converted(is_whole: bool) -> Status {
+    if is_whole {
+        Status::SUCCESS
+    } else {
+        Status::SOME_NOT_MAPPED
+    }
+}
+
+/// `RtlUTF8ToUnicodeN`. Without a place to put it, it says how much is needed.
+pub unsafe extern "win64" fn utf8_to_unicode(
+    target: *mut u16,
+    size: u32,
+    written: *mut u32,
+    source: *const u8,
+    length: u32,
+) -> Status {
+    if source.is_null() || target.is_null() && written.is_null() {
+        return Status::INVALID_PARAMETER;
+    }
+    unsafe {
+        let bytes = core::slice::from_raw_parts(source, length as usize);
+        let wide: Vec<u16> = String::from_utf8_lossy(bytes).encode_utf16().collect();
+        let status = converted(core::str::from_utf8(bytes).is_ok());
+        let fits = target.is_null() || wide.len() * 2 <= size as usize;
+        let count = match fits {
+            true => wide.len(),
+            false => size as usize / 2,
+        };
+        if !target.is_null() {
+            target.copy_from_nonoverlapping(wide.as_ptr(), count);
+        }
+        if !written.is_null() {
+            *written = count as u32 * 2;
+        }
+        if fits {
+            status
+        } else {
+            Status::BUFFER_TOO_SMALL
+        }
+    }
+}
+
+/// `RtlUnicodeToUTF8N`.
+pub unsafe extern "win64" fn unicode_to_utf8(
+    target: *mut u8,
+    size: u32,
+    written: *mut u32,
+    source: *const u16,
+    length: u32,
+) -> Status {
+    if source.is_null() || target.is_null() && written.is_null() {
+        return Status::INVALID_PARAMETER;
+    }
+    unsafe {
+        let wide = core::slice::from_raw_parts(source, length as usize / 2);
+        let text = String::from_utf16_lossy(wide);
+        let status = converted(String::from_utf16(wide).is_ok());
+        if target.is_null() {
+            *written = text.len() as u32;
+            return status;
+        }
+        put_bytes(target, written, fitting(&text, size as usize));
+        if text.len() <= size as usize {
+            status
+        } else {
+            Status::BUFFER_TOO_SMALL
+        }
+    }
+}
+
+/// `RtlAnsiCharToUnicodeChar`: the next letter, going over its bytes.
+pub unsafe extern "win64" fn next_char(place: *mut *const u8) -> u16 {
+    unsafe {
+        let start = *place;
+        let length = match *start {
+            0..0xC0 => 1,
+            0xC0..0xE0 => 2,
+            0xE0..0xF0 => 3,
+            _ => 4,
+        };
+        // It does not go past the end of the text.
+        let length = (1..length)
+            .find(|&at| *start.add(at) & 0xC0 != 0x80)
+            .unwrap_or(length);
+        *place = start.add(length);
+        let bytes = core::slice::from_raw_parts(start, length);
+        let letter = core::str::from_utf8(bytes)
+            .ok()
+            .and_then(|text| text.chars().next());
+        letter.map_or(0xFFFD, |letter| letter.encode_utf16(&mut [0; 2])[0])
+    }
+}

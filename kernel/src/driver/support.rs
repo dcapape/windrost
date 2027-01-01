@@ -655,3 +655,92 @@ pub static PROCESSORS: AtomicU32 = AtomicU32::new(1);
 pub fn note_processors() {
     PROCESSORS.store(processor::count() as u32, SeqCst);
 }
+
+// What the drivers want to do when the system breaks.
+
+/// `KBUGCHECK_CALLBACK_RECORD`, and the one that has a reason, which starts the same.
+#[repr(C)]
+pub struct Record {
+    link: [u64; 2],
+    routine: u64,
+    rest: [u64; 4],
+    state: u8,
+}
+
+const REGISTERED: u8 = 1;
+static WHEN_BROKEN: SpinLock<Vec<u64>> = SpinLock::new(Vec::new());
+
+/// `KeRegisterBugCheckCallback`.
+pub unsafe extern "win64" fn register_broken(
+    record: *mut Record,
+    routine: u64,
+    buffer: u64,
+    length: u32,
+    component: u64,
+) -> u8 {
+    let mut all = WHEN_BROKEN.lock();
+    if all.contains(&(record as u64)) {
+        return 0;
+    }
+    unsafe {
+        (*record).routine = routine;
+        (*record).rest = [buffer, length.into(), component, 0];
+        (*record).state = REGISTERED;
+    }
+    all.push(record as u64);
+    1
+}
+
+/// `KeDeregisterBugCheckCallback`.
+pub unsafe extern "win64" fn unregister_broken(record: *mut Record) -> u8 {
+    let mut all = WHEN_BROKEN.lock();
+    let Some(at) = all.iter().position(|&one| one == record as u64) else {
+        return 0;
+    };
+    all.swap_remove(at);
+    unsafe { (*record).state = 0 };
+    1
+}
+
+/// `KeRegisterBugCheckReasonCallback`. They are for what is saved in the memory dump, and here none is
+/// made: they are never called.
+pub unsafe extern "win64" fn register_reason(
+    record: *mut Record,
+    routine: u64,
+    reason: u32,
+    component: u64,
+) -> u8 {
+    unsafe {
+        // `Component`, a checksum, and the reason with its state.
+        (*record).routine = routine;
+        (*record).rest = [component, 0, u64::from(reason) | 1 << 32, 0];
+    }
+    1
+}
+
+pub unsafe extern "win64" fn unregister_reason(record: *mut Record) -> u8 {
+    unsafe {
+        let was_registered = (*record).rest[2] >> 32 != 0;
+        (*record).rest[2] &= 0xFFFF_FFFF;
+        was_registered.into()
+    }
+}
+
+/// The system has broken. Each one is called once, even if it is what breaks.
+///
+/// # Safety
+/// Nothing else can be running.
+pub unsafe fn tell_broken() {
+    loop {
+        // Whoever has broken may have it, but by now it is no longer waited for.
+        let next = WHEN_BROKEN.lock().pop();
+        let Some(record) = next else { return };
+        unsafe {
+            let record = record as *const Record;
+            let routine: unsafe extern "win64" fn(u64, u32) =
+                core::mem::transmute((*record).routine);
+            let [buffer, length, ..] = (*record).rest;
+            routine(buffer, length as u32);
+        }
+    }
+}

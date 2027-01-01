@@ -476,6 +476,38 @@ pub unsafe extern "win64" fn create_event(
     }
 }
 
+/// `IoCreateNotificationEvent`: the event itself, and how to close it. Those with which Windows says
+/// that memory is short are of the kernel, and here it is never said, as in `kernel32`.
+pub unsafe extern "win64" fn create_notification(
+    name: *const UnicodeString,
+    handle: *mut u64,
+) -> u64 {
+    const NOTIFICATION: u32 = 0;
+    const EVERYTHING: u32 = 0x1F_0003;
+    unsafe {
+        let attributes = Attributes {
+            name: name.cast_mut(),
+            ..core::mem::zeroed()
+        };
+        let is_short = text(name).starts_with(r"\KernelObjects\Low");
+        let signaled = u8::from(!is_short);
+        let status = create_event(handle, EVERYTHING, &attributes, NOTIFICATION, signaled);
+        if !status.is_success() {
+            return 0;
+        }
+        let mut event = 0;
+        let none = core::ptr::null_mut();
+        let status = objects::reference_by_handle(*handle, EVERYTHING, 0, 0, &mut event, none);
+        if !status.is_success() {
+            objects::close(*handle);
+            return 0;
+        }
+        // Whoever has the handle open keeps it, as in Windows.
+        objects::dereference(event);
+        event
+    }
+}
+
 pub unsafe extern "win64" fn open_event(
     handle: *mut u64,
     _access: u32,

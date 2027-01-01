@@ -497,6 +497,8 @@ functions {
     MmMapIoSpace = hardware::map_io;
     MmMapIoSpaceEx = hardware::map_io_protected;
     MmUnmapIoSpace = hardware::unmap_io;
+    MmAllocatePagesForMdlEx = m::allocate_pages;
+    MmFreePagesFromMdl = m::free_pages;
     MmAllocateContiguousMemory = hardware::allocate_together;
     MmAllocateContiguousMemorySpecifyCache = hardware::allocate_together_cached;
     MmFreeContiguousMemory = hardware::free_together;
@@ -520,6 +522,7 @@ functions {
     ZwDeviceIoControlFile = f::control_file;
     NtDeviceIoControlFile = f::control_file;
     ZwCreateEvent = f::create_event;
+    IoCreateNotificationEvent = f::create_notification;
     ZwOpenEvent = f::open_event;
     ZwSetEvent = f::set_event;
     ZwResetEvent = f::reset_event;
@@ -565,6 +568,11 @@ functions {
     RtlAnsiStringToUnicodeString = s::ansi_to_unicode;
     RtlUnicodeStringToAnsiString = s::unicode_to_ansi;
     RtlFreeUnicodeString = s::free_unicode;
+    RtlUnicodeToMultiByteN = s::unicode_to_multi_byte;
+    RtlMultiByteToUnicodeN = s::multi_byte_to_unicode;
+    RtlUTF8ToUnicodeN = s::utf8_to_unicode;
+    RtlUnicodeToUTF8N = s::unicode_to_utf8;
+    RtlAnsiCharToUnicodeChar = s::next_char;
     RtlFreeAnsiString = s::free_ansi;
     RtlIntegerToUnicodeString = s::integer_to_unicode;
     RtlInt64ToUnicodeString = s::int64_to_unicode;
@@ -686,6 +694,10 @@ functions {
     ExRaiseDatatypeMisalignment = raise_misalignment;
     KeBugCheck = p::bug_check;
     KeBugCheckEx = p::bug_check_ex;
+    KeRegisterBugCheckCallback = p::register_broken;
+    KeDeregisterBugCheckCallback = p::unregister_broken;
+    KeRegisterBugCheckReasonCallback = p::register_reason;
+    KeDeregisterBugCheckReasonCallback = p::unregister_reason;
     RtlAssert = p::assertion_failed;
 
     // Traces, which nobody listens to.

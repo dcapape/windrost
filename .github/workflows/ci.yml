@@ -121,6 +121,9 @@ jobs:
           - name: drivers
             artifact: tests
             arguments: 'windrost-test-edu.iso "edu: 0 wrong" output --disk 4096 --edu --twice --timeout 900'
+          - name: kmdf
+            artifact: tests
+            arguments: 'windrost-test-kmdf.iso "framework: 0 wrong" output --disk 4096 --edu --timeout 600'
     steps:
       - uses: actions/checkout@v7
         with:

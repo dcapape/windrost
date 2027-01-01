@@ -73,6 +73,14 @@ fn when_possible(job: impl FnOnce() + Send + 'static) {
     }
 }
 
+/// The system has broken: some drivers want to know.
+///
+/// # Safety
+/// Nothing else can be running.
+pub unsafe fn tell_broken() {
+    enter(|| unsafe { support::tell_broken() });
+}
+
 /// Says which driver has caused what comes next.
 pub fn blame(address: u64) {
     if let Some((name, offset)) = image::owner(address) {
@@ -383,8 +391,9 @@ pub fn unload(key: &str) -> Result {
         if pnp::drives(&*found.object) {
             return Err(Status::INVALID_DEVICE_REQUEST);
         }
-        // Without a way to end it, it stays until the machine is turned off.
-        if found.object.unload.is_none() {
+        // Without a way to end it, or if others use its functions, it stays until the machine is turned
+        // off.
+        if found.object.unload.is_none() || found.image.is_used() {
             return Err(Status::INVALID_DEVICE_REQUEST);
         }
         if found.state == State::Ending {

@@ -775,7 +775,7 @@ administrator.
 | `pnputil /enum-drivers` | The ones that have been added |
 | `sudo pnputil /delete-driver oem0.inf /uninstall` | Remove one, also from the devices that have it |
 
-Few drivers of manufacturers work yet: see [Compatibility](compatibility.md#system-limitations). windrost does not
+Many drivers of manufacturers do not work yet: see [Compatibility](compatibility.md#system-limitations). windrost does not
 check who has signed them, and one that fails stops the computer. If that happens when it starts, the device is left
 stopped the next time.
 

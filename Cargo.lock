@@ -1724,6 +1724,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "kmdf"
+version = "0.1.0"
+
+[[package]]
+name = "kmdf_driver"
+version = "0.1.0"
+
+[[package]]
 name = "lanman"
 version = "0.1.0"
 dependencies = [

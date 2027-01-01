@@ -364,5 +364,7 @@ fn panic(info: &PanicInfo) -> ! {
     // SAFETY: `enter_panic` has disabled interrupts.
     let name = unsafe { scheduler::current_name() };
     println!("\n*** PÁNICO DEL NÚCLEO ***\nHilo: {name}\n{info}");
+    // SAFETY: the others have been stopped.
+    unsafe { driver::tell_broken() };
     cpu::halt()
 }

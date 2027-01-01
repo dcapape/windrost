@@ -838,18 +838,26 @@ with the real ones, on Linux and with Wine, and tested in windrost.
 - The kernel loads 64-bit `.sys` files: a service of kind `kernel` or `filesys`, with `sc create name type= kernel`,
   `CreateService` or `NtLoadDriver`. Those with `boot`, `system` or `auto` start are loaded when windrost starts,
   before the other services.
-- They have some 450 functions of `ntoskrnl.exe`, those that Microsoft documents for a driver that is only software:
+- They have some 480 functions of `ntoskrnl.exe`, those that Microsoft documents for a driver that is only software:
   devices and requests, also in layers, cancellation, events and the other waits, timers, DPC, threads, memory, files, the
   registry, texts and exceptions. The programs use them with `CreateFile`, `ReadFile`, `WriteFile` and
   `DeviceIoControl`, also asynchronously.
-- Those of a PCI device work if they are of WDM: Plug and Play, power, interrupts, registers and DMA. They are installed
-  with their `.inf` (see **Devices**, above). windrost keeps its own driver for what it already knows how to use.
-- **Most of those that manufacturers give do not work yet**, because they are not made only with `ntoskrnl.exe`: there is no
-  KMDF (`wdf01000`), network (`ndis`), sound (`portcls`), disks (`storport`), USB, minifilters (`fltmgr`) or
-  display drivers.
+- Those of a PCI device work if they are made with WDM or with KMDF: Plug and Play, power, interrupts, registers and DMA.
+  They are installed with their `.inf` (see **Devices**, above). windrost keeps its own driver for what it already knows
+  how to use.
+- KMDF is our own: `wdfldr.sys`, from the headers that Microsoft publishes, up to version 1.33 and with 274 of its 458
+  functions. Missing are the devices that a driver creates below its own (child lists), USB, WMI, the class extensions
+  (such as those of SPI, GPIO and network cards) and interrupts handled in a thread. A driver that calls one that is
+  missing gets `STATUS_NOT_SUPPORTED`, and the kernel says which on the console.
+- **Many of those that manufacturers give do not work yet**, because they need other parts of Windows: there is no
+  network (`ndis`), sound (`portcls`), disks (`storport`), HID (`hidclass`), USB, minifilters (`fltmgr`) or display
+  drivers.
 - Interrupts go by line: a driver that only accepts messages (MSI) does not start. There is no version 3 of the
-  DMA functions, and a device never goes to sleep. It has only been tested with our own driver for the `edu` of
-  QEMU, never with one of a manufacturer or a real device.
+  DMA functions, and a device never goes to sleep. It has been tested in QEMU with our own drivers for its `edu` device
+  and with three of Red Hat, unchanged: those of the random numbers, the memory balloon and `pvpanic`. Never with a real
+  device.
+- The drivers are never told that memory is short, and those that want to add something to a memory dump
+  (`KeRegisterBugCheckReasonCallback`) are not called: none is made.
 - If the computer does not survive the start of the driver of a device, it is not started the next time until
   someone enables it or installs it again.
 - One that asks for a function that is not there is not loaded, and the kernel says which on the console. So
