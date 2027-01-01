@@ -148,6 +148,28 @@ pub fn available_frames() -> usize {
     frames::stats().0 + heap::stats().1 / PAGE_SIZE as usize + fs::frames_of_disk()
 }
 
+/// Repeats something until it no longer uses new memory, and checks that none is lost.
+pub fn without_leaks(action: impl Fn()) {
+    // Depending on how the threads coincide, more or fewer page tables are needed, and they are
+    // kept. The network also keeps what it learns, such as its address, which may arrive halfway.
+    // What is really lost is lost in every round.
+    let mut measures: Vec<(usize, usize)> = Vec::with_capacity(6);
+    while measures.len() < measures.capacity() {
+        action();
+        // What belongs to the last threads is freed when some processor has nothing to do.
+        scheduler::sleep_ms(50);
+        // Forgets the finished processes. Otherwise, it is done when creating another, and how many
+        // remain depends on how long they take to be freed.
+        drop(crate::process::all());
+        let now = (available_frames(), heap::stats().0);
+        if measures.iter().any(|old| now.0 >= old.0 && now.1 <= old.1) {
+            return;
+        }
+        measures.push(now);
+    }
+    panic!("se pierde memoria: {measures:?}");
+}
+
 /// Xorshift generator: it always gives the same sequence.
 pub fn next_random(state: &mut u64) -> u64 {
     *state ^= *state << 13;
@@ -424,21 +446,11 @@ fn mutual_exclusion() {
 }
 
 fn thread_cleanup() {
-    let churn = || {
+    without_leaks(|| {
         for _ in 0..200 {
             scheduler::join(spawn("efimero", NORMAL, || {}).unwrap());
         }
-        // Lets the idle thread run, which frees the last one.
-        scheduler::sleep_ms(20);
-    };
-    churn();
-    let before = (available_frames(), heap::stats().0);
-    churn();
-    assert_eq!(
-        (available_frames(), heap::stats().0),
-        before,
-        "se pierde memoria por hilo"
-    );
+    });
 }
 
 fn bad_write() {
@@ -567,7 +579,6 @@ fn user_mode() {
             "ud2"
         );
         assert_eq!(run_code(bad_number, 0), Status::INVALID_SYSTEM_SERVICE);
-        scheduler::sleep_ms(20);
     };
     // The process list grows if several wait at once to be reaped, and it no longer shrinks. Let
     // that happen before measuring.
@@ -583,14 +594,7 @@ fn user_mode() {
         crate::process::wait(process);
     }
     drop(many);
-    churn();
-    let before = (available_frames(), heap::stats().0);
-    churn();
-    assert_eq!(
-        (available_frames(), heap::stats().0),
-        before,
-        "se pierde memoria por proceso"
-    );
+    without_leaks(churn);
 }
 
 /// Several processes in a loop, each with a value in a general register and in an SSE one: if the
@@ -827,19 +831,8 @@ fn programs() {
         }
         // What is still to be saved to disk also takes memory.
         fs::flush().unwrap();
-        scheduler::sleep_ms(20);
-        // Forgets the finished processes. Otherwise, it is done when creating another, and how many
-        // remain depends on how long they take to be freed.
-        drop(crate::process::all());
     };
-    round();
-    let before = (available_frames(), heap::stats().0);
-    round();
-    assert_eq!(
-        (available_frames(), heap::stats().0),
-        before,
-        "se pierde memoria por proceso"
-    );
+    without_leaks(round);
 }
 
 fn dates() {
