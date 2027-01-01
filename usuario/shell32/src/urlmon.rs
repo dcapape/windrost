@@ -9,7 +9,17 @@ use crate::wininet::error;
 use crate::{E_FAIL, E_INVALIDARG, E_NOTIMPL, S_FALSE, S_OK};
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::arch::global_asm;
 use core::ptr;
+
+// In Windows `urlmon.dll` has these too. They are in `combase.dll`, and the export table forwards
+// to it.
+global_asm!(
+    ".section .drectve,\"yn\"",
+    ".ascii \" -export:CreateFormatEnumerator=combase.CreateFormatEnumerator\"",
+    ".ascii \" -export:CoInstall=combase.CoInstall\"",
+    ".text",
+);
 
 const E_ABORT: i32 = 0x8000_4004_u32 as i32;
 const NOT_ENOUGH_ROOM: i32 = 0x8000_4003_u32 as i32;
