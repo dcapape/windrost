@@ -17,6 +17,7 @@ mod link;
 mod listing;
 mod net;
 mod pe;
+mod registry;
 mod rustyard;
 mod shortcut;
 mod store;
@@ -194,6 +195,7 @@ fn run(order: &str, rest: &str) -> Result<u32> {
             let _turn = store::turn()?;
             store::remove(&app)?;
             commands::withdraw(&app)?;
+            registry::forget(&app);
             say!("{}: quitada", app.id);
             Ok(())
         })?,
@@ -539,6 +541,8 @@ fn install(client: &Client, app: &App, version: Option<&str>) -> Result<Installe
         if installed.version == wanted {
             say!("{}: ya está la versión {wanted}", app.id);
             commands::publish(app, &installed)?;
+            // Those installed before it was recorded are recorded now.
+            registry::record(app, &installed);
             return Ok(installed);
         }
     }
@@ -603,6 +607,7 @@ fn put(client: &Client, app: &App, release: &Release) -> Result<Installed> {
     commands::withdraw(&before)?;
     let app = &listing::as_installed(app, &installed);
     commands::publish(app, &installed)?;
+    registry::record(app, &installed);
     if app.is_font() {
         say!("  La usarán los programas que se abran desde ahora");
     } else {
