@@ -5,6 +5,8 @@
 //! - A tap is a click, and with two fingers, one of the right button. A tap and then, without waiting,
 //!   the finger again drags.
 //! - If the whole touchpad is a button, it is the right one with two fingers, or with one in its corner.
+//! - With a finger resting, another one that comes later clicks by itself, as if it were alone: one hand
+//!   points and the other one presses. So do two that are too far apart to be of the same hand.
 
 use crate::report::{Movement, NOTCH};
 use alloc::vec::Vec;
@@ -30,8 +32,19 @@ const TAP: u64 = 250;
 /// How long the finger has to come back to drag.
 const RETURN: u64 = 160;
 
+/// Two fingers of the same hand are not farther apart than this.
+const HAND: i32 = 40_000;
+
 const LEFT: u8 = 1;
 const RIGHT: u8 = 2;
+
+/// The last finger that was put while another one was already resting.
+struct Guest {
+    /// Where it was put, and when.
+    put: Finger,
+    since: u64,
+    is_no_tap: bool,
+}
 
 pub struct Fingers {
     /// The size of the touchpad, and whether its button is the whole of it.
@@ -41,6 +54,7 @@ pub struct Fingers {
     /// Since when there is any, and how many there have been.
     since: u64,
     most: usize,
+    guest: Option<Guest>,
     /// What they have moved since the last one was put or lifted, until they count as moving.
     moved: (i32, i32),
     is_moving: bool,
@@ -65,6 +79,7 @@ impl Fingers {
             last: Vec::new(),
             since: 0,
             most: 0,
+            guest: None,
             moved: (0, 0),
             is_moving: false,
             is_no_tap: false,
@@ -109,8 +124,12 @@ impl Fingers {
             self.is_tapped = false;
             said.push(self.say(0, 0, 0));
         }
+        self.welcome(&now, time);
         if self.press(&now, buttons) {
             self.is_no_tap = true;
+            if let Some(guest) = &mut self.guest {
+                guest.is_no_tap = true;
+            }
             said.push(self.say(0, 0, 0));
         }
 
@@ -122,6 +141,14 @@ impl Fingers {
         if by.len() == now.len() && by.len() == self.last.len() {
             said.extend(self.shift(&by));
         } else {
+            if self.is_guest_tap(&now, time) {
+                let up = self.say(0, 0, 0);
+                let down = Movement {
+                    buttons: up.buttons | LEFT,
+                    ..up
+                };
+                said.extend([down, up]);
+            }
             // With another finger, or without one, it starts again: nothing jumps.
             (self.moved, self.is_moving) = ((0, 0), false);
         }
@@ -133,6 +160,67 @@ impl Fingers {
         said
     }
 
+    /// Finds out whether one has come while another one was resting, or whether that one has gone.
+    fn welcome(&mut self, now: &[Finger], time: u64) {
+        let is_in = |all: &[Finger], number| all.iter().any(|one| one.number == number);
+        let (old, new): (Vec<Finger>, Vec<Finger>) =
+            now.iter().partition(|one| is_in(&self.last, one.number));
+        if let Some(&put) = new.last() {
+            // Sooner than that, both may be put together.
+            let is_guest = !old.is_empty() && time.saturating_sub(self.since) > TAP;
+            self.guest = is_guest.then_some(Guest {
+                put,
+                since: time,
+                is_no_tap: false,
+            });
+        } else if let Some(guest) = &self.guest
+            && !is_in(now, guest.put.number)
+            && !is_in(&self.last, guest.put.number)
+        {
+            self.guest = None;
+        }
+    }
+
+    /// It has just lifted, after a tap, and the one that was resting is still there.
+    fn is_guest_tap(&self, now: &[Finger], time: u64) -> bool {
+        let Some(guest) = &self.guest else {
+            return false;
+        };
+        let is_it = |one: &&Finger| one.number == guest.put.number;
+        let (1, 2, None, Some(end)) = (
+            now.len(),
+            self.last.len(),
+            now.iter().find(is_it),
+            self.last.iter().find(is_it),
+        ) else {
+            return false;
+        };
+        let by = (end.x - guest.put.x).abs().max((end.y - guest.put.y).abs());
+        // If they were moving, they were scrolling.
+        !guest.is_no_tap
+            && !self.is_moving
+            && self.pressed == 0
+            && by <= STILL
+            && time.saturating_sub(guest.since) <= TAP
+    }
+
+    /// The one that presses the whole button. None, if two do it together.
+    fn presser<'a>(&self, now: &'a [Finger]) -> Option<&'a Finger> {
+        if let Some(guest) = &self.guest
+            && let Some(finger) = now.iter().find(|one| one.number == guest.put.number)
+        {
+            return Some(finger);
+        }
+        match now {
+            [one] => Some(one),
+            // It is pressed from below: the other one points.
+            [one, other] if (one.x - other.x).abs().max((one.y - other.y).abs()) > HAND => {
+                Some(if one.y > other.y { one } else { other })
+            }
+            _ => None,
+        }
+    }
+
     /// Returns whether the buttons have changed.
     fn press(&mut self, now: &[Finger], buttons: u8) -> bool {
         let old = core::mem::replace(&mut self.real, buttons);
@@ -142,7 +230,13 @@ impl Fingers {
         self.pressed = match self.is_whole_button && buttons & LEFT != 0 {
             // What it is does not change until it is let go of.
             true if old & LEFT != 0 => self.pressed,
-            true if now.len() > 1 || now.iter().any(|finger| self.is_corner(finger)) => RIGHT,
+            true if now.is_empty() => buttons,
+            true if self
+                .presser(now)
+                .is_none_or(|finger| self.is_corner(finger)) =>
+            {
+                RIGHT
+            }
             _ => buttons,
         };
         true
