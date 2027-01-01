@@ -714,6 +714,12 @@ impl Files {
             let permissions = &self.permissions;
             all | permissions.audited(path, is_folder, level, access, is_let)
         });
+        // As in Windows, of what has been denied everything that was asked for is said.
+        let rights = match rights {
+            0 => 0,
+            _ if !is_let => access,
+            rights => rights,
+        };
         if rights != 0 {
             let path = alloc::format!("{}:{path}", self.letter);
             self.notes

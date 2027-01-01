@@ -57,6 +57,10 @@ pub fn open(line: &str, in_this_console: bool) -> io::Result<OwnedHandle> {
 
 /// Seeing and changing what is noted about the files and the keys.
 pub const AUDIT: &str = "SeSecurityPrivilege";
+/// Giving the keys to another.
+pub const RESTORE: &str = "SeRestorePrivilege";
+/// Taking them from another.
+pub const TAKE: &str = "SeTakeOwnershipPrivilege";
 
 /// Turns on a privilege of this program, which it has if it is of an administrator.
 pub fn turn_on(privilege: &str) -> io::Result<()> {

@@ -37,7 +37,8 @@ AUDITPOL /RESTORE /FILE:file
   /V    Shows the GUIDs.
   /Y    Does not ask before turning everything off.
 
-Only "File System" and "Registry" can be changed. Of them, it is noted what the
+Only "File System", "Registry" and "Handle Manipulation" can be changed. What is
+refused is noted only with the last one too. Of files and keys, it is noted what the
 audit rules of each file and key ask for: see its permissions.
 = call: Calls one batch program from another.
 CALL [path]filename [parameters]

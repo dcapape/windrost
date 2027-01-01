@@ -2494,8 +2494,9 @@ const SCENARIOS: [Scenario; 172] = [
             "\"Número\"=dword:000000ff",
             "\"Nombre\"=\"cambiado\"",
             r"[HKEY_CURRENT_USER\Software\mi-os-regedit\Delta]",
-            // The one that changed name had been created by the other program.
-            "mi-os-regedit\\Omega\n| creación: <2026> C:\\Pruebas\\registro.exe  WINDROST\\usuario\n| último cambio: <2026> C:\\Windows\\regedit.exe",
+            // The one that changed name had been created by the other program, and that does not count as
+            // a change of its own.
+            "mi-os-regedit\\Omega\n| creación: <now> C:\\Pruebas\\registro.exe  WINDROST\\usuario\n| último cambio: <now> C:\\Pruebas\\registro.exe",
             r#"de vuelta: (["Beta", "Delta", "Omega"], 259) ([("Bytes", 3, 4), ("Nombre", 1, 18), ("Número", 4, 4), ("Varios", 7, 18)], 259)"#,
             r#"importado: ["Beta", "Delta", "Omega"]"#,
             PROGRAMS_DONE,

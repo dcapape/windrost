@@ -6,7 +6,7 @@
 //! the keys: in that case it is looked at whether the list of the key asks for it.
 
 use crate::events;
-use comun::audit::{self, FAILURE, FILES, KEYS, Noted, SUCCESS, kind, noted};
+use comun::audit::{self, CHOSEN, FAILURE, HANDLES, Noted, Policy, SUCCESS, kind, noted, place};
 use comun::nt::{Status, integrity, security::NEXT_NOTE};
 use comun::redirector::{MOST_DATA, Plain, Request};
 use ordenes::events::messages::{AUDITING, CLEARED};
@@ -19,9 +19,6 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 
 const INVALID_PARAMETER: u32 = 87;
 
-/// What is chosen: for the files and for the keys.
-type Policy = [u32; 2];
-
 static POLICY: Mutex<Option<Policy>> = Mutex::new(None);
 
 fn key() -> Option<Path> {
@@ -32,7 +29,7 @@ pub fn policy() -> Policy {
     let mut policy = POLICY.lock().unwrap_or_else(PoisonError::into_inner);
     *policy.get_or_insert_with(|| {
         let key = key().and_then(|key| key.open(READ).ok());
-        [FILES, KEYS].map(|name| {
+        CHOSEN.map(|name| {
             let value = key.as_ref().and_then(|key| key.value(name).ok());
             let bits = value.and_then(|value| registry::number(value.kind, &value.data));
             bits.unwrap_or(0) as u32 & (SUCCESS | FAILURE)
@@ -40,13 +37,13 @@ pub fn policy() -> Policy {
     })
 }
 
-pub fn set_policy(new: [u64; 2], client: u32) -> Answer {
-    if new.iter().any(|bits| *bits > (SUCCESS | FAILURE).into()) {
+pub fn set_policy(new: Policy, client: u32) -> Answer {
+    if new.iter().any(|bits| *bits > SUCCESS | FAILURE) {
         return Err(INVALID_PARAMETER);
     }
-    let (old, new) = (policy(), new.map(|bits| bits as u32));
+    let old = policy();
     let (key, _) = key().ok_or(INVALID_PARAMETER)?.create(WRITE)?;
-    for (at, name) in [FILES, KEYS].into_iter().enumerate() {
+    for (at, name) in CHOSEN.into_iter().enumerate() {
         if old[at] == new[at] {
             continue;
         }
@@ -63,8 +60,10 @@ pub fn set_policy(new: [u64; 2], client: u32) -> Answer {
 /// This one is always noted, even if nothing else is.
 fn policy_changed(at: usize, old: u32, new: u32, client: u32) {
     const OBJECT_ACCESS: &str = "%%8274";
+    /// Those that Windows has for each one of `CHOSEN`.
+    const IDS: [u32; CHOSEN.len()] = [12800, 12801, 12807];
     let all = audit::CATEGORIES.iter().flat_map(|category| category.all);
-    let is_this = |noted| matches!(noted, Noted::Chosen(name) if name == [FILES, KEYS][at]);
+    let is_this = |noted| matches!(noted, Noted::Chosen(name) if name == CHOSEN[at]);
     let number = all
         .into_iter()
         .find(|one| is_this(one.noted))
@@ -83,7 +82,7 @@ fn policy_changed(at: usize, old: u32, new: u32, client: u32) {
     let mut data = subject(client);
     data.extend([
         ("CategoryId", OBJECT_ACCESS.into()),
-        ("SubcategoryId", format!("%%{}", 12800 + at)),
+        ("SubcategoryId", format!("%%{}", IDS[at])),
         (
             "SubcategoryGuid",
             format!("{{0cce92{number:02x}-69ae-11d9-bed3-505054503030}}"),
@@ -167,8 +166,14 @@ fn list_of(what: &str, rights: u32) -> String {
     let common = (0..5).map(|bit| (0x1_0000 << bit, COMMON + bit));
     let all = own.chain(common).chain([(0x100_0000, COMMON + 5)]);
     let all = all.filter(|(bit, _)| rights & bit != 0);
-    let all: Vec<String> = all.map(|(_, number)| format!("%%{number}")).collect();
-    all.join("\r\n\t\t\t\t")
+    // Each one in its line, also the last one.
+    all.map(|(_, number)| format!("%%{number}\r\n\t\t\t\t"))
+        .collect()
+}
+
+/// Whether the asking for handles itself is noted, when it goes well or when it does not.
+fn notes_handle(bit: u32) -> bool {
+    policy()[place(HANDLES)] & bit != 0
 }
 
 impl Use<'_> {
@@ -195,6 +200,9 @@ impl Use<'_> {
     }
 
     fn used(&self) {
+        if notes_handle(SUCCESS) {
+            self.asked(true);
+        }
         let mut data = self.object();
         data.push(("AccessList", list_of(self.what, self.rights)));
         data.push(("AccessMask", format!("{:#x}", self.rights)));
@@ -204,6 +212,13 @@ impl Use<'_> {
     }
 
     fn denied(&self) {
+        if notes_handle(FAILURE) {
+            self.asked(false);
+        }
+    }
+
+    /// Someone has asked for a handle to it. They also say when it is closed: that is not noted here.
+    fn asked(&self, is_let: bool) {
         const NOTHING: &str = "{00000000-0000-0000-0000-000000000000}";
         let mut data = self.object();
         data.extend([
@@ -216,7 +231,7 @@ impl Use<'_> {
         ]);
         data.extend(self.program());
         data.push(("ResourceAttributes", "-".into()));
-        write(4656, false, data);
+        write(4656, is_let, data);
     }
 
     fn deleted(&self) {
@@ -261,7 +276,7 @@ pub fn serve() {
 
 fn attend(request: &Request, data: &[u8]) {
     let [process, rights, client] = request.values;
-    let bits = policy()[0];
+    let bits = policy()[place(audit::FILES)];
     if request.operation == kind::LOST {
         if bits != 0 {
             events::log(SECURITY, CLEARED, 1101, level::ERROR, &[]);
@@ -330,14 +345,16 @@ fn key_used(client: u32, process: u64, program: &str, request: &mut Reader) -> A
         _ => return Err(INVALID_PARAMETER),
     };
     let wanted = if is_let { SUCCESS } else { FAILURE };
-    if policy()[1] & wanted == 0 {
+    if policy()[place(audit::KEYS)] & wanted == 0 {
         return Ok(());
     }
     // It is not enough that it says so.
-    let rights = noted_of(&path, client, rights, is_let);
-    if rights == 0 {
+    let found = noted_of(&path, client, rights, is_let);
+    if found == 0 {
         return Ok(());
     }
+    // Of what has been denied, everything that was asked for is said.
+    let rights = if is_let { found } else { rights };
     let one = Use {
         client,
         process,

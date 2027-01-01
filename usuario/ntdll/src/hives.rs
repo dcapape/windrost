@@ -49,8 +49,9 @@ fn hive_status(error: u32) -> Status {
     const CANNOT_DELETE: Status = Status(0xC000_0121);
     match error {
         1017 => NOT_REGISTRY_FILE,
-        3 => Status(0xC000_003A),  // STATUS_OBJECT_PATH_NOT_FOUND
-        32 => Status(0xC000_0043), // STATUS_SHARING_VIOLATION
+        1015 => Status(0xC000_014D), // STATUS_REGISTRY_CORRUPT
+        3 => Status(0xC000_003A),    // STATUS_OBJECT_PATH_NOT_FOUND
+        32 => Status(0xC000_0043),   // STATUS_SHARING_VIOLATION
         87 => Status::INVALID_PARAMETER,
         80 | 183 => Status(0xC000_0035), // STATUS_OBJECT_NAME_COLLISION
         5 => Status::ACCESS_DENIED,
@@ -224,7 +225,7 @@ pub unsafe extern "system" fn NtLoadKeyEx(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtUnloadKey(target: *const ObjectAttributes) -> Status {
-    let unload = kernel32!("RegUnLoadKeyW" as fn(u64, *const u16) -> u32);
+    let unload = kernel32!("MiOsUnloadKey" as fn(u64, *const u16) -> u32);
     // SAFETY: the caller guarantees the pointer.
     match unsafe { locate(target) } {
         Ok((key, name)) => hive_status(unsafe { unload(key, name.as_ptr()) }),
@@ -396,7 +397,19 @@ unsafe extern "system" fn wait_for_keys(wait: *mut Wait) -> u32 {
     0
 }
 
-/// Like `NtNotifyChangeKey`, with one more key.
+/// The part of the registry that a key is in: what Windows has in a file of its own.
+fn hive_of(key: u64) -> Result<Vec<u16>, Status> {
+    /// `\REGISTRY\MACHINE\SOFTWARE`, with nothing before the first one.
+    const PARTS: usize = 4;
+    let name = crate::bridge::key_name(key)?;
+    let parts: Vec<&[u16]> = name
+        .split(|&unit| unit == b'\\' as u16)
+        .take(PARTS)
+        .collect();
+    Ok(parts.join(&(b'\\' as u16)))
+}
+
+/// Like `NtNotifyChangeKey`, with one more key, which has to be in another part of the registry.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtNotifyChangeMultipleKeys(
     key: u64,
@@ -436,6 +449,11 @@ pub unsafe extern "system" fn NtNotifyChangeMultipleKeys(
         let watch = kernel32!("RegNotifyChangeKeyValue" as fn(u64, i32, u32, u64, i32) -> u32);
         let mut wait = Wait::new();
         wait.other = other;
+        match (hive_of(key), hive_of(other)) {
+            (Ok(one), Ok(two)) if one != two => {}
+            (Err(status), _) | (_, Err(status)) => return status,
+            _ => return Status::INVALID_PARAMETER,
+        }
         if later != 0 {
             let status = wait.tell(event, routine, context, io as u64);
             if status.is_failure() {
@@ -661,6 +679,15 @@ unsafe fn default_of(entry: &Entry) -> Vec<u8> {
     }
 }
 
+/// What the program sees of the data of a value: Windows gives the lists of texts that are not
+/// split with one more zero.
+fn seen(entry: &Entry, kind: u32, mut data: Vec<u8>) -> Vec<u8> {
+    if kind == MULTI_SZ && entry.flags & (NO_EXPAND | DIRECT) == NO_EXPAND {
+        data.extend([0; 2]);
+    }
+    data
+}
+
 /// The name of a value, its type and its data.
 type Value = (Vec<u16>, u32, Vec<u8>);
 
@@ -757,6 +784,7 @@ unsafe fn query(
                 }
                 for (name, kind, data) in values {
                     let ended = [&name[..], &[0]].concat();
+                    let data = seen(now, kind, data);
                     finish(report(now, ended.as_ptr(), kind, &data, context, list))?;
                     delete(&name);
                 }
@@ -769,6 +797,7 @@ unsafe fn query(
             };
             match found {
                 Ok((kind, data)) => {
+                    let data = seen(now, kind, data);
                     finish(report(now, now.name, kind, &data, context, list))?;
                     delete(name);
                 }

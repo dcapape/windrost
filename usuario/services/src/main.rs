@@ -128,11 +128,17 @@ fn attend(client: &Client, request: &mut Reader) -> Answer<Parts> {
         what::CHANGE => manager::change(&name, request),
         what::CHANGE_MORE => manager::change_more(&name, request.small()?, request),
         what::AUDIT_POLICY => {
-            let [files, keys] = audit::policy();
-            return Ok(Parts::default().number(files).number(keys));
+            let parts = Parts::default();
+            return Ok(audit::policy()
+                .iter()
+                .fold(parts, |all, bits| all.number(*bits)));
         }
         what::SET_AUDIT_POLICY => {
-            audit::set_policy([request.number()?, request.number()?], client.level)
+            let mut new = comun::audit::Policy::default();
+            for bits in &mut new {
+                *bits = request.small()?;
+            }
+            audit::set_policy(new, client.level)
         }
         _ => Err(NOT_SUPPORTED),
     }

@@ -6,8 +6,9 @@
 //! that are created there have numbers of their own, which are changed for real ones when writing.
 //!
 //! Nothing is locked: each batch notes how what it touches was, and if it is no longer so when it is
-//! committed, everything is rolled back with `ERROR_TRANSACTIONAL_CONFLICT`. In Windows it is
-//! whoever comes from outside that rolls it back, as soon as it touches the same thing.
+//! committed, everything is rolled back with `ERROR_TRANSACTION_ALREADY_ABORTED`. In Windows it is
+//! whoever comes from outside that rolls it back, as soon as it touches the same thing, or that cannot
+//! create a key which a transaction has already created.
 
 use super::store::{SUM_START, Store, change, sum, with};
 use super::tree::{Change, Id, TRANSACTED, Tree, decode};

@@ -801,6 +801,7 @@ The log of security needs [the rights of an administrator](#user-account-control
 To know who uses a file or a folder:
 
 1. Say that files are audited: `sudo auditpol /set /subcategory:"File System" /success:enable /failure:enable`.
+   For what is refused, as on Windows, `/subcategory:"Handle Manipulation" /failure:enable` is needed too.
 2. In its properties, **Seguridad**, **Editar**, **Auditoría**, add who and what is to be noted. For a key it is in the
    permissions of `regedit`. It takes the rights of an administrator.
 3. Look at the log **Seguridad** in the event viewer. `sudo auditpol /clear /y` stops it.

@@ -36,6 +36,17 @@ pub const LARGEST_KEY_NOTE: usize = 64 << 10;
 pub const POLICY_KEY: &str = r"SYSTEM\CurrentControlSet\Control\Lsa\Audit";
 pub const FILES: &str = "FileSystem";
 pub const KEYS: &str = "Registry";
+pub const HANDLES: &str = "HandleManipulation";
+/// The values of that key, in the order in which they are asked for and said.
+pub const CHOSEN: [&str; 3] = [FILES, KEYS, HANDLES];
+
+/// What is chosen for each one of `CHOSEN`.
+pub type Policy = [u32; CHOSEN.len()];
+
+/// The place of one of them.
+pub fn place(name: &str) -> usize {
+    CHOSEN.iter().position(|one| *one == name).unwrap_or(0)
+}
 pub const SUCCESS: u32 = 1;
 pub const FAILURE: u32 = 2;
 
@@ -136,7 +147,8 @@ pub const CATEGORIES: [Category; 9] = [
             never("SAM", 0x20),
             never("Certification Services", 0x21),
             never("Application Generated", 0x22),
-            never("Handle Manipulation", 0x23),
+            // Without it, Windows does not note what could not be opened, whatever the two first say.
+            one("Handle Manipulation", 0x23, Noted::Chosen(HANDLES)),
             never("File Share", 0x24),
             never("Filtering Platform Packet Drop", 0x25),
             never("Filtering Platform Connection", 0x26),

@@ -396,7 +396,8 @@ const OPTION_VOLATILE: u32 = 1;
 const OPTION_CREATE_LINK: u32 = 2;
 const KNOWN_OPTIONS: u32 = 0x1F;
 
-/// Creates a key and any missing ones that contain it. Returns its places and whether it is new.
+/// Creates a key and any missing ones that contain it, unless it `is_single`. Returns its places and
+/// whether it is new.
 fn create(
     store: &mut Store,
     places: Vec<Id>,
@@ -404,6 +405,7 @@ fn create(
     class: &[u16],
     volatile: bool,
     protection: Option<&Whole>,
+    is_single: bool,
 ) -> Result<(Vec<Id>, bool)> {
     match find(&store.tree, &places, path) {
         Err(error::FILE_NOT_FOUND) => {}
@@ -418,6 +420,9 @@ fn create(
     {
         current = next;
         parts.next();
+    }
+    if is_single && parts.clone().count() > 1 {
+        return Err(error::FILE_NOT_FOUND);
     }
     if !volatile
         && store.tree.get(current).is_some_and(|key| key.volatile)
@@ -459,6 +464,8 @@ struct Creation {
     options: u32,
     access: u32,
     attributes: u64,
+    /// The ones that contain it have to be there.
+    is_single: bool,
 }
 
 unsafe fn create_key(key: u64, request: Creation, result: *mut u64, disposition: *mut u32) -> u32 {
@@ -493,7 +500,9 @@ unsafe fn create_in(
         let places = places(&store.tree, key, 0)?;
         let (places, path) = in_view(&store.tree, places, path.clone(), request.access)?;
         let volatile = request.options & OPTION_VOLATILE != 0;
-        let (found, is_new) = create(store, places, &path, &class, volatile, protection.as_ref())?;
+        let protection = protection.as_ref();
+        let single = request.is_single;
+        let (found, is_new) = create(store, places, &path, &class, volatile, protection, single)?;
         let access = allowed(store, &found, request.access)?;
         Ok((new_handle(store, found, access), is_new))
     });
@@ -524,6 +533,7 @@ pub unsafe extern "system" fn RegCreateKeyExW(
         options,
         access,
         attributes,
+        is_single: false,
     };
     unsafe { create_key(key, request, result, disposition) }
 }
@@ -547,8 +557,42 @@ pub unsafe extern "system" fn RegCreateKeyExA(
         options,
         access,
         attributes,
+        is_single: false,
     };
     unsafe { create_key(key, request, result, disposition) }
+}
+
+/// Specific to windrost, for `NtCreateKey` and `NtCreateKeyTransacted`: as in Windows, they do not
+/// create the keys that contain it. Without a transaction, it is that of the key.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn MiOsCreateKey(
+    key: u64,
+    path: *const u16,
+    class: *const u16,
+    options: u32,
+    access: u32,
+    attributes: u64,
+    result: *mut u64,
+    disposition: *mut u32,
+    transaction: u64,
+) -> u32 {
+    let request = Creation {
+        path: unsafe { given(path) },
+        reserved: 0,
+        class: unsafe { given(class) },
+        options,
+        access,
+        attributes,
+        is_single: true,
+    };
+    let deal = match transaction {
+        0 => Ok(deal_of(key)),
+        transaction => transacted::choose(key, transaction),
+    };
+    match deal {
+        Ok(deal) => unsafe { create_in(deal, key, request, result, disposition) },
+        Err(code) => code,
+    }
 }
 
 unsafe fn create_old(key: u64, path: Option<Vec<u16>>, result: *mut u64) -> u32 {
@@ -559,6 +603,7 @@ unsafe fn create_old(key: u64, path: Option<Vec<u16>>, result: *mut u64) -> u32 
         options: 0,
         access: MAXIMUM_ALLOWED,
         attributes: 0,
+        is_single: false,
     };
     unsafe { create_key(key, request, result, core::ptr::null_mut()) }
 }
@@ -1281,7 +1326,7 @@ pub unsafe extern "system" fn RegSetKeyValueW(
         let volatile = places
             .iter()
             .any(|&id| store.tree.get(id).is_some_and(|key| key.volatile));
-        let (places, _) = create(store, places, path, &[], volatile, None)?;
+        let (places, _) = create(store, places, path, &[], volatile, None, false)?;
         if !path.is_empty() {
             security::need(&store.tree, places[0], SET_VALUE)?;
         }
@@ -1419,6 +1464,8 @@ pub unsafe extern "system" fn RegDeleteTreeW(key: u64, path: *const u16) -> u32 
 }
 
 /// Gives another name to a key, which stays in the same place.
+const INVALID_FUNCTION: u32 = 1;
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RegRenameKey(key: u64, path: *const u16, name: *const u16) -> u32 {
     let (path, name) = unsafe { (given(path).unwrap_or_default(), given(name)) };
@@ -1428,6 +1475,10 @@ pub unsafe extern "system" fn RegRenameKey(key: u64, path: *const u16, name: *co
     let Some(name) = name.filter(is_valid) else {
         return error::INVALID_PARAMETER;
     };
+    if deal_of(key).is_some() {
+        // Windows does not do it in a transaction.
+        return INVALID_FUNCTION;
+    }
     finish(change_key(key, |store| {
         let places = places(&store.tree, key, 0)?;
         let id = find(&store.tree, &places, &path)?[0];
@@ -1440,8 +1491,8 @@ pub unsafe extern "system" fn RegRenameKey(key: u64, path: *const u16, name: *co
         need_to_delete(&store.tree, id)?;
         security::need(&store.tree, parent, security::CREATE_SUB_KEY)?;
         let mut changes = store.tree.rename(id, &name);
-        let now = time::now();
-        changes.extend([Change::Touch(id, now), Change::Touch(parent, now)]);
+        // As in Windows, only the one that contains it has changed.
+        changes.push(Change::Touch(parent, time::now()));
         store.commit(changes)
     }))
 }
@@ -1508,6 +1559,7 @@ macro_rules! transacted {
                 options,
                 access,
                 attributes,
+                is_single: false,
             };
             match transacted::choose(key, transaction) {
                 Ok(deal) => unsafe { create_in(deal, key, request, result, disposition) },

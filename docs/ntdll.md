@@ -310,7 +310,8 @@ at once when it is committed. What is different from Windows:
 - The disk does not take part. With a transaction in the thread (`RtlSetCurrentTransaction`), files can
   only be opened to read them: anything else is not supported.
 - In the registry, nothing is locked. If someone from outside changes the same thing, it is known when
-  the transaction is committed, which is then rolled back with `STATUS_TRANSACTIONAL_CONFLICT`.
+  the transaction is committed, which is then rolled back with `STATUS_TRANSACTION_ALREADY_ABORTED`.
+  On Windows, nobody from outside can create a key that a transaction has already created.
 - Transactions are not sent to other computers: `NtPropagationComplete` and `NtPropagationFailed` say
   that nobody has asked for it.
 - `NtGetNotificationResourceManager` cannot be asynchronous. A completion port does work.

@@ -209,6 +209,9 @@ fn files() {
     check!(status, 0);
     check!(number!(NtRestoreKey, key, handle, 0), NOT_HELD);
     privilege(18, true);
+    // Not while something inside is open.
+    check!(number!(NtRestoreKey, key, handle, 0), 0xC000_0121);
+    close(inner);
     check!(number!(NtRestoreKey, key, handle, 0), 0);
     close(handle);
     check!(get(key, "Sobra"), None);
@@ -223,7 +226,8 @@ fn files() {
         let (target, source) = (name(hung).at_leaked(), name(path).at_leaked());
         number!(NtLoadKey, target, source)
     };
-    check!((load(), load()), (0, 0xC000_0022));
+    // Twice is the same as once.
+    check!((load(), load()), (0, 0));
     let (status, loaded) = open(hung);
     check!(
         (status, get(loaded, "Número")),
@@ -232,8 +236,15 @@ fn files() {
     close(loaded);
     let (_, list) = open(r"\Registry\Machine\SYSTEM\CurrentControlSet\Control\hivelist");
     let noted = get(list, r"\REGISTRY\MACHINE\Colmena de prueba");
-    check!(noted, Some((SZ, text(r"C:\Pruebas\colmena.dat"))));
-    let new = create(&format!(r"{hung}\Nueva\Más"));
+    let device = "\\Device\\HarddiskVolume1\\Pruebas\\colmena.dat\0";
+    check!(noted, Some((SZ, text(device))));
+    // The one that contains it has to be there.
+    let (mut new, inside) = (0_u64, format!(r"{hung}\Nueva\Más"));
+    let place = name(&inside).at_leaked();
+    let status = number!(NtCreateKey, at(&mut new), ALL, place, 0, 0, 0, 0);
+    check!(status, MISSING);
+    close(create(&format!(r"{hung}\Nueva")));
+    let new = create(&inside);
     set(new, "Varios", MULTI_SZ, &text("uno\0dos\0"));
     close(new);
     check!(number!(NtUnloadKey, name(hung).at_leaked()), 0);
@@ -247,6 +258,9 @@ fn files() {
     check!(load(), 0);
     let (_, new) = open(&format!(r"{hung}\Nueva\Más"));
     check!(get(new, "Varios"), Some((MULTI_SZ, text("uno\0dos\0"))));
+    // Not while it is being used.
+    check!(number!(NtUnloadKey, name(hung).at_leaked()), 0xC000_0121);
+    close(new);
     check!(number!(NtUnloadKey, name(hung).at_leaked()), 0);
     // One that is not hung cannot be taken down, and not everything is one of these files.
     check!(number!(NtUnloadKey, name(FOLDER).at_leaked()), 0xC000_000D);
@@ -266,12 +280,11 @@ fn files() {
     );
     check!(status, 0);
     close(file);
-    check!(load(), 0xC000_015C);
+    check!(load(), 0xC000_014D);
     let file = name(r"\??\C:\Pruebas\colmena.dat").at_leaked();
     check!(number!(NtDeleteFile, file), 0);
     privilege(17, false);
     privilege(18, false);
-    close(inner);
     close(key);
 }
 
@@ -349,7 +362,7 @@ fn tables() {
         ("Variable", SZ, text("aquí!"), 1),
         ("Varios", SZ, text("uno"), 2),
         ("Varios", SZ, text("dos"), 2),
-        ("Varios", MULTI_SZ, text("uno\0dos\0"), 3),
+        ("Varios", MULTI_SZ, text("uno\0dos\0\0"), 3),
         ("Falta", DWORD, vec![7, 0, 0, 0], 4),
         ("Uno", DWORD, vec![1, 0, 0, 0], 6),
         ("Dos", DWORD, vec![2, 0, 0, 0], 6),
@@ -370,27 +383,34 @@ fn tables() {
 }
 
 fn notices() {
-    let (first, second) = (create(FOLDER), create(&format!(r"{FOLDER}\Aviso")));
+    // They have to be in different parts of the registry.
+    const OTHER: &str = r"\Registry\Machine\SYSTEM\Prueba de avisos";
+    let (first, second) = (create(FOLDER), create(OTHER));
     // SAFETY: without a name or permissions.
     let event = unsafe { CreateEventW(0, 1, 0, 0 as _) };
     let mut io = [0_u64; 2];
-    let other = name(&format!(r"{FOLDER}\Aviso")).at_leaked();
-    let status = number!(
-        NtNotifyChangeMultipleKeys,
-        first,
-        1,
-        other,
-        event,
-        0,
-        0,
-        at(&mut io),
-        5,
-        0,
-        0,
-        0,
-        1
-    );
-    check!(status, 0x103);
+    let same = name(&format!(r"{FOLDER}\Tabla")).at_leaked();
+    let mut watch = |other| {
+        let io = at(&mut io);
+        number!(
+            NtNotifyChangeMultipleKeys,
+            first,
+            1,
+            other,
+            event,
+            0,
+            0,
+            io,
+            5,
+            0,
+            0,
+            0,
+            1
+        )
+    };
+    check!(watch(same), 0xC000_000D);
+    let other = name(OTHER).at_leaked();
+    check!(watch(other), 0x103);
     // SAFETY: it is a valid event.
     let wait = |time| unsafe { WaitForSingleObject(event, time) };
     check!(wait(50), 258);
@@ -436,7 +456,8 @@ fn notices() {
     check!(number!(NtSetInformationKey, second, 0, at(&mut time), 8), 0);
     let (mut data, mut size) = ([0_u64; 30], 0_u32);
     let status = number!(NtQueryKey, second, 0, at(&mut data), 240, at(&mut size));
-    check!((status, data[0], size), (0, time, 16 + 10));
+    check!((status, data[0], size), (0, time, 16 + 32));
+    check!(number!(NtDeleteKey, second), 0);
     for handle in [first, second, event] {
         close(handle);
     }
@@ -466,12 +487,13 @@ fn together() {
     };
     check!(number!(RtlStartRXact, context), 0);
     check!(number!(RtlStartRXact, context), 0xC000_011C);
+    close(create(&format!(r"{FOLDER}\Juntos")));
     check!(
         add(context, 2, r"Juntos\Dentro", "Valor", at(&mut wanted)),
         0
     );
     check!(add(context, 1, "Tabla", "", 0), 0);
-    check!(open(&format!(r"{FOLDER}\Juntos")).0, MISSING);
+    check!(open(&format!(r"{FOLDER}\Juntos\Dentro")).0, MISSING);
     check!(number!(RtlApplyRXact, context), 0);
     let (status, key) = open(&format!(r"{FOLDER}\Juntos\Dentro"));
     check!(

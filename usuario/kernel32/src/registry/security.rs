@@ -1,6 +1,9 @@
 //! The permissions of the keys. Each key keeps only what someone has decided for it: its owner,
 //! its group and its own rules. What it inherits is worked out each time from the keys above, up to
-//! the first one that inherits nothing; that way changing a key also changes what is inside.
+//! the first one that inherits nothing.
+//!
+//! As in Windows, `RegSetKeySecurity` only changes that key: those right inside that were inheriting
+//! keep what they had, written down. It is `SetSecurityInfo` that passes the changes on.
 //!
 //! What a key cannot be used for is told by the functions of the program itself, which reads the
 //! file of the registry: hiding a value from a program does not protect it from one that reads that
@@ -18,6 +21,7 @@ use crate::security;
 use alloc::vec::Vec;
 use comun::access::{self, Rule, Rules};
 use comun::nt::{file, integrity};
+use comun::privilege;
 
 pub const CREATE_SUB_KEY: u32 = 0x4;
 const CREATE_LINK: u32 = 0x20;
@@ -32,6 +36,25 @@ const INVALID_ACL: u32 = 1336;
 const INVALID_OWNER: u32 = 1307;
 const INVALID_DESCRIPTOR: u32 = 1338;
 const PRIVILEGE_NOT_HELD: u32 = 1314;
+
+/// `S-1-5-12`, the programs that have been restricted.
+const RESTRICTED: &[u8] = &[1, 1, 0, 0, 0, 0, 0, 5, 12, 0, 0, 0];
+/// `registryRead`, the capability with which a confined program can read the registry:
+/// `S-1-15-3-1024-1065365936-…`.
+const CAN_READ: &[u8] = &{
+    let numbers: [u32; 10] = [
+        3, 1024, 1065365936, 1281604716, 3511738428, 1654721687, 432734479, 3232135806, 4053264122,
+        3456934681,
+    ];
+    let mut sid = [0; 8 + 40];
+    (sid[0], sid[1], sid[7]) = (1, 10, 15);
+    let mut at = 0;
+    while at < 40 {
+        sid[8 + at] = numbers[at / 4].to_le_bytes()[at % 4];
+        at += 1;
+    }
+    sid
+};
 
 /// The rules of a key, one after another.
 #[derive(Clone, Default, PartialEq)]
@@ -54,12 +77,26 @@ pub struct Own {
     list: List,
     /// It inherits nothing, and it says so.
     is_protected: bool,
-    /// It inherits nothing because whoever gave the list did not mention it.
+    /// The list is as it was given: it inherits nothing, and it does not say that it has been worked
+    /// out.
     is_exact: bool,
+    /// What it inherited is in its own list, and it no longer changes with the key where it is.
+    is_kept: bool,
     /// The rules that say what is noted in the security log.
     audit: Vec<u8>,
     /// It does not inherit any of those.
     is_audit_protected: bool,
+    /// As `is_kept`, for these.
+    is_audit_kept: bool,
+}
+
+/// How the permissions of a key are changed.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Way {
+    /// They are left as they are given, and those of the keys inside do not change.
+    Exact,
+    /// What the key inherits is added to them, and those inside inherit from it.
+    Inherit,
 }
 
 /// What a key ends up with.
@@ -69,7 +106,8 @@ struct Rights {
     /// `None` allows everything.
     rules: Option<Vec<u8>>,
     is_protected: bool,
-    is_exact: bool,
+    /// It says that what it inherits has been worked out, and which rules are.
+    is_auto: bool,
 }
 
 fn rule(kind: u8, flags: u8, rights: u32, who: &[u8]) -> Vec<u8> {
@@ -92,9 +130,11 @@ fn map(rights: u32) -> u32 {
     given.fold(rights & 0x0FFF_FFFF, |all, (_, meaning)| all | meaning)
 }
 
-/// What a key receives from the one where it is.
-fn inherit(rules: &[u8], owner: &[u8], group: &[u8]) -> Vec<u8> {
+/// What a key receives from the one where it is. Without `is_auto` they look as if they were its own:
+/// this is how Windows does it in a key whose rules do not say that they have been worked out.
+fn inherit(rules: &[u8], owner: &[u8], group: &[u8], is_auto: bool) -> Vec<u8> {
     use access::{FILES, FOLDERS, INHERITED, ONLY_CHILDREN, ONLY_INHERITED, WHEN_DENIED, WHEN_LET};
+    let mark = if is_auto { INHERITED } else { 0 };
     let mut own = Vec::new();
     for Rule {
         kind,
@@ -117,11 +157,19 @@ fn inherit(rules: &[u8], owner: &[u8], group: &[u8]) -> Vec<u8> {
             _ => 0,
         };
         // Only those of the audit have them.
-        let come = INHERITED | flags & (WHEN_LET | WHEN_DENIED);
+        let come = mark | flags & (WHEN_LET | WHEN_DENIED);
         if real == who {
             own.extend(rule(kind, come | goes_on, rights, who));
         } else {
-            own.extend(rule(kind, come, rights, real));
+            // Windows leaves out the one that would say again what another one says.
+            let says_it = |one: Rule| {
+                let is_same =
+                    (one.kind, one.who) == (kind, real) && one.flags & ONLY_INHERITED == 0;
+                is_same && map(rights) & !map(one.rights) == 0 && kind == access::ALLOW
+            };
+            if !Rules(&own).any(says_it) {
+                own.extend(rule(kind, come, rights, real));
+            }
             if goes_on != 0 {
                 own.extend(rule(kind, come | ONLY_INHERITED | goes_on, rights, who));
             }
@@ -131,9 +179,9 @@ fn inherit(rules: &[u8], owner: &[u8], group: &[u8]) -> Vec<u8> {
 }
 
 /// What a key has if nobody has decided anything: whether it inherits nothing, and its own rules.
-/// They are those of Windows, without the accounts that do not exist here.
+/// They are those of Windows.
 fn builtin(tree: &Tree, id: Id) -> (bool, Vec<u8>) {
-    use access::{ALLOW, FOLDERS, ONLY_INHERITED};
+    use access::{ALLOW, FILES, FOLDERS, ONLY_INHERITED};
     let all = |given: &[(u8, u32, &[u8])]| -> Vec<u8> {
         let rules = given.iter();
         let rules = rules.flat_map(|(flags, rights, who)| rule(ALLOW, *flags, *rights, who));
@@ -142,15 +190,22 @@ fn builtin(tree: &Tree, id: Id) -> (bool, Vec<u8>) {
     let system = (FOLDERS, ALL_ACCESS, access::SYSTEM);
     let administrators = (FOLDERS, ALL_ACCESS, access::ADMINISTRATORS);
     if id == USER {
-        return (
-            true,
-            all(&[(FOLDERS, ALL_ACCESS, access::USER), system, administrators]),
-        );
+        const BOTH: u8 = FILES | FOLDERS;
+        let rules = [
+            (BOTH, ALL_ACCESS, access::USER),
+            (BOTH, ALL_ACCESS, access::SYSTEM),
+            (BOTH, ALL_ACCESS, access::ADMINISTRATORS),
+            (BOTH, READ, RESTRICTED),
+        ];
+        return (true, all(&rules));
     }
     if tree.parent(id).is_none() || id == USERS {
         let owner = (FOLDERS | ONLY_INHERITED, ALL_ACCESS, access::CREATOR_OWNER);
         let users = (FOLDERS, READ, access::USERS);
-        return (true, all(&[users, administrators, system, owner]));
+        let packages = (FOLDERS, READ, access::PACKAGES);
+        let readers = (FOLDERS, READ, CAN_READ);
+        let rules = [users, administrators, system, owner, packages, readers];
+        return (true, all(&rules));
     }
     // Whoever uses the computer can choose the time zone.
     if id == TIME_ZONE {
@@ -179,6 +234,11 @@ impl Own {
         *self == Self::default()
     }
 
+    /// Whether nothing of what is above reaches its list.
+    fn is_closed(&self) -> bool {
+        self.is_protected || self.is_exact || self.is_kept
+    }
+
     /// What this one has been given by whoever creates it, who has that level. Nothing if it is
     /// what it would have anyway.
     pub fn created(tree: &Tree, parent: Id, level: u32) -> Self {
@@ -198,7 +258,7 @@ impl Own {
     }
 
     /// Changes the parts that are given. `level` is that of whoever asks for it.
-    pub fn change(&mut self, given: u32, new: &Whole, level: u32) -> Result {
+    pub fn change(&mut self, given: u32, new: &Whole, level: u32, way: Way) -> Result {
         const KNOWN: u32 = access::OWNER_PART
             | access::GROUP_PART
             | access::LIST_PART
@@ -217,8 +277,13 @@ impl Own {
         };
         if given & access::OWNER_PART != 0 {
             let owner = who(0)?;
-            // The rest can only take things for themselves.
-            if level < integrity::HIGH && owner != access::USER {
+            // Anyone can take things for themselves. Giving them to another is for those who restore
+            // copies.
+            let is_own = owner == access::USER
+                || level >= integrity::HIGH && owner == access::ADMINISTRATORS;
+            let can_give =
+                || level >= integrity::SYSTEM || crate::privileges::is_on(privilege::RESTORE);
+            if !is_own && !can_give() {
                 return Err(INVALID_OWNER);
             }
             self.owner = owner;
@@ -226,7 +291,7 @@ impl Own {
         if given & access::GROUP_PART != 0 {
             self.group = who(1)?;
         }
-        self.change_audit(given, new)?;
+        self.change_audit(given, new, way)?;
         if given & access::LIST_PART == 0 {
             return match given & (access::PROTECT | access::UNPROTECT) {
                 0 => Ok(()),
@@ -235,8 +300,12 @@ impl Own {
         }
         self.is_protected = new.control & access::PROTECTED != 0 && given & access::UNPROTECT == 0
             || given & access::PROTECT != 0;
-        let mut inherits = given & access::UNPROTECT != 0
-            || new.control & (access::AUTO_INHERITED | access::INHERIT_REQUESTED) != 0;
+        const AUTO: u16 = access::AUTO_INHERITED | access::INHERIT_REQUESTED;
+        let mut inherits = match way {
+            // It only says so if both are given.
+            Way::Exact => new.control & AUTO == AUTO,
+            Way::Inherit => given & access::UNPROTECT != 0 || new.control & AUTO != 0,
+        };
         let list = new.parts[3].as_ref();
         self.list = match list.filter(|_| new.control & access::LIST_PRESENT != 0) {
             None => List::Everything,
@@ -246,22 +315,26 @@ impl Own {
                     if !matches!(given.kind, access::ALLOW | access::DENY) {
                         return Err(error::NOT_SUPPORTED);
                     }
-                    // What it inherits is worked out each time.
-                    if given.flags & access::INHERITED != 0 && !self.is_protected {
-                        inherits = true;
-                        continue;
+                    let mut flags = given.flags;
+                    if way == Way::Inherit {
+                        // What it inherits is worked out each time.
+                        if flags & access::INHERITED != 0 && !self.is_protected {
+                            inherits = true;
+                            continue;
+                        }
+                        flags &= !access::INHERITED;
                     }
-                    let flags = given.flags & !access::INHERITED;
                     kept.extend(rule(given.kind, flags, map(given.rights), given.who));
                 }
                 List::These(kept)
             }
         };
-        self.is_exact = !inherits && !self.is_protected;
+        self.is_exact = !inherits;
+        self.is_kept = inherits && way == Way::Exact && !self.is_protected;
         Ok(())
     }
 
-    fn change_audit(&mut self, given: u32, new: &Whole) -> Result {
+    fn change_audit(&mut self, given: u32, new: &Whole, way: Way) -> Result {
         if given & access::AUDIT_PART == 0 {
             return match given & (access::PROTECT_AUDIT | access::UNPROTECT_AUDIT) {
                 0 => Ok(()),
@@ -271,6 +344,7 @@ impl Own {
         self.is_audit_protected = new.control & access::AUDIT_PROTECTED != 0
             && given & access::UNPROTECT_AUDIT == 0
             || given & access::PROTECT_AUDIT != 0;
+        self.is_audit_kept = way == Way::Exact && !self.is_audit_protected;
         self.audit = Vec::new();
         let list = new.parts[2].as_ref();
         let list = list.filter(|_| new.control & access::AUDIT_PRESENT != 0);
@@ -281,11 +355,14 @@ impl Own {
                 access::LABEL => continue,
                 _ => return Err(error::NOT_SUPPORTED),
             }
-            // What it inherits is worked out each time.
-            if given.flags & access::INHERITED != 0 && !self.is_audit_protected {
-                continue;
+            let mut flags = given.flags;
+            if way == Way::Inherit {
+                // What it inherits is worked out each time.
+                if flags & access::INHERITED != 0 && !self.is_audit_protected {
+                    continue;
+                }
+                flags &= !access::INHERITED;
             }
-            let flags = given.flags & !access::INHERITED;
             let rights = map(given.rights);
             self.audit
                 .extend(rule(given.kind, flags, rights, given.who));
@@ -296,8 +373,7 @@ impl Own {
     /// If its rules are none and it only inherits, it is as if nobody had decided anything.
     pub fn simplify(&mut self, tree: &Tree, id: Id) {
         let is_plain = matches!(&self.list, List::These(rules) if rules.is_empty())
-            && !self.is_protected
-            && !self.is_exact
+            && !self.is_closed()
             && builtin(tree, id) == (false, Vec::new());
         if is_plain {
             self.list = List::Unset;
@@ -311,11 +387,20 @@ impl Own {
         if (&self.creator, &self.owner, &self.group) != (&new.creator, &new.owner, &new.group) {
             needed |= WRITE_OWNER;
         }
-        let list = |own: &Self| (own.list.clone(), own.is_protected, own.is_exact);
+        let list = |own: &Self| {
+            (
+                own.list.clone(),
+                [own.is_protected, own.is_exact, own.is_kept],
+            )
+        };
         if list(self) != list(new) {
             needed |= WRITE_DAC;
         }
-        if (&self.audit, self.is_audit_protected) != (&new.audit, new.is_audit_protected) {
+        let audit = |own: &Self| {
+            let state = [own.is_audit_protected, own.is_audit_kept];
+            (own.audit.clone(), state)
+        };
+        if audit(self) != audit(new) {
             needed |= SYSTEM_SECURITY;
         }
         needed
@@ -336,6 +421,8 @@ const IS_PROTECTED: u8 = 4;
 const IS_EXACT: u8 = 8;
 const HAS_AUDIT: u8 = 16;
 const IS_AUDIT_PROTECTED: u8 = 32;
+const IS_KEPT: u8 = 64;
+const IS_AUDIT_KEPT: u8 = 128;
 
 impl Own {
     pub fn encode(&self) -> Vec<u8> {
@@ -350,6 +437,8 @@ impl Own {
                 | flag(self.is_exact, IS_EXACT)
                 | flag(!self.audit.is_empty(), HAS_AUDIT)
                 | flag(self.is_audit_protected, IS_AUDIT_PROTECTED)
+                | flag(self.is_kept, IS_KEPT)
+                | flag(self.is_audit_kept, IS_AUDIT_KEPT)
         ];
         for part in [&self.creator, &self.owner, &self.group] {
             data.push(part.len() as u8);
@@ -398,6 +487,8 @@ impl Own {
             is_exact: flags & IS_EXACT != 0,
             audit: audit.to_vec(),
             is_audit_protected: flags & IS_AUDIT_PROTECTED != 0,
+            is_kept: flags & IS_KEPT != 0,
+            is_audit_kept: flags & IS_AUDIT_KEPT != 0,
         })
     }
 }
@@ -419,12 +510,13 @@ fn rights_of(tree: &Tree, id: Id) -> Rights {
         let is_first = match own.list {
             List::Unset => builtin(tree, next).0,
             List::Everything => true,
-            List::These(_) => own.is_protected || own.is_exact,
+            List::These(_) => own.is_closed(),
         };
         at = tree.parent(next).filter(|_| !is_first);
     }
     let usual = usual_owner(tree, id);
     let mut above: Option<Vec<u8>> = Some(Vec::new());
+    let mut is_auto = true;
     let mut plain = 0;
     let mut found = None;
     for (index, &next) in path.iter().enumerate().rev() {
@@ -432,11 +524,16 @@ fn rights_of(tree: &Tree, id: Id) -> Rights {
         let (is_protected, first) = match &own.list {
             List::Unset => {
                 let (is_protected, rules) = builtin(tree, next);
+                // Those of the user do not say it in Windows either, nor the ones inside then.
+                is_auto = next != USER && (is_auto || is_protected);
                 (is_protected, Some(rules))
             }
             List::Everything => (own.is_protected, None),
             List::These(rules) => (own.is_protected, Some(rules.clone())),
         };
+        if own.list != List::Unset {
+            is_auto = !own.is_exact;
+        }
         let is_plain = own.is_default() && first.as_ref().is_some_and(Vec::is_empty);
         plain = if is_plain { plain + 1 } else { 0 };
         if plain > SAME && index != 0 {
@@ -450,9 +547,9 @@ fn rights_of(tree: &Tree, id: Id) -> Rights {
         let creator = or(&own.creator, usual);
         let group = or(&own.group, &owner);
         let rules = first.map(|mut rules| {
-            if !is_protected && !own.is_exact {
+            if !is_protected && !own.is_closed() {
                 match &above {
-                    Some(from) => rules.extend(inherit(from, &creator, &group)),
+                    Some(from) => rules.extend(inherit(from, &creator, &group, is_auto)),
                     // The one above lets everyone do everything, and gives nothing: what Windows
                     // gives to what a program creates.
                     None if rules.is_empty() => {
@@ -471,7 +568,7 @@ fn rights_of(tree: &Tree, id: Id) -> Rights {
             group,
             rules,
             is_protected,
-            is_exact: own.is_exact,
+            is_auto,
         });
     }
     found.unwrap_or(Rights {
@@ -479,7 +576,7 @@ fn rights_of(tree: &Tree, id: Id) -> Rights {
         group: usual.to_vec(),
         rules: Some(Vec::new()),
         is_protected: true,
-        is_exact: false,
+        is_auto: true,
     })
 }
 
@@ -493,7 +590,7 @@ fn audit_of(tree: &Tree, id: Id) -> Vec<u8> {
         has_some |= !own.audit.is_empty();
         path.push(own);
         at = at.and_then(|id| tree.parent(id));
-        if own.is_audit_protected {
+        if own.is_audit_protected || own.is_audit_kept {
             break;
         }
     }
@@ -508,7 +605,7 @@ fn audit_of(tree: &Tree, id: Id) -> Vec<u8> {
         } else {
             &own.creator[..]
         };
-        rules.extend(inherit(&above, creator, usual));
+        rules.extend(inherit(&above, creator, usual, true));
         rules
     })
 }
@@ -521,11 +618,12 @@ pub fn audited(tree: &Tree, id: Id, level: u32, rights: u32, is_let: bool) -> u3
     }
 }
 
-/// Fails if this program cannot see nor change what is noted.
+/// Fails if this program cannot see nor change what is noted. With the keys, Windows does not say that
+/// it is for lack of the privilege.
 pub fn need_audit() -> Result {
-    match crate::privileges::is_on(comun::privilege::SECURITY) {
+    match crate::privileges::is_on(privilege::SECURITY) {
         true => Ok(()),
-        false => Err(PRIVILEGE_NOT_HELD),
+        false => Err(error::ACCESS_DENIED),
     }
 }
 
@@ -540,8 +638,10 @@ pub fn granted(tree: &Tree, id: Id, level: u32) -> u32 {
         None => ALL_ACCESS,
         Some(rules) => access::granted(Rules(rules), &own.owner, level, map),
     };
-    if level >= integrity::HIGH {
-        // An administrator can always make something theirs, and then decide who uses it.
+    // An administrator can always make something theirs, and then decide who uses it. They have to say
+    // that they want to.
+    let can_take = || crate::privileges::is_on(privilege::TAKE_OWNERSHIP);
+    if level >= integrity::HIGH && granted & WRITE_OWNER == 0 && can_take() {
         granted |= WRITE_OWNER;
     }
     if level < integrity::MEDIUM {
@@ -571,7 +671,7 @@ pub fn describe(tree: &Tree, id: Id, wanted: u32) -> Vec<u8> {
     if own.is_protected {
         control |= access::PROTECTED;
     }
-    if !own.is_exact {
+    if own.is_auto {
         control |= access::AUTO_INHERITED;
     }
     let list = |rules: Vec<u8>| {
@@ -637,20 +737,104 @@ pub fn read(key: u64, wanted: u32) -> Result<Vec<u8>> {
     })
 }
 
+/// What a key has to have so that nothing changes in it when the one where it is does. `None` if it
+/// inherits nothing of those parts.
+pub fn kept(tree: &Tree, id: Id, parts: u32) -> Option<Own> {
+    let own = &tree.get(id)?.security;
+    let mut new = own.clone();
+    if parts & access::LIST_PART != 0 && own.list != List::Everything && !own.is_closed() {
+        let rights = rights_of(tree, id);
+        if let Some(rules) = rights.rules.filter(|_| !rights.is_protected) {
+            new.list = List::These(rules);
+            new.is_exact = !rights.is_auto;
+            new.is_kept = rights.is_auto;
+        }
+    }
+    let is_audit = parts & access::AUDIT_PART != 0;
+    if is_audit && !own.is_audit_protected && !own.is_audit_kept {
+        new.audit = audit_of(tree, id);
+        new.is_audit_kept = true;
+    }
+    (new != *own).then_some(new)
+}
+
+/// Makes what is inside a key inherit from it again, except for what is protected and what whoever has
+/// that level cannot change.
+fn pass_on(tree: &Tree, id: Id, parts: u32, level: u32, changes: &mut Vec<Change>) {
+    let children = tree.get(id).map(|key| &key.children[..]);
+    for &child in children.unwrap_or_default() {
+        let Some(key) = tree.get(child) else { continue };
+        let own = &key.security;
+        let mut left = parts;
+        let is_fixed = own.list == List::Unset && builtin(tree, child).0;
+        if own.is_protected || own.list == List::Everything || is_fixed {
+            left &= !access::LIST_PART;
+        }
+        if own.is_audit_protected {
+            left &= !access::AUDIT_PART;
+        }
+        if left == 0 {
+            continue;
+        }
+        let mut new = own.clone();
+        let only_own = |rules: &[u8]| -> Vec<u8> {
+            let rules = Rules(rules).filter(|one| one.flags & access::INHERITED == 0);
+            rules
+                .flat_map(|one| rule(one.kind, one.flags, one.rights, one.who))
+                .collect()
+        };
+        if left & access::LIST_PART != 0
+            && own.is_closed()
+            && let List::These(rules) = &own.list
+        {
+            new.list = List::These(only_own(rules));
+            (new.is_exact, new.is_kept) = (false, false);
+        }
+        if left & access::AUDIT_PART != 0 && own.is_audit_kept {
+            new.audit = only_own(&own.audit);
+            new.is_audit_kept = false;
+        }
+        new.simplify(tree, child);
+        if new != *own {
+            let needed = own.needed(&new) & !SYSTEM_SECURITY;
+            if granted(tree, child, level) & needed != needed {
+                continue;
+            }
+            changes.push(Change::Protect(child, new));
+        }
+        pass_on(tree, child, left, level, changes);
+    }
+}
+
 /// Changes them.
-pub fn write(key: u64, given: u32, new: &Whole) -> Result {
+pub fn write(key: u64, given: u32, new: &Whole, way: Way) -> Result {
     let level = security::level();
     change_key(key, |store| {
         let id = places(&store.tree, key, needed_for(given))?[0];
         let id = store.tree.actual(id);
         let old = &store.tree.get(id).ok_or(super::KEY_DELETED)?.security;
         let mut own = old.clone();
-        own.change(given, new, level)?;
+        own.change(given, new, level, way)?;
         own.simplify(&store.tree, id);
-        if own == *old {
-            return Ok(());
+        let parts = given & (access::LIST_PART | access::AUDIT_PART);
+        let mut changes = Vec::new();
+        if own != *old {
+            if way == Way::Exact && parts != 0 {
+                let children = store.tree.get(id).map(|key| &key.children[..]);
+                let children = children.unwrap_or_default().iter();
+                changes.extend(children.filter_map(|&child| {
+                    kept(&store.tree, child, parts).map(|own| Change::Protect(child, own))
+                }));
+            }
+            changes.push(Change::Protect(id, own));
         }
-        store.commit(alloc::vec![Change::Protect(id, own)])
+        if way == Way::Inherit && parts != 0 {
+            pass_on(&store.tree, id, parts, level, &mut changes);
+        }
+        match changes.is_empty() {
+            true => Ok(()),
+            false => store.commit(changes),
+        }
     })
 }
 
@@ -688,7 +872,7 @@ pub fn for_new(tree: &Tree, parent: Id, asked: Option<&Whole>) -> Result<Option<
             need_audit()?;
             given |= access::AUDIT_PART;
         }
-        own.change(given, asked, level)?;
+        own.change(given, asked, level, Way::Exact)?;
     }
     Ok((!own.is_default()).then_some(own))
 }
@@ -743,7 +927,7 @@ pub unsafe extern "system" fn RegSetKeySecurity(
 ) -> u32 {
     // SAFETY: the caller guarantees it.
     match unsafe { Whole::read(descriptor) } {
-        Some(new) => finish(write(key, given, &new)),
+        Some(new) => finish(write(key, given, &new, Way::Exact)),
         None => INVALID_DESCRIPTOR,
     }
 }

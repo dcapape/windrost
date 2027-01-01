@@ -296,6 +296,19 @@ fn policy() {
     fs::remove_file(copy).unwrap();
 }
 
+/// What could not be opened is only noted if the asking for handles is.
+fn handles(is_noted: bool) {
+    let state = if is_noted { "enable" } else { "disable" };
+    let failure = format!("/failure:{state}");
+    let arguments = [
+        "/set",
+        "/subcategory:Handle Manipulation",
+        "/success:disable",
+        &failure,
+    ];
+    check("the handles", run("auditpol", &arguments).0, 0);
+}
+
 /// With the functions of `advapi32`.
 fn functions() {
     let mut guid = [
@@ -310,6 +323,18 @@ fn functions() {
         let result = AuditQuerySystemPolicy(&guid, 1, &mut found);
         check(
             "without the privilege",
+            (result, if result == 0 { error() } else { 0 }),
+            (1, 0),
+        );
+        AuditFree(found.cast());
+        let one = Policy {
+            subcategory: guid,
+            setting: 3,
+            category: guid,
+        };
+        let result = AuditSetSystemPolicy(&one, 1);
+        check(
+            "changing it without the privilege",
             (result, error()),
             (0, NO_PRIVILEGE),
         );
@@ -374,13 +399,18 @@ fn files() {
     check("the name", datum(&used, "ObjectName"), file.clone());
     check("the kind", datum(&used, "ObjectType"), "File".into());
     check("the rights", datum(&used, "AccessMask"), "0x1".into());
-    check("as a list", datum(&used, "AccessList"), "%%4416".into());
+    check("as a list", datum(&used, "AccessList").trim_end(), "%%4416");
     check("who", datum(&used, "SubjectUserName"), "usuario".into());
     let program = env::current_exe().unwrap().display().to_string();
     check("the program", datum(&used, "ProcessName"), program);
     let id = format!("{:#x}", std::process::id());
     check("its number", datum(&used, "ProcessId"), id);
 
+    let result = with(LOW, || fs::write(&file, "less"));
+    check("writing with the handles off", result.is_err(), true);
+    thread::sleep(Duration::from_millis(500));
+    check("not noted", those_with(4656, &["file.txt"], 0).len(), 0);
+    handles(true);
     // It goes well: only what does not is noted.
     fs::write(&file, "more").unwrap();
     let result = with(LOW, || fs::write(&file, "less"));
@@ -389,7 +419,11 @@ fn files() {
     let denied = those_with(4656, &["file.txt"], 1);
     check("noted", denied.len(), 1);
     let denied = denied.first().cloned().unwrap_or_default();
-    check("which right", datum(&denied, "AccessMask"), "0x2".into());
+    check(
+        "which right",
+        datum(&denied, "AccessMask"),
+        "0x120196".into(),
+    );
     let failure = denied.contains("0x8010000000000000") || denied.contains("0x10000000000000");
     check("as a failure", failure, true);
     check("writing well", those_with(4663, &["file.txt"], 1).len(), 1);
@@ -479,10 +513,10 @@ fn keys() {
     check(
         "a key without the privilege",
         set_rules(&machine(KEY), REGISTRY, all, 0),
-        NO_PRIVILEGE,
+        DENIED,
     );
     let opened = open(KEY, SYSTEM_SECURITY);
-    check("opening it for that", opened, Err(NO_PRIVILEGE));
+    check("opening it for that", opened, Err(DENIED));
     privilege(true);
     check(
         "changing the key",
@@ -563,7 +597,7 @@ fn user() {
         format!("error {NO_PRIVILEGE}"),
     );
     let key = format!(r"MACHINE\{KEY}");
-    let expected = format!("error {NO_PRIVILEGE}");
+    let expected = format!("error {DENIED}");
     check("those of a key", rules(&key, REGISTRY), expected);
 }
 

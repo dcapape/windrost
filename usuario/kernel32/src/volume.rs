@@ -891,7 +891,7 @@ pub fn drive_device(letter: u16) -> Result<Vec<u16>, Status> {
 }
 
 /// The letters of the drives there are.
-fn letters() -> impl Iterator<Item = u16> {
+pub fn letters() -> impl Iterator<Item = u16> {
     let present = drives().present;
     (0..26u16)
         .filter(move |at| present >> at & 1 != 0)

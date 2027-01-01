@@ -1,7 +1,7 @@
 //! The registry, for `autoria`, `reg.exe` and `regedit.exe`: the Windows functions with Rust types,
 //! the names of the keys and how the data is shown.
 
-use crate::descriptor::Descriptor;
+use crate::descriptor::{self, Descriptor};
 use comun::access;
 use std::ffi::{c_char, c_void};
 use std::ptr::{null, null_mut};
@@ -124,7 +124,15 @@ unsafe extern "system" {
     fn RegDeleteTreeW(key: RawKey, path: *const u16) -> u32;
     fn RegDeleteKeyExW(key: RawKey, path: *const u16, view: u32, reserved: u32) -> u32;
     fn RegGetKeySecurity(key: RawKey, parts: u32, target: *mut u8, size: *mut u32) -> u32;
-    fn RegSetKeySecurity(key: RawKey, parts: u32, descriptor: *const u8) -> u32;
+    fn SetSecurityInfo(
+        object: RawKey,
+        kind: u32,
+        parts: u32,
+        owner: *const u8,
+        group: *const u8,
+        list: *const u8,
+        audit: *const u8,
+    ) -> u32;
     fn RegRenameKey(key: RawKey, path: *const u16, name: *const u16) -> u32;
     fn ConvertStringSidToSidW(text: *const u16, sid: *mut *mut c_void) -> i32;
     fn LookupAccountSidW(
@@ -489,9 +497,8 @@ impl Key {
     }
 
     pub fn set_audit(&self, parts: u32, new: &Descriptor) -> Answer {
-        let data = new.audit_bytes();
-        // SAFETY: the descriptor is whole.
-        check(unsafe { RegSetKeySecurity(self.raw, parts, data.as_ptr()) })
+        let list = descriptor::list(new.list.as_deref().unwrap_or_default());
+        self.pass_on(parts, [null(), null(), list.as_ptr()])
     }
 
     fn descriptor(&self, parts: u32) -> Answer<Vec<u8>> {
@@ -508,10 +515,18 @@ impl Key {
         }
     }
 
+    /// The keys inside inherit the changes. The parts are its owner, its list and that of its audit.
+    fn pass_on(&self, parts: u32, [owner, list, audit]: [*const u8; 3]) -> Answer {
+        /// `SE_REGISTRY_KEY`.
+        const KEY: u32 = 4;
+        // SAFETY: those that `parts` says are whole.
+        check(unsafe { SetSecurityInfo(self.raw, KEY, parts, owner, null(), list, audit) })
+    }
+
     pub fn set_security(&self, parts: u32, new: &Descriptor) -> Answer {
-        let data = new.bytes(0);
-        // SAFETY: the descriptor is whole.
-        check(unsafe { RegSetKeySecurity(self.raw, parts, data.as_ptr()) })
+        let list = new.list.as_deref().map(descriptor::list);
+        let list = list.as_ref().map_or(null(), |list| list.as_ptr());
+        self.pass_on(parts, [new.owner.as_ptr(), list, null()])
     }
 
     /// Renames a key inside it.

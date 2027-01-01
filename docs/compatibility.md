@@ -766,7 +766,10 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   - When a folder with many files changes, those files get theirs in the disk a little later. windrost itself
     uses the new ones at once.
 - The keys of the registry have an owner and permissions too, which are changed in `regedit` or with
-  `RegSetKeySecurity` and `SetNamedSecurityInfo`. A key inherits from the one above, worked out each time.
+  `RegSetKeySecurity` and `SetNamedSecurityInfo`. As on Windows, the first one changes only that key, and the
+  second one also what is inside.
+  - Giving a key to somebody else needs `SeRestorePrivilege` turned on, and taking it, `SeTakeOwnershipPrivilege`.
+  - Restoring or unloading a key is refused while one inside is open, but only those of the same program are known.
   - Writing is checked by `regserver.exe`, which no program gets around. **Reading is only refused by the
     library**: a program that reads the file of the registry on its own sees everything.
 - Files and keys have audit lists, and what they ask for is noted in the log of security if the policy of `auditpol`
@@ -777,7 +780,8 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   - Keys are noted by the functions of the program itself: one that reads or writes the file of the registry on its
     own is not noted.
   - The numbers of the handles and of the session are not those of Windows.
-  - Of the subcategories, only "File System" and "Registry" are chosen. What services audit, changes in the policy
+  - Of the subcategories, only "File System", "Registry" and "Handle Manipulation" are chosen. As on Windows,
+    what is refused is only noted with the last one too. The closing of handles (4658) is not noted. What services audit, changes in the policy
     and the clearing of the log are always noted. Nothing is noted for the others: there are no logons or processes.
   - There are no policies for each user, nor an audit of all the files at once (global lists).
 - Programs do have integrity levels, as on Windows, and the kernel enforces them. The desktop and what it
@@ -842,6 +846,8 @@ with the real ones, on Linux and with Wine, and tested in windrost.
     session, so of those changes only locking and unlocking it happen.
   - Each task and each folder says who can see it, run it, change it and delete it. It is changed with the
     objects of `taskschd.dll` (`SetSecurityDescriptor`): the window does not show it.
+  - A program that is not of an administrator can register a task that asks for the highest rights, as on Windows,
+    but windrost runs it without them: otherwise it would be a way around User Account Control.
   - What happens to them is in the log `Microsoft-Windows-TaskScheduler/Operational`, which is their history.
   - They open programs. They do not call COM objects, send mail or show messages. `WakeToRun` does nothing.
   - Scripts can use the objects by name, from `Schedule.Service`, but these do not describe their types

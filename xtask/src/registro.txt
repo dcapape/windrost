@@ -209,7 +209,7 @@ opción desconocida: 87
 0 true
 -- renombrar
 uno a tres: 0 (["dos", "tres"], 259)
-fechas: true true
+fechas: true false
 la abierta sigue: ([("y", 1, 8)], 259) (["dentro"], 259)
 lo de dentro: 0 (0, 1, 14, [100, 0, 101, 0, 110, 0, 116, 0, 114, 0, 111, 0, 0, 0])
 "tres" a "DOS": 5

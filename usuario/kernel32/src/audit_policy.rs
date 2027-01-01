@@ -9,8 +9,9 @@ use crate::privileges;
 use crate::service::{self, Parts, Reader, Result};
 use crate::{error, fail};
 use alloc::vec::Vec;
-use comun::audit::{CATEGORIES, FAILURE, FILES, KEYS, Noted, SUCCESS, Subcategory, find};
+use comun::audit::{CATEGORIES, FAILURE, Noted, Policy, SUCCESS, Subcategory, find, place};
 use comun::keeper;
+use comun::nt::integrity;
 use comun::privilege::SECURITY;
 use comun::service::operation;
 
@@ -47,25 +48,32 @@ fn need_privilege() -> Result {
     }
 }
 
+/// As in Windows, an administrator can see it without turning it on.
+fn need_to_see() -> Result {
+    match crate::security::level() >= integrity::HIGH {
+        true => Ok(()),
+        false => need_privilege(),
+    }
+}
+
 fn ask(what: u64, parts: Parts) -> Result<Vec<u8>> {
     // All the operations of the log start with a name.
     let start = Parts::default().number(what).text(&[]);
     service::ask(keeper::MANAGER, Parts([start.0, parts.0].concat()))
 }
 
-/// What is chosen for the files and for the keys.
-fn chosen() -> Result<[u32; 2]> {
+/// What is chosen for each thing.
+fn chosen() -> Result<Policy> {
     let answer = ask(operation::AUDIT_POLICY, Parts::default())?;
     let mut reader = Reader(&answer);
-    Ok([reader.number()? as u32, reader.number()? as u32])
+    let mut all = Policy::default();
+    for one in &mut all {
+        *one = reader.number()? as u32;
+    }
+    Ok(all)
 }
 
-fn place(name: &str) -> usize {
-    debug_assert!([FILES, KEYS].contains(&name));
-    usize::from(name == KEYS)
-}
-
-fn setting(one: &Subcategory, chosen: [u32; 2]) -> u32 {
+fn setting(one: &Subcategory, chosen: Policy) -> u32 {
     let bits = match one.noted {
         Noted::Never => 0,
         Noted::Always(bits) => bits,
@@ -109,7 +117,7 @@ pub unsafe extern "system" fn AuditQuerySystemPolicy(
     target: *mut *mut Information,
 ) -> u8 {
     let read = || -> Result {
-        need_privilege()?;
+        need_to_see()?;
         if asked.is_null() || count == 0 {
             return Err(error::INVALID_PARAMETER);
         }
@@ -161,7 +169,10 @@ pub unsafe extern "system" fn AuditSetSystemPolicy(given: *const Information, co
         if new == old {
             return Ok(());
         }
-        let parts = Parts::default().number(new[0].into()).number(new[1].into());
+        let parts = Parts::default();
+        let parts = new
+            .iter()
+            .fold(parts, |parts, bits| parts.number((*bits).into()));
         ask(operation::SET_AUDIT_POLICY, parts).map(drop)
     };
     answer(change())
