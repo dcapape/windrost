@@ -62,6 +62,7 @@ struct Offered {
 
 /// `SP_DRVINFO_DETAIL_DATA_W`, with the first of its IDs.
 #[repr(C)]
+#[derive(Clone)]
 struct Detail {
     size: u32,
     date: [u32; 2],
@@ -71,6 +72,17 @@ struct Detail {
     file: [u16; 260],
     description: [u16; 256],
     ids: [u16; 1],
+}
+
+/// `SP_DEVINSTALL_PARAMS_W`.
+#[repr(C)]
+struct Parameters {
+    size: u32,
+    flags: [u32; 2],
+    window: usize,
+    others: [usize; 4],
+    reserved: u32,
+    path: [u16; 260],
 }
 
 /// `SP_INF_SIGNER_INFO_W`, without what only new versions have.
@@ -116,6 +128,16 @@ unsafe extern "system" {
         target: *mut Detail,
         size: u32,
         needed: *mut u32,
+    ) -> i32;
+    fn SetupDiGetDeviceInstallParamsW(
+        list: usize,
+        info: *const Info,
+        target: *mut Parameters,
+    ) -> i32;
+    fn SetupDiSetDeviceInstallParamsW(
+        list: usize,
+        info: *const Info,
+        from: *const Parameters,
     ) -> i32;
     fn SetupVerifyInfFileW(name: *const u16, platform: usize, target: *mut Signer) -> i32;
     fn SetupUninstallOEMInfW(name: *const u16, flags: u32, reserved: usize) -> i32;
@@ -250,8 +272,48 @@ pub struct Available {
 
 impl Available {
     pub fn of(id: &str) -> Result<Self, u32> {
-        const COMPATIBLE: u32 = 2;
         let (list, info) = List::with(id)?;
+        Self::build(list, info)
+    }
+
+    /// Only those of a file, which may not be in the store.
+    fn in_file(id: &str, path: &str) -> Result<Self, u32> {
+        const ONLY_ONE_FILE: u32 = 0x1_0000;
+        /// `ERROR_FILENAME_EXCED_RANGE`.
+        const TOO_LONG: u32 = 206;
+        let (list, info) = List::with(id)?;
+        let mut parameters = Parameters {
+            size: size_of::<Parameters>() as u32,
+            flags: [0; 2],
+            window: 0,
+            others: [0; 4],
+            reserved: 0,
+            path: [0; 260],
+        };
+        // SAFETY: the structure says its size.
+        done(unsafe { SetupDiGetDeviceInstallParamsW(list.0, &info, &mut parameters) })?;
+        parameters.flags[0] |= ONLY_ONE_FILE;
+        parameters.path = [0; 260];
+        let path = wide(path);
+        let room = parameters.path.get_mut(..path.len()).ok_or(TOO_LONG)?;
+        room.copy_from_slice(&path);
+        // SAFETY: as above, and the path ends in a null.
+        done(unsafe { SetupDiSetDeviceInstallParamsW(list.0, &info, &parameters) })?;
+        Self::build(list, info)
+    }
+
+    /// The IDs that their files give to these drivers.
+    fn ids(&self) -> Vec<String> {
+        let mut all = Vec::new();
+        for one in &self.offered {
+            let (_, ids) = detail(&self.list, &self.info, one);
+            all.extend(ids);
+        }
+        all
+    }
+
+    fn build(list: List, info: Info) -> Result<Self, u32> {
+        const COMPATIBLE: u32 = 2;
         // SAFETY: the structure says its size.
         done(unsafe { SetupDiBuildDriverInfoList(list.0, &info, COMPATIBLE) })?;
         let mut offered = Vec::new();
@@ -281,7 +343,7 @@ impl Available {
                 provider: until_null(&one.provider),
                 date: high << 32 | low,
                 version: version.join("."),
-                inf: file(&list, &info, one),
+                inf: detail(&list, &info, one).0,
             }
         };
         let drivers = offered.iter().map(tell).collect();
@@ -300,9 +362,10 @@ impl Available {
     }
 }
 
-/// The `.inf` of one of them.
-fn file(list: &List, info: &Info, one: &Offered) -> String {
-    let mut detail = Detail {
+/// The `.inf` of one of them, and the IDs of its devices.
+fn detail(list: &List, info: &Info, one: &Offered) -> (String, Vec<String>) {
+    const WHERE: usize = std::mem::offset_of!(Detail, ids);
+    let empty = Detail {
         size: size_of::<Detail>() as u32,
         date: [0; 2],
         others: [0; 2],
@@ -312,10 +375,23 @@ fn file(list: &List, info: &Info, one: &Offered) -> String {
         description: [0; 256],
         ids: [0],
     };
-    let (size, mut needed) = (detail.size, 0);
-    // SAFETY: the structures say their sizes. The IDs do not fit, but everything else is given.
-    unsafe { SetupDiGetDriverInfoDetailW(list.0, info, one, &mut detail, size, &mut needed) };
-    until_null(&detail.file)
+    let mut needed = 0;
+    // SAFETY: without a place, it only says how much it needs.
+    unsafe { SetupDiGetDriverInfoDetailW(list.0, info, one, null_mut(), 0, &mut needed) };
+    let count = (needed as usize).div_ceil(size_of::<Detail>()).max(1);
+    let mut place = vec![empty; count];
+    let size = (count * size_of::<Detail>()) as u32;
+    let target = place.as_mut_ptr();
+    // SAFETY: the structures say their sizes, and the place has the one that is said.
+    let is_given =
+        unsafe { SetupDiGetDriverInfoDetailW(list.0, info, one, target, size, &mut needed) };
+    let length = (needed.min(size) as usize).saturating_sub(WHERE) / 2;
+    // SAFETY: they are inside that place, which is all numbers.
+    let ids = unsafe { std::slice::from_raw_parts(target.byte_add(WHERE).cast::<u16>(), length) };
+    let ids = ids.split(|&unit| unit == 0).filter(|id| !id.is_empty());
+    let ids = ids.map(String::from_utf16_lossy).collect();
+    let ids = if is_given != 0 { ids } else { Vec::new() };
+    (until_null(&place[0].file), ids)
 }
 
 fn install_device(
@@ -346,13 +422,18 @@ pub fn update_with(window: usize, id: &str, path: &str) -> Result<bool, u32> {
     let name = newdev(c"UpdateDriverForPlugAndPlayDevicesW")?;
     // SAFETY: it has this shape.
     let function: Function = unsafe { std::mem::transmute(name) };
+    let whole = std::path::absolute(path).map_err(|_| FOR_NONE)?;
+    // Devices of the same maker share some of their IDs. With one that the file does not have, its driver
+    // would be given to another device.
+    let good = Available::in_file(id, &whole.to_string_lossy())?.ids();
     let sheet = Sheet::open(id);
     let path = wide(path);
     let ids = [key::HARDWARE, key::COMPATIBLE].map(|key| match sheet.get(&key) {
         Some(Value::Texts(texts)) => texts,
         _ => Vec::new(),
     });
-    for one in ids.concat() {
+    let is_good = |one: &String| good.iter().any(|id| id.eq_ignore_ascii_case(one));
+    for one in ids.concat().into_iter().filter(is_good) {
         let mut needs_restart = 0;
         // SAFETY: the texts end in a null.
         let result = done(unsafe {

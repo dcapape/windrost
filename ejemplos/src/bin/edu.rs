@@ -373,6 +373,12 @@ fn main() -> ExitCode {
         best,
     );
 
+    // Another device, with an ID that is also of this one or without any.
+    for other in devices::list(false).iter().filter(|one| one.id != id) {
+        let result = drivers::update_with(0, &other.id, INF);
+        check("it is not for the others", result, Err(drivers::FOR_NONE));
+    }
+
     change_driver(&id);
 
     let device = Device::open(&path_of(&id)).expect("it works");
