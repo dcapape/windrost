@@ -4,14 +4,32 @@ name: Levels
 on:
   push:
     branches: [claude/bold-bell-71957q]
-    paths: [.github/workflows/levels.yml]
 
 permissions:
   actions: read
   contents: read
 
 jobs:
+  find:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      run: ${{ steps.find.outputs.run }}
+    steps:
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          while sleep 15; do
+            run=$(gh api "repos/${{ github.repository }}/actions/runs?head_sha=${{ github.sha }}" --jq '.workflow_runs[] | select(.name == "CI") | .id' | head -1)
+            [ -n "$run" ] || continue
+            found=$(gh api "repos/${{ github.repository }}/actions/runs/$run/artifacts" --jq '[.artifacts[] | select(.name == "tests")] | length')
+            [ "$found" = 1 ] && break
+          done
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
   boot:
+    needs: find
     name: ${{ matrix.test }} ${{ matrix.turn }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -19,7 +37,7 @@ jobs:
       fail-fast: false
       matrix:
         test: [kmdf, ndis]
-        turn: [1, 2, 3, 4, 5, 6]
+        turn: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -27,7 +45,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: tests
-          run-id: 53086557884
+          run-id: ${{ needs.find.outputs.run }}
           github-token: ${{ github.token }}
       - name: Install QEMU
         run: |

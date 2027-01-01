@@ -15,6 +15,7 @@ const MSR_APIC_BASE: u32 = 0x1B;
 const X2APIC_ENABLED: u64 = 1 << 10;
 
 const ID: u32 = 0x20;
+const TASK_PRIORITY: u32 = 0x80;
 const END_OF_INTERRUPT: u32 = 0xB0;
 const COMMAND: u32 = 0x300;
 const COMMAND_TARGET: u32 = 0x310;
@@ -60,6 +61,15 @@ fn read(register: u32) -> u32 {
             ptr::read_volatile((APIC_BASE + register as u64) as *const u32)
         }
     }
+}
+
+/// The level that the APIC has, and it is given that one if it is another.
+pub fn settle_priority(level: u8) -> u8 {
+    let found = (read(TASK_PRIORITY) >> 4) as u8;
+    if found != level {
+        write(TASK_PRIORITY, (level as u32) << 4);
+    }
+    found
 }
 
 fn write(register: u32, value: u32) {

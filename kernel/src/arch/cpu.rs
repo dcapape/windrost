@@ -40,9 +40,20 @@ pub const DISPATCH_LEVEL: u8 = 2;
 
 /// The interrupts that are not above that level wait until it goes down.
 pub fn set_irql(level: u8) {
+    let enabled = interrupts_enabled();
+    disable_interrupts();
+    let before = irql();
     // SAFETY: any level from 0 to 15 is valid.
     unsafe { asm!("mov cr8, {}", in(reg) level as u64 & 15, options(nostack, preserves_flags)) };
     levels::note(level);
+    if level < before {
+        let found = super::apic::settle_priority(level);
+        levels::settled(before, found == level);
+    }
+    if enabled {
+        // SAFETY: they were enabled.
+        unsafe { enable_interrupts() };
+    }
 }
 
 /// The last levels that each processor has been given, to find out who leaves one behind.
@@ -73,6 +84,20 @@ pub mod levels {
         let [when, what] = &last.entries[count as usize % KEPT];
         when.store(super::timestamp(), Relaxed);
         what.store((written as u64) << 8 | irql() as u64, Relaxed);
+    }
+
+    static SETTLED: [[AtomicU64; 2]; 16] = [const { [AtomicU64::new(0), AtomicU64::new(0)] }; 16];
+
+    /// Whether the APIC knew that it had been lowered from that level.
+    pub(super) fn settled(from: u8, knew: bool) {
+        let count = SETTLED[from as usize][knew as usize].fetch_add(1, Relaxed);
+        if !knew && count.is_power_of_two() {
+            let all = SETTLED[from as usize][1].load(Relaxed) + count + 1;
+            println!(
+                "CR8: el APIC no sabía que se bajaba de {from}: {} de {all}",
+                count + 1
+            );
+        }
     }
 
     pub fn describe() {
