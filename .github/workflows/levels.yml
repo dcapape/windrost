@@ -1,0 +1,44 @@
+# Temporary: runs the tests of the drivers many times with the ISOs of a run that is over.
+name: Levels
+
+on:
+  push:
+    branches: [claude/bold-bell-71957q]
+    paths: [.github/workflows/levels.yml]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  boot:
+    name: ${{ matrix.test }} ${{ matrix.turn }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [kmdf, ndis]
+        turn: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: tests
+          run-id: 53086557884
+          github-token: ${{ github.token }}
+      - name: Install QEMU
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends qemu-system-x86
+          if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
+          grep -m1 "model name" /proc/cpuinfo
+      - name: Boot
+        run: |
+          case ${{ matrix.test }} in
+            kmdf) arguments=(windrost-test-kmdf.iso "framework: 0 wrong" output --edu) ;;
+            ndis) arguments=(windrost-test-ndis.iso "miniport: 0 wrong" output --miniport) ;;
+          esac
+          python3 .github/boot.py "${arguments[@]}" --disk 4096 --timeout 200
