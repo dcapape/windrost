@@ -7,6 +7,7 @@ use crate::driver::direct::{Door, Pending, Target, What};
 use crate::memory::{OutOfMemory, PAGE_SIZE, frames, phys_to_virt};
 use crate::scheduler;
 use crate::sync::Mutex;
+use ::usb::Speed;
 use ::usb::hid::{self, Kind};
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::format;
@@ -14,6 +15,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::device::{self, Device, HID_INTERFACE, Id, kind};
+use comun::driver::Place as Seat;
 use comun::nt::Status;
 use comun::usb::{hid as hid_code, raw};
 use core::sync::atomic::{AtomicBool, Ordering::SeqCst};
@@ -40,7 +42,7 @@ pub fn call() {
 }
 
 /// The status that programs see.
-fn status_of(error: Failure) -> Status {
+pub fn status_of(error: Failure) -> Status {
     match error {
         // The device has refused it.
         Failure::Transfer(_) => Status::UNSUCCESSFUL,
@@ -426,16 +428,16 @@ impl Target for Way {
 }
 
 /// Memory in a row for the transfers of an endpoint, without crossing a multiple of 64 KB.
-struct Block {
+pub struct Block {
     start: u64,
     used: u64,
 }
 
 impl Block {
-    const SIZE: usize = 0x8000;
+    pub const SIZE: usize = 0x8000;
     const PAGES: usize = 2 * Self::SIZE / PAGE_SIZE as usize;
 
-    fn new() -> core::result::Result<Self, OutOfMemory> {
+    pub fn new() -> core::result::Result<Self, OutOfMemory> {
         let start = frames::allocate_together(Self::PAGES)?;
         Ok(Self {
             start,
@@ -443,7 +445,12 @@ impl Block {
         })
     }
 
-    fn data(&mut self) -> &mut [u8] {
+    /// Where it is for the controller.
+    pub fn place(&self) -> u64 {
+        self.used
+    }
+
+    pub fn data(&mut self) -> &mut [u8] {
         // SAFETY: it is within what is its own, and the controller does not have it now.
         unsafe { core::slice::from_raw_parts_mut(phys_to_virt(self.used), Self::SIZE) }
     }
@@ -480,6 +487,8 @@ pub struct Offered {
     doors: Vec<Door>,
     /// For the inventory.
     pub parts: Vec<Device>,
+    /// If it is because of what somebody has installed, where.
+    pub seat: Option<Seat>,
 }
 
 /// What is known of it before it is given its endpoints.
@@ -574,6 +583,24 @@ impl Offered {
             lines,
             doors,
             parts,
+            seat: None,
+        }
+    }
+
+    pub fn is_given_whole(&self) -> bool {
+        matches!(self.seat, Some(Seat::Usb(_, _, None)))
+    }
+
+    /// It is no longer for the programs, and the device is still there.
+    pub fn leave(&mut self, controller: &mut Controller, speed: Speed) {
+        self.stop();
+        let used: Vec<u8> = self.lines.iter().map(|line| line.address).collect();
+        if !used.is_empty() {
+            _ = controller.reconfigure(self.slot, speed, &used, &[], None);
+        }
+        self.lines.clear();
+        if self.is_given_whole() && controller.is_configured(self.slot) {
+            _ = controller.set_configuration(self.slot, 0);
         }
     }
 

@@ -767,7 +767,7 @@ in or unplugged by USB appears and disappears on its own.
 network card, the sound card, the USB controllers and what is plugged into them, except a keyboard. A stick with a file
 open has to be closed first.
 
-Most drivers are part of windrost: they are updated with it, and they cannot be uninstalled. A PCI device for which
+Most drivers are part of windrost: they are updated with it, and they cannot be uninstalled. A PCI or USB device for which
 windrost has none can be given one of Windows, with **Actualizar controlador**: the best one of those already added, that
 of a folder with its `.inf`, or the one that you choose in a list of those that are good for it. Then it can also be
 disabled and uninstalled, and **Revertir controlador**, in its properties, goes back to the one that it had before. All

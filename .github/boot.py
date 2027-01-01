@@ -90,6 +90,9 @@ def main():
                              "with a mouse and a stick")
     parser.add_argument("--edu", action="store_true",
                         help="two devices of PCI for which windrost has no driver")
+    parser.add_argument("--usb", action="store_true",
+                        help="two USB devices for which windrost has no driver, and unplugs the first one "
+                             "and plugs it in again when it is asked for")
     parser.add_argument("--miniport", action="store_true",
                         help="the network card is one for which windrost has no driver, and 10.0.2.100 repeats "
                              "what it is told")
@@ -147,8 +150,14 @@ def main():
         orders += [("Desconecta el cable.", "set_link network off"),
                    ("Conecta el cable.", "set_link network on")]
     if options.devices:
-        command += usb_devices.arguments(folder)
+        command += usb_devices.arguments(folder, False)
         orders.append(("Quita el mando.", "device_del pad"))
+    if options.usb:
+        command += usb_devices.arguments(folder, True)
+        # Once with each driver.
+        for turn in (1, 2, 3):
+            orders += [(f"Quita el dispositivo {turn}.", "device_del plain"),
+                       (f"Pon el dispositivo {turn}.", usb_devices.plug(folder, "plain", 1, turn))]
     if options.disk:
         disk = folder / "disk.img"
         make_disk(disk, options.disk)

@@ -1,23 +1,27 @@
 //! The devices of the computer that the drivers of Windows take charge of. For them, the kernel is the
-//! driver of the PCI bus: it gives each one a device object that they attach to, with `AddDevice`, and
-//! answers what they ask it. Which driver is for which device, `setupapi` decides, and it is in the
+//! driver of the PCI bus, and that of the USB hubs: it gives each one a device object that they attach
+//! to, with `AddDevice`, and answers what they ask it. Which driver is for which device, `setupapi` decides, and it is in the
 //! registry (`usuario/kernel32/src/devices/install.rs`): here it is only told.
 
 use super::io;
 use super::layout::{DeviceObject, DriverObject, IoStatusBlock, Irp, StackLocation, major, text};
 use super::messages::Messages;
-use super::{dispatcher, enter, interrupts, memory, objects, registry, wide, with};
+use super::{dispatcher, enter, interrupts, memory, objects, registry, threads, usb, wide, with};
 use crate::arch::pci::Device as Pci;
 use crate::sync::{Mutex, SpinLock};
+use crate::usb::{self as ports, Port};
 use crate::{inventory, println};
+use ::usb::Place as UsbPlace;
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::device::{Device, Region, function, kind, put_text, state};
+use comun::driver::Place;
 use comun::nt::{Status, UnicodeString};
 use core::ptr::{null_mut, slice_from_raw_parts};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 
 type Result<T = ()> = core::result::Result<T, Status>;
 
@@ -54,6 +58,8 @@ mod power {
 }
 
 const PCI_BUS: u32 = 5;
+/// `PNPBus`.
+const USB_BUS: u32 = 15;
 
 /// A name by which programs open the device.
 struct Interface {
@@ -63,9 +69,70 @@ struct Interface {
     is_on: bool,
 }
 
+/// What it is.
+enum Hardware {
+    Pci(Pci),
+    Usb(Arc<Port>),
+}
+
+impl Hardware {
+    fn place(&self) -> Place {
+        match self {
+            Self::Pci(pci) => Place::Pci(pci.number()),
+            Self::Usb(port) => port.place,
+        }
+    }
+
+    fn pci(&self) -> Option<Pci> {
+        match self {
+            Self::Pci(pci) => Some(*pci),
+            Self::Usb(_) => None,
+        }
+    }
+
+    /// What it is called in the messages.
+    fn name(&self) -> String {
+        match self {
+            Self::Pci(pci) => format!("{}", pci.place()),
+            Self::Usb(port) => {
+                let (vendor, product) = (port.device.vendor, port.device.product);
+                format!("USB {vendor:04x}:{product:04x}")
+            }
+        }
+    }
+
+    /// The number of the bus, and where it is in it, as Windows gives them.
+    fn numbers(&self) -> [u32; 2] {
+        match self {
+            Self::Pci(pci) => {
+                let number = pci.number();
+                [number >> 8, (number >> 3 & 0x1F) << 16 | number & 7]
+            }
+            Self::Usb(port) => {
+                let place = usb_place(port.device.place);
+                // The port of its hub.
+                let own = place.hub().map_or(place.port, |(_, port)| port);
+                [0, own.into()]
+            }
+        }
+    }
+}
+
+fn usb_place(number: u32) -> UsbPlace {
+    UsbPlace {
+        port: number as u8,
+        route: number >> u8::BITS,
+        translator: None,
+    }
+}
+
 /// A device and its driver.
 struct Node {
-    pci: Pci,
+    hardware: Hardware,
+    /// Of those of USB, each one has its own: another one may take its place while it leaves.
+    number: u32,
+    /// It has been unplugged, and its driver knows.
+    is_gone: AtomicBool,
     /// `PCI\VEN_…\3&…`.
     id: String,
     /// The key of its driver in its class.
@@ -99,7 +166,15 @@ fn node(object: *mut DeviceObject) -> Option<Arc<Node>> {
 
 /// The PCI device of one of the objects of the bus.
 pub fn pci(object: *mut DeviceObject) -> Option<Pci> {
-    node(object).map(|node| node.pci)
+    node(object)?.hardware.pci()
+}
+
+/// The USB device of one of the objects of the bus.
+pub fn port(object: *mut DeviceObject) -> Option<Arc<Port>> {
+    match &node(object)?.hardware {
+        Hardware::Usb(port) => Some(port.clone()),
+        Hardware::Pci(_) => None,
+    }
 }
 
 /// With what a device interrupts.
@@ -112,7 +187,11 @@ impl Node {
     fn source(&self) -> Option<Source> {
         match &self.messages {
             Some(messages) => Some(Source::Messages(messages.clone())),
-            None => self.vector.map(|_| Source::Line(self.pci)),
+            None => self
+                .hardware
+                .pci()
+                .filter(|_| self.vector.is_some())
+                .map(Source::Line),
         }
     }
 }
@@ -221,9 +300,9 @@ fn resources_of(
 }
 
 /// `CM_RESOURCE_LIST` with a single list.
-fn resource_list(node: &Node, resources: &[Resource]) -> Vec<u32> {
+fn resource_list(pci: Pci, resources: &[Resource]) -> Vec<u32> {
     const VERSION: u32 = 1 | 1 << 16;
-    let bus = node.pci.number() >> 8;
+    let bus = pci.number() >> 8;
     let count = resources.len() as u32;
     let mut list = alloc::vec![1, PCI_BUS, bus, VERSION, count];
     for one in resources {
@@ -242,35 +321,74 @@ fn resource_list(node: &Node, resources: &[Resource]) -> Vec<u32> {
 // Starting and stopping.
 
 /// Gives a device to the driver of a service, which is loaded if it was not.
-pub fn start(service: &str, id: &str, key: &str, place: u32) -> Result {
+pub fn start(service: &str, id: &str, key: &str, place: Place) -> Result {
     let _changing = CHANGING.lock();
     let name = service.rsplit('\\').next().unwrap_or(service);
+    let place = match place {
+        Place::Pci(place) => place,
+        place => return start_usb(service, id, key, place),
+    };
     let device = inventory::find(place).ok_or(Status::NO_SUCH_DEVICE)?;
     let pci = Pci::at(place).ok_or(Status::NO_SUCH_DEVICE)?;
     // The one that has it, or one of the kernel, does not let go of it.
     let is_own = device.state != state::UNKNOWN && device.functions & function::FOREIGN == 0;
-    if is_own || find(|node| node.pci.number() == place).is_some() {
+    if is_own || at(Place::Pci(place)).is_some() {
         return Err(Status::DEVICE_BUSY);
     }
-    let result = start_new(service, id, key, pci, &device);
+    let result = start_new(service, id, key, Hardware::Pci(pci), &device);
     match result {
         Ok(()) => {
-            let messages = find(|node| node.pci.number() == place && node.messages.is_some());
-            inventory::attach_foreign(pci, name, messages.is_some());
+            let has_messages = at(Place::Pci(place)).is_some_and(|node| node.messages.is_some());
+            inventory::attach_foreign(pci, name, has_messages);
         }
         Err(error) => {
-            println!(
-                "Dispositivo {}: {name} no lo arranca, error {:#x}.",
-                pci.place(),
-                error.0
-            );
+            say_failed(&Hardware::Pci(pci), name, error);
             inventory::fail_foreign(pci, name);
         }
     }
     result
 }
 
-fn start_new(service: &str, id: &str, key: &str, pci: Pci, device: &Device) -> Result {
+fn say_failed(hardware: &Hardware, name: &str, error: Status) {
+    println!(
+        "Dispositivo {}: {name} no lo arranca, error {:#x}.",
+        hardware.name(),
+        error.0
+    );
+}
+
+/// The one that is in a place now.
+fn at(place: Place) -> Option<Arc<Node>> {
+    find(|node| node.hardware.place() == place && !node.is_gone.load(SeqCst))
+}
+
+fn start_usb(service: &str, id: &str, key: &str, place: Place) -> Result {
+    let name = service.rsplit('\\').next().unwrap_or(service);
+    if name.eq_ignore_ascii_case(comun::driver::WINUSB) {
+        ports::offer(place, key)?;
+        ports::note(place, comun::driver::WINUSB, state::WORKS);
+        return Ok(());
+    }
+    // Nobody else has it, or it fails.
+    let port = ports::take(place)?;
+    let device = port.device;
+    let result = start_new(service, id, key, Hardware::Usb(port.clone()), &device);
+    let state = match result {
+        Ok(()) => state::WORKS,
+        Err(error) => {
+            say_failed(&Hardware::Usb(port.clone()), name, error);
+            ports::leave(&port);
+            state::FAILED
+        }
+    };
+    // If it has been unplugged meanwhile, there may be another one there.
+    if !port.is_over() || result.is_err() {
+        ports::note(place, name, state);
+    }
+    result
+}
+
+fn start_new(service: &str, id: &str, key: &str, hardware: Hardware, device: &Device) -> Result {
     match super::load(service) {
         Ok(()) | Err(Status::IMAGE_ALREADY_LOADED) => {}
         Err(error) => return Err(error),
@@ -282,7 +400,7 @@ fn start_new(service: &str, id: &str, key: &str, pci: Pci, device: &Device) -> R
         let found = all.find(|one| one.key == lower && one.state == super::State::Running);
         &raw mut *found.ok_or(Status::NO_SUCH_DEVICE)?.object
     };
-    let result = add(driver, id, key, pci, device);
+    let result = add(driver, id, key, hardware, device);
     if result.is_err() {
         leave(driver, service);
     }
@@ -300,17 +418,37 @@ fn leave(driver: *mut DriverObject, service: &str) {
     }
 }
 
-fn add(driver: *mut DriverObject, id: &str, key: &str, pci: Pci, device: &Device) -> Result {
+fn add(
+    driver: *mut DriverObject,
+    id: &str,
+    key: &str,
+    hardware: Hardware,
+    device: &Device,
+) -> Result {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
     const AUTOMATIC_NAME: u32 = 0x80;
     const UNKNOWN: u32 = 0x22;
     // SAFETY: it is loaded, and it does not end while `CHANGING` is held.
     let add_device = unsafe { (*(*driver).extension).add_device };
     // It is not one of devices.
     let add_device = add_device.ok_or(Status::INVALID_DEVICE_REQUEST)?;
-    let messages = Messages::choose(pci, &enum_key(id)).map(Arc::new);
-    let vector = pci.line().filter(|_| messages.is_none());
+    let pci = hardware.pci();
+    let messages = pci.and_then(|pci| Messages::choose(pci, &enum_key(id)));
+    let messages = messages.map(Arc::new);
+    let vector = pci
+        .and_then(|pci| pci.line())
+        .filter(|_| messages.is_none());
     let vector = vector.map(interrupts::vector_of);
-    let name = format!(r"\Device\NTPNP_PCI{:04x}", pci.number());
+    let (number, name) = match pci {
+        Some(pci) => (
+            pci.number(),
+            format!(r"\Device\NTPNP_PCI{:04x}", pci.number()),
+        ),
+        None => {
+            let number = NEXT.fetch_add(1, SeqCst);
+            (number, format!(r"\Device\USBPDO-{number}"))
+        }
+    };
     let mut wide_name = wide(&name);
     let own_name = super::string(&mut wide_name);
     let mut object = null_mut();
@@ -322,20 +460,28 @@ fn add(driver: *mut DriverObject, id: &str, key: &str, pci: Pci, device: &Device
         (*object).flags |= DeviceObject::FROM_BUS;
         (*object).flags &= !DeviceObject::INITIALIZING;
     }
+    let resources = match pci {
+        Some(_) => resources_of(device, vector, messages.as_deref()),
+        None => [Vec::new(), Vec::new()],
+    };
     let node = Arc::new(Node {
-        pci,
+        hardware,
+        number,
+        is_gone: AtomicBool::new(false),
         id: id.into(),
         key: key.into(),
         driver: driver as u64,
         object: object as u64,
         name,
-        resources: resources_of(device, vector, messages.as_deref()),
+        resources,
         vector,
         messages,
         interfaces: Mutex::new(Vec::new()),
     });
     NODES.lock().push(node.clone());
-    pci.wake();
+    if let Some(pci) = pci {
+        pci.wake();
+    }
     // SAFETY: it is the function of the driver, which has this form.
     let status = enter(|| unsafe { add_device(driver, object) });
     if !status.is_success() {
@@ -348,8 +494,10 @@ fn add(driver: *mut DriverObject, id: &str, key: &str, pci: Pci, device: &Device
             (*one).flags &= !DeviceObject::INITIALIZING;
         }
     }
-    let lists = [0, 1].map(|which| resource_list(&node, &node.resources[which]));
-    let [raw, translated] = [0, 1].map(|which: usize| lists[which].as_ptr() as u64);
+    // Those of USB have none, and are told so.
+    let lists = [0, 1].map(|which| Some(resource_list(pci?, &node.resources[which])));
+    let address = |list: &Option<Vec<u32>>| list.as_ref().map_or(0, |list| list.as_ptr() as u64);
+    let [raw, translated] = [address(&lists[0]), address(&lists[1])];
     let started = ask(&node, minor::START, [raw, translated, 0, 0]).and_then(|_| {
         // It can say afterwards that it does not work.
         const FAILED: u64 = 0x04;
@@ -385,21 +533,104 @@ fn forget(node: &Arc<Node>) {
     if let Some(messages) = &node.messages {
         messages.stop();
     }
-    node.pci.disable();
-    let on = core::mem::take(&mut *node.interfaces.lock());
-    for one in on.iter().filter(|one| one.is_on) {
-        io::unlink(&link_of(node, &one.class));
+    match &node.hardware {
+        Hardware::Pci(pci) => pci.disable(),
+        Hardware::Usb(port) if port.is_over() => {}
+        Hardware::Usb(port) => ports::leave(port),
     }
-    inventory::set_plugged(inventory_key(node), Vec::new());
+    close_interfaces(node);
     NODES.lock().retain(|other| !Arc::ptr_eq(other, node));
     // SAFETY: it was made in `add`. If something still has it, it goes away when it lets go.
     unsafe { io::delete_device(node.object as *mut DeviceObject) };
 }
 
+/// Programs can no longer open it.
+fn close_interfaces(node: &Node) {
+    let on = core::mem::take(&mut *node.interfaces.lock());
+    for one in on.iter().filter(|one| one.is_on) {
+        io::unlink(&link_of(node, &one.class));
+    }
+    inventory::set_plugged(inventory_key(node), Vec::new());
+}
+
+/// A USB device has been unplugged. Its driver is told from another thread: it may wait for what it had
+/// halfway.
+pub fn unplugged(port: Arc<Port>) {
+    threads::GONE.push(Box::new(move || {
+        let _changing = CHANGING.lock();
+        let is_it = |node: &Node| match &node.hardware {
+            Hardware::Usb(own) => Arc::ptr_eq(own, &port),
+            Hardware::Pci(_) => false,
+        };
+        let Some(node) = find(is_it) else {
+            return;
+        };
+        node.is_gone.store(true, SeqCst);
+        _ = ask(&node, minor::SURPRISE, [0; 4]);
+        close_interfaces(&node);
+        take_away(&node);
+    }));
+}
+
+/// The last step, for when nobody has it open any more. With `CHANGING` held.
+fn take_away(node: &Arc<Node>) {
+    // SAFETY: it lasts until `forget`.
+    if unsafe { io::is_open(node.object as *mut DeviceObject) } {
+        return;
+    }
+    _ = ask(node, minor::REMOVE, [0; 4]);
+    let driver = node.driver as *mut DriverObject;
+    forget(node);
+    if let Some(service) = with(driver, |loaded| loaded.key.clone()) {
+        leave(driver, &service);
+    }
+}
+
+/// A file has been closed: it may be the last one of something that is no longer there.
+pub fn file_closed() {
+    let is_gone = |node: &Node| node.is_gone.load(SeqCst);
+    if find(is_gone).is_none() {
+        return;
+    }
+    threads::GONE.push(Box::new(move || {
+        let _changing = CHANGING.lock();
+        let nodes = NODES.lock().clone();
+        nodes
+            .iter()
+            .filter(|node| is_gone(node))
+            .for_each(take_away);
+    }));
+}
+
+/// Takes away from their drivers what there is in a place of a USB controller and behind it, or
+/// everything that it has. If one does not want, it stops there.
+pub fn stop_plugged(controller: u32, number: Option<u32>) -> Result {
+    let hub = number.map(usb_place);
+    let nodes = NODES.lock().clone();
+    for node in nodes {
+        let place = node.hardware.place();
+        let Place::Usb(own, number, _) = place else {
+            continue;
+        };
+        let own_place = usb_place(number);
+        let is_there = hub.is_none_or(|hub| own_place.is_same(&hub) || own_place.is_behind(&hub));
+        if own == controller && is_there && !node.is_gone.load(SeqCst) {
+            match stop(place) {
+                // It has just been unplugged.
+                Ok(()) | Err(Status::NO_SUCH_DEVICE) => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Takes a device away from its driver, which ends if it was the last one.
-pub fn stop(place: u32) -> Result {
+pub fn stop(place: Place) -> Result {
     let _changing = CHANGING.lock();
-    let node = find(|node| node.pci.number() == place).ok_or(Status::NO_SUCH_DEVICE)?;
+    let Some(node) = at(place) else {
+        return ports::withdraw(place);
+    };
     let object = node.object as *mut DeviceObject;
     // SAFETY: it lasts until `forget`.
     if unsafe { io::is_open(object) } {
@@ -412,7 +643,9 @@ pub fn stop(place: u32) -> Result {
     ask(&node, minor::REMOVE, [0; 4])?;
     let driver = node.driver as *mut DriverObject;
     forget(&node);
-    inventory::detach(node.pci);
+    if let Some(pci) = node.hardware.pci() {
+        inventory::detach(pci);
+    }
     let service = with(driver, |loaded| loaded.key.clone());
     if let Some(service) = service {
         leave(driver, &service);
@@ -435,7 +668,10 @@ pub fn shut_down() {
             io::ask(top, what, parameters, status, Some(PATIENCE_MS))
         };
         if result == Err(Status::TIMEOUT) {
-            println!("Dispositivo {}: no contesta al apagar.", node.pci.place());
+            println!(
+                "Dispositivo {}: no contesta al apagar.",
+                node.hardware.name()
+            );
         }
     }
 }
@@ -459,6 +695,11 @@ unsafe extern "win64" fn dispatch(object: *mut DeviceObject, irp: *mut Irp) -> S
             // Those that open and close it go through its driver, which may let them get here.
             (major::CREATE | major::CLOSE | major::CLEANUP, _) => Some(Ok(0)),
             (major::PNP, Some(node)) => answer(&node, stack, outcome),
+            (major::INTERNAL_DEVICE_CONTROL, Some(node)) => match &node.hardware {
+                // It ends by itself.
+                Hardware::Usb(port) => return usb::dispatch(port, irp),
+                Hardware::Pci(_) => Some(Err(Status::INVALID_DEVICE_REQUEST)),
+            },
             (major::POWER, _) if matches!(stack.minor, power::SET | power::QUERY) => Some(Ok(0)),
             // What is not known stays as it came.
             (major::PNP | major::POWER | major::SYSTEM_CONTROL, _) => None,
@@ -496,9 +737,11 @@ unsafe fn answer(
     Some(match stack.minor {
         minor::START => {
             let has_ports = node.resources[0].iter().any(|one| one.kind == 1);
-            node.pci.enable();
-            if has_ports {
-                node.pci.enable_ports();
+            if let Some(pci) = node.hardware.pci() {
+                pci.enable();
+                if has_ports {
+                    pci.enable_ports();
+                }
             }
             if let Some(messages) = &node.messages {
                 messages.start();
@@ -528,8 +771,15 @@ unsafe fn answer(
             Ok(outcome.information)
         }
         minor::INTERFACE => unsafe {
-            let size = two as u16;
+            let [size, version] = [two as u16, (two >> 16) as u16];
             let which = *(one as *const [u8; 16]);
+            if let Hardware::Usb(port) = &node.hardware {
+                let target = three as *mut usb::Functions;
+                if !usb::give(port, object, which, [size, version], target) {
+                    return None;
+                }
+                return Some(Ok(outcome.information));
+            }
             if !give_bus(node, which, size, three as *mut BusInterface)
                 && !give_table(node, which, size, three as *mut TableInterface)
             {
@@ -540,12 +790,12 @@ unsafe fn answer(
         minor::READ_CONFIGURATION | minor::WRITE_CONFIGURATION => {
             let is_write = stack.minor == minor::WRITE_CONFIGURATION;
             let size = four as u32;
+            let pci = node.hardware.pci()?;
             // Only that of the device: there is no other.
             if one as u32 != 0 {
                 return Some(Err(Status::INVALID_PARAMETER));
             }
-            let count =
-                unsafe { configure(node.pci, two as *mut u8, three as u32, size, is_write) };
+            let count = unsafe { configure(pci, two as *mut u8, three as u32, size, is_write) };
             Ok(count.into())
         }
         minor::ID => {
@@ -554,11 +804,12 @@ unsafe fn answer(
         }
         minor::BUS => {
             let mut data = [0u32; 6];
-            let guid = BUS_TYPE.as_chunks::<4>().0;
+            let (guid, bus) = bus_of(node);
+            let guid = guid.as_chunks::<4>().0;
             for (to, from) in data.iter_mut().zip(guid) {
                 *to = u32::from_le_bytes(*from);
             }
-            (data[4], data[5]) = (PCI_BUS, node.pci.number() >> 8);
+            (data[4], data[5]) = (bus, node.hardware.numbers()[0]);
             unsafe { give(&data) }
         }
         _ => return None,
@@ -569,6 +820,19 @@ unsafe fn answer(
 const BUS_TYPE: [u8; 16] = [
     0xB0, 0xDF, 0xEB, 0xC8, 0x10, 0xB5, 0xD0, 0x11, 0x80, 0xE5, 0x00, 0xA0, 0xC9, 0x25, 0x42, 0xE3,
 ];
+
+/// `GUID_BUS_TYPE_USB`.
+const USB_TYPE: [u8; 16] = [
+    0xBC, 0xEB, 0x7D, 0x9D, 0x5D, 0xC8, 0xD1, 0x11, 0x9E, 0xB4, 0x00, 0x60, 0x08, 0xC3, 0xA1, 0x9A,
+];
+
+/// Of what kind it is, in both ways of saying it.
+fn bus_of(node: &Node) -> ([u8; 16], u32) {
+    match node.hardware {
+        Hardware::Pci(_) => (BUS_TYPE, PCI_BUS),
+        Hardware::Usb(_) => (USB_TYPE, USB_BUS),
+    }
+}
 
 /// What `IRP_MN_QUERY_ID` asks for. The lists end with one more null.
 fn id_of(node: &Node, which: u32) -> Option<Vec<u16>> {
@@ -600,10 +864,21 @@ unsafe fn capabilities(node: &Node, target: *mut u32) {
     const STATES: usize = 4;
     const WORKING: u32 = 1;
     const OFF: u32 = 4;
+    /// It can be unplugged at any moment, and it may have a name of its own.
+    const REMOVABLE: u32 = 1 << 4;
+    const UNIQUE: u32 = 1 << 6;
+    const SURPRISE_IS_FINE: u32 = 1 << 9;
     unsafe {
-        // The number of its place, as Windows gives it.
-        let number = node.pci.number();
-        target.add(2).write((number >> 3 & 0x1F) << 16 | number & 7);
+        target.add(2).write(node.hardware.numbers()[1]);
+        if let Hardware::Usb(port) = &node.hardware {
+            let unique = if port.device.serial[0] != 0 {
+                UNIQUE
+            } else {
+                0
+            };
+            let bits = REMOVABLE | SURPRISE_IS_FINE | unique;
+            target.add(1).write(target.add(1).read() | bits);
+        }
         for (index, state) in (0..7).zip([0, WORKING, OFF, OFF, OFF, OFF, OFF]) {
             target.add(STATES + index).write(state);
         }
@@ -727,7 +1002,7 @@ unsafe extern "win64" fn unmask_entry(context: u64, entry: u32) -> Status {
     with_table(context, |table| table.mask_entry(entry, false))
 }
 
-extern "win64" fn nothing(_context: u64) {}
+pub extern "win64" fn nothing(_context: u64) {}
 
 /// They are the same for the processor and for the bus.
 unsafe extern "win64" fn translate(
@@ -792,22 +1067,21 @@ pub unsafe extern "win64" fn property(
     let Some(node) = node(object) else {
         return Status::INVALID_DEVICE_REQUEST;
     };
-    let number = node.pci.number();
+    let [bus, place] = node.hardware.numbers();
+    let (guid, kind) = bus_of(&node);
     let of_text =
         |text: &str| -> Vec<u8> { wide(text).iter().flat_map(|c| c.to_le_bytes()).collect() };
     let of_list = |which: usize| {
-        resource_list(&node, &node.resources[which])
-            .iter()
-            .flat_map(|one| one.to_le_bytes())
-            .collect()
+        let list = resource_list(node.hardware.pci()?, &node.resources[which]);
+        Some(list.iter().flat_map(|one| one.to_le_bytes()).collect())
     };
     let kept = |name: &str| Ok(registry::raw(&enum_key(&node.id), name)?.map(|(_, data)| data));
     let found: Result<Option<Vec<u8>>> = match which {
         0 => kept("DeviceDesc"),
         1 => kept("HardwareID"),
         2 => kept("CompatibleIDs"),
-        3 | 21 => Ok(Some(of_list(0))),
-        4 => Ok(Some(of_list(1))),
+        3 | 21 => Ok(of_list(0)),
+        4 => Ok(of_list(1)),
         5 => kept("Class"),
         6 => kept("ClassGUID"),
         7 => kept("Driver"),
@@ -815,15 +1089,13 @@ pub unsafe extern "win64" fn property(
         9 => kept("FriendlyName"),
         10 => kept("LocationInformation"),
         11 => Ok(Some(of_text(&node.name))),
-        12 => Ok(Some(BUS_TYPE.to_vec())),
-        13 => Ok(Some(PCI_BUS.to_le_bytes().to_vec())),
-        14 => Ok(Some((number >> 8).to_le_bytes().to_vec())),
-        15 => Ok(Some(of_text("PCI"))),
-        16 => Ok(Some(
-            ((number >> 3 & 0x1F) << 16 | number & 7)
-                .to_le_bytes()
-                .to_vec(),
-        )),
+        12 => Ok(Some(guid.to_vec())),
+        13 => Ok(Some(kind.to_le_bytes().to_vec())),
+        14 => Ok(Some(bus.to_le_bytes().to_vec())),
+        15 => Ok(Some(of_text(
+            node.id.split('\\').next().unwrap_or_default(),
+        ))),
+        16 => Ok(Some(place.to_le_bytes().to_vec())),
         // It is installed.
         18 => Ok(Some(alloc::vec![0; 4])),
         _ => Err(Status::INVALID_PARAMETER),
@@ -879,7 +1151,11 @@ fn link_of(node: &Node, class: &str) -> String {
 fn inventory_key(node: &Node) -> u32 {
     // Those of the USB controllers have the number of each one.
     const OF_DRIVERS: u32 = 1 << 31;
-    OF_DRIVERS | node.pci.number()
+    const OF_USB: u32 = 1 << 30;
+    match node.hardware {
+        Hardware::Pci(_) => OF_DRIVERS | node.number,
+        Hardware::Usb(_) => OF_DRIVERS | OF_USB | node.number,
+    }
 }
 
 /// Tells the programs which ones there are.
@@ -889,9 +1165,13 @@ fn tell(node: &Node, interfaces: &[Interface]) {
         let mut device = Device {
             kind: kind::INTERFACE,
             state: state::WORKS,
-            controller: node.pci.number(),
+            controller: node.number,
             ..Device::EMPTY
         };
+        if let Place::Usb(controller, place, interface) = node.hardware.place() {
+            (device.controller, device.place, device.reserved) = (controller, place, 1);
+            device.line = interface.map_or(comun::device::NONE, u32::from);
+        }
         put_text(&mut device.name, &one.class);
         put_text(&mut device.serial, &one.rest);
         device
@@ -942,6 +1222,33 @@ pub unsafe extern "win64" fn register_interface(
                 buffer: buffer as *mut u16,
             };
             unsafe { *target = name };
+            Status::SUCCESS
+        }
+        Err(error) => error,
+    }
+}
+
+/// `IoOpenDeviceInterfaceRegistryKey`.
+pub unsafe extern "win64" fn open_interface_key(
+    name: *const UnicodeString,
+    _access: u32,
+    target: *mut u64,
+) -> Status {
+    /// Where Windows has them.
+    const CLASSES: &str = r"\Registry\Machine\SYSTEM\CurrentControlSet\Control\DeviceClasses";
+    let name = unsafe { text(name) };
+    let Some(rest) = name.strip_prefix(r"\??\") else {
+        return Status::OBJECT_NAME_INVALID;
+    };
+    // The GUID is the last thing of the name, and what the driver has added goes after it.
+    let (device, after) = rest.split_once('\\').unwrap_or((rest, ""));
+    let Some((_, class)) = device.rsplit_once('#') else {
+        return Status::OBJECT_NAME_INVALID;
+    };
+    let path = format!(r"{CLASSES}\{class}\##?#{device}\#{after}\Device Parameters");
+    match registry::create(&path) {
+        Ok(handle) => {
+            unsafe { *target = handle };
             Status::SUCCESS
         }
         Err(error) => error,

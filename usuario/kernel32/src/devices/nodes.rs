@@ -13,6 +13,7 @@ use alloc::string::{String, ToString};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::device::{self, Device, HID_INTERFACE, Id, InterfaceId, Region, function, kind, state};
+use comun::driver::Place;
 use comun::nt::system;
 use comun::user::Lock;
 use core::arch::x86_64::__cpuid;
@@ -56,8 +57,10 @@ pub struct Node {
     pub line: Option<u32>,
     /// The class by which programs find it to open it, and by what name they do.
     pub interfaces: Vec<(Guid, String)>,
-    /// Of those of PCI that windrost does not drive: where it is, as the kernel wants it.
-    pub place: Option<u32>,
+    /// Of those of PCI and USB that windrost does not drive: where it is.
+    pub place: Option<Place>,
+    /// Of those of USB: it has been plugged in and no driver has tried to start it yet.
+    pub is_new: bool,
     /// The driver of Windows that it has.
     pub installed: Option<Installed>,
     /// Of those that windrost drives and can leave: the kind, the place and the controller, as the kernel
@@ -183,7 +186,7 @@ fn put_driver(node: &mut Node) {
     node.service = own.text("Service");
     if own.number("ConfigFlags") & DISABLED != 0 {
         node.problem = problem::DISABLED;
-    } else if node.problem == problem::NO_DRIVER {
+    } else if node.problem == problem::NO_DRIVER || node.is_new {
         node.problem = problem::CANNOT_START;
     }
 }
@@ -300,6 +303,30 @@ fn interface(one: &Device, id: &str) -> Option<(Guid, String)> {
     let path = format!(r"{}#{id}", Id(one)).replace('\\', "#");
     let path = format!(r"\\?\{}", path.to_ascii_lowercase());
     Some((Guid::read(id)?, path))
+}
+
+/// Those that its driver of Windows has given to a USB device, or to one of its functions.
+fn of_usb(one: &Device, id: &str, all: &[Device]) -> Vec<(Guid, String)> {
+    let line = match one.kind {
+        kind::FUNCTION => one.line,
+        _ => device::NONE,
+    };
+    let is_it = |other: &&Device| {
+        (other.kind, other.reserved) == (kind::INTERFACE, 1)
+            && (other.controller, other.place, other.line) == (one.controller, one.place, line)
+    };
+    let all = all.iter().filter(is_it);
+    all.filter_map(|other| given_interface(other, id)).collect()
+}
+
+/// What Windows calls something by its class.
+fn usb_classes(one: &Device) -> Vec<String> {
+    let [_, a, b, c] = one.class.to_be_bytes();
+    alloc::vec![
+        format!(r"USB\Class_{a:02X}&SubClass_{b:02X}&Prot_{c:02X}"),
+        format!(r"USB\Class_{a:02X}&SubClass_{b:02X}"),
+        format!(r"USB\Class_{a:02X}"),
+    ]
 }
 
 /// The same, of those that a driver of Windows gives to its device.
@@ -605,10 +632,11 @@ impl Builder {
                 _ if is_unknown => problem::NO_DRIVER,
                 _ => 0,
             },
-            place: is_unknown.then_some(one.place),
+            place: is_unknown.then_some(Place::Pci(one.place)),
             interfaces: all
                 .iter()
-                .filter(|other| (other.kind, other.controller) == (kind::INTERFACE, one.place))
+                .filter(|other| (other.kind, other.reserved) == (kind::INTERFACE, 0))
+                .filter(|other| other.controller == one.place)
                 .filter_map(|other| given_interface(other, &pci_id(one)))
                 .collect(),
             regions: one
@@ -706,6 +734,10 @@ impl Builder {
         let is_free = (has_raw || has(function::WINUSB)) && is_whole && !has(function::COMPOSITE);
         let is_input = has(function::KEYBOARD | function::MOUSE | function::INPUT);
         let is_input = is_input || !parts.is_empty();
+        let is_foreign = has(function::FOREIGN);
+        // Nobody uses anything of it, or only some of its functions.
+        let is_shell = is_composite && parts.is_empty() && one.state == state::WORKS;
+        let is_unknown = one.state == state::UNKNOWN || is_shell;
         let named = |words: Words| match name.is_empty() {
             true => self.say(words),
             false => name.clone(),
@@ -761,7 +793,6 @@ impl Builder {
             _ => "",
         };
         let start = format!(r"USB\VID_{vendor:04X}&PID_{product:04X}");
-        let [_, a, b, c] = one.class.to_be_bytes();
         let standard = (
             "(Dispositivo de host USB estándar)",
             "(Standard USB Host Controller)",
@@ -778,11 +809,7 @@ impl Builder {
             },
             reported: name.clone(),
             hardware: alloc::vec![format!("{start}&REV_{revision:04X}"), start.clone()],
-            compatible: alloc::vec![
-                format!(r"USB\Class_{a:02X}&SubClass_{b:02X}&Prot_{c:02X}"),
-                format!(r"USB\Class_{a:02X}&SubClass_{b:02X}"),
-                format!(r"USB\Class_{a:02X}"),
-            ],
+            compatible: usb_classes(one),
             location: format!("Port_#{port:04}.Hub_#{:04}", 1 + (hub & 0xFF)),
             path: path.unwrap_or_default(),
             service: service.into(),
@@ -796,8 +823,10 @@ impl Builder {
             },
             interfaces: match parts[..] {
                 [part] if is_free => interface(part, &text(&part.name)).into_iter().collect(),
-                _ => Vec::new(),
+                _ => of_usb(one, &usb_id(one), all),
             },
+            place: Place::of(one).filter(|_| is_foreign || is_unknown),
+            is_new: is_unknown,
             own: switch_of(one),
             ..Node::default()
         };
@@ -807,8 +836,19 @@ impl Builder {
             // Nothing hangs from it.
             return;
         }
+        let functions = all.iter().filter(|other| {
+            (other.kind, other.controller, other.place)
+                == (kind::FUNCTION, one.controller, one.place)
+        });
+        let functions: Vec<&Device> = functions.collect();
         for part in parts {
-            self.add_part(part, &id, &place);
+            // The one that has WinUSB because of what has been installed goes with the others.
+            if !functions.iter().any(|one| one.line == part.line) {
+                self.add_part(part, &id, &place);
+            }
+        }
+        for function in functions {
+            self.add_function(function, &id, &place, all);
         }
         let instance = format!("6&{:X}&{:X}&0", one.controller, one.place);
         if has(function::STORAGE) {
@@ -854,6 +894,56 @@ impl Builder {
                 self.add(node);
             }
         }
+    }
+
+    /// What a device with several functions has and windrost does not use.
+    fn add_function(
+        &mut self,
+        one: &Device,
+        whole: &str,
+        (location, path): &(String, String),
+        all: &[Device],
+    ) {
+        let (vendor, product, revision) = (one.vendor, one.product, one.revision);
+        let start = format!(r"USB\VID_{vendor:04X}&PID_{product:04X}");
+        let (name, line) = (text(&one.name), one.line);
+        let id = InterfaceId(one).to_string();
+        let node = Node {
+            parent: whole.into(),
+            description: match name.is_empty() {
+                true => self.say(("Dispositivo USB", "USB Device")),
+                false => name.clone(),
+            },
+            reported: name,
+            hardware: alloc::vec![
+                format!("{start}&REV_{revision:04X}&MI_{line:02X}"),
+                format!("{start}&MI_{line:02X}"),
+            ],
+            compatible: usb_classes(one),
+            location: location.clone(),
+            path: format!("{path}#USBMI({line})"),
+            service: one.driver().into(),
+            address: Some(line),
+            problem: match one.state {
+                state::FAILED => problem::CANNOT_START,
+                state::UNKNOWN => problem::NO_DRIVER,
+                _ => 0,
+            },
+            interfaces: {
+                let is_it = |part: &&Device| {
+                    let place = (part.kind, part.controller, part.place);
+                    place == (kind::WINUSB, one.controller, one.place) && part.line == line
+                };
+                let of_programs = all.iter().filter(is_it);
+                let of_programs = of_programs.filter_map(|part| interface(part, &text(&part.name)));
+                of_programs.chain(of_usb(one, &id, all)).collect()
+            },
+            place: Place::of(one),
+            is_new: one.state == state::UNKNOWN,
+            id,
+            ..Node::default()
+        };
+        self.add(node);
     }
 
     /// One of those that programs use on their own, and the interface that it is in if the device has

@@ -58,6 +58,7 @@ pub fn hubs() {
         plugged: Vec::new(),
         new: Vec::new(),
         new_wireless: Vec::new(),
+        wishes: Vec::new(),
     };
     let turn = |bus: &mut Bus| {
         scheduler::sleep_ms(10);

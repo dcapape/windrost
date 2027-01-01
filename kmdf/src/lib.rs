@@ -8,7 +8,8 @@
 //!
 //! - `object` has what is common to everything: the tree, the contexts and the references.
 //! - `driver`, `device`, `pnp` and `interrupt` are what their names say.
-//! - `queue` and `request`, what the programs ask; `target`, what the driver asks of others.
+//! - `queue` and `request`, what the programs ask; `target`, what the driver asks of others, and
+//!   `usb`, of a USB device.
 //! - `work` has what is left for later, and `locks`, what they wait for.
 //! - `memory`, `resources`, `registry` and `dma`, the rest.
 
@@ -42,6 +43,7 @@ mod request;
 mod resources;
 mod table;
 mod target;
+mod usb;
 mod work;
 
 use core::alloc::{GlobalAlloc, Layout};

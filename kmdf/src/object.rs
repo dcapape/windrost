@@ -43,6 +43,7 @@ pub enum Kind {
     Target,
     Key,
     Resources,
+    UsbInterface,
     /// Those that only have contexts.
     Plain,
 }

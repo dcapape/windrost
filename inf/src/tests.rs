@@ -171,3 +171,27 @@ fn registry() {
     let text = wide(&[r"%SystemRoot%\x"], false);
     assert_eq!(changes[5].action, set(2, &text, always));
 }
+
+/// Those that only want what is in a file of Windows.
+#[test]
+fn winusb() {
+    let text = "[Usb.NT.Services]\nInclude = winusb.inf\nNeeds = WINUSB.NT.Services\n\
+                [Own.Services]\nAddService = WinUSB, 2, Own.Service\nNeeds = winusb.nt.services\n\
+                [Own.Service]\nServiceBinary = WinUSB.sys\n\
+                [Other.Services]\nNeeds = MODEM.NT.Services\n";
+    let inf = Inf::read(text.as_bytes(), 0x0409);
+    let names = |section: &str| {
+        let all = inf.services(section).into_iter();
+        all.map(|one| (one.name, one.is_own, one.binary))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names("Usb.NT.Services"),
+        [("WinUSB".into(), true, String::new())]
+    );
+    assert_eq!(
+        names("Own.Services"),
+        [("WinUSB".into(), true, "WinUSB.sys".into())]
+    );
+    assert_eq!(names("Other.Services"), []);
+}

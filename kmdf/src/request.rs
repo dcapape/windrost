@@ -690,6 +690,15 @@ pub struct Reuse {
     irp: *mut Irp,
 }
 
+impl Reuse {
+    pub const NEW: Self = Self {
+        size: size_of::<Self>() as u32,
+        flags: 0,
+        status: SUCCESS,
+        irp: null_mut(),
+    };
+}
+
 pub unsafe extern "win64" fn reuse(_: Handle, request: Handle, parameters: *const Reuse) -> i32 {
     const OTHER_IRP: u32 = 1;
     let (own, parameters) = (body::<Request>(request), object::read(parameters));

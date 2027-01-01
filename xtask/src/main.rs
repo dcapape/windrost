@@ -51,13 +51,16 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// The DLLs and the programs that only use them.
-const PACKAGES: [&str; 51] = [
+const PACKAGES: [&str; 54] = [
     "edu_driver",
     "message_driver",
     "kmdf",
     "kmdf_driver",
     "ndis",
     "ndis_driver",
+    "usbd",
+    "usb_driver",
+    "usb_framework_driver",
     "test_driver",
     "ntdll",
     "kernel32",
@@ -172,7 +175,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 195] = [
+const PROGRAMS: [(&str, &str); 198] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -341,6 +344,9 @@ const PROGRAMS: [(&str, &str); 195] = [
     ("framework.exe", TESTS),
     ("ndis_driver.dll", TESTS),
     ("miniport.exe", TESTS),
+    ("usb_driver.dll", TESTS),
+    ("usb_framework_driver.dll", TESTS),
+    ("usb_drivers.exe", TESTS),
     ("drivers.exe", TESTS),
     ("event_log.exe", TESTS),
     ("scheduled_tasks.exe", TESTS),
@@ -1252,7 +1258,12 @@ fn build_programs() -> Result<Vec<Installed>> {
             data: read(&programs_dir().join(ours))?,
         })
     };
-    let libraries = [("kmdf.dll", "wdfldr.sys"), ("ndis.dll", "ndis.sys")].map(library);
+    let libraries = [
+        ("kmdf.dll", "wdfldr.sys"),
+        ("ndis.dll", "ndis.sys"),
+        ("usbd.dll", "usbd.sys"),
+    ]
+    .map(library);
     let programs = PROGRAMS
         .iter()
         .map(install)
@@ -1926,6 +1937,7 @@ fn build_tests() -> Result {
         ("edu", r"C:\Pruebas\edu.exe"),
         ("kmdf", r"C:\Pruebas\framework.exe"),
         ("ndis", r"C:\Pruebas\miniport.exe"),
+        ("usb", r"C:\Pruebas\usb_drivers.exe"),
     ] {
         let iso = root().join(format!("target/windrost-test-{name}.iso"));
         write_iso(&iso, &build, &execute(program, &[])?)?;

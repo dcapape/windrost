@@ -1,6 +1,7 @@
 //! What is plugged into the USB ports, those of the computer and those of the hubs: keyboards, mice,
 //! sticks, and Bluetooth and wifi adapters.
 
+mod foreign;
 mod hub;
 mod mediatek;
 mod memory;
@@ -13,6 +14,8 @@ mod xhci;
 
 use crate::arch::pci::{self, Device as Pci};
 use crate::bluetooth;
+use crate::driver::pnp;
+use crate::driver::usb::status;
 use crate::fs;
 use crate::input;
 use crate::inventory;
@@ -22,20 +25,25 @@ use crate::second::Second;
 use crate::sync::Mutex;
 use crate::{println, report};
 use ::bluetooth::hid::{self, Input, Keyboard};
+use ::usb::configuration::{self, Function};
 use ::usb::{Place, Speed, msos};
 use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::device::{Device, function, kind, put_text, state};
+use comun::driver::Place as Seat;
 use comun::nt::Status;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use foreign::{Foreign, Wish};
 use hub::{Hub, Way};
 use offered::{About, Offered};
 use radio::Radio;
 use storage::Storage;
 use wireless::Wireless;
 use xhci::{Controller, Endpoint, Failure, Pipe};
+
+pub use foreign::Port;
 
 type Result<T = ()> = xhci::Result<T>;
 
@@ -60,6 +68,16 @@ enum Use {
     Hub(Hub),
     /// What programs use on their own.
     Offered(Offered),
+    /// What a driver of Windows uses.
+    Foreign(Foreign),
+}
+
+/// Of a driver of Windows: which one has taken charge of the device or of one of its functions, and how
+/// it has gone.
+struct Note {
+    interface: Option<u8>,
+    driver: [u8; 16],
+    state: u32,
 }
 
 /// Everything that was plugged in at power-on has already been looked at.
@@ -84,6 +102,11 @@ struct Plugged {
     uses: Vec<Use>,
     /// It is only known who it is.
     is_disabled: bool,
+    /// For the drivers of Windows.
+    configuration: Vec<u8>,
+    /// What there is in one with several interfaces that windrost does not use.
+    functions: Vec<Function>,
+    notes: Vec<Note>,
 }
 
 struct Bus {
@@ -96,6 +119,8 @@ struct Bus {
     new: Vec<(u64, u8)>,
     /// The same, with the wifi adapters.
     new_wireless: Vec<(u64, wireless::Known)>,
+    /// What the drivers of Windows want that is not only about their device.
+    wishes: Vec<(Place, Wish)>,
 }
 
 /// Looks for controllers and starts the thread that takes care of them and of the radio that there
@@ -118,13 +143,55 @@ pub fn init(serial: Option<Second>) -> usize {
 }
 
 /// What somebody wants of the thread.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum Switch {
     /// To use a controller or to let go of it, by its number on the PCI bus.
     Controller(u32, bool),
     /// To meet again, or to let go of it first, what is in a place of a controller: it is already noted
     /// down whether it is disabled.
     Device(u32, u32, bool),
+    /// A driver of Windows takes charge of one that nobody uses: see `take`.
+    Take(Seat),
+    /// It leaves it.
+    Leave(Arc<Port>),
+    /// What the inventory says of it: its driver and how it is.
+    Note(Seat, [u8; 16], u32),
+    /// Programs can use one that nobody uses, as WinUSB does, and they find it by that GUID.
+    Offer(Seat, String),
+    /// They no longer can.
+    Withdraw(Seat),
+}
+
+/// What `Switch::Take` has given.
+static TAKEN: Mutex<Option<Arc<Port>>> = Mutex::new(None);
+
+/// Gives a device, or one of its functions, to a driver of Windows.
+pub fn take(seat: Seat) -> core::result::Result<Arc<Port>, Status> {
+    switch(Switch::Take(seat))?;
+    TAKEN.lock().take().ok_or(Status::NO_SUCH_DEVICE)
+}
+
+/// Takes it away from it.
+pub fn leave(port: &Arc<Port>) {
+    // Without the controller, there is nothing left of it.
+    _ = switch(Switch::Leave(port.clone()));
+}
+
+/// Says in the inventory which driver has it, and how it is. It does not matter if it is not there.
+pub fn note(seat: Seat, driver: &str, state: u32) {
+    let mut one = Device::EMPTY;
+    one.set_driver(driver);
+    _ = switch(Switch::Note(seat, one.driver, state));
+}
+
+/// Leaves a device, or one of its functions, to the programs: what WinUSB does in Windows.
+pub fn offer(seat: Seat, guid: &str) -> fs::Result {
+    switch(Switch::Offer(seat, guid.into()))
+}
+
+/// Takes it away from them, if none has it open.
+pub fn withdraw(seat: Seat) -> fs::Result {
+    switch(Switch::Withdraw(seat))
 }
 
 static WANTED: Mutex<Option<Switch>> = Mutex::new(None);
@@ -133,8 +200,11 @@ static RESULT: Mutex<fs::Result> = Mutex::new(Ok(()));
 static ATTENDED: AtomicU64 = AtomicU64::new(0);
 static IS_SERVING: AtomicBool = AtomicBool::new(false);
 
-/// Does it, and waits for it. Only one at a time.
+/// Does it, and waits for it.
 pub fn switch(what: Switch) -> fs::Result {
+    /// Only one at a time.
+    static ASKING: Mutex<()> = Mutex::new(());
+    let _asking = ASKING.lock();
     if !IS_SERVING.load(Ordering::SeqCst) {
         return Err(Status::NOT_SUPPORTED);
     }
@@ -182,12 +252,26 @@ fn open((number, &device): (usize, &Pci)) -> Option<Arc<Mutex<Bus>>> {
         plugged: Vec::new(),
         new: Vec::new(),
         new_wireless: Vec::new(),
+        wishes: Vec::new(),
     })))
 }
 
 /// Does what somebody wants. `found` are all the controllers that there are.
 fn attend_switch(found: &[Pci], all: &mut Buses, what: Switch) -> fs::Result {
-    let (Switch::Controller(own, is_on) | Switch::Device(own, _, is_on)) = what;
+    let (own, is_on) = match &what {
+        Switch::Controller(own, is_on) | Switch::Device(own, _, is_on) => (*own, *is_on),
+        Switch::Take(Seat::Usb(own, ..))
+        | Switch::Note(Seat::Usb(own, ..), ..)
+        | Switch::Offer(Seat::Usb(own, ..), _)
+        | Switch::Withdraw(Seat::Usb(own, ..)) => (*own, true),
+        Switch::Leave(port) => match port.place {
+            Seat::Usb(own, ..) => (own, true),
+            Seat::Pci(_) => return Err(Status::NO_SUCH_DEVICE),
+        },
+        Switch::Take(_) | Switch::Note(..) | Switch::Offer(..) | Switch::Withdraw(_) => {
+            return Err(Status::NO_SUCH_DEVICE);
+        }
+    };
     let at = all.iter().position(|bus| bus.lock().device.number() == own);
     let (at, place) = match (what, at) {
         (Switch::Controller(..), None) => {
@@ -199,13 +283,26 @@ fn attend_switch(found: &[Pci], all: &mut Buses, what: Switch) -> fs::Result {
         }
         (Switch::Controller(..), Some(_)) if is_on => return Ok(()),
         (Switch::Controller(..), Some(at)) => (at, None),
-        (Switch::Device(..), None) => return Err(Status::NO_SUCH_DEVICE),
         (Switch::Device(_, number, _), Some(at)) => {
             let bus = all[at].lock();
             let mut plugged = bus.plugged.iter().map(|one| (one.device.place, one.place));
             let found = plugged.find(|one| one.0 == number);
             (at, Some(found.ok_or(Status::NO_SUCH_DEVICE)?.1))
         }
+        (_, None) => return Err(Status::NO_SUCH_DEVICE),
+        (Switch::Take(seat), Some(at)) => {
+            *TAKEN.lock() = Some(all[at].lock().take(seat)?);
+            return Ok(());
+        }
+        (Switch::Leave(port), Some(at)) => {
+            all[at].lock().leave(&port);
+            return Ok(());
+        }
+        (Switch::Note(seat, driver, state), Some(at)) => {
+            return all[at].lock().note(seat, driver, state);
+        }
+        (Switch::Offer(seat, guid), Some(at)) => return all[at].lock().offer(seat, guid),
+        (Switch::Withdraw(seat), Some(at)) => return all[at].lock().withdraw(seat),
     };
     if !is_on {
         all[at].lock().can_leave(place.as_ref())?;
@@ -262,6 +359,7 @@ fn serve(found: Vec<Pci>, mut serial: Option<bluetooth::Port>) {
                 at += 1;
             }
             bus.look_at_hubs(number);
+            bus.grant(number);
             if core::mem::take(&mut bus.has_news) {
                 let all = bus.plugged.iter().flat_map(Plugged::describe).collect();
                 inventory::set_plugged(bus.device.number(), all);
@@ -329,8 +427,19 @@ impl Plugged {
                 Use::Wireless(_) => function::WIFI,
                 Use::Hub(_) => function::HUB,
                 Use::Offered(_) => 0,
+                Use::Foreign(_) => function::FOREIGN,
             }
         });
+        let mut inside: Vec<Device> = self.functions.iter().map(|one| self.part(one)).collect();
+        let whole = self.notes.iter().find(|one| one.interface.is_none());
+        if let Some(note) = whole {
+            // The others are part of what its driver does.
+            inside.clear();
+            (device.driver, device.functions) = (note.driver, function::FOREIGN);
+        } else if !inside.is_empty() {
+            device.functions &= !function::FOREIGN;
+            device.functions |= function::COMPOSITE;
+        }
         let parts = self.uses.iter().filter_map(|one| match one {
             Use::Offered(one) => Some(&one.parts),
             _ => None,
@@ -338,6 +447,7 @@ impl Plugged {
         let parts: Vec<Device> = parts.flatten().copied().collect();
         device.state = match (self.slot, device.functions) {
             (None, _) => state::FAILED,
+            _ if let Some(note) = whole => note.state,
             (_, 0) if parts.is_empty() => state::UNKNOWN,
             _ => state::WORKS,
         };
@@ -347,7 +457,29 @@ impl Plugged {
         }
         let mut all = alloc::vec![device];
         all.extend(parts);
+        if self.slot.is_some() {
+            all.extend(inside);
+        }
         all
+    }
+
+    /// One of the functions that nobody else uses, for the inventory.
+    fn part(&self, one: &Function) -> Device {
+        let note = self
+            .notes
+            .iter()
+            .find(|note| note.interface == Some(one.first));
+        let [a, b, c] = one.class;
+        Device {
+            kind: kind::FUNCTION,
+            line: one.first.into(),
+            reserved: 1,
+            class: u32::from_be_bytes([0, a, b, c]),
+            state: note.map_or(state::UNKNOWN, |note| note.state),
+            driver: note.map_or([0; 16], |note| note.driver),
+            functions: note.map_or(0, |_| function::FOREIGN),
+            ..self.device
+        }
     }
 
     /// It is no longer used. If the controller has not let go of its memory, it is left as it is.
@@ -364,6 +496,10 @@ impl Plugged {
                 // Whoever uses it will see that it is no longer there.
                 Use::Storage(_) | Use::Wireless(_) | Use::Hub(_) => {}
                 Use::Offered(one) => one.stop(),
+                Use::Foreign(one) => {
+                    one.stop();
+                    pnp::unplugged(one.port.clone());
+                }
             }
             if !is_free {
                 core::mem::forget(one);
@@ -386,6 +522,8 @@ impl Bus {
             match one {
                 Use::Keyboard { .. } => return Err(Status::NOT_SUPPORTED),
                 Use::Offered(one) if one.is_open() => return Err(Status::DEVICE_BUSY),
+                // Its driver has to leave it before.
+                Use::Foreign(_) => return Err(Status::DEVICE_BUSY),
                 _ => {}
             }
         }
@@ -399,6 +537,196 @@ impl Bus {
             _ => None,
         });
         sticks.collect()
+    }
+
+    fn at_number(&mut self, number: u32) -> core::result::Result<&mut Plugged, Status> {
+        let mut all = self.plugged.iter_mut();
+        all.find(|one| one.device.place == number)
+            .ok_or(Status::NO_SUCH_DEVICE)
+    }
+
+    /// Gives what nobody uses to a driver of Windows.
+    fn take(&mut self, seat: Seat) -> core::result::Result<Arc<Port>, Status> {
+        let Seat::Usb(_, number, interface) = seat else {
+            return Err(Status::NO_SUCH_DEVICE);
+        };
+        let plugged = self.at_number(number)?;
+        let (Some(slot), Some(speed), false) = (plugged.slot, plugged.speed, plugged.is_disabled)
+        else {
+            return Err(Status::NO_SUCH_DEVICE);
+        };
+        let is_taken = |one: &Use| match (one, interface) {
+            (Use::Foreign(one), Some(_)) => one.port.is_whole() || one.port.place == seat,
+            (Use::Offered(one), Some(_)) => one.seat == Some(seat) || one.is_given_whole(),
+            // What windrost uses of it is not in the functions.
+            (_, Some(_)) => false,
+            (_, None) => true,
+        };
+        if plugged.uses.iter().any(is_taken) {
+            return Err(Status::DEVICE_BUSY);
+        }
+        let mut device = plugged.device;
+        let mut configuration = plugged.configuration.clone();
+        if let Some(interface) = interface {
+            let mut all = plugged.functions.iter();
+            let one = all.find(|one| one.first == interface);
+            let one = one.ok_or(Status::NO_SUCH_DEVICE)?;
+            configuration = configuration::part(&configuration, one);
+            device = plugged.part(one);
+        }
+        if configuration::size(&configuration).is_none() {
+            return Err(Status::DEVICE_DATA_ERROR);
+        }
+        let new = Foreign::new(slot, seat, device, configuration, speed);
+        let port = new.port.clone();
+        plugged.uses.push(Use::Foreign(new));
+        Ok(port)
+    }
+
+    /// Leaves to the programs what nobody uses.
+    fn offer(&mut self, seat: Seat, guid: String) -> fs::Result {
+        // The same that a driver would get.
+        let port = self.take(seat)?;
+        self.leave(&port);
+        let Seat::Usb(_, number, interface) = seat else {
+            return Err(Status::NO_SUCH_DEVICE);
+        };
+        let mut all = configuration::settings(&port.configuration).into_iter();
+        let setting = all.find(|one| one.number == 0);
+        let setting = setting.ok_or(Status::DEVICE_DATA_ERROR)?;
+        let endpoints = foreign::endpoints(&setting);
+        let at = self.at_number(number)?.device.place;
+        let index = self.plugged.iter().position(|one| one.device.place == at);
+        let index = index.ok_or(Status::NO_SUCH_DEVICE)?;
+        let (plugged, controller) = (&mut self.plugged[index], &mut self.controller);
+        let slot = plugged.slot.ok_or(Status::NO_SUCH_DEVICE)?;
+        let mut prepare = || {
+            if interface.is_none() || !controller.is_configured(slot) {
+                controller.set_configuration(slot, port.configuration[5])?;
+            }
+            match endpoints[..] {
+                [] => Ok(Vec::new()),
+                _ => controller.reconfigure(slot, port.speed, &[], &endpoints, None),
+            }
+        };
+        let pipes = prepare().map_err(offered::status_of)?;
+        let about = About::Raw(guid, plugged.configuration.clone(), port.speed as u8);
+        let place = (setting.interface, interface.is_some());
+        let mut new = Offered::new(slot, &plugged.device, place, about, pipes);
+        new.seat = Some(seat);
+        plugged.uses.push(Use::Offered(new));
+        Ok(())
+    }
+
+    fn withdraw(&mut self, seat: Seat) -> fs::Result {
+        for plugged in &mut self.plugged {
+            let is_it = |one: &Use| matches!(one, Use::Offered(one) if one.seat == Some(seat));
+            let (Some(at), Some(speed)) = (plugged.uses.iter().position(is_it), plugged.speed)
+            else {
+                continue;
+            };
+            if matches!(&plugged.uses[at], Use::Offered(one) if one.is_open()) {
+                return Err(Status::DEVICE_BUSY);
+            }
+            if let Use::Offered(mut one) = plugged.uses.remove(at) {
+                one.leave(&mut self.controller, speed);
+            }
+            let Seat::Usb(_, _, interface) = seat else {
+                continue;
+            };
+            plugged.notes.retain(|one| one.interface != interface);
+            self.has_news = true;
+            return Ok(());
+        }
+        Err(Status::NO_SUCH_DEVICE)
+    }
+
+    fn leave(&mut self, port: &Arc<Port>) {
+        for plugged in &mut self.plugged {
+            let is_it =
+                |one: &Use| matches!(one, Use::Foreign(one) if Arc::ptr_eq(&one.port, port));
+            let Some(at) = plugged.uses.iter().position(is_it) else {
+                continue;
+            };
+            if let Use::Foreign(mut one) = plugged.uses.remove(at) {
+                one.leave(&mut self.controller);
+            }
+            let Seat::Usb(_, _, interface) = port.place else {
+                return;
+            };
+            plugged.notes.retain(|one| one.interface != interface);
+            self.has_news = true;
+            return;
+        }
+    }
+
+    fn note(&mut self, seat: Seat, driver: [u8; 16], state: u32) -> fs::Result {
+        let Seat::Usb(_, number, interface) = seat else {
+            return Err(Status::NO_SUCH_DEVICE);
+        };
+        let plugged = self.at_number(number)?;
+        plugged.notes.retain(|one| one.interface != interface);
+        plugged.notes.push(Note {
+            interface,
+            driver,
+            state,
+        });
+        self.has_news = true;
+        Ok(())
+    }
+
+    /// Does what the drivers of Windows want of the port of their device.
+    fn grant(&mut self, number: usize) {
+        for (place, wish) in core::mem::take(&mut self.wishes) {
+            match wish {
+                Wish::Cycle(request) => {
+                    request.finish(status::SUCCESS, 0);
+                    self.update(number, place, true, true);
+                }
+                Wish::Reset(request) => {
+                    let status = match self.start_again(&place) {
+                        Ok(()) => status::SUCCESS,
+                        Err(Failure::Nonsense) => status::NOT_SUPPORTED,
+                        Err(_) => {
+                            self.update(number, place, true, true);
+                            status::DEVICE_GONE
+                        }
+                    };
+                    request.finish(status, 0);
+                }
+            }
+        }
+    }
+
+    /// Resets a device that one driver uses whole, and leaves it as it was.
+    fn start_again(&mut self, place: &Place) -> Result {
+        let find = |all: &mut Vec<Plugged>| all.iter().position(|one| one.place.is_same(place));
+        let at = find(&mut self.plugged).ok_or(Failure::Gone)?;
+        let plugged = &mut self.plugged[at];
+        let (Some(slot), [Use::Foreign(one)]) = (plugged.slot, &mut plugged.uses[..]) else {
+            return Err(Failure::Nonsense);
+        };
+        if !one.port.is_whole() {
+            return Err(Failure::Nonsense);
+        }
+        one.prepare_for_reset(&mut self.controller)?;
+        plugged.slot = None;
+        let is_free = self.controller.close(slot);
+        one.forget_lines(is_free);
+        if !is_free {
+            return Err(Failure::Silent);
+        }
+        let speed = self.reset(place)?;
+        let slot = self.controller.open(place, speed)?;
+        let plugged = &mut self.plugged[at];
+        plugged.slot = Some(slot);
+        if let [Use::Foreign(one)] = &mut plugged.uses[..] {
+            one.restore(&mut self.controller, slot)?;
+        }
+        if place.hub().is_none() {
+            self.controller.look(place.port);
+        }
+        Ok(())
     }
 
     /// Sees what has been plugged into the computer and what is no longer there. The number is that of
@@ -526,6 +854,9 @@ impl Bus {
             speed: None,
             uses: Vec::new(),
             is_disabled: false,
+            configuration: Vec::new(),
+            functions: Vec::new(),
+            notes: Vec::new(),
         };
         /// The first time, some do not answer.
         const TRIES: u32 = 3;
@@ -576,7 +907,6 @@ impl Bus {
 
     /// With `can_restart`, a device may ask to be met again.
     fn meet(&mut self, plugged: &mut Plugged, can_restart: bool) -> Result {
-        const SET_CONFIGURATION: [u8; 2] = [0x00, 9];
         // What it takes for it to be well plugged in.
         plugged.stage = "reinicio";
         scheduler::sleep_ms(100);
@@ -642,6 +972,8 @@ impl Bus {
                 }
             }
         }
+        plugged.functions = functions_left(&about, &configuration, &interfaces, &kinds);
+        plugged.configuration = configuration;
         if kinds.iter().all(Option::is_none) {
             return Ok(());
         }
@@ -651,9 +983,7 @@ impl Bus {
             .filter(|(_, kind)| kind.is_some());
         let endpoints: Vec<Endpoint> = used.flat_map(|(one, kind)| one.used_for(*kind)).collect();
         plugged.stage = "configuración";
-        let [a, b] = SET_CONFIGURATION;
-        self.controller
-            .control(slot, [a, b, number, 0, 0, 0, 0, 0], &mut [])?;
+        self.controller.set_configuration(slot, number)?;
         let mut hub = None;
         if kinds.contains(&Some(Kind::Hub)) {
             let controller = &mut self.controller;
@@ -735,6 +1065,8 @@ impl Bus {
                 }
                 // It is listened to when someone opens it.
                 Use::Offered(_) => continue,
+                // They come later.
+                Use::Foreign(_) => continue,
             };
             self.simplify(slot, interface)?;
             pipe.listen(&self.controller);
@@ -913,6 +1245,7 @@ impl Bus {
         let Self {
             controller,
             plugged,
+            wishes,
             ..
         } = self;
         let plugged = &mut plugged[at];
@@ -966,6 +1299,15 @@ impl Bus {
                     }
                     continue;
                 }
+                Use::Foreign(one) => {
+                    let mut own = Vec::new();
+                    match one.serve(controller, &mut own) {
+                        Ok(is_moving) => is_busy |= is_moving,
+                        Err(_) => is_broken = true,
+                    }
+                    wishes.extend(own.into_iter().map(|one| (plugged.place, one)));
+                    continue;
+                }
             };
             is_broken |= result.is_err();
             is_busy = true;
@@ -987,6 +1329,29 @@ impl Bus {
         }
         is_busy
     }
+}
+
+/// The functions of a device with several that nobody uses. Of the others, its driver is that of the
+/// whole device.
+fn functions_left(
+    about: &Identity,
+    configuration: &[u8],
+    interfaces: &[Interface],
+    kinds: &[Option<Kind>],
+) -> Vec<Function> {
+    // Those that say that they are for each of their interfaces, or for associations.
+    let [_, _, _, _, a, b, c, ..] = about.0;
+    let is_composite = interfaces.len() > 1 && matches!([a, b, c], [0, ..] | [0xEF, 2, 1]);
+    if !is_composite {
+        return Vec::new();
+    }
+    let is_used = |one: &Function| {
+        let mut all = interfaces.iter().zip(kinds);
+        all.any(|(interface, kind)| one.has(interface.number) && kind.is_some())
+    };
+    let mut all = configuration::functions(configuration);
+    all.retain(|one| !is_used(one));
+    all
 }
 
 /// What a device would be used for.

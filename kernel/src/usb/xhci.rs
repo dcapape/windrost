@@ -67,6 +67,7 @@ const SET_ADDRESS: u32 = 11;
 const CONFIGURE_ENDPOINTS: u32 = 12;
 const EVALUATE: u32 = 13;
 const RESET_ENDPOINT: u32 = 14;
+const STOP_ENDPOINT: u32 = 15;
 const MOVE_ENDPOINT: u32 = 16;
 const TRANSFER_EVENT: u32 = 32;
 const COMMAND_EVENT: u32 = 33;
@@ -81,6 +82,11 @@ const INWARDS: u32 = 1 << 16;
 const SUCCESS: u8 = 1;
 const STALLED: u8 = 6;
 const SHORT: u8 = 13;
+/// What it was told is not for how the endpoint is now.
+const WRONG_STATE: u8 = 19;
+/// It was stopped halfway; the second one, without saying how much was left.
+const STOPPED: u8 = 26;
+const STOPPED_SHORT: u8 = 28;
 
 /// The control endpoint, which every device has.
 const CONTROL: u8 = 1;
@@ -167,6 +173,10 @@ struct Slot {
     input: Page,
     control: Ring,
     data: Page,
+    /// The endpoints that the controller has ready, by their index.
+    ready: u32,
+    /// The device has been told which configuration it has.
+    is_configured: bool,
 }
 
 /// One of the endpoints of a device, as it says it.
@@ -183,6 +193,34 @@ pub struct Endpoint {
 impl Endpoint {
     fn index(&self) -> u8 {
         self.number * 2 + self.is_in as u8
+    }
+
+    /// Its number, with the direction in the highest bit.
+    pub fn address(&self) -> u8 {
+        self.number | (self.is_in as u8) << 7
+    }
+
+    /// Tells the controller what it is like, and where its messages start.
+    fn describe(&self, input: &Page, size: usize, speed: Speed, start: u64) {
+        const TRIES: u32 = 3;
+        const BULK: u32 = 2;
+        const INTERRUPT: u32 = 3;
+        const OF_INPUT: u32 = 4;
+        let kind = if self.is_bulk { BULK } else { INTERRUPT };
+        let kind = if self.is_in { kind | OF_INPUT } else { kind };
+        let interval = match speed {
+            _ if self.is_bulk => 0,
+            Speed::High | Speed::Super => u32::from(self.interval.clamp(1, 16)) - 1,
+            // In milliseconds: the power of two of eighths of a millisecond that does not exceed it.
+            _ => u32::from(self.interval.max(1)).ilog2() + 3,
+        };
+        let packet = u32::from(self.packet & 0x7FF);
+        let at = size * (usize::from(self.index()) + 1);
+        input.write(at, interval << 16);
+        input.write(at + 4, TRIES << 1 | kind << 3 | packet << 16);
+        input.write(at + 8, start);
+        let load = if self.is_bulk { 0 } else { packet << 16 };
+        input.write(at + 16, load | packet);
     }
 }
 
@@ -484,6 +522,8 @@ impl Controller {
             input: Page::new(true)?,
             control: Ring::new(true)?,
             data: Page::new(true)?,
+            ready: 0,
+            is_configured: false,
         };
         self.table.write(number as usize * 8, slot._device.phys());
         let size = self.context_size;
@@ -605,7 +645,11 @@ impl Controller {
 
     fn restart(&mut self, number: u8, endpoint: u8, next: u64) -> Result {
         let which = u32::from(number) << 24 | u32::from(endpoint) << 16;
-        self.command(0, RESET_ENDPOINT, which)?;
+        // One that was only stopped does not need it.
+        match self.command(0, RESET_ENDPOINT, which) {
+            Ok(_) | Err(Failure::Transfer(WRONG_STATE)) => {}
+            Err(error) => return Err(error),
+        }
         self.command(next, MOVE_ENDPOINT, which).map(drop)
     }
 
@@ -618,50 +662,38 @@ impl Controller {
         endpoints: &[Endpoint],
         hub: Option<&Hub>,
     ) -> Result<Vec<Pipe>> {
-        const TRIES: u32 = 3;
-        const BULK: u32 = 2;
-        const INTERRUPT: u32 = 3;
-        const OF_INPUT: u32 = 4;
+        self.reconfigure(number, speed, &[], endpoints, hub)
+    }
+
+    /// The same, letting go first of some of those that were ready, by their address. What they had
+    /// halfway is lost.
+    pub fn reconfigure(
+        &mut self,
+        number: u8,
+        speed: Speed,
+        dropped: &[u8],
+        endpoints: &[Endpoint],
+        hub: Option<&Hub>,
+    ) -> Result<Vec<Pipe>> {
+        let mut gone = 0u32;
+        for address in dropped {
+            gone |= 1 << ((address & 0xF) * 2 + (address >> 7));
+        }
         let size = self.context_size;
         let slot = self.slots.get(&number).ok_or(Failure::Nonsense)?;
+        let gone = gone & slot.ready;
         let mut pipes = Vec::new();
-        let mut added = 1u32;
-        let mut last = 0;
+        let mut added = 0u32;
         for &endpoint in endpoints {
             let index = endpoint.index();
-            if !(2..32).contains(&index) || added >> index & 1 != 0 {
+            if !(2..32).contains(&index) || (added | slot.ready & !gone) >> index & 1 != 0 {
                 return Err(Failure::Nonsense);
             }
             added |= 1 << index;
-            last = last.max(index);
             let pipe = Pipe::new(number, endpoint)?;
-            let kind = if endpoint.is_bulk { BULK } else { INTERRUPT };
-            let kind = if endpoint.is_in {
-                kind | OF_INPUT
-            } else {
-                kind
-            };
-            let interval = match speed {
-                _ if endpoint.is_bulk => 0,
-                Speed::High | Speed::Super => u32::from(endpoint.interval.clamp(1, 16)) - 1,
-                // In milliseconds: the power of two of eighths of a millisecond that does not exceed it.
-                _ => u32::from(endpoint.interval.max(1)).ilog2() + 3,
-            };
-            let packet = u32::from(endpoint.packet & 0x7FF);
-            let at = size * (usize::from(index) + 1);
-            slot.input.write(at, interval << 16);
-            slot.input
-                .write(at + 4, TRIES << 1 | kind << 3 | packet << 16);
-            slot.input.write(at + 8, pipe.ring.start());
-            let load = if endpoint.is_bulk { 0 } else { packet << 16 };
-            slot.input.write(at + 16, load | packet);
+            endpoint.describe(&slot.input, size, speed, pipe.ring.start());
             pipes.push(pipe);
         }
-        slot.input.write(0, 0u32);
-        slot.input.write(4, added);
-        // How many there are, up to the last one.
-        let first = slot.input.read::<u32>(size) & !(0x1F << 27);
-        slot.input.write(size, first | u32::from(last) << 27);
         if let Some(hub) = hub {
             const IS_HUB: u32 = 1 << 26;
             let more = |at: usize, value: u32| {
@@ -672,10 +704,76 @@ impl Controller {
             more(4, u32::from(hub.count) << 24);
             more(8, u32::from(hub.think) << 16);
         }
-        let address = slot.input.phys();
-        self.command(address, CONFIGURE_ENDPOINTS, u32::from(number) << 24)?;
+        self.change(number, gone, added)?;
         Ok(pipes)
     }
+
+    /// Lets go of some endpoints, and gets ready those that have just been described.
+    fn change(&mut self, number: u8, gone: u32, added: u32) -> Result {
+        let size = self.context_size;
+        let slot = self.slots.get_mut(&number).ok_or(Failure::Nonsense)?;
+        let ready = slot.ready & !gone | added;
+        slot.input.write(0, gone);
+        slot.input.write(4, added | 1);
+        // How many there are, up to the last one. That of control is always there.
+        let last = (ready | 1 << CONTROL).ilog2();
+        let first = slot.input.read::<u32>(size) & !(0x1F << 27);
+        slot.input.write(size, first | last << 27);
+        let address = slot.input.phys();
+        self.command(address, CONFIGURE_ENDPOINTS, u32::from(number) << 24)?;
+        if let Some(slot) = self.slots.get_mut(&number) {
+            slot.ready = ready;
+        }
+        let is_gone = |one: &Ended| one.slot == number && gone >> one.endpoint & 1 != 0;
+        self.ended.retain(|one| !is_gone(one));
+        Ok(())
+    }
+
+    /// Tells a device which configuration it has. Zero is none.
+    pub fn set_configuration(&mut self, number: u8, configuration: u8) -> Result {
+        self.control(number, [0, 9, configuration, 0, 0, 0, 0, 0], &mut [])?;
+        if let Some(slot) = self.slots.get_mut(&number) {
+            slot.is_configured = configuration != 0;
+        }
+        Ok(())
+    }
+
+    pub fn is_configured(&self, number: u8) -> bool {
+        self.slots.get(&number).is_some_and(|one| one.is_configured)
+    }
+
+    /// The device has not answered through the control endpoint: it is no longer waited for.
+    pub fn give_up(&mut self, number: u8) -> Result {
+        self.halt(number, CONTROL)?;
+        while self.take(number, CONTROL).is_some() {}
+        self.revive(number, CONTROL)
+    }
+
+    /// The controller leaves an endpoint where it is. Returns whether it was working.
+    fn halt(&mut self, number: u8, endpoint: u8) -> Result<bool> {
+        let which = u32::from(number) << 24 | u32::from(endpoint) << 16;
+        let is_done = match self.command(0, STOP_ENDPOINT, which) {
+            Ok(_) => true,
+            Err(Failure::Transfer(WRONG_STATE)) => false,
+            Err(error) => return Err(error),
+        };
+        self.poll();
+        Ok(is_done)
+    }
+
+    /// Which of the moments of the bus this is, as USB counts them: one in each millisecond.
+    pub fn frame(&self) -> u32 {
+        const MOMENTS_IN_EACH: u32 = 8;
+        let base = self.events_at.0 - EVENTS;
+        Registers(base).read(0) / MOMENTS_IN_EACH
+    }
+}
+
+/// How a transfer has ended, for those who look at it themselves.
+pub enum Ending {
+    /// What has not been moved.
+    Done(usize),
+    Failed(u8),
 }
 
 /// Pages with the buffers of a bulk endpoint, one each. Those of the others share a single one.
@@ -760,7 +858,7 @@ impl Pipe {
 
     /// Its number, with the direction in the highest bit.
     pub fn address(&self) -> u8 {
-        self.endpoint.number | (self.endpoint.is_in as u8) << 7
+        self.endpoint.address()
     }
 
     pub fn packet(&self) -> usize {
@@ -837,6 +935,48 @@ impl Pipe {
     /// Whether the device has refused it, and that is why it does not end.
     pub fn take_refusal(&mut self) -> bool {
         core::mem::take(&mut self.has_refused)
+    }
+
+    /// How what was last asked for has ended, for those who want to know it. After an error, nothing
+    /// else moves until `renew`.
+    pub fn ending(&mut self, controller: &mut Controller) -> Option<Ending> {
+        let ended = controller.take(self.slot, self.endpoint.index())?;
+        self.queued = self.queued.saturating_sub(1);
+        Some(match ended.code {
+            SUCCESS | SHORT => Ending::Done(ended.rest),
+            code => Ending::Failed(code),
+        })
+    }
+
+    /// Nobody wants what was last asked for any more. Returns how much was not moved, if it is known.
+    pub fn cancel(&mut self, controller: &mut Controller) -> Result<Option<usize>> {
+        let index = self.endpoint.index();
+        controller.halt(self.slot, index)?;
+        let mut rest = None;
+        while let Some(ended) = controller.take(self.slot, index) {
+            if [SUCCESS, SHORT, STOPPED, STOPPED_SHORT].contains(&ended.code) {
+                rest = Some(ended.rest);
+            }
+        }
+        self.queued = 0;
+        controller.restart(self.slot, index, self.ring.next())?;
+        Ok(rest)
+    }
+
+    /// The controller starts again with this endpoint as if it were new. The device has to do the same
+    /// (`clear_halt`): both count the packets.
+    pub fn renew(&mut self, controller: &mut Controller, speed: Speed) -> Result {
+        let index = self.endpoint.index();
+        controller.halt(self.slot, index)?;
+        while controller.take(self.slot, index).is_some() {}
+        self.queued = 0;
+        controller.restart(self.slot, index, self.ring.next())?;
+        // One that had not failed still remembers where it was.
+        let size = controller.context_size;
+        let slot = controller.slots.get(&self.slot).ok_or(Failure::Nonsense)?;
+        let start = self.ring.next();
+        self.endpoint.describe(&slot.input, size, speed, start);
+        controller.change(self.slot, 1 << index, 1 << index)
     }
 
     /// Tells the device that it can go on after having refused something.

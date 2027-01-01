@@ -782,7 +782,7 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   - Those of HID that windrost does not use itself (game controllers, displays, security keys), with `hid.dll`
     (`HidD_*` and `HidP_*`). Keyboards and mice are not among them.
   - Those that say that they are for WinUSB, with the descriptors of Microsoft (1.0 or 2.0), with `winusb.dll`.
-    The others need an `INF` file, and are not found.
+    The others need an `.inf` that gives them WinUSB, like those of many boards and phones: see below.
 - Of those, only the first alternate setting of each interface works, and there are no isochronous transfers. Some
   policies of WinUSB fail with `ERROR_NOT_SUPPORTED`, and `HidP_GetExtendedAttributes` and the conversion to
   keyboard codes are not there. Programs without rights (low integrity) do not open them.
@@ -797,14 +797,17 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   - A device that a program has open, or a stick with a file open, is not disabled: it fails with `CR_REMOVE_VETOED`.
     Windows would leave it for when the computer is restarted.
   - Programs that are playing when the sound card is disabled go on, in silence.
-- The PCI devices that windrost does not drive can have a driver of Windows, installed from its `.inf` with `newdev`,
+- The PCI and USB devices that windrost does not drive can have a driver of Windows, installed from its `.inf` with `newdev`,
   `setupapi`, `pnputil` or the Device Manager:
   - The store is where Windows has it (`DriverStore\FileRepository`, and `oem0.inf` in `C:\Windows\INF`). The best driver
     is chosen by its IDs and then by its date and version, and a device without one gets it when the computer
     starts or when it is asked to look for changes.
   - Of an `.inf`, the sections that are followed are `Models`, `CopyFiles`, `AddReg`, `DelReg`, `ClassInstall32`, `.HW` and
-    `.Services`. `Include` and `Needs`, which take pieces of the files of Windows, co-installers, filters, `.Interfaces`
-    and extension drivers are ignored.
+    `.Services`. `Include` and `Needs`, which take pieces of the files of Windows, only work for WinUSB. Co-installers,
+    filters, `.Interfaces` and extension drivers are ignored.
+  - Of a USB device that has several functions, each one that windrost does not use can have its own driver, with its
+    `MI_`. An `.inf` that only asks for WinUSB has no driver: programs use the device with `winusb.dll`, by the first
+    GUID of `DeviceInterfaceGUIDs`.
   - Before adding one to the store, its signature is checked: the catalog (`.cat`) that the `.inf` names has to have
     the hash (SHA-256) of each of its files, and be signed by someone who is trusted for programs. If it is not, a
     box says so and asks whether to install it anyway, as Windows 7 did, also with `pnputil`. Programs that ask for
@@ -857,15 +860,19 @@ with the real ones, on Linux and with Wine, and tested in windrost.
 - The kernel loads 64-bit `.sys` files: a service of kind `kernel` or `filesys`, with `sc create name type= kernel`,
   `CreateService` or `NtLoadDriver`. Those with `boot`, `system` or `auto` start are loaded when windrost starts,
   before the other services.
-- They have some 480 functions of `ntoskrnl.exe`, those that Microsoft documents for a driver that is only software:
+- They have some 490 functions of `ntoskrnl.exe`, those that Microsoft documents for a driver that is only software:
   devices and requests, also in layers, cancellation, events and the other waits, timers, DPC, threads, memory, files, the
   registry, texts and exceptions. The programs use them with `CreateFile`, `ReadFile`, `WriteFile` and
   `DeviceIoControl`, also asynchronously.
 - Those of a PCI device work if they are made with WDM, with KMDF or, if it is a network card, with NDIS: Plug and
   Play, power, interrupts, registers and DMA. They are installed with their `.inf` (see **Devices**, above). windrost
   keeps its own driver for what it already knows how to use.
-- KMDF is our own: `wdfldr.sys`, from the headers that Microsoft publishes, up to version 1.33 and with 274 of its 458
-  functions. Missing are the devices that a driver creates below its own (child lists), USB, WMI, the class extensions
+- Those of a USB device work too, with WDM or KMDF: they send requests (URB) to the bus, and `usbd.sys` is our own.
+  There are no isochronous transfers, which are those of cameras and sound, streams of USB 3, nor suspending a device
+  (`STATUS_NOT_SUPPORTED`). A driver that only has a function of a device cannot reset it.
+  `libusb0.sys` 1.2.6 and `libusbK.sys` 3.0.7 work without changes, tested only with devices made up in QEMU.
+- KMDF is our own: `wdfldr.sys`, from the headers that Microsoft publishes, up to version 1.33 and with 324 of its 458
+  functions. Missing are the devices that a driver creates below its own (child lists), WMI, the class extensions
   (such as those of SPI, GPIO and network cards, `NetAdapterCx`) and interrupts handled in a thread. A driver that
   calls one that is missing gets `STATUS_NOT_SUPPORTED`, and the kernel says which on the console.
 - `ndis.sys` is also our own, from the documentation of Microsoft: that of Windows 10 22H2 (6.83), for the drivers of
@@ -878,7 +885,8 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   (SR-IOV) and waking the computer. The card does no work for the network, neither sums nor large frames: it is told
   not to. What a driver says about its errors comes out on the console.
 - **Many of those that manufacturers give do not work yet**, because they need other parts of Windows: there is no
-  wifi, sound (`portcls`), disks (`storport`), HID (`hidclass`), USB, minifilters (`fltmgr`) or display drivers.
+  wifi, sound (`portcls`), disks (`storport`), HID (`hidclass`), serial ports (`usbser`, `serenum`),
+  minifilters (`fltmgr`) or display drivers.
 - Interrupts go by line or, if the `.inf` asks for it (`MSISupported`), by message: MSI, and MSI-X with its table,
   also in WDM, KMDF and NDIS. `MessageNumberLimit`, `DevicePolicy` and `AssignmentSetOverride` are heeded. A device
   has up to 64 messages, and all the devices together, 128; if there are not as many left as one can write, it gets a

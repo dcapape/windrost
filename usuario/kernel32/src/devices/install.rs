@@ -1,6 +1,6 @@
 //! Installing a driver for a device, and starting and stopping it. Drivers are only installed for those
-//! of PCI for which windrost has none: the others are of the kernel, which disables and enables them
-//! itself, and remembers it.
+//! of PCI and USB for which windrost has none: the others are of the kernel, which disables and enables
+//! them itself, and remembers it.
 //!
 //! What is installed is in the registry, as in Windows: `Enum`, with a key for each device; `Class`,
 //! with one for each installed driver; and `Services`.
@@ -19,7 +19,7 @@ use crate::{GetLastError, check, error};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use comun::driver::control;
+use comun::driver::{Place, WINUSB, control};
 use comun::nt::UnicodeString;
 use core::ptr::{null, null_mut};
 use inf::{Action, Change, Inf, Root, Service, When};
@@ -48,6 +48,25 @@ fn is_running(node: &Node) -> bool {
 
 // --- Starting and stopping ---
 
+/// The one that is part of the kernel.
+fn is_winusb(service: &str) -> bool {
+    service.eq_ignore_ascii_case(WINUSB)
+}
+
+/// What programs look for a device of WinUSB by, which its `.inf` says.
+fn interface_id(node: &Node) -> String {
+    /// `GUID_DEVINTERFACE_USB_DEVICE`.
+    const ANY: &str = "{a5dcbf10-6530-11d2-901f-00c04fb951ed}";
+    let key = Key::open(MACHINE, &format!(r"{ENUM}\{}\Device Parameters", node.id));
+    let Ok(key) = key else {
+        return ANY.into();
+    };
+    let several = key.texts("DeviceInterfaceGUIDs").into_iter();
+    let mut all = several.chain([key.text("DeviceInterfaceGUID")]);
+    let found = all.find_map(|one| Guid::read(one.trim()));
+    found.map_or_else(|| ANY.into(), |id| id_text(&id))
+}
+
 /// The driver takes charge of its device.
 pub fn start(node: &Node) -> Result {
     let place = node.place.ok_or(NOT_DISABLEABLE)?;
@@ -59,7 +78,10 @@ pub fn start(node: &Node) -> Result {
     let texts = [
         format!(r"{start}{SERVICES}\{}", node.service),
         node.id.clone(),
-        format!(r"{start}{CLASS}\{}", installed.key),
+        match is_winusb(&node.service) {
+            true => interface_id(node),
+            false => format!(r"{start}{CLASS}\{}", installed.key),
+        },
     ];
     let texts = texts.map(|text| to_units(&text));
     let strings = texts.each_ref().map(|text| {
@@ -72,7 +94,8 @@ pub fn start(node: &Node) -> Result {
     });
     let [service, id, own] = strings.each_ref().map(|one| &raw const *one as u64);
     // SAFETY: the texts last until it returns.
-    let status = unsafe { NtDriverControl(control::START_DEVICE, service, id, own, place.into()) };
+    let status =
+        unsafe { NtDriverControl(control::START_DEVICE, service, id, own, place.to_bits()) };
     let result = saved::worked(check(status));
     key.delete(ATTEMPT);
     result
@@ -81,7 +104,7 @@ pub fn start(node: &Node) -> Result {
 fn stop(node: &Node) -> Result {
     let place = node.place.ok_or(NOT_DISABLEABLE)?;
     // SAFETY: it only takes a number.
-    let status = unsafe { NtDriverControl(control::STOP_DEVICE, place.into(), 0, 0, 0) };
+    let status = unsafe { NtDriverControl(control::STOP_DEVICE, place.to_bits(), 0, 0, 0) };
     saved::worked(check(status))
 }
 
@@ -149,11 +172,15 @@ pub fn restart(node: &Node) -> Result {
     start(node)
 }
 
-/// When the computer starts, or when it is asked to look again: those that are installed start, and
-/// those that have no driver get the best one of the store.
+/// When the computer starts, when something is plugged in or when it is asked to look again: those that
+/// are installed start, and those that have no driver get the best one of the store.
 pub fn start_all(is_boot: bool) {
     nodes::refresh();
-    for (_, node) in nodes::all() {
+    for (number, _) in nodes::all() {
+        // The one before may have taken charge of the whole device that it was part of.
+        let Some(node) = nodes::get(number) else {
+            continue;
+        };
         if node.place.is_none() || node.problem == 0 || node.problem == nodes::problem::DISABLED {
             continue;
         }
@@ -161,7 +188,11 @@ pub fn start_all(is_boot: bool) {
         _ = match &node.installed {
             // The last time, the computer did not survive it.
             Some(_) if own_key(&node).is_ok_and(|key| key.number(ATTEMPT) != 0) => Ok(()),
-            Some(_) if is_boot => start(&node),
+            Some(_) if is_boot || node.is_new => {
+                let result = start(&node);
+                nodes::refresh();
+                result
+            }
             Some(_) => Ok(()),
             None => match drivers::best(&node) {
                 Some(choice) => install(&node, &choice),
@@ -414,6 +445,9 @@ pub fn install(node: &Node, choice: &Choice) -> Result {
     let services = inf.services(&services);
     let service = services.iter().find(|service| service.is_own);
     let service = service.ok_or(NO_ASSOCIATED_SERVICE)?;
+    if is_winusb(&service.name) && !matches!(node.place, Some(Place::Usb(..))) {
+        return Err(error::NOT_SUPPORTED);
+    }
     let class = Guid::read(inf.class_id()).ok_or(error::INVALID_DATA)?;
     let class = id_text(&class);
     let previous = previous(node, choice);
@@ -464,7 +498,7 @@ pub fn install(node: &Node, choice: &Choice) -> Result {
     apply(inf, &section, &path)?;
     let of_device = format!(r"{ENUM}\{}\Device Parameters", node.id);
     apply(inf, &format!("{section}.HW"), &of_device)?;
-    for service in &services {
+    for service in services.iter().filter(|one| !is_winusb(&one.name)) {
         add_service(inf, service)?;
     }
     let key = own_key(node)?;

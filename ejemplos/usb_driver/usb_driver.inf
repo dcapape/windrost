@@ -1,0 +1,62 @@
+; The driver of the USB devices of `.github/usb_devices.py` that windrost does not know how to use: a
+; whole one, and a function of another.
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = WindrostTests
+ClassGuid   = {D5C36A3E-0B0E-4B6E-9C5A-1F2E6E0B7A41}
+Provider    = %Maker%
+DriverVer   = 01/01/2027,1.0.0.1
+CatalogFile = usb_driver.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[SourceDisksNames]
+1 = %Maker%
+
+[SourceDisksFiles]
+usb_driver.dll = 1
+
+[ClassInstall32]
+AddReg = Class.Keys
+
+[Class.Keys]
+HKR,,, 0, %ClassName%
+
+[Manufacturer]
+%Maker% = Models, NTamd64
+
+[Models.NTamd64]
+%Whole%    = Usb, USB\VID_1209&PID_0004
+%Function% = Usb, USB\VID_1209&PID_0005&MI_01
+
+[Usb.NTamd64]
+CopyFiles = Usb.Files
+
+[Usb.Files]
+usb_driver.sys, usb_driver.dll
+
+[Usb.NTamd64.HW]
+AddReg = Usb.Hardware
+
+[Usb.Hardware]
+HKR,, Setting, 0x00010001, 4321
+
+[Usb.NTamd64.Services]
+AddService = windrost_usb, 0x00000002, Usb.Service
+
+[Usb.Service]
+DisplayName   = %Service%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %12%\usb_driver.sys
+
+[Strings]
+Maker     = "windrost"
+ClassName = "Test devices"
+Whole     = "Test USB device"
+Function  = "Test USB function"
+Service   = "Test USB driver"

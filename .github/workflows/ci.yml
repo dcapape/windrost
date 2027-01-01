@@ -127,6 +127,9 @@ jobs:
           - name: ndis
             artifact: tests
             arguments: 'windrost-test-ndis.iso "miniport: 0 wrong" output --disk 4096 --miniport --timeout 300'
+          - name: usb
+            artifact: tests
+            arguments: 'windrost-test-usb.iso "usb: 0 wrong" output --disk 4096 --usb --timeout 600'
     steps:
       - uses: actions/checkout@v7
         with:

@@ -5,6 +5,7 @@
 #![no_std]
 
 mod card;
+#[allow(dead_code, reason = "`usb_framework_driver` uses the rest")]
 mod wdf;
 
 use core::ffi::c_void;

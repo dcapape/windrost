@@ -397,6 +397,7 @@ functions {
     KeSetPriorityThread = t::set_priority;
     KeQueryPriorityThread = t::query_priority;
     ObReferenceObjectByHandle = o::reference_by_handle;
+    ObQueryNameString = io::query_name;
     ObReferenceObjectByPointer = o::reference_by_pointer;
     ObfReferenceObject = o::reference;
     ObfDereferenceObject = o::dereference;
@@ -477,6 +478,7 @@ functions {
     IoGetDeviceProperty = pnp::property;
     IoOpenDeviceRegistryKey = pnp::open_key;
     IoRegisterDeviceInterface = pnp::register_interface;
+    IoOpenDeviceInterfaceRegistryKey = pnp::open_interface_key;
     IoSetDeviceInterfaceState = pnp::set_interface;
     IoInvalidateDeviceRelations = p::nothing;
     IoInvalidateDeviceState = p::nothing;
@@ -591,6 +593,8 @@ functions {
     strcmp = s::strcmp;
     strncmp = s::strncmp;
     _stricmp = s::stricmp;
+    _strlwr = s::strlwr;
+    _strupr = s::strupr;
     _strnicmp = s::strnicmp;
     strcpy = s::strcpy;
     strncpy = s::strncpy;

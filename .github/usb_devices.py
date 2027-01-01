@@ -9,6 +9,11 @@ Each one is behind a socket that QEMU opens with `usb-redir`, and speaks the usb
   endpoint 2 comes back from 1.
 - One with two interfaces: one like the previous one, which says it with the second version, and a HID one
   with two collections.
+
+For `--usb`, two that nobody knows how to use, which need a driver of Windows:
+
+- One that is as the one for WinUSB, but that does not say it.
+- One with a HID interface, which windrost uses, and another one like the previous one.
 """
 
 import collections
@@ -91,7 +96,15 @@ class Device:
         return data
 
     def run(self):
-        self.connection, _ = self.server.accept()
+        # Each time that it is plugged in, QEMU opens another one.
+        while True:
+            self.connection, _ = self.server.accept()
+            self.is_wide = False
+            for one in (self.reads, self.data, self.held, self.heard):
+                one.clear()
+            self.serve()
+
+    def serve(self):
         # Its version, how big the packets of the endpoints are, and numbers and sizes with all their bits.
         abilities = 1 << 1 | 1 << 4 | 1 << 5 | 1 << 6
         try:
@@ -347,12 +360,38 @@ class Both(Device):
         self.report(0x83, b"\x01\x01")
 
 
-def arguments(folder):
+class Plain(Device):
+    product = 4
+    speed = 2
+    name = "Dispositivo sin controlador"
+    serial = "SIN 1"
+    interfaces = [(0, (0xFF, 0, 0), LOOP, None)]
+
+
+class Mixed(Device):
+    product = 5
+    speed = 2
+    name = "Mezcla de pruebas"
+    serial = "MEZCLA"
+    interfaces = [(0, (3, 0, 0), [(0x83, INTERRUPT, 64, 4), (0x03, INTERRUPT, 64, 4)], KEYS_REPORTS),
+                  (1, (0xFF, 0, 0), LOOP, None)]
+
+
+def arguments(folder, is_foreign):
     """Starts them, and says what QEMU needs to have them."""
     command = ["-device", "qemu-xhci,id=usb"]
-    for port, (name, make) in enumerate([("pad", Pad), ("loop", Loop), ("both", Both)], 1):
+    known = [("pad", Pad), ("loop", Loop), ("both", Both)]
+    foreign = [("plain", Plain), ("mixed", Mixed)]
+    for port, (name, make) in enumerate(foreign if is_foreign else known, 1):
         path = folder / f"usb-{name}"
         make(path)
         command += ["-chardev", f"socket,id=line-{name},path={path}",
                     "-device", f"usb-redir,id={name},chardev=line-{name},bus=usb.0,port={port}"]
     return command
+
+
+def plug(folder, name, port, turn):
+    """What QEMU has to be told to plug in again one that was unplugged. It also closed its line, and it
+    does not let another one have the same name."""
+    return (f"chardev-add socket,id=line-{name}-{turn},path={folder / f'usb-{name}'}\n"
+            f"device_add usb-redir,id={name},chardev=line-{name}-{turn},bus=usb.0,port={port}")

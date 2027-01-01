@@ -27,9 +27,13 @@ pub mod kind {
     /// - WinUSB: `name` has the GUID that it is found by.
     pub const HID: u32 = 10;
     pub const WINUSB: u32 = 11;
-    /// One of the names by which programs open a PCI device, that of `controller`, which its driver
-    /// has given it. `name` has its GUID, and `serial`, what goes after it.
+    /// One of the names by which programs open a device, which its driver of Windows has given it.
+    /// `name` has its GUID, and `serial`, what goes after it. Of a PCI one, `controller` is its place.
+    /// Of a USB one, `reserved` is not zero, and `controller`, `place` and `line` are its own.
     pub const INTERFACE: u32 = 12;
+    /// Some interfaces of a USB device with several, which do something together and windrost does not
+    /// use. `line` is the number of the first one, and `class`, that of all of them.
+    pub const FUNCTION: u32 = 13;
 }
 
 /// How it is.
@@ -51,12 +55,13 @@ pub mod function {
     pub const STORAGE: u32 = 1 << 3;
     pub const WIFI: u32 = 1 << 4;
     pub const HUB: u32 = 1 << 5;
-    /// Of a PCI device: its driver is one of Windows.
+    /// Its driver is one of Windows.
     pub const FOREIGN: u32 = 1 << 6;
     /// Of those of windrost, PCI or USB: it can be disabled (`driver::control::SWITCH_DEVICE`).
     pub const DISABLEABLE: u32 = 1 << 7;
     /// Of a USB device that is disabled, what programs would use on their own: an HID interface, one
-    /// with WinUSB, and whether it has more than one interface.
+    /// with WinUSB, and whether it has more than one interface. The last one, also of those that only
+    /// have `kind::FUNCTION`.
     pub const INPUT: u32 = 1 << 8;
     pub const WINUSB: u32 = 1 << 9;
     pub const COMPOSITE: u32 = 1 << 10;
@@ -196,7 +201,7 @@ impl fmt::Display for Id<'_> {
                 one.controller, one.place, one.line, one.behind
             );
         }
-        if one.kind == kind::WINUSB && one.reserved != 0 {
+        if one.kind == kind::FUNCTION || one.kind == kind::WINUSB && one.reserved != 0 {
             return InterfaceId(one).fmt(f);
         }
         write!(f, r"USB\VID_{vendor:04X}&PID_{product:04X}\")?;

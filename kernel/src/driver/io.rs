@@ -33,8 +33,8 @@ type Result<T = ()> = core::result::Result<T, Status>;
 // Names.
 
 enum Name {
-    /// The address of the device.
-    Device(u64),
+    /// The address of the device, and its name as it was given.
+    Device(u64, String),
     /// Another name.
     Link(String),
 }
@@ -95,6 +95,47 @@ fn remove_name(name: &str) -> Result {
     Ok(())
 }
 
+/// `ObQueryNameString`. Of the objects that drivers see, only devices have a name here: of the others
+/// it says that they have none.
+pub unsafe extern "win64" fn query_name(
+    object: u64,
+    target: *mut UnicodeString,
+    size: u32,
+    needed: *mut u32,
+) -> Status {
+    const HEAD: usize = size_of::<UnicodeString>();
+    let units: Vec<u16> = {
+        let names = NAMES.lock();
+        let found = names.values().find_map(|one| match one {
+            Name::Device(device, name) if *device == object => Some(name),
+            _ => None,
+        });
+        let units = found.map(|name| name.encode_utf16().chain([0]).collect());
+        units.unwrap_or_default()
+    };
+    let bytes = units.len() * 2;
+    unsafe {
+        if !needed.is_null() {
+            *needed = (HEAD + bytes) as u32;
+        }
+        if (size as usize) < HEAD + bytes || target.is_null() {
+            return Status::INFO_LENGTH_MISMATCH;
+        }
+        let buffer = target.add(1).cast::<u16>();
+        buffer.copy_from_nonoverlapping(units.as_ptr(), units.len());
+        target.write(UnicodeString {
+            length: bytes.saturating_sub(2) as u16,
+            maximum_length: bytes as u16,
+            buffer: if bytes == 0 {
+                core::ptr::null_mut()
+            } else {
+                buffer
+            },
+        });
+    }
+    Status::SUCCESS
+}
+
 /// The device of a path, and what is left of the path for it.
 fn find_device(path: &str) -> Option<(*mut DeviceObject, String)> {
     const MOST_LINKS: usize = 16;
@@ -119,7 +160,7 @@ fn find_device(path: &str) -> Option<(*mut DeviceObject, String)> {
         let ends = ends.chain([whole.len()]).filter(|&at| at > 0);
         let found = ends.rev_find(&whole, &names)?;
         match found {
-            (Name::Device(device), length) => {
+            (Name::Device(device, _), length) => {
                 return Some((*device as *mut DeviceObject, rest_of(length)));
             }
             (Name::Link(target), length) => path = target.clone() + &rest_of(length),
@@ -224,7 +265,7 @@ pub unsafe extern "win64" fn create_device(
             name => name,
         };
         if !name.is_empty()
-            && let Err(error) = add_name(&name, Name::Device(device as u64))
+            && let Err(error) = add_name(&name, Name::Device(device as u64, name.clone()))
         {
             memory::free(block);
             return error;
@@ -241,7 +282,7 @@ pub unsafe extern "win64" fn create_device(
 pub unsafe extern "win64" fn delete_device(device: *mut DeviceObject) {
     super::stop_device_timer(device);
     let mut names = NAMES.lock();
-    names.retain(|_, name| !matches!(name, Name::Device(one) if *one == device as u64));
+    names.retain(|_, name| !matches!(name, Name::Device(one, _) if *one == device as u64));
     NAME_COUNT.store(names.len(), SeqCst);
     drop(names);
     let is_free = unsafe {
@@ -1106,7 +1147,7 @@ pub unsafe fn forbid_cancel(irp: *mut Irp) -> bool {
 /// # Safety
 /// The device must exist.
 pub unsafe fn name_device(name: &str, device: *mut DeviceObject) -> Result {
-    add_name(name, Name::Device(device as u64))
+    add_name(name, Name::Device(device as u64, name.into()))
 }
 
 // What the programs ask for.

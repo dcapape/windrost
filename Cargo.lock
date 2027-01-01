@@ -3895,6 +3895,18 @@ name = "usb"
 version = "0.1.0"
 
 [[package]]
+name = "usb_driver"
+version = "0.1.0"
+
+[[package]]
+name = "usb_framework_driver"
+version = "0.1.0"
+
+[[package]]
+name = "usbd"
+version = "0.1.0"
+
+[[package]]
 name = "user32"
 version = "0.1.0"
 dependencies = [

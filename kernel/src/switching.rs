@@ -7,7 +7,7 @@
 use crate::inventory::{self, Group};
 use crate::sync::Mutex;
 use crate::usb::{self, Switch};
-use crate::{net, println, sound};
+use crate::{driver, net, println, sound};
 use comun::device::{Device, function, kind, state};
 use comun::nt::Status;
 
@@ -38,6 +38,9 @@ pub fn switch([kind, place, controller]: [u32; 3], is_on: bool) -> Result<(), St
 
 /// It is met again each time, and then it is seen whether it is disabled.
 fn switch_usb(device: &Device, is_on: bool) -> Result<(), Status> {
+    if !is_on {
+        driver::pnp::stop_plugged(device.controller, Some(device.place))?;
+    }
     inventory::set_disabled(device, !is_on);
     let result = usb::switch(Switch::Device(device.controller, device.place, is_on));
     if result.is_err() {
@@ -55,7 +58,10 @@ fn switch_pci(device: &Device, is_on: bool) -> Result<(), Status> {
         match group {
             Group::Network => net::leave_card(place),
             Group::Sound => sound::leave_card(place),
-            Group::Usb => usb::switch(Switch::Controller(place, false))?,
+            Group::Usb => {
+                driver::pnp::stop_plugged(place, None)?;
+                usb::switch(Switch::Controller(place, false))?;
+            }
         }
         inventory::disable(place);
     }

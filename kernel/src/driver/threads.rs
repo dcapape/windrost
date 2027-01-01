@@ -188,6 +188,9 @@ pub static WORK: Queue = Queue::new();
 /// What the kernel finishes for them. It is apart: work that waits for an operation cannot leave its
 /// end without a thread.
 pub static ENDS: Queue = Queue::new();
+/// Taking away from the drivers the devices that are no longer there. It is apart for the same reason:
+/// they wait for what they had halfway to end.
+pub static GONE: Queue = Queue::new();
 
 /// `ExQueueWorkItem`.
 pub unsafe extern "win64" fn queue_work(item: *mut WorkItem, _queue: u32) {

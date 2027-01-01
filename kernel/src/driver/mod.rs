@@ -3,12 +3,13 @@
 //!
 //! They run in the kernel, with nothing between them and the rest: only administrators load them,
 //! and a wrong one stops the system, as in Windows. Everything here follows Microsoft's public
-//! documentation of the driver kit. Those of devices are only for the ones of PCI.
+//! documentation of the driver kit. Those of devices are for the ones of PCI and USB.
 //!
 //! - `image` loads the file, and `exports` has the functions that it finds.
 //! - `layout` has the structures that both sides share.
 //! - `io` has the devices and the requests; `files`, `registry` and `objects`, what they open.
 //! - `pnp` gives them their devices; `interrupts` and `hardware`, what they need to talk to them.
+//! - `usb` understands what those of USB devices ask for.
 //! - `network` has the cards that they offer, which `ndis.sys` brings.
 //! - `direct` has those that the kernel itself offers in the same way.
 //! - `dispatcher` has what they wait for, the timers and the priorities; `threads`, their threads.
@@ -36,6 +37,7 @@ mod seh;
 mod strings;
 mod support;
 mod threads;
+pub mod usb;
 
 pub use registry::HELPER;
 pub use seh::fault;
@@ -191,6 +193,7 @@ fn prepare() -> Result {
     let above = scheduler::NORMAL + 4;
     scheduler::spawn("DPC", 31, dispatcher::attend).map_err(no_memory)?;
     scheduler::spawn("fin de E/S", above, || threads::ENDS.attend()).map_err(no_memory)?;
+    scheduler::spawn("retirada", above, || threads::GONE.attend()).map_err(no_memory)?;
     for _ in 0..WORKERS {
         scheduler::spawn("trabajo", above, || threads::WORK.attend()).map_err(no_memory)?;
     }
@@ -412,6 +415,7 @@ pub fn unload(key: &str) -> Result {
 
 /// A file of a device has been closed: if its driver was waiting for that, it ends.
 fn file_closed() {
+    pnp::file_closed();
     if ENDING.lock().is_empty() {
         return;
     }

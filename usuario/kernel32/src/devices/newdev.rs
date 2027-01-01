@@ -399,8 +399,8 @@ pub unsafe extern "system" fn SetupUninstallOEMInfA(
     unsafe { SetupUninstallOEMInfW(pointer(&to_wide(name)), flags, reserved) }
 }
 
-/// For `services.exe`, when the computer starts.
+/// For `services.exe`, when the computer starts, and when something has been plugged in.
 #[unsafe(no_mangle)]
-pub extern "system" fn MiosStartDevices() {
-    install::start_all(true);
+pub extern "system" fn MiosStartDevices(is_boot: Bool) {
+    install::start_all(is_boot != FALSE);
 }

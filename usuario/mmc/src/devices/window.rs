@@ -703,8 +703,8 @@ pub fn why(code: u32) -> String {
             "Another device uses the same driver, so it has not been removed."
         ),
         NOT_SUPPORTED if paint::is_windrost() => either!(
-            "windrost solo puede instalar controladores de dispositivos PCI.",
-            "windrost can only install drivers of PCI devices."
+            "windrost solo puede instalar controladores de dispositivos PCI y USB.",
+            "windrost can only install drivers of PCI and USB devices."
         ),
         0xE000_0100 => either!(
             "El archivo .inf no es el de un controlador.",

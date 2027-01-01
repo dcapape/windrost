@@ -645,11 +645,30 @@ pub unsafe extern "win64" fn create_link(
     device: Handle,
     link: *const UnicodeString,
 ) -> i32 {
+    /// `DevicePropertyPhysicalDeviceObjectName`.
+    const NAME: u32 = 11;
     let own = body::<Own>(device);
-    if own.name.is_empty() {
+    // Without a name, that of what is below, if it is of Plug and Play.
+    let below: Vec<u16> = match own.name.is_empty() && !own.bus.is_null() {
+        true => match properties::whole(own.bus, NAME) {
+            Ok(data) => data
+                .as_chunks()
+                .0
+                .iter()
+                .map(|unit| u16::from_le_bytes(*unit))
+                .collect(),
+            Err(error) => return error,
+        },
+        false => Vec::new(),
+    };
+    let name = match own.name.is_empty() {
+        true => &below[..],
+        false => &own.name[..],
+    };
+    if name.is_empty() {
         return INVALID_DEVICE_STATE;
     }
-    let status = IoCreateSymbolicLink(link, &UnicodeString::of(&own.name));
+    let status = IoCreateSymbolicLink(link, &UnicodeString::of(name));
     if is_good(status) {
         own.links.lock().push(UnicodeString::copy(link));
     }

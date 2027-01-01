@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::ptr::null_mut;
 
-unsafe fn whole(bus: *mut Lower, which: u32) -> Result<Vec<u8>> {
+pub unsafe fn whole(bus: *mut Lower, which: u32) -> Result<Vec<u8>> {
     let mut data = vec![0u8; 256];
     loop {
         let mut needed = 0;

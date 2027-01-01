@@ -61,7 +61,7 @@ impl Memory {
         }
     }
 
-    unsafe fn allocate(size: usize, tag: u32) -> Result<Self> {
+    pub unsafe fn allocate(size: usize, tag: u32) -> Result<Self> {
         let tag = if tag == 0 { crate::TAG } else { tag };
         let address = ExAllocatePoolWithTag(NON_PAGED, size.max(1), tag);
         if address.is_null() {
@@ -80,6 +80,16 @@ impl Memory {
 pub struct Offset {
     start: usize,
     length: usize,
+}
+
+impl Offset {
+    pub fn new(start: usize, length: usize) -> Self {
+        Self { start, length }
+    }
+
+    pub fn start(&self) -> usize {
+        self.start
+    }
 }
 
 pub unsafe fn part(memory: Handle, offset: *const Offset) -> Result<(*mut u8, usize)> {

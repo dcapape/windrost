@@ -5,6 +5,7 @@
 
 extern crate alloc;
 
+pub mod configuration;
 pub mod hid;
 pub mod hub;
 pub mod msos;

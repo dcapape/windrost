@@ -6,6 +6,7 @@ use crate::memory::Offset;
 use crate::nt::{self, *};
 use crate::object::{self, Body, Handle, Kind, Settings, body};
 use crate::request::{self, Request};
+use crate::usb::{self, Usb};
 use crate::{memory, pnp, properties, work};
 use alloc::vec::Vec;
 use core::cell::{Cell, UnsafeCell};
@@ -29,13 +30,16 @@ struct Target {
     opened: Cell<bool>,
     state: Cell<u32>,
     sent: Guarded<Vec<Handle>>,
+    usb: Usb,
 }
 
 impl Body for Target {
     const KIND: Kind = Kind::Target;
 
-    unsafe fn dispose(&self, _: Handle) {
+    unsafe fn dispose(&self, own: Handle) {
+        self.state.set(state::CLOSED);
         self.cancel_and_wait(true);
+        usb::wait_for_reader(own);
         self.close(state::CLOSED);
     }
 }
@@ -77,16 +81,54 @@ pub unsafe fn below(device: Handle, below: *mut nt::Device) -> Result<Handle> {
     if below.is_null() {
         return Err(INVALID_DEVICE_REQUEST);
     }
-    object::create_under(device, &Settings::NONE, new(below, state::STARTED))
+    object::create_under(
+        device,
+        &Settings::NONE,
+        new(below, state::STARTED, Usb::Nothing),
+    )
 }
 
-fn new(device: *mut nt::Device, state: u32) -> Target {
+/// A USB device, or one of its endpoints.
+pub unsafe fn create_usb(
+    parent: Handle,
+    settings: *const Settings,
+    below: *mut nt::Device,
+    usb: Usb,
+) -> Result<Handle> {
+    object::create_under(parent, settings, new(below, state::STARTED, usb))
+}
+
+pub unsafe fn usb<'a>(target: Handle) -> &'a Usb {
+    &body::<Target>(target).usb
+}
+
+pub unsafe fn is_started(target: Handle) -> bool {
+    body::<Target>(target).state.get() == state::STARTED
+}
+
+/// Cancels what it has sent, without waiting.
+pub unsafe fn cancel_all(target: Handle) {
+    let sent = {
+        let sent = body::<Target>(target).sent.lock();
+        for &one in sent.iter() {
+            object::refer(one);
+        }
+        sent.clone()
+    };
+    for request in sent {
+        cancel(request);
+        object::leave(request);
+    }
+}
+
+fn new(device: *mut nt::Device, state: u32, usb: Usb) -> Target {
     Target {
         device: Cell::new(device),
         file: Cell::new(null_mut()),
         opened: Cell::new(false),
         state: Cell::new(state),
         sent: Guarded::new(Vec::new()),
+        usb,
     }
 }
 
@@ -96,7 +138,11 @@ pub unsafe extern "win64" fn create(
     settings: *const Settings,
     result: *mut Handle,
 ) -> i32 {
-    match object::create_under(device, settings, new(null_mut(), state::CLOSED)) {
+    match object::create_under(
+        device,
+        settings,
+        new(null_mut(), state::CLOSED, Usb::Nothing),
+    ) {
         Ok(target) => {
             *result = target;
             SUCCESS
@@ -170,6 +216,7 @@ pub unsafe extern "win64" fn start(_: Handle, target: Handle) -> i32 {
         return INVALID_DEVICE_STATE;
     }
     own.state.set(state::STARTED);
+    usb::started(target);
     SUCCESS
 }
 
@@ -180,6 +227,7 @@ unsafe fn halt(target: Handle, state: u32, action: u32) {
     own.state.set(state);
     if action != LEAVES {
         own.cancel_and_wait(action == CANCELS);
+        usb::wait_for_reader(target);
     }
 }
 
@@ -285,6 +333,13 @@ pub struct Completion {
     values: [u64; 6],
 }
 
+impl Completion {
+    /// How it has ended, and what the bus says.
+    pub unsafe fn of_usb(&self) -> (IoStatus, u32) {
+        (self.status, *(self.values[0] as *const u32))
+    }
+}
+
 const EMPTY: Completion = Completion {
     size: size_of::<Completion>() as u32,
     kind: 0xFF,
@@ -321,6 +376,7 @@ pub struct Sending {
     dpc: UnsafeCell<Dpc>,
     has_timer: Cell<bool>,
     has_timed_out: Cell<bool>,
+    pub usb: usb::Sent,
 }
 
 impl Sending {
@@ -340,6 +396,7 @@ impl Sending {
             dpc: UnsafeCell::new(Dpc::NEW),
             has_timer: Cell::new(false),
             has_timed_out: Cell::new(false),
+            usb: usb::Sent::new(),
         }
     }
 
@@ -366,6 +423,22 @@ impl Sending {
             IoFreeMdl(mdl);
         }
         self.answer.set((null_mut(), 0));
+        self.usb.clear();
+    }
+
+    /// Something that is freed when it ends.
+    pub fn keep_block(&self, block: *mut u8) {
+        self.copy.set(block);
+    }
+
+    /// The driver will be told with that.
+    pub fn say_usb(&self, told: *const c_void) {
+        /// `WdfRequestTypeUsb`.
+        const USB: u32 = 0x40;
+        let mut completion = EMPTY;
+        completion.kind = USB;
+        completion.values[0] = told as u64;
+        self.completion.set(completion);
     }
 
     unsafe fn keep(&self, irp: *mut Irp) {
@@ -481,6 +554,21 @@ unsafe fn format_control(
     Ok(())
 }
 
+/// An order for the bus that is below, which only has an address.
+pub unsafe fn format_bus(request: Handle, code: u32, first: u64) {
+    let own = body::<Request>(request);
+    let irp = own.irp();
+    own.sending.keep(irp);
+    let next = (*irp).stack.sub(1);
+    next.write(core::mem::zeroed());
+    (*next).major = major::INTERNAL_CONTROL;
+    (*next).parameters = [first, 0, code.into(), 0];
+    let mut completion = EMPTY;
+    completion.kind = major::INTERNAL_CONTROL.into();
+    completion.values[0] = code.into();
+    own.sending.completion.set(completion);
+}
+
 /// `WDF_REQUEST_SEND_OPTIONS`.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -488,6 +576,19 @@ pub struct Options {
     size: u32,
     flags: u32,
     timeout: i64,
+}
+
+impl Options {
+    pub const NONE: Self = Self {
+        size: size_of::<Self>() as u32,
+        flags: 0,
+        timeout: 0,
+    };
+    /// Even if the target is stopped.
+    pub const ANYWAY: Self = Self {
+        flags: option::IGNORES_STATE,
+        ..Self::NONE
+    };
 }
 
 mod option {
@@ -544,6 +645,7 @@ unsafe fn ended(request: Handle) {
     if sending.has_timed_out.get() && status.status == CANCELLED {
         status.status = IO_TIMEOUT;
     }
+    sending.usb.end(&mut status);
     let (address, size) = sending.answer.replace((null_mut(), 0));
     if !address.is_null() && (is_good(status.status) || status.status == BUFFER_OVERFLOW) {
         let count = size.min(status.information as usize);
@@ -571,7 +673,7 @@ unsafe fn ended(request: Handle) {
     object::leave(request);
 }
 
-unsafe fn send_to(request: Handle, target: Handle, options: Options) -> bool {
+pub unsafe fn send_to(request: Handle, target: Handle, options: Options) -> bool {
     let own = body::<Request>(request);
     let (sending, to) = (&own.sending, body::<Target>(target));
     let fail = |status: i32| {
@@ -694,7 +796,7 @@ pub unsafe extern "win64" fn format_stack(_: Handle, request: Handle, source: *c
     (*own.irp()).stack.sub(1).write(*source);
 }
 
-fn code(result: Result) -> i32 {
+pub fn code(result: Result) -> i32 {
     result.err().unwrap_or(SUCCESS)
 }
 
@@ -780,7 +882,7 @@ pub unsafe extern "win64" fn format_internal(
 }
 
 /// Sends it and waits. Without a request, one is made for it.
-unsafe fn ask(
+pub unsafe fn ask(
     target: Handle,
     request: Handle,
     options: *const Options,

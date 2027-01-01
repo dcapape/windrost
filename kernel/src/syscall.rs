@@ -593,9 +593,12 @@ impl Call<'_> {
                 let [service, id, key] = [1, 2, 3].map(|at| self.arg(at));
                 let service = self.read_string(service?)?;
                 let id = self.read_string(id?)?;
-                driver::pnp::start(&service, &id, &self.read_string(key?)?, self.arg(4)? as u32)?;
+                let place = comun::driver::Place::from_bits(self.arg(4)?);
+                driver::pnp::start(&service, &id, &self.read_string(key?)?, place)?;
             }
-            control::STOP_DEVICE => driver::pnp::stop(self.arg(1)? as u32)?,
+            control::STOP_DEVICE => {
+                driver::pnp::stop(comun::driver::Place::from_bits(self.arg(1)?))?;
+            }
             control::SWITCH_DEVICE => {
                 let [kind, place, controller] = [1, 2, 3].map(|at| self.arg(at));
                 let device = [kind? as u32, place? as u32, controller? as u32];

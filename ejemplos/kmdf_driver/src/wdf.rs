@@ -102,6 +102,7 @@ functions! {
     71 WdfDeviceInitSetFileObjectConfig(init: Handle, config: *const FileConfig, attributes: *const Attributes);
     75 WdfDeviceCreate(init: *mut Handle, attributes: *const Attributes, device: *mut Handle) -> i32;
     77 WdfDeviceCreateDeviceInterface(device: Handle, class: *const Guid, rest: *const Text) -> i32;
+    80 WdfDeviceCreateSymbolicLink(device: Handle, link: *const Text) -> i32;
     81 WdfDeviceQueryProperty(device: Handle, which: u32, size: u32, target: Handle, needed: *mut u32) -> i32;
     94 WdfDmaEnablerCreate(device: Handle, config: *const DmaConfig, attributes: *const Attributes, enabler: *mut Handle) -> i32;
     98 WdfDmaTransactionCreate(enabler: Handle, attributes: *const Attributes, transaction: *mut Handle) -> i32;
@@ -123,11 +124,17 @@ functions! {
     152 WdfIoQueueCreate(device: Handle, config: *const QueueConfig, attributes: *const Attributes, queue: *mut Handle) -> i32;
     157 WdfIoQueueGetDevice(queue: Handle) -> Handle;
     158 WdfIoQueueRetrieveNextRequest(queue: Handle, request: *mut Handle) -> i32;
+    171 WdfIoTargetStart(target: Handle) -> i32;
+    172 WdfIoTargetStop(target: Handle, action: u32);
+    194 WdfMemoryGetBuffer(memory: Handle, size: *mut usize) -> *mut u8;
     197 WdfMemoryCopyFromBuffer(memory: Handle, offset: usize, source: *const u8, size: usize) -> i32;
     202 WdfObjectGetTypedContextWorker(object: Handle, kind: *const ContextType) -> Handle;
     208 WdfObjectDelete(object: Handle);
     231 WdfRegistryClose(key: Handle);
     240 WdfRegistryQueryULong(key: Handle, name: *const Text, value: *mut u32) -> i32;
+    253 WdfRequestSend(request: Handle, target: Handle, options: *const SendOptions) -> u8;
+    254 WdfRequestGetStatus(request: Handle) -> i32;
+    260 WdfRequestSetCompletionRoutine(request: Handle, call: Completed, context: Handle);
     263 WdfRequestComplete(request: Handle, status: i32);
     265 WdfRequestCompleteWithInformation(request: Handle, status: i32, count: u64);
     268 WdfRequestRetrieveOutputMemory(request: Handle, memory: *mut Handle) -> i32;
@@ -142,6 +149,29 @@ functions! {
     318 WdfTimerCreate(config: *const TimerConfig, attributes: *const Attributes, timer: *mut Handle) -> i32;
     319 WdfTimerStart(timer: Handle, due: i64) -> u8;
     321 WdfTimerGetParentObject(timer: Handle) -> Handle;
+    322 WdfUsbTargetDeviceCreate(device: Handle, attributes: *const Attributes, target: *mut Handle) -> i32;
+    323 WdfUsbTargetDeviceRetrieveInformation(target: Handle, information: *mut UsbInformation) -> i32;
+    324 WdfUsbTargetDeviceGetDeviceDescriptor(target: Handle, descriptor: *mut u8);
+    325 WdfUsbTargetDeviceRetrieveConfigDescriptor(target: Handle, descriptor: *mut u8, size: *mut u16) -> i32;
+    326 WdfUsbTargetDeviceQueryString(target: Handle, request: Handle, options: *const SendOptions, text: *mut u16, count: *mut u16, index: u8, language: u16) -> i32;
+    330 WdfUsbTargetDeviceSelectConfig(target: Handle, attributes: *const Attributes, how: *mut SelectConfig) -> i32;
+    332 WdfUsbTargetDeviceRetrieveCurrentFrameNumber(target: Handle, number: *mut u32) -> i32;
+    333 WdfUsbTargetDeviceSendControlTransferSynchronously(target: Handle, request: Handle, options: *const SendOptions, setup: *const [u8; 8], buffer: *const Memory, count: *mut u32) -> i32;
+    335 WdfUsbTargetDeviceIsConnectedSynchronous(target: Handle) -> i32;
+    336 WdfUsbTargetDeviceResetPortSynchronously(target: Handle) -> i32;
+    337 WdfUsbTargetDeviceCyclePortSynchronously(target: Handle) -> i32;
+    339 WdfUsbTargetDeviceSendUrbSynchronously(target: Handle, request: Handle, options: *const SendOptions, urb: *mut u8) -> i32;
+    342 WdfUsbTargetPipeIsInEndpoint(pipe: Handle) -> u8;
+    346 WdfUsbTargetPipeWriteSynchronously(pipe: Handle, request: Handle, options: *const SendOptions, buffer: *const Memory, count: *mut u32) -> i32;
+    348 WdfUsbTargetPipeReadSynchronously(pipe: Handle, request: Handle, options: *const SendOptions, buffer: *const Memory, count: *mut u32) -> i32;
+    349 WdfUsbTargetPipeFormatRequestForRead(pipe: Handle, request: Handle, memory: Handle, part: Handle) -> i32;
+    350 WdfUsbTargetPipeConfigContinuousReader(pipe: Handle, config: *const ReaderConfig) -> i32;
+    351 WdfUsbTargetPipeAbortSynchronously(pipe: Handle, request: Handle, options: *const SendOptions) -> i32;
+    353 WdfUsbTargetPipeResetSynchronously(pipe: Handle, request: Handle, options: *const SendOptions) -> i32;
+    357 WdfUsbInterfaceGetInterfaceNumber(interface: Handle) -> u8;
+    360 WdfUsbInterfaceSelectSetting(interface: Handle, attributes: *const Attributes, how: *const SelectSetting) -> i32;
+    364 WdfUsbInterfaceGetNumConfiguredPipes(interface: Handle) -> u8;
+    365 WdfUsbInterfaceGetConfiguredPipe(interface: Handle, at: u8, information: *mut PipeInformation) -> Handle;
     379 WdfWorkItemCreate(config: *const WorkConfig, attributes: *const Attributes, item: *mut Handle) -> i32;
     380 WdfWorkItemEnqueue(item: Handle);
     381 WdfWorkItemGetParentObject(item: Handle) -> Handle;
@@ -315,6 +345,109 @@ pub struct WorkConfig {
     pub size: u32,
     pub call: Call,
     pub takes_turns: u8,
+}
+
+pub type Completed = unsafe extern "win64" fn(Handle, Handle, *const Completion, Handle);
+
+/// `WDF_REQUEST_SEND_OPTIONS`.
+#[repr(C)]
+pub struct SendOptions {
+    pub size: u32,
+    pub flags: u32,
+    pub timeout: i64,
+}
+
+/// `WDF_REQUEST_COMPLETION_PARAMS`, of a request of USB.
+#[repr(C)]
+pub struct Completion {
+    pub size: u32,
+    pub kind: u32,
+    pub status: i32,
+    pub information: u64,
+    pub usb: *const UsbCompletion,
+}
+
+/// `WDF_USB_REQUEST_COMPLETION_PARAMS`, of reading.
+#[repr(C)]
+pub struct UsbCompletion {
+    pub status: u32,
+    pub kind: u32,
+    pub memory: Handle,
+    pub length: usize,
+    pub offset: usize,
+}
+
+/// `WDF_MEMORY_DESCRIPTOR`, of a buffer.
+#[repr(C)]
+pub struct Memory {
+    pub kind: u32,
+    pub buffer: *mut u8,
+    pub size: u32,
+}
+
+impl Memory {
+    pub fn new(buffer: *mut u8, size: usize) -> Self {
+        Self {
+            kind: 1,
+            buffer,
+            size: size as u32,
+        }
+    }
+}
+
+/// `WDF_USB_DEVICE_INFORMATION`.
+#[repr(C)]
+#[derive(Default)]
+pub struct UsbInformation {
+    pub size: u32,
+    pub version: [u32; 2],
+    pub able: u32,
+    pub traits: u32,
+}
+
+/// `WDF_USB_DEVICE_SELECT_CONFIG_PARAMS`, of only one interface.
+#[repr(C)]
+pub struct SelectConfig {
+    pub size: u32,
+    pub kind: u32,
+    pub pipes: u8,
+    pub interface: Handle,
+    pub other: u64,
+}
+
+/// `WDF_USB_INTERFACE_SELECT_SETTING_PARAMS`.
+#[repr(C)]
+pub struct SelectSetting {
+    pub size: u32,
+    pub kind: u32,
+    pub setting: u64,
+}
+
+/// `WDF_USB_PIPE_INFORMATION`.
+#[repr(C)]
+#[derive(Default)]
+pub struct PipeInformation {
+    pub size: u32,
+    pub packet: u32,
+    pub address: u8,
+    pub interval: u8,
+    pub setting: u8,
+    pub kind: u32,
+    pub maximum: u32,
+}
+
+/// `WDF_USB_CONTINUOUS_READER_CONFIG`.
+#[repr(C)]
+pub struct ReaderConfig {
+    pub size: u32,
+    pub length: usize,
+    pub head: usize,
+    pub tail: usize,
+    pub count: u8,
+    pub attributes: *const Attributes,
+    pub read: unsafe extern "win64" fn(Handle, Handle, usize, Handle),
+    pub context: Handle,
+    pub failed: Option<unsafe extern "win64" fn(Handle, i32, u32) -> u8>,
 }
 
 /// `CM_PARTIAL_RESOURCE_DESCRIPTOR`.

@@ -22,16 +22,16 @@ const NOT_STARTED: u16 = 411;
 /// There is nobody to wait for: the kernel does not say when something is plugged in.
 pub fn watch() {
     // The drivers that have been installed do not start by themselves.
-    if let Some(start) = function(c"kernel32.dll", c"MiosStartDevices") {
-        // SAFETY: it is of that type.
-        unsafe { std::mem::transmute::<*const c_void, extern "system" fn()>(start)() };
-    }
+    start(true);
     const EVERY: Duration = Duration::from_secs(2);
     let mut before = Vec::new();
     let mut present: HashMap<String, u32> = HashMap::new();
     loop {
-        let now = outline(false);
+        let mut now = outline(false);
         if now != before {
+            // What has been plugged in may have a driver.
+            start(false);
+            now = outline(false);
             before = now;
             let all = list(false);
             for device in &all {
@@ -42,6 +42,16 @@ pub fn watch() {
             present = all.into_iter().map(|one| (one.id, one.problem)).collect();
         }
         thread::sleep(EVERY);
+    }
+}
+
+/// Starts those that have a driver of Windows, or only the new ones.
+fn start(is_boot: bool) {
+    if let Some(start) = function(c"kernel32.dll", c"MiosStartDevices") {
+        // SAFETY: it is of that type.
+        unsafe {
+            std::mem::transmute::<*const c_void, extern "system" fn(i32)>(start)(is_boot.into());
+        }
     }
 }
 

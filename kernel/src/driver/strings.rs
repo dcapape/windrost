@@ -668,6 +668,30 @@ both! {
     strcat_s, wcscat_s(target: Target, size: Size, source: Text) -> Number = copy_safe(target, size, source, true);
 }
 
+/// `_strlwr`.
+pub unsafe extern "win64" fn strlwr(text: *mut u8) -> *mut u8 {
+    unsafe {
+        let mut next = text;
+        while *next != 0 {
+            *next = (*next).to_ascii_lowercase();
+            next = next.add(1);
+        }
+    }
+    text
+}
+
+/// `_strupr`.
+pub unsafe extern "win64" fn strupr(text: *mut u8) -> *mut u8 {
+    unsafe {
+        let mut next = text;
+        while *next != 0 {
+            *next = (*next).to_ascii_uppercase();
+            next = next.add(1);
+        }
+    }
+    text
+}
+
 pub extern "win64" fn tolower(letter: i32) -> i32 {
     u8::try_from(letter).map_or(letter, |c| c.to_ascii_lowercase() as i32)
 }

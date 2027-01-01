@@ -440,7 +440,8 @@ impl Inf {
         all
     }
 
-    /// Those that a section, which already ends in `.Services`, installs.
+    /// Those that a section, which already ends in `.Services`, installs. Of those that are in the files
+    /// of Windows, only WinUSB is known, and it has nothing but its name.
     pub fn services(&self, section: &str) -> Vec<Service> {
         const OF_DEVICE: u32 = 2;
         const ON_DEMAND: u32 = 3;
@@ -463,7 +464,23 @@ impl Inf {
                 section: own.into(),
             }
         };
-        services.map(one).collect()
+        let mut all: Vec<Service> = services.map(one).collect();
+        if self.needs(section, "WINUSB.NT.Services") && !all.iter().any(|one| one.is_own) {
+            all.push(Service {
+                name: "WinUSB".into(),
+                is_own: true,
+                ..Service::default()
+            });
+        }
+        all
+    }
+
+    /// Whether a section asks for that one of an `.inf` of Windows.
+    fn needs(&self, section: &str, other: &str) -> bool {
+        let names = self.keyed(section, "Needs").flat_map(|line| &line.fields);
+        names
+            .into_iter()
+            .any(|name| name.eq_ignore_ascii_case(other))
     }
 }
 
