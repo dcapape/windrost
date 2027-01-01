@@ -24,6 +24,7 @@ use crate::limine;
 use crate::net::{self, Mac, Nic};
 use crate::power;
 use crate::process::{self, UserThread};
+use crate::report;
 use crate::scheduler::{self, TICKS_PER_SECOND, WaitFor, ticks};
 use crate::second::Second;
 use crate::sync::Mutex;
@@ -36,6 +37,8 @@ use ::wifi::station::{
 use ::wifi::wire::Report;
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
+use alloc::format;
+use alloc::string::String;
 use alloc::vec::Vec;
 use comun::nt::{
     Status, Traffic, WifiEvent, WifiInformation, WifiJoin, WifiKey, WifiNetwork, integrity, wifi,
@@ -241,6 +244,7 @@ fn serve(card: &mut dyn Card) -> bool {
         return false;
     }
     let (mut actions, mut news, mut link) = (Vec::new(), false, None);
+    let mut story = Vec::new();
     if let Some(state) = STATE.lock().as_mut() {
         let now = now();
         for report in reports {
@@ -250,6 +254,7 @@ fn serve(card: &mut dyn Card) -> bool {
         actions.extend(core::iter::from_fn(|| state.station.next_action()));
         while let Some(event) = state.station.next_event() {
             state.entries += u64::from(matches!(event, Event::Connected));
+            story.extend(tell_story(&event));
             state.tell(describe(&event));
             news = true;
         }
@@ -261,6 +266,18 @@ fn serve(card: &mut dyn Card) -> bool {
             state.told = own;
             link = Some(own.is_some());
         }
+    }
+    if report::is_on() {
+        for action in &actions {
+            if let Action::Join(network) = action {
+                let (channel, signal) = (network.channel, network.signal);
+                let (band, number, kind) = (channel.band, channel.number, &network.kind);
+                crate::println!(
+                    "Wifi: va a entrar en una red: {band:?}, canal {number}, {kind:?}, {signal} dBm"
+                );
+            }
+        }
+        story.iter().for_each(|one| crate::println!("Wifi: {one}"));
     }
     actions.iter().for_each(|action| card.perform(action));
     if news {
@@ -324,6 +341,23 @@ fn event(kind: u32, a: u32, b: u32, data: &[u8]) -> WifiEvent {
     let size = event.size as usize;
     event.data[..size].copy_from_slice(&data[..size]);
     event
+}
+
+/// How coming into a network goes, for the records of a real computer: nothing in it says which one
+/// it is.
+fn tell_story(what: &Event) -> Option<String> {
+    Some(match what {
+        Event::Scanned => return None,
+        Event::Proof { step, status, .. } => {
+            format!("la red contesta a WPA3, paso {step}, estado {status}")
+        }
+        Event::Entered => "la red acepta este ordenador, y faltan las claves".into(),
+        Event::KeyMessage(message) => {
+            format!("llega un mensaje de claves de {} bytes", message.len())
+        }
+        Event::Connected => "está dentro de la red".into(),
+        Event::Left(reason) => format!("está fuera de la red: {reason:?}"),
+    })
 }
 
 fn describe(what: &Event) -> WifiEvent {
