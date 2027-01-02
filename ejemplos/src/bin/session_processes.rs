@@ -8,6 +8,8 @@ use std::process::{Command, ExitCode};
 use std::ptr::{null, null_mut};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+use std::thread;
+use std::time::{Duration, Instant};
 use std::{env, fs, io};
 
 const NAME: &str = "eva";
@@ -313,10 +315,26 @@ fn processes() -> BTreeMap<String, Vec<(u32, u32, u32)>> {
     all
 }
 
+/// The same, once `wininit.exe` has had time to open its own: the kernel does not wait for them.
+fn started() -> BTreeMap<String, Vec<(u32, u32, u32)>> {
+    const LIMIT: Duration = Duration::from_secs(60);
+    let start = Instant::now();
+    loop {
+        let all = processes();
+        let is_whole = ["services.exe", "lsass.exe"]
+            .iter()
+            .all(|name| all.contains_key(*name));
+        if is_whole || start.elapsed() > LIMIT {
+            return all;
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+}
+
 fn tree() {
     const QUERY: u32 = 0x1000;
     const TERMINATE: u32 = 1;
-    let all = processes();
+    let all = started();
     let of = |name: &str| all.get(name).cloned().unwrap_or_default();
     let sessions = |name: &str| {
         let mut all: Vec<u32> = of(name).iter().map(|one| one.2).collect();

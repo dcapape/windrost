@@ -5354,21 +5354,13 @@ const SCENARIOS: [Scenario; 186] = [
     Scenario {
         name: SESSION_PROCESSES,
         firmware: Firmware::Bios,
-        // With programs in the command line, the sessions are not started whole.
+        // With programs in the command line, the sessions are not started whole. The program goes in
+        // the place of the command interpreter, which is opened at power-on: there is no desktop
+        // where it would have to ask for permission or for who comes in.
         command_line: "",
         disk: true,
         network: false,
-        keys: &[
-            (
-                r"C:\>",
-                r"<esperar 2000>C:\Pruebas\session_processes.exe<intro>",
-            ),
-            ("Reiniciando.", "<esperar 100>"),
-            (
-                r"C:\>",
-                r"<esperar 2000>C:\Pruebas\session_processes.exe<intro>",
-            ),
-        ],
+        keys: &[],
         expected: &[
             "session processes before: 0 wrong",
             "Reiniciando.",
@@ -6968,6 +6960,12 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         build.files.push(Installed {
             destination: SHELL.into(),
             data: read(&programs_dir().join("arranque.exe"))?,
+        });
+    }
+    if scenario.name == SESSION_PROCESSES {
+        build.files.push(Installed {
+            destination: SHELL.into(),
+            data: read(&programs_dir().join("session_processes.exe"))?,
         });
     }
     let memory = match (plays || scenario.name == OLD_DISK, draws) {
