@@ -673,6 +673,29 @@ fn elevation_type(who: &Who) -> u32 {
     }
 }
 
+/// `TOKEN_STATISTICS`. The numbers of the credentials themselves and of their last change are not known
+/// here, and are zero; that of their session is right.
+fn statistics(token: u64, who: &Who) -> Option<Vec<u8>> {
+    const PRIMARY: u32 = 1;
+    /// Everyone and how it has come in, which are not among those of the account.
+    const USUAL: u32 = 3;
+    let identity = data_of(operation::IDENTITY, token)?;
+    let session: [u8; 8] = *identity.first_chunk()?;
+    let groups = access::Sids(&who.groups).count() as u32 + USUAL;
+    let privileges = crate::privileges::information(token, who.level)?;
+    let privileges = u32::from_le_bytes(*privileges.first_chunk()?);
+    let mut data = alloc::vec![0; 8];
+    data.extend(session);
+    // It does not expire.
+    data.extend(i64::MAX.to_le_bytes());
+    // Its kind, how it is acted with, two sizes that are not used, and how many it has.
+    for number in [PRIMARY, 0, 0, 0, groups, privileges] {
+        data.extend(number.to_le_bytes());
+    }
+    data.extend([0; 8]);
+    Some(data)
+}
+
 const TOKEN_INTEGRITY_LEVEL: u32 = 25;
 
 #[unsafe(no_mangle)]
@@ -688,6 +711,7 @@ pub unsafe extern "system" fn GetTokenInformation(
     const TOKEN_PRIVILEGES: u32 = 3;
     const TOKEN_OWNER: u32 = 4;
     const TOKEN_PRIMARY_GROUP: u32 = 5;
+    const TOKEN_STATISTICS: u32 = 10;
     const TOKEN_ELEVATION_TYPE: u32 = 18;
     const TOKEN_LINKED_TOKEN: u32 = 19;
     const TOKEN_ELEVATION: u32 = 20;
@@ -713,11 +737,16 @@ pub unsafe extern "system" fn GetTokenInformation(
         TOKEN_USER | TOKEN_INTEGRITY_LEVEL => 16,
         TOKEN_OWNER | TOKEN_PRIMARY_GROUP => 8,
         TOKEN_GROUPS | TOKEN_PRIVILEGES | TOKEN_ELEVATION_TYPE | TOKEN_ELEVATION
-        | TOKEN_LINKED_TOKEN => 0,
+        | TOKEN_LINKED_TOKEN | TOKEN_STATISTICS => 0,
         _ => return fail(error::NOT_SUPPORTED),
     };
     let data = if class == TOKEN_GROUPS {
         groups(target as u64, &who)
+    } else if class == TOKEN_STATISTICS {
+        match statistics(token, &who) {
+            Some(data) => data,
+            None => return FALSE,
+        }
     } else if class == TOKEN_PRIVILEGES {
         match crate::privileges::information(token, level) {
             Some(data) => data,
