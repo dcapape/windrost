@@ -591,8 +591,10 @@ behind them, and say so with the error that Windows gives in that case:
   - Changing the speed also changes the pitch of the sound. It cannot go backwards.
   - Several files at once in a session, one stream to several outputs, effects, and the pieces that a
     web page gives (`IMFMediaSourceExtension`) are not supported.
-- Media Foundation neither records nor encodes, there are no cameras, and there is no DirectShow
-  (`quartz`).
+- Media Foundation neither records nor encodes, and there is no DirectShow (`quartz`).
+- Programs see the USB cameras through Media Foundation (`MFEnumDeviceSources`), once their driver is there: see
+  [System limitations](#system-limitations). One program at a time, without brightness, zoom or the other controls, and
+  without photos apart from the video. Programs that only use DirectShow or Video for Windows do not see them.
 - There is one printer, **Guardar como PDF**, which asks where to save the file. Each page is stored as
   an image at 300 dots per inch, so its text cannot be searched or copied.
 - Real printers are not supported, and programs cannot send data straight to the printer.
@@ -922,7 +924,7 @@ with the real ones, on Linux and with Wine, and tested in windrost.
     (`HidD_*` and `HidP_*`). Keyboards and mice are not among them.
   - Those that say that they are for WinUSB, with the descriptors of Microsoft (1.0 or 2.0), with `winusb.dll`.
     The others need an `.inf` that gives them WinUSB, like those of many boards and phones: see below.
-- Of those, only the first alternate setting of each interface works, and there are no isochronous transfers. Some
+- Of those, only the first alternate setting of each interface works, and WinUSB gives no isochronous transfers. Some
   policies of WinUSB fail with `ERROR_NOT_SUPPORTED`, and `HidP_GetExtendedAttributes` and the conversion to
   keyboard codes are not there. Programs without rights (low integrity) do not open them.
 - The other kinds of interface (`GUID_DEVINTERFACE_USB_DEVICE`, `COMPORT`, `DISK`...) come out empty. It has been
@@ -967,6 +969,9 @@ with the real ones, on Linux and with Wine, and tested in windrost.
     - `sd_host`, for the card readers inside the computer (`PCI\CC_0805`), makes a drive of the SD card. It is not
       published yet, and it has only been tested with that of QEMU. It goes at 50 MHz at most, without the faster ways
       of the newer cards (UHS), and it does not know eMMC. The readers that are plugged in by USB need no driver.
+    - `usb_camera`, for the USB cameras (`USB\Class_0E`), also those inside laptops. It is not published yet, and it
+      has only been tested with a simulated one. It gives the formats YUY2, NV12 and Motion JPEG; infrared cameras and
+      those that send their images by bulk do not work.
     - The key of windrost only counts for drivers. What it signs is not trusted as a program.
     - It is in [windrost-drivers](https://github.com/dcapape/windrost-drivers), and it has few: random numbers,
       memory balloon, serial ports and `pvpanic` of QEMU, by Red Hat, and a link to Google's for Android phones, tested only with a

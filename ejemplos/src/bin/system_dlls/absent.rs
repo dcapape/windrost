@@ -77,7 +77,11 @@ pub unsafe fn run() {
 
         let mut cameras = 1;
         let status = MFEnumDeviceSources(0, &mut made, &mut cameras);
-        check("sin decir de qué clase", (hex(status as u32), cameras), (hex(0x8007_0057), 0));
+        check(
+            "sin decir de qué clase",
+            (hex(status as u32), cameras),
+            (hex(0x8007_0057), 0),
+        );
         check(
             "sin control del monitor",
             GetNumberOfPhysicalMonitorsFromHMONITOR(0, &mut cameras),

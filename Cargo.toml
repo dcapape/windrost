@@ -64,6 +64,7 @@ members = [
     "usuario/ordenes",
     "usuario/wlansvc",
     "usuario/explorer",
+    "usuario/camera",
     "usuario/player",
     "usuario/permissions",
     "usuario/regedit",

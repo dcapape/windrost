@@ -6,6 +6,7 @@ mod driver_question;
 mod programs;
 #[path = "../../../../drivers/usb_camera/src/shared.rs"]
 mod shared;
+mod window;
 
 use ordenes::devices::{self, Guid};
 use ordenes::drivers;
@@ -243,6 +244,7 @@ fn main() -> ExitCode {
     use_it();
 
     programs::check_all();
+    window::check_all();
 
     // While it is being used.
     let file = open();

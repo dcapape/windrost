@@ -353,6 +353,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "de50c589220a5516d733d43e585df9489cd93f373e6f8deead9d16c50d3fa30d"
 
 [[package]]
+name = "camera"
+version = "0.3.0"
+dependencies = [
+ "ordenes",
+ "windows",
+]
+
+[[package]]
 name = "cap-primitives"
 version = "3.4.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
