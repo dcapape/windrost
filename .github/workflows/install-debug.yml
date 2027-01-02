@@ -1,0 +1,38 @@
+name: Install, debug
+on:
+  push:
+    branches: [claude/gpt-installer-82dfe1]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  install:
+    name: "${{ matrix.bus }} ${{ matrix.turn }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        bus: [sata, nvme, virtio]
+        turn: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: windrost
+          run-id: 53232704944
+          github-token: ${{ github.token }}
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends qemu-system-x86 ovmf gdisk dosfstools ntfs-3g > /dev/null
+          if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
+          grep -m1 "model name" /proc/cpuinfo; free -m; df -h .
+      - run: python3 .github/install.py windrost-livecd.iso output --bus ${{ matrix.bus }} --timeout 150
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ${{ matrix.bus }}-${{ matrix.turn }}
+          path: output
+          retention-days: 1

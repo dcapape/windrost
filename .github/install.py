@@ -142,6 +142,20 @@ class Machine:
             time.sleep(0.3)
         raise Failed(f"«{pattern}» has not come out in {seconds} s")
 
+    def describe(self):
+        """What the machine and its threads are doing, for when it stops answering."""
+        try:
+            with socket.create_connection(("127.0.0.1", self.port), timeout=10) as monitor:
+                monitor.sendall(b"info registers -a\ninfo blockstats\n")
+                time.sleep(3)
+                print(monitor.recv(1 << 16).decode(errors="replace"))
+        except OSError as error:
+            print(f"The monitor does not answer: {error}")
+        for thread in pathlib.Path(f"/proc/{self.qemu.pid}/task").iterdir():
+            said = [(thread / name).read_text().strip() for name in ("comm", "wchan", "stat")]
+            print(*said)
+        subprocess.run(["free", "-m"])
+
     def __enter__(self):
         return self
 
@@ -152,6 +166,8 @@ class Machine:
                 time.sleep(1)
             except OSError:
                 pass
+            if kind and pathlib.Path("/proc").exists():
+                self.describe()
             self.qemu.kill()
         self.qemu.wait()
         if kind:

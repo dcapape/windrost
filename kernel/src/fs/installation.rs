@@ -165,7 +165,7 @@ pub fn install(
     let of_files = partition(Guid::BASIC_DATA, "windrost", middle..free.end() + 1);
     let start_place = of_start.first as u32..of_start.last as u32 + 1;
     let place = partitions::place(&of_files).ok_or(Status::DISK_FULL)?;
-    let id = of_files.id;
+    let (id, last) = (of_files.id, of_files.last as u32);
     table.add(of_start).ok_or(Status::DISK_FULL)?;
     table.add(of_files).ok_or(Status::DISK_FULL)?;
 
@@ -184,7 +184,13 @@ pub fn install(
         ..FormatOptions::default()
     };
     let volume = place.start..place.start + place.length;
-    let disk = ntfs::format_at(disk, volume, &options)?;
+    let mut disk = ntfs::format_at(disk, volume, &options)?;
+    // Others look for the copy of the first sector at the end of the partition, and there, behind the
+    // journal, there is place for one more.
+    limit(&mut disk);
+    let mut boot = [0; SECTOR];
+    disk.read(place.start, &mut boot)?;
+    disk.write(last, &boot)?;
     let volume = ntfs::Volume::open_at(disk, &place, true)?;
     let mut disk = copy(Volume::Ntfs(volume), source, tell)?;
 
