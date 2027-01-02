@@ -4,7 +4,7 @@
 use super::disk::{Disk, Drive};
 use super::reformat;
 use super::volume::{Format, FormatOptions, OnlyRead};
-use super::{Files, OpenOptions, Result, Volume, WRITE_ACCESS, shared};
+use super::{Files, Finished, OpenOptions, Result, Volume, WRITE_ACCESS, shared};
 use crate::sync::Mutex;
 use crate::{limine, println, scheduler, window};
 use alloc::boxed::Box;
@@ -13,6 +13,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::nt::volume::only_read;
 use comun::nt::{DriveMap, Status, file};
+use core::mem;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 /// A volume of someone's, on a disk that they have to have confirmed that is erased.
@@ -91,19 +92,32 @@ impl Local {
             return Err(Status::NO_SUCH_DEVICE);
         }
         self.with_any(|files| match files {
-            Some(files) => super::with(files, action).finish(),
+            Some(files) => action(files),
             None => Err(Status::UNRECOGNIZED_VOLUME),
         })
     }
 
-    /// The same, also if it has no volume.
+    /// The same, also if it has no volume. Whoever was waiting for something is told once it is no
+    /// longer busy.
     fn with_any<T>(&self, action: impl FnOnce(&mut Option<Files>) -> Result<T>) -> Result<T> {
-        let mut files = self.files.lock();
-        // It may have gone meanwhile.
-        match self.is_gone() {
-            true => Err(Status::NO_SUCH_DEVICE),
-            false => action(&mut files),
-        }
+        let finished = {
+            let mut files = self.files.lock();
+            // It may have gone meanwhile.
+            if self.is_gone() {
+                return Err(Status::NO_SUCH_DEVICE);
+            }
+            let result = action(&mut files);
+            let (ended, notes) = match &mut *files {
+                Some(files) => (mem::take(&mut files.ended), mem::take(&mut files.notes)),
+                None => Default::default(),
+            };
+            Finished {
+                result,
+                ended,
+                notes,
+            }
+        };
+        finished.finish()
     }
 
     /// With the values of `GetDriveType`.
@@ -149,7 +163,7 @@ impl Local {
         };
         match files.has_open() {
             true => Err(busy),
-            false => super::with(files, Files::settle).finish(),
+            false => files.settle(),
         }
     }
 

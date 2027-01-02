@@ -110,7 +110,7 @@ Other folders:
 | `i2c/` | What laptops have connected through I2C, the touchpad and the amplifiers of some loudspeakers: how they are found in the ACPI tables, their controller, how each one is used, and what the fingers mean. The kernel uses it, and so do its tests, with a made-up laptop: `cargo test -p i2c` |
 | `usb/` | Where each USB device is plugged in, and how the hubs are used, without any controller. The kernel uses it, and so do its tests, with made-up hubs: `cargo test -p usb`. VirtualBox has no hubs, so what the controller is told is tested on GitHub, with those of QEMU (`.github/boot.py --hubs`). It also reads what the reports of a HID device have inside, and the descriptors that ask for WinUSB: `.github/boot.py --devices` plugs in some of them, made up by `.github/usb_devices.py` |
 | `programas/`, `ejemplos/` | Test programs. Those in `ejemplos/` are linked like any Rust program. `ejemplos/videos/` has the clips of `video.exe`, made with FFmpeg |
-| `cortes/` | Simulates power cuts on a disk in memory, using the kernel's file system code. With `--save FILE` it leaves an NTFS image for another system to check, and with `--read FILE [NEW]` it reads one, and changes it into `NEW` |
+| `cortes/` | Simulates power cuts on a disk in memory, using the kernel's file system code. With `--plugged` it only does the volumes without a journal, which are those of USB sticks. With `--save-sticks FOLDER` it leaves one in each format, which `.github/volumes.py` checks with `fsck` in Linux. With `--save FILE` it leaves an NTFS image for another system to check, and with `--read FILE [NEW]` it reads one, and changes it into `NEW` |
 | `recursos/fondos/` | The pictures for the desktop, which are our own, and `generar.py`, which draws them |
 | `terceros/` | Our changes to `brush`, which is `bash`, and to Grit, which is `git`, with the versions that they are for. `cargo xtask components prepare` downloads their code, applies them and builds it: see its [README](../terceros/README.md) |
 | `xtask/` | Generates the ISO, controls VirtualBox, runs the tests and manages components |
@@ -206,6 +206,8 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `touchpad` | A made-up touchpad moves the pointer, scrolls with two fingers and presses the right button with two in front of a program. The virtual machines do not have any |
 | `usb-kernel`, `usb-input` | The USB controller, with a disc drive, a keyboard and a mouse of VirtualBox |
 | `usb-stick` | Two USB sticks made by the test, one of them plugged in and out while it is used, and what is in it afterwards, read from Windows |
+| `usb-eject` | Ejecting a stick in each of the ways that programs have, with something open in it and without |
+| `usb-format` | Formatting a stick in each format, with `format` and with the window, writing on it, ejecting it and unplugging it in the middle of writing. In the CI, in QEMU, `.github/boot.py --stick` also looks at it with `fsck` |
 | `settings-mouse` | The speed of the mouse, its buttons, its wheel and the double click, from programs and from the settings window, also after a restart |
 | `two-sound-cards` | The same as `game-sound`, and recording, but the first card is discarded, as when it is that of the screen. VirtualBox only has one: it is started twice |
 | `paging` | More memory than the machine has, from one program and from two at once: it goes to the page file and comes back without changes |

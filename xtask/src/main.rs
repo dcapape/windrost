@@ -7121,6 +7121,8 @@ fn run_temporary(
                 USB_FORMAT => {
                     let files = [("hola.txt", b"hola".to_vec())];
                     stick::make(&stick::FORMATTED, folder, &files)?;
+                    // So that the first time it does not take longer than the program waits.
+                    stick::check(&stick::FORMATTED.path(folder))?;
                     vm.add_sticks()?;
                     vm.plug_stick("0", Some(&stick::FORMATTED.path(folder)))?;
                 }
