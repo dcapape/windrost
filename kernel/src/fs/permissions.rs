@@ -1,7 +1,9 @@
 //! Who can do what with each file of `C:`. FAT has no room for it, and on NTFS it is done in the same
 //! way, so that both do the same: it goes in a separate file, in the folder of the guardian, which only the system can open. Only what someone has decided is
 //! written there: each path with its own rules, its owner and its level. What a file inherits is not
-//! copied, but worked out when it is needed, by walking the path from the root.
+//! copied, but worked out when it is needed, by walking the path from the root. The exception is what
+//! has been moved from a folder that gave something else: as in Windows, it keeps what it inherited
+//! there (`Brought`) until someone changes its rules or those of a folder where it is now.
 //!
 //! Where nobody has decided anything, the rules are those of `builtin`, which say with permissions
 //! what `security::may_change` does without looking at any list: that is all that is done as long as
@@ -78,9 +80,22 @@ struct Own {
     audit: Vec<u8>,
     /// It does not inherit any of those.
     is_audit_protected: bool,
+    brought: Option<Brought>,
+}
+
+/// What something that has been moved inherited where it was, instead of what its folder gives now.
+#[derive(Clone, Default, PartialEq)]
+struct Brought {
+    /// `None` if it is no longer known: what its folder gives.
+    rules: Option<Vec<u8>>,
+    label: Option<Vec<u8>>,
+    audit: Option<Vec<u8>>,
+    /// Whose is what is inside it, if nobody has given it to anyone.
+    owner: Vec<u8>,
 }
 
 /// What a file ends up with.
+#[derive(Clone, PartialEq)]
 struct Whole {
     owner: Vec<u8>,
     group: Vec<u8>,
@@ -91,9 +106,26 @@ struct Whole {
     is_exact: bool,
     audit: Vec<u8>,
     is_audit_protected: bool,
+    /// Whose is what is inside it, if it is not what its path says.
+    owner_inside: Option<Vec<u8>>,
 }
 
 impl Whole {
+    /// Whose is what is inside it, if nobody has given it to anyone.
+    fn owner_of_inside(&self, path: &str) -> Vec<u8> {
+        let usual = || security::owner_of(security::Place::Common, path).to_vec();
+        self.owner_inside.clone().unwrap_or_else(usual)
+    }
+
+    /// Whether it says the same, without counting whose is what is inside.
+    fn is_as(&self, other: &Self) -> bool {
+        let of_itself = |whole: &Self| Self {
+            owner_inside: None,
+            ..whole.clone()
+        };
+        of_itself(self) == of_itself(other)
+    }
+
     /// Everything that its own rules and its level let a program of that level do.
     fn granted(&self, level: u32, confined: Option<access::Confined>) -> u32 {
         const NOT_UP: u32 = 1;
@@ -364,8 +396,25 @@ const IS_PROTECTED: u8 = 4;
 const IS_EXACT: u8 = 8;
 const HAS_AUDIT: u8 = 16;
 const IS_AUDIT_PROTECTED: u8 = 32;
+const HAS_BROUGHT: u8 = 64;
 
 impl Own {
+    /// Those parts are again what its folder gives.
+    fn forget_brought(&mut self, parts: u32) {
+        let Some(brought) = &mut self.brought else {
+            return;
+        };
+        if parts & access::LIST_PART != 0 {
+            brought.rules = None;
+        }
+        if parts & access::LABEL_PART != 0 {
+            brought.label = None;
+        }
+        if parts & access::AUDIT_PART != 0 {
+            brought.audit = None;
+        }
+    }
+
     fn write(&self, target: &mut Vec<u8>) {
         let (list, rules) = match &self.list {
             List::Unset => (0, &[][..]),
@@ -377,7 +426,8 @@ impl Own {
             list | flag(self.is_protected, IS_PROTECTED)
                 | flag(self.is_exact, IS_EXACT)
                 | flag(!self.audit.is_empty(), HAS_AUDIT)
-                | flag(self.is_audit_protected, IS_AUDIT_PROTECTED),
+                | flag(self.is_audit_protected, IS_AUDIT_PROTECTED)
+                | flag(self.brought.is_some(), HAS_BROUGHT),
         );
         for part in [&self.owner, &self.group, &self.label] {
             put(target, part);
@@ -386,6 +436,15 @@ impl Own {
         // Those of before did not have it.
         if !self.audit.is_empty() {
             put(target, &self.audit);
+        }
+        if let Some(brought) = &self.brought {
+            let parts = [&brought.rules, &brought.label, &brought.audit];
+            let known = parts.iter().enumerate();
+            target.push(known.fold(0, |all, (at, part)| all | u8::from(part.is_some()) << at));
+            for part in parts {
+                put(target, part.as_deref().unwrap_or_default());
+            }
+            put(target, &brought.owner);
         }
     }
 
@@ -397,6 +456,23 @@ impl Own {
         let audit = match flags & HAS_AUDIT {
             0 => &[][..],
             _ => take(data)?,
+        };
+        let brought = match flags & HAS_BROUGHT {
+            0 => None,
+            _ => {
+                let (&known, rest) = data.split_first()?;
+                *data = rest;
+                let mut part = |at: u8| -> Option<Option<Vec<u8>>> {
+                    let part = take(data)?;
+                    Some((known >> at & 1 != 0).then(|| part.to_vec()))
+                };
+                Some(Brought {
+                    rules: part(0)?,
+                    label: part(1)?,
+                    audit: part(2)?,
+                    owner: take(data)?.to_vec(),
+                })
+            }
         };
         Some(Self {
             owner: owner.to_vec(),
@@ -411,6 +487,7 @@ impl Own {
             is_exact: flags & IS_EXACT != 0,
             audit: audit.to_vec(),
             is_audit_protected: flags & IS_AUDIT_PROTECTED != 0,
+            brought,
         })
     }
 }
@@ -692,17 +769,118 @@ impl Permissions {
     }
 
     /// Something is going to change its path. If in the end it does not, it has to be moved back.
-    pub fn moved(&mut self, volume: &mut Volume, from: &str, to: &str) -> Result {
+    /// `keeps`: as in Windows, it goes on having what it inherited where it was.
+    pub fn moved(
+        &mut self,
+        volume: &mut Volume,
+        from: &str,
+        to: &str,
+        is_folder: bool,
+        keeps: bool,
+    ) -> Result {
         let (from, to) = (key(from), key(to));
-        let is_known = |path: &str| !self.within(path).is_empty();
-        if self.table.is_empty() || from == to || !is_known(&from) && !is_known(&to) {
+        if from == to || !keeps && self.table.is_empty() {
+            return Ok(());
+        }
+        let had = self.whole(&from, is_folder).0;
+        self.relocate(volume, &from, &to)?;
+        let own = self.table.get(&to).cloned().unwrap_or_default();
+        // What windrost itself decides for a path does not depend on what was there before.
+        let kept = match keeps && security::place(&to, is_folder) == security::Place::Common {
+            true => self.keeping(&to, is_folder, own.clone(), &had, &from),
+            false => Own {
+                brought: None,
+                ..own.clone()
+            },
+        };
+        if kept == own {
+            return Ok(());
+        }
+        let mut body = Vec::new();
+        kept.write(&mut body);
+        let saved = record(SET, &to, &body).and_then(|record| self.save(volume, &record));
+        if let Err(error) = saved {
+            let _ = self.relocate(volume, &to, &from);
+            return Err(error);
+        }
+        self.keep(to, kept);
+        Ok(())
+    }
+
+    /// What is known of a path and of what is inside goes to another one.
+    fn relocate(&mut self, volume: &mut Volume, from: &str, to: &str) -> Result {
+        if self.within(from).is_empty() && self.within(to).is_empty() {
             return Ok(());
         }
         let mut body = Vec::new();
         put(&mut body, to.as_bytes());
-        self.save(volume, &record(MOVE, &from, &body)?)?;
-        self.shift(&from, &to);
+        self.save(volume, &record(MOVE, from, &body)?)?;
+        self.shift(from, to);
         Ok(())
+    }
+
+    /// What a path would have with that of its own.
+    fn with(&mut self, path: &str, is_folder: bool, own: &Own) -> Whole {
+        let before = self.table.get(path).cloned().unwrap_or_default();
+        self.keep(String::from(path), own.clone());
+        let whole = self.whole(path, is_folder).0;
+        self.keep(String::from(path), before);
+        whole
+    }
+
+    /// What something has to have of its own in a path to be as it was in another one.
+    fn keeping(
+        &mut self,
+        path: &str,
+        is_folder: bool,
+        mut own: Own,
+        had: &Whole,
+        from: &str,
+    ) -> Own {
+        // Its folder may give the same, and then there is nothing to remember.
+        own.brought = None;
+        let is_empty = matches!(&own.list, List::These(rules) if rules.is_empty());
+        if is_empty && !own.is_protected && !own.is_exact {
+            own.list = List::Unset;
+        }
+        let now = self.with(path, is_folder, &own);
+        let inside = had.owner_of_inside(from);
+        if now.is_as(had) && (!is_folder || inside == now.owner_of_inside(path)) {
+            return own;
+        }
+        let split = |rules: &[u8]| {
+            let (mut its, mut inherited) = (Vec::new(), Vec::new());
+            for one in Rules(rules) {
+                let target = match one.flags & access::INHERITED {
+                    0 => &mut its,
+                    _ => &mut inherited,
+                };
+                target.extend(rule(one.kind, one.flags, one.rights, one.who));
+            }
+            (its, inherited)
+        };
+        let (mut brought, rules) = (Brought::default(), had.rules.as_deref().map(split));
+        own.list = match rules {
+            None => List::Everything,
+            Some((its, inherited)) => {
+                brought.rules = Some(inherited);
+                List::These(its)
+            }
+        };
+        let (label, inherited) = split(&had.label);
+        own.label = label;
+        brought.label = Some(inherited);
+        let (audit, inherited) = split(&had.audit);
+        own.audit = audit;
+        brought.audit = Some(inherited);
+        brought.owner = inside;
+        own.owner = had.owner.clone();
+        own.group = had.group.clone();
+        own.is_protected = had.is_protected;
+        own.is_exact = had.is_exact;
+        own.is_audit_protected = had.is_audit_protected;
+        own.brought = Some(brought);
+        own
     }
 
     /// A file has one more name, `to`, which has the same of its own as the one it had.
@@ -751,7 +929,11 @@ impl Permissions {
             true => other.to_vec(),
             false => own.to_vec(),
         };
-        let owner = or(&own.owner, security::owner_of(place, path));
+        let brought = own.brought.as_ref();
+        let owner_above = above.and_then(|above| above.owner_inside.clone());
+        let owner_above = owner_above.filter(|_| place == security::Place::Common);
+        let usual = || security::owner_of(place, path).to_vec();
+        let owner = or(&own.owner, &owner_above.clone().unwrap_or_else(usual));
         let group = or(&own.group, &owner);
 
         let (is_protected, first) = match &own.list {
@@ -764,11 +946,14 @@ impl Permissions {
         };
         let is_exact = own.is_exact;
         let rules = first.map(|mut rules| {
-            if !is_protected
-                && !is_exact
-                && let Some(from) = above.and_then(|above| above.rules.as_ref())
-            {
-                rules.extend(inherit(from, is_folder, &owner, &group));
+            if !is_protected && !is_exact {
+                let from = above.and_then(|above| above.rules.as_ref());
+                match brought.and_then(|brought| brought.rules.as_ref()) {
+                    Some(brought) => rules.extend(brought),
+                    None => rules.extend(
+                        from.map_or(Vec::new(), |from| inherit(from, is_folder, &owner, &group)),
+                    ),
+                }
             }
             // If nobody can use the folder, what is inside is closed too.
             let is_closed =
@@ -784,6 +969,8 @@ impl Permissions {
 
         let label = if !own.label.is_empty() {
             own.label.clone()
+        } else if let Some(label) = brought.and_then(|brought| brought.label.clone()) {
+            label
         } else if security::is_low(path) {
             const NOT_UP: u32 = 1;
             let level = access::level_sid(integrity::LOW);
@@ -799,8 +986,14 @@ impl Permissions {
             })
         };
         let mut audit = own.audit.clone();
-        if let Some(above) = above.filter(|_| !own.is_audit_protected) {
-            audit.extend(inherit(&above.audit, is_folder, &owner, &group));
+        if !own.is_audit_protected {
+            match (brought.and_then(|brought| brought.audit.as_ref()), above) {
+                (Some(brought), _) => audit.extend(brought),
+                (None, Some(above)) => {
+                    audit.extend(inherit(&above.audit, is_folder, &owner, &group));
+                }
+                (None, None) => {}
+            }
         }
         Whole {
             owner,
@@ -811,7 +1004,47 @@ impl Permissions {
             is_exact,
             audit,
             is_audit_protected: own.is_audit_protected,
+            owner_inside: match brought {
+                Some(brought) => Some(brought.owner.clone()),
+                None => owner_above,
+            },
         }
+    }
+
+    /// What is inside a folder that had been brought from somewhere else inherits again those parts
+    /// from it, unless something in between inherits nothing.
+    fn inherits_again(&mut self, volume: &mut Volume, folder: &str, parts: u32) -> Result {
+        for path in self.within(folder) {
+            let Some(own) = self.table.get(&path).filter(|own| own.brought.is_some()) else {
+                continue;
+            };
+            let is_cut = |part: u32| {
+                let mut at = path.as_str();
+                while at != folder {
+                    if self.table.get(at).is_some_and(|own| match part {
+                        access::LIST_PART => own.is_protected || own.is_exact,
+                        access::AUDIT_PART => own.is_audit_protected,
+                        _ => !own.label.is_empty(),
+                    }) {
+                        return true;
+                    }
+                    at = parent(at);
+                }
+                false
+            };
+            let kinds = [access::LIST_PART, access::LABEL_PART, access::AUDIT_PART];
+            let given = kinds.into_iter().filter(|&part| parts & part != 0);
+            let given = given.filter(|&part| !is_cut(part));
+            let mut new = own.clone();
+            new.forget_brought(given.fold(0, |all, part| all | part));
+            if new != *own {
+                let mut body = Vec::new();
+                new.write(&mut body);
+                self.save(volume, &record(SET, &path, &body)?)?;
+                self.keep(path, new);
+            }
+        }
+        Ok(())
     }
 
     /// What a path has, and what the folder where it is has.
@@ -1000,6 +1233,7 @@ impl Permissions {
                 || given & access::PROTECT != 0;
             let mut inherits = given & access::UNPROTECT != 0
                 || control & (access::AUTO_INHERITED | access::INHERIT_REQUESTED) != 0;
+            let mut brought = Vec::new();
             own.list = match list {
                 None => List::Everything,
                 Some(list) => {
@@ -1011,6 +1245,8 @@ impl Permissions {
                         // What it inherits is worked out each time.
                         if given.flags & access::INHERITED != 0 && !own.is_protected {
                             inherits = true;
+                            let rights = access::map_generic(given.rights);
+                            brought.extend(rule(given.kind, given.flags, rights, given.who));
                             continue;
                         }
                         let flags = given.flags & !access::INHERITED;
@@ -1021,6 +1257,15 @@ impl Permissions {
                 }
             };
             own.is_exact = !inherits && !own.is_protected;
+            own.forget_brought(access::LIST_PART);
+            let is_common = security::place(&path, false) == security::Place::Common;
+            if given & access::AS_IT_IS != 0 && inherits && !own.is_protected && is_common {
+                let usual = || Brought {
+                    owner: security::owner_of(security::Place::Common, &path).to_vec(),
+                    ..Brought::default()
+                };
+                own.brought.get_or_insert_with(usual).rules = Some(brought);
+            }
         } else if given & (access::PROTECT | access::UNPROTECT) != 0 {
             return Err(Status::INVALID_PARAMETER);
         }
@@ -1033,6 +1278,7 @@ impl Permissions {
                 && given & access::UNPROTECT_AUDIT == 0
                 || given & access::PROTECT_AUDIT != 0;
             own.audit = Vec::new();
+            own.forget_brought(access::AUDIT_PART);
             let rules = list.map(|list| access::rules_of(list).ok_or(Status::INVALID_ACL));
             for given in Rules(rules.transpose()?.unwrap_or_default()) {
                 match given.kind {
@@ -1057,6 +1303,7 @@ impl Permissions {
                 _ => part(2)?,
             };
             own.label = Vec::new();
+            own.forget_brought(access::LABEL_PART);
             if let Some(list) = list {
                 let rules = access::rules_of(list).ok_or(Status::INVALID_ACL)?;
                 let label = Rules(rules).find(|rule| rule.kind == access::LABEL);
@@ -1077,9 +1324,26 @@ impl Permissions {
         if is_plain {
             own.list = List::Unset;
         }
+        self.inherits_again(volume, &path, given)?;
+        // What it brought is forgotten when it is what its folder gives.
+        if own.brought.is_some() {
+            let plain = Own {
+                brought: None,
+                ..own.clone()
+            };
+            let is_same = |is_folder| {
+                let [now, then] = [&own, &plain].map(|own| self.with(&path, is_folder, own));
+                now.is_as(&then) && now.owner_of_inside(&path) == then.owner_of_inside(&path)
+            };
+            if [false, true].into_iter().all(is_same) {
+                own = plain;
+            }
+        }
         let is_usual =
             |is_folder| own.owner == security::owner_of(security::place(&path, is_folder), &path);
-        if is_usual(false) && is_usual(true) {
+        let is_above_usual =
+            parent(&path) == path || self.whole(parent(&path), true).0.owner_inside.is_none();
+        if own.brought.is_none() && is_above_usual && is_usual(false) && is_usual(true) {
             own.owner = Vec::new();
         }
         if self.table.get(&path).cloned().unwrap_or_default() == own {

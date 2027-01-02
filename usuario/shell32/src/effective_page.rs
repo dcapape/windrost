@@ -1,8 +1,8 @@
 //! The page "Acceso efectivo" of the properties of a file or a folder: what a user or a group ends
 //! up being able to do, after adding everything that the rules say. Windows has it in its advanced
 //! options, and works it out with the same function, `AuthzAccessCheck`. That function only sees the
-//! rules of the file, but its folder can also let it be deleted and its attributes be read: here it
-//! counts, and it says so.
+//! rules of the file, and so does what is marked, as in Windows. But its folder can also let it be
+//! deleted and its attributes be read: here it is said next to them.
 
 use crate::lazy::lazy;
 use crate::operation::split;
@@ -264,10 +264,9 @@ impl State {
 fn show(dialog: u64, text: &[u16], own: u32, folder: Option<u32>) {
     const SET_CHECK: u32 = 0xF1;
     set_text(dialog, id::WHOSE, text);
-    let rights = own | folder.unwrap_or(0);
     let everything = (ALL & !file::SYNCHRONIZE, "Control total");
     for (at, (row, name)) in [everything].into_iter().chain(RIGHTS).enumerate() {
-        let (control, is_allowed) = (id::RIGHT + at as i32, rights & row == row);
+        let (control, is_allowed) = (id::RIGHT + at as i32, own & row == row);
         let can_come = BY_FOLDER.iter().any(|(_, right)| *right == row);
         let why = match folder {
             _ if !can_come || own & row != 0 => "",

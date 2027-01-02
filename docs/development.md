@@ -178,6 +178,7 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `event-schemas` | What the events of the traces have inside, with `tdh` |
 | `session` | Locking and unlocking the session, and who is told |
 | `permissions`, `permissions-restart` | The permissions of the files, with `icacls`, `takeown` and `advapi32` |
+| `file-moving` | What permissions something has after moving it, with `MoveFile`, `move` and Explorer, against what Windows 11 answered |
 | `file-deletion` | Who can delete, move, rename and overwrite a file, by its own permissions and those of its folder. What is expected is what Windows 11 answered to the same program |
 | `file-permissions-window` | The pages "Seguridad" and "Acceso efectivo" of the properties of a file, those of several at once, and the dialog that changes them |
 | `object-permissions`, `key-permissions-window` | Those of the registry keys and of the tasks, and the window of `regedit` |

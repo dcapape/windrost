@@ -632,17 +632,17 @@ unsafe fn replace(old: *const u16, new: *const u16, backup: *const u16) -> Resul
         ..Default::default()
     };
     set(replacement.0, file::BASIC_INFORMATION, kept).map_err(code)?;
-    // It also keeps its permissions, if it has any of its own.
+    // It also keeps its permissions, and not those that the new one brings.
     let permissions = unsafe { reach(old, file::READ_CONTROL, 0) };
-    let permissions = permissions.ok().and_then(|old| permissions::decided(old.0));
+    let permissions = permissions.ok().and_then(|old| permissions::of(old.0));
     let place = old;
     // Whoever can replace it may not be able to change them: then it has those of its folder.
     let keep = || {
         if let Some(permissions) = permissions {
+            let given = access::LIST_PART | access::AS_IT_IS;
             // SAFETY: the caller guarantees the path.
             let new = unsafe { reach(place, file::WRITE_DAC, 0) };
-            let _ = new
-                .and_then(|new| permissions::write(new.0, access::LIST_PART, permissions.as_ptr()));
+            let _ = new.and_then(|new| permissions::write(new.0, given, permissions.as_ptr()));
         }
     };
     // SAFETY: they are texts ending in a null; the caller guarantees it.

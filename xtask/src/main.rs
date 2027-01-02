@@ -188,7 +188,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 207] = [
+const PROGRAMS: [(&str, &str); 208] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -351,6 +351,7 @@ const PROGRAMS: [(&str, &str); 207] = [
     ("account_control.exe", TESTS),
     ("file_permissions.exe", TESTS),
     ("file_deletion.exe", TESTS),
+    ("file_moving.exe", TESTS),
     ("audit.exe", TESTS),
     ("object_permissions.exe", TESTS),
     ("tab_key.exe", TESTS),
@@ -2333,7 +2334,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 175] = [
+const SCENARIOS: [Scenario; 176] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -5124,6 +5125,15 @@ const SCENARIOS: [Scenario; 175] = [
         network: false,
         keys: &[],
         expected: &["file deletion: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "file-moving",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\file_moving.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["file moving: 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
         name: "audit",

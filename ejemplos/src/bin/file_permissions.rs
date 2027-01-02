@@ -437,9 +437,9 @@ fn moves() {
     let now = shown(&moved);
     check("moved, its own", now.contains("Everyone:(W)"), true);
     check(
-        "moved, those of the new folder",
-        now.contains(r"BUILTIN\Users:(I)(R)"),
-        true,
+        "moved, not those of the new folder",
+        now.contains(r"BUILTIN\Users"),
+        false,
     );
     let copy = at("copy.txt");
     fs::copy(&moved, &copy).unwrap();
@@ -868,13 +868,19 @@ fn links() {
 }
 
 fn restart() -> bool {
-    let file = format!("{KEPT}\\file.txt");
+    let (file, moved) = (format!("{KEPT}\\file.txt"), format!("{KEPT}\\moved.txt"));
     if !Path::new(KEPT).exists() {
         fs::create_dir(KEPT).unwrap();
         fs::write(&file, "text").unwrap();
         icacls(&[KEPT, "/grant", "Users:(OI)(CI)RX"]);
         icacls(&[&file, "/deny", "Everyone:(WD,AD)"]);
         icacls(&[&file, "/setintegritylevel", "H"]);
+        // And another one comes from a folder that gives something else.
+        let from = format!("{KEPT}-from");
+        fs::create_dir(&from).unwrap();
+        icacls(&[&from, "/grant", "Everyone:(OI)(CI)RX"]);
+        fs::write(format!("{from}\\moved.txt"), "text").unwrap();
+        fs::rename(format!("{from}\\moved.txt"), &moved).unwrap();
         // The user is left without the programs, and gets them back when it starts.
         run("takeown", &["/f", r"C:\Program Files", "/a"]);
         icacls(&[r"C:\Program Files", "/deny", "Users:(OI)(CI)RX"]);
@@ -906,6 +912,15 @@ fn restart() -> bool {
         "kept, inherited",
         now.contains(r"BUILTIN\Users:(I)(RX)"),
         true,
+    );
+    let brought = shown(&moved);
+    check(
+        "moved, what it inherited there",
+        (
+            brought.contains("Everyone:(I)(RX)"),
+            brought.contains("Users:"),
+        ),
+        (true, false),
     );
     check(
         "kept, level",
@@ -1126,13 +1141,13 @@ fn pages() {
     let marks = page.marks(r"BUILTIN\Users");
     check("the users cannot read", marks.get(3..4), Some("-"));
     check("nor more than that", marks.get(4..), Some(".."));
-    // What is denied to its group is denied to the user, except what the owner always can and the
-    // attributes, which the folder lets be read. It can be asked for by its identifier too.
+    // What is denied to its group is denied to the user, except what the owner always can. It can
+    // be asked for by its identifier too.
     for who in ["usuario", "S-1-5-21-0-0-0-1000"] {
         check(
             "effective, denied",
             page.effective(who),
-            ".+.+.+++++++++".into(),
+            ".+...+++++++++".into(),
         );
     }
     // Waiting for the file is not denied.
@@ -1165,16 +1180,14 @@ fn deleted_by_folder() {
         fs::write(path, "text").unwrap();
     }
     icacls(&[&loose, "/deny", "usuario:(DE)"]);
-    for (path, is_let, notice, row) in [
+    for (path, notice, row) in [
         (
             &loose,
-            '+',
             "Puedes eliminarlo aunque aquí no se permita: lo permite su carpeta.",
             "Eliminar (lo permite su carpeta)",
         ),
         (
             &kept,
-            '.',
             "Para cambiar los permisos, pulsa Editar.",
             "Eliminar",
         ),
@@ -1186,10 +1199,11 @@ fn deleted_by_folder() {
         println!("deletion page of {path}: open");
         thread::sleep(Duration::from_secs(4));
         let marks = page.effective("usuario");
+        // As in Windows, only its own rules are marked.
         check(
             "effective, deleting",
             marks.chars().nth(DELETE_ROW as usize),
-            Some(is_let),
+            Some('.'),
         );
         let effective = page.turn(2, 330 + DELETE_ROW);
         let said = effective.text(GET_TEXT, 330 + DELETE_ROW, 512);

@@ -757,8 +757,12 @@ with the real ones, on Linux and with Wine, and tested in windrost.
 - The files of `C:` have an owner, permissions and an integrity level, which the kernel checks when they are
   opened, run, renamed or deleted. They are not in the volume as Windows keeps them, but in a file of
   the system, and only what somebody has changed is kept. Compared with Windows:
-  - What a file inherits is worked out each time. A change in a folder reaches everything inside at once, and a
-    file that is moved takes what its new folder gives.
+  - What a file inherits is worked out each time, so a change in a folder reaches everything inside at once, also
+    with `SetFileSecurity`, which on Windows only changes the folder.
+  - What is moved keeps what it inherited in its old folder, as on Windows, until its permissions or those of its new
+    folder change. Explorer does give it those of the new folder, also as on Windows. What the programs of the system
+    move, and what goes to a place whose permissions windrost decides, such as `Program Files` itself, takes those
+    of its place.
   - `TrustedInstaller` owns the root, `C:\Windows`, `System32`, both `Program Files` and the files that windrost
     brings in them. The other folders inside are of the administrators. The folder of the guardian and the files
     that windrost depends on cannot be changed, not even by taking them.
