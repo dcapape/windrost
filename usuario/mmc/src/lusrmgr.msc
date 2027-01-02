@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<!-- What mmc.exe opens as the console of the local users and groups. -->
+<MMC_ConsoleFile ConsoleVersion="3.0" ProgramMode="UserSDI">
+  <SnapinCache>
+    <Snapin CLSID="{5D6179C8-17EC-11D1-9AA9-00C04FD8FE93}" AllExtensionsEnabled="true"/>
+  </SnapinCache>
+</MMC_ConsoleFile>

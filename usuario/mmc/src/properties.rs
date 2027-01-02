@@ -193,11 +193,9 @@ fn log_on() -> Vec<Item<'static>> {
         LOG_ON + 1,
         either!(
             "El sistema local y el usuario tienen los derechos de un administrador. El servicio \
-             local y el servicio de red, los de un programa cualquiera. En windrost las cuentas no \
-             tienen contraseña.",
+             local y el servicio de red, los de un programa cualquiera.",
             "The local system and the user have the rights of an administrator. The local \
-             service and the network service have those of any program. In windrost the accounts \
-             have no password."
+             service and the network service have those of any program."
         ),
         [10, 112, 242, 40],
     ));
