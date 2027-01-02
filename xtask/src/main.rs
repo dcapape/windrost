@@ -2601,7 +2601,8 @@ fn wait_off(vm: &Vm) -> Result {
         if let Ok(false) = busy {
             return Ok(());
         }
-        if start.elapsed() > Duration::from_secs(10) {
+        // With the disk of the computer busy, VirtualBox takes long to close it.
+        if start.elapsed() > Duration::from_secs(60) {
             busy?;
             return Err(format!("the machine {} does not shut down", vm.name).into());
         }
