@@ -55,6 +55,19 @@ fn known() -> Listed {
     listed().unwrap_or_else(|_| Listed::usual())
 }
 
+/// Looks for something in the list. If it is not in the one of a moment ago, another program may have
+/// just created it.
+fn search<T>(find: impl Fn(&Listed) -> Option<T>) -> Option<T> {
+    let when = || LAST.lock().as_ref().map(|last| last.0);
+    let before = when();
+    let found = find(&known());
+    if found.is_some() || before.is_none() || before != when() {
+        return found;
+    }
+    *LAST.lock() = None;
+    find(&known())
+}
+
 fn text(units: &[u16]) -> String {
     String::from_utf16_lossy(units)
 }
@@ -87,24 +100,26 @@ pub fn own_name() -> String {
 /// The name of an identifier of this computer, its domain and its kind.
 pub fn name_of(sid: &[u8]) -> Option<(String, &'static str, u32)> {
     id_of(sid)?;
-    let all = known();
-    if let Some(user) = all.users.iter().find(|user| user.sid() == sid) {
-        return Some((user.name.clone(), COMPUTER, IS_USER));
-    }
-    let group = all.groups.iter().find(|group| group.sid == sid)?;
-    Some((group.name.clone(), COMPUTER, IS_ALIAS))
+    search(|all| {
+        if let Some(user) = all.users.iter().find(|user| user.sid() == sid) {
+            return Some((user.name.clone(), COMPUTER, IS_USER));
+        }
+        let group = all.groups.iter().find(|group| group.sid == sid)?;
+        Some((group.name.clone(), COMPUTER, IS_ALIAS))
+    })
 }
 
 /// The other way round.
 pub fn sid_by_name(name: &str) -> Option<(Vec<u8>, &'static str, u32)> {
-    let all = known();
-    if let Some(user) = all.user(name) {
-        return Some((user.sid(), COMPUTER, IS_USER));
-    }
-    let group = all
-        .group(name)
-        .filter(|group| id_of(&group.sid).is_some())?;
-    Some((group.sid.clone(), COMPUTER, IS_ALIAS))
+    search(|all| {
+        if let Some(user) = all.user(name) {
+            return Some((user.sid(), COMPUTER, IS_USER));
+        }
+        let group = all
+            .group(name)
+            .filter(|group| id_of(&group.sid).is_some())?;
+        Some((group.sid.clone(), COMPUTER, IS_ALIAS))
+    })
 }
 
 /// The folder of a user, if it has one already.
