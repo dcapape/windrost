@@ -4,6 +4,7 @@
 //! again what it has to do (see `usuario/kernel32/src/services.rs`). Each thing asked of it has a
 //! number, and how it went comes with that number the next time that it asks.
 
+use crate::built_in;
 use crate::drivers;
 use crate::events::log;
 use crate::native::{Console, Process, expand};
@@ -44,34 +45,6 @@ const SHUTTING_DOWN: u32 = 1115;
 /// What a program has to connect, and to attend to each order.
 const PATIENCE: Duration = Duration::from_secs(30);
 
-/// What windrost does without a service: whoever needs them can start.
-const ALWAYS_THERE: [&str; 21] = [
-    "afd",
-    "audioendpointbuilder",
-    "audiosrv",
-    "bfe",
-    "cryptsvc",
-    "dcomlaunch",
-    "dhcp",
-    "dnscache",
-    "eventsystem",
-    "keyiso",
-    "mpssvc",
-    "netbt",
-    "nlasvc",
-    "nsi",
-    "plugplay",
-    "power",
-    "profsvc",
-    "rpceptmapper",
-    "rpcss",
-    "samss",
-    "tcpip",
-];
-
-/// The one for tasks, which `services.exe` is itself. It cannot be stopped nor changed.
-pub const SCHEDULE: &str = "Schedule";
-
 #[derive(Clone, Copy)]
 struct Status {
     kind: u32,
@@ -110,6 +83,8 @@ struct Service {
     /// Its program, while it is not stopped.
     program: Option<u32>,
     is_deleted: bool,
+    /// It is one of `built_in`: it always runs, and nobody can change it.
+    is_built_in: bool,
     /// How many times it has failed, and when the last one was.
     failures: (usize, Option<Instant>),
 }
@@ -121,8 +96,17 @@ impl Service {
             settings,
             program: None,
             is_deleted: false,
+            is_built_in: false,
             failures: (0, None),
         }
+    }
+
+    fn built_in(settings: Settings) -> Self {
+        let mut service = Self::new(settings);
+        service.status.state = state::RUNNING;
+        service.status.code = 0;
+        service.is_built_in = true;
+        service
     }
 
     /// What it is called for a person.
@@ -154,15 +138,13 @@ impl Service {
         };
     }
 
-    fn is_built_in(&self) -> bool {
-        self.settings.name == SCHEDULE
-    }
-
     /// `SERVICE_STATUS_PROCESS`.
     fn bytes(&self) -> Vec<u8> {
         const RUNS_IN_SYSTEM_PROCESS: u32 = 1;
         let status = self.status;
-        let program = match self.is_built_in() {
+        // Drivers have no program.
+        let is_here = self.is_built_in && !self.settings.is_driver();
+        let program = match is_here {
             true => std::process::id(),
             false => self.program.unwrap_or(0),
         };
@@ -175,7 +157,7 @@ impl Service {
             status.checkpoint,
             status.hint,
             program,
-            self.is_built_in() as u32 * RUNS_IN_SYSTEM_PROCESS,
+            is_here as u32 * RUNS_IN_SYSTEM_PROCESS,
         ];
         numbers.into_iter().flat_map(u32::to_le_bytes).collect()
     }
@@ -283,18 +265,10 @@ impl State {
             let key = settings.name.to_lowercase();
             all.services.insert(key, Service::new(settings));
         }
-        let mut settings = Settings::new(SCHEDULE);
-        settings.display = "Task Scheduler".into();
-        settings.description = "Runs programs at the times and in the cases that the scheduled \
-            tasks say. It is part of the service manager and cannot be stopped."
-            .into();
-        settings.path = r"%SystemRoot%\System32\services.exe".into();
-        settings.start = wire::start::AUTOMATIC;
-        settings.kind = kind::SHARED;
-        let mut service = Service::new(settings);
-        service.status.state = state::RUNNING;
-        service.status.code = 0;
-        all.services.insert(SCHEDULE.to_lowercase(), service);
+        for settings in built_in::all() {
+            let key = settings.name.to_lowercase();
+            all.services.insert(key, Service::built_in(settings));
+        }
         all
     }
 
@@ -306,7 +280,7 @@ impl State {
     /// The one that can be changed.
     fn find_own(&mut self, name: &str) -> Answer<&mut Service> {
         let service = self.find(name)?;
-        match (service.is_deleted, service.is_built_in()) {
+        match (service.is_deleted, service.is_built_in) {
             (true, _) => Err(MARKED_FOR_DELETE),
             (_, true) => Err(ACCESS_DENIED),
             _ => Ok(service),
@@ -316,8 +290,9 @@ impl State {
     /// Finds out how the drivers are: the programs can load and unload them without asking here.
     fn look_at_drivers(&mut self) {
         let drivers = self.services.values_mut();
-        let drivers =
-            drivers.filter(|one| one.settings.is_driver() && one.status.state != state::STARTING);
+        let drivers = drivers.filter(|one| {
+            one.settings.is_driver() && !one.is_built_in && one.status.state != state::STARTING
+        });
         let mut stopped = Vec::new();
         for service in drivers {
             let bits = drivers::state(&service.settings.name);
@@ -627,9 +602,6 @@ fn answer_of(all: Locked, number: u64, program: u32) -> (Locked, Option<u32>) {
 fn start_dependencies(settings: &Settings, waiting: &mut Vec<String>) -> Answer {
     for name in &settings.dependencies {
         let key = name.to_lowercase();
-        if ALWAYS_THERE.contains(&key.as_str()) {
-            continue;
-        }
         let Some(group) = key.strip_prefix('+') else {
             if waiting.contains(&key) {
                 return Err(CIRCULAR);
@@ -706,7 +678,7 @@ pub fn control(name: &str, code: u32) -> Answer {
     };
     match status.state {
         state::STOPPED => return Err(NOT_ACTIVE),
-        _ if service.is_built_in() => {
+        _ if service.is_built_in => {
             return match code {
                 wire::INTERROGATE => Ok(()),
                 _ => Err(INVALID_CONTROL),
