@@ -51,6 +51,9 @@ pub fn run(command: &str) {
         crate::touchpad::tests::COMMAND => {
             run_all(&[("panel táctil", crate::touchpad::tests::pointer)]);
         }
+        crate::touch_screen::tests::COMMAND => {
+            run_all(&[("pantalla táctil", crate::touch_screen::tests::fingers)]);
+        }
         "prueba=corte" => power_cuts(),
         "prueba=esfuerzo" => run_all(&stress::TESTS),
         "prueba=rendimiento" => crate::benchmark::run(),

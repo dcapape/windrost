@@ -411,6 +411,7 @@ pub mod message {
     pub const HOT_KEY: u32 = 0x0312;
     pub const NC_MOUSE_FIRST: u32 = 0x00A0;
     pub const NC_MOUSE_LAST: u32 = 0x00AD;
+    pub const POINTER_UPDATE: u32 = 0x0245;
     pub const MOUSE_FIRST: u32 = 0x0200;
     pub const MOUSE_MOVE: u32 = 0x0200;
     pub const LEFT_DOWN: u32 = 0x0201;

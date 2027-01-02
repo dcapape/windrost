@@ -669,8 +669,8 @@ fn report() -> Result<String> {
         report,
         "\n## Chosen libraries\n\n\
          `fontdue` draws the glyphs: at build time, the console ones, and inside `gdi32.dll`, \
-         the window ones. `ttf-parser` reads fonts in `dwrite.dll` and `fontview.exe`. \
-         `tiny-skia` fills the shapes of `d2d1.dll` and the letters of `fontview.exe`. \
+         the window ones. `ttf-parser` reads fonts in `dwrite.dll`, `fontview.exe` and `osk.exe`. \
+         `tiny-skia` fills the shapes of `d2d1.dll` and the letters of `fontview.exe`, and draws `osk.exe`. \
          `weezl` and `zune-jpeg` open the GIF and JPEG images of `oleaut32.dll` and `gdiplus.dll`. \
          `puressh` brings `scp.exe`, `rsurl`, `curl.exe`, `ash` is only used by `vulkan.exe`, \
          `tar`, `flate2` and `zip` are of `tar.exe`, and the rest, `gestor.exe` and, to \

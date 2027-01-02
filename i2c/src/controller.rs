@@ -2,7 +2,7 @@
 //! exchange lasts a millisecond at most.
 
 use crate::Error;
-use crate::panel::Bus;
+use crate::hid::Bus;
 
 /// The registers of the controller, and time.
 pub trait Chip {
@@ -49,12 +49,29 @@ const ABORTED: u32 = 1 << 6;
 const STOPPED: u32 = 1 << 9;
 const ACTIVE: u32 = 1;
 
-/// How many cycles of its clock, which goes at 150 MHz in the AMD ones, the line is up and down for in
-/// each bit: a little longer than the bus asks for. With a slower clock, the bus is only slower.
-const HIGH: u32 = 135;
-const LOW: u32 = 240;
-/// 300 ns, for the ones that the firmware has left without it.
-const HOLD: u32 = 45;
+/// How many cycles of its clock the line is up and down for in each bit, a little longer than the bus
+/// asks for, and how long what is sent is held. With a slower clock, the bus is only slower.
+#[derive(Clone, Copy)]
+pub struct Pace {
+    high: u32,
+    low: u32,
+    hold: u32,
+}
+
+impl Pace {
+    /// 150 MHz.
+    pub const AMD: Self = Self {
+        high: 135,
+        low: 240,
+        hold: 45,
+    };
+    /// 216 MHz the fastest ones, and 120 the slowest.
+    pub const INTEL: Self = Self {
+        high: 200,
+        low: 350,
+        hold: 65,
+    };
+}
 
 /// How long it is waited for each byte. A device may take a while.
 const PATIENCE: u64 = 50;
@@ -71,7 +88,7 @@ impl<C: Chip> Controller<C> {
         chip.read(KIND) == DESIGNWARE
     }
 
-    pub fn new(mut chip: C) -> Result<Self, Error> {
+    pub fn new(mut chip: C, pace: Pace) -> Result<Self, Error> {
         if !Self::is_there(&mut chip) {
             return Err(Error::NotTheController(chip.read(KIND)));
         }
@@ -90,10 +107,11 @@ impl<C: Chip> Controller<C> {
         let chip = &mut controller.chip;
         chip.write(INTERRUPT_MASK, 0);
         chip.write(CONTROL, MASTER | FAST | RESTART_ENABLED);
-        chip.write(HIGH_COUNT, HIGH);
-        chip.write(LOW_COUNT, LOW);
-        if chip.read(DATA_HOLD) & 0xFFFF == 0 {
-            chip.write(DATA_HOLD, HOLD);
+        chip.write(HIGH_COUNT, pace.high);
+        chip.write(LOW_COUNT, pace.low);
+        // Only to the ones that the firmware has left without it, which then have one cycle at most.
+        if chip.read(DATA_HOLD) & 0xFFFF <= 1 {
+            chip.write(DATA_HOLD, pace.hold);
         }
         chip.write(RECEIVE_LEVEL, 0);
         chip.write(TRANSMIT_LEVEL, 0);

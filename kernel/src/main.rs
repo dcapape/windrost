@@ -63,6 +63,7 @@ mod syscall;
 mod terminal;
 mod tests;
 mod time;
+mod touch_screen;
 mod touchpad;
 mod trace;
 mod transaction;
@@ -205,6 +206,7 @@ extern "C" fn kmain() -> ! {
     }
     report::step("panel táctil");
     touchpad::init().expect("sin memoria para el panel táctil");
+    touch_screen::init().expect("sin memoria para la pantalla táctil");
     report::show();
     if limine::has(limine::INSTALL) {
         installer::run();

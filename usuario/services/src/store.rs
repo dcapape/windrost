@@ -158,6 +158,27 @@ fn own() -> Vec<(u32, Settings)> {
                 )
             },
         ),
+        // That of Windows is for the same.
+        (
+            4,
+            Settings {
+                failures: Failures {
+                    reset: 24 * 60 * 60,
+                    actions: vec![Action {
+                        kind: Action::RESTART,
+                        delay: 1_000,
+                    }],
+                    ..Failures::default()
+                },
+                ..own(
+                    "TabletInputService",
+                    "Touch Screens",
+                    "Driver of the touch screens: what the fingers do reaches the programs. If it is \
+                     stopped, touching the screen does nothing.",
+                    "touchscreen.exe",
+                )
+            },
+        ),
     ]
 }
 
@@ -167,7 +188,7 @@ pub fn install_own() {
     const CONTROL: &str = r"HKLM\SYSTEM\CurrentControlSet\Control";
     /// Up to which ones have been created.
     const MARK: &str = "OwnServices";
-    const LATEST: u32 = 3;
+    const LATEST: u32 = 4;
     let Some((key, _)) = Path::parse(CONTROL).and_then(|path| path.create(READ | WRITE).ok())
     else {
         return;

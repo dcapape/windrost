@@ -28,6 +28,10 @@ pub const DROP_TEXT: u32 = 0x0001_000B;
 /// A `WM_DROPFILES` from another process, with its block in a section and its size in `wparam`.
 pub const DROP_FILES: u32 = 0x0001_000C;
 
+/// What the thread of a window has done with the finger of `wparam`, which the driver of the touch
+/// screens asks (see `finger::Answer`).
+pub const ABOUT_FINGER: u32 = 0x0001_000A;
+
 /// Notifies where the client area is now.
 pub fn moved(window: u64) {
     if let Some(info) = info(window) {

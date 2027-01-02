@@ -719,6 +719,50 @@ impl Vm<'_> {
         manage(&[&["modifyvm", self.name][..], &devices].concat()).map(drop)
     }
 
+    /// A screen that feels several fingers, by USB.
+    pub fn use_touch_screen(&self) -> Result {
+        manage(&["modifyvm", self.name, "--mouse", "usbmultitouch"]).map(drop)
+    }
+
+    /// Puts fingers on the screen. Between semicolons go the places of all those that there are at a
+    /// time, such as `100,200 300,200`, or `-` for each one that is not, or how long to wait, such as `=500`.
+    fn use_fingers(&self, steps: &str) -> Result {
+        if cfg!(windows) {
+            return Err("only on Linux is it known how to put fingers on the screen".into());
+        }
+        let script = format!(
+            "import time, vboxapi
+manager = vboxapi.VirtualBoxManager(None, None)
+session = manager.getSessionObject()
+machine = manager.getVirtualBox().findMachine({:?})
+machine.lockMachine(session, manager.constants.LockType_Shared)
+mouse = session.console.mouse
+before, start = {{}}, time.monotonic()
+for step in {steps:?}.split(';'):
+    if step.startswith('='):
+        time.sleep(int(step[1:]) / 1000)
+        continue
+    # VirtualBox counts from one.
+    places = {{n: [int(at) + 1 for at in one.split(',')] for n, one in enumerate(step.split()) if ',' in one}}
+    all = [(x | y << 16 | n << 32 | 3 << 40) for n, (x, y) in places.items()]
+    # Of those that are no longer there, it is said where they were.
+    all += [(x | y << 16 | n << 32) for n, (x, y) in before.items() if n not in places]
+    if all:
+        mouse.putEventMultiTouch(len(all), all, True, int((time.monotonic() - start) * 1000))
+    before = places
+    time.sleep(0.03)
+session.unlockMachine()
+",
+            self.name
+        );
+        let out = Command::new("python3").arg("-c").arg(script).output()?;
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            return Err(format!("could not put the fingers:\n{stderr}").into());
+        }
+        Ok(())
+    }
+
     /// A USB disc drive, with a disc in it.
     pub fn plug_usb_disc(&self, iso: &Path) -> Result {
         manage(&["storagectl", self.name, "--name", "USB", "--add", "usb"])?;
@@ -1035,6 +1079,7 @@ session.unlockMachine()
         match name {
             "poner" => self.place_mouse(arguments, &[0])?,
             "pulsar" => self.place_mouse(arguments, &[LEFT, 0])?,
+            "dedos" => self.use_fingers(arguments)?,
             "ventana" => {
                 let (width, height) = arguments.split_once(',').ok_or("a size is missing")?;
                 let hint = ["setvideomodehint", width, height, "32"];

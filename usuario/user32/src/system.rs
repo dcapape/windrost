@@ -48,6 +48,8 @@ pub extern "system" fn GetSystemMetrics(index: i32) -> i32 {
         68 | 69 => 4,                                  // CXDRAG, CYDRAG
         71 | 72 => 15,                                 // CXMENUCHECK, CYMENUCHECK
         80 | 81 => 1,                                  // CMONITORS, SAMEDISPLAYFORMAT
+        94 => crate::finger::kinds(),                 // DIGITIZER
+        95 => crate::finger::most() as i32,           // MAXIMUMTOUCHES
         _ => 0,
     }
 }
@@ -297,7 +299,6 @@ macro_rules! unsupported {
 
 unsupported! {
     UnhookWinEvent RegisterShellHookWindow DeregisterShellHookWindow
-    GetTouchInputInfo CloseTouchInputHandle
 }
 
 /// These return the error instead of recording it. The existing monitor is already reported by the
@@ -538,11 +539,6 @@ pub extern "system" fn GetWindowContextHelpId(_: u64) -> u32 {
 #[unsafe(no_mangle)]
 pub extern "system" fn SetWindowDisplayAffinity(_: u64, _: u32) -> Bool {
     TRUE
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn RegisterTouchWindow(_: u64, _: u32) -> Bool {
-    FALSE
 }
 
 #[unsafe(no_mangle)]

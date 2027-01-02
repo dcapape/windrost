@@ -6,7 +6,7 @@ use super::serve;
 use crate::process;
 use crate::scheduler;
 use ::i2c::Error;
-use ::i2c::acpi::Place;
+use ::i2c::acpi::{Place, Seat};
 use ::i2c::panel::Bus;
 use comun::nt::{Status, integrity};
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -141,7 +141,7 @@ impl Bus for Simulated {
 
 pub fn pointer() {
     let place = Place {
-        controller: 0,
+        controller: Seat::Memory(0),
         addresses: [0x2C].into(),
         descriptions: [0x20].into(),
         signal: None,

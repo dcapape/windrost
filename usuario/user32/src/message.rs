@@ -3,8 +3,8 @@
 use crate::native::*;
 use crate::window::with;
 use crate::{
-    Bool, FALSE, Procedure, TRUE, copy_data, edit, frame, hooks, input, narrow, notice, raw, shared,
-    watch_devices, window,
+    Bool, FALSE, Procedure, TRUE, copy_data, edit, finger, frame, hooks, input, narrow, notice, raw,
+    shared, watch_devices, window,
 };
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -39,7 +39,11 @@ fn deliver(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
     }
     // SAFETY: it is the function the class was registered with, or the one that replaces it.
     let procedure = unsafe { core::mem::transmute::<u64, Procedure>(procedure) };
-    call(procedure, window, message, wparam, lparam)
+    let go = || call(procedure, window, message, wparam, lparam);
+    match message {
+        finger::FIRST..=finger::LAST => finger::deliver(window, message, wparam, go),
+        _ => go(),
+    }
 }
 
 /// Delivers a message that was sent, not retrieved from the queue: the hooks see it too.
@@ -62,6 +66,7 @@ fn answer(retrieved: &Retrieved) {
     } = retrieved.message;
     let result = match message {
         LOW_KEY | LOW_MOUSE => hooks::low(&retrieved.message),
+        notice::ABOUT_FINGER => finger::answer(wparam),
         notice::COPY_DATA => copy_data::receive(window, wparam, lparam),
         notice::GET_TEXT => shared::receive_text(window, wm::GET_TEXT, wparam, lparam),
         notice::SET_TEXT => shared::receive_text(window, wm::SET_TEXT, wparam, lparam),
@@ -313,6 +318,9 @@ fn remove(message: &Message) -> Result<(), Status> {
 
 /// Retrieves the next message for the program. What is not for it is handled here.
 fn next(window: u64, (first, last): (u32, u32), flags: u32) -> Result<Option<Message>, Status> {
+    if flags & operation::KEEP == 0 {
+        finger::go_on();
+    }
     loop {
         // SAFETY: it only passes to the kernel what is already drawn.
         unsafe { GdiFlush() };
@@ -366,6 +374,9 @@ fn next(window: u64, (first, last): (u32, u32), flags: u32) -> Result<Option<Mes
         hooks::retrieved(&mut message, keep);
         let position = pack(message.x, message.y);
         LAST.lock().insert(thread_id(), (message.time, position, 0));
+        if !keep {
+            finger::retrieved(&message);
+        }
         return Ok(Some(message));
     }
 }

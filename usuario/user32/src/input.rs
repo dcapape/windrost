@@ -153,7 +153,7 @@ pub fn locate(message: Message, keep: bool) -> Option<Message> {
 }
 
 /// A click activates the window. Returns whether the program must receive it.
-fn activate_by_click(window: u64, parameter: u64) -> bool {
+pub fn activate_by_click(window: u64, parameter: u64) -> bool {
     const ACTIVATE_AND_EAT: u64 = 2;
     const NO_ACTIVATE: u64 = 3;
     const NO_ACTIVATE_AND_EAT: u64 = 4;

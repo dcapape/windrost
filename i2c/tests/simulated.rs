@@ -1,8 +1,9 @@
 //! A made-up laptop: its tables, its controller, register by register, and the touchpad behind it.
 
 use i2c::Error;
-use i2c::acpi::{self, Missing, Place, Signal};
-use i2c::controller::{Chip, Controller};
+use i2c::acpi::{self, Missing, Place, Seat, Signal};
+use i2c::controller::{Chip, Controller, Pace};
+use i2c::hid::{Kind, Link};
 use i2c::panel::{Bus, Panel};
 use i2c::report::{Mouse, Movement, NOTCH};
 use std::cell::RefCell;
@@ -34,6 +35,8 @@ struct Touchpad {
     /// What it has to say, each with its length in front.
     waiting: VecDeque<Vec<u8>>,
     orders: Vec<Vec<u8>>,
+    /// The report that has been asked for.
+    asked: Option<Vec<u8>>,
 }
 
 impl Touchpad {
@@ -70,12 +73,22 @@ impl Touchpad {
                 assert_eq!(usize::from(length), 3 + value.len());
                 self.orders.push([&[0x20], value].concat());
             }
+            // It gives the feature 5, and has no other one.
+            [0x22, 0, which, 2, 0x23, 0] => {
+                self.asked = Some(match which {
+                    0x35 => vec![5, 0, 5, 10, 11],
+                    _ => vec![0, 0],
+                });
+            }
             _ => panic!("it writes something else: {data:?}"),
         }
     }
 
     /// What it gives in a read.
     fn read(&mut self) -> Vec<u8> {
+        if let Some(report) = self.asked.take() {
+            return report;
+        }
         match self.register.take() {
             Some(0x20) => {
                 let length = self.reports.as_deref().unwrap_or(REPORTS).len() as u16;
@@ -253,7 +266,7 @@ impl Chip for Simulated {
 
 fn place() -> Place {
     Place {
-        controller: 0xFEDC_2000,
+        controller: Seat::Memory(0xFEDC_2000),
         addresses: vec![0x15, ADDRESS],
         descriptions: vec![1, 0x20],
         signal: None,
@@ -266,7 +279,7 @@ fn moves() {
     for depth in [2, 8, 64, 256] {
         for has_signal in [false, true] {
             let touchpad = Shared::default();
-            let mut bus = Controller::new(Simulated::new(&touchpad, depth)).unwrap();
+            let mut bus = Controller::new(Simulated::new(&touchpad, depth), Pace::AMD).unwrap();
             let signal = || !touchpad.borrow().waiting.is_empty();
             let signal = has_signal.then_some(signal);
             let mut panel = Panel::start(&mut bus, &place(), signal).unwrap();
@@ -373,7 +386,7 @@ struct Hand<'a> {
 impl Hand<'_> {
     fn new(touchpad: &Shared) -> Hand<'_> {
         touchpad.borrow_mut().reports = Some(precision());
-        let mut bus = Controller::new(Simulated::new(touchpad, 16)).unwrap();
+        let mut bus = Controller::new(Simulated::new(touchpad, 16), Pace::AMD).unwrap();
         let panel = Panel::start(&mut bus, &place(), None::<fn() -> bool>).unwrap();
         assert!(panel.has_fingers());
         Hand {
@@ -702,7 +715,7 @@ impl Bus for Loose {
 fn another_pin() {
     for value in [false, true] {
         let touchpad = Shared::default();
-        let mut bus = Controller::new(Simulated::new(&touchpad, 16)).unwrap();
+        let mut bus = Controller::new(Simulated::new(&touchpad, 16), Pace::AMD).unwrap();
         let panel = Panel::start(&mut bus, &place(), Some(|| value)).unwrap();
         assert!(!panel.has_signal);
     }
@@ -714,7 +727,7 @@ fn slow_reset() {
     for (delay, works) in [(4, true), (5, false)] {
         let touchpad = Shared::default();
         touchpad.borrow_mut().delay = delay;
-        let mut bus = Controller::new(Simulated::new(&touchpad, 16)).unwrap();
+        let mut bus = Controller::new(Simulated::new(&touchpad, 16), Pace::AMD).unwrap();
         let signal = Some(|| !touchpad.borrow().waiting.is_empty());
         let panel = Panel::start(&mut bus, &place(), signal);
         let expected = if works { Ok(true) } else { Err(Error::Strange) };
@@ -727,10 +740,10 @@ fn failures() {
     let touchpad = Shared::default();
     let mut off = Simulated::new(&touchpad, 16);
     off.kind = u32::MAX;
-    let result = Controller::new(off).map(|_| ());
+    let result = Controller::new(off, Pace::AMD).map(|_| ());
     assert_eq!(result, Err(Error::NotTheController(u32::MAX)));
 
-    let mut bus = Controller::new(Simulated::new(&touchpad, 16)).unwrap();
+    let mut bus = Controller::new(Simulated::new(&touchpad, 16), Pace::AMD).unwrap();
     let nobody = Place {
         addresses: vec![0x15],
         ..place()
@@ -745,7 +758,7 @@ fn failures() {
 
     let mut stuck = Simulated::new(&touchpad, 16);
     stuck.is_stuck = true;
-    let mut bus = Controller::new(stuck).unwrap();
+    let mut bus = Controller::new(stuck, Pace::AMD).unwrap();
     assert_eq!(
         bus.exchange(ADDRESS, &[0x20, 0], &mut [0; 30]),
         Err(Error::TimedOut)
@@ -859,7 +872,7 @@ fn tables() {
     assert_eq!(acpi::find(&[&first]), Err(Missing::Touchpad));
     assert_eq!(acpi::find(&[&second]), Err(Missing::Controller));
     let expected = Place {
-        controller: 0xFEDC_2000,
+        controller: Seat::Memory(0xFEDC_2000),
         addresses: vec![0x15, 0x2C],
         descriptions: vec![0x20, 1],
         signal: Some(Signal {
@@ -883,6 +896,71 @@ fn tables() {
 }
 
 #[test]
+fn carries_reports() {
+    let touchpad = Shared::default();
+    let mut bus = Controller::new(Simulated::new(&touchpad, 16), Pace::INTEL).unwrap();
+    let none = None::<fn() -> bool>;
+    let (mut link, reports) = Link::start(&mut bus, &place(), none).unwrap();
+    assert_eq!(reports, REPORTS);
+    assert_eq!((link.vendor, link.product), (0x06CB, 0x1234));
+    assert!(link.fits(LONGEST - 2) && !link.fits(LONGEST - 1));
+    assert_eq!(link.read(&mut bus), Ok(None));
+    touchpad.borrow_mut().waiting.push_back(vec![5, 0, 7, 8, 9]);
+    assert_eq!(link.read(&mut bus), Ok(Some(&[7, 8, 9][..])));
+
+    link.set(&mut bus, Kind::Feature, Some(3), &[6, 0]).unwrap();
+    assert_eq!(touchpad.borrow().orders[2..], [[3, 6, 0]]);
+    let mut get = |id, size| link.get(&mut bus, Kind::Feature, Some(id), size);
+    assert_eq!(get(5, 3), Ok(vec![5, 10, 11]));
+    // More than there is, less, and one that it does not have.
+    assert_eq!(get(5, 60), Ok(vec![5, 10, 11]));
+    assert_eq!(get(5, 2), Err(Error::Strange));
+    assert_eq!(get(6, 3), Err(Error::Strange));
+}
+
+#[test]
+fn finds_screens() {
+    let amd = device(
+        b"I2CB",
+        &[b"\x08_HID\x0DAMDI0010\0", &memory(0xFEDC_3000, 0x1000)],
+    );
+    let mine = device(b"TPNL", &[b"PNP0C50\0", &connection(0x0A, b"\\_SB.I2CB")]);
+    // In those of Intel, the screen is inside its controller, which only says where it is in the bus.
+    let inner = device(
+        b"TPL1",
+        &[b"ACPI0C50\0", &connection(0x10, b"\\_SB.PC00.I2C1")],
+    );
+    let intel = device(b"I2C1", &[b"\x08_ADR\x0C\x01\x00\x15\x00", &inner]);
+    let whole = device(b"PC00", &[b"\x08_ADR\x00", &intel]);
+    let pad = device(b"TPD0", &[b"PNP0C50\0", &connection(0x2C, b"\\_SB.I2C1")]);
+    let lost = device(b"TPL2", &[b"PNP0C50\0", &connection(0x11, b"\\_SB.I2C7")]);
+    let place = |controller, address| Place {
+        controller,
+        addresses: vec![address],
+        descriptions: vec![0x20, 1],
+        signal: None,
+    };
+    let (found, unknown) = acpi::others(&[&amd, &mine, &whole, &pad, &lost]);
+    let expected = [
+        place(Seat::Memory(0xFEDC_3000), 0x0A),
+        place(Seat::Pci(0x15, 1), 0x10),
+    ];
+    assert_eq!((&found[..], unknown), (&expected[..], 1));
+    // The touchpad also works there.
+    let pad = acpi::find(&[&whole, &pad]);
+    assert_eq!(pad, Ok(place(Seat::Pci(0x15, 1), 0x2C)));
+    assert_eq!(acpi::others(&[]), (vec![], 0));
+    // Damaged, it does not fail.
+    for at in 0..whole.len() {
+        for byte in [0, 1, 0x3F, 0x7F, 0xC0, 0xFF] {
+            let mut changed = whole.clone();
+            changed[at] = byte;
+            _ = acpi::others(&[&changed, &whole[..at]]);
+        }
+    }
+}
+
+#[test]
 fn amplifiers() {
     let kind: &[u8] = b"\x08_HID\x0DAMDI0010\0";
     let second = device(b"I2CD", &[kind, &memory(0xFEDC_5000, 0x1000)]);
@@ -894,7 +972,7 @@ fn amplifiers() {
     ];
     let pair = device(b"TAS_", &[b"\x08_HID\x0DINT8866\0", &resources.concat()]);
     let whole = [first, second.clone(), pair.clone()].concat();
-    let expected = Some((0xFEDC_5000, vec![0x4C, 0x4D]));
+    let expected = Some((Seat::Memory(0xFEDC_5000), vec![0x4C, 0x4D]));
     assert_eq!(acpi::amplifiers(&[&whole]), expected);
     assert_eq!(acpi::amplifiers(&[&pair, &second]), expected);
     assert_eq!(acpi::amplifiers(&[&second]), None);

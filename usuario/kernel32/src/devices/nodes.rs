@@ -278,6 +278,9 @@ fn build(all: &[Device], is_spanish: bool) -> Vec<Node> {
     for one in of_kind(kind::CHILD) {
         builder.add_child(one, all);
     }
+    for one in of_kind(kind::HID).filter(|one| one.controller == device::NONE) {
+        builder.add_inner(one);
+    }
     for one in all {
         builder.add_other(one, all);
     }
@@ -400,6 +403,14 @@ fn input_of(functions: u32) -> (&'static Class, Words, &'static str) {
                 "HID-compliant consumer control device",
             ),
             "HID_DEVICE_SYSTEM_CONSUMER",
+        ),
+        (0x0D, 4) => (
+            &names::HID,
+            (
+                "Pantalla táctil compatible con HID",
+                "HID-compliant touch screen",
+            ),
+            "",
         ),
         (0xFF00.., _) => (
             &names::HID,
@@ -1036,6 +1047,20 @@ impl Builder {
         .into();
         node.interfaces.extend(interface(part, HID_INTERFACE));
         self.add(node);
+    }
+
+    /// One of those of an HID device that is not a USB one: it is inside the laptop, through I2C.
+    fn add_inner(&mut self, part: &Device) {
+        let (vendor, product) = (part.vendor, part.product);
+        let id = format!(r"ACPI\I2C{vendor:04X}{product:04X}\4&1&{}", part.place);
+        if !self.nodes.iter().any(|node| node.id == id) {
+            let words = ("Dispositivo I2C HID", "I2C HID Device");
+            let mut node = self.standard(&id, FIRMWARE, &names::HID, words);
+            node.maker = self.say(names::STANDARD_HID);
+            node.service = part.driver().into();
+            self.add(node);
+        }
+        self.add_part(part, &id, &Default::default());
     }
 
     /// What the driver of another one has found in it.

@@ -889,18 +889,24 @@ with the real ones, on Linux and with Wine, and tested in windrost.
     goes with the Windows key, which are for the desktop. At the low level it can do none of this.
   - `WH_CBT`: a program knows which windows its threads create, destroy and activate, and can prevent it.
     Programs made with MFC need it for each window. The other notifications of this kind are missing.
-- Above all of them there are only four programs of the system, which the kernel opens when they are needed.
+- Above all of them there are only five programs of the system. The kernel opens them when they are needed, except the last one,
+  which is a service.
   Nobody else can change their files, open their processes or answer what they ask:
   - `keeper.exe` has [the private keys](commands-and-certificates.md#the-guardian-of-the-keys).
   - `consent.exe` asks the user whether a program can have the rights of an administrator.
   - `services.exe` starts the services and the scheduled tasks. Only administrators can change them.
   - `regserver.exe` writes in the registry for the programs that are not administrators, only in what belongs
     to the user.
+  - `touchscreen.exe` does what the fingers on the screen ask for, also in what `consent.exe` asks.
 - User Account Control:
   - The manifest (`requireAdministrator`, `highestAvailable`), the `runas` verb of `ShellExecuteEx`,
     `__COMPAT_LAYER=RunAsInvoker` and the `RUNASADMIN` layer of the registry work. `CreateProcessW` fails with
     `ERROR_ELEVATION_REQUIRED` (740), and `TokenElevationType`, `TokenElevation` and `TokenLinkedToken` say what
     they do on Windows.
+  - `uiAccess="true"` only counts for the programs in `C:\Windows\System32`, such as `osk.exe`: `ShellExecuteEx` opens
+    them without asking, with the level 0x2100, and what they fake with `SendInput` reaches the windows of the
+    administrators, but not what `consent.exe` asks. Programs of the medium level cannot send them messages. In
+    any other folder it is ignored, even with a signature.
   - Of the policies, `PromptOnSecureDesktop` is obeyed, and `ConsentPromptBehaviorAdmin` only for not
     asking (0): any other value asks. `EnableLUA` can be read, but turning it off does nothing.
   - An installer without a manifest is not recognized by its name, and the files and registry entries that an
@@ -964,7 +970,7 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   keyboard codes are not there. Programs without rights (low integrity) do not open them.
 - The other kinds of interface (`GUID_DEVINTERFACE_USB_DEVICE`, `COMPORT`, `DISK`...) come out empty. It has been
   tested with devices made up in QEMU, not with real ones yet.
-- The drivers of windrost are inside the kernel. Giving another one to a device that has one of them fails with
+- The drivers of windrost are inside the kernel, except that of the touch screens (see below). Giving another one to a device that has one of them fails with
   `ERROR_NOT_SUPPORTED`. Of those devices, the network card, the sound card, the USB controllers and what is plugged
   into them can be disabled, and it is remembered. The others fail with `ERROR_NOT_DISABLEABLE`: the disks, the screen,
   the processors, the internal WiFi card and, as in Windows, the USB keyboards and what they are plugged into.
@@ -973,6 +979,24 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   - A device that a program has open, or a stick with a file open, is not disabled: it fails with `CR_REMOVE_VETOED`.
     Windows would leave it for when the computer is restarted.
   - Programs that are playing when the sound card is disabled go on, in silence.
+- Touch screens are driven from outside the kernel, by the service `TabletInputService` (`touchscreen.exe`), which reads
+  them as any program would. It only knows those that describe their contacts as HID asks, by USB or through I2C.
+  The kernel finds the latter in the ACPI tables without running their code: an address that the firmware
+  writes there when it starts is not seen. Those of an Intel processor have to be asked all the time, because how its
+  pins interrupt is not known.
+  - A window gets `WM_POINTERDOWN` and the others, with `GetPointerInfo`, `GetPointerTouchInfo` and their frames. As
+    in Windows, if it leaves the first one to `DefWindowProc` the fingers become a mouse. That is decided by the
+    first finger, for all those that are on the screen with it. One that takes more than half a second to answer also gets a
+    mouse.
+  - A window with `RegisterTouchWindow` gets `WM_TOUCH`, with one finger in each message.
+  - How large a finger is, how hard it presses, predicted positions and pens are not given. There is no
+    `WM_GESTURE`, `EnableMouseInPointer` nor `InjectTouchInput`. The mouse messages that come from a finger cannot
+    be told from the others with `GetMessageExtraInfo`.
+  - `GetSystemMetrics(SM_MAXIMUMTOUCHES)` is always 10 if there is a touch screen.
+  - The service has the level of the system, unlike the others: what a finger does has to reach any window, as what the
+    mouse does.
+  - A window that answers `WM_TABLET_QUERYSYSTEMGESTURESTATUS` with `TABLET_DISABLE_PRESSANDHOLD` has no right button by
+    holding. With `TABLET_DISABLE_PENTAPFEEDBACK` too, each finger presses as soon as it arrives.
 - The PCI and USB devices that windrost does not drive can have a driver of Windows, installed from its `.inf` with `newdev`,
   `setupapi`, `pnputil` or the Device Manager:
   - The store is where Windows has it (`DriverStore\FileRepository`, and `oem0.inf` in `C:\Windows\INF`). The best driver

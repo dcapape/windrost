@@ -1,6 +1,5 @@
 //! The notifications a program requests about the computer. Those of what is plugged in arrive. Those of
-//! the power are registered and none arrives, because windrost does not suspend. There is no pointer
-//! other than the mouse either.
+//! the power are registered and none arrives, because windrost does not suspend.
 
 use crate::native::{GetLastError, set_error};
 use crate::{Bool, FALSE, TRUE, watch_devices};
@@ -109,17 +108,4 @@ pub extern "system" fn RegisterSuspendResumeNotification(_window: u64, _flags: u
 #[unsafe(no_mangle)]
 pub extern "system" fn UnregisterSuspendResumeNotification(_notification: u64) -> Bool {
     TRUE
-}
-
-/// Fingers and the pen. The mouse arrives with its usual messages, which carry no number.
-#[unsafe(no_mangle)]
-pub extern "system" fn GetPointerInfo(_pointer: u32, _target: u64) -> Bool {
-    set_error(INVALID_PARAMETER);
-    FALSE
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn GetPointerType(_pointer: u32, _target: *mut u32) -> Bool {
-    set_error(INVALID_PARAMETER);
-    FALSE
 }

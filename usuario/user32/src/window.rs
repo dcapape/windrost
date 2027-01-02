@@ -63,6 +63,8 @@ pub struct Window {
     pub dying: bool,
     /// It still has to be told its size and its place.
     pub unplaced: bool,
+    /// It wants `WM_TOUCH`, with these flags.
+    pub touch: Option<u32>,
 }
 
 static WINDOWS: Lock<BTreeMap<u64, Window>> = Lock::new(BTreeMap::new());
@@ -305,6 +307,7 @@ pub unsafe extern "system" fn CreateWindowExW(
             unplaced: false,
             dying: false,
             look: frame::Look::default(),
+            touch: None,
             class: class.clone(),
         },
     );

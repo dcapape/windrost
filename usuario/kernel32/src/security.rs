@@ -212,10 +212,11 @@ const ACCOUNTS: [Account; 16] = [
 ];
 
 /// The integrity levels, which are identifiers too.
-const LEVELS: [(&str, u32, u32); 5] = [
+const LEVELS: [(&str, u32, u32); 6] = [
     ("Untrusted Mandatory Level", 0, 65),
     ("Low Mandatory Level", integrity::LOW, 66),
     ("Medium Mandatory Level", integrity::MEDIUM, 67),
+    ("Medium Plus Mandatory Level", integrity::UI_ACCESS, 79),
     ("High Mandatory Level", integrity::HIGH, 68),
     ("System Mandatory Level", integrity::SYSTEM, 69),
 ];

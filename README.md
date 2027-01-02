@@ -44,6 +44,8 @@ UEFI and is developed and tested on VirtualBox.
 - **A complete desktop.** Taskbar, Start menu with search, desktop icons, console windows, task
   manager, settings, text editor, registry editor, image viewer, video and music player and an early web
   browser.
+- **Touch screens.** Those of USB, and those of laptops and tablets through I2C, with a driver that is [outside the kernel](docs/user-guide.md#touch-screens), and
+  an [on-screen keyboard](docs/user-guide.md#on-screen-keyboard).
 - **Fonts to write with.** A [pack](docs/user-guide.md#fonts) of 18 free families, three of them with the
   widths of Calibri, Cambria and Georgia, and a viewer that shows and installs fonts.
 - **The Windows command line.** `cmd` with its `.bat` files, and commands such as `robocopy`, `findstr`,
@@ -287,7 +289,8 @@ These seven are not ours. They are included as their projects publish them:
 | [`usbd/`](usbd) | What the Windows drivers of USB devices are made with |
 | [`wifi/`](wifi) | The wifi protocols and, apart, the keys of WPA2 and WPA3 and the drivers of the real cards, with made-up access points and chips to test them |
 | [`programas/`](programas), [`ejemplos/`](ejemplos) | Test programs |
-| [`i2c/`](i2c) | The touchpad and the loudspeaker amplifiers of some laptops, with a made-up laptop to test them |
+| [`i2c/`](i2c) | The touchpad, the touch screen and the loudspeaker amplifiers of some laptops, with a made-up laptop to test them |
+| [`touch/`](touch) | What touch screens say and what the fingers mean, with made-up ones to test them |
 | [`usb/`](usb) | The USB hubs, the reports of HID devices and the descriptors for WinUSB, with made-up ones to test them |
 | [`cortes/`](cortes) | Power-loss simulator for the file system |
 | [`xtask/`](xtask) | Build tool: generates the ISO, controls VirtualBox and runs the tests |

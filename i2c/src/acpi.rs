@@ -1,22 +1,30 @@
-//! Where the touchpad and the amplifiers are, according to the tables of the firmware. Their code is not run: the devices
+//! Where the touchpad, the touch screen and the amplifiers are, according to the tables of the firmware. Their code is not run: the devices
 //! are looked for in it, and the constants that they have inside.
 
 use crate::pair;
 use alloc::vec::Vec;
 
-/// What is known of a touchpad before talking to it.
+/// Where the controller of a bus is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Seat {
+    /// Its registers are at that physical address, as in the AMD processors.
+    Memory(u64),
+    /// It is a PCI device of the first bus, as in those of Intel: its number and its function.
+    Pci(u8, u8),
+}
+
+/// What is known of one of these devices before talking to it.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Place {
-    /// The physical address of the registers of its controller.
-    pub controller: u64,
-    /// One laptop may come with touchpads of several makers, and only the code knows which one it has.
+    pub controller: Seat,
+    /// One laptop may come with those of several makers, and only the code knows which one it has.
     pub addresses: Vec<u8>,
     /// The registers where its description may be.
     pub descriptions: Vec<u16>,
     pub signal: Option<Signal>,
 }
 
-/// The pin with which the touchpad says that it has something to tell.
+/// The pin with which it says that it has something to tell.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Signal {
     /// The physical address of the register of that pin.
@@ -33,6 +41,8 @@ pub enum Missing {
 
 /// HID over I2C.
 const PROTOCOL: &[u8] = b"PNP0C50\0";
+/// How Windows also calls it.
+const ITS_OTHER_NAME: &[u8] = b"ACPI0C50\0";
 /// The I2C and the pins of the AMD processors.
 const CONTROLLER: &[u8] = b"AMDI0010\0";
 const PINS: &[u8] = b"AMDI0030\0";
@@ -45,24 +55,48 @@ pub fn find(tables: &[&[u8]]) -> Result<Place, Missing> {
     let mut devices = devices(tables);
     let panel = devices.find(|(name, body)| is_touchpad(name) && contains(body, PROTOCOL));
     let (_, panel) = panel.ok_or(Missing::Touchpad)?;
-    let (controller, addresses) = bus(tables, panel).ok_or(Missing::Controller)?;
-    let signal = pin(panel).and_then(|(number, is_active_low, source)| {
+    place(tables, panel).ok_or(Missing::Controller)
+}
+
+/// The others with the same protocol: touch screens, above all. Only themselves know what they are. The
+/// second number is how many there are in controllers that are not understood.
+pub fn others(tables: &[&[u8]]) -> (Vec<Place>, usize) {
+    let speaks = |body: &[u8]| contains(body, PROTOCOL) || contains(body, ITS_OTHER_NAME);
+    let all = devices(tables).filter(|(name, body)| {
+        // What they hang from has them inside.
+        let is_inner = || packages(&body[4..], DEVICE).all(|(_, inner)| !speaks(inner));
+        !is_touchpad(name) && speaks(body) && is_inner()
+    });
+    let (mut places, mut unknown) = (Vec::new(), 0);
+    for (_, body) in all {
+        match place(tables, body) {
+            Some(place) if !places.contains(&place) => places.push(place),
+            Some(_) => {}
+            None => unknown += 1,
+        }
+    }
+    (places, unknown)
+}
+
+fn place(tables: &[&[u8]], body: &[u8]) -> Option<Place> {
+    let (controller, addresses) = bus(tables, body)?;
+    let signal = pin(body).and_then(|(number, is_active_low, source)| {
         Some(Signal {
             register: memory(tables, PINS, source)? + u64::from(number) * 4,
             is_active_low,
         })
     });
-    Ok(Place {
+    Some(Place {
         controller,
         addresses,
-        descriptions: descriptions(panel),
+        descriptions: descriptions(body),
         signal,
     })
 }
 
 /// The controller and the addresses of the amplifiers of the loudspeakers, if there are any of those
 /// that are known: the TAS2563 of Texas Instruments, which the tables call like this.
-pub fn amplifiers(tables: &[&[u8]]) -> Option<(u64, Vec<u8>)> {
+pub fn amplifiers(tables: &[&[u8]]) -> Option<(Seat, Vec<u8>)> {
     const KIND: &[u8] = b"INT8866\0";
     let (_, body) = devices(tables).find(|(_, body)| contains(body, KIND))?;
     bus(tables, body)
@@ -78,12 +112,35 @@ fn memory(tables: &[&[u8]], kind: &[u8], source: [u8; 4]) -> Option<u64> {
     all.find_map(|(_, body)| fixed_memory(body))
 }
 
+/// Where the controller with that name is.
+fn seat(tables: &[&[u8]], source: [u8; 4]) -> Option<Seat> {
+    if let Some(place) = memory(tables, CONTROLLER, source) {
+        return Some(Seat::Memory(place));
+    }
+    let mut all = devices(tables).filter(|(name, _)| *name == source);
+    all.find_map(|(_, body)| pci_place(body))
+}
+
+/// What a PCI device says of where it is: `Name (_ADR, 0x00150001)`. Those of the system are never the
+/// first one of the bus, which is what those that are somewhere else seem to be.
+fn pci_place(body: &[u8]) -> Option<Seat> {
+    const NAME: &[u8] = b"\x08_ADR\x0C";
+    // Not that of something that is inside it.
+    let inner = (4..body.len()).find(|&at| body[at..].starts_with(DEVICE));
+    let own = &body[..inner.unwrap_or(body.len())];
+    let at = own.windows(NAME.len()).position(|window| window == NAME)?;
+    let address = u32::from_le_bytes(*own.get(at + NAME.len()..)?.first_chunk()?);
+    let (device, function) = (address >> 16, address & 0xFFFF);
+    let is_possible = (1..32).contains(&device) && function < 8;
+    is_possible.then_some(Seat::Pci(device as u8, function as u8))
+}
+
 /// The controller that a device is in, and its addresses there.
-fn bus(tables: &[&[u8]], body: &[u8]) -> Option<(u64, Vec<u8>)> {
+fn bus(tables: &[&[u8]], body: &[u8]) -> Option<(Seat, Vec<u8>)> {
     let mut addresses = Vec::new();
     let mut controller = None;
     for (address, source) in connections(body) {
-        let Some(place) = memory(tables, CONTROLLER, source) else {
+        let Some(place) = seat(tables, source) else {
             continue;
         };
         if *controller.get_or_insert(place) == place && !addresses.contains(&address) {
