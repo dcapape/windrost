@@ -13,8 +13,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        machine: [pc, q35]
-        bus: [sata, nvme, virtio]
+        machine: [q35]
+        bus: [sata, nvme]
         turn: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
@@ -38,7 +38,7 @@ jobs:
         run: |
           ls -la /tmp/core*
           export DEBUGINFOD_URLS=https://debuginfod.ubuntu.com
-          gdb -batch -ex "set debuginfod enabled on" -ex bt -ex "info registers rip rsp" -ex "thread apply all bt 25" /usr/bin/qemu-system-x86_64 /tmp/core* 2>&1 | grep -v "^Download" | head -150
+          gdb -batch -iex "set debuginfod enabled on" -ex "bt full 8" -ex bt -ex "info registers rip rsp" -ex "thread apply all bt 25" /usr/bin/qemu-system-x86_64 /tmp/core* 2>&1 | grep -v "^Download" | head -260
       - uses: actions/upload-artifact@v7
         if: always()
         with:
