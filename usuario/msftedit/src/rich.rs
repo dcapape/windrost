@@ -147,9 +147,7 @@ pub struct Rich {
 impl Drop for Rich {
     fn drop(&mut self) {
         self.model.close();
-        if self.drag.is_registered {
-            crate::drag::revoke(self.window);
-        }
+        crate::drag::revoke(self.window, &self.drag);
         // SAFETY: the reference is ours.
         unsafe {
             crate::object::release(self.ole);

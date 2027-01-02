@@ -44,6 +44,10 @@ pub struct Drag {
     /// Where what is dragged over the control would be dropped, and whether at the end of a line.
     landing: Option<(usize, bool)>,
     pub is_registered: bool,
+    /// It has already been tried when drawing it for the first time.
+    pub was_tried: bool,
+    /// The control has started OLE, because the program had not.
+    pub has_ole: bool,
     pub refuses_drops: bool,
 }
 

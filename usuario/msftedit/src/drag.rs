@@ -25,6 +25,8 @@ const DATA_OBJECT: u128 = interface(0x0000_010E);
 const DROP_SOURCE: u128 = interface(0x0000_0121);
 
 const S_OK: i32 = 0;
+/// `E_OUTOFMEMORY`, which is what Windows answers.
+const NOT_STARTED: i32 = 0x8007_000E_u32 as i32;
 const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
 const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;
 const NO_FORMAT: i32 = 0x8004_0064_u32 as i32;
@@ -149,8 +151,8 @@ static SOURCE_TABLE: Table<5> = Table([
     show as *const (),
 ]);
 
-/// Lets things be dropped on the window. It can only be done when the program has started OLE, so
-/// it is tried again each time it receives the keyboard.
+/// Lets things be dropped on the window, when it receives the keyboard. If the program has not
+/// started OLE, the control does, unless the thread uses COM together with others.
 pub fn register(window: u64) {
     let Some(rich) = rich(window) else { return };
     let drag = &rich.drag;
@@ -160,15 +162,36 @@ pub fn register(window: u64) {
     let target = Target::create(rich.model.clone());
     // SAFETY: the object is from here, and whoever keeps it adds its own reference.
     unsafe {
-        rich.drag.is_registered = RegisterDragDrop(window, target) == S_OK;
+        let mut status = RegisterDragDrop(window, target);
+        if status == NOT_STARTED && OleInitialize(0) >= 0 {
+            rich.drag.has_ole = true;
+            status = RegisterDragDrop(window, target);
+        }
+        rich.drag.is_registered = status == S_OK;
         release(target);
     }
 }
 
+/// The same, the first time it is drawn.
+pub fn register_once(window: u64) {
+    let is_first =
+        rich(window).is_some_and(|rich| !core::mem::replace(&mut rich.drag.was_tried, true));
+    if is_first {
+        register(window);
+    }
+}
+
 /// The window is being destroyed.
-pub fn revoke(window: u64) {
-    // SAFETY: it only looks for the window in a list.
-    unsafe { RevokeDragDrop(window) };
+pub fn revoke(window: u64, drag: &crate::input::Drag) {
+    // SAFETY: it only looks for the window in a list, and ends what `register` started.
+    unsafe {
+        if drag.is_registered {
+            RevokeDragDrop(window);
+        }
+        if drag.has_ole {
+            OleUninitialize();
+        }
+    }
 }
 
 /// Drags the selection until it is dropped.

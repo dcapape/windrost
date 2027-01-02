@@ -535,6 +535,7 @@ const TASKBAR: &str = "taskbar";
 /// The icons of other programs in the taskbar, and the Recycle Bin of the desktop.
 const TRAY: &str = "notification-area";
 const DESKTOP_BIN: &str = "desktop-bin";
+const DESKTOP_DRAG: &str = "desktop-drag";
 /// Kernel line indicating that the programs have finished.
 const PROGRAMS_DONE: &str = "[ok] programas completados";
 /// Tests in which the power is cut while writing: on the disk, where furthermore
@@ -2495,7 +2496,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 184] = [
+const SCENARIOS: [Scenario; 186] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -3498,6 +3499,28 @@ const SCENARIOS: [Scenario; 184] = [
         expected: &["\ncreados", "\ncambiados"],
     },
     Scenario {
+        name: DESKTOP_DRAG,
+        firmware: Firmware::Bios,
+        command_line: "",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                r"> C:\Windows\RustShell\rust-shell.exe",
+                "<esperar 8000><win><esperar 1500>terminal<esperar 1000><intro>",
+            ),
+            (
+                r"C:\>",
+                r"<ir 400,42><arrastrar 185,300>mkdir \Cosas<intro>echo dentro> \Cosas\dentro.txt<intro>cd /d %USERPROFILE%\Desktop<intro>echo hola> carta.txt<intro>mkdir Carpeta<intro>echo creados<intro>",
+            ),
+            (
+                "\ncreados",
+                r"<esperar 2500><foto arrastre-creados>start arke C:\Cosas<intro><esperar 12000><foto arrastre-arke>",
+            ),
+        ],
+        expected: &["\ncreados"],
+    },
+    Scenario {
         name: STARTUP,
         firmware: Firmware::Bios,
         command_line: "",
@@ -4014,6 +4037,55 @@ const SCENARIOS: [Scenario; 184] = [
             "respuesta 2: 1223, cancelado 1, «uno.txt» «uno.txt»",
             "respuesta 3: 0, cancelado 0, «» «uno.txt»",
             "[código de salida: 0x0]",
+            PROGRAMS_DONE,
+        ],
+    },
+    // Two programs, each one with its window. From one to the other: text, rich text, and a file to
+    // a window that wants them, to a field inside it, to one that only takes the path and to a
+    // target of OLE.
+    Scenario {
+        name: "drag-between",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\drag_between.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "ventanas listas",
+                "<esperar 1000><foto entre-antes><ir 45,40><arrastrar 500,0>",
+            ),
+            (
+                "derecha campo: «dos campo uno»",
+                "<esperar 500><ir 425,150><arrastrar -200,0>",
+            ),
+            (
+                "izquierda enriquecido: «base rico»",
+                "<esperar 500><foto entre-texto><ir 60,300><arrastrar 500,0>",
+            ),
+            (
+                "derecha recibe 1:",
+                "<esperar 500><ir 60,300><arrastrar 500,-220>",
+            ),
+            ("en [180, 79]", "<esperar 500><ir 60,300><arrastrar 0,-220>"),
+            (
+                "izquierda campo: «C:",
+                "<esperar 500><foto entre-archivos><ir 425,40><arrastrar -300,350>",
+            ),
+            (
+                "zona, suelta:",
+                "<esperar 500><foto entre-fin><ir 60,40><clic><esc>",
+            ),
+        ],
+        expected: &[
+            "izquierda campo: «»",
+            "derecha enriquecido: «»",
+            "izquierda enriquecido: «base rico», negrita true",
+            r"derecha recibe 1: C:\Users\usuario\arrastrado.txt en [1",
+            "archivo soltado, efecto 1",
+            r"izquierda campo: «C:\Users\usuario\arrastrado.txt»",
+            "zona, entra: «dos campo uno», formatos [13], archivos 0x80040064, se permite 3",
+            "zona, suelta: «dos campo uno»",
+            "adiós",
             PROGRAMS_DONE,
         ],
     },
@@ -6905,6 +6977,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         VOLUME_SLIDER,
         SCREEN_CAPTURE,
         DESKTOP_BIN,
+        DESKTOP_DRAG,
     ]
     .contains(&scenario.name)
     {
@@ -6950,6 +7023,10 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         build.add_graphics(DIRECT3D)?;
         build.add_graphics(OPENGL)?;
     }
+    if scenario.name == DESKTOP_DRAG {
+        build.files.extend(arke()?);
+        build.add_graphics(DIRECT3D)?;
+    }
     if scenario.name == OLD_DISK {
         build.files.extend(separate()?);
         build.files.extend(playforge()?);
@@ -6961,7 +7038,8 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
             data: read(&programs_dir().join("arranque.exe"))?,
         });
     }
-    let memory = match (plays || scenario.name == OLD_DISK, draws) {
+    let is_large = plays || [OLD_DISK, DESKTOP_DRAG].contains(&scenario.name);
+    let memory = match (is_large, draws) {
         (true, _) => MEMORY_MEGABYTES,
         _ if matches!(scenario.firmware, Firmware::Efi) => EFI_MEMORY_MEGABYTES,
         (false, true) => DRAWING_MEMORY_MEGABYTES,

@@ -286,7 +286,7 @@ behind them, and say so with the error that Windows gives in that case:
 - They can be used from other threads of the same program, but not from other programs, so the classes that are
   programs of their own (`LocalServer32`) are not opened. An object that asks for a single thread
   (`ThreadingModel=Apartment`) is given as it is to whoever creates it from another kind of thread.
-- The clipboard works, and in VirtualBox its text and images are shared with the computer. Drag and drop only works between windows of the same thread.
+- The clipboard works, and in VirtualBox its text and images are shared with the computer. Drag and drop works between windows of any program, with text, rich text, files and any other data given in memory or as an `IStream`; images given as a `HBITMAP` or a metafile are not carried to another program. What is dragged has no picture: only the pointer changes. Unlike in Windows, plain text boxes (`EDIT`, such as that of Notepad) also let their text be dragged, and take text and, if no window around them wants the files, their paths.
 - Memory streams, monikers and `HSTRING` are supported. WinRT classes and embedding objects from other
   programs are not. The running object table is separate for each program.
 - Compound documents (`StgOpenStorage`), such as old `.doc` files, can be opened and created. They are
