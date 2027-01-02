@@ -246,7 +246,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 237] = [
+const PROGRAMS: [(&str, &str); 239] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -386,6 +386,8 @@ const PROGRAMS: [(&str, &str); 237] = [
     ("device_notices.exe", TESTS),
     ("file_cache.exe", TESTS),
     ("usb_format.exe", TESTS),
+    ("usb_unix.exe", TESTS),
+    ("drag_between.exe", TESTS),
     ("settings_sound.exe", TESTS),
     ("settings_tree.exe", TESTS),
     ("direct3d.exe", TESTS),

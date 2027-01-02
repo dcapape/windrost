@@ -359,7 +359,7 @@ pub fn link(name: &str, target: &str) -> Result<Owned> {
 
 /// The sizes, in megabytes.
 pub fn create_page_file(path: &str, smallest: i64, largest: i64) -> Result<()> {
-    let path: Vec<u16> = path.encode_utf16().collect();
+    let path: Vec<u16> = format!(r"\??\{path}").encode_utf16().collect();
     let sizes = [smallest, largest].map(|size| size << 20);
     // SAFETY: everything lasts until the end of the call.
     finish(unsafe { NtCreatePagingFile(&Text::of(&path), &sizes[0], &sizes[1], 0) })
