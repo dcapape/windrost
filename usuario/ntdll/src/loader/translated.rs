@@ -42,6 +42,15 @@ pub fn start() -> Result {
     Ok(())
 }
 
+/// What 64-bit code receives when it asks a 32-bit DLL for a function.
+pub fn export(base: u64, name: &CStr, address: u64) -> u64 {
+    match hooks() {
+        // SAFETY: the name is valid during the call.
+        Some(hooks) if is_32(base) => unsafe { (hooks.export)(name.as_ptr(), address) },
+        _ => address,
+    }
+}
+
 /// The current thread starts.
 pub fn attach() {
     if let Some(hooks) = hooks() {

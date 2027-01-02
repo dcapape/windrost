@@ -5,6 +5,9 @@
 //! - `C:name result parameters...`: a function of the program that Windows calls.
 //! - `S:name size32 size64 sized steps...`: a structure, and how to take each field from one layout to the
 //!   other. `sized` is 1 if it starts with its own size.
+//! - `I:name identifier base methods...`: an interface. Each method is like a function, without its object,
+//!   and a `;` goes between them. `?` is one that cannot be described.
+//! - `J:identifier name`: the name of an interface.
 //!
 //! They are sorted, and only the lines that are needed are read.
 
@@ -49,10 +52,26 @@ pub enum Code {
     },
     /// The size of a structure.
     Size(&'static Layout),
-    /// An interface, which would be of the other kind of code.
-    Interface,
+    /// An interface (see `com.rs`).
+    Interface(&'static str),
     /// Where to leave one.
-    InterfaceOut,
+    InterfaceOut(&'static str),
+    /// The same, when another parameter has its identifier.
+    AnyOut(usize),
+    /// Several interfaces in a row, and which parameter says how many.
+    Interfaces(usize, &'static str),
+    /// Room for several.
+    InterfacesOut(usize, &'static str),
+    /// Room for several structures.
+    ListOut(usize, &'static Layout),
+    /// The object whose method is called.
+    This,
+    /// A `VARIANT` by value.
+    Variant,
+    /// The address of a structure that Windows creates and that goes around: the program sees a copy.
+    Shadow(&'static Layout),
+    /// Where the address of one is.
+    ShadowWord(&'static Layout),
     /// A `FILE *` of the C library.
     File,
 }
@@ -74,6 +93,11 @@ pub enum Step {
     Name,
     Overlapped,
     Variant,
+    Interface(&'static str),
+    /// `DISPPARAMS`.
+    Parameters,
+    /// `STGMEDIUM`.
+    Medium,
 }
 
 pub struct Layout {
@@ -85,7 +109,7 @@ pub struct Layout {
 }
 
 /// What follows that beginning in its line.
-fn line(kind: char, name: &str) -> Option<&'static str> {
+pub fn line(kind: char, name: &str) -> Option<&'static str> {
     let text = TEXT.as_bytes();
     let wanted = |line: &[u8]| {
         let own = line[2..].split(|&c| c == b' ').next().unwrap_or(&[]);
@@ -134,6 +158,9 @@ pub fn layout(name: &'static str) -> Option<&'static Layout> {
             "e" => Step::Security,
             "n" => Step::Name,
             "o" => Step::Overlapped,
+            "x" => Step::Interface(more),
+            "p" => Step::Parameters,
+            "g" => Step::Medium,
             _ => Step::Variant,
         };
         (at_32, at_64, step)
@@ -159,8 +186,24 @@ fn code(text: &'static str) -> Option<Code> {
         ("d", _) => Code::Double,
         ("o", _) => Code::Overlapped,
         ("e", _) => Code::Security,
-        ("x", _) => Code::Interface,
-        ("y", _) => Code::InterfaceOut,
+        ("x", name) => Code::Interface(name),
+        ("y", name) => Code::InterfaceOut(name),
+        ("Y", which) => Code::AnyOut(number(which)),
+        ("X", rest) => {
+            let (count, name) = rest.split_once(',')?;
+            Code::Interfaces(number(count), name)
+        }
+        ("j", rest) => {
+            let (count, name) = rest.split_once(',')?;
+            Code::InterfacesOut(number(count), name)
+        }
+        ("n", rest) => {
+            let (count, name) = rest.split_once(',')?;
+            Code::ListOut(number(count), layout(name)?)
+        }
+        ("v", _) => Code::Variant,
+        ("s", name) => Code::Shadow(layout(name)?),
+        ("S", name) => Code::ShadowWord(layout(name)?),
         ("p", _) => Code::File,
         ("w", size) => Code::Whole(number(size)),
         ("I" | "Z", writes) => Code::Word {
@@ -198,6 +241,31 @@ pub fn parse(text: &'static str, convention: &str) -> Option<&'static Signature>
     })))
 }
 
+/// That of a method of an interface.
+pub fn method(text: &'static str) -> Option<&'static Signature> {
+    let mut codes = text.split(' ').map(code);
+    let result = codes.next()??;
+    let mut parameters = alloc::vec![Code::This];
+    for code in codes {
+        parameters.push(code?);
+    }
+    Some(Box::leak(Box::new(Signature {
+        result,
+        parameters,
+        is_cdecl: false,
+        gives_hresult: matches!(result, Code::Signed),
+    })))
+}
+
+/// The name of an interface, which lasts, and its identifier, its base and its methods.
+pub fn interface(name: &str) -> Option<(&'static str, impl Iterator<Item = &'static str> + use<>)> {
+    let rest = line('I', name)?;
+    // The line starts with its name.
+    let end = rest.as_ptr() as usize - TEXT.as_ptr() as usize - 1;
+    let name = TEXT.get(end - name.len()..end)?;
+    Some((name, rest.splitn(3, ' ')))
+}
+
 /// That of a Windows function.
 pub fn function(name: &str) -> Option<&'static Signature> {
     let (convention, rest) = line('F', name)?.split_once(' ')?;
@@ -211,6 +279,9 @@ pub fn callback(name: &'static str) -> Option<&'static Signature> {
         return Some(signature);
     }
     // Those of the C library, which go together with what says them.
+    if let Some(text) = name.strip_prefix('@') {
+        return parse(crate::native::export(text)?.1, "H");
+    }
     let signature = match name.strip_prefix('=') {
         Some(text) => parse(crate::crt::shape(text)?, "C")?,
         // After the colon goes what is only for `messages.rs`.

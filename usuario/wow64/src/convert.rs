@@ -1,5 +1,6 @@
 //! Takes arguments and structures from one kind of code to the other.
 
+use crate::com::{self, Hold, Lent};
 use crate::gateway::{original, trampoline};
 use crate::signatures::{Code, Layout, Signature, Step};
 use crate::{low, read, write};
@@ -22,9 +23,89 @@ fn room(size: usize) -> Box<[u64]> {
     alloc::vec![0; size.div_ceil(8).max(1)].into()
 }
 
+/// What has to last as long as a call, and what is done when it ends.
+pub struct Call {
+    /// Who keeps the objects that there are inside.
+    hold: Hold,
+    /// It follows what is inside other things: not in what a function is going to fill, which still has
+    /// anything.
+    is_deep: bool,
+    lent: Vec<Lent>,
+    rooms: Vec<Box<[u64]>>,
+    /// What a `VARIANT` points to and the function may change: where it is and its copy.
+    inside: Vec<(Inside, u32, u64)>,
+}
+
+#[derive(Clone, Copy)]
+enum Inside {
+    Variant,
+    Object(&'static str),
+    Array,
+}
+
+impl Call {
+    pub fn new(hold: Hold, is_deep: bool) -> Self {
+        Self {
+            hold,
+            is_deep,
+            lent: Vec::new(),
+            rooms: Vec::new(),
+            inside: Vec::new(),
+        }
+    }
+
+    fn room(&mut self, size: usize) -> u64 {
+        self.rooms.push(room(size));
+        self.rooms.last().map_or(0, |room| room.as_ptr() as u64)
+    }
+
+    fn to_64(&mut self, object: u32, name: &str) -> u64 {
+        com::to_64(object, name, self.hold, &mut self.lent)
+    }
+
+    fn to_32(&mut self, object: u64, name: &str) -> u32 {
+        com::to_32(object, name, self.hold, &mut self.lent)
+    }
+
+    /// The function has ended, and the program sees what it has changed.
+    unsafe fn narrow_inside(&mut self) {
+        let mut given = Self::new(Hold::Given, false);
+        for (kind, at_32, at_64) in self.inside.drain(..) {
+            unsafe {
+                match kind {
+                    Inside::Variant => narrow_variant(at_64, at_32, &mut given),
+                    Inside::Object(name) => write(at_32, given.to_32(get(at_64), name)),
+                    Inside::Array => write(at_32, array_32(get(at_64))),
+                }
+            }
+        }
+    }
+
+    unsafe fn widen_inside(&mut self) {
+        let mut given = Self::new(Hold::Given, false);
+        for (kind, at_32, at_64) in self.inside.drain(..) {
+            unsafe {
+                match kind {
+                    Inside::Variant => widen_variant(at_32, at_64, &mut given),
+                    Inside::Object(name) => put(at_64, given.to_64(read(at_32), name)),
+                    Inside::Array => put(at_64, shadowed(read(at_32))),
+                }
+            }
+        }
+    }
+}
+
+pub unsafe fn widen(layout: &Layout, from: u32, to: u64) {
+    unsafe { widen_with(layout, from, to, &mut Call::new(Hold::Given, false)) };
+}
+
+pub unsafe fn narrow(layout: &Layout, from: u64, to: u32) {
+    unsafe { narrow_with(layout, from, to, &mut Call::new(Hold::Given, false)) };
+}
+
 /// Takes a structure to its 64-bit layout. If it starts with its own size and it is that of an older
 /// Windows, with fewer fields, so is the other one.
-pub unsafe fn widen(layout: &Layout, from: u32, to: u64) {
+pub unsafe fn widen_with(layout: &Layout, from: u32, to: u64, call: &mut Call) {
     unsafe {
         let limit = match layout.is_sized {
             true => read::<u32>(from) as usize,
@@ -34,7 +115,8 @@ pub unsafe fn widen(layout: &Layout, from: u32, to: u64) {
         for &(at_32, at_64, step) in &layout.steps {
             let (size, size_64) = match step {
                 Step::Bytes(size) => (size.min(limit.saturating_sub(at_32)), size),
-                Step::Variant => (16, 24),
+                Step::Variant | Step::Parameters => (16, 24),
+                Step::Medium => (12, 24),
                 _ => (4, 8),
             };
             if size == 0 || at_32 + size > limit {
@@ -50,7 +132,19 @@ pub unsafe fn widen(layout: &Layout, from: u32, to: u64) {
                 Step::Security => put(to, security(read(from))),
                 Step::Name => put(to, name(read(from))),
                 Step::Overlapped => put(to, overlapped(read(from), false)),
-                Step::Variant => widen_variant(from, to),
+                Step::Variant => widen_variant(from, to, call),
+                Step::Interface(name) => put(to, call.to_64(read(from), name)),
+                Step::Parameters => widen_parameters(from, to, call),
+                Step::Medium => {
+                    put(to, read::<u32>(from) as u64);
+                    let inside = read::<u32>(from + 4);
+                    let inside = match medium(read(from)) {
+                        Some(name) => call.to_64(inside, name),
+                        None => inside as i32 as u64,
+                    };
+                    put(to + 8, inside);
+                    put(to + 16, call.to_64(read(from + 8), "IUnknown"));
+                }
             }
         }
         if layout.is_sized {
@@ -66,7 +160,7 @@ pub unsafe fn widen(layout: &Layout, from: u32, to: u64) {
 }
 
 /// The opposite. The size at the start stays as it was.
-pub unsafe fn narrow(layout: &Layout, from: u64, to: u32) {
+pub unsafe fn narrow_with(layout: &Layout, from: u64, to: u32, call: &mut Call) {
     unsafe {
         let limit = match layout.is_sized {
             true => read::<u32>(to) as usize,
@@ -76,7 +170,8 @@ pub unsafe fn narrow(layout: &Layout, from: u64, to: u32) {
         for &(at_32, at_64, step) in &layout.steps {
             let size = match step {
                 Step::Bytes(size) => size.min(limit.saturating_sub(at_32)),
-                Step::Variant => 16,
+                Step::Variant | Step::Parameters => 16,
+                Step::Medium => 12,
                 _ => 4,
             };
             if size == 0 || at_32 + size > limit {
@@ -90,7 +185,18 @@ pub unsafe fn narrow(layout: &Layout, from: u64, to: u32) {
                 // It is only read.
                 Step::Security | Step::Name => {}
                 Step::Overlapped => write(to, overlapped_back(get(from))),
-                Step::Variant => copy(from, to as u64, 16),
+                Step::Variant => narrow_variant(from, to, call),
+                Step::Interface(name) => write(to, call.to_32(get(from), name)),
+                Step::Parameters => narrow_parameters(from, to, call),
+                Step::Medium => {
+                    let kind = get(from) as u32;
+                    let inside = match medium(kind) {
+                        Some(name) => call.to_32(get(from + 8), name),
+                        None => get(from + 8) as u32,
+                    };
+                    let owner = call.to_32(get(from + 16), "IUnknown");
+                    write(to, [kind, inside, owner]);
+                }
             }
         }
         if layout.is_sized {
@@ -111,16 +217,194 @@ unsafe fn get(from: u64) -> u64 {
     unsafe { (from as *const u64).read_unaligned() }
 }
 
-/// What a `VARIANT` has inside is in the same place in both, and no address is above 2 GB.
-unsafe fn widen_variant(from: u32, to: u64) {
+/// What the union of a `STGMEDIUM` has, if it is an object.
+fn medium(kind: u32) -> Option<&'static str> {
+    const STREAM: u32 = 4;
+    const STORAGE: u32 = 8;
+    match kind {
+        STREAM => Some("IStream"),
+        STORAGE => Some("IStorage"),
+        _ => None,
+    }
+}
+
+const BY_REFERENCE: u16 = 0x4000;
+const ARRAY: u16 = 0x2000;
+const VECTOR: u16 = 0x1000;
+const VARIANT: u16 = 12;
+const BLOB: u16 = 65;
+
+/// The interface of what a `VARIANT` or a `PROPVARIANT` of that kind has.
+fn object_of(kind: u16) -> Option<&'static str> {
+    match kind {
+        9 => Some("IDispatch"),
+        13 => Some("IUnknown"),
+        66 | 68 => Some("IStream"),
+        67 | 69 => Some("IStorage"),
+        _ => None,
+    }
+}
+
+/// What is inside an address of a `VARIANT`, if it is not the same in both.
+fn inside_of(kind: u16) -> Option<Inside> {
+    let inner = kind & !BY_REFERENCE;
+    match object_of(inner) {
+        Some(name) => Some(Inside::Object(name)),
+        None if inner == VARIANT => Some(Inside::Variant),
+        None if inner & ARRAY != 0 => Some(Inside::Array),
+        None => None,
+    }
+}
+
+/// A `VARIANT` or a `PROPVARIANT`. Almost everything that they have is in the same place in both.
+unsafe fn widen_variant(from: u32, to: u64, call: &mut Call) {
+    const ADDRESSES: [u16; 5] = [8, 30, 31, 71, 72];
     unsafe {
         copy(from as u64, to, 16);
         put(to + 16, 0);
-        const ADDRESSES: [u16; 4] = [8, 9, 13, 0x4000];
-        let kind = read::<u16>(from);
-        if ADDRESSES.contains(&kind) || kind & 0x6000 != 0 {
-            put(to + 8, read::<u32>(from + 8) as u64);
+        let (kind, value) = (read::<u16>(from), read::<u32>(from + 8));
+        let new = if kind & BY_REFERENCE != 0 {
+            match inside_of(kind).filter(|_| call.is_deep && is_address(value)) {
+                Some(inside) => {
+                    let new = call.room(24);
+                    match inside {
+                        Inside::Variant => widen_variant(value, new, call),
+                        Inside::Object(name) => put(new, call.to_64(read(value), name)),
+                        Inside::Array => put(new, shadowed(read(value))),
+                    }
+                    call.inside.push((inside, value, new));
+                    new
+                }
+                None => value as u64,
+            }
+        } else if kind & ARRAY != 0 {
+            shadowed(value)
+        } else if kind & VECTOR != 0 || kind == BLOB {
+            put(to + 16, read::<u32>(from + 12) as u64);
+            value as u64
+        } else if let Some(name) = object_of(kind) {
+            call.to_64(value, name)
+        } else if ADDRESSES.contains(&kind) {
+            value as u64
+        } else {
+            return;
+        };
+        put(to + 8, new);
+    }
+}
+
+unsafe fn narrow_variant(from: u64, to: u32, call: &mut Call) {
+    unsafe {
+        copy(from, to as u64, 16);
+        let kind = (from as *const u16).read_unaligned();
+        let value = get(from + 8);
+        let new = if kind & BY_REFERENCE != 0 {
+            match inside_of(kind).filter(|_| call.is_deep && value >= LOWEST) {
+                Some(inside) => {
+                    let new = low(call.room(16));
+                    match inside {
+                        Inside::Variant => narrow_variant(value, new, call),
+                        Inside::Object(name) => write(new, call.to_32(get(value), name)),
+                        Inside::Array => write(new, array_32(get(value))),
+                    }
+                    call.inside.push((inside, new, value));
+                    new
+                }
+                None => return,
+            }
+        } else if kind & ARRAY != 0 {
+            array_32(value)
+        } else if kind & VECTOR != 0 || kind == BLOB {
+            write(to + 12, get(from + 16) as u32);
+            return;
+        } else if let Some(name) = object_of(kind) {
+            call.to_32(value, name)
+        } else {
+            return;
+        };
+        write(to + 8, new);
+    }
+}
+
+/// `DISPPARAMS`: a list of `VARIANT`, one of numbers and how many there are of each.
+unsafe fn widen_parameters(from: u32, to: u64, call: &mut Call) {
+    unsafe {
+        let [list, names, count, named] = read::<[u32; 4]>(from);
+        let mut own = list as u64;
+        if is_address(list) && count > 0 {
+            own = call.room(count as usize * 24);
+            for index in 0..count {
+                widen_variant(list + index * 16, own + index as u64 * 24, call);
+            }
         }
+        put(to, own);
+        put(to + 8, names as u64);
+        put(to + 16, count as u64 | (named as u64) << 32);
+    }
+}
+
+unsafe fn narrow_parameters(from: u64, to: u32, call: &mut Call) {
+    unsafe {
+        let [list, names, counts] = (from as *const [u64; 3]).read_unaligned();
+        let count = counts as u32;
+        let mut own = list as u32;
+        if list >= LOWEST && count > 0 {
+            own = low(call.room(count as usize * 16));
+            for index in 0..count {
+                narrow_variant(list + index as u64 * 24, own + index * 16, call);
+            }
+        }
+        write(to, [own, names as u32, count, (counts >> 32) as u32]);
+    }
+}
+
+/// The structures that Windows creates and that the program only looks at: by where each one is, its copy,
+/// and the other way around.
+struct Shadows {
+    copies: BTreeMap<(u64, usize), u32>,
+    originals: BTreeMap<u32, u64>,
+}
+
+static SHADOWS: Lock<Shadows> = Lock::new(Shadows {
+    copies: BTreeMap::new(),
+    originals: BTreeMap::new(),
+});
+
+/// The copy that the program sees, as the original one is now.
+pub unsafe fn shadow(layout: &'static Layout, real: u64) -> u32 {
+    /// Some have a list at the end.
+    const MORE: usize = 64;
+    if real < LOWEST {
+        return real as u32;
+    }
+    let mut shadows = SHADOWS.lock();
+    let shadows = &mut *shadows;
+    let key = (real, layout as *const Layout as usize);
+    let at = *shadows.copies.entry(key).or_insert_with(|| {
+        let new = low(Box::leak(room(layout.size_32 + MORE)).as_ptr() as u64);
+        shadows.originals.insert(new, real);
+        new
+    });
+    unsafe {
+        if layout.is_sized {
+            write(at, layout.size_32 as u32);
+        }
+        narrow(layout, real, at);
+    }
+    at
+}
+
+/// The original one.
+pub fn shadowed(at: u32) -> u64 {
+    let known = SHADOWS.lock().originals.get(&at).copied();
+    known.unwrap_or(at as i32 as u64)
+}
+
+/// `SAFEARRAY`.
+unsafe fn array_32(real: u64) -> u32 {
+    match crate::signatures::layout("SAFEARRAY") {
+        Some(layout) => unsafe { shadow(layout, real) },
+        None => real as u32,
     }
 }
 
@@ -227,6 +511,11 @@ enum After {
     Structure(&'static Layout, u32, Box<[u64]>),
     Word(u32, Box<u64>),
     Security(u32, Box<[u64; 5]>),
+    /// An object that the function gives, and which interface it is.
+    Object(u32, Box<u64>, Option<&'static str>),
+    Objects(u32, Box<[u64]>, &'static str),
+    List(&'static Layout, u32, Box<[u64]>),
+    Shadow(&'static Layout, u32, Box<u64>),
     /// It is only kept until the function ends.
     Nothing(#[allow(dead_code)] Box<[u64]>),
 }
@@ -262,6 +551,9 @@ pub struct Arguments {
     /// What to answer without calling it, because 32-bit code cannot use it.
     pub refusal: Option<u32>,
     after: Vec<After>,
+    /// What is inside the structures that are only read, and inside those that are filled.
+    read: Call,
+    filled: Call,
 }
 
 impl Arguments {
@@ -274,22 +566,40 @@ impl Arguments {
             places: 0,
             refusal: None,
             after: Vec::new(),
+            read: Call::new(Hold::Lent, true),
+            filled: Call::new(Hold::Lent, false),
         };
         let place = |index: usize| at + index as u32 * 4;
         for &code in &signature.parameters {
-            unsafe { this.add(signature, code, place(this.places), name) };
+            unsafe { this.add(code, place(this.places), name) };
         }
         // How many there are in a list comes before or after it.
         for (index, &code) in signature.parameters.iter().enumerate() {
-            if let Code::List { count, layout } = code {
-                let count = this.values.all[count] as u32 as usize;
-                unsafe { this.list(index, count, layout) };
+            let how_many = |count: usize| this.values.all[count] as u32 as usize;
+            match code {
+                Code::List { count, layout } => {
+                    let count = how_many(count);
+                    unsafe { this.list(index, count, layout) };
+                }
+                Code::Interfaces(count, name) => {
+                    let (count, from) = (how_many(count), this.values.all[index] as u32);
+                    if is_address(from) && count <= 0x1_0000 {
+                        let to = this.read.room(count * 8);
+                        for index in 0..count {
+                            let object = unsafe { read(from + index as u32 * 4) };
+                            let new = this.read.to_64(object, name);
+                            unsafe { put(to + index as u64 * 8, new) };
+                        }
+                        this.values.all[index] = to;
+                    }
+                }
+                _ => {}
             }
         }
         this
     }
 
-    unsafe fn add(&mut self, signature: &Signature, code: Code, at: u32, name: &str) {
+    unsafe fn add(&mut self, code: Code, at: u32, name: &str) {
         unsafe {
             let value = read::<u32>(at);
             let signed = value as i32 as u64;
@@ -313,7 +623,11 @@ impl Arguments {
                 Code::Structure { layout, writes } if is_address(value) => {
                     let new = room(layout.size_64);
                     let to = new.as_ptr() as u64;
-                    widen(layout, value, to);
+                    let call = match writes {
+                        true => &mut self.filled,
+                        false => &mut self.read,
+                    };
+                    widen_with(layout, value, to, call);
                     self.after.push(match writes {
                         true => After::Structure(layout, value, new),
                         false => After::Nothing(new),
@@ -374,18 +688,48 @@ impl Arguments {
                     true => layout.size_64 as u64,
                     false => value as u64,
                 },
-                Code::Interface => {
-                    if value != 0 {
-                        self.refuse(signature, name);
-                    }
-                    0
+                Code::Interfaces(..) => signed,
+                Code::This => com::real(value),
+                Code::Interface(name) => self.read.to_64(value, name),
+                Code::InterfaceOut(_)
+                | Code::AnyOut(_)
+                | Code::InterfacesOut(..)
+                | Code::ListOut(..)
+                | Code::ShadowWord(_)
+                    if !is_address(value) =>
+                {
+                    signed
                 }
-                Code::InterfaceOut => {
-                    if is_address(value) {
-                        write(value, 0u32);
-                    }
-                    self.refuse(signature, name);
-                    0
+                Code::InterfaceOut(name) => self.object(value, Some(name)),
+                Code::AnyOut(which) => {
+                    let name = com::name_of(self.values.all[which]);
+                    self.object(value, name)
+                }
+                Code::InterfacesOut(count, name) => {
+                    let new = room(self.values.all[count] as u32 as usize * 8);
+                    let to = new.as_ptr() as u64;
+                    self.after.push(After::Objects(value, new, name));
+                    to
+                }
+                Code::ListOut(count, layout) => {
+                    let count = self.values.all[count] as u32 as usize;
+                    let new = room(count * layout.size_64);
+                    let to = new.as_ptr() as u64;
+                    self.after.push(After::List(layout, value, new));
+                    to
+                }
+                Code::Variant => {
+                    self.places += 3;
+                    let to = self.read.room(24);
+                    widen_variant(at, to, &mut self.read);
+                    to
+                }
+                Code::Shadow(_) => shadowed(value),
+                Code::ShadowWord(layout) => {
+                    let new = Box::new(shadowed(read(value)));
+                    let to = &raw const *new as u64;
+                    self.after.push(After::Shadow(layout, value, new));
+                    to
                 }
                 Code::File => crate::crt::file(value),
             };
@@ -393,24 +737,13 @@ impl Arguments {
         }
     }
 
-    /// There are no interfaces between both kinds of code.
-    fn refuse(&mut self, signature: &Signature, name: &str) {
-        const CLASS_NOT_REGISTERED: u32 = 0x8004_0154;
-        const NOT_IMPLEMENTED: u32 = 0x8000_4001;
-        const CALL_NOT_IMPLEMENTED: u32 = 120;
-        self.refusal = Some(match name {
-            // Without dropping things in, the rest of the program goes on.
-            "RegisterDragDrop" => 0,
-            _ if name.starts_with("CoCreateInstance") || name == "CoGetClassObject" => {
-                CLASS_NOT_REGISTERED
-            }
-            _ if signature.gives_hresult => NOT_IMPLEMENTED,
-            _ => {
-                // SAFETY: it has no requirements.
-                unsafe { crate::RtlSetLastWin32Error(CALL_NOT_IMPLEMENTED) };
-                0
-            }
-        });
+    /// Room for an object that the function gives.
+    unsafe fn object(&mut self, at: u32, name: Option<&'static str>) -> u64 {
+        let new = Box::new(0);
+        let to = &raw const *new as u64;
+        unsafe { write(at, 0u32) };
+        self.after.push(After::Object(at, new, name));
+        to
     }
 
     unsafe fn keep(&mut self, from: u32, size: usize) -> u64 {
@@ -433,7 +766,10 @@ impl Arguments {
             let to = to + (index * size) as u64;
             unsafe {
                 match layout {
-                    Some(layout) => widen(layout, from + (index * layout.size_32) as u32, to),
+                    Some(layout) => {
+                        let from = from + (index * layout.size_32) as u32;
+                        widen_with(layout, from, to, &mut self.read);
+                    }
                     None => put(to, read::<i32>(from + index as u32 * 4) as u64),
                 }
             }
@@ -443,11 +779,49 @@ impl Arguments {
     }
 
     /// Gives the program what the function has written.
-    pub unsafe fn finish(&mut self, _result: u64) {
+    pub unsafe fn finish(&mut self, result: u64, gives_hresult: bool) {
+        let has_failed = gives_hresult && (result as i32) < 0;
+        let mut given = Call::new(Hold::Given, false);
+        unsafe {
+            self.read.narrow_inside();
+        }
         for after in self.after.drain(..) {
             unsafe {
                 match after {
-                    After::Structure(layout, at, new) => narrow(layout, new.as_ptr() as u64, at),
+                    After::Object(at, new, Some(name)) => {
+                        let object = get(&raw const *new as u64);
+                        if !has_failed {
+                            write(at, given.to_32(object, name));
+                        }
+                    }
+                    After::Object(_, new, None) => {
+                        let object = get(&raw const *new as u64);
+                        if !has_failed && object != 0 {
+                            crate::report(
+                                "wow64: se ha dado un objeto de una interfaz que no se conoce",
+                            );
+                        }
+                    }
+                    After::Objects(at, new, name) if !has_failed => {
+                        for (at, index) in (at..).step_by(4).zip(0..new.len()) {
+                            let object = get(new.as_ptr().add(index) as u64);
+                            write(at, given.to_32(object, name));
+                        }
+                    }
+                    After::List(layout, at, new) if !has_failed => {
+                        for index in 0..new.len() * 8 / layout.size_64 {
+                            let from = new.as_ptr() as u64 + (index * layout.size_64) as u64;
+                            let to = at + (index * layout.size_32) as u32;
+                            narrow_with(layout, from, to, &mut given);
+                        }
+                    }
+                    After::Objects(..) | After::List(..) => {}
+                    After::Shadow(layout, at, new) => {
+                        write(at, shadow(layout, get(&raw const *new as u64)));
+                    }
+                    After::Structure(layout, at, new) => {
+                        narrow_with(layout, new.as_ptr() as u64, at, &mut given);
+                    }
                     After::Word(at, new) => write(at, *new as u32),
                     After::Security(at, new) => {
                         // Only if it has changed: many are constants.
@@ -469,11 +843,17 @@ impl Arguments {
 pub struct Places {
     pub places: Vec<u32>,
     after: Vec<(u64, After32)>,
+    read: Call,
+    filled: Call,
 }
 
 enum After32 {
     Structure(&'static Layout, Box<[u64]>),
     Word(Box<u64>, bool),
+    Object(Box<u64>, Option<&'static str>),
+    Objects(Box<[u64]>, u32, &'static str),
+    List(&'static Layout, u32, Box<[u64]>),
+    Shadow(Box<u64>),
     Nothing(#[allow(dead_code)] Box<[u64]>),
 }
 
@@ -486,6 +866,8 @@ pub unsafe fn arguments_32(
     let mut this = Places {
         places: Vec::with_capacity(8),
         after: Vec::new(),
+        read: Call::new(Hold::Lent, true),
+        filled: Call::new(Hold::Lent, false),
     };
     for (index, &code) in signature.parameters.iter().enumerate() {
         unsafe {
@@ -494,14 +876,14 @@ pub unsafe fn arguments_32(
                 0..4 => *floats.add(index),
                 _ => value,
             };
-            this.add(code, value, float);
+            this.add(code, value, float, values);
         }
     }
     this
 }
 
 impl Places {
-    unsafe fn add(&mut self, code: Code, value: u64, float: u64) {
+    unsafe fn add(&mut self, code: Code, value: u64, float: u64, values: *const u64) {
         let mut long = |value: u64| {
             self.places.extend([value as u32, (value >> 32) as u32]);
         };
@@ -521,7 +903,11 @@ impl Places {
                     let new = room(layout.size_32);
                     let to = low(new.as_ptr() as u64);
                     write(to, layout.size_32 as u32);
-                    narrow(layout, value, to);
+                    let call = match writes {
+                        true => &mut self.filled,
+                        false => &mut self.read,
+                    };
+                    narrow_with(layout, value, to, call);
                     self.after.push(match writes {
                         true => (value, After32::Structure(layout, new)),
                         false => (0, After32::Nothing(new)),
@@ -537,18 +923,111 @@ impl Places {
                 }
                 Code::Callback(name) => original(value, name),
                 Code::Overlapped => overlapped_back(value),
+                Code::This => com::object(value),
+                Code::Interface(name) => self.read.to_32(value, name),
+                Code::Shadow(layout) => shadow(layout, value),
+                Code::Variant => {
+                    let at = low(self.read.room(16));
+                    narrow_variant(value, at, &mut self.read);
+                    return self.places.extend(read::<[u32; 4]>(at));
+                }
+                Code::InterfaceOut(_) | Code::AnyOut(_) | Code::ShadowWord(_)
+                    if value >= LOWEST =>
+                {
+                    let after = match code {
+                        Code::InterfaceOut(name) => After32::Object(Box::new(0), Some(name)),
+                        Code::AnyOut(which) => {
+                            After32::Object(Box::new(0), com::name_of(*values.add(which)))
+                        }
+                        _ => After32::Shadow(Box::new(0)),
+                    };
+                    put(value, 0);
+                    self.after.push((value, after));
+                    match self.after.last() {
+                        Some((_, After32::Object(new, _) | After32::Shadow(new))) => {
+                            low(&raw const **new as u64)
+                        }
+                        _ => 0,
+                    }
+                }
+                Code::InterfacesOut(count, name) if value >= LOWEST => {
+                    let count = *values.add(count) as u32;
+                    let new = room(count as usize * 4);
+                    let to = low(new.as_ptr() as u64);
+                    self.after.push((value, After32::Objects(new, count, name)));
+                    to
+                }
+                Code::ListOut(count, layout) if value >= LOWEST => {
+                    let count = *values.add(count) as u32;
+                    let new = room(count as usize * layout.size_32);
+                    let to = low(new.as_ptr() as u64);
+                    self.after.push((value, After32::List(layout, count, new)));
+                    to
+                }
+                Code::Interfaces(count, name) if value >= LOWEST => {
+                    let count = *values.add(count) as u32;
+                    let to = low(self.read.room(count as usize * 4));
+                    for index in 0..count {
+                        let object = self.read.to_32(get(value + index as u64 * 8), name);
+                        write(to + index * 4, object);
+                    }
+                    to
+                }
+                Code::List { count, layout } if value >= LOWEST => {
+                    let count = *values.add(count) as u32;
+                    let size = layout.map_or(4, |layout| layout.size_32) as u32;
+                    let to = low(self.read.room((count * size) as usize));
+                    for index in 0..count {
+                        let to = to + index * size;
+                        match layout {
+                            Some(layout) => {
+                                let from = value + index as u64 * layout.size_64 as u64;
+                                write(to, size);
+                                narrow_with(layout, from, to, &mut self.read);
+                            }
+                            None => write(to, get(value + index as u64 * 8) as u32),
+                        }
+                    }
+                    to
+                }
                 _ => value as u32,
             };
             self.places.push(new);
         }
     }
 
-    pub unsafe fn finish(&mut self) {
+    pub unsafe fn finish(&mut self, result: u64, gives_hresult: bool) {
+        let has_failed = gives_hresult && (result as i32) < 0;
+        let mut given = Call::new(Hold::Given, false);
+        unsafe { self.read.widen_inside() };
         for (at, after) in self.after.drain(..) {
             unsafe {
                 match after {
                     _ if at == 0 => {}
-                    After32::Structure(layout, new) => widen(layout, low(new.as_ptr() as u64), at),
+                    After32::Structure(layout, new) => {
+                        widen_with(layout, low(new.as_ptr() as u64), at, &mut given);
+                    }
+                    After32::Object(new, Some(name)) if !has_failed => {
+                        let object = get(&raw const *new as u64) as u32;
+                        put(at, given.to_64(object, name));
+                    }
+                    After32::Objects(new, count, name) if !has_failed => {
+                        let from = low(new.as_ptr() as u64);
+                        for index in 0..count {
+                            let object = given.to_64(read(from + index * 4), name);
+                            put(at + index as u64 * 8, object);
+                        }
+                    }
+                    After32::List(layout, count, new) if !has_failed => {
+                        let from = low(new.as_ptr() as u64);
+                        for index in 0..count {
+                            let from = from + index * layout.size_32 as u32;
+                            let to = at + index as u64 * layout.size_64 as u64;
+                            widen_with(layout, from, to, &mut given);
+                        }
+                    }
+                    After32::Object(..) | After32::Objects(..) | After32::List(..) => {}
+                    After32::Shadow(new) => put(at, shadowed(get(&raw const *new as u64) as u32)),
                     After32::Word(new, true) => put(at, *new as u32 as i32 as u64),
                     After32::Word(new, false) => put(at, *new as u32 as u64),
                     After32::Nothing(_) => {}

@@ -417,7 +417,7 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
         Some("xaudio2_9.dll")
     } else if is("propsys.dll") {
         Some("oleaut32.dll")
-    } else if is("shlwapi.dll") || is("shcore.dll") || is("winhttp.dll") {
+    } else if is("shlwapi.dll") || is("shcore.dll") || is("winhttp.dll") || is("shfolder.dll") {
         Some("shell32.dll")
     } else if is("bcrypt.dll") || is("ncrypt.dll") || is("cryptui.dll") {
         Some("crypt32.dll")
@@ -1430,6 +1430,10 @@ pub unsafe extern "system" fn LdrGetProcedureAddress(
     let found = resolve(base, symbol, &mut pending);
     match initialize(pending).and(found) {
         Ok(found) => {
+            let found = match symbol {
+                Symbol::Name(name) => translated::export(base, name, found),
+                Symbol::Ordinal(_) => found,
+            };
             unsafe { *address = found };
             Status::SUCCESS
         }

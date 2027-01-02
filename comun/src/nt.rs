@@ -1538,6 +1538,11 @@ pub mod memory {
     pub const WRITE_WATCH: u32 = 0x20_0000;
     /// The program itself will put there the pages that it has asked for.
     pub const PHYSICAL: u32 = 0x40_0000;
+    /// It would rather have the highest place. It is only a preference.
+    pub const TOP_DOWN: u32 = 0x10_0000;
+    /// What those pages have is no longer needed, or it is again.
+    pub const RESET: u32 = 0x8_0000;
+    pub const RESET_UNDO: u32 = 0x100_0000;
 
     /// What is done with the pages that a program hands out itself.
     pub mod physical {

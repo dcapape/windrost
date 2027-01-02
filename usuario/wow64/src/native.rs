@@ -162,3 +162,19 @@ pub fn function(name: &str) -> Option<&'static Signature> {
 pub fn shape(name: &str) -> Option<&'static str> {
     SHAPES.iter().find(|one| one.0 == name).map(|one| one.1)
 }
+
+/// The functions of the DLLs of programs that Windows looks for.
+const EXPORTS: &[(&str, &str)] = &[
+    ("@DllGetClassObject", "i i i Y1"),
+    ("@DllCanUnloadNow", "i"),
+    ("@DllRegisterServer", "i"),
+    ("@DllUnregisterServer", "i"),
+    ("@DllInstall", "i i i"),
+    ("@DllGetVersion", "i i"),
+    ("@CPlApplet", "i i u i i"),
+];
+
+/// The name of the signature of one of them, and what it says.
+pub fn export(name: &str) -> Option<&'static (&'static str, &'static str)> {
+    EXPORTS.iter().find(|one| &one.0[1..] == name)
+}

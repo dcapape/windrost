@@ -42,6 +42,9 @@ pub struct Hooks {
         context: *mut Context,
         stack: u64,
     ) -> i32,
+    /// Address for 64-bit code of a function of a 32-bit DLL, or the same one if it is not known what it
+    /// takes.
+    pub export: unsafe extern "system" fn(name: *const c_char, address: u64) -> u64,
     /// Where 32-bit code calls 64-bit code from: the walk of the stack stops there.
     pub gate: [u64; 2],
 }

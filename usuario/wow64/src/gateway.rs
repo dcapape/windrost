@@ -73,6 +73,8 @@ enum Kind {
     Function(&'static Signature),
     /// How many places it takes off the stack.
     Own(Own, usize),
+    /// A method, by its place in the table of its object.
+    Method(usize, &'static Signature),
 }
 
 struct Record {
@@ -147,6 +149,11 @@ pub fn to_function(target: u64, name: &'static str, signature: &'static Signatur
     gateway(target, name, Kind::Function(signature))
 }
 
+/// The same for a method of the objects of 64 bits.
+pub fn to_method(index: usize, name: &'static str, signature: &'static Signature) -> u32 {
+    gateway(0, name, Kind::Method(index, signature))
+}
+
 /// The same for one that is written here. `places` is how many it takes off the stack.
 pub fn to_own(target: u64, name: &'static str, function: Own, places: usize) -> u32 {
     gateway(target, name, Kind::Own(function, places))
@@ -176,11 +183,28 @@ pub fn trampoline(function: u32, name: &'static str) -> u64 {
     let Some(signature) = callback_signature(name) else {
         return function as u64;
     };
-    let record: &'static Back = Box::leak(Box::new(Back {
-        function,
+    let at = make_trampoline(Back {
+        function: Place::At(function),
         name,
         signature,
-    }));
+    });
+    let mut known = KNOWN.lock();
+    known.trampolines.insert((function, name), at);
+    known.originals.insert(at, function);
+    at
+}
+
+/// The address that goes in the table of an object of 64 bits for a method of one of 32.
+pub fn method_trampoline(index: usize, name: &'static str, signature: &'static Signature) -> u64 {
+    make_trampoline(Back {
+        function: Place::Method(index),
+        name,
+        signature,
+    })
+}
+
+fn make_trampoline(back: Back) -> u64 {
+    let record: &'static Back = Box::leak(Box::new(back));
     // mov r10, record; mov r11, callback_entry; jmp r11
     let mut code = [0; 23];
     code[..2].copy_from_slice(&[0x49, 0xBA]);
@@ -188,11 +212,12 @@ pub fn trampoline(function: u32, name: &'static str) -> u64 {
     code[10..12].copy_from_slice(&[0x49, 0xBB]);
     code[12..20].copy_from_slice(&(callback_entry as *const () as u64).to_le_bytes());
     code[20..].copy_from_slice(&[0x41, 0xFF, 0xE3]);
-    let at = piece(&code) as u64;
-    let mut known = KNOWN.lock();
-    known.trampolines.insert((function, name), at);
-    known.originals.insert(at, function);
-    at
+    piece(&code) as u64
+}
+
+/// The 32-bit function of a trampoline, if it is one.
+pub fn behind(trampoline: u64) -> Option<u32> {
+    KNOWN.lock().originals.get(&trampoline).copied()
 }
 
 /// What 32-bit code sees of a function that Windows gives it: its own, if it was, or a gateway.
@@ -276,11 +301,31 @@ unsafe extern "C" {
     fn gate_entry();
 }
 
+/// To see what a program does: it is built with `WOW64_TRACE=1`.
+const TRACED: bool = option_env!("WOW64_TRACE").is_some();
+
+fn trace(name: &str, from: u32, at: u32) {
+    const MANY: [&str; 5] = ["Enter", "Leave", "Tls", "Heap", "Interlocked"];
+    static LAST: Lock<&str> = Lock::new("");
+    let last = core::mem::replace(&mut *LAST.lock(), "");
+    let is_new = last.as_ptr() != name.as_ptr();
+    // SAFETY: a record lasts as long as the process.
+    *LAST.lock() = unsafe { core::mem::transmute::<&str, &'static str>(name) };
+    if is_new && !MANY.iter().any(|one| name.starts_with(one)) {
+        let arguments: [u32; 4] = unsafe { read(at) };
+        let id = crate::thread::id();
+        crate::report(&alloc::format!("#{id} {name} {arguments:x?} {from:x}"));
+    }
+}
+
 /// 32-bit code calls a Windows function.
 unsafe extern "system" fn gate(frame: &mut Frame) -> u64 {
     // SAFETY: the gateway put it there.
     let record = unsafe { &*(frame.record as u64 as *const Record) };
     let at = frame.esp + 4;
+    if TRACED {
+        trace(record.name, frame.eip, at);
+    }
     let result = match record.kind {
         Kind::Own(function, places) => {
             frame.esp = at + places as u32 * 4;
@@ -292,7 +337,7 @@ unsafe extern "system" fn gate(frame: &mut Frame) -> u64 {
             };
             unsafe { function(&mut call) }
         }
-        Kind::Function(signature) => unsafe {
+        Kind::Function(signature) | Kind::Method(_, signature) => unsafe {
             let mut arguments = Arguments::new(signature, at, record.name);
             let taken = match signature.is_cdecl {
                 true => 0,
@@ -304,14 +349,18 @@ unsafe extern "system" fn gate(frame: &mut Frame) -> u64 {
                 None => {
                     let mut float = 0.0;
                     let values = &arguments.values;
-                    let result = call_64(record.target, values.as_ptr(), values.len(), &mut float);
+                    let target = match record.kind {
+                        Kind::Method(index, _) => crate::com::method_64(*values.as_ptr(), index),
+                        _ => record.target,
+                    };
+                    let result = call_64(target, values.as_ptr(), values.len(), &mut float);
                     for (index, code) in signature.parameters.iter().enumerate() {
                         if let Code::File = code {
                             let value = *arguments.values.as_ptr().add(index);
                             crate::crt::file_used(value, record.name);
                         }
                     }
-                    arguments.finish(result);
+                    arguments.finish(result, signature.gives_hresult);
                     match signature.result {
                         Code::File => crate::crt::file_32(result) as u64,
                         Code::Double => {
@@ -325,6 +374,7 @@ unsafe extern "system" fn gate(frame: &mut Frame) -> u64 {
                             0
                         }
                         Code::Callback(name) => original(result, name) as u64,
+                        Code::Shadow(layout) => crate::convert::shadow(layout, result) as u64,
                         // EDX is not part of the others.
                         Code::Long => result,
                         _ => result as u32 as u64,
@@ -394,9 +444,15 @@ pub unsafe extern "system" fn call_64(
     )
 }
 
+enum Place {
+    At(u32),
+    /// In the table of its object, which is the first argument.
+    Method(usize),
+}
+
 /// What a trampoline calls.
 struct Back {
-    function: u32,
+    function: Place,
     name: &'static str,
     signature: &'static Signature,
 }
@@ -427,10 +483,24 @@ unsafe extern "system" fn callback_entry() {
 /// Windows calls a function of the program.
 unsafe extern "system" fn callback(back: &Back, values: *const u64, floats: *const u64) -> u64 {
     unsafe {
+        let function = match back.function {
+            Place::At(function) => function,
+            Place::Method(index) => {
+                let mut converted = arguments_32(back.signature, values, floats);
+                let function = crate::com::method_32(converted.places[0], index);
+                let result = call_32(function, &converted.places);
+                converted.finish(result, back.signature.gives_hresult);
+                return match back.signature.result {
+                    Code::Long => result,
+                    Code::Signed => result as i32 as u64,
+                    _ => result as u32 as u64,
+                };
+            }
+        };
         if back.name == "WNDPROC" || back.name == "DLGPROC" {
             let value = |index| *values.add(index);
             return crate::messages::to_program(
-                back.function,
+                function,
                 value(0),
                 value(1) as u32,
                 value(2),
@@ -439,16 +509,17 @@ unsafe extern "system" fn callback(back: &Back, values: *const u64, floats: *con
         }
         if back.name.starts_with("HOOKPROC:") {
             let value = |index| *values.add(index);
-            let (code, function) = (value(0) as u32, back.function);
+            let code = value(0) as u32;
             return crate::messages::hook(back.name, function, code, value(1), value(2));
         }
         let mut converted = arguments_32(back.signature, values, floats);
-        let result = call_32(back.function, &converted.places);
-        converted.finish();
+        let result = call_32(function, &converted.places);
+        converted.finish(result, back.signature.gives_hresult);
         match back.signature.result {
             Code::Long => result,
             Code::Signed => result as i32 as u64,
             Code::Callback(name) => trampoline(result as u32, name),
+            Code::Shadow(_) => crate::convert::shadowed(result as u32),
             _ => result as u32 as u64,
         }
     }

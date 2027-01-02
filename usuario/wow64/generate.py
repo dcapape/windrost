@@ -1,24 +1,17 @@
 #!/usr/bin/env python3
 """Writes `src/signatures.txt`: what each Windows function takes, and where the fields of its structures are
-in 32 and in 64 bits. It comes from the `windows-sys` crate, which has them all.
+in 32 and in 64 bits. It comes from the `windows-sys` crate, which has them all, and from `windows`, which also
+has the interfaces.
 
-    python3 usuario/wow64/generate.py <folder of windows-sys>
+    python3 usuario/wow64/generate.py <folder of windows-sys> <folder of windows>
 
-`cargo fetch` leaves it in `~/.cargo/registry/src`. Only the functions that windrost has are written: it has
+They are downloaded from crates.io. Only the functions and interfaces that windrost has are written: it has
 to be run again when some are added. `src/signatures.rs` says how the file is read.
 """
 
 import pathlib
 import re
 import sys
-
-LIBRARIES = """kernel32 advapi32 user32 gdi32 ntdll shell32 shlwapi ole32 oleaut32 comctl32 comdlg32 version
-winmm ws2_32 mswsock psapi userenv bcrypt iphlpapi msimg32 crypt32 imm32 uxtheme dwmapi wininet winhttp netapi32
-secur32 dbghelp imagehlp powrprof rpcrt4 wtsapi32 api-ms-win-core-synch-l1-2-0 shcore urlmon setupapi cfgmgr32
-mpr dnsapi bcryptprimitives api-ms-win-core-file-fromapp-l1-1-0 winspool usp10 pdh normaliz d3d9 d3d10 d3d11 d3d12
-dxgi ddraw dsound dinput8 xinput1_4 avifil32 avicap32 msvfw32 msacm32 msi oleacc rstrtmgr wevtapi wldap32 lz32 hid
-tdh uiautomationcore cabinet dwrite d2d1 wlanapi credui wintrust cryptui authz traffic ktmw32 cldapi
-xaudio2_8""".split()
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PRIMITIVES = {"u8": 1, "i8": 1, "bool": 1, "u16": 2, "i16": 2, "u32": 4, "i32": 4, "f32": 4, "u64": 8, "i64": 8,
@@ -37,6 +30,9 @@ SIZES = {"VirtualQuery": (1, 2), "VirtualQueryEx": (2, 3), "GetProcessMemoryInfo
          "K32GetProcessMemoryInfo": (1, 2), "SHGetFileInfoW": (2, 3), "SHGetFileInfoA": (2, 3),
          "GetModuleInformation": (2, 3), "K32GetModuleInformation": (2, 3), "GetPerformanceInfo": (0, 1),
          "K32GetPerformanceInfo": (0, 1), "SendInput": (1, 2), "RegisterRawInputDevices": (0, 2)}
+# Those that Windows creates and programs only look at. They see a copy, and their address says which one it is.
+SHADOWS = {"SAFEARRAY", "CERT_CONTEXT", "CRL_CONTEXT", "CTL_CONTEXT", "CERT_CHAIN_CONTEXT", "TYPEATTR", "TLIBATTR",
+           "VARDESC", "FUNCDESC"}
 # Structures that go in window messages, which no function mentions.
 IN_MESSAGES = """CREATESTRUCTW CWPSTRUCT CWPRETSTRUCT MOUSEHOOKSTRUCT MDICREATESTRUCTW WINDOWPOS DRAWITEMSTRUCT MEASUREITEMSTRUCT DELETEITEMSTRUCT
 COMPAREITEMSTRUCT COPYDATASTRUCT HELPINFO MDINEXTMENU MSG NMHDR LVITEMW LVCOLUMNW LVFINDINFOW LVHITTESTINFO TVITEMW
@@ -48,6 +44,13 @@ NMTBGETINFOTIPW NMTTDISPINFOW NMTTCUSTOMDRAW NMUPDOWN NMMOUSE NMKEY NMCHAR NMLIN
 NMDAYSTATE NMREBARCHILDSIZE NMREBARAUTOBREAK NMREBAR NMOBJECTNOTIFY NMIPADDRESS CHARRANGE TEXTRANGEW FINDTEXTW FINDTEXTEXW
 FORMATRANGE EDITSTREAM ENLINK MSGFILTER SELCHANGE REQRESIZE ENPROTECTED EDITBALLOONTIP COMBOBOXINFO COMBOBOXEXITEMW
 NMCOMBOBOXEXW PBRANGE BUTTON_IMAGELIST PSHNOTIFY PROPSHEETPAGEW BITMAP DIBSECTION""".split()
+# Those that go in the answers that `lists.rs` changes.
+IN_MESSAGES += """ENUM_SERVICE_STATUS_PROCESSA ENUM_SERVICE_STATUS_PROCESSW QUERY_SERVICE_CONFIGA SERVICE_DESCRIPTIONW
+SERVICE_FAILURE_ACTIONSW SERVICE_REQUIRED_PRIVILEGES_INFOW IP_ADDR_STRING IP_PER_ADAPTER_INFO_W2KSP1
+IP_ADAPTER_UNICAST_ADDRESS_LH IP_ADAPTER_ANYCAST_ADDRESS_XP IP_ADAPTER_MULTICAST_ADDRESS_XP
+IP_ADAPTER_DNS_SERVER_ADDRESS_XP IP_ADAPTER_PREFIX_XP IP_ADAPTER_WINS_SERVER_ADDRESS_LH
+IP_ADAPTER_GATEWAY_ADDRESS_LH""".split()
+IN_MESSAGES += [f"{kind}_INFO_{level}{letter}" for kind in ("PRINTER", "DRIVER", "JOB") for level in range(1, 10) for letter in "AW"]
 
 aliases, callbacks, structures, constants, functions = {}, {}, {}, {}, {}
 
@@ -89,7 +92,7 @@ def read(source):
     text = source.read_text()
     for found in re.finditer(r'link!\("([^"]+)"\s+"(\w+)"(?:\s+"[^"]*")?\s+fn (\w+)(\(.*)\);', text):
         library, convention, name, rest = found.groups()
-        if library.rsplit(".", 1)[0].lower() in LIBRARIES and "..." not in rest:
+        if "..." not in rest:
             functions[name] = (convention, *signature(rest))
     for name, kind in re.findall(r"pub type (\w+) = (.*?);\n", text):
         found = re.search(r'extern "(?:system|C)" fn(\(.*)>$', kind)
@@ -130,6 +133,160 @@ def resolve(kind):
         kind = new
     return kind
 
+
+# --- Interfaces ---
+
+# By name: the identifier, the one that it extends and its methods, with what each parameter is.
+interfaces = {}
+# What the parameters of functions are, when they are interfaces: by function and position.
+typed = {}
+# Of each structure, the fields that are interfaces.
+holders = {}
+
+
+def last(path):
+    return re.sub(r"(?:\w+\s*::\s*)+", "", path).strip()
+
+
+def wanted_interface(kind):
+    """The interface that a type of the safe functions mentions, if it is one."""
+    kind = last(kind)
+    found = re.search(r"\bI[A-Z]\w+", kind)
+    return found[0] if found else None
+
+
+def read_interfaces(source):
+    text = source.read_text()
+    # What only this one has.
+    for name, kind in re.findall(r"pub struct (\w+)\(pub (.*?)\);", text):
+        if (name, 64) not in structures:
+            aliases.setdefault(name, strip(kind))
+    for name, kind in re.findall(r"pub type (\w+) = Option<(.*?)>;\n", text):
+        found = re.search(r'extern "(?:system|C)" fn(\(.*)$', kind)
+        if found and name not in callbacks and name not in aliases:
+            callbacks[name] = signature(found[1])
+    for found in re.finditer(r"((?:#\[[^\n]*\]\n)+)pub (struct|union) (\w+) \{\n(.*?)\n\}", text, re.S):
+        marks, shape, name, body = found.groups()
+        if "_Vtbl" in name or name in aliases:
+            continue
+        packed = re.search(r"packed\((\d+)\)", marks)
+        body = re.sub(r"core::mem::ManuallyDrop<Option<.*?>>|core::mem::ManuallyDrop<windows_core::BSTR>", "*mut u8", body)
+        body = re.sub(r"core::mem::ManuallyDrop<(.*?)>(?=,\n|$)", r"\1", body)
+        fields = [(field, strip(kind)) for field, kind in re.findall(r"pub (?:r#)?(\w+): (.*?),\n", body + "\n")]
+        where = {64, 32}
+        if "target_arch" in marks:
+            where = ({64} if "x86_64" in marks else set()) | ({32} if re.search(r'"x86"', marks) else set())
+        for bits in where:
+            structures.setdefault((name, bits), (shape, int(packed[1]) if packed else 16, fields))
+    for name, number in re.findall(r"define_interface!\((\w+), \w+_Vtbl, 0x([0-9a-f_]+)\)", text):
+        interfaces.setdefault(name, {"id": number.replace("_", "").zfill(32), "base": "IUnknown", "methods": [], "safe": {}})
+    for name, body in re.findall(r"pub struct (\w+)_Vtbl \{\n(.*?)\n\}", text, re.S):
+        if name not in interfaces or interfaces[name]["methods"]:
+            continue
+        own = interfaces[name]
+        for field, kind in re.findall(r"^    (?:pub )?(\w+): (.*),$", body, re.M):
+            if field == "base__":
+                own["base"] = last(kind).removesuffix("_Vtbl")
+            elif kind != "usize":
+                found = re.search(r'extern "system" fn\((.*)\)(?: -> (.*))?$', kind)
+                own["methods"].append((field, split(found[1])[1:], found[2] or "()") if found else (field, None, None))
+            elif f"    pub {field}:" not in body:
+                own["methods"].append((field, None, None))
+    for name, body in re.findall(r"pub trait (\w+)_Impl: [^{]*\{\n(.*?)\n\}", text, re.S):
+        if name in interfaces:
+            for method, arguments, result in re.findall(r"fn (\w+)\(&self(?:, )?(.*)\)(?: -> (.*))?;", body):
+                interfaces[name]["safe"].setdefault(method, (split(arguments), result))
+    for block in re.split(r"^pub unsafe fn ", text, flags=re.M)[1:]:
+        block = block[:block.find("\n}\n")]
+        raw = re.search(r'link!\("[^"]+" "\w+" fn \w+\((.*)\)(?: -> .*)?\);$', block, re.M)
+        head = re.match(r"(\w+)(?:<[^(]*>)?\((.*?)\)(?= -> | \{|\n)(?: -> ([^{\n]*))?", block)
+        if not raw or not head:
+            continue
+        name, safe, result = head.groups()
+        bounds, raw = block[head.end():raw.start()], raw[1]
+        bounds = dict(re.findall(r"(\w+): windows_core::Param<(.*?)>,", bounds or ""))
+        safe = dict(part.split(":", 1) for part in split(safe) if ":" in part)
+        places = {}
+        for index, part in enumerate(split(raw)):
+            parameter, kind = (one.strip() for one in part.split(":", 1))
+            kind = kind.replace(" ", "")
+            if "c_void" not in kind:
+                continue
+            given = safe.get(parameter, "").strip()
+            one = wanted_interface(bounds.get(given, given if "Option<" in given or "Ref<" in given else ""))
+            if kind.startswith("*mut*mut"):
+                one = one or (wanted_interface(result or "") if "&mut result__" in block else None)
+            if one:
+                places[index] = one
+        typed.setdefault(name, places)
+    for name, body in re.findall(r"pub (?:struct|union) (\w+) \{\n(.*?)\n\}", text, re.S):
+        fields = {field: wanted_interface(kind) for field, kind in re.findall(r"pub (\w+): core::mem::ManuallyDrop<Option<(.*?)>>,", body)}
+        if fields:
+            holders.setdefault(name, {}).update(fields)
+
+
+used_interfaces = {}
+
+
+def interface(name):
+    """Registers it, and says it if it is known."""
+    if name not in interfaces:
+        return "IUnknown"
+    if name not in used_interfaces:
+        used_interfaces[name] = ""
+        own = interfaces[name]
+        if name != "IUnknown":
+            interface(own["base"])
+        methods = [method(own, *one) for one in own["methods"]] if name != "IUnknown" else []
+        used_interfaces[name] = f"{own['id']} {own['base']} " + ";".join(methods)
+    return name
+
+
+def method(own, name, arguments, result):
+    """Like `codes`, for one that begins with its object. What is not known is a `?`."""
+    if arguments is None:
+        return "?"
+    safe, given = own["safe"].get(name, ([], ""))
+    try:
+        parts = [code(strip_kind(result), True)]
+        for index, kind in enumerate(arguments):
+            kind = re.sub(r"\s", "", kind) if "c_void" in kind else kind
+            shown = safe[index].split(":", 1)[1].strip() if index < len(safe) else given
+            one = wanted_interface(re.sub(r"BSTR|PCWSTR|PWSTR", "", shown)) if re.search(r"Ref<|Option<|Result<", shown) else None
+            if kind == "*mutcore::ffi::c_void" or kind == "*constcore::ffi::c_void":
+                parts.append("x" + interface(one) if one and "Ref<" in shown else "i")
+            elif kind.startswith("*mut*mutcore::ffi::c_void"):
+                before = [at for at in range(index) if strip_kind(arguments[at]) == "*const GUID"]
+                if before and not one and "c_void" in shown:
+                    parts.append(f"Y{before[-1] + 1}")
+                elif one and shown.startswith("*mut"):
+                    # Several: how many, the parameter before it says.
+                    parts.append(f"j{index},{interface(one)}")
+                elif one:
+                    parts.append("y" + interface(one))
+                else:
+                    parts.append("Im")
+            elif kind.startswith("*const*mutcore::ffi::c_void"):
+                parts.append(f"X{index},{interface(one)}" if one else "Ik")
+            else:
+                kind = strip_kind(kind)
+                new = "v" if resolve(kind) == "VARIANT" else "i" if kind in ("WPARAM", "LPARAM") else code(kind)
+                called = safe[index].split(":", 1)[0] if index < len(safe) else ""
+                if new[0] in "km" and index and (called.startswith(("rg", "pa")) or name == "Next") and parts[-1] == "u":
+                    new = f"{'a' if new[0] == 'k' else 'n'}{index},{new[1:]}"
+                parts.append(new)
+        return " ".join(parts)
+    except (Unknown, Unlike, KeyError, AttributeError, IndexError):
+        return "?"
+
+
+def strip_kind(kind):
+    kind = last(kind.strip())
+    kind = re.sub(r"(\*(?:mut|const) )(?:\w+::)+", r"\1", kind)
+    return re.sub(r"(?<![\w ])(\w+::)+|(?<= )(\w+::)+", "", kind)
+
+
+# --- Structures ---
 
 def measure(kind, bits):
     """Size and alignment."""
@@ -199,9 +356,10 @@ def steps(kind, at32, at64, output):
             steps(element, at32 + index * size32, at64 + index * size64, output)
     else:
         (_, _, places32), (_, _, places64) = layout(kind, 32), layout(kind, 64)
-        if kind == "VARIANT":
-            output.append(("v", at32, at64, 16))
-            return
+        for name, (letter, size) in {"VARIANT": ("v", 16), "PROPVARIANT": ("v", 16), "DISPPARAMS": ("p", 16), "STGMEDIUM": ("g", 12)}.items():
+            if kind == name:
+                output.append((letter, at32, at64, size))
+                return
         if structures[kind, 64][0] == "union":
             # If the same bytes do for both, they are copied. Otherwise, the largest one.
             if measure(kind, 32)[0] == measure(kind, 64)[0]:
@@ -219,6 +377,9 @@ def steps(kind, at32, at64, output):
             # The address of a `UNICODE_STRING`, which has another one inside.
             inner = "NAME" if field == "ObjectName" else inner
             inner = "STARTED" if field == "lpOverlapped" else inner
+            if field in holders.get(kind, {}):
+                output.append(("x" + interface(holders[kind][field]), at32 + at, at64 + places64[field], 4))
+                continue
             steps(inner, at32 + at, at64 + places64[field], output)
 
 
@@ -296,9 +457,13 @@ def code(kind, is_result=False):
         if is_result or differs(kind):
             raise Unknown(kind)
         return f"w{size64}"
+    found = re.match(r"\*(mut|const) (.*)$", kind)
+    if found and resolve(found[2]) in SHADOWS:
+        return "s" + structure(resolve(found[2]))
+    if found and re.sub(r"^\*\w+ ", "", found[2]) in SHADOWS and found[2].startswith("*"):
+        return "S" + structure(re.sub(r"^\*\w+ ", "", found[2]))
     if is_result:
         return "i"
-    found = re.match(r"\*(mut|const) (.*)$", kind)
     if not found:
         raise Unknown(kind)
     mutable, inner = found[1], resolve(found[2])
@@ -317,32 +482,41 @@ def code(kind, is_result=False):
     return ("m" if mutable == "mut" else "k") + structure(inner)
 
 
-def codes(arguments, result):
+def codes(arguments, result, known={}):
+    """`known` says which interface each parameter is."""
     parts = [code(result, True)]
     for index, argument in enumerate(arguments):
         # The identifier of an interface and where to leave it. 32-bit code could not use it.
-        if index and resolve(arguments[index - 1]) == "*const GUID" and argument == "*mut *mut c_void":
-            parts.append("y")
+        before = [at for at in range(index) if resolve(arguments[at]) == "*const GUID"]
+        if before and argument == "*mut *mut c_void":
+            parts.append(f"Y{before[-1]}")
             continue
         # A number that often is an address or a handle, or less than zero.
-        parts.append("i" if argument == "WPARAM" else code(argument))
+        new = "i" if argument == "WPARAM" else "v" if resolve(argument) == "VARIANT" else code(argument)
+        parts.append(new + interface(known.get(index, "IUnknown")) if new in ("x", "y") else new)
     return " ".join(parts)
 
 
 def main():
     for source in sorted(pathlib.Path(sys.argv[1]).glob("src/Windows/**/mod.rs")):
         read(source)
+    for source in sorted(pathlib.Path(sys.argv[2]).glob("src/Windows/Win32/**/mod.rs")):
+        read_interfaces(source)
+    interfaces["IUnknown"] = {"id": "0000000000000000000c000000000000046"[-32:], "base": "-", "methods": [], "safe": {}}
     # It is the name of a parameter of thousands of functions, and never what it points to.
-    ours = set()
+    ours, numbers = set(), set()
     for source in ROOT.glob("usuario/**/*.rs"):
         if "wow64" not in source.parts:
-            ours.update(re.findall(r"\b[A-Za-z_]\w+\b", source.read_text()))
+            text = source.read_text()
+            ours.update(re.findall(r"\b[A-Za-z_]\w+\b", text))
+            numbers.update(one.lower().replace("_", "") for one in re.findall(r"0x([0-9a-fA-F_]{20,})", text))
+            numbers.update(one.lower().replace("-", "") for one in re.findall(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", text))
     lines, left_out = [], []
     for name, (convention, arguments, result) in functions.items():
         if name not in ours:
             continue
         try:
-            text = codes(arguments, result)
+            text = codes(arguments, result, typed.get(name, {}))
         except (Unknown, Unlike, KeyError) as error:
             left_out.append(f"{name} ({error})")
             continue
@@ -366,6 +540,13 @@ def main():
         except Unknown as error:
             left_out.append(f"{name} ({error})")
             used_structures.pop(name, None)
+    numbers = {one.zfill(32) for one in numbers}
+    for name, own in list(interfaces.items()):
+        if name in ours or own["id"] in numbers:
+            interface(name)
+    lines += [f"I:{name} {text}" for name, text in used_interfaces.items()]
+    lines += [f"J:{text.split(' ')[0]} {name}" for name, text in used_interfaces.items()]
+    print(len(used_interfaces), "interfaces", sum(text.count("?") for text in used_interfaces.values()), "unknown methods", file=sys.stderr)
     lines += [f"S:{name} {text}" for name, text in used_structures.items()]
     lines += [f"C:{name} {text}" for name, text in used_callbacks.items()]
     target = ROOT / "usuario/wow64/src/signatures.txt"

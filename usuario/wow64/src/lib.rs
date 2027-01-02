@@ -11,6 +11,7 @@
 
 comun::runtime!();
 
+mod com;
 mod convert;
 mod crt;
 mod cxx;
@@ -196,6 +197,17 @@ pub fn link_name(name: &str, address: u64) -> u32 {
     }
 }
 
+/// The functions of a 32-bit DLL that Windows looks for by their name.
+unsafe extern "system" fn export(name: *const c_char, address: u64) -> u64 {
+    let Ok(name) = unsafe { CStr::from_ptr(name) }.to_str() else {
+        return address;
+    };
+    match native::export(name) {
+        Some((shape, _)) => gateway::trampoline(low(address), shape),
+        None => address,
+    }
+}
+
 unsafe extern "system" fn plain(address: u64) -> u32 {
     signatures::parse("-", "S").map_or(0, |one| gateway::to_function(address, "", one))
 }
@@ -212,6 +224,7 @@ pub extern "system" fn wow64_hooks(hooks: &mut Hooks) {
         notify: thread::notify,
         run: thread::run,
         dispatch: seh::dispatch_hook,
+        export,
         gate: gateway::gate_range(),
     };
 }

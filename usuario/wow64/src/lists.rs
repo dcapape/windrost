@@ -2,7 +2,7 @@
 //! inside.
 
 use crate::gateway::{Call, give, trampoline};
-use crate::signatures::layout;
+use crate::signatures::{Layout, Step, layout};
 use crate::{call, convert, fail, function, low, read, thread, write};
 use alloc::vec::Vec;
 
@@ -402,14 +402,370 @@ pub unsafe fn process_information(call_: &mut Call) -> u64 {
     }
 }
 
-/// Those whose answer has addresses inside that nobody has converted: it is better that the program knows
-/// that it has nothing.
-pub unsafe fn refuse(call_: &mut Call) -> u64 {
-    const NOT_SUPPORTED: u32 = 50;
-    // Those of the network return the error.
-    match call_.name.starts_with("GetAdapters") || call_.name.starts_with("GetPerAdapter") {
-        true => NOT_SUPPORTED as u64,
-        false => fail(NOT_SUPPORTED),
+/// An answer in a single block: some structures, which have addresses of what goes after them. In 32 bits each
+/// structure is smaller, so each one stays where it was and there is no need to move the rest.
+struct Block {
+    own: Vec<u64>,
+    to: u32,
+}
+
+impl Block {
+    fn new(to: u32, size: u32) -> Self {
+        Self {
+            own: alloc::vec![0; (size as usize).div_ceil(8) + 1],
+            to,
+        }
+    }
+
+    fn at(&self) -> u64 {
+        self.own.as_ptr() as u64
+    }
+
+    /// Gives the program everything as it is: the structures are still to be changed.
+    unsafe fn copy(&self, size: u32) {
+        let size = (size as usize).min(self.own.len() * 8);
+        let to = self.to as u64 as *mut u8;
+        unsafe { to.copy_from_nonoverlapping(self.at() as *const u8, size) };
+    }
+
+    /// Where the program sees something of the block, or the same if it is not in it.
+    fn moved(&self, address: u64) -> u32 {
+        let end = self.at() + self.own.len() as u64 * 8;
+        match (self.at()..end).contains(&address) {
+            true => self.to + (address - self.at()) as u32,
+            false => address as u32,
+        }
+    }
+
+    /// Changes the structure at that position, whose place for the program is another one.
+    unsafe fn narrow(&self, layout: &Layout, from: u64, to: u32) {
+        unsafe {
+            if layout.is_sized {
+                write(to, layout.size_32 as u32);
+            }
+            convert::narrow(layout, self.at() + from, to);
+            for &(at_32, at_64, step) in &layout.steps {
+                if let Step::Signed | Step::Security = step {
+                    let value = *((self.at() + from + at_64 as u64) as *const u64);
+                    // It can be a part of the structure itself.
+                    let inner = value.wrapping_sub(self.at() + from);
+                    let part = layout.steps.iter().find(|one| one.1 as u64 == inner);
+                    write(
+                        to + at_32 as u32,
+                        match part {
+                            Some(part) if value != 0 => to + part.0 as u32,
+                            _ => self.moved(value),
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    /// A list whose elements say where the next one is, at that position in 64 bits.
+    unsafe fn narrow_list(&self, layout: &Layout, first: u64, next: u64) {
+        let mut one = first;
+        while (self.at()..self.at() + self.own.len() as u64 * 8).contains(&one) {
+            unsafe {
+                self.narrow(layout, one - self.at(), self.moved(one));
+                one = *((one + next) as *const u64);
+            }
+        }
+    }
+}
+
+/// The ones that fill a list of structures, with their texts after them: the structure, or its name without the
+/// number of a level, and which parameters are the level, the buffer, its size and how many there are.
+const ANSWERS: &[(&str, &str, [usize; 4])] = &[
+    ("EnumServicesStatusA", "ENUM_SERVICE_STATUSA", [9, 3, 4, 6]),
+    ("EnumServicesStatusW", "ENUM_SERVICE_STATUSW", [9, 3, 4, 6]),
+    (
+        "EnumDependentServicesA",
+        "ENUM_SERVICE_STATUSA",
+        [9, 2, 3, 5],
+    ),
+    (
+        "EnumDependentServicesW",
+        "ENUM_SERVICE_STATUSW",
+        [9, 2, 3, 5],
+    ),
+    (
+        "EnumServicesStatusExA",
+        "ENUM_SERVICE_STATUS_PROCESSA",
+        [9, 4, 5, 7],
+    ),
+    (
+        "EnumServicesStatusExW",
+        "ENUM_SERVICE_STATUS_PROCESSW",
+        [9, 4, 5, 7],
+    ),
+    ("QueryServiceConfigA", "QUERY_SERVICE_CONFIGA", [9, 1, 2, 9]),
+    ("QueryServiceConfigW", "QUERY_SERVICE_CONFIGW", [9, 1, 2, 9]),
+    ("EnumPrintersA", "PRINTER_INFO_#A", [2, 3, 4, 6]),
+    ("EnumPrintersW", "PRINTER_INFO_#W", [2, 3, 4, 6]),
+    ("GetPrinterA", "PRINTER_INFO_#A", [1, 2, 3, 9]),
+    ("GetPrinterW", "PRINTER_INFO_#W", [1, 2, 3, 9]),
+    ("EnumPrinterDriversA", "DRIVER_INFO_#A", [2, 3, 4, 6]),
+    ("EnumPrinterDriversW", "DRIVER_INFO_#W", [2, 3, 4, 6]),
+    ("EnumJobsA", "JOB_INFO_#A", [3, 4, 5, 7]),
+    ("EnumJobsW", "JOB_INFO_#W", [3, 4, 5, 7]),
+];
+
+pub unsafe fn answer(call_: &mut Call) -> u64 {
+    const INVALID_LEVEL: u32 = 124;
+    const NONE: usize = 9;
+    unsafe {
+        let Some(&(_, name, [level, buffer, size, count])) =
+            ANSWERS.iter().find(|one| one.0 == call_.name)
+        else {
+            return 0;
+        };
+        let name = match level {
+            NONE => alloc::string::String::from(name),
+            _ => name.replace('#', &alloc::format!("{}", call_.argument(level))),
+        };
+        let places = crate::own::find(call_.name).map_or(0, |one| one.1);
+        let Some(layout) = layout(name.leak()) else {
+            return fail(INVALID_LEVEL);
+        };
+        let (to, room) = (call_.argument(buffer), call_.argument(size));
+        let block = Block::new(to, room);
+        let mut all: Vec<u64> = (0..places).map(|index| call_.signed(index)).collect();
+        if to != 0 {
+            all[buffer] = block.at();
+        }
+        let result = call(call_.target, &all);
+        if result as u32 != 0 || count != NONE && to != 0 && room != 0 {
+            let filled = match count {
+                NONE => 1,
+                _ => read::<u32>(call_.argument(count)),
+            };
+            if to != 0 && filled as usize * layout.size_64 <= room as usize {
+                block.copy(room);
+                for index in 0..filled {
+                    let from = index as u64 * layout.size_64 as u64;
+                    block.narrow(layout, from, to + index * layout.size_32 as u32);
+                }
+            }
+        }
+        result
+    }
+}
+
+/// `QueryServiceConfig2(service, level, buffer, size, needed)`.
+pub unsafe fn service_details(call_: &mut Call) -> u64 {
+    unsafe {
+        let (level, to, size) = (call_.argument(1), call_.argument(2), call_.argument(3));
+        let all = [0, 1, 2, 3, 4].map(|index| call_.signed(index));
+        let Some(layout) = service_level(level).filter(|_| to != 0) else {
+            return call(call_.target, &all);
+        };
+        let block = Block::new(to, size);
+        let result = call(call_.target, &[all[0], all[1], block.at(), all[3], all[4]]);
+        if result as u32 != 0 {
+            block.copy(size);
+            block.narrow(layout, 0, to);
+        }
+        result
+    }
+}
+
+/// The structure of each level of the details of a service, if it has addresses.
+fn service_level(level: u32) -> Option<&'static Layout> {
+    layout(match level {
+        1 => "SERVICE_DESCRIPTIONW",
+        2 => "SERVICE_FAILURE_ACTIONSW",
+        6 => "SERVICE_REQUIRED_PRIVILEGES_INFOW",
+        _ => return None,
+    })
+}
+
+/// `ChangeServiceConfig2(service, level, structure)`.
+pub unsafe fn change_service(call_: &mut Call) -> u64 {
+    unsafe {
+        let (level, from) = (call_.argument(1), call_.argument(2));
+        let mut own = [0u64; 8];
+        let mut at = call_.signed(2);
+        if let Some(layout) = service_level(level).filter(|_| from != 0) {
+            at = own.as_mut_ptr() as u64;
+            convert::widen(layout, from, at);
+        }
+        call(call_.target, &[call_.signed(0), level as u64, at])
+    }
+}
+
+/// `GetLogicalProcessorInformation(buffer, size)`.
+pub unsafe fn processors(call_: &mut Call) -> u64 {
+    const INSUFFICIENT: u32 = 122;
+    unsafe {
+        let Some(layout) = layout("SYSTEM_LOGICAL_PROCESSOR_INFORMATION") else {
+            return 0;
+        };
+        let (to, size_at) = (call_.argument(0), call_.argument(1));
+        let mut size = 0u32;
+        let size_of = &raw mut size;
+        call(call_.target, &[0, size_of as u64]);
+        let block = Block::new(to, size_of.read_volatile());
+        let result = call(call_.target, &[block.at(), size_of as u64]);
+        let count = size_of.read_volatile() / layout.size_64 as u32;
+        let needed = count * layout.size_32 as u32;
+        let has = read::<u32>(size_at);
+        write(size_at, needed);
+        if result as u32 == 0 {
+            return result;
+        }
+        if to == 0 || has < needed {
+            return fail(INSUFFICIENT);
+        }
+        for index in 0..count {
+            let from = index as u64 * layout.size_64 as u64;
+            block.narrow(layout, from, to + index * layout.size_32 as u32);
+        }
+        result
+    }
+}
+
+/// `GetLogicalProcessorInformationEx(relation, buffer, size)`: each element says its size. Where there are
+/// groups of processors, their mask is an address long.
+pub unsafe fn processors_more(call_: &mut Call) -> u64 {
+    const CACHE: u32 = 2;
+    const GROUP: u32 = 4;
+    const INSUFFICIENT: u32 = 122;
+    unsafe {
+        let (to, size_at) = (call_.argument(1), call_.argument(2));
+        let mut size = 0u32;
+        let size_of = &raw mut size;
+        let relation = call_.argument(0) as u64;
+        call(call_.target, &[relation, 0, size_of as u64]);
+        let total = size_of.read_volatile();
+        let block = Block::new(to, total);
+        let result = call(call_.target, &[relation, block.at(), size_of as u64]);
+        let has = read::<u32>(size_at);
+        if result as u32 == 0 {
+            return result;
+        }
+        let mut new: Vec<u8> = Vec::new();
+        let mut at = 0u32;
+        while at < total {
+            let from = block.at() + at as u64;
+            let [kind, length] = *(from as *const [u32; 2]);
+            if length < 8 {
+                break;
+            }
+            let own = core::slice::from_raw_parts(from as *const u8, length as usize);
+            // Where the groups start, how long each one is and where its mask is.
+            let (start, each, mask) = match kind {
+                CACHE => (40, 16, 0),
+                GROUP => (32, 48, 40),
+                _ => (32, 16, 0),
+            };
+            let first = new.len();
+            new.extend_from_slice(&own[..start.min(own.len())]);
+            for group in own[start.min(own.len())..].chunks_exact(each) {
+                new.extend_from_slice(&group[..mask + 4]);
+                new.extend_from_slice(&group[mask + 8..]);
+            }
+            let length_32 = (new.len() - first) as u32;
+            new[first + 4..first + 8].copy_from_slice(&length_32.to_le_bytes());
+            at += length;
+        }
+        write(size_at, new.len() as u32);
+        if to == 0 || (has as usize) < new.len() {
+            return fail(INSUFFICIENT);
+        }
+        (to as u64 as *mut u8).copy_from_nonoverlapping(new.as_ptr(), new.len());
+        result
+    }
+}
+
+/// `GetAdaptersInfo(buffer, size)`, `GetPerAdapterInfo(index, buffer, size)` and `GetNetworkParams(buffer,
+/// size)`: each element has the start of some lists of addresses, and the rest of each one goes after.
+pub unsafe fn adapters(call_: &mut Call) -> u64 {
+    unsafe {
+        let skip = (call_.name == "GetPerAdapterInfo") as usize;
+        // The fields that start a list, in 32 and in 64 bits.
+        let (name, lists): (_, &[usize]) = match call_.name {
+            "GetAdaptersInfo" => ("IP_ADAPTER_INFO", &[428, 468, 508, 552, 592]),
+            "GetPerAdapterInfo" => ("IP_PER_ADAPTER_INFO_W2KSP1", &[12]),
+            _ => ("FIXED_INFO_W2KSP1", &[268]),
+        };
+        let (to, size_at) = (call_.argument(skip), call_.argument(skip + 1));
+        let (Some(layout), Some(text)) = (layout(name), layout("IP_ADDR_STRING")) else {
+            return 50;
+        };
+        let size = if to == 0 { 0 } else { read::<u32>(size_at) };
+        let block = Block::new(to, size);
+        let buffer = if to == 0 { 0 } else { block.at() };
+        let result = match skip {
+            0 => call(call_.target, &[buffer, size_at as u64]),
+            _ => call(
+                call_.target,
+                &[call_.argument(0) as u64, buffer, size_at as u64],
+            ),
+        };
+        if result as u32 != 0 || to == 0 {
+            return result;
+        }
+        block.copy(size);
+        let mut one = block.at();
+        while one != 0 {
+            let from = one - block.at();
+            block.narrow(layout, from, block.moved(one));
+            for &(at_32, at_64, _) in &layout.steps {
+                if lists.contains(&at_32) {
+                    let next = *((one + at_64 as u64) as *const u64);
+                    block.narrow_list(text, next, 0);
+                }
+            }
+            one = match name {
+                "IP_ADAPTER_INFO" => *(one as *const u64),
+                _ => 0,
+            };
+        }
+        result
+    }
+}
+
+/// `GetAdaptersAddresses(family, flags, reserved, buffer, size)`.
+pub unsafe fn adapter_addresses(call_: &mut Call) -> u64 {
+    /// The fields that start a list, and what each one has.
+    const LISTS: [(&str, &str); 7] = [
+        ("first", "IP_ADAPTER_UNICAST_ADDRESS_LH"),
+        ("any", "IP_ADAPTER_ANYCAST_ADDRESS_XP"),
+        ("multi", "IP_ADAPTER_MULTICAST_ADDRESS_XP"),
+        ("names", "IP_ADAPTER_DNS_SERVER_ADDRESS_XP"),
+        ("prefix", "IP_ADAPTER_PREFIX_XP"),
+        ("wins", "IP_ADAPTER_WINS_SERVER_ADDRESS_LH"),
+        ("gateway", "IP_ADAPTER_GATEWAY_ADDRESS_LH"),
+    ];
+    /// Where each list starts in 64 bits.
+    const STARTS: [u64; 7] = [24, 32, 40, 48, 176, 200, 208];
+    const NEXT: u64 = 8;
+    unsafe {
+        let (to, size_at) = (call_.argument(3), call_.argument(4));
+        let Some(adapter) = layout("IP_ADAPTER_ADDRESSES_LH") else {
+            return 50;
+        };
+        let size = if to == 0 { 0 } else { read::<u32>(size_at) };
+        let block = Block::new(to, size);
+        let buffer = if to == 0 { 0 } else { block.at() };
+        let (family, flags) = (call_.argument(0) as u64, call_.argument(1) as u64);
+        let result = call(call_.target, &[family, flags, 0, buffer, size_at as u64]);
+        if result as u32 != 0 || to == 0 {
+            return result;
+        }
+        block.copy(size);
+        let mut one = block.at();
+        while one != 0 {
+            block.narrow(adapter, one - block.at(), block.moved(one));
+            for ((_, name), start) in LISTS.iter().zip(STARTS) {
+                if let Some(layout) = layout(name) {
+                    block.narrow_list(layout, *((one + start) as *const u64), NEXT);
+                }
+            }
+            one = *((one + 8) as *const u64);
+        }
+        result
     }
 }
 
