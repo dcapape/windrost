@@ -2169,11 +2169,10 @@ fn tar() -> Command {
 /// Puts in a ZIP what a folder has inside.
 pub fn pack(folder: &Path, archive: &Path) -> Result {
     if !cfg!(windows) {
-        let mut command = Command::new("zip");
-        command
-            .args(["-q", "-r"])
-            .arg(std::path::absolute(archive)?);
-        return output(command.arg(".").current_dir(folder)).map(drop);
+        // What it has inside, and not the folder itself.
+        let mut command = Command::new("7z");
+        command.args(["a", "-tzip", "-bd"]).arg(archive);
+        return output(command.arg(folder.join("."))).map(drop);
     }
     let mut command = tar();
     command.args(["-a", "-c", "-f"]).arg(archive);
@@ -2193,8 +2192,9 @@ fn extract_only(archive: &Path, folder: &Path, files: &[&str]) -> Result {
     if !cfg!(windows) && !is_tar {
         // The `tar` of other systems does not work with these.
         let mut command = Command::new("7z");
-        command.args(["x", "-y", "-bd"]).arg(archive).args(files);
-        return output(command.current_dir(folder)).map(drop);
+        let target = format!("-o{}", folder.display());
+        command.args(["x", "-y", "-bd", &target]);
+        return output(command.arg(archive).args(files)).map(drop);
     }
     let mut command = tar();
     command

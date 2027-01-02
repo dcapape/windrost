@@ -1223,6 +1223,11 @@ fn place_linker(original: &Path, new: &Path) -> Result {
 /// Builds the Windows programs. Linked with `ld.lld`, without the startup of
 /// the C library that the default linker adds.
 fn build_programs() -> Result<Vec<Installed>> {
+    // Some look for the code of a library without the Internet, and for that all of them must be there.
+    if !cfg!(windows) {
+        cargo(&["fetch", "--quiet", "--locked", "--target", WINDOWS])?
+            .map_err(|errors| format!("{errors}\nthe libraries cannot be downloaded"))?;
+    }
     // Our own DLLs have functions not in Rust's import
     // libraries: the ones that use it are linked with the library it
     // leaves next to it.

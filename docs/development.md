@@ -255,7 +255,7 @@ zones are in English, and the time zone at the start is UTC.
 - Rust, with `rustup target add x86_64-pc-windows-gnu x86_64-unknown-none`.
 - A C linker for Linux (`cc`) and that of MinGW-w64 (`x86_64-w64-mingw32-gcc`). Only the program is used:
   the libraries are those that Rust publishes for Windows, which `xtask` downloads to `target`.
-- `curl`, `git`, `7z`, `zip`, `tar`, and `python3` with the `vboxapi` that VirtualBox installs, which moves
+- `curl`, `git`, `7z`, `tar`, and `python3` with the `vboxapi` that VirtualBox installs, which moves
   the mouse. VirtualBox is looked for in `/usr/lib/virtualbox`, or where `VBOX_APP_HOME` says.
 - The time zones, countries, keyboards and languages, which come from a Windows and are not in the
   repository. They are taken once from an image that was built there, such as that of a release:
