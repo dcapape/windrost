@@ -13,7 +13,8 @@ use comun::window::{DisplayColors, NewWindow, Placement, Present, Rect, cursor};
 
 /// No text or list from the program can be larger.
 const MAXIMUM: usize = 1 << 16;
-const MAXIMUM_CLIPBOARD: usize = 16 << 20;
+/// Enough for the image of a 4K screen.
+const MAXIMUM_CLIPBOARD: usize = 40 << 20;
 /// Rectangles of a window with a shape.
 const MAXIMUM_REGION: usize = 1 << 14;
 
@@ -348,6 +349,17 @@ impl Call<'_> {
                 self.check_job(job::NO_EXIT_WINDOWS)?;
                 security::require(integrity::MEDIUM)?;
                 power::order(a as u32, b as u32 != 0)?;
+            }
+            SCREEN_PIXELS => {
+                // What the guardian asks is only for whoever is at the computer.
+                self.check_guard()?;
+                let area: Rect = self.read(b)?;
+                let pixels = window::screen_pixels(&area).ok_or(Status::INVALID_PARAMETER)?;
+                // SAFETY: they are numbers, which can be seen as bytes.
+                let bytes = unsafe {
+                    core::slice::from_raw_parts(pixels.as_ptr().cast(), size_of_val(&pixels[..]))
+                };
+                self.process.space.lock().write(a, bytes)?;
             }
             QUEUE_STATUS => self.write(a, window::queue_status(thread))?,
             _ => return Err(Status::INVALID_PARAMETER),

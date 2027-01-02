@@ -557,14 +557,46 @@ impl Desktop {
         let mut canvas = core::mem::replace(&mut self.canvas, Canvas::EMPTY);
         let pointer = (&self.shape, self.pointer, self.step);
         desktop::compose(&mut canvas, area, pointer, |canvas, area| {
-            Shared::MAIN.copy_to(canvas, (0, 0), area);
-            if !self.console_on_top {
-                for &handle in self.top.iter().rev() {
-                    self.draw(canvas, handle, (0, 0), area);
-                }
-            }
+            self.draw_all(canvas, area);
         });
         self.canvas = canvas;
+    }
+
+    /// Draws the console and the windows.
+    fn draw_all(&self, canvas: &mut Canvas, area: &Rect) {
+        Shared::MAIN.copy_to(canvas, (0, 0), area);
+        if !self.console_on_top {
+            for &handle in self.top.iter().rev() {
+                self.draw(canvas, handle, (0, 0), area);
+            }
+        }
+    }
+
+    fn screen_pixels(&mut self, area: &Rect) -> Option<Vec<u32>> {
+        let bounds = self.canvas.bounds();
+        if area.is_empty() || area.intersect(&bounds) != *area {
+            return None;
+        }
+        let mut pixels = Vec::new();
+        let count = area.width() as usize * area.height() as usize;
+        pixels.try_reserve_exact(count).ok()?;
+        let mut canvas = core::mem::replace(&mut self.canvas, Canvas::EMPTY);
+        // It is drawn again: what has just changed may not be on the canvas yet, and the pointer is.
+        self.draw_all(&mut canvas, area);
+        for row in area.top..area.bottom {
+            let from = (row * canvas.width + area.left) as usize;
+            let line = &canvas.pixels[from..from + area.width() as usize];
+            // The spare byte is whatever each window had.
+            pixels.extend(line.iter().map(|pixel| pixel & 0xFF_FFFF));
+        }
+        self.canvas = canvas;
+        // The screen has not been touched, but the canvas has lost the pointer.
+        desktop::damage(
+            self.shape
+                .area(self.pointer.0, self.pointer.1)
+                .intersect(area),
+        );
+        Some(pixels)
     }
 
     fn draw(&self, canvas: &mut Canvas, handle: u32, (x, y): (i32, i32), area: &Rect) {
@@ -1748,6 +1780,14 @@ pub fn pretend_mouse(by: u64, flags: u32, (x, y): (i32, i32), wheel: i32) {
     if flags & WHEEL != 0 {
         turn_wheel(wheel, by);
     }
+}
+
+/// What is seen in a part of the screen, without the pointer. `None` if it is not inside it.
+pub fn screen_pixels(area: &Rect) -> Option<Vec<u32>> {
+    if !desktop::is_ready() {
+        return None;
+    }
+    DESKTOP.lock().screen_pixels(area)
 }
 
 pub fn compose(areas: &[Rect]) {

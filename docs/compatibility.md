@@ -206,6 +206,9 @@ behind them, and say so with the error that Windows gives in that case:
 - `SetDeviceGammaRamp` changes the colors that are seen, together with the brightness, the night light and
   the tint of the settings window. The brightness darkens the picture, not the lamp of the screen, and
   screenshots taken outside windrost show it. There are no color profiles or HDR.
+- Programs can copy what is on the screen with `BitBlt`, `StretchBlt` or `GetPixel`, without the pointer. Nothing
+  can be drawn on the screen itself, outside a window. While windrost asks for the rights of an
+  administrator, copying it fails.
 - The mode, the brightness, the night light and the tint are still there after a restart. The hours of
   the night light are followed by the taskbar: without the desktop, it does not change by itself.
 

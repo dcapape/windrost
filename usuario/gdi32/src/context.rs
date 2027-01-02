@@ -1,5 +1,6 @@
 //! Drawing contexts.
 
+use crate::bitmap::Bitmap;
 use crate::matrix::{Mapping, Matrix, whole};
 use crate::objects::{self, DEFAULT_BITMAP, Object, stock_handle, table};
 use crate::path::Path;
@@ -78,7 +79,7 @@ impl State {
 pub struct Context {
     /// The window, or zero if it is a memory one.
     pub window: u64,
-    screen: bool,
+    pub screen: bool,
     pub bitmap: u64,
     /// Part of the bitmap that is drawn on.
     pub area: Rect,
@@ -312,6 +313,15 @@ pub fn screen_size() -> (i32, i32) {
     (state.width as i32, state.height as i32)
 }
 
+/// What is seen now in a part of the screen, which has to be inside it.
+pub fn screen_pixels(area: &Rect) -> Option<Bitmap> {
+    let bitmap = Bitmap::new(area.width(), area.height(), 32)?;
+    let (pixels, area) = (bitmap.pixels() as u64, &raw const *area as u64);
+    // SAFETY: the bitmap has room for all the pixels of the area.
+    let status = unsafe { NtUserWindowControl(operation::SCREEN_PIXELS, 0, pixels, area, 0, 0) };
+    status.is_success().then_some(bitmap)
+}
+
 /// Passes to the kernel what has been drawn in a context.
 fn present(context: u64) {
     let mut table = table();
@@ -411,7 +421,7 @@ pub extern "system" fn MiosBackgroundDrawn(context: u64) {
     }
 }
 
-/// Context of the whole screen: it is for querying, not for drawing.
+/// Context of the whole screen: it is for querying and for copying from it, not for drawing.
 #[unsafe(no_mangle)]
 pub extern "system" fn MiosCreateScreenDC(width: i32, height: i32) -> u64 {
     let mut context = Context::new();
