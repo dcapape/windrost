@@ -36,7 +36,7 @@ mod more {
 }
 
 /// Those of text boxes, and those this one adds.
-mod em {
+pub mod em {
     pub const GET_SEL: u32 = 0xB0;
     pub const SET_SEL: u32 = 0xB1;
     pub const GET_RECT: u32 = 0xB2;
@@ -589,17 +589,17 @@ unsafe fn set_letters(window: u64, scope: u64, lparam: u64) -> u64 {
 
 /// `FINDTEXTEX`.
 #[repr(C, packed(4))]
-struct Search {
-    range: [i32; 2],
-    text: u64,
+pub struct Search {
+    pub range: [i32; 2],
+    pub text: u64,
     found: [i32; 2],
 }
 
 /// `TEXTRANGE`.
 #[repr(C, packed(4))]
-struct TextRange {
-    range: [i32; 2],
-    text: u64,
+pub struct TextRange {
+    pub range: [i32; 2],
+    pub text: u64,
 }
 
 /// `GETTEXTEX`.

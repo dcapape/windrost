@@ -2,10 +2,10 @@
 //! give back depends on more than its type.
 
 use crate::gateway::{Call, Own};
-use crate::messages;
 use crate::{
     bytes, call, fail, kernel32, link_name, lists, low, printf, read, seh, sync, thread, write,
 };
+use crate::{messages, sheets};
 
 /// Name, function and how many places it takes off the stack.
 const ALL: &[(&str, Own, usize)] = &[
@@ -170,6 +170,11 @@ const ALL: &[(&str, Own, usize)] = &[
     ("StartServiceCtrlDispatcherW", lists::services, 1),
     ("GetAdaptersAddresses", lists::adapter_addresses, 5),
     ("GetAdaptersInfo", lists::adapters, 2),
+    ("PropertySheetA", sheets::show_sheet, 1),
+    ("PropertySheetW", sheets::show_sheet, 1),
+    ("CreatePropertySheetPageA", sheets::create_page, 1),
+    ("CreatePropertySheetPageW", sheets::create_page, 1),
+    ("TaskDialogIndirect", sheets::task_dialog, 4),
     ("QueryActCtxW", lists::activation, 7),
     ("MiniDumpWriteDump", not_supported, 7),
     ("GetPerAdapterInfo", lists::adapters, 3),

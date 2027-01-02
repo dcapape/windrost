@@ -21,6 +21,7 @@ mod dde;
 mod default;
 mod desktop;
 mod dialog;
+mod direct_draw;
 mod directory;
 mod display;
 mod edit;

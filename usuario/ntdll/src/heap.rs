@@ -545,7 +545,20 @@ pub unsafe extern "system" fn RtlAllocateHeap(heap: u64, flags: u32, size: usize
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlFreeHeap(_heap: u64, _flags: u32, block: *mut u8) -> u8 {
+    /// Something that is not a block, or that is no longer one. With a 64-bit program it ends, but those of
+    /// 32 bits that do it have always been told no.
+    fn is_wrong(block: *mut u8) -> bool {
+        use crate::loader::translated;
+        // SAFETY: the word before is at least in the same page as its block.
+        let mark = || unsafe { block.sub(HEADER).cast::<[usize; 2]>().read_unaligned()[1] };
+        translated::is_active()
+            && (!(block as usize).is_multiple_of(HEADER) || mark() as u32 != IN_USE)
+    }
+
     if !block.is_null() {
+        if is_wrong(block) {
+            return 0;
+        }
         unsafe { free(block) };
     }
     1

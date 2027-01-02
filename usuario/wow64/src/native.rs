@@ -4,6 +4,12 @@
 use crate::signatures::{self, Signature};
 
 const FUNCTIONS: &[(&str, &str)] = &[
+    // Those of `ddraw.dll`.
+    ("i c=displays i", "DirectDrawEnumerateA DirectDrawEnumerateW"),
+    ("i c=displays i u", "DirectDrawEnumerateExA DirectDrawEnumerateExW"),
+    ("i i Im i", "DirectDrawCreate"),
+    ("i i Im i i", "DirectDrawCreateEx"),
+    ("i u Im i", "DirectDrawCreateClipper"),
     // Files.
     ("i Im u kOBJECT_ATTRIBUTES mIO_STATUS_BLOCK u u u u u u u u u i", "NtCreateNamedPipeFile"),
     ("i i i c=finished i o i u i i", "NtReadFile NtWriteFile"),
@@ -145,7 +151,11 @@ const FUNCTIONS: &[(&str, &str)] = &[
 ];
 
 /// Those of the program that it calls.
-const SHAPES: &[(&str, &str)] = &[("finished", "- i o u"), ("timer", "- i u i")];
+const SHAPES: &[(&str, &str)] = &[
+    ("displays", "i i i i i i"),
+    ("finished", "- i o u"),
+    ("timer", "- i u i"),
+];
 
 pub fn function(name: &str) -> Option<&'static Signature> {
     // `Zw...` and `Nt...` are the same for a program.

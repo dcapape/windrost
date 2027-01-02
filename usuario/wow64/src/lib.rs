@@ -22,6 +22,7 @@ mod native;
 mod own;
 mod printf;
 mod seh;
+mod sheets;
 mod signatures;
 mod sync;
 mod thread;
@@ -44,6 +45,13 @@ unsafe extern "system" {
         size: *mut u64,
         kind: u32,
         protection: u32,
+    ) -> Status;
+    pub fn NtReadVirtualMemory(
+        process: u64,
+        address: u64,
+        buffer: u64,
+        length: u64,
+        read: *mut u64,
     ) -> Status;
     pub fn RtlSetLastWin32Error(error: u32);
     fn LdrGetDllHandle(

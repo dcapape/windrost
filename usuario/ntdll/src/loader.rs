@@ -415,6 +415,11 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
     {
         // The same functions, with the same arguments.
         Some("xaudio2_9.dll")
+    } else if is("ddraw.dll") {
+        Some("user32.dll")
+    } else if is("riched20.dll") || is("riched32.dll") {
+        // The older versions of the same control, which has the classes of all of them.
+        Some("msftedit.dll")
     } else if is("propsys.dll") {
         Some("oleaut32.dll")
     } else if is("shlwapi.dll") || is("shcore.dll") || is("winhttp.dll") || is("shfolder.dll") {

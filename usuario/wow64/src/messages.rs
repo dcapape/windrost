@@ -5,7 +5,7 @@ use crate::com::{self, Hold};
 use crate::convert::{is_address, narrow, widen};
 use crate::gateway::{Call, call_32, original, trampoline};
 use crate::signatures::{Layout, layout};
-use crate::{call, function, low, read, write};
+use crate::{call, function, low, read, sheets, write};
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -15,11 +15,16 @@ use core::ffi::CStr;
 const LIBRARY: &str = "user32.dll";
 
 const NOTIFY: u32 = 0x4E;
+const INIT_DIALOG: u32 = 0x110;
+/// `TDM_NAVIGATE_PAGE`.
+const NAVIGATE: u32 = 0x465;
 const CALCULATE_SIZE: u32 = 0x83;
 /// `TVM_GETITEMRECT`: the rectangle comes with the element in its place.
 const TREE_RECTANGLE: u32 = 0x1104;
 /// `TB_ADDBUTTONS`: as many as the other number says.
 const ADD_BUTTONS: [u32; 2] = [0x414, 0x444];
+/// Size of `TASKDIALOGCONFIG`.
+const TASK_CONFIG: u32 = 96;
 /// `TB_BUTTONSTRUCTSIZE`.
 const BUTTON_SIZE: u32 = 0x41E;
 const BUTTON_32: u64 = 20;
@@ -309,6 +314,13 @@ unsafe fn with_64(
             ];
             return run(all.as_ptr() as u64, signed);
         }
+        if message == NAVIGATE
+            && class_of(window) == "#32770"
+            && read::<u32>(lparam) == TASK_CONFIG
+            && let Some(own) = sheets::task_config(lparam)
+        {
+            return run(first, own.at());
+        }
         let of_buttons = ADD_BUTTONS.contains(&message) && class_of(window) == "toolbarwindow32";
         if let (true, Some(button)) = (of_buttons, layout("TBBUTTON")) {
             let mut all = alloc::vec![0u64; wparam as usize * 4 + 1];
@@ -401,6 +413,11 @@ pub unsafe fn to_program(
         }
         if !is_address(lparam as u32) || lparam >> 31 != 0 {
             return run(lparam as u32);
+        }
+        if message == INIT_DIALOG
+            && let Some(page) = sheets::as_page(procedure, lparam)
+        {
+            return run(page);
         }
         if SORT.contains(&message) {
             return run(original(lparam, "PFNLVCOMPARE"));

@@ -42,6 +42,7 @@ mod layout;
 mod links;
 mod messages;
 mod model;
+mod narrow;
 mod ole;
 mod pages;
 mod print;
@@ -71,28 +72,40 @@ pub extern "system" fn inicio_msftedit(module: u64, reason: u32, _reserved: u64)
     TRUE
 }
 
-/// The class exists as soon as the DLL is loaded.
+/// The classes exist as soon as the DLL is loaded: that of this one and those of `riched20.dll` and
+/// `riched32.dll`, whose programs also load it.
 fn register(module: u64) {
     const TEXT_CURSOR: u64 = 32513;
     /// The window always draws in the same context of its parent.
     const PARENT_CONTEXT: u32 = 0x80;
-    let name = base::wide("RICHEDIT50W");
-    // SAFETY: the name is valid during the call, and the function is from this DLL.
-    unsafe {
-        RegisterClassW(&Class {
-            style: class_style::GLOBAL | class_style::DOUBLE_CLICKS | PARENT_CONTEXT,
-            procedure: RichEditWndProc,
-            class_extra: 0,
-            window_extra: size_of::<u64>() as i32,
-            instance: module,
-            icon: 0,
-            cursor: LoadCursorW(0, TEXT_CURSOR),
-            background: 0,
-            menu: 0,
-            name: name.as_ptr(),
-        });
+    let classes: [(&str, WindowProcedure); 5] = [
+        ("RICHEDIT50W", RichEditWndProc),
+        ("RichEdit20W", RichEditWndProc),
+        ("RichEdit20WPT", RichEditWndProc),
+        ("RichEdit20A", RichEditANSIWndProc),
+        ("RICHEDIT", RichEditANSIWndProc),
+    ];
+    for (name, procedure) in classes {
+        let name = base::wide(name);
+        // SAFETY: the name is valid during the call, and the function is from this DLL.
+        unsafe {
+            RegisterClassW(&Class {
+                style: class_style::GLOBAL | class_style::DOUBLE_CLICKS | PARENT_CONTEXT,
+                procedure,
+                class_extra: 0,
+                window_extra: size_of::<u64>() as i32,
+                instance: module,
+                icon: 0,
+                cursor: LoadCursorW(0, TEXT_CURSOR),
+                background: 0,
+                menu: 0,
+                name: name.as_ptr(),
+            });
+        }
     }
 }
+
+type WindowProcedure = unsafe extern "system" fn(u64, u32, u64, u64) -> u64;
 
 pub unsafe extern "system" fn RichEditWndProc(window: u64, message: u32, w: u64, l: u64) -> u64 {
     unsafe { base::dispatch::<rich::Rich>(window, message, w, l) }
@@ -104,7 +117,7 @@ pub unsafe extern "system" fn RichEditANSIWndProc(
     w: u64,
     l: u64,
 ) -> u64 {
-    unsafe { base::dispatch::<rich::Rich>(window, message, w, l) }
+    unsafe { narrow::message(window, message, w, l) }
 }
 
 /// `DLLVERSIONINFO`.
