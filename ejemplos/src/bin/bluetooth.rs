@@ -785,8 +785,9 @@ fn taskbar() {
     println!("enciéndelo.");
     has_ended("encendido", &|| state() == 3);
     println!("abre la página.");
-    let title = || window::controls().get(1).map(|one| one.1.clone());
-    has_ended("página", &|| title().as_deref() == Some("Bluetooth"));
+    has_ended("página", &|| {
+        window::controls().iter().any(|one| one.1 == "Bluetooth")
+    });
     println!("foto de la página.");
     sleep(Duration::from_secs(2));
     shell.kill().unwrap();

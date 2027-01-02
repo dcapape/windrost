@@ -83,7 +83,12 @@ pub fn program(name: &str) -> PathBuf {
 
 fn manage(args: &[&str]) -> Result<String> {
     let exe = program("VBoxManage");
-    let out = Command::new(&exe)
+    let mut command = Command::new(&exe);
+    if !cfg!(windows) {
+        // Without a language, as in the session of a server, it only takes paths in ASCII.
+        command.env("LC_ALL", "C.UTF-8");
+    }
+    let out = command
         .args(args)
         .output()
         .map_err(|e| format!("could not run {}: {e}", exe.display()))?;
@@ -938,6 +943,8 @@ session = manager.getSessionObject()
 machine = manager.getVirtualBox().findMachine({:?})
 machine.lockMachine(session, manager.constants.LockType_Shared)
 mouse = session.console.mouse
+# What PowerShell takes to start: without it, two clicks that are apart are a double one.
+time.sleep(0.7)
 for x, y, wheel, buttons in {events:?}:
     mouse.{method}(x, y, wheel, 0, buttons)
     time.sleep(0.015)

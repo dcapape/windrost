@@ -3153,11 +3153,11 @@ const SCENARIOS: [Scenario; 178] = [
             ),
             (
                 "cuadro nuevo de abrir",
-                "<ir 250,399><clic><ir 420,276><doble><foto cuadros-nuevos-abrir><esc>",
+                "<ir 250,399><clic><ir 420,293><doble><foto cuadros-nuevos-abrir><esc>",
             ),
             (
                 "cuadro nuevo de carpeta",
-                "<ir 250,399><clic><ir 420,276><clic><foto cuadros-nuevos-carpeta><ir 683,592><clic>",
+                "<ir 250,399><clic><ir 420,293><clic><foto cuadros-nuevos-carpeta><ir 683,592><clic>",
             ),
             (
                 "cuadro nuevo de cambios",
@@ -3165,7 +3165,7 @@ const SCENARIOS: [Scenario; 178] = [
             ),
             (
                 "cuadro de carpetas",
-                "<ir 683,592><clic><foto cuadros-nuevos-carpetas><ir 250,399><clic><ir 420,276><clic><ir 683,592><clic>",
+                "<ir 683,592><clic><foto cuadros-nuevos-carpetas><ir 250,399><clic><ir 420,293><clic><ir 683,592><clic>",
             ),
         ],
         expected: &[
@@ -7336,6 +7336,10 @@ fn run_temporary(
         }
         let asks_here = [COMPARE, WATCHING, COMPLETED, TIME_SYNC, TIME_STARTUP];
         if asks_here.contains(&scenario.name) || SAVED_STATE.contains(&scenario.name) {
+            vm.reach_localhost()?;
+        }
+        // On Linux, the gateway only answers a ping if it can be this computer.
+        if !cfg!(windows) && scenario.name == "windows-commands" {
             vm.reach_localhost()?;
         }
         let has_clipboard = [SHARED_CLIPBOARD, SAVED_STATE[0]].contains(&scenario.name);
