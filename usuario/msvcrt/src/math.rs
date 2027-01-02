@@ -1105,6 +1105,29 @@ pub extern "C" fn nextafterf(x: f32, to: f32) -> f32 {
     }
 }
 
+/// `long double` is the same as `double`.
+#[unsafe(no_mangle)]
+pub extern "C" fn nexttoward(x: f64, to: f64) -> f64 {
+    nextafter(x, to)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn nexttowardl(x: f64, to: f64) -> f64 {
+    nextafter(x, to)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn nexttowardf(x: f32, to: f64) -> f32 {
+    // `to` may be between two `f32`: only on which side it is counts.
+    match (x as f64).partial_cmp(&to) {
+        None => x + to as f32,
+        Some(core::cmp::Ordering::Equal) => to as f32,
+        Some(core::cmp::Ordering::Less) if x == 0.0 => f32::from_bits(1),
+        Some(core::cmp::Ordering::Less) => nextafterf(x, f32::INFINITY),
+        Some(core::cmp::Ordering::Greater) => nextafterf(x, f32::NEG_INFINITY),
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn scalbnf(x: f32, power: i32) -> f32 {
     scalbn(x as f64, power) as f32
@@ -1237,6 +1260,11 @@ pub extern "C" fn lldiv(a: i64, b: i64) -> LongDivision {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn imaxdiv(a: i64, b: i64) -> LongDivision {
+    lldiv(a, b)
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn _rotl(value: u32, count: i32) -> u32 {
     value.rotate_left(count as u32 % 32)
 }
@@ -1325,6 +1353,40 @@ pub extern "C" fn fesetround(mode: i32) -> i32 {
     mode // only rounding to nearest is supported, which is zero
 }
 
+/// `fenv_t`.
+#[repr(C)]
+pub struct Environment {
+    control: u32,
+    status: u32,
+}
+
+/// The mode does not change and there are no flags, so it is always the same.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fegetenv(target: *mut Environment) -> i32 {
+    let environment = Environment {
+        control: DEFAULT_CONTROL,
+        status: 0,
+    };
+    // SAFETY: the caller guarantees it.
+    unsafe { target.write(environment) };
+    0
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn feholdexcept(target: *mut Environment) -> i32 {
+    unsafe { fegetenv(target) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn fesetenv(_environment: *const Environment) -> i32 {
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn feupdateenv(_environment: *const Environment) -> i32 {
+    0
+}
+
 /// Math error notifications are given only through `errno`.
 #[unsafe(no_mangle)]
 pub extern "C" fn __setusermatherr(_handler: u64) {}
@@ -1342,6 +1404,11 @@ pub extern "C" fn _dpcomp(x: f64, y: f64) -> i32 {
         Some(core::cmp::Ordering::Greater) => 4,
         None => 0,
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn _fdpcomp(x: f32, y: f32) -> i32 {
+    _dpcomp(x as f64, y as f64)
 }
 
 /// `Γ(x)`.

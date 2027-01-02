@@ -60,7 +60,7 @@ pub const FOLDER: &str = r"\windows\keeper";
 /// Where they are, and the files that they are made of: if someone else could change them, they
 /// would do what that one wanted.
 pub const SYSTEM: &str = r"\windows\system32";
-pub const FILES: [&str; 15] = [
+pub const FILES: [&str; 16] = [
     "config\\digests.txt",
     "keeper.exe",
     "consent.exe",
@@ -69,6 +69,7 @@ pub const FILES: [&str; 15] = [
     "accounts.exe",
     "ntdll.dll",
     "kernel32.dll",
+    "kernelbase.dll",
     "msvcrt.dll",
     "ws2_32.dll",
     "crypt32.dll",

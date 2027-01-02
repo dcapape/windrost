@@ -12,6 +12,7 @@ mod compile;
 mod nueve;
 mod once;
 mod parts;
+mod store;
 mod superficie;
 
 use std::error::Error;
@@ -211,6 +212,9 @@ fn main() -> Result {
         }
         if std::env::args().nth(1).as_deref() == Some("parts") {
             return parts::run();
+        }
+        if std::env::args().nth(1).as_deref() == Some("store") {
+            return store::run();
         }
         if std::env::args().nth(1).as_deref() != Some("compare") {
             return once::show(create_window([400, 300], true)?);

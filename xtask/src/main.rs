@@ -56,7 +56,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// The DLLs and the programs that only use them.
-const PACKAGES: [&str; 54] = [
+const PACKAGES: [&str; 56] = [
     "edu_driver",
     "message_driver",
     "kmdf",
@@ -69,9 +69,11 @@ const PACKAGES: [&str; 54] = [
     "test_driver",
     "ntdll",
     "kernel32",
+    "kernelbase",
     "msvcrt",
     "msvcp140",
     "gdi32",
+    "msi",
     "msimg32",
     "user32",
     "codepages",
@@ -188,10 +190,11 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 213] = [
+const PROGRAMS: [(&str, &str); 215] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
+    ("kernelbase.dll", SYSTEM),
     ("msvcrt.dll", SYSTEM),
     ("msvcp140.dll", SYSTEM),
     ("ws2_32.dll", SYSTEM),
@@ -271,6 +274,7 @@ const PROGRAMS: [(&str, &str); 213] = [
     ("windrost-update.exe", SYSTEM),
     ("explorer.exe", WINDOWS_FOLDER),
     ("player.exe", SYSTEM),
+    ("msi.dll", SYSTEM),
     ("msiexec.exe", SYSTEM),
     ("procesos.exe", TESTS),
     ("esfuerzo.exe", TESTS),
@@ -907,9 +911,9 @@ const MEMORY_MEGABYTES: u32 = 1024;
 /// In the tests, so several machines fit at once. The whole image has to fit, with room to spare.
 const TEST_MEMORY_MEGABYTES: u32 = 512;
 /// The ones that draw with the Mesa DLLs, which are twice: in the ISO and in the program.
-const DRAWING_MEMORY_MEGABYTES: u32 = 512;
+const DRAWING_MEMORY_MEGABYTES: u32 = 768;
 /// The UEFI ones: the firmware keeps a part, and Limine needs room for the whole image.
-const EFI_MEMORY_MEGABYTES: u32 = 512;
+const EFI_MEMORY_MEGABYTES: u32 = 768;
 /// Test machines on at the same time.
 const PARALLEL_VMS: usize = 6;
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -4137,7 +4141,7 @@ const SCENARIOS: [Scenario; 185] = [
     Scenario {
         name: DIRECT3D,
         firmware: Firmware::Bios,
-        command_line: r"run=C:\Pruebas\direct3d.exe compare <nul;C:\Pruebas\direct3d.exe compile <nul;C:\Pruebas\direct3d.exe surface;C:\Pruebas\direct3d.exe parts;C:\Pruebas\direct3d.exe",
+        command_line: r"run=C:\Pruebas\direct3d.exe compare <nul;C:\Pruebas\direct3d.exe compile <nul;C:\Pruebas\direct3d.exe surface;C:\Pruebas\direct3d.exe parts;C:\Pruebas\direct3d.exe store;C:\Pruebas\direct3d.exe",
         disk: true,
         network: false,
         keys: &[
@@ -4149,6 +4153,7 @@ const SCENARIOS: [Scenario; 185] = [
         ],
         expected: &[
             "triángulos dibujados",
+            "objetos de la tienda: todo bien",
             // Calculated by the card, with constants from a `tbuffer`.
             "17.13 50.10 4294967000 -3",
             // The ranges of the model 5.1, one of each kind.
@@ -6821,8 +6826,8 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     }
     let memory = match (plays || scenario.name == OLD_DISK, draws) {
         (true, _) => MEMORY_MEGABYTES,
+        _ if matches!(scenario.firmware, Firmware::Efi) => EFI_MEMORY_MEGABYTES,
         (false, true) => DRAWING_MEMORY_MEGABYTES,
-        (false, false) if matches!(scenario.firmware, Firmware::Efi) => EFI_MEMORY_MEGABYTES,
         (false, false) => TEST_MEMORY_MEGABYTES,
     };
     let has_radio = [BLUETOOTH, SETTINGS_BLUETOOTH, TASKBAR_BLUETOOTH].contains(&scenario.name);

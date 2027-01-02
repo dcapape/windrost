@@ -189,7 +189,9 @@ missing.
 |---|---|---|
 | **System** | | |
 | `ntdll` | System calls, DLL loader, heap, thread synchronization, exceptions | |
-| `kernel32` | Processes, threads, files, memory, consoles, the registry | `kernelbase`, `advapi32`, `userenv`, `bcryptprimitives`, `psapi`, `pdh`, `powrprof`, `setupapi`, `cfgmgr32`, `netapi32`, `authz`, `avrt`, `cryptsp`, `imagehlp`, `normaliz`, `dbghelp`, `lz32`, `wtsapi32`, `hid`¹, `winusb`¹, `bluetoothapis`, `bthprops.cpl`, `winscard`¹, `winbio`¹, `tbs`¹, `newdev`¹, `credui`¹, `mpr`, `httpapi`¹, `fwpuclnt`¹, `ndfapi`¹, `nci`¹, `cldapi`¹, `ktmw32`¹, `rstrtmgr`¹, `dbgeng`¹, `sas`¹ |
+| `kernel32` | Processes, threads, files, memory, consoles, the registry | `advapi32`, `userenv`, `bcryptprimitives`, `psapi`, `pdh`, `powrprof`, `setupapi`, `cfgmgr32`, `netapi32`, `authz`, `avrt`, `cryptsp`, `imagehlp`, `normaliz`, `dbghelp`, `lz32`, `wtsapi32`, `hid`¹, `winusb`¹, `bluetoothapis`, `bthprops.cpl`, `winscard`¹, `winbio`¹, `tbs`¹, `newdev`¹, `credui`¹, `mpr`, `httpapi`¹, `fwpuclnt`¹, `ndfapi`¹, `nci`¹, `cldapi`¹, `ktmw32`¹, `rstrtmgr`¹, `dbgeng`¹, `sas`¹ |
+| `kernelbase` | The functions that Windows has here and not in `kernel32`; the rest are those of `kernel32` | |
+| `msi` | Which products `msiexec` has installed; it does not install anything | |
 | `wevtapi` | The event log: queries, subscriptions and bookmarks | |
 | `aclui` | The page with the permissions of what each program keeps | |
 | `sfc` | Which files belong to the system, for the installers | |
@@ -210,7 +212,7 @@ missing.
 | `d3dcompiler_47`² | The HLSL shader compiler | `d3dcompiler_43`, `d3dcompiler_46` |
 | `usp10` | Uniscribe: text in several scripts and directions | |
 | `uxtheme` | Visual styles; answers that they are turned off | |
-| `dwmapi` | Desktop composition; there are no transparent frames | `dcomp`¹ |
+| `dwmapi` | Desktop composition; there are no transparent frames. Also what `d3d11` lacks for the apps of the store | `dcomp`¹ |
 | `imm32` | Input methods; answers that there are none | |
 | `oleacc` | Accessibility (`IAccessible`) | |
 | **Controls and dialogs** | | |
@@ -220,11 +222,11 @@ missing.
 | **Shell and COM** | | |
 | `shell32` | Folders, shortcuts, file operations; also HTTP downloads | `shlwapi`, `shcore`, `urlmon`, `wininet`, `winhttp` |
 | `combase` | COM, the clipboard, drag and drop, compound documents | `ole32`, `oledlg`¹ |
-| `oleaut32` | `BSTR`, `VARIANT`, `SAFEARRAY` and type libraries | `propsys` |
+| `oleaut32` | `BSTR`, `VARIANT`, `SAFEARRAY` and type libraries | `propsys`, `windowscodecs`¹ |
 | **Network and security** | | |
 | `ws2_32` | Winsock 2 and DNS queries | `mswsock`, `dnsapi` |
 | `wsock32` | The sockets of the oldest programs | |
-| `iphlpapi` | Network cards, addresses, routes and connections, and the wifi networks | `dhcpcsvc`, `dhcpcsvc6`, `sensapi`, `wlanapi` |
+| `iphlpapi` | Network cards, addresses, routes and connections, and the wifi networks | `dhcpcsvc`, `dhcpcsvc6`, `sensapi`, `traffic`¹, `wlanapi` |
 | `crypt32` | Certificates, signatures, hashes and encryption | `bcrypt`, `ncrypt`, `wintrust`, `cryptui`¹ |
 | `secur32` | TLS through Schannel | `sspicli`, `security` |
 | `wldap32`¹ | LDAP directories | |

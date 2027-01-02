@@ -60,6 +60,13 @@ pub extern "C" fn _getdrive() -> i32 {
     drive_of(&[]) as i32
 }
 
+/// A bit for each one that there is, starting with `A:`.
+#[unsafe(no_mangle)]
+pub extern "C" fn _getdrives() -> u32 {
+    // SAFETY: it has no requirements.
+    unsafe { GetLogicalDrives() }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn _chdrive(drive: i32) -> i32 {
     let letter = b'@' as u16 + drive.clamp(0, 26) as u16;

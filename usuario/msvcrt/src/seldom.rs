@@ -473,6 +473,11 @@ pub unsafe extern "C" fn _ecvt_s(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn _mbscpy_s(target: *mut u8, size: usize, text: *const u8) -> i32 {
+    unsafe { strings::strcpy_s(target, size, text) }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn _mbsncat_s(
     target: *mut u8,
     size: usize,
