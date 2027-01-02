@@ -108,7 +108,11 @@ fn made_up(manager: &Manager, names: &[String]) {
             .and_then(|card| card.points())
             .map_or(0, |all| all.len())
     };
-    check("its networks arrive", wait(|| networks() == 3), true);
+    let heard = || {
+        _ = wait(|| networks() == 4);
+        networks()
+    };
+    check("its networks arrive", heard(), 4);
     check("only its driver", installed(names), Vec::<&String>::new());
     let id = find().map(|one| one.id).unwrap_or_default();
     for turn in 1..=3 {
@@ -126,7 +130,7 @@ fn made_up(manager: &Manager, names: &[String]) {
         );
         check("enabling it", drivers::change(&id, State::Enabled), Ok(()));
         check("with wifi again", wait(|| Card::open().is_ok()), true);
-        check("with its networks", wait(|| networks() == 3), true);
+        check("with its networks", heard(), 4);
     }
     check("uninstalling it", drivers::uninstall(0, &id), Ok(false));
     check("there is none left", wait(|| Card::open().is_err()), true);
