@@ -1,10 +1,10 @@
-//! Touch screens, pens and gestures. There are none: the answers are those of a Windows without
-//! them.
+//! Pens and gestures. There are none: the answers are those of a Windows without them. Fingers are in
+//! `finger.rs`.
 
 use crate::native::*;
 use crate::{Bool, FALSE, TRUE};
 
-/// All this asks about a finger or a pen that nobody has announced.
+/// All this asks about a pen, or about what the fingers have no need of.
 macro_rules! no_pointer {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -17,14 +17,11 @@ macro_rules! no_pointer {
 
 no_pointer! {
     GetPointerPenInfo GetPointerPenInfoHistory GetPointerFramePenInfo
-    GetPointerFramePenInfoHistory GetPointerTouchInfo GetPointerTouchInfoHistory
-    GetPointerFrameTouchInfo GetPointerFrameTouchInfoHistory GetPointerFrameInfo
-    GetPointerFrameInfoHistory GetPointerInfoHistory GetPointerCursorId GetPointerDevice
-    GetPointerDeviceRects GetPointerDeviceProperties GetPointerDeviceCursors
-    GetRawPointerDeviceData GetPointerInputTransform SkipPointerFrameMessages
+    GetPointerFramePenInfoHistory GetPointerDeviceProperties GetPointerDeviceCursors
+    GetRawPointerDeviceData GetPointerInputTransform
 }
 
-/// Gesture and finger messages never arrive: there is none that is valid.
+/// Gesture messages never arrive: there is none that is valid.
 macro_rules! no_gesture {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -37,17 +34,6 @@ macro_rules! no_gesture {
 
 no_gesture! { GetGestureInfo GetGestureExtraArgs CloseGestureInfoHandle }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetPointerDevices(count: *mut u32, _target: u64) -> Bool {
-    if count.is_null() {
-        set_error(error::INVALID_PARAMETER);
-        return FALSE;
-    }
-    // SAFETY: the caller guarantees it.
-    unsafe { *count = 0 };
-    TRUE
-}
-
 fn is_window(window: u64) -> Bool {
     if info(window).is_some() {
         return TRUE;
@@ -56,7 +42,7 @@ fn is_window(window: u64) -> Bool {
     FALSE
 }
 
-/// It will notify when one appears.
+/// It does not tell when one appears: whoever asks sees it.
 #[unsafe(no_mangle)]
 pub extern "system" fn RegisterPointerDeviceNotifications(window: u64, _near: Bool) -> Bool {
     is_window(window)
@@ -65,21 +51,6 @@ pub extern "system" fn RegisterPointerDeviceNotifications(window: u64, _near: Bo
 #[unsafe(no_mangle)]
 pub extern "system" fn RegisterTouchHitTestingWindow(window: u64, _how: u32) -> Bool {
     is_window(window)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn IsTouchWindow(_window: u64, flags: *mut u32) -> Bool {
-    // SAFETY: the caller guarantees it.
-    if let Some(flags) = unsafe { flags.as_mut() } {
-        *flags = 0;
-    }
-    FALSE
-}
-
-/// None is, because `RegisterTouchWindow` cannot register them.
-#[unsafe(no_mangle)]
-pub extern "system" fn UnregisterTouchWindow(_window: u64) -> Bool {
-    FALSE
 }
 
 #[unsafe(no_mangle)]

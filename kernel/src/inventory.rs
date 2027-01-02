@@ -290,6 +290,28 @@ pub fn add_touchpad(vendor: u16, product: u16) {
     add_whole(touchpad, "i2c-hid");
 }
 
+/// Each part of a device through I2C that programs use on their own.
+pub fn add_parts(parts: &[Device]) {
+    parts.iter().for_each(|&part| add_whole(part, "i2c-hid"));
+}
+
+/// They no longer answer.
+pub fn remove_parts(parts: &[Device]) {
+    let is_same = |one: &Device, other: &Device| {
+        (one.kind, one.controller, one.place) == (other.kind, other.controller, other.place)
+    };
+    let fixed = &mut ALL.lock().fixed;
+    fixed.retain(|one| !parts.iter().any(|part| is_same(one, part)));
+}
+
+/// Whether there is a touch screen, of any kind.
+pub fn has_touch_screen() -> bool {
+    let all = ALL.lock();
+    let plugged = all.plugged.iter().flat_map(|one| &one.1);
+    let mut every = all.fixed.iter().chain(plugged);
+    every.any(|one| one.kind == kind::HID && one.functions == comun::device::TOUCH_SCREEN)
+}
+
 /// A disk, with the name that it gives itself. Its controller is the one of that driver.
 pub fn add_disk(controller: Option<Pci>, name: &[u8], sectors: u64) {
     let mut disk = Device {

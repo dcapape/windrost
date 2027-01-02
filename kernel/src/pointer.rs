@@ -1,9 +1,9 @@
 //! What is chosen of the mouse, of the touchpad and of how the pointer looks.
 
-use crate::kept;
 use crate::sync::Mutex;
 use crate::window;
-use comun::mouse::{LOOK, MouseOptions, OPTIONS, PointerLook, Scale, Wheel};
+use crate::{inventory, kept};
+use comun::mouse::{CHOICES, LOOK, MouseOptions, OPTIONS, PointerLook, Scale, Wheel};
 use comun::nt::Status;
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
@@ -17,6 +17,7 @@ static HAS_TOUCHPAD: AtomicBool = AtomicBool::new(false);
 pub fn options() -> MouseOptions {
     MouseOptions {
         has_touchpad: HAS_TOUCHPAD.load(Relaxed).into(),
+        has_touch_screen: inventory::has_touch_screen().into(),
         ..*CHOSEN.lock()
     }
 }
@@ -27,6 +28,7 @@ pub fn set_options(new: MouseOptions) -> Result<(), Status> {
     }
     let new = MouseOptions {
         has_touchpad: 0,
+        has_touch_screen: 0,
         ..new
     };
     let old = core::mem::replace(&mut *CHOSEN.lock(), new);
@@ -65,7 +67,15 @@ pub fn arrange(buttons: u8) -> u8 {
 /// Puts what there was the last time, if there is anything.
 pub fn restore() {
     restore_look();
-    let saved = kept::read(NAME).and_then(|numbers| numbers.first_chunk::<OPTIONS>().copied());
+    // The last ones, which are not chosen, were not there before.
+    let saved = kept::read(NAME).filter(|numbers| numbers.len() >= CHOICES);
+    let saved = saved.map(|numbers| {
+        let mut all = [0; OPTIONS];
+        all.iter_mut()
+            .zip(numbers)
+            .for_each(|(to, from)| *to = from);
+        all
+    });
     if let Some(saved) = saved.map(MouseOptions::from_numbers)
         && set_options(saved).is_ok()
     {

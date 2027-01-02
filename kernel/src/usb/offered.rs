@@ -89,10 +89,221 @@ struct State {
 }
 
 struct Shared {
+    /// Tells whoever attends it that there is something to do.
+    wake: fn(),
     device: Device,
     interface: u8,
     content: Content,
     state: Mutex<State>,
+}
+
+impl Shared {
+    fn collections(&self) -> &[hid::Device] {
+        match &self.content {
+            Content::Hid(_, all) => all,
+            Content::Raw(..) => &[],
+        }
+    }
+
+    /// Gives a report to those that have the collection that it is of open.
+    fn deliver(&self, data: &[u8]) {
+        let collections = self.collections();
+        let is_numbered = collections.iter().any(hid::Device::is_numbered);
+        let number = match data.first() {
+            None => return,
+            Some(&number) if is_numbered => number,
+            _ => 0,
+        };
+        let mut state = self.state.lock();
+        for file in state.files.values_mut() {
+            let own = collections.get(file.collection);
+            let own = own.filter(|one| one.length_of(Kind::Input, number).is_some());
+            let Some(own) = own.filter(|_| file.access[0]) else {
+                continue;
+            };
+            // All of them start with their number, and are as long as the longest one.
+            let mut report = Vec::new();
+            if !is_numbered {
+                report.push(0);
+            }
+            report.extend(data);
+            report.resize(own.length(Kind::Input), 0);
+            let waiting = file.readers.iter().position(Pending::take);
+            if let Some(mut reader) = waiting.and_then(|at| file.readers.remove(at)) {
+                reader.output()[..report.len()].copy_from_slice(&report);
+                reader.finish(Ok(report.len()));
+                continue;
+            }
+            file.reports.push_back(report);
+            while file.reports.len() > file.most {
+                file.reports.pop_front();
+            }
+        }
+    }
+
+    /// Only what that report takes up: programs may bring more.
+    fn cut(&self, kind: Kind, data: &[u8]) -> Vec<u8> {
+        let mut all = self.collections().iter();
+        let size = all.find_map(|one| one.length_of(kind, data[0]));
+        data[..size.unwrap_or(1).min(data.len())].to_vec()
+    }
+
+    /// It is no longer there.
+    fn stop(&self) {
+        let mut state = self.state.lock();
+        state.is_gone = true;
+        let state = &mut *state;
+        let queues = state.lines.values_mut().chain([&mut state.orders]);
+        let jobs = queues.flat_map(core::mem::take).map(|job| job.pending);
+        let readers = state.files.values_mut();
+        let readers = readers.flat_map(|file| core::mem::take(&mut file.readers));
+        for pending in jobs.chain(readers) {
+            // If it was being cancelled, whoever did it does not find it, and it ends here.
+            _ = pending.take();
+            pending.finish(Err(Status::DEVICE_NOT_CONNECTED));
+        }
+    }
+}
+
+/// Those without a number do not have it either when they go to the device.
+fn without_number(data: &[u8]) -> Vec<u8> {
+    match data.first() {
+        Some(0) => data[1..].to_vec(),
+        _ => data.to_vec(),
+    }
+}
+
+/// What the programs see of an HID device: each of its collections.
+fn hid_parts(all: &[hid::Device], part: impl Fn(u32) -> Device) -> Vec<Device> {
+    let one = |(at, one): (usize, &hid::Device)| {
+        let mut new = part(kind::HID);
+        if let Some(first) = one.collections.first() {
+            new.functions = u32::from(first.page) << 16 | u32::from(first.usage);
+        }
+        if all.len() > 1 {
+            new.behind = at as u32 + 1;
+        }
+        new
+    };
+    all.iter().enumerate().map(one).collect()
+}
+
+/// Where programs open each part.
+fn doors(shared: &Arc<Shared>, parts: &[Device], guid: &str) -> Vec<Door> {
+    let is_raw = matches!(shared.content, Content::Raw(..));
+    let door = |(collection, one): (usize, &Device)| {
+        let name = format!("{}", Id(one)).replace('\\', "#");
+        let way = Way {
+            shared: shared.clone(),
+            collection,
+        };
+        // If there is no memory for it, there is nothing to open.
+        Door::new(&format!("{name}#{guid}"), is_raw, Arc::new(way)).ok()
+    };
+    parts.iter().enumerate().filter_map(door).collect()
+}
+
+/// What a program wants of a report of an HID device. What is written starts with its number.
+pub enum Order {
+    Set(Kind, Vec<u8>),
+    /// Its number and, at most, how long it is.
+    Get(Kind, u8, usize),
+}
+
+/// An HID device that is not a USB one. Whoever attends it gives here what it says.
+pub struct Given {
+    shared: Arc<Shared>,
+    _doors: Vec<Door>,
+    /// For the inventory.
+    pub parts: Vec<Device>,
+}
+
+impl Given {
+    pub fn new(
+        device: &Device,
+        descriptor: Vec<u8>,
+        collections: Vec<hid::Device>,
+        wake: fn(),
+    ) -> Self {
+        let parts = hid_parts(&collections, |kind| Device {
+            kind,
+            state: device::state::WORKS,
+            line: 0,
+            ..*device
+        });
+        let shared = Arc::new(Shared {
+            wake,
+            device: *device,
+            interface: 0,
+            content: Content::Hid(descriptor, collections),
+            state: Mutex::new(State::default()),
+        });
+        Self {
+            _doors: doors(&shared, &parts, HID_INTERFACE),
+            shared,
+            parts,
+        }
+    }
+
+    /// Whether some program has it open.
+    pub fn is_open(&self) -> bool {
+        !self.shared.state.lock().files.is_empty()
+    }
+
+    /// Whether what it has said up to now is from before anyone was listening.
+    pub fn take_stale(&self) -> bool {
+        core::mem::take(&mut self.shared.state.lock().is_stale)
+    }
+
+    pub fn deliver(&self, data: &[u8]) {
+        self.shared.deliver(data);
+    }
+
+    /// Does what has been asked for. What is read starts with its number.
+    pub fn serve(&self, mut act: impl FnMut(Order) -> core::result::Result<Vec<u8>, Status>) {
+        loop {
+            let next = next_of(&mut self.shared.state.lock().orders);
+            let Some(Job { mut pending, .. }) = next else {
+                return;
+            };
+            let set = |kind, data: &[u8]| Order::Set(kind, self.shared.cut(kind, data));
+            let order = match pending.what() {
+                What::Write => set(Kind::Output, pending.data()),
+                What::Control(hid_code::SET_OUTPUT) => set(Kind::Output, pending.input()),
+                What::Control(hid_code::SET_FEATURE) => set(Kind::Feature, pending.input()),
+                What::Control(code @ (hid_code::FEATURE | hid_code::INPUT)) => {
+                    let kind = match code {
+                        hid_code::INPUT => Kind::Input,
+                        _ => Kind::Feature,
+                    };
+                    let size = pending.room().min(PAGE_SIZE as usize);
+                    Order::Get(kind, pending.input()[0], size)
+                }
+                // They have no texts.
+                _ => {
+                    pending.finish(Err(Status::INVALID_PARAMETER));
+                    continue;
+                }
+            };
+            let is_written = pending.what() == What::Write;
+            let result = act(order).map(|data| match is_written {
+                true => pending.input().len(),
+                false => {
+                    let output = pending.output();
+                    let size = data.len().min(output.len());
+                    output[..size].copy_from_slice(&data[..size]);
+                    size
+                }
+            });
+            pending.finish(result);
+        }
+    }
+}
+
+impl Drop for Given {
+    fn drop(&mut self) {
+        self.shared.stop();
+    }
 }
 
 /// One of its collections, or all of it.
@@ -150,7 +361,7 @@ impl Way {
         debug_assert!(cancelled.as_ref().is_none_or(|job| job.pending.id() == id));
         // Dropping it ends it.
         drop(cancelled);
-        call();
+        (self.shared.wake)();
     }
 
     fn read(&self, number: u64, mut pending: Pending) {
@@ -374,7 +585,7 @@ impl Target for Way {
         };
         state.files.insert(number, file);
         drop(state);
-        call();
+        (self.shared.wake)();
         Ok(number)
     }
 
@@ -523,16 +734,7 @@ impl Offered {
         let mut state = State::default();
         let content = match about {
             About::Hid(descriptor, all) => {
-                for (at, one) in all.iter().enumerate() {
-                    let mut new = part(kind::HID);
-                    if let Some(first) = one.collections.first() {
-                        new.functions = u32::from(first.page) << 16 | u32::from(first.usage);
-                    }
-                    if all.len() > 1 {
-                        new.behind = at as u32 + 1;
-                    }
-                    parts.push(new);
-                }
+                parts = hid_parts(&all, part);
                 reports = pipes.next().map(|input| (input, pipes.next()));
                 Content::Hid(descriptor, all)
             }
@@ -558,30 +760,20 @@ impl Offered {
                 Content::Raw(configuration, speed)
             }
         };
-        let is_raw = matches!(content, Content::Raw(..));
         let shared = Arc::new(Shared {
+            wake: call,
             device: *device,
             interface,
             content,
             state: Mutex::new(state),
         });
-        let door = |(collection, one): (usize, &Device)| {
-            let name = format!("{}", Id(one)).replace('\\', "#");
-            let way = Way {
-                shared: shared.clone(),
-                collection,
-            };
-            // If there is no memory for it, there is nothing to open.
-            Door::new(&format!("{name}#{guid}"), is_raw, Arc::new(way)).ok()
-        };
-        let doors = parts.iter().enumerate().filter_map(door).collect();
         Self {
             slot,
+            doors: doors(&shared, &parts, &guid),
             shared,
             reports,
             is_listening: false,
             lines,
-            doors,
             parts,
             seat: None,
         }
@@ -612,18 +804,7 @@ impl Offered {
     /// It is no longer there.
     pub fn stop(&mut self) {
         self.doors.clear();
-        let mut state = self.shared.state.lock();
-        state.is_gone = true;
-        let state = &mut *state;
-        let queues = state.lines.values_mut().chain([&mut state.orders]);
-        let jobs = queues.flat_map(core::mem::take).map(|job| job.pending);
-        let readers = state.files.values_mut();
-        let readers = readers.flat_map(|file| core::mem::take(&mut file.readers));
-        for pending in jobs.chain(readers) {
-            // If it was being cancelled, whoever did it does not find it, and it ends here.
-            _ = pending.take();
-            pending.finish(Err(Status::DEVICE_NOT_CONNECTED));
-        }
+        self.shared.stop();
     }
 
     /// Does what has been asked for. Returns whether it has to be looked at often.
@@ -669,44 +850,12 @@ impl Offered {
         if !core::mem::replace(&mut self.is_listening, true) {
             input.listen(controller);
         }
-        let Content::Hid(_, collections) = &self.shared.content else {
-            return Ok(());
-        };
-        let is_numbered = collections.iter().any(hid::Device::is_numbered);
         let mut is_stale = core::mem::take(&mut self.shared.state.lock().is_stale);
         while let Some(data) = input.receive(controller)? {
             if is_stale || data.is_empty() {
                 continue;
             }
-            let number = if is_numbered { data[0] } else { 0 };
-            let mut state = self.shared.state.lock();
-            for file in state.files.values_mut() {
-                let own = collections.get(file.collection);
-                let own = own.filter(|one| one.length_of(Kind::Input, number).is_some());
-                let Some(own) = own else {
-                    continue;
-                };
-                // All of them start with their number, and are as long as the longest one.
-                let mut report = Vec::new();
-                if !is_numbered {
-                    report.push(0);
-                }
-                report.extend(&data);
-                report.resize(own.length(Kind::Input), 0);
-                if !file.access[0] {
-                    continue;
-                }
-                let waiting = file.readers.iter().position(Pending::take);
-                if let Some(mut reader) = waiting.and_then(|at| file.readers.remove(at)) {
-                    reader.output()[..report.len()].copy_from_slice(&report);
-                    reader.finish(Ok(report.len()));
-                    continue;
-                }
-                file.reports.push_back(report);
-                while file.reports.len() > file.most {
-                    file.reports.pop_front();
-                }
-            }
+            self.shared.deliver(&data);
             is_stale = false;
         }
         Ok(())
@@ -723,25 +872,18 @@ impl Offered {
             let [low, high] = (size as u16).to_le_bytes();
             [a, b, number, report_type(kind), interface, 0, low, high]
         };
-        // Those without a number do not have it either when they go to the device.
-        let without = |data: &[u8]| -> Vec<u8> {
-            match data.first() {
-                Some(0) => data[1..].to_vec(),
-                _ => data.to_vec(),
-            }
-        };
         let set = |controller: &mut Controller, kind: Kind, whole: &[u8]| {
-            let mut data = without(whole);
+            let mut data = without_number(whole);
             let own = [TO_INTERFACE, SET_REPORT];
             let request = request(own, whole[0], kind, data.len());
             controller.control(slot, request, &mut data)
         };
         let code = match pending.what() {
             What::Write => {
-                let whole = self.cut(Kind::Output, pending.data());
+                let whole = self.shared.cut(Kind::Output, pending.data());
                 if let Some((_, Some(output))) = &mut self.reports {
                     const TURNS: usize = 100;
-                    let data = without(&whole);
+                    let data = without_number(&whole);
                     for _ in 0..TURNS {
                         if output.send(controller, &data)? {
                             return Ok(pending.input().len());
@@ -763,7 +905,7 @@ impl Offered {
                     hid_code::SET_OUTPUT => Kind::Output,
                     _ => Kind::Feature,
                 };
-                let whole = self.cut(kind, pending.input());
+                let whole = self.shared.cut(kind, pending.input());
                 set(controller, kind, &whole)?;
                 Ok(0)
             }
@@ -821,16 +963,6 @@ impl Offered {
             }
             _ => Err(Failure::Nonsense),
         }
-    }
-
-    /// Only what that report takes up: programs may bring more.
-    fn cut(&self, kind: Kind, data: &[u8]) -> Vec<u8> {
-        let Content::Hid(_, collections) = &self.shared.content else {
-            return Vec::new();
-        };
-        let mut all = collections.iter();
-        let size = all.find_map(|one| one.length_of(kind, data[0]));
-        data[..size.unwrap_or(1).min(data.len())].to_vec()
     }
 }
 

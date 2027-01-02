@@ -5,7 +5,7 @@ mod foreign;
 mod hub;
 mod mediatek;
 mod memory;
-mod offered;
+pub mod offered;
 mod radio;
 mod storage;
 pub mod tests;

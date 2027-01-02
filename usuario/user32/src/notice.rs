@@ -20,6 +20,10 @@ pub const SET_TEXT: u32 = 0x0001_0008;
 /// `WM_SETTINGCHANGE` with a text, the same way.
 pub const SETTING_CHANGE: u32 = 0x0001_0009;
 
+/// What the thread of a window has done with the finger of `wparam`, which the driver of the touch
+/// screens asks (see `finger::Answer`).
+pub const ABOUT_FINGER: u32 = 0x0001_000A;
+
 /// Notifies where the client area is now.
 pub fn moved(window: u64) {
     if let Some(info) = info(window) {

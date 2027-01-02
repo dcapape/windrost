@@ -67,7 +67,7 @@ pub fn install_own() {
     const CONTROL: &str = r"HKLM\SYSTEM\CurrentControlSet\Control";
     /// Up to which ones have been created.
     const MARK: &str = "OwnServices";
-    const LATEST: u32 = 2;
+    const LATEST: u32 = 3;
     let Some((key, _)) = Path::parse(CONTROL).and_then(|path| path.create(READ | WRITE).ok())
     else {
         return;
@@ -111,7 +111,23 @@ pub fn install_own() {
             "Looks for new versions of the apps installed with gestor, and installs them. If it is \
              stopped, they are not kept up to date.",
             "windrost-update.exe /servicio",
-            again,
+            again.clone(),
+        ),
+        // That of Windows is for the same.
+        (
+            3,
+            "TabletInputService",
+            "Touch Screens",
+            "Driver of the touch screens: what the fingers do reaches the programs. If it is stopped, \
+             touching the screen does nothing.",
+            "touchscreen.exe",
+            Failures {
+                actions: vec![Action {
+                    kind: Action::RESTART,
+                    delay: 1_000,
+                }],
+                ..again
+            },
         ),
     ] {
         if known >= since {

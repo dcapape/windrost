@@ -639,6 +639,18 @@ impl Desktop {
     fn post_to(&mut self, thread: u64, message: Message) -> Result {
         let queue = self.queues.get_mut(&thread);
         let queue = queue.ok_or(Status::INVALID_PARAMETER)?;
+        // While a program is busy, of where a finger has been only the last place counts, as with the
+        // mouse.
+        let is_move = |one: &&mut Message| one.message == message::POINTER_UPDATE;
+        if message.message == message::POINTER_UPDATE {
+            let mut last = queue.posted.iter_mut().rev().take_while(is_move);
+            let same =
+                |one: &&mut Message| (one.window, one.wparam) == (message.window, message.wparam);
+            if let Some(last) = last.find(same) {
+                *last = message;
+                return Ok(());
+            }
+        }
         if queue.posted.len() >= MAX_POSTED {
             return Err(Status::NO_MEMORY);
         }
@@ -1374,7 +1386,11 @@ pub fn key(record: &InputRecord, by: u64) -> Option<Shared> {
 fn level_of_thread(by: u64) -> u32 {
     match by {
         0 => u32::MAX,
-        _ => scheduler::find(by).map_or(0, |thread| thread.level()),
+        // That of the on-screen keyboard is for typing anywhere but in what the guardian asks.
+        _ => match scheduler::find(by).map_or(0, |thread| thread.level()) {
+            integrity::UI_ACCESS => integrity::HIGH,
+            level => level,
+        },
     }
 }
 

@@ -515,6 +515,10 @@ pub mod answer {
 pub mod integrity {
     pub const LOW: u32 = 0x1000;
     pub const MEDIUM: u32 = 0x2000;
+    /// What Windows gives to a program with `uiAccess`, such as the on-screen keyboard: what it fakes
+    /// reaches the windows of an administrator, and those of `MEDIUM` cannot tell it what to do. For the
+    /// rest it is like them.
+    pub const UI_ACCESS: u32 = 0x2100;
     pub const HIGH: u32 = 0x3000;
     pub const SYSTEM: u32 = 0x4000;
 }

@@ -26,6 +26,7 @@ mod display;
 mod edit;
 mod effects;
 mod extract;
+mod finger;
 mod former;
 mod frame;
 mod graphics;

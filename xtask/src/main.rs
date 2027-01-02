@@ -152,6 +152,10 @@ const PERMISSIONS: &str = "permissions";
 const FIREWALL: &str = "firewall";
 /// The fonts, one by one.
 const FONT_VIEWER: &str = "fontview";
+/// The keyboard on the screen.
+const SCREEN_KEYBOARD: &str = "osk";
+/// The driver of the touch screens, which is outside the kernel. It also needs `dlltool`.
+const TOUCH_SCREENS: &str = "touchscreen";
 /// The windows of the services, the tasks, the events and the Device Manager, which `services.msc`,
 /// `taskschd.msc`, `eventvwr.msc` and `devmgmt.msc` open.
 const CONSOLE: &str = "mmc";
@@ -198,7 +202,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 212] = [
+const PROGRAMS: [(&str, &str); 215] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -276,6 +280,8 @@ const PROGRAMS: [(&str, &str); 212] = [
     ("firewall.exe", SYSTEM),
     ("permissions.exe", SYSTEM),
     ("fontview.exe", SYSTEM),
+    ("osk.exe", SYSTEM),
+    ("touchscreen.exe", SYSTEM),
     ("mmc.exe", SYSTEM),
     ("windrost-update.exe", SYSTEM),
     ("explorer.exe", WINDOWS_FOLDER),
@@ -287,6 +293,7 @@ const PROGRAMS: [(&str, &str); 212] = [
     ("paginacion.exe", TESTS),
     ("monitor.exe", TESTS),
     ("teclado.exe", TESTS),
+    ("touch.exe", TESTS),
     ("dibujo.exe", TESTS),
     ("ventanas.exe", TESTS),
     ("huge_window.exe", TESTS),
@@ -672,6 +679,8 @@ const BLUETOOTH: &str = "bluetooth";
 const WIFI: &str = "wifi";
 /// The devices that are plugged in by USB, and the kinds of transfers.
 const USB_INPUT: &str = "usb-input";
+/// A touch screen and the keyboard on the screen, with fingers that VirtualBox simulates.
+const TOUCH: &str = "touch-screen";
 const USB_KERNEL: &str = "usb-kernel";
 const USB_STICK: &str = "usb-stick";
 const USB_EJECT: &str = "usb-eject";
@@ -1289,6 +1298,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         DLL_SERVICE,
         PAGE_HANDLER,
         SHARING,
+        TOUCH_SCREENS,
         VIDEO[0],
         VIDEO[1],
     ];
@@ -1300,6 +1310,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         FIREWALL,
         PERMISSIONS,
         FONT_VIEWER,
+        SCREEN_KEYBOARD,
         CONSOLE,
         UPDATE,
         TOOLS,
@@ -1835,9 +1846,10 @@ fn as_gestor(id: &str, title: &str, record: String) -> Result<[Installed; 3]> {
 
 /// What the Start menu shows of the programs that come with windrost, besides the media player and the
 /// web browser. The names are those that the desktop gives them, so that they do not appear twice.
-const START_PROGRAMS: [(&str, &str); 14] = [
+const START_PROGRAMS: [(&str, &str); 15] = [
     ("Archivos", r"C:\Windows\explorer.exe"),
     ("Terminal", r"C:\Windows\System32\consola.exe"),
+    ("Teclado en pantalla", r"C:\Windows\System32\osk.exe"),
     ("Bloc de notas", r"C:\Windows\System32\notepad.exe"),
     ("Configuración", r"C:\Windows\configuracion.exe"),
     (
@@ -2474,7 +2486,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 178] = [
+const SCENARIOS: [Scenario; 180] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -4827,6 +4839,19 @@ const SCENARIOS: [Scenario; 178] = [
             "[ok] pruebas completadas",
         ],
     },
+    // A screen inside a laptop, which the kernel makes up: VirtualBox only has USB ones.
+    Scenario {
+        name: "touch-screen-i2c",
+        firmware: Firmware::Bios,
+        command_line: "prueba=pantalla-tactil",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "Pantalla táctil: 1234:0001, avisa",
+            "[ok] pruebas completadas",
+        ],
+    },
     Scenario {
         name: USB_STICK,
         firmware: Firmware::Bios,
@@ -4968,6 +4993,98 @@ const SCENARIOS: [Scenario; 178] = [
             "USB: xHCI",
             "escrito: «hola»",
             "movido: [1, 1]",
+            PROGRAMS_DONE,
+        ],
+    },
+    // The touch screen, whose driver is outside the kernel, and the keyboard on the screen. Where its
+    // keys are is known because it always opens at the same place.
+    Scenario {
+        name: TOUCH,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\touch.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            ("dedos: un toque.", "<dedos 300,200;=60;->"),
+            ("dedos: dos toques.", "<dedos 300,200;-;=80;306,204;->"),
+            (
+                "dedos: arrastrar.",
+                "<dedos 200,150;220,150;260,170;300,200;->",
+            ),
+            ("dedos: mantener.", "<dedos 300,200;=1000;->"),
+            ("dedos: con dos.", "<dedos 250,200 350,200;->"),
+            (
+                "dedos: hacia arriba.",
+                "<dedos 250,350 350,350;250,330 350,330;250,290 350,290;250,250 350,250;->",
+            ),
+            (
+                "dedos: separar.",
+                "<dedos 290,200 310,200;270,200 330,200;230,200 370,200;190,200 410,200;->",
+            ),
+            (
+                "dedos: punteros.",
+                "<dedos 300,200;320,200;320,200 500,200;- 500,200;->",
+            ),
+            ("dedos: táctil.", "<dedos 300,200;320,200;->"),
+            ("dedos: tras morir.", "<dedos 300,200;=60;->"),
+            (
+                "teclas: hola.",
+                "<foto touch-keyboard><dedos 489,655;-;612,618;-;623,655;-;264,655;->",
+            ),
+            (
+                "teclas: a la vez.",
+                "<dedos 388,691;388,691 264,655;- 264,655;309,655 264,655;309,655 -;309,655 264,655;- 264,655;->",
+            ),
+            (
+                "teclas: mayúscula.",
+                "<dedos 197,691;-><foto touch-capitals><dedos 668,655;-;522,618;->",
+            ),
+            (
+                "teclas: tercera.",
+                "<dedos 651,728;-><foto touch-third><dedos 320,581;-;264,655;->",
+            ),
+            ("teclas: acento.", "<dedos 702,618;-;343,618;->"),
+            (
+                "teclas: repetir.",
+                "<dedos 264,655;=1500><foto touch-held><dedos 264,655;->",
+            ),
+            ("teclas: cerrar.", "<dedos 837,547;->"),
+            (
+                "question 1 on",
+                "<esperar 2500><foto touch-question><dedos 640,464;=60;->",
+            ),
+            (
+                "teclas: administrador.",
+                "<dedos 489,655;-;612,618;-;623,655;-;264,655;-><foto touch-administrator>",
+            ),
+            ("teclas: cerrar del todo.", "<dedos 837,547;->"),
+        ],
+        expected: &[
+            "un toque: [\"pulsa 300,200\", \"suelta 300,200\"]",
+            "pantallas: 1, de 10 dedos",
+            "punteros: [\"baja 300,200 de 1 primero\", \"mueve 320,200 de 1 primero\", \"baja 500,200 de 2\", \"sube 320,200 de 2 primero\", \"sube 500,200 de 1\"]",
+            "táctil: [\"toca 300,200\", \"sigue 320,200\", \"deja 320,200\"]",
+            "se abre: true",
+            "no quita el foco: true",
+            "hola: \"hola\"",
+            "a la vez: \"casa\"",
+            "mayúscula: \"Ñu\"",
+            "tercera: \"@a\"",
+            "acento: \"é\"",
+            "repetir: true",
+            "sigue el foco: true",
+            "se cierra: true",
+            "se abre otra vez: true",
+            "y se cierra: true",
+            "teclado a pelo: true",
+            "teclado del usuario: true",
+            "manda en el teclado: false",
+            "permitido con el dedo: true",
+            "nadie más ha contestado: true",
+            "ventana de administrador: true",
+            "administrador: escrito \"hola\"",
+            "cerrado: true",
+            "como usuario: 0",
             PROGRAMS_DONE,
         ],
     },
@@ -7257,6 +7374,7 @@ fn run_temporary(
         }
         if [
             USB_INPUT,
+            TOUCH,
             USB_KERNEL,
             USB_STICK,
             USB_EJECT,
@@ -7269,6 +7387,7 @@ fn run_temporary(
             vm.plug_usb()?;
             match scenario.name {
                 adapter::NAME => {}
+                TOUCH => vm.use_touch_screen()?,
                 USB_KERNEL => vm.plug_usb_disc(&iso)?,
                 USB_STICK => {
                     let program = read(&programs_dir().join("shared_folders.exe"))?;

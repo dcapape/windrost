@@ -10,6 +10,8 @@ How to use windrost once it is running. To build and start it, see
 - [Installing software](#installing-software)
 - [Settings](#settings)
 - [Fonts](#fonts)
+- [Touch screens](#touch-screens)
+- [On-screen keyboard](#on-screen-keyboard)
 - [Registry](#registry)
 - [User Account Control](#user-account-control)
 - [Services and scheduled tasks](#services-and-scheduled-tasks)
@@ -568,7 +570,7 @@ devices. `configuracion barra` can hide the icon.
 ### Language of the programs
 
 Each program uses the first of your languages that it has, when it is opened again. The desktop has
-Spanish, English and Turkish. `firewall.exe` and `fontview.exe` have Spanish and English, and use English if you have neither. The rest of the texts of windrost itself, such as those of the commands and the buttons of the messages,
+Spanish, English and Turkish. `firewall.exe`, `fontview.exe` and `osk.exe` have Spanish and English, and use English if you have neither. The rest of the texts of windrost itself, such as those of the commands and the buttons of the messages,
 are only in Spanish.
 
 ### Keyboard
@@ -581,6 +583,49 @@ taskbar shows the one in use, such as `ESP`, and a click changes it. The order, 
 the sticky and filter keys are kept between restarts.
 
 Input methods for Chinese, Japanese and Korean are not available.
+
+## Touch screens
+
+A touch screen that is connected by USB works as soon as it is plugged in, and so do several at a time. Those of
+laptops and tablets, which are connected through I2C, work if the controller is that of an AMD processor or one
+of Intel that is a PCI device. The screen has to be one of those that say where each finger is as HID asks, which is
+what Windows needs too.
+
+The programs that know what to do with fingers get each one as it is. The others get a mouse:
+
+| With | Result |
+|---|---|
+| A tap | A click. Two in a row, a double one |
+| A finger that moves | Drags from where it was put |
+| A finger that stays still, or a tap with two | A click of the right button |
+| Two fingers that move | Scroll, and what is on the screen goes along with them. Sideways, nothing |
+| Two fingers that come apart or together | Zoom, as the wheel does with Ctrl |
+
+The driver is the service `TabletInputService`, and not a part of the kernel. To do without the touch
+screen, stop it: `sc stop TabletInputService`.
+
+The question about the rights of an administrator can be answered with a finger too.
+
+Those through I2C have only been tested with made-up ones: if yours does not work, this is why it may be:
+
+- Its controller is that of the small Atom processors of 2013 to 2016, or is not among the PCI devices of the computer.
+- The firmware only decides its address when the computer starts.
+
+## On-screen keyboard
+
+`osk`, which is "Teclado en pantalla" in Start, types in the window that you are using, with the mouse or with
+the fingers. Opening it again closes it.
+
+- The keys show what the layout in use types, also with Shift and AltGr, and they change with it. The one on
+  the bottom right goes to the next layout.
+- Shift, Ctrl, Alt, AltGr and the Windows key stay pressed for the next key. Press one twice in a row to lock it,
+  and once more to release it.
+- The other keys repeat while they are held, as fast as you have chosen for the real keyboard.
+- `Fn` changes the numbers for F1 to F12, and the arrows for Home, End, Page Up and Page Down.
+- It is moved by the strip on top, where there are also a button that changes its size and the one that closes
+  it. It follows the light or dark theme and the accent color.
+- It also types in the windows of an administrator, but it cannot answer the question about those rights: use a
+  finger, the mouse or a real keyboard for that.
 
 ## Fonts
 
@@ -989,7 +1034,7 @@ to install it again, which erases everything. The ISOs, when they start as usual
 - Setting the time does not change the clock of the computer. windrost reads it as universal time, and Windows
   keeps local time there: until you set it, the time is wrong by that difference.
 - The touchpad moves the pointer and clicks, if it is of the kind that is connected through I2C to an AMD
-  processor. Its speed is in `configuracion ratón`. If it is a precision touchpad, as Windows calls those
+  processor, or to one of Intel where that controller is a PCI device. Its speed is in `configuracion ratón`. If it is a precision touchpad, as Windows calls those
   that tell where each finger is:
   - Two fingers scroll up and down, and what is on the screen goes along with them. Sideways, nothing.
   - A short tap is a click, and with two fingers, one of the right button. A tap and then the finger again

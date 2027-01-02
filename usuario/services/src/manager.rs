@@ -545,6 +545,13 @@ fn start_with(name: &str, arguments: &[String], waiting: &mut Vec<String>) -> An
         is_shared && program.is_shared && !program.is_ending && program.line == line
     });
     let level = store::level_of(&settings.account).ok_or(INVALID_PARAMETER)?;
+    // What the fingers do comes from a device, as what the mouse does: it also has to reach the windows
+    // of the administrators and the question of whether a program can be one. Nobody else can change
+    // that file, and with it nothing else can be asked for.
+    let level = match line.eq_ignore_ascii_case(comun::keeper::TOUCH_SCREENS) {
+        true => comun::nt::integrity::SYSTEM,
+        false => level,
+    };
     let id = match running.map(|(id, program)| (*id, program.level)) {
         // One with fewer rights would have those of the others.
         Some((_, other)) if other != level => return Err(DIFFERENT_ACCOUNT),

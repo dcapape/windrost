@@ -2217,6 +2217,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "osk"
+version = "0.3.0"
+dependencies = [
+ "ordenes",
+ "tiny-skia",
+ "ttf-parser",
+]
+
+[[package]]
 name = "owo-colors"
 version = "4.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3804,6 +3813,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a"
 dependencies = [
  "winnow",
+]
+
+[[package]]
+name = "touch"
+version = "0.3.0"
+dependencies = [
+ "usb",
+]
+
+[[package]]
+name = "touchscreen"
+version = "0.3.0"
+dependencies = [
+ "comun",
+ "ordenes",
+ "touch",
+ "usb",
 ]
 
 [[package]]

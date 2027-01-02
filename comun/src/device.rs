@@ -23,7 +23,8 @@ pub mod kind {
     /// interface, or a whole interface with WinUSB. `line` is the number of the interface, and
     /// `reserved`, not zero if the device has more.
     /// - HID: `functions` has what it is for, with the page in the upper half, and `behind`, which
-    ///   collection it is, from one, if there are several.
+    ///   collection it is, from one, if there are several. Without a controller, it is not a USB
+    ///   device but one of those inside a laptop, through I2C.
     /// - WinUSB: `name` has the GUID that it is found by.
     pub const HID: u32 = 10;
     pub const WINUSB: u32 = 11;
@@ -71,6 +72,9 @@ pub mod function {
     pub const WINUSB: u32 = 1 << 9;
     pub const COMPOSITE: u32 = 1 << 10;
 }
+
+/// What a touch screen is for, in the `functions` of an HID device.
+pub const TOUCH_SCREEN: u32 = 0x000D_0004;
 
 /// Without a controller, or without an interrupt line.
 pub const NONE: u32 = u32::MAX;

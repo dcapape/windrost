@@ -49,12 +49,13 @@ pub const FOLDER: &str = r"\windows\keeper";
 /// Where they are, and the files that they are made of: if someone else could change them, they
 /// would do what that one wanted.
 pub const SYSTEM: &str = r"\windows\system32";
-pub const FILES: [&str; 15] = [
+pub const FILES: [&str; 16] = [
     "config\\digests.txt",
     "keeper.exe",
     "consent.exe",
     "regserver.exe",
     "services.exe",
+    "touchscreen.exe",
     "ntdll.dll",
     "kernel32.dll",
     "kernelbase.dll",
@@ -66,6 +67,10 @@ pub const FILES: [&str; 15] = [
     "gdi32.dll",
     "comctl32.dll",
 ];
+
+/// The driver of the touch screens. It is the only service that does what it does in the name of whoever is
+/// at the computer.
+pub const TOUCH_SCREENS: &str = r"C:\Windows\System32\touchscreen.exe";
 
 /// The digests of the files that windrost brings, which `sfc` compares them with. One line each, with
 /// the SHA-256 and the path.

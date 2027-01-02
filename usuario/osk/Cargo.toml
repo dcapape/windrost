@@ -1,0 +1,20 @@
+[package]
+name = "osk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+
+[[bin]]
+name = "osk"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+tiny-skia = { workspace = true, features = ["std", "simd"] }
+ttf-parser = { workspace = true, features = ["std", "opentype-layout"] }
+
+[target.'cfg(windows)'.dependencies]
+ordenes = { path = "../ordenes" }
