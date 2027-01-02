@@ -507,6 +507,7 @@ SC description name [text]
 SC failure name reset= seconds actions= action/delay[/action/delay...]
    [command= line] [reboot= message]
 SC failureflag name 0|1
+SC privs name privilege[/privilege...]
 SC getdisplayname | getkeyname name
 
 Options:

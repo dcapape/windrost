@@ -1663,6 +1663,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "installer"
+version = "0.3.0"
+dependencies = [
+ "cfb",
+ "encoding_rs",
+ "uuid",
+]
+
+[[package]]
 name = "intl"
 version = "0.6.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2012,6 +2021,11 @@ name = "msi"
 version = "0.3.0"
 dependencies = [
  "comun",
+ "installer",
+ "lzxd",
+ "md-5 0.11.0",
+ "miniz_oxide",
+ "ordenes",
 ]
 
 [[package]]
@@ -2027,15 +2041,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "msi-action"
+version = "0.3.0"
+
+[[package]]
 name = "msiexec"
 version = "0.3.0"
-dependencies = [
- "comun",
- "lzxd",
- "miniz_oxide",
- "msi 0.11.1",
- "ordenes",
-]
 
 [[package]]
 name = "msimg32"

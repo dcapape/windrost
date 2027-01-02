@@ -1,12 +1,15 @@
-//! What each product has put in place, so that it can be removed. Windows keeps the whole package
-//! and reads it again; here a list is enough, which does not take up 170 MB.
+//! What each product has put in place, so that it can be removed. Windows notes it
+//! down in the registry; here it is a list, and the package is also kept, without what it installs.
 //!
 //! It is one text file per product in `C:\Windows\Installer`, with one item per line and its parts
 //! separated by tabs. That of what is installed for the user alone, without the rights of an
 //! administrator, is in a folder of the user: whoever has them does not look at it, because any
 //! program could have written it.
 
-use crate::{FAILED, Result, Stop};
+use super::{FAILED, service};
+use crate::record::{Owner, Product};
+use installer::package::matches;
+use installer::{Result, Stop};
 use ordenes::elevation::is_elevated;
 use ordenes::registry::{self, Path as Key, READ, WRITE};
 use std::{env, fs, io};
@@ -14,7 +17,7 @@ use std::{env, fs, io};
 const FOLDER: &str = r"C:\Windows\Installer";
 const PRODUCTS: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Item {
     Folder(String),
     File(String),
@@ -66,17 +69,6 @@ fn is_missing(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::NotFound
 }
 
-/// Whether a name matches one that may contain `*` and `?`. They are already in lowercase.
-pub fn matches(pattern: &[char], name: &[char]) -> bool {
-    match (pattern, name) {
-        ([], []) => true,
-        (['*', rest @ ..], _) => (0..=name.len()).any(|at| matches(rest, &name[at..])),
-        (['?', rest @ ..], [_, after @ ..]) => matches(rest, after),
-        ([a, rest @ ..], [b, after @ ..]) => a == b && matches(rest, after),
-        _ => false,
-    }
-}
-
 pub fn delete_files(folder: &str, pattern: &str) {
     let lower = |text: &str| -> Vec<char> { text.to_lowercase().chars().collect() };
     let pattern = lower(if pattern == "*.*" { "*" } else { pattern });
@@ -112,6 +104,11 @@ impl Journal {
     /// Where the icons go.
     pub fn icon_folder(&self) -> String {
         format!(r"{}\{}", folder(self.own), self.product)
+    }
+
+    /// The copy of its package, without the files that it installs.
+    pub fn package(&self) -> String {
+        format!(r"{}\package.msi", self.icon_folder())
     }
 
     pub fn load(product: &str) -> Option<Self> {
@@ -228,7 +225,7 @@ impl Journal {
                     }
                 }
                 Item::Part(key, name, part) => remove_part(key, name, part),
-                Item::Service(name, events) => crate::service::undo(name, *events),
+                Item::Service(name, events) => service::undo(name, *events),
             }
         }
         left
@@ -237,12 +234,21 @@ impl Journal {
     /// Removes the product and forgets it.
     pub fn remove(&self) -> Vec<String> {
         let left = self.undo();
+        self.forget();
+        left
+    }
+
+    pub fn forget(&self) {
+        let product = Product {
+            code: self.product.clone(),
+            owner: Owner::of(self.machine, self.own),
+        };
+        product.forget();
         let _ = fs::remove_dir_all(self.icon_folder());
         if let Some(key) = Key::parse(&product_key(self.machine, &self.product)) {
             let _ = registry::delete(&key, 0);
         }
         let _ = fs::remove_file(self.path());
-        left
     }
 }
 
@@ -272,25 +278,4 @@ fn remove_part(key: &str, name: &str, part: &str) {
         true => key.delete_value(name),
         false => key.set(name, value.kind, &registry::text_data(&rest)),
     };
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn patterns() {
-        let chars = |text: &str| -> Vec<char> { text.chars().collect() };
-        for (pattern, name, expected) in [
-            ("*", "a.txt", true),
-            ("*.log", "a.log", true),
-            ("*.log", "a.log.1", false),
-            ("a?c.*", "abc.d", true),
-            ("abc", "abcd", false),
-        ] {
-            assert_eq!(
-                super::matches(&chars(pattern), &chars(name)),
-                expected,
-                "{pattern}"
-            );
-        }
-    }
 }

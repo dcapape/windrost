@@ -8,7 +8,7 @@
 // The caller guarantees the pointers, as in any function of Windows.
 #![allow(clippy::missing_safety_doc)]
 
-#[path = "../../msiexec/src/cab.rs"]
+#[path = "../../msi/src/engine/cab.rs"]
 mod cab;
 
 use std::cell::Cell;

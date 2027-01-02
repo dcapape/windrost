@@ -14,11 +14,25 @@ pub struct Component {
     pub view: u32,
     /// The file that represents it, if it is a file.
     pub key_file: String,
+    /// Its code, which is the same in all the packages that bring it.
+    pub id: String,
+    /// What represents it, be it a file, a value of the registry or, if it is empty, its folder.
+    pub key_path: String,
+    pub attributes: i32,
 }
 
-struct Feature {
-    parent: String,
-    level: i32,
+/// What can be asked for a feature or a component, and how they can be (`INSTALLSTATE`).
+pub mod place {
+    pub const UNKNOWN: i32 = -1;
+    pub const ABSENT: i32 = 2;
+    pub const LOCAL: i32 = 3;
+    pub const SOURCE: i32 = 4;
+    pub const DEFAULT: i32 = 5;
+}
+
+pub struct Feature {
+    pub parent: String,
+    pub level: i32,
 }
 
 struct Place {
@@ -41,6 +55,15 @@ pub struct State {
     pub machine: bool,
     /// Only for the user, in the folders of the user.
     pub own: bool,
+    /// The features of the package, with the level that their conditions give them.
+    pub known: HashMap<String, Feature>,
+    /// If the product is already installed, whether it has each feature.
+    pub recorded: HashMap<String, bool>,
+    /// The components that are already there.
+    pub present: HashSet<String>,
+    /// What someone has asked for a feature or a component, over what would be chosen.
+    pub asked: HashMap<String, i32>,
+    pub asked_components: HashMap<String, i32>,
     /// The properties that are folders computed here, and not set by anyone.
     computed: HashSet<String>,
 }
@@ -60,20 +83,35 @@ impl Scope for State {
     }
 
     fn state(&self, mark: char, name: &str) -> i64 {
-        const UNKNOWN: i64 = -1;
-        const ABSENT: i64 = 2;
-        const LOCAL: i64 = 3;
-        let chosen = match mark {
-            '$' => self.components.get(name).map(|found| found.chosen),
-            '&' => Some(self.features.contains(name)),
-            // Whatever was there before has already been removed.
-            _ => return ABSENT,
+        let state = match mark {
+            '$' => self.component_state(name).map(|(_, action)| action),
+            '&' => self.feature_state(name).map(|(_, action)| action),
+            '?' => self.component_state(name).map(|(now, _)| now),
+            _ => self.feature_state(name).map(|(now, _)| now),
         };
-        match chosen {
-            Some(true) => LOCAL,
-            Some(false) | None => UNKNOWN,
-        }
+        // Before knowing what there is, nothing is there.
+        let unknown = if "$&".contains(mark) {
+            place::UNKNOWN
+        } else {
+            place::ABSENT
+        };
+        state.unwrap_or(unknown).into()
     }
+}
+
+/// How something is, and how it has to be left.
+fn now_and_then(is_there: bool, is_chosen: bool) -> (i32, i32) {
+    let then = match (is_there, is_chosen) {
+        (_, true) => place::LOCAL,
+        (true, false) => place::ABSENT,
+        (false, false) => place::UNKNOWN,
+    };
+    let now = if is_there {
+        place::LOCAL
+    } else {
+        place::ABSENT
+    };
+    (now, then)
 }
 
 fn with_slash(path: &str) -> String {
@@ -243,6 +281,62 @@ impl State {
             .is_some_and(|found| found.chosen)
     }
 
+    /// Asks for a feature. What was asked before for those that contain it, or for those inside it, no
+    /// longer counts if both cannot be.
+    pub fn ask(&mut self, name: &str, state: i32) {
+        let parent = |name: &str| {
+            let parent = &self.known.get(name)?.parent;
+            (!parent.is_empty() && parent != name).then(|| parent.clone())
+        };
+        let above = |name: &str| {
+            let first = parent(name);
+            // A package could have them in a circle.
+            let all = std::iter::successors(first, |name| parent(name));
+            all.take(self.known.len()).collect::<HashSet<_>>()
+        };
+        let goes = state == place::ABSENT;
+        let parents = above(name);
+        let clashes = |other: &String, asked: i32| match goes {
+            true => asked != place::ABSENT && above(other).contains(name),
+            false => state != place::UNKNOWN && asked == place::ABSENT && parents.contains(other),
+        };
+        let asked = self.asked.iter();
+        let gone: Vec<String> = asked
+            .filter(|(other, asked)| clashes(other, **asked))
+            .map(|(other, _)| other.clone())
+            .collect();
+        for other in gone {
+            self.asked.remove(&other);
+        }
+        self.asked.insert(name.into(), state);
+    }
+
+    /// How a feature is, and how it will be left.
+    pub fn feature_state(&self, name: &str) -> Option<(i32, i32)> {
+        self.known.get(name)?;
+        let is_there = self.recorded.get(name).is_some_and(|there| *there);
+        Some(now_and_then(is_there, self.features.contains(name)))
+    }
+
+    pub fn component_state(&self, name: &str) -> Option<(i32, i32)> {
+        let component = self.components.get(name)?;
+        Some(now_and_then(self.present.contains(name), component.chosen))
+    }
+
+    /// The folders that are not where the package says by itself.
+    pub fn set_folders(&self) -> Vec<(&str, &str)> {
+        let all = self
+            .sources
+            .keys()
+            .filter(|name| !self.computed.contains(*name));
+        all.map(|name| (name.as_str(), self.get(name))).collect()
+    }
+
+    /// Whether it is already known what is installed and where.
+    pub fn is_resolved(&self) -> bool {
+        !self.known.is_empty() || !self.components.is_empty()
+    }
+
     /// Decides what is installed and where. It is repeated if someone changes a folder.
     pub fn resolve(&mut self, package: &mut Package) -> Result {
         self.resolve_folders(package)?;
@@ -264,9 +358,14 @@ impl State {
             let name = row.text("Component").to_string();
             let attributes = row.number("Attributes").unwrap_or(0);
             let is_file = attributes & (REGISTRY_KEY | SOURCE_KEY) == 0;
+            let by_features = wanted.contains(&name) && self.is(row.text("Condition"));
             let component = Component {
                 folder: self.get(row.text("Directory_")).into(),
-                chosen: wanted.contains(&name) && self.is(row.text("Condition")),
+                chosen: match self.asked_components.get(&name) {
+                    Some(&place::UNKNOWN) => self.present.contains(&name),
+                    Some(&asked) => asked != place::ABSENT,
+                    None => by_features,
+                },
                 view: if attributes & BITS_64 == 0 {
                     VIEW_32
                 } else {
@@ -277,6 +376,9 @@ impl State {
                 } else {
                     String::new()
                 },
+                id: row.text("ComponentId").to_uppercase(),
+                key_path: row.text("KeyPath").into(),
+                attributes,
             };
             components.insert(name, component);
         }
@@ -379,8 +481,15 @@ impl State {
         };
         let (add, remove) = (self.get("ADDLOCAL"), self.get("REMOVE"));
         let picked = |name: &str, feature: &Feature| {
-            // With level 0 it cannot be installed even on request.
-            let by_default = add.is_empty() && feature.level <= install_level;
+            let is_there = self.recorded.get(name).copied();
+            match self.asked.get(name) {
+                Some(&place::UNKNOWN) => return is_there == Some(true),
+                Some(&asked) => return feature.level > 0 && asked != place::ABSENT,
+                None => {}
+            }
+            // With level 0 it cannot be installed even on request. What is already installed stays
+            // as it was left.
+            let by_default = is_there.unwrap_or(add.is_empty() && feature.level <= install_level);
             feature.level > 0 && (by_default || named(add, name)) && !named(remove, name)
         };
         let mut chosen = HashSet::new();
@@ -390,10 +499,14 @@ impl State {
             }
         }
         // Those that contain a manually chosen one go too, and one does not go without its parent.
-        if !add.is_empty() {
-            for name in chosen.clone() {
+        if !add.is_empty() || !self.asked.is_empty() {
+            let by_hand = |name: &String| named(add, name) || self.asked.contains_key(name);
+            let left_out = |name: &String| self.asked.get(name) == Some(&place::ABSENT);
+            let asked: Vec<String> = chosen.iter().filter(|one| by_hand(one)).cloned().collect();
+            for name in asked {
                 let mut at = features.get(&name);
-                while let Some(feature) = at.filter(|f| !f.parent.is_empty()) {
+                let has_parent = |f: &&Feature| !f.parent.is_empty() && !left_out(&f.parent);
+                while let Some(feature) = at.filter(has_parent) {
                     if !chosen.insert(feature.parent.clone()) {
                         break;
                     }
@@ -417,6 +530,7 @@ impl State {
             }
         }
         self.features = chosen;
+        self.known = features;
         Ok(())
     }
 }

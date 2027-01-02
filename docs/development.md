@@ -76,6 +76,7 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | `regedit/` | Registry editor |
 | `permissions/` | `permissions.exe`, the dialog that changes the permissions of one or several files. The page "Seguridad" of the properties, in `shell32/src/security_page.rs`, only shows them and opens it, as an administrator if needed. The dialog is that of `regedit/`, in `rules.rs` |
 | `firewall/` | Rules of the firewall, that of windrost (`mios.rs`) or that of Windows (`windows.rs`). It shares `native.rs` and `form.rs` with `regedit/` |
+| `msi/`, `msiexec/` | The installer of `.msi` packages. All of it is in `msi.dll`, as on Windows: `exports.rs` has the list of its functions and `engine/` is what installs. `msiexec.exe` only starts it. The format, the queries, the transforms and what is decided with a package are in `installer/`, at the root, whose tests run on any system |
 | `mmc/` | `mmc.exe`, the windows that `services.msc`, `taskschd.msc`, `eventvwr.msc` and `devmgmt.msc` open. `eventvwr.exe` is a copy of it. It shares files with `regedit/` and `firewall/`. The Device Manager is in `src/devices/`, and only uses functions that Windows also has. `online.rs` looks for drivers on the Internet, in an index that `inf/src/catalogue.rs` reads and `cargo xtask drivers` makes |
 | `services/` | `services.exe`, the service manager, the task scheduler and the event log. It also locks the session (`session.rs`) and has the drivers loaded (`drivers.rs`). What the programs ask it is in `usuario/kernel32/src/services.rs`, and what is said between them, in `comun/src/service.rs` |
 | `aclui/` | The page with the permissions of what each program keeps, with the dialogs of `regedit/` |
@@ -87,7 +88,6 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | `fontview/` | Font viewer. It draws the samples itself, from the outlines of each file (`font.rs`), and shares `native.rs` with `regedit/` and `folder.rs`, which knows what there is in `C:\Windows\Fonts`, with `gdi32/`, `dwrite/` and `gdiplus/` |
 | `explorer/` | File window |
 | `player/` | Plays `.wav` files |
-| `msiexec/` | `.msi` installer |
 | `wlansvc/` | The wifi service: profiles, passwords and keys. The kernel opens it when there is a wifi card |
 | `shutdown/`, `tzutil/`, `scp/` | Shutdown, time zone and file copying over SSH |
 
@@ -228,6 +228,7 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `playforge`, `playforge-file` | A video and that same sound, in the media player that comes with windrost |
 | `network-settings`, `network-startup` | Choosing the address, the DNS servers, the kind of network and the proxy, and keeping them after a restart. Also what confined programs reach |
 | `packages` | `.msi` packages |
+| `msi-library` | Functions of `msi.dll`: databases, features, patches, and the DLLs of the packages |
 | `direct3d`, `vulkan`, `opengl` | 3D graphics |
 | `network`, `manager` | Network and package manager. They need the Internet |
 

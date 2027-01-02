@@ -282,7 +282,7 @@ pub unsafe extern "system" fn AssocGetPerceivedType(
         ("gamemedia", 9),
         ("contacts", 10),
     ];
-    const OTHERS: [(&str, i32); 13] = [
+    const OTHERS: [(&str, i32); 14] = [
         (".zip", 5),
         (".7z", 5),
         (".rar", 5),
@@ -296,6 +296,7 @@ pub unsafe extern "system" fn AssocGetPerceivedType(
         (".dll", 7),
         (".exe", 8),
         (".msi", 8),
+        (".msp", 8),
     ];
     const FROM_REGISTRY: u32 = 8;
     const BUILT_IN: u32 = 2;

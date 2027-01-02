@@ -525,6 +525,14 @@ fn act(order: &str, arguments: &[String]) -> Done {
                 .map_err(failed)?;
             done("ChangeServiceConfig2")
         }
+        "privs" => {
+            let list = rest.first().ok_or(Failed("", INVALID_COMMAND))?;
+            let list: Vec<&str> = list.split('/').filter(|one| !one.is_empty()).collect();
+            let service = open(name, right::CHANGE_CONFIG)?;
+            let result = service.set_privileges(&list);
+            result.map_err(by("ChangeServiceConfig2"))?;
+            done("ChangeServiceConfig2")
+        }
         "enumdepend" => show_dependents(name),
         "getdisplayname" | "getkeyname" => {
             let manager = Manager::open(right::CONNECT).map_err(by("OpenSCManager"))?;

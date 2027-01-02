@@ -21,7 +21,7 @@ pub mod manager;
 pub mod manifest;
 pub mod network;
 pub mod pages;
-mod processes;
+pub mod processes;
 pub mod regfile;
 pub mod registry;
 mod runas;

@@ -568,6 +568,15 @@ impl Service {
         check(unsafe { ChangeServiceConfig2W(self.0, what, (&raw const number).cast()) })
     }
 
+    /// Those that it needs. Without any, it has all those of its account.
+    pub fn set_privileges(&self, names: &[&str]) -> Answer {
+        let list: String = names.iter().map(|name| format!("{name}\0")).collect();
+        let list = wide(&list);
+        let data = list.as_ptr();
+        // SAFETY: it is only the list, which ends in two nulls and lasts until the end of the call.
+        check(unsafe { ChangeServiceConfig2W(self.0, wire::PRIVILEGES, (&raw const data).cast()) })
+    }
+
     pub fn set_failures(&self, new: &Failures) -> Answer {
         #[repr(C)]
         struct Raw {

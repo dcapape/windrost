@@ -65,7 +65,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// The DLLs and the programs that only use them.
-const PACKAGES: [&str; 58] = [
+const PACKAGES: [&str; 57] = [
     "edu_driver",
     "message_driver",
     "kmdf",
@@ -82,7 +82,6 @@ const PACKAGES: [&str; 58] = [
     "msvcrt",
     "msvcp140",
     "gdi32",
-    "msi",
     "msimg32",
     "user32",
     "codepages",
@@ -168,6 +167,9 @@ const PLAYER: &str = "player";
 const SAMPLE: &str = r"C:\Users\usuario\Music\Prueba de sonido.wav";
 /// And the one that installs the `.msi` packages, which also needs `dlltool`.
 const INSTALLER: &str = "msiexec";
+/// What it is made of, which the packages and other programs also use. With its version, as there is a
+/// library from others with the same name.
+const INSTALLER_LIBRARY: &str = concat!("msi@", env!("CARGO_PKG_VERSION"));
 /// What `secur32.dll` loads to sign in with NTLM and Kerberos: a DLL, but with the standard library.
 const SIGN_IN: &str = "sspi_rs";
 /// The objects of the scheduled tasks, for the programs. With the standard library.
@@ -203,7 +205,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 216] = [
+const PROGRAMS: [(&str, &str); 218] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -345,6 +347,8 @@ const PROGRAMS: [(&str, &str); 216] = [
     ("cortafuegos.exe", TESTS),
     ("fuentes.exe", TESTS),
     ("paquetes.exe", TESTS),
+    ("msi_library.exe", TESTS),
+    ("msi_action.dll", TESTS),
     ("permisos.exe", TESTS),
     ("nombres.exe", TESTS),
     ("interprete.exe", TESTS),
@@ -1288,6 +1292,8 @@ fn build_programs() -> Result<Vec<Installed>> {
     with_startup.extend(startup_flags()?);
     let ordinary = [
         EXAMPLES,
+        INSTALLER_LIBRARY,
+        "msi-action",
         SCP,
         EXPLORER,
         PLAYER,
@@ -2507,7 +2513,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 178] = [
+const SCENARIOS: [Scenario; 179] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -2866,6 +2872,15 @@ const SCENARIOS: [Scenario; 178] = [
             "cerrada: exit code: 0",
             PROGRAMS_DONE,
         ],
+    },
+    Scenario {
+        name: "msi-library",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\msi_library.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["making them:", "one that fails:", "msi library: 0 wrong"],
     },
     Scenario {
         name: "packages",
@@ -6335,6 +6350,7 @@ const TOGETHER: [(&str, &[&str]); 3] = [
             CONFINED,
             "reg",
             "packages",
+            "msi-library",
             "extras",
             "tab-key",
             "modern",

@@ -1,11 +1,11 @@
 //! The services of the packages: the ones that they bring, and the ones that they start, stop or
 //! delete.
 
-use crate::install::{Install, failed};
-use crate::journal::Item;
-use crate::package::Row;
-use crate::{Result, Stop};
+use super::install::{Install, failed};
+use super::journal::Item;
 use comun::service::{kind, right, start, state};
+use installer::package::Row;
+use installer::{Result, Stop};
 use ordenes::services::{Answer, Change, Manager, stop};
 use std::collections::HashMap;
 use std::io;
@@ -143,7 +143,7 @@ impl Install<'_> {
             });
             done.map_err(|code| problem(&name, code))?;
             self.log.push(format!("  Servicio {name}"));
-            self.journal.add(Item::Service(name, event::DELETE));
+            self.note(Item::Service(name, event::DELETE));
         }
         Ok(())
     }
@@ -163,7 +163,7 @@ impl Install<'_> {
             let events = row.number("Event").unwrap_or(0) >> 4;
             if events != 0 {
                 let name = self.state.text(row.text("Name"));
-                self.journal.add(Item::Service(name, events));
+                self.note(Item::Service(name, events));
             }
         }
         Ok(())
