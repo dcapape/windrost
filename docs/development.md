@@ -145,7 +145,7 @@ minute. `--final` uses the optimised one of the ISO, which is worth running befo
 names it is always the optimised one.
 
 UEFI machines use a single processor and BIOS ones up to four, so that both cases are always tested.
-UEFI ones also have twice the memory, because the firmware keeps a part and the whole image has to fit.
+UEFI ones also have half as much memory again, because the firmware keeps a part and the whole image has to fit.
 
 | Scenario | What it tests |
 |---|---|

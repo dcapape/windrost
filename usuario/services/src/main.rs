@@ -6,6 +6,7 @@
 #![windows_subsystem = "windows"]
 
 mod audit;
+mod built_in;
 mod devices;
 mod drivers;
 mod ending;

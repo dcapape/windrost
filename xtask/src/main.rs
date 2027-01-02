@@ -6766,8 +6766,8 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     }
     let memory = match (plays || scenario.name == OLD_DISK, draws) {
         (true, _) => MEMORY_MEGABYTES,
+        _ if matches!(scenario.firmware, Firmware::Efi) => EFI_MEMORY_MEGABYTES,
         (false, true) => DRAWING_MEMORY_MEGABYTES,
-        (false, false) if matches!(scenario.firmware, Firmware::Efi) => EFI_MEMORY_MEGABYTES,
         (false, false) => TEST_MEMORY_MEGABYTES,
     };
     let has_radio = [BLUETOOTH, SETTINGS_BLUETOOTH, TASKBAR_BLUETOOTH].contains(&scenario.name);
