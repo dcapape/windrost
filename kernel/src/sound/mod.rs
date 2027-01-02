@@ -8,6 +8,7 @@ mod ac97;
 mod amplifiers;
 mod card;
 mod hda;
+mod microphone;
 mod recording;
 mod saved;
 
@@ -28,6 +29,7 @@ pub use card::{Frame, RATE};
 use comun::nt::{SoundInformation, SoundSession, Status, sound};
 use core::sync::atomic::{AtomicU64, Ordering};
 use hda::Hda;
+pub use microphone::Microphone;
 pub use recording::Recording;
 use saved::Saved;
 pub use saved::save;
@@ -66,6 +68,8 @@ struct Engine {
     resting: u32,
     /// The frame of the buffer up to which what is recorded has been given, while it records.
     recorded: Option<usize>,
+    /// The one of a driver, which is used instead of that of the card.
+    microphone: Option<Arc<dyn Microphone>>,
     /// What is kept from one time to the next.
     chosen: Saved,
     /// It is reused in each round.
@@ -129,7 +133,9 @@ pub fn init() -> core::result::Result<Option<&'static str>, &'static str> {
         is_muted: false,
         is_mono: false,
     });
-    *ENGINE.lock() = Some(Engine {
+    // Taken before looking at whether there is a microphone: one could arrive in between.
+    let mut engine = ENGINE.lock();
+    *engine = Some(Engine {
         card,
         streams: Vec::new(),
         recordings: Vec::new(),
@@ -140,9 +146,11 @@ pub fn init() -> core::result::Result<Option<&'static str>, &'static str> {
         is_playing: false,
         resting: 0,
         recorded: None,
+        microphone: microphone::offered(),
         chosen,
         mix: Vec::new(),
     });
+    drop(engine);
     let thread = scheduler::spawn("sonido", PRIORITY, || {
         loop {
             let starts = STARTS.load(Ordering::Relaxed);
@@ -157,6 +165,28 @@ pub fn init() -> core::result::Result<Option<&'static str>, &'static str> {
         }
     });
     thread.map(|_| Some(name)).map_err(|_| "no hay memoria")
+}
+
+/// There is one of a driver. Returns whether it is the only one. It is used once there is a sound card.
+pub fn add_microphone(new: Arc<dyn Microphone>) -> bool {
+    let mut engine = ENGINE.lock();
+    if !microphone::offer(new.clone()) {
+        return false;
+    }
+    if let Some(engine) = engine.as_mut() {
+        engine.change_microphone(Some(new));
+    }
+    true
+}
+
+/// It leaves. What was being recorded goes on with the card.
+pub fn remove_microphone(id: u64) {
+    let mut engine = ENGINE.lock();
+    if microphone::take_away(id)
+        && let Some(engine) = engine.as_mut()
+    {
+        engine.change_microphone(None);
+    }
 }
 
 /// Lets go of that device, if it is the card in use. What was open goes on, in silence.
@@ -191,9 +221,7 @@ impl Engine {
         if core::mem::take(&mut self.is_playing) {
             self.card.stop();
         }
-        if self.recorded.take().is_some() {
-            self.card.stop_recording();
-        }
+        self.stop_recording();
         self.resting = 0;
         wake_engine();
         core::mem::replace(&mut self.card, new)
@@ -205,6 +233,27 @@ impl Engine {
         self.sound() || records
     }
 
+    fn can_record(&self) -> bool {
+        self.microphone.is_some() || self.card.can_record()
+    }
+
+    fn stop_recording(&mut self) {
+        if self.recorded.take().is_none() {
+            return;
+        }
+        match &self.microphone {
+            Some(microphone) => microphone.stop(),
+            None => self.card.stop_recording(),
+        }
+    }
+
+    /// What is being recorded goes on with the new one.
+    fn change_microphone(&mut self, new: Option<Arc<dyn Microphone>>) {
+        self.stop_recording();
+        self.microphone = new;
+        wake_engine();
+    }
+
     /// Gives what has been recorded since the last time to whoever wants it.
     fn listen(&mut self) -> bool {
         self.recordings
@@ -212,23 +261,33 @@ impl Engine {
         let all = self.recordings.iter().filter_map(Weak::upgrade);
         let wanted: Vec<_> = all.filter(|recording| recording.is_running()).collect();
         if wanted.is_empty() {
-            if self.recorded.take().is_some() {
-                self.card.stop_recording();
-            }
+            self.stop_recording();
             return false;
         }
         let Some(before) = self.recorded else {
-            let has_started = self.card.record().is_ok();
+            let has_started = match &self.microphone {
+                Some(microphone) => microphone.start(),
+                None => self.card.record().is_ok(),
+            };
             self.recorded = has_started.then_some(0);
             return has_started;
         };
-        let now = self.card.recorded();
-        let count = (now + FRAMES - before) % FRAMES;
-        let frames: Vec<Frame> = (before..before + count)
-            .map(|index| self.card.take(index))
-            .collect();
-        self.recorded = Some(now);
-        if count > 0 {
+        let frames: Vec<Frame> = match &self.microphone {
+            Some(microphone) => {
+                let mut room = alloc::vec![[0; 2]; microphone::MOST];
+                let count = microphone.read(&mut room);
+                room.truncate(count);
+                room
+            }
+            None => {
+                let now = self.card.recorded();
+                let count = (now + FRAMES - before) % FRAMES;
+                self.recorded = Some(now);
+                let all = before..before + count;
+                all.map(|index| self.card.take(index)).collect()
+            }
+        };
+        if !frames.is_empty() {
             wanted
                 .iter()
                 .for_each(|recording| recording.arrive(&frames));
@@ -380,7 +439,7 @@ pub fn information() -> SoundInformation {
             position: engine.played,
             time: time::uptime(),
             is_mono: engine.chosen.is_mono as u32,
-            can_record: engine.card.can_record() as u32,
+            can_record: engine.can_record() as u32,
             ..SoundInformation::default()
         },
         _ => SoundInformation::default(),

@@ -57,8 +57,10 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// The DLLs and the programs that only use them.
-const PACKAGES: [&str; 58] = [
+const PACKAGES: [&str; 60] = [
     "edu_driver",
+    "amd_microphone",
+    "microphone_driver",
     "sd_host",
     "usb_camera",
     "message_driver",
@@ -195,7 +197,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 218] = [
+const PROGRAMS: [(&str, &str); 221] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -373,6 +375,9 @@ const PROGRAMS: [(&str, &str); 218] = [
     ("property_pages.exe", TESTS),
     ("test_driver.dll", TESTS),
     ("edu_driver.dll", TESTS),
+    ("amd_microphone.dll", TESTS),
+    ("microphone_driver.dll", TESTS),
+    ("microphone_test.exe", TESTS),
     ("sd_host.dll", TESTS),
     ("usb_camera.dll", TESTS),
     ("camera_test.exe", TESTS),
@@ -2052,6 +2057,7 @@ fn build_tests() -> Result {
         ("acceso", r"C:\Pruebas\direct.exe"),
         ("edu", r"C:\Pruebas\edu.exe"),
         ("sd", r"C:\Pruebas\sd_card.exe"),
+        ("microphone", r"C:\Pruebas\microphone_test.exe"),
         ("camera", r"C:\Pruebas\camera_test.exe"),
         ("kmdf", r"C:\Pruebas\framework.exe"),
         ("ndis", r"C:\Pruebas\miniport.exe"),

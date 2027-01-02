@@ -111,6 +111,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e9d4ee0d472d1cd2e28c97dfa124b3d8d992e10eb0a035f33f5d12e3a177ba3b"
 
 [[package]]
+name = "amd_microphone"
+version = "0.3.0"
+
+[[package]]
 name = "array-init"
 version = "2.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1952,6 +1956,10 @@ dependencies = [
  "windows",
  "windows-core",
 ]
+
+[[package]]
+name = "microphone_driver"
+version = "0.3.0"
 
 [[package]]
 name = "miniz_oxide"

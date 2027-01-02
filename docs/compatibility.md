@@ -972,6 +972,10 @@ with the real ones, on Linux and with Wine, and tested in windrost.
     - `usb_camera`, for the USB cameras (`USB\Class_0E`), also those inside laptops. It is not published yet, and it
       has only been tested with a simulated one. It gives the formats YUY2, NV12 and Motion JPEG; infrared cameras and
       those that send their images by bulk do not work.
+    - `amd_microphone`, for the microphones of the laptops with a processor of AMD that are connected to its audio
+      coprocessor. Only for the Lenovo Yoga 7 14ARB7, which is the one where it is known that they are there. It is not
+      published yet, and it has only been tested with a made-up coprocessor. With it, what comes in through the sound
+      card, such as the microphone of a headset, is not recorded.
     - The key of windrost only counts for drivers. What it signs is not trusted as a program.
     - It is in [windrost-drivers](https://github.com/dcapape/windrost-drivers), and it has few: random numbers,
       memory balloon, serial ports and `pvpanic` of QEMU, by Red Hat, and a link to Google's for Android phones, tested only with a

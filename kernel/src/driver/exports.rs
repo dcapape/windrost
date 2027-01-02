@@ -5,7 +5,7 @@
 use super::layout::{ListEntry, text};
 use super::leaf::{driver_equal, driver_move, driver_set};
 use super::objects::{KINDS, Kind};
-use super::{disks, network, objects as o, pnp};
+use super::{disks, microphone, network, objects as o, pnp};
 use super::{dispatcher as d, files as f, hardware, interrupts, io, leaf, memory as m};
 use super::{registry as r, seh, strings as s, support as p, threads as t};
 use crate::sync::SpinLock;
@@ -516,6 +516,9 @@ functions {
     WindrostAttachDisk = disks::attach;
     WindrostLetGoDisk = disks::let_go;
     WindrostDetachDisk = disks::detach;
+    // Or a microphone.
+    WindrostAttachMicrophone = microphone::attach;
+    WindrostDetachMicrophone = microphone::detach;
 
     // Files and events by their name.
     ZwCreateFile = f::create_file;

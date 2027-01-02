@@ -89,6 +89,7 @@ def main():
     parser.add_argument("--peripherals", action="store_true",
                         help="a sound card, and two USB controllers: one with a keyboard, and the other one "
                              "with a mouse and a stick")
+    parser.add_argument("--sound", action="store_true", help="a sound card with a microphone, always silent")
     parser.add_argument("--stick", action="store_true",
                         help="a stick in a USB 3 controller, which is unplugged and plugged in when it is asked "
                              "for. After each ejection, `fsck` looks at it")
@@ -149,6 +150,8 @@ def main():
                        "usb-hub,port=1.2", "usb-mouse,port=1.2.1"):
             command += ["-device", device]
         orders += [("Pulsa Intro.", "sendkey ret"), ("Quita el concentrador.", "device_del hub")]
+    if options.sound:
+        command += ["-audiodev", "none,id=sound", "-device", "intel-hda", "-device", "hda-duplex,audiodev=sound"]
     if options.peripherals:
         make_stick(folder / "stick.img")
         command += ["-audiodev", "none,id=sound", "-device", "intel-hda", "-device", "hda-duplex,audiodev=sound",
