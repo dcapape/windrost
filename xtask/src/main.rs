@@ -4270,8 +4270,9 @@ const SCENARIOS: [Scenario; 185] = [
             // From a registry from before who changes it was recorded.
             "| último cambio: <2024> programa desconocido  usuario desconocido\n|     x\n\
              | creación: no se sabe\n",
-            "versión: Some('1')",
-            "versión: Some('2') (0, 1, 10, [104, 0, 111, 0, 108, 0, 97, 0, 0, 0])",
+            // What is of each user is set apart as soon as it is read, without waiting for a change.
+            "versión: Some('3')",
+            "versión: Some('3') (0, 1, 10, [104, 0, 111, 0, 108, 0, 97, 0, 0, 0])",
             "registro antiguo: 0",
             "autores al escribir: true",
             "del equipo: 0 0",
