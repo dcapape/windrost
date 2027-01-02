@@ -1,4 +1,4 @@
-//! The accounts of this computer and their groups: what they are, and how `accounts.exe`, which keeps
+//! The accounts of this computer and their groups: what they are, and how `lsass.exe`, which keeps
 //! them, and the other programs tell each other about them. What only the former needs is in
 //! `model.rs` and `guard.rs`, without anything of Windows, so that it can be tested anywhere.
 
@@ -14,14 +14,23 @@ use comun::access;
 pub mod guard;
 #[cfg(feature = "keeper")]
 pub mod model;
+#[cfg(feature = "keeper")]
+pub mod ntlm;
+#[cfg(feature = "keeper")]
+pub mod policy;
+#[cfg(feature = "keeper")]
+pub mod sealed;
 
 /// The errors of Windows.
 pub mod error {
+    pub const FILE_NOT_FOUND: u32 = 2;
     pub const ACCESS_DENIED: u32 = 5;
     pub const INVALID_DATA: u32 = 13;
     pub const WRONG_PASSWORD: u32 = 86;
     pub const INVALID_PARAMETER: u32 = 87;
     pub const USER_EXISTS: u32 = 1316;
+    pub const NO_SUCH_PRIVILEGE: u32 = 1313;
+    pub const INVALID_SID: u32 = 1337;
     pub const LAST_ADMINISTRATOR: u32 = 1322;
     pub const LOGON_FAILURE: u32 = 1326;
     pub const RESTRICTION: u32 = 1327;
@@ -31,11 +40,17 @@ pub mod error {
     pub const NOT_A_MEMBER: u32 = 1377;
     pub const IS_A_MEMBER: u32 = 1378;
     pub const GROUP_EXISTS: u32 = 1379;
+    /// It cannot sign in that way.
+    pub const KIND_NOT_GRANTED: u32 = 1385;
     pub const NO_SUCH_MEMBER: u32 = 1387;
+    pub const PASSWORD_EXPIRED: u32 = 1330;
+    pub const PASSWORD_TOO_RECENT: u32 = 2246;
+    pub const NO_SUCH_LOGON: u32 = 1312;
     pub const MUST_CHANGE: u32 = 1907;
     pub const LOCKED: u32 = 1909;
     pub const BAD_NAME: u32 = 2202;
     pub const NO_SUCH_USER: u32 = 2221;
+    /// `NERR_PasswordTooShort`: any of the rules is not met.
     pub const PASSWORD_TOO_LONG: u32 = 2245;
 }
 
@@ -74,6 +89,33 @@ pub mod operation {
     /// Nothing. It gives the name of who goes in without being asked anything, if there is someone.
     /// Only for the system.
     pub const ALONE: u64 = 14;
+
+    // The local policy. Changing it, and what is not for everybody, is for administrators.
+    /// (identifier). It gives the names of the rights that were given to it, and how many first.
+    pub const RIGHTS: u64 = 20;
+    /// (identifier, how many, names).
+    pub const ADD_RIGHTS: u64 = 21;
+    /// (identifier, whether it is all of them, how many, names).
+    pub const REMOVE_RIGHTS: u64 = 22;
+    /// (name of a right, or nothing for any). It gives the identifiers, one after another.
+    pub const WITH_RIGHT: u64 = 23;
+    /// Nothing. It gives `Rules`. For anyone.
+    pub const RULES: u64 = 24;
+    /// `Rules`.
+    pub const SET_RULES: u64 = 25;
+    /// (name). It gives the data, when it was set, whether there is one before, that one and when.
+    pub const SECRET: u64 = 26;
+    /// (name, whether there is data, data).
+    pub const SET_SECRET: u64 = 27;
+
+    // Whoever is signed in.
+    /// Nothing. It gives how many there are and each `Logon`. Each one sees only its own, unless it is
+    /// an administrator.
+    pub const LOGONS: u64 = 30;
+    /// (name, domain, challenge, response, package). For anyone: who comes in over the network with
+    /// NTLM, as the program that it talks to has received it. It gives a handle with its credentials,
+    /// already of the one that asks, and the key of the conversation.
+    pub const NETWORK_SIGN_IN: u64 = 31;
 }
 
 /// The options of an account, with the values of Windows (`UF_*`).
@@ -101,6 +143,114 @@ pub const MOST_PASSWORD: usize = 127;
 
 /// A Win32 error.
 pub type Answer<T = ()> = Result<T, u32>;
+
+/// What passwords have to be like, and what happens with the wrong ones. The times are in seconds, and
+/// zero is that there is no limit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rules {
+    pub minimum_length: u32,
+    pub longest_age: u32,
+    pub shortest_age: u32,
+    /// How many of the last ones cannot be used again. They are not kept: only zero and one are
+    /// possible, which is the one that there is.
+    pub history: u32,
+    /// After how many wrong ones nobody can sign in with that account for a while.
+    pub tries: u32,
+    pub closed_for: u32,
+    /// Without any wrong one for that long, they are forgotten.
+    pub forgotten_after: u32,
+}
+
+impl Default for Rules {
+    /// Those of Windows 11.
+    fn default() -> Self {
+        Self {
+            minimum_length: 0,
+            longest_age: 0,
+            shortest_age: 0,
+            history: 0,
+            tries: 10,
+            closed_for: 600,
+            forgotten_after: 600,
+        }
+    }
+}
+
+impl Rules {
+    fn all(&self) -> [u32; 7] {
+        [
+            self.minimum_length,
+            self.longest_age,
+            self.shortest_age,
+            self.history,
+            self.tries,
+            self.closed_for,
+            self.forgotten_after,
+        ]
+    }
+
+    pub fn put(&self, parts: Parts) -> Parts {
+        self.all().into_iter().fold(parts, Parts::number)
+    }
+
+    /// Fails if they contradict each other.
+    pub fn take(reader: &mut Reader) -> Answer<Self> {
+        let mut next = || reader.small();
+        let new = Self {
+            minimum_length: next()?,
+            longest_age: next()?,
+            shortest_age: next()?,
+            history: next()?,
+            tries: next()?,
+            closed_for: next()?,
+            forgotten_after: next()?,
+        };
+        let is_age_wrong = new.longest_age != 0 && new.shortest_age >= new.longest_age;
+        // Without a limit, it stays closed until an administrator opens it.
+        let is_closed_wrong = new.closed_for != 0 && new.closed_for < new.forgotten_after;
+        let is_wrong = new.minimum_length as usize > MOST_PASSWORD || new.history > 1;
+        match is_age_wrong || is_closed_wrong || is_wrong {
+            true => Err(error::INVALID_PARAMETER),
+            false => Ok(new),
+        }
+    }
+}
+
+/// Somebody who has signed in, while some of its programs are open.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Logon {
+    /// The number that its credentials have (`AuthenticationId`).
+    pub number: u64,
+    pub user: String,
+    pub sid: Vec<u8>,
+    /// One of those of `LogonUser`.
+    pub kind: u32,
+    /// Who checked it: `NTLM`, `Negotiate`…
+    pub package: String,
+    pub session: u32,
+    /// In units of 100 nanoseconds since 1601.
+    pub when: u64,
+}
+
+impl Logon {
+    pub fn put(&self, parts: Parts) -> Parts {
+        let parts = parts.number(self.number).text(&self.user).put(&self.sid);
+        let parts = parts.number(self.kind).text(&self.package);
+        parts.number(self.session).number(self.when)
+    }
+
+    pub fn take(reader: &mut Reader) -> Answer<Self> {
+        Ok(Self {
+            number: reader.number()?,
+            user: reader.text()?,
+            sid: reader.take()?.to_vec(),
+            kind: reader.small()?,
+            package: reader.text()?,
+            session: reader.small()?,
+            when: reader.number()?,
+        })
+    }
+}
 
 /// Pieces one after another, each one with its size, as `kernel32.dll` sends them.
 #[derive(Clone, Default)]

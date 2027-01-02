@@ -20,6 +20,8 @@ pub const MANAGER: &str = r"protectedprefix\mi-os\services";
 pub const ACCOUNTS: &str = r"protectedprefix\mi-os\accounts";
 /// The place of that of the services in the list.
 pub const MANAGER_INDEX: usize = 3;
+/// And that of the accounts.
+pub const ACCOUNTS_INDEX: usize = 4;
 
 /// The one where `services.exe` asks the DNS servers for the confined programs. It is the only one
 /// that they reach.
@@ -31,7 +33,7 @@ pub const SERVICES: [(&str, &str); 5] = [
     (CONSENT, r"C:\Windows\System32\consent.exe"),
     (REGISTRY, r"C:\Windows\System32\regserver.exe"),
     (MANAGER, r"C:\Windows\System32\services.exe"),
-    (ACCOUNTS, r"C:\Windows\System32\accounts.exe"),
+    (ACCOUNTS, r"C:\Windows\System32\lsass.exe"),
 ];
 
 /// Whoever has it is the only one that writes in the registry. Only those of a high level, or they
@@ -60,14 +62,17 @@ pub const FOLDER: &str = r"\windows\keeper";
 /// Where they are, and the files that they are made of: if someone else could change them, they
 /// would do what that one wanted.
 pub const SYSTEM: &str = r"\windows\system32";
-pub const FILES: [&str; 17] = [
+pub const FILES: [&str; 20] = [
     "config\\digests.txt",
     "keeper.exe",
     "consent.exe",
     "regserver.exe",
     "services.exe",
     "touchscreen.exe",
-    "accounts.exe",
+    "lsass.exe",
+    "smss.exe",
+    "csrss.exe",
+    "wininit.exe",
     "ntdll.dll",
     "kernel32.dll",
     "kernelbase.dll",

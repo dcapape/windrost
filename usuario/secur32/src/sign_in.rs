@@ -15,6 +15,7 @@ lazy::lazy! { c"sspi_rs.dll":
     fn sign_in_sizes(context: u64, target: *mut [u32; 4]) -> u32;
     fn sign_in_name(context: u64, target: *mut *mut u16) -> u32;
     fn sign_in_key(context: u64, size: *mut u32, target: *mut *mut u8) -> u32;
+    fn sign_in_token(context: u64, target: *mut u64) -> u32;
     fn sign_in_protocol(context: u64, is_complete: *mut bool) -> u32;
 }
 
@@ -158,6 +159,16 @@ pub unsafe fn message(context: u64, action: Action, quality: u32, message: *mut 
     unsafe { sign_in_message(context, action as u32, quality, message) }
 }
 
+/// The credentials of whoever has been let in, which are still of the conversation.
+pub unsafe fn token(context: u64) -> Result<u64, u32> {
+    let mut token = 0;
+    // SAFETY: the caller guarantees it.
+    match unsafe { sign_in_token(context, &mut token) } {
+        status::OK => Ok(token),
+        failed => Err(failed),
+    }
+}
+
 /// A text for the program, from one that is freed.
 unsafe fn given(name: *mut u16, wide: bool) -> *mut u8 {
     if wide {
@@ -178,6 +189,7 @@ pub unsafe fn query(context: u64, attribute: u32, target: *mut u8, wide: bool) -
     const SESSION_KEY: u32 = 9;
     const PACKAGE_INFO: u32 = 10;
     const NEGOTIATION_INFO: u32 = 12;
+    const ACCESS_TOKEN: u32 = 18;
     if target.is_null() {
         return status::INVALID_TOKEN;
     }
@@ -217,6 +229,10 @@ pub unsafe fn query(context: u64, attribute: u32, target: *mut u8, wide: bool) -
                     target.add(8).cast::<u32>().write_unaligned(state);
                 }
             }
+            ACCESS_TOKEN => match token(context) {
+                Ok(token) => target.cast::<u64>().write_unaligned(token),
+                Err(failed) => return failed,
+            },
             _ => return status::UNSUPPORTED,
         }
     }

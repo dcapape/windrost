@@ -51,6 +51,12 @@ pub struct Process {
     ignores_control_c: AtomicBool,
     console: Mutex<Option<Shared>>,
     parent: u64,
+    /// The number of its session.
+    session: AtomicU32,
+    /// The computer cannot go on without it.
+    is_critical: AtomicBool,
+    /// When it is told that the computer is being turned off, and with which options.
+    shutdown: AtomicU64,
     /// Processors on which its threads can run.
     affinity: AtomicU64,
     /// Priority class, one of `comun::nt::priority`.
@@ -298,6 +304,9 @@ impl Process {
             ignores_control_c: AtomicBool::new(false),
             console: Mutex::new(Some(Shared::MAIN)),
             parent: 0,
+            session: AtomicU32::new(comun::nt::SESSION),
+            is_critical: AtomicBool::new(false),
+            shutdown: AtomicU64::new(FIRST_SHUTDOWN),
             affinity: AtomicU64::new(u64::MAX),
             priority_class: AtomicU8::new(priority::NORMAL),
             ending: Ending::new(),
@@ -326,6 +335,38 @@ impl Process {
     /// Whose it is.
     pub fn who(&self) -> security::Who {
         self.token.who()
+    }
+
+    pub fn session(&self) -> u32 {
+        self.session.load(Ordering::Relaxed)
+    }
+
+    /// It is also where the program itself looks for it.
+    pub fn set_session(&self, session: u32) -> Result<(), Status> {
+        self.session.store(session, Ordering::Relaxed);
+        match self.peb {
+            0 => Ok(()),
+            peb => self.space.lock().write_value(peb + Peb::SESSION, &session),
+        }
+    }
+
+    pub fn is_critical(&self) -> bool {
+        self.is_critical.load(Ordering::Relaxed)
+    }
+
+    pub fn set_critical(&self, is_critical: bool) {
+        self.is_critical.store(is_critical, Ordering::Relaxed);
+    }
+
+    /// The level, where the highest ones go first, and the options.
+    pub fn shutdown_order(&self) -> [u32; 2] {
+        let both = self.shutdown.load(Ordering::Relaxed);
+        [both as u32, (both >> 32) as u32]
+    }
+
+    pub fn set_shutdown_order(&self, [level, options]: [u32; 2]) {
+        let both = level as u64 | (options as u64) << 32;
+        self.shutdown.store(both, Ordering::Relaxed);
     }
 
     /// Stops all its threads, including those it creates, until it is allowed to go on.
@@ -540,6 +581,9 @@ impl Process {
             return;
         }
         self.finish(status);
+        if self.is_critical() {
+            crate::session::critical_ended(self, self.exit_status());
+        }
         self.usage.finish();
         job::process_ended(self);
         crate::display::process_ended(self.id);
@@ -907,7 +951,8 @@ pub fn send_control(console: &Shared, event: u32, group: u64) -> bool {
 }
 
 /// Notifies all the programs with a console that the machine is turned off, and gives them a while.
-/// Those that do not handle it finish.
+/// Those that do not handle it finish. Those with a higher level (`SetProcessShutdownParameters`) go
+/// first, and the others wait for them.
 pub fn tell_consoles_of_end(is_all: bool) {
     const STACK: u64 = 64 << 10;
     const PATIENCE_MS: u64 = 5000;
@@ -928,12 +973,16 @@ pub fn tell_consoles_of_end(is_all: bool) {
             })
             .flatten()
     };
-    let threads: Vec<_> = processes.iter().filter_map(start).collect();
+    let level = |process: &Arc<Process>| process.shutdown_order()[0];
+    processes.sort_by_key(|process| core::cmp::Reverse(level(process)));
     let limit = scheduler::deadline(PATIENCE_MS);
-    for thread in threads {
-        scheduler::block(WaitFor::Key(thread.exit_key()), Some(limit), || {
-            !thread.has_exited()
-        });
+    for same in processes.chunk_by(|a, b| level(a) == level(b)) {
+        let threads: Vec<_> = same.iter().filter_map(start).collect();
+        for thread in threads {
+            scheduler::block(WaitFor::Key(thread.exit_key()), Some(limit), || {
+                !thread.has_exited()
+            });
+        }
     }
 }
 
@@ -1137,11 +1186,24 @@ pub fn run(path: &str, arguments: &str, interactive: bool, level: u32) -> Result
     Ok(wait(&process))
 }
 
-/// Opens one of those in `keeper::SERVICES`, if it is not open. It inherits nothing from whoever
-/// needs it.
+/// Those of `keeper::SERVICES` that are open.
+static OPEN: [Mutex<Option<Arc<Process>>>; keeper::SERVICES.len()] =
+    [const { Mutex::new(None) }; keeper::SERVICES.len()];
+
+/// The place in `keeper::SERVICES` of a program of the system that is going to be opened.
+fn place_in_services(new: &Creation) -> Option<usize> {
+    let is_of_system = new.token.level() >= integrity::SYSTEM && new.parent.is_some();
+    let mut all = keeper::SERVICES.iter();
+    all.position(|one| is_of_system && one.1.eq_ignore_ascii_case(new.path))
+}
+
+/// Opens one of those in `keeper::SERVICES`, if it is not open and nobody else takes care of it. It
+/// inherits nothing from whoever needs it.
 pub fn start_service(which: usize) -> Result<(), Status> {
-    static OPEN: [Mutex<Option<Arc<Process>>>; keeper::SERVICES.len()] =
-        [const { Mutex::new(None) }; keeper::SERVICES.len()];
+    if crate::session::is_kept(which) {
+        // Whoever asks for it tries again until it listens.
+        return Ok(());
+    }
     let mut open = OPEN[which].lock();
     if open.as_ref().is_some_and(|process| !process.has_ended()) {
         return Ok(());
@@ -1149,7 +1211,7 @@ pub fn start_service(which: usize) -> Result<(), Status> {
     let path = keeper::SERVICES[which].1;
     let command_line: Vec<u16> = path.encode_utf16().collect();
     let environment: Vec<u16> = DEFAULT_ENVIRONMENT.encode_utf16().collect();
-    let (process, _) = create(Creation {
+    let (process, _) = create_any(Creation {
         path,
         command_line: &command_line,
         directory: r"C:\Windows\System32",
@@ -1166,9 +1228,16 @@ pub fn start_service(which: usize) -> Result<(), Status> {
         image: None,
         asks: None,
     })?;
+    // These two ask whoever uses the machine.
+    if [keeper::PIPE, keeper::CONSENT].contains(&keeper::SERVICES[which].0) {
+        process.set_session(comun::nt::SESSION)?;
+    }
     *open = Some(process);
     Ok(())
 }
+
+/// What a program says about turning the computer off if it says nothing: as in Windows.
+const FIRST_SHUTDOWN: u64 = 0x280;
 
 /// The console of a program of those that use it: that of whoever opens it, if it has one, or a new
 /// one in its own window.
@@ -1203,6 +1272,13 @@ fn adopt(mut process: Process, new: Creation) -> Result<Arc<Process>, Status> {
     process.handles = Mutex::new(new.handles);
     process.token = new.token;
     let new_group = new.flags & NewProcess::NEW_GROUP != 0;
+    // Those of the system stay in the session of whoever opens them. The others are always of whoever
+    // uses the machine.
+    let session = match process.token.is_of_system() {
+        true => new.parent.map_or(0, Process::session),
+        false => comun::nt::SESSION,
+    };
+    process.set_session(session)?;
     if let Some(parent) = new.parent {
         process.parent = parent.id;
         process.affinity = AtomicU64::new(parent.affinity());
@@ -1271,8 +1347,22 @@ fn copy(new: Creation) -> Result<Arc<Process>, Status> {
     adopt(process, new)
 }
 
+/// If it is one of those in `keeper::SERVICES`, there is only one at a time.
+pub fn create(new: Creation) -> Result<(Arc<Process>, Option<Arc<UserThread>>), Status> {
+    let Some(which) = place_in_services(&new) else {
+        return create_any(new);
+    };
+    let mut open = OPEN[which].lock();
+    if open.as_ref().is_some_and(|process| !process.has_ended()) {
+        return Err(Status::OBJECT_NAME_COLLISION);
+    }
+    let made = create_any(new)?;
+    *open = Some(made.0.clone());
+    Ok(made)
+}
+
 /// As in NT, the kernel only maps the program and `ntdll`; the latter loads the rest.
-pub fn create(mut new: Creation) -> Result<(Arc<Process>, Option<Arc<UserThread>>), Status> {
+fn create_any(mut new: Creation) -> Result<(Arc<Process>, Option<Arc<UserThread>>), Status> {
     if new.flags & NewProcess::COPY != 0 {
         return Ok((copy(new)?, None));
     }

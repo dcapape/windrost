@@ -142,10 +142,20 @@ pub unsafe extern "system" fn NtRaiseHardError(
     if options == DO_NOT_WAIT {
         return show_apart(text, title, style, chosen);
     }
-    let Some(show) = message_box() else {
-        return Status::UNSUCCESSFUL;
+    unsafe { ask(&text, &title, style, chosen) }
+}
+
+/// It is shown by `csrss.exe`, because this program may not have windows, or not be able to use them.
+/// If it cannot be reached, as from a confined program, this one does.
+unsafe fn ask(text: &str, title: &str, style: u32, chosen: *mut u32) -> Status {
+    let (text, title) = (wide(text), wide(title));
+    let answer = match crate::csr::show_notice(&text, &title, style, 0) {
+        Ok(answer) => answer as i32,
+        Err(_) => match message_box() {
+            Some(show) => unsafe { show(0, text.as_ptr(), title.as_ptr(), style) },
+            None => return Status::UNSUCCESSFUL,
+        },
     };
-    let answer = unsafe { show(0, wide(&text).as_ptr(), wide(&title).as_ptr(), style) };
     let answer = match answer {
         1 => response::OK,
         2 => response::CANCEL,
@@ -176,8 +186,11 @@ fn show_apart(text: String, title: String, style: u32, chosen: *mut u32) -> Stat
     unsafe extern "system" fn run(notice: *mut Notice) -> u32 {
         // SAFETY: it is the one from below, which nobody else has.
         let notice = unsafe { alloc::boxed::Box::from_raw(notice) };
-        if let Some(show) = message_box() {
-            unsafe { show(0, notice.text.as_ptr(), notice.title.as_ptr(), notice.style) };
+        let Notice { text, title, style } = &*notice;
+        if crate::csr::show_notice(text, title, *style, 0).is_err()
+            && let Some(show) = message_box()
+        {
+            unsafe { show(0, text.as_ptr(), title.as_ptr(), *style) };
         }
         0
     }

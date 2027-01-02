@@ -219,7 +219,7 @@ const LETTERS: &str = r"\GLOBAL??";
 const PRIVATE: &str = r"\Private";
 
 /// The folders that are always there, and those that they are in.
-const FOLDERS: [&str; 9] = [
+const FOLDERS: [&str; 10] = [
     BASE,
     r"\Device",
     LETTERS,
@@ -228,6 +228,7 @@ const FOLDERS: [&str; 9] = [
     r"\Security",
     r"\Sessions",
     r"\Sessions\1",
+    r"\Sessions\1\Windows",
     r"\Windows",
 ];
 
@@ -295,6 +296,45 @@ fn fixed_link(path: &str) -> Option<String> {
     let mut drives = fs::drives().into_iter();
     let (letter, _) = drives.find(|(one, _)| letter.chars().eq([*one]))?;
     Some(fs::device(&format!(r"{letter}:\")).0)
+}
+
+/// Where a file path that goes through a name that a program has given to a folder (`subst`,
+/// `DefineDosDevice`) really leads. The drives that there are go first.
+pub fn through_device(path: &str) -> Option<String> {
+    const START: &str = r"\??\";
+    const MOST_LINKS: usize = 8;
+    let mut found: Option<String> = None;
+    for _ in 0..MOST_LINKS {
+        let rest = found.as_deref().unwrap_or(path).strip_prefix(START)?;
+        let (name, after) = rest.split_at(rest.find('\\').unwrap_or(rest.len()));
+        // Almost always.
+        if name.eq_ignore_ascii_case("C:") {
+            return found;
+        }
+        let Some(target) = given_device(name) else {
+            return found;
+        };
+        found = Some(format!("{}{after}", target.trim_end_matches('\\')));
+    }
+    None
+}
+
+fn given_device(name: &str) -> Option<String> {
+    let path = format!(r"{LETTERS}\{}", name.to_ascii_uppercase());
+    if name.is_empty() || fixed_link(&path).is_some() {
+        return None;
+    }
+    let (object, _) = object::find(&path, kind::SYMBOLIC_LINK).ok()?;
+    Some(cast::<Link>(object).ok()?.target.clone())
+}
+
+/// The letters that are not of a drive, but of the folder that a program has chosen.
+pub fn given_letters() -> impl Iterator<Item = char> {
+    ('A'..='Z').filter(|letter| is_given(*letter))
+}
+
+pub fn is_given(letter: char) -> bool {
+    given_device(&format!("{letter}:")).is_some()
 }
 
 fn link(path: &str) -> Option<String> {

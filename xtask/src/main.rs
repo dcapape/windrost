@@ -246,7 +246,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 233] = [
+const PROGRAMS: [(&str, &str); 236] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -320,10 +320,12 @@ const PROGRAMS: [(&str, &str); 233] = [
     ("reg.exe", SYSTEM),
     ("w32tm.exe", SYSTEM),
     ("smss.exe", SYSTEM),
+    ("csrss.exe", SYSTEM),
+    ("wininit.exe", SYSTEM),
     ("netsh.exe", SYSTEM),
     ("wlansvc.exe", SYSTEM),
     ("lanman.exe", SYSTEM),
-    ("accounts.exe", SYSTEM),
+    ("lsass.exe", SYSTEM),
     ("logon.exe", SYSTEM),
     ("ipconfig.exe", SYSTEM),
     ("regedit.exe", WINDOWS_FOLDER),
@@ -456,6 +458,7 @@ const PROGRAMS: [(&str, &str); 233] = [
     ("scheduled_tasks.exe", TESTS),
     ("session.exe", TESTS),
     ("local_accounts.exe", TESTS),
+    ("session_processes.exe", TESTS),
     ("old_tasks.exe", TESTS),
     ("service_control.exe", TESTS),
     ("remote_calls.exe", TESTS),
@@ -594,6 +597,8 @@ const SIGN_IN_SCREEN: &str = "sign-in-screen";
 /// What stays and what goes when one leaves and another one comes in.
 const SIGN_OUT: &str = "sign-out";
 const SIGN_IN_RESTART: &str = "sign-in-restart";
+/// What `smss.exe`, `csrss.exe`, `wininit.exe` and `lsass.exe` do, also when restarting.
+const SESSION_PROCESSES: &str = "session-processes";
 const ACCOUNTS_UPGRADE: &str = "accounts-upgrade";
 const TASKBAR: &str = "taskbar";
 /// The icons of other programs in the taskbar, and the Recycle Bin of the desktop.
@@ -914,6 +919,7 @@ const SHUTDOWN: [&str; 22] = [
     FILE_CACHE_RESTART,
     SIGN_IN_RESTART,
     ACCOUNTS_UPGRADE,
+    SESSION_PROCESSES,
 ];
 const DRIVERS_RESTART: &str = "drivers-restart";
 /// With a PCI device that nobody uses, which the made-up card takes.
@@ -1406,6 +1412,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         TOOLS,
         CONTROL,
         SERVICES,
+        "startup",
     ];
     commands.extend(OTHER_TOOLS);
     // On Windows, Rust links them by itself. Another system would use its own linker and libraries.
@@ -2608,7 +2615,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 198] = [
+const SCENARIOS: [Scenario; 199] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -3746,7 +3753,8 @@ const SCENARIOS: [Scenario; 198] = [
         command_line: r"run=C:\Pruebas\sueltas.exe;C:\Pruebas\nativas.exe registry",
         disk: true,
         network: true,
-        keys: &[],
+        // The first button, which is the one that says yes.
+        keys: &[("aviso a la vista", "<esperar 1000><intro>")],
         expected: &[
             "abrir acceso: 1 \"uno dos\"",
             "programas cargados para leerlos: bien",
@@ -5790,6 +5798,31 @@ const SCENARIOS: [Scenario; 198] = [
             "Reiniciando.",
             "it runs on turning on: ok",
             "tasks: 0 wrong",
+            "Apagando.",
+        ],
+    },
+    Scenario {
+        name: SESSION_PROCESSES,
+        firmware: Firmware::Bios,
+        // With programs in the command line, the sessions are not started whole.
+        command_line: "",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                r"C:\>",
+                r"<esperar 2000>C:\Pruebas\session_processes.exe<intro>",
+            ),
+            ("Reiniciando.", "<esperar 100>"),
+            (
+                r"C:\>",
+                r"<esperar 2000>C:\Pruebas\session_processes.exe<intro>",
+            ),
+        ],
+        expected: &[
+            "session processes before: 0 wrong",
+            "Reiniciando.",
+            "session processes after: 0 wrong",
             "Apagando.",
         ],
     },

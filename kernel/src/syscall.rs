@@ -2155,6 +2155,14 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
+    /// What those two calls are given, if its size is right.
+    fn exactly<T: Copy>(&self) -> Result<T> {
+        match self.arg(3)? as u32 as usize == size_of::<T>() {
+            true => self.read(self.arg(2)?),
+            false => Err(Status::INFO_LENGTH_MISMATCH),
+        }
+    }
+
     // NtSetInformationProcess(process, class, data, size)
     fn set_process(&self) -> Result<Status> {
         let process = self.process_arg(0, rights::process::SET)?;
@@ -2166,6 +2174,18 @@ impl Call<'_> {
                 }
                 let [_, class]: [u8; 2] = self.read(self.arg(2)?)?;
                 process.set_priority_class(class)?;
+            }
+            nt::process::SESSION => {
+                security::require(integrity::SYSTEM)?;
+                process.set_session(self.exactly()?)?;
+            }
+            nt::process::BREAK_ON_TERMINATION => {
+                security::need(comun::privilege::DEBUG)?;
+                process.set_critical(self.exactly::<u32>()? != 0);
+            }
+            nt::process::SHUTDOWN => {
+                security::require(integrity::SYSTEM)?;
+                process.set_shutdown_order(self.exactly()?);
             }
             _ => return Err(Status::INVALID_INFO_CLASS),
         }

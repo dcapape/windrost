@@ -17,6 +17,7 @@ mod atoms;
 mod bitmap;
 mod clock;
 mod compress;
+mod csr;
 mod debug;
 mod debugger;
 mod exception;

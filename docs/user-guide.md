@@ -1353,7 +1353,8 @@ Use the power button in the Start menu, or a command:
 | `shutdown /s`, `halt`, `poweroff` | Shut down |
 | `shutdown /r`, `reboot` | Restart |
 | `shutdown /l` | Sign out |
-| `shutdown /s /t 60` | Shut down in 60 seconds; Ctrl+C cancels it |
+| `shutdown /s /t 60` | Shut down in 60 seconds, with a notice |
+| `shutdown /a` | Cancel a shutdown that is waiting |
 
 Open programs are asked first, as in Windows: one with unsaved work can offer to save it, or refuse, and
 then nothing is turned off. Those that do not answer are not waited for. With `/f`, or with `/t` and some

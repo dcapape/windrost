@@ -567,7 +567,7 @@ fn process_data(process: &Process) -> Data {
         .long(process.id)
         .number(process.id as u32)
         .number(process.parent() as u32)
-        .number(comun::nt::SESSION)
+        .number(process.session())
         .number(status.0)
         .long(process.root)
         // Neither protected nor of 32 bits.

@@ -77,6 +77,14 @@ impl Call<'_> {
                 };
                 security::set_session(account);
             }
+            BOOT => {
+                security::require(integrity::SYSTEM)?;
+                crate::session::say(self.process, self.arg(1)? as u32, a)?;
+            }
+            IS_OPEN => {
+                security::require(integrity::SYSTEM)?;
+                self.write(a, security::is_open(self.arg(1)?) as u32)?;
+            }
             SESSION_TOKEN => {
                 security::require(integrity::SYSTEM)?;
                 let account = security::session().ok_or(Status::NO_SUCH_LOGON_SESSION)?;
@@ -168,7 +176,10 @@ impl Call<'_> {
         if is_reserved(&user) || access::Sids(&groups).any(is_reserved) {
             return Err(Status::INVALID_PARAMETER);
         }
-        Ok(Token::of(Account::new(user, groups), wanted.level))
+        // Nobody has more than the system.
+        let most = comun::privilege::of_level(integrity::SYSTEM);
+        let rights = (wanted.rights != u64::MAX).then_some(wanted.rights & most);
+        Ok(Token::of(Account::new(user, groups, rights), wanted.level))
     }
 
     /// Makes the credentials of a confined program out of others.

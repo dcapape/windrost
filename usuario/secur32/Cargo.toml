@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+accounts = { path = "../../accounts" }
 comun = { path = "../../comun" }
 getrandom.workspace = true
 # Con TLS 1.2, que todavía es lo único que hablan algunos servidores.

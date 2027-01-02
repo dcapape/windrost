@@ -47,15 +47,11 @@ macro_rules! answers {
 absent! {
     // Nor can things be stored on tape.
     error::NOT_SUPPORTED => Bool {
-        BackupRead BackupWrite BackupSeek DefineDosDeviceW DefineDosDeviceA
+        BackupRead BackupWrite BackupSeek
         SetFileShortNameW
         SetCachedSigningLevel GetCachedSigningLevel
         AddConsoleAliasW SetVolumeMountPointW DeleteVolumeMountPointW
     }
-    // WTSQueryUserToken needs to be a system service.
-    1314 => Bool { WTSQueryUserToken }
-    // There is no shutdown to cancel.
-    1116 => Bool { AbortSystemShutdownA }
     error::FILE_NOT_FOUND => u32 { GetConsoleAliasW GetConsoleAliasesW }
 }
 

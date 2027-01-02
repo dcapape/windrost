@@ -4,6 +4,7 @@
 use crate::buffers::{self, Buffers};
 use crate::identity::{Credential, computer, terminated};
 use crate::network::Network;
+use crate::server::Server;
 use crate::{Outcome, Protocol, error};
 use sspi::credssp::SspiContext;
 use sspi::ntlm::NtlmConfig;
@@ -14,8 +15,29 @@ use sspi::{
     SspiImpl,
 };
 
+/// Who takes care of the messages.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "there is one for each conversation"
+)]
+enum Inner {
+    Whole(SspiContext),
+    /// Letting in those of this computer.
+    Own(Server),
+}
+
+impl Inner {
+    /// Only `sspi-rs` has the rest.
+    fn whole(&mut self) -> Result<&mut SspiContext> {
+        match self {
+            Self::Whole(inner) => Ok(inner),
+            Self::Own(_) => Err(error(ErrorKind::UnsupportedFunction, "only for clients")),
+        }
+    }
+}
+
 pub struct Context {
-    inner: SspiContext,
+    inner: Inner,
     credential: Option<CredentialsBuffers>,
     is_server: bool,
     pub is_complete: bool,
@@ -40,6 +62,17 @@ fn as_windows(found: sspi::Error) -> sspi::Error {
 
 impl Context {
     pub fn new(credential: &Credential, is_server: bool) -> Result<Self> {
+        let Some(identity) = &credential.identity else {
+            return match is_server {
+                true => Ok(Self {
+                    inner: Inner::Own(Server::new(credential.protocol)),
+                    credential: None,
+                    is_server,
+                    is_complete: false,
+                }),
+                false => Err(error(ErrorKind::NoCredentials, "only to let in")),
+            };
+        };
         let ntlm = NtlmConfig::new(computer());
         let inner = match credential.protocol {
             Protocol::Ntlm => SspiContext::Ntlm(Ntlm::with_config(ntlm)),
@@ -53,7 +86,7 @@ impl Context {
             Protocol::Negotiate => {
                 let allowed = credential.allowed();
                 let config = NegotiateConfig::new(Box::new(ntlm), allowed, computer());
-                SspiContext::Negotiate(match (&credential.identity, is_server) {
+                SspiContext::Negotiate(match (identity, is_server) {
                     (CredentialsBuffers::AuthIdentity(identity), true) => {
                         let wrong = |_| error(ErrorKind::UnknownCredentials, "wrong user name");
                         let identity = AuthIdentity::try_from(identity).map_err(wrong)?;
@@ -64,8 +97,8 @@ impl Context {
             }
         };
         Ok(Self {
-            inner,
-            credential: Some(credential.identity.clone()),
+            inner: Inner::Whole(inner),
+            credential: Some(identity.clone()),
             is_server,
             is_complete: false,
         })
@@ -81,6 +114,15 @@ impl Context {
     ) -> Result<(u32, u32)> {
         /// The same in both sides.
         const ALLOCATE: u32 = 0x100;
+        if let Inner::Own(server) = &mut self.inner {
+            // SAFETY: the caller guarantees it.
+            self.is_complete = unsafe { server.step(input, output, wanted)? };
+            let status = match self.is_complete {
+                true => SecurityStatus::Ok,
+                false => SecurityStatus::ContinueNeeded,
+            };
+            return Ok((status as u32, self.achieved(wanted)));
+        }
         // SAFETY: the caller guarantees it.
         let (name, mut input) = unsafe { (terminated(target), buffers::received(input)?) };
         let mut answer = vec![SecurityBuffer::new(Vec::new(), BufferType::Token)];
@@ -100,6 +142,7 @@ impl Context {
             if finished != status {
                 let denied = |_| error(ErrorKind::LogonDenied, "wrong user or password");
                 self.inner
+                    .whole()?
                     .complete_auth_token(&mut answer)
                     .map_err(denied)?;
                 status = finished;
@@ -118,8 +161,8 @@ impl Context {
         input: &mut Vec<SecurityBuffer>,
         output: &mut Vec<SecurityBuffer>,
     ) -> Result<SecurityStatus> {
-        let mut builder = self
-            .inner
+        let inner = self.inner.whole()?;
+        let mut builder = inner
             .initialize_security_context()
             .with_credentials_handle(&mut self.credential)
             .with_context_requirements(ClientRequestFlags::from_bits_retain(wanted))
@@ -127,8 +170,7 @@ impl Context {
             .with_target_name(name)
             .with_input(input)
             .with_output(output);
-        let result = self
-            .inner
+        let result = inner
             .initialize_security_context_impl(&mut builder)?
             .resolve_with_client(&Network)
             .map_err(as_windows)?;
@@ -141,16 +183,15 @@ impl Context {
         input: &mut Vec<SecurityBuffer>,
         output: &mut Vec<SecurityBuffer>,
     ) -> Result<SecurityStatus> {
-        let builder = self
-            .inner
+        let inner = self.inner.whole()?;
+        let builder = inner
             .accept_security_context()
             .with_credentials_handle(&mut self.credential)
             .with_context_requirements(ServerRequestFlags::from_bits_retain(wanted))
             .with_target_data_representation(DataRepresentation::Native)
             .with_input(input)
             .with_output(output);
-        let result = self
-            .inner
+        let result = inner
             .accept_security_context_impl(builder)?
             .resolve_with_client(&Network)?;
         Ok(result.status)
@@ -175,8 +216,10 @@ impl Context {
 
     pub fn protocol(&self) -> Protocol {
         match &self.inner {
-            SspiContext::Kerberos(_) => Protocol::Kerberos,
-            SspiContext::Negotiate(chosen) if chosen.negotiated_protocol().is_kerberos() => {
+            Inner::Whole(SspiContext::Kerberos(_)) => Protocol::Kerberos,
+            Inner::Whole(SspiContext::Negotiate(chosen))
+                if chosen.negotiated_protocol().is_kerberos() =>
+            {
                 Protocol::Kerberos
             }
             _ => Protocol::Ntlm,
@@ -193,13 +236,20 @@ impl Context {
     pub unsafe fn seal(&mut self, quality: u32, message: *mut Buffers) -> Outcome {
         const ONLY_SIGN: u32 = 0x8000_0001;
         self.check_complete()?;
+        let is_ntlm = self.protocol() == Protocol::Ntlm;
+        if let Inner::Own(server) = &mut self.inner {
+            // SAFETY: the caller guarantees it.
+            unsafe { server.protect(message, quality != ONLY_SIGN)? };
+            return Ok(0);
+        }
+        let inner = self.inner.whole()?;
         let wrong = || error(ErrorKind::OperationNotSupported, "unknown quality");
         let flags = EncryptionFlags::from_bits(quality).ok_or_else(wrong)?;
-        let is_untouched = quality == ONLY_SIGN && self.protocol() == Protocol::Ntlm;
+        let is_untouched = quality == ONLY_SIGN && is_ntlm;
         // SAFETY: the caller guarantees it.
         let status = unsafe {
             buffers::in_place(message, is_untouched, |message| {
-                self.inner.encrypt_message(flags, message)
+                inner.encrypt_message(flags, message)
             })
         };
         status.map(|status| status as u32)
@@ -207,12 +257,14 @@ impl Context {
 
     pub unsafe fn open(&mut self, message: *mut Buffers) -> Outcome {
         self.check_complete()?;
+        if let Inner::Own(server) = &mut self.inner {
+            // SAFETY: the caller guarantees it.
+            unsafe { server.accept(message, true)? };
+            return Ok(0);
+        }
+        let inner = self.inner.whole()?;
         // SAFETY: the caller guarantees it.
-        unsafe {
-            buffers::in_place(message, false, |message| {
-                self.inner.decrypt_message(message)
-            })?
-        };
+        unsafe { buffers::in_place(message, false, |message| inner.decrypt_message(message))? };
         Ok(0)
     }
 
@@ -232,11 +284,17 @@ impl Context {
 
     pub unsafe fn sign(&mut self, message: *mut Buffers) -> Outcome {
         self.check_signs()?;
+        if let Inner::Own(server) = &mut self.inner {
+            // SAFETY: the caller guarantees it.
+            unsafe { server.protect(message, false)? };
+            return Ok(0);
+        }
+        let inner = self.inner.whole()?;
         let flags = EncryptionFlags::empty();
         // SAFETY: the caller guarantees it.
         unsafe {
             buffers::in_place(message, true, |message| {
-                self.inner.encrypt_message(flags, message)
+                inner.encrypt_message(flags, message)
             })?;
         }
         Ok(0)
@@ -244,13 +302,24 @@ impl Context {
 
     pub unsafe fn verify(&mut self, message: *mut Buffers) -> Outcome {
         self.check_signs()?;
+        if let Inner::Own(server) = &mut self.inner {
+            // SAFETY: the caller guarantees it.
+            unsafe { server.accept(message, false)? };
+            return Ok(0);
+        }
+        let inner = self.inner.whole()?;
         // SAFETY: the caller guarantees it.
-        unsafe { buffers::in_place(message, true, |message| self.inner.decrypt_message(message))? };
+        unsafe { buffers::in_place(message, true, |message| inner.decrypt_message(message))? };
         Ok(0)
     }
 
     pub fn sizes(&mut self) -> Result<[u32; 4]> {
-        let sizes = self.inner.query_context_sizes()?;
+        /// The longest message, the signature, without blocks, and what goes before what is sealed.
+        const OWN: [u32; 4] = [2888, 16, 1, 16];
+        if let Inner::Own(_) = self.inner {
+            return Ok(OWN);
+        }
+        let sizes = self.inner.whole()?.query_context_sizes()?;
         Ok([
             sizes.max_token,
             sizes.max_signature,
@@ -261,6 +330,9 @@ impl Context {
 
     pub fn name(&mut self) -> Result<String> {
         self.check_complete()?;
+        if let Inner::Own(server) = &mut self.inner {
+            return server.name();
+        }
         // Whoever signs in is who the program said; the other side finds it out in the messages.
         if let (false, Some(CredentialsBuffers::AuthIdentity(identity))) =
             (self.is_server, &self.credential)
@@ -269,13 +341,26 @@ impl Context {
             let identity = AuthIdentity::try_from(identity).map_err(wrong)?;
             return Ok(identity.username.inner().into());
         }
-        Ok(self.inner.query_context_names()?.username.inner().into())
+        let names = self.inner.whole()?.query_context_names()?;
+        Ok(names.username.inner().into())
     }
 
-    pub fn key(&self) -> Result<Vec<u8>> {
+    /// The credentials of whoever has been let in. With a user that the program said itself there are
+    /// none: it need not be one of this computer.
+    pub fn token(&mut self) -> Result<u64> {
+        match &mut self.inner {
+            Inner::Own(server) => server.token(),
+            Inner::Whole(_) => Err(error(ErrorKind::NoImpersonation, "not of this computer")),
+        }
+    }
+
+    pub fn key(&mut self) -> Result<Vec<u8>> {
         use secrecy::ExposeSecret;
         self.check_complete()?;
-        let keys = self.inner.query_context_session_key()?;
+        if let Inner::Own(server) = &mut self.inner {
+            return server.key();
+        }
+        let keys = self.inner.whole()?.query_context_session_key()?;
         Ok(keys.session_key.expose_secret().to_vec())
     }
 }

@@ -260,7 +260,7 @@ net_answers! {
     // The groups of a domain.
     2220 => { NetGroupGetInfo }
     error::NOT_SUPPORTED => {
-        NetUserModalsSet NetGroupEnum
+        NetGroupEnum
         NetValidatePasswordPolicy NetWkstaUserEnum NetSessionEnum NetStatisticsGet Netbios
         // Web folders.
         DavFlushFile DavGetExtendedError DavGetHTTPFromUNCPath DavGetUNCFromHTTPPath

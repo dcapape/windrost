@@ -124,11 +124,18 @@ pub extern "system" fn SetProcessInformation(_process: u64, _: u32, _: u64, _siz
     TRUE
 }
 
-/// None takes the system down with it on ending.
+/// Whether the computer cannot go on without it.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn IsProcessCritical(_process: u64, critical: *mut Bool) -> Bool {
-    unsafe { *critical = FALSE };
-    TRUE
+pub unsafe extern "system" fn IsProcessCritical(process: u64, critical: *mut Bool) -> Bool {
+    let (class, size) = (comun::nt::process::BREAK_ON_TERMINATION, 4);
+    // SAFETY: the caller guarantees the pointer.
+    let status = unsafe {
+        NtQueryInformationProcess(process, class, critical.cast(), size, ptr::null_mut())
+    };
+    finish(match status.is_success() {
+        true => Ok(()),
+        false => Err(status),
+    })
 }
 
 #[unsafe(no_mangle)]

@@ -400,10 +400,10 @@ pub unsafe extern "system" fn NtWriteRequestData(
 /// `CSR_CAPTURE_BUFFER`: copies of what a message points to, and which of its pointers they are.
 #[repr(C)]
 pub struct CaptureBuffer {
-    size: u32,
-    previous: u64,
-    count: u32,
-    end: u64,
+    pub size: u32,
+    pub previous: u64,
+    pub count: u32,
+    pub end: u64,
 }
 
 fn whole_unit(size: u32) -> u32 {

@@ -1474,7 +1474,7 @@ nothing! {
     RtlIsEcCode RtlWow64PopAllCrossProcessWorkFromWorkList RtlWow64PopCrossProcessWorkFromFreeList
     RtlWow64PushCrossProcessWorkOntoFreeList RtlWow64PushCrossProcessWorkOntoWorkList
     RtlWow64RequestCrossProcessHeavyFlush
-    // There is no `csrss` to send messages to, although messages can be prepared.
+    // Those of Windows NT 3, which later ones do not have: nobody says what they are given.
     CsrAllocateCapturePointer CsrClientMaxMessage CsrClientSendMessage CsrpProcessCallbackRequest
 
     // There is no engine for old programs. It says whether it has been taken: it is not a status.
@@ -1492,8 +1492,7 @@ answers! {
         NtQueryLicenseValue
     }
     Status::NOT_SUPPORTED => {
-        CsrClientCallServer CsrClientConnectToServer CsrClientThreadConnect
-        CsrIdentifyAlertableThread CsrNewThread CsrSetPriorityClass
+        CsrSetPriorityClass
         LdrSetAppCompatDllRedirectionCallback
         NtConvertBetweenAuxiliaryCounterAndPerformanceCounter
         NtInitializeNlsFiles RtlGetLocaleFileMappingAddress

@@ -205,8 +205,40 @@ fn state() -> (u32, bool) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn WTSLogoffSession(_server: u64, _session: u32, _wait: Bool) -> Bool {
-    fail(error::NOT_SUPPORTED)
+pub extern "system" fn WTSLogoffSession(_server: u64, session: u32, _wait: Bool) -> Bool {
+    match session {
+        SESSION | CURRENT_SESSION => crate::csr::sign_out(),
+        // Nobody signs in to that of the services.
+        0 => fail(error::ACCESS_DENIED),
+        _ => fail(error::FILE_NOT_FOUND),
+    }
+}
+
+/// The credentials of whoever has signed in, only for the programs of the system.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn WTSQueryUserToken(session: u32, token: *mut u64) -> Bool {
+    const NO_TOKEN: u32 = 1008;
+    const NO_PRIVILEGE: u32 = 1314;
+    if token.is_null() {
+        return fail(error::INVALID_PARAMETER);
+    }
+    if ![SESSION, CURRENT_SESSION].contains(&session) {
+        return fail(if session == 0 {
+            NO_TOKEN
+        } else {
+            error::FILE_NOT_FOUND
+        });
+    }
+    let found = crate::security::MiosSessionToken(comun::nt::integrity::MEDIUM);
+    if found == 0 {
+        let code = match crate::GetLastError() {
+            error::ACCESS_DENIED | NO_PRIVILEGE => NO_PRIVILEGE,
+            _ => NO_TOKEN,
+        };
+        return fail(code);
+    }
+    unsafe { *token = found };
+    TRUE
 }
 
 /// `WTS_PROCESS_INFOW`.
@@ -250,7 +282,7 @@ pub unsafe extern "system" fn WTSEnumerateProcessesW(
         for (at, (process, name)) in all.iter().zip(&names).enumerate() {
             place.copy_from_nonoverlapping(name.as_ptr(), name.len());
             data.cast::<ProcessInfo>().add(at).write(ProcessInfo {
-                session: SESSION,
+                session: process.information.session,
                 id: process.information.id as u32,
                 name: place.cast(),
                 owner: 0,

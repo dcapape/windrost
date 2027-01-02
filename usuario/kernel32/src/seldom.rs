@@ -11,7 +11,7 @@ use crate::text::{pointer, to_wide};
 use crate::{Bool, FALSE, SetLastError, TRUE, error, fail};
 use alloc::string::String;
 use alloc::vec::Vec;
-use comun::nt::{Context, ContextExtension, ExtendedRegisters, Status};
+use comun::nt::{Context, ContextExtension, ExtendedRegisters};
 use core::ptr;
 
 // --- `advapi32` ---
@@ -44,62 +44,6 @@ pub unsafe extern "system" fn CreateProcessAsUserA(
             result,
         )
     }
-}
-
-/// Shutting down the machine needs a privilege that nobody has (see `AdjustTokenPrivileges`).
-const NO_PRIVILEGE: u32 = 5;
-
-#[unsafe(no_mangle)]
-pub extern "system" fn InitiateShutdownW(
-    _machine: u64,
-    _message: u64,
-    _seconds: u32,
-    _flags: u32,
-    _reason: u32,
-) -> u32 {
-    NO_PRIVILEGE
-}
-
-macro_rules! no_shutdown {
-    ($($name:ident)*) => { $(
-        #[unsafe(no_mangle)]
-        pub extern "system" fn $name() -> Bool {
-            fail(NO_PRIVILEGE)
-        }
-    )* };
-}
-
-no_shutdown! { InitiateSystemShutdownA InitiateSystemShutdownW }
-
-/// The passwords and data of the security authority. `LsaOpenPolicy` never gives a handle, so
-/// whatever they bring is not one.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn LsaQueryInformationPolicy(
-    _policy: u64,
-    _class: u32,
-    target: *mut u64,
-) -> Status {
-    if !target.is_null() {
-        unsafe { *target = 0 };
-    }
-    Status::INVALID_HANDLE
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn LsaRetrievePrivateData(
-    _policy: u64,
-    _name: u64,
-    target: *mut u64,
-) -> Status {
-    if !target.is_null() {
-        unsafe { *target = 0 };
-    }
-    Status::INVALID_HANDLE
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn LsaAddAccountRights(_: u64, _: u64, _: u64, _: u32) -> Status {
-    Status::INVALID_HANDLE
 }
 
 #[unsafe(no_mangle)]
@@ -314,7 +258,7 @@ pub extern "system" fn SetSearchPathMode(flags: u32) -> Bool {
     const UNSAFE: u32 = 0x1_0000;
     match flags & (SAFE | UNSAFE) {
         SAFE => TRUE,
-        UNSAFE => fail(NO_PRIVILEGE),
+        UNSAFE => fail(error::ACCESS_DENIED),
         _ => fail(error::INVALID_PARAMETER),
     }
 }

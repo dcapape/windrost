@@ -1,5 +1,5 @@
 //! The accounts of this computer: who each one is, signing in as another one, and the functions of
-//! `netapi32` that list and change them. `accounts.exe` does the work.
+//! `netapi32` that list and change them. `lsass.exe` does the work.
 
 use crate::net_folders::{Table, code, field, give_all, optional_text, text_field};
 use crate::other::copy_sized;
@@ -10,7 +10,7 @@ use crate::system::COMPUTER;
 use crate::text::{to_wide, wide};
 use crate::{Bool, FALSE, TRUE, environment, error, fail, service};
 use accounts::{
-    Group, Listed, Parts, Reader, User, error as wrong, flag, id_of, operation, sid_of,
+    Group, Listed, Parts, Reader, Rules, User, error as wrong, flag, id_of, operation, sid_of,
 };
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -21,8 +21,8 @@ type Result<T = ()> = core::result::Result<T, u32>;
 
 const INVALID_LEVEL: u32 = 124;
 
-/// What `accounts.exe` answers.
-fn ask(what: u64, parts: Parts) -> Result<Vec<u8>> {
+/// What `lsass.exe` answers.
+pub fn ask(what: u64, parts: Parts) -> Result<Vec<u8>> {
     let request = [Parts::default().number(what).0, parts.0].concat();
     service::ask(keeper::ACCOUNTS, service::Parts(request))
 }
@@ -254,6 +254,69 @@ pub unsafe extern "system" fn LogonUserA(
     }
 }
 
+/// Ours, for `secur32.dll`: a whole request for `lsass.exe`, which looks itself at who asks. The
+/// answer is released with `LocalFree`.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn MiosAskAccounts(
+    request: *const u8,
+    size: usize,
+    target: *mut *mut u8,
+    given: *mut usize,
+) -> u32 {
+    // SAFETY: the caller guarantees it.
+    let request = unsafe { core::slice::from_raw_parts(request, size) }.to_vec();
+    match service::ask(keeper::ACCOUNTS, service::Parts(request)) {
+        Ok(answer) => {
+            let block = crate::memory::LocalAlloc(0, answer.len().max(1));
+            if block.is_null() {
+                return error::NOT_ENOUGH_MEMORY;
+            }
+            // SAFETY: the block is that large, and the caller guarantees the other pointers.
+            unsafe {
+                block.copy_from_nonoverlapping(answer.as_ptr(), answer.len());
+                (*target, *given) = (block, answer.len());
+            }
+            0
+        }
+        Err(code) => code,
+    }
+}
+
+/// Ours, for `sspi_rs.dll`: whoever comes in over the network with NTLM, whose password nobody sends.
+/// Gives its credentials and the key of the conversation.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn MiosNetworkSignIn(
+    name: *const u16,
+    domain: *const u16,
+    challenge: *const [u8; 8],
+    response: *const u8,
+    size: usize,
+    package: *const u16,
+    token: *mut u64,
+    key: *mut [u8; 16],
+) -> u32 {
+    // SAFETY: the caller guarantees it.
+    let request = unsafe {
+        let [name, domain, package] = [name, domain, package].map(|one| text(optional_text(one)));
+        let parts = Parts::default().text(&name).text(&domain).put(&*challenge);
+        parts
+            .put(core::slice::from_raw_parts(response, size))
+            .text(&package)
+    };
+    let signed = ask(operation::NETWORK_SIGN_IN, request).and_then(|answer| {
+        let mut answer = Reader(&answer);
+        let given = answer.number()?;
+        let new = answer.take()?.try_into();
+        // SAFETY: the caller guarantees it.
+        unsafe {
+            *token = given;
+            *key = new.map_err(|_| error::INVALID_PARAMETER)?;
+        }
+        Ok(())
+    });
+    signed.err().unwrap_or(0)
+}
+
 /// The same, and it says who it is. The rest is of domains.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn LogonUserExW(
@@ -292,7 +355,7 @@ pub unsafe extern "system" fn LogonUserExW(
     TRUE
 }
 
-/// Opens a program as another user, in its own console. `accounts.exe` does it, because nobody else
+/// Opens a program as another user, in its own console. `lsass.exe` does it, because nobody else
 /// can act as another one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateProcessWithLogonW(
@@ -701,7 +764,62 @@ pub unsafe extern "system" fn NetUserChangePassword(
     })
 }
 
-/// How the passwords have to be: as they want. `accounts.exe` makes whoever fails wait.
+fn rules() -> Result<Rules> {
+    Rules::take(&mut Reader(&ask(operation::RULES, Parts::default())?))
+}
+
+/// Changes what passwords have to be like, and what happens with the wrong ones. Each level has its
+/// numbers, and those from 1000 on, only one.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn NetUserModalsSet(
+    computer: *const u16,
+    level: u32,
+    given: *const u32,
+    wrong: *mut u32,
+) -> u32 {
+    const FOREVER: u32 = u32::MAX;
+    if given.is_null() {
+        return error::INVALID_PARAMETER;
+    }
+    let numbers = |count| {
+        // SAFETY: the caller guarantees that there are as many as the level has.
+        unsafe { core::slice::from_raw_parts(given, count) }
+    };
+    let limit = |seconds: u32| if seconds == FOREVER { 0 } else { seconds };
+    let set = || -> Result {
+        // SAFETY: the caller guarantees it.
+        unsafe { check_computer(computer)? };
+        let mut new = rules()?;
+        match level {
+            0 => {
+                let given = numbers(5);
+                new.minimum_length = given[0];
+                new.longest_age = limit(given[1]);
+                new.shortest_age = given[2];
+                new.history = given[4];
+            }
+            3 => {
+                let given = numbers(3);
+                (new.closed_for, new.forgotten_after) = (limit(given[0]), given[1]);
+                new.tries = given[2];
+            }
+            1001 => new.minimum_length = numbers(1)[0],
+            1002 => new.longest_age = limit(numbers(1)[0]),
+            1003 => new.shortest_age = numbers(1)[0],
+            1005 => new.history = numbers(1)[0],
+            _ => return Err(INVALID_LEVEL),
+        }
+        ask(operation::SET_RULES, new.put(Parts::default())).map(drop)
+    };
+    let result = set();
+    if result == Err(error::INVALID_PARAMETER) && !wrong.is_null() {
+        // SAFETY: the caller guarantees it.
+        unsafe { *wrong = 0 };
+    }
+    net(result)
+}
+
+/// How the passwords have to be: as they want. `lsass.exe` makes whoever fails wait.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NetUserModalsGet(
     computer: *const u16,
@@ -716,10 +834,18 @@ pub unsafe extern "system" fn NetUserModalsGet(
     net(unsafe {
         check_computer(computer).and_then(|()| {
             let mut table = Table::default();
+            let rules = rules()?;
+            let limit = |seconds: u32| if seconds == 0 { FOREVER } else { seconds };
             match level {
-                0 => [0, FOREVER, 0, FOREVER, 0]
-                    .map(|one| table.number(one))
-                    .len(),
+                0 => [
+                    rules.minimum_length,
+                    limit(rules.longest_age),
+                    rules.shortest_age,
+                    FOREVER,
+                    rules.history,
+                ]
+                .map(|one| table.number(one))
+                .len(),
                 2 => {
                     table.text(Some(&units(COMPUTER)), false);
                     let sid = sid_of(0);
@@ -729,7 +855,9 @@ pub unsafe extern "system" fn NetUserModalsGet(
                     table.data(&own);
                     0
                 }
-                3 => [300, 300, 5].map(|one| table.number(one)).len(),
+                3 => [limit(rules.closed_for), rules.forgotten_after, rules.tries]
+                    .map(|one| table.number(one))
+                    .len(),
                 _ => return Err(INVALID_LEVEL),
             };
             table.end();

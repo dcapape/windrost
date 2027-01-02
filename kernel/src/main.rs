@@ -53,6 +53,7 @@ mod second;
 mod section;
 mod security;
 mod serial;
+mod session;
 mod shared_page;
 mod sound;
 mod stack;
@@ -74,8 +75,7 @@ mod wifi;
 mod window;
 
 use arch::{apic, cpu, interrupts, pic, processor};
-use comun::keeper;
-use comun::nt::{Status, file, integrity};
+use comun::nt::{Status, boot, file, integrity};
 use core::panic::PanicInfo;
 use memory::{PAGE_SIZE, frames};
 
@@ -216,12 +216,24 @@ extern "C" fn kmain() -> ! {
     if command.starts_with("prueba=") {
         tests::run(command);
     } else {
-        start_page_file();
         let programs = command.strip_prefix("run=");
+        let has_desktop = programs.is_none() && is_installed(DESKTOP);
         if programs.is_none() {
             // What has been chosen for the card is in the registry, and the clock waits for the
             // network: here nobody waits for either. Without memory for it, the time stays as it is.
             net::hold();
+        }
+        if has_desktop {
+            // Before anything of someone in particular can be opened.
+            security::set_session(None);
+        }
+        let started = session::start(programs.is_none());
+        match started {
+            // Before any other program, because they may need it.
+            Ok(()) => _ = session::wait(boot::READY, Some(READY_MS)),
+            Err(error) => session::without_manager(error),
+        }
+        if programs.is_none() {
             let start = scheduler::spawn("hora", scheduler::NORMAL, || {
                 _ = process::run(NETWORK, "arranque", false, integrity::HIGH);
                 net::go_on();
@@ -230,16 +242,15 @@ extern "C" fn kmain() -> ! {
             if start.is_err() {
                 net::go_on();
             }
-            if is_installed(DESKTOP) {
-                // Before anything of someone in particular can be opened.
-                security::set_session(None);
+        }
+        if has_desktop {
+            // It lasts as long as somebody uses it. It only goes on without it if it fails and there is
+            // no password to go around: what comes next can do everything.
+            if started.is_ok() {
+                session::wait(boot::WITHOUT_DESKTOP, None);
             }
-            // The services and the scheduled tasks that start on their own. Without it, whoever
-            // needs one opens it.
-            _ = process::start_service(keeper::MANAGER_INDEX);
-            if is_installed(DESKTOP) {
-                keep_desktop();
-            }
+            console::reset();
+            println!("El escritorio se ha cerrado nada más abrirse: se sigue sin él.");
         }
         match programs {
             Some(programs) => run_programs(programs),
@@ -275,22 +286,8 @@ const DESKTOP: &str = r"C:\Windows\RustShell\rust-shell.exe";
 /// It uses the address that has been chosen for the card, if there is one.
 const NETWORK: &str = r"C:\Windows\System32\netsh.exe";
 
-/// It reads in the registry what page file there has to be, and asks the kernel for it.
-const SESSION: &str = r"C:\Windows\System32\smss.exe";
-
-/// Before any other program, because they may need it. The kernel tests do without it: they count
-/// the free memory, and mount the disk again.
-fn start_page_file() {
-    if limine::has(limine::IN_MEMORY) || fs::flush().is_err() {
-        return;
-    }
-    if is_installed(SESSION) && process::run(SESSION, "", false, integrity::HIGH).is_ok() {
-        return;
-    }
-    if let Err(error) = memory::swap::create(r"\??\C:\pagefile.sys", 0, 0) {
-        println!("Archivo de paginación: no hay ({:#x})", error.0);
-    }
-}
+/// How long the page file is waited for.
+const READY_MS: u64 = 120_000;
 
 /// It sets the time over the network, if the user has asked for it.
 const CLOCK: &str = r"C:\Windows\System32\w32tm.exe";
@@ -304,28 +301,6 @@ fn is_installed(program: &str) -> bool {
         attributes: 0,
     };
     fs::open(&alloc::format!(r"\??\{program}"), &options).is_ok()
-}
-
-/// Asks who wants to come in, if there is more than one or it has a password, and opens the desktop
-/// for them (see `usuario/services/src/logon.rs`).
-const LOGON: &str = r"C:\Windows\System32\logon.exe";
-
-/// Opens the desktop, and again each time that someone signs out. It only goes on without it if it
-/// fails and there is no password to go around: what comes next can do everything. However else that
-/// program ends, it is opened again.
-fn keep_desktop() {
-    const AGAIN_MS: u64 = 2000;
-    loop {
-        match process::run(LOGON, "", true, integrity::SYSTEM) {
-            Ok(Status(keeper::WITHOUT_DESKTOP)) => break,
-            Ok(status) => println!("logon.exe ha terminado: {:#x}", status.0),
-            Err(error) => println!("logon.exe no se puede abrir: {:#x}", error.0),
-        }
-        security::set_session(None);
-        scheduler::sleep_ms(AGAIN_MS);
-    }
-    console::reset();
-    println!("El escritorio se ha cerrado nada más abrirse: se sigue sin él.");
 }
 
 /// Opens an interactive program and opens it again each time it is exited. It stops if it closes

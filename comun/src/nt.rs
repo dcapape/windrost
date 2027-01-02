@@ -645,6 +645,12 @@ pub mod token {
     pub const SESSION: u32 = 14;
     /// (level, 0, *token). That of whoever has signed in, only for the programs of the system.
     pub const SESSION_TOKEN: u32 = 15;
+    /// (one of `boot`, value). What the programs that turn the computer on say, only for those of
+    /// the system.
+    pub const BOOT: u32 = 16;
+    /// (number of a session, *number). Whether some credentials of it are still open. Only for the
+    /// programs of the system.
+    pub const IS_OPEN: u32 = 17;
 
     /// Whose the credentials that are going to be made are.
     #[repr(C)]
@@ -655,6 +661,9 @@ pub mod token {
         pub groups: u64,
         pub groups_size: u32,
         pub level: u32,
+        /// The privileges that the local policy gives it, a bit for each, or all ones for those of
+        /// its level.
+        pub rights: u64,
     }
 
     /// What a program is confined to. The capabilities are `SID_AND_ATTRIBUTES`.
@@ -2213,6 +2222,23 @@ pub struct ConnectionInformation {
     pub peer: Endpoint,
 }
 
+/// What `smss.exe` and `wininit.exe` tell the kernel while the computer is being turned on
+/// (`token::BOOT`). Each one is a different bit.
+pub mod boot {
+    use crate::keeper;
+
+    /// Other programs can be opened: there is already a page file, and the files that were waiting
+    /// for the restart are in their place.
+    pub const READY: u32 = 1;
+    /// The desktop does not work: whoever comes next goes on without it.
+    pub const WITHOUT_DESKTOP: u32 = 2;
+    /// The value says which of those in `keeper::SERVICES` whoever says it opens, a bit for each one.
+    /// If one ends, it opens it again.
+    pub const KEEPS: u32 = 4;
+
+    pub const KEPT_BY_WININIT: u32 = 1 << keeper::MANAGER_INDEX | 1 << keeper::ACCOUNTS_INDEX;
+}
+
 /// Classes of `NtQueryInformationProcess`.
 pub mod process {
     pub const BASIC: u32 = 0;
@@ -2227,6 +2253,8 @@ pub mod process {
     pub const DRIVES: u32 = 23;
     pub const SESSION: u32 = 24;
     pub const WOW64: u32 = 26;
+    /// Whether the computer cannot go on without it. Changing it needs a privilege.
+    pub const BREAK_ON_TERMINATION: u32 = 29;
     /// All ones if it is being debugged.
     pub const DEBUG_PORT: u32 = 7;
     pub const DEBUG_OBJECT: u32 = 30;
@@ -2235,6 +2263,9 @@ pub mod process {
     /// The path it was opened with, like `C:\\...`.
     pub const WIN32_IMAGE_NAME: u32 = 43;
     pub const COMMAND_LINE: u32 = 60;
+    /// Specific to windrost: in what order it is told that the computer is being turned off, and with
+    /// what options (`SetProcessShutdownParameters`). Only `csrss.exe` changes it.
+    pub const SHUTDOWN: u32 = 0x1000;
 }
 
 /// Priority classes of a process.
@@ -2257,7 +2288,7 @@ pub mod thread {
     pub const IMPERSONATION_TOKEN: u32 = 5;
 }
 
-/// There is only one session, that of whoever uses the machine.
+/// The session of whoever uses the machine. That of the services is zero.
 pub const SESSION: u32 = 1;
 
 /// `SYSTEM_BASIC_INFORMATION`.
@@ -2712,6 +2743,7 @@ impl Peb {
     pub const PROCESSORS: u64 = 0xB8;
     /// The critical section of the loader. Chromium looks there at who has it.
     pub const LOADER_LOCK: u64 = 0x110;
+    pub const SESSION: u64 = 0x2C0;
 }
 
 /// Request of `CREATE_USER_PROCESS`, specific to windrost.

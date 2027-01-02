@@ -179,7 +179,7 @@ impl Client {
             return Err(GetLastError());
         }
         let process = match OpenProcess(ACCESS, FALSE, id) {
-            // One of a higher level, as `accounts.exe` is for a service: what it is can be known, but it
+            // One of a higher level, as `lsass.exe` is for a service: what it is can be known, but it
             // cannot be given anything.
             0 => match OpenProcess(rights::process::QUERY_LIMITED, FALSE, id) {
                 0 => return Err(GetLastError()),

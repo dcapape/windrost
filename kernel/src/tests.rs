@@ -188,7 +188,7 @@ fn files_of_others() {
     };
     let usual = Token::new(integrity::MEDIUM);
     let other = Token::of(
-        Account::new(OTHER.to_vec(), access::USERS.to_vec()),
+        Account::new(OTHER.to_vec(), access::USERS.to_vec(), None),
         integrity::MEDIUM,
     );
     let list = file::READ_DATA;
@@ -244,7 +244,7 @@ fn files_of_others() {
 /// Whose things are, and who can use them. What programs do with this is tested by `accounts`.
 fn accounts() {
     use crate::security::{Account, Token, Who};
-    let other = Account::new(OTHER.to_vec(), access::USERS.to_vec());
+    let other = Account::new(OTHER.to_vec(), access::USERS.to_vec(), None);
     let (own, administrator) = (Token::new(integrity::MEDIUM), Token::new(integrity::HIGH));
     // Without being an administrator there is no high level, whatever is asked for.
     let other = Token::of(other, integrity::HIGH);
