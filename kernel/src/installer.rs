@@ -46,11 +46,11 @@ pub fn run() -> ! {
         ]);
         screen.end(power_off);
     }
-    loop {
-        if screen.choose(&source) {
-            screen.end(restart);
-        }
-    }
+    // Only once: each time, their controllers would be started anew.
+    screen.say(["\nBuscando discos…", "\nLooking for disks…"]);
+    let mut targets = installation::targets(&source);
+    while !screen.choose(&mut targets, &source) {}
+    screen.end(restart)
 }
 
 fn restart() {
@@ -110,17 +110,16 @@ impl Screen {
         }
     }
 
-    /// Shows the disks and does what is asked for. Returns whether windrost has been installed.
-    fn choose(&self, source: &Source) -> bool {
-        self.say(["\nBuscando discos…", "\nLooking for disks…"]);
-        let mut targets = installation::targets(source);
+    /// Shows the disks and does what is asked for. Returns whether something has been done, well or not:
+    /// then, it has to be started again.
+    fn choose(&self, targets: &mut Vec<Target>, source: &Source) -> bool {
         self.say([
             "\n--- Instalar windrost en un disco ---\n\
              Ocupará el disco entero. Todavía no se ha escrito nada en ninguno.\n",
             "\n--- Install windrost on a disk ---\n\
              It will take up the whole disk. Nothing has been written on any of them yet.\n",
         ]);
-        for (number, target) in (1..).zip(&targets) {
+        for (number, target) in (1..).zip(targets.iter()) {
             self.show(number, target);
         }
         if targets.is_empty() {
@@ -134,8 +133,8 @@ impl Screen {
             "USB disks and those with 4096-byte blocks are not in the list.\n",
         ]);
         let answer = ask(self.pick([
-            "Número del disco, R para buscar otra vez o A para apagar: ",
-            "Number of the disk, R to look again or O to turn off: ",
+            "Número del disco, o A para apagar: ",
+            "Number of the disk, or O to turn off: ",
         ]));
         if answer.eq_ignore_ascii_case(self.pick(["A", "O"])) {
             self.end(power_off);
@@ -145,7 +144,13 @@ impl Screen {
         let Some(number) = chosen else {
             return false;
         };
-        self.install(targets.swap_remove(number - 1), source)
+        match self.install(targets.remove(number - 1), source) {
+            Ok(()) => true,
+            Err(target) => {
+                targets.insert(number - 1, target);
+                false
+            }
+        }
     }
 
     fn show(&self, number: usize, target: &Target) {
@@ -238,12 +243,14 @@ impl Screen {
         format!("- {kind}{name}: {}", self.size(piece.sectors * 512))
     }
 
-    fn install(&self, target: Target, source: &Source) -> bool {
+    /// Gives the disk back if nothing has been done with it.
+    fn install(&self, target: Target, source: &Source) -> Result<(), Target> {
         let name = installation::name(&target);
         if let Some(problem) = target.problem {
             println!("\n{name}\n{}", self.problem(problem));
-            self.wait();
-            return false;
+            self.say(["Pulsa Intro para seguir.", "Press Enter to go on."]);
+            self.wait_for_enter();
+            return Err(target);
         }
         self.say([
             "\n¡ATENCIÓN! Se va a borrar entero este disco:",
@@ -266,13 +273,12 @@ impl Screen {
             0 => format!("Escribe {word} para borrarlo e instalar windrost, o Intro para volver: "),
             _ => format!("Type {word} to erase it and install windrost, or Enter to go back: "),
         });
-        let Ok(confirmation) = target.confirm(&typed, word) else {
+        let confirmation = target.confirm(&typed, word).inspect_err(|_| {
             self.say([
                 "No se ha escrito nada en el disco.",
                 "Nothing has been written on the disk.",
             ]);
-            return false;
-        };
+        })?;
         println!("");
         let total = source.size().max(1);
         let mut shown = 0;
@@ -307,8 +313,6 @@ impl Screen {
                     "\nQuita la ISO o la memoria USB y pulsa Intro para reiniciar.",
                     "\nTake out the ISO or the USB stick and press Enter to restart.",
                 ]);
-                self.wait_for_enter();
-                true
             }
             Err(error) => {
                 println!(
@@ -317,18 +321,15 @@ impl Screen {
                     error.0
                 );
                 self.say([
-                    "El disco ha quedado a medias y no arranca. Se puede repetir.",
-                    "The disk has been left unfinished and does not start. It can be done again.",
+                    "El disco ha quedado a medias y no arranca. Se puede repetir desde el principio.\n\
+                     Pulsa Intro para reiniciar.",
+                    "The disk has been left unfinished and does not start. It can be done again from the \
+                     beginning.\nPress Enter to restart.",
                 ]);
-                self.wait();
-                false
             }
         }
-    }
-
-    fn wait(&self) {
-        self.say(["Pulsa Intro para seguir.", "Press Enter to go on."]);
         self.wait_for_enter();
+        Ok(())
     }
 
     fn wait_for_enter(&self) {

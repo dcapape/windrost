@@ -237,7 +237,7 @@ without a disk, and the tests that the kernel runs by itself, which `cargo xtask
 of their own. The rest of the scenarios only run with `cargo xtask test`.
 
 `.github/install.py` installs windrost there with the keyboard, on SATA, NVMe and VirtIO, with UEFI and two
-disks. It cuts the power halfway through and installs it again, checks the disk with `sgdisk`, `fsck.vfat` and
+disks. It sees that on a real computer it refuses, cuts the power halfway through and installs it again, checks the disk with `sgdisk`, `fsck.vfat` and
 `ntfsfix`, starts it without the ISO, sees that a file is still there after a restart, and that the other disk is
 identical. To run it on Windows, tell it where QEMU and its firmware are with `--qemu` and `--firmware`.
 

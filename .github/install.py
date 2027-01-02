@@ -24,7 +24,7 @@ FIRMWARE = "/usr/share/OVMF/OVMF_CODE_4M.fd"
 FIRMWARE_VARIABLES = "/usr/share/OVMF/OVMF_VARS_4M.fd"
 SECTOR = 512
 CHOSEN, OTHER = "CHOSEN", "OTHER"
-PORT = 46391
+PORTS = {"sata": 46391, "nvme": 46392, "virtio": 46393}
 # Writes the file the first time, and shows it the second one.
 KEEP = r"run=C:\Windows\System32\cmd.exe /c type C:\kept.txt & echo it-is-still-here>C:\kept.txt"
 
@@ -76,20 +76,21 @@ def choose_installer(iso):
 
 
 class Machine:
-    def __init__(self, options, name, iso=None):
+    def __init__(self, options, name, iso=None, is_real=False):
         folder = options.output
         self.log = folder / f"{name}.log"
         self.log.write_bytes(b"")
         self.screen = folder / f"{name}.png"
         self.start = time.monotonic()
         self.read_from = 0
+        self.port = PORTS[options.bus]
         variables = folder / "variables.fd"
         fast = pathlib.Path("/dev/kvm").exists()
         command = [
             options.qemu, "-M", "q35", "-smp", "2", "-m", "4096",
-            "-accel", "kvm" if fast else "tcg", "-cpu", "host" if fast else "max",
+            "-accel", "kvm" if fast else "tcg", "-cpu", ("host" if fast else "max") + (",-hypervisor" if is_real else ""),
             "-display", "none", "-vga", "std", "-nic", "none", "-serial", f"file:{self.log}",
-            "-monitor", f"tcp:127.0.0.1:{PORT},server,nowait",
+            "-monitor", f"tcp:127.0.0.1:{self.port},server,nowait",
             "-drive", f"if=pflash,format=raw,readonly=on,file={options.firmware}",
         ]
         # Without them, the firmware keeps its variables in memory.
@@ -115,7 +116,7 @@ class Machine:
         return self.log.read_bytes().decode(errors="replace").replace("\r", "")
 
     def tell(self, *orders):
-        with socket.create_connection(("127.0.0.1", PORT)) as monitor:
+        with socket.create_connection(("127.0.0.1", self.port)) as monitor:
             for order in orders:
                 monitor.sendall(f"{order}\n".encode())
                 time.sleep(0.2)
@@ -179,6 +180,20 @@ def start_installing(machine, number):
 def install(options, iso):
     chosen = options.output / f"{CHOSEN}.img"
     before = digest(chosen)
+    # What does not say that it is a virtual machine counts as a real computer: there it refuses.
+    with Machine(options, "0-real", iso, is_real=True) as machine:
+        number, entry = open_list(machine, options)
+        if "No se instala" not in entry:
+            raise Failed("it does not refuse in the list")
+        machine.type(number)
+        machine.wait("No se instala", 30)
+        machine.wait("Pulsa Intro para seguir", 30)
+        machine.type("")
+        machine.wait("Número del disco", 30)
+        if "BORRAR" in machine.text():
+            raise Failed("it offers to erase the disk of a real computer")
+    if digest(chosen) != before:
+        raise Failed("it has written on a real computer")
     with Machine(options, "1-cut", iso) as machine:
         number, entry = open_list(machine, options)
         if "Parece vacío" not in entry:
@@ -210,16 +225,20 @@ def set_command_line(disk, extra):
     """Adds something to the command line of the installed kernel: in the first sector of that file, and
     in its size in the folder."""
     with open(disk, "r+b") as file, mmap.mmap(file.fileno(), 1 << 29) as data:
-        at = data.find(b"timeout: 0\n\n/windrost\n")
-        old = data[at:data.find(b"\0", at)]
-        new = old.rstrip(b"\n") + b" " + extra.encode() + b"\n"
-        entry = data.find(b"LIMINE~1CON")
+        start = 2048 * SECTOR
+        per_cluster, reserved, tables = struct.unpack_from("<BHB", data, start + 13)
+        table, = struct.unpack_from("<I", data, start + 36)
+        entry = data.find(b"LIMINE~1CON", start)
         if entry < 0:
-            entry = data.find(b"LIMINE  CON")
-        if at < 0 or entry < 0 or len(new) > SECTOR:
-            raise Failed("limine.conf is not as expected")
-        if struct.unpack_from("<I", data, entry + 28)[0] != len(old):
-            raise Failed("the folder does not have the size of limine.conf")
+            raise Failed("limine.conf is not there")
+        high, = struct.unpack_from("<H", data, entry + 20)
+        low, size = struct.unpack_from("<HI", data, entry + 26)
+        cluster = (high << 16 | low) - 2
+        at = start + (reserved + tables * table + cluster * per_cluster) * SECTOR
+        old = data[at:at + size]
+        new = old.rstrip(b"\n") + b" " + extra.encode() + b"\n"
+        if not old.startswith(b"timeout: 0\n") or len(new) > SECTOR:
+            raise Failed(f"limine.conf is not as expected: {old}")
         data[at:at + len(new)] = new
         data[entry + 28:entry + 32] = struct.pack("<I", len(new))
 
@@ -255,6 +274,7 @@ def main():
     parser.add_argument("--bus", choices=("sata", "nvme", "virtio"), default="sata")
     parser.add_argument("--size", type=int, default=8, metavar="GB")
     parser.add_argument("--timeout", type=int, default=600, metavar="SECONDS")
+    parser.add_argument("--keep", action="store_true", help="leave the disks there")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--firmware", type=pathlib.Path, default=FIRMWARE)
     parser.add_argument("--variables", type=pathlib.Path, default=pathlib.Path(FIRMWARE_VARIABLES))
@@ -294,8 +314,10 @@ def main():
     except (Failed, subprocess.TimeoutExpired) as error:
         sys.exit(f"ERROR: {error}")
     finally:
-        for path in (other, chosen, iso, options.output / "variables.fd"):
-            path.unlink(missing_ok=True)
+        iso.unlink(missing_ok=True)
+        if not options.keep:
+            for path in (other, chosen, options.output / "variables.fd"):
+                path.unlink(missing_ok=True)
 
 
 main()
