@@ -424,9 +424,9 @@ as `0.1.0-preview.30-mios.1`. The changes are:
 
 - The first time, it opens maximized if the screen is small. Later it opens as you left it, like
   the original.
-- **Web pages run in the sandbox** of the browser only if windrost has all that it needs. Version 0.2.0
-  does not: there, a malicious page that takes over the engine can reach everything you can. The settings
-  of the browser say whether it is on.
+- **Web pages run in the sandbox** of the browser from windrost 0.3.0 on. In earlier versions, a malicious
+  page that takes over the engine can reach everything you can. The settings of the browser say whether it
+  is on.
 - It does not count its users and does not update itself. Use `gestor update sanderling`.
 
 Heavy pages need a lot of memory: a YouTube video takes over 1 GB. If the memory runs out, the browser
