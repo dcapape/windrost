@@ -14,8 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         machine: [pc]
-        bus: [sata, nvme, virtio]
-        turn: [1, 2, 3, 4, 5, 6]
+        bus: [sata, nvme]
+        turn: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -28,6 +28,7 @@ jobs:
       - run: |
           sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends qemu-system-x86 ovmf gdisk dosfstools ntfs-3g gdb > /dev/null
+          sudo sysctl kernel.io_uring_disabled=2
           sudo sysctl kernel.core_pattern=/tmp/core kernel.core_uses_pid=0
           if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
           grep -m1 "model name" /proc/cpuinfo; free -m; df -h .

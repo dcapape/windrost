@@ -120,7 +120,7 @@ class Machine:
                 "virtio": f"scsi-hd,bus=scsi.0,scsi-id={number},drive={serial},product={serial}",
             }[options.bus]]
         if iso:
-            # Not on SATA: if the firmware gets tired of waiting for it there, QEMU 10.2.1 breaks.
+            # The firmware reads it from there in much less time than from SATA.
             command += ["-device", "scsi-cd,bus=scsi.0,scsi-id=5,drive=dvd,bootindex=0", "-no-reboot",
                         "-drive", f"file={iso},format=raw,media=cdrom,readonly=on,if=none,id=dvd"]
         self.qemu = subprocess.Popen(command)
