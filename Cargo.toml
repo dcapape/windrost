@@ -80,6 +80,7 @@ members = [
     "usuario/shutdown",
     "usuario/taskschd",
     "usuario/mstask",
+    "usuario/rpcss",
     "usuario/sfc",
     "usuario/aclui",
     "usuario/tdh",

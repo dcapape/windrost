@@ -1,10 +1,18 @@
 //! The address of a service, as a text and as a handle:
 //! `uuid@protocol:machine[endpoint,options]`.
 
-use crate::uuid::is_valid;
+use crate::client::Association;
+use crate::endpoint::resolve;
+use crate::server::{self, Call, Specification};
+use crate::transport::is_here;
+use crate::uuid::{Uuid, is_valid};
 use crate::{Letter, error, give, read};
 use alloc::boxed::Box;
 use alloc::string::String;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use comun::user::Lock;
+use rpc::tower::Protocol;
 
 const PROTOCOLS: [&str; 5] = [
     "ncalrpc",
@@ -162,6 +170,9 @@ unsafe fn take_apart<T: Letter>(text: *const T, targets: [*mut *mut T; 5]) -> i3
 struct Binding {
     mark: u64,
     parts: Parts,
+    object: Option<[u8; 16]>,
+    /// The server, once it has been found.
+    association: Lock<Option<Arc<Association>>>,
 }
 
 const MARK: u64 = u64::from_le_bytes(*b"mios-rpc");
@@ -174,12 +185,118 @@ unsafe fn find<'a>(handle: u64) -> Result<&'a mut Binding, i32> {
     let binding = unsafe { &mut *(handle as *mut Binding) };
     match binding.mark {
         MARK => Ok(binding),
+        server::MARK => Err(error::WRONG_KIND_OF_BINDING),
         _ => Err(error::INVALID_BINDING),
     }
 }
 
-fn hand_over(parts: Parts) -> u64 {
-    Box::into_raw(Box::new(Binding { mark: MARK, parts })) as u64
+fn hand_over(parts: Parts, object: Option<[u8; 16]>) -> u64 {
+    Box::into_raw(Box::new(Binding {
+        mark: MARK,
+        parts,
+        object,
+        association: Lock::default(),
+    })) as u64
+}
+
+/// The object that the address itself says.
+fn object_of(parts: &Parts) -> Option<[u8; 16]> {
+    Uuid::parse(&parts.uuid).map(|uuid| uuid.bytes())
+}
+
+fn protocol_of(parts: &Parts) -> Result<Protocol, i32> {
+    Protocol::of(&parts.protocol).ok_or(error::PROTSEQ_NOT_SUPPORTED)
+}
+
+/// An endpoint that the interface always has.
+unsafe fn known_endpoint(
+    specification: *const Specification,
+    protocol: Protocol,
+) -> Option<String> {
+    // SAFETY: the caller guarantees the specification, or it is null.
+    unsafe {
+        let specification = specification.as_ref()?;
+        if specification.endpoints.is_null() {
+            return None;
+        }
+        let count = specification.endpoint_count as usize;
+        let all = core::slice::from_raw_parts(specification.endpoints, count);
+        let found = all
+            .iter()
+            .find(|one| read(one.protocol) == protocol.name())?;
+        Some(read(found.endpoint)).filter(|endpoint| !endpoint.is_empty())
+    }
+}
+
+/// Who attends a handle, and for which object.
+pub unsafe fn association(
+    handle: u64,
+    specification: *const Specification,
+) -> Result<(Arc<Association>, Option<[u8; 16]>), i32> {
+    // SAFETY: the caller guarantees both.
+    unsafe {
+        let binding = find(handle)?;
+        let object = binding.object.filter(|object| *object != [0; 16]);
+        if let Some(known) = &*binding.association.lock() {
+            return Ok((known.clone(), object));
+        }
+        let protocol = protocol_of(&binding.parts)?;
+        if protocol == Protocol::Local && !is_here(&binding.parts.machine) {
+            return Err(error::SERVER_UNAVAILABLE);
+        }
+        let mut endpoint = binding.parts.endpoint.clone();
+        if endpoint.is_empty() {
+            endpoint = match known_endpoint(specification, protocol) {
+                Some(endpoint) => endpoint,
+                None => {
+                    let interface = specification.as_ref().ok_or(error::UNKNOWN_INTERFACE)?;
+                    resolve(protocol, &binding.parts.machine, &interface.id, object)?
+                }
+            };
+        }
+        let found = Association::with(protocol, &binding.parts.machine, &endpoint);
+        *binding.association.lock() = Some(found.clone());
+        Ok((found, object))
+    }
+}
+
+/// The one of a program that says nothing: the server of that interface in this computer.
+pub unsafe fn automatic(specification: *const Specification) -> Result<u64, i32> {
+    let parts = Parts {
+        protocol: Protocol::Local.name().into(),
+        ..Parts::default()
+    };
+    let handle = hand_over(parts, None);
+    // SAFETY: the caller guarantees the specification, and the handle is new.
+    unsafe {
+        if let Err(error) = association(handle, specification) {
+            drop(Box::from_raw(handle as *mut Binding));
+            return Err(error);
+        }
+    }
+    Ok(handle)
+}
+
+/// One with the address of a client.
+pub fn of_client(call: &Call) -> u64 {
+    let parts = Parts {
+        protocol: call.protocol.name().into(),
+        machine: match call.protocol {
+            Protocol::Tcp => String::new(),
+            _ => comun::COMPUTER.into(),
+        },
+        ..Parts::default()
+    };
+    hand_over(parts, Some(call.object))
+}
+
+/// The protocol, the computer and the endpoint.
+pub unsafe fn place(handle: u64) -> Result<(Protocol, String, String), i32> {
+    // SAFETY: the caller guarantees it.
+    let binding = unsafe { find(handle) }?;
+    let parts = &binding.parts;
+    let protocol = protocol_of(parts)?;
+    Ok((protocol, parts.machine.clone(), parts.endpoint.clone()))
 }
 
 unsafe fn from_text<T: Letter>(text: *const T, target: *mut u64) -> i32 {
@@ -192,7 +309,8 @@ unsafe fn from_text<T: Letter>(text: *const T, target: *mut u64) -> i32 {
         if !PROTOCOLS.contains(&&*parts.protocol) {
             return error::PROTSEQ_NOT_SUPPORTED;
         }
-        *target = hand_over(parts);
+        let object = object_of(&parts);
+        *target = hand_over(parts, object);
     }
     error::OK
 }
@@ -281,7 +399,7 @@ pub unsafe extern "system" fn RpcBindingCopy(handle: u64, target: *mut u64) -> i
     unsafe {
         match find(handle) {
             Ok(binding) => {
-                *target = hand_over(binding.parts.clone());
+                *target = hand_over(binding.parts.clone(), binding.object);
                 error::OK
             }
             Err(error) => error,
@@ -296,13 +414,51 @@ pub unsafe extern "system" fn RpcBindingReset(handle: u64) -> i32 {
     match unsafe { find(handle) } {
         Ok(binding) => {
             binding.parts.endpoint.clear();
+            *binding.association.lock() = None;
             error::OK
         }
         Err(error) => error,
     }
 }
 
-/// How the caller identifies itself, and how long to wait: they are for when the call is made.
+/// How the caller identifies itself. In this computer the system says it, so there is nothing to do;
+/// through the network there is no way yet, and it cannot be let to believe that there is.
+unsafe fn set_identity(handle: u64, level: u32, service: u32) -> i32 {
+    /// `RPC_C_AUTHN_LEVEL_NONE`, and the service for it.
+    const NONE: u32 = 1;
+    const NO_SERVICE: u32 = 0;
+    // SAFETY: the caller guarantees it.
+    let binding = match unsafe { find(handle) } {
+        Ok(binding) => binding,
+        Err(error) => return error,
+    };
+    match protocol_of(&binding.parts) {
+        Ok(Protocol::Tcp) if level > NONE && service != NO_SERVICE => {
+            error::UNKNOWN_AUTHN_SERVICE
+        }
+        _ => error::OK,
+    }
+}
+
+macro_rules! identities {
+    ($($name:ident)*) => { $(
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $name(
+            handle: u64,
+            _principal: u64,
+            level: u32,
+            service: u32,
+        ) -> i32 {
+            // SAFETY: the caller guarantees it.
+            unsafe { set_identity(handle, level, service) }
+        }
+    )* };
+}
+
+identities! { RpcBindingSetAuthInfoA RpcBindingSetAuthInfoW RpcBindingSetAuthInfoExA
+RpcBindingSetAuthInfoExW }
+
+/// How long to wait: a server of this computer answers, or it is not there.
 macro_rules! settings {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -313,28 +469,122 @@ macro_rules! settings {
     )* };
 }
 
-settings! { RpcBindingSetAuthInfoA RpcBindingSetAuthInfoW RpcBindingSetAuthInfoExA
-RpcBindingSetAuthInfoExW RpcBindingSetOption RpcBindingSetObject RpcMgmtSetComTimeout }
+settings! { RpcBindingSetOption RpcMgmtSetComTimeout }
 
-/// Asking the machine which port the service is on.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn RpcEpResolveBinding(handle: u64, _interface: u64) -> i32 {
+pub unsafe extern "system" fn RpcBindingSetObject(handle: u64, object: *const Uuid) -> i32 {
     // SAFETY: the caller guarantees it.
-    match unsafe { find(handle) } {
-        // It already says it.
-        Ok(binding) if !binding.parts.endpoint.is_empty() => error::OK,
-        Ok(_) => error::NOT_REGISTERED,
-        Err(error) => error,
+    unsafe {
+        match find(handle) {
+            Ok(binding) => {
+                binding.object = object.as_ref().map(Uuid::bytes);
+                error::OK
+            }
+            Err(error) => error,
+        }
     }
 }
 
-/// `RPC_BINDING_VECTOR`: nobody gives any.
+/// Also in a server, for the call that it attends.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn RpcBindingVectorFree(list: *mut u64) -> i32 {
+pub unsafe extern "system" fn RpcBindingInqObject(handle: u64, target: *mut Uuid) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        let object = match find(handle) {
+            Ok(binding) => binding.object.unwrap_or_default(),
+            Err(error::WRONG_KIND_OF_BINDING) => match server::current(handle) {
+                Ok(call) => call.object,
+                Err(error) => return error,
+            },
+            Err(error) => return error,
+        };
+        *target = Uuid::from_bytes(&object);
+    }
+    error::OK
+}
+
+/// Finds out now, and not in the first call, where the server is.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RpcEpResolveBinding(
+    handle: u64,
+    specification: *const Specification,
+) -> i32 {
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        match association(handle, specification) {
+            Ok((found, _)) => {
+                if let Ok(binding) = find(handle) {
+                    binding.parts.endpoint = found.endpoint.clone();
+                }
+                error::OK
+            }
+            Err(error) => error,
+        }
+    }
+}
+
+/// `RPC_BINDING_VECTOR`
+#[repr(C)]
+pub struct Vector {
+    count: u32,
+    first: u64,
+}
+
+impl Vector {
+    pub unsafe fn handles(list: *const Self) -> Result<Vec<u64>, i32> {
+        // SAFETY: the caller guarantees it.
+        unsafe {
+            let list = list.as_ref().ok_or(error::INVALID_ARGUMENT)?;
+            let all = core::slice::from_raw_parts(&raw const list.first, list.count as usize);
+            Ok(all.iter().copied().filter(|&handle| handle != 0).collect())
+        }
+    }
+}
+
+/// Where the server of this program is attending.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RpcServerInqBindings(target: *mut *mut Vector) -> i32 {
+    let handles: Vec<u64> = {
+        let state = server::STATE.lock();
+        let endpoints = state.endpoints.iter();
+        let parts = endpoints.map(|one| Parts {
+            protocol: one.protocol.name().into(),
+            machine: comun::COMPUTER.into(),
+            endpoint: one.endpoint.clone(),
+            ..Parts::default()
+        });
+        parts.map(|parts| hand_over(parts, None)).collect()
+    };
+    // SAFETY: the caller guarantees the target, and the block has room for all of them.
+    unsafe {
+        *target = core::ptr::null_mut();
+        if handles.is_empty() {
+            return error::NO_BINDINGS;
+        }
+        let list = crate::I_RpcAllocate(8 + 8 * handles.len() as u32).cast::<Vector>();
+        if list.is_null() {
+            return error::OUT_OF_MEMORY;
+        }
+        (*list).count = handles.len() as u32;
+        let first = &raw mut (*list).first;
+        first.copy_from_nonoverlapping(handles.as_ptr(), handles.len());
+        *target = list;
+    }
+    error::OK
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RpcBindingVectorFree(list: *mut *mut Vector) -> i32 {
     if list.is_null() {
         return error::INVALID_ARGUMENT;
     }
-    // SAFETY: the caller guarantees it.
-    unsafe { *list = 0 };
+    // SAFETY: the caller guarantees that it is from `RpcServerInqBindings`.
+    unsafe {
+        for mut handle in Vector::handles(*list).unwrap_or_default() {
+            RpcBindingFree(&mut handle);
+        }
+        crate::I_RpcFree((*list).cast());
+        *list = core::ptr::null_mut();
+    }
     error::OK
 }

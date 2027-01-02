@@ -95,6 +95,20 @@ impl Procedure {
         self.flags & flag != 0
     }
 
+    /// What the function returns takes this, in memory, or zero if it returns nothing.
+    pub unsafe fn returned(&self) -> usize {
+        for at in 0..self.count {
+            let format = self.parameters.add(6 * usize::from(at));
+            if number::<u16>(format, 0) & attribute::RETURN != 0 {
+                return match number::<u16>(format, 0) & attribute::BASE {
+                    0 => 8,
+                    _ => base(*format.add(4)).map_or(0, |one| one.1),
+                };
+            }
+        }
+        0
+    }
+
     unsafe fn parameter(&self, at: u8, types: *const u8) -> Parameter {
         let format = self.parameters.add(6 * usize::from(at));
         let attributes: u16 = number(format, 0);

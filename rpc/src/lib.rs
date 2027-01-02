@@ -8,12 +8,14 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+pub mod mapper;
 pub mod ndr;
 pub mod pdu;
 pub mod tower;
 
 /// The codes of `rpcnterr.h` that are said here.
 pub mod error {
+    pub const ACCESS_DENIED: i32 = 5;
     pub const OUT_OF_MEMORY: i32 = 14;
     pub const PROTOCOL: i32 = 1728;
     pub const PROCNUM_OUT_OF_RANGE: i32 = 1745;
