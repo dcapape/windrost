@@ -7,13 +7,15 @@
 use std::io;
 use std::mem::transmute;
 use std::process::Command;
+use std::sync::mpsc::channel;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{ClientToScreen, GetDC, GetPixel, ReleaseDC};
-use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows::Win32::Media::MediaFoundation::{IMFPMediaPlayer, MFP_MEDIAPLAYER_STATE_STOPPED};
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{PCWSTR, s, w};
+use windows::core::{HRESULT, Interface, PCWSTR, s, w};
 
 const VIEWER: &str = r"C:\Windows\System32\viewer.exe";
 const FOLDER: &str = r"C:\Temp\Viewer";
@@ -296,6 +298,81 @@ fn video(viewer: &Viewer) -> io::Result<()> {
     Ok(())
 }
 
+/// Closes a video at the same time as it starts, before its threads have noticed. Many times,
+/// because it depends on who gets there first.
+fn close_at_once() -> io::Result<()> {
+    const TIMES: usize = 40;
+    type Create = unsafe extern "system" fn(
+        *const u16,
+        i32,
+        i32,
+        *const u8,
+        HWND,
+        *mut *mut std::ffi::c_void,
+    ) -> HRESULT;
+    let (done, closed) = channel();
+    std::thread::spawn(move || {
+        let own = || -> io::Result<()> {
+            let path = wide(&format!(r"{FOLDER}\10.mp4"));
+            // SAFETY: calls with what each one asks for, which lasts until they end.
+            unsafe {
+                let library = LoadLibraryW(w!("mfplay.dll"))?;
+                let found = GetProcAddress(library, s!("MFPCreateMediaPlayer"));
+                let create: Create = transmute(found.ok_or(io::Error::other("no player"))?);
+                // It is never shown.
+                let window = CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    w!("STATIC"),
+                    None,
+                    WS_POPUP,
+                    0,
+                    0,
+                    320,
+                    240,
+                    None,
+                    None,
+                    None,
+                    None,
+                )?;
+                for _ in 0..TIMES {
+                    const ANY_THREAD: i32 = 1;
+                    let mut player = std::ptr::null_mut();
+                    let nobody = std::ptr::null();
+                    create(path.as_ptr(), 0, ANY_THREAD, nobody, window, &mut player).ok()?;
+                    let player = IMFPMediaPlayer::from_raw(player);
+                    wait("the video to close", || {
+                        (player.GetState().ok()? == MFP_MEDIAPLAYER_STATE_STOPPED).then_some(())
+                    })?;
+                    player.Play()?;
+                    player.Shutdown()?;
+                }
+                DestroyWindow(window)?;
+            }
+            Ok(())
+        };
+        let _ = done.send(own());
+    });
+    closed
+        .recv_timeout(Duration::from_secs(90))
+        .map_err(|_| io::Error::other("a video that has just started does not close"))??;
+    println!("closed when starting: {TIMES} times");
+    Ok(())
+}
+
+/// From the video to another one and back, with a different wait each time.
+fn hurry(viewer: &Viewer) -> io::Result<()> {
+    const TIMES: u64 = 20;
+    for time in 0..TIMES {
+        viewer.press(END);
+        sleep(Duration::from_millis(time * 15));
+        viewer.press(HOME);
+        // The title of the previous one may still be there: with the zoom it is already seen.
+        viewer.wait_title("1.bmp · 1/4 · ")?;
+    }
+    println!("in a hurry: {TIMES} times");
+    Ok(())
+}
+
 fn run() -> io::Result<()> {
     languages()?;
     std::fs::create_dir_all(FOLDER)?;
@@ -311,6 +388,7 @@ fn run() -> io::Result<()> {
     for (name, data) in files {
         std::fs::write(format!(r"{FOLDER}\{name}"), data)?;
     }
+    close_at_once()?;
     // As the double click.
     let path = wide(&format!(r"{FOLDER}\1.bmp"));
     let nothing = std::ptr::null();
@@ -333,6 +411,7 @@ fn run() -> io::Result<()> {
     viewer.wait_title("10.mp4 · 4/4")?;
     viewer.press(HOME);
     viewer.wait_title("1.bmp · 1/4")?;
+    hurry(&viewer)?;
     viewer.press(END);
     viewer.wait_title("10.mp4 · 4/4")?;
     std::fs::remove_file(format!(r"{FOLDER}\3.png"))?;
