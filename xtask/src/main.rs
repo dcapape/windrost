@@ -151,6 +151,8 @@ const CONSOLE: &str = "mmc";
 const UPDATE: &str = "windrost-update";
 /// The folders window, which is with it.
 const EXPLORER: &str = "explorer";
+/// What pictures are opened with.
+const VIEWER: &str = "viewer";
 /// What `.wav` files are opened with.
 const PLAYER: &str = "player";
 /// One to find out whether the sound is heard.
@@ -190,7 +192,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 212] = [
+const PROGRAMS: [(&str, &str); 214] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -272,6 +274,7 @@ const PROGRAMS: [(&str, &str); 212] = [
     ("windrost-update.exe", SYSTEM),
     ("explorer.exe", WINDOWS_FOLDER),
     ("player.exe", SYSTEM),
+    ("viewer.exe", SYSTEM),
     ("msi.dll", SYSTEM),
     ("msiexec.exe", SYSTEM),
     ("procesos.exe", TESTS),
@@ -327,6 +330,7 @@ const PROGRAMS: [(&str, &str); 212] = [
     ("registro.exe", TESTS),
     ("cortafuegos.exe", TESTS),
     ("fuentes.exe", TESTS),
+    ("image_viewer.exe", TESTS),
     ("paquetes.exe", TESTS),
     ("permisos.exe", TESTS),
     ("nombres.exe", TESTS),
@@ -1197,6 +1201,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         SCP,
         EXPLORER,
         PLAYER,
+        VIEWER,
         INSTALLER,
         SIGN_IN,
         TASK_OBJECTS,
@@ -1764,7 +1769,7 @@ fn as_gestor(id: &str, title: &str, record: String) -> Result<[Installed; 3]> {
 
 /// What the Start menu shows of the programs that come with windrost, besides the media player and the
 /// web browser. The names are those that the desktop gives them, so that they do not appear twice.
-const START_PROGRAMS: [(&str, &str); 14] = [
+const START_PROGRAMS: [(&str, &str); 15] = [
     ("Archivos", r"C:\Windows\explorer.exe"),
     ("Terminal", r"C:\Windows\System32\consola.exe"),
     ("Bloc de notas", r"C:\Windows\System32\notepad.exe"),
@@ -1780,6 +1785,7 @@ const START_PROGRAMS: [(&str, &str); 14] = [
     ("Editor del registro", r"C:\Windows\regedit.exe"),
     ("Firewall", r"C:\Windows\System32\firewall.exe"),
     ("Fuentes", r"C:\Windows\System32\fontview.exe"),
+    ("Visor de imágenes", r"C:\Windows\System32\viewer.exe"),
     ("Servicios", r"C:\Windows\System32\mmc.exe"),
     ("Programador de tareas", r"C:\Windows\System32\taskschd.msc"),
     ("Visor de eventos", r"C:\Windows\System32\eventvwr.exe"),
@@ -2402,7 +2408,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 178] = [
+const SCENARIOS: [Scenario; 179] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -2698,6 +2704,42 @@ const SCENARIOS: [Scenario; 178] = [
             "quitar una del sistema: Some(14)",
             "fuera de la carpeta: Some(14)",
             "visor cerrado: 0",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: "image-viewer",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\image_viewer.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            ("empty in English", "<foto viewer-empty>"),
+            ("zoomed", "<foto viewer-zoom>"),
+            ("in the dark", "<foto viewer-dark>"),
+            ("video stopped", "<foto viewer-video>"),
+            ("a broken one", "<foto viewer-broken>"),
+        ],
+        expected: &[
+            "English: Image viewer",
+            "Spanish: Visor de imágenes",
+            "it is opened: true",
+            "under the pointer it stays: true",
+            "it is larger: true",
+            "whole again",
+            "light: true, dark: true",
+            "2.gif · 2/4 moves",
+            "2.gif · 2/4 stops: true",
+            "3.png · 3/4 moves",
+            "3.png · 3/4 stops: true",
+            "blue on the right: true",
+            "the video plays",
+            "the video stops: true",
+            "the video zooms",
+            "after the last one, the first one",
+            "without the one deleted: true",
+            "it goes on: true",
+            "viewer closed",
             PROGRAMS_DONE,
         ],
     },

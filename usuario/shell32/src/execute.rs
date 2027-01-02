@@ -2,7 +2,7 @@
 //! the program the registry says or, if they are text, with the notepad. Internet addresses go to the
 //! browser.
 
-use crate::associations::{browser, is_media, media_player, notepad};
+use crate::associations::{VIEWER, browser, is_media, is_picture, is_video, media_player, notepad};
 use crate::explorer::choose_program;
 use crate::items::{COMPUTER_NAME, Place, resolve};
 use crate::more::open_folder;
@@ -316,6 +316,9 @@ pub fn associated(extension: &[u16]) -> Option<Vec<u16>> {
             && let Some(player) = media_player()
         {
             return Some([&[QUOTE], &player[..], &wide("\" \"%1\"")].concat());
+        }
+        if is_picture(extension) || is_video(extension) {
+            return Some([&[QUOTE], &wide(VIEWER)[..], &wide("\" \"%1\"")].concat());
         }
         if same(extension, &wide(".wav")) {
             return Some(wide(r#""C:\Windows\System32\player.exe" "%1""#));

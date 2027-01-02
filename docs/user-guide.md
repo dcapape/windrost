@@ -568,7 +568,7 @@ devices. `configuracion barra` can hide the icon.
 ### Language of the programs
 
 Each program uses the first of your languages that it has, when it is opened again. The desktop has
-Spanish, English and Turkish. `firewall.exe` and `fontview.exe` have Spanish and English, and use English if you have neither. The rest of the texts of windrost itself, such as those of the commands and the buttons of the messages,
+Spanish, English and Turkish. `firewall.exe`, `fontview.exe` and `viewer.exe` have Spanish and English, and use English if you have neither. The rest of the texts of windrost itself, such as those of the commands and the buttons of the messages,
 are only in Spanish.
 
 ### Keyboard
@@ -618,6 +618,30 @@ use them. The license of each one is in `C:\Windows\Fonts\Licenses`.
 | Headlines and signs | Bebas Neue, Abril Fatface, Lobster and UnifrakturMaguntia, which is blackletter |
 | Notes | Comic Neue and Patrick Hand |
 | Old screens | VT323, of the DEC terminals, and Press Start 2P, of the arcade games |
+
+## Pictures and videos
+
+`viewer`, which is "Visor de imágenes" in Start, opens with a double click on a picture. It shows only the
+picture, and the arrows go to the others of its folder, in the order of their names and with the videos among
+them.
+
+| Key or mouse | What it does |
+|---|---|
+| Left, Right | The previous one and the next one. Home and End go to the first and the last one |
+| Wheel | Zooms where the pointer is. `+` and `-` do it in the middle |
+| Drag | Moves a picture that is larger than the window |
+| `0`, `1` | The whole picture, and its actual size |
+| Space | Stops an animation or a video, and goes on |
+| Up, Down, `M` | The volume of a video, and its sound on or off |
+| `T` | Light or dark mode. Until you choose one, it is that of the system, and the menu goes back to it |
+| F11, Enter, double click | The full screen. Esc leaves it, and closes the window if it is not in it |
+| Right button | The menu with all of this, and Ctrl+O to open another file |
+
+- **Pictures:** JPEG, PNG, GIF, BMP, TIFF and ICO, and the animations of GIF and APNG. They are opened by
+  GDI+. Photos are turned as the camera says. There is no WebP, HEIC or AVIF, because windrost has no codec for
+  them, and of a TIFF only the first page is seen.
+- **Videos:** MP4, MOV, 3GP, MKV, WebM and AVI, with the codecs of Media Foundation. A double click still
+  opens them with PlayForge, unless you remove it or choose the viewer in "Open with".
 
 ## Registry
 

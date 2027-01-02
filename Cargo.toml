@@ -94,6 +94,7 @@ members = [
     "usuario/utiles",
     "usuario/uxtheme",
     "usuario/version",
+    "usuario/viewer",
     "usuario/vulkan",
     "usuario/winmm",
     "usuario/wldap32",
