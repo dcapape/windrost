@@ -35,6 +35,7 @@ mod shared;
 mod shortcut;
 mod sound;
 mod stick;
+mod survey;
 mod vbox;
 #[cfg(windows)]
 mod zones;
@@ -198,7 +199,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 212] = [
+const PROGRAMS: [(&str, &str); 213] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -320,6 +321,7 @@ const PROGRAMS: [(&str, &str); 212] = [
     ("clock_after_pause.exe", TESTS),
     ("virtualbox.exe", TESTS),
     ("shared_folders.exe", TESTS),
+    ("survey.exe", survey::PLACE),
     ("usb_eject.exe", TESTS),
     ("usb_format.exe", TESTS),
     ("settings_sound.exe", TESTS),
@@ -941,6 +943,9 @@ Usage: cargo xtask <command>
                 tries a real USB adapter of this computer, such as 0489:e0d8, in a
                 temporary machine. Meanwhile, Windows does not have it
   test [name]   runs the tests in temporary virtual machines
+  survey <folder> [name]...
+                installs and opens, in temporary machines, the apps prepared by
+                survey/prepare.py in that folder
   drivers <folder> <https://address>
                 prepares in target/drivers a catalogue of drivers, to publish it at that
                 address: each one in a folder, with its license
@@ -998,6 +1003,7 @@ fn main() -> ExitCode {
         ["try", folder, command, ref steps @ ..] => folder::run(folder, command, steps),
         ["adapter", device] => adapter::run(device),
         ["apps", ref names @ ..] => apps::run(names),
+        ["survey", folder, ref names @ ..] => survey::run(Path::new(folder), names),
         ["drivers", folder, address] => drivers::run(Path::new(folder), address),
         ["disk", path] => new_disk(Path::new(path)),
         ["regional", image] => regional::take_from(Path::new(image)),
@@ -7231,6 +7237,7 @@ fn run_temporary(
             let megabytes = match scenario.name {
                 "bios-disk" => SMALL_DISK_MEGABYTES,
                 _ if kept_disk.is_some() => DISK_MEGABYTES,
+                name if name.starts_with("survey-") => DISK_MEGABYTES,
                 _ => TEST_DISK_MEGABYTES,
             };
             match kept_disk {
@@ -7311,6 +7318,9 @@ fn run_temporary(
         }
         if let Some(radio) = radio {
             vm.plug_radio(radio.port)?;
+        }
+        if let Some(app) = survey::shared_folder(scenario.name, folder) {
+            vm.share(survey::FOLDER, &app, "E:", false)?;
         }
         if [SHARED_FOLDERS, SAVED_STATE[0]].contains(&scenario.name) {
             let all = vm.shared();

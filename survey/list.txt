@@ -1,0 +1,201 @@
+# package of Chocolatey | winget id | name | program that is opened [| arguments, with ' for "]
+adobereader | Adobe.Acrobat.Reader.64-bit | Adobe Reader | Acrobat.exe
+googlechrome | Google.Chrome | Google Chrome | chrome.exe
+firefox | Mozilla.Firefox | Firefox | firefox.exe
+microsoft-edge | Microsoft.Edge | Microsoft Edge | msedge.exe
+zoom | Zoom.Zoom | Zoom | Zoom.exe
+microsoft-teams.install | Microsoft.Teams | Microsoft Teams | ms-teams.exe
+teamviewer | TeamViewer.TeamViewer | TeamViewer | TeamViewer.exe
+python3 | Python.Python.3.14 | Python 3 | python.exe | -c 'import sys,ssl,sqlite3;print(sys.version,6*7)'
+notepadplusplus.install | Notepad++.Notepad++ | Notepad++ | notepad++.exe
+office365business | Microsoft.Office | Microsoft 365 | WINWORD.EXE
+7zip.install | 7zip.7zip | 7-Zip | 7zFM.exe
+jre8 | Oracle.JavaRuntimeEnvironment | Java 8 | java.exe | -version
+googledrive | Google.GoogleDrive | Google Drive | GoogleDriveFS.exe
+visualstudio-installer | Microsoft.VisualStudio.2022.Community | Visual Studio | devenv.exe
+git.install | Git.Git | Git | git.exe | --version
+vlc | VideoLAN.VLC | VLC | vlc.exe
+treesizefree | JAMSoftware.TreeSize.Free | TreeSize Free | TreeSizeFree.exe
+powershell | Microsoft.PowerShell | PowerShell 7 | pwsh.exe | -NoProfile -c '$PSVersionTable.PSVersion.ToString(),6*7'
+foxitreader | Foxit.FoxitReader | Foxit PDF Reader | FoxitPDFReader.exe
+cutepdf | AcroSoftware.CutePDFWriter | CutePDF Writer | CutePDFWriter.exe
+paint.net | dotPDN.PaintDotNet | Paint.NET | paintdotnet.exe
+winrar | RARLab.WinRAR | WinRAR | WinRAR.exe
+sysinternals | Microsoft.Sysinternals.Suite | Sysinternals | procexp64.exe | /accepteula
+malwarebytes | Malwarebytes.Malwarebytes | Malwarebytes | Malwarebytes.exe
+vscode | Microsoft.VisualStudioCode | Visual Studio Code | Code.exe
+wget | JernejSimoncic.Wget | Wget | wget.exe | -O - https://example.com/
+nodejs.install | OpenJS.NodeJS.LTS | Node.js | node.exe | -p 'process.version+6*7'
+slack | SlackTechnologies.Slack | Slack | slack.exe
+microsoft-windows-terminal | Microsoft.WindowsTerminal | Windows Terminal | WindowsTerminal.exe
+dropbox | Dropbox.Dropbox | Dropbox | Dropbox.exe
+ghostscript.app | ArtifexSoftware.GhostScript | Ghostscript | gswin64c.exe | -dNODISPLAY -dBATCH -c '6 7 mul =='
+ccleaner | Piriform.CCleaner | CCleaner | CCleaner64.exe
+autohotkey.portable | AutoHotkey.AutoHotkey | AutoHotkey | AutoHotkey64.exe
+awscli | Amazon.AWSCLI | AWS CLI | aws.exe | --version
+libreoffice-fresh | TheDocumentFoundation.LibreOffice | LibreOffice | soffice.exe
+putty.install | PuTTY.PuTTY | PuTTY | putty.exe
+openssh | Microsoft.OpenSSH.Preview | OpenSSH | ssh.exe | -V
+wireshark | WiresharkFoundation.Wireshark | Wireshark | Wireshark.exe
+sql-server-management-studio | Microsoft.SQLServerManagementStudio | SQL Server Management Studio | Ssms.exe
+onedrive | Microsoft.OneDrive | OneDrive | OneDrive.exe
+filezilla | TimKosse.FileZilla.Client | FileZilla | filezilla.exe
+curl | cURL.cURL | curl | curl.exe | -sS https://example.com/
+advanced-ip-scanner | Famatech.AdvancedIPScanner | Advanced IP Scanner | advanced_ip_scanner.exe
+ninja | Ninja-build.Ninja | Ninja | ninja.exe | --version
+windirstat | WinDirStat.WinDirStat | WinDirStat | WinDirStat.exe
+winscp.install | WinSCP.WinSCP | WinSCP | WinSCP.exe
+spotify | Spotify.Spotify | Spotify | Spotify.exe
+gimp | GIMP.GIMP.3 | GIMP | gimp-3.exe
+thunderbird | Mozilla.Thunderbird | Thunderbird | thunderbird.exe
+jq | jqlang.jq | jq | jq.exe | -n '6*7'
+k-litecodecpackfull | CodecGuide.K-LiteCodecPack.Full | K-Lite Codec Pack | mpc-hc64.exe
+vim | vim.vim | Vim | gvim.exe
+brave | Brave.Brave | Brave | brave.exe
+pdfcreator | Avanquestpdfforge.PDFCreator-Free | PDFCreator | PDFCreator.exe
+citrix-workspace | Citrix.Workspace | Citrix Workspace | SelfService.exe
+pdf24 | geeksoftwareGmbH.PDF24Creator | PDF24 Creator | pdf24-Toolbox.exe
+keepass | DominikReichl.KeePass | KeePass | KeePass.exe
+greenshot | Greenshot.Greenshot | Greenshot | Greenshot.exe
+powertoys | Microsoft.PowerToys | PowerToys | PowerToys.Settings.exe
+everything | voidtools.Everything | Everything | Everything.exe
+make | GnuWin32.Make | GNU Make | make.exe | --version
+cmake.install | Kitware.CMake | CMake | cmake.exe | --version
+chromium | Hibbiki.Chromium | Chromium | chrome.exe
+openssl | ShiningLight.OpenSSL.Light | OpenSSL | openssl.exe | version
+azure-cli | Microsoft.AzureCLI | Azure CLI | python.exe | -m azure.cli --version
+ffmpeg | Gyan.FFmpeg | FFmpeg | ffmpeg.exe | -hide_banner -f lavfi -i testsrc=d=1 -f null -
+signal | OpenWhisperSystems.Signal | Signal | Signal.exe
+webex | Cisco.Webex | Webex | CiscoCollabHost.exe
+sumatrapdf.install | SumatraPDF.SumatraPDF | SumatraPDF | SumatraPDF.exe
+googleearthpro | Google.EarthPro | Google Earth Pro | googleearth.exe
+itunes | Apple.iTunes | iTunes | iTunes.exe
+irfanview | IrfanSkiljan.IrfanView | IrfanView | i_view64.exe
+llvm | LLVM.LLVM | LLVM | clang.exe | --version
+wps-office-free | Kingsoft.WPSOffice | WPS Office | wps.exe
+inkscape | Inkscape.Inkscape | Inkscape | inkscape.exe
+audacity | Audacity.Audacity | Audacity | Audacity4.exe
+graphviz | Graphviz.Graphviz | Graphviz | dot.exe | -V
+postman | Postman.Postman | Postman | Postman.exe
+terraform | Hashicorp.Terraform | Terraform | terraform.exe | version
+wiztree | AntibodySoftware.WizTree | WizTree | WizTree64.exe
+cygwin | Cygwin.Cygwin | Cygwin | mintty.exe
+openvpn-connect | OpenVPNTechnologies.OpenVPNConnect | OpenVPN Connect | OpenVPNConnect.exe
+kubernetes-cli | Kubernetes.kubectl | kubectl | kubectl.exe | version --client
+powerbi | Microsoft.PowerBI | Power BI Desktop | PBIDesktop.exe
+php | PHP.PHP.8.5 | PHP | php.exe | -r 'echo PHP_VERSION,6*7,PHP_EOL,json_encode([1]);'
+virtualbox | Oracle.VirtualBox | VirtualBox | VirtualBox.exe
+bitwarden | Bitwarden.Bitwarden | Bitwarden | Bitwarden.exe
+anaconda3 | Anaconda.Anaconda3 | Anaconda | python.exe | --version
+docker-desktop | Docker.DockerDesktop | Docker Desktop | Docker Desktop.exe
+nssm | NSSM.NSSM | NSSM | nssm.exe | version
+3cx | 3CX.Softphone | 3CX | 3CXSoftphone.exe
+qpdf | QPDF.QPDF | qpdf | qpdf.exe | --version
+crystaldiskinfo | CrystalDewWorld.CrystalDiskInfo | CrystalDiskInfo | DiskInfo64.exe
+golang | GoLang.Go | Go | go.exe | version
+nasm | NASM.NASM | NASM | nasm.exe | -v
+gradle | Gradle.Gradle | Gradle | gradle.bat
+anydesk | AnyDesk.AnyDesk | AnyDesk | AnyDesk.exe
+microsoftazurestorageexplorer | Microsoft.Azure.StorageExplorer | Azure Storage Explorer | StorageExplorer.exe
+ruby | RubyInstallerTeam.Ruby.3.4 | Ruby | ruby.exe | -e 'puts RUBY_VERSION,6*7'
+opera | Opera.Opera | Opera | opera.exe
+yarn | Yarn.Yarn | Yarn | yarn.cmd
+iperf3 | ar51an.iPerf3 | iPerf3 | iperf3.exe | --version
+maven | Apache.Maven | Maven | mvn.cmd
+obs-studio | OBSProject.OBSStudio | OBS Studio | obs64.exe
+strawberryperl | StrawberryPerl.StrawberryPerl | Strawberry Perl | perl.exe | -e 'print $^V,6*7'
+openvpn | OpenVPNTechnologies.OpenVPN | OpenVPN | openvpn.exe | --version
+openjdk | EclipseAdoptium.Temurin.25.JDK | OpenJDK | java.exe | -version
+kubernetes-helm | Helm.Helm | Helm | helm.exe | version
+qbittorrent | qBittorrent.qBittorrent | qBittorrent | qbittorrent.exe
+pdfsam | PDFsam.PDFsam | PDFsam | pdfsam.exe
+ringcentral-classic | RingCentral.RingCentralPhone | RingCentral | RingCentral.exe
+imagemagick.app | ImageMagick.ImageMagick | ImageMagick | magick.exe | -version
+calibre | calibre.calibre | calibre | calibre.exe
+yq | MikeFarah.yq | yq | yq.exe | --version
+dart-sdk | Google.DartSDK | Dart | dart.exe | --version
+speccy | Piriform.Speccy | Speccy | Speccy64.exe
+dbeaver | DBeaver.DBeaver.Community | DBeaver | dbeaver.exe
+pandoc | JohnMacFarlane.Pandoc | Pandoc | pandoc.exe | --version
+nextcloud-client | Nextcloud.NextcloudDesktop | Nextcloud | nextcloud.exe
+blender | BlenderFoundation.Blender | Blender | blender.exe
+pdfxchangeeditor | TrackerSoftware.PDF-XChangeEditor | PDF-XChange Editor | PDFXEdit.exe
+tightvnc | GlavSoft.TightVNC | TightVNC | tvnviewer.exe
+1password | AgileBits.1Password | 1Password | 1Password.exe
+winmerge | WinMerge.WinMerge | WinMerge | WinMergeU.exe
+tor-browser | TorProject.TorBrowser | Tor Browser | firefox.exe
+protoc | Google.Protobuf | protoc | protoc.exe | --version
+discord.install | Discord.Discord | Discord | Discord.exe
+gh | GitHub.cli | GitHub CLI | gh.exe | --version
+msys2 | MSYS2.MSYS2 | MSYS2 | bash.exe | --version
+tortoisegit | TortoiseGit.TortoiseGit | TortoiseGit | TortoiseGitProc.exe | /command:about
+zerotier-one | ZeroTier.ZeroTierOne | ZeroTier | zerotier_desktop_ui.exe
+ripgrep | BurntSushi.ripgrep.MSVC | ripgrep | rg.exe | --version
+openoffice | Apache.OpenOffice | OpenOffice | soffice.exe
+telegram.install | Telegram.TelegramDesktop | Telegram | Telegram.exe
+remote-desktop-client | Microsoft.RemoteDesktopClient | Remote Desktop | msrdcw.exe
+wixtoolset | WiXToolset.WiXToolset | WiX Toolset | candle.exe
+youtube-dl | yt-dlp.yt-dlp | yt-dlp | yt-dlp.exe | --version
+drawio | JGraph.Draw | draw.io | draw.io.exe
+warp | Cloudflare.Warp | Cloudflare WARP | Cloudflare WARP.exe
+imageglass | DuongDieuPhap.ImageGlass | ImageGlass | ImageGlass.exe
+rocketchat | RocketChat.RocketChat | Rocket.Chat | Rocket.Chat.exe
+vnc-viewer | RealVNC.VNCViewer | VNC Viewer | vncviewer.exe
+pgadmin4 | PostgreSQL.pgAdmin | pgAdmin 4 | pgAdmin4.exe
+wireguard | WireGuard.WireGuard | WireGuard | wireguard.exe
+totalcommander | Ghisler.TotalCommander | Total Commander | TOTALCMD64.EXE
+adwcleaner | Malwarebytes.AdwCleaner | AdwCleaner | adwcleaner.exe
+keepassxc | KeePassXCTeam.KeePassXC | KeePassXC | KeePassXC.exe
+innosetup | JRSoftware.InnoSetup | Inno Setup | Compil32.exe
+evernote | evernote.evernote | Evernote | Evernote.exe
+file-converter | AdrienAllard.FileConverter | File Converter | FileConverterSettings.exe
+nmap | Insecure.Nmap | Nmap | nmap.exe | --version
+cmder | cmderdev.cmder | Cmder | Cmder.exe
+github-desktop | GitHub.GitHubDesktop | GitHub Desktop | GitHubDesktop.exe
+rufus | Rufus.Rufus | Rufus | rufus.exe
+open-shell | Open-Shell.Open-Shell-Menu | Open-Shell | StartMenu.exe | -settings
+intellijidea-community | JetBrains.IntelliJIDEA.Community | IntelliJ IDEA | idea64.exe
+nsis | NSIS.NSIS | NSIS | makensis.exe | /VERSION
+exiftool | OliverBetz.ExifTool | ExifTool | exiftool.exe | -ver
+netbeans | Apache.NetBeans | NetBeans | netbeans64.exe
+oh-my-posh | JanDeDobbeleer.OhMyPosh | Oh My Posh | oh-my-posh.exe | version
+xnview | XnSoft.XnView.Classic | XnView | xnview.exe
+conemu | Maximus5.ConEmu | ConEmu | ConEmu64.exe
+tortoisesvn | TortoiseSVN.TortoiseSVN | TortoiseSVN | TortoiseProc.exe | /command:about
+cpu-z | CPUID.CPU-Z | CPU-Z | cpuz.exe
+doxygen.install | DimitriVanHeesch.Doxygen | Doxygen | doxygen.exe | --version
+steam | Valve.Steam | Steam | steam.exe
+nvm | CoreyButler.NVMforWindows | nvm | nvm.exe | version
+jackett | Jackett.Jackett | Jackett | JackettTray.exe
+winbox | Mikrotik.Winbox | WinBox | WinBox.exe
+dwgtrueview | Autodesk.DWGTrueView.2027 | DWG TrueView | dwgviewr.exe
+erlang | Erlang.ErlangOTP | Erlang | erl.exe | -noshell -eval 'io:format(~s,[integer_to_list(6*7)]),halt().'
+neovim | Neovim.Neovim | Neovim | nvim.exe | --version
+lockhunter | CrystalRich.LockHunter | LockHunter | LockHunter.exe
+sqlite | SQLite.SQLite | SQLite | sqlite3.exe | :memory: 'select sqlite_version(),6*7'
+mysql.workbench | Oracle.MySQLWorkbench | MySQL Workbench | MySQLWorkbench.exe
+asana | Asana.Asana | Asana | Asana.exe
+box-drive | Box.Box | Box Drive | Box.exe
+doublecmd | alexx2000.DoubleCommander | Double Commander | doublecmd.exe
+ngrok | Ngrok.Ngrok | ngrok | ngrok.exe | version
+r.studio | Posit.RStudio | RStudio | rstudio.exe
+naps2 | Cyanfish.NAPS2 | NAPS2 | NAPS2.exe
+revo-uninstaller | RevoUninstaller.RevoUninstaller | Revo Uninstaller | RevoUnin.exe
+agentransack | Mythicsoft.AgentRansack | Agent Ransack | AgentRansack.exe
+aimp | AIMP.AIMP | AIMP | AIMP.exe
+sublimetext3 | SublimeHQ.SublimeText.4 | Sublime Text | sublime_text.exe
+hwinfo.install | REALiX.HWiNFO | HWiNFO | HWiNFO64.exe
+r.project | RProject.R | R | Rscript.exe | -e '6*7'
+fiddler | Telerik.Fiddler.Classic | Fiddler | Fiddler.exe
+soapui | SmartBear.SoapUI | SoapUI | SoapUI-5.10.1.exe
+tailscale | Tailscale.Tailscale | Tailscale | tailscale.exe | version
+pycharm-community | JetBrains.PyCharm.Community | PyCharm | pycharm64.exe
+git-lfs | GitHub.GitLFS | Git LFS | git-lfs.exe | version
+- | Anthropic.Claude | Claude | Claude.exe
+- | EpicGames.EpicGamesLauncher | Epic Games Launcher | EpicGamesLauncher.exe
+- | Notion.Notion | Notion | Notion.exe
+- | Obsidian.Obsidian | Obsidian | Obsidian.exe
+- | Roblox.Roblox | Roblox | RobloxPlayerInstaller.exe
+- | Blizzard.BattleNet | Battle.net | Battle.net.exe
+- | Figma.Figma | Figma | Figma.exe
+- | ByteDance.CapCut | CapCut | CapCut.exe
