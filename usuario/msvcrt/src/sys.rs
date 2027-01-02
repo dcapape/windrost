@@ -78,6 +78,7 @@ pub struct ProcessInformation {
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
+    pub fn GetLogicalDrives() -> u32;
     pub fn CloseHandle(handle: u64) -> i32;
     pub fn CreateDirectoryW(path: *const u16, security: u64) -> i32;
     pub fn CreateFileW(

@@ -71,6 +71,7 @@ mod storage;
 mod stream;
 mod strings;
 mod system_images;
+mod taskbar;
 mod text;
 mod urlmon;
 mod urls;

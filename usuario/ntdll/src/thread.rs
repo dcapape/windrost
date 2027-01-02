@@ -7,9 +7,10 @@ use crate::{sync, teb};
 use alloc::vec::Vec;
 use comun::nt::{CURRENT_PROCESS, CURRENT_THREAD, Status, Teb};
 use core::ptr;
+use core::sync::atomic::{AtomicU64, Ordering::Release};
 
-/// Modules with TLS that fit in each thread's table.
-const MAX_MODULES: usize = 128;
+/// Modules with TLS that fit at first in each thread's table. With more, all the tables grow.
+const FIRST_MODULES: usize = 128;
 const TLS_SLOTS: usize = 64;
 const TLS_EXTRA: usize = 1024;
 const FLS_SLOTS: usize = 128;
@@ -29,6 +30,8 @@ struct State {
     /// Environment blocks of the live threads.
     threads: Vec<*mut Teb>,
     templates: Vec<Template>,
+    /// How many fit in the table of each thread.
+    room: usize,
     tls_used: [bool; TLS_SLOTS + TLS_EXTRA],
     fls: [Option<Option<FlsCallback>>; FLS_SLOTS],
     /// FLS tables that exist: those of the threads and those of the stopped fibers.
@@ -38,6 +41,7 @@ struct State {
 static STATE: Lock<State> = Lock::new(State {
     threads: Vec::new(),
     templates: Vec::new(),
+    room: FIRST_MODULES,
     tls_used: [false; TLS_SLOTS + TLS_EXTRA],
     fls: [None; FLS_SLOTS],
     fls_tables: Vec::new(),
@@ -60,6 +64,26 @@ unsafe fn new_block(template: &Template) -> *mut u8 {
     }
 }
 
+impl State {
+    /// Doubles the table of each thread. The old ones are not freed: a thread may have just read
+    /// where its own is, and be about to look in it. What they have does not change any more.
+    fn grow(&mut self) {
+        let old = self.room;
+        self.room *= 2;
+        for &thread in &self.threads {
+            let mut table: Vec<*mut u8> = alloc::vec![ptr::null_mut(); self.room];
+            // SAFETY: the thread is alive, its table has the previous room, and it reads the
+            // address of the table in a single step.
+            unsafe {
+                let place = &raw mut (*thread).tls_pointer;
+                let current = core::slice::from_raw_parts(*place as *const *mut u8, old);
+                table[..old].copy_from_slice(current);
+                AtomicU64::from_ptr(place).store(table.leak().as_mut_ptr() as u64, Release);
+            }
+        }
+    }
+}
+
 /// Gives an index to a module with TLS and prepares its block in all threads.
 pub unsafe fn add_template(
     start: *const u8,
@@ -69,7 +93,9 @@ pub unsafe fn add_template(
 ) -> u32 {
     let mut state = STATE.lock();
     let index = state.templates.len();
-    assert!(index < MAX_MODULES, "demasiados módulos con TLS");
+    if index == state.room {
+        state.grow();
+    }
     let template = Template {
         start,
         initialized,
@@ -86,7 +112,7 @@ pub unsafe fn add_template(
 /// Prepares the local storage of the current thread.
 pub fn attach() {
     let mut state = STATE.lock();
-    let mut table: Vec<*mut u8> = alloc::vec![ptr::null_mut(); MAX_MODULES];
+    let mut table: Vec<*mut u8> = alloc::vec![ptr::null_mut(); state.room];
     for (entry, template) in table.iter_mut().zip(&state.templates) {
         *entry = unsafe { new_block(template) };
     }
@@ -116,7 +142,7 @@ fn detach() {
             crate::heap::free(block.sub(8).cast::<*mut u8>().read_unaligned());
         }
         (*current).tls_pointer = 0;
-        drop(Vec::from_raw_parts(table, MAX_MODULES, MAX_MODULES));
+        drop(Vec::from_raw_parts(table, state.room, state.room));
         let table = field(current, Teb::TLS_EXPANSION).cast::<*mut u64>();
         if !(*table).is_null() {
             drop(Vec::from_raw_parts(*table, TLS_EXTRA, TLS_EXTRA));

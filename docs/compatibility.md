@@ -15,7 +15,7 @@ that feature would return, so that programs can continue without it.
 
 | Area | Libraries |
 |---|---|
-| System | `ntdll`, `kernel32`, `advapi32`, `rpcrt4`, `version`, `dbghelp`, `imagehlp`, `normaliz`, `authz`, `avrt`, `hid`, `winusb` |
+| System | `ntdll`, `kernel32`, `kernelbase`, `advapi32`, `msi`, `rpcrt4`, `version`, `dbghelp`, `imagehlp`, `normaliz`, `authz`, `avrt`, `hid`, `winusb` |
 | C and C++ runtime | `msvcrt`, `ucrtbase`, `VCRUNTIME140`, `VCRUNTIME140_1`, `MSVCP140`, `MSVCP140_1`, `MSVCP140_2`, `MSVCP140_ATOMIC_WAIT`, `MSVCP140_CODECVT_IDS` |
 | Windows and drawing | `user32`, `gdi32`, `gdiplus`, `msimg32`, `d2d1`, `d3dcompiler_47`, `dwrite`, `usp10`, `uxtheme`, `dwmapi`, `imm32`, `oleacc` |
 | Controls and dialogs | `comctl32`, `comdlg32`, `msftedit` |
@@ -32,9 +32,9 @@ behind them, and say so with the error that Windows gives in that case:
 
 - Devices: `hid`, `winusb`, `winscard` (smart cards), `winbio` (fingerprints), `tbs` (security chip)
   and `dinput8`.
-- Sound, video and graphics: `dcomp`, `dxva2`, `msacm32`, `msvfw32`, `avifil32` and `avicap32`
+- Sound, video and graphics: `windowscodecs`, `dcomp`, `dxva2`, `msacm32`, `msvfw32`, `avifil32` and `avicap32`
   (cameras).
-- Network: `wldap32`, `httpapi`, `fwpuclnt`, `ndfapi` and `nci`.
+- Network: `wldap32`, `httpapi`, `fwpuclnt`, `ndfapi`, `nci` and `traffic` (priority of some connections).
 - Services: `cldapi` (files in the cloud), `rstrtmgr`, `dbgeng` and `sas`.
 - Windows that windrost does not draw yet: `credui` (asking for a password), `cryptui` (certificates)
   and `oledlg` (inserting objects).
@@ -58,6 +58,14 @@ behind them, and say so with the error that Windows gives in that case:
   (`RegSaveKeyW`, `RegRestoreKeyW`, `RegLoadKeyW`). A file that Windows left half written, whose last
   changes are in its `.LOG1` and `.LOG2`, is rejected.
 - `InitiateShutdownW` fails with a missing-privilege error.
+
+**`kernelbase`**
+- Has `WaitOnAddress` and the functions that wake it, which on Windows are not in `kernel32`: some programs look for them
+  there to find out which Windows it is. Everything else that is asked of it is that of `kernel32`.
+
+**`msi`**
+- Says which products `msiexec` has installed, with their version and folder (`MsiGetProductInfo`,
+  `MsiQueryProductState`, `MsiEnumProducts`). Programs cannot install or open packages with it.
 - `CreateRestrictedToken` only accepts `LUA_TOKEN`, which gives a medium integrity token. It fails
   when asked to disable or restrict identifiers: windrost cannot enforce that, and claiming otherwise
   would be misleading.

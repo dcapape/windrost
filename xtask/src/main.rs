@@ -56,7 +56,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// The DLLs and the programs that only use them.
-const PACKAGES: [&str; 54] = [
+const PACKAGES: [&str; 56] = [
     "edu_driver",
     "message_driver",
     "kmdf",
@@ -69,9 +69,11 @@ const PACKAGES: [&str; 54] = [
     "test_driver",
     "ntdll",
     "kernel32",
+    "kernelbase",
     "msvcrt",
     "msvcp140",
     "gdi32",
+    "msi",
     "msimg32",
     "user32",
     "codepages",
@@ -188,10 +190,11 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 207] = [
+const PROGRAMS: [(&str, &str); 209] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
+    ("kernelbase.dll", SYSTEM),
     ("msvcrt.dll", SYSTEM),
     ("msvcp140.dll", SYSTEM),
     ("ws2_32.dll", SYSTEM),
@@ -269,6 +272,7 @@ const PROGRAMS: [(&str, &str); 207] = [
     ("windrost-update.exe", SYSTEM),
     ("explorer.exe", WINDOWS_FOLDER),
     ("player.exe", SYSTEM),
+    ("msi.dll", SYSTEM),
     ("msiexec.exe", SYSTEM),
     ("procesos.exe", TESTS),
     ("esfuerzo.exe", TESTS),
@@ -4117,7 +4121,7 @@ const SCENARIOS: [Scenario; 175] = [
     Scenario {
         name: DIRECT3D,
         firmware: Firmware::Bios,
-        command_line: r"run=C:\Pruebas\direct3d.exe compare <nul;C:\Pruebas\direct3d.exe compile <nul;C:\Pruebas\direct3d.exe surface;C:\Pruebas\direct3d.exe parts;C:\Pruebas\direct3d.exe",
+        command_line: r"run=C:\Pruebas\direct3d.exe compare <nul;C:\Pruebas\direct3d.exe compile <nul;C:\Pruebas\direct3d.exe surface;C:\Pruebas\direct3d.exe parts;C:\Pruebas\direct3d.exe store;C:\Pruebas\direct3d.exe",
         disk: true,
         network: false,
         keys: &[
@@ -4129,6 +4133,7 @@ const SCENARIOS: [Scenario; 175] = [
         ],
         expected: &[
             "triángulos dibujados",
+            "objetos de la tienda: todo bien",
             // Calculated by the card, with constants from a `tbuffer`.
             "17.13 50.10 4294967000 -3",
             // The ranges of the model 5.1, one of each kind.

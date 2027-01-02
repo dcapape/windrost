@@ -33,6 +33,11 @@ unsafe extern "system" {
     fn SetEvent(event: u64) -> i32;
     fn SetThreadPriority(thread: u64, priority: i32) -> i32;
     fn WaitForSingleObject(handle: u64, milliseconds: u32) -> u32;
+}
+
+// Windows does not have them in `kernel32.dll`.
+#[link(name = "api-ms-win-core-synch-l1-2-0", kind = "raw-dylib")]
+unsafe extern "system" {
     fn WaitOnAddress(address: *const AtomicU32, old: *const u32, size: usize, ms: u32) -> i32;
     fn WakeByAddressAll(address: *const AtomicU32);
 }
