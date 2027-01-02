@@ -38,8 +38,12 @@ impl Finger {
             2 => (last - x, last - y),
             _ => (y, last - x),
         };
-        let pixel =
-            |at: i32, size: i32| (i64::from(at) * i64::from(size) / i64::from(WHOLE)) as i32;
+        // To the nearest one: the screens that count in parts of their own, such as that of VirtualBox,
+        // have already rounded down, and doing it again would give the pixel before.
+        let pixel = |at: i32, size: i32| {
+            let (whole, size) = (i64::from(WHOLE), i64::from(size));
+            ((i64::from(at) * size + whole / 2) / whole).min((size - 1).max(0)) as i32
+        };
         Self {
             x: pixel(x, size.0),
             y: pixel(y, size.1),

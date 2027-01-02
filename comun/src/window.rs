@@ -494,6 +494,9 @@ pub mod message {
     pub const NC_MOUSE_FIRST: u32 = 0x00A0;
     pub const NC_MOUSE_LAST: u32 = 0x00AD;
     pub const POINTER_UPDATE: u32 = 0x0245;
+    /// What the thread of a window has done with the finger of `wparam`. The driver of the touch screens
+    /// asks it, and `user32` answers (`finger::Answer`). It is one of those of its `notice.rs`.
+    pub const ABOUT_FINGER: u32 = 0x0001_000E;
     pub const MOUSE_FIRST: u32 = 0x0200;
     pub const MOUSE_MOVE: u32 = 0x0200;
     pub const LEFT_DOWN: u32 = 0x0201;

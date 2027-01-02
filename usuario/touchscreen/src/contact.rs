@@ -1,6 +1,7 @@
 //! The fingers for the programs that want them as they are: the messages of `WM_POINTERDOWN` and the
 //! others. Those that do nothing with the first one get a mouse instead.
 
+use comun::window::message::ABOUT_FINGER;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -113,15 +114,14 @@ impl Contact {
 
     /// Whether the program has done something with it, which takes as long as it takes.
     fn is_wanted(&self) -> bool {
-        /// `notice::ABOUT_FINGER` in `user32`, and what it answers.
-        const QUESTION: u32 = 0x0001_000A;
+        /// What it answers: `finger::Answer` in `user32`.
         const USED: usize = 1;
         const NOT_WANTED: usize = 2;
         const LONGEST: Duration = Duration::from_millis(500);
         const PATIENCE: u32 = 50;
         let start = Instant::now();
         while start.elapsed() < LONGEST {
-            match ask(self.window, QUESTION, self.number as usize, 0, PATIENCE) {
+            match ask(self.window, ABOUT_FINGER, self.number as usize, 0, PATIENCE) {
                 Some(USED) => return true,
                 Some(NOT_WANTED) => return false,
                 _ => sleep(Duration::from_millis(2)),

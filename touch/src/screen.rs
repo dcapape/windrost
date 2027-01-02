@@ -51,9 +51,11 @@ impl Value {
     fn part(self, report: &[u8]) -> Option<i32> {
         let (least, most) = (i64::from(self.logical.0), i64::from(self.logical.1));
         let value = i64::from(self.read(report));
+        let range = most - least;
+        // To the nearest one, as in `Finger::on`.
         (least..=most)
             .contains(&value)
-            .then(|| ((value - least) * i64::from(WHOLE - 1) / (most - least)) as i32)
+            .then(|| (((value - least) * i64::from(WHOLE - 1) + range / 2) / range) as i32)
     }
 }
 
