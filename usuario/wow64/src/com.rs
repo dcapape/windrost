@@ -265,6 +265,12 @@ pub unsafe fn real(near: u32) -> u64 {
     unsafe { read::<Near>(near).real }
 }
 
+/// The same, if it is one of them.
+pub fn behind(near: u32) -> Option<u64> {
+    let objects = OBJECTS.lock();
+    objects.near.get(&near).map(|kept| kept.object.real)
+}
+
 /// The same with the one that 64-bit code calls.
 pub unsafe fn object(far: u64) -> u32 {
     unsafe { (*(far as *const Far)).object }

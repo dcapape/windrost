@@ -276,7 +276,9 @@ fn is_on_stack(at: u32) -> bool {
 
 /// Looks for someone to handle an exception. `true` if it has to continue with those registers.
 unsafe fn dispatch(record: &mut Record, registers: &mut Registers) -> bool {
-    if gateway::TRACED {
+    /// That of Delphi, which uses them for everything.
+    const DELPHI: u32 = 0x0EED_FADE;
+    if gateway::TRACED && record.code != DELPHI {
         unsafe { explain(record, registers) };
     }
     let pointers = [of(record), of(registers)];

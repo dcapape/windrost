@@ -1992,7 +1992,7 @@ F:DAD_DragEnterEx S i i w8
 F:DAD_DragEnterEx2 S i i w8 xIDataObject
 F:DAD_DragLeave S i
 F:DAD_DragMove S i w8
-F:DAD_SetDragImage S i i i
+F:DAD_SetDragImage S i t i
 F:DAD_ShowDragImage S i i
 F:DCompositionCreateDevice H i xIDXGIDevice i Y1
 F:DCompositionCreateDevice2 H i xIUnknown i Y1
@@ -2330,7 +2330,7 @@ F:DrawTextW S i i i i i u
 F:DrawThemeBackground H i i i i i i i
 F:DrawThemeBackgroundEx H i i i i i i i
 F:DrawThemeEdge H i i i i i i u u i
-F:DrawThemeIcon H i i i i i i i i
+F:DrawThemeIcon H i i i i i i t i
 F:DrawThemeParentBackground H i i i i
 F:DrawThemeParentBackgroundEx H i i i u i
 F:DrawThemeText H i i i i i i i u u i
@@ -4603,7 +4603,7 @@ F:GopherOpenFileW S i i i i u u
 F:GradientFill S i i i u i u u
 F:GrayStringA S i i i cGRAYSTRINGPROC i i i i i i
 F:GrayStringW S i i i cGRAYSTRINGPROC i i i i i i
-F:HIMAGELIST_QueryInterface H i i i Y1
+F:HIMAGELIST_QueryInterface H i t i Y1
 F:HSTRING_UserFree S - i yIUnknown
 F:HSTRING_UserFree64 S - i yIUnknown
 F:HSTRING_UserMarshal S i i i yIUnknown
@@ -4825,43 +4825,43 @@ F:ImageEnumerateCertificates S i i u i i u
 F:ImageGetCertificateData S i i u i i
 F:ImageGetCertificateHeader S i i u i
 F:ImageGetDigestStream S i i u cDIGEST_FUNCTION i
-F:ImageList_Add S i i i i
-F:ImageList_AddMasked S i i i u
-F:ImageList_BeginDrag S i i i i i
+F:ImageList_Add S i t i i
+F:ImageList_AddMasked S i t i u
+F:ImageList_BeginDrag S i t i i i
 F:ImageList_CoCreateInstance H i i xIUnknown i Y2
-F:ImageList_Copy S i i i i i u
+F:ImageList_Copy S i t i t i u
 F:ImageList_Create S i i i u i i
-F:ImageList_Destroy S i i
+F:ImageList_Destroy S i t
 F:ImageList_DragEnter S i i i i
 F:ImageList_DragLeave S i i
 F:ImageList_DragMove S i i i
 F:ImageList_DragShowNolock S i i
-F:ImageList_Draw S i i i i i i u
-F:ImageList_DrawEx S i i i i i i i i u u u
+F:ImageList_Draw S i t i i i i u
+F:ImageList_DrawEx S i t i i i i i i u u u
 F:ImageList_DrawIndirect S i kIMAGELISTDRAWPARAMS
-F:ImageList_Duplicate S i i
+F:ImageList_Duplicate S i t
 F:ImageList_EndDrag S -
-F:ImageList_GetBkColor S u i
+F:ImageList_GetBkColor S u t
 F:ImageList_GetDragImage S i i i
-F:ImageList_GetIcon S i i i u
-F:ImageList_GetIconSize S i i i i
-F:ImageList_GetImageCount S i i
-F:ImageList_GetImageInfo S i i i mIMAGEINFO
+F:ImageList_GetIcon S i t i u
+F:ImageList_GetIconSize S i t i i
+F:ImageList_GetImageCount S i t
+F:ImageList_GetImageInfo S i t i mIMAGEINFO
 F:ImageList_LoadImageA S i i i i i u u u
 F:ImageList_LoadImageW S i i i i i u u u
-F:ImageList_Merge S i i i i i i i
+F:ImageList_Merge S i t i t i i i
 F:ImageList_Read S i xIStream
 F:ImageList_ReadEx H i u xIStream i Y2
-F:ImageList_Remove S i i i
-F:ImageList_Replace S i i i i i
-F:ImageList_ReplaceIcon S i i i i
-F:ImageList_SetBkColor S u i u
-F:ImageList_SetDragCursorImage S i i i i i
-F:ImageList_SetIconSize S i i i i
-F:ImageList_SetImageCount S i i u
-F:ImageList_SetOverlayImage S i i i i
-F:ImageList_Write S i i xIStream
-F:ImageList_WriteEx H i i u xIStream
+F:ImageList_Remove S i t i
+F:ImageList_Replace S i t i i i
+F:ImageList_ReplaceIcon S i t i i
+F:ImageList_SetBkColor S u t u
+F:ImageList_SetDragCursorImage S i t i i i
+F:ImageList_SetIconSize S i t i i
+F:ImageList_SetImageCount S i t u
+F:ImageList_SetOverlayImage S i t i i
+F:ImageList_Write S i t xIStream
+F:ImageList_WriteEx H i t u xIStream
 F:ImageNtHeader S i i
 F:ImageRemoveCertificate S i i u
 F:ImageRvaToSection S i i i u
@@ -11255,7 +11255,7 @@ I:ITaskSettings 8fd4711d2d024c8c87e3eff699de127e IDispatch i i;i i;i Im;i i;i i;
 I:ITaskTrigger 148bd52ba2ab11ceb11f00aa00530503 IUnknown i i;i i;i Im
 I:ITaskbarList 56fdf342fd6d11d0958a006097c9a090 IUnknown i;i i;i i;i i;i i
 I:ITaskbarList2 602d4995b13a429ba66e1935e44f4317 ITaskbarList i i i
-I:ITaskbarList3 ea1afb919e284b8690e99e9f8a5eefaf ITaskbarList2 i i q q;i i i;i i i;i i;i i i;i i i u;i i u kTHUMBBUTTON;i i u kTHUMBBUTTON;i i i;i i i i;i i i;i i i
+I:ITaskbarList3 ea1afb919e284b8690e99e9f8a5eefaf ITaskbarList2 i i q q;i i i;i i i;i i;i i i;i i i u;i i u kTHUMBBUTTON;i i u kTHUMBBUTTON;i i t;i i i i;i i i;i i i
 I:ITaskbarList4 c43dc79895d14bea9030bb99e2983a1a ITaskbarList3 i i i
 I:ITextDisplays c241f5f2720611d8a2c700a0d1d6c6b3 IDispatch 
 I:ITextDocument 8cc497c0a1df11ce809800aa0047be5d IDispatch i Im;i yITextSelection;i i;i yITextStoryRanges;i i;i i;i i;i f;i;i kVARIANT i i;i kVARIANT i i;i i;i i;i;i;i i i;i i i;i i i yITextRange;i i i yITextRange

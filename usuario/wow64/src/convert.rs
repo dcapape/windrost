@@ -689,6 +689,7 @@ impl Arguments {
                     false => value as u64,
                 },
                 Code::Interfaces(..) => signed,
+                Code::Images => com::behind(value).unwrap_or(signed),
                 Code::This => com::real(value),
                 Code::Interface(name) => self.read.to_64(value, name),
                 Code::InterfaceOut(_)

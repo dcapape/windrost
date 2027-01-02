@@ -571,9 +571,7 @@ fn insert(window: u64, at: Option<i32>, lparam: u64) -> i32 {
         Some(at) => at,
         None => sorted_place(window, &item),
     };
-    if variable {
-        item.height = drawn(window).measure(at, item.data, width, height);
-    }
+    let data = item.data;
     with_list(window, |list| {
         let at = at.min(list.count());
         list.items.insert(at as usize, item);
@@ -581,6 +579,15 @@ fn insert(window: u64, at: Option<i32>, lparam: u64) -> i32 {
             list.chosen += 1;
         }
     });
+    if variable {
+        // Who measures it asks for its text: it has to be there already.
+        let height = drawn(window).measure(at, data, width, height);
+        with_list(window, |list| {
+            if let Some(item) = list.items.get_mut(at as usize) {
+                item.height = height;
+            }
+        });
+    }
     update(window);
     at
 }

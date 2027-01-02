@@ -276,6 +276,12 @@ unsafe fn with_64(
         if !is_address(lparam) {
             return run(first, signed);
         }
+        // `LVM_SETIMAGELIST` and those like it, with the object of a list.
+        if (0x400..0x2000).contains(&message)
+            && let Some(real) = com::behind(lparam)
+        {
+            return run(first, real);
+        }
         if message == SET_WORD_BREAK {
             return run(first, trampoline(lparam, "EDITWORDBREAKPROCW"));
         }

@@ -437,6 +437,8 @@ def callback(name):
 
 
 def code(kind, is_result=False):
+    if kind == "HIMAGELIST" and not is_result:
+        return "t"
     kind = resolve(kind)
     if kind in ("()", "!"):
         return "-"

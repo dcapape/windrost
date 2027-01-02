@@ -26,6 +26,8 @@ pub enum Code {
     Unsigned,
     /// A number with a sign, an address (there are none above 2 GB) or a handle.
     Signed,
+    /// A list of images, which is also an object: the one that `SHGetImageList` gives is used as both.
+    Images,
     /// It already had 64 bits: in 32-bit code it takes up two places.
     Long,
     Float,
@@ -181,6 +183,7 @@ fn code(text: &'static str) -> Option<Code> {
         ("-", _) => Code::Nothing,
         ("u", _) => Code::Unsigned,
         ("i", _) => Code::Signed,
+        ("t", _) => Code::Images,
         ("q", _) => Code::Long,
         ("f", _) => Code::Float,
         ("d", _) => Code::Double,

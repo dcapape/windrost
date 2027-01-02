@@ -383,7 +383,8 @@ fn trace(name: &str, from: u32, at: u32) {
     }
     calls.push_back(text);
     drop(calls);
-    if ENDS.contains(&name) {
+    let code = arguments[(name == "TerminateProcess") as usize];
+    if ENDS.contains(&name) && code != 0 {
         show_last(&returns_in(at - 4));
     }
 }
