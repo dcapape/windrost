@@ -109,7 +109,7 @@ class Machine:
         variables = folder / "variables.fd"
         fast = pathlib.Path("/dev/kvm").exists()
         command = [
-            options.qemu, "-M", "q35", "-smp", "2", "-m", "4096",
+            options.qemu, "-M", options.machine, "-device", "ahci,id=sata", "-smp", "2", "-m", "4096",
             "-accel", "kvm" if fast else "tcg", "-cpu", ("host" if fast else "max") + (",-hypervisor" if is_real else ""),
             "-display", "none", "-vga", "std", "-nic", "none", "-serial", f"file:{self.log}",
             "-monitor", f"tcp:127.0.0.1:{self.port},server,nowait",
@@ -125,12 +125,12 @@ class Machine:
             path = folder / f"{serial}.img"
             command += ["-drive", f"file={path},format=raw,if=none,id={serial},cache=unsafe"]
             command += ["-device", {
-                "sata": f"ide-hd,bus=ide.{number},drive={serial},serial={serial}",
+                "sata": f"ide-hd,bus=sata.{number},drive={serial},serial={serial}",
                 "nvme": f"nvme,drive={serial},serial={serial}",
                 "virtio": f"scsi-hd,bus=scsi.0,scsi-id={number},drive={serial},product={serial}",
             }[options.bus]]
         if iso:
-            command += ["-device", "ide-cd,bus=ide.2,drive=dvd,bootindex=0", "-no-reboot",
+            command += ["-device", "ide-cd,bus=sata.2,drive=dvd,bootindex=0", "-no-reboot",
                         "-drive", f"file={iso},format=raw,media=cdrom,readonly=on,if=none,id=dvd"]
             read_whole(iso)
         self.qemu = subprocess.Popen(command)
@@ -161,7 +161,7 @@ class Machine:
                 self.read_from = found.end()
                 return found
             if self.qemu.poll() is not None:
-                raise Failed("the machine has turned itself off")
+                raise Failed(f"the machine has turned itself off: {self.qemu.returncode}")
             time.sleep(0.05)
         raise Failed(f"«{pattern}» has not come out in {seconds} s")
 
@@ -314,6 +314,7 @@ def main():
     parser.add_argument("--bus", choices=("sata", "nvme", "virtio"), default="sata")
     parser.add_argument("--size", type=int, default=8, metavar="GB")
     parser.add_argument("--timeout", type=int, default=600, metavar="SECONDS")
+    parser.add_argument("--machine", default="pc")
     parser.add_argument("--keep", action="store_true", help="leave the disks there")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--firmware", type=pathlib.Path, default=FIRMWARE)

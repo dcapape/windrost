@@ -7,14 +7,15 @@ permissions:
   actions: read
 jobs:
   install:
-    name: "${{ matrix.bus }} ${{ matrix.turn }}"
+    name: "${{ matrix.machine }} ${{ matrix.bus }} ${{ matrix.turn }}"
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
+        machine: [pc, q35]
         bus: [sata, nvme, virtio]
-        turn: [1, 2, 3]
+        turn: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -26,13 +27,21 @@ jobs:
           github-token: ${{ github.token }}
       - run: |
           sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends qemu-system-x86 ovmf gdisk dosfstools ntfs-3g > /dev/null
+          sudo apt-get install -yq --no-install-recommends qemu-system-x86 ovmf gdisk dosfstools ntfs-3g gdb > /dev/null
+          sudo sysctl kernel.core_pattern=/tmp/core kernel.core_uses_pid=0
           if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
           grep -m1 "model name" /proc/cpuinfo; free -m; df -h .
-      - run: python3 .github/install.py windrost-livecd.iso output --bus ${{ matrix.bus }} --timeout 300
+      - run: |
+          ulimit -c unlimited
+          python3 .github/install.py windrost-livecd.iso output --bus ${{ matrix.bus }} --machine ${{ matrix.machine }} --timeout 300
+      - if: failure()
+        run: |
+          ls -la /tmp/core*
+          export DEBUGINFOD_URLS=https://debuginfod.ubuntu.com
+          gdb -batch -ex "set debuginfod enabled on" -ex bt -ex "info registers rip rsp" -ex "thread apply all bt 25" /usr/bin/qemu-system-x86_64 /tmp/core* 2>&1 | grep -v "^Download" | head -150
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: ${{ matrix.bus }}-${{ matrix.turn }}
+          name: ${{ matrix.machine }}-${{ matrix.bus }}-${{ matrix.turn }}
           path: output
           retention-days: 1
