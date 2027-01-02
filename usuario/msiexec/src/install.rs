@@ -936,6 +936,7 @@ impl Install<'_> {
             ("InstallDate", format!("{year}{month:02}{day:02}")),
             ("InstallLocation", get("ARPINSTALLLOCATION")),
             ("InstallSource", get("SourceDir")),
+            ("UpgradeCode", self.journal.family.clone()),
             ("UninstallString", remove.clone()),
             ("ModifyPath", remove),
             ("DisplayIcon", icon.unwrap_or_default()),

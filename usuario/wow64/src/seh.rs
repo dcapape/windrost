@@ -1,7 +1,7 @@
 //! Exceptions in 32-bit code. There, each function that wants them puts itself on a list that starts at
 //! `fs:[0]`, and not in a table of the image.
 
-use crate::gateway::{Call, Frame, call_32, call_piece, frame_at, place, resume};
+use crate::gateway::{self, Call, Frame, call_32, call_piece, frame_at, place, resume};
 use crate::thread::{NOBODY, teb, teb_32, teb_64};
 use crate::{NtContinue, NtRaiseException, low, read, write};
 use alloc::vec::Vec;
@@ -276,6 +276,9 @@ fn is_on_stack(at: u32) -> bool {
 
 /// Looks for someone to handle an exception. `true` if it has to continue with those registers.
 unsafe fn dispatch(record: &mut Record, registers: &mut Registers) -> bool {
+    if gateway::TRACED {
+        unsafe { explain(record, registers) };
+    }
     let pointers = [of(record), of(registers)];
     let asked = |list: &Lock<Vec<u32>>| {
         let all = list.lock().clone();
@@ -653,4 +656,33 @@ pub unsafe fn longjmp(call: &mut Call) -> u64 {
         };
         value as u64
     }
+}
+
+/// What has happened, for `WOW64_TRACE`.
+unsafe fn explain(record: &Record, registers: &Registers) {
+    const CPP: u32 = 0xE06D_7363;
+    let mut kind = alloc::string::String::new();
+    if record.code == CPP && record.count >= 3 && record.parameters[2] != 0 {
+        unsafe {
+            let kinds: u32 = read(record.parameters[2] + 12);
+            let first: u32 = read(kinds + 4);
+            let name = crate::bytes(read::<u32>(first + 4) + 8);
+            kind = alloc::string::String::from_utf8_lossy(name).into_owned();
+        }
+    }
+    let count = (record.count as usize).min(record.parameters.len());
+    gateway::show_last(&alloc::format!(
+        "excepción {:x} {kind} {:x?} de {} en {:x}, eax {:x} ecx {:x} edx {:x} ebx {:x} esi {:x} edi {:x}, {}",
+        record.code,
+        &record.parameters[..count],
+        gateway::place_name(record.address),
+        registers.eip,
+        registers.eax,
+        registers.ecx,
+        registers.edx,
+        registers.ebx,
+        registers.esi,
+        registers.edi,
+        gateway::returns_in(registers.esp)
+    ));
 }

@@ -35,6 +35,7 @@ C:DRAWSTATEPROC i i i i i i
 C:DRIVERMSGPROC u u u u u u
 C:DTT_CALLBACK_PROC i i i i i u i
 C:EDITSTREAMCALLBACK u u i i i
+C:EDITWORDBREAKPROCW i i i i i
 C:EFFECTIVE_POWER_MODE_CALLBACK - i i
 C:ENHMFENUMPROC i i kHANDLETABLE i i i
 C:ENUMRESLANGPROCA i i i i u i
@@ -70,6 +71,11 @@ C:LPCALL_BACK_USER_INTERRUPT_ROUTINE u
 C:LPCCHOOKPROC u i u i i
 C:LPCFHOOKPROC u i u i i
 C:LPCONDITIONPROC i mWSABUF mWSABUF mQOS mQOS mWSABUF mWSABUF i u
+C:LPDDENUMMODESCALLBACK i mDDSURFACEDESC i
+C:LPDDENUMSURFACESCALLBACK 
+C:LPDDENUMSURFACESCALLBACK7 
+C:LPDSENUMCALLBACKA i i i i i
+C:LPDSENUMCALLBACKW i i i i i
 C:LPEXCEPFINO_DEFERRED_FILLIN i mEXCEPINFO
 C:LPFIBER_START_ROUTINE - i
 C:LPFNDFMCALLBACK i i i i u i i
@@ -106,6 +112,7 @@ C:LPTIMECALLBACK - u u u u u
 C:LPTOP_LEVEL_EXCEPTION_FILTER i kEXCEPTION_POINTERS
 C:LPWSAOVERLAPPED_COMPLETION_ROUTINE - u u o u
 C:MFENUMPROC i i kHANDLETABLE i i i
+C:MFPERIODICCALLBACK 
 C:MIDL_ES_ALLOC - i Im i
 C:MIDL_ES_READ - i Im i
 C:MIDL_ES_WRITE - i i u
@@ -163,6 +170,7 @@ C:PFNDACOMPARE i i i i
 C:PFNDAENUMCALLBACK i i i
 C:PFNDPAMERGE i u i i i
 C:PFNDPASTREAM i kDPASTREAMINFO i i
+C:PFNLVCOMPARE i i i i
 C:PFNPROPSHEETCALLBACK i i u i
 C:PFNTVCOMPARE i i i i
 C:PFN_AUTHENTICATION_CALLBACK i i i
@@ -1233,6 +1241,7 @@ F:CoCreateGuid H i i
 F:CoCreateInstance H i i xIUnknown u i Y3
 F:CoCreateInstanceEx H i i xIUnknown u kCOSERVERINFO u mMULTI_QI
 F:CoCreateInstanceFromApp H i i xIUnknown u i u mMULTI_QI
+F:CoDecodeProxy H i u q i
 F:CoDecrementMTAUsage H i i
 F:CoDisableCallCancellation H i i
 F:CoDisconnectContext H i u
@@ -1257,6 +1266,8 @@ F:CoGetCurrentProcess S u
 F:CoGetDefaultContext H i i i Y1
 F:CoGetInstanceFromFile H i kCOSERVERINFO i xIUnknown u u i u mMULTI_QI
 F:CoGetInstanceFromIStorage H i kCOSERVERINFO i xIUnknown u xIStorage u mMULTI_QI
+F:CoGetInterceptor H i i xIUnknown i Y2
+F:CoGetInterceptorFromTypeInfo H i i xIUnknown xITypeInfo i Y3
 F:CoGetInterfaceAndReleaseStream H i xIStream i Y1
 F:CoGetMalloc H i u yIMalloc
 F:CoGetMarshalSizeMax H i i i xIUnknown u i u
@@ -1436,6 +1447,8 @@ F:CreateAnycastIpAddressEntry S u i
 F:CreateAppContainerProfile H i i i i kSID_AND_ATTRIBUTES u Im
 F:CreateAsyncBindCtx H i u xIBindStatusCallback xIEnumFORMATETC yIBindCtx
 F:CreateAsyncBindCtxEx H i xIBindCtx u xIBindStatusCallback xIEnumFORMATETC yIBindCtx u
+F:CreateAudioReverb H i yIUnknown
+F:CreateAudioVolumeMeter H i yIUnknown
 F:CreateBindCtx H i u yIBindCtx
 F:CreateBitmap S i i i u u i
 F:CreateBitmapIndirect S i kBITMAP
@@ -1456,6 +1469,9 @@ F:CreateDIBPatternBrush S i i u
 F:CreateDIBPatternBrushPt S i i u
 F:CreateDIBSection S i i i u Im i u
 F:CreateDIBitmap S i i i u i i u
+F:CreateDXGIFactory H i i Y0
+F:CreateDXGIFactory1 H i i Y0
+F:CreateDXGIFactory2 H i u i Y1
 F:CreateDataAdviseHolder H i yIDataAdviseHolder
 F:CreateDataCache H i xIUnknown i i Y2
 F:CreateDesktopA S i i i i u u kSECURITY_ATTRIBUTES
@@ -1466,6 +1482,8 @@ F:CreateDialogIndirectParamA S i i i i cDLGPROC i
 F:CreateDialogIndirectParamW S i i i i cDLGPROC i
 F:CreateDialogParamA S i i i i cDLGPROC i
 F:CreateDialogParamW S i i i i cDLGPROC i
+F:CreateDirect3D11DeviceFromDXGIDevice H i xIDXGIDevice yIUnknown
+F:CreateDirect3D11SurfaceFromDXGISurface H i xIDXGISurface yIUnknown
 F:CreateDirectoryA S i i kSECURITY_ATTRIBUTES
 F:CreateDirectoryExA S i i i kSECURITY_ATTRIBUTES
 F:CreateDirectoryExW S i i i kSECURITY_ATTRIBUTES
@@ -1486,6 +1504,7 @@ F:CreateEventA S i kSECURITY_ATTRIBUTES i i i
 F:CreateEventExA S i kSECURITY_ATTRIBUTES i u u
 F:CreateEventExW S i kSECURITY_ATTRIBUTES i u u
 F:CreateEventW S i kSECURITY_ATTRIBUTES i i i
+F:CreateFX C i i yIUnknown i u
 F:CreateFiber S i u cLPFIBER_START_ROUTINE i
 F:CreateFiberEx S i u u u cLPFIBER_START_ROUTINE i
 F:CreateFile2 S i i u u u kCREATEFILE2_EXTENDED_PARAMETERS
@@ -1578,6 +1597,8 @@ F:CreatePropertySheetPageA S i mPROPSHEETPAGEA
 F:CreatePropertySheetPageW S i mPROPSHEETPAGEW
 F:CreateProxyArpEntry S u u u u
 F:CreatePseudoConsole H i w4 i i u Im
+F:CreateRandomAccessStreamOnFile H i i u i Y2
+F:CreateRandomAccessStreamOverStream H i xIStream i i Y2
 F:CreateRectRgn S i i i i i
 F:CreateRectRgnIndirect S i i
 F:CreateRemoteThread S i i kSECURITY_ATTRIBUTES u cLPTHREAD_START_ROUTINE i u i
@@ -1587,6 +1608,7 @@ F:CreateRestrictedToken S i i u u kSID_AND_ATTRIBUTES u i u kSID_AND_ATTRIBUTES 
 F:CreateRoundRectRgn S i i i i i i i
 F:CreateScalableFontResourceA S i u i i i
 F:CreateScalableFontResourceW S i u i i i
+F:CreateSecurityPage S i xISecurityInformation
 F:CreateSemaphoreA S i kSECURITY_ATTRIBUTES i i i
 F:CreateSemaphoreExA S i kSECURITY_ATTRIBUTES i i i u u
 F:CreateSemaphoreExW S i kSECURITY_ATTRIBUTES i i i u u
@@ -1603,6 +1625,7 @@ F:CreateStdAccessibleProxyW H i i i i i Y3
 F:CreateStdDispatch H i xIUnknown i xITypeInfo yIUnknown
 F:CreateStdProgressIndicator H i i i xIBindStatusCallback yIBindStatusCallback
 F:CreateStreamOnHGlobal H i i i yIStream
+F:CreateStreamOverRandomAccessStream H i xIUnknown i Y1
 F:CreateSymbolicLinkA S u i i u
 F:CreateSymbolicLinkTransactedA S u i i u i
 F:CreateSymbolicLinkTransactedW S u i i u i
@@ -1890,6 +1913,42 @@ F:CryptVerifySignatureA S i u i u u i u
 F:CryptVerifySignatureW S i u i u u i u
 F:CryptVerifyTimeStampSignature S i i u i u i Im SCERT_CONTEXT Im
 F:CveEventWrite S i i i
+F:D2D1ComputeMaximumScaleFactor S f i
+F:D2D1CreateDevice H i xIDXGIDevice i yID2D1Device
+F:D2D1CreateDeviceContext H i xIDXGISurface i yID2D1DeviceContext
+F:D2D1CreateFactory H i i i i Y1
+F:D2D1GetGradientMeshInteriorPointsFromCoonsPatch S - i i i i i i i i i i i i i i i i
+F:D2D1InvertMatrix S i i
+F:D2D1IsMatrixInvertible S i i
+F:D2D1SinCos S - f i i
+F:D2D1Tan S f f
+F:D2D1Vec3Length S f f f f
+F:D3D12CreateDevice H i xIUnknown i i Y2
+F:D3D12CreateRootSignatureDeserializer H i i u i Y2
+F:D3D12CreateVersionedRootSignatureDeserializer H i i u i Y2
+F:D3D12EnableExperimentalFeatures H i u i i i
+F:D3D12GetDebugInterface H i i Y0
+F:D3D12GetInterface H i i i Y1
+F:D3D12SerializeRootSignature H i kD3D12_ROOT_SIGNATURE_DESC i yID3DBlob yID3DBlob
+F:D3D12SerializeVersionedRootSignature H i kD3D12_VERSIONED_ROOT_SIGNATURE_DESC yID3DBlob yID3DBlob
+F:D3DCompile H i i u i kD3D_SHADER_MACRO xIUnknown i i u u yID3DBlob yID3DBlob
+F:D3DCompile2 H i i u i kD3D_SHADER_MACRO xIUnknown i i u u u i u yID3DBlob yID3DBlob
+F:D3DCompileFromFile H i i kD3D_SHADER_MACRO xIUnknown i i u u yID3DBlob yID3DBlob
+F:D3DCompressShaders H i u kD3D_SHADER_DATA u yID3DBlob
+F:D3DCreateBlob H i u yID3DBlob
+F:D3DCreateFunctionLinkingGraph H i u yID3D11FunctionLinkingGraph
+F:D3DCreateLinker H i yID3D11Linker
+F:D3DDecompressShaders H i i u u u i u yID3DBlob i
+F:D3DDisassemble H i i u u i yID3DBlob
+F:D3DDisassemble10Effect H i xID3D10Effect u yID3DBlob
+F:D3DDisassemble11Trace H i i u xID3D11ShaderTrace u u u yID3DBlob
+F:D3DDisassembleRegion H i i u u i u u Zm yID3DBlob
+F:D3DGetBlobPart H i i u i u yID3DBlob
+F:D3DGetDebugInfo H i i u yID3DBlob
+F:D3DGetInputAndOutputSignatureBlob H i i u yID3DBlob
+F:D3DGetInputSignatureBlob H i i u yID3DBlob
+F:D3DGetOutputSignatureBlob H i i u yID3DBlob
+F:D3DGetTraceInstructionOffsets H i i u u u u Zm Zm
 F:D3DKMTCheckOcclusion S i kD3DKMT_CHECKOCCLUSION
 F:D3DKMTCloseAdapter S i i
 F:D3DKMTCreateDCFromMemory S i mD3DKMT_CREATEDCFROMMEMORY
@@ -1920,6 +1979,14 @@ F:D3DKMTQueryStatistics S i kD3DKMT_QUERYSTATISTICS
 F:D3DKMTShareObjects S i u i kOBJECT_ATTRIBUTES u Im
 F:D3DKMTWaitForVerticalBlankEvent S i i
 F:D3DKMTWaitForVerticalBlankEvent2 S i kD3DKMT_WAITFORVERTICALBLANKEVENT2
+F:D3DLoadModule H i i u yID3D11Module
+F:D3DPreprocess H i i u i kD3D_SHADER_MACRO xIUnknown yID3DBlob yID3DBlob
+F:D3DReadFileToBlob H i i yID3DBlob
+F:D3DReflect H i i u i Y2
+F:D3DReflectLibrary H i i u i Y2
+F:D3DSetBlobPart H i i u i u i u yID3DBlob
+F:D3DStripShader H i i u u yID3DBlob
+F:D3DWriteBlobToFile H i xID3DBlob i i
 F:DAD_AutoScroll S i i i i
 F:DAD_DragEnterEx S i i w8
 F:DAD_DragEnterEx2 S i i w8 xIDataObject
@@ -1927,6 +1994,10 @@ F:DAD_DragLeave S i
 F:DAD_DragMove S i w8
 F:DAD_SetDragImage S i i i
 F:DAD_ShowDragImage S i i
+F:DCompositionCreateDevice H i xIDXGIDevice i Y1
+F:DCompositionCreateDevice2 H i xIUnknown i Y1
+F:DCompositionCreateDevice3 H i xIUnknown i Y1
+F:DCompositionCreateSurfaceHandle H i u kSECURITY_ATTRIBUTES Im
 F:DPA_Clone S i i i
 F:DPA_Create S i i
 F:DPA_CreateEx S i i i
@@ -1960,6 +2031,12 @@ F:DSA_GetSize S q i
 F:DSA_InsertItem S i i i i
 F:DSA_SetItem S i i i i
 F:DSA_Sort S i i cPFNDACOMPARE i
+F:DWriteCreateFactory H i i i Y1
+F:DXGIDeclareAdapterRemovalSupport H i
+F:DXGIDisableVBlankVirtualization H i
+F:DXGIGetDebugInterface1 H i u i Y1
+F:DXVA2CreateDirect3DDeviceManager9 H i i yIDirect3DDeviceManager9
+F:DXVA2CreateVideoService H i xIDirect3DDevice9 i Y1
 F:DavAddConnection S u Im i i i i u
 F:DavDeleteConnection S u i
 F:DavFlushFile S u i
@@ -2165,6 +2242,15 @@ F:DialogBoxIndirectParamW S i i i i cDLGPROC i
 F:DialogBoxParamA S i i i i cDLGPROC i
 F:DialogBoxParamW S i i i i cDLGPROC i
 F:DirectInput8Create H i i u i Y2 xIUnknown
+F:DirectSoundCaptureCreate H i i yIDirectSoundCapture xIUnknown
+F:DirectSoundCaptureCreate8 H i i yIDirectSoundCapture xIUnknown
+F:DirectSoundCaptureEnumerateA H i cLPDSENUMCALLBACKA i
+F:DirectSoundCaptureEnumerateW H i cLPDSENUMCALLBACKW i
+F:DirectSoundCreate H i i yIDirectSound xIUnknown
+F:DirectSoundCreate8 H i i yIDirectSound8 xIUnknown
+F:DirectSoundEnumerateA H i cLPDSENUMCALLBACKA i
+F:DirectSoundEnumerateW H i cLPDSENUMCALLBACKW i
+F:DirectSoundFullDuplexCreate H i i i kDSCBUFFERDESC kDSBUFFERDESC i u yIDirectSoundFullDuplex yIDirectSoundCaptureBuffer8 yIDirectSoundBuffer8 xIUnknown
 F:DisableMediaSense S u Im o
 F:DisableProcessWindowsGhosting S -
 F:DisableThreadLibraryCalls S i i
@@ -2314,6 +2400,8 @@ F:DwmTetherContact H i u i w8
 F:DwmTransitionOwnedWindow H i i i
 F:DwmUnregisterThumbnail H i i
 F:DwmUpdateThumbnailProperties H i i i
+F:EditSecurity S i i xISecurityInformation
+F:EditSecurityAdvanced H i i xISecurityInformation i
 F:Ellipse S i i i i i i
 F:EmptyClipboard S i
 F:EmptyWorkingSet S i i
@@ -2918,6 +3006,7 @@ F:GdipConvertToEmfPlus S i i i i i i Im
 F:GdipConvertToEmfPlusToFile S i i i i i i i Im
 F:GdipConvertToEmfPlusToStream S i i i i xIStream i i Im
 F:GdipCreateAdjustableArrowCap S i f f i Im
+F:GdipCreateBitmapFromDirectDrawSurface S i xIDirectDrawSurface7 Im
 F:GdipCreateBitmapFromFile S i i Im
 F:GdipCreateBitmapFromFileICM S i i Im
 F:GdipCreateBitmapFromGdiDib S i i i Im
@@ -4032,6 +4121,7 @@ F:GetNumberOfConsoleMouseButtons S i i
 F:GetNumberOfEventLogRecords S i i i
 F:GetNumberOfInterfaces S u i
 F:GetNumberOfPhysicalMonitorsFromHMONITOR S i i i
+F:GetNumberOfPhysicalMonitorsFromIDirect3DDevice9 H i xIDirect3DDevice9 i
 F:GetOEMCP S u
 F:GetObjectA S i i i i
 F:GetObjectType S u i
@@ -4070,6 +4160,7 @@ F:GetPerTcpConnectionEStats S u i i i u u i u u i u u
 F:GetPerformanceInfo S i mPERFORMANCE_INFORMATION lPERFORMANCE_INFORMATION
 F:GetPhysicalCursorPos S i i
 F:GetPhysicalMonitorsFromHMONITOR S i i u mPHYSICAL_MONITOR
+F:GetPhysicalMonitorsFromIDirect3DDevice9 H i xIDirect3DDevice9 u mPHYSICAL_MONITOR
 F:GetPhysicallyInstalledSystemMemory S i i
 F:GetPixel S u i i i
 F:GetPixelFormat S i i
@@ -4185,6 +4276,7 @@ F:GetRecordInfoFromGuids H i i u u u i yIRecordInfo
 F:GetRecordInfoFromTypeInfo H i xITypeInfo yIRecordInfo
 F:GetRegionData S u i u i
 F:GetRegisteredRawInputDevices S u mRAWINPUTDEVICE i u
+F:GetRestrictedErrorInfo H i yIRestrictedErrorInfo
 F:GetRgnBox S i i i
 F:GetRoleTextA S u u i u
 F:GetRoleTextW S u u i u
@@ -4512,6 +4604,14 @@ F:GradientFill S i i i u i u u
 F:GrayStringA S i i i cGRAYSTRINGPROC i i i i i i
 F:GrayStringW S i i i cGRAYSTRINGPROC i i i i i i
 F:HIMAGELIST_QueryInterface H i i i Y1
+F:HSTRING_UserFree S - i yIUnknown
+F:HSTRING_UserFree64 S - i yIUnknown
+F:HSTRING_UserMarshal S i i i yIUnknown
+F:HSTRING_UserMarshal64 S i i i yIUnknown
+F:HSTRING_UserSize S u i u yIUnknown
+F:HSTRING_UserSize64 S u i u yIUnknown
+F:HSTRING_UserUnmarshal S i i i yIUnknown
+F:HSTRING_UserUnmarshal64 S i i i yIUnknown
 F:HT_Get8BPPFormatPalette S i i u u u
 F:HT_Get8BPPMaskPalette S i i i u u u u
 F:HWND_UserFree S - i Ik
@@ -5103,6 +5203,7 @@ F:IsDlgButtonChecked S u i i
 F:IsDomainLegalCookieDomainA S i i i
 F:IsDomainLegalCookieDomainW S i i i
 F:IsEnclaveTypeSupported S i u
+F:IsErrorPropagationEnabled S i
 F:IsGUIThread S i i
 F:IsHostInProxyBypassList S i i i u
 F:IsHungAppWindow S i i
@@ -5356,6 +5457,133 @@ F:LsaSetTrustedDomainInfoByName S i i kLSA_UNICODE_STRING i i
 F:LsaSetTrustedDomainInformation S i i i i i
 F:LsaStorePrivateData S i i kLSA_UNICODE_STRING kLSA_UNICODE_STRING
 F:LsaUnregisterPolicyChangeNotification S i i i
+F:MFAllocateSerialWorkQueue H i u i
+F:MFAllocateWorkQueue H i i
+F:MFAllocateWorkQueueEx H i i i
+F:MFAverageTimePerFrameToFrameRate H i q i i
+F:MFCalculateImageSize H i i u u i
+F:MFCancelWorkItem H i q
+F:MFCompareFullToPartialMediaType S i xIMFMediaType xIMFMediaType
+F:MFCopyImage H i i i i i u u
+F:MFCreate2DMediaBuffer H i u u u i yIMFMediaBuffer
+F:MFCreate3GPMediaSink H i xIMFByteStream xIMFMediaType xIMFMediaType yIMFMediaSink
+F:MFCreateADTSMediaSink H i xIMFByteStream xIMFMediaType yIMFMediaSink
+F:MFCreateAMMediaTypeFromMFMediaType H i xIMFMediaType w16 Im
+F:MFCreateASFMediaSink H i xIMFByteStream yIMFMediaSink
+F:MFCreateAggregateSource H i xIMFCollection yIMFMediaSource
+F:MFCreateAlignedMemoryBuffer H i u u yIMFMediaBuffer
+F:MFCreateAsyncResult H i xIUnknown xIMFAsyncCallback xIUnknown yIMFAsyncResult
+F:MFCreateAttributes H i yIMFAttributes u
+F:MFCreateAudioMediaType H i i yIMFAudioMediaType
+F:MFCreateAudioRenderer H i xIMFAttributes yIMFMediaSink
+F:MFCreateAudioRendererActivate H i yIMFActivate
+F:MFCreateCollection H i yIMFCollection
+F:MFCreateDXGIDeviceManager H i i yIMFDXGIDeviceManager
+F:MFCreateDXGISurfaceBuffer H i i xIUnknown u i yIMFMediaBuffer
+F:MFCreateDeviceSource H i xIMFAttributes yIMFMediaSource
+F:MFCreateDeviceSourceActivate H i xIMFAttributes yIMFActivate
+F:MFCreateEventQueue H i yIMFMediaEventQueue
+F:MFCreateFMPEG4MediaSink H i xIMFByteStream xIMFMediaType xIMFMediaType yIMFMediaSink
+F:MFCreateFile H i i i i i yIMFByteStream
+F:MFCreateLegacyMediaBufferOnMFMediaBuffer H i xIMFSample xIMFMediaBuffer u yIMediaBuffer
+F:MFCreateMFByteStreamOnStream H i xIStream yIMFByteStream
+F:MFCreateMFByteStreamOnStreamEx H i xIUnknown yIMFByteStream
+F:MFCreateMFVideoFormatFromMFMediaType H i xIMFMediaType Im i
+F:MFCreateMP3MediaSink H i xIMFByteStream yIMFMediaSink
+F:MFCreateMPEG4MediaSink H i xIMFByteStream xIMFMediaType xIMFMediaType yIMFMediaSink
+F:MFCreateMediaBufferFromMediaType H i xIMFMediaType q u u yIMFMediaBuffer
+F:MFCreateMediaBufferWrapper H i xIMFMediaBuffer u u yIMFMediaBuffer
+F:MFCreateMediaEvent H i u i i kPROPVARIANT yIMFMediaEvent
+F:MFCreateMediaSession H i xIMFAttributes yIMFMediaSession
+F:MFCreateMediaType H i yIMFMediaType
+F:MFCreateMemoryBuffer H i u yIMFMediaBuffer
+F:MFCreatePMPMediaSession H i u xIMFAttributes yIMFMediaSession yIMFActivate
+F:MFCreatePresentationClock H i yIMFPresentationClock
+F:MFCreatePresentationDescriptor H i u yIMFStreamDescriptor yIMFPresentationDescriptor
+F:MFCreateSample H i yIMFSample
+F:MFCreateSampleGrabberSinkActivate H i xIMFMediaType xIMFSampleGrabberSinkCallback yIMFActivate
+F:MFCreateSequencerSource H i xIUnknown yIMFSequencerSource
+F:MFCreateSimpleTypeHandler H i yIMFMediaTypeHandler
+F:MFCreateSinkWriterFromMediaSink H i xIMFMediaSink xIMFAttributes yIMFSinkWriter
+F:MFCreateSinkWriterFromURL H i i xIMFByteStream xIMFAttributes yIMFSinkWriter
+F:MFCreateSourceReaderFromByteStream H i xIMFByteStream xIMFAttributes yIMFSourceReader
+F:MFCreateSourceReaderFromMediaSource H i xIMFMediaSource xIMFAttributes yIMFSourceReader
+F:MFCreateSourceReaderFromURL H i i xIMFAttributes yIMFSourceReader
+F:MFCreateSourceResolver H i yIMFSourceResolver
+F:MFCreateStandardQualityManager H i yIMFQualityManager
+F:MFCreateStreamDescriptor H i u u yIMFMediaType yIMFStreamDescriptor
+F:MFCreateStreamOnMFByteStream H i xIMFByteStream yIStream
+F:MFCreateSystemTimeSource H i yIMFPresentationTimeSource
+F:MFCreateTempFile H i i i i yIMFByteStream
+F:MFCreateTopoLoader H i yIMFTopoLoader
+F:MFCreateTopology H i yIMFTopology
+F:MFCreateTopologyNode H i i yIMFTopologyNode
+F:MFCreateTranscodeProfile H i yIMFTranscodeProfile
+F:MFCreateTranscodeSinkActivate H i yIMFActivate
+F:MFCreateTranscodeTopology H i xIMFMediaSource i xIMFTranscodeProfile yIMFTopology
+F:MFCreateVideoMediaTypeFromSubtype H i i yIMFVideoMediaType
+F:MFCreateVideoMixer H i xIUnknown i i Y2
+F:MFCreateVideoPresenter H i xIUnknown i i Y2
+F:MFCreateVideoRenderer H i i Y0
+F:MFCreateVideoRendererActivate H i i yIMFActivate
+F:MFCreateVideoSampleAllocator H i i Y0
+F:MFCreateVideoSampleAllocatorEx H i i Y0
+F:MFCreateVideoSampleFromSurface H i xIUnknown yIMFSample
+F:MFCreateWAVEMediaSink H i xIMFByteStream xIMFMediaType yIMFMediaSink
+F:MFCreateWaveFormatExFromMFMediaType H i xIMFMediaType Im i u
+F:MFDeserializeAttributesFromStream H i xIMFAttributes u xIStream
+F:MFEnumDeviceSources H i xIMFAttributes Im i
+F:MFFrameRateToAverageTimePerFrame H i u u i
+F:MFGetAttributesAsBlob H i xIMFAttributes i u
+F:MFGetAttributesAsBlobSize H i xIMFAttributes i
+F:MFGetPlaneSize H i u u u i
+F:MFGetService H i xIUnknown i i Y2
+F:MFGetStrideForBitmapInfoHeader H i u u i
+F:MFGetSystemTime S q
+F:MFGetTimerPeriodicity H i i
+F:MFGetWorkQueueMMCSSPriority H i u i
+F:MFInitAMMediaTypeFromMFMediaType H i xIMFMediaType w16 mAM_MEDIA_TYPE
+F:MFInitAttributesFromBlob H i xIMFAttributes i u
+F:MFInitMediaTypeFromAMMediaType H i xIMFMediaType kAM_MEDIA_TYPE
+F:MFInitMediaTypeFromVideoInfoHeader H i xIMFMediaType i u i
+F:MFInitMediaTypeFromVideoInfoHeader2 H i xIMFMediaType i u i
+F:MFInitMediaTypeFromWaveFormatEx H i xIMFMediaType i u
+F:MFInvokeCallback H i xIMFAsyncResult
+F:MFIsFormatYUV S i u
+F:MFLockDXGIDeviceManager H i i yIMFDXGIDeviceManager
+F:MFLockPlatform H i
+F:MFLockSharedWorkQueue H i i i i i
+F:MFLockWorkQueue H i u
+F:MFMapDX9FormatToDXGIFormat S i u
+F:MFMapDXGIFormatToDX9Format S u i
+F:MFPCreateMediaPlayer H i i i i xIMFPMediaPlayerCallback i yIMFPMediaPlayer
+F:MFPutWaitingWorkItem H i i i xIMFAsyncResult i
+F:MFPutWorkItem H i u xIMFAsyncCallback xIUnknown
+F:MFPutWorkItem2 H i u i xIMFAsyncCallback xIUnknown
+F:MFPutWorkItemEx H i u xIMFAsyncResult
+F:MFPutWorkItemEx2 H i u i xIMFAsyncResult
+F:MFRemovePeriodicCallback H i u
+F:MFRequireProtectedEnvironment H i xIMFPresentationDescriptor
+F:MFScheduleWorkItem H i xIMFAsyncCallback xIUnknown q i
+F:MFScheduleWorkItemEx H i xIMFAsyncResult q i
+F:MFSerializeAttributesToStream H i xIMFAttributes u xIStream
+F:MFShutdown H i
+F:MFStartup H i u u
+F:MFTEnum H i w16 u i i xIMFAttributes Im i
+F:MFTEnum2 H i w16 u i i xIMFAttributes Im i
+F:MFTEnumEx H i w16 u i i Im i
+F:MFTGetInfo H i w16 Im Im i Im i yIMFAttributes
+F:MFTRegisterLocal H i xIClassFactory i i u u i u i
+F:MFTRegisterLocalByCLSID H i i i i u u i u i
+F:MFTUnregisterLocal H i xIClassFactory
+F:MFTUnregisterLocalByCLSID H i w16
+F:MFTranscodeGetAudioOutputAvailableTypes H i i u xIMFAttributes yIMFCollection
+F:MFUnlockDXGIDeviceManager H i
+F:MFUnlockPlatform H i
+F:MFUnlockWorkQueue H i u
+F:MFUnwrapMediaType H i xIMFMediaType yIMFMediaType
+F:MFWrapMediaType H i xIMFMediaType i i yIMFMediaType
+F:MFllMulDiv S q q q q q
 F:MSChapSrvChangePassword S u i i u i i i i
 F:MSChapSrvChangePassword2 S u i i i i u i i
 F:MakeAbsoluteSD S i e e i i i i i i i i i
@@ -5428,6 +5656,8 @@ F:MsgWaitForMultipleObjects S u u a0,i i u u
 F:MsgWaitForMultipleObjectsEx S u u a0,i u u u
 F:MsiEnumProductsA S u u i
 F:MsiEnumProductsW S u u i
+F:MsiEnumRelatedProductsA S u i u u i
+F:MsiEnumRelatedProductsW S u i u u i
 F:MsiGetProductInfoA S u i i i i
 F:MsiGetProductInfoW S u i i i i
 F:MsiQueryProductStateA S i i
@@ -5835,6 +6065,7 @@ F:NtUnmapViewOfSection S i i i
 F:NtWaitForSingleObject S i i u i
 F:NtWriteFile S i i i cPIO_APC_ROUTINE i mIO_STATUS_BLOCK i u i i
 F:OOBEComplete S i i
+F:OPMGetVideoOutputsFromHMONITOR H i i i i Im
 F:OaBuildVersion S u
 F:OaEnablePerUserTLibRegistration S -
 F:ObjectCloseAuditAlarmA S i i i i
@@ -5977,7 +6208,7 @@ F:OpenPrivateNamespaceA S i i i
 F:OpenPrivateNamespaceW S i i i
 F:OpenProcess S i u i u
 F:OpenProcessToken S i i u Im
-F:OpenRegStream S i i i i u
+F:OpenRegStream S xIStream i i i u
 F:OpenResourceManager S i u i i
 F:OpenSCManagerA S i i i u
 F:OpenSCManagerW S i i i u
@@ -6851,6 +7082,31 @@ F:RmRemoveFilter S u u i i i
 F:RmRestart S u u u cRM_WRITE_STATUS_CALLBACK
 F:RmShutdown S u u u cRM_WRITE_STATUS_CALLBACK
 F:RmStartSession S u i u i
+F:RoActivateInstance H i xIUnknown yIUnknown
+F:RoCaptureErrorContext H i i
+F:RoClearError S -
+F:RoFailFastWithErrorContext S - i
+F:RoGetActivationFactory H i xIUnknown i Y1
+F:RoGetAgileReference H i i i xIUnknown yIAgileReference
+F:RoGetApartmentIdentifier H i i
+F:RoGetErrorReportingFlags H i i
+F:RoGetMatchingRestrictedErrorInfo H i i yIRestrictedErrorInfo
+F:RoGetMetaDataFile H i xIUnknown xIMetaDataDispenserEx yIUnknown yIMetaDataImport2 i
+F:RoInitialize H i i
+F:RoOriginateError S i i xIUnknown
+F:RoOriginateErrorW S i i u i
+F:RoOriginateLanguageException S i i xIUnknown xIUnknown
+F:RoParseTypeName H i xIUnknown i Im
+F:RoRegisterActivationFactories H i yIUnknown Ik u Im
+F:RoRegisterForApartmentShutdown H i xIApartmentShutdown i Im
+F:RoReportFailedDelegate H i xIUnknown xIRestrictedErrorInfo
+F:RoReportUnhandledError H i xIRestrictedErrorInfo
+F:RoResolveNamespace H i xIUnknown xIUnknown u yIUnknown i Im i Im
+F:RoRevokeActivationFactories S - i
+F:RoSetErrorReportingFlags H i u
+F:RoTransformError S i i i xIUnknown
+F:RoUninitialize S -
+F:RoUnregisterForApartmentShutdown H i i
 F:RollbackComplete S i i i
 F:RollbackEnlistment S i i i
 F:RollbackTransaction S i i
@@ -7338,7 +7594,7 @@ F:SHCreateItemFromParsingName H i i xIBindCtx i Y2
 F:SHCreateItemFromRelativeName H i xIShellItem i xIBindCtx i Y3
 F:SHCreateItemInKnownFolder H i i u i i Y3
 F:SHCreateItemWithParent H i i xIShellFolder i i Y3
-F:SHCreateMemStream S i i u
+F:SHCreateMemStream S xIStream i u
 F:SHCreateProcessAsUserW S i mSHCREATEPROCESSINFOW
 F:SHCreatePropSheetExtArray S i i i u
 F:SHCreateQueryCancelAutoPlayMoniker H i yIMoniker
@@ -7378,7 +7634,7 @@ F:SHEvaluateSystemCommandTemplate H i i Im Im Im
 F:SHFileOperationA S i mSHFILEOPSTRUCTA
 F:SHFileOperationW S i mSHFILEOPSTRUCTW
 F:SHFindFiles S i i i
-F:SHFind_InitMenuPopup S i i i u u
+F:SHFind_InitMenuPopup S xIContextMenu i i u u
 F:SHFlushSFCache S -
 F:SHFormatDateTimeA S i i i i u
 F:SHFormatDateTimeW S i i i i u
@@ -7457,10 +7713,10 @@ F:SHMultiFileProperties H i xIDataObject u
 F:SHObjectProperties S i i u i i
 F:SHOpenFolderAndSelectItems H i i u Ik u
 F:SHOpenPropSheetW S i i Ik u i xIDataObject xIShellBrowser i
-F:SHOpenRegStream2A S i i i i u
-F:SHOpenRegStream2W S i i i i u
-F:SHOpenRegStreamA S i i i i u
-F:SHOpenRegStreamW S i i i i u
+F:SHOpenRegStream2A S xIStream i i i u
+F:SHOpenRegStream2W S xIStream i i i u
+F:SHOpenRegStreamA S xIStream i i i u
+F:SHOpenRegStreamW S xIStream i i i u
 F:SHOpenWithDialog H i i kOPENASINFO
 F:SHParseDisplayName H i i xIBindCtx Im u i
 F:SHPathPrepareForWriteA H i i xIUnknown i u
@@ -7906,6 +8162,7 @@ F:SetRect S i i i i i i
 F:SetRectEmpty S i i
 F:SetRectRgn S i i i i i i
 F:SetResourceManagerCompletionPort S i i i u
+F:SetRestrictedErrorInfo H i xIRestrictedErrorInfo
 F:SetScrollInfo S i i i i i
 F:SetScrollPos S i i i i i
 F:SetScrollRange S i i i i i i
@@ -8361,6 +8618,8 @@ F:SetupUninstallOEMInfA S i i u i
 F:SetupUninstallOEMInfW S i i u i
 F:SetupVerifyInfFileA S i i kSP_ALTPLATFORM_INFO_V2 mSP_INF_SIGNER_INFO_V2_A
 F:SetupVerifyInfFileW S i i kSP_ALTPLATFORM_INFO_V2 mSP_INF_SIGNER_INFO_V2_W
+F:SetupWriteTextLog C - q u u i
+F:SetupWriteTextLogError C - q u u u i
 F:SetupWriteTextLogInfLine S - q u i kINFCONTEXT
 F:SfcGetNextProtectedFile S i i i
 F:SfcIsFileProtected S i i i
@@ -8371,6 +8630,8 @@ F:ShellExecuteA S i i i i i i i
 F:ShellExecuteExA S i mSHELLEXECUTEINFOA
 F:ShellExecuteExW S i mSHELLEXECUTEINFOW
 F:ShellExecuteW S i i i i i i i
+F:ShellMessageBoxA C i i i i i u
+F:ShellMessageBoxW C i i i i i u
 F:Shell_GetCachedImageIndex S i i i u
 F:Shell_GetCachedImageIndexA S i i i u
 F:Shell_GetCachedImageIndexW S i i i u
@@ -8828,6 +9089,7 @@ F:ToUnicodeEx S i u u i i i u i
 F:Toolhelp32ReadProcessMemory S i u i i u Zm
 F:TraceEvent S u q i
 F:TraceEventInstance S u q i kEVENT_INSTANCE_INFO kEVENT_INSTANCE_INFO
+F:TraceMessage C u q u i u
 F:TraceMessageVa S u q u i u i
 F:TraceQueryInformation S u q i i u i
 F:TraceSetInformation S u q i i u
@@ -9398,6 +9660,7 @@ F:VkKeyScanA S i i
 F:VkKeyScanExA S i i i
 F:VkKeyScanExW S i u i
 F:VkKeyScanW S i u
+F:WICConvertBitmapSource H i i xIWICBitmapSource yIWICBitmapSource
 F:WINNLSEnableIME S i i i
 F:WINNLSGetEnableStatus S i i
 F:WINNLSGetIMEHotkey S u i
@@ -9750,6 +10013,23 @@ F:WindowFromAccessibleObject H i xIAccessible Im
 F:WindowFromDC S i i
 F:WindowFromPhysicalPoint S i w8
 F:WindowFromPoint S i w8
+F:WindowsCompareStringOrdinal H i xIUnknown xIUnknown i
+F:WindowsConcatString H i xIUnknown xIUnknown yIUnknown
+F:WindowsCreateString H i i u yIUnknown
+F:WindowsCreateStringReference H i i u mHSTRING_HEADER yIUnknown
+F:WindowsDeleteString H i xIUnknown
+F:WindowsDeleteStringBuffer H i i
+F:WindowsDuplicateString H i xIUnknown yIUnknown
+F:WindowsGetStringLen S u xIUnknown
+F:WindowsGetStringRawBuffer S i xIUnknown i
+F:WindowsIsStringEmpty S i xIUnknown
+F:WindowsPreallocateStringBuffer H i u Im Im
+F:WindowsPromoteStringBuffer H i i yIUnknown
+F:WindowsStringHasEmbeddedNull H i xIUnknown i
+F:WindowsSubstring H i xIUnknown u yIUnknown
+F:WindowsSubstringWithSpecifiedLength H i xIUnknown u u yIUnknown
+F:WindowsTrimStringEnd H i xIUnknown xIUnknown yIUnknown
+F:WindowsTrimStringStart H i xIUnknown xIUnknown yIUnknown
 F:WintrustAddActionID S i i u kCRYPT_REGISTER_ACTIONID
 F:WintrustAddDefaultForUsage S i i kCRYPT_PROVIDER_REGDEFUSAGE
 F:WintrustGetDefaultForUsage S i u i mCRYPT_PROVIDER_DEFUSAGE
@@ -9849,6 +10129,7 @@ F:WriteProfileStringA S i i i i
 F:WriteProfileStringW S i i i i
 F:WritePwrScheme S u i i i i
 F:WriteTapemark S u i u u i
+F:XAudio2CreateWithVersionInfo H i yIXAudio2 u u u
 F:XFORMOBJ_bApplyXform S i i u u i i
 F:XFORMOBJ_iGetXform S u i i
 F:XLATEOBJ_cGetPalette S u mXLATEOBJ u u i
@@ -9923,6 +10204,8 @@ F:ber_free C - mBerElement i
 F:ber_init C i mLDAP_BERVAL
 F:ber_next_element C u mBerElement i i
 F:ber_peek_tag C u mBerElement i
+F:ber_printf C i mBerElement i
+F:ber_scanf C u mBerElement i
 F:ber_skip_tag C u mBerElement i
 F:bind S i u i i
 F:capCreateCaptureWindowA S i i u i i i i i i
@@ -10382,17 +10665,15 @@ F:wglGetCurrentDC S i
 F:wglGetProcAddress S cPROC i
 F:wglMakeCurrent S i i i
 F:wglShareLists S i i i
+F:wnsprintfA C i i i i
+F:wnsprintfW C i i i i
+F:wsprintfA C i i i
+F:wsprintfW C i i i
 F:wvnsprintfA S i i i i i
 F:wvnsprintfW S i i i i i
 F:wvsprintfA S i i i i
 F:wvsprintfW S i i i i
-I:Column fd1c5f632b164d069ab3f45350b940ab IDispatch i Im;i i;i i;i i;i i;i i;i i;i i;i i
-I:Columns 383d4d97fc44478bb1396323dc48611c IDispatch i i Im;i i;i yIUnknown
-I:Document 225120d61e0f40a393fe1079e6a8017b IDispatch i;i i;i i;i Im;i Im;i Im;i Im;i i;i Im;i i;i i;i i;i Im;i Im;i Im;i Im
-I:Extension ad4d6ca6912f409ba26e7fd234aef542 IDispatch i Im;i Im;i Im;i Im;i Im;i i;i i
-I:Extensions 82dbea438ca444bca2cad18741059ec8 IDispatch i yIUnknown;i i Im;i i
 I:Folder bbcbde60c3ff11ce8350444553540000 IDispatch i Im;i yIDispatch;i yIDispatch;i Im;i Im;i i Im;i i v;i v v;i v v;i v i Im
-I:Frame e5e2d9705bb343068804b0968a31c8e6 IDispatch i;i;i;i i;i i;i i;i i;i i;i i;i i;i i
 I:IAVIFile 0002002000000000c000000000000046 IUnknown i i i;i yIAVIStream u i;i yIAVIStream i;i u i i;i u i i;i;i u i
 I:IAVIStream 0002002100000000c000000000000046 IUnknown i i i;i i i;i i i;i i i i;i i i i;i i i i i i i;i i i i i u i i;i i i;i u i i;i u i i;i i i
 I:IAccessible 618736e03c3d11cf810c00aa00389b71 IDispatch i yIDispatch;i i;i v yIDispatch;i v Im;i v Im;i v Im;i v mVARIANT;i v mVARIANT;i v Im;i Im v i;i v Im;i mVARIANT;i mVARIANT;i v Im;i i v;i i i i i v;i i v mVARIANT;i i i mVARIANT;i v;i v i;i v i
@@ -10404,6 +10685,7 @@ I:IActivationFactory 0000003500000000c000000000000046 IInspectable i yIUnknown
 I:IActivationFilter 0000001700000000c000000000000046 IUnknown i u i i
 I:IAdviseSink 0000010f00000000c000000000000046 IUnknown - kFORMATETC kSTGMEDIUM;- u i;- xIMoniker;-;-
 I:IAgileReference c03f6a4365a49818987ee0b810d2a6f2 IUnknown i i Y1
+I:IApartmentShutdown a2f05a0927a242b5bc0eac163ef49d9b IUnknown - q
 I:IApplicationAssociationRegistration 4e530b0ae6114c77a3ac9031d022281b IUnknown i i i i Im;i i i i i i;i i i i;i i i i;i i;i
 I:IAssocHandler f04061ac16594a3fa954775aa57fc083 IUnknown i Im;i Im;i Im i;i;i i;i xIDataObject;i xIDataObject yIAssocHandlerInvoker
 I:IAssocHandlerInvoker 92218cabecaa43358133807fd234c2ee IUnknown i;i
@@ -10526,6 +10808,30 @@ I:ID2D1SvgStrokeDashArray f1c0ca5292a34f00b4cef35691efd9d9 ID2D1SvgAttribute i u
 I:ID2D1TessellationSink 2cd906c112e211dc9fed001143a055f9 IUnknown - i u;i
 I:ID2D1TransformedGeometry 2cd906bb12e211dc9fed001143a055f9 ID2D1Geometry - yID2D1Geometry;- i
 I:ID2D1TransformedImageSource 7f1f79e52796416c8f55700f911445e5 ID2D1Image - yID2D1ImageSource;- i
+I:ID3D10Asynchronous 9b7e4c0d342c4106a19f4f2704f689f0 ID3D10DeviceChild -;-;i i u u;u
+I:ID3D10BlendState edad8d198a354d6d85662ea276cde161 ID3D10DeviceChild - i
+I:ID3D10Buffer 9b7e4c02342c4106a19f4f2704f689f0 ID3D10Resource i i u Im;-;- i
+I:ID3D10Counter 9b7e4c11342c4106a19f4f2704f689f0 ID3D10Asynchronous - i
+I:ID3D10DepthStencilState 2b4b1cc8a4ad41f88322ca86fc3ec675 ID3D10DeviceChild - i
+I:ID3D10DepthStencilView 9b7e4c09342c4106a19f4f2704f689f0 ID3D10View - i
+I:ID3D10Device 9b7e4c0f342c4106a19f4f2704f689f0 IUnknown - u u X2,ID3D10Buffer;- u u X2,ID3D10ShaderResourceView;- xID3D10PixelShader;- u u X2,ID3D10SamplerState;- xID3D10VertexShader;- u u i;- u u;- u u X2,ID3D10Buffer;- xID3D10InputLayout;- u u X2,ID3D10Buffer i i;- xID3D10Buffer i u;- u u u i u;- u u u u;- u u X2,ID3D10Buffer;- xID3D10GeometryShader;- i;- u u X2,ID3D10ShaderResourceView;- u u X2,ID3D10SamplerState;- xID3D10Predicate i;- u u X2,ID3D10ShaderResourceView;- u u X2,ID3D10SamplerState;- u X1,ID3D10RenderTargetView xID3D10DepthStencilView;- xID3D10BlendState i u;- xID3D10DepthStencilState u;- u X1,ID3D10Buffer i;-;- xID3D10RasterizerState;- u i;- u i;- xID3D10Resource u u u u xID3D10Resource u i;- xID3D10Resource xID3D10Resource;- xID3D10Resource u i i u u;- xID3D10RenderTargetView i;- xID3D10DepthStencilView u f u;- xID3D10ShaderResourceView;- xID3D10Resource u xID3D10Resource u i;- u u j2,ID3D10Buffer;- u u j2,ID3D10ShaderResourceView;- yID3D10PixelShader;- u u j2,ID3D10SamplerState;- yID3D10VertexShader;- u u j2,ID3D10Buffer;- yID3D10InputLayout;- u u yID3D10Buffer i i;- yID3D10Buffer i i;- u u j2,ID3D10Buffer;- yID3D10GeometryShader;- i;- u u j2,ID3D10ShaderResourceView;- u u j2,ID3D10SamplerState;- yID3D10Predicate i;- u u j2,ID3D10ShaderResourceView;- u u j2,ID3D10SamplerState;- u j1,ID3D10RenderTargetView yID3D10DepthStencilView;- yID3D10BlendState i i;- yID3D10DepthStencilState i;- u yID3D10Buffer i;- yID3D10RasterizerState;- i i;- i i;i;i u;u;i i i i;i i u i;i i xIUnknown;-;-;i i kD3D10_SUBRESOURCE_DATA yID3D10Buffer;i i kD3D10_SUBRESOURCE_DATA yID3D10Texture1D;i i kD3D10_SUBRESOURCE_DATA yID3D10Texture2D;i i kD3D10_SUBRESOURCE_DATA yID3D10Texture3D;i xID3D10Resource i yID3D10ShaderResourceView;i xID3D10Resource i yID3D10RenderTargetView;i xID3D10Resource i yID3D10DepthStencilView;i kD3D10_INPUT_ELEMENT_DESC u i u yID3D10InputLayout;i i u yID3D10VertexShader;i i u yID3D10GeometryShader;i i u kD3D10_SO_DECLARATION_ENTRY u u yID3D10GeometryShader;i i u yID3D10PixelShader;i i yID3D10BlendState;i i yID3D10DepthStencilState;i i yID3D10RasterizerState;i i yID3D10SamplerState;i i yID3D10Query;i i yID3D10Predicate;i i yID3D10Counter;i i i;i i u i;- i;i i i i i i i i i i;u;i i i Y2;- u u;- i i
+I:ID3D10DeviceChild 9b7e4c00342c4106a19f4f2704f689f0 IUnknown - yID3D10Device;i i i i;i i u i;i i xIUnknown
+I:ID3D10Effect 51b0ca8bec0b4519870d8ee1cb5017c7 IUnknown i;i;i yID3D10Device;i i;?;?;?;?;?;?;?;i;i
+I:ID3D10GeometryShader 6316be8854cd4040ab4420461bc81f68 ID3D10DeviceChild 
+I:ID3D10InputLayout 9b7e4c0b342c4106a19f4f2704f689f0 ID3D10DeviceChild 
+I:ID3D10PixelShader 4968b6019d004cde83468e7f675819b6 ID3D10DeviceChild 
+I:ID3D10Predicate 9b7e4c10342c4106a19f4f2704f689f0 ID3D10Query 
+I:ID3D10Query 9b7e4c0e342c4106a19f4f2704f689f0 ID3D10Asynchronous - i
+I:ID3D10RasterizerState a2a0729289af4345be2ec53d9fbb6e9f ID3D10DeviceChild - i
+I:ID3D10RenderTargetView 9b7e4c08342c4106a19f4f2704f689f0 ID3D10View - i
+I:ID3D10Resource 9b7e4c01342c4106a19f4f2704f689f0 ID3D10DeviceChild - i;- u;u
+I:ID3D10SamplerState 9b7e4c0c342c4106a19f4f2704f689f0 ID3D10DeviceChild - i
+I:ID3D10ShaderResourceView 9b7e4c07342c4106a19f4f2704f689f0 ID3D10View - i
+I:ID3D10Texture1D 9b7e4c03342c4106a19f4f2704f689f0 ID3D10Resource i u i u Im;- u;- i
+I:ID3D10Texture2D 9b7e4c04342c4106a19f4f2704f689f0 ID3D10Resource i u i u mD3D10_MAPPED_TEXTURE2D;- u;- i
+I:ID3D10Texture3D 9b7e4c05342c4106a19f4f2704f689f0 ID3D10Resource i u i u mD3D10_MAPPED_TEXTURE3D;- u;- i
+I:ID3D10VertexShader 9b7e4c0a342c4106a19f4f2704f689f0 ID3D10DeviceChild 
+I:ID3D10View c902b03f60a749ba99362a3ab37a7e33 ID3D10DeviceChild - yID3D10Resource
 I:ID3D11Asynchronous 4b35d0cd1e1542589c981b1333f6dd3b ID3D11DeviceChild u
 I:ID3D11BlendState 75b68faa347d41598f45a0640f01cd9a ID3D11DeviceChild - i
 I:ID3D11Buffer 48570b85d1ee4fcda250eb350722b037 ID3D11Resource - i
@@ -10540,9 +10846,14 @@ I:ID3D11Device db6f6ddbac774e888253819df9bbf140 IUnknown i i kD3D11_SUBRESOURCE_
 I:ID3D11DeviceChild 1841e5c816b0489bbcc844cfb0d5deae IUnknown - yID3D11Device;i i i i;i i u i;i i xIUnknown
 I:ID3D11DeviceContext c0bfa96ce08944fb8eaf26f8796190da ID3D11DeviceChild - u u X2,ID3D11Buffer;- u u X2,ID3D11ShaderResourceView;- xID3D11PixelShader X1,ID3D11ClassInstance u;- u u X2,ID3D11SamplerState;- xID3D11VertexShader X1,ID3D11ClassInstance u;- u u i;- u u;i xID3D11Resource u i u mD3D11_MAPPED_SUBRESOURCE;- xID3D11Resource u;- u u X2,ID3D11Buffer;- xID3D11InputLayout;- u u X2,ID3D11Buffer i i;- xID3D11Buffer i u;- u u u i u;- u u u u;- u u X2,ID3D11Buffer;- xID3D11GeometryShader X1,ID3D11ClassInstance u;- i;- u u X2,ID3D11ShaderResourceView;- u u X2,ID3D11SamplerState;- xID3D11Asynchronous;- xID3D11Asynchronous;i xID3D11Asynchronous i u u;- xID3D11Predicate i;- u u X2,ID3D11ShaderResourceView;- u u X2,ID3D11SamplerState;- u X1,ID3D11RenderTargetView xID3D11DepthStencilView;- u X1,ID3D11RenderTargetView xID3D11DepthStencilView u u X5,ID3D11UnorderedAccessView i;- xID3D11BlendState i u;- xID3D11DepthStencilState u;- u X1,ID3D11Buffer i;-;- xID3D11Buffer u;- xID3D11Buffer u;- u u u;- xID3D11Buffer u;- xID3D11RasterizerState;- u i;- u i;- xID3D11Resource u u u u xID3D11Resource u i;- xID3D11Resource xID3D11Resource;- xID3D11Resource u i i u u;- xID3D11Buffer u xID3D11UnorderedAccessView;- xID3D11RenderTargetView i;- xID3D11UnorderedAccessView i;- xID3D11UnorderedAccessView i;- xID3D11DepthStencilView u f u;- xID3D11ShaderResourceView;- xID3D11Resource f;f xID3D11Resource;- xID3D11Resource u xID3D11Resource u i;- xID3D11CommandList i;- u u X2,ID3D11ShaderResourceView;- xID3D11HullShader X1,ID3D11ClassInstance u;- u u X2,ID3D11SamplerState;- u u X2,ID3D11Buffer;- u u X2,ID3D11ShaderResourceView;- xID3D11DomainShader X1,ID3D11ClassInstance u;- u u X2,ID3D11SamplerState;- u u X2,ID3D11Buffer;- u u X2,ID3D11ShaderResourceView;- u u X2,ID3D11UnorderedAccessView i;- xID3D11ComputeShader X1,ID3D11ClassInstance u;- u u X2,ID3D11SamplerState;- u u X2,ID3D11Buffer;- u u j2,ID3D11Buffer;- u u j2,ID3D11ShaderResourceView;- yID3D11PixelShader yID3D11ClassInstance i;- u u j2,ID3D11SamplerState;- yID3D11VertexShader yID3D11ClassInstance i;- u u j2,ID3D11Buffer;- yID3D11InputLayout;- u u yID3D11Buffer i i;- yID3D11Buffer i i;- u u j2,ID3D11Buffer;- yID3D11GeometryShader yID3D11ClassInstance i;- i;- u u j2,ID3D11ShaderResourceView;- u u j2,ID3D11SamplerState;- yID3D11Predicate i;- u u j2,ID3D11ShaderResourceView;- u u j2,ID3D11SamplerState;- u j1,ID3D11RenderTargetView yID3D11DepthStencilView;- u j1,ID3D11RenderTargetView yID3D11DepthStencilView u u j5,ID3D11UnorderedAccessView;- yID3D11BlendState i i;- yID3D11DepthStencilState i;- u j1,ID3D11Buffer;- yID3D11RasterizerState;- i i;- i i;- u u j2,ID3D11ShaderResourceView;- yID3D11HullShader yID3D11ClassInstance i;- u u j2,ID3D11SamplerState;- u u j2,ID3D11Buffer;- u u j2,ID3D11ShaderResourceView;- yID3D11DomainShader yID3D11ClassInstance i;- u u j2,ID3D11SamplerState;- u u j2,ID3D11Buffer;- u u j2,ID3D11ShaderResourceView;- u u j2,ID3D11UnorderedAccessView;- yID3D11ComputeShader yID3D11ClassInstance i;- u u j2,ID3D11SamplerState;- u u j2,ID3D11Buffer;-;-;i;u;i i yID3D11CommandList
 I:ID3D11DomainShader f582c5080f36490c997731eece268cfa ID3D11DeviceChild 
+I:ID3D11FunctionLinkingGraph 541332201ce843d382369855c5ceecff IUnknown i yID3D11ModuleInstance yID3DBlob;i kD3D11_PARAMETER_DESC u yID3D11LinkingNode;i kD3D11_PARAMETER_DESC u yID3D11LinkingNode;i i xID3D11Module i yID3D11LinkingNode;i xID3D11LinkingNode i xID3D11LinkingNode i;i xID3D11LinkingNode i i xID3D11LinkingNode i i;i yID3DBlob;i u yID3DBlob
 I:ID3D11GeometryShader 38325b96effb4022ba022e795b70275c ID3D11DeviceChild 
 I:ID3D11HullShader 8e5c6061628a4c8e8264bbe45cb3d5dd ID3D11DeviceChild 
 I:ID3D11InputLayout e4819ddc4cf04025bd265de82a3e07b7 ID3D11DeviceChild 
+I:ID3D11Linker 59a6cd0ee10d4c1f88c063aba1daf30e IUnknown i xID3D11ModuleInstance i i u yID3DBlob yID3DBlob;i xID3D11ModuleInstance;i u u
+I:ID3D11LinkingNode d80dd70c8d2f475194a103c79b3556db IUnknown 
+I:ID3D11Module cac701ee80fc4122824210b39c8cec34 IUnknown i i yID3D11ModuleInstance
+I:ID3D11ModuleInstance 469e07f7045a48d5aa1268a478cdf75d IUnknown i u u u;i i u u;i u u u;i i u u;i u u u;i i u u;i u u u;i i u u;i u u u;i i u u
 I:ID3D11PixelShader ea82e40d51dc4f3393d4db7c9125ae8c ID3D11DeviceChild 
 I:ID3D11Predicate 9eb576dd9f774d8681aa8bab5fe490e2 ID3D11Query 
 I:ID3D11Query d6c0074787b7425eb84d44d108560afd ID3D11Asynchronous - i
@@ -10552,6 +10863,7 @@ I:ID3D11Resource dc8e63f3d12b4952b47b5e45026a862d ID3D11DeviceChild - i;- u;u
 I:ID3D11SamplerState da6fea51564c44879810f0d0f9b4e3a5 ID3D11DeviceChild - i
 I:ID3D11ShaderReflection 8d536ca10cca4956a837786963755584 IUnknown i mD3D11_SHADER_DESC;?;?;i u mD3D11_SHADER_INPUT_BIND_DESC;i u mD3D11_SIGNATURE_PARAMETER_DESC;i u mD3D11_SIGNATURE_PARAMETER_DESC;i u mD3D11_SIGNATURE_PARAMETER_DESC;?;i i mD3D11_SHADER_INPUT_BIND_DESC;u;u;u;u;i;i;u;i i;u i i i;q
 I:ID3D11ShaderResourceView b0e06fe081924e1ab1ca36d7414710b2 ID3D11View - i
+I:ID3D11ShaderTrace 36b013e628114845baa7d623fe0df104 IUnknown i i;-;i i;i u;i i i;i u i;i u u i i;i u u i i
 I:ID3D11Texture1D f8fb5c27c6b34f75a4c8439af2ef564c ID3D11Resource - i
 I:ID3D11Texture2D 6f15aaf2d2084e899ab4489535d34f9c ID3D11Resource - i
 I:ID3D11Texture3D 037e866ef56d4357a8af9dabbe6e250e ID3D11Resource - i
@@ -10646,7 +10958,30 @@ I:IDailyTrigger 126c5cd8b28841d58dbfe491446adc5c ITrigger i i;i i;i Im;i i
 I:IDataAdviseHolder 0000011000000000c000000000000046 IUnknown i xIDataObject kFORMATETC u xIAdviseSink i;i u;i yIEnumSTATDATA;i xIDataObject u u
 I:IDataObject 0000010e00000000c000000000000046 IUnknown i kFORMATETC mSTGMEDIUM;i kFORMATETC mSTGMEDIUM;i kFORMATETC;i kFORMATETC mFORMATETC;i kFORMATETC kSTGMEDIUM i;i u yIEnumFORMATETC;i kFORMATETC u xIAdviseSink i;i u;i yIEnumSTATDATA
 I:IDelayedPropertyStoreFactory 40d4577fe2374bdbbd6958f089431b6a IPropertyStoreFactory i i u i Y3
+I:IDirect3D9 81bdcbca64d4426dae8dad0147f4275c IUnknown i i;u;i u u mD3DADAPTER_IDENTIFIER9;u u u;i u u u i;i u i;i u i u u i;i u i u u i u;i u i u i i i;i u i u u u;i u i u u;i u i i;i u;i u i i u mD3DPRESENT_PARAMETERS yIDirect3DDevice9
+I:IDirect3DBaseTexture9 580ca87e1d3c4d54991db7d3e3c298ce IDirect3DResource9 u u;u;u;i i;i;-
+I:IDirect3DCubeTexture9 fff32f81d953473a922393d652aba93f IDirect3DBaseTexture9 i u i;i i u yIDirect3DSurface9;i i u mD3DLOCKED_RECT i u;i i u;i i i
+I:IDirect3DDevice9 d0223b96bf7a43fd92bda43b0d82b9eb IUnknown i;u;i;i yIDirect3D9;i i;i u i;i mD3DDEVICE_CREATION_PARAMETERS;i u u xIDirect3DSurface9;- i i u;i i;i mD3DPRESENT_PARAMETERS yIDirect3DSwapChain9;i u yIDirect3DSwapChain9;u;i mD3DPRESENT_PARAMETERS;i i i i i;i u u i yIDirect3DSurface9;i u i;i i;- u u i;- u i;i u u u u u i yIDirect3DTexture9 Im;i u u u u u u i yIDirect3DVolumeTexture9 Im;i u u u u i yIDirect3DCubeTexture9 Im;i u u u i yIDirect3DVertexBuffer9 Im;i u u u i yIDirect3DIndexBuffer9 Im;i u u u i u i yIDirect3DSurface9 Im;i u u u i u i yIDirect3DSurface9 Im;i xIDirect3DSurface9 i xIDirect3DSurface9 i;i xIDirect3DBaseTexture9 xIDirect3DBaseTexture9;i xIDirect3DSurface9 xIDirect3DSurface9;i u xIDirect3DSurface9;i xIDirect3DSurface9 i xIDirect3DSurface9 i i;i xIDirect3DSurface9 i u;i u u u i yIDirect3DSurface9 Im;i u xIDirect3DSurface9;i u yIDirect3DSurface9;i xIDirect3DSurface9;i yIDirect3DSurface9;i;i;i u i u u f u;i i i;i i i;i i i;i i;i i;i i;i i;i u i;i u i;i u i;i u i;i u i;i u i;i i u;i i i;i i yIDirect3DStateBlock9;i;i yIDirect3DStateBlock9;i i;i i;i u yIDirect3DBaseTexture9;i u xIDirect3DBaseTexture9;i u i i;i u i u;i u i i;i u i u;i i;i u i;i u i;i u;i i;i i;i i;i i;i;i f;f;i i u u;i i i u u u u;i i u i u;i i u u u i u i u;i u u u xIDirect3DVertexBuffer9 xIDirect3DVertexDeclaration9 u;i i yIDirect3DVertexDeclaration9;i xIDirect3DVertexDeclaration9;i yIDirect3DVertexDeclaration9;i u;i i;i i yIDirect3DVertexShader9;i xIDirect3DVertexShader9;i yIDirect3DVertexShader9;i u i u;i u i u;i u i u;i u i u;i u i u;i u i u;i u xIDirect3DVertexBuffer9 u u;i u yIDirect3DVertexBuffer9 i i;i u u;i u i;i xIDirect3DIndexBuffer9;i yIDirect3DIndexBuffer9;i i yIDirect3DPixelShader9;i xIDirect3DPixelShader9;i yIDirect3DPixelShader9;i u i u;i u i u;i u i u;i u i u;i u i u;i u i u;i u i i;i u i i;i u;i i yIDirect3DQuery9
+I:IDirect3DDeviceManager9 a0cade0f06d54cf4a1c7f3cdd725aa75 IUnknown i xIDirect3DDevice9 u;i Im;i i;i i;i i yIDirect3DDevice9 i;i i i;i i i Y2
 I:IDirect3DDxgiInterfaceAccess a9b3d0123df24ee3b8d18695f457d3c1 IUnknown i i Y1
+I:IDirect3DIndexBuffer9 7c9dd65ed3f74529acee785830acde35 IDirect3DResource9 i u u Im u;i;i i
+I:IDirect3DPixelShader9 6d3bdbdc5b024415b852ce5e8bccb289 IUnknown i yIDirect3DDevice9;i i i
+I:IDirect3DQuery9 d9771460a6954f26bbd327b840b541cc IUnknown i yIDirect3DDevice9;i;u;i u;i i u u
+I:IDirect3DResource9 05eec05d8f7d4362b999d1baf357c704 IUnknown i yIDirect3DDevice9;i i i u u;i i i i;i i;u u;u;-;i
+I:IDirect3DStateBlock9 b07c4fe5310d4ba8a23c4f0f206f218b IUnknown i yIDirect3DDevice9;i;i
+I:IDirect3DSurface9 0cfbaf3a9ff6429a99b3a2796af8b89b IDirect3DResource9 i i Y1;i i;i mD3DLOCKED_RECT i u;i;i Im;i i
+I:IDirect3DSwapChain9 794950f2adfc458a905e10a10b0b503b IUnknown i i i i i u;i xIDirect3DSurface9;i u i yIDirect3DSurface9;i i;i i;i yIDirect3DDevice9;i mD3DPRESENT_PARAMETERS
+I:IDirect3DTexture9 85c312273de54f009b3af11ac38c18b5 IDirect3DBaseTexture9 i u i;i u yIDirect3DSurface9;i u mD3DLOCKED_RECT i u;i u;i i
+I:IDirect3DVertexBuffer9 b64bb1b5fd704df6bf9119d0a12455e3 IDirect3DResource9 i u u Im u;i;i i
+I:IDirect3DVertexDeclaration9 dd13c59c36fa4098a8fbc7ed39dc8546 IUnknown i yIDirect3DDevice9;i i i
+I:IDirect3DVertexShader9 efc5557e626546138a9443857889eb36 IUnknown i yIDirect3DDevice9;i i i
+I:IDirect3DVolume9 24f416e61f674aa7b88ed33f6f3128a1 IUnknown i yIDirect3DDevice9;i i i u u;i i i i;i i;i i Y1;i i;i mD3DLOCKED_BOX i u;i
+I:IDirect3DVolumeTexture9 2518526ce7894111a7b947ef328d13e6 IDirect3DBaseTexture9 i u i;i u yIDirect3DVolume9;i u mD3DLOCKED_BOX i u;i u;i i
+I:IDirectDraw 6c14db80a73311cea5210020af0be560 IUnknown i;i u yIDirectDrawClipper xIUnknown;i u i yIDirectDrawPalette xIUnknown;i mDDSURFACEDESC yIDirectDrawSurface xIUnknown;i xIDirectDrawSurface yIDirectDrawSurface;i u n1,DDSURFACEDESC i cLPDDENUMMODESCALLBACK;i u n1,DDSURFACEDESC i cLPDDENUMSURFACESCALLBACK;i;i i i;i mDDSURFACEDESC;i i i;i yIDirectDrawSurface;i i;i i;i i;i i;i;i i u;i u u u;i u i
+I:IDirectDrawClipper 6c14db85a73311cea5210020af0be560 IUnknown i i i i;i Im;i xIDirectDraw u;i i;i i u;i u i
+I:IDirectDrawPalette 6c14db84a73311cea5210020af0be560 IUnknown i i;i u u u i;i xIDirectDraw u i;i u u u i
+I:IDirectDrawSurface 6c14db81a73311cea5210020af0be560 IUnknown i xIDirectDrawSurface;i i;i i xIDirectDrawSurface i u n4,DDBLTFX;i mDDBLTBATCH u u;i u u xIDirectDrawSurface i u;i u xIDirectDrawSurface;?;i u i cLPDDENUMSURFACESCALLBACK;i xIDirectDrawSurface u;i i yIDirectDrawSurface;i u;i i;i yIDirectDrawClipper;i u i;i Im;i u;i i i;i yIDirectDrawPalette;i i;i mDDSURFACEDESC;i xIDirectDraw mDDSURFACEDESC;i;i i mDDSURFACEDESC u i;i i;i;i xIDirectDrawClipper;i u i;i i i;i xIDirectDrawPalette;i i;i i xIDirectDrawSurface i u n4,DDOVERLAYFX;i u;i u xIDirectDrawSurface
+I:IDirectDrawSurface7 06675a803b9b11d2b92f00609797ea5b IUnknown i xIDirectDrawSurface7;i i;i i xIDirectDrawSurface7 i u n4,DDBLTFX;i mDDBLTBATCH u u;i u u xIDirectDrawSurface7 i u;i u xIDirectDrawSurface7;?;i u i cLPDDENUMSURFACESCALLBACK7;i xIDirectDrawSurface7 u;i i yIDirectDrawSurface7;i u;i i;i yIDirectDrawClipper;i u i;i Im;i u;i i i;i yIDirectDrawPalette;i i;i mDDSURFACEDESC2;i xIDirectDraw mDDSURFACEDESC2;i;i i mDDSURFACEDESC2 u i;i i;i;i xIDirectDrawClipper;i u i;i i i;i xIDirectDrawPalette;i i;i i xIDirectDrawSurface7 i u n4,DDOVERLAYFX;i u;i u xIDirectDrawSurface7;i Im;i u;i u;i mDDSURFACEDESC2 u;i i i u u;i i i i;i i;i i;i;i u;i i;i u;i i
 I:IDirectManipulationContent b89962cb3d89442bbb585098fa0f9f16 IUnknown i i;i i;i i Y1;i i Y1 i;i xIUnknown u;i i u;i i u;i i u
 I:IDirectManipulationFrameInfoProvider fb759dba6f4c4c01874e19c8a05907f9 IUnknown i i i i
 I:IDirectManipulationManager fbf5d3b470c7416393225a6f660d6fbc IUnknown i i;i i;i i i i;i kMSG i;i i Y1;i xIDirectManipulationFrameInfoProvider i i Y3;i xIDirectManipulationFrameInfoProvider i i Y3
@@ -10660,6 +10995,10 @@ I:IDirectSound3DListener 279afa84498111cea5210020af0be560 IUnknown i i;i i;i i;i
 I:IDirectSound8 c50a7e93f39548349ef67fa99de50966 IDirectSound i i
 I:IDirectSoundBuffer 279afa85498111cea5210020af0be560 IUnknown i i;i i i;i i u i;i i;i i;i i;i i;i xIDirectSound kDSBUFFERDESC;i u u Im i Im i u;i u u u;i u;i i;i i;i i;i u;i;i i u i u;i
 I:IDirectSoundBuffer8 6825a44975244d82920f50e36ab3ab1e IDirectSoundBuffer i u kDSEFFECTDESC i;i u u i;i i u i Y3
+I:IDirectSoundCapture b021078189cd11d0af0800a0c925cd16 IUnknown i kDSCBUFFERDESC yIDirectSoundCaptureBuffer xIUnknown;i i;i i
+I:IDirectSoundCaptureBuffer b021078289cd11d0af0800a0c925cd16 IUnknown i i;i i i;i i u i;i i;i xIDirectSoundCapture kDSCBUFFERDESC;i u u Im i Im i u;i u;i;i i u i u
+I:IDirectSoundCaptureBuffer8 00990df40dbb4872833e6d303e80aeb6 IDirectSoundCaptureBuffer i i u i Y3;i u i
+I:IDirectSoundFullDuplex edcb4c7adaab4216a42e6c50596ddc1d IUnknown i i i kDSCBUFFERDESC kDSBUFFERDESC i u yIDirectSoundCaptureBuffer8 yIDirectSoundBuffer8
 I:IDirectSoundNotify b021078389cd11d0af0800a0c925cd16 IUnknown i u kDSBPOSITIONNOTIFY
 I:IDispatch 0002040000000000c000000000000046 IUnknown i i;i u u yITypeInfo;i i Ik u u i;i i i u u kDISPPARAMS mVARIANT mEXCEPINFO i
 I:IDragSourceHelper de5bf786477a11d2839d00c04fd918d0 IUnknown i kSHDRAGIMAGE xIDataObject;i i i xIDataObject
@@ -10710,7 +11049,7 @@ I:IFontDisp bef6e003a874101a8bba00aa00300cab IDispatch
 I:IFontEventsDisp 4ef6100aaf8811d0984600c04fc29993 IDispatch 
 I:IIdleSettings 8459446100534342a8fd088fabf11f32 IDispatch i Im;i i;i Im;i i;i i;i i;i i;i i
 I:IIdleTrigger d537d2b09fb34d3497391ff5ce7b1ef3 ITrigger 
-I:IImageList 43136eb8d36c11cfadbc00aa00a80033 IUnknown i Ik i;i Ik Ik i u
+I:IImageList 46eb5926582e40179fdfe8998daa0950 IUnknown i i i i;i i i i;i i i;i i i i;i i u i;i kIMAGELISTDRAWPARAMS;i i;i i u Im;i i mIMAGEINFO;i i xIUnknown i u;i i xIUnknown i i i i Y6;i i Y1;i i i;i i i;i i i;i i;i u;i u i;i i;i i i i;i;i i i i;i i;i i i;i xIUnknown i i i;i i;i i i i Y3;i i i;i i i
 I:IImageList2 192b9d8350fc457b90a02b82a8b5dae1 IImageList i i i;i i u i i;i i i i;i xIUnknown;i i Y1;i i u;i i i u;i kIMAGELISTDRAWPARAMS;i i;i i i u i i;i i i i xIUnknown u;i i xIImageList i xIUnknown u
 I:IInitializeSpy 0000003400000000c000000000000046 IUnknown i u u;i i u u;i u;i u
 I:IInputObject 68284faa6a4811d08c7800c04fd918b4 IUnknown i i kMSG;i;i kMSG
@@ -10772,6 +11111,7 @@ I:IMFPMediaPlayerCallback 766c8ffb5fdb4feaa28db912996f51bd IUnknown - kMFP_EVENT
 I:IMFPresentationClock 868ce85c8ea94f55ab82b009a910a805 IMFClock i xIMFPresentationTimeSource;i yIMFPresentationTimeSource;i i;i xIMFClockStateSink;i xIMFClockStateSink;i q;i;i
 I:IMFPresentationDescriptor 03cb271124d74db6a17ff3a7a479a536 IMFAttributes i i;i u i yIMFStreamDescriptor;i u;i u;i yIMFPresentationDescriptor
 I:IMFPresentationTimeSource 7ff12ccef76f41c2863b1666c8e5e139 IMFClock i yIMFClock
+I:IMFQualityManager 8d009d865b9f4115b1fc9f80d52ab8ab IUnknown i xIMFTopology;i xIMFPresentationClock;i xIMFTopologyNode i xIMFSample;i xIMFTopologyNode i xIMFSample;i xIUnknown xIMFMediaEvent;i
 I:IMFRateControl 88ddcd2103c3427591ed55ee3929328f IUnknown i i f;i i i
 I:IMFRateSupport 0a9ccdbcd7974563966794ec5d79292d IUnknown i i i i;i i i i;i i f i
 I:IMFReadWriteClassFactory e7fe2e12661c40da92f94f002ab67627 IUnknown i i i xIMFAttributes i Y4;i i xIUnknown xIMFAttributes i Y4
@@ -10779,8 +11119,10 @@ I:IMFRealTimeClientEx 03910848ab164611b10017b88ae2f248 IUnknown i i i i;i;i u i
 I:IMFSample c40a00f2b93a4d80ae8c5a1c634f58e4 IMFAttributes i i;i u;i i;i q;i i;i q;i i;i u yIMFMediaBuffer;i yIMFMediaBuffer;i xIMFMediaBuffer;i u;i;i i;i xIMFMediaBuffer
 I:IMFSampleGrabberSinkCallback 8c7b80bfee424b59b1df55668e1bdca8 IMFClockStateSink i xIMFPresentationClock;i i u q q i u;i
 I:IMFSampleGrabberSinkCallback2 ca86aa50c46e429eab2716d6ac6844cb IMFSampleGrabberSinkCallback i i u q q i u xIMFAttributes
+I:IMFSequencerSource 197cd21919cb4de1a64cacf2edcbe59e IUnknown i xIMFTopology u i;i u;i xIMFPresentationDescriptor i yIMFTopology;i u xIMFTopology;i u u
 I:IMFShutdown 97ec2ea40e42493797ac9d6d328824e1 IUnknown i;i i
 I:IMFSimpleAudioVolume 089edf13cf7143388d139e569dbdc319 IUnknown i f;i i;i i;i i
+I:IMFSinkWriter 3137f1cdfe5e4805a5d8fb477448cb3d IUnknown i xIMFMediaType i;i u xIMFMediaType xIMFAttributes;i;i u xIMFSample;i u q;i u i;i u;i u;i;i u i i Y3;i u i
 I:IMFSourceBuffer e2cd3a4baf254d3d9110da0e6f8ee877 IUnknown i;i yIMFMediaTimeRange;d;i d;d;i d;d;i d;i i u;i xIMFByteStream i;i;i d d
 I:IMFSourceBufferNotify 87e476232ceb45d69b88d8520c4dcbbc IUnknown -;-;- i;-;-
 I:IMFSourceReader 70ae66f2c8094e4f8915bdcb406b7993 IUnknown i u i;i u i;i u u yIMFMediaType;i u yIMFMediaType;i u i xIMFMediaType;i i kPROPVARIANT;i u u i i i yIMFSample;i u;i u i i Y3;i u i mPROPVARIANT
@@ -10793,6 +11135,7 @@ I:IMFTimer e56e4cbd8f7049d8a0f8edb3d6ab9bf2 IUnknown i u q xIMFAsyncCallback xIU
 I:IMFTopoLoader de9a6157f6604643b56adf9f7998c7cd IUnknown i xIMFTopology yIMFTopology xIMFTopology
 I:IMFTopology 83cf873af6da4bc8823fbacfd55dc433 IMFAttributes i i;i xIMFTopologyNode;i xIMFTopologyNode;i i;i u yIMFTopologyNode;i;i xIMFTopology;i q yIMFTopologyNode;i yIMFCollection;i yIMFCollection
 I:IMFTopologyNode 83cf873af6da4bc8823fbacfd55dc430 IMFAttributes i xIUnknown;i yIUnknown;i i;i i;i q;i i;i i;i u xIMFTopologyNode u;i u;i u yIMFTopologyNode i;i u yIMFTopologyNode i;i u xIMFMediaType;i u yIMFMediaType;i u xIMFMediaType;i u yIMFMediaType;i xIMFTopologyNode
+I:IMFTranscodeProfile 4adfdba37ab04953a62b461e7ff3da1e IUnknown i xIMFAttributes;i yIMFAttributes;i xIMFAttributes;i yIMFAttributes;i xIMFAttributes;i yIMFAttributes
 I:IMFTransform bf94c1215b054e6f8000ba598961414d IUnknown i i i i i;i i i;i u i u i;i u i;i u i;i yIMFAttributes;i u yIMFAttributes;i u yIMFAttributes;i u;i u i;i u u yIMFMediaType;i u u yIMFMediaType;i u xIMFMediaType u;i u xIMFMediaType u;i u yIMFMediaType;i u yIMFMediaType;i u i;i i;i q q;i u xIMFMediaEvent;i i u;i u xIMFSample u;i u u mMFT_OUTPUT_DATA_BUFFER i
 I:IMFVideoDisplayControl a490b1e4ab844d31a1b2181e03b1077a IUnknown i i i;i i i;i i i;i i i;i u;i i;i i;i Im;i;i i Im i i;i u;i i;i u;i i;i i;i i
 I:IMFVideoMediaType b99f381fa8f947a2a5afca3a225a3890 IMFMediaType i;i w16 Im i
@@ -10808,7 +11151,12 @@ I:IMMNotificationClient 7991eec97e894d8583906c703cec60c0 IUnknown i i u;i i;i i;
 I:IMalloc 0000000200000000c000000000000046 IUnknown i u;i i u;- i;u i;i i;-
 I:IMallocSpy 0000001d00000000c000000000000046 IUnknown u u;i i;i i i;- i;u i u Im i;i i i;i i i;u u i;i i i;i i i i;-;-
 I:IMarshal 0000000300000000c000000000000046 IUnknown i i i u i u i;i i i u i u i;i xIStream i i u i u;i xIStream i Y2;i xIStream;i u
+I:IMediaBuffer 59eff8b9938c4a2682f295cb84cdc837 IUnknown i u;i i;i Im i
 I:IMessageFilter 0000001600000000c000000000000046 IUnknown u u i u kINTERFACEINFO;u i u u;u i u u
+I:IMetaDataDispenser 809c652e739611d2977100a0c9b4d50c IUnknown i i u i yIUnknown;i i u i yIUnknown;i i u u i yIUnknown
+I:IMetaDataDispenserEx 31bcfce2dafb11d29f8100c04f79a0a3 IMetaDataDispenser i i kVARIANT;i i mVARIANT;i xITypeInfo u i yIUnknown;i i u i;i i i i i i u i;i i i i i i i u i
+I:IMetaDataImport 7dac8207d3ae4c759b6792801a497d44 IUnknown - i;i i i;i i u;i Im i u i;i Im u i u i;i Im i u i;i i u i;i i u i i;i i;i u i u i i i;i u i i;i u i i u i;i u i yIUnknown i;i Im u i u i;i Im u i i u i;i Im u i u i;i Im u i i u i;i Im u i u i;i Im u i i u i;i Im u i u i;i Im u i u i;i Im u i i u i;i Im u u i u i;i u i i u i;i u i i u i;i u i i u i;i u i i u i;i u i i u i i Im i i i;i u i i u i Im i;i Im u i u i;i Im u i u i;i u i i u i i i i i i i u i;i Im u i u i;i u u i;i u i i u i i;i u Im i;i u i i;?;i u Im i;i u i u i;i Im i u i;i u Im i;i u Im;i Im i u i;i u i u i;i u i i u i i;i Im i u i;i Im i u i;i Im i u i;i u u i;i Im u u i u i;?;i u i i;i u i i u i i Im i i i i Im i;i u i i u i i Im i i Im i;i u i i u i i Im i i Im i i i i u i;i u i i i u i i i Im i;?;i u;i u i;i i u i;i u i
+I:IMetaDataImport2 fce5efa08bba4f8ea0368f2022b08466 IMetaDataImport i Im u i u i;i u i i i i i u i;i u i Im i;i Im u i u i;i u i i;i i i;i i u i;i Im u i u i
 I:IModalWindow b4db165770d7485e8e3e6fcb5a5c1802 IUnknown i i
 I:IMoniker 0000000f00000000c000000000000046 IPersistStream i xIBindCtx xIMoniker i Y3;i xIBindCtx xIMoniker i Y3;i xIBindCtx u yIMoniker yIMoniker;i xIMoniker i yIMoniker;i i yIEnumMoniker;i xIMoniker;i i;i xIBindCtx xIMoniker xIMoniker;i xIBindCtx xIMoniker i;i yIMoniker;i xIMoniker yIMoniker;i xIMoniker yIMoniker;i xIBindCtx xIMoniker Im;i xIBindCtx xIMoniker i i yIMoniker;i i
 I:IMonthlyDOWTrigger 77d025a390fa43aab52ecda5499b946a ITrigger i i;i i;i i;i i;i i;i i;i i;i i;i Im;i i
@@ -10864,6 +11212,7 @@ I:IRegisteredTaskCollection 86627eb442a741e4a4d9ac33a72f2d52 IDispatch i i;i v y
 I:IRegistrationInfo 416d8b73cb414ea1805c9be9a5ac4a74 IDispatch i Im;i i;i Im;i i;i Im;i i;i Im;i i;i Im;i i;i Im;i i;i Im;i i;i mVARIANT;i v;i Im;i i
 I:IRegistrationTrigger 4c8fec3ac2184e0cb23d629024db91a2 ITrigger i Im;i i
 I:IRepetitionPattern 7fb9acf126be400e85b5294b9c75dfd6 IDispatch i Im;i i;i Im;i i;i i;i i
+I:IRestrictedErrorInfo 82ba70924c88427da7bc16dd93feb67e IUnknown i Im i Im Im;i Im
 I:IResultsFolder 96e5ae6d6ae14b1c900cc6480eaa8828 IUnknown i xIShellItem;i i Im;i xIShellItem;i i;i
 I:IRichEditOle 00020d0000000000c000000000000046 IUnknown i yIOleClientSite;i;i;i i mREOBJECT u;i mREOBJECT;i i i i;i i i;i i i;i i i;i i u;i i;i i xIStorage;i;i i;i i u yIDataObject;i xIDataObject u i
 I:IRunnableObject 0000012600000000c000000000000046 IUnknown i i;i xIBindCtx;i;i i i;i i
@@ -10969,11 +11318,6 @@ I:IXAPO a410b98498394819a0be2856ae6b3adb IUnknown i Im;i i i Im;i i i Im;i i u;-
 I:IXAPOParameters 26d95c6680f2499aad545ae7f01c6d98 IUnknown - i u;- i u
 I:IXAudio2 2b02e3cf2e0b4ec3be451b2a3fe7210d IUnknown i xIUnknown;- xIUnknown;i yIUnknown i u f xIUnknown kXAUDIO2_VOICE_SENDS kXAUDIO2_EFFECT_CHAIN;i yIUnknown u u u u kXAUDIO2_VOICE_SENDS kXAUDIO2_EFFECT_CHAIN;i yIUnknown u u u i kXAUDIO2_EFFECT_CHAIN i;i;-;i u;- i;- i i
 I:IXAudio2Extension 84ac29bbd61944d2b197e4acf7df3ed6 IUnknown - i i;- i
-I:MenuItem 0178fad1b3614b2796ad67c57ebf2e1d IDispatch i Im;i Im;i Im;i Im;i;i i
-I:Node f81ed80078394447945d8e15da59ca55 IDispatch i Im;i i Im;i Im;i i;i Im
-I:Properties 2886abc2a42542b291c6e25c0e04581c IDispatch i yIUnknown;i i Im;i i;i i
-I:Property 4600c3a5e30141d8b6d0ef2e4212e0ca IDispatch i mVARIANT;i v;i Im
-I:View 6efc2da2b38c457e9abbed2d189b8c38 IDispatch i Im;i i;i Im;i Im;i v yIDispatch;i yIDispatch;i i i;i Im;i;i i;i i;i i i;i v;i;i v;i;i v;i;i i v;i i;i v Im;i Im;i v;i;i i;i i v;i i i i i;i Im;i;i i;i i;i;i;i i;i Im;i i;i Im;i i i Im;i i i;i i;i i;i yIDispatch
 J:0000000000000000c000000000000046 IUnknown
 J:0000000100000000c000000000000046 IClassFactory
 J:0000000200000000c000000000000046 IMalloc
@@ -11055,7 +11399,7 @@ J:000214ee00000000c000000000000046 IShellLinkA
 J:000214f200000000c000000000000046 IEnumIDList
 J:000214f900000000c000000000000046 IShellLinkW
 J:000214fa00000000c000000000000046 IExtractIconW
-J:0178fad1b3614b2796ad67c57ebf2e1d MenuItem
+J:00990df40dbb4872833e6d303e80aeb6 IDirectSoundCaptureBuffer8
 J:027947e1d73111cea357000000000001 IEnumWbemClassObject
 J:02820e197b984ed2b2e8fdccceff619b IActionCollection
 J:035f3ab4482e4e50b41f8a7f8bd8960b IDXGIResource
@@ -11067,7 +11411,9 @@ J:0439fc60ca4449948dee3a9af7b732ec IDWriteFactory2
 J:045fa593879942b8bc8d8968c6453507 IMFMediaBuffer
 J:04b0f1a7949044bc96e14296a31252e2 IFileOperationProgressSink
 J:05008617fbfd4051a790144884b4f6a9 IDXGIDevice2
+J:05eec05d8f7d4362b999d1baf357c704 IDirect3DResource9
 J:061522476f50465a9245118bfd3b6007 ID2D1Factory
+J:06675a803b9b11d2b92f00609797ea5b IDirectDrawSurface7
 J:07ddcd52020e4de8ac336c953d83f92d IDWriteTextLayout3
 J:08256209099a4b34b86dc22b110e7771 IDWriteLocalizedStrings
 J:0869759f4f00413fb03e2bda45404d0f ID2D1Factory3
@@ -11078,6 +11424,7 @@ J:0a9ccdbcd7974563966794ec5d79292d IMFRateSupport
 J:0bd7a1be7a1a44db8397cc5392387b5e IMMDeviceCollection
 J:0c733a302a1c11ceade500aa0044773d ISequentialStream
 J:0c9fb851e5c943eba370f0677b13874c IOperationsProgressDialog
+J:0cfbaf3a9ff6429a99b3a2796af8b89b IDirect3DSurface9
 J:0e700be19db611d1a1ce00c04fd75d13 IEnumExtraSearch
 J:1008c4a0761311cf9af10020af6e72f4 IChannelHook
 J:1093c18f8d5e43f0b0640917311b525e IDWriteTextLayout2
@@ -11091,6 +11438,7 @@ J:148bd528a2ab11ceb11f00aa00530503 IEnumWorkItems
 J:148bd52ba2ab11ceb11f00aa00530503 ITaskTrigger
 J:1841e5c816b0489bbcc844cfb0d5deae ID3D11DeviceChild
 J:192b9d8350fc457b90a02b82a8b5dae1 IImageList2
+J:197cd21919cb4de1a64cacf2edcbe59e IMFSequencerSource
 J:1a0d84381d974ec1aef9a2fb86ed6acb IDWriteFontList
 J:1ab42875c57f4be9bd859cd78d6f55ee ID2D1ColorContext1
 J:1ac3d9f0175c11d195be00609797ea4f IPersistFolder2
@@ -11104,14 +11452,15 @@ J:1cf2b120547d101b8e6508002b2bd119 IErrorInfo
 J:1edd949198534299898f6432983b6f3a IDWriteGdiInterop
 J:1f9fc1d0c39b4b26817f011967d3440e IPropertyDescriptionList
 J:2047e320f2a911ceae6508002b2e1262 IShellFolderViewCB
-J:225120d61e0f40a393fe1079e6a8017b Document
 J:22f03340547d101b8e6508002b2bd119 ICreateErrorInfo
 J:22f55882280b11d0a8a900a0c90c2004 IPropertyBag2
 J:235a74968351414cbcd46672ab2d8e00 ID2D1DeviceContext3
 J:23bc3f0a698b4357886bf24d50671334 IWICComponentInfo
 J:2411e7e112ac4ccfbd149798e8534dc0 IDXGIAdapter
 J:24918acc64b337c18ca974a66e9957a8 IAudioSessionEvents
+J:24f416e61f674aa7b88ed33f6f3128a1 IDirect3DVolume9
 J:24fa67d5d1d04dc5995cc0efdc191fb5 IMFMediaKeySession
+J:2518526ce7894111a7b947ef328d13e6 IDirect3DVolumeTexture9
 J:2659b475eeb848b78f07b378810f48cf IShellItemFilter
 J:26a0adc3ce264672930469552edd3faf IMFAudioMediaType
 J:26d95c6680f2499aad545ae7f01c6d98 IXAPOParameters
@@ -11123,7 +11472,6 @@ J:279afa86498111cea5210020af0be560 IDirectSound3DBuffer
 J:27f2a9044eb8441d96780563f53e3e2f IDWriteFontFace4
 J:28211a437d89476f81812d6159b220ad ID2D1Effect
 J:28506e39ebf646a1bb47fd85565ab957 ID2D1DrawingStateBlock
-J:2886abc2a42542b291c6e25c0e04581c Properties
 J:28acf5097f5c48f68611f316010a6380 ID3D11UnorderedAccessView
 J:28b85a3d60a048bd9ba15ce8d9ea3a6d IDirectManipulationViewport
 J:29748ed68c9c4a6abe0bd912e8538944 IDWriteFont2
@@ -11131,6 +11479,7 @@ J:29748ed68c9c4a6abe0bd912e8538944 IDWriteFont3
 J:29aff080182a4a5daf3b448f3a6346cb IMFVideoPresenter
 J:2a9c35dad35741f4bbc1207ac1b1f3cb IBootTrigger
 J:2b02e3cf2e0b4ec3be451b2a3fe7210d IXAudio2
+J:2b4b1cc8a4ad41f88322ca86fc3ec675 ID3D10DepthStencilState
 J:2c1d867dc29041c8ae7e34a98702e9a5 ID2D1PrintControl
 J:2cd0bd52bcd54b89b62ceadc0c031e7d IMFMediaEventGenerator
 J:2cd2d921c44744a7a13c4adabfc247e3 IMFAttributes
@@ -11167,15 +11516,17 @@ J:3017056d9a914e90937d746c72abbf4f IPropertyStoreCache
 J:30572f99dac641dba16e0486307e606a IDWriteFactory1
 J:30989668e1c94597b395458eedb808df IWICMetadataQueryReader
 J:3127ca40446e11ce813500aa004bb851 IErrorLog
+J:3137f1cdfe5e4805a5d8fb477448cb3d IMFSinkWriter
+J:31bcfce2dafb11d29f8100c04f79a0a3 IMetaDataDispenserEx
 J:31e6e7bce0ff4d468c64a0a8c41c15d3 ID2D1Multithread
 J:33ae5ea64316436f8dddd73d22f829ec IMF2DBuffer2
 J:3409e9305a3911d183fa00a0c90dc849 IContextMenuCB
 J:36116642d7134b979b837484a9d00433 IFileDialogControlEvents
 J:361bbdc7e6ee4e13be5858e2240c810f IExplorerBrowserEvents
+J:36b013e628114845baa7d623fe0df104 ID3D11ShaderTrace
 J:36f846fc225648b6b58ee2b638316581 IMFMediaEventQueue
 J:380f5cad1b5e42f2805d637fd392d31e IPropertyChangeArray
 J:38325b96effb4022ba022e795b70275c ID3D11GeometryShader
-J:383d4d97fc44478bb1396323dc48611c Columns
 J:390380682b464afd86627bb6f868d221 ITaskNamedValuePair
 J:394ea6a30c344321950b6ca20f0be6c7 ID2D1DeviceContext2
 J:3b16811b6a434ec9a8133d930c13b940 IWICBitmapFrameDecode
@@ -11192,19 +11543,21 @@ J:416d8b73cb414ea1805c9be9a5ac4a74 IRegistrationInfo
 J:41d949ab9862444a80f6c261334da5eb IActivateAudioInterfaceCompletionHandler
 J:4221b2e1895546c0bd5bde9897565de7 IUriBuilder
 J:42f85136db7e439c85f1e4075d135fc8 IFileDialog
-J:43136eb8d36c11cfadbc00aa00a80033 IImageList
 J:43826d1ee71842eebc55a1e261c37bfe IShellItem
 J:44aca674e8fc11d0a07c00c04fb68820 IWbemContext
 J:44aca675e8fc11d0a07c00c04fb68820 IWbemCallResult
 J:44ae0fa8ea3141098d2e4cae4997c555 IMFMediaType
 J:4556be703abd4f7090be421780a6f515 IDWriteGdiInterop1
 J:45e2b4aeb1c311d0b92f00a0c90312e1 IShellLinkDataList
-J:4600c3a5e30141d8b6d0ef2e4212e0ca Property
 J:4657278b411b11d2839a00c04fd918d0 IDropTargetHelper
+J:469e07f7045a48d5aa1268a478cdf75d ID3D11ModuleInstance
+J:46eb5926582e40179fdfe8998daa0950 IImageList
 J:47dd575dac054cdd80499b02cd16f44c ID2D1Device
 J:483473d7cd464f9d9d3a3112aa80159d ID2D1Properties
 J:48570b85d1ee4fcda250eb350722b037 ID3D11Buffer
+J:4968b6019d004cde83468e7f675819b6 ID3D10PixelShader
 J:4a5031b11f3f4db0a4624530ed8b0451 IPrintAsyncNotifyChannel
+J:4adfdba37ab04953a62b461e7ff3da1e IMFTranscodeProfile
 J:4b0b5bd3079745498ac5fe915cc53856 IDWriteFactory4
 J:4b35d0cd1e1542589c981b1333f6dd3b ID3D11Asynchronous
 J:4c3d624dfd6b49a3b9b709cb3cd3f047 IExecAction
@@ -11217,10 +11570,12 @@ J:4ef6100aaf8811d0984600c04fc29993 IFontEventsDisp
 J:4f5b196ec2bd495ebd011fded38e4969 ID3D11ComputeShader
 J:5009834f2d6a41ce9e1b17c5aff7a782 IWICBitmapFlipRotator
 J:5038fc9882ff436d8728a512a57c9dc1 IWeeklyTrigger
+J:51b0ca8bec0b4519870d8ee1cb5017c7 ID3D10Effect
 J:53585141d9f840958321d73cf6bd116b IDWriteFontSet
 J:53585141d9f840958321d73cf6bd116c IDWriteFontCollection1
 J:537370376d14410b9bfe0b182bb70961 IDWriteTextLayout
 J:53dd9855a3b04d5b82e126e25c5e5797 ID2D1LookupTable3D
+J:541332201ce843d382369855c5ceecff ID3D11FunctionLinkingGraph
 J:545b3a4832834f62866fa62d8f598f9f IMFVideoSampleAllocatorEx
 J:54d7898aa06140a7bec7e465bcba2c4f ID2D1CommandSink
 J:54ec77fa137744e68c3288fd5f44c84c IDXGIDevice
@@ -11229,7 +11584,10 @@ J:553a9ff356934df7b52b74806f7f2eb9 IDWriteTextAnalyzer2
 J:55f1112b1dc24b3c9541f46894ed85b6 IDWriteTypography
 J:56c03d9c9dbb45f5ab4bd80f47c05938 IMFStreamDescriptor
 J:56fdf342fd6d11d0958a006097c9a090 ITaskbarList
+J:580ca87e1d3c4d54991db7d3e3c298ce IDirect3DBaseTexture9
 J:5810cd440ca04701b3fabec5182ae4f6 IDWriteTextAnalysisSink
+J:59a6cd0ee10d4c1f88c063aba1daf30e ID3D11Linker
+J:59eff8b9938c4a2682f295cb84cdc837 IMediaBuffer
 J:5a58797da72c478d8ba2efc6b0efe88e ID3D12ShaderReflection
 J:5bc8a76b869a46a39b03fa218a66aebe IMFCollection
 J:5cb31c0561ff418fafdacaaf41421a38 IMFMediaKeys
@@ -11243,6 +11601,7 @@ J:602d4995b13a429ba66e1935e44f4317 ITaskbarList2
 J:61744fc785b54791a9b0272276309b13 IFileDialog2
 J:618736e03c3d11cf810c00aa00389b71 IAccessible
 J:62baa2d2ab5441b7b872787e0106a421 ID2D1PathGeometry1
+J:6316be8854cd4040ab4420461bc81f68 ID3D10GeometryShader
 J:639cfad80fb44b21a58a067920120009 IDWriteTextAnalysisSource1
 J:641dd20b4d4149ccaba3174b9477bb08 IAudioSessionNotification
 J:65019f758da2497cb32cdfa34e48ede6 ID2D1Image
@@ -11255,11 +11614,15 @@ J:688e1a58509447c8adc8fbcea60ae92b IDWriteTextAnalysisSource
 J:689f1f85c72e4e338f1985754efd5ace ID2D1DrawingStateBlock1
 J:6a0083f989474c1d9ce0cdee22b23135 IMFMediaKeySessionNotify
 J:6a67614b68284fecaa546d52e8f1f2db IRunningTaskCollection
+J:6c14db80a73311cea5210020af0be560 IDirectDraw
+J:6c14db81a73311cea5210020af0be560 IDirectDrawSurface
+J:6c14db84a73311cea5210020af0be560 IDirectDrawPalette
+J:6c14db85a73311cea5210020af0be560 IDirectDrawClipper
+J:6d3bdbdc5b024415b852ce5e8bccb289 IDirect3DPixelShader9
 J:6d4865fe0ab84d918f625dd6be34a3e0 IDWriteFontFileStream
 J:6d5140c1743611ce803400aa006009fa IServiceProvider
 J:6e8c49fba3714770b44029086022b741 ID3D11Counter
 J:6ef2a66047c04666b13dcbb717f2fa2c IMFMediaSink
-J:6efc2da2b38c457e9abbed2d189b8c38 View
 J:6f15aaf2d2084e899ab4489535d34f9c ID3D11Texture2D
 J:6f49ff73672749aca008d98cf5e70048 IAudioClock2
 J:6f79d5583e964549a1d17d75d2288814 IPropertyDescription
@@ -11284,6 +11647,7 @@ J:7836d24868cc4df6b9e8de991bf62eb7 ID2D1DeviceContext5
 J:790b633764f84ff5a269b32bc2af27a7 IDirectManipulationUpdateHandler
 J:79184a668664423f97f1637356a5d812 ITaskFolderCollection
 J:791e82983ef342309880c9bdecc42064 IDWriteBitmapRenderTarget1
+J:794950f2adfc458a905e10a10b0b503b IDirect3DSwapChain9
 J:7991eec97e894d8583906c703cec60c0 IMMNotificationClient
 J:79eac9c0baf911ce8c8200aa004ba90b IBinding
 J:79eac9c1baf911ce8c8200aa004ba90b IBindStatusCallback
@@ -11302,7 +11666,9 @@ J:7bf80980bf32101a8bbb00aa00300cab IPicture
 J:7bf80981bf32101a8bbb00aa00300cab IPictureDisp
 J:7c5f86dac7a14f05b8e155a179fe5a35 IDWriteColorGlyphRunEnumerator1
 J:7c857801738111cf884d00aa004b2e24 IWbemObjectSink
+J:7c9dd65ed3f74529acee785830acde35 IDirect3DIndexBuffer9
 J:7d97dbf7e08542d481e36a883bded118 IDWriteGlyphRunAnalysis
+J:7dac8207d3ae4c759b6792801a497d44 IMetaDataImport
 J:7dc9d5f99ed944ec9bbf0600bb589fbb IMF2DBuffer
 J:7def34c19d924c99b3b3db94a9d4191b IPrintAsyncNotifyCallback
 J:7e9fb0d3919f4307ab2e9b1860310c93 IShellItem2
@@ -11311,10 +11677,12 @@ J:7f1f79e52796416c8f55700f911445e5 ID2D1TransformedImageSource
 J:7fb9acf126be400e85b5294b9c75dfd6 IRepetitionPattern
 J:7fee9e9a4a8947a6899cb6a53a70fb67 IMFActivate
 J:7ff12ccef76f41c2863b1666c8e5e139 IMFPresentationTimeSource
+J:809c652e739611d2977100a0c9b4d50c IMetaDataDispenser
 J:80dad800e21f4e8396cebfcce500db7c IDWriteTextAnalyzer1
+J:81bdcbca64d4426dae8dad0147f4275c IDirect3D9
 J:8223732681114f7cbcf4b5c1175564fe ID2D1GdiMetafileSink
 J:8267bbe3f890491cb7b62db1ef0e5d2b INetFwServiceRestriction
-J:82dbea438ca444bca2cad18741059ec8 Extensions
+J:82ba70924c88427da7bc16dd93feb67e IRestrictedErrorInfo
 J:83015eadb1e640d0a98a37145ffe1ad1 IMFMediaEngineEx
 J:8339fde3106f47ab83731c6295eb10b3 IDWriteInlineObject
 J:839d1216bb2e412bb7f4a9dbebe08ed1 ID3D11View
@@ -11325,6 +11693,7 @@ J:8459446100534342a8fd088fabf11f32 IIdleSettings
 J:84ac29bbd61944d2b197e4acf7df3ed6 IXAudio2Extension
 J:84bccd235fde4cdbaea4af64b83d78ab IFileSaveDialog
 J:852f2087802c4037ab60ff2e7ee6fc01 ID2D1Device3
+J:85c312273de54f009b3af11ac38c18b5 IDirect3DTexture9
 J:85df50811b244f32878ad9d14df4cb77 ITriggerCollection
 J:86627eb442a741e4a4d9ac33a72f2d52 IRegisteredTaskCollection
 J:868ce85c8ea94f55ab82b009a910a805 IMFPresentationClock
@@ -11345,6 +11714,7 @@ J:8cc497c3a1df11ce809800aa0047be5d ITextFont
 J:8cc497c4a1df11ce809800aa0047be5d ITextPara
 J:8cc497c5a1df11ce809800aa0047be5d ITextStoryRanges
 J:8cfac062a0804c159a88aa7c2af80dfc ITaskFolder
+J:8d009d865b9f4115b1fc9f80d52ab8ab IMFQualityManager
 J:8d536ca10cca4956a837786963755584 ID3D11ShaderReflection
 J:8e5c6061628a4c8e8264bbe45cb3d5dd ID3D11HullShader
 J:8fd4711d2d024c8c87e3eff699de127e ITaskSettings
@@ -11371,6 +11741,23 @@ J:98325047c67141748d81defcd3f03186 INetFwPolicy2
 J:98a1b0bb03eb4935ae7c93c1fa0e1c93 IMFMediaEngine
 J:99caf010415e11cf881400aa00b569f5 IFillLockBytes
 J:9a1b41c3d3bb466a87fcfe67556a3b65 IDWriteFactory3
+J:9b7e4c00342c4106a19f4f2704f689f0 ID3D10DeviceChild
+J:9b7e4c01342c4106a19f4f2704f689f0 ID3D10Resource
+J:9b7e4c02342c4106a19f4f2704f689f0 ID3D10Buffer
+J:9b7e4c03342c4106a19f4f2704f689f0 ID3D10Texture1D
+J:9b7e4c04342c4106a19f4f2704f689f0 ID3D10Texture2D
+J:9b7e4c05342c4106a19f4f2704f689f0 ID3D10Texture3D
+J:9b7e4c07342c4106a19f4f2704f689f0 ID3D10ShaderResourceView
+J:9b7e4c08342c4106a19f4f2704f689f0 ID3D10RenderTargetView
+J:9b7e4c09342c4106a19f4f2704f689f0 ID3D10DepthStencilView
+J:9b7e4c0a342c4106a19f4f2704f689f0 ID3D10VertexShader
+J:9b7e4c0b342c4106a19f4f2704f689f0 ID3D10InputLayout
+J:9b7e4c0c342c4106a19f4f2704f689f0 ID3D10SamplerState
+J:9b7e4c0d342c4106a19f4f2704f689f0 ID3D10Asynchronous
+J:9b7e4c0e342c4106a19f4f2704f689f0 ID3D10Query
+J:9b7e4c0f342c4106a19f4f2704f689f0 ID3D10Device
+J:9b7e4c10342c4106a19f4f2704f689f0 ID3D10Predicate
+J:9b7e4c11342c4106a19f4f2704f689f0 ID3D10Counter
 J:9bb4ab81ab1a4d8fb506fc04200b6ee7 ID3D11RasterizerState
 J:9c4c62775027441eafaeca1f542da009 INetFwRules
 J:9c86f320dee34dd1b972a303f26b061e IRegisteredTask
@@ -11382,10 +11769,13 @@ J:9edde9e78dee47ea99dfe6faf2ed44bf IWICBitmapDecoder
 J:9f7dea84c30b424580b600e9f646f1b4 INetworkSettings
 J:9fdac92a187648c3afad25b94f84a9b6 ID3D11DepthStencilView
 J:a0638c2b646543959ae7a321a9fd2856 IMFAudioPolicy
+J:a0cade0f06d54cf4a1c7f3cdd725aa75 IDirect3DDeviceManager9
 J:a16907d7bc02480199e88cf7f485f774 ID2D1GeometryRealization
 J:a2296057ea424099983b539fb6505426 ID2D1Bitmap
 J:a24bc4d1769e43f7801398ff566c18e2 ID3D11CommandList
 J:a27003cf23544f2a8d6aab7cff15437e IMFAsyncCallback
+J:a2a0729289af4345be2ec53d9fbb6e9f ID3D10RasterizerState
+J:a2f05a0927a242b5bc0eac163ef49d9b IApartmentShutdown
 J:a39ee7486a274817a6f213914bef5890 IUri
 J:a410b98498394819a0be2856ae6b3adb IXAPO
 J:a44472e18dfb4e6084926e2861c9ca8b ID2D1Device2
@@ -11404,14 +11794,16 @@ J:ac7b67a6183e49c1a8230ebe40b0db29 ID2D1SvgElement
 J:acd166968c144f5d877efe3fc1d32737 IDWriteFont
 J:acd166968c144f5d877efe3fc1d32738 IDWriteFont1
 J:ad4c1b004bf7422f9175756693d9130d IMFByteStream
-J:ad4d6ca6912f409ba26e7fd234aef542 Extension
 J:ae02eedbc73546908d525a8dc20213aa IDXGIOutput
 J:ae1572f45dd04777998b9279472ae63b ID2D1GradientStopCollection1
 J:aec22fb876f346399be028eb43a67a2e IDXGIObject
 J:af230d27baba4e42acedf524f22cfce2 INetFwRule
 J:af671749d2414db88e41dcc2e5c1a438 ID2D1SvgGlyphStyle
+J:b021078189cd11d0af0800a0c925cd16 IDirectSoundCapture
+J:b021078289cd11d0af0800a0c925cd16 IDirectSoundCaptureBuffer
 J:b021078389cd11d0af0800a0c925cd16 IDirectSoundNotify
 J:b06fe5b943ec4393881bdbe4dc72fda7 IDWriteFontDownloadListener
+J:b07c4fe5310d4ba8a23c4f0f206f218b IDirect3DStateBlock9
 J:b0ae62fdbe3446e79caad361facbb9cc IDirectManipulationUpdateManager
 J:b0d941a085e74d8b9fd35ced9934482a IDWriteTextAnalysisSink1
 J:b0e06fe081924e1ab1ca36d7414710b2 ID3D11ShaderResourceView
@@ -11426,6 +11818,7 @@ J:b4db165770d7485e8e3e6fcb5a5c1802 IModalWindow
 J:b4ef826b63c346e4a504ef69e4f7ea4d ITaskNamedValueCollection
 J:b4f34a1923834d7694f6ec343657c3dc ID2D1CommandList
 J:b63ea76d1f85456fa19c48159efa858b IShellItemArray
+J:b64bb1b5fd704df6bf9119d0a12455e3 IDirect3DVertexBuffer9
 J:b66f034fd0e240abb4366de39e321a94 IWICColorTransform
 J:b71e60525aea4fa3832ef60d431f7e91 IDWriteFontDownloadQueue
 J:b7924baa391b412a8c5ce44cc2d867dc IDWriteRenderingParams3
@@ -11467,15 +11860,18 @@ J:c46ca5903c3f11d2bee60000f805ca57 IQueryAssociations
 J:c50a7e93f39548349ef67fa99de50966 IDirectSound8
 J:c56156c6ea5b48a59df8fbe035d0929e IMFMediaEngineClassFactoryEx
 J:c8adbd64e71e48a0a4de185c395cd317 IAudioCaptureClient
+J:c902b03f60a749ba99362a3ab37a7e33 ID3D10View
 J:c9b664e574a143789ac2eefc37a3f4d8 ID2D1ImageSource
 J:c9cdb0ddf8c94e70b7c2301c80292c5e ID2D1SvgAttribute
 J:ca86aa50c46e429eab2716d6ac6844cb IMFSampleGrabberSinkCallback2
+J:cac701ee80fc4122824210b39c8cec34 ID3D11Module
 J:cafcb56c6ac34889bf479e23bbd260ec IDXGISurface
 J:cca920e452f0492bbfa829c72ee0a468 IDWriteFontCollectionLoader
 J:cd63314f3fba4a1b812cef96358728e7 IAudioClock
 J:cde725b0ccc94519917e325d72fab4ce IFolderView
 J:ce25f8fd863b4d139651c1f88dc73fe2 IDWriteAsyncResult
 J:cfee3140115747ca8b8531bfcf3f2d0e IDWriteStringList
+J:d0223b96bf7a43fd92bda43b0d82b9eb IDirect3DDevice9
 J:d182108f4ec6443faa42a71106ec825f IMFMediaStream
 J:d21768e123a44823a14b7c3eba85d658 ID2D1Device1
 J:d31fbe17f15741a28d24cb779e0560e8 IDWriteColorGlyphRunEnumerator
@@ -11491,9 +11887,11 @@ J:d666063f15874e4381f1b948e807363f IMMDevice
 J:d6c0074787b7425eb84d44d108560afd ID3D11Query
 J:d6dd68d186fd433286669abedea2d24c IRawElementProviderSimple
 J:d7bdb15956834a46bc9c72dc720b858b ID2D1Device4
+J:d80dd70c8d2f475194a103c79b3556db ID3D11LinkingNode
 J:d8b768ff64bc4e66982bec8e87f693f7 IDWriteFontFace2
 J:d8cd007fd08f41919bfc236ea7f0e4b5 IWICBitmapDecoderInfo
 J:d8ec27bb3f3b4042b10a4acfd924d453 IColumnManager
+J:d9771460a6954f26bbd327b840b541cc IDirect3DQuery9
 J:d98d51e5c9b4496aa9c118980261cf0f IPrincipal
 J:da20d8ef812a4c43980262ec4abd7add IDWriteFontFamily
 J:da20d8ef812a4c43980262ec4abd7ade IDWriteFontList1
@@ -11505,6 +11903,7 @@ J:dc102f47a12d4b1c822d9e117e33043f IDWriteInMemoryFontFileLoader
 J:dc12a680737f11cf884d00aa004b2e24 IWbemQualifierSet
 J:dc12a681737f11cf884d00aa004b2e24 IWbemClassObject
 J:dc8e63f3d12b4952b47b5e45026a862d ID3D11Resource
+J:dd13c59c36fa4098a8fbc7ed39dc8546 IDirect3DVertexDeclaration9
 J:ddf57cba954346e4a12bf207a0fe7fed ID3D11ClassLinkage
 J:de5bf786477a11d2839d00c04fd918d0 IDragSourceHelper
 J:de9a6157f6604643b56adf9f7998c7cd IMFTopoLoader
@@ -11520,7 +11919,6 @@ J:e467b94ea7134562a802816a42e9008a IMFMediaSourceExtension
 J:e4819ddc4cf04025bd265de82a3e07b7 ID3D11InputLayout
 J:e4fbcf03223d4e819333d635556dd1b5 IWICBitmapClipper
 J:e56e4cbd8f7049d8a0f8edb3d6ab9bf2 IMFTimer
-J:e5e2d9705bb343068804b0968a31c8e6 Frame
 J:e6fdd21a163f49759c8ca69f1ba37034 IFileDialogCustomize
 J:e7174cfa1c9e48b18866626226bfc258 IMFDXGIBuffer
 J:e7fe2e12661c40da92f94f002ab67627 IMFReadWriteClassFactory
@@ -11532,8 +11930,11 @@ J:ea82e40d51dc4f3393d4db7c9125ae8c ID3D11PixelShader
 J:eaf3a2daecf44d24b644b34f6842024b IDWritePixelSnapping
 J:eb533d5d2db640f897a9494692014f07 IMFDXGIDeviceManager
 J:ec5ec8a9c39543149c7754d7a935ff70 IWICImagingFactory
+J:edad8d198a354d6d85662ea276cde161 ID3D10BlendState
+J:edcb4c7adaab4216a42e6c50596ddc1d IDirectSoundFullDuplex
 J:ef8a81355cc645fe8825c5a0724eb819 IDWriteTextRenderer
 J:efa008f9f7a148bfb05cf224713cc0ff IDWriteFontFallback
+J:efc5557e626546138a9443857889eb36 IDirect3DVertexShader9
 J:f04061ac16594a3fa954775aa57fc083 IAssocHandler
 J:f164edf1cc7c4f0d9a9434222625c393 IInternetSecurityManagerEx
 J:f1c0ca5292a34f00b4cef35691efd9d9 ID2D1SvgStrokeDashArray
@@ -11546,7 +11947,6 @@ J:f582c5080f36490c997731eece268cfa ID3D11DomainShader
 J:f5bc8fc5536d4f77b852fbc1356fdeb6 ITaskDefinition
 J:f6696e8274f74f3da1788a5e09c3659f IMFClockStateSink
 J:f67e0edd9e3d4ecc8c324183253dfe70 IDWriteTextFormat2
-J:f81ed80078394447945d8e15da59ca55 Node
 J:f8fb5c27c6b34f75a4c8439af2ef564c ID3D11Texture1D
 J:f917bc8a1bba4478a2451bde03eb9431 IPropertyChange
 J:f9976f46f64244c197cada32ea2a2635 ID2D1Factory6
@@ -11558,10 +11958,11 @@ J:fbf5d3b470c7416393225a6f660d6fbc IDirectManipulationManager
 J:fc0ca0a7c3164fd290313e628e6d4f23 IObjectWithPropertyKey
 J:fc0e10d2ab2a4501a95106bb1075184c IMFMediaError
 J:fc4801a32ba911cfa22900aa003d7352 IObjectWithSite
-J:fd1c5f632b164d069ab3f45350b940ab Column
+J:fce5efa08bba4f8ea0368f2022b08466 IMetaDataImport2
 J:fd882d068aba4fb8b8498be8b73e14de IDWriteFontFallbackBuilder
 J:fe9e984d3f95407cb5dbcb94d4e8f87c ID2D1ImageBrush
 J:fee7c112e77642b59bbf0048524e2bd5 IMFMediaEngineNotify
+J:fff32f81d953473a922393d652aba93f IDirect3DCubeTexture9
 S:ACMDRIVERDETAILSA 920 924 1 b0,0,36 i36,36,4 b40,44,880
 S:ACMDRIVERDETAILSW 1800 1804 1 b0,0,36 i36,36,4 b40,44,1760
 S:ACMFILTERDETAILSA 152 156 1 b0,0,16 i16,16,4 b20,24,132
@@ -11577,6 +11978,7 @@ S:ADDRINFOA 32 48 0 b0,0,16 z16,16,4 i20,24,4 i24,32,4 i28,40,4
 S:ADDRINFOEXA 44 72 0 b0,0,16 z16,16,4 i20,24,4 i24,32,4 i28,40,4 z32,48,4 i36,56,4 i40,64,4
 S:ADDRINFOEXW 44 72 0 b0,0,16 z16,16,4 i20,24,4 i24,32,4 i28,40,4 z32,48,4 i36,56,4 i40,64,4
 S:ADDRINFOW 32 48 0 b0,0,16 z16,16,4 i20,24,4 i24,32,4 i28,40,4
+S:AM_MEDIA_TYPE 72 88 0 b0,0,60 x60,64,IUnknown b64,72,4 i68,80,4
 S:APPBARDATA 36 48 1 b0,0,4 i4,8,4 b8,16,24 i32,40,4
 S:APPCATEGORYINFOLIST 8 16 0 b0,0,4 i4,8,4
 S:APP_CACHE_DOWNLOAD_LIST 8 16 0 b0,0,4 i4,8,4
@@ -11600,6 +12002,7 @@ S:BROWSEINFOW 32 64 0 i0,0,4 i4,8,4 i8,16,4 i12,24,4 b16,32,4 c20,40,BFFCALLBACK
 S:BRUSHOBJ 12 24 0 b0,0,4 i4,8,4 b8,16,4
 S:BSMINFO 20 32 1 b0,0,4 i4,8,4 i8,16,4 b12,24,8
 S:BUTTON_IMAGELIST 24 32 0 i0,0,4 b4,8,20
+S:BUTTON_SPLITINFO 20 32 0 b0,0,4 i4,8,4 b8,16,12
 S:BerElement 4 8 0 i0,0,4
 S:BitmapData 24 32 0 b0,0,16 i16,16,4 z20,24,4
 S:CERT_CHAIN 36 64 0 b0,0,4 i4,8,4 i8,16,4 i12,24,4 b16,32,12 i28,48,4 b32,56,4
@@ -11725,16 +12128,26 @@ S:D2D1_BITMAP_PROPERTIES1 24 32 0 b0,0,20 x20,24,ID2D1ColorContext
 S:D2D1_EFFECT_INPUT_DESCRIPTION 24 32 0 x0,0,ID2D1Effect b4,8,20
 S:D2D1_HWND_RENDER_TARGET_PROPERTIES 16 24 0 i0,0,4 b4,8,12
 S:D2D1_MAPPED_RECT 8 16 0 b0,0,4 i4,8,4
+S:D3D10_INPUT_ELEMENT_DESC 28 32 0 i0,0,4 b4,8,24
+S:D3D10_MAPPED_TEXTURE2D 8 16 0 i0,0,4 b4,8,4
+S:D3D10_MAPPED_TEXTURE3D 12 16 0 i0,0,4 b4,8,8
+S:D3D10_SO_DECLARATION_ENTRY 12 16 0 i0,0,4 b4,8,7
+S:D3D10_SUBRESOURCE_DATA 12 16 0 i0,0,4 b4,8,8
 S:D3D11_INPUT_ELEMENT_DESC 28 32 0 i0,0,4 b4,8,24
 S:D3D11_MAPPED_SUBRESOURCE 12 16 0 i0,0,4 b4,8,8
+S:D3D11_PARAMETER_DESC 48 56 0 i0,0,4 i4,8,4 b8,16,40
 S:D3D11_SHADER_DESC 152 160 0 b0,0,4 i4,8,4 b8,16,144
 S:D3D11_SHADER_INPUT_BIND_DESC 32 40 0 i0,0,4 b4,8,28
 S:D3D11_SIGNATURE_PARAMETER_DESC 32 40 0 i0,0,4 b4,8,18 b24,28,8
 S:D3D11_SO_DECLARATION_ENTRY 16 24 0 b0,0,4 i4,8,4 b8,16,7
 S:D3D11_SUBRESOURCE_DATA 12 16 0 i0,0,4 b4,8,8
+S:D3D12_ROOT_SIGNATURE_DESC 20 40 0 b0,0,4 i4,8,4 b8,16,4 i12,24,4 b16,32,4
 S:D3D12_SHADER_DESC 152 160 0 b0,0,4 i4,8,4 b8,16,144
 S:D3D12_SHADER_INPUT_BIND_DESC 40 48 0 i0,0,4 b4,8,36
 S:D3D12_SIGNATURE_PARAMETER_DESC 32 40 0 i0,0,4 b4,8,18 b24,28,8
+S:D3D12_VERSIONED_ROOT_SIGNATURE_DESC 24 48 0 b0,0,4 b4,8,4 i8,16,4 b12,24,4 i16,32,4 b20,40,4
+S:D3DADAPTER_IDENTIFIER9 1100 1104 0 b0,0,1100
+S:D3DDEVICE_CREATION_PARAMETERS 16 24 0 b0,0,8 i8,8,4 b12,16,4
 S:D3DKMT_CHECKOCCLUSION 4 8 0 i0,0,4
 S:D3DKMT_CREATEDCFROMMEMORY 36 56 0 i0,0,4 b4,8,16 i20,24,4 i24,32,4 i28,40,4 i32,48,4
 S:D3DKMT_CREATEDEVICE 36 64 0 b0,0,4 b4,8,8 i12,16,4 b16,24,4 i20,32,4 b24,40,4 i28,48,4 b32,56,4
@@ -11753,7 +12166,17 @@ S:D3DKMT_QUERYRESOURCEINFO 28 32 0 b0,0,8 i8,8,4 b12,16,16
 S:D3DKMT_QUERYRESOURCEINFOFROMNTHANDLE 28 40 0 b0,0,4 i4,8,4 i8,16,4 b12,24,16
 S:D3DKMT_QUERYSTATISTICS 800 808 0 b0,0,12 i12,16,4 b16,24,780
 S:D3DKMT_WAITFORVERTICALBLANKEVENT2 48 80 0 b0,0,16 i16,16,4 i20,24,4 i24,32,4 i28,40,4 i32,48,4 i36,56,4 i40,64,4 i44,72,4
+S:D3DLOCKED_BOX 12 16 0 b0,0,8 i8,8,4
+S:D3DLOCKED_RECT 8 16 0 b0,0,4 i4,8,4
+S:D3DPRESENT_PARAMETERS 56 64 0 b0,0,28 i28,32,4 b32,40,24
+S:D3D_SHADER_DATA 8 16 0 i0,0,4 z4,8,4
+S:D3D_SHADER_MACRO 8 16 0 i0,0,4 i4,8,4
 S:DBGHELP_DATA_REPORT_STRUCT 8 16 0 i0,0,4 i4,8,4
+S:DDBLTBATCH 20 40 0 i0,0,4 x4,8,IDirectDrawSurface i8,16,4 b12,24,4 i16,32,4
+S:DDBLTFX 100 128 1 b0,0,44 b44,48,4 b48,56,4 b52,64,20 b72,88,4 b76,96,4 b80,104,4 b84,112,16
+S:DDOVERLAYFX 56 72 1 b0,0,20 b20,24,4 b24,32,4 b28,40,4 b32,48,24
+S:DDSURFACEDESC 108 120 1 b0,0,36 i36,40,4 b40,48,68
+S:DDSURFACEDESC2 124 136 1 b0,0,36 i36,40,4 b40,48,84
 S:DEBUG_EVENT 96 176 0 b0,0,12 b12,16,8 i20,24,4 i24,32,4 b28,40,4 z32,48,4 z36,56,4 z40,64,4 z44,72,4 z48,80,4 z52,88,4 z56,96,4 z60,104,4 z64,112,4 z68,120,4 z72,128,4 z76,136,4 z80,144,4 z84,152,4 z88,160,4 b92,168,4
 S:DEFCONTEXTMENU 36 72 0 i0,0,4 x4,8,IContextMenuCB i8,16,4 x12,24,IShellFolder b16,32,4 i20,40,4 x24,48,IUnknown b28,56,4 i32,64,4
 S:DELETEITEMSTRUCT 20 32 0 b0,0,12 i12,16,4 z16,24,4
@@ -11793,6 +12216,7 @@ S:DRIVER_INFO_8A 120 200 0 b0,0,4 i4,8,4 i8,16,4 i12,24,4 i16,32,4 i20,40,4 i24,
 S:DRIVER_INFO_8W 120 200 0 b0,0,4 i4,8,4 i8,16,4 i12,24,4 i16,32,4 i20,40,4 i24,48,4 i28,56,4 i32,64,4 i36,72,4 i40,80,4 b44,88,8 b56,96,8 i64,104,4 i68,112,4 i72,120,4 i76,128,4 i80,136,4 i84,144,4 i88,152,4 i92,160,4 b96,168,4 i100,176,4 b104,184,16
 S:DSBPOSITIONNOTIFY 8 16 0 b0,0,4 i4,8,4
 S:DSBUFFERDESC 36 40 1 b0,0,16 i16,16,4 b20,24,16
+S:DSCBUFFERDESC 28 40 1 b0,0,16 i16,16,4 b20,24,4 i24,32,4
 S:DSEFFECTDESC 32 40 1 b0,0,24 z24,24,4 z28,32,4
 S:DSREG_JOIN_INFO 48 96 0 b0,0,4 i4,8,4 i8,16,4 i12,24,4 i16,32,4 i20,40,4 i24,48,4 i28,56,4 i32,64,4 i36,72,4 i40,80,4 i44,88,4
 S:DTTOPTS 64 72 1 b0,0,56 c56,56,DTT_CALLBACK_PROC i60,64,4
@@ -11878,6 +12302,7 @@ S:HIDD_CONFIGURATION 12 16 0 i0,0,4 b4,8,8
 S:HIDP_EXTENDED_ATTRIBUTES 12 16 0 b0,0,4 i4,4,4 b8,12,4
 S:HIDP_LINK_COLLECTION_NODE 20 24 0 b0,0,16 i16,16,4
 S:HIT_LOGGING_INFO 44 56 1 b0,0,4 i4,8,4 b8,16,32 i40,48,4
+S:HSTRING_HEADER 20 24 0 b0,0,16 i16,16,4
 S:HTTP_REQUEST_V2 472 864 0 b0,0,4 b8,8,36 i44,48,4 i48,56,4 b52,64,8 i60,72,4 i64,80,4 i68,88,4 i72,96,4 i76,104,4 i80,112,4 b84,120,2 i88,128,4 b92,136,2 i96,144,4 b100,152,2 i104,160,4 b108,168,2 i112,176,4 b116,184,2 i120,192,4 b124,200,2 i128,208,4 b132,216,2 i136,224,4 b140,232,2 i144,240,4 b148,248,2 i152,256,4 b156,264,2 i160,272,4 b164,280,2 i168,288,4 b172,296,2 i176,304,4 b180,312,2 i184,320,4 b188,328,2 i192,336,4 b196,344,2 i200,352,4 b204,360,2 i208,368,4 b212,376,2 i216,384,4 b220,392,2 i224,400,4 b228,408,2 i232,416,4 b236,424,2 i240,432,4 b244,440,2 i248,448,4 b252,456,2 i256,464,4 b260,472,2 i264,480,4 b268,488,2 i272,496,4 b276,504,2 i280,512,4 b284,520,2 i288,528,4 b292,536,2 i296,544,4 b300,552,2 i304,560,4 b308,568,2 i312,576,4 b316,584,2 i320,592,4 b324,600,2 i328,608,4 b332,616,2 i336,624,4 b340,632,2 i344,640,4 b348,648,2 i352,656,4 b356,664,2 i360,672,4 b364,680,2 i368,688,4 b372,696,2 i376,704,4 b380,712,2 i384,720,4 b388,728,2 i392,736,4 b396,744,2 i400,752,4 b404,760,2 i408,768,4 b412,776,2 i416,784,4 b420,792,2 i424,800,4 b432,808,10 i444,824,4 b448,832,8 i456,840,4 b464,848,2 i468,856,4
 S:HTTP_RESPONSE_V2 288 568 0 b0,0,12 i12,16,4 b16,24,2 i20,32,4 b24,40,2 i28,48,4 b32,56,2 i36,64,4 b40,72,2 i44,80,4 b48,88,2 i52,96,4 b56,104,2 i60,112,4 b64,120,2 i68,128,4 b72,136,2 i76,144,4 b80,152,2 i84,160,4 b88,168,2 i92,176,4 b96,184,2 i100,192,4 b104,200,2 i108,208,4 b112,216,2 i116,224,4 b120,232,2 i124,240,4 b128,248,2 i132,256,4 b136,264,2 i140,272,4 b144,280,2 i148,288,4 b152,296,2 i156,304,4 b160,312,2 i164,320,4 b168,328,2 i172,336,4 b176,344,2 i180,352,4 b184,360,2 i188,368,4 b192,376,2 i196,384,4 b200,392,2 i204,400,4 b208,408,2 i212,416,4 b216,424,2 i220,432,4 b224,440,2 i228,448,4 b232,456,2 i236,464,4 b240,472,2 i244,480,4 b248,488,2 i252,496,4 b256,504,2 i260,512,4 b264,520,2 i268,528,4 b272,536,2 i276,544,4 b280,552,2 i284,560,4
 S:ICONINFO 20 32 0 b0,0,12 i12,16,4 i16,24,4
@@ -11950,8 +12375,11 @@ S:LSA_STRING 8 16 0 b0,0,4 i4,8,4
 S:LSA_UNICODE_STRING 8 16 0 b0,0,4 i4,8,4
 S:LVCOLUMNW 44 56 0 b0,0,12 i12,16,4 b16,24,28
 S:LVFINDINFOW 24 40 0 b0,0,4 i4,8,4 i8,16,4 b12,24,12
+S:LVGROUP 96 152 1 b0,0,8 i8,8,4 b12,16,4 i16,24,4 b20,32,20 i40,56,4 b44,64,4 i48,72,4 b52,80,4 i56,88,4 b60,96,4 i64,104,4 b68,112,20 i88,136,4 b92,144,4
 S:LVHITTESTINFO 24 24 0 b0,0,24
 S:LVITEMW 60 88 0 b0,0,20 i20,24,4 b24,32,8 i32,40,4 b36,48,12 i48,64,4 i52,72,4 b56,80,4
+S:LVSETINFOTIP 20 24 1 b0,0,8 i8,8,4 b12,16,8
+S:LVTILEINFO 20 32 1 b0,0,12 i12,16,4 i16,24,4
 S:MDICREATESTRUCTW 36 56 0 i0,0,4 i4,8,4 i8,16,4 b12,24,20 i32,48,4
 S:MDINEXTMENU 12 24 0 i0,0,4 i4,8,4 i8,16,4
 S:MEASUREITEMSTRUCT 24 32 0 b0,0,20 z20,24,4
@@ -12017,6 +12445,8 @@ S:NMREBARCHILDSIZE 52 64 0 i0,0,4 z4,8,4 b8,16,4 b12,24,40
 S:NMSELCHANGE 44 56 0 i0,0,4 z4,8,4 b8,16,4 b12,24,32
 S:NMTBCUSTOMDRAW 112 160 0 i0,0,4 z4,8,4 b8,16,4 b12,24,4 i16,32,4 b20,40,16 z36,56,4 b40,64,4 i44,72,4 i48,80,4 i52,88,4 i56,96,4 b60,104,52
 S:NMTBGETINFOTIPW 28 48 0 i0,0,4 z4,8,4 b8,16,4 i12,24,4 b16,32,8 i24,40,4
+S:NMTBRESTORE 56 88 0 i0,0,4 z4,8,4 b8,16,4 i12,24,4 i16,32,4 b20,40,28 z48,72,4 i52,80,4
+S:NMTBSAVE 52 88 0 i0,0,4 z4,8,4 b8,16,4 i12,24,4 i16,32,4 b20,40,12 b32,56,12 z44,72,4 i48,80,4
 S:NMTCKEYDOWN 18 30 0 i0,0,4 z4,8,4 b8,16,4 b12,24,6
 S:NMTOOLBARW 60 96 0 i0,0,4 z4,8,4 b8,16,4 b12,24,4 b16,32,12 z28,48,4 i32,56,4 b36,64,4 i40,72,4 b44,80,16
 S:NMTREEVIEWW 104 152 0 i0,0,4 z4,8,4 b8,16,4 b12,24,4 b16,32,4 i20,40,4 b24,48,8 i32,56,4 b36,64,16 i52,80,4 b56,88,4 i60,96,4 b64,104,8 i72,112,4 b76,120,16 i92,136,4 b96,144,8
@@ -12267,6 +12697,7 @@ S:TBADDBITMAP 8 16 0 i0,0,4 z4,8,4
 S:TBBUTTON 20 32 0 b0,0,12 z12,16,4 i16,24,4
 S:TBBUTTONINFOW 32 48 1 b0,0,20 z20,24,4 i24,32,4 b28,40,4
 S:TBREPLACEBITMAP 20 40 0 i0,0,4 z4,8,4 i8,16,4 z12,24,4 b16,32,4
+S:TBSAVEPARAMSW 12 24 0 i0,0,4 i4,8,4 i8,16,4
 S:TCHITTESTINFO 12 12 0 b0,0,12
 S:TCITEMW 28 40 0 b0,0,12 i12,16,4 b16,24,8 i24,32,4
 S:TCI_CLIENT_FUNC_LIST 16 32 0 c0,0,TCI_NOTIFY_HANDLER c4,8,TCI_ADD_FLOW_COMPLETE_HANDLER c8,16,TCI_MOD_FLOW_COMPLETE_HANDLER c12,24,TCI_DEL_FLOW_COMPLETE_HANDLER

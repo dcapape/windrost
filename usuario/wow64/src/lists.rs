@@ -4,6 +4,7 @@
 use crate::gateway::{Call, give, trampoline};
 use crate::signatures::{Layout, Step, layout};
 use crate::{call, convert, fail, function, low, read, thread, write};
+use alloc::vec;
 use alloc::vec::Vec;
 
 /// Addresses in 64 bits, up to the one that is zero.
@@ -854,6 +855,58 @@ pub unsafe fn completion(call_: &mut Call) -> u64 {
         let [key, overlapped] = (&raw const own).read_volatile();
         give(call_.argument(2), key as u32);
         give(call_.argument(3), convert::overlapped_back(overlapped));
+        result
+    }
+}
+
+/// `QueryActCtxW`: the context and its options, or what is known of it, which has addresses.
+pub unsafe fn activation(call_: &mut Call) -> u64 {
+    const INSUFFICIENT: u32 = 122;
+    const BASIC: u32 = 1;
+    const DETAILED: u32 = 2;
+    unsafe {
+        let arguments: [u64; 4] = core::array::from_fn(|index| call_.argument(index) as u64);
+        let (to, size, written) = (call_.argument(4), call_.argument(5), call_.argument(6));
+        let mut answer = [0u64; 64];
+        let mut total = 0u64;
+        let result = call(
+            call_.target,
+            &[
+                arguments[0],
+                arguments[1],
+                arguments[2],
+                arguments[3],
+                answer.as_mut_ptr() as u64,
+                size_of_val(&answer) as u64,
+                &raw mut total as u64,
+            ],
+        );
+        if result as u32 == 0 {
+            return result;
+        }
+        let words: Vec<u32> = match arguments[3] as u32 {
+            BASIC => vec![answer[0] as u32, answer[1] as u32],
+            // Nine numbers and the addresses of three texts, which there are none of.
+            DETAILED => {
+                let numbers = answer.as_ptr() as *const u32;
+                let mut words: Vec<u32> = (0..9).map(|index| *numbers.add(index)).collect();
+                words.extend([0; 3]);
+                words
+            }
+            _ => (0..total.div_ceil(4) as usize)
+                .map(|index| *(answer.as_ptr() as *const u32).add(index))
+                .collect(),
+        };
+        let needed = words.len() as u32 * 4;
+        if written != 0 {
+            write(written, needed);
+        }
+        if to == 0 || size < needed {
+            return fail(INSUFFICIENT);
+        }
+        for (index, word) in words.iter().enumerate() {
+            write(to + index as u32 * 4, *word);
+        }
         result
     }
 }

@@ -30,7 +30,7 @@ pub mod teb {
 pub const NOBODY: u32 = u32::MAX;
 const FIRST_SLOTS: u32 = 64;
 /// Images with TLS that fit.
-const IMAGES: usize = 256;
+const IMAGES: usize = 1024;
 
 pub fn teb_64() -> *mut Teb {
     let teb: u64;
@@ -43,6 +43,14 @@ pub fn teb_64() -> *mut Teb {
 
 pub fn teb_32() -> u32 {
     low(teb_64() as u64 + TEB_32)
+}
+
+/// Where the stack of this thread ends, upwards.
+pub fn stack_top() -> u32 {
+    let top: u64;
+    // SAFETY: it is a field of the block of the thread.
+    unsafe { asm!("mov {}, gs:[8]", out(reg) top, options(nostack, readonly, preserves_flags)) };
+    low(top)
 }
 
 pub fn id() -> u32 {
@@ -63,12 +71,13 @@ struct Thread {
     block: u32,
     /// What `TLS` points to: the address of its block of each image.
     table: Vec<u32>,
-    rooms: Vec<Vec<u8>>,
+    rooms: Vec<(usize, Vec<u8>)>,
 }
 
 struct State {
     threads: Vec<Thread>,
-    templates: Vec<Template>,
+    /// By number. Those of the images that are no longer loaded leave their place.
+    templates: Vec<Option<Template>>,
 }
 
 static STATE: Lock<State> = Lock::new(State {
@@ -92,7 +101,7 @@ impl Thread {
     /// Its block of the image with that number.
     unsafe fn add(&mut self, image: usize, template: &Template) {
         let (room, at) = unsafe { template.block() };
-        self.rooms.push(room);
+        self.rooms.push((image, room));
         // Volatile: who reads it is the code of the program.
         unsafe { self.table.as_mut_ptr().add(image).write_volatile(at) };
     }
@@ -118,7 +127,9 @@ pub unsafe extern "system" fn attach() {
         };
         let mut state = STATE.lock();
         for (image, template) in state.templates.iter().enumerate() {
-            thread.add(image, template);
+            if let Some(template) = template {
+                thread.add(image, template);
+            }
         }
         set(teb::TLS, low(thread.table.as_ptr() as u64));
         if state.threads.is_empty() && read::<u32>(peb + 8) == 0 {
@@ -223,14 +234,37 @@ pub unsafe extern "system" fn add_tls(directory: u64) {
     };
     let mut state = STATE.lock();
     let State { threads, templates } = &mut *state;
-    let new = templates.len();
+    let free = templates.iter().position(Option::is_none);
+    let new = free.unwrap_or(templates.len());
     assert!(new < IMAGES, "demasiadas imágenes con TLS");
     for thread in threads {
         // SAFETY: the threads in the list are alive, and their table has room.
         unsafe { thread.add(new, &template) };
     }
-    templates.push(template);
+    match free {
+        Some(_) => templates[new] = Some(template),
+        None => templates.push(Some(template)),
+    }
     unsafe { write(index, new as u32) };
+}
+
+/// The image at that address is going away.
+fn remove_tls(base: u32) {
+    const HEADERS: u32 = 0x3C;
+    const SIZE: u32 = 0x50;
+    // SAFETY: it is still loaded.
+    let size: u32 = unsafe { read(base + read::<u32>(base + HEADERS) + SIZE) };
+    let mut state = STATE.lock();
+    let State { threads, templates } = &mut *state;
+    for (image, place) in templates.iter_mut().enumerate() {
+        let is_its_own = |one: &Template| (base..base + size).contains(&one.start);
+        if place.as_ref().is_some_and(is_its_own) {
+            *place = None;
+            for thread in &mut *threads {
+                thread.rooms.retain(|(of, _)| *of != image);
+            }
+        }
+    }
 }
 
 pub unsafe extern "system" fn notify(
@@ -247,10 +281,16 @@ pub unsafe extern "system" fn notify(
             call_32(read(callback), &arguments);
             callback += 4;
         }
-        match entry {
+        let result = match entry {
             0 => 1,
             _ => (call_32(low(entry), &arguments) as u8 != 0) as i32,
+        };
+        const PROCESS_DETACH: u32 = 0;
+        // Not when the whole process is the one that ends.
+        if reason == PROCESS_DETACH && reserved == 0 {
+            remove_tls(low(base));
         }
+        result
     }
 }
 

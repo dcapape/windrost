@@ -3,7 +3,9 @@
 
 use crate::gateway::{Call, Own};
 use crate::messages;
-use crate::{bytes, call, kernel32, link_name, lists, low, printf, read, seh, sync, thread, write};
+use crate::{
+    bytes, call, fail, kernel32, link_name, lists, low, printf, read, seh, sync, thread, write,
+};
 
 /// Name, function and how many places it takes off the stack.
 const ALL: &[(&str, Own, usize)] = &[
@@ -168,6 +170,8 @@ const ALL: &[(&str, Own, usize)] = &[
     ("StartServiceCtrlDispatcherW", lists::services, 1),
     ("GetAdaptersAddresses", lists::adapter_addresses, 5),
     ("GetAdaptersInfo", lists::adapters, 2),
+    ("QueryActCtxW", lists::activation, 7),
+    ("MiniDumpWriteDump", not_supported, 7),
     ("GetPerAdapterInfo", lists::adapters, 3),
     ("GetNetworkParams", lists::adapters, 2),
     ("GetLogicalProcessorInformation", lists::processors, 2),
@@ -224,6 +228,12 @@ const ALL: &[(&str, Own, usize)] = &[
     ("SetWindowsHookExA", messages::set_hook, 4),
     ("SetWindowsHookExW", messages::set_hook, 4),
 ];
+
+/// What would need the registers of 64 bits.
+unsafe fn not_supported(_: &mut Call) -> u64 {
+    const NOT_SUPPORTED: u32 = 50;
+    fail(NOT_SUPPORTED)
+}
 
 pub fn find(name: &str) -> Option<(Own, usize)> {
     let found = ALL.iter().find(|one| one.0 == name);

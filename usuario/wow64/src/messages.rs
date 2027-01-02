@@ -1,12 +1,16 @@
 //! Window messages: what goes in their last number depends on which one it is, and it is often the address
 //! of a structure.
 
+use crate::com::{self, Hold};
 use crate::convert::{is_address, narrow, widen};
 use crate::gateway::{Call, call_32, original, trampoline};
 use crate::signatures::{Layout, layout};
 use crate::{call, function, low, read, write};
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
+use comun::user::Lock;
+use core::ffi::CStr;
 
 const LIBRARY: &str = "user32.dll";
 
@@ -21,8 +25,88 @@ const BUTTON_SIZE: u32 = 0x41E;
 const BUTTON_32: u64 = 20;
 const BUTTON_64: u64 = 32;
 
-/// The class of a window, in lowercase.
+/// `TVM_SORTCHILDRENCB` has a structure; these, only the function.
+const SORT: [u32; 2] = [0x1030, 0x1051];
+/// `EM_SETWORDBREAKPROC`.
+const SET_WORD_BREAK: u32 = 0xD0;
+/// `EM_GETOLEINTERFACE` and `EM_SETOLECALLBACK`.
+const GET_OLE: u32 = 0x43C;
+const SET_OLE: u32 = 0x446;
+/// `EM_GETTEXTEX`, which has its structure in the other number.
+const GET_TEXT: u32 = 0x45E;
+
+/// The controls whose messages or notifications have to be told apart by their class.
+const CONTROLS: [&CStr; 12] = [
+    c"toolbarwindow32",
+    c"tooltips_class32",
+    c"rebarwindow32",
+    c"comboboxex32",
+    c"syslistview32",
+    c"systreeview32",
+    c"msctls_statusbar32",
+    c"syslink",
+    c"richedit20w",
+    c"richedit20a",
+    c"richedit50w",
+    c"richedit",
+];
+
+/// The windows of classes that programs make out of those: what they are. It is known when their procedure
+/// calls that of the original one, which it does with the first message of each window.
+static MADE_FROM: Lock<BTreeMap<u64, (String, &'static str)>> = Lock::new(BTreeMap::new());
+
+/// Takes note of which control the procedure of a window calls.
+fn learn(window: u64, procedure: u64) {
+    /// The procedures of the controls that are loaded.
+    static PROCEDURES: Lock<BTreeMap<u64, &'static str>> = Lock::new(BTreeMap::new());
+    let name = own_class_of(window);
+    if CONTROLS.iter().any(|one| one.to_bytes() == name.as_bytes()) {
+        return;
+    }
+    if MADE_FROM
+        .lock()
+        .get(&window)
+        .is_some_and(|one| one.0 == name)
+    {
+        return;
+    }
+    let known = PROCEDURES.lock().get(&procedure).copied();
+    let control = known.or_else(|| {
+        let get = function(LIBRARY, "GetClassInfoExA");
+        let mut found = None;
+        for control in CONTROLS {
+            // `WNDCLASSEX`, whose second place is the procedure.
+            let mut class = [0u64; 10];
+            class[0] = size_of_val(&class) as u64;
+            let at = class.as_mut_ptr();
+            // SAFETY: the structure is valid during the call.
+            let own = unsafe {
+                call(get, &[0, control.as_ptr() as u64, at as u64]);
+                at.add(1).read_volatile()
+            };
+            if own == procedure {
+                found = control.to_str().ok();
+            }
+        }
+        // The rest are not looked for again.
+        PROCEDURES.lock().insert(procedure, found.unwrap_or(""));
+        found
+    });
+    if let Some(control) = control.filter(|control| !control.is_empty()) {
+        MADE_FROM.lock().insert(window, (name, control));
+    }
+}
+
+/// The class of a window, in lowercase, or the one of the control that it is made from.
 fn class_of(window: u64) -> String {
+    let name = own_class_of(window);
+    match MADE_FROM.lock().get(&window) {
+        Some((own, control)) if *own == name => (*control).into(),
+        _ => name,
+    }
+}
+
+fn own_class_of(window: u64) -> String {
     let mut name = [0u8; 64];
     let get = function(LIBRARY, "GetClassNameA");
     // SAFETY: the name fits in what is said.
@@ -44,6 +128,9 @@ fn structure(window: u64, message: u32) -> Option<&'static Layout> {
         0x46 | 0x47 => "WINDOWPOS",
         0x4A => "COPYDATASTRUCT",
         0x53 => "HELPINFO",
+        // `WM_GETDLGCODE` asks about a message.
+        0x87 => "MSG",
+        0x164 => "COMBOBOXINFO",
         0x213 => "MDINEXTMENU",
         0x220 => "MDICREATESTRUCTW",
         0x400..0x500 => return of_control(&class_of(window), message).and_then(layout),
@@ -52,6 +139,9 @@ fn structure(window: u64, message: u32) -> Option<&'static Layout> {
             13 | 83 => "LVFINDINFOW",
             18 | 57 => "LVHITTESTINFO",
             25 | 26 | 27 | 95 | 96 | 97 => "LVCOLUMNW",
+            145 | 147 | 149 => "LVGROUP",
+            164 | 165 => "LVTILEINFO",
+            173 => "LVSETINFOTIP",
             _ => return None,
         },
         0x1100..0x1200 => match message - 0x1100 {
@@ -63,12 +153,16 @@ fn structure(window: u64, message: u32) -> Option<&'static Layout> {
         },
         0x1200..0x1300 => match message - 0x1200 {
             1 | 3 | 4 | 10 | 11 | 12 => "HDITEMW",
+            5 => "HDLAYOUT",
             _ => return None,
         },
         0x1300..0x1400 => match message - 0x1300 {
             5 | 6 | 7 | 60 | 61 | 62 => "TCITEMW",
             _ => return None,
         },
+        0x1503 => "EDITBALLOONTIP",
+        0x1602 | 0x1603 => "BUTTON_IMAGELIST",
+        0x1607 | 0x1608 => "BUTTON_SPLITINFO",
         _ => return None,
     };
     layout(name)
@@ -81,6 +175,7 @@ fn of_control(class: &str, message: u32) -> Option<&'static str> {
         ("toolbarwindow32", 0x13) => "TBADDBITMAP",
         ("toolbarwindow32", 0x2E) => "TBREPLACEBITMAP",
         ("toolbarwindow32", 0x3F..=0x42) => "TBBUTTONINFOW",
+        ("toolbarwindow32", 0x1B | 0x4C) => "TBSAVEPARAMSW",
         ("tooltips_class32", 4 | 5 | 6 | 8 | 9 | 11 | 12 | 14 | 15 | 0x11) => "TTTOOLINFOW",
         ("tooltips_class32", 0x32 | 0x33 | 0x34 | 0x35 | 0x36) => "TTTOOLINFOW",
         ("tooltips_class32", 0x38 | 0x39 | 0x3A | 0x3B) => "TTTOOLINFOW",
@@ -89,6 +184,14 @@ fn of_control(class: &str, message: u32) -> Option<&'static str> {
         ("rebarwindow32", 1 | 10 | 6 | 11 | 0x1C | 0x1D) => "REBARBANDINFOW",
         ("rebarwindow32", 3 | 4) => "REBARINFO",
         ("comboboxex32", 1 | 4 | 5 | 11 | 12 | 13) => "COMBOBOXEXITEMW",
+        (_, number) if class.starts_with("richedit") => match number {
+            0x38 | 0x7B => "FINDTEXTW",
+            0x4F | 0x7C => "FINDTEXTEXW",
+            0x39 => "FORMATRANGE",
+            0x49 | 0x4A => "EDITSTREAM",
+            0x4B => "TEXTRANGEW",
+            _ => return None,
+        },
         _ => return None,
     })
 }
@@ -124,12 +227,19 @@ fn notification(from: u64, code: i32) -> Option<&'static Layout> {
         -520 | -530 => "NMTTDISPINFOW",
         -550 => "NMTCKEYDOWN",
         -718 | -719 => "NMTBGETINFOTIPW",
+        -721 if class_of(from) == "toolbarwindow32" => "NMTBRESTORE",
+        -722 if class_of(from) == "toolbarwindow32" => "NMTBSAVE",
         -722 => "NMUPDOWN",
         -720..=-700 => "NMTOOLBARW",
         -749..=-746 => "NMSELCHANGE",
         -759 => "NMDATETIMECHANGE",
         -839 => "NMREBARCHILDSIZE",
         -860 => "NMIPADDRESS",
+        0x700 => "MSGFILTER",
+        0x701 => "REQRESIZE",
+        0x702 => "SELCHANGE",
+        0x704 => "ENPROTECTED",
+        0x70B => "ENLINK",
         _ => "NMHDR",
     };
     layout(name)
@@ -166,6 +276,33 @@ unsafe fn with_64(
         if !is_address(lparam) {
             return run(first, signed);
         }
+        if message == SET_WORD_BREAK {
+            return run(first, trampoline(lparam, "EDITWORDBREAKPROCW"));
+        }
+        if matches!(message, GET_OLE | SET_OLE) && class_of(window).starts_with("richedit") {
+            let mut lent = Vec::new();
+            if message == SET_OLE {
+                let name = "IRichEditOleCallback";
+                return run(first, com::to_64(lparam, name, Hold::Lent, &mut lent));
+            }
+            let mut object = 0u64;
+            let result = run(first, &raw mut object as u64);
+            let object = (&raw const object).read_volatile();
+            let own = com::to_32(object, "IRichEditOle", Hold::Given, &mut lent);
+            write(lparam, own);
+            return result;
+        }
+        if message == GET_TEXT && is_address(wparam) && class_of(window).starts_with("richedit") {
+            // `GETTEXTEX`: the size, two options and the addresses of a character and of an answer.
+            let own: [u32; 5] = read(wparam);
+            let all = [
+                own[0] as u64 | (own[1] as u64) << 32,
+                own[2] as u64,
+                own[3] as u64,
+                own[4] as u64,
+            ];
+            return run(all.as_ptr() as u64, signed);
+        }
         let of_buttons = ADD_BUTTONS.contains(&message) && class_of(window) == "toolbarwindow32";
         if let (true, Some(button)) = (of_buttons, layout("TBBUTTON")) {
             let mut all = alloc::vec![0u64; wparam as usize * 4 + 1];
@@ -177,8 +314,8 @@ unsafe fn with_64(
             return run(first, start);
         }
         // Those that have a function instead of a structure: `LVM_SORTITEMS`.
-        if matches!(message, 0x1030 | 0x1051) {
-            return run(first, trampoline(lparam, "=compare"));
+        if SORT.contains(&message) {
+            return run(first, trampoline(lparam, "PFNLVCOMPARE"));
         }
         let mut made = Made::Nothing;
         let value = match message {
@@ -251,10 +388,72 @@ pub unsafe fn to_program(
         // SAFETY: the program gave the function for this.
         unsafe { call_32(procedure, &arguments) as i32 as u64 }
     };
-    if !is_address(lparam as u32) || lparam >> 31 != 0 {
-        return run(lparam as u32);
-    }
     unsafe {
+        if message == BUTTON_SIZE && wparam == BUTTON_64 && class_of(window) == "toolbarwindow32" {
+            let arguments = [window as u32, message, BUTTON_32 as u32, lparam as u32];
+            return call_32(procedure, &arguments) as i32 as u64;
+        }
+        if !is_address(lparam as u32) || lparam >> 31 != 0 {
+            return run(lparam as u32);
+        }
+        if SORT.contains(&message) {
+            return run(original(lparam, "PFNLVCOMPARE"));
+        }
+        if message == SET_WORD_BREAK {
+            return run(original(lparam, "EDITWORDBREAKPROCW"));
+        }
+        if matches!(message, GET_OLE | SET_OLE) && class_of(window).starts_with("richedit") {
+            let mut lent = Vec::new();
+            if message == SET_OLE {
+                let name = "IRichEditOleCallback";
+                return run(com::to_32(lparam, name, Hold::Lent, &mut lent));
+            }
+            let mut object = 0u32;
+            let result = run(low(&raw mut object as u64));
+            let object = (&raw const object).read_volatile();
+            let own = com::to_64(object, "IRichEditOle", Hold::Given, &mut lent);
+            (lparam as *mut u64).write_unaligned(own);
+            return result;
+        }
+        if message == GET_TEXT
+            && is_address(wparam as u32)
+            && class_of(window).starts_with("richedit")
+        {
+            let own: [u64; 4] = *(wparam as *const [u64; 4]);
+            let all = [
+                own[0] as u32,
+                (own[0] >> 32) as u32,
+                low(own[1]),
+                low(own[2]),
+                low(own[3]),
+            ];
+            let arguments = [
+                window as u32,
+                message,
+                low(all.as_ptr() as u64),
+                lparam as u32,
+            ];
+            return call_32(procedure, &arguments) as i32 as u64;
+        }
+        let of_buttons = ADD_BUTTONS.contains(&message) && class_of(window) == "toolbarwindow32";
+        if let (true, Some(button)) = (of_buttons, layout("TBBUTTON")) {
+            let mut all = alloc::vec![0u32; wparam as usize * 5 + 1];
+            let start = low(all.as_mut_ptr() as u64);
+            for index in 0..wparam {
+                let to = start + index as u32 * BUTTON_32 as u32;
+                narrow(button, lparam + index * BUTTON_64, to);
+            }
+            return run(start);
+        }
+        if message == TREE_RECTANGLE {
+            // The element takes the place of the start of the rectangle that is answered.
+            let mut all = [0u32; 4];
+            all[0] = *(lparam as *const u64) as u32;
+            let at = low(all.as_mut_ptr() as u64);
+            let result = run(at);
+            copy(at as u64, lparam, 16);
+            return result;
+        }
         if message == CALCULATE_SIZE && wparam != 0 {
             let Some(position) = layout("WINDOWPOS") else {
                 return run(lparam as u32);
@@ -344,6 +543,7 @@ pub unsafe fn call_procedure(call_: &mut Call) -> u64 {
     unsafe {
         let procedure = trampoline(call_.argument(0), "WNDPROC");
         let (window, message) = (call_.signed(1), call_.argument(2));
+        learn(window, procedure);
         let run = |w, l| call(call_.target, &[procedure, window, message as u64, w, l]);
         with_64(window, message, call_.argument(3), call_.argument(4), run)
     }

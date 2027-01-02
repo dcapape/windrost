@@ -9,7 +9,7 @@
 #![allow(non_snake_case)]
 #![allow(clippy::missing_safety_doc)]
 
-comun::runtime!();
+comun::runtime!(|info| report(&alloc::format!("wow64: {info}")));
 
 mod com;
 mod convert;

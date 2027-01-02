@@ -702,7 +702,12 @@ impl Arguments {
                 }
                 Code::InterfaceOut(name) => self.object(value, Some(name)),
                 Code::AnyOut(which) => {
-                    let name = com::name_of(self.values.all[which]);
+                    let id = self.values.all[which];
+                    let known = com::name_of(id);
+                    if known.is_none() && id != 0 {
+                        com::report_unknown(id, name);
+                    }
+                    let name = known;
                     self.object(value, name)
                 }
                 Code::InterfacesOut(count, name) => {
@@ -797,9 +802,7 @@ impl Arguments {
                     After::Object(_, new, None) => {
                         let object = get(&raw const *new as u64);
                         if !has_failed && object != 0 {
-                            crate::report(
-                                "wow64: se ha dado un objeto de una interfaz que no se conoce",
-                            );
+                            com::forget(object);
                         }
                     }
                     After::Objects(at, new, name) if !has_failed => {

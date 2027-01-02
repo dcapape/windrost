@@ -234,6 +234,11 @@ pub extern "C" fn _get_initial_narrow_environment() -> *mut *mut u8 {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn __p___winitenv() -> *mut *mut *mut u16 {
+    __winitenv.get()
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn _get_initial_wide_environment() -> *mut *mut u16 {
     // SAFETY: same as above.
     unsafe { *__winitenv.get() }

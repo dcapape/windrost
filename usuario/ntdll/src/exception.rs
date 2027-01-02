@@ -166,7 +166,9 @@ unsafe fn dispatch(record: *mut ExceptionRecord, context: *mut Context) -> bool 
 unsafe fn search(pointers: &ExceptionPointers) -> bool {
     let ExceptionPointers { record, context } = *pointers;
     let mut walk = unsafe { *context };
-    while walk.rip != 0 && stack_contains(walk.registers[Context::RSP]) {
+    // 32-bit code that has called nowhere is still its own.
+    let is_ours = |walk: &Context| walk.rip != 0 || walk.cs == comun::wow64::CODE_32;
+    while is_ours(&walk) && stack_contains(walk.registers[Context::RSP]) {
         // From there on it is 32-bit code, which has its own list.
         if let Some(goes_on) = unsafe { translated::dispatch(record, context, &walk) } {
             return goes_on;

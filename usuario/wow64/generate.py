@@ -43,7 +43,7 @@ NMTREEVIEWW NMTVDISPINFOW NMTVCUSTOMDRAW NMTVKEYDOWN NMTVGETINFOTIPW NMHEADERW N
 NMTBGETINFOTIPW NMTTDISPINFOW NMTTCUSTOMDRAW NMUPDOWN NMMOUSE NMKEY NMCHAR NMLINK NMTCKEYDOWN NMDATETIMECHANGE NMSELCHANGE
 NMDAYSTATE NMREBARCHILDSIZE NMREBARAUTOBREAK NMREBAR NMOBJECTNOTIFY NMIPADDRESS CHARRANGE TEXTRANGEW FINDTEXTW FINDTEXTEXW
 FORMATRANGE EDITSTREAM ENLINK MSGFILTER SELCHANGE REQRESIZE ENPROTECTED EDITBALLOONTIP COMBOBOXINFO COMBOBOXEXITEMW
-NMCOMBOBOXEXW PBRANGE BUTTON_IMAGELIST PSHNOTIFY PROPSHEETPAGEW BITMAP DIBSECTION""".split()
+NMCOMBOBOXEXW LVGROUP LVTILEINFO LVSETINFOTIP BUTTON_SPLITINFO TBSAVEPARAMSW NMTBSAVE NMTBRESTORE HDLAYOUT PBRANGE BUTTON_IMAGELIST PSHNOTIFY PROPSHEETPAGEW BITMAP DIBSECTION""".split()
 # Those that go in the answers that `lists.rs` changes.
 IN_MESSAGES += """ENUM_SERVICE_STATUS_PROCESSA ENUM_SERVICE_STATUS_PROCESSW QUERY_SERVICE_CONFIGA SERVICE_DESCRIPTIONW
 SERVICE_FAILURE_ACTIONSW SERVICE_REQUIRED_PRIVILEGES_INFOW IP_ADDR_STRING IP_PER_ADAPTER_INFO_W2KSP1
@@ -178,6 +178,9 @@ def read_interfaces(source):
             where = ({64} if "x86_64" in marks else set()) | ({32} if re.search(r'"x86"', marks) else set())
         for bits in where:
             structures.setdefault((name, bits), (shape, int(packed[1]) if packed else 16, fields))
+    for found in re.finditer(r'link!\("[^"]+"\s+"(\w+)"(?:\s+"[^"]*")?\s+fn (\w+)(\(.*)\);', text):
+        if "..." not in found[3]:
+            functions.setdefault(found[2], (found[1], *signature(found[3])))
     for name, number in re.findall(r"define_interface!\((\w+), \w+_Vtbl, 0x([0-9a-f_]+)\)", text):
         interfaces.setdefault(name, {"id": number.replace("_", "").zfill(32), "base": "IUnknown", "methods": [], "safe": {}})
     for name, body in re.findall(r"pub struct (\w+)_Vtbl \{\n(.*?)\n\}", text, re.S):
@@ -218,6 +221,10 @@ def read_interfaces(source):
                 one = one or (wanted_interface(result or "") if "&mut result__" in block else None)
             if one:
                 places[index] = one
+        given = re.fullmatch(r"Option<\s*([\w: ]+)>", (result or "").strip())
+        # Those that count no references are only from the methods of some interfaces.
+        if given and wanted_interface(given[1]):
+            places["result"] = wanted_interface(given[1])
         typed.setdefault(name, places)
     for name, body in re.findall(r"pub (?:struct|union) (\w+) \{\n(.*?)\n\}", text, re.S):
         fields = {field: wanted_interface(kind) for field, kind in re.findall(r"pub (\w+): core::mem::ManuallyDrop<Option<(.*?)>>,", body)}
@@ -484,11 +491,11 @@ def code(kind, is_result=False):
 
 def codes(arguments, result, known={}):
     """`known` says which interface each parameter is."""
-    parts = [code(result, True)]
+    parts = [code(result, True) if "result" not in known else "x" + interface(known["result"])]
     for index, argument in enumerate(arguments):
         # The identifier of an interface and where to leave it. 32-bit code could not use it.
         before = [at for at in range(index) if resolve(arguments[at]) == "*const GUID"]
-        if before and argument == "*mut *mut c_void":
+        if before and argument == "*mut *mut c_void" and index not in known:
             parts.append(f"Y{before[-1]}")
             continue
         # A number that often is an address or a handle, or less than zero.
@@ -501,6 +508,9 @@ def main():
     for source in sorted(pathlib.Path(sys.argv[1]).glob("src/Windows/**/mod.rs")):
         read(source)
     for source in sorted(pathlib.Path(sys.argv[2]).glob("src/Windows/Win32/**/mod.rs")):
+        # It has others that are called like those that programs use.
+        if "Mmc" in source.parts:
+            continue
         read_interfaces(source)
     interfaces["IUnknown"] = {"id": "0000000000000000000c000000000000046"[-32:], "base": "-", "methods": [], "safe": {}}
     # It is the name of a parameter of thousands of functions, and never what it points to.
@@ -540,6 +550,8 @@ def main():
         except Unknown as error:
             left_out.append(f"{name} ({error})")
             used_structures.pop(name, None)
+    for name in ("PFNLVCOMPARE", "EDITWORDBREAKPROCW"):
+        callback(name)
     numbers = {one.zfill(32) for one in numbers}
     for name, own in list(interfaces.items()):
         if name in ours or own["id"] in numbers:

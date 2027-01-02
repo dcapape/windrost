@@ -252,10 +252,10 @@ pub unsafe extern "system" fn QueryActCtxW(
     const RUN_LEVEL: u32 = 5;
     // The size of each answer: the context and its options; what is known of it, with everything
     // zero and no texts; and the permissions it asks for, those of whoever opens it.
-    let mut answer = [0; 88];
+    let mut answer = [0; 64];
     let needed = match class {
         BASIC => 16,
-        DETAILED => 88,
+        DETAILED => 64,
         RUN_LEVEL => 12,
         _ => return fail(error::INVALID_PARAMETER),
     };

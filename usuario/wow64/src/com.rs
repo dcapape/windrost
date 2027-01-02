@@ -381,16 +381,31 @@ unsafe extern "system" fn far_release(this: u64) -> u32 {
 
 // --- Which ones there are ---
 
+/// An object of an interface that nobody here knows: the program does not receive it.
+pub unsafe fn forget(object: u64) {
+    unsafe { ask_64(object, 2, &[object]) };
+}
+
+pub unsafe fn report_unknown(id: u64, who: &str) {
+    let id = unsafe { text_of(id) };
+    crate::report(&alloc::format!(
+        "wow64: {who} con una interfaz que no se conoce: {id}"
+    ));
+}
+
 /// Name of the interface with that identifier.
 pub unsafe fn name_of(id: u64) -> Option<&'static str> {
     if id == 0 {
         return None;
     }
+    signatures::line('J', &unsafe { text_of(id) })
+}
+
+unsafe fn text_of(id: u64) -> alloc::string::String {
     let (first, second, third, rest) =
         unsafe { (id as *const (u32, u16, u16, [u8; 8])).read_unaligned() };
     let rest = u64::from_be_bytes(rest);
-    let id = alloc::format!("{first:08x}{second:04x}{third:04x}{rest:016x}");
-    signatures::line('J', &id)
+    alloc::format!("{first:08x}{second:04x}{third:04x}{rest:016x}")
 }
 
 pub fn find(name: &str) -> Option<&'static Interface> {

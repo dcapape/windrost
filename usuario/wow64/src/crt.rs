@@ -22,7 +22,6 @@ const FUNCTIONS: &[(&str, &str)] = &[
     ("i i", "raise fegetenv feholdexcept fesetenv feupdateenv fesetround _set_output_format _fgetchar
         _get_output_format"),
     ("i", "fegetround _get_current_locale"),
-    ("i i Im", "_spawnv _spawnvp _wspawnv _wspawnvp _execv _execvp _wexecv _wexecvp"),
     ("i p", "clearerr_s"),
     ("i i u u i u i", "bsearch_s"),
     ("i i u", "mblen"),
@@ -43,7 +42,12 @@ const FUNCTIONS: &[(&str, &str)] = &[
         __p__timezone __p__daylight __p__dstbias __p__pgmptr __p__wpgmptr __daylight __timezone __dstbias
         _getmaxstdio _get_narrow_winmain_command_line _get_wide_winmain_command_line _query_app_type
         _get_printf_count_output __uncaught_exceptions __uncaught_exception
-        _initialize_narrow_environment _initialize_wide_environment _resetstkoflw"),
+        _initialize_narrow_environment _initialize_wide_environment _resetstkoflw __lconv_init
+        ___lc_collate_cp_func ___lc_handle_func _Getdays _Getmonths _Gettnames _W_Getdays _W_Getmonths
+        _W_Gettnames __fpe_flt_rounds"),
+    ("u i u i i i", "_Strftime _Wcsftime"),
+    ("i Zm i u i", "_get_tzname"),
+    ("i p Im Im Im", "_get_stream_buffer_pointers"),
     ("u", "_clearfp _statusfp _getdrives"),
     ("i i", "abs labs atoi atol _wtoi _wtol tolower toupper isalnum isalpha isblank iscntrl isdigit isgraph
         isleadbyte islower isprint ispunct isspace isupper isxdigit iswalnum iswalpha iswblank iswcntrl
@@ -243,6 +247,47 @@ const OWN: &[(&str, Own)] = &[
     ("__p__environ", cell_of),
     ("__p__wenviron", cell_of),
     ("__p___initenv", cell_of),
+    ("__p___winitenv", cell_of),
+    ("__tzname", zone_names),
+    ("__p__tzname", zone_names),
+    ("___lc_locale_name_func", locale_names),
+    ("__p__iob", iob),
+    ("__p__pctype", variable),
+    ("__p__mbctype", variable),
+    ("__sys_errlist", variable),
+    ("__sys_nerr", variable),
+    ("_spawnv", start_program),
+    ("_spawnvp", start_program),
+    ("_spawnve", start_program),
+    ("_spawnvpe", start_program),
+    ("_spawnl", start_program),
+    ("_spawnlp", start_program),
+    ("_spawnle", start_program),
+    ("_spawnlpe", start_program),
+    ("_wspawnv", start_program),
+    ("_wspawnvp", start_program),
+    ("_wspawnve", start_program),
+    ("_wspawnvpe", start_program),
+    ("_wspawnl", start_program),
+    ("_wspawnlp", start_program),
+    ("_wspawnle", start_program),
+    ("_wspawnlpe", start_program),
+    ("_execv", start_program),
+    ("_execvp", start_program),
+    ("_execve", start_program),
+    ("_execvpe", start_program),
+    ("_execl", start_program),
+    ("_execlp", start_program),
+    ("_execle", start_program),
+    ("_execlpe", start_program),
+    ("_wexecv", start_program),
+    ("_wexecvp", start_program),
+    ("_wexecve", start_program),
+    ("_wexecvpe", start_program),
+    ("_wexecl", start_program),
+    ("_wexeclp", start_program),
+    ("_wexecle", start_program),
+    ("_wexeclpe", start_program),
     ("_get_initial_narrow_environment", environment),
     ("_get_initial_wide_environment", environment),
     ("_initterm", initterm),
@@ -354,6 +399,24 @@ fn native(name: &'static str) -> Option<u32> {
         "_chkstk" | "_alloca_probe" => return plain(wow64_chkstk),
         _ => {}
     }
+    // `__libm_sse2_pow`: the arguments are in those of SSE, and the result too.
+    if let Some(other) = name.strip_prefix("__libm_sse2_") {
+        let target = crate::link_name(other, function(LIBRARY, other_name(other)?));
+        // For numbers of 4 bytes, `movss` and `dword ptr`.
+        let (kind, load) = match other.ends_with('f') {
+            true => (0xF3, 0xD9),
+            false => (0xF2, 0xDD),
+        };
+        let second = if kind == 0xF3 { 4 } else { 8 };
+        // sub esp, 16; movsd [esp], xmm0; movsd [esp + second], xmm1; mov eax, target; call eax
+        let mut code = alloc::vec![0x83, 0xEC, 16, kind, 0x0F, 0x11, 0x04, 0x24];
+        code.extend([kind, 0x0F, 0x11, 0x4C, 0x24, second, 0xB8]);
+        code.extend(target.to_le_bytes());
+        // fstp [esp]; movsd xmm0, [esp]; add esp, 16; ret
+        code.extend([0xFF, 0xD0, load, 0x1C, 0x24, kind, 0x0F, 0x10, 0x04, 0x24]);
+        code.extend([0x83, 0xC4, 16, 0xC3]);
+        return Some(gateway::piece(&code));
+    }
     // `_CIpow`: the arguments are in the registers of x87, and the result too.
     let (other, count) = match name.strip_prefix("_CI")? {
         two @ ("pow" | "fmod" | "atan2") => (two, 2),
@@ -445,6 +508,8 @@ const SAME_DATA: &[&str] = &[
     "_pgmptr",
     "_wpgmptr",
     "_HUGE",
+    "_sys_nerr",
+    "__badioinfo",
 ];
 
 // --- `FILE` ---
@@ -585,13 +650,14 @@ unsafe fn iob_at(call: &mut Call) -> u64 {
 // --- Variables with lists of texts ---
 
 /// Each one, the function that says where the 64-bit one is, and the address for the program.
-static CELLS: Lock<Option<&'static mut [u32; 5]>> = Lock::new(None);
-const CELL_NAMES: [(&str, &str); 5] = [
+static CELLS: Lock<Option<&'static mut [u32; 6]>> = Lock::new(None);
+const CELL_NAMES: [(&str, &str); 6] = [
     ("__argv", "__p___argv"),
     ("__wargv", "__p___wargv"),
     ("_environ", "__p__environ"),
     ("_wenviron", "__p__wenviron"),
     ("__initenv", "__p___initenv"),
+    ("__winitenv", "__p___winitenv"),
 ];
 
 fn cell(index: usize) -> u32 {
@@ -631,8 +697,140 @@ fn data(name: &str) -> Option<u32> {
     match name {
         "_iob" => Some(files()),
         "_adjust_fdiv" => Some(thread::forever(0u32)),
+        "_tzname" => {
+            // The program only has its address.
+            unsafe { refresh_zone() };
+            Some(ZONE_NAMES.0.get() as u64 as u32)
+        }
+        // From the character before the first one.
+        "_ctype" => match function(LIBRARY, "_pctype") {
+            0 => None,
+            at => Some(unsafe { *(at as *const u64) } as u32 - 2),
+        },
+        "_mbctype" => Some(MULTIBYTE.0.get() as u64 as u32),
+        // A list of addresses.
+        "_sys_errlist" | "__pioinfo" => {
+            let (own, count) = match name {
+                "__pioinfo" => (function(LIBRARY, "__pioinfo"), 64),
+                _ => (function(LIBRARY, "_sys_errlist"), 44),
+            };
+            if own == 0 {
+                return None;
+            }
+            let own = own as *const u64;
+            let all = (0..count).map(|index| unsafe { *own.add(index) as u32 });
+            Some(low(all.collect::<Vec<_>>().leak().as_ptr() as u64))
+        }
         _ => None,
     }
+}
+
+/// Something that the program sees and can change.
+struct Shared<T>(core::cell::UnsafeCell<T>);
+
+// SAFETY: it is only given its address; whoever uses it is the program.
+unsafe impl<T> Sync for Shared<T> {}
+
+static ZONE_NAMES: Shared<[u32; 2]> = Shared(core::cell::UnsafeCell::new([0; 2]));
+/// Which bytes start a character of two: in the encodings that windrost has, none.
+static MULTIBYTE: Shared<[u8; 257]> = Shared(core::cell::UnsafeCell::new([0; 257]));
+
+unsafe fn refresh_zone() {
+    unsafe {
+        let own = call(function(LIBRARY, "__tzname"), &[]) as *const [u64; 2];
+        if !own.is_null() {
+            *ZONE_NAMES.0.get() = (*own).map(|one| one as u32);
+        }
+    }
+}
+
+unsafe fn zone_names(_: &mut Call) -> u64 {
+    unsafe { refresh_zone() };
+    ZONE_NAMES.0.get() as u64
+}
+
+/// The functions that only say where a variable is.
+unsafe fn variable(call: &mut Call) -> u64 {
+    let name = match call.name {
+        "__p__pctype" => return function(LIBRARY, "_pctype"),
+        "__sys_nerr" => return function(LIBRARY, "_sys_nerr"),
+        "__p__mbctype" => "_mbctype",
+        _ => "_sys_errlist",
+    };
+    static LIST: Lock<u32> = Lock::new(0);
+    if name == "_mbctype" {
+        return data(name).unwrap_or(0) as u64;
+    }
+    let mut list = LIST.lock();
+    if *list == 0 {
+        *list = data(name).unwrap_or(0);
+    }
+    *list as u64
+}
+
+/// The name of the language of each category, or zero.
+unsafe fn locale_names(call_: &mut Call) -> u64 {
+    static KNOWN: Lock<BTreeMap<u64, u32>> = Lock::new(BTreeMap::new());
+    unsafe {
+        let own = call(call_.target, &[]);
+        let mut known = KNOWN.lock();
+        let names = || thread::forever((*(own as *const [u64; 6])).map(|one| one as u32));
+        *known.entry(own).or_insert_with(names) as u64
+    }
+}
+
+/// `_spawnv(mode, program, arguments, environment)`, and those of its family: without `mode` they are of
+/// `_exec...`, and those with `l` have the arguments one after another, up to a zero.
+unsafe fn start_program(call_: &mut Call) -> u64 {
+    let is_wide = call_.name.starts_with("_w");
+    let rest = call_.name.trim_start_matches(['_', 'w']);
+    let (kind, first) = match rest.strip_prefix("spawn") {
+        Some(kind) => (kind, 1),
+        None => (&rest[4..], 0),
+    };
+    let widen = |at: u32| {
+        let all = (at..)
+            .step_by(4)
+            .map(|at| unsafe { read::<u32>(at) } as u64);
+        let mut list: Vec<u64> = all.take_while(|&one| one != 0).collect();
+        list.push(0);
+        list
+    };
+    let has_environment = kind.ends_with('e');
+    let (arguments, environment) = match kind.starts_with('l') {
+        true => {
+            let list = widen(call_.place(first + 1));
+            let after = first + 1 + list.len();
+            (
+                list,
+                if has_environment {
+                    call_.argument(after)
+                } else {
+                    0
+                },
+            )
+        }
+        false => {
+            let environment = match has_environment {
+                true => call_.argument(first + 2),
+                false => 0,
+            };
+            (widen(call_.argument(first + 1)), environment)
+        }
+    };
+    let environment = (environment != 0).then(|| widen(environment));
+    let target = match (is_wide, kind.contains('p')) {
+        (false, false) => "_spawnve",
+        (false, true) => "_spawnvpe",
+        (true, false) => "_wspawnve",
+        (true, true) => "_wspawnvpe",
+    };
+    const OVERLAY: u64 = 2;
+    let mode = if first == 1 { call_.signed(0) } else { OVERLAY };
+    let program = call_.argument(first) as u64;
+    let environment = environment.as_ref().map_or(0, |list| list.as_ptr() as u64);
+    let all = [mode, program, arguments.as_ptr() as u64, environment];
+    unsafe { call(function(LIBRARY, target), &all) }
 }
 
 unsafe fn cell_of(call: &mut Call) -> u64 {

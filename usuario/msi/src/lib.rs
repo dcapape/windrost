@@ -392,6 +392,57 @@ unsafe extern "system" fn MsiEnumProductsA(index: u32, target: *mut u8) -> u32 {
     unsafe { give(&narrow(&code), target, &mut (CODE as u32 + 1)) }
 }
 
+/// The one of an index among those that are versions of the same program.
+fn related(family: &[u16], index: u32) -> Result<[u16; CODE], u32> {
+    if !is_code(family) {
+        return Err(error::INVALID_PARAMETER);
+    }
+    let lower = |text: &[u16]| alloc::string::String::from_utf16_lossy(text).to_lowercase();
+    let family = lower(family);
+    let mut found = products().into_iter().filter(|code| {
+        let product = Product::find(code);
+        product.is_some_and(|product| lower(&product.text("UpgradeCode")) == family)
+    });
+    found.nth(index as usize).ok_or(error::NO_MORE_ITEMS)
+}
+
+unsafe extern "system" fn MsiEnumRelatedProductsW(
+    family: *const u16,
+    _reserved: u32,
+    index: u32,
+    target: *mut u16,
+) -> u32 {
+    if family.is_null() || target.is_null() {
+        return error::INVALID_PARAMETER;
+    }
+    // SAFETY: the caller guarantees the text and the room.
+    unsafe {
+        match related(units(family), index) {
+            Ok(code) => give(&code, target, &mut (CODE as u32 + 1)),
+            Err(error) => error,
+        }
+    }
+}
+
+unsafe extern "system" fn MsiEnumRelatedProductsA(
+    family: *const u8,
+    _reserved: u32,
+    index: u32,
+    target: *mut u8,
+) -> u32 {
+    if family.is_null() || target.is_null() {
+        return error::INVALID_PARAMETER;
+    }
+    let family = widen(family);
+    // SAFETY: the text ends in a null, and the caller guarantees the room.
+    unsafe {
+        match related(units(family.as_ptr()), index) {
+            Ok(code) => give(&narrow(&code), target, &mut (CODE as u32 + 1)),
+            Err(error) => error,
+        }
+    }
+}
+
 comun::numbered! {
     MsiEnumProductsA: MsiEnumProductsA = 44;
     MsiEnumProductsW: MsiEnumProductsW = 45;
@@ -399,4 +450,6 @@ comun::numbered! {
     MsiGetProductInfoW: MsiGetProductInfoW = 70;
     MsiQueryProductStateA: MsiQueryProductStateA = 112;
     MsiQueryProductStateW: MsiQueryProductStateW = 113;
+    MsiEnumRelatedProductsA: MsiEnumRelatedProductsA = 204;
+    MsiEnumRelatedProductsW: MsiEnumRelatedProductsW = 205;
 }

@@ -2,11 +2,13 @@
 //! arrives at `gate`; 64-bit code calls a *trampoline*, which arrives at `callback`. Both are made at run
 //! time, one for each function, and only say which one it is.
 
+use crate::com::{self, Hold};
 use crate::convert::{Arguments, arguments_32};
 use crate::signatures::{Code, Signature, callback as callback_signature};
 use crate::{low, read, write};
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
 use comun::nt::{CURRENT_PROCESS, memory};
 use comun::user::Lock;
 use core::arch::{global_asm, naked_asm};
@@ -301,21 +303,137 @@ unsafe extern "C" {
     fn gate_entry();
 }
 
-/// To see what a program does: it is built with `WOW64_TRACE=1`.
-const TRACED: bool = option_env!("WOW64_TRACE").is_some();
+/// To see what a program does: with `WOW64_TRACE=1` when it is built it writes each call, and with
+/// `WOW64_TRACE=last`, the last ones before an exception or the end.
+pub const TRACED: bool = option_env!("WOW64_TRACE").is_some();
+
+static LAST_CALLS: Lock<alloc::collections::VecDeque<alloc::string::String>> =
+    Lock::new(alloc::collections::VecDeque::new());
+
+/// Writes the last calls, and why.
+pub fn show_last(why: &str) {
+    if TRACED {
+        let calls = core::mem::take(&mut *LAST_CALLS.lock());
+        for call in calls {
+            crate::report(&call);
+        }
+        crate::report(why);
+    }
+}
 
 fn trace(name: &str, from: u32, at: u32) {
-    const MANY: [&str; 5] = ["Enter", "Leave", "Tls", "Heap", "Interlocked"];
-    static LAST: Lock<&str> = Lock::new("");
-    let last = core::mem::replace(&mut *LAST.lock(), "");
-    let is_new = last.as_ptr() != name.as_ptr();
-    // SAFETY: a record lasts as long as the process.
-    *LAST.lock() = unsafe { core::mem::transmute::<&str, &'static str>(name) };
-    if is_new && !MANY.iter().any(|one| name.starts_with(one)) {
-        let arguments: [u32; 4] = unsafe { read(at) };
-        let id = crate::thread::id();
-        crate::report(&alloc::format!("#{id} {name} {arguments:x?} {from:x}"));
+    /// Those that are called all the time and say little.
+    const MANY: [&str; 34] = [
+        "Fls",
+        "getenv",
+        "_get_output",
+        "Enter",
+        "Leave",
+        "Tls",
+        "Heap",
+        "Interlocked",
+        "malloc",
+        "free",
+        "calloc",
+        "realloc",
+        "mem",
+        "str",
+        "wcs",
+        "_lock",
+        "_unlock",
+        "__dllonexit",
+        "_errno",
+        "GetLastError",
+        "SetLastError",
+        "tow",
+        "tol",
+        "is",
+        "GetCurrent",
+        "QueryPerf",
+        "fput",
+        "fget",
+        "fread",
+        "lstr",
+        "MultiByte",
+        "WideChar",
+        "_wcs",
+        "_str",
+    ];
+    const ENDS: [&str; 6] = [
+        "exit",
+        "_exit",
+        "abort",
+        "ExitProcess",
+        "TerminateProcess",
+        "FatalAppExitW",
+    ];
+    const MOST: usize = 150;
+    if MANY.iter().any(|one| name.starts_with(one)) {
+        return;
     }
+    let arguments: [u32; 4] = unsafe { read(at) };
+    let id = crate::thread::id();
+    let text = alloc::format!("#{id} {name} {arguments:x?} {from:x}");
+    if option_env!("WOW64_TRACE") != Some("last") {
+        return crate::report(&text);
+    }
+    let mut calls = LAST_CALLS.lock();
+    if calls.len() == MOST {
+        calls.pop_front();
+    }
+    calls.push_back(text);
+    drop(calls);
+    if ENDS.contains(&name) {
+        show_last(&returns_in(at - 4));
+    }
+}
+
+/// The module of an address, and where in it.
+pub fn place_name(at: u32) -> alloc::string::String {
+    unsafe extern "system" {
+        fn RtlPcToFileHeader(pc: u64, base: *mut u64) -> u64;
+    }
+    let mut base = 0;
+    // SAFETY: a loaded module has its headers, and its export table says its name.
+    unsafe {
+        if RtlPcToFileHeader(at as u64, &mut base) == 0 {
+            return alloc::format!("{at:x}");
+        }
+        let base = base as u32;
+        let headers = base + read::<u32>(base + 0x3C);
+        const IS_64: u16 = 0x20B;
+        let more = if read::<u16>(headers + 24) == IS_64 {
+            16
+        } else {
+            0
+        };
+        let exports: u32 = read(headers + 0x78 + more);
+        let name = if exports == 0 {
+            "el programa".into()
+        } else {
+            let name: u32 = read(base + exports + 12);
+            alloc::string::String::from_utf8_lossy(crate::bytes(base + name)).into_owned()
+        };
+        alloc::format!("{name}+{:x}", at - base)
+    }
+}
+
+/// What in a stack looks like a place of the program.
+pub fn returns_in(at: u32) -> alloc::string::String {
+    unsafe extern "system" {
+        fn RtlPcToFileHeader(pc: u64, base: *mut u64) -> u64;
+    }
+    let mut text = alloc::string::String::from("pila:");
+    let end = crate::thread::stack_top().min(at + 0x1000);
+    for at in (at..end).step_by(4) {
+        let mut base = 0;
+        // SAFETY: the stack is mapped up to its end.
+        let value = unsafe { read::<u32>(at) };
+        if value > 0x1_0000 && unsafe { RtlPcToFileHeader(value as u64, &mut base) } != 0 {
+            text += &alloc::format!(" {base:x}+{:x}", value - base as u32);
+        }
+    }
+    text
 }
 
 /// 32-bit code calls a Windows function.
@@ -374,6 +492,9 @@ unsafe extern "system" fn gate(frame: &mut Frame) -> u64 {
                             0
                         }
                         Code::Callback(name) => original(result, name) as u64,
+                        Code::Interface(name) => {
+                            com::to_32(result, name, Hold::Given, &mut Vec::new()) as u64
+                        }
                         Code::Shadow(layout) => crate::convert::shadow(layout, result) as u64,
                         // EDX is not part of the others.
                         Code::Long => result,
@@ -519,6 +640,7 @@ unsafe extern "system" fn callback(back: &Back, values: *const u64, floats: *con
             Code::Long => result,
             Code::Signed => result as i32 as u64,
             Code::Callback(name) => trampoline(result as u32, name),
+            Code::Interface(name) => com::to_64(result as u32, name, Hold::Given, &mut Vec::new()),
             Code::Shadow(_) => crate::convert::shadowed(result as u32),
             _ => result as u32 as u64,
         }

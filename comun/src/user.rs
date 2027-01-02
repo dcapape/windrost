@@ -128,6 +128,10 @@ unsafe impl GlobalAlloc for ProcessHeap {
 #[macro_export]
 macro_rules! runtime {
     () => {
+        $crate::runtime!(|_| ());
+    };
+    // With what to do with the reason before terminating.
+    ($tell:expr) => {
         $crate::crt!();
 
         #[global_allocator]
@@ -148,7 +152,9 @@ macro_rules! runtime {
         );
 
         #[panic_handler]
-        fn panic(_: &core::panic::PanicInfo) -> ! {
+        fn panic(info: &core::panic::PanicInfo) -> ! {
+            let tell: fn(&core::panic::PanicInfo) = $tell;
+            tell(info);
             // SAFETY: it is the Windows way of terminating on the spot (`__fastfail`).
             unsafe { core::arch::asm!("int 0x29", in("ecx") 7, options(noreturn)) }
         }
