@@ -14,18 +14,35 @@ use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 // --- With notification to a window ---
 
+/// What a pointer takes up in this program: in one of 32 bits, where everything is below 4 GB, half.
+fn pointer_size() -> usize {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn IsWow64Process(process: u64, result: *mut i32) -> i32;
+    }
+    const CURRENT: u64 = u64::MAX;
+    let mut is_translated = 0;
+    // SAFETY: the pointer is valid during the call.
+    unsafe { IsWow64Process(CURRENT, &mut is_translated) };
+    if is_translated != 0 { 4 } else { 8 }
+}
+
 /// An answer copied into a single block, which carries inside everything it points to.
 struct Flat {
+    /// What a pointer takes up in the program.
+    word: usize,
     data: Vec<u8>,
     /// Where there are pointers, and to which place of the block.
     pointers: Vec<(usize, usize)>,
 }
 
 impl Flat {
-    /// With the space of the structure, which goes first.
-    fn new(size: usize) -> Self {
+    /// With the space of the structure, which goes first and takes up as many pointers.
+    fn new(words: usize) -> Self {
+        let word = pointer_size();
         Self {
-            data: alloc::vec![0; size],
+            word,
+            data: alloc::vec![0; words * word],
             pointers: Vec::new(),
         }
     }
@@ -43,10 +60,11 @@ impl Flat {
 
     /// A list that ends in a null.
     fn list(&mut self, from: usize, values: &[Vec<u8>]) {
-        self.point(from, &alloc::vec![0; (values.len() + 1) * 8]);
-        let start = self.data.len() - (values.len() + 1) * 8;
+        let size = (values.len() + 1) * self.word;
+        self.point(from, &alloc::vec![0; size]);
+        let start = self.data.len() - size;
         for (index, value) in values.iter().enumerate() {
-            self.point(start + index * 8, value);
+            self.point(start + index * self.word, value);
         }
     }
 
@@ -65,8 +83,9 @@ impl Flat {
         unsafe {
             target.copy_from_nonoverlapping(self.data.as_ptr(), self.data.len());
             for (from, to) in &self.pointers {
-                let place = target.add(*from).cast::<*mut u8>();
-                place.write_unaligned(target.add(*to));
+                let (place, address) = (target.add(*from), target.add(*to) as u64);
+                let bytes = address.to_le_bytes();
+                place.copy_from_nonoverlapping(bytes.as_ptr(), self.word);
             }
         }
         (0, self.data.len())
@@ -96,49 +115,50 @@ unsafe fn all<T: Copy>(mut list: *const *const T) -> Vec<*const T> {
 
 /// Its names are in the same places as in `HOSTENT`.
 const NAME: usize = 0;
-const ALIASES: usize = 8;
 
 unsafe fn aliases(flat: &mut Flat, list: *const *const u8) {
     // SAFETY: the caller guarantees it.
     let texts = unsafe { all(list).into_iter().map(|text| terminated(text).to_vec()) };
-    flat.list(ALIASES, &texts.collect::<Vec<_>>());
+    flat.list(flat.word, &texts.collect::<Vec<_>>());
 }
 
 unsafe fn flat_host(host: *const HostEntry) -> Flat {
-    let mut flat = Flat::new(size_of::<HostEntry>());
+    let mut flat = Flat::new(4);
     // SAFETY: `gethostby*` has just given it, and it lasts until another call.
     unsafe {
         let host = &*host;
-        flat.put(16, &host.family.to_le_bytes());
-        flat.put(18, &host.length.to_le_bytes());
+        flat.put(2 * flat.word, &host.family.to_le_bytes());
+        flat.put(2 * flat.word + 2, &host.length.to_le_bytes());
         flat.text(NAME, host.name);
         aliases(&mut flat, host.aliases);
         let addresses = all(host.addresses).into_iter();
         let addresses = addresses.map(|address| (&*address)[..host.length as usize].to_vec());
-        flat.list(24, &addresses.collect::<Vec<_>>());
+        flat.list(3 * flat.word, &addresses.collect::<Vec<_>>());
     }
     flat
 }
 
 unsafe fn flat_service(service: *const ServiceEntry) -> Flat {
-    let mut flat = Flat::new(size_of::<ServiceEntry>());
+    let mut flat = Flat::new(4);
     // SAFETY: igual.
     unsafe {
         let service = &*service;
-        flat.put(24, &service.port);
+        // In 32 bits they are the other way around.
+        let (protocol, port) = if flat.word == 8 { (16, 24) } else { (12, 8) };
+        flat.put(port, &service.port);
         flat.text(NAME, service.name);
         aliases(&mut flat, service.aliases);
-        flat.text(16, service.protocol);
+        flat.text(protocol, service.protocol);
     }
     flat
 }
 
 unsafe fn flat_protocol(protocol: *const ProtocolEntry) -> Flat {
-    let mut flat = Flat::new(size_of::<ProtocolEntry>());
+    let mut flat = Flat::new(3);
     // SAFETY: igual.
     unsafe {
         let protocol = &*protocol;
-        flat.put(16, &protocol.number.to_le_bytes());
+        flat.put(2 * flat.word, &protocol.number.to_le_bytes());
         flat.text(NAME, protocol.name);
         aliases(&mut flat, protocol.aliases);
     }
@@ -174,7 +194,6 @@ unsafe fn notify<T>(
 
 macro_rules! notified {
     ($($name:ident = $ask:path, $flatten:ident, ($($arg:ident: $kind:ty),*);)*) => { $(
-        #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $name(
             window: u64,
             message: u32,
@@ -225,11 +244,18 @@ macro_rules! refused {
 }
 
 refused! {
-    WSAUnhookBlockingHook WSACancelBlockingCall
     WSANSPIoctl WSAProviderConfigChange ProcessSocketNotifications SetAddrInfoExA SetAddrInfoExW
     WSAInstallServiceClassA WSAInstallServiceClassW WSARemoveServiceClass
     WSAAdvertiseProvider WSAUnadvertiseProvider WSAProviderCompleteAsyncCall
     WPUCompleteOverlappedRequest
+}
+
+pub extern "system" fn WSAUnhookBlockingHook() -> i32 {
+    finish(Err(error::NOT_SUPPORTED))
+}
+
+pub extern "system" fn WSACancelBlockingCall() -> i32 {
+    finish(Err(error::NOT_SUPPORTED))
 }
 
 pub extern "system" fn WSAIsBlocking() -> i32 {
@@ -529,3 +555,18 @@ pub extern "system" fn WSCEnableNSProvider(_provider: u64, enable: i32) -> i32 {
         _ => 0,
     }
 }
+
+// --- `qwave.dll`, which the loader looks for here: no connection has priority over the others ---
+
+macro_rules! without_priority {
+    ($($name:ident)*) => { $(
+        #[unsafe(no_mangle)]
+        pub extern "system" fn $name() -> i32 {
+            const ERROR_NOT_SUPPORTED: i32 = 50;
+            WSASetLastError(ERROR_NOT_SUPPORTED);
+            0
+        }
+    )* };
+}
+
+without_priority! { QOSCreateHandle QOSCloseHandle QOSAddSocketToFlow QOSRemoveSocketFromFlow }

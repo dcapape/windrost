@@ -359,7 +359,9 @@ fn trace(name: &str, from: u32, at: u32) {
         "_wcs",
         "_str",
     ];
-    const ENDS: [&str; 6] = [
+    const ENDS: [&str; 8] = [
+        "MessageBoxA",
+        "MessageBoxW",
         "exit",
         "_exit",
         "abort",
@@ -367,13 +369,16 @@ fn trace(name: &str, from: u32, at: u32) {
         "TerminateProcess",
         "FatalAppExitW",
     ];
-    const MOST: usize = 150;
+    const MOST: usize = 500;
     if MANY.iter().any(|one| name.starts_with(one)) {
         return;
     }
     let arguments: [u32; 4] = unsafe { read(at) };
     let id = crate::thread::id();
-    let text = alloc::format!("#{id} {name} {arguments:x?} {from:x}");
+    let mut text = alloc::format!("#{id} {name} {arguments:x?} {from:x}");
+    for one in arguments.iter().filter_map(|&at| text_at(at)) {
+        text += &alloc::format!(" {one:?}");
+    }
     if option_env!("WOW64_TRACE") != Some("last") {
         return crate::report(&text);
     }
@@ -384,9 +389,42 @@ fn trace(name: &str, from: u32, at: u32) {
     calls.push_back(text);
     drop(calls);
     let code = arguments[(name == "TerminateProcess") as usize];
-    if ENDS.contains(&name) && code != 0 {
+    if ENDS.contains(&name) && (code != 0 || name.starts_with("Message")) {
         show_last(&returns_in(at - 4));
     }
+}
+
+/// What is at an address, if it looks like a text, of any of the two kinds.
+fn text_at(at: u32) -> Option<alloc::string::String> {
+    const LEAST: usize = 3;
+    if at < 0x1_0000 {
+        return None;
+    }
+    let mut units = [0u16; 60];
+    let mut count = 0u64;
+    // It may end in the middle, where what comes after is not there.
+    for size in [size_of_val(&units), 16] {
+        // SAFETY: the kernel checks where it reads.
+        let status = unsafe {
+            let to = units.as_mut_ptr() as u64;
+            crate::NtReadVirtualMemory(CURRENT_PROCESS, at as u64, to, size as u64, &mut count)
+        };
+        if status.is_success() {
+            break;
+        }
+    }
+    let units = core::hint::black_box(units);
+    let bytes: alloc::vec::Vec<u8> = units.iter().flat_map(|unit| unit.to_le_bytes()).collect();
+    let is_seen = |unit: u16| (0x20..0x7F).contains(&unit);
+    let wide = units.iter().take_while(|&&unit| is_seen(unit)).count();
+    if wide >= LEAST {
+        return Some(alloc::string::String::from_utf16_lossy(&units[..wide]));
+    }
+    let narrow = bytes
+        .iter()
+        .take_while(|&&byte| is_seen(byte as u16))
+        .count();
+    (narrow >= LEAST).then(|| alloc::string::String::from_utf8_lossy(&bytes[..narrow]).into())
 }
 
 /// The module of an address, and where in it.

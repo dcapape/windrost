@@ -1148,6 +1148,8 @@ fn file_names() {
     let error = |name: &str| open(name, READ_WRITE, SHARE_ALL, file::CREATE, 0).err();
     assert_eq!(error("a?b"), Some(Status::OBJECT_NAME_INVALID));
     assert_eq!(error("punto."), Some(Status::OBJECT_NAME_INVALID));
+    let missing = open("???.???", READ_WRITE, SHARE_ALL, file::OPEN, 0);
+    assert_eq!(missing.err(), Some(Status::OBJECT_NAME_INVALID));
     assert_eq!(
         error("carpeta de prueba"),
         Some(Status::OBJECT_NAME_COLLISION)

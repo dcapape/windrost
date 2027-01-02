@@ -109,8 +109,16 @@ comun::numbered! {
     WSASendTo: socket::WSASendTo = 99;
     WSASetEvent: events::WSASetEvent = 100;
     WSAAsyncSelect: events::WSAAsyncSelect = 101;
+    WSAAsyncGetHostByAddr: old::WSAAsyncGetHostByAddr = 102;
+    WSAAsyncGetHostByName: old::WSAAsyncGetHostByName = 103;
+    WSAAsyncGetProtoByNumber: old::WSAAsyncGetProtoByNumber = 104;
+    WSAAsyncGetProtoByName: old::WSAAsyncGetProtoByName = 105;
+    WSAAsyncGetServByPort: old::WSAAsyncGetServByPort = 106;
+    WSAAsyncGetServByName: old::WSAAsyncGetServByName = 107;
     WSACancelAsyncRequest: old::WSACancelAsyncRequest = 108;
     WSASetBlockingHook: old::WSASetBlockingHook = 109;
+    WSAUnhookBlockingHook: old::WSAUnhookBlockingHook = 110;
+    WSACancelBlockingCall: old::WSACancelBlockingCall = 113;
     WSAIsBlocking: old::WSAIsBlocking = 114;
     WSAGetLastError: WSAGetLastError = 111;
     WSASetLastError: WSASetLastError = 112;

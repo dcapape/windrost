@@ -464,6 +464,8 @@ fn furnish(sheet: &mut Sheet) {
     };
     let shown = ws::VISIBLE;
     if sheet.is_wizard() {
+        // No one sees them, but there are programs that look for them, with their pages.
+        sheet.tabs = add_control(sheet, "SysTabControl32", "", ws::DISABLED, id::TABS);
         button(sheet, "< &Atrás", shown, id::BACK);
         button(sheet, "&Siguiente >", shown | DEFAULT, id::NEXT);
         let finish = if sheet.flags & psh::WIZARD_HAS_FINISH != 0 {
@@ -553,6 +555,7 @@ fn arrange(sheet: &mut Sheet) {
         } else {
             0
         };
+        move_to(sheet.tabs, &Rect::sized(0, header, size.x, size.y));
         (size.x, size.y + header + BUTTON.y + 2 * MARGIN + 4)
     } else {
         let mut outer = Rect::new(0, 0, size.x, size.y);

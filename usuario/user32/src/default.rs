@@ -77,10 +77,10 @@ fn position_changed(window: u64, position: &Position) {
         return;
     };
     let state = info.style & (style::MINIMIZED | ws::MAXIMIZED);
-    if flags & swp::NO_MOVE == 0 || flags & swp::FRAME_CHANGED != 0 {
+    if flags & swp::NO_CLIENT_MOVE == 0 {
         notice::moved(window);
     }
-    if flags & swp::NO_SIZE == 0 || flags & (swp::FRAME_CHANGED | swp::STATE_CHANGED) != 0 {
+    if flags & swp::NO_CLIENT_SIZE == 0 || flags & swp::STATE_CHANGED != 0 {
         let kind = match state {
             0 => 0,
             ws::MAXIMIZED => 2,

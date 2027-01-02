@@ -47,6 +47,10 @@ pub const SOFTWARE_32: Id = LATER + 6;
 const POLICIES: Id = LATER + 7;
 /// When the user is asked whether a program can have more rights (see `usuario/uac`).
 const ACCOUNT_CONTROL: Id = LATER + 8;
+const SESSION_MANAGER: Id = LATER + 9;
+const SYSTEM_ENVIRONMENT: Id = LATER + 10;
+/// What installers look at before adding theirs. The rest of the variables are put by the kernel.
+const SYSTEM_PATH: &str = r"%SystemRoot%\system32;%SystemRoot%;%SystemRoot%\System32\Wbem";
 /// What Windows has there. Some programs look at the first one to find out whether they can ask.
 const ACCOUNT_CONTROL_VALUES: [(&str, u32); 3] = [
     ("EnableLUA", 1),
@@ -56,7 +60,7 @@ const ACCOUNT_CONTROL_VALUES: [(&str, u32); 3] = [
 
 /// The ones that always exist, which are not saved and cannot be deleted. `Software` has to be
 /// there: some programs open it without creating it.
-const FIXED: [(Id, Id, &str); 22] = [
+const FIXED: [(Id, Id, &str); 24] = [
     (MACHINE, 0, ""),
     (USERS, 0, ""),
     (USER, USERS, USER_TEXT),
@@ -84,6 +88,8 @@ const FIXED: [(Id, Id, &str); 22] = [
     (SOFTWARE_32, MACHINE_SOFTWARE, "WOW6432Node"),
     (POLICIES, CURRENT_VERSION, "Policies"),
     (ACCOUNT_CONTROL, POLICIES, "System"),
+    (SESSION_MANAGER, CONTROL, "Session Manager"),
+    (SYSTEM_ENVIRONMENT, SESSION_MANAGER, "Environment"),
 ];
 
 fn is_fixed(id: Id) -> bool {
@@ -280,6 +286,10 @@ impl Tree {
         let name = "Layout Text".encode_utf16().collect();
         let data = super::to_bytes(&"Spanish\0".encode_utf16().collect::<Vec<_>>());
         tree.apply(Change::Set(LAYOUT, Value::new(name, super::SZ, data)));
+        let text: Vec<u16> = SYSTEM_PATH.encode_utf16().chain([0]).collect();
+        let name = "Path".encode_utf16().collect();
+        let path = Value::new(name, super::EXPAND_SZ, super::to_bytes(&text));
+        tree.apply(Change::Set(SYSTEM_ENVIRONMENT, path));
         for (name, value) in ACCOUNT_CONTROL_VALUES {
             let name = name.encode_utf16().collect();
             let value = Value::new(name, super::DWORD, value.to_le_bytes().to_vec());

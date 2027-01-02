@@ -4,7 +4,8 @@
 //!   same, and the result is an `HRESULT`) or `C` (`cdecl`).
 //! - `C:name result parameters...`: a function of the program that Windows calls.
 //! - `S:name size32 size64 sized steps...`: a structure, and how to take each field from one layout to the
-//!   other. `sized` is 1 if it starts with its own size.
+//!   other. `sized` is 1 if it starts with its own size, and 2 if that size only says
+//!   whether the last field is there.
 //! - `I:name identifier base methods...`: an interface. Each method is like a function, without its object,
 //!   and a `;` goes between them. `?` is one that cannot be described.
 //! - `J:identifier name`: the name of an interface.
@@ -106,6 +107,8 @@ pub struct Layout {
     pub size_32: usize,
     pub size_64: usize,
     pub is_sized: bool,
+    /// The size at the start only says whether the last field is there.
+    pub has_extra: bool,
     /// Where it is in each one, and what it is.
     pub steps: Vec<(usize, usize, Step)>,
 }
@@ -146,7 +149,7 @@ pub fn layout(name: &'static str) -> Option<&'static Layout> {
     }
     let mut parts = line('S', name)?.split(' ');
     let mut next = || parts.next().unwrap_or("");
-    let (size_32, size_64, is_sized) = (number(next()), number(next()), next() == "1");
+    let (size_32, size_64, is_sized) = (number(next()), number(next()), next());
     let steps = parts.filter(|part| !part.is_empty()).map(|part| {
         let (kind, rest) = part.split_at(1);
         let mut rest = rest.split(',');
@@ -170,7 +173,8 @@ pub fn layout(name: &'static str) -> Option<&'static Layout> {
     let layout: &'static Layout = Box::leak(Box::new(Layout {
         size_32,
         size_64,
-        is_sized,
+        is_sized: is_sized != "0",
+        has_extra: is_sized == "2",
         steps: steps.collect(),
     }));
     KNOWN.lock().insert(name, layout);

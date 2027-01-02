@@ -347,6 +347,43 @@ pub unsafe fn complete_once(call: &mut Call) -> u64 {
     1
 }
 
+const SUCCESS: u64 = 0;
+const UNSUCCESSFUL: u64 = 0xC000_0001;
+
+/// `RtlRunOnceExecuteOnce`, which is the same one with a status.
+pub unsafe fn rtl_execute_once(call: &mut Call) -> u64 {
+    match unsafe { execute_once(call) } {
+        0 => UNSUCCESSFUL,
+        _ => SUCCESS,
+    }
+}
+
+/// `RtlRunOnceBeginInitialize(once, flags, context)`, which says whether it is pending with the status.
+pub unsafe fn rtl_begin_initialize(call: &mut Call) -> u64 {
+    const ONLY_ASK: u32 = 1;
+    const SEVERAL: u32 = 2;
+    const PENDING: u64 = 0x103;
+    let (once, flags) = (word(call.argument(0)), call.argument(1));
+    if once.load(SeqCst) & STATE != DONE {
+        if flags & ONLY_ASK != 0 {
+            return UNSUCCESSFUL;
+        }
+        if flags & SEVERAL != 0 || begin_once(once) {
+            return PENDING;
+        }
+    }
+    unsafe { give(call.argument(2), once.load(SeqCst) & !STATE) };
+    SUCCESS
+}
+
+/// `RtlRunOnceComplete(once, flags, context)`.
+pub unsafe fn rtl_complete_once(call: &mut Call) -> u64 {
+    match unsafe { complete_once(call) } {
+        0 => UNSUCCESSFUL,
+        _ => SUCCESS,
+    }
+}
+
 // --- `SLIST_HEADER`: the first one and, in the top half, how many and how many changes ---
 
 fn list(at: u32) -> &'static AtomicU64 {

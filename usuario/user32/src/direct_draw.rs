@@ -1,6 +1,6 @@
-//! The functions of `ddraw.dll`, which the loader looks for here. There is no DirectDraw: whoever asks for
-//! it is told so, in the way that the cards that did not have it did, and can look at which displays there
-//! are.
+//! The functions of `ddraw.dll` and `d3d9.dll`, which the loader looks for here. There is no DirectDraw and
+//! no Direct3D 9: whoever asks for them is told so, in the way that the cards that did not have them did, and
+//! can look at which displays there are.
 
 use crate::Bool;
 use alloc::vec::Vec;
@@ -98,4 +98,42 @@ pub unsafe extern "system" fn DirectDrawCreateClipper(
     _outer: u64,
 ) -> u32 {
     unsafe { none(target) }
+}
+
+// --- Direct3D 9 ---
+
+/// The one that starts it gives nothing if it is not available.
+#[unsafe(no_mangle)]
+pub extern "system" fn Direct3DCreate9(_version: u32) -> u64 {
+    0
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Direct3DCreate9Ex(_version: u32, target: *mut u64) -> u32 {
+    const NOT_AVAILABLE: u32 = 0x8876_086A;
+    // SAFETY: the caller guarantees it.
+    match unsafe { none(target) } {
+        INVALID_PARAMETERS => INVALID_PARAMETERS,
+        _ => NOT_AVAILABLE,
+    }
+}
+
+macro_rules! nobody_looks {
+    ($($name:ident = $result:literal;)*) => { $(
+        /// A mark for a tool that is looking, and there is none.
+        #[unsafe(no_mangle)]
+        pub extern "system" fn $name() -> i32 {
+            $result
+        }
+    )* };
+}
+
+nobody_looks! {
+    D3DPERF_BeginEvent = -1;
+    D3DPERF_EndEvent = -1;
+    D3DPERF_GetStatus = 0;
+    D3DPERF_QueryRepeatFrame = 0;
+    D3DPERF_SetMarker = 0;
+    D3DPERF_SetOptions = 0;
+    D3DPERF_SetRegion = 0;
 }

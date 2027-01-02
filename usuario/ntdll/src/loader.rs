@@ -415,7 +415,7 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
     {
         // The same functions, with the same arguments.
         Some("xaudio2_9.dll")
-    } else if is("ddraw.dll") {
+    } else if is("ddraw.dll") || is("d3d9.dll") {
         Some("user32.dll")
     } else if is("riched20.dll") || is("riched32.dll") {
         // The older versions of the same control, which has the classes of all of them.
@@ -430,7 +430,7 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
         Some("secur32.dll")
     } else if is("dhcpcsvc.dll") || is("dhcpcsvc6.dll") || is("wlanapi.dll") {
         Some("iphlpapi.dll")
-    } else if is("dnsapi.dll") {
+    } else if is("dnsapi.dll") || is("qwave.dll") {
         Some("ws2_32.dll")
     } else if [
         "mf.dll",
@@ -1354,7 +1354,10 @@ pub unsafe extern "system" fn LdrLoadDll(
         false => load(name, &mut pending),
     };
     let loaded = get(name).or_else(|status| match stand_in(name) {
-        Some(real) if status == Status::DLL_NOT_FOUND && is_expected_later(name) => {
+        Some(real)
+            if status == Status::DLL_NOT_FOUND
+                && (is_expected_later(name) || translated::has_stand_in(name)) =>
+        {
             get(&real.encode_utf16().collect::<Vec<_>>())
         }
         _ => Err(status),

@@ -5,7 +5,9 @@ use crate::gateway::{Call, Own};
 use crate::{
     bytes, call, fail, kernel32, link_name, lists, low, printf, read, seh, sync, thread, write,
 };
-use crate::{messages, sheets};
+use crate::{exports, messages, sheets};
+use alloc::boxed::Box;
+use alloc::vec::Vec;
 
 /// Name, function and how many places it takes off the stack.
 const ALL: &[(&str, Own, usize)] = &[
@@ -64,6 +66,9 @@ const ALL: &[(&str, Own, usize)] = &[
     ("InitOnceExecuteOnce", sync::execute_once, 4),
     ("InitOnceBeginInitialize", sync::begin_initialize, 4),
     ("InitOnceComplete", sync::complete_once, 3),
+    ("RtlRunOnceExecuteOnce", sync::rtl_execute_once, 4),
+    ("RtlRunOnceBeginInitialize", sync::rtl_begin_initialize, 3),
+    ("RtlRunOnceComplete", sync::rtl_complete_once, 3),
     ("InitializeSListHead", sync::start_list, 1),
     ("RtlInitializeSListHead", sync::start_list, 1),
     ("InterlockedPushEntrySList", sync::push, 2),
@@ -95,7 +100,16 @@ const ALL: &[(&str, Own, usize)] = &[
     ("RtlRemoveVectoredExceptionHandler", seh::remove_vectored, 1),
     ("AddVectoredContinueHandler", seh::add_continuing, 2),
     ("RemoveVectoredContinueHandler", seh::remove_continuing, 1),
+    ("RtlAddVectoredContinueHandler", seh::add_continuing, 2),
+    (
+        "RtlRemoveVectoredContinueHandler",
+        seh::remove_continuing,
+        1,
+    ),
     ("RtlCaptureContext", seh::capture, 1),
+    // What is written for a debugger. They take as much as they are given.
+    ("DbgPrint", nothing, 0),
+    ("DbgPrintEx", nothing, 0),
     ("GetThreadContext", seh::get_context, 2),
     ("SetThreadContext", seh::set_context, 2),
     ("RtlCaptureStackBackTrace", nothing, 4),
@@ -116,6 +130,12 @@ const ALL: &[(&str, Own, usize)] = &[
     ("RtlDecodePointer", same, 1),
     // The system.
     ("GetProcAddress", get_address, 2),
+    ("GetModuleHandleA", exports::module, 1),
+    ("GetModuleHandleW", exports::module, 1),
+    ("LoadLibraryA", exports::module, 1),
+    ("LoadLibraryW", exports::module, 1),
+    ("LoadLibraryExA", exports::module, 3),
+    ("LoadLibraryExW", exports::module, 3),
     ("Wow64DisableWow64FsRedirection", without_redirection, 1),
     ("Wow64RevertWow64FsRedirection", without_redirection, 1),
     ("LdrGetProcedureAddress", native_address, 4),
@@ -130,6 +150,7 @@ const ALL: &[(&str, Own, usize)] = &[
     ("ZwQueryInformationThread", lists::thread_information, 5),
     ("GetQueuedCompletionStatus", lists::completion, 5),
     ("GetSystemInfo", system_information, 1),
+    ("UpdateProcThreadAttribute", update_attribute, 7),
     ("VirtualQuery", query_memory, 3),
     ("VirtualQueryEx", query_memory, 4),
     ("GlobalMemoryStatus", memory_status, 1),
@@ -438,6 +459,43 @@ unsafe fn system_information(call_: &mut Call) -> u64 {
         );
     }
     0
+}
+
+/// `UpdateProcThreadAttribute(list, flags, kind, value, size, previous, returned)`. The list keeps where
+/// each value is, and those that have handles or addresses are smaller here.
+unsafe fn update_attribute(call_: &mut Call) -> u64 {
+    const PARENT: u32 = 0x2_0000;
+    const HANDLES: u32 = 0x2_0002;
+    const CAPABILITIES: u32 = 0x2_0009;
+    const JOBS: u32 = 0x2_000D;
+    const CONSOLE: u32 = 0x2_0016;
+    unsafe {
+        let [kind, value, size] = [2, 3, 4].map(|index| call_.argument(index));
+        let handle = |at: u32| read::<i32>(at) as u64;
+        let (value, size) = match kind {
+            PARENT | HANDLES | JOBS => {
+                let all: Vec<u64> = (0..size / 4).map(|at| handle(value + at * 4)).collect();
+                // The list does not say when it stops being used.
+                let all = all.leak();
+                (all.as_ptr() as u64, size_of_val(all) as u64)
+            }
+            CONSOLE => (value as i32 as u64, 8),
+            CAPABILITIES if size == 16 => {
+                let [identity, list, count, reserved] = read::<[u32; 4]>(value);
+                let each = |at: u32| read::<[u32; 2]>(list + at * 8).map(u64::from);
+                let list: Vec<[u64; 2]> = (0..count).map(each).collect();
+                let whole = [
+                    identity as u64,
+                    list.leak().as_ptr() as u64,
+                    count as u64 | (reserved as u64) << 32,
+                ];
+                (Box::leak(Box::new(whole)).as_ptr() as u64, 24)
+            }
+            _ => (value as u64, size as u64),
+        };
+        let (list, flags) = (call_.argument(0) as u64, call_.argument(1) as u64);
+        call(call_.target, &[list, flags, kind as u64, value, size, 0, 0])
+    }
 }
 
 /// `VirtualQuery(address, buffer, size)`, which returns how much it has filled.

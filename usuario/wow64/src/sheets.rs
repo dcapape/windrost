@@ -29,7 +29,10 @@ unsafe fn page(layout: &Layout, from: u32) -> Vec<u64> {
         (at as u64 as *mut u8)
             .copy_from_nonoverlapping(from as u64 as *const u8, size.min(layout.size_32));
         (at as u64 as *mut u32).write_volatile(size.min(layout.size_32) as u32);
-        widen(layout, at, all.as_mut_ptr() as u64);
+        let to = all.as_mut_ptr() as u64;
+        widen(layout, at, to);
+        // One from before is shorter, and the next one starts where it says that it ends.
+        all.truncate((to as *const u32).read_volatile() as usize / 8);
     }
     all
 }

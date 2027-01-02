@@ -533,7 +533,13 @@ fn split_rest(rest: &str) -> Result<(Vec<&str>, bool)> {
     }
     let parts: Vec<&str> = rest.split('\\').collect();
     // `ntdll` has already resolved the dots.
-    if parts.iter().any(|part| matches!(*part, "" | "." | "..")) {
+    // Those of a search are never in a name, whether it exists or not. Some programs ask for one to know
+    // which Windows it is.
+    let is_wrong = |part: &str| part.contains(['*', '?', '"', '<', '>', '|']);
+    if parts
+        .iter()
+        .any(|part| matches!(*part, "" | "." | "..") || is_wrong(part))
+    {
         return Err(Status::OBJECT_NAME_INVALID);
     }
     Ok((parts, needs_directory))

@@ -15,6 +15,7 @@ mod com;
 mod convert;
 mod crt;
 mod cxx;
+mod exports;
 mod gateway;
 mod lists;
 mod messages;

@@ -116,8 +116,8 @@ What does not work:
 - Text is converted from and to 38 code pages. The tables of all but the usual ones are in
   `codepages.dll`, which is specific to windrost.
   54936 and 51932 follow the current standards, which differ from Windows in a few characters.
-- Global atoms are shared by all programs, but they only last while a program that uses them is open. There is
-  no DDE.
+- Global atoms are shared by all programs, but they only last while a program that uses them is open. The
+  library of DDE starts, but a program never finds another one to talk to.
 - Programs can use the AVX and AVX2 instructions if the processor has them. Exceptions and
   `GetThreadContext` give their registers (`LocateXStateFeature`). AVX-512 is not available, and
   `SetThreadContext` fails.
@@ -269,7 +269,8 @@ What does not work:
 - It does not store images or objects, and tables become tab-separated text.
 - It provides the text object model (`ITextDocument2`) and the windowless control
   (`CreateTextServices`), without formulas, drop caps or multiple selections.
-- Selected text can be dragged inside the control and to other programs. The old classes in `riched20.dll` are not available.
+- Selected text can be dragged inside the control and to other programs. The old ones of
+  `riched20.dll` and `riched32.dll` are the same control.
 
 ### Shell and COM
 

@@ -94,6 +94,29 @@ const ONLY_OF_SYSTEM: [&str; 24] = [
     "ws2_32",
 ];
 
+/// Those that the programs of then always ask for like this, with `LoadLibrary`, and do not do without: the
+/// ones with a stand-in that has what they look for.
+pub(super) fn has_stand_in(name: &[u16]) -> bool {
+    const LOOKED_FOR: [&str; 14] = [
+        "avicap32.dll",
+        "dbghelp.dll",
+        "lz32.dll",
+        "msacm32.dll",
+        "mscms.dll",
+        "mswsock.dll",
+        "msvfw32.dll",
+        "rstrtmgr.dll",
+        "sensapi.dll",
+        "urlmon.dll",
+        "wininet.dll",
+        "winspool.drv",
+        "wintrust.dll",
+        "wtsapi32.dll",
+    ];
+    let is = |other: &str| same_name(name, &other.encode_utf16().collect::<Vec<_>>());
+    is_active() && LOOKED_FOR.into_iter().any(is)
+}
+
 /// A DLL of 32-bit code: next to the program, or where those of Windows are. It goes before those of
 /// windrost, which are not the same inside: the C++ library of one that brings it has other names.
 pub(super) fn find(name: &[u16]) -> Result<Option<&'static Module>> {

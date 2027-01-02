@@ -1,6 +1,5 @@
-//! DDE, the old way for programs to talk to each other. Here there is nobody to talk to: starting
-//! fails, and programs go on without it. Joining the two values of a message does work, because it
-//! is also used to send them without this library.
+//! The messages of DDE, the old way for programs to talk to each other, which carry two values in
+//! one. They are also used without the library that handles it, which is in `conversation.rs`.
 
 use crate::{Bool, FALSE, TRUE};
 
@@ -84,25 +83,4 @@ pub unsafe extern "system" fn UnpackDDElParam(
 pub extern "system" fn FreeDDElParam(message: u32, packed: u64) -> Bool {
     // SAFETY: it is a block from `PackDDElParam`; any other is rejected.
     (!uses_block(message) || unsafe { GlobalFree(packed) } == 0) as Bool
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn DdeInitializeW(_id: u64, _callback: u64, _flags: u32, _: u32) -> u32 {
-    const SYSTEM_ERROR: u32 = 0x400F;
-    SYSTEM_ERROR
-}
-
-/// Everything requires what `DdeInitializeW` returns, and it returns nothing.
-macro_rules! without_conversation {
-    ($($name:ident)*) => { $(
-        #[unsafe(no_mangle)]
-        pub extern "system" fn $name() -> u64 {
-            0
-        }
-    )* };
-}
-
-without_conversation! {
-    DdeUninitialize DdeConnect DdeDisconnect DdeCreateStringHandleW DdeFreeStringHandle
-    DdeClientTransaction DdeFreeDataHandle
 }

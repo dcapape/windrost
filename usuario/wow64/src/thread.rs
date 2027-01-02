@@ -297,6 +297,7 @@ pub unsafe extern "system" fn notify(
 /// The start of the program receives the block of the process, like in Windows.
 pub unsafe extern "system" fn run(entry: u64) -> u32 {
     unsafe {
+        crate::exports::start();
         let peb = read::<u32>(teb_32() + teb::PEB);
         call_32(low(entry), &[peb]) as u32
     }

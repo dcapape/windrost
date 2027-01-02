@@ -602,6 +602,10 @@ pub mod swp {
     pub const SHOW: u32 = 0x40;
     pub const HIDE: u32 = 0x80;
     pub const NO_CHANGING: u32 = 0x400;
+    /// For those who receive it: the client area is still of the same size, or in the same place. The
+    /// frame can have changed.
+    pub const NO_CLIENT_SIZE: u32 = 0x800;
+    pub const NO_CLIENT_MOVE: u32 = 0x1000;
     /// Own: changes the maximized or minimized state.
     pub const STATE_CHANGED: u32 = 0x8000;
 }
@@ -828,8 +832,22 @@ pub extern "system" fn SetWindowPos(
     }
     let changed = resized || moved || reframed || showing || hiding;
     if changed || flags & (swp::STATE_CHANGED | swp::NO_ORDER) != swp::NO_ORDER {
-        position.flags =
-            flags | if resized { 0 } else { swp::NO_SIZE } | if moved { 0 } else { swp::NO_MOVE };
+        let size = |area: &Rect| (area.width(), area.height());
+        let corner =
+            |frame: &Rect, client: &Rect| (frame.left + client.left, frame.top + client.top);
+        let unchanged = [
+            (!resized, swp::NO_SIZE),
+            (!moved, swp::NO_MOVE),
+            (size(&client) == size(&old_client), swp::NO_CLIENT_SIZE),
+            (
+                corner(&frame, &client) == corner(&old, &old_client),
+                swp::NO_CLIENT_MOVE,
+            ),
+        ];
+        position.flags = flags & !(swp::NO_CLIENT_SIZE | swp::NO_CLIENT_MOVE);
+        for (_, flag) in unchanged.into_iter().filter(|one| one.0) {
+            position.flags |= flag;
+        }
         if !visible && !hiding {
             position.flags |= swp::NO_REDRAW;
         }

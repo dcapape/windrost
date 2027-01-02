@@ -37,6 +37,7 @@ mod picker;
 mod pointers;
 mod progress;
 mod rebar;
+mod resources;
 mod sheet;
 mod shortcut;
 mod slider;

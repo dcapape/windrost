@@ -103,14 +103,24 @@ pub unsafe fn narrow(layout: &Layout, from: u64, to: u32) {
     unsafe { narrow_with(layout, from, to, &mut Call::new(Hold::Given, false)) };
 }
 
+/// Up to where a structure of the program goes.
+unsafe fn limit(layout: &Layout, at: u32) -> usize {
+    if !layout.is_sized {
+        return layout.size_32;
+    }
+    let size = unsafe { read::<u32>(at) } as usize;
+    match layout.has_extra && size != layout.size_32 {
+        // Windows does not look at it otherwise, and some programs put nothing there.
+        true => layout.size_32 - 4,
+        false => size,
+    }
+}
+
 /// Takes a structure to its 64-bit layout. If it starts with its own size and it is that of an older
 /// Windows, with fewer fields, so is the other one.
 pub unsafe fn widen_with(layout: &Layout, from: u32, to: u64, call: &mut Call) {
     unsafe {
-        let limit = match layout.is_sized {
-            true => read::<u32>(from) as usize,
-            false => layout.size_32,
-        };
+        let limit = limit(layout, from);
         let mut end = 0;
         for &(at_32, at_64, step) in &layout.steps {
             let (size, size_64) = match step {
@@ -162,11 +172,11 @@ pub unsafe fn widen_with(layout: &Layout, from: u32, to: u64, call: &mut Call) {
 /// The opposite. The size at the start stays as it was.
 pub unsafe fn narrow_with(layout: &Layout, from: u64, to: u32, call: &mut Call) {
     unsafe {
-        let limit = match layout.is_sized {
-            true => read::<u32>(to) as usize,
-            false => layout.size_32,
+        let limit = limit(layout, to);
+        let before = match layout.has_extra {
+            true => limit as u32,
+            false => read::<u32>(to),
         };
-        let before = read::<u32>(to);
         for &(at_32, at_64, step) in &layout.steps {
             let size = match step {
                 Step::Bytes(size) => size.min(limit.saturating_sub(at_32)),

@@ -557,3 +557,28 @@ pub unsafe extern "system" fn SHGetStockIconInfo(
     target.icon = icons::create(picture, flags & SMALL != 0);
     if target.icon == 0 { E_FAIL } else { S_OK }
 }
+
+/// `DLLVERSIONINFO`.
+#[repr(C)]
+pub struct DllVersion {
+    size: u32,
+    major: u32,
+    minor: u32,
+    build: u32,
+    platform: u32,
+}
+
+/// That of Windows 10, also as `shlwapi.dll`.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn DllGetVersion(version: *mut DllVersion) -> i32 {
+    const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;
+    const WINDOWS_NT: u32 = 2;
+    // SAFETY: the program passes a whole one.
+    let version = unsafe { &mut *version };
+    if (version.size as usize) < size_of::<DllVersion>() {
+        return E_INVALIDARG;
+    }
+    (version.major, version.minor) = (10, 0);
+    (version.build, version.platform) = (19041, WINDOWS_NT);
+    0
+}

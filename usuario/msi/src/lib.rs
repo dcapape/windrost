@@ -81,6 +81,31 @@ pub extern "system" fn inicio_msi(_module: u64, _reason: u32, _reserved: u64) ->
     1
 }
 
+/// `DLLVERSIONINFO`.
+#[repr(C)]
+pub struct DllVersion {
+    size: u32,
+    major: u32,
+    minor: u32,
+    build: u32,
+    platform: u32,
+}
+
+/// That of Windows 10. Installers look at it before running `msiexec`.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn DllGetVersion(version: *mut DllVersion) -> i32 {
+    const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;
+    const WINDOWS_NT: u32 = 2;
+    // SAFETY: the program passes a whole one.
+    let version = unsafe { &mut *version };
+    if (version.size as usize) < size_of::<DllVersion>() {
+        return E_INVALIDARG;
+    }
+    (version.major, version.minor) = (5, 0);
+    (version.build, version.platform) = (19041, WINDOWS_NT);
+    0
+}
+
 fn terminated(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }

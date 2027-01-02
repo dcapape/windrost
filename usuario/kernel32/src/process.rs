@@ -320,17 +320,31 @@ pub unsafe extern "system" fn SearchPathW(
 
 /// Finds the program of a command line.
 pub fn program_of(line: &[u16]) -> Option<Vec<u16>> {
+    split_program(line).map(|(path, _)| path)
+}
+
+/// The program of a command line, and the line as the program sees it: a name with spaces that was not in
+/// quotes gets them, or the program would take part of its name as arguments.
+fn split_program(line: &[u16]) -> Option<(Vec<u16>, Vec<u16>)> {
     const QUOTE: u16 = b'"' as u16;
     let extension: Vec<u16> = ".exe".encode_utf16().collect();
     let line = &line[line.iter().take_while(|&&c| c == 32 || c == 9).count()..];
     if let Some(rest) = line.strip_prefix(&[QUOTE]) {
         let end = rest.iter().position(|&c| c == QUOTE).unwrap_or(rest.len());
-        return search(None, &rest[..end], &extension);
+        return search(None, &rest[..end], &extension).map(|path| (path, line.to_vec()));
     }
     // Without quotes, the name may contain spaces: each split is tried.
     let is_space = |c: u16| c == 32 || c == 9;
     let mut cuts = (1..=line.len()).filter(|&i| i == line.len() || is_space(line[i]));
-    cuts.find_map(|end| search(None, &line[..end], &extension))
+    cuts.find_map(|end| {
+        let (name, rest) = line.split_at(end);
+        let path = search(None, name, &extension)?;
+        let line = match name.iter().any(|&c| is_space(c)) {
+            true => [&[QUOTE], name, &[QUOTE], rest].concat(),
+            false => line.to_vec(),
+        };
+        Some((path, line))
+    })
 }
 
 fn string(text: &[u16]) -> UnicodeString {
@@ -385,9 +399,12 @@ pub unsafe fn create_with(
     const NEW_CONSOLE: u32 = 0x10;
     const EXTENDED_STARTUP: u32 = 0x8_0000;
     const LEAVES_JOBS: u32 = 0x0100_0000;
-    let line = unsafe { wide(line) };
+    let mut line = unsafe { wide(line) }.to_vec();
     let path = if program.is_null() {
-        program_of(line)
+        split_program(&line).map(|(path, quoted)| {
+            line = quoted;
+            path
+        })
     } else {
         // Here nothing is searched for anywhere and the extension is not added.
         let program = unsafe { wide(program) };
@@ -399,7 +416,7 @@ pub unsafe fn create_with(
     let line = if line.is_empty() {
         [&[34], &path[..], &[34]].concat()
     } else {
-        line.to_vec()
+        line
     };
     if line.len() > 32767 {
         return fail(error::INVALID_PARAMETER);

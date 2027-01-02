@@ -425,7 +425,11 @@ def structure(name):
                                     r"|uSize|SizeOfStruct|dwStructSize)$", fields[0][0])
         sizes = [measure(name, bits)[0] for bits in (32, 64)]
         parts = [f"{kind[0]}{a},{b},{kind[1:] or size}" for kind, a, b, size in merged]
-        used_structures[name] = " ".join([*map(str, sizes), "1" if sized else "0", *parts])
+        kind = "1" if sized else "0"
+        if name in ("STARTUPINFOA", "STARTUPINFOW"):
+            # With the list of attributes of `STARTUPINFOEX`.
+            sizes, kind, parts = (72, 112), "2", parts + ["i68,104,4"]
+        used_structures[name] = " ".join([*map(str, sizes), kind, *parts])
     return name
 
 
