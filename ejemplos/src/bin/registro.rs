@@ -1187,9 +1187,10 @@ fn right_authors() -> bool {
             other,
         ),
         (
+            // As on Windows 11, to rename it is not to change it.
             r"HKEY_CURRENT_USER\Software\mi-os-autoria\nueva",
             own,
-            other,
+            own,
         ),
         ("suyo", own, own),
     ]
