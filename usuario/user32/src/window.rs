@@ -7,7 +7,7 @@ use crate::narrow;
 use crate::native::*;
 use crate::scroll::Bar;
 use crate::text::{self, is_number, units, wide};
-use crate::{Bool, FALSE, Procedure, TRUE, frame, mdi, menu, notice, paint};
+use crate::{Bool, FALSE, Procedure, TRUE, frame, glass, mdi, menu, notice, paint};
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -59,6 +59,8 @@ pub struct Window {
     pub tracking: bool,
     /// What the program has asked for its frame.
     pub look: frame::Look,
+    /// What is seen behind its client area.
+    pub behind: glass::Behind,
     /// It is being destroyed.
     pub dying: bool,
     /// It still has to be told its size and its place.
@@ -308,6 +310,7 @@ pub unsafe extern "system" fn CreateWindowExW(
             dying: false,
             look: frame::Look::default(),
             touch: None,
+            behind: glass::Behind::default(),
             class: class.clone(),
         },
     );
@@ -672,6 +675,8 @@ fn move_to(window: u64, frame: &Rect, client: &Rect) -> bool {
     paint::resize(window, new, size, client);
     let margin = info(window).map_or(0, |info| frame::margin(info.style));
     let _ = request(operation::SET_MARGIN, window, [margin as u64, 0, 0, 0]);
+    // The title is as wide as the window, and not all the programs let their frame be painted.
+    glass::update(window, 0);
     true
 }
 

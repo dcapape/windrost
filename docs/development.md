@@ -41,6 +41,8 @@ your computer, see [Getting started](../README.md#getting-started).
 | `job.rs` | Job objects: groups of processes and their limits |
 | `pipe.rs`, `pipe/` | Anonymous and named pipes |
 | `window.rs`, `desktop.rs`, `input.rs`, `keyboard.rs` | Windows, screen composition, keyboard and mouse |
+| `window/composition.rs` | The frame behind the client area, cloaked windows and thumbnails, for `dwmapi` |
+| `window/attention.rs` | Ctrl+Alt+Del, which only `winlogon.exe` is told about |
 | `display.rs` | Modes, orientation and colors of the screen |
 | `kept.rs` | The volume and the screen settings that are kept on disk |
 | `console.rs`, `terminal.rs`, `letters.rs` | Text consoles |
@@ -79,8 +81,8 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | `firewall/` | Rules of the firewall, that of windrost (`mios.rs`) or that of Windows (`windows.rs`). It shares `native.rs` and `form.rs` with `regedit/` |
 | `msi/`, `msiexec/` | The installer of `.msi` packages. All of it is in `msi.dll`, as on Windows: `exports.rs` has the list of its functions and `engine/` is what installs. `msiexec.exe` only starts it. The format, the queries, the transforms and what is decided with a package are in `installer/`, at the root, whose tests run on any system |
 | `mmc/` | `mmc.exe`, the windows that `services.msc`, `taskschd.msc`, `eventvwr.msc`, `devmgmt.msc` and `lusrmgr.msc` open. `eventvwr.exe` is a copy of it. It shares files with `regedit/` and `firewall/`. The local users and groups are in `src/users/`. The Device Manager is in `src/devices/`, and only uses functions that Windows also has. `online.rs` looks for drivers on the Internet, in an index that `inf/src/catalogue.rs` reads and `cargo xtask drivers` makes |
-| `services/` | `services.exe`, the service manager, the task scheduler and the event log. It also tells the windows what is plugged in (`devices.rs`), brings the programs that are used the most to the cache of the disk (`superfetch.rs`) and locks the session (`session.rs`), and `logon.exe` (`logon.rs`) asks who signs in and opens the desktop. It has the drivers loaded (`drivers.rs`). What the programs ask it is in `usuario/kernel32/src/services.rs`, and what is said between them, in `comun/src/service.rs` |
-| `startup/` | The programs that windrost starts with. The kernel opens `smss.exe`, which prepares the drive letters, the page files and the files left for the next start, and opens one `csrss.exe` for each session, `wininit.exe` in session 0 and `logon.exe` in session 1. `csrss.exe` knows the order in which programs close, the letters of `subst`, and shows the notices of programs without a window. `wininit.exe` keeps `services.exe` and `lsass.exe` open, and has the timed shutdowns. If `smss.exe`, `csrss.exe` or `wininit.exe` ends, windrost stops. How they are asked is in `comun/src/csr.rs` and `usuario/kernel32/src/csr.rs` |
+| `services/` | `services.exe`, the service manager, the task scheduler and the event log. It also tells the windows what is plugged in (`devices.rs`), brings the programs that are used the most to the cache of the disk (`superfetch.rs`) and locks the session (`session.rs`), and `winlogon.exe` (`winlogon.rs`) asks who signs in, opens the desktop and shows the security screen of Ctrl+Alt+Del (`attention.rs`). It has the drivers loaded (`drivers.rs`). What the programs ask it is in `usuario/kernel32/src/services.rs`, and what is said between them, in `comun/src/service.rs` |
+| `startup/` | The programs that windrost starts with. The kernel opens `smss.exe`, which prepares the drive letters, the page files and the files left for the next start, and opens one `csrss.exe` for each session, `wininit.exe` in session 0 and `winlogon.exe` in session 1. `csrss.exe` knows the order in which programs close, the letters of `subst`, and shows the notices of programs without a window. `wininit.exe` keeps `services.exe` and `lsass.exe` open, and has the timed shutdowns. If `smss.exe`, `csrss.exe` or `wininit.exe` ends, windrost stops. How they are asked is in `comun/src/csr.rs` and `usuario/kernel32/src/csr.rs` |
 | `accounts/` | `lsass.exe`, which keeps the accounts, the groups, the passwords, the local policy and who is signed in, checks who comes in with NTLM, and is the only one that asks the kernel for the credentials of an account. Its rules are in the `accounts/` of the root, which is also tested on Linux. What the programs ask it is in `usuario/kernel32/src/accounts.rs` |
 | `aclui/` | The page with the permissions of what each program keeps, with the dialogs of `regedit/` |
 | `taskschd/`, `mstask/` | The objects with which programs make tasks, those of now and those of before Windows Vista |
@@ -189,6 +191,8 @@ UEFI ones also have half as much memory again, because the firmware keeps a part
 | `event-log` | The event log, with `advapi32`, `wevtapi` and its commands |
 | `event-schemas` | What the events of the traces have inside, with `tdh` |
 | `session` | Locking and unlocking the session, and who is told |
+| `composition` | `dwmapi`: the pace, the frame behind the client area, cloaked windows and thumbnails |
+| `attention` | Ctrl+Alt+Del, that programs do not see it, and what its screen offers |
 | `permissions`, `permissions-restart` | The permissions of the files, with `icacls`, `takeown` and `advapi32` |
 | `file-moving` | What permissions something has after moving it, with `MoveFile`, `move` and Explorer, against what Windows 11 answered |
 | `file-deletion` | Who can delete, move, rename and overwrite a file, by its own permissions and those of its folder. What is expected is what Windows 11 answered to the same program |

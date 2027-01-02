@@ -140,11 +140,11 @@ fn keep_signing_in() {
         ..OF_USER
     };
     loop {
-        if let Some(logon) = open("logon.exe", "", how) {
+        if let Some(logon) = open("winlogon.exe", "", how) {
             logon.wait(FOREVER);
             match logon.code() {
                 WITHOUT_DESKTOP => return native::say(boot::WITHOUT_DESKTOP, 0),
-                code => println!("logon.exe ha terminado: {code:#x}"),
+                code => println!("winlogon.exe ha terminado: {code:#x}"),
             }
         }
         native::nobody_in();

@@ -212,6 +212,64 @@ pub struct Present {
     pub changed: Rect,
 }
 
+/// How many times per second a program is told that the screen is renewed. No machine says when it
+/// really is: it goes by the clock.
+pub const REFRESH_RATE: u32 = 60;
+
+/// What the frame of a window takes of its client area, for `SET_GLASS`. There the opacity of each
+/// pixel counts, with its color already multiplied by it: the frame is seen behind.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Glass {
+    /// Left, right, top and bottom, as in `MARGINS`. With any negative one, it takes everything.
+    pub margins: [i32; 4],
+    /// That of the frame.
+    pub color: u32,
+    /// In the rest of the client area the opacity counts too, and what is under the window is seen.
+    pub is_clear: u32,
+    /// The top of the frame, with its title and its buttons, from the corner of the window.
+    pub strip: *const u32,
+    pub strip_width: u32,
+    pub strip_height: u32,
+}
+
+/// How the composition of the screen is going, for `COMPOSITION`.
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Composition {
+    /// How many times something has been composed.
+    pub frames: u64,
+    /// The last one, by the clock of `NtQueryPerformanceCounter`.
+    pub last: i64,
+    /// Whether something is yet to be composed.
+    pub is_pending: u32,
+    pub reserved: u32,
+}
+
+/// What is changed of a thumbnail, for `SET_THUMBNAIL`: `DWM_THUMBNAIL_PROPERTIES` without packing.
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug)]
+pub struct ThumbnailChange {
+    /// Which of the following count.
+    pub which: u32,
+    /// Relative to the client area of the window that shows it.
+    pub place: Rect,
+    /// The part of the other one that is seen.
+    pub part: Rect,
+    pub opacity: u32,
+    pub is_visible: u32,
+    pub only_client: u32,
+}
+
+impl ThumbnailChange {
+    pub const PLACE: u32 = 1;
+    pub const PART: u32 = 2;
+    pub const OPACITY: u32 = 4;
+    pub const IS_VISIBLE: u32 = 8;
+    pub const ONLY_CLIENT: u32 = 16;
+    pub const ALL: u32 = 31;
+}
+
 /// State of the input as seen by a thread.
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug)]
@@ -368,6 +426,30 @@ pub mod operation {
     /// What is seen in a part of the screen, without the pointer, from top to bottom. The part has to
     /// be inside the screen. `(*u32, *Rect)`
     pub const SCREEN_PIXELS: u32 = 67;
+    /// The window is told, with `message::ATTENTION`, of each Ctrl+Alt+Del, which nobody else sees.
+    /// Only for the system.
+    pub const WATCH_ATTENTION: u32 = 80;
+    /// As if Ctrl+Alt+Del had been pressed. Only for the system.
+    pub const ASK_ATTENTION: u32 = 81;
+    /// Waits until what has been drawn so far is on the screen, and until its next renewal.
+    pub const WAIT_COMPOSITION: u32 = 82;
+    /// `(*Composition)`
+    pub const COMPOSITION: u32 = 83;
+    /// `(*Glass, or zero to take it away)`
+    pub const SET_GLASS: u32 = 84;
+    /// A cloaked window is not seen, and does not know it. `(yes or no)`
+    pub const SET_CLOAK: u32 = 85;
+    /// `(*u32)`
+    pub const IS_CLOAKED: u32 = 86;
+    /// The window shows another one, reduced and always up to date. `(the other one, *u64 its
+    /// number)`
+    pub const ADD_THUMBNAIL: u32 = 87;
+    /// `(number, *ThumbnailChange)`
+    pub const SET_THUMBNAIL: u32 = 88;
+    /// `(number)`
+    pub const REMOVE_THUMBNAIL: u32 = 89;
+    /// How large the other window is. `(number, *[i32; 2])`
+    pub const THUMBNAIL_SIZE: u32 = 90;
 
     /// For `GET_MESSAGE`.
     pub const WAIT: u32 = 1;
@@ -423,6 +505,8 @@ pub mod message {
     pub const WHEEL: u32 = 0x020A;
     pub const MOUSE_LAST: u32 = 0x020E;
     pub const MOUSE_LEAVE: u32 = 0x02A3;
+    /// Ctrl+Alt+Del, for the window of `WATCH_ATTENTION`. It is not one of Windows.
+    pub const ATTENTION: u32 = 0x8001;
 }
 
 /// Options of a simulated key, those of `KEYBDINPUT`.

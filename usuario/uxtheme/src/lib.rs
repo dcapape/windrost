@@ -312,10 +312,10 @@ pub extern "system" fn BufferedPaintStopAllAnimations(_window: u64) -> i32 {
     S_OK
 }
 
-/// The background of programs is opaque: there are no transparencies between windows.
+/// The kernel always composes the windows: see `dwmapi`.
 #[unsafe(no_mangle)]
 pub extern "system" fn IsCompositionActive() -> i32 {
-    0
+    1
 }
 
 /// The options and the scale do not change the fact that there are no themes.

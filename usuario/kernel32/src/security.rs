@@ -547,7 +547,7 @@ pub extern "system" fn MiosSessionToken(level: u32) -> u64 {
     token
 }
 
-/// Specific to windrost, for `logon.exe`: says whose the desktop is from now on, or that it is
+/// Specific to windrost, for `winlogon.exe`: says whose the desktop is from now on, or that it is
 /// nobody's with zero.
 #[unsafe(no_mangle)]
 pub extern "system" fn MiosSetSession(token: u64) -> Bool {

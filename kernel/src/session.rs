@@ -1,6 +1,6 @@
 //! Turning on the part of the system that is made of programs. The kernel only opens `smss.exe`,
 //! which opens the rest (see `usuario/startup`): `csrss.exe` and `wininit.exe` in session 0, which
-//! opens `services.exe` and `lsass.exe`, and `csrss.exe` and `logon.exe` in that of whoever uses the
+//! opens `services.exe` and `lsass.exe`, and `csrss.exe` and `winlogon.exe` in that of whoever uses the
 //! computer.
 
 use crate::process::{self, Creation, Process};

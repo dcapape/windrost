@@ -29,6 +29,7 @@ mod extract;
 mod finger;
 mod former;
 mod frame;
+mod glass;
 mod graphics;
 mod hooks;
 mod icon;

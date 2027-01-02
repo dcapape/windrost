@@ -934,6 +934,9 @@ are made and deleted there too.
 
 Win+L locks the session. If your account has a password, it asks for it; otherwise, a key or a click unlocks it.
 
+Ctrl+Alt+Supr shows a screen that belongs to the system: no program can see those keys. It locks
+the session, signs out, changes the password, opens the Task Manager, restarts and turns off. Esc closes it.
+
 | Command | What it does |
 |---|---|
 | `sc query`, `net start` | The services that are running. `sc query state= all` shows all of them |

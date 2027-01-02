@@ -1,5 +1,5 @@
-//! The window that asks who someone is: a user and its password. `logon.exe` shows it when the
-//! computer is turned on, `services.exe` when it is locked and `consent.exe` when whoever uses it
+//! The window that asks who someone is: a user and its password. `winlogon.exe` shows it when
+//! the computer is turned on, `services.exe` when it is locked and `consent.exe` when whoever uses it
 //! cannot change the system. All three are of the system: the kernel only lets the keyboard and the
 //! mouse reach the windows of a program of that level while one is seen.
 
@@ -18,22 +18,40 @@ const ACCOUNT_DISABLED: u32 = 1331;
 const MUST_CHANGE: u32 = 1907;
 const LOCKED: u32 = 1909;
 
-type Rect = [i32; 4];
+pub(crate) type Rect = [i32; 4];
 
 #[repr(C)]
 #[derive(Default)]
-struct Message {
+pub(crate) struct Message {
     window: usize,
     kind: u32,
     first: usize,
     rest: [usize; 4],
 }
 
+impl Message {
+    /// Waits for the next one. Whether there is any.
+    pub(crate) fn take(&mut self) -> bool {
+        // SAFETY: the pointer is valid during the call.
+        unsafe { GetMessageW(self, 0, 0, 0) > 0 }
+    }
+
+    pub(crate) fn dispatch(&self) {
+        // SAFETY: the same.
+        unsafe {
+            TranslateMessage(self);
+            DispatchMessageW(self);
+        }
+    }
+}
+
+type Procedure = unsafe extern "system" fn(usize, u32, usize, usize) -> isize;
+
 /// `WNDCLASSW`.
 #[repr(C)]
 struct Class {
     style: u32,
-    procedure: unsafe extern "system" fn(usize, u32, usize, usize) -> isize,
+    procedure: Procedure,
     extra: [i32; 2],
     instance: usize,
     icon: usize,
@@ -60,7 +78,8 @@ unsafe extern "system" {
         instance: usize,
         parameter: usize,
     ) -> usize;
-    fn DefWindowProcW(window: usize, message: u32, first: usize, second: usize) -> isize;
+    pub(crate) fn DefWindowProcW(window: usize, message: u32, first: usize, second: usize)
+    -> isize;
     fn DestroyWindow(window: usize) -> i32;
     fn DispatchMessageW(message: *const Message) -> isize;
     fn DrawTextW(target: usize, text: *const u16, count: i32, area: *mut Rect, how: u32) -> i32;
@@ -348,6 +367,14 @@ pub enum Why {
     Unlock,
     /// To let a program change the system. What it says.
     Consent { title: String, details: String },
+    /// To change the password of whoever has signed in.
+    Change,
+}
+
+impl Why {
+    fn can_cancel(&self) -> bool {
+        matches!(self, Self::Consent { .. } | Self::Change)
+    }
 }
 
 /// What someone has chosen.
@@ -504,12 +531,20 @@ impl State {
         let text = either!("Entrar", "Sign in");
         let text = match self.why {
             Why::Consent { .. } => either!("Sí", "Yes"),
+            Why::Change => either!("Seguir", "Continue"),
             _ => text,
         };
         let mut all = vec![(Button::Enter, text.to_owned(), enter)];
         match self.why {
             Why::Consent { .. } => {
                 all.push((Button::Cancel, either!("No", "No").into(), corner(0)));
+            }
+            Why::Change => {
+                all.push((
+                    Button::Cancel,
+                    either!("Cancelar", "Cancel").into(),
+                    corner(0),
+                ));
             }
             Why::Start | Why::Unlock => {
                 let off = either!("Apagar", "Shut down");
@@ -528,7 +563,13 @@ impl State {
         let hint = match (self.step, self.needs_text()) {
             (Step::New, _) => either!("Escribe la contraseña nueva", "Type the new password"),
             (Step::Repeat, _) => either!("Escríbela otra vez", "Type it again"),
-            (Step::Password, true) => either!("Escribe la contraseña", "Type the password"),
+            (Step::Password, true) => match self.why {
+                Why::Change => either!(
+                    "Escribe la contraseña de ahora",
+                    "Type the current password"
+                ),
+                _ => either!("Escribe la contraseña", "Type the password"),
+            },
             (Step::Password, false) => match self.why {
                 Why::Unlock => either!(
                     "Pulsa una tecla o haz clic para entrar",
@@ -542,20 +583,20 @@ impl State {
 }
 
 /// One of the sizes, in thousandths of the height.
-fn font(state: &State, size: i32) -> usize {
+fn font(height: i32, size: i32) -> usize {
     let face = wide("Segoe UI");
-    let size = state.height(size);
+    let size = height * size / 1000;
     // SAFETY: the name ends in a null.
     unsafe { CreateFontW(-size, 0, 0, 0, 300, 0, 0, 0, 1, 0, 0, 0, 0, face.as_ptr()) }
 }
 
 const BLUE: u32 = 0x50_2810;
 const LIGHTER: u32 = 0x80_4828;
-const WHITE: u32 = 0xFF_FFFF;
+pub(crate) const WHITE: u32 = 0xFF_FFFF;
 const YELLOW: u32 = 0x80_E0FF;
 
-unsafe fn fill(target: usize, area: &Rect, color: u32) {
-    // SAFETY: the brush is deleted here.
+pub(crate) fn fill(target: usize, area: &Rect, color: u32) {
+    // SAFETY: a context that is not one only fails, and the brush is deleted here.
     unsafe {
         let brush = CreateSolidBrush(color);
         FillRect(target, area, brush);
@@ -563,13 +604,14 @@ unsafe fn fill(target: usize, area: &Rect, color: u32) {
     }
 }
 
-unsafe fn write(target: usize, state: &State, text: &str, size: i32, area: Rect, color: u32) {
+/// The size is in thousandths of the height of the screen.
+pub(crate) fn write(target: usize, height: i32, text: &str, size: i32, area: Rect, color: u32) {
     /// In the middle, in one line, without looking for `&`, and with dots if it does not fit.
     const CENTRED: u32 = 0x1 | 0x4 | 0x20 | 0x800 | 0x8000;
     let (text, mut area) = (wide(text), area);
     // SAFETY: the text ends in a null, and the font is deleted here.
     unsafe {
-        let font = font(state, size);
+        let font = font(height, size);
         let before = SelectObject(target, font);
         SetTextColor(target, color);
         DrawTextW(target, text.as_ptr(), -1, &mut area, CENTRED);
@@ -578,41 +620,63 @@ unsafe fn write(target: usize, state: &State, text: &str, size: i32, area: Rect,
     }
 }
 
-unsafe fn paint(window: usize) {
+/// Answers `WM_PAINT`. What is written does not erase what is behind.
+pub(crate) fn paint_with(window: usize, draw: impl FnOnce(usize)) {
     const TRANSPARENT: i32 = 1;
+    let mut data = [0; 9];
     // SAFETY: the pointers are valid during the calls.
     unsafe {
-        let mut data = [0; 9];
         let target = BeginPaint(window, &mut data);
+        SetBkMode(target, TRANSPARENT);
+        draw(target);
+        EndPaint(window, &data);
+    }
+}
+
+pub(crate) fn repaint(window: usize) {
+    // SAFETY: one that is not there only fails.
+    unsafe { InvalidateRect(window, 0, 0) };
+}
+
+pub(crate) fn close(window: usize) {
+    // SAFETY: the same.
+    unsafe { DestroyWindow(window) };
+}
+
+fn paint(window: usize) {
+    paint_with(window, |target| {
         with(|state| {
             let [width, height] = state.size;
             fill(target, &[0, 0, width, height], BLUE);
-            SetBkMode(target, TRANSPARENT);
             let line = |top: i32, size: i32| {
                 let top = state.height(top);
                 [0, top, width, top + state.height(size * 2)]
             };
             match &state.why {
+                Why::Change => {
+                    let title = either!("Cambiar la contraseña", "Change a password");
+                    write(target, height, title, 36, line(170, 36), WHITE);
+                }
                 Why::Consent { title, details } => {
-                    write(target, state, title, 36, line(170, 36), WHITE);
+                    write(target, height, title, 36, line(170, 36), WHITE);
                     let lines = details.lines().zip(0..);
                     for (text, index) in lines {
-                        write(target, state, text, 22, line(260 + index * 36, 22), WHITE);
+                        write(target, height, text, 22, line(260 + index * 36, 22), WHITE);
                     }
                 }
                 _ => {
                     let now = crate::tasks::now();
                     let [_, _, _, hour, minute, _] = parts(now);
                     let clock = format!("{hour:02}:{minute:02}");
-                    write(target, state, &clock, 120, line(110, 120), WHITE);
-                    write(target, state, &date_text(now), 38, line(340, 38), WHITE);
+                    write(target, height, &clock, 120, line(110, 120), WHITE);
+                    write(target, height, &date_text(now), 38, line(340, 38), WHITE);
                 }
             }
             for (at, area) in state.rows() {
                 if at == state.chosen && state.people.len() > 1 {
                     fill(target, &area, LIGHTER);
                 }
-                write(target, state, &state.people[at].title, 34, area, WHITE);
+                write(target, height, &state.people[at].title, 34, area, WHITE);
             }
             let color = if state.notice.is_empty() {
                 WHITE
@@ -621,14 +685,13 @@ unsafe fn paint(window: usize) {
             };
             let [_, _, _, below] = state.edit_place();
             let hint = [0, below, width, below + state.height(60)];
-            write(target, state, &state.hint(), 23, hint, color);
+            write(target, height, &state.hint(), 23, hint, color);
             for (_, text, area) in state.buttons() {
                 fill(target, &area, LIGHTER);
-                write(target, state, &text, 23, area, WHITE);
+                write(target, height, &text, 23, area, WHITE);
             }
         });
-        EndPaint(window, &data);
-    }
+    });
 }
 
 /// The place of the password only when one has to be typed.
@@ -763,7 +826,18 @@ fn submit(window: usize) {
             new
         }
     };
+    let is_change =
+        step == Step::Password && with(|state| matches!(state.why, Why::Change)) == Some(true);
     match sign_in(&person.name, &password) {
+        // It is the right one: now, the new one.
+        Ok(_) if is_change => {
+            with(|state| {
+                state.old = password;
+                state.step = Step::New;
+                state.notice.clear();
+            });
+            arrange(window);
+        }
         Ok(token) => finish(window, Answer::Signed(person, token)),
         Err(MUST_CHANGE) => {
             with(|state| {
@@ -824,7 +898,7 @@ fn key(window: usize, key: usize, is_repeated: bool) -> bool {
     const ALONE: [usize; 9] = [0x10, 0x11, 0x12, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3];
     let Some((count, chosen, needs, is_lock, can_cancel)) = with(|state| {
         let is_lock = matches!(state.why, Why::Unlock);
-        let can_cancel = matches!(state.why, Why::Consent { .. });
+        let can_cancel = state.why.can_cancel();
         let needs = state.needs_text();
         (state.people.len(), state.chosen, needs, is_lock, can_cancel)
     }) else {
@@ -874,30 +948,16 @@ unsafe extern "system" fn procedure(
     0
 }
 
-/// Shows it until someone signs in or chooses something else. `None` without a screen. The user of
-/// `first` is the one that is chosen at the start.
-pub fn ask(why: Why, people: Vec<Person>, first: &str) -> Option<Answer> {
+/// A window that covers the whole screen, still hidden, and how large it is inside. `None` without a
+/// screen.
+pub(crate) fn open_window(name: &[u16], procedure: Procedure) -> Option<(usize, [i32; 2])> {
     const TOPMOST: u32 = 8;
     const TOOL: u32 = 0x80;
     /// What it has inside is not painted over.
     const CLIP_CHILDREN: u32 = 0x200_0000;
     const POPUP: u32 = 0x8000_0000;
-    const CHILD: u32 = 0x4000_0000;
-    const PASSWORD: u32 = 0x20;
-    const SCROLLS: u32 = 0x80;
     const ARROW: usize = 32512;
-    const SHOW: i32 = 5;
-    const SET_FONT: u32 = 0x30;
-    const MOST_TEXT: u32 = 0xC5;
-    const KEY: u32 = 0x100;
-    const IS_REPEATED: usize = 1 << 30;
     const PRIMARY: [i32; 2] = [0, 1];
-    const LONGEST: usize = 127;
-    let name = wide("mi-os lock");
-    let chosen = people
-        .iter()
-        .position(|one| one.name.eq_ignore_ascii_case(first));
-    let mut message = Message::default();
     // SAFETY: the pointers are valid during the calls. Registering it again does nothing.
     unsafe {
         RegisterClassW(&Class {
@@ -913,26 +973,46 @@ pub fn ask(why: Why, people: Vec<Person>, first: &str) -> Option<Answer> {
         });
         let [width, height] = PRIMARY.map(|index| GetSystemMetrics(index));
         let (class, title) = (name.as_ptr(), name.as_ptr());
-        let style = POPUP | CLIP_CHILDREN;
+        let (extended, style) = (TOPMOST | TOOL, POPUP | CLIP_CHILDREN);
         let window = CreateWindowExW(
-            TOPMOST | TOOL,
-            class,
-            title,
-            style,
-            0,
-            0,
-            width,
-            height,
-            0,
-            0,
-            0,
-            0,
+            extended, class, title, style, 0, 0, width, height, 0, 0, 0, 0,
         );
-        if window == 0 {
-            return None;
-        }
         let mut area = [0; 4];
         GetClientRect(window, &mut area);
+        (window != 0).then_some((window, [area[2], area[3]]))
+    }
+}
+
+/// Shows it in front of everything, and tells it each second that time goes by.
+pub(crate) fn show_window(window: usize) {
+    const SHOW: i32 = 5;
+    // SAFETY: one that is not there only fails.
+    unsafe {
+        ShowWindow(window, SHOW);
+        SetForegroundWindow(window);
+        SetFocus(window);
+        SetTimer(window, 1, 1000, 0);
+    }
+}
+
+/// Shows it until someone signs in or chooses something else. `None` without a screen. The user of
+/// `first` is the one that is chosen at the start.
+pub fn ask(why: Why, people: Vec<Person>, first: &str) -> Option<Answer> {
+    const CHILD: u32 = 0x4000_0000;
+    const PASSWORD: u32 = 0x20;
+    const SCROLLS: u32 = 0x80;
+    const SET_FONT: u32 = 0x30;
+    const MOST_TEXT: u32 = 0xC5;
+    const KEY: u32 = 0x100;
+    const IS_REPEATED: usize = 1 << 30;
+    const LONGEST: usize = 127;
+    let chosen = people
+        .iter()
+        .position(|one| one.name.eq_ignore_ascii_case(first));
+    let mut message = Message::default();
+    let (window, size) = open_window(&wide("mi-os lock"), procedure)?;
+    // SAFETY: the pointers are valid during the calls.
+    unsafe {
         let mut state = State {
             why,
             people,
@@ -943,7 +1023,7 @@ pub fn ask(why: Why, people: Vec<Person>, first: &str) -> Option<Answer> {
             notice: String::new(),
             edit: 0,
             fonts: Vec::new(),
-            size: [area[2], area[3]],
+            size,
             session: session_sid(),
             answer: None,
             since: Instant::now(),
@@ -965,21 +1045,18 @@ pub fn ask(why: Why, people: Vec<Person>, first: &str) -> Option<Answer> {
             0,
             0,
         );
-        let letters = font(&state, 27);
+        let letters = font(size[1], 27);
         state.fonts.push(letters);
         SendMessageW(state.edit, SET_FONT, letters, 1);
         SendMessageW(state.edit, MOST_TEXT, LONGEST, 0);
         STATE.with(|own| *own.borrow_mut() = Some(state));
-        ShowWindow(window, SHOW);
-        SetForegroundWindow(window);
+        show_window(window);
         arrange(window);
-        SetTimer(window, 1, 1000, 0);
-        while GetMessageW(&mut message, 0, 0, 0) > 0 {
+        while message.take() {
             let is_used = message.kind == KEY
                 && key(window, message.first, message.rest[0] & IS_REPEATED != 0);
             if !is_used {
-                TranslateMessage(&message);
-                DispatchMessageW(&message);
+                message.dispatch();
             }
             if with(|state| state.answer.is_some()) != Some(false) {
                 break;
