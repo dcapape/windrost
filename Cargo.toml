@@ -4,6 +4,9 @@ members = [
     "bluetooth",
     "comun",
     "cortes",
+    "drivers/amd_microphone",
+    "drivers/sd_host",
+    "drivers/usb_camera",
     "ejemplos",
     "ejemplos/dll_service",
     "ejemplos/edu_driver",
@@ -12,10 +15,12 @@ members = [
     "ejemplos/ndis_driver",
     "ejemplos/page_handler",
     "ejemplos/test_driver",
+    "ejemplos/microphone_driver",
     "ejemplos/usb_driver",
     "ejemplos/usb_framework_driver",
     "ethernet",
     "firmware",
+    "gpt",
     "kernel",
     "kmdf",
     "ndis",
@@ -44,10 +49,12 @@ members = [
     "usuario/input",
     "usuario/iphlpapi",
     "usuario/kernel32",
+    "usuario/kernelbase",
     "usuario/lanman",
     "usuario/mmc",
     "usuario/mmdevapi",
     "usuario/msftedit",
+    "usuario/msi",
     "usuario/msiexec",
     "usuario/msimg32",
     "usuario/msvcp140",
@@ -59,6 +66,7 @@ members = [
     "usuario/ordenes",
     "usuario/wlansvc",
     "usuario/explorer",
+    "usuario/camera",
     "usuario/player",
     "usuario/permissions",
     "usuario/regedit",
@@ -117,7 +125,7 @@ members = [
 default-members = ["xtask"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 # Con el permiso adicional de EXCEPTION.md.
 license = "GPL-3.0-or-later"
@@ -224,6 +232,10 @@ opt-level = 1
 opt-level = 3
 
 [profile.dev.package.firmware]
+opt-level = 3
+
+# Its tests go through many damaged tables.
+[profile.dev.package.gpt]
 opt-level = 3
 
 [profile.dev.package.i2c]

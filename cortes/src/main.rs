@@ -5,8 +5,15 @@
 
 extern crate alloc;
 
+mod damage;
 mod disk;
+mod formatted;
+mod installed;
 mod shapes;
+mod subject;
+
+// As it is called in the kernel.
+pub(crate) use std::println;
 
 /// The same as it sees in the kernel.
 mod time {
@@ -30,23 +37,33 @@ mod scheduler {
     pub fn wake(_key: usize) {}
 }
 
+/// Those of the kernel.
+#[path = "../../kernel/src/fs"]
 mod fs {
     pub(crate) use crate::disk;
-    #[path = "../../../kernel/src/fs/bounds.rs"]
+    #[path = "bounds.rs"]
     pub mod bounds;
-    #[path = "../../../kernel/src/fs/fat.rs"]
+    #[path = "exfat/mod.rs"]
+    #[allow(dead_code)]
+    pub mod exfat;
+    #[path = "fat.rs"]
     #[allow(dead_code)]
     pub mod fat;
-    #[path = "../../../kernel/src/fs/flight.rs"]
+    #[path = "flight.rs"]
     #[allow(dead_code)]
     pub mod flight;
-    #[path = "../../../kernel/src/fs/journal.rs"]
+    #[path = "journal.rs"]
     #[allow(dead_code)]
     mod journal;
-    #[path = "../../../kernel/src/fs/ntfs/mod.rs"]
+    #[path = "ntfs/mod.rs"]
     #[allow(dead_code)]
     pub mod ntfs;
-    #[path = "../../../kernel/src/fs/volume.rs"]
+    #[path = "partitions.rs"]
+    #[allow(dead_code)]
+    pub mod partitions;
+    #[path = "reformat.rs"]
+    pub mod reformat;
+    #[path = "volume.rs"]
     #[allow(dead_code)]
     pub mod volume;
 }
@@ -60,6 +77,7 @@ use std::collections::BTreeMap;
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::thread;
+use subject::{Subject, is_possible, remains};
 
 const STEPS: usize = 400;
 const WORKERS: u64 = 4;
@@ -89,6 +107,7 @@ impl Random {
 type Tree = BTreeMap<String, (u64, Option<Rc<Vec<u8>>>)>;
 
 struct Simulation {
+    subject: Subject,
     volume: Volume,
     events: Rc<RefCell<Vec<Event>>>,
     sectors: u32,
@@ -140,7 +159,9 @@ fn read_tree(volume: &mut Volume) -> Result<BTreeMap<String, Option<Vec<u8>>>, F
             let read = volume
                 .read(&entry, 0, &mut data)
                 .map_err(failed("al leer"))?;
-            assert_eq!(read, data.len());
+            if read != data.len() {
+                return Err(format!("{path}: la carpeta dice otro tamaño"));
+            }
             tree.insert(path, Some(data));
         }
     }
@@ -178,15 +199,15 @@ fn agrees(found: &BTreeMap<String, Option<Vec<u8>>>, at: &Tree, later: &[Tree]) 
 }
 
 impl Simulation {
-    fn new(sectors: u32, format: Format, seed: u64, spacing: usize) -> Result<Self, Failure> {
-        let (disk, events) = Disk::new(sectors, blank(sectors, format));
-        let volume = Volume::mount(disk).map_err(failed("al dar formato"))?;
+    fn new(sectors: u32, subject: Subject, seed: u64, spacing: usize) -> Result<Self, Failure> {
+        let (volume, events, durable) = subject.make(sectors)?;
         let mut simulation = Self {
+            subject,
             volume,
             events,
             sectors,
             random: Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1),
-            durable: Image::new(),
+            durable,
             uncertain: Vec::new(),
             history: vec![Tree::new()],
             next_id: 0,
@@ -204,6 +225,9 @@ impl Simulation {
     fn settle(&mut self, saved: bool) -> Result<(), Failure> {
         let events = self.events.take();
         for event in events {
+            // In the middle of a record there is no cut if its two sectors go together.
+            let is_half = self.subject == Subject::TheirNtfs(false)
+                && matches!(event, Event::Write(sector, _) if sector % 2 == 0);
             match event {
                 Event::Write(sector, data) => self.uncertain.push((sector, data)),
                 Event::Flush => {
@@ -216,7 +240,7 @@ impl Simulation {
                     }
                 }
             }
-            if self.spacing != usize::MAX && self.random.one_in(self.spacing) {
+            if !is_half && self.spacing != usize::MAX && self.random.one_in(self.spacing) {
                 self.cut()?;
             }
         }
@@ -232,6 +256,7 @@ impl Simulation {
 
     /// What is left on the disk if it is cut now.
     fn remains(
+        subject: Subject,
         random: &mut Random,
         durable: &Image,
         uncertain: &[(u32, Box<[u8; disk::SECTOR]>)],
@@ -239,13 +264,25 @@ impl Simulation {
         let mut image = durable.clone();
         let kind = random.below(4);
         let end = random.below(uncertain.len() + 1);
+        // Nearly all the disks write whole the two sectors of a record.
+        let in_pairs = subject == Subject::TheirNtfs(false);
+        let (mut last, mut number) = (None, 0);
         for (i, (sector, data)) in uncertain.iter().enumerate() {
+            if in_pairs && last.is_some_and(|last| last % 2 == 0 && last + 1 == *sector) {
+                if number != 0 {
+                    disk::store(&mut image, *sector, data);
+                }
+                last = None;
+                continue;
+            }
+            last = Some(*sector);
             let survives = match kind {
                 0 => i < end,          // in order
                 1 => i >= end,         // exactly the opposite
                 2 => random.one_in(2), // cualquiera
                 _ => i != end,         // todos menos uno
             };
+            number = survives as u32;
             if survives {
                 disk::store(&mut image, *sector, data);
             }
@@ -255,11 +292,19 @@ impl Simulation {
 
     fn cut(&mut self) -> Result<(), Failure> {
         self.cuts += 1;
-        let mut image = Self::remains(&mut self.random, &self.durable, &self.uncertain);
+        let mut image = Self::remains(
+            self.subject,
+            &mut self.random,
+            &self.durable,
+            &self.uncertain,
+        );
         // Sometimes it is cut again while recovering.
         for _ in 0..self.random.below(3) {
             let (disk, events) = Disk::new(self.sectors, image.clone());
-            Volume::mount(disk).map_err(failed("al montar"))?;
+            match self.subject.mount(disk) {
+                Err(Status::FILE_CORRUPT) if self.subject == Subject::TheirNtfs(true) => {}
+                result => _ = result.map_err(failed("al montar"))?,
+            }
             let mut uncertain = Vec::new();
             let events = events.take();
             let end = self.random.below(events.len() + 1);
@@ -273,15 +318,34 @@ impl Simulation {
                     }
                 }
             }
-            image = Self::remains(&mut self.random, &image, &uncertain);
+            image = Self::remains(self.subject, &mut self.random, &image, &uncertain);
         }
         let (disk, _) = Disk::new(self.sectors, image);
-        let mut volume = Volume::mount(disk).map_err(failed("al montar"))?;
+        let mut volume = match self.subject.mount(disk) {
+            // The root itself may be half written, and then only Windows can repair it.
+            Err(Status::FILE_CORRUPT) if self.subject == Subject::TheirNtfs(true) => return Ok(()),
+            result => result.map_err(failed("al montar"))?,
+        };
+        if let Some(left) = remains(&mut volume, true)? {
+            if left.broken > 0 && self.subject == Subject::TheirNtfs(false) {
+                return Err(format!("tras el corte, {} sin poder leer", left.broken));
+            }
+            if !left.problems.is_empty() {
+                return Err(format!("disco dañado: {}", left.problems.join("; ")));
+            }
+            let result = is_possible(&left.files, &self.history, left.broken);
+            return result.map_err(|error| format!("tras el corte, {error}"));
+        }
         let problems = volume.check().map_err(failed("al comprobar"))?;
+        let problems = self.subject.serious(problems);
         if !problems.is_empty() {
             return Err(format!("disco dañado: {}", problems.join("; ")));
         }
         let found = read_tree(&mut volume)?;
+        if !self.subject.has_journal() {
+            let result = is_possible(&found, &self.history, 0);
+            return result.map_err(|error| format!("tras el corte, {error}"));
+        }
         let mut moments = (0..self.history.len()).rev();
         if moments.any(|i| agrees(&found, &self.history[i], &self.history[i..])) {
             return Ok(());
@@ -513,18 +577,23 @@ impl Simulation {
     }
 }
 
+/// One of those that have failed, alone.
+fn one_seed(half: bool, seed: u64) -> Result<(), Failure> {
+    random_operations(Subject::TheirNtfs(half), seed).map(|_| ())
+}
+
 /// Random operations on small files.
-fn random_operations(format: Format, seed: u64) -> Result<usize, Failure> {
-    let mut simulation = Simulation::new(SMALL_DISK, format, seed, 24)?;
+fn random_operations(subject: Subject, seed: u64) -> Result<usize, Failure> {
+    let mut simulation = Simulation::new(SMALL_DISK, subject, seed, 24)?;
     for step in 0..STEPS {
         let result = simulation.step();
-        result.map_err(|e| format!("{format:?}, semilla {seed}, paso {step}: {e}"))?;
+        result.map_err(|e| format!("{subject:?}, semilla {seed}, paso {step}: {e}"))?;
     }
     // What there is without cuts also has to be what is expected.
     let found = read_tree(&mut simulation.volume)?;
     if !agrees(&found, simulation.tree(), &[]) {
         return Err(format!(
-            "{format:?}, semilla {seed}: sin cortes tampoco sale lo esperado"
+            "{subject:?}, semilla {seed}: sin cortes tampoco sale lo esperado"
         ));
     }
     Ok(simulation.cuts)
@@ -532,12 +601,10 @@ fn random_operations(format: Format, seed: u64) -> Result<usize, Failure> {
 
 /// A file so large that its changes do not fit in the journal at once. Along the way it may end up
 /// shorter, but the disk has to remain healthy.
-fn large_file(format: Format) -> Result<usize, Failure> {
+fn large_file(subject: Subject) -> Result<usize, Failure> {
     const SIZE: u64 = 100 << 20;
     let sectors = LARGE_DISK;
-    let (disk, events) = Disk::new(sectors, blank(sectors, format));
-    let mut volume = Volume::mount(disk).map_err(failed("al dar formato"))?;
-    let mut image = Image::new();
+    let (mut volume, events, mut image) = subject.make(sectors)?;
     let mut cuts = 0;
     let mut check = |saved: &mut Image, names: &[&str]| -> Result<(), Failure> {
         for event in events.take() {
@@ -545,9 +612,25 @@ fn large_file(format: Format) -> Result<usize, Failure> {
                 Event::Write(sector, data) => disk::store(saved, sector, &data),
                 Event::Flush => {
                     cuts += 1;
-                    let mut volume = Volume::mount(Disk::new(sectors, saved.clone()).0)
+                    let mut volume = subject
+                        .mount(Disk::new(sectors, saved.clone()).0)
                         .map_err(failed("al montar"))?;
+                    if let Some(left) = remains(&mut volume, false)? {
+                        let is_there = |name: &str| {
+                            left.files
+                                .keys()
+                                .any(|path| path.ends_with(&format!("\\{name}")))
+                        };
+                        if !left.problems.is_empty() {
+                            return Err(format!("archivo grande: {}", left.problems.join("; ")));
+                        }
+                        if left.broken == 0 && !names.iter().all(|name| is_there(name)) {
+                            return Err("archivo grande: se ha perdido".into());
+                        }
+                        continue;
+                    }
                     let problems = volume.check().map_err(failed("al comprobar"))?;
+                    let problems = subject.serious(problems);
                     let entries = volume.list(&volume.root()).map_err(failed("al leer"))?;
                     // When it is replaced, whatever is still to be freed stays in use.
                     let lost = |p: &String| names.is_empty() || !p.ends_with("no son de nadie");
@@ -749,11 +832,14 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match args[..] {
-        [] => return simulate(),
+        [] => return simulate(false),
+        ["--plugged"] => return simulate(true),
+        ["--seed", half, seed] => one_seed(half == "half", seed.parse().unwrap_or(1)),
+        ["--save-sticks", folder] => shapes::save_sticks(folder),
         ["--save", path] => shapes::save(path),
         ["--read", path] => shapes::read(path, None),
         ["--read", path, new] => shapes::read(path, Some(new)),
-        _ => Err("solo se admite --save ARCHIVO y --read ARCHIVO [NUEVO]".into()),
+        _ => Err("solo se admite --plugged, --save-sticks CARPETA, --seed half|whole N, --save ARCHIVO y --read ARCHIVO [NUEVO]".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -764,25 +850,51 @@ fn main() -> ExitCode {
     }
 }
 
-fn simulate() -> ExitCode {
+/// With `plugged`, only the volumes without a journal.
+fn simulate(only_plugged: bool) -> ExitCode {
+    let wanted = |subject: Subject| !only_plugged || !subject.has_journal();
     let mut workers: Vec<thread::JoinHandle<Result<usize, Failure>>> = Vec::new();
-    for format in [Format::Ntfs, Format::Fat32] {
+    let all = [
+        Subject::Own(Format::Ntfs),
+        Subject::Own(Format::Fat32),
+        Subject::ExFat,
+        Subject::TheirNtfs(false),
+        Subject::TheirNtfs(true),
+    ];
+    for subject in all.into_iter().filter(|subject| wanted(*subject)) {
         workers.extend((0..WORKERS).map(|worker| {
             thread::spawn(move || {
                 (0..SEEDS_PER_WORKER)
-                    .map(|i| random_operations(format, 1 + worker + i * WORKERS))
+                    .map(|i| random_operations(subject, 1 + worker + i * WORKERS))
                     .sum()
             })
         }));
-        workers.push(thread::spawn(move || large_file(format)));
-        workers.push(thread::spawn(move || shapes::shapes(format)));
-        workers.push(thread::spawn(move || shapes::folder_dates(format)));
+        workers.push(thread::spawn(move || large_file(subject)));
+        workers.push(thread::spawn(move || shapes::shapes(subject)));
+        workers.push(thread::spawn(move || shapes::folder_dates(subject)));
+        if !subject.has_journal() {
+            workers.push(thread::spawn(move || damage::damaged(subject)));
+            let random = |worker| thread::spawn(move || damage::random_damage(subject, worker));
+            workers.extend((0..WORKERS).map(random));
+        }
     }
-    workers.push(thread::spawn(shapes::many_descriptors));
-    workers.push(thread::spawn(other_disks));
-    workers.push(thread::spawn(shapes::larger_disk));
-    workers.push(thread::spawn(shapes::huge_file));
-    workers.push(thread::spawn(shapes::used_by_another));
+    workers.push(thread::spawn(damage::closed_log));
+    workers.push(thread::spawn(formatted::targets));
+    if !only_plugged {
+        workers.extend((0..WORKERS).map(|worker| {
+            thread::spawn(move || {
+                (0..SEEDS_PER_WORKER)
+                    .map(|i| random_operations(Subject::Installed, 1 + worker + i * WORKERS))
+                    .sum()
+            })
+        }));
+        workers.push(thread::spawn(installed::damaged));
+        workers.push(thread::spawn(shapes::many_descriptors));
+        workers.push(thread::spawn(other_disks));
+        workers.push(thread::spawn(shapes::larger_disk));
+        workers.push(thread::spawn(shapes::huge_file));
+        workers.push(thread::spawn(shapes::used_by_another));
+    }
     let mut cuts = 0;
     let mut failures = 0;
     for worker in workers {

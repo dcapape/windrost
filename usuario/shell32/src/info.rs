@@ -76,6 +76,14 @@ fn is_drive(path: &[u16]) -> bool {
     matches!(path, [_, COLON] | [_, COLON, BACKSLASH])
 }
 
+/// Of a path that is a whole drive, its letter.
+pub fn drive_letter(path: &[u16]) -> Option<char> {
+    let letter = is_drive(path).then(|| char::from_u32(path[0].into()))??;
+    letter
+        .is_ascii_alphabetic()
+        .then_some(letter.to_ascii_uppercase())
+}
+
 /// What `GetDriveType` says of the drive of a path.
 fn drive_type(path: &[u16]) -> u32 {
     let &[drive, COLON, ..] = path else {

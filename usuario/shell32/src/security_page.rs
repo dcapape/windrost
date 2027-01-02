@@ -2,6 +2,7 @@
 //! group can do. It only shows them: `permissions.exe` changes them, and it opens as an administrator
 //! if they are needed.
 
+use crate::effective_page;
 use crate::execute::{Information, ShellExecuteExW};
 use crate::lazy::lazy;
 use crate::operation::DIRECTORY;
@@ -52,6 +53,7 @@ unsafe extern "system" {
         size: u32,
         needed: *mut u32,
     ) -> i32;
+    fn SetFileSecurityW(name: *const u16, parts: u32, descriptor: *const u8) -> i32;
     fn LookupAccountSidW(
         system: *const u16,
         sid: *const u8,
@@ -143,6 +145,17 @@ pub fn descriptor(path: &[u16]) -> Option<Vec<u8>> {
             0 => return None,
             _ => return Some(data),
         }
+    }
+}
+
+/// Something has been moved here: besides its own rules, it has those that its folder gives. It may
+/// not be possible, and then it has those that it had.
+pub fn inherit_again(path: &[u16]) {
+    if let Some(data) = descriptor(path) {
+        let name = terminated(path);
+        // SAFETY: the text ends in a null, and the descriptor is whole. What is inherited in it does
+        // not count: the system works it out.
+        unsafe { SetFileSecurityW(name.as_ptr(), LIST_PART, data.as_ptr()) };
     }
 }
 
@@ -267,12 +280,13 @@ fn needs_administrator(path: &[u16]) -> bool {
     // SAFETY: the text ends in a null.
     unsafe {
         let opened = CreateFileW(name.as_ptr(), WRITE_DAC, SHARE_ALL, 0, how, BACKUP, 0);
-        if opened == u64::MAX {
-            return true;
+        if opened != u64::MAX {
+            CloseHandle(opened);
+            return false;
         }
-        CloseHandle(opened);
     }
-    false
+    // It may only be that it cannot be waited for, which is not needed to change them.
+    !descriptor(path).is_some_and(|data| effective_page::can_be_changed(&data))
 }
 
 pub fn template() -> Vec<u32> {
@@ -297,7 +311,7 @@ pub fn template() -> Vec<u32> {
         (STATIC, ENDS_IN_DOTS, [60, 21, 159, 10], id::OWNER, ""),
         label([8, 36, 211, 10], "Usuarios y grupos:"),
         (LIST_BOX, GROUPS, [8, 47, 211, 44], id::GROUPS, ""),
-        (STATIC, 0, [8, 98, 148, 10], id::NOTICE, ""),
+        (STATIC, 0, [8, 97, 148, 18], id::NOTICE, ""),
         (BUTTON, TAB_STOP, [159, 95, 60, 14], id::EDIT, "&Editar…"),
         (STATIC, ENDS_IN_DOTS, [8, 116, 130, 10], id::WHOSE, ""),
         label([142, 116, 36, 10], "Permitir"),
@@ -344,6 +358,10 @@ impl State {
         set_text(dialog, id::OWNER, &owner);
         let notice = match read {
             Err(true) => "Tienen permisos distintos: Editar los iguala.",
+            // Whoever removes the right to delete a file expects it not to be deleted.
+            Ok(ref data) if self.is_deleted_by_folder(data) => {
+                "Puedes eliminarlo aunque aquí no se permita: lo permite su carpeta."
+            }
             _ => "Para cambiar los permisos, pulsa Editar.",
         };
         set_text(dialog, id::NOTICE, &wide(notice));
@@ -395,6 +413,11 @@ impl State {
                 unsafe { SendDlgItemMessageW(dialog, control, SET_CHECK, is_marked, 0) };
             }
         }
+    }
+
+    fn is_deleted_by_folder(&self, descriptor: &[u8]) -> bool {
+        let paths = &self.paths[..];
+        matches!(paths, [one] if effective_page::is_deleted_by_folder(one, descriptor))
     }
 
     fn needs_administrator(&self) -> bool {

@@ -119,6 +119,15 @@ PlayForge, `.wav` files open with `player`, which shows a box to stop them.
 Programs can also record. Until you let them, the microphone of the virtual machine is silent: turn on
 **Devices > Audio > Audio Input** in the window of VirtualBox. Any program of windrost can then listen.
 
+### Camera
+
+`camera`, which is **Cámara** in Start, shows what the camera of the computer sees, in Spanish or in English. **Hacer
+una foto**, or Enter, keeps a photo in `C:\Users\usuario\Pictures\Camera Roll`. If there are several cameras,
+**Otra cámara** goes to the next one. The camera is only on while the window is seen: minimizing it turns it off.
+
+The driver of the cameras does not come with windrost: it is downloaded when there is one, and takes a while the first
+time.
+
 ## Console windows
 
 Each console program started from a window gets its own console window. The full-screen console stays
@@ -150,6 +159,7 @@ return the same exit codes.
 | `fc` | Compare two files, as text or with `/b` |
 | `xcopy`, `robocopy` | Copy whole folders. `robocopy /mir` leaves the second one the same as the first |
 | `attrib`, `tree`, `forfiles` | Change attributes, draw a folder tree and run a command for each file |
+| `format` | Erase a USB stick and leave it empty; see [USB sticks](#usb-sticks) |
 | `tar` | Create and extract `.tar`, `.zip`, `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.tar.lzma`, `.tar.zst` and `.7z`. It asks for the password of a `.zip` or a `.7z` that has one, or takes it from `--passphrase`; `--options zip:encryption=aes256` makes a `.zip` with it. A `.7z` cannot be changed with `-r` or `-u` |
 | `certutil` | Digest of a file (`-hashfile`), Base64 and hexadecimal (`-encode`, `-decode`, `-encodehex`, `-decodehex`), certificates and private keys; see [Certificates](#certificates) |
 | `clip`, `choice`, `chcp`, `help` | Copy to the clipboard, ask in a `.bat`, show and change the code page of the console (65001, UTF-8, at the start) and list the commands |
@@ -420,13 +430,13 @@ It opens Internet addresses and `.html` files, unless another program is registe
 them. In a terminal, `start https://example.com` and `start page.html` do the same. It is an early preview: do not use it for banking, passwords or anything private.
 
 It is [our build](https://github.com/dcapape/sanderling/tree/mi-os), identified by version numbers such
-as `0.1.0-preview.22-mios.1`. The changes are:
+as `0.1.0-preview.30-mios.1`. The changes are:
 
 - The first time, it opens maximized if the screen is small. Later it opens as you left it, like
   the original.
-- **Web pages run without the sandbox**, because windrost did not have app containers when it was built. A
-  malicious page that takes over the engine can reach everything you can. The settings of the browser
-  say so too.
+- **Web pages run in the sandbox** of the browser from windrost 0.3.0 on. In earlier versions, a malicious
+  page that takes over the engine can reach everything you can. The settings of the browser say whether it
+  is on.
 - It does not count its users and does not update itself. Use `gestor update sanderling`.
 
 Heavy pages need a lot of memory: a YouTube video takes over 1 GB. If the memory runs out, the browser
@@ -703,7 +713,7 @@ inherits it. They are the ones of Windows. **Propiedades** in the menu of a file
 page **Seguridad**: whose it is and, for each user or group, what is allowed and denied. **Editar** changes the
 owner and the rules, one by one, and stops inheriting them. If its button has a shield, it asks for the rights of an
 administrator. The page **Acceso efectivo** says what a user or a group ends up being able to do, with all the
-rules added up.
+rules of the file added up, and which rights the folder gives besides: see [Protecting a file](#protecting-a-file).
 
 With several files and folders chosen, **Propiedades** adds up their size, and changes the attributes and the
 permissions of all of them. If their permissions differ, **Editar** asks first, and leaves them all the same.
@@ -726,6 +736,41 @@ takeown /f folder /r /d y
   and `icacls /reset` leaves it as it was.
 - They cannot be changed in the few files that windrost itself depends on, such as `kernel32.dll`, nor in
   USB sticks and other drives.
+
+#### Protecting a file
+
+**Removing the right to delete a file is not enough.** As in Windows, one of these two is enough to delete, move or
+rename it:
+
+- **Eliminar** (`DE`) in the file, or
+- **Eliminar subcarpetas y archivos** (`DC`) in the folder where it is. It is part of **Control total**, which you
+  have in your own folders, such as the desktop. It counts even if the file denies everything.
+
+So both have to be denied. Put what you want to protect in a folder of its own, and deny both there:
+
+```
+mkdir %userprofile%\Desktop\Protected
+icacls %userprofile%\Desktop\Protected /deny usuario:(OI)(CI)(DE,DC)
+```
+
+What is in it, and what you put in it later, can be read and changed, but not deleted, moved or renamed. To undo it:
+
+```
+icacls %userprofile%\Desktop\Protected /remove:d usuario
+```
+
+- **What you move there with `move` is not protected**: it keeps the permissions that it had. What you copy, or move
+  with Explorer, is. For the rest: `icacls %userprofile%\Desktop\Protected\* /reset`.
+- **Whoever can write in a file can also empty it.** To keep what it has, deny writing too:
+  `/deny usuario:(OI)(CI)(DE,DC,WD,AD,WEA,WA)`. Then nothing can be put in the folder either.
+- **The folder itself can still be moved or renamed**, with everything inside, because the folder where it is lets
+  it. It cannot be deleted while there is something in it that cannot be.
+- It is a protection against mistakes and programs, not against you: the owner of a file can always change its
+  permissions back, and an administrator can take it.
+- Denying `(DE)` is not the same as denying `D`: without the parentheses, `icacls` also denies what programs need to
+  open the file, as on Windows, and it cannot even be read.
+- The page **Seguridad** warns when you can delete a file only because of its folder, and **Acceso efectivo** says
+  which rights come from there.
 
 ### The folders of the system
 
@@ -905,12 +950,49 @@ For a machine of your own, make its disk with:
 cargo xtask disk C:\folder\disk.vhd
 ```
 
+Or install windrost on a whole disk, as follows.
+
+### Installing it on a disk
+
+> [!WARNING]
+> Installing **erases the whole disk** that you choose. For now it is only done in virtual machines: on a
+> real computer, the installer shows the disks and refuses to write on any of them.
+
+The menu of `target/windrost-livecd.iso` has a second entry, «Instalar windrost / Install windrost», which
+waits for you for five seconds. Afterwards the disk starts by itself, without the ISO. The machine needs:
+
+- UEFI, without Secure Boot. In VirtualBox: **Settings > System > Enable EFI**.
+- A SATA, NVMe, VirtIO or IDE disk of up to 2 TB, with sectors of 512 bytes. The installer says how much it
+  needs: about 3 GB. More is better, because `C:` is what is left.
+- 4 GB of memory, because the ISO is read whole.
+
+It is used with the keyboard:
+
+1. Choose Spanish or English.
+2. Look at the list: each disk with its model, its serial number if it says it, its size and what it has. None
+   is chosen beforehand, even if there is only one.
+3. Type the number of yours. It says again which disk it is and what is going to be lost.
+4. Type `ERASE` (`BORRAR` in Spanish), in capital letters. Until then nothing has been written; anything
+   else goes back to the list.
+5. When it ends, take out the ISO and press Enter.
+
+If the power is cut or something fails halfway through, the disk does not start, and the list shows it as an
+unfinished installation: install again. Nothing is written on the other disks, neither while installing nor
+afterwards: the installed system only uses its own partition, which it looks for by its identifier.
+
+The disk is left with a GPT table and two partitions: one of 512 MB for the firmware, with Limine and the
+kernel, and that of `C:`, with NTFS. Sharing a disk with Windows or any other system is not possible.
+
+Neither a newer ISO nor Windrost Update changes the kernel of an installed system. To have a newer one you have
+to install it again, which erases everything. The ISOs, when they start as usual, do not use that disk.
+
 ### Without any disk
 
 `cargo xtask build --livecd` generates `target/windrost-livecd.iso`, meant for a real computer. With it:
 
 - `C:` is in memory, up to 4 GB. **Everything that you do is lost when you turn it off.**
-- windrost does not look for the disks of the computer nor write on them.
+- windrost does not look for the disks of the computer nor write on them, unless you choose in the menu
+  [to install it](#installing-it-on-a-disk).
 - Of the USB sticks, it only opens the volume `REGISTROS` that the image itself brings, of 64 MB. It
   reads the first sectors of any other one to know that it is not that, and leaves it alone.
 - Setting the time does not change the clock of the computer. windrost reads it as universal time, and Windows
@@ -956,14 +1038,39 @@ Neither the photo nor the file shows names or whole addresses of the devices aro
 
 ### USB sticks
 
-A USB stick with FAT32 or NTFS is one more drive, from `D:` onwards. Those with NTFS can only be read. In VirtualBox, give it to the machine in
-**Devices > USB**: while windrost has it, Windows does not.
+A USB stick with FAT32, exFAT or NTFS is one more drive, from `D:` onwards. In VirtualBox, give it to the
+machine in **Devices > USB**: while windrost has it, Windows does not.
+
+**Before unplugging it, eject it**: right-click the drive and choose **Eject**. It saves what was pending and says
+when it can be taken out. If a program has something open in it, it says so and does not eject it.
 
 > [!IMPORTANT]
-> Wait a couple of seconds after copying before you unplug it. There is no option to eject it, and what
-> has not been saved by then is lost.
+> Sticks have no journal. Unplugging one without ejecting it, or a power cut, can lose the last changes, and
+> one with NTFS can only be read from then on, until it is checked in Windows with `chkdsk /f`.
 
-windrost never formats a stick. One with exFAT, as many large ones come, does not appear.
+To **format** it, right-click it and choose **Format…**, or use `format` in the console:
+
+```
+format E: /FS:exFAT /V:PHOTOS
+```
+
+- The formats are FAT32, exFAT and NTFS. FAT32 is understood by everything, but its files cannot be over 4 GB.
+- It always asks before, with the name of the drive and its size. **Everything in it is lost**, and there is
+  no switch to skip the question.
+- `C:` can be neither formatted nor ejected.
+- It refuses a stick with a GPT table or with several partitions that it does not know, because it is
+  not clear what would be lost.
+- A stick that windrost does not understand also has a letter, so that it can be formatted.
+
+If a drive can only be read, **Properties** says why:
+
+| Reason | What to do |
+|---|---|
+| It was removed without ejecting it | Check it in Windows, with `chkdsk /f` |
+| Windows left changes half done in its log | Plug it in Windows and eject it there |
+| There is a hibernated Windows in it | Start that Windows and shut it down completely |
+| Something in it is damaged | Copy what you need, and check it in Windows or format it |
+| It is write-protected | Move its switch, if it has one |
 
 ### Power cuts
 
@@ -977,7 +1084,8 @@ they were:
 - If a program modifies a file in place, the result can be a mix of old and new contents. The same
   happens on Windows.
 
-The journal is stored in the gap before the partition, so other systems see a normal NTFS disk.
+The journal is stored in the gap before the partition, so other systems see a normal NTFS disk. If windrost
+is [installed on the disk](#installing-it-on-a-disk), it is at the end of the partition, after the volume.
 windrost does not use a journal on disks that it did not prepare.
 
 ### Page file

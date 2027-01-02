@@ -448,6 +448,8 @@ pub mod object {
     pub const TRACE_PROVIDER: u32 = 21;
     pub const TRACE_READER: u32 = 22;
     pub const PROFILE: u32 = 23;
+    /// A whole drive, as `\\.\D:`.
+    pub const VOLUME: u32 = 24;
     /// Attribute of `ObjectAttributes`: child processes receive it.
     pub const INHERIT: u32 = 2;
 }
@@ -1796,6 +1798,66 @@ pub mod link {
     /// The beginning, which does not count towards its length.
     pub const START: usize = 8;
     pub const MAX_SIZE: usize = 16 << 10;
+}
+
+/// Orders for a whole drive, which is opened as `\\.\D:`.
+pub mod volume {
+    // Those of `NtFsControlFile`.
+    pub const LOCK: u32 = 0x9_0018;
+    pub const UNLOCK: u32 = 0x9_001C;
+    pub const DISMOUNT: u32 = 0x9_0020;
+    pub const IS_MOUNTED: u32 = 0x9_0028;
+
+    // Those of `NtDeviceIoControlFile`.
+    pub const CHECK: u32 = 0x2D_4800;
+    pub const CHECK_2: u32 = 0x2D_0800;
+    pub const MEDIA_REMOVAL: u32 = 0x2D_4804;
+    pub const EJECTION_CONTROL: u32 = 0x2D_0940;
+    pub const EJECT: u32 = 0x2D_4808;
+    /// The same, from before there were orders for everything that stores (`IOCTL_DISK_EJECT_MEDIA`).
+    pub const EJECT_2: u32 = 0x7_4808;
+    pub const DEVICE_NUMBER: u32 = 0x2D_1080;
+    /// What the device is. It may be given only in part.
+    pub const QUERY_PROPERTY: u32 = 0x2D_1400;
+    pub const IS_WRITABLE: u32 = 0x7_0024;
+    pub const LENGTH: u32 = 0x7_405C;
+    /// Specific to windrost: the controller and the place of the USB device where the drive is.
+    pub const USB_PLACE: u32 = 0x2D_3FFC;
+    /// Specific to windrost, and for an open file or folder: with something other than zero, whoever has it
+    /// has asked to be told before the drive goes away, so it does not prevent that.
+    pub const STEP_ASIDE: u32 = 0x2D_3FF4;
+    /// Specific to windrost: what formatting the drive would do, as `Formattable`.
+    pub const ASK_FORMAT: u32 = 0x2D_3FF8;
+    /// Specific to windrost: it erases the drive, which whoever asks has to have locked. It takes
+    /// `FORMAT_HEAD` bytes, the format and the size of the clusters, or zero, and then the name in
+    /// UTF-16. It answers with the letter that the drive has then.
+    pub const FORMAT: u32 = 0x2D_FFF4;
+    pub const FORMAT_HEAD: usize = 8;
+    pub const LONGEST_LABEL: usize = 32;
+
+    pub mod format {
+        pub const FAT32: u32 = 1;
+        pub const EXFAT: u32 = 2;
+        pub const NTFS: u32 = 3;
+    }
+
+    /// Why a drive is only read, as `ASK_FORMAT` says it. Zero if it can be changed.
+    pub mod only_read {
+        pub const DAMAGED: u32 = 1;
+        pub const FAILED: u32 = 2;
+        pub const IN_USE: u32 = 3;
+        pub const LOG: u32 = 4;
+        pub const HIBERNATED: u32 = 5;
+        pub const UNKNOWN: u32 = 6;
+        /// The stick or the card has its switch on.
+        pub const PROTECTED: u32 = 7;
+        /// Its format is not known.
+        pub const STRANGE: u32 = 8;
+    }
+
+    /// The answer of `ASK_FORMAT`: how many bytes would be erased, why it cannot be formatted, as a
+    /// status, or zero; and why it can only be read, or zero.
+    pub const ASK_FORMAT_SIZE: usize = 16;
 }
 
 /// Named pipes.

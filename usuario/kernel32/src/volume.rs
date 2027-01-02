@@ -2,7 +2,7 @@
 
 use crate::file::{
     CloseHandle, CreateFileW, DeleteFileW, GetCurrentDirectoryW, GetFileAttributesW, Request, open,
-    open_existing, query, set,
+    open_existing, query, reach, set,
 };
 use crate::native::*;
 use crate::overlapped::{Overlapped, ReadFile};
@@ -481,7 +481,7 @@ pub unsafe extern "system" fn GetFileAttributesExW(
     _level: u32,
     target: *mut AttributeData,
 ) -> Bool {
-    let handle = unsafe { open_existing(path, file::READ_ATTRIBUTES, file::OPEN_REPARSE_POINT) };
+    let handle = unsafe { reach(path, file::READ_ATTRIBUTES, file::OPEN_REPARSE_POINT) };
     finish(
         handle
             .and_then(|handle| describe(handle.0))
@@ -632,17 +632,17 @@ unsafe fn replace(old: *const u16, new: *const u16, backup: *const u16) -> Resul
         ..Default::default()
     };
     set(replacement.0, file::BASIC_INFORMATION, kept).map_err(code)?;
-    // It also keeps its permissions, if it has any of its own.
-    let permissions = unsafe { open_existing(old, file::READ_CONTROL, 0) };
-    let permissions = permissions.ok().and_then(|old| permissions::decided(old.0));
+    // It also keeps its permissions, and not those that the new one brings.
+    let permissions = unsafe { reach(old, file::READ_CONTROL, 0) };
+    let permissions = permissions.ok().and_then(|old| permissions::of(old.0));
     let place = old;
     // Whoever can replace it may not be able to change them: then it has those of its folder.
     let keep = || {
         if let Some(permissions) = permissions {
+            let given = access::LIST_PART | access::AS_IT_IS;
             // SAFETY: the caller guarantees the path.
-            let new = unsafe { open_existing(place, file::WRITE_DAC, 0) };
-            let _ = new
-                .and_then(|new| permissions::write(new.0, access::LIST_PART, permissions.as_ptr()));
+            let new = unsafe { reach(place, file::WRITE_DAC, 0) };
+            let _ = new.and_then(|new| permissions::write(new.0, given, permissions.as_ptr()));
         }
     };
     // SAFETY: they are texts ending in a null; the caller guarantees it.
@@ -687,8 +687,8 @@ fn copy(from: *const u16, to: *const u16, keep_existing: bool) -> Result<(), Sta
     unsafe {
         let source = open_existing(from, file::GENERIC_READ, file::NON_DIRECTORY_FILE)?;
         let basic: FileBasicInformation = query(source.0, file::BASIC_INFORMATION)?;
-        let request = Request {
-            access: file::GENERIC_WRITE | file::DELETE,
+        let request = |access| Request {
+            access,
             attributes: basic.attributes,
             share: 0,
             disposition: if keep_existing {
@@ -698,7 +698,12 @@ fn copy(from: *const u16, to: *const u16, keep_existing: bool) -> Result<(), Sta
             },
             options: file::NON_DIRECTORY_FILE,
         };
-        let (target, _) = open(to, &request)?;
+        // Being able to delete it is only for not leaving half a copy: to change what one that exists
+        // has, writing is enough.
+        let (target, _) = match open(to, &request(file::GENERIC_WRITE | file::DELETE)) {
+            Err(Status::ACCESS_DENIED) => open(to, &request(file::GENERIC_WRITE))?,
+            opened => opened?,
+        };
         let mut buffer = alloc::vec![0; CHUNK];
         let mut position = 0;
         loop {
@@ -727,7 +732,7 @@ fn copy(from: *const u16, to: *const u16, keep_existing: bool) -> Result<(), Sta
                 ptr::null(),
             );
             if !written.is_success() {
-                set(target.0, file::DISPOSITION_INFORMATION, 1_u8)?;
+                let _ = set(target.0, file::DISPOSITION_INFORMATION, 1_u8);
                 return Err(written);
             }
             position += count as i64;

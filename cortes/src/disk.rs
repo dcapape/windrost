@@ -58,6 +58,10 @@ impl Disk {
         (disk, events)
     }
 
+    pub fn whole_size(&self) -> u64 {
+        self.sectors.into()
+    }
+
     pub fn limit(&mut self, bounds: Bounds) {
         self.bounds = bounds;
     }

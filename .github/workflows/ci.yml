@@ -29,7 +29,7 @@ jobs:
       - run: rustup set default-host x86_64-pc-windows-gnu
       - run: rustup show
       - run: cargo fmt --all --check
-      - run: cargo test --locked -p bluetooth -p ethernet -p firmware -p inf -p unix -p usb -p windrost-update
+      - run: cargo test --locked -p bluetooth -p ethernet -p firmware -p gpt -p inf -p unix -p usb -p windrost-update
 
   venus:
     name: Build the Vulkan drivers of the graphics cards
@@ -108,6 +108,21 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  volumes:
+    name: Check the volumes with fsck
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install the tools of each format
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends dosfstools exfatprogs ntfs-3g
+      - run: cargo build --locked --release --package cortes
+      - run: python3 .github/volumes.py target/release/cortes output
+
   boot:
     name: "Boot: ${{ matrix.name }}"
     needs: build
@@ -150,6 +165,9 @@ jobs:
           - name: drivers
             artifact: tests
             arguments: 'windrost-test-edu.iso "edu: 0 wrong" output --disk 4096 --edu --twice --timeout 900'
+          - name: sd
+            artifact: tests
+            arguments: 'windrost-test-sd.iso "sd: 0 wrong" output --disk 4096 --card --timeout 600'
           - name: kmdf
             artifact: tests
             arguments: 'windrost-test-kmdf.iso "framework: 0 wrong" output --disk 4096 --edu --timeout 400'
@@ -159,6 +177,15 @@ jobs:
           - name: usb
             artifact: tests
             arguments: 'windrost-test-usb.iso "usb: 0 wrong" output --disk 4096 --usb --timeout 600'
+          - name: microphone
+            artifact: tests
+            arguments: 'windrost-test-microphone.iso "microphone: 0 wrong" output --disk 4096 --sound'
+          - name: camera
+            artifact: tests
+            arguments: 'windrost-test-camera.iso "camera: 0 wrong" output --disk 4096 --camera --timeout 400'
+          - name: stick
+            artifact: tests
+            arguments: 'windrost-test-memorias.iso "formats: 0 wrong" output --disk 4096 --stick --timeout 600'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -169,7 +196,7 @@ jobs:
       - name: Install QEMU
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends qemu-system-x86 ovmf
+          sudo apt-get install -yq --no-install-recommends qemu-system-x86 ovmf dosfstools exfatprogs ntfs-3g
           if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
           grep -m1 "model name" /proc/cpuinfo
       - run: python3 .github/boot.py ${{ matrix.arguments }}
@@ -216,10 +243,53 @@ jobs:
           path: output
           retention-days: 14
 
+  partitions:
+    name: GPT tables on Linux
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: cargo test --locked -p gpt
+
+  install:
+    name: "Install: ${{ matrix.bus }}"
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        bus: [sata, nvme, virtio]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: windrost
+      - name: Install QEMU and what checks the disk
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends qemu-system-x86 ovmf gdisk dosfstools ntfs-3g
+          if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
+          # With it, QEMU 10.2.1 sometimes sleeps while the firmware waits for a disk, for minutes.
+          sudo sysctl kernel.io_uring_disabled=2
+      # In the memory, the disks are faster.
+      - run: python3 .github/install.py windrost-livecd.iso output --bus ${{ matrix.bus }} --disks /dev/shm
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: install-${{ matrix.bus }}
+          path: output
+          retention-days: 14
+
   release:
     name: Publish the ISOs
     if: github.ref_type == 'tag'
-    needs: [check, build, boot, gpu]
+    needs: [check, build, boot, gpu, partitions, install]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

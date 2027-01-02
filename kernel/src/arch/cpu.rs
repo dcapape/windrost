@@ -29,10 +29,15 @@ pub unsafe fn enable_interrupts() {
 
 /// Whether it is the processor of a virtual machine, on one of AMD.
 pub fn is_virtual_amd() -> bool {
-    const HYPERVISOR: u32 = 1 << 31;
     let maker = __cpuid(0);
     let name = [maker.ebx, maker.edx, maker.ecx].map(u32::to_le_bytes);
-    name.as_flattened() == b"AuthenticAMD" && __cpuid(1).ecx & HYPERVISOR != 0
+    name.as_flattened() == b"AuthenticAMD" && is_virtual()
+}
+
+/// Whether it is the processor of a virtual machine, which says so.
+pub fn is_virtual() -> bool {
+    const HYPERVISOR: u32 = 1 << 31;
+    __cpuid(1).ecx & HYPERVISOR != 0
 }
 
 /// The priority of what the processor is doing (IRQL). It is 0 except in the drivers: from

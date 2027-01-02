@@ -7,6 +7,7 @@ use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::nt::Status;
+use core::ops::Range;
 
 /// How much of the bitmap is read at once, and the clusters it speaks of.
 pub const PIECE: usize = 4096;
@@ -90,6 +91,19 @@ impl Volume {
         Ok(self.piece(cluster)?[bit / 8] & 1 << (bit % 8) != 0)
     }
 
+    /// Whether all those clusters are in use.
+    pub(super) fn are_used(&mut self, start: u32, count: u32) -> Result<bool> {
+        if start as u64 + count as u64 > self.clusters as u64 {
+            return Ok(false);
+        }
+        for cluster in start..start + count {
+            if !self.is_cluster_used(cluster)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// The first run of free clusters from `from` on, of up to `most`.
     fn free_run(&mut self, mut from: u32, most: u32) -> Result<Option<(u32, u32)>> {
         while from < self.clusters {
@@ -99,6 +113,11 @@ impl Volume {
                 && end > from
             {
                 from = end;
+                continue;
+            }
+            // Without a journal, neither are those freed by what is being done now.
+            if let Some(end) = self.being_released(from..from + 1) {
+                from = end.end;
                 continue;
             }
             let base = from / PER_PIECE * PER_PIECE;
@@ -125,13 +144,28 @@ impl Volume {
             if let Some((&first, _)) = self.released.range(start..end).next() {
                 end = first;
             }
+            while let Some(run) = self.being_released(start..end) {
+                end = run.start;
+            }
             return Ok(Some((start, (end - start).min(most))));
         }
         Ok(None)
     }
 
+    fn being_released(&self, range: Range<u32>) -> Option<Range<u32>> {
+        if self.own {
+            return None;
+        }
+        let runs = self.releasing.iter();
+        let mut runs = runs.filter_map(|run| run.place.map(|place| place..place + run.count));
+        runs.find(|run| run.start < range.end && range.start < run.end)
+    }
+
     /// Marks clusters as used or free.
     pub(super) fn mark_clusters(&mut self, start: u32, count: u32, used: bool) -> Result {
+        if start as u64 + count as u64 > self.clusters as u64 {
+            return Err(Status::FILE_CORRUPT);
+        }
         let end = start + count;
         let mut at = start;
         while at < end {
@@ -214,6 +248,9 @@ impl Volume {
 
     fn take(&mut self, start: u32, count: u32, runs: &mut Vec<Run>) -> Result<u32> {
         self.mark_clusters(start, count, true)?;
+        if !self.own {
+            insert(&mut self.foreign.taken, start, start + count);
+        }
         let place = Some(start);
         push(runs, Run { place, count });
         Ok(count)
@@ -292,8 +329,12 @@ impl Volume {
         let from = self.counts.next_record.max(FIRST_USER);
         let records = self.records;
         let number = {
+            // What another system still sees as used until it is saved.
+            let gone = self.foreign.gone.clone();
             let bits = self.record_bits()?;
-            let is_free = |&number: &u64| bits[number as usize / 8] & 1 << (number % 8) == 0;
+            let is_free = |number: &u64| {
+                bits[*number as usize / 8] & 1 << (number % 8) == 0 && !gone.contains(number)
+            };
             (from..records).find(is_free)
         };
         let number = match number {
@@ -304,6 +345,9 @@ impl Volume {
             }
         };
         self.mark_record(number, true)?;
+        if !self.own {
+            self.foreign.born.insert(number);
+        }
         self.counts.next_record = number + 1;
         self.files.remove(&number);
         let raw = self.read_raw(number)?;
@@ -320,6 +364,9 @@ impl Volume {
         let raw = empty.encode(number, self.record_size);
         self.write_raw(number, &raw)?;
         self.mark_record(number, false)?;
+        if !self.own {
+            self.foreign.gone.insert(number);
+        }
         self.files.remove(&number);
         self.stale.remove(&number);
         self.counts.next_record = self.counts.next_record.min(number);

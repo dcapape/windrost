@@ -24,7 +24,7 @@ fn buffer(size: usize) -> Result<Vec<u8>> {
 }
 
 impl Call<'_> {
-    fn read_bytes(&self, address: u64, size: usize) -> Result<Vec<u8>> {
+    pub fn read_bytes(&self, address: u64, size: usize) -> Result<Vec<u8>> {
         let mut data = buffer(size)?;
         self.process.space.lock().read(address, &mut data)?;
         Ok(data)
@@ -149,6 +149,9 @@ impl Call<'_> {
     // NtFsControlFile(file, event, routine, context, *status, command, data, size, response, size)
     pub fn control_file(&self) -> Result<Status> {
         let object = self.object(0)?;
+        if let Some(result) = self.control_volume(&object) {
+            return result;
+        }
         let order = self.arg(5)? as u32;
         let (input, input_size) = (self.arg(6)?, self.arg(7)? as u32 as usize);
         let (output, output_size) = (self.arg(8)?, self.arg(9)? as u32 as usize);

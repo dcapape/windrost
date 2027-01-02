@@ -81,8 +81,11 @@ unsafe extern "system" fn tell(operation: u64) -> u32 {
     0
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn ActivateAudioInterfaceAsync(
+comun::numbered! {
+    ActivateAudioInterfaceAsync: ActivateAudioInterfaceAsync = 17;
+}
+
+unsafe extern "system" fn ActivateAudioInterfaceAsync(
     name: *const u16,
     id: *const u8,
     _parameters: u64,

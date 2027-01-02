@@ -5,6 +5,7 @@
 
 mod absent;
 mod accessible;
+mod apps;
 mod dns;
 mod http;
 mod images;
@@ -64,6 +65,7 @@ fn main() {
             dns::online();
             http::encrypted();
         } else {
+            apps::run();
             absent::run();
             services::run();
             images::run();

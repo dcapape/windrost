@@ -19,13 +19,17 @@ pub mod status {
     pub const STALL_PID: u32 = 0xC000_0004;
     pub const BUFFER_OVERRUN: u32 = 0xC000_000C;
     pub const XACT_ERROR: u32 = 0xC000_0011;
+    /// Nobody got to that packet.
+    pub const NOT_ACCESSED: u32 = 0xC000_000F;
     pub const ENDPOINT_HALTED: u32 = 0xC000_0030;
     pub const INVALID_URB_FUNCTION: u32 = 0x8000_0200;
     pub const INVALID_PARAMETER: u32 = 0x8000_0300;
     pub const ERROR_BUSY: u32 = 0x8000_0400;
     pub const INVALID_PIPE_HANDLE: u32 = 0x8000_0600;
+    pub const NO_BANDWIDTH: u32 = 0x8000_0700;
     pub const INTERNAL_HC_ERROR: u32 = 0x8000_0800;
     pub const ERROR_SHORT_TRANSFER: u32 = 0x8000_0900;
+    pub const ALL_PACKETS_FAILED: u32 = 0xC000_0B00;
     pub const NOT_SUPPORTED: u32 = 0xC000_0E00;
     pub const INSUFFICIENT_RESOURCES: u32 = 0xC000_1000;
     pub const SET_CONFIG_FAILED: u32 = 0xC000_2000;
@@ -42,7 +46,7 @@ fn status_of(status: u32) -> Status {
         status::CANCELED => Status::CANCELLED,
         status::DEVICE_GONE => Status::NO_SUCH_DEVICE,
         status::NOT_SUPPORTED => Status::NOT_SUPPORTED,
-        status::INSUFFICIENT_RESOURCES => Status::INSUFFICIENT_RESOURCES,
+        status::INSUFFICIENT_RESOURCES | status::NO_BANDWIDTH => Status::INSUFFICIENT_RESOURCES,
         status::TIMEOUT => Status::IO_TIMEOUT,
         status::ERROR_BUSY => Status::DEVICE_BUSY,
         status::INVALID_URB_FUNCTION
@@ -63,6 +67,8 @@ pub enum What {
     Control([u8; 8]),
     /// Through the endpoint of that address.
     Transfer(u8),
+    /// The same, a packet at each moment.
+    Stream(u8),
     /// Each interface with the way in which it has to work.
     Configure(Vec<(u8, u8)>),
     Unconfigure,
@@ -114,6 +120,12 @@ const CONFIGURATION_HANDLE: usize = 32;
 const FIRST_INTERFACE: usize = 40;
 const ONLY_INTERFACE: usize = 32;
 const FRAME: usize = 24;
+// Of those of fixed moments. Of each packet: where it is, how much there is and how it has ended.
+const START_FRAME: usize = 128;
+const PACKET_COUNT: usize = 132;
+const ERROR_COUNT: usize = 136;
+const PACKETS: usize = 140;
+const EACH_PACKET: usize = 12;
 
 // The handles say what they are of.
 const OF_PIPE: u64 = 1 << 24;
@@ -208,6 +220,49 @@ impl Request {
         unsafe { get::<u32>(self.urb, FLAGS) & SHORT_TRANSFER_OK != 0 }
     }
 
+    // Of those of fixed moments.
+
+    pub fn packet_count(&self) -> usize {
+        // SAFETY: they have it, and it has been looked at that they fit (`packets_fit`).
+        unsafe { get::<u32>(self.urb, PACKET_COUNT) as usize }
+    }
+
+    /// Where a packet is in the data, and how much fits.
+    pub fn packet(&self, number: usize) -> (usize, usize) {
+        // SAFETY: as above.
+        let start = |one: usize| match one < self.packet_count() {
+            true => unsafe { get::<u32>(self.urb, PACKETS + one * EACH_PACKET) as usize },
+            false => self.size,
+        };
+        let at = start(number).min(self.size);
+        (at, start(number + 1).min(self.size).saturating_sub(at))
+    }
+
+    pub fn end_packet(&mut self, number: usize, status: u32, moved: usize) {
+        let at = PACKETS + number * EACH_PACKET;
+        // SAFETY: as above.
+        unsafe {
+            put(self.urb, at + 4, moved as u32);
+            put(self.urb, at + 8, status);
+        }
+    }
+
+    pub fn note_errors(&mut self, count: usize) {
+        // SAFETY: as above.
+        unsafe { put(self.urb, ERROR_COUNT, count as u32) };
+    }
+
+    /// At which moment of the bus it starts, if it was left to choose.
+    pub fn note_start(&mut self, frame: u32) {
+        const AS_SOON_AS_POSSIBLE: u32 = 4;
+        // SAFETY: as above.
+        unsafe {
+            if get::<u32>(self.urb, FLAGS) & AS_SOON_AS_POSSIBLE != 0 {
+                put(self.urb, START_FRAME, frame);
+            }
+        }
+    }
+
     /// How much there was when it ended while it was being cancelled.
     pub fn note(&mut self, moved: usize) {
         self.noted = moved;
@@ -235,7 +290,10 @@ impl Request {
         unsafe {
             if !self.urb.is_null() {
                 put(self.urb, STATUS, status);
-                let has_data = matches!(self.what, What::Control(_) | What::Transfer(_));
+                let has_data = matches!(
+                    self.what,
+                    What::Control(_) | What::Transfer(_) | What::Stream(_)
+                );
                 if has_data && !is_feature(get(self.urb, FUNCTION)) {
                     put(self.urb, SIZE, moved as u32);
                 }
@@ -357,6 +415,13 @@ unsafe fn setup_of(urb: *const u8, function: u16, is_in: bool) -> Option<[u8; 8]
     }
 }
 
+/// Whether all the packets that it says are in it.
+unsafe fn packets_fit(urb: *const u8) -> bool {
+    const MOST: usize = 1024;
+    let (size, count) = unsafe { (get::<u16>(urb, 0), get::<u32>(urb, PACKET_COUNT) as usize) };
+    (1..=MOST).contains(&count) && PACKETS + count * EACH_PACKET <= usize::from(size)
+}
+
 fn address_of(handle: u64) -> Result<u8, u32> {
     match handle & 0xFF00_0000 {
         OF_PIPE => Ok(handle as u8),
@@ -390,9 +455,6 @@ unsafe fn understand(urb: *mut u8) -> Result<(What, Pieces, usize), u32> {
             function::FRAME_NUMBER => {
                 return Ok((What::Frame, alloc::vec![(urb as u64 + FRAME as u64, 4)], 4));
             }
-            function::ISOCHRONOUS | function::ISOCHRONOUS_WITH_MDLS => {
-                return Err(status::NOT_SUPPORTED);
-            }
             _ => {}
         }
         let size = match is_feature(function) {
@@ -400,8 +462,14 @@ unsafe fn understand(urb: *mut u8) -> Result<(What, Pieces, usize), u32> {
             false => get::<u32>(urb, SIZE) as usize,
         };
         let is_in = get::<u32>(urb, FLAGS) & IN != 0;
-        let is_chained = function == function::WITH_MDLS;
+        let is_chained = [function::WITH_MDLS, function::ISOCHRONOUS_WITH_MDLS].contains(&function);
         let what = match function {
+            function::ISOCHRONOUS | function::ISOCHRONOUS_WITH_MDLS => {
+                if !packets_fit(urb) {
+                    return Err(status::INVALID_PARAMETER);
+                }
+                What::Stream(about()?)
+            }
             function::BULK_OR_INTERRUPT | function::WITH_MDLS => What::Transfer(about()?),
             function::CONTROL | function::CONTROL_EX => {
                 const OF_ALL: u32 = 8;
@@ -482,11 +550,11 @@ unsafe fn describe(port: &Port, one: *mut u8) -> bool {
             };
             if get::<u32>(pipe, 20) & CHANGE_MAX_PACKET == 0 {
                 // With those of each moment, which only the fast ones have.
-                let times = match port.speed {
-                    Speed::High if point.way != Way::Bulk => (point.packet >> 11 & 3) + 1,
-                    _ => 1,
+                let load = match port.speed {
+                    Speed::High | Speed::Super if point.way != Way::Bulk => point.load() as u16,
+                    _ => point.size(),
                 };
-                put(pipe, 0, point.size() * times);
+                put(pipe, 0, load);
             }
             put(pipe, 2, point.address);
             put(pipe, 3, point.interval);

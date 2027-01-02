@@ -116,6 +116,37 @@ impl App {
         }
     }
 
+    /// The drives are no longer the same. If the one that is shown has gone, what is left is shown.
+    fn drives_changed(&self) {
+        type View = unsafe extern "system" fn(u64, *const Id, *mut u64) -> i32;
+        type Plain = unsafe extern "system" fn(u64) -> u32;
+        const VIEW: Id = id(0x000214E3_0000_0000_C000_000000000046);
+        let mut path = [0; 1024];
+        // SAFETY: the available room is stated.
+        let path = unsafe {
+            GetWindowTextW(self.address, path.as_mut_ptr(), path.len() as i32);
+            text(path.as_ptr())
+        };
+        if let [letter, b':', ..] = path.as_bytes()
+            && letter.is_ascii_alphabetic()
+        {
+            let at = letter.to_ascii_uppercase() - b'A';
+            // SAFETY: it only returns a number.
+            if unsafe { GetLogicalDrives() } >> at & 1 == 0 {
+                self.go_to(COMPUTER);
+            }
+            return;
+        }
+        let mut view = 0;
+        // SAFETY: it is the view of the browser, its `Refresh`, and then it is released.
+        unsafe {
+            if method::<View>(self.browser, 17)(self.browser, &VIEW, &mut view) == 0 {
+                method::<Plain>(view, 8)(view);
+                method::<Plain>(view, 2)(view);
+            }
+        }
+    }
+
     fn place(&self) {
         type Place = unsafe extern "system" fn(u64, u64, *const Rect) -> i32;
         let mut area = Rect::default();
@@ -247,6 +278,7 @@ unsafe extern "system" fn procedure(window: u64, message: u32, wide: u64, long: 
     const SIZE: u32 = 5;
     const FOCUS: u32 = 7;
     const COMMAND: u32 = 0x111;
+    const DEVICE_CHANGE: u32 = 0x219;
     if let Some(app) = app() {
         match message {
             SIZE => {
@@ -256,6 +288,10 @@ unsafe extern "system" fn procedure(window: u64, message: u32, wide: u64, long: 
             COMMAND if (BACK..=UP).contains(&(wide & 0xFFFF)) => {
                 app.command(wide & 0xFFFF);
                 return 0;
+            }
+            DEVICE_CHANGE => {
+                app.drives_changed();
+                return 1;
             }
             FOCUS => {
                 give_focus(app);

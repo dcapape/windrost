@@ -1,0 +1,62 @@
+; The readers of SD cards that are as the SD Association says.
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = SDHost
+ClassGuid   = {A0A588A4-C46F-4B37-B7EA-C82FE89870C6}
+Provider    = %Maker%
+DriverVer   = 01/02/2027,1.0.0.0
+CatalogFile = sd_host.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[SourceDisksNames]
+1 = %Disk%
+
+[SourceDisksFiles]
+sd_host.sys = 1
+
+[ClassInstall32]
+AddReg = Class.Keys
+
+[Class.Keys]
+HKR,,, 0, %ClassName%
+HKR,, IconPath, 0x10000, "%%SystemRoot%%\System32\setupapi.dll,-9"
+
+[Manufacturer]
+%Maker% = Models, NTamd64
+
+[Models.NTamd64]
+%Device% = Host, PCI\CC_080501, PCI\CC_0805
+
+[Host.NTamd64]
+CopyFiles = Host.Files
+
+[Host.Files]
+sd_host.sys
+
+[Host.NTamd64.Services]
+AddService = windrost_sd_host, 0x00000002, Host.Service
+
+[Host.Service]
+DisplayName   = %Service%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %12%\sd_host.sys
+
+[Strings]
+Maker     = "windrost"
+Disk      = "Drivers of windrost"
+ClassName = "SD host adapters"
+Device    = "SD Host Controller"
+Service   = "SD card reader"
+
+[Strings.0C0A]
+Maker     = "windrost"
+Disk      = "Controladores de windrost"
+ClassName = "Adaptadores de host SD"
+Device    = "Controladora de host SD"
+Service   = "Lector de tarjetas SD"

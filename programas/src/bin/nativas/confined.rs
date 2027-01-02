@@ -61,6 +61,9 @@ unsafe extern "system" {
     ) -> i32;
     fn GetTempPathW(size: u32, to: *mut u16) -> u32;
     fn DeleteFileW(name: *const u16) -> i32;
+    fn CreatePipe(read: *mut u64, write: *mut u64, security: *const [u64; 3], size: u32) -> i32;
+    fn ReadFile(file: u64, to: *mut u32, size: u32, read: *mut u32, overlapped: u64) -> i32;
+    fn WriteFile(file: u64, data: *const u32, size: u32, done: *mut u32, overlapped: u64) -> i32;
 }
 
 #[link(name = "advapi32")]
@@ -106,6 +109,16 @@ unsafe extern "system" {
     fn recv(s: u64, data: *mut u8, size: i32, flags: i32) -> i32;
     fn ioctlsocket(s: u64, what: i32, value: *mut u32) -> i32;
     fn closesocket(s: u64) -> i32;
+    fn send(s: u64, data: *const u8, size: i32, flags: i32) -> i32;
+    fn WSADuplicateSocketW(s: u64, process: u32, information: *mut [u32; 157]) -> i32;
+    fn WSASocketW(
+        family: i32,
+        kind: i32,
+        protocol: i32,
+        information: *const [u32; 157],
+        group: u32,
+        flags: u32,
+    ) -> u64;
 }
 
 const NONE: u64 = u64::MAX;
@@ -301,6 +314,113 @@ pub fn child() -> u32 {
     WRONG.load(Relaxed)
 }
 
+const GIVEN: u16 = 47004;
+/// What `WSAPROTOCOL_INFOW` takes up.
+const INFORMATION: u32 = 628;
+
+/// What the program that `give` opens does: it uses a connection that it could not have opened.
+pub fn given() -> u32 {
+    // SAFETY: the command line ends in a null.
+    let line = unsafe {
+        let line = GetCommandLineW();
+        let length = (0..).find(|&at| *line.add(at) == 0).unwrap_or(0);
+        String::from_utf16_lossy(core::slice::from_raw_parts(line, length))
+    };
+    let pipe = line.split(' ').nth(1).and_then(|pipe| pipe.parse().ok());
+    let (mut information, mut read, mut data) = ([0; 157], 0, [0; 64]);
+    // SAFETY: there is room for everything.
+    unsafe {
+        let to = information.as_mut_ptr();
+        check!(
+            ReadFile(pipe.unwrap_or(0), to, INFORMATION, &mut read, 0),
+            1
+        );
+        check!(read, INFORMATION);
+        check!(WSAStartup(0x202, &mut data), 0);
+        let take = || WSASocketW(-1, -1, -1, &information, 0, 0x81);
+        let one = take();
+        check!(one != NONE, true);
+        if traces::kernel::is_windrost() {
+            check!(take(), NONE);
+        }
+        check!(send(one, b"dado".as_ptr(), 4, 0), 4);
+        let mut answer = [0_u8; 4];
+        check!(recv(one, answer.as_mut_ptr(), 4, 0), 4);
+        check!(&answer, b"bien");
+        closesocket(one);
+    }
+    WRONG.load(Relaxed)
+}
+
+/// Gives a connection to a confined program that may not use the network, as browsers do.
+fn give(package: *const u8) {
+    const EXTENDED: u32 = 0x8_0000;
+    let capabilities = [package as u64, 0, 0];
+    let mut list = [0_u64; 16];
+    let mut size = size_of_val(&list);
+    let mut path = [0_u16; 260];
+    let mut startup = [0_u64; 14];
+    startup[0] = 112;
+    let mut started = debugger::Started::default();
+    // SAFETY: the pointers are valid during the calls.
+    unsafe {
+        let mut data = [0; 64];
+        check!(WSAStartup(0x202, &mut data), 0);
+        let (waiting, one) = (socket(2, 1, 6), socket(2, 1, 6));
+        check!(bind(waiting, here(GIVEN).as_ptr(), 16), 0);
+        check!(listen(waiting, 5), 0);
+        check!(connect(one, here(GIVEN).as_ptr(), 16), 0);
+        let other = accept(waiting, 0, 0);
+
+        // The program inherits the end that reads.
+        let (mut read, mut write) = (0, 0);
+        check!(CreatePipe(&mut read, &mut write, &[24, 0, 1], 0), 1);
+        let line = format!("nativas.exe {read} recibe\0");
+        let mut line: Vec<u16> = line.encode_utf16().collect();
+        let list = list.as_mut_ptr();
+        check!(InitializeProcThreadAttributeList(list, 1, 0, &mut size), 1);
+        let to = capabilities.as_ptr();
+        check!(
+            UpdateProcThreadAttribute(list, 0, 0x2_0009, to, 24, 0, 0),
+            1
+        );
+        startup[13] = list as u64;
+        GetModuleFileNameW(0, path.as_mut_ptr(), 260);
+        let is_started = CreateProcessW(
+            path.as_ptr(),
+            line.as_mut_ptr(),
+            0,
+            0,
+            1,
+            EXTENDED,
+            0,
+            w(r"C:\Windows\System32").ptr(),
+            startup.as_ptr(),
+            &mut started,
+        );
+        check!(is_started, 1);
+        CloseHandle(read);
+        if is_started != 0 {
+            let mut information = [0; 157];
+            check!(
+                WSADuplicateSocketW(one, started.process_id, &mut information),
+                0
+            );
+            closesocket(one);
+            let (data, mut done) = (information.as_ptr(), 0);
+            check!(WriteFile(write, data, INFORMATION, &mut done, 0), 1);
+            let mut said = [0_u8; 4];
+            check!(recv(other, said.as_mut_ptr(), 4, 0), 4);
+            check!(&said, b"dado");
+            check!(send(other, b"bien".as_ptr(), 4, 0), 4);
+            check!(debugger::end_of(&started), 0);
+        }
+        CloseHandle(write);
+        closesocket(other);
+        closesocket(waiting);
+    }
+}
+
 /// Opens this program confined, and waits for what it says.
 fn inside(package: *const u8, argument: &str) {
     const EXTENDED: u32 = 0x8_0000;
@@ -448,6 +568,7 @@ pub fn tokens() {
         CloseHandle(own);
     }
     inside(package, "confinado");
+    give(package);
 }
 
 /// It is written down in the registry.

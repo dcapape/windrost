@@ -10,14 +10,21 @@ use ordenes::line::function;
 use ordenes::registry::{DWORD, MULTI_SZ, Path as Key, READ, SZ, WRITE, multi_data, text_data};
 use std::collections::HashMap;
 use std::ffi::c_void;
+use std::process::Command;
 use std::thread;
 use std::time::Duration;
 
 const KNOWN: &str = r"HKLM\SYSTEM\CurrentControlSet\Enum";
 
+/// The problem of one that its driver has not started, or not yet.
+const CANNOT_START: u32 = 10;
+
 const CONFIGURED: u16 = 400;
 const STARTED: u16 = 410;
 const NOT_STARTED: u16 = 411;
+
+/// What is wrong with a device that has no driver.
+const NO_DRIVER: u32 = 28;
 
 /// There is nobody to wait for: the kernel does not say when something is plugged in.
 pub fn watch() {
@@ -28,16 +35,30 @@ pub fn watch() {
     let mut present: HashMap<String, u32> = HashMap::new();
     loop {
         let now = outline(false);
-        if now != before {
+        // One without its driver may be as the last time and have been plugged in again meanwhile: whoever
+        // starts them tells it from one whose driver has failed, which is left alone.
+        let is_stopped = |one: &(u32, Option<(u32, u32)>)| {
+            one.1.is_some_and(|(_, problem)| problem == CANNOT_START)
+        };
+        if now != before || now.iter().any(is_stopped) {
             // What has been plugged in may have a driver. What changes meanwhile, or because of this, is
             // looked at the next time.
             start(false);
+        }
+        if now != before {
             before = now;
             let all = list(false);
             for device in &all {
                 if present.get(&device.id) != Some(&device.problem) {
                     note(device);
                 }
+            }
+            let is_new = |one: &Device| !present.contains_key(&one.id);
+            if all
+                .iter()
+                .any(|one| one.problem == NO_DRIVER && is_new(one))
+            {
+                find_drivers();
             }
             present = all.into_iter().map(|one| (one.id, one.problem)).collect();
         }
@@ -53,6 +74,13 @@ fn start(is_boot: bool) {
             std::mem::transmute::<*const c_void, extern "system" fn(i32)>(start)(is_boot.into());
         }
     }
+}
+
+/// Looks on the Internet for those that have none. It is another program, which waits for the network.
+fn find_drivers() {
+    let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    // If it cannot be opened, they go on without one.
+    _ = Command::new(format!(r"{system}\System32\drvinst.exe")).spawn();
 }
 
 fn number(value: u32) -> String {

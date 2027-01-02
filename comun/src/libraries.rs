@@ -2,7 +2,7 @@
 //! and by `gestor`, the package manager, which has to know what an app is missing.
 
 /// Only valid for programs that state in their file which functions they are going to use.
-pub const STAND_INS: [(&str, &str); 33] = [
+pub const STAND_INS: [(&str, &str); 35] = [
     ("avicap32.dll", "winmm.dll"),
     ("avifil32.dll", "winmm.dll"),
     ("cldapi.dll", "kernel32.dll"),
@@ -29,11 +29,21 @@ pub const STAND_INS: [(&str, &str); 33] = [
     ("sas.dll", "kernel32.dll"),
     ("sensapi.dll", "iphlpapi.dll"),
     ("tbs.dll", "kernel32.dll"),
+    ("traffic.dll", "iphlpapi.dll"),
     ("uiautomationcore.dll", "user32.dll"),
     ("urlmon.dll", "shell32.dll"),
     ("winbio.dll", "kernel32.dll"),
+    ("windowscodecs.dll", "oleaut32.dll"),
     ("wininet.dll", "shell32.dll"),
     ("winspool.drv", "gdi32.dll"),
     ("wintrust.dll", "crypt32.dll"),
     ("wtsapi32.dll", "kernel32.dll"),
+];
+
+/// The DLLs that are there but lack some function, and which one has it. It is valid for everyone.
+pub const ELSEWHERE: [(&str, &str); 2] = [
+    // The one of DXVK does not have those of the apps of the store.
+    ("d3d11.dll", "dwmapi.dll"),
+    // It only has those that `kernel32.dll` must not have.
+    ("kernelbase.dll", "kernel32.dll"),
 ];

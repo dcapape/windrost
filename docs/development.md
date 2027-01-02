@@ -13,7 +13,7 @@ your computer, see [Getting started](../README.md#getting-started).
 
 - **Public documentation only.** No leaked or decompiled Windows code.
 - **The registry is only tested inside windrost.** Never create, change or delete registry keys on the
-  host Windows, not even temporary ones. [CLAUDE.md](../CLAUDE.md) has the full rule.
+  host Windows, not even temporary ones.
 - **Do not pretend.** When something is not supported, a function returns an appropriate error instead
   of claiming success.
 - Identifiers are in English. Comments, messages and commits are in Spanish, except the comments of
@@ -48,6 +48,7 @@ your computer, see [Getting started](../README.md#getting-started).
 | `device.rs`, `virtio.rs` | What the drivers of the devices have in common |
 | `gpu.rs` | The graphics card of virtual machines, for Vulkan (virtio-gpu) |
 | `fs/` | IDE, SATA, NVMe and VirtIO disks, NTFS (`ntfs/`) and FAT32, journal, open files, change notifications, USB sticks and shared folders as drives |
+| `installer.rs` | The installer, as it is seen. What it does is in `fs/installation.rs`: nothing can be written on a disk without the `Confirmation` that it gives for that one. `fs/partitions.rs` reads the GPT tables and says what there is in a disk |
 | `net/` | The cards with a cable of Intel and Realtek, which are in `ethernet/`, AMD PCnet and VirtIO, IPv4, IPv6, UDP, TCP, DHCP, the firewall and `\Device\Afd` |
 | `wifi/`, `second.rs` | The wifi card and what goes through it, and the second serial port, where the tests put made-up adapters. The passwords are not here, but in the service |
 | `power.rs` | Shutdown and restart, through ACPI, after asking the programs; the power button |
@@ -76,7 +77,8 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | `regedit/` | Registry editor |
 | `permissions/` | `permissions.exe`, the dialog that changes the permissions of one or several files. The page "Seguridad" of the properties, in `shell32/src/security_page.rs`, only shows them and opens it, as an administrator if needed. The dialog is that of `regedit/`, in `rules.rs` |
 | `firewall/` | Rules of the firewall, that of windrost (`mios.rs`) or that of Windows (`windows.rs`). It shares `native.rs` and `form.rs` with `regedit/` |
-| `mmc/` | `mmc.exe`, the windows that `services.msc`, `taskschd.msc`, `eventvwr.msc` and `devmgmt.msc` open. `eventvwr.exe` is a copy of it. It shares files with `regedit/` and `firewall/`. The Device Manager is in `src/devices/`, and only uses functions that Windows also has. `online.rs` looks for drivers on the Internet, in an index that `inf/src/catalogue.rs` reads and `cargo xtask drivers` makes |
+| `drivers/` | The drivers of windrost that are not in the kernel. They are not in the image: they are published in [windrost-drivers](https://github.com/dcapape/windrost-drivers), and `drvinst.exe` downloads them when there is a device for them. `sd_host/` is the one of the SD card readers, and `ejemplos/src/bin/sd_card.rs` tests it with that of QEMU (`boot.py --card`). They offer their disks to the kernel with `WindrostAttachDisk` (`kernel/src/driver/disks.rs`). `usb_camera/` is the one of the USB cameras, which `usuario/mfplat/src/camera.rs` gives to programs; `ejemplos/src/bin/camera_test/` tests it with one that is only in `.github/usb_devices.py` (`boot.py --camera`). `amd_microphone/` is the one of the microphones of some laptops with a processor of AMD, which it offers with `WindrostAttachMicrophone` (`kernel/src/driver/microphone.rs`); no virtual machine has its chip, so `ejemplos/microphone_driver` has a made-up one, and `ejemplos/src/bin/microphone_test.rs` records with it (`boot.py --sound`) |
+| `mmc/` | `mmc.exe`, the windows that `services.msc`, `taskschd.msc`, `eventvwr.msc` and `devmgmt.msc` open. `eventvwr.exe` is a copy of it. It shares files with `regedit/` and `firewall/`. The Device Manager is in `src/devices/`, and only uses functions that Windows also has. `online.rs` looks for drivers on the Internet, in an index that `inf/src/catalogue.rs` reads and `cargo xtask drivers` makes. `drvinst.rs` is `drvinst.exe`, which installs on its own those that windrost signs: `cargo xtask drivers` signs them if it is given the key in `DRIVERS_KEY`, and `cargo xtask drivers-key` makes that key (`xtask/src/signing.rs`). What windrost trusts is in `usuario/crypt32/raices/drivers.pem` |
 | `services/` | `services.exe`, the service manager, the task scheduler and the event log. It also locks the session (`session.rs`) and has the drivers loaded (`drivers.rs`). What the programs ask it is in `usuario/kernel32/src/services.rs`, and what is said between them, in `comun/src/service.rs` |
 | `aclui/` | The page with the permissions of what each program keeps, with the dialogs of `regedit/` |
 | `taskschd/`, `mstask/` | The objects with which programs make tasks, those of now and those of before Windows Vista |
@@ -87,6 +89,7 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | `fontview/` | Font viewer. It draws the samples itself, from the outlines of each file (`font.rs`), and shares `native.rs` with `regedit/` and `folder.rs`, which knows what there is in `C:\Windows\Fonts`, with `gdi32/`, `dwrite/` and `gdiplus/` |
 | `explorer/` | File window |
 | `player/` | Plays `.wav` files |
+| `camera/` | Shows what a camera sees, and takes photos |
 | `msiexec/` | `.msi` installer |
 | `wlansvc/` | The wifi service: profiles, passwords and keys. The kernel opens it when there is a wifi card |
 | `shutdown/`, `tzutil/`, `scp/` | Shutdown, time zone and file copying over SSH |
@@ -108,10 +111,11 @@ Other folders:
 | `ndis/` | NDIS, installed as `System32\drivers\ndis.sys`: what the drivers of network cards find in Windows. It is another driver, like `kmdf/`, with which it shares what the kernel offers (`kmdf/src/nt.rs`). Besides that, it uses four functions of the kernel that Windows does not have (`kernel/src/driver/network.rs`): with them it gives a card to the network, and takes it away. `layout.rs` has the structures, from the documentation of Microsoft; `driver.rs`, what a driver registers, and Plug and Play; `adapter.rs`, each card and its frames; and `buffers.rs`, what carries them. `ejemplos/ndis_driver` tests it, with the RTL8139 card of QEMU: `windrost-test-ndis.iso`, which is opened with `boot.py --miniport` |
 | `usbd/` | `System32\drivers\usbd.sys`, with the few functions that it has in Windows: reading the descriptors of a USB device and preparing requests. The requests of KMDF are in `kmdf/src/usb.rs`. `ejemplos/usb_driver`, which is made with WDM, and `ejemplos/usb_framework_driver`, with KMDF, test all of it with devices made up by `.github/usb_devices.py`: `windrost-test-usb.iso`, which is opened with `boot.py --usb` |
 | `wifi/` | The wifi protocols, like `bluetooth/`: frames, networks and coming into one. The passwords and the keys of WPA2 and WPA3 are apart, in `wifi/keys`, because they need libraries, and the kernel has none. `cargo test -p wifi -p wifi-keys` tests them with the examples of the standard and a made-up access point. The drivers of the real cards are libraries too, and do not know how they are plugged in: `wifi/mediatek` is that of the MT7902, MT7920, MT7921, MT7922, MT7925, MT7927 and MT7928, by USB and by PCI Express, with what is only of the last one in `wifi/mediatek/src/newer`; `wifi/mediatek-old`, that of the MT7612; `wifi/mediatek-7601`, that of the MT7601; `wifi/qualcomm`, that of the Qualcomm Atheros QCA6174, QCA9377 and QCA988X; `wifi/qualcomm-ax`, that of the QCA6390, WCN6855 and WCN7850; `wifi/intel`, that of the cards from the 7260 to the BE201, with those from before the AX200 in `wifi/intel/src/old`; `wifi/realtek`, that of the Realtek ones with 802.11n and 802.11ac, by USB and by PCI Express; `wifi/realtek-ax`, that of its wifi 6 and 7 ones; `wifi/atheros`, that of the AR5416 and AR9xxx; `wifi/ralink`, that of the RT2800, RT61, RT73, RT2500 and RT2400; `wifi/broadcom`, that of those of Broadcom that come into the networks by themselves; `wifi/marvell`, that of those of Marvell, which is our own code, written from a description of the chips and not from the driver of Linux, because its license does not allow it; and `wifi/card`, what they have in common. `cargo test -p wifi-card -p wifi-mediatek -p wifi-mediatek-old -p wifi-mediatek-7601 -p wifi-intel -p wifi-realtek -p wifi-realtek-ax -p wifi-qualcomm -p wifi-qualcomm-ax -p wifi-atheros -p wifi-ralink -p wifi-broadcom -p wifi-marvell` tests them with made-up chips and, if `WIFI_FIRMWARE` says in which folder they are, also with the real files. The kernel reaches those that go by USB in `kernel/src/usb/wireless.rs` and those inside the computer in `kernel/src/wifi/slot.rs` |
+| `gpt/` | The GPT partition tables: reading both copies, writing them and choosing where a partition fits. It reaches the disk through the trait `Blocks`, and knows nothing about the kernel. `cargo test -p gpt` tests it with damaged tables, on Windows and on Linux |
 | `i2c/` | What laptops have connected through I2C, the touchpad and the amplifiers of some loudspeakers: how they are found in the ACPI tables, their controller, how each one is used, and what the fingers mean. The kernel uses it, and so do its tests, with a made-up laptop: `cargo test -p i2c` |
 | `usb/` | Where each USB device is plugged in, and how the hubs are used, without any controller. The kernel uses it, and so do its tests, with made-up hubs: `cargo test -p usb`. VirtualBox has no hubs, so what the controller is told is tested on GitHub, with those of QEMU (`.github/boot.py --hubs`). It also reads what the reports of a HID device have inside, and the descriptors that ask for WinUSB: `.github/boot.py --devices` plugs in some of them, made up by `.github/usb_devices.py` |
 | `programas/`, `ejemplos/` | Test programs. Those in `ejemplos/` are linked like any Rust program. `ejemplos/videos/` has the clips of `video.exe`, made with FFmpeg |
-| `cortes/` | Simulates power cuts on a disk in memory, using the kernel's file system code. With `--save FILE` it leaves an NTFS image for another system to check, and with `--read FILE [NEW]` it reads one, and changes it into `NEW` |
+| `cortes/` | Simulates power cuts on a disk in memory, also on one with a GPT table, using the kernel's file system code. With `--plugged` it only does the volumes without a journal, which are those of USB sticks. With `--save-sticks FOLDER` it leaves one in each format, which `.github/volumes.py` checks with `fsck` in Linux. With `--save FILE` it leaves an NTFS image for another system to check, and with `--read FILE [NEW]` it reads one, and changes it into `NEW` |
 | `recursos/fondos/` | The pictures for the desktop, which are our own, and `generar.py`, which draws them |
 | `terceros/` | Our changes to `brush`, which is `bash`, and to Grit, which is `git`, with the versions that they are for. `cargo xtask components prepare` downloads their code, applies them and builds it: see its [README](../terceros/README.md) |
 | `xtask/` | Generates the ISO, controls VirtualBox, runs the tests and manages components |
@@ -144,7 +148,7 @@ minute. `--final` uses the optimised one of the ISO, which is worth running befo
 names it is always the optimised one.
 
 UEFI machines use a single processor and BIOS ones up to four, so that both cases are always tested.
-UEFI ones also have twice the memory, because the firmware keeps a part and the whole image has to fit.
+UEFI ones also have half as much memory again, because the firmware keeps a part and the whole image has to fit.
 
 | Scenario | What it tests |
 |---|---|
@@ -179,6 +183,8 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `event-schemas` | What the events of the traces have inside, with `tdh` |
 | `session` | Locking and unlocking the session, and who is told |
 | `permissions`, `permissions-restart` | The permissions of the files, with `icacls`, `takeown` and `advapi32` |
+| `file-moving` | What permissions something has after moving it, with `MoveFile`, `move` and Explorer, against what Windows 11 answered |
+| `file-deletion` | Who can delete, move, rename and overwrite a file, by its own permissions and those of its folder. What is expected is what Windows 11 answered to the same program |
 | `file-permissions-window` | The pages "Seguridad" and "Acceso efectivo" of the properties of a file, those of several at once, and the dialog that changes them |
 | `object-permissions`, `key-permissions-window` | Those of the registry keys and of the tasks, and the window of `regedit` |
 | `network-folders` | Shared folders: the computer uses its own |
@@ -206,6 +212,8 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `touchpad` | A made-up touchpad moves the pointer, scrolls with two fingers and presses the right button with two in front of a program. The virtual machines do not have any |
 | `usb-kernel`, `usb-input` | The USB controller, with a disc drive, a keyboard and a mouse of VirtualBox |
 | `usb-stick` | Two USB sticks made by the test, one of them plugged in and out while it is used, and what is in it afterwards, read from Windows |
+| `usb-eject` | Ejecting a stick in each of the ways that programs have, with something open in it and without |
+| `usb-format` | Formatting a stick in each format, with `format` and with the window, writing on it, ejecting it and unplugging it in the middle of writing. In the CI, in QEMU, `.github/boot.py --stick` also looks at it with `fsck` |
 | `settings-mouse` | The speed of the mouse, its buttons, its wheel and the double click, from programs and from the settings window, also after a restart |
 | `two-sound-cards` | The same as `game-sound`, and recording, but the first card is discarded, as when it is that of the screen. VirtualBox only has one: it is started twice |
 | `paging` | More memory than the machine has, from one program and from two at once: it goes to the page file and comes back without changes |
@@ -233,6 +241,11 @@ builds the ISOs, which can be downloaded for 14 days from the page of that run. 
 Linux machines start them in QEMU, with `.github/boot.py`: the desktop, with BIOS and UEFI and with and
 without a disk, and the tests that the kernel runs by itself, which `cargo xtask build --tests` puts in ISOs
 of their own. The rest of the scenarios only run with `cargo xtask test`.
+
+`.github/install.py` installs windrost there with the keyboard, on SATA, NVMe and VirtIO, with UEFI and two
+disks. It sees that on a real computer it refuses, cuts the power halfway through and installs it again, checks the disk with `sgdisk`, `fsck.vfat` and
+`ntfsfix`, starts it without the ISO, sees that a file is still there after a restart, and that the other disk is
+identical. To run it on Windows, tell it where QEMU and its firmware are with `--qemu` and `--firmware`.
 
 A tag that starts with `v` also publishes both ISOs as a release, if everything else has passed. The lists
 that come from the Windows that builds are different there: the names of countries, languages and time

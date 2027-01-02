@@ -28,6 +28,7 @@ mod shared;
 #[path = "../../usuario/gestor/src/shortcut.rs"]
 #[allow(dead_code)]
 mod shortcut;
+mod signing;
 mod sound;
 mod stick;
 mod vbox;
@@ -56,8 +57,12 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// The DLLs and the programs that only use them.
-const PACKAGES: [&str; 54] = [
+const PACKAGES: [&str; 60] = [
     "edu_driver",
+    "amd_microphone",
+    "microphone_driver",
+    "sd_host",
+    "usb_camera",
     "message_driver",
     "kmdf",
     "kmdf_driver",
@@ -69,9 +74,11 @@ const PACKAGES: [&str; 54] = [
     "test_driver",
     "ntdll",
     "kernel32",
+    "kernelbase",
     "msvcrt",
     "msvcp140",
     "gdi32",
+    "msi",
     "msimg32",
     "user32",
     "codepages",
@@ -151,6 +158,8 @@ const UPDATE: &str = "windrost-update";
 const EXPLORER: &str = "explorer";
 /// What `.wav` files are opened with.
 const PLAYER: &str = "player";
+/// What the cameras see.
+const CAMERA: &str = "camera";
 /// One to find out whether the sound is heard.
 const SAMPLE: &str = r"C:\Users\usuario\Music\Prueba de sonido.wav";
 /// And the one that installs the `.msi` packages, which also needs `dlltool`.
@@ -188,10 +197,11 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 209] = [
+const PROGRAMS: [(&str, &str); 224] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
+    ("kernelbase.dll", SYSTEM),
     ("msvcrt.dll", SYSTEM),
     ("msvcp140.dll", SYSTEM),
     ("ws2_32.dll", SYSTEM),
@@ -266,9 +276,12 @@ const PROGRAMS: [(&str, &str); 209] = [
     ("permissions.exe", SYSTEM),
     ("fontview.exe", SYSTEM),
     ("mmc.exe", SYSTEM),
+    ("drvinst.exe", SYSTEM),
     ("windrost-update.exe", SYSTEM),
     ("explorer.exe", WINDOWS_FOLDER),
     ("player.exe", SYSTEM),
+    ("camera.exe", SYSTEM),
+    ("msi.dll", SYSTEM),
     ("msiexec.exe", SYSTEM),
     ("procesos.exe", TESTS),
     ("esfuerzo.exe", TESTS),
@@ -308,6 +321,8 @@ const PROGRAMS: [(&str, &str); 209] = [
     ("clock_after_pause.exe", TESTS),
     ("virtualbox.exe", TESTS),
     ("shared_folders.exe", TESTS),
+    ("usb_eject.exe", TESTS),
+    ("usb_format.exe", TESTS),
     ("settings_sound.exe", TESTS),
     ("settings_tree.exe", TESTS),
     ("direct3d.exe", TESTS),
@@ -353,6 +368,8 @@ const PROGRAMS: [(&str, &str); 209] = [
     ("saved_keys.exe", TESTS),
     ("account_control.exe", TESTS),
     ("file_permissions.exe", TESTS),
+    ("file_deletion.exe", TESTS),
+    ("file_moving.exe", TESTS),
     ("audit.exe", TESTS),
     ("object_permissions.exe", TESTS),
     ("tab_key.exe", TESTS),
@@ -361,6 +378,13 @@ const PROGRAMS: [(&str, &str); 209] = [
     ("property_pages.exe", TESTS),
     ("test_driver.dll", TESTS),
     ("edu_driver.dll", TESTS),
+    ("amd_microphone.dll", TESTS),
+    ("microphone_driver.dll", TESTS),
+    ("microphone_test.exe", TESTS),
+    ("sd_host.dll", TESTS),
+    ("usb_camera.dll", TESTS),
+    ("camera_test.exe", TESTS),
+    ("sd_card.exe", TESTS),
     ("edu.exe", TESTS),
     ("message_driver.dll", TESTS),
     ("kmdf_driver.dll", TESTS),
@@ -415,7 +439,7 @@ const ORDER_NAMES: [&str; 23] = [
 ];
 
 /// The commands of `utiles.exe` and those of `redes.exe`.
-const TOOL_NAMES: [&str; 25] = [
+const TOOL_NAMES: [&str; 26] = [
     "attrib",
     "auditpol",
     "certutil",
@@ -426,6 +450,7 @@ const TOOL_NAMES: [&str; 25] = [
     "fc",
     "findstr",
     "forfiles",
+    "format",
     "help",
     "icacls",
     "net",
@@ -661,6 +686,8 @@ const WIFI: &str = "wifi";
 const USB_INPUT: &str = "usb-input";
 const USB_KERNEL: &str = "usb-kernel";
 const USB_STICK: &str = "usb-stick";
+const USB_EJECT: &str = "usb-eject";
+const USB_FORMAT: &str = "usb-format";
 const SIGN_IN_TEST: &str = "sign-in";
 const SIGN_IN_OUTPUT: &str = include_str!("sign-in.txt");
 /// What the machine's sound card plays is saved, and `sound` looks at it.
@@ -709,6 +736,8 @@ const HEARD: [(&str, &[sound::Tone], sound::Limits); 8] = [
 
 /// The option of the kernel that keeps `C:` in memory. It goes before what to run.
 const IN_MEMORY: &str = "memory";
+/// And only to put windrost on a disk.
+const INSTALL: &str = "install";
 /// The one that shows what it finds in the computer, and keeps it in the image itself.
 const SHOW_REPORT: &str = "report";
 /// Starts from a stick with the image for real computers.
@@ -935,6 +964,8 @@ Usage: cargo xtask <command>
                 tries a real USB adapter of this computer, such as 0489:e0d8, in a
                 temporary machine. Meanwhile, Windows does not have it
   test [name]   runs the tests in temporary virtual machines
+  drivers-key   makes the key that signs the drivers of windrost, and keeps it in the secrets of
+                their repository. It is only done once. With a folder, it makes one for tests, there
   drivers <folder> <https://address>
                 prepares in target/drivers a catalogue of drivers, to publish it at that
                 address: each one in a folder, with its license
@@ -992,6 +1023,8 @@ fn main() -> ExitCode {
         ["try", folder, command, ref steps @ ..] => folder::run(folder, command, steps),
         ["adapter", device] => adapter::run(device),
         ["apps", ref names @ ..] => apps::run(names),
+        ["drivers-key"] => signing::new_key(),
+        ["drivers-key", folder] => signing::new_test_key(Path::new(folder)),
         ["drivers", folder, address] => drivers::run(Path::new(folder), address),
         ["disk", path] => new_disk(Path::new(path)),
         ["measure", ref arguments @ ..] => benchmark::run(arguments),
@@ -1202,6 +1235,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         SCP,
         EXPLORER,
         PLAYER,
+        CAMERA,
         INSTALLER,
         SIGN_IN,
         TASK_OBJECTS,
@@ -1795,10 +1829,11 @@ fn as_gestor(id: &str, title: &str, record: String) -> Result<[Installed; 3]> {
 
 /// What the Start menu shows of the programs that come with windrost, besides the media player and the
 /// web browser. The names are those that the desktop gives them, so that they do not appear twice.
-const START_PROGRAMS: [(&str, &str); 14] = [
+const START_PROGRAMS: [(&str, &str); 15] = [
     ("Archivos", r"C:\Windows\explorer.exe"),
     ("Terminal", r"C:\Windows\System32\consola.exe"),
     ("Bloc de notas", r"C:\Windows\System32\notepad.exe"),
+    ("Cámara", r"C:\Windows\System32\camera.exe"),
     ("Configuración", r"C:\Windows\configuracion.exe"),
     (
         "Administrador de tareas",
@@ -2037,7 +2072,7 @@ fn commit() -> Result<String> {
 }
 
 /// Generates the ISO that does not touch any disk. The one that starts `amdgpu` is another, with the
-/// test programs to draw with it.
+/// test programs to draw with it. In its menu there is another entry, to install windrost on a disk.
 fn build_in_memory(with_radeon: bool) -> Result<PathBuf> {
     let mut build = build_complete()?;
     let commit = commit()?;
@@ -2079,9 +2114,13 @@ fn build_tests() -> Result {
         ("dispositivos", r"C:\Pruebas\devices.exe"),
         ("acceso", r"C:\Pruebas\direct.exe"),
         ("edu", r"C:\Pruebas\edu.exe"),
+        ("sd", r"C:\Pruebas\sd_card.exe"),
+        ("microphone", r"C:\Pruebas\microphone_test.exe"),
+        ("camera", r"C:\Pruebas\camera_test.exe"),
         ("kmdf", r"C:\Pruebas\framework.exe"),
         ("ndis", r"C:\Pruebas\miniport.exe"),
         ("usb", r"C:\Pruebas\usb_drivers.exe"),
+        ("memorias", r"C:\Pruebas\usb_format.exe"),
     ] {
         let iso = root().join(format!("target/windrost-test-{name}.iso"));
         write_iso(&iso, &build, &execute(program, &[])?)?;
@@ -2245,7 +2284,15 @@ fn write_iso(iso: &Path, build: &Build, command_line: &str) -> Result {
         let with_records = format!("{SHOW_REPORT} records={serial:08x}");
         command_line = command_line.replacen(SHOW_REPORT, &with_records, 1);
     }
-    let mut bytes = image(build, |packs| limine_config(&command_line, packs))?.bytes;
+    let has_installer = command_line.split(' ').any(|option| option == IN_MEMORY);
+    let config = |packs| {
+        let config = limine_config(&command_line, packs)?;
+        match has_installer {
+            true => add_installer(config, &command_line, packs),
+            false => Ok(config),
+        }
+    };
+    let mut bytes = image(build, has_installer, config)?.bytes;
     if let Some(serial) = records {
         stick::add_records(&mut bytes, serial)?;
     }
@@ -2267,6 +2314,40 @@ fn limine_config(command_line: &str, packs: usize) -> Result<Vec<u8>> {
     Ok(config.into_bytes())
 }
 
+/// Another entry in the menu, which is then shown for a while: the first one starts on its own.
+fn add_installer(config: Vec<u8>, command_line: &str, packs: usize) -> Result<Vec<u8>> {
+    const AT_ONCE: &str = "timeout: 0\n";
+    let mut config = String::from_utf8(config)?;
+    if !config.starts_with(AT_ONCE) {
+        return Err("limine.conf does not start with its timeout".into());
+    }
+    // `.github/install.py` chooses the other one.
+    config.replace_range(..AT_ONCE.len(), "timeout: 5\ndefault_entry: 1\n");
+    config = config.replacen(
+        "/windrost\n",
+        "/windrost (no toca los discos / uses no disk)\n",
+        1,
+    );
+    config += "\n/Instalar windrost / Install windrost\n";
+    config += "    protocol: limine\n    path: boot():/boot/kernel.elf\n";
+    // It says which commit it is, as the other one.
+    let mut options = vec![INSTALL];
+    options.extend(
+        command_line
+            .split(' ')
+            .filter(|option| option.starts_with("commit=")),
+    );
+    config += &format!("    cmdline: {}\n", options.join(" "));
+    for index in 0..packs {
+        config += &format!("    module_path: boot():/boot/archivos/{index}\n");
+    }
+    config += &format!("    module_path: boot():/{INSTALLER_PACK}\n");
+    Ok(config.into_bytes())
+}
+
+/// What is only used to install: what the firmware starts. See `kernel/src/fs/installation.rs`.
+const INSTALLER_PACK: &str = "boot/installer";
+
 struct Bootable {
     bytes: Vec<u8>,
     /// How many packs of files it has.
@@ -2276,7 +2357,11 @@ struct Bootable {
 }
 
 /// `config` gives `limine.conf` for that many packs of files.
-fn image(build: &Build, config: impl FnOnce(usize) -> Result<Vec<u8>>) -> Result<Bootable> {
+fn image(
+    build: &Build,
+    has_installer: bool,
+    config: impl FnOnce(usize) -> Result<Vec<u8>>,
+) -> Result<Bootable> {
     let limine = root().join("third_party/limine");
     if !limine.exists() {
         return Err("missing Limine: run «cargo xtask components prepare»".into());
@@ -2290,6 +2375,15 @@ fn image(build: &Build, config: impl FnOnce(usize) -> Result<Vec<u8>>) -> Result
     image.add("boot/limine/limine.conf", config(count)?);
     for (index, pack) in packs.into_iter().enumerate() {
         image.add(&format!("boot/archivos/{index}"), pack);
+    }
+    if has_installer {
+        let start = Installed {
+            destination: r"EFI:\EFI\BOOT\BOOTX64.EFI".into(),
+            data: read(&limine.join("BOOTX64.EFI"))?,
+        };
+        for pack in self::packs(&[start]) {
+            image.add(INSTALLER_PACK, pack);
+        }
     }
     image.add("boot/kernel.elf", build.kernel.clone());
     for file in [
@@ -2502,7 +2596,7 @@ const DISPLAY_OUTPUT: &[&str] = &[
     "Apagando.",
 ];
 
-const SCENARIOS: [Scenario; 179] = [
+const SCENARIOS: [Scenario; 180] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -4228,7 +4322,7 @@ const SCENARIOS: [Scenario; 179] = [
     Scenario {
         name: DIRECT3D,
         firmware: Firmware::Bios,
-        command_line: r"run=C:\Pruebas\direct3d.exe compare <nul;C:\Pruebas\direct3d.exe compile <nul;C:\Pruebas\direct3d.exe surface;C:\Pruebas\direct3d.exe parts;C:\Pruebas\direct3d.exe",
+        command_line: r"run=C:\Pruebas\direct3d.exe compare <nul;C:\Pruebas\direct3d.exe compile <nul;C:\Pruebas\direct3d.exe surface;C:\Pruebas\direct3d.exe parts;C:\Pruebas\direct3d.exe store;C:\Pruebas\direct3d.exe",
         disk: true,
         network: false,
         keys: &[
@@ -4240,6 +4334,7 @@ const SCENARIOS: [Scenario; 179] = [
         ],
         expected: &[
             "triángulos dibujados",
+            "objetos de la tienda: todo bien",
             // Calculated by the card, with constants from a `tbuffer`.
             "17.13 50.10 4294967000 -3",
             // The ranges of the model 5.1, one of each kind.
@@ -4977,6 +5072,86 @@ const SCENARIOS: [Scenario; 179] = [
         ],
     },
     Scenario {
+        name: USB_FORMAT,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\usb_format.exe;C:\Pruebas\usb_format.exe window",
+        disk: true,
+        network: false,
+        keys: &[
+            ("saca la memoria 1.", "<sacar><revisar stick-formatted>"),
+            ("pon la memoria 1.", "<meter stick-formatted>"),
+            ("quita la memoria 1.", "<sacar>"),
+            ("repón la memoria 1.", "<meter stick-formatted>"),
+            ("saca la memoria 2.", "<sacar><revisar stick-formatted>"),
+            ("pon la memoria 2.", "<meter stick-formatted>"),
+            ("quita la memoria 2.", "<sacar>"),
+            ("repón la memoria 2.", "<meter stick-formatted>"),
+            ("saca la memoria 3.", "<sacar><revisar stick-formatted>"),
+            ("pon la memoria 3.", "<meter stick-formatted>"),
+            ("quita la memoria 3.", "<sacar>"),
+            ("repón la memoria 3.", "<meter stick-formatted>"),
+            ("ventana de C: true", "<foto format-system><intro>"),
+            (
+                "ventana para dejarlo: true",
+                "<foto format-window><intro><esperar 1500><foto format-question><intro><esperar 500><esc>",
+            ),
+            (
+                "ventana para aceptar: true",
+                "<intro><esperar 1500><izquierda><intro><esperar 6000><foto format-done><intro>",
+            ),
+        ],
+        expected: &[
+            "formats: 0 wrong",
+            "la de windrost: -3",
+            "sin aceptar: -2",
+            "sigue: true",
+            "aceptada: 0",
+            "queda: false",
+            "con las ventanas: (\"FINAL\", \"exFAT\")",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: USB_EJECT,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\usb_eject.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            ("enchufar", "<enchufar>"),
+            ("desenchufar", "<desenchufar fuera.txt=antes, luego>"),
+            ("enchufar otra vez", "<enchufar>"),
+        ],
+        expected: &[
+            "la de windrost: [5, 5, 5], None",
+            "una que no hay: 2",
+            "llega: true",
+            "qué es: 0, 7",
+            "sin permiso: 5",
+            "con algo abierto: [5, 5, 170], Some((23, 5))",
+            "sigue ahí: true",
+            "se puede seguir: 0",
+            "avisado, bloquear: 0",
+            "avisado, desbloquear: 0",
+            "sin avisar, bloquear: 5",
+            "bloquear: 0",
+            "bloqueada, abrir: 5",
+            "bloqueada, otro: [5, 158, 5]",
+            "desbloquear: 0",
+            "desbloqueada, abrir: 0",
+            "expulsar: Some((0, 0))",
+            "ya no está: true",
+            "quien miraba: true",
+            "abrir: 3",
+            "no vuelve sola: true",
+            "llega: true",
+            "por partes: [0, 0, 0, 0]",
+            "ya no está: true",
+            "otra orden: 433",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
         name: USB_INPUT,
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\bluetooth.exe input",
@@ -5358,6 +5533,24 @@ const SCENARIOS: [Scenario; 179] = [
         expected: &["permissions: 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
+        name: "file-deletion",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\file_deletion.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["file deletion: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "file-moving",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\file_moving.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["file moving: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
         name: "audit",
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\audit.exe",
@@ -5421,6 +5614,12 @@ const SCENARIOS: [Scenario; 179] = [
             (
                 "security page 3: open",
                 "<esperar 1000><foto permisos-escudo><ctrl+tab><foto acceso-efectivo><ctrl+mayús+tab><alt+e><esperar 5000><foto permisos-administrador><izquierda><intro><esperar 5000><alt+g><esperar 1000>Everyone<alt+l><tab><intro><esperar 1000><tab><tab><tab><tab><intro>",
+            ),
+            // What only its folder lets delete.
+            ("deletion page of", "<esperar 1000><foto deleted-by-folder>"),
+            (
+                "effective page of",
+                "<esperar 1000><foto deleted-by-folder-effective>",
             ),
             // Of several things at once, which had the same ones and which did not.
             (
@@ -6713,8 +6912,8 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     let holds_much = plays || [OLD_DISK, MEMORY_DISK, RADEON_LAYER].contains(&scenario.name);
     let memory = match (holds_much, draws_much) {
         (true, _) => MEMORY_MEGABYTES,
+        _ if matches!(scenario.firmware, Firmware::Efi) => EFI_MEMORY_MEGABYTES,
         (false, true) => DRAWING_MEMORY_MEGABYTES,
-        (false, false) if matches!(scenario.firmware, Firmware::Efi) => EFI_MEMORY_MEGABYTES,
         (false, false) => TEST_MEMORY_MEGABYTES,
     };
     let has_radio = [BLUETOOTH, SETTINGS_BLUETOOTH, TASKBAR_BLUETOOTH].contains(&scenario.name);
@@ -7205,6 +7404,8 @@ fn run_temporary(
             USB_INPUT,
             USB_KERNEL,
             USB_STICK,
+            USB_EJECT,
+            USB_FORMAT,
             SAVED_STATE[1],
             adapter::NAME,
         ]
@@ -7227,6 +7428,19 @@ fn run_temporary(
                     stick::make(&stick::PLAIN, folder, &files)?;
                     vm.add_sticks()?;
                     vm.plug_stick("0", Some(&stick::PLAIN.path(folder)))?;
+                }
+                USB_EJECT => {
+                    let files = [("hola.txt", b"hola".to_vec())];
+                    stick::make(&stick::EJECTED, folder, &files)?;
+                    vm.add_sticks()?;
+                }
+                USB_FORMAT => {
+                    let files = [("hola.txt", b"hola".to_vec())];
+                    stick::make(&stick::FORMATTED, folder, &files)?;
+                    // So that the first time it does not take longer than the program waits.
+                    stick::check(&stick::FORMATTED.path(folder))?;
+                    vm.add_sticks()?;
+                    vm.plug_stick("0", Some(&stick::FORMATTED.path(folder)))?;
                 }
                 _ => vm.use_usb_input()?,
             }

@@ -15,7 +15,7 @@ that feature would return, so that programs can continue without it.
 
 | Area | Libraries |
 |---|---|
-| System | `ntdll`, `kernel32`, `advapi32`, `rpcrt4`, `version`, `dbghelp`, `imagehlp`, `normaliz`, `authz`, `avrt`, `hid`, `winusb` |
+| System | `ntdll`, `kernel32`, `kernelbase`, `advapi32`, `msi`, `rpcrt4`, `version`, `dbghelp`, `imagehlp`, `normaliz`, `authz`, `avrt`, `hid`, `winusb` |
 | C and C++ runtime | `msvcrt`, `ucrtbase`, `VCRUNTIME140`, `VCRUNTIME140_1`, `MSVCP140`, `MSVCP140_1`, `MSVCP140_2`, `MSVCP140_ATOMIC_WAIT`, `MSVCP140_CODECVT_IDS` |
 | Windows and drawing | `user32`, `gdi32`, `gdiplus`, `msimg32`, `d2d1`, `d3dcompiler_47`, `dwrite`, `usp10`, `uxtheme`, `dwmapi`, `imm32`, `oleacc` |
 | Controls and dialogs | `comctl32`, `comdlg32`, `msftedit` |
@@ -32,9 +32,9 @@ behind them, and say so with the error that Windows gives in that case:
 
 - Devices: `hid`, `winusb`, `winscard` (smart cards), `winbio` (fingerprints), `tbs` (security chip)
   and `dinput8`.
-- Sound, video and graphics: `dcomp`, `dxva2`, `msacm32`, `msvfw32`, `avifil32` and `avicap32`
+- Sound, video and graphics: `windowscodecs`, `dcomp`, `dxva2`, `msacm32`, `msvfw32`, `avifil32` and `avicap32`
   (cameras).
-- Network: `wldap32`, `httpapi`, `fwpuclnt`, `ndfapi` and `nci`.
+- Network: `wldap32`, `httpapi`, `fwpuclnt`, `ndfapi`, `nci` and `traffic` (priority of some connections).
 - Services: `cldapi` (files in the cloud), `rstrtmgr`, `dbgeng` and `sas`.
 - Windows that windrost does not draw yet: `credui` (asking for a password), `cryptui` (certificates)
   and `oledlg` (inserting objects).
@@ -58,9 +58,18 @@ behind them, and say so with the error that Windows gives in that case:
   (`RegSaveKeyW`, `RegRestoreKeyW`, `RegLoadKeyW`). A file that Windows left half written, whose last
   changes are in its `.LOG1` and `.LOG2`, is rejected.
 - `InitiateShutdownW` fails with a missing-privilege error.
-- `CreateRestrictedToken` only accepts `LUA_TOKEN`, which gives a medium integrity token. It fails
-  when asked to disable or restrict identifiers: windrost cannot enforce that, and claiming otherwise
-  would be misleading.
+- `CreateRestrictedToken` only accepts `LUA_TOKEN`, which gives a medium integrity token, and
+  `DISABLE_MAX_PRIVILEGE`, which takes the privileges away. It fails when asked to disable or restrict
+  identifiers: windrost cannot enforce that, and claiming otherwise would be misleading. For the same
+  reason, `SetTokenInformation` only accepts default permissions that let the user do everything.
+
+**`kernelbase`**
+- Has `WaitOnAddress` and the functions that wake it, which on Windows are not in `kernel32`: some programs look for them
+  there to find out which Windows it is. Everything else that is asked of it is that of `kernel32`.
+
+**`msi`**
+- Says which products `msiexec` has installed, with their version and folder (`MsiGetProductInfo`,
+  `MsiQueryProductState`, `MsiEnumProducts`). Programs cannot install or open packages with it.
 
 **`ntdll`**
 - It exports all the functions in Wine's list that exist in 64-bit Windows, so that programs can start, but
@@ -295,6 +304,8 @@ behind them, and say so with the error that Windows gives in that case:
   itself. One socket can serve both (`IPV6_V6ONLY`).
 - Overlapped operations can report through an event, a completion port or a function. `AcceptEx`,
   `ConnectEx`, `TransmitFile` and the other extensions are available, except registered I/O (RIO).
+- `WSADuplicateSocketW` gives a socket to another program, also to a confined one that could not open it. From
+  then on, what each one changes with `setsockopt` or `ioctlsocket` does not reach the other.
 - Raw sockets are supported and see whole packets.
 - Programs based on `tokio` work, and those based on `libuv`, such as Node and Bun.
 
@@ -402,11 +413,29 @@ behind them, and say so with the error that Windows gives in that case:
   [some others](#system-limitations) on their own. They are plugged into the computer or into a
   hub, with up to five hubs in a row and the first 15 ports of each one. No real hub has been tried yet.
 - USB sticks, and the disks and card readers that work like them (bulk-only SCSI), are drives if they have
-  FAT32 or NTFS, with an MBR partition table or none, and sectors of 512 bytes. Only the first partition of
-  those is seen, and those with NTFS can only be read. exFAT, FAT16, GPT tables and disc drives are not supported. They have been tested with those
-  that VirtualBox emulates, not with a real one yet.
-- What is written to a stick is saved within a second or so. They have no journal, no links and no Recycle
-  Bin, and they cannot be ejected or formatted. If one is unplugged, what was open in it gives an error.
+  FAT32, exFAT or NTFS, with an MBR partition table or none, and sectors of 512 bytes. Only the first partition of
+  those is seen. FAT16, GPT tables and disc drives are not supported. They have been tested with those
+  that VirtualBox and QEMU emulate, not with a real one yet.
+- What is written to a stick is saved within a second or so. They have no links and no Recycle
+  Bin. If one is unplugged, what was open in it gives an error.
+- They have no journal, because it would have no place where other systems did not step on it. Instead, each save
+  goes in an order, and waits for the disk between the steps: what is new is written in free space first, then
+  what points to it, and what has been deleted is only given as free at the end.
+  - On exFAT, a cut leaves each file as before or as after, and at most some space that nobody uses.
+  - On NTFS, the volume is marked as in use before the first change, in `$Volume` and its copy, and the mark is
+    removed two seconds after the last one, or on ejecting. `$LogFile` is left empty, as `chkdsk` does, so
+    that Windows does not apply old changes. This is weaker than a journal: a cut can leave a folder half changed,
+    or the record of the file that was being changed. The mark makes Windows check it, and until then windrost only reads it.
+- An NTFS volume of another system is only read if it was not taken out well, if Windows is hibernating in
+  it, if its `$LogFile` has changes to apply, if it is not version 3.1 or if something in it is not consistent. If a
+  damaged structure is found later, nothing else is written. Compressed and encrypted files are not supported.
+- Formatting is always quick. It only erases the partition of the drive, or the whole stick if it has no table.
+  With a GPT table, or several partitions and none that it knows, it refuses. What is written has been checked
+  with `fsck.fat`, `fsck.exfat` and `ntfsfix`, not with a real Windows yet.
+- Programs eject with `CM_Request_Device_EjectW`, or with `FSCTL_LOCK_VOLUME`, `FSCTL_DISMOUNT_VOLUME` and
+  `IOCTL_STORAGE_EJECT_MEDIA`. Those that register a folder with `RegisterDeviceNotification` or
+  `CM_Register_Notification` do not prevent it, but they are not asked: the drive goes away and they get `WM_DEVICECHANGE`.
+  They format with `SHFormatDrive`. `FMIFS.dll` and the formatting of WMI and VDS are missing.
 - Bluetooth has been tested only with a made-up radio, not with a real adapter yet.
 - Bluetooth adapters have to be of the standard kind (class E0, 01, 01). Many recent ones also need a
   file, their firmware, each time they are turned on. windrost brings those of MediaTek for MT7902, MT7921,
@@ -562,8 +591,10 @@ behind them, and say so with the error that Windows gives in that case:
   - Changing the speed also changes the pitch of the sound. It cannot go backwards.
   - Several files at once in a session, one stream to several outputs, effects, and the pieces that a
     web page gives (`IMFMediaSourceExtension`) are not supported.
-- Media Foundation neither records nor encodes, there are no cameras, and there is no DirectShow
-  (`quartz`).
+- Media Foundation neither records nor encodes, and there is no DirectShow (`quartz`).
+- Programs see the USB cameras through Media Foundation (`MFEnumDeviceSources`), once their driver is there: see
+  [System limitations](#system-limitations). One program at a time, without brightness, zoom or the other controls, and
+  without photos apart from the video. Programs that only use DirectShow or Video for Windows do not see them.
 - There is one printer, **Guardar como PDF**, which asks where to save the file. Each page is stored as
   an image at 300 dots per inch, so its text cannot be searched or copied.
 - Real printers are not supported, and programs cannot send data straight to the printer.
@@ -708,11 +739,14 @@ with the real ones, on Linux and with Wine, and tested in windrost.
 - windrost keeps using Limine's page tables and does not reclaim their memory.
 
 **Disk and files**
-- `C:` is on an IDE, SATA (AHCI), NVMe or VirtIO disk. Only the first one of each kind of controller is
-  looked at, and it has to be one that windrost has formatted, with an MBR partition table. It handles one
+- `C:` is on an IDE, SATA (AHCI), NVMe or VirtIO disk, with sectors of 512 bytes. Only the first one of each kind
+  of controller is looked at, and it has to be one that windrost has formatted, with an MBR partition table.
+  A system [installed on a disk](user-guide.md#installing-it-on-a-disk), which has a GPT one, looks at all
+  of them until it finds its own partition. If the main table is damaged, the backup one is used, without repairing
+  it. Of IDE there is only the first disk, and of VirtIO, those of the first controller. It handles one
   request at a time, with DMA when available. On NVMe, up to eight reads of the contents of files are done at
   once, also while something is being written.
-- Writes are only let through to the partition of windrost and to its journal, in the gap before it. This does
+- Writes are only let through to the partition of windrost and to its journal, in the gap before it or, with GPT, at its end. This does
   not protect the other disks from a fault in the kernel or in a driver. It has only been tested in virtual
   machines: do not start windrost on a computer with data that you cannot lose.
 - The folders that VirtualBox shares are network drives. Programs cannot be told what changes in them
@@ -722,7 +756,7 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   it has no hard links.
 - `C:` is NTFS 3.1, written from its public documentation and checked against ntfs-3g, not against a real Windows
   yet. Files can be over 4 GB. Permissions are not enforced, `$LogFile` is not used (what protects the disk is
-  windrost's own journal, before the partition), compressed and encrypted files are not supported, and sparse ones can only be read.
+  windrost's own journal, out of the volume), compressed and encrypted files are not supported, and sparse ones can only be read.
   Disks that an earlier version formatted stay FAT32.
 - The date of a folder changes when something in it is created, deleted, moved or renamed. On FAT32 (USB
   sticks and those old disks) it is kept in steps of two seconds: a program that compares it to know if its
@@ -765,8 +799,12 @@ with the real ones, on Linux and with Wine, and tested in windrost.
 - The files of `C:` have an owner, permissions and an integrity level, which the kernel checks when they are
   opened, run, renamed or deleted. They are not in the volume as Windows keeps them, but in a file of
   the system, and only what somebody has changed is kept. Compared with Windows:
-  - What a file inherits is worked out each time. A change in a folder reaches everything inside at once, and a
-    file that is moved takes what its new folder gives.
+  - What a file inherits is worked out each time, so a change in a folder reaches everything inside at once, also
+    with `SetFileSecurity`, which on Windows only changes the folder.
+  - What is moved keeps what it inherited in its old folder, as on Windows, until its permissions or those of its new
+    folder change. Explorer does give it those of the new folder, also as on Windows. What the programs of the system
+    move, and what goes to a place whose permissions windrost decides, such as `Program Files` itself, takes those
+    of its place.
   - `TrustedInstaller` owns the root, `C:\Windows`, `System32`, both `Program Files` and the files that windrost
     brings in them. The other folders inside are of the administrators. The folder of the guardian and the files
     that windrost depends on cannot be changed, not even by taking them.
@@ -776,7 +814,8 @@ with the real ones, on Linux and with Wine, and tested in windrost.
     `CBS.log`: it names them itself. `sfc.dll` tells the installers which ones they are.
   - `secedit` only gives the files their first permissions back: not those of the registry, nor other templates.
   - A file with several names (hard links) can only be used as all of them allow, because each one inherits from
-    its own folder. On Windows, what it has is the same with any name.
+    its own folder. On Windows, what it has is the same with any name. Deleting one of its names is different: as on
+    Windows, it is enough that the folder of that name lets it.
   - The programs of the system get around them, and an administrator can always make something theirs.
   - There are no rules with conditions or for a type of object. The other drives have no
     permissions, and those of processes, events, pipes and the like cannot be changed.
@@ -825,6 +864,8 @@ with the real ones, on Linux and with Wine, and tested in windrost.
     to the keyboard of the others (`WH_KEYBOARD_LL`). As on Windows, what it simulates does not reach the
     windows of a higher level, and it does not hear what is typed in them. Here it does hear Alt+Tab and what
     goes with the Windows key, which are for the desktop. At the low level it can do none of this.
+  - `WH_CBT`: a program knows which windows its threads create, destroy and activate, and can prevent it.
+    Programs made with MFC need it for each window. The other notifications of this kind are missing.
 - Above all of them there are only four programs of the system, which the kernel opens when they are needed.
   Nobody else can change their files, open their processes or answer what they ask:
   - `keeper.exe` has [the private keys](commands-and-certificates.md#the-guardian-of-the-keys).
@@ -891,7 +932,7 @@ with the real ones, on Linux and with Wine, and tested in windrost.
     (`HidD_*` and `HidP_*`). Keyboards and mice are not among them.
   - Those that say that they are for WinUSB, with the descriptors of Microsoft (1.0 or 2.0), with `winusb.dll`.
     The others need an `.inf` that gives them WinUSB, like those of many boards and phones: see below.
-- Of those, only the first alternate setting of each interface works, and there are no isochronous transfers. Some
+- Of those, only the first alternate setting of each interface works, and WinUSB gives no isochronous transfers. Some
   policies of WinUSB fail with `ERROR_NOT_SUPPORTED`, and `HidP_GetExtendedAttributes` and the conversion to
   keyboard codes are not there. Programs without rights (low integrity) do not open them.
 - The other kinds of interface (`GUID_DEVINTERFACE_USB_DEVICE`, `COMPORT`, `DISK`...) come out empty. It has been
@@ -928,7 +969,22 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   - Drivers of printers and those without a device (`root\...`) are added to the store but not
     installed.
   - In the Device Manager, *Search automatically for drivers* also looks on the Internet: in a catalogue of drivers
-    of windrost, not in Windows Update. Nothing is downloaded on its own when a device is plugged in.
+    of windrost, not in Windows Update.
+    - When there is a device without a driver, `drvinst.exe` looks for one there on its own, and waits for the network
+      if there is none. It only installs those that windrost signs, without asking; the others, whoever signs them, are
+      left for the Device Manager. With `SearchOrderConfig` at 0, in
+      `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching`, it does not look for any.
+    - `sd_host`, for the card readers inside the computer (`PCI\CC_0805`), makes a drive of the SD card. It is not
+      published yet, and it has only been tested with that of QEMU. It goes at 50 MHz at most, without the faster ways
+      of the newer cards (UHS), and it does not know eMMC. The readers that are plugged in by USB need no driver.
+    - `usb_camera`, for the USB cameras (`USB\Class_0E`), also those inside laptops. It is not published yet, and it
+      has only been tested with a simulated one. It gives the formats YUY2, NV12 and Motion JPEG; infrared cameras and
+      those that send their images by bulk do not work.
+    - `amd_microphone`, for the microphones of the laptops with a processor of AMD that are connected to its audio
+      coprocessor. Only for the Lenovo Yoga 7 14ARB7, which is the one where it is known that they are there. It is not
+      published yet, and it has only been tested with a made-up coprocessor. With it, what comes in through the sound
+      card, such as the microphone of a headset, is not recorded.
+    - The key of windrost only counts for drivers. What it signs is not trusted as a program.
     - It is in [windrost-drivers](https://github.com/dcapape/windrost-drivers), and it has few: random numbers,
       memory balloon, serial ports and `pvpanic` of QEMU, by Red Hat, and a link to Google's for Android phones, tested only with a
       simulated one. `Catalog`, in `HKLM\SOFTWARE\windrost\Drivers`, can have the address of another one.
@@ -988,7 +1044,8 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   Play, power, interrupts, registers and DMA. They are installed with their `.inf` (see **Devices**, above). windrost
   keeps its own driver for what it already knows how to use.
 - Those of a USB device work too, with WDM or KMDF: they send requests (URB) to the bus, and `usbd.sys` is our own.
-  There are no isochronous transfers, which are those of cameras and sound, streams of USB 3, nor suspending a device
+  Also with isochronous transfers, which are those of cameras and sound: they always start as soon as possible, and
+  only those that come in have been tested. There are no streams of USB 3, nor suspending a device
   (`STATUS_NOT_SUPPORTED`). A driver that only has a function of a device cannot reset it.
   `libusb0.sys` 1.2.6 and `libusbK.sys` 3.0.7 work without changes, tested only with devices made up in QEMU.
 - KMDF is our own: `wdfldr.sys`, from the headers that Microsoft publishes, up to version 1.33 and with 352 of its 458

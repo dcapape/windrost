@@ -323,7 +323,7 @@ pub unsafe extern "system" fn CreateWindowExW(
         Some((title, class)) => (title.as_ptr() as u64, class.as_ptr() as u64),
         None => (wide_names.0.as_ptr() as u64, wide_names.1.as_ptr() as u64),
     };
-    let create = CreateStruct {
+    let mut create = CreateStruct {
         parameter,
         instance,
         menu,
@@ -337,7 +337,12 @@ pub unsafe extern "system" fn CreateWindowExW(
         class: class_name,
         ex_style,
     };
-    let create = &raw const create as u64;
+    let create = &raw mut create as u64;
+    // SAFETY: it lives until this function returns.
+    if unsafe { crate::hooks::prevents_creation(window, create) } {
+        discard(window);
+        return 0;
+    }
     if is_sizable(style) {
         limits(window);
     }
@@ -523,6 +528,9 @@ pub extern "system" fn DestroyWindow(window: u64) -> Bool {
     let Some(description) = info(window) else {
         return FALSE;
     };
+    if crate::hooks::prevents_destruction(window) {
+        return FALSE;
+    }
     // First, those it owns.
     for other in children(0) {
         if info(other).is_some_and(|other| other.owner == window) {

@@ -3,13 +3,13 @@
 //! Everything else belongs to everyone, which is what Windows says of a FAT disk.
 
 use crate::entries::Whole;
-use crate::file::{CreateFileW, Handle};
+use crate::file::{Handle, reach};
 use crate::memory::LocalAlloc;
 use crate::native::NtSecurityControl;
 use crate::registry::{RegCloseKey, security as keys};
 use crate::security::{GetLengthSid, IsValidSid, level_of};
 use crate::text::{pointer, to_wide, wide};
-use crate::{Bool, FALSE, GetLastError, TRUE, check, error, fail};
+use crate::{Bool, FALSE, GetLastError, TRUE, check, error, fail, finish};
 use alloc::vec::Vec;
 use comun::access::{self, EVERYONE, Rules};
 use comun::nt::{Status, file, integrity, rights, security, token};
@@ -95,26 +95,19 @@ pub fn write(object: u64, given: u32, descriptor: *const u8) -> Result<(), Statu
 
 /// A file or a folder, only for its permissions.
 unsafe fn open(name: *const u16, access: u32) -> Option<Handle> {
-    const SHARE_ALL: u32 = 7;
-    const OPEN_EXISTING: u32 = 3;
-    const BACKUP: u32 = 0x0200_0000;
     if name.is_null() {
         fail(error::INVALID_PARAMETER);
         return None;
     }
+    // Nothing else is asked for: its owner has to be able to change them even if they let nothing.
     // SAFETY: the caller guarantees the name.
-    let handle = unsafe {
-        CreateFileW(
-            name,
-            access,
-            SHARE_ALL,
-            ptr::null(),
-            OPEN_EXISTING,
-            BACKUP,
-            0,
-        )
-    };
-    (handle != u64::MAX).then(|| Handle(handle))
+    match unsafe { reach(name, access, 0) } {
+        Ok(handle) => Some(handle),
+        Err(status) => {
+            finish(Err(status));
+            None
+        }
+    }
 }
 
 /// A key that is closed when it is no longer used.
@@ -448,17 +441,9 @@ pub unsafe extern "system" fn SetNamedSecurityInfoA(
     }
 }
 
-/// The permissions that someone has decided for a file, to give them to the one that takes its
-/// place. `None` if it only has those of its folder.
-pub fn decided(object: u64) -> Option<Vec<u8>> {
-    let data = read(object, access::LIST_PART).ok()?;
-    // SAFETY: it comes from the kernel.
-    let whole = unsafe { Whole::read(data.as_ptr()) }?;
-    let is_own = match &whole.parts[3] {
-        None => true,
-        Some(list) => Rules(access::rules_of(list)?).any(|r| r.flags & access::INHERITED == 0),
-    };
-    (is_own || whole.control & access::PROTECTED != 0).then_some(data)
+/// The permissions of a file, to give them to the one that takes its place.
+pub fn of(object: u64) -> Option<Vec<u8>> {
+    read(object, access::LIST_PART).ok()
 }
 
 // --- What they allow ---

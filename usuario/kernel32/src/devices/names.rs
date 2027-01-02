@@ -421,6 +421,7 @@ pub fn by_class(class: u32) -> (&'static Class, Words) {
                 "USB Enhanced Host Controller (EHCI)",
             ),
         ),
+        (0xC, 3, 0x40) => (&USB, ("Enrutador de host USB4", "USB4 Host Router")),
         (0xC, 3, _) => (
             &USB,
             (

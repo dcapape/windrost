@@ -187,7 +187,9 @@ missing.
 |---|---|---|
 | **System** | | |
 | `ntdll` | System calls, DLL loader, heap, thread synchronization, exceptions | |
-| `kernel32` | Processes, threads, files, memory, consoles, the registry | `kernelbase`, `advapi32`, `userenv`, `bcryptprimitives`, `psapi`, `pdh`, `powrprof`, `setupapi`, `cfgmgr32`, `netapi32`, `authz`, `avrt`, `cryptsp`, `imagehlp`, `normaliz`, `dbghelp`, `lz32`, `wtsapi32`, `hid`¹, `winusb`¹, `bluetoothapis`, `bthprops.cpl`, `winscard`¹, `winbio`¹, `tbs`¹, `newdev`¹, `credui`¹, `mpr`, `httpapi`¹, `fwpuclnt`¹, `ndfapi`¹, `nci`¹, `cldapi`¹, `ktmw32`¹, `rstrtmgr`¹, `dbgeng`¹, `sas`¹ |
+| `kernel32` | Processes, threads, files, memory, consoles, the registry | `advapi32`, `userenv`, `bcryptprimitives`, `psapi`, `pdh`, `powrprof`, `setupapi`, `cfgmgr32`, `netapi32`, `authz`, `avrt`, `cryptsp`, `imagehlp`, `normaliz`, `dbghelp`, `lz32`, `wtsapi32`, `hid`¹, `winusb`¹, `bluetoothapis`, `bthprops.cpl`, `winscard`¹, `winbio`¹, `tbs`¹, `newdev`¹, `credui`¹, `mpr`, `httpapi`¹, `fwpuclnt`¹, `ndfapi`¹, `nci`¹, `cldapi`¹, `ktmw32`¹, `rstrtmgr`¹, `dbgeng`¹, `sas`¹ |
+| `kernelbase` | The functions that Windows has here and not in `kernel32`; the rest are those of `kernel32` | |
+| `msi` | Which products `msiexec` has installed; it does not install anything | |
 | `wevtapi` | The event log: queries, subscriptions and bookmarks | |
 | `aclui` | The page with the permissions of what each program keeps | |
 | `sfc` | Which files belong to the system, for the installers | |
@@ -208,7 +210,7 @@ missing.
 | `d3dcompiler_47`² | The HLSL shader compiler | `d3dcompiler_43`, `d3dcompiler_46` |
 | `usp10` | Uniscribe: text in several scripts and directions | |
 | `uxtheme` | Visual styles; answers that they are turned off | |
-| `dwmapi` | Desktop composition; there are no transparent frames | `dcomp`¹ |
+| `dwmapi` | Desktop composition; there are no transparent frames. Also what `d3d11` lacks for the apps of the store | `dcomp`¹ |
 | `imm32` | Input methods; answers that there are none | |
 | `oleacc` | Accessibility (`IAccessible`) | |
 | **Controls and dialogs** | | |
@@ -218,11 +220,11 @@ missing.
 | **Shell and COM** | | |
 | `shell32` | Folders, shortcuts, file operations; also HTTP downloads | `shlwapi`, `shcore`, `urlmon`, `wininet`, `winhttp` |
 | `combase` | COM, the clipboard, drag and drop, compound documents | `ole32`, `oledlg`¹ |
-| `oleaut32` | `BSTR`, `VARIANT`, `SAFEARRAY` and type libraries | `propsys` |
+| `oleaut32` | `BSTR`, `VARIANT`, `SAFEARRAY` and type libraries | `propsys`, `windowscodecs`¹ |
 | **Network and security** | | |
 | `ws2_32` | Winsock 2 and DNS queries | `mswsock`, `dnsapi` |
 | `wsock32` | The sockets of the oldest programs | |
-| `iphlpapi` | Network cards, addresses, routes and connections, and the wifi networks | `dhcpcsvc`, `dhcpcsvc6`, `sensapi`, `wlanapi` |
+| `iphlpapi` | Network cards, addresses, routes and connections, and the wifi networks | `dhcpcsvc`, `dhcpcsvc6`, `sensapi`, `traffic`¹, `wlanapi` |
 | `crypt32` | Certificates, signatures, hashes and encryption | `bcrypt`, `ncrypt`, `wintrust`, `cryptui`¹ |
 | `secur32` | TLS through Schannel | `sspicli`, `security` |
 | `wldap32`¹ | LDAP directories | |
@@ -305,7 +307,8 @@ cargo xtask test power-cuts               # simulated and real power cuts
 > `cargo xtask test` with no names runs every scenario. Some of them, such as `compare`, also run
 > test programs on your own Windows to compare the results, and open windows on it.
 
-Registry tests run only inside windrost, never on the host. [CLAUDE.md](CLAUDE.md) explains why.
+Registry tests run only inside windrost, never on the host, as the
+[development guide](docs/development.md#principles) says.
 
 ## Current limitations
 
@@ -313,7 +316,7 @@ Registry tests run only inside windrost, never on the host. [CLAUDE.md](CLAUDE.m
   acceleration. Of real computers, only one laptop has been tried. Use only
   [the image that keeps `C:` in memory](docs/user-guide.md#without-any-disk) on them: the normal one looks
   for disks.
-- **USB and Bluetooth:** only keyboards, mice, USB sticks with FAT32, or NTFS only to read, and, over Bluetooth, also
+- **USB and Bluetooth:** only keyboards, mice, USB sticks with FAT32, exFAT or NTFS, and, over Bluetooth, also
   loudspeakers and headphones. Programs can talk on their own to HID and WinUSB devices.
   Of the Bluetooth adapters that need a firmware file, only those of MediaTek have it, and no real
   adapter has been tested yet.
@@ -330,8 +333,8 @@ Registry tests run only inside windrost, never on the host. [CLAUDE.md](CLAUDE.m
 - **Network:** the firewall has no profiles for each kind of network, and IPv6 has not been tested on a
   real network.
 - **Security:** there is a single user. Programs ask before changing the system, but, unless you change the
-  permissions of a file, they can read and change all of yours. The disk is not encrypted, the web
-  browser runs without its sandbox, and nobody has audited any of this, so do not use windrost with sensitive
+  permissions of a file, they can read and change all of yours. The disk is not encrypted, the sandbox
+  of the web browser is recent, and nobody has audited any of this, so do not use windrost with sensitive
   data.
 - **Printing:** only to a PDF file.
 
@@ -347,7 +350,6 @@ The full list is in [Compatibility](docs/compatibility.md#system-limitations).
 | [Commands, certificates and keys](docs/commands-and-certificates.md) | What is done and what is missing of the Windows commands, the certificates and the private keys |
 | [Development guide](docs/development.md) | Source code layout, tests and updating components |
 | [Component inventory](COMPONENTS.md) | Version, license and purpose of everything third-party |
-| [Rules for working on windrost](CLAUDE.md) | Why registry tests run only inside windrost, how branches are cleaned up, and our fork of the desktop |
 | [GPL exception](EXCEPTION.md) | Additional permission for programs that run on windrost |
 
 ## Third-party components

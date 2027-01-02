@@ -49,12 +49,16 @@ pub fn activate(window: u64, by_mouse: bool) {
     if before.active == window && before.foreground == window {
         return;
     }
+    let is_own = description.thread == thread_id();
+    if is_own && crate::hooks::prevents_activation(window, before.active, by_mouse) {
+        return;
+    }
     let mut old = 0u64;
     let asked = [address(&mut old), 0, 0, 0];
     if request(operation::SET_FOREGROUND, window, asked).is_err() {
         return;
     }
-    if description.thread != thread_id() {
+    if !is_own {
         return; // the kernel notifies its thread
     }
     let placement = Placement {

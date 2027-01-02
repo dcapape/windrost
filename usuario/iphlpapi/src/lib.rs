@@ -34,6 +34,8 @@ mod wlan;
 
 mod error {
     pub const FILE_NOT_FOUND: u32 = 2;
+    pub const INVALID_HANDLE: u32 = 6;
+    pub const OPEN_FAILED: u32 = 110;
     pub const NOT_SUPPORTED: u32 = 50;
     pub const INVALID_PARAMETER: u32 = 87;
     pub const IO_PENDING: u32 = 997;

@@ -3,11 +3,14 @@
 mod ahci;
 mod ata;
 mod bounds;
+pub mod device;
 mod disk;
 mod dma;
+mod exfat;
 pub mod extended;
 mod fat;
 mod flight;
+pub mod installation;
 mod journal;
 pub mod locks;
 mod memory;
@@ -15,8 +18,10 @@ mod mirror;
 mod ntfs;
 mod nvme;
 mod page_file;
+mod partitions;
 mod permissions;
 mod plugged;
+mod reformat;
 pub mod setup;
 mod shared;
 mod virtio_scsi;
@@ -24,6 +29,7 @@ mod volume;
 mod watch;
 
 use crate::audit::{Kind, Note};
+use crate::inventory;
 use crate::limine;
 use crate::memory::{PAGE_SIZE, frames};
 use crate::port::Link;
@@ -52,8 +58,7 @@ pub use memory::taken as frames_of_disk;
 use mirror::Mirror;
 pub use page_file::PageFile;
 use permissions::Permissions;
-use plugged::Local;
-pub use plugged::{is_used, let_go, plug, records, save, unplug};
+pub use plugged::{Local, Request, eject, plug, records, save, unplug};
 pub use setup::{create_folders, install};
 pub use shared::{attach, detach, forget_network, share};
 use volume::Volume;
@@ -174,6 +179,8 @@ struct Handle {
     share: u32,
     /// On closing it, the file is marked for deletion.
     delete_on_close: bool,
+    /// It does not prevent the drive from being ejected.
+    steps_aside: bool,
 }
 
 /// An open file or folder. It is closed when dropped.
@@ -230,11 +237,15 @@ impl OpenOptions {
     }
 }
 
-/// Mounts `C:`. Returns its capacity in bytes.
+/// Mounts `C:`. Returns its capacity in bytes. To install windrost there is none yet.
 pub fn init() -> Result<u64> {
-    let volume = match limine::has(limine::IN_MEMORY) {
-        true => in_memory()?,
-        false => find_volume()?,
+    if limine::has(limine::INSTALL) {
+        return Err(Status::NO_SUCH_FILE);
+    }
+    let volume = match limine::option(limine::PARTITION) {
+        _ if limine::has(limine::IN_MEMORY) => in_memory()?,
+        Some(partition) => find_installed(partition)?,
+        None => find_volume()?,
     };
     let capacity = volume.capacity();
     *FILES.lock() = Some(Files::new('C', volume));
@@ -247,6 +258,7 @@ fn in_memory() -> Result<Volume> {
     /// Four gigabytes, like the disk that `cargo xtask` makes.
     const MOST: u64 = 4 << 30;
     println!("Disco: en memoria, y los del ordenador no se tocan");
+    inventory::leave_disks();
     // The files of the image go there and then leave their memory free. Of the rest, at least half is
     // for the programs.
     let files: usize = limine::modules().map(|(_, data)| data.len()).sum();
@@ -272,6 +284,25 @@ fn find_volume() -> Result<Volume> {
         }
     });
     volume.ok_or(error)
+}
+
+/// The partition that the system itself is in, wherever the disk is plugged in. The others are only read
+/// until it is found.
+fn find_installed(partition: &str) -> Result<Volume> {
+    let id = gpt::Guid::parse(partition).ok_or(Status::INVALID_PARAMETER)?;
+    let mut error = Status::NO_SUCH_FILE;
+    for disk in Disk::all() {
+        match Volume::mount_partition(disk, id) {
+            Ok(volume) => return Ok(volume),
+            Err(Status::UNRECOGNIZED_VOLUME) => error = Status::UNRECOGNIZED_VOLUME,
+            Err(other) => {
+                println!("Disco: error {:#x}", other.0);
+                error = other;
+            }
+        }
+    }
+    println!("Disco: no está la partición {id} en ninguno");
+    Err(error)
 }
 
 /// Changes are saved all at once every so often, not on each operation.
@@ -435,6 +466,17 @@ fn kind_of(is_folder: bool) -> security::Kind {
 fn changes(access: u32, disposition: u32) -> bool {
     access & (WRITE_ACCESS | file::WRITE_ATTRIBUTES | file::DELETE) != 0
         || !matches!(disposition, file::OPEN | file::OPEN_IF | file::CREATE)
+}
+
+/// What opening something that exists asks for besides, because of what is done with what it had.
+fn needed_to_rewrite(disposition: u32) -> u32 {
+    const NEW: u32 = file::WRITE_EXTENDED | file::WRITE_ATTRIBUTES;
+    match disposition {
+        file::OPEN | file::OPEN_IF | file::CREATE => 0,
+        // It is another file in its place.
+        file::SUPERSEDE => NEW | file::DELETE,
+        _ => NEW | file::WRITE_DATA,
+    }
 }
 
 /// Does `share` allow someone else to have the file open with these permissions?
@@ -623,6 +665,13 @@ impl Files {
             .ok_or(Status::INVALID_HANDLE)
     }
 
+    /// What can be done with an open file: if everything possible was asked for, what that was.
+    fn access(&mut self, id: u64) -> Result<u32> {
+        let mut handles = self.shared(id)?.handles.iter();
+        let handle = handles.find(|handle| handle.id == id);
+        Ok(handle.map_or(0, |handle| handle.access))
+    }
+
     /// The data of a file, with the name that a handle has opened it with.
     fn entry(&mut self, id: u64) -> Result<Entry> {
         let shared = self.shared(id)?;
@@ -686,12 +735,7 @@ impl Files {
             }
             return;
         };
-        if !matches!(
-            request.disposition,
-            file::OPEN | file::OPEN_IF | file::CREATE
-        ) {
-            access |= file::WRITE_DATA;
-        }
+        access |= needed_to_rewrite(request.disposition);
         if self.check(&entry, &found.path, access).is_err() {
             self.note_use(Kind::Denied, 0, &found.path, &entry, access, false);
         }
@@ -762,12 +806,13 @@ impl Files {
                 self.check(entry, &path, file::EXECUTE)?;
             }
             Some(entry) => {
-                let rewrites = !matches!(
-                    request.disposition,
-                    file::OPEN | file::OPEN_IF | file::CREATE
-                );
-                let needed = access | if rewrites { file::WRITE_DATA } else { 0 };
-                access |= self.check(entry, &path, needed)?;
+                let needed = access | needed_to_rewrite(request.disposition);
+                let mut given = self.check(entry, &path, needed)?;
+                if entry.attributes & fat::READ_ONLY != 0 && !entry.is_directory() {
+                    // Of everything that is possible, writing in it is not.
+                    given &= !(WRITE_ACCESS | file::DELETE_CHILD);
+                }
+                access |= given;
             }
         }
         let Some(entry) = existing else {
@@ -885,6 +930,10 @@ impl Files {
             security::may_open(self.letter, path, specific)?;
             granted &= self.granted(path, entry.is_directory(), specific, maximum);
         }
+        // Only this name would go, and the others would stay in their folders.
+        if paths.len() > 1 && granted & file::DELETE == 0 && self.is_emptied(path) {
+            granted |= file::DELETE;
+        }
         if specific & !granted != 0 {
             return Err(Status::ACCESS_DENIED);
         }
@@ -923,6 +972,15 @@ impl Files {
             true => access::ALL,
             false => access::ALL & !CHANGES,
         }
+    }
+
+    /// Whether the folder where something is lets the current thread delete what is inside.
+    fn is_emptied(&self, path: &str) -> bool {
+        let folder = path.rfind('\\').map_or("", |at| &path[..at]);
+        let container = security::container();
+        let what = container.as_ref().map(|container| container.what());
+        let level = security::level();
+        self.permissions.granted(folder, true, level, what) & file::DELETE_CHILD != 0
     }
 
     /// Whether the current thread can create something in that path.
@@ -1092,15 +1150,19 @@ impl Files {
         if is_folder {
             self.expect_changes();
         }
-        // It takes its permissions with it. This goes first because it can fail without consequences.
-        self.permissions.moved(&mut self.volume, &old_path, &path)?;
+        // It takes its permissions with it, also those it inherited, except for what the system puts in
+        // its place. This goes first because it can fail without consequences.
+        let keeps = self.letter == 'C' && security::level() < integrity::SYSTEM;
+        let permissions = &mut self.permissions;
+        permissions.moved(&mut self.volume, &old_path, &path, is_folder, keeps)?;
         let renamed = self
             .volume
             .rename(&entry, &found.parent, name, replaced.as_ref());
         let renamed = match renamed {
             Ok(renamed) => renamed,
             Err(error) => {
-                let _ = self.permissions.moved(&mut self.volume, &path, &old_path);
+                let permissions = &mut self.permissions;
+                let _ = permissions.moved(&mut self.volume, &path, &old_path, is_folder, keeps);
                 return Err(error);
             }
         };
@@ -1187,6 +1249,7 @@ impl Files {
             access,
             share: request.share,
             delete_on_close: request.options & file::DELETE_ON_CLOSE != 0,
+            steps_aside: false,
         };
         let location = entry.location;
         match self.open.iter_mut().find(|s| s.entry.location == location) {
@@ -1351,6 +1414,7 @@ fn open_any(path: &str, options: &OpenOptions) -> Result<(OpenFile, u64)> {
     let (letter, rest) = split_drive(path)?;
     if let Some(local) = plugged::find(letter) {
         let (id, information) = local.open(path, access, options)?;
+        let access = local.with(|files| files.access(id))?;
         return Ok((new(id, access, None, Some(local)), information));
     }
     if letter != 'C' {
@@ -1364,7 +1428,10 @@ fn open_any(path: &str, options: &OpenOptions) -> Result<(OpenFile, u64)> {
         let follow = options.options & file::OPEN_REPARSE_POINT == 0;
         detach_images(path, follow, access & file::DELETE != 0);
     }
-    let (id, information) = with_files(|files| files.open(path, access, options))?;
+    let (id, information, access) = with_files(|files| {
+        let (id, information) = files.open(path, access, options)?;
+        Ok((id, information, files.access(id)?))
+    })?;
     Ok((new(id, access, None, None), information))
 }
 
@@ -1375,6 +1442,18 @@ impl OpenFile {
             Some(local) => local.with(action),
             None => with_files(action),
         }
+    }
+
+    /// Whether whoever has it is going to close it when the drive goes away. What is written through it
+    /// could be lost, so that one always prevents it.
+    pub fn step_aside(&self, does: bool) -> Result {
+        self.files(|files| {
+            let shared = files.shared(self.id)?;
+            let handle = shared.handles.iter_mut().find(|h| h.id == self.id);
+            let handle = handle.ok_or(Status::INVALID_HANDLE)?;
+            handle.steps_aside = does && handle.access & WRITE_ACCESS == 0;
+            Ok(())
+        })
     }
 
     /// What it is known by in the traces.
@@ -1497,6 +1576,7 @@ impl OpenFile {
                     access: 0,
                     share: SHARED_ACCESS,
                     delete_on_close: false,
+                    steps_aside: false,
                 });
                 Ok(())
             })?;

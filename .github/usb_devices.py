@@ -14,6 +14,8 @@ For `--usb`, two that nobody knows how to use, which need a driver of Windows:
 
 - One that is as the one for WinUSB, but that does not say it.
 - One with a HID interface, which windrost uses, and another one like the previous one.
+
+For `--camera`, a camera.
 """
 
 import collections
@@ -21,6 +23,7 @@ import pathlib
 import socket
 import struct
 import threading
+import time
 
 VENDOR = 0x1209
 CONTROL, BULK, INTERRUPT, NONE = 0, 2, 3, 255
@@ -102,7 +105,11 @@ class Device:
             self.is_wide = False
             for one in (self.reads, self.data, self.held, self.heard):
                 one.clear()
+            self.start_again()
             self.serve()
+
+    def start_again(self):
+        """What changes while it is plugged in is left as at first."""
 
     def serve(self):
         # Its version, how big the packets of the endpoints are, and numbers and sizes with all their bits.
@@ -120,6 +127,10 @@ class Device:
             pass
 
     def introduce(self):
+        self.introduce_points()
+        self.send(1, 0, struct.pack("<BBBBHHH", self.speed, 0, 0, 0, VENDOR, self.product, 0x102))
+
+    def introduce_points(self):
         kinds, intervals, owners, packets = [NONE] * 32, [0] * 32, [0] * 32, [0] * 32
         kinds[0] = kinds[16] = CONTROL
         packets[0] = packets[16] = 64
@@ -132,7 +143,6 @@ class Device:
         classes = [[one[1][at] for one in self.interfaces] for at in range(3)]
         columns = [bytes(column).ljust(32, b"\0") for column in [numbers, *classes]]
         self.send(4, 0, struct.pack("<I", len(numbers)) + b"".join(columns))
-        self.send(1, 0, struct.pack("<BBBBHHH", self.speed, 0, 0, 0, VENDOR, self.product, 0x102))
 
     def attend(self, kind, number, body):
         if kind == 6:
@@ -377,12 +387,152 @@ class Mixed(Device):
                   (1, (0xFF, 0, 0), LOOP, None)]
 
 
-def arguments(folder, is_foreign):
+# Of 64x48, with its left half red and the right one blue, without the tables that are always the same: many
+# cameras leave them out.
+HALVES = bytes.fromhex(
+    "ffd8ffdb0043000302020302020303030304030304050805050404050a070706080c0a0c0c0b0a0b0b0d0e12100d0e110e0b"
+    "0b1016101113141515150c0f171816141812141514ffdb00430103040405040509050509140d0b0d14141414141414141414"
+    "14141414141414141414141414141414141414141414141414141414141414141414141414141414ffc00011080030004003"
+    "012200021101031101ffda000c03010002110311003f00f9d28a28afc30ff54c28a28a00f02a28a2bfdc63fc740a28a2803d"
+    "f68a28aff0e4ff0062c28a28a00f02a28a2bfdc63fc740a28a2803df68a28aff000e4ff62c28a28a00f02a28a2bfdc63fc74"
+    "0a28a2803fffd9")
+
+
+class Camera(Device):
+    """It sends images without stopping, without compressing (160x120, 30 in each second) or as JPEG (64x48).
+    In the first ones, the brightness of each point is its column, plus its row, plus the number of the image."""
+    product = 6
+    speed = 2
+    name = "Cámara de pruebas"
+    serial = "CAMARA"
+    WIDTH, HEIGHT, INTERVAL = 160, 120, 333333
+    # The way of the interface of the images, and what fits in each packet. There is one in each millisecond.
+    WAYS = {1: 512, 2: 3072}
+
+    def __init__(self, path):
+        self.way = 0
+        self.agreed = bytes(34)
+        self.is_sending = False
+        super().__init__(path)
+
+    def start_again(self):
+        self.way = 0
+        self.is_sending = False
+
+    def interfaces_now(self):
+        points = [] if self.way == 0 else [(0x81, 1, self.WAYS[self.way], 4)]
+        return [(0, (0x0E, 1, 0), [], None), (1, (0x0E, 2, 0), points, None)]
+
+    def introduce_points(self):
+        self.interfaces = self.interfaces_now()
+        super().introduce_points()
+
+    def configuration(self):
+        def of_class(*parts):
+            body = b"".join(parts)
+            return bytes([len(body) + 2, 0x24]) + body
+
+        def frame(kind, width, height):
+            size = width * height * 2
+            return of_class(struct.pack("<BBBHHIIIIBI", kind, 1, 0, width, height, size * 240, size * 240,
+                                        size, self.INTERVAL, 1, self.INTERVAL))
+
+        yuy2 = b"YUY2" + bytes.fromhex("00001000800000aa00389b71")
+        control = of_class(struct.pack("<BHHIBB", 1, 0x110, 13, 48000000, 1, 1))
+        formats = (of_class(struct.pack("<BBB16sBBBBBB", 4, 1, 1, yuy2, 16, 1, 0, 0, 0, 0))
+                   + frame(5, self.WIDTH, self.HEIGHT)
+                   + of_class(struct.pack("<BBBBBBBBB", 6, 2, 1, 1, 1, 0, 0, 0, 0))
+                   + frame(7, 64, 48))
+        header = of_class(struct.pack("<BBHBBBBBBBB", 1, 2, 15 + len(formats), 0x81, 0, 2, 0, 0, 0, 1, 0), b"\0")
+        data = bytes([8, 11, 0, 2, 0x0E, 3, 0, 0])
+        data += interface(0, (0x0E, 1, 0), []) + control
+        data += interface(1, (0x0E, 2, 0), []) + header + formats
+        for way, packet in self.WAYS.items():
+            # Those of more than 1024 go in several pieces.
+            pieces = -(-packet // 1024)
+            packet = packet // pieces | (pieces - 1) << 11
+            data += bytes([9, 4, 1, way, 1, 0x0E, 2, 0, 0]) + struct.pack("<BBBBHB", 7, 5, 0x81, 5, packet, 4)
+        return struct.pack("<BBHBBBBB", 9, 2, 9 + len(data), 2, 1, 0, 0x80, 250) + data
+
+    def descriptor(self):
+        # It has an association.
+        data = bytearray(super().descriptor())
+        data[4:7] = bytes([0xEF, 2, 1])
+        return bytes(data)
+
+    def asked(self, kind, number):
+        return self.agreed if kind in (1, 2) else None
+
+    def control(self, to, request, value, index, data):
+        if (to, request) == (0x21, 1) and value >> 8 in (1, 2):
+            one, frames = data[2], data[3]
+            if one not in (1, 2) or frames != 1:
+                return None
+            size = self.WIDTH * self.HEIGHT * 2 if one == 1 else len(HALVES)
+            self.agreed = struct.pack("<HBBIHHHHHII", 1, one, 1, self.INTERVAL, 0, 0, 0, 0, 0, size, 2000)
+            self.agreed = self.agreed.ljust(34, b"\0")
+            return b""
+        if (to, request) == (0xA1, 0x81):
+            return self.agreed
+        return super().control(to, request, value, index, data)
+
+    def attend(self, kind, number, body):
+        if kind == 9:
+            self.way = body[1]
+            self.is_sending = False
+            self.introduce_points()
+            self.send(11, number, bytes([SUCCESS, body[0], body[1]]))
+        elif kind == 12:
+            self.send(14, number, bytes([SUCCESS, body[0]]))
+            self.is_sending = True
+            threading.Thread(target=self.film, args=(self.connection,), daemon=True).start()
+        elif kind == 13:
+            self.is_sending = False
+            self.send(14, number, bytes([SUCCESS, body[0]]))
+        else:
+            super().attend(kind, number, body)
+
+    def film(self, connection):
+        """A packet in each millisecond, by tens, with something or only with its head."""
+        load = min(self.WAYS.get(self.way, 0), struct.unpack_from("<I", self.agreed, 22)[0])
+        is_raw = self.agreed[2] == 1
+        number, count, packets = 0, 0, collections.deque()
+        start = time.monotonic()
+        try:
+            while self.is_sending and self.connection is connection:
+                block = b""
+                for _ in range(10):
+                    if not packets and count * 1000 * 10 >= number * self.INTERVAL:
+                        image = self.image(number) if is_raw else HALVES
+                        pieces = [image[at:at + load - 2] for at in range(0, len(image), load - 2)]
+                        for at, piece in enumerate(pieces, 1):
+                            packets.append(bytes([2, 0x80 | number & 1 | (at == len(pieces)) << 1]) + piece)
+                        number += 1
+                    data = packets.popleft() if packets else b""
+                    block += struct.pack("<IIQBBH", 102, 4 + len(data), count, 0x81, SUCCESS, len(data)) + data
+                    count += 1
+                connection.sendall(block)
+                time.sleep(max(0, start + count / 1000 - time.monotonic()))
+        except OSError:
+            pass
+
+    def image(self, number):
+        data = bytearray(b"\x80" * (self.WIDTH * self.HEIGHT * 2))
+        for y in range(self.HEIGHT):
+            at = y * self.WIDTH * 2
+            data[at:at + self.WIDTH * 2:2] = bytes((x + y + number) & 0xFF for x in range(self.WIDTH))
+        return bytes(data)
+
+
+KNOWN = [("pad", Pad), ("loop", Loop), ("both", Both)]
+FOREIGN = [("plain", Plain), ("mixed", Mixed)]
+CAMERA = [("camera", Camera)]
+
+
+def arguments(folder, known):
     """Starts them, and says what QEMU needs to have them."""
     command = ["-device", "qemu-xhci,id=usb"]
-    known = [("pad", Pad), ("loop", Loop), ("both", Both)]
-    foreign = [("plain", Plain), ("mixed", Mixed)]
-    for port, (name, make) in enumerate(foreign if is_foreign else known, 1):
+    for port, (name, make) in enumerate(known, 1):
         path = folder / f"usb-{name}"
         make(path)
         command += ["-chardev", f"socket,id=line-{name},path={path}",

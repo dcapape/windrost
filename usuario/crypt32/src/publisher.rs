@@ -14,8 +14,10 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 /// What each root is accepted for: the same numbers as in `build.rs`.
-const FOR_PROGRAMS: u8 = 1;
+pub const FOR_PROGRAMS: u8 = 1;
 const FOR_DATES: u8 = 2;
+/// Those of windrost itself, which are not accepted for programs.
+pub const FOR_DRIVERS: u8 = 4;
 
 const CODE_SIGNING: &str = "1.3.6.1.5.5.7.3.3";
 const TIME_STAMPING: &str = "1.3.6.1.5.5.7.3.8";
@@ -135,7 +137,7 @@ fn date(signer: &Signer) -> Option<i64> {
     }
     let roots = roots(FOR_DATES, &others);
     others.retain(|one| !Arc::ptr_eq(one, &own));
-    let (error, _) = lead(own, others, roots, TIME_STAMPING, when, None);
+    let (error, _) = lead(own, others, roots, TIME_STAMPING, when, None, true);
     (error == 0).then_some(when)
 }
 
@@ -162,11 +164,15 @@ fn lead(
     usage: &str,
     time: i64,
     revocation: Option<Revocation>,
+    accepts_added: bool,
 ) -> (u32, Vec<Arc<Data>>) {
     // `webpki` does not look at the dates of a root.
     let is_current = |root: &Arc<Data>| (root.not_before()..=root.not_after()).contains(&time);
     roots.retain(is_current);
-    let mut added = system::added("Root", false);
+    let mut added = match accepts_added {
+        true => system::added("Root", false),
+        false => Vec::new(),
+    };
     added.retain(|root| root.is_self_issued() && is_current(root));
     let request = Request {
         certificate,
@@ -190,8 +196,9 @@ fn has_usage(certificate: &Data, wanted: &str) -> bool {
 }
 
 /// Whether the first signer of a message, whose content has already been compared with the
-/// program, is to be trusted.
-pub fn check(message: &Signed, revocation: Option<Revocation>, expires: bool) -> Verdict {
+/// program, is to be trusted. `uses` says with which roots. Those that somebody has added to the computer
+/// count as those for programs.
+pub fn check(message: &Signed, revocation: Option<Revocation>, expires: bool, uses: u8) -> Verdict {
     const CHAIN_REVOKED: u32 = 0x8009_2010;
     let refused = |error| Verdict {
         error,
@@ -215,9 +222,18 @@ pub fn check(message: &Signed, revocation: Option<Revocation>, expires: bool) ->
     let expires = expires || has_usage(&own, LIFETIME_SIGNING);
     let time = signed.filter(|_| !expires).unwrap_or(now as i64);
     let revocation = revocation.map(|how| Revocation { signed, ..how });
-    let roots = roots(FOR_PROGRAMS, &others);
+    let roots = roots(uses, &others);
     others.retain(|one| !Arc::ptr_eq(one, &own));
-    let (error, path) = lead(own, others, roots, CODE_SIGNING, time, revocation);
+    let accepts_added = uses & FOR_PROGRAMS != 0;
+    let (error, path) = lead(
+        own,
+        others,
+        roots,
+        CODE_SIGNING,
+        time,
+        revocation,
+        accepts_added,
+    );
     Verdict {
         error: match error {
             CHAIN_REVOKED => REVOKED,

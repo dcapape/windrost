@@ -9,6 +9,7 @@ bluetooth = { path = "../bluetooth" }
 comun = { path = "../comun" }
 ethernet = { path = "../ethernet" }
 firmware = { path = "../firmware" }
+gpt = { path = "../gpt" }
 i2c = { path = "../i2c" }
 usb = { path = "../usb" }
 wifi = { path = "../wifi" }

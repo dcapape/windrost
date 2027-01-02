@@ -26,6 +26,7 @@ mod host;
 mod i2c;
 mod information;
 mod input;
+mod installer;
 mod inventory;
 mod job;
 mod kept;
@@ -141,7 +142,7 @@ extern "C" fn kmain() -> ! {
     match fs::init() {
         Ok(size) => {
             println!("Disco: C:, {} MiB", size >> 20);
-            match fs::install(limine::modules()) {
+            match fs::install(limine::modules(), &mut |_| {}) {
                 Ok(count) => {
                     if count > 0 {
                         println!("Archivos del sistema actualizados: {count}");
@@ -157,6 +158,7 @@ extern "C" fn kmain() -> ! {
                 Err(error) => println!("No se pueden instalar los archivos: {:#x}", error.0),
             }
         }
+        Err(_) if limine::has(limine::INSTALL) => println!("Disco: se va a elegir uno"),
         Err(Status::NO_SUCH_FILE) => println!("Disco: no hay"),
         // It has already said why.
         Err(_) => println!("Disco: ninguno vale para C:"),
@@ -215,6 +217,9 @@ extern "C" fn kmain() -> ! {
     report::step("panel táctil");
     touchpad::init().expect("sin memoria para el panel táctil");
     report::show();
+    if limine::has(limine::INSTALL) {
+        installer::run();
+    }
 
     let command = limine::command_line();
     if command.starts_with("prueba=") {

@@ -242,6 +242,11 @@ pub unsafe extern "system" fn QueryActCtxW(
     written: *mut usize,
 ) -> Bool {
     const USE_ACTIVE: u32 = 4;
+    /// Instead of a context, `handle` is a module or an address in one: the one that was active
+    /// when it was loaded, which is not recorded. Then it is none, as for most.
+    const OF_MODULE: u32 = 8 | 0x10;
+    /// Otherwise, whoever asks for the context has to release it.
+    const NO_REFERENCE: u32 = 0x8000_0000;
     const BASIC: u32 = 1;
     const DETAILED: u32 = 2;
     const RUN_LEVEL: u32 = 5;
@@ -254,8 +259,11 @@ pub unsafe extern "system" fn QueryActCtxW(
         RUN_LEVEL => 12,
         _ => return fail(error::INVALID_PARAMETER),
     };
+    let mut active = handle;
     if class == BASIC {
-        let mut active = handle;
+        if flags & OF_MODULE != 0 {
+            active = 0;
+        }
         if flags & USE_ACTIVE != 0 {
             // SAFETY: the pointer is valid during the call.
             unsafe {
@@ -277,8 +285,33 @@ pub unsafe extern "system" fn QueryActCtxW(
             return fail(error::INSUFFICIENT_BUFFER);
         }
         target.copy_from_nonoverlapping(answer.as_ptr(), needed);
+        if class == BASIC && flags & NO_REFERENCE == 0 {
+            AddRefActCtx(active);
+        }
     }
     TRUE
+}
+
+/// Specific to windrost, for `user32.dll`: whether the manifest of the active context, or that of
+/// the program, asks for the new controls of `comctl32.dll`.
+#[unsafe(no_mangle)]
+pub extern "system" fn MiosAsksForNewControls() -> Bool {
+    let mut active = 0;
+    // SAFETY: the place is valid, and the context does not go away until it is released.
+    let manifest = unsafe {
+        GetCurrentActCtx(&mut active);
+        let manifest = match context(active) {
+            Some(context) => manifest_at(&context.source, context.resource),
+            None => manifest_at(&path_of(0), None),
+        };
+        ReleaseActCtx(active);
+        manifest
+    };
+    let asks = |manifest: String| {
+        let manifest = manifest.to_ascii_lowercase();
+        manifest.contains("microsoft.windows.common-controls")
+    };
+    manifest.is_some_and(asks) as Bool
 }
 
 /// What a program says about itself in its manifest: whether it copes with long paths, with each

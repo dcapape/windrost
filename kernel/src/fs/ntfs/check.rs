@@ -1,12 +1,13 @@
 //! Walks the whole volume and says what is wrong with it.
 
+use super::super::fat::Entry;
 use super::index::{self, Item};
 use super::record::{
     BITMAP, DIRECTORY, File, IN_USE, INDEX_ALLOCATION, INDEX_ROOT, REPARSE, Record, Run, Value,
     total, u64_at,
 };
 use super::{
-    BAD, EXTEND, FIRST_USER, MFT, MIRRORED, NAME, NAME_LENGTH, NAME_SPACE, NAME_SUMMARY, ROOT,
+    BAD, DOS, EXTEND, FIRST_USER, MFT, MIRRORED, NAME, NAME_LENGTH, NAME_SPACE, NAME_SUMMARY, ROOT,
     Result, Segment, Volume, number_of,
 };
 use alloc::collections::BTreeMap;
@@ -42,7 +43,72 @@ impl Findings {
     }
 }
 
+/// What another system would find going over the records, without trusting the folders.
+pub struct Survey {
+    /// Each name with its file.
+    pub files: Vec<(String, Entry)>,
+    /// Files that cannot be read.
+    pub broken: usize,
+    /// Clusters that would end up being of two files.
+    pub problems: Vec<String>,
+}
+
 impl Volume {
+    /// For a volume that was cut without a journal: what can still be saved of it.
+    pub fn survey(&mut self) -> Result<Survey> {
+        let mut findings = Findings {
+            problems: Vec::new(),
+            used: alloc::vec![0; (self.clusters as usize).div_ceil(8)],
+        };
+        let (mut files, mut broken) = (Vec::new(), 0);
+        for number in 0..self.records {
+            if !self.is_used(number)? {
+                continue;
+            }
+            let record = match self.read_raw(number).and_then(|raw| Record::decode(&raw)) {
+                Ok(record) => record,
+                Err(_) => {
+                    broken += 1;
+                    continue;
+                }
+            };
+            if record.flags & IN_USE == 0 || record.base != 0 {
+                continue;
+            }
+            let Ok(file) = self.load(number) else {
+                broken += 1;
+                continue;
+            };
+            let path = alloc::format!("registro {number}");
+            findings.claim(&path, &file.list, self.clusters);
+            for attr in &file.attrs {
+                if let Value::Stored(stored) = &attr.value {
+                    findings.claim(&path, &stored.runs, self.clusters);
+                }
+            }
+            // Those of the volume itself may have neither contents nor others inside.
+            let has_something = file.is_directory() || file.find(super::DATA, "").is_some();
+            if number >= FIRST_USER && has_something {
+                for name in file.names().filter(|name| name[NAME_SPACE] != DOS) {
+                    files.push((index::text(name), self.entry(&file, name)?));
+                }
+            }
+        }
+        for cluster in 0..self.clusters {
+            let is_of_someone = findings.used[cluster as usize / 8] & 1 << (cluster % 8) != 0;
+            if is_of_someone && !self.is_cluster_used(cluster)? {
+                let text = alloc::format!("el grupo {cluster} tiene datos y figura libre");
+                findings.problems.push(text);
+                break;
+            }
+        }
+        Ok(Survey {
+            files,
+            broken,
+            problems: findings.problems,
+        })
+    }
+
     pub fn check(&mut self) -> Result<Vec<String>> {
         self.refresh_names()?;
         let mut findings = Findings {

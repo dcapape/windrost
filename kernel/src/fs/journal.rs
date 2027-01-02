@@ -5,14 +5,16 @@
 //!
 //! The contents of files do not go through the journal, but always reach the disk before the
 //! folders that name them. The journal goes in the gap between the partition table and the first
-//! partition, which nobody uses on windrost disks:
+//! partition, which nobody uses on windrost disks. In those with a GPT table, which is in that gap, it
+//! goes at the end of the partition, after the volume:
 //!
 //! | Sectors | Contents |
 //! |---|---|
-//! | 1 | mark, sequence number, how many sectors there are and checksum |
+//! | first | mark, sequence number, how many sectors there are and checksum |
 //! | following | where each one goes, with four bytes per number |
 //! | following | their contents |
 
+use super::bounds::Bounds;
 use super::disk::{Disk, SECTOR};
 use super::fat::{put32, u32_at};
 use super::flight::{Flights, Segment};
@@ -25,16 +27,18 @@ use comun::nt::Status;
 type Result<T = ()> = core::result::Result<T, Status>;
 type Sector = [u8; SECTOR];
 
+/// Where it starts in the gap.
 pub const HEADER: u32 = 1;
 pub const MAGIC: &[u8; 8] = b"MIOSDIAR";
 const PER_TABLE_SECTOR: usize = SECTOR / 4;
 /// Those that fit in the gap, of 2047 sectors.
 const MAX_SECTORS: usize = 2000;
-/// What follows the largest journal.
-pub const END: u32 = HEADER + (1 + MAX_SECTORS.div_ceil(PER_TABLE_SECTOR) + MAX_SECTORS) as u32;
+/// What the largest journal takes up.
+pub const LENGTH: u32 = (1 + MAX_SECTORS.div_ceil(PER_TABLE_SECTOR) + MAX_SECTORS) as u32;
 /// From here on it is worth saving. It leaves plenty of room to finish an operation.
 const MANY_SECTORS: usize = 512;
-/// First sector of the partitions windrost creates.
+/// First sector of the partitions windrost creates, and what it leaves for the journal at the end of
+/// those of a GPT disk.
 pub const RESERVED: u32 = 2048;
 
 /// The cluster table and its copies.
@@ -45,6 +49,8 @@ pub struct Tables {
     pub count: u32,
     /// Where the volume ends.
     pub end: u32,
+    /// Where the journal starts, outside of the volume.
+    pub journal: u32,
 }
 
 pub struct Journal {
@@ -114,7 +120,7 @@ impl Journal {
     /// The change recorded in the journal, if it is whole.
     fn load(&mut self) -> Result<Option<BTreeMap<u32, Box<Sector>>>> {
         let mut header = [0; SECTOR];
-        self.disk.read(HEADER, &mut header)?;
+        self.disk.read(self.tables.journal, &mut header)?;
         let count = u32_at(&header, 16) as usize;
         if header[..8] != *MAGIC || !(1..=MAX_SECTORS).contains(&count) {
             return Ok(None);
@@ -122,7 +128,7 @@ impl Journal {
         self.sequence = u64_at(&header, 8);
         let table_sectors = count.div_ceil(PER_TABLE_SECTOR);
         let mut data = alloc::vec![0; (1 + table_sectors + count) * SECTOR];
-        self.disk.read(HEADER, &mut data)?;
+        self.disk.read(self.tables.journal, &mut data)?;
         let expected = u64_at(&data, CHECKSUM);
         put64(&mut data, CHECKSUM, 0);
         if checksum(&data) != expected {
@@ -288,7 +294,7 @@ impl Journal {
         self.sync()?;
         let log = self.encode();
         self.in_use = true;
-        self.write(HEADER, &log)?;
+        self.write(self.tables.journal, &log)?;
         self.sync()?;
         self.apply()
     }
@@ -346,8 +352,59 @@ impl Journal {
         Ok(())
     }
 
+    /// Saves all the changes without the journal, in several steps. Each one is whole on the disk before
+    /// the next starts. `shape` says what a sector has in a step, if it has to be written in it.
+    pub fn commit_in_steps(
+        &mut self,
+        steps: usize,
+        shape: impl Fn(usize, u32, &Sector) -> Option<Sector>,
+    ) -> Result {
+        debug_assert!(self.undo.is_none(), "se guarda algo a medias");
+        for step in 0..steps {
+            self.sync()?;
+            let mut runs: Vec<(u32, Vec<u8>)> = Vec::new();
+            for (&number, data) in &self.pending {
+                let Some(data) = shape(step, number, data) else {
+                    continue;
+                };
+                match runs.last_mut() {
+                    Some((first, run)) if *first + (run.len() / SECTOR) as u32 == number => {
+                        run.extend_from_slice(&data);
+                    }
+                    _ => runs.push((number, data.to_vec())),
+                }
+            }
+            for (number, data) in runs {
+                self.write(number, &data)?;
+            }
+        }
+        self.sync()?;
+        self.pending.clear();
+        Ok(())
+    }
+
+    /// Writes some of the changes, which are still to be saved with the others.
+    pub fn write_some(&mut self, shape: impl Fn(u32, &Sector) -> Option<Sector>) -> Result {
+        let some = self.pending.iter();
+        let some = some.filter_map(|(&number, data)| Some((number, shape(number, data)?)));
+        for (number, data) in some.collect::<Vec<_>>() {
+            self.write(number, &data)?;
+        }
+        Ok(())
+    }
+
+    /// Where it may be written from now on.
+    pub fn limit(&mut self, bounds: Bounds) {
+        self.disk.limit(bounds);
+    }
+
+    /// Whether there is nothing to save.
+    pub fn is_empty(&self) -> bool {
+        self.pending.is_empty()
+    }
+
     /// Waits until what was written is really on the disk.
-    fn sync(&mut self) -> Result {
+    pub fn sync(&mut self) -> Result {
         if self.unflushed {
             self.disk.flush()?;
             self.unflushed = false;
@@ -360,7 +417,7 @@ impl Journal {
     fn clear(&mut self) -> Result {
         if self.in_use {
             self.sync()?;
-            self.write(HEADER, &[0; SECTOR])?;
+            self.write(self.tables.journal, &[0; SECTOR])?;
             self.in_use = false;
         }
         Ok(())
