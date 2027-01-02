@@ -19,6 +19,7 @@ The state of the Windows commands, the certificates and the private keys of wind
 | Network | `ping`, `tracert`, `nslookup`, `netstat`, `arp`, `route`, `curl` |
 | System | `setx`, `systeminfo`, `clip`, `choice`, `chcp`, `help`, `rundll32`, `regsvr32` |
 | Services, tasks and permissions | `sc`, `net`, `schtasks`, `icacls`, `takeown`, `secedit`, `sfc`, `auditpol`, and the windows `services.msc` and `taskschd.msc` |
+| Accounts | `net user`, `net localgroup`, `net accounts`, `runas /user`, `whoami`, and the window `lusrmgr.msc` |
 | Devices | `pnputil`, and the window `devmgmt.msc` |
 | Event log | `wevtutil`, `eventcreate`, and the window `eventvwr` |
 | Shared folders | `net use`, `net share`, `net view`, and `pushd` with `\\computer\folder` |
@@ -122,12 +123,12 @@ decrypt or agree on a key. It also knows which authorities the user has decided 
 ### Commands
 
 - PowerShell, `wmic`, `chkdsk`, `diskpart`, `dism` and `bcdedit`.
-- Of `net`, printers, who is connected (`net session`, `net file`) and changing users or groups, except for the
-  password of the user. It does show them, with `net user` and `net localgroup`.
+- Of `net`, printers and who is connected (`net session`, `net file`). `net accounts` shows the rules of the passwords, but
+  does not change them, and `net user` has no expiration, hours or computers.
 - `driverquery`.
 - Managing another computer with `sc`, `schtasks`, `takeown`,
-  `services.msc` or `taskschd.msc`.
-- `mmc.exe` only has the consoles of the services, the scheduled tasks, the events and the devices, and cannot make others.
+  `services.msc`, `taskschd.msc` or `lusrmgr.msc`.
+- `mmc.exe` only has the consoles of the services, the scheduled tasks, the events, the accounts and the devices, and cannot make others.
 - `certreq`, and asking an authority for a certificate.
 
 ### Certificates
