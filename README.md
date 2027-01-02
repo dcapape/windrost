@@ -305,7 +305,8 @@ cargo xtask test power-cuts               # simulated and real power cuts
 > `cargo xtask test` with no names runs every scenario. Some of them, such as `compare`, also run
 > test programs on your own Windows to compare the results, and open windows on it.
 
-Registry tests run only inside windrost, never on the host. [CLAUDE.md](CLAUDE.md) explains why.
+Registry tests run only inside windrost, never on the host, as the
+[development guide](docs/development.md#principles) says.
 
 ## Current limitations
 
@@ -347,7 +348,6 @@ The full list is in [Compatibility](docs/compatibility.md#system-limitations).
 | [Commands, certificates and keys](docs/commands-and-certificates.md) | What is done and what is missing of the Windows commands, the certificates and the private keys |
 | [Development guide](docs/development.md) | Source code layout, tests and updating components |
 | [Component inventory](COMPONENTS.md) | Version, license and purpose of everything third-party |
-| [Rules for working on windrost](CLAUDE.md) | Why registry tests run only inside windrost, how branches are cleaned up, and our fork of the desktop |
 | [GPL exception](EXCEPTION.md) | Additional permission for programs that run on windrost |
 
 ## Third-party components

@@ -13,7 +13,7 @@ your computer, see [Getting started](../README.md#getting-started).
 
 - **Public documentation only.** No leaked or decompiled Windows code.
 - **The registry is only tested inside windrost.** Never create, change or delete registry keys on the
-  host Windows, not even temporary ones. [CLAUDE.md](../CLAUDE.md) has the full rule.
+  host Windows, not even temporary ones.
 - **Do not pretend.** When something is not supported, a function returns an appropriate error instead
   of claiming success.
 - Identifiers are in English. Comments, messages and commits are in Spanish, except the comments of
