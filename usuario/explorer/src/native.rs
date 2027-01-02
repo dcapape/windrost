@@ -107,6 +107,7 @@ unsafe extern "system" {
 #[link(name = "kernel32", kind = "raw-dylib")]
 unsafe extern "system" {
     pub fn GetCommandLineW() -> *const u16;
+    pub fn GetLogicalDrives() -> u32;
 }
 
 #[link(name = "ole32", kind = "raw-dylib")]

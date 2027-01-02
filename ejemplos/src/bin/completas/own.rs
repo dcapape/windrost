@@ -48,6 +48,14 @@ unsafe extern "system" {
         restrict: u64,
         target: *mut u64,
     ) -> i32;
+    fn GetTokenInformation(
+        token: u64,
+        class: u32,
+        target: *mut u32,
+        size: u32,
+        needed: *mut u32,
+    ) -> i32;
+    fn SetTokenInformation(token: u64, class: u32, data: *const u64, size: u32) -> i32;
     fn LogonUserW(
         name: *const u16,
         domain: *const u16,
@@ -306,6 +314,37 @@ unsafe fn accounts() {
     }
 }
 
+/// What a browser does with its credentials before confining a page.
+unsafe fn weaker(token: u64) {
+    const PRIVILEGES: u32 = 3;
+    const DEFAULT_LIST: u32 = 6;
+    const NO_PRIVILEGES: u32 = 1;
+    unsafe {
+        let mut less = 0;
+        let status = CreateRestrictedToken(token, NO_PRIVILEGES, 0, 0, 0, 0, 0, 0, &mut less);
+        check("sin privilegios", done(status), Ok(()));
+        let (mut data, mut needed) = ([0_u32; 128], 0);
+        let status = GetTokenInformation(less, PRIVILEGES, data.as_mut_ptr(), 512, &mut needed);
+        check("solo queda uno", (done(status), data[0]), (Ok(()), 1));
+        // A list with one rule about the user, `S-1-5-21-0-0-0-1000`: which kind, and what it says.
+        let list = |kind: u32, rights: u32| {
+            let user = [0x501, 0x500_0000, 21, 0, 0, 0, 1000];
+            let mut list = vec![0x2C_0002, 1, 0x24_0000 | kind, rights];
+            list.extend(user);
+            list
+        };
+        let mut set = |list: &[u32]| {
+            let pointer = list.as_ptr() as u64;
+            done(SetTokenInformation(less, DEFAULT_LIST, &pointer, 8))
+        };
+        const ALL: u32 = 0x1000_0000;
+        const READ: u32 = 0x8000_0000;
+        check("permisos de siempre", set(&list(0, ALL)), Ok(()));
+        check("más estrictos no", set(&list(0, READ)), Err(50));
+        check("ni que prohíban", set(&list(1, ALL)), Err(50));
+    }
+}
+
 unsafe fn tokens() {
     unsafe {
         let mut token = 0;
@@ -317,8 +356,9 @@ unsafe fn tokens() {
         check("para el hilo", done(SetThreadToken(0, token)), Ok(()));
         check("en su nombre", done(ImpersonateLoggedOnUser(token)), Ok(()));
         let mut less = 9;
-        let status = CreateRestrictedToken(token, 1, 0, 0, 0, 0, 0, 0, &mut less);
+        let status = CreateRestrictedToken(token, 0, 0, 0, 0, 0, 1, 1, &mut less);
         check("no finge que encierra", (done(status), less), (Err(50), 0));
+        weaker(token);
         let name = wide("usuario");
         let status = LogonUserW(name.as_ptr(), null(), name.as_ptr(), 2, 0, &mut less);
         check("no hay contraseñas", done(status), Err(1326));

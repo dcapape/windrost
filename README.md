@@ -307,7 +307,8 @@ cargo xtask test power-cuts               # simulated and real power cuts
 > `cargo xtask test` with no names runs every scenario. Some of them, such as `compare`, also run
 > test programs on your own Windows to compare the results, and open windows on it.
 
-Registry tests run only inside windrost, never on the host. [CLAUDE.md](CLAUDE.md) explains why.
+Registry tests run only inside windrost, never on the host, as the
+[development guide](docs/development.md#principles) says.
 
 ## Current limitations
 
@@ -315,7 +316,7 @@ Registry tests run only inside windrost, never on the host. [CLAUDE.md](CLAUDE.m
   acceleration. Of real computers, only one laptop has been tried. Use only
   [the image that keeps `C:` in memory](docs/user-guide.md#without-any-disk) on them: the normal one looks
   for disks.
-- **USB and Bluetooth:** only keyboards, mice, USB sticks with FAT32, or NTFS only to read, and, over Bluetooth, also
+- **USB and Bluetooth:** only keyboards, mice, USB sticks with FAT32, exFAT or NTFS, and, over Bluetooth, also
   loudspeakers and headphones. Programs can talk on their own to HID and WinUSB devices.
   Of the Bluetooth adapters that need a firmware file, only those of MediaTek have it, and no real
   adapter has been tested yet.
@@ -332,8 +333,8 @@ Registry tests run only inside windrost, never on the host. [CLAUDE.md](CLAUDE.m
 - **Network:** the firewall has no profiles for each kind of network, and IPv6 has not been tested on a
   real network.
 - **Security:** there is a single user. Programs ask before changing the system, but, unless you change the
-  permissions of a file, they can read and change all of yours. The disk is not encrypted, the web
-  browser runs without its sandbox, and nobody has audited any of this, so do not use windrost with sensitive
+  permissions of a file, they can read and change all of yours. The disk is not encrypted, the sandbox
+  of the web browser is recent, and nobody has audited any of this, so do not use windrost with sensitive
   data.
 - **Printing:** only to a PDF file.
 
@@ -349,7 +350,6 @@ The full list is in [Compatibility](docs/compatibility.md#system-limitations).
 | [Commands, certificates and keys](docs/commands-and-certificates.md) | What is done and what is missing of the Windows commands, the certificates and the private keys |
 | [Development guide](docs/development.md) | Source code layout, tests and updating components |
 | [Component inventory](COMPONENTS.md) | Version, license and purpose of everything third-party |
-| [Rules for working on windrost](CLAUDE.md) | Why registry tests run only inside windrost, how branches are cleaned up, and our fork of the desktop |
 | [GPL exception](EXCEPTION.md) | Additional permission for programs that run on windrost |
 
 ## Third-party components

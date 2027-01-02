@@ -15,7 +15,7 @@ The state of the Windows commands, the certificates and the private keys of wind
 
 | Area | Commands |
 |---|---|
-| Files and text | `findstr`, `fc`, `xcopy`, `robocopy`, `attrib`, `tree`, `forfiles`, `tar`, `certutil`, and `find`, `sort` and `timeout`, the Windows ones only inside `cmd` |
+| Files and text | `findstr`, `fc`, `xcopy`, `robocopy`, `attrib`, `tree`, `forfiles`, `format`, `tar`, `certutil`, and `find`, `sort` and `timeout`, the Windows ones only inside `cmd` |
 | Network | `ping`, `tracert`, `nslookup`, `netstat`, `arp`, `route`, `curl` |
 | System | `setx`, `systeminfo`, `clip`, `choice`, `chcp`, `help`, `rundll32`, `regsvr32` |
 | Services, tasks and permissions | `sc`, `net`, `schtasks`, `icacls`, `takeown`, `secedit`, `sfc`, `auditpol`, and the windows `services.msc` and `taskschd.msc` |

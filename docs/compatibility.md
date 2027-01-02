@@ -58,6 +58,10 @@ behind them, and say so with the error that Windows gives in that case:
   (`RegSaveKeyW`, `RegRestoreKeyW`, `RegLoadKeyW`). A file that Windows left half written, whose last
   changes are in its `.LOG1` and `.LOG2`, is rejected.
 - `InitiateShutdownW` fails with a missing-privilege error.
+- `CreateRestrictedToken` only accepts `LUA_TOKEN`, which gives a medium integrity token, and
+  `DISABLE_MAX_PRIVILEGE`, which takes the privileges away. It fails when asked to disable or restrict
+  identifiers: windrost cannot enforce that, and claiming otherwise would be misleading. For the same
+  reason, `SetTokenInformation` only accepts default permissions that let the user do everything.
 
 **`kernelbase`**
 - Has `WaitOnAddress` and the functions that wake it, which on Windows are not in `kernel32`: some programs look for them
@@ -66,9 +70,6 @@ behind them, and say so with the error that Windows gives in that case:
 **`msi`**
 - Says which products `msiexec` has installed, with their version and folder (`MsiGetProductInfo`,
   `MsiQueryProductState`, `MsiEnumProducts`). Programs cannot install or open packages with it.
-- `CreateRestrictedToken` only accepts `LUA_TOKEN`, which gives a medium integrity token. It fails
-  when asked to disable or restrict identifiers: windrost cannot enforce that, and claiming otherwise
-  would be misleading.
 
 **`ntdll`**
 - It exports all the functions in Wine's list that exist in 64-bit Windows, so that programs can start, but
@@ -303,6 +304,8 @@ behind them, and say so with the error that Windows gives in that case:
   itself. One socket can serve both (`IPV6_V6ONLY`).
 - Overlapped operations can report through an event, a completion port or a function. `AcceptEx`,
   `ConnectEx`, `TransmitFile` and the other extensions are available, except registered I/O (RIO).
+- `WSADuplicateSocketW` gives a socket to another program, also to a confined one that could not open it. From
+  then on, what each one changes with `setsockopt` or `ioctlsocket` does not reach the other.
 - Raw sockets are supported and see whole packets.
 - Programs based on `tokio` work, and those based on `libuv`, such as Node and Bun.
 
@@ -410,11 +413,29 @@ behind them, and say so with the error that Windows gives in that case:
   [some others](#system-limitations) on their own. They are plugged into the computer or into a
   hub, with up to five hubs in a row and the first 15 ports of each one. No real hub has been tried yet.
 - USB sticks, and the disks and card readers that work like them (bulk-only SCSI), are drives if they have
-  FAT32 or NTFS, with an MBR partition table or none, and sectors of 512 bytes. Only the first partition of
-  those is seen, and those with NTFS can only be read. exFAT, FAT16, GPT tables and disc drives are not supported. They have been tested with those
-  that VirtualBox emulates, not with a real one yet.
-- What is written to a stick is saved within a second or so. They have no journal, no links and no Recycle
-  Bin, and they cannot be ejected or formatted. If one is unplugged, what was open in it gives an error.
+  FAT32, exFAT or NTFS, with an MBR partition table or none, and sectors of 512 bytes. Only the first partition of
+  those is seen. FAT16, GPT tables and disc drives are not supported. They have been tested with those
+  that VirtualBox and QEMU emulate, not with a real one yet.
+- What is written to a stick is saved within a second or so. They have no links and no Recycle
+  Bin. If one is unplugged, what was open in it gives an error.
+- They have no journal, because it would have no place where other systems did not step on it. Instead, each save
+  goes in an order, and waits for the disk between the steps: what is new is written in free space first, then
+  what points to it, and what has been deleted is only given as free at the end.
+  - On exFAT, a cut leaves each file as before or as after, and at most some space that nobody uses.
+  - On NTFS, the volume is marked as in use before the first change, in `$Volume` and its copy, and the mark is
+    removed two seconds after the last one, or on ejecting. `$LogFile` is left empty, as `chkdsk` does, so
+    that Windows does not apply old changes. This is weaker than a journal: a cut can leave a folder half changed,
+    or the record of the file that was being changed. The mark makes Windows check it, and until then windrost only reads it.
+- An NTFS volume of another system is only read if it was not taken out well, if Windows is hibernating in
+  it, if its `$LogFile` has changes to apply, if it is not version 3.1 or if something in it is not consistent. If a
+  damaged structure is found later, nothing else is written. Compressed and encrypted files are not supported.
+- Formatting is always quick. It only erases the partition of the drive, or the whole stick if it has no table.
+  With a GPT table, or several partitions and none that it knows, it refuses. What is written has been checked
+  with `fsck.fat`, `fsck.exfat` and `ntfsfix`, not with a real Windows yet.
+- Programs eject with `CM_Request_Device_EjectW`, or with `FSCTL_LOCK_VOLUME`, `FSCTL_DISMOUNT_VOLUME` and
+  `IOCTL_STORAGE_EJECT_MEDIA`. Those that register a folder with `RegisterDeviceNotification` or
+  `CM_Register_Notification` do not prevent it, but they are not asked: the drive goes away and they get `WM_DEVICECHANGE`.
+  They format with `SHFormatDrive`. `FMIFS.dll` and the formatting of WMI and VDS are missing.
 - Bluetooth has been tested only with a made-up radio, not with a real adapter yet.
 - Bluetooth adapters have to be of the standard kind (class E0, 01, 01). Many recent ones also need a
   file, their firmware, each time they are turned on. windrost brings those of MediaTek for MT7902, MT7921,
@@ -768,8 +789,12 @@ with the real ones, on Linux and with Wine, and tested in windrost.
 - The files of `C:` have an owner, permissions and an integrity level, which the kernel checks when they are
   opened, run, renamed or deleted. They are not in the volume as Windows keeps them, but in a file of
   the system, and only what somebody has changed is kept. Compared with Windows:
-  - What a file inherits is worked out each time. A change in a folder reaches everything inside at once, and a
-    file that is moved takes what its new folder gives.
+  - What a file inherits is worked out each time, so a change in a folder reaches everything inside at once, also
+    with `SetFileSecurity`, which on Windows only changes the folder.
+  - What is moved keeps what it inherited in its old folder, as on Windows, until its permissions or those of its new
+    folder change. Explorer does give it those of the new folder, also as on Windows. What the programs of the system
+    move, and what goes to a place whose permissions windrost decides, such as `Program Files` itself, takes those
+    of its place.
   - `TrustedInstaller` owns the root, `C:\Windows`, `System32`, both `Program Files` and the files that windrost
     brings in them. The other folders inside are of the administrators. The folder of the guardian and the files
     that windrost depends on cannot be changed, not even by taking them.

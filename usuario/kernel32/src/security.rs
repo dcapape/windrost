@@ -577,7 +577,8 @@ pub unsafe extern "system" fn GetTokenInformation(
     answer
 }
 
-/// Only the integrity level can be changed, and only to a lower one.
+/// Only the integrity level can be changed, and only to a lower one. The default permissions are
+/// accepted if they say what already happens, see `is_usual`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetTokenInformation(
     token: u64,
@@ -585,6 +586,19 @@ pub unsafe extern "system" fn SetTokenInformation(
     data: *const u64,
     size: u32,
 ) -> Bool {
+    const TOKEN_DEFAULT_DACL: u32 = 6;
+    if class == TOKEN_DEFAULT_DACL {
+        if data.is_null() || size < 8 {
+            return fail(error::INVALID_PARAMETER);
+        }
+        if level_of(token).is_none() {
+            return FALSE;
+        }
+        return match unsafe { is_usual(data.read_unaligned() as *const u8) } {
+            true => TRUE,
+            false => fail(error::NOT_SUPPORTED),
+        };
+    }
     if class != TOKEN_INTEGRITY_LEVEL {
         return fail(error::NOT_SUPPORTED);
     }
@@ -602,6 +616,27 @@ pub unsafe extern "system" fn SetTokenInformation(
         return fail(error::INVALID_PARAMETER);
     }
     control(operation::SET_LEVEL, token, level as u64, 0)
+}
+
+/// Whether a list lets the user do everything and forbids nothing to anybody, as with the objects
+/// that are not files, which have no permissions here: their names and the integrity level are what
+/// keeps them apart. Accepting a stricter one would be promising what nobody enforces.
+unsafe fn is_usual(list: *const u8) -> bool {
+    if list.is_null() {
+        return false;
+    }
+    let list = unsafe { slice::from_raw_parts(list, crate::acl::list_size(list)) };
+    let Some(rules) = access::rules_of(list).map(access::Rules) else {
+        return false;
+    };
+    let is_all =
+        |rule: &access::Rule| access::map_generic(rule.rights) & access::ALL == access::ALL;
+    rules.clone().all(|rule| rule.kind != access::DENY) && { rules }.any(|rule| {
+        rule.kind == access::ALLOW
+            && rule.flags & access::ONLY_INHERITED == 0
+            && rule.who == USER
+            && is_all(&rule)
+    })
 }
 
 /// `S-1-5-…`, in a block that is released with `LocalFree`.
@@ -830,9 +865,9 @@ pub extern "system" fn ImpersonateLoggedOnUser(token: u64) -> Bool {
     done
 }
 
-/// Credentials with which less can be done. Only those of a user who is not an administrator, which
-/// is a level that the kernel enforces: saying yes to the rest would be treating as confined someone
-/// who is not.
+/// Credentials with which less can be done: without privileges, or those of a user who is not an
+/// administrator, which is a level. The kernel enforces both. Saying yes to the rest would be treating
+/// as confined someone who is not.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateRestrictedToken(
     token: u64,
@@ -853,7 +888,7 @@ pub unsafe extern "system" fn CreateRestrictedToken(
         return fail(error::INVALID_PARAMETER);
     }
     unsafe { *target = 0 };
-    if flags & !NO_PRIVILEGES != LIMITED_USER || disable_count != 0 || restrict_count != 0 {
+    if flags & !(NO_PRIVILEGES | LIMITED_USER) != 0 || disable_count != 0 || restrict_count != 0 {
         return fail(error::NOT_SUPPORTED);
     }
     let Some(level) = level_of(token) else {
@@ -864,7 +899,7 @@ pub unsafe extern "system" fn CreateRestrictedToken(
         return FALSE;
     }
     let level = level.min(integrity::MEDIUM);
-    if control(operation::SET_LEVEL, copy, level as u64, 0) == FALSE {
+    if flags & LIMITED_USER != 0 && control(operation::SET_LEVEL, copy, level as u64, 0) == FALSE {
         crate::file::CloseHandle(copy);
         return FALSE;
     }
@@ -874,7 +909,10 @@ pub unsafe extern "system" fn CreateRestrictedToken(
             gone |= crate::privileges::bit(luid);
         }
     }
-    crate::privileges::change(copy, [0, 0, gone]);
+    if crate::privileges::change(copy, [0, 0, gone]) == FALSE {
+        crate::file::CloseHandle(copy);
+        return FALSE;
+    }
     unsafe { *target = copy };
     TRUE
 }

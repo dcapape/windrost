@@ -53,6 +53,7 @@ unsafe extern "system" {
         size: u32,
         needed: *mut u32,
     ) -> i32;
+    fn SetFileSecurityW(name: *const u16, parts: u32, descriptor: *const u8) -> i32;
     fn LookupAccountSidW(
         system: *const u16,
         sid: *const u8,
@@ -144,6 +145,17 @@ pub fn descriptor(path: &[u16]) -> Option<Vec<u8>> {
             0 => return None,
             _ => return Some(data),
         }
+    }
+}
+
+/// Something has been moved here: besides its own rules, it has those that its folder gives. It may
+/// not be possible, and then it has those that it had.
+pub fn inherit_again(path: &[u16]) {
+    if let Some(data) = descriptor(path) {
+        let name = terminated(path);
+        // SAFETY: the text ends in a null, and the descriptor is whole. What is inherited in it does
+        // not count: the system works it out.
+        unsafe { SetFileSecurityW(name.as_ptr(), LIST_PART, data.as_ptr()) };
     }
 }
 

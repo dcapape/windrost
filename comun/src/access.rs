@@ -120,6 +120,8 @@ pub const PROTECT: u32 = 0x8000_0000;
 pub const UNPROTECT: u32 = 0x2000_0000;
 pub const PROTECT_AUDIT: u32 = 0x4000_0000;
 pub const UNPROTECT_AUDIT: u32 = 0x1000_0000;
+/// Only ours: what the list says that is inherited stays, even if the folder gives something else.
+pub const AS_IT_IS: u32 = 0x0800_0000;
 
 /// What goes before the identifier in a rule: kind, options, size and rights.
 pub const RULE: usize = 8;
