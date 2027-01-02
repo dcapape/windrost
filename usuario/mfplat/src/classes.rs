@@ -82,20 +82,6 @@ pub extern "system" fn MFShutdown() -> HRESULT {
 
 // --- What there is none of ---
 
-/// Cameras and microphones: none.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn MFEnumDeviceSources(
-    _list: *mut c_void,
-    target: *mut *mut c_void,
-    count: *mut u32,
-) -> HRESULT {
-    unsafe {
-        put(target, std::ptr::null_mut());
-        put(count, 0);
-    }
-    HRESULT(0)
-}
-
 /// The functions that make an object that there is not. They say so and leave nothing.
 macro_rules! missing {
     ($($name:ident($($argument:ident),*);)*) => {$(
@@ -116,8 +102,6 @@ missing! {
     MFCreateADTSMediaSink(_bytes, _kind);
     MFCreateASFMediaSink(_bytes);
     MFCreateAggregateSource(_sources);
-    MFCreateDeviceSource(_list);
-    MFCreateDeviceSourceActivate(_list);
     MFCreateFMPEG4MediaSink(_bytes, _video, _audio);
     MFCreateLegacyMediaBufferOnMFMediaBuffer(_sample, _buffer, _offset);
     MFCreateMP3MediaSink(_bytes);

@@ -124,6 +124,21 @@ fn descriptor(id: u32, kinds: Vec<IMFMediaType>) -> StreamDescriptor {
     }
 }
 
+/// The same, for the sources that do not come from a file.
+pub fn stream_descriptor(id: u32, kinds: Vec<IMFMediaType>) -> IMFStreamDescriptor {
+    descriptor(id, kinds).into()
+}
+
+/// With all its streams selected.
+pub fn presentation(streams: Vec<IMFStreamDescriptor>) -> IMFPresentationDescriptor {
+    let streams = streams.into_iter().map(|one| (one, AtomicBool::new(true)));
+    PresentationDescriptor {
+        store: Store::default(),
+        streams: streams.collect(),
+    }
+    .into()
+}
+
 // --- The source ---
 
 #[derive(Clone, Copy, PartialEq)]

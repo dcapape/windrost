@@ -1,9 +1,10 @@
 //! Test of `usb_camera.sys`, the driver of the cameras, with one that only exists in
 //! `.github/usb_devices.py` (`boot.py --camera`). It installs a driver, so it is only for windrost.
 
-#[path = "../driver_question.rs"]
+#[path = "../../driver_question.rs"]
 mod driver_question;
-#[path = "../../../drivers/usb_camera/src/shared.rs"]
+mod programs;
+#[path = "../../../../drivers/usb_camera/src/shared.rs"]
 mod shared;
 
 use ordenes::devices::{self, Guid};
@@ -229,7 +230,7 @@ fn main() -> ExitCode {
     let inf = format!(r"{FOLDER}\usb_camera.inf");
     fs::write(
         &inf,
-        include_str!("../../../drivers/usb_camera/usb_camera.inf"),
+        include_str!("../../../../drivers/usb_camera/usb_camera.inf"),
     )
     .unwrap();
     fs::copy(
@@ -240,6 +241,8 @@ fn main() -> ExitCode {
     check("installing it", drivers::install(0, &inf), Ok(false));
     check("installed", problem(), Some(0));
     use_it();
+
+    programs::check_all();
 
     // While it is being used.
     let file = open();
@@ -259,6 +262,7 @@ fn main() -> ExitCode {
     wait(|| problem() == Some(0));
     check("it comes back", problem(), Some(0));
     use_it();
+    programs::check_all();
 
     let wrong = WRONG.load(Relaxed);
     println!("camera: {wrong} wrong");
