@@ -293,6 +293,21 @@ pub fn from_image(image: &Path, path: &Path) -> Result {
     Ok(File::options().write(true).open(path)?.write_all(&image)?)
 }
 
+/// A stick with one of the volumes of the tests of `cow`: how large it is, and the sectors that are not
+/// zeros, each one after its number.
+pub fn from_sectors(packed: &[u8], path: &Path) -> Result {
+    let data = firmware::open(packed).ok_or("the volume of the test is damaged")?;
+    let (size, sectors) = data.split_first_chunk().ok_or("it is empty")?;
+    renew(path, (u64::from_le_bytes(*size) >> 20) as u32)?;
+    let mut file = File::options().write(true).open(path)?;
+    for sector in sectors.chunks_exact(8 + SECTOR) {
+        let (number, data) = sector.split_first_chunk().expect("its size");
+        file.seek(SeekFrom::Start(u64::from_le_bytes(*number) * SECTOR as u64))?;
+        file.write_all(data)?;
+    }
+    Ok(())
+}
+
 fn renew(path: &Path, megabytes: u32) -> Result {
     // That of a test that did not finish.
     _ = vbox::forget_disk(path);

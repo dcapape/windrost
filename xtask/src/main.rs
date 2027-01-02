@@ -683,6 +683,8 @@ const DEVICE_NOTICES: &str = "device-notices";
 /// What is used the most, brought after restarting.
 const FILE_CACHE_RESTART: &str = "file-cache-restart";
 const USB_FORMAT: &str = "usb-format";
+/// Those with the volumes of other systems, which are only read.
+const USB_UNIX: &str = "usb-unix";
 const SIGN_IN_TEST: &str = "sign-in";
 const SIGN_IN_OUTPUT: &str = include_str!("sign-in.txt");
 /// What the machine's sound card plays is saved, and `sound` looks at it.
@@ -4886,6 +4888,35 @@ const SCENARIOS: [Scenario; 182] = [
         ],
     },
     Scenario {
+        name: USB_UNIX,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\usb_unix.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "D:\\ es Some((\"Btrfs ñ\", \"Btrfs\"))",
+            r"D:\ distintos: 0",
+            "D:\\ por un enlace: Some(\"Hello from Linux\\n\")",
+            "D:\\ por otro desde la raíz: Some(\"Hello from Linux\\n\")",
+            r"D:\ por una carpeta: Some(5000)",
+            "D:\\ mayúsculas: Some(\"upper\"), Some(\"lower\")",
+            "D:\\ sin ellas: Some(\"Hello from Linux\\n\")",
+            r"D:\ en medio: true",
+            r"D:\ no se cambia: true",
+            "E:\\ es Some((\"test_small\", \"ZFS\"))",
+            r"E:\ distintos: 0",
+            "E:\\ por un enlace: Some(\"Hello from Linux\\n\")",
+            "E:\\ por otro desde la raíz: Some(\"Hello from Linux\\n\")",
+            r"E:\ por una carpeta: Some(5000)",
+            "E:\\ mayúsculas: Some(\"upper\"), Some(\"lower\")",
+            "E:\\ sin ellas: Some(\"Hello from Linux\\n\")",
+            r"E:\ en medio: true",
+            r"E:\ no se cambia: true",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
         name: USB_FORMAT,
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\usb_format.exe;C:\Pruebas\usb_format.exe window",
@@ -7371,6 +7402,7 @@ fn run_temporary(
             USB_EJECT,
             DEVICE_NOTICES,
             USB_FORMAT,
+            USB_UNIX,
             SAVED_STATE[1],
             adapter::NAME,
         ]
@@ -7403,6 +7435,18 @@ fn run_temporary(
                     let files = [("hola.txt", b"hola".to_vec())];
                     stick::make(&stick::NOTICED, folder, &files)?;
                     vm.add_sticks()?;
+                }
+                USB_UNIX => {
+                    const IMAGES: [(&str, &[u8]); 2] = [
+                        ("0", include_bytes!("../../cow/tests/images/btrfs.gz")),
+                        ("1", include_bytes!("../../cow/tests/images/zfs.gz")),
+                    ];
+                    vm.add_sticks()?;
+                    for (port, packed) in IMAGES {
+                        let path = folder.join(format!("stick-unix-{port}.vhd"));
+                        stick::from_sectors(packed, &path)?;
+                        vm.plug_stick(port, Some(&path))?;
+                    }
                 }
                 USB_FORMAT => {
                     let files = [("hola.txt", b"hola".to_vec())];

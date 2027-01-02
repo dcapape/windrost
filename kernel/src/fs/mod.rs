@@ -25,6 +25,7 @@ mod plugged;
 mod reformat;
 pub mod setup;
 mod shared;
+mod unix;
 mod virtio_scsi;
 mod volume;
 mod watch;

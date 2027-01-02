@@ -417,7 +417,7 @@ behind them, and say so with the error that Windows gives in that case:
   hub, with up to five hubs in a row and the first 15 ports of each one. No real hub has been tried yet.
 - USB sticks, and the disks and card readers that work like them (bulk-only SCSI), are drives if they have
   FAT32, exFAT or NTFS, with an MBR partition table or none, and sectors of 512 bytes. Only the first partition of
-  those is seen. FAT16, GPT tables and disc drives are not supported. They have been tested with those
+  those is seen. FAT16, GPT tables (except with Btrfs or ZFS) and disc drives are not supported. They have been tested with those
   that VirtualBox and QEMU emulate, not with a real one yet.
 - What is written to a stick is saved within a second or so. They have no links and no Recycle
   Bin. If one is unplugged, what was open in it gives an error.
@@ -432,6 +432,22 @@ behind them, and say so with the error that Windows gives in that case:
 - An NTFS volume of another system is only read if it was not taken out well, if Windows is hibernating in
   it, if its `$LogFile` has changes to apply, if it is not version 3.1 or if something in it is not consistent. If a
   damaged structure is found later, nothing else is written. Compressed and encrypted files are not supported.
+- Btrfs and ZFS are only read, in the whole disk or in a partition, also of a GPT table: the first one that has one of
+  them. They are understood by our own library, `cow/`, and every block is checked with its checksum before
+  it is believed; if there is another copy in the same disk, it is used.
+  - Names that Windows cannot have change those letters for others from U+F000 on, as WSL does. If two only differ in
+    the case, each one opens with its own. Links are followed, and those that start with `/` start from the root
+    of the drive. Permissions, owners, extended attributes, sockets and devices are not seen.
+  - What a system that was not turned off properly had only in its log (the last seconds that a program had asked to
+    save) is not seen. What is in the disk before that is whole.
+  - Of Btrfs, the drive starts in the first subvolume, even if Linux opens another one by default. zlib, LZO and
+    Zstandard, and all its checksums, are supported. It needs all its data in that disk: RAID1 and DUP do, RAID0 and RAID10 of several
+    disks do not. RAID5 and RAID6, zones, and the features `extent-tree-v2` and `raid-stripe-tree` are not supported.
+  - Of ZFS, each dataset is a folder of the one it is in, with its name and not where it was mounted. LZ4,
+    Zstandard, gzip, LZJB and ZLE are supported. Pools of one disk or a mirror are opened, but not RAID-Z, dRAID nor
+    those with several groups of disks, or with a log or a cache of data apart. Encrypted datasets are seen and cannot be entered.
+    Snapshots and volumes (`zfs create -V`) are not seen. The checksums Skein, Edon-R and BLAKE3 are not checked.
+    Those written by a machine with the highest byte first are not read.
 - Formatting is always quick. It only erases the partition of the drive, or the whole stick if it has no table.
   With a GPT table, or several partitions and none that it knows, it refuses. What is written has been checked
   with `fsck.fat`, `fsck.exfat` and `ntfsfix`, not with a real Windows yet.

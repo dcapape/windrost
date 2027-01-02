@@ -608,8 +608,13 @@ name = "cortes"
 version = "0.3.0"
 dependencies = [
  "comun",
+ "cow",
  "gpt",
 ]
+
+[[package]]
+name = "cow"
+version = "0.3.0"
 
 [[package]]
 name = "cpubits"
@@ -1720,6 +1725,7 @@ version = "0.3.0"
 dependencies = [
  "bluetooth",
  "comun",
+ "cow",
  "ethernet",
  "firmware",
  "fontdue",

@@ -4,11 +4,13 @@
 use super::bounds::Bounds;
 use super::disk::{Disk, Result, SECTOR};
 use super::fat::{Place, put32};
-use super::journal;
+use super::{journal, unix};
 use crate::println;
 use alloc::string::String;
 use alloc::vec::Vec;
 use comun::nt::Status;
+use core::ops::Range;
+use cow::Format;
 use gpt::{Blocks, Error, Guid, Health, Partition, Table, mbr};
 
 /// A disk, as the library wants it. It only writes where the disk lets it.
@@ -95,6 +97,8 @@ pub enum Kind {
     ExFat,
     BitLocker,
     Linux,
+    Btrfs,
+    Zfs,
     /// What the firmware starts.
     Start,
     /// What Windows sets aside.
@@ -123,13 +127,15 @@ pub enum Contents {
     Unfinished,
 }
 
-/// What starts at a sector.
-fn kind_at(disk: &mut Disk, sector: u64) -> Result<Kind> {
+/// What starts at a sector, and takes so many at most.
+fn kind_at(disk: &mut Disk, sector: u64, count: u64) -> Result<Kind> {
     // The mark of Linux is in the third one.
     const LINUX: usize = 1024 + 56;
     let mut data = [0; 4 * SECTOR];
     let sector = u32::try_from(sector).map_err(|_| Status::IO_DEVICE_ERROR)?;
     disk.read(sector, &mut data)?;
+    let end = u64::from(sector) + count;
+    let place = sector..end.min(disk.sectors.into()) as u32;
     Ok(match &data[3..11] {
         b"NTFS    " if data[84..92] == *b"MI-OS   " => Kind::Windrost,
         b"MI-OS   " => Kind::Windrost,
@@ -138,8 +144,62 @@ fn kind_at(disk: &mut Disk, sector: u64) -> Result<Kind> {
         b"-FVE-FS-" => Kind::BitLocker,
         _ if data[82..87] == *b"FAT32" || data[54..57] == *b"FAT" => Kind::Fat,
         _ if data[LINUX..LINUX + 2] == [0x53, 0xEF] => Kind::Linux,
-        _ => Kind::Unknown,
+        _ => match unix::look(disk, place)? {
+            Some(Format::Btrfs) => Kind::Btrfs,
+            Some(Format::Zfs) => Kind::Zfs,
+            None => Kind::Unknown,
+        },
     })
+}
+
+/// Where a volume of another system may be: in the whole disk or, if it has a table, in its partitions.
+/// Nowhere if there is something of Windows that can be opened.
+pub fn candidates(disk: &mut Disk) -> Result<Vec<Range<u32>>> {
+    const FAT: [u8; 2] = [0x0B, 0x0C];
+    let mut first = [0; SECTOR];
+    disk.read(0, &mut first)?;
+    let whole = 0..disk.sectors;
+    // Without a table, one that had been there before does not count, even if its copy is left.
+    if !mbr::is_signed(&first) {
+        return Ok(alloc::vec![whole]);
+    }
+    let kind = kind_at(disk, 0, disk.sectors.into())?;
+    if matches!(kind, Kind::Windrost | Kind::Ntfs | Kind::ExFat | Kind::Fat) {
+        return Ok(Vec::new());
+    }
+    let range = |first: u64, sectors: u64| {
+        let end = u32::try_from(first.checked_add(sectors)?).ok()?;
+        (first > 0).then_some(first as u32..end)
+    };
+    let places: Vec<Range<u32>> = match gpt::read(&mut Whole(disk)) {
+        Ok((table, _)) => {
+            let all = table.partitions().map(|(_, one)| one);
+            all.filter_map(|one| range(one.first, one.sectors()))
+                .collect()
+        }
+        Err(Error::Disk(error)) => return Err(error),
+        Err(_) => {
+            let old = mbr::partitions(&first);
+            if old.iter().any(|one| FAT.contains(&one.kind)) {
+                return Ok(Vec::new());
+            }
+            if old.is_empty() {
+                return Ok(alloc::vec![whole]);
+            }
+            let all = old.iter();
+            all.filter_map(|one| range(one.first.into(), one.sectors.into()))
+                .collect()
+        }
+    };
+    let mut free = Vec::new();
+    let end = disk.sectors;
+    for place in places.into_iter().filter(|place| place.end <= end) {
+        let kind = kind_at(disk, place.start.into(), place.len() as u64)?;
+        if matches!(kind, Kind::Btrfs | Kind::Zfs) {
+            free.push(place);
+        }
+    }
+    Ok(free)
 }
 
 fn is_blank(disk: &mut Disk) -> Result<bool> {
@@ -183,7 +243,7 @@ pub fn look(disk: &mut Disk) -> Result<Contents> {
             let kind = match one.kind {
                 Guid::EFI => Kind::Start,
                 Guid::RESERVED => Kind::Reserved,
-                _ => match kind_at(disk, one.first) {
+                _ => match kind_at(disk, one.first, one.sectors()) {
                     Ok(Kind::Unknown) | Err(_) if one.kind == Guid::LINUX => Kind::Linux,
                     kind => kind.unwrap_or(Kind::Unknown),
                 },
@@ -200,7 +260,7 @@ pub fn look(disk: &mut Disk) -> Result<Contents> {
         return Ok(Contents::Blank);
     }
     // Before the partitions: the first sector of a volume ends as that of a table does.
-    let kind = kind_at(disk, 0)?;
+    let kind = kind_at(disk, 0, disk.sectors.into())?;
     if kind != Kind::Unknown {
         return Ok(Contents::Single(Piece {
             kind,
@@ -213,7 +273,7 @@ pub fn look(disk: &mut Disk) -> Result<Contents> {
         return Ok(Contents::Unknown);
     }
     let pieces = old.iter().map(|one| Piece {
-        kind: kind_at(disk, one.first.into()).unwrap_or(Kind::Unknown),
+        kind: kind_at(disk, one.first.into(), one.sectors.into()).unwrap_or(Kind::Unknown),
         name: String::new(),
         sectors: one.sectors.into(),
     });

@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 bluetooth = { path = "../bluetooth" }
 comun = { path = "../comun" }
+cow = { path = "../cow" }
 ethernet = { path = "../ethernet" }
 firmware = { path = "../firmware" }
 gpt = { path = "../gpt" }
