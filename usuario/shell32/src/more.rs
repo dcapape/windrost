@@ -943,7 +943,7 @@ pub struct ProcessAsked {
     created: u64,
 }
 
-/// There is only one user here: it is opened like any other program.
+/// With the credentials that are given, or with those of this program.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHCreateProcessAsUserW(asked: *const ProcessAsked) -> i32 {
     let Some(asked) = (unsafe { asked.as_ref() }) else {
@@ -953,18 +953,34 @@ pub unsafe extern "system" fn SHCreateProcessAsUserW(asked: *const ProcessAsked)
         let mut line = [&wide("\"")[..], units(asked.file), &wide("\" ")].concat();
         line.extend(units(asked.parameters));
         line.push(0);
-        crate::execute::CreateProcessW(
-            asked.file,
-            line.as_mut_ptr(),
-            asked.process_security,
-            asked.thread_security,
-            asked.inherits,
-            asked.flags,
-            0,
-            asked.folder,
-            asked.startup as *const _,
-            asked.created as *mut _,
-        )
+        let (startup, created) = (asked.startup as *const _, asked.created as *mut _);
+        match asked.user {
+            0 => crate::execute::CreateProcessW(
+                asked.file,
+                line.as_mut_ptr(),
+                asked.process_security,
+                asked.thread_security,
+                asked.inherits,
+                asked.flags,
+                0,
+                asked.folder,
+                startup,
+                created,
+            ),
+            token => crate::execute::CreateProcessAsUserW(
+                token,
+                asked.file,
+                line.as_mut_ptr(),
+                asked.process_security,
+                asked.thread_security,
+                asked.inherits,
+                asked.flags,
+                0,
+                asked.folder,
+                startup,
+                created,
+            ),
+        }
     }
 }
 

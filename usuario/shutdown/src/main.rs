@@ -87,6 +87,7 @@ fn parse(name: &str, arguments: &str) -> Option<Order> {
         match option {
             "s" | "p" => order.action = Some(power::OFF),
             "r" => order.action = Some(power::REBOOT),
+            "l" => order.action = Some(power::SIGN_OUT),
             "t" => {
                 let seconds = words.next()?.parse().ok();
                 order.seconds = seconds.filter(|&seconds| seconds <= MAX_SECONDS)?;
@@ -110,6 +111,7 @@ fn explain() {
     say!("");
     say!("  shutdown /s        apaga");
     say!("  shutdown /r        reinicia");
+    say!("  shutdown /l        cierra la sesión");
     say!("  shutdown /s /t 60  apaga dentro de 60 segundos; Ctrl+C lo cancela");
     say!("  shutdown /s /f     apaga aunque algún programa se niegue; con /t, siempre es así");
     say!("");

@@ -4,6 +4,7 @@ use comun::nt::Status;
 use comun::redirector::{MOST_DATA, Plain, Request, control};
 use ordenes::line::{function, wide};
 use ordenes::manager::{Answer, Parts, Reader};
+use ordenes::who::Who;
 use std::ffi::c_void;
 use std::io::Error;
 use std::ptr::{null, null_mut};
@@ -123,7 +124,7 @@ impl Kernel {
 // --- What the programs ask for ---
 
 /// Whoever asks: its level is all that matters.
-pub type Attend = fn(level: u32, operation: u64, request: &mut Reader) -> Answer<Parts>;
+pub type Attend = fn(by: &Who, operation: u64, request: &mut Reader) -> Answer<Parts>;
 
 type Give = unsafe extern "system" fn(*mut c_void, *const u8, usize);
 type Serve =
@@ -133,7 +134,7 @@ static ATTEND: std::sync::OnceLock<Attend> = std::sync::OnceLock::new();
 
 /// What `kernel32.dll` calls with each request, each one in its own thread.
 unsafe extern "system" fn serve_one(
-    _process: usize,
+    process: usize,
     level: u32,
     _path: *const u16,
     request: *const u8,
@@ -146,7 +147,7 @@ unsafe extern "system" fn serve_one(
     let mut request = Reader(unsafe { slice::from_raw_parts(request, size) });
     let answer = request.number().and_then(|operation| {
         let attend = ATTEND.get().ok_or(NOT_SUPPORTED)?;
-        attend(level, operation, &mut request)
+        attend(&Who::of_process(process, level), operation, &mut request)
     });
     match answer {
         Ok(Parts(answer)) => {

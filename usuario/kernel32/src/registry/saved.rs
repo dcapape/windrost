@@ -13,6 +13,7 @@ use super::*;
 use crate::file::{CloseHandle, CreateFileW, DeleteFileW};
 use crate::overlapped::{ReadFile, WriteFile};
 use crate::privileges;
+use comun::access::Identity;
 use comun::nt::integrity;
 use comun::privilege::{BACKUP, RESTORE};
 use core::ptr;
@@ -176,8 +177,13 @@ fn protection(descriptor: &[u8]) -> Option<Own> {
     } else {
         NEEDED
     };
-    own.change(given, &whole, integrity::SYSTEM, Way::Inherit)
-        .ok()?;
+    own.change(
+        given,
+        &whole,
+        Identity::usual(integrity::SYSTEM),
+        Way::Inherit,
+    )
+    .ok()?;
     Some(own)
 }
 
@@ -221,7 +227,7 @@ fn restore(store: &mut Store, id: Id, from: &Node, volatile: bool) -> Result {
     changes.extend(key.children.iter().map(|&child| Change::DeleteKey(child)));
     let values = key.values.iter();
     changes.extend(values.map(|value| Change::DeleteValue(id, value.name.clone())));
-    let mut next = store.tree.next();
+    let mut next = store.tree.next(id);
     let volatile = volatile || key.volatile;
     fill(id, from, volatile, &mut next, &mut changes);
     changes.push(Change::Touch(id, time::now()));
@@ -363,7 +369,7 @@ fn load(key: u64, name: &[u16], file: &[u16]) -> Result {
         let noted = encode_text(LIST);
         let machine = alloc::vec![tree::MACHINE];
         let (noted, _) = create(store, machine, &noted, &[], true, None, false)?;
-        let id = store.tree.next();
+        let id = store.tree.next(root);
         store.commit(alloc::vec![Change::Create {
             id,
             parent: root,
@@ -373,7 +379,7 @@ fn load(key: u64, name: &[u16], file: &[u16]) -> Result {
             class: from.class.clone(),
         }])?;
         let name = listed_name(&store.tree, id).ok_or(error::INVALID_PARAMETER)?;
-        let mut next = store.tree.next();
+        let mut next = store.tree.next(id);
         let mut changes = alloc::vec![Change::Set(
             noted[0],
             Value::new(name, SZ, to_bytes(&to_device(&path)))

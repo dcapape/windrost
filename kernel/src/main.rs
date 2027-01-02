@@ -74,6 +74,7 @@ mod wifi;
 mod window;
 
 use arch::{apic, cpu, interrupts, pic, processor};
+use comun::keeper;
 use comun::nt::{Status, file, integrity};
 use core::panic::PanicInfo;
 use memory::{PAGE_SIZE, frames};
@@ -229,9 +230,13 @@ extern "C" fn kmain() -> ! {
             if start.is_err() {
                 net::go_on();
             }
+            if is_installed(DESKTOP) {
+                // Before anything of someone in particular can be opened.
+                security::set_session(None);
+            }
             // The services and the scheduled tasks that start on their own. Without it, whoever
             // needs one opens it.
-            _ = process::start_service(comun::keeper::MANAGER_INDEX);
+            _ = process::start_service(keeper::MANAGER_INDEX);
             if is_installed(DESKTOP) {
                 keep_desktop();
             }
@@ -301,20 +306,25 @@ fn is_installed(program: &str) -> bool {
     fs::open(&alloc::format!(r"\??\{program}"), &options).is_ok()
 }
 
-/// Opens the desktop and opens it again each time it closes. It stops if it closes right after
-/// opening: it has failed, and would do so again.
+/// Asks who wants to come in, if there is more than one or it has a password, and opens the desktop
+/// for them (see `usuario/services/src/logon.rs`).
+const LOGON: &str = r"C:\Windows\System32\logon.exe";
+
+/// Opens the desktop, and again each time that someone signs out. It only goes on without it if it
+/// fails and there is no password to go around: what comes next can do everything. However else that
+/// program ends, it is opened again.
 fn keep_desktop() {
-    /// Ten seconds, in the units of `time::uptime`.
-    const TOO_SOON: i64 = 10 * 10_000_000;
+    const AGAIN_MS: u64 = 2000;
     loop {
-        let start = time::uptime();
-        // As in Windows, neither it nor what is opened from it can change the system: whatever
-        // needs to has to ask for permission (see `usuario/uac`).
-        run_program(DESKTOP, integrity::MEDIUM);
-        if time::uptime() - start < TOO_SOON {
-            break;
+        match process::run(LOGON, "", true, integrity::SYSTEM) {
+            Ok(Status(keeper::WITHOUT_DESKTOP)) => break,
+            Ok(status) => println!("logon.exe ha terminado: {:#x}", status.0),
+            Err(error) => println!("logon.exe no se puede abrir: {:#x}", error.0),
         }
+        security::set_session(None);
+        scheduler::sleep_ms(AGAIN_MS);
     }
+    console::reset();
     println!("El escritorio se ha cerrado nada más abrirse: se sigue sin él.");
 }
 

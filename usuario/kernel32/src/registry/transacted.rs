@@ -12,7 +12,7 @@
 //! committed.
 
 use super::store::{SUM_START, Store, change, sum, with};
-use super::tree::{Change, Id, TRANSACTED, Tree, decode};
+use super::tree::{Change, Id, Part, TRANSACTED, Tree, decode};
 use super::{HANDLES, Result, broker, finish};
 use crate::error;
 use crate::file::Handle;
@@ -145,7 +145,7 @@ fn claims(tree: &Tree, changes: &[Change]) -> Vec<Claim> {
         let name = name.iter().flat_map(|&unit| upper(unit).to_le_bytes());
         let name: Vec<u8> = name.collect();
         all.insert(Claim {
-            key: tree.actual(key),
+            key: tree.unique(key),
             kind,
             name: sum(SUM_START, &name),
         });
@@ -376,16 +376,21 @@ fn simplify(tree: &Tree, all: Vec<Change>) -> Vec<Change> {
 
 /// Gives real numbers to the new keys.
 fn renumber(tree: &Tree, changes: &mut [Change]) {
-    let mut numbers = BTreeMap::new();
+    let mut next = [Part::Machine, Part::User].map(|part| tree.next_in(part));
+    // Their number, and where they are.
+    let mut numbers: BTreeMap<Id, (Id, Part)> = BTreeMap::new();
     for change in changes.iter() {
-        if let Change::Create { id, .. } = change
+        if let Change::Create { id, parent, .. } = change
             && (TRANSACTED..super::tree::LATER).contains(id)
+            && !numbers.contains_key(id)
         {
-            let next = tree.next() + numbers.len() as Id;
-            numbers.entry(*id).or_insert(next);
+            let known = numbers.get(parent).map(|one| one.1);
+            let part = known.unwrap_or_else(|| tree.part(*parent));
+            numbers.insert(*id, (next[part as usize], part));
+            next[part as usize] += 1;
         }
     }
-    let renamed = |id: Id| numbers.get(&id).copied().unwrap_or(id);
+    let renamed = |id: Id| numbers.get(&id).map_or(id, |one| one.0);
     changes
         .iter_mut()
         .for_each(|change| change.renumber(&renamed));
@@ -412,6 +417,11 @@ fn write(handle: u64) -> Result {
     let facts = facts(handle)?;
     let batches = (0..facts.changes as usize).map(|which| batch(handle, which));
     let batches = batches.collect::<Result<Vec<_>>>()?;
+    // What belongs to the user of one is not what belongs to the user of another.
+    let own = accounts::id_of(&crate::security::who().user).unwrap_or(0);
+    if facts.changes > 0 && facts.account != own {
+        return Err(error::ACCESS_DENIED);
+    }
     change(|store| {
         let mut all = Vec::new();
         for data in &batches {
@@ -431,7 +441,11 @@ fn write(handle: u64) -> Result {
         check_places(&store.tree, &changes)?;
         // Whoever commits it may be able to do more than those who made the changes.
         if facts.level < integrity::HIGH {
-            broker::check(&store.tree, &changes, facts.level)?;
+            let who = crate::security::Who {
+                level: facts.level,
+                ..crate::security::who()
+            };
+            broker::check(&store.tree, &changes, who.identity())?;
         }
         store.commit(changes)
     })

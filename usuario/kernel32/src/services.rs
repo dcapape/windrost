@@ -597,7 +597,7 @@ impl Settings {
 
 macro_rules! changes {
     ($($create:ident $change:ident($ansi:expr);)*) => { $(
-        /// The password of the account is not needed: there is only one user.
+        /// The password of the account is not needed: services run as the system or as `usuario`.
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $create(
             from: u64,

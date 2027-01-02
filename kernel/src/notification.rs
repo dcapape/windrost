@@ -115,13 +115,13 @@ impl State {
         if self.owner.as_ref().is_some_and(is_own) {
             return Ok(());
         }
-        let level = security::level();
+        let by = security::who();
         let labels = self.part(LABELS).and_then(access::rules_of);
         let mut labels = Rules(labels.unwrap_or_default());
         let label = labels.find(|rule| rule.kind == access::LABEL);
         let needed = label.and_then(|rule| access::level_of(rule.who));
         // As with everything else, nobody writes what belongs to a higher level.
-        if wanted != right::READ && level < needed.unwrap_or(integrity::MEDIUM) {
+        if wanted != right::READ && by.level < needed.unwrap_or(integrity::MEDIUM) {
             return Err(Status::ACCESS_DENIED);
         }
         let container = security::container();
@@ -129,7 +129,7 @@ impl State {
             Some(list) => {
                 let rules = access::rules_of(list).ok_or(Status::INVALID_ACL)?;
                 let owner = self.part(OWNER).and_then(access::sid).unwrap_or_default();
-                let own = access::granted(Rules(rules), owner, level, map_generic);
+                let own = access::granted(Rules(rules), owner, by.identity(), map_generic);
                 container.map_or(own, |container| {
                     own & container.what().granted(Rules(rules), map_generic)
                 })
@@ -147,8 +147,22 @@ impl State {
 fn place(name: u64, process: &Process) -> u64 {
     match Name::read(name).map(|name| name.scope) {
         Some(scope::PROCESS) => process.id,
-        Some(scope::USER) => (security::level() >= integrity::SYSTEM).into(),
+        Some(scope::USER) => user_number(),
         _ => 0,
+    }
+}
+
+/// That of the user of the current thread: 0 for the one that windrost comes with, 1 for the system,
+/// and for the others, that with which their identifier ends, which is higher.
+fn user_number() -> u64 {
+    let who = security::who();
+    match who.identity().user {
+        _ if who.level >= integrity::SYSTEM => 1,
+        access::USER => 0,
+        user => user
+            .last_chunk()
+            .map_or(0, |last| u32::from_le_bytes(*last))
+            .into(),
     }
 }
 

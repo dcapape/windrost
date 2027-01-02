@@ -8,6 +8,7 @@ use comun::service::{NO_CHANGE, kind, right, start};
 use ordenes::descriptor::{self, Descriptor, Entry};
 use ordenes::manager::Answer;
 use ordenes::registry::{self, Key, Path, READ, Value, WRITE};
+use ordenes::who::Who;
 
 const ROOT: &str = r"HKLM\SYSTEM\CurrentControlSet\Services";
 pub const INVALID_PARAMETER: u32 = 87;
@@ -215,7 +216,7 @@ pub fn install_own() {
 /// Who it runs as.
 pub const SYSTEM_ACCOUNT: &str = "LocalSystem";
 
-/// What a service of that account can do. There is only one user, and what is above the
+/// What a service of that account can do. What is above the
 /// administrators is not given to the programs: it is what protects the keys and the permission
 /// that the user gives (see «Security» in `docs/compatibility.md`). `None` if there is no such account.
 pub fn level_of(account: &str) -> Option<u32> {
@@ -269,18 +270,19 @@ impl Settings {
         self.security.clone().unwrap_or_else(usual)
     }
 
-    /// What a program of that level can do with it.
-    pub fn rights(&self, level: u32) -> u32 {
+    /// What someone can do with it.
+    pub fn rights(&self, by: &Who) -> u32 {
         let map = |rights| right::map(rights, right::SERVICE);
         let own = self.descriptor();
         let mut granted = match &own.list {
             Some(entries) => {
                 let list = descriptor::list(entries);
-                access::granted(Rules(&list[access::LIST..]), &own.owner, level, map)
+                let rules = Rules(&list[access::LIST..]);
+                access::granted(rules, &own.owner, by.identity(), map)
             }
             None => right::SERVICE[3],
         };
-        if level >= integrity::HIGH {
+        if by.level >= integrity::HIGH {
             // As with files: an administrator can always take it.
             granted |= right::WRITE_OWNER;
         }
@@ -288,7 +290,7 @@ impl Settings {
     }
 
     /// Changes the parts that are given.
-    pub fn protect(&mut self, level: u32, parts: u32, new: &[u8]) -> Answer {
+    pub fn protect(&mut self, by: &Who, parts: u32, new: &[u8]) -> Answer {
         const KNOWN: u32 = access::OWNER_PART
             | access::GROUP_PART
             | access::LIST_PART
@@ -302,7 +304,7 @@ impl Settings {
         let mut own = self.descriptor();
         if parts & access::OWNER_PART != 0 {
             let is_valid =
-                !new.owner.is_empty() && (level >= integrity::HIGH || new.owner == access::USER);
+                !new.owner.is_empty() && (by.level >= integrity::HIGH || new.owner == by.user);
             if !is_valid {
                 return Err(INVALID_OWNER);
             }

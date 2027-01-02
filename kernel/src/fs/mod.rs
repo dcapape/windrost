@@ -760,12 +760,12 @@ impl Files {
         access: u32,
         is_let: bool,
     ) {
-        let level = security::level();
+        let by = security::who();
         let paths = self.paths(entry, path).unwrap_or_default();
         let is_folder = entry.is_directory();
         let rights = paths.iter().fold(0, |all, path| {
             let permissions = &self.permissions;
-            all | permissions.audited(path, is_folder, level, access, is_let)
+            all | permissions.audited(path, is_folder, by.identity(), access, is_let)
         });
         // As in Windows, of what has been denied everything that was asked for is said.
         let rights = match rights {
@@ -839,11 +839,22 @@ impl Files {
                     let given = request.attributes as u8 & GIVEN;
                     // Another one may have been deleted from outside windrost.
                     self.permissions.forgotten(&mut self.volume, &path)?;
+                    if self.letter == 'C' {
+                        let by = security::who();
+                        self.permissions
+                            .created(&mut self.volume, &path, wants_directory, &by)?;
+                    }
                     let security = self.wanted_security(&path, wants_directory);
                     let created =
                         self.volume
                             .create_with(&parent, &name, kind | given, security.as_deref());
-                    let entry = created?;
+                    let entry = match created {
+                        Ok(entry) => entry,
+                        Err(error) => {
+                            let _ = self.permissions.forgotten(&mut self.volume, &path);
+                            return Err(error);
+                        }
+                    };
                     self.refresh_folder(&entry);
                     self.note_name(&path, notify::ADDED, wants_directory);
                     Ok((self.register(entry, path, access, request), file::CREATED))
@@ -965,10 +976,14 @@ impl Files {
         let needs_taking = (maximum || specific & CHANGES != 0)
             && self.letter == 'C'
             && security::is_of_installer(path);
-        if self.permissions.has(path) || needs_taking || container.is_some() {
-            let level = security::level();
+        let by = security::who();
+        // Where it is only answers for the usual user.
+        let is_other = self.letter == 'C' && !by.is_usual();
+        if is_other || self.permissions.has(path) || needs_taking || container.is_some() {
             let what = container.as_ref().map(|container| container.what());
-            return self.permissions.granted(path, is_folder, level, what);
+            return self
+                .permissions
+                .granted(path, is_folder, by.identity(), what);
         }
         // Nobody has decided anything: it is enough to look at where it is.
         let changes = || security::may_change(self.letter, path, kind_of(is_folder)).is_ok();
@@ -983,8 +998,8 @@ impl Files {
         let folder = path.rfind('\\').map_or("", |at| &path[..at]);
         let container = security::container();
         let what = container.as_ref().map(|container| container.what());
-        let level = security::level();
-        self.permissions.granted(folder, true, level, what) & file::DELETE_CHILD != 0
+        let by = security::who();
+        self.permissions.granted(folder, true, by.identity(), what) & file::DELETE_CHILD != 0
     }
 
     /// Whether the current thread can create something in that path.
@@ -994,7 +1009,9 @@ impl Files {
         if container.is_some() && self.letter != 'C' {
             return Err(Status::ACCESS_DENIED);
         }
-        if !self.permissions.has(folder) && container.is_none() {
+        let by = security::who();
+        let is_other = self.letter == 'C' && !by.is_usual();
+        if !is_other && !self.permissions.has(folder) && container.is_none() {
             return security::may_change(self.letter, path, kind_of(is_folder));
         }
         security::may_open(self.letter, path, file::WRITE_DATA)?;
@@ -1002,9 +1019,8 @@ impl Files {
             true => file::APPEND_DATA,
             false => file::WRITE_DATA,
         };
-        let level = security::level();
         let what = container.as_ref().map(|container| container.what());
-        match self.permissions.granted(folder, true, level, what) & needed {
+        match self.permissions.granted(folder, true, by.identity(), what) & needed {
             0 => Err(Status::ACCESS_DENIED),
             _ => Ok(()),
         }
@@ -1732,7 +1748,7 @@ impl OpenFile {
     }
 
     fn change_security(&self, given: u32, descriptor: &[u8]) -> Result {
-        let level = security::level();
+        let by = security::who();
         self.files(|files| {
             let (entry, path) = (files.entry(self.id)?, files.path(self.id)?);
             let paths = files.paths(&entry, &path)?;
@@ -1746,7 +1762,7 @@ impl OpenFile {
                 let volume = &mut files.volume;
                 files
                     .permissions
-                    .change(volume, path, given, descriptor, level)?;
+                    .change(volume, path, given, descriptor, by.identity())?;
                 files.note(path, notify::MODIFIED, notify::SECURITY);
             }
             files.secure(&path, &entry);

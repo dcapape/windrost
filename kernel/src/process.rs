@@ -9,7 +9,7 @@ use crate::memory::user::AddressSpace;
 use crate::object::HandleTable;
 use crate::pe::Image;
 use crate::scheduler::{self, UserEntry, WaitFor};
-use crate::security::Token;
+use crate::security::{self, Token};
 use crate::shared_page;
 use crate::sync::{Mutex, SpinLock};
 use crate::time;
@@ -317,6 +317,11 @@ impl Process {
     /// How much it is trusted, one of `comun::nt::integrity`.
     pub fn level(&self) -> u32 {
         self.token.level()
+    }
+
+    /// Whose it is.
+    pub fn who(&self) -> security::Who {
+        self.token.who()
     }
 
     /// Stops all its threads, including those it creates, until it is allowed to go on.
@@ -654,6 +659,12 @@ impl UserThread {
         own.map_or_else(|| self.process.level(), |token| token.level())
     }
 
+    /// Who it acts for.
+    pub fn who(&self) -> security::Who {
+        let own = self.token.lock().clone();
+        own.as_ref().unwrap_or(&self.process.token).who()
+    }
+
     /// Starts waiting on a key for something that another thread can cancel.
     pub fn wait_io(&self, key: usize) -> IoWait<'_> {
         self.io_cancelled.store(false, Ordering::Release);
@@ -892,16 +903,24 @@ pub fn send_control(console: &Shared, event: u32, group: u64) -> bool {
 
 /// Notifies all the programs with a console that the machine is turned off, and gives them a while.
 /// Those that do not handle it finish.
-pub fn tell_consoles_of_end() {
+pub fn tell_consoles_of_end(is_all: bool) {
     const STACK: u64 = 64 << 10;
     const PATIENCE_MS: u64 = 5000;
     let mut processes = all();
     processes.retain(|process| process.console().is_some() && !process.is_finished());
+    processes.retain(|process| is_all || process.token.ends_with_session());
+    let event = match is_all {
+        true => comun::nt::console::CONTROL_SHUTDOWN,
+        false => comun::nt::console::CONTROL_SIGN_OUT,
+    };
     let start = |process: &Arc<Process>| {
         let handler = process.control_handler.load(Ordering::Relaxed);
-        let event = comun::nt::console::CONTROL_SHUTDOWN as u64;
         (handler != 0)
-            .then(|| process.create_thread(handler, event, STACK, false).ok())
+            .then(|| {
+                process
+                    .create_thread(handler, event as u64, STACK, false)
+                    .ok()
+            })
             .flatten()
     };
     let threads: Vec<_> = processes.iter().filter_map(start).collect();
@@ -910,6 +929,28 @@ pub fn tell_consoles_of_end() {
         scheduler::block(WaitFor::Key(thread.exit_key()), Some(limit), || {
             !thread.has_exited()
         });
+    }
+}
+
+/// Ends all the programs of whoever has signed in, and those that they opened as another user.
+pub fn end_session() {
+    const PATIENCE_MS: u64 = 10_000;
+    let limit = scheduler::deadline(PATIENCE_MS);
+    // While some end, others may open more.
+    loop {
+        let mut processes = all();
+        processes.retain(|process| process.token.ends_with_session());
+        if processes.is_empty() || scheduler::ticks() >= limit {
+            return;
+        }
+        for process in &processes {
+            process.finish(Status::SIGNED_OUT);
+        }
+        for process in processes {
+            scheduler::block(WaitFor::Key(process.exit_key()), Some(limit), || {
+                !process.has_ended()
+            });
+        }
     }
 }
 

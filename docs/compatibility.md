@@ -821,7 +821,21 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   Platform. This has only been tested on Wine, with libraries that imitate them.
 
 **Security**
-- There is a single user, who is an administrator, and no passwords.
+- There are accounts and local groups, which the functions of `netapi32` and `advapi32` manage. Each account has its
+  identifier, its folder in `C:\Users` and its `HKEY_CURRENT_USER`, and the kernel does not let one use the
+  files, the processes, the named objects or the registry of another, unless it is an administrator with its rights. Compared
+  with Windows:
+  - windrost comes with one account, `usuario`, which is an administrator, has no password and cannot be deleted. There is no
+    `Administrator` or `Guest`, and of the groups, only `Administrators` and `Users`.
+  - Only one account can be signed in at a time. `runas /user` does open programs of another one in the same
+    desktop.
+  - An account without a password can only be used from the sign-in screen, as Windows does by default.
+  - After five wrong passwords in a row, the account waits. This and the rest of the rules cannot be changed: there is no
+    expiration, hours, minimum length or history.
+  - Logon scripts, home folders and roaming profiles are kept, but not used.
+  - There are no domains, nor Microsoft accounts.
+  - The passwords are kept with Argon2id, in a folder that only the system reads. They do not encrypt the disk: whoever
+    takes it can read everything.
 - The files of `C:` have an owner, permissions and an integrity level, which the kernel checks when they are
   opened, run, renamed or deleted. They are not in the volume as Windows keeps them, but in a file of
   the system, and only what somebody has changed is kept. Compared with Windows:
@@ -955,7 +969,7 @@ with the real ones, on Linux and with Wine, and tested in windrost.
     (`ITypeInfo`), and the numbers of their members are not those of Windows.
   - `mstask.dll` has the objects of before Windows Vista (`ITaskScheduler`, `ITask`, `ITaskTrigger`), but not the
     pages of the properties: `EditWorkItem` opens the window of the tasks.
-- `mmc.exe` only has four consoles: `services.msc`, `taskschd.msc`, `eventvwr.msc` and `devmgmt.msc`. The one of the tasks creates them,
+- `mmc.exe` only has five consoles: `services.msc`, `taskschd.msc`, `eventvwr.msc`, `devmgmt.msc` and `lusrmgr.msc`. The one of the tasks creates them,
   changes them, imports and exports them, makes and deletes folders and shows the history of each one.
 
 **Devices**
@@ -1066,7 +1080,8 @@ with the real ones, on Linux and with Wine, and tested in windrost.
 - The other computer is reached by its address, or by a name that the DNS or NetBIOS knows. Computers are not
   found by themselves (WS-Discovery, mDNS), nor does this one announce its name.
 - Nothing is sent to another computer without having said which user and password to use.
-- To share, there has to be a password (`net user usuario password`). The first shared folder adds a rule to the
+- To share, `usuario` has to have a password (`net user usuario password`), and it is the only account that can come in from
+  another computer. The first shared folder adds a rule to the
   firewall, only for the computers that are near. Whoever
   comes in has the rights of an ordinary program. There are no `C$` or `ADMIN$`, a limit of users, printers, nor a
   list of who is connected.

@@ -13,6 +13,7 @@
 extern crate alloc;
 
 mod absent;
+mod accounts;
 mod acl;
 mod activation;
 mod ansi;

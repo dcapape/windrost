@@ -11,7 +11,7 @@ use crate::lpc;
 use crate::object::{self, Object};
 use crate::process::UserThread;
 use crate::scheduler;
-use crate::security;
+use crate::security::{self, Who};
 use crate::sync::Mutex;
 use crate::wait::{self, Event, Waitable};
 use alloc::borrow::ToOwned;
@@ -380,8 +380,8 @@ pub fn confined(name: &str, package: &[u8]) -> String {
     format!(r"{PRIVATE}\{package}\{name}")
 }
 
-/// The folder in which a name is, with its level. Private namespaces look at the handle.
-pub fn parent(name: &str) -> Option<(Object, u32)> {
+/// The folder in which a name is, and whose it is. Private namespaces look at the handle.
+pub fn parent(name: &str) -> Option<(Object, Who)> {
     if after(name, PRIVATE).is_some() {
         return None;
     }
@@ -390,8 +390,8 @@ pub fn parent(name: &str) -> Option<(Object, u32)> {
     object::find(folder, kind::DIRECTORY).ok()
 }
 
-/// A folder or a link that is not kept, and its level.
-pub fn find_fixed(path: &str, wanted: u32) -> Option<(Object, u32)> {
+/// A folder or a link that is not kept, and its level: they are of nobody in particular.
+pub fn find_fixed(path: &str, wanted: u32) -> Option<(Object, Who)> {
     let is_it = |folder: &&&str| path.eq_ignore_ascii_case(folder);
     match wanted {
         kind::DIRECTORY => {
@@ -401,11 +401,14 @@ pub fn find_fixed(path: &str, wanted: u32) -> Option<(Object, u32)> {
                 true => integrity::LOW,
                 false => integrity::HIGH,
             };
-            Some((Object::Extra(Arc::new(Directory::new(path))), level))
+            Some((Object::Extra(Arc::new(Directory::new(path))), level.into()))
         }
         kind::SYMBOLIC_LINK => {
             let target = fixed_link(path)?;
-            Some((Object::Extra(Arc::new(Link { target })), integrity::SYSTEM))
+            Some((
+                Object::Extra(Arc::new(Link { target })),
+                integrity::SYSTEM.into(),
+            ))
         }
         _ => None,
     }
@@ -485,14 +488,14 @@ pub fn private(descriptor: &[u8]) -> Result<String, Status> {
     for _ in 0..number(4).ok_or(bad)? {
         let (kind, size) = (number(at).ok_or(bad)?, number(at + 4).ok_or(bad)? as usize);
         let data = descriptor.get(at + 8..at.saturating_add(size)).ok_or(bad)?;
-        let own = security::level();
+        let own = security::who();
         match kind {
             NAME if !has_name && !data.is_empty() => has_name = true,
             GROUP | LEVEL => {
                 let who = access::sid(data).ok_or(bad)?;
                 let is_inside = match access::level_of(who) {
-                    Some(level) => own >= level,
-                    None => access::is_member(own, who, access::ALLOW),
+                    Some(level) => own.level >= level,
+                    None => own.identity().is(who, access::ALLOW),
                 };
                 if !is_inside {
                     return Err(Status::ACCESS_DENIED);

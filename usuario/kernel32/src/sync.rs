@@ -16,6 +16,17 @@ pub struct Security {
     pub inherit: Bool,
 }
 
+impl Security {
+    /// With that descriptor, which has to last as long as this.
+    pub fn new(descriptor: u64) -> Self {
+        Self {
+            length: size_of::<Self>() as u32,
+            descriptor,
+            inherit: FALSE,
+        }
+    }
+}
+
 pub unsafe fn inherits(security: *const Security) -> bool {
     !security.is_null() && unsafe { (*security).inherit } != FALSE
 }

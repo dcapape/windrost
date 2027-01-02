@@ -248,6 +248,7 @@ impl Status {
     pub const ACCESS_DENIED: Self = Self(0xC000_0022);
     pub const PRIVILEGE_NOT_HELD: Self = Self(0xC000_0061);
     pub const NO_TOKEN: Self = Self(0xC000_007C);
+    pub const NO_SUCH_LOGON_SESSION: Self = Self(0xC000_005F);
     pub const QUOTA_EXCEEDED: Self = Self(0xC000_0044);
     pub const COMMITMENT_LIMIT: Self = Self(0xC000_012D);
     pub const PROCESS_NOT_IN_JOB: Self = Self(0x0000_0123);
@@ -299,6 +300,8 @@ impl Status {
     pub const CANCELLED: Self = Self(0xC000_0120);
     pub const PIPE_BROKEN: Self = Self(0xC000_014B);
     pub const CONTROL_C_EXIT: Self = Self(0xC000_013A);
+    /// That of the programs that end because someone signs out.
+    pub const SIGNED_OUT: Self = Self(0x4001_0004);
     pub const STACK_OVERFLOW: Self = Self(0xC000_00FD);
     pub const DIRECTORY_NOT_EMPTY: Self = Self(0xC000_0101);
     pub const NOT_A_REPARSE_POINT: Self = Self(0xC000_0275);
@@ -383,6 +386,8 @@ pub mod power {
     pub const STOP: u32 = 0;
     pub const REBOOT: u32 = 1;
     pub const OFF: u32 = 2;
+    /// Only the programs of whoever has signed in end.
+    pub const SIGN_OUT: u32 = 3;
 }
 
 /// Types of named object, for `OPEN_OBJECT`.
@@ -627,6 +632,30 @@ pub mod token {
     pub const CONFINE: u32 = 9;
     /// (token, *data, *size). What `access::Confined` reads; nothing if it is not confined.
     pub const CONFINED: u32 = 10;
+
+    /// (token, *data, *size). Whose it is: a number of eight bytes, which is that of its session, its
+    /// user and its groups, one after another.
+    pub const IDENTITY: u32 = 11;
+    /// (*`Account`, access, *token). That of an account, only for the programs of the system.
+    pub const CREATE: u32 = 12;
+    /// (token, or zero for nobody). Whose the desktop is from now on. Only for the programs of the
+    /// system.
+    pub const SET_SESSION: u32 = 13;
+    /// (0, *data, *size). Its identifier, or nothing if nobody has signed in.
+    pub const SESSION: u32 = 14;
+    /// (level, 0, *token). That of whoever has signed in, only for the programs of the system.
+    pub const SESSION_TOKEN: u32 = 15;
+
+    /// Whose the credentials that are going to be made are.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct Account {
+        pub user: u64,
+        /// The identifiers of its groups, one after another.
+        pub groups: u64,
+        pub groups_size: u32,
+        pub level: u32,
+    }
 
     /// What a program is confined to. The capabilities are `SID_AND_ATTRIBUTES`.
     #[repr(C)]
@@ -2865,6 +2894,7 @@ pub mod console {
     pub const CONTROL_C: u32 = 0;
     pub const CONTROL_BREAK: u32 = 1;
     pub const CONTROL_CLOSE: u32 = 2;
+    pub const CONTROL_SIGN_OUT: u32 = 5;
     pub const CONTROL_SHUTDOWN: u32 = 6;
 
     // State of the modifier keys.

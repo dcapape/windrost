@@ -50,8 +50,6 @@ absent! {
         BackupRead BackupWrite BackupSeek DefineDosDeviceW DefineDosDeviceA
         SetFileShortNameW
         SetCachedSigningLevel GetCachedSigningLevel
-        // Logging in as another user.
-        CreateProcessWithLogonW LogonUserExW
         AddConsoleAliasW SetVolumeMountPointW DeleteVolumeMountPointW
     }
     // WTSQueryUserToken needs to be a system service.
@@ -1170,13 +1168,33 @@ pub unsafe extern "system" fn GetProfileType(flags: *mut u32) -> Bool {
     TRUE
 }
 
-/// That of the only user is always loaded. Gives its part of the registry.
+/// That of whoever calls is always loaded. Gives its part of the registry, or that of the user of those
+/// credentials, if it is loaded.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn LoadUserProfileW(_token: u64, profile: *mut u8) -> Bool {
+pub unsafe extern "system" fn LoadUserProfileW(token: u64, profile: *mut u8) -> Bool {
     const CURRENT_USER: u64 = 0xFFFF_FFFF_8000_0001;
+    const USERS: u64 = 0xFFFF_FFFF_8000_0003;
+    const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
     /// Where the key is in `PROFILEINFO`.
     const KEY: usize = 48;
-    unsafe { profile.add(KEY).cast::<u64>().write(CURRENT_USER) };
+    let mut key = CURRENT_USER;
+    let other =
+        crate::security::who_of(token).filter(|who| who.user != crate::security::who().user);
+    if let Some(who) = other {
+        let name = crate::security::text_of(&who.user)
+            .encode_utf16()
+            .chain([0])
+            .collect::<alloc::vec::Vec<u16>>();
+        // SAFETY: the name ends in a null, and the key goes to `key`.
+        let failed = unsafe {
+            crate::registry::RegOpenKeyExW(USERS, name.as_ptr(), 0, MAXIMUM_ALLOWED, &mut key)
+        };
+        if failed != 0 {
+            return fail(failed);
+        }
+    }
+    // SAFETY: the caller guarantees that it is a `PROFILEINFO`.
+    unsafe { profile.add(KEY).cast::<u64>().write(key) };
     TRUE
 }
 
@@ -1186,7 +1204,10 @@ pub unsafe extern "system" fn LoadUserProfileA(token: u64, profile: *mut u8) -> 
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn UnloadUserProfile(_token: u64, _profile: u64) -> Bool {
+pub extern "system" fn UnloadUserProfile(_token: u64, profile: u64) -> Bool {
+    // The one of whoever calls is not one that has to be closed, and it does not mind.
+    // SAFETY: it does not have pointers.
+    unsafe { crate::registry::RegCloseKey(profile) };
     TRUE
 }
 

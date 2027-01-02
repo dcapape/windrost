@@ -39,6 +39,7 @@ pub use formats::{
     compatibility, read_environment, read_formats, read_languages, save_formats, save_languages,
 };
 pub use noted::turn_off as note_nothing;
+pub use store::SWITCHES;
 use store::Store;
 use transacted::{Deal, change_in, change_key, deal_of, with_key};
 use tree::{Change, Id, Key, Tree, Value};
@@ -208,7 +209,7 @@ fn allowed(store: &Store, places: &[Id], access: u32) -> Result<u32> {
     let Some(&id) = places.first() else {
         return Ok(access);
     };
-    let granted = security::granted(&store.tree, id, crate::security::level());
+    let granted = security::granted(&store.tree, id, crate::security::who().identity());
     let wanted = expand_access(access & !MAXIMUM_ALLOWED);
     if wanted & SYSTEM_SECURITY != 0 {
         security::need_audit()?;
@@ -435,7 +436,7 @@ fn create(
     let last_own = security::for_new(&store.tree, current, protection)?;
     let modified = time::now();
     let mut changes = alloc::vec![Change::Touch(current, modified)];
-    let mut id = store.tree.next();
+    let mut id = store.tree.next(current);
     while let Some(part) = parts.next() {
         let last = parts.peek().is_none();
         changes.push(Change::Create {

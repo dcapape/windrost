@@ -188,7 +188,7 @@ pub unsafe extern "system" fn RegQueryInfoKeyA(
     }))
 }
 
-/// The keys of `HKEY_CURRENT_USER` are always those of the only user.
+/// The keys of `HKEY_CURRENT_USER` are always those of the user of the process.
 #[unsafe(no_mangle)]
 pub extern "system" fn RegDisablePredefinedCache() -> u32 {
     0

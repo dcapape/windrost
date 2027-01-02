@@ -19,7 +19,7 @@ use crate::entries::Whole;
 use crate::error;
 use crate::security;
 use alloc::vec::Vec;
-use comun::access::{self, Rule, Rules};
+use comun::access::{self, Identity, Rule, Rules};
 use comun::nt::{file, integrity};
 use comun::privilege;
 
@@ -192,7 +192,7 @@ fn builtin(tree: &Tree, id: Id) -> (bool, Vec<u8>) {
     if id == USER {
         const BOTH: u8 = FILES | FOLDERS;
         let rules = [
-            (BOTH, ALL_ACCESS, access::USER),
+            (BOTH, ALL_ACCESS, &tree.user[..]),
             (BOTH, ALL_ACCESS, access::SYSTEM),
             (BOTH, ALL_ACCESS, access::ADMINISTRATORS),
             (BOTH, READ, RESTRICTED),
@@ -211,18 +211,18 @@ fn builtin(tree: &Tree, id: Id) -> (bool, Vec<u8>) {
     if id == TIME_ZONE {
         return (
             false,
-            all(&[(FOLDERS, READ | WRITE | DELETE, access::USER)]),
+            all(&[(FOLDERS, READ | WRITE | DELETE, access::USERS)]),
         );
     }
     (false, Vec::new())
 }
 
 /// The owner of what has none written down.
-fn usual_owner(tree: &Tree, id: Id) -> &'static [u8] {
+fn usual_owner(tree: &Tree, id: Id) -> &[u8] {
     let mut at = Some(id);
     while let Some(id) = at {
         if id == USER {
-            return access::USER;
+            return &tree.user;
         }
         at = tree.parent(id);
     }
@@ -239,13 +239,10 @@ impl Own {
         self.is_protected || self.is_exact || self.is_kept
     }
 
-    /// What this one has been given by whoever creates it, who has that level. Nothing if it is
+    /// What this one has been given by whoever creates it. Nothing if it is
     /// what it would have anyway.
-    pub fn created(tree: &Tree, parent: Id, level: u32) -> Self {
-        let owner = match level >= integrity::HIGH {
-            true => access::ADMINISTRATORS,
-            false => access::USER,
-        };
+    pub fn created(tree: &Tree, parent: Id, who: &security::Who) -> Self {
+        let owner = who.owner();
         // What an administrator creates among what belongs to the user is still of the user.
         match usual_owner(tree, parent) {
             access::ADMINISTRATORS if owner != access::ADMINISTRATORS => Self {
@@ -257,8 +254,8 @@ impl Own {
         }
     }
 
-    /// Changes the parts that are given. `level` is that of whoever asks for it.
-    pub fn change(&mut self, given: u32, new: &Whole, level: u32, way: Way) -> Result {
+    /// Changes the parts that are given. `by` is whoever asks for it.
+    pub fn change(&mut self, given: u32, new: &Whole, by: Identity, way: Way) -> Result {
         const KNOWN: u32 = access::OWNER_PART
             | access::GROUP_PART
             | access::LIST_PART
@@ -279,10 +276,10 @@ impl Own {
             let owner = who(0)?;
             // Anyone can take things for themselves. Giving them to another is for those who restore
             // copies.
-            let is_own = owner == access::USER
-                || level >= integrity::HIGH && owner == access::ADMINISTRATORS;
+            let is_own =
+                owner == by.user || by.level >= integrity::HIGH && owner == access::ADMINISTRATORS;
             let can_give =
-                || level >= integrity::SYSTEM || crate::privileges::is_on(privilege::RESTORE);
+                || by.level >= integrity::SYSTEM || crate::privileges::is_on(privilege::RESTORE);
             if !is_own && !can_give() {
                 return Err(INVALID_OWNER);
             }
@@ -407,8 +404,8 @@ impl Own {
     }
 
     /// Whether someone who is not an administrator can say that the owner is this one.
-    pub fn is_owner_allowed(&self, old: &Self) -> bool {
-        let is_allowed = |own: &[u8], old: &[u8]| own == old || own == access::USER;
+    pub fn is_owner_allowed(&self, old: &Self, by: Identity) -> bool {
+        let is_allowed = |own: &[u8], old: &[u8]| own == old || own == by.user;
         is_allowed(&self.owner, &old.owner) && is_allowed(&self.creator, &old.creator)
     }
 }
@@ -610,11 +607,11 @@ fn audit_of(tree: &Tree, id: Id) -> Vec<u8> {
     })
 }
 
-/// Which of those rights have to be noted, if a program of that level asks for them.
-pub fn audited(tree: &Tree, id: Id, level: u32, rights: u32, is_let: bool) -> u32 {
+/// Which of those rights have to be noted, if a program of that account asks for them.
+pub fn audited(tree: &Tree, id: Id, by: Identity, rights: u32, is_let: bool) -> u32 {
     match audit_of(tree, id) {
         rules if rules.is_empty() => 0,
-        rules => access::audited(Rules(&rules), level, rights, is_let, map),
+        rules => access::audited(Rules(&rules), by, rights, is_let, map),
     }
 }
 
@@ -627,24 +624,24 @@ pub fn need_audit() -> Result {
     }
 }
 
-/// Everything that a program of that level can do with a key.
-pub fn granted(tree: &Tree, id: Id, level: u32) -> u32 {
+/// Everything that a program of that account can do with a key.
+pub fn granted(tree: &Tree, id: Id, by: Identity) -> u32 {
     // The system would get around it anyway, and that way nobody can lock it out.
-    if level >= integrity::SYSTEM {
+    if by.level >= integrity::SYSTEM {
         return ALL_ACCESS;
     }
     let own = rights_of(tree, id);
     let mut granted = match &own.rules {
         None => ALL_ACCESS,
-        Some(rules) => access::granted(Rules(rules), &own.owner, level, map),
+        Some(rules) => access::granted(Rules(rules), &own.owner, by, map),
     };
     // An administrator can always make something theirs, and then decide who uses it. They have to say
     // that they want to.
     let can_take = || crate::privileges::is_on(privilege::TAKE_OWNERSHIP);
-    if level >= integrity::HIGH && granted & WRITE_OWNER == 0 && can_take() {
+    if by.level >= integrity::HIGH && granted & WRITE_OWNER == 0 && can_take() {
         granted |= WRITE_OWNER;
     }
-    if level < integrity::MEDIUM {
+    if by.level < integrity::MEDIUM {
         granted &= !CHANGES;
     }
     granted
@@ -655,7 +652,7 @@ pub fn need(tree: &Tree, id: Id, access: u32) -> Result {
     if access & SYSTEM_SECURITY != 0 {
         need_audit()?;
     }
-    match access & !SYSTEM_SECURITY & !granted(tree, id, security::level()) {
+    match access & !SYSTEM_SECURITY & !granted(tree, id, security::who().identity()) {
         0 => Ok(()),
         _ => {
             noted::used(tree, id, access, None);
@@ -759,8 +756,8 @@ pub fn kept(tree: &Tree, id: Id, parts: u32) -> Option<Own> {
 }
 
 /// Makes what is inside a key inherit from it again, except for what is protected and what whoever has
-/// that level cannot change.
-fn pass_on(tree: &Tree, id: Id, parts: u32, level: u32, changes: &mut Vec<Change>) {
+/// that account cannot change.
+fn pass_on(tree: &Tree, id: Id, parts: u32, by: Identity, changes: &mut Vec<Change>) {
     let children = tree.get(id).map(|key| &key.children[..]);
     for &child in children.unwrap_or_default() {
         let Some(key) = tree.get(child) else { continue };
@@ -797,24 +794,24 @@ fn pass_on(tree: &Tree, id: Id, parts: u32, level: u32, changes: &mut Vec<Change
         new.simplify(tree, child);
         if new != *own {
             let needed = own.needed(&new) & !SYSTEM_SECURITY;
-            if granted(tree, child, level) & needed != needed {
+            if granted(tree, child, by) & needed != needed {
                 continue;
             }
             changes.push(Change::Protect(child, new));
         }
-        pass_on(tree, child, left, level, changes);
+        pass_on(tree, child, left, by, changes);
     }
 }
 
 /// Changes them.
 pub fn write(key: u64, given: u32, new: &Whole, way: Way) -> Result {
-    let level = security::level();
+    let who = security::who();
     change_key(key, |store| {
         let id = places(&store.tree, key, needed_for(given))?[0];
         let id = store.tree.actual(id);
         let old = &store.tree.get(id).ok_or(super::KEY_DELETED)?.security;
         let mut own = old.clone();
-        own.change(given, new, level, way)?;
+        own.change(given, new, who.identity(), way)?;
         own.simplify(&store.tree, id);
         let parts = given & (access::LIST_PART | access::AUDIT_PART);
         let mut changes = Vec::new();
@@ -829,7 +826,7 @@ pub fn write(key: u64, given: u32, new: &Whole, way: Way) -> Result {
             changes.push(Change::Protect(id, own));
         }
         if way == Way::Inherit && parts != 0 {
-            pass_on(&store.tree, id, parts, level, &mut changes);
+            pass_on(&store.tree, id, parts, who.identity(), &mut changes);
         }
         match changes.is_empty() {
             true => Ok(()),
@@ -855,8 +852,8 @@ pub unsafe fn requested(attributes: u64) -> Result<Option<Whole>> {
 
 /// The permissions that a key is created with. `None` if they are those it would have anyway.
 pub fn for_new(tree: &Tree, parent: Id, asked: Option<&Whole>) -> Result<Option<Own>> {
-    let level = security::level();
-    let mut own = Own::created(tree, parent, level);
+    let who = security::who();
+    let mut own = Own::created(tree, parent, &who);
     if let Some(asked) = asked {
         let mut given = 0;
         for (index, part) in [(0, access::OWNER_PART), (1, access::GROUP_PART)] {
@@ -872,7 +869,7 @@ pub fn for_new(tree: &Tree, parent: Id, asked: Option<&Whole>) -> Result<Option<
             need_audit()?;
             given |= access::AUDIT_PART;
         }
-        own.change(given, asked, level, Way::Exact)?;
+        own.change(given, asked, who.identity(), Way::Exact)?;
     }
     Ok((!own.is_default()).then_some(own))
 }

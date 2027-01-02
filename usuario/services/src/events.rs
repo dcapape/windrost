@@ -531,7 +531,7 @@ pub fn attend(who: &Client, process: u32, operation: u64, request: &mut Reader) 
             read(&name, from, most, request.number()? != 0)
         }
         what::WRITE_EVENT => {
-            let user = ordenes::tasks::user_sid().to_owned();
+            let user = ordenes::who::sid_text(&who.who.user);
             write(who, process, user, &name, request.take()?).map(nothing)
         }
         what::CLEAR_EVENTS => {

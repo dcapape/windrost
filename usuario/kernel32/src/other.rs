@@ -1,6 +1,7 @@
 //! Small functions of other Windows DLLs that windrost gathers in this one: `advapi32`, `userenv` and
 //! `bcryptprimitives`. Also what cannot be done yet and programs know may fail.
 
+pub use crate::accounts::GetUserProfileDirectoryW;
 use crate::text::{collect, copy_text, pointer, to_wide, wide};
 use crate::{Bool, FALSE, TRUE, error, fail};
 use alloc::vec::Vec;
@@ -60,28 +61,6 @@ pub unsafe fn copy_sized<T: Copy + Default>(text: &[T], buffer: *mut T, size: *m
         copy_text(text, buffer, needed);
     }
     TRUE
-}
-
-pub const USER: &str = "usuario";
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetUserNameW(buffer: *mut u16, size: *mut u32) -> Bool {
-    unsafe { copy_sized(&USER.encode_utf16().collect::<Vec<_>>(), buffer, size) }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetUserNameA(buffer: *mut u8, size: *mut u32) -> Bool {
-    unsafe { copy_sized(USER.as_bytes(), buffer, size) }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetUserProfileDirectoryW(
-    _token: u64,
-    buffer: *mut u16,
-    size: *mut u32,
-) -> Bool {
-    let path = alloc::format!(r"C:\Users\{USER}");
-    unsafe { copy_sized(&path.encode_utf16().collect::<Vec<_>>(), buffer, size) }
 }
 
 /// Where the folders of the users are.

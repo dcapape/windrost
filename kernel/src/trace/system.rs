@@ -561,7 +561,7 @@ fn process_data(process: &Process) -> Data {
     };
     let sid = match process.level() >= integrity::SYSTEM {
         true => comun::access::SYSTEM,
-        false => comun::access::USER,
+        false => &process.token.account().user,
     };
     let mut data = Data::default()
         .long(process.id)

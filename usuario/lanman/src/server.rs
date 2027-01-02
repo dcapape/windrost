@@ -2,18 +2,20 @@
 //! protocol, in threads that can do no more than whoever uses the computer without being an
 //! administrator: the permissions of the files count too.
 //!
-//! The only user has no password, and nobody comes in from the network without one, as in Windows.
-//! `net user` gives them the one with which they can.
+//! Only the user that windrost comes with can come in, because the threads that serve the files are of
+//! that user: whoever came in as another one would have its rights. Nobody comes in from the network
+//! without a password, as in Windows, and `net user` gives them the one with which they can.
 
 use crate::native::{self, Lowered, own_folder};
 use crate::secrets::{self, OWN, Secret};
-use comun::access::{self, Rules};
+use comun::access::{self, Identity, Rules};
 use comun::firewall::{self, Network, Ports, Rule};
 use comun::nt::integrity;
 use comun::redirector::{SERVER_PIPE, server as what};
 use ordenes::descriptor::{self, Descriptor};
 use ordenes::manager::{Answer, Parts, Reader};
 use ordenes::registry::{self, Key, Path, READ, WRITE};
+use ordenes::who::Who;
 use smb_server::{Access, ConfigHandle, LocalFsBackend, Share, ShutdownHandle, SmbServer};
 use std::future::Future;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -78,8 +80,8 @@ fn access_of(security: &[u8]) -> Option<Access> {
     };
     let list = descriptor::list(entries);
     let rules = Rules(&list[access::LIST..]);
-    let level = integrity::MEDIUM;
-    let granted = access::granted(rules, &own.owner, level, access::map_generic);
+    let by = Identity::usual(integrity::MEDIUM);
+    let granted = access::granted(rules, &own.owner, by, access::map_generic);
     match (granted & READ_DATA != 0, granted & WRITE_DATA != 0) {
         (true, true) => Some(Access::ReadWrite),
         (true, false) => Some(Access::Read),
@@ -396,10 +398,10 @@ fn open_firewall() -> Answer {
     done.map_err(|_| ACCESS_DENIED)
 }
 
-fn attend(level: u32, operation: u64, request: &mut Reader) -> Answer<Parts> {
+fn attend(by: &Who, operation: u64, request: &mut Reader) -> Answer<Parts> {
     let work = WORK.get().ok_or(NOT_SUPPORTED)?;
     let is_question = matches!(operation, what::LIST | what::HAS_PASSWORD);
-    if !is_question && level < integrity::HIGH {
+    if !is_question && by.level < integrity::HIGH {
         return Err(ACCESS_DENIED);
     }
     match operation {

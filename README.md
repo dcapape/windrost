@@ -55,6 +55,8 @@ UEFI and is developed and tested on VirtualBox.
 - **Services, scheduled tasks and permissions.** With `sc`, `schtasks` and `icacls`, and with the
   windows of the services (`services.msc`) and the tasks (`taskschd.msc`). There is an event log, with
   its window (`eventvwr`), and registry keys have permissions too. Who uses a file or a key can be audited. Those of a file are also in its properties.
+- **Several users.** Each account has its password, its folder and its settings, and the kernel keeps the
+  others out of them. `lusrmgr.msc`, `net user` and `net localgroup` manage the accounts and the groups.
 - **Device Manager.** `devmgmt.msc` shows the hardware of the computer, the driver of each device and the
   problems that it has, like the one of Windows. The programs also find it, with `setupapi` and `cfgmgr32`.
 - **Shared folders.** `net use` and `net share` use the folders of other computers and share yours, with
@@ -336,8 +338,9 @@ Registry tests run only inside windrost, never on the host, as the
 - **Programs:** only 64-bit ones. Direct3D 12 stops at feature level 11_1.
 - **Network:** the firewall has no profiles for each kind of network, and IPv6 has not been tested on a
   real network.
-- **Security:** there is a single user. Programs ask before changing the system, but, unless you change the
-  permissions of a file, they can read and change all of yours. The disk is not encrypted, the sandbox
+- **Security:** programs ask before changing the system, but, unless you change the permissions of a file,
+  they can read and change all of yours. Accounts are kept apart from each other, but only one can be signed in
+  at a time. The disk is not encrypted, with or without a password, the sandbox
   of the web browser is recent, and nobody has audited any of this, so do not use windrost with sensitive
   data.
 - **Printing:** only to a PDF file.

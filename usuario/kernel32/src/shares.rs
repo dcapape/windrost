@@ -1,8 +1,8 @@
 //! `mpr`: the shared folders of other computers, for the programs. `net_folders.rs` asks for them
 //! to `lanman.exe`, which is who knows how to use them.
 
+use crate::accounts::own_name;
 use crate::net_folders::{Table, Use, connect, disconnect, own_or, same, shares_of, uses};
-use crate::other::USER;
 use crate::service::Result;
 use crate::services::to_ansi;
 use crate::text::{to_wide, wide};
@@ -454,7 +454,7 @@ unsafe fn universal(
 /// Without a name, that of whoever started the program.
 fn user_of(name: Option<Vec<u16>>) -> Result<Vec<u16>> {
     let Some(name) = name.filter(|name| !name.is_empty()) else {
-        return Ok(units(USER));
+        return Ok(units(&own_name()));
     };
     let is_it = |one: &Use| same(&one.local, &name) || same(&one.remote, &name);
     let one = uses()?.into_iter().find(is_it).ok_or(NOT_CONNECTED)?;

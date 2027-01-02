@@ -17,6 +17,7 @@ mod forfiles;
 mod format;
 mod icacls;
 mod net;
+mod net_accounts;
 mod net_folders;
 mod pnputil;
 mod protection;

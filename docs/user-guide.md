@@ -749,6 +749,8 @@ the screen, no program can answer it, cover it or see what is typed.
 It protects the system and what other programs keep apart, not your files: a program without those rights
 can still read and change them, and also the programs that are in your folder, such as those of Rustyard.
 
+An account that is not an administrator is asked for the name and the password of one that is.
+
 ### Programs with fewer rights
 
 A program can be opened with even less, so that it cannot change your files either:
@@ -764,7 +766,7 @@ runas /trustlevel:0x10000 "program.exe with arguments"
 
 Both open in a console of their own if they need one. What they open has the same limits, and they
 cannot touch the programs that have more rights nor change the firewall. They can still read all your files and use the
-network. `runas /showtrustlevels` lists the levels. There is only one user, so `/user` does not work.
+network. `runas /showtrustlevels` lists the levels.
 
 ### Permissions of files
 
@@ -788,8 +790,8 @@ icacls notes.txt /reset
 takeown /f folder /r /d y
 ```
 
-- There is only one user, `usuario`, so the names that matter are that one, `Administrators`, which are the
-  programs with the rights of an administrator, `SYSTEM`, `Users` and `Everyone`.
+- The names that matter are those of the accounts and groups of the computer, `Administrators`, which only counts for
+  the programs with the rights of an administrator, `SYSTEM`, `Users` and `Everyone`. See [Accounts](#accounts).
 - As long as nobody changes them, everything is as described in
   [User Account Control](#user-account-control).
 - If you lock yourself out of something, `takeown` from a console of an administrator gives it back to you,
@@ -863,6 +865,50 @@ If you can no longer read `C:\Windows`, `C:\Windows\System32` or `C:\Program Fil
 restart: windrost gives that folder its original permissions back when it starts. It does the same with each of its
 own files that you cannot read, but not with those that other programs have put there.
 
+## Accounts
+
+windrost comes with one account, `usuario`, without a password, and goes straight into the desktop. If you create another
+one, or give it a password, it asks who signs in when it starts.
+
+`lusrmgr.msc` shows the accounts and the groups of the computer in a window like the one of Windows, in Spanish or in English.
+It can be looked at without being an administrator; to change something, it offers to open again with
+[those rights](#user-account-control).
+
+- **Usuarios**, **Usuario nuevo** creates an account. It is an ordinary one: it can use the programs and its own
+  folder, but not change the computer. To make it an administrator, add it to the group `Administrators` in
+  **Propiedades**, **Miembro de**.
+- The panel on the right, the menu **Acción** and the right button also set its password, change its name, disable it and
+  delete it. Deleting one does not delete its folder in `C:\Users`.
+- **Grupos** has the groups, with who is in each one. They are for giving [permissions](#permissions-of-files) to
+  several accounts at once.
+- There always has to be an administrator who can sign in. `usuario` can be disabled, but not deleted.
+
+| Command | What it does |
+|---|---|
+| `net user`, `net user ana` | The accounts, and what is known of one |
+| `sudo net user ana * /add` | Create one, asking for its password |
+| `sudo net user ana *` | Change its password |
+| `sudo net user ana /active:no` | Disable it |
+| `sudo net user ana /delete` | Delete it |
+| `sudo net localgroup Administrators ana /add` | Make it an administrator |
+| `runas /user:ana cmd` | Open a program as that account, after asking for its password |
+| `shutdown /l` | Sign out |
+
+Each account has its files, its settings and its keys, and cannot see those of the others. An administrator can, with
+`sudo`. Only one can be signed in at a time: signing out closes its programs. Rustyard and the media player
+are only installed for `usuario`.
+
+If `usuario` has no password, anyone who uses another account can also come in as `usuario`, or say yes in its name when
+windrost asks for an administrator. Before giving an account to someone else, give `usuario` a password.
+
+Signing out also empties the clipboard. Services go on, and the scheduled tasks of an account only run while it is the one that is
+signed in.
+
+From this version on, the settings of each account are kept apart. An older windrost on the same disk does not
+find those of `usuario`, so there is no going back to one without losing them.
+
+A password does not encrypt the disk: whoever takes the disk, or starts the computer with something else, can read it.
+
 ## Services and scheduled tasks
 
 Services are programs that work without a window, and that can start with the computer. Installers create
@@ -880,7 +926,7 @@ startup, when you log on, when the session is locked or when an event is written
 ends, disables, exports and deletes the chosen one. **Propiedades** changes it, and shows its history. The folders
 are made and deleted there too.
 
-Win+L locks the session. There is no password: a key or a click unlocks it.
+Win+L locks the session. If your account has a password, it asks for it; otherwise, a key or a click unlocks it.
 
 | Command | What it does |
 |---|---|
@@ -962,8 +1008,8 @@ To know who uses a file or a folder:
 | `sudo net share Photos=C:\folder` | Share a folder of yours. With `/grant:Everyone,read` it can only be read |
 | `net share`, `sudo net share Photos /delete` | Show those that you share, and stop sharing one |
 
-- To share folders, you need a password that the other computers will ask for: `sudo net user usuario *`.
-  It is only for that. When sharing the first one, the firewall gets a rule that lets in the computers that are
+- To share folders, `usuario` needs a password, which the other computers will ask for: `sudo net user usuario *`.
+  It is also the one to sign in from then on, and changing one changes the other. Disabling `usuario` takes it away. When sharing the first one, the firewall gets a rule that lets in the computers that are
   near, unless there is already another one for port 445.
 - The other computer is written with its address, or with its name if the network knows it.
 - Paths such as `\\computer\folder` can also be used directly, once `net use` has given the password.
@@ -1300,6 +1346,7 @@ Use the power button in the Start menu, or a command:
 |---|---|
 | `shutdown /s`, `halt`, `poweroff` | Shut down |
 | `shutdown /r`, `reboot` | Restart |
+| `shutdown /l` | Sign out |
 | `shutdown /s /t 60` | Shut down in 60 seconds; Ctrl+C cancels it |
 
 Open programs are asked first, as in Windows: one with unsaved work can offer to save it, or refuse, and
