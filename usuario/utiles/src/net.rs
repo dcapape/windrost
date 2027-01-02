@@ -1,10 +1,9 @@
 //! `net`: starts and stops services, and says who uses the computer. What it does with the shared
 //! folders is in `net_folders.rs`. It ends with 2 when something fails, as in Windows.
 
-use crate::net_folders::{self, set_password};
+use crate::{net_accounts, net_folders};
 use comun::service::{self as wire, kind, right, state};
 use ordenes::elevation::is_elevated;
-use ordenes::line::function;
 use ordenes::services::{Answer, Manager, Status};
 use ordenes::{Failure, Result, confirm, failure, help, say};
 use std::env;
@@ -204,91 +203,6 @@ pub fn user_name() -> String {
     env::var("USERNAME").unwrap_or_else(|_| "usuario".into())
 }
 
-/// Whether the others can come in with the name of the user.
-pub fn has_password() -> Result<bool> {
-    // Windows does not have it: there, the user always has one or none for everything.
-    let Some(ask) = function(c"kernel32.dll", c"MiosHasNetworkPassword") else {
-        return Ok(true);
-    };
-    let mut has_one = 0;
-    // SAFETY: it is of that type, and the pointer is valid during the call.
-    let error = unsafe {
-        let ask: extern "system" fn(*mut u32) -> u32 = std::mem::transmute(ask);
-        ask(&mut has_one)
-    };
-    match error {
-        0 => Ok(has_one != 0),
-        error => Err(system_error(error)),
-    }
-}
-
-/// There is only one, and only its password can be changed.
-fn user(arguments: &[String]) -> Result<u8> {
-    let own = user_name();
-    match arguments {
-        [] => {
-            say!("\r\nUser accounts for \\\\{}\r\n", comun::COMPUTER);
-            say!("{}", "-".repeat(79));
-            say!("{own}");
-            done()
-        }
-        [name] if name.eq_ignore_ascii_case(&own) => {
-            say!("User name                    {own}");
-            say!("Account active               Yes");
-            say!("Account expires              Never\r\n");
-            let has_password = has_password().unwrap_or(false);
-            say!(
-                "Password required            {}",
-                if has_password {
-                    "From other computers"
-                } else {
-                    "No"
-                }
-            );
-            say!("Local Group Memberships      *Administrators       *Users");
-            done()
-        }
-        [name] if !name.starts_with('/') => {
-            Err(more_help("The user name could not be found.", 2221))
-        }
-        [name, password] if !name.starts_with('/') && !password.starts_with('/') => {
-            set_password(name, password)
-        }
-        _ => Err(system_error(NOT_SUPPORTED)),
-    }
-}
-
-fn local_group(arguments: &[String]) -> Result<u8> {
-    let groups = [
-        (
-            "Administrators",
-            "Administrators have complete access to the computer",
-        ),
-        ("Users", "Users can run programs, but not change the system"),
-    ];
-    match arguments {
-        [] => {
-            say!("\r\nAliases for \\\\{}\r\n", comun::COMPUTER);
-            say!("{}", "-".repeat(79));
-            groups.iter().for_each(|(name, _)| say!("*{name}"));
-            done()
-        }
-        [name] if !name.starts_with('/') => {
-            let found = groups
-                .iter()
-                .find(|group| group.0.eq_ignore_ascii_case(name));
-            let missing = || system_error_text(1376, "The specified local group does not exist.");
-            let (name, comment) = found.ok_or_else(missing)?;
-            say!("Alias name     {name}");
-            say!("Comment        {comment}\r\n");
-            say!("Members\r\n\r\n{}", "-".repeat(79));
-            say!("{}", user_name());
-            done()
-        }
-        _ => Err(system_error(NOT_SUPPORTED)),
-    }
-}
-
 pub fn system_error_text(error: u32, text: &str) -> Failure {
     failure(
         2,
@@ -318,6 +232,9 @@ fn help_message(arguments: &[String]) -> Result<u8> {
             configured on this system."
             .into(),
         2221 => "The user name could not be found.".into(),
+        2224 => "The account already exists.".into(),
+        2245 => "The password does not meet the password policy requirements.".into(),
+        3783 => "There is no such global user or group: ***.".into(),
         3521 => "The *** service is not started.".into(),
         3524 => "The *** service could not be stopped.".into(),
         3534 => "The service did not report an error.".into(),
@@ -347,14 +264,15 @@ pub fn run(arguments: &[String]) -> Result<u8> {
         "stop" => stop(rest),
         "pause" => pause(rest, wire::PAUSE),
         "continue" => pause(rest, wire::CONTINUE),
-        "user" | "users" => user(rest),
-        "localgroup" => local_group(rest),
+        "user" | "users" => net_accounts::user(rest),
+        "localgroup" => net_accounts::local_group(rest),
         "session" | "sessions" => session(rest),
         "helpmsg" => help_message(rest),
         "use" => net_folders::using(rest),
         "share" => net_folders::share(rest),
         "view" => net_folders::view(rest),
-        "accounts" | "computer" | "config" | "file" | "group" | "print" | "statistics" | "time" => {
+        "accounts" => net_accounts::rules(rest),
+        "computer" | "config" | "file" | "group" | "print" | "statistics" | "time" => {
             Err(system_error(NOT_SUPPORTED))
         }
         _ => Err(syntax("")),

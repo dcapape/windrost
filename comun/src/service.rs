@@ -58,6 +58,8 @@ pub mod operation {
     pub const SESSION_WINDOW: u64 = 81;
     /// Two numbers: whether it is locked and whether it is disconnected.
     pub const SESSION_STATE: u64 = 82;
+    /// Whether someone has just signed in, or has left. Only `logon.exe` says it.
+    pub const SESSION_OWNER: u64 = 83;
 }
 
 /// What the program of a service has to do.

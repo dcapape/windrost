@@ -354,7 +354,7 @@ pub unsafe extern "system" fn GetUserObjectSecurity(
     TRUE
 }
 
-/// It is accepted, but changes nothing: there is a single user.
+/// It is accepted, but changes nothing: only the programs of one session see them.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetUserObjectSecurity(object: u64, _what: u64, _security: u64) -> Bool {
     (object != 0) as Bool

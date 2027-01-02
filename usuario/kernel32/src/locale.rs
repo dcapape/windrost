@@ -4,7 +4,7 @@
 
 use crate::dates::{DAYS, MONTHS};
 use crate::file::Handle;
-use crate::registry::{read_formats, save_formats};
+use crate::registry::{SWITCHES, read_formats, save_formats};
 use crate::text::wide;
 use crate::{Bool, TRUE, error, fail};
 use alloc::string::{String, ToString};
@@ -14,6 +14,7 @@ use comun::language::{
     TIME_FORMATS, entries,
 };
 use comun::user::Lock;
+use core::sync::atomic::Ordering;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Language {
@@ -488,6 +489,8 @@ struct Cache {
     values: Vec<(u32, String)>,
     /// It is signaled on any change to the registry.
     changed: Handle,
+    /// `SWITCHES` then.
+    switches: u32,
 }
 
 static CACHE: Lock<Option<Cache>> = Lock::new(None);
@@ -497,9 +500,10 @@ static CACHE: Lock<Option<Cache>> = Lock::new(None);
 fn chosen(kind: u32) -> Option<String> {
     const WAIT_TIMEOUT: u32 = 258;
     let mut cache = CACHE.lock();
-    let is_current = cache
-        .as_ref()
-        .is_some_and(|cache| crate::sync::WaitForSingleObject(cache.changed.0, 0) == WAIT_TIMEOUT);
+    let is_current = cache.as_ref().is_some_and(|cache| {
+        cache.switches == SWITCHES.load(Ordering::Relaxed)
+            && crate::sync::WaitForSingleObject(cache.changed.0, 0) == WAIT_TIMEOUT
+    });
     if !is_current {
         let names = CHANGEABLE.map(|(_, name, _)| name);
         // Without a registry, whatever is known.
@@ -511,6 +515,7 @@ fn chosen(kind: u32) -> Option<String> {
             *cache = Some(Cache {
                 values: values.collect(),
                 changed,
+                switches: SWITCHES.load(Ordering::Relaxed),
             });
         }
     }

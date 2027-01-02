@@ -828,11 +828,22 @@ impl Files {
                     let given = request.attributes as u8 & GIVEN;
                     // Another one may have been deleted from outside windrost.
                     self.permissions.forgotten(&mut self.volume, &path)?;
+                    if self.letter == 'C' {
+                        let by = security::who();
+                        self.permissions
+                            .created(&mut self.volume, &path, wants_directory, &by)?;
+                    }
                     let security = self.wanted_security(&path, wants_directory);
                     let created =
                         self.volume
                             .create_with(&parent, &name, kind | given, security.as_deref());
-                    let entry = created?;
+                    let entry = match created {
+                        Ok(entry) => entry,
+                        Err(error) => {
+                            let _ = self.permissions.forgotten(&mut self.volume, &path);
+                            return Err(error);
+                        }
+                    };
                     self.refresh_folder(&entry);
                     self.note_name(&path, notify::ADDED, wants_directory);
                     Ok((self.register(entry, path, access, request), file::CREATED))
@@ -959,8 +970,10 @@ impl Files {
         let needs_taking = (maximum || specific & CHANGES != 0)
             && self.letter == 'C'
             && security::is_of_installer(path);
-        if self.permissions.has(path) || needs_taking || container.is_some() {
-            let by = security::who();
+        let by = security::who();
+        // Where it is only answers for the usual user.
+        let is_other = self.letter == 'C' && !by.is_usual();
+        if is_other || self.permissions.has(path) || needs_taking || container.is_some() {
             let what = container.as_ref().map(|container| container.what());
             return self
                 .permissions
@@ -990,7 +1003,9 @@ impl Files {
         if container.is_some() && self.letter != 'C' {
             return Err(Status::ACCESS_DENIED);
         }
-        if !self.permissions.has(folder) && container.is_none() {
+        let by = security::who();
+        let is_other = self.letter == 'C' && !by.is_usual();
+        if !is_other && !self.permissions.has(folder) && container.is_none() {
             return security::may_change(self.letter, path, kind_of(is_folder));
         }
         security::may_open(self.letter, path, file::WRITE_DATA)?;
@@ -998,7 +1013,6 @@ impl Files {
             true => file::APPEND_DATA,
             false => file::WRITE_DATA,
         };
-        let by = security::who();
         let what = container.as_ref().map(|container| container.what());
         match self.permissions.granted(folder, true, by.identity(), what) & needed {
             0 => Err(Status::ACCESS_DENIED),

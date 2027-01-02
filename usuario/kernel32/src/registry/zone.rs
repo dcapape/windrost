@@ -111,7 +111,12 @@ fn parse(tree: &Tree) -> DynamicZone {
 
 /// The chosen zone and an event that signals the next change to the registry.
 pub fn read_zone() -> Result<(DynamicZone, Handle)> {
-    with(|store| Ok((parse(&store.tree), store.next_change()?)))
+    with(|store| {
+        Ok((
+            parse(&store.tree),
+            store.next_change(super::tree::Part::Machine)?,
+        ))
+    })
 }
 
 pub fn save_zone(zone: &DynamicZone) -> Result {

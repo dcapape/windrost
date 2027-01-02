@@ -57,6 +57,9 @@ mod windows {
     crate::lazy::lazy! { c"comctl32.dll":
         fn TaskDialogIndirect(config: *const super::Config, button: *mut i32, radio: u64, is_checked: u64) -> i32;
     }
+    crate::lazy::lazy! { c"kernel32.dll":
+        fn MiosIdentityOf(process: u64, target: *mut u8, size: u32) -> u32;
+    }
     crate::lazy::lazy! { c"user32.dll":
         fn SendMessageW(window: u64, message: u32, first: u64, second: u64) -> i64;
     }
@@ -70,6 +73,18 @@ struct Client {
     /// Its number can be of another one later: with when it was born, not.
     id: u32,
     born: u64,
+    /// The number of its account.
+    user: u32,
+}
+
+/// The number at the end of the identifier of whoever a program is of.
+unsafe fn user_of(process: u64) -> Option<u32> {
+    const LARGEST: u32 = 4096;
+    let mut data = alloc::vec![0; LARGEST as usize];
+    // SAFETY: what fits is stated, and the caller guarantees the handle.
+    let size = unsafe { windows::MiosIdentityOf(process, data.as_mut_ptr(), LARGEST) };
+    let user = comun::access::sid(data.get(..size as usize)?)?;
+    Some(u32::from_le_bytes(*user.last_chunk()?))
 }
 
 impl Client {
@@ -91,11 +106,14 @@ impl Client {
             let is_known = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut size)
                 != 0
                 && GetProcessTimes(process, &mut born, first, second, third) != 0;
+            let user = user_of(process);
             CloseHandle(process);
-            is_known.then(|| Self {
+            let user = user.filter(|_| is_known)?;
+            Some(Self {
                 path: String::from_utf16_lossy(&path[..size as usize]),
                 id,
                 born,
+                user,
             })
         }
     }
@@ -318,7 +336,7 @@ fn check(client: &Client, place: &Place, wanted: Use, flags: u32) -> Done<Saved>
             // It may have changed in the meantime.
             let mut saved = place.load().map_err(code_of_file)?;
             saved.allowed.push(client.path.clone());
-            let _ = saved.save(place.of_machine, true);
+            let _ = saved.save(place.of_machine, place.user, true);
             Ok(saved)
         }
         FOR_NOW => {
@@ -382,7 +400,7 @@ const ROOTS: &str = "roots";
 fn trust(client: &Client, certificate: &[u8], is_new: bool) -> Done {
     let digest = plain(Kind::Sha256, &[certificate]);
     let digest: [u8; 32] = digest.try_into().map_err(|_| error::FAILED)?;
-    if saved::roots().contains(&digest) == is_new {
+    if saved::roots(client.user).contains(&digest) == is_new {
         return Ok(());
     }
     if decided(client, ROOTS) == Some(false) {
@@ -420,12 +438,12 @@ fn trust(client: &Client, certificate: &[u8], is_new: bool) -> Done {
     }
     static WRITING: Lock<()> = Lock::new(());
     let _turn = WRITING.lock();
-    let mut roots = saved::roots();
+    let mut roots = saved::roots(client.user);
     roots.retain(|other| *other != digest);
     if is_new {
         roots.push(digest);
     }
-    saved::save_roots(&roots).map_err(code_of_file)
+    saved::save_roots(&roots, client.user).map_err(code_of_file)
 }
 
 // --- What it does ---
@@ -455,7 +473,7 @@ fn save(client: &Client, place: Place, new: &New, flags: u32) -> Done {
         0 => client.path.clone(),
         _ => String::new(),
     };
-    let of_machine = place.of_machine;
+    let (of_machine, user) = (place.of_machine, place.user);
     let saved = Saved {
         name: place.name,
         algorithm: new.algorithm.into(),
@@ -467,7 +485,7 @@ fn save(client: &Client, place: Place, new: &New, flags: u32) -> Done {
         owner,
         allowed: Vec::new(),
     };
-    saved.save(of_machine, replaces).map_err(code_of_file)
+    saved.save(of_machine, user, replaces).map_err(code_of_file)
 }
 
 /// What was said of that one is not for the next one with its name.
@@ -486,7 +504,7 @@ fn serve(client: &Client, body: &[u8]) -> Done<Parts> {
         request::ALL => {
             let of_machine = parts.number().ok_or(BAD)? != 0;
             let mut answer = answer;
-            for one in saved::all(of_machine).iter().filter_map(known) {
+            for one in saved::all(of_machine, client.user).iter().filter_map(known) {
                 answer.0.extend(one.0);
             }
             return Ok(answer);
@@ -496,10 +514,11 @@ fn serve(client: &Client, body: &[u8]) -> Done<Parts> {
             trust(client, parts.take().ok_or(BAD)?, is_new)?;
             return Ok(answer);
         }
-        request::TRUSTED => return Ok(answer.put(saved::roots().as_flattened())),
+        request::TRUSTED => return Ok(answer.put(saved::roots(client.user).as_flattened())),
         _ => {}
     }
-    let place = parts.place().ok_or(BAD)?;
+    let mut place = parts.place().ok_or(BAD)?;
+    place.user = client.user;
     Ok(match kind {
         request::OPEN => {
             let saved = place.load().map_err(code_of_file)?;

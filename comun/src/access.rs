@@ -129,6 +129,28 @@ pub const PROTECT_AUDIT: u32 = 0x4000_0000;
 pub const UNPROTECT_AUDIT: u32 = 0x1000_0000;
 /// Only ours: what the list says that is inherited stays, even if the folder gives something else.
 pub const AS_IT_IS: u32 = 0x0800_0000;
+/// Only ours, and only for the system: the owner that is given also owns what is inside, unless
+/// something says otherwise.
+pub const OWNS_INSIDE: u32 = 0x0400_0000;
+
+/// The names of what is not an account of this computer, which no user or group can have.
+pub const NAMES: [&str; 15] = [
+    "Administrators",
+    "ALL APPLICATION PACKAGES",
+    "ALL RESTRICTED APPLICATION PACKAGES",
+    "Authenticated Users",
+    "CREATOR GROUP",
+    "CREATOR OWNER",
+    "Everyone",
+    "INTERACTIVE",
+    "LOCAL SERVICE",
+    "LocalSystem",
+    "NETWORK SERVICE",
+    "OWNER RIGHTS",
+    "SYSTEM",
+    "TrustedInstaller",
+    "Users",
+];
 
 /// What goes before the identifier in a rule: kind, options, size and rights.
 pub const RULE: usize = 8;

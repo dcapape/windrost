@@ -42,6 +42,14 @@ pub fn now() -> i64 {
 }
 
 /// `FILETIME` is only aligned to four bytes.
+/// The seconds since 1970.
+pub fn unix_seconds() -> u64 {
+    /// From 1601 to 1970.
+    const UNIX_EPOCH: i64 = 11_644_473_600;
+    const UNITS: i64 = 10_000_000;
+    (now() / UNITS - UNIX_EPOCH).max(0) as u64
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetSystemTimeAsFileTime(time: *mut i64) {
     unsafe { time.write_unaligned(now()) };

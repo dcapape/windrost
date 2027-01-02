@@ -9,7 +9,7 @@
 //! either.
 
 use super::store::{SUM_START, Store, sum, with};
-use super::tree::{Id, Tree};
+use super::tree::{Id, Part, Tree, USERS};
 use super::{HANDLES, NOTIFY, Result, places, to_bytes};
 use crate::file::Handle;
 use crate::process::DuplicateHandle;
@@ -85,23 +85,35 @@ impl Watch {
         content_of(tree, &self.places, self.subtree, self.filter)
     }
 
-    /// Event on which to keep waiting, or `None` if the key has already changed.
-    fn pending(&self, store: &Store) -> Result<Option<Handle>> {
+    /// Events on which to keep waiting, or `None` if the key has already changed.
+    fn pending(&self, store: &Store) -> Result<Option<Vec<Handle>>> {
         let exists = self.places.iter().any(|&id| store.tree.get(id).is_some());
         if !exists || self.content(&store.tree) != self.before {
             return Ok(None);
         }
-        store.next_change().map(Some)
+        // What belongs to the user is inside what all share.
+        let is_everything = |id: Id| self.subtree && id == USERS;
+        let parts = [Part::Machine, Part::User].into_iter().filter(|&part| {
+            let mut places = self.places.iter();
+            places.any(|&id| is_everything(id) || store.tree.part(id) == part)
+        });
+        parts
+            .map(|part| store.next_change(part))
+            .collect::<Result<_>>()
+            .map(Some)
     }
 
     /// Waits until it has to notify.
     fn wait(&self) {
         // If something fails it notifies: the program will look at the key and see what is going
         // on.
-        while let Ok(Some(change)) = with(|store| self.pending(store)) {
-            let objects = [change.0, self.stop.0];
-            // SAFETY: they are two events from here.
-            if unsafe { WaitForMultipleObjects(2, objects.as_ptr(), FALSE, INFINITE) } != 0 {
+        while let Ok(Some(changes)) = with(|store| self.pending(store)) {
+            let mut objects: Vec<u64> = changes.iter().map(|change| change.0).collect();
+            objects.push(self.stop.0);
+            let count = objects.len() as u32;
+            // SAFETY: they are events from here.
+            let which = unsafe { WaitForMultipleObjects(count, objects.as_ptr(), FALSE, INFINITE) };
+            if which >= count - 1 {
                 return;
             }
         }

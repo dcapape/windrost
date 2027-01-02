@@ -192,7 +192,7 @@ fn builtin(tree: &Tree, id: Id) -> (bool, Vec<u8>) {
     if id == USER {
         const BOTH: u8 = FILES | FOLDERS;
         let rules = [
-            (BOTH, ALL_ACCESS, access::USER),
+            (BOTH, ALL_ACCESS, &tree.user[..]),
             (BOTH, ALL_ACCESS, access::SYSTEM),
             (BOTH, ALL_ACCESS, access::ADMINISTRATORS),
             (BOTH, READ, RESTRICTED),
@@ -211,18 +211,18 @@ fn builtin(tree: &Tree, id: Id) -> (bool, Vec<u8>) {
     if id == TIME_ZONE {
         return (
             false,
-            all(&[(FOLDERS, READ | WRITE | DELETE, access::USER)]),
+            all(&[(FOLDERS, READ | WRITE | DELETE, access::USERS)]),
         );
     }
     (false, Vec::new())
 }
 
 /// The owner of what has none written down.
-fn usual_owner(tree: &Tree, id: Id) -> &'static [u8] {
+fn usual_owner(tree: &Tree, id: Id) -> &[u8] {
     let mut at = Some(id);
     while let Some(id) = at {
         if id == USER {
-            return access::USER;
+            return &tree.user;
         }
         at = tree.parent(id);
     }
@@ -404,8 +404,8 @@ impl Own {
     }
 
     /// Whether someone who is not an administrator can say that the owner is this one.
-    pub fn is_owner_allowed(&self, old: &Self) -> bool {
-        let is_allowed = |own: &[u8], old: &[u8]| own == old || own == access::USER;
+    pub fn is_owner_allowed(&self, old: &Self, by: Identity) -> bool {
+        let is_allowed = |own: &[u8], old: &[u8]| own == old || own == by.user;
         is_allowed(&self.owner, &old.owner) && is_allowed(&self.creator, &old.creator)
     }
 }

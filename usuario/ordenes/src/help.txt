@@ -333,7 +333,11 @@ MOVE [/Y | /-Y] source destination
 NET START [service [/options]]
 NET STOP service [/Y]
 NET PAUSE | CONTINUE service
-NET USER [name [password | *]]
+NET USER [name [password | *] [/ACTIVE:{YES | NO}] [/FULLNAME:"text"] [/COMMENT:"text"]
+         [/PASSWORDCHG:{YES | NO}] [/LOGONPASSWORDCHG:{YES | NO}]]
+NET USER name [password | *] /ADD [options]
+NET USER name /DELETE
+NET ACCOUNTS
 NET USE [device: | *] [\\computer\folder [password | *]] [/USER:[domain\]user]
         [/SAVECRED] [/PERSISTENT:YES | /PERSISTENT:NO]
 NET USE {device: | \\computer\folder | *} /DELETE [/Y]
@@ -343,7 +347,9 @@ NET SHARE name=drive:path [/GRANT:user,{READ | CHANGE | FULL}] [/REMARK:"text"]
 NET SHARE name [/GRANT:user,{READ | CHANGE | FULL}] [/REMARK:"text"]
 NET SHARE {name | drive:path} /DELETE
 NET VIEW \\computer [/ALL]
-NET LOCALGROUP [name]
+NET LOCALGROUP [name [/COMMENT:"text"]]
+NET LOCALGROUP name {/ADD [/COMMENT:"text"] | /DELETE}
+NET LOCALGROUP name member [...] {/ADD | /DELETE}
 NET SESSION
 NET HELPMSG number
 
@@ -547,7 +553,7 @@ SCHTASKS /DELETE /TN name | * [/F]
   /SD, /ED date  The first and the last day, as dates are written here or as
                  yyyy/mm/dd.
   /RI minutes    Repeats it, during /DU or until /ET. /K stops it then.
-  /RU user       Who it runs as: SYSTEM, or the only user there is.
+  /RU user       Who it runs as: SYSTEM, or the one that creates it.
   /RL level      LIMITED (default), or HIGHEST for administrator rights.
   /Z             Deletes the task after its last run.
   /F             Does not ask.

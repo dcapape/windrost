@@ -301,7 +301,7 @@ fn settings(arguments: &[String]) -> Answer<(Change, Option<bool>)> {
             }
             "obj" => change.account = Some(value),
             "DisplayName" => change.display = Some(value),
-            // There is a single user, and nobody checks the order.
+            // Nobody checks the order, and the password is not needed.
             _ => {}
         }
     }

@@ -69,6 +69,28 @@ impl Call<'_> {
                 let token = self.create_token(self.read(self.arg(1)?)?)?;
                 self.insert_with(b, Object::Token(token), rights::EVERYTHING, 0)?;
             }
+            SET_SESSION => {
+                security::require(integrity::SYSTEM)?;
+                let account = match self.arg(1)? {
+                    0 => None,
+                    token => Some(self.token(token, rights::token::QUERY)?.account().clone()),
+                };
+                security::set_session(account);
+            }
+            SESSION_TOKEN => {
+                security::require(integrity::SYSTEM)?;
+                let account = security::session().ok_or(Status::NO_SUCH_LOGON_SESSION)?;
+                let token = Token::of(account, self.arg(1)? as u32);
+                self.insert_with(b, Object::Token(token), rights::EVERYTHING, 0)?;
+            }
+            SESSION => {
+                if security::is_nobody_in() {
+                    return Err(Status::NO_SUCH_LOGON_SESSION);
+                }
+                let account = security::session();
+                let user = account.as_ref().map_or(&[][..], |account| &account.user);
+                self.give_data(user, a, b)?;
+            }
             LINKED => {
                 let token = self.token(self.arg(1)?, rights::token::QUERY)?;
                 if token.container().is_some() {
@@ -84,7 +106,7 @@ impl Call<'_> {
                     false if is_system => (integrity::HIGH, rights::EVERYTHING),
                     false => (integrity::HIGH, rights::token::QUERY),
                 };
-                let linked = Token::of(token.account().clone(), level);
+                let linked = token.linked(level);
                 self.insert_with(b, Object::Token(linked), access, 0)?;
             }
             GET_LEVEL => {

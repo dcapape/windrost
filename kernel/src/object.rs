@@ -326,6 +326,7 @@ pub fn name(name: String, object: Object) -> Result<(Object, bool), Status> {
         }
         // Those are of all the users.
         name if keeper::SHARED.contains(&name) => security::level().min(integrity::MEDIUM).into(),
+        name if name.starts_with(keeper::REGISTRY_EVENTS) => security::level().into(),
         _ => security::who(),
     };
     let existing = |object: Object, owner: Who| {

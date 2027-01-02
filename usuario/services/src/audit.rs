@@ -14,6 +14,8 @@ use ordenes::events::{AUDIT_FAILURE, AUDIT_SUCCESS, Event, SECURITY, level};
 use ordenes::line::function;
 use ordenes::manager::{Answer, Reader};
 use ordenes::registry::{self, Path, READ, WRITE, wide};
+use ordenes::sign_in::name_of;
+use ordenes::who::{Who, session_user, sid_text};
 use std::ffi::c_void;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
@@ -37,7 +39,7 @@ pub fn policy() -> Policy {
     })
 }
 
-pub fn set_policy(new: Policy, client: u32) -> Answer {
+pub fn set_policy(new: Policy, client: u32, process: u32) -> Answer {
     if new.iter().any(|bits| *bits > SUCCESS | FAILURE) {
         return Err(INVALID_PARAMETER);
     }
@@ -52,13 +54,13 @@ pub fn set_policy(new: Policy, client: u32) -> Answer {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get_or_insert(old)[at] = new[at];
-        policy_changed(at, old[at], new[at], client);
+        policy_changed(at, old[at], new[at], [client, process]);
     }
     Ok(())
 }
 
 /// This one is always noted, even if nothing else is.
-fn policy_changed(at: usize, old: u32, new: u32, client: u32) {
+fn policy_changed(at: usize, old: u32, new: u32, [client, process]: [u32; 2]) {
     const OBJECT_ACCESS: &str = "%%8274";
     /// Those that Windows has for each one of `CHOSEN`.
     const IDS: [u32; CHOSEN.len()] = [12800, 12801, 12807];
@@ -79,7 +81,7 @@ fn policy_changed(at: usize, old: u32, new: u32, client: u32) {
         .iter()
         .filter(|(bit, is_added, _)| old & bit != new & bit && (new & bit != 0) == *is_added);
     let changes: Vec<&str> = changes.map(|one| one.2).collect();
-    let mut data = subject(client);
+    let mut data = subject(client, process);
     data.extend([
         ("CategoryId", OBJECT_ACCESS.into()),
         ("SubcategoryId", format!("%%{}", IDS[at])),
@@ -94,8 +96,8 @@ fn policy_changed(at: usize, old: u32, new: u32, client: u32) {
 
 type Data = Vec<(&'static str, String)>;
 
-/// Who has done it. There is only one user, and nobody else than windrost is above it.
-fn subject(client: u32) -> Data {
+/// Who has done it. If its program has already ended, it is taken for whoever has signed in.
+fn subject(client: u32, process: u32) -> Data {
     const SYSTEM_SESSION: &str = "0x3e7";
     // Nothing distinguishes one session from another: there is only one.
     const SESSION: &str = "0x1";
@@ -103,20 +105,24 @@ fn subject(client: u32) -> Data {
     let computer = variable("COMPUTERNAME", "WINDROST");
     let (sid, name, domain, session) = match client >= integrity::SYSTEM {
         true => (
-            "S-1-5-18",
+            "S-1-5-18".into(),
             format!("{computer}$"),
             "WORKGROUP".into(),
             SYSTEM_SESSION,
         ),
-        false => (
-            ordenes::tasks::user_sid(),
-            variable("USERNAME", "usuario"),
-            computer,
-            SESSION,
-        ),
+        false => {
+            let user =
+                crate::native::who_of(process, client).map_or_else(session_user, |who| who.user);
+            (
+                sid_text(&user),
+                name_of(&user).unwrap_or_else(|| "usuario".into()),
+                computer,
+                SESSION,
+            )
+        }
     };
     vec![
-        ("SubjectUserSid", sid.into()),
+        ("SubjectUserSid", sid),
         ("SubjectUserName", name),
         ("SubjectDomainName", domain),
         ("SubjectLogonId", session.into()),
@@ -189,7 +195,7 @@ impl Use<'_> {
     }
 
     fn object(&self) -> Data {
-        let mut data = subject(self.client);
+        let mut data = subject(self.client, self.process as u32);
         data.extend([
             ("ObjectServer", "Security".into()),
             ("ObjectType", self.what.into()),
@@ -236,7 +242,7 @@ impl Use<'_> {
 
     fn deleted(&self) {
         const NOTHING: &str = "{00000000-0000-0000-0000-000000000000}";
-        let mut data = subject(self.client);
+        let mut data = subject(self.client, self.process as u32);
         data.extend([("ObjectServer", "Security".into()), self.handle()]);
         data.extend(self.program());
         data.push(("TransactionId", NOTHING.into()));
@@ -312,8 +318,8 @@ fn attend(request: &Request, data: &[u8]) {
 }
 
 /// Which of those rights the list of a key asks to note.
-fn noted_of(path: &str, client: u32, rights: u32, is_let: bool) -> u32 {
-    type Noted = unsafe extern "system" fn(*const u16, u32, u32, u32) -> u32;
+fn noted_of(path: &str, who: &Who, rights: u32, is_let: bool) -> u32 {
+    type Noted = unsafe extern "system" fn(*const u16, u32, *const u8, u32, u32, u32) -> u32;
     static FOUND: OnceLock<Option<Noted>> = OnceLock::new();
     let found = *FOUND.get_or_init(|| {
         let found = function(c"kernel32.dll", c"MiosNotedOfKey")?;
@@ -321,8 +327,19 @@ fn noted_of(path: &str, client: u32, rights: u32, is_let: bool) -> u32 {
         Some(unsafe { std::mem::transmute::<*const c_void, Noted>(found) })
     });
     let Some(noted) = found else { return 0 };
-    // SAFETY: the path ends in a null.
-    unsafe { noted(wide(path).as_ptr(), client, rights, is_let.into()) }
+    let data = [&who.user[..], &who.groups].concat();
+    let (at, size) = (data.as_ptr(), data.len() as u32);
+    // SAFETY: the path ends in a null, and the size is that of the data.
+    unsafe {
+        noted(
+            wide(path).as_ptr(),
+            who.level,
+            at,
+            size,
+            rights,
+            is_let.into(),
+        )
+    }
 }
 
 fn kind_text(kind: u32) -> String {
@@ -349,7 +366,8 @@ fn key_used(client: u32, process: u64, program: &str, request: &mut Reader) -> A
         return Ok(());
     }
     // It is not enough that it says so.
-    let found = noted_of(&path, client, rights, is_let);
+    let who = crate::native::who_of(process as u32, client).unwrap_or_else(|| Who::usual(client));
+    let found = noted_of(&path, &who, rights, is_let);
     if found == 0 {
         return Ok(());
     }
@@ -385,7 +403,7 @@ fn key_used(client: u32, process: u64, program: &str, request: &mut Reader) -> A
             };
             let nothing = || ("-".to_owned(), "-".to_owned());
             let (old, new) = (old.unwrap_or_else(nothing), new.unwrap_or_else(nothing));
-            let mut data = subject(client);
+            let mut data = subject(client, one.process as u32);
             data.extend([
                 ("ObjectName", path.clone()),
                 ("ObjectValueName", name),
@@ -412,7 +430,7 @@ pub fn complete(event: &mut Event, client: u32, process: u32, program: &str) {
         ("ProcessId", format!("{process:#x}")),
         ("ProcessName", program.to_owned()),
     ];
-    let mut data = subject(client);
+    let mut data = subject(client, process);
     match (event.id, &texts[..]) {
         (4656, [server, what, name, handle, rights]) if is_bare => {
             data.extend([

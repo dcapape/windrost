@@ -420,18 +420,12 @@ const OVERWRITE: u32 = 0x80;
 
 /// Where a key with that name goes. Without a name, nowhere.
 fn place_of(name: &[u16], flags: u32) -> Option<Place> {
-    (!name.is_empty()).then(|| Place {
-        name: String::from_utf16_lossy(name),
-        of_machine: flags & MACHINE != 0,
-    })
+    (!name.is_empty()).then(|| Place::new(String::from_utf16_lossy(name), flags & MACHINE != 0))
 }
 
 /// Opens one that is kept. The program releases it with `NCryptFreeObject`.
 pub fn open_saved(name: &str, of_machine: bool) -> Done<u64> {
-    let place = Place {
-        name: name.into(),
-        of_machine,
-    };
+    let place = Place::new(name.into(), of_machine);
     let saved = keeper::open(&place)?;
     let mut algorithms = algorithms();
     let known = algorithms.find(|(known, _)| *known == saved.algorithm);
@@ -520,7 +514,7 @@ pub fn bring(pair: Pair, name: Option<&str>, of_machine: bool, terms: &Terms) ->
         is_finished: false,
         place: name.map(|name| {
             let name = name.into();
-            (Place { name, of_machine }, false)
+            (Place::new(name, of_machine), false)
         }),
         algorithm,
         name: known,

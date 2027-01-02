@@ -4,11 +4,12 @@
 use super::{Files, OpenFile, READ_ACCESS, Result};
 use crate::pipe::Completion;
 use crate::process::Process;
+use crate::security;
 use crate::wait::Event;
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use comun::nt::{Status, notify};
+use comun::nt::{Status, file, integrity, notify};
 
 /// What is kept without anyone reading it. If there is more, the answer is that everything has to
 /// be looked at.
@@ -19,6 +20,8 @@ pub struct Watch {
     id: u64,
     filter: u32,
     with_folders: bool,
+    /// Who asked for it, who is not told about folders that it cannot list.
+    who: security::Who,
     /// Size of the first buffer given for the notifications.
     room: usize,
     /// The notifications, already written the way the program wants them.
@@ -150,6 +153,19 @@ impl Files {
             else {
                 continue;
             };
+            let (holder, _) = split(path);
+            let is_listed = !name.contains('\\')
+                || watch.who.level >= integrity::HIGH
+                || watch.who.is_usual() && !self.permissions.has(holder)
+                || self.letter != 'C'
+                || self
+                    .permissions
+                    .granted(holder, true, watch.who.identity(), None)
+                    & file::READ_DATA
+                    != 0;
+            if !is_listed {
+                continue;
+            }
             watch.store(action, name);
             watch.answer(&mut self.ended);
         }
@@ -232,6 +248,7 @@ impl OpenFile {
                 id: self.id,
                 filter,
                 with_folders,
+                who: security::who(),
                 room: size,
                 stored: Vec::new(),
                 last: 0,

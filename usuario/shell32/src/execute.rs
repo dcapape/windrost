@@ -62,6 +62,19 @@ unsafe extern "system" {
         startup: *const Startup,
         result: *mut Created,
     ) -> i32;
+    pub fn CreateProcessAsUserW(
+        token: u64,
+        program: *const u16,
+        line: *mut u16,
+        process_security: u64,
+        thread_security: u64,
+        inherit: i32,
+        flags: u32,
+        variables: u64,
+        folder: *const u16,
+        startup: *const Startup,
+        result: *mut Created,
+    ) -> i32;
     fn ExpandEnvironmentStringsW(text: *const u16, target: *mut u16, size: u32) -> u32;
     fn GetFileAttributesW(path: *const u16) -> u32;
     fn GetLastError() -> u32;

@@ -35,14 +35,14 @@ const NO_PRIVILEGE: u32 = 1314;
 const NO_SHUTDOWN: u32 = 1116;
 
 absent! {
-    // The audit policy is only that of `audit_policy.rs`, and nobody can sign in with a password.
+    // The audit policy is only that of `audit_policy.rs`.
     NO_PRIVILEGE => {
         AuditComputeEffectivePolicyBySid AuditComputeEffectivePolicyByToken
         AuditEnumeratePerUserPolicy AuditQueryGlobalSaclA AuditQueryGlobalSaclW
         AuditQueryPerUserPolicy AuditQuerySecurity AuditSetGlobalSaclA AuditSetGlobalSaclW
         AuditSetPerUserPolicy AuditSetSecurity
         InitiateSystemShutdownExA InitiateSystemShutdownExW WTSShutdownSystem
-        LogonUserA LogonUserExA CreateProfile DeleteProfileA DeleteProfileW
+        LogonUserExA CreateProfile DeleteProfileA DeleteProfileW
     }
     NO_SHUTDOWN => { AbortSystemShutdownW }
     error::NOT_SUPPORTED => {
@@ -1123,16 +1123,22 @@ pub unsafe extern "system" fn GetDefaultUserProfileDirectoryA(
     unsafe { crate::other::copy_sized(br"C:\Users\Default", target, size) }
 }
 
-/// There is only one user.
+/// With the variables of the user of those credentials, or with those of the whole computer without
+/// them, which here are the ones of whoever calls.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ExpandEnvironmentStringsForUserW(
-    _token: u64,
+    token: u64,
     source: *const u16,
     target: *mut u16,
     size: u32,
 ) -> Bool {
     // SAFETY: the caller guarantees it.
-    let needed = unsafe { crate::environment::ExpandEnvironmentStringsW(source, target, size) };
+    let needed = unsafe {
+        match token {
+            0 => crate::environment::ExpandEnvironmentStringsW(source, target, size),
+            token => crate::environment::expand_for(token, source, target, size),
+        }
+    };
     match needed {
         0 => FALSE,
         needed if needed > size => fail(error::INSUFFICIENT_BUFFER),
@@ -1390,7 +1396,7 @@ macro_rules! long_lists {
                 // Number and state, session, station, machine, user, domain and farm.
                 let texts = alloc::vec![
                     (16, $encode("Console")),
-                    (32, $encode(crate::other::USER)),
+                    (32, $encode(&crate::accounts::own_name())),
                     (40, $encode(crate::system::COMPUTER)),
                 ];
                 let row = [0u64, comun::nt::SESSION as u64, 0, 0, 0, 0, 0];

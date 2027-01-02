@@ -6,7 +6,7 @@
 //! the meantime someone else has changed something, it has to read it and work them out again.
 
 use super::security::{self, Own};
-use super::store::{Store, with};
+use super::store::{Store, with_user};
 use super::tree::{Change, Id, Tree, decode};
 use super::{DELETE, MAX_KEY_NAME, MAX_VALUE_NAME, SET_VALUE};
 use crate::error;
@@ -34,8 +34,12 @@ pub fn check(tree: &Tree, changes: &[Change], by: Identity) -> Result {
     // The ones it creates, with how deep they are, and those that it deletes and may create again:
     // this is how a key changes its name.
     let (mut created, mut deleted) = (BTreeMap::new(), BTreeSet::new());
-    // The numbers are in order: there are no more than changes.
-    let new = tree.next()..tree.next().saturating_add(changes.len() as Id);
+    // The numbers are in order: there are no more than changes. And each part has its own.
+    let is_next = |id: Id, parent: Id| {
+        let (part, count) = (tree.part(parent), changes.len() as Id);
+        let next = tree.next_in(part);
+        tree.part(id) == part && (next..next.saturating_add(count)).contains(&id)
+    };
     // The date only changes along with something else: the key itself or one inside.
     let mut touched = BTreeSet::new();
     for change in changes {
@@ -69,7 +73,8 @@ pub fn check(tree: &Tree, changes: &[Change], by: Identity) -> Result {
             Change::Create {
                 id, parent, name, ..
             } => {
-                let is_new = new.contains(id) || deleted.contains(id);
+                let is_back = deleted.contains(id) && tree.part(*id) == tree.part(*parent);
+                let is_new = is_next(*id, *parent) || is_back;
                 let depth = 1 + match created.get(parent) {
                     Some(depth) => *depth,
                     None => depth_of(tree, *parent),
@@ -117,7 +122,8 @@ pub fn check(tree: &Tree, changes: &[Change], by: Identity) -> Result {
                 match deleted.contains(id) {
                     true => created.contains_key(id) && own == old,
                     false => {
-                        keeps(*id, own) || own.is_owner_allowed(old) && may(*id, old.needed(own))
+                        keeps(*id, own)
+                            || own.is_owner_allowed(old, by) && may(*id, old.needed(own))
                     }
                 }
             }
@@ -154,16 +160,19 @@ pub fn ask(store: &Store, changes: &[Change]) -> Result {
     check(&store.tree, changes, who().identity())?;
     let mut data = Vec::new();
     changes.iter().for_each(|change| change.encode(&mut data));
-    let [generation, end] = store.point();
-    let request = Parts::default().number(generation).number(end).put(&data);
+    let point = store.point().into_iter();
+    let request = point.fold(Parts::default(), |request, number| request.number(number));
+    let request = request.put(&data);
     service::ask(keeper::REGISTRY, request).map(drop)
 }
 
 fn serve(client: &Client, request: &mut Reader) -> Result<Parts> {
-    let point = [request.number()?, request.number()?];
+    let mut number = || request.number();
+    let point = [number()?, number()?, number()?, number()?];
     let changes = decode(request.take()?).ok_or(error::INVALID_PARAMETER)?;
     let who = who_of_process(client.process.0)?;
-    with(|store| {
+    // `HKEY_CURRENT_USER` is that of whoever asks for it.
+    with_user(&who.user, |store| {
         if changes.is_empty() {
             return store.flush();
         }
@@ -171,7 +180,7 @@ fn serve(client: &Client, request: &mut Reader) -> Result<Parts> {
             return Err(CHANGED);
         }
         check(&store.tree, &changes, who.identity())?;
-        store.commit_as(&client.path, changes)
+        store.commit_as(&client.path, &who.user, changes)
     })?;
     Ok(Parts::default())
 }

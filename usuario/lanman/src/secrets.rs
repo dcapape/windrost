@@ -4,12 +4,19 @@
 
 use crate::native;
 use ordenes::manager::{Answer, Parts, Reader};
+use ordenes::who::{session_user, sid_text};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-/// Those of other computers: the computer, the user and the password.
-pub const OF_OTHERS: &str = "remote";
+/// Those of other computers: the computer, the user and the password. Each user has its own.
+pub fn of_others() -> String {
+    const OF_OTHERS: &str = "remote";
+    match session_user() {
+        user if user == comun::access::USER => OF_OTHERS.into(),
+        user => format!("{OF_OTHERS}-{}", sid_text(&user)),
+    }
+}
 /// Those of this one: the user, nothing and the password.
 pub const OWN: &str = "local";
 

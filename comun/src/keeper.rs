@@ -2,7 +2,8 @@
 //! someone needs them: the guardian of the private keys and of the authorities that the user trusts,
 //! which `crypt32.dll` talks to; the one that asks whether a program can have more rights, and the
 //! one that writes in the registry for those that cannot do it on their own, both for
-//! `kernel32.dll`. The last one opens services and scheduled tasks.
+//! `kernel32.dll`. The fourth one opens services and scheduled tasks, and the last one keeps the
+//! accounts and checks their passwords.
 
 /// What pipes that only the system can create start with. Windows has the same rule with
 /// `ProtectedPrefix`.
@@ -15,7 +16,9 @@ pub const CONSENT: &str = r"protectedprefix\mi-os\consent";
 pub const REGISTRY: &str = r"protectedprefix\mi-os\registry";
 /// The one for the services and the scheduled tasks.
 pub const MANAGER: &str = r"protectedprefix\mi-os\services";
-/// Its place in the list.
+/// The one for the accounts of this computer.
+pub const ACCOUNTS: &str = r"protectedprefix\mi-os\accounts";
+/// The place of that of the services in the list.
 pub const MANAGER_INDEX: usize = 3;
 
 /// The one where `services.exe` asks the DNS servers for the confined programs. It is the only one
@@ -23,16 +26,24 @@ pub const MANAGER_INDEX: usize = 3;
 pub const NAMES: &str = r"protectedprefix\mi-os\names";
 
 /// Each pipe, and the program that listens on it.
-pub const SERVICES: [(&str, &str); 4] = [
+pub const SERVICES: [(&str, &str); 5] = [
     (PIPE, r"C:\Windows\System32\keeper.exe"),
     (CONSENT, r"C:\Windows\System32\consent.exe"),
     (REGISTRY, r"C:\Windows\System32\regserver.exe"),
     (MANAGER, r"C:\Windows\System32\services.exe"),
+    (ACCOUNTS, r"C:\Windows\System32\accounts.exe"),
 ];
 
 /// Whoever has it is the only one that writes in the registry. Only those of a high level, or they
 /// would wait for a program that never lets go of it.
 pub const REGISTRY_MUTEX: &str = "mi-os.registro";
+/// What the events that tell of the changes in what all the users share start with. Whoever waits
+/// first creates each one, and it is for all of them.
+pub const REGISTRY_EVENTS: &str = "mi-os.registro.0.";
+
+/// What `logon.exe` ends with if the desktop does not work and anyone can do everything anyway: the
+/// kernel then goes on without it.
+pub const WITHOUT_DESKTOP: u32 = 0xD0;
 
 /// What the libraries of the system share among all the programs: the global atoms, with their turn,
 /// the turn of the cookies and the counters of the shell. The first one that needs them creates
@@ -49,12 +60,13 @@ pub const FOLDER: &str = r"\windows\keeper";
 /// Where they are, and the files that they are made of: if someone else could change them, they
 /// would do what that one wanted.
 pub const SYSTEM: &str = r"\windows\system32";
-pub const FILES: [&str; 14] = [
+pub const FILES: [&str; 15] = [
     "config\\digests.txt",
     "keeper.exe",
     "consent.exe",
     "regserver.exe",
     "services.exe",
+    "accounts.exe",
     "ntdll.dll",
     "kernel32.dll",
     "msvcrt.dll",

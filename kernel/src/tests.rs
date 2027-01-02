@@ -111,7 +111,7 @@ const USER: [Test; 7] = [
     ("PE con huecos", trimmed_image),
     ("programas", programs),
 ];
-const DISK: [Test; 14] = [
+const DISK: [Test; 15] = [
     ("fechas", dates),
     ("carpetas del sistema", system_folders),
     ("archivos", files),
@@ -121,6 +121,7 @@ const DISK: [Test; 14] = [
     ("enlaces", links),
     ("enlaces duros", hard_links),
     ("permisos en el disco", security_in_disk),
+    ("archivos de otra cuenta", files_of_others),
     ("leer mientras se corta", reading_while_cutting),
     ("disco lleno", full_disk),
     ("archivos al azar", random_files),
@@ -128,12 +129,117 @@ const DISK: [Test; 14] = [
     ("programas compartidos", shared_images),
 ];
 
+/// The first one after the usual user.
+const OTHER: &[u8] = &[
+    1, 5, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xE9, 3, 0, 0,
+];
+
+/// What a user does with the files of another one.
+fn files_of_others() {
+    use crate::security::{Account, Token};
+    const MINE: &str = r"\??\C:\Users\usuario\de-usuario.txt";
+    const FOLDER: &str = r"\??\C:\de-otra";
+    const INSIDE: &str = r"\??\C:\de-otra\dentro.txt";
+    let as_one = |token: &Arc<Token>, action: &dyn Fn()| {
+        crate::security::test_as(Some(token));
+        action();
+        crate::security::test_as(None);
+    };
+    let options = |access: u32, disposition: u32, options: u32| fs::OpenOptions {
+        access,
+        share: SHARE_ALL,
+        disposition,
+        options,
+        attributes: 0,
+    };
+    let open = |path: &str, access: u32, disposition: u32, more: u32| {
+        fs::open(path, &options(access, disposition, more)).map(|(opened, _)| opened)
+    };
+    let denied = |path: &str, access: u32, disposition: u32| {
+        let opened = open(path, access, disposition, 0);
+        assert_eq!(opened.err(), Some(Status::ACCESS_DENIED), "{path}");
+    };
+    let owner = |path: &str| {
+        let opened = open(path, file::READ_CONTROL, file::OPEN, 0).unwrap();
+        let data = opened.security(access::OWNER_PART).unwrap();
+        access::part(&data, 0)
+            .and_then(access::sid)
+            .unwrap()
+            .to_vec()
+    };
+    // A list with only that one.
+    let only = |who: &[u8]| {
+        let mut data = vec![1, 0];
+        let control = access::SELF_RELATIVE | access::LIST_PRESENT | access::PROTECTED;
+        data.extend(control.to_le_bytes());
+        data.extend([0, 0, 0, 20].iter().flat_map(|at: &u32| at.to_le_bytes()));
+        let size = access::RULE as u16 + who.len() as u16;
+        let list = [2, access::LIST as u16 + size, 1, 0];
+        data.extend(list.iter().flat_map(|part: &u16| part.to_le_bytes()));
+        data.extend([access::ALLOW, access::FILES | access::FOLDERS]);
+        data.extend(size.to_le_bytes());
+        data.extend(access::ALL.to_le_bytes());
+        data.extend(who);
+        data
+    };
+    let usual = Token::new(integrity::MEDIUM);
+    let other = Token::of(
+        Account::new(OTHER.to_vec(), access::USERS.to_vec()),
+        integrity::MEDIUM,
+    );
+    let list = file::READ_DATA;
+    as_one(&usual, &|| {
+        drop(open(MINE, file::GENERIC_WRITE, file::CREATE, 0).unwrap());
+    });
+    assert_eq!(owner(MINE), access::USER);
+    as_one(&other, &|| {
+        // Neither what is of the other, nor what there is in its folder.
+        denied(MINE, file::READ_DATA, file::OPEN);
+        denied(MINE, file::WRITE_DATA, file::OPEN);
+        denied(MINE, file::DELETE, file::OPEN);
+        denied(r"\??\C:\Users\usuario", list, file::OPEN);
+        denied(r"\??\C:\Temp", list, file::OPEN);
+        denied(
+            r"\??\C:\Users\usuario\nuevo.txt",
+            file::WRITE_DATA,
+            file::CREATE,
+        );
+        denied(r"\??\C:\Windows\nuevo.txt", file::WRITE_DATA, file::CREATE);
+        denied(
+            r"\??\C:\Users\Default\nuevo.txt",
+            file::WRITE_DATA,
+            file::CREATE,
+        );
+        drop(open(r"\??\C:\Windows", list, file::OPEN, 0).unwrap());
+        // What it creates is its own, and it can decide who uses it.
+        let access = file::GENERIC_WRITE | file::WRITE_DAC;
+        let folder = open(FOLDER, access, file::CREATE, file::DIRECTORY_FILE).unwrap();
+        drop(open(INSIDE, file::GENERIC_WRITE, file::CREATE, 0).unwrap());
+        folder
+            .set_security(access::LIST_PART, &only(OTHER))
+            .unwrap();
+        drop(open(INSIDE, file::READ_DATA | file::WRITE_DATA, file::OPEN, 0).unwrap());
+    });
+    assert!(owner(FOLDER) == OTHER && owner(INSIDE) == OTHER);
+    as_one(&usual, &|| {
+        denied(INSIDE, file::READ_DATA, file::OPEN);
+        denied(INSIDE, file::READ_CONTROL, file::OPEN);
+        denied(FOLDER, list, file::OPEN);
+        denied(r"\??\C:\de-otra\mio.txt", file::WRITE_DATA, file::CREATE);
+    });
+    // The system goes everywhere, and leaves nothing behind.
+    let delete = |path: &str, more: u32| {
+        let more = more | file::DELETE_ON_CLOSE;
+        drop(open(path, file::DELETE, file::OPEN, more).unwrap());
+    };
+    delete(INSIDE, 0);
+    delete(FOLDER, file::DIRECTORY_FILE);
+    delete(MINE, 0);
+}
+
 /// Whose things are, and who can use them. What programs do with this is tested by `accounts`.
 fn accounts() {
     use crate::security::{Account, Token, Who};
-    const OTHER: &[u8] = &[
-        1, 5, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xE9, 3, 0, 0,
-    ];
     let other = Account::new(OTHER.to_vec(), access::USERS.to_vec());
     let (own, administrator) = (Token::new(integrity::MEDIUM), Token::new(integrity::HIGH));
     // Without being an administrator there is no high level, whatever is asked for.
@@ -153,6 +259,12 @@ fn accounts() {
     let copy = other.copy(integrity::LOW);
     assert!(copy.account().is_same(other.account()) && copy.logon() == other.logon());
     assert_ne!(other.logon(), own.logon());
+    // What the system opens with fewer rights, like the services, does not end when someone leaves.
+    let service = Token::new(integrity::SYSTEM).copy(integrity::HIGH);
+    assert!(!service.ends_with_session());
+    assert!(!service.linked(integrity::MEDIUM).ends_with_session());
+    assert!(own.ends_with_session() && copy.ends_with_session());
+    assert!(administrator.linked(integrity::MEDIUM).ends_with_session());
     // Nobody acts as another one, except for an administrator that does not do without it.
     assert!(own.may_act_as(own.account()).is_ok() && own.may_act_as(other.account()).is_err());
     assert!(other.may_act_as(own.account()).is_err());

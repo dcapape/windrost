@@ -2,7 +2,7 @@
 //! the others come into this computer. They only use the functions that Windows has for it (`mpr`
 //! and `netapi32`).
 
-use crate::net::{done, more_help, pick, syntax, system_error, system_error_text, user_name};
+use crate::net::{done, more_help, pick, syntax, system_error, user_name};
 use ordenes::accounts;
 use ordenes::descriptor::{Descriptor, Entry};
 use ordenes::line::wide;
@@ -109,13 +109,6 @@ unsafe extern "system" {
         wrong: *mut u32,
     ) -> u32;
     fn NetShareDel(server: *const u16, name: *const u16, reserved: u32) -> u32;
-    fn NetUserSetInfo(
-        server: *const u16,
-        name: *const u16,
-        level: u32,
-        one: *const u8,
-        wrong: *mut u32,
-    ) -> u32;
     fn NetServerEnum(
         server: *const u16,
         level: u32,
@@ -347,7 +340,7 @@ impl Wanted {
 }
 
 /// Without a console, the password comes in as any other line.
-fn ask_password(question: &str) -> Result<String> {
+pub fn ask_password(question: &str) -> Result<String> {
     match secret::ask(question)? {
         Some(password) => Ok(password),
         None => Ok(read_line().unwrap_or_default()),
@@ -759,7 +752,7 @@ pub fn share(arguments: &[String]) -> Result<u8> {
         // SAFETY: the structure is that of the level, and its texts end in a null.
         check(unsafe { NetShareAdd(null(), 502, (&raw const one).cast(), null_mut()) })?;
         say!("{name} was shared successfully.\r\n");
-        if !crate::net::has_password()? {
+        if !crate::net_accounts::has_password()? {
             say!(
                 "Nobody can use it from another computer until {} has a password:",
                 user_name()
@@ -859,39 +852,6 @@ pub fn view(arguments: &[String]) -> Result<u8> {
     done()
 }
 
-// --- net user ---
-
-/// Only from other computers: in this one it is never asked for.
-pub fn set_password(user: &str, given: &str) -> Result<u8> {
-    let password = match given {
-        "*" => {
-            let first = ask_password("Type a password for the user: ")?;
-            let second = ask_password("Retype the password to confirm: ")?;
-            if first != second {
-                return Err(system_error_text(
-                    BAD_PASSWORD,
-                    "The passwords do not match.",
-                ));
-            }
-            first
-        }
-        given => given.to_owned(),
-    };
-    let (user, password) = (wide(user), wide(&password));
-    let one = password.as_ptr();
-    // SAFETY: `USER_INFO_1003` is a pointer to a text.
-    check(unsafe {
-        NetUserSetInfo(
-            null(),
-            user.as_ptr(),
-            1003,
-            (&raw const one).cast(),
-            null_mut(),
-        )
-    })?;
-    done()
-}
-
 /// What is said of the errors of the network, in the words of Windows.
 pub fn words(error: u32) -> Option<&'static str> {
     pick(
@@ -926,10 +886,39 @@ pub fn words(error: u32) -> Option<&'static str> {
                 1332,
                 "No mapping between account names and security IDs was done.",
             ),
+            (
+                1322,
+                "The operation was denied because it would leave this computer without an active \
+                 administrator.",
+            ),
+            (
+                1331,
+                "This user can't sign in because this account is currently disabled.",
+            ),
+            (1371, "Cannot perform this operation on built-in accounts."),
+            (1376, "The specified local group does not exist."),
+            (
+                1377,
+                "The specified account name is not a member of the group.",
+            ),
+            (
+                1378,
+                "The specified account name is already a member of the group.",
+            ),
+            (1379, "The specified local group already exists."),
+            (
+                1909,
+                "The referenced account is currently locked out and may not be logged on to.",
+            ),
             (2114, "The Server service is not started."),
             (2116, "The device or directory does not exist."),
             (2118, "The name has already been shared."),
+            (2202, "The specified username is invalid."),
             (2221, "The user name could not be found."),
+            (
+                2452,
+                "This operation is not allowed on the last administrative account.",
+            ),
             (2250, "The network connection could not be found."),
             (2310, "This shared resource does not exist."),
             (

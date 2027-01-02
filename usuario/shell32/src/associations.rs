@@ -172,7 +172,9 @@ pub fn notepad() -> Option<Vec<u16>> {
 /// The player that comes with windrost, unless the user has removed it. Rustyard keeps it, and the only
 /// command that it has for it is a `.cmd`.
 pub fn media_player() -> Option<Vec<u16>> {
-    let path = wide(r"C:\Users\usuario\AppData\Local\rustyard\apps\playforge\PlayForge.exe");
+    // It is only installed for the user that windrost comes with.
+    let path = wide(r"%LOCALAPPDATA%\rustyard\apps\playforge\PlayForge.exe");
+    let path = crate::execute::expanded(&path);
     paths::exists(&path).then_some(path)
 }
 

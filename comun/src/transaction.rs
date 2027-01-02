@@ -233,6 +233,9 @@ pub struct Facts {
     /// How many changes of the registry it carries, and the lowest level of who made them.
     pub changes: u32,
     pub level: u32,
+    /// The last part of the identifier of the account that has made them, which is only one. Zero if
+    /// it is not of this computer.
+    pub account: u32,
     pub isolation: [u32; 2],
     pub timeout: u64,
     pub clock: u64,

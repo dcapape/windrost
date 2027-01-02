@@ -271,8 +271,9 @@ fn full(path: &[u16]) -> Result<Vec<u16>> {
 // --- Giving it ---
 
 /// Asks the user: about the program, its command line and the program that wants to open it.
-/// Returns whether it can.
-type Decide = unsafe extern "system" fn(*const u16, *const u16, *const u16) -> i32;
+/// Returns whether it can. If whoever asks is not an administrator there is a place for the
+/// credentials of the one who has agreed.
+type Decide = unsafe extern "system" fn(*const u16, *const u16, *const u16, *mut u64) -> i32;
 
 static DECIDE: Lock<Option<Decide>> = Lock::new(None);
 
@@ -316,13 +317,28 @@ fn serve(client: &Client, request: &mut Reader) -> Result<Parts> {
     let decide = (*DECIDE.lock()).ok_or(error::NOT_SUPPORTED)?;
     let line = terminated(&line);
     let asker = terminated(&client.path);
-    // SAFETY: the texts end in a null.
-    if unsafe { decide(program.as_ptr(), line.as_ptr(), asker.as_ptr()) } == 0 {
+    // Those of whoever asks, and not those of this program.
+    let own = security::elevated(client.process.0).ok();
+    let mut signed = 0;
+    let place = match own {
+        Some(_) => ptr::null_mut(),
+        None => &raw mut signed,
+    };
+    // SAFETY: the texts end in a null, and the place is valid during the call.
+    let agrees = unsafe { decide(program.as_ptr(), line.as_ptr(), asker.as_ptr(), place) };
+    let signed = (signed != 0).then(|| Handle(signed));
+    if agrees == 0 {
         return Err(CANCELLED);
     }
+    let token = match own {
+        Some(own) => own,
+        // It fails if it is not an administrator either.
+        None => security::elevated_of(&signed.ok_or(error::ACCESS_DENIED)?)?,
+    };
 
     let process = create(
         client,
+        &token,
         [&program, &line, &folder],
         show,
         same_console.then_some(output),
@@ -360,6 +376,7 @@ fn real_path(file: &Handle) -> Result<Vec<u16>> {
 /// what the new one does without the user knowing.
 fn create(
     client: &Client,
+    token: &Handle,
     [program, line, folder]: [&[u16]; 3],
     show: u16,
     output: Option<[u64; 2]>,
@@ -374,8 +391,6 @@ fn create(
         startup: StartupInfo,
         attributes: *mut Attributes,
     }
-    // Those of whoever asks, and not those of this program.
-    let token = security::elevated(client.process.0)?;
     let mut size = 0;
     // SAFETY: the first call only says how much room is needed, and everything lasts until the end.
     unsafe {
@@ -413,7 +428,7 @@ fn create(
             Some(_) => UNICODE_ENVIRONMENT | EXTENDED_STARTUP,
             None => UNICODE_ENVIRONMENT | EXTENDED_STARTUP | NEW_CONSOLE,
         };
-        let variables = environment::inherited();
+        let variables = environment::of_token(token.0);
         let folder = terminated(folder);
         let mut created: ProcessInformation = core::mem::zeroed();
         let done = create_with(

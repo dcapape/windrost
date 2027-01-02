@@ -10,6 +10,10 @@
 //! nobody has changed anything in the path, so it costs nothing. The exception is who can change the
 //! permissions of the folders of the installer, which does look at them.
 //!
+//! That is also only enough for the user that windrost comes with: the others always go through the
+//! whole of it. And as it is not written down who creates each file, what the others create is noted
+//! here. A folder says it for everything that is inside, so their files do not fill the list.
+//!
 //! A file with several names has the same of its own in all of them, but may inherit something
 //! different in each one. Only what all of them allow can be done with it (see `Files::check`), so
 //! that one more name never opens what another one closes.
@@ -81,6 +85,8 @@ struct Own {
     /// It does not inherit any of those.
     is_audit_protected: bool,
     brought: Option<Brought>,
+    /// Whose is what is inside it, if nobody has given it to anyone. Empty if it says nothing.
+    inside: Vec<u8>,
 }
 
 /// What something that has been moved inherited where it was, instead of what its folder gives now.
@@ -249,7 +255,7 @@ fn builtin(path: &str, place: security::Place) -> (bool, Vec<u8>) {
             (INSIDE, READ | EXECUTE, RESTRICTED_PACKAGES),
         ],
         // At the root anyone can add folders, but not files.
-        Place::Fixed if path == security::PROFILE => &[
+        Place::Fixed if security::is_private(path) => &[
             (INSIDE, ALL, SYSTEM),
             (INSIDE, ALL, ADMINISTRATORS),
             (INSIDE, ALL, USER),
@@ -397,6 +403,7 @@ const IS_EXACT: u8 = 8;
 const HAS_AUDIT: u8 = 16;
 const IS_AUDIT_PROTECTED: u8 = 32;
 const HAS_BROUGHT: u8 = 64;
+const HAS_INSIDE: u8 = 128;
 
 impl Own {
     /// Those parts are again what its folder gives.
@@ -427,7 +434,8 @@ impl Own {
                 | flag(self.is_exact, IS_EXACT)
                 | flag(!self.audit.is_empty(), HAS_AUDIT)
                 | flag(self.is_audit_protected, IS_AUDIT_PROTECTED)
-                | flag(self.brought.is_some(), HAS_BROUGHT),
+                | flag(self.brought.is_some(), HAS_BROUGHT)
+                | flag(!self.inside.is_empty(), HAS_INSIDE),
         );
         for part in [&self.owner, &self.group, &self.label] {
             put(target, part);
@@ -445,6 +453,9 @@ impl Own {
                 put(target, part.as_deref().unwrap_or_default());
             }
             put(target, &brought.owner);
+        }
+        if !self.inside.is_empty() {
+            put(target, &self.inside);
         }
     }
 
@@ -474,7 +485,12 @@ impl Own {
                 })
             }
         };
+        let inside = match flags & HAS_INSIDE {
+            0 => &[][..],
+            _ => take(data)?,
+        };
         Some(Self {
+            inside: inside.to_vec(),
             owner: owner.to_vec(),
             group: group.to_vec(),
             label: label.to_vec(),
@@ -771,6 +787,37 @@ impl Permissions {
         Ok(())
     }
 
+    /// Something is going to be created in that path, where there is nothing. If in the end it is not,
+    /// it has to be forgotten.
+    pub fn created(
+        &mut self,
+        volume: &mut Volume,
+        path: &str,
+        is_folder: bool,
+        by: &security::Who,
+    ) -> Result {
+        let path = key(path);
+        // What is not in the table is of the usual user or of the system.
+        if by.level >= integrity::SYSTEM || by.is_usual() && !self.has(&path) {
+            return Ok(());
+        }
+        let usual = self.whole(&path, is_folder).0.owner;
+        let owner = by.owner_of_new(&usual);
+        if owner == usual {
+            return Ok(());
+        }
+        let mut own = self.table.get(&path).cloned().unwrap_or_default();
+        if is_folder {
+            own.inside = owner.clone();
+        }
+        own.owner = owner;
+        let mut body = Vec::new();
+        own.write(&mut body);
+        self.save(volume, &record(SET, &path, &body)?)?;
+        self.keep(path, own);
+        Ok(())
+    }
+
     /// Something is going to change its path. If in the end it does not, it has to be moved back.
     /// `keeps`: as in Windows, it goes on having what it inherited where it was.
     pub fn moved(
@@ -1008,6 +1055,7 @@ impl Permissions {
             audit,
             is_audit_protected: own.is_audit_protected,
             owner_inside: match brought {
+                _ if !own.inside.is_empty() => Some(own.inside.clone()),
                 Some(brought) => Some(brought.owner.clone()),
                 None => owner_above,
             },
@@ -1228,7 +1276,15 @@ impl Permissions {
             if by.level < integrity::HIGH && owner != by.user {
                 return Err(Status::INVALID_OWNER);
             }
+            if given & access::OWNS_INSIDE != 0 {
+                own.inside = owner.clone();
+            }
             own.owner = owner;
+        }
+        if given & access::OWNS_INSIDE != 0
+            && (given & access::OWNER_PART == 0 || by.level < integrity::SYSTEM)
+        {
+            return Err(Status::PRIVILEGE_NOT_HELD);
         }
         if given & access::GROUP_PART != 0 {
             own.group = who(1)?;
@@ -1269,8 +1325,9 @@ impl Permissions {
             own.forget_brought(access::LIST_PART);
             let is_common = security::place(&path, false) == security::Place::Common;
             if given & access::AS_IT_IS != 0 && inherits && !own.is_protected && is_common {
+                let inside = self.whole(&path, true).0.owner_of_inside(&path);
                 let usual = || Brought {
-                    owner: security::owner_of(security::Place::Common, &path).to_vec(),
+                    owner: inside,
                     ..Brought::default()
                 };
                 own.brought.get_or_insert_with(usual).rules = Some(brought);
@@ -1352,7 +1409,8 @@ impl Permissions {
             |is_folder| own.owner == security::owner_of(security::place(&path, is_folder), &path);
         let is_above_usual =
             parent(&path) == path || self.whole(parent(&path), true).0.owner_inside.is_none();
-        if own.brought.is_none() && is_above_usual && is_usual(false) && is_usual(true) {
+        let says_inside = own.brought.is_some() || !own.inside.is_empty();
+        if !says_inside && is_above_usual && is_usual(false) && is_usual(true) {
             own.owner = Vec::new();
         }
         if self.table.get(&path).cloned().unwrap_or_default() == own {

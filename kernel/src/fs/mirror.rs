@@ -27,7 +27,7 @@ use comun::nt::Status;
 const MAGIC: &[u8; 8] = b"MIOSSEC1";
 const NAME: &str = "secure";
 /// To be increased when what `builtin` gives changes, so that everything is gone over.
-const RULES: u8 = 1;
+const RULES: u8 = 2;
 
 /// What the file says.
 #[derive(Clone, Copy, Debug, PartialEq)]

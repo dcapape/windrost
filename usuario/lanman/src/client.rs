@@ -4,11 +4,13 @@
 
 use crate::native::{self, Kernel, error_of};
 use crate::remote::{Account, Handle, Root, Server};
-use crate::secrets::{self, OF_OTHERS, Secret};
+use crate::secrets::{self, Secret, of_others};
 use comun::nt::Status;
+use comun::nt::integrity::HIGH;
 use comun::redirector::{Info, Plain, Request, WORKSTATION_PIPE, operation, workstation as what};
 use ordenes::manager::{Answer, Parts, Reader};
 use ordenes::registry::{self, Path, READ, WRITE};
+use ordenes::who::{Who, session_user};
 use std::collections::{BTreeMap, HashMap};
 use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -116,7 +118,7 @@ impl State {
 /// The one that was saved for that computer. Without one, nobody is told who one is: that a path
 /// says the name of a computer is no reason to trust it.
 fn account_of(server: &str) -> Account {
-    match secrets::find(OF_OTHERS, server) {
+    match secrets::find(&of_others(), server) {
         Some(secret) => Account::new(&secret.user, &secret.password),
         None => Account::nobody(),
     }
@@ -486,7 +488,7 @@ impl Work {
                 user: account.name(),
                 password: account.password,
             };
-            secrets::change(OF_OTHERS, server_name, Some(secret))?;
+            secrets::change(&of_others(), server_name, Some(secret))?;
         }
         let text = letter.map_or(String::new(), |letter| format!("{letter}:"));
         Ok(Parts::default().text(&text))
@@ -626,8 +628,13 @@ impl Work {
     }
 }
 
-fn attend(_level: u32, operation: u64, request: &mut Reader) -> Answer<Parts> {
-    // There is only one user, and whoever is confined cannot even open the pipe.
+fn attend(by: &Who, operation: u64, request: &mut Reader) -> Answer<Parts> {
+    const ACCESS_DENIED: u32 = 5;
+    // What is connected is of whoever has signed in, and whoever is confined cannot even open the
+    // pipe.
+    if by.level < HIGH && by.user != session_user() {
+        return Err(ACCESS_DENIED);
+    }
     let work = WORK.get().ok_or(NOT_SUPPORTED)?;
     match operation {
         what::ADD => work.add(request),

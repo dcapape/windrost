@@ -205,12 +205,12 @@ pub fn running(path: &str) -> Answer<Vec<Instance>> {
     (0..count).map(one).collect()
 }
 
-/// The identifier of the only user.
+/// The identifier of whoever uses this program.
 pub fn user_sid() -> &'static str {
     static SID: OnceLock<String> = OnceLock::new();
     SID.get_or_init(|| {
         let output = own_sid();
-        output.unwrap_or_else(|| "S-1-5-21-0-0-0-1001".into())
+        output.unwrap_or_else(|| "S-1-5-21-0-0-0-1000".into())
     })
 }
 

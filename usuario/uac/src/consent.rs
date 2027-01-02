@@ -10,7 +10,9 @@ mod signature;
 
 use ordenes::either;
 use ordenes::line::{function, wide};
+use ordenes::sign_in::{self, Answer, Why};
 use std::ffi::{OsString, c_void};
+use std::mem::ManuallyDrop;
 use std::os::windows::ffi::OsStringExt;
 use std::sync::Mutex;
 use uac::policy::Policy;
@@ -198,7 +200,9 @@ fn origin(program: &str) -> &'static str {
     }
 }
 
-fn ask(program: &str, line: &str, asker: &str, dims: bool) -> bool {
+/// Whether someone agrees. With `signed`, whoever asks is not an administrator: one has to sign in,
+/// and there go its credentials.
+fn ask(program: &str, line: &str, asker: &str, dims: bool, signed: Option<&mut u64>) -> bool {
     // Only programs that already had the rights of an administrator have been able to put it there.
     let is_of_system = program.to_lowercase().starts_with(r"c:\windows\");
     let publisher = signature::publisher(program);
@@ -236,6 +240,23 @@ fn ask(program: &str, line: &str, asker: &str, dims: bool) -> bool {
         format!("Ubicación del programa: {program}\nOrden: {line}\nLo pide: {asker}"),
         format!("Program location: {program}\nCommand line: {line}\nAsked by: {asker}")
     );
+    if let Some(signed) = signed {
+        let mut people = sign_in::people();
+        people.retain(|one| one.is_administrator);
+        if people.is_empty() {
+            return false;
+        }
+        let why = Why::Consent {
+            title: question.into(),
+            details: format!("{}\n{details}", content.replace("\n\n", "\n")),
+        };
+        let Some(Answer::Signed(_, token)) = sign_in::ask(why, people, "") else {
+            return false;
+        };
+        // Whoever has called closes them.
+        *signed = ManuallyDrop::new(token).0 as u64;
+        return true;
+    }
     let dim = dims.then(Dim::new);
     let answer = Question {
         owner: dim.as_ref().map_or(0, |dim| dim.0),
@@ -272,7 +293,12 @@ unsafe fn text(text: *const u16) -> String {
     OsString::from_wide(units).to_string_lossy().into_owned()
 }
 
-unsafe extern "system" fn decide(program: *const u16, line: *const u16, asker: *const u16) -> i32 {
+unsafe extern "system" fn decide(
+    program: *const u16,
+    line: *const u16,
+    asker: *const u16,
+    signed: *mut u64,
+) -> i32 {
     // One at a time.
     static ASKING: Mutex<()> = Mutex::new(());
     let _turn = ASKING.lock();
@@ -280,14 +306,18 @@ unsafe extern "system" fn decide(program: *const u16, line: *const u16, asker: *
     let policy = Policy::load();
     // SAFETY: `kernel32` guarantees it.
     let (program, line, asker) = unsafe { (text(program), text(line), text(asker)) };
-    (!policy.asks || ask(&program, &line, &asker, policy.dims)) as i32
+    // SAFETY: as before; it may be null.
+    let signed = unsafe { signed.as_mut() };
+    // Not asking is for administrators.
+    let is_free = !policy.asks && signed.is_none();
+    (is_free || ask(&program, &line, &asker, policy.dims, signed)) as i32
 }
 
 fn main() {
     // Dark, if that is what is chosen.
     // SAFETY: it carries no pointers.
     unsafe { MiosUseDarkColors(1) };
-    type Decide = unsafe extern "system" fn(*const u16, *const u16, *const u16) -> i32;
+    type Decide = unsafe extern "system" fn(*const u16, *const u16, *const u16, *mut u64) -> i32;
     type Serve = unsafe extern "system" fn(Decide);
     // If someone else opens it, it cannot listen, and it ends.
     if let Some(serve) = function(c"kernel32.dll", c"MiosServeElevation") {

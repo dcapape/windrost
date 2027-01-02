@@ -81,6 +81,7 @@ iconos | b9d852d0c2b4 | https://github.com/microsoft/fluentui-system-icons | MIT
 [Libraries]
 # name | purpose
 aes | AES encryption of `BCryptEncrypt` and `BCryptDecrypt`, in `crypt32.dll`, of the `.7z` with a password, and of the wifi keys, in `wifi/keys`
+argon2 | keep the passwords of the accounts, in `accounts.exe`
 ash | talk to Vulkan from `vulkan.exe`, the test program
 cab | create the compressed files of the test `.msi` packages, in `paquetes.exe`
 compcol | decompress 7z files in the manager, and compress and decompress 7z, bzip2, xz, lzma and zstd in `tar.exe`, `bzip2` and `xz`

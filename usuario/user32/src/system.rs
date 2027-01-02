@@ -713,8 +713,8 @@ pub extern "system" fn ExitWindowsEx(flags: u32, _reason: u32) -> Bool {
     } else if flags & (SHUTDOWN | POWER_OFF) != 0 {
         power::OFF
     } else {
-        set_error(NOT_SUPPORTED);
-        return FALSE;
+        // `EWX_LOGOFF` is zero.
+        power::SIGN_OUT
     };
     let forced = flags & FORCE != 0;
     request(operation::END, 0, [action as u64, forced as u64, 0, 0]).is_ok() as Bool

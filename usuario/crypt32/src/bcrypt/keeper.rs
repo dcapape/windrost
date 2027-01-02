@@ -129,6 +129,7 @@ impl<'a> Reader<'a> {
         Some(Place {
             name: self.text()?,
             of_machine: self.number()? != 0,
+            user: saved::USUAL,
         })
     }
 
@@ -382,6 +383,7 @@ fn bring_old_ones() {
             let place = Place {
                 name: old.name,
                 of_machine,
+                user: saved::USUAL,
             };
             if matches!(save_as(&place, &new, ORPHAN), Ok(()) | Err(EXISTS)) {
                 let _ = saved::remove(&path);

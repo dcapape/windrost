@@ -1,7 +1,7 @@
 //! The few functions of `wtsapi32` there are: who is using the machine. There is only one session.
 
+use crate::accounts::own_name;
 use crate::memory::{LocalAlloc, LocalFree};
-use crate::other::USER;
 use crate::service::{Parts, Reader, Result};
 use crate::services::ask;
 use crate::system::COMPUTER;
@@ -100,7 +100,7 @@ pub unsafe extern "system" fn WTSQuerySessionInformationW(
     }
     let data = match class {
         4 => SESSION.to_le_bytes().to_vec(),
-        5 => terminated(USER),
+        5 => terminated(&own_name()),
         6 => terminated(STATION),
         7 => terminated(COMPUTER),
         8 => state().0.to_le_bytes().to_vec(),
@@ -134,8 +134,13 @@ fn details() -> Vec<u8> {
     for (at, number) in numbers {
         data[at..at + 4].copy_from_slice(&number.to_le_bytes());
     }
-    for (at, text) in [(20, STATION), (86, USER), (128, COMPUTER)] {
-        let text = terminated(text);
+    for (at, text, most) in [
+        (20, STATION, 33),
+        (86, &own_name(), 21),
+        (128, COMPUTER, 18),
+    ] {
+        let mut text = terminated(text);
+        text.truncate((most - 1) * 2);
         data[at..at + text.len()].copy_from_slice(&text);
     }
     data

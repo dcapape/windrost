@@ -44,6 +44,19 @@ pub unsafe fn copy(start: *const u16) -> Vec<u16> {
     unsafe { core::slice::from_raw_parts(start, block_length(start)).to_vec() }
 }
 
+/// The same, if it is not in UTF-16.
+pub unsafe fn copy_narrow(mut next: *const u8) -> Vec<u16> {
+    let mut block = Vec::new();
+    loop {
+        let variable = unsafe { to_wide(next) };
+        block.extend(&variable);
+        if variable.len() <= 1 {
+            return block;
+        }
+        next = unsafe { next.add(crate::text::lstrlenA(next) as usize + 1) };
+    }
+}
+
 fn upper(c: u16) -> u16 {
     match c {
         c @ 0x61..=0x7A => c - 0x20,
@@ -259,15 +272,39 @@ pub unsafe extern "system" fn FreeEnvironmentStringsW(block: *mut u16) -> Bool {
     unsafe { crate::memory::HeapFree(comun::user::process_heap(), 0, block.cast()) }
 }
 
-/// The variables with which a program of that user would start: as there is only one, those of this
-/// one, and what is now saved in the registry.
+/// The variables with which a program of that user would start, and what is now saved in the
+/// registry.
+pub fn of_token(token: u64) -> Vec<u16> {
+    let is_own = |who: &crate::security::Who| {
+        // What a program of the system sees in the registry is of whoever has signed in.
+        let own = crate::security::who();
+        who.user == own.user && own.level < comun::nt::integrity::SYSTEM
+    };
+    match crate::security::who_of(token).filter(|who| !is_own(who)) {
+        Some(who) => {
+            let first = FIRST.lock().clone();
+            let first = if first.is_empty() { block() } else { first };
+            // What the registry of that user has is added when the program is opened.
+            let name: Vec<u16> = FIRST_PROGRAM.encode_utf16().collect();
+            let one = [b'1' as u16];
+            changed(
+                &crate::accounts::variables_of(&who, first),
+                &name,
+                Some(&one),
+            )
+        }
+        None => with_saved(&inherited()),
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateEnvironmentBlock(
     target: *mut *mut u16,
-    _token: u64,
+    token: u64,
     _inherit: Bool,
 ) -> Bool {
-    unsafe { *target = with_saved(&inherited()).leak().as_mut_ptr() };
+    let block = of_token(token);
+    unsafe { *target = block.leak().as_mut_ptr() };
     TRUE
 }
 
@@ -314,6 +351,30 @@ fn expanded_with(source: &[u16], find: impl Fn(&[u16]) -> Option<Vec<u16>>) -> V
     }
     result.extend(rest);
     result
+}
+
+/// The same as `ExpandEnvironmentStringsW`, with the variables of another user.
+///
+/// # Safety
+/// `source` ends in a null, and `buffer` has that size.
+pub unsafe fn expand_for(token: u64, source: *const u16, buffer: *mut u16, size: u32) -> u32 {
+    let block = of_token(token);
+    let find = |name: &[u16]| {
+        let same = |one: &[u16]| {
+            let lower = |text: &[u16]| alloc::string::String::from_utf16_lossy(text).to_lowercase();
+            lower(one) == lower(name)
+        };
+        block.split(|&unit| unit == 0).find_map(|one| {
+            let at = one.iter().skip(1).position(|&unit| unit == b'=' as u16)? + 1;
+            same(&one[..at]).then(|| one[at + 1..].to_vec())
+        })
+    };
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        let result = expanded_with(wide(source), find);
+        copy_text(&result, buffer, size);
+        result.len() as u32 + 1
+    }
 }
 
 /// Counts the final null in the result.

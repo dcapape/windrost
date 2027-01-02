@@ -127,6 +127,45 @@ fn lowered(level: u32) -> Answer<Owned> {
     }
 }
 
+/// The credentials of whoever has signed in, with that level if they can have it.
+fn of_session(level: u32) -> Answer<Owned> {
+    const PROCEDURE_NOT_FOUND: u32 = 127;
+    let get = ordenes::line::function(c"kernel32.dll", c"MiosSessionToken");
+    let get = get.ok_or(PROCEDURE_NOT_FOUND)?;
+    // SAFETY: it is of that type.
+    let token = unsafe {
+        let get: extern "system" fn(u32) -> u64 = std::mem::transmute(get);
+        get(level)
+    };
+    check((token != 0) as i32)?;
+    Ok(Owned(token as Handle))
+}
+
+/// Those with which a program of someone else starts.
+struct Variables(*mut u16);
+
+#[link(name = "userenv")]
+unsafe extern "system" {
+    fn CreateEnvironmentBlock(target: *mut *mut u16, token: Handle, inherit: i32) -> i32;
+    fn DestroyEnvironmentBlock(block: *mut u16) -> i32;
+}
+
+impl Variables {
+    fn of(token: &Owned) -> Answer<Self> {
+        let mut block = null_mut();
+        // SAFETY: the pointer is valid during the call.
+        check(unsafe { CreateEnvironmentBlock(&mut block, token.0, 0) })?;
+        Ok(Self(block))
+    }
+}
+
+impl Drop for Variables {
+    fn drop(&mut self) {
+        // SAFETY: it belongs to this object.
+        unsafe { DestroyEnvironmentBlock(self.0) };
+    }
+}
+
 /// A program that has been opened from here.
 pub struct Process {
     handle: Owned,
@@ -145,10 +184,28 @@ pub enum Console {
 impl Process {
     /// Opens a command line with that level. It does nothing until `go`.
     pub fn open(line: &str, folder: Option<&str>, level: u32, console: Console) -> Answer<Self> {
+        Self::open_as(None, line, folder, level, console)
+    }
+
+    /// As a user, who has to be the one that has signed in.
+    pub fn open_as(
+        user: Option<&[u8]>,
+        line: &str,
+        folder: Option<&str>,
+        level: u32,
+        console: Console,
+    ) -> Answer<Self> {
         const SUSPENDED: u32 = 4;
         const NEW_CONSOLE: u32 = 0x10;
         const NO_WINDOW: u32 = 0x800_0000;
-        let token = lowered(level)?;
+        const UNICODE_VARIABLES: u32 = 0x400;
+        // This program is of the one that windrost comes with, and has its variables.
+        let other = user.filter(|user| *user != comun::access::USER);
+        let token = match other {
+            Some(_) => of_session(level)?,
+            None => lowered(level)?,
+        };
+        let variables = other.map(|_| Variables::of(&token)).transpose()?;
         let mut line = wide(line);
         let folder = folder.map(wide);
         let mut startup = Startup([0; 13]);
@@ -172,8 +229,8 @@ impl Process {
                 null(),
                 null(),
                 0,
-                SUSPENDED | console,
-                null(),
+                SUSPENDED | console | UNICODE_VARIABLES,
+                variables.as_ref().map_or(null(), |own| own.0.cast()),
                 folder.as_ref().map_or(null(), |folder| folder.as_ptr()),
                 &startup,
                 &mut created,
@@ -220,6 +277,23 @@ pub fn id_of(process: usize) -> u32 {
     unsafe { GetProcessId(process as Handle) }
 }
 
+/// Whose a program is, if it has not ended.
+pub fn who_of(id: u32, level: u32) -> Option<ordenes::who::Who> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, id: u32) -> Handle;
+    }
+    const QUERY_LIMITED: u32 = 0x1000;
+    // SAFETY: it only takes numbers.
+    let process = unsafe { OpenProcess(QUERY_LIMITED, 0, id) };
+    if process.is_null() {
+        return None;
+    }
+    let process = Owned(process);
+    let who = ordenes::who::Who::of_process(process.0 as usize, level);
+    ordenes::who::is_account(&who.user).then_some(who)
+}
+
 /// Whether a process that somebody else has open has any of those capabilities. One that is not
 /// confined has them all.
 pub fn has_any(process: usize, capabilities: &[&[u8]]) -> bool {
@@ -250,9 +324,16 @@ pub fn expand(text: &str) -> String {
     String::from_utf16_lossy(&target)
 }
 
-/// Only the system and the administrators can read a file, or it goes back to having what its
-/// folder gives.
-pub fn protect_file(path: &std::path::Path, is_closed: bool) -> std::io::Result<()> {
+/// Who can read a file, besides the system and the administrators.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Readers<'a> {
+    /// What its folder gives.
+    All,
+    Only(&'a [u8]),
+    Nobody,
+}
+
+pub fn protect_file(path: &std::path::Path, who: Readers) -> std::io::Result<()> {
     use comun::access::{LIST_PART, PROTECTED};
     #[link(name = "advapi32")]
     unsafe extern "system" {
@@ -282,13 +363,16 @@ pub fn protect_file(path: &std::path::Path, is_closed: bool) -> std::io::Result<
         }
     }
     let was_closed = u16::from_le_bytes([data[2], data[3]]) & PROTECTED != 0;
-    if was_closed == is_closed {
+    if !was_closed && who == Readers::All {
         return Ok(());
     }
-    let new = ordenes::descriptor::from_text(match is_closed {
-        true => "D:P(A;;FA;;;SY)(A;;FA;;;BA)",
-        false => "D:AI",
-    })?;
+    const CLOSED: &str = "D:P(A;;FA;;;SY)(A;;FA;;;BA)";
+    let rules = match who {
+        Readers::All => "D:AI".into(),
+        Readers::Nobody => CLOSED.into(),
+        Readers::Only(user) => format!("{CLOSED}(A;;FR;;;{})", ordenes::who::sid_text(user)),
+    };
+    let new = ordenes::descriptor::from_text(&rules)?;
     // SAFETY: the name ends in a null and the descriptor is whole.
     match unsafe { SetFileSecurityW(name.as_ptr(), LIST_PART, new.as_ptr()) } {
         0 => Err(Error::last_os_error()),

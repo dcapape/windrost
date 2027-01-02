@@ -46,7 +46,7 @@ fn ending_key() -> usize {
 /// Asks for the machine to be powered off or rebooted, and returns. With `forced`, the programs are
 /// told but cannot refuse, not even if they were already being asked.
 pub fn order(action: u32, forced: bool) -> Result<(), Status> {
-    if action > power::OFF {
+    if action > power::SIGN_OUT {
         return Err(Status::INVALID_PARAMETER);
     }
     ENDING.store(true, SeqCst);
@@ -167,8 +167,13 @@ fn serve() {
             order & FORCED != 0
         };
         if window::agree_to_end(&mut gives_up) {
-            process::tell_consoles_of_end();
-            if let Err(status) = shut_down(order & !FORCED) {
+            let is_all = order & !FORCED != power::SIGN_OUT;
+            process::tell_consoles_of_end(is_all);
+            if !is_all {
+                process::end_session();
+                // What was copied is not for whoever comes in next.
+                window::set_clipboard(0, Default::default());
+            } else if let Err(status) = shut_down(order & !FORCED) {
                 println!(
                     "No se puede guardar el disco, y no se apaga: error {:#x}",
                     status.0

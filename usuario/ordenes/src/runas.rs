@@ -1,4 +1,5 @@
-//! `runas /trustlevel`: opens a program that can do less than the others. The kernel makes sure of
+//! `runas`: opens a program as another user (`/user`), or one that can do less than the others
+//! (`/trustlevel`). The kernel makes sure of
 //! it (see `security.rs`), for that program and for all those it opens.
 
 use crate::{Result, failure, say};
@@ -63,6 +64,19 @@ unsafe extern "system" {
         process_security: *const c_void,
         thread_security: *const c_void,
         inherit: i32,
+        flags: u32,
+        environment: *const c_void,
+        folder: *const u16,
+        startup: *const Startup,
+        created: *mut Created,
+    ) -> i32;
+    fn CreateProcessWithLogonW(
+        name: *const u16,
+        domain: *const u16,
+        password: *const u16,
+        how: u32,
+        program: *const u16,
+        line: *mut u16,
         flags: u32,
         environment: *const c_void,
         folder: *const u16,
@@ -149,9 +163,49 @@ fn use_own_folder() -> Result<()> {
     Ok(())
 }
 
+/// Opens it as someone else, in its own console and with its own folders and variables.
+fn as_user(name: &str, line: &str) -> Result<()> {
+    const WITH_PROFILE: u32 = 1;
+    let question = format!("Contraseña de {name}: ");
+    let password = crate::secret::ask(&question)?.ok_or_else(|| {
+        let text = "ERROR: no hay una consola en la que preguntar la contraseña";
+        failure(1, text)
+    })?;
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (name, domain, password, mut line) = (wide(name), wide("."), wide(&password), wide(line));
+    let mut startup = Startup([0; 13]);
+    startup.0[0] = size_of::<Startup>() as u64;
+    let mut created = Created {
+        process: null_mut(),
+        thread: null_mut(),
+        process_id: 0,
+        thread_id: 0,
+    };
+    // SAFETY: the texts end in a null, and the handles are closed.
+    unsafe {
+        check(CreateProcessWithLogonW(
+            name.as_ptr(),
+            domain.as_ptr(),
+            password.as_ptr(),
+            WITH_PROFILE,
+            null(),
+            line.as_mut_ptr(),
+            0,
+            null(),
+            null(),
+            &startup,
+            &mut created,
+        ))?;
+        CloseHandle(created.process);
+        CloseHandle(created.thread);
+    }
+    Ok(())
+}
+
 pub fn run(arguments: &[String]) -> Result<()> {
     const NEW_CONSOLE: u32 = 0x10;
-    let usage = "Uso: runas /trustlevel:<nivel> <programa>\r\n     runas /showtrustlevels";
+    let usage = "Uso: runas /user:<usuario> <programa>\r\n     runas /trustlevel:<nivel> <programa>\r\n     \
+                 runas /showtrustlevels";
     let Some((option, program)) = arguments.split_first() else {
         return Err(failure(1, usage));
     };
@@ -163,10 +217,11 @@ pub fn run(arguments: &[String]) -> Result<()> {
         }
         return Ok(());
     }
-    if option.starts_with("/user") {
-        let text = "ERROR: en windrost solo hay un usuario. Para abrir algo con menos permisos: \
-            /trustlevel";
-        return Err(failure(1, text));
+    if let Some(name) = option.strip_prefix("/user:") {
+        if name.is_empty() || program.is_empty() {
+            return Err(failure(1, usage));
+        }
+        return as_user(name, &program.join(" "));
     }
     let Some(number) = option.strip_prefix("/trustlevel:") else {
         return Err(failure(1, usage));

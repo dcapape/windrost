@@ -15,7 +15,7 @@ use crate::service::Parts;
 use crate::text::wide;
 use alloc::string::String;
 use alloc::vec::Vec;
-use comun::access::Identity;
+use comun::access::{self, Identity};
 use comun::audit::{LARGEST_KEY_NOTE, noted};
 use comun::nt::security::NOTE_KEY;
 use comun::user::Lock;
@@ -184,20 +184,32 @@ pub fn flush() {
     }
 }
 
-/// For `services.exe`: which of those rights of a key have to be noted if a program of that level
-/// asks for them.
+/// For `services.exe`: which of those rights of a key have to be noted if someone asks for them: its
+/// level, its identifier and then those of its groups.
 ///
 /// # Safety
 ///
-/// The path has to end in a null.
+/// The path has to end in a null, and `who` has to have that size.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn MiosNotedOfKey(
     path: *const u16,
     level: u32,
+    who: *const u8,
+    size: u32,
     rights: u32,
     is_let: u32,
 ) -> u32 {
     // SAFETY: the caller guarantees it.
+    let who = unsafe { core::slice::from_raw_parts(who, size as usize) };
+    let Some(user) = access::sid(who) else {
+        return 0;
+    };
+    let by = Identity {
+        level,
+        user,
+        groups: &who[user.len()..],
+    };
+    // SAFETY: the same.
     let path = String::from_utf16_lossy(unsafe { wide(path) });
     let roots = [
         (r"\REGISTRY\MACHINE", tree::MACHINE),
@@ -212,13 +224,7 @@ pub unsafe extern "system" fn MiosNotedOfKey(
     let rest: Vec<u16> = rest.trim_start_matches('\\').encode_utf16().collect();
     with(|store| {
         let id = find(&store.tree, &[root], &rest)?[0];
-        Ok(security::audited(
-            &store.tree,
-            id,
-            Identity::usual(level),
-            rights,
-            is_let != 0,
-        ))
+        Ok(security::audited(&store.tree, id, by, rights, is_let != 0))
     })
     .unwrap_or(0)
 }

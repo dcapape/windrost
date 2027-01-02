@@ -1,5 +1,5 @@
-//! Users and credentials of `advapi32`. There is only one user, who is an administrator, but whose
-//! programs only act as one if they are started that way: that is what the integrity levels are for,
+//! Users and credentials of `advapi32`. The programs of an administrator only act as one if they are
+//! started that way: that is what the integrity levels are for,
 //! which the kernel enforces (see `security.rs` there). The permissions of files are in
 //! `permissions.rs`.
 
@@ -22,8 +22,7 @@ use core::{ptr, slice};
 const HEADER: usize = 8;
 const MAX_NUMBERS: u8 = 15;
 
-/// The only user.
-pub const USER_TEXT: &str = "S-1-5-21-0-0-0-1000";
+/// The user that windrost comes with.
 pub use comun::access::USER;
 
 pub unsafe fn bytes<'a>(sid: *const u8) -> &'a [u8] {
@@ -131,8 +130,8 @@ pub unsafe extern "system" fn FreeSid(sid: *mut u8) -> u64 {
 }
 
 /// The kinds of accounts, in `SID_NAME_USE`.
-const IS_USER: u32 = 1;
-const IS_ALIAS: u32 = 4;
+pub const IS_USER: u32 = 1;
+pub const IS_ALIAS: u32 = 4;
 const IS_WELL_KNOWN: u32 = 5;
 const IS_LABEL: u32 = 10;
 
@@ -143,7 +142,8 @@ const NETWORK_SERVICE: &[u8] = &[1, 1, 0, 0, 0, 0, 0, 5, 20, 0, 0, 0];
 /// `WELL_KNOWN_SID_TYPE`.
 type Account = (&'static str, &'static str, &'static [u8], u32, u32);
 
-const ACCOUNTS: [Account; 16] = [
+/// Those of the computer itself are in `accounts.rs`.
+const ACCOUNTS: [Account; 15] = [
     ("Everyone", "", EVERYONE, IS_WELL_KNOWN, 1),
     ("CREATOR OWNER", "", CREATOR_OWNER, IS_WELL_KNOWN, 3),
     ("CREATOR GROUP", "", CREATOR_GROUP, IS_WELL_KNOWN, 4),
@@ -201,7 +201,6 @@ const ACCOUNTS: [Account; 16] = [
         IS_WELL_KNOWN,
         u32::MAX,
     ),
-    (crate::other::USER, "WINDROST", USER, IS_USER, u32::MAX),
     (
         "LocalSystem",
         "NT AUTHORITY",
@@ -275,13 +274,15 @@ pub unsafe extern "system" fn LookupAccountSidW(
     let sid = unsafe { bytes(sid) };
     let account = ACCOUNTS.iter().find(|account| account.2 == sid);
     let level = || LEVELS.iter().find(|level| label(level.1) == sid);
-    let found = account.map(|&(name, group, _, kind, _)| (name, group, kind));
-    let found = found.or_else(|| level().map(|level| (level.0, LABELS, IS_LABEL)));
+    let found = account.map(|&(name, group, _, kind, _)| (name.into(), group, kind));
+    let found = found.or_else(|| level().map(|level| (level.0.into(), LABELS, IS_LABEL)));
+    let found = found.or_else(|| crate::accounts::name_of(sid));
     let Some((found, group, number)) = found else {
         return fail(NONE_MAPPED);
     };
     let mut fits = true;
-    for (text, target, size) in [(found, name, name_size), (group, domain, domain_size)] {
+    let found: alloc::string::String = found;
+    for (text, target, size) in [(&found[..], name, name_size), (group, domain, domain_size)] {
         let text: Vec<u16> = text.encode_utf16().collect();
         unsafe {
             let room = if target.is_null() { 0 } else { *size };
@@ -309,13 +310,21 @@ pub unsafe extern "system" fn LookupAccountNameW(
 ) -> Bool {
     const NONE_MAPPED: u32 = 1332;
     let name = alloc::string::String::from_utf16_lossy(unsafe { wide(name) });
+    // An account of another computer is not the one of this one that has the same name.
+    let is_own = name.rsplit_once('\\').is_none_or(|(domain, _)| {
+        crate::services::is_this(&domain.encode_utf16().collect::<Vec<_>>())
+    });
     let name = name.rsplit('\\').next().unwrap_or_default();
+    let own = || crate::accounts::sid_by_name(name).filter(|_| is_own);
     let account = ACCOUNTS.iter().find(|a| a.0.eq_ignore_ascii_case(name));
     let level = LEVELS.iter().find(|l| l.0.eq_ignore_ascii_case(name));
     let (group, id, number) = match (account, level) {
         (Some(account), _) => (account.1, account.2.to_vec(), account.3),
         (_, Some(level)) => (LABELS, label(level.1).to_vec(), IS_LABEL),
-        _ => return fail(NONE_MAPPED),
+        _ => match own() {
+            Some((sid, domain, kind)) => (domain, sid, kind),
+            None => return fail(NONE_MAPPED),
+        },
     };
     let group: Vec<u16> = group.encode_utf16().collect();
     unsafe {
@@ -360,12 +369,17 @@ pub fn level_with(token: u64) -> u32 {
 /// whoever is not one has none.
 pub fn elevated(process: u64) -> Result<crate::file::Handle, u32> {
     const QUERY_AND_COPY: u32 = 8 | 2;
-    let (mut token, mut linked) = (0, 0);
+    let mut token = 0;
     // SAFETY: the pointer is valid during the call.
     if unsafe { OpenProcessToken(process, QUERY_AND_COPY, &mut token) } == FALSE {
         return Err(crate::GetLastError());
     }
-    let token = crate::file::Handle(token);
+    elevated_of(&crate::file::Handle(token))
+}
+
+/// The same, with the credentials of someone who has just signed in.
+pub fn elevated_of(token: &crate::file::Handle) -> Result<crate::file::Handle, u32> {
+    let mut linked = 0;
     let how = match level_of(token.0) {
         Some(integrity::HIGH..) => operation::DUPLICATE,
         _ => operation::LINKED,
@@ -423,24 +437,44 @@ pub fn who() -> Who {
     })
 }
 
-pub fn who_of(token: u64) -> Option<Who> {
-    /// The number of its session goes before.
-    const START: usize = 8;
+/// An identifier as it is written.
+pub fn text_of(sid: &[u8]) -> alloc::string::String {
+    let mut text = ptr::null_mut();
+    // SAFETY: the identifier is whole, and the text is of whoever asks for it.
+    unsafe {
+        if ConvertSidToStringSidW(sid.as_ptr(), &mut text) == FALSE {
+            return alloc::string::String::new();
+        }
+        let copy = alloc::string::String::from_utf16_lossy(crate::text::wide(text));
+        crate::memory::LocalFree(text.cast());
+        copy
+    }
+}
+
+/// What an operation that gives data gives.
+fn data_of(what: u32, token: u64) -> Option<Vec<u8>> {
     const USUAL: usize = 256;
-    let level = level_of(token)?;
     let mut data = alloc::vec![0; USUAL];
     loop {
         let mut size = data.len() as u32;
         let (at, size_at) = (data.as_mut_ptr() as u64, &raw mut size as u64);
-        let is_done = control(operation::IDENTITY, token, at, size_at) != FALSE;
+        let is_done = control(what, token, at, size_at) != FALSE;
         let has_room = size as usize <= data.len();
         data.resize(size as usize, 0);
         match is_done {
-            true => break,
+            true => return Some(data),
             false if has_room => return None,
             false => {}
         }
     }
+}
+
+/// Whoever those credentials are of.
+pub fn who_of(token: u64) -> Option<Who> {
+    /// The number of its session goes before.
+    const START: usize = 8;
+    let level = level_of(token)?;
+    let data = data_of(operation::IDENTITY, token)?;
     let whole = data.get(START..)?;
     let user = access::sid(whole)?;
     Some(Who {
@@ -448,6 +482,67 @@ pub fn who_of(token: u64) -> Option<Who> {
         user: user.to_vec(),
         groups: whole[user.len()..].to_vec(),
     })
+}
+
+/// Whoever has signed in. Nothing if nobody has.
+pub fn session_user() -> Vec<u8> {
+    data_of(operation::SESSION, 0).unwrap_or_default()
+}
+
+/// Specific to windrost: the identifier of whoever has signed in. Returns its size, or zero if nobody
+/// has or it does not fit.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn MiosSessionUser(target: *mut u8, size: u32) -> u32 {
+    let user = session_user();
+    if user.len() > size as usize {
+        return 0;
+    }
+    // SAFETY: the caller guarantees that there is that much.
+    unsafe { core::ptr::copy_nonoverlapping(user.as_ptr(), target, user.len()) };
+    user.len() as u32
+}
+
+/// Specific to windrost: whether someone has to sign in and has not yet, or has left.
+#[unsafe(no_mangle)]
+pub extern "system" fn MiosIsNobodyIn() -> Bool {
+    data_of(operation::SESSION, 0).is_none() as Bool
+}
+
+/// Specific to windrost: the identifier of whoever a program is of, and then those of its groups.
+/// Returns their size, or zero if it is not known or they do not fit.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn MiosIdentityOf(process: u64, target: *mut u8, size: u32) -> u32 {
+    let Ok(who) = who_of_process(process) else {
+        return 0;
+    };
+    let data = [who.user, who.groups].concat();
+    if data.len() > size as usize {
+        return 0;
+    }
+    // SAFETY: the caller guarantees that there is that much.
+    unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), target, data.len()) };
+    data.len() as u32
+}
+
+/// Specific to windrost: credentials of whoever has signed in with that level, or with the one that
+/// they can have. Only for the programs of the system.
+#[unsafe(no_mangle)]
+pub extern "system" fn MiosSessionToken(level: u32) -> u64 {
+    let mut token = 0;
+    control(
+        operation::SESSION_TOKEN,
+        level as u64,
+        0,
+        &raw mut token as u64,
+    );
+    token
+}
+
+/// Specific to windrost, for `logon.exe`: says whose the desktop is from now on, or that it is
+/// nobody's with zero.
+#[unsafe(no_mangle)]
+pub extern "system" fn MiosSetSession(token: u64) -> Bool {
+    control(operation::SET_SESSION, token, 0, 0)
 }
 
 /// That of another program.
@@ -998,24 +1093,7 @@ pub unsafe extern "system" fn CreateRestrictedToken(
     TRUE
 }
 
-/// No user has a password to log in with.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn LogonUserW(
-    _name: *const u16,
-    _domain: *const u16,
-    _password: *const u16,
-    _kind: u32,
-    _provider: u32,
-    target: *mut u64,
-) -> Bool {
-    const LOGON_FAILURE: u32 = 1326;
-    if !target.is_null() {
-        unsafe { *target = 0 };
-    }
-    fail(LOGON_FAILURE)
-}
-
-/// With other credentials, which are always those of the same user but may be able to do less.
+/// With other credentials: of the same user, which may be able to do less, or of another one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateProcessAsUserW(
     token: u64,

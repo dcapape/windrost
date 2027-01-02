@@ -4,7 +4,6 @@
 use crate::memory::{LocalAlloc, LocalFree};
 use crate::process::GetCurrentProcessId;
 use crate::system::processors;
-use crate::text::wide;
 use crate::{Bool, TRUE, error};
 use alloc::vec::Vec;
 use comun::nt::{Status, WINDOWS_VERSION};
@@ -107,85 +106,6 @@ pub unsafe extern "system" fn AllocateLocallyUniqueId(id: *mut u64) -> Bool {
 }
 
 // --- `netapi32` ---
-
-/// `USER_INFO_23`; `USER_INFO_0` is just the name.
-#[repr(C)]
-struct User {
-    name: *const u16,
-    full_name: *const u16,
-    comment: *const u16,
-    flags: u32,
-    sid: *const u8,
-}
-
-/// Data of the only user, in a block that is freed with `NetApiBufferFree`.
-unsafe fn describe_user(level: u32, target: *mut *mut u8) -> u32 {
-    const INVALID_LEVEL: u32 = 124;
-    const NORMAL_ACCOUNT: u32 = 0x201;
-    if !matches!(level, 0 | 23) {
-        return INVALID_LEVEL;
-    }
-    let sid = crate::security::USER;
-    let name: Vec<u16> = crate::other::USER.encode_utf16().chain([0]).collect();
-    let block = LocalAlloc(0, size_of::<User>() + sid.len() + name.len() * 2);
-    if block.is_null() {
-        return error::NOT_ENOUGH_MEMORY;
-    }
-    // SAFETY: the block is of that size, and the identifier has an even number of bytes.
-    unsafe {
-        let sid_at = block.add(size_of::<User>());
-        let name_at = sid_at.add(sid.len()).cast::<u16>();
-        sid_at.copy_from_nonoverlapping(sid.as_ptr(), sid.len());
-        name_at.copy_from_nonoverlapping(name.as_ptr(), name.len());
-        block.cast::<User>().write(User {
-            name: name_at,
-            full_name: name_at,
-            comment: name_at.add(name.len() - 1),
-            flags: NORMAL_ACCOUNT,
-            sid: sid_at,
-        });
-        *target = block;
-    }
-    0
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn NetUserEnum(
-    _server: *const u16,
-    level: u32,
-    _filter: u32,
-    target: *mut *mut u8,
-    _preferred: u32,
-    read: *mut u32,
-    total: *mut u32,
-    _resume: *mut u32,
-) -> u32 {
-    unsafe {
-        let result = describe_user(level, target);
-        if result == 0 {
-            (*read, *total) = (1, 1);
-        }
-        result
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn NetUserGetInfo(
-    _server: *const u16,
-    name: *const u16,
-    level: u32,
-    target: *mut *mut u8,
-) -> u32 {
-    const USER_NOT_FOUND: u32 = 2221;
-    unsafe {
-        *target = ptr::null_mut();
-        let known = crate::other::USER.encode_utf16();
-        if !wide(name).iter().copied().eq(known) {
-            return USER_NOT_FOUND;
-        }
-        describe_user(level, target)
-    }
-}
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NetApiBufferFree(block: *mut u8) -> u32 {
@@ -337,11 +257,10 @@ net_answers! {
     1355 => { DsGetDcNameW DsGetDcNameA }
     1919 => { DsGetSiteNameW }
     2453 => { NetGetDCName NetGetAnyDCName }
-    // User groups and password rules.
-    2220 => { NetLocalGroupGetInfo NetGroupGetInfo NetLocalGroupGetMembers }
+    // The groups of a domain.
+    2220 => { NetGroupGetInfo }
     error::NOT_SUPPORTED => {
-        NetUserChangePassword NetUserModalsGet NetUserModalsSet NetUserAdd
-        NetUserDel NetGroupEnum NetLocalGroupEnum NetUserGetLocalGroups
+        NetUserModalsSet NetGroupEnum
         NetValidatePasswordPolicy NetWkstaUserEnum NetSessionEnum NetStatisticsGet Netbios
         // Web folders.
         DavFlushFile DavGetExtendedError DavGetHTTPFromUNCPath DavGetUNCFromHTTPPath

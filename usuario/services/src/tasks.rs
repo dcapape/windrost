@@ -5,6 +5,7 @@
 
 use crate::ending::is_on_battery;
 use crate::events;
+use crate::native::Readers;
 use crate::native::{self, Console, Process, expand};
 use crate::task_rights;
 use comun::access;
@@ -16,11 +17,14 @@ use ordenes::events::query::{Path as ValuePath, Query};
 use ordenes::events::{self as log, TASKS, level};
 use ordenes::manager::{Answer, Parts, Reader};
 use ordenes::registry::{self, Path as Key, READ, WRITE};
+use ordenes::sign_in::is_nobody_in;
 use ordenes::tasks::definition::{Change, Event, Instances, Trigger};
 use ordenes::tasks::{
     ALREADY_RUNNING, CREATE, DISABLE, HAS_NOT_RUN, IGNORE_REGISTRATION, IS_DISABLED, IS_RUNNING,
-    NOT_RUNNING, Status, Task, UPDATE, VALIDATE, full_path, now, state, user_sid,
+    NOT_RUNNING, Status, Task, UPDATE, VALIDATE, full_path, now, state,
 };
+use ordenes::who::sid_text;
+use ordenes::who::{Who, is_account, session_user};
 use std::collections::BTreeMap;
 use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
@@ -139,9 +143,13 @@ struct All {
     /// By their paths in lowercase.
     tasks: BTreeMap<String, Entry>,
     next: u64,
-    /// When this started, which is when the machine did and when the user came in.
+    /// When this started, which is when the machine did.
     boot: i64,
     is_closing: bool,
+    /// Nobody has signed in yet since then. What a user's tasks had to do waits for it.
+    waits: bool,
+    /// Those for when someone comes in have started for whoever is in now.
+    is_told: bool,
 }
 
 static ALL: Mutex<Option<All>> = Mutex::new(None);
@@ -235,6 +243,7 @@ fn load() -> All {
     }
     let mut all = All {
         boot: now(),
+        waits: is_nobody_in(),
         ..All::default()
     };
     walk(Path::new(FOLDER), "", &mut all);
@@ -292,7 +301,7 @@ impl Entry {
     /// When what a trigger waits for happened, if it is not a time.
     fn event_of(&self, trigger: &Trigger, boot: i64) -> Option<i64> {
         match trigger.event {
-            Event::Boot | Event::Logon => Some(boot),
+            Event::Boot => Some(boot),
             Event::Registration => self.registered,
             Event::Idle => self.idle,
             _ => None,
@@ -301,7 +310,7 @@ impl Entry {
 
     /// When one of its triggers fires next.
     fn next_of(&self, at: usize, trigger: &Trigger, boot: i64) -> Option<i64> {
-        if let Event::Log { .. } | Event::Session(_) = trigger.event {
+        if let Event::Log { .. } | Event::Session(_) | Event::Logon = trigger.event {
             // The first time was when it happened.
             let first = *self.fired.get(&at)?;
             let after = self.checked.max(first + trigger.delay);
@@ -386,16 +395,18 @@ fn user_of(task: &Task) -> String {
         false => &task.user,
     };
     match who.as_str() {
-        "" => registry::account(user_sid()),
+        "" => registry::account(&sid_text(access::USER)),
         who if who.starts_with("S-1-") => registry::account(who),
         who => who.to_owned(),
     }
 }
 
-/// What the programs of a task can do, and whether they are for the user to see.
-fn rights_of(task: &Task) -> Answer<(u32, bool)> {
-    // That of the user may be written by any program, without anyone having allowed it to do more.
-    let level = match task.is_highest && !task_rights::is_of_user(&task.security) {
+/// What the programs of a task can do, and the user that they are of and that sees them, if it is not
+/// the system.
+fn rights_of(task: &Task) -> Answer<(u32, Option<Vec<u8>>)> {
+    // That of a user may be written by any program, without anyone having allowed it to do more.
+    let owner = task_rights::user_of(&task.security);
+    let level = match task.is_highest && owner.is_none() {
         true => HIGH,
         false => MEDIUM,
     };
@@ -411,7 +422,7 @@ fn rights_of(task: &Task) -> Answer<(u32, bool)> {
         known.contains(&domain) && own == name
     };
     if who == "s-1-5-18" || who == "localsystem" || is_system("system") {
-        return Ok((HIGH, false));
+        return Ok((HIGH, None));
     }
     let services = [
         "localservice",
@@ -421,7 +432,7 @@ fn rights_of(task: &Task) -> Answer<(u32, bool)> {
     ];
     if ["s-1-5-19", "s-1-5-20"].contains(&who.as_str()) || services.iter().any(|one| is_system(one))
     {
-        return Ok((MEDIUM, false));
+        return Ok((MEDIUM, None));
     }
     let own = who
         .strip_prefix(r"windrost\")
@@ -442,36 +453,71 @@ fn rights_of(task: &Task) -> Answer<(u32, bool)> {
         "interactive",
         "everyone",
     ];
-    let is_known = own.is_empty()
-        || own == "usuario"
-        || own == user_sid().to_lowercase()
-        || groups.contains(&own);
-    is_known.then_some((level, true)).ok_or(NONE_MAPPED)
+    if own.is_empty() {
+        return Ok((level, Some(owner.unwrap_or_else(|| access::USER.to_vec()))));
+    }
+    if groups.contains(&own) {
+        // Whoever is there, but a user only decides what it does itself.
+        let usual = || match task.security.is_empty() {
+            true => access::USER.to_vec(),
+            false => session_user(),
+        };
+        return Ok((level, Some(owner.unwrap_or_else(usual))));
+    }
+    // An identifier as text is written with an asterisk there.
+    let name = match own.starts_with("s-1-") {
+        true => format!("*{}", own.to_uppercase()),
+        false => own.to_owned(),
+    };
+    let sid = ordenes::accounts::account(&name).filter(|sid| is_account(sid));
+    Ok((level, Some(sid.ok_or(NONE_MAPPED)?)))
 }
 
-/// Whoever writes down what one does needs at least the rights that it runs with.
-fn need(client: u32, task: &Task) -> Answer {
-    match client >= rights_of(task).map_or(HIGH, |rights| rights.0) {
-        true => Ok(()),
-        false => Err(ACCESS_DENIED),
+/// The same account by its identifier, if it is one of this computer: its name may be another tomorrow,
+/// or that of another one.
+fn fixed(name: &str) -> String {
+    if name.is_empty() || name.to_uppercase().starts_with("S-1-") {
+        return name.to_owned();
+    }
+    let sid = ordenes::accounts::account(name).filter(|sid| is_account(sid));
+    sid.map_or_else(|| name.to_owned(), |sid| sid_text(&sid))
+}
+
+/// Whoever writes down what one does needs at least the rights that it runs with, and to be the one
+/// that it runs as.
+fn need(client: &Who, task: &Task) -> Answer {
+    if client.level >= HIGH {
+        return Ok(());
+    }
+    match rights_of(task) {
+        Ok((level, Some(user))) if client.level >= level && client.user == user => Ok(()),
+        _ => Err(ACCESS_DENIED),
     }
 }
 
 /// Who can use a task.
 fn security_of(task: &Task) -> Descriptor {
-    let (level, is_of_user) = rights_of(task).unwrap_or((HIGH, false));
-    task_rights::of_task(&task.security, level, is_of_user)
+    let (level, user) = rights_of(task).unwrap_or((HIGH, None));
+    let creator = match &user {
+        _ if level >= HIGH => access::ADMINISTRATORS,
+        Some(user) => user,
+        None => access::USER,
+    };
+    task_rights::of_task(&task.security, creator, user.as_deref())
 }
 
-fn may(client: u32, task: &Task, rights: u32) -> Answer {
+fn may(client: &Who, task: &Task, rights: u32) -> Answer {
     // As in Windows, whoever it runs as only needs to see it to run it.
-    let is_own = matches!(rights_of(task), Ok((_, true)));
+    let is_own = matches!(rights_of(task), Ok((_, Some(user))) if user == client.user);
     let rights = match rights {
         task_rights::RUN if is_own => task_rights::READ,
         rights => rights,
     };
     task_rights::need(&security_of(task), client, rights)
 }
+
+/// The user has not signed in.
+const NO_SUCH_LOGON_SESSION: u32 = 1312;
 
 /// The value of the registry with who can use a folder.
 const FOLDER_SECURITY: &str = "Security";
@@ -510,7 +556,7 @@ fn closest(path: &str) -> Descriptor {
 
 // --- What is asked for ---
 
-pub fn list(client: u32, folder: &str, with_inside: bool) -> Answer<Parts> {
+pub fn list(client: &Who, folder: &str, with_inside: bool) -> Answer<Parts> {
     let folder = check_path(folder)?.to_lowercase();
     if !file_of(&folder).is_dir() && folder != "\\" {
         return Err(PATH_NOT_FOUND);
@@ -539,7 +585,7 @@ fn find<'a>(all: &'a mut All, path: &str) -> Answer<&'a mut Entry> {
     all.tasks.get_mut(&path).ok_or(FILE_NOT_FOUND)
 }
 
-pub fn get(client: u32, path: &str) -> Answer<Parts> {
+pub fn get(client: &Who, path: &str) -> Answer<Parts> {
     with(|all| {
         let boot = all.boot;
         let entry = find(all, path)?;
@@ -562,19 +608,31 @@ fn save(path: &str, task: &Task) -> Answer {
             fs::write(&file, [])?;
         }
         // Whoever cannot see the task cannot read its file either.
-        let is_seen = may(MEDIUM, task, task_rights::READ).is_ok();
-        native::protect_file(&file, !is_seen)?;
+        let is_seen = |by: &Who| may(by, task, task_rights::READ).is_ok();
+        let user = rights_of(task).ok().and_then(|rights| rights.1);
+        let user = user.unwrap_or_else(|| access::USER.to_vec());
+        let owner = Who {
+            level: MEDIUM,
+            groups: access::USERS.to_vec(),
+            user,
+        };
+        let who = match () {
+            () if is_seen(&Who::anyone()) => Readers::All,
+            () if is_seen(&owner) => Readers::Only(&owner.user),
+            () => Readers::Nobody,
+        };
+        native::protect_file(&file, who)?;
         fs::write(&file, data)
     });
     saved.map_err(|error| code(&error))
 }
 
-pub fn register(client: u32, path: &str, xml: &str, flags: u32) -> Answer {
+pub fn register(client: &Who, path: &str, xml: &str, flags: u32) -> Answer {
     let path = check_path(path)?;
     let mut task = Task::parse(xml)?;
     task.check()?;
     // Those of the user are looked at later, once it is known whose the task is.
-    if !rights_of(&task)?.1 {
+    if rights_of(&task)?.1.is_none() {
         need(client, &task)?;
     }
     // As in Windows: those for turning on are not for a normal user, nor are those for when any user
@@ -592,7 +650,7 @@ pub fn register(client: u32, path: &str, xml: &str, flags: u32) -> Answer {
         };
         one.event == Event::Boot || is_for_anyone && one.user.is_empty() || is_secret
     };
-    if client < HIGH && task.triggers.iter().any(is_for_all) {
+    if client.level < HIGH && task.triggers.iter().any(is_for_all) {
         return Err(ACCESS_DENIED);
     }
     if flags & VALIDATE != 0 {
@@ -605,6 +663,14 @@ pub fn register(client: u32, path: &str, xml: &str, flags: u32) -> Answer {
         task.settings.is_enabled = false;
     }
     task.uri = path.clone();
+    task.user = fixed(&task.user);
+    for trigger in &mut task.triggers {
+        trigger.user = fixed(&trigger.user);
+    }
+    if client.level < HIGH && !client.is_usual() && task.user.is_empty() && task.group.is_empty() {
+        // Without saying it, it is of the one that windrost comes with.
+        task.user = sid_text(&client.user);
+    }
     with(|all| {
         let old = all.tasks.get(&path.to_lowercase());
         match old {
@@ -616,16 +682,20 @@ pub fn register(client: u32, path: &str, xml: &str, flags: u32) -> Answer {
             }
             None if flags & CREATE == 0 => return Err(FILE_NOT_FOUND),
             // There may be one that is not understood, or a folder.
-            None if client < HIGH && file_of(&path).exists() => return Err(ACCESS_DENIED),
+            None if client.level < HIGH && file_of(&path).exists() => return Err(ACCESS_DENIED),
             None => task_rights::need(&closest(&path), client, task_rights::ADD)?,
         }
         let old_security = old.map(|old| old.task.security.clone());
         let says_owner = task.security.contains("O:");
         // It has to be written down whose it is.
-        let is_risky = client < HIGH && task.is_highest;
+        let is_risky = client.level < HIGH && (task.is_highest || !client.is_usual());
         let principal = principal_of(&task, flags);
         if task.security.is_empty() {
             let folder = closest(&path);
+            let usual_of = |client: &Who| {
+                let own = task_rights::of_task("", client.creator(), principal.as_deref());
+                task_rights::text_of(&own)
+            };
             task.security = match (old_security, old) {
                 (Some(text), Some(old)) if text.is_empty() && is_risky => {
                     task_rights::text_of(&security_of(&old.task))
@@ -634,13 +704,13 @@ pub fn register(client: u32, path: &str, xml: &str, flags: u32) -> Answer {
                 (None, _) => {
                     let given = task_rights::inherited(&folder, false, client);
                     let text = given.map(|mut given| {
-                        if let (Some(rules), Some(who)) = (&mut given.list, principal) {
+                        if let (Some(rules), Some(who)) = (&mut given.list, principal.as_deref()) {
                             rules.push(task_rights::rule(0, task_rights::READ, who));
                         }
                         task_rights::text_of(&given)
                     });
                     let usual = || match is_risky {
-                        true => task_rights::text_of(&task_rights::of_task("", client, true)),
+                        true => usual_of(client),
                         false => String::new(),
                     };
                     text.unwrap_or_else(usual)
@@ -650,12 +720,13 @@ pub fn register(client: u32, path: &str, xml: &str, flags: u32) -> Answer {
             let old = old.map(|old| security_of(&old.task));
             let above = task_rights::given_by(&closest(&path), client);
             let given = &task.security;
-            let new = task_rights::change(old.as_ref(), given, client, principal, &above)?;
+            let new =
+                task_rights::change(old.as_ref(), given, client, principal.as_deref(), &above)?;
             task.security = task_rights::text_of(&new);
         }
-        if client >= HIGH && task.is_highest && !says_owner {
+        if client.level >= HIGH && task.is_highest && !says_owner {
             // It is now what an administrator has written.
-            if task_rights::is_of_user(&task.security) {
+            if task_rights::user_of(&task.security).is_some() {
                 task.security = task_rights::taken(&task.security);
             }
         }
@@ -672,7 +743,7 @@ pub fn register(client: u32, path: &str, xml: &str, flags: u32) -> Answer {
             is_new = false;
         }
         let id = if is_new { 106 } else { 140 };
-        let user = registry::account(user_sid());
+        let user = registry::account(&sid_text(&client.user));
         let name = if is_new { "UserContext" } else { "UserName" };
         note(
             id,
@@ -685,20 +756,20 @@ pub fn register(client: u32, path: &str, xml: &str, flags: u32) -> Answer {
 }
 
 /// Who a task runs as, if whoever gives its permissions has not said that it is not to be added.
-fn principal_of(task: &Task, flags: u32) -> Option<&'static [u8]> {
+fn principal_of(task: &Task, flags: u32) -> Option<Vec<u8>> {
     const DO_NOT_ADD: u32 = 0x10;
     if flags & DO_NOT_ADD != 0 {
         return None;
     }
     match rights_of(task) {
-        Ok((_, true)) => Some(access::USER),
-        Ok((HIGH, false)) => Some(access::SYSTEM),
+        Ok((_, Some(user))) => Some(user),
+        Ok((HIGH, None)) => Some(access::SYSTEM.to_vec()),
         _ => None,
     }
 }
 
 /// The permissions of a task or of a folder, as text.
-pub fn security(client: u32, path: &str, is_folder: bool) -> Answer<Parts> {
+pub fn security(client: &Who, path: &str, is_folder: bool) -> Answer<Parts> {
     let own = match is_folder {
         true => {
             let path = check_path(path)?;
@@ -713,7 +784,7 @@ pub fn security(client: u32, path: &str, is_folder: bool) -> Answer<Parts> {
     Ok(Parts::default().text(&task_rights::text_of(&own)))
 }
 
-pub fn set_security(client: u32, path: &str, is_folder: bool, given: &str, flags: u32) -> Answer {
+pub fn set_security(client: &Who, path: &str, is_folder: bool, given: &str, flags: u32) -> Answer {
     if is_folder {
         let path = check_path(path)?;
         if path != "\\" && !file_of(&path).is_dir() {
@@ -728,7 +799,7 @@ pub fn set_security(client: u32, path: &str, is_folder: bool, given: &str, flags
         let old = security_of(&entry.task);
         let mut task = entry.task.clone();
         let principal = principal_of(&task, flags);
-        let new = task_rights::change(Some(&old), given, client, principal, &[])?;
+        let new = task_rights::change(Some(&old), given, client, principal.as_deref(), &[])?;
         task.security = task_rights::text_of(&new);
         save(&entry.path, &task)?;
         entry.task = task;
@@ -748,13 +819,13 @@ fn remove(all: &mut All, path: &str) -> Answer {
     Ok(())
 }
 
-pub fn delete(client: u32, path: &str) -> Answer {
+pub fn delete(client: &Who, path: &str) -> Answer {
     with(|all| {
         let entry = find(all, path)?;
         may(client, &entry.task, task_rights::DELETE)?;
         let path = entry.path.clone();
         remove(all, &path)?;
-        let user = registry::account(user_sid());
+        let user = registry::account(&sid_text(&client.user));
         note(
             141,
             level::INFORMATION,
@@ -764,7 +835,7 @@ pub fn delete(client: u32, path: &str) -> Answer {
     })
 }
 
-pub fn enable(client: u32, path: &str, is_enabled: bool) -> Answer {
+pub fn enable(client: &Who, path: &str, is_enabled: bool) -> Answer {
     with(|all| {
         let entry = find(all, path)?;
         may(client, &entry.task, task_rights::WRITE)?;
@@ -777,7 +848,7 @@ pub fn enable(client: u32, path: &str, is_enabled: bool) -> Answer {
         entry.pending.clear();
         entry.fired.clear();
         if !is_enabled {
-            let user = registry::account(user_sid());
+            let user = registry::account(&sid_text(&client.user));
             let data = [("TaskName", entry.path.as_str()), ("UserName", &user)];
             note(142, level::INFORMATION, &data);
         }
@@ -785,7 +856,7 @@ pub fn enable(client: u32, path: &str, is_enabled: bool) -> Answer {
     })
 }
 
-pub fn run(client: u32, path: &str, arguments: Vec<String>) -> Answer<Parts> {
+pub fn run(client: &Who, path: &str, arguments: Vec<String>) -> Answer<Parts> {
     with(|all| {
         let entry = find(all, path)?;
         may(client, &entry.task, task_rights::RUN)?;
@@ -801,7 +872,7 @@ pub fn run(client: u32, path: &str, arguments: Vec<String>) -> Answer<Parts> {
     })
 }
 
-pub fn end(client: u32, path: &str, number: u64) -> Answer {
+pub fn end(client: &Who, path: &str, number: u64) -> Answer {
     with(|all| {
         let boot = all.boot;
         let entry = find(all, path)?;
@@ -831,7 +902,7 @@ fn stop(entry: &mut Entry, number: u64, id: u16, boot: i64) -> Answer {
     is_one.then_some(()).ok_or(NOT_RUNNING)
 }
 
-pub fn running(client: u32, path: &str) -> Answer<Parts> {
+pub fn running(client: &Who, path: &str) -> Answer<Parts> {
     let path = if path.is_empty() {
         None
     } else {
@@ -854,7 +925,7 @@ pub fn running(client: u32, path: &str) -> Answer<Parts> {
     }))
 }
 
-pub fn folders(client: u32, path: &str) -> Answer<Parts> {
+pub fn folders(client: &Who, path: &str) -> Answer<Parts> {
     let path = check_path(path)?;
     let entries = match fs::read_dir(file_of(&path)) {
         Ok(entries) => entries,
@@ -871,7 +942,7 @@ pub fn folders(client: u32, path: &str) -> Answer<Parts> {
     Ok(Parts::default().list(&names))
 }
 
-pub fn create_folder(client: u32, path: &str, given: &str) -> Answer {
+pub fn create_folder(client: &Who, path: &str, given: &str) -> Answer {
     let path = check_path(path)?;
     let folder = file_of(&path);
     if folder.exists() {
@@ -888,7 +959,7 @@ pub fn create_folder(client: u32, path: &str, given: &str) -> Answer {
     own.map_or(Ok(()), |own| keep_security(&path, &own))
 }
 
-pub fn delete_folder(client: u32, path: &str) -> Answer {
+pub fn delete_folder(client: &Who, path: &str) -> Answer {
     let path = check_path(path)?;
     if path == "\\" {
         return Err(ACCESS_DENIED);
@@ -982,7 +1053,13 @@ fn start(
         (Some(own), Some(limit)) => Some(own.min(limit)),
         (own, limit) => own.or(limit),
     };
-    let rights = match rights_of(&entry.task) {
+    // Those of a user only run while it is the one that has signed in.
+    let is_there = |user: &Vec<u8>| !is_nobody_in() && *user == session_user();
+    let rights = rights_of(&entry.task).and_then(|rights| match &rights.1 {
+        Some(user) if !is_there(user) => Err(NO_SUCH_LOGON_SESSION),
+        _ => Ok(rights),
+    });
+    let rights = match rights {
         Ok(rights) => rights,
         Err(error) => {
             let data = [("TaskName", entry.path.as_str()), ("UserContext", &user)];
@@ -1021,7 +1098,7 @@ fn start(
             arguments: &arguments,
             values: &why.values,
         };
-        let result = run.carry_out(rights, limit);
+        let result = run.carry_out(&rights, limit);
         if !matches!(result, Err(_) | Ok(TERMINATED)) {
             let user = user_of(&task);
             let data = [("TaskName", path.as_str()), ("UserContext", &user)];
@@ -1067,7 +1144,7 @@ impl Started<'_> {
     /// Its actions, one after another. An error is one that could not even start.
     fn carry_out(
         &self,
-        (rights, is_seen): (u32, bool),
+        (level, user): &(u32, Option<Vec<u8>>),
         limit: Option<Instant>,
     ) -> Result<u32, u32> {
         let mut last = 0;
@@ -1086,8 +1163,12 @@ impl Started<'_> {
             let folder = Some(expand(action.folder.trim_matches('"')));
             let folder = folder.filter(|folder| !folder.is_empty());
             let folder = folder.unwrap_or_else(|| expand(r"%SystemRoot%\System32"));
-            let console = if is_seen { Console::New } else { Console::None };
-            let process = Process::open(line.trim_end(), Some(&folder), rights, console);
+            let console = match user {
+                Some(_) => Console::New,
+                None => Console::None,
+            };
+            let user = user.as_deref();
+            let process = Process::open_as(user, line.trim_end(), Some(&folder), *level, console);
             let process = process.map_err(|error| {
                 let error = 0x8007_0000 | error;
                 self.note(203, level::ERROR, &program, Some(error));
@@ -1221,6 +1302,10 @@ fn look(all: &mut All, idle: i64) {
             }
         }
         entry.checked = now;
+        let is_due = entry.pending.iter().any(|one| one.time <= now);
+        if all.waits && is_due && matches!(rights_of(&entry.task), Ok((_, Some(_)))) {
+            continue;
+        }
         let due = entry
             .pending
             .extract_if(.., |one| one.time <= now)
@@ -1289,19 +1374,50 @@ pub fn listen() {
 
 /// Those that wait for something of the session.
 pub fn session_changed(change: Change) {
-    with(|all| {
-        let now = now();
-        for entry in all.tasks.values_mut() {
-            if !entry.task.settings.is_enabled {
-                continue;
+    with(|all| fire_all(all, &Event::Session(change)));
+}
+
+/// Those that wait for that, of whoever has signed in or of anyone.
+fn fire_all(all: &mut All, event: &Event) {
+    let (now, user) = (now(), sid_text(&session_user()));
+    for entry in all.tasks.values_mut() {
+        if !entry.task.settings.is_enabled {
+            continue;
+        }
+        for (at, trigger) in entry.task.triggers.clone().iter().enumerate() {
+            let is_for = trigger.user.is_empty() || fixed(&trigger.user) == user;
+            if trigger.event == *event && is_for && trigger.is_active(now) {
+                entry.fire(at, now, Vec::new());
             }
-            for (at, trigger) in entry.task.triggers.clone().iter().enumerate() {
-                if trigger.event == Event::Session(change) && trigger.is_active(now) {
-                    entry.fire(at, now, Vec::new());
-                }
+        }
+    }
+}
+
+/// Someone has signed in, or whoever had has left.
+pub fn owner_changed(is_in: bool) {
+    with(|all| match is_in {
+        true => welcome(all),
+        false => {
+            all.is_told = false;
+            // Those that repeat since then do not go on with the next one.
+            for entry in all.tasks.values_mut() {
+                let triggers: &[Trigger] = &entry.task.triggers;
+                let is_logon = |at: usize| {
+                    triggers
+                        .get(at)
+                        .is_some_and(|one| one.event == Event::Logon)
+                };
+                entry.fired.retain(|at, _| !is_logon(*at));
             }
         }
     });
+}
+
+fn welcome(all: &mut All) {
+    all.waits = false;
+    if !std::mem::replace(&mut all.is_told, true) {
+        fire_all(all, &Event::Logon);
+    }
 }
 
 /// Does not end.
@@ -1309,7 +1425,16 @@ pub fn watch() {
     /// How often it looks whether the computer is idle, and whether the clock has been changed.
     const EVERY: Duration = Duration::from_secs(20);
     const JUMP: i64 = 5;
+    /// What waits for someone to sign in is not looked at all the time.
+    const SEEN: Duration = Duration::from_secs(1);
     let mut guard = lock();
+    if let Some(all) = guard.as_mut()
+        && !all.waits
+        && ordenes::sign_in::session_sid().is_empty()
+    {
+        // Without a desktop nobody signs in: it is as if the user had when turning on.
+        welcome(all);
+    }
     let mut before = (Instant::now(), now());
     loop {
         let Some(all) = guard.as_mut() else { return };
@@ -1331,6 +1456,10 @@ pub fn watch() {
                 entry.checked = if jump < 0 { time } else { entry.checked };
             }
         }
+        if all.waits && !is_nobody_in() {
+            // Whoever had to say it may not have been able to.
+            welcome(all);
+        }
         look(all, crate::ending::idle_seconds());
         let boot = all.boot;
         let next = all
@@ -1342,6 +1471,7 @@ pub fn watch() {
         let wait = next.map_or(EVERY, |next| {
             Duration::from_secs((next - now()).max(0) as u64).max(Duration::from_millis(200))
         });
+        let wait = if all.waits { wait.max(SEEN) } else { wait };
         let result = CHANGED.wait_timeout(guard, wait.min(EVERY));
         guard = result.unwrap_or_else(PoisonError::into_inner).0;
     }
@@ -1353,7 +1483,7 @@ pub fn close() {
 }
 
 /// What a request has after its operation, when it is one of tasks.
-pub fn attend(client: u32, operation: u64, request: &mut Reader) -> Answer<Parts> {
+pub fn attend(client: &Who, operation: u64, request: &mut Reader) -> Answer<Parts> {
     use comun::service::operation as what;
     let nothing = |()| Parts::default();
     let path = request.text()?;
