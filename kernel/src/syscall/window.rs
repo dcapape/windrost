@@ -3,13 +3,17 @@
 use super::{Call, Result};
 use crate::desktop::Picture;
 use crate::object::Object;
-use crate::{display, input, layouts, pointer, power, process, scheduler, security, window};
+use crate::window::attention;
+use crate::window::composition::{self, Pane};
+use crate::{
+    desktop, display, input, layouts, pointer, power, process, scheduler, security, window,
+};
 use alloc::vec::Vec;
 use comun::keyboard::{Chosen, KeyboardOptions, OPTIONS};
 use comun::mouse::{self, MouseOptions, PointerLook};
 use comun::nt::{Status, integrity, job};
 use comun::window::operation::*;
-use comun::window::{DisplayColors, NewWindow, Placement, Present, Rect, cursor};
+use comun::window::{DisplayColors, Glass, NewWindow, Placement, Present, Rect, cursor};
 
 /// No text or list from the program can be larger.
 const MAXIMUM: usize = 1 << 16;
@@ -350,10 +354,54 @@ impl Call<'_> {
                 security::require(integrity::MEDIUM)?;
                 power::order(a as u32, b as u32 != 0)?;
             }
+            WATCH_ATTENTION => {
+                security::require(integrity::SYSTEM)?;
+                attention::watch(thread, window)?;
+            }
+            ASK_ATTENTION => {
+                security::require(integrity::SYSTEM)?;
+                attention::ask()?;
+            }
+            WAIT_COMPOSITION => desktop::wait_composition(),
+            COMPOSITION => self.write(a, desktop::composition())?,
+            SET_GLASS => {
+                let pane = match a {
+                    0 => None,
+                    _ => Some(self.pane(&self.read(a)?)?),
+                };
+                composition::set_glass(thread, window, pane)?;
+            }
+            SET_CLOAK => composition::set_cloak(thread, window, a as u32 != 0)?,
+            IS_CLOAKED => self.write(a, composition::is_cloaked(window)? as u32)?,
+            ADD_THUMBNAIL => {
+                let id = composition::add_thumbnail(thread, window, a as u32)?;
+                self.write(b, id)?;
+            }
+            SET_THUMBNAIL => composition::set_thumbnail(thread, a, &self.read(b)?)?,
+            REMOVE_THUMBNAIL => composition::remove_thumbnail(thread, a)?,
+            THUMBNAIL_SIZE => self.write(b, composition::thumbnail_size(thread, a)?)?,
             QUEUE_STATUS => self.write(a, window::queue_status(thread))?,
             _ => return Err(Status::INVALID_PARAMETER),
         }
         Ok(Status::SUCCESS)
+    }
+
+    /// The frame that a program wants behind its client area.
+    fn pane(&self, glass: &Glass) -> Result<Pane> {
+        /// The top of a frame is never as tall.
+        const TALLEST: u32 = 128;
+        const WIDEST: u32 = 8192;
+        let (width, height) = (glass.strip_width, glass.strip_height);
+        if width > WIDEST || height > TALLEST {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        Ok(Pane {
+            margins: glass.margins,
+            color: glass.color & 0xFF_FFFF,
+            is_clear: glass.is_clear != 0,
+            strip: self.read_many(glass.strip as u64, (width * height) as usize)?,
+            strip_size: (width as i32, height as i32),
+        })
     }
 
     /// Fails if that window belongs to a process of a higher level.

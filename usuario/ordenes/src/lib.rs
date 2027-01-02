@@ -27,6 +27,7 @@ pub mod regfile;
 pub mod registry;
 mod runas;
 pub mod secret;
+pub mod security_screen;
 pub mod services;
 pub mod sign_in;
 mod sudo;

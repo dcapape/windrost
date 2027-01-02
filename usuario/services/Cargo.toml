@@ -13,8 +13,8 @@ name = "svchost"
 path = "src/svchost.rs"
 
 [[bin]]
-name = "logon"
-path = "src/logon.rs"
+name = "winlogon"
+path = "src/winlogon.rs"
 
 [dependencies]
 comun = { path = "../../comun" }

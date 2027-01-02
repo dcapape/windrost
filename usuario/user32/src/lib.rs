@@ -28,6 +28,7 @@ mod effects;
 mod extract;
 mod former;
 mod frame;
+mod glass;
 mod graphics;
 mod hooks;
 mod icon;

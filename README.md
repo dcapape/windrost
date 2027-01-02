@@ -212,7 +212,7 @@ missing.
 | `d3dcompiler_47`² | The HLSL shader compiler | `d3dcompiler_43`, `d3dcompiler_46` |
 | `usp10` | Uniscribe: text in several scripts and directions | |
 | `uxtheme` | Visual styles; answers that they are turned off | |
-| `dwmapi` | Desktop composition; there are no transparent frames. Also what `d3d11` lacks for the apps of the store | `dcomp`¹ |
+| `dwmapi` | Desktop composition: clear frames, cloaked windows and thumbnails, without blur or mica. Also what `d3d11` lacks for the apps of the store | `dcomp`¹ |
 | `imm32` | Input methods; answers that there are none | |
 | `oleacc` | Accessibility (`IAccessible`) | |
 | **Controls and dialogs** | | |

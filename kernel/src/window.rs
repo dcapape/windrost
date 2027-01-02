@@ -3,6 +3,9 @@
 //! The kernel does not call programs. It leaves the messages in the queue of the thread that owns
 //! the window, and `user32` collects them and calls its function.
 
+pub mod attention;
+pub mod composition;
+
 use crate::console::Shared;
 use crate::desktop::{self, Canvas, Picture, Pointer};
 use crate::keyboard::Switch;
@@ -18,6 +21,7 @@ use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use composition::{Pane, Thumbnail};
 use comun::nt::console::{
     ENHANCED, InputRecord, LEFT_ALT, LEFT_CONTROL, RIGHT_ALT, RIGHT_CONTROL, SHIFT,
 };
@@ -120,6 +124,10 @@ struct Window {
     erase: bool,
     /// Wants a `WM_PAINT` even if it has nothing left to draw.
     repaint: bool,
+    /// The frame goes into its client area.
+    pane: Option<Box<Pane>>,
+    /// It is not seen, and has not been told.
+    is_cloaked: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -259,6 +267,11 @@ struct Desktop {
     hot_keys: Vec<HotKey>,
     /// What the bars leave free, and the process that said so.
     work: Option<(Rect, u64)>,
+    thumbnails: Vec<Thumbnail>,
+    /// The number of the last one.
+    last_thumbnail: u64,
+    /// The window that is told of Ctrl+Alt+Del.
+    attention: u32,
 }
 
 static DESKTOP: Mutex<Desktop> = Mutex::new(Desktop {
@@ -287,6 +300,9 @@ static DESKTOP: Mutex<Desktop> = Mutex::new(Desktop {
     low_hooks: Vec::new(),
     hot_keys: Vec::new(),
     work: None,
+    thumbnails: Vec::new(),
+    last_thumbnail: 0,
+    attention: 0,
 });
 
 /// There is some hook of those that see everyone's input.
@@ -418,7 +434,7 @@ impl Desktop {
 
     /// What is visible of it if nothing covers it: what fits in the ones that contain it.
     fn visible_area(&self, window: &Window) -> Rect {
-        if !self.is_visible(window) {
+        if !self.is_visible(window) || self.is_cloaked(window) {
             return Rect::default();
         }
         let mut area = self.frame(window).intersect(&self.canvas.bounds());
@@ -460,6 +476,7 @@ impl Desktop {
         if let Some(window) = self.find(handle) {
             desktop::damage(self.visible_area(window));
         }
+        self.redraw_thumbnails(handle);
     }
 
     fn siblings(&mut self, parent: u32) -> &mut Vec<u32> {
@@ -538,6 +555,7 @@ impl Desktop {
                 if window.style & style::VISIBLE != 0
                     && window.style & style::MINIMIZED == 0
                     && window.ex_style & style::EX_TRANSPARENT == 0
+                    && !window.is_cloaked
                     && self.is_over(window, x, y)
                     && (window.style & style::DISABLED == 0 || found == 0)
                 {
@@ -561,6 +579,7 @@ impl Desktop {
             if !self.console_on_top {
                 for &handle in self.top.iter().rev() {
                     self.draw(canvas, handle, (0, 0), area);
+                    self.draw_thumbnails(canvas, handle, area);
                 }
             }
         });
@@ -571,7 +590,8 @@ impl Desktop {
         let Some(window) = self.find(handle) else {
             return;
         };
-        if window.style & style::VISIBLE == 0 || window.style & style::MINIMIZED != 0 {
+        let is_hidden = window.style & style::VISIBLE == 0 || window.is_cloaked;
+        if is_hidden || window.style & style::MINIMIZED != 0 {
             return;
         }
         let frame = window.frame.offset(x, y);
@@ -607,7 +627,10 @@ impl Desktop {
             return;
         }
         if flags == 0 {
-            canvas.copy(&window.pixels, width, corner, &shown);
+            match &window.pane {
+                Some(pane) => pane.draw(canvas, window, frame, &shown),
+                None => canvas.copy(&window.pixels, width, corner, &shown),
+            }
         } else {
             canvas.blend(&window.pixels, width, corner, &shown, |over, under| {
                 if flags & operation::LAYER_KEY != 0 && over & 0xFF_FFFF == key {
@@ -719,6 +742,7 @@ impl Desktop {
     fn can_activate(&self, handle: u32) -> bool {
         self.find(handle).is_some_and(|window| {
             window.style & style::VISIBLE != 0
+                && !window.is_cloaked
                 && window.style & style::DISABLED == 0
                 && window.ex_style & (style::EX_NO_ACTIVATE | style::EX_TOOL) == 0
         })
@@ -732,6 +756,7 @@ impl Desktop {
         let (parent, thread) = (window.parent, window.thread);
         let children = window.children.clone();
         self.remove_hot_keys(|hot_key| hot_key.window == handle);
+        self.forget_thumbnails(handle);
         let owned = self.top.iter().copied();
         let owned = owned.filter(|&other| self.find(other).is_some_and(|w| w.owner == handle));
         let owned: Vec<u32> = owned.collect();
@@ -745,6 +770,7 @@ impl Desktop {
             &mut self.capture,
             &mut self.hovered,
             &mut self.clipboard_viewer,
+            &mut self.attention,
         ] {
             if *variable == handle {
                 *variable = 0;
@@ -1348,6 +1374,10 @@ impl Queue {
 /// Handles a key. Returns the console that must receive it, if it was not for a window. `by` is the
 /// thread that fakes it, or zero.
 pub fn key(record: &InputRecord, by: u64) -> Option<Shared> {
+    // Before anybody else. What a program pretends is a key like the others.
+    if by == 0 && attention::takes(record) {
+        return None;
+    }
     let has_desktop = IN_USE.load(Relaxed) || HAS_HOT_KEYS.load(Relaxed);
     let from = level_of_thread(by);
     if is_above(under_keyboard, from) {
@@ -1624,6 +1654,7 @@ pub fn console_changed(handle: u32, area: &Rect) {
         let client = desktop.client(window);
         let area = area.offset(client.left, client.top).intersect(&client);
         desktop::damage(area.intersect(&desktop.visible_area(window)));
+        desktop.redraw_thumbnails(handle);
     }
 }
 
@@ -1895,6 +1926,8 @@ pub fn create(thread: &UserThread, new: Creation) -> Result<u32> {
         update: Rect::default(),
         erase: true,
         repaint: false,
+        pane: None,
+        is_cloaked: false,
     }));
     // A new child goes below its siblings; a main window, above.
     let place = if new.parent == 0 {
@@ -2072,6 +2105,7 @@ pub fn present(
     let frame = desktop.frame(window);
     let shown = changed.offset(frame.left, frame.top);
     desktop::damage(shown.intersect(&desktop.visible_area(window)));
+    desktop.redraw_thumbnails(handle);
     Ok(())
 }
 

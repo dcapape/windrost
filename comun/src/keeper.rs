@@ -41,7 +41,7 @@ pub const REGISTRY_MUTEX: &str = "mi-os.registro";
 /// first creates each one, and it is for all of them.
 pub const REGISTRY_EVENTS: &str = "mi-os.registro.0.";
 
-/// What `logon.exe` ends with if the desktop does not work and anyone can do everything anyway: the
+/// What `winlogon.exe` ends with if the desktop does not work and anyone can do everything anyway: the
 /// kernel then goes on without it.
 pub const WITHOUT_DESKTOP: u32 = 0xD0;
 

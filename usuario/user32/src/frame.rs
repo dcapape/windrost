@@ -6,7 +6,7 @@ use crate::native::*;
 use crate::notice::{ReleaseCapture, SetCapture};
 use crate::paint::{GetWindowDC, ReleaseDC};
 use crate::window::{self, SetWindowPos, ShowWindow, swp, with};
-use crate::{Bool, FALSE, TRUE, icon, menu, scroll, theme};
+use crate::{Bool, FALSE, TRUE, glass, icon, menu, scroll, theme};
 
 /// Border of the windows that can be resized.
 pub const THICK: i32 = 8;
@@ -26,7 +26,7 @@ pub const fn margin(style: u32) -> i32 {
 }
 
 /// Width of the border, without the sunken inner edge.
-fn border(style: u32, ex_style: u32) -> i32 {
+pub fn border(style: u32, ex_style: u32) -> i32 {
     let edges = ex_style & (ws::EX_STATIC_EDGE | ws::EX_DIALOG_FRAME);
     let mut width = if edges == ws::EX_STATIC_EDGE {
         1
@@ -44,7 +44,7 @@ fn border(style: u32, ex_style: u32) -> i32 {
     width
 }
 
-const fn has_caption(style: u32) -> bool {
+pub const fn has_caption(style: u32) -> bool {
     style & ws::CAPTION == ws::CAPTION
 }
 
@@ -122,7 +122,7 @@ pub unsafe extern "system" fn AdjustWindowRectExForDpi(
 }
 
 /// Title buttons, relative to the corner of the window, and whether they can be used.
-fn buttons(info: &WindowInfo) -> [Option<(i32, Rect, bool)>; 3] {
+pub fn buttons(info: &WindowInfo) -> [Option<(i32, Rect, bool)>; 3] {
     let style = info.style;
     if !has_caption(style) || style & ws::SYSTEM_MENU == 0 {
         return [None; 3];
@@ -310,6 +310,8 @@ pub extern "system" fn MiosSetFrameLook(window: u64, attribute: u32, value: u32)
     });
     if changed == Some(true) {
         refresh(window);
+        // Its program may not let the frame be painted.
+        glass::update(window, 0);
     }
     changed.is_some() as Bool
 }
@@ -410,7 +412,11 @@ fn paint(window: u64, pressed: i32) {
     let Some(info) = info(window) else {
         return;
     };
-    if info.style & style::MINIMIZED != 0 || info.client == info.frame {
+    if info.style & style::MINIMIZED != 0 {
+        return;
+    }
+    glass::update(window, pressed);
+    if info.client == info.frame {
         return;
     }
     let active = with(window, |window| window.active).unwrap_or(false);
@@ -467,39 +473,7 @@ fn paint(window: u64, pressed: i32) {
     }
     // With `WM_NCCALCSIZE`, a program can remove the bar and draw there.
     if title && client.top > 0 {
-        let maximized = info.style & ws::MAXIMIZED != 0;
-        let top = if maximized { border } else { 1 };
-        let bottom = border + CAPTION;
-        let mut left = border + 6;
-        let small = icon::of_window(window, false);
-        if small != 0 && info.ex_style & ws::EX_DIALOG_FRAME == 0 {
-            let y = (top + bottom - 16) / 2;
-            unsafe { icon::DrawIconEx(context, left, y, small, 16, 16, 0, 0, 3) };
-            left += 22;
-        }
-        let buttons = buttons(&info);
-        let used = buttons.iter().flatten().map(|(_, area, _)| area.left).min();
-        let area = Rect::new(left, top, used.unwrap_or(whole.right - border), bottom);
-        let text = window::kernel_text(window, false).unwrap_or_default();
-        unsafe {
-            let font = SelectObject(context, GetStockObject(DEFAULT_GUI_FONT));
-            SetBkMode(context, 1);
-            SetTextColor(context, colors.text);
-            const ONE_LINE: u32 = 0x4 | 0x20 | 0x800 | 0x8000;
-            draw_text(context, &text, &area, ONE_LINE);
-            SelectObject(context, font);
-        }
-        for button in buttons.into_iter().flatten() {
-            let color = match button.0 {
-                _ if button.0 != pressed => colors.title,
-                hit::CLOSE => CLOSE_PRESSED,
-                _ => colors.pressed,
-            };
-            if button.0 == pressed {
-                fill(context, &button.1, color);
-            }
-            draw_button(context, button, &info, &colors, color);
-        }
+        draw_title(context, window, &info, &colors, pressed);
     }
     if let Some(bar) = bar {
         let top = client.top - MENU - (info.ex_style & ws::EX_CLIENT_EDGE != 0) as i32 * 2;
@@ -508,6 +482,68 @@ fn paint(window: u64, pressed: i32) {
     }
     scroll::draw_in_frame(window, &info, context);
     ReleaseDC(window, context);
+}
+
+/// The icon, the text and the buttons of the title.
+fn draw_title(context: u64, window: u64, info: &WindowInfo, colors: &Colors, pressed: i32) {
+    let border = border(info.style, info.ex_style);
+    let maximized = info.style & ws::MAXIMIZED != 0;
+    let top = if maximized { border } else { 1 };
+    let bottom = border + CAPTION;
+    let mut left = border + 6;
+    let small = icon::of_window(window, false);
+    if small != 0 && info.ex_style & ws::EX_DIALOG_FRAME == 0 {
+        let y = (top + bottom - 16) / 2;
+        unsafe { icon::DrawIconEx(context, left, y, small, 16, 16, 0, 0, 3) };
+        left += 22;
+    }
+    let buttons = buttons(info);
+    let used = buttons.iter().flatten().map(|(_, area, _)| area.left).min();
+    let right = used.unwrap_or(info.frame.width() - border);
+    let area = Rect::new(left, top, right, bottom);
+    let text = window::kernel_text(window, false).unwrap_or_default();
+    unsafe {
+        let font = SelectObject(context, GetStockObject(DEFAULT_GUI_FONT));
+        SetBkMode(context, 1);
+        SetTextColor(context, colors.text);
+        const ONE_LINE: u32 = 0x4 | 0x20 | 0x800 | 0x8000;
+        draw_text(context, &text, &area, ONE_LINE);
+        SelectObject(context, font);
+    }
+    for button in buttons.into_iter().flatten() {
+        let color = match button.0 {
+            _ if button.0 != pressed => colors.title,
+            hit::CLOSE => CLOSE_PRESSED,
+            _ => colors.pressed,
+        };
+        if button.0 == pressed {
+            fill(context, &button.1, color);
+        }
+        draw_button(context, button, info, colors, color);
+    }
+}
+
+fn colors_of(window: u64) -> Colors {
+    Colors::of(
+        window,
+        with(window, |window| window.active).unwrap_or(false),
+    )
+}
+
+pub fn title_color(window: u64) -> u32 {
+    colors_of(window).title
+}
+
+/// The top of the frame, for the windows whose program draws on top of it.
+pub fn paint_strip(context: u64, window: u64, info: &WindowInfo, pressed: i32) {
+    let colors = colors_of(window);
+    let bottom = border(info.style, info.ex_style) + CAPTION;
+    fill(
+        context,
+        &Rect::new(0, 0, info.frame.width(), bottom),
+        colors.title,
+    );
+    draw_title(context, window, info, &colors, pressed);
 }
 
 /// The one of text boxes and lists: a line that tells whether it has the keyboard, whether the

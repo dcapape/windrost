@@ -186,8 +186,17 @@ behind them, and say so with the error that Windows gives in that case:
   supported, and requesting them fails.
 
 **`dwmapi`, `uxtheme` and `imm32`**
-- There is no desktop composition, so there are no transparent frames. `DwmSetWindowAttribute` does give
-  a window the dark title bar and its own colors for the title, its text and the border.
+- The desktop is always composed, and by the kernel: there is no `dwm.exe`, nor does it use the graphics
+  card.
+- `DwmExtendFrameIntoClientArea` puts the frame behind the client area and `DwmEnableBlurBehindWindow` lets
+  what is below be seen, with the opacity of each pixel. Nothing is blurred, and there is no acrylic or
+  mica: requesting them fails.
+- `DwmFlush` and `DwmGetCompositionTimingInfo` follow a clock of 60 renewals per second, not the ones of the
+  screen.
+- Windows can be cloaked (`DWMWA_CLOAK`), and thumbnails show another window live.
+- `DwmSetWindowAttribute` gives a window the dark title bar and its own colors for the title, its text and
+  the border.
+- There is no DirectComposition (`dcomp`).
 - There are no visual styles, and programs draw in the classic way.
 - `DwmGetColorizationColor` and `GetSysColor` say the accent that has been chosen, and
   `AppsUseLightTheme` whether programs should be dark. The changes are told with `WM_SETTINGCHANGE` and

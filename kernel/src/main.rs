@@ -306,8 +306,8 @@ fn is_installed(program: &str) -> bool {
 }
 
 /// Asks who wants to come in, if there is more than one or it has a password, and opens the desktop
-/// for them (see `usuario/services/src/logon.rs`).
-const LOGON: &str = r"C:\Windows\System32\logon.exe";
+/// for them (see `usuario/services/src/winlogon.rs`).
+const LOGON: &str = r"C:\Windows\System32\winlogon.exe";
 
 /// Opens the desktop, and again each time that someone signs out. It only goes on without it if it
 /// fails and there is no password to go around: what comes next can do everything. However else that
@@ -317,8 +317,8 @@ fn keep_desktop() {
     loop {
         match process::run(LOGON, "", true, integrity::SYSTEM) {
             Ok(Status(keeper::WITHOUT_DESKTOP)) => break,
-            Ok(status) => println!("logon.exe ha terminado: {:#x}", status.0),
-            Err(error) => println!("logon.exe no se puede abrir: {:#x}", error.0),
+            Ok(status) => println!("winlogon.exe ha terminado: {:#x}", status.0),
+            Err(error) => println!("winlogon.exe no se puede abrir: {:#x}", error.0),
         }
         security::set_session(None);
         scheduler::sleep_ms(AGAIN_MS);

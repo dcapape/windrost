@@ -198,7 +198,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 215] = [
+const PROGRAMS: [(&str, &str); 216] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -272,7 +272,7 @@ const PROGRAMS: [(&str, &str); 215] = [
     ("wlansvc.exe", SYSTEM),
     ("lanman.exe", SYSTEM),
     ("accounts.exe", SYSTEM),
-    ("logon.exe", SYSTEM),
+    ("winlogon.exe", SYSTEM),
     ("ipconfig.exe", SYSTEM),
     ("regedit.exe", WINDOWS_FOLDER),
     ("firewall.exe", SYSTEM),
@@ -390,6 +390,7 @@ const PROGRAMS: [(&str, &str); 215] = [
     ("event_schemas.exe", TESTS),
     ("scheduled_tasks.exe", TESTS),
     ("session.exe", TESTS),
+    ("composition.exe", TESTS),
     ("local_accounts.exe", TESTS),
     ("old_tasks.exe", TESTS),
     ("service_control.exe", TESTS),
@@ -527,6 +528,8 @@ const SIGN_IN_SCREEN: &str = "sign-in-screen";
 /// What stays and what goes when one leaves and another one comes in.
 const SIGN_OUT: &str = "sign-out";
 const SIGN_IN_RESTART: &str = "sign-in-restart";
+/// Ctrl+Alt+Del and what its screen offers.
+const ATTENTION: &str = "attention";
 const ACCOUNTS_UPGRADE: &str = "accounts-upgrade";
 const TASKBAR: &str = "taskbar";
 /// The icons of other programs in the taskbar, and the Recycle Bin of the desktop.
@@ -2487,7 +2490,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 185] = [
+const SCENARIOS: [Scenario; 187] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -3529,12 +3532,13 @@ const SCENARIOS: [Scenario; 185] = [
             "contexto: 0",
             "anterior: 0",
             "quitarlo: 1, 0",
-            "composición: 0x0 0",
-            "marco pintado: 0x0 0",
+            "composición: 0x0 1",
+            "marco pintado: 0x0 1",
             "límites: 0x0 true",
             "oscuro: 0x0",
-            "extender: 0x80263001",
-            "esperar: 0x80263001",
+            "extender: 0x0",
+            "desenfocar: 0x80070057",
+            "esperar: 0x0",
             "temas: 0 0",
             "tema: 0, error 0x80070490",
             "animación: 0 0 0",
@@ -5315,6 +5319,52 @@ const SCENARIOS: [Scenario; 185] = [
         expected: &["session: 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
+        name: "composition",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\composition.exe;C:\Pruebas\composition.exe show",
+        disk: true,
+        network: false,
+        keys: &[("0 wrong, shown", "<foto composition>")],
+        expected: &["composition: 0 wrong\r\n", "0 wrong, shown", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: ATTENTION,
+        firmware: Firmware::Bios,
+        command_line: "",
+        disk: true,
+        network: false,
+        // Only the system sees the keys. Then, what the screen offers: a password, which is asked
+        // for to come back, and the Task Manager.
+        keys: &[
+            (
+                r"> C:\Windows\RustShell\rust-shell.exe",
+                "<esperar 15000><win><esperar 2000>terminal<esperar 2000><intro>",
+            ),
+            (
+                r"C:\>",
+                "<esperar 2000>C:/Pruebas/composition.exe attention<intro>",
+            ),
+            (
+                "attention: press it",
+                "<esperar 1000><códigos 1d 38 e0 53 e0 d3 b8 9d>",
+            ),
+            (
+                "winlogon: security screen",
+                "<esperar 3000><foto attention-screen><esc>",
+            ),
+            (
+                "attention: 0 wrong",
+                "<esperar 1000><códigos 1d 38 e0 53 e0 d3 b8 9d><esperar 3000><abajo><abajo><intro><esperar 2000><foto attention-change><intro><esperar 2000><foto attention-new>Horse-7<intro><esperar 2000>Horse-7<intro><esperar 5000><foto attention-changed><códigos 1d 38 e0 53 e0 d3 b8 9d><esperar 3000><intro><esperar 3000><foto attention-locked>Horse-7<intro><esperar 4000><códigos 1d 38 e0 53 e0 d3 b8 9d><esperar 3000><abajo><abajo><abajo><intro><esperar 8000><foto attention-tasks>",
+            ),
+        ],
+        expected: &[
+            "attention: 0 wrong",
+            "winlogon: password changed",
+            "winlogon: Lock",
+            "winlogon: TaskManager",
+        ],
+    },
+    Scenario {
         name: "tasks-window",
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\scheduled_tasks.exe window",
@@ -5398,7 +5448,7 @@ const SCENARIOS: [Scenario; 185] = [
                 "<esperar 2000>sudo net user usuario Horse-7<intro><esperar 12000><izquierda><intro><esperar 8000>shutdown /r /t 0<intro>",
             ),
             (
-                "logon: who is it?",
+                "winlogon: who is it?",
                 "<esperar 3000>no<intro><esperar 3000><foto entrada-clave>Horse-7<intro><esperar 25000><win><esperar 2000>terminal<esperar 2000><intro><esperar 8000>echo ya dentro<intro>",
             ),
             (
@@ -5428,11 +5478,11 @@ const SCENARIOS: [Scenario; 185] = [
             ),
             ("leaving: 0 wrong", "<esperar 2000>shutdown /l<intro>"),
             (
-                "logon: who is it?",
+                "winlogon: who is it?",
                 "<esperar 3000><win+l><esperar 3000><abajo><esperar 1000>Horse-7<foto salida-bloqueo><intro>",
             ),
             (
-                "logon: ana",
+                "winlogon: ana",
                 "<esperar 20000><win><esperar 2000>terminal<esperar 2000><intro><esperar 8000>C:/Pruebas/local_accounts.exe arrive<intro>",
             ),
             (
@@ -5440,7 +5490,11 @@ const SCENARIOS: [Scenario; 185] = [
                 "<esperar 1000>shutdown /l<intro><esperar 15000>Horse-7<intro><esperar 45000><foto salida-cerrado><arriba><esperar 1000>Horse-7<intro><esperar 25000><win><esperar 2000>terminal<esperar 2000><intro><esperar 8000>echo vuelve %USERNAME%<intro>",
             ),
         ],
-        expected: &["logon: signed out", "arriving: 0 wrong", "\nvuelve usuario"],
+        expected: &[
+            "winlogon: signed out",
+            "arriving: 0 wrong",
+            "\nvuelve usuario",
+        ],
     },
     Scenario {
         name: SIGN_IN_SCREEN,
@@ -5460,13 +5514,13 @@ const SCENARIOS: [Scenario; 185] = [
                 "<esperar 2000>sudo net user ana Horse-7 /add<intro><esperar 12000><izquierda><intro><esperar 8000>shutdown /l<intro>",
             ),
             (
-                "logon: who is it?",
+                "winlogon: who is it?",
                 "<esperar 3000><foto entrada><abajo><esperar 1000>no<intro><esperar 3000><foto entrada-mal>Horse-7<intro>",
             ),
             // What has already been written counts for the steps that follow, so each one waits for
             // something that is only said once.
             (
-                "logon: ana",
+                "winlogon: ana",
                 "<esperar 20000><foto entrada-ana><win><esperar 2000>terminal<esperar 2000><intro><esperar 8000>echo soy %USERNAME%<intro>",
             ),
             (
@@ -5478,7 +5532,7 @@ const SCENARIOS: [Scenario; 185] = [
                 "<esperar 2000>shutdown /l<intro><esperar 12000><arriba><esperar 1000><intro><esperar 25000><foto entrada-vuelta><win><esperar 2000>terminal<esperar 2000><intro><esperar 8000>echo otra vez %USERNAME%<intro>",
             ),
         ],
-        expected: &["logon: signed out", "\notra vez usuario"],
+        expected: &["winlogon: signed out", "\notra vez usuario"],
     },
     Scenario {
         name: "permissions",
@@ -6849,6 +6903,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         DESKTOP,
         SIGN_OUT,
         SIGN_IN_SCREEN,
+        ATTENTION,
         SIGN_IN_RESTART,
         DESKTOP_SETTINGS,
         SETTINGS_DISPLAY,
