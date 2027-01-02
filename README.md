@@ -330,8 +330,8 @@ Registry tests run only inside windrost, never on the host. [CLAUDE.md](CLAUDE.m
 - **Network:** the firewall has no profiles for each kind of network, and IPv6 has not been tested on a
   real network.
 - **Security:** there is a single user. Programs ask before changing the system, but, unless you change the
-  permissions of a file, they can read and change all of yours. The disk is not encrypted, the web
-  browser runs without its sandbox, and nobody has audited any of this, so do not use windrost with sensitive
+  permissions of a file, they can read and change all of yours. The disk is not encrypted, the sandbox
+  of the web browser is recent, and nobody has audited any of this, so do not use windrost with sensitive
   data.
 - **Printing:** only to a PDF file.
 
