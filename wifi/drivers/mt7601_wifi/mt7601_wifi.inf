@@ -1,0 +1,121 @@
+; Written by `cargo run --release -p wifi-packages`, in windrost: it is not changed by hand.
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Net
+ClassGuid   = {4D36E972-E325-11CE-BFC1-08002BE10318}
+Provider    = %Provider%
+DriverVer   = 01/02/2027,1.0.0.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[SourceDisksNames]
+1 = %Disk%
+
+[SourceDisksFiles]
+mt7601_wifi.sys = 1
+
+[Manufacturer]
+%Maker% = Models, NTamd64
+
+[Models.NTamd64]
+%Device% = Card, USB\VID_0B05&PID_17D3
+%Device% = Card, USB\VID_0B05&PID_17D3&MI_00
+%Device% = Card, USB\VID_0B05&PID_17D3&MI_01
+%Device% = Card, USB\VID_0B05&PID_17D3&MI_02
+%Device% = Card, USB\VID_0B05&PID_17D3&MI_03
+%Device% = Card, USB\VID_0E8D&PID_760A
+%Device% = Card, USB\VID_0E8D&PID_760A&MI_00
+%Device% = Card, USB\VID_0E8D&PID_760A&MI_01
+%Device% = Card, USB\VID_0E8D&PID_760A&MI_02
+%Device% = Card, USB\VID_0E8D&PID_760A&MI_03
+%Device% = Card, USB\VID_0E8D&PID_760B
+%Device% = Card, USB\VID_0E8D&PID_760B&MI_00
+%Device% = Card, USB\VID_0E8D&PID_760B&MI_01
+%Device% = Card, USB\VID_0E8D&PID_760B&MI_02
+%Device% = Card, USB\VID_0E8D&PID_760B&MI_03
+%Device% = Card, USB\VID_13D3&PID_3431
+%Device% = Card, USB\VID_13D3&PID_3431&MI_00
+%Device% = Card, USB\VID_13D3&PID_3431&MI_01
+%Device% = Card, USB\VID_13D3&PID_3431&MI_02
+%Device% = Card, USB\VID_13D3&PID_3431&MI_03
+%Device% = Card, USB\VID_13D3&PID_3434
+%Device% = Card, USB\VID_13D3&PID_3434&MI_00
+%Device% = Card, USB\VID_13D3&PID_3434&MI_01
+%Device% = Card, USB\VID_13D3&PID_3434&MI_02
+%Device% = Card, USB\VID_13D3&PID_3434&MI_03
+%Device% = Card, USB\VID_148F&PID_7601
+%Device% = Card, USB\VID_148F&PID_7601&MI_00
+%Device% = Card, USB\VID_148F&PID_7601&MI_01
+%Device% = Card, USB\VID_148F&PID_7601&MI_02
+%Device% = Card, USB\VID_148F&PID_7601&MI_03
+%Device% = Card, USB\VID_148F&PID_760A
+%Device% = Card, USB\VID_148F&PID_760A&MI_00
+%Device% = Card, USB\VID_148F&PID_760A&MI_01
+%Device% = Card, USB\VID_148F&PID_760A&MI_02
+%Device% = Card, USB\VID_148F&PID_760A&MI_03
+%Device% = Card, USB\VID_148F&PID_760B
+%Device% = Card, USB\VID_148F&PID_760B&MI_00
+%Device% = Card, USB\VID_148F&PID_760B&MI_01
+%Device% = Card, USB\VID_148F&PID_760B&MI_02
+%Device% = Card, USB\VID_148F&PID_760B&MI_03
+%Device% = Card, USB\VID_148F&PID_760C
+%Device% = Card, USB\VID_148F&PID_760C&MI_00
+%Device% = Card, USB\VID_148F&PID_760C&MI_01
+%Device% = Card, USB\VID_148F&PID_760C&MI_02
+%Device% = Card, USB\VID_148F&PID_760C&MI_03
+%Device% = Card, USB\VID_148F&PID_760D
+%Device% = Card, USB\VID_148F&PID_760D&MI_00
+%Device% = Card, USB\VID_148F&PID_760D&MI_01
+%Device% = Card, USB\VID_148F&PID_760D&MI_02
+%Device% = Card, USB\VID_148F&PID_760D&MI_03
+%Device% = Card, USB\VID_2001&PID_3D04
+%Device% = Card, USB\VID_2001&PID_3D04&MI_00
+%Device% = Card, USB\VID_2001&PID_3D04&MI_01
+%Device% = Card, USB\VID_2001&PID_3D04&MI_02
+%Device% = Card, USB\VID_2001&PID_3D04&MI_03
+%Device% = Card, USB\VID_2717&PID_4106
+%Device% = Card, USB\VID_2717&PID_4106&MI_00
+%Device% = Card, USB\VID_2717&PID_4106&MI_01
+%Device% = Card, USB\VID_2717&PID_4106&MI_02
+%Device% = Card, USB\VID_2717&PID_4106&MI_03
+%Device% = Card, USB\VID_7392&PID_7710
+%Device% = Card, USB\VID_7392&PID_7710&MI_00
+%Device% = Card, USB\VID_7392&PID_7710&MI_01
+%Device% = Card, USB\VID_7392&PID_7710&MI_02
+%Device% = Card, USB\VID_7392&PID_7710&MI_03
+
+[Card.NTamd64]
+CopyFiles = Card.Files
+
+[Card.Files]
+mt7601_wifi.sys
+
+[Card.NTamd64.Services]
+AddService = mt7601_wifi, 0x00000002, Card.Service
+
+[Card.Service]
+DisplayName   = %Service%
+Description   = %About%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %12%\mt7601_wifi.sys
+
+[Strings]
+Provider = "windrost"
+Maker    = "MediaTek"
+Disk     = "windrost drivers"
+Device   = "MediaTek Wireless Network Adapter (MT7601U)"
+Service  = "MediaTek wireless network driver (MT7601U)"
+About    = "Drives the wireless network adapters of MediaTek (MT7601U)."
+
+[Strings.0C0A]
+Provider = "windrost"
+Maker    = "MediaTek"
+Disk     = "Controladores de windrost"
+Device   = "Adaptador de red inalámbrica MediaTek (MT7601U)"
+Service  = "Controlador de red inalámbrica MediaTek (MT7601U)"
+About    = "Maneja los adaptadores de red inalámbrica de MediaTek (MT7601U)."

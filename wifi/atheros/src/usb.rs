@@ -16,6 +16,7 @@ use wifi::Mac;
 use wifi::frame::kind;
 use wifi_card::Clock;
 use wifi_card::air::{header, is_data, priority};
+use wifi_card::ends::{Ends, Setting, Way};
 
 /// The file with the program of the AR9271. The others have another one: see [`program`].
 pub const PROGRAM: &str = "ath9k_htc/htc_9271-1.4.0.fw";
@@ -50,6 +51,17 @@ pub trait Bus: Clock {
     /// The next thing that has arrived, and through which of the inputs, numbered in the same way: a
     /// frame can come in several pieces, and between them there can be answers of the other one.
     fn receive(&mut self) -> core::result::Result<Option<(usize, Vec<u8>)>, Self::Error>;
+}
+
+/// Those of an interface that are used, first those of input, if it is the one of the wifi.
+///
+/// The frames go through the first ones of bulk, and the orders through those of interrupts.
+pub fn ends(one: &Setting) -> Option<Ends> {
+    let mut ends = Ends::of(one, Way::Bulk).first(1, 1)?;
+    let orders = Ends::of(one, Way::Interrupt);
+    ends.inputs.extend(orders.inputs);
+    ends.outputs.extend(orders.outputs);
+    (ends.counts() == (2, 2)).then_some(ends)
 }
 
 /// Which one an adapter with that maker and product is. They do not say it in any other way.

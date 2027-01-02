@@ -25,6 +25,7 @@ mod boot;
 mod cable;
 mod chip;
 mod cores;
+mod driver;
 mod entry;
 mod event;
 mod files;

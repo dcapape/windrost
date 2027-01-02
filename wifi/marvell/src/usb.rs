@@ -13,6 +13,7 @@ use wifi::station::Action;
 use wifi::wire::Report;
 use wifi::{Band, Mac};
 use wifi_card::Clock;
+use wifi_card::ends::{self, Ends, Point, Setting};
 
 /// How the adapter is reached. Two of its ways are used in each direction: those of the endpoint 1, which can
 /// be of bulk or of interrupts, for the orders, their answers and the news; and those of the endpoint 2, of
@@ -51,6 +52,38 @@ pub struct Model {
     traits: Traits,
     /// It already has its program.
     pub is_running: bool,
+}
+
+/// Those of an interface that are used, first those of input, if it is the one of the wifi.
+///
+/// That of the frames, and that of everything else, which is always the last one.
+pub fn ends(one: &Setting, model: Model) -> Option<Ends> {
+    const NUMBERS: [u8; 2] = [2, 1];
+    let all = |is_in| {
+        let is_it = |one: &Point, number| (one.address & 0xF, one.is_in()) == (number, is_in);
+        let find = |number| one.points.iter().find(|one| is_it(one, number));
+        let found = NUMBERS.into_iter().filter_map(find).copied();
+        found
+            .filter(|one| one.way != ends::Way::Isochronous)
+            .collect()
+    };
+    let ends = Ends {
+        inputs: all(true),
+        outputs: all(false),
+    };
+    let (inputs, outputs) = ends.counts();
+    // Until it has its program, it may only have the last one.
+    let is_right = match model.is_running {
+        true => {
+            let is_bulk = || ends.inputs[0].way == ends::Way::Bulk;
+            one.class == CLASS && (inputs, outputs) == (2, 2) && is_bulk()
+        }
+        false => {
+            let last = ends.inputs.last();
+            last.is_some_and(|one| one.address & 0xF == 1) && inputs == outputs
+        }
+    };
+    is_right.then_some(ends)
 }
 
 /// Which one an adapter with that maker and product is, if it is one of these.

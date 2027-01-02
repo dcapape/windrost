@@ -1,0 +1,27 @@
+[package]
+name = "wifi-packages"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+wifi-atheros = { path = "../atheros" }
+wifi-broadcom = { path = "../broadcom" }
+wifi-card = { path = "../card" }
+wifi-intel = { path = "../intel" }
+wifi-marvell = { path = "../marvell" }
+wifi-mediatek = { path = "../mediatek" }
+wifi-mediatek-7601 = { path = "../mediatek-7601" }
+wifi-mediatek-old = { path = "../mediatek-old" }
+wifi-qualcomm = { path = "../qualcomm" }
+wifi-qualcomm-ax = { path = "../qualcomm-ax" }
+wifi-ralink = { path = "../ralink" }
+wifi-realtek = { path = "../realtek" }
+wifi-realtek-ax = { path = "../realtek-ax" }
+
+[dev-dependencies]
+inf = { path = "../../inf" }
+usb = { path = "../../usb" }
+
+[lib]
+doctest = false

@@ -287,7 +287,7 @@ These seven are not ours. They are included as their projects publish them:
 | [`kmdf/`](kmdf) | The framework that most of today's Windows drivers are made with |
 | [`ndis/`](ndis) | What the Windows drivers of network cards are made with |
 | [`usbd/`](usbd) | What the Windows drivers of USB devices are made with |
-| [`wifi/`](wifi) | The wifi protocols and, apart, the keys of WPA2 and WPA3 and the drivers of the real cards, with made-up access points and chips to test them |
+| [`wifi/`](wifi) | The wifi protocols and, apart, the keys of WPA2 and WPA3 and the drivers of the real cards, each one in a file that is only loaded if its card is there, with made-up access points and chips to test them |
 | [`programas/`](programas), [`ejemplos/`](ejemplos) | Test programs |
 | [`i2c/`](i2c) | The touchpad, the touch screen and the loudspeaker amplifiers of some laptops, with a made-up laptop to test them |
 | [`touch/`](touch) | What touch screens say and what the fingers mean, with made-up ones to test them |

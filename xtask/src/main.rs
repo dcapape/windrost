@@ -64,7 +64,21 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// The DLLs and the programs that only use them.
-const PACKAGES: [&str; 56] = [
+const PACKAGES: [&str; 69] = [
+    // Those of `WIFI_DRIVERS`.
+    "atheros_wifi",
+    "broadcom_wifi",
+    "intel_wifi",
+    "marvell_wifi",
+    "mediatek_wifi",
+    "mediatekold_wifi",
+    "mt7601_wifi",
+    "qualcomm_wifi",
+    "qualcommax_wifi",
+    "ralink_wifi",
+    "realtek_wifi",
+    "realtekax_wifi",
+    "wifi_test_driver",
     "edu_driver",
     "message_driver",
     "kmdf",
@@ -122,6 +136,25 @@ const PACKAGES: [&str; 56] = [
     "tzutil",
     "consola",
 ];
+/// Those of the wifi cards, of `wifi/drivers`. They are all in the disk, and only that of the card that
+/// there is gets loaded.
+const WIFI_DRIVERS: [&str; 12] = [
+    "atheros_wifi",
+    "broadcom_wifi",
+    "intel_wifi",
+    "marvell_wifi",
+    "mediatek_wifi",
+    "mediatekold_wifi",
+    "mt7601_wifi",
+    "qualcomm_wifi",
+    "qualcommax_wifi",
+    "ralink_wifi",
+    "realtek_wifi",
+    "realtekax_wifi",
+];
+/// Where `kernel32` looks for the drivers that come with the system.
+const BUILT_IN_DRIVERS: &str = r"C:\Windows\System32\DriverStore\InBox";
+
 /// Ordinary Rust programs, linked as on any Windows. Some need
 /// `dlltool`, because of the DLLs whose import library Rust does not ship.
 const EXAMPLES: &str = "ejemplos";
@@ -206,7 +239,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 222] = [
+const PROGRAMS: [(&str, &str); 224] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -401,6 +434,8 @@ const PROGRAMS: [(&str, &str); 222] = [
     ("usb_framework_driver.dll", TESTS),
     ("usb_drivers.exe", TESTS),
     ("drivers.exe", TESTS),
+    ("wifi_test_driver.dll", TESTS),
+    ("wifi_drivers.exe", TESTS),
     ("event_log.exe", TESTS),
     ("event_schemas.exe", TESTS),
     ("scheduled_tasks.exe", TESTS),
@@ -857,6 +892,8 @@ const SHUTDOWN: [&str; 20] = [
     FILE_CACHE_RESTART,
 ];
 const DRIVERS_RESTART: &str = "drivers-restart";
+/// With a PCI device that nobody uses, which the made-up card takes.
+const WIFI_DRIVERS_TEST: &str = "wifi-drivers";
 const PERMISSIONS_RESTART: &str = "permissions-restart";
 const AUDIT_RESTART: &str = "audit-restart";
 const TASKS_RESTART: &str = "tasks-restart";
@@ -1426,11 +1463,22 @@ fn build_programs() -> Result<Vec<Installed>> {
         ("usbd.dll", "usbd.sys"),
     ]
     .map(library);
+    let wifi = WIFI_DRIVERS.iter().flat_map(|name| {
+        let inf = root().join(format!("wifi/drivers/{name}/{name}.inf"));
+        let driver = programs_dir().join(format!("{name}.dll"));
+        [("inf", inf), ("sys", driver)].map(|(extension, path)| {
+            Ok(Installed {
+                destination: format!(r"{BUILT_IN_DRIVERS}\{name}\{name}.{extension}"),
+                data: read(&path)?,
+            })
+        })
+    });
     let programs = PROGRAMS
         .iter()
         .map(install)
         .chain(consoles)
         .chain(libraries)
+        .chain(wifi)
         .chain([Ok(viewer)]);
     let files = programs
         .chain(power)
@@ -2508,7 +2556,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 188] = [
+const SCENARIOS: [Scenario; 189] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -5521,6 +5569,15 @@ const SCENARIOS: [Scenario; 188] = [
         expected: &["drivers: 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
+        name: WIFI_DRIVERS_TEST,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\wifi_drivers.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["wifi drivers: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
         name: DRIVERS_RESTART,
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\drivers.exe restart",
@@ -7640,6 +7697,9 @@ fn run_temporary(
         }
         let disk = scenario.disk.then_some(disk);
         vm.configure(&iso, disk, scenario.firmware, scenario.network)?;
+        if scenario.name == WIFI_DRIVERS_TEST {
+            vm.add_spare_controller()?;
+        }
         let is_heard = HEARD.iter().any(|heard| heard.0 == scenario.name);
         let plays = [VOLUME_SLIDER, SETTINGS_SOUND, BLUETOOTH].contains(&scenario.name);
         if is_heard || plays || SAVED_STATE.contains(&scenario.name) {

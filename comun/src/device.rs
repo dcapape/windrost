@@ -59,7 +59,6 @@ pub mod function {
     pub const MOUSE: u32 = 1 << 1;
     pub const BLUETOOTH: u32 = 1 << 2;
     pub const STORAGE: u32 = 1 << 3;
-    pub const WIFI: u32 = 1 << 4;
     pub const HUB: u32 = 1 << 5;
     /// Its driver is one of Windows.
     pub const FOREIGN: u32 = 1 << 6;

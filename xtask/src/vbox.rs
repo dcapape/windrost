@@ -556,6 +556,20 @@ impl Vm<'_> {
         Ok(())
     }
 
+    /// A PCI device that windrost does not drive: an old storage controller, with nothing on it. The
+    /// machine must be switched off.
+    pub fn add_spare_controller(&self) -> Result {
+        let add = [
+            "--name",
+            "Spare",
+            "--add",
+            "scsi",
+            "--controller",
+            "LSILogic",
+        ];
+        manage(&[&["storagectl", self.name], &add[..]].concat()).map(drop)
+    }
+
     /// Changes a part of the machine, which must be switched off and already have everything else.
     pub fn fit(&self, part: Part) -> Result {
         match part {

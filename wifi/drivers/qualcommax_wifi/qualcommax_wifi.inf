@@ -1,0 +1,59 @@
+; Written by `cargo run --release -p wifi-packages`, in windrost: it is not changed by hand.
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Net
+ClassGuid   = {4D36E972-E325-11CE-BFC1-08002BE10318}
+Provider    = %Provider%
+DriverVer   = 01/02/2027,1.0.0.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[SourceDisksNames]
+1 = %Disk%
+
+[SourceDisksFiles]
+qualcommax_wifi.sys = 1
+
+[Manufacturer]
+%Maker% = Models, NTamd64
+
+[Models.NTamd64]
+%Device% = Card, PCI\VEN_17CB&DEV_1101
+%Device% = Card, PCI\VEN_17CB&DEV_1103
+%Device% = Card, PCI\VEN_17CB&DEV_1107
+
+[Card.NTamd64]
+CopyFiles = Card.Files
+
+[Card.Files]
+qualcommax_wifi.sys
+
+[Card.NTamd64.Services]
+AddService = qualcommax_wifi, 0x00000002, Card.Service
+
+[Card.Service]
+DisplayName   = %Service%
+Description   = %About%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %12%\qualcommax_wifi.sys
+
+[Strings]
+Provider = "windrost"
+Maker    = "Qualcomm"
+Disk     = "windrost drivers"
+Device   = "Qualcomm Wireless Network Adapter (802.11ax, 802.11be)"
+Service  = "Qualcomm wireless network driver (802.11ax, 802.11be)"
+About    = "Drives the wireless network adapters of Qualcomm (802.11ax, 802.11be)."
+
+[Strings.0C0A]
+Provider = "windrost"
+Maker    = "Qualcomm"
+Disk     = "Controladores de windrost"
+Device   = "Adaptador de red inalámbrica Qualcomm (802.11ax, 802.11be)"
+Service  = "Controlador de red inalámbrica Qualcomm (802.11ax, 802.11be)"
+About    = "Maneja los adaptadores de red inalámbrica de Qualcomm (802.11ax, 802.11be)."

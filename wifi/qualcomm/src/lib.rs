@@ -16,6 +16,7 @@ extern crate alloc;
 mod boot;
 mod chip;
 mod country;
+mod driver;
 mod engines;
 mod files;
 mod frames;

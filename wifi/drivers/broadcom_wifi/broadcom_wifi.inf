@@ -1,0 +1,127 @@
+; Written by `cargo run --release -p wifi-packages`, in windrost: it is not changed by hand.
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Net
+ClassGuid   = {4D36E972-E325-11CE-BFC1-08002BE10318}
+Provider    = %Provider%
+DriverVer   = 01/02/2027,1.0.0.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[SourceDisksNames]
+1 = %Disk%
+
+[SourceDisksFiles]
+broadcom_wifi.sys = 1
+
+[Manufacturer]
+%Maker% = Models, NTamd64
+
+[Models.NTamd64]
+%Device% = Card, PCI\VEN_14E4&DEV_4354
+%Device% = Card, PCI\VEN_14E4&DEV_4355
+%Device% = Card, PCI\VEN_14E4&DEV_4365
+%Device% = Card, PCI\VEN_14E4&DEV_43A3
+%Device% = Card, PCI\VEN_14E4&DEV_43BA
+%Device% = Card, PCI\VEN_14E4&DEV_43BB
+%Device% = Card, PCI\VEN_14E4&DEV_43BC
+%Device% = Card, PCI\VEN_14E4&DEV_43C3
+%Device% = Card, PCI\VEN_14E4&DEV_43C4
+%Device% = Card, PCI\VEN_14E4&DEV_43C5
+%Device% = Card, PCI\VEN_14E4&DEV_43CA
+%Device% = Card, PCI\VEN_14E4&DEV_43CB
+%Device% = Card, PCI\VEN_14E4&DEV_43CC
+%Device% = Card, PCI\VEN_14E4&DEV_43D3
+%Device% = Card, PCI\VEN_14E4&DEV_43D9
+%Device% = Card, PCI\VEN_14E4&DEV_43DC
+%Device% = Card, PCI\VEN_14E4&DEV_43DF
+%Device% = Card, PCI\VEN_14E4&DEV_43E9
+%Device% = Card, PCI\VEN_14E4&DEV_43EC
+%Device% = Card, PCI\VEN_14E4&DEV_43EF
+%Device% = Card, PCI\VEN_14E4&DEV_440D
+%Device% = Card, PCI\VEN_14E4&DEV_4415
+%Device% = Card, PCI\VEN_14E4&DEV_4417
+%Device% = Card, PCI\VEN_14E4&DEV_449D
+%Device% = Card, PCI\VEN_14E4&DEV_AA31
+%Device% = Card, PCI\VEN_14E4&DEV_AA52
+%Device% = Card, USB\VID_043E&PID_3101
+%Device% = Card, USB\VID_043E&PID_3101&MI_00
+%Device% = Card, USB\VID_043E&PID_3101&MI_01
+%Device% = Card, USB\VID_043E&PID_3101&MI_02
+%Device% = Card, USB\VID_043E&PID_3101&MI_03
+%Device% = Card, USB\VID_04B4&PID_0BDC
+%Device% = Card, USB\VID_04B4&PID_0BDC&MI_00
+%Device% = Card, USB\VID_04B4&PID_0BDC&MI_01
+%Device% = Card, USB\VID_04B4&PID_0BDC&MI_02
+%Device% = Card, USB\VID_04B4&PID_0BDC&MI_03
+%Device% = Card, USB\VID_04B4&PID_BD29
+%Device% = Card, USB\VID_04B4&PID_BD29&MI_00
+%Device% = Card, USB\VID_04B4&PID_BD29&MI_01
+%Device% = Card, USB\VID_04B4&PID_BD29&MI_02
+%Device% = Card, USB\VID_04B4&PID_BD29&MI_03
+%Device% = Card, USB\VID_0A5C&PID_0BDC
+%Device% = Card, USB\VID_0A5C&PID_0BDC&MI_00
+%Device% = Card, USB\VID_0A5C&PID_0BDC&MI_01
+%Device% = Card, USB\VID_0A5C&PID_0BDC&MI_02
+%Device% = Card, USB\VID_0A5C&PID_0BDC&MI_03
+%Device% = Card, USB\VID_0A5C&PID_BD17
+%Device% = Card, USB\VID_0A5C&PID_BD17&MI_00
+%Device% = Card, USB\VID_0A5C&PID_BD17&MI_01
+%Device% = Card, USB\VID_0A5C&PID_BD17&MI_02
+%Device% = Card, USB\VID_0A5C&PID_BD17&MI_03
+%Device% = Card, USB\VID_0A5C&PID_BD1E
+%Device% = Card, USB\VID_0A5C&PID_BD1E&MI_00
+%Device% = Card, USB\VID_0A5C&PID_BD1E&MI_01
+%Device% = Card, USB\VID_0A5C&PID_BD1E&MI_02
+%Device% = Card, USB\VID_0A5C&PID_BD1E&MI_03
+%Device% = Card, USB\VID_0A5C&PID_BD1F
+%Device% = Card, USB\VID_0A5C&PID_BD1F&MI_00
+%Device% = Card, USB\VID_0A5C&PID_BD1F&MI_01
+%Device% = Card, USB\VID_0A5C&PID_BD1F&MI_02
+%Device% = Card, USB\VID_0A5C&PID_BD1F&MI_03
+%Device% = Card, USB\VID_0A5C&PID_BD27
+%Device% = Card, USB\VID_0A5C&PID_BD27&MI_00
+%Device% = Card, USB\VID_0A5C&PID_BD27&MI_01
+%Device% = Card, USB\VID_0A5C&PID_BD27&MI_02
+%Device% = Card, USB\VID_0A5C&PID_BD27&MI_03
+%Device% = Card, USB\VID_13B1&PID_0039
+%Device% = Card, USB\VID_13B1&PID_0039&MI_00
+%Device% = Card, USB\VID_13B1&PID_0039&MI_01
+%Device% = Card, USB\VID_13B1&PID_0039&MI_02
+%Device% = Card, USB\VID_13B1&PID_0039&MI_03
+
+[Card.NTamd64]
+CopyFiles = Card.Files
+
+[Card.Files]
+broadcom_wifi.sys
+
+[Card.NTamd64.Services]
+AddService = broadcom_wifi, 0x00000002, Card.Service
+
+[Card.Service]
+DisplayName   = %Service%
+Description   = %About%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %12%\broadcom_wifi.sys
+
+[Strings]
+Provider = "windrost"
+Maker    = "Broadcom"
+Disk     = "windrost drivers"
+Device   = "Broadcom Wireless Network Adapter (FullMAC)"
+Service  = "Broadcom wireless network driver (FullMAC)"
+About    = "Drives the wireless network adapters of Broadcom (FullMAC)."
+
+[Strings.0C0A]
+Provider = "windrost"
+Maker    = "Broadcom"
+Disk     = "Controladores de windrost"
+Device   = "Adaptador de red inalámbrica Broadcom (FullMAC)"
+Service  = "Controlador de red inalámbrica Broadcom (FullMAC)"
+About    = "Maneja los adaptadores de red inalámbrica de Broadcom (FullMAC)."

@@ -1,6 +1,9 @@
 //! The store of drivers: those that have been added, installed or not. As in Windows, each one has
 //! its folder in `DriverStore`, and its `.inf`, a copy in `C:\Windows\INF`, whose name (`oem1.inf`)
 //! is the one by which it is known.
+//!
+//! Those that come with windrost are in a folder of their own, and keep their name: updating the system
+//! changes them, and nobody takes them out. They are not loaded until there is a device for them.
 
 use super::nodes::Node;
 use super::saved::{self, Key, MACHINE, Result};
@@ -16,6 +19,7 @@ use sha2::{Digest, Sha256};
 
 pub const FILES: &str = r"C:\Windows\INF";
 const STORE: &str = r"C:\Windows\System32\DriverStore\FileRepository";
+const BUILT_IN: &str = r"C:\Windows\System32\DriverStore\InBox";
 const DATABASE: &str = r"SYSTEM\DriverDatabase\DriverInfFiles";
 
 const WRONG_STYLE: u32 = 0xE000_0100;
@@ -48,6 +52,11 @@ impl Package {
         folder
             .rsplit_once("_amd64_")
             .map_or(folder, |(name, _)| name)
+    }
+
+    /// It comes with windrost.
+    pub fn is_built_in(&self) -> bool {
+        self.folder.starts_with(BUILT_IN)
     }
 
     /// The version and the date, as numbers.
@@ -137,12 +146,33 @@ fn open(name: &str) -> Option<Package> {
     })
 }
 
-/// All of them, in order.
+/// One of those that come with windrost, by its name.
+fn open_built_in(name: &str) -> Option<Package> {
+    let name = name.to_ascii_lowercase();
+    let own = name.strip_suffix(".inf")?;
+    let folder = format!(r"{BUILT_IN}\{own}");
+    let path = format!(r"{folder}\{name}");
+    let inf = read_inf(&saved::read(&path).ok()?, &folder);
+    Some(Package {
+        name,
+        folder,
+        path,
+        inf,
+    })
+}
+
+/// All of them, in order: first those that come with windrost.
 pub fn all() -> Vec<Package> {
+    let built_in = saved::folders(BUILT_IN);
+    let built_in = built_in
+        .iter()
+        .filter_map(|own| open_built_in(&format!("{own}.inf")));
     let names = Key::open(MACHINE, DATABASE).map(|key| key.children());
-    let mut all: Vec<_> = names.unwrap_or_default();
-    all.sort_by_key(|name| number_of(name));
-    all.iter().filter_map(|name| open(name)).collect()
+    let mut added: Vec<_> = names.unwrap_or_default();
+    added.sort_by_key(|name| number_of(name));
+    built_in
+        .chain(added.iter().filter_map(|name| open(name)))
+        .collect()
 }
 
 fn number_of(name: &str) -> Option<u32> {
@@ -154,7 +184,10 @@ fn number_of(name: &str) -> Option<u32> {
 pub fn find(name: &str) -> Option<Package> {
     // Its path will also do.
     let name = name.rsplit('\\').next()?;
-    number_of(name).and_then(|number| open(&format!("oem{number}.inf")))
+    match number_of(name) {
+        Some(number) => open(&format!("oem{number}.inf")),
+        None => open_built_in(name),
+    }
 }
 
 /// One that is not in the store.
@@ -243,6 +276,9 @@ pub fn add(path: &str, asking: Asking) -> Result<Package> {
 
 /// It must not be in use.
 pub fn remove(package: &Package) -> Result {
+    if package.is_built_in() {
+        return Err(error::ACCESS_DENIED);
+    }
     saved::delete_key(MACHINE, &format!(r"{DATABASE}\{}", package.name))?;
     saved::delete_file(&format!(r"{FILES}\{}", package.name))?;
     saved::delete_folder(&package.folder)
@@ -316,7 +352,17 @@ pub fn choose(package: Package, node: &Node) -> Option<Choice> {
 }
 
 pub fn best(node: &Node) -> Option<Choice> {
-    let fitting = all().into_iter().filter_map(|one| Choice::new(one, node));
+    best_of(&all(), node)
+}
+
+/// The same, for whoever asks for several devices: reading all of them takes a while.
+pub fn best_of(all: &[Package], node: &Node) -> Option<Choice> {
+    let is_for = |one: &&Package| {
+        let (hardware, compatible) = (&node.hardware, &node.compatible);
+        one.inf.best(hardware, compatible, SYSTEM).is_some()
+    };
+    let fitting = all.iter().filter(is_for);
+    let fitting = fitting.filter_map(|one| Choice::new(one.clone(), node));
     fitting.reduce(|best, one| if one.is_better(&best) { one } else { best })
 }
 

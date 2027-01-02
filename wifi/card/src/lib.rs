@@ -7,12 +7,15 @@ extern crate alloc;
 
 pub mod air;
 pub mod ccmp;
+mod driver;
+pub mod ends;
 pub mod group;
 pub mod network;
 mod state;
 pub mod tkip;
 pub mod wide;
 
+pub use driver::Driver;
 pub use state::{Due, Joined, State};
 
 /// The time, for whoever has to wait for a card.

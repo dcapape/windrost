@@ -28,6 +28,7 @@ extern crate alloc;
 mod cable;
 mod card;
 mod chip;
+mod driver;
 mod entry;
 mod files;
 mod found;

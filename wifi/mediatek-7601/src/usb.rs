@@ -7,6 +7,7 @@ use crate::{Failure, Result};
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 use wifi_card::Clock;
+use wifi_card::ends::{Ends, Setting, Way};
 
 /// How many bulk endpoints there have to be.
 pub const INPUTS: usize = 2;
@@ -29,6 +30,11 @@ pub trait Bus: Clock {
     /// The next thing that has arrived, and through which one of the bulk inputs, which are numbered in
     /// the same way.
     fn receive(&mut self) -> core::result::Result<Option<(usize, Vec<u8>)>, Self::Error>;
+}
+
+/// Those of an interface that are used, first those of input, if it is the one of the wifi.
+pub fn ends(one: &Setting) -> Option<Ends> {
+    Ends::of(one, Way::Bulk).first(INPUTS, OUTPUTS)
 }
 
 /// Whether an adapter with that maker and product is one of these.

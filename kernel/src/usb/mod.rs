@@ -9,7 +9,7 @@ pub mod offered;
 mod radio;
 mod storage;
 pub mod tests;
-mod wireless;
+pub mod wireless;
 mod xhci;
 
 use crate::arch::pci::{self, Device as Pci};
@@ -40,7 +40,6 @@ use hub::{Hub, Way};
 use offered::{About, Offered};
 use radio::Radio;
 use storage::Storage;
-use wireless::Wireless;
 use xhci::{Controller, Endpoint, Failure, Pipe};
 
 pub use foreign::Port;
@@ -64,7 +63,6 @@ enum Use {
     Mouse(Pipe, u8),
     Radio(Radio),
     Storage(Storage),
-    Wireless(Wireless),
     Hub(Hub),
     /// What programs use on their own.
     Offered(Offered),
@@ -109,7 +107,7 @@ struct Plugged {
     notes: Vec<Note>,
 }
 
-struct Bus {
+pub struct Bus {
     device: Pci,
     /// What is plugged in is not what the inventory says.
     has_news: bool,
@@ -117,8 +115,6 @@ struct Bus {
     plugged: Vec<Plugged>,
     /// The sticks that nobody takes care of yet, how many units each one has, and where it is.
     new: Vec<(u64, u8, [u32; 2])>,
-    /// The same, with the wifi adapters.
-    new_wireless: Vec<(u64, wireless::Known)>,
     /// What the drivers of Windows want that is not only about their device.
     wishes: Vec<(Place, Wish)>,
 }
@@ -154,6 +150,8 @@ pub enum Switch {
     Take(Seat),
     /// It leaves it.
     Leave(Arc<Port>),
+    /// It wants to use it on its own (`wireless`), and for that it needs its bus.
+    Reach(Arc<Port>, Arc<Mutex<Option<Arc<Mutex<Bus>>>>>),
     /// What the inventory says of it: its driver and how it is.
     Note(Seat, [u8; 16], u32),
     /// Programs can use one that nobody uses, as WinUSB does, and they find it by that GUID.
@@ -251,7 +249,6 @@ fn open((number, &device): (usize, &Pci)) -> Option<Arc<Mutex<Bus>>> {
         controller,
         plugged: Vec::new(),
         new: Vec::new(),
-        new_wireless: Vec::new(),
         wishes: Vec::new(),
     })))
 }
@@ -264,7 +261,7 @@ fn attend_switch(found: &[Pci], all: &mut Buses, what: Switch) -> fs::Result {
         | Switch::Note(Seat::Usb(own, ..), ..)
         | Switch::Offer(Seat::Usb(own, ..), _)
         | Switch::Withdraw(Seat::Usb(own, ..)) => (*own, true),
-        Switch::Leave(port) => match port.place {
+        Switch::Leave(port) | Switch::Reach(port, _) => match port.place {
             Seat::Usb(own, ..) => (own, true),
             Seat::Pci(_) => return Err(Status::NO_SUCH_DEVICE),
         },
@@ -292,6 +289,10 @@ fn attend_switch(found: &[Pci], all: &mut Buses, what: Switch) -> fs::Result {
         (_, None) => return Err(Status::NO_SUCH_DEVICE),
         (Switch::Take(seat), Some(at)) => {
             *TAKEN.lock() = Some(all[at].lock().take(seat)?);
+            return Ok(());
+        }
+        (Switch::Reach(_, target), Some(at)) => {
+            *target.lock() = Some(all[at].clone());
             return Ok(());
         }
         (Switch::Leave(port), Some(at)) => {
@@ -365,13 +366,9 @@ fn serve(found: Vec<Pci>, mut serial: Option<bluetooth::Port>) {
                 inventory::set_plugged(bus.device.number(), all);
             }
             let new = core::mem::take(&mut bus.new);
-            let new_wireless = core::mem::take(&mut bus.new_wireless);
             drop(bus);
             for (id, units, place) in new {
                 storage::start(shared, id, units, place);
-            }
-            for one in new_wireless {
-                wireless::start(shared, one);
             }
         }
         HAS_LOOKED.store(true, Ordering::Relaxed);
@@ -424,7 +421,6 @@ impl Plugged {
                 Use::Mouse(..) => function::MOUSE,
                 Use::Radio(_) => function::BLUETOOTH,
                 Use::Storage(_) => function::STORAGE,
-                Use::Wireless(_) => function::WIFI,
                 Use::Hub(_) => function::HUB,
                 Use::Offered(_) => 0,
                 Use::Foreign(_) => function::FOREIGN,
@@ -494,7 +490,7 @@ impl Plugged {
                 Use::Mouse(..) => input::deliver(&[Input::Mouse(0, 0, 0, 0)]),
                 Use::Radio(radio) => radio.stop(),
                 // Whoever uses it will see that it is no longer there.
-                Use::Storage(_) | Use::Wireless(_) | Use::Hub(_) => {}
+                Use::Storage(_) | Use::Hub(_) => {}
                 Use::Offered(one) => one.stop(),
                 Use::Foreign(one) => {
                     one.stop();
@@ -923,7 +919,7 @@ impl Bus {
             plugged.about = format!("{vendor:04x}:{product:04x} {speed:?}");
         }
         let configuration = describe(&mut self.controller, slot)?;
-        let (number, mut interfaces) = parse(&configuration).ok_or(Failure::Nonsense)?;
+        let (number, interfaces) = parse(&configuration).ok_or(Failure::Nonsense)?;
         if plugged.device.class == 0
             && let Some(first) = interfaces.first()
         {
@@ -939,22 +935,6 @@ impl Bus {
             self.make_unique(&mut plugged.device);
         }
         let mut kinds: Vec<_> = interfaces.iter().map(Interface::kind).collect();
-        let mut known = None;
-        if kinds.contains(&Some(Kind::Wireless)) {
-            // Their class only says that it is that of their manufacturer.
-            let id = about.id();
-            for (one, kind) in interfaces.iter_mut().zip(&mut kinds) {
-                if *kind == Some(Kind::Wireless) {
-                    // Of each one, only one is used.
-                    let found = wireless::find(id, one).filter(|_| known.is_none());
-                    *kind = found.as_ref().map(|_| Kind::Wireless);
-                    if let Some((found, endpoints)) = found {
-                        one.chosen = Some(endpoints);
-                        known = Some(found);
-                    }
-                }
-            }
-        }
         let offered =
             self.look_for_offered(plugged, &about, &configuration, &interfaces, &kinds)?;
         for (kind, about) in kinds.iter_mut().zip(&offered) {
@@ -1006,10 +986,6 @@ impl Bus {
                 Kind::Radio => Use::Radio(Radio::new(slot, next(), next(), next())),
                 Kind::Mouse => Use::Mouse(next(), interface.number),
                 Kind::Storage => Use::Storage(Storage::new(next(), next(), interface.number)?),
-                Kind::Wireless => {
-                    let known = known.ok_or(Failure::Nonsense)?;
-                    Use::Wireless(Wireless::new(known, next)?)
-                }
                 Kind::Hub => Use::Hub(Hub {
                     slot,
                     speed,
@@ -1055,11 +1031,6 @@ impl Bus {
                     }
                     let place = [plugged.device.controller, plugged.device.place];
                     self.new.push((storage.id, storage.units, place));
-                    continue;
-                }
-                Use::Wireless(one) => {
-                    one.listen(&self.controller);
-                    self.new_wireless.push(one.about());
                     continue;
                 }
                 Use::Hub(hub) => {
@@ -1288,10 +1259,6 @@ impl Bus {
                     is_broken |= storage.is_broken;
                     continue;
                 }
-                Use::Wireless(one) => {
-                    is_broken |= one.is_broken;
-                    continue;
-                }
                 Use::Hub(hub) => {
                     is_broken |= hub.listen(controller).is_err();
                     continue;
@@ -1309,6 +1276,7 @@ impl Bus {
                         Ok(is_moving) => is_busy |= is_moving,
                         Err(_) => is_broken = true,
                     }
+                    is_broken |= one.pipes.as_ref().is_some_and(|pipes| pipes.is_broken);
                     wishes.extend(own.into_iter().map(|one| (plugged.place, one)));
                     continue;
                 }
@@ -1365,7 +1333,6 @@ fn functions(kinds: &[Option<Kind>], offered: &[Option<About>]) -> u32 {
         Some(Kind::Mouse) => function::MOUSE,
         Some(Kind::Radio) => function::BLUETOOTH,
         Some(Kind::Storage) => function::STORAGE,
-        Some(Kind::Wireless) => function::WIFI,
         Some(Kind::Hub) => function::HUB,
         Some(Kind::Offered) | None => 0,
     };
@@ -1467,9 +1434,6 @@ fn describe(controller: &mut Controller, slot: u8) -> Result<Vec<u8>> {
 const HID: u8 = 3;
 /// The class of the USB sticks.
 const STORAGE: u8 = 8;
-/// That of what each manufacturer does in its own way.
-const OF_MAKER: u8 = 0xFF;
-
 #[derive(Debug, PartialEq)]
 struct Interface {
     number: u8,
@@ -1477,8 +1441,6 @@ struct Interface {
     endpoints: Vec<Endpoint>,
     /// How much the descriptor of its reports takes up, if it is an HID one.
     report_size: usize,
-    /// Those that matter of one of a manufacturer, once it is known which one it is.
-    chosen: Option<Vec<Endpoint>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -1487,7 +1449,6 @@ enum Kind {
     Mouse,
     Radio,
     Storage,
-    Wireless,
     Hub,
     /// For the programs. It is not known by its class alone.
     Offered,
@@ -1508,7 +1469,6 @@ impl Interface {
             [STORAGE, 6, 0x50] if !limine::has(limine::IN_MEMORY) || report::is_on() => {
                 Kind::Storage
             }
-            [OF_MAKER, ..] => return wireless::is_possible(self).then_some(Kind::Wireless),
             _ => return None,
         };
         let count = match kind {
@@ -1537,9 +1497,6 @@ impl Interface {
 
     /// The endpoints that matter, always in the same order: events, input and output.
     fn used(&self) -> Vec<Endpoint> {
-        if let Some(chosen) = &self.chosen {
-            return chosen.clone();
-        }
         let all = |is_bulk: bool, is_in: bool| {
             let is_it = move |one: &&Endpoint| (one.is_bulk, one.is_in) == (is_bulk, is_in);
             self.endpoints.iter().filter(is_it).copied()
@@ -1547,8 +1504,6 @@ impl Interface {
         let (events, bulk) = match self.class[0] {
             0xE0 => (1, 1),
             STORAGE => (0, 1),
-            // Those are for different things.
-            OF_MAKER => (0, usize::MAX),
             _ => (1, 0),
         };
         let bulk = all(true, true)
@@ -1581,7 +1536,6 @@ fn parse(mut data: &[u8]) -> Option<(u8, Vec<Interface>)> {
                         class: [a, b, c],
                         endpoints: Vec::new(),
                         report_size: 0,
-                        chosen: None,
                     });
                 }
             }

@@ -599,10 +599,6 @@ impl Builder {
         let maker = names::maker(vendor).unwrap_or_default();
         let description = match names::product(vendor, product) {
             Some(name) if !is_unknown => name.into(),
-            _ if one.driver() == "wifi" => match self.is_spanish {
-                true => format!("Adaptador de red inalámbrica {maker}"),
-                false => format!("{maker} Wireless Network Adapter"),
-            },
             _ => self.say(words),
         };
         let start = format!(r"PCI\VEN_{vendor:04X}&DEV_{product:04X}");
@@ -749,7 +745,6 @@ impl Builder {
             | function::MOUSE
             | function::BLUETOOTH
             | function::STORAGE
-            | function::WIFI
             | function::HUB;
         let has = |function: u32| one.functions & function != 0;
         // Those that programs use on their own.
@@ -796,12 +791,6 @@ impl Builder {
         } else if has(function::BLUETOOTH) {
             let words = ("Adaptador Bluetooth genérico", "Generic Bluetooth Adapter");
             (Some(&names::BLUETOOTH), self.say(words))
-        } else if has(function::WIFI) {
-            let words = (
-                "Adaptador de red inalámbrica USB",
-                "USB Wireless Network Adapter",
-            );
-            (Some(&names::NET), named(words))
         } else if is_free {
             (
                 Some(&names::USB_DEVICE),
@@ -820,7 +809,6 @@ impl Builder {
             _ if has(function::HUB) => "usbhub",
             _ if has(function::STORAGE) => "usbstor",
             _ if has(function::BLUETOOTH) => "bthusb",
-            _ if has(function::WIFI) => "wifi",
             _ if is_free => "WinUSB",
             _ if is_composite => "usbccgp",
             _ if is_input => "hidusb",

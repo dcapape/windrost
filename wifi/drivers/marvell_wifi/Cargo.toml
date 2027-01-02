@@ -1,0 +1,17 @@
+[package]
+name = "marvell_wifi"
+# The one that its `.inf` says.
+version = "1.0.0"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+wifi = { path = "../.." }
+wifi-card = { path = "../../card" }
+wifi-driver = { path = "../../driver" }
+wifi-marvell = { path = "../../marvell" }
+
+[lib]
+crate-type = ["cdylib"]
+test = false
+doctest = false

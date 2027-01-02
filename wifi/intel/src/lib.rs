@@ -24,6 +24,7 @@ mod air;
 mod apart;
 mod card;
 mod chip;
+mod driver;
 mod firmware;
 mod old;
 mod orders;
