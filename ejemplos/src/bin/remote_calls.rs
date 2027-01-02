@@ -191,8 +191,9 @@ global_asm!(
     "mov rcx, rdx",
     "guard_start:",
     "call rax",
-    "guard_end:",
+    // Inside the range: the address that the call returns to is the one that is looked for.
     "nop",
+    "guard_end:",
     "xor eax, eax",
     "guard_out:",
     "add rsp, 40",
@@ -666,6 +667,7 @@ fn usual(table: &Table) {
 }
 
 fn errors(table: &Table) {
+    const DIVIDE_BY_ZERO: u32 = 0xC000_0094;
     println!("errors:");
     let binding = Binding::own();
     check("none", simple(table, &binding, number::FAIL, 0), Ok(0));
@@ -675,9 +677,9 @@ fn errors(table: &Table) {
         Err(1753),
     );
     check(
-        "a bad address",
-        simple(table, &binding, number::FAIL, 1),
-        Err(0xC000_0005),
+        "one of the system",
+        simple(table, &binding, number::FAIL, DIVIDE_BY_ZERO as i32),
+        Err(DIVIDE_BY_ZERO),
     );
     check(
         "instead of what it returns",
@@ -823,6 +825,12 @@ fn without_server(table: &Table) {
     check("another one", add_there(table, &binding, 1, 2), Ok((3, 2)));
     check("it stops", simple(table, &binding, number::STOP, 0), Ok(0));
     check("and ends well", server.wait().unwrap().success(), true);
+    // A bad address is a failure of the server, which the library does not hide.
+    let mut server = itself("server");
+    wait_for_server();
+    let found = simple(table, &binding, number::FAIL, 1);
+    check("a bad address", found, Err(1726));
+    check("ends the server", server.wait().unwrap().success(), false);
 }
 
 fn main() -> ExitCode {
