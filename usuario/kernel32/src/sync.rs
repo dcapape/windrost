@@ -356,8 +356,6 @@ forward! {
     InitializeConditionVariable(variable: u64) = RtlInitializeConditionVariable;
     WakeConditionVariable(variable: u64) = RtlWakeConditionVariable;
     WakeAllConditionVariable(variable: u64) = RtlWakeAllConditionVariable;
-    WakeByAddressSingle(address: u64) = RtlWakeAddressSingle;
-    WakeByAddressAll(address: u64) = RtlWakeAddressAll;
 }
 
 #[unsafe(no_mangle)]
@@ -403,17 +401,6 @@ pub unsafe extern "system" fn SleepConditionVariableSRW(
     let timeout = timeout(ms);
     let timeout = timeout_pointer(&timeout);
     timed(unsafe { RtlSleepConditionVariableSRW(variable, lock, timeout, flags) })
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn WaitOnAddress(
-    address: u64,
-    undesired: u64,
-    size: usize,
-    ms: u32,
-) -> Bool {
-    let timeout = timeout(ms);
-    timed(unsafe { RtlWaitOnAddress(address, undesired, size, timeout_pointer(&timeout)) })
 }
 
 #[unsafe(no_mangle)]

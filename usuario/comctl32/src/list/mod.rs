@@ -179,9 +179,20 @@ struct Cell {
     image: i32,
 }
 
+impl Cell {
+    /// One other than the first that the program has not set: it gives its text each time.
+    /// 7-Zip never sets them.
+    const fn unset() -> Self {
+        Self {
+            text: Text::Ask,
+            image: -2,
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 struct Item {
-    /// One per column; the missing ones are empty.
+    /// One per column; the missing ones are like `Cell::unset`.
     cells: Vec<Cell>,
     state: u32,
     data: u64,
@@ -255,6 +266,11 @@ impl List {
 
     fn has(&self, at: i32) -> bool {
         at >= 0 && at < self.count()
+    }
+
+    /// Is it one of the columns after the first?
+    fn has_column(&self, column: i32) -> bool {
+        column > 0 && (column as usize) < self.columns.len()
     }
 
     fn own_state(&self, at: i32) -> u32 {
@@ -412,6 +428,7 @@ fn text_of(window: u64, at: i32, column: i32) -> Vec<u16> {
         Some(item) => match item.cells.get(column as usize).map(|cell| &cell.text) {
             Some(Text::Own(text)) => text.clone(),
             Some(Text::Ask) => ask(window, at, column, mask::TEXT).text,
+            None if list.has_column(column) => ask(window, at, column, mask::TEXT).text,
             None => Vec::new(),
         },
         None => ask(window, at, column, mask::TEXT).text,
@@ -431,11 +448,15 @@ fn contents(window: u64, at: i32, column: i32) -> Found {
         };
         return ask(window, at, column, wanted);
     };
-    let Some(cell) = item.cells.get(column as usize).cloned() else {
-        return Found {
-            image: -2,
-            ..Found::default()
-        };
+    let cell = match item.cells.get(column as usize) {
+        Some(cell) => cell.clone(),
+        None if list.has_column(column) => Cell::unset(),
+        None => {
+            return Found {
+                image: -2,
+                ..Found::default()
+            };
+        }
     };
     let indent = if column == 0 { item.indent } else { 0 };
     let mut wanted = 0;
@@ -842,11 +863,7 @@ fn set_item(window: u64, raw: &Raw, is_narrow: bool) -> bool {
     if let Some(item) = found.items.get_mut(raw.item as usize) {
         let column = raw.column as usize;
         if item.cells.len() <= column {
-            let empty = Cell {
-                image: -2,
-                ..Cell::default()
-            };
-            item.cells.resize(column + 1, empty);
+            item.cells.resize(column + 1, Cell::unset());
         }
         if raw.mask & mask::TEXT != 0 {
             // SAFETY: `mask` says so.
@@ -1036,11 +1053,7 @@ fn insert_column(window: u64, at: i32, raw: &RawColumn, is_narrow: bool) -> i32 
     if (at as usize) < count {
         for item in &mut found.items {
             if item.cells.len() > at as usize {
-                let empty = Cell {
-                    image: -2,
-                    ..Cell::default()
-                };
-                item.cells.insert(at as usize, empty);
+                item.cells.insert(at as usize, Cell::unset());
             }
         }
     }

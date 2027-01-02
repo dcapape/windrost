@@ -33,8 +33,19 @@ unsafe extern "system" {
     fn SetEvent(event: u64) -> i32;
     fn SetThreadPriority(thread: u64, priority: i32) -> i32;
     fn WaitForSingleObject(handle: u64, milliseconds: u32) -> u32;
-    fn WaitOnAddress(address: *const AtomicU32, old: *const u32, size: usize, ms: u32) -> i32;
-    fn WakeByAddressAll(address: *const AtomicU32);
+}
+
+// `kernel32.dll` does not have them, neither here nor on Windows.
+#[link(name = "ntdll")]
+unsafe extern "system" {
+    /// Without a time limit, it waits for as long as it takes.
+    fn RtlWaitOnAddress(
+        address: *const AtomicU32,
+        old: *const u32,
+        size: usize,
+        limit: *const i64,
+    ) -> i32;
+    fn RtlWakeAddressAll(address: *const AtomicU32);
 }
 
 fn now() -> u64 {
@@ -195,7 +206,7 @@ unsafe extern "system" fn run(changed: u64) -> u32 {
                 Action::SetEvent(event) => drop(SetEvent(event)),
             }
             RUNNING.store(0, Ordering::Release);
-            WakeByAddressAll(&RUNNING);
+            RtlWakeAddressAll(&RUNNING);
         }
     }
 }
@@ -258,7 +269,7 @@ pub extern "system" fn timeKillEvent(id: u32) -> u32 {
     let own_thread = THREAD.load(Ordering::Relaxed) == unsafe { GetCurrentThreadId() };
     while !own_thread && id != 0 && RUNNING.load(Ordering::Acquire) == id {
         // SAFETY: `RUNNING` and `id` are valid during the call.
-        unsafe { WaitOnAddress(&RUNNING, ptr::from_ref(&id), size_of::<u32>(), INFINITE) };
+        unsafe { RtlWaitOnAddress(&RUNNING, &id, size_of::<u32>(), ptr::null()) };
     }
     if found { NO_ERROR } else { CANNOT }
 }

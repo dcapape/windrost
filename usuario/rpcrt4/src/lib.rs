@@ -145,3 +145,12 @@ pub unsafe extern "system" fn I_RpcFree(block: *mut u8) {
 pub extern "system" fn inicio_rpcrt4(_module: u64, _reason: u32, _reserved: u64) -> i32 {
     1
 }
+
+/// Forgets what a server kept for a client. Since no call arrives, there is nothing behind it.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RpcSsDestroyClientContext(context: *mut u64) {
+    if !context.is_null() {
+        // SAFETY: the caller guarantees it.
+        unsafe { *context = 0 };
+    }
+}

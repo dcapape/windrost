@@ -1,7 +1,9 @@
 //! The classes of objects that `shell32` makes and their factory. `CoCreateInstance` uses them.
 
 use crate::object::{Table, UNKNOWN, guid, interface};
-use crate::{E_INVALIDARG, S_OK, drag_image, engine, explorer, gestures, results, shortcut, view};
+use crate::{
+    E_INVALIDARG, S_OK, drag_image, engine, explorer, gestures, results, shortcut, taskbar, view,
+};
 
 const E_NOINTERFACE: i32 = 0x8000_4002_u32 as i32;
 const FACTORY: u128 = interface(1);
@@ -25,7 +27,7 @@ static TABLE: Table<5> = Table([
 ]);
 
 /// Duran siempre.
-static FACTORIES: [Factory; 7] = [
+static FACTORIES: [Factory; 8] = [
     Factory {
         table: &TABLE,
         // `CLSID_DragDropHelper`.
@@ -67,6 +69,12 @@ static FACTORIES: [Factory; 7] = [
         // `CLSID_ResultsFolder`.
         class: 0x2965E715_EB66_4719_B53F_1672673BBEFA,
         create: results::create,
+    },
+    Factory {
+        table: &TABLE,
+        // `CLSID_TaskbarList`.
+        class: 0x56FDF344_FD6D_11D0_958A_006097C9A090,
+        create: taskbar::query,
     },
 ];
 

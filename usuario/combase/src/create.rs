@@ -12,7 +12,9 @@ use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 const FACTORY: u128 = interface(1);
 
 /// Each class and the DLL that makes it, which is the same as in Windows except for gestures.
-const CLASSES: [(u128, &CStr); 29] = [
+const CLASSES: [(u128, &CStr); 30] = [
+    // The buttons of the taskbar.
+    (0x56FDF344_FD6D_11D0_958A_006097C9A090, c"shell32.dll"),
     // Shortcuts.
     (0x00021401_0000_0000_C000_000000000046, c"shell32.dll"),
     // The image of what is being dragged.

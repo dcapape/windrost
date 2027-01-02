@@ -1,6 +1,6 @@
 //! Window classes.
 
-use crate::native::{SetLastError, error};
+use crate::native::{GetModuleHandleW, LoadLibraryW, MiosAsksForNewControls, SetLastError, error};
 use crate::text::{self, is_number, lower, units, wide};
 use crate::{Bool, FALSE, Procedure, TRUE};
 use alloc::sync::Arc;
@@ -103,7 +103,66 @@ impl ShortClass {
     }
 }
 
+/// The classes that `comctl32.dll` registers when it is loaded.
+const CONTROLS: [&str; 19] = [
+    "ComboBoxEx32",
+    "ReBarWindow32",
+    "SysAnimate32",
+    "SysDateTimePick32",
+    "SysHeader32",
+    "SysIPAddress32",
+    "SysLink",
+    "SysListView32",
+    "SysMonthCal32",
+    "SysPager",
+    "SysTabControl32",
+    "SysTreeView32",
+    "ToolbarWindow32",
+    "msctls_hotkey32",
+    "msctls_progress32",
+    "msctls_statusbar32",
+    "msctls_trackbar32",
+    "msctls_updown32",
+    "tooltips_class32",
+];
+
+/// If the program asks for the new controls in its manifest, Windows loads `comctl32.dll` the first
+/// time that it uses one, although the program never mentions the DLL.
+unsafe fn load_controls(name: u64) -> bool {
+    if is_number(name) {
+        return false;
+    }
+    let name = lower(unsafe { units(name as *const u16) });
+    let is_control = |control: &str| {
+        let control: Vec<u16> = control.encode_utf16().collect();
+        lower(&control) == name
+    };
+    if !CONTROLS.into_iter().any(is_control) {
+        return false;
+    }
+    let library: Vec<u16> = "comctl32.dll\0".encode_utf16().collect();
+    // SAFETY: the name ends in a null, and the classes are not locked.
+    unsafe {
+        GetModuleHandleW(library.as_ptr()) == 0
+            && MiosAsksForNewControls() != 0
+            && LoadLibraryW(library.as_ptr()) != 0
+    }
+}
+
 pub unsafe fn find(name: u64) -> Option<Arc<Class>> {
+    unsafe {
+        let mut found = find_registered(name);
+        if found.is_none() && load_controls(name) {
+            found = find_registered(name);
+        }
+        if found.is_none() {
+            SetLastError(error::CLASS_NOT_FOUND);
+        }
+        found
+    }
+}
+
+unsafe fn find_registered(name: u64) -> Option<Arc<Class>> {
     let classes = CLASSES.lock();
     let found = if is_number(name) {
         classes.list.iter().find(|class| class.atom as u64 == name)
@@ -111,10 +170,6 @@ pub unsafe fn find(name: u64) -> Option<Arc<Class>> {
         let name = lower(unsafe { units(name as *const u16) });
         classes.list.iter().find(|class| lower(&class.name) == name)
     };
-    if found.is_none() {
-        // SAFETY: it only stores a number.
-        unsafe { SetLastError(error::CLASS_NOT_FOUND) };
-    }
     found.cloned()
 }
 

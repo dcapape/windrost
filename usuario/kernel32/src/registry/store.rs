@@ -37,7 +37,7 @@
 //! Visual C++ package. The first write creates the first one.
 
 use super::transacted::Deal;
-use super::tree::{Change, Tree, VISUAL_C, Value, decode};
+use super::tree::{CURRENT_VERSION, Change, Tree, VISUAL_C, Value, decode};
 use super::{SZ, broker, to_bytes, zone};
 use crate::file::{
     CreateDirectoryW, DeleteFileW, FlushFileBuffers, Handle, Request, open, query, set,
@@ -295,6 +295,22 @@ fn factory() -> Tree {
         let (name, data) = (name.encode_utf16().collect(), terminated(text));
         let value = Value::new(name, SZ, to_bytes(&data));
         tree.apply(Change::Set(VISUAL_C, value));
+    }
+    // Some installers look for the folder of the programs here and not in the variables.
+    for (name, text) in [
+        ("ProgramFilesDir", r"C:\Program Files"),
+        ("ProgramFilesDir (x86)", r"C:\Program Files (x86)"),
+        ("ProgramW6432Dir", r"C:\Program Files"),
+        ("CommonFilesDir", r"C:\Program Files\Common Files"),
+        (
+            "CommonFilesDir (x86)",
+            r"C:\Program Files (x86)\Common Files",
+        ),
+        ("CommonW6432Dir", r"C:\Program Files\Common Files"),
+    ] {
+        let (name, data) = (name.encode_utf16().collect(), terminated(text));
+        let value = Value::new(name, SZ, to_bytes(&data));
+        tree.apply(Change::Set(CURRENT_VERSION, value));
     }
     tree.finish_factory();
     tree

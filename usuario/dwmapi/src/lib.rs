@@ -8,6 +8,13 @@
 // The caller guarantees the pointers, as in any Windows function.
 #![allow(clippy::missing_safety_doc)]
 
+extern crate alloc;
+
+#[allow(dead_code)] // also has what only `combase` uses
+#[path = "../../combase/src/object.rs"]
+mod object;
+mod store;
+
 comun::runtime!();
 comun::numbers_above!(1000);
 

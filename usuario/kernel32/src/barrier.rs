@@ -1,6 +1,6 @@
 //! Barriers (`SYNCHRONIZATION_BARRIER`): a point where several threads wait for each other.
 
-use crate::sync::{WaitOnAddress, WakeByAddressAll};
+use crate::native::{RtlWaitOnAddress, RtlWakeAddressAll};
 use crate::{Bool, FALSE, TRUE, error, fail};
 use core::sync::atomic::{AtomicU32, Ordering};
 
@@ -16,18 +16,16 @@ pub struct Barrier {
     inside: AtomicU32,
 }
 
-const FOREVER: u32 = u32::MAX;
-
 fn wait_while(value: &AtomicU32, is_same: u32) {
     while value.load(Ordering::Acquire) == is_same {
         let undesired = is_same;
         // SAFETY: both addresses last for the whole wait.
         unsafe {
-            WaitOnAddress(
+            RtlWaitOnAddress(
                 value.as_ptr() as u64,
                 &raw const undesired as u64,
                 4,
-                FOREVER,
+                core::ptr::null(),
             )
         };
     }
@@ -35,7 +33,7 @@ fn wait_while(value: &AtomicU32, is_same: u32) {
 
 fn wake(value: &AtomicU32) {
     // SAFETY: it is only used as an address.
-    unsafe { WakeByAddressAll(value.as_ptr() as u64) };
+    unsafe { RtlWakeAddressAll(value.as_ptr() as u64) };
 }
 
 #[unsafe(no_mangle)]

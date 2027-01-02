@@ -46,6 +46,15 @@ macro_rules! answers {
 }
 
 answers! {
+    // `traffic.dll`, which gives some connections priority over others. Without the component of
+    // Windows that does it nobody can register, and the rest never has anything to work with.
+    error::OPEN_FAILED => { TcRegisterClient }
+    error::INVALID_HANDLE => {
+        TcAddFilter TcAddFlow TcCloseInterface TcDeleteFilter TcDeleteFlow TcDeregisterClient
+        TcEnumerateFlows TcEnumerateInterfaces TcGetFlowNameA TcGetFlowNameW TcGetInterfaceList
+        TcModifyFlow TcOpenInterfaceA TcOpenInterfaceW TcQueryFlowA TcQueryFlowW TcQueryInterface
+        TcSetFlowA TcSetFlowW TcSetInterface TcSetSocketFlow
+    }
     // Only the address and the names can be chosen (see `settings.rs`), and nothing is filtered.
     error::NOT_SUPPORTED => {
         CreateAnycastIpAddressEntry CreateIpNetEntry CreateIpNetEntry2 CreateProxyArpEntry
