@@ -7,6 +7,7 @@ use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use comun::user::Lock;
+use core::sync::atomic::{AtomicUsize, Ordering};
 
 /// Below there are no addresses: they are numbers, like the identifier of a resource.
 const LOWEST: u64 = 0x1_0000;
@@ -48,6 +49,7 @@ pub unsafe fn widen(layout: &Layout, from: u32, to: u64) {
                 Step::Callback(name) => put(to, trampoline(read(from), name)),
                 Step::Security => put(to, security(read(from))),
                 Step::Name => put(to, name(read(from))),
+                Step::Overlapped => put(to, overlapped(read(from), false)),
                 Step::Variant => widen_variant(from, to),
             }
         }
@@ -87,6 +89,7 @@ pub unsafe fn narrow(layout: &Layout, from: u64, to: u32) {
                 Step::Callback(name) => write(to, original(get(from), name)),
                 // It is only read.
                 Step::Security | Step::Name => {}
+                Step::Overlapped => write(to, overlapped_back(get(from))),
                 Step::Variant => copy(from, to as u64, 16),
             }
         }
@@ -160,51 +163,69 @@ unsafe fn name(from: u32) -> u64 {
     *KNOWN.lock().entry(parts).or_insert_with(own)
 }
 
-/// The 64-bit `OVERLAPPED` of each one of the program. It lasts as long as the operation, which nobody says
-/// when it ends: it stays for the next one in the same place.
+/// The 64-bit `OVERLAPPED` of each one of the program, or `IO_STATUS_BLOCK`, which is its start. It lasts as
+/// long as the operation, which nobody says when it ends: it stays for the next one in the same place.
 static OVERLAPPED: Lock<BTreeMap<u32, u64>> = Lock::new(BTreeMap::new());
+
+/// Operations whose result the program does not have yet, and how many there are.
+static STARTED: Lock<Vec<(u32, u64)>> = Lock::new(Vec::new());
+static COUNT: AtomicUsize = AtomicUsize::new(0);
 
 /// `is_new` if an operation starts with it.
 pub unsafe fn overlapped(at: u32, is_new: bool) -> u64 {
     if !is_address(at) {
         return at as u64;
     }
-    let mut known = OVERLAPPED.lock();
-    let own = *known
+    let own = *OVERLAPPED
+        .lock()
         .entry(at)
         .or_insert_with(|| Box::leak(Box::new([0u64; 4])).as_ptr() as u64);
     if is_new {
         unsafe {
-            put(own, read::<u32>(at) as u64);
-            put(own + 8, read::<u32>(at + 4) as u64);
+            put(own, 0);
+            put(own + 8, 0);
             copy(at as u64 + 8, own + 16, 8);
             put(own + 24, read::<i32>(at + 16) as u64);
         }
+        let mut started = STARTED.lock();
+        if !started.contains(&(at, own)) {
+            started.push((at, own));
+        }
+        COUNT.store(started.len(), Ordering::Release);
     }
     own
 }
 
-/// The one of the program, with how it ended.
-pub unsafe fn overlapped_back(own: u64) -> u32 {
-    let found = OVERLAPPED
-        .lock()
-        .iter()
-        .find(|one| *one.1 == own)
-        .map(|one| *one.0);
-    let Some(at) = found else {
-        return own as u32;
-    };
-    unsafe {
-        write(at, get(own) as u32);
-        write(at + 4, get(own + 8) as u32);
+/// The one of the program.
+pub fn overlapped_back(own: u64) -> u32 {
+    let known = OVERLAPPED.lock();
+    let found = known.iter().find(|one| *one.1 == own);
+    found.map_or(own as u32, |one| *one.0)
+}
+
+/// Gives the program the results that there are. It is done whenever it returns from a function: until then
+/// it cannot know that an operation has ended, so what it started it with is still there.
+pub fn show_results() {
+    const PENDING: u32 = 0x103;
+    if COUNT.load(Ordering::Acquire) == 0 {
+        return;
     }
-    at
+    let mut started = STARTED.lock();
+    started.retain(|&(at, own)| {
+        // SAFETY: both are still valid, and the kernel writes the status last.
+        unsafe {
+            let status = (own as *const u32).read_volatile();
+            write(at + 4, ((own + 8) as *const u32).read_volatile());
+            write(at, status);
+            status == PENDING
+        }
+    });
+    COUNT.store(started.len(), Ordering::Release);
 }
 
 enum After {
     Structure(&'static Layout, u32, Box<[u64]>),
     Word(u32, Box<u64>),
-    Overlapped(u64),
     Security(u32, Box<[u64; 5]>),
     /// It is only kept until the function ends.
     Nothing(#[allow(dead_code)] Box<[u64]>),
@@ -322,13 +343,10 @@ impl Arguments {
                         "GetOverlappedResult",
                         "WSAGetOverlappedResult",
                         "CancelIoEx",
+                        "PostQueuedCompletionStatus",
                     ];
                     let is_new = !asks.iter().any(|one| name.starts_with(one));
-                    let own = overlapped(value, is_new);
-                    if is_address(value) {
-                        self.after.push(After::Overlapped(own));
-                    }
-                    own
+                    overlapped(value, is_new)
                 }
                 Code::Security => {
                     // These write a whole one, in one piece.
@@ -431,9 +449,6 @@ impl Arguments {
                 match after {
                     After::Structure(layout, at, new) => narrow(layout, new.as_ptr() as u64, at),
                     After::Word(at, new) => write(at, *new as u32),
-                    After::Overlapped(own) => {
-                        overlapped_back(own);
-                    }
                     After::Security(at, new) => {
                         // Only if it has changed: many are constants.
                         if widen_security(at).is_some_and(|before| before != *new) {

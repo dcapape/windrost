@@ -116,10 +116,22 @@ const ALL: &[(&str, Own, usize)] = &[
     ("GetProcAddress", get_address, 2),
     ("Wow64DisableWow64FsRedirection", without_redirection, 1),
     ("Wow64RevertWow64FsRedirection", without_redirection, 1),
+    ("LdrGetProcedureAddress", native_address, 4),
+    ("NtQuerySystemInformation", lists::system_information, 4),
+    ("ZwQuerySystemInformation", lists::system_information, 4),
+    (
+        "RtlGetNativeSystemInformation",
+        lists::system_information,
+        4,
+    ),
+    ("NtQueryInformationThread", lists::thread_information, 5),
+    ("ZwQueryInformationThread", lists::thread_information, 5),
+    ("GetQueuedCompletionStatus", lists::completion, 5),
     ("GetSystemInfo", system_information, 1),
     ("VirtualQuery", query_memory, 3),
     ("VirtualQueryEx", query_memory, 4),
     ("GlobalMemoryStatus", memory_status, 1),
+    ("GlobalMemoryStatusEx", memory_status_extended, 1),
     ("FormatMessageA", printf::format_message, 7),
     ("FormatMessageW", printf::format_message, 7),
     ("NtQueryInformationProcess", lists::process_information, 5),
@@ -273,10 +285,14 @@ unsafe fn switch_to_fiber(call_: &mut Call) -> u64 {
 
 /// `GetProcAddress(module, name)`.
 unsafe fn get_address(call_: &mut Call) -> u64 {
+    unsafe { address_of(call_.target, call_.signed(0), call_.argument(1)) }
+}
+
+/// With the `GetProcAddress` of 64 bits.
+unsafe fn address_of(get: u64, module: u64, name: u32) -> u64 {
     const NOT_FOUND: u32 = 127;
     unsafe {
-        let (module, name) = (call_.signed(0), call_.argument(1));
-        let found = call(call_.target, &[module, name as u64]);
+        let found = call(get, &[module, name as u64]);
         let module = match module {
             0 => kernel32("GetModuleHandleW", &[0]),
             _ => module,
@@ -300,6 +316,28 @@ unsafe fn get_address(call_: &mut Call) -> u64 {
                 found as u64
             }
         }
+    }
+}
+
+/// `LdrGetProcedureAddress(module, name, number, address)`, whose name says how long it is.
+unsafe fn native_address(call_: &mut Call) -> u64 {
+    const NOT_FOUND: u64 = 0xC000_0139;
+    unsafe {
+        let (module, name) = (call_.signed(0), call_.argument(1));
+        let name = match name {
+            0 => call_.argument(2),
+            _ => {
+                let length = read::<u16>(name) as usize;
+                let from = read::<u32>(name + 4) as u64 as *const u8;
+                let mut text = alloc::vec![0u8; length + 1];
+                text.as_mut_ptr().copy_from_nonoverlapping(from, length);
+                low(text.leak().as_ptr() as u64)
+            }
+        };
+        let get = crate::function("kernel32.dll", "GetProcAddress");
+        let found = address_of(get, module, name);
+        crate::gateway::give(call_.argument(3), found as u32);
+        if found == 0 { NOT_FOUND } else { 0 }
     }
 }
 
@@ -404,6 +442,23 @@ unsafe fn memory_status(call_: &mut Call) -> u64 {
         }
     }
     0
+}
+
+/// The same structure in both, but a program does not have as much room.
+unsafe fn memory_status_extended(call_: &mut Call) -> u64 {
+    const ROOM: u64 = 0x7FFE_0000;
+    /// Where the size of its room and what is left of it are.
+    const TOTAL: u32 = 40;
+    unsafe {
+        let result = call(call_.target, &[call_.signed(0)]);
+        if result as u32 != 0 {
+            let at = call_.argument(0) + TOTAL;
+            let [total, free] = read::<[u64; 2]>(at);
+            let used = total.saturating_sub(free);
+            write(at, [ROOM, ROOM.saturating_sub(used)]);
+        }
+        result
+    }
 }
 
 unsafe fn signed_divide(call: &mut Call) -> u64 {

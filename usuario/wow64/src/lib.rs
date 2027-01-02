@@ -17,6 +17,7 @@ mod cxx;
 mod gateway;
 mod lists;
 mod messages;
+mod native;
 mod own;
 mod printf;
 mod seh;
@@ -189,7 +190,7 @@ pub fn link_name(name: &str, address: u64) -> u32 {
     if let Some(found) = crt::link(name, address) {
         return found;
     }
-    match signatures::function(name) {
+    match native::function(name).or_else(|| signatures::function(name)) {
         Some(signature) if address != 0 => gateway::to_function(address, name, signature),
         _ => 0,
     }

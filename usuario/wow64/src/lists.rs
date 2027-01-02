@@ -412,3 +412,92 @@ pub unsafe fn refuse(call_: &mut Call) -> u64 {
         false => fail(NOT_SUPPORTED),
     }
 }
+
+/// `NtQuerySystemInformation(class, buffer, size, needed)`: those that are the same in both.
+pub unsafe fn system_information(call_: &mut Call) -> u64 {
+    const WRONG_CLASS: u64 = 0xC000_0003;
+    const WRONG_SIZE: u64 = 0xC000_0004;
+    const BASIC: u32 = 0;
+    const NATIVE_BASIC: u32 = 114;
+    /// Processor, performance of each one, interrupts, clock, version of the code, firmware.
+    const SAME: [u32; 9] = [1, 8, 23, 28, 35, 76, 90, 103, 138];
+    unsafe {
+        let (class, to, size) = (call_.argument(0), call_.argument(1), call_.argument(2));
+        if SAME.contains(&class) {
+            let all = [0, 1, 2, 3].map(|index| call_.signed(index));
+            return call(call_.target, &all);
+        }
+        if class != BASIC && class != NATIVE_BASIC {
+            return WRONG_CLASS;
+        }
+        if size != 44 {
+            return WRONG_SIZE;
+        }
+        // Seven numbers, and then three addresses, which processors and how many.
+        let mut own = [0u64; 8];
+        let result = call(
+            call_.target,
+            &[class as u64, own.as_mut_ptr() as u64, 64, 0],
+        );
+        let numbers = own.as_ptr() as *const u32;
+        for index in 0..7 {
+            write(to + index * 4, numbers.add(index as usize).read_volatile());
+        }
+        let processors = (&raw const own[6]).read_volatile() as u32;
+        let count = (&raw const own[7]).read_volatile() as u32;
+        write(to + 28, [0x1_0000u32, 0x7FFE_FFFF, processors, count]);
+        give(call_.argument(3), size);
+        result
+    }
+}
+
+/// `NtQueryInformationThread(thread, class, buffer, size, needed)`.
+pub unsafe fn thread_information(call_: &mut Call) -> u64 {
+    const WRONG_SIZE: u64 = 0xC000_0004;
+    const BASIC: u32 = 0;
+    const START: u32 = 9;
+    unsafe {
+        let (class, to, size) = (call_.argument(1), call_.argument(2), call_.argument(3));
+        let (count, expected) = match class {
+            BASIC => (6, 28),
+            START => (1, 4),
+            _ => {
+                let all = [0, 1, 2, 3, 4].map(|index| call_.signed(index));
+                return call(call_.target, &all);
+            }
+        };
+        if size != expected {
+            return WRONG_SIZE;
+        }
+        let mut own = [0u64; 6];
+        let at = own.as_mut_ptr() as u64;
+        let arguments = [call_.signed(0), class as u64, at, count * 8, 0];
+        let result = call(call_.target, &arguments);
+        let own = (&raw const own).read_volatile();
+        if class == BASIC {
+            // How it ended, its block, its process and itself, its processors and its priorities.
+            let block = own[1] as u32 + comun::wow64::TEB_32 as u32;
+            let (one, other) = (own[5] as u32, (own[5] >> 32) as u32);
+            let all = [own[0], own[2], own[3], own[4]].map(|one| one as u32);
+            write(to, [all[0], block, all[1], all[2], all[3], one, other]);
+        } else {
+            write(to, own[0] as u32);
+        }
+        give(call_.argument(4), size);
+        result
+    }
+}
+
+/// `GetQueuedCompletionStatus(port, count, key, overlapped, ms)`.
+pub unsafe fn completion(call_: &mut Call) -> u64 {
+    unsafe {
+        let mut own = [0u64; 2];
+        let at = own.as_mut_ptr() as u64;
+        let (port, count, ms) = (call_.signed(0), call_.signed(1), call_.argument(4));
+        let result = call(call_.target, &[port, count, at, at + 8, ms as u64]);
+        let [key, overlapped] = (&raw const own).read_volatile();
+        give(call_.argument(2), key as u32);
+        give(call_.argument(3), convert::overlapped_back(overlapped));
+        result
+    }
+}

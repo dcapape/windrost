@@ -28,7 +28,7 @@ NAMED = {"BOOL": "i32", "BOOLEAN": "u8", "HRESULT": "i32", "PCWSTR": "*const u16
 # What `src/special.rs` converts knowing more than its fields.
 OWN = {"OVERLAPPED": "o", "PSECURITY_DESCRIPTOR": "e"}
 # Lists: the parameter and the one that says how many there are.
-LISTS = {"WaitForMultipleObjects": (1, 0), "WaitForMultipleObjectsEx": (1, 0), "MsgWaitForMultipleObjects": (1, 0),
+LISTS = {"GetQueuedCompletionStatusEx": (1, 2), "WaitForMultipleObjects": (1, 0), "WaitForMultipleObjectsEx": (1, 0), "MsgWaitForMultipleObjects": (1, 0),
          "MsgWaitForMultipleObjectsEx": (1, 0), "WSAWaitForMultipleEvents": (1, 0), "SendInput": (1, 0),
          "WSASend": (1, 2), "WSARecv": (1, 2), "WSASendTo": (1, 2), "WSARecvFrom": (1, 2)}
 
@@ -184,6 +184,8 @@ def steps(kind, at32, at64, output):
         output.append(("b", at32, at64, measure(kind, 32)[0]))
     elif kind == "PSECURITY_DESCRIPTOR":
         output.append(("e", at32, at64, 4))
+    elif kind == "STARTED":
+        output.append(("o", at32, at64, 4))
     elif kind == "NAME":
         output.append(("n", at32, at64, 4))
     elif kind == "usize":
@@ -216,6 +218,7 @@ def steps(kind, at32, at64, output):
                 inner = "PSECURITY_DESCRIPTOR"
             # The address of a `UNICODE_STRING`, which has another one inside.
             inner = "NAME" if field == "ObjectName" else inner
+            inner = "STARTED" if field == "lpOverlapped" else inner
             steps(inner, at32 + at, at64 + places64[field], output)
 
 

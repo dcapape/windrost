@@ -13,6 +13,23 @@ const LIBRARY: &str = "msvcrt.dll";
 /// The functions with the same arguments, as in `signatures.txt`. Besides, `p` is a `FILE *` and `c=name`
 /// a function that the program gives.
 const FUNCTIONS: &[(&str, &str)] = &[
+    ("i i u i", "asctime_s _wasctime_s"),
+    ("i i i u", "_mbsncat_s _strset_s_l"),
+    ("i i i", "_cwait _strset _wcsset _iscntrl_l _isctype_l _isdigit_l _isgraph_l _islower_l _isprint_l
+        _ispunct_l _isspace_l _isupper_l _iswalnum_l _iswalpha_l _iswcntrl_l _iswdigit_l _iswgraph_l
+        _iswlower_l _iswprint_l _iswpunct_l _iswspace_l _iswupper_l _iswxdigit_l _isxdigit_l _atoi_l
+        _atodbl _mbsspn"),
+    ("i i", "raise fegetenv feholdexcept fesetenv feupdateenv fesetround _set_output_format _fgetchar
+        _get_output_format"),
+    ("i", "fegetround _get_current_locale"),
+    ("i i Im", "_spawnv _spawnvp _wspawnv _wspawnvp _execv _execvp _wexecv _wexecvp"),
+    ("i p", "clearerr_s"),
+    ("i i u u i u i", "bsearch_s"),
+    ("i i u", "mblen"),
+    ("f f f f", "fmaf"),
+    ("f i", "nanf"),
+    ("q i Im i", "wcstoimax wcstoumax"),
+    ("q i Im i i", "_strtoi64_l _strtoui64_l _wcstoi64_l _wcstoui64_l"),
     ("-", "_tzset _cexit _c_exit abort _fpreset _endthread _invalid_parameter_noinfo _purecall terminate
         _invalid_parameter_noinfo_noreturn _lock_locales _unlock_locales"),
     ("- u", "srand _sleep _beep"),
@@ -86,7 +103,7 @@ const FUNCTIONS: &[(&str, &str)] = &[
     ("i i u i", "strcpy_s strcat_s wcscpy_s wcscat_s _mbscpy_s _mbscat_s "),
     ("i i u i u", "strncpy_s strncat_s wcsncpy_s wcsncat_s memcpy_s memmove_s wmemcpy_s wmemmove_s"),
     ("i i i Im", "strtok_s wcstok_s"),
-    
+
     ("i Im Zm i", "_dupenv_s _wdupenv_s"),
     ("i Zm i u i", "getenv_s _wgetenv_s"),
     ("i Im", "_get_pgmptr _get_wpgmptr"),
@@ -140,7 +157,7 @@ const FUNCTIONS: &[(&str, &str)] = &[
     ("- p i", "setbuf"),
     ("i i i p", "fgets fgetws"),
     ("p i i p", "freopen _wfreopen"),
-    
+
     ("u i u u p", "fread fwrite _fread_nolock _fwrite_nolock"),
     ("u i u u u p", "fread_s"),
     ("i p i i", "fseek"),
@@ -211,7 +228,8 @@ const DECORATED: &[(&str, &str)] = &[
 ];
 
 pub fn shape(name: &str) -> Option<&'static str> {
-    SHAPES.iter().find(|one| one.0 == name).map(|one| one.1)
+    let found = SHAPES.iter().find(|one| one.0 == name).map(|one| one.1);
+    found.or_else(|| crate::native::shape(name))
 }
 
 /// Those that are written here.
@@ -379,7 +397,10 @@ pub fn link(name: &'static str, address: u64) -> Option<u32> {
         }
         return Some(at);
     }
-    if let Some(data) = data(name) {
+    if let Some(one) = cxx::types::ALL.iter().find(|one| one.0 == name) {
+        return Some(gateway::to_own(address, one.0, one.1, one.2));
+    }
+    if let Some(data) = data(name).or_else(|| cxx::types::table(name)) {
         return Some(data);
     }
     let other = |list: &[(&str, &'static str)]| {

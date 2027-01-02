@@ -1,6 +1,8 @@
 //! C++ exceptions of 32-bit programs, with the tables that the compiler of Microsoft leaves in the image. They
 //! are in the format that LLVM also writes (`WinEHStatePass`), and all the addresses in them are whole.
 
+pub mod types;
+
 use crate::gateway::{self, Call, call_32, call_piece, place, resume};
 use crate::seh::{self, CONTINUE_SEARCH, Record, Registers, of};
 use crate::{bytes, low, read, write};
@@ -82,6 +84,46 @@ pub unsafe fn throw(call: &mut Call) -> u64 {
         ..Record::default()
     };
     record.parameters[..3].copy_from_slice(&[MAGIC, thrown[0], thrown[1]]);
+    unsafe { seh::raise_here(record, call) }
+}
+
+type FunctionTypes = &'static [&'static str];
+
+/// Throws an object that is written here, of these types: its own and its bases.
+unsafe fn throw_object(
+    call: &mut Call,
+    object: u32,
+    size: u32,
+    types: FunctionTypes,
+    table: u32,
+) -> ! {
+    let mut list = alloc::vec![types.len() as u32];
+    for name in types {
+        let mut kind = alloc::vec![table, 0];
+        let text: alloc::vec::Vec<u8> = name.bytes().chain([0; 4]).collect();
+        let words = text.chunks_exact(4);
+        kind.extend(words.map(|four| u32::from_le_bytes([four[0], four[1], four[2], four[3]])));
+        let kind = low(kind.leak().as_ptr() as u64);
+        list.push(crate::thread::forever(Conversion {
+            flags: 0,
+            kind,
+            offset: 0,
+            table: -1,
+            in_table: 0,
+            size,
+            copy: 0,
+        }));
+    }
+    let list = low(list.leak().as_ptr() as u64);
+    // `ThrowInfo`: without a destructor, since the object stays.
+    let information = crate::thread::forever([0, 0, 0, list]);
+    let mut record = Record {
+        code: THROWN,
+        flags: ExceptionRecord::NONCONTINUABLE,
+        count: 3,
+        ..Record::default()
+    };
+    record.parameters[..3].copy_from_slice(&[MAGIC, object, information]);
     unsafe { seh::raise_here(record, call) }
 }
 

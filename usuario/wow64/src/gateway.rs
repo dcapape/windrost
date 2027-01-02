@@ -333,6 +333,7 @@ unsafe extern "system" fn gate(frame: &mut Frame) -> u64 {
             }
         },
     };
+    crate::convert::show_results();
     crate::thread::show_error();
     result
 }

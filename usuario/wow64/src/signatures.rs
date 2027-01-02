@@ -72,6 +72,7 @@ pub enum Step {
     Callback(&'static str),
     Security,
     Name,
+    Overlapped,
     Variant,
 }
 
@@ -132,6 +133,7 @@ pub fn layout(name: &'static str) -> Option<&'static Layout> {
             "c" => Step::Callback(more),
             "e" => Step::Security,
             "n" => Step::Name,
+            "o" => Step::Overlapped,
             _ => Step::Variant,
         };
         (at_32, at_64, step)
