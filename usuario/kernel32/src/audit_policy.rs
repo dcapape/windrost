@@ -82,6 +82,32 @@ fn setting(one: &Subcategory, chosen: Policy) -> u32 {
     if bits == 0 { NONE } else { bits }
 }
 
+/// The same by categories, as older programs see it (`POLICY_AUDIT_EVENT_*`): what is noted of any
+/// of the things of each one.
+pub fn settings() -> Result<[u32; CATEGORIES.len()]> {
+    need_to_see()?;
+    let chosen = chosen()?;
+    Ok(core::array::from_fn(|at| {
+        let all = CATEGORIES[at].all.iter();
+        all.fold(0, |bits, one| bits | setting(one, chosen) & !NONE)
+    }))
+}
+
+/// The other way round: what has to be changed for each category to be as it says. What windrost
+/// always notes, or never, is left alone.
+pub fn whole(options: &[u32]) -> impl Iterator<Item = Information> {
+    let given = CATEGORIES.iter().enumerate().zip(options);
+    given.flat_map(|((at, category), &option)| {
+        let all = category.all.iter();
+        let can_change = all.filter(|one| matches!(one.noted, Noted::Chosen(_)));
+        can_change.map(move |one| Information {
+            subcategory: comun::audit::guid(one.number),
+            setting: option,
+            category: comun::audit::category_guid(at),
+        })
+    })
+}
+
 /// Several of something in a block that is released with `AuditFree`.
 unsafe fn give<T: Copy>(all: &[T], target: *mut *mut T) -> Result {
     if target.is_null() {

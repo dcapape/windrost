@@ -31,6 +31,7 @@ mod watch;
 use crate::audit::{Kind, Note};
 use crate::limine;
 use crate::memory::{PAGE_SIZE, frames};
+use crate::names;
 use crate::port::Link;
 use crate::println;
 use crate::scheduler;
@@ -1394,6 +1395,8 @@ fn detach_images(path: &str, follow: bool, with_folders: bool) {
 
 /// Opens a file. The number tells what has happened: opened, created…
 pub fn open(path: &str, options: &OpenOptions) -> Result<(OpenFile, u64)> {
+    let through = names::through_device(path);
+    let path = through.as_deref().unwrap_or(path);
     let opened = open_any(path, options);
     system::file_opened(path, options, &opened);
     opened
@@ -1534,6 +1537,8 @@ impl OpenFile {
     /// Changes the name or the folder. `target` is an NT path.
     pub fn rename(&self, target: &str, replace: bool) -> Result {
         self.require(file::DELETE)?;
+        let through = names::through_device(target);
+        let target = through.as_deref().unwrap_or(target);
         let (letter, rest) = split_drive(target)?;
         if letter != self.drive() {
             return Err(Status::NOT_SAME_DEVICE);
@@ -1552,6 +1557,8 @@ impl OpenFile {
 
     /// Gives the file one more name, in the same drive. `target` is an NT path.
     pub fn add_name(&self, target: &str, replace: bool) -> Result {
+        let through = names::through_device(target);
+        let target = through.as_deref().unwrap_or(target);
         let (letter, _) = split_drive(target)?;
         if letter != self.drive() {
             return Err(Status::NOT_SAME_DEVICE);

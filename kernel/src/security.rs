@@ -15,7 +15,7 @@ use crate::scheduler;
 use crate::sync::SpinLock;
 use alloc::collections::BTreeSet;
 use alloc::string::String;
-use alloc::sync::Arc;
+use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use comun::access::{self, CHANGES, Confined, Identity};
 use comun::keeper;
@@ -31,16 +31,47 @@ pub struct Account {
     pub groups: Vec<u8>,
     /// The number of its session.
     logon: u64,
+    /// The privileges that the local policy gives it, if somebody said which ones.
+    rights: Option<u64>,
+}
+
+/// Those that somebody has signed in with.
+static SIGNED_IN: SpinLock<Vec<Weak<Account>>> = SpinLock::new(Vec::new());
+
+/// Whether some credentials of that session are still open.
+pub fn is_open(logon: u64) -> bool {
+    let all = SIGNED_IN.lock();
+    all.iter()
+        .any(|one| one.strong_count() > 0 && one.upgrade().is_some_and(|one| one.logon == logon))
 }
 
 impl Account {
     /// The number is given here. `groups` has already been checked.
-    pub fn new(user: Vec<u8>, groups: Vec<u8>) -> Arc<Self> {
-        Arc::new(Self {
+    pub fn new(user: Vec<u8>, groups: Vec<u8>, rights: Option<u64>) -> Arc<Self> {
+        let new = Arc::new(Self {
             user,
             groups,
             logon: next_id(),
-        })
+            rights,
+        });
+        let mut all = SIGNED_IN.lock();
+        all.retain(|one| one.strong_count() > 0);
+        all.push(Arc::downgrade(&new));
+        new
+    }
+
+    /// The privileges that its credentials have with that level. Those of an administrator without
+    /// all its rights only have the ones of anyone.
+    fn privileges(&self, level: u32) -> u64 {
+        let usual = privilege::of_level(level);
+        match self.rights {
+            Some(rights) if level < integrity::SYSTEM => {
+                let is_less =
+                    level < integrity::MEDIUM || level < integrity::HIGH && self.is_administrator();
+                if is_less { rights & usual } else { rights }
+            }
+            _ => usual,
+        }
     }
 
     /// The user that windrost comes with.
@@ -53,6 +84,7 @@ impl Account {
                 user: access::USER.to_vec(),
                 groups: access::USUAL_GROUPS.to_vec(),
                 logon: LOGON,
+                rights: None,
             })
         });
         usual.clone()
@@ -239,10 +271,8 @@ impl Token {
             true => level,
             false => level.min(integrity::MEDIUM),
         };
-        let privileges = [
-            privilege::of_level(level),
-            privilege::enabled_at_start(level),
-        ];
+        let has = account.privileges(level);
+        let privileges = [has, has & privilege::enabled_at_start(level)];
         let id = next_id();
         Arc::new(Self {
             id,
@@ -273,7 +303,7 @@ impl Token {
             account: self.account.clone(),
             is_of_system: self.is_of_system,
         });
-        let left = privilege::of_level(copy.level());
+        let left = copy.account.privileges(copy.level());
         *copy.privileges.lock() = self.privileges().map(|bits| bits & left);
         copy
     }
@@ -308,6 +338,10 @@ impl Token {
             true => Ok(()),
             false => Err(Status::PRIVILEGE_NOT_HELD),
         }
+    }
+
+    pub fn is_of_system(&self) -> bool {
+        self.is_of_system
     }
 
     pub fn container(&self) -> Option<&Arc<Container>> {
@@ -358,7 +392,7 @@ impl Token {
     pub fn lower(&self, level: u32) -> Result<(), Status> {
         match self.level.fetch_min(level, SeqCst) >= level {
             true => {
-                self.adjust([0, 0, !privilege::of_level(level)]);
+                self.adjust([0, 0, !self.account.privileges(level)]);
                 Ok(())
             }
             false => Err(Status::PRIVILEGE_NOT_HELD),

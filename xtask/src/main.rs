@@ -198,7 +198,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 215] = [
+const PROGRAMS: [(&str, &str); 217] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -268,10 +268,12 @@ const PROGRAMS: [(&str, &str); 215] = [
     ("reg.exe", SYSTEM),
     ("w32tm.exe", SYSTEM),
     ("smss.exe", SYSTEM),
+    ("csrss.exe", SYSTEM),
+    ("wininit.exe", SYSTEM),
     ("netsh.exe", SYSTEM),
     ("wlansvc.exe", SYSTEM),
     ("lanman.exe", SYSTEM),
-    ("accounts.exe", SYSTEM),
+    ("lsass.exe", SYSTEM),
     ("logon.exe", SYSTEM),
     ("ipconfig.exe", SYSTEM),
     ("regedit.exe", WINDOWS_FOLDER),
@@ -1317,6 +1319,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         TOOLS,
         CONTROL,
         SERVICES,
+        "startup",
     ];
     commands.extend(OTHER_TOOLS);
     // On Windows, Rust links them by itself. Another system would use its own linker and libraries.

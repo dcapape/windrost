@@ -13,7 +13,7 @@ use comun::access::{
     self, ADMINISTRATORS, AUTHENTICATED, CREATOR_GROUP, CREATOR_OWNER, EVERYONE, INTERACTIVE,
     Identity, OWNER_RIGHTS, USERS,
 };
-use comun::nt::{CURRENT_THREAD, Status, integrity, rights, token as operation};
+use comun::nt::{CURRENT_THREAD, integrity, rights, token as operation};
 use core::{ptr, slice};
 
 // --- Identificadores (`SID`) ---
@@ -1132,36 +1132,4 @@ pub unsafe extern "system" fn CreateProcessWithTokenW(
             token, program, line, 0, 0, FALSE, flags, variables, directory, startup, result,
         )
     }
-}
-
-// --- The security authority (`Lsa*`), which does not exist ---
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn LsaOpenPolicy(
-    _system: u64,
-    _attributes: u64,
-    _access: u32,
-    target: *mut u64,
-) -> Status {
-    if !target.is_null() {
-        unsafe { *target = 0 };
-    }
-    Status::NOT_SUPPORTED
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn LsaClose(_policy: u64) -> Status {
-    Status::INVALID_HANDLE
-}
-
-/// It has not given any memory to release.
-#[unsafe(no_mangle)]
-pub extern "system" fn LsaFreeMemory(_block: u64) -> Status {
-    Status::SUCCESS
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn LsaNtStatusToWinError(status: Status) -> u32 {
-    // SAFETY: it has no requirements.
-    unsafe { crate::native::RtlNtStatusToDosError(status) }
 }

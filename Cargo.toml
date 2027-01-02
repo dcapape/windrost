@@ -75,6 +75,7 @@ members = [
     "usuario/mfcodecs",
     "usuario/mfplat",
     "usuario/services",
+    "usuario/startup",
     "usuario/sevenzip",
     "usuario/shell32",
     "usuario/shutdown",
@@ -127,7 +128,7 @@ edition = "2024"
 # Con el permiso adicional de EXCEPTION.md.
 license = "GPL-3.0-or-later"
 
-# Bibliotecas externas: `argon2` es de `accounts.exe`, `fontdue` dibuja las letras, `ttf-parser` es de `dwrite.dll` y `gdi32.dll`, `libm` es de `gdi32.dll`, `msvcrt.dll` y `msvcp140.dll`, `puressh` trae `scp.exe`, `rsurl`, `curl.exe`, `tar`, `flate2` y `zip` son de `tar.exe`, `windows-sys` es de `find.exe`, `ash` es de
+# Bibliotecas externas: `argon2` es de `lsass.exe`, `fontdue` dibuja las letras, `ttf-parser` es de `dwrite.dll` y `gdi32.dll`, `libm` es de `gdi32.dll`, `msvcrt.dll` y `msvcp140.dll`, `puressh` trae `scp.exe`, `rsurl`, `curl.exe`, `tar`, `flate2` y `zip` son de `tar.exe`, `windows-sys` es de `find.exe`, `ash` es de
 # `vulkan.exe`, `unicode-normalization` es de `kernel32.dll`, `tokio` es de `tuberias_tokio.exe` y `lanman.exe`, `smb2` y `smb-server` son de `lanman.exe`, `md-5`, `sha1` y `sha2` son también de `kernel32.dll` (los dos últimos, además, de `ntdll.dll`),
 # `miniz_oxide`, `weezl` y `zune-jpeg`, de las DLL que abren imágenes (`user32.dll`, `oleaut32.dll` y `gdiplus.dll`; la primera, también de `gdi32.dll`, para los PDF), `tiny-skia`, de `d2d1.dll`, `harfrust`, `unicode-bidi`, `unicode-linebreak` y `unicode-script`, de `dwrite.dll` (`unicode-bidi`, también de `usp10.dll`), y las demás son de `gestor.exe` y `crypt32.dll`. La versión es exacta: se cambia con `cargo xtask components update`, que pasa las pruebas antes de aceptarla.
 [workspace.dependencies]
@@ -147,6 +148,7 @@ hash2curve = { version = "=0.14.0", default-features = false }
 hmac = { version = "=0.13.0", default-features = false }
 libm = { version = "=0.2.16", default-features = false }
 lzxd = { version = "=0.2.6", default-features = false }
+md4 = { version = "=0.11.0", default-features = false }
 md-5 = { version = "=0.11.0", default-features = false }
 miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
 msi = { version = "=0.11.1" }

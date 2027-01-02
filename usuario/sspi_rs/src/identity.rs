@@ -40,7 +40,8 @@ struct Extended {
 
 pub struct Credential {
     pub protocol: Protocol,
-    pub identity: CredentialsBuffers,
+    /// None to let in whoever has an account in this computer.
+    pub identity: Option<CredentialsBuffers>,
     /// Which ones `Negotiate` may choose, as programs write it: `!ntlm`.
     pub packages: String,
 }
@@ -70,13 +71,21 @@ impl Credential {
         const VERSION: u32 = 0x200;
         const VERSION_2: u32 = 0x201;
         const WIDE: u32 = 2;
-        // Nobody writes a password when opening windrost, so there is none to use.
-        if identity.is_null() {
-            return Err(error(ErrorKind::NoCredentials, "no user was given"));
-        }
         // To let others in with Kerberos, the computer has to belong to a domain.
         if protocol == Protocol::Kerberos && uses & OUTGOING == 0 {
             return Err(error(ErrorKind::NoCredentials, "no key for this service"));
+        }
+        if identity.is_null() {
+            // To go somewhere else, the program has to say as whom: the password of whoever signs
+            // in is not used on its own.
+            return match uses & OUTGOING {
+                0 => Ok(Self {
+                    protocol,
+                    identity: None,
+                    packages: String::new(),
+                }),
+                _ => Err(error(ErrorKind::NoCredentials, "no user was given")),
+            };
         }
         // SAFETY: the caller guarantees it. The first field of a plain one is an address, which is
         // never that small.
@@ -112,7 +121,7 @@ impl Credential {
             );
             Ok(Self {
                 protocol,
-                identity: CredentialsBuffers::AuthIdentity(identity),
+                identity: Some(CredentialsBuffers::AuthIdentity(identity)),
                 packages: String::from_utf16_lossy(&packages),
             })
         }

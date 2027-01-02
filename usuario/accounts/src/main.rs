@@ -1,19 +1,22 @@
-//! `accounts.exe`: keeps the accounts of this computer and checks their passwords. The kernel opens
-//! it the first time that someone needs it, above all the others: nobody else can read what it keeps
-//! or make credentials for a user.
+//! `lsass.exe`, the local security authority: keeps the accounts of this computer and the local
+//! policy, checks the passwords and makes the credentials of whoever signs in. `wininit.exe` opens
+//! it, above all the others: nobody else can read what it keeps or make credentials for a user.
 
 #![windows_subsystem = "windows"]
 
 mod native;
+mod policy;
 mod profile;
 mod store;
 
 use accounts::guard::Guard;
 use accounts::model::{Secret, check_password};
+use accounts::ntlm::Hash;
 use accounts::operation::*;
 use accounts::{Answer, Parts, Reader, User, error, flag};
 use comun::nt::integrity;
 use native::Client;
+use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -41,9 +44,28 @@ fn one_at_a_time<T>(act: impl FnOnce() -> T) -> T {
     act()
 }
 
+/// What NTLM needs of the passwords that have been right, or set, since windrost started. It is
+/// never written in the disk, where it would be much easier to guess the password from it than from
+/// what is kept: until an account signs in once, nobody comes in with it over the network.
+fn with_hashes<T>(act: impl FnOnce(&mut BTreeMap<u32, Hash>) -> T) -> T {
+    static HASHES: Mutex<BTreeMap<u32, Hash>> = Mutex::new(BTreeMap::new());
+    act(&mut HASHES.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+fn remember(id: u32, password: &str) {
+    with_hashes(|all| match password {
+        "" => drop(all.remove(&id)),
+        password => drop(all.insert(id, Hash::new(password))),
+    });
+}
+
 /// Without a password there is nothing to keep.
 fn secret(password: &str) -> Answer<Option<Secret>> {
     check_password(password)?;
+    let shortest = store::POLICY.get()?.rules.minimum_length as usize;
+    if password.encode_utf16().count() < shortest {
+        return Err(error::PASSWORD_TOO_LONG);
+    }
     if password.is_empty() {
         return Ok(None);
     }
@@ -71,13 +93,15 @@ fn check(name: &str, password: &str, is_here: bool, is_own: bool) -> Answer<User
         }),
     };
     if !is_right {
-        with_guard(|guard| guard.failed(who, seconds()));
+        let rules = store::POLICY.get()?.rules;
+        with_guard(|guard| guard.failed(who, seconds(), &rules));
         return Err(error::LOGON_FAILURE);
     }
     if password.is_empty() && !is_here && !is_own {
         return Err(error::RESTRICTION);
     }
     with_guard(|guard| guard.passed(who));
+    remember(user.id, password);
     match user.is_active() {
         true => Ok(user.clone()),
         false => Err(error::DISABLED),
@@ -88,22 +112,80 @@ fn check(name: &str, password: &str, is_here: bool, is_own: bool) -> Answer<User
 /// its folder.
 fn sign_in(client: &Client, request: &mut Reader) -> Answer<(User, native::Owned, String)> {
     const INTERACTIVE: u32 = 2;
+    const NETWORK_CLEARTEXT: u32 = 8;
     let (name, password) = (request.text()?, request.text()?);
     let kind = request.small()?;
     let is_here = client.level >= integrity::SYSTEM && kind == INTERACTIVE;
     let user = check(&name, &password, is_here, false)?;
+    // Somebody else has checked it, not in front of the computer.
+    let package = if kind == NETWORK_CLEARTEXT {
+        "Negotiate"
+    } else {
+        "NTLM"
+    };
+    let (token, profile) = let_in(&user, kind, package, !password.is_empty())?;
+    Ok((user, token, profile))
+}
+
+/// Once it is known who it is: whether it can come in that way, and with what.
+fn let_in(
+    user: &User,
+    kind: u32,
+    package: &str,
+    has_password: bool,
+) -> Answer<(native::Owned, String)> {
     if user.flags & flag::MUST_CHANGE != 0 {
         return Err(error::MUST_CHANGE);
     }
-    let profile = profile::of(&user)?;
     let groups = store::all()?.groups_of(&user.sid());
-    let token = native::token(&user.sid(), &groups, integrity::MEDIUM)?;
+    let policy = store::POLICY.get()?;
+    policy.may_sign_in(&user.sid(), &groups, kind)?;
+    let longest = u64::from(policy.rules.longest_age);
+    let is_old = longest != 0 && now().saturating_sub(user.password_set) > longest;
+    if is_old && user.flags & flag::NEVER_EXPIRES == 0 && has_password {
+        return Err(error::PASSWORD_EXPIRED);
+    }
+    let profile = profile::of(user)?;
+    let rights = policy.privileges(&user.sid(), &groups);
+    let token = native::token(&user.sid(), &groups, integrity::MEDIUM, rights)?;
+    policy::signed(user, &token, kind, package)?;
     // With a disk that cannot be written it does not stay, but that is no reason to leave anyone out.
     let _ = store::change(|all| {
         all.signed_in(user.id, now());
         Ok(())
     });
-    Ok((user, token, profile))
+    Ok((token, profile))
+}
+
+/// Whoever comes in with NTLM, whose password nobody sends. Why it cannot is not said, except what
+/// only who knows the password is told.
+fn network_sign_in(client: &Client, request: &mut Reader) -> Answer<Parts> {
+    const NETWORK: u32 = 3;
+    const DENIED: u32 = error::LOGON_FAILURE;
+    let (name, domain) = (request.text()?, request.text()?);
+    let challenge = request.take()?.try_into();
+    let challenge: &[u8; 8] = challenge.map_err(|_| error::INVALID_PARAMETER)?;
+    let (response, package) = (request.take()?, request.text()?);
+    let user = store::all()?.user(&name).map_err(|_| DENIED)?.clone();
+    let who = (user.id, false);
+    if with_guard(|guard| guard.is_closed(who, seconds())) {
+        return Err(error::LOCKED);
+    }
+    let Some(hash) = with_hashes(|all| all.get(&user.id).cloned()) else {
+        // Nothing is known of its password, so this does not count as a wrong one.
+        return Err(DENIED);
+    };
+    let Some(key) = hash.check(&name, &domain, challenge, response) else {
+        let rules = store::POLICY.get()?.rules;
+        with_guard(|guard| guard.failed(who, seconds(), &rules));
+        return Err(DENIED);
+    };
+    with_guard(|guard| guard.passed(who));
+    if !user.is_active() {
+        return Err(error::DISABLED);
+    }
+    let (token, _) = let_in(&user, NETWORK, &package, true)?;
+    Ok(Parts::default().number(client.give(&token)?).put(&key))
 }
 
 fn run(client: &Client, request: &mut Reader) -> Answer<Parts> {
@@ -162,8 +244,15 @@ fn change_password(client: &Client, request: &mut Reader) -> Answer<Parts> {
     if user.flags & flag::CANNOT_CHANGE != 0 {
         return Err(error::ACCESS_DENIED);
     }
+    let rules = store::POLICY.get()?.rules;
+    let since = now().saturating_sub(user.password_set);
+    let is_recent = user.password_set != 0 && since < u64::from(rules.shortest_age);
+    if !is_system && (is_recent || rules.history != 0 && old == new) {
+        return Err(error::PASSWORD_TOO_RECENT);
+    }
     let secret = secret(&new)?;
     store::change(|all| all.set_password(&name, secret, now()))?;
+    remember(user.id, &new);
     if is_usual(&name)? {
         native::set_network_password(&new);
     }
@@ -171,6 +260,15 @@ fn change_password(client: &Client, request: &mut Reader) -> Answer<Parts> {
 }
 
 fn attend(client: &Client, what: u64, request: &mut Reader) -> Answer<Parts> {
+    if what == NETWORK_SIGN_IN {
+        if client.level < integrity::MEDIUM {
+            return Err(error::ACCESS_DENIED);
+        }
+        return network_sign_in(client, request);
+    }
+    if what >= RIGHTS {
+        return policy::attend(client, what, request);
+    }
     let needed = match what {
         LIST => integrity::LOW,
         SIGN_IN | RUN | CHANGE_PASSWORD => integrity::MEDIUM,
@@ -195,11 +293,13 @@ fn attend(client: &Client, what: u64, request: &mut Reader) -> Answer<Parts> {
         CHANGE_PASSWORD => return change_password(client, request),
         ADD_USER => {
             let new = User::take(request)?;
-            let secret = match request.number()? {
-                0 => None,
-                _ => secret(&request.text()?)?,
+            let password = match request.number()? {
+                0 => String::new(),
+                _ => request.text()?,
             };
+            let (name, secret) = (new.name.clone(), secret(&password)?);
             store::change(|all| all.add_user(new, secret, now()))?;
+            remember(store::all()?.user(&name)?.id, &password);
         }
         SET_USER => {
             let (name, new) = (request.text()?, User::take(request)?);
@@ -217,13 +317,19 @@ fn attend(client: &Client, what: u64, request: &mut Reader) -> Answer<Parts> {
             };
             let secret = secret(&password)?;
             store::change(|all| all.set_password(&name, secret, now()))?;
+            // It was closed for the password that it no longer has.
+            let id = store::all()?.user(&name)?.id;
+            with_guard(|guard| guard.passed((id, false)));
+            remember(id, &password);
             if is_usual(&name)? {
                 native::set_network_password(&password);
             }
         }
         DELETE_USER => {
             let name = request.text()?;
+            let id = store::all()?.user(&name)?.id;
             store::change(|all| all.delete_user(&name))?;
+            remember(id, "");
         }
         ADD_GROUP => {
             let (name, comment) = (request.text()?, request.text()?);

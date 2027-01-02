@@ -5,6 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+hmac = { workspace = true }
+md-5 = { workspace = true }
 secrecy = { workspace = true }
 sspi = { workspace = true }
 

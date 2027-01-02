@@ -414,7 +414,7 @@ impl Accounts {
 }
 
 /// FNV-1a. It is against what breaks, and not against anyone: nobody else can write the file.
-fn sum(data: &[u8]) -> u64 {
+pub(crate) fn sum(data: &[u8]) -> u64 {
     data.iter().fold(0xCBF2_9CE4_8422_2325, |sum, byte| {
         (sum ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01B3)
     })

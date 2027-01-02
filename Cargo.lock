@@ -8,6 +8,9 @@ version = "0.3.0"
 dependencies = [
  "argon2",
  "comun",
+ "hmac 0.13.0",
+ "md-5 0.11.0",
+ "md4 0.11.0",
 ]
 
 [[package]]
@@ -3070,6 +3073,7 @@ dependencies = [
 name = "secur32"
 version = "0.3.0"
 dependencies = [
+ "accounts",
  "comun",
  "getrandom 0.4.4",
  "rustls",
@@ -3401,6 +3405,8 @@ dependencies = [
 name = "sspi_rs"
 version = "0.3.0"
 dependencies = [
+ "hmac 0.13.0",
+ "md-5 0.11.0",
  "secrecy",
  "sspi",
 ]
@@ -3410,6 +3416,14 @@ name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
+
+[[package]]
+name = "startup"
+version = "0.3.0"
+dependencies = [
+ "comun",
+ "ordenes",
+]
 
 [[package]]
 name = "strength_reduce"

@@ -6,8 +6,11 @@ license.workspace = true
 
 [features]
 # Keeping them and checking the passwords: only for the program that does it.
-keeper = ["dep:argon2"]
+keeper = ["dep:argon2", "dep:hmac", "dep:md-5", "dep:md4"]
 
 [dependencies]
 argon2 = { workspace = true, optional = true }
 comun = { path = "../comun" }
+hmac = { workspace = true, optional = true }
+md-5 = { workspace = true, optional = true }
+md4 = { workspace = true, optional = true }

@@ -1,0 +1,26 @@
+[package]
+name = "startup"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "smss"
+path = "src/smss.rs"
+
+[[bin]]
+name = "csrss"
+path = "src/csrss.rs"
+test = false
+
+[[bin]]
+name = "wininit"
+path = "src/wininit.rs"
+test = false
+
+[dependencies]
+comun = { path = "../../comun" }
+ordenes = { path = "../ordenes" }

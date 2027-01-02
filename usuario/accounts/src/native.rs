@@ -143,28 +143,52 @@ pub fn set_security(path: &Path, parts: u32, descriptor: &str) -> Answer {
 // --- Credentials and programs ---
 
 /// Those of an account, with the groups one after another.
-pub fn token(user: &[u8], groups: &[u8], level: u32) -> Answer<Owned> {
-    const PROCEDURE_NOT_FOUND: u32 = 127;
-    type Control = unsafe extern "system" fn(u32, u64, u64, u64) -> Status;
-    let control = function(c"ntdll.dll", c"NtTokenControl").ok_or(PROCEDURE_NOT_FOUND)?;
+pub fn token(user: &[u8], groups: &[u8], level: u32, rights: u64) -> Answer<Owned> {
     let wanted = token::Account {
         user: user.as_ptr() as u64,
         groups: groups.as_ptr() as u64,
         groups_size: groups.len() as u32,
         level,
+        rights,
     };
     let mut new: Handle = null_mut();
-    // SAFETY: it is of that type, and everything lasts until the end of the call.
-    let status = unsafe {
-        let control: Control = std::mem::transmute(control);
-        let (wanted, new) = (&raw const wanted as u64, &raw mut new as u64);
-        control(token::CREATE, wanted, 0, new)
-    };
+    let place = &raw mut new as u64;
+    control(token::CREATE, &raw const wanted as u64, 0, place)?;
+    Ok(Owned(new))
+}
+
+/// Something about credentials. What the numbers are, which may be pointers that last until the end
+/// of the call, is said by each operation.
+fn control(operation: u32, object: u64, a: u64, b: u64) -> Answer {
+    const PROCEDURE_NOT_FOUND: u32 = 127;
+    type Control = unsafe extern "system" fn(u32, u64, u64, u64) -> Status;
+    let control = function(c"ntdll.dll", c"NtTokenControl").ok_or(PROCEDURE_NOT_FOUND)?;
+    // SAFETY: it is of that type, and whoever calls gives what the operation needs.
+    let status = unsafe { std::mem::transmute::<_, Control>(control)(operation, object, a, b) };
     match status.ok() {
-        Ok(_) => Ok(Owned(new)),
+        Ok(_) => Ok(()),
         // SAFETY: it only looks at the number.
         Err(status) => Err(unsafe { RtlNtStatusToDosError(status.0) }),
     }
+}
+
+/// Whether some credentials of that session are still open.
+pub fn is_open(logon: u64) -> bool {
+    let mut is_open = 0_u32;
+    _ = control(token::IS_OPEN, logon, &raw mut is_open as u64, 0);
+    is_open != 0
+}
+
+/// The number of the session of some credentials (`TOKEN_STATISTICS`).
+pub fn logon_of(token: &Owned) -> Answer<u64> {
+    const STATISTICS: u32 = 10;
+    let (mut data, mut needed) = ([0_u64; 7], 0);
+    // SAFETY: the size is that of the block.
+    done(unsafe {
+        let (place, size) = (data.as_mut_ptr().cast(), size_of_val(&data) as u32);
+        GetTokenInformation(token.0, STATISTICS, place, size, &mut needed)
+    })?;
+    Ok(data[1])
 }
 
 /// `STARTUPINFOW`.
@@ -271,6 +295,8 @@ pub struct Client {
     pub level: u32,
     /// The identifier of its user.
     pub user: Vec<u8>,
+    /// The number of its session.
+    pub logon: u64,
 }
 
 impl Client {
@@ -280,10 +306,12 @@ impl Client {
         let mut token = null_mut();
         // An identifier, where it starts and what it takes.
         let (mut data, mut needed) = ([0u64; 16], 0);
+        let logon;
         // SAFETY: the pointers are valid during the calls, and the size is that of the block.
         unsafe {
             done(OpenProcessToken(process, QUERY, &mut token))?;
             let token = Owned(token);
+            logon = logon_of(&token)?;
             let size = size_of_val(&data) as u32;
             let target = data.as_mut_ptr().cast();
             done(GetTokenInformation(
@@ -301,6 +329,7 @@ impl Client {
             process,
             level,
             user: user.to_vec(),
+            logon,
         })
     }
 

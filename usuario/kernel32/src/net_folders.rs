@@ -693,7 +693,7 @@ pub unsafe extern "system" fn NetShareCheck(
 }
 
 /// The password with which the user that windrost comes with comes in from other computers, or none if
-/// it is empty. `accounts.exe` gives it each time that it changes.
+/// it is empty. `lsass.exe` gives it each time that it changes.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn MiosSetNetworkPassword(password: *const u16) -> u32 {
     let name: Vec<u16> = "usuario".encode_utf16().collect();

@@ -2290,6 +2290,7 @@ fn ask_window(
 }
 
 /// The main windows, and whether each one is of a program that ends when whoever has signed in leaves.
+/// First, those of the programs that have asked to be told before (`SetProcessShutdownParameters`).
 fn main_windows() -> Vec<(u32, bool)> {
     let windows: Vec<_> = {
         let desktop = DESKTOP.lock();
@@ -2297,12 +2298,17 @@ fn main_windows() -> Vec<(u32, bool)> {
         let windows = handles.filter_map(|&handle| desktop.find(handle));
         windows.map(|one| (one.handle, one.process)).collect()
     };
-    let ends = |id| {
+    let about = |(handle, id)| {
         let process = crate::process::find(id);
-        process.is_some_and(|process| process.token.ends_with_session())
+        let level = process.as_ref().map_or(0, |one| one.shutdown_order()[0]);
+        let ends = process.is_some_and(|process| process.token.ends_with_session());
+        (level, handle, ends)
     };
+    let mut windows: Vec<_> = windows.into_iter().map(about).collect();
+    // Those of the same level stay as they are on the screen.
+    windows.sort_by_key(|one| core::cmp::Reverse(one.0));
     let windows = windows.into_iter();
-    windows.map(|(handle, id)| (handle, ends(id))).collect()
+    windows.map(|(_, handle, ends)| (handle, ends)).collect()
 }
 
 /// Tells them that this ends, or that in the end it does not, and waits for them to save what they

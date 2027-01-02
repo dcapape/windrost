@@ -364,7 +364,9 @@ pub fn plug(
     };
     let can_write = reason == 0;
     let letters = LETTERS.lock();
-    let is_free = |&letter: &char| find(letter).is_none() && shared::drive(letter).is_none();
+    let is_free = |&letter: &char| {
+        find(letter).is_none() && shared::drive(letter).is_none() && !crate::names::is_given(letter)
+    };
     let letter = wanted.into_iter().chain('D'..='Z').find(is_free);
     let letter = letter.ok_or(Status::NO_MEMORY)?;
     match &volume {

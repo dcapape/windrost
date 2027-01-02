@@ -533,11 +533,23 @@ pub unsafe extern "system" fn GetFinalPathNameByHandleW(
 pub unsafe extern "system" fn MoveFileExW(from: *const u16, to: *const u16, flags: u32) -> Bool {
     const REPLACE: u32 = 1;
     const COPY_ALLOWED: u32 = 2;
+    const DELAY_UNTIL_REBOOT: u32 = 4;
+    let replaces = flags & REPLACE != 0;
+    if flags & DELAY_UNTIL_REBOOT != 0 {
+        // It cannot be copied then.
+        if flags & COPY_ALLOWED != 0 || from.is_null() {
+            return fail(error::INVALID_PARAMETER);
+        }
+        let (from, to) = unsafe { (wide(from), (!to.is_null()).then(|| wide(to))) };
+        return match crate::csr::move_later(from, to, replaces) {
+            Ok(()) => TRUE,
+            Err(code) => fail(code),
+        };
+    }
     if to.is_null() {
-        return fail(error::NOT_SUPPORTED); // delete it on restart
+        return fail(error::INVALID_PARAMETER);
     }
     let handle = unsafe { open_existing(from, file::DELETE, file::OPEN_REPARSE_POINT) };
-    let replaces = flags & REPLACE != 0;
     let done = handle.and_then(|handle| rename(handle.0, unsafe { wide(to) }, replaces));
     if done == Err(Status::NOT_SAME_DEVICE) && flags & COPY_ALLOWED != 0 {
         let is_folder = unsafe { GetFileAttributesW(from) };
@@ -918,14 +930,13 @@ pub unsafe extern "system" fn QueryDosDeviceW(
                 list.extend([letter, COLON, 0]);
             }
         }
-        &[letter, COLON] => match drive_device(letter) {
+        name => match crate::csr::device_of(name) {
             Ok(device) => {
                 list = device;
                 list.push(0);
             }
             Err(_) => return fail(error::FILE_NOT_FOUND) as u32,
         },
-        _ => return fail(error::FILE_NOT_FOUND) as u32,
     }
     list.push(0);
     if target.is_null() || (size as usize) < list.len() {

@@ -92,31 +92,6 @@ pub unsafe extern "system" fn DeriveCapabilitySidsFromName(
     }
 }
 
-#[unsafe(no_mangle)]
-pub extern "system" fn LsaLookupOpenLocalPolicy(
-    _attributes: u64,
-    _access: u32,
-    _target: u64,
-) -> Status {
-    Status::NOT_SUPPORTED
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn LsaLookupGetDomainInfo(_policy: u64, _class: u32, _target: u64) -> Status {
-    Status::INVALID_HANDLE
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn LsaLookupClose(_policy: u64) -> Status {
-    Status::INVALID_HANDLE
-}
-
-/// None has been given that needs freeing.
-#[unsafe(no_mangle)]
-pub extern "system" fn LsaLookupFreeMemory(_block: u64) -> Status {
-    Status::SUCCESS
-}
-
 // --- The inside of the graphics card, which cannot be seen in windrost ---
 
 macro_rules! no_adapter {
