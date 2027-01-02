@@ -72,8 +72,8 @@ const TABLE_AT: usize = 0x800;
 const PIECES_AT: usize = TABLE_AT + 0x80;
 
 const PATIENCE_MS: u64 = 5000;
-/// The disk may have to save all it had.
-const FLUSH_PATIENCE_MS: u64 = 30_000;
+/// The disk may have to save all it had, or belong to a virtual machine whose computer is busy.
+const DATA_PATIENCE_MS: u64 = 30_000;
 
 /// Turning the interrupts on or off, and clearing what they were for, is done by only one at a time: if
 /// not, that of a command could be taken for that of the previous one, and go on calling.
@@ -268,8 +268,8 @@ impl Ahci {
             causes & FAILED != 0
         };
         let patience = match command {
-            FLUSH => FLUSH_PATIENCE_MS,
-            _ => PATIENCE_MS,
+            IDENTIFY => PATIENCE_MS,
+            _ => DATA_PATIENCE_MS,
         };
         let is_done = || port.read::<u32>(ISSUED) & 1 == 0 || has_failed();
         let ask = || {

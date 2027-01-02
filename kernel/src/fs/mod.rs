@@ -477,6 +477,15 @@ fn needed_to_rewrite(disposition: u32) -> u32 {
     }
 }
 
+/// Can a file be open twice, each time with this access and letting others do that?
+///
+/// Whoever only looks at the attributes gets in nobody's way.
+fn coexist((access, share): (u32, u32), (other, other_share): (u32, u32)) -> bool {
+    access & SHARED_ACCESS == 0
+        || other & SHARED_ACCESS == 0
+        || allows(other_share, access) && allows(share, other)
+}
+
 /// Does `share` allow someone else to have the file open with these permissions?
 fn allows(share: u32, access: u32) -> bool {
     (access & READ_ACCESS == 0 || share & file::SHARE_READ != 0)
@@ -850,12 +859,7 @@ impl Files {
             if names.any(|name| name.delete_pending) {
                 return Err(Status::DELETE_PENDING);
             }
-            // Whoever only looks at the attributes gets in nobody's way.
-            let compatible = |h: &Handle| {
-                access & SHARED_ACCESS == 0
-                    || h.access & SHARED_ACCESS == 0
-                    || allows(h.share, access) && allows(request.share, h.access)
-            };
+            let compatible = |h: &Handle| coexist((access, request.share), (h.access, h.share));
             if !shared.handles.iter().all(compatible) {
                 return Err(Status::SHARING_VIOLATION);
             }
