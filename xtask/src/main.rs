@@ -2937,6 +2937,7 @@ const SCENARIOS: [Scenario; 202] = [
         expected: &[
             "English: Image viewer",
             "Spanish: Visor de imágenes",
+            "closed when starting: 40 times",
             "it is opened: true",
             "under the pointer it stays: true",
             "it is larger: true",
@@ -2951,6 +2952,7 @@ const SCENARIOS: [Scenario; 202] = [
             "the video stops: true",
             "the video zooms",
             "after the last one, the first one",
+            "in a hurry: 20 times",
             "without the one deleted: true",
             "it goes on: true",
             "viewer closed",

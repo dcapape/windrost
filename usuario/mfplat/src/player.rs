@@ -799,6 +799,8 @@ impl IMFPMediaPlayer_Impl for MediaPlayer_Impl {
         Ok(())
     }
     fn Shutdown(&self) -> Result<()> {
+        // What is still being opened must not take the player when it is already going.
+        *lock(&self.core.player) = 0;
         lock(&self.core.state).phase = MFP_MEDIAPLAYER_STATE_SHUTDOWN;
         self.core.clear();
         Ok(())

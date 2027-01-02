@@ -147,7 +147,9 @@ struct State {
     /// Whether the threads can work in this turn.
     is_open: bool,
     start: i64,
-    /// How many are waiting for another turn.
+    /// How many are waiting for another turn, now. Each thread counts itself when it starts to wait
+    /// and when it stops: one that has not yet seen its turn is still waiting, so it can be closed
+    /// again without it.
     parked: usize,
     is_over: bool,
 }
@@ -372,7 +374,6 @@ impl Control {
         let mut state = lock(&self.shared.state);
         state.start = place;
         state.is_open = true;
-        state.parked = 0;
         drop(state);
         self.shared.changed.notify_all();
         Ok(())
@@ -398,7 +399,6 @@ fn run_lane(mut lane: Lane, shared: &Shared, commands: &Sender<Command>) {
     let mut last = 0;
     loop {
         let mut state = lock(&shared.state);
-        // It says that it is no longer doing anything only once for each turn.
         state.parked += 1;
         shared.changed.notify_all();
         while !state.is_over && (!state.is_open || state.turn == last) {
@@ -410,6 +410,7 @@ fn run_lane(mut lane: Lane, shared: &Shared, commands: &Sender<Command>) {
         if state.is_over {
             return;
         }
+        state.parked -= 1;
         let (turn, start) = (state.turn, state.start);
         last = turn;
         drop(state);
