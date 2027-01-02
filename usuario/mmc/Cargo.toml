@@ -4,6 +4,14 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[[bin]]
+name = "mmc"
+path = "src/main.rs"
+
+[[bin]]
+name = "drvinst"
+path = "src/drvinst.rs"
+
 [dependencies]
 comun = { path = "../../comun" }
 inf = { path = "../../inf" }

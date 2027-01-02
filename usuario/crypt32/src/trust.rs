@@ -6,7 +6,7 @@ use crate::chain::Revocation;
 use crate::der::{self, Reader};
 use crate::layout::Layout;
 use crate::message::{put_signer, reversed};
-use crate::publisher::{self, Verdict};
+use crate::publisher::{self, FOR_DRIVERS, FOR_PROGRAMS, Verdict};
 use crate::revoked::Search;
 use crate::signed::{Algorithm, Signed, embedded, unsigned_parts};
 use crate::{Bool, GetSystemTimeAsFileTime, SetLastError, error, file, finish, hash};
@@ -301,10 +301,12 @@ struct Wishes {
     revocation: Option<Revocation>,
     /// The date of the signature does not extend the life of the certificate.
     expires: bool,
+    /// Which roots count, as `publisher` names them.
+    uses: u8,
 }
 
 impl Wishes {
-    unsafe fn read(data: *const Data) -> Self {
+    unsafe fn read(data: *const Data, uses: u8) -> Self {
         const WHOLE_CHAIN: u32 = 1;
         const CHECK_NONE: u32 = 0x10;
         const CHECK_END: u32 = 0x20;
@@ -326,6 +328,7 @@ impl Wishes {
                 signed: None,
             }),
             expires: flags & LIFETIME_SIGNING != 0,
+            uses,
         }
     }
 }
@@ -444,7 +447,7 @@ fn check_listed<'a>(
     if !is_there {
         return (refused(NO_SIGNATURE), None);
     }
-    let verdict = publisher::check(&message, wishes.revocation, wishes.expires);
+    let verdict = publisher::check(&message, wishes.revocation, wishes.expires, wishes.uses);
     (verdict, Some(catalog))
 }
 
@@ -465,7 +468,7 @@ fn check_message(message: &Signed, parts: &[&[u8]], wishes: &Wishes) -> Verdict 
     if hash::of(algorithm, parts) != digest {
         return alone(BAD_DIGEST);
     }
-    let verdict = publisher::check(message, wishes.revocation, wishes.expires);
+    let verdict = publisher::check(message, wishes.revocation, wishes.expires, wishes.uses);
     // With MD5 or SHA-1, another program could have the same hash.
     match verdict.error {
         OK if !matches!(algorithm, hash::MD5 | hash::SHA1) => verdict,
@@ -482,10 +485,26 @@ const GENERIC: [u8; 16] = [
     0x6B, 0xC5, 0xAA, 0x00, 0x44, 0xCD, 0xD0, 0x11, 0x8C, 0xC2, 0x00, 0xC0, 0x4F, 0xC2, 0x95, 0xEE,
 ];
 
-/// `DRIVER_ACTION_VERIFY`. Any company that is trusted for programs will do, not only Microsoft.
+/// `DRIVER_ACTION_VERIFY`. Any company that is trusted for programs will do, not only Microsoft, and
+/// windrost itself.
 const OF_DRIVER: [u8; 16] = [
     0xC3, 0xE6, 0x50, 0xF7, 0xEE, 0x38, 0xD1, 0x11, 0x85, 0xE5, 0x00, 0xC0, 0x4F, 0xC2, 0x95, 0xEE,
 ];
+
+/// Only the drivers of windrost: {5D0C9B1E-6A37-4C52-9E0B-77696E64726F}. Windows does not have it.
+const OF_OWN_DRIVER: [u8; 16] = [
+    0x1E, 0x9B, 0x0C, 0x5D, 0x37, 0x6A, 0x52, 0x4C, 0x9E, 0x0B, 0x77, 0x69, 0x6E, 0x64, 0x72, 0x6F,
+];
+
+/// The roots that count for each thing that can be asked.
+fn uses_of(action: &[u8; 16]) -> Option<u8> {
+    match *action {
+        GENERIC => Some(FOR_PROGRAMS),
+        OF_DRIVER => Some(FOR_PROGRAMS | FOR_DRIVERS),
+        OF_OWN_DRIVER => Some(FOR_DRIVERS),
+        _ => None,
+    }
+}
 
 /// It asks the user nothing, even if the program allows it.
 #[unsafe(no_mangle)]
@@ -510,9 +529,9 @@ pub unsafe extern "system" fn WinVerifyTrust(
                 }
                 OK
             }
-            (Some(&action), _) if ![GENERIC, OF_DRIVER].contains(&action) => UNKNOWN_PROVIDER,
+            (Some(action), _) if uses_of(action).is_none() => UNKNOWN_PROVIDER,
             (_, Some(data)) if ![FILE, CATALOG].contains(&data.kind) => UNKNOWN_FORM,
-            (_, Some(data)) => match data.file.as_ref() {
+            (Some(action), Some(data)) => match data.file.as_ref() {
                 Some(description) => {
                     let (path, catalog) = match data.kind {
                         CATALOG => {
@@ -522,7 +541,7 @@ pub unsafe extern "system" fn WinVerifyTrust(
                         _ => (description.path, None),
                     };
                     let file = file::read(path);
-                    let wishes = Wishes::read(data);
+                    let wishes = Wishes::read(data, uses_of(action).unwrap_or(0));
                     let unread = Verdict {
                         error: FILE_ERROR,
                         path: Vec::new(),

@@ -30,7 +30,7 @@ impl Recording {
             return Err(Status::INVALID_PARAMETER);
         }
         let mut engine = ENGINE.lock();
-        let engine = engine.as_mut().filter(|engine| engine.card.can_record());
+        let engine = engine.as_mut().filter(|engine| engine.can_record());
         let engine = engine.ok_or(Status::INVALID_DEVICE_REQUEST)?;
         let recording = Arc::new(Self(Mutex::new(State {
             event: None,

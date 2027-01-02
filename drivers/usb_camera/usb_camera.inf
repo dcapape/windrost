@@ -1,0 +1,62 @@
+; The cameras that are as the USB specification says (USB Video Class).
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Camera
+ClassGuid   = {CA3E7AB9-B4C3-4AE6-8251-579EF933890F}
+Provider    = %Maker%
+DriverVer   = 01/02/2027,1.0.0.0
+CatalogFile = usb_camera.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[SourceDisksNames]
+1 = %Disk%
+
+[SourceDisksFiles]
+usb_camera.sys = 1
+
+[ClassInstall32]
+AddReg = Class.Keys
+
+[Class.Keys]
+HKR,,, 0, %ClassName%
+HKR,, IconPath, 0x10000, "%%SystemRoot%%\System32\setupapi.dll,-20"
+
+[Manufacturer]
+%Maker% = Models, NTamd64
+
+[Models.NTamd64]
+%Device% = Camera, USB\Class_0E&SubClass_03, USB\Class_0E&SubClass_01
+
+[Camera.NTamd64]
+CopyFiles = Camera.Files
+
+[Camera.Files]
+usb_camera.sys
+
+[Camera.NTamd64.Services]
+AddService = windrost_usb_camera, 0x00000002, Camera.Service
+
+[Camera.Service]
+DisplayName   = %Service%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %12%\usb_camera.sys
+
+[Strings]
+Maker     = "windrost"
+Disk      = "Drivers of windrost"
+ClassName = "Cameras"
+Device    = "USB Camera"
+Service   = "USB cameras"
+
+[Strings.0C0A]
+Maker     = "windrost"
+Disk      = "Controladores de windrost"
+ClassName = "Cámaras"
+Device    = "Cámara USB"
+Service   = "Cámaras USB"

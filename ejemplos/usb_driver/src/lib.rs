@@ -10,6 +10,7 @@ mod bus;
 #[path = "../../test_driver/src/ntoskrnl.rs"]
 #[allow(dead_code, reason = "it is shared with the other ones")]
 mod ntoskrnl;
+#[allow(dead_code, reason = "it is shared with that of the cameras")]
 mod usb;
 
 use bus::*;
@@ -361,7 +362,7 @@ unsafe extern "win64" fn control(device: *mut Device, irp: *mut Irp) -> i32 {
             order::RESET => (port(own.below, RESET_PORT), 0),
             order::CYCLE => (port(own.below, CYCLE_PORT), 0),
             order::CHOOSE => {
-                let mut urb = SelectInterface::new(own.handle, own.number);
+                let mut urb = SelectInterface::new(own.handle, own.number, 0);
                 let status = submit(own.below, (&raw mut urb).cast());
                 if status >= 0 {
                     own.take_endpoints(&raw const urb.interface);

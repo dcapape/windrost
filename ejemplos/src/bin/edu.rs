@@ -291,6 +291,27 @@ fn look_online(id: &str) {
         look("/good").map(|one| one.is_none()),
         Ok(true),
     );
+    check("removing it", drivers::remove("oem0.inf", true), Ok(()));
+    check_state("without a driver, before looking on its own", NO_DRIVER);
+    // On its own, one that is not signed is not installed, and nothing is asked.
+    look("/good").expect("it is there");
+    driver_question::asked();
+    let ended = std::process::Command::new(r"C:\Windows\System32\drvinst.exe").status();
+    check(
+        "looking on its own",
+        ended.map(|one| one.success()).ok(),
+        Some(true),
+    );
+    check("nothing is asked", driver_question::asked(), 0);
+    check_state(
+        "one that is not signed is not installed on its own",
+        NO_DRIVER,
+    );
+    let found = look("/good").expect("it is there").expect("it is good");
+    let inf = found.folder().join("edu_driver.inf");
+    let result = drivers::update_with(0, id, &inf.to_string_lossy());
+    check("somebody can install it", result, Ok(false));
+    drop(found);
     _ = key.delete_value("Catalog");
     check("removing it", drivers::remove("oem0.inf", true), Ok(()));
     check_state("without a driver again", NO_DRIVER);

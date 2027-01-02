@@ -8,6 +8,7 @@
 mod attributes;
 mod audio;
 mod buffers;
+mod camera;
 mod chain;
 mod classes;
 mod clock;

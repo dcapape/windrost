@@ -14,7 +14,7 @@ pub static OF_BUS: Guid = [
 ];
 
 // `IOCTL_INTERNAL_USB_…`.
-const SUBMIT_URB: u32 = 0x22_0003;
+pub const SUBMIT_URB: u32 = 0x22_0003;
 pub const RESET_PORT: u32 = 0x22_0007;
 const PORT_STATUS: u32 = 0x22_0013;
 pub const CYCLE_PORT: u32 = 0x22_001F;
@@ -30,7 +30,7 @@ pub struct Head {
 }
 
 impl Head {
-    fn new<T>(function: u16) -> Self {
+    pub fn new<T>(function: u16) -> Self {
         Self {
             size: size_of::<T>() as u16,
             function,
@@ -152,7 +152,7 @@ pub struct SelectInterface {
 }
 
 impl SelectInterface {
-    pub fn new(configuration: u64, number: u8) -> Self {
+    pub fn new(configuration: u64, number: u8, setting: u8) -> Self {
         const SELECT_INTERFACE: u16 = 1;
         // SAFETY: they only have integers.
         let mut all: Self = unsafe { core::mem::zeroed() };
@@ -160,7 +160,14 @@ impl SelectInterface {
         all.configuration = configuration;
         all.interface.size = (size_of::<Interface>() + size_of::<[Pipe; 2]>()) as u16;
         all.interface.number = number;
+        all.interface.setting = setting;
         all
+    }
+
+    /// How the bus calls one of its endpoints, once it has been chosen.
+    pub fn pipe_of(&self, address: u8) -> u64 {
+        let found = self.pipes.iter().find(|one| one.address == address);
+        found.map_or(0, |one| one.handle)
     }
 }
 
@@ -266,8 +273,8 @@ unsafe fn ask(below: *mut Device, code: u32, first: u64) -> i32 {
 }
 
 /// The size of an `IO_STACK_LOCATION`, and where its routine and its context are.
-const STACK: usize = 72;
-const ROUTINE: usize = 56;
+pub const STACK: usize = 72;
+pub const ROUTINE: usize = 56;
 
 pub unsafe fn submit(below: *mut Device, urb: *mut u8) -> i32 {
     unsafe { ask(below, SUBMIT_URB, urb as u64) }
@@ -283,7 +290,7 @@ pub unsafe fn port_state(below: *mut Device) -> u32 {
     state
 }
 
-type Completion = unsafe extern "win64" fn(*mut Device, *mut Irp, *mut c_void) -> i32;
+pub type Completion = unsafe extern "win64" fn(*mut Device, *mut Irp, *mut c_void) -> i32;
 
 /// The request of a program becomes the one that carries the URB.
 pub unsafe fn send_with(
@@ -332,6 +339,23 @@ pub unsafe fn vendor(
     is_in: bool,
 ) -> (i32, u32) {
     let mut urb = Vendor::new(request, buffer, size, is_in);
+    let status = unsafe { submit(below, (&raw mut urb).cast()) };
+    (status, urb.rest.size)
+}
+
+/// What a class of devices understands, about one of its interfaces.
+pub unsafe fn of_class(
+    below: *mut Device,
+    [request, interface]: [u8; 2],
+    value: u16,
+    buffer: *mut u8,
+    size: u32,
+    is_in: bool,
+) -> (i32, u32) {
+    const CLASS_INTERFACE: u16 = 0x1B;
+    let mut urb = Vendor::new(request, buffer, size, is_in);
+    urb.head = Head::new::<Vendor>(CLASS_INTERFACE);
+    (urb.value, urb.index) = (value, interface.into());
     let status = unsafe { submit(below, (&raw mut urb).cast()) };
     (status, urb.rest.size)
 }

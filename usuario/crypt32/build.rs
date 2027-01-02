@@ -4,7 +4,12 @@
 use std::path::Path;
 
 /// What each list is for: `trust.rs` knows them by the same numbers.
-const LISTS: [(&str, u8); 2] = [("codesignctl.pem", 1), ("timestampctl.pem", 2)];
+/// `drivers.pem` has those of `windrost-drivers`. While it is empty, no driver is of windrost.
+const LISTS: [(&str, u8); 3] = [
+    ("codesignctl.pem", 1),
+    ("timestampctl.pem", 2),
+    ("drivers.pem", 4),
+];
 
 fn decode(text: &str) -> Vec<u8> {
     const LETTERS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

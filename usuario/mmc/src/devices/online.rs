@@ -1,6 +1,6 @@
 //! Looking for a driver on the Internet: in the index of a catalogue (`inf::catalogue`), which is
 //! downloaded whole so that nobody is told what this computer has. The test of the drivers, `edu.exe`, also
-//! uses this file.
+//! and `drvinst.exe` also use this file.
 
 use inf::catalogue::{self, Entry, Found};
 use ordenes::devices::{Sheet, Value, key};
@@ -238,7 +238,7 @@ fn download(address: &str, mut take: impl FnMut(&[u8]) -> Result) -> Result {
     }
 }
 
-fn catalogue(progress: &Progress) -> Result<Vec<Entry>> {
+pub fn catalogue(progress: &Progress) -> Result<Vec<Entry>> {
     const LIMIT: usize = 64 << 20;
     let chosen = Key::parse(SETTINGS).and_then(|key| key.open(registry::READ).ok());
     let chosen = chosen.and_then(|key| key.value("Catalog").ok());
@@ -334,13 +334,17 @@ fn fetch(entry: &Entry, progress: &Progress) -> Result<Package> {
 /// The package with the best driver for a device. `None` if there is none, or if this computer already
 /// has it.
 pub fn search(id: &str, progress: &Progress) -> Result<Option<Package>> {
-    let all = catalogue(progress)?;
+    search_in(&catalogue(progress)?, id, progress)
+}
+
+/// The same, in a catalogue that has already been downloaded.
+pub fn search_in(all: &[Entry], id: &str, progress: &Progress) -> Result<Option<Package>> {
     let sheet = Sheet::open(id);
     let ids = [key::HARDWARE, key::COMPATIBLE].map(|key| match sheet.get(&key) {
         Some(Value::Texts(texts)) => texts,
         _ => Vec::new(),
     });
-    let best = match catalogue::find(&all, &ids.concat(), env!("CARGO_PKG_VERSION")) {
+    let best = match catalogue::find(all, &ids.concat(), env!("CARGO_PKG_VERSION")) {
         Found::This(best) => best,
         Found::Later(one) => return Err(Problem::Later(catalogue::numbers(&one.since))),
         Found::Nothing => return Ok(None),

@@ -28,6 +28,7 @@ mod shared;
 #[path = "../../usuario/gestor/src/shortcut.rs"]
 #[allow(dead_code)]
 mod shortcut;
+mod signing;
 mod sound;
 mod stick;
 mod vbox;
@@ -56,8 +57,12 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// The DLLs and the programs that only use them.
-const PACKAGES: [&str; 56] = [
+const PACKAGES: [&str; 60] = [
     "edu_driver",
+    "amd_microphone",
+    "microphone_driver",
+    "sd_host",
+    "usb_camera",
     "message_driver",
     "kmdf",
     "kmdf_driver",
@@ -153,6 +158,8 @@ const UPDATE: &str = "windrost-update";
 const EXPLORER: &str = "explorer";
 /// What `.wav` files are opened with.
 const PLAYER: &str = "player";
+/// What the cameras see.
+const CAMERA: &str = "camera";
 /// One to find out whether the sound is heard.
 const SAMPLE: &str = r"C:\Users\usuario\Music\Prueba de sonido.wav";
 /// And the one that installs the `.msi` packages, which also needs `dlltool`.
@@ -181,6 +188,8 @@ const WINDOWS_FOLDER: &str = r"C:\Windows";
 const SYSTEM: &str = r"C:\Windows\System32";
 /// The test programs, and the one given to `run`.
 const TESTS: &str = r"C:\Pruebas";
+/// The drivers that are downloaded when there is a device for them.
+const OWN_DRIVERS: [&str; 3] = ["amd_microphone", "sd_host", "usb_camera"];
 const D3D12: &str = "d3d12.dll";
 const PROGRAM_FILES: &str = r"C:\Program Files";
 /// The folder of Rustyard, with what it installs. It belongs to the user, like the one of its
@@ -190,7 +199,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 212] = [
+const PROGRAMS: [(&str, &str); 219] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -269,9 +278,11 @@ const PROGRAMS: [(&str, &str); 212] = [
     ("permissions.exe", SYSTEM),
     ("fontview.exe", SYSTEM),
     ("mmc.exe", SYSTEM),
+    ("drvinst.exe", SYSTEM),
     ("windrost-update.exe", SYSTEM),
     ("explorer.exe", WINDOWS_FOLDER),
     ("player.exe", SYSTEM),
+    ("camera.exe", SYSTEM),
     ("msi.dll", SYSTEM),
     ("msiexec.exe", SYSTEM),
     ("procesos.exe", TESTS),
@@ -366,6 +377,11 @@ const PROGRAMS: [(&str, &str); 212] = [
     ("property_pages.exe", TESTS),
     ("test_driver.dll", TESTS),
     ("edu_driver.dll", TESTS),
+    ("microphone_driver.dll", TESTS),
+    ("microphone_test.exe", TESTS),
+    ("camera_test.exe", TESTS),
+    ("packages.exe", TESTS),
+    ("sd_card.exe", TESTS),
     ("edu.exe", TESTS),
     ("message_driver.dll", TESTS),
     ("kmdf_driver.dll", TESTS),
@@ -933,6 +949,11 @@ Usage: cargo xtask <command>
                 tries a real USB adapter of this computer, such as 0489:e0d8, in a
                 temporary machine. Meanwhile, Windows does not have it
   test [name]   runs the tests in temporary virtual machines
+  drivers-key   makes the key that signs the drivers of windrost, and keeps it in the secrets of
+                their repository. It is only done once. With a folder, it makes one for tests, there
+  build-drivers <folder>
+                builds the drivers that windrost downloads when there is a device for them, and
+                leaves each one in a folder in there
   drivers <folder> <https://address>
                 prepares in target/drivers a catalogue of drivers, to publish it at that
                 address: each one in a folder, with its license
@@ -987,6 +1008,9 @@ fn main() -> ExitCode {
         ["try", folder, command, ref steps @ ..] => folder::run(folder, command, steps),
         ["adapter", device] => adapter::run(device),
         ["apps", ref names @ ..] => apps::run(names),
+        ["drivers-key"] => signing::new_key(),
+        ["drivers-key", folder] => signing::new_test_key(Path::new(folder)),
+        ["build-drivers", folder] => build_own_drivers(Path::new(folder)),
         ["drivers", folder, address] => drivers::run(Path::new(folder), address),
         ["disk", path] => new_disk(Path::new(path)),
         ["measure", ref arguments @ ..] => benchmark::run(arguments),
@@ -1148,6 +1172,38 @@ fn llvm_linker(tools: &str) -> Result<String> {
     Ok(folder.display().to_string().replace('\\', "/"))
 }
 
+/// Builds the drivers that are not in the image, and leaves each one in a folder of its own, with its license,
+/// as `cargo xtask drivers` wants them.
+fn build_own_drivers(target: &Path) -> Result {
+    let tools = windows_tools()?;
+    let flags = [
+        format!("-Cdlltool={}", std::env::current_exe()?.display()),
+        format!("-Clinker={tools}/bin/gcc-ld/ld.lld.exe"),
+        "-Clinker-flavor=ld".into(),
+        "-Clink-self-contained=no".into(),
+        format!("-L{tools}/lib/self-contained"),
+    ];
+    let flags = format!("target.{WINDOWS}.rustflags={flags:?}");
+    let panic = format!("profile.{}.panic=\"abort\"", profile());
+    let mut arguments = vec!["build", "--locked", "--profile", profile()];
+    arguments.extend(["--target", WINDOWS, "--config", &flags, "--config", &panic]);
+    for name in &OWN_DRIVERS {
+        arguments.extend(["--package", name]);
+    }
+    cargo(&arguments)??;
+    for name in OWN_DRIVERS {
+        let folder = target.join(name);
+        std::fs::create_dir_all(&folder)?;
+        let code = programs_dir().join(format!("{name}.dll"));
+        let about = root().join(format!("drivers/{name}/{name}.inf"));
+        std::fs::copy(code, folder.join(format!("{name}.sys")))?;
+        std::fs::copy(about, folder.join(format!("{name}.inf")))?;
+        std::fs::copy(root().join("LICENSE"), folder.join("LICENSE.txt"))?;
+        println!("{}", folder.display());
+    }
+    Ok(())
+}
+
 /// Builds the Windows programs. Linked with `ld.lld`, without the startup of
 /// the C library that the default linker adds.
 fn build_programs() -> Result<Vec<Installed>> {
@@ -1197,6 +1253,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         SCP,
         EXPLORER,
         PLAYER,
+        CAMERA,
         INSTALLER,
         SIGN_IN,
         TASK_OBJECTS,
@@ -1324,9 +1381,29 @@ fn build_programs() -> Result<Vec<Installed>> {
         ("usbd.dll", "usbd.sys"),
     ]
     .map(library);
+    // Those that are not in the kernel, to install them by hand.
+    let packages = OWN_DRIVERS.iter().flat_map(|name| {
+        let folder = format!(r"{TESTS}\drivers\{name}");
+        let code = programs_dir().join(format!("{name}.dll"));
+        let about = root().join(format!("drivers/{name}/{name}.inf"));
+        [(code, "sys"), (about, "inf")].map(|(path, end)| {
+            Ok(Installed {
+                destination: format!(r"{folder}\{name}.{end}"),
+                data: read(&path)?,
+            })
+        })
+    });
+    let line =
+        |name| format!("pnputil /add-driver {TESTS}\\drivers\\{name}\\{name}.inf /install\r\n");
+    let all = Installed {
+        destination: format!(r"{TESTS}\drivers\install.cmd"),
+        data: OWN_DRIVERS.map(line).concat().into_bytes(),
+    };
     let programs = PROGRAMS
         .iter()
         .map(install)
+        .chain(packages)
+        .chain([Ok(all)])
         .chain(consoles)
         .chain(libraries)
         .chain([Ok(viewer)]);
@@ -1764,10 +1841,11 @@ fn as_gestor(id: &str, title: &str, record: String) -> Result<[Installed; 3]> {
 
 /// What the Start menu shows of the programs that come with windrost, besides the media player and the
 /// web browser. The names are those that the desktop gives them, so that they do not appear twice.
-const START_PROGRAMS: [(&str, &str); 14] = [
+const START_PROGRAMS: [(&str, &str); 15] = [
     ("Archivos", r"C:\Windows\explorer.exe"),
     ("Terminal", r"C:\Windows\System32\consola.exe"),
     ("Bloc de notas", r"C:\Windows\System32\notepad.exe"),
+    ("Cámara", r"C:\Windows\System32\camera.exe"),
     ("Configuración", r"C:\Windows\configuracion.exe"),
     (
         "Administrador de tareas",
@@ -2034,6 +2112,10 @@ fn build_tests() -> Result {
         ("dispositivos", r"C:\Pruebas\devices.exe"),
         ("acceso", r"C:\Pruebas\direct.exe"),
         ("edu", r"C:\Pruebas\edu.exe"),
+        ("packages", r"C:\Pruebas\packages.exe"),
+        ("sd", r"C:\Pruebas\sd_card.exe"),
+        ("microphone", r"C:\Pruebas\microphone_test.exe"),
+        ("camera", r"C:\Pruebas\camera_test.exe"),
         ("kmdf", r"C:\Pruebas\framework.exe"),
         ("ndis", r"C:\Pruebas\miniport.exe"),
         ("usb", r"C:\Pruebas\usb_drivers.exe"),

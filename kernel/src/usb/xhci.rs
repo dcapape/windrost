@@ -3,7 +3,7 @@
 //!
 //! It does not use interrupts: whoever uses it looks at what has happened on every tick.
 
-use super::memory::{Page, Ring};
+use super::memory::{Area, Page, Ring};
 use crate::arch::pci::Device;
 use crate::device::map_in_place;
 use crate::memory::{OutOfMemory, PAGE_SIZE, USB_BASE};
@@ -61,6 +61,7 @@ const SETUP: u32 = 2;
 const DATA: u32 = 3;
 const END: u32 = 4;
 const NORMAL: u32 = 1;
+const STEADY: u32 = 5;
 const ENABLE_SLOT: u32 = 9;
 const DISABLE_SLOT: u32 = 10;
 const SET_ADDRESS: u32 = 11;
@@ -163,6 +164,8 @@ struct Ended {
     slot: u8,
     endpoint: u8,
     code: u8,
+    /// The message that it speaks of.
+    at: u64,
     /// Bytes that have not been transferred.
     rest: usize,
 }
@@ -188,6 +191,9 @@ pub struct Endpoint {
     pub is_bulk: bool,
     pub packet: u16,
     pub interval: u8,
+    /// It moves something at each fixed moment, whether it arrives well or not (isochronous): how many
+    /// more packets go together, and how many more times.
+    pub steady: Option<(u8, u8)>,
 }
 
 impl Endpoint {
@@ -203,24 +209,61 @@ impl Endpoint {
     /// Tells the controller what it is like, and where its messages start.
     fn describe(&self, input: &Page, size: usize, speed: Speed, start: u64) {
         const TRIES: u32 = 3;
+        const STEADY: u32 = 1;
         const BULK: u32 = 2;
         const INTERRUPT: u32 = 3;
         const OF_INPUT: u32 = 4;
-        let kind = if self.is_bulk { BULK } else { INTERRUPT };
+        let kind = match self.steady {
+            Some(_) => STEADY,
+            None if self.is_bulk => BULK,
+            None => INTERRUPT,
+        };
         let kind = if self.is_in { kind | OF_INPUT } else { kind };
         let interval = match speed {
             _ if self.is_bulk => 0,
+            _ if self.steady.is_some() => self.moment(speed),
             Speed::High | Speed::Super => u32::from(self.interval.clamp(1, 16)) - 1,
             // In milliseconds: the power of two of eighths of a millisecond that does not exceed it.
             _ => u32::from(self.interval.max(1)).ilog2() + 3,
         };
         let packet = u32::from(self.packet & 0x7FF);
         let at = size * (usize::from(self.index()) + 1);
-        input.write(at, interval << 16);
-        input.write(at + 4, TRIES << 1 | kind << 3 | packet << 16);
+        // What is lost at its moment is not tried again.
+        let (burst, times) = self.steady.unwrap_or((0, 0));
+        let tries = if self.steady.is_some() { 0 } else { TRIES };
+        let load = self.load() as u32;
+        input.write(at, interval << 16 | u32::from(times) << 8);
+        input.write(
+            at + 4,
+            tries << 1 | kind << 3 | u32::from(burst) << 8 | packet << 16,
+        );
         input.write(at + 8, start);
-        let load = if self.is_bulk { 0 } else { packet << 16 };
-        input.write(at + 16, load | packet);
+        let (most, usual) = match (self.is_bulk, self.steady) {
+            (true, _) => (0, packet),
+            (_, None) => (packet, packet),
+            (_, Some(_)) => (load, load),
+        };
+        input.write(at + 16, most << 16 | usual);
+    }
+
+    /// Of one of fixed moments, how often they are: the power of two of eighths of a millisecond.
+    fn moment(&self, speed: Speed) -> u32 {
+        let own = u32::from(self.interval.clamp(1, 16)) - 1;
+        match speed {
+            Speed::High | Speed::Super => own,
+            _ => own + 3,
+        }
+    }
+
+    /// The same, in tenths of a microsecond.
+    pub fn time_of_moment(&self, speed: Speed) -> i64 {
+        1250 << self.moment(speed)
+    }
+
+    /// What it moves at most in each moment.
+    pub fn load(&self) -> usize {
+        let (burst, times) = self.steady.unwrap_or((0, 0));
+        usize::from(self.packet & 0x7FF) * (usize::from(burst) + 1) * (usize::from(times) + 1)
     }
 }
 
@@ -231,7 +274,7 @@ pub struct Controller {
     context_size: usize,
     pub port_count: u8,
     commands: Ring,
-    events: Page,
+    events: Area,
     next_event: usize,
     event_cycle: u32,
     table: Page,
@@ -251,7 +294,8 @@ pub struct Controller {
 /// The usual one.
 pub const PATIENCE: i64 = 1000;
 
-const EVENT_COUNT: usize = PAGE_SIZE as usize / 16;
+/// A camera leaves eight in each millisecond, and nobody looks at them in ten.
+const EVENT_COUNT: usize = 2048;
 
 impl Controller {
     /// The `number` is only so that each one has its place. If it fails, `stage` says at what.
@@ -306,7 +350,7 @@ impl Controller {
         operational.write_address(DEVICE_TABLE, table.phys());
         let commands = Ring::new(has_64_bits)?;
         operational.write_address(COMMAND_RING, commands.start());
-        let events = page()?;
+        let events = Area::new(EVENT_COUNT * 16, has_64_bits)?;
         let segments = page()?;
         segments.write(0, events.phys());
         segments.write(8, EVENT_COUNT as u64);
@@ -412,6 +456,7 @@ impl Controller {
                     slot,
                     endpoint: (control >> 16 & 0x1F) as u8,
                     code,
+                    at: self.events.read::<u64>(at),
                     rest: (status & 0xFF_FFFF) as usize,
                 }),
                 COMMAND_EVENT => self.answer = Some((code, slot)),
@@ -782,6 +827,14 @@ pub enum Ending {
     Failed(u8),
 }
 
+/// How something for a fixed moment has ended.
+pub enum Landing {
+    Well,
+    /// Its moment went by, and that of the ones before it.
+    Missed,
+    Failed(u8),
+}
+
 /// Pages with the buffers of a bulk endpoint, one each. Those of the others share a single one.
 const BULK_PAGES: usize = 8;
 
@@ -805,9 +858,14 @@ pub struct Pipe {
 
 impl Pipe {
     fn new(slot: u8, endpoint: Endpoint) -> Result<Self> {
+        /// Of messages: a thousand moments.
+        const LONG: usize = 4;
+        let is_steady = endpoint.steady.is_some();
         let packet = usize::from(endpoint.packet & 0x7FF);
         // What goes out through one of interrupts can be longer than its packets.
         let (pages, room) = match endpoint.is_bulk || !endpoint.is_in {
+            // Whoever uses them brings their memory.
+            _ if is_steady => (0, PAGE_SIZE as usize),
             true => (BULK_PAGES, PAGE_SIZE as usize),
             false => (1, packet.next_power_of_two().max(64)),
         };
@@ -816,7 +874,7 @@ impl Pipe {
         Ok(Self {
             slot,
             endpoint,
-            ring: Ring::new(true)?,
+            ring: Ring::long(if is_steady { LONG } else { 1 }, true)?,
             pages: pages?,
             count,
             room,
@@ -933,6 +991,48 @@ impl Pipe {
         let kind = NORMAL << 10 | NOTIFY | NOTIFY_IF_SHORT;
         self.ring.push(phys, size as u32, kind);
         controller.ring(self.slot, self.endpoint.index());
+    }
+
+    /// Something for the next moment that is free. Returns how `landed` will call it. It is not started
+    /// until `go`.
+    pub fn push_steady(&mut self, phys: u64, size: usize) -> u64 {
+        const AS_SOON_AS_POSSIBLE: u32 = 1 << 31;
+        let (burst, _) = self.endpoint.steady.unwrap_or((0, 0));
+        let together = usize::from(burst) + 1;
+        let packets = size.div_ceil(self.packet()).max(1);
+        let more_bursts = (packets.div_ceil(together) - 1) as u32;
+        let last = ((packets - 1) % together) as u32;
+        let kind = STEADY << 10 | NOTIFY | NOTIFY_IF_SHORT | AS_SOON_AS_POSSIBLE;
+        let at = self.ring.next() & !1;
+        self.ring
+            .push(phys, size as u32, kind | more_bursts << 7 | last << 16);
+        at
+    }
+
+    pub fn go(&self, controller: &Controller) {
+        controller.ring(self.slot, self.endpoint.index());
+    }
+
+    /// The next one of those that has ended: which one, how, and how much has not been moved.
+    pub fn landed(&self, controller: &mut Controller) -> Option<(u64, Landing, usize)> {
+        /// There was nothing to do at some moment. They speak of nobody.
+        const NOTHING_TO_DO: [u8; 2] = [14, 15];
+        const MISSED: u8 = 23;
+        loop {
+            let ended = controller.take(self.slot, self.endpoint.index())?;
+            let how = match ended.code {
+                code if NOTHING_TO_DO.contains(&code) => continue,
+                STOPPED..=STOPPED_SHORT => continue,
+                SUCCESS | SHORT => Landing::Well,
+                MISSED => Landing::Missed,
+                code => Landing::Failed(code),
+            };
+            return Some((ended.at, how, ended.rest));
+        }
+    }
+
+    pub fn endpoint(&self) -> Endpoint {
+        self.endpoint
     }
 
     /// If that has ended, how much has not been moved.

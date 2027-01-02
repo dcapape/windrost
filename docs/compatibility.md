@@ -591,8 +591,10 @@ behind them, and say so with the error that Windows gives in that case:
   - Changing the speed also changes the pitch of the sound. It cannot go backwards.
   - Several files at once in a session, one stream to several outputs, effects, and the pieces that a
     web page gives (`IMFMediaSourceExtension`) are not supported.
-- Media Foundation neither records nor encodes, there are no cameras, and there is no DirectShow
-  (`quartz`).
+- Media Foundation neither records nor encodes, and there is no DirectShow (`quartz`).
+- Programs see the USB cameras through Media Foundation (`MFEnumDeviceSources`), once their driver is there: see
+  [System limitations](#system-limitations). One program at a time, without brightness, zoom or the other controls, and
+  without photos apart from the video. Programs that only use DirectShow or Video for Windows do not see them.
 - There is one printer, **Guardar como PDF**, which asks where to save the file. Each page is stored as
   an image at 300 dots per inch, so its text cannot be searched or copied.
 - Real printers are not supported, and programs cannot send data straight to the printer.
@@ -926,7 +928,7 @@ with the real ones, on Linux and with Wine, and tested in windrost.
     (`HidD_*` and `HidP_*`). Keyboards and mice are not among them.
   - Those that say that they are for WinUSB, with the descriptors of Microsoft (1.0 or 2.0), with `winusb.dll`.
     The others need an `.inf` that gives them WinUSB, like those of many boards and phones: see below.
-- Of those, only the first alternate setting of each interface works, and there are no isochronous transfers. Some
+- Of those, only the first alternate setting of each interface works, and WinUSB gives no isochronous transfers. Some
   policies of WinUSB fail with `ERROR_NOT_SUPPORTED`, and `HidP_GetExtendedAttributes` and the conversion to
   keyboard codes are not there. Programs without rights (low integrity) do not open them.
 - The other kinds of interface (`GUID_DEVINTERFACE_USB_DEVICE`, `COMPORT`, `DISK`...) come out empty. It has been
@@ -963,7 +965,22 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   - Drivers of printers and those without a device (`root\...`) are added to the store but not
     installed.
   - In the Device Manager, *Search automatically for drivers* also looks on the Internet: in a catalogue of drivers
-    of windrost, not in Windows Update. Nothing is downloaded on its own when a device is plugged in.
+    of windrost, not in Windows Update.
+    - When there is a device without a driver, `drvinst.exe` looks for one there on its own, and waits for the network
+      if there is none. It only installs those that windrost signs, without asking; the others, whoever signs them, are
+      left for the Device Manager. With `SearchOrderConfig` at 0, in
+      `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching`, it does not look for any.
+    - `sd_host`, for the card readers inside the computer (`PCI\CC_0805`), makes a drive of the SD card. It is not
+      published yet, and it has only been tested with that of QEMU. It goes at 50 MHz at most, without the faster ways
+      of the newer cards (UHS), and it does not know eMMC. The readers that are plugged in by USB need no driver.
+    - `usb_camera`, for the USB cameras (`USB\Class_0E`), also those inside laptops. It is not published yet, and it
+      has only been tested with a simulated one. It gives the formats YUY2, NV12 and Motion JPEG; infrared cameras and
+      those that send their images by bulk do not work.
+    - `amd_microphone`, for the microphones of the laptops with a processor of AMD that are connected to its audio
+      coprocessor. Only for the Lenovo Yoga 7 14ARB7, which is the one where it is known that they are there. It is not
+      published yet, and it has only been tested with a made-up coprocessor. With it, what comes in through the sound
+      card, such as the microphone of a headset, is not recorded.
+    - The key of windrost only counts for drivers. What it signs is not trusted as a program.
     - It is in [windrost-drivers](https://github.com/dcapape/windrost-drivers), and it has few: random numbers,
       memory balloon, serial ports and `pvpanic` of QEMU, by Red Hat, and a link to Google's for Android phones, tested only with a
       simulated one. `Catalog`, in `HKLM\SOFTWARE\windrost\Drivers`, can have the address of another one.
@@ -1023,7 +1040,8 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   Play, power, interrupts, registers and DMA. They are installed with their `.inf` (see **Devices**, above). windrost
   keeps its own driver for what it already knows how to use.
 - Those of a USB device work too, with WDM or KMDF: they send requests (URB) to the bus, and `usbd.sys` is our own.
-  There are no isochronous transfers, which are those of cameras and sound, streams of USB 3, nor suspending a device
+  Also with isochronous transfers, which are those of cameras and sound: they always start as soon as possible, and
+  only those that come in have been tested. There are no streams of USB 3, nor suspending a device
   (`STATUS_NOT_SUPPORTED`). A driver that only has a function of a device cannot reset it.
   `libusb0.sys` 1.2.6 and `libusbK.sys` 3.0.7 work without changes, tested only with devices made up in QEMU.
 - KMDF is our own: `wdfldr.sys`, from the headers that Microsoft publishes, up to version 1.33 and with 352 of its 458

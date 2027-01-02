@@ -89,11 +89,16 @@ def main():
     parser.add_argument("--peripherals", action="store_true",
                         help="a sound card, and two USB controllers: one with a keyboard, and the other one "
                              "with a mouse and a stick")
+    parser.add_argument("--sound", action="store_true", help="a sound card with a microphone, always silent")
     parser.add_argument("--stick", action="store_true",
                         help="a stick in a USB 3 controller, which is unplugged and plugged in when it is asked "
                              "for. After each ejection, `fsck` looks at it")
     parser.add_argument("--edu", action="store_true",
                         help="two devices of PCI for which windrost has no driver")
+    parser.add_argument("--camera", action="store_true",
+                        help="the camera of `usb_devices.py`, which is unplugged and plugged in when it is asked for")
+    parser.add_argument("--card", action="store_true",
+                        help="an SD card reader, whose card is taken out and changed when it is asked for")
     parser.add_argument("--usb", action="store_true",
                         help="two USB devices for which windrost has no driver, and unplugs the first one "
                              "and plugs it in again when it is asked for")
@@ -145,6 +150,8 @@ def main():
                        "usb-hub,port=1.2", "usb-mouse,port=1.2.1"):
             command += ["-device", device]
         orders += [("Pulsa Intro.", "sendkey ret"), ("Quita el concentrador.", "device_del hub")]
+    if options.sound:
+        command += ["-audiodev", "none,id=sound", "-device", "intel-hda", "-device", "hda-duplex,audiodev=sound"]
     if options.peripherals:
         make_stick(folder / "stick.img")
         command += ["-audiodev", "none,id=sound", "-device", "intel-hda", "-device", "hda-duplex,audiodev=sound",
@@ -167,20 +174,36 @@ def main():
     if options.edu:
         # `edu` only reaches the first 256 MB if nothing else is said. `igb` has several messages.
         command += ["-device", "edu,dma_mask=0xffffffff", "-device", "igb"]
+    if options.card:
+        # Their sizes have to be powers of two. The one of 4 GB counts in sectors, and the other one in bytes.
+        cards = [folder / "card-1.img", folder / "card-2.img"]
+        for card, size in zip(cards, (256 << 20, 4 << 30)):
+            make_stick(card)
+            with open(card, "r+b") as file:
+                file.truncate(size)
+        command += ["-device", "sdhci-pci", "-device", "sd-card,drive=card",
+                    "-drive", f"file={cards[0]},format=raw,if=none,id=card"]
+        orders += [("Saca la tarjeta.", "eject -f card"),
+                   ("Pon la otra tarjeta.", f"change card {cards[1]} raw"),
+                   ("Saca la otra tarjeta.", "eject -f card")]
     if options.cards:
         orders.append(("Quita el cable.", "set_link network off"))
     if options.miniport:
         orders += [("Desconecta el cable.", "set_link network off"),
                    ("Conecta el cable.", "set_link network on")]
     if options.devices:
-        command += usb_devices.arguments(folder, False)
+        command += usb_devices.arguments(folder, usb_devices.KNOWN)
         orders.append(("Quita el mando.", "device_del pad"))
     if options.usb:
-        command += usb_devices.arguments(folder, True)
+        command += usb_devices.arguments(folder, usb_devices.FOREIGN)
         # Once with each driver.
         for turn in (1, 2, 3):
             orders += [(f"Quita el dispositivo {turn}.", "device_del plain"),
                        (f"Pon el dispositivo {turn}.", usb_devices.plug(folder, "plain", 1, turn))]
+    if options.camera:
+        command += usb_devices.arguments(folder, usb_devices.CAMERA)
+        orders += [("Quita la cámara.", "device_del camera"),
+                   ("Pon la cámara.", usb_devices.plug(folder, "camera", 1, 1))]
     if options.disk:
         disk = folder / "disk.img"
         make_disk(disk, options.disk)
