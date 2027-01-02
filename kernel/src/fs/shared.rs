@@ -6,7 +6,9 @@
 //! the letter that it says, or without any, for the paths that say the computer, such as
 //! `\\server\share\file`.
 
-use super::{Entry, OpenOptions, READ_ACCESS, Result, SHARED_ACCESS, WRITE_ACCESS, fat, plugged};
+use super::{
+    Entry, OpenOptions, READ_ACCESS, Result, SHARED_ACCESS, WRITE_ACCESS, coexist, fat, plugged,
+};
 use crate::host::folders::{self, Info, Outcome, Space, flag};
 use crate::redirector;
 use crate::section::Body;
@@ -301,12 +303,14 @@ pub struct File {
     handle: Mutex<Option<Handle>>,
     path: Mutex<String>,
     delete_on_close: bool,
+    /// What it was opened for, and what it lets others do.
+    sharing: (u32, u32),
 }
 
-/// How many have a file open here, and whether it is deleted when the last one closes it.
+/// Who has a file open here, and whether it is deleted when the last one closes it.
 #[derive(Default)]
 struct Uses {
-    count: usize,
+    open: Vec<(u32, u32)>,
     delete: bool,
 }
 
@@ -365,7 +369,15 @@ pub fn open(
         security::may_change(drive.letter, &path, security::Kind::File)?;
     }
     let creates = !matches!(request.disposition, file::OPEN | file::OVERWRITE);
+    let sharing = (access, request.share);
     if exists {
+        // On Linux, VirtualBox lets anyone open it.
+        let uses = USES.lock();
+        let others = uses.get(&key).map_or(&[][..], |uses| &uses.open);
+        if !others.iter().all(|other| coexist(sharing, *other)) {
+            return Err(Status::SHARING_VIOLATION);
+        }
+        drop(uses);
         if request.disposition == file::CREATE {
             return Err(Status::OBJECT_NAME_COLLISION);
         }
@@ -458,7 +470,7 @@ pub fn open(
         let attributes = own | file::ATTRIBUTE_ARCHIVE;
         _ = redirector::set_info(drive.root, number, attributes, 0, 0);
     }
-    USES.lock().entry(key).or_default().count += 1;
+    USES.lock().entry(key).or_default().open.push(sharing);
     let file = File {
         drive,
         flags: flags | flag::FAIL_IF_NEW,
@@ -466,6 +478,7 @@ pub fn open(
         handle: Mutex::new(Some(Handle { number, session })),
         path: Mutex::new(path),
         delete_on_close: delete,
+        sharing,
     };
     Ok((file, information))
 }
@@ -688,9 +701,11 @@ impl Drop for File {
         let Some(known) = uses.get_mut(&key) else {
             return;
         };
-        known.count -= 1;
+        if let Some(own) = known.open.iter().position(|open| *open == self.sharing) {
+            known.open.swap_remove(own);
+        }
         known.delete |= self.delete_on_close;
-        if known.count > 0 {
+        if !known.open.is_empty() {
             return;
         }
         // Nobody opens it again while it is being deleted, but the others do not have to wait for

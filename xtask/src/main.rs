@@ -908,11 +908,11 @@ const RUN_MEMORY_MEGABYTES: u32 = 2048;
 /// startup the whole image has to fit.
 const MEMORY_MEGABYTES: u32 = 1024;
 /// In the tests, so several machines fit at once. The whole image has to fit, with room to spare.
-const TEST_MEMORY_MEGABYTES: u32 = 512;
+const TEST_MEMORY_MEGABYTES: u32 = 768;
 /// The ones that draw with the Mesa DLLs, which are twice: in the ISO and in the program.
-const DRAWING_MEMORY_MEGABYTES: u32 = 768;
+const DRAWING_MEMORY_MEGABYTES: u32 = 1024;
 /// The UEFI ones: the firmware keeps a part, and Limine needs room for the whole image.
-const EFI_MEMORY_MEGABYTES: u32 = 512;
+const EFI_MEMORY_MEGABYTES: u32 = 1024;
 /// Test machines on at the same time.
 const PARALLEL_VMS: usize = 6;
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -1313,7 +1313,12 @@ fn build_programs() -> Result<Vec<Installed>> {
         SERVICES,
     ];
     commands.extend(OTHER_TOOLS);
-    build(&commands, &[], "unwind")?.map_err(failed)?;
+    // On Windows, Rust links them by itself. Another system would use its own linker and libraries.
+    let alone = match cfg!(windows) {
+        true => Vec::new(),
+        false => startup_flags()?,
+    };
+    build(&commands, &alone, "unwind")?.map_err(failed)?;
     let install = |(name, folder): &(&str, &str)| {
         Ok(Installed {
             destination: format!("{folder}\\{name}"),
@@ -2357,6 +2362,7 @@ fn start(firmware: Firmware, build: impl FnOnce() -> Result<PathBuf>) -> Result 
     let serial_log = folder.join("serie.log");
     let name = vm_name();
     let vm = Vm {
+        is_temporary: false,
         name: &name,
         folder: &folder,
         serial_log: &serial_log,
@@ -3366,7 +3372,7 @@ const SCENARIOS: [Scenario; 178] = [
                 r"<foto barra-dos><ir 559,744><clic><esperar 1000><foto barra-elegir><ir 200,744><derecho><esperar 1000><foto barra-menu><arriba><arriba><intro><esperar 8000><foto barra-tareas><ir 400,300><ctrl+mayús+esc><esperar 2500><foto barra-tareas-otra><alt+f4><esperar 2000><win><esperar 1500>administrador<esperar 1000><foto barra-tareas-buscar><intro><esperar 8000><foto barra-tareas-inicio><alt+f4><esperar 2000><win><esperar 1500>bloc<esperar 1000><intro><esperar 5000><foto barra-notas><alt+f4><esperar 2000><ir 200,744><derecho><esperar 1000><arriba><intro><esperar 2500><foto barra-ajustes><alt+f4><esperar 1500><ir 400,300><clic><esperar 500>reg query HKCU\Software\RustShell\Taskbar<intro>",
             ),
         ],
-        expected: &["\nla segunda", "Side", "ShowHiddenIcons"],
+        expected: &["\nla segunda", "AutoHide", "ShowHiddenIcons"],
     },
     Scenario {
         name: TRAY,
@@ -7186,6 +7192,7 @@ fn run_temporary(
     let disk = kept_disk.unwrap_or(&temporary);
     let name = format!("{}-test-{}", vm_name(), scenario.name);
     let vm = Vm {
+        is_temporary: kept_disk.is_none(),
         name: &name,
         folder,
         serial_log: &serial_log,

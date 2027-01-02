@@ -40,7 +40,10 @@ const ERROR: u8 = 0x01;
 const NO_INTERRUPTS: u8 = 1 << 1;
 const RESET: u8 = 1 << 2;
 
-pub const TIMEOUT_TICKS: u64 = 5 * scheduler::TICKS_PER_SECOND;
+/// As on Linux. In a virtual machine, a busy computer may take many seconds.
+pub const TIMEOUT_TICKS: u64 = 30 * scheduler::TICKS_PER_SECOND;
+/// To find out whether there is a disk, which does not have to move anything.
+const DETECTION_TICKS: u64 = 5 * scheduler::TICKS_PER_SECOND;
 
 pub struct Ide {
     sectors: u32,
@@ -76,10 +79,10 @@ fn wait_idle(required: u8) -> Result<u8> {
         // SAFETY: reading the status register does not affect the transfer.
         unsafe { inb(CONTROL) };
     }
-    poll(required)
+    poll(required, TIMEOUT_TICKS)
 }
 
-fn poll(required: u8) -> Result<u8> {
+fn poll(required: u8, ticks: u64) -> Result<u8> {
     let start = scheduler::ticks();
     // SAFETY: same as above.
     unsafe {
@@ -88,7 +91,7 @@ fn poll(required: u8) -> Result<u8> {
             if status & BUSY == 0 && (failed(status) || status & required == required) {
                 return Ok(status);
             }
-            if scheduler::ticks() - start > TIMEOUT_TICKS {
+            if scheduler::ticks() - start > ticks {
                 return Err(Status::IO_DEVICE_ERROR);
             }
             core::hint::spin_loop();
@@ -122,7 +125,9 @@ impl Ide {
             if inb(COMMAND) == 0xFF {
                 return None; // there is no controller
             }
-            wait(0).ok()?;
+            poll(0, DETECTION_TICKS)
+                .ok()
+                .filter(|status| !failed(*status))?;
             for port in SECTOR_COUNT..DRIVE {
                 outb(port, 0);
             }
@@ -234,7 +239,7 @@ impl Ide {
             return Err(Status::IO_DEVICE_ERROR);
         }
         // The previous command's error remains recorded until another is issued.
-        poll(0)?;
+        poll(0, TIMEOUT_TICKS)?;
         // SAFETY: the disk is idle and the range exists.
         unsafe {
             outb(DRIVE, 0xE0 | (sector >> 24) as u8 & 0xF);

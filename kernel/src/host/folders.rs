@@ -310,6 +310,21 @@ pub fn unmap(root: u32) {
 
 /// Opens something, or only looks at it. The handle is only valid if it exists in the end.
 pub fn create(root: u32, path: &str, flags: u32, attributes: u32) -> Result<(u64, Outcome, Info)> {
+    let mut opened = ask_for(root, path, flags, attributes)?;
+    // On Linux, VirtualBox says the same when the folder where it should be is missing too.
+    if opened.1 == Outcome::NoFile
+        && let Some((folder, _)) = path.rsplit_once('\\')
+        && !folder.is_empty()
+    {
+        let (_, outcome, info) = ask_for(root, folder, flag::LOOK_UP, 0)?;
+        if outcome != Outcome::Exists || !info.is_directory() {
+            opened.1 = Outcome::NoPath;
+        }
+    }
+    Ok(opened)
+}
+
+fn ask_for(root: u32, path: &str, flags: u32, attributes: u32) -> Result<(u64, Outcome, Info)> {
     const SIZE: usize = CREATE_INFO + INFO;
     call(|service| {
         let mut request = [0; SIZE];
