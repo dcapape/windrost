@@ -964,6 +964,9 @@ with the real ones, on Linux and with Wine, and tested in windrost.
       if there is none. It only installs those that windrost signs, without asking; the others, whoever signs them, are
       left for the Device Manager. With `SearchOrderConfig` at 0, in
       `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching`, it does not look for any.
+    - `sd_host`, for the card readers inside the computer (`PCI\CC_0805`), makes a drive of the SD card. It is not
+      published yet, and it has only been tested with that of QEMU. It goes at 50 MHz at most, without the faster ways
+      of the newer cards (UHS), and it does not know eMMC. The readers that are plugged in by USB need no driver.
     - The key of windrost only counts for drivers. What it signs is not trusted as a program.
     - It is in [windrost-drivers](https://github.com/dcapape/windrost-drivers), and it has few: random numbers,
       memory balloon, serial ports and `pvpanic` of QEMU, by Red Hat, and a link to Google's for Android phones, tested only with a

@@ -2986,6 +2986,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "sd_host"
+version = "0.3.0"
+
+[[package]]
 name = "sec1"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

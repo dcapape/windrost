@@ -4,6 +4,7 @@ members = [
     "bluetooth",
     "comun",
     "cortes",
+    "drivers/sd_host",
     "ejemplos",
     "ejemplos/dll_service",
     "ejemplos/edu_driver",
