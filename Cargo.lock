@@ -2775,6 +2775,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rpc"
+version = "0.3.0"
+
+[[package]]
 name = "rpcrt4"
 version = "0.3.0"
 dependencies = [

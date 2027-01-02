@@ -21,6 +21,7 @@ members = [
     "kmdf",
     "ndis",
     "programas",
+    "rpc",
     "i2c",
     "inf",
     "usb",
