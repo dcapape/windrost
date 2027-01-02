@@ -640,6 +640,7 @@ unsafe extern "C" {
     fn memmove(target: *mut c_void, source: *const c_void, size: usize) -> *mut c_void;
     fn memset(target: *mut c_void, byte: i32, size: usize) -> *mut c_void;
     fn memcmp(one: *const c_void, other: *const c_void, size: usize) -> i32;
+    fn strlen(text: *const c_char) -> usize;
 }
 
 type Copier = unsafe extern "C" fn(*mut c_void, *const c_void, usize) -> *mut c_void;
@@ -649,6 +650,9 @@ type Compare = unsafe extern "C" fn(*const c_void, *const c_void, usize) -> i32;
 /// So that the linker finds them.
 #[used]
 static USED: (Copier, Copier, Fill, Compare) = (memcpy, memmove, memset, memcmp);
+
+#[used]
+static LENGTH: unsafe extern "C" fn(*const c_char) -> usize = strlen;
 
 #[used]
 static HANDLER: unsafe extern "win64" fn() = __C_specific_handler;

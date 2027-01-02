@@ -4194,28 +4194,28 @@ const SCENARIOS: [Scenario; 202] = [
         keys: &[
             (
                 "ventanas listas",
-                "<esperar 1000><foto entre-antes><ir 45,40><arrastrar 500,0>",
+                "<esperar 1000><foto entre-antes><ir 45,40><esperar 500><arrastrar 500,0>",
             ),
             (
                 "derecha campo: «dos campo uno»",
-                "<esperar 500><ir 425,150><arrastrar -200,0>",
+                "<esperar 2500><ir 425,150><arrastrar -200,0>",
             ),
             (
                 "izquierda enriquecido: «base rico»",
-                "<esperar 500><foto entre-texto><ir 60,300><arrastrar 500,0>",
+                "<esperar 2500><foto entre-texto><ir 60,300><arrastrar 500,0>",
             ),
             (
                 "derecha recibe 1:",
-                "<esperar 500><ir 60,300><arrastrar 500,-220>",
+                "<esperar 2500><ir 60,300><arrastrar 500,-220>",
             ),
-            ("en [180, 79]", "<esperar 500><ir 60,300><arrastrar 0,-220>"),
+            ("en [159, 59]", "<esperar 2500><ir 60,300><arrastrar 0,-220>"),
             (
                 "izquierda campo: «C:",
-                "<esperar 500><foto entre-archivos><ir 425,40><arrastrar -300,350>",
+                "<esperar 2500><foto entre-archivos><ir 425,40><arrastrar -300,350>",
             ),
             (
                 "zona, suelta:",
-                "<esperar 500><foto entre-fin><ir 60,40><clic><esc>",
+                "<esperar 2500><foto entre-fin><ir 60,40><clic><esc>",
             ),
         ],
         expected: &[

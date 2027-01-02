@@ -1506,7 +1506,8 @@ fn reboot_test() -> io::Result<()> {
 
         set(root, "segundo", DWORD, &[2, 0, 0, 0]);
         // As if the power went out while writing the next thing: the end is missing.
-        let (file, before) = (current_file(), fs::read(current_file())?);
+        let file = current_of(USER_FILES);
+        let before = fs::read(file)?;
         set(root, "cortado", SZ, &stored("esto no llega al disco"));
         let mut data = fs::read(file)?;
         let end = written(&data);
@@ -1514,7 +1515,7 @@ fn reboot_test() -> io::Result<()> {
         data[end - 8..end].fill(0);
         fs::write(file, &data)?;
         // And as if it went out while changing file: the new one is half done.
-        let other = FILES[(file == FILES[0]) as usize];
+        let other = USER_FILES[(file == USER_FILES[0]) as usize];
         data[16..24].copy_from_slice(&u64::MAX.to_le_bytes());
         fs::write(other, &data[..written(&before) / 2])?;
         println!("otro proceso: {}", run_self("after the cut"));

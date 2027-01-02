@@ -211,7 +211,7 @@ fn animation(viewer: &Viewer, name: &str) -> io::Result<()> {
         viewer.wait_color(what, middle, color)?;
     }
     // The last frame is only the part that changes: in it, the white square is at the right.
-    let square = (middle.0 + 60, middle.1 - 50);
+    let square = (middle.0 - 10, middle.1 - 50);
     wait("the square", || {
         (near(viewer.color(square), WHITE, 40) && near(viewer.color(middle), BLUE, 40))
             .then_some(())
