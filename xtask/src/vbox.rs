@@ -3,9 +3,11 @@
 use crate::{Result, clipboard, shared, stick};
 use std::fs::File;
 use std::io::{Seek, SeekFrom, Write};
+#[cfg(windows)]
 use std::os::windows::io::{AsRawHandle, RawHandle};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+#[cfg(windows)]
 use std::ptr;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -64,16 +66,21 @@ pub struct Vm<'a> {
     pub processors: u32,
 }
 
+/// One of the programs of VirtualBox, without the end of its name.
 pub fn program(name: &str) -> PathBuf {
-    let dir = std::env::var_os("VBOX_MSI_INSTALL_PATH").map_or_else(
-        || PathBuf::from(r"C:\Program Files\Oracle\VirtualBox"),
-        PathBuf::from,
-    );
-    dir.join(name)
+    let (variable, usual) = match cfg!(windows) {
+        true => (
+            "VBOX_MSI_INSTALL_PATH",
+            r"C:\Program Files\Oracle\VirtualBox",
+        ),
+        false => ("VBOX_APP_HOME", "/usr/lib/virtualbox"),
+    };
+    let dir = std::env::var_os(variable).map_or_else(|| PathBuf::from(usual), PathBuf::from);
+    dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
 }
 
 fn manage(args: &[&str]) -> Result<String> {
-    let exe = program("VBoxManage.exe");
+    let exe = program("VBoxManage");
     let out = Command::new(&exe)
         .args(args)
         .output()
@@ -96,6 +103,9 @@ fn numbers(device: &str) -> Result<(u16, u16)> {
 /// The USB hub of this Windows that a device is plugged into. `None` if Windows does not have it,
 /// also because VirtualBox does.
 pub fn hub_of(device: &str) -> Result<Option<String>> {
+    if !cfg!(windows) {
+        return Err("adapters can only be taken from Windows for now".into());
+    }
     let (vendor, product) = numbers(device)?;
     let script = format!(
         "$device = Get-PnpDevice -PresentOnly | \
@@ -202,6 +212,13 @@ pub fn create_test_disk(path: &Path, megabytes: u32) -> Result {
     Ok(())
 }
 
+/// Other systems leave out by themselves what has not been written.
+#[cfg(not(windows))]
+fn make_sparse(_: &File) -> Result {
+    Ok(())
+}
+
+#[cfg(windows)]
 fn make_sparse(file: &File) -> Result {
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -854,10 +871,7 @@ impl Vm<'_> {
 
     /// Moves it from where it is: horizontal, vertical, wheel and buttons.
     fn move_mouse(&self, events: &[[i32; 4]]) -> Result {
-        let call = |[x, y, wheel, buttons]: &[i32; 4]| {
-            format!("$mouse.PutMouseEvent({x}, {y}, {wheel}, 0, {buttons})")
-        };
-        self.use_mouse(events.iter().map(call))
+        self.use_mouse("PutMouseEvent", events.iter().copied())
     }
 
     /// Puts the pointer in a place of the screen, as when it goes over the window of the machine
@@ -866,12 +880,56 @@ impl Vm<'_> {
         let (x, y) = place.split_once(',').ok_or("a place is missing")?;
         // VirtualBox counts from one.
         let (x, y) = (x.parse::<i32>()? + 1, y.parse::<i32>()? + 1);
-        let call = |buttons| format!("$mouse.PutMouseEventAbsolute({x}, {y}, 0, 0, {buttons})");
-        self.use_mouse(buttons.iter().map(call))
+        let events = buttons.iter().map(|&buttons| [x, y, 0, buttons]);
+        self.use_mouse("PutMouseEventAbsolute", events)
     }
 
-    /// `VBoxManage` cannot move the mouse, but VirtualBox's COM interface can.
-    fn use_mouse(&self, calls: impl Iterator<Item = String>) -> Result {
+    /// `VBoxManage` cannot move the mouse, but VirtualBox's COM interface can. Each event is the
+    /// horizontal, the vertical, the wheel and the buttons.
+    fn use_mouse(&self, method: &str, events: impl Iterator<Item = [i32; 4]>) -> Result {
+        let mut command = match cfg!(windows) {
+            true => {
+                let mut command = Command::new("powershell");
+                command.args(["-NoProfile", "-NonInteractive", "-Command"]);
+                command.arg(self.powershell(method, events));
+                command
+            }
+            false => {
+                let mut command = Command::new("python3");
+                command.arg("-c").arg(self.python(method, events));
+                command
+            }
+        };
+        let out = command.output()?;
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            return Err(format!("could not move the mouse:\n{stderr}").into());
+        }
+        Ok(())
+    }
+
+    /// Outside Windows, that interface is reached with the `vboxapi` that VirtualBox installs.
+    fn python(&self, method: &str, events: impl Iterator<Item = [i32; 4]>) -> String {
+        // There the names start with a small letter.
+        let method = method.replacen('P', "p", 1);
+        let events: Vec<[i32; 4]> = events.collect();
+        format!(
+            "import time, vboxapi
+manager = vboxapi.VirtualBoxManager(None, None)
+session = manager.getSessionObject()
+machine = manager.getVirtualBox().findMachine({:?})
+machine.lockMachine(session, manager.constants.LockType_Shared)
+mouse = session.console.mouse
+for x, y, wheel, buttons in {events:?}:
+    mouse.{method}(x, y, wheel, 0, buttons)
+    time.sleep(0.015)
+session.unlockMachine()
+",
+            self.name
+        )
+    }
+
+    fn powershell(&self, method: &str, events: impl Iterator<Item = [i32; 4]>) -> String {
         let mut script = format!(
             "$ErrorActionPreference = 'Stop'
             $machine = (New-Object -ComObject VirtualBox.VirtualBox).FindMachine('{}')
@@ -880,18 +938,11 @@ impl Vm<'_> {
             $mouse = $session.Console.Mouse\n",
             self.name
         );
-        for call in calls {
-            script += &format!("{call}\nStart-Sleep -Milliseconds 15\n");
+        for [x, y, wheel, buttons] in events {
+            script += &format!("$mouse.{method}({x}, {y}, {wheel}, 0, {buttons})\n");
+            script += "Start-Sleep -Milliseconds 15\n";
         }
-        script += "$session.UnlockMachine()";
-        let out = Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-            .output()?;
-        if !out.status.success() {
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            return Err(format!("could not move the mouse:\n{stderr}").into());
-        }
-        Ok(())
+        script + "$session.UnlockMachine()"
     }
 
     /// Types a text with the Spanish layout. Characterless keys and mouse

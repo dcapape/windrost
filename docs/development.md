@@ -248,6 +248,30 @@ A tag that starts with `v` also publishes both ISOs as a release, if everything 
 that come from the Windows that builds are different there: the names of countries, languages and time
 zones are in English, and the time zone at the start is UTC.
 
+### On Linux
+
+`xtask` also builds windrost and runs its tests on a Linux with VirtualBox, such as that of a NAS. It needs:
+
+- Rust, with `rustup target add x86_64-pc-windows-gnu x86_64-unknown-none`.
+- A C linker for Linux (`cc`) and that of MinGW-w64 (`x86_64-w64-mingw32-gcc`). Only the program is used:
+  the libraries are those that Rust publishes for Windows, which `xtask` downloads to `target`.
+- `curl`, `git`, `7z`, `tar`, and `python3` with the `vboxapi` that VirtualBox installs, which moves
+  the mouse. VirtualBox is looked for in `/usr/lib/virtualbox`, or where `VBOX_APP_HOME` says.
+- The time zones, countries, keyboards and languages, which come from a Windows and are not in the
+  repository. They are taken once from an image that was built there, such as that of a release:
+
+  ```bash
+  cargo xtask regional windrost.iso
+  ```
+
+  They are kept in `third_party/regional`. Those of a release are in English, and some tests expect the
+  names of a Windows in Spanish.
+
+The tests that run programs of ours on Windows, or use its clipboard, are left out, and say so: `compare`,
+`completed`, `shared-clipboard` and one of those of the saved state, among others. `direct3d`, `vulkan` and
+`opengl` run, but are not compared. Each machine that is on counts as four processors, so there are fewer at
+the same time than on Windows. `adapter` only works on Windows.
+
 ### Comparing with Windows
 
 `compare` runs the same programs on windrost and on your Windows, and requires the same output and exit
