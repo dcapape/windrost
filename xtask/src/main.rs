@@ -2128,7 +2128,8 @@ fn commit() -> Result<String> {
 }
 
 /// Generates the ISO that does not touch any disk. The one that starts `amdgpu` is another, with the
-/// test programs to draw with it. In its menu there is another entry, to install windrost on a disk.
+/// test programs to draw with it. The other one has another
+/// entry in its menu, to install windrost on a disk.
 fn build_in_memory(with_radeon: bool) -> Result<PathBuf> {
     let mut build = build_complete()?;
     let commit = commit()?;
@@ -2341,7 +2342,9 @@ fn write_iso(iso: &Path, build: &Build, command_line: &str) -> Result {
         let with_records = format!("{SHOW_REPORT} records={serial:08x}");
         command_line = command_line.replacen(SHOW_REPORT, &with_records, 1);
     }
-    let has_installer = command_line.split(' ').any(|option| option == IN_MEMORY);
+    // The one to try the graphics card has a menu of its own, and cannot touch the disks.
+    let has_installer = command_line.split(' ').any(|option| option == IN_MEMORY)
+        && !command_line.ends_with(WITH_RADEON);
     let config = |packs| {
         let config = limine_config(&command_line, packs)?;
         match has_installer {
