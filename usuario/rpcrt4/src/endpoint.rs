@@ -4,11 +4,13 @@
 use crate::binding::{self, Vector};
 use crate::client::Association;
 use crate::server::Specification;
-use crate::system::Result;
+use crate::system::{GetLastError, Result, Sleep, wide};
+use crate::transport::is_here;
 use crate::uuid::Uuid;
 use crate::{Letter, error, read};
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::ptr::null;
 use rpc::Syntax;
 use rpc::mapper::{self, Answer, Entry, Request, status};
 use rpc::tower::{Protocol, Tower};
@@ -20,9 +22,92 @@ fn ask(protocol: Protocol, machine: &str, request: &Request) -> Result<Answer> {
         Protocol::Tcp => mapper::PORT,
     };
     let (number, data) = request.write();
-    let association = Association::with(protocol, machine, endpoint);
-    let answer = association.call(&mapper::INTERFACE, None, number as u16, &data, false)?;
+    let call = || {
+        let association = Association::with(protocol, machine, endpoint);
+        association.call(&mapper::INTERFACE, None, number as u16, &data, false)
+    };
+    let answer = match call() {
+        // The computer may have just been turned on.
+        Err(error::SERVER_UNAVAILABLE) if is_here(machine) && wait_for_mapper() => call(),
+        answer => answer,
+    }?;
     Answer::read(number, &answer)
+}
+
+#[link(name = "advapi32")]
+unsafe extern "system" {
+    fn OpenSCManagerW(machine: *const u16, database: *const u16, access: u32) -> u64;
+    fn OpenServiceW(manager: u64, name: *const u16, access: u32) -> u64;
+    fn StartServiceW(service: u64, count: u32, arguments: *const *const u16) -> i32;
+    fn QueryServiceStatus(service: u64, status: *mut [u32; 7]) -> i32;
+    fn CloseServiceHandle(handle: u64) -> i32;
+}
+
+/// Waits until the service of this computer attends, as Windows does, and starts it if nobody has
+/// done it yet. It says whether it runs: one that has failed or has been disabled is not waited for.
+fn wait_for_mapper() -> bool {
+    const CONNECT: u32 = 1;
+    const QUERY_STATUS: u32 = 4;
+    const START: u32 = 0x10;
+    let name = wide("RpcEptMapper");
+    // SAFETY: the name ends in a null, and each handle is closed once.
+    unsafe {
+        let manager = OpenSCManagerW(null(), null(), CONNECT);
+        if manager == 0 {
+            return false;
+        }
+        // Not everybody can start it, but it is one of those that start on their own.
+        let mut service = OpenServiceW(manager, name.as_ptr(), QUERY_STATUS | START);
+        if service == 0 {
+            service = OpenServiceW(manager, name.as_ptr(), QUERY_STATUS);
+        }
+        let runs = service != 0 && wait_for(service);
+        if service != 0 {
+            CloseServiceHandle(service);
+        }
+        CloseServiceHandle(manager);
+        runs
+    }
+}
+
+/// # Safety
+/// It has to be a service that can be asked how it is.
+unsafe fn wait_for(service: u64) -> bool {
+    const STOPPED: u32 = 1;
+    const STARTING: u32 = 2;
+    const RUNNING: u32 = 4;
+    const NEVER_STARTED: u32 = 1077;
+    const DISABLED: u32 = 1058;
+    const EVERY: u32 = 20;
+    /// 30 seconds.
+    const TIMES: u32 = 1500;
+    let mut is_asked = false;
+    for _ in 0..TIMES {
+        let mut status = [0; 7];
+        // SAFETY: the caller guarantees the service, and the status has its size.
+        unsafe {
+            if QueryServiceStatus(service, &mut status) == 0 {
+                return false;
+            }
+            match (status[1], status[3]) {
+                (RUNNING, _) => return true,
+                (STARTING, _) => {}
+                (STOPPED, NEVER_STARTED) => {
+                    if !is_asked && StartServiceW(service, 0, null()) == 0 {
+                        // Any other error is that it is being started, or that it is not for this
+                        // program to do it.
+                        if GetLastError() == DISABLED {
+                            return false;
+                        }
+                    }
+                    is_asked = true;
+                }
+                _ => return false,
+            }
+            Sleep(EVERY);
+        }
+    }
+    false
 }
 
 pub fn resolve(

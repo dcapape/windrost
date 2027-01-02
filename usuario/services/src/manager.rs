@@ -1160,6 +1160,8 @@ pub fn delete(name: &str) -> Answer {
 pub fn start_automatic() {
     /// So that they do not get in the way of turning on, as Windows does.
     const DELAY: Duration = Duration::from_secs(120);
+    /// What the others need to talk among themselves.
+    const FIRST: &str = "COM Infrastructure";
     let find = |is_delayed: bool| {
         let all = lock();
         let found = all.services.values().filter(|one| {
@@ -1167,9 +1169,9 @@ pub fn start_automatic() {
                 && one.settings.start == wire::start::AUTOMATIC
                 && one.settings.is_delayed == is_delayed
         });
-        found
-            .map(|one| one.settings.name.clone())
-            .collect::<Vec<_>>()
+        let mut found: Vec<_> = found.map(|one| &one.settings).collect();
+        found.sort_by_key(|one| !one.group.eq_ignore_ascii_case(FIRST));
+        found.iter().map(|one| one.name.clone()).collect::<Vec<_>>()
     };
     // The drivers go first, in the order that Windows has.
     for start_at in [
