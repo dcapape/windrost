@@ -50,7 +50,7 @@ use std::collections::HashSet;
 use std::error::Error;
 use std::fs;
 use std::io::{BufRead, BufReader};
-use std::net::{Ipv4Addr, UdpSocket};
+use std::net::UdpSocket;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -7302,8 +7302,7 @@ fn test(names: &[&str]) -> Result {
 
 /// Who `w32tm.exe` asks the time: it answers that it is 14 March 2031, at 9:26:53.
 struct TimeServer {
-    /// How the machine reaches it.
-    place: String,
+    port: u16,
     is_over: Arc<AtomicBool>,
 }
 
@@ -7312,23 +7311,9 @@ impl TimeServer {
     fn start(port: u16) -> Result<Self> {
         /// In seconds since 1900.
         const TIME: u64 = 4_140_235_613;
-        // On Linux, VirtualBox does not take to the local address what the machine sends by UDP to its
-        // gateway, and it has to be that of the network. Nothing is sent to know which one it is.
-        let own = match cfg!(windows) {
-            true => Ipv4Addr::LOCALHOST.into(),
-            false => {
-                let any = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
-                any.connect((Ipv4Addr::new(192, 0, 2, 1), 9))?;
-                any.local_addr()?.ip()
-            }
-        };
-        let socket = UdpSocket::bind((own, port))?;
+        let socket = UdpSocket::bind(("127.0.0.1", port))?;
         socket.set_read_timeout(Some(Duration::from_millis(500)))?;
         let port = socket.local_addr()?.port();
-        let place = match own.is_loopback() {
-            true => format!("{HOST_FROM_VM}:{port}"),
-            false => format!("{own}:{port}"),
-        };
         let is_over = Arc::new(AtomicBool::new(false));
         let end = is_over.clone();
         thread::spawn(move || {
@@ -7348,7 +7333,7 @@ impl TimeServer {
                 _ = socket.send_to(&answer, from);
             }
         });
-        Ok(Self { place, is_over })
+        Ok(Self { port, is_over })
     }
 }
 
@@ -7460,7 +7445,9 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         _ => None,
     };
     let command_line = match &time_server {
-        Some(server) => command_line.replace(TIME_SERVER, &server.place),
+        Some(server) => {
+            command_line.replace(TIME_SERVER, &format!("{HOST_FROM_VM}:{}", server.port))
+        }
         None => command_line,
     };
     let scenario = &Scenario {
