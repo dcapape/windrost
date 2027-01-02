@@ -41,7 +41,8 @@ unsafe fn look(
 ) -> Result<(FileBasicInformation, FileStandardInformation, u64), Status> {
     let mut handle = 0;
     let mut state = IoStatus::default();
-    let access = file::READ_ATTRIBUTES | file::SYNCHRONIZE;
+    // The right to wait for it is not needed, and it may not be given.
+    let access = file::READ_ATTRIBUTES;
     let options = file::OPEN_REPARSE_POINT;
     // SAFETY: the pointers are the caller's or from here, and are valid during each call.
     unsafe { NtOpenFile(&mut handle, access, attributes, &mut state, ALL, options) }.ok()?;

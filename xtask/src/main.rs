@@ -188,7 +188,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 206] = [
+const PROGRAMS: [(&str, &str); 207] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -350,6 +350,7 @@ const PROGRAMS: [(&str, &str); 206] = [
     ("saved_keys.exe", TESTS),
     ("account_control.exe", TESTS),
     ("file_permissions.exe", TESTS),
+    ("file_deletion.exe", TESTS),
     ("audit.exe", TESTS),
     ("object_permissions.exe", TESTS),
     ("tab_key.exe", TESTS),
@@ -2332,7 +2333,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 174] = [
+const SCENARIOS: [Scenario; 175] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -5116,6 +5117,15 @@ const SCENARIOS: [Scenario; 174] = [
         expected: &["permissions: 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
+        name: "file-deletion",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\file_deletion.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["file deletion: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
         name: "audit",
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\audit.exe",
@@ -5179,6 +5189,12 @@ const SCENARIOS: [Scenario; 174] = [
             (
                 "security page 3: open",
                 "<esperar 1000><foto permisos-escudo><ctrl+tab><foto acceso-efectivo><ctrl+mayús+tab><alt+e><esperar 5000><foto permisos-administrador><izquierda><intro><esperar 5000><alt+g><esperar 1000>Everyone<alt+l><tab><intro><esperar 1000><tab><tab><tab><tab><intro>",
+            ),
+            // What only its folder lets delete.
+            ("deletion page of", "<esperar 1000><foto deleted-by-folder>"),
+            (
+                "effective page of",
+                "<esperar 1000><foto deleted-by-folder-effective>",
             ),
             // Of several things at once, which had the same ones and which did not.
             (
