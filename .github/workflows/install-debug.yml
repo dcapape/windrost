@@ -13,9 +13,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        machine: [q35]
-        bus: [sata, nvme]
-        turn: [1, 2, 3, 4]
+        machine: [pc]
+        bus: [sata, nvme, virtio]
+        turn: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -33,7 +33,7 @@ jobs:
           grep -m1 "model name" /proc/cpuinfo; free -m; df -h .
       - run: |
           ulimit -c unlimited
-          python3 .github/install.py windrost-livecd.iso output --bus ${{ matrix.bus }} --machine ${{ matrix.machine }} --timeout 300
+          python3 .github/install.py windrost-livecd.iso output --bus ${{ matrix.bus }} --disks /dev/shm --timeout 300
       - if: failure()
         run: |
           ls -la /tmp/core*

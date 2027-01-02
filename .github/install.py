@@ -61,8 +61,7 @@ def somebodys_disk(path, size):
 
 
 def digest(path):
-    """Of what is not zeros, and where it is. The holes are skipped: reading them would take the place of
-    the ISO in the memory, and then the firmware takes minutes to read it."""
+    """Of what is not zeros, and where it is. The holes are skipped."""
     size, at, said = path.stat().st_size, 0, hashlib.sha1()
     piece = 1 << 20
     with open(path, "rb", buffering=0) as disk:
@@ -78,13 +77,6 @@ def digest(path):
                 said.update(struct.pack("<Q", at) + data)
             at += piece
     return said.hexdigest()
-
-
-def read_whole(path):
-    """So that it is in the memory."""
-    with open(path, "rb", buffering=0) as file:
-        while file.read(1 << 24):
-            pass
 
 
 def choose_installer(iso):
@@ -109,7 +101,7 @@ class Machine:
         variables = folder / "variables.fd"
         fast = pathlib.Path("/dev/kvm").exists()
         command = [
-            options.qemu, "-M", options.machine, "-device", "ahci,id=sata", "-smp", "2", "-m", "4096",
+            options.qemu, "-M", "pc", "-device", "ahci,id=sata", "-device", "virtio-scsi-pci,id=scsi", "-smp", "2", "-m", "4096",
             "-accel", "kvm" if fast else "tcg", "-cpu", ("host" if fast else "max") + (",-hypervisor" if is_real else ""),
             "-display", "none", "-vga", "std", "-nic", "none", "-serial", f"file:{self.log}",
             "-monitor", f"tcp:127.0.0.1:{self.port},server,nowait",
@@ -119,10 +111,8 @@ class Machine:
         if options.variables.exists():
             shutil.copyfile(options.variables, variables)
             command += ["-drive", f"if=pflash,format=raw,file={variables}"]
-        if options.bus == "virtio":
-            command += ["-device", "virtio-scsi-pci,id=scsi"]
         for number, serial in enumerate((OTHER, CHOSEN)):
-            path = folder / f"{serial}.img"
+            path = options.disks / f"{serial}.img"
             command += ["-drive", f"file={path},format=raw,if=none,id={serial},cache=unsafe"]
             command += ["-device", {
                 "sata": f"ide-hd,bus=sata.{number},drive={serial},serial={serial}",
@@ -130,9 +120,9 @@ class Machine:
                 "virtio": f"scsi-hd,bus=scsi.0,scsi-id={number},drive={serial},product={serial}",
             }[options.bus]]
         if iso:
-            command += ["-device", "ide-cd,bus=sata.2,drive=dvd,bootindex=0", "-no-reboot",
+            # Not on SATA: if the firmware gets tired of waiting for it there, QEMU 10.2.1 breaks.
+            command += ["-device", "scsi-cd,bus=scsi.0,scsi-id=5,drive=dvd,bootindex=0", "-no-reboot",
                         "-drive", f"file={iso},format=raw,media=cdrom,readonly=on,if=none,id=dvd"]
-            read_whole(iso)
         self.qemu = subprocess.Popen(command)
 
     def text(self):
@@ -217,7 +207,7 @@ def start_installing(machine, number):
 
 
 def install(options, iso):
-    chosen = options.output / f"{CHOSEN}.img"
+    chosen = options.disks / f"{CHOSEN}.img"
     before = digest(chosen)
     # What does not say that it is a virtual machine counts as a real computer: there it refuses.
     with Machine(options, "0-real", iso, is_real=True) as machine:
@@ -285,7 +275,7 @@ def set_command_line(disk, extra):
 
 def check_with_others(options):
     """What other programs say of the disk."""
-    disk = options.output / f"{CHOSEN}.img"
+    disk = options.disks / f"{CHOSEN}.img"
     if not shutil.which("sgdisk"):
         print("  without sgdisk, the disk is not checked with other programs")
         return
@@ -297,7 +287,7 @@ def check_with_others(options):
     if len(places) != 2:
         raise Failed("there should be two partitions")
     for (number, first, last), check in zip(places, (["fsck.vfat", "-n"], ["ntfsfix", "-n"])):
-        part = options.output / f"partition{number}.img"
+        part = options.disks / f"partition{number}.img"
         subprocess.run(["dd", f"if={disk}", f"of={part}", "bs=1M", "conv=sparse", "status=none",
                         "iflag=skip_bytes,count_bytes", f"skip={int(first) * SECTOR}",
                         f"count={(int(last) - int(first) + 1) * SECTOR}"], check=True)
@@ -314,7 +304,8 @@ def main():
     parser.add_argument("--bus", choices=("sata", "nvme", "virtio"), default="sata")
     parser.add_argument("--size", type=int, default=8, metavar="GB")
     parser.add_argument("--timeout", type=int, default=600, metavar="SECONDS")
-    parser.add_argument("--machine", default="pc")
+    parser.add_argument("--disks", type=pathlib.Path,
+                        help="folder for the disks, if not that of the output: up to 5 GB")
     parser.add_argument("--keep", action="store_true", help="leave the disks there")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--firmware", type=pathlib.Path, default=FIRMWARE)
@@ -322,8 +313,9 @@ def main():
     options = parser.parse_args()
     options.output = options.output.absolute()
     options.output.mkdir(parents=True, exist_ok=True)
-    other, chosen = (options.output / f"{name}.img" for name in (OTHER, CHOSEN))
-    iso = options.output / "installer.iso"
+    options.disks = (options.disks or options.output).absolute()
+    other, chosen = (options.disks / f"{name}.img" for name in (OTHER, CHOSEN))
+    iso = options.disks / "installer.iso"
     try:
         somebodys_disk(other, options.size << 30)
         empty(chosen, options.size << 30)

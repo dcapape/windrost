@@ -183,7 +183,8 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends qemu-system-x86 ovmf gdisk dosfstools ntfs-3g
           if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
-      - run: python3 .github/install.py windrost-livecd.iso output --bus ${{ matrix.bus }}
+      # The disks go in the memory: that of the runner is sometimes so slow that the firmware gives up.
+      - run: python3 .github/install.py windrost-livecd.iso output --bus ${{ matrix.bus }} --disks /dev/shm
       - uses: actions/upload-artifact@v7
         if: always()
         with:
