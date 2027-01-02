@@ -30,6 +30,7 @@ jobs:
       - run: rustup show
       - run: cargo fmt --all --check
       - run: cargo test --locked -p bluetooth -p ethernet -p firmware -p gpt -p inf -p unix -p usb -p windrost-update
+      - run: cargo test --locked -p accounts --features keeper
 
   build:
     name: Build the ISOs

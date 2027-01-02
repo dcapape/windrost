@@ -143,7 +143,7 @@ const FIREWALL: &str = "firewall";
 /// The fonts, one by one.
 const FONT_VIEWER: &str = "fontview";
 /// The windows of the services, the tasks, the events and the Device Manager, which `services.msc`,
-/// `taskschd.msc`, `eventvwr.msc` and `devmgmt.msc` open.
+/// `taskschd.msc`, `eventvwr.msc`, `devmgmt.msc` and `lusrmgr.msc` open.
 const CONSOLE: &str = "mmc";
 /// What keeps the apps up to date: its service and its window.
 const UPDATE: &str = "windrost-update";
@@ -188,7 +188,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 210] = [
+const PROGRAMS: [(&str, &str); 213] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -260,6 +260,8 @@ const PROGRAMS: [(&str, &str); 210] = [
     ("netsh.exe", SYSTEM),
     ("wlansvc.exe", SYSTEM),
     ("lanman.exe", SYSTEM),
+    ("accounts.exe", SYSTEM),
+    ("logon.exe", SYSTEM),
     ("ipconfig.exe", SYSTEM),
     ("regedit.exe", WINDOWS_FOLDER),
     ("firewall.exe", SYSTEM),
@@ -376,6 +378,7 @@ const PROGRAMS: [(&str, &str); 210] = [
     ("event_schemas.exe", TESTS),
     ("scheduled_tasks.exe", TESTS),
     ("session.exe", TESTS),
+    ("local_accounts.exe", TESTS),
     ("old_tasks.exe", TESTS),
     ("service_control.exe", TESTS),
     ("devices.exe", TESTS),
@@ -507,6 +510,12 @@ const NETWORK_STARTUP: &str = "network-startup";
 const TIME_STARTUP_PORT: u16 = 41_231;
 /// Opened from the Start menu.
 const DESKTOP_SETTINGS: &str = "desktop-settings";
+/// Who comes in, with the desktop of each one.
+const SIGN_IN_SCREEN: &str = "sign-in-screen";
+/// What stays and what goes when one leaves and another one comes in.
+const SIGN_OUT: &str = "sign-out";
+const SIGN_IN_RESTART: &str = "sign-in-restart";
+const ACCOUNTS_UPGRADE: &str = "accounts-upgrade";
 const TASKBAR: &str = "taskbar";
 /// The icons of other programs in the taskbar, and the Recycle Bin of the desktop.
 const TRAY: &str = "notification-area";
@@ -795,8 +804,10 @@ fn sound_folder(folder: &Path, name: &str) -> PathBuf {
 const STRESS: [&str; 2] = ["bios-stress", "efi-stress"];
 
 /// Tests in which windrost restarts and then shuts itself down.
-const SHUTDOWN: [&str; 19] = [
+const SHUTDOWN: [&str; 21] = [
     OLD_DISK,
+    SIGN_IN_RESTART,
+    ACCOUNTS_UPGRADE,
     "bios-shutdown",
     "efi-shutdown",
     "bios-registry",
@@ -1204,6 +1215,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         DLL_SERVICE,
         PAGE_HANDLER,
         SHARING,
+        "accounts-server",
         VIDEO[0],
         VIDEO[1],
     ];
@@ -1300,6 +1312,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         "taskschd.msc",
         "eventvwr.msc",
         "devmgmt.msc",
+        "lusrmgr.msc",
     ]
     .map(console);
     // The event log also opens with the name of its program, which is the same one.
@@ -2398,7 +2411,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 178] = [
+const SCENARIOS: [Scenario; 185] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -5253,6 +5266,144 @@ const SCENARIOS: [Scenario; 178] = [
         ],
     },
     Scenario {
+        name: "accounts",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\local_accounts.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["accounts: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "accounts-isolation",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\local_accounts.exe isolation",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["isolation: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "users-window",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\local_accounts.exe window",
+        disk: true,
+        network: false,
+        keys: &[(
+            "users window: open",
+            "<esperar 2000><foto usuarios><alt+c>n<esperar 1500>eva<tab>Eva Prueba<tab>Writes<tab>Horse-7<tab>Horse-7<tab> <foto usuarios-nuevo><intro><esperar 3000><esc><esperar 1500><foto usuarios-creado><alt+c>g<esperar 1500>readers<tab>All who read<alt+a><esperar 2000><inicio> <foto usuarios-elegir><intro><esperar 1000><foto usuarios-grupo><alt+r><esperar 3000><esc><esperar 1500><f2><esperar 1500>lectores<intro><esperar 2000><foto usuarios-grupos><intro><esperar 2000><foto usuarios-miembros><esc><esperar 1000><tab><arriba><esperar 1500><tab><inicio><esperar 500><intro><esperar 2000><foto usuarios-propiedades><alt+h><intro><esperar 2000><foto usuarios-deshabilitado><fin><esperar 500><supr><esperar 1500><foto usuarios-borrar><intro><esperar 2000><foto usuarios-no><intro><esperar 1000><alt+f4>",
+        )],
+        expected: &["users window: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: ACCOUNTS_UPGRADE,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\local_accounts.exe upgrade",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["Reiniciando.", "upgrade: 0 wrong", "Apagando."],
+    },
+    Scenario {
+        name: SIGN_IN_RESTART,
+        firmware: Firmware::Bios,
+        command_line: "",
+        disk: true,
+        network: false,
+        // The only account gets a password: it is asked for when starting, and to unlock.
+        keys: &[
+            (
+                r"> C:\Windows\RustShell\rust-shell.exe",
+                "<esperar 15000><win><esperar 2000>terminal<esperar 2000><intro>",
+            ),
+            (
+                r"C:\>",
+                "<esperar 2000>sudo net user usuario Horse-7<intro><esperar 12000><izquierda><intro><esperar 8000>shutdown /r /t 0<intro>",
+            ),
+            (
+                "logon: who is it?",
+                "<esperar 3000>no<intro><esperar 3000><foto entrada-clave>Horse-7<intro><esperar 25000><win><esperar 2000>terminal<esperar 2000><intro><esperar 8000>echo ya dentro<intro>",
+            ),
+            (
+                "\nya dentro",
+                "rundll32 user32.dll,LockWorkStation<intro><esperar 5000><foto bloqueo>no<intro><esperar 3000><foto bloqueo-mal>Horse-7<intro><esperar 4000><foto bloqueo-fuera>echo sigo aqui<intro>",
+            ),
+            ("\nsigo aqui", "shutdown /s /t 0<intro>"),
+        ],
+        expected: &["Reiniciando.", "\nsigo aqui", "Apagando."],
+    },
+    Scenario {
+        name: SIGN_OUT,
+        firmware: Firmware::Bios,
+        command_line: "",
+        disk: true,
+        network: false,
+        // Win+L covers nothing while nobody is in. The second time, the desktop of ana closes as soon as
+        // it opens: it has to ask who it is again, and not open anything else.
+        keys: &[
+            (
+                r"> C:\Windows\RustShell\rust-shell.exe",
+                "<esperar 15000><win><esperar 2000>terminal<esperar 2000><intro>",
+            ),
+            (
+                r"C:\>",
+                "<esperar 2000>sudo C:/Pruebas/local_accounts.exe leave<intro><esperar 12000><izquierda><intro>",
+            ),
+            ("leaving: 0 wrong", "<esperar 2000>shutdown /l<intro>"),
+            (
+                "logon: who is it?",
+                "<esperar 3000><win+l><esperar 3000><abajo><esperar 1000>Horse-7<foto salida-bloqueo><intro>",
+            ),
+            (
+                "logon: ana",
+                "<esperar 20000><win><esperar 2000>terminal<esperar 2000><intro><esperar 8000>C:/Pruebas/local_accounts.exe arrive<intro>",
+            ),
+            (
+                "arriving: 0 wrong",
+                "<esperar 1000>shutdown /l<intro><esperar 15000>Horse-7<intro><esperar 45000><foto salida-cerrado><arriba><esperar 1000>Horse-7<intro><esperar 25000><win><esperar 2000>terminal<esperar 2000><intro><esperar 8000>echo vuelve %USERNAME%<intro>",
+            ),
+        ],
+        expected: &["logon: signed out", "arriving: 0 wrong", "\nvuelve usuario"],
+    },
+    Scenario {
+        name: SIGN_IN_SCREEN,
+        firmware: Firmware::Bios,
+        command_line: "",
+        disk: true,
+        network: false,
+        // Two accounts more, signing out, a wrong password and the right one; what needs an
+        // administrator asks for one, and then back as the one that has no password.
+        keys: &[
+            (
+                r"> C:\Windows\RustShell\rust-shell.exe",
+                "<esperar 15000><win><esperar 2000>terminal<esperar 2000><intro>",
+            ),
+            (
+                r"C:\>",
+                "<esperar 2000>sudo net user ana Horse-7 /add<intro><esperar 12000><izquierda><intro><esperar 8000>shutdown /l<intro>",
+            ),
+            (
+                "logon: who is it?",
+                "<esperar 3000><foto entrada><abajo><esperar 1000>no<intro><esperar 3000><foto entrada-mal>Horse-7<intro>",
+            ),
+            // What has already been written counts for the steps that follow, so each one waits for
+            // something that is only said once.
+            (
+                "logon: ana",
+                "<esperar 20000><foto entrada-ana><win><esperar 2000>terminal<esperar 2000><intro><esperar 8000>echo soy %USERNAME%<intro>",
+            ),
+            (
+                "\nsoy ana",
+                "<esperar 1000>sudo net user ana /comment:changed<intro><esperar 15000><foto entrada-permiso><intro><esperar 8000>net user ana<intro>",
+            ),
+            (
+                "Comment                      changed",
+                "<esperar 2000>shutdown /l<intro><esperar 12000><arriba><esperar 1000><intro><esperar 25000><foto entrada-vuelta><win><esperar 2000>terminal<esperar 2000><intro><esperar 8000>echo otra vez %USERNAME%<intro>",
+            ),
+        ],
+        expected: &["logon: signed out", "\notra vez usuario"],
+    },
+    Scenario {
         name: "permissions",
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\file_permissions.exe",
@@ -6597,6 +6748,9 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     }
     if [
         DESKTOP,
+        SIGN_OUT,
+        SIGN_IN_SCREEN,
+        SIGN_IN_RESTART,
         DESKTOP_SETTINGS,
         SETTINGS_DISPLAY,
         TASKBAR_KEYBOARD,
