@@ -16,6 +16,9 @@ use std::time::Duration;
 
 const KNOWN: &str = r"HKLM\SYSTEM\CurrentControlSet\Enum";
 
+/// The problem of one that its driver has not started, or not yet.
+const CANNOT_START: u32 = 10;
+
 const CONFIGURED: u16 = 400;
 const STARTED: u16 = 410;
 const NOT_STARTED: u16 = 411;
@@ -32,10 +35,17 @@ pub fn watch() {
     let mut present: HashMap<String, u32> = HashMap::new();
     loop {
         let now = outline(false);
-        if now != before {
+        // One without its driver may be as the last time and have been plugged in again meanwhile: whoever
+        // starts them tells it from one whose driver has failed, which is left alone.
+        let is_stopped = |one: &(u32, Option<(u32, u32)>)| {
+            one.1.is_some_and(|(_, problem)| problem == CANNOT_START)
+        };
+        if now != before || now.iter().any(is_stopped) {
             // What has been plugged in may have a driver. What changes meanwhile, or because of this, is
             // looked at the next time.
             start(false);
+        }
+        if now != before {
             before = now;
             let all = list(false);
             for device in &all {

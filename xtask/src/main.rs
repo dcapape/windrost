@@ -907,7 +907,7 @@ const TEST_MEMORY_MEGABYTES: u32 = 512;
 /// The ones that draw with the Mesa DLLs, which are twice: in the ISO and in the program.
 const DRAWING_MEMORY_MEGABYTES: u32 = 768;
 /// The UEFI ones: the firmware keeps a part, and Limine needs room for the whole image.
-const EFI_MEMORY_MEGABYTES: u32 = 512;
+const EFI_MEMORY_MEGABYTES: u32 = 768;
 /// Test machines on at the same time.
 const PARALLEL_VMS: usize = 6;
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -6682,8 +6682,8 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     }
     let memory = match (plays || scenario.name == OLD_DISK, draws) {
         (true, _) => MEMORY_MEGABYTES,
+        _ if matches!(scenario.firmware, Firmware::Efi) => EFI_MEMORY_MEGABYTES,
         (false, true) => DRAWING_MEMORY_MEGABYTES,
-        (false, false) if matches!(scenario.firmware, Firmware::Efi) => EFI_MEMORY_MEGABYTES,
         (false, false) => TEST_MEMORY_MEGABYTES,
     };
     let has_radio = [BLUETOOTH, SETTINGS_BLUETOOTH, TASKBAR_BLUETOOTH].contains(&scenario.name);
