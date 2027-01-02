@@ -829,6 +829,8 @@ with the real ones, on Linux and with Wine, and tested in windrost.
     to the keyboard of the others (`WH_KEYBOARD_LL`). As on Windows, what it simulates does not reach the
     windows of a higher level, and it does not hear what is typed in them. Here it does hear Alt+Tab and what
     goes with the Windows key, which are for the desktop. At the low level it can do none of this.
+  - `WH_CBT`: a program knows which windows its threads create, destroy and activate, and can prevent it.
+    Programs made with MFC need it for each window. The other notifications of this kind are missing.
 - Above all of them there are only four programs of the system, which the kernel opens when they are needed.
   Nobody else can change their files, open their processes or answer what they ask:
   - `keeper.exe` has [the private keys](commands-and-certificates.md#the-guardian-of-the-keys).

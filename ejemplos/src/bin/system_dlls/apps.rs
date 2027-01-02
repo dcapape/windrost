@@ -11,6 +11,7 @@ unsafe extern "system" {
     fn ActivateActCtx(context: u64, cookie: *mut u64) -> i32;
     fn CreateActCtxW(request: *const Request) -> u64;
     fn DeactivateActCtx(flags: u32, cookie: u64) -> i32;
+    fn GetCurrentThreadId() -> u32;
     fn GetLastError() -> u32;
     fn GetModuleHandleW(name: *const u16) -> u64;
     fn GetProcAddress(module: u64, name: *const u8) -> u64;
@@ -55,7 +56,23 @@ unsafe extern "system" {
         instance: u64,
         parameter: u64,
     ) -> u64;
+    fn CallNextHookEx(hook: u64, code: i32, w: u64, l: u64) -> i64;
+    fn GetActiveWindow() -> u64;
+    fn SetWindowsHookExW(
+        kind: i32,
+        procedure: unsafe extern "system" fn(i32, u64, u64) -> i64,
+        module: u64,
+        thread: u32,
+    ) -> u64;
+    fn ShowWindow(window: u64, how: i32) -> i32;
+    fn UnhookWindowsHookEx(hook: u64) -> i32;
+    fn CopyRect(target: *mut [i32; 4], source: *const [i32; 4]) -> i32;
+    fn IntersectRect(target: *mut [i32; 4], one: *const [i32; 4], other: *const [i32; 4]) -> i32;
+    fn OffsetRect(area: *mut [i32; 4], x: i32, y: i32) -> i32;
+    fn DefWindowProcW(window: u64, message: u32, w: u64, l: u64) -> i64;
     fn DestroyWindow(window: u64) -> i32;
+    fn SendMessageW(window: u64, message: u32, w: u64, l: *mut Cell) -> i64;
+    fn SetWindowLongPtrW(window: u64, index: i32, value: i64) -> i64;
 }
 
 #[link(name = "ole32", kind = "raw-dylib")]
@@ -109,10 +126,26 @@ struct Request {
     module: u64,
 }
 
+/// The start of `LVITEMW`, which is also good for the messages of a column with nothing in it.
+#[repr(C)]
+#[derive(Default)]
+struct Cell {
+    mask: u32,
+    item: i32,
+    column: i32,
+    state: [u32; 2],
+    text: u64,
+    room: i32,
+    rest: [u64; 8],
+}
+
 pub unsafe fn run() {
     unsafe {
         // The first one: nobody has loaded `comctl32.dll` yet.
         controls();
+        cells();
+        rectangles();
+        hooks();
         contexts();
         waits();
         many_libraries();
@@ -120,6 +153,163 @@ pub unsafe fn run() {
         taskbar();
         products();
         absent();
+    }
+}
+
+/// Programs made with MFC, like the installer of Adobe Reader, find out with `WH_CBT` about the
+/// windows that are created, destroyed and activated, and can prevent it.
+unsafe fn hooks() {
+    use std::sync::Mutex;
+    const WINDOWS: i32 = 5;
+    const SHOW: i32 = 5;
+    const CREATE: i32 = 3;
+    const DESTROY: i32 = 4;
+    const ACTIVATE: i32 = 5;
+    static SEEN: Mutex<Vec<(i32, u64)>> = Mutex::new(Vec::new());
+    static PREVENTED: Mutex<Option<i32>> = Mutex::new(None);
+
+    unsafe extern "system" fn see(code: i32, w: u64, l: u64) -> i64 {
+        if matches!(code, CREATE | DESTROY | ACTIVATE) {
+            SEEN.lock().unwrap().push((code, w));
+        }
+        let prevented = *PREVENTED.lock().unwrap() == Some(code);
+        prevented as i64 | unsafe { CallNextHookEx(0, code, w, l) }
+    }
+
+    let create = || unsafe {
+        let (class, none) = (wide("STATIC"), null());
+        CreateWindowExW(0, class.as_ptr(), none, 0, 0, 0, 300, 100, 0, 0, 0, 0)
+    };
+    let seen = || std::mem::take(&mut *SEEN.lock().unwrap());
+    let prevent = |code| *PREVENTED.lock().unwrap() = code;
+    unsafe {
+        let hook = SetWindowsHookExW(WINDOWS, see, 0, GetCurrentThreadId());
+        check("avisos de ventanas", hook != 0, true);
+        prevent(Some(CREATE));
+        check("ventana impedida", create(), 0);
+        seen();
+        prevent(None);
+        let window = create();
+        check("aviso al crear", seen(), vec![(CREATE, window)]);
+        prevent(Some(ACTIVATE));
+        ShowWindow(window, SHOW);
+        check("sin activar", GetActiveWindow() == window, false);
+        check(
+            "aviso al activar",
+            seen().contains(&(ACTIVATE, window)),
+            true,
+        );
+        prevent(Some(DESTROY));
+        check("destruir impedido", DestroyWindow(window), 0);
+        prevent(None);
+        seen();
+        check("destruir", DestroyWindow(window), 1);
+        check(
+            "aviso al destruir",
+            seen().first(),
+            Some(&(DESTROY, window)),
+        );
+        check("quitar los avisos", UnhookWindowsHookEx(hook), 1);
+        DestroyWindow(create());
+        check("ya sin avisos", seen(), vec![]);
+    }
+}
+
+/// Without one of the rectangles they answer no, and do not touch the others.
+unsafe fn rectangles() {
+    unsafe {
+        let (mut area, other) = ([1, 2, 3, 4], [0, 0, 2, 3]);
+        check("copiar nada", CopyRect(&mut area, null()), 0);
+        check("copiar en nada", CopyRect(null_mut(), &other), 0);
+        check(
+            "cruzar con nada",
+            IntersectRect(&mut area, &other, null()),
+            0,
+        );
+        check("mover nada", OffsetRect(null_mut(), 1, 1), 0);
+        check("rectángulo sin tocar", area, [1, 2, 3, 4]);
+        check("cruzar", IntersectRect(&mut area, &[1, 2, 3, 4], &other), 1);
+        check("rectángulo cruzado", area, [1, 2, 2, 3]);
+        check("copiar", CopyRect(&mut area, &other), 1);
+        check("rectángulo copiado", area, other);
+    }
+}
+
+/// The cells that a program has never set ask it for their text, which is what 7-Zip expects.
+unsafe fn cells() {
+    const NOTIFY: u32 = 0x4E;
+    const WINDOW_PROCEDURE: i32 = -4;
+    const GIVE_TEXT: i32 = -177;
+    const TEXT: u32 = 1;
+    const WIDTH: u32 = 2;
+    const DETAILS: u32 = 0x4000_0001;
+    const INSERT_ITEM: u32 = 0x104D;
+    const INSERT_COLUMN: u32 = 0x1061;
+    const TEXT_OF: u32 = 0x1073;
+    const SET_TEXT: u32 = 0x1074;
+
+    /// Answers with the column: `c1`, `c2`…
+    unsafe extern "system" fn answer(window: u64, message: u32, w: u64, l: u64) -> i64 {
+        unsafe {
+            if message == NOTIFY && *((l + 16) as *const i32) == GIVE_TEXT {
+                let cell = &*((l + 24) as *const Cell);
+                if cell.mask & TEXT != 0 {
+                    let text = [b'c' as u16, b'0' as u16 + cell.column as u16, 0];
+                    (cell.text as *mut u16).copy_from_nonoverlapping(text.as_ptr(), 3);
+                }
+                return 0;
+            }
+            DefWindowProcW(window, message, w, l)
+        }
+    }
+
+    unsafe {
+        LoadLibraryW(wide("comctl32.dll").as_ptr());
+        let (holder, list) = (wide("STATIC"), wide("SysListView32"));
+        let create = |class: &[u16], style, parent| {
+            let (class, none) = (class.as_ptr(), null());
+            CreateWindowExW(0, class, none, style, 0, 0, 300, 100, parent, 0, 0, 0)
+        };
+        let parent = create(&holder, 0, 0);
+        SetWindowLongPtrW(parent, WINDOW_PROCEDURE, answer as *const () as i64);
+        let list = create(&list, DETAILS, parent);
+        for column in 0..3 {
+            // `LVCOLUMNW`: the mask, the format and the width.
+            let mut new = Cell {
+                mask: WIDTH,
+                column: 80,
+                ..Cell::default()
+            };
+            SendMessageW(list, INSERT_COLUMN, column, &mut new);
+        }
+        let mut name = wide("nombre");
+        let cell = |column, text: u64| Cell {
+            mask: TEXT,
+            column,
+            text,
+            room: 20,
+            ..Cell::default()
+        };
+        SendMessageW(list, INSERT_ITEM, 0, &mut cell(0, name.as_mut_ptr() as u64));
+        let text_of = |column| {
+            let mut text = [0u16; 20];
+            let mut cell = Cell {
+                column,
+                text: text.as_mut_ptr() as u64,
+                room: 20,
+                ..Cell::default()
+            };
+            SendMessageW(list, TEXT_OF, 0, &mut cell);
+            read(text.as_ptr())
+        };
+        check("la primera celda", text_of(0), "nombre".into());
+        check("celda sin poner", text_of(2), "c2".into());
+        let mut own = wide("suya");
+        SendMessageW(list, SET_TEXT, 0, &mut cell(2, own.as_mut_ptr() as u64));
+        check("celda puesta", text_of(2), "suya".into());
+        check("la de en medio sigue sin poner", text_of(1), "c1".into());
+        check("sin esa columna", text_of(5), String::new());
+        DestroyWindow(parent);
     }
 }
 
@@ -228,7 +418,8 @@ unsafe fn waits() {
 /// More DLLs with their own memory for each thread than fitted in the first table, while another
 /// thread is using its own.
 unsafe fn many_libraries() {
-    const MANY: usize = 300;
+    /// More than the 128 that fit at first. Each copy takes time to write and to delete.
+    const MANY: usize = 140;
     let library = r"C:\Pruebas\dll_service.dll";
     check("con memoria de hilo", has_thread_memory(library), true);
     let folder = env::temp_dir().join("many_libraries");
