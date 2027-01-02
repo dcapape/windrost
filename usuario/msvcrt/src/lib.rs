@@ -22,6 +22,7 @@ mod jump;
 mod locale;
 mod math;
 mod memory;
+mod multibyte;
 mod process;
 mod scan;
 mod seldom;

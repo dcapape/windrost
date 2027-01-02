@@ -605,6 +605,20 @@ pub unsafe extern "C" fn _timespec64_get(target: *mut (i64, i32), base: i32) -> 
     base
 }
 
+/// The same with 32-bit seconds.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn _timespec32_get(target: *mut (i32, i32), base: i32) -> i32 {
+    let mut wide = (0, 0);
+    unsafe {
+        let base = _timespec64_get(&mut wide, base);
+        if base != 0 {
+            (*target).0 = wide.0 as i32;
+            (*target).1 = wide.1;
+        }
+        base
+    }
+}
+
 /// Changes the access and write dates of a file.
 fn set_times(handle: u64, times: Option<(i64, i64)>) -> i32 {
     let (accessed, written) = times.map_or_else(

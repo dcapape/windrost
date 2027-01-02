@@ -148,6 +148,24 @@ pub extern "C" fn _ungetch(c: i32) -> i32 {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn _getwche() -> u16 {
+    let c = _getwch();
+    if c > 0 && c != 0xE0 && c != u16::MAX {
+        _putwch(c);
+    }
+    c
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn _ungetwch(c: u16) -> u16 {
+    match c {
+        u16::MAX => c,
+        c if _ungetch(c as i32) == EOF => u16::MAX,
+        c => c,
+    }
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn _kbhit() -> i32 {
     if PENDING.lock().is_some() {
         return 1;

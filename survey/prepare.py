@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Leaves what fetch.py has downloaded ready for `cargo xtask survey`: <target/survey>/apps/<slug>/share has the
 installer, what came out of unpacking it if it cannot be run, and the orders. Usage: prepare.py <target/survey>
-[name]...  It says the names for xtask."""
+name...  It says the names for xtask."""
 import json, os, pathlib, shutil, subprocess, sys
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from fetch import machine, slug
@@ -45,6 +45,7 @@ def prepare(package, identifier, name, program, arguments=""):
         else:
             s = info.get("switches") or {}
             silent = " ".join(filter(None, [s.get("Silent") or SILENT.get(inner, ""), s.get("Custom")])).replace('"', "'")
+            if inner == "inno": silent += r" /LOG=C:\survey.log"
             orders.append(rf"install E:\{file} | {silent}")
     route = "installer"
     if not installs or bits == "x86":
@@ -63,8 +64,9 @@ def prepare(package, identifier, name, program, arguments=""):
     return route, bits
 
 names = [n.lower() for n in sys.argv[2:]]
+if not names: sys.exit("say which ones: it deletes what it had prepared")
 for line in (pathlib.Path(__file__).parent / "list.txt").read_text().splitlines():
     fields = [f.strip() for f in line.split(" | ", 4)]
-    if line.startswith("#") or (names and fields[2].lower() not in names): continue
+    if line.startswith("#") or fields[2].lower() not in names: continue
     if not (base / "apps" / slug(fields[2]) / "info.json").exists(): continue
     print(slug(fields[2]), prepare(*fields), sep="\t")

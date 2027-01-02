@@ -150,6 +150,15 @@ pub unsafe extern "C" fn _get_errno(value: *mut i32) -> i32 {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn _get_doserrno(target: *mut u32) -> i32 {
+    if target.is_null() {
+        return EINVAL;
+    }
+    unsafe { *target = *__doserrno() };
+    0
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn _set_doserrno(value: u32) -> i32 {
     thread_data().os_error = value;
     0

@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 /// For an installer, and for what it leaves open.
 const INSTALLATION: Duration = Duration::from_secs(420);
 /// For a program with a window to finish opening, and for one of the console to answer.
-const OPENING: Duration = Duration::from_secs(45);
+const OPENING: Duration = Duration::from_secs(80);
 /// What it has to go on without closing, once its window is there.
 const STEADY: Duration = Duration::from_secs(12);
 /// What is waited for the picture.
@@ -230,6 +230,9 @@ fn code(child: &mut Child) -> Option<u32> {
     Some(status.code().unwrap_or_default() as u32)
 }
 
+/// What the installers that are asked to leave a log write at the end of it.
+const LOG: &str = r"C:\survey.log";
+
 fn install(program: &str, rest: &str) {
     let (windows, running) = (visible(), processes());
     let running: Vec<u32> = running.into_iter().map(|(id, ..)| id).collect();
@@ -273,17 +276,35 @@ fn install(program: &str, rest: &str) {
         .filter(|path| !before.contains(path))
         .collect();
     println!("[survey] programs installed: {}", new.len());
+    if new.is_empty() {
+        let log = fs::read(LOG).unwrap_or_default();
+        let log = match log.starts_with(&[0xFF, 0xFE]) {
+            true => {
+                let pairs = log[2..].chunks_exact(2);
+                let units: Vec<u16> = pairs
+                    .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                    .collect();
+                String::from_utf16_lossy(&units)
+            }
+            false => String::from_utf8_lossy(&log).into_owned(),
+        };
+        let lines: Vec<&str> = log.lines().collect();
+        for line in &lines[lines.len().saturating_sub(25)..] {
+            println!("[survey]   log: {line}");
+        }
+    }
     for path in new.iter().take(25) {
         println!("[survey]   {}", path.display());
     }
 }
 
-fn open(name: &str, rest: &str) {
+/// `own` are those that windrost already had, which may have the name of the app, such as `git.exe`.
+fn open(name: &str, rest: &str, own: &[PathBuf]) {
     let wanted = name.to_lowercase();
     let found = if name.contains(':') {
         Some(PathBuf::from(name))
     } else {
-        let all = programs().into_iter();
+        let all = programs().into_iter().filter(|path| !own.contains(path));
         let same = all.filter(|path| {
             path.to_string_lossy()
                 .to_lowercase()
@@ -335,6 +356,22 @@ fn open(name: &str, rest: &str) {
     );
 }
 
+/// Leaves the installer in `C:`, as whoever downloads it does, and says its order with its new place.
+fn download(program: &str, rest: &str) -> std::io::Result<(String, String)> {
+    const SHARED: &str = r"E:\";
+    const DOWNLOADS: &str = r"C:\Downloads\";
+    let words = [program].into_iter().chain(rest.split(' '));
+    let Some(path) = words.into_iter().find(|word| word.starts_with(SHARED)) else {
+        return Ok((program.to_owned(), rest.to_owned()));
+    };
+    fs::create_dir_all(DOWNLOADS)?;
+    fs::copy(path, path.replace(SHARED, DOWNLOADS))?;
+    Ok((
+        program.replace(SHARED, DOWNLOADS),
+        rest.replace(SHARED, DOWNLOADS),
+    ))
+}
+
 fn copy(from: &Path, to: &Path) -> std::io::Result<(u64, u64)> {
     let (mut files, mut bytes) = (0, 0);
     fs::create_dir_all(to)?;
@@ -370,7 +407,7 @@ fn main() {
         }
     };
     // So that it does not count as a fault of the app.
-    let is_online = || std::net::TcpStream::connect(("example.com", 443)).is_ok();
+    let is_online = || std::net::TcpStream::connect(("github.com", 443)).is_ok();
     while !is_online() {
         if begin.elapsed() > Duration::from_secs(45) {
             println!("[survey] there is no network");
@@ -379,6 +416,7 @@ fn main() {
         sleep(Duration::from_millis(500));
     }
     println!("[survey] ready in {} s", begin.elapsed().as_secs());
+    let own = programs();
     for line in script.lines().filter(|line| !line.is_empty()) {
         println!("[survey] order {line}");
         let (order, rest) = line.split_once(' ').unwrap_or((line, ""));
@@ -386,8 +424,11 @@ fn main() {
         let (program, rest) = rest.split_once(" | ").unwrap_or((rest, ""));
         let rest = rest.replace('\'', "\"");
         match order {
-            "install" => install(program, &rest),
-            "open" => open(program, &rest),
+            "install" => match download(program, &rest) {
+                Ok((program, rest)) => install(&program, &rest),
+                Err(error) => println!("[survey] not downloaded: {error}"),
+            },
+            "open" => open(program, &rest, &own),
             "copy" => {
                 let begin = Instant::now();
                 match copy(Path::new(program), Path::new(&rest)) {

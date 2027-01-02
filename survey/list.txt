@@ -24,14 +24,14 @@ winrar | RARLab.WinRAR | WinRAR | WinRAR.exe
 sysinternals | Microsoft.Sysinternals.Suite | Sysinternals | procexp64.exe | /accepteula
 malwarebytes | Malwarebytes.Malwarebytes | Malwarebytes | Malwarebytes.exe
 vscode | Microsoft.VisualStudioCode | Visual Studio Code | Code.exe
-wget | JernejSimoncic.Wget | Wget | wget.exe | -O - https://example.com/
+wget | JernejSimoncic.Wget | Wget | wget.exe | -O - https://github.com/robots.txt
 nodejs.install | OpenJS.NodeJS.LTS | Node.js | node.exe | -p 'process.version+6*7'
 slack | SlackTechnologies.Slack | Slack | slack.exe
 microsoft-windows-terminal | Microsoft.WindowsTerminal | Windows Terminal | WindowsTerminal.exe
 dropbox | Dropbox.Dropbox | Dropbox | Dropbox.exe
 ghostscript.app | ArtifexSoftware.GhostScript | Ghostscript | gswin64c.exe | -dNODISPLAY -dBATCH -c '6 7 mul =='
 ccleaner | Piriform.CCleaner | CCleaner | CCleaner64.exe
-autohotkey.portable | AutoHotkey.AutoHotkey | AutoHotkey | AutoHotkey64.exe
+autohotkey.portable | AutoHotkey.AutoHotkey | AutoHotkey | AutoHotkey64.exe | /ErrorStdOut /validate C:\missing.ahk
 awscli | Amazon.AWSCLI | AWS CLI | aws.exe | --version
 libreoffice-fresh | TheDocumentFoundation.LibreOffice | LibreOffice | soffice.exe
 putty.install | PuTTY.PuTTY | PuTTY | putty.exe
@@ -40,7 +40,7 @@ wireshark | WiresharkFoundation.Wireshark | Wireshark | Wireshark.exe
 sql-server-management-studio | Microsoft.SQLServerManagementStudio | SQL Server Management Studio | Ssms.exe
 onedrive | Microsoft.OneDrive | OneDrive | OneDrive.exe
 filezilla | TimKosse.FileZilla.Client | FileZilla | filezilla.exe
-curl | cURL.cURL | curl | curl.exe | -sS https://example.com/
+curl | cURL.cURL | curl | curl.exe | -sS https://github.com/robots.txt
 advanced-ip-scanner | Famatech.AdvancedIPScanner | Advanced IP Scanner | advanced_ip_scanner.exe
 ninja | Ninja-build.Ninja | Ninja | ninja.exe | --version
 windirstat | WinDirStat.WinDirStat | WinDirStat | WinDirStat.exe

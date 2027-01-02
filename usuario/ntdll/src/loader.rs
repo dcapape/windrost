@@ -381,6 +381,7 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
     } else if any(&[
         "api-ms-win-shcore-",
         "api-ms-win-core-shlwapi-",
+        "api-ms-win-core-url-",
         "api-ms-win-downlevel-shlwapi-",
         "api-ms-win-downlevel-shell32-",
         "api-ms-win-shell-",
@@ -388,7 +389,10 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
         Some("shell32.dll")
     } else if starts("ext-ms-win-shell32-") {
         Some("shell32.dll")
-    } else if starts("api-ms-win-core-version-") || starts("api-ms-win-downlevel-version-") {
+    } else if starts("api-ms-win-core-version-")
+        || starts("api-ms-win-core-versionansi-")
+        || starts("api-ms-win-downlevel-version-")
+    {
         Some("version.dll")
     } else if starts("api-ms-win-mm-") {
         Some("winmm.dll")
