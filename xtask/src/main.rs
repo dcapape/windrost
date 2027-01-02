@@ -198,7 +198,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 214] = [
+const PROGRAMS: [(&str, &str); 215] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -316,6 +316,7 @@ const PROGRAMS: [(&str, &str); 214] = [
     ("settings_memory.exe", TESTS),
     ("settings_language.exe", TESTS),
     ("settings_taskbar.exe", TESTS),
+    ("screen_capture.exe", TESTS),
     ("settings_personalization.exe", TESTS),
     ("clock_after_pause.exe", TESTS),
     ("virtualbox.exe", TESTS),
@@ -515,6 +516,7 @@ const TASKBAR_BLUETOOTH: &str = "taskbar-bluetooth";
 const SETTINGS_TASKBAR: &str = "settings-taskbar";
 const SETTINGS_PERSONALIZATION: &str = "settings-personalization";
 const VOLUME_SLIDER: &str = "volume-slider";
+const SCREEN_CAPTURE: &str = "screen-capture";
 /// And so is using the address that has been chosen for the card.
 const NETWORK_STARTUP: &str = "network-startup";
 /// Where it finds who says it, which is typed.
@@ -2480,7 +2482,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 181] = [
+const SCENARIOS: [Scenario; 182] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -5965,6 +5967,45 @@ const SCENARIOS: [Scenario; 181] = [
             "Apagando.",
         ],
     },
+    // What programs copy from the screen, and the screenshots of RustShell: with Windows+Shift+S, and
+    // with Print Screen and the first button of its panel.
+    Scenario {
+        name: SCREEN_CAPTURE,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\screen_capture.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "teclas: ahora.",
+                "<códigos e0 5b 2a 1f 9f aa e0 db><esperar 2000><ir 250,250><esperar 500><arrastrar 300,200>",
+            ),
+            (
+                "teclas: hecho.",
+                "<esperar 1000><foto screen-capture-notice>",
+            ),
+            (
+                "panel: ahora.",
+                "<códigos e0 37 e0 b7><esperar 1500><foto screen-capture-panel><ir 309,102><clic><esperar 2000><ir 250,250><esperar 500><arrastrar 300,200>",
+            ),
+            ("panel: hecho.", "<esperar 1000><foto screen-capture-done>"),
+        ],
+        expected: &[
+            "entera: true true true",
+            "sin el puntero: true",
+            "con un trozo fuera: true true 0",
+            "reducida: true true",
+            "un punto: true true",
+            "quitada: true",
+            "teclas, portapapeles: 300 x 200",
+            "teclas, colores: true",
+            "teclas, archivo: true true",
+            "panel, portapapeles: 300 x 200",
+            "panel, colores: true",
+            "panel, archivo: true true",
+            PROGRAMS_DONE,
+        ],
+    },
     // The options of the taskbar, that it follows at once.
     Scenario {
         name: SETTINGS_TASKBAR,
@@ -6774,6 +6815,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         TASKBAR,
         TRAY,
         VOLUME_SLIDER,
+        SCREEN_CAPTURE,
         DESKTOP_BIN,
     ]
     .contains(&scenario.name)

@@ -365,6 +365,9 @@ pub mod operation {
     /// Puts an image in the place of one of the shapes of the system, which goes where the window
     /// does. The rest is as in `CURSOR_IMAGE`. Without a shape, it puts back those of windrost.
     pub const SYSTEM_CURSOR: u32 = 66;
+    /// What is seen in a part of the screen, without the pointer, from top to bottom. The part has to
+    /// be inside the screen. `(*u32, *Rect)`
+    pub const SCREEN_PIXELS: u32 = 67;
 
     /// For `GET_MESSAGE`.
     pub const WAIT: u32 = 1;

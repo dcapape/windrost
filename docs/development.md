@@ -219,6 +219,7 @@ UEFI ones also have half as much memory again, because the firmware keeps a part
 | `paging` | More memory than the machine has, from one program and from two at once: it goes to the page file and comes back without changes |
 | `settings-memory` | The page file chosen in the settings window: a custom size, none and the one the system manages, each after a restart |
 | `settings-keyboard` | Keyboard layouts, their accents and how to change them, the repetition, and the sticky, filter and toggle keys, also after a restart |
+| `screen-capture` | Copying what is seen on the screen, and the screenshots of RustShell: what they leave in the clipboard and in the folder of the user |
 | `settings-taskbar` | The options of the taskbar in the settings window, which it follows at once, and those kept by earlier versions |
 | `settings-personalization` | The background, the colors, the icons of the desktop, Start, the pointer and the themes in the settings window |
 | `taskbar-keyboard` | The layout in use, in the taskbar, and changing it with a click |
