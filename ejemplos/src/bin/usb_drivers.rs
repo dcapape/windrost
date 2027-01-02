@@ -371,6 +371,9 @@ fn setting_of(start: &str) -> Option<u32> {
 fn cycle() {
     let device = open(WHOLE);
     check("cycling", device.ask(CYCLE, &[], &mut []).0, 0);
+    drop(device);
+    // It says that it is done before it starts.
+    thread::sleep(Duration::from_secs(1));
 }
 
 /// `services.exe` starts what is plugged in, and looks for it every two seconds. Here it finds it
@@ -447,7 +450,6 @@ fn round(subject: &Subject, turn: usize) {
 
     println!("As if it was plugged in again.");
     cycle();
-    thread::sleep(Duration::from_secs(1));
     check("it comes back", wait(|| problem(WHOLE) == Some(0)), true);
     echo("it works", &open(WHOLE), 1000);
     cycle_as_before();
