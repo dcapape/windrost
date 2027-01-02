@@ -703,7 +703,7 @@ inherits it. They are the ones of Windows. **Propiedades** in the menu of a file
 page **Seguridad**: whose it is and, for each user or group, what is allowed and denied. **Editar** changes the
 owner and the rules, one by one, and stops inheriting them. If its button has a shield, it asks for the rights of an
 administrator. The page **Acceso efectivo** says what a user or a group ends up being able to do, with all the
-rules added up.
+rules added up, and with what the folder lets do: see [Protecting a file](#protecting-a-file).
 
 With several files and folders chosen, **Propiedades** adds up their size, and changes the attributes and the
 permissions of all of them. If their permissions differ, **Editar** asks first, and leaves them all the same.
@@ -726,6 +726,39 @@ takeown /f folder /r /d y
   and `icacls /reset` leaves it as it was.
 - They cannot be changed in the few files that windrost itself depends on, such as `kernel32.dll`, nor in
   USB sticks and other drives.
+
+#### Protecting a file
+
+**Removing the right to delete a file is not enough.** As in Windows, one of these two is enough to delete, move or
+rename it:
+
+- **Eliminar** (`DE`) in the file, or
+- **Eliminar subcarpetas y archivos** (`DC`) in the folder where it is. It is part of **Control total**, which you
+  have in your own folders, such as the desktop. It counts even if the file denies everything.
+
+So both have to be denied. Put what you want to protect in a folder of its own, and deny both there:
+
+```
+mkdir %userprofile%\Desktop\Protected
+icacls %userprofile%\Desktop\Protected /deny usuario:(OI)(CI)(DE,DC)
+```
+
+What is in it, and what you put in it later, can be read and changed, but not deleted, moved or renamed. To undo it:
+
+```
+icacls %userprofile%\Desktop\Protected /remove:d usuario
+```
+
+- **Whoever can write in a file can also empty it.** To keep what it has, deny writing too:
+  `/deny usuario:(OI)(CI)(DE,DC,WD,AD,WEA,WA)`. Then nothing can be put in the folder either.
+- **The folder itself can still be moved or renamed**, with everything inside, because the folder where it is lets
+  it. It cannot be deleted while there is something in it that cannot be.
+- It is a protection against mistakes and programs, not against you: the owner of a file can always change its
+  permissions back, and an administrator can take it.
+- Denying `(DE)` is not the same as denying `D`: without the parentheses, `icacls` also denies what programs need to
+  open the file, as on Windows, and it cannot even be read.
+- The page **Seguridad** warns when you can delete a file only because of its folder, and **Acceso efectivo** says
+  which rights come from there.
 
 ### The folders of the system
 

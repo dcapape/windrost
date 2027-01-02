@@ -478,11 +478,12 @@ fn levels() {
     fs::write(&file, "text").unwrap();
     icacls(&[&file, "/setintegritylevel", "H"]);
     check("high, writing from medium", write(MEDIUM, &file), DENIED);
-    check("high, deleting from medium", delete(MEDIUM, &file), DENIED);
     check("high, reading from medium", read(MEDIUM, &file), 0);
     check("high, writing", write(HIGH, &file), 0);
     let said = shown(&file).contains(r"Mandatory Label\High Mandatory Level:(NW)");
     check("high, shown", said, true);
+    // Its folder is medium, and it lets it: its level does not count there. The same as Windows.
+    check("high, deleting from medium", delete(MEDIUM, &file), 0);
     let folder = at("low");
     fs::create_dir(&folder).unwrap();
     icacls(&[&folder, "/setintegritylevel", "(OI)(CI)L"]);
@@ -829,7 +830,8 @@ fn links() {
         check("linked", error.raw_os_error(), Some(50));
         return;
     }
-    icacls(&[&first, "/deny", "usuario:R"]);
+    // With `R`, adding another name would not be let either.
+    icacls(&[&first, "/deny", "usuario:(RD)"]);
     check("linked, denied by the other", read(MEDIUM, &second), DENIED);
     check(
         "linked, shown by the other",
@@ -1124,13 +1126,13 @@ fn pages() {
     let marks = page.marks(r"BUILTIN\Users");
     check("the users cannot read", marks.get(3..4), Some("-"));
     check("nor more than that", marks.get(4..), Some(".."));
-    // What is denied to its group is denied to the user, except what the owner always can. It can
-    // be asked for by its identifier too.
+    // What is denied to its group is denied to the user, except what the owner always can and the
+    // attributes, which the folder lets be read. It can be asked for by its identifier too.
     for who in ["usuario", "S-1-5-21-0-0-0-1000"] {
         check(
             "effective, denied",
             page.effective(who),
-            ".+...+++++++++".into(),
+            ".+.+.+++++++++".into(),
         );
     }
     // Waiting for the file is not denied.
@@ -1146,7 +1148,58 @@ fn pages() {
     page.wait_for_change(3);
     check("everyone can read", page.marks("Everyone"), "...+..".into());
     page.close();
+    deleted_by_folder();
     several();
+}
+
+/// What says that the folder is enough to delete something.
+fn deleted_by_folder() {
+    const GET_TEXT: u32 = 0xD;
+    const NOTICE: i32 = 206;
+    const DELETE_ROW: i32 = 10;
+    let folder = at("protected");
+    fs::create_dir(&folder).unwrap();
+    icacls(&[&folder, "/deny", "usuario:(OI)(CI)(DE,DC)"]);
+    let (loose, kept) = (at("loose.txt"), format!("{folder}\\kept.txt"));
+    for path in [&loose, &kept] {
+        fs::write(path, "text").unwrap();
+    }
+    icacls(&[&loose, "/deny", "usuario:(DE)"]);
+    for (path, is_let, notice, row) in [
+        (
+            &loose,
+            '+',
+            "Puedes eliminarlo aunque aquí no se permita: lo permite su carpeta.",
+            "Eliminar (lo permite su carpeta)",
+        ),
+        (
+            &kept,
+            '.',
+            "Para cambiar los permisos, pulsa Editar.",
+            "Eliminar",
+        ),
+    ] {
+        let page = Page::open(path);
+        let said = page.text(GET_TEXT, NOTICE, 512);
+        check("whether its folder lets it", said, notice.into());
+        // Time for the pictures.
+        println!("deletion page of {path}: open");
+        thread::sleep(Duration::from_secs(4));
+        let marks = page.effective("usuario");
+        check(
+            "effective, deleting",
+            marks.chars().nth(DELETE_ROW as usize),
+            Some(is_let),
+        );
+        let effective = page.turn(2, 330 + DELETE_ROW);
+        let said = effective.text(GET_TEXT, 330 + DELETE_ROW, 512);
+        check("effective, why", said, row.into());
+        println!("effective page of {path}: open");
+        thread::sleep(Duration::from_secs(4));
+        page.close();
+    }
+    check("kept", delete(MEDIUM, &kept), DENIED);
+    check("loose", delete(MEDIUM, &loose), 0);
 }
 
 /// Those of several things at once: two files and a folder.
