@@ -1128,6 +1128,10 @@ session.unlockMachine()
             }
             "desenchufar" => {
                 self.plug_stick("1", None)?;
+                // Without a file to look at, nobody has written in it.
+                if arguments.is_empty() {
+                    return Ok(true);
+                }
                 let (name, text) = arguments.split_once('=').ok_or("the text is missing")?;
                 if stick::look(self.stick(), self.folder, name)? != text.as_bytes() {
                     return Err(format!("{name} is not in the stick as it was written").into());

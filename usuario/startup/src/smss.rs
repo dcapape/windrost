@@ -105,10 +105,22 @@ fn delete(path: &str) -> std::io::Result<()> {
 fn create_page_files() {
     let place = format!(r"{MANAGER}\Memory Management");
     let all = list(&place, "PagingFiles").unwrap_or_else(|| vec![pages::AUTOMATIC.into()]);
+    let mut is_wanted = false;
     for file in all.iter().filter_map(|text| pages::parse(text)) {
-        if let Err(error) = native::create_page_file(&file.path, file.smallest, file.largest) {
-            println!("Archivo de paginación {}: {error}", file.path);
+        is_wanted = true;
+        let create = |smallest, largest| native::create_page_file(&file.path, smallest, largest);
+        let Err(error) = create(file.smallest, file.largest) else {
+            continue;
+        };
+        println!("Archivo de paginación {}: {error}", file.path);
+        // A size that makes no sense, or that no longer fits, does not leave the system without it.
+        if (file.smallest, file.largest) != (0, 0) {
+            _ = create(0, 0);
         }
+    }
+    if !is_wanted {
+        // It would take up room for nothing. If it is in use, it cannot be deleted.
+        _ = fs::remove_file(r"C:\pagefile.sys");
     }
 }
 

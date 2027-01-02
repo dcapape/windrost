@@ -1081,6 +1081,13 @@ fn pattern(length: usize, seed: u64) -> Vec<u8> {
 
 /// Makes room in the root folder, and in the table of files of NTFS: they grow when they fill up and
 /// never shrink again, and that would look like lost space.
+/// The free clusters, once the thread that saves the permissions of each file has nothing left to do:
+/// what it writes meanwhile would look like lost space.
+fn free_clusters() -> u32 {
+    fs::save_permissions().unwrap();
+    fs::free_clusters().unwrap()
+}
+
 fn grow_root() {
     let names = (0..300).map(|index| alloc::format!("relleno{index}.bin"));
     names.clone().for_each(|name| drop(create(&name)));
@@ -1185,7 +1192,7 @@ fn system_folders() {
 
 fn files() {
     grow_root();
-    let free = fs::free_clusters().unwrap();
+    let free = free_clusters();
     let data = pattern(200_000, 9);
     let opened = create("datos.bin");
     // Chunks that do not line up with the sectors.
@@ -1228,7 +1235,7 @@ fn files() {
         fs::read_file(r"C:\datos.bin"),
         Err(Status::OBJECT_NAME_NOT_FOUND)
     );
-    assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
+    assert_eq!(free_clusters(), free, "se pierde espacio");
 }
 
 /// What is read again does not go to the disk, what is written is seen at once, and the memory of the
@@ -1303,7 +1310,7 @@ fn disk_cache() {
 
 fn file_names() {
     grow_root();
-    let free = fs::free_clusters().unwrap();
+    let free = free_clusters();
     let folder = file::DIRECTORY_FILE;
     open(
         "Carpeta de prueba",
@@ -1392,7 +1399,7 @@ fn file_names() {
     }
     assert_eq!(list(r"C:\Carpeta de prueba"), [".", ".."]);
     delete("Carpeta de prueba").unwrap();
-    assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
+    assert_eq!(free_clusters(), free, "se pierde espacio");
 }
 
 /// Each file has in the disk the security that it has here, for other systems, and what they change
@@ -1505,7 +1512,7 @@ fn security_in_disk() {
 /// The date of a folder changes with the names it has, and only with them.
 fn folder_dates() {
     grow_root();
-    let free = fs::free_clusters().unwrap();
+    let free = free_clusters();
     // Any date will do, if it is not that of today: this way there is nothing to wait for, although
     // FAT32 keeps them in steps of two seconds.
     let old = Date {
@@ -1623,7 +1630,7 @@ fn folder_dates() {
     }
     assert_eq!(fs::check().unwrap(), Vec::<String>::new());
     fs::flush().unwrap();
-    assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
+    assert_eq!(free_clusters(), free, "se pierde espacio");
 }
 
 /// Two processes with the same executable use the same memory until one changes it, and they stay
@@ -1773,7 +1780,7 @@ fn link_to(target: &str) -> Vec<u8> {
 /// Several names for the same file, which goes away with the last one.
 fn hard_links() {
     grow_root();
-    let free = fs::free_clusters().unwrap();
+    let free = free_clusters();
     let nt = |name: &str| alloc::format!(r"\??\C:\{name}");
     // Letting others write, which `read_file` does not.
     let read = |name: &str| {
@@ -1862,12 +1869,12 @@ fn hard_links() {
     }
     fs::flush().unwrap();
     assert_eq!(fs::check().unwrap(), Vec::<String>::new());
-    assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
+    assert_eq!(free_clusters(), free, "se pierde espacio");
 }
 
 fn links() {
     grow_root();
-    let free = fs::free_clusters().unwrap();
+    let free = free_clusters();
     let itself = file::OPEN_REPARSE_POINT;
     let make = |name: &str, target: &str| {
         let opened = open(name, READ_WRITE, SHARE_ALL, file::CREATE, itself).unwrap();
@@ -1985,7 +1992,7 @@ fn links() {
     }
     remove("sitio");
     fs::flush().unwrap();
-    assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
+    assert_eq!(free_clusters(), free, "se pierde espacio");
     assert!(fs::check().unwrap().is_empty());
 }
 
@@ -2051,7 +2058,7 @@ fn reading_while_cutting() {
 }
 
 fn full_disk() {
-    let free = fs::free_clusters().unwrap();
+    let free = free_clusters();
     let opened = create("enorme");
     opened.write(Some(0), b"principio").unwrap();
     let (clusters, sectors) = fs::geometry().unwrap();
@@ -2063,11 +2070,11 @@ fn full_disk() {
     if too_big < 100 << 20 {
         let rest = create("resto");
         rest.set_size((free as u64 - 101) * cluster).unwrap();
-        assert_eq!(fs::free_clusters().unwrap(), 100);
+        assert_eq!(free_clusters(), 100);
         // It is discovered halfway through the allocation, and what was allocated has to be given
         // back.
         assert_eq!(opened.set_size(200 * cluster), Err(Status::DISK_FULL));
-        assert_eq!(fs::free_clusters().unwrap(), 100);
+        assert_eq!(free_clusters(), 100);
         drop(rest);
         delete("resto").unwrap();
     }
@@ -2076,7 +2083,7 @@ fn full_disk() {
     assert_eq!(&text[..9], b"principio");
     drop(opened);
     delete("enorme").unwrap();
-    assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
+    assert_eq!(free_clusters(), free, "se pierde espacio");
 }
 
 /// What version `number` of the `power_cuts` file contains.
@@ -2171,7 +2178,7 @@ fn others_run() {
 /// Several threads using the disk at once, each with its own files.
 fn parallel_files() {
     const THREADS: u64 = 6;
-    let free = fs::free_clusters().unwrap();
+    let free = free_clusters();
     let work = |thread: u64| {
         for round in 0..12 {
             let name = alloc::format!("a la vez {thread}-{}.dat", round % 3);
@@ -2194,13 +2201,13 @@ fn parallel_files() {
         .map(|thread| spawn("con el disco", NORMAL, move || work(thread)).unwrap())
         .collect();
     threads.into_iter().for_each(scheduler::join);
-    assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
+    assert_eq!(free_clusters(), free, "se pierde espacio");
     assert!(fs::check().unwrap().is_empty());
 }
 
 /// Random operations on several files, compared with copies in memory.
 fn random_files() {
-    let free = fs::free_clusters().unwrap();
+    let free = free_clusters();
     // In a folder of its own: on deleting it, all the space must be recovered.
     let folder = file::DIRECTORY_FILE;
     open(
@@ -2257,7 +2264,7 @@ fn random_files() {
         delete(&name).unwrap();
     }
     delete("Azar").unwrap();
-    assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
+    assert_eq!(free_clusters(), free, "se pierde espacio");
     let problems = fs::check().unwrap();
     assert!(problems.is_empty(), "disco dañado: {problems:?}");
 }

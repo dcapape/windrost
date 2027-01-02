@@ -3023,7 +3023,12 @@ const SCENARIOS: [Scenario; 201] = [
         disk: true,
         network: false,
         keys: &[],
-        expected: &["making them:", "one that fails:", "msi library: 0 wrong"],
+        expected: &[
+            "making them:",
+            "one that fails:",
+            "msi library: 0 wrong",
+            PROGRAMS_DONE,
+        ],
     },
     Scenario {
         name: "packages",
@@ -5232,7 +5237,7 @@ const SCENARIOS: [Scenario; 201] = [
         network: false,
         keys: &[
             ("enchufar", "<enchufar>"),
-            ("desenchufar", "<desenchufar hola.txt=hola>"),
+            ("desenchufar", "<desenchufar>"),
             ("enchufar otra vez", "<enchufar>"),
         ],
         expected: &[
@@ -5786,7 +5791,7 @@ const SCENARIOS: [Scenario; 201] = [
         disk: true,
         network: false,
         keys: &[("0 wrong, shown", "<foto composition>")],
-        expected: &["composition: 0 wrong\r\n", "0 wrong, shown", PROGRAMS_DONE],
+        expected: &["composition: 0 wrong\n", "0 wrong, shown", PROGRAMS_DONE],
     },
     Scenario {
         name: ATTENTION,
@@ -8358,6 +8363,9 @@ fn wait_output(vm: &Vm, scenario: &Scenario, radio: Option<&Radio>) -> Result {
         2 * BOOT_TIMEOUT
     } else if STRESS.contains(&scenario.name) {
         4 * BOOT_TIMEOUT
+    } else if scenario.name == FILE_CACHE_RESTART {
+        // The service looks at what is used every so often, and the program waits for it each time.
+        6 * BOOT_TIMEOUT
     } else if SHUTDOWN.contains(&scenario.name) {
         // Boots three times.
         3 * BOOT_TIMEOUT

@@ -340,6 +340,13 @@ fn keep_saving() {
     }
 }
 
+/// Saves the permissions that are not on the disk yet without waiting for the thread that does it, for
+/// the tests.
+pub fn save_permissions() -> Result {
+    while with_files(Files::go_over)? {}
+    Ok(())
+}
+
 /// Saves everything that has changed right now. Once it returns, nothing is lost even in a power
 /// cut.
 pub fn flush() -> Result {

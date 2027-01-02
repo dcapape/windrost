@@ -66,6 +66,8 @@ struct Thumbnail {
 #[repr(C)]
 struct Key {
     kind: u32,
+    /// What the computer aligns the rest with, which is a union.
+    gap: u32,
     code: u16,
     scan: u16,
     flags: u32,
@@ -537,6 +539,7 @@ fn attention() {
         let keys = [0x11, 0x12, DELETE];
         let press = |code: u16, flags: u32| Key {
             kind: 1,
+            gap: 0,
             code,
             scan: 0,
             flags,
