@@ -19,6 +19,8 @@ pub const GET_TEXT: u32 = 0x0001_0007;
 pub const SET_TEXT: u32 = 0x0001_0008;
 /// `WM_SETTINGCHANGE` with a text, the same way.
 pub const SETTING_CHANGE: u32 = 0x0001_0009;
+/// The drives that have come or gone, whose letters are in `lparam`.
+pub const DRIVES_CHANGED: u32 = 0x0001_000A;
 
 /// Notifies where the client area is now.
 pub fn moved(window: u64) {

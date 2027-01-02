@@ -4,7 +4,7 @@ use crate::native::*;
 use crate::window::with;
 use crate::{
     Bool, FALSE, Procedure, TRUE, copy_data, frame, hooks, input, narrow, notice, raw, shared,
-    window,
+    watch_devices, window,
 };
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -65,6 +65,7 @@ fn answer(retrieved: &Retrieved) {
         notice::GET_TEXT => shared::receive_text(window, wm::GET_TEXT, wparam, lparam),
         notice::SET_TEXT => shared::receive_text(window, wm::SET_TEXT, wparam, lparam),
         notice::SETTING_CHANGE => shared::receive_text(window, wm::SETTING_CHANGE, wparam, lparam),
+        notice::DRIVES_CHANGED => watch_devices::receive(window, wparam, lparam),
         _ => deliver_sent(window, message, wparam, lparam, true),
     };
     let _ = request(operation::REPLY, 0, [retrieved.reply, result, 0, 0]);

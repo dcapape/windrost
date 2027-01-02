@@ -734,9 +734,10 @@ impl Vm<'_> {
 
     /// The one that the test plugs in and out.
     fn stick(&self) -> &'static stick::Shape {
-        match self.name.ends_with("usb-eject") {
-            true => &stick::EJECTED,
-            false => &stick::USUAL,
+        match self.name {
+            name if name.ends_with("usb-eject") => &stick::EJECTED,
+            name if name.ends_with("device-notices") => &stick::NOTICED,
+            _ => &stick::USUAL,
         }
     }
 

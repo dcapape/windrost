@@ -1118,14 +1118,19 @@ fn disk_cache() {
         return;
     }
     // Reading in advance, there are many fewer than pieces.
-    assert!(first <= (SIZE / CHUNK / 2) as u64, "no se lee por adelantado");
+    assert!(
+        first <= (SIZE / CHUNK / 2) as u64,
+        "no se lee por adelantado"
+    );
     // Something else may be using the disk.
     assert!(again < 8, "no se usa la caché");
 
     // In the middle of a sector, and across two pages.
     for (at, length) in [(5, 3), (4000, 200), (70_000, 9000)] {
         data[at..at + length].fill(0xA5);
-        opened.write(Some(at as u64), &data[at..at + length]).unwrap();
+        opened
+            .write(Some(at as u64), &data[at..at + length])
+            .unwrap();
         assert!(read_all(CHUNK) == data);
     }
     // And the disk has the same.
@@ -1134,9 +1139,15 @@ fn disk_cache() {
 
     // It counts as free, and it is given to whoever asks for it.
     let (held, before) = (fs::cache::held(), frames::stats().0);
-    assert!(held >= SIZE / PAGE_SIZE as usize, "solo guarda {held} páginas");
+    assert!(
+        held >= SIZE / PAGE_SIZE as usize,
+        "solo guarda {held} páginas"
+    );
     assert!(fs::cache::give_back(held / 2) >= held / 2);
-    assert!(before.abs_diff(frames::stats().0) < 64, "no cuenta como libre");
+    assert!(
+        before.abs_diff(frames::stats().0) < 64,
+        "no cuenta como libre"
+    );
     opened.set_delete(true).unwrap();
 }
 

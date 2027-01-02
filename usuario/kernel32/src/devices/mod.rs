@@ -17,6 +17,7 @@ mod resources;
 mod saved;
 mod setup;
 mod signature;
+mod watch;
 
 use crate::{Bool, TRUE, error, fail};
 use manager::{NO_SUCH_DEVICE_INTERFACE, NO_SUCH_REGISTRY_KEY, SUCCESS};
@@ -144,36 +145,6 @@ answers! {
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CM_Connect_MachineW(_name: *const u16, machine: *mut u64) -> u32 {
     unsafe { *machine = 1 };
-    SUCCESS
-}
-
-/// Notifications that something is plugged in or removed. They are registered, and none arrives. But
-/// whoever asks for those of something that it has open does not prevent its drive from being ejected, as
-/// in Windows, where it would close it on being told. What is given back is that handle, or 1.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn CM_Register_Notification(
-    filter: *const u32,
-    _context: u64,
-    _callback: u64,
-    notification: *mut u64,
-) -> u32 {
-    /// `CM_NOTIFY_FILTER_TYPE_DEVICEHANDLE`, and where the filter says the type and has the handle.
-    const OF_A_HANDLE: u32 = 1;
-    const TYPE: usize = 2;
-    const HANDLE: usize = 4;
-    // SAFETY: the caller guarantees the filter and the target.
-    unsafe {
-        *notification = match *filter.add(TYPE) {
-            OF_A_HANDLE => step_aside(filter.add(HANDLE).cast::<u64>().read_unaligned(), true),
-            _ => NOTHING,
-        };
-    }
-    SUCCESS
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn CM_Unregister_Notification(notification: u64) -> u32 {
-    step_aside(notification, false);
     SUCCESS
 }
 

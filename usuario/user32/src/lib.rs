@@ -63,6 +63,7 @@ mod text;
 mod theme;
 mod touch;
 mod watch;
+mod watch_devices;
 mod window;
 
 type Bool = i32;

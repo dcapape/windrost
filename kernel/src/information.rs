@@ -15,8 +15,9 @@ use alloc::vec::Vec;
 use comun::nt::{
     self, DriveMap, IDLE_PROCESS, IoCounters, Peb, ProcessBasicInformation, ProcessParameters,
     SESSION, STILL_ACTIVE, SYSTEM_PROCESS, Status, SystemBasicInformation,
-    SystemFileCacheInformation, SystemPageFileInformation, SystemPerformanceInformation, SystemProcessInformation,
-    SystemThreadInformation, SystemTimeOfDayInformation, UnicodeString, VmCounters, system,
+    SystemFileCacheInformation, SystemPageFileInformation, SystemPerformanceInformation,
+    SystemProcessInformation, SystemThreadInformation, SystemTimeOfDayInformation, UnicodeString,
+    VmCounters, system,
 };
 use core::mem::{offset_of, size_of};
 
@@ -140,10 +141,8 @@ fn performance() -> SystemPerformanceInformation {
         paged_pool: 0,
         non_paged_pool: kernel,
         rest: {
-            /// `ResidentSystemCachePage`.
-            const CACHE: usize = 11;
             let mut rest = [0; 48];
-            rest[CACHE] = fs::cache::held() as u32;
+            rest[SystemPerformanceInformation::CACHED] = fs::cache::held() as u32;
             rest
         },
     }

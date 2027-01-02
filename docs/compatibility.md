@@ -595,7 +595,8 @@ behind them, and say so with the error that Windows gives in that case:
   (`quartz`).
 - There is one printer, **Guardar como PDF**, which asks where to save the file. Each page is stored as
   an image at 300 dots per inch, so its text cannot be searched or copied.
-- Real printers are not supported, and programs cannot send data straight to the printer.
+- Real printers are not supported, and programs cannot send data straight to the printer. There is no queue of jobs: the
+  service `Spooler` is in the list only for the programs that look for it.
 
 ## 3D graphics
 
@@ -726,6 +727,19 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   Its size is chosen [in Settings](user-guide.md#page-file) or in `PagingFiles`, in the registry, as on Windows, and
   `EnumPageFiles` says how it is. Unlike there, it can only be on `C:`, there is only one, it reaches 4095 MB at
   most, and it does not keep what was in memory when the system fails.
+- What is read from the disk of `C:`, or written on it, stays in the memory that nobody uses, and what is read
+  in order is read in advance. That memory counts as free, and is given to whoever asks for it before anything
+  goes to the page file. Writing does not wait in it: it reaches the disk at once, as without it. There is no cache
+  for USB sticks, the folders of other computers or `C:` in memory.
+  - `GetPerformanceInfo` and `GetSystemFileCacheSize` say how much it has. `SetSystemFileCacheSize` empties it or limits it;
+    it cannot have a least size.
+  - `PrefetchVirtualMemory` brings what comes from a file, and not what is in the page file.
+  - The notifications of `CreateMemoryResourceNotification` come when programs start going to the page file, and when
+    there is three times that much free.
+- `SysMain` notes down which programs are used the most, with their libraries, in `C:\Windows\Prefetch`, and brings them to
+  the cache some 20 seconds after starting. It uses up to a quarter of the memory, while half of it is free.
+  `EnableSuperfetch`, in `PrefetchParameters` of the registry, turns it off with a zero, from the next start. The file is not one
+  of the `.pf` of Windows, memory is not compressed, and there is no ReadyBoost.
 - windrost keeps using Limine's page tables and does not reclaim their memory.
 
 **Disk and files**
@@ -896,7 +910,7 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   - A service can open windows on the desktop, which on Windows are not seen.
   - What Windows does with a service and windrost does without one is also in the list, always running, for the
     programs that look for it or need it: `RpcSs`, `DcomLaunch`, `Dhcp`, `Dnscache`, `BFE`, `mpssvc`, `Audiosrv`,
-    `CryptSvc`, `SamSs` and others, and the drivers `Tcpip`, `NDIS`, `AFD` and `NetBT`. They cannot be stopped,
+    `CryptSvc`, `SamSs`, `PlugPlay`, `DeviceInstall`, `SysMain`, `Spooler` and others, and the drivers `Tcpip`, `NDIS`, `AFD` and `NetBT`. They cannot be stopped,
     changed or deleted, and they are not in the registry. `RpcSs` being there does not mean that there are calls between programs.
 - The task scheduler is part of it. Tasks are kept in `C:\Windows\System32\Tasks`, in the format of Windows, and
   can be made with `schtasks` or with the objects of `taskschd.dll`.
@@ -977,7 +991,11 @@ with the real ones, on Linux and with Wine, and tested in windrost.
     not know it.
   - Programs cannot read an `.inf` in pieces (`SetupOpenInfFile`).
 - `services.exe` notes the devices down in the registry (`HKLM\SYSTEM\CurrentControlSet\Enum`). Those that are
-  unplugged are not listed. Nobody is told with `WM_DEVICECHANGE` that something has been plugged in.
+  unplugged are not listed.
+- Programs are told that something has been plugged in or taken out, up to a second late: all the windows get `WM_DEVICECHANGE`, also with
+  the letters of the drives that come and go, and those that ask for a kind of device with `RegisterDeviceNotification` or
+  `CM_Register_Notification` get its name. Nobody is asked before something goes, and neither are those told that have asked about
+  a handle, nor the services that give their own handle instead of a window.
 - What happens to them is in the log `Microsoft-Windows-Kernel-PnP/Configuration`: when one is configured for
   the first time (400), when it starts (410) and when it does not (411). They are noted up to two seconds late.
 - The Device Manager does not manage other computers.

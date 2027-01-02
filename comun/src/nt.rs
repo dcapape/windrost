@@ -477,8 +477,9 @@ pub mod control {
     pub const LIMIT_FILE_CACHE: u32 = 14;
     /// The cache of the disk gives back all its memory.
     pub const EMPTY_FILE_CACHE: u32 = 15;
-    /// (handle of a process): what it has gone longest without using goes to the page file.
-    pub const EMPTY_WORKING_SET: u32 = 16;
+    /// Instead of the object, where its handle goes: (0 for the event of when there is little memory, and
+    /// 1 for that of when there is plenty)
+    pub const MEMORY_EVENT: u32 = 16;
 }
 
 /// `DBGUI_WAIT_STATE_CHANGE`: something that has happened in a program that is being debugged.
@@ -2258,6 +2259,16 @@ pub struct SystemPerformanceInformation {
 }
 
 const _: () = assert!(size_of::<SystemPerformanceInformation>() == 312);
+
+impl SystemPerformanceInformation {
+    /// Where `ResidentSystemCachePage` is in `rest`.
+    pub const CACHED: usize = 11;
+
+    /// What the cache of the disk has.
+    pub fn cached_pages(&self) -> u32 {
+        self.rest[Self::CACHED]
+    }
+}
 
 /// `SYSTEM_FILECACHE_INFORMATION`. The sizes are in bytes, except the last two, which are in pages.
 #[repr(C)]

@@ -28,7 +28,7 @@ your computer, see [Getting started](../README.md#getting-started).
 | Path in `kernel/src` | Contents |
 |---|---|
 | `arch/` | x86-64 segments, exceptions, interrupts, processors and PCI |
-| `memory/` | Physical frames, page tables, heap, program memory and page file |
+| `memory/` | Physical frames, page tables, heap, program memory, page file, and the events of when memory is short (`pressure.rs`) |
 | `scheduler.rs`, `stack.rs`, `sync.rs`, `wait.rs` | Threads, stacks, locks and waiting |
 | `pe.rs`, `process.rs` | Loading executables and creating processes |
 | `syscall.rs`, `syscall/`, `object.rs`, `port.rs` | System calls, objects and completion ports |
@@ -46,7 +46,7 @@ your computer, see [Getting started](../README.md#getting-started).
 | `inventory.rs` | Which devices there are, which driver has each one and what goes wrong. `usuario/kernel32/src/devices/` tells it to the programs as `setupapi` and `cfgmgr32` do, and installs the drivers of Windows (`install.rs`), which `inf/` knows how to read |
 | `switching.rs` | Disabling and enabling the devices that windrost drives itself: the network card, the sound card and those of USB. `inventory.rs` keeps which ones are. `.github/boot.py --peripherals --twice` tests it with `windrost-test-dispositivos.iso` |
 | `device.rs`, `virtio.rs` | What the drivers of the devices have in common |
-| `fs/` | IDE, SATA, NVMe and VirtIO disks, NTFS (`ntfs/`) and FAT32, journal, open files, change notifications, USB sticks and shared folders as drives |
+| `fs/` | IDE, SATA, NVMe and VirtIO disks, the cache of that of `C:` (`cache.rs`), NTFS (`ntfs/`) and FAT32, journal, open files, change notifications, USB sticks and shared folders as drives |
 | `installer.rs` | The installer, as it is seen. What it does is in `fs/installation.rs`: nothing can be written on a disk without the `Confirmation` that it gives for that one. `fs/partitions.rs` reads the GPT tables and says what there is in a disk |
 | `net/` | The cards with a cable of Intel and Realtek, which are in `ethernet/`, AMD PCnet and VirtIO, IPv4, IPv6, UDP, TCP, DHCP, the firewall and `\Device\Afd` |
 | `wifi/`, `second.rs` | The wifi card and what goes through it, and the second serial port, where the tests put made-up adapters. The passwords are not here, but in the service |
@@ -77,7 +77,7 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | `permissions/` | `permissions.exe`, the dialog that changes the permissions of one or several files. The page "Seguridad" of the properties, in `shell32/src/security_page.rs`, only shows them and opens it, as an administrator if needed. The dialog is that of `regedit/`, in `rules.rs` |
 | `firewall/` | Rules of the firewall, that of windrost (`mios.rs`) or that of Windows (`windows.rs`). It shares `native.rs` and `form.rs` with `regedit/` |
 | `mmc/` | `mmc.exe`, the windows that `services.msc`, `taskschd.msc`, `eventvwr.msc` and `devmgmt.msc` open. `eventvwr.exe` is a copy of it. It shares files with `regedit/` and `firewall/`. The Device Manager is in `src/devices/`, and only uses functions that Windows also has. `online.rs` looks for drivers on the Internet, in an index that `inf/src/catalogue.rs` reads and `cargo xtask drivers` makes |
-| `services/` | `services.exe`, the service manager, the task scheduler and the event log. It also locks the session (`session.rs`) and has the drivers loaded (`drivers.rs`). What the programs ask it is in `usuario/kernel32/src/services.rs`, and what is said between them, in `comun/src/service.rs` |
+| `services/` | `services.exe`, the service manager, the task scheduler and the event log. It also tells the windows what is plugged in (`devices.rs`), brings the programs that are used the most to the cache of the disk (`superfetch.rs`), locks the session (`session.rs`) and has the drivers loaded (`drivers.rs`). What the programs ask it is in `usuario/kernel32/src/services.rs`, and what is said between them, in `comun/src/service.rs` |
 | `aclui/` | The page with the permissions of what each program keeps, with the dialogs of `regedit/` |
 | `taskschd/`, `mstask/` | The objects with which programs make tasks, those of now and those of before Windows Vista |
 | `wevtapi/` | The event log, for the programs |
@@ -210,6 +210,9 @@ UEFI ones also have half as much memory again, because the firmware keeps a part
 | `usb-kernel`, `usb-input` | The USB controller, with a disc drive, a keyboard and a mouse of VirtualBox |
 | `usb-stick` | Two USB sticks made by the test, one of them plugged in and out while it is used, and what is in it afterwards, read from Windows |
 | `usb-eject` | Ejecting a stick in each of the ways that programs have, with something open in it and without |
+| `device-notices` | Programs and windows are told that a stick comes and goes |
+| `file-cache` | The cache of the disk: what it holds, its limits, and that it gives its memory to the programs |
+| `file-cache-restart` | `SysMain` brings what was used before restarting, so that reading it does not need the disk |
 | `usb-format` | Formatting a stick in each format, with `format` and with the window, writing on it, ejecting it and unplugging it in the middle of writing. In the CI, in QEMU, `.github/boot.py --stick` also looks at it with `fsck` |
 | `settings-mouse` | The speed of the mouse, its buttons, its wheel and the double click, from programs and from the settings window, also after a restart |
 | `two-sound-cards` | The same as `game-sound`, and recording, but the first card is discarded, as when it is that of the screen. VirtualBox only has one: it is started twice |

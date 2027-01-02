@@ -22,12 +22,48 @@ const CONFIGURED: u16 = 400;
 const STARTED: u16 = 410;
 const NOT_STARTED: u16 = 411;
 
-/// There is nobody to wait for: the kernel does not say when something is plugged in.
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetLogicalDrives() -> u32;
+}
+
+#[link(name = "ntdll")]
+unsafe extern "system" {
+    fn NtQuerySystemInformation(class: u32, target: *mut u64, size: u32, needed: *mut u32) -> i32;
+}
+
+/// A number of the kernel that is another one when something changes in the devices, and the letters of
+/// the drives.
+fn sign() -> (u64, u32) {
+    let mut changes = 0;
+    let size = size_of_val(&changes) as u32;
+    // SAFETY: it has that size. If it fails, it is always zero.
+    unsafe {
+        let class = comun::nt::system::DEVICE_CHANGES;
+        NtQuerySystemInformation(class, &mut changes, size, std::ptr::null_mut());
+        (changes, GetLogicalDrives())
+    }
+}
+
+/// Tells all the windows that something has changed (`WM_DEVICECHANGE`).
+fn tell(before: u32, now: u32) {
+    if let Some(tell) = function(c"user32.dll", c"MiosDevicesChanged") {
+        type Tell = extern "system" fn(u32, u32);
+        // SAFETY: it is of that type.
+        let tell = unsafe { std::mem::transmute::<*const c_void, Tell>(tell) };
+        // A window that does not answer does not delay the drivers.
+        thread::spawn(move || tell(now & !before, before & !now));
+    }
+}
+
+/// Looks every so often, and as soon as the kernel says that something has changed.
 pub fn watch() {
     // The drivers that have been installed do not start by themselves.
     start(true);
     const EVERY: Duration = Duration::from_secs(2);
+    const STEPS: u32 = 8;
     let mut before = Vec::new();
+    let mut last = sign();
     let mut present: HashMap<String, u32> = HashMap::new();
     loop {
         let now = outline(false);
@@ -51,7 +87,15 @@ pub fn watch() {
             }
             present = all.into_iter().map(|one| (one.id, one.problem)).collect();
         }
-        thread::sleep(EVERY);
+        for _ in 0..STEPS {
+            thread::sleep(EVERY / STEPS);
+            let sign = sign();
+            if sign != last {
+                tell(last.1, sign.1);
+                last = sign;
+                break;
+            }
+        }
     }
 }
 

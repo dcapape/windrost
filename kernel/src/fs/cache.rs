@@ -302,7 +302,11 @@ pub fn state() -> State {
     State {
         held: held(),
         peak: PEAK.load(Relaxed),
-        limit: LIMIT.load(Relaxed).min(frames::stats().1),
+        // Zero if there is none.
+        limit: match CACHE.lock().owner {
+            0 => 0,
+            _ => LIMIT.load(Relaxed).min(frames::stats().1),
+        },
         found: FOUND.load(Relaxed),
         missed: MISSED.load(Relaxed),
     }
