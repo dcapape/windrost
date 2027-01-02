@@ -1102,24 +1102,24 @@ fn after() {
     let is_there = |name: &str| fs::exists(format!(r"{FOLDER}\{name}")).unwrap_or(false);
     let found = ["move.txt", "moved.txt", "delete.txt"].map(is_there);
     check("what was left for later", found, [false, true, false]);
-    // Nobody has signed in with it since then, and its password is not kept in a way that is good
-    // for this.
-    let refused = talk("NTLM", PASSWORD).map(drop);
+    // Nobody has signed in with it since then.
+    for package in ["NTLM", "Negotiate"] {
+        check(
+            &format!("{package}: after restarting"),
+            talk(package, PASSWORD).map(drop),
+            Ok(()),
+        );
+    }
     check(
-        "over the network, before signing in",
-        refused,
+        "after restarting, another password",
+        talk("NTLM", "Wrong-Horse-7").map(drop),
         Err(0x8009_030C),
     );
-    check(
-        "signing in",
-        sign_in(NAME, PASSWORD, NETWORK).map(close),
-        Ok(()),
-    );
-    check(
-        "over the network, after it",
-        talk("NTLM", PASSWORD).map(drop),
-        Ok(()),
-    );
+    // The one of before is no longer good, and the new one is from the start.
+    const OTHER: &str = "Another-Horse-9";
+    check("changing it", net(&["user", NAME, OTHER]), true);
+    let found = [PASSWORD, OTHER].map(|one| talk("NTLM", one).map(drop));
+    check("after changing it", found, [Err(0x8009_030C), Ok(())]);
     check(
         "deleting the account",
         net(&["user", NAME, "/delete"]),

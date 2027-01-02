@@ -16,7 +16,6 @@ use accounts::operation::*;
 use accounts::{Answer, Parts, Reader, User, error, flag};
 use comun::nt::integrity;
 use native::Client;
-use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -44,19 +43,45 @@ fn one_at_a_time<T>(act: impl FnOnce() -> T) -> T {
     act()
 }
 
-/// What NTLM needs of the passwords that have been right, or set, since windrost started. It is
-/// never written in the disk, where it would be much easier to guess the password from it than from
-/// what is kept: until an account signs in once, nobody comes in with it over the network.
-fn with_hashes<T>(act: impl FnOnce(&mut BTreeMap<u32, Hash>) -> T) -> T {
-    static HASHES: Mutex<BTreeMap<u32, Hash>> = Mutex::new(BTreeMap::new());
-    act(&mut HASHES.lock().unwrap_or_else(PoisonError::into_inner))
+/// What NTLM needs of the password of a user, if it is that of now.
+fn hash_of(id: u32) -> Answer<Option<Hash>> {
+    let all = store::all()?;
+    let Some(secret) = all.password(id) else {
+        return Ok(None);
+    };
+    Ok(store::HASHES.get()?.get(&store::key()?, id, secret))
 }
 
+/// Keeps it for a password that is right, if it is not there yet: that of an account of before this
+/// was kept is not known until it signs in.
+fn keep_hash(id: u32, password: &str) -> Answer {
+    if password.is_empty() {
+        return match store::HASHES.get()?.has(id) {
+            true => store::HASHES.change(|all| Ok(all.remove(id))),
+            false => Ok(()),
+        };
+    }
+    if hash_of(id)?.is_some() {
+        return Ok(());
+    }
+    let (key, accounts) = (store::key()?, store::all()?);
+    // Without one, it has been removed meanwhile.
+    let Some(secret) = accounts.password(id) else {
+        return Ok(());
+    };
+    // Another one may have been set since this one was checked.
+    if !one_at_a_time(|| secret.is(password)) {
+        return Ok(());
+    }
+    store::HASHES.change(|all| Ok(all.set(&key, id, secret, &Hash::new(password))))
+}
+
+/// With a disk that cannot be written nobody comes in with NTLM, but that is no reason to refuse the
+/// rest.
 fn remember(id: u32, password: &str) {
-    with_hashes(|all| match password {
-        "" => drop(all.remove(&id)),
-        password => drop(all.insert(id, Hash::new(password))),
-    });
+    if let Err(error) = keep_hash(id, password) {
+        println!("lsass: {error}");
+    }
 }
 
 /// Without a password there is nothing to keep.
@@ -171,7 +196,7 @@ fn network_sign_in(client: &Client, request: &mut Reader) -> Answer<Parts> {
     if with_guard(|guard| guard.is_closed(who, seconds())) {
         return Err(error::LOCKED);
     }
-    let Some(hash) = with_hashes(|all| all.get(&user.id).cloned()) else {
+    let Some(hash) = hash_of(user.id)? else {
         // Nothing is known of its password, so this does not count as a wrong one.
         return Err(DENIED);
     };

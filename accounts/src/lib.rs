@@ -18,6 +18,8 @@ pub mod model;
 pub mod ntlm;
 #[cfg(feature = "keeper")]
 pub mod policy;
+#[cfg(feature = "keeper")]
+pub mod sealed;
 
 /// The errors of Windows.
 pub mod error {

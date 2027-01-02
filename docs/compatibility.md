@@ -389,9 +389,10 @@ behind them, and say so with the error that Windows gives in that case:
   It is in `sspi_rs.dll`, which is loaded the first time a program asks for one of them.
 - The program has to give the user and the password, because windrost has none of its own to offer.
 - NTLM can also let in those who have an account in this computer. `lsass.exe` checks it, and the program gets their
-  credentials and can act as them, but never the password. What this needs is only kept in memory: after starting, an account
-  has to sign in once, in any other way, before it can come in with NTLM. Kerberos cannot let anyone in, because windrost
+  credentials and can act as them, but never the password. Kerberos cannot let anyone in, because windrost
   belongs to no domain.
+  - As in Windows, what this needs of each password is kept in the disk, encrypted with a key that is also there. That of an
+    account that already had a password is not kept until it signs in once.
 - A program has to say with which user and password it signs in: those of whoever has signed in to windrost are not
   used on their own.
 - `MakeSignature` and `VerifySignature` work with NTLM, but not with Kerberos.
@@ -804,8 +805,8 @@ with the real ones, on Linux and with Wine, and tested in windrost.
     sign in and the privileges are applied. There is no window to change them.
   - Logon scripts, home folders and roaming profiles are kept, but not used.
   - There are no domains, nor Microsoft accounts.
-  - The passwords are kept with Argon2id, in a folder that only the system reads. They do not encrypt the disk: whoever
-    takes it can read everything.
+  - The passwords are kept with Argon2id, in a folder that only the system reads. What NTLM needs of them is there too, and it is
+    much easier to guess a password from it. They do not encrypt the disk: whoever takes it can read everything.
 - The files of `C:` have an owner, permissions and an integrity level, which the kernel checks when they are
   opened, run, renamed or deleted. They are not in the volume as Windows keeps them, but in a file of
   the system, and only what somebody has changed is kept. Compared with Windows:

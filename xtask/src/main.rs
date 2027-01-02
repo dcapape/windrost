@@ -2494,7 +2494,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 185] = [
+const SCENARIOS: [Scenario; 186] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,

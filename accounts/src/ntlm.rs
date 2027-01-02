@@ -13,7 +13,7 @@ pub type Key = [u8; 16];
 
 /// `NTOWF`: what a password leaves.
 #[derive(Clone, PartialEq)]
-pub struct Hash([u8; 16]);
+pub struct Hash(pub(crate) [u8; 16]);
 
 fn mac(key: &[u8], parts: &[&[u8]]) -> Hmac<Md5> {
     let new = Hmac::<Md5>::new_from_slice(key);

@@ -5,6 +5,7 @@
 
 use accounts::model::Accounts;
 use accounts::policy::Policy;
+use accounts::sealed::{Hashes, SystemKey};
 use accounts::{Answer, error};
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
@@ -51,10 +52,50 @@ impl Kept for Policy {
     }
 }
 
+/// Of these two, whatever cannot be read is as if it were not there: it is made again with the next
+/// password that is right, and nobody comes in because of it.
+impl Kept for Hashes {
+    const NAME: &str = "hashes";
+
+    fn decode(data: &[u8]) -> Answer<Self> {
+        Ok(Self::read(data).unwrap_or_default())
+    }
+
+    fn encode(&self) -> Vec<u8> {
+        self.write()
+    }
+}
+
+impl Kept for Option<SystemKey> {
+    const NAME: &str = "key";
+
+    fn decode(data: &[u8]) -> Answer<Self> {
+        Ok(data.try_into().ok())
+    }
+
+    fn encode(&self) -> Vec<u8> {
+        self.iter().flatten().copied().collect()
+    }
+}
+
 pub struct Store<T>(Mutex<Option<T>>);
 
 pub static ACCOUNTS: Store<Accounts> = Store::new();
 pub static POLICY: Store<Policy> = Store::new();
+pub static HASHES: Store<Hashes> = Store::new();
+static KEY: Store<Option<SystemKey>> = Store::new();
+
+/// What `HASHES` is encrypted with. It is made the first time.
+pub fn key() -> Answer<SystemKey> {
+    match KEY.get()? {
+        Some(key) => Ok(key),
+        // Somebody else may have made it meanwhile.
+        None => KEY.change(|key| match key {
+            Some(key) => Ok(*key),
+            None => Ok(*key.insert(crate::native::random()?)),
+        }),
+    }
+}
 
 impl<T: Kept> Store<T> {
     const fn new() -> Self {
