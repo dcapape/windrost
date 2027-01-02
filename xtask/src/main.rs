@@ -3366,7 +3366,7 @@ const SCENARIOS: [Scenario; 178] = [
                 r"<foto barra-dos><ir 559,744><clic><esperar 1000><foto barra-elegir><ir 200,744><derecho><esperar 1000><foto barra-menu><arriba><arriba><intro><esperar 8000><foto barra-tareas><ir 400,300><ctrl+mayús+esc><esperar 2500><foto barra-tareas-otra><alt+f4><esperar 2000><win><esperar 1500>administrador<esperar 1000><foto barra-tareas-buscar><intro><esperar 8000><foto barra-tareas-inicio><alt+f4><esperar 2000><win><esperar 1500>bloc<esperar 1000><intro><esperar 5000><foto barra-notas><alt+f4><esperar 2000><ir 200,744><derecho><esperar 1000><arriba><intro><esperar 2500><foto barra-ajustes><alt+f4><esperar 1500><ir 400,300><clic><esperar 500>reg query HKCU\Software\RustShell\Taskbar<intro>",
             ),
         ],
-        expected: &["\nla segunda", "Side", "ShowHiddenIcons"],
+        expected: &["\nla segunda", "AutoHide", "ShowHiddenIcons"],
     },
     Scenario {
         name: TRAY,
