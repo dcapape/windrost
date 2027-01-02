@@ -13,6 +13,7 @@ use super::*;
 use crate::file::{CloseHandle, CreateFileW, DeleteFileW};
 use crate::overlapped::{ReadFile, WriteFile};
 use crate::privileges;
+use comun::access::Identity;
 use comun::nt::integrity;
 use comun::privilege::{BACKUP, RESTORE};
 use core::ptr;
@@ -176,8 +177,13 @@ fn protection(descriptor: &[u8]) -> Option<Own> {
     } else {
         NEEDED
     };
-    own.change(given, &whole, integrity::SYSTEM, Way::Inherit)
-        .ok()?;
+    own.change(
+        given,
+        &whole,
+        Identity::usual(integrity::SYSTEM),
+        Way::Inherit,
+    )
+    .ok()?;
     Some(own)
 }
 

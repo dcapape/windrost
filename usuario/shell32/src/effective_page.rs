@@ -159,7 +159,8 @@ fn of_user(descriptor: &[u8]) -> u32 {
     };
     let rules = access::Rules(access::rules_of(list).unwrap_or(&[]));
     let owner = owner.unwrap_or(&[]);
-    access::granted(rules, owner, integrity::MEDIUM, access::map_generic)
+    let by = access::Identity::usual(integrity::MEDIUM);
+    access::granted(rules, owner, by, access::map_generic)
 }
 
 /// Whether the user can change those permissions.

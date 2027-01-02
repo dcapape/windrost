@@ -4,7 +4,7 @@
 //! it and stopping it.
 
 use crate::store::{INVALID_OWNER, INVALID_PARAMETER};
-use comun::access::{self, Rules};
+use comun::access::{self, Identity, Rules};
 use comun::nt::{file, integrity};
 use ordenes::descriptor::{self, Descriptor, Entry, from_text, to_text};
 use ordenes::manager::Answer;
@@ -136,7 +136,12 @@ pub fn granted(own: &Descriptor, level: u32) -> u32 {
         Some(entries) => {
             let list = descriptor::list(entries);
             let rules = Rules(&list[access::LIST..]);
-            access::granted(rules, &own.owner, level, access::map_generic)
+            access::granted(
+                rules,
+                &own.owner,
+                Identity::usual(level),
+                access::map_generic,
+            )
         }
     };
     if level >= HIGH {

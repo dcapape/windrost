@@ -28,7 +28,7 @@ use crate::security;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
-use comun::access::{self, Rule, Rules};
+use comun::access::{self, Identity, Rule, Rules};
 use comun::nt::{Status, file, integrity};
 
 const MAGIC: &[u8; 8] = b"MIOSPER1";
@@ -126,8 +126,8 @@ impl Whole {
         of_itself(self) == of_itself(other)
     }
 
-    /// Everything that its own rules and its level let a program of that level do.
-    fn granted(&self, level: u32, confined: Option<access::Confined>) -> u32 {
+    /// Everything that its own rules and its level let a program of that account do.
+    fn granted(&self, by: Identity, confined: Option<access::Confined>) -> u32 {
         const NOT_UP: u32 = 1;
         const NOT_READ: u32 = 2;
         const NOT_RUN: u32 = 4;
@@ -137,11 +137,11 @@ impl Whole {
             None => access::ALL,
             Some(rules) => {
                 let map = access::map_generic;
-                let own = access::granted(Rules(rules), &self.owner, level, map);
+                let own = access::granted(Rules(rules), &self.owner, by, map);
                 confined.map_or(own, |confined| own & confined.granted(Rules(rules), map))
             }
         };
-        if level >= integrity::HIGH {
+        if by.level >= integrity::HIGH {
             // An administrator can always make something theirs, and then decide who uses it.
             granted |= file::WRITE_OWNER;
         }
@@ -151,7 +151,7 @@ impl Whole {
             let level = access::level_of(label.who);
             (level.unwrap_or(integrity::MEDIUM), label.rights)
         });
-        if level < needed {
+        if by.level < needed {
             for (rule, rights) in [
                 (NOT_UP, access::CHANGES),
                 (NOT_READ, file::READ_DATA | file::READ_CONTROL),
@@ -566,7 +566,8 @@ impl Permissions {
                     .iter()
                     .all(|&(inside, is_folder)| {
                         let path = alloc::format!("{path}{inside}");
-                        let granted = now.granted(&path, is_folder, integrity::MEDIUM, None);
+                        let granted =
+                            now.granted(&path, is_folder, Identity::usual(integrity::MEDIUM), None);
                         let needed = if is_folder {
                             access::READ | access::EXECUTE
                         } else {
@@ -606,7 +607,9 @@ impl Permissions {
         const RUN: u32 = access::READ | access::EXECUTE;
         let mut count = 0;
         for file in files {
-            if !self.has(file) || self.granted(file, false, integrity::MEDIUM, None) & RUN == RUN {
+            if !self.has(file)
+                || self.granted(file, false, Identity::usual(integrity::MEDIUM), None) & RUN == RUN
+            {
                 continue;
             }
             count += 1;
@@ -1060,23 +1063,23 @@ impl Permissions {
         (now, above)
     }
 
-    /// Everything that a program of that level can do with it.
+    /// Everything that a program of that account can do with it.
     pub fn granted(
         &self,
         path: &str,
         is_folder: bool,
-        level: u32,
+        by: Identity,
         confined: Option<access::Confined>,
     ) -> u32 {
         // The system would get around it anyway, and that way nobody can lock it out.
-        if level >= integrity::SYSTEM && confined.is_none() {
+        if by.level >= integrity::SYSTEM && confined.is_none() {
             return access::ALL;
         }
         let (whole, above) = self.whole(&key(path), is_folder);
-        let mut granted = whole.granted(level, confined);
+        let mut granted = whole.granted(by, confined);
         // The folder lets it whatever the file says, even if it denies it. It is its own level that
         // counts there, and not that of the file.
-        let by_folder = above.map_or(0, |above| above.granted(level, confined));
+        let by_folder = above.map_or(0, |above| above.granted(by, confined));
         if by_folder & file::READ_DATA != 0 {
             granted |= file::READ_ATTRIBUTES;
         }
@@ -1091,12 +1094,12 @@ impl Permissions {
         self.audited > 0
     }
 
-    /// Which of those rights have to be noted, if a program of that level asks for them.
+    /// Which of those rights have to be noted, if a program of that account asks for them.
     pub fn audited(
         &self,
         path: &str,
         is_folder: bool,
-        level: u32,
+        by: Identity,
         rights: u32,
         is_let: bool,
     ) -> u32 {
@@ -1104,7 +1107,7 @@ impl Permissions {
         let rights = rights & !file::SYNCHRONIZE;
         let (whole, _) = self.whole(&key(path), is_folder);
         let rules = Rules(&whole.audit);
-        access::audited(rules, level, rights, is_let, access::map_generic)
+        access::audited(rules, by, rights, is_let, access::map_generic)
     }
 
     /// The parts that are asked for, in a single block.
@@ -1178,12 +1181,18 @@ impl Permissions {
         let had = self.describe(path, is_folder, ALL_PARTS);
         let given = differences(&had, found).ok_or(Status::INVALID_ACL)?;
         if given != 0 {
-            self.change(volume, path, given, found, integrity::SYSTEM)?;
+            self.change(
+                volume,
+                path,
+                given,
+                found,
+                Identity::usual(integrity::SYSTEM),
+            )?;
         }
         Ok(given != 0)
     }
 
-    /// Changes the parts that are given. `level` is that of whoever asks for it, whose handle has
+    /// Changes the parts that are given. `by` is whoever asks for it, whose handle has
     /// already been checked.
     pub fn change(
         &mut self,
@@ -1191,7 +1200,7 @@ impl Permissions {
         path: &str,
         given: u32,
         descriptor: &[u8],
-        level: u32,
+        by: Identity,
     ) -> Result {
         let invalid = Status::INVALID_SECURITY_DESCRIPTOR;
         let path = key(path);
@@ -1216,7 +1225,7 @@ impl Permissions {
         if given & access::OWNER_PART != 0 {
             let owner = who(0)?;
             // The rest can only take things for themselves.
-            if level < integrity::HIGH && owner != access::USER {
+            if by.level < integrity::HIGH && owner != by.user {
                 return Err(Status::INVALID_OWNER);
             }
             own.owner = owner;
@@ -1309,7 +1318,7 @@ impl Permissions {
                 let label = Rules(rules).find(|rule| rule.kind == access::LABEL);
                 if let Some(label) = label.filter(|label| label.flags & access::INHERITED == 0) {
                     let wanted = access::level_of(label.who).ok_or(Status::INVALID_SID)?;
-                    if wanted > level {
+                    if wanted > by.level {
                         return Err(Status::PRIVILEGE_NOT_HELD);
                     }
                     own.label = rule(label.kind, label.flags, label.rights, label.who);

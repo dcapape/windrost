@@ -2,7 +2,7 @@
 //! `HKLM\SYSTEM\CurrentControlSet\Services`: this reads it when it opens and, from then on, only
 //! this changes it.
 
-use comun::access::{self, Rules};
+use comun::access::{self, Identity, Rules};
 use comun::nt::integrity;
 use comun::service::{NO_CHANGE, kind, right, start};
 use ordenes::descriptor::{self, Descriptor, Entry};
@@ -194,7 +194,8 @@ impl Settings {
         let mut granted = match &own.list {
             Some(entries) => {
                 let list = descriptor::list(entries);
-                access::granted(Rules(&list[access::LIST..]), &own.owner, level, map)
+                let by = Identity::usual(level);
+                access::granted(Rules(&list[access::LIST..]), &own.owner, by, map)
             }
             None => right::SERVICE[3],
         };

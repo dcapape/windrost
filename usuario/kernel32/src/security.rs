@@ -11,7 +11,7 @@ use crate::{Bool, FALSE, TRUE, check, error, fail};
 use alloc::vec::Vec;
 use comun::access::{
     self, ADMINISTRATORS, AUTHENTICATED, CREATOR_GROUP, CREATOR_OWNER, EVERYONE, INTERACTIVE,
-    OWNER_RIGHTS, USERS,
+    Identity, OWNER_RIGHTS, USERS,
 };
 use comun::nt::{CURRENT_THREAD, Status, integrity, rights, token as operation};
 use core::{ptr, slice};
@@ -356,17 +356,23 @@ pub fn level_with(token: u64) -> u32 {
     }
 }
 
-/// Some credentials worth that, which is at most what this process has.
-pub fn token_of(level: u32) -> Result<crate::file::Handle, u32> {
-    let mut copy = 0;
-    let at = &raw mut copy as u64;
-    if control(operation::DUPLICATE, CURRENT_PROCESS_TOKEN, 0, at) == FALSE {
+/// Those with which that program would act as an administrator. Only the system can use them, and
+/// whoever is not one has none.
+pub fn elevated(process: u64) -> Result<crate::file::Handle, u32> {
+    const QUERY_AND_COPY: u32 = 8 | 2;
+    let (mut token, mut linked) = (0, 0);
+    // SAFETY: the pointer is valid during the call.
+    if unsafe { OpenProcessToken(process, QUERY_AND_COPY, &mut token) } == FALSE {
         return Err(crate::GetLastError());
     }
-    let copy = crate::file::Handle(copy);
-    match control(operation::SET_LEVEL, copy.0, level as u64, 0) {
+    let token = crate::file::Handle(token);
+    let how = match level_of(token.0) {
+        Some(integrity::HIGH..) => operation::DUPLICATE,
+        _ => operation::LINKED,
+    };
+    match control(how, token.0, 0, &raw mut linked as u64) {
         FALSE => Err(crate::GetLastError()),
-        _ => Ok(copy),
+        _ => Ok(crate::file::Handle(linked)),
     }
 }
 
@@ -379,6 +385,73 @@ pub fn level_of(token: u64) -> Option<u32> {
 
 /// That of another program.
 pub fn level_of_process(process: u64) -> Result<u32, u32> {
+    who_of_process(process).map(|who| who.level)
+}
+
+/// Whose some credentials are, as `Identity` wants it.
+#[derive(Clone)]
+pub struct Who {
+    pub level: u32,
+    pub user: Vec<u8>,
+    pub groups: Vec<u8>,
+}
+
+impl Who {
+    pub fn identity(&self) -> Identity<'_> {
+        Identity {
+            level: self.level,
+            user: &self.user,
+            groups: &self.groups,
+        }
+    }
+
+    /// The owner of what it creates.
+    pub fn owner(&self) -> &[u8] {
+        match self.level >= integrity::HIGH {
+            true => ADMINISTRATORS,
+            false => &self.user,
+        }
+    }
+}
+
+/// The one this thread acts for. If the kernel does not say it, nobody: no rule is for it.
+pub fn who() -> Who {
+    who_of(operation::IN_USE).unwrap_or(Who {
+        level: 0,
+        user: Vec::new(),
+        groups: Vec::new(),
+    })
+}
+
+pub fn who_of(token: u64) -> Option<Who> {
+    /// The number of its session goes before.
+    const START: usize = 8;
+    const USUAL: usize = 256;
+    let level = level_of(token)?;
+    let mut data = alloc::vec![0; USUAL];
+    loop {
+        let mut size = data.len() as u32;
+        let (at, size_at) = (data.as_mut_ptr() as u64, &raw mut size as u64);
+        let is_done = control(operation::IDENTITY, token, at, size_at) != FALSE;
+        let has_room = size as usize <= data.len();
+        data.resize(size as usize, 0);
+        match is_done {
+            true => break,
+            false if has_room => return None,
+            false => {}
+        }
+    }
+    let whole = data.get(START..)?;
+    let user = access::sid(whole)?;
+    Some(Who {
+        level,
+        user: user.to_vec(),
+        groups: whole[user.len()..].to_vec(),
+    })
+}
+
+/// That of another program.
+pub fn who_of_process(process: u64) -> Result<Who, u32> {
     const QUERY: u32 = 8;
     let mut token = 0;
     // SAFETY: the pointer is valid during the call.
@@ -386,7 +459,7 @@ pub fn level_of_process(process: u64) -> Result<u32, u32> {
         return Err(crate::GetLastError());
     }
     let token = crate::file::Handle(token);
-    level_of(token.0).ok_or(error::ACCESS_DENIED)
+    who_of(token.0).ok_or(error::ACCESS_DENIED)
 }
 
 #[unsafe(no_mangle)]
@@ -441,28 +514,33 @@ pub unsafe extern "system" fn CheckTokenMembership(
     member: *mut Bool,
 ) -> Bool {
     let token = if token == 0 { operation::IN_USE } else { token };
-    let Some(level) = level_of(token) else {
+    let Some(who) = who_of(token) else {
         return FALSE;
     };
     let sid = unsafe { bytes(sid) };
     // That of the administrators is one of its groups, but only for being denied things.
-    let is_member = access::is_member(level, sid, access::ALLOW);
+    let is_member = who.identity().is(sid, access::ALLOW);
     unsafe { *member = is_member as Bool };
     TRUE
 }
 
 /// `TOKEN_GROUPS`: how many, a pointer and some options for each one, and the identifiers behind.
 /// `at` is where it will end up.
-fn groups(at: u64, level: u32) -> Vec<u8> {
-    const GROUPS: [&[u8]; 5] = [EVERYONE, ADMINISTRATORS, USERS, INTERACTIVE, AUTHENTICATED];
+fn groups(at: u64, who: &Who) -> Vec<u8> {
     /// Mandatory, enabled by default and in use.
     const ENABLED: u64 = 7;
     const ONLY_FOR_DENYING: u64 = 0x10;
-    let mut data = (GROUPS.len() as u64).to_le_bytes().to_vec();
-    let mut next = at + 8 + 16 * GROUPS.len() as u64;
-    for group in GROUPS {
+    // In the order of Windows: everyone, its own, and how it has come in.
+    let groups: Vec<&[u8]> = [EVERYONE]
+        .into_iter()
+        .chain(access::Sids(&who.groups))
+        .chain([INTERACTIVE, AUTHENTICATED])
+        .collect();
+    let mut data = (groups.len() as u64).to_le_bytes().to_vec();
+    let mut next = at + 8 + 16 * groups.len() as u64;
+    for group in &groups {
         data.extend(next.to_le_bytes());
-        let is_limited = group == ADMINISTRATORS && level < integrity::HIGH;
+        let is_limited = *group == ADMINISTRATORS && who.level < integrity::HIGH;
         let how = if is_limited {
             ONLY_FOR_DENYING
         } else {
@@ -471,19 +549,20 @@ fn groups(at: u64, level: u32) -> Vec<u8> {
         data.extend(how.to_le_bytes());
         next += group.len() as u64;
     }
-    data.extend(GROUPS.concat());
+    data.extend(groups.concat());
     data
 }
 
 use comun::access::level_sid as label;
 
-/// `TOKEN_ELEVATION_TYPE`: the user is an administrator, and has some credentials with all the
-/// rights and others, which are those that programs have unless they ask, without them.
-fn elevation_type(level: u32) -> u32 {
+/// `TOKEN_ELEVATION_TYPE`: an administrator has some credentials with all the rights and others, which
+/// are those that programs have unless they ask, without them. The other users only have one.
+fn elevation_type(who: &Who) -> u32 {
     const DEFAULT: u32 = 1;
     const FULL: u32 = 2;
     const LIMITED: u32 = 3;
-    match level {
+    match who.level {
+        _ if !who.identity().is_administrator() => DEFAULT,
         integrity::SYSTEM.. => DEFAULT,
         integrity::HIGH.. => FULL,
         _ => LIMITED,
@@ -510,9 +589,10 @@ pub unsafe extern "system" fn GetTokenInformation(
     const TOKEN_ELEVATION: u32 = 20;
     /// `SE_GROUP_INTEGRITY` and `SE_GROUP_INTEGRITY_ENABLED`.
     const IS_LEVEL: u64 = 0x60;
-    let Some(level) = level_of(token) else {
+    let Some(who) = who_of(token) else {
         return FALSE;
     };
+    let level = who.level;
     if let Some(data) = crate::container::information(token, class, target as u64) {
         let Some(data) = data else {
             return FALSE;
@@ -533,7 +613,7 @@ pub unsafe extern "system" fn GetTokenInformation(
         _ => return fail(error::NOT_SUPPORTED),
     };
     let data = if class == TOKEN_GROUPS {
-        groups(target as u64, level)
+        groups(target as u64, &who)
     } else if class == TOKEN_PRIVILEGES {
         match crate::privileges::information(token, level) {
             Some(data) => data,
@@ -557,7 +637,7 @@ pub unsafe extern "system" fn GetTokenInformation(
         }
         linked.to_le_bytes().to_vec()
     } else if class == TOKEN_ELEVATION_TYPE {
-        elevation_type(level).to_le_bytes().to_vec()
+        elevation_type(&who).to_le_bytes().to_vec()
     } else {
         let mut data = alloc::vec![0; start];
         data[..8].copy_from_slice(&(target.wrapping_add(start) as u64).to_le_bytes());
@@ -565,7 +645,7 @@ pub unsafe extern "system" fn GetTokenInformation(
             data[8..].copy_from_slice(&IS_LEVEL.to_le_bytes());
             data.extend(label(level));
         } else {
-            data.extend_from_slice(USER);
+            data.extend_from_slice(&who.user);
         }
         data
     };
@@ -594,7 +674,8 @@ pub unsafe extern "system" fn SetTokenInformation(
         if level_of(token).is_none() {
             return FALSE;
         }
-        return match unsafe { is_usual(data.read_unaligned() as *const u8) } {
+        let user = who_of(token).map(|who| who.user).unwrap_or_default();
+        return match unsafe { is_usual(data.read_unaligned() as *const u8, &user) } {
             true => TRUE,
             false => fail(error::NOT_SUPPORTED),
         };
@@ -621,7 +702,7 @@ pub unsafe extern "system" fn SetTokenInformation(
 /// Whether a list lets the user do everything and forbids nothing to anybody, as with the objects
 /// that are not files, which have no permissions here: their names and the integrity level are what
 /// keeps them apart. Accepting a stricter one would be promising what nobody enforces.
-unsafe fn is_usual(list: *const u8) -> bool {
+unsafe fn is_usual(list: *const u8, user: &[u8]) -> bool {
     if list.is_null() {
         return false;
     }
@@ -634,7 +715,7 @@ unsafe fn is_usual(list: *const u8) -> bool {
     rules.clone().all(|rule| rule.kind != access::DENY) && { rules }.any(|rule| {
         rule.kind == access::ALLOW
             && rule.flags & access::ONLY_INHERITED == 0
-            && rule.who == USER
+            && rule.who == user
             && is_all(&rule)
     })
 }

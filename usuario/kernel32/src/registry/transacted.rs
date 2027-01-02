@@ -431,7 +431,11 @@ fn write(handle: u64) -> Result {
         check_places(&store.tree, &changes)?;
         // Whoever commits it may be able to do more than those who made the changes.
         if facts.level < integrity::HIGH {
-            broker::check(&store.tree, &changes, facts.level)?;
+            let who = crate::security::Who {
+                level: facts.level,
+                ..crate::security::who()
+            };
+            broker::check(&store.tree, &changes, who.identity())?;
         }
         store.commit(changes)
     })

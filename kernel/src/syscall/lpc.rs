@@ -30,6 +30,7 @@ impl Call<'_> {
                 let token = message.credentials(message.impersonation())?;
                 // It is for doing less than its process can, not more.
                 let own = &self.process.token;
+                own.may_act_as(token.account())?;
                 let token = match own.escapes(&token) {
                     true => own.copy(token.level()),
                     false => token.copy(own.level()),

@@ -248,6 +248,7 @@ impl Status {
     pub const ACCESS_DENIED: Self = Self(0xC000_0022);
     pub const PRIVILEGE_NOT_HELD: Self = Self(0xC000_0061);
     pub const NO_TOKEN: Self = Self(0xC000_007C);
+    pub const NO_SUCH_LOGON_SESSION: Self = Self(0xC000_005F);
     pub const QUOTA_EXCEEDED: Self = Self(0xC000_0044);
     pub const COMMITMENT_LIMIT: Self = Self(0xC000_012D);
     pub const PROCESS_NOT_IN_JOB: Self = Self(0x0000_0123);
@@ -616,6 +617,23 @@ pub mod token {
     pub const CONFINE: u32 = 9;
     /// (token, *data, *size). What `access::Confined` reads; nothing if it is not confined.
     pub const CONFINED: u32 = 10;
+
+    /// (token, *data, *size). Whose it is: a number of eight bytes, which is that of its session, its
+    /// user and its groups, one after another.
+    pub const IDENTITY: u32 = 11;
+    /// (*`Account`, access, *token). That of an account, only for the programs of the system.
+    pub const CREATE: u32 = 12;
+
+    /// Whose the credentials that are going to be made are.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct Account {
+        pub user: u64,
+        /// The identifiers of its groups, one after another.
+        pub groups: u64,
+        pub groups_size: u32,
+        pub level: u32,
+    }
 
     /// What a program is confined to. The capabilities are `SID_AND_ATTRIBUTES`.
     #[repr(C)]

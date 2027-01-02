@@ -10,11 +10,11 @@ use super::store::{Store, with};
 use super::tree::{Change, Id, Tree, decode};
 use super::{DELETE, MAX_KEY_NAME, MAX_VALUE_NAME, SET_VALUE};
 use crate::error;
-use crate::security::{level, level_of_process};
+use crate::security::{level, who, who_of_process};
 use crate::service::{self, Client, Parts, Reader, Result};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
-use comun::access::LIST_PART;
+use comun::access::{Identity, LIST_PART};
 use comun::keeper;
 use comun::nt::integrity;
 
@@ -29,8 +29,8 @@ fn depth_of(tree: &Tree, id: Id) -> usize {
     core::iter::successors(start, |&id| tree.parent(id)).count()
 }
 
-/// Whether a program of that level can make the whole of a batch of changes.
-pub fn check(tree: &Tree, changes: &[Change], level: u32) -> Result {
+/// Whether a program of that account can make the whole of a batch of changes.
+pub fn check(tree: &Tree, changes: &[Change], by: Identity) -> Result {
     // The ones it creates, with how deep they are, and those that it deletes and may create again:
     // this is how a key changes its name.
     let (mut created, mut deleted) = (BTreeMap::new(), BTreeSet::new());
@@ -60,7 +60,7 @@ pub fn check(tree: &Tree, changes: &[Change], level: u32) -> Result {
             .is_some_and(|parent| protected.contains(&parent))
             && security::kept(tree, id, LIST_PART).as_ref() == Some(own)
     };
-    let grants = |id: Id, access: u32| security::granted(tree, id, level) & access == access;
+    let grants = |id: Id, access: u32| security::granted(tree, id, by) & access == access;
     for change in changes {
         let may = |id: Id, access: u32| {
             created.contains_key(&id) || !deleted.contains(&id) && grants(id, access)
@@ -151,7 +151,7 @@ pub fn ask(store: &Store, changes: &[Change]) -> Result {
     if !may_ask() {
         return Err(error::ACCESS_DENIED);
     }
-    check(&store.tree, changes, level())?;
+    check(&store.tree, changes, who().identity())?;
     let mut data = Vec::new();
     changes.iter().for_each(|change| change.encode(&mut data));
     let [generation, end] = store.point();
@@ -162,7 +162,7 @@ pub fn ask(store: &Store, changes: &[Change]) -> Result {
 fn serve(client: &Client, request: &mut Reader) -> Result<Parts> {
     let point = [request.number()?, request.number()?];
     let changes = decode(request.take()?).ok_or(error::INVALID_PARAMETER)?;
-    let level = level_of_process(client.process.0)?;
+    let who = who_of_process(client.process.0)?;
     with(|store| {
         if changes.is_empty() {
             return store.flush();
@@ -170,7 +170,7 @@ fn serve(client: &Client, request: &mut Reader) -> Result<Parts> {
         if store.point() != point {
             return Err(CHANGED);
         }
-        check(&store.tree, &changes, level)?;
+        check(&store.tree, &changes, who.identity())?;
         store.commit_as(&client.path, changes)
     })?;
     Ok(Parts::default())

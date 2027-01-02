@@ -1,4 +1,4 @@
-//! Who can do what with a file: the identifiers (`SID`) of the only user and of its groups, and how
+//! Who can do what with a file: the identifiers (`SID`) of the accounts and of their groups, and how
 //! a list of rules (`ACL`) is read. The kernel applies them, and `kernel32` answers with the same.
 //!
 //! The formats and the order in which the rules count are in "[MS-DTYP]", from Microsoft's
@@ -26,7 +26,7 @@ pub const SYSTEM: &[u8] = &[1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0];
 pub const ADMINISTRATORS: &[u8] = &[1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 0x20, 2, 0, 0];
 /// `S-1-5-32-545`: the users.
 pub const USERS: &[u8] = &[1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 0x21, 2, 0, 0];
-/// `S-1-5-21-0-0-0-1000`: the only user.
+/// `S-1-5-21-0-0-0-1000`: the user that windrost comes with. The others go after it.
 pub const USER: &[u8] = &[
     1, 5, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xE8, 3, 0, 0,
 ];
@@ -59,8 +59,15 @@ pub const OF_INSTALLER: [(u32, &[u8]); 6] = [
     (READ | EXECUTE, RESTRICTED_PACKAGES),
 ];
 
-/// The groups of any program, besides the administrators.
-pub const GROUPS: [&[u8]; 4] = [EVERYONE, USERS, INTERACTIVE, AUTHENTICATED];
+/// The groups that every account is in, without anybody putting it there.
+pub const IMPLICIT: [&[u8]; 3] = [EVERYONE, INTERACTIVE, AUTHENTICATED];
+
+/// The groups of the user that windrost comes with, as `Identity` wants them: the administrators
+/// and the users.
+pub const USUAL_GROUPS: &[u8] = &[
+    1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 0x20, 2, 0, 0, // `ADMINISTRATORS`
+    1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 0x21, 2, 0, 0, // `USERS`
+];
 
 /// Everything that can be done with a file.
 pub const ALL: u32 = 0x1F_01FF;
@@ -222,14 +229,62 @@ pub fn map_generic(rights: u32) -> u32 {
     mapped
 }
 
-/// Whether a program of that level is, or belongs to, `who`. That of the administrators only
-/// counts for allowing if it acts as one.
-pub fn is_member(level: u32, who: &[u8], kind: u8) -> bool {
-    match who {
-        SYSTEM => level >= integrity::SYSTEM,
-        ADMINISTRATORS => level >= integrity::HIGH || kind == DENY,
-        USER => true,
-        who => GROUPS.contains(&who),
+/// The identifiers that go in a row in some data, up to the first one that is wrong.
+#[derive(Clone)]
+pub struct Sids<'a>(pub &'a [u8]);
+
+impl<'a> Iterator for Sids<'a> {
+    type Item = &'a [u8];
+
+    fn next(&mut self) -> Option<&'a [u8]> {
+        let sid = sid(self.0)?;
+        self.0 = &self.0[sid.len()..];
+        Some(sid)
+    }
+}
+
+/// Who a program acts for: its account, the groups that somebody has put it in, and how much it is
+/// trusted.
+#[derive(Clone, Copy, Debug)]
+pub struct Identity<'a> {
+    pub level: u32,
+    pub user: &'a [u8],
+    /// One after another. Those in `IMPLICIT` are not there.
+    pub groups: &'a [u8],
+}
+
+impl Identity<'static> {
+    /// The user that windrost comes with, at that level.
+    pub const fn usual(level: u32) -> Self {
+        Self {
+            level,
+            user: USER,
+            groups: USUAL_GROUPS,
+        }
+    }
+}
+
+impl Identity<'_> {
+    /// Whether the account is an administrator, even if this program does not act as one.
+    pub fn is_administrator(&self) -> bool {
+        Sids(self.groups).any(|group| group == ADMINISTRATORS)
+    }
+
+    /// Whether it is, or belongs to, `who`. The group of the administrators only counts for allowing
+    /// if it acts as one.
+    pub fn is(&self, who: &[u8], kind: u8) -> bool {
+        match who {
+            SYSTEM => self.level >= integrity::SYSTEM,
+            ADMINISTRATORS if self.level >= integrity::SYSTEM => true,
+            ADMINISTRATORS => {
+                self.is_administrator() && (self.level >= integrity::HIGH || kind == DENY)
+            }
+            who => {
+                who == self.user
+                    || IMPLICIT.contains(&who)
+                    || Sids(self.groups).any(|group| group == who)
+            }
+        }
     }
 }
 
@@ -278,17 +333,17 @@ pub fn are_alike(one: &[u8], other: &[u8], are_same_kind: bool) -> bool {
     }
 }
 
-/// Everything that some rules let a program of that level do. Each right is decided by the first
+/// Everything that some rules let a program of that account do. Each right is decided by the first
 /// rule that mentions it. `map` gives the meaning of the generic ones.
-pub fn granted(rules: Rules, owner: &[u8], level: u32, map: impl Fn(u32) -> u32) -> u32 {
-    decide(rules, owner, map, |who, kind| is_member(level, who, kind))
+pub fn granted(rules: Rules, owner: &[u8], by: Identity, map: impl Fn(u32) -> u32) -> u32 {
+    decide(rules, owner, map, |who, kind| by.is(who, kind))
 }
 
-/// Which of those rights, asked for by a program of that level, have to be noted. `is_let`: whether
+/// Which of those rights, asked for by a program of that account, have to be noted. `is_let`: whether
 /// they have been given to it.
 pub fn audited(
     rules: Rules,
-    level: u32,
+    by: Identity,
     rights: u32,
     is_let: bool,
     map: impl Fn(u32) -> u32,
@@ -300,8 +355,8 @@ pub fn audited(
             && rule.flags & ONLY_INHERITED == 0
             // An administrator is one of them even if it does not act as one, but the system is
             // not the user.
-            && is_member(level, rule.who, DENY)
-            && !(rule.who == USER && level >= integrity::SYSTEM)
+            && by.is(rule.who, DENY)
+            && !(rule.who == by.user && by.level >= integrity::SYSTEM)
     });
     told.fold(0, |all, rule| all | map(rule.rights) & rights)
 }
@@ -316,7 +371,7 @@ pub fn granted_to(rules: Rules, owner: &[u8], who: &[u8], map: impl Fn(u32) -> u
 fn belongs(who: &[u8], other: &[u8], kind: u8) -> bool {
     match who {
         _ if who == other || other == EVERYONE => true,
-        USER => is_member(integrity::HIGH, other, kind),
+        USER => Identity::usual(integrity::HIGH).is(other, kind),
         SYSTEM => [ADMINISTRATORS, AUTHENTICATED].contains(&other),
         _ => false,
     }
@@ -413,5 +468,93 @@ impl<'a> Confined<'a> {
             }
         }
         allowed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate alloc;
+
+    use super::*;
+    use alloc::vec::Vec;
+
+    /// `S-1-5-21-0-0-0-1001` and `-1002`: another user, and a group that somebody has made.
+    const OTHER: &[u8] = &[
+        1, 5, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xE9, 3, 0, 0,
+    ];
+    const TEAM: &[u8] = &[
+        1, 5, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xEA, 3, 0, 0,
+    ];
+
+    fn rules(all: &[(u8, u32, &[u8])]) -> Vec<u8> {
+        let mut data = Vec::new();
+        for (kind, rights, who) in all {
+            data.extend([*kind, 0]);
+            data.extend(((RULE + who.len()) as u16).to_le_bytes());
+            data.extend(rights.to_le_bytes());
+            data.extend(*who);
+        }
+        data
+    }
+
+    fn other(level: u32, groups: &[u8]) -> Identity<'_> {
+        Identity {
+            level,
+            user: OTHER,
+            groups,
+        }
+    }
+
+    fn can(list: &[u8], owner: &[u8], by: Identity) -> u32 {
+        granted(Rules(list), owner, by, map_generic)
+    }
+
+    #[test]
+    fn the_usual_groups_are_read() {
+        let groups: Vec<_> = Sids(USUAL_GROUPS).collect();
+        assert_eq!(groups, [ADMINISTRATORS, USERS]);
+    }
+
+    #[test]
+    fn what_is_of_one_is_not_of_another() {
+        let list = rules(&[(ALLOW, ALL, USER), (ALLOW, ALL, ADMINISTRATORS)]);
+        assert_eq!(can(&list, USER, Identity::usual(integrity::MEDIUM)), ALL);
+        assert_eq!(can(&list, USER, other(integrity::MEDIUM, USERS)), 0);
+        // Being trusted more does not make one an administrator.
+        assert_eq!(can(&list, USER, other(integrity::HIGH, USERS)), 0);
+    }
+
+    #[test]
+    fn administrators_have_to_act_as_such() {
+        let list = rules(&[(ALLOW, ALL, ADMINISTRATORS)]);
+        let at = |level| can(&list, SYSTEM, other(level, USUAL_GROUPS));
+        assert_eq!((at(integrity::MEDIUM), at(integrity::HIGH)), (0, ALL));
+        let denied = rules(&[(DENY, ALL, ADMINISTRATORS), (ALLOW, ALL, EVERYONE)]);
+        let at = |groups| can(&denied, SYSTEM, other(integrity::MEDIUM, groups));
+        assert_eq!((at(USUAL_GROUPS), at(USERS)), (0, ALL));
+    }
+
+    #[test]
+    fn groups_count() {
+        let list = rules(&[(ALLOW, READ, TEAM)]);
+        let groups = [USERS, TEAM].concat();
+        assert_eq!(can(&list, USER, other(integrity::MEDIUM, &groups)), READ);
+        assert_eq!(can(&list, USER, other(integrity::MEDIUM, USERS)), 0);
+        let usual = Identity::usual(integrity::MEDIUM);
+        assert_eq!(can(&list, SYSTEM, usual), 0);
+    }
+
+    #[test]
+    fn owners_decide() {
+        let none = rules(&[]);
+        let decides = file::READ_CONTROL | file::WRITE_DAC;
+        assert_eq!(can(&none, OTHER, other(integrity::MEDIUM, USERS)), decides);
+        assert_eq!(can(&none, OTHER, Identity::usual(integrity::MEDIUM)), 0);
+    }
+
+    #[test]
+    fn a_broken_list_of_groups_gives_nothing_more() {
+        let groups = [USERS, &ADMINISTRATORS[..9]].concat();
+        assert!(!other(integrity::HIGH, &groups).is_administrator());
     }
 }

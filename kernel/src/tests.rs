@@ -73,7 +73,7 @@ pub fn run(command: &str) {
 pub type Test = (&'static str, fn());
 
 // Independent groups: each one is tested in a different machine, at the same time.
-const KERNEL: [Test; 26] = [
+const KERNEL: [Test; 27] = [
     ("excepciones", exceptions),
     ("marcos", physical_frames),
     ("paginación", page_tables),
@@ -100,6 +100,7 @@ const KERNEL: [Test; 26] = [
     ("quitar la tarjeta wifi", crate::wifi::tests::unplugging),
     ("firewall", crate::net::tests::firewall),
     ("red confinada", crate::net::tests::confined),
+    ("cuentas", accounts),
 ];
 const USER: [Test; 7] = [
     ("modo usuario", user_mode),
@@ -126,6 +127,40 @@ const DISK: [Test; 14] = [
     ("archivos a la vez", parallel_files),
     ("programas compartidos", shared_images),
 ];
+
+/// Whose things are, and who can use them. What programs do with this is tested by `accounts`.
+fn accounts() {
+    use crate::security::{Account, Token, Who};
+    const OTHER: &[u8] = &[
+        1, 5, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xE9, 3, 0, 0,
+    ];
+    let other = Account::new(OTHER.to_vec(), access::USERS.to_vec());
+    let (own, administrator) = (Token::new(integrity::MEDIUM), Token::new(integrity::HIGH));
+    // Without being an administrator there is no high level, whatever is asked for.
+    let other = Token::of(other, integrity::HIGH);
+    assert_eq!(other.level(), integrity::MEDIUM);
+    assert!(own.who().is_hidden_from(&other.who()) && other.who().is_hidden_from(&own.who()));
+    assert!(!other.who().is_hidden_from(&administrator.who()));
+    assert!(!own.who().is_hidden_from(&administrator.who()));
+    // What is of the system, or of nobody, is only a matter of levels.
+    assert!(
+        !Token::new(integrity::SYSTEM)
+            .who()
+            .is_hidden_from(&other.who())
+    );
+    assert!(!Who::from(integrity::MEDIUM).is_hidden_from(&other.who()));
+    // The copies are of the same one, and each one that signs in has its own session.
+    let copy = other.copy(integrity::LOW);
+    assert!(copy.account().is_same(other.account()) && copy.logon() == other.logon());
+    assert_ne!(other.logon(), own.logon());
+    // Nobody acts as another one, except for an administrator that does not do without it.
+    assert!(own.may_act_as(own.account()).is_ok() && own.may_act_as(other.account()).is_err());
+    assert!(other.may_act_as(own.account()).is_err());
+    administrator.adjust([1 << comun::privilege::IMPERSONATE, 0, 0]);
+    assert!(administrator.may_act_as(other.account()).is_ok());
+    administrator.adjust([0, 0, 1 << comun::privilege::IMPERSONATE]);
+    assert!(administrator.may_act_as(other.account()).is_err());
+}
 
 fn run_all(tests: &[Test]) {
     // The network is configured in the background, and what it learns stays in the heap: the tests

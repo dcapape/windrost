@@ -101,7 +101,8 @@ impl Call<'_> {
             POST_THREAD => {
                 let target = a as u32 as u64;
                 if let Some(target) = scheduler::find(target) {
-                    security::check_process(&target.process)?;
+                    // As in Windows, those of several users in the same desktop do talk.
+                    security::require(target.process.level())?;
                 }
                 window::post_thread(target, b as u32, c, d)?;
             }
@@ -367,7 +368,7 @@ impl Call<'_> {
         }
         let owner = window::info(window)?.process as u64;
         match process::find(owner) {
-            Some(owner) => security::check_process(&owner),
+            Some(owner) => security::require(owner.level()),
             None => Ok(()),
         }
     }

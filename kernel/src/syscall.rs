@@ -1873,8 +1873,8 @@ impl Call<'_> {
             return Err(Status::ACCESS_DENIED);
         }
         let process = process::find(who.process).ok_or(Status::INVALID_CID)?;
-        let level = process.level();
-        self.open(Object::Process(process), level, attributes)
+        let owner = process.who();
+        self.open(Object::Process(process), owner, attributes)
     }
 
     // NtOpenThread(*thread, access, *attributes, *who)
@@ -1887,13 +1887,13 @@ impl Call<'_> {
         let thread = scheduler::find(who.thread)
             .filter(|thread| who.process == 0 || who.process == thread.process.id)
             .ok_or(Status::INVALID_CID)?;
-        let level = thread.process.level();
-        self.open(Object::Thread(thread), level, attributes)
+        let owner = thread.process.who();
+        self.open(Object::Thread(thread), owner, attributes)
     }
 
     /// Gives a handle to an object that already existed, with the access requested by the
-    /// arguments, which are always (*handle, access, …). `owner` is the level of the object.
-    fn open(&self, object: Object, owner: u32, attributes: u32) -> Result<Status> {
+    /// arguments, which are always (*handle, access, …). `owner` is whose the object is.
+    fn open(&self, object: Object, owner: security::Who, attributes: u32) -> Result<Status> {
         let access = security::grant(&object, self.arg(1)? as u32, owner)?;
         self.insert_with(self.arg(0)?, object, access, attributes)?;
         Ok(Status::SUCCESS)
@@ -2146,7 +2146,7 @@ impl Call<'_> {
                 return Err(Status::INFO_LENGTH_MISMATCH);
             }
             // The same rights as whoever wants to be its debugger.
-            let owner = process.level();
+            let owner = process.who();
             let access = security::grant(&object, rights::GENERIC_ALL, owner)?;
             self.insert_with(self.arg(2)?, object, access, 0)?;
             return Ok(Status::SUCCESS);
@@ -2621,9 +2621,9 @@ impl Call<'_> {
     /// the object again.
     fn narrowed(&self, object: &Object, has: u32, wanted: u32) -> Result<u32> {
         let owner = match object {
-            Object::Process(process) => process.level(),
-            Object::Thread(thread) => thread.process.level(),
-            _ => 0,
+            Object::Process(process) => process.who(),
+            Object::Thread(thread) => thread.process.who(),
+            _ => 0.into(),
         };
         let is_open_to_all = matches!(object, Object::Process(_) | Object::Thread(_));
         let granted = security::grant(object, wanted, owner)?;
@@ -3164,6 +3164,7 @@ impl Call<'_> {
         let mut source = parent.token.clone();
         if new.token != 0 {
             source = self.token(new.token, rights::token::ASSIGN)?;
+            crate::lpc::token_of(self.thread).may_act_as(source.account())?;
             let given = source.level();
             rises = own >= integrity::SYSTEM && given > parent.level();
             level = match rises {

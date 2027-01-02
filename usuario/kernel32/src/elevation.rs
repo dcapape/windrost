@@ -374,7 +374,8 @@ fn create(
         startup: StartupInfo,
         attributes: *mut Attributes,
     }
-    let token = security::token_of(integrity::HIGH)?;
+    // Those of whoever asks, and not those of this program.
+    let token = security::elevated(client.process.0)?;
     let mut size = 0;
     // SAFETY: the first call only says how much room is needed, and everything lasts until the end.
     unsafe {

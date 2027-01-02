@@ -208,7 +208,7 @@ fn allowed(store: &Store, places: &[Id], access: u32) -> Result<u32> {
     let Some(&id) = places.first() else {
         return Ok(access);
     };
-    let granted = security::granted(&store.tree, id, crate::security::level());
+    let granted = security::granted(&store.tree, id, crate::security::who().identity());
     let wanted = expand_access(access & !MAXIMUM_ALLOWED);
     if wanted & SYSTEM_SECURITY != 0 {
         security::need_audit()?;

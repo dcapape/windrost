@@ -6,7 +6,7 @@ use crate::entries::Whole;
 use crate::event_log;
 use crate::permissions::AccessCheck;
 use crate::privileges;
-use crate::security::level_of;
+use crate::security::who_of;
 use crate::text::{to_wide, wide};
 use crate::{Bool, FALSE, GetLastError, TRUE, error, fail};
 use alloc::vec::Vec;
@@ -61,7 +61,7 @@ unsafe fn is_watched(descriptor: *const u8, token: u64, rights: u32, is_success:
     // SAFETY: the caller guarantees it.
     let whole = unsafe { Whole::read(descriptor) };
     let list = whole.and_then(|whole| whole.parts[2].clone());
-    let (Some(list), Some(level)) = (list, level_of(token)) else {
+    let (Some(list), Some(who)) = (list, who_of(token)) else {
         return false;
     };
     let wanted = if is_success { SUCCESS } else { FAILURE };
@@ -71,7 +71,7 @@ unsafe fn is_watched(descriptor: *const u8, token: u64, rights: u32, is_success:
             && rule.flags & wanted != 0
             && rule.flags & INHERIT_ONLY == 0
             && rule.rights & rights != 0
-            && access::is_member(level, rule.who, access::DENY)
+            && who.identity().is(rule.who, access::DENY)
     })
 }
 

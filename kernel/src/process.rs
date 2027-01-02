@@ -9,7 +9,7 @@ use crate::memory::user::AddressSpace;
 use crate::object::HandleTable;
 use crate::pe::Image;
 use crate::scheduler::{self, UserEntry, WaitFor};
-use crate::security::Token;
+use crate::security::{self, Token};
 use crate::shared_page;
 use crate::sync::{Mutex, SpinLock};
 use crate::time;
@@ -317,6 +317,11 @@ impl Process {
     /// How much it is trusted, one of `comun::nt::integrity`.
     pub fn level(&self) -> u32 {
         self.token.level()
+    }
+
+    /// Whose it is.
+    pub fn who(&self) -> security::Who {
+        self.token.who()
     }
 
     /// Stops all its threads, including those it creates, until it is allowed to go on.
@@ -652,6 +657,12 @@ impl UserThread {
     pub fn level(&self) -> u32 {
         let own = self.token.lock().clone();
         own.map_or_else(|| self.process.level(), |token| token.level())
+    }
+
+    /// Who it acts for.
+    pub fn who(&self) -> security::Who {
+        let own = self.token.lock().clone();
+        own.as_ref().unwrap_or(&self.process.token).who()
     }
 
     /// Starts waiting on a key for something that another thread can cancel.

@@ -7,7 +7,7 @@
 
 use crate::native::{self, Lowered, own_folder};
 use crate::secrets::{self, OWN, Secret};
-use comun::access::{self, Rules};
+use comun::access::{self, Identity, Rules};
 use comun::firewall::{self, Network, Ports, Rule};
 use comun::nt::integrity;
 use comun::redirector::{SERVER_PIPE, server as what};
@@ -78,8 +78,8 @@ fn access_of(security: &[u8]) -> Option<Access> {
     };
     let list = descriptor::list(entries);
     let rules = Rules(&list[access::LIST..]);
-    let level = integrity::MEDIUM;
-    let granted = access::granted(rules, &own.owner, level, access::map_generic);
+    let by = Identity::usual(integrity::MEDIUM);
+    let granted = access::granted(rules, &own.owner, by, access::map_generic);
     match (granted & READ_DATA != 0, granted & WRITE_DATA != 0) {
         (true, true) => Some(Access::ReadWrite),
         (true, false) => Some(Access::Read),

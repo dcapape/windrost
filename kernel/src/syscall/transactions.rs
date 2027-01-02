@@ -184,7 +184,10 @@ impl Call<'_> {
             None if new.id == [0; 16] => return Err(Status::INVALID_PARAMETER),
             None => {
                 let parent = self.transaction_part(new.parent, 0)?;
-                (transaction::open(new.kind, new.id, parent.as_deref())?, 0)
+                (
+                    transaction::open(new.kind, new.id, parent.as_deref())?,
+                    0.into(),
+                )
             }
         };
         let access = security::grant(&object, new.access, owner)?;

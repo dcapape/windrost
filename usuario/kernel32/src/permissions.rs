@@ -7,7 +7,7 @@ use crate::file::{Handle, reach};
 use crate::memory::LocalAlloc;
 use crate::native::NtSecurityControl;
 use crate::registry::{RegCloseKey, security as keys};
-use crate::security::{GetLengthSid, IsValidSid, level_of};
+use crate::security::{GetLengthSid, IsValidSid, who_of};
 use crate::text::{pointer, to_wide, wide};
 use crate::{Bool, FALSE, GetLastError, TRUE, check, error, fail, finish};
 use alloc::vec::Vec;
@@ -485,7 +485,7 @@ pub unsafe extern "system" fn AccessCheck(
         return fail(INVALID_DESCRIPTOR);
     };
     let client = if client == 0 { token::IN_USE } else { client };
-    let Some(level) = level_of(client) else {
+    let Some(who) = who_of(client) else {
         return FALSE;
     };
     let Some(confined) = crate::container::data_of(client) else {
@@ -500,8 +500,10 @@ pub unsafe extern "system" fn AccessCheck(
                 return fail(INVALID_ACL);
             };
             let owner = whole.parts[0].as_deref().unwrap_or_default();
-            let mut all = access::granted(Rules(rules), owner, level, |given| map(given, mapping));
-            if level >= integrity::HIGH {
+            let mut all = access::granted(Rules(rules), owner, who.identity(), |given| {
+                map(given, mapping)
+            });
+            if who.level >= integrity::HIGH {
                 all |= file::WRITE_OWNER;
             }
             if !confined.is_empty() {

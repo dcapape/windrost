@@ -15,6 +15,7 @@ use crate::service::Parts;
 use crate::text::wide;
 use alloc::string::String;
 use alloc::vec::Vec;
+use comun::access::Identity;
 use comun::audit::{LARGEST_KEY_NOTE, noted};
 use comun::nt::security::NOTE_KEY;
 use comun::user::Lock;
@@ -75,7 +76,13 @@ pub fn used(tree: &Tree, id: Id, rights: u32, key: Option<u64>) {
     if IS_OFF.load(SeqCst) {
         return;
     }
-    let rights = audited(tree, id, crate::security::level(), rights, key.is_some());
+    let rights = audited(
+        tree,
+        id,
+        crate::security::who().identity(),
+        rights,
+        key.is_some(),
+    );
     if rights == 0 {
         return;
     }
@@ -131,8 +138,8 @@ pub fn changed(tree: &Tree, id: Id, key: u64, old: Option<&Value>, new: Option<&
     let Some(value) = new.or(old).filter(|_| !IS_OFF.load(SeqCst)) else {
         return;
     };
-    let level = crate::security::level();
-    let rights = audited(tree, id, level, super::SET_VALUE, true);
+    let who = crate::security::who();
+    let rights = audited(tree, id, who.identity(), super::SET_VALUE, true);
     if rights == 0 {
         return;
     }
@@ -208,7 +215,7 @@ pub unsafe extern "system" fn MiosNotedOfKey(
         Ok(security::audited(
             &store.tree,
             id,
-            level,
+            Identity::usual(level),
             rights,
             is_let != 0,
         ))
