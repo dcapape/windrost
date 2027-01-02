@@ -2,7 +2,7 @@
 
 pub use comun::nt::CompletionPacket;
 use comun::nt::{
-    AfdPollInfo, Arrival, Endpoint, IoStatus, NetworkInformation, ObjectAttributes,
+    AfdPollInfo, Arrival, ClientId, Endpoint, IoStatus, NetworkInformation, ObjectAttributes,
     SocketInformation, SocketRequest, Status, Teb,
 };
 use core::arch::asm;
@@ -22,6 +22,12 @@ unsafe extern "system" {
         access: u32,
         attributes: u32,
         options: u32,
+    ) -> Status;
+    pub fn NtOpenProcess(
+        process: *mut u64,
+        access: u32,
+        attributes: *const ObjectAttributes,
+        who: *const ClientId,
     ) -> Status;
     pub fn NtDelayExecution(alertable: u8, interval: *const i64) -> Status;
     pub fn NtQuerySystemTime(time: *mut i64) -> Status;
