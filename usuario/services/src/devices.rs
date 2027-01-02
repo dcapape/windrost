@@ -10,6 +10,7 @@ use ordenes::line::function;
 use ordenes::registry::{DWORD, MULTI_SZ, Path as Key, READ, SZ, WRITE, multi_data, text_data};
 use std::collections::HashMap;
 use std::ffi::c_void;
+use std::process::Command;
 use std::thread;
 use std::time::Duration;
 
@@ -21,6 +22,9 @@ const CANNOT_START: u32 = 10;
 const CONFIGURED: u16 = 400;
 const STARTED: u16 = 410;
 const NOT_STARTED: u16 = 411;
+
+/// What is wrong with a device that has no driver.
+const NO_DRIVER: u32 = 28;
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -85,6 +89,13 @@ pub fn watch() {
                     note(device);
                 }
             }
+            let is_new = |one: &Device| !present.contains_key(&one.id);
+            if all
+                .iter()
+                .any(|one| one.problem == NO_DRIVER && is_new(one))
+            {
+                find_drivers();
+            }
             present = all.into_iter().map(|one| (one.id, one.problem)).collect();
         }
         for _ in 0..STEPS {
@@ -107,6 +118,13 @@ fn start(is_boot: bool) {
             std::mem::transmute::<*const c_void, extern "system" fn(i32)>(start)(is_boot.into());
         }
     }
+}
+
+/// Looks on the Internet for those that have none. It is another program, which waits for the network.
+fn find_drivers() {
+    let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    // If it cannot be opened, they go on without one.
+    _ = Command::new(format!(r"{system}\System32\drvinst.exe")).spawn();
 }
 
 fn number(value: u32) -> String {

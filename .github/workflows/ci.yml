@@ -137,6 +137,9 @@ jobs:
           - name: drivers
             artifact: tests
             arguments: 'windrost-test-edu.iso "edu: 0 wrong" output --disk 4096 --edu --twice --timeout 900'
+          - name: sd
+            artifact: tests
+            arguments: 'windrost-test-sd.iso "sd: 0 wrong" output --disk 4096 --card --timeout 600'
           - name: kmdf
             artifact: tests
             arguments: 'windrost-test-kmdf.iso "framework: 0 wrong" output --disk 4096 --edu --timeout 400'
@@ -146,6 +149,15 @@ jobs:
           - name: usb
             artifact: tests
             arguments: 'windrost-test-usb.iso "usb: 0 wrong" output --disk 4096 --usb --timeout 600'
+          - name: packages
+            artifact: tests
+            arguments: 'windrost-test-packages.iso "packages: 0 wrong" output --disk 4096 --camera --card'
+          - name: microphone
+            artifact: tests
+            arguments: 'windrost-test-microphone.iso "microphone: 0 wrong" output --disk 4096 --sound'
+          - name: camera
+            artifact: tests
+            arguments: 'windrost-test-camera.iso "camera: 0 wrong" output --disk 4096 --camera --timeout 400'
           - name: stick
             artifact: tests
             arguments: 'windrost-test-memorias.iso "formats: 0 wrong" output --disk 4096 --stick --timeout 600'

@@ -242,6 +242,45 @@ impl State {
 }
 
 impl Line {
+    /// A camera can give several things: the one that is most like what is asked for. Returns whether it
+    /// is no longer the same.
+    fn choose_native(&mut self, wanted: &IMFMediaType) -> Result<bool> {
+        // SAFETY: calls to objects.
+        unsafe {
+            let handler = self.descriptor.GetMediaTypeHandler()?;
+            let count = handler.GetMediaTypeCount()?;
+            if count < 2 {
+                return Ok(false);
+            }
+            let same = |own: &IMFMediaType, key: &GUID| {
+                let wanted = attributes::pair(wanted, key);
+                wanted.is_none() || wanted == attributes::pair(own, key)
+            };
+            // The same format counts more than the same speed, and the size more than both.
+            let likeness = |own: &IMFMediaType| {
+                let is_same_format =
+                    attributes::id(own, &MF_MT_SUBTYPE) == attributes::id(wanted, &MF_MT_SUBTYPE);
+                u32::from(same(own, &MF_MT_FRAME_SIZE)) * 4
+                    + u32::from(is_same_format) * 2
+                    + u32::from(same(own, &MF_MT_FRAME_RATE))
+            };
+            // If they are equally good, the one that there is.
+            let (mut best, mut most) = (self.native.clone(), likeness(&self.native));
+            for index in 0..count {
+                let own = handler.GetMediaTypeByIndex(index)?;
+                if likeness(&own) > most {
+                    (most, best) = (likeness(&own), own);
+                }
+            }
+            if best == self.native {
+                return Ok(false);
+            }
+            handler.SetCurrentMediaType(&best)?;
+            self.native = best;
+            Ok(true)
+        }
+    }
+
     fn rebuild(&mut self, wanted: Option<IMFMediaType>) -> Result<()> {
         self.chain = Chain::new(&self.native, wanted.as_ref(), self.between.clone())?;
         self.wanted = wanted;
@@ -314,7 +353,10 @@ impl IMFSourceReader_Impl for SourceReader_Impl {
         if major(&kind) != major(&line.native) {
             return fail(MF_E_INVALIDMEDIATYPE);
         }
-        line.rebuild(Some(kind))
+        let has_changed = line.choose_native(&kind)?;
+        line.rebuild(Some(kind))?;
+        state.needs_start |= has_changed;
+        Ok(())
     }
     fn SetCurrentPosition(&self, format: *const GUID, position: *const PROPVARIANT) -> Result<()> {
         // SAFETY: the caller guarantees the pointers, here and in the others.

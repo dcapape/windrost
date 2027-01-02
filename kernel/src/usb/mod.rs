@@ -7,6 +7,7 @@ mod mediatek;
 mod memory;
 pub mod offered;
 mod radio;
+mod steady;
 mod storage;
 pub mod tests;
 pub mod wireless;
@@ -1557,6 +1558,7 @@ fn parse(mut data: &[u8]) -> Option<(u8, Vec<Interface>)> {
                         is_bulk: kind == BULK,
                         packet: u16::from_le_bytes([low, high]),
                         interval,
+                        steady: None,
                     });
                 }
             }

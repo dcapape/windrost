@@ -133,6 +133,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e9d4ee0d472d1cd2e28c97dfa124b3d8d992e10eb0a035f33f5d12e3a177ba3b"
 
 [[package]]
+name = "amd_microphone"
+version = "0.3.0"
+
+[[package]]
 name = "argon2"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -423,6 +427,14 @@ name = "cacrt"
 version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "de50c589220a5516d733d43e585df9489cd93f373e6f8deead9d16c50d3fa30d"
+
+[[package]]
+name = "camera"
+version = "0.3.0"
+dependencies = [
+ "ordenes",
+ "windows",
+]
 
 [[package]]
 name = "cap-primitives"
@@ -2068,6 +2080,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "microphone_driver"
+version = "0.3.0"
+
+[[package]]
 name = "miniz_oxide"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3217,6 +3233,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "sd_host"
+version = "0.3.0"
+
+[[package]]
 name = "sec1"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4222,6 +4242,10 @@ dependencies = [
 
 [[package]]
 name = "usb"
+version = "0.3.0"
+
+[[package]]
+name = "usb_camera"
 version = "0.3.0"
 
 [[package]]

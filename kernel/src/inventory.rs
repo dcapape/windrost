@@ -198,6 +198,21 @@ pub fn enable(place: u32) {
     });
 }
 
+/// The disks of the computer are not going to be used: their controllers have a driver, which is not
+/// started.
+pub fn leave_disks() {
+    for one in &mut ALL.lock().fixed {
+        let driver = match (one.kind, one.class >> 8) {
+            (kind::PCI, 0x0101) => "ide",
+            (kind::PCI, 0x0106) => "ahci",
+            (kind::PCI, 0x0108) => "nvme",
+            _ => continue,
+        };
+        one.state = state::DISABLED;
+        one.set_driver(driver);
+    }
+}
+
 /// A driver has started that device.
 pub fn attach(device: Pci, driver: &str) {
     set(device, driver, state::WORKS);

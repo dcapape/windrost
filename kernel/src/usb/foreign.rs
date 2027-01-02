@@ -3,10 +3,11 @@
 //! thread of the ports, which is the only one that talks to the controllers.
 //!
 //! What goes through the control endpoint is done at once, and the rest waits in the queue of its
-//! endpoint: one piece at a time, as with WinUSB. Endpoints that move their data at fixed moments
-//! (isochronous) are shown, and they cannot be used.
+//! endpoint: one piece at a time, as with WinUSB. Those that move their data at fixed moments
+//! (isochronous) always have several waiting: see `steady`.
 
 use super::offered::{self, Block};
+use super::steady::Steady;
 use super::wireless::Pipes;
 use super::xhci::{Controller, Ending, Endpoint, Failure, Pipe};
 use crate::driver::usb::{Request, What, status};
@@ -109,8 +110,9 @@ impl Port {
 struct Line {
     address: u8,
     interface: u8,
-    /// Without one, it is isochronous.
-    pipe: Option<Pipe>,
+    pipe: Pipe,
+    /// Only if it is isochronous.
+    steady: Option<Steady>,
     memory: Option<Block>,
     queue: VecDeque<Request>,
     /// What the controller has now, and what has been done of the first one of the queue.
@@ -140,11 +142,13 @@ pub enum Wish {
 }
 
 /// What the driver is told of an error of the controller.
-fn status_of(code: u8) -> u32 {
+pub fn status_of(code: u8) -> u32 {
     match code {
         3 => status::BUFFER_OVERRUN,
         4 => status::XACT_ERROR,
         6 => status::STALL_PID,
+        // There is no room for it in the bus.
+        7 | 8 => status::NO_BANDWIDTH,
         _ => status::INTERNAL_HC_ERROR,
     }
 }
@@ -159,19 +163,18 @@ fn status_of_failure(error: Failure) -> u32 {
     }
 }
 
-/// Those of an interface that can be used, for the controller.
+/// Those of an interface, for the controller.
 pub fn endpoints(setting: &Setting) -> Vec<Endpoint> {
     let all = setting.points.iter();
-    let usable = all.filter(|one| one.way != Way::Isochronous);
-    usable
-        .map(|one| Endpoint {
-            number: one.address & 0xF,
-            is_in: one.is_in(),
-            is_bulk: one.way == Way::Bulk,
-            packet: one.packet,
-            interval: one.interval,
-        })
-        .collect()
+    all.map(|one| Endpoint {
+        number: one.address & 0xF,
+        is_in: one.is_in(),
+        is_bulk: one.way == Way::Bulk,
+        packet: one.packet,
+        interval: one.interval,
+        steady: (one.way == Way::Isochronous).then_some((one.burst, one.times)),
+    })
+    .collect()
 }
 
 impl Foreign {
@@ -198,7 +201,7 @@ impl Foreign {
         }
     }
 
-    fn finish(held: &mut Vec<Request>, mut request: Request, status: u32, moved: usize) {
+    pub fn finish(held: &mut Vec<Request>, mut request: Request, status: u32, moved: usize) {
         match request.take() {
             true => request.finish(status, moved),
             false => {
@@ -281,7 +284,7 @@ impl Foreign {
         let mut is_busy = false;
         for line in &mut self.lines {
             line.serve(controller, &mut self.held)?;
-            is_busy |= line.moving.is_some();
+            is_busy |= line.moving.is_some() || line.steady.as_ref().is_some_and(Steady::is_flying);
         }
         Ok(is_busy || !self.held.is_empty())
     }
@@ -298,6 +301,10 @@ impl Foreign {
             let Some(at) = line.queue.iter().position(|one| one.id() == id) else {
                 continue;
             };
+            if let Some(steady) = &mut line.steady {
+                // The others start again from where they were.
+                steady.rewind(controller, &mut line.pipe)?;
+            }
             let moved = match at {
                 0 => line.interrupt(controller)?,
                 _ => 0,
@@ -318,11 +325,12 @@ impl Foreign {
     ) -> Result {
         let what = request.what().clone();
         let result = match what {
-            What::Transfer(address) => {
+            What::Transfer(address) | What::Stream(address) => {
+                let is_stream = matches!(what, What::Stream(_));
                 let line = self.lines.iter_mut().find(|one| one.address == address);
                 let status = match line {
                     None => status::INVALID_PIPE_HANDLE,
-                    Some(line) if line.pipe.is_none() => status::NOT_SUPPORTED,
+                    Some(line) if line.steady.is_some() != is_stream => status::INVALID_PIPE_HANDLE,
                     Some(line) if line.is_halted => status::ENDPOINT_HALTED,
                     Some(line) => {
                         line.queue.push_back(request);
@@ -416,8 +424,9 @@ impl Foreign {
 
     /// The controller no longer has some endpoints.
     fn let_go(&mut self, controller: &mut Controller, is_it: impl Fn(&Line) -> bool) -> Result {
-        let used = self.lines.iter().filter(|line| line.pipe.is_some());
-        let dropped: Vec<u8> = used
+        let dropped: Vec<u8> = self
+            .lines
+            .iter()
             .filter(|one| is_it(one))
             .map(|one| one.address)
             .collect();
@@ -443,11 +452,14 @@ impl Foreign {
         }
         let mut pipes = pipes.into_iter();
         for point in &setting.points {
-            let is_usable = point.way != Way::Isochronous;
+            let Some(pipe) = pipes.next() else { break };
+            let is_steady = point.way == Way::Isochronous;
+            let steady = is_steady.then(|| Steady::new(pipe.endpoint(), self.port.speed));
             self.lines.push(Line {
                 address: point.address,
                 interface: setting.interface,
-                pipe: if is_usable { pipes.next() } else { None },
+                pipe,
+                steady,
                 memory: None,
                 queue: VecDeque::new(),
                 moving: None,
@@ -547,11 +559,10 @@ impl Foreign {
         if !line.queue.is_empty() {
             return Err(status::ERROR_BUSY);
         }
-        let Some(pipe) = &mut line.pipe else {
-            return Ok(());
-        };
+        let pipe = &mut line.pipe;
         let [is_ours, is_theirs] = which;
-        if is_theirs {
+        // One that is not checked never halts.
+        if is_theirs && line.steady.is_none() {
             pipe.clear_halt(controller).map_err(status_of_failure)?;
         }
         if is_ours {
@@ -596,11 +607,15 @@ impl Line {
 
     /// Stops what it was moving. Returns how much there is of the first one of the queue.
     fn interrupt(&mut self, controller: &mut Controller) -> Result<usize> {
+        if let Some(steady) = &mut self.steady {
+            steady.rewind(controller, &mut self.pipe)?;
+            return Ok(steady.leave_first());
+        }
         let done = core::mem::take(&mut self.done);
-        let (Some(size), Some(pipe)) = (self.moving.take(), &mut self.pipe) else {
+        let Some(size) = self.moving.take() else {
             return Ok(done);
         };
-        let rest = pipe.cancel(controller)?;
+        let rest = self.pipe.cancel(controller)?;
         let moved = size - rest.unwrap_or(size).min(size);
         Ok(done + self.keep(done, moved))
     }
@@ -626,10 +641,13 @@ impl Line {
     }
 
     fn serve(&mut self, controller: &mut Controller, held: &mut Vec<Request>) -> Result {
+        if let Some(steady) = &mut self.steady {
+            return steady.serve(controller, &mut self.pipe, &mut self.queue, held);
+        }
         let is_in = self.is_in();
         loop {
             if let Some(size) = self.moving {
-                let Some(ending) = self.pipe.as_mut().and_then(|one| one.ending(controller)) else {
+                let Some(ending) = self.pipe.ending(controller) else {
                     return Ok(());
                 };
                 self.moving = None;
@@ -666,9 +684,10 @@ impl Line {
                     }
                 }
             }
-            let (Some(request), Some(pipe)) = (self.queue.front_mut(), &mut self.pipe) else {
+            let Some(request) = self.queue.front_mut() else {
                 return Ok(());
             };
+            let pipe = &mut self.pipe;
             if self.memory.is_none() {
                 self.memory = Some(Block::new()?);
             }

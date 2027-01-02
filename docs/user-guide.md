@@ -121,6 +121,15 @@ PlayForge, `.wav` files open with `player`, which shows a box to stop them.
 Programs can also record. Until you let them, the microphone of the virtual machine is silent: turn on
 **Devices > Audio > Audio Input** in the window of VirtualBox. Any program of windrost can then listen.
 
+### Camera
+
+`camera`, which is **Cámara** in Start, shows what the camera of the computer sees, in Spanish or in English. **Hacer
+una foto**, or Enter, keeps a photo in `C:\Users\usuario\Pictures\Camera Roll`. If there are several cameras,
+**Otra cámara** goes to the next one. The camera is only on while the window is seen: minimizing it turns it off.
+
+The driver of the cameras does not come with windrost: it is downloaded when there is one, and takes a while the first
+time.
+
 ## Console windows
 
 Each console program started from a window gets its own console window. The full-screen console stays

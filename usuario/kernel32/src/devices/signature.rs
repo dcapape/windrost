@@ -41,6 +41,15 @@ pub extern "system" fn SetupGetNonInteractiveMode() -> Bool {
     IS_SILENT.load(Relaxed).into()
 }
 
+/// Only the drivers that windrost signs are added, whoever else is trusted.
+static ONLY_OWN: AtomicBool = AtomicBool::new(false);
+
+/// For `drvinst.exe`, which installs them without anyone having asked for it. Windows does not have it.
+#[unsafe(no_mangle)]
+pub extern "system" fn MiosOnlyOwnDrivers(is_only: Bool) {
+    ONLY_OWN.store(is_only != 0, Relaxed);
+}
+
 fn function(library: &CStr, name: &CStr) -> Option<u64> {
     // SAFETY: both end in a null.
     let found = unsafe {
@@ -124,14 +133,18 @@ fn name_of(state: u64) -> Option<String> {
     Some(String::from_utf16_lossy(&text[..size.saturating_sub(1)]))
 }
 
+/// `DRIVER_ACTION_VERIFY`.
+const OF_DRIVER: [u8; 16] = [
+    0xC3, 0xE6, 0x50, 0xF7, 0xEE, 0x38, 0xD1, 0x11, 0x85, 0xE5, 0x00, 0xC0, 0x4F, 0xC2, 0x95, 0xEE,
+];
+/// The same, only for those of windrost (`crypt32/src/trust.rs`).
+const OF_OWN_DRIVER: [u8; 16] = [
+    0x1E, 0x9B, 0x0C, 0x5D, 0x37, 0x6A, 0x52, 0x4C, 0x9E, 0x0B, 0x77, 0x69, 0x6E, 0x64, 0x72, 0x6F,
+];
+
 /// Whether a file is in a catalog that is signed by someone who is trusted. Returns who it is.
-fn check(path: &str, catalog: &str) -> Result<String> {
+fn check(path: &str, catalog: &str, action: &[u8; 16]) -> Result<String> {
     type Verify = unsafe extern "system" fn(i64, *const [u8; 16], *mut Data) -> u32;
-    /// `DRIVER_ACTION_VERIFY`.
-    const OF_DRIVER: [u8; 16] = [
-        0xC3, 0xE6, 0x50, 0xF7, 0xEE, 0x38, 0xD1, 0x11, 0x85, 0xE5, 0x00, 0xC0, 0x4F, 0xC2, 0x95,
-        0xEE,
-    ];
     const NO_WINDOWS: u32 = 2;
     const CATALOG: u32 = 2;
     const VERIFY: u32 = 1;
@@ -172,13 +185,13 @@ fn check(path: &str, catalog: &str) -> Result<String> {
     };
     // SAFETY: everything lasts until the last call.
     unsafe {
-        let result = match verify(-1, &OF_DRIVER, &mut data) {
+        let result = match verify(-1, action, &mut data) {
             0 => name_of(data.state).ok_or(NOT_TRUSTED),
             NO_SIGNATURE => Err(NOT_IN_CATALOG),
             _ => Err(NOT_TRUSTED),
         };
         data.action = CLOSE;
-        verify(-1, &OF_DRIVER, &mut data);
+        verify(-1, action, &mut data);
         result
     }
 }
@@ -196,18 +209,22 @@ fn catalog_of(package: &Package) -> Option<String> {
 
 /// Who has signed the whole driver: its `.inf` and all its files.
 pub fn signer(package: &Package) -> Result<String> {
+    signer_for(package, &OF_DRIVER)
+}
+
+fn signer_for(package: &Package, action: &[u8; 16]) -> Result<String> {
     let catalog = catalog_of(package).ok_or(NO_CATALOG)?;
     if !saved::exists(&catalog) {
         return Err(NO_CATALOG);
     }
-    let signer = check(&package.path, &catalog)?;
+    let signer = check(&package.path, &catalog, action)?;
     for file in package.inf.files() {
         // The catalogs cannot be in themselves.
         let mut names = CATALOGS
             .map(|key| package.inf.value("Version", key))
             .into_iter();
         if !names.any(|name| name.eq_ignore_ascii_case(&file)) {
-            check(&format!(r"{}\{file}", package.folder), &catalog)?;
+            check(&format!(r"{}\{file}", package.folder), &catalog, action)?;
         }
     }
     Ok(signer)
@@ -243,6 +260,9 @@ pub fn ask(window: u64, title: &str, text: &str) -> Option<bool> {
 
 /// Before it is in the store: whether it is signed or, if it is not, whether it is wanted anyway.
 pub fn allow(package: &Package, asking: Asking) -> Result {
+    if ONLY_OWN.load(Relaxed) {
+        return signer_for(package, &OF_OWN_DRIVER).map(drop);
+    }
     let Err(reason) = signer(package) else {
         return Ok(());
     };

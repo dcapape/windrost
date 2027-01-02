@@ -590,9 +590,16 @@ impl Builder {
 
     fn add_pci(&mut self, one: &Device, all: &[Device]) {
         const BRIDGE: u32 = 0x06;
+        /// What keeps the devices within their memory. Windows does not show it as a device either.
+        const IOMMU: u32 = 0x0806;
+        /// It needs no driver: what hangs from it is for the firmware.
+        const SM_BUS: u32 = 0x0C05;
         let (vendor, product, class) = (one.vendor, one.product, one.class);
         let (bus, slot, part) = (one.place >> 8, one.place >> 3 & 0x1F, one.place & 7);
-        let is_bridge = class >> 16 == BRIDGE;
+        if class >> 8 == IOMMU {
+            return;
+        }
+        let is_bridge = class >> 16 == BRIDGE || class >> 8 == SM_BUS;
         let is_foreign = one.functions & function::FOREIGN != 0;
         let is_unknown = (one.state == state::UNKNOWN || is_foreign) && !is_bridge;
         let (known, words) = names::by_class(class);
@@ -618,7 +625,7 @@ impl Builder {
         };
         let path = format!("{above}#PCI({slot:02X}{part:02X})");
         let service = match one.driver() {
-            "" if is_bridge => "pci",
+            "" if class >> 16 == BRIDGE => "pci",
             driver => driver,
         };
         let is_theirs = vendor == 0x80EE && product == 0xCAFE;

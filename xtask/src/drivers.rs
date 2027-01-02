@@ -6,6 +6,7 @@
 //! the address of their maker.
 
 use crate::components::{hash, pack};
+use crate::signing::Signer;
 use crate::{Result, read, root};
 use comun::nt::WINDOWS_VERSION;
 use inf::catalogue::{self, Entry};
@@ -62,7 +63,51 @@ fn lines(text: &str) -> impl Iterator<Item = &str> {
     all.filter(|line| !line.is_empty() && !line.starts_with('#'))
 }
 
-fn add(folder: &Path, name: &str, target: &Path, address: &str, since: &str) -> Result<Vec<Entry>> {
+/// Signs the drivers whose `.inf` names a catalog that is not there. Those that come with one are of somebody
+/// else.
+fn sign(folder: &Path, all: &[PathBuf], signer: Option<&Signer>) -> Result<Vec<PathBuf>> {
+    let mut made: Vec<PathBuf> = Vec::new();
+    for path in all.iter().filter(|path| is_inf(path)) {
+        let inf = Inf::read(&read(path)?, ENGLISH);
+        let place = path.parent().unwrap_or(folder);
+        let mut files = inf.files();
+        let is_catalog = |name: &String| name.to_ascii_lowercase().ends_with(".cat");
+        let catalogs: Vec<String> = files.extract_if(.., |name| is_catalog(name)).collect();
+        for catalog in catalogs.iter().map(|name| place.join(name)) {
+            if made.contains(&catalog) {
+                return Err(format!("two .inf name {}", catalog.display()).into());
+            }
+            if catalog.exists() {
+                continue;
+            }
+            let Some(signer) = signer else {
+                println!("{}: without the key, it is not signed", path.display());
+                continue;
+            };
+            let mut contents = vec![read(path)?];
+            for file in &files {
+                contents.push(read(&place.join(file))?);
+            }
+            fs::write(&catalog, signer.catalog(&contents)?)?;
+            made.push(catalog);
+        }
+    }
+    Ok(made)
+}
+
+fn is_inf(path: &Path) -> bool {
+    let extension = path.extension();
+    extension.is_some_and(|one| one.eq_ignore_ascii_case("inf"))
+}
+
+fn add(
+    folder: &Path,
+    name: &str,
+    target: &Path,
+    address: &str,
+    since: &str,
+    signer: Option<&Signer>,
+) -> Result<Vec<Entry>> {
     let is_good = |byte: u8| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte);
     if !name.bytes().all(is_good) {
         return Err(
@@ -77,7 +122,13 @@ fn add(folder: &Path, name: &str, target: &Path, address: &str, since: &str) -> 
         .into());
     }
     let package = target.join(format!("{name}.zip"));
-    pack(folder, &package)?;
+    let made = sign(folder, &all, signer)?;
+    let packed = pack(folder, &package);
+    // They are only for the package: another time they are made again.
+    for path in made {
+        fs::remove_file(path)?;
+    }
+    packed?;
     let size = fs::metadata(&package)?.len();
     let hash = catalogue::read_hash(&hash(&package)?).ok_or("it is not a SHA-256")?;
     let [major, minor, build] = WINDOWS_VERSION;
@@ -86,13 +137,9 @@ fn add(folder: &Path, name: &str, target: &Path, address: &str, since: &str) -> 
         minor,
         build,
     };
-    let is_inf = |path: &&PathBuf| {
-        let extension = path.extension();
-        extension.is_some_and(|one| one.eq_ignore_ascii_case("inf"))
-    };
     let address = format!("{}/{name}.zip", address.trim_end_matches('/'));
     let mut entries = Vec::new();
-    for path in all.iter().filter(is_inf) {
+    for path in all.iter().filter(|path| is_inf(path)) {
         let inf = Inf::read(&read(path)?, ENGLISH);
         entries.extend(catalogue::entries_of(
             &inf, system, size, hash, &address, since,
@@ -115,6 +162,7 @@ pub fn run(folder: &Path, address: &str) -> Result {
     for path in files(&target)? {
         fs::remove_file(path)?;
     }
+    let signer = Signer::from_environment()?;
     let mut all = Vec::new();
     let mut versions = versions(folder)?;
     let mut inside: Vec<_> = fs::read_dir(folder)?.collect::<std::io::Result<_>>()?;
@@ -127,7 +175,14 @@ pub fn run(folder: &Path, address: &str) -> Result {
             let since = versions.remove(name).ok_or_else(|| {
                 format!("versions.txt does not say from which windrost «{name}» works")
             })?;
-            let entries = add(&entry.path(), name, &target, address, &since)?;
+            let entries = add(
+                &entry.path(),
+                name,
+                &target,
+                address,
+                &since,
+                signer.as_ref(),
+            )?;
             println!(
                 "{name}: {} devices, from windrost {since} on",
                 entries.len()
