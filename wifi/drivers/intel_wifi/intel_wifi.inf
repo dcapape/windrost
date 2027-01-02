@@ -1,0 +1,97 @@
+; Written by `cargo run --release -p wifi-packages`, in windrost: it is not changed by hand.
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Net
+ClassGuid   = {4D36E972-E325-11CE-BFC1-08002BE10318}
+Provider    = %Provider%
+DriverVer   = 01/02/2027,1.0.0.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[SourceDisksNames]
+1 = %Disk%
+
+[SourceDisksFiles]
+intel_wifi.sys = 1
+
+[Manufacturer]
+%Maker% = Models, NTamd64
+
+[Models.NTamd64]
+%Device% = Card, PCI\VEN_8086&DEV_02F0
+%Device% = Card, PCI\VEN_8086&DEV_06F0
+%Device% = Card, PCI\VEN_8086&DEV_08B1
+%Device% = Card, PCI\VEN_8086&DEV_08B2
+%Device% = Card, PCI\VEN_8086&DEV_08B3
+%Device% = Card, PCI\VEN_8086&DEV_08B4
+%Device% = Card, PCI\VEN_8086&DEV_095A
+%Device% = Card, PCI\VEN_8086&DEV_095B
+%Device% = Card, PCI\VEN_8086&DEV_24F3
+%Device% = Card, PCI\VEN_8086&DEV_24F4
+%Device% = Card, PCI\VEN_8086&DEV_24F5
+%Device% = Card, PCI\VEN_8086&DEV_24F6
+%Device% = Card, PCI\VEN_8086&DEV_24FB
+%Device% = Card, PCI\VEN_8086&DEV_24FD
+%Device% = Card, PCI\VEN_8086&DEV_2526
+%Device% = Card, PCI\VEN_8086&DEV_271B
+%Device% = Card, PCI\VEN_8086&DEV_271C
+%Device% = Card, PCI\VEN_8086&DEV_2723
+%Device% = Card, PCI\VEN_8086&DEV_2725
+%Device% = Card, PCI\VEN_8086&DEV_2729
+%Device% = Card, PCI\VEN_8086&DEV_272B
+%Device% = Card, PCI\VEN_8086&DEV_30DC
+%Device% = Card, PCI\VEN_8086&DEV_3165
+%Device% = Card, PCI\VEN_8086&DEV_3166
+%Device% = Card, PCI\VEN_8086&DEV_31DC
+%Device% = Card, PCI\VEN_8086&DEV_34F0
+%Device% = Card, PCI\VEN_8086&DEV_3DF0
+%Device% = Card, PCI\VEN_8086&DEV_43F0
+%Device% = Card, PCI\VEN_8086&DEV_4D40
+%Device% = Card, PCI\VEN_8086&DEV_4DF0
+%Device% = Card, PCI\VEN_8086&DEV_51F0
+%Device% = Card, PCI\VEN_8086&DEV_51F1
+%Device% = Card, PCI\VEN_8086&DEV_54F0
+%Device% = Card, PCI\VEN_8086&DEV_7A70
+%Device% = Card, PCI\VEN_8086&DEV_7AF0
+%Device% = Card, PCI\VEN_8086&DEV_7E40
+%Device% = Card, PCI\VEN_8086&DEV_7F70
+%Device% = Card, PCI\VEN_8086&DEV_9DF0
+%Device% = Card, PCI\VEN_8086&DEV_A0F0
+%Device% = Card, PCI\VEN_8086&DEV_A370
+%Device% = Card, PCI\VEN_8086&DEV_A840
+
+[Card.NTamd64]
+CopyFiles = Card.Files
+
+[Card.Files]
+intel_wifi.sys
+
+[Card.NTamd64.Services]
+AddService = intel_wifi, 0x00000002, Card.Service
+
+[Card.Service]
+DisplayName   = %Service%
+Description   = %About%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %12%\intel_wifi.sys
+
+[Strings]
+Provider = "windrost"
+Maker    = "Intel"
+Disk     = "windrost drivers"
+Device   = "Intel Wireless Network Adapter (Wireless, Wi-Fi 6, Wi-Fi 7)"
+Service  = "Intel wireless network driver (Wireless, Wi-Fi 6, Wi-Fi 7)"
+About    = "Drives the wireless network adapters of Intel (Wireless, Wi-Fi 6, Wi-Fi 7)."
+
+[Strings.0C0A]
+Provider = "windrost"
+Maker    = "Intel"
+Disk     = "Controladores de windrost"
+Device   = "Adaptador de red inalámbrica Intel (Wireless, Wi-Fi 6, Wi-Fi 7)"
+Service  = "Controlador de red inalámbrica Intel (Wireless, Wi-Fi 6, Wi-Fi 7)"
+About    = "Maneja los adaptadores de red inalámbrica de Intel (Wireless, Wi-Fi 6, Wi-Fi 7)."

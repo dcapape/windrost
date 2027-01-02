@@ -1,0 +1,15 @@
+[package]
+name = "wifi_test_driver"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+wifi = { path = "../../wifi" }
+wifi-card = { path = "../../wifi/card" }
+wifi-driver = { path = "../../wifi/driver" }
+
+[lib]
+crate-type = ["cdylib"]
+test = false
+doctest = false

@@ -182,6 +182,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "atheros_wifi"
+version = "1.0.0"
+dependencies = [
+ "wifi",
+ "wifi-atheros",
+ "wifi-card",
+ "wifi-driver",
+]
+
+[[package]]
 name = "atomig"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -294,6 +304,16 @@ name = "bluetooth"
 version = "0.3.0"
 dependencies = [
  "bluetooth",
+]
+
+[[package]]
+name = "broadcom_wifi"
+version = "1.0.0"
+dependencies = [
+ "wifi",
+ "wifi-broadcom",
+ "wifi-card",
+ "wifi-driver",
 ]
 
 [[package]]
@@ -1647,6 +1667,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "intel_wifi"
+version = "1.0.0"
+dependencies = [
+ "wifi",
+ "wifi-card",
+ "wifi-driver",
+ "wifi-intel",
+]
+
+[[package]]
 name = "intl"
 version = "0.6.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1727,19 +1757,6 @@ dependencies = [
  "i2c",
  "usb",
  "wifi",
- "wifi-atheros",
- "wifi-broadcom",
- "wifi-card",
- "wifi-intel",
- "wifi-marvell",
- "wifi-mediatek",
- "wifi-mediatek-7601",
- "wifi-mediatek-old",
- "wifi-qualcomm",
- "wifi-qualcomm-ax",
- "wifi-ralink",
- "wifi-realtek",
- "wifi-realtek-ax",
 ]
 
 [[package]]
@@ -1868,6 +1885,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7b29dffab797218e12e4df08ef5d15ab9efca2504038b1b32b9b32fc844b39c9"
 
 [[package]]
+name = "marvell_wifi"
+version = "1.0.0"
+dependencies = [
+ "wifi",
+ "wifi-card",
+ "wifi-driver",
+ "wifi-marvell",
+]
+
+[[package]]
 name = "maybe-owned"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1909,6 +1936,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bd76fb0fd6b2e4be62a73f8e0858ca97f81babcb1af322dcaca196f735f17f80"
 dependencies = [
  "digest 0.11.3",
+]
+
+[[package]]
+name = "mediatek_wifi"
+version = "1.0.0"
+dependencies = [
+ "wifi",
+ "wifi-card",
+ "wifi-driver",
+ "wifi-mediatek",
+]
+
+[[package]]
+name = "mediatekold_wifi"
+version = "1.0.0"
+dependencies = [
+ "wifi",
+ "wifi-card",
+ "wifi-driver",
+ "wifi-mediatek-old",
 ]
 
 [[package]]
@@ -2051,6 +2098,16 @@ version = "0.3.0"
 dependencies = [
  "comun",
  "libm",
+]
+
+[[package]]
+name = "mt7601_wifi"
+version = "1.0.0"
+dependencies = [
+ "wifi",
+ "wifi-card",
+ "wifi-driver",
+ "wifi-mediatek-7601",
 ]
 
 [[package]]
@@ -2614,6 +2671,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "qualcomm_wifi"
+version = "1.0.0"
+dependencies = [
+ "wifi",
+ "wifi-card",
+ "wifi-driver",
+ "wifi-qualcomm",
+]
+
+[[package]]
+name = "qualcommax_wifi"
+version = "1.0.0"
+dependencies = [
+ "wifi",
+ "wifi-card",
+ "wifi-driver",
+ "wifi-qualcomm-ax",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2633,6 +2710,16 @@ name = "r-efi"
 version = "7.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
+
+[[package]]
+name = "ralink_wifi"
+version = "1.0.0"
+dependencies = [
+ "wifi",
+ "wifi-card",
+ "wifi-driver",
+ "wifi-ralink",
+]
 
 [[package]]
 name = "rand"
@@ -2708,6 +2795,26 @@ dependencies = [
  "bytemuck",
  "core_maths",
  "font-types",
+]
+
+[[package]]
+name = "realtek_wifi"
+version = "1.0.0"
+dependencies = [
+ "wifi",
+ "wifi-card",
+ "wifi-driver",
+ "wifi-realtek",
+]
+
+[[package]]
+name = "realtekax_wifi"
+version = "1.0.0"
+dependencies = [
+ "wifi",
+ "wifi-card",
+ "wifi-driver",
+ "wifi-realtek-ax",
 ]
 
 [[package]]
@@ -4224,7 +4331,17 @@ dependencies = [
 name = "wifi-card"
 version = "0.3.0"
 dependencies = [
+ "usb",
  "wifi",
+]
+
+[[package]]
+name = "wifi-driver"
+version = "1.0.0"
+dependencies = [
+ "usb",
+ "wifi",
+ "wifi-card",
 ]
 
 [[package]]
@@ -4287,6 +4404,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "wifi-packages"
+version = "0.3.0"
+dependencies = [
+ "inf",
+ "usb",
+ "wifi-atheros",
+ "wifi-broadcom",
+ "wifi-card",
+ "wifi-intel",
+ "wifi-marvell",
+ "wifi-mediatek",
+ "wifi-mediatek-7601",
+ "wifi-mediatek-old",
+ "wifi-qualcomm",
+ "wifi-qualcomm-ax",
+ "wifi-ralink",
+ "wifi-realtek",
+ "wifi-realtek-ax",
+]
+
+[[package]]
 name = "wifi-qualcomm"
 version = "0.3.0"
 dependencies = [
@@ -4329,6 +4467,15 @@ dependencies = [
  "wifi",
  "wifi-card",
  "wifi-keys",
+]
+
+[[package]]
+name = "wifi_test_driver"
+version = "0.3.0"
+dependencies = [
+ "wifi",
+ "wifi-card",
+ "wifi-driver",
 ]
 
 [[package]]

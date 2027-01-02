@@ -21,6 +21,7 @@ mod air;
 mod baseband;
 mod channel;
 mod chip;
+mod driver;
 mod firmware;
 mod fuse;
 mod link;

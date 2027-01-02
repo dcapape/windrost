@@ -602,6 +602,30 @@ pub fn unplugged(port: Arc<Port>) {
     }));
 }
 
+/// Its driver says afterwards that it cannot do anything with it.
+pub fn fail(object: *mut DeviceObject) {
+    let Some(node) = node(object) else {
+        return;
+    };
+    // Whoever has started it may not have said yet that it works.
+    threads::GONE.push(Box::new(move || {
+        let _changing = CHANGING.lock();
+        if node.is_gone.load(SeqCst) || find(|other| core::ptr::eq(other, &raw const *node)).is_none() {
+            return;
+        }
+        let service = with(node.driver as *mut DriverObject, |loaded| {
+            loaded.key.clone()
+        });
+        let service = service.unwrap_or_default();
+        let name = service.rsplit('\\').next().unwrap_or_default();
+        match &node.hardware {
+            Hardware::Pci(pci) => inventory::fail_foreign(*pci, name),
+            Hardware::Usb(port) => ports::note(port.place, name, state::FAILED),
+            Hardware::Child(_) => {}
+        }
+    }));
+}
+
 /// The last step, for when nobody has it open any more. With `CHANGING` held.
 fn take_away(node: &Arc<Node>) {
     // SAFETY: it lasts until `forget`.

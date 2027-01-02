@@ -10,6 +10,7 @@ use wifi::station::Action;
 use wifi::wire::Report;
 use wifi::{Band, Mac};
 use wifi_card::Clock;
+use wifi_card::ends::{Ends, Setting, Way};
 
 /// How the adapter is reached. Its interface is of the class of each maker, 0xFF, with the subclass 2 and
 /// the protocol 0xFF, and of its endpoints the first ones of bulk in each direction are used.
@@ -34,6 +35,14 @@ pub trait Bus: Clock {
 
 /// The least that there has to be room for in each transfer of what arrives.
 pub const LONGEST: usize = 1600;
+
+/// Those of an interface that are used, first those of input, if it is the one of the wifi.
+pub fn ends(one: &Setting) -> Option<Ends> {
+    /// Those of a maker, and for wifi.
+    const CLASS: [u8; 3] = [0xFF, 2, 0xFF];
+    let ends = Ends::of(one, Way::Bulk).first(1, 1);
+    ends.filter(|_| one.class == CLASS)
+}
 
 /// Whether an adapter with that maker and product is one of these. One that already has its program may
 /// come back as another product.

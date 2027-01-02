@@ -22,6 +22,7 @@ extern crate alloc;
 mod air;
 mod chip;
 mod coex;
+mod driver;
 mod firmware;
 mod fuse;
 mod link;

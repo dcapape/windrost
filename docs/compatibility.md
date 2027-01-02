@@ -541,6 +541,9 @@ behind them, and say so with the error that Windows gives in that case:
   something with TKIP arrives badly signed; it is just ignored. Those of companies, which ask for a user,
   and the old ones, with WEP or WPA, are listed but cannot be used. Neither can the open ones that
   encrypt (OWE).
+- The driver of each card is a file in `C:`, and only that of the card that there is gets loaded. Without an
+  installed system, as when starting from the disc to install it, there is no wifi. A newer one can be looked for in the
+  Device Manager.
 - Only one card is used for the network at a time, and the cable goes first: with both, wifi can be
   turned on and into a network, but nothing goes through it. If the one of the cable has a driver of Windows, wifi is
   used while there is no cable.

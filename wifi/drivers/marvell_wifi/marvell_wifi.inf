@@ -1,0 +1,99 @@
+; Written by `cargo run --release -p wifi-packages`, in windrost: it is not changed by hand.
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Net
+ClassGuid   = {4D36E972-E325-11CE-BFC1-08002BE10318}
+Provider    = %Provider%
+DriverVer   = 01/02/2027,1.0.0.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[SourceDisksNames]
+1 = %Disk%
+
+[SourceDisksFiles]
+marvell_wifi.sys = 1
+
+[Manufacturer]
+%Maker% = Models, NTamd64
+
+[Models.NTamd64]
+%Device% = Card, PCI\VEN_11AB&DEV_2B38
+%Device% = Card, PCI\VEN_11AB&DEV_2B42
+%Device% = Card, PCI\VEN_1B4B&DEV_2B42
+%Device% = Card, USB\VID_1286&PID_2041
+%Device% = Card, USB\VID_1286&PID_2041&MI_00
+%Device% = Card, USB\VID_1286&PID_2041&MI_01
+%Device% = Card, USB\VID_1286&PID_2041&MI_02
+%Device% = Card, USB\VID_1286&PID_2041&MI_03
+%Device% = Card, USB\VID_1286&PID_2042
+%Device% = Card, USB\VID_1286&PID_2042&MI_00
+%Device% = Card, USB\VID_1286&PID_2042&MI_01
+%Device% = Card, USB\VID_1286&PID_2042&MI_02
+%Device% = Card, USB\VID_1286&PID_2042&MI_03
+%Device% = Card, USB\VID_1286&PID_2043
+%Device% = Card, USB\VID_1286&PID_2043&MI_00
+%Device% = Card, USB\VID_1286&PID_2043&MI_01
+%Device% = Card, USB\VID_1286&PID_2043&MI_02
+%Device% = Card, USB\VID_1286&PID_2043&MI_03
+%Device% = Card, USB\VID_1286&PID_2044
+%Device% = Card, USB\VID_1286&PID_2044&MI_00
+%Device% = Card, USB\VID_1286&PID_2044&MI_01
+%Device% = Card, USB\VID_1286&PID_2044&MI_02
+%Device% = Card, USB\VID_1286&PID_2044&MI_03
+%Device% = Card, USB\VID_1286&PID_2049
+%Device% = Card, USB\VID_1286&PID_2049&MI_00
+%Device% = Card, USB\VID_1286&PID_2049&MI_01
+%Device% = Card, USB\VID_1286&PID_2049&MI_02
+%Device% = Card, USB\VID_1286&PID_2049&MI_03
+%Device% = Card, USB\VID_1286&PID_204A
+%Device% = Card, USB\VID_1286&PID_204A&MI_00
+%Device% = Card, USB\VID_1286&PID_204A&MI_01
+%Device% = Card, USB\VID_1286&PID_204A&MI_02
+%Device% = Card, USB\VID_1286&PID_204A&MI_03
+%Device% = Card, USB\VID_1286&PID_204E
+%Device% = Card, USB\VID_1286&PID_204E&MI_00
+%Device% = Card, USB\VID_1286&PID_204E&MI_01
+%Device% = Card, USB\VID_1286&PID_204E&MI_02
+%Device% = Card, USB\VID_1286&PID_204E&MI_03
+%Device% = Card, USB\VID_1286&PID_2052
+%Device% = Card, USB\VID_1286&PID_2052&MI_00
+%Device% = Card, USB\VID_1286&PID_2052&MI_01
+%Device% = Card, USB\VID_1286&PID_2052&MI_02
+%Device% = Card, USB\VID_1286&PID_2052&MI_03
+
+[Card.NTamd64]
+CopyFiles = Card.Files
+
+[Card.Files]
+marvell_wifi.sys
+
+[Card.NTamd64.Services]
+AddService = marvell_wifi, 0x00000002, Card.Service
+
+[Card.Service]
+DisplayName   = %Service%
+Description   = %About%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %12%\marvell_wifi.sys
+
+[Strings]
+Provider = "windrost"
+Maker    = "Marvell"
+Disk     = "windrost drivers"
+Device   = "Marvell Wireless Network Adapter (88W8xxx)"
+Service  = "Marvell wireless network driver (88W8xxx)"
+About    = "Drives the wireless network adapters of Marvell (88W8xxx)."
+
+[Strings.0C0A]
+Provider = "windrost"
+Maker    = "Marvell"
+Disk     = "Controladores de windrost"
+Device   = "Adaptador de red inalámbrica Marvell (88W8xxx)"
+Service  = "Controlador de red inalámbrica Marvell (88W8xxx)"
+About    = "Maneja los adaptadores de red inalámbrica de Marvell (88W8xxx)."

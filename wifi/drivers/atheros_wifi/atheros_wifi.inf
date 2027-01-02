@@ -1,0 +1,201 @@
+; Written by `cargo run --release -p wifi-packages`, in windrost: it is not changed by hand.
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Net
+ClassGuid   = {4D36E972-E325-11CE-BFC1-08002BE10318}
+Provider    = %Provider%
+DriverVer   = 01/02/2027,1.0.0.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[SourceDisksNames]
+1 = %Disk%
+
+[SourceDisksFiles]
+atheros_wifi.sys = 1
+
+[Manufacturer]
+%Maker% = Models, NTamd64
+
+[Models.NTamd64]
+%Device% = Card, PCI\VEN_168C&DEV_0023
+%Device% = Card, PCI\VEN_168C&DEV_0024
+%Device% = Card, PCI\VEN_168C&DEV_0027
+%Device% = Card, PCI\VEN_168C&DEV_0029
+%Device% = Card, PCI\VEN_168C&DEV_002A
+%Device% = Card, PCI\VEN_168C&DEV_002B
+%Device% = Card, PCI\VEN_168C&DEV_002C
+%Device% = Card, PCI\VEN_168C&DEV_002D
+%Device% = Card, PCI\VEN_168C&DEV_002E
+%Device% = Card, PCI\VEN_168C&DEV_0030
+%Device% = Card, PCI\VEN_168C&DEV_0032
+%Device% = Card, PCI\VEN_168C&DEV_0033
+%Device% = Card, PCI\VEN_168C&DEV_0034
+%Device% = Card, PCI\VEN_168C&DEV_0036
+%Device% = Card, PCI\VEN_168C&DEV_0037
+%Device% = Card, USB\VID_040D&PID_3801
+%Device% = Card, USB\VID_040D&PID_3801&MI_00
+%Device% = Card, USB\VID_040D&PID_3801&MI_01
+%Device% = Card, USB\VID_040D&PID_3801&MI_02
+%Device% = Card, USB\VID_040D&PID_3801&MI_03
+%Device% = Card, USB\VID_0411&PID_017F
+%Device% = Card, USB\VID_0411&PID_017F&MI_00
+%Device% = Card, USB\VID_0411&PID_017F&MI_01
+%Device% = Card, USB\VID_0411&PID_017F&MI_02
+%Device% = Card, USB\VID_0411&PID_017F&MI_03
+%Device% = Card, USB\VID_0411&PID_0197
+%Device% = Card, USB\VID_0411&PID_0197&MI_00
+%Device% = Card, USB\VID_0411&PID_0197&MI_01
+%Device% = Card, USB\VID_0411&PID_0197&MI_02
+%Device% = Card, USB\VID_0411&PID_0197&MI_03
+%Device% = Card, USB\VID_0471&PID_209E
+%Device% = Card, USB\VID_0471&PID_209E&MI_00
+%Device% = Card, USB\VID_0471&PID_209E&MI_01
+%Device% = Card, USB\VID_0471&PID_209E&MI_02
+%Device% = Card, USB\VID_0471&PID_209E&MI_03
+%Device% = Card, USB\VID_04CA&PID_4605
+%Device% = Card, USB\VID_04CA&PID_4605&MI_00
+%Device% = Card, USB\VID_04CA&PID_4605&MI_01
+%Device% = Card, USB\VID_04CA&PID_4605&MI_02
+%Device% = Card, USB\VID_04CA&PID_4605&MI_03
+%Device% = Card, USB\VID_04DA&PID_3904
+%Device% = Card, USB\VID_04DA&PID_3904&MI_00
+%Device% = Card, USB\VID_04DA&PID_3904&MI_01
+%Device% = Card, USB\VID_04DA&PID_3904&MI_02
+%Device% = Card, USB\VID_04DA&PID_3904&MI_03
+%Device% = Card, USB\VID_057C&PID_8403
+%Device% = Card, USB\VID_057C&PID_8403&MI_00
+%Device% = Card, USB\VID_057C&PID_8403&MI_01
+%Device% = Card, USB\VID_057C&PID_8403&MI_02
+%Device% = Card, USB\VID_057C&PID_8403&MI_03
+%Device% = Card, USB\VID_07B8&PID_9271
+%Device% = Card, USB\VID_07B8&PID_9271&MI_00
+%Device% = Card, USB\VID_07B8&PID_9271&MI_01
+%Device% = Card, USB\VID_07B8&PID_9271&MI_02
+%Device% = Card, USB\VID_07B8&PID_9271&MI_03
+%Device% = Card, USB\VID_07D1&PID_3A10
+%Device% = Card, USB\VID_07D1&PID_3A10&MI_00
+%Device% = Card, USB\VID_07D1&PID_3A10&MI_01
+%Device% = Card, USB\VID_07D1&PID_3A10&MI_02
+%Device% = Card, USB\VID_07D1&PID_3A10&MI_03
+%Device% = Card, USB\VID_083A&PID_A704
+%Device% = Card, USB\VID_083A&PID_A704&MI_00
+%Device% = Card, USB\VID_083A&PID_A704&MI_01
+%Device% = Card, USB\VID_083A&PID_A704&MI_02
+%Device% = Card, USB\VID_083A&PID_A704&MI_03
+%Device% = Card, USB\VID_0846&PID_9018
+%Device% = Card, USB\VID_0846&PID_9018&MI_00
+%Device% = Card, USB\VID_0846&PID_9018&MI_01
+%Device% = Card, USB\VID_0846&PID_9018&MI_02
+%Device% = Card, USB\VID_0846&PID_9018&MI_03
+%Device% = Card, USB\VID_0846&PID_9030
+%Device% = Card, USB\VID_0846&PID_9030&MI_00
+%Device% = Card, USB\VID_0846&PID_9030&MI_01
+%Device% = Card, USB\VID_0846&PID_9030&MI_02
+%Device% = Card, USB\VID_0846&PID_9030&MI_03
+%Device% = Card, USB\VID_0930&PID_0A08
+%Device% = Card, USB\VID_0930&PID_0A08&MI_00
+%Device% = Card, USB\VID_0930&PID_0A08&MI_01
+%Device% = Card, USB\VID_0930&PID_0A08&MI_02
+%Device% = Card, USB\VID_0930&PID_0A08&MI_03
+%Device% = Card, USB\VID_0CF3&PID_1006
+%Device% = Card, USB\VID_0CF3&PID_1006&MI_00
+%Device% = Card, USB\VID_0CF3&PID_1006&MI_01
+%Device% = Card, USB\VID_0CF3&PID_1006&MI_02
+%Device% = Card, USB\VID_0CF3&PID_1006&MI_03
+%Device% = Card, USB\VID_0CF3&PID_7010
+%Device% = Card, USB\VID_0CF3&PID_7010&MI_00
+%Device% = Card, USB\VID_0CF3&PID_7010&MI_01
+%Device% = Card, USB\VID_0CF3&PID_7010&MI_02
+%Device% = Card, USB\VID_0CF3&PID_7010&MI_03
+%Device% = Card, USB\VID_0CF3&PID_7015
+%Device% = Card, USB\VID_0CF3&PID_7015&MI_00
+%Device% = Card, USB\VID_0CF3&PID_7015&MI_01
+%Device% = Card, USB\VID_0CF3&PID_7015&MI_02
+%Device% = Card, USB\VID_0CF3&PID_7015&MI_03
+%Device% = Card, USB\VID_0CF3&PID_9271
+%Device% = Card, USB\VID_0CF3&PID_9271&MI_00
+%Device% = Card, USB\VID_0CF3&PID_9271&MI_01
+%Device% = Card, USB\VID_0CF3&PID_9271&MI_02
+%Device% = Card, USB\VID_0CF3&PID_9271&MI_03
+%Device% = Card, USB\VID_0CF3&PID_B002
+%Device% = Card, USB\VID_0CF3&PID_B002&MI_00
+%Device% = Card, USB\VID_0CF3&PID_B002&MI_01
+%Device% = Card, USB\VID_0CF3&PID_B002&MI_02
+%Device% = Card, USB\VID_0CF3&PID_B002&MI_03
+%Device% = Card, USB\VID_0CF3&PID_B003
+%Device% = Card, USB\VID_0CF3&PID_B003&MI_00
+%Device% = Card, USB\VID_0CF3&PID_B003&MI_01
+%Device% = Card, USB\VID_0CF3&PID_B003&MI_02
+%Device% = Card, USB\VID_0CF3&PID_B003&MI_03
+%Device% = Card, USB\VID_13D3&PID_3327
+%Device% = Card, USB\VID_13D3&PID_3327&MI_00
+%Device% = Card, USB\VID_13D3&PID_3327&MI_01
+%Device% = Card, USB\VID_13D3&PID_3327&MI_02
+%Device% = Card, USB\VID_13D3&PID_3327&MI_03
+%Device% = Card, USB\VID_13D3&PID_3328
+%Device% = Card, USB\VID_13D3&PID_3328&MI_00
+%Device% = Card, USB\VID_13D3&PID_3328&MI_01
+%Device% = Card, USB\VID_13D3&PID_3328&MI_02
+%Device% = Card, USB\VID_13D3&PID_3328&MI_03
+%Device% = Card, USB\VID_13D3&PID_3346
+%Device% = Card, USB\VID_13D3&PID_3346&MI_00
+%Device% = Card, USB\VID_13D3&PID_3346&MI_01
+%Device% = Card, USB\VID_13D3&PID_3346&MI_02
+%Device% = Card, USB\VID_13D3&PID_3346&MI_03
+%Device% = Card, USB\VID_13D3&PID_3348
+%Device% = Card, USB\VID_13D3&PID_3348&MI_00
+%Device% = Card, USB\VID_13D3&PID_3348&MI_01
+%Device% = Card, USB\VID_13D3&PID_3348&MI_02
+%Device% = Card, USB\VID_13D3&PID_3348&MI_03
+%Device% = Card, USB\VID_13D3&PID_3349
+%Device% = Card, USB\VID_13D3&PID_3349&MI_00
+%Device% = Card, USB\VID_13D3&PID_3349&MI_01
+%Device% = Card, USB\VID_13D3&PID_3349&MI_02
+%Device% = Card, USB\VID_13D3&PID_3349&MI_03
+%Device% = Card, USB\VID_13D3&PID_3350
+%Device% = Card, USB\VID_13D3&PID_3350&MI_00
+%Device% = Card, USB\VID_13D3&PID_3350&MI_01
+%Device% = Card, USB\VID_13D3&PID_3350&MI_02
+%Device% = Card, USB\VID_13D3&PID_3350&MI_03
+%Device% = Card, USB\VID_1EDA&PID_2315
+%Device% = Card, USB\VID_1EDA&PID_2315&MI_00
+%Device% = Card, USB\VID_1EDA&PID_2315&MI_01
+%Device% = Card, USB\VID_1EDA&PID_2315&MI_02
+%Device% = Card, USB\VID_1EDA&PID_2315&MI_03
+
+[Card.NTamd64]
+CopyFiles = Card.Files
+
+[Card.Files]
+atheros_wifi.sys
+
+[Card.NTamd64.Services]
+AddService = atheros_wifi, 0x00000002, Card.Service
+
+[Card.Service]
+DisplayName   = %Service%
+Description   = %About%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %12%\atheros_wifi.sys
+
+[Strings]
+Provider = "windrost"
+Maker    = "Atheros"
+Disk     = "windrost drivers"
+Device   = "Atheros Wireless Network Adapter (AR9xxx)"
+Service  = "Atheros wireless network driver (AR9xxx)"
+About    = "Drives the wireless network adapters of Atheros (AR9xxx)."
+
+[Strings.0C0A]
+Provider = "windrost"
+Maker    = "Atheros"
+Disk     = "Controladores de windrost"
+Device   = "Adaptador de red inalámbrica Atheros (AR9xxx)"
+Service  = "Controlador de red inalámbrica Atheros (AR9xxx)"
+About    = "Maneja los adaptadores de red inalámbrica de Atheros (AR9xxx)."

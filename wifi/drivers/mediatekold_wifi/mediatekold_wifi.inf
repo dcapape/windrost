@@ -1,0 +1,157 @@
+; Written by `cargo run --release -p wifi-packages`, in windrost: it is not changed by hand.
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Net
+ClassGuid   = {4D36E972-E325-11CE-BFC1-08002BE10318}
+Provider    = %Provider%
+DriverVer   = 01/02/2027,1.0.0.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[SourceDisksNames]
+1 = %Disk%
+
+[SourceDisksFiles]
+mediatekold_wifi.sys = 1
+
+[Manufacturer]
+%Maker% = Models, NTamd64
+
+[Models.NTamd64]
+%Device% = Card, PCI\VEN_14C3&DEV_7602
+%Device% = Card, PCI\VEN_14C3&DEV_7610
+%Device% = Card, PCI\VEN_14C3&DEV_7612
+%Device% = Card, PCI\VEN_14C3&DEV_7630
+%Device% = Card, PCI\VEN_14C3&DEV_7650
+%Device% = Card, PCI\VEN_14C3&DEV_7662
+%Device% = Card, USB\VID_045E&PID_02E6
+%Device% = Card, USB\VID_045E&PID_02E6&MI_00
+%Device% = Card, USB\VID_045E&PID_02E6&MI_01
+%Device% = Card, USB\VID_045E&PID_02E6&MI_02
+%Device% = Card, USB\VID_045E&PID_02E6&MI_03
+%Device% = Card, USB\VID_045E&PID_02FE
+%Device% = Card, USB\VID_045E&PID_02FE&MI_00
+%Device% = Card, USB\VID_045E&PID_02FE&MI_01
+%Device% = Card, USB\VID_045E&PID_02FE&MI_02
+%Device% = Card, USB\VID_045E&PID_02FE&MI_03
+%Device% = Card, USB\VID_0471&PID_2126
+%Device% = Card, USB\VID_0471&PID_2126&MI_00
+%Device% = Card, USB\VID_0471&PID_2126&MI_01
+%Device% = Card, USB\VID_0471&PID_2126&MI_02
+%Device% = Card, USB\VID_0471&PID_2126&MI_03
+%Device% = Card, USB\VID_0471&PID_7600
+%Device% = Card, USB\VID_0471&PID_7600&MI_00
+%Device% = Card, USB\VID_0471&PID_7600&MI_01
+%Device% = Card, USB\VID_0471&PID_7600&MI_02
+%Device% = Card, USB\VID_0471&PID_7600&MI_03
+%Device% = Card, USB\VID_056E&PID_400A
+%Device% = Card, USB\VID_056E&PID_400A&MI_00
+%Device% = Card, USB\VID_056E&PID_400A&MI_01
+%Device% = Card, USB\VID_056E&PID_400A&MI_02
+%Device% = Card, USB\VID_056E&PID_400A&MI_03
+%Device% = Card, USB\VID_057C&PID_8503
+%Device% = Card, USB\VID_057C&PID_8503&MI_00
+%Device% = Card, USB\VID_057C&PID_8503&MI_01
+%Device% = Card, USB\VID_057C&PID_8503&MI_02
+%Device% = Card, USB\VID_057C&PID_8503&MI_03
+%Device% = Card, USB\VID_0846&PID_9014
+%Device% = Card, USB\VID_0846&PID_9014&MI_00
+%Device% = Card, USB\VID_0846&PID_9014&MI_01
+%Device% = Card, USB\VID_0846&PID_9014&MI_02
+%Device% = Card, USB\VID_0846&PID_9014&MI_03
+%Device% = Card, USB\VID_0846&PID_9053
+%Device% = Card, USB\VID_0846&PID_9053&MI_00
+%Device% = Card, USB\VID_0846&PID_9053&MI_01
+%Device% = Card, USB\VID_0846&PID_9053&MI_02
+%Device% = Card, USB\VID_0846&PID_9053&MI_03
+%Device% = Card, USB\VID_0B05&PID_17EB
+%Device% = Card, USB\VID_0B05&PID_17EB&MI_00
+%Device% = Card, USB\VID_0B05&PID_17EB&MI_01
+%Device% = Card, USB\VID_0B05&PID_17EB&MI_02
+%Device% = Card, USB\VID_0B05&PID_17EB&MI_03
+%Device% = Card, USB\VID_0B05&PID_180B
+%Device% = Card, USB\VID_0B05&PID_180B&MI_00
+%Device% = Card, USB\VID_0B05&PID_180B&MI_01
+%Device% = Card, USB\VID_0B05&PID_180B&MI_02
+%Device% = Card, USB\VID_0B05&PID_180B&MI_03
+%Device% = Card, USB\VID_0B05&PID_1833
+%Device% = Card, USB\VID_0B05&PID_1833&MI_00
+%Device% = Card, USB\VID_0B05&PID_1833&MI_01
+%Device% = Card, USB\VID_0B05&PID_1833&MI_02
+%Device% = Card, USB\VID_0B05&PID_1833&MI_03
+%Device% = Card, USB\VID_0E8D&PID_7610
+%Device% = Card, USB\VID_0E8D&PID_7610&MI_00
+%Device% = Card, USB\VID_0E8D&PID_7610&MI_01
+%Device% = Card, USB\VID_0E8D&PID_7610&MI_02
+%Device% = Card, USB\VID_0E8D&PID_7610&MI_03
+%Device% = Card, USB\VID_0E8D&PID_7612
+%Device% = Card, USB\VID_0E8D&PID_7612&MI_00
+%Device% = Card, USB\VID_0E8D&PID_7612&MI_01
+%Device% = Card, USB\VID_0E8D&PID_7612&MI_02
+%Device% = Card, USB\VID_0E8D&PID_7612&MI_03
+%Device% = Card, USB\VID_0E8D&PID_7632
+%Device% = Card, USB\VID_0E8D&PID_7632&MI_00
+%Device% = Card, USB\VID_0E8D&PID_7632&MI_01
+%Device% = Card, USB\VID_0E8D&PID_7632&MI_02
+%Device% = Card, USB\VID_0E8D&PID_7632&MI_03
+%Device% = Card, USB\VID_148F&PID_7610
+%Device% = Card, USB\VID_148F&PID_7610&MI_00
+%Device% = Card, USB\VID_148F&PID_7610&MI_01
+%Device% = Card, USB\VID_148F&PID_7610&MI_02
+%Device% = Card, USB\VID_148F&PID_7610&MI_03
+%Device% = Card, USB\VID_148F&PID_761A
+%Device% = Card, USB\VID_148F&PID_761A&MI_00
+%Device% = Card, USB\VID_148F&PID_761A&MI_01
+%Device% = Card, USB\VID_148F&PID_761A&MI_02
+%Device% = Card, USB\VID_148F&PID_761A&MI_03
+%Device% = Card, USB\VID_2357&PID_0137
+%Device% = Card, USB\VID_2357&PID_0137&MI_00
+%Device% = Card, USB\VID_2357&PID_0137&MI_01
+%Device% = Card, USB\VID_2357&PID_0137&MI_02
+%Device% = Card, USB\VID_2357&PID_0137&MI_03
+%Device% = Card, USB\VID_2C4E&PID_0103
+%Device% = Card, USB\VID_2C4E&PID_0103&MI_00
+%Device% = Card, USB\VID_2C4E&PID_0103&MI_01
+%Device% = Card, USB\VID_2C4E&PID_0103&MI_02
+%Device% = Card, USB\VID_2C4E&PID_0103&MI_03
+%Device% = Card, USB\VID_7392&PID_B711
+%Device% = Card, USB\VID_7392&PID_B711&MI_00
+%Device% = Card, USB\VID_7392&PID_B711&MI_01
+%Device% = Card, USB\VID_7392&PID_B711&MI_02
+%Device% = Card, USB\VID_7392&PID_B711&MI_03
+
+[Card.NTamd64]
+CopyFiles = Card.Files
+
+[Card.Files]
+mediatekold_wifi.sys
+
+[Card.NTamd64.Services]
+AddService = mediatekold_wifi, 0x00000002, Card.Service
+
+[Card.Service]
+DisplayName   = %Service%
+Description   = %About%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %12%\mediatekold_wifi.sys
+
+[Strings]
+Provider = "windrost"
+Maker    = "MediaTek"
+Disk     = "windrost drivers"
+Device   = "MediaTek Wireless Network Adapter (MT76x0, MT76x2)"
+Service  = "MediaTek wireless network driver (MT76x0, MT76x2)"
+About    = "Drives the wireless network adapters of MediaTek (MT76x0, MT76x2)."
+
+[Strings.0C0A]
+Provider = "windrost"
+Maker    = "MediaTek"
+Disk     = "Controladores de windrost"
+Device   = "Adaptador de red inalámbrica MediaTek (MT76x0, MT76x2)"
+Service  = "Controlador de red inalámbrica MediaTek (MT76x0, MT76x2)"
+About    = "Maneja los adaptadores de red inalámbrica de MediaTek (MT76x0, MT76x2)."

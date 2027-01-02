@@ -21,6 +21,7 @@ mod boot;
 mod bus;
 mod chip;
 mod country;
+mod driver;
 mod engines;
 mod files;
 mod frames;

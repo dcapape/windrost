@@ -7,6 +7,7 @@
 //! (isochronous) are shown, and they cannot be used.
 
 use super::offered::{self, Block};
+use super::wireless::Pipes;
 use super::xhci::{Controller, Ending, Endpoint, Failure, Pipe};
 use crate::driver::usb::{Request, What, status};
 use crate::memory::PAGE_SIZE;
@@ -127,6 +128,8 @@ pub struct Foreign {
     chosen: Vec<(u8, u8)>,
     /// Those that have ended while somebody was cancelling them. They end when it says so.
     held: Vec<Request>,
+    /// Those that its driver uses on its own.
+    pub pipes: Option<Pipes>,
 }
 
 /// What the whole bus has to do.
@@ -191,6 +194,7 @@ impl Foreign {
             lines: Vec::new(),
             chosen: Vec::new(),
             held: Vec::new(),
+            pipes: None,
         }
     }
 
@@ -231,6 +235,14 @@ impl Foreign {
     pub fn leave(&mut self, controller: &mut Controller) {
         self.stop();
         _ = self.let_go(controller, |_| true);
+        if let Some(pipes) = self.pipes.take() {
+            let all = pipes.addresses();
+            let result = controller.reconfigure(self.slot, self.port.speed, &all, &[], None);
+            if result.is_err() {
+                // The controller may still be using their memory.
+                core::mem::forget(pipes);
+            }
+        }
         if self.port.is_whole() && controller.is_configured(self.slot) {
             _ = controller.set_configuration(self.slot, 0);
         }

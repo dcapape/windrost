@@ -1,0 +1,51 @@
+//! The cards of Realtek, whichever way they are reached.
+
+use crate::{Chip, Link};
+use alloc::vec::Vec;
+use core::fmt::Debug;
+use wifi::station::Action;
+use wifi::wire::Report;
+use wifi::{Band, Mac};
+use wifi_card::{Driver, Failure};
+
+impl<L: Link<Error: Debug + PartialEq>> Driver for Chip<L> {
+    type Error = L::Error;
+    const MAKER: &'static str = "Realtek";
+    const FOLDER: &'static str = "rtw88";
+
+    fn identify(&mut self) -> Result<(&'static str, Vec<&'static str>), Failure<L::Error>> {
+        let model = self.identify()?;
+        Ok((model.name(), [model.firmware()].into()))
+    }
+
+    fn start(&mut self, files: &[Vec<u8>]) -> Result<(), Failure<L::Error>> {
+        let [file] = files else {
+            return Err(Failure::File);
+        };
+        self.start(file)
+    }
+
+    fn step(&self) -> impl Debug {
+        self.step()
+    }
+
+    fn stop(&mut self) {
+        self.stop();
+    }
+
+    fn mac(&self) -> Mac {
+        self.mac()
+    }
+
+    fn abilities(&self) -> Vec<(Band, Vec<u8>)> {
+        self.abilities()
+    }
+
+    fn receive(&mut self) -> Result<Vec<Report>, Failure<L::Error>> {
+        self.receive()
+    }
+
+    fn perform(&mut self, action: &Action) -> Result<(), Failure<L::Error>> {
+        self.perform(action)
+    }
+}

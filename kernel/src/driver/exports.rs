@@ -5,6 +5,7 @@
 use super::layout::{ListEntry, text};
 use super::leaf::{driver_equal, driver_move, driver_set};
 use super::objects::{KINDS, Kind};
+use super::wireless;
 use super::{dispatcher as d, files as f, hardware, interrupts, io, leaf, memory as m};
 use super::{network, objects as o, pnp};
 use super::{registry as r, seh, strings as s, support as p, threads as t};
@@ -512,6 +513,8 @@ functions {
     WindrostDetachNetwork = network::detach;
     WindrostReceiveNetwork = network::receive;
     WindrostChangeNetworkLink = network::change_link;
+    // And what those of the wifi cards do.
+    WindrostWifi = wireless::host;
 
     // Files and events by their name.
     ZwCreateFile = f::create_file;

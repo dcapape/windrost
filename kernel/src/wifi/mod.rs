@@ -1,22 +1,9 @@
 //! Wifi: what the library of the same name does, with the card that there is. The network uses it as
-//! any other card. The passwords are not here: a service has them, `wlansvc.exe`, which is told what
+//! any other card. The cards are of the drivers in `wifi/drivers`, which offer them through
+//! `driver::wireless`. The passwords are not here: a service has them, `wlansvc.exe`, which is told what
 //! happens and answers what has to be done.
 
-mod atheros;
-mod broadcom;
-mod intel;
-mod marvell;
-mod mediatek;
-mod mediatek_7601;
-mod mediatek_old;
 mod port;
-mod qualcomm;
-mod qualcomm_ax;
-mod ralink;
-pub mod real;
-mod realtek;
-mod realtek_ax;
-pub mod slot;
 pub mod tests;
 
 use crate::kept;
