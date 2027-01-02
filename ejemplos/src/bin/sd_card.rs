@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const FOLDER: &str = r"C:\Pruebas\sd_host";
+const DRIVER: &str = r"C:\Pruebas\drivers\sd_host\sd_host.inf";
 const NO_DRIVER: u32 = 28;
 const DISABLED: u32 = 22;
 
@@ -86,13 +86,9 @@ fn use_card(turn: u32) {
 }
 
 fn install() -> String {
-    fs::create_dir_all(FOLDER).unwrap();
-    let inf = format!(r"{FOLDER}\sd_host.inf");
-    fs::write(&inf, include_str!("../../../drivers/sd_host/sd_host.inf")).unwrap();
-    fs::copy(r"C:\Pruebas\sd_host.dll", format!(r"{FOLDER}\sd_host.sys")).unwrap();
     let device = reader().expect("there is a reader");
     check("it has no driver", device.problem, NO_DRIVER);
-    let result = drivers::update_with(0, &device.id, &inf);
+    let result = drivers::update_with(0, &device.id, DRIVER);
     check("installing it", result, Ok(false));
     device.id
 }

@@ -12,7 +12,7 @@ use ordenes::devices::{self, Guid};
 use ordenes::drivers;
 use shared::{Format, Image};
 use std::ffi::c_void;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{File, OpenOptions};
 use std::os::windows::io::AsRawHandle;
 use std::process::ExitCode;
 use std::ptr::null_mut;
@@ -21,7 +21,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const ID: &str = r"USB\VID_1209&PID_0006";
-const FOLDER: &str = r"C:\Pruebas\usb_camera";
+const DRIVER: &str = r"C:\Pruebas\drivers\usb_camera\usb_camera.inf";
 const NO_DRIVER: u32 = 28;
 
 /// `KSCATEGORY_VIDEO_CAMERA`.
@@ -227,19 +227,7 @@ fn use_it() {
 fn main() -> ExitCode {
     driver_question::answer();
     check("it is there", wait(|| problem() == Some(NO_DRIVER)), true);
-    _ = fs::create_dir_all(FOLDER);
-    let inf = format!(r"{FOLDER}\usb_camera.inf");
-    fs::write(
-        &inf,
-        include_str!("../../../../drivers/usb_camera/usb_camera.inf"),
-    )
-    .unwrap();
-    fs::copy(
-        r"C:\Pruebas\usb_camera.dll",
-        format!(r"{FOLDER}\usb_camera.sys"),
-    )
-    .unwrap();
-    check("installing it", drivers::install(0, &inf), Ok(false));
+    check("installing it", drivers::install(0, DRIVER), Ok(false));
     check("installed", problem(), Some(0));
     use_it();
 
