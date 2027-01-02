@@ -200,6 +200,37 @@ fn eject_device(letter: char) -> Option<(u32, u32)> {
     }
 }
 
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn RegisterDeviceNotificationW(window: u64, what: *const u32, flags: u32) -> u64;
+    fn UnregisterDeviceNotification(notification: u64) -> i32;
+}
+
+/// Opens the root as the file managers do, which ask to be told before the drive goes away.
+fn told() -> (File, u64) {
+    const BACKUP: u32 = 0x0200_0000;
+    const LIST: u32 = 1;
+    const SIZE: u32 = 56;
+    const OF_A_HANDLE: u32 = 6;
+    let mut options = OpenOptions::new();
+    let options = options.access_mode(LIST).custom_flags(BACKUP);
+    let root = options.open(r"D:\").unwrap();
+    let handle = root.as_raw_handle() as u64;
+    let mut what = [0; SIZE as usize / 4];
+    what[..6].copy_from_slice(&[
+        SIZE,
+        OF_A_HANDLE,
+        0,
+        0,
+        handle as u32,
+        (handle >> 32) as u32,
+    ]);
+    // SAFETY: it has the size that it says.
+    (root, unsafe {
+        RegisterDeviceNotificationW(0, what.as_ptr(), 0)
+    })
+}
+
 fn plug(what: &str) {
     println!("{what}");
     println!(
@@ -235,6 +266,15 @@ fn main() {
     println!("sigue ahí: {}", is_there(b'D'));
     println!("se puede seguir: {}", code(open.write_all(b"luego")));
     drop(open);
+
+    // Whoever has asked to be told does not prevent it, until it says that it no longer wants to be.
+    let (root, notification) = told();
+    println!("avisado, bloquear: {}", plain(&drive, LOCK));
+    println!("avisado, desbloquear: {}", plain(&drive, UNLOCK));
+    // SAFETY: it has just been given.
+    unsafe { UnregisterDeviceNotification(notification) };
+    println!("sin avisar, bloquear: {}", plain(&drive, LOCK));
+    drop(root);
 
     // Locked, nobody else enters.
     println!("bloquear: {}", plain(&drive, LOCK));
@@ -275,6 +315,7 @@ fn main() {
         };
         (worked != 0, count)
     });
+    let _told = told();
     sleep(Duration::from_secs(1));
     println!("expulsar: {:?}", eject_device('D'));
     println!("ya no está: {}", !is_there(b'D'));

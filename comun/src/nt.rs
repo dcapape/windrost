@@ -1761,6 +1761,9 @@ pub mod volume {
     pub const LENGTH: u32 = 0x7_405C;
     /// Specific to windrost: the controller and the place of the USB device where the drive is.
     pub const USB_PLACE: u32 = 0x2D_3FFC;
+    /// Specific to windrost, and for an open file or folder: with something other than zero, whoever has it
+    /// has asked to be told before the drive goes away, so it does not prevent that.
+    pub const STEP_ASIDE: u32 = 0x2D_3FF4;
     /// Specific to windrost: what formatting the drive would do, as `Formattable`.
     pub const ASK_FORMAT: u32 = 0x2D_3FF8;
     /// Specific to windrost: it erases the drive, which whoever asks has to have locked. It takes

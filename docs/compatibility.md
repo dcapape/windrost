@@ -422,7 +422,9 @@ behind them, and say so with the error that Windows gives in that case:
   With a GPT table, or several partitions and none that it knows, it refuses. What is written has been checked
   with `fsck.fat`, `fsck.exfat` and `ntfsfix`, not with a real Windows yet.
 - Programs eject with `CM_Request_Device_EjectW`, or with `FSCTL_LOCK_VOLUME`, `FSCTL_DISMOUNT_VOLUME` and
-  `IOCTL_STORAGE_EJECT_MEDIA`, and format with `SHFormatDrive`. `FMIFS.dll` and the formatting of WMI and VDS are missing.
+  `IOCTL_STORAGE_EJECT_MEDIA`. Those that register a folder with `RegisterDeviceNotification` or
+  `CM_Register_Notification` do not prevent it, but they are not asked: the drive goes away and they get `WM_DEVICECHANGE`.
+  They format with `SHFormatDrive`. `FMIFS.dll` and the formatting of WMI and VDS are missing.
 - Bluetooth has been tested only with a made-up radio, not with a real adapter yet.
 - Bluetooth adapters have to be of the standard kind (class E0, 01, 01). Many recent ones also need a
   file, their firmware, each time they are turned on. windrost brings those of MediaTek for MT7902, MT7921,

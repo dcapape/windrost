@@ -138,7 +138,6 @@ answers! {
     }
     SUCCESS => {
         CM_Free_Log_Conf_Handle CM_Free_Res_Des_Handle CM_Disconnect_Machine
-        CM_Unregister_Notification
     }
 }
 
@@ -148,14 +147,61 @@ pub unsafe extern "system" fn CM_Connect_MachineW(_name: *const u16, machine: *m
     SUCCESS
 }
 
-/// Notifications that something is plugged in or removed. They are registered, and none arrives.
+/// Notifications that something is plugged in or removed. They are registered, and none arrives. But
+/// whoever asks for those of something that it has open does not prevent its drive from being ejected, as
+/// in Windows, where it would close it on being told. What is given back is that handle, or 1.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CM_Register_Notification(
-    _filter: u64,
+    filter: *const u32,
     _context: u64,
     _callback: u64,
     notification: *mut u64,
 ) -> u32 {
-    unsafe { *notification = 1 };
+    /// `CM_NOTIFY_FILTER_TYPE_DEVICEHANDLE`, and where the filter says the type and has the handle.
+    const OF_A_HANDLE: u32 = 1;
+    const TYPE: usize = 2;
+    const HANDLE: usize = 4;
+    // SAFETY: the caller guarantees the filter and the target.
+    unsafe {
+        *notification = match *filter.add(TYPE) {
+            OF_A_HANDLE => step_aside(filter.add(HANDLE).cast::<u64>().read_unaligned(), true),
+            _ => NOTHING,
+        };
+    }
     SUCCESS
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn CM_Unregister_Notification(notification: u64) -> u32 {
+    step_aside(notification, false);
+    SUCCESS
+}
+
+const NOTHING: u64 = 1;
+
+/// Returns what stands for the notification. `user32` uses it too.
+fn step_aside(handle: u64, does: bool) -> u64 {
+    if handle <= NOTHING {
+        return NOTHING;
+    }
+    let (input, mut returned) = ([does as u8], 0);
+    let (order, output) = (comun::nt::volume::STEP_ASIDE, core::ptr::null_mut());
+    // What is not a file or a folder refuses, and it does not matter. The program does not see that error.
+    // SAFETY: the input has that size.
+    unsafe {
+        let error = crate::GetLastError();
+        let input = input.as_ptr();
+        crate::link::DeviceIoControl(
+            handle,
+            order,
+            input,
+            1,
+            output,
+            0,
+            &mut returned,
+            core::ptr::null_mut(),
+        );
+        crate::SetLastError(error);
+    }
+    handle
 }

@@ -72,11 +72,12 @@ pub fn records() -> Option<char> {
 }
 
 impl Files {
-    /// Whether something is open, apart from the folders in which someone waits for changes.
+    /// Whether something is open, apart from the folders in which someone waits for changes, and from
+    /// what those who have asked to be told have.
     pub(super) fn has_open(&self) -> bool {
         let is_watching = |id: u64| self.watches.iter().any(|watch| watch.is_of(id));
         let mut handles = self.open.iter().flat_map(|shared| &shared.handles);
-        handles.any(|handle| !is_watching(handle.id))
+        handles.any(|handle| !handle.steps_aside && !is_watching(handle.id))
     }
 
     /// Saves everything and leaves the volume as if it had been powered off.

@@ -2795,6 +2795,11 @@ impl Call<'_> {
                 let request = file.control(self.process, self.arg(5)? as u32, input, output)?;
                 return file.start(request, self.completion(Some(&file.link))?);
             }
+            Object::File(file) if self.arg(5)? as u32 == nt::volume::STEP_ASIDE => {
+                let does = self.read_bytes(self.arg(6)?, (self.arg(7)? as usize).min(1))?;
+                file.step_aside(does.iter().any(|&byte| byte != 0))?;
+                return self.complete_io(None, self.arg(4)?, 0);
+            }
             _ => return Err(Status::INVALID_DEVICE_REQUEST),
         };
         if self.arg(5)? as u32 != nt::afd::IOCTL_POLL {

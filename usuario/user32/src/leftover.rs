@@ -252,8 +252,13 @@ macro_rules! broadcasts {
 broadcasts! { BroadcastSystemMessageExA BroadcastSystemMessageExW }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn RegisterDeviceNotificationA(window: u64, what: u64, flags: u32) -> u64 {
-    crate::watch::RegisterDeviceNotificationW(window, what, flags)
+pub unsafe extern "system" fn RegisterDeviceNotificationA(
+    window: u64,
+    what: *const u32,
+    flags: u32,
+) -> u64 {
+    // SAFETY: the same as the other one. Nothing of what it looks at is text.
+    unsafe { crate::watch::RegisterDeviceNotificationW(window, what, flags) }
 }
 
 // --- Escritorios ---
