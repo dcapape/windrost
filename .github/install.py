@@ -61,8 +61,30 @@ def somebodys_disk(path, size):
 
 
 def digest(path):
-    with open(path, "rb") as disk:
-        return hashlib.file_digest(disk, "sha1").hexdigest()
+    """Of what is not zeros, and where it is. The holes are skipped: reading them would take the place of
+    the ISO in the memory, and then the firmware takes minutes to read it."""
+    size, at, said = path.stat().st_size, 0, hashlib.sha1()
+    piece = 1 << 20
+    with open(path, "rb", buffering=0) as disk:
+        while at < size:
+            if hasattr(os, "SEEK_DATA"):
+                try:
+                    at = os.lseek(disk.fileno(), at, os.SEEK_DATA) // piece * piece
+                except OSError:
+                    break  # There is nothing else.
+            disk.seek(at)
+            data = disk.read(piece)
+            if data.count(0) != len(data):
+                said.update(struct.pack("<Q", at) + data)
+            at += piece
+    return said.hexdigest()
+
+
+def read_whole(path):
+    """So that it is in the memory."""
+    with open(path, "rb", buffering=0) as file:
+        while file.read(1 << 24):
+            pass
 
 
 def choose_installer(iso):
@@ -110,6 +132,7 @@ class Machine:
         if iso:
             command += ["-device", "ide-cd,bus=ide.2,drive=dvd,bootindex=0", "-no-reboot",
                         "-drive", f"file={iso},format=raw,media=cdrom,readonly=on,if=none,id=dvd"]
+            read_whole(iso)
         self.qemu = subprocess.Popen(command)
 
     def text(self):
@@ -139,7 +162,7 @@ class Machine:
                 return found
             if self.qemu.poll() is not None:
                 raise Failed("the machine has turned itself off")
-            time.sleep(0.3)
+            time.sleep(0.05)
         raise Failed(f"«{pattern}» has not come out in {seconds} s")
 
     def describe(self):
@@ -161,13 +184,13 @@ class Machine:
 
     def __exit__(self, kind, error, trace):
         if self.qemu.poll() is None:
+            if kind and pathlib.Path("/proc").exists():
+                self.describe()
             try:
                 self.tell(f"screendump {self.screen.as_posix()} -f png")
                 time.sleep(1)
             except OSError:
                 pass
-            if kind and pathlib.Path("/proc").exists():
-                self.describe()
             self.qemu.kill()
         self.qemu.wait()
         if kind:
@@ -223,7 +246,8 @@ def install(options, iso):
         machine.wait("Número del disco", 60)
         start_installing(machine, number)
         machine.type("BORRAR")
-        machine.wait("  30 %", options.timeout)
+        machine.wait("  10 %", options.timeout)
+        machine.qemu.kill()
     with Machine(options, "2-install", iso) as machine:
         number, entry = open_list(machine, options)
         if "sin terminar" not in entry:

@@ -22,14 +22,14 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: windrost
-          run-id: 53232704944
+          run-id: 53239473604
           github-token: ${{ github.token }}
       - run: |
           sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends qemu-system-x86 ovmf gdisk dosfstools ntfs-3g > /dev/null
           if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
           grep -m1 "model name" /proc/cpuinfo; free -m; df -h .
-      - run: python3 .github/install.py windrost-livecd.iso output --bus ${{ matrix.bus }} --timeout 150
+      - run: python3 .github/install.py windrost-livecd.iso output --bus ${{ matrix.bus }} --timeout 300
       - uses: actions/upload-artifact@v7
         if: always()
         with:
