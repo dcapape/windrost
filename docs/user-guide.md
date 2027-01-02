@@ -703,7 +703,7 @@ inherits it. They are the ones of Windows. **Propiedades** in the menu of a file
 page **Seguridad**: whose it is and, for each user or group, what is allowed and denied. **Editar** changes the
 owner and the rules, one by one, and stops inheriting them. If its button has a shield, it asks for the rights of an
 administrator. The page **Acceso efectivo** says what a user or a group ends up being able to do, with all the
-rules added up, and with what the folder lets do: see [Protecting a file](#protecting-a-file).
+rules of the file added up, and which rights the folder gives besides: see [Protecting a file](#protecting-a-file).
 
 With several files and folders chosen, **Propiedades** adds up their size, and changes the attributes and the
 permissions of all of them. If their permissions differ, **Editar** asks first, and leaves them all the same.
@@ -749,6 +749,8 @@ What is in it, and what you put in it later, can be read and changed, but not de
 icacls %userprofile%\Desktop\Protected /remove:d usuario
 ```
 
+- **What you move there with `move` is not protected**: it keeps the permissions that it had. What you copy, or move
+  with Explorer, is. For the rest: `icacls %userprofile%\Desktop\Protected\* /reset`.
 - **Whoever can write in a file can also empty it.** To keep what it has, deny writing too:
   `/deny usuario:(OI)(CI)(DE,DC,WD,AD,WEA,WA)`. Then nothing can be put in the folder either.
 - **The folder itself can still be moved or renamed**, with everything inside, because the folder where it is lets

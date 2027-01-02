@@ -421,7 +421,14 @@ impl Operation<'_> {
             // SAFETY: both texts end in a null.
             match check(unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) }) {
                 Err(NOT_SAME_DEVICE) => {}
-                result => return result.map(|()| true),
+                Ok(()) => {
+                    // `MoveFileEx` leaves it what it inherited in the other folder. Explorer does not.
+                    if !same(split(source).0, split(target).0) {
+                        crate::security_page::inherit_again(target);
+                    }
+                    return Ok(true);
+                }
+                Err(error) => return Err(error),
             }
         }
         let folder = found & DIRECTORY != 0;

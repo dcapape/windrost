@@ -441,17 +441,9 @@ pub unsafe extern "system" fn SetNamedSecurityInfoA(
     }
 }
 
-/// The permissions that someone has decided for a file, to give them to the one that takes its
-/// place. `None` if it only has those of its folder.
-pub fn decided(object: u64) -> Option<Vec<u8>> {
-    let data = read(object, access::LIST_PART).ok()?;
-    // SAFETY: it comes from the kernel.
-    let whole = unsafe { Whole::read(data.as_ptr()) }?;
-    let is_own = match &whole.parts[3] {
-        None => true,
-        Some(list) => Rules(access::rules_of(list)?).any(|r| r.flags & access::INHERITED == 0),
-    };
-    (is_own || whole.control & access::PROTECTED != 0).then_some(data)
+/// The permissions of a file, to give them to the one that takes its place.
+pub fn of(object: u64) -> Option<Vec<u8>> {
+    read(object, access::LIST_PART).ok()
 }
 
 // --- What they allow ---

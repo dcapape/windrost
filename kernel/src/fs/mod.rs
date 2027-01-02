@@ -1144,15 +1144,19 @@ impl Files {
         if is_folder {
             self.expect_changes();
         }
-        // It takes its permissions with it. This goes first because it can fail without consequences.
-        self.permissions.moved(&mut self.volume, &old_path, &path)?;
+        // It takes its permissions with it, also those it inherited, except for what the system puts in
+        // its place. This goes first because it can fail without consequences.
+        let keeps = self.letter == 'C' && security::level() < integrity::SYSTEM;
+        let permissions = &mut self.permissions;
+        permissions.moved(&mut self.volume, &old_path, &path, is_folder, keeps)?;
         let renamed = self
             .volume
             .rename(&entry, &found.parent, name, replaced.as_ref());
         let renamed = match renamed {
             Ok(renamed) => renamed,
             Err(error) => {
-                let _ = self.permissions.moved(&mut self.volume, &path, &old_path);
+                let permissions = &mut self.permissions;
+                let _ = permissions.moved(&mut self.volume, &path, &old_path, is_folder, keeps);
                 return Err(error);
             }
         };
