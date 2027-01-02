@@ -20,6 +20,8 @@ lazy! { c"ole32.dll":
 const TARGET: u128 = interface(0x0000_0122);
 const S_OK: i32 = 0;
 pub const UNICODE_TEXT: u32 = 13;
+/// `CF_HDROP`.
+const FILES: u32 = 15;
 
 pub const NOTHING: u32 = 0;
 pub const COPY: u32 = 1;
@@ -79,6 +81,8 @@ pub struct Target {
     model: Rc<Model>,
     /// What is being dragged can be put here.
     is_good: Cell<bool>,
+    /// They are files, of which only the paths are put.
+    is_files: Cell<bool>,
 }
 
 type Held = Object<Target>;
@@ -86,7 +90,15 @@ type Held = Object<Target>;
 impl Target {
     pub fn create(model: Rc<Model>) -> u64 {
         let is_good = Cell::new(false);
-        Held::create(&TABLE, Self { model, is_good })
+        let is_files = Cell::new(false);
+        Held::create(
+            &TABLE,
+            Self {
+                model,
+                is_good,
+                is_files,
+            },
+        )
     }
 
     /// Shows with the caret where it would be dropped, and says what would be done.
@@ -104,8 +116,13 @@ impl Target {
         rich.drag.land(Some((at, at_end)));
         rich.todo.view = true;
         settle(window);
-        let wanted = if keys & CONTROL != 0 { COPY } else { MOVE };
+        let wanted = match keys & CONTROL != 0 || self.is_files.get() {
+            true => COPY,
+            false => MOVE,
+        };
         *effect = match allowed & wanted {
+            // Files are never moved into a text: the source would delete them.
+            0 if self.is_files.get() => NOTHING,
             0 => allowed & (COPY | MOVE),
             wanted => wanted,
         };
@@ -142,6 +159,27 @@ unsafe fn take(source: u64, format: u32) -> Option<Vec<u8>> {
     }
 }
 
+/// The paths of a `DROPFILES`, one in each line, as text with its null.
+fn paths(files: &[u8]) -> Option<Vec<u8>> {
+    const WIDE: usize = 16;
+    let number = |at: usize| Some(u32::from_le_bytes(*files.get(at..)?.first_chunk()?));
+    let start = number(0)? as usize;
+    if number(WIDE)? == 0 {
+        return None;
+    }
+    let units = files.get(start..)?.as_chunks::<2>().0;
+    let units: Vec<u16> = units.iter().map(|&unit| u16::from_le_bytes(unit)).collect();
+    let all = units.split(|&unit| unit == 0);
+    let all: Vec<&[u16]> = all.take_while(|path| !path.is_empty()).collect();
+    let text = all.join(&[0x0D, 0x0A][..]);
+    Some(
+        text.iter()
+            .chain([&0])
+            .flat_map(|unit| unit.to_le_bytes())
+            .collect(),
+    )
+}
+
 unsafe fn has(source: u64, format: u32) -> bool {
     type Ask = unsafe extern "system" fn(u64, *const Format) -> i32;
     unsafe { method::<Ask>(source, 5)(source, &Format::new(format)) == S_OK }
@@ -161,7 +199,9 @@ unsafe extern "system" fn enter(
     let target = target(this);
     unsafe {
         let is_good = has(source, UNICODE_TEXT) || has(source, rtf_format());
-        target.is_good.set(is_good);
+        let is_files = !is_good && has(source, FILES);
+        target.is_good.set(is_good || is_files);
+        target.is_files.set(is_files);
         target.over(keys, at, &mut *effect)
     }
 }
@@ -198,6 +238,7 @@ unsafe extern "system" fn drop_it(
             return S_OK;
         }
         let (data, text) = (take(source, rtf_format()), take(source, UNICODE_TEXT));
+        let text = text.or_else(|| paths(&take(source, FILES)?));
         let is_put = rich(window).is_some_and(|rich| {
             let data = data.filter(|_| !rich.is_plain);
             let taken = rich.prepared(data, text);

@@ -28,6 +28,11 @@ unsafe extern "system" {
         size_low: u32,
         name: *const u16,
     ) -> u64;
+    fn GlobalAlloc(flags: u32, size: usize) -> u64;
+    fn GlobalFree(block: u64) -> u64;
+    fn GlobalLock(block: u64) -> *mut u8;
+    fn GlobalSize(block: u64) -> usize;
+    fn GlobalUnlock(block: u64) -> Bool;
     fn DuplicateHandle(
         from: u64,
         handle: u64,
@@ -199,5 +204,66 @@ pub fn receive_text(window: u64, message: u32, size: u64, section: u64) -> u64 {
     match window::is_wide(window) {
         Some(false) => narrow::from_wide(window, message, size, text, &send),
         _ => send(message, size, text),
+    }
+}
+
+// --- What is dropped ---
+
+/// A text for a text box (`notice::DROP_TEXT`).
+pub fn receive_drop(window: u64, place: u64, section: u64) -> u64 {
+    let Some(received) = Received::open(section) else {
+        return 0;
+    };
+    // SAFETY: `send_text` ends it in a null.
+    let text = unsafe { units(received.view.cast()) };
+    crate::edit::drops::put(window, (place >> 1) as usize, place & 1 != 0, text) as u64
+}
+
+pub const WM_DROP_FILES: u32 = 0x0233;
+
+/// `WM_DROPFILES`, whose block is of no use in another process. It is freed here, because whoever
+/// receives it frees its own. Returns one if it has arrived.
+pub unsafe fn send_files(window: u64, process: u32, block: u64, ms: u32) -> Result<u64, Status> {
+    // SAFETY: the caller answers for the block.
+    unsafe {
+        let data = GlobalLock(block);
+        if data.is_null() {
+            return Ok(0);
+        }
+        let size = GlobalSize(block);
+        let shared = Shared::new(process, size);
+        if let Ok(shared) = &shared {
+            ptr::copy_nonoverlapping(data, shared.view, size);
+        }
+        GlobalUnlock(block);
+        let answer = shared?.send(window, notice::DROP_FILES, size as u64, ms)?;
+        if answer == 1 {
+            GlobalFree(block);
+        }
+        Ok(answer)
+    }
+}
+
+/// Leaves it in the queue of the window, as if it came from this process.
+pub fn receive_files(window: u64, size: u64, section: u64) -> u64 {
+    const MOVABLE: u32 = 2;
+    let Some(received) = Received::open(section) else {
+        return 0;
+    };
+    let size = size as usize;
+    // SAFETY: the section has that size, which `send_files` has given.
+    unsafe {
+        let block = GlobalAlloc(MOVABLE, size);
+        let target = GlobalLock(block);
+        if target.is_null() {
+            return 0;
+        }
+        ptr::copy_nonoverlapping(received.view, target, size);
+        GlobalUnlock(block);
+        let is_left = message::post(window, WM_DROP_FILES, block, 0);
+        if !is_left {
+            GlobalFree(block);
+        }
+        is_left as u64
     }
 }

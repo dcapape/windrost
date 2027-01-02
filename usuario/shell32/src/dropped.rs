@@ -84,7 +84,7 @@ pub unsafe fn all(drop: u64) -> Vec<Vec<u16>> {
     unsafe { read(drop, files) }.unwrap_or_default()
 }
 
-/// Records whether a window wants files dropped on it. For now nobody sends them.
+/// Records whether a window wants files dropped on it. `DoDragDrop` looks at the style.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DragAcceptFiles(window: u64, accept: i32) {
     const EXTENDED_STYLE: i32 = -20;

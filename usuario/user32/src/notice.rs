@@ -19,6 +19,12 @@ pub const GET_TEXT: u32 = 0x0001_0007;
 pub const SET_TEXT: u32 = 0x0001_0008;
 /// `WM_SETTINGCHANGE` with a text, the same way.
 pub const SETTING_CHANGE: u32 = 0x0001_0009;
+/// Something is being dragged over a text box: `wparam` is the stage and `lparam` the point.
+pub const DROP_OVER: u32 = 0x0001_000A;
+/// A text dropped on one, in a section. `wparam` is where, twice, plus one if it is moved.
+pub const DROP_TEXT: u32 = 0x0001_000B;
+/// A `WM_DROPFILES` from another process, with its block in a section and its size in `wparam`.
+pub const DROP_FILES: u32 = 0x0001_000C;
 
 /// Notifies where the client area is now.
 pub fn moved(window: u64) {

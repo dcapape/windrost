@@ -19,6 +19,8 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use comun::user::Lock;
 
+pub mod drops;
+
 /// Text box messages.
 pub mod em {
     pub const GET_SELECTION: u32 = 0xB0;
@@ -151,6 +153,13 @@ struct Edit {
     widths: BTreeMap<u16, i32>,
     tabs: Vec<i32>,
     redraw: bool,
+    /// Where the selected text was pressed: if the mouse moves it is dragged, and if not, the caret
+    /// goes there.
+    pressed: Option<(i32, i32)>,
+    /// The text that is being dragged out.
+    taken: Option<(usize, usize)>,
+    /// Where what is dragged over the box would be dropped.
+    landing: Option<usize>,
     /// Copy of the text in a `LocalAlloc` block, if the program has requested it that way.
     block: u64,
 }
@@ -795,9 +804,15 @@ fn copy(window: u64) -> bool {
 }
 
 fn paste(window: u64) {
-    let Some(mut text) = clipboard::text(window) else {
-        return;
-    };
+    let text = clipboard::text(window);
+    if let Some(text) = text.and_then(|text| fitting(window, &text)) {
+        insert(window, &text, Some(Kind::Other));
+    }
+}
+
+/// What the box takes of a text that comes from elsewhere, if it takes any.
+fn fitting(window: u64, text: &[u16]) -> Option<Vec<u16>> {
+    let mut text = text.to_vec();
     let style = with_edit(window, |edit| edit.style).unwrap_or(0);
     if style & es::MULTILINE == 0 {
         // Only the first line.
@@ -805,10 +820,8 @@ fn paste(window: u64) {
         text.truncate(end.unwrap_or(text.len()));
     }
     let is_digit = |unit: &u16| (0x30..=0x39).contains(unit);
-    if style & es::NUMBER != 0 && !text.iter().all(is_digit) {
-        return;
-    }
-    insert(window, &text, Some(Kind::Other));
+    let is_good = style & es::NUMBER == 0 || text.iter().all(is_digit);
+    is_good.then_some(text)
 }
 
 fn is_read_only(window: u64) -> bool {
@@ -1180,6 +1193,14 @@ fn draw(window: u64, context: u64, whole: &Rect) {
             }
         }
     });
+    let landing = with_edit(window, |edit| {
+        let (x, y) = edit.place(edit.landing?);
+        Some(Rect::new(x, y, x + 1, y + edit.height))
+    });
+    if let Some(Some(place)) = landing {
+        let color = graphics::GetSysColor(graphics::WINDOW_TEXT);
+        graphics::fill(context, &place, color);
+    }
 }
 
 // Mensajes.
@@ -1221,6 +1242,9 @@ fn create(window: u64, lparam: u64) {
         widths: BTreeMap::new(),
         tabs: Vec::new(),
         redraw: true,
+        pressed: None,
+        taken: None,
+        landing: None,
         block: 0,
     };
     EDITS.lock().insert(window, edit);
@@ -1706,8 +1730,19 @@ pub unsafe extern "system" fn procedure(
             0
         }
         wm::LEFT_DOWN => {
+            let place = (low(lparam), high(lparam));
+            let focused = state().focus == window;
+            let is_chosen = with_edit(window, |edit| {
+                // Only if it is seen.
+                let shown = focused || edit.combo == 0 && edit.has(es::KEEP_SELECTION);
+                shown && edit.is_chosen_at(place.0, place.1)
+            });
             SetFocus(window);
             SetCapture(window);
+            if is_chosen == Some(true) && !is_down(key::SHIFT) {
+                with_edit(window, |edit| edit.pressed = Some(place));
+                return 1;
+            }
             let at = with_edit(window, |edit| edit.at_point(low(lparam), high(lparam)));
             go_to(window, at.unwrap_or(0), is_down(key::SHIFT));
             1
@@ -1729,6 +1764,17 @@ pub unsafe extern "system" fn procedure(
             1
         }
         wm::MOUSE_MOVE => {
+            /// What the mouse can move without it being a drag.
+            const STILL: i32 = 4;
+            if let Some(Some((x, y))) = with_edit(window, |edit| edit.pressed) {
+                let is_far = |from: i32, to: i32| (from - to).abs() >= STILL;
+                if is_far(x, low(lparam)) || is_far(y, high(lparam)) {
+                    with_edit(window, |edit| edit.pressed = None);
+                    ReleaseCapture();
+                    drops::drag_out(window);
+                }
+                return 1;
+            }
             if state().capture == window {
                 drag_to(window, low(lparam), high(lparam));
             }
@@ -1741,6 +1787,10 @@ pub unsafe extern "system" fn procedure(
             0
         }
         wm::LEFT_UP => {
+            if let Some(Some((x, y))) = with_edit(window, |edit| edit.pressed.take()) {
+                let at = with_edit(window, |edit| edit.at_point(x, y));
+                go_to(window, at.unwrap_or(0), false);
+            }
             if state().capture == window {
                 ReleaseCapture();
             }
@@ -1748,6 +1798,7 @@ pub unsafe extern "system" fn procedure(
         }
         wm::CAPTURE_CHANGED => {
             KillTimer(window, DRAG_TIMER);
+            with_edit(window, |edit| edit.pressed = None);
             0
         }
         wm::CONTEXT_MENU => {

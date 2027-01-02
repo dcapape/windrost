@@ -57,7 +57,7 @@ unsafe fn replace(object: u64) {
 }
 
 /// Everything left in an `IStream`, as a block.
-unsafe fn read_stream(stream: u64) -> u64 {
+pub unsafe fn read_stream(stream: u64) -> u64 {
     type Read = unsafe extern "system" fn(u64, *mut u8, u32, *mut u32) -> i32;
     type Seek = unsafe extern "system" fn(u64, i64, u32, *mut u64) -> i32;
     let mut data = Vec::new();
@@ -100,7 +100,7 @@ unsafe fn render(object: u64, format: &Format) -> u64 {
 }
 
 /// The formats that an object offers and can be stored.
-unsafe fn offered(object: u64) -> Vec<Format> {
+pub unsafe fn offered(object: u64) -> Vec<Format> {
     type List = unsafe extern "system" fn(u64, u32, *mut u64) -> i32;
     type Next = unsafe extern "system" fn(u64, u32, *mut Format, *mut u32) -> i32;
     let mut formats = Vec::new();

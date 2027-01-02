@@ -13,6 +13,7 @@ extern crate alloc;
 mod advise;
 mod apartment;
 mod block;
+mod carry;
 mod class;
 mod clipboard;
 mod composite;
@@ -35,6 +36,7 @@ mod relative;
 mod rest;
 mod runtime;
 mod storage;
+mod text;
 mod thread;
 mod variant;
 

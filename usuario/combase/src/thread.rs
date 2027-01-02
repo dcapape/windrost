@@ -165,6 +165,7 @@ pub unsafe extern "system" fn CoRegisterMessageFilter(new: u64, old: *mut u64) -
 /// A thread that ends. Its objects can no longer be called: they are just forgotten.
 pub fn finish() {
     let thread = this_thread();
+    crate::carry::finish(thread);
     if COUNT.load(Relaxed) != 0 {
         SPIES.lock().retain(|spy| {
             let stays = spy.0 >> 32 != thread as u64;

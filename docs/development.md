@@ -164,6 +164,7 @@ UEFI ones also have half as much memory again, because the firmware keeps a part
 | `avx` | The AVX registers with threads and exceptions. The processor must have them |
 | `printing` | Print dialogs and the PDF printer |
 | `view`, `recycle-bin`, `drag` | Folder views, Recycle Bin, and drag and drop |
+| `drag-between` | Dragging text, rich text and files from one program to another |
 | `directwrite`, `typography`, `direct2d`, `gdiplus` | Text and 2D drawing |
 | `system-dlls` | Libraries without which many programs do not start. It needs the Internet |
 | `types`, `model`, `jobs` | Type libraries, text object model and job objects |
