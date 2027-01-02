@@ -1,8 +1,9 @@
-//! What a volume can do, whichever its format is: NTFS, which is the one windrost gives, or FAT32, which is
-//! that of the USB sticks and of the disks that older versions made.
+//! What a volume can do, whichever its format is: NTFS, which is the one windrost gives, FAT32, which is
+//! that of the disks that older versions made, or exFAT. The last two are those of the USB sticks.
 
 use super::bounds::Bounds;
 use super::disk::{Disk, SECTOR};
+use super::exfat;
 use super::fat::{self, Entry, put32};
 use super::flight::Flight;
 use super::ntfs;
@@ -19,6 +20,26 @@ pub enum Format {
     Ntfs,
     /// What the versions before NTFS gave. Only the tests ask for it.
     Fat32,
+    /// Only of the drives that are plugged in.
+    ExFat,
+}
+
+/// Why a volume that can be read cannot be changed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(u32)]
+pub enum OnlyRead {
+    /// Something in it is not right.
+    Damaged = 1,
+    /// The disk has failed while it was being changed.
+    Failed,
+    /// Another system has not finished with it: it was taken out without ejecting it.
+    InUse,
+    /// The log of NTFS has changes that only Windows knows how to finish.
+    Log,
+    /// Windows is hibernating in it.
+    Hibernated,
+    /// It is a version of NTFS that is not known how to change.
+    Unknown,
 }
 
 /// How a volume is made, for `format_at` of each format.
@@ -45,14 +66,16 @@ pub fn permission(sectors: u32, format: Format) -> [u8; SECTOR] {
 
 pub enum Volume {
     Fat(fat::Volume),
+    ExFat(exfat::Volume),
     Ntfs(ntfs::Volume),
 }
 
-/// Does the same in both.
-macro_rules! both {
+/// Does the same in all of them.
+macro_rules! each {
     ($self:expr, $volume:ident => $action:expr) => {
         match $self {
             Volume::Fat($volume) => $action,
+            Volume::ExFat($volume) => $action,
             Volume::Ntfs($volume) => $action,
         }
     };
@@ -87,8 +110,11 @@ impl Volume {
     /// Opens the volume of a disk of anyone's, without ever formatting it.
     pub fn open(mut disk: Disk) -> Result<Self> {
         disk.limit(Bounds::default());
-        match ntfs::is_there(&mut disk)? {
-            true => ntfs::Volume::open(disk).map(Self::Ntfs),
+        if ntfs::is_there(&mut disk)? {
+            return ntfs::Volume::open(disk).map(Self::Ntfs);
+        }
+        match exfat::is_there(&mut disk)? {
+            true => exfat::Volume::open(disk).map(Self::ExFat),
             false => fat::Volume::open(disk).map(Self::Fat),
         }
     }
@@ -101,71 +127,81 @@ impl Volume {
     pub fn system(&self) -> &'static str {
         match self {
             Self::Fat(_) => "FAT32",
+            Self::ExFat(_) => "exFAT",
             Self::Ntfs(_) => "NTFS",
         }
     }
 
-    /// Whether what it has can be changed. Of the NTFS ones, only ours.
+    /// Whether what it has can be changed.
     pub fn can_write(&self) -> bool {
         match self {
             Self::Fat(_) => true,
-            Self::Ntfs(volume) => volume.is_own(),
+            Self::ExFat(_) | Self::Ntfs(_) => self.only_read().is_none(),
+        }
+    }
+
+    /// Why it cannot be changed, if it cannot.
+    pub fn only_read(&self) -> Option<OnlyRead> {
+        match self {
+            Self::Fat(_) => None,
+            Self::ExFat(volume) => volume.only_read(),
+            Self::Ntfs(volume) => volume.only_read(),
         }
     }
 
     pub fn flush(&mut self) -> Result {
-        both!(self, volume => volume.flush())
+        each!(self, volume => volume.flush())
     }
 
     pub fn tick(&mut self) -> Result {
-        both!(self, volume => volume.tick())
+        each!(self, volume => volume.tick())
     }
 
     pub fn finish(&mut self) -> Result {
-        both!(self, volume => volume.finish())
+        each!(self, volume => volume.finish())
     }
 
     pub fn unmount(self) -> Result<Disk> {
-        both!(self, volume => volume.unmount())
+        each!(self, volume => volume.unmount())
     }
 
     /// Clusters it has and sectors in each.
     pub fn geometry(&self) -> (u32, u32) {
-        both!(self, volume => volume.geometry())
+        each!(self, volume => volume.geometry())
     }
 
     /// Its serial number and its name.
     pub fn identity(&mut self) -> Result<(u32, String)> {
-        both!(self, volume => volume.identity())
+        each!(self, volume => volume.identity())
     }
 
     /// Changes its name.
     pub fn set_label(&mut self, label: &str) -> Result {
-        both!(self, volume => volume.set_label(label))
+        each!(self, volume => volume.set_label(label))
     }
 
     /// The extended attributes of a file, as they are in the disk.
     pub fn extended(&mut self, entry: &Entry) -> Result<Vec<u8>> {
         match self {
-            Self::Fat(_) => Err(Status::EXTENDED_NOT_SUPPORTED),
+            Self::Fat(_) | Self::ExFat(_) => Err(Status::EXTENDED_NOT_SUPPORTED),
             Self::Ntfs(volume) => volume.extended(entry),
         }
     }
 
     pub fn set_extended(&mut self, entry: &Entry, data: &[u8], summary: &[u8]) -> Result {
         match self {
-            Self::Fat(_) if data.is_empty() => Ok(()),
-            Self::Fat(_) => Err(Status::EXTENDED_NOT_SUPPORTED),
+            Self::Fat(_) | Self::ExFat(_) if data.is_empty() => Ok(()),
+            Self::Fat(_) | Self::ExFat(_) => Err(Status::EXTENDED_NOT_SUPPORTED),
             Self::Ntfs(volume) => volume.set_extended(entry, data, summary),
         }
     }
 
     pub fn capacity(&self) -> u64 {
-        both!(self, volume => volume.capacity())
+        each!(self, volume => volume.capacity())
     }
 
     pub fn root(&self) -> Entry {
-        both!(self, volume => volume.root())
+        each!(self, volume => volume.root())
     }
 
     pub fn is_root(entry: &Entry) -> bool {
@@ -173,69 +209,83 @@ impl Volume {
     }
 
     pub fn free_clusters(&mut self) -> Result<u32> {
-        both!(self, volume => volume.free_clusters())
+        each!(self, volume => volume.free_clusters())
     }
 
     /// Reads from `offset` and returns how many bytes there were.
     pub fn read(&mut self, entry: &Entry, offset: u64, buffer: &mut [u8]) -> Result<usize> {
-        both!(self, volume => volume.read(entry, offset, buffer))
+        each!(self, volume => volume.read(entry, offset, buffer))
     }
 
     /// The same read, to be done without holding the volume. `None` if it has to be done here.
     pub fn plan(&mut self, entry: &Entry, offset: u64, length: usize) -> Result<Option<Flight>> {
-        both!(self, volume => volume.plan(entry, offset, length))
+        each!(self, volume => volume.plan(entry, offset, length))
     }
 
     /// Writes at `offset`, extending the file if needed.
     pub fn write(&mut self, entry: &mut Entry, offset: u64, data: &[u8]) -> Result {
-        both!(self, volume => volume.write(entry, offset, data))
+        each!(self, volume => volume.write(entry, offset, data))
     }
 
     /// Bytes of each cluster.
     pub fn unit(&self) -> usize {
-        both!(self, volume => volume.unit())
+        each!(self, volume => volume.unit())
     }
 
     /// Changes the size, and what grows keeps whatever the disk had.
     pub fn reserve(&mut self, entry: &mut Entry, size: u64) -> Result {
         match self {
             Self::Fat(volume) => volume.reserve(entry, size),
+            Self::ExFat(volume) => volume.set_size(entry, size),
             // It already remembers up to where it has been written.
             Self::Ntfs(volume) => volume.set_size(entry, size),
         }
     }
 
     pub fn clusters(&mut self, entry: &Entry) -> Result<Vec<u32>> {
-        both!(self, volume => volume.clusters(entry))
+        match self {
+            Self::Fat(volume) => volume.clusters(entry),
+            // Only the page file needs them, which is in `C:`.
+            Self::ExFat(_) => Err(Status::NOT_SUPPORTED),
+            Self::Ntfs(volume) => volume.clusters(entry),
+        }
     }
 
     /// Reads some clusters already known, without going through the entry of the file.
     pub fn read_at(&mut self, clusters: &[u32], offset: u64, buffer: &mut [u8]) -> Result {
-        both!(self, volume => volume.read_at(clusters, offset, buffer))
+        match self {
+            Self::Fat(volume) => volume.read_at(clusters, offset, buffer),
+            Self::ExFat(_) => Err(Status::NOT_SUPPORTED),
+            Self::Ntfs(volume) => volume.read_at(clusters, offset, buffer),
+        }
     }
 
     pub fn write_at(&mut self, clusters: &[u32], offset: u64, data: &[u8]) -> Result {
-        both!(self, volume => volume.write_at(clusters, offset, data))
+        match self {
+            Self::Fat(volume) => volume.write_at(clusters, offset, data),
+            Self::ExFat(_) => Err(Status::NOT_SUPPORTED),
+            Self::Ntfs(volume) => volume.write_at(clusters, offset, data),
+        }
     }
 
     /// Changes the size. Whatever grows is zeros.
     pub fn set_size(&mut self, entry: &mut Entry, size: u64) -> Result {
-        both!(self, volume => volume.set_size(entry, size))
+        each!(self, volume => volume.set_size(entry, size))
     }
 
     /// Contents of a folder, with `.` and `..` if it has them.
     pub fn list(&mut self, directory: &Entry) -> Result<Vec<Entry>> {
-        both!(self, volume => volume.list(directory))
+        each!(self, volume => volume.list(directory))
     }
 
     pub fn find(&mut self, directory: &Entry, name: &str) -> Result<Option<Entry>> {
-        both!(self, volume => volume.find(directory, name))
+        each!(self, volume => volume.find(directory, name))
     }
 
     /// Whether an entry is one of those of a folder.
     pub fn is_in(&self, entry: &Entry, folder: &Entry) -> bool {
         match self {
-            Self::Fat(_) => fat::Volume::is_in(entry, folder),
+            Self::Fat(_) | Self::ExFat(_) => fat::Volume::is_in(entry, folder),
             Self::Ntfs(_) => ntfs::Volume::is_in(entry, folder),
         }
     }
@@ -243,7 +293,7 @@ impl Volume {
     /// When a folder was created and when it changed, as the disk says. The root of FAT32 has no
     /// dates.
     pub fn times(&mut self, folder: &Entry) -> Result<[i64; 2]> {
-        both!(self, volume => volume.times(folder))
+        each!(self, volume => volume.times(folder))
     }
 
     /// Creates a file or a folder. The name must not already exist.
@@ -261,6 +311,7 @@ impl Volume {
     ) -> Result<Entry> {
         match self {
             Self::Fat(volume) => volume.create(parent, name, attributes),
+            Self::ExFat(volume) => volume.create(parent, name, attributes),
             Self::Ntfs(volume) => volume.create(parent, name, attributes, descriptor),
         }
     }
@@ -273,14 +324,14 @@ impl Volume {
     /// The security descriptor of a file as the disk has it.
     pub fn security(&mut self, entry: &Entry) -> Result<Option<Vec<u8>>> {
         match self {
-            Self::Fat(_) => Ok(None),
+            Self::Fat(_) | Self::ExFat(_) => Ok(None),
             Self::Ntfs(volume) => volume.security(entry),
         }
     }
 
     pub fn set_security(&mut self, entry: &Entry, descriptor: &[u8]) -> Result {
         match self {
-            Self::Fat(_) => Err(Status::NOT_SUPPORTED),
+            Self::Fat(_) | Self::ExFat(_) => Err(Status::NOT_SUPPORTED),
             Self::Ntfs(volume) => volume.set_security(entry, descriptor),
         }
     }
@@ -307,13 +358,13 @@ impl Volume {
         name: &str,
         replaced: Option<&Entry>,
     ) -> Result<Entry> {
-        both!(self, volume => volume.rename(entry, parent, name, replaced))
+        each!(self, volume => volume.rename(entry, parent, name, replaced))
     }
 
     /// Gives a file one more name.
     pub fn link(&mut self, entry: &Entry, parent: &Entry, name: &str) -> Result<Entry> {
         match self {
-            Self::Fat(_) => Err(Status::NOT_SUPPORTED),
+            Self::Fat(_) | Self::ExFat(_) => Err(Status::NOT_SUPPORTED),
             Self::Ntfs(volume) => volume.link(entry, parent, name),
         }
     }
@@ -321,7 +372,7 @@ impl Volume {
     /// How many names a file has.
     pub fn links(&mut self, entry: &Entry) -> Result<u32> {
         match self {
-            Self::Fat(_) => Ok(1),
+            Self::Fat(_) | Self::ExFat(_) => Ok(1),
             Self::Ntfs(volume) => volume.links(entry),
         }
     }
@@ -329,29 +380,33 @@ impl Volume {
     /// The paths of a file that has several names. Empty if it only has one.
     pub fn paths(&mut self, entry: &Entry) -> Result<Vec<String>> {
         match self {
-            Self::Fat(_) => Ok(Vec::new()),
+            Self::Fat(_) | Self::ExFat(_) => Ok(Vec::new()),
             Self::Ntfs(volume) => volume.paths(entry),
         }
     }
 
     /// If there are many changes, saves them: what is done next will be saved in the same step.
     pub fn make_room(&mut self) -> Result {
-        both!(self, volume => volume.make_room())
+        each!(self, volume => volume.make_room())
     }
 
     /// Changes the data of an entry, except the name.
     pub fn update(&mut self, entry: &Entry) -> Result {
-        both!(self, volume => volume.update(entry))
+        each!(self, volume => volume.update(entry))
     }
 
     /// Turns a file or a folder, which must be empty, into a link.
     pub fn set_link(&mut self, entry: &mut Entry, data: &[u8]) -> Result {
-        both!(self, volume => volume.set_link(entry, data))
+        match self {
+            Self::Fat(volume) => volume.set_link(entry, data),
+            Self::ExFat(_) => Err(Status::NOT_SUPPORTED),
+            Self::Ntfs(volume) => volume.set_link(entry, data),
+        }
     }
 
     /// Deletes a file, or a folder that is already empty. If it has more names, only this one goes.
     pub fn remove(&mut self, entry: &Entry) -> Result {
-        both!(self, volume => volume.remove(entry))
+        each!(self, volume => volume.remove(entry))
     }
 
     pub fn is_empty(&mut self, directory: &Entry) -> Result<bool> {
@@ -362,6 +417,6 @@ impl Volume {
 
     /// Walks the whole volume and says what is wrong with it. Empty list: nothing.
     pub fn check(&mut self) -> Result<Vec<String>> {
-        both!(self, volume => volume.check())
+        each!(self, volume => volume.check())
     }
 }

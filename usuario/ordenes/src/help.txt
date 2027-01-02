@@ -244,6 +244,18 @@ FORFILES [/P path] [/M mask] [/S] [/C command] [/D [+ | -]{dd/MM/yyyy | days}]
 In the command: @file, @fname (without extension), @ext, @path, @relpath,
 @isdir, @fsize, @fdate and @ftime. 0xHH is the character with that code:
 0x22 is a quote.
+= format: Erases a drive plugged in by USB and leaves it empty.
+FORMAT volume [/FS:file-system] [/V:label] [/A:size] [/Q]
+
+  volume           The letter of the drive, with its colon.
+  /FS:file-system  FAT32, exFAT or NTFS. The default is the one it has.
+  /V:label         The name of the drive.
+  /A:size          The size of the clusters, in bytes or as 64K.
+  /Q               Quick format. In windrost it always is.
+
+It always asks before, and only an answer of yes erases anything. Everything in
+the drive is lost. The disk of windrost cannot be formatted, nor can disks with
+a GPT table or with several partitions that it does not know.
 = ftype: Displays or modifies file types used in file associations.
 FTYPE [fileType[=[openCommandString]]]
 

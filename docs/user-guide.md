@@ -150,6 +150,7 @@ return the same exit codes.
 | `fc` | Compare two files, as text or with `/b` |
 | `xcopy`, `robocopy` | Copy whole folders. `robocopy /mir` leaves the second one the same as the first |
 | `attrib`, `tree`, `forfiles` | Change attributes, draw a folder tree and run a command for each file |
+| `format` | Erase a USB stick and leave it empty; see [USB sticks](#usb-sticks) |
 | `tar` | Create and extract `.tar`, `.zip`, `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.tar.lzma`, `.tar.zst` and `.7z`. It asks for the password of a `.zip` or a `.7z` that has one, or takes it from `--passphrase`; `--options zip:encryption=aes256` makes a `.zip` with it. A `.7z` cannot be changed with `-r` or `-u` |
 | `certutil` | Digest of a file (`-hashfile`), Base64 and hexadecimal (`-encode`, `-decode`, `-encodehex`, `-decodehex`), certificates and private keys; see [Certificates](#certificates) |
 | `clip`, `choice`, `chcp`, `help` | Copy to the clipboard, ask in a `.bat`, show and change the code page of the console (65001, UTF-8, at the start) and list the commands |
@@ -1028,14 +1029,39 @@ Neither the photo nor the file shows names or whole addresses of the devices aro
 
 ### USB sticks
 
-A USB stick with FAT32 or NTFS is one more drive, from `D:` onwards. Those with NTFS can only be read. In VirtualBox, give it to the machine in
-**Devices > USB**: while windrost has it, Windows does not.
+A USB stick with FAT32, exFAT or NTFS is one more drive, from `D:` onwards. In VirtualBox, give it to the
+machine in **Devices > USB**: while windrost has it, Windows does not.
+
+**Before unplugging it, eject it**: right-click the drive and choose **Eject**. It saves what was pending and says
+when it can be taken out. If a program has something open in it, it says so and does not eject it.
 
 > [!IMPORTANT]
-> Wait a couple of seconds after copying before you unplug it. There is no option to eject it, and what
-> has not been saved by then is lost.
+> Sticks have no journal. Unplugging one without ejecting it, or a power cut, can lose the last changes, and
+> one with NTFS can only be read from then on, until it is checked in Windows with `chkdsk /f`.
 
-windrost never formats a stick. One with exFAT, as many large ones come, does not appear.
+To **format** it, right-click it and choose **Format…**, or use `format` in the console:
+
+```
+format E: /FS:exFAT /V:PHOTOS
+```
+
+- The formats are FAT32, exFAT and NTFS. FAT32 is understood by everything, but its files cannot be over 4 GB.
+- It always asks before, with the name of the drive and its size. **Everything in it is lost**, and there is
+  no switch to skip the question.
+- `C:` can be neither formatted nor ejected.
+- It refuses a stick with a GPT table or with several partitions that it does not know, because it is
+  not clear what would be lost.
+- A stick that windrost does not understand also has a letter, so that it can be formatted.
+
+If a drive can only be read, **Properties** says why:
+
+| Reason | What to do |
+|---|---|
+| It was removed without ejecting it | Check it in Windows, with `chkdsk /f` |
+| Windows left changes half done in its log | Plug it in Windows and eject it there |
+| There is a hibernated Windows in it | Start that Windows and shut it down completely |
+| Something in it is damaged | Copy what you need, and check it in Windows or format it |
+| It is write-protected | Move its switch, if it has one |
 
 ### Power cuts
 

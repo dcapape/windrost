@@ -742,6 +742,9 @@ impl Call<'_> {
             (Object::ConsoleOutput(console()), file::OPENED)
         } else if is("NUL") {
             (Object::Null, file::OPENED)
+        } else if let Some(letter) = fs::device::letter(&path) {
+            let drive = fs::device::Device::open(letter, how.access, how.disposition)?;
+            (Object::Extra(Arc::new(drive)), file::OPENED)
         } else {
             let options = OpenOptions {
                 access: self.arg(1)? as u32,
@@ -1422,6 +1425,7 @@ impl Call<'_> {
             Object::Null => file::DEVICE_NULL,
             Object::Pipe(_) | Object::PipeFolder => file::DEVICE_PIPE,
             Object::Extra(extra) if extra.kind() == nt::object::MAILSLOT => file::DEVICE_MAILSLOT,
+            Object::Extra(extra) if extra.kind() == nt::object::VOLUME => file::DEVICE_DISK,
             Object::File(_) => file::DEVICE_DISK,
             Object::Device(device) => device.file().kind().0,
             _ => return Err(Status::OBJECT_TYPE_MISMATCH),
@@ -2748,10 +2752,39 @@ impl Call<'_> {
         }
     }
 
+    /// Nothing if it is not a whole drive, as `\\.\D:`. It is the same in `NtFsControlFile`.
+    fn control_volume(&self, object: &Object) -> Option<Result<Status>> {
+        let drive: Arc<fs::device::Device> = names::cast(object.clone()).ok()?;
+        Some(self.control_drive(&drive))
+    }
+
+    fn control_drive(&self, drive: &fs::device::Device) -> Result<Status> {
+        /// None of the orders has more.
+        const MOST: usize = 128;
+        let order = self.arg(5)? as u32;
+        let (input, size) = (self.arg(6)?, self.arg(7)? as u32 as usize);
+        let (output, room) = (self.arg(8)?, self.arg(9)? as u32 as usize);
+        let input = self.read_bytes(input, size.min(MOST))?;
+        let mut answer = drive.control(order, &input)?;
+        if answer.len() > room {
+            if order != nt::volume::QUERY_PROPERTY || room < 8 {
+                return Err(Status::BUFFER_TOO_SMALL);
+            }
+            answer.truncate(room);
+        }
+        if !answer.is_empty() {
+            self.process.space.lock().write(output, &answer)?;
+        }
+        self.complete_io(None, self.arg(4)?, answer.len() as u64)
+    }
+
     // NtDeviceIoControlFile(file, event, routine, context, status, command, data, size, response,
     // size). Those of the drivers and, of ours, only the wait for a socket.
     fn control_device(&self) -> Result<Status> {
         let object = self.object(0)?;
+        if let Some(result) = self.control_volume(&object) {
+            return result;
+        }
         let (via, link) = match &object {
             Object::Afd(afd) => (afd.via(), &afd.link),
             Object::Socket(socket) => (socket.via(), &socket.link),
@@ -2761,6 +2794,11 @@ impl Call<'_> {
                 let output = (self.arg(8)?, self.arg(9)? as u32);
                 let request = file.control(self.process, self.arg(5)? as u32, input, output)?;
                 return file.start(request, self.completion(Some(&file.link))?);
+            }
+            Object::File(file) if self.arg(5)? as u32 == nt::volume::STEP_ASIDE => {
+                let does = self.read_bytes(self.arg(6)?, (self.arg(7)? as usize).min(1))?;
+                file.step_aside(does.iter().any(|&byte| byte != 0))?;
+                return self.complete_io(None, self.arg(4)?, 0);
             }
             _ => return Err(Status::INVALID_DEVICE_REQUEST),
         };

@@ -9,6 +9,7 @@ use comun::nt::Status;
 pub const STANDARD: u32 = 0x10;
 pub const LIST: u32 = 0x20;
 pub const FILE_NAME: u32 = 0x30;
+pub const OBJECT: u32 = 0x40;
 pub const SECURITY: u32 = 0x50;
 pub const VOLUME_NAME: u32 = 0x60;
 pub const VOLUME_INFORMATION: u32 = 0x70;
@@ -266,6 +267,23 @@ pub fn unprotect(data: &mut [u8], magic: &[u8; 4]) -> Result {
         data[end..end + 2].copy_from_slice(&kept);
     }
     Ok(())
+}
+
+/// Gives something protected the number that follows that of what there was in its place. Without a
+/// journal, it is what tells that it is half written.
+pub fn renumber(data: &mut [u8], old: &[u8]) {
+    let mut magic = [0; 4];
+    magic.copy_from_slice(&data[..4]);
+    let table = u16_at(old, 4) as usize;
+    let number = match old[..4] == magic && table + 2 <= SECTOR {
+        true => u16_at(old, table),
+        false => 0,
+    };
+    if unprotect(data, &magic).is_ok() {
+        let table = u16_at(data, 4) as usize;
+        put16(data, table, if number >= 0xFFFE { 1 } else { number + 1 });
+        protect(data);
+    }
 }
 
 /// A piece of a file, in one of its records.

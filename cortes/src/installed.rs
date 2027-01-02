@@ -8,7 +8,7 @@ use crate::fs::partitions;
 use crate::fs::volume::{FormatOptions, Volume};
 use crate::{Failure, failed};
 use comun::nt::Status;
-use gpt::{Guid, Partition, Table, mbr};
+use gpt::{Guid, Partition, Table};
 
 const OWN: Guid = Guid::random([7; 16]);
 const OTHER: Guid = Guid::random([8; 16]);
@@ -37,14 +37,9 @@ fn table(sectors: u32) -> Table {
     table
 }
 
-/// Opens it as the kernel does, whichever its table is.
-pub fn mount(mut disk: Disk) -> Result<Volume, Status> {
-    let mut first = [0; SECTOR];
-    disk.read(0, &mut first)?;
-    match mbr::is_protective(&first) {
-        true => Volume::mount_partition(disk, OWN),
-        false => Volume::mount(disk),
-    }
+/// Opens it as the kernel does.
+pub fn mount(disk: Disk) -> Result<Volume, Status> {
+    Volume::mount_partition(disk, OWN)
 }
 
 fn after(mut image: Image, events: Vec<Event>) -> Image {

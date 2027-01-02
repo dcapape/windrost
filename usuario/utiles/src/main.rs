@@ -14,6 +14,7 @@ mod compare;
 mod console;
 mod findstr;
 mod forfiles;
+mod format;
 mod icacls;
 mod net;
 mod net_folders;
@@ -47,6 +48,7 @@ fn run(order: &str, arguments: &[String]) -> Result<u8> {
         "fc" => compare::run,
         "findstr" => findstr::run,
         "forfiles" => forfiles::run,
+        "format" => format::run,
         "help" => help::run,
         "icacls" => icacls::run,
         "net" => net::run,

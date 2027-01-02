@@ -6,7 +6,7 @@ use crate::overlapped::{self, Overlapped, transfer};
 use crate::text::{pointer, to_wide, wide};
 use crate::{Bool, SetLastError, error, fail, finish};
 use alloc::vec::Vec;
-use comun::nt::{IoStatus, Status, UnicodeString, file, link};
+use comun::nt::{IoStatus, Status, UnicodeString, file, link, volume};
 use core::ptr;
 
 /// The kind of reparse point that something with these attributes is.
@@ -151,7 +151,12 @@ pub unsafe extern "system" fn DeviceIoControl(
     overlapped: *mut Overlapped,
 ) -> Bool {
     let send = match order {
-        link::GET | link::SET => NtFsControlFile,
+        link::GET
+        | link::SET
+        | volume::LOCK
+        | volume::UNLOCK
+        | volume::DISMOUNT
+        | volume::IS_MOUNTED => NtFsControlFile,
         _ => NtDeviceIoControlFile,
     };
     SetLastError(0);

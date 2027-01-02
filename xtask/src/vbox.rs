@@ -697,6 +697,14 @@ impl Vm<'_> {
         manage(&["storagectl", self.name, "--name", "USB", "--add", "usb"]).map(drop)
     }
 
+    /// The one that the test plugs in and out.
+    fn stick(&self) -> &'static stick::Shape {
+        match self.name.ends_with("usb-eject") {
+            true => &stick::EJECTED,
+            false => &stick::USUAL,
+        }
+    }
+
     /// Plugs a stick into one of the ports, also with the machine on, or unplugs it.
     pub fn plug_stick(&self, port: &str, stick: Option<&Path>) -> Result {
         let place = ["--storagectl", "USB", "--port", port, "--type", "hdd"];
@@ -970,9 +978,14 @@ impl Vm<'_> {
                 let folder = shared::folder(&self.shared(), shared::LATER);
                 self.share(shared::LATER, &folder, "", true)?;
             }
-            "enchufar" => self.plug_stick("1", Some(&stick::USUAL.path(self.folder)))?,
+            "enchufar" => self.plug_stick("1", Some(&self.stick().path(self.folder)))?,
             // The one it has started from.
             "sacar" => self.plug_stick("0", None)?,
+            // With the same that does the cuts, which does not know how the machine has gone.
+            "revisar" => {
+                let stick = self.folder.join(format!("{arguments}.vhd"));
+                stick::check(&stick)?;
+            }
             "meter" => {
                 let stick = self.folder.join(format!("{arguments}.vhd"));
                 self.plug_stick("0", Some(&stick))?;
@@ -980,7 +993,7 @@ impl Vm<'_> {
             "desenchufar" => {
                 self.plug_stick("1", None)?;
                 let (name, text) = arguments.split_once('=').ok_or("the text is missing")?;
-                if stick::look(&stick::USUAL, self.folder, name)? != text.as_bytes() {
+                if stick::look(self.stick(), self.folder, name)? != text.as_bytes() {
                     return Err(format!("{name} is not in the stick as it was written").into());
                 }
             }

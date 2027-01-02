@@ -9,7 +9,7 @@ use crate::page_handlers::Handlers;
 use crate::text::*;
 use crate::wininet::dates::{FileTimeToSystemTime, SystemTime};
 use crate::words::StrFormatByteSizeW;
-use crate::{bin, effective_page, link, security_page};
+use crate::{bin, drive, effective_page, link, security_page};
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
@@ -160,6 +160,7 @@ mod id {
     pub const ACCESSED: i32 = 110;
     pub const READ_ONLY: i32 = 111;
     pub const HIDDEN: i32 = 112;
+    pub const REASON: i32 = 113;
 }
 
 /// What has been counted of a folder so far.
@@ -237,7 +238,7 @@ fn grouped(number: u64) -> String {
     text
 }
 
-fn short_size(bytes: u64) -> Vec<u16> {
+pub fn short_size(bytes: u64) -> Vec<u16> {
     let mut text = [0; 64];
     // SAFETY: the available room is stated.
     unsafe { StrFormatByteSizeW(bytes as i64, text.as_mut_ptr(), text.len() as u32) };
@@ -390,19 +391,33 @@ fn template(are_several: bool) -> Vec<u32> {
         (BUTTON, CHECK, area(60), id::READ_ONLY, "Solo lectura"),
         (BUTTON, CHECK, area(140), id::HIDDEN, "Oculto"),
         line(y + 26),
+        (STATIC, 0, [8, y + 30, 211, 18], id::REASON, ""),
     ]);
     page_template(&controls)
 }
 
+const CHILD: u32 = 0x5000_0000; // and visible
+
 /// `DLGTEMPLATE` of a page with those controls.
 pub fn page_template(controls: &[Control]) -> Vec<u32> {
-    const CHILD: u32 = 0x5000_0000; // and visible
+    template_of(CHILD, "", [227, 200], controls)
+}
+
+/// The one of a window of its own.
+pub fn dialog_template(title: &str, size: [u16; 2], controls: &[Control]) -> Vec<u32> {
+    /// With title, its button to close, a thin border and in the middle of its owner.
+    const WINDOW: u32 = 0x90C8_0880;
+    template_of(WINDOW, title, size, controls)
+}
+
+fn template_of(style: u32, title: &str, size: [u16; 2], controls: &[Control]) -> Vec<u32> {
     const FONT: u32 = 0x40;
     let mut data: Vec<u16> = Vec::new();
-    let style = CHILD | FONT;
+    let style = style | FONT;
     data.extend([style as u16, (style >> 16) as u16, 0, 0]);
     // How many controls, position, size, menu, class and title.
-    data.extend([controls.len() as u16, 0, 0, 227, 200, 0, 0, 0]);
+    data.extend([controls.len() as u16, 0, 0, size[0], size[1], 0, 0]);
+    data.extend(terminated(&wide(title)));
     data.push(8);
     data.extend(terminated(&wide("MS Shell Dlg")));
     for &(class, style, place, id, text) in controls {
@@ -561,6 +576,7 @@ fn start(dialog: u64, state: &mut State) {
         set_text(dialog, id::SIZE, &size_text(total));
         set_text(dialog, id::EXTRA_LABEL, &wide("Libre:"));
         set_text(dialog, id::EXTRA, &size_text(free));
+        set_text(dialog, id::REASON, &wide(drive::why_only_read(&root)));
         return;
     }
     set_text(dialog, id::PLACE, &own_folder(path));
