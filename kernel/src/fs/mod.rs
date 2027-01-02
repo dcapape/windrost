@@ -462,6 +462,17 @@ fn changes(access: u32, disposition: u32) -> bool {
         || !matches!(disposition, file::OPEN | file::OPEN_IF | file::CREATE)
 }
 
+/// What opening something that exists asks for besides, because of what is done with what it had.
+fn needed_to_rewrite(disposition: u32) -> u32 {
+    const NEW: u32 = file::WRITE_EXTENDED | file::WRITE_ATTRIBUTES;
+    match disposition {
+        file::OPEN | file::OPEN_IF | file::CREATE => 0,
+        // It is another file in its place.
+        file::SUPERSEDE => NEW | file::DELETE,
+        _ => NEW | file::WRITE_DATA,
+    }
+}
+
 /// Does `share` allow someone else to have the file open with these permissions?
 fn allows(share: u32, access: u32) -> bool {
     (access & READ_ACCESS == 0 || share & file::SHARE_READ != 0)
@@ -648,6 +659,13 @@ impl Files {
             .ok_or(Status::INVALID_HANDLE)
     }
 
+    /// What can be done with an open file: if everything possible was asked for, what that was.
+    fn access(&mut self, id: u64) -> Result<u32> {
+        let mut handles = self.shared(id)?.handles.iter();
+        let handle = handles.find(|handle| handle.id == id);
+        Ok(handle.map_or(0, |handle| handle.access))
+    }
+
     /// The data of a file, with the name that a handle has opened it with.
     fn entry(&mut self, id: u64) -> Result<Entry> {
         let shared = self.shared(id)?;
@@ -711,12 +729,7 @@ impl Files {
             }
             return;
         };
-        if !matches!(
-            request.disposition,
-            file::OPEN | file::OPEN_IF | file::CREATE
-        ) {
-            access |= file::WRITE_DATA;
-        }
+        access |= needed_to_rewrite(request.disposition);
         if self.check(&entry, &found.path, access).is_err() {
             self.note_use(Kind::Denied, 0, &found.path, &entry, access, false);
         }
@@ -787,12 +800,13 @@ impl Files {
                 self.check(entry, &path, file::EXECUTE)?;
             }
             Some(entry) => {
-                let rewrites = !matches!(
-                    request.disposition,
-                    file::OPEN | file::OPEN_IF | file::CREATE
-                );
-                let needed = access | if rewrites { file::WRITE_DATA } else { 0 };
-                access |= self.check(entry, &path, needed)?;
+                let needed = access | needed_to_rewrite(request.disposition);
+                let mut given = self.check(entry, &path, needed)?;
+                if entry.attributes & fat::READ_ONLY != 0 && !entry.is_directory() {
+                    // Of everything that is possible, writing in it is not.
+                    given &= !(WRITE_ACCESS | file::DELETE_CHILD);
+                }
+                access |= given;
             }
         }
         let Some(entry) = existing else {
@@ -910,6 +924,10 @@ impl Files {
             security::may_open(self.letter, path, specific)?;
             granted &= self.granted(path, entry.is_directory(), specific, maximum);
         }
+        // Only this name would go, and the others would stay in their folders.
+        if paths.len() > 1 && granted & file::DELETE == 0 && self.is_emptied(path) {
+            granted |= file::DELETE;
+        }
         if specific & !granted != 0 {
             return Err(Status::ACCESS_DENIED);
         }
@@ -948,6 +966,15 @@ impl Files {
             true => access::ALL,
             false => access::ALL & !CHANGES,
         }
+    }
+
+    /// Whether the folder where something is lets the current thread delete what is inside.
+    fn is_emptied(&self, path: &str) -> bool {
+        let folder = path.rfind('\\').map_or("", |at| &path[..at]);
+        let container = security::container();
+        let what = container.as_ref().map(|container| container.what());
+        let level = security::level();
+        self.permissions.granted(folder, true, level, what) & file::DELETE_CHILD != 0
     }
 
     /// Whether the current thread can create something in that path.
@@ -1376,6 +1403,7 @@ fn open_any(path: &str, options: &OpenOptions) -> Result<(OpenFile, u64)> {
     let (letter, rest) = split_drive(path)?;
     if let Some(local) = plugged::find(letter) {
         let (id, information) = local.open(path, access, options)?;
+        let access = local.with(|files| files.access(id))?;
         return Ok((new(id, access, None, Some(local)), information));
     }
     if letter != 'C' {
@@ -1389,7 +1417,10 @@ fn open_any(path: &str, options: &OpenOptions) -> Result<(OpenFile, u64)> {
         let follow = options.options & file::OPEN_REPARSE_POINT == 0;
         detach_images(path, follow, access & file::DELETE != 0);
     }
-    let (id, information) = with_files(|files| files.open(path, access, options))?;
+    let (id, information, access) = with_files(|files| {
+        let (id, information) = files.open(path, access, options)?;
+        Ok((id, information, files.access(id)?))
+    })?;
     Ok((new(id, access, None, None), information))
 }
 

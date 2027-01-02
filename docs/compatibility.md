@@ -771,7 +771,8 @@ with the real ones, on Linux and with Wine, and tested in windrost.
     `CBS.log`: it names them itself. `sfc.dll` tells the installers which ones they are.
   - `secedit` only gives the files their first permissions back: not those of the registry, nor other templates.
   - A file with several names (hard links) can only be used as all of them allow, because each one inherits from
-    its own folder. On Windows, what it has is the same with any name.
+    its own folder. On Windows, what it has is the same with any name. Deleting one of its names is different: as on
+    Windows, it is enough that the folder of that name lets it.
   - The programs of the system get around them, and an administrator can always make something theirs.
   - There are no rules with conditions or for a type of object. The other drives have no
     permissions, and those of processes, events, pipes and the like cannot be changed.

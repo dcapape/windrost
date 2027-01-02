@@ -1,14 +1,18 @@
 //! The page "Acceso efectivo" of the properties of a file or a folder: what a user or a group ends
 //! up being able to do, after adding everything that the rules say. Windows has it in its advanced
-//! options, and works it out with the same function, `AuthzAccessCheck`.
+//! options, and works it out with the same function, `AuthzAccessCheck`. That function only sees the
+//! rules of the file, but its folder can also let it be deleted and its attributes be read: here it
+//! counts, and it says so.
 
 use crate::lazy::lazy;
+use crate::operation::split;
 use crate::property_sheet::{Control, OWN, Page, page_template, set_text};
 use crate::security_page::{descriptor, name_of, whole};
 use crate::text::*;
 use alloc::string::String;
 use alloc::vec::Vec;
 use comun::access::{self, ALL};
+use comun::nt::{file, integrity};
 use core::ptr;
 
 #[path = "../../permissions/src/rights.rs"]
@@ -76,6 +80,8 @@ mod id {
     pub const WHOSE: i32 = 303;
     /// Plus the row: everything goes first, and then each right.
     pub const RIGHT: i32 = 310;
+    /// The name of each row.
+    pub const NAME: i32 = 330;
 }
 
 pub struct State {
@@ -117,7 +123,51 @@ fn account(name: &[u16]) -> Option<Vec<u8>> {
     }
 }
 
-/// Everything that an account can do.
+/// What a folder lets do with what is inside, whatever the rules of each thing say: the right over
+/// the folder, and the one that it gives.
+const BY_FOLDER: [(u32, u32); 2] = [
+    (file::DELETE_CHILD, file::DELETE),
+    (file::READ_DATA, file::READ_ATTRIBUTES),
+];
+
+/// What an account can do with something only because of the folder where it is, or nothing if the
+/// permissions of the folder cannot be seen.
+fn by_folder(who: &[u8], path: &[u16]) -> Option<u32> {
+    let (folder, name) = split(path);
+    if name.is_empty() {
+        return Some(0); // the root of a drive is in none
+    }
+    let rights = granted(who, &descriptor(&whole(folder))?)?;
+    let given = BY_FOLDER.iter().filter(|(over, _)| rights & over != 0);
+    Some(given.fold(0, |all, (_, right)| all | right))
+}
+
+/// Whether the user can delete something that its own rules do not let be deleted.
+pub fn is_deleted_by_folder(path: &[u16], descriptor: &[u8]) -> bool {
+    let (folder, name) = split(path);
+    of_user(descriptor) & file::DELETE == 0
+        && !name.is_empty()
+        && crate::security_page::descriptor(&whole(folder))
+            .is_some_and(|folder| of_user(&folder) & file::DELETE_CHILD != 0)
+}
+
+/// What those rules let the user do, without the rights of an administrator.
+fn of_user(descriptor: &[u8]) -> u32 {
+    let owner = access::part(descriptor, 0).and_then(access::sid);
+    let Some(list) = access::part(descriptor, 3) else {
+        return ALL;
+    };
+    let rules = access::Rules(access::rules_of(list).unwrap_or(&[]));
+    let owner = owner.unwrap_or(&[]);
+    access::granted(rules, owner, integrity::MEDIUM, access::map_generic)
+}
+
+/// Whether the user can change those permissions.
+pub fn can_be_changed(descriptor: &[u8]) -> bool {
+    of_user(descriptor) & file::WRITE_DAC != 0
+}
+
+/// Everything that the rules of a descriptor let an account do.
 fn granted(who: &[u8], descriptor: &[u8]) -> Option<u32> {
     const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
     const NO_AUDIT: u32 = 1;
@@ -175,7 +225,7 @@ pub fn template() -> Vec<u32> {
     for (at, name) in names.chain(RIGHTS.map(|right| right.1)).enumerate() {
         let y = 38 + 11 * at as u16;
         controls.push((BUTTON, CHECK, [14, y, 12, 10], id::RIGHT + at as i32, ""));
-        controls.push((STATIC, 0, [28, y, 190, 10], NONE, name));
+        controls.push((STATIC, 0, [28, y, 190, 10], id::NAME + at as i32, name));
     }
     page_template(&controls)
 }
@@ -193,27 +243,43 @@ impl State {
         let name = String::from_utf16_lossy(&name[..length as usize]);
         let Some(who) = account(&wide(name.trim())).filter(|_| !name.trim().is_empty()) else {
             let text = "No hay ningún usuario ni grupo que se llame así.";
-            return show(dialog, &wide(text), 0);
+            return show(dialog, &wide(text), 0, Some(0));
         };
         let Some(descriptor) = descriptor(&self.path) else {
-            return show(dialog, &wide("No tienes permiso para ver los permisos."), 0);
+            let text = "No tienes permiso para ver los permisos.";
+            return show(dialog, &wide(text), 0, Some(0));
         };
         match granted(&who, &descriptor) {
             Some(rights) => {
                 let text = [wide("Lo que puede hacer "), name_of(&who), wide(":")].concat();
-                show(dialog, &text, rights);
+                show(dialog, &text, rights, by_folder(&who, &self.path));
             }
-            None => show(dialog, &wide("No se puede calcular."), 0),
+            None => show(dialog, &wide("No se puede calcular."), 0, Some(0)),
         }
     }
 }
 
-fn show(dialog: u64, text: &[u16], rights: u32) {
+/// Marks the rights of its own rules and those that only its folder gives. Without the latter, it is
+/// not known whether it gives them.
+fn show(dialog: u64, text: &[u16], own: u32, folder: Option<u32>) {
     const SET_CHECK: u32 = 0xF1;
     set_text(dialog, id::WHOSE, text);
-    let rows = [ALL & !comun::nt::file::SYNCHRONIZE].into_iter();
-    for (at, row) in rows.chain(RIGHTS.map(|right| right.0)).enumerate() {
+    let rights = own | folder.unwrap_or(0);
+    let everything = (ALL & !file::SYNCHRONIZE, "Control total");
+    for (at, (row, name)) in [everything].into_iter().chain(RIGHTS).enumerate() {
         let (control, is_allowed) = (id::RIGHT + at as i32, rights & row == row);
+        let can_come = BY_FOLDER.iter().any(|(_, right)| *right == row);
+        let why = match folder {
+            _ if !can_come || own & row != 0 => "",
+            None => " (no se sabe si su carpeta lo permite)",
+            Some(given) if given & row != 0 => " (lo permite su carpeta)",
+            Some(_) => "",
+        };
+        set_text(
+            dialog,
+            id::NAME + at as i32,
+            &wide(&alloc::format!("{name}{why}")),
+        );
         // SAFETY: it carries no pointers.
         unsafe { SendDlgItemMessageW(dialog, control, SET_CHECK, is_allowed as u64, 0) };
     }
@@ -248,7 +314,7 @@ pub unsafe extern "system" fn procedure(
             }
             // What is marked would be that of another one.
             COMMAND if wparam == TEXT_CHANGED << 16 | id::WHO as u64 => {
-                show(dialog, &[], 0);
+                show(dialog, &[], 0, Some(0));
                 1
             }
             NC_DESTROY => {

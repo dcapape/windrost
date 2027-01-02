@@ -1,15 +1,17 @@
 //! The permissions of a file, as `icacls` and `takeown` read and change them.
 
 use comun::access;
+use comun::nt::{IoStatus, ObjectAttributes, UnicodeString, file};
 pub use ordenes::accounts::{account, name_of};
 use ordenes::descriptor;
 pub use ordenes::descriptor::{Descriptor, Entry};
 use std::ffi::c_void;
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io;
-use std::os::windows::fs::OpenOptionsExt;
-use std::os::windows::io::AsRawHandle;
+use std::os::windows::ffi::OsStrExt;
+use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::path::Path;
+use std::ptr::null_mut;
 
 pub const NONE_MAPPED: u32 = 1332;
 const BUFFER_TOO_SMALL: i32 = 122;
@@ -26,6 +28,26 @@ unsafe extern "system" {
     fn SetKernelObjectSecurity(object: *mut c_void, parts: u32, descriptor: *const u8) -> i32;
 }
 
+#[link(name = "ntdll")]
+unsafe extern "system" {
+    fn NtOpenFile(
+        handle: *mut *mut c_void,
+        access: u32,
+        attributes: *const ObjectAttributes,
+        io: *mut IoStatus,
+        share: u32,
+        options: u32,
+    ) -> u32;
+    fn RtlDosPathNameToNtPathName_U(
+        path: *const u16,
+        name: *mut UnicodeString,
+        part: *mut *mut u16,
+        relative: u64,
+    ) -> u8;
+    fn RtlFreeUnicodeString(text: *mut UnicodeString);
+    fn RtlNtStatusToDosError(status: u32) -> u32;
+}
+
 /// The error of the last function, or nothing if it has worked.
 fn done(result: i32) -> io::Result<()> {
     match result {
@@ -36,13 +58,48 @@ fn done(result: i32) -> io::Result<()> {
 
 /// Opens it only for its permissions. `itself` opens a link and not where it leads.
 pub fn open(path: &Path, rights: u32, itself: bool) -> io::Result<File> {
-    const BACKUP: u32 = 0x0200_0000;
-    const REPARSE_POINT: u32 = 0x0020_0000;
     const SHARE_ALL: u32 = 7;
-    let mut options = OpenOptions::new();
-    options.access_mode(rights).share_mode(SHARE_ALL);
-    options.custom_flags(BACKUP | if itself { REPARSE_POINT } else { 0 });
-    options.open(path)
+    const CASE_INSENSITIVE: u32 = 0x40;
+    const FOR_BACKUP: u32 = 0x4000;
+    let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut name = UnicodeString {
+        length: 0,
+        maximum_length: 0,
+        buffer: null_mut(),
+    };
+    let options = FOR_BACKUP | if itself { file::OPEN_REPARSE_POINT } else { 0 };
+    let (mut handle, mut io) = (null_mut(), IoStatus::default());
+    // SAFETY: the text ends in a null, and the pointers are valid during the calls.
+    unsafe {
+        if RtlDosPathNameToNtPathName_U(path.as_ptr(), &mut name, null_mut(), 0) == 0 {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        let attributes = ObjectAttributes {
+            length: size_of::<ObjectAttributes>() as u32,
+            root_directory: 0,
+            object_name: &name,
+            attributes: CASE_INSENSITIVE,
+            security_descriptor: 0,
+            security_quality_of_service: 0,
+        };
+        // `CreateFile` also asks for waiting for it and for reading its attributes, and whoever owns
+        // it has to be able to change its permissions even if they let nothing.
+        let status = NtOpenFile(
+            &mut handle,
+            rights,
+            &attributes,
+            &mut io,
+            SHARE_ALL,
+            options,
+        );
+        RtlFreeUnicodeString(&mut name);
+        match status {
+            0 => Ok(File::from_raw_handle(handle)),
+            _ => Err(io::Error::from_raw_os_error(
+                RtlNtStatusToDosError(status) as i32
+            )),
+        }
+    }
 }
 
 /// What has permissions: files and folders.
