@@ -313,7 +313,7 @@ Registry tests run only inside windrost, never on the host. [CLAUDE.md](CLAUDE.m
   acceleration. Of real computers, only one laptop has been tried. Use only
   [the image that keeps `C:` in memory](docs/user-guide.md#without-any-disk) on them: the normal one looks
   for disks.
-- **USB and Bluetooth:** only keyboards, mice, USB sticks with FAT32, or NTFS only to read, and, over Bluetooth, also
+- **USB and Bluetooth:** only keyboards, mice, USB sticks with FAT32, exFAT or NTFS, and, over Bluetooth, also
   loudspeakers and headphones. Programs can talk on their own to HID and WinUSB devices.
   Of the Bluetooth adapters that need a firmware file, only those of MediaTek have it, and no real
   adapter has been tested yet.

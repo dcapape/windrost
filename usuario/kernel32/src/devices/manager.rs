@@ -17,7 +17,10 @@ pub const INVALID_DEVICE: u32 = 0x05;
 pub const NO_SUCH_DEVICE_NODE: u32 = 0x0D;
 pub const BUFFER_SMALL: u32 = 0x1A;
 pub const NO_SUCH_VALUE: u32 = 0x25;
+pub const REMOVE_VETOED: u32 = 0x17;
 const NOT_DISABLEABLE: u32 = 0x29;
+/// The closest one that there is for what cannot be taken out.
+pub const NOT_REMOVABLE: u32 = NO_SUCH_DEVICE_NODE;
 pub const NO_SUCH_REGISTRY_KEY: u32 = 0x2E;
 pub const NO_SUCH_DEVICE_INTERFACE: u32 = 0x37;
 
@@ -140,7 +143,6 @@ pub extern "system" fn CM_Reenumerate_DevNode(device: u32, _flags: u32) -> u32 {
 }
 
 fn change(device: u32, action: impl FnOnce(&Node) -> saved::Result) -> u32 {
-    const REMOVE_VETOED: u32 = 0x17;
     const FAILURE: u32 = 0x13;
     const ACCESS_DENIED: u32 = 0x33;
     let Some(node) = nodes::get(device) else {

@@ -8,7 +8,7 @@
 use super::memory::Page;
 use super::xhci::{Controller, Failure, Pipe, Result};
 use super::{Bus, Use};
-use crate::fs::{self, SECTOR};
+use crate::fs::{self, Local, SECTOR};
 use crate::memory::{OutOfMemory, PAGE_SIZE, frames, phys_to_virt};
 use crate::sync::Mutex;
 use crate::{println, scheduler, time};
@@ -296,8 +296,16 @@ impl Stick {
         self.cards[unit as usize].load(Ordering::Relaxed)
     }
 
-    /// Whether there is something inside.
-    fn is_ready(&self, unit: u8) -> Result<bool> {
+    /// It is not going to be used any more: a disk stops turning, and a stick or a card is given back.
+    fn stop(&self, unit: u8, is_removable: bool) -> Result<Outcome> {
+        const GIVE_BACK: u8 = 2;
+        let how = if is_removable { GIVE_BACK } else { 0 };
+        let mut turn = self.turn.lock();
+        self.order(&mut turn, unit, &[START, 0, 0, 0, how, 0], Way::Out, 0)
+    }
+
+    /// Whether there is something inside. If it is only stopped, it can be started.
+    fn is_ready(&self, unit: u8, can_start: bool) -> Result<bool> {
         let mut turn = self.turn.lock();
         let mut simple = |order: [u8; 6]| self.order(&mut turn, unit, &order, Way::Out, 0);
         // It says once each thing that has happened to it, such as having been plugged in.
@@ -306,7 +314,7 @@ impl Stick {
                 Outcome::Done(_) => return Ok(true),
                 Outcome::Refused(reason::ATTENTION, reason::CHANGED) => return Ok(false),
                 Outcome::Refused(reason::ATTENTION, _) => {}
-                Outcome::Refused(reason::NOT_READY, reason::NOT_STARTED) => {
+                Outcome::Refused(reason::NOT_READY, reason::NOT_STARTED) if can_start => {
                     simple([START, 0, 0, 0, 1, 0])?;
                     return Ok(false);
                 }
@@ -448,40 +456,48 @@ impl fs::Drive for Disk {
     }
 }
 
-/// The letters of those that are a drive now.
-static LETTERS: Mutex<Vec<(u64, char)>> = Mutex::new(Vec::new());
+/// Those that are a drive now, with the number of their device.
+static DRIVES: Mutex<Vec<(u64, Arc<Local>)>> = Mutex::new(Vec::new());
 
 /// Before taking them out: it leaves their drives as any other system expects them. Fails if something is
 /// open in any of them.
 pub fn let_go(sticks: &[u64]) -> fs::Result {
-    let letters: Vec<char> = {
-        let all = LETTERS.lock();
+    let drives: Vec<Arc<Local>> = {
+        let all = DRIVES.lock();
         let own = all.iter().filter(|one| sticks.contains(&one.0));
-        own.map(|one| one.1).collect()
+        own.map(|one| one.1.clone()).collect()
     };
-    if letters.iter().any(|&letter| fs::is_used(letter)) {
+    // Those that have been ejected no longer have anything open.
+    let mut left = drives.iter().filter(|drive| !drive.is_gone());
+    if left.clone().any(|drive| drive.is_used()) {
         return Err(Status::DEVICE_BUSY);
     }
-    letters.into_iter().try_for_each(fs::let_go)
+    left.try_for_each(|drive| fs::eject(drive, 0))
 }
 
-fn unplug(letter: char) {
-    fs::unplug(letter);
-    LETTERS.lock().retain(|one| one.1 != letter);
+fn forget(drive: &Arc<Local>) {
+    DRIVES.lock().retain(|one| !Arc::ptr_eq(&one.1, drive));
+}
+
+fn unplug(drive: &Arc<Local>) {
+    fs::unplug(drive);
+    forget(drive);
 }
 
 /// Makes a drive of each of the units, and takes them away when they leave.
-fn look_after(stick: Arc<Stick>, units: u8) {
+fn look_after(stick: Arc<Stick>, units: u8, place: [u32; 2]) {
     /// What there is in a unit.
-    #[derive(Clone, Copy)]
+    #[derive(Clone)]
     enum Place {
         Empty,
         /// It is not known how to use it.
         Strange,
-        Drive(char),
+        Drive(Arc<Local>),
+        /// It is still plugged in, and it is not touched until it is taken out.
+        Ejected,
     }
     // With the card that each one had then.
-    let mut places = [(Place::Empty, 0); MOST_UNITS];
+    let mut places = [const { (Place::Empty, 0) }; MOST_UNITS];
     let mut kinds = Vec::new();
     for unit in 0..units.min(MOST_UNITS as u8) {
         // Those that are neither disks nor say what they are, are left alone.
@@ -494,35 +510,55 @@ fn look_after(stick: Arc<Stick>, units: u8) {
     }
     while !kinds.is_empty() {
         for &(unit, is_removable) in &kinds {
-            let (place, card) = &mut places[unit as usize];
-            let is_ready = match place {
+            let (own, card) = &mut places[unit as usize];
+            if let Place::Drive(drive) = own
+                && drive.is_gone()
+            {
+                forget(drive);
+                if let Some(request) = drive.take_request() {
+                    let old = drive.clone();
+                    let result = reformat(&stick, unit, *card, &request);
+                    // It is opened again even if it has failed: it may have something left.
+                    let new = mount(&stick, unit, *card, is_removable, place, Some(old.letter));
+                    let letter = new.as_ref().map(|drive| drive.letter);
+                    *own = new.map_or(Place::Strange, Place::Drive);
+                    old.answer(result.and(letter.ok_or(Status::NO_SUCH_DEVICE)));
+                } else {
+                    *own = Place::Ejected;
+                    // It no longer matters whether it knows how to do it.
+                    _ = stick.stop(unit, is_removable);
+                }
+            }
+            let is_ready = match own {
                 // It does not change without being unplugged.
-                Place::Drive(_) if !is_removable => stick.with(|_, _| Ok(true)),
-                _ => stick.is_ready(unit),
+                Place::Drive(_) | Place::Ejected if !is_removable => stick.with(|_, _| Ok(true)),
+                Place::Ejected => stick.is_ready(unit, false),
+                _ => stick.is_ready(unit, true),
             };
             let Ok(is_ready) = is_ready else {
-                for (place, _) in places {
-                    if let Place::Drive(letter) = place {
-                        unplug(letter);
+                for (own, _) in &places {
+                    if let Place::Drive(drive) = own {
+                        unplug(drive);
                     }
                 }
                 return;
             };
             let now = stick.card(unit);
-            if !is_ready || now != *card {
-                if let Place::Drive(letter) = place {
-                    unplug(*letter);
+            let is_ejected = matches!(own, Place::Ejected);
+            if !is_ready && !is_ejected || now != *card {
+                if let Place::Drive(drive) = own {
+                    unplug(drive);
                 }
-                (*place, *card) = (Place::Empty, now);
+                (*own, *card) = (Place::Empty, now);
             }
-            match place {
+            match own {
                 Place::Empty if is_ready => {
-                    *place = match mount(&stick, unit, now, is_removable) {
-                        Some(letter) => Place::Drive(letter),
+                    *own = match mount(&stick, unit, now, is_removable, place, None) {
+                        Some(drive) => Place::Drive(drive),
                         None => Place::Strange,
                     };
                 }
-                Place::Drive(letter) => fs::save(*letter),
+                Place::Drive(drive) => fs::save(drive),
                 _ => {}
             }
         }
@@ -530,17 +566,32 @@ fn look_after(stick: Arc<Stick>, units: u8) {
     }
 }
 
-fn mount(stick: &Arc<Stick>, unit: u8, card: u32, is_removable: bool) -> Option<char> {
+/// Erases what there is in a unit and leaves it empty, as someone has asked.
+fn reformat(stick: &Arc<Stick>, unit: u8, card: u32, request: &fs::Request) -> fs::Result {
+    let disk = Disk::open(stick, unit, card).map_err(status)?;
+    let disk = disk.ok_or(Status::NO_SUCH_DEVICE)?;
+    println!("USB: se da formato a una unidad");
+    request.attend(Box::new(disk))
+}
+
+fn mount(
+    stick: &Arc<Stick>,
+    unit: u8,
+    card: u32,
+    is_removable: bool,
+    place: [u32; 2],
+    wanted: Option<char>,
+) -> Option<Arc<Local>> {
     const ALL_PAGES: u8 = 0x3F;
     const PROTECTED: u8 = 0x80;
     let disk = Disk::open(stick, unit, card).ok()??;
     // Those that do not know how to say it, can be written.
     let mode = stick.ask::<4>(unit, &[MODE_SENSE, 0, ALL_PAGES, 0, 4, 0]);
     let can_write = !matches!(mode, Ok(Some([_, _, flags, _])) if flags & PROTECTED != 0);
-    match fs::plug(Box::new(disk), is_removable, can_write) {
-        Ok(letter) => {
-            LETTERS.lock().push((stick.id, letter));
-            Some(letter)
+    match fs::plug(Box::new(disk), is_removable, can_write, Some(place), wanted) {
+        Ok(drive) => {
+            DRIVES.lock().push((stick.id, drive.clone()));
+            Some(drive)
         }
         Err(Status::UNRECOGNIZED_VOLUME) => {
             println!("USB: una unidad que no es para los registros de windrost: no se toca");
@@ -554,7 +605,7 @@ fn mount(stick: &Arc<Stick>, unit: u8, card: u32, is_removable: bool) -> Option<
 }
 
 /// Starts to take care of one that has just been plugged in.
-pub(super) fn start(bus: &Arc<Mutex<Bus>>, id: u64, units: u8) {
+pub(super) fn start(bus: &Arc<Mutex<Bus>>, id: u64, units: u8, place: [u32; 2]) {
     let stick = Arc::new(Stick {
         bus: bus.clone(),
         id,
@@ -563,6 +614,6 @@ pub(super) fn start(bus: &Arc<Mutex<Bus>>, id: u64, units: u8) {
     });
     // Without memory for it, it is as if it were not there.
     _ = scheduler::spawn("memoria USB", scheduler::NORMAL, move || {
-        look_after(stick, units)
+        look_after(stick, units, place)
     });
 }
