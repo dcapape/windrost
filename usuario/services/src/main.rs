@@ -16,6 +16,7 @@ mod names;
 mod native;
 mod session;
 mod store;
+mod superfetch;
 mod task_rights;
 mod tasks;
 
@@ -215,6 +216,7 @@ fn main() {
     thread::spawn(tasks::listen);
     thread::spawn(session::watch);
     thread::spawn(names::serve);
+    thread::spawn(superfetch::watch);
     thread::spawn(watch_networks);
     // SAFETY: it is of that type. It only returns if this is not the one that the kernel has opened.
     unsafe { std::mem::transmute::<*const c_void, extern "system" fn(Serve)>(start)(serve) };

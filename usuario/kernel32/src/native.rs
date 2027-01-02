@@ -469,6 +469,7 @@ unsafe extern "system" {
         label: *const u8,
     ) -> Status;
     pub fn NtSetSystemInformation(class: u32, data: *const u8, size: u32) -> Status;
+    pub fn NtObjectControl(operation: u32, object: u64, a: u64, b: u64, c: u64, d: u64) -> Status;
     pub fn NtSetIoCompletion(
         port: u64,
         key: u64,

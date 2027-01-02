@@ -3,6 +3,7 @@
 mod ahci;
 mod ata;
 mod bounds;
+pub mod cache;
 pub mod device;
 mod disk;
 mod dma;

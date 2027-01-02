@@ -39,6 +39,11 @@ pub const EJECTED: Shape = Shape {
     name: "stick-ejected",
     ..USUAL
 };
+/// The one that comes and goes while somebody is told.
+pub const NOTICED: Shape = Shape {
+    name: "stick-noticed",
+    ..USUAL
+};
 /// The one that is formatted.
 pub const FORMATTED: Shape = Shape {
     name: "stick-formatted",

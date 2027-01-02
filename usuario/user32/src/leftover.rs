@@ -258,7 +258,7 @@ pub unsafe extern "system" fn RegisterDeviceNotificationA(
     flags: u32,
 ) -> u64 {
     // SAFETY: the same as the other one. Nothing of what it looks at is text.
-    unsafe { crate::watch::RegisterDeviceNotificationW(window, what, flags) }
+    unsafe { crate::watch::register(window, what, flags, false) }
 }
 
 // --- Escritorios ---

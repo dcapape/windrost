@@ -198,7 +198,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 212] = [
+const PROGRAMS: [(&str, &str); 214] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -321,6 +321,8 @@ const PROGRAMS: [(&str, &str); 212] = [
     ("virtualbox.exe", TESTS),
     ("shared_folders.exe", TESTS),
     ("usb_eject.exe", TESTS),
+    ("device_notices.exe", TESTS),
+    ("file_cache.exe", TESTS),
     ("usb_format.exe", TESTS),
     ("settings_sound.exe", TESTS),
     ("settings_tree.exe", TESTS),
@@ -675,6 +677,9 @@ const USB_INPUT: &str = "usb-input";
 const USB_KERNEL: &str = "usb-kernel";
 const USB_STICK: &str = "usb-stick";
 const USB_EJECT: &str = "usb-eject";
+const DEVICE_NOTICES: &str = "device-notices";
+/// What is used the most, brought after restarting.
+const FILE_CACHE_RESTART: &str = "file-cache-restart";
 const USB_FORMAT: &str = "usb-format";
 const SIGN_IN_TEST: &str = "sign-in";
 const SIGN_IN_OUTPUT: &str = include_str!("sign-in.txt");
@@ -807,7 +812,7 @@ fn sound_folder(folder: &Path, name: &str) -> PathBuf {
 const STRESS: [&str; 2] = ["bios-stress", "efi-stress"];
 
 /// Tests in which windrost restarts and then shuts itself down.
-const SHUTDOWN: [&str; 19] = [
+const SHUTDOWN: [&str; 20] = [
     OLD_DISK,
     "bios-shutdown",
     "efi-shutdown",
@@ -827,6 +832,7 @@ const SHUTDOWN: [&str; 19] = [
     PERMISSIONS_RESTART,
     AUDIT_RESTART,
     DRIVERS_RESTART,
+    FILE_CACHE_RESTART,
 ];
 const DRIVERS_RESTART: &str = "drivers-restart";
 const PERMISSIONS_RESTART: &str = "permissions-restart";
@@ -2474,7 +2480,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 178] = [
+const SCENARIOS: [Scenario; 181] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -4918,6 +4924,67 @@ const SCENARIOS: [Scenario; 178] = [
         ],
     },
     Scenario {
+        name: DEVICE_NOTICES,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\device_notices.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            ("enchufar", "<enchufar>"),
+            ("desenchufar", "<desenchufar hola.txt=hola>"),
+            ("enchufar otra vez", "<enchufar>"),
+        ],
+        expected: &[
+            "pedidos: 0 true true",
+            "sin ventana: 0",
+            "llega: true",
+            "se va: true",
+            "dejar de pedirlos: (0, 1)",
+            "vuelve: true",
+            "ya no se avisa: true",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: "file-cache",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\file_cache.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "en la caché: true",
+            "cuenta como libre: true",
+            "sin el disco: true",
+            "tamaños: 0 true 0",
+            "vaciar: 1 true",
+            "del disco: true",
+            "límite: 1 true",
+            "sin límite: 1",
+            "por adelantado: 1 true true",
+            "memoria de sobra: [0, 1]",
+            "falta: 0",
+            "y la caché la ha dejado: true",
+            "vuelve: 0",
+            "otra vez: [0, 1]",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: FILE_CACHE_RESTART,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\file_cache.exe restart",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "cargada: true",
+            "apuntada: true",
+            "la usada ya estaba: true",
+            "Apagando.",
+        ],
+    },
+    Scenario {
         name: USB_EJECT,
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\usb_eject.exe",
@@ -7260,6 +7327,7 @@ fn run_temporary(
             USB_KERNEL,
             USB_STICK,
             USB_EJECT,
+            DEVICE_NOTICES,
             USB_FORMAT,
             SAVED_STATE[1],
             adapter::NAME,
@@ -7287,6 +7355,11 @@ fn run_temporary(
                 USB_EJECT => {
                     let files = [("hola.txt", b"hola".to_vec())];
                     stick::make(&stick::EJECTED, folder, &files)?;
+                    vm.add_sticks()?;
+                }
+                DEVICE_NOTICES => {
+                    let files = [("hola.txt", b"hola".to_vec())];
+                    stick::make(&stick::NOTICED, folder, &files)?;
                     vm.add_sticks()?;
                 }
                 USB_FORMAT => {

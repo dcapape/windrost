@@ -9,7 +9,7 @@ use crate::store::Settings;
 use comun::service::{kind, start};
 
 /// Name, what it is called for a person, and what it does.
-const SERVICES: [(&str, &str, &str); 19] = [
+const SERVICES: [(&str, &str, &str); 22] = [
     (
         "Schedule",
         "Task Scheduler",
@@ -52,6 +52,11 @@ const SERVICES: [(&str, &str, &str); 19] = [
         "DNS Client",
         "Finds the addresses of the names. The libraries of each program do it, and the service \
          manager for confined ones.",
+    ),
+    (
+        "DeviceInstall",
+        "Device Install Service",
+        "Gives its driver to what is connected, if it has been installed. The service manager does it.",
     ),
     (
         "EventSystem",
@@ -107,6 +112,18 @@ const SERVICES: [(&str, &str, &str); 19] = [
         "SamSs",
         "Security Accounts Manager",
         "Keeps the accounts of this computer.",
+    ),
+    (
+        "Spooler",
+        "Print Spooler",
+        "Prints to PDF files, which is the only printer. The libraries of each program do it, without \
+         a queue.",
+    ),
+    (
+        "SysMain",
+        "SysMain",
+        "Brings the programs that are used the most to the memory that is free. The service manager \
+         does it.",
     ),
 ];
 

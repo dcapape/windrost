@@ -21,7 +21,7 @@ use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 pub const TOGETHER: usize = 32;
 /// The thread starts sending pages away with fewer free frames than this, and stops with `ENOUGH`.
 const FEW: usize = 4 * frames::KERNEL_RESERVE;
-const ENOUGH: usize = 6 * frames::KERNEL_RESERVE;
+pub(super) const ENOUGH: usize = 6 * frames::KERNEL_RESERVE;
 /// The file grows by this much, in pages, when less than half of that is left.
 const STEP: u64 = 64 * PER_MIB;
 const PER_MIB: u64 = (1 << 20) / PAGE_SIZE;

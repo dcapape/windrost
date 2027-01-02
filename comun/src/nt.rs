@@ -473,6 +473,13 @@ pub mod control {
     pub const ANSWER_DEBUG_EVENT: u32 = 12;
     /// (whether what is being debugged ends with it)
     pub const SET_DEBUG_FLAGS: u32 = 13;
+    /// Instead of the object, the most bytes that the cache of the disk may take up.
+    pub const LIMIT_FILE_CACHE: u32 = 14;
+    /// The cache of the disk gives back all its memory.
+    pub const EMPTY_FILE_CACHE: u32 = 15;
+    /// Instead of the object, where its handle goes: (0 for the event of when there is little memory, and
+    /// 1 for that of when there is plenty)
+    pub const MEMORY_EVENT: u32 = 16;
 }
 
 /// `DBGUI_WAIT_STATE_CHANGE`: something that has happened in a program that is being debugged.
@@ -2093,6 +2100,7 @@ pub mod system {
     pub const PROCESSES: u32 = 5;
     pub const PROCESSOR_PERFORMANCE: u32 = 8;
     pub const PAGE_FILE: u32 = 18;
+    pub const FILE_CACHE: u32 = 21;
     /// How much the time advances in each tick, how much it should and, in a byte, whether it is
     /// right.
     pub const TIME_ADJUSTMENT: u32 = 28;
@@ -2103,6 +2111,8 @@ pub mod system {
     pub const DISK: u32 = 1000;
     pub const CONNECTIONS: u32 = 1001;
     pub const DEVICES: u32 = 1002;
+    /// A number of 64 bits that is another one each time that something changes in the devices.
+    pub const DEVICE_CHANGES: u32 = 1003;
 }
 
 /// The name Windows gives to the `C:` volume in kernel paths.
@@ -2249,6 +2259,35 @@ pub struct SystemPerformanceInformation {
 }
 
 const _: () = assert!(size_of::<SystemPerformanceInformation>() == 312);
+
+impl SystemPerformanceInformation {
+    /// Where `ResidentSystemCachePage` is in `rest`.
+    pub const CACHED: usize = 11;
+
+    /// What the cache of the disk has.
+    pub fn cached_pages(&self) -> u32 {
+        self.rest[Self::CACHED]
+    }
+}
+
+/// `SYSTEM_FILECACHE_INFORMATION`. The sizes are in bytes, except the last two, which are in pages.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct SystemFileCacheInformation {
+    pub size: u64,
+    pub peak: u64,
+    pub faults: u32,
+    pub fill: u32,
+    pub least: u64,
+    pub most: u64,
+    pub whole: u64,
+    pub whole_peak: u64,
+    pub reused: u32,
+    /// 1 if the largest size is a hard limit, and 4 if the smallest one is.
+    pub flags: u32,
+}
+
+const _: () = assert!(size_of::<SystemFileCacheInformation>() == 64);
 
 /// `SYSTEM_TIMEOFDAY_INFORMATION`.
 #[repr(C)]
