@@ -16,7 +16,7 @@ use crate::system_images::{self, side};
 use crate::text::*;
 use crate::wininet::dates::SystemTime;
 use crate::{E_FAIL, E_INVALIDARG, E_NOTIMPL, E_OUTOFMEMORY, FILE_NOT_FOUND, S_FALSE, S_OK};
-use crate::{bin, contents, drive, drop, info, paths, view};
+use crate::{bin, contents, drive, drop, format, info, paths, view};
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
@@ -788,6 +788,7 @@ const RESTORE: (&str, &str) = ("undelete", "&Restaurar");
 const EMPTY: (&str, &str) = ("empty", "&Vaciar papelera de reciclaje");
 /// Its text depends on the language.
 const EJECT: (&str, &str) = ("eject", "");
+const FORMAT: (&str, &str) = ("format", "");
 /// They know how to do it if asked by name, but the explorer puts it in the menu.
 const DELETE: (&str, &str) = ("delete", "&Eliminar");
 const PROPERTIES_OF: (&str, &str) = ("properties", "P&ropiedades");
@@ -803,7 +804,7 @@ fn commands(files: &Files) -> &'static [(&'static str, &'static str)] {
     if let [file] = &files[..]
         && drive::is_ejectable(file)
     {
-        return &[EJECT];
+        return &[FORMAT, EJECT];
     }
     // A folder is opened by the explorer itself.
     if files.is_empty() || files.iter().any(|file| paths::is_folder(file)) {
@@ -837,6 +838,12 @@ fn run_command(owner: u64, verb: &str, files: &Files) -> i32 {
     }
     if verb == EJECT.0 {
         files.iter().for_each(|file| drive::eject(owner, file));
+        return S_OK;
+    }
+    if verb == FORMAT.0 {
+        files
+            .iter()
+            .for_each(|file| format::format_path(owner, file));
         return S_OK;
     }
     if verb == PROPERTIES_OF.0 {
@@ -874,8 +881,8 @@ unsafe extern "system" fn menu_fill(
     const ONLY_DEFAULT: u32 = 1;
     const BY_POSITION: u32 = 0x400;
     let mut commands = commands(&unsafe { Menu::at(this) }.data);
-    // Nobody ejects anything with a double click.
-    let has_default = commands.first() != Some(&EJECT);
+    // Nobody formats anything with a double click.
+    let has_default = commands.first() != Some(&FORMAT);
     if flags & ONLY_DEFAULT != 0 {
         commands = &commands[..commands.len().min(has_default as usize)];
     }
@@ -883,9 +890,10 @@ unsafe extern "system" fn menu_fill(
     let commands = &commands[..commands.len().min(room)];
     for (index, (verb, text)) in commands.iter().enumerate() {
         let index = index as u32;
-        let text = match *verb == EJECT.0 {
-            true => drive::eject_text(),
-            false => text,
+        let text = match *verb {
+            verb if verb == EJECT.0 => drive::eject_text(),
+            verb if verb == FORMAT.0 => format::format_text(),
+            _ => text,
         };
         let text = terminated(&wide(text));
         // SAFETY: the text ends in a null.

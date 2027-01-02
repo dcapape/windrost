@@ -515,9 +515,19 @@ fn look_after(stick: Arc<Stick>, units: u8, place: [u32; 2]) {
                 && drive.is_gone()
             {
                 forget(drive);
-                *own = Place::Ejected;
-                // It no longer matters whether it knows how to do it.
-                _ = stick.stop(unit, is_removable);
+                if let Some(request) = drive.take_request() {
+                    let old = drive.clone();
+                    let result = reformat(&stick, unit, *card, &request);
+                    // It is opened again even if it has failed: it may have something left.
+                    let new = mount(&stick, unit, *card, is_removable, place, Some(old.letter));
+                    let letter = new.as_ref().map(|drive| drive.letter);
+                    *own = new.map_or(Place::Strange, Place::Drive);
+                    old.answer(result.and(letter.ok_or(Status::NO_SUCH_DEVICE)));
+                } else {
+                    *own = Place::Ejected;
+                    // It no longer matters whether it knows how to do it.
+                    _ = stick.stop(unit, is_removable);
+                }
             }
             let is_ready = match own {
                 // It does not change without being unplugged.
@@ -543,7 +553,7 @@ fn look_after(stick: Arc<Stick>, units: u8, place: [u32; 2]) {
             }
             match own {
                 Place::Empty if is_ready => {
-                    *own = match mount(&stick, unit, now, is_removable, place) {
+                    *own = match mount(&stick, unit, now, is_removable, place, None) {
                         Some(drive) => Place::Drive(drive),
                         None => Place::Strange,
                     };
@@ -556,12 +566,21 @@ fn look_after(stick: Arc<Stick>, units: u8, place: [u32; 2]) {
     }
 }
 
+/// Erases what there is in a unit and leaves it empty, as someone has asked.
+fn reformat(stick: &Arc<Stick>, unit: u8, card: u32, request: &fs::Request) -> fs::Result {
+    let disk = Disk::open(stick, unit, card).map_err(status)?;
+    let disk = disk.ok_or(Status::NO_SUCH_DEVICE)?;
+    println!("USB: se da formato a una unidad");
+    request.attend(Box::new(disk))
+}
+
 fn mount(
     stick: &Arc<Stick>,
     unit: u8,
     card: u32,
     is_removable: bool,
     place: [u32; 2],
+    wanted: Option<char>,
 ) -> Option<Arc<Local>> {
     const ALL_PAGES: u8 = 0x3F;
     const PROTECTED: u8 = 0x80;
@@ -569,7 +588,7 @@ fn mount(
     // Those that do not know how to say it, can be written.
     let mode = stick.ask::<4>(unit, &[MODE_SENSE, 0, ALL_PAGES, 0, 4, 0]);
     let can_write = !matches!(mode, Ok(Some([_, _, flags, _])) if flags & PROTECTED != 0);
-    match fs::plug(Box::new(disk), is_removable, can_write, Some(place)) {
+    match fs::plug(Box::new(disk), is_removable, can_write, Some(place), wanted) {
         Ok(drive) => {
             DRIVES.lock().push((stick.id, drive.clone()));
             Some(drive)

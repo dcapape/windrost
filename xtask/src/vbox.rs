@@ -981,6 +981,11 @@ impl Vm<'_> {
             "enchufar" => self.plug_stick("1", Some(&self.stick().path(self.folder)))?,
             // The one it has started from.
             "sacar" => self.plug_stick("0", None)?,
+            // With the same that does the cuts, which does not know how the machine has gone.
+            "revisar" => {
+                let stick = self.folder.join(format!("{arguments}.vhd"));
+                stick::check(&stick)?;
+            }
             "meter" => {
                 let stick = self.folder.join(format!("{arguments}.vhd"));
                 self.plug_stick("0", Some(&stick))?;

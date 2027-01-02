@@ -188,7 +188,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 207] = [
+const PROGRAMS: [(&str, &str); 209] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -309,6 +309,7 @@ const PROGRAMS: [(&str, &str); 207] = [
     ("virtualbox.exe", TESTS),
     ("shared_folders.exe", TESTS),
     ("usb_eject.exe", TESTS),
+    ("usb_format.exe", TESTS),
     ("settings_sound.exe", TESTS),
     ("settings_tree.exe", TESTS),
     ("direct3d.exe", TESTS),
@@ -414,7 +415,7 @@ const ORDER_NAMES: [&str; 23] = [
 ];
 
 /// The commands of `utiles.exe` and those of `redes.exe`.
-const TOOL_NAMES: [&str; 25] = [
+const TOOL_NAMES: [&str; 26] = [
     "attrib",
     "auditpol",
     "certutil",
@@ -425,6 +426,7 @@ const TOOL_NAMES: [&str; 25] = [
     "fc",
     "findstr",
     "forfiles",
+    "format",
     "help",
     "icacls",
     "net",
@@ -660,6 +662,7 @@ const USB_INPUT: &str = "usb-input";
 const USB_KERNEL: &str = "usb-kernel";
 const USB_STICK: &str = "usb-stick";
 const USB_EJECT: &str = "usb-eject";
+const USB_FORMAT: &str = "usb-format";
 const SIGN_IN_TEST: &str = "sign-in";
 const SIGN_IN_OUTPUT: &str = include_str!("sign-in.txt");
 /// What the machine's sound card plays is saved, and `sound` looks at it.
@@ -2026,6 +2029,7 @@ fn build_tests() -> Result {
         ("kmdf", r"C:\Pruebas\framework.exe"),
         ("ndis", r"C:\Pruebas\miniport.exe"),
         ("usb", r"C:\Pruebas\usb_drivers.exe"),
+        ("memorias", r"C:\Pruebas\usb_format.exe"),
     ] {
         let iso = root().join(format!("target/windrost-test-{name}.iso"));
         write_iso(&iso, &build, &execute(program, &[])?)?;
@@ -2335,7 +2339,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 175] = [
+const SCENARIOS: [Scenario; 177] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -4738,6 +4742,46 @@ const SCENARIOS: [Scenario; 175] = [
         ],
     },
     Scenario {
+        name: USB_FORMAT,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\usb_format.exe;C:\Pruebas\usb_format.exe window",
+        disk: true,
+        network: false,
+        keys: &[
+            ("saca la memoria 1.", "<sacar><revisar stick-formatted>"),
+            ("pon la memoria 1.", "<meter stick-formatted>"),
+            ("quita la memoria 1.", "<sacar>"),
+            ("repón la memoria 1.", "<meter stick-formatted>"),
+            ("saca la memoria 2.", "<sacar><revisar stick-formatted>"),
+            ("pon la memoria 2.", "<meter stick-formatted>"),
+            ("quita la memoria 2.", "<sacar>"),
+            ("repón la memoria 2.", "<meter stick-formatted>"),
+            ("saca la memoria 3.", "<sacar><revisar stick-formatted>"),
+            ("pon la memoria 3.", "<meter stick-formatted>"),
+            ("quita la memoria 3.", "<sacar>"),
+            ("repón la memoria 3.", "<meter stick-formatted>"),
+            ("ventana de C: true", "<foto format-system><intro>"),
+            (
+                "ventana para dejarlo: true",
+                "<foto format-window><intro><esperar 1500><foto format-question><intro><esperar 500><esc>",
+            ),
+            (
+                "ventana para aceptar: true",
+                "<intro><esperar 1500><izquierda><intro><esperar 6000><foto format-done><intro>",
+            ),
+        ],
+        expected: &[
+            "formats: 0 wrong",
+            "la de windrost: -3",
+            "sin aceptar: -2",
+            "sigue: true",
+            "aceptada: 0",
+            "queda: false",
+            "con las ventanas: (\"FINAL\", \"exFAT\")",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
         name: USB_EJECT,
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\usb_eject.exe",
@@ -7045,6 +7089,7 @@ fn run_temporary(
             USB_KERNEL,
             USB_STICK,
             USB_EJECT,
+            USB_FORMAT,
             SAVED_STATE[1],
             adapter::NAME,
         ]
@@ -7072,6 +7117,12 @@ fn run_temporary(
                     let files = [("hola.txt", b"hola".to_vec())];
                     stick::make(&stick::EJECTED, folder, &files)?;
                     vm.add_sticks()?;
+                }
+                USB_FORMAT => {
+                    let files = [("hola.txt", b"hola".to_vec())];
+                    stick::make(&stick::FORMATTED, folder, &files)?;
+                    vm.add_sticks()?;
+                    vm.plug_stick("0", Some(&stick::FORMATTED.path(folder)))?;
                 }
                 _ => vm.use_usb_input()?,
             }

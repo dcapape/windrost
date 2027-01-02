@@ -255,6 +255,8 @@ impl Volume {
             sectors: 0,
             count: 1,
             end,
+            // It has none.
+            journal: 0,
         };
         let table = place.start + fat;
         let mut volume = Self {

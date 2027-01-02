@@ -6,6 +6,7 @@ use crate::{Result, vbox};
 use std::fs::{self, File};
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 const SECTOR: usize = 512;
 const RESERVED: u32 = 32;
@@ -36,6 +37,11 @@ pub const USUAL: Shape = Shape {
 /// The same, for the test that ejects it: they may run at the same time.
 pub const EJECTED: Shape = Shape {
     name: "stick-ejected",
+    ..USUAL
+};
+/// The one that is formatted.
+pub const FORMATTED: Shape = Shape {
+    name: "stick-formatted",
     ..USUAL
 };
 /// The one that must not be touched.
@@ -401,4 +407,25 @@ pub fn look_at(shape: &Shape, path: &Path, name: &str) -> Result<Vec<u8>> {
         }
     }
     Err(format!("{name} is not in the stick").into())
+}
+
+/// Looks at the volume of a stick that is unplugged, whatever its format, as the test of the cuts does.
+pub fn check(path: &Path) -> Result {
+    let output = Command::new(env!("CARGO"))
+        .current_dir(crate::root())
+        .args([
+            "run",
+            "--quiet",
+            "--release",
+            "--package",
+            "cortes",
+            "--",
+            "--read",
+        ])
+        .arg(path)
+        .output()?;
+    match output.status.success() {
+        true => Ok(()),
+        false => Err(format!("stick:\n{}", String::from_utf8_lossy(&output.stderr)).into()),
+    }
 }

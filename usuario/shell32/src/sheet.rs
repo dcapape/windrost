@@ -178,20 +178,3 @@ unsafe extern "system" fn RestartDialogEx(
 unsafe extern "system" fn RestartDialog(owner: u64, reason: *const u16, how: u32) -> i32 {
     unsafe { RestartDialogEx(owner, reason, how, 0) }
 }
-
-/// The only disk is the system one, and that one cannot be formatted while in use.
-#[unsafe(no_mangle)]
-pub extern "system" fn SHFormatDrive(owner: u64, drive: u32, _kind: u32, _how: u32) -> u32 {
-    const SYSTEM: u32 = 2;
-    const FAILED: u32 = u32::MAX;
-    const CANNOT: u32 = -3i32 as u32;
-    if drive != SYSTEM {
-        return FAILED;
-    }
-    warns(
-        owner,
-        "Formatear Disco local (C:)",
-        "Este disco no se puede formatear: contiene el sistema que se está usando.",
-    );
-    CANNOT
-}

@@ -4,7 +4,7 @@
 use crate::disk::{self, Disk, Event, Image};
 use crate::fs::fat::{ARCHIVE, DIRECTORY, Entry, LINK};
 use crate::fs::volume::{Format, Volume};
-use crate::subject::Subject;
+use crate::subject::{START, Subject};
 use crate::{Failure, Random, blank, failed, find, read_tree};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -655,9 +655,22 @@ pub fn save(path: &str) -> Result<(), Failure> {
     shapes.write_image(path)
 }
 
-/// The same, in exFAT.
-pub fn save_exfat(path: &str) -> Result<(), Failure> {
-    let mut shapes = Shapes::new(Subject::ExFat)?;
+/// Leaves in a folder the volumes of some sticks that have been formatted and used here, for `fsck` to
+/// look at them.
+pub fn save_sticks(folder: &str) -> Result<(), Failure> {
+    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    for (name, subject) in [
+        ("fat32", Subject::TheirFat),
+        ("exfat", Subject::ExFat),
+        ("ntfs", Subject::TheirNtfs(false)),
+    ] {
+        save_stick(subject, &format!("{folder}/{name}.img"))?;
+    }
+    Ok(())
+}
+
+fn save_stick(subject: Subject, path: &str) -> Result<(), Failure> {
+    let mut shapes = Shapes::new(subject)?;
     shapes.many_pieces()?;
     let root = shapes.volume.root();
     let error = failed("al guardar la imagen");
@@ -680,7 +693,16 @@ pub fn save_exfat(path: &str) -> Result<(), Failure> {
     shapes.healthy("al guardar la imagen")?;
     shapes.volume.finish().map_err(&error)?;
     shapes.store();
-    shapes.write_image(path)
+    // Only the volume: those programs do not know about tables.
+    let volume = shapes.image.iter().filter(|(sector, _)| **sector >= START);
+    shapes.image = volume
+        .map(|(sector, data)| (sector - START, *data))
+        .collect();
+    shapes.write_image(path)?;
+    let file = std::fs::OpenOptions::new().write(true).open(path);
+    let length = (SECTORS - START) as u64 * disk::SECTOR as u64;
+    let cut = file.and_then(|file| file.set_len(length));
+    cut.map_err(|e| e.to_string())
 }
 
 impl Shapes {
@@ -722,8 +744,9 @@ pub fn read(path: &str, rewrite: Option<&str>) -> Result<(), Failure> {
     let sectors = (data.len() / disk::SECTOR) as u32;
     let (disk, events) = Disk::new(sectors, image.clone());
     let mut volume = Volume::open(disk).map_err(failed("al abrir"))?;
-    for problem in volume.check().map_err(failed("al comprobar"))? {
-        eprintln!("{problem}");
+    let problems = volume.check().map_err(failed("al comprobar"))?;
+    if !problems.is_empty() {
+        return Err(problems.join("\n"));
     }
     if let Some(rewrite) = rewrite {
         let error = failed("al cambiarlo");
@@ -740,8 +763,9 @@ pub fn read(path: &str, rewrite: Option<&str>) -> Result<(), Failure> {
                 volume.remove(&entry).map_err(&error)?;
             }
         }
-        for problem in volume.check().map_err(&error)? {
-            eprintln!("cambiado: {problem}");
+        let problems = volume.check().map_err(&error)?;
+        if !problems.is_empty() {
+            return Err(format!("cambiado: {}", problems.join("\n")));
         }
         volume.finish().map_err(&error)?;
         for event in events.take() {

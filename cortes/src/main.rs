@@ -7,6 +7,7 @@ extern crate alloc;
 
 mod damage;
 mod disk;
+mod formatted;
 mod shapes;
 mod subject;
 
@@ -51,6 +52,8 @@ mod fs {
     #[path = "../../../kernel/src/fs/ntfs/mod.rs"]
     #[allow(dead_code)]
     pub mod ntfs;
+    #[path = "../../../kernel/src/fs/reformat.rs"]
+    pub mod reformat;
     #[path = "../../../kernel/src/fs/volume.rs"]
     #[allow(dead_code)]
     pub mod volume;
@@ -565,11 +568,12 @@ impl Simulation {
     }
 }
 
-/// Random operations on small files.
+/// One of those that have failed, alone.
 fn one_seed(half: bool, seed: u64) -> Result<(), Failure> {
     random_operations(Subject::TheirNtfs(half), seed).map(|_| ())
 }
 
+/// Random operations on small files.
 fn random_operations(subject: Subject, seed: u64) -> Result<usize, Failure> {
     let mut simulation = Simulation::new(SMALL_DISK, subject, seed, 24)?;
     for step in 0..STEPS {
@@ -822,11 +826,11 @@ fn main() -> ExitCode {
         [] => return simulate(false),
         ["--plugged"] => return simulate(true),
         ["--seed", half, seed] => one_seed(half == "half", seed.parse().unwrap_or(1)),
-        ["--save-exfat", path] => shapes::save_exfat(path),
+        ["--save-sticks", folder] => shapes::save_sticks(folder),
         ["--save", path] => shapes::save(path),
         ["--read", path] => shapes::read(path, None),
         ["--read", path, new] => shapes::read(path, Some(new)),
-        _ => Err("solo se admite --save ARCHIVO y --read ARCHIVO [NUEVO]".into()),
+        _ => Err("solo se admite --plugged, --save-sticks CARPETA, --seed half|whole N, --save ARCHIVO y --read ARCHIVO [NUEVO]".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -866,6 +870,7 @@ fn simulate(only_plugged: bool) -> ExitCode {
         }
     }
     workers.push(thread::spawn(damage::closed_log));
+    workers.push(thread::spawn(formatted::targets));
     if !only_plugged {
         workers.push(thread::spawn(shapes::many_descriptors));
         workers.push(thread::spawn(other_disks));

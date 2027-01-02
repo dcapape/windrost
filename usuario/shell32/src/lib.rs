@@ -31,6 +31,7 @@ mod execute;
 mod explorer;
 mod file_stream;
 mod folder;
+mod format;
 mod gestures;
 mod icons;
 mod info;

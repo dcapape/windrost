@@ -1,7 +1,7 @@
 //! A whole drive, opened as `\\.\D:`. The programs that eject it, or look at which one it is, ask for
 //! it here with the orders of Windows. Nothing of it can be read or written directly.
 
-use super::plugged::{self, Local};
+use super::plugged::{self, Local, Request};
 use super::{FILES, NEXT_ID, Result};
 use crate::names::Extra;
 use crate::security;
@@ -136,6 +136,31 @@ impl Device {
                     return Err(Status::NOT_SUPPORTED);
                 }
                 return Ok(self.describe().to_vec());
+            }
+            volume::ASK_FORMAT => {
+                let local = self.local()?;
+                let (bytes, error) = match local.erases {
+                    Ok(bytes) => (bytes, 0),
+                    Err(error) => (0, error.0),
+                };
+                let mut answer = bytes.to_le_bytes().to_vec();
+                answer.extend(error.to_le_bytes());
+                answer.extend(local.reason.to_le_bytes());
+                return Ok(answer);
+            }
+            volume::FORMAT => {
+                let local = self.local()?;
+                let bad = Status::INVALID_PARAMETER;
+                let (head, label) = input.split_at_checked(volume::FORMAT_HEAD).ok_or(bad)?;
+                let (label, rest) = label.as_chunks::<2>();
+                if !rest.is_empty() || label.len() > volume::LONGEST_LABEL {
+                    return Err(bad);
+                }
+                let label: Vec<u16> = label.iter().map(|&pair| u16::from_le_bytes(pair)).collect();
+                let number = |at: usize| super::fat::u32_at(head, at);
+                let request = Request::new(number(0), number(4), &label)?;
+                let letter = plugged::format(local, self.id, request)?;
+                return Ok((letter as u32).to_le_bytes().to_vec());
             }
             volume::USB_PLACE => {
                 let place = self.local()?.place.ok_or(Status::NOT_SUPPORTED)?;

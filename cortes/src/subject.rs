@@ -2,8 +2,8 @@
 //! in, which do not.
 
 use crate::disk::{self, Disk, Event, Image};
-use crate::fs::exfat;
-use crate::fs::volume::{Format, Volume, permission};
+use crate::fs::reformat;
+use crate::fs::volume::{Format, FormatOptions, Volume, permission};
 use crate::{Failure, Tree, failed};
 use comun::nt::Status;
 use std::cell::RefCell;
@@ -18,6 +18,8 @@ pub enum Subject {
     ExFat,
     /// An NTFS volume of another system. With `true`, a cut may leave a record half written.
     TheirNtfs(bool),
+    /// FAT32 has neither: it is only used to see that it is written well.
+    TheirFat,
 }
 
 /// Where the volume starts in those that are plugged in.
@@ -31,16 +33,6 @@ pub fn store_all(image: &mut Image, events: &Events) {
     }
 }
 
-/// A partition table with a single one, which takes up the rest.
-pub fn table(image: &mut Image, kind: u8, sectors: u32) {
-    let mut table = [0; disk::SECTOR];
-    table[446 + 4] = kind;
-    table[446 + 8..][..4].copy_from_slice(&START.to_le_bytes());
-    table[446 + 12..][..4].copy_from_slice(&(sectors - START).to_le_bytes());
-    table[510..].copy_from_slice(&[0x55, 0xAA]);
-    image.insert(0, table);
-}
-
 impl Subject {
     /// An empty volume, what is asked of its disk and what the disk had before.
     pub fn make(self, sectors: u32) -> Result<(Volume, Events, Image), Failure> {
@@ -51,35 +43,39 @@ impl Subject {
                 let (disk, events) = Disk::new(sectors, blank);
                 Ok((Volume::mount(disk).map_err(error)?, events, Image::new()))
             }
-            Self::TheirNtfs(_) => {
-                let (volume, events, mut image) = Self::Own(Format::Ntfs).make(sectors)?;
-                volume.unmount().map_err(&error)?;
-                store_all(&mut image, &events);
-                // Without our name, it is as if it were of anyone.
-                let is_boot = |data: &&mut [u8; disk::SECTOR]| data[3..11] == *b"NTFS    ";
-                for boot in image.values_mut().filter(is_boot) {
-                    boot[84..92].fill(0);
-                }
-                let (disk, events) = Disk::new(sectors, image.clone());
-                Ok((self.mount(disk).map_err(&error)?, events, image))
-            }
-            Self::ExFat => {
+            // As those that are formatted from the Explorer.
+            Self::ExFat | Self::TheirNtfs(_) | Self::TheirFat => {
                 let (disk, events) = Disk::new(sectors, Image::new());
-                let label: Vec<u16> = "Prueba ñ".encode_utf16().collect();
-                exfat::format(disk, START..sectors, &label, None).map_err(&error)?;
+                let options = FormatOptions {
+                    label: if self == Self::TheirFat {
+                        "PRUEBA"
+                    } else {
+                        "Prueba ñ"
+                    },
+                    ..FormatOptions::default()
+                };
+                reformat::format(disk, self.format(), &options).map_err(&error)?;
                 let mut image = Image::new();
                 store_all(&mut image, &events);
-                table(&mut image, 7, sectors);
                 let (disk, events) = Disk::new(sectors, image.clone());
                 Ok((self.mount(disk).map_err(&error)?, events, image))
             }
         }
     }
 
+    pub fn format(self) -> Format {
+        match self {
+            Self::Own(format) => format,
+            Self::ExFat => Format::ExFat,
+            Self::TheirNtfs(_) => Format::Ntfs,
+            Self::TheirFat => Format::Fat32,
+        }
+    }
+
     pub fn mount(self, disk: Disk) -> Result<Volume, Status> {
         match self {
             Self::Own(_) => Volume::mount(disk),
-            Self::ExFat | Self::TheirNtfs(_) => Volume::open(disk),
+            _ => Volume::open(disk),
         }
     }
 
@@ -170,7 +166,9 @@ pub fn is_possible(
     };
     for (path, data) in found {
         if !all.keys().any(|id| is_it(path, data, id)) {
-            let named = all.iter().filter(|(_, (names, _, _))| names.contains(leaf(path)));
+            let named = all
+                .iter()
+                .filter(|(_, (names, _, _))| names.contains(leaf(path)));
             let known: Vec<String> = named
                 .map(|(id, (_, versions, _))| {
                     let sizes: Vec<_> = versions.iter().map(|v| v.map(Vec::len)).collect();

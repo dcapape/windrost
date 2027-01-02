@@ -294,7 +294,7 @@ pub fn damaged(subject: Subject) -> Result<usize, Failure> {
     let cases = match subject {
         Subject::ExFat => exfat_cases(&sane),
         Subject::TheirNtfs(_) => ntfs_cases(&sane),
-        Subject::Own(_) => Vec::new(),
+        Subject::Own(_) | Subject::TheirFat => Vec::new(),
     };
     for (name, image) in cases {
         match attempt(subject, image, 1) {

@@ -40,6 +40,17 @@ pub enum OnlyRead {
     Unknown,
 }
 
+/// How a volume is made, for `format_at` of each format.
+#[derive(Clone, Copy, Default)]
+pub struct FormatOptions<'a> {
+    /// Its name, or none.
+    pub label: &'a str,
+    /// Sectors of each cluster, or those that suit its size.
+    pub cluster: Option<u32>,
+    /// It is for the files of windrost, which then uses a journal and can change it if it is NTFS.
+    pub is_own: bool,
+}
+
 /// What has the first sector of a disk that may be formatted. Only whoever makes the disk writes it,
 /// as `cargo xtask` does: a blank one may be someone's. It says how many sectors there are, so that a
 /// copy in another disk is not worth anything.
@@ -78,7 +89,7 @@ impl Volume {
         if sector == permission(disk.sectors, Format::Ntfs) {
             disk = ntfs::format(disk)?;
         } else if sector == permission(disk.sectors, Format::Fat32) {
-            fat::format(&mut disk)?;
+            disk = fat::format(disk)?;
         }
         match ntfs::is_there(&mut disk)? {
             true => ntfs::Volume::mount(disk).map(Self::Ntfs),

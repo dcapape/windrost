@@ -35,7 +35,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::nt::{Status, link};
 use foreign::{Foreign, Log};
-pub use format::format;
+pub use format::{format, format_at};
 use index::Node;
 use record::{
     Attr, COMPRESSED, DATA, ENCRYPTED, FILE_NAME, File, Line, Piece, REPARSE, Record, Run, SPARSE,
@@ -164,6 +164,7 @@ fn find_place(disk: &mut Disk) -> Result<Option<fat::Place>> {
             start: 0,
             length: disk.sectors,
             has_gap: false,
+            journal: 0,
         }));
     }
     let Ok(place) = fat::find_partition(disk, &[0x07]) else {
@@ -222,8 +223,17 @@ impl Volume {
         let foreign = Status::UNRECOGNIZED_VOLUME;
         disk.limit(Bounds::default());
         let place = find_place(&mut disk)?.ok_or(foreign)?;
+        Self::open_at(disk, &place, only_ours)
+    }
+
+    /// The one that is there, which has already been found.
+    pub fn open_at(mut disk: Disk, place: &fat::Place, only_ours: bool) -> Result<Self> {
+        let foreign = Status::UNRECOGNIZED_VOLUME;
         let mut boot = [0; SECTOR];
         disk.read(place.start, &mut boot)?;
+        if !is_boot(&boot) {
+            return Err(foreign);
+        }
         let own = boot[MAKER_AT..][..8] == *MAKER && place.has_gap;
         if only_ours && !own {
             return Err(foreign);
@@ -266,7 +276,7 @@ impl Volume {
         // Before repeating what is in the journal: another system may have changed the disk since.
         let forget = own && Self::has_been_out(&mut disk, sector_of(mft), record_size, &sector_of)?;
         let journal = match own {
-            true => journal::HEADER..journal::END,
+            true => place.journal..place.journal + journal::LENGTH,
             false => 0..0,
         };
         // Those of others are not let through to the disk until they are seen to be right.
@@ -281,6 +291,7 @@ impl Volume {
             sectors: 0,
             count: 1,
             end,
+            journal: place.journal,
         };
         let journal = Journal::open(disk, tables, own, forget)?;
         let mut volume = Self::new(journal, place.start, unit, clusters, record_size);

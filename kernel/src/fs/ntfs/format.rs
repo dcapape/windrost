@@ -4,6 +4,7 @@ use super::super::bounds::Bounds;
 use super::super::disk::Disk;
 use super::super::fat::{put32, u32_at};
 use super::super::journal::{Journal, Tables};
+use super::super::volume::FormatOptions;
 use super::index::{self, Item, Kind};
 use super::record::{
     self, Attr, BITMAP, DATA, FILE_NAME, File, IN_USE, Run, SECURITY, STANDARD, Stored,
@@ -17,6 +18,7 @@ use super::{
 use crate::time;
 use alloc::vec::Vec;
 use comun::nt::Status;
+use core::ops::Range;
 
 const UNIT: u32 = 8;
 const UNIT_SIZE: usize = UNIT as usize * SECTOR;
@@ -177,33 +179,19 @@ fn log_size(sectors: u32) -> u64 {
 /// Creates an NTFS partition that takes up the whole disk.
 pub fn format(mut disk: Disk) -> Result<Disk> {
     const START: u32 = journal::RESERVED;
-    const LEAST: u32 = 16 << 11;
     let length = disk.sectors.saturating_sub(START);
-    if length < LEAST {
-        return Err(Status::DISK_FULL);
-    }
-    // The last sector of the partition is for a copy of the first one.
-    let clusters = (length - 1) / UNIT;
     disk.limit(Bounds::new(0..disk.sectors, 0..0));
     disk.write(journal::HEADER, &[0; SECTOR])?;
-    let tables = Tables {
-        start: START,
-        sectors: 0,
-        count: 1,
-        end: START + length,
+    let options = FormatOptions {
+        label: "WINDROST",
+        is_own: true,
+        ..FormatOptions::default()
     };
-    let journal = Journal::open(disk, tables, false, false)?;
-    let mut volume = Volume::new(journal, START, UNIT, clusters, RECORD);
-    volume.marked = true;
-    let boot = volume.fill_in(length)?;
-    volume.flush()?;
-    let mut disk = volume.journal.into_disk();
-    disk.write(START + length - 1, &boot)?;
-    disk.write(START, &boot)?;
-    disk.flush()?;
+    let mut disk = format_at(disk, START..START + length, &options)?;
 
     // The partition table goes last: if something fails before, the permission is still there and it
     // can be tried again.
+    disk.limit(Bounds::new(0..disk.sectors, 0..0));
     let mut table = [0; SECTOR];
     let partition = &mut table[446..462];
     partition[1..4].fill(0xFF); // no CHS address: the LBA one is used
@@ -213,6 +201,46 @@ pub fn format(mut disk: Disk) -> Result<Disk> {
     put32(partition, 12, length);
     table[510..].copy_from_slice(&[0x55, 0xAA]);
     disk.write(0, &table)?;
+    disk.flush()?;
+    Ok(disk)
+}
+
+/// Gives a place of the disk an NTFS volume. It writes nothing outside of it, and from then on the disk
+/// can only be written there. Its clusters can only be of 4 KB.
+pub fn format_at(mut disk: Disk, place: Range<u32>, options: &FormatOptions) -> Result<Disk> {
+    const LEAST: u32 = 16 << 11;
+    /// Of the names of the volumes, in characters.
+    const LONGEST: usize = 32;
+    let start = place.start;
+    let length = place.end.saturating_sub(start);
+    if place.end > disk.sectors || options.cluster.is_some_and(|sectors| sectors != UNIT) {
+        return Err(Status::INVALID_PARAMETER);
+    }
+    if options.label.encode_utf16().count() > LONGEST {
+        return Err(Status::INVALID_VOLUME_LABEL);
+    }
+    if length < LEAST {
+        return Err(Status::DISK_FULL);
+    }
+    // The last sector of the partition is for a copy of the first one.
+    let clusters = (length - 1) / UNIT;
+    disk.limit(Bounds::new(place.clone(), 0..0));
+    let tables = Tables {
+        start,
+        sectors: 0,
+        count: 1,
+        end: place.end,
+        // It is not used.
+        journal: 0,
+    };
+    let journal = Journal::open(disk, tables, false, false)?;
+    let mut volume = Volume::new(journal, start, UNIT, clusters, RECORD);
+    volume.marked = true;
+    let boot = volume.fill_in(length, options)?;
+    volume.flush()?;
+    let mut disk = volume.journal.into_disk();
+    disk.write(place.end - 1, &boot)?;
+    disk.write(start, &boot)?;
     disk.flush()?;
     Ok(disk)
 }
@@ -252,7 +280,7 @@ fn attr(kind: u32, name: &str, value: Value) -> Attr {
 
 impl Volume {
     /// Writes everything but the first sector, which it returns.
-    fn fill_in(&mut self, length: u32) -> Result<[u8; SECTOR]> {
+    fn fill_in(&mut self, length: u32, options: &FormatOptions) -> Result<[u8; SECTOR]> {
         self.upcase = upcase::table();
         let mut places = Places { next: 0 };
         let boot = places.take(8192);
@@ -359,7 +387,8 @@ impl Volume {
 
         let mut information = alloc::vec![0; 12];
         (information[8], information[9]) = (3, 1);
-        let label = "WINDROST"
+        let label = options
+            .label
             .encode_utf16()
             .flat_map(u16::to_le_bytes)
             .collect();
@@ -495,7 +524,7 @@ impl Volume {
             let mut file = file(number, 0, WRITABLE_ID, alloc::vec![nothing()]);
             self.save(&mut file)?;
         }
-        Ok(self.boot_sector(length, &mft, &mirror))
+        Ok(self.boot_sector(length, &mft, &mirror, options.is_own))
     }
 
     fn own_name(&mut self, folder: &File, file: &File, name: &str) -> Result<Vec<u8>> {
@@ -541,7 +570,7 @@ impl Volume {
         self.insert(file, index::OWNERS, item)
     }
 
-    fn boot_sector(&self, length: u32, mft: &[Run], mirror: &[Run]) -> [u8; SECTOR] {
+    fn boot_sector(&self, length: u32, mft: &[Run], mirror: &[Run], is_own: bool) -> [u8; SECTOR] {
         let place = |runs: &[Run]| runs[0].place.unwrap_or_default() as u64;
         let mut boot = [0; SECTOR];
         boot[..3].copy_from_slice(&[0xEB, 0x52, 0x90]);
@@ -563,7 +592,9 @@ impl Volume {
             72,
             (time::now() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
         );
-        boot[MAKER_AT..][..8].copy_from_slice(MAKER);
+        if is_own {
+            boot[MAKER_AT..][..8].copy_from_slice(MAKER);
+        }
         boot[510..].copy_from_slice(&[0x55, 0xAA]);
         boot
     }

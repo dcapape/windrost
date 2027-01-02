@@ -2760,7 +2760,7 @@ impl Call<'_> {
 
     fn control_drive(&self, drive: &fs::device::Device) -> Result<Status> {
         /// None of the orders has more.
-        const MOST: usize = 64;
+        const MOST: usize = 128;
         let order = self.arg(5)? as u32;
         let (input, size) = (self.arg(6)?, self.arg(7)? as u32 as usize);
         let (output, room) = (self.arg(8)?, self.arg(9)? as u32 as usize);
