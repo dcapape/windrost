@@ -552,7 +552,8 @@ unsafe extern "system" fn client_call_of(
         let own = (info.procedures, info.offsets);
         let result = choose(info.description, info.formats, info.count, own, number);
         let value = match result {
-            Ok((description, format)) => match call((&raw const description).read(), format, stack) {
+            Ok((description, format)) => match call((&raw const description).read(), format, stack)
+            {
                 Ok(value) => value,
                 Err(error) => match map(&description, format, stack, error) {
                     Some(value) => value,
@@ -608,11 +609,7 @@ variable!("NdrClientCall3": "r9, [rsp + 72]" => client_call_of);
 variable!("NdrAsyncClientCall": "r8, [rsp + 64]" => crate::later::client_call);
 variable!("Ndr64AsyncClientCall": "r9, [rsp + 72]" => crate::later::client_call_of);
 
-pub unsafe fn prepare_of(
-    info: *const ProxyInfo,
-    number: u32,
-    stack: *mut u8,
-) -> Result<Prepared> {
+pub unsafe fn prepare_of(info: *const ProxyInfo, number: u32, stack: *mut u8) -> Result<Prepared> {
     // SAFETY: the caller guarantees it.
     unsafe {
         let info = &*info;
@@ -641,9 +638,15 @@ pub unsafe fn returned_by(message: &Message) -> usize {
         let info = (*message.interface).interpreter.cast::<ServerInfo>();
         let Some(info) = info.as_ref() else { return 0 };
         let own = (info.procedures, info.offsets);
-        choose(info.description, info.formats, info.count, own, message.number)
-            .and_then(|(_, format)| Procedure::read(format))
-            .map_or(0, |procedure| procedure.returned())
+        choose(
+            info.description,
+            info.formats,
+            info.count,
+            own,
+            message.number,
+        )
+        .and_then(|(_, format)| Procedure::read(format))
+        .map_or(0, |procedure| procedure.returned())
     }
 }
 
@@ -660,8 +663,13 @@ pub unsafe fn serve(message: &mut Message, invoke: Invoke) -> Result {
         let info = specification.interpreter.cast::<ServerInfo>();
         let info = info.as_ref().ok_or(error::CANNOT_SUPPORT)?;
         let own = (info.procedures, info.offsets);
-        let (description, format) =
-            choose(info.description, info.formats, info.count, own, message.number)?;
+        let (description, format) = choose(
+            info.description,
+            info.formats,
+            info.count,
+            own,
+            message.number,
+        )?;
         check(&description)?;
         let functions = match message.entries.is_null() {
             true => info.functions,
@@ -765,7 +773,13 @@ unsafe fn send(message: &Message) -> Result<Vec<u8>> {
         let specification = message.interface.as_ref().ok_or(error::UNKNOWN_INTERFACE)?;
         let (association, object) = binding::association(message.handle, specification)?;
         let data = core::slice::from_raw_parts(message.buffer, message.size as usize);
-        association.call(&specification.id, object, message.number as u16, data, false)
+        association.call(
+            &specification.id,
+            object,
+            message.number as u16,
+            data,
+            false,
+        )
     }
 }
 
@@ -778,4 +792,3 @@ pub unsafe extern "system" fn I_RpcFreeBuffer(message: *mut Message) -> i32 {
     }
     error::OK
 }
-

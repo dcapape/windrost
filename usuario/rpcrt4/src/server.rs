@@ -323,9 +323,8 @@ impl Interface {
 pub fn unregister(wanted: Option<(&Syntax, Option<[u8; 16]>)>, waits: bool) -> Result {
     let mut removed = Vec::new();
     STATE.lock().interfaces.retain(|one| {
-        let is_it = wanted.is_none_or(|(id, kind)| {
-            one.id == *id && kind.is_none_or(|kind| one.kind == kind)
-        });
+        let is_it = wanted
+            .is_none_or(|(id, kind)| one.id == *id && kind.is_none_or(|kind| one.kind == kind));
         if is_it {
             removed.push(one.clone());
         }
@@ -350,11 +349,7 @@ fn pause() {
 }
 
 /// Waits for clients in an endpoint, or in one chosen here.
-pub fn open(
-    protocol: Protocol,
-    endpoint: Option<&str>,
-    descriptor: Option<Descriptor>,
-) -> Result {
+pub fn open(protocol: Protocol, endpoint: Option<&str>, descriptor: Option<Descriptor>) -> Result {
     let descriptor = Arc::new(descriptor);
     let chosen = match (endpoint, protocol) {
         (Some(endpoint), _) => String::from(endpoint),
@@ -385,7 +380,11 @@ pub fn open(
                     let descriptor = descriptor.clone();
                     _ = spawn(move || {
                         // Whoever cannot come in finds the door closed.
-                        if descriptor.as_ref().as_ref().is_none_or(|one| one.allows(&stream)) {
+                        if descriptor
+                            .as_ref()
+                            .as_ref()
+                            .is_none_or(|one| one.allows(&stream))
+                        {
                             attend(protocol, stream);
                         }
                     });

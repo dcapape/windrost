@@ -131,9 +131,11 @@ macro_rules! clients {
                     if !principal.is_null() {
                         *principal = give("");
                     }
-                    for (target, value) in
-                        [(level, who::PRIVACY), (service, who::SERVICE), (authorization, 0)]
-                    {
+                    for (target, value) in [
+                        (level, who::PRIVACY),
+                        (service, who::SERVICE),
+                        (authorization, 0),
+                    ] {
                         if !target.is_null() {
                             *target = value;
                         }
@@ -153,7 +155,17 @@ macro_rules! clients {
             authorization: *mut u32,
         ) -> i32 {
             // SAFETY: the caller guarantees it.
-            unsafe { $more(handle, privileges, principal, level, service, authorization, 0) }
+            unsafe {
+                $more(
+                    handle,
+                    privileges,
+                    principal,
+                    level,
+                    service,
+                    authorization,
+                    0,
+                )
+            }
         }
     };
 }

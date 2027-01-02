@@ -214,7 +214,10 @@ impl Association {
                 None => (self.open()?, false),
             };
             let result = self.prepare(&mut connection, interface).and_then(|()| {
-                let at = connection.interfaces.iter().position(|one| one == interface);
+                let at = connection
+                    .interfaces
+                    .iter()
+                    .position(|one| one == interface);
                 let request = Request {
                     context: at.ok_or(error::UNKNOWN_INTERFACE)? as u16,
                     operation,

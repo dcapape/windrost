@@ -433,9 +433,7 @@ unsafe fn set_identity(handle: u64, level: u32, service: u32) -> i32 {
         Err(error) => return error,
     };
     match protocol_of(&binding.parts) {
-        Ok(Protocol::Tcp) if level > NONE && service != NO_SERVICE => {
-            error::UNKNOWN_AUTHN_SERVICE
-        }
+        Ok(Protocol::Tcp) if level > NONE && service != NO_SERVICE => error::UNKNOWN_AUTHN_SERVICE,
         _ => error::OK,
     }
 }

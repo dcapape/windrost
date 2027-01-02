@@ -209,7 +209,11 @@ impl Stream {
 
     fn connect_tcp(machine: &str, endpoint: &str) -> Result<Self> {
         let sockets = sockets()?;
-        let machine = if machine.is_empty() { "127.0.0.1" } else { machine };
+        let machine = if machine.is_empty() {
+            "127.0.0.1"
+        } else {
+            machine
+        };
         let (machine, port) = (wide(machine), wide(endpoint));
         // SAFETY: they only have numbers and pointers that may be null.
         let mut wanted: Info = unsafe { core::mem::zeroed() };

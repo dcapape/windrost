@@ -47,9 +47,7 @@ pub fn resolve(
         return Err(error::PROTOCOL);
     };
     let found = towers.into_iter().find(|one| one.protocol == protocol);
-    found
-        .map(|one| one.endpoint)
-        .ok_or(error::NOT_REGISTERED)
+    found.map(|one| one.endpoint).ok_or(error::NOT_REGISTERED)
 }
 
 /// `UUID_VECTOR`
