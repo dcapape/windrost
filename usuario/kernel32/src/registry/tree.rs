@@ -47,6 +47,15 @@ pub const SOFTWARE_32: Id = LATER + 6;
 const POLICIES: Id = LATER + 7;
 /// When the user is asked whether a program can have more rights (see `usuario/uac`).
 const ACCOUNT_CONTROL: Id = LATER + 8;
+const MACHINE_NT: Id = LATER + 9;
+/// Which Windows this is, for the programs and installers that look for it here and do not ask.
+pub const NT_VERSION: Id = LATER + 10;
+const VISUAL_STUDIO: Id = LATER + 11;
+const VISUAL_STUDIO_14: Id = LATER + 12;
+const VISUAL_C_14: Id = LATER + 13;
+const VISUAL_C_RUNTIMES: Id = LATER + 14;
+/// The other place where the Visual C++ package is looked for.
+pub const VISUAL_C_RUNTIME: Id = LATER + 15;
 /// What Windows has there. Some programs look at the first one to find out whether they can ask.
 const ACCOUNT_CONTROL_VALUES: [(&str, u32); 3] = [
     ("EnableLUA", 1),
@@ -56,7 +65,7 @@ const ACCOUNT_CONTROL_VALUES: [(&str, u32); 3] = [
 
 /// The ones that always exist, which are not saved and cannot be deleted. `Software` has to be
 /// there: some programs open it without creating it.
-const FIXED: [(Id, Id, &str); 22] = [
+const FIXED: [(Id, Id, &str); 29] = [
     (MACHINE, 0, ""),
     (USERS, 0, ""),
     (USER, USERS, USER_TEXT),
@@ -84,6 +93,13 @@ const FIXED: [(Id, Id, &str); 22] = [
     (SOFTWARE_32, MACHINE_SOFTWARE, "WOW6432Node"),
     (POLICIES, CURRENT_VERSION, "Policies"),
     (ACCOUNT_CONTROL, POLICIES, "System"),
+    (MACHINE_NT, MACHINE_MICROSOFT, "Windows NT"),
+    (NT_VERSION, MACHINE_NT, "CurrentVersion"),
+    (VISUAL_STUDIO, MACHINE_MICROSOFT, "VisualStudio"),
+    (VISUAL_STUDIO_14, VISUAL_STUDIO, "14.0"),
+    (VISUAL_C_14, VISUAL_STUDIO_14, "VC"),
+    (VISUAL_C_RUNTIMES, VISUAL_C_14, "Runtimes"),
+    (VISUAL_C_RUNTIME, VISUAL_C_RUNTIMES, "x64"),
 ];
 
 fn is_fixed(id: Id) -> bool {

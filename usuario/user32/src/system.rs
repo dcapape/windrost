@@ -546,16 +546,6 @@ pub extern "system" fn RegisterTouchWindow(_: u64, _: u32) -> Bool {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn GetProcessWindowStation() -> u64 {
-    0x4_0001
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn GetThreadDesktop(_: u32) -> u64 {
-    0x4_0005
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetUserObjectInformationW(
     object: u64,
     what: i32,
@@ -568,13 +558,16 @@ pub unsafe extern "system" fn GetUserObjectInformationW(
     const KIND: i32 = 3;
     /// It is visible on the screen.
     const VISIBLE: u16 = 1;
-    let is_station = object == GetProcessWindowStation();
+    let Some((name, is_station)) = crate::desktop::about(object) else {
+        set_error(error::INVALID_HANDLE);
+        return FALSE;
+    };
+    let is_visible = crate::desktop::is_visible(object);
     let text = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
     let answer = match (what, is_station) {
         // Whether it is inherited, a gap and the options, four bytes each.
-        (FLAGS, _) => [0, 0, 0, 0, is_station as u16 * VISIBLE, 0].into(),
-        (NAME, true) => text("WinSta0"),
-        (NAME, false) => text("Default"),
+        (FLAGS, _) => [0, 0, 0, 0, is_visible as u16 * VISIBLE, 0].into(),
+        (NAME, _) => name.into_iter().chain([0]).collect(),
         (KIND, true) => text("WindowStation"),
         (KIND, false) => text("Desktop"),
         _ => {

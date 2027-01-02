@@ -16,7 +16,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 /// For an installer, and for what it leaves open.
-const INSTALLATION: Duration = Duration::from_secs(420);
+const INSTALLATION: Duration = Duration::from_secs(900);
 /// For a program with a window to finish opening, and for one of the console to answer.
 const OPENING: Duration = Duration::from_secs(80);
 /// What it has to go on without closing, once its window is there.

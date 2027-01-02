@@ -402,11 +402,14 @@ fn user_exception(vector: u8, frame: &mut TrapFrame) {
         16 | 19 => Status::FLOAT_INVALID_OPERATION,
         17 => Status::DATATYPE_MISALIGNMENT,
         // It cannot be handled: that is exactly what it asks for.
-        FAST_FAIL => exception::crash(&ExceptionRecord {
-            code: Status::STACK_BUFFER_OVERRUN.0,
-            address: frame.rip - 2,
-            ..ExceptionRecord::default()
-        }),
+        FAST_FAIL => {
+            let record = ExceptionRecord {
+                code: Status::STACK_BUFFER_OVERRUN.0,
+                address: frame.rip - 2,
+                ..ExceptionRecord::default()
+            };
+            exception::crash(&record, frame.rsp)
+        }
         _ => Status::ILLEGAL_INSTRUCTION,
     };
     exception::raise(frame, status, &[]);

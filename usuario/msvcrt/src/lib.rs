@@ -24,6 +24,7 @@ mod math;
 mod memory;
 mod multibyte;
 mod process;
+mod rare;
 mod scan;
 mod seldom;
 mod sort;

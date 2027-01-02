@@ -7,6 +7,7 @@ use crate::arch::interrupts::TrapFrame;
 use crate::memory::user::HIGHEST;
 use crate::process::{self, Process, UserThread};
 use crate::{debug, println, scheduler};
+use alloc::format;
 use comun::nt::{
     Context, ContextExtension, ExceptionFrame, ExceptionRecord, ExtendedRegisters, Status,
 };
@@ -45,10 +46,11 @@ pub fn raise_with(frame: &mut TrapFrame, record: &ExceptionRecord, back: u64) {
         // The debugger may have changed the registers.
         let frame = core::hint::black_box(&mut *frame);
         frame.rip -= back;
+        *thread.last_fault.lock() = Some((*record, registers(frame)));
         deliver(&thread.process, frame, record)
     };
     if delivered.is_err() && !debug::last_chance(record) {
-        crash(record);
+        crash(record, frame.rsp);
     }
 }
 
@@ -96,6 +98,14 @@ pub fn call(thread: &UserThread, frame: &mut TrapFrame, apc: &process::Apc) -> R
     Ok(())
 }
 
+/// In the order of `CONTEXT`.
+fn registers(frame: &TrapFrame) -> [u64; 16] {
+    [
+        frame.rax, frame.rcx, frame.rdx, frame.rbx, frame.rsp, frame.rbp, frame.rsi, frame.rdi,
+        frame.r8, frame.r9, frame.r10, frame.r11, frame.r12, frame.r13, frame.r14, frame.r15,
+    ]
+}
+
 pub fn context(frame: &TrapFrame, float: &FpuState, debug: [u64; 6]) -> Context {
     Context {
         home: [0; 6],
@@ -109,10 +119,7 @@ pub fn context(frame: &TrapFrame, float: &FpuState, debug: [u64; 6]) -> Context 
         ss: gdt::USER_DATA,
         rflags: frame.rflags as u32,
         debug,
-        registers: [
-            frame.rax, frame.rcx, frame.rdx, frame.rbx, frame.rsp, frame.rbp, frame.rsi, frame.rdi,
-            frame.r8, frame.r9, frame.r10, frame.r11, frame.r12, frame.r13, frame.r14, frame.r15,
-        ],
+        registers: registers(frame),
         rip: frame.rip,
         float: float.legacy(),
         vector: [0; 26],
@@ -243,8 +250,44 @@ pub fn set_debug(thread: &UserThread, new: [u64; 6]) {
     }
 }
 
+/// Says in which program or DLL it was, and which calls seem to have led there: what the stack keeps that
+/// points right after a call instruction. Some may be leftovers of calls that had already returned.
+fn print_calls(process: &Process, address: u64, stack: u64) {
+    const MOST: usize = 24;
+    const WORDS: u64 = 1024;
+    let space = process.space.lock();
+    let images = space.images();
+    let place = |address: u64| {
+        let (base, image) = images
+            .iter()
+            .find(|(base, image)| (*base..*base + image.size() as u64).contains(&address))?;
+        let path = image.path().unwrap_or_default();
+        let name = path.rsplit('\\').next().unwrap_or_default();
+        Some(format!("{name}+{:#x}", address - base))
+    };
+    if let Some(place) = place(address) {
+        println!("  {place}");
+    }
+    let after_call = |address: u64| {
+        let mut code = [0; 7];
+        let is_read = space.read(address.wrapping_sub(7), &mut code).is_ok();
+        // `call` to a fixed distance, or through a register or memory, which takes from 2 to 7 bytes.
+        is_read
+            && (code[2] == 0xE8 || (0..6).any(|at| code[at] == 0xFF && code[at + 1] & 0x38 == 0x10))
+    };
+    let words = (0..WORDS).map_while(|at| {
+        let mut word = [0; 8];
+        space.read(stack + at * 8, &mut word).ok()?;
+        Some(u64::from_le_bytes(word))
+    });
+    let calls = words.filter_map(|word| place(word).filter(|_| after_call(word)));
+    for call in calls.take(MOST) {
+        println!("  < {call}");
+    }
+}
+
 /// Terminates the current process because of an exception nobody has handled.
-pub fn crash(record: &ExceptionRecord) -> ! {
+pub fn crash(record: &ExceptionRecord, stack: u64) -> ! {
     {
         let thread = scheduler::current_thread().expect("un hilo de usuario");
         let process = &thread.process;
@@ -255,6 +298,23 @@ pub fn crash(record: &ExceptionRecord) -> ! {
             );
             if record.code == Status::ACCESS_VIOLATION.0 && record.parameter_count >= 2 {
                 println!("  al acceder a {:#x}", record.parameters[1]);
+            }
+            print_calls(process, record.address, stack);
+            if let Some((fault, registers)) = *thread.last_fault.lock()
+                && fault.address != record.address
+            {
+                println!(
+                    "  antes de eso, error {:#x} en {:#x} {:x?}",
+                    fault.code,
+                    fault.address,
+                    &fault.parameters[..fault.parameter_count as usize]
+                );
+                println!("  {registers:x?}");
+                let mut code = [0; 16];
+                if process.space.lock().read(fault.address, &mut code).is_ok() {
+                    println!("  {code:02x?}");
+                }
+                print_calls(process, fault.address, registers[Context::RSP]);
             }
         }
         process.finish(Status(record.code));

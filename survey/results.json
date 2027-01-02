@@ -825,7 +825,18 @@
   "version": "27.1.0.183",
   "kind": "exe",
   "route": "installer",
-  "setup": "x64"
+  "setup": "x64",
+  "seen": {
+   "end": "done",
+   "install_code": "0x0",
+   "installed": 0,
+   "install_reason": "",
+   "code": null,
+   "windows": [],
+   "open": 0,
+   "reason": "not found: SelfService.exe",
+   "finished": false
+  }
  },
  "pdf24-creator": {
   "name": "PDF24 Creator",
@@ -858,7 +869,25 @@
   "version": "1.4.1.1032",
   "kind": "wix",
   "route": "installer",
-  "setup": null
+  "setup": null,
+  "seen": {
+   "end": "done",
+   "install_code": "0x0",
+   "installed": 1,
+   "install_reason": "",
+   "code": null,
+   "windows": [
+    [
+     "794x664",
+     "Everything",
+     "EVERYTHING",
+     "Everything.exe"
+    ]
+   ],
+   "open": 1,
+   "reason": "",
+   "finished": true
+  }
  },
  "gnu-make": {
   "name": "GNU Make",
@@ -870,14 +899,36 @@
   "version": "4.5.2",
   "kind": "wix",
   "route": "installer",
-  "setup": null
+  "setup": null,
+  "seen": {
+   "end": "it does not finish in time",
+   "install_code": null,
+   "installed": 0,
+   "install_reason": "",
+   "code": null,
+   "windows": [],
+   "open": 0,
+   "reason": "",
+   "finished": false
+  }
  },
  "chromium": {
   "name": "Chromium",
   "version": "159.0.8154.113",
   "kind": "exe",
   "route": "installer",
-  "setup": "x64"
+  "setup": "x64",
+  "seen": {
+   "end": "done",
+   "install_code": "0x73",
+   "installed": 0,
+   "install_reason": "",
+   "code": null,
+   "windows": [],
+   "open": 0,
+   "reason": "not found: chrome.exe",
+   "finished": false
+  }
  },
  "openssl": {
   "name": "OpenSSL",
@@ -891,14 +942,33 @@
   "version": "2.94.1",
   "kind": "wix",
   "route": "installer",
-  "setup": null
+  "setup": null,
+  "seen": {
+   "end": "it does not finish in time",
+   "install_code": null,
+   "installed": 0,
+   "install_reason": "",
+   "code": null,
+   "windows": [],
+   "open": 0,
+   "reason": "",
+   "finished": false
+  }
  },
  "ffmpeg": {
   "name": "FFmpeg",
   "version": "9.1",
   "kind": "zip>portable",
   "route": "unpacked",
-  "setup": null
+  "setup": null,
+  "seen": {
+   "end": "done",
+   "code": "0x0",
+   "windows": [],
+   "open": 0,
+   "reason": "",
+   "finished": true
+  }
  },
  "signal": {
   "name": "Signal",
@@ -933,21 +1003,61 @@
   "version": "12.13.12.3",
   "kind": "exe",
   "route": "installer",
-  "setup": "x64"
+  "setup": "x64",
+  "seen": {
+   "end": "done",
+   "install_code": "0x1",
+   "installed": 0,
+   "install_reason": "",
+   "code": null,
+   "windows": [],
+   "open": 0,
+   "reason": "not found: iTunes.exe",
+   "finished": false
+  }
  },
  "irfanview": {
   "name": "IrfanView",
   "version": "4.76",
   "kind": "exe",
   "route": "installer",
-  "setup": "x64"
+  "setup": "x64",
+  "seen": {
+   "end": "done",
+   "install_code": "0x0",
+   "installed": 4,
+   "install_reason": "",
+   "code": null,
+   "windows": [
+    [
+     "528x396",
+     "IrfanView",
+     "IrfanView",
+     "i_view64.exe"
+    ]
+   ],
+   "open": 1,
+   "reason": "",
+   "finished": true
+  }
  },
  "llvm": {
   "name": "LLVM",
   "version": "23.1.7",
   "kind": "wix",
   "route": "installer",
-  "setup": null
+  "setup": null,
+  "seen": {
+   "end": "done",
+   "install_code": "0x643",
+   "installed": 0,
+   "install_reason": "",
+   "code": null,
+   "windows": [],
+   "open": 0,
+   "reason": "not found: clang.exe",
+   "finished": false
+  }
  },
  "wps-office": {
   "name": "WPS Office",
@@ -968,14 +1078,36 @@
   "version": "4.0.2.263060742",
   "kind": "wix",
   "route": "installer",
-  "setup": null
+  "setup": null,
+  "seen": {
+   "end": "done",
+   "install_code": "0x0",
+   "installed": 2,
+   "install_reason": "",
+   "code": "0xc0000135",
+   "windows": [],
+   "open": 0,
+   "reason": "no se encuentra ucnv_open en icuuc.dll",
+   "finished": true
+  }
  },
  "graphviz": {
   "name": "Graphviz",
   "version": "16.1.3",
   "kind": "nullsoft",
   "route": "unpacked",
-  "setup": "x86"
+  "setup": "x86",
+  "seen": {
+   "end": "done",
+   "install_code": null,
+   "installed": 0,
+   "install_reason": "does not start: No es una aplicación Win32 válida. (os error 193)",
+   "code": "0x0",
+   "windows": [],
+   "open": 0,
+   "reason": "",
+   "finished": true
+  }
  },
  "postman": {
   "name": "Postman",
@@ -1003,7 +1135,18 @@
   "version": "3.7.0-0.590.gdae171e433cd",
   "kind": "exe",
   "route": "installer",
-  "setup": "x64"
+  "setup": "x64",
+  "seen": {
+   "end": "done",
+   "install_code": null,
+   "installed": 0,
+   "install_reason": "",
+   "code": null,
+   "windows": [],
+   "open": 0,
+   "reason": "not found: mintty.exe",
+   "finished": false
+  }
  },
  "openvpn-connect": {
   "name": "OpenVPN Connect",
@@ -1017,7 +1160,15 @@
   "version": "1.38.0",
   "kind": "portable",
   "route": "portable",
-  "setup": "x64"
+  "setup": "x64",
+  "seen": {
+   "end": "done",
+   "code": "0x4",
+   "windows": [],
+   "open": 0,
+   "reason": "",
+   "finished": true
+  }
  },
  "power-bi-desktop": {
   "name": "Power BI Desktop",
@@ -1044,8 +1195,19 @@
   "name": "Bitwarden",
   "version": "2026.11.2",
   "kind": "nullsoft",
-  "route": "portable",
-  "setup": "x86"
+  "route": "unpacked",
+  "setup": "x86",
+  "seen": {
+   "end": "done",
+   "install_code": null,
+   "installed": 0,
+   "install_reason": "does not start: No es una aplicación Win32 válida. (os error 193)",
+   "code": null,
+   "windows": [],
+   "open": 0,
+   "reason": "does not open: No es una aplicación Win32 válida. (os error 193)",
+   "finished": false
+  }
  },
  "anaconda": {
   "name": "Anaconda",
@@ -1059,7 +1221,18 @@
   "version": "4.103.0",
   "kind": "exe",
   "route": "installer",
-  "setup": "x64"
+  "setup": "x64",
+  "seen": {
+   "end": "done",
+   "install_code": "0x8",
+   "installed": 0,
+   "install_reason": "",
+   "code": null,
+   "windows": [],
+   "open": 0,
+   "reason": "not found: Docker Desktop.exe",
+   "finished": false
+  }
  },
  "nssm": {
   "name": "NSSM",
@@ -1073,7 +1246,15 @@
   "version": "20.0.1284.0",
   "kind": "msix",
   "route": "unpacked",
-  "setup": null
+  "setup": null,
+  "seen": {
+   "end": "done",
+   "code": "0xc0000409",
+   "windows": [],
+   "open": 4,
+   "reason": "",
+   "finished": true
+  }
  },
  "qpdf": {
   "name": "qpdf",
@@ -1099,14 +1280,33 @@
   "version": "3.02",
   "kind": "nullsoft",
   "route": "unpacked",
-  "setup": "x86"
+  "setup": "x86",
+  "seen": {
+   "end": "done",
+   "install_code": null,
+   "installed": 0,
+   "install_reason": "does not start: No es una aplicación Win32 válida. (os error 193)",
+   "code": "0x0",
+   "windows": [],
+   "open": 0,
+   "reason": "",
+   "finished": true
+  }
  },
  "gradle": {
   "name": "Gradle",
   "version": "9.9.4",
   "kind": "zip",
   "route": "unpacked",
-  "setup": null
+  "setup": null,
+  "seen": {
+   "end": "done",
+   "code": "0x1",
+   "windows": [],
+   "open": 0,
+   "reason": "",
+   "finished": true
+  }
  },
  "anydesk": {
   "name": "AnyDesk",
@@ -1137,58 +1337,88 @@
   "setup": "x86"
  },
  "yarn": {
-  "name": "Yarn"
+  "name": "Yarn",
+  "version": "1.22.22",
+  "kind": "wix"
  },
  "iperf3": {
-  "name": "iPerf3"
+  "name": "iPerf3",
+  "version": "3.22.2",
+  "kind": "zip>portable"
  },
  "maven": {
-  "name": "Maven"
+  "name": "Maven",
+  "version": "3.10.3",
+  "kind": "zip"
  },
  "obs-studio": {
-  "name": "OBS Studio"
+  "name": "OBS Studio",
+  "version": "33.1.0",
+  "kind": "nullsoft"
  },
  "strawberry-perl": {
   "name": "Strawberry Perl"
  },
  "openvpn": {
-  "name": "OpenVPN"
+  "name": "OpenVPN",
+  "version": "2.7.1001",
+  "kind": "wix"
  },
  "openjdk": {
   "name": "OpenJDK"
  },
  "helm": {
-  "name": "Helm"
+  "name": "Helm",
+  "version": "4.3.3",
+  "kind": "zip>portable"
  },
  "qbittorrent": {
-  "name": "qBittorrent"
+  "name": "qBittorrent",
+  "version": "5.3.2",
+  "kind": "nullsoft"
  },
  "pdfsam": {
-  "name": "PDFsam"
+  "name": "PDFsam",
+  "version": "6.0.11.0",
+  "kind": "wix"
  },
  "ringcentral": {
-  "name": "RingCentral"
+  "name": "RingCentral",
+  "version": "24.3.0.47527",
+  "error": "download: curl: (22) The requested URL returned error: 403"
  },
  "imagemagick": {
-  "name": "ImageMagick"
+  "name": "ImageMagick",
+  "version": "7.1.2.38",
+  "kind": "inno"
  },
  "calibre": {
   "name": "calibre"
  },
  "yq": {
-  "name": "yq"
+  "name": "yq",
+  "version": "4.55.1",
+  "kind": "portable"
  },
  "dart": {
-  "name": "Dart"
+  "name": "Dart",
+  "version": "3.14.1",
+  "kind": "zip>portable"
  },
  "speccy": {
-  "name": "Speccy"
+  "name": "Speccy",
+  "version": "1.34.84",
+  "kind": "nullsoft"
  },
  "dbeaver": {
-  "name": "DBeaver"
+  "name": "DBeaver",
+  "version": "26.3.1",
+  "kind": "nullsoft"
  },
  "pandoc": {
-  "name": "Pandoc"
+  "name": "Pandoc",
+  "version": "3.15",
+  "kind": "wix"
  },
  "nextcloud": {
   "name": "Nextcloud"

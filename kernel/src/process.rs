@@ -20,6 +20,7 @@ use alloc::string::String;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use comun::keeper;
+use comun::nt::ExceptionRecord;
 use comun::nt::{
     IoCounters, NewProcess, Peb, ProcessParameters, ProcessTimes, STILL_ACTIVE, Status, Teb,
     UnicodeString, integrity, memory, priority, thread,
@@ -256,6 +257,9 @@ pub struct UserThread {
     pub is_announced: AtomicBool,
     /// Its four addresses, what has happened and what is watched.
     pub debug_registers: SpinLock<[u64; 6]>,
+    /// The last exception that the processor gave it, to say so if the program ends badly: by then, it is
+    /// usually not the one that is known.
+    pub last_fault: SpinLock<Option<(ExceptionRecord, [u64; 16])>>,
     pub uses_debug_registers: AtomicBool,
 }
 
@@ -443,6 +447,7 @@ impl Process {
             is_alerted: AtomicBool::new(false),
             is_announced: AtomicBool::new(false),
             debug_registers: SpinLock::new([0; 6]),
+            last_fault: SpinLock::new(None),
             uses_debug_registers: AtomicBool::new(false),
         });
         self.live.fetch_add(1, Ordering::Relaxed);
@@ -1238,6 +1243,9 @@ pub fn create(mut new: Creation) -> Result<(Arc<Process>, Option<Arc<UserThread>
         Some(image) => image,
         None => load(new.path)?,
     };
+    if !program.can_start() {
+        return Err(Status::INVALID_IMAGE_FORMAT);
+    }
     let library = load(SYSTEM_DLL)?;
     let start = library.find_export("LdrInitializeThunk")?;
     let thread_start = library.find_export("RtlUserThreadStart")?;
@@ -1321,6 +1329,7 @@ pub fn create(mut new: Creation) -> Result<(Arc<Process>, Option<Arc<UserThread>
             parameters: parameters_at as *mut ProcessParameters,
             sub_system_data: 0,
             process_heap: 0,
+            process_lock: 0,
         },
     )?;
     space.write_value(peb + Peb::SUBSYSTEM, &subsystem)?;

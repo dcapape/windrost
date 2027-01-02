@@ -1551,6 +1551,17 @@ pub mod memory {
 
     pub const DECOMMIT: u32 = 0x4000;
     pub const RELEASE: u32 = 0x8000;
+    /// With `RESERVE`: a place that is kept for something that will be put there later, whole or in parts.
+    pub const RESERVE_PLACEHOLDER: u32 = 0x4_0000;
+    /// With `RESERVE`, or for a view: in the place of one of those, which has to be exactly that size.
+    pub const REPLACE_PLACEHOLDER: u32 = 0x4000;
+    /// With `RELEASE`: several of those in a row become a single one.
+    pub const COALESCE_PLACEHOLDERS: u32 = 1;
+    /// With `RELEASE`: what there is goes away, and its place is still kept. Of a part of one of those places, it
+    /// splits it.
+    pub const PRESERVE_PLACEHOLDER: u32 = 2;
+    /// Specific to windrost, with the previous one: what goes away is a view.
+    pub const VIEW: u32 = 0x1000_0000;
     /// Specific to windrost, with `RESERVE`: a stack, which receives memory as it is used. The start
     /// and size it returns are those of the whole reservation.
     pub const STACK: u32 = 0x0800_0000;
@@ -2608,6 +2619,8 @@ pub struct Peb {
     pub parameters: *mut ProcessParameters,
     pub sub_system_data: u64,
     pub process_heap: u64,
+    /// The critical section of this block.
+    pub process_lock: u64,
 }
 
 impl Peb {
@@ -2615,6 +2628,8 @@ impl Peb {
     pub const SUBSYSTEM: u64 = 0x128;
     /// How many processors there are.
     pub const PROCESSORS: u64 = 0xB8;
+    /// The critical section of the loader. Chromium looks there at who has it.
+    pub const LOADER_LOCK: u64 = 0x110;
 }
 
 /// Request of `CREATE_USER_PROCESS`, specific to windrost.

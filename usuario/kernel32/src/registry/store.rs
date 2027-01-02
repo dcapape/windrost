@@ -37,7 +37,9 @@
 //! Visual C++ package. The first write creates the first one.
 
 use super::transacted::Deal;
-use super::tree::{CURRENT_VERSION, Change, Tree, VISUAL_C, Value, decode};
+use super::tree::{
+    CURRENT_VERSION, Change, NT_VERSION, Tree, VISUAL_C, VISUAL_C_RUNTIME, Value, decode,
+};
 use super::{SZ, broker, to_bytes, zone};
 use crate::file::{
     CreateDirectoryW, DeleteFileW, FlushFileBuffers, Handle, Request, open, query, set,
@@ -312,8 +314,49 @@ fn factory() -> Tree {
         let value = Value::new(name, SZ, to_bytes(&data));
         tree.apply(Change::Set(CURRENT_VERSION, value));
     }
+    version(&mut tree);
     tree.finish_factory();
     tree
+}
+
+/// Which Windows this is, and which Visual C++ package, as they are recorded there. Installers refuse to go
+/// on without the first one, such as that of Wireshark.
+fn version(tree: &mut Tree) {
+    let [major, minor, build] = comun::nt::WINDOWS_VERSION;
+    let build = alloc::format!("{build}");
+    let mut text = |key, name: &str, text: &str| {
+        let (name, data) = (name.encode_utf16().collect(), terminated(text));
+        tree.apply(Change::Set(key, Value::new(name, SZ, to_bytes(&data))));
+    };
+    for (name, value) in [
+        ("CurrentBuild", build.as_str()),
+        ("CurrentBuildNumber", &build),
+        // It has not changed since Windows 8.1.
+        ("CurrentVersion", "6.3"),
+        ("CurrentType", "Multiprocessor Free"),
+        ("DisplayVersion", "22H2"),
+        ("EditionID", "Professional"),
+        ("InstallationType", "Client"),
+        ("ProductName", "Windows 10 Pro"),
+        ("ReleaseId", "2009"),
+        ("SystemRoot", r"C:\Windows"),
+    ] {
+        text(NT_VERSION, name, value);
+    }
+    text(VISUAL_C_RUNTIME, "Version", "v14.99.0.0");
+    for (key, name, value) in [
+        (NT_VERSION, "CurrentMajorVersionNumber", major),
+        (NT_VERSION, "CurrentMinorVersionNumber", minor),
+        (VISUAL_C_RUNTIME, "Installed", 1),
+        (VISUAL_C_RUNTIME, "Major", 14),
+        (VISUAL_C_RUNTIME, "Minor", 99),
+        (VISUAL_C_RUNTIME, "Bld", 0),
+        (VISUAL_C_RUNTIME, "Rbld", 0),
+    ] {
+        let name = name.encode_utf16().collect();
+        let value = Value::new(name, super::DWORD, value.to_le_bytes().to_vec());
+        tree.apply(Change::Set(key, value));
+    }
 }
 
 /// Reads one of the files from beginning to end. `None` if it does not exist or if the copy with

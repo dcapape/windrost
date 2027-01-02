@@ -247,3 +247,74 @@ pub unsafe extern "system" fn CredUIParseUserNameW(
     }
     0
 }
+
+// --- `esent`: the databases of Windows for programs ---
+
+/// `JET_errFeatureNotAvailable`.
+const NO_DATABASES: i32 = -1001;
+
+answers! {
+    NO_DATABASES => i32 {
+        JetAttachDatabase2W JetAttachDatabaseW JetBeginSessionA JetBeginSessionW JetBeginTransaction
+        JetCloseDatabase JetCloseTable JetCommitTransaction JetCreateInstance2W JetCreateInstanceW
+        JetDetachDatabase2W JetDetachDatabaseW JetEndSession JetGetSystemParameterW
+        JetGetTableColumnInfoW JetGetDatabaseFileInfoW JetInit JetInit3W JetMakeKey JetMove
+        JetOpenDatabaseW JetOpenTableW JetRetrieveColumn JetRetrieveColumns JetSeek
+        JetSetCurrentIndexW JetSetSystemParameterW JetTerm JetTerm2
+    }
+}
+
+// --- `wer`: telling the maker of a program why it has failed ---
+
+/// `E_FAIL`.
+const NO_REPORTS: i32 = 0x8000_4005_u32 as i32;
+
+answers! {
+    NO_REPORTS => i32 {
+        WerReportCreate WerReportSetParameter WerReportAddFile WerReportAddDump WerReportSubmit
+        WerReportSetUIOption WerReportCloseHandle WerAddExcludedApplication
+        WerRemoveExcludedApplication
+    }
+}
+
+// --- `xmllite`: reading and writing XML ---
+
+answers! {
+    E_NOTIMPL => i32 {
+        CreateXmlReader CreateXmlReaderInputWithEncodingCodePage
+        CreateXmlReaderInputWithEncodingName CreateXmlWriter
+        CreateXmlWriterOutputWithEncodingCodePage CreateXmlWriterOutputWithEncodingName
+    }
+}
+
+// --- `ninput`: the gestures of the fingers on a touch screen ---
+
+answers! {
+    E_NOTIMPL => i32 {
+        CreateInteractionContext DestroyInteractionContext
+        SetInteractionConfigurationInteractionContext SetPropertyInteractionContext
+        RegisterOutputCallbackInteractionContext ProcessPointerFramesInteractionContext
+        ProcessInertiaInteractionContext ResetInteractionContext StopInteractionContext
+        AddPointerInteractionContext RemovePointerInteractionContext
+    }
+}
+
+// --- `virtdisk`: disks that are a file ---
+
+answers! {
+    error::NOT_SUPPORTED => u32 {
+        OpenVirtualDisk CreateVirtualDisk AttachVirtualDisk DetachVirtualDisk ExpandVirtualDisk
+        CompactVirtualDisk MergeVirtualDisk ResizeVirtualDisk GetVirtualDiskInformation
+        GetVirtualDiskPhysicalPath GetVirtualDiskOperationProgress SetVirtualDiskInformation
+        GetStorageDependencyInformation GetAllAttachedVirtualDiskPhysicalPaths
+    }
+}
+
+// --- `msdmo`: effects and converters of sound and video ---
+
+answers! {
+    E_NOTIMPL => i32 {
+        MoInitMediaType MoFreeMediaType MoCopyMediaType MoCreateMediaType MoDeleteMediaType
+        MoDuplicateMediaType DMOEnum DMOGetName DMOGetTypes DMORegister DMOUnregister
+    }
+}

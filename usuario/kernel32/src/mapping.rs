@@ -1,9 +1,7 @@
 //! Shared memory and memory-mapped files. The kernel does everything: whoever has the same section,
 //! or the same file, sees the same pages, whatever process it is from.
 
-use crate::native::{
-    NtFlushVirtualMemory, NtMapViewOfSection, NtUnmapViewOfSection, RtlNtStatusToDosError,
-};
+use crate::native::{NtFlushVirtualMemory, NtMapViewOfSection, RtlNtStatusToDosError};
 use crate::sync::{Security, inherits, named, open};
 use crate::text::{pointer, to_wide};
 use crate::{Bool, INVALID_HANDLE, check, error, fail};
@@ -236,7 +234,11 @@ pub extern "system" fn UnmapViewOfFile(address: u64) -> Bool {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn UnmapViewOfFile2(process: u64, address: u64, _flags: u32) -> Bool {
+pub extern "system" fn UnmapViewOfFile2(process: u64, address: u64, flags: u32) -> Bool {
+    #[link(name = "ntdll", kind = "raw-dylib")]
+    unsafe extern "system" {
+        fn NtUnmapViewOfSectionEx(process: u64, base: u64, flags: u32) -> Status;
+    }
     // SAFETY: if there is nothing there, the kernel rejects it.
-    check(unsafe { NtUnmapViewOfSection(process, address) })
+    check(unsafe { NtUnmapViewOfSectionEx(process, address, flags) })
 }

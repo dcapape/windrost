@@ -15,7 +15,7 @@ use std::{fs, thread};
 const PARALLEL: usize = 2;
 const SURVEY_MEMORY_MEGABYTES: u32 = 3072;
 /// For everything about an app: installing it and opening it.
-const TIMEOUT: Duration = Duration::from_secs(660);
+const TIMEOUT: Duration = Duration::from_secs(1200);
 /// The name that `survey.exe` gives before waiting for the picture.
 const PICTURE: &str = "[survey] picture ";
 /// What the machines see it as, in `Scenario` and in `shared_folders`.

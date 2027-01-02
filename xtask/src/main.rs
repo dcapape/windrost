@@ -65,7 +65,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// The DLLs and the programs that only use them.
-const PACKAGES: [&str; 56] = [
+const PACKAGES: [&str; 58] = [
     "edu_driver",
     "message_driver",
     "kmdf",
@@ -96,6 +96,8 @@ const PACKAGES: [&str; 56] = [
     "oleaut32",
     "oleacc",
     "usp10",
+    "icu",
+    "odbc32",
     "iphlpapi",
     "crypt32",
     "secur32",
@@ -180,6 +182,8 @@ const PERMISSIONS_PAGE: &str = "aclui";
 const EVENT_LOG: &str = "wevtapi";
 /// What the events of the traces have inside. With the standard library.
 const TRACE_SCHEMAS: &str = "tdh";
+/// Opening `.cab` files, like `msiexec`.
+const CABINETS: &str = "cabinet";
 /// The service that is a DLL, for the tests.
 const DLL_SERVICE: &str = "dll_service";
 /// The program that adds a page to the properties, for the tests.
@@ -199,7 +203,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 213] = [
+const PROGRAMS: [(&str, &str); 216] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -216,6 +220,9 @@ const PROGRAMS: [(&str, &str); 213] = [
     ("msftedit.dll", SYSTEM),
     ("combase.dll", SYSTEM),
     ("oleaut32.dll", SYSTEM),
+    ("cabinet.dll", SYSTEM),
+    ("icu.dll", SYSTEM),
+    ("odbc32.dll", SYSTEM),
     ("iphlpapi.dll", SYSTEM),
     ("crypt32.dll", SYSTEM),
     ("secur32.dll", SYSTEM),
@@ -1292,6 +1299,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         PERMISSIONS_PAGE,
         EVENT_LOG,
         TRACE_SCHEMAS,
+        CABINETS,
         DLL_SERVICE,
         PAGE_HANDLER,
         SHARING,
@@ -1320,9 +1328,13 @@ fn build_programs() -> Result<Vec<Installed>> {
     };
     build(&commands, &alone, "unwind")?.map_err(failed)?;
     let install = |(name, folder): &(&str, &str)| {
+        let mut data = read(&programs_dir().join(name))?;
+        if *name == "msvcrt.dll" {
+            set_linker(&mut data);
+        }
         Ok(Installed {
             destination: format!("{folder}\\{name}"),
-            data: read(&programs_dir().join(name))?,
+            data,
         })
     };
     let font = |(name, path): (&str, PathBuf)| {
@@ -1488,6 +1500,21 @@ fn font_pack() -> Result<Vec<Installed>> {
         })
     };
     components::font_pack().map(install).collect()
+}
+
+/// PHP looks at the version of the linker of the C library, and wants it to be at least that of its own. It is the
+/// same one that the registry gives.
+fn set_linker(library: &mut [u8]) {
+    const PE_AT: usize = 0x3C;
+    /// Behind the signature and the first header: its mark, and the two parts of the version.
+    const LINKER: usize = 4 + 20 + 2;
+    let at = library
+        .get(PE_AT..PE_AT + 4)
+        .and_then(|at| at.try_into().ok());
+    let at = at.map_or(0, u32::from_le_bytes) as usize + LINKER;
+    if let Some(version) = library.get_mut(at..at + 2) {
+        version.copy_from_slice(&[14, 99]);
+    }
 }
 
 fn programs_dir() -> PathBuf {

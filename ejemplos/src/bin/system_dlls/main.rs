@@ -6,6 +6,8 @@
 mod absent;
 mod accessible;
 mod apps;
+mod chromium;
+mod converters;
 mod dns;
 mod http;
 mod images;
@@ -66,6 +68,8 @@ fn main() {
             http::encrypted();
         } else {
             apps::run();
+            chromium::run();
+            converters::run();
             absent::run();
             services::run();
             images::run();

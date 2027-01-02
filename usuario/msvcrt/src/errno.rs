@@ -41,6 +41,8 @@ pub struct ThreadData {
     pub catches: Vec<crate::cxx::Catching>,
     /// The C++ exceptions it has thrown and nobody has caught yet.
     pub flying: i32,
+    /// What `_ecvt` and `_fcvt` give.
+    pub digits: Vec<u8>,
 }
 
 static INDEX: AtomicU32 = AtomicU32::new(u32::MAX);
@@ -77,6 +79,7 @@ pub fn thread_data() -> &'static mut ThreadData {
                 exception: [0; 2],
                 catches: Vec::new(),
                 flying: 0,
+                digits: Vec::new(),
             }));
             FlsSetValue(index, data as u64);
         }

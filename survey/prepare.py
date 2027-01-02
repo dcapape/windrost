@@ -7,6 +7,9 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from fetch import machine, slug
 
 SILENT = {"nullsoft": "/S", "inno": "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-", "burn": "/quiet /norestart"}
+# Those that winget gives for these are not enough to install them without anyone answering.
+BETTER = {"cygwin": r"--quiet-mode --no-admin --root C:\cygwin64 --local-package-dir C:\Downloads "
+                    "--site https://mirrors.kernel.org/sourceware/cygwin/"}
 base = pathlib.Path(sys.argv[1]).resolve()
 
 def link(source, target):
@@ -45,12 +48,15 @@ def prepare(package, identifier, name, program, arguments=""):
         else:
             s = info.get("switches") or {}
             silent = " ".join(filter(None, [s.get("Silent") or SILENT.get(inner, ""), s.get("Custom")])).replace('"', "'")
+            silent = BETTER.get(slug(name), silent)
             if inner == "inno": silent += r" /LOG=C:\survey.log"
             orders.append(rf"install E:\{file} | {silent}")
     route = "installer"
     if not installs or bits == "x86":
-        if info.get("portable_kind", kind) in ("portable", "portable>portable"):
-            (share / "app").mkdir(); link(folder / info.get("portable", info["file"]), share / "app" / program)
+        single = folder / info.get("portable", info["file"])
+        # Some «portable» ones are an installer of 32 bits that leaves the program in a temporary folder.
+        if info.get("portable_kind", kind) in ("portable", "portable>portable") and machine(single) == "x64":
+            (share / "app").mkdir(); link(single, share / "app" / program)
             route = "portable"
         else:
             best, top = main_folder(x, program)

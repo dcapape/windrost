@@ -124,8 +124,10 @@ pub fn dispatch(frame: &mut TrapFrame) {
             {
                 crate::println!("  llamado desde {caller:#x}");
             }
+            let context = call.read::<Context>(call.frame.rdx);
+            let stack = context.map_or(0, |context| context.registers[Context::RSP]);
             drop(thread);
-            exception::crash(&record);
+            exception::crash(&record, stack);
         } else {
             let status = match events::is_on() {
                 true => call.run_traced(),
@@ -1423,7 +1425,8 @@ impl Call<'_> {
         let device_type = match self.object(0)? {
             Object::ConsoleInput(_) | Object::ConsoleOutput(_) => file::DEVICE_CONSOLE,
             Object::Null => file::DEVICE_NULL,
-            Object::Pipe(_) | Object::PipeFolder => file::DEVICE_PIPE,
+            // On Windows, sockets pass for pipes too.
+            Object::Pipe(_) | Object::PipeFolder | Object::Socket(_) => file::DEVICE_PIPE,
             Object::Extra(extra) if extra.kind() == nt::object::MAILSLOT => file::DEVICE_MAILSLOT,
             Object::Extra(extra) if extra.kind() == nt::object::VOLUME => file::DEVICE_DISK,
             Object::File(_) => file::DEVICE_DISK,
@@ -1549,6 +1552,8 @@ impl Call<'_> {
         let protection = self.arg(9)? as u32;
         let base = (base != 0).then_some(base);
         let (_, access) = self.process.handles.lock().get_with(self.arg(0)?)?;
+        // Before the lock: reading the arguments takes it too.
+        let replaces = self.arg(8)? as u32 & memory::REPLACE_PLACEHOLDER != 0;
         let mapped = process.space.lock().attach_section(
             base,
             section,
@@ -1556,6 +1561,7 @@ impl Call<'_> {
             size,
             protection,
             access & rights::section::WRITE != 0,
+            replaces,
         );
         let (base, size) = mapped?;
         const NOT_INHERITED: u32 = 2;
@@ -1700,7 +1706,24 @@ impl Call<'_> {
             self.write(size_at, size)?;
             return Ok(Status::SUCCESS);
         }
-        if kind == memory::RESERVE | memory::STACK && base == 0 {
+        const HOW: u32 = memory::RESERVE_PLACEHOLDER | memory::REPLACE_PLACEHOLDER;
+        if kind & memory::RESERVE != 0 && kind & HOW != 0 {
+            let commits = kind & memory::COMMIT != 0;
+            let mut space = process.space.lock();
+            match kind & HOW {
+                memory::RESERVE_PLACEHOLDER if !commits && protection == memory::NO_ACCESS => {
+                    (base, size) = space.reserve_placeholder((base != 0).then_some(base), size)?;
+                }
+                memory::REPLACE_PLACEHOLDER => {
+                    (base, size) = space.replace_placeholder(base, size)?;
+                    if commits && let Err(error) = space.commit(base, size, protection) {
+                        space.keep_placeholder(base, size)?;
+                        return Err(error);
+                    }
+                }
+                _ => return Err(Status::INVALID_PARAMETER),
+            }
+        } else if kind == memory::RESERVE | memory::STACK && base == 0 {
             let (start, top) = process.space.lock().reserve_stack(size)?;
             (base, size) = (start, top - start);
         } else if kind & !(memory::COMMIT | memory::RESERVE) != 0 || kind == 0 {
@@ -1737,10 +1760,16 @@ impl Call<'_> {
         let process = self.memory_owner(0, rights::process::MEMORY)?;
         let (base_at, size_at) = (self.arg(1)?, self.arg(2)?);
         let (base, size): (u64, u64) = (self.read(base_at)?, self.read(size_at)?);
-        if process.space.lock().is_view(base) {
+        const KEEP: u32 = memory::RELEASE | memory::PRESERVE_PLACEHOLDER;
+        const KEEP_OF_VIEW: u32 = KEEP | memory::VIEW;
+        const JOIN: u32 = memory::RELEASE | memory::COALESCE_PLACEHOLDERS;
+        let kind = self.arg(3)? as u32;
+        if process.space.lock().is_view(base) != (kind == KEEP_OF_VIEW) {
             return Err(Status::INVALID_PARAMETER);
         }
-        let range = match (self.arg(3)? as u32, size) {
+        let range = match (kind, size) {
+            (KEEP | KEEP_OF_VIEW, _) => process.space.lock().keep_placeholder(base, size)?,
+            (JOIN, _) => process.space.lock().join_placeholders(base, size)?,
             (memory::RELEASE, 0) => process.space.lock().release(base)?,
             (memory::DECOMMIT, _) => process.space.lock().decommit(base, size)?,
             _ => return Err(Status::INVALID_PARAMETER),

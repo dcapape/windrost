@@ -161,11 +161,30 @@ fn is_dll(base: u64) -> bool {
 unsafe fn directory(base: u64, index: usize) -> Option<(u32, u32)> {
     unsafe {
         let header = optional_header(base);
-        if index as u32 >= *at::<u32>(header, 108) {
+        // Those of .NET for any processor are as if they were of 32 bits.
+        const HEADERS_32: u16 = 0x10B;
+        let first = if *at::<u16>(header, 0) == HEADERS_32 {
+            96
+        } else {
+            112
+        };
+        if index as u32 >= *at::<u32>(header, first - 4) {
             return None;
         }
-        let (offset, size) = *at::<(u32, u32)>(header, 112 + 8 * index as u32);
+        let (offset, size) = *at::<(u32, u32)>(header, first + 8 * index as u32);
         (offset != 0).then_some((offset, size))
+    }
+}
+
+/// Whether all that it has is for .NET, which is the one that will start it: nothing that it asks the system for
+/// is used, and neither is its entry point.
+fn is_only_managed(base: u64) -> bool {
+    const MANAGED: usize = 14;
+    const ONLY_MANAGED: u32 = 1;
+    // SAFETY: the image is already validated, and its tables are inside it.
+    unsafe {
+        directory(base, MANAGED)
+            .is_some_and(|(offset, _)| at::<u32>(base, offset + 16).read() & ONLY_MANAGED != 0)
     }
 }
 
@@ -610,7 +629,10 @@ fn register(base: u64, full_path: &[u16]) -> &'static Module {
             memory_order: empty(),
             initialization_order: empty(),
             base,
-            entry: if entry == 0 { 0 } else { base + entry as u64 },
+            entry: match entry == 0 || is_only_managed(base) && is_dll(base) {
+                true => 0,
+                false => base + entry as u64,
+            },
             size: *at::<u32>(header, 56),
             full_name: path::unicode(text),
             base_name: path::unicode(&text[name_start..]),
@@ -846,6 +868,9 @@ fn find_or_map(name: &[u16]) -> Result<&'static Module> {
 /// Writes in the image the addresses of the functions it imports.
 fn link_imports(module: &'static Module, pending: &mut Vec<&'static Module>) -> Result {
     let base = module.base;
+    if is_only_managed(base) && is_dll(base) {
+        return Ok(());
+    }
     // SAFETY: the tables are from an already validated image.
     unsafe {
         prepare_tls(module);
@@ -1195,6 +1220,12 @@ fn start(peb: &mut Peb) -> Result {
     }
     peb.loader_data = data as u64;
     peb.process_heap = heap::handle();
+    peb.process_lock = crate::misc::process_lock();
+    // SAFETY: the block takes up a whole page, and that field is further on than those of the structure.
+    unsafe {
+        let field = (&raw mut *peb).cast::<u8>().add(Peb::LOADER_LOCK as usize);
+        field.cast::<u64>().write(&raw const LOADER as u64);
+    }
 
     // SAFETY: the kernel fills in the process parameters.
     let program = path::units(unsafe { &(*peb.parameters).image_path });
