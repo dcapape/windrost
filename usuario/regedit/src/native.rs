@@ -1,5 +1,5 @@
-//! What is used from Windows for the windows, with Rust types. `firewall.exe` and
-//! `fontview.exe` also use this file.
+//! What is used from Windows for the windows, with Rust types. `firewall.exe`, `fontview.exe` and
+//! `viewer.exe` also use this file.
 
 use ordenes::registry::{until_null, wide};
 use std::ffi::{CStr, c_char};

@@ -85,6 +85,7 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | `lanman/` | `lanman.exe`, the shared folders: the client and the server of SMB, each one in its service |
 | `update/` | `windrost-update.exe`, Windrost Update: its service, `wuauserv`, which `services.exe` creates the first time (`store.rs`), and its window |
 | `fontview/` | Font viewer. It draws the samples itself, from the outlines of each file (`font.rs`), and shares `native.rs` with `regedit/` and `folder.rs`, which knows what there is in `C:\Windows\Fonts`, with `gdi32/`, `dwrite/` and `gdiplus/` |
+| `viewer/` | Viewer of pictures and videos, with GDI+ and Media Foundation. What does not need Windows is a library (`pictures.rs`): the order of the files, the zoom, the scaling and taking the frames out of a GIF or an APNG, each one as a file that GDI+ can open. `cargo test -p viewer --lib` tests it. It shares `native.rs` with `regedit/` and `paint.rs` with `firewall/` |
 | `explorer/` | File window |
 | `player/` | Plays `.wav` files |
 | `msiexec/` | `.msi` installer |
@@ -188,6 +189,7 @@ UEFI ones also have half as much memory again, because the firmware keeps a part
 | `network-folders` | Shared folders: the computer uses its own |
 | `firewall` | Rules of the firewall with `netsh` and with its window, only inside windrost |
 | `fonts` | The font pack with GDI, DirectWrite and GDI+, installing and removing a font, and the font viewer, only inside windrost |
+| `image-viewer` | The viewer of pictures: the arrows, the zoom under the pointer, GIF, APNG and a video, the dark mode and both languages, only inside windrost |
 | `virtualbox-window`, `shared-clipboard`, `power-button` | What is done from the window of VirtualBox. The clipboard is one for the test, not yours |
 | `shared-folders` | The folders that VirtualBox shares, made for the test, as drives |
 | `saved-state`, `saved-state-sata`, `saved-state-nvme`, `saved-state-virtio` | Saving the state of the machine with sound, network and files in use, and going on, with each set of devices |

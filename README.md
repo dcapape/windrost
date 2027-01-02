@@ -11,7 +11,7 @@ UEFI and is developed and tested on VirtualBox.
 > [!NOTE]
 > windrost is an experimental project. It is not a replacement for Windows, its security has
 > not been audited, and outside virtual machines it has only been tried on one laptop. Inside windrost the interface is
-> still in Spanish, except for some programs that also have English, such as the firewall and the font viewer, and so are
+> still in Spanish, except for some programs that also have English, such as the firewall, the font viewer and the image viewer, and so are
 > most source comments; this documentation and the build tool (`xtask`) are
 > in English.
 
@@ -42,7 +42,8 @@ UEFI and is developed and tested on VirtualBox.
 - **3D graphics without a GPU.** Direct3D 8 to 12, Vulkan 1.4 and OpenGL 4.6 run on the CPU, through
   DXVK, vkd3d-proton and Mesa.
 - **A complete desktop.** Taskbar, Start menu with search, desktop icons, console windows, task
-  manager, settings, text editor, registry editor, video and music player and an early web browser.
+  manager, settings, text editor, registry editor, image viewer, video and music player and an early web
+  browser.
 - **Fonts to write with.** A [pack](docs/user-guide.md#fonts) of 18 free families, three of them with the
   widths of Calibri, Cambria and Georgia, and a viewer that shows and installs fonts.
 - **The Windows command line.** `cmd` with its `.bat` files, and commands such as `robocopy`, `findstr`,
