@@ -71,6 +71,7 @@ pub enum Step {
     Unsigned,
     Callback(&'static str),
     Security,
+    Name,
     Variant,
 }
 
@@ -130,6 +131,7 @@ pub fn layout(name: &'static str) -> Option<&'static Layout> {
             "z" => Step::Unsigned,
             "c" => Step::Callback(more),
             "e" => Step::Security,
+            "n" => Step::Name,
             _ => Step::Variant,
         };
         (at_32, at_64, step)

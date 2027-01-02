@@ -47,6 +47,7 @@ pub unsafe fn widen(layout: &Layout, from: u32, to: u64) {
                 Step::Unsigned => put(to, read::<u32>(from) as u64),
                 Step::Callback(name) => put(to, trampoline(read(from), name)),
                 Step::Security => put(to, security(read(from))),
+                Step::Name => put(to, name(read(from))),
                 Step::Variant => widen_variant(from, to),
             }
         }
@@ -85,7 +86,7 @@ pub unsafe fn narrow(layout: &Layout, from: u64, to: u32) {
                 Step::Signed | Step::Unsigned => write(to, get(from) as u32),
                 Step::Callback(name) => write(to, original(get(from), name)),
                 // It is only read.
-                Step::Security => {}
+                Step::Security | Step::Name => {}
                 Step::Variant => copy(from, to as u64, 16),
             }
         }
@@ -121,7 +122,6 @@ unsafe fn widen_variant(from: u32, to: u64) {
 }
 
 const SELF_RELATIVE: u16 = 0x8000;
-pub const DESCRIPTOR_32: u32 = 20;
 
 /// The five fields of a security descriptor whose parts are apart. Those that go in one piece are the
 /// same in both.
@@ -147,6 +147,17 @@ unsafe fn security(from: u32) -> u64 {
             .or_insert_with(|| Box::leak(Box::new(parts)).as_ptr() as u64),
         None => from as u64,
     }
+}
+
+/// The same with a `UNICODE_STRING`.
+unsafe fn name(from: u32) -> u64 {
+    static KNOWN: Lock<BTreeMap<[u32; 2], u64>> = Lock::new(BTreeMap::new());
+    if !is_address(from) {
+        return from as u64;
+    }
+    let parts: [u32; 2] = unsafe { read(from) };
+    let own = || Box::leak(Box::new(parts.map(u64::from))).as_ptr() as u64;
+    *KNOWN.lock().entry(parts).or_insert_with(own)
 }
 
 /// The 64-bit `OVERLAPPED` of each one of the program. It lasts as long as the operation, which nobody says

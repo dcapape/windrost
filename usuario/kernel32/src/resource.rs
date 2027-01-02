@@ -15,11 +15,16 @@ unsafe fn read<T: Copy>(at: u64) -> T {
 /// Start and size of the resource directory.
 unsafe fn directory(module: u64) -> Option<u64> {
     const NEW_HEADER: u64 = 0x3C;
-    /// Entry of the resource directory in the header of a 64-bit PE.
-    const RESOURCES: u64 = 24 + 112 + 2 * 8;
+    const OPTIONAL: u64 = 24;
+    const MAGIC_32: u16 = 0x10B;
     unsafe {
         let header = module + read::<u32>(module + NEW_HEADER) as u64;
-        match read::<u32>(header + RESOURCES) {
+        // Where the directories start; the one of resources is the third one.
+        let directories = match read::<u16>(header + OPTIONAL) {
+            MAGIC_32 => 96,
+            _ => 112,
+        };
+        match read::<u32>(header + OPTIONAL + directories + 2 * 8) {
             0 => None,
             at => Some(module + at as u64),
         }

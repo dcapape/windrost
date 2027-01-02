@@ -128,7 +128,8 @@ fn regions(process: u64) -> Vec<MemoryBasicInformation> {
 
 /// Of a loaded executable: when it was made, its checksum and where it says its symbols are.
 fn image_details(process: u64, base: u64) -> Result<(u32, u32, Vec<u8>)> {
-    const DEBUG_DIRECTORY: u64 = 24 + 112 + 6 * 8;
+    const OPTIONAL: u64 = 24;
+    const MAGIC_32: u16 = 0x10B;
     const CODEVIEW: u32 = 2;
     const LARGEST: u32 = 4096;
     // SAFETY: integers in all cases.
@@ -136,7 +137,12 @@ fn image_details(process: u64, base: u64) -> Result<(u32, u32, Vec<u8>)> {
         let header = base + read::<u32>(process, base + 0x3C)? as u64;
         let time = read(process, header + 8)?;
         let checksum = read(process, header + 24 + 64)?;
-        let [at, size]: [u32; 2] = read(process, header + DEBUG_DIRECTORY)?;
+        let directories = match read(process, header + OPTIONAL)? {
+            MAGIC_32 => 96,
+            _ => 112,
+        };
+        let debug = header + OPTIONAL + directories + 6 * 8;
+        let [at, size]: [u32; 2] = read(process, debug)?;
         let mut symbols = Vec::new();
         for index in 0..(size / 28).min(16) as u64 {
             let entry: [u32; 7] = read(process, base + at as u64 + index * 28)?;

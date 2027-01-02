@@ -2,8 +2,9 @@
 //! `bcryptprimitives`. Also what cannot be done yet and programs know may fail.
 
 use crate::text::{collect, copy_text, pointer, to_wide, wide};
-use crate::{Bool, FALSE, TRUE, error, fail};
+use crate::{Bool, TRUE, error, fail};
 use alloc::vec::Vec;
+use comun::nt::Status;
 use core::ptr;
 
 /// Randomness from `bcryptprimitives`, which is where Rust gets it from.
@@ -109,26 +110,54 @@ unsupported! {
     ImpersonateAnonymousToken
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn IsWow64Process(_process: u64, result: *mut Bool) -> Bool {
-    unsafe { *result = FALSE };
-    TRUE
+/// Whether it is a 32-bit program.
+fn is_translated(process: u64) -> Result<bool, Status> {
+    const WOW64_INFORMATION: u32 = 26;
+    let mut block = 0u64;
+    // SAFETY: the block is valid during the call.
+    let status = unsafe {
+        crate::native::NtQueryInformationProcess(
+            process,
+            WOW64_INFORMATION,
+            (&raw mut block).cast(),
+            size_of::<u64>() as u32,
+            core::ptr::null_mut(),
+        )
+    };
+    status.ok().map(|_| block != 0)
 }
 
-/// The machine is always x86-64, and so are its programs: none runs translated.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn IsWow64Process(process: u64, result: *mut Bool) -> Bool {
+    match is_translated(process) {
+        Ok(translated) => {
+            unsafe { *result = translated as Bool };
+            TRUE
+        }
+        Err(status) => crate::finish(Err(status)),
+    }
+}
+
+/// The machine is always x86-64. Its programs are too, or 32-bit ones.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn IsWow64Process2(
-    _process: u64,
+    process: u64,
     translated: *mut u16,
     native: *mut u16,
 ) -> Bool {
     const NOT_TRANSLATED: u16 = 0;
+    const I386: u16 = 0x14C;
     const AMD64: u16 = 0x8664;
     if translated.is_null() {
         return fail(error::INVALID_PARAMETER);
     }
+    let kind = match is_translated(process) {
+        Ok(true) => I386,
+        Ok(false) => NOT_TRANSLATED,
+        Err(status) => return crate::finish(Err(status)),
+    };
     unsafe {
-        *translated = NOT_TRANSLATED;
+        *translated = kind;
         if !native.is_null() {
             *native = AMD64;
         }

@@ -114,7 +114,11 @@ const ALL: &[(&str, Own, usize)] = &[
     ("RtlDecodePointer", same, 1),
     // The system.
     ("GetProcAddress", get_address, 2),
+    ("Wow64DisableWow64FsRedirection", without_redirection, 1),
+    ("Wow64RevertWow64FsRedirection", without_redirection, 1),
     ("GetSystemInfo", system_information, 1),
+    ("VirtualQuery", query_memory, 3),
+    ("VirtualQueryEx", query_memory, 4),
     ("GlobalMemoryStatus", memory_status, 1),
     ("FormatMessageA", printf::format_message, 7),
     ("FormatMessageW", printf::format_message, 7),
@@ -127,6 +131,9 @@ const ALL: &[(&str, Own, usize)] = &[
     ("_aullrem", divide, 4),
     ("_allmul", multiply, 4),
     // Lists.
+    ("SetFileInformationByHandle", lists::set_file, 4),
+    ("NtSetInformationFile", lists::set_file, 5),
+    ("ZwSetInformationFile", lists::set_file, 5),
     ("EnumProcessModules", lists::modules, 4),
     ("K32EnumProcessModules", lists::modules, 4),
     ("EnumProcessModulesEx", lists::modules, 5),
@@ -196,6 +203,11 @@ pub fn find(name: &str) -> Option<(Own, usize)> {
 
 unsafe fn nothing(_call: &mut Call) -> u64 {
     0
+}
+
+/// The folders of a 32-bit program are never other ones, so it is already as it asks.
+unsafe fn without_redirection(_call: &mut Call) -> u64 {
+    1
 }
 
 /// In the other one they get a number of 64 bits. Nobody looks at what it gives.
@@ -353,6 +365,29 @@ unsafe fn system_information(call_: &mut Call) -> u64 {
         );
     }
     0
+}
+
+/// `VirtualQuery(address, buffer, size)`, which returns how much it has filled.
+unsafe fn query_memory(call_: &mut Call) -> u64 {
+    let Some(layout) = crate::signatures::layout("MEMORY_BASIC_INFORMATION") else {
+        return 0;
+    };
+    let first = call_.name.ends_with("Ex") as usize;
+    unsafe {
+        let mut own = [0u64; 6];
+        let at = own.as_mut_ptr() as u64;
+        let size = layout.size_64 as u64;
+        let (process, address) = (call_.signed(0), call_.argument(first) as u64);
+        let result = match first {
+            0 => call(call_.target, &[address, at, size]),
+            _ => call(call_.target, &[process, address, at, size]),
+        };
+        if result == 0 || (call_.argument(first + 2) as usize) < layout.size_32 {
+            return 0;
+        }
+        crate::convert::narrow(layout, at, call_.argument(first + 1));
+    }
+    layout.size_32 as u64
 }
 
 /// It cannot say more than 2 GB.

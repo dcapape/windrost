@@ -3,6 +3,7 @@
 
 use crate::gateway::{self, Call, Own, call_32, give};
 use crate::{call, cxx, fail, function, low, printf, read, seh, thread, write};
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use comun::user::Lock;
 use core::arch::global_asm;
@@ -24,7 +25,7 @@ const FUNCTIONS: &[(&str, &str)] = &[
         __p__osver __p__winmajor __p__winminor __p__winver __p__acmdln __p__wcmdln __p___argc
         __p__timezone __p__daylight __p__dstbias __p__pgmptr __p__wpgmptr __daylight __timezone __dstbias
         _getmaxstdio _get_narrow_winmain_command_line _get_wide_winmain_command_line _query_app_type
-        tmpfile _get_printf_count_output __uncaught_exceptions __uncaught_exception
+        _get_printf_count_output __uncaught_exceptions __uncaught_exception
         _initialize_narrow_environment _initialize_wide_environment _resetstkoflw"),
     ("u", "_clearfp _statusfp _getdrives"),
     ("i i", "abs labs atoi atol _wtoi _wtol tolower toupper isalnum isalpha isblank iscntrl isdigit isgraph
@@ -85,10 +86,10 @@ const FUNCTIONS: &[(&str, &str)] = &[
     ("i i u i", "strcpy_s strcat_s wcscpy_s wcscat_s _mbscpy_s _mbscat_s "),
     ("i i u i u", "strncpy_s strncat_s wcsncpy_s wcsncat_s memcpy_s memmove_s wmemcpy_s wmemmove_s"),
     ("i i i Im", "strtok_s wcstok_s"),
-    ("i Im i i", "fopen_s _wfopen_s"),
+    
     ("i Im Zm i", "_dupenv_s _wdupenv_s"),
     ("i Zm i u i", "getenv_s _wgetenv_s"),
-    ("i Im", "_get_pgmptr _get_wpgmptr tmpfile_s"),
+    ("i Im", "_get_pgmptr _get_wpgmptr"),
     ("i i Im i", "strtol strtoul wcstol wcstoul"),
     ("i i Im i i", "_strtol_l _strtoul_l _wcstol_l _wcstoul_l"),
     ("q i Im i", "strtoll strtoull wcstoll wcstoull _strtoi64 _strtoui64 _wcstoi64 _wcstoui64 strtoimax
@@ -137,16 +138,17 @@ const FUNCTIONS: &[(&str, &str)] = &[
         _ungetc_nolock"),
     ("i p i", "fgetpos fsetpos"),
     ("- p i", "setbuf"),
-    ("i i i p", "fgets fgetws freopen _wfreopen"),
-    ("i Im i i p", "freopen_s _wfreopen_s"),
+    ("i i i p", "fgets fgetws"),
+    ("p i i p", "freopen _wfreopen"),
+    
     ("u i u u p", "fread fwrite _fread_nolock _fwrite_nolock"),
     ("u i u u u p", "fread_s"),
     ("i p i i", "fseek"),
     ("i p q i", "_fseeki64"),
     ("q p", "_ftelli64"),
     ("i p i i u", "setvbuf"),
-    ("i i i ", "fopen _wfopen _fdopen _wfdopen _popen _wpopen"),
-    ("i i i i ", "_fsopen _wfsopen"),
+    ("p i i", "fopen _wfopen _fdopen _wfdopen _popen _wpopen"),
+    ("p i i i", "_fsopen _wfsopen"),
     ("- i u u c=compare", "qsort"),
     ("i i i u u c=compare", "bsearch"),
     ("i i i i u c=compare", "_lfind"),
@@ -257,6 +259,12 @@ const OWN: &[(&str, Own)] = &[
     ("__std_exception_copy", exception_copy),
     ("__std_exception_destroy", exception_destroy),
     ("lldiv", divide_long),
+    ("fopen_s", open_file),
+    ("_wfopen_s", open_file),
+    ("freopen_s", open_file),
+    ("_wfreopen_s", open_file),
+    ("tmpfile_s", open_file),
+    ("tmpfile", temporary_file),
     ("_findfirst", find),
     ("_findnext", find),
     ("_wfindfirst", find),
@@ -425,30 +433,124 @@ const FILES: usize = 20;
 const FILE_32: u32 = 32;
 const FILE_64: u64 = 48;
 
+/// What a program has instead of a `FILE`: the fields that its macros look at, in the places of 32 bits, and
+/// then a `CRITICAL_SECTION`, which some lock by themselves. The buffer always looks empty.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct File32 {
+    next: u32,
+    count: i32,
+    base: u32,
+    flags: u32,
+    number: u32,
+    other: [u32; 3],
+}
+
+/// `_flag` and `_file`, in the 64-bit one.
+const FLAGS_64: u64 = 24;
+const NUMBER_64: u64 = 28;
+
+/// Those that the program has opened, by the address of the 64-bit one and by its own.
+static OPENED: Lock<(BTreeMap<u32, u32>, BTreeMap<u32, u32>)> =
+    Lock::new((BTreeMap::new(), BTreeMap::new()));
+
+fn own_files() -> u32 {
+    // SAFETY: it has no requirements.
+    unsafe { low(call(function(LIBRARY, "__iob_func"), &[])) }
+}
+
 fn files() -> u32 {
     static PLACE: Lock<u32> = Lock::new(0);
     let mut place = PLACE.lock();
     if *place == 0 {
-        let all: &mut [u32] = alloc::vec![0u32; FILES * FILE_32 as usize / 4].leak();
-        for (index, file) in all.chunks_mut(FILE_32 as usize / 4).enumerate() {
-            // `_file`, which some read without calling `_fileno`.
-            file[4] = index as u32;
-        }
-        *place = low(all.as_ptr() as u64);
+        let own = own_files();
+        // SAFETY: each one is where the C library has it.
+        let all = (0..FILES as u32).map(|index| unsafe { copy_of(own + index * FILE_64 as u32) });
+        let all: Vec<File32> = all.collect();
+        *place = low(all.leak().as_ptr() as u64);
     }
     *place
+}
+
+unsafe fn copy_of(own: u32) -> File32 {
+    File32 {
+        next: 0,
+        count: 0,
+        base: 0,
+        flags: unsafe { read(own + FLAGS_64 as u32) },
+        number: unsafe { read(own + NUMBER_64 as u32) },
+        other: [0; 3],
+    }
 }
 
 /// The one of `msvcrt.dll`, from the one that the program has.
 pub fn file(at: u32) -> u64 {
     let start = files();
     let end = start + FILES as u32 * FILE_32;
-    if !(start..end).contains(&at) {
-        return at as u64;
+    if (start..end).contains(&at) {
+        return own_files() as u64 + ((at - start) / FILE_32) as u64 * FILE_64;
     }
-    // SAFETY: it has no requirements.
-    let own = unsafe { call(function(LIBRARY, "__iob_func"), &[]) };
-    own + ((at - start) / FILE_32) as u64 * FILE_64
+    OPENED.lock().1.get(&at).map_or(0, |&own| own as u64)
+}
+
+/// The one for the program, from that of `msvcrt.dll`. It lasts: the next one that is opened in the same
+/// place uses it again.
+pub fn file_32(own: u64) -> u32 {
+    let (own, start) = (own as u32, own_files());
+    if own == 0 {
+        return 0;
+    }
+    if let Some(at) = own.checked_sub(start)
+        && at < FILES as u32 * FILE_64 as u32
+    {
+        return files() + at / FILE_64 as u32 * FILE_32;
+    }
+    let mut opened = OPENED.lock();
+    // SAFETY: it is open.
+    let now = unsafe { copy_of(own) };
+    if let Some(&at) = opened.0.get(&own) {
+        unsafe { write(at, now) };
+        return at;
+    }
+    // `CRITICAL_SECTION`: nobody has it when its count is -1.
+    let at = thread::forever((now, [0u32, u32::MAX, 0, 0, 0, 0]));
+    opened.0.insert(own, at);
+    opened.1.insert(at, own);
+    at
+}
+
+/// After a call, whether it is at the end or has failed can have changed.
+pub fn file_used(own: u64, name: &str) {
+    const FLAGS_32: u32 = 12;
+    if own == 0 || name.contains("close") {
+        return;
+    }
+    // SAFETY: it is still open.
+    unsafe {
+        write(
+            file_32(own) + FLAGS_32,
+            read::<u32>(own as u32 + FLAGS_64 as u32),
+        )
+    };
+}
+
+/// The ones that leave the stream where the first argument says.
+unsafe fn open_file(call_: &mut Call) -> u64 {
+    unsafe {
+        let mut own = 0u64;
+        let last = match call_.name.contains("freopen") {
+            true => file(call_.argument(3)),
+            false => 0,
+        };
+        let at = &raw mut own as u64;
+        let result = call(call_.target, &[at, call_.signed(1), call_.signed(2), last]);
+        gateway::give(call_.argument(0), file_32((&raw const own).read_volatile()));
+        result
+    }
+}
+
+unsafe fn temporary_file(call_: &mut Call) -> u64 {
+    file_32(unsafe { call(call_.target, &[]) }) as u64
 }
 
 unsafe fn iob(_call: &mut Call) -> u64 {

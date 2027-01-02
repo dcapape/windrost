@@ -253,17 +253,19 @@ pub extern "system" fn IsSystemResumeAutomatic() -> Bool {
     FALSE
 }
 
-/// There are no 32-bit programs: their folder does not exist.
 #[unsafe(no_mangle)]
-pub extern "system" fn GetSystemWow64DirectoryW(_target: *mut u16, _size: u32) -> u32 {
-    const NOT_IMPLEMENTED: u32 = 120;
-    fail(NOT_IMPLEMENTED) as u32
+pub unsafe extern "system" fn GetSystemWow64DirectoryW(target: *mut u16, size: u32) -> u32 {
+    let path: alloc::vec::Vec<u16> = FOLDER_32.encode_utf16().collect();
+    unsafe { crate::text::copy_text(&path, target, size) }
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn GetSystemWow64DirectoryA(_target: *mut u8, _size: u32) -> u32 {
-    GetSystemWow64DirectoryW(core::ptr::null_mut(), 0)
+pub unsafe extern "system" fn GetSystemWow64DirectoryA(target: *mut u8, size: u32) -> u32 {
+    unsafe { crate::text::copy_text(FOLDER_32.as_bytes(), target, size) }
 }
+
+/// Where the DLLs of 32-bit programs that windrost does not have go.
+const FOLDER_32: &str = r"C:\Windows\SysWOW64";
 
 macro_rules! only_translated {
     ($($name:ident)*) => { $(

@@ -60,19 +60,9 @@ impl Call<'_> {
         self.argument(index) as u64 | (self.argument(index + 1) as u64) << 32
     }
 
-    pub fn double(&self, index: usize) -> f64 {
-        f64::from_bits(self.long(index))
-    }
-
     /// Where the argument is.
     pub fn place(&self, index: usize) -> u32 {
         self.at + index as u32 * 4
-    }
-
-    pub fn give(&mut self, value: f64) -> u64 {
-        self.frame.is_float = 1;
-        self.frame.value = value;
-        0
     }
 }
 
@@ -315,8 +305,15 @@ unsafe extern "system" fn gate(frame: &mut Frame) -> u64 {
                     let mut float = 0.0;
                     let values = &arguments.values;
                     let result = call_64(record.target, values.as_ptr(), values.len(), &mut float);
+                    for (index, code) in signature.parameters.iter().enumerate() {
+                        if let Code::File = code {
+                            let value = *arguments.values.as_ptr().add(index);
+                            crate::crt::file_used(value, record.name);
+                        }
+                    }
                     arguments.finish(result);
                     match signature.result {
+                        Code::File => crate::crt::file_32(result) as u64,
                         Code::Double => {
                             frame.is_float = 1;
                             frame.value = float;

@@ -311,6 +311,50 @@ pub unsafe fn services(call_: &mut Call) -> u64 {
     }
 }
 
+/// `SetFileInformationByHandle(file, class, buffer, size)` and `NtSetInformationFile(file, status, buffer,
+/// size, class)`. The new name of a file goes after a handle.
+pub unsafe fn set_file(call_: &mut Call) -> u64 {
+    /// `FileRenameInfo` and `FileRenameInfoEx`.
+    const RENAMES: [u32; 2] = [3, 22];
+    /// Those of renaming, and those of giving one more name.
+    const NATIVE_RENAMES: [u32; 4] = [10, 11, 65, 72];
+    unsafe {
+        let is_native = !call_.name.starts_with("Set");
+        let (buffer, size) = (call_.argument(2), call_.argument(3));
+        let class = call_.argument(if is_native { 4 } else { 1 });
+        let is_rename = match is_native {
+            true => NATIVE_RENAMES.contains(&class),
+            false => RENAMES.contains(&class),
+        };
+        let mut own = Vec::new();
+        let (mut at, mut size) = (buffer as u64, size as usize);
+        if is_rename && size >= 12 {
+            let [flags, folder, length] = read::<[u32; 3]>(buffer);
+            own = alloc::vec![0u64; (size + 8).div_ceil(8) + 1];
+            own[0] = flags as u64;
+            own[1] = folder as i32 as u64;
+            own[2] = length as u64;
+            at = own.as_mut_ptr() as u64;
+            size += 8;
+            let text = (buffer + 12) as u64 as *const u8;
+            ((at + 20) as *mut u8).copy_from_nonoverlapping(text, size - 20);
+        }
+        let mut status = [0u64; 2];
+        let status_at = status.as_mut_ptr() as u64;
+        let (file, size) = (call_.signed(0), size as u64);
+        let result = match is_native {
+            true => call(call_.target, &[file, status_at, at, size, class as u64]),
+            false => call(call_.target, &[file, class as u64, at, size]),
+        };
+        drop(own);
+        if is_native && call_.argument(1) != 0 {
+            let status = (&raw const status).read_volatile().map(|one| one as u32);
+            write(call_.argument(1), status);
+        }
+        result
+    }
+}
+
 /// `NtQueryInformationProcess(process, class, buffer, size, needed)`.
 pub unsafe fn process_information(call_: &mut Call) -> u64 {
     const BASIC: u32 = 0;

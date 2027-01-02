@@ -184,6 +184,8 @@ def steps(kind, at32, at64, output):
         output.append(("b", at32, at64, measure(kind, 32)[0]))
     elif kind == "PSECURITY_DESCRIPTOR":
         output.append(("e", at32, at64, 4))
+    elif kind == "NAME":
+        output.append(("n", at32, at64, 4))
     elif kind == "usize":
         output.append(("z", at32, at64, 4))
     elif kind.startswith("*") or kind in ("isize", "INTERFACE") or "fn" in kind:
@@ -210,7 +212,10 @@ def steps(kind, at32, at64, output):
             raise Unlike(kind)
         for field, inner, at in places32:
             # Here it is an address like any other.
-            inner = "PSECURITY_DESCRIPTOR" if field == "lpSecurityDescriptor" else inner
+            if field in ("lpSecurityDescriptor", "SecurityDescriptor"):
+                inner = "PSECURITY_DESCRIPTOR"
+            # The address of a `UNICODE_STRING`, which has another one inside.
+            inner = "NAME" if field == "ObjectName" else inner
             steps(inner, at32 + at, at64 + places64[field], output)
 
 
