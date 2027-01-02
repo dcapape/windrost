@@ -164,6 +164,9 @@ fn files_of(process: u32) -> Vec<String> {
                     .is_some_and(|root| root.eq_ignore_ascii_case(r"C:\"))
                 {
                     files.push(path);
+                } else if files.is_empty() {
+                    // The first one is the program itself: its libraries alone say nothing.
+                    break;
                 }
             }
         }
