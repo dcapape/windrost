@@ -3,11 +3,11 @@
 //! machines. What the controller does is tested in `i2c/tests`.
 
 use super::serve;
-use crate::{process, scheduler};
+use crate::{process, scheduler, session};
 use ::i2c::Error;
 use ::i2c::acpi::{Place, Seat};
 use ::i2c::hid::Bus;
-use comun::nt::{Status, integrity};
+use comun::nt::{Status, boot, integrity};
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 pub const COMMAND: &str = "prueba=pantalla-tactil";
@@ -116,6 +116,9 @@ impl Bus for Simulated {
 }
 
 pub fn fingers() {
+    // The driver is a service, and it is opened as in any computer.
+    session::start(false).unwrap();
+    assert!(session::wait(boot::READY, Some(60_000)));
     let place = Place {
         controller: Seat::Pci(0x15, 0),
         addresses: [0x10].into(),

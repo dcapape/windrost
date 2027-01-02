@@ -37,6 +37,7 @@ unsafe extern "system" {
     fn GetModuleFileNameW(module: u64, path: *mut u16, size: u32) -> u32;
     fn GetCommandLineW() -> *const u16;
     fn ExitProcess(code: u32) -> !;
+    fn Sleep(milliseconds: u32);
 }
 
 fn is_spanish() -> bool {
@@ -174,6 +175,7 @@ fn cancel() -> u32 {
 
 /// Leaves it to `wininit.exe`, which does it when the time comes even if this console is closed.
 fn leave_for_later(action: u32, seconds: u32, is_forced: bool) -> u32 {
+    const NOBODY: u32 = 31;
     const IN_PROGRESS: u32 = 1115;
     let restarts = (action == power::REBOOT) as i32;
     may_shut_down();
@@ -201,11 +203,46 @@ fn leave_for_later(action: u32, seconds: u32, is_forced: bool) -> u32 {
             "Ya hay otro apagado esperando. Con shutdown /a se cancela.",
             "Another shutdown is already waiting. shutdown /a cancels it."
         ),
+        NOBODY => return wait_here(action, seconds, is_forced),
         error => tell!(
             "No se puede: error {error}",
             "It is not possible: error {error}"
         ),
     }
+    1
+}
+
+/// Without `wininit.exe`, as when only some programs have been chosen to run, this one waits.
+fn wait_here(action: u32, seconds: u32, is_forced: bool) -> u32 {
+    match action == power::REBOOT {
+        true => tell!(
+            "windrost se reiniciará en {seconds} segundos. Con Ctrl+C se cancela.",
+            "windrost will restart in {seconds} seconds. Ctrl+C cancels it."
+        ),
+        false => tell!(
+            "windrost se apagará en {seconds} segundos. Con Ctrl+C se cancela.",
+            "windrost will turn off in {seconds} seconds. Ctrl+C cancels it."
+        ),
+    }
+    for _ in 0..seconds {
+        // SAFETY: it has no requirements.
+        unsafe { Sleep(1000) };
+    }
+    do_it(action, is_forced)
+}
+
+fn do_it(action: u32, is_forced: bool) -> u32 {
+    let (action, forced) = (action.into(), is_forced.into());
+    // SAFETY: it takes no pointers.
+    let status = unsafe { NtUserWindowControl(operation::END, 0, action, forced, 0, 0) };
+    if status.is_success() {
+        return 0;
+    }
+    let error = status.0;
+    tell!(
+        "No se puede apagar: error {error:#x}",
+        "It cannot be turned off: error {error:#x}"
+    );
     1
 }
 
@@ -281,18 +318,7 @@ fn run() -> u32 {
     if order.seconds > 0 {
         return leave_for_later(action, order.seconds, order.forced);
     }
-    let forced = order.forced as u64;
-    // SAFETY: it takes no pointers.
-    let status = unsafe { NtUserWindowControl(operation::END, 0, action as u64, forced, 0, 0) };
-    if status.is_success() {
-        return 0;
-    }
-    let error = status.0;
-    tell!(
-        "No se puede apagar: error {error:#x}",
-        "It cannot be turned off: error {error:#x}"
-    );
-    1
+    do_it(action, order.forced)
 }
 
 #[unsafe(no_mangle)]

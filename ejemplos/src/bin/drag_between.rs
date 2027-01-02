@@ -38,9 +38,14 @@ fn text_of(window: HWND) -> String {
     String::from_utf16_lossy(&text[..length as usize]).replace("\r\n", "|")
 }
 
+/// Without the end of the last paragraph, which a rich field also selects with -1 and would be dragged
+/// too.
 fn select_all(window: HWND) {
-    // SAFETY: the message carries no pointers.
-    unsafe { SendMessageW(window, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1))) };
+    // SAFETY: the messages carry no pointers.
+    unsafe {
+        let length = GetWindowTextLengthW(window) as isize;
+        SendMessageW(window, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(length)));
+    }
 }
 
 /// The format of the last letter of a rich field.

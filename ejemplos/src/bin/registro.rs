@@ -1102,9 +1102,19 @@ const FILES: [&str; 2] = [
 const REBOOT: u32 = 2;
 const POWER_OFF: u32 = 8;
 
-/// The file there is. There must be exactly one.
+/// Those of what belongs to the user.
+const USER_FILES: [&str; 2] = [
+    r"C:\Windows\System32\config\users\1000\registro.0",
+    r"C:\Windows\System32\config\users\1000\registro.1",
+];
+
 fn current_file() -> &'static str {
-    let mut present = FILES
+    current_of(FILES)
+}
+
+/// The file there is. There must be exactly one.
+fn current_of(files: [&'static str; 2]) -> &'static str {
+    let mut present = files
         .into_iter()
         .filter(|file| fs::exists(file).unwrap_or(false));
     let file = present.next().expect("no hay registro");
@@ -1453,7 +1463,7 @@ fn reboot_test() -> io::Result<()> {
             let data = vec![number as u8; 1000];
             assert_eq!(set(root, &format!("v{}", number % 20), BINARY, &data), 0);
             if number % 10 == 0 {
-                files.insert(current_file());
+                files.insert(current_of(USER_FILES));
             }
         }
         println!("400 escrituras: {} ms", start.elapsed().as_millis());
@@ -1465,7 +1475,7 @@ fn reboot_test() -> io::Result<()> {
         println!("archivos usados: {}", files.len());
         println!(
             "tamaño contenido: {}",
-            fs::metadata(current_file())?.len() < 256 << 10
+            fs::metadata(current_of(USER_FILES))?.len() < 256 << 10
         );
         killed_writers(root)?;
         close(create(root, "volátil", VOLATILE, READ).1);

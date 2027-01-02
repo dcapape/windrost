@@ -98,6 +98,7 @@ hmac | sign digests with a key and derive keys from other keys, in `crypt32.dll`
 libm | sines, roots, powers and roundings in `gdi32.dll`, `d2d1.dll`, `dwrite.dll` and `gdiplus.dll`, and mathematics of `msvcrt.dll` and `msvcp140.dll`
 lzxd | decompress the files of `.msi` packages in `msi.dll`
 md-5 | MD5 digests of `CryptCreateHash`, in `kernel32.dll`, and of `MsiGetFileHash`, in `msi.dll`
+md4 | MD4 digests of the passwords, which NTLM needs, in `accounts/`, for `lsass.exe`
 miniz_oxide | decompress ZIPs, the files of `.msi` packages, the PNG icons of `user32.dll`, the WOFF fonts of `dwrite.dll` and the images of `gdiplus.dll`, and compress the firmware in `xtask`
 msi | create the test `.msi` packages, in `paquetes.exe`
 p256 | P-256 curve signatures and keys, in `crypt32.dll`, and the way in of WPA3, in `wifi/keys`

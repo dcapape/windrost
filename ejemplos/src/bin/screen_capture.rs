@@ -2,6 +2,9 @@
 //! those of RustShell: with the keys and with its panel. It looks at what they leave in the clipboard
 //! and in the folder of the user. Who presses the keys and the mouse is `cargo xtask test
 //! screen-capture`. Only for windrost.
+//!
+//! With `large` it waits for a 4K screen, and with `recording` it copies it all the time, in the same
+//! way as `ffmpeg`, with which RustShell records videos.
 
 use std::ffi::c_void;
 use std::io::{Write, stdout};
@@ -61,6 +64,8 @@ unsafe extern "system" {
     fn CloseClipboard() -> i32;
     fn GetClipboardData(format: u32) -> Handle;
     fn GetClipboardSequenceNumber() -> u32;
+    fn EmptyClipboard() -> i32;
+    fn SetClipboardData(format: u32, data: Handle) -> Handle;
 }
 
 #[link(name = "gdi32")]
@@ -72,6 +77,14 @@ unsafe extern "system" {
     fn DeleteDC(context: Handle) -> i32;
     fn CreateSolidBrush(color: u32) -> Handle;
     fn GetPixel(context: Handle, x: i32, y: i32) -> u32;
+    fn CreateDIBSection(
+        context: Handle,
+        header: *const [u32; 10],
+        usage: u32,
+        pixels: *mut *mut u32,
+        section: Handle,
+        offset: u32,
+    ) -> Handle;
     fn BitBlt(
         context: Handle,
         x: i32,
@@ -100,7 +113,8 @@ unsafe extern "system" {
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
-    fn GlobalLock(block: Handle) -> *const u8;
+    fn GlobalAlloc(flags: u32, size: usize) -> Handle;
+    fn GlobalLock(block: Handle) -> *mut u8;
     fn GlobalUnlock(block: Handle) -> i32;
     fn GlobalSize(block: Handle) -> usize;
 }
@@ -135,6 +149,29 @@ impl Drop for Copy {
     }
 }
 
+/// `BITMAPINFOHEADER`, from bottom to top if the height is positive.
+fn header((width, height): (i32, i32)) -> [u32; 10] {
+    let mut header = [0; 10];
+    header[..4].copy_from_slice(&[40, width as u32, height as u32, 1 | 32 << 16]);
+    header
+}
+
+fn paint(window: Handle, (left, right): (i32, i32), color: u32) {
+    unsafe {
+        let context = GetDC(window);
+        let brush = CreateSolidBrush(color);
+        let area = Rect {
+            left,
+            top: 0,
+            right,
+            bottom: SIZE.1,
+        };
+        FillRect(context, &area, brush);
+        DeleteObject(brush);
+        ReleaseDC(window, context);
+    }
+}
+
 fn show() -> Handle {
     const POPUP: u32 = 0x8000_0000;
     const VISIBLE: u32 = 0x1000_0000;
@@ -156,19 +193,9 @@ fn show() -> Handle {
             null_mut(),
             null(),
         );
-        let context = GetDC(window);
         for (left, color) in [(0, LEFT), (SIZE.0 / 2, RIGHT)] {
-            let brush = CreateSolidBrush(color);
-            let area = Rect {
-                left,
-                top: 0,
-                right: left + SIZE.0 / 2,
-                bottom: SIZE.1,
-            };
-            FillRect(context, &area, brush);
-            DeleteObject(brush);
+            paint(window, (left, left + SIZE.0 / 2), color);
         }
-        ReleaseDC(window, context);
         window
     }
 }
@@ -328,7 +355,96 @@ fn watch(name: &str, folder: &Path) -> Option<()> {
     Some(())
 }
 
+fn screen_size() -> (i32, i32) {
+    unsafe { (GetSystemMetrics(0), GetSystemMetrics(1)) }
+}
+
+/// The image of a whole 4K screen also fits in the clipboard.
+fn large() {
+    const SIZE_4K: (i32, i32) = (3840, 2160);
+    println!("grande: ahora.");
+    let _ = stdout().flush();
+    let is_large = wait(|| (screen_size() == SIZE_4K).then_some(())).is_some();
+    println!("4K: {is_large} {:?}", screen_size());
+    if !is_large {
+        return;
+    }
+    copy_screen();
+    const IMAGE: u32 = 8;
+    const MOVEABLE: u32 = 2;
+    let (width, height) = SIZE_4K;
+    let pixels = (width * height) as usize;
+    let color = |at: usize| (at as u32).wrapping_mul(0x9E37_79B9) >> 8;
+    unsafe {
+        let block = GlobalAlloc(MOVEABLE, 40 + 4 * pixels);
+        let data = GlobalLock(block).cast::<u32>();
+        data.cast::<[u32; 10]>().write(header(SIZE_4K));
+        (0..pixels).for_each(|at| data.add(10 + at).write(color(at)));
+        GlobalUnlock(block);
+        let is_open = OpenClipboard(null_mut()) != 0;
+        EmptyClipboard();
+        let is_left = !SetClipboardData(IMAGE, block).is_null();
+        CloseClipboard();
+        println!("dejada en el portapapeles: {is_open} {is_left}");
+    }
+    let got = pasted().unwrap_or_default();
+    let is_same = got.len() >= 40 + 4 * pixels
+        && (0..pixels).all(|at| number(&got, 40 + 4 * at) == Some(color(at).to_le_bytes()));
+    println!("la misma: {is_same}");
+}
+
+/// What `gdigrab` of `ffmpeg` does for each picture, with something that changes each time.
+fn recording() {
+    const PICTURES: u32 = 90;
+    const PAUSE: Duration = Duration::from_millis(1000 / 30);
+    let size = screen_size();
+    let window = show();
+    let (mut old, start) = (0, Instant::now());
+    unsafe {
+        let screen = GetDC(null_mut());
+        let context = CreateCompatibleDC(screen);
+        let mut pixels = null_mut();
+        let bitmap = CreateDIBSection(screen, &header(size), 0, &mut pixels, null_mut(), 0);
+        SelectObject(context, bitmap);
+        for number in 0..PICTURES {
+            let color = 0x10 + number;
+            paint(window, (0, SIZE.0), color);
+            let done = BitBlt(
+                context,
+                0,
+                0,
+                size.0,
+                size.1,
+                screen,
+                0,
+                0,
+                SRCCOPY | CAPTURE,
+            );
+            let row = size.1 - 1 - (PLACE.1 + SIZE.1 / 2);
+            let seen = *pixels.add((row * size.0 + PLACE.0 + SIZE.0 / 2) as usize);
+            // In memory, the red is the other way round.
+            if done == 0 || seen & 0xFF_FFFF != color << 16 {
+                old += 1;
+            }
+            sleep((start + PAUSE * (number + 1)).saturating_duration_since(Instant::now()));
+        }
+        DeleteDC(context);
+        DeleteObject(bitmap);
+        ReleaseDC(null_mut(), screen);
+        DestroyWindow(window);
+    }
+    let speed = f64::from(PICTURES) / start.elapsed().as_secs_f64();
+    println!("grabando: {speed:.1} imágenes por segundo");
+    println!("grabando, atrasadas: {old}");
+    println!("grabando, seguido: {}", speed > 15.0);
+}
+
 fn main() {
+    match std::env::args().nth(1).as_deref() {
+        Some("large") => return large(),
+        Some("recording") => return recording(),
+        _ => {}
+    }
     copy_screen();
 
     let Ok(mut desktop) = Command::new(DESKTOP).spawn() else {

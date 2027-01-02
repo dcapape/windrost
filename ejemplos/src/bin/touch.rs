@@ -365,7 +365,16 @@ fn main() -> Result {
     }
 }
 
+/// With only some programs, the services are not open until somebody asks them something.
+fn open_service() {
+    // It is already open if the system has had time.
+    _ = Command::new(r"C:\Windows\System32\sc.exe")
+        .args(["start", "TabletInputService"])
+        .output();
+}
+
 fn whole() -> Result {
+    open_service();
     let (window, edit) = create(CORNER, (800, 400));
     // The driver looks for the screen every two seconds.
     attend(6000, || false);
@@ -497,10 +506,7 @@ fn as_administrator() -> Result {
 
 /// The fingers that the kernel makes up, over and over: one in the middle, and one at each side.
 fn inside_a_laptop() -> Result {
-    // It is already open if the system has had time.
-    _ = Command::new(r"C:\Windows\System32\sc.exe")
-        .args(["start", "TabletInputService"])
-        .output();
+    open_service();
     let size = unsafe { [0, 1].map(|which| GetSystemMetrics(which)) };
     WAY.store(AS_POINTERS, Relaxed);
     create((0, 0), (size[0], size[1]));

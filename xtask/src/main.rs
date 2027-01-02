@@ -589,6 +589,7 @@ const SETTINGS_TASKBAR: &str = "settings-taskbar";
 const SETTINGS_PERSONALIZATION: &str = "settings-personalization";
 const VOLUME_SLIDER: &str = "volume-slider";
 const SCREEN_CAPTURE: &str = "screen-capture";
+const SCREEN_CAPTURE_LARGE: &str = "screen-capture-large";
 /// And so is using the address that has been chosen for the card.
 const NETWORK_STARTUP: &str = "network-startup";
 /// Where it finds who says it, which is typed.
@@ -824,7 +825,7 @@ const MEMORY_UNTOUCHED: &str = "memory-untouched";
 const FOREIGN_DISKS: [&str; 3] = ["foreign-disks", "foreign-disks-sata", "foreign-disks-nvme"];
 
 /// The tests in machines like those made by hand, with other devices.
-const PARTS: [(&str, &[Part]); 19] = [
+const PARTS: [(&str, &[Part]); 20] = [
     (REPORT_UNPLUGGED, &[Part::Disk(Storage::Nvme)]),
     (REPORT, &[Part::Disk(Storage::Nvme)]),
     (MEMORY_UNTOUCHED, &[Part::Disk(Storage::Nvme)]),
@@ -840,6 +841,7 @@ const PARTS: [(&str, &[Part]); 19] = [
     ("vmsvga-window", &[Part::Graphics("vmsvga")]),
     ("vboxsvga-window", &[Part::Graphics("vboxsvga")]),
     ("efi-vmsvga-window", &[Part::Graphics("vmsvga")]),
+    (SCREEN_CAPTURE_LARGE, &[Part::Graphics("vmsvga")]),
     (OLD_SOUND, &[Part::Sound("ac97")]),
     (
         SAVED_STATE[1],
@@ -2620,7 +2622,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 201] = [
+const SCENARIOS: [Scenario; 202] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -3349,11 +3351,11 @@ const SCENARIOS: [Scenario; 201] = [
             ),
             (
                 "cuadro nuevo de abrir",
-                "<ir 250,399><clic><ir 420,293><doble><foto cuadros-nuevos-abrir><esc>",
+                "<ir 250,399><clic><ir 420,334><doble><foto cuadros-nuevos-abrir><esc>",
             ),
             (
                 "cuadro nuevo de carpeta",
-                "<ir 250,399><clic><ir 420,293><clic><foto cuadros-nuevos-carpeta><ir 683,592><clic>",
+                "<ir 250,399><clic><ir 420,334><clic><foto cuadros-nuevos-carpeta><ir 683,592><clic>",
             ),
             (
                 "cuadro nuevo de cambios",
@@ -3361,7 +3363,7 @@ const SCENARIOS: [Scenario; 201] = [
             ),
             (
                 "cuadro de carpetas",
-                "<ir 683,592><clic><foto cuadros-nuevos-carpetas><ir 250,399><clic><ir 420,293><clic><ir 683,592><clic>",
+                "<ir 683,592><clic><foto cuadros-nuevos-carpetas><ir 250,399><clic><ir 420,334><clic><ir 683,592><clic>",
             ),
         ],
         expected: &[
@@ -6610,7 +6612,7 @@ const SCENARIOS: [Scenario; 201] = [
     Scenario {
         name: SCREEN_CAPTURE,
         firmware: Firmware::Bios,
-        command_line: r"run=C:\Pruebas\screen_capture.exe",
+        command_line: r"run=C:\Pruebas\screen_capture.exe recording;C:\Pruebas\screen_capture.exe",
         disk: true,
         network: false,
         keys: &[
@@ -6629,6 +6631,8 @@ const SCENARIOS: [Scenario; 201] = [
             ("panel: hecho.", "<esperar 1000><foto screen-capture-done>"),
         ],
         expected: &[
+            "grabando, atrasadas: 0",
+            "grabando, seguido: true",
             "entera: true true true",
             "sin el puntero: true",
             "con un trozo fuera: true true 0",
@@ -6641,6 +6645,26 @@ const SCENARIOS: [Scenario; 201] = [
             "panel, portapapeles: 300 x 200",
             "panel, colores: true",
             "panel, archivo: true true",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: SCREEN_CAPTURE_LARGE,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\screen_capture.exe large",
+        disk: true,
+        network: false,
+        keys: &[("grande: ahora.", "<ventana 3840,2160>")],
+        expected: &[
+            "4K: true",
+            "entera: true true true",
+            "sin el puntero: true",
+            "con un trozo fuera: true true 0",
+            "reducida: true true",
+            "un punto: true true",
+            "quitada: true",
+            "dejada en el portapapeles: true true",
+            "la misma: true",
             PROGRAMS_DONE,
         ],
     },

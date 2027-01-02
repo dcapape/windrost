@@ -22,6 +22,7 @@ use crate::pipe::{self, Access, Completion, Operation, PipeEnd};
 use crate::port::{Link, Port, WaitPacket};
 use crate::process::{self, Apc, Creation, Process, UserThread};
 use crate::section::{self, Section};
+use crate::session;
 use crate::sound::{self, Recording, Stream};
 use crate::trace::system;
 use crate::wait::{self, Event, Mutant, Semaphore, Timer};
@@ -3117,8 +3118,10 @@ impl Call<'_> {
             security::require(integrity::HIGH)?;
         }
         let processes = process::on_console(console);
+        // `smss.exe` is there only so that what it opens has a console: it reads nothing from it.
         processes
             .iter()
+            .filter(|process| !session::is_manager(process))
             .try_for_each(|process| security::check_process(process))
     }
 

@@ -70,6 +70,11 @@ pub fn start(is_whole: bool) -> Result<(), Status> {
     Ok(())
 }
 
+/// Whether it is `smss.exe`.
+pub fn is_manager(process: &Process) -> bool {
+    OPEN.lock().as_ref().is_some_and(|one| one.id == process.id)
+}
+
 /// Waits until it says one of those things. Returns `false` if it ends before, or takes too long.
 pub fn wait(what: u32, limit_ms: Option<u64>) -> bool {
     const LOOK_EVERY_MS: u64 = 500;

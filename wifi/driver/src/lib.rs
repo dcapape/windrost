@@ -40,7 +40,15 @@ pub use host::{Computer, computer, now, random_mac, rest, say, sleep};
 use core::alloc::{GlobalAlloc, Layout};
 use nt::*;
 
-core::arch::global_asm!(".globl rust_eh_personality", "rust_eh_personality:", "ud2",);
+// Nothing unwinds here, but without `lto` the code of `alloc` mentions it, and what comes with the
+// compiler for that asks `kernel32.dll` for functions that the kernel does not have.
+core::arch::global_asm!(
+    ".globl rust_eh_personality",
+    "rust_eh_personality:",
+    ".globl _Unwind_Resume",
+    "_Unwind_Resume:",
+    "ud2",
+);
 
 /// Makes `DriverEntry`, with the function that attends to each device: it is called on a thread of its own
 /// and returns when it is over, saying whether it has worked.

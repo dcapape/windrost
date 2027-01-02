@@ -437,12 +437,16 @@ impl App {
         self.is_waiting.set(matches!(next, Next::NotYet));
         match next {
             Next::Frame(frame) => {
-                if self.is_old.replace(false) {
+                let is_first = self.is_old.replace(false);
+                if is_first {
                     self.view
                         .set(View::new(frame.picture.size(), self.window_size(), false));
-                    self.show_title();
                 }
                 self.shown.replace(Shown::Picture(frame.picture));
+                // It says the zoom only if there is a picture.
+                if is_first {
+                    self.show_title();
+                }
                 let wait = frame
                     .milliseconds
                     .map(|time| Duration::from_millis(time.into()));

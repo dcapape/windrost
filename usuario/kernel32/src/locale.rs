@@ -719,3 +719,26 @@ pub unsafe extern "system" fn SetLocaleInfoA(locale: u32, kind: u32, text: *cons
         change(Locale::by_number(locale), kind, text)
     }
 }
+
+/// Chooses the language of the formats, and leaves them as that language has them. In Windows only
+/// its own settings can do it, so this one has a name of its own. The settings window of windrost looks
+/// for it by name: without it, it does not offer to change the language.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn MiosSetUserLocale(name: *const u16) -> Bool {
+    let name = String::from_utf16_lossy(unsafe { wide(name) });
+    let Some(language) = Language::by_name(&name) else {
+        return fail(error::INVALID_PARAMETER);
+    };
+    let number = crate::locale_numbers::as_text(language.number());
+    // The country is chosen separately.
+    let changes: Vec<_> = CHANGEABLE
+        .iter()
+        .filter(|(_, name, _)| !name.starts_with("Geo"))
+        .map(|&(kind, name, _)| (name, (kind == LANGUAGE).then(|| language.name())))
+        .chain([("Locale", Some(&*number))])
+        .collect();
+    match save_formats(&changes) {
+        Ok(()) => TRUE,
+        Err(error) => fail(error),
+    }
+}
