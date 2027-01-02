@@ -144,6 +144,9 @@ struct Own {
     microphone: u64,
 }
 
+// The one that `core` asks for, which is never called.
+core::arch::global_asm!(".globl rust_eh_personality", "rust_eh_personality:", "ud2");
+
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     // SAFETY: it stops the system.
