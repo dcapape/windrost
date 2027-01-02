@@ -39,6 +39,37 @@ behind them, and say so with the error that Windows gives in that case:
 - Windows that windrost does not draw yet: `credui` (asking for a password), `cryptui` (certificates)
   and `oledlg` (inserting objects).
 
+## 32-bit programs
+
+They run in the same processes as the others and with the same 64-bit libraries. `wow64.dll` is between both: it
+changes the mode of the processor at each call, and the arguments and structures that have another size. It is
+how Windows does it in its own way, but here there is no second copy of the libraries.
+
+What works, in tests made for it: programs of Rust and of C and C++ made with MinGW and with the conventions of
+Microsoft, with their DLLs, threads, TLS, exceptions (`__try`, and those of C++), files, pipes, completion ports,
+timers, registry and sockets; windows, menus, dialogs, lists, trees and tabs; and starting programs of either kind.
+No published application of 32 bits has been tested yet.
+
+What does not work:
+
+- **COM objects of the system**, in either direction: dialogs for opening files that are asked for as objects, drag
+  and drop, `IShellLink`, WMI, Automation… The functions that receive or return one fail with an error. What a
+  program does with its own objects works.
+- **3D graphics and most of the sound**: Direct3D, Direct2D, DirectWrite, DirectSound and WASAPI are COM
+  objects too.
+- **Some functions with lists or structures that are not converted**: they return an error. They are those of the
+  network adapters (`GetAdaptersInfo`, `GetAdaptersAddresses`), the list of services and their configuration
+  (`EnumServicesStatus`, `QueryServiceConfig`), and the printers (`EnumPrinters`, `GetPrinter`).
+- **Not converted, and they may fail in other ways**: the blocks of sound of `waveOut`, `TaskDialogIndirect`, `PropertySheet`, the attributes of
+  `STARTUPINFOEX`, and the messages of the rich text control that use structures.
+- **Libraries that come with a compiler**, such as the 32-bit `MSVCP140.dll`: windrost only has its own of 64 bits.
+  The program has to bring them in its folder, or they can be put in `C:\Windows\SysWOW64`. `VCRUNTIME140.dll`,
+  `ucrtbase.dll` and `msvcrt.dll` are not needed.
+- **Redirection**: `System32` and the registry are the same ones for everybody. There is no `Wow6432Node` nor
+  another `Program Files`.
+- **Memory**: always 2 GB, even if the program says that it can use 4.
+- **Debuggers** of a 32-bit program see its 64-bit part (`RtlWow64GetThreadContext`).
+
 ## Library details
 
 ### System

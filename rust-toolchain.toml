@@ -1,5 +1,5 @@
 [toolchain]
 channel = "stable"
-targets = ["x86_64-unknown-none"]
+targets = ["x86_64-unknown-none", "i686-pc-windows-msvc"]
 components = ["rustfmt", "clippy"]
 profile = "minimal"

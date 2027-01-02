@@ -57,9 +57,17 @@ struct Template {
     align: usize,
 }
 
+/// A live thread, with what it is given and is freed when it ends.
+struct Thread {
+    /// Its environment block.
+    block: u32,
+    /// What `TLS` points to: the address of its block of each image.
+    table: Vec<u32>,
+    rooms: Vec<Vec<u8>>,
+}
+
 struct State {
-    /// The blocks of the live threads.
-    threads: Vec<u32>,
+    threads: Vec<Thread>,
     templates: Vec<Template>,
 }
 
@@ -69,15 +77,24 @@ static STATE: Lock<State> = Lock::new(State {
 });
 
 impl Template {
-    /// The block of a thread. It is not freed until the process ends: what holds it may still be used by
-    /// what says goodbye last.
-    unsafe fn block(&self) -> u32 {
-        let room: &mut [u8] = alloc::vec![0; self.size + self.align].leak();
+    /// A new block, and where it starts in the memory that holds it.
+    unsafe fn block(&self) -> (Vec<u8>, u32) {
+        let mut room = alloc::vec![0u8; self.size + self.align];
         let at = low(room.as_mut_ptr() as u64).next_multiple_of(self.align as u32);
         let (from, to) = (self.start as u64 as *const u8, at as u64 as *mut u8);
         // SAFETY: they are the first bytes of a block that is this large.
         unsafe { to.copy_from_nonoverlapping(from, self.initialized) };
-        at
+        (room, at)
+    }
+}
+
+impl Thread {
+    /// Its block of the image with that number.
+    unsafe fn add(&mut self, image: usize, template: &Template) {
+        let (room, at) = unsafe { template.block() };
+        self.rooms.push(room);
+        // Volatile: who reads it is the code of the program.
+        unsafe { self.table.as_mut_ptr().add(image).write_volatile(at) };
     }
 }
 
@@ -94,16 +111,20 @@ pub unsafe extern "system" fn attach() {
         set(teb::PROCESS, (*teb_64).process_id as u32);
         set(teb::THREAD, (*teb_64).thread_id as u32);
         set(teb::PEB, peb);
-        let table: &mut [u32] = alloc::vec![0; IMAGES].leak();
+        let mut thread = Thread {
+            block,
+            table: alloc::vec![0; IMAGES],
+            rooms: Vec::new(),
+        };
         let mut state = STATE.lock();
-        for (entry, template) in table.iter_mut().zip(&state.templates) {
-            *entry = template.block();
+        for (image, template) in state.templates.iter().enumerate() {
+            thread.add(image, template);
         }
-        set(teb::TLS, low(table.as_ptr() as u64));
+        set(teb::TLS, low(thread.table.as_ptr() as u64));
         if state.threads.is_empty() && read::<u32>(peb + 8) == 0 {
             fill_process(peb, &*((*teb_64).peb as *const Peb));
         }
-        state.threads.push(block);
+        state.threads.push(thread);
         // The usual precision of Windows: 53 bits, and nothing raises an exception.
         let control = 0x27Fu16;
         asm!("fninit", "fldcw word ptr [{}]", in(reg) &control, options(nostack));
@@ -111,9 +132,11 @@ pub unsafe extern "system" fn attach() {
     show_error();
 }
 
+/// The last thing of a thread: no more 32-bit code runs in it.
 pub unsafe extern "system" fn detach() {
     let block = teb_32();
-    STATE.lock().threads.retain(|&thread| thread != block);
+    unsafe { write(block + teb::TLS, 0u32) };
+    STATE.lock().threads.retain(|thread| thread.block != block);
 }
 
 /// The environment block of the process.
@@ -199,16 +222,14 @@ pub unsafe extern "system" fn add_tls(directory: u64) {
         },
     };
     let mut state = STATE.lock();
-    let new = state.templates.len();
+    let State { threads, templates } = &mut *state;
+    let new = templates.len();
     assert!(new < IMAGES, "demasiadas imágenes con TLS");
-    for &thread in &state.threads {
+    for thread in threads {
         // SAFETY: the threads in the list are alive, and their table has room.
-        unsafe {
-            let table = read::<u32>(thread + teb::TLS);
-            write(table + new as u32 * 4, template.block());
-        }
+        unsafe { thread.add(new, &template) };
     }
-    state.templates.push(template);
+    templates.push(template);
     unsafe { write(index, new as u32) };
 }
 
@@ -249,9 +270,9 @@ pub fn slot(index: u32) -> Option<u32> {
 /// Those of all the threads start at zero.
 pub fn clear_slot(index: u32) {
     if index < FIRST_SLOTS {
-        for &thread in &STATE.lock().threads {
+        for thread in &STATE.lock().threads {
             // SAFETY: the threads in the list are alive.
-            unsafe { write(thread + teb::SLOTS + index * 4, 0u32) };
+            unsafe { write(thread.block + teb::SLOTS + index * 4, 0u32) };
         }
     }
 }

@@ -1,0 +1,12 @@
+[package]
+name = "programs_32"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "wow64_test"
+path = "src/main.rs"
+test = false
+doctest = false
+bench = false

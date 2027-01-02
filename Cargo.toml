@@ -14,6 +14,7 @@ members = [
     "ejemplos/kmdf_driver",
     "ejemplos/ndis_driver",
     "ejemplos/page_handler",
+    "ejemplos/programs_32",
     "ejemplos/test_driver",
     "ejemplos/microphone_driver",
     "ejemplos/usb_driver",

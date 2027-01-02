@@ -1,6 +1,6 @@
 # windrost
 
-**An NT-style operating system written from scratch in Rust that runs unmodified 64-bit Windows programs.**
+**An NT-style operating system written from scratch in Rust that runs unmodified Windows programs, of 64 bits and, in part, of 32.**
 
 windrost has its own kernel, [37 system libraries of its own](#libraries), such as `ntdll.dll`,
 `kernel32.dll` and `user32.dll`, and a desktop with a taskbar and a Start menu. It boots on BIOS and
@@ -162,6 +162,9 @@ what you can do inside windrost.
 windrost runs 64-bit programs whose functions are provided by its libraries. That includes ordinary Rust
 programs, C++ programs with exceptions, and many published Windows applications. If a program calls a
 missing function, windrost shows its name on screen.
+
+It also runs 32-bit programs, with [more limits](docs/compatibility.md#32-bit-programs). So far they have only
+been tested with programs made for that, not with published applications.
 
 Of the 52 applications tested up to December 30, 2026:
 
@@ -329,7 +332,8 @@ Registry tests run only inside windrost, never on the host, as the
   do not work. A driver that fails stops the whole system, as on Windows.
 - **Shared folders:** only files, not printers. The computers of the network are not found by themselves:
   their name or address has to be known.
-- **Programs:** only 64-bit ones. Direct3D 12 stops at feature level 11_1.
+- **Programs:** those of 32 bits cannot use COM objects of the system, nor 3D graphics, and there are none
+  for 16 bits. Direct3D 12 stops at feature level 11_1.
 - **Network:** the firewall has no profiles for each kind of network, and IPv6 has not been tested on a
   real network.
 - **Security:** there is a single user. Programs ask before changing the system, but, unless you change the

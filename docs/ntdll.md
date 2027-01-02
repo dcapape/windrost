@@ -66,7 +66,8 @@ All of them are not supported.
 
 ### 32-bit programs
 
-windrost only runs 64-bit programs.
+They run with this same library (see [what works](compatibility.md#32-bit-programs)), and there is no redirection of
+files. What 64-bit programs use to look into them is missing:
 
 - Not supported: `RtlQueueApcWow64Thread`, `RtlWow64GetCpuAreaInfo`, `RtlWow64GetCurrentCpuArea`,
   `RtlWow64GetThreadContext`, `RtlWow64GetThreadSelectorEntry`, `RtlWow64SetThreadContext`,

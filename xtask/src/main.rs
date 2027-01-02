@@ -56,8 +56,11 @@ use vbox::{Firmware, Part, Storage, Vm};
 type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
+/// What needs nothing of Microsoft to be linked, unlike the one that ends in `gnu`, which needs a
+/// compiler of C.
+const WINDOWS_32: &str = "i686-pc-windows-msvc";
 /// The DLLs and the programs that only use them.
-const PACKAGES: [&str; 60] = [
+const PACKAGES: [&str; 61] = [
     "edu_driver",
     "amd_microphone",
     "microphone_driver",
@@ -85,6 +88,7 @@ const PACKAGES: [&str; 60] = [
     "comctl32",
     "msftedit",
     "ws2_32",
+    "wow64",
     "wsock32",
     "wldap32",
     "combase",
@@ -182,6 +186,8 @@ const TRACE_SCHEMAS: &str = "tdh";
 const DLL_SERVICE: &str = "dll_service";
 /// The program that adds a page to the properties, for the tests.
 const PAGE_HANDLER: &str = "page_handler";
+/// The test of the 32-bit programs, which is one of them: its package and its program.
+const PROGRAMS_32: (&str, &str) = ("programs_32", "wow64_test.exe");
 /// Media Foundation, and what decodes for it. Also with the standard library.
 const VIDEO: [&str; 2] = ["mfplat", "mfcodecs"];
 const WINDOWS_FOLDER: &str = r"C:\Windows";
@@ -199,13 +205,14 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 219] = [
+const PROGRAMS: [(&str, &str); 220] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
     ("kernelbase.dll", SYSTEM),
     ("msvcrt.dll", SYSTEM),
     ("msvcp140.dll", SYSTEM),
+    ("wow64.dll", SYSTEM),
     ("ws2_32.dll", SYSTEM),
     ("gdi32.dll", SYSTEM),
     ("msimg32.dll", SYSTEM),
@@ -1204,6 +1211,27 @@ fn build_own_drivers(target: &Path) -> Result {
     Ok(())
 }
 
+/// Builds the 32-bit program with the linker that comes with Rust.
+fn build_32() -> Result<Installed> {
+    let (package, name) = PROGRAMS_32;
+    let flags = [
+        format!("-Clinker={}/bin/rust-lld.exe", windows_tools()?),
+        "-Clinker-flavor=lld-link".into(),
+    ];
+    let flags = format!("target.{WINDOWS_32}.rustflags={flags:?}");
+    let panic = format!("profile.{}.panic=\"abort\"", profile());
+    let mut arguments = vec!["build", "--profile", profile(), "--package", package];
+    arguments.extend([
+        "--target", WINDOWS_32, "--config", &flags, "--config", &panic,
+    ]);
+    cargo(&arguments)?.map_err(|errors| format!("{errors}\nthe 32-bit program does not build"))?;
+    let folder = root().join("target").join(WINDOWS_32).join(profile());
+    Ok(Installed {
+        destination: format!("{TESTS}\\{name}"),
+        data: read(&folder.join(name))?,
+    })
+}
+
 /// Builds the Windows programs. Linked with `ld.lld`, without the startup of
 /// the C library that the default linker adds.
 fn build_programs() -> Result<Vec<Installed>> {
@@ -1413,7 +1441,8 @@ fn build_programs() -> Result<Vec<Installed>> {
         .chain(orders)
         .chain(fonts)
         .chain(icon_font()?.map(Ok))
-        .chain([zones, nations, languages, keyboards, Ok(sample), Ok(find)]);
+        .chain([zones, nations, languages, keyboards, Ok(sample), Ok(find)])
+        .chain([build_32()]);
     files.collect()
 }
 
@@ -2120,6 +2149,7 @@ fn build_tests() -> Result {
         ("ndis", r"C:\Pruebas\miniport.exe"),
         ("usb", r"C:\Pruebas\usb_drivers.exe"),
         ("memorias", r"C:\Pruebas\usb_format.exe"),
+        ("wow64", r"C:\Pruebas\wow64_test.exe"),
     ] {
         let iso = root().join(format!("target/windrost-test-{name}.iso"));
         write_iso(&iso, &build, &execute(program, &[])?)?;
