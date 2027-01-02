@@ -177,6 +177,10 @@ pub fn why_only_read(path: &[u16]) -> &'static str {
             "Solo lectura: está protegida contra escritura.",
             "Read only: it is write-protected.",
         ),
+        only_read::FOREIGN => (
+            "Solo lectura: windrost no cambia los discos con Btrfs o ZFS.",
+            "Read only: windrost does not change disks with Btrfs or ZFS.",
+        ),
         _ => (
             "Solo lectura: tiene algo dañado. Repásala en Windows con chkdsk.",
             "Read only: something in it is damaged. Check it in Windows with chkdsk.",

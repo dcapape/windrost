@@ -48,6 +48,11 @@ impl Registers {
         Ok(Self(place + within))
     }
 
+    /// Where they are.
+    pub fn address(self) -> u64 {
+        self.0
+    }
+
     /// Those that start further on.
     pub fn from(self, offset: u64) -> Self {
         Self(self.0 + offset)

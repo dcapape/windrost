@@ -48,6 +48,8 @@ pub extern "system" fn GetSystemMetrics(index: i32) -> i32 {
         68 | 69 => 4,                                  // CXDRAG, CYDRAG
         71 | 72 => 15,                                 // CXMENUCHECK, CYMENUCHECK
         80 | 81 => 1,                                  // CMONITORS, SAMEDISPLAYFORMAT
+        94 => crate::finger::kinds(),                  // DIGITIZER
+        95 => crate::finger::most() as i32,            // MAXIMUMTOUCHES
         _ => 0,
     }
 }
@@ -297,7 +299,6 @@ macro_rules! unsupported {
 
 unsupported! {
     UnhookWinEvent RegisterShellHookWindow DeregisterShellHookWindow
-    GetTouchInputInfo CloseTouchInputHandle
 }
 
 /// These return the error instead of recording it. The existing monitor is already reported by the
@@ -541,21 +542,6 @@ pub extern "system" fn SetWindowDisplayAffinity(_: u64, _: u32) -> Bool {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn RegisterTouchWindow(_: u64, _: u32) -> Bool {
-    FALSE
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn GetProcessWindowStation() -> u64 {
-    0x4_0001
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn GetThreadDesktop(_: u32) -> u64 {
-    0x4_0005
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetUserObjectInformationW(
     object: u64,
     what: i32,
@@ -568,13 +554,16 @@ pub unsafe extern "system" fn GetUserObjectInformationW(
     const KIND: i32 = 3;
     /// It is visible on the screen.
     const VISIBLE: u16 = 1;
-    let is_station = object == GetProcessWindowStation();
+    let Some((name, is_station)) = crate::desktop::about(object) else {
+        set_error(error::INVALID_HANDLE);
+        return FALSE;
+    };
+    let is_visible = crate::desktop::is_visible(object);
     let text = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
     let answer = match (what, is_station) {
         // Whether it is inherited, a gap and the options, four bytes each.
-        (FLAGS, _) => [0, 0, 0, 0, is_station as u16 * VISIBLE, 0].into(),
-        (NAME, true) => text("WinSta0"),
-        (NAME, false) => text("Default"),
+        (FLAGS, _) => [0, 0, 0, 0, is_visible as u16 * VISIBLE, 0].into(),
+        (NAME, _) => name.into_iter().chain([0]).collect(),
         (KIND, true) => text("WindowStation"),
         (KIND, false) => text("Desktop"),
         _ => {
@@ -697,9 +686,9 @@ pub extern "system" fn SetCaretBlinkTime(_: u32) -> Bool {
     TRUE
 }
 
-/// Shuts down or restarts. As in Windows, it returns right away: the kernel asks the programs with
-/// `WM_QUERYENDSESSION`, also this one, and tells them with `WM_ENDSESSION`. There are no sessions to
-/// close.
+/// Shuts down, restarts or signs out. As in Windows, it returns right away: the kernel asks the
+/// programs with `WM_QUERYENDSESSION`, also this one, and tells them with `WM_ENDSESSION`. When signing
+/// out, only those of whoever leaves.
 #[unsafe(no_mangle)]
 pub extern "system" fn ExitWindowsEx(flags: u32, _reason: u32) -> Bool {
     const SHUTDOWN: u32 = 1;
@@ -713,8 +702,8 @@ pub extern "system" fn ExitWindowsEx(flags: u32, _reason: u32) -> Bool {
     } else if flags & (SHUTDOWN | POWER_OFF) != 0 {
         power::OFF
     } else {
-        set_error(NOT_SUPPORTED);
-        return FALSE;
+        // `EWX_LOGOFF` is zero.
+        power::SIGN_OUT
     };
     let forced = flags & FORCE != 0;
     request(operation::END, 0, [action as u64, forced as u64, 0, 0]).is_ok() as Bool

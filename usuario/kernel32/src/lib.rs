@@ -13,6 +13,7 @@
 extern crate alloc;
 
 mod absent;
+mod accounts;
 mod acl;
 mod activation;
 mod ansi;
@@ -29,6 +30,7 @@ mod container;
 mod counters;
 mod credentials;
 mod crypto;
+mod csr;
 mod dates;
 mod debugger;
 mod descriptor;
@@ -52,6 +54,7 @@ mod link;
 mod local_atoms;
 mod locale;
 mod locale_numbers;
+mod lsa;
 mod lz;
 mod machine;
 mod mailslot;

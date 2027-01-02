@@ -12,7 +12,7 @@ use crate::pipe::PipeEnd;
 use crate::port::{Port, WaitPacket};
 use crate::process::{Process, UserThread};
 use crate::section::Section;
-use crate::security::{self, Token};
+use crate::security::{self, Token, Who};
 use crate::sound::{Recording, Stream};
 use crate::sync::Mutex;
 use crate::transaction::Handle as Deal;
@@ -187,11 +187,11 @@ impl Object {
 
 /// Named objects, which several processes can share. An object ceases to exist when its last handle
 /// is closed. With the level of whoever created each one.
-static NAMED: Mutex<BTreeMap<String, (Object, u32)>> = Mutex::new(BTreeMap::new());
+static NAMED: Mutex<BTreeMap<String, (Object, Who)>> = Mutex::new(BTreeMap::new());
 
 /// Those that have something to do as soon as their last handle is closed, and that in the other
 /// table would not be closed: a job may terminate its processes, and a section frees its memory.
-static NAMED_LIVE: Mutex<BTreeMap<String, (Live, u32)>> = Mutex::new(BTreeMap::new());
+static NAMED_LIVE: Mutex<BTreeMap<String, (Live, Who)>> = Mutex::new(BTreeMap::new());
 
 enum Live {
     Job(Weak<job::Handle>),
@@ -227,8 +227,8 @@ impl Live {
         }
     }
 
-    fn with_level((live, level): &(Self, u32)) -> Option<(Object, u32)> {
-        Some((live.open()?, *level))
+    fn with_owner((live, owner): &(Self, Who)) -> Option<(Object, Who)> {
+        Some((live.open()?, owner.clone()))
     }
 
     fn open(&self) -> Option<Object> {
@@ -258,7 +258,7 @@ pub fn keep(object: Object, is_kept: bool) {
 }
 
 /// Takes out those that nobody has open. A folder stays while there is something in it.
-fn clean(named: &mut BTreeMap<String, (Object, u32)>) {
+fn clean(named: &mut BTreeMap<String, (Object, Who)>) {
     let mut folders = Vec::new();
     named.retain(|name, (object, _)| {
         let is_folder = matches!(object, Object::Extra(one) if one.kind() == DIRECTORY);
@@ -322,12 +322,14 @@ pub fn name(name: String, object: Object) -> Result<(Object, bool), Status> {
         // The programs above the others use the registry too, and may be the first ones.
         keeper::REGISTRY_MUTEX => {
             security::require(integrity::HIGH)?;
-            integrity::HIGH
+            integrity::HIGH.into()
         }
-        name if keeper::SHARED.contains(&name) => security::level().min(integrity::MEDIUM),
-        _ => security::level(),
+        // Those are of all the users.
+        name if keeper::SHARED.contains(&name) => security::level().min(integrity::MEDIUM).into(),
+        name if name.starts_with(keeper::REGISTRY_EVENTS) => security::level().into(),
+        _ => security::who(),
     };
-    let existing = |object: Object, owner| {
+    let existing = |object: Object, owner: Who| {
         security::grant(&object, rights::GENERIC_ALL, owner)?;
         Ok((object, true))
     };
@@ -339,7 +341,7 @@ pub fn name(name: String, object: Object) -> Result<(Object, bool), Status> {
         if named.contains_key(&name) {
             return Err(Status::OBJECT_TYPE_MISMATCH);
         }
-        return match live.get(&name).and_then(Live::with_level) {
+        return match live.get(&name).and_then(Live::with_owner) {
             Some((found, owner)) if found.same_type(&object) => existing(found, owner),
             Some(_) => Err(Status::OBJECT_TYPE_MISMATCH),
             None => {
@@ -352,7 +354,7 @@ pub fn name(name: String, object: Object) -> Result<(Object, bool), Status> {
         return Err(Status::OBJECT_TYPE_MISMATCH);
     }
     match named.get(&name) {
-        Some((found, owner)) if found.same_type(&object) => existing(found.clone(), *owner),
+        Some((found, owner)) if found.same_type(&object) => existing(found.clone(), owner.clone()),
         Some(_) => Err(Status::OBJECT_TYPE_MISMATCH),
         None => {
             named.insert(name, (object.clone(), own));
@@ -380,15 +382,15 @@ pub fn name_of(object: &Object) -> Option<String> {
         .map(|(name, _)| name.clone())
 }
 
-/// Looks up a named object of one of the types in `comun::nt::object`, and the level of whoever
-/// created it.
-pub fn find(name: &str, kind: u32) -> Result<(Object, u32), Status> {
+/// Looks up a named object of one of the types in `comun::nt::object`, and who created
+/// it.
+pub fn find(name: &str, kind: u32) -> Result<(Object, Who), Status> {
     if matches!(
         kind,
         comun::nt::object::JOB | comun::nt::object::SECTION | comun::nt::object::PORT
             ..=comun::nt::object::REGISTRY_TRANSACTION
     ) {
-        let found = NAMED_LIVE.lock().get(name).and_then(Live::with_level);
+        let found = NAMED_LIVE.lock().get(name).and_then(Live::with_owner);
         return match found.ok_or(Status::OBJECT_NAME_NOT_FOUND)? {
             job @ (Object::Job(_), _) if kind == comun::nt::object::JOB => Ok(job),
             section @ (Object::Section(_), _) if kind == comun::nt::object::SECTION => Ok(section),
@@ -411,7 +413,7 @@ pub fn find(name: &str, kind: u32) -> Result<(Object, u32), Status> {
         Object::Extra(extra) => kind == extra.kind(),
         _ => false,
     };
-    same.then(|| (object.clone(), *owner))
+    same.then(|| (object.clone(), owner.clone()))
         .ok_or(Status::OBJECT_TYPE_MISMATCH)
 }
 

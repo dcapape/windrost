@@ -1,0 +1,62 @@
+; Written by `cargo run --release -p wifi-packages`, in windrost: it is not changed by hand.
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Net
+ClassGuid   = {4D36E972-E325-11CE-BFC1-08002BE10318}
+Provider    = %Provider%
+DriverVer   = 01/02/2027,1.0.0.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[SourceDisksNames]
+1 = %Disk%
+
+[SourceDisksFiles]
+qualcomm_wifi.sys = 1
+
+[Manufacturer]
+%Maker% = Models, NTamd64
+
+[Models.NTamd64]
+%Device% = Card, PCI\VEN_0777&DEV_11AC
+%Device% = Card, PCI\VEN_168C&DEV_003C
+%Device% = Card, PCI\VEN_168C&DEV_003E
+%Device% = Card, PCI\VEN_168C&DEV_0041
+%Device% = Card, PCI\VEN_168C&DEV_0042
+%Device% = Card, PCI\VEN_168C&DEV_0050
+
+[Card.NTamd64]
+CopyFiles = Card.Files
+
+[Card.Files]
+qualcomm_wifi.sys
+
+[Card.NTamd64.Services]
+AddService = qualcomm_wifi, 0x00000002, Card.Service
+
+[Card.Service]
+DisplayName   = %Service%
+Description   = %About%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %12%\qualcomm_wifi.sys
+
+[Strings]
+Provider = "windrost"
+Maker    = "Qualcomm Atheros"
+Disk     = "windrost drivers"
+Device   = "Qualcomm Atheros Wireless Network Adapter (802.11ac)"
+Service  = "Qualcomm Atheros wireless network driver (802.11ac)"
+About    = "Drives the wireless network adapters of Qualcomm Atheros (802.11ac)."
+
+[Strings.0C0A]
+Provider = "windrost"
+Maker    = "Qualcomm Atheros"
+Disk     = "Controladores de windrost"
+Device   = "Adaptador de red inalámbrica Qualcomm Atheros (802.11ac)"
+Service  = "Controlador de red inalámbrica Qualcomm Atheros (802.11ac)"
+About    = "Maneja los adaptadores de red inalámbrica de Qualcomm Atheros (802.11ac)."

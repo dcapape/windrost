@@ -4,7 +4,7 @@
 
 use crate::dates::{DAYS, MONTHS};
 use crate::file::Handle;
-use crate::registry::{read_formats, save_formats};
+use crate::registry::{SWITCHES, read_formats, save_formats};
 use crate::text::wide;
 use crate::{Bool, TRUE, error, fail};
 use alloc::string::{String, ToString};
@@ -14,6 +14,7 @@ use comun::language::{
     TIME_FORMATS, entries,
 };
 use comun::user::Lock;
+use core::sync::atomic::Ordering;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Language {
@@ -488,6 +489,8 @@ struct Cache {
     values: Vec<(u32, String)>,
     /// It is signaled on any change to the registry.
     changed: Handle,
+    /// `SWITCHES` then.
+    switches: u32,
 }
 
 static CACHE: Lock<Option<Cache>> = Lock::new(None);
@@ -497,9 +500,10 @@ static CACHE: Lock<Option<Cache>> = Lock::new(None);
 fn chosen(kind: u32) -> Option<String> {
     const WAIT_TIMEOUT: u32 = 258;
     let mut cache = CACHE.lock();
-    let is_current = cache
-        .as_ref()
-        .is_some_and(|cache| crate::sync::WaitForSingleObject(cache.changed.0, 0) == WAIT_TIMEOUT);
+    let is_current = cache.as_ref().is_some_and(|cache| {
+        cache.switches == SWITCHES.load(Ordering::Relaxed)
+            && crate::sync::WaitForSingleObject(cache.changed.0, 0) == WAIT_TIMEOUT
+    });
     if !is_current {
         let names = CHANGEABLE.map(|(_, name, _)| name);
         // Without a registry, whatever is known.
@@ -511,6 +515,7 @@ fn chosen(kind: u32) -> Option<String> {
             *cache = Some(Cache {
                 values: values.collect(),
                 changed,
+                switches: SWITCHES.load(Ordering::Relaxed),
             });
         }
     }
@@ -712,5 +717,28 @@ pub unsafe extern "system" fn SetLocaleInfoA(locale: u32, kind: u32, text: *cons
             String::from_utf16_lossy(&text)
         });
         change(Locale::by_number(locale), kind, text)
+    }
+}
+
+/// Chooses the language of the formats, and leaves them as that language has them. In Windows only
+/// its own settings can do it, so this one has a name of its own. The settings window of windrost looks
+/// for it by name: without it, it does not offer to change the language.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn MiosSetUserLocale(name: *const u16) -> Bool {
+    let name = String::from_utf16_lossy(unsafe { wide(name) });
+    let Some(language) = Language::by_name(&name) else {
+        return fail(error::INVALID_PARAMETER);
+    };
+    let number = crate::locale_numbers::as_text(language.number());
+    // The country is chosen separately.
+    let changes: Vec<_> = CHANGEABLE
+        .iter()
+        .filter(|(_, name, _)| !name.starts_with("Geo"))
+        .map(|&(kind, name, _)| (name, (kind == LANGUAGE).then(|| language.name())))
+        .chain([("Locale", Some(&*number))])
+        .collect();
+    match save_formats(&changes) {
+        Ok(()) => TRUE,
+        Err(error) => fail(error),
     }
 }

@@ -1,9 +1,9 @@
 //! The credentials of processes and threads.
 
 use super::*;
-use crate::security::{Container, Token};
+use crate::security::{Account, Container, Token};
 use comun::access;
-use comun::nt::token::*;
+use comun::nt::token::{Account as Wanted, *};
 
 impl Call<'_> {
     /// The credentials of a handle, which may be one of those that are not opened, if it allows all
@@ -24,7 +24,7 @@ impl Call<'_> {
     // Specific to windrost: (operation, object, and what each one of `comun::nt::token` says)
     pub fn token_control(&self) -> Result<Status> {
         let (a, b) = (self.arg(2)?, self.arg(3)?);
-        let give = |token: Arc<Token>, owner: u32| {
+        let give = |token: Arc<Token>, owner: security::Who| {
             let object = Object::Token(token);
             let access = security::grant(&object, a as u32, owner)?;
             self.insert_with(b, object, access, 0)
@@ -32,12 +32,12 @@ impl Call<'_> {
         match self.arg(0)? as u32 {
             OPEN_PROCESS => {
                 let process = self.process_arg(1, rights::process::QUERY_LIMITED)?;
-                give(process.token.clone(), process.level())?;
+                give(process.token.clone(), process.who())?;
             }
             OPEN_THREAD => {
                 let thread = self.thread_arg(1, rights::thread::QUERY_LIMITED)?;
                 let token = thread.token.lock().clone().ok_or(Status::NO_TOKEN)?;
-                give(token, thread.process.level())?;
+                give(token, thread.process.who())?;
             }
             DUPLICATE => {
                 let token = self.token(self.arg(1)?, rights::token::DUPLICATE)?;
@@ -56,24 +56,66 @@ impl Call<'_> {
             CONFINED => {
                 let token = self.token(self.arg(1)?, rights::token::QUERY)?;
                 let data = token.container().map(|one| one.data());
-                let data = data.unwrap_or_default();
-                let room: u32 = self.read(b)?;
-                self.write(b, data.len() as u32)?;
-                if (room as usize) < data.len() {
-                    return Err(Status::BUFFER_TOO_SMALL);
+                self.give_data(data.unwrap_or_default(), a, b)?;
+            }
+            IDENTITY => {
+                let token = self.token(self.arg(1)?, rights::token::QUERY)?;
+                let account = token.account();
+                let logon = token.logon().to_le_bytes();
+                self.give_data(&[&logon, &account.user[..], &account.groups].concat(), a, b)?;
+            }
+            CREATE => {
+                security::require(integrity::SYSTEM)?;
+                let token = self.create_token(self.read(self.arg(1)?)?)?;
+                self.insert_with(b, Object::Token(token), rights::EVERYTHING, 0)?;
+            }
+            SET_SESSION => {
+                security::require(integrity::SYSTEM)?;
+                let account = match self.arg(1)? {
+                    0 => None,
+                    token => Some(self.token(token, rights::token::QUERY)?.account().clone()),
+                };
+                security::set_session(account);
+            }
+            BOOT => {
+                security::require(integrity::SYSTEM)?;
+                crate::session::say(self.process, self.arg(1)? as u32, a)?;
+            }
+            IS_OPEN => {
+                security::require(integrity::SYSTEM)?;
+                self.write(a, security::is_open(self.arg(1)?) as u32)?;
+            }
+            SESSION_TOKEN => {
+                security::require(integrity::SYSTEM)?;
+                let account = security::session().ok_or(Status::NO_SUCH_LOGON_SESSION)?;
+                let token = Token::of(account, self.arg(1)? as u32);
+                self.insert_with(b, Object::Token(token), rights::EVERYTHING, 0)?;
+            }
+            SESSION => {
+                if security::is_nobody_in() {
+                    return Err(Status::NO_SUCH_LOGON_SESSION);
                 }
-                self.process.space.lock().write(a, data)?;
+                let account = security::session();
+                let user = account.as_ref().map_or(&[][..], |account| &account.user);
+                self.give_data(user, a, b)?;
             }
             LINKED => {
                 let token = self.token(self.arg(1)?, rights::token::QUERY)?;
                 if token.container().is_some() {
                     return Err(Status::ACCESS_DENIED);
                 }
+                // Only administrators have two.
+                if !token.account().is_administrator() {
+                    return Err(Status::NO_SUCH_LOGON_SESSION);
+                }
+                let is_system = security::level() >= integrity::SYSTEM;
                 let (level, access) = match token.level() >= integrity::HIGH {
                     true => (integrity::MEDIUM, rights::EVERYTHING),
+                    false if is_system => (integrity::HIGH, rights::EVERYTHING),
                     false => (integrity::HIGH, rights::token::QUERY),
                 };
-                self.insert_with(b, Object::Token(Token::new(level)), access, 0)?;
+                let linked = token.linked(level);
+                self.insert_with(b, Object::Token(linked), access, 0)?;
             }
             GET_LEVEL => {
                 let token = self.token(self.arg(1)?, rights::token::QUERY)?;
@@ -102,6 +144,42 @@ impl Call<'_> {
             _ => return Err(Status::INVALID_PARAMETER),
         }
         Ok(Status::SUCCESS)
+    }
+
+    /// Writes some data whose size goes in and out.
+    fn give_data(&self, data: &[u8], target: u64, size: u64) -> Result {
+        let room: u32 = self.read(size)?;
+        self.write(size, data.len() as u32)?;
+        if (room as usize) < data.len() {
+            return Err(Status::BUFFER_TOO_SMALL);
+        }
+        self.process.space.lock().write(target, data)
+    }
+
+    /// Those of an account that has just signed in. The level of the system is not for any of them.
+    fn create_token(&self, wanted: Wanted) -> Result<Arc<Token>> {
+        const MOST: u32 = 0x1_0000;
+        if wanted.groups_size > MOST || wanted.level > integrity::HIGH {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let head: [u8; 8] = self.read(wanted.user)?;
+        let user: Vec<u8> = self.read_many(wanted.user, 8 + head[1].min(15) as usize * 4)?;
+        let groups: Vec<u8> = self.read_many(wanted.groups, wanted.groups_size as usize)?;
+        let known: usize = access::Sids(&groups).map(<[u8]>::len).sum();
+        if access::sid(&user) != Some(&user[..]) || known != groups.len() {
+            return Err(Status::INVALID_SID);
+        }
+        // Those are not of an account, but what it is at the time.
+        let is_reserved = |sid: &[u8]| {
+            sid == access::SYSTEM || sid == access::INSTALLER || access::IMPLICIT.contains(&sid)
+        };
+        if is_reserved(&user) || access::Sids(&groups).any(is_reserved) {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        // Nobody has more than the system.
+        let most = comun::privilege::of_level(integrity::SYSTEM);
+        let rights = (wanted.rights != u64::MAX).then_some(wanted.rights & most);
+        Ok(Token::of(Account::new(user, groups, rights), wanted.level))
     }
 
     /// Makes the credentials of a confined program out of others.
@@ -182,6 +260,9 @@ impl Call<'_> {
             && (new.level() > thread.process.level() || thread.process.token.escapes(new))
         {
             return Err(Status::ACCESS_DENIED);
+        }
+        if let Some(new) = &new {
+            thread.process.token.may_act_as(new.account())?;
         }
         let old = core::mem::replace(&mut *thread.token.lock(), new);
         drop(old);

@@ -1284,6 +1284,58 @@ unsafe fn make_bitmap(
     }
 }
 
+/// An image to draw on, from top to bottom, which is deleted when it is dropped.
+pub struct Canvas {
+    pub context: u64,
+    pub pixels: *mut u32,
+    pub width: i32,
+    pub height: i32,
+    bitmap: u64,
+    before: u64,
+}
+
+impl Canvas {
+    pub fn new(width: i32, height: i32) -> Option<Self> {
+        let header = Header {
+            size: size_of::<Header>() as u32,
+            width,
+            height: -height,
+            planes: 1,
+            depth: 32,
+            ..Header::default()
+        };
+        let mut pixels = core::ptr::null_mut();
+        // SAFETY: the pointers are valid during the calls.
+        unsafe {
+            let bitmap = CreateDIBSection(0, &header, 0, &mut pixels, 0, 0);
+            if bitmap == 0 || pixels.is_null() {
+                return None;
+            }
+            let context = CreateCompatibleDC(0);
+            let before = SelectObject(context, bitmap);
+            Some(Self {
+                context,
+                pixels,
+                width,
+                height,
+                bitmap,
+                before,
+            })
+        }
+    }
+}
+
+impl Drop for Canvas {
+    fn drop(&mut self) {
+        // SAFETY: they belong to this object.
+        unsafe {
+            SelectObject(self.context, self.before);
+            DeleteDC(self.context);
+            DeleteObject(self.bitmap);
+        }
+    }
+}
+
 /// Copies an image, with another size if needed.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CopyImage(

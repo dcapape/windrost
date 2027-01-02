@@ -270,6 +270,10 @@ pub unsafe extern "system" fn NtSetTimerResolution(
 
 static PROCESS_LOCK: CriticalSection = CriticalSection::new();
 
+pub fn process_lock() -> u64 {
+    &raw const PROCESS_LOCK as u64
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn RtlAcquirePebLock() {
     PROCESS_LOCK.enter();

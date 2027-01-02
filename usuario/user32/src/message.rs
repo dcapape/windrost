@@ -3,8 +3,8 @@
 use crate::native::*;
 use crate::window::with;
 use crate::{
-    Bool, FALSE, Procedure, TRUE, copy_data, frame, hooks, input, narrow, notice, raw, shared,
-    window,
+    Bool, FALSE, Procedure, TRUE, copy_data, edit, finger, frame, hooks, input, narrow, notice,
+    raw, shared, watch_devices, window,
 };
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -28,6 +28,7 @@ fn deliver(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
         notice::PLACE => return window::place_packed(window, wparam, lparam) as u64,
         notice::SHOW => return window::ShowWindow(window, wparam as i32) as u64,
         notice::DESTROY => return window::destroy_with_parent(window) as u64,
+        notice::DROP_OVER => return edit::drops::receive_over(window, wparam, lparam),
         // Before the program sees it, so that it already finds the new ones.
         wm::SETTING_CHANGE => crate::appearance::refresh(),
         _ => {}
@@ -38,14 +39,18 @@ fn deliver(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
     }
     // SAFETY: it is the function the class was registered with, or the one that replaces it.
     let procedure = unsafe { core::mem::transmute::<u64, Procedure>(procedure) };
-    call(procedure, window, message, wparam, lparam)
+    let go = || call(procedure, window, message, wparam, lparam);
+    match message {
+        finger::FIRST..=finger::LAST => finger::deliver(window, message, wparam, go),
+        _ => go(),
+    }
 }
 
 /// Delivers a message that was sent, not retrieved from the queue: the hooks see it too.
 pub fn deliver_sent(window: u64, message: u32, wparam: u64, lparam: u64, is_foreign: bool) -> u64 {
     let go = || deliver(window, message, wparam, lparam);
     match message {
-        notice::PLACE | notice::SHOW | notice::DESTROY => go(),
+        notice::PLACE | notice::SHOW | notice::DESTROY | notice::DROP_OVER => go(),
         _ => hooks::sent(window, (message, wparam, lparam), is_foreign, go),
     }
 }
@@ -61,17 +66,21 @@ fn answer(retrieved: &Retrieved) {
     } = retrieved.message;
     let result = match message {
         LOW_KEY | LOW_MOUSE => hooks::low(&retrieved.message),
+        notice::ABOUT_FINGER => finger::answer(wparam),
         notice::COPY_DATA => copy_data::receive(window, wparam, lparam),
         notice::GET_TEXT => shared::receive_text(window, wm::GET_TEXT, wparam, lparam),
         notice::SET_TEXT => shared::receive_text(window, wm::SET_TEXT, wparam, lparam),
         notice::SETTING_CHANGE => shared::receive_text(window, wm::SETTING_CHANGE, wparam, lparam),
+        notice::DRIVES_CHANGED => watch_devices::receive(window, wparam, lparam),
+        notice::DROP_TEXT => shared::receive_drop(window, wparam, lparam),
+        notice::DROP_FILES => shared::receive_files(window, wparam, lparam),
         _ => deliver_sent(window, message, wparam, lparam, true),
     };
     let _ = request(operation::REPLY, 0, [retrieved.reply, result, 0, 0]);
 }
 
 /// Sends a message and waits for the answer, at most `ms`.
-fn send_within(
+pub fn send_within(
     window: u64,
     message: u32,
     wparam: u64,
@@ -105,6 +114,9 @@ fn send_within(
             }
             copy_data::COPY_DATA => {
                 return unsafe { copy_data::send(window, info.process, wparam, lparam, ms) };
+            }
+            shared::WM_DROP_FILES => {
+                return unsafe { shared::send_files(window, info.process, wparam, ms) };
             }
             wm::NC_CALC_SIZE | wm::GET_MIN_MAX_INFO => return Ok(0),
             _ => {}
@@ -242,6 +254,16 @@ pub extern "system" fn PostMessageW(window: u64, message: u32, wparam: u64, lpar
     if window == 0 {
         return PostThreadMessageW(thread_id(), message, wparam, lparam);
     }
+    if message == shared::WM_DROP_FILES
+        && let Some(info) = info(window)
+        // SAFETY: it only reads the TEB.
+        && info.process != unsafe { GetCurrentProcessId() }
+    {
+        const PATIENCE_MS: u32 = 5000;
+        // The other one leaves it in its own queue. SAFETY: the caller answers for the block.
+        let sent = unsafe { shared::send_files(window, info.process, wparam, PATIENCE_MS) };
+        return (sent == Ok(1)) as Bool;
+    }
     post(window, message, wparam, lparam) as Bool
 }
 
@@ -296,6 +318,9 @@ fn remove(message: &Message) -> Result<(), Status> {
 
 /// Retrieves the next message for the program. What is not for it is handled here.
 fn next(window: u64, (first, last): (u32, u32), flags: u32) -> Result<Option<Message>, Status> {
+    if flags & operation::KEEP == 0 {
+        finger::go_on();
+    }
     loop {
         // SAFETY: it only passes to the kernel what is already drawn.
         unsafe { GdiFlush() };
@@ -349,6 +374,9 @@ fn next(window: u64, (first, last): (u32, u32), flags: u32) -> Result<Option<Mes
         hooks::retrieved(&mut message, keep);
         let position = pack(message.x, message.y);
         LAST.lock().insert(thread_id(), (message.time, position, 0));
+        if !keep {
+            finger::retrieved(&message);
+        }
         return Ok(Some(message));
     }
 }

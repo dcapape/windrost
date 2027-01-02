@@ -32,19 +32,17 @@ macro_rules! answers {
 }
 
 const NO_PRIVILEGE: u32 = 1314;
-const NO_SHUTDOWN: u32 = 1116;
 
 absent! {
-    // The audit policy is only that of `audit_policy.rs`, and nobody can sign in with a password.
+    // The audit policy is only that of `audit_policy.rs`.
     NO_PRIVILEGE => {
         AuditComputeEffectivePolicyBySid AuditComputeEffectivePolicyByToken
         AuditEnumeratePerUserPolicy AuditQueryGlobalSaclA AuditQueryGlobalSaclW
         AuditQueryPerUserPolicy AuditQuerySecurity AuditSetGlobalSaclA AuditSetGlobalSaclW
         AuditSetPerUserPolicy AuditSetSecurity
-        InitiateSystemShutdownExA InitiateSystemShutdownExW WTSShutdownSystem
-        LogonUserA LogonUserExA CreateProfile DeleteProfileA DeleteProfileW
+        WTSShutdownSystem
+        LogonUserExA CreateProfile DeleteProfileA DeleteProfileW
     }
-    NO_SHUTDOWN => { AbortSystemShutdownW }
     error::NOT_SUPPORTED => {
         AccessCheckByTypeResultList AdjustTokenGroups
         ConvertToAutoInheritPrivateObjectSecurity SetPrivateObjectSecurityEx
@@ -131,7 +129,7 @@ answers! {
         RsopSetPolicySettingStatus
     }
     error::ACCESS_DENIED => u32 {
-        EventAccessControl EventAccessQuery EventAccessRemove InitiateShutdownA
+        EventAccessControl EventAccessQuery EventAccessRemove
         TraceQueryInformation TraceSetInformation
     }
     // `INVALID_PROCESSTRACE_HANDLE`
@@ -145,16 +143,15 @@ answers! {
     }
     // The accounts of a company's network.
     STATUS_ACCESS_DENIED => u32 {
-        LsaCreateTrustedDomainEx LsaDeleteTrustedDomain LsaEnumerateAccountRights
-        LsaEnumerateAccountsWithUserRight LsaEnumerateTrustedDomains
-        LsaEnumerateTrustedDomainsEx LsaGetAppliedCAPIDs LsaLookupNames LsaLookupNames2
-        LsaLookupSids LsaLookupSids2 LsaOpenTrustedDomainByName LsaQueryCAPs
+        LsaCreateTrustedDomainEx LsaDeleteTrustedDomain LsaEnumerateTrustedDomains
+        LsaEnumerateTrustedDomainsEx LsaGetAppliedCAPIDs
+        LsaOpenTrustedDomainByName LsaQueryCAPs
         LsaQueryDomainInformationPolicy LsaQueryForestTrustInformation
         LsaQueryForestTrustInformation2 LsaQueryTrustedDomainInfo
-        LsaQueryTrustedDomainInfoByName LsaRemoveAccountRights LsaSetCAPs
+        LsaQueryTrustedDomainInfoByName LsaSetCAPs
         LsaSetDomainInformationPolicy LsaSetForestTrustInformation
-        LsaSetForestTrustInformation2 LsaSetInformationPolicy LsaSetTrustedDomainInfoByName
-        LsaSetTrustedDomainInformation LsaStorePrivateData
+        LsaSetForestTrustInformation2 LsaSetTrustedDomainInfoByName
+        LsaSetTrustedDomainInformation
     }
     0 => u32 {
         AuditFree CloseEncryptedFileRaw FreeEncryptedFileMetadata
@@ -1123,16 +1120,22 @@ pub unsafe extern "system" fn GetDefaultUserProfileDirectoryA(
     unsafe { crate::other::copy_sized(br"C:\Users\Default", target, size) }
 }
 
-/// There is only one user.
+/// With the variables of the user of those credentials, or with those of the whole computer without
+/// them, which here are the ones of whoever calls.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ExpandEnvironmentStringsForUserW(
-    _token: u64,
+    token: u64,
     source: *const u16,
     target: *mut u16,
     size: u32,
 ) -> Bool {
     // SAFETY: the caller guarantees it.
-    let needed = unsafe { crate::environment::ExpandEnvironmentStringsW(source, target, size) };
+    let needed = unsafe {
+        match token {
+            0 => crate::environment::ExpandEnvironmentStringsW(source, target, size),
+            token => crate::environment::expand_for(token, source, target, size),
+        }
+    };
     match needed {
         0 => FALSE,
         needed if needed > size => fail(error::INSUFFICIENT_BUFFER),
@@ -1325,20 +1328,19 @@ unsafe fn processes(
     let Ok(all) = crate::processes::all() else {
         return fail(error::NOT_ENOUGH_MEMORY);
     };
-    let session = comun::nt::SESSION as u64;
     // SAFETY: the caller guarantees it.
     unsafe {
         if level == 0 {
             let rows = all.iter().map(|process| {
                 let name = encode(&String::from_utf16_lossy(process.name()));
-                let start = session | process.information.id << 32;
+                let start = process.information.session as u64 | process.information.id << 32;
                 ([start, 0, 0], alloc::vec![(8, name)])
             });
             return table(&rows.collect::<Vec<_>>(), target, count);
         }
         let rows = all.iter().map(|process| {
             let name = encode(&String::from_utf16_lossy(process.name()));
-            let start = session | process.information.id << 32;
+            let start = process.information.session as u64 | process.information.id << 32;
             let counts =
                 process.information.threads as u64 | (process.information.handles as u64) << 32;
             ([start, 0, 0, counts, 0, 0, 0, 0], alloc::vec![(8, name)])
@@ -1390,7 +1392,7 @@ macro_rules! long_lists {
                 // Number and state, session, station, machine, user, domain and farm.
                 let texts = alloc::vec![
                     (16, $encode("Console")),
-                    (32, $encode(crate::other::USER)),
+                    (32, $encode(&crate::accounts::own_name())),
                     (40, $encode(crate::system::COMPUTER)),
                 ];
                 let row = [0u64, comun::nt::SESSION as u64, 0, 0, 0, 0, 0];

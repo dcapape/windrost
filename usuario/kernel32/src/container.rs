@@ -5,7 +5,7 @@
 use crate::file::{CreateDirectoryW, DeleteFileW, RemoveDirectoryW};
 use crate::native::NtTokenControl;
 use crate::registry::{RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegGetValueW, RegSetValueExW};
-use crate::security::ConvertSidToStringSidW;
+use crate::security::text_of;
 use crate::service::{Parts, Reader};
 use crate::text::{pointer, wide};
 use crate::{Bool, FALSE, GetLastError, TRUE, check, error, fail};
@@ -301,22 +301,10 @@ unsafe fn give(sid: &[u8], target: *mut *mut u8) -> u32 {
     S_OK
 }
 
-fn text_of(sid: &[u8]) -> String {
-    let mut text = ptr::null_mut();
-    // SAFETY: the identifier is whole, and the text is of whoever asks for it.
-    unsafe {
-        if ConvertSidToStringSidW(sid.as_ptr(), &mut text) == FALSE {
-            return String::new();
-        }
-        let copy = String::from_utf16_lossy(wide(text));
-        crate::memory::LocalFree(text.cast());
-        copy
-    }
-}
-
 fn packages_folder() -> Vec<u16> {
-    let folder = units(r"C:\Users\usuario\AppData\Local\Packages");
-    folder[..folder.len() - 1].to_vec()
+    let own = crate::accounts::own_profile();
+    let folder = alloc::format!(r"{own}\AppData\Local\Packages");
+    folder.encode_utf16().collect()
 }
 
 /// The folder of a profile, and the one inside where the program writes. In small letters, as in Windows.
@@ -411,7 +399,7 @@ fn remove(path: &[u16]) -> Result<(), u32> {
 fn let_in(folder: &[u16], package: &[u8]) -> Result<(), u32> {
     /// The list, without what the folder above gives, and the level.
     const PARTS: u32 = 4 | 0x10 | 0x8000_0000;
-    let user = crate::security::USER_TEXT;
+    let user = text_of(&crate::security::who().user);
     let package = text_of(package);
     let rules = alloc::format!(
         "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{user})(A;OICI;FA;;;{package})\

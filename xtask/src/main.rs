@@ -5,6 +5,7 @@ extern crate alloc;
 mod adapter;
 mod apps;
 mod benchmark;
+#[cfg_attr(not(windows), path = "no_clipboard.rs")]
 mod clipboard;
 mod components;
 mod digest;
@@ -18,12 +19,16 @@ mod air;
 mod icons;
 mod images;
 mod iso;
+#[cfg(windows)]
 mod keyboards;
+#[cfg(windows)]
 mod languages;
 #[path = "../../usuario/gestor/src/link.rs"]
 mod link;
+#[cfg(windows)]
 mod nations;
 mod radio;
+mod regional;
 mod shared;
 #[path = "../../usuario/gestor/src/shortcut.rs"]
 #[allow(dead_code)]
@@ -31,7 +36,9 @@ mod shortcut;
 mod signing;
 mod sound;
 mod stick;
+mod survey;
 mod vbox;
+#[cfg(windows)]
 mod zones;
 
 use components::Graphics;
@@ -39,11 +46,13 @@ use comun::keeper;
 use images::Image;
 use link::START_MENU;
 use radio::Radio;
+#[cfg(windows)]
 use std::collections::HashSet;
 use std::error::Error;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::net::UdpSocket;
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
@@ -57,7 +66,21 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// The DLLs and the programs that only use them.
-const PACKAGES: [&str; 60] = [
+const PACKAGES: [&str; 74] = [
+    // Those of `WIFI_DRIVERS`.
+    "atheros_wifi",
+    "broadcom_wifi",
+    "intel_wifi",
+    "marvell_wifi",
+    "mediatek_wifi",
+    "mediatekold_wifi",
+    "mt7601_wifi",
+    "qualcomm_wifi",
+    "qualcommax_wifi",
+    "ralink_wifi",
+    "realtek_wifi",
+    "realtekax_wifi",
+    "wifi_test_driver",
     "edu_driver",
     "amd_microphone",
     "microphone_driver",
@@ -78,7 +101,6 @@ const PACKAGES: [&str; 60] = [
     "msvcrt",
     "msvcp140",
     "gdi32",
-    "msi",
     "msimg32",
     "user32",
     "codepages",
@@ -92,6 +114,8 @@ const PACKAGES: [&str; 60] = [
     "oleaut32",
     "oleacc",
     "usp10",
+    "icuconv",
+    "odbc32",
     "iphlpapi",
     "crypt32",
     "secur32",
@@ -119,6 +143,25 @@ const PACKAGES: [&str; 60] = [
     "tzutil",
     "consola",
 ];
+/// Those of the wifi cards, of `wifi/drivers`. They are all in the disk, and only that of the card that
+/// there is gets loaded.
+const WIFI_DRIVERS: [&str; 12] = [
+    "atheros_wifi",
+    "broadcom_wifi",
+    "intel_wifi",
+    "marvell_wifi",
+    "mediatek_wifi",
+    "mediatekold_wifi",
+    "mt7601_wifi",
+    "qualcomm_wifi",
+    "qualcommax_wifi",
+    "ralink_wifi",
+    "realtek_wifi",
+    "realtekax_wifi",
+];
+/// Where `kernel32` looks for the drivers that come with the system.
+const BUILT_IN_DRIVERS: &str = r"C:\Windows\System32\DriverStore\InBox";
+
 /// Ordinary Rust programs, linked as on any Windows. Some need
 /// `dlltool`, because of the DLLs whose import library Rust does not ship.
 const EXAMPLES: &str = "ejemplos";
@@ -149,13 +192,19 @@ const PERMISSIONS: &str = "permissions";
 const FIREWALL: &str = "firewall";
 /// The fonts, one by one.
 const FONT_VIEWER: &str = "fontview";
+/// The keyboard on the screen.
+const SCREEN_KEYBOARD: &str = "osk";
+/// The driver of the touch screens, which is outside the kernel. It also needs `dlltool`.
+const TOUCH_SCREENS: &str = "touchscreen";
 /// The windows of the services, the tasks, the events and the Device Manager, which `services.msc`,
-/// `taskschd.msc`, `eventvwr.msc` and `devmgmt.msc` open.
+/// `taskschd.msc`, `eventvwr.msc`, `devmgmt.msc` and `lusrmgr.msc` open.
 const CONSOLE: &str = "mmc";
 /// What keeps the apps up to date: its service and its window.
 const UPDATE: &str = "windrost-update";
 /// The folders window, which is with it.
 const EXPLORER: &str = "explorer";
+/// What pictures are opened with.
+const VIEWER: &str = "viewer";
 /// What `.wav` files are opened with.
 const PLAYER: &str = "player";
 /// What the cameras see.
@@ -164,6 +213,9 @@ const CAMERA: &str = "camera";
 const SAMPLE: &str = r"C:\Users\usuario\Music\Prueba de sonido.wav";
 /// And the one that installs the `.msi` packages, which also needs `dlltool`.
 const INSTALLER: &str = "msiexec";
+/// What it is made of, which the packages and other programs also use. With its version, as there is a
+/// library from others with the same name.
+const INSTALLER_LIBRARY: &str = concat!("msi@", env!("CARGO_PKG_VERSION"));
 /// What `secur32.dll` loads to sign in with NTLM and Kerberos: a DLL, but with the standard library.
 const SIGN_IN: &str = "sspi_rs";
 /// The objects of the scheduled tasks, for the programs. With the standard library.
@@ -172,12 +224,16 @@ const TASK_OBJECTS: &str = "taskschd";
 const OLD_TASK_OBJECTS: &str = "mstask";
 /// Which files are of the system.
 const PROTECTED: &str = "sfc";
+/// The services of the remote procedure calls, which `svchost.exe` runs.
+const REMOTE_CALLS: &str = "rpcss";
 /// The page with the permissions of what each program keeps.
 const PERMISSIONS_PAGE: &str = "aclui";
 /// The event log, for the programs. With the standard library.
 const EVENT_LOG: &str = "wevtapi";
 /// What the events of the traces have inside. With the standard library.
 const TRACE_SCHEMAS: &str = "tdh";
+/// Opening `.cab` files, like `msiexec`.
+const CABINETS: &str = "cabinet";
 /// The service that is a DLL, for the tests.
 const DLL_SERVICE: &str = "dll_service";
 /// The program that adds a page to the properties, for the tests.
@@ -199,7 +255,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 219] = [
+const PROGRAMS: [(&str, &str); 246] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -216,6 +272,9 @@ const PROGRAMS: [(&str, &str); 219] = [
     ("msftedit.dll", SYSTEM),
     ("combase.dll", SYSTEM),
     ("oleaut32.dll", SYSTEM),
+    ("cabinet.dll", SYSTEM),
+    ("icuconv.dll", SYSTEM),
+    ("odbc32.dll", SYSTEM),
     ("iphlpapi.dll", SYSTEM),
     ("crypt32.dll", SYSTEM),
     ("secur32.dll", SYSTEM),
@@ -224,6 +283,7 @@ const PROGRAMS: [(&str, &str); 219] = [
     ("taskschd.dll", SYSTEM),
     ("mstask.dll", SYSTEM),
     ("sfc.dll", SYSTEM),
+    ("rpcss.dll", SYSTEM),
     ("aclui.dll", SYSTEM),
     ("wevtapi.dll", SYSTEM),
     ("tdh.dll", SYSTEM),
@@ -269,19 +329,26 @@ const PROGRAMS: [(&str, &str); 219] = [
     ("reg.exe", SYSTEM),
     ("w32tm.exe", SYSTEM),
     ("smss.exe", SYSTEM),
+    ("csrss.exe", SYSTEM),
+    ("wininit.exe", SYSTEM),
     ("netsh.exe", SYSTEM),
     ("wlansvc.exe", SYSTEM),
     ("lanman.exe", SYSTEM),
+    ("lsass.exe", SYSTEM),
+    ("winlogon.exe", SYSTEM),
     ("ipconfig.exe", SYSTEM),
     ("regedit.exe", WINDOWS_FOLDER),
     ("firewall.exe", SYSTEM),
     ("permissions.exe", SYSTEM),
     ("fontview.exe", SYSTEM),
+    ("osk.exe", SYSTEM),
+    ("touchscreen.exe", SYSTEM),
     ("mmc.exe", SYSTEM),
     ("drvinst.exe", SYSTEM),
     ("windrost-update.exe", SYSTEM),
     ("explorer.exe", WINDOWS_FOLDER),
     ("player.exe", SYSTEM),
+    ("viewer.exe", SYSTEM),
     ("camera.exe", SYSTEM),
     ("msi.dll", SYSTEM),
     ("msiexec.exe", SYSTEM),
@@ -290,6 +357,7 @@ const PROGRAMS: [(&str, &str); 219] = [
     ("paginacion.exe", TESTS),
     ("monitor.exe", TESTS),
     ("teclado.exe", TESTS),
+    ("touch.exe", TESTS),
     ("dibujo.exe", TESTS),
     ("ventanas.exe", TESTS),
     ("huge_window.exe", TESTS),
@@ -319,12 +387,18 @@ const PROGRAMS: [(&str, &str); 219] = [
     ("settings_memory.exe", TESTS),
     ("settings_language.exe", TESTS),
     ("settings_taskbar.exe", TESTS),
+    ("screen_capture.exe", TESTS),
     ("settings_personalization.exe", TESTS),
     ("clock_after_pause.exe", TESTS),
     ("virtualbox.exe", TESTS),
     ("shared_folders.exe", TESTS),
+    ("survey.exe", survey::PLACE),
     ("usb_eject.exe", TESTS),
+    ("device_notices.exe", TESTS),
+    ("file_cache.exe", TESTS),
     ("usb_format.exe", TESTS),
+    ("usb_unix.exe", TESTS),
+    ("drag_between.exe", TESTS),
     ("settings_sound.exe", TESTS),
     ("settings_tree.exe", TESTS),
     ("direct3d.exe", TESTS),
@@ -338,7 +412,10 @@ const PROGRAMS: [(&str, &str); 219] = [
     ("registro.exe", TESTS),
     ("cortafuegos.exe", TESTS),
     ("fuentes.exe", TESTS),
+    ("image_viewer.exe", TESTS),
     ("paquetes.exe", TESTS),
+    ("msi_library.exe", TESTS),
+    ("msi_action.dll", TESTS),
     ("permisos.exe", TESTS),
     ("nombres.exe", TESTS),
     ("interprete.exe", TESTS),
@@ -392,12 +469,18 @@ const PROGRAMS: [(&str, &str); 219] = [
     ("usb_framework_driver.dll", TESTS),
     ("usb_drivers.exe", TESTS),
     ("drivers.exe", TESTS),
+    ("wifi_test_driver.dll", TESTS),
+    ("wifi_drivers.exe", TESTS),
     ("event_log.exe", TESTS),
     ("event_schemas.exe", TESTS),
     ("scheduled_tasks.exe", TESTS),
     ("session.exe", TESTS),
+    ("composition.exe", TESTS),
+    ("local_accounts.exe", TESTS),
+    ("session_processes.exe", TESTS),
     ("old_tasks.exe", TESTS),
     ("service_control.exe", TESTS),
+    ("remote_calls.exe", TESTS),
     ("devices.exe", TESTS),
     ("direct.exe", TESTS),
     ("network_settings.exe", TESTS),
@@ -521,16 +604,29 @@ const TASKBAR_BLUETOOTH: &str = "taskbar-bluetooth";
 const SETTINGS_TASKBAR: &str = "settings-taskbar";
 const SETTINGS_PERSONALIZATION: &str = "settings-personalization";
 const VOLUME_SLIDER: &str = "volume-slider";
+const SCREEN_CAPTURE: &str = "screen-capture";
+const SCREEN_CAPTURE_LARGE: &str = "screen-capture-large";
 /// And so is using the address that has been chosen for the card.
 const NETWORK_STARTUP: &str = "network-startup";
 /// Where it finds who says it, which is typed.
 const TIME_STARTUP_PORT: u16 = 41_231;
 /// Opened from the Start menu.
 const DESKTOP_SETTINGS: &str = "desktop-settings";
+/// Who comes in, with the desktop of each one.
+const SIGN_IN_SCREEN: &str = "sign-in-screen";
+/// What stays and what goes when one leaves and another one comes in.
+const SIGN_OUT: &str = "sign-out";
+const SIGN_IN_RESTART: &str = "sign-in-restart";
+/// What `smss.exe`, `csrss.exe`, `wininit.exe` and `lsass.exe` do, also when restarting.
+const SESSION_PROCESSES: &str = "session-processes";
+/// Ctrl+Alt+Del and what its screen offers.
+const ATTENTION: &str = "attention";
+const ACCOUNTS_UPGRADE: &str = "accounts-upgrade";
 const TASKBAR: &str = "taskbar";
 /// The icons of other programs in the taskbar, and the Recycle Bin of the desktop.
 const TRAY: &str = "notification-area";
 const DESKTOP_BIN: &str = "desktop-bin";
+const DESKTOP_DRAG: &str = "desktop-drag";
 /// Kernel line indicating that the programs have finished.
 const PROGRAMS_DONE: &str = "[ok] programas completados";
 /// Tests in which the power is cut while writing: on the disk, where furthermore
@@ -680,10 +776,17 @@ const BLUETOOTH: &str = "bluetooth";
 const WIFI: &str = "wifi";
 /// The devices that are plugged in by USB, and the kinds of transfers.
 const USB_INPUT: &str = "usb-input";
+/// A touch screen and the keyboard on the screen, with fingers that VirtualBox simulates.
+const TOUCH: &str = "touch-screen";
 const USB_KERNEL: &str = "usb-kernel";
 const USB_STICK: &str = "usb-stick";
 const USB_EJECT: &str = "usb-eject";
+const DEVICE_NOTICES: &str = "device-notices";
+/// What is used the most, brought after restarting.
+const FILE_CACHE_RESTART: &str = "file-cache-restart";
 const USB_FORMAT: &str = "usb-format";
+/// Those with the volumes of other systems, which are only read.
+const USB_UNIX: &str = "usb-unix";
 const SIGN_IN_TEST: &str = "sign-in";
 const SIGN_IN_OUTPUT: &str = include_str!("sign-in.txt");
 /// What the machine's sound card plays is saved, and `sound` looks at it.
@@ -738,7 +841,7 @@ const MEMORY_UNTOUCHED: &str = "memory-untouched";
 const FOREIGN_DISKS: [&str; 3] = ["foreign-disks", "foreign-disks-sata", "foreign-disks-nvme"];
 
 /// The tests in machines like those made by hand, with other devices.
-const PARTS: [(&str, &[Part]); 19] = [
+const PARTS: [(&str, &[Part]); 20] = [
     (REPORT_UNPLUGGED, &[Part::Disk(Storage::Nvme)]),
     (REPORT, &[Part::Disk(Storage::Nvme)]),
     (MEMORY_UNTOUCHED, &[Part::Disk(Storage::Nvme)]),
@@ -754,6 +857,7 @@ const PARTS: [(&str, &[Part]); 19] = [
     ("vmsvga-window", &[Part::Graphics("vmsvga")]),
     ("vboxsvga-window", &[Part::Graphics("vboxsvga")]),
     ("efi-vmsvga-window", &[Part::Graphics("vmsvga")]),
+    (SCREEN_CAPTURE_LARGE, &[Part::Graphics("vmsvga")]),
     (OLD_SOUND, &[Part::Sound("ac97")]),
     (
         SAVED_STATE[1],
@@ -815,7 +919,7 @@ fn sound_folder(folder: &Path, name: &str) -> PathBuf {
 const STRESS: [&str; 2] = ["bios-stress", "efi-stress"];
 
 /// Tests in which windrost restarts and then shuts itself down.
-const SHUTDOWN: [&str; 19] = [
+const SHUTDOWN: [&str; 23] = [
     OLD_DISK,
     "bios-shutdown",
     "efi-shutdown",
@@ -835,8 +939,14 @@ const SHUTDOWN: [&str; 19] = [
     PERMISSIONS_RESTART,
     AUDIT_RESTART,
     DRIVERS_RESTART,
+    FILE_CACHE_RESTART,
+    SIGN_IN_RESTART,
+    ACCOUNTS_UPGRADE,
+    SESSION_PROCESSES,
 ];
 const DRIVERS_RESTART: &str = "drivers-restart";
+/// With a PCI device that nobody uses, which the made-up card takes.
+const WIFI_DRIVERS_TEST: &str = "wifi-drivers";
 const PERMISSIONS_RESTART: &str = "permissions-restart";
 const AUDIT_RESTART: &str = "audit-restart";
 const TASKS_RESTART: &str = "tasks-restart";
@@ -914,11 +1024,11 @@ const RUN_MEMORY_MEGABYTES: u32 = 2048;
 /// startup the whole image has to fit.
 const MEMORY_MEGABYTES: u32 = 1024;
 /// In the tests, so several machines fit at once. The whole image has to fit, with room to spare.
-const TEST_MEMORY_MEGABYTES: u32 = 512;
+const TEST_MEMORY_MEGABYTES: u32 = 768;
 /// The ones that draw with the Mesa DLLs, which are twice: in the ISO and in the program.
-const DRAWING_MEMORY_MEGABYTES: u32 = 768;
+const DRAWING_MEMORY_MEGABYTES: u32 = 1024;
 /// The UEFI ones: the firmware keeps a part, and Limine needs room for the whole image.
-const EFI_MEMORY_MEGABYTES: u32 = 768;
+const EFI_MEMORY_MEGABYTES: u32 = 1024;
 /// Test machines on at the same time.
 const PARALLEL_VMS: usize = 6;
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -949,6 +1059,9 @@ Usage: cargo xtask <command>
                 tries a real USB adapter of this computer, such as 0489:e0d8, in a
                 temporary machine. Meanwhile, Windows does not have it
   test [name]   runs the tests in temporary virtual machines
+  survey <folder> [name]...
+                installs and opens, in temporary machines, the apps prepared by
+                survey/prepare.py in that folder
   drivers-key   makes the key that signs the drivers of windrost, and keeps it in the secrets of
                 their repository. It is only done once. With a folder, it makes one for tests, there
   build-drivers <folder>
@@ -957,6 +1070,9 @@ Usage: cargo xtask <command>
   drivers <folder> <https://address>
                 prepares in target/drivers a catalogue of drivers, to publish it at that
                 address: each one in a folder, with its license
+  regional <image.iso>
+                outside Windows, takes the time zones, countries, keyboards and languages
+                from an image of windrost that was built there
   disk <file.vhd>
                 makes a disk for a machine made by hand: windrost does not format any other
   measure [times] measures how fast windrost runs in a temporary machine
@@ -1008,11 +1124,13 @@ fn main() -> ExitCode {
         ["try", folder, command, ref steps @ ..] => folder::run(folder, command, steps),
         ["adapter", device] => adapter::run(device),
         ["apps", ref names @ ..] => apps::run(names),
+        ["survey", folder, ref names @ ..] => survey::run(Path::new(folder), names),
         ["drivers-key"] => signing::new_key(),
         ["drivers-key", folder] => signing::new_test_key(Path::new(folder)),
         ["build-drivers", folder] => build_own_drivers(Path::new(folder)),
         ["drivers", folder, address] => drivers::run(Path::new(folder), address),
         ["disk", path] => new_disk(Path::new(path)),
+        ["regional", image] => regional::take_from(Path::new(image)),
         ["measure", ref arguments @ ..] => benchmark::run(arguments),
         ["components", ref arguments @ ..] => components::run(arguments),
         ["gestor", ref arguments @ ..] => run_installed(MANAGER, arguments),
@@ -1109,13 +1227,60 @@ struct Build {
     files: Vec<Installed>,
 }
 
-/// Rust folder with what is needed to link Windows programs.
-fn windows_tools() -> Result<String> {
-    let sysroot = Command::new("rustc")
-        .args(["--print", "sysroot"])
-        .output()?;
-    let sysroot = String::from_utf8(sysroot.stdout)?.trim().replace('\\', "/");
-    Ok(format!("{sysroot}/lib/rustlib/{WINDOWS}"))
+/// What Rust answers about itself.
+fn ask_rust(arguments: &[&str]) -> Result<String> {
+    let output = Command::new("rustc").args(arguments).output()?;
+    Ok(String::from_utf8(output.stdout)?.trim().replace('\\', "/"))
+}
+
+/// One of the linkers that Rust ships, without the end of its name.
+fn linker(name: &str) -> Result<String> {
+    let host = match cfg!(windows) {
+        true => WINDOWS.into(),
+        false => ask_rust(&["--print", "host-tuple"])?,
+    };
+    let sysroot = ask_rust(&["--print", "sysroot"])?;
+    let end = std::env::consts::EXE_SUFFIX;
+    Ok(format!("{sysroot}/lib/rustlib/{host}/bin/{name}{end}"))
+}
+
+/// The libraries with which Rust links Windows programs. On Windows they come with it. Other systems
+/// download the same ones, which are those of its version.
+fn windows_libraries() -> Result<String> {
+    let inner = format!("lib/rustlib/{WINDOWS}/lib/self-contained");
+    if cfg!(windows) {
+        return Ok(format!("{}/{inner}", ask_rust(&["--print", "sysroot"])?));
+    }
+    let version = ask_rust(&["--version"])?;
+    let version = version.split(' ').nth(1).ok_or("Rust has no version")?;
+    let name = format!("rust-mingw-{version}-{WINDOWS}");
+    let target = root().join("target");
+    let found = target.join(&name).join("rust-mingw").join(inner);
+    if !found.exists() {
+        fs::create_dir_all(&target)?;
+        let file = format!("{name}.tar.xz");
+        let (url, archive) = (format!("{RUST}/{file}"), target.join(&file));
+        components::save(&url, &archive)?;
+        let list = components::fetch(&format!("{url}.sha256"))?;
+        components::check_hash(&archive, &list, &file)?;
+        components::extract(&archive, &target)?;
+        fs::remove_file(&archive)?;
+    }
+    Ok(found.display().to_string())
+}
+
+/// Where Rust publishes its parts.
+const RUST: &str = "https://static.rust-lang.org/dist";
+
+/// What links a program with the startup of the C library, also outside Windows.
+fn startup_flags() -> Result<Vec<String>> {
+    let mut flags = vec![format!("-Clink-arg=-B{}", llvm_linker()?)];
+    if !cfg!(windows) {
+        // With that of Rust, and not with that of the `gcc` of this system.
+        flags.push("-Clink-self-contained=yes".into());
+        flags.push(format!("-Lnative={}", windows_libraries()?));
+    }
+    Ok(flags)
 }
 
 /// A folder where this program is called `dlltool.exe`. What a library needs only while it is being
@@ -1123,7 +1288,12 @@ fn windows_tools() -> Result<String> {
 fn dlltool_folder() -> Result<PathBuf> {
     let folder = root().join("target/dlltool");
     fs::create_dir_all(&folder)?;
-    let (own, copy) = (std::env::current_exe()?, folder.join("dlltool.exe"));
+    let name = match cfg!(windows) {
+        true => "dlltool.exe",
+        // What is built for Windows on another system looks for this one.
+        false => "x86_64-w64-mingw32-dlltool",
+    };
+    let (own, copy) = (std::env::current_exe()?, folder.join(name));
     let age = |path: &Path| fs::metadata(path).and_then(|data| data.modified()).ok();
     if age(&copy).is_none_or(|copy| age(&own).is_some_and(|own| own > copy)) {
         // The copy has the same date.
@@ -1138,7 +1308,7 @@ fn import_library(definition: &Path, dll: &str, library: &str) -> Result {
     let functions = String::from_utf8(read(definition)?)?;
     let named = definition.with_extension("with-name.def");
     fs::write(&named, format!("LIBRARY \"{dll}\"\n{functions}"))?;
-    let output = Command::new(format!("{}/bin/gcc-ld/lld-link.exe", windows_tools()?))
+    let output = Command::new(linker("gcc-ld/lld-link")?)
         .args(["/lib", "/machine:x64"])
         .arg(format!("/def:{}", named.display()))
         .arg(format!("/out:{library}"))
@@ -1153,11 +1323,11 @@ fn import_library(definition: &Path, dll: &str, library: &str) -> Result {
 /// A folder where `gcc` finds LLVM's linker as if it were its own, since the `gcc` that Rust ships
 /// ignores `-fuse-ld`. When two crates import from the same DLL, GNU's linker leaves the functions of
 /// one of them without an address.
-fn llvm_linker(tools: &str) -> Result<String> {
+fn llvm_linker() -> Result<String> {
     let folder = root().join("target/linker");
     fs::create_dir_all(&folder)?;
-    let linker = folder.join("ld.exe");
-    let original = PathBuf::from(format!("{tools}/bin/rust-lld.exe"));
+    let original = PathBuf::from(linker("rust-lld")?);
+    let linker = folder.join(format!("ld{}", std::env::consts::EXE_SUFFIX));
     let size = |path: &Path| fs::metadata(path).map(|data| data.len()).ok();
     // The one that is there may be that of another version of Rust. If it is not, it stays, because
     // someone may be using it.
@@ -1165,9 +1335,7 @@ fn llvm_linker(tools: &str) -> Result<String> {
         if linker.exists() {
             fs::remove_file(&linker)?;
         }
-        if fs::hard_link(&original, &linker).is_err() {
-            fs::copy(&original, &linker)?;
-        }
+        place_linker(&original, &linker)?;
     }
     Ok(folder.display().to_string().replace('\\', "/"))
 }
@@ -1175,13 +1343,12 @@ fn llvm_linker(tools: &str) -> Result<String> {
 /// Builds the drivers that are not in the image, and leaves each one in a folder of its own, with its license,
 /// as `cargo xtask drivers` wants them.
 fn build_own_drivers(target: &Path) -> Result {
-    let tools = windows_tools()?;
     let flags = [
         format!("-Cdlltool={}", std::env::current_exe()?.display()),
-        format!("-Clinker={tools}/bin/gcc-ld/ld.lld.exe"),
+        format!("-Clinker={}", linker("gcc-ld/ld.lld")?),
         "-Clinker-flavor=ld".into(),
         "-Clink-self-contained=no".into(),
-        format!("-L{tools}/lib/self-contained"),
+        format!("-L{}", windows_libraries()?),
     ];
     let flags = format!("target.{WINDOWS}.rustflags={flags:?}");
     let panic = format!("profile.{}.panic=\"abort\"", profile());
@@ -1193,21 +1360,39 @@ fn build_own_drivers(target: &Path) -> Result {
     cargo(&arguments)??;
     for name in OWN_DRIVERS {
         let folder = target.join(name);
-        std::fs::create_dir_all(&folder)?;
+        fs::create_dir_all(&folder)?;
         let code = programs_dir().join(format!("{name}.dll"));
         let about = root().join(format!("drivers/{name}/{name}.inf"));
-        std::fs::copy(code, folder.join(format!("{name}.sys")))?;
-        std::fs::copy(about, folder.join(format!("{name}.inf")))?;
-        std::fs::copy(root().join("LICENSE"), folder.join("LICENSE.txt"))?;
+        fs::copy(code, folder.join(format!("{name}.sys")))?;
+        fs::copy(about, folder.join(format!("{name}.inf")))?;
+        fs::copy(root().join("LICENSE"), folder.join("LICENSE.txt"))?;
         println!("{}", folder.display());
     }
     Ok(())
 }
 
+#[cfg(windows)]
+fn place_linker(original: &Path, new: &Path) -> Result {
+    if fs::hard_link(original, new).is_err() {
+        fs::copy(original, new)?;
+    }
+    Ok(())
+}
+
+/// It looks for the library of LLVM from where it really is.
+#[cfg(not(windows))]
+fn place_linker(original: &Path, new: &Path) -> Result {
+    Ok(std::os::unix::fs::symlink(original, new)?)
+}
+
 /// Builds the Windows programs. Linked with `ld.lld`, without the startup of
 /// the C library that the default linker adds.
 fn build_programs() -> Result<Vec<Installed>> {
-    let tools = windows_tools()?;
+    // Some look for the code of a library without the Internet, and for that all of them must be there.
+    if !cfg!(windows) {
+        cargo(&["fetch", "--quiet", "--locked", "--target", WINDOWS])?
+            .map_err(|errors| format!("{errors}\nthe libraries cannot be downloaded"))?;
+    }
     // Our own DLLs have functions not in Rust's import
     // libraries: the ones that use it are linked with the library it
     // leaves next to it.
@@ -1215,11 +1400,11 @@ fn build_programs() -> Result<Vec<Installed>> {
     let dlltool = format!("-Cdlltool={}", std::env::current_exe()?.display());
     let flags = [
         dlltool.clone(),
-        format!("-Clinker={tools}/bin/gcc-ld/ld.lld.exe"),
+        format!("-Clinker={}", linker("gcc-ld/ld.lld")?),
         "-Clinker-flavor=ld".into(),
         "-Clink-self-contained=no".into(),
         format!("-L{own}"),
-        format!("-L{tools}/lib/self-contained"),
+        format!("-L{}", windows_libraries()?),
         // The manager gets random numbers from the CPU (see `tls.rs`).
         r#"--cfg=getrandom_backend="custom""#.into(),
     ];
@@ -1247,24 +1432,32 @@ fn build_programs() -> Result<Vec<Installed>> {
         }
     }
     // The default linker adds the startup of the C library.
-    let with_startup = [dlltool, format!("-Clink-arg=-B{}", llvm_linker(&tools)?)];
+    let mut with_startup = vec![dlltool];
+    with_startup.extend(startup_flags()?);
     let ordinary = [
         EXAMPLES,
+        INSTALLER_LIBRARY,
+        "msi-action",
         SCP,
         EXPLORER,
         PLAYER,
+        VIEWER,
         CAMERA,
         INSTALLER,
         SIGN_IN,
         TASK_OBJECTS,
         OLD_TASK_OBJECTS,
         PROTECTED,
+        REMOTE_CALLS,
         PERMISSIONS_PAGE,
         EVENT_LOG,
         TRACE_SCHEMAS,
+        CABINETS,
         DLL_SERVICE,
         PAGE_HANDLER,
         SHARING,
+        TOUCH_SCREENS,
+        "accounts-server",
         VIDEO[0],
         VIDEO[1],
     ];
@@ -1276,18 +1469,29 @@ fn build_programs() -> Result<Vec<Installed>> {
         FIREWALL,
         PERMISSIONS,
         FONT_VIEWER,
+        SCREEN_KEYBOARD,
         CONSOLE,
         UPDATE,
         TOOLS,
         CONTROL,
         SERVICES,
+        "startup",
     ];
     commands.extend(OTHER_TOOLS);
-    build(&commands, &[], "unwind")?.map_err(failed)?;
+    // On Windows, Rust links them by itself. Another system would use its own linker and libraries.
+    let alone = match cfg!(windows) {
+        true => Vec::new(),
+        false => startup_flags()?,
+    };
+    build(&commands, &alone, "unwind")?.map_err(failed)?;
     let install = |(name, folder): &(&str, &str)| {
+        let mut data = read(&programs_dir().join(name))?;
+        if *name == "msvcrt.dll" {
+            set_linker(&mut data);
+        }
         Ok(Installed {
             destination: format!("{folder}\\{name}"),
-            data: read(&programs_dir().join(name))?,
+            data,
         })
     };
     let font = |(name, path): (&str, PathBuf)| {
@@ -1329,23 +1533,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         destination: format!("{ONLY_CMD}\\find.exe"),
         data: read(&programs_dir().join("ntfind.exe"))?,
     };
-    let zones = zones::list().map(|list| Installed {
-        destination: comun::zone::FILE.into(),
-        data: list.into_bytes(),
-    });
-    let nations = nations::list().map(|list| Installed {
-        destination: comun::nation::FILE.into(),
-        data: list.into_bytes(),
-    });
-    let letters = drawn_letters()?;
-    let keyboards = keyboards::list(&letters).map(|data| Installed {
-        destination: comun::keyboard::FILE.into(),
-        data,
-    });
-    let languages = languages::list(&letters).map(|list| Installed {
-        destination: comun::language::FILE.into(),
-        data: list.into_bytes(),
-    });
+    let [zones, nations, keyboards, languages] = regional::files()?.map(Ok);
     let sample = Installed {
         destination: SAMPLE.into(),
         data: sound::sample(),
@@ -1361,6 +1549,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         "taskschd.msc",
         "eventvwr.msc",
         "devmgmt.msc",
+        "lusrmgr.msc",
     ]
     .map(console);
     // The event log also opens with the name of its program, which is the same one.
@@ -1399,6 +1588,16 @@ fn build_programs() -> Result<Vec<Installed>> {
         destination: format!(r"{TESTS}\drivers\install.cmd"),
         data: OWN_DRIVERS.map(line).concat().into_bytes(),
     };
+    let wifi = WIFI_DRIVERS.iter().flat_map(|name| {
+        let inf = root().join(format!("wifi/drivers/{name}/{name}.inf"));
+        let driver = programs_dir().join(format!("{name}.dll"));
+        [("inf", inf), ("sys", driver)].map(|(extension, path)| {
+            Ok(Installed {
+                destination: format!(r"{BUILT_IN_DRIVERS}\{name}\{name}.{extension}"),
+                data: read(&path)?,
+            })
+        })
+    });
     let programs = PROGRAMS
         .iter()
         .map(install)
@@ -1406,6 +1605,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         .chain([Ok(all)])
         .chain(consoles)
         .chain(libraries)
+        .chain(wifi)
         .chain([Ok(viewer)]);
     let files = programs
         .chain(power)
@@ -1452,6 +1652,7 @@ fn firmware() -> Result<Vec<Installed>> {
 
 /// Those of the font of the windows and those of the fixed-width one, which `gdi32` uses for what the
 /// first one does not have.
+#[cfg(windows)]
 fn drawn_letters() -> Result<HashSet<char>> {
     let fonts = [components::interface_font(), components::fixed_font()];
     let mut all = HashSet::new();
@@ -1488,6 +1689,21 @@ fn font_pack() -> Result<Vec<Installed>> {
         })
     };
     components::font_pack().map(install).collect()
+}
+
+/// PHP looks at the version of the linker of the C library, and wants it to be at least that of its own. It is the
+/// same one that the registry gives.
+fn set_linker(library: &mut [u8]) {
+    const PE_AT: usize = 0x3C;
+    /// Behind the signature and the first header: its mark, and the two parts of the version.
+    const LINKER: usize = 4 + 20 + 2;
+    let at = library
+        .get(PE_AT..PE_AT + 4)
+        .and_then(|at| at.try_into().ok());
+    let at = at.map_or(0, u32::from_le_bytes) as usize + LINKER;
+    if let Some(version) = library.get_mut(at..at + 2) {
+        version.copy_from_slice(&[14, 99]);
+    }
 }
 
 fn programs_dir() -> PathBuf {
@@ -1841,9 +2057,10 @@ fn as_gestor(id: &str, title: &str, record: String) -> Result<[Installed; 3]> {
 
 /// What the Start menu shows of the programs that come with windrost, besides the media player and the
 /// web browser. The names are those that the desktop gives them, so that they do not appear twice.
-const START_PROGRAMS: [(&str, &str); 15] = [
+const START_PROGRAMS: [(&str, &str); 17] = [
     ("Archivos", r"C:\Windows\explorer.exe"),
     ("Terminal", r"C:\Windows\System32\consola.exe"),
+    ("Teclado en pantalla", r"C:\Windows\System32\osk.exe"),
     ("Bloc de notas", r"C:\Windows\System32\notepad.exe"),
     ("Cámara", r"C:\Windows\System32\camera.exe"),
     ("Configuración", r"C:\Windows\configuracion.exe"),
@@ -1858,6 +2075,7 @@ const START_PROGRAMS: [(&str, &str); 15] = [
     ("Editor del registro", r"C:\Windows\regedit.exe"),
     ("Firewall", r"C:\Windows\System32\firewall.exe"),
     ("Fuentes", r"C:\Windows\System32\fontview.exe"),
+    ("Visor de imágenes", r"C:\Windows\System32\viewer.exe"),
     ("Servicios", r"C:\Windows\System32\mmc.exe"),
     ("Programador de tareas", r"C:\Windows\System32\taskschd.msc"),
     ("Visor de eventos", r"C:\Windows\System32\eventvwr.exe"),
@@ -2367,6 +2585,7 @@ fn start(firmware: Firmware, build: impl FnOnce() -> Result<PathBuf>) -> Result 
     let serial_log = folder.join("serie.log");
     let name = vm_name();
     let vm = Vm {
+        is_temporary: false,
         name: &name,
         folder: &folder,
         serial_log: &serial_log,
@@ -2463,7 +2682,8 @@ fn wait_off(vm: &Vm) -> Result {
         if let Ok(false) = busy {
             return Ok(());
         }
-        if start.elapsed() > Duration::from_secs(10) {
+        // With the disk of the computer busy, VirtualBox takes long to close it.
+        if start.elapsed() > Duration::from_secs(60) {
             busy?;
             return Err(format!("the machine {} does not shut down", vm.name).into());
         }
@@ -2484,7 +2704,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 178] = [
+const SCENARIOS: [Scenario; 202] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -2784,6 +3004,44 @@ const SCENARIOS: [Scenario; 178] = [
         ],
     },
     Scenario {
+        name: "image-viewer",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\image_viewer.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            ("empty in English", "<foto viewer-empty>"),
+            ("zoomed", "<foto viewer-zoom>"),
+            ("in the dark", "<foto viewer-dark>"),
+            ("video stopped", "<foto viewer-video>"),
+            ("a broken one", "<foto viewer-broken>"),
+        ],
+        expected: &[
+            "English: Image viewer",
+            "Spanish: Visor de imágenes",
+            "closed when starting: 40 times",
+            "it is opened: true",
+            "under the pointer it stays: true",
+            "it is larger: true",
+            "whole again",
+            "light: true, dark: true",
+            "2.gif · 2/4 moves",
+            "2.gif · 2/4 stops: true",
+            "3.png · 3/4 moves",
+            "3.png · 3/4 stops: true",
+            "blue on the right: true",
+            "the video plays",
+            "the video stops: true",
+            "the video zooms",
+            "after the last one, the first one",
+            "in a hurry: 20 times",
+            "without the one deleted: true",
+            "it goes on: true",
+            "viewer closed",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
         name: SETTINGS,
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\ajustes.exe",
@@ -2841,6 +3099,20 @@ const SCENARIOS: [Scenario; 178] = [
             "Licencia | GPL, versión 3 o posterior",
             "copiado: Sistema: windrost ",
             "cerrada: exit code: 0",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: "msi-library",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\msi_library.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "making them:",
+            "one that fails:",
+            "msi library: 0 wrong",
             PROGRAMS_DONE,
         ],
     },
@@ -3163,11 +3435,11 @@ const SCENARIOS: [Scenario; 178] = [
             ),
             (
                 "cuadro nuevo de abrir",
-                "<ir 250,399><clic><ir 420,276><doble><foto cuadros-nuevos-abrir><esc>",
+                "<ir 250,399><clic><ir 420,334><doble><foto cuadros-nuevos-abrir><esc>",
             ),
             (
                 "cuadro nuevo de carpeta",
-                "<ir 250,399><clic><ir 420,276><clic><foto cuadros-nuevos-carpeta><ir 683,592><clic>",
+                "<ir 250,399><clic><ir 420,334><clic><foto cuadros-nuevos-carpeta><ir 683,592><clic>",
             ),
             (
                 "cuadro nuevo de cambios",
@@ -3175,7 +3447,7 @@ const SCENARIOS: [Scenario; 178] = [
             ),
             (
                 "cuadro de carpetas",
-                "<ir 683,592><clic><foto cuadros-nuevos-carpetas><ir 250,399><clic><ir 420,276><clic><ir 683,592><clic>",
+                "<ir 683,592><clic><foto cuadros-nuevos-carpetas><ir 250,399><clic><ir 420,334><clic><ir 683,592><clic>",
             ),
         ],
         expected: &[
@@ -3376,7 +3648,7 @@ const SCENARIOS: [Scenario; 178] = [
                 r"<foto barra-dos><ir 559,744><clic><esperar 1000><foto barra-elegir><ir 200,744><derecho><esperar 1000><foto barra-menu><arriba><arriba><intro><esperar 8000><foto barra-tareas><ir 400,300><ctrl+mayús+esc><esperar 2500><foto barra-tareas-otra><alt+f4><esperar 2000><win><esperar 1500>administrador<esperar 1000><foto barra-tareas-buscar><intro><esperar 8000><foto barra-tareas-inicio><alt+f4><esperar 2000><win><esperar 1500>bloc<esperar 1000><intro><esperar 5000><foto barra-notas><alt+f4><esperar 2000><ir 200,744><derecho><esperar 1000><arriba><intro><esperar 2500><foto barra-ajustes><alt+f4><esperar 1500><ir 400,300><clic><esperar 500>reg query HKCU\Software\RustShell\Taskbar<intro>",
             ),
         ],
-        expected: &["\nla segunda", "Side", "ShowHiddenIcons"],
+        expected: &["\nla segunda", "AutoHide", "ShowHiddenIcons"],
     },
     Scenario {
         name: TRAY,
@@ -3449,6 +3721,28 @@ const SCENARIOS: [Scenario; 178] = [
             ),
         ],
         expected: &["\ncreados", "\ncambiados"],
+    },
+    Scenario {
+        name: DESKTOP_DRAG,
+        firmware: Firmware::Bios,
+        command_line: "",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                r"> C:\Windows\RustShell\rust-shell.exe",
+                "<esperar 8000><win><esperar 1500>terminal<esperar 1000><intro>",
+            ),
+            (
+                r"C:\>",
+                r"<ir 400,42><arrastrar 185,300>mkdir \Cosas<intro>echo dentro> \Cosas\dentro.txt<intro>cd /d %USERPROFILE%\Desktop<intro>echo hola> carta.txt<intro>mkdir Carpeta<intro>echo creados<intro>",
+            ),
+            (
+                "\ncreados",
+                r"<esperar 2500><foto arrastre-creados>start arke C:\Cosas<intro><esperar 12000><foto arrastre-arke>",
+            ),
+        ],
+        expected: &["\ncreados"],
     },
     Scenario {
         name: STARTUP,
@@ -3526,12 +3820,13 @@ const SCENARIOS: [Scenario; 178] = [
             "contexto: 0",
             "anterior: 0",
             "quitarlo: 1, 0",
-            "composición: 0x0 0",
-            "marco pintado: 0x0 0",
+            "composición: 0x0 1",
+            "marco pintado: 0x0 1",
             "límites: 0x0 true",
             "oscuro: 0x0",
-            "extender: 0x80263001",
-            "esperar: 0x80263001",
+            "extender: 0x0",
+            "desenfocar: 0x80070057",
+            "esperar: 0x0",
             "temas: 0 0",
             "tema: 0, error 0x80070490",
             "animación: 0 0 0",
@@ -3555,7 +3850,8 @@ const SCENARIOS: [Scenario; 178] = [
         command_line: r"run=C:\Pruebas\sueltas.exe;C:\Pruebas\nativas.exe registry",
         disk: true,
         network: true,
-        keys: &[],
+        // The first button, which is the one that says yes.
+        keys: &[("aviso a la vista", "<esperar 1000><intro>")],
         expected: &[
             "abrir acceso: 1 \"uno dos\"",
             "programas cargados para leerlos: bien",
@@ -3970,6 +4266,58 @@ const SCENARIOS: [Scenario; 178] = [
             PROGRAMS_DONE,
         ],
     },
+    // Two programs, each one with its window. From one to the other: text, rich text, and a file to
+    // a window that wants them, to a field inside it, to one that only takes the path and to a
+    // target of OLE.
+    Scenario {
+        name: "drag-between",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\drag_between.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "ventanas listas",
+                "<esperar 1000><foto entre-antes><ir 45,40><esperar 500><arrastrar 500,0>",
+            ),
+            (
+                "derecha campo: «dos campo uno»",
+                "<esperar 2500><ir 425,150><arrastrar -200,0>",
+            ),
+            (
+                "izquierda enriquecido: «base rico»",
+                "<esperar 2500><foto entre-texto><ir 60,300><arrastrar 500,0>",
+            ),
+            (
+                "derecha recibe 1:",
+                "<esperar 2500><ir 60,300><arrastrar 500,-220>",
+            ),
+            (
+                "en [159, 59]",
+                "<esperar 2500><ir 60,300><arrastrar 0,-220>",
+            ),
+            (
+                "izquierda campo: «C:",
+                "<esperar 2500><foto entre-archivos><ir 425,40><arrastrar -300,350>",
+            ),
+            (
+                "zona, suelta:",
+                "<esperar 2500><foto entre-fin><ir 60,40><clic><esc>",
+            ),
+        ],
+        expected: &[
+            "izquierda campo: «»",
+            "derecha enriquecido: «»",
+            "izquierda enriquecido: «base rico», negrita true",
+            r"derecha recibe 1: C:\Users\usuario\arrastrado.txt en [1",
+            "archivo soltado, efecto 1",
+            r"izquierda campo: «C:\Users\usuario\arrastrado.txt»",
+            "zona, entra: «dos campo uno», formatos [13], archivos 0x80040064, se permite 3",
+            "zona, suelta: «dos campo uno»",
+            "adiós",
+            PROGRAMS_DONE,
+        ],
+    },
     Scenario {
         name: "controls",
         firmware: Firmware::Bios,
@@ -4339,8 +4687,9 @@ const SCENARIOS: [Scenario; 178] = [
             // From a registry from before who changes it was recorded.
             "| último cambio: <2024> programa desconocido  usuario desconocido\n|     x\n\
              | creación: no se sabe\n",
-            "versión: Some('1')",
-            "versión: Some('2') (0, 1, 10, [104, 0, 111, 0, 108, 0, 97, 0, 0, 0])",
+            // What is of each user is set apart as soon as it is read, without waiting for a change.
+            "versión: Some('3')",
+            "versión: Some('3') (0, 1, 10, [104, 0, 111, 0, 108, 0, 97, 0, 0, 0])",
             "registro antiguo: 0",
             "autores al escribir: true",
             "del equipo: 0 0",
@@ -4837,6 +5186,19 @@ const SCENARIOS: [Scenario; 178] = [
             "[ok] pruebas completadas",
         ],
     },
+    // A screen inside a laptop, which the kernel makes up: VirtualBox only has USB ones.
+    Scenario {
+        name: "touch-screen-i2c",
+        firmware: Firmware::Bios,
+        command_line: "prueba=pantalla-tactil",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "Pantalla táctil: 1234:0001, avisa",
+            "[ok] pruebas completadas",
+        ],
+    },
     Scenario {
         name: USB_STICK,
         firmware: Firmware::Bios,
@@ -4888,6 +5250,35 @@ const SCENARIOS: [Scenario; 178] = [
         ],
     },
     Scenario {
+        name: USB_UNIX,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\usb_unix.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "D:\\ es Some((\"Btrfs ñ\", \"Btrfs\"))",
+            r"D:\ distintos: 0",
+            "D:\\ por un enlace: Some(\"Hello from Linux\\n\")",
+            "D:\\ por otro desde la raíz: Some(\"Hello from Linux\\n\")",
+            r"D:\ por una carpeta: Some(5000)",
+            "D:\\ mayúsculas: Some(\"upper\"), Some(\"lower\")",
+            "D:\\ sin ellas: Some(\"Hello from Linux\\n\")",
+            r"D:\ en medio: true",
+            r"D:\ no se cambia: true",
+            "E:\\ es Some((\"test_small\", \"ZFS\"))",
+            r"E:\ distintos: 0",
+            "E:\\ por un enlace: Some(\"Hello from Linux\\n\")",
+            "E:\\ por otro desde la raíz: Some(\"Hello from Linux\\n\")",
+            r"E:\ por una carpeta: Some(5000)",
+            "E:\\ mayúsculas: Some(\"upper\"), Some(\"lower\")",
+            "E:\\ sin ellas: Some(\"Hello from Linux\\n\")",
+            r"E:\ en medio: true",
+            r"E:\ no se cambia: true",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
         name: USB_FORMAT,
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\usb_format.exe;C:\Pruebas\usb_format.exe window",
@@ -4925,6 +5316,67 @@ const SCENARIOS: [Scenario; 178] = [
             "queda: false",
             "con las ventanas: (\"FINAL\", \"exFAT\")",
             PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: DEVICE_NOTICES,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\device_notices.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            ("enchufar", "<enchufar>"),
+            ("desenchufar", "<desenchufar>"),
+            ("enchufar otra vez", "<enchufar>"),
+        ],
+        expected: &[
+            "pedidos: 0 true true",
+            "sin ventana: 0",
+            "llega: true",
+            "se va: true",
+            "dejar de pedirlos: (0, 1)",
+            "vuelve: true",
+            "ya no se avisa: true",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: "file-cache",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\file_cache.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "en la caché: true",
+            "cuenta como libre: true",
+            "sin el disco: true",
+            "tamaños: 0 true 0",
+            "vaciar: 1 true",
+            "del disco: true",
+            "límite: 1 true",
+            "sin límite: 1",
+            "por adelantado: 1 true true",
+            "memoria de sobra: [0, 1]",
+            "falta: 0",
+            "y la caché la ha dejado: true",
+            "vuelve: 0",
+            "otra vez: [0, 1]",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: FILE_CACHE_RESTART,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\file_cache.exe restart",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "cargada: true",
+            "apuntada: true",
+            "la usada ya estaba: true",
+            "Apagando.",
         ],
     },
     Scenario {
@@ -4978,6 +5430,108 @@ const SCENARIOS: [Scenario; 178] = [
             "USB: xHCI",
             "escrito: «hola»",
             "movido: [1, 1]",
+            PROGRAMS_DONE,
+        ],
+    },
+    // The touch screen, whose driver is outside the kernel, and the keyboard on the screen. Where its
+    // keys are is known because it always opens at the same place.
+    Scenario {
+        name: TOUCH,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\touch.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            ("dedos: un toque.", "<dedos 300,200;=60;->"),
+            ("dedos: dos toques.", "<dedos 300,200;-;=80;306,204;->"),
+            (
+                "dedos: arrastrar.",
+                "<dedos 200,150;220,150;260,170;300,200;->",
+            ),
+            ("dedos: mantener.", "<dedos 300,200;=1000;->"),
+            ("dedos: con dos.", "<dedos 250,200 350,200;->"),
+            (
+                "dedos: hacia arriba.",
+                "<dedos 250,350 350,350;250,330 350,330;250,290 350,290;250,250 350,250;->",
+            ),
+            (
+                "dedos: separar.",
+                "<dedos 290,200 310,200;270,200 330,200;230,200 370,200;190,200 410,200;->",
+            ),
+            (
+                "dedos: punteros.",
+                "<dedos 300,200;320,200;320,200 500,200;- 500,200;->",
+            ),
+            ("dedos: táctil.", "<dedos 300,200;320,200;->"),
+            ("dedos: tras abrirlo.", "<dedos 300,200;=60;->"),
+            (
+                "teclas: hola.",
+                "<foto touch-keyboard><dedos 489,655;-;612,618;-;623,655;-;264,655;->",
+            ),
+            (
+                "teclas: a la vez.",
+                "<dedos 388,691;388,691 264,655;- 264,655;309,655 264,655;309,655 -;309,655 264,655;- 264,655;->",
+            ),
+            (
+                "teclas: mayúscula.",
+                "<dedos 197,691;-><foto touch-capitals><dedos 668,655;-;522,618;->",
+            ),
+            (
+                "teclas: tercera.",
+                "<dedos 651,728;-><foto touch-third><dedos 320,581;-;264,655;->",
+            ),
+            ("teclas: acento.", "<dedos 713,655;-;343,618;->"),
+            (
+                "teclas: repetir.",
+                "<dedos 264,655;=1500><foto touch-held><dedos 264,655;->",
+            ),
+            ("teclas: cerrar.", "<dedos 837,547;->"),
+            (
+                "question 1 on",
+                "<esperar 2500><foto touch-question><dedos 640,464;=60;->",
+            ),
+            (
+                "teclas: administrador.",
+                "<dedos 489,655;-;612,618;-;623,655;-;264,655;-><foto touch-administrator>",
+            ),
+            ("teclas: cerrar del todo.", "<dedos 837,547;->"),
+        ],
+        expected: &[
+            "un toque: [\"pulsa 300,200\", \"suelta 300,200\"]",
+            "dos toques: [\"pulsa 300,200\", \"suelta 300,200\", \"doble 300,200\", \"suelta 300,200\"]",
+            "arrastrar: [\"pulsa 200,150\", \"suelta 300,200\"]",
+            "mantener: [\"derecho 300,200\"]",
+            "con dos: [\"derecho 300,200\"]",
+            "hacia arriba: -240",
+            "separar: 360",
+            "pantallas: 1, de 10 dedos",
+            "punteros: [\"baja 300,200 de 1 primero\", \"mueve 320,200 de 1 primero\", \"baja 500,200 de 2\", \"sube 320,200 de 2 primero\", \"sube 500,200 de 1\"]",
+            "táctil: [\"toca 300,200\", \"sigue 320,200\", \"deja 320,200\"]",
+            "driver matado: false",
+            "driver parado: true",
+            "y abierto: true",
+            "tras abrirlo: [\"pulsa 300,200\", \"suelta 300,200\"]",
+            "se abre: true",
+            "no quita el foco: true",
+            "hola: \"hola\"",
+            "a la vez: \"casa\"",
+            "mayúscula: \"Ñu\"",
+            "tercera: \"@a\"",
+            "acento: \"é\"",
+            "repetir: true",
+            "sigue el foco: true",
+            "se cierra: true",
+            "se abre otra vez: true",
+            "y se cierra: true",
+            "teclado a pelo: true",
+            "teclado del usuario: true",
+            "manda en el teclado: false",
+            "permitido con el dedo: true",
+            "nadie más ha contestado: true",
+            "ventana de administrador: true",
+            "administrador: escrito \"hola\"",
+            "cerrado: true",
+            "como usuario: 0",
             PROGRAMS_DONE,
         ],
     },
@@ -5168,6 +5722,15 @@ const SCENARIOS: [Scenario; 178] = [
         expected: &["services: 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
+        name: "remote-calls",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\remote_calls.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["remote calls: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
         name: "network-folders",
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\network_folders.exe",
@@ -5184,6 +5747,15 @@ const SCENARIOS: [Scenario; 178] = [
         network: false,
         keys: &[],
         expected: &["drivers: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: WIFI_DRIVERS_TEST,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\wifi_drivers.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["wifi drivers: 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
         name: DRIVERS_RESTART,
@@ -5312,6 +5884,52 @@ const SCENARIOS: [Scenario; 178] = [
         expected: &["session: 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
+        name: "composition",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\composition.exe;C:\Pruebas\composition.exe show",
+        disk: true,
+        network: false,
+        keys: &[("0 wrong, shown", "<foto composition>")],
+        expected: &["composition: 0 wrong\n", "0 wrong, shown", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: ATTENTION,
+        firmware: Firmware::Bios,
+        command_line: "",
+        disk: true,
+        network: false,
+        // Only the system sees the keys. Then, what the screen offers: a password, which is asked
+        // for to come back, and the Task Manager.
+        keys: &[
+            (
+                r"> C:\Windows\RustShell\rust-shell.exe",
+                "<esperar 15000><win><esperar 2000>terminal<esperar 2000><intro>",
+            ),
+            (
+                r"C:\>",
+                r"<esperar 2000>C:\Pruebas\composition.exe attention<intro>",
+            ),
+            (
+                "attention: press it",
+                "<esperar 1000><códigos 1d 38 e0 53 e0 d3 b8 9d>",
+            ),
+            (
+                "winlogon: security screen",
+                "<esperar 3000><foto attention-screen><esc>",
+            ),
+            (
+                "attention: 0 wrong",
+                "<esperar 1000><códigos 1d 38 e0 53 e0 d3 b8 9d><esperar 3000><abajo><abajo><intro><esperar 2000><foto attention-change><intro><esperar 2000><foto attention-new>Horse-7<intro><esperar 2000>Horse-7<intro><esperar 5000><foto attention-changed><códigos 1d 38 e0 53 e0 d3 b8 9d><esperar 3000><intro><esperar 3000><foto attention-locked>Horse-7<intro><esperar 4000><códigos 1d 38 e0 53 e0 d3 b8 9d><esperar 3000><abajo><abajo><abajo><intro><esperar 8000><foto attention-tasks>",
+            ),
+        ],
+        expected: &[
+            "attention: 0 wrong",
+            "winlogon: password changed",
+            "winlogon: Lock",
+            "winlogon: TaskManager",
+        ],
+    },
+    Scenario {
         name: "tasks-window",
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\scheduled_tasks.exe window",
@@ -5338,6 +5956,184 @@ const SCENARIOS: [Scenario; 178] = [
             "tasks: 0 wrong",
             "Apagando.",
         ],
+    },
+    Scenario {
+        name: SESSION_PROCESSES,
+        firmware: Firmware::Bios,
+        // With programs in the command line, the sessions are not started whole. The program goes in
+        // the place of the command interpreter, which is opened at power-on: there is no desktop
+        // where it would have to ask for permission or for who comes in.
+        command_line: "",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "session processes before: 0 wrong",
+            "Reiniciando.",
+            "session processes after: 0 wrong",
+            "Apagando.",
+        ],
+    },
+    Scenario {
+        name: "accounts",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\local_accounts.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["accounts: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "accounts-isolation",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\local_accounts.exe isolation",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["isolation: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "users-window",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\local_accounts.exe window",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "users window: open",
+                "<esperar 2000><foto usuarios><alt+c>n<esperar 1500>eva<tab>Eva Prueba<tab>Writes<tab>Horse-7<tab>Horse-7<tab> <foto usuarios-nuevo><intro>",
+            ),
+            (
+                "users window: there is a user",
+                "<esperar 3000><esc><esperar 1500><foto usuarios-creado><alt+c>g<esperar 1500>readers<tab>All who read<alt+a><esperar 2000><inicio> <foto usuarios-elegir><intro><esperar 1000><foto usuarios-grupo><alt+r>",
+            ),
+            (
+                "users window: there is a group",
+                "<esperar 3000><esc><esperar 1500><f2><esperar 1500>lectores<intro>",
+            ),
+            (
+                "users window: it has another name",
+                "<esperar 3000><foto usuarios-grupos><intro><esperar 2000><foto usuarios-miembros><esc><esperar 1000><tab><arriba><esperar 1500><tab><inicio><esperar 500><intro><esperar 2000><foto usuarios-propiedades><alt+h><intro>",
+            ),
+            (
+                "users window: it is disabled",
+                "<esperar 3000><foto usuarios-deshabilitado><fin><esperar 500><supr><esperar 1500><foto usuarios-borrar><intro><esperar 2000><foto usuarios-no><intro><esperar 1000><alt+f4>",
+            ),
+        ],
+        expected: &["users window: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: ACCOUNTS_UPGRADE,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\local_accounts.exe upgrade",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["Reiniciando.", "upgrade: 0 wrong", "Apagando."],
+    },
+    Scenario {
+        name: SIGN_IN_RESTART,
+        firmware: Firmware::Bios,
+        command_line: "",
+        disk: true,
+        network: false,
+        // The only account gets a password: it is asked for when starting, and to unlock.
+        keys: &[
+            (
+                r"> C:\Windows\RustShell\rust-shell.exe",
+                "<esperar 50000><win><esperar 2000>terminal<esperar 2000><intro>",
+            ),
+            (
+                r"C:\>",
+                "<esperar 2000>sudo net user usuario Horse-7<intro><esperar 20000><izquierda><intro><esperar 8000>shutdown /r /t 0<intro>",
+            ),
+            (
+                "winlogon: who is it?",
+                "<esperar 3000>no<intro><esperar 3000><foto entrada-clave>Horse-7<intro><esperar 50000><win><esperar 2000>terminal<esperar 2000><intro><esperar 8000>echo ya dentro<intro>",
+            ),
+            (
+                "\nya dentro",
+                "rundll32 user32.dll,LockWorkStation<intro><esperar 5000><foto bloqueo>no<intro><esperar 3000><foto bloqueo-mal>Horse-7<intro><esperar 4000><foto bloqueo-fuera>echo sigo aqui<intro>",
+            ),
+            ("\nsigo aqui", "shutdown /s /t 0<intro>"),
+        ],
+        expected: &["Reiniciando.", "\nsigo aqui", "Apagando."],
+    },
+    Scenario {
+        name: SIGN_OUT,
+        firmware: Firmware::Bios,
+        command_line: "",
+        disk: true,
+        network: false,
+        // Win+L covers nothing while nobody is in. The second time, the desktop of ana closes as soon as
+        // it opens: it has to ask who it is again, and not open anything else.
+        keys: &[
+            (
+                r"> C:\Windows\RustShell\rust-shell.exe",
+                "<esperar 50000><win><esperar 2000>terminal<esperar 2000><intro>",
+            ),
+            (
+                r"C:\>",
+                r"<esperar 2000>sudo C:\Pruebas\local_accounts.exe leave<intro><esperar 20000><izquierda><intro>",
+            ),
+            ("leaving: 0 wrong", "<esperar 2000>shutdown /l<intro>"),
+            (
+                "winlogon: who is it?",
+                "<esperar 3000><win+l><esperar 3000><abajo><esperar 1000>Horse-7<foto salida-bloqueo><intro>",
+            ),
+            (
+                "winlogon: ana",
+                r"<esperar 50000><win><esperar 2000>terminal<esperar 2000><intro><esperar 8000>C:\Pruebas\local_accounts.exe arrive<intro><esperar 40000><foto salida-llegada>",
+            ),
+            (
+                "arriving: 0 wrong",
+                "<esperar 1000>shutdown /l<intro><esperar 15000>Horse-7<intro><esperar 45000><foto salida-cerrado><arriba><esperar 1000>Horse-7<intro><esperar 50000><win><esperar 2000>terminal<esperar 2000><intro><esperar 8000>echo vuelve %USERNAME%<intro>",
+            ),
+        ],
+        expected: &[
+            "winlogon: signed out",
+            "arriving: 0 wrong",
+            "\nvuelve usuario",
+        ],
+    },
+    Scenario {
+        name: SIGN_IN_SCREEN,
+        firmware: Firmware::Bios,
+        command_line: "",
+        disk: true,
+        network: false,
+        // Two accounts more, signing out, a wrong password and the right one; what needs an
+        // administrator asks for one, and then back as the one that has no password.
+        keys: &[
+            (
+                r"> C:\Windows\RustShell\rust-shell.exe",
+                "<esperar 50000><win><esperar 2000>terminal<esperar 2000><intro>",
+            ),
+            (
+                r"C:\>",
+                "<esperar 2000>sudo net user ana Horse-7 /add<intro><esperar 20000><izquierda><intro><esperar 8000>shutdown /l<intro>",
+            ),
+            (
+                "winlogon: who is it?",
+                "<esperar 3000><foto entrada><abajo><esperar 1000>no<intro><esperar 3000><foto entrada-mal>Horse-7<intro>",
+            ),
+            // What has already been written counts for the steps that follow, so each one waits for
+            // something that is only said once.
+            (
+                "winlogon: ana",
+                "<esperar 50000><foto entrada-ana><win><esperar 2000>terminal<esperar 2000><intro><esperar 8000>echo soy %USERNAME%<intro>",
+            ),
+            (
+                "\nsoy ana",
+                "<esperar 1000>sudo net user ana /comment:changed<intro><esperar 15000><foto entrada-permiso><intro><esperar 8000>net user ana<intro>",
+            ),
+            // From the menu of the Start button.
+            (
+                "Comment                      changed",
+                "<esperar 2000><win+x><esperar 2000><arriba><derecha><esperar 1000><foto entrada-menu><intro><esperar 3000><foto entrada-salir><izquierda><intro><esperar 20000><arriba><esperar 1000><intro><esperar 50000><foto entrada-vuelta><win><esperar 2000>terminal<esperar 2000><intro><esperar 8000>echo otra vez %USERNAME%<intro>",
+            ),
+        ],
+        expected: &["winlogon: signed out", "\notra vez usuario"],
     },
     Scenario {
         name: "permissions",
@@ -5908,6 +6704,67 @@ const SCENARIOS: [Scenario; 178] = [
             "Apagando.",
         ],
     },
+    // What programs copy from the screen, and the screenshots of RustShell: with Windows+Shift+S, and
+    // with Print Screen and the first button of its panel.
+    Scenario {
+        name: SCREEN_CAPTURE,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\screen_capture.exe recording;C:\Pruebas\screen_capture.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "teclas: ahora.",
+                "<códigos e0 5b 2a 1f 9f aa e0 db><esperar 2000><ir 250,250><esperar 500><arrastrar 300,200>",
+            ),
+            (
+                "teclas: hecho.",
+                "<esperar 1000><foto screen-capture-notice>",
+            ),
+            (
+                "panel: ahora.",
+                "<códigos e0 37 e0 b7><esperar 1500><foto screen-capture-panel><ir 309,102><clic><esperar 2000><ir 250,250><esperar 500><arrastrar 300,200>",
+            ),
+            ("panel: hecho.", "<esperar 1000><foto screen-capture-done>"),
+        ],
+        expected: &[
+            "grabando, atrasadas: 0",
+            "grabando, seguido: true",
+            "entera: true true true",
+            "sin el puntero: true",
+            "con un trozo fuera: true true 0",
+            "reducida: true true",
+            "un punto: true true",
+            "quitada: true",
+            "teclas, portapapeles: 300 x 200",
+            "teclas, colores: true",
+            "teclas, archivo: true true",
+            "panel, portapapeles: 300 x 200",
+            "panel, colores: true",
+            "panel, archivo: true true",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: SCREEN_CAPTURE_LARGE,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\screen_capture.exe large",
+        disk: true,
+        network: false,
+        keys: &[("grande: ahora.", "<ventana 3840,2160>")],
+        expected: &[
+            "4K: true",
+            "entera: true true true",
+            "sin el puntero: true",
+            "con un trozo fuera: true true 0",
+            "reducida: true true",
+            "un punto: true true",
+            "quitada: true",
+            "dejada en el portapapeles: true true",
+            "la misma: true",
+            PROGRAMS_DONE,
+        ],
+    },
     // The options of the taskbar, that it follows at once.
     Scenario {
         name: SETTINGS_TASKBAR,
@@ -6312,6 +7169,7 @@ const TOGETHER: [(&str, &[&str]); 3] = [
             CONFINED,
             "reg",
             "packages",
+            "msi-library",
             "extras",
             "tab-key",
             "modern",
@@ -6325,6 +7183,7 @@ const TOGETHER: [(&str, &[&str]); 3] = [
             "operations",
             "signed-messages",
             "services",
+            "remote-calls",
             "drivers",
             "event-log",
             "event-schemas",
@@ -6442,13 +7301,35 @@ fn rounds<'a>(selected: &[&'a Scenario<'static>]) -> Vec<Round<'a>> {
     rounds
 }
 
+/// Whether it runs programs, or uses the clipboard, of the system that the tests start from.
+fn needs_windows(scenario: &Scenario) -> bool {
+    scenario.command_line == COMPARE
+        || scenario.command_line.contains(SERVER)
+        || [SHARED_CLIPBOARD, SAVED_STATE[0]].contains(&scenario.name)
+}
+
+/// How many test machines are on at the same time. Each one has up to four processors, and a computer
+/// that is not for this, such as a server, has to go on doing the rest.
+fn parallel_machines() -> usize {
+    match cfg!(windows) {
+        true => PARALLEL_VMS,
+        false => thread::available_parallelism()
+            .map_or(1, |all| all.get() / 4)
+            .clamp(1, PARALLEL_VMS),
+    }
+}
+
 fn test(names: &[&str]) -> Result {
     // To test everything, as they go in the ISO.
     PROFILE.get_or_init(|| if names.is_empty() { "usuario" } else { "quick" });
-    let selected: Vec<&Scenario> = SCENARIOS
+    let selected = SCENARIOS
         .iter()
-        .filter(|s| names.is_empty() || names.contains(&s.name))
-        .collect();
+        .filter(|s| names.is_empty() || names.contains(&s.name));
+    let (only_there, selected): (Vec<&Scenario>, Vec<&Scenario>) =
+        selected.partition(|scenario| !cfg!(windows) && needs_windows(scenario));
+    for scenario in only_there {
+        println!("[left out] {}: it needs Windows", scenario.name);
+    }
     let is_unknown = |name: &&&str| SCENARIOS.iter().all(|s| s.name != **name);
     if let Some(name) = names.iter().find(is_unknown) {
         let all = SCENARIOS.map(|s| s.name).join(", ");
@@ -6464,7 +7345,7 @@ fn test(names: &[&str]) -> Result {
     let next = AtomicUsize::new(0);
     let failures = AtomicUsize::new(0);
     thread::scope(|s| {
-        for _ in 0..PARALLEL_VMS {
+        for _ in 0..parallel_machines() {
             s.spawn(|| {
                 let alone = |scenario: &Scenario, note: &str| {
                     let start = Instant::now();
@@ -6684,6 +7565,10 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     }
     if [
         DESKTOP,
+        SIGN_OUT,
+        SIGN_IN_SCREEN,
+        ATTENTION,
+        SIGN_IN_RESTART,
         DESKTOP_SETTINGS,
         SETTINGS_DISPLAY,
         TASKBAR_KEYBOARD,
@@ -6695,7 +7580,9 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         TASKBAR,
         TRAY,
         VOLUME_SLIDER,
+        SCREEN_CAPTURE,
         DESKTOP_BIN,
+        DESKTOP_DRAG,
     ]
     .contains(&scenario.name)
     {
@@ -6741,6 +7628,10 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         build.add_graphics(DIRECT3D)?;
         build.add_graphics(OPENGL)?;
     }
+    if scenario.name == DESKTOP_DRAG {
+        build.files.extend(arke()?);
+        build.add_graphics(DIRECT3D)?;
+    }
     if scenario.name == OLD_DISK {
         build.files.extend(separate()?);
         build.files.extend(playforge()?);
@@ -6752,7 +7643,14 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
             data: read(&programs_dir().join("arranque.exe"))?,
         });
     }
-    let memory = match (plays || scenario.name == OLD_DISK, draws) {
+    if scenario.name == SESSION_PROCESSES {
+        build.files.push(Installed {
+            destination: SHELL.into(),
+            data: read(&programs_dir().join("session_processes.exe"))?,
+        });
+    }
+    let is_large = plays || [OLD_DISK, DESKTOP_DRAG].contains(&scenario.name);
+    let memory = match (is_large, draws) {
         (true, _) => MEMORY_MEGABYTES,
         _ if matches!(scenario.firmware, Firmware::Efi) => EFI_MEMORY_MEGABYTES,
         (false, true) => DRAWING_MEMORY_MEGABYTES,
@@ -7174,6 +8072,7 @@ fn run_temporary(
     let disk = kept_disk.unwrap_or(&temporary);
     let name = format!("{}-test-{}", vm_name(), scenario.name);
     let vm = Vm {
+        is_temporary: kept_disk.is_none(),
         name: &name,
         folder,
         serial_log: &serial_log,
@@ -7225,6 +8124,7 @@ fn run_temporary(
             let megabytes = match scenario.name {
                 "bios-disk" => SMALL_DISK_MEGABYTES,
                 _ if kept_disk.is_some() => DISK_MEGABYTES,
+                name if name.starts_with("survey-") => DISK_MEGABYTES,
                 _ => TEST_DISK_MEGABYTES,
             };
             match kept_disk {
@@ -7235,6 +8135,9 @@ fn run_temporary(
         }
         let disk = scenario.disk.then_some(disk);
         vm.configure(&iso, disk, scenario.firmware, scenario.network)?;
+        if scenario.name == WIFI_DRIVERS_TEST {
+            vm.add_spare_controller()?;
+        }
         let is_heard = HEARD.iter().any(|heard| heard.0 == scenario.name);
         let plays = [VOLUME_SLIDER, SETTINGS_SOUND, BLUETOOTH].contains(&scenario.name);
         if is_heard || plays || SAVED_STATE.contains(&scenario.name) {
@@ -7244,10 +8147,13 @@ fn run_temporary(
         }
         if [
             USB_INPUT,
+            TOUCH,
             USB_KERNEL,
             USB_STICK,
             USB_EJECT,
+            DEVICE_NOTICES,
             USB_FORMAT,
+            USB_UNIX,
             SAVED_STATE[1],
             adapter::NAME,
         ]
@@ -7256,6 +8162,7 @@ fn run_temporary(
             vm.plug_usb()?;
             match scenario.name {
                 adapter::NAME => {}
+                TOUCH => vm.use_touch_screen()?,
                 USB_KERNEL => vm.plug_usb_disc(&iso)?,
                 USB_STICK => {
                     let program = read(&programs_dir().join("shared_folders.exe"))?;
@@ -7275,6 +8182,23 @@ fn run_temporary(
                     let files = [("hola.txt", b"hola".to_vec())];
                     stick::make(&stick::EJECTED, folder, &files)?;
                     vm.add_sticks()?;
+                }
+                DEVICE_NOTICES => {
+                    let files = [("hola.txt", b"hola".to_vec())];
+                    stick::make(&stick::NOTICED, folder, &files)?;
+                    vm.add_sticks()?;
+                }
+                USB_UNIX => {
+                    const IMAGES: [(&str, &[u8]); 2] = [
+                        ("0", include_bytes!("../../cow/tests/images/btrfs.gz")),
+                        ("1", include_bytes!("../../cow/tests/images/zfs.gz")),
+                    ];
+                    vm.add_sticks()?;
+                    for (port, packed) in IMAGES {
+                        let path = folder.join(format!("stick-unix-{port}.vhd"));
+                        stick::from_sectors(packed, &path)?;
+                        vm.plug_stick(port, Some(&path))?;
+                    }
                 }
                 USB_FORMAT => {
                     let files = [("hola.txt", b"hola".to_vec())];
@@ -7306,6 +8230,9 @@ fn run_temporary(
         if let Some(radio) = radio {
             vm.plug_radio(radio.port)?;
         }
+        if let Some(app) = survey::shared_folder(scenario.name, folder) {
+            vm.share(survey::FOLDER, &app, "E:", false)?;
+        }
         if [SHARED_FOLDERS, SAVED_STATE[0]].contains(&scenario.name) {
             let all = vm.shared();
             shared::prepare(&all, &programs_dir().join("shared_folders.exe"))?;
@@ -7323,6 +8250,10 @@ fn run_temporary(
         }
         let asks_here = [COMPARE, WATCHING, COMPLETED, TIME_SYNC, TIME_STARTUP];
         if asks_here.contains(&scenario.name) || SAVED_STATE.contains(&scenario.name) {
+            vm.reach_localhost()?;
+        }
+        // On Linux, the gateway only answers a ping if it can be this computer.
+        if !cfg!(windows) && scenario.name == "windows-commands" {
             vm.reach_localhost()?;
         }
         let has_clipboard = [SHARED_CLIPBOARD, SAVED_STATE[0]].contains(&scenario.name);
@@ -7384,6 +8315,10 @@ fn compare_with_windows(
     lines: &[&str],
     server: Option<&LocalServer>,
 ) -> Result {
+    if !cfg!(windows) {
+        println!("  {}: not compared, this is not Windows", scenario.name);
+        return Ok(());
+    }
     let bytes = read(&folder.join(format!("{}.log", scenario.name)))?;
     let log = String::from_utf8_lossy(&bytes).replace('\r', "");
     let folder = &folder.join("windows");
@@ -7395,11 +8330,12 @@ fn compare_with_windows(
     let mut differences = String::new();
     for line in lines {
         let (name, arguments) = line.split_once(' ').unwrap_or((line, ""));
-        let output = Command::new(programs.join(name))
-            .raw_arg(fill(arguments, "127.0.0.1"))
-            .current_dir(folder)
-            .stdin(Stdio::null())
-            .output()?;
+        let mut command = Command::new(programs.join(name));
+        #[cfg(windows)]
+        command.raw_arg(fill(arguments, "127.0.0.1"));
+        #[cfg(not(windows))]
+        let _ = arguments;
+        let output = command.current_dir(folder).stdin(Stdio::null()).output()?;
         let expected = String::from_utf8_lossy(&output.stdout).replace('\r', "");
         let code = output.status.code().unwrap_or_default() as u32;
 
@@ -7548,6 +8484,9 @@ fn wait_output(vm: &Vm, scenario: &Scenario, radio: Option<&Radio>) -> Result {
         2 * BOOT_TIMEOUT
     } else if STRESS.contains(&scenario.name) {
         4 * BOOT_TIMEOUT
+    } else if scenario.name == FILE_CACHE_RESTART {
+        // The service looks at what is used every so often, and the program waits for it each time.
+        6 * BOOT_TIMEOUT
     } else if SHUTDOWN.contains(&scenario.name) {
         // Boots three times.
         3 * BOOT_TIMEOUT

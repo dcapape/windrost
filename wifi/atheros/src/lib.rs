@@ -21,6 +21,7 @@ mod ani;
 mod board;
 mod calibration;
 mod chip;
+mod driver;
 mod ini;
 mod link;
 mod mci;

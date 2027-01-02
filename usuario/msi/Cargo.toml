@@ -6,6 +6,11 @@ license.workspace = true
 
 [dependencies]
 comun = { path = "../../comun" }
+installer = { path = "../../installer" }
+lzxd = { workspace = true }
+md-5 = { workspace = true }
+miniz_oxide = { workspace = true }
+ordenes = { path = "../ordenes" }
 
 [lib]
 crate-type = ["cdylib"]

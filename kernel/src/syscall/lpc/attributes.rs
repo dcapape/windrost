@@ -304,7 +304,7 @@ impl Call<'_> {
                 let process = message.process.upgrade();
                 let process = process.filter(|process| !process.is_finished());
                 let process = process.ok_or(Status::INVALID_CID)?;
-                let level = process.level();
+                let owner = process.who();
                 let object = match wanted.is_thread {
                     0 => Object::Process(process),
                     _ => {
@@ -313,7 +313,7 @@ impl Call<'_> {
                         Object::Thread(thread.ok_or(Status::INVALID_CID)?)
                     }
                 };
-                let access = security::grant(&object, wanted.access, level)?;
+                let access = security::grant(&object, wanted.access, owner)?;
                 let target = place + offset_of!(Sender, handle) as u64;
                 self.insert_with(target, object, access, wanted.attributes)
             }

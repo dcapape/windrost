@@ -202,7 +202,15 @@ fn place(process: &Process, region: &Region, base: Option<u64>, writes: bool) ->
     };
     let (section, offset) = (&region.home.section, region.offset);
     let mut space = process.space.lock();
-    let (base, _) = space.attach_section(base, section, offset, region.size, protection, writes)?;
+    let (base, _) = space.attach_section(
+        base,
+        section,
+        offset,
+        region.size,
+        protection,
+        writes,
+        false,
+    )?;
     // A copy of the process could go on writing to it.
     space.keep_apart(base);
     Ok(base)

@@ -5,7 +5,7 @@ use crate::frame::{self, command};
 use crate::message::send;
 use crate::native::*;
 use crate::window::{self, Position, ShowWindow, swp, with};
-use crate::{icon, input, menu, notice, paint, scroll, text};
+use crate::{finger, icon, input, menu, notice, paint, scroll, text};
 use core::sync::atomic::Ordering::Relaxed;
 
 const VK_MENU: u64 = 0x12;
@@ -120,6 +120,14 @@ fn print(window: u64, context: u64, options: u64) {
 fn default(window: u64, message: u32, wparam: u64, lparam: u64, narrow: bool) -> u64 {
     match message {
         wm::NC_CREATE => 1,
+        finger::FIRST..=finger::LAST => {
+            finger::not_wanted(window, message, wparam);
+            0
+        }
+        finger::TOUCH => {
+            finger::touch_not_wanted(lparam);
+            0
+        }
         wm::NC_CALC_SIZE => {
             // SAFETY: it always begins with the rectangle.
             let area = unsafe { &mut *(lparam as *mut Rect) };

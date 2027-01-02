@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 comun = { path = "../../comun" }
+rpc = { path = "../../rpc" }
 
 [lib]
 crate-type = ["cdylib"]

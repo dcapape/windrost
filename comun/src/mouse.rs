@@ -18,10 +18,14 @@ pub struct MouseOptions {
     pub double_click: u32,
     /// Whether there is a touchpad. It is not chosen.
     pub has_touchpad: u32,
+    /// Nor whether there is a touch screen.
+    pub has_touch_screen: u32,
 }
 
+/// Those of them that are chosen, which go first.
+pub const CHOICES: usize = 7;
 /// How many numbers there are in `MouseOptions`.
-pub const OPTIONS: usize = 8;
+pub const OPTIONS: usize = 9;
 
 pub const SLOWEST: u32 = 1;
 pub const FASTEST: u32 = 20;
@@ -39,6 +43,7 @@ impl MouseOptions {
         characters: 3,
         double_click: 500,
         has_touchpad: 0,
+        has_touch_screen: 0,
     };
 
     pub const fn numbers(&self) -> [u32; OPTIONS] {
@@ -51,6 +56,7 @@ impl MouseOptions {
             self.characters,
             self.double_click,
             self.has_touchpad,
+            self.has_touch_screen,
         ]
     }
 
@@ -64,6 +70,7 @@ impl MouseOptions {
             characters,
             double_click,
             has_touchpad,
+            has_touch_screen,
         ] = numbers;
         Self {
             speed,
@@ -74,6 +81,7 @@ impl MouseOptions {
             characters,
             double_click,
             has_touchpad,
+            has_touch_screen,
         }
     }
 

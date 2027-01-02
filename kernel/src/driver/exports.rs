@@ -5,6 +5,7 @@
 use super::layout::{ListEntry, text};
 use super::leaf::{driver_equal, driver_move, driver_set};
 use super::objects::{KINDS, Kind};
+use super::wireless;
 use super::{disks, microphone, network, objects as o, pnp};
 use super::{dispatcher as d, files as f, hardware, interrupts, io, leaf, memory as m};
 use super::{registry as r, seh, strings as s, support as p, threads as t};
@@ -512,6 +513,8 @@ functions {
     WindrostDetachNetwork = network::detach;
     WindrostReceiveNetwork = network::receive;
     WindrostChangeNetworkLink = network::change_link;
+    // And what those of the wifi cards do.
+    WindrostWifi = wireless::host;
     // And what the drivers of windrost use to offer a disk.
     WindrostAttachDisk = disks::attach;
     WindrostLetGoDisk = disks::let_go;

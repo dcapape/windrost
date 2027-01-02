@@ -19,6 +19,11 @@ pub enum View {
     DeviceEvents,
     /// Those of a log.
     Events,
+    /// The accounts of this computer.
+    Users,
+    Groups,
+    /// What there is of both.
+    Accounts,
 }
 
 impl View {
@@ -42,6 +47,17 @@ impl View {
                 (either!("Último resultado", "Last Run Result"), 150),
                 (either!("Autor", "Author"), 100),
             ];
+        }
+        let name = (either!("Nombre", "Name"), 150);
+        let description = (either!("Descripción", "Description"), 220);
+        match self {
+            Self::Users => {
+                let full_name = (either!("Nombre completo", "Full Name"), 160);
+                return vec![name, full_name, description];
+            }
+            Self::Groups => return vec![name, description],
+            Self::Accounts => return vec![name],
+            _ => {}
         }
         if let Self::Resources = self {
             return vec![
@@ -82,7 +98,7 @@ impl View {
     }
 }
 
-/// The name of a service, or the path of a task.
+/// The name of a service or of an account, or the path of a task.
 #[derive(Clone)]
 pub struct Thing(pub String);
 

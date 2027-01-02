@@ -18,6 +18,7 @@ extern crate alloc;
 
 mod air;
 mod chip;
+mod driver;
 mod firmware;
 mod link;
 mod message;

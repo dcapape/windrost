@@ -7,6 +7,7 @@ use crate::misc::{
 };
 use crate::national::{deliver, narrow};
 
+use crate::native::NtSetSystemInformation;
 use crate::pool::{DeleteTimerQueueTimer, Group, Work};
 use crate::sync::{CreateMutexExW, CreateSemaphoreExW, Security};
 use crate::text::{copy_text, pointer, to_wide, wide};
@@ -14,7 +15,7 @@ use crate::volume::*;
 use crate::{Bool, FALSE, INVALID_HANDLE, SetLastError, TRUE, check, error, fail};
 use alloc::string::String;
 use alloc::vec::Vec;
-use comun::nt::{Status, UnicodeString};
+use comun::nt::{Status, SystemFileCacheInformation, UnicodeString, system};
 use core::ptr;
 
 /// What always answers the same, with the error recorded.
@@ -1425,21 +1426,41 @@ pub unsafe extern "system" fn GetSystemRegistryQuota(allowed: *mut u32, used: *m
     TRUE
 }
 
+/// That of the cache of the disk.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetSystemFileCacheSize(
     least: *mut usize,
     most: *mut usize,
     flags: *mut u32,
 ) -> Bool {
+    let found = crate::processes::ask_system::<SystemFileCacheInformation>(system::FILE_CACHE);
+    let Ok(found) = found else {
+        return fail(error::GEN_FAILURE);
+    };
     // SAFETY: the caller guarantees it.
     unsafe {
-        *least = 1 << 20;
-        *most = 1 << 40;
+        *least = found.least as usize;
+        *most = found.most as usize;
         if !flags.is_null() {
-            *flags = 0;
+            *flags = found.flags;
         }
     }
     TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetSystemFileCacheSize(least: usize, most: usize, flags: u32) -> Bool {
+    let wanted = SystemFileCacheInformation {
+        least: least as u64,
+        most: most as u64,
+        flags,
+        ..SystemFileCacheInformation::default()
+    };
+    let size = size_of_val(&wanted) as u32;
+    // SAFETY: it has that size.
+    crate::check(unsafe {
+        NtSetSystemInformation(system::FILE_CACHE, (&raw const wanted).cast(), size)
+    })
 }
 
 macro_rules! policies {

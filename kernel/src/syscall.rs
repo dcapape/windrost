@@ -22,6 +22,7 @@ use crate::pipe::{self, Access, Completion, Operation, PipeEnd};
 use crate::port::{Link, Port, WaitPacket};
 use crate::process::{self, Apc, Creation, Process, UserThread};
 use crate::section::{self, Section};
+use crate::session;
 use crate::sound::{self, Recording, Stream};
 use crate::trace::system;
 use crate::wait::{self, Event, Mutant, Semaphore, Timer};
@@ -124,8 +125,10 @@ pub fn dispatch(frame: &mut TrapFrame) {
             {
                 crate::println!("  llamado desde {caller:#x}");
             }
+            let context = call.read::<Context>(call.frame.rdx);
+            let stack = context.map_or(0, |context| context.registers[Context::RSP]);
             drop(thread);
-            exception::crash(&record);
+            exception::crash(&record, stack);
         } else {
             let status = match events::is_on() {
                 true => call.run_traced(),
@@ -1423,7 +1426,8 @@ impl Call<'_> {
         let device_type = match self.object(0)? {
             Object::ConsoleInput(_) | Object::ConsoleOutput(_) => file::DEVICE_CONSOLE,
             Object::Null => file::DEVICE_NULL,
-            Object::Pipe(_) | Object::PipeFolder => file::DEVICE_PIPE,
+            // On Windows, sockets pass for pipes too.
+            Object::Pipe(_) | Object::PipeFolder | Object::Socket(_) => file::DEVICE_PIPE,
             Object::Extra(extra) if extra.kind() == nt::object::MAILSLOT => file::DEVICE_MAILSLOT,
             Object::Extra(extra) if extra.kind() == nt::object::VOLUME => file::DEVICE_DISK,
             Object::File(_) => file::DEVICE_DISK,
@@ -1549,6 +1553,8 @@ impl Call<'_> {
         let protection = self.arg(9)? as u32;
         let base = (base != 0).then_some(base);
         let (_, access) = self.process.handles.lock().get_with(self.arg(0)?)?;
+        // Before the lock: reading the arguments takes it too.
+        let replaces = self.arg(8)? as u32 & memory::REPLACE_PLACEHOLDER != 0;
         let mapped = process.space.lock().attach_section(
             base,
             section,
@@ -1556,6 +1562,7 @@ impl Call<'_> {
             size,
             protection,
             access & rights::section::WRITE != 0,
+            replaces,
         );
         let (base, size) = mapped?;
         const NOT_INHERITED: u32 = 2;
@@ -1683,7 +1690,15 @@ impl Call<'_> {
         let (mut base, mut size): (u64, u64) = (self.read(base_at)?, self.read(size_at)?);
         let (kind, protection) = (self.arg(4)? as u32, self.arg(5)? as u32);
         let is_watched = kind & memory::WRITE_WATCH != 0;
-        let kind = kind & !memory::WRITE_WATCH;
+        let kind = kind & !(memory::WRITE_WATCH | memory::TOP_DOWN);
+        if matches!(kind, memory::RESET | memory::RESET_UNDO) {
+            // It is always kept, which is one of the things that may happen.
+            let found = process.space.lock().query(base)?;
+            return match found.state {
+                memory::COMMIT => Ok(Status::SUCCESS),
+                _ => Err(Status::CONFLICTING_ADDRESSES),
+            };
+        }
         if is_watched && kind & memory::RESERVE == 0 {
             return Err(Status::INVALID_PARAMETER);
         }
@@ -1700,7 +1715,24 @@ impl Call<'_> {
             self.write(size_at, size)?;
             return Ok(Status::SUCCESS);
         }
-        if kind == memory::RESERVE | memory::STACK && base == 0 {
+        const HOW: u32 = memory::RESERVE_PLACEHOLDER | memory::REPLACE_PLACEHOLDER;
+        if kind & memory::RESERVE != 0 && kind & HOW != 0 {
+            let commits = kind & memory::COMMIT != 0;
+            let mut space = process.space.lock();
+            match kind & HOW {
+                memory::RESERVE_PLACEHOLDER if !commits && protection == memory::NO_ACCESS => {
+                    (base, size) = space.reserve_placeholder((base != 0).then_some(base), size)?;
+                }
+                memory::REPLACE_PLACEHOLDER => {
+                    (base, size) = space.replace_placeholder(base, size)?;
+                    if commits && let Err(error) = space.commit(base, size, protection) {
+                        space.keep_placeholder(base, size)?;
+                        return Err(error);
+                    }
+                }
+                _ => return Err(Status::INVALID_PARAMETER),
+            }
+        } else if kind == memory::RESERVE | memory::STACK && base == 0 {
             let (start, top) = process.space.lock().reserve_stack(size)?;
             (base, size) = (start, top - start);
         } else if kind & !(memory::COMMIT | memory::RESERVE) != 0 || kind == 0 {
@@ -1737,10 +1769,16 @@ impl Call<'_> {
         let process = self.memory_owner(0, rights::process::MEMORY)?;
         let (base_at, size_at) = (self.arg(1)?, self.arg(2)?);
         let (base, size): (u64, u64) = (self.read(base_at)?, self.read(size_at)?);
-        if process.space.lock().is_view(base) {
+        const KEEP: u32 = memory::RELEASE | memory::PRESERVE_PLACEHOLDER;
+        const KEEP_OF_VIEW: u32 = KEEP | memory::VIEW;
+        const JOIN: u32 = memory::RELEASE | memory::COALESCE_PLACEHOLDERS;
+        let kind = self.arg(3)? as u32;
+        if process.space.lock().is_view(base) != (kind == KEEP_OF_VIEW) {
             return Err(Status::INVALID_PARAMETER);
         }
-        let range = match (self.arg(3)? as u32, size) {
+        let range = match (kind, size) {
+            (KEEP | KEEP_OF_VIEW, _) => process.space.lock().keep_placeholder(base, size)?,
+            (JOIN, _) => process.space.lock().join_placeholders(base, size)?,
             (memory::RELEASE, 0) => process.space.lock().release(base)?,
             (memory::DECOMMIT, _) => process.space.lock().decommit(base, size)?,
             _ => return Err(Status::INVALID_PARAMETER),
@@ -1873,8 +1911,8 @@ impl Call<'_> {
             return Err(Status::ACCESS_DENIED);
         }
         let process = process::find(who.process).ok_or(Status::INVALID_CID)?;
-        let level = process.level();
-        self.open(Object::Process(process), level, attributes)
+        let owner = process.who();
+        self.open(Object::Process(process), owner, attributes)
     }
 
     // NtOpenThread(*thread, access, *attributes, *who)
@@ -1887,13 +1925,13 @@ impl Call<'_> {
         let thread = scheduler::find(who.thread)
             .filter(|thread| who.process == 0 || who.process == thread.process.id)
             .ok_or(Status::INVALID_CID)?;
-        let level = thread.process.level();
-        self.open(Object::Thread(thread), level, attributes)
+        let owner = thread.process.who();
+        self.open(Object::Thread(thread), owner, attributes)
     }
 
     /// Gives a handle to an object that already existed, with the access requested by the
-    /// arguments, which are always (*handle, access, …). `owner` is the level of the object.
-    fn open(&self, object: Object, owner: u32, attributes: u32) -> Result<Status> {
+    /// arguments, which are always (*handle, access, …). `owner` is whose the object is.
+    fn open(&self, object: Object, owner: security::Who, attributes: u32) -> Result<Status> {
         let access = security::grant(&object, self.arg(1)? as u32, owner)?;
         self.insert_with(self.arg(0)?, object, access, attributes)?;
         Ok(Status::SUCCESS)
@@ -2118,6 +2156,14 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
+    /// What those two calls are given, if its size is right.
+    fn exactly<T: Copy>(&self) -> Result<T> {
+        match self.arg(3)? as u32 as usize == size_of::<T>() {
+            true => self.read(self.arg(2)?),
+            false => Err(Status::INFO_LENGTH_MISMATCH),
+        }
+    }
+
     // NtSetInformationProcess(process, class, data, size)
     fn set_process(&self) -> Result<Status> {
         let process = self.process_arg(0, rights::process::SET)?;
@@ -2129,6 +2175,18 @@ impl Call<'_> {
                 }
                 let [_, class]: [u8; 2] = self.read(self.arg(2)?)?;
                 process.set_priority_class(class)?;
+            }
+            nt::process::SESSION => {
+                security::require(integrity::SYSTEM)?;
+                process.set_session(self.exactly()?)?;
+            }
+            nt::process::BREAK_ON_TERMINATION => {
+                security::need(comun::privilege::DEBUG)?;
+                process.set_critical(self.exactly::<u32>()? != 0);
+            }
+            nt::process::SHUTDOWN => {
+                security::require(integrity::SYSTEM)?;
+                process.set_shutdown_order(self.exactly()?);
             }
             _ => return Err(Status::INVALID_INFO_CLASS),
         }
@@ -2146,7 +2204,7 @@ impl Call<'_> {
                 return Err(Status::INFO_LENGTH_MISMATCH);
             }
             // The same rights as whoever wants to be its debugger.
-            let owner = process.level();
+            let owner = process.who();
             let access = security::grant(&object, rights::GENERIC_ALL, owner)?;
             self.insert_with(self.arg(2)?, object, access, 0)?;
             return Ok(Status::SUCCESS);
@@ -2621,9 +2679,9 @@ impl Call<'_> {
     /// the object again.
     fn narrowed(&self, object: &Object, has: u32, wanted: u32) -> Result<u32> {
         let owner = match object {
-            Object::Process(process) => process.level(),
-            Object::Thread(thread) => thread.process.level(),
-            _ => 0,
+            Object::Process(process) => process.who(),
+            Object::Thread(thread) => thread.process.who(),
+            _ => 0.into(),
         };
         let is_open_to_all = matches!(object, Object::Process(_) | Object::Thread(_));
         let granted = security::grant(object, wanted, owner)?;
@@ -3060,8 +3118,10 @@ impl Call<'_> {
             security::require(integrity::HIGH)?;
         }
         let processes = process::on_console(console);
+        // `smss.exe` is there only so that what it opens has a console: it reads nothing from it.
         processes
             .iter()
+            .filter(|process| !session::is_manager(process))
             .try_for_each(|process| security::check_process(process))
     }
 
@@ -3164,6 +3224,7 @@ impl Call<'_> {
         let mut source = parent.token.clone();
         if new.token != 0 {
             source = self.token(new.token, rights::token::ASSIGN)?;
+            crate::lpc::token_of(self.thread).may_act_as(source.account())?;
             let given = source.level();
             rises = own >= integrity::SYSTEM && given > parent.level();
             level = match rises {

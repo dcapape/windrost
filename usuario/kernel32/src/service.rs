@@ -179,7 +179,12 @@ impl Client {
             return Err(GetLastError());
         }
         let process = match OpenProcess(ACCESS, FALSE, id) {
-            0 => return Err(GetLastError()),
+            // One of a higher level, as `lsass.exe` is for a service: what it is can be known, but it
+            // cannot be given anything.
+            0 => match OpenProcess(rights::process::QUERY_LIMITED, FALSE, id) {
+                0 => return Err(GetLastError()),
+                process => Handle(process),
+            },
             process => Handle(process),
         };
         let path = image_path(process.0).map_err(|_| error::ACCESS_DENIED)?;

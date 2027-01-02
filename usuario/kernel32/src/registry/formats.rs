@@ -2,7 +2,7 @@
 //! International`.
 
 use super::store::{change, with};
-use super::tree::{Change, MACHINE, USER, Value};
+use super::tree::{Change, MACHINE, Part, USER, Value};
 use super::{EXPAND_SZ, MULTI_SZ, Result, SZ, create, set_value, to_bytes, units};
 use crate::file::Handle;
 use crate::time;
@@ -30,7 +30,10 @@ pub fn read_formats(names: &[&str]) -> Result<(Vec<Option<String>>, Handle)> {
             let text = units(&value.data);
             (value.kind == SZ).then(|| String::from_utf16_lossy(until_null(&text)))
         };
-        Ok((names.iter().map(read).collect(), store.next_change()?))
+        Ok((
+            names.iter().map(read).collect(),
+            store.next_change(Part::User)?,
+        ))
     })
 }
 

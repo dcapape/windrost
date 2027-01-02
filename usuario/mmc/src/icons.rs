@@ -31,6 +31,10 @@ pub const INFORMATION: i32 = 23;
 /// What has been let, and what has not.
 pub const KEY: i32 = 24;
 pub const LOCK: i32 = 25;
+/// An account, one that is disabled, and a group.
+pub const USER: i32 = 26;
+pub const DISABLED_USER: i32 = 27;
+pub const GROUP: i32 = 28;
 
 const SIDE: usize = 16;
 
@@ -241,6 +245,46 @@ const FOLDER_IMAGE: Image = [
     "................",
 ];
 
+/// Someone, and several.
+const PEOPLE_IMAGES: [Image; 2] = [
+    [
+        "................",
+        "......nnnn......",
+        ".....nlllln.....",
+        "....nlllllln....",
+        "....nlllllln....",
+        "....nlllllln....",
+        ".....nlllln.....",
+        "......nnnn......",
+        "...nnnnnnnnnn...",
+        "..nbbbbbbbbbbn..",
+        ".nbbbbbbbbbbbbn.",
+        ".nbbbbbbbbbbbbn.",
+        ".nbbbbbbbbbbbbn.",
+        ".nbbbbbbbbbbbbn.",
+        ".nnnnnnnnnnnnnn.",
+        "................",
+    ],
+    [
+        "................",
+        "...vvvv.........",
+        "..vvvvvv.nnnn...",
+        "..vvvvvvnlllln..",
+        "..vvvvvvnllllln.",
+        "...vvvv.nllllln.",
+        "........nlllln..",
+        ".vvvvvvv.nnnn...",
+        "vvvvvvnnnnnnnnn.",
+        "vvvvvnbbbbbbbbbn",
+        "vvvvvnbbbbbbbbbn",
+        "vvvvvnbbbbbbbbbn",
+        "vvvvvnbbbbbbbbbn",
+        "vvvvvnbbbbbbbbbn",
+        ".....nnnnnnnnnnn",
+        "................",
+    ],
+];
+
 const LOG_IMAGES: [Image; 6] = [
     [
         "................",
@@ -390,5 +434,7 @@ pub fn load() -> usize {
     images.extend([draw(&CLOCK, color), draw(&CLOCK, faded)]);
     images.push(draw(&FOLDER_IMAGE, color));
     images.extend(LOG_IMAGES.iter().map(|one| draw(one, color)));
+    let [user, group] = &PEOPLE_IMAGES;
+    images.extend([draw(user, color), draw(user, faded), draw(group, color)]);
     native::images(SIDE, &images)
 }

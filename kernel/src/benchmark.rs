@@ -136,11 +136,19 @@ fn sequential(rate: u64) {
         }
         opened.flush().expect("se guarda");
     });
+    // Otherwise it would be the memory that is measured.
+    fs::cache::give_back(usize::MAX);
     with_background("lectura seguida", FILE_SIZE, rate, || {
         for offset in offsets() {
             opened.read(offset, &mut buffer).expect("se lee");
         }
     });
+    with_background("lectura repetida", FILE_SIZE, rate, || {
+        for offset in offsets() {
+            opened.read(offset, &mut buffer).expect("se lee");
+        }
+    });
+    fs::cache::give_back(usize::MAX);
     // Spread over the whole file, without repeating any.
     const READS: u64 = 4000;
     let mut small = vec![0; 4096];
@@ -158,6 +166,7 @@ fn sequential(rate: u64) {
     // Several threads, as when several programs start at once.
     const THREADS: u64 = 8;
     let opened = Arc::new(opened);
+    fs::cache::give_back(usize::MAX);
     let elapsed = timed(|| {
         let reader = |thread: u64| {
             let opened = opened.clone();

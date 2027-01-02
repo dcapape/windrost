@@ -53,6 +53,7 @@ mod second;
 mod section;
 mod security;
 mod serial;
+mod session;
 mod shared_page;
 mod sound;
 mod stack;
@@ -63,6 +64,7 @@ mod syscall;
 mod terminal;
 mod tests;
 mod time;
+mod touch_screen;
 mod touchpad;
 mod trace;
 mod transaction;
@@ -73,7 +75,7 @@ mod wifi;
 mod window;
 
 use arch::{apic, cpu, interrupts, pic, processor};
-use comun::nt::{Status, file, integrity};
+use comun::nt::{Status, boot, file, integrity};
 use core::panic::PanicInfo;
 use memory::{PAGE_SIZE, frames};
 
@@ -194,7 +196,6 @@ extern "C" fn kmain() -> ! {
     if let Some((name, [a, b, c, d, e, f])) = wireless {
         println!("Wifi: tarjeta {name}, {a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}");
     }
-    wifi::slot::init();
 
     report::step("USB y Bluetooth");
     bluetooth::init();
@@ -205,6 +206,7 @@ extern "C" fn kmain() -> ! {
     }
     report::step("panel táctil");
     touchpad::init().expect("sin memoria para el panel táctil");
+    touch_screen::init().expect("sin memoria para la pantalla táctil");
     report::show();
     if limine::has(limine::INSTALL) {
         installer::run();
@@ -214,12 +216,24 @@ extern "C" fn kmain() -> ! {
     if command.starts_with("prueba=") {
         tests::run(command);
     } else {
-        start_page_file();
         let programs = command.strip_prefix("run=");
+        let has_desktop = programs.is_none() && is_installed(DESKTOP);
         if programs.is_none() {
             // What has been chosen for the card is in the registry, and the clock waits for the
             // network: here nobody waits for either. Without memory for it, the time stays as it is.
             net::hold();
+        }
+        if has_desktop {
+            // Before anything of someone in particular can be opened.
+            security::set_session(None);
+        }
+        let started = session::start(programs.is_none());
+        match started {
+            // Before any other program, because they may need it.
+            Ok(()) => _ = session::wait(boot::READY, Some(READY_MS)),
+            Err(error) => session::without_manager(error),
+        }
+        if programs.is_none() {
             let start = scheduler::spawn("hora", scheduler::NORMAL, || {
                 _ = process::run(NETWORK, "arranque", false, integrity::HIGH);
                 net::go_on();
@@ -228,12 +242,15 @@ extern "C" fn kmain() -> ! {
             if start.is_err() {
                 net::go_on();
             }
-            // The services and the scheduled tasks that start on their own. Without it, whoever
-            // needs one opens it.
-            _ = process::start_service(comun::keeper::MANAGER_INDEX);
-            if is_installed(DESKTOP) {
-                keep_desktop();
+        }
+        if has_desktop {
+            // It lasts as long as somebody uses it. It only goes on without it if it fails and there is
+            // no password to go around: what comes next can do everything.
+            if started.is_ok() {
+                session::wait(boot::WITHOUT_DESKTOP, None);
             }
+            console::reset();
+            println!("El escritorio se ha cerrado nada más abrirse: se sigue sin él.");
         }
         match programs {
             Some(programs) => run_programs(programs),
@@ -269,22 +286,8 @@ const DESKTOP: &str = r"C:\Windows\RustShell\rust-shell.exe";
 /// It uses the address that has been chosen for the card, if there is one.
 const NETWORK: &str = r"C:\Windows\System32\netsh.exe";
 
-/// It reads in the registry what page file there has to be, and asks the kernel for it.
-const SESSION: &str = r"C:\Windows\System32\smss.exe";
-
-/// Before any other program, because they may need it. The kernel tests do without it: they count
-/// the free memory, and mount the disk again.
-fn start_page_file() {
-    if limine::has(limine::IN_MEMORY) || fs::flush().is_err() {
-        return;
-    }
-    if is_installed(SESSION) && process::run(SESSION, "", false, integrity::HIGH).is_ok() {
-        return;
-    }
-    if let Err(error) = memory::swap::create(r"\??\C:\pagefile.sys", 0, 0) {
-        println!("Archivo de paginación: no hay ({:#x})", error.0);
-    }
-}
+/// How long the page file is waited for.
+const READY_MS: u64 = 120_000;
 
 /// It sets the time over the network, if the user has asked for it.
 const CLOCK: &str = r"C:\Windows\System32\w32tm.exe";
@@ -298,23 +301,6 @@ fn is_installed(program: &str) -> bool {
         attributes: 0,
     };
     fs::open(&alloc::format!(r"\??\{program}"), &options).is_ok()
-}
-
-/// Opens the desktop and opens it again each time it closes. It stops if it closes right after
-/// opening: it has failed, and would do so again.
-fn keep_desktop() {
-    /// Ten seconds, in the units of `time::uptime`.
-    const TOO_SOON: i64 = 10 * 10_000_000;
-    loop {
-        let start = time::uptime();
-        // As in Windows, neither it nor what is opened from it can change the system: whatever
-        // needs to has to ask for permission (see `usuario/uac`).
-        run_program(DESKTOP, integrity::MEDIUM);
-        if time::uptime() - start < TOO_SOON {
-            break;
-        }
-    }
-    println!("El escritorio se ha cerrado nada más abrirse: se sigue sin él.");
 }
 
 /// Opens an interactive program and opens it again each time it is exited. It stops if it closes

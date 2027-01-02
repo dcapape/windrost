@@ -232,7 +232,7 @@ pub fn is_valid_name(name: &str) -> bool {
 }
 
 /// Compares ignoring case, like Windows.
-fn same_name(a: &str, b: &str) -> bool {
+pub fn same_name(a: &str, b: &str) -> bool {
     let upper = |s: &str| s.chars().flat_map(char::to_uppercase).collect::<String>();
     a.eq_ignore_ascii_case(b) || upper(a) == upper(b)
 }

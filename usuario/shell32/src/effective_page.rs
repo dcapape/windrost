@@ -151,6 +151,21 @@ pub fn is_deleted_by_folder(path: &[u16], descriptor: &[u8]) -> bool {
             .is_some_and(|folder| of_user(&folder) & file::DELETE_CHILD != 0)
 }
 
+/// The identifier of the user, and then those of its groups.
+fn own_identity() -> Vec<u8> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn MiosIdentityOf(process: u64, target: *mut u8, size: u32) -> u32;
+    }
+    const THIS_PROCESS: u64 = u64::MAX;
+    const LARGEST: u32 = 4096;
+    let mut data = alloc::vec![0; LARGEST as usize];
+    // SAFETY: what fits is stated.
+    let size = unsafe { MiosIdentityOf(THIS_PROCESS, data.as_mut_ptr(), LARGEST) };
+    data.truncate(size as usize);
+    data
+}
+
 /// What those rules let the user do, without the rights of an administrator.
 fn of_user(descriptor: &[u8]) -> u32 {
     let owner = access::part(descriptor, 0).and_then(access::sid);
@@ -159,7 +174,14 @@ fn of_user(descriptor: &[u8]) -> u32 {
     };
     let rules = access::Rules(access::rules_of(list).unwrap_or(&[]));
     let owner = owner.unwrap_or(&[]);
-    access::granted(rules, owner, integrity::MEDIUM, access::map_generic)
+    let who = own_identity();
+    let user = access::sid(&who).unwrap_or(access::USER);
+    let by = access::Identity {
+        level: integrity::MEDIUM,
+        user,
+        groups: who.get(user.len()..).unwrap_or(access::USUAL_GROUPS),
+    };
+    access::granted(rules, owner, by, access::map_generic)
 }
 
 /// Whether the user can change those permissions.
@@ -298,7 +320,11 @@ pub unsafe extern "system" fn procedure(
     unsafe {
         if message == INITIALIZE {
             let state = (*(lparam as *const Page)).parameter;
-            set_text(dialog, id::WHO, &name_of(access::USER));
+            set_text(
+                dialog,
+                id::WHO,
+                &name_of(access::sid(&own_identity()).unwrap_or(access::USER)),
+            );
             SetWindowLongPtrW(dialog, OWN, state as i64);
             (*(state as *const State)).see(dialog);
             return 1;

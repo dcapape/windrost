@@ -561,13 +561,13 @@ fn process_data(process: &Process) -> Data {
     };
     let sid = match process.level() >= integrity::SYSTEM {
         true => comun::access::SYSTEM,
-        false => comun::access::USER,
+        false => &process.token.account().user,
     };
     let mut data = Data::default()
         .long(process.id)
         .number(process.id as u32)
         .number(process.parent() as u32)
-        .number(comun::nt::SESSION)
+        .number(process.session())
         .number(status.0)
         .long(process.root)
         // Neither protected nor of 32 bits.

@@ -20,7 +20,9 @@ use comun::random;
 use core::ops::Range;
 
 const MACHINE_AMD64: u16 = 0x8664;
+const MACHINE_I386: u16 = 0x14C;
 const OPTIONAL_MAGIC_64: u16 = 0x20B;
+const OPTIONAL_MAGIC_32: u16 = 0x10B;
 const RELOCATIONS_STRIPPED: u16 = 0x0001;
 const EXECUTABLE_IMAGE: u16 = 0x0002;
 const LARGE_ADDRESS_AWARE: u16 = 0x0020;
@@ -32,6 +34,11 @@ const SECTION_EXECUTE: u32 = 0x2000_0000;
 const SECTION_WRITE: u32 = 0x8000_0000;
 
 const DIRECTORY_RELOCATIONS: usize = 5;
+/// The one of .NET (`IMAGE_COR20_HEADER`), with its options: it only has code of its own, and it has to be in a
+/// program of 32 bits.
+const DIRECTORY_MANAGED: usize = 14;
+const ONLY_MANAGED: u32 = 1;
+const REQUIRES_32_BITS: u32 = 2;
 const RELOCATION_PADDING: u16 = 0;
 const RELOCATION_64_BITS: u16 = 10;
 
@@ -104,6 +111,8 @@ pub struct Image {
     pub scatter: Scatter,
     /// Position of the `ImageBase` field, which is updated on relocation.
     base_field: usize,
+    /// It is of 64 bits, and not one of .NET for any processor.
+    is_wide: bool,
     /// Relative to the start of the image; zero if it has none.
     entry: u64,
     pub stack_size: u64,
@@ -151,6 +160,11 @@ impl Image {
 
     pub fn size(&self) -> usize {
         self.size
+    }
+
+    /// Whether it can be a program by itself.
+    pub fn can_start(&self) -> bool {
+        self.is_wide
     }
 
     /// Where its file asks for it.
@@ -205,15 +219,25 @@ impl Image {
         require(bytes(file, header)? == *b"PE\0\0")?;
         let coff = header + 4;
         let characteristics = u16_at(file, coff + 18)?;
-        require(u16_at(file, coff)? == MACHINE_AMD64)?;
+        let machine = u16_at(file, coff)?;
         require(characteristics & EXECUTABLE_IMAGE != 0)?;
 
         let optional = coff + 20;
-        require(u16_at(file, optional)? == OPTIONAL_MAGIC_64)?;
-        let base_field = optional + 24;
-        let preferred_base = u64_at(file, base_field)?;
+        // Of those of 32 bits, only the libraries of .NET that have no code of any processor are valid, which
+        // further on is checked: they are the same file for all.
+        let is_wide = match (machine, u16_at(file, optional)?) {
+            (MACHINE_AMD64, OPTIONAL_MAGIC_64) => true,
+            (MACHINE_I386, OPTIONAL_MAGIC_32) => false,
+            _ => return Err(INVALID),
+        };
+        let base_field = optional + if is_wide { 24 } else { 28 };
+        let preferred_base = match is_wide {
+            true => u64_at(file, base_field)?,
+            false => u32_at(file, base_field)? as u64,
+        };
         // Sections that do not start on a page could not be protected.
-        require(u32_at(file, optional + 32)? as u64 == PAGE_SIZE)?;
+        let alignment = u32_at(file, optional + 32)? as u64;
+        require(alignment >= PAGE_SIZE && alignment.is_power_of_two())?;
         require(preferred_base.is_multiple_of(0x1_0000))?;
         let size = u32_at(file, optional + 56)? as usize;
         let headers_size = u32_at(file, optional + 60)? as usize;
@@ -269,10 +293,33 @@ impl Image {
             });
         }
 
-        let relocations = if characteristics & RELOCATIONS_STRIPPED != 0 {
+        let directories = optional + if is_wide { 112 } else { 96 };
+        let directory_count = u32_at(file, directories - 4)? as usize;
+        let mut only_managed = false;
+        if directory_count > DIRECTORY_MANAGED {
+            let start = u32_at(file, directories + 8 * DIRECTORY_MANAGED)? as usize;
+            let mut inside = sections.iter();
+            let inside =
+                inside.find(|one| (one.address..one.address + one.copied).contains(&start));
+            if let Some(section) = inside {
+                const FLAGS: usize = 16;
+                let at = section.offset + (start - section.address) + FLAGS;
+                let mut flags = [0; 4];
+                require(at + flags.len() <= file_size)?;
+                source.read(at, &mut flags)?;
+                let flags = u32::from_le_bytes(flags);
+                only_managed = flags & ONLY_MANAGED != 0 && flags & REQUIRES_32_BITS == 0;
+            }
+        }
+        require(is_wide || only_managed)?;
+
+        let relocations = if !is_wide {
+            // What they correct is the entry point, which nobody uses.
+            Some((0, 0))
+        } else if characteristics & RELOCATIONS_STRIPPED != 0 {
             None
-        } else if u32_at(file, optional + 108)? as usize > DIRECTORY_RELOCATIONS {
-            let at = optional + 112 + 8 * DIRECTORY_RELOCATIONS;
+        } else if directory_count > DIRECTORY_RELOCATIONS {
+            let at = directories + 8 * DIRECTORY_RELOCATIONS;
             let (start, length) = (u32_at(file, at)? as usize, u32_at(file, at + 4)? as usize);
             require(start.checked_add(length).is_some_and(|end| end <= size))?;
             Some((start, length))
@@ -283,10 +330,19 @@ impl Image {
         let size = size.next_multiple_of(PAGE_SIZE as usize);
         let traits = u16_at(file, optional + 70)?;
         let subsystem = u16_at(file, optional + 68)?;
-        let stack_size = u64_at(file, optional + 72)?;
+        let stack_size = match is_wide {
+            true => u64_at(file, optional + 72)?,
+            false => u32_at(file, optional + 72)? as u64,
+        };
         // Nothing can fail from here on: the place would stay taken. Without a list of what to correct, some linkers say it can move and it is not true.
-        let can_move = traits & DYNAMIC_BASE != 0 && relocations.is_some_and(|(_, l)| l > 0);
-        let place = can_move.then(|| take_place(preferred_base, size as u64));
+        let can_move =
+            !is_wide || traits & DYNAMIC_BASE != 0 && relocations.is_some_and(|(_, l)| l > 0);
+        let wanted = if is_wide {
+            preferred_base
+        } else {
+            SHARED_AREA.start
+        };
+        let place = can_move.then(|| take_place(wanted, size as u64));
         let (base, can_move) = match place.flatten() {
             Some(base) => (base, true),
             None => (preferred_base, false),
@@ -305,9 +361,10 @@ impl Image {
                 false => Scatter::None,
             },
             placements: Mutex::new(Vec::new()),
-            preferred_base,
+            preferred_base: wanted,
             base_field,
-            entry,
+            is_wide,
+            entry: if is_wide { entry } else { 0 },
             stack_size,
             subsystem,
             relocations,
@@ -338,6 +395,9 @@ impl Image {
 
     /// Position, within the image, of an exported function.
     pub fn find_export(&self, name: &str) -> Result<u64> {
+        if !self.is_wide {
+            return Err(Status::ENTRYPOINT_NOT_FOUND);
+        }
         let optional = self.base_field - 24;
         let table = u32_at(&self.headers, optional + 112)? as usize;
         let size = u32_at(&self.headers, optional + 116)? as usize;
@@ -664,7 +724,9 @@ impl Placement {
                 }
             }
         }
-        change(self.image.base_field, &|_| self.base);
+        if self.image.is_wide {
+            change(self.image.base_field, &|_| self.base);
+        }
     }
 }
 

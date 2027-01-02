@@ -14,6 +14,7 @@ extern crate alloc;
 mod accounts;
 #[path = "../../combase/src/lazy.rs"]
 mod lazy;
+mod lsa;
 mod schannel;
 mod sign_in;
 mod tls;
@@ -22,6 +23,10 @@ mod trust;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::slice;
+use lsa::{
+    ChangeAccountPasswordW, ImpersonateSecurityContext, QuerySecurityContextToken,
+    RevertSecurityContext,
+};
 use schannel::{Buffers, Handle};
 use sign_in::Action;
 
@@ -41,6 +46,8 @@ mod status {
     pub const INVALID_TOKEN: u32 = 0x8009_0308;
     pub const UNKNOWN_CREDENTIALS: u32 = 0x8009_030D;
     pub const NO_CREDENTIALS: u32 = 0x8009_030E;
+    pub const LOGON_DENIED: u32 = 0x8009_030C;
+    pub const NO_AUTHORITY: u32 = 0x8009_0311;
     pub const INCOMPLETE_MESSAGE: u32 = 0x8009_0318;
     pub const BUFFER_TOO_SMALL: u32 = 0x8009_0321;
     pub const WRONG_PRINCIPAL: u32 = 0x8009_0322;
@@ -128,14 +135,13 @@ fn package(name: &str) -> Option<Package> {
     }
 }
 
-/// What it can do, its number in remote calls, its largest message and its comment. Of what those
-/// of Windows can do, acting as the user who signs in is missing.
+/// What it can do, its number in remote calls, its largest message and its comment.
 fn details(name: &str) -> (u32, u32, u32, &'static str) {
     match sign_in::number(name) {
-        Some(0) => (0x0A37, 10, 2888, "NTLM Security Package"),
+        Some(0) => (0x0B37, 10, 2888, "NTLM Security Package"),
         // Only for who signs in.
         Some(1) => (0x1_1A57, 16, 48_000, "Microsoft Kerberos V1.0"),
-        Some(_) => (0x1A33, 9, 48_256, "Microsoft Package Negotiator"),
+        Some(_) => (0x1B33, 9, 48_256, "Microsoft Package Negotiator"),
         // Connection-oriented, with a stream and with more than one step.
         None => (0x1_07B3, 14, 0x6000, "Schannel Security Package"),
     }
@@ -562,10 +568,8 @@ unsupported! {
     SspiPrepareForCredRead SspiValidateAuthIdentity CredMarshalTargetInfo
     CredUnmarshalTargetInfo
     AddCredentialsA AddCredentialsW ChangeAccountPasswordA
-    ChangeAccountPasswordW ExportSecurityContext ImpersonateSecurityContext
-    ImportSecurityContextA ImportSecurityContextW QueryCredentialsAttributesA
-    QueryCredentialsAttributesExW QueryCredentialsAttributesW QuerySecurityContextToken
-    RevertSecurityContext SetContextAttributesA SetContextAttributesW SetCredentialsAttributesA
+    ExportSecurityContext ImportSecurityContextA ImportSecurityContextW QueryCredentialsAttributesA
+    QueryCredentialsAttributesExW QueryCredentialsAttributesW SetContextAttributesA SetContextAttributesW SetCredentialsAttributesA
     SetCredentialsAttributesW
 }
 
@@ -627,30 +631,6 @@ pub extern "system" fn InitSecurityInterfaceW() -> *const Functions {
 #[unsafe(no_mangle)]
 pub extern "system" fn InitSecurityInterfaceA() -> *const Functions {
     &NARROW
-}
-
-// --- Sesiones ---
-
-/// The logon sessions: none, because in windrost nobody identifies themselves on entering.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn LsaEnumerateLogonSessions(count: *mut u32, list: *mut u64) -> u32 {
-    // SAFETY: the caller guarantees it.
-    unsafe {
-        *count = 0;
-        *list = 0;
-    }
-    0
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn LsaGetLogonSessionData(_session: u64, _data: u64) -> u32 {
-    const NO_SUCH_LOGON_SESSION: u32 = 0xC000_005F;
-    NO_SUCH_LOGON_SESSION
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn LsaFreeReturnBuffer(_buffer: u64) -> u32 {
-    0
 }
 
 /// None comes out of here encrypted.

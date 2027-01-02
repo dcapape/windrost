@@ -7,6 +7,7 @@ pub mod audit;
 // The kernel uses the ones from its own target.
 #[cfg(windows)]
 pub mod crt;
+pub mod csr;
 pub mod date;
 pub mod device;
 pub mod driver;

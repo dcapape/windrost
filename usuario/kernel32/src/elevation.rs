@@ -132,8 +132,16 @@ fn to_read(path: &[u16]) -> Option<Handle> {
     Some(file)
 }
 
-/// Whether a manifest asks for all the rights that the user can have, who is an administrator.
-fn asks_for_more(manifest: &[u8]) -> bool {
+/// What a manifest asks for.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Wanted {
+    /// All the rights that the user can have, who is an administrator.
+    more: bool,
+    /// `uiAccess`: that what it fakes reaches the windows of the administrators.
+    any_window: bool,
+}
+
+fn wanted(manifest: &[u8]) -> Wanted {
     let text = text_of(manifest);
     let mut rest = &text[..];
     // What is commented out does not count.
@@ -144,7 +152,7 @@ fn asks_for_more(manifest: &[u8]) -> bool {
             false => ">",
         };
         let Some((tag, after)) = rest.split_once(end) else {
-            return false;
+            return Wanted::default();
         };
         rest = after;
         let name = tag[1..].split([' ', '\t', '\r', '\n', '/']).next();
@@ -152,15 +160,36 @@ fn asks_for_more(manifest: &[u8]) -> bool {
         if name != Some("requestedExecutionLevel") {
             continue;
         }
-        let level = tag.split_once("level").map(|(_, value)| value);
-        let value = level.and_then(|value| value.trim_start().strip_prefix('='));
-        let value = value.map_or("", str::trim_start);
-        let value = value.trim_start_matches(['"', '\'']);
-        return ["requireAdministrator", "highestAvailable"]
-            .iter()
-            .any(|wanted| value.starts_with(wanted));
+        let value = |name: &str| {
+            let rest = tag.split_once(name).map(|(_, value)| value);
+            let value = rest.and_then(|value| value.trim_start().strip_prefix('='));
+            let value = value.map_or("", str::trim_start);
+            value.trim_start_matches(['"', '\''])
+        };
+        let level = value("level");
+        return Wanted {
+            more: ["requireAdministrator", "highestAvailable"]
+                .iter()
+                .any(|wanted| level.starts_with(wanted)),
+            any_window: value("uiAccess").starts_with("true"),
+        };
     }
-    false
+    Wanted::default()
+}
+
+/// Whether that is where the programs of windrost are, which only an administrator can change. In Windows
+/// the others need a signature besides; here, `uiAccess` is only for those.
+fn is_of_system(path: &[u16]) -> bool {
+    const FOLDER: &str = r"C:\Windows\System32\";
+    let start = path.iter().map(|&unit| match u8::try_from(unit) {
+        Ok(byte) => byte.to_ascii_lowercase(),
+        Err(_) => 0,
+    });
+    let is_inside = path.len() > FOLDER.len();
+    is_inside
+        && start
+            .zip(FOLDER.bytes())
+            .all(|(a, b)| a == b.to_ascii_lowercase())
 }
 
 /// Whether a program needs more rights than those that it is going to have. `path` is not null
@@ -189,11 +218,13 @@ pub fn is_required(path: &[u16], level: u32) -> bool {
     {
         return true;
     }
+    let can_have_windows = level < integrity::UI_ACCESS && is_of_system(path);
     let path: Vec<u16> = path.iter().copied().chain([0]).collect();
     let Some(file) = to_read(&path) else {
         return false;
     };
-    manifest(&file, None).is_some_and(|manifest| asks_for_more(&manifest))
+    let wanted = manifest(&file, None).map_or(Wanted::default(), |manifest| wanted(&manifest));
+    wanted.more || wanted.any_window && can_have_windows
 }
 
 /// What `CreateProcess` returns then.
@@ -271,8 +302,9 @@ fn full(path: &[u16]) -> Result<Vec<u16>> {
 // --- Giving it ---
 
 /// Asks the user: about the program, its command line and the program that wants to open it.
-/// Returns whether it can.
-type Decide = unsafe extern "system" fn(*const u16, *const u16, *const u16) -> i32;
+/// Returns whether it can. If whoever asks is not an administrator there is a place for the
+/// credentials of the one who has agreed.
+type Decide = unsafe extern "system" fn(*const u16, *const u16, *const u16, *mut u64) -> i32;
 
 static DECIDE: Lock<Option<Decide>> = Lock::new(None);
 
@@ -313,16 +345,44 @@ fn serve(client: &Client, request: &mut Reader) -> Result<Parts> {
     let (file, _) = opened.map_err(to_error)?;
     let program = terminated(&real_path(&file)?);
 
+    // Those of whoever asks, and not those of this program.
+    let own = security::elevated(client.process.0).ok();
+    // The on-screen keyboard: it does nothing that the keyboard does not, and the user is not asked. Whoever
+    // is not an administrator has no credentials that are worth that, and is asked like with the others.
+    let wanted = manifest(&file, None).map_or(Wanted::default(), |manifest| wanted(&manifest));
+    let is_keyboard = wanted.any_window
+        && !wanted.more
+        && own.is_some()
+        && is_of_system(&program)
+        && security::level_of_process(client.process.0)? >= integrity::MEDIUM;
+
     let decide = (*DECIDE.lock()).ok_or(error::NOT_SUPPORTED)?;
     let line = terminated(&line);
     let asker = terminated(&client.path);
-    // SAFETY: the texts end in a null.
-    if unsafe { decide(program.as_ptr(), line.as_ptr(), asker.as_ptr()) } == 0 {
+    let mut signed = 0;
+    let place = match own {
+        Some(_) => ptr::null_mut(),
+        None => &raw mut signed,
+    };
+    // SAFETY: the texts end in a null, and the place is valid during the call.
+    let agrees = is_keyboard
+        || unsafe { decide(program.as_ptr(), line.as_ptr(), asker.as_ptr(), place) } != 0;
+    let signed = (signed != 0).then(|| Handle(signed));
+    if !agrees {
         return Err(CANCELLED);
+    }
+    let token = match own {
+        Some(own) => own,
+        // It fails if it is not an administrator either.
+        None => security::elevated_of(&signed.ok_or(error::ACCESS_DENIED)?)?,
+    };
+    if is_keyboard {
+        security::lower(&token, integrity::UI_ACCESS)?;
     }
 
     let process = create(
         client,
+        &token,
         [&program, &line, &folder],
         show,
         same_console.then_some(output),
@@ -360,6 +420,7 @@ fn real_path(file: &Handle) -> Result<Vec<u16>> {
 /// what the new one does without the user knowing.
 fn create(
     client: &Client,
+    token: &Handle,
     [program, line, folder]: [&[u16]; 3],
     show: u16,
     output: Option<[u64; 2]>,
@@ -374,7 +435,6 @@ fn create(
         startup: StartupInfo,
         attributes: *mut Attributes,
     }
-    let token = security::token_of(integrity::HIGH)?;
     let mut size = 0;
     // SAFETY: the first call only says how much room is needed, and everything lasts until the end.
     unsafe {
@@ -412,7 +472,7 @@ fn create(
             Some(_) => UNICODE_ENVIRONMENT | EXTENDED_STARTUP,
             None => UNICODE_ENVIRONMENT | EXTENDED_STARTUP | NEW_CONSOLE,
         };
-        let variables = environment::inherited();
+        let variables = environment::of_token(token.0);
         let folder = terminated(folder);
         let mut created: ProcessInformation = core::mem::zeroed();
         let done = create_with(

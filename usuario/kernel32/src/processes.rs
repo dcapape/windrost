@@ -904,7 +904,7 @@ pub unsafe extern "system" fn K32GetPerformanceInfo(
             commit_peak: memory.peak_commitment as u64,
             physical_total: basic.physical_pages as u64,
             physical_available: memory.available_pages as u64,
-            cache: 0,
+            cache: memory.cached_pages() as u64,
             kernel: [kernel[0] + kernel[1], kernel[0], kernel[1]],
             page_size: 4096,
             handles: processes.iter().map(|p| p.information.handles).sum(),

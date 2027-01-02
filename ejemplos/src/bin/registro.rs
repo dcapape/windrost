@@ -1102,9 +1102,19 @@ const FILES: [&str; 2] = [
 const REBOOT: u32 = 2;
 const POWER_OFF: u32 = 8;
 
-/// The file there is. There must be exactly one.
+/// Those of what belongs to the user.
+const USER_FILES: [&str; 2] = [
+    r"C:\Windows\System32\config\users\1000\registro.0",
+    r"C:\Windows\System32\config\users\1000\registro.1",
+];
+
 fn current_file() -> &'static str {
-    let mut present = FILES
+    current_of(FILES)
+}
+
+/// The file there is. There must be exactly one.
+fn current_of(files: [&'static str; 2]) -> &'static str {
+    let mut present = files
         .into_iter()
         .filter(|file| fs::exists(file).unwrap_or(false));
     let file = present.next().expect("no hay registro");
@@ -1187,9 +1197,10 @@ fn right_authors() -> bool {
             other,
         ),
         (
+            // As on Windows 11, to rename it is not to change it.
             r"HKEY_CURRENT_USER\Software\mi-os-autoria\nueva",
             own,
-            other,
+            own,
         ),
         ("suyo", own, own),
     ]
@@ -1452,7 +1463,7 @@ fn reboot_test() -> io::Result<()> {
             let data = vec![number as u8; 1000];
             assert_eq!(set(root, &format!("v{}", number % 20), BINARY, &data), 0);
             if number % 10 == 0 {
-                files.insert(current_file());
+                files.insert(current_of(USER_FILES));
             }
         }
         println!("400 escrituras: {} ms", start.elapsed().as_millis());
@@ -1464,7 +1475,7 @@ fn reboot_test() -> io::Result<()> {
         println!("archivos usados: {}", files.len());
         println!(
             "tamaño contenido: {}",
-            fs::metadata(current_file())?.len() < 256 << 10
+            fs::metadata(current_of(USER_FILES))?.len() < 256 << 10
         );
         killed_writers(root)?;
         close(create(root, "volátil", VOLATILE, READ).1);
@@ -1495,7 +1506,8 @@ fn reboot_test() -> io::Result<()> {
 
         set(root, "segundo", DWORD, &[2, 0, 0, 0]);
         // As if the power went out while writing the next thing: the end is missing.
-        let (file, before) = (current_file(), fs::read(current_file())?);
+        let file = current_of(USER_FILES);
+        let before = fs::read(file)?;
         set(root, "cortado", SZ, &stored("esto no llega al disco"));
         let mut data = fs::read(file)?;
         let end = written(&data);
@@ -1503,7 +1515,7 @@ fn reboot_test() -> io::Result<()> {
         data[end - 8..end].fill(0);
         fs::write(file, &data)?;
         // And as if it went out while changing file: the new one is half done.
-        let other = FILES[(file == FILES[0]) as usize];
+        let other = USER_FILES[(file == USER_FILES[0]) as usize];
         data[16..24].copy_from_slice(&u64::MAX.to_le_bytes());
         fs::write(other, &data[..written(&before) / 2])?;
         println!("otro proceso: {}", run_self("after the cut"));

@@ -9,13 +9,17 @@ use crate::limine;
 use crate::memory::OutOfMemory;
 use crate::scheduler;
 use crate::sync::SpinLock;
+use crate::time;
 use crate::window;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::mouse::PointerLook;
 use comun::pointer;
-use comun::window::{DisplayMode, Rect, cursor};
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use comun::window::{Composition, DisplayMode, REFRESH_RATE, Rect};
+use core::sync::atomic::{
+    AtomicBool, AtomicI64, AtomicU64,
+    Ordering::{Acquire, Relaxed, Release},
+};
 
 /// Below input and above programs.
 const PRIORITY: u8 = 18;
@@ -25,12 +29,20 @@ const MAX_DAMAGED: usize = 8;
 struct Damage {
     areas: [Rect; MAX_DAMAGED],
     count: usize,
+    /// How many times something has changed.
+    changes: u64,
 }
 
 static DAMAGE: SpinLock<Damage> = SpinLock::new(Damage {
     areas: [Rect::new(0, 0, 0, 0); MAX_DAMAGED],
     count: 0,
+    changes: 0,
 });
+/// Up to which of the changes is on the screen, how many times it has been composed and when it last
+/// was.
+static SHOWN: AtomicU64 = AtomicU64::new(0);
+static FRAMES: AtomicU64 = AtomicU64::new(0);
+static LAST: AtomicI64 = AtomicI64::new(0);
 static PENDING: AtomicBool = AtomicBool::new(false);
 static READY: AtomicBool = AtomicBool::new(false);
 /// Tick at which the next timer of a window expires.
@@ -124,6 +136,13 @@ impl Canvas {
             let to = (row * self.width + area.left) as usize;
             let count = area.width() as usize;
             self.pixels[to..to + count].copy_from_slice(&source[from..from + count]);
+        }
+    }
+
+    pub fn fill(&mut self, area: &Rect, color: u32) {
+        for row in area.top..area.bottom {
+            let to = (row * self.width + area.left) as usize;
+            self.pixels[to..to + area.width() as usize].fill(color);
         }
     }
 
@@ -233,6 +252,7 @@ pub fn damage(area: Rect) {
     }
     {
         let mut damage = DAMAGE.lock();
+        damage.changes += 1;
         let count = damage.count;
         let near = |other: &Rect| !other.intersect(&area).is_empty();
         let at = damage.areas[..count].iter().position(near);
@@ -258,16 +278,21 @@ pub fn set_alarm(at: u64) {
 
 fn serve() {
     loop {
-        let (areas, count) = {
+        let (areas, count, changes) = {
             let mut damage = DAMAGE.lock();
             PENDING.store(false, Relaxed);
-            (damage.areas, core::mem::take(&mut damage.count))
+            let count = core::mem::take(&mut damage.count);
+            (damage.areas, count, damage.changes)
         };
         if ALARM.load(Relaxed) <= scheduler::ticks() {
             window::ring();
         }
         if count > 0 {
             window::compose(&areas[..count]);
+            LAST.store(time::uptime(), Relaxed);
+            FRAMES.fetch_add(1, Relaxed);
+            SHOWN.store(changes, Release);
+            scheduler::wake(shown_key());
             // There is no need to compose faster than can be seen.
             scheduler::sleep_ms(10);
             continue;
@@ -277,6 +302,48 @@ fn serve() {
         scheduler::block(scheduler::WaitFor::Key(key()), until, || {
             !PENDING.load(Relaxed) && ALARM.load(Relaxed) == alarm && scheduler::ticks() < alarm
         });
+    }
+}
+
+/// What those who wait for the composition wait for.
+fn shown_key() -> usize {
+    &raw const SHOWN as usize
+}
+
+pub fn composition() -> Composition {
+    Composition {
+        frames: FRAMES.load(Relaxed),
+        last: LAST.load(Relaxed),
+        is_pending: PENDING.load(Relaxed) as u32,
+        reserved: 0,
+    }
+}
+
+/// Waits until everything that has changed so far is on the screen, and then until the screen is
+/// renewed again. No card says when it is: it goes by the clock, `REFRESH_RATE` times per second.
+/// If composing takes too long it returns anyway, as when the screen is off.
+pub fn wait_composition() {
+    const PATIENCE_MS: u64 = 100;
+    /// As those of `time::uptime`.
+    const PERIOD: i64 = time::UNITS_PER_SECOND / REFRESH_RATE as i64;
+    let renewal = time::uptime() / PERIOD + 1;
+    if is_ready() {
+        let wanted = DAMAGE.lock().changes;
+        let until = scheduler::deadline(PATIENCE_MS);
+        let is_late = || SHOWN.load(Acquire) < wanted && scheduler::ticks() < until;
+        while is_late() {
+            scheduler::block(scheduler::WaitFor::Key(shown_key()), Some(until), is_late);
+        }
+    }
+    let is_early = || time::uptime() / PERIOD < renewal;
+    while is_early() {
+        let until = scheduler::ticks() + 1;
+        // Nobody wakes this key: it lasts until the next tick.
+        scheduler::block(
+            scheduler::WaitFor::Key(shown_key() + 1),
+            Some(until),
+            is_early,
+        );
     }
 }
 

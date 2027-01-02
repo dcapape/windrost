@@ -13,6 +13,7 @@ mod buffers;
 mod context;
 mod identity;
 mod network;
+mod server;
 
 use buffers::Buffers;
 use context::Context;
@@ -240,4 +241,17 @@ pub unsafe extern "system" fn sign_in_protocol(
         *is_complete = context.is_complete;
         context.protocol() as u32
     }
+}
+
+/// The credentials of whoever has been let in, which are still of the conversation.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn sign_in_token(
+    context: *const Mutex<Context>,
+    target: *mut u64,
+) -> u32 {
+    guard(|| {
+        // SAFETY: the caller guarantees it.
+        unsafe { *target = lock(&*context).token()? };
+        Ok(0)
+    })
 }

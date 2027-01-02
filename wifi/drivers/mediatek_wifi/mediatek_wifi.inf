@@ -1,0 +1,120 @@
+; Written by `cargo run --release -p wifi-packages`, in windrost: it is not changed by hand.
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Net
+ClassGuid   = {4D36E972-E325-11CE-BFC1-08002BE10318}
+Provider    = %Provider%
+DriverVer   = 01/02/2027,1.0.0.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[SourceDisksNames]
+1 = %Disk%
+
+[SourceDisksFiles]
+mediatek_wifi.sys = 1
+
+[Manufacturer]
+%Maker% = Models, NTamd64
+
+[Models.NTamd64]
+%Device% = Card, PCI\VEN_0B48&DEV_7922
+%Device% = Card, PCI\VEN_14C3&DEV_0608
+%Device% = Card, PCI\VEN_14C3&DEV_0616
+%Device% = Card, PCI\VEN_14C3&DEV_0717
+%Device% = Card, PCI\VEN_14C3&DEV_0738
+%Device% = Card, PCI\VEN_14C3&DEV_6639
+%Device% = Card, PCI\VEN_14C3&DEV_7902
+%Device% = Card, PCI\VEN_14C3&DEV_7920
+%Device% = Card, PCI\VEN_14C3&DEV_7922
+%Device% = Card, PCI\VEN_14C3&DEV_7925
+%Device% = Card, PCI\VEN_14C3&DEV_7927
+%Device% = Card, PCI\VEN_14C3&DEV_7928
+%Device% = Card, PCI\VEN_14C3&DEV_7935
+%Device% = Card, PCI\VEN_14C3&DEV_7961
+%Device% = Card, USB\VID_0846&PID_9050
+%Device% = Card, USB\VID_0846&PID_9050&MI_00
+%Device% = Card, USB\VID_0846&PID_9050&MI_01
+%Device% = Card, USB\VID_0846&PID_9050&MI_02
+%Device% = Card, USB\VID_0846&PID_9050&MI_03
+%Device% = Card, USB\VID_0846&PID_9060
+%Device% = Card, USB\VID_0846&PID_9060&MI_00
+%Device% = Card, USB\VID_0846&PID_9060&MI_01
+%Device% = Card, USB\VID_0846&PID_9060&MI_02
+%Device% = Card, USB\VID_0846&PID_9060&MI_03
+%Device% = Card, USB\VID_0846&PID_9065
+%Device% = Card, USB\VID_0846&PID_9065&MI_00
+%Device% = Card, USB\VID_0846&PID_9065&MI_01
+%Device% = Card, USB\VID_0846&PID_9065&MI_02
+%Device% = Card, USB\VID_0846&PID_9065&MI_03
+%Device% = Card, USB\VID_0846&PID_9072
+%Device% = Card, USB\VID_0846&PID_9072&MI_00
+%Device% = Card, USB\VID_0846&PID_9072&MI_01
+%Device% = Card, USB\VID_0846&PID_9072&MI_02
+%Device% = Card, USB\VID_0846&PID_9072&MI_03
+%Device% = Card, USB\VID_0E8D&PID_6639
+%Device% = Card, USB\VID_0E8D&PID_6639&MI_00
+%Device% = Card, USB\VID_0E8D&PID_6639&MI_01
+%Device% = Card, USB\VID_0E8D&PID_6639&MI_02
+%Device% = Card, USB\VID_0E8D&PID_6639&MI_03
+%Device% = Card, USB\VID_0E8D&PID_7902
+%Device% = Card, USB\VID_0E8D&PID_7902&MI_00
+%Device% = Card, USB\VID_0E8D&PID_7902&MI_01
+%Device% = Card, USB\VID_0E8D&PID_7902&MI_02
+%Device% = Card, USB\VID_0E8D&PID_7902&MI_03
+%Device% = Card, USB\VID_0E8D&PID_7925
+%Device% = Card, USB\VID_0E8D&PID_7925&MI_00
+%Device% = Card, USB\VID_0E8D&PID_7925&MI_01
+%Device% = Card, USB\VID_0E8D&PID_7925&MI_02
+%Device% = Card, USB\VID_0E8D&PID_7925&MI_03
+%Device% = Card, USB\VID_0E8D&PID_7961
+%Device% = Card, USB\VID_0E8D&PID_7961&MI_00
+%Device% = Card, USB\VID_0E8D&PID_7961&MI_01
+%Device% = Card, USB\VID_0E8D&PID_7961&MI_02
+%Device% = Card, USB\VID_0E8D&PID_7961&MI_03
+%Device% = Card, USB\VID_3574&PID_6211
+%Device% = Card, USB\VID_3574&PID_6211&MI_00
+%Device% = Card, USB\VID_3574&PID_6211&MI_01
+%Device% = Card, USB\VID_3574&PID_6211&MI_02
+%Device% = Card, USB\VID_3574&PID_6211&MI_03
+%Device% = Card, USB\VID_35BC&PID_0107
+%Device% = Card, USB\VID_35BC&PID_0107&MI_00
+%Device% = Card, USB\VID_35BC&PID_0107&MI_01
+%Device% = Card, USB\VID_35BC&PID_0107&MI_02
+%Device% = Card, USB\VID_35BC&PID_0107&MI_03
+
+[Card.NTamd64]
+CopyFiles = Card.Files
+
+[Card.Files]
+mediatek_wifi.sys
+
+[Card.NTamd64.Services]
+AddService = mediatek_wifi, 0x00000002, Card.Service
+
+[Card.Service]
+DisplayName   = %Service%
+Description   = %About%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %12%\mediatek_wifi.sys
+
+[Strings]
+Provider = "windrost"
+Maker    = "MediaTek"
+Disk     = "windrost drivers"
+Device   = "MediaTek Wireless Network Adapter (MT79xx)"
+Service  = "MediaTek wireless network driver (MT79xx)"
+About    = "Drives the wireless network adapters of MediaTek (MT79xx)."
+
+[Strings.0C0A]
+Provider = "windrost"
+Maker    = "MediaTek"
+Disk     = "Controladores de windrost"
+Device   = "Adaptador de red inalámbrica MediaTek (MT79xx)"
+Service  = "Controlador de red inalámbrica MediaTek (MT79xx)"
+About    = "Maneja los adaptadores de red inalámbrica de MediaTek (MT79xx)."

@@ -40,6 +40,7 @@ mod strings;
 mod support;
 mod threads;
 pub mod usb;
+pub mod wireless;
 
 pub use registry::HELPER;
 pub use seh::fault;

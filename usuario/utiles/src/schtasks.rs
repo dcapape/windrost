@@ -815,6 +815,7 @@ fn long_rows(status: &Status, task: &Task) -> Vec<Vec<String>> {
         SYSTEM_SID => "SYSTEM".into(),
         user if user == user_sid() => env::var("USERNAME").unwrap_or_default(),
         "" => task.group.clone(),
+        user if user.starts_with("S-1-") => ordenes::registry::account(user),
         user => user.to_owned(),
     };
     let is_seen = task.logon == "InteractiveToken" || !task.group.is_empty();

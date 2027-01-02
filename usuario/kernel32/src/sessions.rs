@@ -1,7 +1,7 @@
 //! The few functions of `wtsapi32` there are: who is using the machine. There is only one session.
 
+use crate::accounts::own_name;
 use crate::memory::{LocalAlloc, LocalFree};
-use crate::other::USER;
 use crate::service::{Parts, Reader, Result};
 use crate::services::ask;
 use crate::system::COMPUTER;
@@ -100,7 +100,7 @@ pub unsafe extern "system" fn WTSQuerySessionInformationW(
     }
     let data = match class {
         4 => SESSION.to_le_bytes().to_vec(),
-        5 => terminated(USER),
+        5 => terminated(&own_name()),
         6 => terminated(STATION),
         7 => terminated(COMPUTER),
         8 => state().0.to_le_bytes().to_vec(),
@@ -134,8 +134,13 @@ fn details() -> Vec<u8> {
     for (at, number) in numbers {
         data[at..at + 4].copy_from_slice(&number.to_le_bytes());
     }
-    for (at, text) in [(20, STATION), (86, USER), (128, COMPUTER)] {
-        let text = terminated(text);
+    for (at, text, most) in [
+        (20, STATION, 33),
+        (86, &own_name(), 21),
+        (128, COMPUTER, 18),
+    ] {
+        let mut text = terminated(text);
+        text.truncate((most - 1) * 2);
         data[at..at + text.len()].copy_from_slice(&text);
     }
     data
@@ -200,8 +205,40 @@ fn state() -> (u32, bool) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn WTSLogoffSession(_server: u64, _session: u32, _wait: Bool) -> Bool {
-    fail(error::NOT_SUPPORTED)
+pub extern "system" fn WTSLogoffSession(_server: u64, session: u32, _wait: Bool) -> Bool {
+    match session {
+        SESSION | CURRENT_SESSION => crate::csr::sign_out(),
+        // Nobody signs in to that of the services.
+        0 => fail(error::ACCESS_DENIED),
+        _ => fail(error::FILE_NOT_FOUND),
+    }
+}
+
+/// The credentials of whoever has signed in, only for the programs of the system.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn WTSQueryUserToken(session: u32, token: *mut u64) -> Bool {
+    const NO_TOKEN: u32 = 1008;
+    const NO_PRIVILEGE: u32 = 1314;
+    if token.is_null() {
+        return fail(error::INVALID_PARAMETER);
+    }
+    if ![SESSION, CURRENT_SESSION].contains(&session) {
+        return fail(if session == 0 {
+            NO_TOKEN
+        } else {
+            error::FILE_NOT_FOUND
+        });
+    }
+    let found = crate::security::MiosSessionToken(comun::nt::integrity::MEDIUM);
+    if found == 0 {
+        let code = match crate::GetLastError() {
+            error::ACCESS_DENIED | NO_PRIVILEGE => NO_PRIVILEGE,
+            _ => NO_TOKEN,
+        };
+        return fail(code);
+    }
+    unsafe { *token = found };
+    TRUE
 }
 
 /// `WTS_PROCESS_INFOW`.
@@ -245,7 +282,7 @@ pub unsafe extern "system" fn WTSEnumerateProcessesW(
         for (at, (process, name)) in all.iter().zip(&names).enumerate() {
             place.copy_from_nonoverlapping(name.as_ptr(), name.len());
             data.cast::<ProcessInfo>().add(at).write(ProcessInfo {
-                session: SESSION,
+                session: process.information.session,
                 id: process.information.id as u32,
                 name: place.cast(),
                 owner: 0,
@@ -255,4 +292,44 @@ pub unsafe extern "system" fn WTSEnumerateProcessesW(
         (*target, *count) = (data.cast(), all.len() as u32);
     }
     TRUE
+}
+
+// --- `winsta`: what is underneath, which Process Explorer uses ---
+
+/// Who a program belongs to. There is only one user.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn WinStationGetProcessSid(
+    _server: u64,
+    _process: u32,
+    _created: u64,
+    target: *mut u8,
+    size: *mut u32,
+) -> u8 {
+    let user = crate::security::USER;
+    if size.is_null() {
+        fail(error::INVALID_PARAMETER);
+        return 0;
+    }
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        let room = size.replace(user.len() as u32) as usize;
+        if target.is_null() || room < user.len() {
+            fail(error::INSUFFICIENT_BUFFER);
+            return 0;
+        }
+        target.copy_from_nonoverlapping(user.as_ptr(), user.len());
+    }
+    1
+}
+
+/// Seeing or taking the session of another user.
+#[unsafe(no_mangle)]
+pub extern "system" fn WinStationConnectW() -> u8 {
+    fail(error::NOT_SUPPORTED);
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn WinStationShadow() -> u8 {
+    WinStationConnectW()
 }

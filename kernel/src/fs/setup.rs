@@ -12,8 +12,10 @@ use comun::nt::{Status, file};
 type Result<T = ()> = core::result::Result<T, Status>;
 
 /// Folders that programs take for granted: they are in the environment variables.
-const FOLDERS: [&str; 5] = [
+const FOLDERS: [&str; 6] = [
     r"C:\Temp",
+    // What the folder of a new user starts with.
+    r"C:\Users\Default",
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs",
     r"C:\Program Files",
     r"C:\Program Files (x86)",

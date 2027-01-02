@@ -211,7 +211,7 @@ impl Table {
     }
 
     /// In a block that is freed with `NetApiBufferFree`.
-    unsafe fn give(self, target: *mut *mut u8) -> Result {
+    pub unsafe fn give(self, target: *mut *mut u8) -> Result {
         let block = LocalAlloc(0, self.size().max(1));
         if block.is_null() {
             return Err(error::NOT_ENOUGH_MEMORY);
@@ -225,17 +225,17 @@ impl Table {
     }
 }
 
-fn code(result: Result) -> u32 {
+pub fn code(result: Result) -> u32 {
     result.err().unwrap_or(0)
 }
 
 /// A field of a structure that the program gives.
-unsafe fn field<T: Copy>(block: *const u8, at: usize) -> T {
+pub unsafe fn field<T: Copy>(block: *const u8, at: usize) -> T {
     // SAFETY: the caller guarantees it.
     unsafe { block.add(at).cast::<T>().read_unaligned() }
 }
 
-unsafe fn text_field<'a>(block: *const u8, at: usize) -> &'a [u16] {
+pub unsafe fn text_field<'a>(block: *const u8, at: usize) -> &'a [u16] {
     let text: *const u16 = unsafe { field(block, at) };
     match text.is_null() {
         true => &[],
@@ -244,7 +244,7 @@ unsafe fn text_field<'a>(block: *const u8, at: usize) -> &'a [u16] {
     }
 }
 
-unsafe fn optional_text<'a>(text: *const u16) -> &'a [u16] {
+pub unsafe fn optional_text<'a>(text: *const u16) -> &'a [u16] {
     match text.is_null() {
         true => &[],
         // SAFETY: the caller guarantees it.
@@ -253,7 +253,7 @@ unsafe fn optional_text<'a>(text: *const u16) -> &'a [u16] {
 }
 
 /// Several, with how many there are.
-unsafe fn give_all(
+pub unsafe fn give_all(
     table: Table,
     count: usize,
     target: *mut *mut u8,
@@ -404,7 +404,7 @@ pub unsafe extern "system" fn NetUseAdd(
 /// Without a name, that of whoever started the program.
 pub fn own_or(user: &[u16]) -> Vec<u16> {
     match user.is_empty() {
-        true => crate::other::USER.encode_utf16().collect(),
+        true => crate::accounts::own_name().encode_utf16().collect(),
         false => user.to_vec(),
     }
 }
@@ -692,35 +692,14 @@ pub unsafe extern "system" fn NetShareCheck(
     }
 }
 
-/// Only the password, which is the one with which the others come in.
+/// The password with which the user that windrost comes with comes in from other computers, or none if
+/// it is empty. `lsass.exe` gives it each time that it changes.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn NetUserSetInfo(
-    computer: *const u16,
-    name: *const u16,
-    level: u32,
-    block: *const u8,
-    wrong: *mut u32,
-) -> u32 {
-    const PASSWORD: u32 = 1003;
-    const USER_NOT_FOUND: u32 = 2221;
-    if name.is_null() || block.is_null() {
-        return error::INVALID_PARAMETER;
-    }
-    // SAFETY: the caller guarantees it.
-    unsafe {
-        if !is_this(optional_text(computer)) || level != PASSWORD {
-            return error::NOT_SUPPORTED;
-        }
-        if !wrong.is_null() {
-            *wrong = 0;
-        }
-        let name = wide(name);
-        if !same(name, &own_or(&[])) {
-            return USER_NOT_FOUND;
-        }
-        let request = Parts::default().text(name).text(text_field(block, 0));
-        code(ask_server(server::SET_PASSWORD, request).map(drop))
-    }
+pub unsafe extern "system" fn MiosSetNetworkPassword(password: *const u16) -> u32 {
+    let name: Vec<u16> = "usuario".encode_utf16().collect();
+    // SAFETY: the caller guarantees that it ends in a null.
+    let request = Parts::default().text(&name).text(unsafe { wide(password) });
+    code(ask_server(server::SET_PASSWORD, request).map(drop))
 }
 
 /// `SERVER_INFO_100` and `SERVER_INFO_101`.

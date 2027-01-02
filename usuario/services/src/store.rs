@@ -8,6 +8,7 @@ use comun::service::{NO_CHANGE, kind, right, start};
 use ordenes::descriptor::{self, Descriptor, Entry};
 use ordenes::manager::Answer;
 use ordenes::registry::{self, Key, Path, READ, Value, WRITE};
+use ordenes::who::Who;
 
 const ROOT: &str = r"HKLM\SYSTEM\CurrentControlSet\Services";
 pub const INVALID_PARAMETER: u32 = 87;
@@ -61,13 +62,134 @@ pub struct Settings {
     pub security: Option<Descriptor>,
 }
 
+/// The ones that are a DLL of `svchost.exe`: the group, the DLL and its function.
+fn library_of(name: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    Some(match name {
+        "RpcEptMapper" => ("RPCSS", "rpcss.dll", "RpcEptMapperMain"),
+        _ => return None,
+    })
+}
+
+/// What `svchost.exe` needs to know about one of them.
+fn install_library(name: &str, group: &str, library: &str, main: &str) -> Option<()> {
+    const GROUPS: &str = r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Svchost";
+    let create = |path: &str| Some(Path::parse(path)?.create(READ | WRITE).ok()?.0);
+    let own = create(&format!(r"{ROOT}\{name}\Parameters"))?;
+    let library = format!(r"%SystemRoot%\System32\{library}");
+    let value = registry::text_data(&library);
+    own.set("ServiceDll", registry::EXPAND_SZ, &value).ok()?;
+    let value = registry::text_data(main);
+    own.set("ServiceMain", registry::SZ, &value).ok()?;
+    let groups = create(GROUPS)?;
+    let known = groups.value(group).ok();
+    let mut names = known.map_or(Vec::new(), |value| registry::multi_texts(&value.data));
+    if !names.iter().any(|one| one.eq_ignore_ascii_case(name)) {
+        names.push(name.into());
+        let value = registry::multi_data(names.iter().map(String::as_str));
+        groups.set(group, registry::MULTI_SZ, &value).ok()?;
+    }
+    Some(())
+}
+
+/// Those that come with windrost, each one with the first version of this list that has it.
+fn own() -> Vec<(u32, Settings)> {
+    const NETWORK_ACCOUNT: &str = r"NT AUTHORITY\NetworkService";
+    let own = |name, display: &str, description: &str, program: &str| Settings {
+        display: display.into(),
+        description: description.into(),
+        path: format!(r"%SystemRoot%\System32\{program}"),
+        start: start::AUTOMATIC,
+        ..Settings::new(name)
+    };
+    vec![
+        (
+            1,
+            own(
+                "LanmanWorkstation",
+                "Workstation",
+                "Uses the shared folders of other computers, with the SMB protocol. If it is \
+                 stopped, those connections are not available.",
+                "lanman.exe workstation",
+            ),
+        ),
+        (
+            1,
+            own(
+                "LanmanServer",
+                "Server",
+                "Shares folders of this computer with others, with the SMB protocol. If it is \
+                 stopped, nobody can use them.",
+                "lanman.exe server",
+            ),
+        ),
+        // The name is that of Windows Update, for whoever looks for it.
+        (
+            2,
+            Settings {
+                // If it fails, it is opened again a minute later, however many times it happens.
+                failures: Failures {
+                    reset: 24 * 60 * 60,
+                    actions: vec![Action {
+                        kind: Action::RESTART,
+                        delay: 60_000,
+                    }],
+                    ..Failures::default()
+                },
+                ..own(
+                    "wuauserv",
+                    "Windrost Update",
+                    "Looks for new versions of the apps installed with gestor, and installs them. \
+                     If it is stopped, they are not kept up to date.",
+                    "windrost-update.exe /servicio",
+                )
+            },
+        ),
+        (
+            3,
+            Settings {
+                kind: kind::SHARED,
+                account: NETWORK_ACCOUNT.into(),
+                group: "COM Infrastructure".into(),
+                ..own(
+                    "RpcEptMapper",
+                    "RPC Endpoint Mapper",
+                    "Tells the programs where each interface of remote procedure calls is \
+                     attended. Without it, those that do not know it beforehand do not work.",
+                    "svchost.exe -k RPCSS",
+                )
+            },
+        ),
+        // That of Windows is for the same.
+        (
+            4,
+            Settings {
+                failures: Failures {
+                    reset: 24 * 60 * 60,
+                    actions: vec![Action {
+                        kind: Action::RESTART,
+                        delay: 1_000,
+                    }],
+                    ..Failures::default()
+                },
+                ..own(
+                    "TabletInputService",
+                    "Touch Screens",
+                    "Driver of the touch screens: what the fingers do reaches the programs. If it is \
+                     stopped, touching the screen does nothing.",
+                    "touchscreen.exe",
+                )
+            },
+        ),
+    ]
+}
+
 /// Creates, the first time, those that come with windrost. After that, whoever deletes one or changes
 /// it has the last word.
 pub fn install_own() {
     const CONTROL: &str = r"HKLM\SYSTEM\CurrentControlSet\Control";
     /// Up to which ones have been created.
     const MARK: &str = "OwnServices";
-    const LATEST: u32 = 2;
+    const LATEST: u32 = 4;
     let Some((key, _)) = Path::parse(CONTROL).and_then(|path| path.create(READ | WRITE).ok())
     else {
         return;
@@ -75,55 +197,16 @@ pub fn install_own() {
     let known = key.value(MARK).ok();
     let known = known.and_then(|value| registry::number(value.kind, &value.data));
     let known = known.unwrap_or(0);
-    // If it fails, it is opened again a minute later, however many times it happens.
-    let again = Failures {
-        reset: 24 * 60 * 60,
-        actions: vec![Action {
-            kind: Action::RESTART,
-            delay: 60_000,
-        }],
-        ..Failures::default()
-    };
-    for (since, name, display, description, program, failures) in [
-        (
-            1,
-            "LanmanWorkstation",
-            "Workstation",
-            "Uses the shared folders of other computers, with the SMB protocol. If it is stopped, \
-             those connections are not available.",
-            "lanman.exe workstation",
-            Failures::default(),
-        ),
-        (
-            1,
-            "LanmanServer",
-            "Server",
-            "Shares folders of this computer with others, with the SMB protocol. If it is stopped, \
-             nobody can use them.",
-            "lanman.exe server",
-            Failures::default(),
-        ),
-        // The name is that of Windows Update, for whoever looks for it.
-        (
-            2,
-            "wuauserv",
-            "Windrost Update",
-            "Looks for new versions of the apps installed with gestor, and installs them. If it is \
-             stopped, they are not kept up to date.",
-            "windrost-update.exe /servicio",
-            again,
-        ),
-    ] {
-        if known >= since {
-            continue;
-        }
-        let mut new = Settings::new(name);
-        new.display = display.into();
-        new.description = description.into();
-        new.path = format!(r"%SystemRoot%\System32\{program}");
-        new.failures = failures;
-        new.start = start::AUTOMATIC;
+    let all = own()
+        .into_iter()
+        .filter(|(since, _)| u64::from(*since) > known);
+    for (_, new) in all {
         if new.save().is_err() {
+            return;
+        }
+        if let Some((group, library, main)) = library_of(&new.name)
+            && install_library(&new.name, group, library, main).is_none()
+        {
             return;
         }
     }
@@ -133,7 +216,7 @@ pub fn install_own() {
 /// Who it runs as.
 pub const SYSTEM_ACCOUNT: &str = "LocalSystem";
 
-/// What a service of that account can do. There is only one user, and what is above the
+/// What a service of that account can do. What is above the
 /// administrators is not given to the programs: it is what protects the keys and the permission
 /// that the user gives (see «Security» in `docs/compatibility.md`). `None` if there is no such account.
 pub fn level_of(account: &str) -> Option<u32> {
@@ -187,18 +270,19 @@ impl Settings {
         self.security.clone().unwrap_or_else(usual)
     }
 
-    /// What a program of that level can do with it.
-    pub fn rights(&self, level: u32) -> u32 {
+    /// What someone can do with it.
+    pub fn rights(&self, by: &Who) -> u32 {
         let map = |rights| right::map(rights, right::SERVICE);
         let own = self.descriptor();
         let mut granted = match &own.list {
             Some(entries) => {
                 let list = descriptor::list(entries);
-                access::granted(Rules(&list[access::LIST..]), &own.owner, level, map)
+                let rules = Rules(&list[access::LIST..]);
+                access::granted(rules, &own.owner, by.identity(), map)
             }
             None => right::SERVICE[3],
         };
-        if level >= integrity::HIGH {
+        if by.level >= integrity::HIGH {
             // As with files: an administrator can always take it.
             granted |= right::WRITE_OWNER;
         }
@@ -206,7 +290,7 @@ impl Settings {
     }
 
     /// Changes the parts that are given.
-    pub fn protect(&mut self, level: u32, parts: u32, new: &[u8]) -> Answer {
+    pub fn protect(&mut self, by: &Who, parts: u32, new: &[u8]) -> Answer {
         const KNOWN: u32 = access::OWNER_PART
             | access::GROUP_PART
             | access::LIST_PART
@@ -220,7 +304,7 @@ impl Settings {
         let mut own = self.descriptor();
         if parts & access::OWNER_PART != 0 {
             let is_valid =
-                !new.owner.is_empty() && (level >= integrity::HIGH || new.owner == access::USER);
+                !new.owner.is_empty() && (by.level >= integrity::HIGH || new.owner == by.user);
             if !is_valid {
                 return Err(INVALID_OWNER);
             }

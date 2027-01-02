@@ -35,7 +35,12 @@ const _: () = assert!(size_of::<Found>() == 592);
 pub struct Place {
     pub name: String,
     pub of_machine: bool,
+    /// The number of the account that it is of. Only the guardian says it: the programs do not know.
+    pub user: u32,
 }
+
+/// That of the user that windrost comes with.
+pub const USUAL: u32 = 1000;
 
 pub struct Saved {
     pub name: String,
@@ -117,6 +122,15 @@ pub fn remove(path: &str) -> Result {
 }
 
 impl Place {
+    /// As the programs say it.
+    pub fn new(name: String, of_machine: bool) -> Self {
+        Self {
+            name,
+            of_machine,
+            user: USUAL,
+        }
+    }
+
     /// What it is called for the programs: two names that only differ in the case are the same.
     pub fn file(&self) -> String {
         let hash = plain(Kind::Sha256, &[self.name.to_lowercase().as_bytes()]);
@@ -126,7 +140,11 @@ impl Place {
 
     fn path(&self) -> String {
         let folder = folder(KEYS);
-        alloc::format!("{folder}\\{}{}", start(self.of_machine), self.file())
+        alloc::format!(
+            "{folder}\\{}{}",
+            start(self.of_machine, self.user),
+            self.file()
+        )
     }
 
     pub fn load(&self) -> Result<Saved> {
@@ -138,9 +156,13 @@ impl Place {
     }
 }
 
-/// Those of the machine and those of the user are together.
-fn start(of_machine: bool) -> &'static str {
-    if of_machine { "m-" } else { "u-" }
+/// Those of the machine and those of each user are together.
+fn start(of_machine: bool, user: u32) -> String {
+    match (of_machine, user) {
+        (true, _) => "m-".into(),
+        (_, USUAL) => "u-".into(),
+        (_, user) => alloc::format!("u{user}-"),
+    }
 }
 
 /// `version` is what it has to start with.
@@ -173,7 +195,7 @@ fn parse(data: &[u8]) -> Option<Saved> {
 
 impl Saved {
     /// If there is already one with that name, it only changes with `replaces`.
-    pub fn save(&self, of_machine: bool, replaces: bool) -> Result {
+    pub fn save(&self, of_machine: bool, user: u32, replaces: bool) -> Result {
         let key = self.pair.to_pkcs8().map_err(|_| error::KEY_NOT_SUPPORTED)?;
         let mut parts = Parts(START.to_vec())
             .put(self.name.as_bytes())
@@ -191,16 +213,18 @@ impl Saved {
         let place = Place {
             name: self.name.clone(),
             of_machine,
+            user,
         };
         protect::write_whole(&place.path(), &data, replaces)
     }
 }
 
 /// Those that can be read, in the order of their names.
-pub fn all(of_machine: bool) -> Vec<Saved> {
+pub fn all(of_machine: bool, user: u32) -> Vec<Saved> {
     let folder = folder(KEYS);
     let names = list(&folder).into_iter();
-    let names = names.filter(|name| name.starts_with(start(of_machine)));
+    let start = start(of_machine, user);
+    let names = names.filter(|name| name.starts_with(&start));
     let all = names.filter_map(|name| read(&alloc::format!("{folder}\\{name}"), START).ok());
     let mut all: Vec<Saved> = all.collect();
     all.sort_by_key(|saved| saved.name.to_lowercase());
@@ -224,19 +248,23 @@ pub fn old_ones(of_machine: bool) -> Vec<(String, Saved)> {
 
 const ROOTS: &[u8] = b"roots";
 
-fn roots_path() -> String {
-    alloc::format!("{}\\roots", folder(""))
+fn roots_path(user: u32) -> String {
+    let folder = folder("");
+    match user {
+        USUAL => alloc::format!("{folder}\\roots"),
+        user => alloc::format!("{folder}\\roots-{user}"),
+    }
 }
 
-/// The hashes (SHA-256) of those that the user has accepted.
-pub fn roots() -> Vec<[u8; 32]> {
+/// The hashes (SHA-256) of those that a user has accepted.
+pub fn roots(user: u32) -> Vec<[u8; 32]> {
     // SAFETY: the text ends in a null.
-    let data = unsafe { file::read(with_nul(&roots_path()).as_ptr()) };
+    let data = unsafe { file::read(with_nul(&roots_path(user)).as_ptr()) };
     let data = data.and_then(|data| protect::unprotect(&data, ROOTS)?.ok());
     data.map_or(Vec::new(), |(data, _)| data.as_chunks().0.to_vec())
 }
 
-pub fn save_roots(roots: &[[u8; 32]]) -> Result {
+pub fn save_roots(roots: &[[u8; 32]], user: u32) -> Result {
     let data = protect::protect(roots.as_flattened(), &[], ROOTS, OF_KEEPER)?;
-    protect::write_whole(&roots_path(), &data, true)
+    protect::write_whole(&roots_path(user), &data, true)
 }

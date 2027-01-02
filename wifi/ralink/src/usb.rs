@@ -6,6 +6,7 @@ use crate::model::{Kind, Model};
 use crate::{Failure, Result, adapters};
 use alloc::vec::Vec;
 use wifi_card::Clock;
+use wifi_card::ends::{self, Ends, Setting};
 
 /// How many endpoints they can have to send. To receive they only use the first one.
 pub const OUTPUTS: core::ops::RangeInclusive<usize> = 1..=6;
@@ -28,6 +29,13 @@ pub trait Bus: Clock {
     fn send(&mut self, output: usize, data: &[u8]) -> core::result::Result<(), Self::Error>;
     /// The next thing that has arrived.
     fn receive(&mut self) -> core::result::Result<Option<Vec<u8>>, Self::Error>;
+}
+
+/// Those of an interface that are used, first those of input, if it is the one of the wifi.
+pub fn ends(one: &Setting) -> Option<Ends> {
+    let ends = Ends::of(one, ends::Way::Bulk);
+    let (inputs, outputs) = ends.counts();
+    (inputs == 1 && OUTPUTS.contains(&outputs)).then_some(ends)
 }
 
 /// Which one an adapter with that maker and product is. One of them was made with two chips, and which

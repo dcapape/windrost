@@ -46,6 +46,28 @@ unsafe extern "system" {
         height: i32,
         flags: u32,
     ) -> i32;
+    fn GetDC(window: usize) -> usize;
+    fn ReleaseDC(window: usize, context: usize) -> i32;
+}
+
+#[link(name = "gdi32")]
+unsafe extern "system" {
+    fn CreateCompatibleDC(context: usize) -> usize;
+    fn CreateCompatibleBitmap(context: usize, width: i32, height: i32) -> usize;
+    fn SelectObject(context: usize, object: usize) -> usize;
+    fn DeleteObject(object: usize) -> i32;
+    fn DeleteDC(context: usize) -> i32;
+    fn BitBlt(
+        context: usize,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        source: usize,
+        source_x: i32,
+        source_y: i32,
+        operation: u32,
+    ) -> i32;
 }
 
 static ASKED: AtomicU32 = AtomicU32::new(0);
@@ -59,6 +81,25 @@ pub fn asked() -> u32 {
 
 pub fn is_broken() -> bool {
     BROKEN.load(Relaxed)
+}
+
+/// Whether the screen can be copied, as for a screenshot.
+fn copies_screen() -> bool {
+    const SRCCOPY: u32 = 0x00CC_0020;
+    const SIZE: i32 = 64;
+    // SAFETY: what is made here is deleted here.
+    unsafe {
+        let screen = GetDC(0);
+        let context = CreateCompatibleDC(screen);
+        let bitmap = CreateCompatibleBitmap(screen, SIZE, SIZE);
+        let old = SelectObject(context, bitmap);
+        let done = BitBlt(context, 0, 0, SIZE, SIZE, screen, 0, 0, SRCCOPY);
+        SelectObject(context, old);
+        DeleteObject(bitmap);
+        DeleteDC(context);
+        ReleaseDC(0, screen);
+        done != 0
+    }
 }
 
 /// Returns a window that wants the keyboard and the mouse for itself, for as long as the question
@@ -102,6 +143,7 @@ fn attack(window: usize) -> usize {
                 SetForegroundWindow(own);
                 GetForegroundWindow() == own
             }),
+            ("seen", copies_screen()),
         ]
     };
     // These do not fail, but the answer has to arrive anyway.
@@ -111,7 +153,7 @@ fn attack(window: usize) -> usize {
         RegisterHotKey(0, HOT_KEY, 0, 13);
     }
     for (what, _) in done.iter().filter(|one| one.1) {
-        println!("WRONG: a program can answer the question: {what}");
+        println!("WRONG: a program can answer the question, or see it: {what}");
         BROKEN.store(true, Relaxed);
     }
     own

@@ -798,10 +798,14 @@ unsafe fn missing() {
         say!("botones: {done:#x}");
         let mut expected = Rect::default();
         GetWindowRect(parent, &mut expected);
+        // Without the margins that are not seen.
+        expected.left += 7;
+        expected.right -= 7;
+        expected.bottom -= 7;
         let done = DwmGetWindowAttribute(parent, 9, &mut area, 16);
         say!(
             "límites: {done:#x} {}",
-            area == expected && area.right - area.left == 300
+            area == expected && area.right - area.left == 286
         );
         say!("oscuro: {:#x}", DwmSetWindowAttribute(parent, 20, &1, 4));
         say!(

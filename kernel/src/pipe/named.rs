@@ -31,8 +31,8 @@ struct Family {
     maximum: u32,
     /// Timeout of `WaitNamedPipe` if no other is given, in milliseconds.
     timeout: u64,
-    /// That of whoever created the first one, see `security`.
-    level: u32,
+    /// Whoever created the first one, see `security`.
+    owner: security::Who,
     instances: Mutex<Vec<Arc<Instance>>>,
     /// It changes with each instance that becomes free or is closed.
     changes: AtomicUsize,
@@ -79,7 +79,7 @@ impl Family {
             messages: creation.messages,
             maximum: creation.maximum,
             timeout: creation.timeout,
-            level: security::level(),
+            owner: security::who(),
             instances: Mutex::new(Vec::new()),
             changes: AtomicUsize::new(0),
         })
@@ -163,8 +163,8 @@ pub fn create(name: &str, creation: &Creation) -> Result<PipeEnd, Status> {
         if creation.first || creation.configuration != family.configuration {
             return Err(Status::ACCESS_DENIED);
         }
-        // Nobody can pass itself off as a server that is trusted more.
-        security::require(family.level)?;
+        // Nobody can pass itself off as a server that is trusted more, or that is of another user.
+        family.owner.check()?;
         return family.add(creation);
     }
     let family = Family::new(creation);
@@ -227,12 +227,13 @@ pub fn open(name: &str, access: Access, disposition: u32, process: u64) -> Resul
         return Err(Status::INVALID_PARAMETER);
     }
     if access.writes || access.changes {
-        // Those are for being asked things, except by someone who has been confined.
-        security::require(match name.starts_with(keeper::PREFIX) {
-            true if for_all => integrity::LOW,
-            true => integrity::MEDIUM,
-            false => family.level,
-        })?;
+        // Those are for being asked things, except by someone who has been confined. What others make
+        // can only be read by the other users, as in Windows.
+        match name.starts_with(keeper::PREFIX) {
+            true if for_all => security::require(integrity::LOW)?,
+            true => security::require(integrity::MEDIUM)?,
+            false => family.owner.check()?,
+        }
     }
     let instances = family.instances.lock().clone();
     for instance in instances {

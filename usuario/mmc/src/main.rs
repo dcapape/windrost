@@ -1,7 +1,7 @@
 //! `mmc.exe`: the management console, which opens files ending in `.msc`. Of all the consoles of
 //! Windows there are only the ones of the services, `services.msc`, the scheduled tasks,
-//! `taskschd.msc`, the Device Manager, `devmgmt.msc`, and the event log, `eventvwr.msc`, which also has a
-//! program: it is this one with another name.
+//! `taskschd.msc`, the Device Manager, `devmgmt.msc`, the local users and groups, `lusrmgr.msc`, and
+//! the event log, `eventvwr.msc`, which also has a program: it is this one with another name.
 
 #![windows_subsystem = "windows"]
 
@@ -35,6 +35,7 @@ mod tabs;
 mod task_properties;
 mod tree;
 mod trigger_dialog;
+mod users;
 mod viewer;
 mod window;
 
@@ -58,6 +59,8 @@ const EVENTS: [&str; 2] = [
     "{B05566AD-FE9C-4363-BE05-7A4CBB7CB510}",
     "{975797FC-4E2A-11D0-B702-00C04FD8DBF7}",
 ];
+/// And the local users and groups.
+const USERS: &str = "{5D6179C8-17EC-11D1-9AA9-00C04FD8FE93}";
 /// The name of this program when it only opens the event log.
 const VIEWER: &str = "eventvwr";
 /// What it is told to open: a log or a file.
@@ -66,7 +69,7 @@ const LOG_FILE: &str = "/l:";
 /// The argument of the window that is opened as an administrator, so that it does not give way to
 /// the one that opens it.
 const ELEVATED: &str = "/elevated";
-/// The service, the task or the log that was chosen in it.
+/// The service, the task, the account or the log that was chosen in it.
 const SELECT: &str = "/select:";
 /// Only the properties of a task, without the rest of the window: `EditWorkItem` of `mstask.dll`.
 const PROPERTIES: &str = "/properties:";
@@ -77,6 +80,7 @@ enum Console {
     Tasks,
     Devices,
     Events,
+    Users,
 }
 
 static CONSOLE: OnceLock<Console> = OnceLock::new();
@@ -88,6 +92,9 @@ fn title() -> &'static str {
         Some(Console::Tasks) => either!("Programador de tareas", "Task Scheduler"),
         Some(Console::Devices) => either!("Administrador de dispositivos", "Device Manager"),
         Some(Console::Events) => either!("Visor de eventos", "Event Viewer"),
+        Some(Console::Users) => {
+            either!("Usuarios y grupos locales", "Local Users and Groups")
+        }
         None => "mmc",
     }
 }
@@ -112,17 +119,21 @@ fn read(file: &str) -> Result<Console, String> {
     if text.contains(DEVICES) {
         return Ok(Console::Devices);
     }
+    if text.contains(USERS) {
+        return Ok(Console::Users);
+    }
     if EVENTS.iter().any(|one| text.contains(one)) {
         return Ok(Console::Events);
     }
     Err(either!(
         format!(
             "{file} usa complementos que windrost no tiene. Solo están los servicios, las tareas \
-             programadas, los eventos y el Administrador de dispositivos."
+             programadas, los eventos, los usuarios y grupos locales y el Administrador de \
+             dispositivos."
         ),
         format!(
             "{file} uses snap-ins that windrost does not have. There are only the services, the \
-             scheduled tasks, the events and the Device Manager."
+             scheduled tasks, the events, the local users and groups and the Device Manager."
         )
     ))
 }
@@ -173,5 +184,6 @@ fn main() {
         (_, Console::Tasks) => scheduler::run(chosen),
         (_, Console::Devices) => devices::run(chosen),
         (_, Console::Events) => viewer::run(chosen),
+        (_, Console::Users) => users::run(chosen),
     }
 }

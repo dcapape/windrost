@@ -172,7 +172,9 @@ pub fn notepad() -> Option<Vec<u16>> {
 /// The player that comes with windrost, unless the user has removed it. Rustyard keeps it, and the only
 /// command that it has for it is a `.cmd`.
 pub fn media_player() -> Option<Vec<u16>> {
-    let path = wide(r"C:\Users\usuario\AppData\Local\rustyard\apps\playforge\PlayForge.exe");
+    // It is only installed for the user that windrost comes with.
+    let path = wide(r"%LOCALAPPDATA%\rustyard\apps\playforge\PlayForge.exe");
+    let path = crate::execute::expanded(&path);
     paths::exists(&path).then_some(path)
 }
 
@@ -184,6 +186,23 @@ pub fn is_media(extension: &[u16]) -> bool {
         ".mp3", ".mp4", ".mpeg", ".mpg", ".mts", ".oga", ".ogg", ".ogv", ".opus", ".pls", ".vob",
         ".wav", ".webm", ".wma", ".wmv",
     ];
+    KINDS.iter().any(|kind| same(extension, &wide(kind)))
+}
+
+/// The one that opens pictures, and videos if there is no player. It is always there.
+pub const VIEWER: &str = r"C:\Windows\System32\viewer.exe";
+
+/// Whether the viewer opens that type. They are those of `usuario/viewer/src/folder.rs`.
+pub fn is_picture(extension: &[u16]) -> bool {
+    const KINDS: [&str; 12] = [
+        ".jpg", ".jpeg", ".jpe", ".jfif", ".png", ".apng", ".gif", ".bmp", ".dib", ".tif", ".tiff",
+        ".ico",
+    ];
+    KINDS.iter().any(|kind| same(extension, &wide(kind)))
+}
+
+pub fn is_video(extension: &[u16]) -> bool {
+    const KINDS: [&str; 7] = [".mp4", ".m4v", ".mov", ".3gp", ".mkv", ".webm", ".avi"];
     KINDS.iter().any(|kind| same(extension, &wide(kind)))
 }
 
@@ -223,6 +242,9 @@ fn installed() -> Vec<Vec<u16>> {
 fn programs(extension: &[u16], only_recommended: bool) -> Vec<Vec<u16>> {
     let mut all: Vec<_> = usual(extension).into_iter().collect();
     all.extend(chosen(extension));
+    if is_picture(extension) || is_video(extension) {
+        all.push(wide(VIEWER));
+    }
     if all.is_empty() || !only_recommended {
         all.extend(notepad());
     }

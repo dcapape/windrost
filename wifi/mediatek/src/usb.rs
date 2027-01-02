@@ -6,6 +6,7 @@ use crate::link::{Link, SOON, register as common};
 use crate::{Failure, Result};
 use alloc::vec::Vec;
 use wifi_card::Clock;
+use wifi_card::ends::{Ends, Setting, Way};
 
 mod register {
     pub use super::common::*;
@@ -61,6 +62,11 @@ pub trait Bus: Clock {
     fn send(&mut self, output: usize, data: &[u8]) -> core::result::Result<(), Self::Error>;
     /// The next thing that has arrived, through any of the inputs.
     fn receive(&mut self) -> core::result::Result<Option<Vec<u8>>, Self::Error>;
+}
+
+/// Those of an interface that are used, first those of input, if it is the one of the wifi.
+pub fn ends(one: &Setting) -> Option<Ends> {
+    Ends::of(one, Way::Bulk).first(INPUTS, OUTPUTS)
 }
 
 /// Whether an adapter with that maker and product is one of these. They do not say it in any other

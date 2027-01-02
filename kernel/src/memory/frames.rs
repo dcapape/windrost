@@ -1,6 +1,7 @@
 //! Physical memory frames of 4 KiB: one bit per frame, set if it is in use.
 
 use super::{OutOfMemory, PAGE_SIZE, phys_to_virt};
+use crate::fs::cache;
 use crate::limine;
 use crate::sync::SpinLock;
 use core::ops::Range;
@@ -119,10 +120,34 @@ impl Frames {
 
 /// Allocates a frame filled with zeros and returns its physical address.
 pub fn allocate() -> Result<u64, OutOfMemory> {
-    let phys = FRAMES.lock().take().ok_or(OutOfMemory)?;
+    /// How many are asked of the cache of the disk when there are no others.
+    const BATCH: usize = 64;
+    let phys = loop {
+        let found = FRAMES.lock().take();
+        if let Some(phys) = found {
+            break phys;
+        }
+        if cache::give_back(BATCH) == 0 {
+            return Err(OutOfMemory);
+        }
+    };
     // SAFETY: the frame has just been allocated and is in the direct map.
     unsafe { phys_to_virt::<u8>(phys).write_bytes(0, PAGE_SIZE as usize) };
     Ok(phys)
+}
+
+/// A frame for what can be done without, if more than `spare` are left. It is not filled with zeros.
+pub fn allocate_unneeded(spare: usize) -> Option<u64> {
+    let mut frames = FRAMES.lock();
+    match frames.free > spare {
+        true => frames.take(),
+        false => None,
+    }
+}
+
+/// Whether `allocate_unneeded` would give one.
+pub fn is_unneeded(spare: usize) -> bool {
+    FRAMES.lock().free > spare
 }
 
 /// Like `allocate`, with several frames in a row, for the devices that only take one address.
@@ -135,7 +160,15 @@ pub fn allocate_together(count: usize) -> Result<u64, OutOfMemory> {
 
 /// The same, between two addresses and without crossing any multiple of `boundary`, if it is not zero.
 pub fn allocate_within(count: usize, range: Range<u64>, boundary: u64) -> Result<u64, OutOfMemory> {
-    let found = FRAMES.lock().take_together(count, range, boundary);
+    let take = || {
+        let range = range.clone();
+        FRAMES.lock().take_together(count, range, boundary)
+    };
+    let mut found = take();
+    // Those of the cache of the disk are anywhere.
+    if found.is_none() && cache::give_back(usize::MAX) > 0 {
+        found = take();
+    }
     let phys = found.ok_or(OutOfMemory)?;
     // SAFETY: the frames have just been allocated and are in the direct map.
     unsafe { phys_to_virt::<u8>(phys).write_bytes(0, count * PAGE_SIZE as usize) };
@@ -191,8 +224,8 @@ pub fn free_below(address: u64) -> usize {
     low.map(|word| word.count_zeros() as usize).sum()
 }
 
-/// Free and total frames.
+/// Free and total frames. Those that the cache of the disk has are free: it gives them to whoever asks.
 pub fn stats() -> (usize, usize) {
     let frames = FRAMES.lock();
-    (frames.free, frames.total)
+    (frames.free + cache::held(), frames.total)
 }

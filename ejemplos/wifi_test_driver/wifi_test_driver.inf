@@ -1,0 +1,45 @@
+; A made-up wifi card, on a storage controller of VirtualBox that windrost does not use.
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Net
+ClassGuid   = {4D36E972-E325-11CE-BFC1-08002BE10318}
+Provider    = "windrost"
+DriverVer   = 01/02/2027,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[SourceDisksNames]
+1 = "Tests"
+
+[SourceDisksFiles]
+wifi_test_driver.dll = 1
+
+[Manufacturer]
+"windrost" = Models, NTamd64
+
+[Models.NTamd64]
+%Device% = Card, PCI\VEN_1000&DEV_0030
+
+[Card.NTamd64]
+CopyFiles = Card.Files
+
+[Card.Files]
+wifi_test_driver.sys, wifi_test_driver.dll
+
+[Card.NTamd64.Services]
+AddService = wifi_test_driver, 0x00000002, Card.Service
+
+[Card.Service]
+DisplayName   = "Wifi test driver"
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %12%\wifi_test_driver.sys
+
+[Strings]
+Device = "Made-up wifi card"
+
+[Strings.0C0A]
+Device = "Tarjeta wifi inventada"

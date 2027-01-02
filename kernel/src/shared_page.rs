@@ -91,6 +91,7 @@ pub fn attach(space: &mut AddressSpace) -> Result<(), Status> {
         PAGE_SIZE,
         memory::READ_ONLY,
         false,
+        false,
     )?;
     Ok(())
 }

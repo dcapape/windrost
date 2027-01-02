@@ -297,8 +297,8 @@ pub fn delete_file(path: &str) -> Result {
     worked(unsafe { DeleteFileW(path.as_ptr()) })
 }
 
-/// A folder with everything that is inside.
-pub fn delete_folder(path: &str) -> Result {
+/// What is in a folder, and whether each one is another folder.
+fn inside(path: &str) -> Result<Vec<(bool, String)>> {
     use crate::search::{FindClose, FindData, FindFirstFileW, FindNextFileW};
     const FOLDER: u32 = 0x10;
     let pattern = to_units(&format!(r"{path}\*"));
@@ -319,7 +319,21 @@ pub fn delete_folder(path: &str) -> Result {
         }
         FindClose(search);
     }
-    for (is_folder, name) in inside {
+    Ok(inside)
+}
+
+/// The names of the folders that there are in another one. None, if it is not there.
+pub fn folders(path: &str) -> Vec<String> {
+    let all = inside(path).unwrap_or_default().into_iter();
+    let folders = all.filter(|(is_folder, name)| *is_folder && name != "." && name != "..");
+    let mut folders: Vec<String> = folders.map(|(_, name)| name).collect();
+    folders.sort();
+    folders
+}
+
+/// A folder with everything that is inside.
+pub fn delete_folder(path: &str) -> Result {
+    for (is_folder, name) in inside(path)? {
         let path = format!(r"{path}\{name}");
         match is_folder {
             true if name == "." || name == ".." => {}

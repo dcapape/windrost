@@ -405,7 +405,7 @@ impl IScheduledWorkItem_Impl for Item_Impl {
         Ok(self.read(read_flags))
     }
     fn SetAccountInformation(&self, name: &PCWSTR, _password: &PCWSTR) -> Result<()> {
-        // There is only one user, and no password is needed for it.
+        // Tasks run while the user is signed in, and no password is needed for it.
         let name = read_text(name)?;
         self.change(|task| match name.as_str() {
             "" => {

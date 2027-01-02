@@ -11,6 +11,7 @@
 
 extern crate alloc;
 
+pub mod apart;
 pub mod element;
 pub mod frame;
 pub mod profile;

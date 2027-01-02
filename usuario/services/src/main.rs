@@ -16,6 +16,7 @@ mod names;
 mod native;
 mod session;
 mod store;
+mod superfetch;
 mod task_rights;
 mod tasks;
 
@@ -24,6 +25,7 @@ use comun::nt::integrity;
 use comun::service::{operation as what, right};
 use ordenes::line::function;
 use ordenes::manager::{Answer, Parts, Reader};
+use ordenes::who::Who;
 use std::ffi::c_void;
 use std::thread;
 
@@ -35,6 +37,7 @@ const INVALID_PARAMETER: u32 = 87;
 struct Client {
     process: usize,
     level: u32,
+    who: Who,
     /// The path of its program.
     program: String,
 }
@@ -52,7 +55,7 @@ fn attend(client: &Client, request: &mut Reader) -> Answer<Parts> {
     let operation = request.number()?;
     let nothing = |()| Parts::default();
     match operation {
-        what::LIST => return manager::list(client.level, request),
+        what::LIST => return manager::list(&client.who, request),
         what::NEXT => {
             let (number, result) = (request.number()?, request.small()?);
             return manager::next(native::id_of(client.process), number, result);
@@ -64,6 +67,13 @@ fn attend(client: &Client, request: &mut Reader) -> Answer<Parts> {
             session::listen(request.number()? as usize, request.number()? != 0);
             return Ok(Parts::default());
         }
+        what::SESSION_OWNER => {
+            if client.level < integrity::SYSTEM {
+                return Err(ACCESS_DENIED);
+            }
+            tasks::owner_changed(request.number()? != 0);
+            return Ok(Parts::default());
+        }
         what::SESSION_STATE => {
             let (is_locked, is_disconnected) = session::is_locked();
             return Ok(Parts::default().number(is_locked).number(is_disconnected));
@@ -71,7 +81,7 @@ fn attend(client: &Client, request: &mut Reader) -> Answer<Parts> {
         _ => {}
     }
     if (what::TASKS..=what::SET_TASK_SECURITY).contains(&operation) {
-        return tasks::attend(client.level, operation, request);
+        return tasks::attend(&client.who, operation, request);
     }
     if (what::CHANNELS..=what::WAIT_EVENTS).contains(&operation) {
         let process = native::id_of(client.process);
@@ -79,9 +89,9 @@ fn attend(client: &Client, request: &mut Reader) -> Answer<Parts> {
     }
     let name = request.text()?;
     // What each thing needs, of who can use that service.
-    let need = |right| manager::need(&name, client.level, right);
+    let need = |right| manager::need(&name, &client.who, right);
     match operation {
-        what::OPEN => return manager::own_name(&name, client.level),
+        what::OPEN => return manager::own_name(&name, &client.who),
         what::DISPLAY_NAME => return manager::display_name(&name),
         what::KEY_NAME => return manager::key_name(&name),
         what::STATUS => need(right::QUERY_STATUS)?,
@@ -119,7 +129,7 @@ fn attend(client: &Client, request: &mut Reader) -> Answer<Parts> {
             if parts & (access::OWNER_PART | access::GROUP_PART) != 0 {
                 need(right::WRITE_OWNER)?;
             }
-            manager::set_security(&name, client.level, parts, request.take()?)
+            manager::set_security(&name, &client.who, parts, request.take()?)
         }
         what::CREATE => manager::create(&name, request),
         what::DELETE => manager::delete(&name),
@@ -141,7 +151,7 @@ fn attend(client: &Client, request: &mut Reader) -> Answer<Parts> {
             for bits in &mut new {
                 *bits = request.small()?;
             }
-            audit::set_policy(new, client.level)
+            audit::set_policy(new, client.level, native::id_of(client.process))
         }
         _ => Err(NOT_SUPPORTED),
     }
@@ -172,6 +182,7 @@ unsafe extern "system" fn serve(
     let client = Client {
         process,
         level,
+        who: Who::of_process(process, level),
         program,
     };
     // SAFETY: the same.
@@ -215,6 +226,7 @@ fn main() {
     thread::spawn(tasks::listen);
     thread::spawn(session::watch);
     thread::spawn(names::serve);
+    thread::spawn(superfetch::watch);
     thread::spawn(watch_networks);
     // SAFETY: it is of that type. It only returns if this is not the one that the kernel has opened.
     unsafe { std::mem::transmute::<*const c_void, extern "system" fn(Serve)>(start)(serve) };

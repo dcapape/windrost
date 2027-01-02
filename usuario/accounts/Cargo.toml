@@ -1,0 +1,15 @@
+[package]
+name = "accounts-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "lsass"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+accounts = { path = "../../accounts", features = ["keeper"] }
+comun = { path = "../../comun" }
+ordenes = { path = "../ordenes" }

@@ -7,7 +7,7 @@ use crate::file::{Handle, reach};
 use crate::memory::LocalAlloc;
 use crate::native::NtSecurityControl;
 use crate::registry::{RegCloseKey, security as keys};
-use crate::security::{GetLengthSid, IsValidSid, level_of};
+use crate::security::{GetLengthSid, IsValidSid, who_of};
 use crate::text::{pointer, to_wide, wide};
 use crate::{Bool, FALSE, GetLastError, TRUE, check, error, fail, finish};
 use alloc::vec::Vec;
@@ -23,6 +23,8 @@ const IS_KERNEL_OBJECT: u32 = 6;
 /// `SE_REGISTRY_KEY` and `SE_REGISTRY_WOW64_32KEY`.
 const IS_KEY: u32 = 4;
 const IS_KEY_32: u32 = 12;
+/// The stations and desktops of `user32`, which are the same for everyone.
+const IS_WINDOW_OBJECT: u32 = 7;
 
 // --- Leer ---
 
@@ -351,6 +353,9 @@ pub unsafe extern "system" fn SetSecurityInfo(
 ) -> u32 {
     let is_key =
         matches!(kind, IS_KEY | IS_KEY_32) || kind == IS_KERNEL_OBJECT && keys::is_key(object);
+    if kind == IS_WINDOW_OBJECT {
+        return 0;
+    }
     if kind != IS_FILE && kind != IS_KERNEL_OBJECT && !is_key {
         return error::NOT_SUPPORTED;
     }
@@ -485,7 +490,7 @@ pub unsafe extern "system" fn AccessCheck(
         return fail(INVALID_DESCRIPTOR);
     };
     let client = if client == 0 { token::IN_USE } else { client };
-    let Some(level) = level_of(client) else {
+    let Some(who) = who_of(client) else {
         return FALSE;
     };
     let Some(confined) = crate::container::data_of(client) else {
@@ -500,8 +505,10 @@ pub unsafe extern "system" fn AccessCheck(
                 return fail(INVALID_ACL);
             };
             let owner = whole.parts[0].as_deref().unwrap_or_default();
-            let mut all = access::granted(Rules(rules), owner, level, |given| map(given, mapping));
-            if level >= integrity::HIGH {
+            let mut all = access::granted(Rules(rules), owner, who.identity(), |given| {
+                map(given, mapping)
+            });
+            if who.level >= integrity::HIGH {
                 all |= file::WRITE_OWNER;
             }
             if !confined.is_empty() {

@@ -11,7 +11,7 @@ UEFI and is developed and tested on VirtualBox.
 > [!NOTE]
 > windrost is an experimental project. It is not a replacement for Windows, its security has
 > not been audited, and outside virtual machines it has only been tried on one laptop. Inside windrost the interface is
-> still in Spanish, except for some programs that also have English, such as the firewall and the font viewer, and so are
+> still in Spanish, except for some programs that also have English, such as the firewall, the font viewer and the image viewer, and so are
 > most source comments; this documentation and the build tool (`xtask`) are
 > in English.
 
@@ -42,7 +42,10 @@ UEFI and is developed and tested on VirtualBox.
 - **3D graphics without a GPU.** Direct3D 8 to 12, Vulkan 1.4 and OpenGL 4.6 run on the CPU, through
   DXVK, vkd3d-proton and Mesa.
 - **A complete desktop.** Taskbar, Start menu with search, desktop icons, console windows, task
-  manager, settings, text editor, registry editor, video and music player and an early web browser.
+  manager, settings, text editor, registry editor, image viewer, video and music player and an early web
+  browser.
+- **Touch screens.** Those of USB, and those of laptops and tablets through I2C, with a driver that is [outside the kernel](docs/user-guide.md#touch-screens), and
+  an [on-screen keyboard](docs/user-guide.md#on-screen-keyboard).
 - **Fonts to write with.** A [pack](docs/user-guide.md#fonts) of 18 free families, three of them with the
   widths of Calibri, Cambria and Georgia, and a viewer that shows and installs fonts.
 - **The Windows command line.** `cmd` with its `.bat` files, and commands such as `robocopy`, `findstr`,
@@ -52,6 +55,8 @@ UEFI and is developed and tested on VirtualBox.
 - **Services, scheduled tasks and permissions.** With `sc`, `schtasks` and `icacls`, and with the
   windows of the services (`services.msc`) and the tasks (`taskschd.msc`). There is an event log, with
   its window (`eventvwr`), and registry keys have permissions too. Who uses a file or a key can be audited. Those of a file are also in its properties.
+- **Several users.** Each account has its password, its folder and its settings, and the kernel keeps the
+  others out of them. `lusrmgr.msc`, `net user` and `net localgroup` manage the accounts and the groups.
 - **Device Manager.** `devmgmt.msc` shows the hardware of the computer, the driver of each device and the
   problems that it has, like the one of Windows. The programs also find it, with `setupapi` and `cfgmgr32`.
 - **Shared folders.** `net use` and `net share` use the folders of other computers and share yours, with
@@ -93,7 +98,7 @@ All of these were taken inside windrost, running in a virtual machine.
 
 ### Requirements
 
-- 64-bit Windows, where windrost is built.
+- 64-bit Windows, where windrost is built. It can also be built [on Linux](docs/development.md#on-linux).
 - [Rust](https://rustup.rs) and [VirtualBox](https://www.virtualbox.org).
 - An Internet connection the first time, to download the [third-party components](#third-party-components).
 
@@ -189,7 +194,7 @@ missing.
 | `ntdll` | System calls, DLL loader, heap, thread synchronization, exceptions | |
 | `kernel32` | Processes, threads, files, memory, consoles, the registry | `advapi32`, `userenv`, `bcryptprimitives`, `psapi`, `pdh`, `powrprof`, `setupapi`, `cfgmgr32`, `netapi32`, `authz`, `avrt`, `cryptsp`, `imagehlp`, `normaliz`, `dbghelp`, `lz32`, `wtsapi32`, `hid`¹, `winusb`¹, `bluetoothapis`, `bthprops.cpl`, `winscard`¹, `winbio`¹, `tbs`¹, `newdev`¹, `credui`¹, `mpr`, `httpapi`¹, `fwpuclnt`¹, `ndfapi`¹, `nci`¹, `cldapi`¹, `ktmw32`¹, `rstrtmgr`¹, `dbgeng`¹, `sas`¹ |
 | `kernelbase` | The functions that Windows has here and not in `kernel32`; the rest are those of `kernel32` | |
-| `msi` | Which products `msiexec` has installed; it does not install anything | |
+| `msi` | The documented functions of Windows Installer: packages, transforms, patches, and installing and removing | |
 | `wevtapi` | The event log: queries, subscriptions and bookmarks | |
 | `aclui` | The page with the permissions of what each program keeps | |
 | `sfc` | Which files belong to the system, for the installers | |
@@ -210,7 +215,7 @@ missing.
 | `d3dcompiler_47`² | The HLSL shader compiler | `d3dcompiler_43`, `d3dcompiler_46` |
 | `usp10` | Uniscribe: text in several scripts and directions | |
 | `uxtheme` | Visual styles; answers that they are turned off | |
-| `dwmapi` | Desktop composition; there are no transparent frames. Also what `d3d11` lacks for the apps of the store | `dcomp`¹ |
+| `dwmapi` | Desktop composition: clear frames, cloaked windows and thumbnails, without blur or mica. Also what `d3d11` lacks for the apps of the store | `dcomp`¹ |
 | `imm32` | Input methods; answers that there are none | |
 | `oleacc` | Accessibility (`IAccessible`) | |
 | **Controls and dialogs** | | |
@@ -284,9 +289,10 @@ These seven are not ours. They are included as their projects publish them:
 | [`kmdf/`](kmdf) | The framework that most of today's Windows drivers are made with |
 | [`ndis/`](ndis) | What the Windows drivers of network cards are made with |
 | [`usbd/`](usbd) | What the Windows drivers of USB devices are made with |
-| [`wifi/`](wifi) | The wifi protocols and, apart, the keys of WPA2 and WPA3 and the drivers of the real cards, with made-up access points and chips to test them |
+| [`wifi/`](wifi) | The wifi protocols and, apart, the keys of WPA2 and WPA3 and the drivers of the real cards, each one in a file that is only loaded if its card is there, with made-up access points and chips to test them |
 | [`programas/`](programas), [`ejemplos/`](ejemplos) | Test programs |
-| [`i2c/`](i2c) | The touchpad and the loudspeaker amplifiers of some laptops, with a made-up laptop to test them |
+| [`i2c/`](i2c) | The touchpad, the touch screen and the loudspeaker amplifiers of some laptops, with a made-up laptop to test them |
+| [`touch/`](touch) | What touch screens say and what the fingers mean, with made-up ones to test them |
 | [`usb/`](usb) | The USB hubs, the reports of HID devices and the descriptors for WinUSB, with made-up ones to test them |
 | [`cortes/`](cortes) | Power-loss simulator for the file system |
 | [`xtask/`](xtask) | Build tool: generates the ISO, controls VirtualBox and runs the tests |
@@ -316,7 +322,7 @@ Registry tests run only inside windrost, never on the host, as the
   acceleration. Of real computers, only one laptop has been tried. Use only
   [the image that keeps `C:` in memory](docs/user-guide.md#without-any-disk) on them: the normal one looks
   for disks.
-- **USB and Bluetooth:** only keyboards, mice, USB sticks with FAT32, exFAT or NTFS, and, over Bluetooth, also
+- **USB and Bluetooth:** only keyboards, mice, USB sticks with FAT32, exFAT or NTFS (and Btrfs or ZFS, only to read them), and, over Bluetooth, also
   loudspeakers and headphones. Programs can talk on their own to HID and WinUSB devices.
   Of the Bluetooth adapters that need a firmware file, only those of MediaTek have it, and no real
   adapter has been tested yet.
@@ -332,8 +338,9 @@ Registry tests run only inside windrost, never on the host, as the
 - **Programs:** only 64-bit ones. Direct3D 12 stops at feature level 11_1.
 - **Network:** the firewall has no profiles for each kind of network, and IPv6 has not been tested on a
   real network.
-- **Security:** there is a single user. Programs ask before changing the system, but, unless you change the
-  permissions of a file, they can read and change all of yours. The disk is not encrypted, the sandbox
+- **Security:** programs ask before changing the system, but, unless you change the permissions of a file,
+  they can read and change all of yours. Accounts are kept apart from each other, but only one can be signed in
+  at a time. The disk is not encrypted, with or without a password, the sandbox
   of the web browser is recent, and nobody has audited any of this, so do not use windrost with sensitive
   data.
 - **Printing:** only to a PDF file.

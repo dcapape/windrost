@@ -3,7 +3,6 @@
 
 use super::security::Own;
 use crate::national::upper;
-use crate::security::USER_TEXT;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 use core::cmp::Ordering;
@@ -33,6 +32,9 @@ const FIRST: Id = 16;
 pub const LATER: Id = 1 << 62;
 /// From here up to the previous one, those of a transaction that has not been committed yet.
 pub const TRANSACTED: Id = 1 << 61;
+/// From here up to the previous one, those that programs create in what belongs to the user, which is
+/// saved apart.
+const HIVE: Id = 1 << 60;
 const MACHINE_MICROSOFT: Id = LATER;
 const MACHINE_WINDOWS: Id = LATER + 1;
 pub const CURRENT_VERSION: Id = LATER + 2;
@@ -47,6 +49,15 @@ pub const SOFTWARE_32: Id = LATER + 6;
 const POLICIES: Id = LATER + 7;
 /// When the user is asked whether a program can have more rights (see `usuario/uac`).
 const ACCOUNT_CONTROL: Id = LATER + 8;
+const MACHINE_NT: Id = LATER + 9;
+/// Which Windows this is, for the programs and installers that look for it here and do not ask.
+pub const NT_VERSION: Id = LATER + 10;
+const VISUAL_STUDIO: Id = LATER + 11;
+const VISUAL_STUDIO_14: Id = LATER + 12;
+const VISUAL_C_14: Id = LATER + 13;
+const VISUAL_C_RUNTIMES: Id = LATER + 14;
+/// The other place where the Visual C++ package is looked for.
+pub const VISUAL_C_RUNTIME: Id = LATER + 15;
 /// What Windows has there. Some programs look at the first one to find out whether they can ask.
 const ACCOUNT_CONTROL_VALUES: [(&str, u32); 3] = [
     ("EnableLUA", 1),
@@ -56,10 +67,11 @@ const ACCOUNT_CONTROL_VALUES: [(&str, u32); 3] = [
 
 /// The ones that always exist, which are not saved and cannot be deleted. `Software` has to be
 /// there: some programs open it without creating it.
-const FIXED: [(Id, Id, &str); 22] = [
+const FIXED: [(Id, Id, &str); 29] = [
     (MACHINE, 0, ""),
     (USERS, 0, ""),
-    (USER, USERS, USER_TEXT),
+    // Its name is the identifier of its user.
+    (USER, USERS, ""),
     (MACHINE_SOFTWARE, MACHINE, "SOFTWARE"),
     (USER_SOFTWARE, USER, "Software"),
     (MACHINE_CLASSES, MACHINE_SOFTWARE, "Classes"),
@@ -84,14 +96,40 @@ const FIXED: [(Id, Id, &str); 22] = [
     (SOFTWARE_32, MACHINE_SOFTWARE, "WOW6432Node"),
     (POLICIES, CURRENT_VERSION, "Policies"),
     (ACCOUNT_CONTROL, POLICIES, "System"),
+    (MACHINE_NT, MACHINE_MICROSOFT, "Windows NT"),
+    (NT_VERSION, MACHINE_NT, "CurrentVersion"),
+    (VISUAL_STUDIO, MACHINE_MICROSOFT, "VisualStudio"),
+    (VISUAL_STUDIO_14, VISUAL_STUDIO, "14.0"),
+    (VISUAL_C_14, VISUAL_STUDIO_14, "VC"),
+    (VISUAL_C_RUNTIMES, VISUAL_C_14, "Runtimes"),
+    (VISUAL_C_RUNTIME, VISUAL_C_RUNTIMES, "x64"),
 ];
 
 fn is_fixed(id: Id) -> bool {
     !(FIRST..LATER).contains(&id)
 }
 
+/// Each of the two that the registry is saved in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Part {
+    /// What all the accounts share.
+    Machine,
+    /// `HKEY_CURRENT_USER`.
+    User,
+}
+
+/// The one of a key, by its number. Those of a transaction do not say it (see `Tree::part`).
+fn part_of(id: Id) -> Part {
+    match id {
+        USER | USER_SOFTWARE | USER_CLASSES | ENVIRONMENT | HIVE..TRANSACTED => Part::User,
+        _ => Part::Machine,
+    }
+}
+
 /// A program or a user: its number in `Tree::names`. Zero if unknown.
 type Name = u32;
+/// The first of those that are noted along with what belongs to the user.
+const NAMES_OF_USER: Name = 1 << 31;
 /// The "program" of what comes from the factory.
 const MIOS: Name = 1;
 
@@ -230,13 +268,35 @@ pub enum Change {
 #[derive(Clone)]
 pub struct Tree {
     keys: BTreeMap<Id, Key>,
-    next: Id,
-    pub boot: i64,
+    /// The next number in what all share, and in what belongs to the user.
+    next: [Id; 2],
+    /// In a transaction, the next one in it.
+    next_transacted: Option<Id>,
+    /// Of each part, the second in which the machine was turned on for its last change.
+    boots: [i64; 2],
+    /// Whose `HKEY_CURRENT_USER` it is.
+    pub user: Vec<u8>,
     /// Keys that a program created before they were fixed, and which one each of them is now.
     replaced: Vec<(Id, Id)>,
     names: BTreeMap<Name, Vec<u16>>,
     /// Who what is being applied belongs to.
     author: Mark,
+}
+
+/// The names that are noted in each part. The first one is nobody's.
+fn names_of(part: Part) -> core::ops::Range<Name> {
+    match part {
+        Part::Machine => MIOS..NAMES_OF_USER,
+        Part::User => NAMES_OF_USER..Name::MAX,
+    }
+}
+
+/// The number that a key of the user has apart from the rest.
+fn set_apart(id: Id) -> Id {
+    match is_fixed(id) || id >= HIVE {
+        true => id,
+        false => id | HIVE,
+    }
 }
 
 /// Order of the names, case-insensitive.
@@ -253,8 +313,10 @@ impl Tree {
     pub const fn empty() -> Self {
         Self {
             keys: BTreeMap::new(),
-            next: FIRST,
-            boot: 0,
+            next: [FIRST, HIVE],
+            next_transacted: None,
+            boots: [0; 2],
+            user: Vec::new(),
             replaced: Vec::new(),
             names: BTreeMap::new(),
             author: FACTORY,
@@ -263,10 +325,13 @@ impl Tree {
 
     /// Only with the fixed part. Whatever is applied to it also counts as factory, until
     /// `finish_factory`.
-    pub fn new() -> Self {
+    pub fn new(user: &[u8]) -> Self {
         let mut tree = Self::empty();
+        tree.user = user.to_vec();
+        let user = crate::security::text_of(user);
         tree.names.insert(MIOS, "windrost".encode_utf16().collect());
         for (id, parent, name) in FIXED {
+            let name = if id == USER { &user } else { name };
             tree.insert(
                 id,
                 Key {
@@ -298,15 +363,30 @@ impl Tree {
         self.names.get(&name).map_or(&[], |text| text)
     }
 
-    /// What has to be put before some changes so that it is known who they belong to.
-    pub fn sign(&self, time: i64, program: &[u16], user: &[u16]) -> Vec<Change> {
+    /// The part of a key.
+    pub fn part(&self, id: Id) -> Part {
+        let mut id = self.actual(id);
+        while (TRANSACTED..LATER).contains(&id) {
+            match self.parent(id) {
+                Some(parent) => id = parent,
+                None => return Part::Machine,
+            }
+        }
+        part_of(id)
+    }
+
+    /// What has to be put before some changes in that part so that it is known who they belong to.
+    pub fn sign(&self, part: Part, time: i64, program: &[u16], user: &[u16]) -> Vec<Change> {
         let mut changes = Vec::new();
-        let mut next = self.names.keys().next_back().map_or(MIOS, |&last| last) + 1;
+        let own = names_of(part);
+        let last = self.names.range(own.clone()).next_back();
+        let mut next = last.map_or(own.start, |(&last, _)| last) + 1;
         let mut number = |text: &[u16]| {
             if text.is_empty() {
                 return 0;
             }
-            if let Some((&name, _)) = self.names.iter().find(|(_, known)| *known == text) {
+            let mut known = self.names.range(own.clone());
+            if let Some((&name, _)) = known.find(|(_, known)| *known == text) {
                 return name;
             }
             changes.push(Change::Name(next, text.to_vec()));
@@ -347,7 +427,7 @@ impl Tree {
 
     /// The keys that are created from here on get numbers that the real ones do not have.
     pub fn start_transacted(&mut self) {
-        self.next = TRANSACTED;
+        self.next_transacted = Some(TRANSACTED);
         self.author = Mark::default();
     }
 
@@ -372,9 +452,26 @@ impl Tree {
         }
     }
 
-    /// Number for the next key.
-    pub fn next(&self) -> Id {
-        self.next
+    /// Number for the next key inside that one.
+    pub fn next(&self, parent: Id) -> Id {
+        self.next_transacted
+            .unwrap_or_else(|| self.next_in(self.part(parent)))
+    }
+
+    /// The same, without a transaction.
+    pub fn next_in(&self, part: Part) -> Id {
+        self.next[part as usize]
+    }
+
+    /// What distinguishes a key from those of the other users too.
+    pub fn unique(&self, id: Id) -> Id {
+        let id = self.actual(id);
+        let account = accounts::id_of(&self.user).unwrap_or(0);
+        match self.part(id) {
+            Part::Machine => id,
+            // None of the two has so many keys.
+            Part::User => id ^ (Id::from(account) << 24),
+        }
     }
 
     /// Where a key is among those of its parent, or where it should be.
@@ -424,9 +521,14 @@ impl Tree {
         }
     }
 
-    pub fn remove_volatile(&mut self) {
+    pub fn boot(&self, part: Part) -> i64 {
+        self.boots[part as usize]
+    }
+
+    pub fn remove_volatile(&mut self, part: Part) {
         let volatile = self.keys.iter().filter(|(_, key)| key.volatile);
-        let volatile: Vec<Id> = volatile.map(|(&id, _)| id).collect();
+        let volatile = volatile.map(|(&id, _)| id);
+        let volatile: Vec<Id> = volatile.filter(|&id| part_of(id) == part).collect();
         for id in volatile {
             self.remove(id);
         }
@@ -438,14 +540,25 @@ impl Tree {
         replaced.map_or(id, |(_, new)| *new)
     }
 
+    /// Applies some of those that are saved in that part.
+    pub fn apply_all(&mut self, part: Part, changes: Vec<Change>) {
+        for change in changes {
+            match change {
+                Change::Boot(boot) => {
+                    if self.boot(part) != boot {
+                        self.remove_volatile(part);
+                    }
+                    self.boots[part as usize] = boot;
+                }
+                change => self.apply(change),
+            }
+        }
+    }
+
     pub fn apply(&mut self, change: Change) {
         match change {
-            Change::Boot(boot) => {
-                if self.boot != boot {
-                    self.remove_volatile();
-                }
-                self.boot = boot;
-            }
+            // Only what is saved says it.
+            Change::Boot(_) => {}
             Change::Name(name, text) => {
                 self.names.insert(name, text);
             }
@@ -458,7 +571,13 @@ impl Tree {
                 name,
                 class,
             } => {
-                self.next = self.next.max(id + 1);
+                match &mut self.next_transacted {
+                    Some(next) if (TRANSACTED..LATER).contains(&id) => *next = (*next).max(id + 1),
+                    _ => {
+                        let next = &mut self.next[part_of(id) as usize];
+                        *next = (*next).max(id + 1);
+                    }
+                }
                 let parent = self.actual(parent);
                 if let Some(fixed) = self.child(parent, &name).filter(|&id| is_fixed(id)) {
                     self.replaced.push((id, fixed));
@@ -557,16 +676,76 @@ impl Tree {
         }
     }
 
-    /// The changes that, applied to a new registry, produce this one.
-    pub fn snapshot(&self) -> Vec<Change> {
-        let mut changes = alloc::vec![Change::Boot(self.boot)];
-        let names = self.names.iter().filter(|(name, _)| **name != MIOS);
+    /// The changes that, applied to a new registry, produce that part of this one.
+    pub fn snapshot(&self, part: Part) -> Vec<Change> {
+        let mut changes = alloc::vec![Change::Boot(self.boot(part))];
+        let names = self.names.range(names_of(part));
+        let names = names.filter(|(name, _)| **name != MIOS);
         changes.extend(names.map(|(&name, text)| Change::Name(name, text.clone())));
         // Parents go before children because their number is lower.
-        for (&id, key) in &self.keys {
+        for (&id, key) in self.keys.iter().filter(|(id, _)| part_of(**id) == part) {
             key.describe(id, &key.name, &mut changes);
         }
         changes
+    }
+
+    /// In the journals of before there were several accounts, what belongs to the user is among the
+    /// rest: it gets the numbers that it will have when it is saved apart. They are always the same
+    /// ones, so that whoever has read it before and after knows the same keys.
+    pub fn set_user_apart(&mut self) {
+        let mut pending = alloc::vec![USER];
+        while let Some(id) = pending.pop() {
+            let Some(mut key) = self.keys.remove(&id) else {
+                continue;
+            };
+            pending.extend(&key.children);
+            for child in &mut key.children {
+                *child = set_apart(*child);
+            }
+            if id != USER {
+                key.parent = set_apart(key.parent);
+            }
+            let traces = key.values.iter_mut().map(|value| &mut value.trace);
+            for trace in traces.chain([&mut key.trace]) {
+                for mark in [&mut trace.created, &mut trace.modified] {
+                    for name in [&mut mark.program, &mut mark.user] {
+                        *name = self.set_name_apart(*name);
+                    }
+                }
+            }
+            self.keys.insert(set_apart(id), key);
+        }
+        for (old, new) in &mut self.replaced {
+            if part_of(*new) == Part::User {
+                *old = set_apart(*old);
+            }
+        }
+        self.next[Part::User as usize] = set_apart(self.next_in(Part::Machine));
+        self.boots[Part::User as usize] = self.boot(Part::Machine);
+    }
+
+    /// Leaves what belongs to the user as if nobody had touched it.
+    pub fn clear_user(&mut self) {
+        let new = Self::new(&self.user);
+        self.keys.retain(|&id, _| part_of(id) == Part::Machine);
+        let own = new.keys.into_iter();
+        self.keys
+            .extend(own.filter(|(id, _)| part_of(*id) == Part::User));
+        self.replaced
+            .retain(|(_, new)| part_of(*new) == Part::Machine);
+        self.names.retain(|&name, _| name < NAMES_OF_USER);
+        self.next[Part::User as usize] = HIVE;
+    }
+
+    fn set_name_apart(&mut self, name: Name) -> Name {
+        match self.names.get(&name) {
+            Some(text) if name != MIOS && name < NAMES_OF_USER => {
+                let text = text.clone();
+                self.names.insert(name | NAMES_OF_USER, text);
+                name | NAMES_OF_USER
+            }
+            _ => name,
+        }
     }
 
     /// The changes that give a key another name: it is removed and put back with what it has

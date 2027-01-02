@@ -2,7 +2,7 @@
 //! the program the registry says or, if they are text, with the notepad. Internet addresses go to the
 //! browser.
 
-use crate::associations::{browser, is_media, media_player, notepad};
+use crate::associations::{VIEWER, browser, is_media, is_picture, is_video, media_player, notepad};
 use crate::explorer::choose_program;
 use crate::items::{COMPUTER_NAME, Place, resolve};
 use crate::more::open_folder;
@@ -51,6 +51,19 @@ pub struct Created {
 unsafe extern "system" {
     fn CloseHandle(handle: u64) -> i32;
     pub fn CreateProcessW(
+        program: *const u16,
+        line: *mut u16,
+        process_security: u64,
+        thread_security: u64,
+        inherit: i32,
+        flags: u32,
+        variables: u64,
+        folder: *const u16,
+        startup: *const Startup,
+        result: *mut Created,
+    ) -> i32;
+    pub fn CreateProcessAsUserW(
+        token: u64,
         program: *const u16,
         line: *mut u16,
         process_security: u64,
@@ -309,6 +322,9 @@ pub fn associated(extension: &[u16]) -> Option<Vec<u16>> {
         if same(extension, &wide(".msi")) {
             return Some(wide(r#""C:\Windows\System32\msiexec.exe" /i "%1""#));
         }
+        if same(extension, &wide(".msp")) {
+            return Some(wide(r#""C:\Windows\System32\msiexec.exe" /p "%1""#));
+        }
         if same(extension, &wide(".msc")) {
             return Some(wide(r#""C:\Windows\System32\mmc.exe" "%1" %*"#));
         }
@@ -316,6 +332,9 @@ pub fn associated(extension: &[u16]) -> Option<Vec<u16>> {
             && let Some(player) = media_player()
         {
             return Some([&[QUOTE], &player[..], &wide("\" \"%1\"")].concat());
+        }
+        if is_picture(extension) || is_video(extension) {
+            return Some([&[QUOTE], &wide(VIEWER)[..], &wide("\" \"%1\"")].concat());
         }
         if same(extension, &wide(".wav")) {
             return Some(wide(r#""C:\Windows\System32\player.exe" "%1""#));

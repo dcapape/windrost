@@ -3,9 +3,11 @@
 use crate::{Result, clipboard, shared, stick};
 use std::fs::File;
 use std::io::{Seek, SeekFrom, Write};
+#[cfg(windows)]
 use std::os::windows::io::{AsRawHandle, RawHandle};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+#[cfg(windows)]
 use std::ptr;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -62,19 +64,31 @@ pub struct Vm<'a> {
     /// Memory.
     pub megabytes: u32,
     pub processors: u32,
+    /// Its disk is deleted afterwards, so nothing is lost if the power of this computer fails.
+    pub is_temporary: bool,
 }
 
+/// One of the programs of VirtualBox, without the end of its name.
 pub fn program(name: &str) -> PathBuf {
-    let dir = std::env::var_os("VBOX_MSI_INSTALL_PATH").map_or_else(
-        || PathBuf::from(r"C:\Program Files\Oracle\VirtualBox"),
-        PathBuf::from,
-    );
-    dir.join(name)
+    let (variable, usual) = match cfg!(windows) {
+        true => (
+            "VBOX_MSI_INSTALL_PATH",
+            r"C:\Program Files\Oracle\VirtualBox",
+        ),
+        false => ("VBOX_APP_HOME", "/usr/lib/virtualbox"),
+    };
+    let dir = std::env::var_os(variable).map_or_else(|| PathBuf::from(usual), PathBuf::from);
+    dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
 }
 
 fn manage(args: &[&str]) -> Result<String> {
-    let exe = program("VBoxManage.exe");
-    let out = Command::new(&exe)
+    let exe = program("VBoxManage");
+    let mut command = Command::new(&exe);
+    if !cfg!(windows) {
+        // Without a language, as in the session of a server, it only takes paths in ASCII.
+        command.env("LC_ALL", "C.UTF-8");
+    }
+    let out = command
         .args(args)
         .output()
         .map_err(|e| format!("could not run {}: {e}", exe.display()))?;
@@ -96,6 +110,9 @@ fn numbers(device: &str) -> Result<(u16, u16)> {
 /// The USB hub of this Windows that a device is plugged into. `None` if Windows does not have it,
 /// also because VirtualBox does.
 pub fn hub_of(device: &str) -> Result<Option<String>> {
+    if !cfg!(windows) {
+        return Err("adapters can only be taken from Windows for now".into());
+    }
     let (vendor, product) = numbers(device)?;
     let script = format!(
         "$device = Get-PnpDevice -PresentOnly | \
@@ -202,6 +219,13 @@ pub fn create_test_disk(path: &Path, megabytes: u32) -> Result {
     Ok(())
 }
 
+/// Other systems leave out by themselves what has not been written.
+#[cfg(not(windows))]
+fn make_sparse(_: &File) -> Result {
+    Ok(())
+}
+
+#[cfg(windows)]
 fn make_sparse(file: &File) -> Result {
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -527,9 +551,23 @@ impl Vm<'_> {
             self.attach("0", "hdd", text(disk)?)?;
             // By default it ignores it when the kernel asks for what was written to really
             // reach the disk, and a power cut on this machine could scramble it.
-            manage(&["setextradata", self.name, &ignore_flush("piix3ide"), "0"])?;
+            self.heed_flush("piix3ide")?;
         }
         Ok(())
+    }
+
+    /// A PCI device that windrost does not drive: an old storage controller, with nothing on it. The
+    /// machine must be switched off.
+    pub fn add_spare_controller(&self) -> Result {
+        let add = [
+            "--name",
+            "Spare",
+            "--add",
+            "scsi",
+            "--controller",
+            "LSILogic",
+        ];
+        manage(&[&["storagectl", self.name], &add[..]].concat()).map(drop)
     }
 
     /// Changes a part of the machine, which must be switched off and already have everything else.
@@ -563,7 +601,11 @@ impl Vm<'_> {
         // What is said of a disk that is not there keeps the machine from starting.
         manage(&["setextradata", self.name, &ignore_flush("piix3ide")])?;
         let add = ["--name", NEW, "--add", bus, "--controller", controller];
-        manage(&[&["storagectl", self.name], &add[..]].concat())?;
+        let mut add = [&["storagectl", self.name], &add[..]].concat();
+        if self.has_lazy_disk() {
+            add.extend(["--hostiocache", "on"]);
+        }
+        manage(&add)?;
         let mut media = vec![("0", "hdd", disk.as_str())];
         if kind == Storage::Sata {
             // As a machine made by hand, which has no other one.
@@ -580,7 +622,19 @@ impl Vm<'_> {
             manage(&[&["storageattach", self.name], &to[..], &medium].concat())?;
         }
         // As in `configure`.
-        manage(&["setextradata", self.name, &ignore_flush(device), "0"]).map(drop)
+        self.heed_flush(device)
+    }
+
+    /// On a server with hard drives, making sure of each thing takes so long, up to ten seconds, that
+    /// the kernel takes the disk for broken. The cuts of power of the tests do not need it: they stop the
+    /// machine, and this computer still has everything that it wrote.
+    fn has_lazy_disk(&self) -> bool {
+        self.is_temporary && !cfg!(windows)
+    }
+
+    fn heed_flush(&self, device: &str) -> Result {
+        let ignores = if self.has_lazy_disk() { "1" } else { "0" };
+        manage(&["setextradata", self.name, &ignore_flush(device), ignores]).map(drop)
     }
 
     /// Plugs an Intel HD Audio card into the machine, which must be switched off. It is heard on
@@ -679,6 +733,50 @@ impl Vm<'_> {
         manage(&[&["modifyvm", self.name][..], &devices].concat()).map(drop)
     }
 
+    /// A screen that feels several fingers, by USB.
+    pub fn use_touch_screen(&self) -> Result {
+        manage(&["modifyvm", self.name, "--mouse", "usbmultitouch"]).map(drop)
+    }
+
+    /// Puts fingers on the screen. Between semicolons go the places of all those that there are at a
+    /// time, such as `100,200 300,200`, or `-` for each one that is not, or how long to wait, such as `=500`.
+    fn use_fingers(&self, steps: &str) -> Result {
+        if cfg!(windows) {
+            return Err("only on Linux is it known how to put fingers on the screen".into());
+        }
+        let script = format!(
+            "import time, vboxapi
+manager = vboxapi.VirtualBoxManager(None, None)
+session = manager.getSessionObject()
+machine = manager.getVirtualBox().findMachine({:?})
+machine.lockMachine(session, manager.constants.LockType_Shared)
+mouse = session.console.mouse
+before, start = {{}}, time.monotonic()
+for step in {steps:?}.split(';'):
+    if step.startswith('='):
+        time.sleep(int(step[1:]) / 1000)
+        continue
+    # VirtualBox counts from one.
+    places = {{n: [int(at) + 1 for at in one.split(',')] for n, one in enumerate(step.split()) if ',' in one}}
+    all = [(x | y << 16 | n << 32 | 3 << 40) for n, (x, y) in places.items()]
+    # Of those that are no longer there, it is said where they were.
+    all += [(x | y << 16 | n << 32) for n, (x, y) in before.items() if n not in places]
+    if all:
+        mouse.putEventMultiTouch(len(all), all, True, int((time.monotonic() - start) * 1000))
+    before = places
+    time.sleep(0.03)
+session.unlockMachine()
+",
+            self.name
+        );
+        let out = Command::new("python3").arg("-c").arg(script).output()?;
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            return Err(format!("could not put the fingers:\n{stderr}").into());
+        }
+        Ok(())
+    }
+
     /// A USB disc drive, with a disc in it.
     pub fn plug_usb_disc(&self, iso: &Path) -> Result {
         manage(&["storagectl", self.name, "--name", "USB", "--add", "usb"])?;
@@ -699,9 +797,10 @@ impl Vm<'_> {
 
     /// The one that the test plugs in and out.
     fn stick(&self) -> &'static stick::Shape {
-        match self.name.ends_with("usb-eject") {
-            true => &stick::EJECTED,
-            false => &stick::USUAL,
+        match self.name {
+            name if name.ends_with("usb-eject") => &stick::EJECTED,
+            name if name.ends_with("device-notices") => &stick::NOTICED,
+            _ => &stick::USUAL,
         }
     }
 
@@ -854,10 +953,7 @@ impl Vm<'_> {
 
     /// Moves it from where it is: horizontal, vertical, wheel and buttons.
     fn move_mouse(&self, events: &[[i32; 4]]) -> Result {
-        let call = |[x, y, wheel, buttons]: &[i32; 4]| {
-            format!("$mouse.PutMouseEvent({x}, {y}, {wheel}, 0, {buttons})")
-        };
-        self.use_mouse(events.iter().map(call))
+        self.use_mouse("PutMouseEvent", events.iter().copied())
     }
 
     /// Puts the pointer in a place of the screen, as when it goes over the window of the machine
@@ -866,12 +962,58 @@ impl Vm<'_> {
         let (x, y) = place.split_once(',').ok_or("a place is missing")?;
         // VirtualBox counts from one.
         let (x, y) = (x.parse::<i32>()? + 1, y.parse::<i32>()? + 1);
-        let call = |buttons| format!("$mouse.PutMouseEventAbsolute({x}, {y}, 0, 0, {buttons})");
-        self.use_mouse(buttons.iter().map(call))
+        let events = buttons.iter().map(|&buttons| [x, y, 0, buttons]);
+        self.use_mouse("PutMouseEventAbsolute", events)
     }
 
-    /// `VBoxManage` cannot move the mouse, but VirtualBox's COM interface can.
-    fn use_mouse(&self, calls: impl Iterator<Item = String>) -> Result {
+    /// `VBoxManage` cannot move the mouse, but VirtualBox's COM interface can. Each event is the
+    /// horizontal, the vertical, the wheel and the buttons.
+    fn use_mouse(&self, method: &str, events: impl Iterator<Item = [i32; 4]>) -> Result {
+        let mut command = match cfg!(windows) {
+            true => {
+                let mut command = Command::new("powershell");
+                command.args(["-NoProfile", "-NonInteractive", "-Command"]);
+                command.arg(self.powershell(method, events));
+                command
+            }
+            false => {
+                let mut command = Command::new("python3");
+                command.arg("-c").arg(self.python(method, events));
+                command
+            }
+        };
+        let out = command.output()?;
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            return Err(format!("could not move the mouse:\n{stderr}").into());
+        }
+        Ok(())
+    }
+
+    /// Outside Windows, that interface is reached with the `vboxapi` that VirtualBox installs.
+    fn python(&self, method: &str, events: impl Iterator<Item = [i32; 4]>) -> String {
+        // There the names start with a small letter.
+        let method = method.replacen('P', "p", 1);
+        let events: Vec<[i32; 4]> = events.collect();
+        format!(
+            "import time, vboxapi
+manager = vboxapi.VirtualBoxManager(None, None)
+session = manager.getSessionObject()
+machine = manager.getVirtualBox().findMachine({:?})
+machine.lockMachine(session, manager.constants.LockType_Shared)
+mouse = session.console.mouse
+# What PowerShell takes to start: without it, two clicks that are apart are a double one.
+time.sleep(0.7)
+for x, y, wheel, buttons in {events:?}:
+    mouse.{method}(x, y, wheel, 0, buttons)
+    time.sleep(0.015)
+session.unlockMachine()
+",
+            self.name
+        )
+    }
+
+    fn powershell(&self, method: &str, events: impl Iterator<Item = [i32; 4]>) -> String {
         let mut script = format!(
             "$ErrorActionPreference = 'Stop'
             $machine = (New-Object -ComObject VirtualBox.VirtualBox).FindMachine('{}')
@@ -880,18 +1022,11 @@ impl Vm<'_> {
             $mouse = $session.Console.Mouse\n",
             self.name
         );
-        for call in calls {
-            script += &format!("{call}\nStart-Sleep -Milliseconds 15\n");
+        for [x, y, wheel, buttons] in events {
+            script += &format!("$mouse.{method}({x}, {y}, {wheel}, 0, {buttons})\n");
+            script += "Start-Sleep -Milliseconds 15\n";
         }
-        script += "$session.UnlockMachine()";
-        let out = Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-            .output()?;
-        if !out.status.success() {
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            return Err(format!("could not move the mouse:\n{stderr}").into());
-        }
-        Ok(())
+        script + "$session.UnlockMachine()"
     }
 
     /// Types a text with the Spanish layout. Characterless keys and mouse
@@ -958,6 +1093,7 @@ impl Vm<'_> {
         match name {
             "poner" => self.place_mouse(arguments, &[0])?,
             "pulsar" => self.place_mouse(arguments, &[LEFT, 0])?,
+            "dedos" => self.use_fingers(arguments)?,
             "ventana" => {
                 let (width, height) = arguments.split_once(',').ok_or("a size is missing")?;
                 let hint = ["setvideomodehint", width, height, "32"];
@@ -992,6 +1128,10 @@ impl Vm<'_> {
             }
             "desenchufar" => {
                 self.plug_stick("1", None)?;
+                // Without a file to look at, nobody has written in it.
+                if arguments.is_empty() {
+                    return Ok(true);
+                }
                 let (name, text) = arguments.split_once('=').ok_or("the text is missing")?;
                 if stick::look(self.stick(), self.folder, name)? != text.as_bytes() {
                     return Err(format!("{name} is not in the stick as it was written").into());

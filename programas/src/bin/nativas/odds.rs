@@ -271,10 +271,14 @@ pub fn hard_errors() {
     if window == 0 {
         return;
     }
+    // It is not of this program, but of `csrss.exe`: nobody below it can answer in the place of whoever
+    // is in front of the computer, who is the one that presses a key here.
     const COMMAND: u32 = 0x111;
-    const YES: u64 = 6;
+    const NO: u64 = 7;
     // SAFETY: it is that function.
-    unsafe { core::mem::transmute::<u64, Post>(post)(window, COMMAND, YES, 0) };
+    let result = unsafe { core::mem::transmute::<u64, Post>(post)(window, COMMAND, NO, 0) };
+    check!(result, 0);
+    say!("aviso a la vista");
     check!(wait(thread), 8);
 }
 

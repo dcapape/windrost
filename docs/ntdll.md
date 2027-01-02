@@ -38,10 +38,10 @@ Each `Nt` function also has its `Zw` name, which is the same function and is not
 
 ### `csrss`
 
-windrost does not have the `csrss` process.
+`csrss.exe` attends one port for each session, and `CsrClientCallServer` sends it the messages of Windows, with
+the same shape. What is inside them is not that of Windows, which is not documented.
 
-- Not supported: `CsrClientCallServer`, `CsrClientConnectToServer`, `CsrClientThreadConnect`,
-  `CsrIdentifyAlertableThread`, `CsrNewThread` and `CsrSetPriorityClass`.
+- Not supported: `CsrSetPriorityClass`, and the messages that `csrss.exe` does not know.
 
 ### Processes and threads
 
@@ -99,7 +99,7 @@ Not supported: `RtlClosePropertySet`, `RtlCreatePropertySet`, `RtlEnumeratePrope
 
 | Functions | Why |
 |---|---|
-| `CsrAllocateCapturePointer`, `CsrClientMaxMessage`, `CsrClientSendMessage`, `CsrpProcessCallbackRequest` | There is no `csrss` to send messages to |
+| `CsrAllocateCapturePointer`, `CsrClientMaxMessage`, `CsrClientSendMessage`, `CsrpProcessCallbackRequest` | `csrss.exe` does not use them |
 | `RtlIsEcCode`, `RtlOpenCrossProcessEmulatorWorkConnection`, `RtlWow64PopAllCrossProcessWorkFromWorkList`, `RtlWow64PopCrossProcessWorkFromFreeList`, `RtlWow64PushCrossProcessWorkOntoFreeList`, `RtlWow64PushCrossProcessWorkOntoWorkList`, `RtlWow64RequestCrossProcessHeavyFlush`, `RtlWow64GetSharedInfoProcess` | No other processor is imitated |
 | `LdrInitShimEngineDynamic` | There is no engine for old programs. It returns `FALSE`, not a status |
 | `RtlDebugPrintTimes`, `DbgPrompt` | There is no debugger |

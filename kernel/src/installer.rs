@@ -230,6 +230,11 @@ impl Screen {
             Kind::ExFat => ["Datos (exFAT)", "Data (exFAT)"],
             Kind::BitLocker => ["Cifrada con BitLocker", "Encrypted with BitLocker"],
             Kind::Linux => ["Linux", "Linux"],
+            Kind::Btrfs => ["Linux o datos (Btrfs)", "Linux or data (Btrfs)"],
+            Kind::Zfs => [
+                "Linux, FreeBSD o datos (ZFS)",
+                "Linux, FreeBSD or data (ZFS)",
+            ],
             Kind::Start => ["Arranque EFI", "EFI boot"],
             Kind::Reserved => ["Reservada de Windows", "Reserved by Windows"],
             Kind::Unknown => ["Contenido desconocido", "Unknown contents"],

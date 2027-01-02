@@ -5,7 +5,7 @@
 //! cut or deleted, but its clusters are not given to another one until these reads have ended: see
 //! `Volume::forget_released`.
 
-use super::disk::{MAX_SECTORS, Result, SECTOR, count_read};
+use super::disk::{MAX_SECTORS, Result, SECTOR};
 use crate::scheduler;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -103,9 +103,7 @@ impl Flight {
     }
 
     fn read(&self, sector: u32, buffer: &mut [u8]) -> Result {
-        count_read(sector, buffer.len(), || {
-            self.flights.reads.read(sector, buffer.as_chunks_mut().0)
-        })
+        self.flights.reads.read(sector, buffer.as_chunks_mut().0)
     }
 }
 

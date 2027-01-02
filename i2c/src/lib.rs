@@ -1,5 +1,6 @@
 //! What laptops have connected through I2C: the touchpad, finger by finger if it can and otherwise as
-//! the mouse that all of them start as, and the amplifiers of some loudspeakers.
+//! the mouse that all of them start as, the amplifiers of some loudspeakers, and the touch screen, of
+//! which only its reports are carried.
 //!
 //! It neither maps memory nor waits on its own: whoever uses it gives it the registers. That is why
 //! the kernel uses it with real ones and the tests with made-up ones.
@@ -15,6 +16,7 @@ pub mod acpi;
 pub mod amplifier;
 pub mod controller;
 pub mod fingers;
+pub mod hid;
 pub mod panel;
 pub mod report;
 pub mod touch;

@@ -10,7 +10,7 @@ use crate::process::Process;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use comun::nt::Status;
+use comun::nt::{Status, integrity};
 use comun::redirector::{self as protocol, MOST_DATA, Opened, Plain, Request, operation};
 
 type Result<T = ()> = core::result::Result<T, Status>;
@@ -78,8 +78,22 @@ fn info_of(info: protocol::Info) -> Info {
     }
 }
 
+/// The passwords of the other computers are those of whoever has signed in: the rest do not use what
+/// was opened with them.
+fn check_user() -> Result {
+    let who = crate::security::who();
+    let usual = crate::security::Account::usual;
+    let owner = crate::security::session().unwrap_or_else(usual);
+    let is_free = who.level >= integrity::HIGH;
+    match is_free || who.account.is_none_or(|account| account.is_same(&owner)) {
+        true => Ok(()),
+        false => Err(Status::ACCESS_DENIED),
+    }
+}
+
 /// Starts using a folder of another computer.
 pub fn connect(server: &str, share: &str) -> Result<u32> {
+    check_user()?;
     let name = alloc::format!("{server}\\{share}");
     let answer = ask(operation::CONNECT, 0, 0, [0; 3], name.into_bytes())?;
     Ok(root_of(plain::<u64>(&answer)? as u32))
@@ -99,6 +113,7 @@ pub fn create(root: u32, path: &str, flags: u32, attributes: u32) -> Result<(u64
     if !is_network(root) {
         return folders::create(root, path, flags, attributes);
     }
+    check_user()?;
     let values = [flags as u64, attributes as u64, 0];
     let answer = ask(operation::CREATE, root, 0, values, path.as_bytes().to_vec())?;
     let opened: Opened = plain(&answer)?;
@@ -248,6 +263,7 @@ pub fn remove(root: u32, path: &str, is_directory: bool) -> Result {
     if !is_network(root) {
         return folders::remove(root, path, is_directory);
     }
+    check_user()?;
     let values = [is_directory as u64, 0, 0];
     ask(operation::REMOVE, root, 0, values, path.as_bytes().to_vec()).map(drop)
 }
@@ -256,6 +272,7 @@ pub fn rename(root: u32, from: &str, to: &str, is_directory: bool, replace: bool
     if !is_network(root) {
         return folders::rename(root, from, to, is_directory, replace);
     }
+    check_user()?;
     let values = [is_directory as u64, replace as u64, 0];
     let both = alloc::format!("{from}\0{to}").into_bytes();
     ask(operation::RENAME, root, 0, values, both).map(drop)

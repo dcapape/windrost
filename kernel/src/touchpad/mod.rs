@@ -1,10 +1,9 @@
-//! The touchpad of the laptops, if it is connected through the I2C of an AMD processor. Those that
+//! The touchpad of the laptops, if it is connected through I2C. Those that
 //! tell where each finger is are used like that (see `i2c/src/fingers.rs`), and the others, as what they
 //! say they are until they are told otherwise: a mouse.
 
 pub mod tests;
 
-use crate::device::Registers;
 use crate::inventory;
 use crate::memory::OutOfMemory;
 use crate::{i2c, input, pointer};
@@ -40,17 +39,7 @@ pub fn init() -> Result<(), OutOfMemory> {
 /// Only returns if it cannot be used.
 fn open(place: &Place) -> Result<(), Error> {
     let mut bus = i2c::open(place.controller)?;
-    // Without memory for it, it is as if it did not have it.
-    let signal = place.signal.and_then(|signal| {
-        let register = Registers::map_at(signal.register, 4).ok()?;
-        Some((register, signal.is_active_low))
-    });
-    let signal = signal.map(|(register, is_active_low)| {
-        /// How the pin is, in the register of each one.
-        const IS_HIGH: u32 = 1 << 16;
-        move || (register.read::<u32>(0) & IS_HIGH == 0) == is_active_low
-    });
-    serve(&mut bus, place, signal)
+    serve(&mut bus, place, i2c::watch(place.signal))
 }
 
 fn serve(

@@ -68,8 +68,19 @@ behind them, and say so with the error that Windows gives in that case:
   there to find out which Windows it is. Everything else that is asked of it is that of `kernel32`.
 
 **`msi`**
-- Says which products `msiexec` has installed, with their version and folder (`MsiGetProductInfo`,
-  `MsiQueryProductState`, `MsiEnumProducts`). Programs cannot install or open packages with it.
+- It has the 264 functions that Microsoft documents (`MsiOpenDatabase`, `MsiInstallProduct`, `MsiApplyPatch`…), each
+  with its texts in both forms and with its number. `msiexec` is only a small program that uses it.
+- Packages can be created and changed with SQL, compared, joined, exported and turned into patches. What
+  the functions say of a product is in the registry, where Windows has it.
+- It runs the 64-bit DLLs of the packages, which get the installation and can use these functions. They
+  run inside the same program: one that fails badly closes the installer.
+- Patches have to bring whole files. Those with only the differences give error 1637, and those for an
+  administrative image too.
+- Installing something only when it is first used is not supported: the functions for that
+  (`MsiAdvertiseProduct`, `MsiAdvertiseScript`, `MsiProcessAdvertiseScript`) give error 120.
+- `MsiEndTransaction` can undo what was installed, but not what was updated or removed. Another process
+  cannot join a transaction.
+- The undocumented functions, such as `MsiDecomposeDescriptor`, are not there.
 
 **`ntdll`**
 - It exports all the functions in Wine's list that exist in 64-bit Windows, so that programs can start, but
@@ -186,8 +197,17 @@ behind them, and say so with the error that Windows gives in that case:
   supported, and requesting them fails.
 
 **`dwmapi`, `uxtheme` and `imm32`**
-- There is no desktop composition, so there are no transparent frames. `DwmSetWindowAttribute` does give
-  a window the dark title bar and its own colors for the title, its text and the border.
+- The desktop is always composed, and by the kernel: there is no `dwm.exe`, nor does it use the graphics
+  card.
+- `DwmExtendFrameIntoClientArea` puts the frame behind the client area and `DwmEnableBlurBehindWindow` lets
+  what is below be seen, with the opacity of each pixel. Nothing is blurred, and there is no acrylic or
+  mica: requesting them fails.
+- `DwmFlush` and `DwmGetCompositionTimingInfo` follow a clock of 60 renewals per second, not the ones of the
+  screen.
+- Windows can be cloaked (`DWMWA_CLOAK`), and thumbnails show another window live.
+- `DwmSetWindowAttribute` gives a window the dark title bar and its own colors for the title, its text and
+  the border.
+- There is no DirectComposition (`dcomp`).
 - There are no visual styles, and programs draw in the classic way.
 - `DwmGetColorizationColor` and `GetSysColor` say the accent that has been chosen, and
   `AppsUseLightTheme` whether programs should be dark. The changes are told with `WM_SETTINGCHANGE` and
@@ -206,6 +226,9 @@ behind them, and say so with the error that Windows gives in that case:
 - `SetDeviceGammaRamp` changes the colors that are seen, together with the brightness, the night light and
   the tint of the settings window. The brightness darkens the picture, not the lamp of the screen, and
   screenshots taken outside windrost show it. There are no color profiles or HDR.
+- Programs can copy what is on the screen with `BitBlt`, `StretchBlt` or `GetPixel`, without the pointer. Nothing
+  can be drawn on the screen itself, outside a window. While windrost asks for the rights of an
+  administrator, copying it fails.
 - The mode, the brightness, the night light and the tint are still there after a restart. The hours of
   the night light are followed by the taskbar: without the desktop, it does not change by itself.
 
@@ -283,7 +306,7 @@ behind them, and say so with the error that Windows gives in that case:
 - They can be used from other threads of the same program, but not from other programs, so the classes that are
   programs of their own (`LocalServer32`) are not opened. An object that asks for a single thread
   (`ThreadingModel=Apartment`) is given as it is to whoever creates it from another kind of thread.
-- The clipboard works, and in VirtualBox its text and images are shared with the computer. Drag and drop only works between windows of the same thread.
+- The clipboard works, and in VirtualBox its text and images are shared with the computer. Drag and drop works between windows of any program, with text, rich text, files and any other data given in memory or as an `IStream`; images given as a `HBITMAP` or a metafile are not carried to another program. What is dragged has no picture: only the pointer changes. Unlike in Windows, plain text boxes (`EDIT`, such as that of Notepad) also let their text be dragged, and take text and, if no window around them wants the files, their paths.
 - Memory streams, monikers and `HSTRING` are supported. WinRT classes and embedding objects from other
   programs are not. The running object table is separate for each program.
 - Compound documents (`StgOpenStorage`), such as old `.doc` files, can be opened and created. They are
@@ -388,10 +411,14 @@ behind them, and say so with the error that Windows gives in that case:
 - Signing in with NTLM, Kerberos and Negotiate, with [sspi-rs](https://github.com/Devolutions/sspi-rs).
   It is in `sspi_rs.dll`, which is loaded the first time a program asks for one of them.
 - The program has to give the user and the password, because windrost has none of its own to offer.
-- NTLM can also check who signs in, but only against the user that the program gives. Kerberos cannot,
-  because windrost does not belong to any domain.
-- `MakeSignature` and `VerifySignature` work with NTLM, but not with Kerberos. Acting as the user who has
-  signed in (`ImpersonateSecurityContext`) is missing.
+- NTLM can also let in those who have an account in this computer. `lsass.exe` checks it, and the program gets their
+  credentials and can act as them, but never the password. Kerberos cannot let anyone in, because windrost
+  belongs to no domain.
+  - As in Windows, what this needs of each password is kept in the disk, encrypted with a key that is also there. That of an
+    account that already had a password is not kept until it signs in once.
+- A program has to say with which user and password it signs in: those of whoever has signed in to windrost are not
+  used on their own.
+- `MakeSignature` and `VerifySignature` work with NTLM, but not with Kerberos.
 - The Kerberos server is looked up in the DNS of the domain, or taken from the variable `SSPI_KDC_URL`,
   such as `tcp://server:88`. It has only been tested with the test server of sspi-rs, and NTLM against
   itself: neither has been tested with a real Windows server.
@@ -414,7 +441,7 @@ behind them, and say so with the error that Windows gives in that case:
   hub, with up to five hubs in a row and the first 15 ports of each one. No real hub has been tried yet.
 - USB sticks, and the disks and card readers that work like them (bulk-only SCSI), are drives if they have
   FAT32, exFAT or NTFS, with an MBR partition table or none, and sectors of 512 bytes. Only the first partition of
-  those is seen. FAT16, GPT tables and disc drives are not supported. They have been tested with those
+  those is seen. FAT16, GPT tables (except with Btrfs or ZFS) and disc drives are not supported. They have been tested with those
   that VirtualBox and QEMU emulate, not with a real one yet.
 - What is written to a stick is saved within a second or so. They have no links and no Recycle
   Bin. If one is unplugged, what was open in it gives an error.
@@ -429,6 +456,22 @@ behind them, and say so with the error that Windows gives in that case:
 - An NTFS volume of another system is only read if it was not taken out well, if Windows is hibernating in
   it, if its `$LogFile` has changes to apply, if it is not version 3.1 or if something in it is not consistent. If a
   damaged structure is found later, nothing else is written. Compressed and encrypted files are not supported.
+- Btrfs and ZFS are only read, in the whole disk or in a partition, also of a GPT table: the first one that has one of
+  them. They are understood by our own library, `cow/`, and every block is checked with its checksum before
+  it is believed; if there is another copy in the same disk, it is used.
+  - Names that Windows cannot have change those letters for others from U+F000 on, as WSL does. If two only differ in
+    the case, each one opens with its own. Links are followed, and those that start with `/` start from the root
+    of the drive. Permissions, owners, extended attributes, sockets and devices are not seen.
+  - What a system that was not turned off properly had only in its log (the last seconds that a program had asked to
+    save) is not seen. What is in the disk before that is whole.
+  - Of Btrfs, the drive starts in the first subvolume, even if Linux opens another one by default. zlib, LZO and
+    Zstandard, and all its checksums, are supported. It needs all its data in that disk: RAID1 and DUP do, RAID0 and RAID10 of several
+    disks do not. RAID5 and RAID6, zones, and the features `extent-tree-v2` and `raid-stripe-tree` are not supported.
+  - Of ZFS, each dataset is a folder of the one it is in, with its name and not where it was mounted. LZ4,
+    Zstandard, gzip, LZJB and ZLE are supported. Pools of one disk or a mirror are opened, but not RAID-Z, dRAID nor
+    those with several groups of disks, or with a log or a cache of data apart. Encrypted datasets are seen and cannot be entered.
+    Snapshots and volumes (`zfs create -V`) are not seen. The checksums Skein, Edon-R and BLAKE3 are not checked.
+    Those written by a machine with the highest byte first are not read.
 - Formatting is always quick. It only erases the partition of the drive, or the whole stick if it has no table.
   With a GPT table, or several partitions and none that it knows, it refuses. What is written has been checked
   with `fsck.fat`, `fsck.exfat` and `ntfsfix`, not with a real Windows yet.
@@ -541,6 +584,9 @@ behind them, and say so with the error that Windows gives in that case:
   something with TKIP arrives badly signed; it is just ignored. Those of companies, which ask for a user,
   and the old ones, with WEP or WPA, are listed but cannot be used. Neither can the open ones that
   encrypt (OWE).
+- The driver of each card is a file in `C:`, and only that of the card that there is gets loaded. Without an
+  installed system, as when starting from the disc to install it, there is no wifi. A newer one can be looked for in the
+  Device Manager.
 - Only one card is used for the network at a time, and the cable goes first: with both, wifi can be
   turned on and into a network, but nothing goes through it. If the one of the cable has a driver of Windows, wifi is
   used while there is no cable.
@@ -597,7 +643,8 @@ behind them, and say so with the error that Windows gives in that case:
   without photos apart from the video. Programs that only use DirectShow or Video for Windows do not see them.
 - There is one printer, **Guardar como PDF**, which asks where to save the file. Each page is stored as
   an image at 300 dots per inch, so its text cannot be searched or copied.
-- Real printers are not supported, and programs cannot send data straight to the printer.
+- Real printers are not supported, and programs cannot send data straight to the printer. There is no queue of jobs: the
+  service `Spooler` is in the list only for the programs that look for it.
 
 ## 3D graphics
 
@@ -728,6 +775,19 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   Its size is chosen [in Settings](user-guide.md#page-file) or in `PagingFiles`, in the registry, as on Windows, and
   `EnumPageFiles` says how it is. Unlike there, it can only be on `C:`, there is only one, it reaches 4095 MB at
   most, and it does not keep what was in memory when the system fails.
+- What is read from the disk of `C:`, or written on it, stays in the memory that nobody uses, and what is read
+  in order is read in advance. That memory counts as free, and is given to whoever asks for it before anything
+  goes to the page file. Writing does not wait in it: it reaches the disk at once, as without it. There is no cache
+  for USB sticks, the folders of other computers or `C:` in memory.
+  - `GetPerformanceInfo` and `GetSystemFileCacheSize` say how much it has. `SetSystemFileCacheSize` empties it or limits it;
+    it cannot have a least size.
+  - `PrefetchVirtualMemory` brings what comes from a file, and not what is in the page file.
+  - The notifications of `CreateMemoryResourceNotification` come when programs start going to the page file, and when
+    there is three times that much free.
+- `SysMain` notes down which programs are used the most, with their libraries, in `C:\Windows\Prefetch`, and brings them to
+  the cache some 20 seconds after starting. It uses up to a quarter of the memory, while half of it is free.
+  `EnableSuperfetch`, in `PrefetchParameters` of the registry, turns it off with a zero, from the next start. The file is not one
+  of the `.pf` of Windows, memory is not compressed, and there is no ReadyBoost.
 - windrost keeps using Limine's page tables and does not reclaim their memory.
 
 **Disk and files**
@@ -787,7 +847,24 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   Platform. This has only been tested on Wine, with libraries that imitate them.
 
 **Security**
-- There is a single user, who is an administrator, and no passwords.
+- There are accounts and local groups, which the functions of `netapi32` and `advapi32` manage. Each account has its
+  identifier, its folder in `C:\Users` and its `HKEY_CURRENT_USER`, and the kernel does not let one use the
+  files, the processes, the named objects or the registry of another, unless it is an administrator with its rights. Compared
+  with Windows:
+  - windrost comes with one account, `usuario`, which is an administrator, has no password and cannot be deleted. There is no
+    `Administrator` or `Guest`, and of the groups, only `Administrators` and `Users`.
+  - Only one account can be signed in at a time. `runas /user` does open programs of another one in the same
+    desktop.
+  - An account without a password can only be used from the sign-in screen, as Windows does by default.
+  - After ten wrong passwords in a row, nobody can sign in with the account from a program or the network for ten
+    minutes. In the sign-in screen it only has to wait, longer each time. `net accounts` changes this, the expiration and the minimum length.
+    There are no hours, and of the history only the password that there is now counts.
+  - The local policy has the rights of each account, which the `Lsa*` functions change, and the secrets of the services. The rights to
+    sign in and the privileges are applied. There is no window to change them.
+  - Logon scripts, home folders and roaming profiles are kept, but not used.
+  - There are no domains, nor Microsoft accounts.
+  - The passwords are kept with Argon2id, in a folder that only the system reads. What NTLM needs of them is there too, and it is
+    much easier to guess a password from it. They do not encrypt the disk: whoever takes it can read everything.
 - The files of `C:` have an owner, permissions and an integrity level, which the kernel checks when they are
   opened, run, renamed or deleted. They are not in the volume as Windows keeps them, but in a file of
   the system, and only what somebody has changed is kept. Compared with Windows:
@@ -858,18 +935,24 @@ with the real ones, on Linux and with Wine, and tested in windrost.
     goes with the Windows key, which are for the desktop. At the low level it can do none of this.
   - `WH_CBT`: a program knows which windows its threads create, destroy and activate, and can prevent it.
     Programs made with MFC need it for each window. The other notifications of this kind are missing.
-- Above all of them there are only four programs of the system, which the kernel opens when they are needed.
+- Above all of them there are only five programs of the system. The kernel opens them when they are needed, except the last one,
+  which is a service.
   Nobody else can change their files, open their processes or answer what they ask:
   - `keeper.exe` has [the private keys](commands-and-certificates.md#the-guardian-of-the-keys).
   - `consent.exe` asks the user whether a program can have the rights of an administrator.
   - `services.exe` starts the services and the scheduled tasks. Only administrators can change them.
   - `regserver.exe` writes in the registry for the programs that are not administrators, only in what belongs
     to the user.
+  - `touchscreen.exe` does what the fingers on the screen ask for, also in what `consent.exe` asks.
 - User Account Control:
   - The manifest (`requireAdministrator`, `highestAvailable`), the `runas` verb of `ShellExecuteEx`,
     `__COMPAT_LAYER=RunAsInvoker` and the `RUNASADMIN` layer of the registry work. `CreateProcessW` fails with
     `ERROR_ELEVATION_REQUIRED` (740), and `TokenElevationType`, `TokenElevation` and `TokenLinkedToken` say what
     they do on Windows.
+  - `uiAccess="true"` only counts for the programs in `C:\Windows\System32`, such as `osk.exe`: `ShellExecuteEx` opens
+    them without asking, with the level 0x2100, and what they fake with `SendInput` reaches the windows of the
+    administrators, but not what `consent.exe` asks. Programs of the medium level cannot send them messages. In
+    any other folder it is ignored, even with a signature.
   - Of the policies, `PromptOnSecureDesktop` is obeyed, and `ConsentPromptBehaviorAdmin` only for not
     asking (0): any other value asks. `EnableLUA` can be read, but turning it off does nothing.
   - An installer without a manifest is not recognized by its name, and the files and registry entries that an
@@ -898,7 +981,7 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   - A service can open windows on the desktop, which on Windows are not seen.
   - What Windows does with a service and windrost does without one is also in the list, always running, for the
     programs that look for it or need it: `RpcSs`, `DcomLaunch`, `Dhcp`, `Dnscache`, `BFE`, `mpssvc`, `Audiosrv`,
-    `CryptSvc`, `SamSs` and others, and the drivers `Tcpip`, `NDIS`, `AFD` and `NetBT`. They cannot be stopped,
+    `CryptSvc`, `SamSs`, `PlugPlay`, `DeviceInstall`, `SysMain`, `Spooler` and others, and the drivers `Tcpip`, `NDIS`, `AFD` and `NetBT`. They cannot be stopped,
     changed or deleted, and they are not in the registry. `RpcSs` being there does not mean that there are calls between programs.
 - The task scheduler is part of it. Tasks are kept in `C:\Windows\System32\Tasks`, in the format of Windows, and
   can be made with `schtasks` or with the objects of `taskschd.dll`.
@@ -915,7 +998,7 @@ with the real ones, on Linux and with Wine, and tested in windrost.
     (`ITypeInfo`), and the numbers of their members are not those of Windows.
   - `mstask.dll` has the objects of before Windows Vista (`ITaskScheduler`, `ITask`, `ITaskTrigger`), but not the
     pages of the properties: `EditWorkItem` opens the window of the tasks.
-- `mmc.exe` only has four consoles: `services.msc`, `taskschd.msc`, `eventvwr.msc` and `devmgmt.msc`. The one of the tasks creates them,
+- `mmc.exe` only has five consoles: `services.msc`, `taskschd.msc`, `eventvwr.msc`, `devmgmt.msc` and `lusrmgr.msc`. The one of the tasks creates them,
   changes them, imports and exports them, makes and deletes folders and shows the history of each one.
 
 **Devices**
@@ -933,7 +1016,7 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   keyboard codes are not there. Programs without rights (low integrity) do not open them.
 - The other kinds of interface (`GUID_DEVINTERFACE_USB_DEVICE`, `COMPORT`, `DISK`...) come out empty. It has been
   tested with devices made up in QEMU, not with real ones yet.
-- The drivers of windrost are inside the kernel. Giving another one to a device that has one of them fails with
+- The drivers of windrost are inside the kernel, except that of the touch screens (see below). Giving another one to a device that has one of them fails with
   `ERROR_NOT_SUPPORTED`. Of those devices, the network card, the sound card, the USB controllers and what is plugged
   into them can be disabled, and it is remembered. The others fail with `ERROR_NOT_DISABLEABLE`: the disks, the screen,
   the processors, the internal WiFi card and, as in Windows, the USB keyboards and what they are plugged into.
@@ -942,6 +1025,24 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   - A device that a program has open, or a stick with a file open, is not disabled: it fails with `CR_REMOVE_VETOED`.
     Windows would leave it for when the computer is restarted.
   - Programs that are playing when the sound card is disabled go on, in silence.
+- Touch screens are driven from outside the kernel, by the service `TabletInputService` (`touchscreen.exe`), which reads
+  them as any program would. It only knows those that describe their contacts as HID asks, by USB or through I2C.
+  The kernel finds the latter in the ACPI tables without running their code: an address that the firmware
+  writes there when it starts is not seen. Those of an Intel processor have to be asked all the time, because how its
+  pins interrupt is not known.
+  - A window gets `WM_POINTERDOWN` and the others, with `GetPointerInfo`, `GetPointerTouchInfo` and their frames. As
+    in Windows, if it leaves the first one to `DefWindowProc` the fingers become a mouse. That is decided by the
+    first finger, for all those that are on the screen with it. One that takes more than half a second to answer also gets a
+    mouse.
+  - A window with `RegisterTouchWindow` gets `WM_TOUCH`, with one finger in each message.
+  - How large a finger is, how hard it presses, predicted positions and pens are not given. There is no
+    `WM_GESTURE`, `EnableMouseInPointer` nor `InjectTouchInput`. The mouse messages that come from a finger cannot
+    be told from the others with `GetMessageExtraInfo`.
+  - `GetSystemMetrics(SM_MAXIMUMTOUCHES)` is always 10 if there is a touch screen.
+  - The service has the level of the system, unlike the others: what a finger does has to reach any window, as what the
+    mouse does.
+  - A window that answers `WM_TABLET_QUERYSYSTEMGESTURESTATUS` with `TABLET_DISABLE_PRESSANDHOLD` has no right button by
+    holding. With `TABLET_DISABLE_PENTAPFEEDBACK` too, each finger presses as soon as it arrives.
 - The PCI and USB devices that windrost does not drive can have a driver of Windows, installed from its `.inf` with `newdev`,
   `setupapi`, `pnputil` or the Device Manager:
   - The store is where Windows has it (`DriverStore\FileRepository`, and `oem0.inf` in `C:\Windows\INF`). The best driver
@@ -994,7 +1095,11 @@ with the real ones, on Linux and with Wine, and tested in windrost.
     not know it.
   - Programs cannot read an `.inf` in pieces (`SetupOpenInfFile`).
 - `services.exe` notes the devices down in the registry (`HKLM\SYSTEM\CurrentControlSet\Enum`). Those that are
-  unplugged are not listed. Nobody is told with `WM_DEVICECHANGE` that something has been plugged in.
+  unplugged are not listed.
+- Programs are told that something has been plugged in or taken out, up to a second late: all the windows get `WM_DEVICECHANGE`, also with
+  the letters of the drives that come and go, and those that ask for a kind of device with `RegisterDeviceNotification` or
+  `CM_Register_Notification` get its name. Nobody is asked before something goes, and neither are those told that have asked about
+  a handle, nor the services that give their own handle instead of a window.
 - What happens to them is in the log `Microsoft-Windows-Kernel-PnP/Configuration`: when one is configured for
   the first time (400), when it starts (410) and when it does not (411). They are noted up to two seconds late.
 - The Device Manager does not manage other computers.
@@ -1019,7 +1124,8 @@ with the real ones, on Linux and with Wine, and tested in windrost.
 - The other computer is reached by its address, or by a name that the DNS or NetBIOS knows. Computers are not
   found by themselves (WS-Discovery, mDNS), nor does this one announce its name.
 - Nothing is sent to another computer without having said which user and password to use.
-- To share, there has to be a password (`net user usuario password`). The first shared folder adds a rule to the
+- To share, `usuario` has to have a password (`net user usuario password`), and it is the only account that can come in from
+  another computer. The first shared folder adds a rule to the
   firewall, only for the computers that are near. Whoever
   comes in has the rights of an ordinary program. There are no `C$` or `ADMIN$`, a limit of users, printers, nor a
   list of who is connected.

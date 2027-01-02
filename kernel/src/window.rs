@@ -3,6 +3,9 @@
 //! The kernel does not call programs. It leaves the messages in the queue of the thread that owns
 //! the window, and `user32` collects them and calls its function.
 
+pub mod attention;
+pub mod composition;
+
 use crate::console::Shared;
 use crate::desktop::{self, Canvas, Picture, Pointer};
 use crate::keyboard::Switch;
@@ -18,6 +21,7 @@ use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use composition::{Pane, Thumbnail};
 use comun::nt::console::{
     ENHANCED, InputRecord, LEFT_ALT, LEFT_CONTROL, RIGHT_ALT, RIGHT_CONTROL, SHIFT,
 };
@@ -120,6 +124,10 @@ struct Window {
     erase: bool,
     /// Wants a `WM_PAINT` even if it has nothing left to draw.
     repaint: bool,
+    /// The frame goes into its client area.
+    pane: Option<Box<Pane>>,
+    /// It is not seen, and has not been told.
+    is_cloaked: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -259,6 +267,11 @@ struct Desktop {
     hot_keys: Vec<HotKey>,
     /// What the bars leave free, and the process that said so.
     work: Option<(Rect, u64)>,
+    thumbnails: Vec<Thumbnail>,
+    /// The number of the last one.
+    last_thumbnail: u64,
+    /// The window that is told of Ctrl+Alt+Del.
+    attention: u32,
 }
 
 static DESKTOP: Mutex<Desktop> = Mutex::new(Desktop {
@@ -287,6 +300,9 @@ static DESKTOP: Mutex<Desktop> = Mutex::new(Desktop {
     low_hooks: Vec::new(),
     hot_keys: Vec::new(),
     work: None,
+    thumbnails: Vec::new(),
+    last_thumbnail: 0,
+    attention: 0,
 });
 
 /// There is some hook of those that see everyone's input.
@@ -418,7 +434,7 @@ impl Desktop {
 
     /// What is visible of it if nothing covers it: what fits in the ones that contain it.
     fn visible_area(&self, window: &Window) -> Rect {
-        if !self.is_visible(window) {
+        if !self.is_visible(window) || self.is_cloaked(window) {
             return Rect::default();
         }
         let mut area = self.frame(window).intersect(&self.canvas.bounds());
@@ -460,6 +476,7 @@ impl Desktop {
         if let Some(window) = self.find(handle) {
             desktop::damage(self.visible_area(window));
         }
+        self.redraw_thumbnails(handle);
     }
 
     fn siblings(&mut self, parent: u32) -> &mut Vec<u32> {
@@ -538,6 +555,7 @@ impl Desktop {
                 if window.style & style::VISIBLE != 0
                     && window.style & style::MINIMIZED == 0
                     && window.ex_style & style::EX_TRANSPARENT == 0
+                    && !window.is_cloaked
                     && self.is_over(window, x, y)
                     && (window.style & style::DISABLED == 0 || found == 0)
                 {
@@ -557,21 +575,55 @@ impl Desktop {
         let mut canvas = core::mem::replace(&mut self.canvas, Canvas::EMPTY);
         let pointer = (&self.shape, self.pointer, self.step);
         desktop::compose(&mut canvas, area, pointer, |canvas, area| {
-            Shared::MAIN.copy_to(canvas, (0, 0), area);
-            if !self.console_on_top {
-                for &handle in self.top.iter().rev() {
-                    self.draw(canvas, handle, (0, 0), area);
-                }
-            }
+            self.draw_all(canvas, area);
         });
         self.canvas = canvas;
+    }
+
+    /// Draws the console and the windows.
+    fn draw_all(&self, canvas: &mut Canvas, area: &Rect) {
+        Shared::MAIN.copy_to(canvas, (0, 0), area);
+        if !self.console_on_top {
+            for &handle in self.top.iter().rev() {
+                self.draw(canvas, handle, (0, 0), area);
+                self.draw_thumbnails(canvas, handle, area);
+            }
+        }
+    }
+
+    fn screen_pixels(&mut self, area: &Rect) -> Option<Vec<u32>> {
+        let bounds = self.canvas.bounds();
+        if area.is_empty() || area.intersect(&bounds) != *area {
+            return None;
+        }
+        let mut pixels = Vec::new();
+        let count = area.width() as usize * area.height() as usize;
+        pixels.try_reserve_exact(count).ok()?;
+        let mut canvas = core::mem::replace(&mut self.canvas, Canvas::EMPTY);
+        // It is drawn again: what has just changed may not be on the canvas yet, and the pointer is.
+        self.draw_all(&mut canvas, area);
+        for row in area.top..area.bottom {
+            let from = (row * canvas.width + area.left) as usize;
+            let line = &canvas.pixels[from..from + area.width() as usize];
+            // The spare byte is whatever each window had.
+            pixels.extend(line.iter().map(|pixel| pixel & 0xFF_FFFF));
+        }
+        self.canvas = canvas;
+        // The screen has not been touched, but the canvas has lost the pointer.
+        desktop::damage(
+            self.shape
+                .area(self.pointer.0, self.pointer.1)
+                .intersect(area),
+        );
+        Some(pixels)
     }
 
     fn draw(&self, canvas: &mut Canvas, handle: u32, (x, y): (i32, i32), area: &Rect) {
         let Some(window) = self.find(handle) else {
             return;
         };
-        if window.style & style::VISIBLE == 0 || window.style & style::MINIMIZED != 0 {
+        let is_hidden = window.style & style::VISIBLE == 0 || window.is_cloaked;
+        if is_hidden || window.style & style::MINIMIZED != 0 {
             return;
         }
         let frame = window.frame.offset(x, y);
@@ -607,7 +659,10 @@ impl Desktop {
             return;
         }
         if flags == 0 {
-            canvas.copy(&window.pixels, width, corner, &shown);
+            match &window.pane {
+                Some(pane) => pane.draw(canvas, window, frame, &shown),
+                None => canvas.copy(&window.pixels, width, corner, &shown),
+            }
         } else {
             canvas.blend(&window.pixels, width, corner, &shown, |over, under| {
                 if flags & operation::LAYER_KEY != 0 && over & 0xFF_FFFF == key {
@@ -639,6 +694,18 @@ impl Desktop {
     fn post_to(&mut self, thread: u64, message: Message) -> Result {
         let queue = self.queues.get_mut(&thread);
         let queue = queue.ok_or(Status::INVALID_PARAMETER)?;
+        // While a program is busy, of where a finger has been only the last place counts, as with the
+        // mouse.
+        let is_move = |one: &&mut Message| one.message == message::POINTER_UPDATE;
+        if message.message == message::POINTER_UPDATE {
+            let mut last = queue.posted.iter_mut().rev().take_while(is_move);
+            let same =
+                |one: &&mut Message| (one.window, one.wparam) == (message.window, message.wparam);
+            if let Some(last) = last.find(same) {
+                *last = message;
+                return Ok(());
+            }
+        }
         if queue.posted.len() >= MAX_POSTED {
             return Err(Status::NO_MEMORY);
         }
@@ -719,6 +786,7 @@ impl Desktop {
     fn can_activate(&self, handle: u32) -> bool {
         self.find(handle).is_some_and(|window| {
             window.style & style::VISIBLE != 0
+                && !window.is_cloaked
                 && window.style & style::DISABLED == 0
                 && window.ex_style & (style::EX_NO_ACTIVATE | style::EX_TOOL) == 0
         })
@@ -732,6 +800,7 @@ impl Desktop {
         let (parent, thread) = (window.parent, window.thread);
         let children = window.children.clone();
         self.remove_hot_keys(|hot_key| hot_key.window == handle);
+        self.forget_thumbnails(handle);
         let owned = self.top.iter().copied();
         let owned = owned.filter(|&other| self.find(other).is_some_and(|w| w.owner == handle));
         let owned: Vec<u32> = owned.collect();
@@ -745,6 +814,7 @@ impl Desktop {
             &mut self.capture,
             &mut self.hovered,
             &mut self.clipboard_viewer,
+            &mut self.attention,
         ] {
             if *variable == handle {
                 *variable = 0;
@@ -1348,6 +1418,10 @@ impl Queue {
 /// Handles a key. Returns the console that must receive it, if it was not for a window. `by` is the
 /// thread that fakes it, or zero.
 pub fn key(record: &InputRecord, by: u64) -> Option<Shared> {
+    // Before anybody else. What a program pretends is a key like the others.
+    if by == 0 && attention::takes(record) {
+        return None;
+    }
     let has_desktop = IN_USE.load(Relaxed) || HAS_HOT_KEYS.load(Relaxed);
     let from = level_of_thread(by);
     if is_above(under_keyboard, from) {
@@ -1374,7 +1448,11 @@ pub fn key(record: &InputRecord, by: u64) -> Option<Shared> {
 fn level_of_thread(by: u64) -> u32 {
     match by {
         0 => u32::MAX,
-        _ => scheduler::find(by).map_or(0, |thread| thread.level()),
+        // That of the on-screen keyboard is for typing anywhere but in what the guardian asks.
+        _ => match scheduler::find(by).map_or(0, |thread| thread.level()) {
+            integrity::UI_ACCESS => integrity::HIGH,
+            level => level,
+        },
     }
 }
 
@@ -1624,6 +1702,7 @@ pub fn console_changed(handle: u32, area: &Rect) {
         let client = desktop.client(window);
         let area = area.offset(client.left, client.top).intersect(&client);
         desktop::damage(area.intersect(&desktop.visible_area(window)));
+        desktop.redraw_thumbnails(handle);
     }
 }
 
@@ -1748,6 +1827,14 @@ pub fn pretend_mouse(by: u64, flags: u32, (x, y): (i32, i32), wheel: i32) {
     if flags & WHEEL != 0 {
         turn_wheel(wheel, by);
     }
+}
+
+/// What is seen in a part of the screen, without the pointer. `None` if it is not inside it.
+pub fn screen_pixels(area: &Rect) -> Option<Vec<u32>> {
+    if !desktop::is_ready() {
+        return None;
+    }
+    DESKTOP.lock().screen_pixels(area)
 }
 
 pub fn compose(areas: &[Rect]) {
@@ -1895,6 +1982,8 @@ pub fn create(thread: &UserThread, new: Creation) -> Result<u32> {
         update: Rect::default(),
         erase: true,
         repaint: false,
+        pane: None,
+        is_cloaked: false,
     }));
     // A new child goes below its siblings; a main window, above.
     let place = if new.parent == 0 {
@@ -2072,6 +2161,7 @@ pub fn present(
     let frame = desktop.frame(window);
     let shown = changed.offset(frame.left, frame.top);
     desktop::damage(shown.intersect(&desktop.visible_area(window)));
+    desktop.redraw_thumbnails(handle);
     Ok(())
 }
 
@@ -2289,15 +2379,59 @@ fn ask_window(
     }
 }
 
+/// The main windows, and whether each one is of a program that ends when whoever has signed in leaves.
+/// First, those of the programs that have asked to be told before (`SetProcessShutdownParameters`).
+fn main_windows() -> Vec<(u32, bool)> {
+    let windows: Vec<_> = {
+        let desktop = DESKTOP.lock();
+        let handles = desktop.top.iter();
+        let windows = handles.filter_map(|&handle| desktop.find(handle));
+        windows.map(|one| (one.handle, one.process)).collect()
+    };
+    let about = |(handle, id)| {
+        let process = crate::process::find(id);
+        let level = process.as_ref().map_or(0, |one| one.shutdown_order()[0]);
+        let ends = process.is_some_and(|process| process.token.ends_with_session());
+        (level, handle, ends)
+    };
+    let mut windows: Vec<_> = windows.into_iter().map(about).collect();
+    // Those of the same level stay as they are on the screen.
+    windows.sort_by_key(|one| core::cmp::Reverse(one.0));
+    let windows = windows.into_iter();
+    windows.map(|(_, handle, ends)| (handle, ends)).collect()
+}
+
+/// Tells them that this ends, or that in the end it does not, and waits for them to save what they
+/// have, all together.
+fn tell_end(windows: &[u32], ends: bool, reason: u64) {
+    const END: u32 = 0x16;
+    const PATIENCE_MS: u64 = 10_000;
+    let limit = scheduler::deadline(PATIENCE_MS);
+    let mut is_late = || scheduler::ticks() >= limit;
+    for &window in windows {
+        ask_window(window, END, ends as u64, reason, &mut is_late);
+    }
+}
+
+/// Those that were not told because only whoever had signed in was leaving, and now the machine is
+/// turned off.
+pub fn tell_rest_of_end() {
+    let rest = main_windows().into_iter().filter(|(_, ends)| !ends);
+    tell_end(&rest.map(|(window, _)| window).collect::<Vec<_>>(), true, 0);
+}
+
 /// Asks the main windows, one by one, whether the machine can be turned off, and tells them what
 /// has been decided. If one refuses, it is brought to the front and nobody else is asked. Those that
-/// do not attend do not count, and nobody is asked anything else once `gives_up` says so.
-pub fn agree_to_end(gives_up: &mut dyn FnMut() -> bool) -> bool {
+/// do not attend do not count, and nobody is asked anything else once `gives_up` says so. If whoever
+/// has signed in is only leaving, those of the system go on, and do not find out.
+pub fn agree_to_end(is_all: bool, gives_up: &mut dyn FnMut() -> bool) -> bool {
     const ASK: u32 = 0x11;
-    const END: u32 = 0x16;
-    /// To save what they have, all together.
-    const PATIENCE_MS: u64 = 10_000;
-    let windows = DESKTOP.lock().top.clone();
+    /// `ENDSESSION_LOGOFF`.
+    const SIGNS_OUT: u64 = 0x8000_0000;
+    let reason = if is_all { 0 } else { SIGNS_OUT };
+    let windows = main_windows().into_iter();
+    let windows = windows.filter(|(_, ends)| is_all || *ends);
+    let windows: Vec<u32> = windows.map(|(window, _)| window).collect();
     let mut asked = Vec::new();
     let mut agree = true;
     for &window in &windows {
@@ -2305,7 +2439,7 @@ pub fn agree_to_end(gives_up: &mut dyn FnMut() -> bool) -> bool {
             break;
         }
         asked.push(window);
-        if ask_window(window, ASK, 0, 0, gives_up) == Some(0) {
+        if ask_window(window, ASK, 0, reason, gives_up) == Some(0) {
             agree = false;
             let mut desktop = DESKTOP.lock();
             if desktop.can_activate(window) {
@@ -2316,11 +2450,7 @@ pub fn agree_to_end(gives_up: &mut dyn FnMut() -> bool) -> bool {
     }
     // Everyone finds out if it ends, also whoever could not be asked.
     let told = if agree { windows } else { asked };
-    let limit = scheduler::deadline(PATIENCE_MS);
-    let mut is_late = || scheduler::ticks() >= limit;
-    for window in told {
-        ask_window(window, END, agree as u64, 0, &mut is_late);
-    }
+    tell_end(&told, agree, reason);
     agree
 }
 

@@ -13,6 +13,7 @@ use comun::service::{self as wire, accepts, kind, order, right, state};
 use ordenes::events::messages::SERVICES;
 use ordenes::events::{SYSTEM, level};
 use ordenes::manager::{Answer, Parts, Reader};
+use ordenes::who::Who;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -520,6 +521,13 @@ fn start_with(name: &str, arguments: &[String], waiting: &mut Vec<String>) -> An
         is_shared && program.is_shared && !program.is_ending && program.line == line
     });
     let level = store::level_of(&settings.account).ok_or(INVALID_PARAMETER)?;
+    // What the fingers do comes from a device, as what the mouse does: it also has to reach the windows
+    // of the administrators and the question of whether a program can be one. Nobody else can change
+    // that file, and with it nothing else can be asked for.
+    let level = match line.eq_ignore_ascii_case(comun::keeper::TOUCH_SCREENS) {
+        true => comun::nt::integrity::SYSTEM,
+        false => level,
+    };
     let id = match running.map(|(id, program)| (*id, program.level)) {
         // One with fewer rights would have those of the others.
         Some((_, other)) if other != level => return Err(DIFFERENT_ACCOUNT),
@@ -843,7 +851,7 @@ fn is_in_state(service: &Service, which: u32) -> bool {
 }
 
 /// Only those that whoever asks can look at.
-pub fn list(level: u32, request: &mut Reader) -> Answer<Parts> {
+pub fn list(by: &Who, request: &mut Reader) -> Answer<Parts> {
     let (kinds, states) = (request.small()?, request.small()?);
     let group = match request.is_empty() {
         true => None,
@@ -857,7 +865,7 @@ pub fn list(level: u32, request: &mut Reader) -> Answer<Parts> {
     Ok(parts_of(all.services.values().filter(|one| {
         one.settings.kind & kinds & !kind::INTERACTIVE != 0
             && is_in_state(one, states)
-            && one.settings.rights(level) & right::QUERY_STATUS != 0
+            && one.settings.rights(by) & right::QUERY_STATUS != 0
             && group
                 .as_ref()
                 .is_none_or(|group| one.settings.group.eq_ignore_ascii_case(group))
@@ -882,16 +890,16 @@ pub fn status(name: &str) -> Answer<Parts> {
 }
 
 /// With the letters that it was created with, and what whoever asks can do with it.
-pub fn own_name(name: &str, level: u32) -> Answer<Parts> {
+pub fn own_name(name: &str, by: &Who) -> Answer<Parts> {
     let mut all = lock();
     let settings = &all.find(name)?.settings;
     let parts = Parts::default().text(&settings.name);
-    Ok(parts.number(settings.rights(level)))
+    Ok(parts.number(settings.rights(by)))
 }
 
-/// Whether a program of that level can do that with it.
-pub fn need(name: &str, level: u32, right: u32) -> Answer {
-    match lock().find(name)?.settings.rights(level) & right == right {
+/// Whether someone can do that with it.
+pub fn need(name: &str, by: &Who, right: u32) -> Answer {
+    match lock().find(name)?.settings.rights(by) & right == right {
         true => Ok(()),
         false => Err(ACCESS_DENIED),
     }
@@ -902,11 +910,11 @@ pub fn security(name: &str) -> Answer<Parts> {
     Ok(Parts::default().put(&descriptor.bytes(0)))
 }
 
-pub fn set_security(name: &str, level: u32, parts: u32, new: &[u8]) -> Answer {
+pub fn set_security(name: &str, by: &Who, parts: u32, new: &[u8]) -> Answer {
     let mut all = lock();
     let service = all.find_own(name)?;
     let mut settings = service.settings.clone();
-    settings.protect(level, parts, new)?;
+    settings.protect(by, parts, new)?;
     settings.save()?;
     service.settings = settings;
     Ok(())
@@ -1152,6 +1160,8 @@ pub fn delete(name: &str) -> Answer {
 pub fn start_automatic() {
     /// So that they do not get in the way of turning on, as Windows does.
     const DELAY: Duration = Duration::from_secs(120);
+    /// What the others need to talk among themselves.
+    const FIRST: &str = "COM Infrastructure";
     let find = |is_delayed: bool| {
         let all = lock();
         let found = all.services.values().filter(|one| {
@@ -1159,9 +1169,9 @@ pub fn start_automatic() {
                 && one.settings.start == wire::start::AUTOMATIC
                 && one.settings.is_delayed == is_delayed
         });
-        found
-            .map(|one| one.settings.name.clone())
-            .collect::<Vec<_>>()
+        let mut found: Vec<_> = found.map(|one| &one.settings).collect();
+        found.sort_by_key(|one| !one.group.eq_ignore_ascii_case(FIRST));
+        found.iter().map(|one| one.name.clone()).collect::<Vec<_>>()
     };
     // The drivers go first, in the order that Windows has.
     for start_at in [

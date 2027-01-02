@@ -7,25 +7,13 @@ license.workspace = true
 [dependencies]
 bluetooth = { path = "../bluetooth" }
 comun = { path = "../comun" }
+cow = { path = "../cow" }
 ethernet = { path = "../ethernet" }
 firmware = { path = "../firmware" }
 gpt = { path = "../gpt" }
 i2c = { path = "../i2c" }
 usb = { path = "../usb" }
 wifi = { path = "../wifi" }
-wifi-atheros = { path = "../wifi/atheros" }
-wifi-broadcom = { path = "../wifi/broadcom" }
-wifi-card = { path = "../wifi/card" }
-wifi-intel = { path = "../wifi/intel" }
-wifi-mediatek-7601 = { path = "../wifi/mediatek-7601" }
-wifi-mediatek-old = { path = "../wifi/mediatek-old" }
-wifi-marvell = { path = "../wifi/marvell" }
-wifi-mediatek = { path = "../wifi/mediatek" }
-wifi-qualcomm-ax = { path = "../wifi/qualcomm-ax" }
-wifi-qualcomm = { path = "../wifi/qualcomm" }
-wifi-ralink = { path = "../wifi/ralink" }
-wifi-realtek-ax = { path = "../wifi/realtek-ax" }
-wifi-realtek = { path = "../wifi/realtek" }
 
 # Solo al compilar: el núcleo no lleva bibliotecas ajenas.
 [build-dependencies]

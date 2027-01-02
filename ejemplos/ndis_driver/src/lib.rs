@@ -81,7 +81,15 @@ const SHARED: usize = RING_SIZE + 2048 + SLOTS * SLOT_SIZE;
 const PORTS: u8 = 1;
 const PCI: u32 = 5;
 
-core::arch::global_asm!(".globl rust_eh_personality", "rust_eh_personality:", "ud2");
+// Nothing unwinds here, but without `lto` the code of `alloc` mentions it, and what comes with the
+// compiler for that asks `kernel32.dll` for functions that the kernel does not have.
+core::arch::global_asm!(
+    ".globl rust_eh_personality",
+    "rust_eh_personality:",
+    ".globl _Unwind_Resume",
+    "_Unwind_Resume:",
+    "ud2",
+);
 
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {

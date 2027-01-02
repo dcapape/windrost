@@ -314,6 +314,7 @@ fn explain(reason: u32) -> &'static str {
         only_read::HIBERNATED => ", solo para leer: hay un Windows hibernado en ella",
         only_read::UNKNOWN => ", solo para leer: es de una versión que no se conoce",
         only_read::PROTECTED => ", solo para leer: está protegida contra escritura",
+        only_read::FOREIGN => ", solo para leer: su formato es de otros sistemas",
         _ => ", solo para leer: tiene algo dañado",
     }
 }
@@ -364,7 +365,9 @@ pub fn plug(
     };
     let can_write = reason == 0;
     let letters = LETTERS.lock();
-    let is_free = |&letter: &char| find(letter).is_none() && shared::drive(letter).is_none();
+    let is_free = |&letter: &char| {
+        find(letter).is_none() && shared::drive(letter).is_none() && !crate::names::is_given(letter)
+    };
     let letter = wanted.into_iter().chain('D'..='Z').find(is_free);
     let letter = letter.ok_or(Status::NO_MEMORY)?;
     match &volume {

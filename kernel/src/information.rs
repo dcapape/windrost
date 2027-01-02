@@ -14,7 +14,7 @@ use crate::{fs, inventory, net};
 use alloc::vec::Vec;
 use comun::nt::{
     self, DriveMap, IDLE_PROCESS, IoCounters, Peb, ProcessBasicInformation, ProcessParameters,
-    SESSION, STILL_ACTIVE, SYSTEM_PROCESS, Status, SystemBasicInformation,
+    STILL_ACTIVE, SYSTEM_PROCESS, Status, SystemBasicInformation, SystemFileCacheInformation,
     SystemPageFileInformation, SystemPerformanceInformation, SystemProcessInformation,
     SystemThreadInformation, SystemTimeOfDayInformation, UnicodeString, VmCounters, system,
 };
@@ -43,6 +43,8 @@ pub fn system(class: u32, at: u64) -> Result<Vec<u8>, Status> {
             all.iter().flat_map(bytes_of).copied().collect()
         }
         system::PAGE_FILE => page_file(at),
+        system::FILE_CACHE => bytes_of(&file_cache()).to_vec(),
+        system::DEVICE_CHANGES => inventory::changes().to_le_bytes().to_vec(),
         system::TIME_ADJUSTMENT => {
             let rate = time::rate();
             let is_right = u32::from(rate.is_none());
@@ -137,7 +139,26 @@ fn performance() -> SystemPerformanceInformation {
         faults,
         paged_pool: 0,
         non_paged_pool: kernel,
-        rest: [0; 48],
+        rest: {
+            let mut rest = [0; 48];
+            rest[SystemPerformanceInformation::CACHED] = fs::cache::held() as u32;
+            rest
+        },
+    }
+}
+
+/// The cache of the disk. All of it is given to whoever needs the memory, so it has no least size.
+fn file_cache() -> SystemFileCacheInformation {
+    let state = fs::cache::state();
+    SystemFileCacheInformation {
+        size: state.held as u64 * PAGE_SIZE,
+        peak: state.peak as u64 * PAGE_SIZE,
+        faults: state.missed as u32,
+        least: 0,
+        most: state.limit as u64 * PAGE_SIZE,
+        whole: state.held as u64,
+        whole_peak: state.peak as u64,
+        ..SystemFileCacheInformation::default()
     }
 }
 
@@ -200,7 +221,7 @@ fn processes(at: u64) -> Vec<u8> {
             id: process.id,
             parent: process.parent(),
             handles,
-            session: SESSION,
+            session: process.session(),
             memory: memory(usage),
             io: process.io.counters(),
             ..EMPTY
@@ -302,6 +323,12 @@ pub fn process(process: &Process, class: u32, at: u64) -> Result<Vec<u8>, Status
                 map.present |= 1 << at;
                 map.kinds[at] = kind;
             }
+            // Those of `subst` are like the disk of the folder that they lead to.
+            for letter in crate::names::given_letters() {
+                let at = letter as usize - 'A' as usize;
+                map.present |= 1 << at;
+                map.kinds[at] = DriveMap::FIXED;
+            }
             bytes_of(&map).to_vec()
         }
         class_of::DEBUG_PORT => match process.debugger() {
@@ -313,7 +340,9 @@ pub fn process(process: &Process, class: u32, at: u64) -> Result<Vec<u8>, Status
                 process.debugger().is_some() && process.debugger_of_children().is_none();
             (!is_only_this as u32).to_le_bytes().to_vec()
         }
-        class_of::SESSION => SESSION.to_le_bytes().to_vec(),
+        class_of::SESSION => process.session().to_le_bytes().to_vec(),
+        class_of::BREAK_ON_TERMINATION => (process.is_critical() as u32).to_le_bytes().to_vec(),
+        class_of::SHUTDOWN => bytes_of(&process.shutdown_order()).to_vec(),
         // There are no 32-bit programs.
         class_of::WOW64 => 0u64.to_le_bytes().to_vec(),
         class_of::WIN32_IMAGE_NAME => {

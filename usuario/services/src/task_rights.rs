@@ -8,6 +8,7 @@ use comun::access::{self, Rules};
 use comun::nt::{file, integrity};
 use ordenes::descriptor::{self, Descriptor, Entry, from_text, to_text};
 use ordenes::manager::Answer;
+use ordenes::who::{Who, is_account};
 
 const HIGH: u32 = integrity::HIGH;
 const PARTS: u32 = access::OWNER_PART | access::GROUP_PART | access::LIST_PART;
@@ -39,46 +40,35 @@ fn with(owner: &[u8], rules: Vec<Entry>) -> Descriptor {
     }
 }
 
-fn creator(level: u32) -> &'static [u8] {
-    match level >= HIGH {
-        true => access::ADMINISTRATORS,
-        false => access::USER,
-    }
-}
-
 /// What a task has if nobody has decided anything: what the first folder gives, and being seen by
 /// whoever it runs as. Those that run as the system are seen by everyone.
-pub fn of_task(own: &str, level: u32, is_of_user: bool) -> Descriptor {
+pub fn of_task(own: &str, creator: &[u8], principal: Option<&[u8]>) -> Descriptor {
     if let Some(own) = parse(own) {
         return own;
     }
-    let mut rules = usual(level);
-    let who = if is_of_user {
-        access::USER
-    } else {
-        access::USERS
-    };
-    rules.push(rule(0, READ, who));
-    with(creator(level), rules)
+    let mut rules = usual(creator);
+    rules.push(rule(0, READ, principal.unwrap_or(access::USERS)));
+    with(creator, rules)
 }
 
-/// What the folder of the tasks of Windows gives to those that are created inside by someone of that
-/// level: everything to whoever creates them, and not quite to the rest.
-fn usual(level: u32) -> Vec<Entry> {
+/// What the folder of the tasks of Windows gives to those that are created inside by someone:
+/// everything to whoever creates them, and not quite to the rest.
+fn usual(creator: &[u8]) -> Vec<Entry> {
     /// Without running it nor deleting what is inside.
     const MOST: u32 = 0x1F_019F;
     let from_above = |rights, who| rule(access::INHERITED, rights, who);
     vec![
         from_above(MOST, access::ADMINISTRATORS),
         from_above(MOST, access::SYSTEM),
-        from_above(access::ALL, creator(level)),
+        from_above(access::ALL, creator),
     ]
 }
 
-/// Whether a task belongs to the user, and not to the administrators. What it runs then has no more
-/// rights than those of the user, whatever it asks for.
-pub fn is_of_user(own: &str) -> bool {
-    parse(own).is_some_and(|own| own.owner == access::USER)
+/// The user that a task belongs to, unless it is of the administrators. What it runs then has no more
+/// rights than those of that user, whatever it asks for.
+pub fn user_of(own: &str) -> Option<Vec<u8>> {
+    let owner = parse(own)?.owner;
+    is_account(&owner).then_some(owner)
 }
 
 /// A descriptor as text, now of the administrators.
@@ -105,8 +95,15 @@ pub fn of_folder(own: &str, path: &str) -> Descriptor {
         rule(0, access::ALL, access::ADMINISTRATORS),
         rule(0, access::ALL, access::SYSTEM),
         rule(0, of_user, access::USER),
+        // The others put in them their own, which are not for the rest to change.
+        rule(0, READ | ADD, access::USERS),
     ];
-    with(creator(if is_of_system { HIGH } else { 0 }), rules)
+    let owner = if is_of_system {
+        access::ADMINISTRATORS
+    } else {
+        access::USER
+    };
+    with(owner, rules)
 }
 
 fn parse(text: &str) -> Option<Descriptor> {
@@ -126,8 +123,9 @@ pub fn text_of(own: &Descriptor) -> String {
     to_text(&own.bytes(0), PARTS).unwrap_or_default()
 }
 
-/// Everything that a program of that level can do.
-pub fn granted(own: &Descriptor, level: u32) -> u32 {
+/// Everything that someone can do.
+pub fn granted(own: &Descriptor, by: &Who) -> u32 {
+    let level = by.level;
     if level >= integrity::SYSTEM {
         return access::ALL;
     }
@@ -136,7 +134,7 @@ pub fn granted(own: &Descriptor, level: u32) -> u32 {
         Some(entries) => {
             let list = descriptor::list(entries);
             let rules = Rules(&list[access::LIST..]);
-            access::granted(rules, &own.owner, level, access::map_generic)
+            access::granted(rules, &own.owner, by.identity(), access::map_generic)
         }
     };
     if level >= HIGH {
@@ -148,8 +146,8 @@ pub fn granted(own: &Descriptor, level: u32) -> u32 {
     granted
 }
 
-pub fn need(own: &Descriptor, level: u32, rights: u32) -> Answer {
-    match rights & !granted(own, level) {
+pub fn need(own: &Descriptor, by: &Who, rights: u32) -> Answer {
+    match rights & !granted(own, by) {
         0 => Ok(()),
         _ => Err(crate::ACCESS_DENIED),
     }
@@ -160,7 +158,7 @@ pub fn need(own: &Descriptor, level: u32, rights: u32) -> Answer {
 pub fn change(
     old: Option<&Descriptor>,
     given: &str,
-    level: u32,
+    by: &Who,
     principal: Option<&[u8]>,
     above: &[Entry],
 ) -> Answer<Descriptor> {
@@ -172,15 +170,15 @@ pub fn change(
     let given = Descriptor::parse(&given).ok_or(INVALID_PARAMETER)?;
     let mut new = match old {
         Some(old) => old.clone(),
-        None => with(creator(level), Vec::new()),
+        None => with(by.creator(), Vec::new()),
     };
     if !given.owner.is_empty() && given.owner != new.owner {
-        if level < HIGH && given.owner != access::USER {
+        if by.level < HIGH && given.owner != by.user {
             return Err(INVALID_OWNER);
         }
         new.owner = given.owner;
         if let Some(old) = old {
-            need(old, level, file::WRITE_OWNER)?;
+            need(old, by, file::WRITE_OWNER)?;
         }
     }
     if !given.group.is_empty() {
@@ -188,7 +186,7 @@ pub fn change(
     }
     if has_list {
         if let Some(old) = old {
-            need(old, level, file::WRITE_DAC)?;
+            need(old, by, file::WRITE_DAC)?;
         }
         new.list = given.list;
         new.is_protected = given.is_protected;
@@ -207,16 +205,16 @@ pub fn change(
 }
 
 /// What a new task gets from its folder, or from the first one if that one gives nothing.
-pub fn given_by(folder: &Descriptor, level: u32) -> Vec<Entry> {
-    let given = inherited(folder, false, level).and_then(|given| given.list);
-    given.unwrap_or_else(|| usual(level))
+pub fn given_by(folder: &Descriptor, by: &Who) -> Vec<Entry> {
+    let given = inherited(folder, false, by).and_then(|given| given.list);
+    given.unwrap_or_else(|| usual(by.creator()))
 }
 
 /// What something new gets from its folder, or nothing.
-pub fn inherited(folder: &Descriptor, is_folder: bool, level: u32) -> Option<Descriptor> {
+pub fn inherited(folder: &Descriptor, is_folder: bool, by: &Who) -> Option<Descriptor> {
     use access::{FILES, FOLDERS, INHERITED, ONLY_CHILDREN};
     let wanted = if is_folder { FOLDERS } else { FILES };
-    let owner = creator(level);
+    let owner = by.creator();
     let rules = folder.list.as_ref()?.iter();
     let rules = rules.filter(|one| one.flags & wanted != 0).map(|one| {
         let goes_on = match one.flags & ONLY_CHILDREN {

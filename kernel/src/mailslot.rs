@@ -34,8 +34,8 @@ pub struct Mailslot {
     /// It is turned on when each read ends that does not bring its own event.
     done: Arc<Event>,
     pub link: Link,
-    /// The level of the program that made it.
-    level: u32,
+    /// Whoever made it.
+    owner: security::Who,
 }
 
 struct State {
@@ -154,7 +154,7 @@ impl Mailslot {
             is_asynchronous,
             done: Arc::new(Event::new(true, false)),
             link: Link::new(),
-            level: security::level(),
+            owner: security::who(),
         });
         let mut all = ALL.lock();
         all.retain(|(_, one)| one.strong_count() > 0);
@@ -349,8 +349,11 @@ impl Sender {
         let slot = found.and_then(|(_, slot)| slot.upgrade());
         drop(all);
         let slot = slot.ok_or(Status::OBJECT_NAME_NOT_FOUND)?;
-        // As with pipes: nobody writes to someone who is trusted more.
-        security::require(slot.level.min(comun::nt::integrity::MEDIUM))?;
+        // As with pipes: nobody writes to someone who is trusted more, nor to another user.
+        if slot.owner.is_hidden_from(&security::who()) {
+            return Err(Status::ACCESS_DENIED);
+        }
+        security::require(slot.owner.level.min(comun::nt::integrity::MEDIUM))?;
         Ok(Self {
             slot: Arc::downgrade(&slot),
         })

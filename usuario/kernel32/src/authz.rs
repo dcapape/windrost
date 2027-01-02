@@ -2,7 +2,7 @@
 //! goes by the list of the object, like `AccessCheck`.
 
 use crate::entries::Whole;
-use crate::security::{GetLengthSid, IsValidSid, level_of};
+use crate::security::{self, GetLengthSid, IsValidSid, who_of};
 use crate::{Bool, FALSE, TRUE, error, fail};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -31,8 +31,8 @@ pub struct Reply {
 /// Who is asked about.
 pub enum Who {
     Account(Vec<u8>),
-    /// The level of a token, and what it is confined to.
-    Program(u32, Vec<u8>),
+    /// Whose a token is, and what it is confined to.
+    Program(security::Who, Vec<u8>),
 }
 
 impl Who {
@@ -51,8 +51,8 @@ impl Who {
         let map = access::map_generic;
         Ok(match self {
             Self::Account(who) => access::granted_to(rules, owner, who, map),
-            Self::Program(level, confined) => {
-                let all = access::granted(rules.clone(), owner, *level, map);
+            Self::Program(by, confined) => {
+                let all = access::granted(rules.clone(), owner, by.identity(), map);
                 match confined.is_empty() {
                     true => all,
                     false => all & Confined(confined).granted(rules, map),
@@ -127,13 +127,13 @@ pub unsafe extern "system" fn AuthzInitializeContextFromToken(
     if token == 0 || manager == 0 {
         return fail(error::INVALID_PARAMETER);
     }
-    let Some(level) = level_of(token) else {
+    let Some(by) = who_of(token) else {
         return FALSE;
     };
     let Some(confined) = crate::container::data_of(token) else {
         return FALSE;
     };
-    unsafe { give(context, Who::Program(level, confined)) }
+    unsafe { give(context, Who::Program(by, confined)) }
 }
 
 macro_rules! release {

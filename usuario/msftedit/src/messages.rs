@@ -324,6 +324,8 @@ unsafe fn handle(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
             wm::ERASE_BACKGROUND => return 1,
             wm::PAINT => {
                 view::paint(window, wparam);
+                // It may never have the keyboard before something is dragged over it.
+                crate::drag::register_once(window);
                 return 0;
             }
             wm::PRINT_CLIENT => {

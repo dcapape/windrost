@@ -124,11 +124,18 @@ pub extern "system" fn SetProcessInformation(_process: u64, _: u32, _: u64, _siz
     TRUE
 }
 
-/// None takes the system down with it on ending.
+/// Whether the computer cannot go on without it.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn IsProcessCritical(_process: u64, critical: *mut Bool) -> Bool {
-    unsafe { *critical = FALSE };
-    TRUE
+pub unsafe extern "system" fn IsProcessCritical(process: u64, critical: *mut Bool) -> Bool {
+    let (class, size) = (comun::nt::process::BREAK_ON_TERMINATION, 4);
+    // SAFETY: the caller guarantees the pointer.
+    let status = unsafe {
+        NtQueryInformationProcess(process, class, critical.cast(), size, ptr::null_mut())
+    };
+    finish(match status.is_success() {
+        true => Ok(()),
+        false => Err(status),
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -218,6 +225,18 @@ pub struct ProcessInformation {
     thread_id: u32,
 }
 
+impl ProcessInformation {
+    /// The handles and the numbers of a process and its thread.
+    pub fn new([process, thread]: [u64; 2], [process_id, thread_id]: [u32; 2]) -> Self {
+        Self {
+            process,
+            thread,
+            process_id,
+            thread_id,
+        }
+    }
+}
+
 const SEPARATOR: u16 = b'\\' as u16;
 const DOT: u16 = b'.' as u16;
 
@@ -229,7 +248,7 @@ fn is_file(path: &[u16]) -> bool {
     attributes != u32::MAX && attributes & DIRECTORY == 0
 }
 
-fn full(path: &[u16]) -> Vec<u16> {
+pub fn full(path: &[u16]) -> Vec<u16> {
     let path: Vec<u16> = path.iter().copied().chain([0]).collect();
     let mut buffer = alloc::vec![0; path.len() + 600];
     // SAFETY: the size is that of the area.
@@ -429,16 +448,7 @@ pub unsafe fn create_with(
     } else if flags & UNICODE_ENVIRONMENT != 0 {
         unsafe { environment::copy(variables) }
     } else {
-        let mut next = variables.cast::<u8>();
-        let mut block = Vec::new();
-        loop {
-            let variable = unsafe { to_wide(next) };
-            block.extend(&variable);
-            if variable.len() <= 1 {
-                break block;
-            }
-            next = unsafe { next.add(crate::text::lstrlenA(next) as usize + 1) };
-        }
+        unsafe { environment::copy_narrow(variables.cast()) }
     };
     let directory = if directory.is_null() {
         full(&[DOT])

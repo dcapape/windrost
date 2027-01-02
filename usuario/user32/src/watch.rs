@@ -1,9 +1,8 @@
-//! The notifications a program requests about the computer: that it is suspended, that the power
-//! changes or that something is plugged in. windrost does none of that, so they are registered and
-//! none arrives. There is no pointer other than the mouse either.
+//! The notifications a program requests about the computer. Those of what is plugged in arrive. Those of
+//! the power are registered and none arrives, because windrost does not suspend.
 
 use crate::native::{GetLastError, set_error};
-use crate::{Bool, FALSE, TRUE};
+use crate::{Bool, FALSE, TRUE, watch_devices};
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -38,31 +37,51 @@ fn step_aside(handle: u64, does: bool) {
     }
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn RegisterDeviceNotificationW(
-    _window: u64,
-    what: *const u32,
-    _flags: u32,
-) -> u64 {
+/// Whoever asks about a kind of device is told when one comes or goes (`watch_devices.rs`). A service,
+/// which gives its handle instead of a window, is not.
+pub unsafe fn register(window: u64, what: *const u32, flags: u32, is_wide: bool) -> u64 {
     /// `DBT_DEVTYP_HANDLE`, and where the type and the handle are.
     const OF_A_HANDLE: u32 = 6;
     const TYPE: usize = 1;
     const HANDLE: usize = 4;
-    let mut notification = NOTHING;
+    const IS_A_SERVICE: u32 = 1;
+    if what.is_null() {
+        set_error(INVALID_PARAMETER);
+        return 0;
+    }
     // SAFETY: the caller guarantees what it asks for.
     unsafe {
-        if !what.is_null() && *what.add(TYPE) == OF_A_HANDLE {
-            notification = what.add(HANDLE).cast::<u64>().read_unaligned();
-            step_aside(notification, true);
+        match *what.add(TYPE) {
+            OF_A_HANDLE => {
+                let handle = what.add(HANDLE).cast::<u64>().read_unaligned();
+                step_aside(handle, true);
+                handle
+            }
+            watch_devices::OF_AN_INTERFACE if flags & IS_A_SERVICE == 0 => {
+                watch_devices::register(window, what, flags, is_wide)
+            }
+            _ => NOTHING,
         }
     }
-    notification
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RegisterDeviceNotificationW(
+    window: u64,
+    what: *const u32,
+    flags: u32,
+) -> u64 {
+    unsafe { register(window, what, flags, true) }
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn UnregisterDeviceNotification(notification: u64) -> Bool {
-    if notification != NOTHING {
-        step_aside(notification, false);
+    /// From here on they are those of `cfgmgr32`, and not handles.
+    const WATCHED: u64 = 1 << 48;
+    match notification {
+        NOTHING => {}
+        WATCHED.. => watch_devices::unregister(notification),
+        _ => step_aside(notification, false),
     }
     TRUE
 }
@@ -89,17 +108,4 @@ pub extern "system" fn RegisterSuspendResumeNotification(_window: u64, _flags: u
 #[unsafe(no_mangle)]
 pub extern "system" fn UnregisterSuspendResumeNotification(_notification: u64) -> Bool {
     TRUE
-}
-
-/// Fingers and the pen. The mouse arrives with its usual messages, which carry no number.
-#[unsafe(no_mangle)]
-pub extern "system" fn GetPointerInfo(_pointer: u32, _target: u64) -> Bool {
-    set_error(INVALID_PARAMETER);
-    FALSE
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn GetPointerType(_pointer: u32, _target: *mut u32) -> Bool {
-    set_error(INVALID_PARAMETER);
-    FALSE
 }

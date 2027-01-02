@@ -7,10 +7,11 @@
 //! It shows no names nor whole addresses of the devices around, since it may be shared.
 
 use crate::arch::pci::{self, Device};
+use crate::driver::wireless;
 use crate::memory::{PAGE_SIZE, frames};
 use crate::scheduler::{self, TICKS_PER_SECOND, ticks};
 use crate::sync::Mutex;
-use crate::{bluetooth, console, fs, input, limine, power, println, usb, wifi};
+use crate::{bluetooth, console, fs, input, limine, power, println, usb};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -145,8 +146,9 @@ pub fn show() {
         println!("USB: sigue sin terminar después de un minuto");
     }
     show_bluetooth();
-    // It has been starting since before, and then it searches.
-    if !wait(60, wifi::real::has_looked) {
+    // Its driver comes from the disk, and then it searches. Nobody may have one for it.
+    wait(20, || !wireless::is_waiting());
+    if !wait(60, wireless::has_looked) {
         println!("Wifi: sigue sin terminar después de un minuto");
     }
     println!("--- Resultados ---");

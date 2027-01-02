@@ -237,6 +237,8 @@ pub fn start_all(when: When) {
     nodes::refresh();
     let all: Vec<u32> = nodes::all().into_iter().map(|(number, _)| number).collect();
     let seen = core::mem::replace(&mut *SEEN.lock(), all.clone());
+    // They are only read if some device needs them.
+    let mut store: Option<Vec<Package>> = None;
     for number in all {
         // The one before may have taken charge of the whole device that it was part of.
         let Some(node) = nodes::get(number) else {
@@ -249,20 +251,47 @@ pub fn start_all(when: When) {
         _ = match &node.installed {
             // The last time, the computer did not survive it.
             Some(_) if own_key(&node).is_ok_and(|key| key.number(ATTEMPT) != 0) => Ok(()),
-            Some(_) if when == When::Boot || node.is_new => {
-                let result = start(&node);
+            Some(installed) if when == When::Boot || node.is_new => {
+                let result = match changed_with_system(installed) {
+                    Some(package) => renew(&node, package),
+                    None => start(&node).or_else(|error| {
+                        // It may be for another version of windrost.
+                        let store = store.get_or_insert_with(drivers::all);
+                        let built_in = store.iter().filter(|one| one.is_built_in());
+                        let built_in: Vec<Package> = built_in.cloned().collect();
+                        let choice = drivers::best_of(&built_in, &node);
+                        let is_other =
+                            |one: &Choice| !one.package.name.eq_ignore_ascii_case(&installed.inf);
+                        let choice = choice.filter(is_other).ok_or(error)?;
+                        nodes::refresh();
+                        install(&node, &choice)
+                    }),
+                };
                 nodes::refresh();
                 result
             }
             Some(_) => Ok(()),
             None if when == When::Plugged && seen.contains(&number) => Ok(()),
-            None => match drivers::best(&node) {
+            None => match drivers::best_of(store.get_or_insert_with(drivers::all), &node) {
                 Some(choice) => install(&node, &choice),
                 None => Ok(()),
             },
         };
     }
     nodes::refresh();
+}
+
+/// The one that comes with windrost, if updating it has changed it since it was installed.
+fn changed_with_system(installed: &Installed) -> Option<Package> {
+    let package = drivers::find(&installed.inf).filter(Package::is_built_in)?;
+    (package.inf.version().1 != installed.version).then_some(package)
+}
+
+fn renew(node: &Node, package: Package) -> Result {
+    match drivers::choose(package, node) {
+        Some(choice) => install(node, &choice),
+        None => start(node),
+    }
 }
 
 // --- Installing ---
@@ -615,6 +644,9 @@ pub fn uninstall(node: &Node) -> Result {
 /// Takes a driver out of the store, with its services. `is_forced`: also from the devices that use
 /// it.
 pub fn remove(package: &Package, is_forced: bool) -> Result {
+    if package.is_built_in() {
+        return Err(error::ACCESS_DENIED);
+    }
     let _turn = Turn::wait();
     let uses = |node: &Node| {
         let own = node.installed.as_ref();

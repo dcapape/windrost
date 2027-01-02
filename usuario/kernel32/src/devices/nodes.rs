@@ -278,6 +278,9 @@ fn build(all: &[Device], is_spanish: bool) -> Vec<Node> {
     for one in of_kind(kind::CHILD) {
         builder.add_child(one, all);
     }
+    for one in of_kind(kind::HID).filter(|one| one.controller == device::NONE) {
+        builder.add_inner(one);
+    }
     for one in all {
         builder.add_other(one, all);
     }
@@ -400,6 +403,14 @@ fn input_of(functions: u32) -> (&'static Class, Words, &'static str) {
                 "HID-compliant consumer control device",
             ),
             "HID_DEVICE_SYSTEM_CONSUMER",
+        ),
+        (0x0D, 4) => (
+            &names::HID,
+            (
+                "Pantalla táctil compatible con HID",
+                "HID-compliant touch screen",
+            ),
+            "",
         ),
         (0xFF00.., _) => (
             &names::HID,
@@ -595,10 +606,6 @@ impl Builder {
         let maker = names::maker(vendor).unwrap_or_default();
         let description = match names::product(vendor, product) {
             Some(name) if !is_unknown => name.into(),
-            _ if one.driver() == "wifi" => match self.is_spanish {
-                true => format!("Adaptador de red inalámbrica {maker}"),
-                false => format!("{maker} Wireless Network Adapter"),
-            },
             _ => self.say(words),
         };
         let start = format!(r"PCI\VEN_{vendor:04X}&DEV_{product:04X}");
@@ -745,7 +752,6 @@ impl Builder {
             | function::MOUSE
             | function::BLUETOOTH
             | function::STORAGE
-            | function::WIFI
             | function::HUB;
         let has = |function: u32| one.functions & function != 0;
         // Those that programs use on their own.
@@ -792,12 +798,6 @@ impl Builder {
         } else if has(function::BLUETOOTH) {
             let words = ("Adaptador Bluetooth genérico", "Generic Bluetooth Adapter");
             (Some(&names::BLUETOOTH), self.say(words))
-        } else if has(function::WIFI) {
-            let words = (
-                "Adaptador de red inalámbrica USB",
-                "USB Wireless Network Adapter",
-            );
-            (Some(&names::NET), named(words))
         } else if is_free {
             (
                 Some(&names::USB_DEVICE),
@@ -816,7 +816,6 @@ impl Builder {
             _ if has(function::HUB) => "usbhub",
             _ if has(function::STORAGE) => "usbstor",
             _ if has(function::BLUETOOTH) => "bthusb",
-            _ if has(function::WIFI) => "wifi",
             _ if is_free => "WinUSB",
             _ if is_composite => "usbccgp",
             _ if is_input => "hidusb",
@@ -1043,6 +1042,20 @@ impl Builder {
         .into();
         node.interfaces.extend(interface(part, HID_INTERFACE));
         self.add(node);
+    }
+
+    /// One of those of an HID device that is not a USB one: it is inside the laptop, through I2C.
+    fn add_inner(&mut self, part: &Device) {
+        let (vendor, product) = (part.vendor, part.product);
+        let id = format!(r"ACPI\I2C{vendor:04X}{product:04X}\4&1&{}", part.place);
+        if !self.nodes.iter().any(|node| node.id == id) {
+            let words = ("Dispositivo I2C HID", "I2C HID Device");
+            let mut node = self.standard(&id, FIRMWARE, &names::HID, words);
+            node.maker = self.say(names::STANDARD_HID);
+            node.service = part.driver().into();
+            self.add(node);
+        }
+        self.add_part(part, &id, &Default::default());
     }
 
     /// What the driver of another one has found in it.

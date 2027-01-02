@@ -26,8 +26,10 @@ mod display;
 mod edit;
 mod effects;
 mod extract;
+mod finger;
 mod former;
 mod frame;
+mod glass;
 mod graphics;
 mod hooks;
 mod icon;
@@ -63,6 +65,7 @@ mod text;
 mod theme;
 mod touch;
 mod watch;
+mod watch_devices;
 mod window;
 
 type Bool = i32;

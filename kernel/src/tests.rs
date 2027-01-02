@@ -51,6 +51,9 @@ pub fn run(command: &str) {
         crate::touchpad::tests::COMMAND => {
             run_all(&[("panel táctil", crate::touchpad::tests::pointer)]);
         }
+        crate::touch_screen::tests::COMMAND => {
+            run_all(&[("pantalla táctil", crate::touch_screen::tests::fingers)]);
+        }
         "prueba=corte" => power_cuts(),
         "prueba=esfuerzo" => run_all(&stress::TESTS),
         "prueba=rendimiento" => crate::benchmark::run(),
@@ -73,7 +76,7 @@ pub fn run(command: &str) {
 pub type Test = (&'static str, fn());
 
 // Independent groups: each one is tested in a different machine, at the same time.
-const KERNEL: [Test; 26] = [
+const KERNEL: [Test; 27] = [
     ("excepciones", exceptions),
     ("marcos", physical_frames),
     ("paginación", page_tables),
@@ -100,6 +103,7 @@ const KERNEL: [Test; 26] = [
     ("quitar la tarjeta wifi", crate::wifi::tests::unplugging),
     ("firewall", crate::net::tests::firewall),
     ("red confinada", crate::net::tests::confined),
+    ("cuentas", accounts),
 ];
 const USER: [Test; 7] = [
     ("modo usuario", user_mode),
@@ -110,7 +114,7 @@ const USER: [Test; 7] = [
     ("PE con huecos", trimmed_image),
     ("programas", programs),
 ];
-const DISK: [Test; 14] = [
+const DISK: [Test; 16] = [
     ("fechas", dates),
     ("carpetas del sistema", system_folders),
     ("archivos", files),
@@ -120,12 +124,159 @@ const DISK: [Test; 14] = [
     ("enlaces", links),
     ("enlaces duros", hard_links),
     ("permisos en el disco", security_in_disk),
+    ("caché del disco", disk_cache),
+    ("archivos de otra cuenta", files_of_others),
     ("leer mientras se corta", reading_while_cutting),
     ("disco lleno", full_disk),
     ("archivos al azar", random_files),
     ("archivos a la vez", parallel_files),
     ("programas compartidos", shared_images),
 ];
+
+/// The first one after the usual user.
+const OTHER: &[u8] = &[
+    1, 5, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xE9, 3, 0, 0,
+];
+
+/// What a user does with the files of another one.
+fn files_of_others() {
+    use crate::security::{Account, Token};
+    const MINE: &str = r"\??\C:\Users\usuario\de-usuario.txt";
+    const FOLDER: &str = r"\??\C:\de-otra";
+    const INSIDE: &str = r"\??\C:\de-otra\dentro.txt";
+    let as_one = |token: &Arc<Token>, action: &dyn Fn()| {
+        crate::security::test_as(Some(token));
+        action();
+        crate::security::test_as(None);
+    };
+    let options = |access: u32, disposition: u32, options: u32| fs::OpenOptions {
+        access,
+        share: SHARE_ALL,
+        disposition,
+        options,
+        attributes: 0,
+    };
+    let open = |path: &str, access: u32, disposition: u32, more: u32| {
+        fs::open(path, &options(access, disposition, more)).map(|(opened, _)| opened)
+    };
+    let denied = |path: &str, access: u32, disposition: u32| {
+        let opened = open(path, access, disposition, 0);
+        assert_eq!(opened.err(), Some(Status::ACCESS_DENIED), "{path}");
+    };
+    let owner = |path: &str| {
+        let opened = open(path, file::READ_CONTROL, file::OPEN, 0).unwrap();
+        let data = opened.security(access::OWNER_PART).unwrap();
+        access::part(&data, 0)
+            .and_then(access::sid)
+            .unwrap()
+            .to_vec()
+    };
+    // A list with only that one.
+    let only = |who: &[u8]| {
+        let mut data = vec![1, 0];
+        let control = access::SELF_RELATIVE | access::LIST_PRESENT | access::PROTECTED;
+        data.extend(control.to_le_bytes());
+        data.extend([0, 0, 0, 20].iter().flat_map(|at: &u32| at.to_le_bytes()));
+        let size = access::RULE as u16 + who.len() as u16;
+        let list = [2, access::LIST as u16 + size, 1, 0];
+        data.extend(list.iter().flat_map(|part: &u16| part.to_le_bytes()));
+        data.extend([access::ALLOW, access::FILES | access::FOLDERS]);
+        data.extend(size.to_le_bytes());
+        data.extend(access::ALL.to_le_bytes());
+        data.extend(who);
+        data
+    };
+    let usual = Token::new(integrity::MEDIUM);
+    let other = Token::of(
+        Account::new(OTHER.to_vec(), access::USERS.to_vec(), None),
+        integrity::MEDIUM,
+    );
+    let list = file::READ_DATA;
+    as_one(&usual, &|| {
+        drop(open(MINE, file::GENERIC_WRITE, file::CREATE, 0).unwrap());
+    });
+    assert_eq!(owner(MINE), access::USER);
+    as_one(&other, &|| {
+        // Neither what is of the other, nor what there is in its folder.
+        denied(MINE, file::READ_DATA, file::OPEN);
+        denied(MINE, file::WRITE_DATA, file::OPEN);
+        denied(MINE, file::DELETE, file::OPEN);
+        denied(r"\??\C:\Users\usuario", list, file::OPEN);
+        denied(r"\??\C:\Temp", list, file::OPEN);
+        denied(
+            r"\??\C:\Users\usuario\nuevo.txt",
+            file::WRITE_DATA,
+            file::CREATE,
+        );
+        denied(r"\??\C:\Windows\nuevo.txt", file::WRITE_DATA, file::CREATE);
+        denied(
+            r"\??\C:\Users\Default\nuevo.txt",
+            file::WRITE_DATA,
+            file::CREATE,
+        );
+        drop(open(r"\??\C:\Windows", list, file::OPEN, 0).unwrap());
+        // What it creates is its own, and it can decide who uses it.
+        let access = file::GENERIC_WRITE | file::WRITE_DAC;
+        let folder = open(FOLDER, access, file::CREATE, file::DIRECTORY_FILE).unwrap();
+        drop(open(INSIDE, file::GENERIC_WRITE, file::CREATE, 0).unwrap());
+        folder
+            .set_security(access::LIST_PART, &only(OTHER))
+            .unwrap();
+        drop(open(INSIDE, file::READ_DATA | file::WRITE_DATA, file::OPEN, 0).unwrap());
+    });
+    assert!(owner(FOLDER) == OTHER && owner(INSIDE) == OTHER);
+    as_one(&usual, &|| {
+        denied(INSIDE, file::READ_DATA, file::OPEN);
+        denied(INSIDE, file::READ_CONTROL, file::OPEN);
+        denied(FOLDER, list, file::OPEN);
+        denied(r"\??\C:\de-otra\mio.txt", file::WRITE_DATA, file::CREATE);
+    });
+    // The system goes everywhere, and leaves nothing behind.
+    let delete = |path: &str, more: u32| {
+        let more = more | file::DELETE_ON_CLOSE;
+        drop(open(path, file::DELETE, file::OPEN, more).unwrap());
+    };
+    delete(INSIDE, 0);
+    delete(FOLDER, file::DIRECTORY_FILE);
+    delete(MINE, 0);
+}
+
+/// Whose things are, and who can use them. What programs do with this is tested by `accounts`.
+fn accounts() {
+    use crate::security::{Account, Token, Who};
+    let other = Account::new(OTHER.to_vec(), access::USERS.to_vec(), None);
+    let (own, administrator) = (Token::new(integrity::MEDIUM), Token::new(integrity::HIGH));
+    // Without being an administrator there is no high level, whatever is asked for.
+    let other = Token::of(other, integrity::HIGH);
+    assert_eq!(other.level(), integrity::MEDIUM);
+    assert!(own.who().is_hidden_from(&other.who()) && other.who().is_hidden_from(&own.who()));
+    assert!(!other.who().is_hidden_from(&administrator.who()));
+    assert!(!own.who().is_hidden_from(&administrator.who()));
+    // What is of the system, or of nobody, is only a matter of levels.
+    assert!(
+        !Token::new(integrity::SYSTEM)
+            .who()
+            .is_hidden_from(&other.who())
+    );
+    assert!(!Who::from(integrity::MEDIUM).is_hidden_from(&other.who()));
+    // The copies are of the same one, and each one that signs in has its own session.
+    let copy = other.copy(integrity::LOW);
+    assert!(copy.account().is_same(other.account()) && copy.logon() == other.logon());
+    assert_ne!(other.logon(), own.logon());
+    // What the system opens with fewer rights, like the services, does not end when someone leaves.
+    let service = Token::new(integrity::SYSTEM).copy(integrity::HIGH);
+    assert!(!service.ends_with_session());
+    assert!(!service.linked(integrity::MEDIUM).ends_with_session());
+    assert!(own.ends_with_session() && copy.ends_with_session());
+    assert!(administrator.linked(integrity::MEDIUM).ends_with_session());
+    // Nobody acts as another one, except for an administrator that does not do without it.
+    assert!(own.may_act_as(own.account()).is_ok() && own.may_act_as(other.account()).is_err());
+    assert!(other.may_act_as(own.account()).is_err());
+    administrator.adjust([1 << comun::privilege::IMPERSONATE, 0, 0]);
+    assert!(administrator.may_act_as(other.account()).is_ok());
+    administrator.adjust([0, 0, 1 << comun::privilege::IMPERSONATE]);
+    assert!(administrator.may_act_as(other.account()).is_err());
+}
 
 fn run_all(tests: &[Test]) {
     // The network is configured in the background, and what it learns stays in the heap: the tests
@@ -930,6 +1081,13 @@ fn pattern(length: usize, seed: u64) -> Vec<u8> {
 
 /// Makes room in the root folder, and in the table of files of NTFS: they grow when they fill up and
 /// never shrink again, and that would look like lost space.
+/// The free clusters, once the thread that saves the permissions of each file has nothing left to do:
+/// what it writes meanwhile would look like lost space.
+fn free_clusters() -> u32 {
+    fs::save_permissions().unwrap();
+    fs::free_clusters().unwrap()
+}
+
 fn grow_root() {
     let names = (0..300).map(|index| alloc::format!("relleno{index}.bin"));
     names.clone().for_each(|name| drop(create(&name)));
@@ -1034,7 +1192,7 @@ fn system_folders() {
 
 fn files() {
     grow_root();
-    let free = fs::free_clusters().unwrap();
+    let free = free_clusters();
     let data = pattern(200_000, 9);
     let opened = create("datos.bin");
     // Chunks that do not line up with the sectors.
@@ -1077,12 +1235,82 @@ fn files() {
         fs::read_file(r"C:\datos.bin"),
         Err(Status::OBJECT_NAME_NOT_FOUND)
     );
-    assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
+    assert_eq!(free_clusters(), free, "se pierde espacio");
+}
+
+/// What is read again does not go to the disk, what is written is seen at once, and the memory of the
+/// cache is there for whoever asks for it.
+fn disk_cache() {
+    const SIZE: usize = 1 << 20;
+    const CHUNK: usize = 4096;
+    let reads = || fs::disk_usage().reads;
+    let mut data: Vec<u8> = (0..SIZE).map(|at| (at * 31 / 7) as u8).collect();
+    let options = OpenOptions {
+        access: file::GENERIC_READ | file::GENERIC_WRITE | file::DELETE,
+        share: 0,
+        disposition: file::CREATE,
+        options: 0,
+        attributes: 0,
+    };
+    let (opened, _) = fs::open(r"\??\C:\cache.bin", &options).unwrap();
+    opened.write(Some(0), &data).unwrap();
+    opened.flush().unwrap();
+    let read_all = |chunk: usize| {
+        let mut read = alloc::vec![0; SIZE];
+        for (at, part) in read.chunks_mut(chunk).enumerate() {
+            assert_eq!(opened.read((at * chunk) as u64, part), Ok(part.len()));
+        }
+        read
+    };
+    fs::cache::give_back(usize::MAX);
+    let before = reads();
+    assert!(read_all(CHUNK) == data);
+    let first = reads() - before;
+    let before = reads();
+    assert!(read_all(CHUNK) == data && read_all(777) == data);
+    let again = reads() - before;
+    println!("caché: {first} lecturas del disco, y otra vez: {again}");
+    if limine::has(limine::IN_MEMORY) {
+        opened.set_delete(true).unwrap();
+        return;
+    }
+    // Reading in advance, there are many fewer than pieces.
+    assert!(
+        first <= (SIZE / CHUNK / 2) as u64,
+        "no se lee por adelantado"
+    );
+    // Something else may be using the disk.
+    assert!(again < 8, "no se usa la caché");
+
+    // In the middle of a sector, and across two pages.
+    for (at, length) in [(5, 3), (4000, 200), (70_000, 9000)] {
+        data[at..at + length].fill(0xA5);
+        opened
+            .write(Some(at as u64), &data[at..at + length])
+            .unwrap();
+        assert!(read_all(CHUNK) == data);
+    }
+    // And the disk has the same.
+    fs::cache::give_back(usize::MAX);
+    assert!(read_all(CHUNK) == data);
+
+    // It counts as free, and it is given to whoever asks for it.
+    let (held, before) = (fs::cache::held(), frames::stats().0);
+    assert!(
+        held >= SIZE / PAGE_SIZE as usize,
+        "solo guarda {held} páginas"
+    );
+    assert!(fs::cache::give_back(held / 2) >= held / 2);
+    assert!(
+        before.abs_diff(frames::stats().0) < 64,
+        "no cuenta como libre"
+    );
+    opened.set_delete(true).unwrap();
 }
 
 fn file_names() {
     grow_root();
-    let free = fs::free_clusters().unwrap();
+    let free = free_clusters();
     let folder = file::DIRECTORY_FILE;
     open(
         "Carpeta de prueba",
@@ -1171,7 +1399,7 @@ fn file_names() {
     }
     assert_eq!(list(r"C:\Carpeta de prueba"), [".", ".."]);
     delete("Carpeta de prueba").unwrap();
-    assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
+    assert_eq!(free_clusters(), free, "se pierde espacio");
 }
 
 /// Each file has in the disk the security that it has here, for other systems, and what they change
@@ -1284,7 +1512,7 @@ fn security_in_disk() {
 /// The date of a folder changes with the names it has, and only with them.
 fn folder_dates() {
     grow_root();
-    let free = fs::free_clusters().unwrap();
+    let free = free_clusters();
     // Any date will do, if it is not that of today: this way there is nothing to wait for, although
     // FAT32 keeps them in steps of two seconds.
     let old = Date {
@@ -1402,7 +1630,7 @@ fn folder_dates() {
     }
     assert_eq!(fs::check().unwrap(), Vec::<String>::new());
     fs::flush().unwrap();
-    assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
+    assert_eq!(free_clusters(), free, "se pierde espacio");
 }
 
 /// Two processes with the same executable use the same memory until one changes it, and they stay
@@ -1552,7 +1780,7 @@ fn link_to(target: &str) -> Vec<u8> {
 /// Several names for the same file, which goes away with the last one.
 fn hard_links() {
     grow_root();
-    let free = fs::free_clusters().unwrap();
+    let free = free_clusters();
     let nt = |name: &str| alloc::format!(r"\??\C:\{name}");
     // Letting others write, which `read_file` does not.
     let read = |name: &str| {
@@ -1641,12 +1869,12 @@ fn hard_links() {
     }
     fs::flush().unwrap();
     assert_eq!(fs::check().unwrap(), Vec::<String>::new());
-    assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
+    assert_eq!(free_clusters(), free, "se pierde espacio");
 }
 
 fn links() {
     grow_root();
-    let free = fs::free_clusters().unwrap();
+    let free = free_clusters();
     let itself = file::OPEN_REPARSE_POINT;
     let make = |name: &str, target: &str| {
         let opened = open(name, READ_WRITE, SHARE_ALL, file::CREATE, itself).unwrap();
@@ -1764,7 +1992,7 @@ fn links() {
     }
     remove("sitio");
     fs::flush().unwrap();
-    assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
+    assert_eq!(free_clusters(), free, "se pierde espacio");
     assert!(fs::check().unwrap().is_empty());
 }
 
@@ -1830,7 +2058,7 @@ fn reading_while_cutting() {
 }
 
 fn full_disk() {
-    let free = fs::free_clusters().unwrap();
+    let free = free_clusters();
     let opened = create("enorme");
     opened.write(Some(0), b"principio").unwrap();
     let (clusters, sectors) = fs::geometry().unwrap();
@@ -1842,11 +2070,11 @@ fn full_disk() {
     if too_big < 100 << 20 {
         let rest = create("resto");
         rest.set_size((free as u64 - 101) * cluster).unwrap();
-        assert_eq!(fs::free_clusters().unwrap(), 100);
+        assert_eq!(free_clusters(), 100);
         // It is discovered halfway through the allocation, and what was allocated has to be given
         // back.
         assert_eq!(opened.set_size(200 * cluster), Err(Status::DISK_FULL));
-        assert_eq!(fs::free_clusters().unwrap(), 100);
+        assert_eq!(free_clusters(), 100);
         drop(rest);
         delete("resto").unwrap();
     }
@@ -1855,7 +2083,7 @@ fn full_disk() {
     assert_eq!(&text[..9], b"principio");
     drop(opened);
     delete("enorme").unwrap();
-    assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
+    assert_eq!(free_clusters(), free, "se pierde espacio");
 }
 
 /// What version `number` of the `power_cuts` file contains.
@@ -1950,7 +2178,7 @@ fn others_run() {
 /// Several threads using the disk at once, each with its own files.
 fn parallel_files() {
     const THREADS: u64 = 6;
-    let free = fs::free_clusters().unwrap();
+    let free = free_clusters();
     let work = |thread: u64| {
         for round in 0..12 {
             let name = alloc::format!("a la vez {thread}-{}.dat", round % 3);
@@ -1973,13 +2201,13 @@ fn parallel_files() {
         .map(|thread| spawn("con el disco", NORMAL, move || work(thread)).unwrap())
         .collect();
     threads.into_iter().for_each(scheduler::join);
-    assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
+    assert_eq!(free_clusters(), free, "se pierde espacio");
     assert!(fs::check().unwrap().is_empty());
 }
 
 /// Random operations on several files, compared with copies in memory.
 fn random_files() {
-    let free = fs::free_clusters().unwrap();
+    let free = free_clusters();
     // In a folder of its own: on deleting it, all the space must be recovered.
     let folder = file::DIRECTORY_FILE;
     open(
@@ -2036,7 +2264,7 @@ fn random_files() {
         delete(&name).unwrap();
     }
     delete("Azar").unwrap();
-    assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
+    assert_eq!(free_clusters(), free, "se pierde espacio");
     let problems = fs::check().unwrap();
     assert!(problems.is_empty(), "disco dañado: {problems:?}");
 }

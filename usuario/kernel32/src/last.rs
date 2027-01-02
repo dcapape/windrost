@@ -574,11 +574,9 @@ answers! {
         NetAccessGetInfo NetAccessGetUserPerms NetAccessSetInfo NetAddAlternateComputerName
         NetEnumerateComputerNames NetGetDisplayInformationIndex NetGroupAdd NetGroupAddUser
         NetGroupDel NetGroupDelUser NetGroupGetUsers NetGroupSetInfo NetGroupSetUsers
-        NetLocalGroupAdd NetLocalGroupAddMember NetLocalGroupAddMembers NetLocalGroupDel
-        NetLocalGroupDelMember NetLocalGroupDelMembers NetLocalGroupSetInfo
-        NetLocalGroupSetMembers NetQueryDisplayInformation NetRemoteComputerSupports
+        NetQueryDisplayInformation NetRemoteComputerSupports
         NetRemoteTOD NetRemoveAlternateComputerName NetSetPrimaryComputerName
-        NetUserGetGroups NetUserSetGroups NetValidateName NetWkstaSetInfo
+        NetUserSetGroups NetValidateName NetWkstaSetInfo
         NetWkstaTransportAdd NetWkstaTransportDel NetWkstaTransportEnum NetWkstaUserGetInfo
         NetWkstaUserSetInfo PerfStartProvider
     }

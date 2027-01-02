@@ -125,8 +125,8 @@ impl Call<'_> {
         all.retain(|process| process.id > last);
         all.sort_by_key(|process| process.id);
         for process in all {
-            let level = process.level();
-            if self.give_next(Object::Process(process), level, 2)? {
+            let owner = process.who();
+            if self.give_next(Object::Process(process), owner, 2)? {
                 return Ok(Status::SUCCESS);
             }
         }
@@ -143,12 +143,12 @@ impl Call<'_> {
                 _ => return Err(Status::OBJECT_TYPE_MISMATCH),
             },
         };
-        let level = process.level();
+        let owner = process.who();
         let mut all = scheduler::threads_of(&process);
         all.retain(|thread| thread.id > last);
         all.sort_by_key(|thread| thread.id);
         for thread in all {
-            if self.give_next(Object::Thread(thread), level, 3)? {
+            if self.give_next(Object::Thread(thread), owner.clone(), 3)? {
                 return Ok(Status::SUCCESS);
             }
         }
@@ -157,12 +157,12 @@ impl Call<'_> {
 
     /// Those that cannot be opened with that access are skipped. The arguments (attributes,
     /// options, *next) start at `first`.
-    fn give_next(&self, object: Object, level: u32, first: u64) -> Result<bool> {
+    fn give_next(&self, object: Object, owner: security::Who, first: u64) -> Result<bool> {
         if self.arg(first + 1)? as u32 != 0 {
             return Err(Status::INVALID_PARAMETER);
         }
         let wanted = self.arg(first - 1)? as u32;
-        let Ok(access) = security::grant(&object, wanted, level) else {
+        let Ok(access) = security::grant(&object, wanted, owner) else {
             return Ok(false);
         };
         let attributes = self.arg(first)? as u32;

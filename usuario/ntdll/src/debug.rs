@@ -222,16 +222,72 @@ pub unsafe extern "system" fn NtSetSystemInformation(
             let now = unsafe { data.cast::<i64>().read_unaligned() };
             unsafe { NtSetSystemTime(&now, ptr::null_mut()) }
         }
+        FILE_CACHE => unsafe { set_file_cache(data, size) },
+        MEMORY_LISTS => {
+            /// `MemoryPurgeStandbyList` and `MemoryPurgeLowPriorityStandbyList`.
+            const PURGES: [u32; 2] = [4, 5];
+            if let Err(error) = need(privilege::PROFILE_SINGLE_PROCESS) {
+                return error;
+            }
+            if size != 4 || data.is_null() {
+                return Status::INFO_LENGTH_MISMATCH;
+            }
+            // What is not used by any program is only the cache of the disk.
+            // SAFETY: the caller guarantees that size, and the kernel gets no pointers.
+            unsafe {
+                match PURGES.contains(&data.cast::<u32>().read_unaligned()) {
+                    true => NtObjectControl(control::EMPTY_FILE_CACHE, 0, 0, 0, 0, 0),
+                    false => Status::NOT_SUPPORTED,
+                }
+            }
+        }
         // What the kernel decides by itself, and cannot be told.
-        FILE_CACHE | PRIORITY_SEPARATION | MEMORY_LISTS => {
-            let needed = match class {
-                FILE_CACHE => privilege::INCREASE_QUOTA,
-                PRIORITY_SEPARATION => privilege::TCB,
-                _ => privilege::PROFILE_SINGLE_PROCESS,
-            };
+        PRIORITY_SEPARATION => {
+            let needed = privilege::TCB;
             need(needed).err().unwrap_or(Status::NOT_SUPPORTED)
         }
         _ => Status::INVALID_INFO_CLASS,
+    }
+}
+
+/// `SYSTEM_FILECACHE_INFORMATION`, or the one of before, which ends in the largest size. It only has a
+/// largest size: the cache gives its memory to whoever needs it.
+///
+/// # Safety
+/// The data has that size.
+unsafe fn set_file_cache(data: *const u8, size: u32) -> Status {
+    const LEAST: usize = 24;
+    const MOST: usize = 32;
+    const FLAGS: usize = 60;
+    const HARD_LEAST: u32 = 4;
+    if data.is_null() || (size as usize) < MOST + 8 {
+        return Status::INFO_LENGTH_MISMATCH;
+    }
+    // SAFETY: they are within the size.
+    let (least, most, flags) = unsafe {
+        let flags = match size as usize > FLAGS {
+            true => data.add(FLAGS).cast::<u32>().read_unaligned(),
+            false => 0,
+        };
+        let number = |at: usize| data.add(at).cast::<u64>().read_unaligned();
+        (number(LEAST), number(MOST), flags)
+    };
+    if let Err(error) = need(privilege::INCREASE_QUOTA) {
+        return error;
+    }
+    // SAFETY: no pointer is passed to it.
+    unsafe {
+        // Both of them like this only empty it.
+        if (least, most) == (u64::MAX, u64::MAX) {
+            return NtObjectControl(control::EMPTY_FILE_CACHE, 0, 0, 0, 0, 0);
+        }
+        if flags & HARD_LEAST != 0 {
+            return Status::NOT_SUPPORTED;
+        }
+        if least > most {
+            return Status::INVALID_PARAMETER;
+        }
+        NtObjectControl(control::LIMIT_FILE_CACHE, most, 0, 0, 0, 0)
     }
 }
 

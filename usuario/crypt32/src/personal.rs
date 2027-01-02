@@ -214,6 +214,26 @@ pub unsafe extern "system" fn PFXExportCertStore(
     unsafe { PFXExportCertStoreEx(store, target, password, 0, flags | flag::EXPORT_KEYS) }
 }
 
+/// `cryptnet.dll`: what a certificate says to fetch from the Internet to know if it is still valid. It is not
+/// fetched, and whoever asks carries on as if there were no connection.
+#[unsafe(no_mangle)]
+pub extern "system" fn CryptRetrieveObjectByUrlW() -> Bool {
+    const NO_CONNECTION: u32 = 0x8007_2EE7;
+    finish(Err(NO_CONNECTION))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn CryptRetrieveObjectByUrlA() -> Bool {
+    CryptRetrieveObjectByUrlW()
+}
+
+/// The addresses that it carries.
+#[unsafe(no_mangle)]
+pub extern "system" fn CryptGetObjectUrl() -> Bool {
+    const NOT_FOUND: u32 = 0x8009_2004;
+    finish(Err(NOT_FOUND))
+}
+
 /// Dates signed by others are neither requested nor verified.
 #[unsafe(no_mangle)]
 pub extern "system" fn CryptRetrieveTimeStamp() -> Bool {

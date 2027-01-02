@@ -16,6 +16,7 @@ extern crate alloc;
 
 mod air;
 mod chip;
+mod driver;
 mod firmware;
 mod fuse;
 mod mac;
@@ -29,6 +30,6 @@ mod usb;
 pub use chip::Chip;
 pub use firmware::NAME;
 pub use start::Step;
-pub use usb::{Bus, INPUTS, OUTPUTS, RECEIVED, is_one};
+pub use usb::{Bus, INPUTS, OUTPUTS, RECEIVED, ends, is_one};
 use wifi_card::Result;
 pub use wifi_card::{Clock, Failure};

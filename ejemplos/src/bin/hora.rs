@@ -2,8 +2,10 @@
 //! reboot. Whom it asks is given as an argument: `cargo xtask test time-sync` answers with a day in
 //! 2031. Only for windrost.
 
+use std::net::UdpSocket;
 use std::process::Command;
-use std::{env, fs};
+use std::time::{Duration, Instant};
+use std::{env, fs, thread};
 
 /// `SYSTEMTIME`.
 type Time = [u16; 8];
@@ -43,6 +45,23 @@ fn order(arguments: &[&str]) -> String {
     format!("{} {text}", output.status.code().unwrap_or(-1))
 }
 
+/// The card of the virtual machine takes five seconds to have a cable, and nothing gets out before.
+fn wait_for_network() {
+    const LIMIT: Duration = Duration::from_secs(60);
+    let start = Instant::now();
+    let is_out = || {
+        let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
+        socket.connect("10.0.2.2:9").is_ok()
+    };
+    while !is_out() {
+        if start.elapsed() > LIMIT {
+            println!("sin red");
+            return;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
 fn main() {
     const MARK: &str = r"C:\Temp\hora.txt";
     const REBOOT: u32 = 2;
@@ -77,6 +96,7 @@ fn main() {
         println!("imposible: {done} {}", universal());
     }
 
+    wait_for_network();
     println!("nadie: {}", order(&["/resync", "/computer:10.0.2.2:1"]));
     println!("mal: {}", &order(&["/config"])[..1]);
     let list = format!("/manualpeerlist:{server},0x9");

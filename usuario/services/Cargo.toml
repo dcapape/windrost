@@ -12,6 +12,10 @@ path = "src/main.rs"
 name = "svchost"
 path = "src/svchost.rs"
 
+[[bin]]
+name = "winlogon"
+path = "src/winlogon.rs"
+
 [dependencies]
 comun = { path = "../../comun" }
 ordenes = { path = "../ordenes" }

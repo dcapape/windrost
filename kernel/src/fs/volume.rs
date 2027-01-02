@@ -1,5 +1,6 @@
 //! What a volume can do, whichever its format is: NTFS, which is the one windrost gives, FAT32, which is
-//! that of the disks that older versions made, or exFAT. The last two are those of the USB sticks.
+//! that of the disks that older versions made, or exFAT. The last two are those of the USB sticks. Those
+//! of Btrfs and ZFS, which other systems make, are only read.
 
 use super::bounds::Bounds;
 use super::disk::{Disk, SECTOR};
@@ -8,6 +9,7 @@ use super::fat::{self, Entry, put32};
 use super::flight::Flight;
 use super::ntfs;
 use super::partitions;
+use super::unix;
 use alloc::string::String;
 use alloc::vec::Vec;
 use comun::nt::Status;
@@ -40,6 +42,8 @@ pub enum OnlyRead {
     Hibernated,
     /// It is a version of NTFS that is not known how to change.
     Unknown,
+    /// windrost only reads that format. The numbers in between are not of a volume.
+    Foreign = 9,
 }
 
 /// How a volume is made, for `format_at` of each format.
@@ -68,6 +72,7 @@ pub enum Volume {
     Fat(fat::Volume),
     ExFat(exfat::Volume),
     Ntfs(ntfs::Volume),
+    Unix(unix::Volume),
 }
 
 /// Does the same in all of them.
@@ -77,6 +82,7 @@ macro_rules! each {
             Volume::Fat($volume) => $action,
             Volume::ExFat($volume) => $action,
             Volume::Ntfs($volume) => $action,
+            Volume::Unix($volume) => $action,
         }
     };
 }
@@ -113,9 +119,12 @@ impl Volume {
         if ntfs::is_there(&mut disk)? {
             return ntfs::Volume::open(disk).map(Self::Ntfs);
         }
-        match exfat::is_there(&mut disk)? {
-            true => exfat::Volume::open(disk).map(Self::ExFat),
-            false => fat::Volume::open(disk).map(Self::Fat),
+        if exfat::is_there(&mut disk)? {
+            return exfat::Volume::open(disk).map(Self::ExFat);
+        }
+        match unix::find(&mut disk)? {
+            Some(_) => unix::Volume::open(disk).map(Self::Unix),
+            None => fat::Volume::open(disk).map(Self::Fat),
         }
     }
 
@@ -129,6 +138,7 @@ impl Volume {
             Self::Fat(_) => "FAT32",
             Self::ExFat(_) => "exFAT",
             Self::Ntfs(_) => "NTFS",
+            Self::Unix(volume) => volume.system(),
         }
     }
 
@@ -136,7 +146,7 @@ impl Volume {
     pub fn can_write(&self) -> bool {
         match self {
             Self::Fat(_) => true,
-            Self::ExFat(_) | Self::Ntfs(_) => self.only_read().is_none(),
+            _ => self.only_read().is_none(),
         }
     }
 
@@ -146,6 +156,7 @@ impl Volume {
             Self::Fat(_) => None,
             Self::ExFat(volume) => volume.only_read(),
             Self::Ntfs(volume) => volume.only_read(),
+            Self::Unix(_) => Some(OnlyRead::Foreign),
         }
     }
 
@@ -183,7 +194,7 @@ impl Volume {
     /// The extended attributes of a file, as they are in the disk.
     pub fn extended(&mut self, entry: &Entry) -> Result<Vec<u8>> {
         match self {
-            Self::Fat(_) | Self::ExFat(_) => Err(Status::EXTENDED_NOT_SUPPORTED),
+            Self::Fat(_) | Self::ExFat(_) | Self::Unix(_) => Err(Status::EXTENDED_NOT_SUPPORTED),
             Self::Ntfs(volume) => volume.extended(entry),
         }
     }
@@ -191,7 +202,7 @@ impl Volume {
     pub fn set_extended(&mut self, entry: &Entry, data: &[u8], summary: &[u8]) -> Result {
         match self {
             Self::Fat(_) | Self::ExFat(_) if data.is_empty() => Ok(()),
-            Self::Fat(_) | Self::ExFat(_) => Err(Status::EXTENDED_NOT_SUPPORTED),
+            Self::Fat(_) | Self::ExFat(_) | Self::Unix(_) => Err(Status::EXTENDED_NOT_SUPPORTED),
             Self::Ntfs(volume) => volume.set_extended(entry, data, summary),
         }
     }
@@ -239,6 +250,7 @@ impl Volume {
             Self::ExFat(volume) => volume.set_size(entry, size),
             // It already remembers up to where it has been written.
             Self::Ntfs(volume) => volume.set_size(entry, size),
+            Self::Unix(volume) => volume.set_size(entry, size),
         }
     }
 
@@ -246,7 +258,7 @@ impl Volume {
         match self {
             Self::Fat(volume) => volume.clusters(entry),
             // Only the page file needs them, which is in `C:`.
-            Self::ExFat(_) => Err(Status::NOT_SUPPORTED),
+            Self::ExFat(_) | Self::Unix(_) => Err(Status::NOT_SUPPORTED),
             Self::Ntfs(volume) => volume.clusters(entry),
         }
     }
@@ -255,7 +267,7 @@ impl Volume {
     pub fn read_at(&mut self, clusters: &[u32], offset: u64, buffer: &mut [u8]) -> Result {
         match self {
             Self::Fat(volume) => volume.read_at(clusters, offset, buffer),
-            Self::ExFat(_) => Err(Status::NOT_SUPPORTED),
+            Self::ExFat(_) | Self::Unix(_) => Err(Status::NOT_SUPPORTED),
             Self::Ntfs(volume) => volume.read_at(clusters, offset, buffer),
         }
     }
@@ -263,7 +275,7 @@ impl Volume {
     pub fn write_at(&mut self, clusters: &[u32], offset: u64, data: &[u8]) -> Result {
         match self {
             Self::Fat(volume) => volume.write_at(clusters, offset, data),
-            Self::ExFat(_) => Err(Status::NOT_SUPPORTED),
+            Self::ExFat(_) | Self::Unix(_) => Err(Status::NOT_SUPPORTED),
             Self::Ntfs(volume) => volume.write_at(clusters, offset, data),
         }
     }
@@ -287,6 +299,7 @@ impl Volume {
         match self {
             Self::Fat(_) | Self::ExFat(_) => fat::Volume::is_in(entry, folder),
             Self::Ntfs(_) => ntfs::Volume::is_in(entry, folder),
+            Self::Unix(_) => unix::Volume::is_in(entry, folder),
         }
     }
 
@@ -313,6 +326,7 @@ impl Volume {
             Self::Fat(volume) => volume.create(parent, name, attributes),
             Self::ExFat(volume) => volume.create(parent, name, attributes),
             Self::Ntfs(volume) => volume.create(parent, name, attributes, descriptor),
+            Self::Unix(_) => Err(Status::MEDIA_WRITE_PROTECTED),
         }
     }
 
@@ -324,14 +338,14 @@ impl Volume {
     /// The security descriptor of a file as the disk has it.
     pub fn security(&mut self, entry: &Entry) -> Result<Option<Vec<u8>>> {
         match self {
-            Self::Fat(_) | Self::ExFat(_) => Ok(None),
+            Self::Fat(_) | Self::ExFat(_) | Self::Unix(_) => Ok(None),
             Self::Ntfs(volume) => volume.security(entry),
         }
     }
 
     pub fn set_security(&mut self, entry: &Entry, descriptor: &[u8]) -> Result {
         match self {
-            Self::Fat(_) | Self::ExFat(_) => Err(Status::NOT_SUPPORTED),
+            Self::Fat(_) | Self::ExFat(_) | Self::Unix(_) => Err(Status::NOT_SUPPORTED),
             Self::Ntfs(volume) => volume.set_security(entry, descriptor),
         }
     }
@@ -364,7 +378,7 @@ impl Volume {
     /// Gives a file one more name.
     pub fn link(&mut self, entry: &Entry, parent: &Entry, name: &str) -> Result<Entry> {
         match self {
-            Self::Fat(_) | Self::ExFat(_) => Err(Status::NOT_SUPPORTED),
+            Self::Fat(_) | Self::ExFat(_) | Self::Unix(_) => Err(Status::NOT_SUPPORTED),
             Self::Ntfs(volume) => volume.link(entry, parent, name),
         }
     }
@@ -374,13 +388,14 @@ impl Volume {
         match self {
             Self::Fat(_) | Self::ExFat(_) => Ok(1),
             Self::Ntfs(volume) => volume.links(entry),
+            Self::Unix(volume) => volume.links(entry),
         }
     }
 
     /// The paths of a file that has several names. Empty if it only has one.
     pub fn paths(&mut self, entry: &Entry) -> Result<Vec<String>> {
         match self {
-            Self::Fat(_) | Self::ExFat(_) => Ok(Vec::new()),
+            Self::Fat(_) | Self::ExFat(_) | Self::Unix(_) => Ok(Vec::new()),
             Self::Ntfs(volume) => volume.paths(entry),
         }
     }
@@ -399,7 +414,7 @@ impl Volume {
     pub fn set_link(&mut self, entry: &mut Entry, data: &[u8]) -> Result {
         match self {
             Self::Fat(volume) => volume.set_link(entry, data),
-            Self::ExFat(_) => Err(Status::NOT_SUPPORTED),
+            Self::ExFat(_) | Self::Unix(_) => Err(Status::NOT_SUPPORTED),
             Self::Ntfs(volume) => volume.set_link(entry, data),
         }
     }

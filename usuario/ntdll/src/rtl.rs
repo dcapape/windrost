@@ -179,12 +179,21 @@ pub extern "system" fn RtlNtStatusToDosErrorNoTeb(status: Status) -> u32 {
     }
 }
 
-/// `RTL_OSVERSIONINFOW`: the same version `kernel32` declares.
+/// `RTL_OSVERSIONINFOW`: the same version `kernel32` declares. The size only says whether it is the long one:
+/// some, such as Process Explorer, leave there whatever there was.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlGetVersion(target: *mut u32) -> Status {
+    const LONG: u32 = 284;
+    const LONG_PART: usize = 276;
+    /// A single session, and it is not a server.
+    const ABOUT: [u8; 8] = [0, 0, 0, 0, 0, 1, 1, 0];
     unsafe {
-        let size = *target as usize;
-        target.cast::<u8>().add(4).write_bytes(0, size.max(20) - 4);
+        // There is no service pack to name.
+        target.add(5).cast::<u16>().write(0);
+        if *target == LONG {
+            let about = target.cast::<u8>().add(LONG_PART);
+            about.copy_from_nonoverlapping(ABOUT.as_ptr(), ABOUT.len());
+        }
         let [major, minor, build] = comun::nt::WINDOWS_VERSION;
         target
             .add(1)

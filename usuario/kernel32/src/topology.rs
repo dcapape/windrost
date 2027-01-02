@@ -14,7 +14,6 @@ use crate::thread::SetThreadAffinityMask;
 use crate::time::uptime;
 use crate::{Bool, FALSE, TRUE, check, error, fail};
 use comun::nt::system;
-use core::sync::atomic::{AtomicU32, Ordering};
 
 // --- Processors: a single group and a single node ---
 
@@ -390,36 +389,6 @@ pub unsafe extern "system" fn QueryIdleProcessorCycleTime(
         crate::time::GetSystemTimes(&mut idle, &mut kernel, &mut user);
         let each = idle as u64 / processors() as u64 * processor_speed() as u64 / 10;
         core::slice::from_raw_parts_mut(target, processors() as usize).fill(each);
-    }
-    TRUE
-}
-
-// --- What is remembered about the process ---
-
-/// In what order it ends when the machine shuts down, and with which options. It is the Windows
-/// default.
-static SHUTDOWN: [AtomicU32; 2] = [AtomicU32::new(0x280), AtomicU32::new(0)];
-
-/// It is recorded, but on shutdown they all end at once.
-#[unsafe(no_mangle)]
-pub extern "system" fn SetProcessShutdownParameters(level: u32, flags: u32) -> Bool {
-    const HIGHEST: u32 = 0x4FF;
-    if level > HIGHEST {
-        return fail(error::INVALID_PARAMETER);
-    }
-    SHUTDOWN[0].store(level, Ordering::Relaxed);
-    SHUTDOWN[1].store(flags, Ordering::Relaxed);
-    TRUE
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetProcessShutdownParameters(
-    level: *mut u32,
-    flags: *mut u32,
-) -> Bool {
-    unsafe {
-        *level = SHUTDOWN[0].load(Ordering::Relaxed);
-        *flags = SHUTDOWN[1].load(Ordering::Relaxed);
     }
     TRUE
 }

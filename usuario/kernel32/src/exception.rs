@@ -78,7 +78,7 @@ macro_rules! forward {
     };
 }
 
-forward!("RtlCaptureStackBackTrace" "RtlCaptureContext" "RtlUnwindEx" "RtlUnwind" "RtlRestoreContext" "RtlVirtualUnwind"
+forward!("RtlCompareMemory" "RtlCaptureStackBackTrace" "RtlCaptureContext" "RtlUnwindEx" "RtlUnwind" "RtlRestoreContext" "RtlVirtualUnwind"
     "RtlLookupFunctionEntry" "RtlAddFunctionTable" "RtlDeleteFunctionTable" "RtlInstallFunctionTableCallback" "RtlPcToFileHeader"
     "__C_specific_handler");
 

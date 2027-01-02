@@ -301,7 +301,7 @@ fn settings(arguments: &[String]) -> Answer<(Change, Option<bool>)> {
             }
             "obj" => change.account = Some(value),
             "DisplayName" => change.display = Some(value),
-            // There is a single user, and nobody checks the order.
+            // Nobody checks the order, and the password is not needed.
             _ => {}
         }
     }
@@ -523,6 +523,14 @@ fn act(order: &str, arguments: &[String]) -> Done {
             open(name, right::CHANGE_CONFIG)?
                 .set_number(wire::FAILURE_FLAG, flag)
                 .map_err(failed)?;
+            done("ChangeServiceConfig2")
+        }
+        "privs" => {
+            let list = rest.first().ok_or(Failed("", INVALID_COMMAND))?;
+            let list: Vec<&str> = list.split('/').filter(|one| !one.is_empty()).collect();
+            let service = open(name, right::CHANGE_CONFIG)?;
+            let result = service.set_privileges(&list);
+            result.map_err(by("ChangeServiceConfig2"))?;
             done("ChangeServiceConfig2")
         }
         "enumdepend" => show_dependents(name),

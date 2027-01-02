@@ -37,6 +37,16 @@ unsafe extern "system" {
     ) -> i32;
 }
 
+#[link(name = "netapi32", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn NetUserChangePassword(
+        computer: *const u16,
+        name: *const u16,
+        old: *const u16,
+        new: *const u16,
+    ) -> u32;
+}
+
 static WRONG: AtomicU32 = AtomicU32::new(0);
 
 fn check<T: PartialEq + std::fmt::Debug>(what: &str, found: T, expected: T) {
@@ -439,6 +449,19 @@ fn sharing() {
         0,
         &["successfully"],
     );
+    // The user changes its own: the one before does not open anything.
+    const OTHER: &str = "Another-1";
+    let (name, old, new) = (wide("usuario"), wide(PASSWORD), wide(OTHER));
+    // SAFETY: the texts end in a null.
+    let changed = unsafe {
+        NetUserChangePassword(std::ptr::null(), name.as_ptr(), old.as_ptr(), new.as_ptr())
+    };
+    check("changing the password", changed, 0);
+    check_net("the old one is no good", &account, 2, &["1326"]);
+    let with_other = ["use", remote, OTHER, "/user:usuario"];
+    check_net("the new one is", &with_other, 0, &["successfully"]);
+    let end = ["use", "*", "/delete", "/y"];
+    check_net("and it ends", &end, 0, &["successfully"]);
     check_net(
         "taking the password away",
         &["user", "usuario", ""],

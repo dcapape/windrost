@@ -161,11 +161,30 @@ fn is_dll(base: u64) -> bool {
 unsafe fn directory(base: u64, index: usize) -> Option<(u32, u32)> {
     unsafe {
         let header = optional_header(base);
-        if index as u32 >= *at::<u32>(header, 108) {
+        // Those of .NET for any processor are as if they were of 32 bits.
+        const HEADERS_32: u16 = 0x10B;
+        let first = if *at::<u16>(header, 0) == HEADERS_32 {
+            96
+        } else {
+            112
+        };
+        if index as u32 >= *at::<u32>(header, first - 4) {
             return None;
         }
-        let (offset, size) = *at::<(u32, u32)>(header, 112 + 8 * index as u32);
+        let (offset, size) = *at::<(u32, u32)>(header, first + 8 * index as u32);
         (offset != 0).then_some((offset, size))
+    }
+}
+
+/// Whether all that it has is for .NET, which is the one that will start it: nothing that it asks the system for
+/// is used, and neither is its entry point.
+fn is_only_managed(base: u64) -> bool {
+    const MANAGED: usize = 14;
+    const ONLY_MANAGED: u32 = 1;
+    // SAFETY: the image is already validated, and its tables are inside it.
+    unsafe {
+        directory(base, MANAGED)
+            .is_some_and(|(offset, _)| at::<u32>(base, offset + 16).read() & ONLY_MANAGED != 0)
     }
 }
 
@@ -296,6 +315,18 @@ fn find_module(name: &[u16]) -> Option<&'static Module> {
     modules.find(|module| same_name(path::units(&module.base_name), name))
 }
 
+/// By its whole path.
+fn find_module_at(path: &[u16]) -> Option<&'static Module> {
+    let modules = MODULES.lock();
+    let mut modules = modules.iter().copied();
+    modules.find(|module| same_name(path::units(&module.full_name), path))
+}
+
+/// Whether what is asked for with its path is not the program itself, which has the same name.
+fn is_another_program(path: &[u16], module: &Module) -> bool {
+    module.base == program().base && !same_name(path::units(&module.full_name), path)
+}
+
 /// Function table of the image that contains an address: the start of the image, the table and how
 /// many there are.
 pub fn function_table(pc: u64) -> Option<(u64, *const RuntimeFunction, usize)> {
@@ -381,6 +412,7 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
     } else if any(&[
         "api-ms-win-shcore-",
         "api-ms-win-core-shlwapi-",
+        "api-ms-win-core-url-",
         "api-ms-win-downlevel-shlwapi-",
         "api-ms-win-downlevel-shell32-",
         "api-ms-win-shell-",
@@ -388,7 +420,10 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
         Some("shell32.dll")
     } else if starts("ext-ms-win-shell32-") {
         Some("shell32.dll")
-    } else if starts("api-ms-win-core-version-") || starts("api-ms-win-downlevel-version-") {
+    } else if starts("api-ms-win-core-version-")
+        || starts("api-ms-win-core-versionansi-")
+        || starts("api-ms-win-downlevel-version-")
+    {
         Some("version.dll")
     } else if starts("api-ms-win-mm-") {
         Some("winmm.dll")
@@ -414,6 +449,8 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
         Some("secur32.dll")
     } else if is("dhcpcsvc.dll") || is("dhcpcsvc6.dll") || is("wlanapi.dll") {
         Some("iphlpapi.dll")
+    } else if is("winsta.dll") {
+        Some("kernel32.dll")
     } else if is("dnsapi.dll") {
         Some("ws2_32.dll")
     } else if [
@@ -606,7 +643,10 @@ fn register(base: u64, full_path: &[u16]) -> &'static Module {
             memory_order: empty(),
             initialization_order: empty(),
             base,
-            entry: if entry == 0 { 0 } else { base + entry as u64 },
+            entry: match entry == 0 || is_only_managed(base) && is_dll(base) {
+                true => 0,
+                false => base + entry as u64,
+            },
             size: *at::<u32>(header, 56),
             full_name: path::unicode(text),
             base_name: path::unicode(&text[name_start..]),
@@ -790,12 +830,21 @@ fn find_or_map(name: &[u16]) -> Result<&'static Module> {
             name = wide;
         }
     }
-    if let Some(module) = find_module(file_name(&name)) {
-        return Ok(module);
-    }
-
+    let same = find_module(file_name(&name));
     if file_name(&name).len() != name.len() {
+        // Another one with the same name may be in another folder: an installer opens the one that it comes from,
+        // and both are called `setup.exe`.
+        if let Some(module) = find_module_at(&name) {
+            return Ok(module);
+        }
+        if let Some(module) = same
+            && !is_another_program(&name, module)
+        {
+            return Ok(module);
+        }
         candidates.push(name);
+    } else if let Some(module) = same {
+        return Ok(module);
     } else {
         // First next to the program and then in the system folder, except `kernel32` and
         // `kernelbase`, which are always the system ones.
@@ -842,6 +891,9 @@ fn find_or_map(name: &[u16]) -> Result<&'static Module> {
 /// Writes in the image the addresses of the functions it imports.
 fn link_imports(module: &'static Module, pending: &mut Vec<&'static Module>) -> Result {
     let base = module.base;
+    if is_only_managed(base) && is_dll(base) {
+        return Ok(());
+    }
     // SAFETY: the tables are from an already validated image.
     unsafe {
         prepare_tls(module);
@@ -1191,6 +1243,12 @@ fn start(peb: &mut Peb) -> Result {
     }
     peb.loader_data = data as u64;
     peb.process_heap = heap::handle();
+    peb.process_lock = crate::misc::process_lock();
+    // SAFETY: the block takes up a whole page, and that field is further on than those of the structure.
+    unsafe {
+        let field = (&raw mut *peb).cast::<u8>().add(Peb::LOADER_LOCK as usize);
+        field.cast::<u64>().write(&raw const LOADER as u64);
+    }
 
     // SAFETY: the kernel fills in the process parameters.
     let program = path::units(unsafe { &(*peb.parameters).image_path });

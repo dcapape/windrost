@@ -10,6 +10,8 @@ How to use windrost once it is running. To build and start it, see
 - [Installing software](#installing-software)
 - [Settings](#settings)
 - [Fonts](#fonts)
+- [Touch screens](#touch-screens)
+- [On-screen keyboard](#on-screen-keyboard)
 - [Registry](#registry)
 - [User Account Control](#user-account-control)
 - [Services and scheduled tasks](#services-and-scheduled-tasks)
@@ -450,6 +452,7 @@ closes. `cargo xtask run` gives the virtual machine 2 GB.
 msiexec /i app.msi                      install, or offer to remove it if already installed
 msiexec /i app.msi /qn PROPERTY=value   install without windows
 msiexec /x {product code}               remove
+msiexec /p update.msp                   apply a patch
 msiexec /i app.msi /l*v log.txt         write a log
 msiexec                                 list installed products
 ```
@@ -463,11 +466,16 @@ msiexec                                 list installed products
 - It never replaces a file that already exists in `C:\Windows`.
 - It does not show the package's own windows. To choose the folder, set its property, usually
   `INSTALLFOLDER` or `INSTALLDIR`.
-- It does not run custom actions written as DLLs or scripts, and it does not register fonts or
-  COM objects. If the package contains any, it tells you which ones at the end.
+- It runs the custom actions that are programs or 64-bit DLLs, also when the program is removed. It does
+  not run those that are scripts or 32-bit DLLs, except those of WiX that only run a command, and it
+  does not register fonts or COM objects. If the package contains any, it tells you which ones at the
+  end.
+- Patches (`.msp`) have to bring whole files. Those that only bring the differences are rejected.
 - Environment variables are saved in the registry. Programs opened afterwards from the desktop receive
   them; the consoles that were already open do not, as on Windows.
-- The package itself is not kept, so you need the `.msi` file to install it again.
+- Only one thing is installed at a time.
+- A copy of the package is kept without its files, so you need the `.msi` file, where it was, to install
+  it again or to add a feature.
 
 ## Settings
 
@@ -577,7 +585,7 @@ devices. `configuracion barra` can hide the icon.
 ### Language of the programs
 
 Each program uses the first of your languages that it has, when it is opened again. The desktop has
-Spanish, English and Turkish. `firewall.exe` and `fontview.exe` have Spanish and English, and use English if you have neither. The rest of the texts of windrost itself, such as those of the commands and the buttons of the messages,
+Spanish, English and Turkish. `firewall.exe`, `fontview.exe`, `viewer.exe` and `osk.exe` have Spanish and English, and use English if you have neither. The rest of the texts of windrost itself, such as those of the commands and the buttons of the messages,
 are only in Spanish.
 
 ### Keyboard
@@ -590,6 +598,49 @@ taskbar shows the one in use, such as `ESP`, and a click changes it. The order, 
 the sticky and filter keys are kept between restarts.
 
 Input methods for Chinese, Japanese and Korean are not available.
+
+## Touch screens
+
+A touch screen that is connected by USB works as soon as it is plugged in, and so do several at a time. Those of
+laptops and tablets, which are connected through I2C, work if the controller is that of an AMD processor or one
+of Intel that is a PCI device. The screen has to be one of those that say where each finger is as HID asks, which is
+what Windows needs too.
+
+The programs that know what to do with fingers get each one as it is. The others get a mouse:
+
+| With | Result |
+|---|---|
+| A tap | A click. Two in a row, a double one |
+| A finger that moves | Drags from where it was put |
+| A finger that stays still, or a tap with two | A click of the right button |
+| Two fingers that move | Scroll, and what is on the screen goes along with them. Sideways, nothing |
+| Two fingers that come apart or together | Zoom, as the wheel does with Ctrl |
+
+The driver is the service `TabletInputService`, and not a part of the kernel. To do without the touch
+screen, stop it: `sc stop TabletInputService`.
+
+The question about the rights of an administrator can be answered with a finger too.
+
+Those through I2C have only been tested with made-up ones: if yours does not work, this is why it may be:
+
+- Its controller is that of the small Atom processors of 2013 to 2016, or is not among the PCI devices of the computer.
+- The firmware only decides its address when the computer starts.
+
+## On-screen keyboard
+
+`osk`, which is "Teclado en pantalla" in Start, types in the window that you are using, with the mouse or with
+the fingers. Opening it again closes it.
+
+- The keys show what the layout in use types, also with Shift and AltGr, and they change with it. The one on
+  the bottom right goes to the next layout.
+- Shift, Ctrl, Alt, AltGr and the Windows key stay pressed for the next key. Press one twice in a row to lock it,
+  and once more to release it.
+- The other keys repeat while they are held, as fast as you have chosen for the real keyboard.
+- `Fn` changes the numbers for F1 to F12, and the arrows for Home, End, Page Up and Page Down.
+- It is moved by the strip on top, where there are also a button that changes its size and the one that closes
+  it. It follows the light or dark theme and the accent color.
+- It also types in the windows of an administrator, but it cannot answer the question about those rights: use a
+  finger, the mouse or a real keyboard for that.
 
 ## Fonts
 
@@ -627,6 +678,30 @@ use them. The license of each one is in `C:\Windows\Fonts\Licenses`.
 | Headlines and signs | Bebas Neue, Abril Fatface, Lobster and UnifrakturMaguntia, which is blackletter |
 | Notes | Comic Neue and Patrick Hand |
 | Old screens | VT323, of the DEC terminals, and Press Start 2P, of the arcade games |
+
+## Pictures and videos
+
+`viewer`, which is "Visor de imágenes" in Start, opens with a double click on a picture. It shows only the
+picture, and the arrows go to the others of its folder, in the order of their names and with the videos among
+them.
+
+| Key or mouse | What it does |
+|---|---|
+| Left, Right | The previous one and the next one. Home and End go to the first and the last one |
+| Wheel | Zooms where the pointer is. `+` and `-` do it in the middle |
+| Drag | Moves a picture that is larger than the window |
+| `0`, `1` | The whole picture, and its actual size |
+| Space | Stops an animation or a video, and goes on |
+| Up, Down, `M` | The volume of a video, and its sound on or off |
+| `T` | Light or dark mode. Until you choose one, it is that of the system, and the menu goes back to it |
+| F11, Enter, double click | The full screen. Esc leaves it, and closes the window if it is not in it |
+| Right button | The menu with all of this, and Ctrl+O to open another file |
+
+- **Pictures:** JPEG, PNG, GIF, BMP, TIFF and ICO, and the animations of GIF and APNG. They are opened by
+  GDI+. Photos are turned as the camera says. There is no WebP, HEIC or AVIF, because windrost has no codec for
+  them, and of a TIFF only the first page is seen.
+- **Videos:** MP4, MOV, 3GP, MKV, WebM and AVI, with the codecs of Media Foundation. A double click still
+  opens them with PlayForge, unless you remove it or choose the viewer in "Open with".
 
 ## Registry
 
@@ -689,6 +764,8 @@ the screen, no program can answer it, cover it or see what is typed.
 It protects the system and what other programs keep apart, not your files: a program without those rights
 can still read and change them, and also the programs that are in your folder, such as those of Rustyard.
 
+An account that is not an administrator is asked for the name and the password of one that is.
+
 ### Programs with fewer rights
 
 A program can be opened with even less, so that it cannot change your files either:
@@ -704,7 +781,7 @@ runas /trustlevel:0x10000 "program.exe with arguments"
 
 Both open in a console of their own if they need one. What they open has the same limits, and they
 cannot touch the programs that have more rights nor change the firewall. They can still read all your files and use the
-network. `runas /showtrustlevels` lists the levels. There is only one user, so `/user` does not work.
+network. `runas /showtrustlevels` lists the levels.
 
 ### Permissions of files
 
@@ -728,8 +805,8 @@ icacls notes.txt /reset
 takeown /f folder /r /d y
 ```
 
-- There is only one user, `usuario`, so the names that matter are that one, `Administrators`, which are the
-  programs with the rights of an administrator, `SYSTEM`, `Users` and `Everyone`.
+- The names that matter are those of the accounts and groups of the computer, `Administrators`, which only counts for
+  the programs with the rights of an administrator, `SYSTEM`, `Users` and `Everyone`. See [Accounts](#accounts).
 - As long as nobody changes them, everything is as described in
   [User Account Control](#user-account-control).
 - If you lock yourself out of something, `takeown` from a console of an administrator gives it back to you,
@@ -803,6 +880,50 @@ If you can no longer read `C:\Windows`, `C:\Windows\System32` or `C:\Program Fil
 restart: windrost gives that folder its original permissions back when it starts. It does the same with each of its
 own files that you cannot read, but not with those that other programs have put there.
 
+## Accounts
+
+windrost comes with one account, `usuario`, without a password, and goes straight into the desktop. If you create another
+one, or give it a password, it asks who signs in when it starts.
+
+`lusrmgr.msc` shows the accounts and the groups of the computer in a window like the one of Windows, in Spanish or in English.
+It can be looked at without being an administrator; to change something, it offers to open again with
+[those rights](#user-account-control).
+
+- **Usuarios**, **Usuario nuevo** creates an account. It is an ordinary one: it can use the programs and its own
+  folder, but not change the computer. To make it an administrator, add it to the group `Administrators` in
+  **Propiedades**, **Miembro de**.
+- The panel on the right, the menu **Acción** and the right button also set its password, change its name, disable it and
+  delete it. Deleting one does not delete its folder in `C:\Users`.
+- **Grupos** has the groups, with who is in each one. They are for giving [permissions](#permissions-of-files) to
+  several accounts at once.
+- There always has to be an administrator who can sign in. `usuario` can be disabled, but not deleted.
+
+| Command | What it does |
+|---|---|
+| `net user`, `net user ana` | The accounts, and what is known of one |
+| `sudo net user ana * /add` | Create one, asking for its password |
+| `sudo net user ana *` | Change its password |
+| `sudo net user ana /active:no` | Disable it |
+| `sudo net user ana /delete` | Delete it |
+| `sudo net localgroup Administrators ana /add` | Make it an administrator |
+| `runas /user:ana cmd` | Open a program as that account, after asking for its password |
+| `shutdown /l` | Sign out |
+
+Each account has its files, its settings and its keys, and cannot see those of the others. An administrator can, with
+`sudo`. Only one can be signed in at a time: signing out closes its programs. Rustyard and the media player
+are only installed for `usuario`.
+
+If `usuario` has no password, anyone who uses another account can also come in as `usuario`, or say yes in its name when
+windrost asks for an administrator. Before giving an account to someone else, give `usuario` a password.
+
+Signing out also empties the clipboard. Services go on, and the scheduled tasks of an account only run while it is the one that is
+signed in.
+
+From this version on, the settings of each account are kept apart. An older windrost on the same disk does not
+find those of `usuario`, so there is no going back to one without losing them.
+
+A password does not encrypt the disk: whoever takes the disk, or starts the computer with something else, can read it.
+
 ## Services and scheduled tasks
 
 Services are programs that work without a window, and that can start with the computer. Installers create
@@ -820,7 +941,10 @@ startup, when you log on, when the session is locked or when an event is written
 ends, disables, exports and deletes the chosen one. **Propiedades** changes it, and shows its history. The folders
 are made and deleted there too.
 
-Win+L locks the session. There is no password: a key or a click unlocks it.
+Win+L locks the session. If your account has a password, it asks for it; otherwise, a key or a click unlocks it.
+
+Ctrl+Alt+Supr shows a screen that belongs to the system: no program can see those keys. It locks
+the session, signs out, changes the password, opens the Task Manager, restarts and turns off. Esc closes it.
 
 | Command | What it does |
 |---|---|
@@ -902,8 +1026,8 @@ To know who uses a file or a folder:
 | `sudo net share Photos=C:\folder` | Share a folder of yours. With `/grant:Everyone,read` it can only be read |
 | `net share`, `sudo net share Photos /delete` | Show those that you share, and stop sharing one |
 
-- To share folders, you need a password that the other computers will ask for: `sudo net user usuario *`.
-  It is only for that. When sharing the first one, the firewall gets a rule that lets in the computers that are
+- To share folders, `usuario` needs a password, which the other computers will ask for: `sudo net user usuario *`.
+  It is also the one to sign in from then on, and changing one changes the other. Disabling `usuario` takes it away. When sharing the first one, the firewall gets a rule that lets in the computers that are
   near, unless there is already another one for port 445.
 - The other computer is written with its address, or with its name if the network knows it.
 - Paths such as `\\computer\folder` can also be used directly, once `net use` has given the password.
@@ -998,7 +1122,7 @@ to install it again, which erases everything. The ISOs, when they start as usual
 - Setting the time does not change the clock of the computer. windrost reads it as universal time, and Windows
   keeps local time there: until you set it, the time is wrong by that difference.
 - The touchpad moves the pointer and clicks, if it is of the kind that is connected through I2C to an AMD
-  processor. Its speed is in `configuracion ratón`. If it is a precision touchpad, as Windows calls those
+  processor, or to one of Intel where that controller is a PCI device. Its speed is in `configuracion ratón`. If it is a precision touchpad, as Windows calls those
   that tell where each finger is:
   - Two fingers scroll up and down, and what is on the screen goes along with them. Sideways, nothing.
   - A short tap is a click, and with two fingers, one of the right button. A tap and then the finger again
@@ -1062,6 +1186,15 @@ format E: /FS:exFAT /V:PHOTOS
   not clear what would be lost.
 - A stick that windrost does not understand also has a letter, so that it can be formatted.
 
+Sticks and disks with **Btrfs** or **ZFS**, which are those of Linux, FreeBSD and many NAS, are drives too, but
+windrost only reads them: nothing in them is ever changed, and they can be taken out at any time. The
+subvolumes of Btrfs and the datasets of ZFS are folders. What is encrypted, or shared out between several disks, cannot
+be opened: see [Compatibility](compatibility.md#usb-and-bluetooth).
+
+> [!WARNING]
+> A disk of a NAS that cannot be opened looks like an empty one that asks to be formatted. Formatting it
+> erases what it has.
+
 If a drive can only be read, **Properties** says why:
 
 | Reason | What to do |
@@ -1071,6 +1204,7 @@ If a drive can only be read, **Properties** says why:
 | There is a hibernated Windows in it | Start that Windows and shut it down completely |
 | Something in it is damaged | Copy what you need, and check it in Windows or format it |
 | It is write-protected | Move its switch, if it has one |
+| It has Btrfs or ZFS | Copy what you need to another drive. To change it, use the system it comes from |
 
 ### Power cuts
 
@@ -1230,7 +1364,9 @@ Use the power button in the Start menu, or a command:
 |---|---|
 | `shutdown /s`, `halt`, `poweroff` | Shut down |
 | `shutdown /r`, `reboot` | Restart |
-| `shutdown /s /t 60` | Shut down in 60 seconds; Ctrl+C cancels it |
+| `shutdown /l` | Sign out |
+| `shutdown /s /t 60` | Shut down in 60 seconds, with a notice |
+| `shutdown /a` | Cancel a shutdown that is waiting |
 
 Open programs are asked first, as in Windows: one with unsaved work can offer to save it, or refuse, and
 then nothing is turned off. Those that do not answer are not waited for. With `/f`, or with `/t` and some

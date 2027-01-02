@@ -8,6 +8,7 @@ use crate::{kept, limine, serial};
 use ::usb::Place;
 use alloc::vec::Vec;
 use comun::device::{Device, function, kind, put_text, state};
+use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 /// Those that are always there, and those of each USB controller, by its place.
 struct Inventory {
@@ -23,6 +24,14 @@ static ALL: Mutex<Inventory> = Mutex::new(Inventory {
 /// Those that somebody has disabled, whether they are plugged in or not. Only what they are known by
 /// counts.
 static DISABLED: Mutex<Vec<Device>> = Mutex::new(Vec::new());
+
+/// How many times something has changed in them.
+static CHANGES: AtomicU64 = AtomicU64::new(0);
+
+/// Another number each time that a device comes, goes, or is in another state.
+pub fn changes() -> u64 {
+    CHANGES.load(Relaxed)
+}
 
 /// Where they are kept.
 const NAME: &str = "dispositivos";
@@ -247,7 +256,11 @@ fn change(place: u32, action: impl FnOnce(&mut Device)) {
     let mut all = ALL.lock();
     let is_it = |one: &&mut Device| one.kind == kind::PCI && one.place == place;
     if let Some(one) = all.fixed.iter_mut().find(is_it) {
+        let before = *one;
         action(one);
+        if *one != before {
+            CHANGES.fetch_add(1, Relaxed);
+        }
     }
 }
 
@@ -305,6 +318,28 @@ pub fn add_touchpad(vendor: u16, product: u16) {
     add_whole(touchpad, "i2c-hid");
 }
 
+/// Each part of a device through I2C that programs use on their own.
+pub fn add_parts(parts: &[Device]) {
+    parts.iter().for_each(|&part| add_whole(part, "i2c-hid"));
+}
+
+/// They no longer answer.
+pub fn remove_parts(parts: &[Device]) {
+    let is_same = |one: &Device, other: &Device| {
+        (one.kind, one.controller, one.place) == (other.kind, other.controller, other.place)
+    };
+    let fixed = &mut ALL.lock().fixed;
+    fixed.retain(|one| !parts.iter().any(|part| is_same(one, part)));
+}
+
+/// Whether there is a touch screen, of any kind.
+pub fn has_touch_screen() -> bool {
+    let all = ALL.lock();
+    let plugged = all.plugged.iter().flat_map(|one| &one.1);
+    let mut every = all.fixed.iter().chain(plugged);
+    every.any(|one| one.kind == kind::HID && one.functions == comun::device::TOUCH_SCREEN)
+}
+
 /// A disk, with the name that it gives itself. Its controller is the one of that driver.
 pub fn add_disk(controller: Option<Pci>, name: &[u8], sectors: u64) {
     let mut disk = Device {
@@ -332,12 +367,17 @@ pub fn add_disk(controller: Option<Pci>, name: &[u8], sectors: u64) {
 fn add_whole(mut device: Device, driver: &str) {
     device.set_driver(driver);
     ALL.lock().fixed.push(device);
+    CHANGES.fetch_add(1, Relaxed);
 }
 
 /// What is plugged into a USB controller now.
 pub fn set_plugged(controller: u32, devices: Vec<Device>) {
     let plugged = &mut ALL.lock().plugged;
-    plugged.retain(|one| one.0 != controller);
+    let before = plugged.iter().position(|one| one.0 == controller);
+    let before = before.map_or(Vec::new(), |at| plugged.swap_remove(at).1);
+    if before != devices {
+        CHANGES.fetch_add(1, Relaxed);
+    }
     plugged.push((controller, devices));
 }
 

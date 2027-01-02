@@ -6,6 +6,7 @@
 pub mod frames;
 pub mod heap;
 pub mod paging;
+pub mod pressure;
 pub mod swap;
 pub mod user;
 

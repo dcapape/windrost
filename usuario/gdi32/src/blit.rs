@@ -1,7 +1,7 @@
 //! Image copies: at the same size, stretched, transparent and blended.
 
-use crate::bitmap::{InfoHeader, Surface, dib};
-use crate::context::image_copied;
+use crate::bitmap::{Bitmap, InfoHeader, Surface, dib};
+use crate::context::{image_copied, screen_pixels};
 use crate::draw::rop_of;
 use crate::matrix::Matrix;
 use crate::objects::{BrushKind, Table, table};
@@ -95,6 +95,8 @@ struct Source {
     colors: [u32; 2],
     /// Color that becomes a one when copying to a one-bit one.
     back: u32,
+    /// Keeps the pixels of `surface` if they are a copy of the screen.
+    _copy: Option<Bitmap>,
 }
 
 impl Source {
@@ -460,14 +462,31 @@ fn source_of(
     let context = table.context(context)?;
     let (x, y, width, height) = stretched(context, (x, y, width, height))?;
     let (bitmap, back) = (context.bitmap, context.state.back_color);
+    let (mut left, mut top) = (x, y);
+    let (surface, copy) = if context.screen {
+        // With a negative size, the position is that of the last pixel.
+        let first = |at: i32, size: i32| if size < 0 { at + size + 1 } else { at };
+        let wanted = Rect::sized(first(x, width), first(y, height), width.abs(), height.abs());
+        let mut area = wanted.intersect(&context.area);
+        if area.is_empty() {
+            // Nothing of it is on the screen: with one pixel, none of them is copied.
+            area = Rect::new(0, 0, 1, 1);
+        }
+        let copy = screen_pixels(&area)?;
+        (left, top) = (x - area.left, y - area.top);
+        ((*copy).clone(), Some(copy))
+    } else {
+        ((**table.bitmap(bitmap)?).clone(), None)
+    };
     Some(Source {
-        surface: (**table.bitmap(bitmap)?).clone(),
-        left: x,
-        top: y,
+        surface,
+        left,
+        top,
         width,
         height,
         colors,
         back,
+        _copy: copy,
     })
 }
 
@@ -606,6 +625,7 @@ pub unsafe extern "system" fn StretchDIBits(
         colors: [0, 0xFF_FFFF],
         back: 0xFF_FFFF,
         surface,
+        _copy: None,
     };
     if record::is_recording(context) {
         record::dib(context, rop, &source.image((x, y, width, height)));
@@ -648,6 +668,7 @@ pub unsafe extern "system" fn SetDIBitsToDevice(
         height,
         colors: [0, 0xFF_FFFF],
         back: 0xFF_FFFF,
+        _copy: None,
     };
     if record::is_recording(context) {
         record::dib(context, SRCCOPY, &source.image((x, y, width, height)));
@@ -923,6 +944,11 @@ pub extern "system" fn GetPixel(context: u64, x: i32, y: i32) -> u32 {
     let Point { x, y } = target.place(Point { x, y });
     let colors = [target.state.text_color, target.state.back_color];
     let visible = target.visible().iter().any(|area| area.contains(x, y));
+    if target.screen {
+        let pixel = Rect::sized(x, y, 1, 1);
+        let pixel = visible.then(|| screen_pixels(&pixel)).flatten();
+        return pixel.map_or(INVALID_COLOR, |pixel| swap(pixel.read(0, 0)));
+    }
     let bitmap = target.bitmap;
     match table.bitmap(bitmap) {
         Some(bitmap) if visible => {

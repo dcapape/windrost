@@ -1,7 +1,12 @@
 //! Services of Windows that windrost does not have. Programs ask for them in their file, and would not
 //! start without their DLLs, but they know how to do without them if they are told so.
 
+use crate::registry::RegGetValueW;
 use crate::{Bool, error, fail};
+use alloc::vec::Vec;
+use comun::nt::Status;
+use comun::window::operation;
+use core::ptr::null_mut;
 
 /// Functions that give the error themselves.
 macro_rules! answers {
@@ -183,9 +188,38 @@ answers! {
     error::NOT_SUPPORTED => u32 { NciSetConnectionName NciGetConnectionName }
 }
 
-/// `sas`: only services can ask for the screen of Ctrl+Alt+Del, and here there is none.
+/// `sas`: as if Ctrl+Alt+Del had been pressed. Only the services can, and only if the policy
+/// `SoftwareSASGeneration` lets them, which as in Windows is not so if nobody has said anything.
 #[unsafe(no_mangle)]
-pub extern "system" fn SendSAS(_as_user: Bool) {}
+pub extern "system" fn SendSAS(_as_user: Bool) {
+    const LOCAL_MACHINE: u64 = 0xFFFF_FFFF_8000_0002;
+    const PATH: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System";
+    const ONLY_DWORD: u32 = 0x10;
+    const SERVICES: u32 = 1;
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtUserWindowControl(what: u32, window: u64, a: u64, b: u64, c: u64, d: u64) -> Status;
+    }
+    let units = |text: &str| -> Vec<u16> { text.encode_utf16().chain([0]).collect() };
+    let (path, name) = (units(PATH), units("SoftwareSASGeneration"));
+    let (mut policy, mut size) = (0u32, 4);
+    // SAFETY: the texts end in a null, there is room for a number, and what is asked of the kernel,
+    // which checks who does it, has no pointers.
+    unsafe {
+        let status = RegGetValueW(
+            LOCAL_MACHINE,
+            path.as_ptr(),
+            name.as_ptr(),
+            ONLY_DWORD,
+            null_mut(),
+            (&raw mut policy).cast(),
+            &mut size,
+        );
+        if status == 0 && policy & SERVICES != 0 {
+            NtUserWindowControl(operation::ASK_ATTENTION, 0, 0, 0, 0, 0);
+        }
+    }
+}
 
 refuses! {
     // `ext-ms-win-advapi32-safer`: no rule forbids running anything.
@@ -246,4 +280,75 @@ pub unsafe extern "system" fn CredUIParseUserNameW(
         copy_text(before, domain, domain_size);
     }
     0
+}
+
+// --- `esent`: the databases of Windows for programs ---
+
+/// `JET_errFeatureNotAvailable`.
+const NO_DATABASES: i32 = -1001;
+
+answers! {
+    NO_DATABASES => i32 {
+        JetAttachDatabase2W JetAttachDatabaseW JetBeginSessionA JetBeginSessionW JetBeginTransaction
+        JetCloseDatabase JetCloseTable JetCommitTransaction JetCreateInstance2W JetCreateInstanceW
+        JetDetachDatabase2W JetDetachDatabaseW JetEndSession JetGetSystemParameterW
+        JetGetTableColumnInfoW JetGetDatabaseFileInfoW JetInit JetInit3W JetMakeKey JetMove
+        JetOpenDatabaseW JetOpenTableW JetRetrieveColumn JetRetrieveColumns JetSeek
+        JetSetCurrentIndexW JetSetSystemParameterW JetTerm JetTerm2
+    }
+}
+
+// --- `wer`: telling the maker of a program why it has failed ---
+
+/// `E_FAIL`.
+const NO_REPORTS: i32 = 0x8000_4005_u32 as i32;
+
+answers! {
+    NO_REPORTS => i32 {
+        WerReportCreate WerReportSetParameter WerReportAddFile WerReportAddDump WerReportSubmit
+        WerReportSetUIOption WerReportCloseHandle WerAddExcludedApplication
+        WerRemoveExcludedApplication
+    }
+}
+
+// --- `xmllite`: reading and writing XML ---
+
+answers! {
+    E_NOTIMPL => i32 {
+        CreateXmlReader CreateXmlReaderInputWithEncodingCodePage
+        CreateXmlReaderInputWithEncodingName CreateXmlWriter
+        CreateXmlWriterOutputWithEncodingCodePage CreateXmlWriterOutputWithEncodingName
+    }
+}
+
+// --- `ninput`: the gestures of the fingers on a touch screen ---
+
+answers! {
+    E_NOTIMPL => i32 {
+        CreateInteractionContext DestroyInteractionContext
+        SetInteractionConfigurationInteractionContext SetPropertyInteractionContext
+        RegisterOutputCallbackInteractionContext ProcessPointerFramesInteractionContext
+        ProcessInertiaInteractionContext ResetInteractionContext StopInteractionContext
+        AddPointerInteractionContext RemovePointerInteractionContext
+    }
+}
+
+// --- `virtdisk`: disks that are a file ---
+
+answers! {
+    error::NOT_SUPPORTED => u32 {
+        OpenVirtualDisk CreateVirtualDisk AttachVirtualDisk DetachVirtualDisk ExpandVirtualDisk
+        CompactVirtualDisk MergeVirtualDisk ResizeVirtualDisk GetVirtualDiskInformation
+        GetVirtualDiskPhysicalPath GetVirtualDiskOperationProgress SetVirtualDiskInformation
+        GetStorageDependencyInformation GetAllAttachedVirtualDiskPhysicalPaths
+    }
+}
+
+// --- `msdmo`: effects and converters of sound and video ---
+
+answers! {
+    E_NOTIMPL => i32 {
+        MoInitMediaType MoFreeMediaType MoCopyMediaType MoCreateMediaType MoDeleteMediaType
+        MoDuplicateMediaType DMOEnum DMOGetName DMOGetTypes DMORegister DMOUnregister
+    }
 }

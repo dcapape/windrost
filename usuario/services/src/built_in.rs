@@ -1,5 +1,5 @@
-//! The services of Windows whose work is done here by the kernel, by the libraries or by
-//! `services.exe` itself. There is nothing to start or to stop, but programs look for them, and
+//! The services of Windows whose work is done here by the kernel, by the libraries, by
+//! `lsass.exe` or by `services.exe` itself. There is nothing to start or to stop, but programs look for them, and
 //! their own services say that they need them: they are always running, and cannot be changed.
 //!
 //! They are not in the registry. Their names, paths and groups are those of Windows, also where
@@ -9,7 +9,7 @@ use crate::store::Settings;
 use comun::service::{kind, start};
 
 /// Name, what it is called for a person, and what it does.
-const SERVICES: [(&str, &str, &str); 19] = [
+const SERVICES: [(&str, &str, &str); 21] = [
     (
         "Schedule",
         "Task Scheduler",
@@ -54,6 +54,11 @@ const SERVICES: [(&str, &str, &str); 19] = [
          manager for confined ones.",
     ),
     (
+        "DeviceInstall",
+        "Device Install Service",
+        "Gives its driver to what is connected, if it has been installed. The service manager does it.",
+    ),
+    (
         "EventSystem",
         "COM+ Event System",
         "Is here for the services that need it.",
@@ -94,11 +99,6 @@ const SERVICES: [(&str, &str, &str); 19] = [
         "Prepares the folders and the registry of the user.",
     ),
     (
-        "RpcEptMapper",
-        "RPC Endpoint Mapper",
-        "Is here for the services that need it. There are no remote procedure calls yet.",
-    ),
-    (
         "RpcSs",
         "Remote Procedure Call (RPC)",
         "Is here for the services that need it. There are no remote procedure calls yet.",
@@ -106,9 +106,24 @@ const SERVICES: [(&str, &str, &str); 19] = [
     (
         "SamSs",
         "Security Accounts Manager",
-        "Keeps the accounts of this computer.",
+        "Keeps the accounts of this computer and the local policy, and checks the passwords.",
+    ),
+    (
+        "Spooler",
+        "Print Spooler",
+        "Prints to PDF files, which is the only printer. The libraries of each program do it, without \
+         a queue.",
+    ),
+    (
+        "SysMain",
+        "SysMain",
+        "Brings the programs that are used the most to the memory that is free. The service manager \
+         does it.",
     ),
 ];
+
+/// Those that are in `lsass.exe`, as in Windows.
+const OF_LSASS: [&str; 2] = ["KeyIso", "SamSs"];
 
 /// Name, what it is called for a person, when it starts and its group. All of them are in the kernel,
 /// except `ndis.sys`, which is loaded with the first driver that needs it.
@@ -128,7 +143,10 @@ pub fn all() -> impl Iterator<Item = Settings> {
     let services = SERVICES.map(|(name, display, description)| Settings {
         display: display.into(),
         description: description.into(),
-        path: r"%SystemRoot%\System32\services.exe".into(),
+        path: match OF_LSASS.contains(&name) {
+            true => r"%SystemRoot%\System32\lsass.exe".into(),
+            false => r"%SystemRoot%\System32\services.exe".into(),
+        },
         start: start::AUTOMATIC,
         kind: kind::SHARED,
         ..Settings::new(name)

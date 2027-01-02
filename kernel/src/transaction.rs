@@ -51,6 +51,8 @@ struct Transaction {
     claims: BTreeSet<Claim>,
     /// The lowest of those who have made them.
     level: u32,
+    /// Whose they are: all of the same one.
+    account: Option<u32>,
 }
 
 #[derive(Default)]
@@ -681,6 +683,7 @@ pub fn create(new: &New, parent: Option<&Handle>, other: Option<&Handle>) -> Res
                 changes: Vec::new(),
                 claims: BTreeSet::new(),
                 level: u32::MAX,
+                account: None,
             })
         }
         kind::TRANSACTION_MANAGER => What::Root,
@@ -800,6 +803,7 @@ impl Handle {
                 facts.point = one.point;
                 facts.changes = one.changes.len() as u32;
                 facts.level = one.level;
+                facts.account = one.account.unwrap_or(0);
                 facts.isolation = one.isolation;
                 facts.timeout = one.timeout;
             }
@@ -814,6 +818,7 @@ impl Handle {
                 facts.point = one.point;
                 facts.changes = one.changes.len() as u32;
                 facts.level = one.level;
+                facts.account = one.account.unwrap_or(0);
             }
         }
         Ok(facts)
@@ -988,6 +993,10 @@ impl Handle {
         if one.changes.len() != known {
             return Err(Status::INFO_LENGTH_MISMATCH);
         }
+        let account = security::who().account_number();
+        if one.account.is_some_and(|known| known != account) {
+            return Err(Status::ACCESS_DENIED);
+        }
         let size: usize = one.changes.iter().map(Vec::len).sum();
         if size + data.len() > MOST_CHANGES {
             return Err(Status::QUOTA_EXCEEDED);
@@ -1007,6 +1016,7 @@ impl Handle {
         one.claims.extend(claims);
         one.changes.push(data);
         one.level = one.level.min(security::level());
+        one.account = Some(account);
         Ok(())
     }
 

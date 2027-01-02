@@ -248,6 +248,7 @@ impl Status {
     pub const ACCESS_DENIED: Self = Self(0xC000_0022);
     pub const PRIVILEGE_NOT_HELD: Self = Self(0xC000_0061);
     pub const NO_TOKEN: Self = Self(0xC000_007C);
+    pub const NO_SUCH_LOGON_SESSION: Self = Self(0xC000_005F);
     pub const QUOTA_EXCEEDED: Self = Self(0xC000_0044);
     pub const COMMITMENT_LIMIT: Self = Self(0xC000_012D);
     pub const PROCESS_NOT_IN_JOB: Self = Self(0x0000_0123);
@@ -299,6 +300,8 @@ impl Status {
     pub const CANCELLED: Self = Self(0xC000_0120);
     pub const PIPE_BROKEN: Self = Self(0xC000_014B);
     pub const CONTROL_C_EXIT: Self = Self(0xC000_013A);
+    /// That of the programs that end because someone signs out.
+    pub const SIGNED_OUT: Self = Self(0x4001_0004);
     pub const STACK_OVERFLOW: Self = Self(0xC000_00FD);
     pub const DIRECTORY_NOT_EMPTY: Self = Self(0xC000_0101);
     pub const NOT_A_REPARSE_POINT: Self = Self(0xC000_0275);
@@ -383,6 +386,8 @@ pub mod power {
     pub const STOP: u32 = 0;
     pub const REBOOT: u32 = 1;
     pub const OFF: u32 = 2;
+    /// Only the programs of whoever has signed in end.
+    pub const SIGN_OUT: u32 = 3;
 }
 
 /// Types of named object, for `OPEN_OBJECT`.
@@ -473,6 +478,13 @@ pub mod control {
     pub const ANSWER_DEBUG_EVENT: u32 = 12;
     /// (whether what is being debugged ends with it)
     pub const SET_DEBUG_FLAGS: u32 = 13;
+    /// Instead of the object, the most bytes that the cache of the disk may take up.
+    pub const LIMIT_FILE_CACHE: u32 = 14;
+    /// The cache of the disk gives back all its memory.
+    pub const EMPTY_FILE_CACHE: u32 = 15;
+    /// Instead of the object, where its handle goes: (0 for the event of when there is little memory, and
+    /// 1 for that of when there is plenty)
+    pub const MEMORY_EVENT: u32 = 16;
 }
 
 /// `DBGUI_WAIT_STATE_CHANGE`: something that has happened in a program that is being debugged.
@@ -515,6 +527,10 @@ pub mod answer {
 pub mod integrity {
     pub const LOW: u32 = 0x1000;
     pub const MEDIUM: u32 = 0x2000;
+    /// What Windows gives to a program with `uiAccess`, such as the on-screen keyboard: what it fakes
+    /// reaches the windows of an administrator, and those of `MEDIUM` cannot tell it what to do. For the
+    /// rest it is like them.
+    pub const UI_ACCESS: u32 = 0x2100;
     pub const HIGH: u32 = 0x3000;
     pub const SYSTEM: u32 = 0x4000;
 }
@@ -616,6 +632,39 @@ pub mod token {
     pub const CONFINE: u32 = 9;
     /// (token, *data, *size). What `access::Confined` reads; nothing if it is not confined.
     pub const CONFINED: u32 = 10;
+
+    /// (token, *data, *size). Whose it is: a number of eight bytes, which is that of its session, its
+    /// user and its groups, one after another.
+    pub const IDENTITY: u32 = 11;
+    /// (*`Account`, access, *token). That of an account, only for the programs of the system.
+    pub const CREATE: u32 = 12;
+    /// (token, or zero for nobody). Whose the desktop is from now on. Only for the programs of the
+    /// system.
+    pub const SET_SESSION: u32 = 13;
+    /// (0, *data, *size). Its identifier, or nothing if nobody has signed in.
+    pub const SESSION: u32 = 14;
+    /// (level, 0, *token). That of whoever has signed in, only for the programs of the system.
+    pub const SESSION_TOKEN: u32 = 15;
+    /// (one of `boot`, value). What the programs that turn the computer on say, only for those of
+    /// the system.
+    pub const BOOT: u32 = 16;
+    /// (number of a session, *number). Whether some credentials of it are still open. Only for the
+    /// programs of the system.
+    pub const IS_OPEN: u32 = 17;
+
+    /// Whose the credentials that are going to be made are.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct Account {
+        pub user: u64,
+        /// The identifiers of its groups, one after another.
+        pub groups: u64,
+        pub groups_size: u32,
+        pub level: u32,
+        /// The privileges that the local policy gives it, a bit for each, or all ones for those of
+        /// its level.
+        pub rights: u64,
+    }
 
     /// What a program is confined to. The capabilities are `SID_AND_ATTRIBUTES`.
     #[repr(C)]
@@ -1549,8 +1598,27 @@ pub mod memory {
         pub const SCATTER: u32 = 3;
     }
 
+    /// `PAGE_TARGETS_INVALID` and `PAGE_TARGETS_NO_UPDATE`, with those that can be executed: where Control Flow
+    /// Guard would let calls go. It is not applied here.
+    pub const TARGETS: u32 = 0x4000_0000;
+    /// With `RESERVE` or `COMMIT`: better at the highest addresses. Nothing is promised about it.
+    pub const TOP_DOWN: u32 = 0x10_0000;
+    /// By itself: what is in it no longer matters, so it need not be kept. And the other way round.
+    pub const RESET: u32 = 0x8_0000;
+    pub const RESET_UNDO: u32 = 0x100_0000;
     pub const DECOMMIT: u32 = 0x4000;
     pub const RELEASE: u32 = 0x8000;
+    /// With `RESERVE`: a place that is kept for something that will be put there later, whole or in parts.
+    pub const RESERVE_PLACEHOLDER: u32 = 0x4_0000;
+    /// With `RESERVE`, or for a view: in the place of one of those, which has to be exactly that size.
+    pub const REPLACE_PLACEHOLDER: u32 = 0x4000;
+    /// With `RELEASE`: several of those in a row become a single one.
+    pub const COALESCE_PLACEHOLDERS: u32 = 1;
+    /// With `RELEASE`: what there is goes away, and its place is still kept. Of a part of one of those places, it
+    /// splits it.
+    pub const PRESERVE_PLACEHOLDER: u32 = 2;
+    /// Specific to windrost, with the previous one: what goes away is a view.
+    pub const VIEW: u32 = 0x1000_0000;
     /// Specific to windrost, with `RESERVE`: a stack, which receives memory as it is used. The start
     /// and size it returns are those of the whole reservation.
     pub const STACK: u32 = 0x0800_0000;
@@ -1791,6 +1859,8 @@ pub mod volume {
         pub const PROTECTED: u32 = 7;
         /// Its format is not known.
         pub const STRANGE: u32 = 8;
+        /// It is Btrfs or ZFS, which are never changed.
+        pub const FOREIGN: u32 = 9;
     }
 
     /// The answer of `ASK_FORMAT`: how many bytes would be erased, why it cannot be formatted, as a
@@ -2093,6 +2163,7 @@ pub mod system {
     pub const PROCESSES: u32 = 5;
     pub const PROCESSOR_PERFORMANCE: u32 = 8;
     pub const PAGE_FILE: u32 = 18;
+    pub const FILE_CACHE: u32 = 21;
     /// How much the time advances in each tick, how much it should and, in a byte, whether it is
     /// right.
     pub const TIME_ADJUSTMENT: u32 = 28;
@@ -2103,6 +2174,8 @@ pub mod system {
     pub const DISK: u32 = 1000;
     pub const CONNECTIONS: u32 = 1001;
     pub const DEVICES: u32 = 1002;
+    /// A number of 64 bits that is another one each time that something changes in the devices.
+    pub const DEVICE_CHANGES: u32 = 1003;
 }
 
 /// The name Windows gives to the `C:` volume in kernel paths.
@@ -2149,6 +2222,23 @@ pub struct ConnectionInformation {
     pub peer: Endpoint,
 }
 
+/// What `smss.exe` and `wininit.exe` tell the kernel while the computer is being turned on
+/// (`token::BOOT`). Each one is a different bit.
+pub mod boot {
+    use crate::keeper;
+
+    /// Other programs can be opened: there is already a page file, and the files that were waiting
+    /// for the restart are in their place.
+    pub const READY: u32 = 1;
+    /// The desktop does not work: whoever comes next goes on without it.
+    pub const WITHOUT_DESKTOP: u32 = 2;
+    /// The value says which of those in `keeper::SERVICES` whoever says it opens, a bit for each one.
+    /// If one ends, it opens it again.
+    pub const KEEPS: u32 = 4;
+
+    pub const KEPT_BY_WININIT: u32 = 1 << keeper::MANAGER_INDEX | 1 << keeper::ACCOUNTS_INDEX;
+}
+
 /// Classes of `NtQueryInformationProcess`.
 pub mod process {
     pub const BASIC: u32 = 0;
@@ -2163,6 +2253,8 @@ pub mod process {
     pub const DRIVES: u32 = 23;
     pub const SESSION: u32 = 24;
     pub const WOW64: u32 = 26;
+    /// Whether the computer cannot go on without it. Changing it needs a privilege.
+    pub const BREAK_ON_TERMINATION: u32 = 29;
     /// All ones if it is being debugged.
     pub const DEBUG_PORT: u32 = 7;
     pub const DEBUG_OBJECT: u32 = 30;
@@ -2171,6 +2263,9 @@ pub mod process {
     /// The path it was opened with, like `C:\\...`.
     pub const WIN32_IMAGE_NAME: u32 = 43;
     pub const COMMAND_LINE: u32 = 60;
+    /// Specific to windrost: in what order it is told that the computer is being turned off, and with
+    /// what options (`SetProcessShutdownParameters`). Only `csrss.exe` changes it.
+    pub const SHUTDOWN: u32 = 0x1000;
 }
 
 /// Priority classes of a process.
@@ -2193,7 +2288,7 @@ pub mod thread {
     pub const IMPERSONATION_TOKEN: u32 = 5;
 }
 
-/// There is only one session, that of whoever uses the machine.
+/// The session of whoever uses the machine. That of the services is zero.
 pub const SESSION: u32 = 1;
 
 /// `SYSTEM_BASIC_INFORMATION`.
@@ -2249,6 +2344,35 @@ pub struct SystemPerformanceInformation {
 }
 
 const _: () = assert!(size_of::<SystemPerformanceInformation>() == 312);
+
+impl SystemPerformanceInformation {
+    /// Where `ResidentSystemCachePage` is in `rest`.
+    pub const CACHED: usize = 11;
+
+    /// What the cache of the disk has.
+    pub fn cached_pages(&self) -> u32 {
+        self.rest[Self::CACHED]
+    }
+}
+
+/// `SYSTEM_FILECACHE_INFORMATION`. The sizes are in bytes, except the last two, which are in pages.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct SystemFileCacheInformation {
+    pub size: u64,
+    pub peak: u64,
+    pub faults: u32,
+    pub fill: u32,
+    pub least: u64,
+    pub most: u64,
+    pub whole: u64,
+    pub whole_peak: u64,
+    pub reused: u32,
+    /// 1 if the largest size is a hard limit, and 4 if the smallest one is.
+    pub flags: u32,
+}
+
+const _: () = assert!(size_of::<SystemFileCacheInformation>() == 64);
 
 /// `SYSTEM_TIMEOFDAY_INFORMATION`.
 #[repr(C)]
@@ -2608,6 +2732,8 @@ pub struct Peb {
     pub parameters: *mut ProcessParameters,
     pub sub_system_data: u64,
     pub process_heap: u64,
+    /// The critical section of this block.
+    pub process_lock: u64,
 }
 
 impl Peb {
@@ -2615,6 +2741,9 @@ impl Peb {
     pub const SUBSYSTEM: u64 = 0x128;
     /// How many processors there are.
     pub const PROCESSORS: u64 = 0xB8;
+    /// The critical section of the loader. Chromium looks there at who has it.
+    pub const LOADER_LOCK: u64 = 0x110;
+    pub const SESSION: u64 = 0x2C0;
 }
 
 /// Request of `CREATE_USER_PROCESS`, specific to windrost.
@@ -2820,6 +2949,7 @@ pub mod console {
     pub const CONTROL_C: u32 = 0;
     pub const CONTROL_BREAK: u32 = 1;
     pub const CONTROL_CLOSE: u32 = 2;
+    pub const CONTROL_SIGN_OUT: u32 = 5;
     pub const CONTROL_SHUTDOWN: u32 = 6;
 
     // State of the modifier keys.

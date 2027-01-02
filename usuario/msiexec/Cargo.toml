@@ -3,10 +3,3 @@ name = "msiexec"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-
-[dependencies]
-comun = { path = "../../comun" }
-lzxd = { workspace = true }
-miniz_oxide = { workspace = true }
-msi = { workspace = true }
-ordenes = { path = "../ordenes" }

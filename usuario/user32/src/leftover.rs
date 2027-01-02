@@ -258,7 +258,7 @@ pub unsafe extern "system" fn RegisterDeviceNotificationA(
     flags: u32,
 ) -> u64 {
     // SAFETY: the same as the other one. Nothing of what it looks at is text.
-    unsafe { crate::watch::RegisterDeviceNotificationW(window, what, flags) }
+    unsafe { crate::watch::register(window, what, flags, false) }
 }
 
 // --- Escritorios ---
@@ -354,7 +354,7 @@ pub unsafe extern "system" fn GetUserObjectSecurity(
     TRUE
 }
 
-/// It is accepted, but changes nothing: there is a single user.
+/// It is accepted, but changes nothing: only the programs of one session see them.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetUserObjectSecurity(object: u64, _what: u64, _security: u64) -> Bool {
     (object != 0) as Bool
