@@ -168,14 +168,15 @@ fn read_entry(text: &str, kind: u8) -> std::result::Result<Entry, Failure> {
         (DENY, 0) | (ALLOW, 0) => Entry {
             kind: DENY,
             flags,
-            rights: access::ALL & !file::SYNCHRONIZE,
+            rights: access::ALL,
             who,
         },
+        // As in Windows, the simple ones also deny waiting for it, and then programs cannot open it
+        // for anything: `D` closes it, and `(DE)` only denies deleting it.
         (DENY, rights) => Entry {
             kind,
             flags,
-            // Without it, not even what is allowed could be used.
-            rights: rights & !file::SYNCHRONIZE,
+            rights,
             who,
         },
         (_, rights) => Entry {
@@ -387,7 +388,8 @@ fn deny(list: &mut Vec<Entry>, entry: Entry) {
         .iter_mut()
         .filter(|old| is_its(old) && old.kind == ALLOW)
     {
-        old.rights &= !entry.rights;
+        // Without this one it would be of no use, not even after removing what is denied.
+        old.rights &= !entry.rights | file::SYNCHRONIZE;
     }
     list.retain(|old| old.kind != ALLOW || old.rights & !file::SYNCHRONIZE != 0);
     match list.iter_mut().find(|old| is_its(old) && old.kind == DENY) {

@@ -585,6 +585,65 @@ fn whole_button() {
     assert_eq!(sum(&said).2, 0);
 }
 
+/// One finger rests, where it has taken the pointer, and another one clicks.
+#[test]
+fn clicks_with_another_resting() {
+    let touchpad = Shared::default();
+    let resting = (1, 700, 300);
+    for (other, button) in [
+        ((2, 200, 650), 1),  // far
+        ((2, 500, 320), 1),  // next to it
+        ((2, 1000, 700), 2), // in the corner
+    ] {
+        let mut hand = Hand::new(&touchpad);
+        hand.put(&[resting], false);
+        hand.time += 1000;
+        // Pressing, quickly enough to be a tap too: it is a single click.
+        let mut said = hand.put(&[resting, other], false);
+        said.extend(hand.put(&[resting, other], true));
+        said.extend(hand.put(&[resting, other], false));
+        said.extend(hand.put(&[resting], false));
+        assert_eq!(buttons(&said), [button, 0], "{other:?}");
+        // With the button still pressed, the one that was resting drags.
+        let mut said = hand.put(&[resting, other], true);
+        for x in 0..20 {
+            said.extend(hand.put(&[(1, 700 + x * 12, 300), other], true));
+        }
+        assert_eq!(buttons(&said), [button]);
+        assert!(sum(&said).0 > 200);
+        assert_eq!(buttons(&hand.put(&[(1, 928, 300)], false)), [0]);
+        hand.time += 1000;
+        assert_eq!(hand.lift(), []);
+    }
+
+    // Tapping, once and again.
+    let mut hand = Hand::new(&touchpad);
+    hand.put(&[resting], false);
+    hand.time += 1000;
+    for _ in 0..2 {
+        assert_eq!(hand.put(&[resting, (2, 200, 650)], false), []);
+        hand.time += 60;
+        assert_eq!(buttons(&hand.put(&[resting], false)), [1, 0]);
+    }
+    // Too long, or scrolling, it is not a tap.
+    hand.put(&[resting, (2, 200, 650)], false);
+    hand.time += 1000;
+    assert_eq!(hand.put(&[resting], false), []);
+    let mut said = Vec::new();
+    for y in 0..20 {
+        said.extend(hand.put(&[(1, 700, 300 + y * 12), (2, 500, 300 + y * 12)], false));
+    }
+    said.extend(hand.put(&[(1, 700, 528)], false));
+    assert!(sum(&said).2 > 0);
+    assert_eq!(buttons(&said), [0]);
+    assert_eq!(hand.lift(), []);
+
+    // Put at once but one with each hand, the one below presses.
+    let both = [resting, (2, 100, 650)];
+    hand.put(&both, false);
+    assert_eq!(buttons(&hand.put(&both, true)), [1]);
+}
+
 /// Descriptions of precision ones that are cut short or changed neither fail nor take forever.
 #[test]
 fn damaged_precision() {

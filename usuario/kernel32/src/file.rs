@@ -38,6 +38,7 @@ const SHARE_ALL: u32 = file::SHARE_READ | file::SHARE_WRITE | file::SHARE_DELETE
 const CASE_INSENSITIVE: u32 = 0x40;
 
 /// Parameters of `NtCreateFile` that change from one function to another.
+#[derive(Clone, Copy)]
 pub struct Request {
     pub access: u32,
     pub attributes: u32,
@@ -58,7 +59,11 @@ impl Drop for Handle {
 
 /// Opens a Win32 path. The number tells what has happened: opened, created…
 pub unsafe fn open(path: *const u16, request: &Request) -> Result<(Handle, u64), Status> {
-    unsafe { open_as(path, request, file::SYNCHRONOUS, 0) }
+    let request = Request {
+        access: request.access | file::SYNCHRONIZE | file::READ_ATTRIBUTES,
+        ..*request
+    };
+    unsafe { open_as(path, &request, file::SYNCHRONOUS, 0) }
 }
 
 /// Like `open`, but it is chosen whether the user of the handle will wait. The kernel only makes a
@@ -115,7 +120,7 @@ unsafe fn open_as(
     let status = unsafe {
         NtCreateFile(
             &mut handle,
-            request.access | file::SYNCHRONIZE | file::READ_ATTRIBUTES,
+            request.access,
             &attributes,
             &mut io,
             ptr::null(),
@@ -178,7 +183,7 @@ pub unsafe extern "system" fn CreateFileW(
         }
     };
     let mut request = Request {
-        access,
+        access: access | file::SYNCHRONIZE | file::READ_ATTRIBUTES,
         attributes: flags & ATTRIBUTES_MASK,
         share,
         disposition,
@@ -435,9 +440,23 @@ pub unsafe fn open_existing(path: *const u16, access: u32, options: u32) -> Resu
     unsafe { open(path, &request) }.map(|(handle, _)| handle)
 }
 
+/// The same without asking for the right to wait for it, which some lists do not give. It is enough
+/// for looking at its attributes and for deleting it, which are what its folder can let, and for its
+/// permissions.
+pub unsafe fn reach(path: *const u16, access: u32, options: u32) -> Result<Handle, Status> {
+    let request = Request {
+        access,
+        attributes: 0,
+        share: SHARE_ALL,
+        disposition: file::OPEN,
+        options,
+    };
+    unsafe { open_as(path, &request, 0, 0) }.map(|(handle, _)| handle)
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetFileAttributesW(path: *const u16) -> u32 {
-    let result = unsafe { open_existing(path, file::READ_ATTRIBUTES, file::OPEN_REPARSE_POINT) }
+    let result = unsafe { reach(path, file::READ_ATTRIBUTES, file::OPEN_REPARSE_POINT) }
         .and_then(|handle| query::<FileBasicInformation>(handle.0, file::BASIC_INFORMATION));
     match result {
         Ok(information) => information.attributes,
@@ -474,15 +493,15 @@ pub unsafe extern "system" fn SetFileAttributesA(path: *const u8, attributes: u3
     unsafe { SetFileAttributesW(pointer(&to_wide(path)), attributes) }
 }
 
-unsafe fn delete(path: *const u16, options: u32) -> Bool {
+unsafe fn delete(path: *const u16, access: u32, options: u32) -> Bool {
     let options = options | file::OPEN_REPARSE_POINT;
-    let handle = unsafe { open_existing(path, file::DELETE, options) };
+    let handle = unsafe { reach(path, access | file::READ_ATTRIBUTES, options) };
     finish(handle.and_then(|handle| set(handle.0, file::DISPOSITION_INFORMATION, 1_u8)))
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DeleteFileW(path: *const u16) -> Bool {
-    unsafe { delete(path, file::NON_DIRECTORY_FILE) }
+    unsafe { delete(path, file::DELETE, file::NON_DIRECTORY_FILE) }
 }
 
 #[unsafe(no_mangle)]
@@ -492,7 +511,9 @@ pub unsafe extern "system" fn DeleteFileA(path: *const u8) -> Bool {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RemoveDirectoryW(path: *const u16) -> Bool {
-    unsafe { delete(path, file::DIRECTORY_FILE) }
+    // As in Windows, and unlike a file, its folder is not enough if its own rules let nothing.
+    let access = file::DELETE | file::SYNCHRONIZE;
+    unsafe { delete(path, access, file::DIRECTORY_FILE) }
 }
 
 #[unsafe(no_mangle)]
@@ -506,7 +527,7 @@ pub unsafe extern "system" fn CreateDirectoryW(
     security: *const Security,
 ) -> Bool {
     let request = Request {
-        access: file::READ_ATTRIBUTES,
+        access: file::READ_ATTRIBUTES | file::SYNCHRONIZE,
         attributes: file::ATTRIBUTE_NORMAL,
         share: SHARE_ALL,
         disposition: file::CREATE,
