@@ -64,6 +64,8 @@ pub struct Vm<'a> {
     /// Memory.
     pub megabytes: u32,
     pub processors: u32,
+    /// Its disk is deleted afterwards, so nothing is lost if the power of this computer fails.
+    pub is_temporary: bool,
 }
 
 /// One of the programs of VirtualBox, without the end of its name.
@@ -544,7 +546,7 @@ impl Vm<'_> {
             self.attach("0", "hdd", text(disk)?)?;
             // By default it ignores it when the kernel asks for what was written to really
             // reach the disk, and a power cut on this machine could scramble it.
-            manage(&["setextradata", self.name, &ignore_flush("piix3ide"), "0"])?;
+            self.heed_flush("piix3ide")?;
         }
         Ok(())
     }
@@ -580,7 +582,11 @@ impl Vm<'_> {
         // What is said of a disk that is not there keeps the machine from starting.
         manage(&["setextradata", self.name, &ignore_flush("piix3ide")])?;
         let add = ["--name", NEW, "--add", bus, "--controller", controller];
-        manage(&[&["storagectl", self.name], &add[..]].concat())?;
+        let mut add = [&["storagectl", self.name], &add[..]].concat();
+        if self.has_lazy_disk() {
+            add.extend(["--hostiocache", "on"]);
+        }
+        manage(&add)?;
         let mut media = vec![("0", "hdd", disk.as_str())];
         if kind == Storage::Sata {
             // As a machine made by hand, which has no other one.
@@ -597,7 +603,19 @@ impl Vm<'_> {
             manage(&[&["storageattach", self.name], &to[..], &medium].concat())?;
         }
         // As in `configure`.
-        manage(&["setextradata", self.name, &ignore_flush(device), "0"]).map(drop)
+        self.heed_flush(device)
+    }
+
+    /// On a server with hard drives, making sure of each thing takes so long, up to ten seconds, that
+    /// the kernel takes the disk for broken. The cuts of power of the tests do not need it: they stop the
+    /// machine, and this computer still has everything that it wrote.
+    fn has_lazy_disk(&self) -> bool {
+        self.is_temporary && !cfg!(windows)
+    }
+
+    fn heed_flush(&self, device: &str) -> Result {
+        let ignores = if self.has_lazy_disk() { "1" } else { "0" };
+        manage(&["setextradata", self.name, &ignore_flush(device), ignores]).map(drop)
     }
 
     /// Plugs an Intel HD Audio card into the machine, which must be switched off. It is heard on
