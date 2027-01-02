@@ -474,9 +474,43 @@ pub fn local_group(arguments: &[String]) -> Result<u8> {
 
 // --- net accounts ---
 
+/// A rule that is changed: the level that it has in `NetUserModalsSet`, and its number.
+#[derive(Debug, PartialEq)]
+struct Rule(u32, u32);
+
+/// What one of the options changes, or nothing if it is not one of them or its value is wrong.
+fn rule(argument: &str) -> Option<Rule> {
+    const LENGTH: u32 = 1001;
+    const LONGEST: u32 = 1002;
+    const SHORTEST: u32 = 1003;
+    const HISTORY: u32 = 1005;
+    let number = |name: &str| option(argument, name)?.parse::<u32>().ok();
+    let days = |name: &str| number(name)?.checked_mul(86400);
+    if option(argument, "/maxpwage").is_some_and(|value| is(value, "unlimited")) {
+        return Some(Rule(LONGEST, ALL));
+    }
+    None.or_else(|| Some(Rule(LENGTH, number("/minpwlen")?)))
+        .or_else(|| Some(Rule(LONGEST, days("/maxpwage").filter(|days| *days != 0)?)))
+        .or_else(|| Some(Rule(SHORTEST, days("/minpwage")?)))
+        .or_else(|| Some(Rule(HISTORY, number("/uniquepw")?)))
+}
+
 pub fn rules(arguments: &[String]) -> Result<u8> {
     if !arguments.is_empty() {
-        return Err(system_error(NOT_SUPPORTED));
+        // Nobody is ever thrown out at an hour.
+        if arguments
+            .iter()
+            .any(|one| option(one, "/forcelogoff").is_some())
+        {
+            return Err(system_error(NOT_SUPPORTED));
+        }
+        // All of them have to be right before changing any.
+        let all: Option<Vec<Rule>> = arguments.iter().map(|one| rule(one)).collect();
+        for Rule(level, value) in all.ok_or_else(|| syntax("ACCOUNTS"))? {
+            // SAFETY: those levels have only one number, which lasts until the end.
+            check(unsafe { NetUserModalsSet(null(), level, &value, null_mut()) })?;
+        }
+        return done();
     }
     let read = |level: u32| -> Result<[u32; 3]> {
         let mut target = null_mut();
@@ -508,7 +542,26 @@ pub fn rules(arguments: &[String]) -> Result<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::date;
+    use super::{ALL, Rule, date, rule};
+
+    #[test]
+    fn rules() {
+        assert_eq!(rule("/MinPwLen:10"), Some(Rule(1001, 10)));
+        assert_eq!(rule("/maxpwage:2"), Some(Rule(1002, 172_800)));
+        assert_eq!(rule("/maxpwage:unlimited"), Some(Rule(1002, ALL)));
+        assert_eq!(rule("/minpwage:0"), Some(Rule(1003, 0)));
+        assert_eq!(rule("/uniquepw:5"), Some(Rule(1005, 5)));
+        for wrong in [
+            "/minpwlen",
+            "/minpwlen:",
+            "/minpwlen:x",
+            "/maxpwage:0",
+            "/maxpwage:99999",
+            "/other:1",
+        ] {
+            assert_eq!(rule(wrong), None, "{wrong}");
+        }
+    }
 
     #[test]
     fn dates() {

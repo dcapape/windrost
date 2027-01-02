@@ -132,6 +132,12 @@ unsafe extern "system" {
         count: u32,
     ) -> u32;
     pub fn NetUserModalsGet(server: *const u16, level: u32, target: *mut *mut u8) -> u32;
+    pub fn NetUserModalsSet(
+        server: *const u16,
+        level: u32,
+        given: *const u32,
+        wrong: *mut u32,
+    ) -> u32;
     pub fn NetApiBufferFree(block: *mut u8) -> u32;
 }
 

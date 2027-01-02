@@ -211,7 +211,7 @@ fn open(style: u32, [x, y, width, height]: [i32; 4]) -> usize {
             name: class.as_ptr(),
         });
         let (class, title) = (class.as_ptr(), title.as_ptr());
-        CreateWindowExW(
+        let window = CreateWindowExW(
             TOPMOST,
             class,
             title,
@@ -224,7 +224,12 @@ fn open(style: u32, [x, y, width, height]: [i32; 4]) -> usize {
             0,
             0,
             0,
-        )
+        );
+        // When it is created it is asked for its client area without saying that it can change it: it
+        // has to ask for its frame to be measured again, as in Windows.
+        const ONLY_FRAME: u32 = 0x37;
+        SetWindowPos(window, 0, 0, 0, 0, 0, ONLY_FRAME);
+        window
     }
 }
 

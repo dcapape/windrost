@@ -5803,7 +5803,7 @@ const SCENARIOS: [Scenario; 201] = [
             ),
             (
                 r"C:\>",
-                "<esperar 2000>C:/Pruebas/composition.exe attention<intro>",
+                r"<esperar 2000>C:\Pruebas\composition.exe attention<intro>",
             ),
             (
                 "attention: press it",
