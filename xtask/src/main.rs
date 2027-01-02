@@ -199,7 +199,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 218] = [
+const PROGRAMS: [(&str, &str); 219] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -380,6 +380,7 @@ const PROGRAMS: [(&str, &str); 218] = [
     ("microphone_driver.dll", TESTS),
     ("microphone_test.exe", TESTS),
     ("camera_test.exe", TESTS),
+    ("packages.exe", TESTS),
     ("sd_card.exe", TESTS),
     ("edu.exe", TESTS),
     ("message_driver.dll", TESTS),
@@ -2111,6 +2112,7 @@ fn build_tests() -> Result {
         ("dispositivos", r"C:\Pruebas\devices.exe"),
         ("acceso", r"C:\Pruebas\direct.exe"),
         ("edu", r"C:\Pruebas\edu.exe"),
+        ("packages", r"C:\Pruebas\packages.exe"),
         ("sd", r"C:\Pruebas\sd_card.exe"),
         ("microphone", r"C:\Pruebas\microphone_test.exe"),
         ("camera", r"C:\Pruebas\camera_test.exe"),
