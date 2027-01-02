@@ -1,13 +1,14 @@
 //! SATA disks, through a controller with the AHCI interface (Serial ATA AHCI 1.3.1 specification).
 //! One request at a time.
 
-use super::disk::{Drive, MAX_SECTORS, Result, SECTOR};
+use super::disk::{self, Drive, Label, MAX_SECTORS, Result, SECTOR};
 use crate::arch::pci::{self, Device};
 use crate::device::{Bell, Registers, Shared, wait};
 use crate::inventory;
 use crate::memory::OutOfMemory;
 use crate::sync::SpinLock;
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 use comun::nt::Status;
 use core::sync::atomic::{AtomicU32, Ordering, fence};
 
@@ -59,6 +60,7 @@ const FINISHED: u32 = 0b1111;
 const IDENTIFY: u8 = 0xEC;
 /// Where it says what it is called.
 const NAME: usize = 27 * 2;
+const SERIAL: usize = 10 * 2;
 const READ: u8 = 0x25;
 const WRITE: u8 = 0x35;
 const FLUSH: u8 = 0xEA;
@@ -87,14 +89,27 @@ pub struct Ahci {
     work: Shared,
     data: Shared,
     sectors: u64,
+    label: Label,
 }
 
 impl Ahci {
+    /// The first one.
     pub fn detect() -> Option<Self> {
-        Self::find().ok().flatten()
+        Self::find(1).pop()
     }
 
-    fn find() -> core::result::Result<Option<Self>, OutOfMemory> {
+    pub fn all() -> Vec<Self> {
+        Self::find(usize::MAX)
+    }
+
+    fn find(most: usize) -> Vec<Self> {
+        let mut found = Vec::new();
+        // Without memory for the rest, those that there are.
+        _ = Self::find_into(&mut found, most);
+        found
+    }
+
+    fn find_into(found: &mut Vec<Self>, most: usize) -> core::result::Result<(), OutOfMemory> {
         for device in pci::devices().filter(|device| device.class() == CLASS) {
             device.enable();
             inventory::attach(device, "ahci");
@@ -126,22 +141,34 @@ impl Ahci {
                     work,
                     data,
                     sectors: 0,
+                    label: Label::default(),
                 };
                 if disk.start().is_ok() && disk.identify().is_ok() && disk.sectors != 0 {
                     // As in IDE, with the letters of each pair the other way round.
-                    let mut name = [0; 40];
+                    let turn = |letters: &mut [u8]| {
+                        let pairs = letters.as_chunks_mut::<2>().0;
+                        pairs.iter_mut().for_each(|pair| pair.reverse());
+                    };
+                    let (mut name, mut serial) = ([0; 40], [0; 20]);
                     disk.data.copy_to(NAME, &mut name);
-                    name.as_chunks_mut::<2>()
-                        .0
-                        .iter_mut()
-                        .for_each(|pair| pair.reverse());
+                    disk.data.copy_to(SERIAL, &mut serial);
+                    turn(&mut name);
+                    turn(&mut serial);
+                    disk.label = Label {
+                        place: alloc::format!("SATA {index}"),
+                        model: disk::text(&name),
+                        serial: disk::text(&serial),
+                    };
                     inventory::add_disk(Some(device), &name, disk.sectors);
                     disk.listen(device);
-                    return Ok(Some(disk));
+                    found.push(disk);
+                    if found.len() == most {
+                        return Ok(());
+                    }
                 }
             }
         }
-        Ok(None)
+        Ok(())
     }
 
     /// From now on it is not asked all the time: it calls.
@@ -290,5 +317,9 @@ impl Drive for Ahci {
 
     fn flush(&mut self) -> Result {
         self.run(FLUSH, 0, 0, false)
+    }
+
+    fn label(&self) -> Label {
+        self.label.clone()
     }
 }

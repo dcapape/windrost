@@ -1,7 +1,7 @@
 //! NVMe disks (NVM Express Base Specification 1.4). One request at a time, except for the reads of
 //! contents, which have their own queue.
 
-use super::disk::{Drive, MAX_SECTORS, Result, SECTOR};
+use super::disk::{self, Drive, Label, MAX_SECTORS, Result, SECTOR};
 use super::flight::Reads;
 use crate::arch::pci;
 use crate::device::{Bell, Registers, Shared, wait};
@@ -86,14 +86,24 @@ pub struct Nvme {
     list: Shared,
     sectors: u64,
     name: [u8; 40],
+    label: Label,
     /// The most that it moves at once.
     most: usize,
 }
 
 impl Nvme {
+    /// The first one.
     pub fn detect() -> Option<Self> {
-        let mut found = pci::devices().filter(|device| device.class() == CLASS);
-        found.find_map(|device| {
+        Self::find().next()
+    }
+
+    pub fn all() -> Vec<Self> {
+        Self::find().collect()
+    }
+
+    fn find() -> impl Iterator<Item = Self> {
+        let found = pci::devices().filter(|device| device.class() == CLASS);
+        found.filter_map(|device| {
             device.enable();
             match Self::start(device) {
                 Ok(disk) => {
@@ -130,12 +140,14 @@ impl Nvme {
             list: Shared::new(PAGE).map_err(memory)?,
             sectors: 0,
             name: [0; 40],
+            label: Label::default(),
             most: MAX_SECTORS,
         };
         fill_list(&disk.data, &disk.list);
         disk.reset()?;
         disk.create_queue()?;
         disk.identify()?;
+        disk.label.place = alloc::format!("NVMe {}", device.place());
         if disk.sectors != 0 {
             let attend = move || {
                 // It does not say whether it has called, only whether it could.
@@ -296,10 +308,15 @@ impl Nvme {
     fn identify(&mut self) -> Result {
         const MOST: usize = 77;
         const NAME: usize = 24;
+        const SERIAL: usize = 4;
         const FORMAT: usize = 26;
         const FORMATS: usize = 128;
         self.ask(1)?;
         self.data.copy_to(NAME, &mut self.name);
+        let mut serial = [0; 20];
+        self.data.copy_to(SERIAL, &mut serial);
+        self.label.model = disk::text(&self.name);
+        self.label.serial = disk::text(&serial);
         // A power of two, in pages, or zero if it has no limit.
         let most = self.data.read::<u8>(MOST) as u32;
         if most != 0 {
@@ -522,5 +539,9 @@ impl Drive for Nvme {
 
     fn flush(&mut self) -> Result {
         self.transfer(FLUSH, 0, 0)
+    }
+
+    fn label(&self) -> Label {
+        self.label.clone()
     }
 }

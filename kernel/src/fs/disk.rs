@@ -11,7 +11,9 @@ use crate::sync::SpinLock;
 use crate::trace::system;
 use crate::{println, time};
 use alloc::boxed::Box;
+use alloc::string::String;
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 use comun::nt::{DiskInformation, Status};
 use core::mem::ManuallyDrop;
 use core::sync::atomic::{AtomicI64, AtomicU64, Ordering::Relaxed};
@@ -121,6 +123,24 @@ pub fn count_read(sector: u32, size: usize, request: impl FnOnce() -> Result) ->
     count(false, (sector, size), request)
 }
 
+/// What a disk says of itself, to tell it apart from the others.
+#[derive(Clone, Default)]
+pub struct Label {
+    /// Where it is plugged in.
+    pub place: String,
+    pub model: String,
+    pub serial: String,
+}
+
+/// The letters that a disk gives, which it fills up with spaces.
+pub fn text(bytes: &[u8]) -> String {
+    let letters = bytes.iter().map(|&byte| match byte.is_ascii_graphic() {
+        true => byte as char,
+        false => ' ',
+    });
+    letters.collect::<String>().trim().into()
+}
+
 /// A disk with its controller. Each request is of up to `MAX_SECTORS`, which exist.
 pub trait Drive: Send {
     fn sectors(&self) -> u64;
@@ -131,6 +151,9 @@ pub trait Drive: Send {
     /// Its queue for the reads that are done at the same time as the rest, if it has one.
     fn reads(&self) -> Option<Arc<dyn Reads>> {
         None
+    }
+    fn label(&self) -> Label {
+        Label::default()
     }
     /// From then on, the CPU moves the data. For the benchmarks: only the IDE one can.
     fn stop_dma(&mut self) {}
@@ -166,7 +189,27 @@ fn boxed<T: Drive + 'static>(drive: Option<T>, name: &str) -> Option<Box<dyn Dri
     Some(Box::new(drive))
 }
 
+fn boxed_all<T: Drive + 'static>(drives: Vec<T>, name: &str) -> Vec<Box<dyn Drive>> {
+    let drives = drives.into_iter();
+    drives
+        .filter_map(|drive| boxed(Some(drive), name))
+        .collect()
+}
+
 impl Disk {
+    /// All the hard disks, for who knows which one it wants. Each kind of controller is only looked at
+    /// when asked for.
+    pub fn all() -> impl Iterator<Item = Self> {
+        let kinds: [fn() -> Vec<Box<dyn Drive>>; 4] = [
+            || boxed_all(Ide::detect().into_iter().collect(), "IDE"),
+            || boxed_all(Ahci::all(), "SATA"),
+            || boxed_all(Nvme::all(), "NVMe"),
+            || boxed_all(VirtioScsi::all(), "VirtIO"),
+        ];
+        let drives = kinds.into_iter().flat_map(|detect| detect());
+        drives.map(|drive| Self::new(drive, true))
+    }
+
     /// The first hard disk of each kind of controller. Each one is only looked for when asked for.
     pub fn detect() -> impl Iterator<Item = Self> {
         let kinds: [fn() -> Option<Box<dyn Drive>>; 4] = [
@@ -195,6 +238,15 @@ impl Disk {
             is_main,
             bounds: Bounds::default(),
         }
+    }
+
+    /// How many it really has, also those that are not used.
+    pub fn whole_size(&self) -> u64 {
+        self.drive.sectors()
+    }
+
+    pub fn label(&self) -> Label {
+        self.drive.label()
     }
 
     /// From now on it can only be written there.

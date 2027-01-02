@@ -5,7 +5,7 @@
 //! the disk. It is simple and needs no interrupts. Each wait costs much more than moving a sector,
 //! especially in a virtual machine, so many are moved per wait.
 
-use super::disk::{Drive, Result, SECTOR};
+use super::disk::{self, Drive, Label, Result, SECTOR};
 use super::dma::{Dma, Outcome};
 use crate::arch::pci;
 use crate::arch::port::{inb, outb};
@@ -48,6 +48,7 @@ pub struct Ide {
     block: usize,
     /// `None` if the CPU moves the data.
     dma: Option<Dma>,
+    label: Label,
 }
 
 fn wait(required: u8) -> Result {
@@ -143,6 +144,7 @@ impl Ide {
             sectors,
             block: 1,
             dma: None,
+            label: Label::default(),
         };
         disk.enlarge_block(data[94]);
         // Which DMA modes the firmware has selected: the multiword ones and the Ultra ones. Each
@@ -163,6 +165,11 @@ impl Ide {
             .0
             .iter_mut()
             .for_each(|pair| pair.reverse());
+        disk.label = Label {
+            place: "IDE".into(),
+            model: disk::text(&name),
+            serial: alloc::string::String::new(),
+        };
         inventory::add_disk(controller, &name, sectors.into());
         Some(disk)
     }
@@ -268,6 +275,10 @@ impl Ide {
 }
 
 impl Drive for Ide {
+    fn label(&self) -> Label {
+        self.label.clone()
+    }
+
     fn sectors(&self) -> u64 {
         self.sectors as u64
     }

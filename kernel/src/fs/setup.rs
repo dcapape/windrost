@@ -360,8 +360,11 @@ fn moved(path: &str) -> String {
 }
 
 /// Prepares the folders of the disk and copies the files that come in the ISO, if they have
-/// changed. Returns how many it has written.
-pub fn install(files: impl Iterator<Item = (&'static str, &'static [u8])>) -> Result<usize> {
+/// changed. Returns how many it has written. `progress` is told the size of each one that is done.
+pub fn install(
+    files: impl Iterator<Item = (&'static str, &'static [u8])>,
+    progress: &mut dyn FnMut(usize),
+) -> Result<usize> {
     for folder in FOLDERS {
         create_folders(folder)?;
     }
@@ -387,9 +390,15 @@ pub fn install(files: impl Iterator<Item = (&'static str, &'static [u8])>) -> Re
         (program, version.filter(|_| is_new), wanted)
     });
 
-    security::set_installed(files.iter().map(|file| file.0));
+    // A system that starts from its own disk brings none: they are those that were put there.
+    let before = files.is_empty().then(|| read_text(INSTALLED)).flatten();
+    match &before {
+        Some(list) => security::set_installed(list.lines()),
+        None => security::set_installed(files.iter().map(|file| file.0)),
+    }
     let (mut written, mut own) = (0, Vec::new());
     for &(path, data) in &files {
+        progress(data.len());
         let program = given.iter().find(|(program, ..)| program.has(path));
         if program.is_none() && path != FIRST_SETTINGS {
             own.push(path);

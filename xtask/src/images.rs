@@ -53,7 +53,7 @@ impl Image {
         }
         // If it stops halfway, nobody must take it for a good one.
         self.label.set_len(0)?;
-        let image = image(build, |packs| padded(command_line, packs))?;
+        let image = image(build, false, |packs| padded(command_line, packs))?;
         fs::write(&self.path, image.bytes)
             .map_err(|e| format!("could not write {}: {e}", self.path.display()))?;
         self.label.rewind()?;

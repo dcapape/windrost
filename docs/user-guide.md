@@ -938,12 +938,49 @@ For a machine of your own, make its disk with:
 cargo xtask disk C:\folder\disk.vhd
 ```
 
+Or install windrost on a whole disk, as follows.
+
+### Installing it on a disk
+
+> [!WARNING]
+> Installing **erases the whole disk** that you choose. For now it is only done in virtual machines: on a
+> real computer, the installer shows the disks and refuses to write on any of them.
+
+The menu of `target/windrost-livecd.iso` has a second entry, «Instalar windrost / Install windrost», which
+waits for you for five seconds. Afterwards the disk starts by itself, without the ISO. The machine needs:
+
+- UEFI, without Secure Boot. In VirtualBox: **Settings > System > Enable EFI**.
+- A SATA, NVMe, VirtIO or IDE disk of up to 2 TB, with sectors of 512 bytes. The installer says how much it
+  needs: about 3 GB. More is better, because `C:` is what is left.
+- 4 GB of memory, because the ISO is read whole.
+
+It is used with the keyboard:
+
+1. Choose Spanish or English.
+2. Look at the list: each disk with its model, its serial number if it says it, its size and what it has. None
+   is chosen beforehand, even if there is only one.
+3. Type the number of yours. It says again which disk it is and what is going to be lost.
+4. Type `ERASE` (`BORRAR` in Spanish), in capital letters. Until then nothing has been written; anything
+   else goes back to the list.
+5. When it ends, take out the ISO and press Enter.
+
+If the power is cut or something fails halfway through, the disk does not start, and the list shows it as an
+unfinished installation: install again. Nothing is written on the other disks, neither while installing nor
+afterwards: the installed system only uses its own partition, which it looks for by its identifier.
+
+The disk is left with a GPT table and two partitions: one of 512 MB for the firmware, with Limine and the
+kernel, and that of `C:`, with NTFS. Sharing a disk with Windows or any other system is not possible.
+
+Neither a newer ISO nor Windrost Update changes the kernel of an installed system. To have a newer one you have
+to install it again, which erases everything. The ISOs, when they start as usual, do not use that disk.
+
 ### Without any disk
 
 `cargo xtask build --livecd` generates `target/windrost-livecd.iso`, meant for a real computer. With it:
 
 - `C:` is in memory, up to 4 GB. **Everything that you do is lost when you turn it off.**
-- windrost does not look for the disks of the computer nor write on them.
+- windrost does not look for the disks of the computer nor write on them, unless you choose in the menu
+  [to install it](#installing-it-on-a-disk).
 - Of the USB sticks, it only opens the volume `REGISTROS` that the image itself brings, of 64 MB. It
   reads the first sectors of any other one to know that it is not that, and leaves it alone.
 - Setting the time does not change the clock of the computer. windrost reads it as universal time, and Windows
@@ -1010,7 +1047,8 @@ they were:
 - If a program modifies a file in place, the result can be a mix of old and new contents. The same
   happens on Windows.
 
-The journal is stored in the gap before the partition, so other systems see a normal NTFS disk.
+The journal is stored in the gap before the partition, so other systems see a normal NTFS disk. If windrost
+is [installed on the disk](#installing-it-on-a-disk), it is at the end of the partition, after the volume.
 windrost does not use a journal on disks that it did not prepare.
 
 ### Page file

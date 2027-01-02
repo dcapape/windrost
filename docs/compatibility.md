@@ -700,11 +700,14 @@ with the real ones, on Linux and with Wine, and tested in windrost.
 - windrost keeps using Limine's page tables and does not reclaim their memory.
 
 **Disk and files**
-- `C:` is on an IDE, SATA (AHCI), NVMe or VirtIO disk. Only the first one of each kind of controller is
-  looked at, and it has to be one that windrost has formatted, with an MBR partition table. It handles one
+- `C:` is on an IDE, SATA (AHCI), NVMe or VirtIO disk, with sectors of 512 bytes. Only the first one of each kind
+  of controller is looked at, and it has to be one that windrost has formatted, with an MBR partition table.
+  A system [installed on a disk](user-guide.md#installing-it-on-a-disk), which has a GPT one, looks at all
+  of them until it finds its own partition. If the main table is damaged, the backup one is used, without repairing
+  it. Of IDE there is only the first disk, and of VirtIO, those of the first controller. It handles one
   request at a time, with DMA when available. On NVMe, up to eight reads of the contents of files are done at
   once, also while something is being written.
-- Writes are only let through to the partition of windrost and to its journal, in the gap before it. This does
+- Writes are only let through to the partition of windrost and to its journal, in the gap before it or, with GPT, at its end. This does
   not protect the other disks from a fault in the kernel or in a driver. It has only been tested in virtual
   machines: do not start windrost on a computer with data that you cannot lose.
 - The folders that VirtualBox shares are network drives. Programs cannot be told what changes in them
@@ -714,7 +717,7 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   it has no hard links.
 - `C:` is NTFS 3.1, written from its public documentation and checked against ntfs-3g, not against a real Windows
   yet. Files can be over 4 GB. Permissions are not enforced, `$LogFile` is not used (what protects the disk is
-  windrost's own journal, before the partition), compressed and encrypted files are not supported, and sparse ones can only be read.
+  windrost's own journal, out of the volume), compressed and encrypted files are not supported, and sparse ones can only be read.
   Disks that an earlier version formatted stay FAT32.
 - The date of a folder changes when something in it is created, deleted, moved or renamed. On FAT32 (USB
   sticks and those old disks) it is kept in steps of two seconds: a program that compares it to know if its

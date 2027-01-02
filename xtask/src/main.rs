@@ -696,6 +696,8 @@ const HEARD: [(&str, &[sound::Tone], sound::Limits); 8] = [
 
 /// The option of the kernel that keeps `C:` in memory. It goes before what to run.
 const IN_MEMORY: &str = "memory";
+/// And only to put windrost on a disk.
+const INSTALL: &str = "install";
 /// The one that shows what it finds in the computer, and keeps it in the image itself.
 const SHOW_REPORT: &str = "report";
 /// Starts from a stick with the image for real computers.
@@ -1993,7 +1995,8 @@ fn commit() -> Result<String> {
     Ok(git(&["rev-parse", "--short", "HEAD"])? + mark)
 }
 
-/// Generates the ISO that does not touch any disk.
+/// Generates the ISO that does not touch any disk. In its menu there is another entry, to install
+/// windrost on one.
 fn build_in_memory() -> Result<PathBuf> {
     let mut build = build_complete()?;
     build.remove_tests();
@@ -2142,7 +2145,15 @@ fn write_iso(iso: &Path, build: &Build, command_line: &str) -> Result {
         let with_records = format!("{SHOW_REPORT} records={serial:08x}");
         command_line = command_line.replacen(SHOW_REPORT, &with_records, 1);
     }
-    let mut bytes = image(build, |packs| limine_config(&command_line, packs))?.bytes;
+    let has_installer = command_line.split(' ').any(|option| option == IN_MEMORY);
+    let config = |packs| {
+        let config = limine_config(&command_line, packs)?;
+        match has_installer {
+            true => add_installer(config, &command_line, packs),
+            false => Ok(config),
+        }
+    };
+    let mut bytes = image(build, has_installer, config)?.bytes;
     if let Some(serial) = records {
         stick::add_records(&mut bytes, serial)?;
     }
@@ -2161,6 +2172,40 @@ fn limine_config(command_line: &str, packs: usize) -> Result<Vec<u8>> {
     Ok(config.into_bytes())
 }
 
+/// Another entry in the menu, which is then shown for a while: the first one starts on its own.
+fn add_installer(config: Vec<u8>, command_line: &str, packs: usize) -> Result<Vec<u8>> {
+    const AT_ONCE: &str = "timeout: 0\n";
+    let mut config = String::from_utf8(config)?;
+    if !config.starts_with(AT_ONCE) {
+        return Err("limine.conf does not start with its timeout".into());
+    }
+    // `.github/install.py` chooses the other one.
+    config.replace_range(..AT_ONCE.len(), "timeout: 5\ndefault_entry: 1\n");
+    config = config.replacen(
+        "/windrost\n",
+        "/windrost (no toca los discos / uses no disk)\n",
+        1,
+    );
+    config += "\n/Instalar windrost / Install windrost\n";
+    config += "    protocol: limine\n    path: boot():/boot/kernel.elf\n";
+    // It says which commit it is, as the other one.
+    let mut options = vec![INSTALL];
+    options.extend(
+        command_line
+            .split(' ')
+            .filter(|option| option.starts_with("commit=")),
+    );
+    config += &format!("    cmdline: {}\n", options.join(" "));
+    for index in 0..packs {
+        config += &format!("    module_path: boot():/boot/archivos/{index}\n");
+    }
+    config += &format!("    module_path: boot():/{INSTALLER_PACK}\n");
+    Ok(config.into_bytes())
+}
+
+/// What is only used to install: what the firmware starts. See `kernel/src/fs/installation.rs`.
+const INSTALLER_PACK: &str = "boot/installer";
+
 struct Bootable {
     bytes: Vec<u8>,
     /// How many packs of files it has.
@@ -2170,7 +2215,11 @@ struct Bootable {
 }
 
 /// `config` gives `limine.conf` for that many packs of files.
-fn image(build: &Build, config: impl FnOnce(usize) -> Result<Vec<u8>>) -> Result<Bootable> {
+fn image(
+    build: &Build,
+    has_installer: bool,
+    config: impl FnOnce(usize) -> Result<Vec<u8>>,
+) -> Result<Bootable> {
     let limine = root().join("third_party/limine");
     if !limine.exists() {
         return Err("missing Limine: run «cargo xtask components prepare»".into());
@@ -2184,6 +2233,15 @@ fn image(build: &Build, config: impl FnOnce(usize) -> Result<Vec<u8>>) -> Result
     image.add("boot/limine/limine.conf", config(count)?);
     for (index, pack) in packs.into_iter().enumerate() {
         image.add(&format!("boot/archivos/{index}"), pack);
+    }
+    if has_installer {
+        let start = Installed {
+            destination: r"EFI:\EFI\BOOT\BOOTX64.EFI".into(),
+            data: read(&limine.join("BOOTX64.EFI"))?,
+        };
+        for pack in self::packs(&[start]) {
+            image.add(INSTALLER_PACK, pack);
+        }
     }
     image.add("boot/kernel.elf", build.kernel.clone());
     for file in [

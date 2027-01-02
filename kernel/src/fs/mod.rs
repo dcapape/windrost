@@ -8,6 +8,7 @@ mod dma;
 pub mod extended;
 mod fat;
 mod flight;
+pub mod installation;
 mod journal;
 pub mod locks;
 mod memory;
@@ -15,6 +16,7 @@ mod mirror;
 mod ntfs;
 mod nvme;
 mod page_file;
+mod partitions;
 mod permissions;
 mod plugged;
 pub mod setup;
@@ -230,11 +232,15 @@ impl OpenOptions {
     }
 }
 
-/// Mounts `C:`. Returns its capacity in bytes.
+/// Mounts `C:`. Returns its capacity in bytes. To install windrost there is none yet.
 pub fn init() -> Result<u64> {
-    let volume = match limine::has(limine::IN_MEMORY) {
-        true => in_memory()?,
-        false => find_volume()?,
+    if limine::has(limine::INSTALL) {
+        return Err(Status::NO_SUCH_FILE);
+    }
+    let volume = match limine::option(limine::PARTITION) {
+        _ if limine::has(limine::IN_MEMORY) => in_memory()?,
+        Some(partition) => find_installed(partition)?,
+        None => find_volume()?,
     };
     let capacity = volume.capacity();
     *FILES.lock() = Some(Files::new('C', volume));
@@ -272,6 +278,25 @@ fn find_volume() -> Result<Volume> {
         }
     });
     volume.ok_or(error)
+}
+
+/// The partition that the system itself is in, wherever the disk is plugged in. The others are only read
+/// until it is found.
+fn find_installed(partition: &str) -> Result<Volume> {
+    let id = gpt::Guid::parse(partition).ok_or(Status::INVALID_PARAMETER)?;
+    let mut error = Status::NO_SUCH_FILE;
+    for disk in Disk::all() {
+        match Volume::mount_partition(disk, id) {
+            Ok(volume) => return Ok(volume),
+            Err(Status::UNRECOGNIZED_VOLUME) => error = Status::UNRECOGNIZED_VOLUME,
+            Err(other) => {
+                println!("Disco: error {:#x}", other.0);
+                error = other;
+            }
+        }
+    }
+    println!("Disco: no está la partición {id} en ninguno");
+    Err(error)
 }
 
 /// Changes are saved all at once every so often, not on each operation.

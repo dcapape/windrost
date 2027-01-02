@@ -5,12 +5,14 @@ use super::bounds::Bounds;
 use super::disk::{Disk, SECTOR};
 use super::flight::{Flight, Segment};
 use super::journal::{self, Journal, Tables};
+use super::volume::FormatOptions;
 use crate::time::{self, Date};
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::nt::Status;
+use core::ops::Range;
 
 type Result<T = ()> = core::result::Result<T, Status>;
 
@@ -355,6 +357,11 @@ impl Volume {
         } else {
             place?
         };
+        Self::open_at(disk, &place, only_ours)
+    }
+
+    /// The one that is there, which has already been found.
+    pub fn open_at(mut disk: Disk, place: &Place, only_ours: bool) -> Result<Self> {
         let start = place.start;
 
         let mut boot = [0; SECTOR];
@@ -396,9 +403,10 @@ impl Volume {
             sectors: fat_sectors,
             count: fat_count,
             end: start + total,
+            journal: place.journal,
         };
         let journal = match own {
-            true => journal::HEADER..journal::END,
+            true => place.journal..place.journal + journal::LENGTH,
             false => 0..0,
         };
         disk.limit(Bounds::new(start..start + total, journal));
@@ -514,16 +522,7 @@ impl Volume {
 
     /// The name of a FAT32 volume is one more entry of its root folder.
     pub fn set_label(&mut self, label: &str) -> Result {
-        const LONGEST: usize = 11;
-        const FORBIDDEN: &str = "\"&*+,./:;<=>?[\\]^|";
-        let is_valid = |c: char| (' '..='~').contains(&c) && !FORBIDDEN.contains(c);
-        if label.len() > LONGEST || !label.chars().all(is_valid) {
-            return Err(Status::INVALID_VOLUME_LABEL);
-        }
-        let mut raw = [0; ENTRY];
-        raw[..LONGEST].fill(b' ');
-        raw[..label.len()].copy_from_slice(label.to_ascii_uppercase().as_bytes());
-        raw[11] = VOLUME_LABEL;
+        let mut raw = label_entry(label)?;
         if label.is_empty() {
             raw[0] = DELETED;
         }
@@ -1502,8 +1501,10 @@ fn encode_entry(raw: &mut [u8], entry: &Entry) {
 pub struct Place {
     pub start: u32,
     pub length: u32,
-    /// What there is before the partitions is of nobody, or already is our journal.
+    /// There is a place for our journal, which is of nobody or already has it.
     pub has_gap: bool,
+    /// Where that place starts.
+    pub journal: u32,
 }
 
 fn find_place(disk: &mut Disk) -> Result<Place> {
@@ -1518,6 +1519,7 @@ fn find_place(disk: &mut Disk) -> Result<Place> {
             start: 0,
             length: disk.sectors,
             has_gap: false,
+            journal: 0,
         });
     }
     find_partition(disk, &[0x0B, 0x0C])
@@ -1558,24 +1560,80 @@ pub fn find_partition(disk: &mut Disk, kinds: &[u8]) -> Result<Place> {
         start,
         length,
         has_gap,
+        journal: journal::HEADER,
     })
 }
 
+/// The entry that has the name of the volume.
+fn label_entry(label: &str) -> Result<[u8; ENTRY]> {
+    const LONGEST: usize = 11;
+    const FORBIDDEN: &str = "\"&*+,./:;<=>?[\\]^|";
+    let is_valid = |c: char| (' '..='~').contains(&c) && !FORBIDDEN.contains(c);
+    if label.len() > LONGEST || !label.chars().all(is_valid) {
+        return Err(Status::INVALID_VOLUME_LABEL);
+    }
+    let mut raw = [0; ENTRY];
+    raw[..LONGEST].fill(b' ');
+    raw[..label.len()].copy_from_slice(label.to_ascii_uppercase().as_bytes());
+    raw[11] = VOLUME_LABEL;
+    Ok(raw)
+}
+
 /// Creates a FAT32 partition that takes up the whole disk.
-pub fn format(disk: &mut Disk) -> Result {
+pub fn format(mut disk: Disk) -> Result<Disk> {
     const START: u32 = journal::RESERVED;
+    let total = disk.sectors.checked_sub(START).ok_or(Status::DISK_FULL)?;
+    disk.limit(Bounds::new(0..disk.sectors, 0..0));
+    disk.write(journal::HEADER, &[0; SECTOR])?;
+    let options = FormatOptions {
+        is_own: true,
+        ..FormatOptions::default()
+    };
+    let mut disk = format_at(disk, START..START + total, &options)?;
+
+    // The partition table goes last: if something fails before, the permission is still there and it
+    // can be tried again.
+    disk.limit(Bounds::new(0..disk.sectors, 0..0));
+    let mut table = [0; SECTOR];
+    let partition = &mut table[446..462];
+    partition[1..4].fill(0xFF); // no CHS address: the LBA one is used
+    partition[4] = 0x0C; // FAT32
+    partition[5..8].fill(0xFF);
+    put32(partition, 8, START);
+    put32(partition, 12, total);
+    table[510..].copy_from_slice(&[0x55, 0xAA]);
+    disk.write(0, &table)?;
+    disk.flush()?;
+    Ok(disk)
+}
+
+/// Gives a place of the disk a FAT32 volume. It writes nothing outside of it, and from then on the disk
+/// can only be written there.
+pub fn format_at(mut disk: Disk, place: Range<u32>, options: &FormatOptions) -> Result<Disk> {
     const RESERVED: u32 = 32;
     const FATS: u32 = 2;
     const INFO_SECTOR: u32 = 1;
     const BACKUP_SECTOR: u32 = 6;
+    /// Who formats them, in the disks that are not only ours: some systems want to see this one.
+    const USUAL: &[u8; 8] = b"MSDOS5.0";
 
-    let total = disk.sectors.checked_sub(START).ok_or(Status::DISK_FULL)?;
+    let start = place.start;
+    if place.end > disk.sectors {
+        return Err(Status::INVALID_PARAMETER);
+    }
+    let total = place.end.checked_sub(start).ok_or(Status::DISK_FULL)?;
+    let label = match options.label {
+        "" => None,
+        label => Some(label_entry(label)?),
+    };
     // Cluster sizes recommended by Microsoft.
-    let sectors_per_cluster = match total {
-        0..=532_480 => 1,
-        532_481..=16_777_216 => 8,
-        16_777_217..=33_554_432 => 16,
-        33_554_433..=67_108_864 => 32,
+    let sectors_per_cluster = match (options.cluster, total) {
+        (Some(sectors), _) if sectors.is_power_of_two() && sectors <= 128 => sectors,
+        (Some(_), _) => return Err(Status::INVALID_PARAMETER),
+        (None, 0..=532_480) => 1,
+        (None, 532_481..=16_777_216) => 8,
+        (None, 16_777_217..=33_554_432) => 16,
+        (None, 33_554_433..=67_108_864) => 32,
         _ => 64,
     };
     let per_fat_sector = (256 * sectors_per_cluster + FATS) / 2;
@@ -1586,12 +1644,10 @@ pub fn format(disk: &mut Disk) -> Result {
         return Err(Status::DISK_FULL);
     }
 
-    disk.limit(Bounds::new(0..disk.sectors, 0..0));
-    // The partition table goes last: if something fails before, the permission is still there and it
-    // can be tried again.
+    disk.limit(Bounds::new(place, 0..0));
     let mut boot = [0; SECTOR];
     boot[..3].copy_from_slice(&[0xEB, 0x58, 0x90]);
-    boot[3..11].copy_from_slice(MAKER);
+    boot[3..11].copy_from_slice(if options.is_own { MAKER } else { USUAL });
     put16(&mut boot, 11, SECTOR as u16);
     boot[13] = sectors_per_cluster as u8;
     put16(&mut boot, 14, RESERVED as u16);
@@ -1599,7 +1655,7 @@ pub fn format(disk: &mut Disk) -> Result {
     boot[21] = 0xF8; // disco fijo
     put16(&mut boot, 24, 63);
     put16(&mut boot, 26, 255);
-    put32(&mut boot, 28, START);
+    put32(&mut boot, 28, start);
     put32(&mut boot, 32, total);
     put32(&mut boot, 36, fat_sectors);
     put32(&mut boot, 44, FIRST_CLUSTER); // root folder
@@ -1612,7 +1668,10 @@ pub fn format(disk: &mut Disk) -> Result {
         67,
         time::now() as u32 ^ (time::now() >> 32) as u32,
     );
-    boot[71..82].copy_from_slice(b"NO NAME    ");
+    match &label {
+        Some(label) => boot[71..82].copy_from_slice(&label[..11]),
+        None => boot[71..82].copy_from_slice(b"NO NAME    "),
+    }
     boot[82..90].copy_from_slice(b"FAT32   ");
     boot[510..].copy_from_slice(&[0x55, 0xAA]);
 
@@ -1624,33 +1683,28 @@ pub fn format(disk: &mut Disk) -> Result {
     put32(&mut info, 508, 0xAA55_0000);
 
     let zeros = alloc::vec![0; 128 * SECTOR];
-    disk.write(journal::HEADER, &zeros[..SECTOR])?;
-    let (mut at, end) = (START, START + used + sectors_per_cluster);
+    let (mut at, end) = (start, start + used + sectors_per_cluster);
     while at < end {
         let count = (end - at).min(128);
         disk.write(at, &zeros[..count as usize * SECTOR])?;
         at += count;
     }
+    if let Some(label) = label {
+        let mut first = [0; SECTOR];
+        first[..ENTRY].copy_from_slice(&label);
+        disk.write(start + used, &first)?;
+    }
     for copy in [0, BACKUP_SECTOR] {
-        disk.write(START + copy, &boot)?;
-        disk.write(START + copy + INFO_SECTOR, &info)?;
+        disk.write(start + copy, &boot)?;
+        disk.write(start + copy + INFO_SECTOR, &info)?;
     }
     let mut fat = [0; SECTOR];
     put32(&mut fat, 0, 0x0FFF_FFF8);
     put32(&mut fat, 4, END_OF_CHAIN);
     put32(&mut fat, 8, END_OF_CHAIN); // root folder, of one cluster
     for copy in 0..FATS {
-        disk.write(START + RESERVED + copy * fat_sectors, &fat)?;
+        disk.write(start + RESERVED + copy * fat_sectors, &fat)?;
     }
-
-    let mut table = [0; SECTOR];
-    let partition = &mut table[446..462];
-    partition[1..4].fill(0xFF); // no CHS address: the LBA one is used
-    partition[4] = 0x0C; // FAT32
-    partition[5..8].fill(0xFF);
-    put32(partition, 8, START);
-    put32(partition, 12, total);
-    table[510..].copy_from_slice(&[0x55, 0xAA]);
-    disk.write(0, &table)?;
-    disk.flush()
+    disk.flush()?;
+    Ok(disk)
 }
