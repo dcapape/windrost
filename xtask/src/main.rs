@@ -175,6 +175,8 @@ const TASK_OBJECTS: &str = "taskschd";
 const OLD_TASK_OBJECTS: &str = "mstask";
 /// Which files are of the system.
 const PROTECTED: &str = "sfc";
+/// The services of the remote procedure calls, which `svchost.exe` runs.
+const REMOTE_CALLS: &str = "rpcss";
 /// The page with the permissions of what each program keeps.
 const PERMISSIONS_PAGE: &str = "aclui";
 /// The event log, for the programs. With the standard library.
@@ -200,7 +202,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 217] = [
+const PROGRAMS: [(&str, &str); 219] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -225,6 +227,7 @@ const PROGRAMS: [(&str, &str); 217] = [
     ("taskschd.dll", SYSTEM),
     ("mstask.dll", SYSTEM),
     ("sfc.dll", SYSTEM),
+    ("rpcss.dll", SYSTEM),
     ("aclui.dll", SYSTEM),
     ("wevtapi.dll", SYSTEM),
     ("tdh.dll", SYSTEM),
@@ -397,6 +400,7 @@ const PROGRAMS: [(&str, &str); 217] = [
     ("session.exe", TESTS),
     ("old_tasks.exe", TESTS),
     ("service_control.exe", TESTS),
+    ("remote_calls.exe", TESTS),
     ("devices.exe", TESTS),
     ("direct.exe", TESTS),
     ("network_settings.exe", TESTS),
@@ -1298,6 +1302,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         TASK_OBJECTS,
         OLD_TASK_OBJECTS,
         PROTECTED,
+        REMOTE_CALLS,
         PERMISSIONS_PAGE,
         EVENT_LOG,
         TRACE_SCHEMAS,
@@ -2490,7 +2495,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 183] = [
+const SCENARIOS: [Scenario; 184] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -5300,6 +5305,15 @@ const SCENARIOS: [Scenario; 183] = [
         expected: &["services: 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
+        name: "remote-calls",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\remote_calls.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["remote calls: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
         name: "network-folders",
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\network_folders.exe",
@@ -6496,6 +6510,7 @@ const TOGETHER: [(&str, &[&str]); 3] = [
             "operations",
             "signed-messages",
             "services",
+            "remote-calls",
             "drivers",
             "event-log",
             "event-schemas",

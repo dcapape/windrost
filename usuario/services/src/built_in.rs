@@ -9,7 +9,7 @@ use crate::store::Settings;
 use comun::service::{kind, start};
 
 /// Name, what it is called for a person, and what it does.
-const SERVICES: [(&str, &str, &str); 22] = [
+const SERVICES: [(&str, &str, &str); 21] = [
     (
         "Schedule",
         "Task Scheduler",
@@ -97,11 +97,6 @@ const SERVICES: [(&str, &str, &str); 22] = [
         "ProfSvc",
         "User Profile Service",
         "Prepares the folders and the registry of the user.",
-    ),
-    (
-        "RpcEptMapper",
-        "RPC Endpoint Mapper",
-        "Is here for the services that need it. There are no remote procedure calls yet.",
     ),
     (
         "RpcSs",

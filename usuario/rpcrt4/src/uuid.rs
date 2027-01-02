@@ -237,6 +237,21 @@ fn parse(text: &str) -> Option<Uuid> {
 }
 
 impl Uuid {
+    pub fn parse(text: &str) -> Option<Self> {
+        parse(text)
+    }
+
+    /// As it is in memory.
+    pub fn bytes(&self) -> [u8; 16] {
+        // SAFETY: it has neither holes nor pointers.
+        unsafe { core::mem::transmute(*self) }
+    }
+
+    pub fn from_bytes(bytes: &[u8; 16]) -> Self {
+        // SAFETY: any bytes are valid.
+        unsafe { core::mem::transmute(*bytes) }
+    }
+
     pub fn text(&self) -> alloc::string::String {
         let rest = u64::from_be_bytes(self.rest);
         alloc::format!(
