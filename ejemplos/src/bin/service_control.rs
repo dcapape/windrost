@@ -480,6 +480,66 @@ fn those_that_need_others(manager: &Manager) {
     );
 }
 
+/// Those that windrost does by itself. They are in the list as the others, and always run.
+fn those_of_the_system(manager: &Manager) {
+    let services = manager.list(0x30, 1, None).unwrap();
+    let drivers = manager.list(3, 1, None).unwrap();
+    for (name, display, is_driver) in [
+        ("RpcSs", "Remote Procedure Call (RPC)", false),
+        ("Dnscache", "DNS Client", false),
+        ("Tcpip", "TCP/IP Protocol Driver", true),
+        ("NDIS", "NDIS System Driver", true),
+        ("AFD", "Ancillary Function Driver for Winsock", true),
+    ] {
+        println!("{name}:");
+        let (own, other) = match is_driver {
+            true => (&drivers, &services),
+            false => (&services, &drivers),
+        };
+        let is_there = |list: &[Entry]| list.iter().any(|one| one.name == name);
+        check(
+            "only in its list",
+            (is_there(own), is_there(other)),
+            (true, false),
+        );
+        // The letters do not matter.
+        let service = manager.service(&name.to_lowercase(), 0x8000_0000).unwrap();
+        let status = service.status().unwrap();
+        check(
+            "it runs, and only services have a program",
+            (status.state, status.accepted, status.process != 0),
+            (RUNNING, 0, !is_driver),
+        );
+        let found = service.configuration().unwrap();
+        check("its name", found.display, display.into());
+        check("its account", found.account.is_empty(), is_driver);
+        let service = manager.service(name, EVERYTHING).unwrap();
+        check("starting it", error(service.start(&[])), 1056);
+        check("stopping it", error(service.control(1)), 1052);
+        check("changing it", error(service.change(&new("own"))), 5);
+        check("deleting it", error(service.delete()), 5);
+        check(
+            "another with its name",
+            error(manager.create(name, &new("own"))),
+            1073,
+        );
+    }
+    let name = "mi-os-network";
+    let needs = ["RpcSs", "Tcpip", "NDIS", "AFD"].map(str::to_owned);
+    let change = Change {
+        dependencies: Some(needs.into()),
+        ..new("own")
+    };
+    let service = manager.create(name, &change).unwrap();
+    check("one that needs them", error(service.start(&[])), 0);
+    check("it runs", wait_for(&service, RUNNING), RUNNING);
+    let ndis = manager.service("NDIS", EVERYTHING).unwrap();
+    let names = ndis.dependents(3).unwrap().into_iter().map(|one| one.name);
+    check("who needs it", names.collect(), vec![name.to_owned()]);
+    check("it stops", error(stop(manager, name, LIMIT)), 0);
+    check("it is deleted", error(service.delete()), 0);
+}
+
 fn those_that_fail(manager: &Manager) {
     let service = manager.create("mi-os-weak", &new("weak")).unwrap();
     let failures = Failures {
@@ -958,7 +1018,8 @@ fn restart(manager: &Manager) -> ExitCode {
 /// it disabled.
 fn window(manager: &Manager) {
     let names = ["mi-os-window", "mi-os-window-2"];
-    let displays = ["mi-os: ventana", "mi-os: otro"];
+    // The list is sorted by these: they go before those of the system.
+    let displays = ["(mi-os) ventana", "(mi-os) otro"];
     let _ = fs::remove_dir_all(FOLDER);
     fs::create_dir_all(FOLDER).unwrap();
     let services = [0, 1].map(|at| {
@@ -1030,6 +1091,7 @@ fn main() -> ExitCode {
     one_service(&manager);
     what_it_keeps(&manager);
     those_that_need_others(&manager);
+    those_of_the_system(&manager);
     those_that_fail(&manager);
     commands();
     dlls(&manager);
