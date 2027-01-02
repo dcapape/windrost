@@ -810,8 +810,6 @@ const STRESS: [&str; 2] = ["bios-stress", "efi-stress"];
 /// Tests in which windrost restarts and then shuts itself down.
 const SHUTDOWN: [&str; 21] = [
     OLD_DISK,
-    SIGN_IN_RESTART,
-    ACCOUNTS_UPGRADE,
     "bios-shutdown",
     "efi-shutdown",
     "bios-registry",
@@ -830,6 +828,8 @@ const SHUTDOWN: [&str; 21] = [
     PERMISSIONS_RESTART,
     AUDIT_RESTART,
     DRIVERS_RESTART,
+    SIGN_IN_RESTART,
+    ACCOUNTS_UPGRADE,
 ];
 const DRIVERS_RESTART: &str = "drivers-restart";
 const PERMISSIONS_RESTART: &str = "permissions-restart";
