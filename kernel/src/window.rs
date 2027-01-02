@@ -2289,15 +2289,53 @@ fn ask_window(
     }
 }
 
+/// The main windows, and whether each one is of a program that ends when whoever has signed in leaves.
+fn main_windows() -> Vec<(u32, bool)> {
+    let windows: Vec<_> = {
+        let desktop = DESKTOP.lock();
+        let handles = desktop.top.iter();
+        let windows = handles.filter_map(|&handle| desktop.find(handle));
+        windows.map(|one| (one.handle, one.process)).collect()
+    };
+    let ends = |id| {
+        let process = crate::process::find(id);
+        process.is_some_and(|process| process.token.ends_with_session())
+    };
+    let windows = windows.into_iter();
+    windows.map(|(handle, id)| (handle, ends(id))).collect()
+}
+
+/// Tells them that this ends, or that in the end it does not, and waits for them to save what they
+/// have, all together.
+fn tell_end(windows: &[u32], ends: bool, reason: u64) {
+    const END: u32 = 0x16;
+    const PATIENCE_MS: u64 = 10_000;
+    let limit = scheduler::deadline(PATIENCE_MS);
+    let mut is_late = || scheduler::ticks() >= limit;
+    for &window in windows {
+        ask_window(window, END, ends as u64, reason, &mut is_late);
+    }
+}
+
+/// Those that were not told because only whoever had signed in was leaving, and now the machine is
+/// turned off.
+pub fn tell_rest_of_end() {
+    let rest = main_windows().into_iter().filter(|(_, ends)| !ends);
+    tell_end(&rest.map(|(window, _)| window).collect::<Vec<_>>(), true, 0);
+}
+
 /// Asks the main windows, one by one, whether the machine can be turned off, and tells them what
 /// has been decided. If one refuses, it is brought to the front and nobody else is asked. Those that
-/// do not attend do not count, and nobody is asked anything else once `gives_up` says so.
-pub fn agree_to_end(gives_up: &mut dyn FnMut() -> bool) -> bool {
+/// do not attend do not count, and nobody is asked anything else once `gives_up` says so. If whoever
+/// has signed in is only leaving, those of the system go on, and do not find out.
+pub fn agree_to_end(is_all: bool, gives_up: &mut dyn FnMut() -> bool) -> bool {
     const ASK: u32 = 0x11;
-    const END: u32 = 0x16;
-    /// To save what they have, all together.
-    const PATIENCE_MS: u64 = 10_000;
-    let windows = DESKTOP.lock().top.clone();
+    /// `ENDSESSION_LOGOFF`.
+    const SIGNS_OUT: u64 = 0x8000_0000;
+    let reason = if is_all { 0 } else { SIGNS_OUT };
+    let windows = main_windows().into_iter();
+    let windows = windows.filter(|(_, ends)| is_all || *ends);
+    let windows: Vec<u32> = windows.map(|(window, _)| window).collect();
     let mut asked = Vec::new();
     let mut agree = true;
     for &window in &windows {
@@ -2305,7 +2343,7 @@ pub fn agree_to_end(gives_up: &mut dyn FnMut() -> bool) -> bool {
             break;
         }
         asked.push(window);
-        if ask_window(window, ASK, 0, 0, gives_up) == Some(0) {
+        if ask_window(window, ASK, 0, reason, gives_up) == Some(0) {
             agree = false;
             let mut desktop = DESKTOP.lock();
             if desktop.can_activate(window) {
@@ -2316,11 +2354,7 @@ pub fn agree_to_end(gives_up: &mut dyn FnMut() -> bool) -> bool {
     }
     // Everyone finds out if it ends, also whoever could not be asked.
     let told = if agree { windows } else { asked };
-    let limit = scheduler::deadline(PATIENCE_MS);
-    let mut is_late = || scheduler::ticks() >= limit;
-    for window in told {
-        ask_window(window, END, agree as u64, 0, &mut is_late);
-    }
+    tell_end(&told, agree, reason);
     agree
 }
 
