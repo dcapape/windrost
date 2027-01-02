@@ -8,6 +8,8 @@ use core::arch::naked_asm;
 const MSR_EFER: u32 = 0xC000_0080;
 const MSR_STAR: u32 = 0xC000_0081;
 const MSR_LSTAR: u32 = 0xC000_0082;
+/// Where AMD processors go if 32-bit code uses `syscall`. Those of Intel do not have that instruction there.
+const MSR_CSTAR: u32 = 0xC000_0083;
 const MSR_SFMASK: u32 = 0xC000_0084;
 
 const EFER_SYSCALL: u64 = 1;
@@ -21,11 +23,21 @@ pub unsafe fn init() {
     unsafe {
         cpu::enable_user_features();
         cpu::write_msr(MSR_EFER, cpu::read_msr(MSR_EFER) | EFER_SYSCALL);
-        // Only the entry part is used: the return is with `iretq`.
-        cpu::write_msr(MSR_STAR, (gdt::KERNEL_CODE as u64) << 32);
+        // The entry part. The return is with `iretq`, except in `entry_32`, whose segments are this one
+        // and the next one.
+        let star = (gdt::KERNEL_CODE as u64) << 32 | (gdt::USER_CODE_32 as u64) << 48;
+        cpu::write_msr(MSR_STAR, star);
+        cpu::write_msr(MSR_CSTAR, entry_32 as *const () as u64);
         cpu::write_msr(MSR_LSTAR, entry as *const () as u64);
         cpu::write_msr(MSR_SFMASK, ENTRY_FLAGS_CLEARED);
     }
+}
+
+/// 32-bit programs call the system through their DLLs, which are 64-bit ones (see `usuario/wow64`): whoever
+/// comes this way is told that there is nothing here. Without touching the stack, which is still that of the program.
+#[unsafe(naked)]
+extern "C" fn entry_32() {
+    naked_asm!("mov eax, {status}", "sysret", status = const comun::nt::Status::INVALID_SYSTEM_SERVICE.0)
 }
 
 /// Builds the same `TrapFrame` as an interrupt and leaves through the same place. `syscall` leaves

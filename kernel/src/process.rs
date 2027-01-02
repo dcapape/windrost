@@ -5,7 +5,7 @@ use crate::console::{self, Shared};
 use crate::debug::{self, Debugger};
 use crate::fs::{self, OpenOptions};
 use crate::job::{self, Job};
-use crate::memory::user::AddressSpace;
+use crate::memory::user::{AddressSpace, HIGHEST_32};
 use crate::object::HandleTable;
 use crate::pe::Image;
 use crate::scheduler::{self, UserEntry, WaitFor};
@@ -41,6 +41,8 @@ pub struct Process {
     pub space: Mutex<AddressSpace>,
     pub handles: Mutex<HandleTable>,
     pub peb: u64,
+    /// Its program has 32-bit code. The DLLs of the system are the usual ones, but below 4 GB.
+    pub is_32: bool,
     /// Functions of `ntdll` that the kernel enters. Zero if it is not loaded.
     pub entry_points: EntryPoints,
     /// Processes that are notified together of a Ctrl+Break.
@@ -288,6 +290,7 @@ impl Process {
             space: Mutex::new(space),
             handles: Mutex::new(HandleTable::with_console(true)),
             peb: 0,
+            is_32: false,
             entry_points: EntryPoints::default(),
             group: id,
             control_handler: AtomicU64::new(0),
@@ -312,6 +315,11 @@ impl Process {
             token: Token::new(integrity::HIGH),
             frozen: AtomicBool::new(false),
         }
+    }
+
+    /// The environment block that 32-bit code sees, next to the other one. `usuario/wow64` fills it.
+    pub fn peb_32(&self) -> Option<u64> {
+        self.is_32.then_some(self.peb + PEB_32_OFFSET)
     }
 
     /// How much it is trusted, one of `comun::nt::integrity`.
@@ -648,6 +656,11 @@ impl Drop for IoWait<'_> {
 }
 
 impl UserThread {
+    /// The environment block that 32-bit code sees, which FS points to. `usuario/wow64` fills it.
+    pub fn teb_32(&self) -> Option<u64> {
+        self.process.is_32.then_some(self.teb + TEB_32_OFFSET)
+    }
+
     /// The level with which it acts.
     pub fn level(&self) -> u32 {
         let own = self.token.lock().clone();
@@ -989,7 +1002,12 @@ pub const DEFAULT_ENVIRONMENT: &str = "ALLUSERSPROFILE=C:\\ProgramData\0\
     VKD3D_DEBUG=none\0VKD3D_SHADER_CACHE_PATH=0\0\
     windir=C:\\Windows\0\0";
 const TEB_OFFSET: u64 = 0x1000;
+/// In 32-bit programs, what goes in the place of the block of the first thread, which is then apart.
+const PEB_32_OFFSET: u64 = TEB_OFFSET;
+/// Right after the other one, as on Windows.
+const TEB_32_OFFSET: u64 = TEB_SIZE;
 const TEB_SIZE: u64 = 0x2000;
+const TEB_32_SIZE: u64 = 0x1000;
 const PARAMETERS_OFFSET: u64 = 0x3000;
 const TEXTS_OFFSET: u64 = 0x4000;
 const MAX_PATH_BYTES: u16 = 520;
@@ -1007,9 +1025,14 @@ fn create_teb(
     let teb = match at {
         Some(address) => address,
         None => {
-            let (base, _) = space.reserve_apart(TEB_SIZE)?;
+            // After it goes the block that the code of 32-bit programs sees.
+            let size = match space.limit() {
+                HIGHEST_32 => TEB_SIZE + TEB_32_SIZE,
+                _ => TEB_SIZE,
+            };
+            let (base, _) = space.reserve_apart(size)?;
             space
-                .commit(base, TEB_SIZE, memory::READ_WRITE)
+                .commit(base, size, memory::READ_WRITE)
                 .inspect_err(|_| {
                     let _ = space.release(base);
                 })?;
@@ -1215,6 +1238,7 @@ fn copy(new: Creation) -> Result<Arc<Process>, Status> {
     let mut process = Process::new(&parent.name, space?);
     process.path = parent.path.clone();
     process.peb = parent.peb;
+    process.is_32 = parent.is_32;
     process.entry_points = parent.entry_points;
     process.library = parent.library;
     let console = match new.flags & NewProcess::NO_CONSOLE {
@@ -1253,7 +1277,11 @@ pub fn create(mut new: Creation) -> Result<(Arc<Process>, Option<Arc<UserThread>
         choose_console(&mut new)
     };
 
-    let mut space = AddressSpace::new(program.scatter)?;
+    let is_32 = program.is_32;
+    let mut space = match is_32 {
+        true => AddressSpace::new_32(program.scatter)?,
+        false => AddressSpace::new(program.scatter)?,
+    };
     shared_page::attach(&mut space)?;
     let program = program.map(&mut space)?;
     let library = library.map(&mut space)?;
@@ -1330,6 +1358,7 @@ pub fn create(mut new: Creation) -> Result<(Arc<Process>, Option<Arc<UserThread>
     let mut process = Process::new(name, space);
     process.path = new.path.into();
     process.peb = peb;
+    process.is_32 = is_32;
     process.entry_points = EntryPoints {
         thread: library.base + thread_start,
         exception: library.base + exception,
@@ -1343,7 +1372,7 @@ pub fn create(mut new: Creation) -> Result<(Arc<Process>, Option<Arc<UserThread>
         let id = next_id();
         let teb = create_teb(
             &mut process.space.lock(),
-            Some(peb + TEB_OFFSET),
+            (!is_32).then_some(peb + TEB_OFFSET),
             process.id,
             id,
             peb,

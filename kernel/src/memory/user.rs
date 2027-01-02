@@ -74,9 +74,16 @@ pub enum Scatter {
 /// The terabyte. It is far from the addresses that executables usually ask for.
 const WIDE_AREA: Range<u64> = 0x100_0000_0000..0x200_0000_0000;
 const LOW_SLOTS: u64 = 256;
+/// Up to where the memory of a 32-bit program goes. Never further, not even if its file says that it can:
+/// this way an address is the same number with and without sign.
+pub const HIGHEST_32: u64 = 0x7FFF_0000;
+/// What is added to the stacks of its threads: the DLLs, which are 64-bit ones, work in them too.
+const EXTRA_STACK_32: u64 = 0x8_0000;
 
 pub struct AddressSpace {
     root: u64,
+    /// Nothing goes from here on.
+    limit: u64,
     /// The first place that is looked at.
     lowest: u64,
     scatter: Scatter,
@@ -236,6 +243,7 @@ impl AddressSpace {
     pub fn new(scatter: Scatter) -> Result<Self, Status> {
         Ok(Self {
             root: paging::new_root().map_err(|_| Status::NO_MEMORY)?,
+            limit: HIGHEST,
             lowest: match scatter {
                 Scatter::None => LOWEST,
                 Scatter::Low => LOWEST + random::below(LOW_SLOTS) * GRANULARITY,
@@ -515,6 +523,21 @@ impl AddressSpace {
     }
 
     /// The reservation an address is in, and where it starts.
+    /// That of a 32-bit program: everything it has, also its DLLs, is at addresses that it can name.
+    pub fn new_32(scatter: Scatter) -> Result<Self, Status> {
+        let scatter = match scatter {
+            Scatter::Wide => Scatter::Low,
+            other => other,
+        };
+        let mut space = Self::new(scatter)?;
+        space.limit = HIGHEST_32;
+        Ok(space)
+    }
+
+    pub fn limit(&self) -> u64 {
+        self.limit
+    }
+
     fn region(&self, address: u64) -> Option<(u64, &Region)> {
         let (&start, region) = self.regions.range(..=address).next_back()?;
         (address < start + region.size).then_some((start, region))
@@ -536,7 +559,7 @@ impl AddressSpace {
             }
             start = (other + region.size).next_multiple_of(GRANULARITY);
         }
-        (start + size <= HIGHEST).then_some(start)
+        (start + size <= self.limit).then_some(start)
     }
 
     /// Like `reserve`, for what must not be found from the address of anything else: the stacks and
@@ -555,14 +578,14 @@ impl AddressSpace {
 
     /// Sets addresses aside without giving them memory. Returns the start and the size.
     pub fn reserve(&mut self, base: Option<u64>, size: u64) -> Result<(u64, u64), Status> {
-        if size == 0 || size > HIGHEST {
+        if size == 0 || size > self.limit {
             return Err(Status::INVALID_PARAMETER);
         }
         let (start, end) = match base {
             Some(base) => {
                 let start = base / GRANULARITY * GRANULARITY;
                 let end = pages(base, size)?.end;
-                if start < LOWEST {
+                if start < LOWEST || end > self.limit {
                     return Err(Status::INVALID_PARAMETER);
                 }
                 let before = self.regions.range(..end).next_back();
@@ -698,6 +721,7 @@ impl AddressSpace {
         }
         let mut new = Self::new(self.scatter)?;
         new.lowest = self.lowest;
+        new.limit = self.limit;
         for (&start, region) in &self.regions {
             let view = region.view.as_ref();
             // The pages that the program hands out are only its own.
@@ -769,6 +793,11 @@ impl AddressSpace {
     pub fn reserve_stack(&mut self, size: u64) -> Result<(u64, u64), Status> {
         let size = size
             .clamp(*STACK_SIZES.start(), *STACK_SIZES.end())
+            .saturating_add(if self.limit == HIGHEST_32 {
+                EXTRA_STACK_32
+            } else {
+                0
+            })
             .next_multiple_of(GRANULARITY);
         let (base, size) = self.reserve_apart(size)?;
         if let Some(region) = self.regions.get_mut(&base) {
@@ -883,7 +912,7 @@ impl AddressSpace {
 
     /// Describes the equal pages there are from an address on.
     pub fn query(&self, address: u64) -> Result<MemoryBasicInformation, Status> {
-        if address >= HIGHEST {
+        if address >= self.limit {
             return Err(Status::INVALID_PARAMETER);
         }
         let page = address / PAGE_SIZE * PAGE_SIZE;
@@ -891,7 +920,7 @@ impl AddressSpace {
             let next = self.regions.range(page..).next();
             return Ok(MemoryBasicInformation {
                 base: page,
-                size: next.map_or(HIGHEST, |(&start, _)| start) - page,
+                size: next.map_or(self.limit, |(&start, _)| start) - page,
                 state: memory::FREE,
                 protection: memory::NO_ACCESS,
                 ..Default::default()

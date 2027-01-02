@@ -1,0 +1,402 @@
+//! Windows functions that are not called as they are: they only exist in 32 bits, or what they receive or
+//! give back depends on more than its type.
+
+use crate::gateway::{Call, Own};
+use crate::messages;
+use crate::{bytes, call, kernel32, link_name, lists, low, printf, read, seh, sync, thread, write};
+
+/// Name, function and how many places it takes off the stack.
+const ALL: &[(&str, Own, usize)] = &[
+    // What waits.
+    ("InitializeCriticalSection", sync::initialize, 1),
+    (
+        "InitializeCriticalSectionAndSpinCount",
+        sync::initialize_with_spins,
+        2,
+    ),
+    (
+        "InitializeCriticalSectionEx",
+        sync::initialize_with_spins,
+        3,
+    ),
+    ("RtlInitializeCriticalSection", sync::initialize_status, 1),
+    (
+        "RtlInitializeCriticalSectionAndSpinCount",
+        sync::initialize_status,
+        2,
+    ),
+    ("RtlInitializeCriticalSectionEx", sync::initialize_status, 3),
+    ("SetCriticalSectionSpinCount", sync::set_spins, 2),
+    ("DeleteCriticalSection", sync::delete, 1),
+    ("RtlDeleteCriticalSection", sync::delete, 1),
+    ("EnterCriticalSection", sync::enter, 1),
+    ("RtlEnterCriticalSection", sync::enter, 1),
+    ("TryEnterCriticalSection", sync::try_enter, 1),
+    ("RtlTryEnterCriticalSection", sync::try_enter, 1),
+    ("LeaveCriticalSection", sync::leave, 1),
+    ("RtlLeaveCriticalSection", sync::leave, 1),
+    ("InitializeSRWLock", sync::clear, 1),
+    ("RtlInitializeSRWLock", sync::clear, 1),
+    ("InitializeConditionVariable", sync::clear, 1),
+    ("RtlInitializeConditionVariable", sync::clear, 1),
+    ("InitOnceInitialize", sync::clear, 1),
+    ("RtlRunOnceInitialize", sync::clear, 1),
+    ("AcquireSRWLockExclusive", sync::lock_exclusive, 1),
+    ("RtlAcquireSRWLockExclusive", sync::lock_exclusive, 1),
+    ("AcquireSRWLockShared", sync::lock_shared, 1),
+    ("RtlAcquireSRWLockShared", sync::lock_shared, 1),
+    ("TryAcquireSRWLockExclusive", sync::try_exclusive, 1),
+    ("RtlTryAcquireSRWLockExclusive", sync::try_exclusive, 1),
+    ("TryAcquireSRWLockShared", sync::try_shared, 1),
+    ("RtlTryAcquireSRWLockShared", sync::try_shared, 1),
+    ("ReleaseSRWLockExclusive", sync::unlock_exclusive, 1),
+    ("RtlReleaseSRWLockExclusive", sync::unlock_exclusive, 1),
+    ("ReleaseSRWLockShared", sync::unlock_shared, 1),
+    ("RtlReleaseSRWLockShared", sync::unlock_shared, 1),
+    ("WakeConditionVariable", sync::wake, 1),
+    ("RtlWakeConditionVariable", sync::wake, 1),
+    ("WakeAllConditionVariable", sync::wake_everyone, 1),
+    ("RtlWakeAllConditionVariable", sync::wake_everyone, 1),
+    ("SleepConditionVariableCS", sync::sleep_section, 3),
+    ("SleepConditionVariableSRW", sync::sleep_lock, 4),
+    ("InitOnceExecuteOnce", sync::execute_once, 4),
+    ("InitOnceBeginInitialize", sync::begin_initialize, 4),
+    ("InitOnceComplete", sync::complete_once, 3),
+    ("InitializeSListHead", sync::start_list, 1),
+    ("RtlInitializeSListHead", sync::start_list, 1),
+    ("InterlockedPushEntrySList", sync::push, 2),
+    ("RtlInterlockedPushEntrySList", sync::push, 2),
+    ("InterlockedPopEntrySList", sync::pop, 1),
+    ("RtlInterlockedPopEntrySList", sync::pop, 1),
+    ("InterlockedFlushSList", sync::flush, 1),
+    ("RtlInterlockedFlushSList", sync::flush, 1),
+    ("QueryDepthSList", sync::depth, 1),
+    ("RtlQueryDepthSList", sync::depth, 1),
+    ("RtlFirstEntrySList", sync::first, 1),
+    ("InterlockedIncrement", sync::increment, 1),
+    ("InterlockedDecrement", sync::decrement, 1),
+    ("InterlockedExchange", sync::exchange, 2),
+    ("InterlockedExchangeAdd", sync::exchange_add, 2),
+    ("InterlockedCompareExchange", sync::compare_exchange, 3),
+    ("InterlockedCompareExchange64", sync::compare_exchange_64, 5),
+    // Exceptions.
+    ("RaiseException", seh::raise_exception, 4),
+    ("RtlRaiseException", seh::raise_record, 1),
+    ("RtlRaiseStatus", seh::raise_status, 1),
+    ("RtlUnwind", seh::rtl_unwind, 4),
+    ("SetUnhandledExceptionFilter", seh::set_unhandled, 1),
+    ("RtlSetUnhandledExceptionFilter", seh::set_unhandled, 1),
+    ("UnhandledExceptionFilter", seh::unhandled, 1),
+    ("AddVectoredExceptionHandler", seh::add_vectored, 2),
+    ("RtlAddVectoredExceptionHandler", seh::add_vectored, 2),
+    ("RemoveVectoredExceptionHandler", seh::remove_vectored, 1),
+    ("RtlRemoveVectoredExceptionHandler", seh::remove_vectored, 1),
+    ("AddVectoredContinueHandler", seh::add_continuing, 2),
+    ("RemoveVectoredContinueHandler", seh::remove_continuing, 1),
+    ("RtlCaptureContext", seh::capture, 1),
+    ("GetThreadContext", seh::get_context, 2),
+    ("SetThreadContext", seh::set_context, 2),
+    ("RtlCaptureStackBackTrace", nothing, 4),
+    ("CaptureStackBackTrace", nothing, 4),
+    // Threads.
+    ("TlsAlloc", tls_alloc, 0),
+    ("TlsFree", tls_free, 1),
+    ("TlsGetValue", tls_get, 1),
+    ("TlsSetValue", tls_set, 2),
+    ("SwitchToFiber", switch_to_fiber, 1),
+    ("NtCurrentTeb", current_teb, 0),
+    ("RtlGetCurrentPeb", current_peb, 0),
+    ("EncodePointer", same, 1),
+    ("DecodePointer", same, 1),
+    ("EncodeSystemPointer", same, 1),
+    ("DecodeSystemPointer", same, 1),
+    ("RtlEncodePointer", same, 1),
+    ("RtlDecodePointer", same, 1),
+    // The system.
+    ("GetProcAddress", get_address, 2),
+    ("GetSystemInfo", system_information, 1),
+    ("GlobalMemoryStatus", memory_status, 1),
+    ("FormatMessageA", printf::format_message, 7),
+    ("FormatMessageW", printf::format_message, 7),
+    ("NtQueryInformationProcess", lists::process_information, 5),
+    ("ZwQueryInformationProcess", lists::process_information, 5),
+    // Numbers of 64 bits.
+    ("_alldiv", signed_divide, 4),
+    ("_allrem", signed_divide, 4),
+    ("_aulldiv", divide, 4),
+    ("_aullrem", divide, 4),
+    ("_allmul", multiply, 4),
+    // Lists.
+    ("EnumProcessModules", lists::modules, 4),
+    ("K32EnumProcessModules", lists::modules, 4),
+    ("EnumProcessModulesEx", lists::modules, 5),
+    ("K32EnumProcessModulesEx", lists::modules, 5),
+    ("CommandLineToArgvW", lists::command_line, 2),
+    ("GetTokenInformation", lists::token, 5),
+    ("GetObjectA", lists::object, 3),
+    ("GetObjectW", lists::object, 3),
+    ("gethostbyname", lists::host, 1),
+    ("gethostbyaddr", lists::host, 3),
+    ("getservbyname", lists::service, 2),
+    ("getservbyport", lists::service, 2),
+    ("getprotobyname", lists::service, 1),
+    ("getprotobynumber", lists::service, 1),
+    ("getaddrinfo", lists::address_info, 4),
+    ("GetAddrInfoW", lists::address_info, 4),
+    ("freeaddrinfo", lists::free_address_info, 1),
+    ("FreeAddrInfoW", lists::free_address_info, 1),
+    ("StartServiceCtrlDispatcherA", lists::services, 1),
+    ("StartServiceCtrlDispatcherW", lists::services, 1),
+    ("GetAdaptersAddresses", lists::refuse, 5),
+    ("GetAdaptersInfo", lists::refuse, 2),
+    ("GetPerAdapterInfo", lists::refuse, 3),
+    ("EnumServicesStatusA", lists::refuse, 8),
+    ("EnumServicesStatusW", lists::refuse, 8),
+    ("EnumServicesStatusExA", lists::refuse, 10),
+    ("EnumServicesStatusExW", lists::refuse, 10),
+    ("QueryServiceConfigA", lists::refuse, 4),
+    ("QueryServiceConfigW", lists::refuse, 4),
+    ("EnumPrintersA", lists::refuse, 7),
+    ("EnumPrintersW", lists::refuse, 7),
+    ("GetPrinterA", lists::refuse, 5),
+    ("GetPrinterW", lists::refuse, 5),
+    // Windows.
+    ("SendMessageA", messages::send, 4),
+    ("SendMessageW", messages::send, 4),
+    ("SendDlgItemMessageA", messages::send_to_item, 5),
+    ("SendDlgItemMessageW", messages::send_to_item, 5),
+    ("SendMessageTimeoutA", messages::send_with_timeout, 7),
+    ("SendMessageTimeoutW", messages::send_with_timeout, 7),
+    ("DefWindowProcA", messages::send, 4),
+    ("DefWindowProcW", messages::send, 4),
+    ("DefDlgProcA", messages::send, 4),
+    ("DefDlgProcW", messages::send, 4),
+    ("DefMDIChildProcA", messages::send, 4),
+    ("DefMDIChildProcW", messages::send, 4),
+    ("DefFrameProcA", messages::default_frame, 5),
+    ("DefFrameProcW", messages::default_frame, 5),
+    ("CallWindowProcA", messages::call_procedure, 5),
+    ("CallWindowProcW", messages::call_procedure, 5),
+    ("GetWindowLongA", messages::get_long, 2),
+    ("GetWindowLongW", messages::get_long, 2),
+    ("SetWindowLongA", messages::set_long, 3),
+    ("SetWindowLongW", messages::set_long, 3),
+    ("GetClassLongA", messages::get_long, 2),
+    ("GetClassLongW", messages::get_long, 2),
+    ("SetClassLongA", messages::set_long, 3),
+    ("SetClassLongW", messages::set_long, 3),
+    ("SetWindowsHookExA", messages::set_hook, 4),
+    ("SetWindowsHookExW", messages::set_hook, 4),
+];
+
+pub fn find(name: &str) -> Option<(Own, usize)> {
+    let found = ALL.iter().find(|one| one.0 == name);
+    found.map(|&(_, function, places)| (function, places))
+}
+
+unsafe fn nothing(_call: &mut Call) -> u64 {
+    0
+}
+
+/// In the other one they get a number of 64 bits. Nobody looks at what it gives.
+unsafe fn same(call: &mut Call) -> u64 {
+    call.argument(0) as u64
+}
+
+unsafe fn current_teb(_call: &mut Call) -> u64 {
+    thread::teb_32() as u64
+}
+
+unsafe fn current_peb(_call: &mut Call) -> u64 {
+    unsafe { read::<u32>(thread::teb_32() + thread::teb::PEB) as u64 }
+}
+
+unsafe fn tls_alloc(call_: &mut Call) -> u64 {
+    let index = unsafe { call(call_.target, &[]) };
+    thread::clear_slot(index as u32);
+    index
+}
+
+unsafe fn tls_free(call_: &mut Call) -> u64 {
+    thread::clear_slot(call_.argument(0));
+    unsafe { call(call_.target, &[call_.argument(0) as u64]) }
+}
+
+unsafe fn tls_get(call_: &mut Call) -> u64 {
+    unsafe {
+        match thread::slot(call_.argument(0)) {
+            Some(at) => {
+                crate::RtlSetLastWin32Error(0);
+                read::<u32>(at) as u64
+            }
+            None => call(call_.target, &[call_.argument(0) as u64]),
+        }
+    }
+}
+
+unsafe fn tls_set(call_: &mut Call) -> u64 {
+    unsafe {
+        match thread::slot(call_.argument(0)) {
+            Some(at) => {
+                write(at, call_.argument(1));
+                1
+            }
+            None => call(call_.target, &[call_.argument(0) as u64, call_.signed(1)]),
+        }
+    }
+}
+
+/// Each fiber has its own list of exception handlers.
+unsafe fn switch_to_fiber(call_: &mut Call) -> u64 {
+    unsafe {
+        let at = thread::teb_32() + thread::teb::EXCEPTIONS;
+        let own = read::<u32>(at);
+        write(at, thread::NOBODY);
+        let result = call(call_.target, &[call_.signed(0)]);
+        // It may have come back in another thread.
+        write(thread::teb_32() + thread::teb::EXCEPTIONS, own);
+        result
+    }
+}
+
+/// `GetProcAddress(module, name)`.
+unsafe fn get_address(call_: &mut Call) -> u64 {
+    const NOT_FOUND: u32 = 127;
+    unsafe {
+        let (module, name) = (call_.signed(0), call_.argument(1));
+        let found = call(call_.target, &[module, name as u64]);
+        let module = match module {
+            0 => kernel32("GetModuleHandleW", &[0]),
+            _ => module,
+        };
+        if found != 0 && is_32(found) {
+            return found;
+        }
+        // It can be one that only exists in 32 bits, or be asked by its number.
+        let text = match name >> 16 {
+            0 => exported_name(module, name),
+            _ => core::str::from_utf8(bytes(name)).ok(),
+        };
+        let found = match text {
+            Some(text) if found != 0 || !is_32(module) => link_name(text, found),
+            _ => 0,
+        };
+        match found {
+            0 => crate::fail(NOT_FOUND),
+            _ => {
+                crate::RtlSetLastWin32Error(0);
+                found as u64
+            }
+        }
+    }
+}
+
+/// Whether an address is inside an image of 32-bit code.
+fn is_32(address: u64) -> bool {
+    const FROM_ADDRESS: u64 = 6;
+    const MAGIC_32: u16 = 0x10B;
+    let mut module = 0u64;
+    // SAFETY: the images that are loaded are already validated.
+    unsafe {
+        let at = &raw mut module as u64;
+        let found = kernel32("GetModuleHandleExW", &[FROM_ADDRESS, address, at]);
+        let module = (&raw const module).read_volatile();
+        found as u32 != 0 && module != 0 && read::<u16>(optional_header(module)) == MAGIC_32
+    }
+}
+
+unsafe fn optional_header(module: u64) -> u32 {
+    unsafe { low(module) + read::<u32>(low(module) + 0x3C) + 24 }
+}
+
+/// The name of the function with that number in a 64-bit DLL.
+pub unsafe fn exported_name(module: u64, ordinal: u32) -> Option<&'static str> {
+    unsafe {
+        let base = low(module);
+        let exports = base + read::<u32>(optional_header(module) + 112);
+        if exports == base {
+            return None;
+        }
+        let index = ordinal.wrapping_sub(read::<u32>(exports + 16));
+        let count = read::<u32>(exports + 24);
+        let names = base + read::<u32>(exports + 32);
+        let ordinals = base + read::<u32>(exports + 36);
+        let mut all = 0..count;
+        let found = all.find(|&one| read::<u16>(ordinals + one * 2) as u32 == index)?;
+        core::str::from_utf8(bytes(base + read::<u32>(names + found * 4))).ok()
+    }
+}
+
+/// The computer that a 32-bit program sees.
+unsafe fn system_information(call_: &mut Call) -> u64 {
+    const PENTIUM: u32 = 586;
+    unsafe {
+        let mut own = [0u64; 6];
+        call(call_.target, &[own.as_mut_ptr() as u64]);
+        let own = own.as_ptr() as *const u32;
+        let to = call_.argument(0);
+        let part = |index: usize| own.add(index).read_volatile();
+        // Kind and page size, where programs can be, which processors, how many and what they are.
+        write(
+            to,
+            [
+                0u32,
+                part(1),
+                0x1_0000,
+                0x7FFE_FFFF,
+                part(6),
+                part(8),
+                PENTIUM,
+                part(10),
+                part(11),
+            ],
+        );
+    }
+    0
+}
+
+/// It cannot say more than 2 GB.
+unsafe fn memory_status(call_: &mut Call) -> u64 {
+    unsafe {
+        let mut own = [0u64; 7];
+        call(call_.target, &[own.as_mut_ptr() as u64]);
+        let to = call_.argument(0);
+        write(to, 32u32);
+        write(to + 4, (own[0] >> 32) as u32);
+        for (index, one) in own[1..].iter().enumerate() {
+            let value = (one as *const u64).read_volatile();
+            write(to + 8 + index as u32 * 4, value.min(0x7FFF_FFFF) as u32);
+        }
+    }
+    0
+}
+
+unsafe fn signed_divide(call: &mut Call) -> u64 {
+    let (from, by) = (call.long(0) as i64, call.long(2) as i64);
+    match (by, call.name) {
+        (0, _) => unsafe { divided_by_zero(call) },
+        (_, "_alldiv") => from.wrapping_div(by) as u64,
+        _ => from.wrapping_rem(by) as u64,
+    }
+}
+
+unsafe fn divide(call: &mut Call) -> u64 {
+    let (from, by) = (call.long(0), call.long(2));
+    match (by, call.name) {
+        (0, _) => unsafe { divided_by_zero(call) },
+        (_, "_aulldiv") => from / by,
+        _ => from % by,
+    }
+}
+
+unsafe fn divided_by_zero(call: &Call) -> ! {
+    let record = seh::Record {
+        code: 0xC000_0094,
+        ..seh::Record::default()
+    };
+    unsafe { seh::raise_here(record, call) }
+}
+
+unsafe fn multiply(call: &mut Call) -> u64 {
+    call.long(0).wrapping_mul(call.long(2))
+}

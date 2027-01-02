@@ -40,6 +40,7 @@ pub mod usb;
 pub mod user;
 pub mod utf7;
 pub mod window;
+pub mod wow64;
 pub mod zone;
 
 /// The name of the computer.

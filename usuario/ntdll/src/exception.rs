@@ -2,6 +2,7 @@
 //! if nobody handles it, the program's final filter.
 
 use crate::debug;
+use crate::loader::translated;
 use crate::sync::Lock;
 use crate::syscalls::{NtContinue, NtRaiseException};
 use crate::teb;
@@ -166,6 +167,10 @@ unsafe fn search(pointers: &ExceptionPointers) -> bool {
     let ExceptionPointers { record, context } = *pointers;
     let mut walk = unsafe { *context };
     while walk.rip != 0 && stack_contains(walk.registers[Context::RSP]) {
+        // From there on it is 32-bit code, which has its own list.
+        if let Some(goes_on) = unsafe { translated::dispatch(record, context, &walk) } {
+            return goes_on;
+        }
         let Some(mut found) = (unsafe { step(&mut walk, EXCEPTION_HANDLER) }) else {
             break;
         };

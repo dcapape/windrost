@@ -119,10 +119,13 @@ pub fn attach() {
     // SAFETY: it is the environment block of this thread.
     unsafe { (*teb()).tls_pointer = table.leak().as_mut_ptr() as u64 };
     state.threads.push(teb());
+    drop(state);
+    loader::translated::attach();
 }
 
 /// Frees the local storage of the current thread.
 fn detach() {
+    loader::translated::detach();
     // SAFETY: the table belongs to this thread, which no longer uses it.
     unsafe {
         free_fls(

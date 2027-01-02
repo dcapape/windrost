@@ -1078,6 +1078,7 @@ pub fn switch(frame: *mut TrapFrame) -> *mut TrapFrame {
     let root = match &thread.user {
         Some(user) => {
             cpu::set_user_gs(user.thread.teb);
+            cpu::set_user_fs(user.thread.teb_32());
             user.thread.process.root
         }
         None => paging::kernel_root(),

@@ -20,6 +20,8 @@ use core::mem::{offset_of, transmute};
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+pub mod translated;
+
 const DIRECTORY_EXPORTS: usize = 0;
 const DIRECTORY_IMPORTS: usize = 1;
 const DIRECTORY_EXCEPTIONS: usize = 3;
@@ -149,6 +151,13 @@ unsafe fn optional_header(base: u64) -> u64 {
     unsafe { base + *at::<u32>(base, 0x3C) as u64 + 24 }
 }
 
+/// Whether a mapped image has 32-bit code.
+pub fn is_32(base: u64) -> bool {
+    const MAGIC_32: u16 = 0x10B;
+    // SAFETY: the image is already validated.
+    unsafe { *(optional_header(base) as *const u16) == MAGIC_32 }
+}
+
 /// Whether a mapped image is a DLL, and not a program.
 fn is_dll(base: u64) -> bool {
     const DLL: u16 = 0x2000;
@@ -161,10 +170,12 @@ fn is_dll(base: u64) -> bool {
 unsafe fn directory(base: u64, index: usize) -> Option<(u32, u32)> {
     unsafe {
         let header = optional_header(base);
-        if index as u32 >= *at::<u32>(header, 108) {
+        // In an image of 32-bit code, some of the fields before are smaller.
+        let tables = if is_32(base) { 96 } else { 112 };
+        if index as u32 >= *at::<u32>(header, tables - 4) {
             return None;
         }
-        let (offset, size) = *at::<(u32, u32)>(header, 112 + 8 * index as u32);
+        let (offset, size) = *at::<(u32, u32)>(header, tables + 8 * index as u32);
         (offset != 0).then_some((offset, size))
     }
 }
@@ -775,6 +786,9 @@ fn find_or_map(name: &[u16]) -> Result<&'static Module> {
     }
     let mut candidates: Vec<Vec<u16>> = Vec::new();
     let mut last = None;
+    if let Some(module) = translated::find(&name)? {
+        return Ok(module);
+    }
     if let Some(real) = real_name(file_name(&name)) {
         let wide: Vec<u16> = real.encode_utf16().collect();
         // The companions of the C++ library are inside the one of windrost, but not inside that of
@@ -825,18 +839,40 @@ fn find_or_map(name: &[u16]) -> Result<&'static Module> {
         }
     }
 
-    for candidate in candidates.into_iter().chain(last) {
-        match map_file(&candidate) {
-            Ok(base) => {
-                let module = register(base, &candidate);
+    let candidates: Vec<Vec<u16>> = candidates.into_iter().chain(last).collect();
+    map_first(&candidates, |base, path| {
+        // The 64-bit ones of others do not know that a program can be of 32 bits.
+        !translated::is_active() || is_32(base) || is_of_system(path)
+    })?
+    .ok_or(Status::DLL_NOT_FOUND)
+}
+
+/// Maps the first of those files that exists and is valid, only to be read.
+fn map_first(
+    candidates: &[Vec<u16>],
+    is_valid: impl Fn(u64, &[u16]) -> bool,
+) -> Result<Option<&'static Module>> {
+    let mut is_wrong = false;
+    for candidate in candidates {
+        match map_file(candidate) {
+            Ok(base) if is_valid(base, candidate) => {
+                let module = register(base, candidate);
                 module.flags.fetch_or(ONLY_TO_READ, Ordering::Relaxed);
-                return Ok(module);
+                return Ok(Some(module));
+            }
+            Ok(base) => {
+                is_wrong = true;
+                // SAFETY: nobody knows that it is there.
+                unsafe { NtUnmapViewOfSection(CURRENT_PROCESS, base) };
             }
             Err(Status::OBJECT_NAME_NOT_FOUND | Status::OBJECT_PATH_NOT_FOUND) => {}
             Err(error) => return Err(error),
         }
     }
-    Err(Status::DLL_NOT_FOUND)
+    match is_wrong {
+        true => Err(Status::INVALID_IMAGE_FORMAT),
+        false => Ok(None),
+    }
 }
 
 /// Writes in the image the addresses of the functions it imports.
@@ -870,16 +906,25 @@ fn link_imports(module: &'static Module, pending: &mut Vec<&'static Module>) -> 
                 }
             };
 
-            let addresses = at::<u64>(base, (*descriptor).addresses).cast_mut();
+            let addresses = base + (*descriptor).addresses as u64;
             // Some linkers only fill in the second table.
             let names = match (*descriptor).names {
-                0 => addresses.cast_const(),
-                names => at::<u64>(base, names),
+                0 => addresses,
+                names => base + names as u64,
             };
-            let count = (0..).find(|&i| *names.add(i) == 0).unwrap_or(0);
-            let old = protect(addresses as u64, count, memory::READ_WRITE)?;
+            let is_32 = is_32(base);
+            let size = if is_32 { 4 } else { 8 };
+            let value_at = |i: usize| match is_32 {
+                true => {
+                    let value = *((names + i as u64 * 4) as *const u32) as u64;
+                    value & 0x7FFF_FFFF | (value >> 31) << 63
+                }
+                false => *((names + i as u64 * 8) as *const u64),
+            };
+            let count = (0..).find(|&i| value_at(i) == 0).unwrap_or(0);
+            let old = protect(addresses, count * size, memory::READ_WRITE)?;
             for i in 0..count {
-                let value = *names.add(i);
+                let value = value_at(i);
                 let symbol = if value & BY_ORDINAL != 0 {
                     Symbol::Ordinal(value as u32 & 0xFFFF)
                 } else {
@@ -890,7 +935,11 @@ fn link_imports(module: &'static Module, pending: &mut Vec<&'static Module>) -> 
                     Some(module) => resolve(module.base, symbol, pending),
                     None => Err(Status::ENTRYPOINT_NOT_FOUND),
                 };
-                *addresses.add(i) = found.or_else(|status| {
+                let found = match (is_32, module) {
+                    (true, Some(module)) => translated::link(module.base, symbol, found),
+                    _ => found,
+                };
+                let address = found.or_else(|status| {
                     let library = library.to_string_lossy();
                     let missing = match symbol {
                         Symbol::Name(name) => {
@@ -899,13 +948,18 @@ fn link_imports(module: &'static Module, pending: &mut Vec<&'static Module>) -> 
                         Symbol::Ordinal(n) => alloc::format!("el n.º {n} en {library}"),
                     };
                     if module.is_none_or(is_incomplete) {
-                        return Ok(stub(missing));
+                        let stub = stub(missing);
+                        return Ok(if is_32 { translated::plain(stub) } else { stub });
                     }
                     report(&alloc::format!("no se encuentra {missing}"));
                     Err(status)
                 })?;
+                match is_32 {
+                    true => *((addresses + i as u64 * 4) as *mut u32) = address as u32,
+                    false => *((addresses + i as u64 * 8) as *mut u64) = address,
+                }
             }
-            protect(addresses as u64, count, old)?;
+            protect(addresses, count * size, old)?;
             descriptor = descriptor.add(1);
         }
     }
@@ -915,8 +969,11 @@ fn link_imports(module: &'static Module, pending: &mut Vec<&'static Module>) -> 
 /// Is it a windrost DLL that may lack functions of the Windows one? The missing ones only count as an
 /// error if the program gets to use them.
 fn is_incomplete(module: &Module) -> bool {
+    is_of_system(path::units(&module.full_name)) && !is_32(module.base)
+}
+
+fn is_of_system(path: &[u16]) -> bool {
     let system: Vec<u16> = SYSTEM.encode_utf16().collect();
-    let path = path::units(&module.full_name);
     path.len() > system.len() && same_name(&path[..system.len()], &system)
 }
 
@@ -984,6 +1041,13 @@ unsafe fn prepare_tls(module: &Module) {
         let Some((offset, _)) = directory(module.base, DIRECTORY_TLS) else {
             return;
         };
+        if is_32(module.base) {
+            let callbacks = translated::add_tls(module.base + offset as u64);
+            (&raw const module.tls_callbacks)
+                .cast_mut()
+                .write(callbacks);
+            return;
+        }
         let tls = &*at::<TlsDirectory>(module.base, offset);
         let align = match tls.characteristics >> 20 & 15 {
             0 => 16,
@@ -1004,6 +1068,13 @@ unsafe fn prepare_tls(module: &Module) {
 /// Notifies a module that the process or a thread starts or ends.
 unsafe fn call(module: &Module, reason: u32, reserved: u64) -> bool {
     unsafe {
+        if is_32(module.base) {
+            // The program's entry point is not a `DllMain`.
+            let is_program = ptr::eq(module, program());
+            let entry = if is_program { 0 } else { module.entry };
+            let callbacks = module.tls_callbacks as u64;
+            return translated::notify(module.base, entry, callbacks, reason, reserved);
+        }
         let mut callback = module.tls_callbacks;
         while !callback.is_null() && *callback != 0 {
             // SAFETY: the functions of the TLS table have this form.
@@ -1056,8 +1127,8 @@ pub fn shut_down() {
 }
 
 /// Changes the protection of an address table and returns the previous one.
-fn protect(table: u64, count: usize, protection: u32) -> Result<u32> {
-    let (mut base, mut size, mut old) = (table, (count as u64 * 8).max(1), 0);
+fn protect(table: u64, size: usize, protection: u32) -> Result<u32> {
+    let (mut base, mut size, mut old) = (table, (size as u64).max(1), 0);
     // SAFETY: the pointers are valid; only the table is touched.
     unsafe {
         NtProtectVirtualMemory(CURRENT_PROCESS, &mut base, &mut size, protection, &mut old).ok()?;
@@ -1199,6 +1270,9 @@ fn start(peb: &mut Peb) -> Result {
     let own_path: Vec<u16> = r"C:\Windows\System32\ntdll.dll".encode_utf16().collect();
     register(&raw const OWN_BASE as u64, &own_path);
 
+    if is_32(program.base) {
+        translated::start()?;
+    }
     let mut pending = Vec::new();
     link_imports(program, &mut pending)?;
     pending.push(program);
@@ -1246,6 +1320,7 @@ pub unsafe extern "system" fn LdrInitializeThunk(
         unsafe { crate::syscalls::NtDelayExecution(0, &SHORT) };
     }
     let status = match result {
+        Ok(()) if translated::is_active() => translated::run(entry as usize as u64),
         Ok(()) => entry(peb),
         Err(status) => status.0,
     };

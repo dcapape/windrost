@@ -1,5 +1,5 @@
 //! Segments and TSS, which each processor has of its own. The selectors are those of 64-bit
-//! Windows, because some programs take them for granted. 0x20 is left free for 32-bit code.
+//! Windows, because some programs take them for granted.
 
 use comun::nt::PROCESSOR_SEGMENT;
 use core::arch::asm;
@@ -8,12 +8,17 @@ use core::mem::size_of;
 pub const KERNEL_CODE: u16 = 0x10;
 pub const KERNEL_DATA: u16 = 0x18;
 /// The user ones carry the privilege level, 3, in the two low bits.
+pub const USER_CODE_32: u16 = 0x20 | 3;
 pub const USER_DATA: u16 = 0x28 | 3;
 pub const USER_CODE: u16 = 0x30 | 3;
 const TSS: u16 = 0x40;
 /// The limit of this segment is the processor number: that is how programs find it out.
 const PROCESSOR: u16 = PROCESSOR_SEGMENT as u16;
-const ENTRIES: usize = PROCESSOR as usize / 8 + 1;
+/// What FS has in the threads of 32-bit programs: all the memory, from their environment block on. On Windows
+/// it is the previous one, but that one says the processor number here, and its limit would not let them
+/// read anything.
+pub const USER_THREAD: u16 = 0x58 | 3;
+const ENTRIES: usize = USER_THREAD as usize / 8 + 1;
 
 /// Dedicated stacks for the exceptions that can arrive with a broken stack.
 pub const IST_DOUBLE_FAULT: u8 = 1;
@@ -94,12 +99,14 @@ pub unsafe fn init(segments: &mut Segments, stacks: [u64; 3], processor: usize) 
     let table = &mut segments.table;
     table[KERNEL_CODE as usize / 8] = 0x00AF_9A00_0000_FFFF;
     table[KERNEL_DATA as usize / 8] = 0x00CF_9200_0000_FFFF;
+    table[USER_CODE_32 as usize / 8] = 0x00CF_FA00_0000_FFFF;
     table[USER_DATA as usize / 8] = 0x00CF_F200_0000_FFFF;
     table[USER_CODE as usize / 8] = 0x00AF_FA00_0000_FFFF;
     // The TSS descriptor takes up two entries.
     table[TSS as usize / 8] =
         limit | (base & 0xFF_FFFF) << 16 | 0x89 << 40 | (base >> 24 & 0xFF) << 56;
     table[TSS as usize / 8 + 1] = base >> 32;
+    table[USER_THREAD as usize / 8] = 0x00CF_F200_0000_FFFF;
     table[PROCESSOR as usize / 8] = 0x0040_F200_0000_0000 | processor as u64;
 
     let pointer = Pointer {

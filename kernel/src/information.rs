@@ -314,8 +314,8 @@ pub fn process(process: &Process, class: u32, at: u64) -> Result<Vec<u8>, Status
             (!is_only_this as u32).to_le_bytes().to_vec()
         }
         class_of::SESSION => SESSION.to_le_bytes().to_vec(),
-        // There are no 32-bit programs.
-        class_of::WOW64 => 0u64.to_le_bytes().to_vec(),
+        // Where the environment block that 32-bit code sees is, or zero.
+        class_of::WOW64 => process.peb_32().unwrap_or(0).to_le_bytes().to_vec(),
         class_of::WIN32_IMAGE_NAME => {
             let units: Vec<u16> = process.path.encode_utf16().collect();
             text(&units, at)

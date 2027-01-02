@@ -4655,6 +4655,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "wow64"
+version = "0.3.0"
+dependencies = [
+ "comun",
+]
+
+[[package]]
 name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"

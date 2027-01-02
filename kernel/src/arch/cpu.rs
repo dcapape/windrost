@@ -1,3 +1,4 @@
+use super::gdt;
 use comun::nt::ExtendedRegisters;
 use core::arch::asm;
 use core::arch::x86_64::{__cpuid, __cpuid_count};
@@ -196,6 +197,34 @@ pub fn set_user_gs(base: u64) {
     const MSR_KERNEL_GS_BASE: u32 = 0xC000_0102;
     // SAFETY: the kernel does not use that value; `swapgs` sets it on exit.
     unsafe { write_msr(MSR_KERNEL_GS_BASE, base) };
+}
+
+/// Leaves FS as the thread that is going to continue needs it: 32-bit code finds its environment block through
+/// it. With `None`, as 64-bit programs have it, which do not use it.
+pub fn set_user_fs(base: Option<u64>) {
+    const MSR_FS_BASE: u32 = 0xC000_0100;
+    let current: u16;
+    // SAFETY: the kernel does not use FS, DS or ES, and the segments are in the GDT of every processor.
+    // Loading the selector changes the base, which goes afterwards.
+    unsafe {
+        asm!("mov {:x}, fs", out(reg) current, options(nomem, nostack, preserves_flags));
+        let Some(base) = base else {
+            if current != 0 {
+                asm!("mov fs, {:x}", in(reg) 0, options(nomem, nostack, preserves_flags));
+                write_msr(MSR_FS_BASE, 0);
+            }
+            return;
+        };
+        asm!(
+            "mov fs, {thread:x}",
+            "mov ds, {data:x}",
+            "mov es, {data:x}",
+            thread = in(reg) gdt::USER_THREAD as u32,
+            data = in(reg) gdt::USER_DATA as u32,
+            options(nomem, nostack, preserves_flags),
+        );
+        write_msr(MSR_FS_BASE, base);
+    }
 }
 
 /// Counter that always advances at the same rate.

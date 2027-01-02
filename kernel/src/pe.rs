@@ -1,4 +1,4 @@
-//! Loader of 64-bit PE executables (`.exe` and `.dll`). The format is documented in "PE Format", by
+//! Loader of PE executables (`.exe` and `.dll`), of 64 and of 32 bits. The format is documented in "PE Format", by
 //! Microsoft.
 //!
 //! The file may be damaged on purpose: everything is read checking bounds.
@@ -8,7 +8,7 @@
 //! `memory/user.rs`). Meanwhile the file stays open.
 
 use crate::fs::{self, OpenFile, OpenOptions};
-use crate::memory::user::{AddressSpace, GRANULARITY, HIGHEST, Scatter};
+use crate::memory::user::{AddressSpace, GRANULARITY, HIGHEST, HIGHEST_32, Scatter};
 use crate::memory::{PAGE_SIZE, frames, phys_to_virt};
 use crate::sync::Mutex;
 use alloc::collections::BTreeMap;
@@ -20,6 +20,8 @@ use comun::random;
 use core::ops::Range;
 
 const MACHINE_AMD64: u16 = 0x8664;
+const MACHINE_I386: u16 = 0x14C;
+const OPTIONAL_MAGIC_32: u16 = 0x10B;
 const OPTIONAL_MAGIC_64: u16 = 0x20B;
 const RELOCATIONS_STRIPPED: u16 = 0x0001;
 const EXECUTABLE_IMAGE: u16 = 0x0002;
@@ -33,6 +35,7 @@ const SECTION_WRITE: u32 = 0x8000_0000;
 
 const DIRECTORY_RELOCATIONS: usize = 5;
 const RELOCATION_PADDING: u16 = 0;
+const RELOCATION_32_BITS: u16 = 3;
 const RELOCATION_64_BITS: u16 = 10;
 
 /// Where the headers must fit; in a normal program they do not reach 4 KB.
@@ -104,6 +107,10 @@ pub struct Image {
     pub scatter: Scatter,
     /// Position of the `ImageBase` field, which is updated on relocation.
     base_field: usize,
+    /// Its code is of 32 bits.
+    pub is_32: bool,
+    /// Where the list of tables starts in the headers.
+    tables: usize,
     /// Relative to the start of the image; zero if it has none.
     entry: u64,
     pub stack_size: u64,
@@ -151,6 +158,14 @@ impl Image {
 
     pub fn size(&self) -> usize {
         self.size
+    }
+
+    /// The only kind of correction that it can ask for.
+    fn relocation_kind(&self) -> u16 {
+        match self.is_32 {
+            true => RELOCATION_32_BITS,
+            false => RELOCATION_64_BITS,
+        }
     }
 
     /// Where its file asks for it.
@@ -205,13 +220,23 @@ impl Image {
         require(bytes(file, header)? == *b"PE\0\0")?;
         let coff = header + 4;
         let characteristics = u16_at(file, coff + 18)?;
-        require(u16_at(file, coff)? == MACHINE_AMD64)?;
+        let machine = u16_at(file, coff)?;
+        let is_32 = machine == MACHINE_I386;
+        require(is_32 || machine == MACHINE_AMD64)?;
         require(characteristics & EXECUTABLE_IMAGE != 0)?;
 
         let optional = coff + 20;
-        require(u16_at(file, optional)? == OPTIONAL_MAGIC_64)?;
-        let base_field = optional + 24;
-        let preferred_base = u64_at(file, base_field)?;
+        // Addresses and sizes take up half, and what is behind them comes earlier.
+        let (magic, base_field, tables) = match is_32 {
+            true => (OPTIONAL_MAGIC_32, optional + 28, optional + 96),
+            false => (OPTIONAL_MAGIC_64, optional + 24, optional + 112),
+        };
+        require(u16_at(file, optional)? == magic)?;
+        let word_at = |offset| match is_32 {
+            true => u32_at(file, offset).map(u64::from),
+            false => u64_at(file, offset),
+        };
+        let preferred_base = word_at(base_field)?;
         // Sections that do not start on a page could not be protected.
         require(u32_at(file, optional + 32)? as u64 == PAGE_SIZE)?;
         require(preferred_base.is_multiple_of(0x1_0000))?;
@@ -271,8 +296,8 @@ impl Image {
 
         let relocations = if characteristics & RELOCATIONS_STRIPPED != 0 {
             None
-        } else if u32_at(file, optional + 108)? as usize > DIRECTORY_RELOCATIONS {
-            let at = optional + 112 + 8 * DIRECTORY_RELOCATIONS;
+        } else if u32_at(file, tables - 4)? as usize > DIRECTORY_RELOCATIONS {
+            let at = tables + 8 * DIRECTORY_RELOCATIONS;
             let (start, length) = (u32_at(file, at)? as usize, u32_at(file, at + 4)? as usize);
             require(start.checked_add(length).is_some_and(|end| end <= size))?;
             Some((start, length))
@@ -283,7 +308,7 @@ impl Image {
         let size = size.next_multiple_of(PAGE_SIZE as usize);
         let traits = u16_at(file, optional + 70)?;
         let subsystem = u16_at(file, optional + 68)?;
-        let stack_size = u64_at(file, optional + 72)?;
+        let stack_size = word_at(optional + 72)?;
         // Nothing can fail from here on: the place would stay taken. Without a list of what to correct, some linkers say it can move and it is not true.
         let can_move = traits & DYNAMIC_BASE != 0 && relocations.is_some_and(|(_, l)| l > 0);
         let place = can_move.then(|| take_place(preferred_base, size as u64));
@@ -307,6 +332,8 @@ impl Image {
             placements: Mutex::new(Vec::new()),
             preferred_base,
             base_field,
+            is_32,
+            tables,
             entry,
             stack_size,
             subsystem,
@@ -338,9 +365,8 @@ impl Image {
 
     /// Position, within the image, of an exported function.
     pub fn find_export(&self, name: &str) -> Result<u64> {
-        let optional = self.base_field - 24;
-        let table = u32_at(&self.headers, optional + 112)? as usize;
-        let size = u32_at(&self.headers, optional + 116)? as usize;
+        let table = u32_at(&self.headers, self.tables)? as usize;
+        let size = u32_at(&self.headers, self.tables + 4)? as usize;
         require(table.checked_add(size).is_some_and(|end| end <= self.size))?;
         // The lists and the names are all inside the table.
         let mut data = alloc::vec![0; size];
@@ -376,6 +402,7 @@ impl Image {
             None => {
                 let base = match space.reserve(Some(self.base), size) {
                     Ok((base, _)) => base,
+                    // Also those that are above what a 32-bit program can name.
                     Err(_) if self.relocations.is_some() => self.reserve_other(space, size)?,
                     Err(error) => return Err(error),
                 };
@@ -460,11 +487,11 @@ fn is_taken(places: &BTreeMap<u64, u64>, base: u64, size: u64) -> bool {
 }
 
 /// A place by chance for an image, where there is no other one.
-fn choose_place(places: &BTreeMap<u64, u64>, preferred: u64, size: u64) -> Option<u64> {
+fn choose_place(places: &BTreeMap<u64, u64>, is_low: bool, size: u64) -> Option<u64> {
     const TRIES: usize = 64;
-    let area = match preferred >> 32 {
-        0 => LOW_AREA,
-        _ => SHARED_AREA,
+    let area = match is_low {
+        true => LOW_AREA,
+        false => SHARED_AREA,
     };
     let slots = (area.end - area.start).checked_sub(size)? / GRANULARITY;
     let mut any = (0..TRIES).map(|_| area.start + random::below(slots + 1) * GRANULARITY);
@@ -474,7 +501,7 @@ fn choose_place(places: &BTreeMap<u64, u64>, preferred: u64, size: u64) -> Optio
 /// The same, and nobody else will get it until it is dropped.
 fn take_place(preferred: u64, size: u64) -> Option<u64> {
     let mut places = PLACES.lock();
-    let base = choose_place(&places, preferred, size)?;
+    let base = choose_place(&places, preferred >> 32 == 0, size)?;
     places.insert(base, size);
     Some(base)
 }
@@ -483,8 +510,9 @@ impl Image {
     /// Another address, if the one it had been given is taken in that program.
     fn reserve_other(&self, space: &mut AddressSpace, size: u64) -> Result<u64> {
         const TRIES: usize = 8;
+        let is_low = space.limit() == HIGHEST_32 || self.preferred_base >> 32 == 0;
         for _ in 0..TRIES {
-            let base = choose_place(&PLACES.lock(), self.preferred_base, size);
+            let base = choose_place(&PLACES.lock(), is_low, size);
             if let Some(base) = base
                 && space.reserve(Some(base), size).is_ok()
             {
@@ -548,7 +576,7 @@ impl Placement {
                 require(block >= 8 && at + block <= length)?;
                 for entry in (at + 8..at + block - 1).step_by(2) {
                     let kind = u16_at(&relocations, entry)? >> 12;
-                    require(matches!(kind, RELOCATION_PADDING | RELOCATION_64_BITS))?;
+                    require(kind == RELOCATION_PADDING || kind == image.relocation_kind())?;
                 }
                 blocks.push((page, at as u32));
                 at += block;
@@ -639,12 +667,15 @@ impl Placement {
             return;
         }
         let end = start + data.len();
+        let width = if self.image.is_32 { 4 } else { 8 };
         let mut change = |target: usize, new: &dyn Fn(u64) -> u64| {
             if let Some(offset) = target.checked_sub(start)
-                && let Some(field) = data.get_mut(offset..offset + 8)
+                && let Some(field) = data.get_mut(offset..offset + width)
             {
-                let old = u64::from_le_bytes(field.try_into().expect("mide 8"));
-                field.copy_from_slice(&new(old).to_le_bytes());
+                let mut old = [0; 8];
+                old[..width].copy_from_slice(field);
+                let new = new(u64::from_le_bytes(old)).to_le_bytes();
+                field.copy_from_slice(&new[..width]);
             }
         };
         let page_of = |block: &(u32, u32)| block.0 as usize;
@@ -658,7 +689,7 @@ impl Placement {
             let size = field(at + 4) as usize;
             for entry in self.relocations[at + 8..at + size].as_chunks::<2>().0 {
                 let value = u16::from_le_bytes(*entry);
-                if value >> 12 == RELOCATION_64_BITS {
+                if value >> 12 == self.image.relocation_kind() {
                     let target = page as usize + (value & 0xFFF) as usize;
                     change(target, &|old| old.wrapping_add(delta));
                 }

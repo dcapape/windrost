@@ -1493,6 +1493,9 @@ impl Call<'_> {
             return self.create_object(Object::Section(Arc::new(section)));
         }
         let image = Image::open(&*self.file(6)?)?;
+        if image.is_32 && !self.process.is_32 {
+            return Err(Status::INVALID_IMAGE_FORMAT);
+        }
         self.insert(self.arg(0)?, Object::Image(image), 0)?;
         Ok(Status::SUCCESS)
     }

@@ -73,9 +73,15 @@ fn deliver(
     let state = ExceptionFrame::new(context(frame, &float, debug), float.extended(), *record);
     process.space.lock().write_value(address, &state)?;
     frame.rsp = address;
-    frame.rip = dispatcher;
-    frame.rflags = RFLAGS_FIXED;
+    enter(frame, dispatcher);
     Ok(())
+}
+
+/// `ntdll` is always 64-bit code, also in a 32-bit program.
+fn enter(frame: &mut TrapFrame, function: u64) {
+    frame.rip = function;
+    frame.cs = gdt::USER_CODE as u64;
+    frame.rflags = RFLAGS_FIXED;
 }
 
 /// Makes the current thread go through a function of its program before continuing.
@@ -91,8 +97,7 @@ pub fn call(thread: &UserThread, frame: &mut TrapFrame, apc: &process::Apc) -> R
     let state = ExceptionFrame::new(context, float.extended(), ExceptionRecord::default());
     thread.process.space.lock().write_value(address, &state)?;
     frame.rsp = address;
-    frame.rip = dispatcher;
-    frame.rflags = RFLAGS_FIXED;
+    enter(frame, dispatcher);
     Ok(())
 }
 
@@ -101,7 +106,7 @@ pub fn context(frame: &TrapFrame, float: &FpuState, debug: [u64; 6]) -> Context 
         home: [0; 6],
         flags: Context::FULL,
         mxcsr: float.mxcsr(),
-        cs: gdt::USER_CODE,
+        cs: frame.cs as u16,
         ds: gdt::USER_DATA,
         es: gdt::USER_DATA,
         fs: 0x53,
@@ -198,6 +203,11 @@ impl Given {
         if self.has(Context::CONTROL) {
             frame.rsp = context.registers[Context::RSP];
             frame.rip = context.rip;
+            // Only 32-bit code can be in the other one, and never above 4 GB.
+            frame.cs = match context.cs {
+                gdt::USER_CODE_32 if context.rip >> 32 == 0 => gdt::USER_CODE_32 as u64,
+                _ => gdt::USER_CODE as u64,
+            };
             frame.rflags = context.rflags as u64 & USER_FLAGS | RFLAGS_FIXED;
         }
     }

@@ -103,6 +103,7 @@ members = [
     "usuario/winmm",
     "usuario/wldap32",
     "usuario/ws2_32",
+    "usuario/wow64",
     "usuario/wsock32",
     "usuario/xaudio2",
     "wifi",
