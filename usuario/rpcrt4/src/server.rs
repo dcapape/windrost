@@ -204,8 +204,9 @@ global_asm!(
     "movq xmm3, r9",
     "rpc_invoke_start:",
     "call rax",
-    "rpc_invoke_end:",
+    // Inside the range: the address that the call returns to is the one that is looked for.
     "nop",
+    "rpc_invoke_end:",
     "mov [rbx], rax",
     "movsd [rbx + 8], xmm0",
     "xor eax, eax",
