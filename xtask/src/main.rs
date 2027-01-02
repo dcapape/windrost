@@ -5420,9 +5420,10 @@ const SCENARIOS: [Scenario; 185] = [
                 "\nsoy ana",
                 "<esperar 1000>sudo net user ana /comment:changed<intro><esperar 15000><foto entrada-permiso><intro><esperar 8000>net user ana<intro>",
             ),
+            // From the menu of the Start button.
             (
                 "Comment                      changed",
-                "<esperar 2000>shutdown /l<intro><esperar 12000><arriba><esperar 1000><intro><esperar 50000><foto entrada-vuelta><win><esperar 2000>terminal<esperar 2000><intro><esperar 8000>echo otra vez %USERNAME%<intro>",
+                "<esperar 2000><win+x><esperar 2000><arriba><derecha><esperar 1000><foto entrada-menu><intro><esperar 3000><foto entrada-salir><izquierda><intro><esperar 20000><arriba><esperar 1000><intro><esperar 50000><foto entrada-vuelta><win><esperar 2000>terminal<esperar 2000><intro><esperar 8000>echo otra vez %USERNAME%<intro>",
             ),
         ],
         expected: &["logon: signed out", "\notra vez usuario"],
