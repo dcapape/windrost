@@ -2653,7 +2653,7 @@ const DISPLAY_OUTPUT: &[&str] = &[
     "Apagando.",
 ];
 
-const SCENARIOS: [Scenario; 180] = [
+const SCENARIOS: [Scenario; 183] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
