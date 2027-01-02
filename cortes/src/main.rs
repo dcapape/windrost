@@ -33,28 +33,30 @@ mod scheduler {
     pub fn wake(_key: usize) {}
 }
 
+/// Those of the kernel.
+#[path = "../../kernel/src/fs"]
 mod fs {
     pub(crate) use crate::disk;
-    #[path = "../../../kernel/src/fs/bounds.rs"]
+    #[path = "bounds.rs"]
     pub mod bounds;
-    #[path = "../../../kernel/src/fs/exfat/mod.rs"]
+    #[path = "exfat/mod.rs"]
     #[allow(dead_code)]
     pub mod exfat;
-    #[path = "../../../kernel/src/fs/fat.rs"]
+    #[path = "fat.rs"]
     #[allow(dead_code)]
     pub mod fat;
-    #[path = "../../../kernel/src/fs/flight.rs"]
+    #[path = "flight.rs"]
     #[allow(dead_code)]
     pub mod flight;
-    #[path = "../../../kernel/src/fs/journal.rs"]
+    #[path = "journal.rs"]
     #[allow(dead_code)]
     mod journal;
-    #[path = "../../../kernel/src/fs/ntfs/mod.rs"]
+    #[path = "ntfs/mod.rs"]
     #[allow(dead_code)]
     pub mod ntfs;
-    #[path = "../../../kernel/src/fs/reformat.rs"]
+    #[path = "reformat.rs"]
     pub mod reformat;
-    #[path = "../../../kernel/src/fs/volume.rs"]
+    #[path = "volume.rs"]
     #[allow(dead_code)]
     pub mod volume;
 }
