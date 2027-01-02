@@ -62,7 +62,9 @@ pub unsafe fn one<'a>(buffers: *mut Buffers, kind: u32) -> Option<&'a [u8]> {
 /// Where the program has a message and its signature.
 pub struct Parts<'a> {
     pub token: Option<&'a mut [u8]>,
-    pub data: Vec<&'a mut [u8]>,
+    /// Each part, and whether it is made secret: those that are only for reading are just signed, such
+    /// as the header of a remote call.
+    pub data: Vec<(&'a mut [u8], bool)>,
 }
 
 /// Of a stream, in which the signature goes before the data, they are told apart and the data are
@@ -87,14 +89,13 @@ pub unsafe fn parts<'a>(buffers: *mut Buffers) -> Result<Parts<'a>> {
                 (place.data, place.size) = (data.as_mut_ptr(), data.len() as u32);
             }
             parts.token = Some(token);
-            parts.data.push(data);
+            parts.data.push((data, true));
             return Ok(parts);
         }
         for buffer in list.iter() {
             match buffer.kind & !MASK {
                 TOKEN => parts.token = Some(buffer.bytes()),
-                // Those with a mark of only being read are neither signed nor sealed.
-                DATA if buffer.kind & MASK == 0 => parts.data.push(buffer.bytes()),
+                DATA => parts.data.push((buffer.bytes(), buffer.kind & MASK == 0)),
                 _ => {}
             }
         }

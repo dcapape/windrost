@@ -198,7 +198,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 217] = [
+const PROGRAMS: [(&str, &str); 218] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -393,6 +393,7 @@ const PROGRAMS: [(&str, &str); 217] = [
     ("scheduled_tasks.exe", TESTS),
     ("session.exe", TESTS),
     ("local_accounts.exe", TESTS),
+    ("session_processes.exe", TESTS),
     ("old_tasks.exe", TESTS),
     ("service_control.exe", TESTS),
     ("devices.exe", TESTS),
@@ -529,6 +530,8 @@ const SIGN_IN_SCREEN: &str = "sign-in-screen";
 /// What stays and what goes when one leaves and another one comes in.
 const SIGN_OUT: &str = "sign-out";
 const SIGN_IN_RESTART: &str = "sign-in-restart";
+/// What `smss.exe`, `csrss.exe`, `wininit.exe` and `lsass.exe` do, also when restarting.
+const SESSION_PROCESSES: &str = "session-processes";
 const ACCOUNTS_UPGRADE: &str = "accounts-upgrade";
 const TASKBAR: &str = "taskbar";
 /// The icons of other programs in the taskbar, and the Recycle Bin of the desktop.
@@ -818,7 +821,8 @@ fn sound_folder(folder: &Path, name: &str) -> PathBuf {
 const STRESS: [&str; 2] = ["bios-stress", "efi-stress"];
 
 /// Tests in which windrost restarts and then shuts itself down.
-const SHUTDOWN: [&str; 21] = [
+const SHUTDOWN: [&str; 22] = [
+    SESSION_PROCESSES,
     OLD_DISK,
     SIGN_IN_RESTART,
     ACCOUNTS_UPGRADE,
@@ -3561,7 +3565,8 @@ const SCENARIOS: [Scenario; 185] = [
         command_line: r"run=C:\Pruebas\sueltas.exe;C:\Pruebas\nativas.exe registry",
         disk: true,
         network: true,
-        keys: &[],
+        // The first button, which is the one that says yes.
+        keys: &[("aviso a la vista", "<esperar 1000><intro>")],
         expected: &[
             "abrir acceso: 1 \"uno dos\"",
             "programas cargados para leerlos: bien",
@@ -5342,6 +5347,31 @@ const SCENARIOS: [Scenario; 185] = [
             "Reiniciando.",
             "it runs on turning on: ok",
             "tasks: 0 wrong",
+            "Apagando.",
+        ],
+    },
+    Scenario {
+        name: SESSION_PROCESSES,
+        firmware: Firmware::Bios,
+        // With programs in the command line, the sessions are not started whole.
+        command_line: "",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                r"C:\>",
+                r"<esperar 2000>C:\Pruebas\session_processes.exe<intro>",
+            ),
+            ("Reiniciando.", "<esperar 100>"),
+            (
+                r"C:\>",
+                r"<esperar 2000>C:\Pruebas\session_processes.exe<intro>",
+            ),
+        ],
+        expected: &[
+            "session processes before: 0 wrong",
+            "Reiniciando.",
+            "session processes after: 0 wrong",
             "Apagando.",
         ],
     },

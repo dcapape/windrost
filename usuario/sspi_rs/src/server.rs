@@ -512,7 +512,7 @@ impl Server {
         // SAFETY: the caller guarantees it.
         unsafe {
             let parts = buffers::parts(message)?;
-            let plain = parts.data.iter().flat_map(|part| part.iter()).copied();
+            let plain = parts.data.iter().flat_map(|(part, _)| part.iter()).copied();
             let plain: Vec<u8> = plain.collect();
             let target = parts.token.ok_or_else(|| wrong("no room for it"))?;
             if target.len() < 16 {
@@ -523,7 +523,7 @@ impl Server {
             }
             // The data go first in the stream, and then the signature, which is of what there was.
             if seals {
-                for part in parts.data {
+                for (part, _) in parts.data.into_iter().filter(|part| part.1) {
                     known.ours.seals.apply(part);
                 }
             }
@@ -542,14 +542,14 @@ impl Server {
             let mut parts = buffers::parts(message)?;
             let signature = parts.token.ok_or_else(|| wrong("no signature"))?;
             if is_sealed {
-                for part in &mut parts.data {
+                for (part, _) in parts.data.iter_mut().filter(|part| part.1) {
                     known.theirs.seals.apply(part);
                 }
             }
             let plain: Vec<u8> = parts
                 .data
                 .iter()
-                .flat_map(|part| part.iter())
+                .flat_map(|(part, _)| part.iter())
                 .copied()
                 .collect();
             let exchanges = known.flags & option::KEY_EXCHANGE != 0;

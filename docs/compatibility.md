@@ -388,10 +388,13 @@ behind them, and say so with the error that Windows gives in that case:
 - Signing in with NTLM, Kerberos and Negotiate, with [sspi-rs](https://github.com/Devolutions/sspi-rs).
   It is in `sspi_rs.dll`, which is loaded the first time a program asks for one of them.
 - The program has to give the user and the password, because windrost has none of its own to offer.
-- NTLM can also check who signs in, but only against the user that the program gives. Kerberos cannot,
-  because windrost does not belong to any domain.
-- `MakeSignature` and `VerifySignature` work with NTLM, but not with Kerberos. Acting as the user who has
-  signed in (`ImpersonateSecurityContext`) is missing.
+- NTLM can also let in those who have an account in this computer. `lsass.exe` checks it, and the program gets their
+  credentials and can act as them, but never the password. What this needs is only kept in memory: after starting, an account
+  has to sign in once, in any other way, before it can come in with NTLM. Kerberos cannot let anyone in, because windrost
+  belongs to no domain.
+- A program has to say with which user and password it signs in: those of whoever has signed in to windrost are not
+  used on their own.
+- `MakeSignature` and `VerifySignature` work with NTLM, but not with Kerberos.
 - The Kerberos server is looked up in the DNS of the domain, or taken from the variable `SSPI_KDC_URL`,
   such as `tcp://server:88`. It has only been tested with the test server of sspi-rs, and NTLM against
   itself: neither has been tested with a real Windows server.
@@ -794,8 +797,11 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   - Only one account can be signed in at a time. `runas /user` does open programs of another one in the same
     desktop.
   - An account without a password can only be used from the sign-in screen, as Windows does by default.
-  - After five wrong passwords in a row, the account waits. This and the rest of the rules cannot be changed: there is no
-    expiration, hours, minimum length or history.
+  - After ten wrong passwords in a row, nobody can sign in with the account from a program or the network for ten
+    minutes. In the sign-in screen it only has to wait, longer each time. `net accounts` changes this, the expiration and the minimum length.
+    There are no hours, and of the history only the password that there is now counts.
+  - The local policy has the rights of each account, which the `Lsa*` functions change, and the secrets of the services. The rights to
+    sign in and the privileges are applied. There is no window to change them.
   - Logon scripts, home folders and roaming profiles are kept, but not used.
   - There are no domains, nor Microsoft accounts.
   - The passwords are kept with Argon2id, in a folder that only the system reads. They do not encrypt the disk: whoever

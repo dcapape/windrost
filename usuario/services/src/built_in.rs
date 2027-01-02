@@ -1,5 +1,5 @@
-//! The services of Windows whose work is done here by the kernel, by the libraries or by
-//! `services.exe` itself. There is nothing to start or to stop, but programs look for them, and
+//! The services of Windows whose work is done here by the kernel, by the libraries, by
+//! `lsass.exe` or by `services.exe` itself. There is nothing to start or to stop, but programs look for them, and
 //! their own services say that they need them: they are always running, and cannot be changed.
 //!
 //! They are not in the registry. Their names, paths and groups are those of Windows, also where
@@ -106,9 +106,12 @@ const SERVICES: [(&str, &str, &str); 19] = [
     (
         "SamSs",
         "Security Accounts Manager",
-        "Keeps the accounts of this computer.",
+        "Keeps the accounts of this computer and the local policy, and checks the passwords.",
     ),
 ];
+
+/// Those that are in `lsass.exe`, as in Windows.
+const OF_LSASS: [&str; 2] = ["KeyIso", "SamSs"];
 
 /// Name, what it is called for a person, when it starts and its group. All of them are in the kernel,
 /// except `ndis.sys`, which is loaded with the first driver that needs it.
@@ -128,7 +131,10 @@ pub fn all() -> impl Iterator<Item = Settings> {
     let services = SERVICES.map(|(name, display, description)| Settings {
         display: display.into(),
         description: description.into(),
-        path: r"%SystemRoot%\System32\services.exe".into(),
+        path: match OF_LSASS.contains(&name) {
+            true => r"%SystemRoot%\System32\lsass.exe".into(),
+            false => r"%SystemRoot%\System32\services.exe".into(),
+        },
         start: start::AUTOMATIC,
         kind: kind::SHARED,
         ..Settings::new(name)

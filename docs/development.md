@@ -32,6 +32,7 @@ your computer, see [Getting started](../README.md#getting-started).
 | `scheduler.rs`, `stack.rs`, `sync.rs`, `wait.rs` | Threads, stacks, locks and waiting |
 | `pe.rs`, `process.rs` | Loading executables and creating processes |
 | `syscall.rs`, `syscall/`, `object.rs`, `port.rs` | System calls, objects and completion ports |
+| `session.rs` | The sessions, the processes that windrost cannot go on without, and the end of the start, with `smss.exe` |
 | `information.rs` | What programs can find out about other processes |
 | `section.rs` | Memory shared between programs |
 | `shared_page.rs` | The page with the time and the version that all programs see (`KUSER_SHARED_DATA`) |
@@ -65,7 +66,7 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | Folder | Program |
 |---|---|
 | `gestor/` | Package manager, its catalog and the launcher used for commands |
-| `ordenes/` | `cmd.exe`, `reg.exe` and Windows commands such as `dir`. Also `smss.exe`, which reads in the registry which page file there has to be when windrost starts. The `/?` texts of all of them are in `src/help.txt` |
+| `ordenes/` | `cmd.exe`, `reg.exe` and Windows commands such as `dir`. The `/?` texts of all of them are in `src/help.txt` |
 | `utiles/` | The rest of the Windows commands: `utiles.exe` has those of files, text and system, and `redes.exe` those of the network. Also `rundll32.exe`, `regsvr32.exe`, `keeper.exe`, [the guardian of the keys](commands-and-certificates.md#the-guardian-of-the-keys), and `regserver.exe`, which writes in the registry of the user for the programs that are not administrators |
 | `uac/` | `consent.exe`, which asks whether a program can have the rights of an administrator, and `UserAccountControlSettings.exe`. The programs ask it through `usuario/kernel32/src/elevation.rs`, and the kernel says who is asking |
 | `ntfind/` | The `find` of DOS, by Microsoft. Only `main.rs` is ours: do not change the rest |
@@ -78,7 +79,8 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | `firewall/` | Rules of the firewall, that of windrost (`mios.rs`) or that of Windows (`windows.rs`). It shares `native.rs` and `form.rs` with `regedit/` |
 | `mmc/` | `mmc.exe`, the windows that `services.msc`, `taskschd.msc`, `eventvwr.msc`, `devmgmt.msc` and `lusrmgr.msc` open. `eventvwr.exe` is a copy of it. It shares files with `regedit/` and `firewall/`. The local users and groups are in `src/users/`. The Device Manager is in `src/devices/`, and only uses functions that Windows also has. `online.rs` looks for drivers on the Internet, in an index that `inf/src/catalogue.rs` reads and `cargo xtask drivers` makes |
 | `services/` | `services.exe`, the service manager, the task scheduler and the event log. It also locks the session (`session.rs`), and `logon.exe` (`logon.rs`) asks who signs in and opens the desktop. It has the drivers loaded (`drivers.rs`). What the programs ask it is in `usuario/kernel32/src/services.rs`, and what is said between them, in `comun/src/service.rs` |
-| `accounts/` | `lsass.exe`, which keeps the accounts, the groups and the passwords, and is the only one that asks the kernel for the credentials of an account. Its rules are in the `accounts/` of the root, which is also tested on Linux. What the programs ask it is in `usuario/kernel32/src/accounts.rs` |
+| `startup/` | The programs that windrost starts with. The kernel opens `smss.exe`, which prepares the drive letters, the page files and the files left for the next start, and opens one `csrss.exe` for each session, `wininit.exe` in session 0 and `logon.exe` in session 1. `csrss.exe` knows the order in which programs close, the letters of `subst`, and shows the notices of programs without a window. `wininit.exe` keeps `services.exe` and `lsass.exe` open, and has the timed shutdowns. If `smss.exe`, `csrss.exe` or `wininit.exe` ends, windrost stops. How they are asked is in `comun/src/csr.rs` and `usuario/kernel32/src/csr.rs` |
+| `accounts/` | `lsass.exe`, which keeps the accounts, the groups, the passwords, the local policy and who is signed in, checks who comes in with NTLM, and is the only one that asks the kernel for the credentials of an account. Its rules are in the `accounts/` of the root, which is also tested on Linux. What the programs ask it is in `usuario/kernel32/src/accounts.rs` |
 | `aclui/` | The page with the permissions of what each program keeps, with the dialogs of `regedit/` |
 | `taskschd/`, `mstask/` | The objects with which programs make tasks, those of now and those of before Windows Vista |
 | `wevtapi/` | The event log, for the programs |
