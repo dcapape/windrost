@@ -3,6 +3,7 @@
 use super::ahci::Ahci;
 use super::ata::Ide;
 use super::bounds::Bounds;
+use super::cache;
 use super::flight::{Flights, Reads};
 use super::memory::Memory;
 use super::nvme::Nvme;
@@ -118,9 +119,22 @@ fn count(is_write: bool, (sector, size): (u32, usize), request: impl FnOnce() ->
     result
 }
 
-/// One of the reads that nobody holds the disk for.
-pub fn count_read(sector: u32, size: usize, request: impl FnOnce() -> Result) -> Result {
-    count(false, (sector, size), request)
+/// The reads that nobody holds the disk for, which also use the cache.
+struct Cached {
+    reads: Arc<dyn Reads>,
+    owner: u32,
+    end: u32,
+}
+
+impl Reads for Cached {
+    fn read(&self, sector: u32, buffer: &mut [[u8; SECTOR]]) -> Result {
+        let buffer = buffer.as_flattened_mut();
+        cache::read(self.owner, self.end, sector, buffer, |sector, part| {
+            count(false, (sector, part.len() * SECTOR), || {
+                self.reads.read(sector, part)
+            })
+        })
+    }
 }
 
 /// What a disk says of itself, to tell it apart from the others.
@@ -167,6 +181,8 @@ pub struct Disk {
     drive: ManuallyDrop<Box<dyn Drive>>,
     /// The one of `C:`, whose work is counted.
     is_main: bool,
+    /// Who it is for the cache. Zero if it does not use it.
+    owner: u32,
     /// Its reads without holding it. The disks that can be unplugged do not have them.
     pub flights: Option<Arc<Flights>>,
     /// The only place where writes are let through to the controller.
@@ -224,18 +240,26 @@ impl Disk {
 
     /// One in memory, without looking for any of the others.
     pub fn in_memory(sectors: u32) -> Result<Self> {
-        Ok(Self::new(Box::new(Memory::new(sectors)?), true))
+        let mut disk = Self::new(Box::new(Memory::new(sectors)?), true);
+        // It would be twice in the same memory.
+        disk.owner = 0;
+        Ok(disk)
     }
 
     fn new(drive: Box<dyn Drive>, is_main: bool) -> Self {
+        let sectors = drive.sectors().try_into().unwrap_or(u32::MAX);
+        let owner = if is_main { cache::new_owner() } else { 0 };
+        let reads = drive.reads().filter(|_| is_main).map(|reads| Cached {
+            reads,
+            owner,
+            end: sectors,
+        });
         Self {
-            sectors: drive.sectors().try_into().unwrap_or(u32::MAX),
-            flights: drive
-                .reads()
-                .filter(|_| is_main)
-                .map(|reads| Arc::new(Flights::new(reads))),
+            sectors,
+            flights: reads.map(|reads| Arc::new(Flights::new(Arc::new(reads)))),
             drive: ManuallyDrop::new(drive),
             is_main,
+            owner,
             bounds: Bounds::default(),
         }
     }
@@ -249,9 +273,12 @@ impl Disk {
         self.drive.label()
     }
 
-    /// From now on it can only be written there.
+    /// From now on it can only be written there. What the cache had is forgotten.
     pub fn limit(&mut self, bounds: Bounds) {
         self.bounds = bounds;
+        if self.owner != 0 {
+            cache::start(self.owner);
+        }
         if self.is_main {
             let size = self.drive.sectors() * SECTOR as u64;
             USAGE.size.store(size, Relaxed);
@@ -274,6 +301,14 @@ impl Disk {
     /// Reads whole sectors.
     pub fn read(&mut self, mut sector: u32, buffer: &mut [u8]) -> Result {
         self.check(sector, buffer.len())?;
+        if self.owner != 0 {
+            let drive = &mut self.drive;
+            return cache::read(self.owner, self.sectors, sector, buffer, |sector, part| {
+                count(false, (sector, part.len() * SECTOR), || {
+                    drive.read(sector, part)
+                })
+            });
+        }
         for chunk in buffer.as_chunks_mut().0.chunks_mut(MAX_SECTORS) {
             let sectors = chunk.len();
             match self.is_main {
@@ -295,12 +330,16 @@ impl Disk {
             return Err(Status::IO_DEVICE_ERROR);
         }
         for chunk in data.as_chunks().0.chunks(MAX_SECTORS) {
-            match self.is_main {
+            let result = match self.is_main {
                 true => count(true, (sector, chunk.len() * SECTOR), || {
                     self.drive.write(sector, chunk)
-                })?,
-                false => self.drive.write(sector, chunk)?,
+                }),
+                false => self.drive.write(sector, chunk),
+            };
+            if self.owner != 0 {
+                cache::wrote(self.owner, sector, chunk.as_flattened(), result.is_ok());
             }
+            result?;
             sector += chunk.len() as u32;
         }
         Ok(())

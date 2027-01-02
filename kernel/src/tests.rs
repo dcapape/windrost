@@ -110,7 +110,7 @@ const USER: [Test; 7] = [
     ("PE con huecos", trimmed_image),
     ("programas", programs),
 ];
-const DISK: [Test; 14] = [
+const DISK: [Test; 15] = [
     ("fechas", dates),
     ("carpetas del sistema", system_folders),
     ("archivos", files),
@@ -120,6 +120,7 @@ const DISK: [Test; 14] = [
     ("enlaces", links),
     ("enlaces duros", hard_links),
     ("permisos en el disco", security_in_disk),
+    ("caché del disco", disk_cache),
     ("leer mientras se corta", reading_while_cutting),
     ("disco lleno", full_disk),
     ("archivos al azar", random_files),
@@ -1078,6 +1079,65 @@ fn files() {
         Err(Status::OBJECT_NAME_NOT_FOUND)
     );
     assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
+}
+
+/// What is read again does not go to the disk, what is written is seen at once, and the memory of the
+/// cache is there for whoever asks for it.
+fn disk_cache() {
+    const SIZE: usize = 1 << 20;
+    const CHUNK: usize = 4096;
+    let reads = || fs::disk_usage().reads;
+    let mut data: Vec<u8> = (0..SIZE).map(|at| (at * 31 / 7) as u8).collect();
+    let options = OpenOptions {
+        access: file::GENERIC_READ | file::GENERIC_WRITE | file::DELETE,
+        share: 0,
+        disposition: file::CREATE,
+        options: 0,
+        attributes: 0,
+    };
+    let (opened, _) = fs::open(r"\??\C:\cache.bin", &options).unwrap();
+    opened.write(Some(0), &data).unwrap();
+    opened.flush().unwrap();
+    let read_all = |chunk: usize| {
+        let mut read = alloc::vec![0; SIZE];
+        for (at, part) in read.chunks_mut(chunk).enumerate() {
+            assert_eq!(opened.read((at * chunk) as u64, part), Ok(part.len()));
+        }
+        read
+    };
+    fs::cache::give_back(usize::MAX);
+    let before = reads();
+    assert!(read_all(CHUNK) == data);
+    let first = reads() - before;
+    let before = reads();
+    assert!(read_all(CHUNK) == data && read_all(777) == data);
+    let again = reads() - before;
+    println!("caché: {first} lecturas del disco, y otra vez: {again}");
+    if limine::has(limine::IN_MEMORY) {
+        opened.set_delete(true).unwrap();
+        return;
+    }
+    // Reading in advance, there are many fewer than pieces.
+    assert!(first <= (SIZE / CHUNK / 2) as u64, "no se lee por adelantado");
+    // Something else may be using the disk.
+    assert!(again < 8, "no se usa la caché");
+
+    // In the middle of a sector, and across two pages.
+    for (at, length) in [(5, 3), (4000, 200), (70_000, 9000)] {
+        data[at..at + length].fill(0xA5);
+        opened.write(Some(at as u64), &data[at..at + length]).unwrap();
+        assert!(read_all(CHUNK) == data);
+    }
+    // And the disk has the same.
+    fs::cache::give_back(usize::MAX);
+    assert!(read_all(CHUNK) == data);
+
+    // It counts as free, and it is given to whoever asks for it.
+    let (held, before) = (fs::cache::held(), frames::stats().0);
+    assert!(held >= SIZE / PAGE_SIZE as usize, "solo guarda {held} páginas");
+    assert!(fs::cache::give_back(held / 2) >= held / 2);
+    assert!(before.abs_diff(frames::stats().0) < 64, "no cuenta como libre");
+    opened.set_delete(true).unwrap();
 }
 
 fn file_names() {

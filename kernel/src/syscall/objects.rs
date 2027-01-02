@@ -155,6 +155,16 @@ impl Call<'_> {
                 time::set_rate(Some(rate).filter(|&rate| rate != 0));
                 Ok(Status::SUCCESS)
             }
+            control::LIMIT_FILE_CACHE => {
+                security::need(comun::privilege::INCREASE_QUOTA)?;
+                crate::fs::cache::set_limit((self.arg(1)? / crate::memory::PAGE_SIZE) as usize);
+                Ok(Status::SUCCESS)
+            }
+            control::EMPTY_FILE_CACHE => {
+                security::need(comun::privilege::PROFILE_SINGLE_PROCESS)?;
+                crate::fs::cache::give_back(usize::MAX);
+                Ok(Status::SUCCESS)
+            }
             control::CREATE_MAILSLOT => self.create_mailslot(),
             _ => Err(Status::INVALID_PARAMETER),
         }

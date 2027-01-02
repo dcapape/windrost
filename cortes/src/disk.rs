@@ -14,11 +14,6 @@ pub const MAX_SECTORS: usize = 256;
 
 pub type Result<T = ()> = std::result::Result<T, Status>;
 
-/// The kernel keeps count of them; here nobody asks.
-pub fn count_read<T>(_sector: u32, _bytes: usize, read: impl FnOnce() -> T) -> T {
-    read()
-}
-
 /// Only the sectors that are not zero.
 pub type Image = HashMap<u32, [u8; SECTOR]>;
 

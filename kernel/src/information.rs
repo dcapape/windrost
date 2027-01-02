@@ -15,7 +15,7 @@ use alloc::vec::Vec;
 use comun::nt::{
     self, DriveMap, IDLE_PROCESS, IoCounters, Peb, ProcessBasicInformation, ProcessParameters,
     SESSION, STILL_ACTIVE, SYSTEM_PROCESS, Status, SystemBasicInformation,
-    SystemPageFileInformation, SystemPerformanceInformation, SystemProcessInformation,
+    SystemFileCacheInformation, SystemPageFileInformation, SystemPerformanceInformation, SystemProcessInformation,
     SystemThreadInformation, SystemTimeOfDayInformation, UnicodeString, VmCounters, system,
 };
 use core::mem::{offset_of, size_of};
@@ -43,6 +43,8 @@ pub fn system(class: u32, at: u64) -> Result<Vec<u8>, Status> {
             all.iter().flat_map(bytes_of).copied().collect()
         }
         system::PAGE_FILE => page_file(at),
+        system::FILE_CACHE => bytes_of(&file_cache()).to_vec(),
+        system::DEVICE_CHANGES => inventory::changes().to_le_bytes().to_vec(),
         system::TIME_ADJUSTMENT => {
             let rate = time::rate();
             let is_right = u32::from(rate.is_none());
@@ -137,7 +139,28 @@ fn performance() -> SystemPerformanceInformation {
         faults,
         paged_pool: 0,
         non_paged_pool: kernel,
-        rest: [0; 48],
+        rest: {
+            /// `ResidentSystemCachePage`.
+            const CACHE: usize = 11;
+            let mut rest = [0; 48];
+            rest[CACHE] = fs::cache::held() as u32;
+            rest
+        },
+    }
+}
+
+/// The cache of the disk. All of it is given to whoever needs the memory, so it has no least size.
+fn file_cache() -> SystemFileCacheInformation {
+    let state = fs::cache::state();
+    SystemFileCacheInformation {
+        size: state.held as u64 * PAGE_SIZE,
+        peak: state.peak as u64 * PAGE_SIZE,
+        faults: state.missed as u32,
+        least: 0,
+        most: state.limit as u64 * PAGE_SIZE,
+        whole: state.held as u64,
+        whole_peak: state.peak as u64,
+        ..SystemFileCacheInformation::default()
     }
 }
 
