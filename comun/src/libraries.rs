@@ -2,7 +2,7 @@
 //! and by `gestor`, the package manager, which has to know what an app is missing.
 
 /// Only valid for programs that state in their file which functions they are going to use.
-pub const STAND_INS: [(&str, &str); 43] = [
+pub const STAND_INS: [(&str, &str); 44] = [
     ("avicap32.dll", "winmm.dll"),
     ("avifil32.dll", "winmm.dll"),
     ("cldapi.dll", "kernel32.dll"),
@@ -17,7 +17,9 @@ pub const STAND_INS: [(&str, &str); 43] = [
     ("esent.dll", "kernel32.dll"),
     ("fwpuclnt.dll", "kernel32.dll"),
     ("httpapi.dll", "kernel32.dll"),
-    ("icuuc.dll", "icu.dll"),
+    // A program that looks for it by itself, such as those of .NET, wants all of it, and knows how to do without.
+    ("icu.dll", "icuconv.dll"),
+    ("icuuc.dll", "icuconv.dll"),
     ("ktmw32.dll", "kernel32.dll"),
     ("lz32.dll", "kernel32.dll"),
     ("msacm32.dll", "winmm.dll"),

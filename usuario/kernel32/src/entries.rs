@@ -66,6 +66,18 @@ unsafe fn trustee(access: &Access, narrow: bool) -> Result<Vec<u8>> {
     unsafe { who(&access.trustee, narrow) }
 }
 
+/// `CURRENT_USER` is not an account: it only has a meaning here.
+unsafe fn is_current_user(name: u64, narrow: bool) -> bool {
+    const NAME: &str = "CURRENT_USER";
+    let letter = |at: usize| match narrow {
+        // SAFETY: the caller guarantees that it ends in a zero, and nothing is read after it.
+        true => u16::from(unsafe { *(name as *const u8).add(at) }),
+        false => unsafe { *(name as *const u16).add(at) },
+    };
+    let mut wanted = NAME.bytes().chain([0]).enumerate();
+    wanted.all(|(at, byte)| letter(at) == u16::from(byte))
+}
+
 /// The same with its `TRUSTEE`.
 pub unsafe fn who(trustee: &[u64; 4], narrow: bool) -> Result<Vec<u8>> {
     const LARGEST: usize = 68;
@@ -80,6 +92,7 @@ pub unsafe fn who(trustee: &[u64; 4], narrow: bool) -> Result<Vec<u8>> {
                 let sid = who as *const u8;
                 Ok(slice::from_raw_parts(sid, GetLengthSid(sid) as usize).to_vec())
             }
+            IS_NAME if is_current_user(who, narrow) => Ok(crate::security::USER.to_vec()),
             IS_NAME => {
                 let (mut sid, mut size) = (alloc::vec![0; LARGEST], LARGEST as u32);
                 let (mut kind, mut length) = (0, 64);
@@ -373,6 +386,59 @@ unsafe fn give(data: &[u8], target: *mut u8, size: *mut u32) -> Bool {
         target.copy_from_nonoverlapping(data.as_ptr(), data.len());
     }
     TRUE
+}
+
+/// A new descriptor from another, or from none, with some more rules. Those who receive it say who they are with a
+/// `TRUSTEE`. It is freed with `LocalFree`.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn BuildSecurityDescriptorW(
+    owner: *const [u64; 4],
+    group: *const [u64; 4],
+    count: u32,
+    entries: *const Access,
+    audit_count: u32,
+    audit_entries: *const Access,
+    old: *const u8,
+    size: *mut u32,
+    target: *mut u64,
+) -> u32 {
+    if size.is_null() || target.is_null() {
+        return error::INVALID_PARAMETER;
+    }
+    let build = || -> Result<Vec<u8>> {
+        // SAFETY: the caller guarantees it.
+        unsafe {
+            let mut whole = match old.is_null() {
+                true => Whole::default(),
+                false => Whole::read(old).ok_or(INVALID_DESCRIPTOR)?,
+            };
+            for (at, name) in [owner, group].into_iter().enumerate() {
+                if let Some(name) = name.as_ref() {
+                    whole.parts[at] = Some(who(name, false)?);
+                }
+            }
+            let lists = [(2, audit_count, audit_entries), (3, count, entries)];
+            for (at, count, entries) in lists {
+                if count == 0 || entries.is_null() {
+                    continue;
+                }
+                let entries = slice::from_raw_parts(entries, count as usize);
+                let list = whole.parts[at].as_ref();
+                let before = rules(list.map_or(ptr::null(), |list| list.as_ptr()));
+                let new = merge(entries, before.ok_or(INVALID_ACL)?, false)?;
+                whole.parts[at] = Some(make_list(&new)?);
+                whole.control |= PRESENT[at];
+            }
+            Ok(whole.bytes())
+        }
+    };
+    let built = build().and_then(|data| Ok((block(&data)?, data.len() as u32)));
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        let (place, length) = *built.as_ref().unwrap_or(&(0, 0));
+        (*target, *size) = (place, length);
+    }
+    built.err().unwrap_or(0)
 }
 
 #[unsafe(no_mangle)]

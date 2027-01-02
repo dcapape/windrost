@@ -315,6 +315,18 @@ fn find_module(name: &[u16]) -> Option<&'static Module> {
     modules.find(|module| same_name(path::units(&module.base_name), name))
 }
 
+/// By its whole path.
+fn find_module_at(path: &[u16]) -> Option<&'static Module> {
+    let modules = MODULES.lock();
+    let mut modules = modules.iter().copied();
+    modules.find(|module| same_name(path::units(&module.full_name), path))
+}
+
+/// Whether what is asked for with its path is not the program itself, which has the same name.
+fn is_another_program(path: &[u16], module: &Module) -> bool {
+    module.base == program().base && !same_name(path::units(&module.full_name), path)
+}
+
 /// Function table of the image that contains an address: the start of the image, the table and how
 /// many there are.
 pub fn function_table(pc: u64) -> Option<(u64, *const RuntimeFunction, usize)> {
@@ -437,6 +449,8 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
         Some("secur32.dll")
     } else if is("dhcpcsvc.dll") || is("dhcpcsvc6.dll") || is("wlanapi.dll") {
         Some("iphlpapi.dll")
+    } else if is("winsta.dll") {
+        Some("kernel32.dll")
     } else if is("dnsapi.dll") {
         Some("ws2_32.dll")
     } else if [
@@ -816,12 +830,21 @@ fn find_or_map(name: &[u16]) -> Result<&'static Module> {
             name = wide;
         }
     }
-    if let Some(module) = find_module(file_name(&name)) {
-        return Ok(module);
-    }
-
+    let same = find_module(file_name(&name));
     if file_name(&name).len() != name.len() {
+        // Another one with the same name may be in another folder: an installer opens the one that it comes from,
+        // and both are called `setup.exe`.
+        if let Some(module) = find_module_at(&name) {
+            return Ok(module);
+        }
+        if let Some(module) = same
+            && !is_another_program(&name, module)
+        {
+            return Ok(module);
+        }
         candidates.push(name);
+    } else if let Some(module) = same {
+        return Ok(module);
     } else {
         // First next to the program and then in the system folder, except `kernel32` and
         // `kernelbase`, which are always the system ones.

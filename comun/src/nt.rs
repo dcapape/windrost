@@ -1549,6 +1549,14 @@ pub mod memory {
         pub const SCATTER: u32 = 3;
     }
 
+    /// `PAGE_TARGETS_INVALID` and `PAGE_TARGETS_NO_UPDATE`, with those that can be executed: where Control Flow
+    /// Guard would let calls go. It is not applied here.
+    pub const TARGETS: u32 = 0x4000_0000;
+    /// With `RESERVE` or `COMMIT`: better at the highest addresses. Nothing is promised about it.
+    pub const TOP_DOWN: u32 = 0x10_0000;
+    /// By itself: what is in it no longer matters, so it need not be kept. And the other way round.
+    pub const RESET: u32 = 0x8_0000;
+    pub const RESET_UNDO: u32 = 0x100_0000;
     pub const DECOMMIT: u32 = 0x4000;
     pub const RELEASE: u32 = 0x8000;
     /// With `RESERVE`: a place that is kept for something that will be put there later, whole or in parts.

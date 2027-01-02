@@ -1,6 +1,6 @@
-//! `icu.dll` of windrost, and `icuuc.dll`, which is its old name: the converters of ICU, the library of Unicode
-//! that Windows includes. Programs made
-//! with Qt ask for them, even when they only write in UTF-8. The conversion itself is that of `kernel32`.
+//! `icu.dll` and `icuuc.dll`, its old name, when a program imports them: the converters of ICU, the library of
+//! Unicode that Windows includes. Programs made with Qt ask for them, even when they only write in UTF-8. The
+//! conversion itself is that of `kernel32`.
 //!
 //! What ICU has and is not here: the rest of its functions, and the encodings that change halfway, such as
 //! ISO-2022-JP.
@@ -26,7 +26,7 @@ use names::Encoding;
 comun::runtime!();
 
 #[unsafe(no_mangle)]
-pub extern "system" fn inicio_icu(_module: u64, _reason: u32, _reserved: u64) -> i32 {
+pub extern "system" fn inicio_icuconv(_module: u64, _reason: u32, _reserved: u64) -> i32 {
     1
 }
 

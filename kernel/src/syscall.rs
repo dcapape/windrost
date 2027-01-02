@@ -1689,7 +1689,15 @@ impl Call<'_> {
         let (mut base, mut size): (u64, u64) = (self.read(base_at)?, self.read(size_at)?);
         let (kind, protection) = (self.arg(4)? as u32, self.arg(5)? as u32);
         let is_watched = kind & memory::WRITE_WATCH != 0;
-        let kind = kind & !memory::WRITE_WATCH;
+        let kind = kind & !(memory::WRITE_WATCH | memory::TOP_DOWN);
+        if matches!(kind, memory::RESET | memory::RESET_UNDO) {
+            // It is always kept, which is one of the things that may happen.
+            let found = process.space.lock().query(base)?;
+            return match found.state {
+                memory::COMMIT => Ok(Status::SUCCESS),
+                _ => Err(Status::CONFLICTING_ADDRESSES),
+            };
+        }
         if is_watched && kind & memory::RESERVE == 0 {
             return Err(Status::INVALID_PARAMETER);
         }

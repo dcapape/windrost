@@ -28,7 +28,8 @@
    "open": 0,
    "reason": "not found: chrome.exe",
    "finished": false
-  }
+  },
+  "answers": false
  },
  "firefox": {
   "name": "Firefox",
@@ -46,7 +47,8 @@
    "open": 6,
    "reason": "",
    "finished": true
-  }
+  },
+  "answers": false
  },
  "microsoft-edge": {
   "name": "Microsoft Edge",
@@ -64,7 +66,8 @@
    "open": 0,
    "reason": "not found: msedge.exe",
    "finished": false
-  }
+  },
+  "answers": false
  },
  "zoom": {
   "name": "Zoom",
@@ -82,7 +85,8 @@
    "open": 0,
    "reason": "not found: Zoom.exe",
    "finished": false
-  }
+  },
+  "answers": false
  },
  "microsoft-teams": {
   "name": "Microsoft Teams",
@@ -97,14 +101,16 @@
    "open": 0,
    "reason": "not found: ms-teams.exe",
    "finished": false
-  }
+  },
+  "answers": false
  },
  "teamviewer": {
   "name": "TeamViewer",
   "version": "15.85.6",
   "kind": "nullsoft",
   "route": "nothing x64 to run",
-  "setup": "x86"
+  "setup": "x86",
+  "answers": false
  },
  "python-3": {
   "name": "Python 3",
@@ -122,7 +128,8 @@
    "open": 0,
    "reason": "falta __fpe_flt_rounds en api-ms-win-crt-runtime-l1-1-0.dll, que windrost aún no tiene",
    "finished": true
-  }
+  },
+  "answers": true
  },
  "notepad": {
   "name": "Notepad++",
@@ -147,14 +154,16 @@
    "open": 1,
    "reason": "",
    "finished": true
-  }
+  },
+  "answers": false
  },
  "microsoft-365": {
   "name": "Microsoft 365",
   "version": "16.0.20527.20150",
   "kind": "exe",
   "route": "nothing x64 to run",
-  "setup": "x86"
+  "setup": "x86",
+  "answers": false
  },
  "7-zip": {
   "name": "7-Zip",
@@ -179,7 +188,8 @@
    "open": 1,
    "reason": "",
    "finished": true
-  }
+  },
+  "answers": false
  },
  "java-8": {
   "name": "Java 8",
@@ -197,7 +207,8 @@
    "open": 0,
    "reason": "not found: java.exe",
    "finished": false
-  }
+  },
+  "answers": true
  },
  "google-drive": {
   "name": "Google Drive",
@@ -215,14 +226,16 @@
    "open": 0,
    "reason": "not found: GoogleDriveFS.exe",
    "finished": false
-  }
+  },
+  "answers": false
  },
  "visual-studio": {
   "name": "Visual Studio",
   "version": "17.14.47",
   "kind": "exe",
   "route": "nothing x64 to run",
-  "setup": "x86"
+  "setup": "x86",
+  "answers": false
  },
  "git": {
   "name": "Git",
@@ -235,12 +248,13 @@
    "install_code": "0x1",
    "installed": 0,
    "install_reason": "",
-   "code": "0x0",
+   "code": null,
    "windows": [],
    "open": 0,
-   "reason": "",
-   "finished": true
-  }
+   "reason": "not found: git.exe",
+   "finished": false
+  },
+  "answers": true
  },
  "vlc": {
   "name": "VLC",
@@ -271,14 +285,16 @@
    "open": 1,
    "reason": "no se encuentra XmlLite.dll",
    "finished": true
-  }
+  },
+  "answers": false
  },
  "treesize-free": {
   "name": "TreeSize Free",
   "version": "4.8.1.610",
   "kind": "inno",
   "route": "nothing x64 to run",
-  "setup": "x86"
+  "setup": "x86",
+  "answers": false
  },
  "powershell-7": {
   "name": "PowerShell 7",
@@ -293,7 +309,8 @@
    "open": 4,
    "reason": "",
    "finished": true
-  }
+  },
+  "answers": true
  },
  "foxit-pdf-reader": {
   "name": "Foxit PDF Reader",
@@ -311,14 +328,16 @@
    "open": 0,
    "reason": "no se encuentra ODBC32.dll",
    "finished": true
-  }
+  },
+  "answers": false
  },
  "cutepdf-writer": {
   "name": "CutePDF Writer",
   "version": "4.0",
   "kind": "zip>inno",
   "route": "nothing x64 to run",
-  "setup": "x86"
+  "setup": "x86",
+  "answers": false
  },
  "paint-net": {
   "name": "Paint.NET",
@@ -336,7 +355,8 @@
    "open": 0,
    "reason": "not found: paintdotnet.exe",
    "finished": false
-  }
+  },
+  "answers": false
  },
  "winrar": {
   "name": "WinRAR",
@@ -354,7 +374,8 @@
    "open": 0,
    "reason": "not found: WinRAR.exe",
    "finished": false
-  }
+  },
+  "answers": false
  },
  "sysinternals": {
   "name": "Sysinternals",
@@ -369,14 +390,16 @@
    "open": 0,
    "reason": "",
    "finished": true
-  }
+  },
+  "answers": true
  },
  "malwarebytes": {
   "name": "Malwarebytes",
   "version": "5.8.3.438",
   "kind": "exe",
   "route": "nothing x64 to run",
-  "setup": "x86"
+  "setup": "x86",
+  "answers": false
  },
  "visual-studio-code": {
   "name": "Visual Studio Code",
@@ -394,7 +417,8 @@
    "open": 0,
    "reason": "",
    "finished": false
-  }
+  },
+  "answers": false
  },
  "wget": {
   "name": "Wget",
@@ -404,12 +428,13 @@
   "setup": "x64",
   "seen": {
    "end": "done",
-   "code": null,
+   "code": "0x0",
    "windows": [],
-   "open": 1,
+   "open": 0,
    "reason": "",
    "finished": true
-  }
+  },
+  "answers": true
  },
  "node-js": {
   "name": "Node.js",
@@ -427,7 +452,8 @@
    "open": 0,
    "reason": "not found: node.exe",
    "finished": false
-  }
+  },
+  "answers": true
  },
  "slack": {
   "name": "Slack",
@@ -445,7 +471,8 @@
    "open": 0,
    "reason": "",
    "finished": true
-  }
+  },
+  "answers": false
  },
  "windows-terminal": {
   "name": "Windows Terminal",
@@ -460,7 +487,8 @@
    "open": 0,
    "reason": "no se encuentra icu.dll",
    "finished": true
-  }
+  },
+  "answers": false
  },
  "dropbox": {
   "name": "Dropbox",
@@ -478,7 +506,8 @@
    "open": 0,
    "reason": "not found: Dropbox.exe",
    "finished": false
-  }
+  },
+  "answers": false
  },
  "ghostscript": {
   "name": "Ghostscript",
@@ -496,7 +525,8 @@
    "open": 0,
    "reason": "",
    "finished": true
-  }
+  },
+  "answers": true
  },
  "ccleaner": {
   "name": "CCleaner",
@@ -534,7 +564,8 @@
    "open": 1,
    "reason": "",
    "finished": true
-  }
+  },
+  "answers": false
  },
  "aws-cli": {
   "name": "AWS CLI",
@@ -552,7 +583,8 @@
    "open": 0,
    "reason": "",
    "finished": false
-  }
+  },
+  "answers": true
  },
  "libreoffice": {
   "name": "LibreOffice",
@@ -570,7 +602,8 @@
    "open": 0,
    "reason": "not found: soffice.exe",
    "finished": false
-  }
+  },
+  "answers": false
  },
  "putty": {
   "name": "PuTTY",
@@ -595,7 +628,8 @@
    "open": 1,
    "reason": "",
    "finished": true
-  }
+  },
+  "answers": false
  },
  "openssh": {
   "name": "OpenSSH",
@@ -613,7 +647,8 @@
    "open": 0,
    "reason": "not found: ssh.exe",
    "finished": false
-  }
+  },
+  "answers": true
  },
  "wireshark": {
   "name": "Wireshark",
@@ -631,14 +666,16 @@
    "open": 0,
    "reason": "not found: Wireshark.exe",
    "finished": false
-  }
+  },
+  "answers": false
  },
  "sql-server-management-studio": {
   "name": "SQL Server Management Studio",
   "version": "20.2.1",
   "kind": "burn",
   "route": "nothing x64 to run",
-  "setup": "x86"
+  "setup": "x86",
+  "answers": false
  },
  "onedrive": {
   "name": "OneDrive",
@@ -656,7 +693,8 @@
    "open": 0,
    "reason": "not found: OneDrive.exe",
    "finished": false
-  }
+  },
+  "answers": false
  },
  "filezilla": {
   "name": "FileZilla",
@@ -683,14 +721,16 @@
    "open": 0,
    "reason": "",
    "finished": true
-  }
+  },
+  "answers": true
  },
  "advanced-ip-scanner": {
   "name": "Advanced IP Scanner",
   "version": "2.5.4594.1",
   "kind": "inno",
   "route": "nothing x64 to run",
-  "setup": "x86"
+  "setup": "x86",
+  "answers": false
  },
  "ninja": {
   "name": "Ninja",
@@ -705,14 +745,16 @@
    "open": 0,
    "reason": "",
    "finished": true
-  }
+  },
+  "answers": true
  },
  "windirstat": {
   "name": "WinDirStat",
   "version": "2.9.3",
   "kind": "wix",
   "route": "installer",
-  "setup": null
+  "setup": null,
+  "answers": false
  },
  "winscp": {
   "name": "WinSCP",
@@ -743,14 +785,16 @@
    "open": 0,
    "reason": "not found: Spotify.exe",
    "finished": false
-  }
+  },
+  "answers": false
  },
  "gimp": {
   "name": "GIMP",
   "version": "3.2.8.0",
   "kind": "inno",
   "route": "nothing x64 to run",
-  "setup": "x86"
+  "setup": "x86",
+  "answers": false
  },
  "thunderbird": {
   "name": "Thunderbird",
@@ -775,7 +819,8 @@
    "open": 1,
    "reason": "",
    "finished": true
-  }
+  },
+  "answers": false
  },
  "jq": {
   "name": "jq",
@@ -790,35 +835,58 @@
    "open": 0,
    "reason": "",
    "finished": true
-  }
+  },
+  "answers": true
  },
  "k-lite-codec-pack": {
   "name": "K-Lite Codec Pack",
   "version": "20.3.0",
   "kind": "inno",
   "route": "nothing x64 to run",
-  "setup": "x86"
+  "setup": "x86",
+  "answers": false
  },
  "vim": {
   "name": "Vim",
   "version": "9.2.1470",
   "kind": "nullsoft",
   "route": "unpacked",
-  "setup": "x86"
+  "setup": "x86",
+  "answers": false,
+  "seen": {
+   "end": "done",
+   "install_code": null,
+   "installed": 0,
+   "install_reason": "does not start: No es una aplicación Win32 válida. (os error 193)",
+   "code": null,
+   "windows": [
+    [
+     "270x159",
+     "Vim Initialisation",
+     "#32770",
+     "gvim.exe"
+    ]
+   ],
+   "open": 1,
+   "reason": "",
+   "finished": true
+  }
  },
  "brave": {
   "name": "Brave",
   "version": "159.1.101.68",
   "kind": "exe",
   "route": "nothing x64 to run",
-  "setup": "x86"
+  "setup": "x86",
+  "answers": false
  },
  "pdfcreator": {
   "name": "PDFCreator",
   "version": "6.3.1",
   "kind": "burn",
   "route": "nothing x64 to run",
-  "setup": "x86"
+  "setup": "x86",
+  "answers": false
  },
  "citrix-workspace": {
   "name": "Citrix Workspace",
@@ -836,14 +904,16 @@
    "open": 0,
    "reason": "not found: SelfService.exe",
    "finished": false
-  }
+  },
+  "answers": false
  },
  "pdf24-creator": {
   "name": "PDF24 Creator",
   "version": "11.36.1",
   "kind": "wix",
   "route": "installer",
-  "setup": null
+  "setup": null,
+  "answers": false
  },
  "keepass": {
   "name": "KeePass",
@@ -855,14 +925,16 @@
   "version": "1.3.328",
   "kind": "inno",
   "route": "nothing x64 to run",
-  "setup": "x86"
+  "setup": "x86",
+  "answers": false
  },
  "powertoys": {
   "name": "PowerToys",
   "version": "0.103.3622",
   "kind": "burn",
   "route": "installer",
-  "setup": "x64"
+  "setup": "x64",
+  "answers": false
  },
  "everything": {
   "name": "Everything",
@@ -887,7 +959,8 @@
    "open": 1,
    "reason": "",
    "finished": true
-  }
+  },
+  "answers": false
  },
  "gnu-make": {
   "name": "GNU Make",
@@ -910,7 +983,8 @@
    "open": 0,
    "reason": "",
    "finished": false
-  }
+  },
+  "answers": true
  },
  "chromium": {
   "name": "Chromium",
@@ -928,14 +1002,27 @@
    "open": 0,
    "reason": "not found: chrome.exe",
    "finished": false
-  }
+  },
+  "answers": false
  },
  "openssl": {
   "name": "OpenSSL",
   "version": "4.1.1",
   "kind": "wix",
   "route": "installer",
-  "setup": null
+  "setup": null,
+  "answers": true,
+  "seen": {
+   "end": "done",
+   "install_code": "0x643",
+   "installed": 0,
+   "install_reason": "",
+   "code": null,
+   "windows": [],
+   "open": 0,
+   "reason": "not found: openssl.exe",
+   "finished": false
+  }
  },
  "azure-cli": {
   "name": "Azure CLI",
@@ -953,7 +1040,8 @@
    "open": 0,
    "reason": "",
    "finished": false
-  }
+  },
+  "answers": true
  },
  "ffmpeg": {
   "name": "FFmpeg",
@@ -968,35 +1056,58 @@
    "open": 0,
    "reason": "",
    "finished": true
-  }
+  },
+  "answers": true
  },
  "signal": {
   "name": "Signal",
   "version": "8.39.3",
   "kind": "nullsoft",
   "route": "unpacked",
-  "setup": "x86"
+  "setup": "x86",
+  "answers": false
  },
  "webex": {
   "name": "Webex",
   "version": "46.12.0.36362",
   "kind": "wix",
   "route": "installer",
-  "setup": null
+  "setup": null,
+  "answers": false
  },
  "sumatrapdf": {
   "name": "SumatraPDF",
   "version": "3.6.1",
   "kind": "exe",
   "route": "installer",
-  "setup": "x64"
+  "setup": "x64",
+  "answers": false,
+  "seen": {
+   "end": "done",
+   "install_code": "0x0",
+   "installed": 1,
+   "install_reason": "",
+   "code": null,
+   "windows": [
+    [
+     "593x768",
+     "SumatraPDF",
+     "SUMATRA_PDF_FRAME",
+     "SumatraPDF.exe"
+    ]
+   ],
+   "open": 1,
+   "reason": "",
+   "finished": true
+  }
  },
  "google-earth-pro": {
   "name": "Google Earth Pro",
   "version": "7.3.7.1463",
   "kind": "exe",
   "route": "nothing x64 to run",
-  "setup": "x86"
+  "setup": "x86",
+  "answers": false
  },
  "itunes": {
   "name": "iTunes",
@@ -1014,7 +1125,8 @@
    "open": 0,
    "reason": "not found: iTunes.exe",
    "finished": false
-  }
+  },
+  "answers": false
  },
  "irfanview": {
   "name": "IrfanView",
@@ -1039,7 +1151,8 @@
    "open": 1,
    "reason": "",
    "finished": true
-  }
+  },
+  "answers": false
  },
  "llvm": {
   "name": "LLVM",
@@ -1057,21 +1170,35 @@
    "open": 0,
    "reason": "not found: clang.exe",
    "finished": false
-  }
+  },
+  "answers": true
  },
  "wps-office": {
   "name": "WPS Office",
   "version": "12.2.0.23196",
   "kind": "exe",
   "route": "nothing x64 to run",
-  "setup": "x86"
+  "setup": "x86",
+  "answers": false
  },
  "inkscape": {
   "name": "Inkscape",
   "version": "1.4.4",
   "kind": "wix",
   "route": "installer",
-  "setup": null
+  "setup": null,
+  "answers": false,
+  "seen": {
+   "end": "it does not finish in time",
+   "install_code": null,
+   "installed": 18,
+   "install_reason": "",
+   "code": null,
+   "windows": [],
+   "open": 0,
+   "reason": "",
+   "finished": false
+  }
  },
  "audacity": {
   "name": "Audacity",
@@ -1089,7 +1216,8 @@
    "open": 0,
    "reason": "no se encuentra ucnv_open en icuuc.dll",
    "finished": true
-  }
+  },
+  "answers": false
  },
  "graphviz": {
   "name": "Graphviz",
@@ -1107,28 +1235,40 @@
    "open": 0,
    "reason": "",
    "finished": true
-  }
+  },
+  "answers": true
  },
  "postman": {
   "name": "Postman",
   "version": "12.42.3",
   "kind": "exe",
   "route": "installer",
-  "setup": "x64"
+  "setup": "x64",
+  "answers": false
  },
  "terraform": {
   "name": "Terraform",
   "version": "1.17.3",
   "kind": "zip>portable",
   "route": "unpacked",
-  "setup": null
+  "setup": null,
+  "answers": true,
+  "seen": {
+   "end": "done",
+   "code": "0x0",
+   "windows": [],
+   "open": 0,
+   "reason": "",
+   "finished": true
+  }
  },
  "wiztree": {
   "name": "WizTree",
   "version": "4.35",
   "kind": "inno",
   "route": "nothing x64 to run",
-  "setup": "x86"
+  "setup": "x86",
+  "answers": false
  },
  "cygwin": {
   "name": "Cygwin",
@@ -1146,14 +1286,27 @@
    "open": 0,
    "reason": "not found: mintty.exe",
    "finished": false
-  }
+  },
+  "answers": false
  },
  "openvpn-connect": {
   "name": "OpenVPN Connect",
   "version": "3.9.1",
   "kind": "wix",
   "route": "installer",
-  "setup": null
+  "setup": null,
+  "answers": false,
+  "seen": {
+   "end": "done",
+   "install_code": "0x643",
+   "installed": 0,
+   "install_reason": "",
+   "code": null,
+   "windows": [],
+   "open": 0,
+   "reason": "not found: OpenVPNConnect.exe",
+   "finished": false
+  }
  },
  "kubectl": {
   "name": "kubectl",
@@ -1168,28 +1321,32 @@
    "open": 0,
    "reason": "",
    "finished": true
-  }
+  },
+  "answers": true
  },
  "power-bi-desktop": {
   "name": "Power BI Desktop",
   "version": "2.161.851.0",
   "kind": "burn",
   "route": "nothing x64 to run",
-  "setup": "x86"
+  "setup": "x86",
+  "answers": false
  },
  "php": {
   "name": "PHP",
   "version": "8.5.14",
   "kind": "zip>portable",
   "route": "unpacked",
-  "setup": null
+  "setup": null,
+  "answers": true
  },
  "virtualbox": {
   "name": "VirtualBox",
   "version": "7.2.24",
   "kind": "exe",
   "route": "nothing x64 to run",
-  "setup": "x86"
+  "setup": "x86",
+  "answers": false
  },
  "bitwarden": {
   "name": "Bitwarden",
@@ -1207,14 +1364,16 @@
    "open": 0,
    "reason": "does not open: No es una aplicación Win32 válida. (os error 193)",
    "finished": false
-  }
+  },
+  "answers": false
  },
  "anaconda": {
   "name": "Anaconda",
   "version": "2026.07-1",
   "kind": "nullsoft",
   "route": "nothing x64 to run",
-  "setup": "x86"
+  "setup": "x86",
+  "answers": true
  },
  "docker-desktop": {
   "name": "Docker Desktop",
@@ -1232,14 +1391,24 @@
    "open": 0,
    "reason": "not found: Docker Desktop.exe",
    "finished": false
-  }
+  },
+  "answers": false
  },
  "nssm": {
   "name": "NSSM",
   "version": "2.24-101-g897c7ad",
   "kind": "zip>portable",
   "route": "unpacked",
-  "setup": null
+  "setup": null,
+  "answers": true,
+  "seen": {
+   "end": "done",
+   "code": "0x0",
+   "windows": [],
+   "open": 0,
+   "reason": "",
+   "finished": true
+  }
  },
  "3cx": {
   "name": "3CX",
@@ -1254,14 +1423,27 @@
    "open": 4,
    "reason": "",
    "finished": true
-  }
+  },
+  "answers": false
  },
  "qpdf": {
   "name": "qpdf",
   "version": "12.4.4",
   "kind": "nullsoft",
   "route": "unpacked",
-  "setup": "x86"
+  "setup": "x86",
+  "answers": true,
+  "seen": {
+   "end": "done",
+   "install_code": null,
+   "installed": 0,
+   "install_reason": "does not start: No es una aplicación Win32 válida. (os error 193)",
+   "code": "0x0",
+   "windows": [],
+   "open": 0,
+   "reason": "",
+   "finished": true
+  }
  },
  "crystaldiskinfo": {
   "name": "CrystalDiskInfo",
@@ -1273,7 +1455,19 @@
   "version": "1.27.5",
   "kind": "wix",
   "route": "installer",
-  "setup": null
+  "setup": null,
+  "answers": true,
+  "seen": {
+   "end": "it does not finish in time",
+   "install_code": null,
+   "installed": 0,
+   "install_reason": "",
+   "code": null,
+   "windows": [],
+   "open": 0,
+   "reason": "",
+   "finished": false
+  }
  },
  "nasm": {
   "name": "NASM",
@@ -1291,7 +1485,8 @@
    "open": 0,
    "reason": "",
    "finished": true
-  }
+  },
+  "answers": true
  },
  "gradle": {
   "name": "Gradle",
@@ -1306,81 +1501,131 @@
    "open": 0,
    "reason": "",
    "finished": true
-  }
+  },
+  "answers": false
  },
  "anydesk": {
   "name": "AnyDesk",
   "version": "9.8.6",
   "kind": "exe",
   "route": "nothing x64 to run",
-  "setup": "x86"
+  "setup": "x86",
+  "answers": false
  },
  "azure-storage-explorer": {
   "name": "Azure Storage Explorer",
   "version": "1.48.0",
   "kind": "inno",
   "route": "nothing x64 to run",
-  "setup": "x86"
+  "setup": "x86",
+  "answers": false
  },
  "ruby": {
   "name": "Ruby",
   "version": "3.4.13-1",
   "kind": "inno",
   "route": "installer",
-  "setup": "x64"
+  "setup": "x64",
+  "answers": true,
+  "seen": {
+   "end": "done",
+   "install_code": "0x1",
+   "installed": 0,
+   "install_reason": "",
+   "code": null,
+   "windows": [],
+   "open": 0,
+   "reason": "not found: ruby.exe",
+   "finished": false
+  }
  },
  "opera": {
   "name": "Opera",
   "version": "142.0.6098.63",
   "kind": "exe",
   "route": "unpacked",
-  "setup": "x86"
+  "setup": "x86",
+  "answers": false
  },
  "yarn": {
   "name": "Yarn",
   "version": "1.22.22",
-  "kind": "wix"
+  "kind": "wix",
+  "route": "installer",
+  "setup": null,
+  "answers": false
  },
  "iperf3": {
   "name": "iPerf3",
   "version": "3.22.2",
-  "kind": "zip>portable"
+  "kind": "zip>portable",
+  "route": "unpacked",
+  "setup": null,
+  "answers": true
  },
  "maven": {
   "name": "Maven",
   "version": "3.10.3",
-  "kind": "zip"
+  "kind": "zip",
+  "route": "unpacked",
+  "setup": null,
+  "answers": false
  },
  "obs-studio": {
   "name": "OBS Studio",
   "version": "33.1.0",
-  "kind": "nullsoft"
+  "kind": "nullsoft",
+  "route": "unpacked",
+  "setup": "x86",
+  "answers": false
  },
  "strawberry-perl": {
-  "name": "Strawberry Perl"
+  "name": "Strawberry Perl",
+  "version": "5.42.3.2",
+  "kind": "wix",
+  "route": "installer",
+  "setup": null,
+  "answers": true
  },
  "openvpn": {
   "name": "OpenVPN",
   "version": "2.7.1001",
-  "kind": "wix"
+  "kind": "wix",
+  "route": "installer",
+  "setup": null,
+  "answers": true
  },
  "openjdk": {
-  "name": "OpenJDK"
+  "name": "OpenJDK",
+  "version": "25.0.5.102",
+  "kind": "wix",
+  "route": "installer",
+  "setup": null,
+  "answers": true
  },
  "helm": {
   "name": "Helm",
   "version": "4.3.3",
-  "kind": "zip>portable"
+  "kind": "zip>portable",
+  "route": "unpacked",
+  "setup": null,
+  "answers": true
  },
  "qbittorrent": {
   "name": "qBittorrent",
   "version": "5.3.2",
-  "kind": "nullsoft"
+  "kind": "nullsoft",
+  "route": "unpacked",
+  "setup": "x86",
+  "answers": false
  },
  "pdfsam": {
   "name": "PDFsam",
   "version": "6.0.11.0",
-  "kind": "wix"
+  "kind": "wix",
+  "route": "installer",
+  "setup": null,
+  "answers": false
  },
  "ringcentral": {
   "name": "RingCentral",
@@ -1390,280 +1635,695 @@
  "imagemagick": {
   "name": "ImageMagick",
   "version": "7.1.2.38",
-  "kind": "inno"
+  "kind": "inno",
+  "route": "nothing x64 to run",
+  "setup": "x86",
+  "answers": true
  },
  "calibre": {
-  "name": "calibre"
+  "name": "calibre",
+  "version": "9.21.0",
+  "kind": "wix",
+  "route": "installer",
+  "setup": null,
+  "answers": false
  },
  "yq": {
   "name": "yq",
   "version": "4.55.1",
-  "kind": "portable"
+  "kind": "portable",
+  "route": "portable",
+  "setup": "x64",
+  "answers": true
  },
  "dart": {
   "name": "Dart",
   "version": "3.14.1",
-  "kind": "zip>portable"
+  "kind": "zip>portable",
+  "route": "unpacked",
+  "setup": null,
+  "answers": true
  },
  "speccy": {
   "name": "Speccy",
   "version": "1.34.84",
-  "kind": "nullsoft"
+  "kind": "nullsoft",
+  "route": "unpacked",
+  "setup": "x86",
+  "answers": false
  },
  "dbeaver": {
   "name": "DBeaver",
   "version": "26.3.1",
-  "kind": "nullsoft"
+  "kind": "nullsoft",
+  "route": "unpacked",
+  "setup": "x86",
+  "answers": false
  },
  "pandoc": {
   "name": "Pandoc",
   "version": "3.15",
-  "kind": "wix"
+  "kind": "wix",
+  "route": "installer",
+  "setup": null,
+  "answers": true
  },
  "nextcloud": {
-  "name": "Nextcloud"
+  "name": "Nextcloud",
+  "version": "35.0.7",
+  "kind": "wix",
+  "route": "installer",
+  "setup": null,
+  "answers": false
  },
  "blender": {
-  "name": "Blender"
+  "name": "Blender",
+  "version": "5.3.1",
+  "kind": "wix",
+  "route": "installer",
+  "setup": null,
+  "answers": false
  },
  "pdf-xchange-editor": {
-  "name": "PDF-XChange Editor"
+  "name": "PDF-XChange Editor",
+  "version": "11.1.2.0",
+  "kind": "wix",
+  "route": "installer",
+  "setup": null,
+  "answers": false
  },
  "tightvnc": {
-  "name": "TightVNC"
+  "name": "TightVNC",
+  "version": "2.8.91",
+  "kind": "wix",
+  "route": "installer",
+  "setup": null,
+  "answers": false
  },
  "1password": {
-  "name": "1Password"
+  "name": "1Password",
+  "version": "8.12.50.20",
+  "kind": "msi",
+  "route": "installer",
+  "setup": null,
+  "answers": false
  },
  "winmerge": {
-  "name": "WinMerge"
+  "name": "WinMerge",
+  "version": "2.16.60.2",
+  "kind": "inno",
+  "route": "nothing x64 to run",
+  "setup": "x86",
+  "answers": false
  },
  "tor-browser": {
-  "name": "Tor Browser"
+  "name": "Tor Browser",
+  "version": "16.0.4",
+  "kind": "nullsoft",
+  "route": "installer",
+  "setup": "x64",
+  "answers": false
  },
  "protoc": {
-  "name": "protoc"
+  "name": "protoc",
+  "version": "36.2",
+  "kind": "zip>portable",
+  "route": "unpacked",
+  "setup": null,
+  "answers": true
  },
  "discord": {
-  "name": "Discord"
+  "name": "Discord",
+  "version": "1.0.9275",
+  "kind": "exe",
+  "route": "unpacked",
+  "setup": "x86",
+  "answers": false
  },
  "github-cli": {
-  "name": "GitHub CLI"
+  "name": "GitHub CLI",
+  "version": "2.108.0",
+  "kind": "wix",
+  "route": "installer",
+  "setup": null,
+  "answers": true
  },
  "msys2": {
-  "name": "MSYS2"
+  "name": "MSYS2",
+  "version": "20261216",
+  "kind": "exe",
+  "route": "installer",
+  "setup": "x64",
+  "answers": true
  },
  "tortoisegit": {
-  "name": "TortoiseGit"
+  "name": "TortoiseGit",
+  "version": "2.19.1.0",
+  "kind": "wix",
+  "route": "installer",
+  "setup": null,
+  "answers": true
  },
  "zerotier": {
-  "name": "ZeroTier"
+  "name": "ZeroTier",
+  "version": "1.16.2",
+  "kind": "msi",
+  "route": "installer",
+  "setup": null,
+  "answers": false
  },
  "ripgrep": {
-  "name": "ripgrep"
+  "name": "ripgrep",
+  "version": "16.0.0",
+  "kind": "zip>portable",
+  "route": "unpacked",
+  "setup": null,
+  "answers": true
  },
  "openoffice": {
-  "name": "OpenOffice"
+  "name": "OpenOffice",
+  "version": "4.117.9818",
+  "kind": "nullsoft",
+  "route": "nothing x64 to run",
+  "setup": "x86",
+  "answers": false
  },
  "telegram": {
-  "name": "Telegram"
+  "name": "Telegram",
+  "version": "7.6.0",
+  "kind": "inno",
+  "route": "unpacked",
+  "setup": "x86",
+  "answers": false
  },
  "remote-desktop": {
-  "name": "Remote Desktop"
+  "name": "Remote Desktop",
+  "version": "1.2.7430.0",
+  "kind": "wix",
+  "route": "installer",
+  "setup": null,
+  "answers": false
  },
  "wix-toolset": {
-  "name": "WiX Toolset"
+  "name": "WiX Toolset",
+  "version": "3.14.1.8722",
+  "kind": "burn",
+  "route": "nothing x64 to run",
+  "setup": "x86",
+  "answers": false
  },
  "yt-dlp": {
-  "name": "yt-dlp"
+  "name": "yt-dlp",
+  "version": "2026.12.12",
+  "kind": "portable",
+  "route": "portable",
+  "setup": "x64",
+  "answers": true
  },
  "draw-io": {
-  "name": "draw.io"
+  "name": "draw.io",
+  "version": "33.0.9",
+  "kind": "wix",
+  "route": "installer",
+  "setup": null,
+  "answers": false
  },
  "cloudflare-warp": {
-  "name": "Cloudflare WARP"
+  "name": "Cloudflare WARP",
+  "version": "26.9.4083.0",
+  "kind": "wix",
+  "route": "installer",
+  "setup": null,
+  "answers": false
  },
  "imageglass": {
-  "name": "ImageGlass"
+  "name": "ImageGlass",
+  "version": "10.1.0.1221",
+  "kind": "msix",
+  "route": "unpacked",
+  "setup": null,
+  "answers": false
  },
  "rocket-chat": {
-  "name": "Rocket.Chat"
+  "name": "Rocket.Chat",
+  "version": "4.20.0",
+  "kind": "nullsoft",
+  "route": "unpacked",
+  "setup": "x86",
+  "answers": false
  },
  "vnc-viewer": {
-  "name": "VNC Viewer"
+  "name": "VNC Viewer",
+  "version": "7.15.1.18",
+  "error": "download: curl: (22) The requested URL returned error: 404"
  },
  "pgadmin-4": {
-  "name": "pgAdmin 4"
+  "name": "pgAdmin 4",
+  "version": "9.20",
+  "kind": "inno",
+  "route": "nothing x64 to run",
+  "setup": "x86",
+  "answers": false
  },
  "wireguard": {
-  "name": "WireGuard"
+  "name": "WireGuard",
+  "version": "1.1.1",
+  "kind": "wix",
+  "route": "installer",
+  "setup": null,
+  "answers": false
  },
  "total-commander": {
-  "name": "Total Commander"
+  "name": "Total Commander",
+  "version": "11.58.1",
+  "kind": "exe",
+  "route": "installer",
+  "setup": "x64",
+  "answers": false
  },
  "adwcleaner": {
-  "name": "AdwCleaner"
+  "name": "AdwCleaner",
+  "version": "8.8.2.649",
+  "kind": "portable",
+  "route": "nothing x64 to run",
+  "setup": "x86",
+  "answers": false
  },
  "keepassxc": {
-  "name": "KeePassXC"
+  "name": "KeePassXC",
+  "version": "2.8.0",
+  "kind": "wix",
+  "route": "installer",
+  "setup": null,
+  "answers": false
  },
  "inno-setup": {
-  "name": "Inno Setup"
+  "name": "Inno Setup",
+  "version": "6.7.3",
+  "kind": "inno",
+  "route": "nothing x64 to run",
+  "setup": "x86",
+  "answers": false
  },
  "evernote": {
-  "name": "Evernote"
+  "name": "Evernote",
+  "version": "11.49.3",
+  "kind": "nullsoft",
+  "route": "unpacked",
+  "setup": "x86",
+  "answers": false
  },
  "file-converter": {
-  "name": "File Converter"
+  "name": "File Converter",
+  "version": "2.2",
+  "kind": "wix",
+  "route": "installer",
+  "setup": null,
+  "answers": false
  },
  "nmap": {
-  "name": "Nmap"
+  "name": "Nmap",
+  "version": "7.80",
+  "kind": "nullsoft",
+  "route": "nothing x64 to run",
+  "setup": "x86",
+  "answers": true
  },
  "cmder": {
-  "name": "Cmder"
+  "name": "Cmder",
+  "version": "v1.3.26",
+  "kind": "zip",
+  "route": "nothing x64 to run",
+  "setup": null,
+  "answers": false
  },
  "github-desktop": {
-  "name": "GitHub Desktop"
+  "name": "GitHub Desktop",
+  "version": "4.0.1",
+  "kind": "wix",
+  "route": "installer",
+  "setup": null,
+  "answers": false
  },
  "rufus": {
-  "name": "Rufus"
+  "name": "Rufus",
+  "version": "4.16",
+  "kind": "portable",
+  "route": "portable",
+  "setup": "x64",
+  "answers": false
  },
  "open-shell": {
-  "name": "Open-Shell"
+  "name": "Open-Shell",
+  "version": "4.4.198",
+  "kind": "exe",
+  "route": "nothing x64 to run",
+  "setup": "x86",
+  "answers": true
  },
  "intellij-idea": {
-  "name": "IntelliJ IDEA"
+  "name": "IntelliJ IDEA",
+  "version": "2025.3",
+  "kind": "nullsoft",
+  "route": "unpacked",
+  "setup": "x86",
+  "answers": false
  },
  "nsis": {
-  "name": "NSIS"
+  "name": "NSIS",
+  "version": "3.13",
+  "error": "the SHA-256 is not that of winget"
  },
  "exiftool": {
-  "name": "ExifTool"
+  "name": "ExifTool",
+  "version": "13.72",
+  "kind": "inno",
+  "route": "installer",
+  "setup": "x64",
+  "answers": true
  },
  "netbeans": {
-  "name": "NetBeans"
+  "name": "NetBeans",
+  "version": "25",
+  "kind": "exe",
+  "route": "installer",
+  "setup": "x64",
+  "answers": false
  },
  "oh-my-posh": {
-  "name": "Oh My Posh"
+  "name": "Oh My Posh",
+  "version": "33.7.0",
+  "kind": "appx",
+  "route": "unpacked",
+  "setup": null,
+  "answers": true
  },
  "xnview": {
-  "name": "XnView"
+  "name": "XnView",
+  "version": "2.52.7",
+  "kind": "inno",
+  "route": "nothing x64 to run",
+  "setup": "x86",
+  "answers": false
  },
  "conemu": {
-  "name": "ConEmu"
+  "name": "ConEmu",
+  "version": "11.230.7240",
+  "kind": "exe",
+  "route": "unpacked",
+  "setup": "x86",
+  "answers": false
  },
  "tortoisesvn": {
-  "name": "TortoiseSVN"
+  "name": "TortoiseSVN",
+  "version": "1.15.0.29830",
+  "error": "the SHA-256 is not that of winget"
  },
  "cpu-z": {
-  "name": "CPU-Z"
+  "name": "CPU-Z",
+  "version": "3.02.1",
+  "kind": "inno",
+  "route": "nothing x64 to run",
+  "setup": "x86",
+  "answers": false
  },
  "doxygen": {
-  "name": "Doxygen"
+  "name": "Doxygen",
+  "version": "1.19.0",
+  "kind": "inno",
+  "route": "nothing x64 to run",
+  "setup": "x86",
+  "answers": true
  },
  "steam": {
-  "name": "Steam"
+  "name": "Steam",
+  "version": "2.10.91.91",
+  "kind": "nullsoft",
+  "route": "nothing x64 to run",
+  "setup": "x86",
+  "answers": false
  },
  "nvm": {
-  "name": "nvm"
+  "name": "nvm",
+  "version": "1.2.2",
+  "kind": "inno",
+  "route": "nothing x64 to run",
+  "setup": "x86",
+  "answers": true
  },
  "jackett": {
-  "name": "Jackett"
+  "name": "Jackett",
+  "version": "0.25.388",
+  "kind": "inno",
+  "route": "nothing x64 to run",
+  "setup": "x86",
+  "answers": false
  },
  "winbox": {
-  "name": "WinBox"
+  "name": "WinBox",
+  "version": "4.5",
+  "kind": "zip>portable",
+  "route": "unpacked",
+  "setup": null,
+  "answers": false
  },
  "dwg-trueview": {
-  "name": "DWG TrueView"
+  "name": "DWG TrueView",
+  "version": "1.0.0.0",
+  "error": "download: curl: (22) The requested URL returned error: 404"
  },
  "erlang": {
-  "name": "Erlang"
+  "name": "Erlang",
+  "version": "29.2.1",
+  "kind": "nullsoft",
+  "route": "unpacked",
+  "setup": "x86",
+  "answers": true
  },
  "neovim": {
-  "name": "Neovim"
+  "name": "Neovim",
+  "version": "0.13.0",
+  "kind": "wix",
+  "route": "installer",
+  "setup": null,
+  "answers": true
  },
  "lockhunter": {
-  "name": "LockHunter"
+  "name": "LockHunter",
+  "version": "3.4.3.146",
+  "kind": "inno",
+  "route": "nothing x64 to run",
+  "setup": "x86",
+  "answers": false
  },
  "sqlite": {
-  "name": "SQLite"
+  "name": "SQLite",
+  "version": "3.55.0",
+  "kind": "zip>portable",
+  "route": "unpacked",
+  "setup": null,
+  "answers": true
  },
  "mysql-workbench": {
-  "name": "MySQL Workbench"
+  "name": "MySQL Workbench",
+  "version": "26.10.0.1",
+  "kind": "wix",
+  "route": "installer",
+  "setup": null,
+  "answers": false
  },
  "asana": {
-  "name": "Asana"
+  "name": "Asana",
+  "version": "2.13.0",
+  "kind": "exe",
+  "route": "unpacked",
+  "setup": "x86",
+  "answers": false
  },
  "box-drive": {
-  "name": "Box Drive"
+  "name": "Box Drive",
+  "version": "2.56.275",
+  "kind": "msi",
+  "route": "installer",
+  "setup": null,
+  "answers": false
  },
  "double-commander": {
-  "name": "Double Commander"
+  "name": "Double Commander",
+  "version": "1.2.13",
+  "kind": "wix",
+  "route": "installer",
+  "setup": null,
+  "answers": false
  },
  "ngrok": {
-  "name": "ngrok"
+  "name": "ngrok",
+  "version": "3.39.13",
+  "error": "no installer for x64 or x86"
  },
  "rstudio": {
-  "name": "RStudio"
+  "name": "RStudio",
+  "version": "2026.12.1+304",
+  "kind": "nullsoft",
+  "route": "unpacked",
+  "setup": "x86",
+  "answers": false
  },
  "naps2": {
-  "name": "NAPS2"
+  "name": "NAPS2",
+  "version": "8.6.1",
+  "kind": "wix",
+  "route": "installer",
+  "setup": null,
+  "answers": false
  },
  "revo-uninstaller": {
-  "name": "Revo Uninstaller"
+  "name": "Revo Uninstaller",
+  "version": "2.7.5",
+  "kind": "inno",
+  "route": "nothing x64 to run",
+  "setup": "x86",
+  "answers": false
  },
  "agent-ransack": {
-  "name": "Agent Ransack"
+  "name": "Agent Ransack",
+  "version": "9.3.3569.1",
+  "kind": "zip>wix",
+  "route": "installer",
+  "setup": null,
+  "answers": false
  },
  "aimp": {
-  "name": "AIMP"
+  "name": "AIMP",
+  "version": "5.10.2418",
+  "error": "download: curl: (22) The requested URL returned error: 404"
  },
  "sublime-text": {
-  "name": "Sublime Text"
+  "name": "Sublime Text",
+  "version": "4.0.0.421500",
+  "kind": "inno",
+  "route": "unpacked",
+  "setup": "x86",
+  "answers": false
  },
  "hwinfo": {
-  "name": "HWiNFO"
+  "name": "HWiNFO",
+  "version": "8.70",
+  "kind": "inno",
+  "route": "nothing x64 to run",
+  "setup": "x86",
+  "answers": false
  },
  "r": {
-  "name": "R"
+  "name": "R",
+  "version": "4.6.2",
+  "kind": "inno",
+  "route": "nothing x64 to run",
+  "setup": "x86",
+  "answers": true
  },
  "fiddler": {
-  "name": "Fiddler"
+  "name": "Fiddler",
+  "version": "6.0.20262.10021",
+  "kind": "nullsoft",
+  "route": "nothing x64 to run",
+  "setup": "x86",
+  "answers": false
  },
  "soapui": {
-  "name": "SoapUI"
+  "name": "SoapUI",
+  "version": "5.10.1",
+  "kind": "exe",
+  "route": "installer",
+  "setup": "x64",
+  "answers": false
  },
  "tailscale": {
-  "name": "Tailscale"
+  "name": "Tailscale",
+  "version": "1.106.6",
+  "kind": "wix",
+  "route": "installer",
+  "setup": null,
+  "answers": true
  },
  "pycharm": {
-  "name": "PyCharm"
+  "name": "PyCharm",
+  "version": "2025.2.6.1",
+  "kind": "nullsoft",
+  "route": "unpacked",
+  "setup": "x86",
+  "answers": false
  },
  "git-lfs": {
-  "name": "Git LFS"
+  "name": "Git LFS",
+  "version": "3.8.1",
+  "kind": "inno",
+  "route": "unpacked",
+  "setup": "x86",
+  "answers": true
  },
  "claude": {
-  "name": "Claude"
+  "name": "Claude",
+  "version": "19.56994.1",
+  "kind": "exe",
+  "route": "unpacked",
+  "setup": "x86",
+  "answers": false
  },
  "epic-games-launcher": {
-  "name": "Epic Games Launcher"
+  "name": "Epic Games Launcher",
+  "version": "1.3.210.0",
+  "kind": "wix",
+  "route": "installer",
+  "setup": null,
+  "answers": false
  },
  "notion": {
-  "name": "Notion"
+  "name": "Notion",
+  "version": "7.48.0",
+  "kind": "nullsoft",
+  "route": "unpacked",
+  "setup": "x86",
+  "answers": false
  },
  "obsidian": {
-  "name": "Obsidian"
+  "name": "Obsidian",
+  "version": "1.16.2",
+  "kind": "nullsoft",
+  "route": "unpacked",
+  "setup": "x86",
+  "answers": false
  },
  "roblox": {
-  "name": "Roblox"
+  "name": "Roblox",
+  "version": "0.747",
+  "kind": "portable",
+  "route": "portable",
+  "setup": "x64",
+  "answers": false
  },
  "battle-net": {
-  "name": "Battle.net"
+  "name": "Battle.net",
+  "version": "2.0.0.4232",
+  "kind": "exe",
+  "route": "nothing x64 to run",
+  "setup": "x86",
+  "answers": false
  },
  "figma": {
-  "name": "Figma"
+  "name": "Figma",
+  "version": "126.13.7",
+  "kind": "wix",
+  "route": "installer",
+  "setup": null,
+  "answers": false
  },
  "capcut": {
-  "name": "CapCut"
+  "name": "CapCut",
+  "version": "10.1.0.4336",
+  "kind": "exe",
+  "route": "installer",
+  "setup": "x64",
+  "answers": false
  }
 }

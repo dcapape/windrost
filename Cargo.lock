@@ -1505,13 +1505,6 @@ name = "i2c"
 version = "0.3.0"
 
 [[package]]
-name = "icu"
-version = "0.3.0"
-dependencies = [
- "comun",
-]
-
-[[package]]
 name = "icu_collections"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1592,6 +1585,13 @@ dependencies = [
  "zerofrom",
  "zerotrie",
  "zerovec",
+]
+
+[[package]]
+name = "icuconv"
+version = "0.3.0"
+dependencies = [
+ "comun",
 ]
 
 [[package]]

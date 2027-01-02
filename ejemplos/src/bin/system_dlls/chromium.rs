@@ -41,6 +41,7 @@ unsafe extern "system" {
 
 #[link(name = "kernel32", kind = "raw-dylib")]
 unsafe extern "system" {
+    fn VirtualAlloc(address: u64, size: u64, kind: u32, protection: u32) -> u64;
     fn VirtualFree(address: u64, size: u64, kind: u32) -> i32;
     fn CreateFileMappingW(
         file: u64,
@@ -128,6 +129,27 @@ unsafe fn placeholders() {
             1,
         );
         check("devolverlo", VirtualFree(place, 0, RELEASE), 1);
+    }
+}
+
+/// The kinds of memory that Delphi and V8 use.
+unsafe fn kinds_of_memory() {
+    const TOP_DOWN: u32 = 0x10_0000;
+    const RESET: u32 = 0x8_0000;
+    /// `PAGE_EXECUTE_READWRITE`, with `PAGE_TARGETS_INVALID`.
+    const GUARDED_CODE: u32 = 0x4000_0040;
+    unsafe {
+        let high = VirtualAlloc(0, 4 * PAGE, COMMIT | TOP_DOWN, READ_WRITE);
+        check("memoria desde arriba", high != 0, true);
+        check(
+            "que ya no importa",
+            VirtualAlloc(high, PAGE, RESET, READ_WRITE),
+            high,
+        );
+        check("devolverla", VirtualFree(high, 0, RELEASE), 1);
+        let code = VirtualAlloc(0, PAGE, RESERVE | COMMIT, GUARDED_CODE);
+        check("código con CFG", code != 0, true);
+        check("devolverlo", VirtualFree(code, 0, RELEASE), 1);
     }
 }
 
@@ -235,6 +257,7 @@ pub fn run() {
     // SAFETY: the pointers are valid during each call, and what is reserved is only used while it is there.
     unsafe {
         placeholders();
+        kinds_of_memory();
         process_block();
         desktops();
         permissions();

@@ -191,6 +191,14 @@ const STACK_RESERVE: u64 = 0x8000;
 const STACK_SIZES: core::ops::RangeInclusive<u64> = 0x2_0000..=0x400_0000;
 
 fn page_flags(protection: u32) -> Result<u64, Status> {
+    const EXECUTABLE: u32 = memory::EXECUTE
+        | memory::EXECUTE_READ
+        | memory::EXECUTE_READ_WRITE
+        | memory::EXECUTE_WRITE_COPY;
+    let protection = match protection & EXECUTABLE {
+        0 => protection,
+        _ => protection & !memory::TARGETS,
+    };
     Ok(match protection {
         // Present, but not for user mode.
         memory::NO_ACCESS => NO_EXECUTE,

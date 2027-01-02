@@ -693,23 +693,6 @@ pub unsafe extern "system" fn InitializeSecurityDescriptor(
     TRUE
 }
 
-/// It would join some permissions into a descriptor.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn BuildSecurityDescriptorW(
-    _owner: u64,
-    _group: u64,
-    _count: u32,
-    _entries: u64,
-    _audit_count: u32,
-    _audit_entries: u64,
-    _old: u64,
-    size: *mut u32,
-    target: *mut u64,
-) -> u32 {
-    unsafe { (*size, *target) = (0, 0) };
-    error::NOT_SUPPORTED
-}
-
 /// `EXPLICIT_ACCESS_W`: which permissions, whether they are granted or taken away, what they extend
 /// to and to whom, which is a `TRUSTEE`.
 #[repr(C)]

@@ -50,7 +50,10 @@ def collect():
         info, route = (json.loads(p.read_text()) if (p := base / "apps" / s / f).exists() else {} for f in ("info.json", "route.json"))
         row = results.setdefault(s, {"name": name})
         row.update({k: info[k] for k in ("version", "kind", "error") if info.get(k)})
-        if route: row["route"], row["setup"] = route["route"], route["setup"]
+        if route:
+            row["route"], row["setup"] = route["route"], route["setup"]
+            # Those of the console are opened with something to answer, and then end.
+            row["answers"] = any(order.startswith("open ") and " | " in order for order in route["orders"])
         if seen := read(s): row["seen"] = seen
 
 STATES = {
@@ -83,7 +86,7 @@ def state_of(row):
             if part in error.lower(): return "not tested", en, es
         return "not tested", error and "It could not be downloaded", error and "No se pudo descargar"
     code = seen["code"]
-    does = bool(seen["windows"]) or code == "0x0"
+    does = bool(seen["windows"]) or code == "0x0" and row.get("answers")
     if does and seen.get("installed"): return "works", "", ""
     small = row.get("setup") == "x86"
     if does:
@@ -100,6 +103,7 @@ def state_of(row):
         if seen["install_code"] == "0x0": return "fails", "Its installer ends well, but installs nothing", "Su instalador acaba bien, pero no instala nada"
         return "fails", f"Its installer fails ({seen['install_code']})", f"Su instalador falla ({seen['install_code']})"
     if code in CODES: return "fails", *(f"{text} ({code})" for text in CODES[code])
+    if code == "0x0": return "fails", "It closes without showing anything", "Se cierra sin mostrar nada"
     if code: return "fails", f"It ends with an error ({code})", f"Termina con un error ({code})"
     return "fails", "It shows no window", "No muestra ninguna ventana"
 
