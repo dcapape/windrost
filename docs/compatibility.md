@@ -908,6 +908,10 @@ with the real ones, on Linux and with Wine, and tested in windrost.
     each request, and not only when the service is opened. Services have no audit lists. The permissions of the manager
     itself cannot be changed.
   - A service can open windows on the desktop, which on Windows are not seen.
+  - What Windows does with a service and windrost does without one is also in the list, always running, for the
+    programs that look for it or need it: `RpcSs`, `DcomLaunch`, `Dhcp`, `Dnscache`, `BFE`, `mpssvc`, `Audiosrv`,
+    `CryptSvc`, `SamSs` and others, and the drivers `Tcpip`, `NDIS`, `AFD` and `NetBT`. They cannot be stopped,
+    changed or deleted, and they are not in the registry. `RpcSs` being there does not mean that there are calls between programs.
 - The task scheduler is part of it. Tasks are kept in `C:\Windows\System32\Tasks`, in the format of Windows, and
   can be made with `schtasks` or with the objects of `taskschd.dll`.
   - They start at a time, at startup, at logon, when they are registered, when the computer is idle, with an event
