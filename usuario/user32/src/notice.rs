@@ -30,7 +30,7 @@ pub const DROP_FILES: u32 = 0x0001_000C;
 
 /// What the thread of a window has done with the finger of `wparam`, which the driver of the touch
 /// screens asks (see `finger::Answer`).
-pub const ABOUT_FINGER: u32 = 0x0001_000A;
+pub const ABOUT_FINGER: u32 = 0x0001_000E;
 
 /// Notifies where the client area is now.
 pub fn moved(window: u64) {

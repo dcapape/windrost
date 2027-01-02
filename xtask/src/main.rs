@@ -1915,7 +1915,7 @@ fn as_gestor(id: &str, title: &str, record: String) -> Result<[Installed; 3]> {
 
 /// What the Start menu shows of the programs that come with windrost, besides the media player and the
 /// web browser. The names are those that the desktop gives them, so that they do not appear twice.
-const START_PROGRAMS: [(&str, &str); 15] = [
+const START_PROGRAMS: [(&str, &str); 16] = [
     ("Archivos", r"C:\Windows\explorer.exe"),
     ("Terminal", r"C:\Windows\System32\consola.exe"),
     ("Teclado en pantalla", r"C:\Windows\System32\osk.exe"),
@@ -2556,7 +2556,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 189] = [
+const SCENARIOS: [Scenario; 190] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,

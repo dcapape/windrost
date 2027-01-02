@@ -48,8 +48,8 @@ pub extern "system" fn GetSystemMetrics(index: i32) -> i32 {
         68 | 69 => 4,                                  // CXDRAG, CYDRAG
         71 | 72 => 15,                                 // CXMENUCHECK, CYMENUCHECK
         80 | 81 => 1,                                  // CMONITORS, SAMEDISPLAYFORMAT
-        94 => crate::finger::kinds(),                 // DIGITIZER
-        95 => crate::finger::most() as i32,           // MAXIMUMTOUCHES
+        94 => crate::finger::kinds(),                  // DIGITIZER
+        95 => crate::finger::most() as i32,            // MAXIMUMTOUCHES
         _ => 0,
     }
 }

@@ -132,7 +132,8 @@ impl Message {
                 // SAFETY: the buffer has the size that is asked for.
                 unsafe {
                     if I_RpcGetBuffer(self) == 0 {
-                        self.buffer.copy_from_nonoverlapping(data.as_ptr(), data.len());
+                        self.buffer
+                            .copy_from_nonoverlapping(data.as_ptr(), data.len());
                         return;
                     }
                 }

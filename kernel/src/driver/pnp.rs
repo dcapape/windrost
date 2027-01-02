@@ -610,7 +610,9 @@ pub fn fail(object: *mut DeviceObject) {
     // Whoever has started it may not have said yet that it works.
     threads::GONE.push(Box::new(move || {
         let _changing = CHANGING.lock();
-        if node.is_gone.load(SeqCst) || find(|other| core::ptr::eq(other, &raw const *node)).is_none() {
+        if node.is_gone.load(SeqCst)
+            || find(|other| core::ptr::eq(other, &raw const *node)).is_none()
+        {
             return;
         }
         let service = with(node.driver as *mut DriverObject, |loaded| {

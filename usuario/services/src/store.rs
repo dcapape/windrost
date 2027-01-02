@@ -196,7 +196,9 @@ pub fn install_own() {
     let known = key.value(MARK).ok();
     let known = known.and_then(|value| registry::number(value.kind, &value.data));
     let known = known.unwrap_or(0);
-    let all = own().into_iter().filter(|(since, _)| u64::from(*since) > known);
+    let all = own()
+        .into_iter()
+        .filter(|(since, _)| u64::from(*since) > known);
     for (_, new) in all {
         if new.save().is_err() {
             return;

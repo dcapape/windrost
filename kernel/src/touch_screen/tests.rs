@@ -14,7 +14,7 @@ pub const COMMAND: &str = "prueba=pantalla-tactil";
 const PROGRAM: &str = r"C:\Pruebas\touch.exe";
 
 /// With room for two fingers: whether each one touches, which one it is and where, up to 4095.
-const FINGER: [u8; 42] = [
+const FINGER: [u8; 44] = [
     0x05, 0x0D, 0x09, 0x22, 0xA1, 2, 0x25, 1, 0x75, 8, 0x95, 1, 0x09, 0x42, 0x81,
     2, // touches
     0x25, 10, 0x09, 0x51, 0x81, 2, // which one

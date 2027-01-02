@@ -78,7 +78,17 @@ pub unsafe extern "system" fn RpcServerRegisterIfEx(
     security: Option<Security>,
 ) -> i32 {
     // SAFETY: the caller guarantees it.
-    unsafe { register(specification, kind, entries, flags, u32::MAX, security, null()) }
+    unsafe {
+        register(
+            specification,
+            kind,
+            entries,
+            flags,
+            u32::MAX,
+            security,
+            null(),
+        )
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -107,14 +117,20 @@ pub unsafe extern "system" fn RpcServerRegisterIf3(
     descriptor: *const u8,
 ) -> i32 {
     // SAFETY: the caller guarantees it.
-    unsafe { register(specification, kind, entries, flags, most, security, descriptor) }
+    unsafe {
+        register(
+            specification,
+            kind,
+            entries,
+            flags,
+            most,
+            security,
+            descriptor,
+        )
+    }
 }
 
-unsafe fn unregister(
-    specification: *const Specification,
-    kind: *const Uuid,
-    waits: bool,
-) -> i32 {
+unsafe fn unregister(specification: *const Specification, kind: *const Uuid, waits: bool) -> i32 {
     // SAFETY: the caller guarantees both, or they are null.
     unsafe {
         let wanted = specification.as_ref().map(|one| &one.id);
@@ -334,7 +350,13 @@ pub unsafe extern "system" fn RpcMgmtIsServerListening(handle: u64) -> i32 {
     }
     // SAFETY: the caller guarantees it.
     let result = unsafe { binding::association(handle, null()) }.and_then(|(server, _)| {
-        server.call(&management::INTERFACE, None, management::IS_LISTENING, &[], false)
+        server.call(
+            &management::INTERFACE,
+            None,
+            management::IS_LISTENING,
+            &[],
+            false,
+        )
     });
     match result {
         Ok(answer) if answer.get(4..8).is_some_and(|all| all != [0; 4]) => error::OK,
@@ -407,7 +429,11 @@ pub unsafe extern "system" fn RpcSmAllocate(size: usize, error: *mut i32) -> *mu
     // SAFETY: the caller guarantees it, or it is null.
     unsafe {
         if let Some(error) = error.as_mut() {
-            *error = if block.is_null() { error::OUT_OF_MEMORY } else { error::OK };
+            *error = if block.is_null() {
+                error::OUT_OF_MEMORY
+            } else {
+                error::OK
+            };
         }
     }
     block

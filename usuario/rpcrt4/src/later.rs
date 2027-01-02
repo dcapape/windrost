@@ -185,8 +185,7 @@ unsafe fn start(
         if !(how::NONE..=how::CALLBACK).contains(&known.how) {
             return Err(error::INVALID_ARGUMENT);
         }
-        let mut arguments: Box<[u64]> =
-            core::slice::from_raw_parts(stack, size.div_ceil(8)).into();
+        let mut arguments: Box<[u64]> = core::slice::from_raw_parts(stack, size.div_ceil(8)).into();
         let prepared = Box::new(prepare(arguments.as_mut_ptr().cast())?);
         let mut thread = 0;
         if known.how == how::APC {

@@ -3,8 +3,8 @@
 use crate::native::*;
 use crate::window::with;
 use crate::{
-    Bool, FALSE, Procedure, TRUE, copy_data, edit, finger, frame, hooks, input, narrow, notice, raw,
-    shared, watch_devices, window,
+    Bool, FALSE, Procedure, TRUE, copy_data, edit, finger, frame, hooks, input, narrow, notice,
+    raw, shared, watch_devices, window,
 };
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
