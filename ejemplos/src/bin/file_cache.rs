@@ -200,9 +200,22 @@ fn after_restarting() {
     power("/s");
 }
 
+/// With only some programs, the services are not open until somebody asks them something, and they are the
+/// ones that note down what is used.
+fn open_services() {
+    let asked = std::process::Command::new("sc").arg("query").output();
+    println!(
+        "servicios: {}",
+        asked.is_ok_and(|asked| asked.status.success())
+    );
+}
+
 fn main() {
     if !fs::exists(r"C:\Windows\System32\zonas.txt").unwrap() {
         std::process::exit(2);
+    }
+    if std::env::args().nth(1).as_deref() == Some("restart") {
+        open_services();
     }
     match std::env::args().nth(1).as_deref() {
         Some("restart") if fs::exists(MARK).unwrap() => after_restarting(),

@@ -184,10 +184,21 @@ fn wait_for(wanted: &[&str]) -> bool {
     true
 }
 
+/// With only some programs, the services are not open until somebody asks them something, and they are the
+/// ones that tell the windows.
+fn open_services() {
+    let asked = std::process::Command::new("sc").arg("query").output();
+    println!(
+        "servicios: {}",
+        asked.is_ok_and(|asked| asked.status.success())
+    );
+}
+
 fn main() {
     if !fs::exists(r"C:\Windows\System32\zonas.txt").unwrap() {
         std::process::exit(2);
     }
+    open_services();
     let name: Vec<u16> = "avisos\0".encode_utf16().collect();
     let class = Class {
         style: 0,

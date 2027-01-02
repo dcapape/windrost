@@ -551,12 +551,10 @@ fn attention() {
         let all: Vec<Key> = down
             .chain(keys.iter().rev().map(|&code| press(code, 2)))
             .collect();
-        check(
-            "pretending it",
-            SendInput(6, all.as_ptr(), size_of::<Key>() as i32),
-            6,
-        );
-        check("it is a hot key", count(attend(Duration::from_secs(1))), 1);
+        // From another thread: the hook of whoever pretends it is not asked, because it is waiting.
+        let sent = std::thread::spawn(move || SendInput(6, all.as_ptr(), size_of::<Key>() as i32));
+        check("it is a hot key", count(attend(Duration::from_secs(2))), 1);
+        check("pretending it", sent.join().unwrap_or(0), 6);
         check("the hook sees it", SEEN.swap(0, SeqCst), 2);
         println!("attention: press it");
         check(
