@@ -35,7 +35,7 @@ pub const LATER: Id = 1 << 62;
 pub const TRANSACTED: Id = 1 << 61;
 const MACHINE_MICROSOFT: Id = LATER;
 const MACHINE_WINDOWS: Id = LATER + 1;
-const CURRENT_VERSION: Id = LATER + 2;
+pub const CURRENT_VERSION: Id = LATER + 2;
 const UNINSTALL: Id = LATER + 3;
 /// The Visual C++ package, which many `winget` programs ask for and whose installer, a 32-bit one,
 /// does not work in windrost. What they almost always look for in it, `VCRUNTIME140.dll`, is already

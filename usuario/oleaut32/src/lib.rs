@@ -34,6 +34,7 @@ mod types;
 mod value;
 mod values;
 mod variant;
+mod wic;
 mod wire;
 
 use comun::user::process_heap;

@@ -363,6 +363,29 @@ fn setting_of(start: &str) -> Option<u32> {
     }
 }
 
+fn cycle() {
+    let device = open(WHOLE);
+    check("cycling", device.ask(CYCLE, &[], &mut []).0, 0);
+    drop(device);
+    // It says that it is done before it starts.
+    thread::sleep(Duration::from_secs(1));
+}
+
+/// `services.exe` starts what is plugged in, and looks for it every two seconds. If it looks while its
+/// driver is being restarted, and then when it has been plugged in again, it finds it the same both
+/// times: it has to be started too. Without that, about half of these were left without their driver.
+fn cycle_after_restarting() {
+    let id = find(WHOLE).expect("it is there").id;
+    for turn in 0..8 {
+        let result = drivers::change(&id, State::Restarted);
+        check("restarting it", result, Ok(()));
+        thread::sleep(Duration::from_millis(turn * 130));
+        cycle();
+        check("it comes back", wait(|| problem(WHOLE) == Some(0)), true);
+        thread::sleep(Duration::from_millis(turn * 370));
+    }
+}
+
 fn round(subject: &Subject, turn: usize) {
     println!("--- {} ---", subject.name);
     let folder = format!(r"C:\Pruebas\{}", subject.name);
@@ -409,10 +432,12 @@ fn round(subject: &Subject, turn: usize) {
     }
 
     println!("As if it was plugged in again.");
-    let device = open(WHOLE);
-    check("cycling", device.ask(CYCLE, &[], &mut []).0, 0);
-    drop(device);
-    thread::sleep(Duration::from_secs(1));
+    cycle();
+    check("it comes back", wait(|| problem(WHOLE) == Some(0)), true);
+    echo("it works", &open(WHOLE), 1000);
+    if !subject.has_framework {
+        cycle_after_restarting();
+    }
     check("it comes back", wait(|| problem(WHOLE) == Some(0)), true);
     echo("it works", &open(WHOLE), 1000);
 

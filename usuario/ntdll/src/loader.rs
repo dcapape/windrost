@@ -10,7 +10,7 @@ use crate::{heap, path, peb, thread};
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
-use comun::libraries::STAND_INS;
+use comun::libraries::{ELSEWHERE, STAND_INS};
 use comun::nt::{
     CURRENT_PROCESS, IoStatus, ObjectAttributes, Peb, RuntimeFunction, Status, UnicodeString, file,
     memory,
@@ -224,11 +224,31 @@ fn other_name(name: &CStr) -> Option<&CStr> {
     CStr::from_bytes_with_nul(known.leak()).ok()
 }
 
-/// Address of a function, following those that forward to another DLL.
-fn resolve(base: u64, symbol: Symbol, pending: &mut Vec<&'static Module>) -> Result<u64> {
-    let mut found = find_export(base, symbol).or_else(|status| match symbol {
+fn find_by_any_name(base: u64, symbol: Symbol) -> Result<Export> {
+    find_export(base, symbol).or_else(|status| match symbol {
         Symbol::Name(name) => find_export(base, Symbol::Name(other_name(name).ok_or(status)?)),
         Symbol::Ordinal(_) => Err(status),
+    })
+}
+
+/// The DLL that has the functions that a loaded one lacks.
+fn elsewhere(base: u64) -> Option<&'static str> {
+    let modules = MODULES.lock();
+    let module = modules.iter().find(|module| module.base == base)?;
+    let name = path::units(&module.base_name);
+    let is = |other: &str| same_name(name, &other.encode_utf16().collect::<Vec<_>>());
+    let found = ELSEWHERE.into_iter().find(|(asked, _)| is(asked));
+    found.map(|(_, other)| other)
+}
+
+/// Address of a function, following those that forward to another DLL.
+fn resolve(base: u64, symbol: Symbol, pending: &mut Vec<&'static Module>) -> Result<u64> {
+    let mut found = find_by_any_name(base, symbol).or_else(|status| {
+        let (Symbol::Name(_), Some(other)) = (symbol, elsewhere(base)) else {
+            return Err(status);
+        };
+        let other: Vec<u16> = other.encode_utf16().collect();
+        find_by_any_name(load(&other, pending)?.base, symbol)
     })?;
     for _ in 0..8 {
         let text = match found {
@@ -317,6 +337,11 @@ pub fn each_module(mut visit: impl FnMut(u64, u32, &[u16])) {
     }
 }
 
+/// Many programs look for functions in it without loading it, because on Windows it always is.
+const KERNEL_BASE: &str = "kernelbase.dll";
+const CPP_LIBRARY: &str = "msvcp140.dll";
+const SYSTEM: &str = r"C:\Windows\System32\";
+
 /// Real name of the DLLs that on Windows are just another name for a system one.
 fn real_name(name: &[u16]) -> Option<&'static str> {
     let starts = |prefix: &str| {
@@ -325,7 +350,10 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
     };
     let is = |other: &str| same_name(name, &other.encode_utf16().collect::<Vec<_>>());
     let any = |prefixes: &[&str]| prefixes.iter().any(|prefix| starts(prefix));
-    if is("ole32.dll")
+    // The functions that are in `kernelbase.dll` and not in `kernel32.dll`.
+    if is(KERNEL_BASE) || starts("api-ms-win-core-synch-l1-2-") {
+        Some(KERNEL_BASE)
+    } else if is("ole32.dll")
         || any(&[
             "api-ms-win-core-winrt-",
             "api-ms-win-core-com-",
@@ -428,11 +456,10 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
     .into_iter()
     .any(is)
     {
-        Some("msvcp140.dll")
+        Some(CPP_LIBRARY)
     } else if starts("api-ms-win-")
         || starts("ext-ms-win-advapi32-")
         || [
-            "kernelbase.dll",
             "advapi32.dll",
             "userenv.dll",
             "bcryptprimitives.dll",
@@ -746,22 +773,36 @@ fn find_or_map(name: &[u16]) -> Result<&'static Module> {
     if !file_name(&name).contains(&(b'.' as u16)) {
         name.extend(".dll".encode_utf16());
     }
+    let mut candidates: Vec<Vec<u16>> = Vec::new();
+    let mut last = None;
     if let Some(real) = real_name(file_name(&name)) {
-        name = real.encode_utf16().collect();
+        let wide: Vec<u16> = real.encode_utf16().collect();
+        // The companions of the C++ library are inside the one of windrost, but not inside that of
+        // Microsoft: a program that brings it also brings them, like Zoom.
+        if real == CPP_LIBRARY && !same_name(file_name(&name), &wide) {
+            let library = find_or_map(&wide)?;
+            if is_incomplete(library) {
+                return Ok(library);
+            }
+            name = file_name(&name).to_vec();
+            last = Some([SYSTEM, real].concat().encode_utf16().collect());
+        } else {
+            name = wide;
+        }
     }
     if let Some(module) = find_module(file_name(&name)) {
         return Ok(module);
     }
 
-    let mut candidates: Vec<Vec<u16>> = Vec::new();
     if file_name(&name).len() != name.len() {
         candidates.push(name);
     } else {
-        // First next to the program and then in the system folder, except `kernel32`, which is
-        // always the system one.
+        // First next to the program and then in the system folder, except `kernel32` and
+        // `kernelbase`, which are always the system ones.
         let program = path::units(&program().full_name);
         let folder = &program[..program.len() - file_name(program).len()];
-        if !same_name(&name, &"kernel32.dll".encode_utf16().collect::<Vec<_>>()) {
+        let is = |other: &str| same_name(&name, &other.encode_utf16().collect::<Vec<_>>());
+        if !is("kernel32.dll") && !is(KERNEL_BASE) {
             candidates.push([folder, &name].concat());
         }
         let inside = |folder: &Vec<u16>| {
@@ -772,7 +813,7 @@ fn find_or_map(name: &[u16]) -> Result<&'static Module> {
         let folders = FOLDERS.lock();
         candidates.extend(folders.loading.last().map(inside));
         candidates.extend(folders.first.as_ref().map(inside));
-        let system: Vec<u16> = r"C:\Windows\System32\".encode_utf16().collect();
+        let system: Vec<u16> = SYSTEM.encode_utf16().collect();
         candidates.push([&system[..], &name].concat());
         candidates.extend(folders.more.iter().map(|(_, folder)| inside(folder)));
         drop(folders);
@@ -784,7 +825,7 @@ fn find_or_map(name: &[u16]) -> Result<&'static Module> {
         }
     }
 
-    for candidate in candidates {
+    for candidate in candidates.into_iter().chain(last) {
         match map_file(&candidate) {
             Ok(base) => {
                 let module = register(base, &candidate);
@@ -874,7 +915,7 @@ fn link_imports(module: &'static Module, pending: &mut Vec<&'static Module>) -> 
 /// Is it a windrost DLL that may lack functions of the Windows one? The missing ones only count as an
 /// error if the program gets to use them.
 fn is_incomplete(module: &Module) -> bool {
-    let system: Vec<u16> = r"C:\Windows\System32\".encode_utf16().collect();
+    let system: Vec<u16> = SYSTEM.encode_utf16().collect();
     let path = path::units(&module.full_name);
     path.len() > system.len() && same_name(&path[..system.len()], &system)
 }
@@ -1262,15 +1303,27 @@ pub unsafe extern "system" fn LdrGetDllHandle(
     if !name.contains(&(b'.' as u16)) {
         name.extend(".dll".encode_utf16());
     }
-    if let Some(real) = real_name(&name) {
+    // The companions that the program brings have their own name.
+    if let Some(real) = real_name(&name).filter(|_| find_module(&name).is_none()) {
         name = real.encode_utf16().collect();
     }
-    match find_module(&name) {
-        Some(module) => {
+    if let Some(module) = find_module(&name) {
+        unsafe { *base = module.base };
+        return Status::SUCCESS;
+    }
+    if !same_name(&name, &KERNEL_BASE.encode_utf16().collect::<Vec<_>>()) {
+        return Status::DLL_NOT_FOUND;
+    }
+    // It is loaded the first time that someone asks for it.
+    let _locked = Locked::new();
+    let mut pending = Vec::new();
+    let loaded = load(&name, &mut pending);
+    match loaded.and_then(|module| initialize(pending).map(|()| module)) {
+        Ok(module) => {
             unsafe { *base = module.base };
             Status::SUCCESS
         }
-        None => Status::DLL_NOT_FOUND,
+        Err(status) => status,
     }
 }
 
