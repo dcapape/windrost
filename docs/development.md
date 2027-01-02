@@ -224,7 +224,7 @@ UEFI ones also have half as much memory again, because the firmware keeps a part
 | `taskbar-bluetooth` | The Bluetooth icon of the taskbar and its menu, with the made-up radio |
 | `touchpad` | A made-up touchpad moves the pointer, scrolls with two fingers and presses the right button with two in front of a program. The virtual machines do not have any |
 | `usb-kernel`, `usb-input` | The USB controller, with a disc drive, a keyboard and a mouse of VirtualBox |
-| `touch-screen` | The touch screen of VirtualBox, with each gesture, the messages of each finger, its driver being killed and opened again, typing with the on-screen keyboard, also in a window of an administrator, and answering `consent.exe` with a finger. Only on Linux |
+| `touch-screen` | The touch screen of VirtualBox, with each gesture, the messages of each finger, its driver being stopped and opened again, typing with the on-screen keyboard, also in a window of an administrator, and answering `consent.exe` with a finger. Only on Linux |
 | `touch-screen-i2c` | A made-up touch screen through I2C, like the touchpad, which the real driver reads for a program |
 | `usb-stick` | Two USB sticks made by the test, one of them plugged in and out while it is used, and what is in it afterwards, read from Windows |
 | `usb-eject` | Ejecting a stick in each of the ways that programs have, with something open in it and without |

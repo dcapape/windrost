@@ -119,11 +119,33 @@ fn an_old_one_with_a_single_finger() {
         finger.on((1000, 1000), 0),
         Finger {
             number: 0,
-            x: 499,
+            x: 500,
             y: 0
         }
     );
     assert_eq!(screen.read(&[0, 0, 0xF4, 1, 0, 0]), Some(vec![]));
+}
+
+/// VirtualBox counts up to 32767, and rounds down.
+#[test]
+fn every_pixel_comes_back() {
+    let one = [
+        0x05, 0x0D, 0x09, 0x04, 0xA1, 0x01, 0x15, 0x00, 0x25, 0x01, 0x75, 0x08, 0x95, 0x01, 0x09,
+        0x42, 0x81, 0x02, 0x05, 0x01, 0x26, 0xFF, 0x7F, 0x75, 0x10, 0x09, 0x30, 0x81, 0x02, 0x09,
+        0x31, 0x81, 0x02, 0xC0,
+    ];
+    let mut screen = Screen::find(&parse(&one).unwrap(), 0).unwrap();
+    for (width, height) in [(1024i32, 768), (1920, 1080), (3840, 2160)] {
+        for x in 0..width {
+            let y = x % height;
+            let [(a, b), (c, d)] = [(x, width), (y, height)].map(|(at, size)| {
+                let [low, high, ..] = (at * 32767 / size).to_le_bytes();
+                (low, high)
+            });
+            let finger = screen.read(&[0, 1, a, b, c, d]).unwrap()[0].on((width, height), 0);
+            assert_eq!((finger.x, finger.y), (x, y));
+        }
+    }
 }
 
 #[test]

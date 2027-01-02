@@ -90,6 +90,7 @@ unsafe extern "system" {
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
+    fn FreeConsole() -> i32;
     fn OpenProcess(access: u32, inherit: i32, process: u32) -> usize;
 }
 
@@ -365,16 +366,18 @@ fn main() -> Result {
     }
 }
 
-/// With only some programs, the services are not open until somebody asks them something.
-fn open_service() {
-    // It is already open if the system has had time.
-    _ = Command::new(r"C:\Windows\System32\sc.exe")
-        .args(["start", "TabletInputService"])
-        .output();
+/// Starts or stops the driver.
+fn manage(what: &str) -> Result<bool> {
+    let done = Command::new(r"C:\Windows\System32\sc.exe")
+        .args([what, "TabletInputService"])
+        .output()?;
+    Ok(done.status.success())
 }
 
 fn whole() -> Result {
-    open_service();
+    // With only some programs, the services are not open until somebody asks them something. It is
+    // already open if the system has had time.
+    manage("start")?;
     let (window, edit) = create(CORNER, (800, 400));
     // The driver looks for the screen every two seconds.
     attend(6000, || false);
@@ -399,13 +402,17 @@ fn whole() -> Result {
     unsafe { UnregisterTouchWindow(window) };
     WAY.store(AS_A_MOUSE, Relaxed);
 
-    // It is outside the kernel: when it dies, it is opened again and nothing else happens.
+    // It is outside the kernel, but it has the level of the system: nobody can kill it, and an
+    // administrator can stop it.
     let killed = Command::new(r"C:\Windows\System32\taskkill.exe")
         .args(["/f", "/im", "touchscreen.exe"])
         .output()?;
     println!("driver matado: {}", killed.status.success());
+    println!("driver parado: {}", manage("stop")?);
+    attend(3000, || false);
+    println!("y abierto: {}", manage("start")?);
     attend(6000, || false);
-    println!("tras morir: {:?}", ask("tras morir"));
+    println!("tras abrirlo: {:?}", ask("tras abrirlo"));
 
     open_keyboard()?;
     println!("se abre: {}", attend(20_000, || keyboard() != 0));
@@ -496,7 +503,14 @@ fn as_user() -> Result {
 }
 
 fn as_administrator() -> Result {
-    let (_, edit) = create(CORNER, (800, 400));
+    // Its console has a window of its own, which would be in front.
+    unsafe { FreeConsole() };
+    let (window, edit) = create(CORNER, (800, 400));
+    attend(2000, || false);
+    unsafe {
+        SetForegroundWindow(window);
+        SetFocus(edit);
+    }
     fs::write(report()?, "lista")?;
     attend(30_000, || written(edit) == "hola");
     attend(700, || false);
@@ -506,7 +520,7 @@ fn as_administrator() -> Result {
 
 /// The fingers that the kernel makes up, over and over: one in the middle, and one at each side.
 fn inside_a_laptop() -> Result {
-    open_service();
+    manage("start")?;
     let size = unsafe { [0, 1].map(|which| GetSystemMetrics(which)) };
     WAY.store(AS_POINTERS, Relaxed);
     create((0, 0), (size[0], size[1]));
@@ -518,7 +532,7 @@ fn inside_a_laptop() -> Result {
         place.is_some_and(|place: [i32; 2]| (0..2).all(|at| (place[at] - wanted[at]).abs() <= 2))
     };
     let all = [2, 1, 3];
-    let is_done = attend(60_000, || {
+    let is_done = attend(20_000, || {
         let seen = SEEN.lock().unwrap();
         all.iter()
             .all(|&at| seen.iter().any(|text| is_at(text, at)))
