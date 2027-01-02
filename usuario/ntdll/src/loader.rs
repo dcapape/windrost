@@ -339,6 +339,8 @@ pub fn each_module(mut visit: impl FnMut(u64, u32, &[u16])) {
 
 /// Many programs look for functions in it without loading it, because on Windows it always is.
 const KERNEL_BASE: &str = "kernelbase.dll";
+const CPP_LIBRARY: &str = "msvcp140.dll";
+const SYSTEM: &str = r"C:\Windows\System32\";
 
 /// Real name of the DLLs that on Windows are just another name for a system one.
 fn real_name(name: &[u16]) -> Option<&'static str> {
@@ -454,7 +456,7 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
     .into_iter()
     .any(is)
     {
-        Some("msvcp140.dll")
+        Some(CPP_LIBRARY)
     } else if starts("api-ms-win-")
         || starts("ext-ms-win-advapi32-")
         || [
@@ -771,14 +773,27 @@ fn find_or_map(name: &[u16]) -> Result<&'static Module> {
     if !file_name(&name).contains(&(b'.' as u16)) {
         name.extend(".dll".encode_utf16());
     }
+    let mut candidates: Vec<Vec<u16>> = Vec::new();
+    let mut last = None;
     if let Some(real) = real_name(file_name(&name)) {
-        name = real.encode_utf16().collect();
+        let wide: Vec<u16> = real.encode_utf16().collect();
+        // The companions of the C++ library are inside the one of windrost, but not inside that of
+        // Microsoft: a program that brings it also brings them, like Zoom.
+        if real == CPP_LIBRARY && !same_name(file_name(&name), &wide) {
+            let library = find_or_map(&wide)?;
+            if is_incomplete(library) {
+                return Ok(library);
+            }
+            name = file_name(&name).to_vec();
+            last = Some([SYSTEM, real].concat().encode_utf16().collect());
+        } else {
+            name = wide;
+        }
     }
     if let Some(module) = find_module(file_name(&name)) {
         return Ok(module);
     }
 
-    let mut candidates: Vec<Vec<u16>> = Vec::new();
     if file_name(&name).len() != name.len() {
         candidates.push(name);
     } else {
@@ -798,7 +813,7 @@ fn find_or_map(name: &[u16]) -> Result<&'static Module> {
         let folders = FOLDERS.lock();
         candidates.extend(folders.loading.last().map(inside));
         candidates.extend(folders.first.as_ref().map(inside));
-        let system: Vec<u16> = r"C:\Windows\System32\".encode_utf16().collect();
+        let system: Vec<u16> = SYSTEM.encode_utf16().collect();
         candidates.push([&system[..], &name].concat());
         candidates.extend(folders.more.iter().map(|(_, folder)| inside(folder)));
         drop(folders);
@@ -810,7 +825,7 @@ fn find_or_map(name: &[u16]) -> Result<&'static Module> {
         }
     }
 
-    for candidate in candidates {
+    for candidate in candidates.into_iter().chain(last) {
         match map_file(&candidate) {
             Ok(base) => {
                 let module = register(base, &candidate);
@@ -900,7 +915,7 @@ fn link_imports(module: &'static Module, pending: &mut Vec<&'static Module>) -> 
 /// Is it a windrost DLL that may lack functions of the Windows one? The missing ones only count as an
 /// error if the program gets to use them.
 fn is_incomplete(module: &Module) -> bool {
-    let system: Vec<u16> = r"C:\Windows\System32\".encode_utf16().collect();
+    let system: Vec<u16> = SYSTEM.encode_utf16().collect();
     let path = path::units(&module.full_name);
     path.len() > system.len() && same_name(&path[..system.len()], &system)
 }
@@ -1288,7 +1303,8 @@ pub unsafe extern "system" fn LdrGetDllHandle(
     if !name.contains(&(b'.' as u16)) {
         name.extend(".dll".encode_utf16());
     }
-    if let Some(real) = real_name(&name) {
+    // The companions that the program brings have their own name.
+    if let Some(real) = real_name(&name).filter(|_| find_module(&name).is_none()) {
         name = real.encode_utf16().collect();
     }
     if let Some(module) = find_module(&name) {
