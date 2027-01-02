@@ -93,7 +93,7 @@ All of these were taken inside windrost, running in a virtual machine.
 
 ### Requirements
 
-- 64-bit Windows, where windrost is built.
+- 64-bit Windows, where windrost is built. It can also be built [on Linux](docs/development.md#on-linux).
 - [Rust](https://rustup.rs) and [VirtualBox](https://www.virtualbox.org).
 - An Internet connection the first time, to download the [third-party components](#third-party-components).
 

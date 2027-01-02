@@ -5,6 +5,7 @@ extern crate alloc;
 mod adapter;
 mod apps;
 mod benchmark;
+#[cfg_attr(not(windows), path = "no_clipboard.rs")]
 mod clipboard;
 mod components;
 mod digest;
@@ -18,12 +19,16 @@ mod air;
 mod icons;
 mod images;
 mod iso;
+#[cfg(windows)]
 mod keyboards;
+#[cfg(windows)]
 mod languages;
 #[path = "../../usuario/gestor/src/link.rs"]
 mod link;
+#[cfg(windows)]
 mod nations;
 mod radio;
+mod regional;
 mod shared;
 #[path = "../../usuario/gestor/src/shortcut.rs"]
 #[allow(dead_code)]
@@ -31,6 +36,7 @@ mod shortcut;
 mod sound;
 mod stick;
 mod vbox;
+#[cfg(windows)]
 mod zones;
 
 use components::Graphics;
@@ -38,11 +44,13 @@ use comun::keeper;
 use images::Image;
 use link::START_MENU;
 use radio::Radio;
+#[cfg(windows)]
 use std::collections::HashSet;
 use std::error::Error;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::net::UdpSocket;
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
@@ -932,6 +940,9 @@ Usage: cargo xtask <command>
   drivers <folder> <https://address>
                 prepares in target/drivers a catalogue of drivers, to publish it at that
                 address: each one in a folder, with its license
+  regional <image.iso>
+                outside Windows, takes the time zones, countries, keyboards and languages
+                from an image of windrost that was built there
   disk <file.vhd>
                 makes a disk for a machine made by hand: windrost does not format any other
   measure [times] measures how fast windrost runs in a temporary machine
@@ -985,6 +996,7 @@ fn main() -> ExitCode {
         ["apps", ref names @ ..] => apps::run(names),
         ["drivers", folder, address] => drivers::run(Path::new(folder), address),
         ["disk", path] => new_disk(Path::new(path)),
+        ["regional", image] => regional::take_from(Path::new(image)),
         ["measure", ref arguments @ ..] => benchmark::run(arguments),
         ["components", ref arguments @ ..] => components::run(arguments),
         ["gestor", ref arguments @ ..] => run_installed(MANAGER, arguments),
@@ -1081,13 +1093,60 @@ struct Build {
     files: Vec<Installed>,
 }
 
-/// Rust folder with what is needed to link Windows programs.
-fn windows_tools() -> Result<String> {
-    let sysroot = Command::new("rustc")
-        .args(["--print", "sysroot"])
-        .output()?;
-    let sysroot = String::from_utf8(sysroot.stdout)?.trim().replace('\\', "/");
-    Ok(format!("{sysroot}/lib/rustlib/{WINDOWS}"))
+/// What Rust answers about itself.
+fn ask_rust(arguments: &[&str]) -> Result<String> {
+    let output = Command::new("rustc").args(arguments).output()?;
+    Ok(String::from_utf8(output.stdout)?.trim().replace('\\', "/"))
+}
+
+/// One of the linkers that Rust ships, without the end of its name.
+fn linker(name: &str) -> Result<String> {
+    let host = match cfg!(windows) {
+        true => WINDOWS.into(),
+        false => ask_rust(&["--print", "host-tuple"])?,
+    };
+    let sysroot = ask_rust(&["--print", "sysroot"])?;
+    let end = std::env::consts::EXE_SUFFIX;
+    Ok(format!("{sysroot}/lib/rustlib/{host}/bin/{name}{end}"))
+}
+
+/// The libraries with which Rust links Windows programs. On Windows they come with it. Other systems
+/// download the same ones, which are those of its version.
+fn windows_libraries() -> Result<String> {
+    let inner = format!("lib/rustlib/{WINDOWS}/lib/self-contained");
+    if cfg!(windows) {
+        return Ok(format!("{}/{inner}", ask_rust(&["--print", "sysroot"])?));
+    }
+    let version = ask_rust(&["--version"])?;
+    let version = version.split(' ').nth(1).ok_or("Rust has no version")?;
+    let name = format!("rust-mingw-{version}-{WINDOWS}");
+    let target = root().join("target");
+    let found = target.join(&name).join("rust-mingw").join(inner);
+    if !found.exists() {
+        fs::create_dir_all(&target)?;
+        let file = format!("{name}.tar.xz");
+        let (url, archive) = (format!("{RUST}/{file}"), target.join(&file));
+        components::save(&url, &archive)?;
+        let list = components::fetch(&format!("{url}.sha256"))?;
+        components::check_hash(&archive, &list, &file)?;
+        components::extract(&archive, &target)?;
+        fs::remove_file(&archive)?;
+    }
+    Ok(found.display().to_string())
+}
+
+/// Where Rust publishes its parts.
+const RUST: &str = "https://static.rust-lang.org/dist";
+
+/// What links a program with the startup of the C library, also outside Windows.
+fn startup_flags() -> Result<Vec<String>> {
+    let mut flags = vec![format!("-Clink-arg=-B{}", llvm_linker()?)];
+    if !cfg!(windows) {
+        // With that of Rust, and not with that of the `gcc` of this system.
+        flags.push("-Clink-self-contained=yes".into());
+        flags.push(format!("-Lnative={}", windows_libraries()?));
+    }
+    Ok(flags)
 }
 
 /// A folder where this program is called `dlltool.exe`. What a library needs only while it is being
@@ -1095,7 +1154,12 @@ fn windows_tools() -> Result<String> {
 fn dlltool_folder() -> Result<PathBuf> {
     let folder = root().join("target/dlltool");
     fs::create_dir_all(&folder)?;
-    let (own, copy) = (std::env::current_exe()?, folder.join("dlltool.exe"));
+    let name = match cfg!(windows) {
+        true => "dlltool.exe",
+        // What is built for Windows on another system looks for this one.
+        false => "x86_64-w64-mingw32-dlltool",
+    };
+    let (own, copy) = (std::env::current_exe()?, folder.join(name));
     let age = |path: &Path| fs::metadata(path).and_then(|data| data.modified()).ok();
     if age(&copy).is_none_or(|copy| age(&own).is_some_and(|own| own > copy)) {
         // The copy has the same date.
@@ -1110,7 +1174,7 @@ fn import_library(definition: &Path, dll: &str, library: &str) -> Result {
     let functions = String::from_utf8(read(definition)?)?;
     let named = definition.with_extension("with-name.def");
     fs::write(&named, format!("LIBRARY \"{dll}\"\n{functions}"))?;
-    let output = Command::new(format!("{}/bin/gcc-ld/lld-link.exe", windows_tools()?))
+    let output = Command::new(linker("gcc-ld/lld-link")?)
         .args(["/lib", "/machine:x64"])
         .arg(format!("/def:{}", named.display()))
         .arg(format!("/out:{library}"))
@@ -1125,11 +1189,11 @@ fn import_library(definition: &Path, dll: &str, library: &str) -> Result {
 /// A folder where `gcc` finds LLVM's linker as if it were its own, since the `gcc` that Rust ships
 /// ignores `-fuse-ld`. When two crates import from the same DLL, GNU's linker leaves the functions of
 /// one of them without an address.
-fn llvm_linker(tools: &str) -> Result<String> {
+fn llvm_linker() -> Result<String> {
     let folder = root().join("target/linker");
     fs::create_dir_all(&folder)?;
-    let linker = folder.join("ld.exe");
-    let original = PathBuf::from(format!("{tools}/bin/rust-lld.exe"));
+    let original = PathBuf::from(linker("rust-lld")?);
+    let linker = folder.join(format!("ld{}", std::env::consts::EXE_SUFFIX));
     let size = |path: &Path| fs::metadata(path).map(|data| data.len()).ok();
     // The one that is there may be that of another version of Rust. If it is not, it stays, because
     // someone may be using it.
@@ -1137,17 +1201,28 @@ fn llvm_linker(tools: &str) -> Result<String> {
         if linker.exists() {
             fs::remove_file(&linker)?;
         }
-        if fs::hard_link(&original, &linker).is_err() {
-            fs::copy(&original, &linker)?;
-        }
+        place_linker(&original, &linker)?;
     }
     Ok(folder.display().to_string().replace('\\', "/"))
+}
+
+#[cfg(windows)]
+fn place_linker(original: &Path, new: &Path) -> Result {
+    if fs::hard_link(original, new).is_err() {
+        fs::copy(original, new)?;
+    }
+    Ok(())
+}
+
+/// It looks for the library of LLVM from where it really is.
+#[cfg(not(windows))]
+fn place_linker(original: &Path, new: &Path) -> Result {
+    Ok(std::os::unix::fs::symlink(original, new)?)
 }
 
 /// Builds the Windows programs. Linked with `ld.lld`, without the startup of
 /// the C library that the default linker adds.
 fn build_programs() -> Result<Vec<Installed>> {
-    let tools = windows_tools()?;
     // Our own DLLs have functions not in Rust's import
     // libraries: the ones that use it are linked with the library it
     // leaves next to it.
@@ -1155,11 +1230,11 @@ fn build_programs() -> Result<Vec<Installed>> {
     let dlltool = format!("-Cdlltool={}", std::env::current_exe()?.display());
     let flags = [
         dlltool.clone(),
-        format!("-Clinker={tools}/bin/gcc-ld/ld.lld.exe"),
+        format!("-Clinker={}", linker("gcc-ld/ld.lld")?),
         "-Clinker-flavor=ld".into(),
         "-Clink-self-contained=no".into(),
         format!("-L{own}"),
-        format!("-L{tools}/lib/self-contained"),
+        format!("-L{}", windows_libraries()?),
         // The manager gets random numbers from the CPU (see `tls.rs`).
         r#"--cfg=getrandom_backend="custom""#.into(),
     ];
@@ -1187,7 +1262,8 @@ fn build_programs() -> Result<Vec<Installed>> {
         }
     }
     // The default linker adds the startup of the C library.
-    let with_startup = [dlltool, format!("-Clink-arg=-B{}", llvm_linker(&tools)?)];
+    let mut with_startup = vec![dlltool];
+    with_startup.extend(startup_flags()?);
     let ordinary = [
         EXAMPLES,
         SCP,
@@ -1268,23 +1344,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         destination: format!("{ONLY_CMD}\\find.exe"),
         data: read(&programs_dir().join("ntfind.exe"))?,
     };
-    let zones = zones::list().map(|list| Installed {
-        destination: comun::zone::FILE.into(),
-        data: list.into_bytes(),
-    });
-    let nations = nations::list().map(|list| Installed {
-        destination: comun::nation::FILE.into(),
-        data: list.into_bytes(),
-    });
-    let letters = drawn_letters()?;
-    let keyboards = keyboards::list(&letters).map(|data| Installed {
-        destination: comun::keyboard::FILE.into(),
-        data,
-    });
-    let languages = languages::list(&letters).map(|list| Installed {
-        destination: comun::language::FILE.into(),
-        data: list.into_bytes(),
-    });
+    let [zones, nations, keyboards, languages] = regional::files()?.map(Ok);
     let sample = Installed {
         destination: SAMPLE.into(),
         data: sound::sample(),
@@ -1371,6 +1431,7 @@ fn firmware() -> Result<Vec<Installed>> {
 
 /// Those of the font of the windows and those of the fixed-width one, which `gdi32` uses for what the
 /// first one does not have.
+#[cfg(windows)]
 fn drawn_letters() -> Result<HashSet<char>> {
     let fonts = [components::interface_font(), components::fixed_font()];
     let mut all = HashSet::new();
@@ -6355,13 +6416,35 @@ fn rounds<'a>(selected: &[&'a Scenario<'static>]) -> Vec<Round<'a>> {
     rounds
 }
 
+/// Whether it runs programs, or uses the clipboard, of the system that the tests start from.
+fn needs_windows(scenario: &Scenario) -> bool {
+    scenario.command_line == COMPARE
+        || scenario.command_line.contains(SERVER)
+        || [SHARED_CLIPBOARD, SAVED_STATE[0]].contains(&scenario.name)
+}
+
+/// How many test machines are on at the same time. Each one has up to four processors, and a computer
+/// that is not for this, such as a server, has to go on doing the rest.
+fn parallel_machines() -> usize {
+    match cfg!(windows) {
+        true => PARALLEL_VMS,
+        false => thread::available_parallelism()
+            .map_or(1, |all| all.get() / 4)
+            .clamp(1, PARALLEL_VMS),
+    }
+}
+
 fn test(names: &[&str]) -> Result {
     // To test everything, as they go in the ISO.
     PROFILE.get_or_init(|| if names.is_empty() { "usuario" } else { "quick" });
-    let selected: Vec<&Scenario> = SCENARIOS
+    let selected = SCENARIOS
         .iter()
-        .filter(|s| names.is_empty() || names.contains(&s.name))
-        .collect();
+        .filter(|s| names.is_empty() || names.contains(&s.name));
+    let (only_there, selected): (Vec<&Scenario>, Vec<&Scenario>) =
+        selected.partition(|scenario| !cfg!(windows) && needs_windows(scenario));
+    for scenario in only_there {
+        println!("[left out] {}: it needs Windows", scenario.name);
+    }
     let is_unknown = |name: &&&str| SCENARIOS.iter().all(|s| s.name != **name);
     if let Some(name) = names.iter().find(is_unknown) {
         let all = SCENARIOS.map(|s| s.name).join(", ");
@@ -6377,7 +6460,7 @@ fn test(names: &[&str]) -> Result {
     let next = AtomicUsize::new(0);
     let failures = AtomicUsize::new(0);
     thread::scope(|s| {
-        for _ in 0..PARALLEL_VMS {
+        for _ in 0..parallel_machines() {
             s.spawn(|| {
                 let alone = |scenario: &Scenario, note: &str| {
                     let start = Instant::now();
@@ -7297,6 +7380,10 @@ fn compare_with_windows(
     lines: &[&str],
     server: Option<&LocalServer>,
 ) -> Result {
+    if !cfg!(windows) {
+        println!("  {}: not compared, this is not Windows", scenario.name);
+        return Ok(());
+    }
     let bytes = read(&folder.join(format!("{}.log", scenario.name)))?;
     let log = String::from_utf8_lossy(&bytes).replace('\r', "");
     let folder = &folder.join("windows");
@@ -7308,11 +7395,12 @@ fn compare_with_windows(
     let mut differences = String::new();
     for line in lines {
         let (name, arguments) = line.split_once(' ').unwrap_or((line, ""));
-        let output = Command::new(programs.join(name))
-            .raw_arg(fill(arguments, "127.0.0.1"))
-            .current_dir(folder)
-            .stdin(Stdio::null())
-            .output()?;
+        let mut command = Command::new(programs.join(name));
+        #[cfg(windows)]
+        command.raw_arg(fill(arguments, "127.0.0.1"));
+        #[cfg(not(windows))]
+        let _ = arguments;
+        let output = command.current_dir(folder).stdin(Stdio::null()).output()?;
         let expected = String::from_utf8_lossy(&output.stdout).replace('\r', "");
         let code = output.status.code().unwrap_or_default() as u32;
 
