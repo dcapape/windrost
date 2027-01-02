@@ -16,7 +16,7 @@ use crate::system_images::{self, side};
 use crate::text::*;
 use crate::wininet::dates::SystemTime;
 use crate::{E_FAIL, E_INVALIDARG, E_NOTIMPL, E_OUTOFMEMORY, FILE_NOT_FOUND, S_FALSE, S_OK};
-use crate::{bin, contents, drop, info, paths, view};
+use crate::{bin, contents, drive, drop, info, paths, view};
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
@@ -786,6 +786,8 @@ const AS_ADMINISTRATOR: (&str, &str) = ("runas", "Ejecutar como a&dministrador")
 
 const RESTORE: (&str, &str) = ("undelete", "&Restaurar");
 const EMPTY: (&str, &str) = ("empty", "&Vaciar papelera de reciclaje");
+/// Its text depends on the language.
+const EJECT: (&str, &str) = ("eject", "");
 /// They know how to do it if asked by name, but the explorer puts it in the menu.
 const DELETE: (&str, &str) = ("delete", "&Eliminar");
 const PROPERTIES_OF: (&str, &str) = ("properties", "P&ropiedades");
@@ -797,6 +799,11 @@ fn commands(files: &Files) -> &'static [(&'static str, &'static str)] {
     };
     if !files.is_empty() && files.iter().all(|file| bin::holds(file)) {
         return &[RESTORE];
+    }
+    if let [file] = &files[..]
+        && drive::is_ejectable(file)
+    {
+        return &[EJECT];
     }
     // A folder is opened by the explorer itself.
     if files.is_empty() || files.iter().any(|file| paths::is_folder(file)) {
@@ -827,6 +834,10 @@ fn run_command(owner: u64, verb: &str, files: &Files) -> i32 {
         let undoes = Operation::ALLOW_UNDO as u32;
         let result = Operation::new(owner, undoes).delete(files);
         return result.map_or_else(|error| (0x8007_0000 | error) as i32, |()| S_OK);
+    }
+    if verb == EJECT.0 {
+        files.iter().for_each(|file| drive::eject(owner, file));
+        return S_OK;
     }
     if verb == PROPERTIES_OF.0 {
         return match crate::property_sheet::open(files) {
@@ -863,13 +874,19 @@ unsafe extern "system" fn menu_fill(
     const ONLY_DEFAULT: u32 = 1;
     const BY_POSITION: u32 = 0x400;
     let mut commands = commands(&unsafe { Menu::at(this) }.data);
+    // Nobody ejects anything with a double click.
+    let has_default = commands.first() != Some(&EJECT);
     if flags & ONLY_DEFAULT != 0 {
-        commands = &commands[..commands.len().min(1)];
+        commands = &commands[..commands.len().min(has_default as usize)];
     }
     let room = (last + 1).saturating_sub(first) as usize;
     let commands = &commands[..commands.len().min(room)];
-    for (index, (_, text)) in commands.iter().enumerate() {
+    for (index, (verb, text)) in commands.iter().enumerate() {
         let index = index as u32;
+        let text = match *verb == EJECT.0 {
+            true => drive::eject_text(),
+            false => text,
+        };
         let text = terminated(&wide(text));
         // SAFETY: the text ends in a null.
         unsafe {
@@ -880,7 +897,7 @@ unsafe extern "system" fn menu_fill(
                 (first + index) as u64,
                 text.as_ptr(),
             );
-            if index == 0 {
+            if index == 0 && has_default {
                 SetMenuDefaultItem(menu, at, 1);
             }
         }

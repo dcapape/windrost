@@ -5,6 +5,7 @@
 
 mod choosing;
 mod drivers;
+mod ejection;
 mod install;
 mod interfaces;
 mod manager;
@@ -18,8 +19,7 @@ mod setup;
 mod signature;
 
 use crate::{Bool, TRUE, error, fail};
-use manager::{NO_SUCH_DEVICE_INTERFACE, NO_SUCH_DEVICE_NODE};
-use manager::{NO_SUCH_REGISTRY_KEY, SUCCESS};
+use manager::{NO_SUCH_DEVICE_INTERFACE, NO_SUCH_REGISTRY_KEY, SUCCESS};
 
 const NO_MORE_ITEMS: u32 = 259;
 const NO_SUCH_DEVICE: u32 = 0xE000_020B;
@@ -135,10 +135,6 @@ answers! {
     NO_SUCH_REGISTRY_KEY => { CM_Open_DevNode_Key }
     NO_SUCH_DEVICE_INTERFACE => {
         CM_Get_Device_Interface_AliasW CM_Open_Device_Interface_KeyW
-    }
-    NO_SUCH_DEVICE_NODE => {
-        CM_Request_Device_EjectW
-
     }
     SUCCESS => {
         CM_Free_Log_Conf_Handle CM_Free_Res_Des_Handle CM_Disconnect_Machine

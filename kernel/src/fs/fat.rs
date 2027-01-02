@@ -52,8 +52,8 @@ const RECORDS: &[u8; 8] = b"MI-OSLOG";
 /// long as it exists. In NTFS it is its record, which does not change when it is moved.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Location {
-    directory: u32,
-    index: u32,
+    pub(super) directory: u32,
+    pub(super) index: u32,
 }
 
 impl Location {
@@ -78,7 +78,7 @@ pub struct Entry {
     pub modified: i64,
     pub location: Location,
     /// First data cluster; zero if it is empty.
-    first: u32,
+    pub(super) first: u32,
     /// Long name entries that precede it.
     long_entries: u32,
     /// In NTFS, the folder where that name is.

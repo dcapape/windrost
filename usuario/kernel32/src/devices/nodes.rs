@@ -3,6 +3,7 @@
 //! program is always the same one.
 
 use super::drivers::read_date;
+use super::ejection;
 use super::install::{CLASS, DISABLED, ENUM};
 use super::names::{self, Class, Guid, Words};
 use super::saved::{self, Key};
@@ -881,7 +882,9 @@ impl Builder {
                 for_id(&maker),
                 for_id(&name)
             );
+            let interfaces = ejection::interfaces(one, &model);
             let node = self.disk(model, id.clone(), &format!("{whole} USB Device"));
+            let node = Node { interfaces, ..node };
             self.add(node);
         }
         let inputs = [

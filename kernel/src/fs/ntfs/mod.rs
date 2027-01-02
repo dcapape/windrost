@@ -9,22 +9,24 @@
 //! whole. While there are changes, the volume says that it is in use, so that if Windows finds it like
 //! that after a power cut, it checks it.
 //!
-//! Only our volumes are changed. Those of others are only read.
+//! The volumes of others are changed too, if they are right, but without our journal (see `foreign.rs`).
 
 mod check;
 mod extend;
+mod foreign;
 mod format;
 mod index;
 mod record;
 mod secure;
 mod space;
-mod upcase;
+pub(super) mod upcase;
 
 use super::bounds::Bounds;
 use super::disk::{Disk, SECTOR};
 use super::fat::{self, Entry, FOLDER_LINK, LINK, is_valid_name, put32, u32_at};
 use super::flight::{Flight, Segment};
 use super::journal::{self, Journal, Tables};
+use super::volume::OnlyRead;
 use crate::time;
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -32,6 +34,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::nt::{Status, link};
+use foreign::{Foreign, Log};
 pub use format::format;
 use index::Node;
 use record::{
@@ -55,6 +58,7 @@ const LOG: u64 = 2;
 const VOLUME: u64 = 3;
 const ROOT: u64 = 5;
 const BITMAP_FILE: u64 = 6;
+const BOOT: u64 = 7;
 const BAD: u64 = 8;
 const SECURE: u64 = 9;
 const UPCASE: u64 = 10;
@@ -101,12 +105,14 @@ pub struct Volume {
     clusters: u32,
     record_size: usize,
     serial: u32,
-    /// It is of windrost: it can be changed.
+    /// It is of windrost: it has a journal.
     own: bool,
+    foreign: Foreign,
     /// Where the MFT is, how many records it has and where its copy starts.
     mft: Arc<Vec<Run>>,
     records: u64,
     mirror: u32,
+    mirrored: u64,
     upcase: Vec<u16>,
     /// Which clusters are in use: where it is, and the pieces read.
     bitmap: Arc<Vec<Run>>,
@@ -120,6 +126,7 @@ pub struct Volume {
     counts: Counts,
     /// What it had before what is being done now.
     before: Counts,
+    foreign_before: Foreign,
     /// Clusters that have been freed and not yet saved: beginning and end of each run. They cannot be
     /// reused, because a power cut would return them to their owner.
     released: BTreeMap<u32, u32>,
@@ -197,6 +204,11 @@ impl Volume {
         self.own
     }
 
+    /// Why it cannot be changed, if it cannot.
+    pub fn only_read(&self) -> Option<OnlyRead> {
+        self.foreign.only_read
+    }
+
     /// Whether another system had used it before it was mounted.
     pub fn was_out(&self) -> bool {
         self.was_out
@@ -257,11 +269,13 @@ impl Volume {
             true => journal::HEADER..journal::END,
             false => 0..0,
         };
-        // Those of others are not even let through to the disk.
-        disk.limit(match own {
-            true => Bounds::new(place.start..end, journal),
-            false => Bounds::default(),
-        });
+        // Those of others are not let through to the disk until they are seen to be right.
+        let bounds = Bounds::new(place.start..end, journal);
+        let (bounds, later) = match own {
+            true => (bounds, None),
+            false => (Bounds::default(), Some(bounds)),
+        };
+        disk.limit(bounds);
         let tables = Tables {
             start: place.start,
             sectors: 0,
@@ -278,8 +292,9 @@ impl Volume {
             volume.was_out = true;
             volume.empty_log()?;
         }
-        if own {
-            volume.extend(place.length)?;
+        match later {
+            None => volume.extend(place.length)?,
+            Some(bounds) => volume.allow_changes(bounds)?,
         }
         Ok(volume)
     }
@@ -293,9 +308,11 @@ impl Volume {
             record_size,
             serial: 0,
             own: true,
+            foreign: Foreign::default(),
             mft: Arc::default(),
             records: 0,
             mirror: 0,
+            mirrored: MIRRORED,
             upcase: Vec::new(),
             bitmap: Arc::default(),
             bits: BTreeMap::new(),
@@ -305,6 +322,7 @@ impl Volume {
             stale: BTreeSet::new(),
             counts: Counts::default(),
             before: Counts::default(),
+            foreign_before: Foreign::default(),
             released: BTreeMap::new(),
             releasing: Vec::new(),
             marked: false,
@@ -324,7 +342,7 @@ impl Volume {
             count,
         }]);
         self.records = 1;
-        let first = Record::decode(&self.read_raw(MFT)?)?;
+        let first = self.first_record(MFT)?;
         for (piece, _) in &first.pieces {
             if let (DATA, 0, Value::Stored(stored)) =
                 (piece.attr.kind, piece.start, &piece.attr.value)
@@ -378,8 +396,15 @@ impl Volume {
 
     /// Saves all the changes at once. When it returns, they can no longer be lost.
     pub fn flush(&mut self) -> Result {
+        if !self.own && self.journal.is_empty() && self.stale.is_empty() {
+            return self.journal.sync();
+        }
+        self.foreign.idle = 0;
         self.refresh_names()?;
-        self.journal.commit()?;
+        match self.own {
+            true => self.journal.commit()?,
+            false => self.commit_in_order()?,
+        }
         self.forget_released();
         Ok(())
     }
@@ -390,8 +415,14 @@ impl Volume {
             self.refresh_names()?;
             self.journal.tick()?;
             self.forget_released();
+            return Ok(());
         }
-        Ok(())
+        const A_WHILE: u32 = 4;
+        self.foreign.idle = self.foreign.idle.saturating_add(1);
+        match self.foreign.idle >= A_WHILE {
+            true => self.finish(),
+            false => self.flush(),
+        }
     }
 
     /// They can be given to another file: they are saved, and nobody is still reading them.
@@ -404,15 +435,16 @@ impl Volume {
 
     /// Saves everything and leaves the disk as any other system expects it.
     pub fn finish(&mut self) -> Result {
-        if !self.own {
-            return Ok(());
-        }
         self.flush()?;
-        if self.marked {
+        // If something is not right, the mark stays for Windows to look at it.
+        if self.marked && self.foreign.only_read.is_none() {
             self.set_mark(false)?;
             self.flush()?;
         }
-        self.journal.finish()
+        match self.own {
+            true => self.journal.finish(),
+            false => Ok(()),
+        }
     }
 
     pub fn unmount(mut self) -> Result<Disk> {
@@ -424,7 +456,7 @@ impl Volume {
     /// Does something that is either done whole or not at all. If there is no room but saving yields
     /// more, it does it again.
     fn whole<T>(&mut self, mut action: impl FnMut(&mut Self) -> Result<T>) -> Result<T> {
-        if !self.own {
+        if self.foreign.only_read.is_some() {
             return Err(Status::MEDIA_WRITE_PROTECTED);
         }
         loop {
@@ -437,6 +469,7 @@ impl Volume {
                 }
                 Err(error) => {
                     self.take_back();
+                    self.note_failure(error);
                     if error != Status::DISK_FULL || self.released.is_empty() {
                         return Err(error);
                     }
@@ -448,6 +481,7 @@ impl Volume {
 
     fn begin(&mut self) {
         self.before = self.counts;
+        self.foreign_before = self.foreign.clone();
         self.is_catalog_new = false;
         self.journal.begin();
     }
@@ -476,6 +510,9 @@ impl Volume {
         self.journal.take_back();
         self.releasing.clear();
         self.counts = self.before;
+        let only_read = self.foreign.only_read;
+        self.foreign = core::mem::take(&mut self.foreign_before);
+        self.foreign.only_read = only_read;
         self.bits.clear();
         self.record_bits = None;
         self.files.clear();
@@ -539,24 +576,10 @@ impl Volume {
         let first = log.runs.first().and_then(|run| run.place);
         let mut pages = alloc::vec![0; PAGE * 2];
         disk.read(sector_of(corrupt(first)?), &mut pages)?;
-        if pages.iter().all(|&byte| byte == 0xFF) {
-            return Ok(false);
-        }
-        // Of the two copies of its state, the latest.
-        let mut latest = None;
-        for page in pages.chunks_mut(PAGE) {
-            if record::unprotect(page, b"RSTR").is_err() {
-                continue;
-            }
-            let area = u16_at(page, 24) as usize;
-            if let Some(area) = page.get(area..area + 16) {
-                let is_closed = u16_at(area, 12) == 0xFFFF || u16_at(area, 14) & 2 != 0;
-                latest = latest.max(Some((u64_at(area, 0), is_closed)));
-            }
-        }
-        match latest {
-            Some((_, true)) => Ok(true),
-            _ => Err(Status::MEDIA_WRITE_PROTECTED),
+        match foreign::state_of(&mut pages, PAGE) {
+            Log::Blank => Ok(false),
+            Log::Closed => Ok(true),
+            Log::Pending => Err(Status::MEDIA_WRITE_PROTECTED),
         }
     }
 
@@ -687,8 +710,14 @@ impl Volume {
 
     fn write_raw(&mut self, number: u64, raw: &[u8]) -> Result {
         let (runs, at) = (self.mft.clone(), number * self.record_size as u64);
+        let mut raw = raw.to_vec();
+        if !self.own {
+            let old = self.read_raw(number)?;
+            record::renumber(&mut raw, &old);
+        }
+        let raw = &raw[..];
         self.change_runs(&runs, at, raw)?;
-        if number < MIRRORED && self.mirror != 0 {
+        if number < self.mirrored && self.mirror != 0 {
             let segment = Segment {
                 sector: self.sector_of(self.mirror) + (at / SECTOR as u64) as u32,
                 skip: 0,
@@ -705,7 +734,8 @@ impl Volume {
         if let Some(file) = self.files.get(&number) {
             return Ok(file.clone());
         }
-        let file = Arc::new(self.gather(number)?);
+        let file = self.gather(number);
+        let file = Arc::new(file.inspect_err(|&error| self.note_failure(error))?);
         if self.files.len() >= MANY {
             self.files.clear();
         }
@@ -713,9 +743,27 @@ impl Volume {
         Ok(file)
     }
 
+    /// The record of a file. If one of the first ones is half written, its copy serves to read it.
+    fn first_record(&mut self, number: u64) -> Result<Record> {
+        let record = Record::decode(&self.read_raw(number)?);
+        if record.is_ok() || self.own || number >= MIRRORED {
+            return record;
+        }
+        self.note_failure(Status::FILE_CORRUPT);
+        let size = self.record_size;
+        let segment = Segment {
+            sector: self.sector_of(self.mirror) + number as u32 * (size / SECTOR) as u32,
+            skip: 0,
+            length: size,
+        };
+        let mut raw = alloc::vec![0; size];
+        self.journal.read_segment(&segment, &mut raw)?;
+        Record::decode(&raw)
+    }
+
     /// Puts together all the pieces of a file.
     fn gather(&mut self, number: u64) -> Result<File> {
-        let first = Record::decode(&self.read_raw(number)?)?;
+        let first = self.first_record(number)?;
         if first.base != 0 {
             return Err(Status::FILE_CORRUPT);
         }
@@ -843,7 +891,10 @@ impl Volume {
             }
         }
 
-        while file.others.len() > left.len() - 1 {
+        // Without a journal, those that complete it go in new ones: the first record is what changes the
+        // whole file from how it was to how it is.
+        let keep = if self.own { left.len() - 1 } else { 0 };
+        while file.others.len() > keep {
             let (number, sequence) = file.others.pop().expect("se acaba de contar");
             self.free_record(number, sequence)?;
         }
@@ -1566,7 +1617,12 @@ impl Volume {
             put32(&mut standard, ATTRIBUTES, attributes as u32 & SIMPLE);
             let security = match descriptor {
                 Some(descriptor) => volume.security_id(descriptor)?,
-                None => format::inherited(is_directory),
+                None if volume.own => format::inherited(is_directory),
+                // The volumes of others have their own numbers.
+                None => match folder.standard()? {
+                    standard if standard.len() >= STANDARD_SIZE => u32_at(standard, SECURITY_ID),
+                    _ => 0,
+                },
             };
             put32(&mut standard, SECURITY_ID, security);
             let (number, sequence) = volume.new_record()?;
@@ -1574,7 +1630,7 @@ impl Volume {
             let content = match is_directory {
                 true => {
                     flags |= record::DIRECTORY;
-                    index::empty(index::NAMES)
+                    index::empty_for(index::NAMES, volume.unit())
                 }
                 false => Attr::new(DATA, "", Vec::new()),
             };
@@ -1757,6 +1813,10 @@ impl Volume {
             let tag = self.value(&attr)?;
             let tag = corrupt(tag.first_chunk())?;
             self.note_link(&file, u32::from_le_bytes(*tag), false)?;
+        }
+        if let Some(attr) = file.find(record::OBJECT, "").cloned() {
+            let id = self.value(&attr)?;
+            self.forget_object(&id)?;
         }
         for attr in &file.attrs {
             if let Value::Stored(stored) = &attr.value {

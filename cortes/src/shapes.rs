@@ -4,6 +4,7 @@
 use crate::disk::{self, Disk, Event, Image};
 use crate::fs::fat::{ARCHIVE, DIRECTORY, Entry, LINK};
 use crate::fs::volume::{Format, Volume};
+use crate::subject::Subject;
 use crate::{Failure, Random, blank, failed, find, read_tree};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -16,6 +17,7 @@ const SECTORS: u32 = 200 << 11;
 type Contents = BTreeMap<String, Vec<u8>>;
 
 struct Shapes {
+    subject: Subject,
     volume: Volume,
     events: Rc<RefCell<Vec<Event>>>,
     image: Image,
@@ -25,13 +27,13 @@ struct Shapes {
 }
 
 impl Shapes {
-    fn new(format: Format) -> Result<Self, Failure> {
-        let (disk, events) = Disk::new(SECTORS, blank(SECTORS, format));
-        let volume = Volume::mount(disk).map_err(failed("al dar formato"))?;
+    fn new(subject: Subject) -> Result<Self, Failure> {
+        let (volume, events, image) = subject.make(SECTORS)?;
         Ok(Self {
+            subject,
             volume,
             events,
-            image: Image::new(),
+            image,
             random: Random(0x1234_5678_9ABC_DEF1),
             expected: Contents::new(),
             cuts: 0,
@@ -44,8 +46,8 @@ impl Shapes {
         self.healthy(when)?;
         // A cut here loses what has not been saved, but breaks nothing.
         let (disk, _) = Disk::new(SECTORS, self.image.clone());
-        let mut volume = Volume::mount(disk).map_err(failed(when))?;
-        let problems = volume.check().map_err(failed(when))?;
+        let mut volume = self.subject.mount(disk).map_err(failed(when))?;
+        let problems = self.subject.serious(volume.check().map_err(failed(when))?);
         self.cuts += flushes.min(1);
         match problems.is_empty() {
             true => Ok(()),
@@ -272,10 +274,10 @@ impl Shapes {
 
 /// The date of a folder changes with the names it has, and a cut does not separate one from the
 /// other.
-pub fn folder_dates(format: Format) -> Result<usize, Failure> {
-    let mut shapes = Shapes::new(format)?;
+pub fn folder_dates(subject: Subject) -> Result<usize, Failure> {
+    let mut shapes = Shapes::new(subject)?;
     let result = shapes.folder_dates();
-    result.map_err(|e| format!("{format:?}, fechas de carpetas: {e}"))?;
+    result.map_err(|e| format!("{subject:?}, fechas de carpetas: {e}"))?;
     Ok(shapes.cuts)
 }
 
@@ -320,6 +322,10 @@ impl Shapes {
                 continue;
             };
             disk::store(&mut self.image, sector, &data);
+            if !self.subject.has_journal() {
+                // Each thing may be there without the other.
+                continue;
+            }
             let (disk, _) = Disk::new(SECTORS, self.image.clone());
             let mut volume = Volume::mount(disk).map_err(failed(what))?;
             let found = Self::dated(&mut volume)?;
@@ -431,17 +437,17 @@ pub fn huge_file() -> Result<usize, Failure> {
     }
 }
 
-pub fn shapes(format: Format) -> Result<usize, Failure> {
-    let mut shapes = Shapes::new(format)?;
+pub fn shapes(subject: Subject) -> Result<usize, Failure> {
+    let mut shapes = Shapes::new(subject)?;
     let all = |shapes: &mut Shapes| -> Result<(), Failure> {
         shapes.many_pieces()?;
         shapes.many_names()?;
-        if format == Format::Ntfs {
+        if subject == Subject::Own(Format::Ntfs) {
             shapes.links()?;
         }
         shapes.full()
     };
-    all(&mut shapes).map_err(|e| format!("{format:?}: {e}"))?;
+    all(&mut shapes).map_err(|e| format!("{subject:?}: {e}"))?;
     Ok(shapes.cuts)
 }
 
@@ -463,7 +469,7 @@ pub fn larger_disk() -> Result<usize, Failure> {
     const LENGTH: usize = 446 + 12;
     let mut cuts = 0;
     for larger in [SECTORS + 200, SECTORS + 5000, SECTORS * 2, SECTORS * 20 + 7] {
-        let mut shapes = Shapes::new(Format::Ntfs)?;
+        let mut shapes = Shapes::new(Subject::Own(Format::Ntfs))?;
         shapes.many_pieces()?;
         shapes.links()?;
         shapes.volume.finish().map_err(failed("al terminar"))?;
@@ -499,7 +505,7 @@ pub fn larger_disk() -> Result<usize, Failure> {
 /// Windows leaves its log in the volumes that it uses. If it finished with it, everything is as it
 /// left it and our journal, from before, does not count. If not, it is not touched.
 pub fn used_by_another() -> Result<usize, Failure> {
-    let mut shapes = Shapes::new(Format::Ntfs)?;
+    let mut shapes = Shapes::new(Subject::Own(Format::Ntfs))?;
     shapes.create("", "algo", b"contenido")?;
     shapes.volume.finish().map_err(failed("al terminar"))?;
     shapes.store();
@@ -591,7 +597,7 @@ pub fn descriptor(number: usize) -> Vec<u8> {
 /// So many security descriptors that their list takes several blocks, each with its copy.
 pub fn many_descriptors() -> Result<usize, Failure> {
     const COUNT: usize = 2500;
-    let mut shapes = Shapes::new(Format::Ntfs)?;
+    let mut shapes = Shapes::new(Subject::Own(Format::Ntfs))?;
     let error = failed("con muchos descriptores");
     let files: Vec<_> = (0..50)
         .map(|i| shapes.create("", &format!("archivo {i}"), b"algo"))
@@ -621,7 +627,7 @@ pub fn many_descriptors() -> Result<usize, Failure> {
 
 /// Leaves in a file a volume with a bit of everything, and next to it, what there should be.
 pub fn save(path: &str) -> Result<(), Failure> {
-    let mut shapes = Shapes::new(Format::Ntfs)?;
+    let mut shapes = Shapes::new(Subject::Own(Format::Ntfs))?;
     shapes.many_pieces()?;
     shapes.links()?;
     for i in 0..700 {
@@ -646,17 +652,51 @@ pub fn save(path: &str) -> Result<(), Failure> {
     shapes.healthy("al guardar la imagen")?;
     shapes.volume.finish().map_err(&error)?;
     shapes.store();
-    let file = || -> std::io::Result<()> {
-        let mut file = File::create(path)?;
-        file.set_len(SECTORS as u64 * disk::SECTOR as u64)?;
-        for (sector, data) in &shapes.image {
-            file.seek(SeekFrom::Start(*sector as u64 * disk::SECTOR as u64))?;
-            file.write_all(data)?;
-        }
-        let mut list = File::create(format!("{path}.txt"))?;
-        write_list(&mut list, &shapes.expected)
-    };
-    file().map_err(|e| e.to_string())
+    shapes.write_image(path)
+}
+
+/// The same, in exFAT.
+pub fn save_exfat(path: &str) -> Result<(), Failure> {
+    let mut shapes = Shapes::new(Subject::ExFat)?;
+    shapes.many_pieces()?;
+    let root = shapes.volume.root();
+    let error = failed("al guardar la imagen");
+    let made = shapes.volume.create(&root, "Carpeta", DIRECTORY);
+    made.map_err(&error)?;
+    for i in 0..700 {
+        let name = format!("archivo {i}{}", "ñ".repeat(i % 90));
+        let data = vec![1 + i as u8 % 250; i * 37 % 9000];
+        let folder = if i % 3 == 0 { "\\Carpeta" } else { "" };
+        shapes.create(folder, &name, &data)?;
+    }
+    for i in (0..700).step_by(7) {
+        let folder = if i % 3 == 0 { "\\Carpeta" } else { "" };
+        shapes.remove(&format!("{folder}\\archivo {i}{}", "ñ".repeat(i % 90)))?;
+    }
+    let mut hole = shapes.create("", "Con ceros", b"principio")?;
+    shapes.volume.set_size(&mut hole, 200_000).map_err(&error)?;
+    let data = shapes.expected.get_mut("\\Con ceros");
+    data.expect("se acaba de crear").resize(200_000, 0);
+    shapes.healthy("al guardar la imagen")?;
+    shapes.volume.finish().map_err(&error)?;
+    shapes.store();
+    shapes.write_image(path)
+}
+
+impl Shapes {
+    fn write_image(&self, path: &str) -> Result<(), Failure> {
+        let file = || -> std::io::Result<()> {
+            let mut file = File::create(path)?;
+            file.set_len(SECTORS as u64 * disk::SECTOR as u64)?;
+            for (sector, data) in &self.image {
+                file.seek(SeekFrom::Start(*sector as u64 * disk::SECTOR as u64))?;
+                file.write_all(data)?;
+            }
+            let mut list = File::create(format!("{path}.txt"))?;
+            write_list(&mut list, &self.expected)
+        };
+        file().map_err(|e| e.to_string())
+    }
 }
 
 fn write_list(to: &mut dyn Write, files: &Contents) -> std::io::Result<()> {

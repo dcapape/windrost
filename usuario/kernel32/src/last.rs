@@ -674,7 +674,7 @@ answers! {
         CM_Register_Device_Driver_Ex CM_Register_Device_InterfaceA
         CM_Register_Device_InterfaceW CM_Register_Device_Interface_ExA
         CM_Register_Device_Interface_ExW CM_Remove_SubTree CM_Remove_SubTree_Ex
-        CM_Request_Device_EjectA CM_Request_Device_Eject_ExA CM_Request_Device_Eject_ExW
+        CM_Request_Device_EjectA CM_Request_Device_Eject_ExA
         CM_Request_Eject_PC CM_Request_Eject_PC_Ex CM_Run_Detection CM_Run_Detection_Ex
         CM_Set_Class_PropertyW CM_Set_Class_Property_ExW CM_Set_Class_Registry_PropertyA
         CM_Set_Class_Registry_PropertyW CM_Set_DevNode_Problem CM_Set_DevNode_Problem_Ex

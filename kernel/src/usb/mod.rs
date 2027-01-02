@@ -115,8 +115,8 @@ struct Bus {
     has_news: bool,
     controller: Controller,
     plugged: Vec<Plugged>,
-    /// The sticks that nobody takes care of yet, and how many units each one has.
-    new: Vec<(u64, u8)>,
+    /// The sticks that nobody takes care of yet, how many units each one has, and where it is.
+    new: Vec<(u64, u8, [u32; 2])>,
     /// The same, with the wifi adapters.
     new_wireless: Vec<(u64, wireless::Known)>,
     /// What the drivers of Windows want that is not only about their device.
@@ -367,8 +367,8 @@ fn serve(found: Vec<Pci>, mut serial: Option<bluetooth::Port>) {
             let new = core::mem::take(&mut bus.new);
             let new_wireless = core::mem::take(&mut bus.new_wireless);
             drop(bus);
-            for (id, units) in new {
-                storage::start(shared, id, units);
+            for (id, units, place) in new {
+                storage::start(shared, id, units, place);
             }
             for one in new_wireless {
                 wireless::start(shared, one);
@@ -1053,7 +1053,8 @@ impl Bus {
                         Err(Failure::Transfer(_)) => {}
                         Err(error) => return Err(error),
                     }
-                    self.new.push((storage.id, storage.units));
+                    let place = [plugged.device.controller, plugged.device.place];
+                    self.new.push((storage.id, storage.units, place));
                     continue;
                 }
                 Use::Wireless(one) => {

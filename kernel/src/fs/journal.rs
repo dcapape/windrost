@@ -13,6 +13,7 @@
 //! | following | where each one goes, with four bytes per number |
 //! | following | their contents |
 
+use super::bounds::Bounds;
 use super::disk::{Disk, SECTOR};
 use super::fat::{put32, u32_at};
 use super::flight::{Flights, Segment};
@@ -346,8 +347,59 @@ impl Journal {
         Ok(())
     }
 
+    /// Saves all the changes without the journal, in several steps. Each one is whole on the disk before
+    /// the next starts. `shape` says what a sector has in a step, if it has to be written in it.
+    pub fn commit_in_steps(
+        &mut self,
+        steps: usize,
+        shape: impl Fn(usize, u32, &Sector) -> Option<Sector>,
+    ) -> Result {
+        debug_assert!(self.undo.is_none(), "se guarda algo a medias");
+        for step in 0..steps {
+            self.sync()?;
+            let mut runs: Vec<(u32, Vec<u8>)> = Vec::new();
+            for (&number, data) in &self.pending {
+                let Some(data) = shape(step, number, data) else {
+                    continue;
+                };
+                match runs.last_mut() {
+                    Some((first, run)) if *first + (run.len() / SECTOR) as u32 == number => {
+                        run.extend_from_slice(&data);
+                    }
+                    _ => runs.push((number, data.to_vec())),
+                }
+            }
+            for (number, data) in runs {
+                self.write(number, &data)?;
+            }
+        }
+        self.sync()?;
+        self.pending.clear();
+        Ok(())
+    }
+
+    /// Writes some of the changes, which are still to be saved with the others.
+    pub fn write_some(&mut self, shape: impl Fn(u32, &Sector) -> Option<Sector>) -> Result {
+        let some = self.pending.iter();
+        let some = some.filter_map(|(&number, data)| Some((number, shape(number, data)?)));
+        for (number, data) in some.collect::<Vec<_>>() {
+            self.write(number, &data)?;
+        }
+        Ok(())
+    }
+
+    /// Where it may be written from now on.
+    pub fn limit(&mut self, bounds: Bounds) {
+        self.disk.limit(bounds);
+    }
+
+    /// Whether there is nothing to save.
+    pub fn is_empty(&self) -> bool {
+        self.pending.is_empty()
+    }
+
     /// Waits until what was written is really on the disk.
-    fn sync(&mut self) -> Result {
+    pub fn sync(&mut self) -> Result {
         if self.unflushed {
             self.disk.flush()?;
             self.unflushed = false;

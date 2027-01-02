@@ -105,8 +105,20 @@ pub fn text(key: &[u8]) -> String {
 
 /// An index with nothing.
 pub fn empty(kind: Kind) -> Attr {
+    empty_for(kind, BLOCK)
+}
+
+/// The same, with clusters of that size.
+pub fn empty_for(kind: Kind, unit: usize) -> Attr {
+    // Each block says what it takes in clusters, or in sectors if it is less than one.
+    let units = BLOCK / if unit <= BLOCK { unit } else { SECTOR };
     let mut attr = Attr::new(INDEX_ROOT, kind.name, Vec::new());
-    attr.value = Value::Resident(encode_root(&Node::default(), kind, BLOCK as u32, 1));
+    attr.value = Value::Resident(encode_root(
+        &Node::default(),
+        kind,
+        BLOCK as u32,
+        units as u8,
+    ));
     attr
 }
 
@@ -287,6 +299,11 @@ impl Volume {
     }
 
     fn node(&mut self, file: &File, kind: Kind, at: At) -> Result<Arc<Node>> {
+        let node = self.read_node(file, kind, at);
+        node.inspect_err(|&error| self.note_failure(error))
+    }
+
+    fn read_node(&mut self, file: &File, kind: Kind, at: At) -> Result<Arc<Node>> {
         const MANY: usize = 512;
         let Some(number) = at else {
             let root = corrupt(file.find(INDEX_ROOT, kind.name))?.resident()?;
@@ -350,6 +367,11 @@ impl Volume {
             return Err(Status::FILE_CORRUPT);
         };
         let offset = number * unit as u64;
+        if !self.own {
+            let mut old = alloc::vec![0; size];
+            self.read_runs(&stored.runs, offset, &mut old)?;
+            record::renumber(&mut data, &old);
+        }
         self.change_runs(&stored.runs, offset, &data)?;
         if let Some((Some(segment), _)) = self.pieces(&stored.runs, offset, size)?.first() {
             self.nodes.insert(segment.sector, Arc::new(node));

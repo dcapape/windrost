@@ -135,6 +135,13 @@ pub fn warns(owner: u64, title: &str, text: &str) {
     unsafe { MessageBoxW(owner, text.as_ptr(), title.as_ptr(), WARNING) };
 }
 
+pub fn says(owner: u64, title: &str, text: &str) {
+    const INFORMATION: u32 = 0x40;
+    let (title, text) = (terminated(&wide(title)), terminated(&wide(text)));
+    // SAFETY: the texts end in a null.
+    unsafe { MessageBoxW(owner, text.as_ptr(), title.as_ptr(), INFORMATION) };
+}
+
 comun::numbered! {
     RestartDialog: RestartDialog = 59;
     RestartDialogEx: RestartDialogEx = 730;

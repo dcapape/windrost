@@ -33,6 +33,11 @@ pub const USUAL: Shape = Shape {
     per_cluster: 8,
     label: "LAPIZ USB",
 };
+/// The same, for the test that ejects it: they may run at the same time.
+pub const EJECTED: Shape = Shape {
+    name: "stick-ejected",
+    ..USUAL
+};
 /// The one that must not be touched.
 pub const ALONE: Shape = Shape {
     name: "stick-alone",

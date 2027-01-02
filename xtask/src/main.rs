@@ -188,7 +188,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 206] = [
+const PROGRAMS: [(&str, &str); 207] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -308,6 +308,7 @@ const PROGRAMS: [(&str, &str); 206] = [
     ("clock_after_pause.exe", TESTS),
     ("virtualbox.exe", TESTS),
     ("shared_folders.exe", TESTS),
+    ("usb_eject.exe", TESTS),
     ("settings_sound.exe", TESTS),
     ("settings_tree.exe", TESTS),
     ("direct3d.exe", TESTS),
@@ -657,6 +658,7 @@ const WIFI: &str = "wifi";
 const USB_INPUT: &str = "usb-input";
 const USB_KERNEL: &str = "usb-kernel";
 const USB_STICK: &str = "usb-stick";
+const USB_EJECT: &str = "usb-eject";
 const SIGN_IN_TEST: &str = "sign-in";
 const SIGN_IN_OUTPUT: &str = include_str!("sign-in.txt");
 /// What the machine's sound card plays is saved, and `sound` looks at it.
@@ -2332,7 +2334,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 174] = [
+const SCENARIOS: [Scenario; 175] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -4735,6 +4737,43 @@ const SCENARIOS: [Scenario; 174] = [
         ],
     },
     Scenario {
+        name: USB_EJECT,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\usb_eject.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            ("enchufar", "<enchufar>"),
+            ("desenchufar", "<desenchufar fuera.txt=antes, luego>"),
+            ("enchufar otra vez", "<enchufar>"),
+        ],
+        expected: &[
+            "la de windrost: [5, 5, 5], None",
+            "una que no hay: 2",
+            "llega: true",
+            "qué es: 0, 7",
+            "sin permiso: 5",
+            "con algo abierto: [5, 5, 170], Some((23, 5))",
+            "sigue ahí: true",
+            "se puede seguir: 0",
+            "bloquear: 0",
+            "bloqueada, abrir: 5",
+            "bloqueada, otro: [5, 158, 5]",
+            "desbloquear: 0",
+            "desbloqueada, abrir: 0",
+            "expulsar: Some((0, 0))",
+            "ya no está: true",
+            "quien miraba: true",
+            "abrir: 3",
+            "no vuelve sola: true",
+            "llega: true",
+            "por partes: [0, 0, 0, 0]",
+            "ya no está: true",
+            "otra orden: 433",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
         name: USB_INPUT,
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\bluetooth.exe input",
@@ -6989,6 +7028,7 @@ fn run_temporary(
             USB_INPUT,
             USB_KERNEL,
             USB_STICK,
+            USB_EJECT,
             SAVED_STATE[1],
             adapter::NAME,
         ]
@@ -7011,6 +7051,11 @@ fn run_temporary(
                     stick::make(&stick::PLAIN, folder, &files)?;
                     vm.add_sticks()?;
                     vm.plug_stick("0", Some(&stick::PLAIN.path(folder)))?;
+                }
+                USB_EJECT => {
+                    let files = [("hola.txt", b"hola".to_vec())];
+                    stick::make(&stick::EJECTED, folder, &files)?;
+                    vm.add_sticks()?;
                 }
                 _ => vm.use_usb_input()?,
             }

@@ -10,7 +10,7 @@ use super::record::{
     VOLUME_INFORMATION, VOLUME_NAME, Value, put16, put64, total, units,
 };
 use super::{
-    ACCESSED, ATTRIBUTES, BAD, BITMAP_FILE, CHANGED, CREATED, EXTEND, FIRST_USER, LOG, MAKER,
+    ACCESSED, ATTRIBUTES, BAD, BITMAP_FILE, BOOT, CHANGED, CREATED, EXTEND, FIRST_USER, LOG, MAKER,
     MAKER_AT, MFT, MIRROR, MIRRORED, MODIFIED, NAME_LENGTH, NAME_SUMMARY, RECORD, ROOT, Result,
     SECTOR, SECURE, SECURITY_ID, STANDARD_SIZE, UPCASE, VOLUME, Volume, journal, secure, upcase,
 };
@@ -23,7 +23,6 @@ const UNIT_SIZE: usize = UNIT as usize * SECTOR;
 /// Records that the MFT starts with.
 const RECORDS: u64 = 256;
 const ATTRIBUTE_NAMES: u64 = 4;
-const BOOT: u64 = 7;
 const QUOTA: u64 = FIRST_USER;
 const OBJECTS: u64 = FIRST_USER + 1;
 const LINKS: u64 = FIRST_USER + 2;

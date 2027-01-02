@@ -61,6 +61,11 @@ impl Ended {
 }
 
 impl Watch {
+    /// Whether it is that of an open handle.
+    pub fn is_of(&self, id: u64) -> bool {
+        self.id == id
+    }
+
     fn store(&mut self, action: u32, name: &str) {
         const HEADER: usize = 12;
         let name: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
