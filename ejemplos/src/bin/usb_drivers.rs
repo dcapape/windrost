@@ -36,6 +36,9 @@ const CYCLE: u32 = order(0x808, 0);
 const TEXT: u32 = order(0x809, 0);
 const ALWAYS: u32 = order(0x80A, 0);
 
+/// The problem of one that its driver has not started.
+const CANNOT_START: u32 = 10;
+
 const WHOLE: &str = r"USB\VID_1209&PID_0004\";
 const PARENT: &str = r"USB\VID_1209&PID_0005\";
 const FUNCTION: &str = r"USB\VID_1209&PID_0005&MI_01\";
@@ -133,6 +136,8 @@ unsafe extern "system" {
         template: usize,
     ) -> usize;
     fn CloseHandle(handle: usize) -> i32;
+    fn CreateMutexW(security: *const c_void, is_own: i32, name: *const u16) -> usize;
+    fn ReleaseMutex(mutex: usize) -> i32;
     fn CreateEventW(security: *const c_void, manual: i32, initial: i32, name: *const u16) -> usize;
     fn DeviceIoControl(
         handle: usize,
@@ -363,6 +368,38 @@ fn setting_of(start: &str) -> Option<u32> {
     }
 }
 
+fn cycle() {
+    let device = open(WHOLE);
+    check("cycling", device.ask(CYCLE, &[], &mut []).0, 0);
+}
+
+/// `services.exe` starts what is plugged in, and looks for it every two seconds. Here it finds it
+/// without its driver twice in a row, although it has had it in between: it has to be started too.
+fn cycle_as_before() {
+    // Whoever changes the devices has it: meanwhile, `services.exe` sees them but cannot start them.
+    let name: Vec<u16> = r"Global\windrost-devices"
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    // SAFETY: the name ends in a null, and the handle is its own.
+    let turn = unsafe { CreateMutexW(null(), 0, name.as_ptr()) };
+    check("the turn", unsafe { WaitForSingleObject(turn, 60_000) }, 0);
+    cycle();
+    thread::sleep(Duration::from_secs(4));
+    check("it waits for its turn", problem(WHOLE), Some(CANNOT_START));
+    let id = find(WHOLE).expect("it is there").id;
+    let result = drivers::change(&id, State::Enabled);
+    check("starting it", result, Ok(()));
+    // SAFETY: as above.
+    unsafe {
+        ReleaseMutex(turn);
+        CloseHandle(turn);
+    }
+    // It has nothing to do now, and will look again in two seconds.
+    thread::sleep(Duration::from_secs(1));
+    cycle();
+}
+
 fn round(subject: &Subject, turn: usize) {
     println!("--- {} ---", subject.name);
     let folder = format!(r"C:\Pruebas\{}", subject.name);
@@ -409,10 +446,11 @@ fn round(subject: &Subject, turn: usize) {
     }
 
     println!("As if it was plugged in again.");
-    let device = open(WHOLE);
-    check("cycling", device.ask(CYCLE, &[], &mut []).0, 0);
-    drop(device);
+    cycle();
     thread::sleep(Duration::from_secs(1));
+    check("it comes back", wait(|| problem(WHOLE) == Some(0)), true);
+    echo("it works", &open(WHOLE), 1000);
+    cycle_as_before();
     check("it comes back", wait(|| problem(WHOLE) == Some(0)), true);
     echo("it works", &open(WHOLE), 1000);
 
