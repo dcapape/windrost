@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 comun = { path = "../comun" }
+gpt = { path = "../gpt" }
 
 [[bin]]
 name = "cortes"

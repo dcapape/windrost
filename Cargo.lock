@@ -608,6 +608,7 @@ name = "cortes"
 version = "0.2.0"
 dependencies = [
  "comun",
+ "gpt",
 ]
 
 [[package]]
@@ -1386,6 +1387,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "gpt"
+version = "0.2.0"
+
+[[package]]
 name = "group"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1718,6 +1723,7 @@ dependencies = [
  "ethernet",
  "firmware",
  "fontdue",
+ "gpt",
  "i2c",
  "usb",
  "wifi",

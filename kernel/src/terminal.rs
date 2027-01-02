@@ -221,6 +221,17 @@ impl Input {
         record
     }
 
+    /// Waits for a key to be pressed, for the kernel itself.
+    pub fn next_press(&self) -> InputRecord {
+        loop {
+            match self.pop() {
+                Some(record) if record.down != 0 => return record,
+                Some(_) => {}
+                None => scheduler::block_while(self.wait_key(), || !self.has_input()),
+            }
+        }
+    }
+
     /// Waits for the next event. Fails if Ctrl+C is pressed or the thread must end.
     fn next(&self, thread: &UserThread, interruptions: usize) -> Result<InputRecord, Status> {
         let interrupted = || self.interruptions.load(Relaxed) != interruptions;

@@ -16,6 +16,7 @@ members = [
     "ejemplos/usb_framework_driver",
     "ethernet",
     "firmware",
+    "gpt",
     "kernel",
     "kmdf",
     "ndis",
@@ -224,6 +225,10 @@ opt-level = 1
 opt-level = 3
 
 [profile.dev.package.firmware]
+opt-level = 3
+
+# Its tests go through many damaged tables.
+[profile.dev.package.gpt]
 opt-level = 3
 
 [profile.dev.package.i2c]

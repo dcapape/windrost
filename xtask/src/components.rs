@@ -25,10 +25,11 @@ mod rustyard;
 const INVENTORY: &str = "components.txt";
 const REPORT: &str = "COMPONENTS.md";
 const LIMINE: &str = "https://github.com/limine-bootloader/limine";
-const LIMINE_FILES: [&str; 3] = [
+const LIMINE_FILES: [&str; 4] = [
     "limine-bios.sys",
     "limine-bios-cd.bin",
     "limine-uefi-cd.bin",
+    "BOOTX64.EFI",
 ];
 /// The fonts, with the files used from each one and their license.
 const FONTS: [(&str, &[&str]); 6] = [
@@ -1777,7 +1778,10 @@ fn prepare() -> Result {
         let version = tool(name)?.version;
         let folder = root().join("third_party").join(name);
         let ready = match name {
-            "limine" => folder.join(LIMINE_FILES[0]).exists() && limine_is(&folder, &version)?,
+            "limine" => {
+                let has = |file: &&str| folder.join(file).exists();
+                LIMINE_FILES.iter().all(has) && limine_is(&folder, &version)?
+            }
             _ => font_is(&folder, name, &version),
         };
         if ready {

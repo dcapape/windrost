@@ -91,6 +91,14 @@ struct ModulesResponse {
     modules: *const *const Module,
 }
 
+/// The kernel, as it was in the image.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct KernelResponse {
+    revision: u64,
+    file: *const Module,
+}
+
 #[repr(C)]
 struct Module {
     revision: u64,
@@ -220,6 +228,10 @@ static END_MARKER: [u64; 2] = [0xadc0e0531bb10d03, 0x9572709f31764c62];
 static MODULES: BootCell<Request<ModulesResponse>> =
     request(0x3e7e279702be32af, 0xca1c4f3bd1280cee);
 
+#[used]
+#[unsafe(link_section = ".requests")]
+static KERNEL: BootCell<Request<KernelResponse>> = request(0xad97e90e83f1ed67, 0x31eb5d1c5ff23b69);
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct EfiTableResponse {
@@ -289,7 +301,12 @@ pub const RECORDS: &str = "records=";
 /// The first sound card is discarded as if it only had the output of the screen, and it is started again
 /// as if it were another one.
 pub const TWO_CARDS: &str = "two-cards";
-const OPTIONS: [&str; 4] = [IN_MEMORY, WITHOUT_PIT, REPORT, TWO_CARDS];
+/// windrost is put on a disk, and nothing else is done: there is no `C:`.
+pub const INSTALL: &str = "install";
+/// Followed by the identifier of the partition of `C:`, in a system that starts from its own disk. No
+/// other one is looked for.
+pub const PARTITION: &str = "partition=";
+const OPTIONS: [&str; 5] = [IN_MEMORY, WITHOUT_PIT, REPORT, TWO_CARDS, INSTALL];
 
 /// Whether it has been started with one of the `OPTIONS`, which go before what to run.
 pub fn has(option: &str) -> bool {
@@ -312,7 +329,7 @@ fn split_options(line: &'static str) -> (&'static str, &'static str) {
     let mut rest = line;
     while let Some((option, after)) = rest.split_once(' ').or(Some((rest, "")))
         && (OPTIONS.contains(&option)
-            || [COMMIT, RECORDS]
+            || [COMMIT, RECORDS, PARTITION]
                 .iter()
                 .any(|start| option.starts_with(start)))
     {
@@ -404,6 +421,18 @@ pub fn processors() -> impl Iterator<Item = &'static ProcessorInfo> {
         }
     };
     processors.iter().copied()
+}
+
+/// The file of the kernel itself.
+pub fn kernel() -> Option<&'static [u8]> {
+    // SAFETY: as in `framebuffer`, and as with the modules.
+    unsafe {
+        let file = KERNEL.read().response.as_ref()?.file.as_ref()?;
+        Some(core::slice::from_raw_parts(
+            file.address,
+            file.size as usize,
+        ))
+    }
 }
 
 /// Files that come in the image: where each one is installed and its contents, which start at the

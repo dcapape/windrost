@@ -6,9 +6,11 @@ use super::disk::{Disk, SECTOR};
 use super::fat::{self, Entry, put32};
 use super::flight::Flight;
 use super::ntfs;
+use super::partitions;
 use alloc::string::String;
 use alloc::vec::Vec;
 use comun::nt::Status;
+use gpt::Guid;
 
 type Result<T = ()> = core::result::Result<T, Status>;
 
@@ -17,6 +19,17 @@ pub enum Format {
     Ntfs,
     /// What the versions before NTFS gave. Only the tests ask for it.
     Fat32,
+}
+
+/// How a volume is made, for `format_at` of each format.
+#[derive(Clone, Copy, Default)]
+pub struct FormatOptions<'a> {
+    /// Its name, or none.
+    pub label: &'a str,
+    /// Sectors of each cluster, or those that suit its size.
+    pub cluster: Option<u32>,
+    /// It is for the files of windrost, which then uses a journal and can change it if it is NTFS.
+    pub is_own: bool,
 }
 
 /// What has the first sector of a disk that may be formatted. Only whoever makes the disk writes it,
@@ -55,12 +68,20 @@ impl Volume {
         if sector == permission(disk.sectors, Format::Ntfs) {
             disk = ntfs::format(disk)?;
         } else if sector == permission(disk.sectors, Format::Fat32) {
-            fat::format(&mut disk)?;
+            disk = fat::format(disk)?;
         }
         match ntfs::is_there(&mut disk)? {
             true => ntfs::Volume::mount(disk).map(Self::Ntfs),
             false => fat::Volume::mount(disk).map(Self::Fat),
         }
+    }
+
+    /// Opens the volume of `C:` of an installed system, which is that partition of a GPT disk and no
+    /// other. Nothing is written outside of it.
+    pub fn mount_partition(mut disk: Disk, id: Guid) -> Result<Self> {
+        disk.limit(Bounds::default());
+        let place = partitions::find(&mut disk, id)?;
+        ntfs::Volume::open_at(disk, &place, true).map(Self::Ntfs)
     }
 
     /// Opens the volume of a disk of anyone's, without ever formatting it.

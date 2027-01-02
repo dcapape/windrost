@@ -1502,6 +1502,8 @@ impl Interface {
             [0xE0, 1, 1] => Kind::Radio,
             // The one it has started from is one of them.
             // For the report they are looked at, but only the one for records is used.
+            // And while installing, none.
+            [STORAGE, 6, 0x50] if limine::has(limine::INSTALL) => return None,
             [STORAGE, 6, 0x50] if !limine::has(limine::IN_MEMORY) || report::is_on() => {
                 Kind::Storage
             }

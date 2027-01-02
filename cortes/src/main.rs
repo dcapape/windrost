@@ -6,7 +6,11 @@
 extern crate alloc;
 
 mod disk;
+mod installed;
 mod shapes;
+
+// As it is called in the kernel.
+pub(crate) use std::println;
 
 /// The same as it sees in the kernel.
 mod time {
@@ -46,6 +50,9 @@ mod fs {
     #[path = "../../../kernel/src/fs/ntfs/mod.rs"]
     #[allow(dead_code)]
     pub mod ntfs;
+    #[path = "../../../kernel/src/fs/partitions.rs"]
+    #[allow(dead_code)]
+    pub mod partitions;
     #[path = "../../../kernel/src/fs/volume.rs"]
     #[allow(dead_code)]
     pub mod volume;
@@ -179,14 +186,18 @@ fn agrees(found: &BTreeMap<String, Option<Vec<u8>>>, at: &Tree, later: &[Tree]) 
 
 impl Simulation {
     fn new(sectors: u32, format: Format, seed: u64, spacing: usize) -> Result<Self, Failure> {
-        let (disk, events) = Disk::new(sectors, blank(sectors, format));
-        let volume = Volume::mount(disk).map_err(failed("al dar formato"))?;
+        Self::with(blank(sectors, format), sectors, seed, spacing)
+    }
+
+    fn with(image: Image, sectors: u32, seed: u64, spacing: usize) -> Result<Self, Failure> {
+        let (disk, events) = Disk::new(sectors, image.clone());
+        let volume = installed::mount(disk).map_err(failed("al dar formato"))?;
         let mut simulation = Self {
             volume,
             events,
             sectors,
             random: Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1),
-            durable: Image::new(),
+            durable: image,
             uncertain: Vec::new(),
             history: vec![Tree::new()],
             next_id: 0,
@@ -259,7 +270,7 @@ impl Simulation {
         // Sometimes it is cut again while recovering.
         for _ in 0..self.random.below(3) {
             let (disk, events) = Disk::new(self.sectors, image.clone());
-            Volume::mount(disk).map_err(failed("al montar"))?;
+            installed::mount(disk).map_err(failed("al montar"))?;
             let mut uncertain = Vec::new();
             let events = events.take();
             let end = self.random.below(events.len() + 1);
@@ -276,7 +287,7 @@ impl Simulation {
             image = Self::remains(&mut self.random, &image, &uncertain);
         }
         let (disk, _) = Disk::new(self.sectors, image);
-        let mut volume = Volume::mount(disk).map_err(failed("al montar"))?;
+        let mut volume = installed::mount(disk).map_err(failed("al montar"))?;
         let problems = volume.check().map_err(failed("al comprobar"))?;
         if !problems.is_empty() {
             return Err(format!("disco dañado: {}", problems.join("; ")));
@@ -515,16 +526,26 @@ impl Simulation {
 
 /// Random operations on small files.
 fn random_operations(format: Format, seed: u64) -> Result<usize, Failure> {
-    let mut simulation = Simulation::new(SMALL_DISK, format, seed, 24)?;
+    let simulation = Simulation::new(SMALL_DISK, format, seed, 24)?;
+    operate(simulation, &format!("{format:?}"), seed)
+}
+
+/// The same in a disk where windrost has been installed.
+fn random_installed(seed: u64) -> Result<usize, Failure> {
+    let image = installed::image(SMALL_DISK)?;
+    operate(Simulation::with(image, SMALL_DISK, seed, 24)?, "GPT", seed)
+}
+
+fn operate(mut simulation: Simulation, name: &str, seed: u64) -> Result<usize, Failure> {
     for step in 0..STEPS {
         let result = simulation.step();
-        result.map_err(|e| format!("{format:?}, semilla {seed}, paso {step}: {e}"))?;
+        result.map_err(|e| format!("{name}, semilla {seed}, paso {step}: {e}"))?;
     }
     // What there is without cuts also has to be what is expected.
     let found = read_tree(&mut simulation.volume)?;
     if !agrees(&found, simulation.tree(), &[]) {
         return Err(format!(
-            "{format:?}, semilla {seed}: sin cortes tampoco sale lo esperado"
+            "{name}, semilla {seed}: sin cortes tampoco sale lo esperado"
         ));
     }
     Ok(simulation.cuts)
@@ -778,6 +799,14 @@ fn simulate() -> ExitCode {
         workers.push(thread::spawn(move || shapes::shapes(format)));
         workers.push(thread::spawn(move || shapes::folder_dates(format)));
     }
+    workers.extend((0..WORKERS).map(|worker| {
+        thread::spawn(move || {
+            (0..SEEDS_PER_WORKER)
+                .map(|i| random_installed(1 + worker + i * WORKERS))
+                .sum()
+        })
+    }));
+    workers.push(thread::spawn(installed::damaged));
     workers.push(thread::spawn(shapes::many_descriptors));
     workers.push(thread::spawn(other_disks));
     workers.push(thread::spawn(shapes::larger_disk));
