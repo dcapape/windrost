@@ -986,11 +986,13 @@ pub fn icons() -> [PathBuf; 2] {
 }
 
 /// The one of the texts of windows.
+#[cfg(windows)]
 pub fn interface_font() -> PathBuf {
     font_folder("selawik").join("selawk.ttf")
 }
 
 /// The one of the console, and the one with the letters that the first one does not have.
+#[cfg(windows)]
 pub fn fixed_font() -> PathBuf {
     font_folder("cousine").join("Cousine-Regular.ttf")
 }
@@ -1147,7 +1149,11 @@ fn empty(folder: PathBuf) -> Result<PathBuf> {
 /// Builds the code of `source` and leaves in `folder` the program and its license.
 fn build_in(source: &Path, folder: &Path, name: &str, files: [&str; 2]) -> Result {
     let target = folder.join("built");
-    let dlltool = format!("-Cdlltool={}", std::env::current_exe()?.display());
+    let mut flags = vec![format!("-Cdlltool={}", std::env::current_exe()?.display())];
+    if !cfg!(windows) {
+        flags.extend(crate::startup_flags()?);
+    }
+    flags.push("-Awarnings".into());
     let mut cargo = Command::new(env!("CARGO"));
     cargo
         .args(["build", "--release", "--locked", "--quiet"])
@@ -1155,10 +1161,7 @@ fn build_in(source: &Path, folder: &Path, name: &str, files: [&str; 2]) -> Resul
         .arg("--target-dir")
         .arg(&target)
         // The warnings are its author's.
-        .env(
-            "CARGO_ENCODED_RUSTFLAGS",
-            format!("{dlltool}\x1F-Awarnings"),
-        );
+        .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1F"));
     if !cargo.current_dir(source).status()?.success() {
         return Err(format!("{name} cannot be built").into());
     }
@@ -1441,7 +1444,7 @@ fn is_compatible(from: &str, to: &str) -> bool {
     !from.contains('-') && key(from) == key(to)
 }
 
-fn fetch(url: &str) -> Result<String> {
+pub fn fetch(url: &str) -> Result<String> {
     let mut command = Command::new("curl");
     command.args(["-sSfL", "-m", "30", "-A", "xtask/1.0"]);
     // GitHub answers few requests without a token from the machines that it lends, which share their
@@ -2109,7 +2112,7 @@ fn download(name: &str, version: &str) -> Result<PathBuf> {
     Ok(folder)
 }
 
-fn save(url: &str, path: &Path) -> Result {
+pub fn save(url: &str, path: &Path) -> Result {
     let mut command = Command::new("curl");
     command.args(["-sSfL", "-m", "300", "-A", "xtask/1.0", "-o"]);
     output(command.arg(path).arg(url)).map(drop)
@@ -2128,7 +2131,7 @@ fn check_published(path: &Path, repository: &str, tag: &str, file: &str) -> Resu
 }
 
 /// Checks a file against a list of SHA-256 hashes, in `sha256sum` format.
-fn check_hash(path: &Path, list: &str, name: &str) -> Result {
+pub fn check_hash(path: &Path, list: &str, name: &str) -> Result {
     let expected = list
         .lines()
         .filter_map(|line| line.split_once(' '))
@@ -2142,6 +2145,11 @@ fn check_hash(path: &Path, list: &str, name: &str) -> Result {
 }
 
 pub fn hash(path: &Path) -> Result<String> {
+    if !cfg!(windows) {
+        let text = output(Command::new("sha256sum").arg("--").arg(path))?;
+        let found = text.trim_start_matches('\\').get(..64);
+        return Ok(found.ok_or("sha256sum gives no SHA-256")?.into());
+    }
     let mut command = Command::new("certutil");
     let text = output(command.arg("-hashfile").arg(path).arg("SHA256"))?;
     let is_hash = |line: &&str| line.len() == 64 && line.bytes().all(|b| b.is_ascii_hexdigit());
@@ -2151,24 +2159,43 @@ pub fn hash(path: &Path) -> Result<String> {
 
 /// Windows' `tar` also works with ZIPs; Git's does not.
 fn tar() -> Command {
+    if !cfg!(windows) {
+        return Command::new("tar");
+    }
     let system = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
     Command::new(Path::new(&system).join(r"System32\tar.exe"))
 }
 
 /// Puts in a ZIP what a folder has inside.
 pub fn pack(folder: &Path, archive: &Path) -> Result {
+    if !cfg!(windows) {
+        // What it has inside, and not the folder itself.
+        let mut command = Command::new("7z");
+        command.args(["a", "-tzip", "-bd"]).arg(archive);
+        return output(command.arg(folder.join("."))).map(drop);
+    }
     let mut command = tar();
     command.args(["-a", "-c", "-f"]).arg(archive);
     command.arg("-C").arg(folder).arg(".");
     output(&mut command).map(drop)
 }
 
-fn extract(archive: &Path, folder: &Path) -> Result {
+pub fn extract(archive: &Path, folder: &Path) -> Result {
     extract_only(archive, folder, &[])
 }
 
 /// Extracts from an archive only what is asked for, or everything if nothing is.
 fn extract_only(archive: &Path, folder: &Path, files: &[&str]) -> Result {
+    let is_tar = !archive
+        .extension()
+        .is_some_and(|extension| extension == "zip" || extension == "7z");
+    if !cfg!(windows) && !is_tar {
+        // The `tar` of other systems does not work with these.
+        let mut command = Command::new("7z");
+        let target = format!("-o{}", folder.display());
+        command.args(["x", "-y", "-bd", &target]);
+        return output(command.arg(archive).args(files)).map(drop);
+    }
     let mut command = tar();
     command
         .arg("-xf")

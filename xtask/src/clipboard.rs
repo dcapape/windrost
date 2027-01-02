@@ -160,7 +160,7 @@ fn move_away() -> Result<String> {
 /// name: VirtualBox opens itself again when it starts, and only the name is passed on.
 fn start_machine(machine: &str, station: &str) -> Result<isize> {
     const NO_WINDOW: u32 = 0x0800_0000;
-    let program = vbox::program("VBoxHeadless.exe");
+    let program = vbox::program("VBoxHeadless");
     let program = program.to_str().ok_or("invalid path")?;
     let line = format!("\"{program}\" --startvm \"{machine}\" --vrde off");
     let (program, mut line) = (wide(program), wide(&line));
