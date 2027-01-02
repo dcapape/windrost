@@ -231,6 +231,7 @@ impl Call<'_> {
                     shown.size,
                     protection,
                     shown.may_write,
+                    false,
                 );
                 match attached {
                     Ok((base, size)) => {

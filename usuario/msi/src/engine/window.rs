@@ -46,10 +46,8 @@ struct Config {
 
 const _: () = assert!(size_of::<Config>() == 160);
 
-#[link(name = "comctl32", kind = "raw-dylib")]
-unsafe extern "system" {
-    fn TaskDialogIndirect(config: *const Config, b: *mut i32, r: *mut i32, v: *mut i32) -> i32;
-}
+/// `TaskDialogIndirect`.
+type TaskDialog = unsafe extern "system" fn(*const Config, *mut i32, *mut i32, *mut i32) -> i32;
 
 #[link(name = "user32")]
 unsafe extern "system" {
@@ -139,7 +137,14 @@ fn show(
     let mut button = CANCEL;
     let none = std::ptr::null_mut;
     // SAFETY: the structure is the Windows one, and the texts and buttons live until the end.
-    unsafe { TaskDialogIndirect(&config, &mut button, none(), none()) };
+    unsafe {
+        // Only now: a program that only asks for what is installed does not have to get `comctl32`.
+        let dialog = ordenes::line::function(c"comctl32.dll", c"TaskDialogIndirect");
+        if let Some(dialog) = dialog {
+            let dialog: TaskDialog = std::mem::transmute(dialog);
+            dialog(&config, &mut button, none(), none());
+        }
+    }
     button
 }
 
@@ -195,6 +200,10 @@ impl Progress {
     pub fn say(&self, text: &str) {
         *self.text.lock().unwrap() = text.into();
         self.changed.store(true, Relaxed);
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Relaxed);
     }
 
     pub fn is_cancelled(&self) -> bool {

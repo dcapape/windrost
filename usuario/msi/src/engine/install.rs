@@ -1,37 +1,91 @@
 //! What each step of the installation does. The order is given by the package, in its
 //! `InstallExecuteSequence` table.
 
-use crate::cab::Cabinet;
-use crate::journal::{self, Item, Journal};
-use crate::link::{self, Link};
-use crate::package::{Package, Row, long_name};
-use crate::state::State;
-use crate::window::Progress;
-use crate::{CANCELLED, FAILED, Result, Stop};
+use super::FAILED;
+use super::cab::Cabinet;
+use super::journal::{self, Item, Journal};
+use super::link::{self, Link};
+use super::window::Progress;
+use crate::error;
+use crate::patches::Applied;
+use crate::record::{Owner, Place, Product};
+use crate::session::{self, Moment, Session, Work, kind};
+use crate::ui::{self, message};
+use installer::database::Cell;
+use installer::package::{Package, Row, long_name};
+use installer::state::State;
+use installer::view::Record;
+use installer::{Result, Stop, summary};
 use ordenes::registry::{self, Path as Key, READ, WRITE, wide};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, Write};
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::Ordering::Relaxed;
+use std::sync::mpsc::channel;
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetDiskFreeSpaceExW(folder: *const u16, own: *mut u64, all: *mut u64, free: *mut u64)
     -> i32;
     fn GetLocalTime(time: *mut [u16; 8]);
+    fn LoadLibraryExW(name: *const u16, nothing: usize, flags: u32) -> usize;
+    fn FreeLibrary(module: usize) -> i32;
 }
 
 pub struct Install<'a> {
-    pub package: &'a mut Package,
+    pub package: Package,
     pub state: State,
     pub journal: Journal,
     pub progress: &'a Progress,
+    /// Whether there is someone in front to answer.
+    shows: bool,
+    pub patches: Vec<Applied>,
+    /// Those that have been given, to apply them again afterwards.
+    pub transforms: String,
+    pub removes_patches: bool,
+    /// What was in place before, and what of this time is.
+    pub old: Vec<Item>,
+    touched: Vec<Item>,
     /// The steps of the package that are not supported.
     pub skipped: Vec<String>,
     pub log: Vec<String>,
+    /// What to run if it fails, and at the end.
+    for_rollback: Vec<Call>,
+    for_commit: Vec<Call>,
+    pub needs_reboot: bool,
+}
+
+/// What an action of a package runs.
+enum What {
+    Library {
+        source: String,
+        is_installed: bool,
+        entry: String,
+    },
+    Program {
+        line: String,
+        folder: String,
+    },
+}
+
+struct Call {
+    name: String,
+    what: What,
+    kind: i32,
+    moment: Moment,
+    /// What another action has left for it.
+    data: String,
+}
+
+/// Whether to go on with the following steps.
+#[derive(PartialEq)]
+enum Next {
+    Go,
+    /// An action has said that nothing else is needed.
+    Enough,
 }
 
 /// What other installers do and this one does not, and the table that says so.
@@ -62,7 +116,7 @@ fn version(text: &str) -> [u32; 3] {
     [0; 3].map(|_| parts.next().unwrap_or(0))
 }
 
-fn free_space(folder: &str) -> Option<u64> {
+pub fn free_space(folder: &str) -> Option<u64> {
     // It may not exist yet.
     let existing = Path::new(folder).ancestors().find(|path| path.is_dir())?;
     let folder = wide(existing.to_str()?);
@@ -103,14 +157,48 @@ fn copy(
 /// Counts what is written, and stops if it has been canceled.
 fn step(progress: &Progress, count: u64) -> io::Result<()> {
     progress.done.fetch_add(count, Relaxed);
+    if ui::is_listened(message::PROGRESS) {
+        let count = count.min(i32::MAX as u64) as i32;
+        let record = Record::of([Cell::Int(2), Cell::Int(count)]);
+        if ui::say(message::PROGRESS, &record) == ui::CANCEL {
+            progress.cancel();
+        }
+    }
     match progress.is_cancelled() {
         true => Err(io::Error::from(io::ErrorKind::Interrupted)),
         false => Ok(()),
     }
 }
 
-impl Install<'_> {
-    pub fn run(&mut self) -> Result {
+impl<'a> Install<'a> {
+    pub fn new(
+        package: Package,
+        state: State,
+        journal: Journal,
+        progress: &'a Progress,
+        shows: bool,
+    ) -> Self {
+        Self {
+            package,
+            state,
+            journal,
+            progress,
+            shows,
+            patches: Vec::new(),
+            transforms: String::new(),
+            removes_patches: false,
+            old: Vec::new(),
+            touched: Vec::new(),
+            skipped: Vec::new(),
+            log: Vec::new(),
+            for_rollback: Vec::new(),
+            for_commit: Vec::new(),
+            needs_reboot: false,
+        }
+    }
+
+    /// The steps of the package in order, each with its condition and, if it is its own, its row.
+    fn steps(&mut self) -> Result<Vec<(String, String, Option<Row>)>> {
         let mut steps = Vec::new();
         for row in self.package.rows("InstallExecuteSequence")? {
             let sequence = row.number("Sequence").unwrap_or(0);
@@ -120,30 +208,150 @@ impl Install<'_> {
                 steps.push((sequence, name.to_string(), condition.to_string()));
             }
         }
-        if steps.is_empty() {
-            return Err(Stop::damaged("InstallExecuteSequence"));
-        }
         steps.sort_by_key(|(sequence, ..)| *sequence);
         let mut custom = HashMap::new();
         for row in self.package.rows("CustomAction")? {
             custom.insert(row.text("Action").to_string(), row);
         }
-        for (_, name, condition) in steps {
+        let steps = steps.into_iter().map(|(_, name, condition)| {
+            let action = custom.remove(&name);
+            (name, condition, action)
+        });
+        Ok(steps.collect())
+    }
+
+    /// Whether a step has to be done now.
+    fn is_met(&mut self, name: &str, condition: &str) -> bool {
+        let is_met = self.state.is(condition);
+        self.log.push(match is_met {
+            true => format!("Paso {name}"),
+            false => format!("Se salta {name}: no se cumple «{condition}»"),
+        });
+        super::flush(&mut self.log);
+        is_met
+    }
+
+    pub fn run(&mut self) -> Result {
+        let steps = self.steps()?;
+        if steps.is_empty() {
+            return Err(Stop::damaged("InstallExecuteSequence"));
+        }
+        self.tell_product(message::INSTALL_START);
+        for (name, condition, action) in steps {
             if self.progress.is_cancelled() {
                 return Err(Stop::cancelled());
             }
-            if !self.state.is(&condition) {
-                self.log
-                    .push(format!("Se salta {name}: no se cumple «{condition}»"));
+            if !self.is_met(&name, &condition) {
                 continue;
             }
-            self.log.push(format!("Paso {name}"));
-            match custom.get(&name) {
-                Some(action) => self.custom(&name, action)?,
+            self.tell_step(&name);
+            match action {
+                Some(action) => {
+                    if self.custom(&name, &action)? == Next::Enough {
+                        break;
+                    }
+                }
                 None => self.standard(&name)?,
             }
         }
-        self.register()
+        self.commit();
+        self.register()?;
+        self.drop_stale();
+        self.journal.save()?;
+        self.tell_product(message::INSTALL_END);
+        Ok(())
+    }
+
+    /// Does what the package says for when it is removed, and removes what was put in place. What
+    /// goes wrong is left in `skipped`. Gives the files that could not be deleted.
+    pub fn run_removal(&mut self) -> Vec<String> {
+        let mut left = None;
+        for (name, condition, action) in self.steps().unwrap_or_default() {
+            if !self.is_met(&name, &condition) {
+                continue;
+            }
+            self.tell_step(&name);
+            let done = match (&action, name.as_str()) {
+                (Some(action), _) => self.custom(&name, action),
+                (None, "CostFinalize") => self.state.resolve(&mut self.package).map(|()| Next::Go),
+                (None, "RemoveFiles") if left.is_none() => {
+                    left = Some(self.journal.undo());
+                    Ok(Next::Go)
+                }
+                _ => Ok(Next::Go),
+            };
+            match done {
+                Ok(Next::Go) => {}
+                Ok(Next::Enough) => break,
+                Err(stop) => {
+                    self.log.push(format!("  {}", stop.text));
+                    self.skipped.push(name);
+                }
+            }
+        }
+        let left = left.unwrap_or_else(|| self.journal.undo());
+        self.commit();
+        left
+    }
+
+    // --- What others want to know ---
+
+    fn tell(&mut self, kind: u32, cells: Vec<Cell>) {
+        if !ui::is_listened(kind) {
+            return;
+        }
+        let record = Record::of(cells);
+        if ui::say(kind, &record) == ui::CANCEL {
+            self.progress.cancel();
+        }
+    }
+
+    fn tell_step(&mut self, name: &str) {
+        self.tell(message::ACTION_START, vec![Cell::text(name)]);
+    }
+
+    fn tell_product(&mut self, kind: u32) {
+        let (name, code) = (&self.journal.name, &self.journal.product);
+        let mut cells = vec![Cell::text(name), Cell::text(code)];
+        if kind == message::INSTALL_END {
+            cells.push(Cell::Int(1));
+        }
+        self.tell(kind, cells);
+    }
+
+    /// Notes down something that is in place.
+    pub fn note(&mut self, item: Item) {
+        self.touched.push(item.clone());
+        self.journal.add(item);
+    }
+
+    /// If there are fewer features than before, or a patch less, what was only theirs is removed.
+    fn drop_stale(&mut self) {
+        let mut recorded = self.state.recorded.iter();
+        let has_less = recorded.any(|(name, was)| *was && !self.state.features.contains(name));
+        if !has_less && !self.removes_patches {
+            return;
+        }
+        // The folders and the keys stay with the product: the rest may also use them.
+        let is_stale = |item: &Item| {
+            !matches!(item, Item::Folder(_) | Item::Key(..)) && !self.touched.contains(item)
+        };
+        let stale = Journal {
+            items: self
+                .old
+                .iter()
+                .filter(|item| is_stale(item))
+                .cloned()
+                .collect(),
+            ..self.journal.clone()
+        };
+        self.journal
+            .items
+            .retain(|item| !stale.items.contains(item));
+        for path in stale.undo() {
+            self.log.push(format!("  No se puede quitar {path}"));
+            self.journal.add(Item::File(path));
+        }
     }
 
     fn standard(&mut self, name: &str) -> Result {
@@ -152,7 +360,7 @@ impl Install<'_> {
             "LaunchConditions" => self.check_conditions(),
             "FindRelatedProducts" => self.find_related(false),
             "RemoveExistingProducts" => self.find_related(true),
-            "CostFinalize" => self.state.resolve(self.package),
+            "CostFinalize" => self.state.resolve(&mut self.package),
             "InstallValidate" => self.check_space(),
             "RemoveRegistryValues" => self.remove_registry(),
             "RemoveFiles" => self.remove_files(),
@@ -167,6 +375,14 @@ impl Install<'_> {
             "DeleteServices" => self.delete_services(),
             "InstallServices" => self.install_services(),
             "StartServices" => self.start_services(),
+            "ScheduleReboot" | "ForceReboot" => {
+                self.needs_reboot = true;
+                Ok(())
+            }
+            "InstallFinalize" => {
+                self.commit();
+                Ok(())
+            }
             _ => {
                 let unknown = UNKNOWN.iter().find(|(action, _)| *action == name);
                 if let Some((_, table)) = unknown
@@ -181,71 +397,185 @@ impl Install<'_> {
 
     // --- Custom actions of the package ---
 
-    fn custom(&mut self, name: &str, action: &Row) -> Result {
-        const CONTINUE: i32 = 0x40;
-        const ASYNCHRONOUS: i32 = 0x80;
-        const ROLLBACK: i32 = 0x100;
-        let kind = action.number("Type").unwrap_or(0);
-        if kind & ROLLBACK != 0 {
-            // They are for undoing, and here undoing is done another way.
-            return Ok(());
+    fn custom(&mut self, name: &str, action: &Row) -> Result<Next> {
+        /// Only if the windows of the package have been shown before.
+        const AFTER_WINDOWS: i32 = 0x300;
+        let how = action.number("Type").unwrap_or(0);
+        let is_scheduled = how & kind::SCHEDULED != 0;
+        if !is_scheduled && how & AFTER_WINDOWS == AFTER_WINDOWS {
+            return Ok(Next::Go);
         }
         let (source, target) = (action.text("Source"), action.text("Target"));
-        let value = self.state.text(target);
-        let program = match kind & 0x3F {
+        let program = |line: String| What::Program {
+            line,
+            folder: String::new(),
+        };
+        let what = match how & kind::SOURCE {
             51 => {
+                let value = self.state.text(target);
                 self.log.push(format!("  {source} = {value}"));
                 let is_folder = self.state.sources.contains_key(source);
                 if is_folder && !value.is_empty() {
-                    return self.state.move_folder(self.package, source, &value);
+                    self.state.move_folder(&mut self.package, source, &value)?;
+                } else {
+                    self.state.properties.insert(source.into(), value);
                 }
-                self.state.properties.insert(source.into(), value);
-                return Ok(());
+                return Ok(Next::Go);
             }
-            35 => return self.state.move_folder(self.package, source, &value),
+            35 => {
+                let value = self.state.text(target);
+                self.state.move_folder(&mut self.package, source, &value)?;
+                return Ok(Next::Go);
+            }
             19 => {
                 return Err(Stop {
                     code: FAILED,
-                    text: value,
+                    text: self.state.text(target),
                 });
             }
+            what @ (kind::LIBRARY | kind::INSTALLED_LIBRARY) => What::Library {
+                source: source.into(),
+                is_installed: what == kind::INSTALLED_LIBRARY,
+                entry: target.into(),
+            },
             // A program that is already on disk: a file, in a folder or the one given by a
             // property.
-            18 => Some(self.state.files.get(source).cloned().unwrap_or_default()),
-            34 => None,
-            50 => Some(self.state.get(source).to_string()),
+            18 => {
+                let path = self.state.files.get(source).map_or("", String::as_str);
+                program(format!("\"{path}\" {}", self.state.text(target)))
+            }
+            50 => {
+                let path = self.state.get(source);
+                program(format!("\"{path}\" {}", self.state.text(target)))
+            }
+            34 => What::Program {
+                line: self.state.text(target),
+                folder: self.state.get(source).into(),
+            },
             _ => {
                 self.skipped.push(name.into());
-                return Ok(());
+                return Ok(Next::Go);
             }
         };
-        let line = match program {
-            Some(program) => format!("\"{program}\" {value}"),
-            None => value,
+        let moment = match how & (kind::SCHEDULED | kind::ROLLBACK | kind::COMMIT) {
+            _ if !is_scheduled => Moment::Now,
+            flags if flags & kind::ROLLBACK != 0 => Moment::Rollback,
+            flags if flags & kind::COMMIT != 0 => Moment::Commit,
+            _ => Moment::Scheduled,
         };
-        let Some((program, arguments)) = split_program(&line) else {
-            return Err(failed(name, &"no dice qué programa ejecutar"));
+        let call = Call {
+            name: name.into(),
+            what,
+            kind: how,
+            moment,
+            data: self.state.get(name).into(),
         };
-        let mut command = Command::new(program);
-        command.raw_arg(arguments);
-        if kind & 0x3F == 34 && Path::new(self.state.get(source)).is_dir() {
-            command.current_dir(self.state.get(source));
+        match moment {
+            Moment::Rollback => self.for_rollback.push(call),
+            Moment::Commit => self.for_commit.push(call),
+            _ => return self.call(call),
         }
-        let result = command
-            .spawn()
-            .and_then(|mut child| match kind & ASYNCHRONOUS != 0 {
-                true => Ok(true),
-                false => child.wait().map(|status| status.success()),
-            });
-        let problem = match result {
-            Ok(true) => return Ok(()),
-            Ok(false) => "ha terminado con un error".to_string(),
-            Err(error) => error.to_string(),
+        Ok(Next::Go)
+    }
+
+    fn call(&mut self, call: Call) -> Result<Next> {
+        let can_fail = call.kind & kind::CONTINUE != 0;
+        let result = match &call.what {
+            What::Library { .. } => self.call_library(&call),
+            What::Program { line, folder } => {
+                let waits = call.kind & kind::ASYNCHRONOUS == 0;
+                run_program(line, folder, waits).map_err(|problem| {
+                    let (Problem::NotStarted(text) | Problem::Failed(text)) = &problem;
+                    self.log.push(format!("  {line}: {text}"));
+                    // The package goes on as if nothing had happened, but what it installs with
+                    // that program is missing.
+                    if can_fail && matches!(problem, Problem::NotStarted(_)) {
+                        self.skipped.push(call.name.clone());
+                    }
+                    failed(&call.name, text)
+                })
+            }
         };
-        self.log.push(format!("  {line}: {problem}"));
-        match kind & CONTINUE != 0 {
-            true => Ok(()),
-            false => Err(failed(name, &problem)),
+        match result {
+            Err(stop) if can_fail => {
+                self.log.push(format!("  {}", stop.text));
+                Ok(Next::Go)
+            }
+            result => result,
+        }
+    }
+
+    /// Runs a function of a DLL of the package, which has the installation in the meantime.
+    fn call_library(&mut self, call: &Call) -> Result<Next> {
+        let What::Library {
+            source,
+            is_installed,
+            entry,
+        } = &call.what
+        else {
+            return Ok(Next::Go);
+        };
+        // If it takes the whole process with it, what there is can still be removed.
+        if call.moment != Moment::Rollback && !self.journal.items.is_empty() {
+            self.journal.save()?;
+        }
+        let package = std::mem::replace(&mut self.package, session::no_package());
+        let mut work = Work::new(package, std::mem::take(&mut self.state));
+        let (talk, said) = channel();
+        work.moment = call.moment;
+        work.data.clone_from(&call.data);
+        work.is_running = true;
+        work.talk = Some(talk.clone());
+        let session = Session::new(work);
+        let started = session::start(&session, source, *is_installed, entry, talk);
+        let (progress, shows, title) = (self.progress, self.shows, self.journal.name.clone());
+        let code = match started {
+            Ok(()) => session::wait(&said, |kind, record| {
+                let answer = answer(kind, record, shows, &title);
+                if answer == ui::CANCEL {
+                    progress.cancel();
+                }
+                answer
+            }),
+            Err(code) => code,
+        };
+        // Nobody else can have taken it.
+        if let Some(mut work) = session.take() {
+            self.package = work.package;
+            self.state = work.state;
+            self.log.append(&mut work.log);
+            self.needs_reboot |= work.reboots_at_end || work.reboots_now;
+        }
+        self.log.push(match code {
+            session::NOT_RUN => "  No se puede usar su biblioteca".into(),
+            code => format!("  Resultado {code}"),
+        });
+        match code {
+            error::SUCCESS | error::FUNCTION_NOT_CALLED => Ok(Next::Go),
+            error::NO_MORE_ITEMS => Ok(Next::Enough),
+            error::USER_EXIT => Err(Stop::cancelled()),
+            session::NOT_RUN => {
+                self.skipped.push(call.name.clone());
+                Ok(Next::Go)
+            }
+            code => Err(failed(
+                &call.name,
+                &format!("ha terminado con el error {code}"),
+            )),
+        }
+    }
+
+    /// What was left for when everything has gone well, which can no longer fail.
+    fn commit(&mut self) {
+        for call in std::mem::take(&mut self.for_commit) {
+            let _ = self.call(call);
+        }
+    }
+
+    /// What the package has for undoing its own, from last to first.
+    pub fn roll_back(&mut self) {
+        for call in std::mem::take(&mut self.for_rollback).into_iter().rev() {
+            let _ = self.call(call);
         }
     }
 
@@ -255,17 +585,19 @@ impl Install<'_> {
     fn search(&mut self) -> Result {
         let mut signatures = HashMap::new();
         for row in self.package.rows("Signature")? {
-            signatures.insert(
-                row.text("Signature").to_string(),
-                row.text("FileName").to_string(),
-            );
+            let wanted = Wanted {
+                name: long_name(row.text("FileName")).into(),
+                minimum: row.text("MinVersion").into(),
+                maximum: row.text("MaxVersion").into(),
+            };
+            signatures.insert(row.text("Signature").to_string(), wanted);
         }
         let registry = self.package.rows("RegLocator")?;
         let folders = self.package.rows("DrLocator")?;
         for row in self.package.rows("AppSearch")? {
             let (property, signature) = (row.text("Property"), row.text("Signature_"));
             let of_it = |row: &&Row| row.text("Signature_") == signature;
-            let name = signatures.get(signature).map(|name| long_name(name));
+            let name = signatures.get(signature);
             let mut found = registry
                 .iter()
                 .filter(of_it)
@@ -282,7 +614,7 @@ impl Install<'_> {
         Ok(())
     }
 
-    fn find_key(&self, row: &Row, file: Option<&str>) -> Option<String> {
+    fn find_key(&self, row: &Row, file: Option<&Wanted>) -> Option<String> {
         const BITS_64: i32 = 16;
         const VIEW_32: u32 = 0x200;
         let kind = row.number("Type").unwrap_or(2);
@@ -296,6 +628,10 @@ impl Install<'_> {
         };
         let path = self.state.text(row.text("Key"));
         let name = self.state.text(row.text("Name"));
+        // On Windows both views have it: it is which Windows it is.
+        const SHARED: &str = r"software\microsoft\windows nt\currentversion";
+        let is_shared = path.trim_end_matches('\\').eq_ignore_ascii_case(SHARED);
+        let view = if is_shared { 0 } else { view };
         let value = roots.iter().find_map(|root| {
             let key = Key::parse(&format!(r"{root}\{path}"))?;
             key.open(READ | view).ok()?.value(&name).ok()
@@ -322,8 +658,8 @@ impl Install<'_> {
                 let folder = if kind == 1 { path.parent()? } else { path };
                 match file {
                     Some(file) => {
-                        let path = folder.join(file);
-                        path.is_file().then(|| path.to_string_lossy().into_owned())
+                        let path = folder.join(&file.name);
+                        file.is(&path).then(|| path.to_string_lossy().into_owned())
                     }
                     None => folder.is_dir().then(|| format!(r"{}\", folder.display())),
                 }
@@ -331,7 +667,7 @@ impl Install<'_> {
         }
     }
 
-    fn find_folder(&self, row: &Row, file: Option<&str>, registry: &[Row]) -> Option<String> {
+    fn find_folder(&self, row: &Row, file: Option<&Wanted>, registry: &[Row]) -> Option<String> {
         let path = self.state.text(row.text("Path"));
         let base = match row.text("Parent") {
             "" => String::new(),
@@ -343,6 +679,7 @@ impl Install<'_> {
             }
         };
         let folder = Path::new(&base).join(path.trim_start_matches('\\'));
+        let folder = Path::new(&existing(&folder.to_string_lossy())).to_path_buf();
         if folder.as_os_str().is_empty() {
             return None;
         }
@@ -371,6 +708,13 @@ impl Install<'_> {
         const MINIMUM_INCLUDED: i32 = 0x100;
         const MAXIMUM_INCLUDED: i32 = 0x200;
         const OTHER_LANGUAGES: i32 = 0x400;
+        /// The family of the Visual C++ package for x64, its code and its version. windrost has its
+        /// libraries, and says the same in the registry (`kernel32/src/registry/store.rs`).
+        const VISUAL_C: (&str, &str, &str) = (
+            "{36F68A90-239C-34DF-B58C-64B30153CE35}",
+            "{0E3BB569-69D6-4C34-BFF9-C2F81DB5E5F0}",
+            "14.99.0.0",
+        );
         let products = Journal::all();
         for row in self.package.rows("Upgrade")? {
             let attributes = row.number("Attributes").unwrap_or(0);
@@ -378,21 +722,25 @@ impl Install<'_> {
             let (minimum, maximum) = (row.text("VersionMin"), row.text("VersionMax"));
             let languages = row.text("Language");
             let mut found = Vec::new();
-            for product in &products {
-                let own = version(&product.version);
+            let fits = |text: &str| {
+                let own = version(text);
                 let above = minimum.is_empty()
                     || own > version(minimum)
                     || has(MINIMUM_INCLUDED) && own == version(minimum);
                 let below = maximum.is_empty()
                     || own < version(maximum)
                     || has(MAXIMUM_INCLUDED) && own == version(maximum);
+                above && below
+            };
+            let (family, code, own) = VISUAL_C;
+            let is_visual_c = family.eq_ignore_ascii_case(row.text("UpgradeCode")) && fits(own);
+            for product in &products {
                 let listed = languages.split(',').any(|other| other == product.language);
                 if product.family.eq_ignore_ascii_case(row.text("UpgradeCode"))
                     && product.product != self.journal.product
                     && product.machine == self.state.machine
                     && product.own == self.journal.own
-                    && above
-                    && below
+                    && fits(&product.version)
                     && (languages.is_empty() || listed != has(OTHER_LANGUAGES))
                 {
                     found.push(product);
@@ -403,11 +751,14 @@ impl Install<'_> {
                     self.progress.say("Quitando la versión anterior…");
                     self.log
                         .push(format!("  Se quita {} {}", product.name, product.version));
-                    let left = product.remove();
-                    if !left.is_empty() {
+                    let code = self.journal.product.clone();
+                    let given = vec![("UPGRADINGPRODUCTCODE".into(), code)];
+                    let mut removed = super::remove(product, &given, self.progress, self.shows);
+                    self.log.append(&mut removed.log);
+                    if !removed.left.is_empty() {
                         return Err(failed(
                             "No se puede quitar la versión anterior",
-                            &in_use(&left),
+                            &in_use(&removed.left),
                         ));
                     }
                     // The folders it has not deleted, because they hold something else, become this
@@ -418,8 +769,9 @@ impl Install<'_> {
                         }
                     }
                 }
-            } else if !remove && !found.is_empty() {
-                let codes: Vec<_> = found.iter().map(|found| found.product.as_str()).collect();
+            } else if !remove && (is_visual_c || !found.is_empty()) {
+                let codes = found.iter().map(|found| found.product.as_str());
+                let codes: Vec<_> = codes.chain(is_visual_c.then_some(code)).collect();
                 let property = row.text("ActionProperty").to_string();
                 self.state.properties.insert(property, codes.join(";"));
             }
@@ -447,6 +799,10 @@ impl Install<'_> {
             folder.clone_from(path);
         }
         self.progress.total.store(size, Relaxed);
+        // From zero, and up to how much.
+        let total = Cell::Int(size.min(i32::MAX as u64) as i32);
+        let cells = vec![Cell::Int(0), total, Cell::Int(0), Cell::Int(0)];
+        self.tell(message::PROGRESS, cells);
         let needed = (size + MARGIN).saturating_sub(replaced);
         match free_space(&folder) {
             Some(free) if free < needed => Err(Stop {
@@ -471,8 +827,7 @@ impl Install<'_> {
         for folder in missing {
             let what = format!("No se puede crear la carpeta «{}»", folder.display());
             fs::create_dir(folder).map_err(|error| failed(&what, &error))?;
-            self.journal
-                .add(Item::Folder(folder.to_string_lossy().into_owned()));
+            self.note(Item::Folder(folder.to_string_lossy().into_owned()));
         }
         Ok(())
     }
@@ -505,7 +860,7 @@ impl Install<'_> {
                         journal::delete_files(&folder, pattern);
                     }
                     if mode & WHEN_REMOVING != 0 {
-                        self.journal.add(Item::Files(folder, pattern.into()));
+                        self.note(Item::Files(folder, pattern.into()));
                     }
                 }
             }
@@ -523,18 +878,31 @@ impl Install<'_> {
             media.push((last, row.text("Cabinet").to_string()));
         }
         media.sort();
+        // Those of which a patch only has the differences, which are not known how to apply.
+        let changed = self.package.rows("Patch")?;
+        let changed: HashSet<&str> = changed.iter().map(|row| row.text("File_")).collect();
         let mut cabinets: HashMap<String, HashMap<String, String>> = HashMap::new();
         for row in self.chosen_files()? {
+            if changed.contains(row.text("File")) {
+                return Err(Stop {
+                    code: error::PATCH_UNSUPPORTED,
+                    text: "El parche solo trae las diferencias de los archivos, y eso no se \
+                           admite: hace falta el instalador de la versión nueva."
+                        .into(),
+                });
+            }
             let key = row.text("File").to_string();
             let path = self.state.files[&key].clone();
-            if path.to_lowercase().starts_with(SYSTEM) && Path::new(&path).exists() {
+            let is_ours = self.old.contains(&Item::File(path.clone()));
+            let is_there = !is_ours && Path::new(&path).exists();
+            if is_there && path.to_lowercase().starts_with(SYSTEM) {
                 self.log
                     .push(format!("  Se queda {path}, que es de windrost"));
                 continue;
             }
             let folder = &path[..path.rfind('\\').map_or(0, |at| at + 1)];
             self.make_folder(folder)?;
-            self.journal.add(Item::File(path.clone()));
+            self.note(Item::File(path.clone()));
             let sequence = row.number("Sequence").unwrap_or(0);
             let disk = media.iter().find(|(last, _)| *last >= sequence);
             match disk.map_or("", |(_, cabinet)| cabinet) {
@@ -551,7 +919,7 @@ impl Install<'_> {
             let count = files.len();
             let done = match name.strip_prefix('#') {
                 Some(stream) => {
-                    let source = self.package.stream(stream);
+                    let source = self.stream(stream);
                     source.and_then(|source| extract(source, files, self.progress))
                 }
                 None => {
@@ -565,6 +933,23 @@ impl Install<'_> {
             }
         }
         Ok(())
+    }
+
+    /// A file of the package or, if it is not there, of one of its patches.
+    fn stream(&mut self, name: &str) -> io::Result<installer::package::Stream> {
+        let found = self.package.stream(name);
+        if found.is_ok() {
+            return found;
+        }
+        let mut patches = self.patches.iter();
+        let of_patch = patches.find_map(|one| one.database.stream(name));
+        match of_patch {
+            Some(source) => {
+                let data = io::Cursor::new(source.read()?);
+                Ok(installer::package::Stream::Memory(data))
+            }
+            None => found,
+        }
     }
 
     fn copy_failed(&self, source: &str, error: &io::Error) -> Stop {
@@ -613,7 +998,7 @@ impl Install<'_> {
         }
         let (opened, _) = key.create(READ | WRITE | view).map_err(wrong)?;
         for path in missing.into_iter().rev() {
-            self.journal.add(Item::Key(view, path.to_string()));
+            self.note(Item::Key(view, path.to_string()));
         }
         Ok(opened)
     }
@@ -627,8 +1012,7 @@ impl Install<'_> {
                 &error,
             )
         })?;
-        self.journal
-            .add(Item::Value(view, path.into(), name.into()));
+        self.note(Item::Value(view, path.into(), name.into()));
         Ok(())
     }
 
@@ -681,7 +1065,7 @@ impl Install<'_> {
                     self.make_key(view, &path)?;
                 }
                 if name == "-" || name == "*" {
-                    self.journal.add(Item::Tree(view, path));
+                    self.note(Item::Tree(view, path));
                 }
                 continue;
             }
@@ -780,7 +1164,7 @@ impl Install<'_> {
             let written = key.set(name, registry::EXPAND_SZ, &data);
             written.map_err(|code| failed(name, &io::Error::from_raw_os_error(code as i32)))?;
             if marks.contains('-') {
-                self.journal.add(Item::Part(path.into(), name.into(), part));
+                self.note(Item::Part(path.into(), name.into(), part));
             }
         }
         Ok(())
@@ -910,7 +1294,7 @@ impl Install<'_> {
                     &format!("error {status:#x}"),
                 )
             })?;
-            self.journal.add(Item::File(path));
+            self.note(Item::File(path));
         }
         Ok(())
     }
@@ -970,7 +1354,152 @@ impl Install<'_> {
                 }
                 Ok(())
             });
-        written.map_err(|code| failed(&path, &io::Error::from_raw_os_error(code as i32)))
+        written.map_err(|code| failed(&path, &io::Error::from_raw_os_error(code as i32)))?;
+        let date = format!("{year}{month:02}{day:02}");
+        self.keep_record(&date)
+    }
+
+    /// Keeps the package, without what it installs, and what the functions of `msi.dll` say.
+    fn keep_record(&mut self, date: &str) -> Result {
+        let product = Product {
+            code: self.journal.product.clone(),
+            owner: Owner::of(self.state.machine, self.journal.own),
+        };
+        let wrong =
+            |error: &dyn std::fmt::Display| failed("No se puede apuntar lo instalado", error);
+        let by_code = |code: u32| wrong(&io::Error::from_raw_os_error(code as i32));
+        let folder = self.journal.icon_folder();
+        fs::create_dir_all(&folder).map_err(|error| wrong(&error))?;
+        let mut kept = self.package.database.clone();
+        for row in self.package.rows("Media")? {
+            if let Some(name) = row.text("Cabinet").strip_prefix('#') {
+                kept.streams.remove(name);
+            }
+        }
+        kept.path = self.journal.package().into();
+        kept.save().map_err(|error| wrong(&error))?;
+        // The transforms may not be there the next time.
+        let mut transforms = Vec::new();
+        for name in crate::run::split(&self.transforms) {
+            let name = name.trim_start_matches(['@', '|']).to_string();
+            let beside = self
+                .package
+                .path
+                .parent()
+                .unwrap_or(Path::new(""))
+                .join(&name);
+            let source = match Path::new(&name).is_file() {
+                true => name.clone().into(),
+                false => beside,
+            };
+            if name.starts_with(':') {
+                transforms.push(name);
+                continue;
+            }
+            let file = source.file_name().unwrap_or_default().to_string_lossy();
+            let target = format!(r"{folder}\{file}");
+            if !source.to_string_lossy().eq_ignore_ascii_case(&target) {
+                fs::copy(&source, &target).map_err(|error| wrong(&error))?;
+            }
+            transforms.push(target);
+        }
+        let get = |name: &str| self.state.get(name).to_string();
+        let either = |name: &str, other: String| match self.state.get(name) {
+            "" => other,
+            value => value.into(),
+        };
+        let codes = self.package.database.summary.text(summary::id::REVISION);
+        let package_code = codes.get(..38).unwrap_or(codes).to_uppercase();
+        let path = self.package.path.clone();
+        let package_name = path.file_name().unwrap_or_default().to_string_lossy();
+        let folders = self.state.set_folders().into_iter();
+        let folders: Vec<String> = folders.map(|(a, b)| format!("{a}={b}")).collect();
+        let facts = [
+            ("LocalPackage", self.journal.package()),
+            ("PackageCode", package_code),
+            ("PackageName", package_name.to_string()),
+            ("InstallSource", get("SourceDir")),
+            ("InstallDate", date.to_string()),
+            ("InstallLocation", get("ARPINSTALLLOCATION")),
+            ("RegOwner", either("USERNAME", get("LogonUser"))),
+            ("RegCompany", get("COMPANYNAME")),
+            ("ProductID", either("ProductID", get("PIDKEY"))),
+            ("ProductIcon", get("ARPPRODUCTICON")),
+            ("HelpTelephone", get("ARPHELPTELEPHONE")),
+            ("InstanceType", "0".to_string()),
+            ("AuthorizedLUAApp", "0".to_string()),
+            ("Transforms", transforms.join(";")),
+            ("Folders", folders.join("\t")),
+        ];
+        let facts = facts.each_ref().map(|(name, text)| (*name, text.as_str()));
+        let source = get("SourceDir");
+        let saved = product.save(&mut self.package, &self.state, &facts);
+        saved.map_err(by_code)?;
+        let sources = product.sources();
+        let note = sources
+            .set_package_name(&package_name)
+            .and_then(|()| sources.set_last(Place::Network, &source));
+        note.map_err(by_code)?;
+        for row in self.package.rows("Media")? {
+            let number = row.number("DiskId").unwrap_or(0) as u32;
+            let (label, prompt) = (row.text("VolumeLabel"), row.text("DiskPrompt"));
+            let added = sources.add_disk(number, label, prompt);
+            added.map_err(by_code)?;
+        }
+        for old in product.patches() {
+            product.drop_patch(&old.code);
+        }
+        for patch in &self.patches {
+            let target = format!(r"{folder}\{}.msp", patch.code);
+            if !patch.path.eq_ignore_ascii_case(&target) {
+                fs::copy(&patch.path, &target).map_err(|error| wrong(&error))?;
+            }
+            let mut facts = patch.facts();
+            facts.extend([("LocalPackage", target), ("InstallDate", date.to_string())]);
+            let facts: Vec<(&str, &str)> = facts.iter().map(|(a, b)| (*a, b.as_str())).collect();
+            product.add_patch(&patch.code, &facts).map_err(by_code)?;
+        }
+        Ok(())
+    }
+}
+
+/// What a DLL of the package says goes to whoever listens or, if nobody does, to a window.
+fn answer(kind: u32, record: &Record, shows: bool, title: &str) -> i32 {
+    let answer = ui::say(kind, record);
+    let is_shown = matches!(
+        kind & message::KIND,
+        message::FATAL | message::ERROR | message::WARNING | message::USER
+    );
+    match answer == 0 && shows && is_shown {
+        true => ui::show(kind, &crate::records::format(record, None), title),
+        false => answer,
+    }
+}
+
+/// What can happen to a program of a package.
+enum Problem {
+    /// Such as those for 32 bits.
+    NotStarted(String),
+    Failed(String),
+}
+
+fn run_program(line: &str, folder: &str, waits: bool) -> std::result::Result<Next, Problem> {
+    let parts = split_program(line);
+    let parts = parts.ok_or_else(|| Problem::NotStarted("no dice qué programa ejecutar".into()));
+    let (program, arguments) = parts?;
+    let mut command = Command::new(existing(program));
+    command.raw_arg(arguments);
+    if Path::new(folder).is_dir() {
+        command.current_dir(folder);
+    }
+    let result = command.spawn().and_then(|mut child| match waits {
+        true => child.wait().map(|status| status.success()),
+        false => Ok(true),
+    });
+    match result {
+        Ok(true) => Ok(Next::Go),
+        Ok(false) => Err(Problem::Failed("ha terminado con un error".into())),
+        Err(error) => Err(Problem::NotStarted(error.to_string())),
     }
 }
 
@@ -981,7 +1510,82 @@ pub fn in_use(files: &[String]) -> String {
     format!("algún programa los está usando:\n{list}")
 }
 
-fn split_program(line: &str) -> Option<(&str, &str)> {
+/// The packages for 64 bits also look for things in the folder of Windows for 32, which windrost may not
+/// have: there is the same in the other one.
+pub fn existing(path: &str) -> String {
+    const FOLDER: &str = r"C:\Windows\SysWOW64";
+    match path.get(..FOLDER.len()) {
+        Some(start) if start.eq_ignore_ascii_case(FOLDER) && !Path::new(path).exists() => {
+            format!(r"C:\Windows\System32{}", &path[FOLDER.len()..])
+        }
+        _ => path.into(),
+    }
+}
+
+/// The version of a file. Those of windrost do not say it: they have that of the system.
+fn version_of(path: &Path) -> Option<[u32; 4]> {
+    let path = path.to_str()?;
+    if let Some((text, _)) = crate::files::version(path) {
+        return Some(whole_version(&text));
+    }
+    let (major, minor, build) = ordenes::processes::version();
+    in_system(path).map(|_| [major, minor, build, 0])
+}
+
+/// The name of what is in the folder of the system.
+fn in_system(path: &str) -> Option<&str> {
+    const FOLDER: &str = r"C:\Windows\System32\";
+    let start = path.get(..FOLDER.len())?;
+    start
+        .eq_ignore_ascii_case(FOLDER)
+        .then(|| &path[FOLDER.len()..])
+}
+
+/// Whether windrost has that library inside another one, as `advapi32.dll`, which has no file.
+fn is_inside_another(path: &Path) -> bool {
+    const SEARCH_SYSTEM: u32 = 0x800;
+    let Some(name) = path.to_str().and_then(in_system) else {
+        return false;
+    };
+    if !name.to_lowercase().ends_with(".dll") || name.contains(['\\', '/']) {
+        return false;
+    }
+    // SAFETY: the name ends in a null. Only those of windrost are in that folder, and it is freed.
+    unsafe {
+        let module = LoadLibraryExW(wide(name).as_ptr(), 0, SEARCH_SYSTEM);
+        module != 0 && FreeLibrary(module) != 0
+    }
+}
+
+fn whole_version(text: &str) -> [u32; 4] {
+    let mut parts = text.split('.').map(|part| part.trim().parse().unwrap_or(0));
+    [0; 4].map(|_| parts.next().unwrap_or(0))
+}
+
+/// What a file that is looked for has to be.
+struct Wanted {
+    name: String,
+    minimum: String,
+    maximum: String,
+}
+
+impl Wanted {
+    fn is(&self, path: &Path) -> bool {
+        if !path.is_file() && !is_inside_another(path) {
+            return false;
+        }
+        if self.minimum.is_empty() && self.maximum.is_empty() {
+            return true;
+        }
+        let Some(own) = version_of(path) else {
+            return false;
+        };
+        (self.minimum.is_empty() || own >= whole_version(&self.minimum))
+            && (self.maximum.is_empty() || own <= whole_version(&self.maximum))
+    }
+}
+
+pub fn split_program(line: &str) -> Option<(&str, &str)> {
     let line = line.trim();
     let (program, rest) = match line.strip_prefix('"') {
         Some(rest) => rest.split_once('"')?,
@@ -990,9 +1594,9 @@ fn split_program(line: &str) -> Option<(&str, &str)> {
     (!program.is_empty()).then_some((program, rest.trim_start()))
 }
 
-fn find_file(folder: &Path, name: &str, depth: i32) -> Option<std::path::PathBuf> {
-    let path = folder.join(name);
-    if path.is_file() {
+fn find_file(folder: &Path, file: &Wanted, depth: i32) -> Option<std::path::PathBuf> {
+    let path = folder.join(&file.name);
+    if file.is(&path) {
         return Some(path);
     }
     if depth <= 0 {
@@ -1002,7 +1606,7 @@ fn find_file(folder: &Path, name: &str, depth: i32) -> Option<std::path::PathBuf
     let mut folders = entries
         .map(|entry| entry.path())
         .filter(|path| path.is_dir());
-    folders.find_map(|path| find_file(&path, name, depth - 1))
+    folders.find_map(|path| find_file(&path, file, depth - 1))
 }
 
 /// Extracts from a `.cab` the requested files, and says how many it has found.
@@ -1026,13 +1630,4 @@ fn extract(
         |count| step(progress, count),
     )?;
     Ok(found)
-}
-
-impl Stop {
-    pub fn cancelled() -> Self {
-        Self {
-            code: CANCELLED,
-            text: "Se ha cancelado la instalación.".into(),
-        }
-    }
 }

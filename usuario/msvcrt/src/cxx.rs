@@ -721,6 +721,10 @@ pub extern "C" fn __std_terminate() -> ! {
     terminate()
 }
 
+/// How to tell a program of the store that there is no memory. Here it is always told in the same way.
+#[unsafe(no_mangle)]
+pub extern "C" fn _SetWinRTOutOfMemoryExceptionCallback(_callback: u64) {}
+
 /// The exception of the `catch` that is running. The program's startup code also stores here the one
 /// nobody has handled.
 #[unsafe(no_mangle)]

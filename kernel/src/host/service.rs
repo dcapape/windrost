@@ -21,8 +21,9 @@ const BODY: usize = HEADER + 2;
 const EXISTING: u32 = 2;
 const NAME_SIZE: usize = 128;
 
-/// Whoever attends to the call may take its time, such as the program that has what is pasted.
-const PATIENCE_MS: u64 = 10_000;
+/// Whoever attends to the call may take its time, such as the program that has what is pasted, or the
+/// disk of a busy computer, with a shared folder. Linux does not stop waiting.
+const PATIENCE_MS: u64 = 60_000;
 /// Most calls end before this many turns, and sleeping would cost much more.
 const HURRY: usize = 200;
 

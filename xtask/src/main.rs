@@ -35,6 +35,7 @@ mod shared;
 mod shortcut;
 mod sound;
 mod stick;
+mod survey;
 mod vbox;
 #[cfg(windows)]
 mod zones;
@@ -64,7 +65,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// The DLLs and the programs that only use them.
-const PACKAGES: [&str; 69] = [
+const PACKAGES: [&str; 70] = [
     // Those of `WIFI_DRIVERS`.
     "atheros_wifi",
     "broadcom_wifi",
@@ -95,7 +96,6 @@ const PACKAGES: [&str; 69] = [
     "msvcrt",
     "msvcp140",
     "gdi32",
-    "msi",
     "msimg32",
     "user32",
     "codepages",
@@ -109,6 +109,8 @@ const PACKAGES: [&str; 69] = [
     "oleaut32",
     "oleacc",
     "usp10",
+    "icuconv",
+    "odbc32",
     "iphlpapi",
     "crypt32",
     "secur32",
@@ -204,6 +206,9 @@ const PLAYER: &str = "player";
 const SAMPLE: &str = r"C:\Users\usuario\Music\Prueba de sonido.wav";
 /// And the one that installs the `.msi` packages, which also needs `dlltool`.
 const INSTALLER: &str = "msiexec";
+/// What it is made of, which the packages and other programs also use. With its version, as there is a
+/// library from others with the same name.
+const INSTALLER_LIBRARY: &str = concat!("msi@", env!("CARGO_PKG_VERSION"));
 /// What `secur32.dll` loads to sign in with NTLM and Kerberos: a DLL, but with the standard library.
 const SIGN_IN: &str = "sspi_rs";
 /// The objects of the scheduled tasks, for the programs. With the standard library.
@@ -220,6 +225,8 @@ const PERMISSIONS_PAGE: &str = "aclui";
 const EVENT_LOG: &str = "wevtapi";
 /// What the events of the traces have inside. With the standard library.
 const TRACE_SCHEMAS: &str = "tdh";
+/// Opening `.cab` files, like `msiexec`.
+const CABINETS: &str = "cabinet";
 /// The service that is a DLL, for the tests.
 const DLL_SERVICE: &str = "dll_service";
 /// The program that adds a page to the properties, for the tests.
@@ -239,7 +246,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 227] = [
+const PROGRAMS: [(&str, &str); 233] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -256,6 +263,9 @@ const PROGRAMS: [(&str, &str); 227] = [
     ("msftedit.dll", SYSTEM),
     ("combase.dll", SYSTEM),
     ("oleaut32.dll", SYSTEM),
+    ("cabinet.dll", SYSTEM),
+    ("icuconv.dll", SYSTEM),
+    ("odbc32.dll", SYSTEM),
     ("iphlpapi.dll", SYSTEM),
     ("crypt32.dll", SYSTEM),
     ("secur32.dll", SYSTEM),
@@ -369,6 +379,7 @@ const PROGRAMS: [(&str, &str); 227] = [
     ("clock_after_pause.exe", TESTS),
     ("virtualbox.exe", TESTS),
     ("shared_folders.exe", TESTS),
+    ("survey.exe", survey::PLACE),
     ("usb_eject.exe", TESTS),
     ("device_notices.exe", TESTS),
     ("file_cache.exe", TESTS),
@@ -388,6 +399,8 @@ const PROGRAMS: [(&str, &str); 227] = [
     ("fuentes.exe", TESTS),
     ("image_viewer.exe", TESTS),
     ("paquetes.exe", TESTS),
+    ("msi_library.exe", TESTS),
+    ("msi_action.dll", TESTS),
     ("permisos.exe", TESTS),
     ("nombres.exe", TESTS),
     ("interprete.exe", TESTS),
@@ -1017,6 +1030,9 @@ Usage: cargo xtask <command>
                 tries a real USB adapter of this computer, such as 0489:e0d8, in a
                 temporary machine. Meanwhile, Windows does not have it
   test [name]   runs the tests in temporary virtual machines
+  survey <folder> [name]...
+                installs and opens, in temporary machines, the apps prepared by
+                survey/prepare.py in that folder
   drivers <folder> <https://address>
                 prepares in target/drivers a catalogue of drivers, to publish it at that
                 address: each one in a folder, with its license
@@ -1074,6 +1090,7 @@ fn main() -> ExitCode {
         ["try", folder, command, ref steps @ ..] => folder::run(folder, command, steps),
         ["adapter", device] => adapter::run(device),
         ["apps", ref names @ ..] => apps::run(names),
+        ["survey", folder, ref names @ ..] => survey::run(Path::new(folder), names),
         ["drivers", folder, address] => drivers::run(Path::new(folder), address),
         ["disk", path] => new_disk(Path::new(path)),
         ["regional", image] => regional::take_from(Path::new(image)),
@@ -1351,6 +1368,8 @@ fn build_programs() -> Result<Vec<Installed>> {
     with_startup.extend(startup_flags()?);
     let ordinary = [
         EXAMPLES,
+        INSTALLER_LIBRARY,
+        "msi-action",
         SCP,
         EXPLORER,
         PLAYER,
@@ -1364,6 +1383,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         PERMISSIONS_PAGE,
         EVENT_LOG,
         TRACE_SCHEMAS,
+        CABINETS,
         DLL_SERVICE,
         PAGE_HANDLER,
         SHARING,
@@ -1395,9 +1415,13 @@ fn build_programs() -> Result<Vec<Installed>> {
     };
     build(&commands, &alone, "unwind")?.map_err(failed)?;
     let install = |(name, folder): &(&str, &str)| {
+        let mut data = read(&programs_dir().join(name))?;
+        if *name == "msvcrt.dll" {
+            set_linker(&mut data);
+        }
         Ok(Installed {
             destination: format!("{folder}\\{name}"),
-            data: read(&programs_dir().join(name))?,
+            data,
         })
     };
     let font = |(name, path): (&str, PathBuf)| {
@@ -1575,6 +1599,21 @@ fn font_pack() -> Result<Vec<Installed>> {
         })
     };
     components::font_pack().map(install).collect()
+}
+
+/// PHP looks at the version of the linker of the C library, and wants it to be at least that of its own. It is the
+/// same one that the registry gives.
+fn set_linker(library: &mut [u8]) {
+    const PE_AT: usize = 0x3C;
+    /// Behind the signature and the first header: its mark, and the two parts of the version.
+    const LINKER: usize = 4 + 20 + 2;
+    let at = library
+        .get(PE_AT..PE_AT + 4)
+        .and_then(|at| at.try_into().ok());
+    let at = at.map_or(0, u32::from_le_bytes) as usize + LINKER;
+    if let Some(version) = library.get_mut(at..at + 2) {
+        version.copy_from_slice(&[14, 99]);
+    }
 }
 
 fn programs_dir() -> PathBuf {
@@ -2569,7 +2608,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 197] = [
+const SCENARIOS: [Scenario; 198] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -2964,6 +3003,15 @@ const SCENARIOS: [Scenario; 197] = [
             "cerrada: exit code: 0",
             PROGRAMS_DONE,
         ],
+    },
+    Scenario {
+        name: "msi-library",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\msi_library.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["making them:", "one that fails:", "msi library: 0 wrong"],
     },
     Scenario {
         name: "packages",
@@ -6914,6 +6962,7 @@ const TOGETHER: [(&str, &[&str]); 3] = [
             CONFINED,
             "reg",
             "packages",
+            "msi-library",
             "extras",
             "tab-key",
             "modern",
@@ -7861,6 +7910,7 @@ fn run_temporary(
             let megabytes = match scenario.name {
                 "bios-disk" => SMALL_DISK_MEGABYTES,
                 _ if kept_disk.is_some() => DISK_MEGABYTES,
+                name if name.starts_with("survey-") => DISK_MEGABYTES,
                 _ => TEST_DISK_MEGABYTES,
             };
             match kept_disk {
@@ -7965,6 +8015,9 @@ fn run_temporary(
         }
         if let Some(radio) = radio {
             vm.plug_radio(radio.port)?;
+        }
+        if let Some(app) = survey::shared_folder(scenario.name, folder) {
+            vm.share(survey::FOLDER, &app, "E:", false)?;
         }
         if [SHARED_FOLDERS, SAVED_STATE[0]].contains(&scenario.name) {
             let all = vm.shared();

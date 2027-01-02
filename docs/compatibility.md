@@ -68,8 +68,19 @@ behind them, and say so with the error that Windows gives in that case:
   there to find out which Windows it is. Everything else that is asked of it is that of `kernel32`.
 
 **`msi`**
-- Says which products `msiexec` has installed, with their version and folder (`MsiGetProductInfo`,
-  `MsiQueryProductState`, `MsiEnumProducts`). Programs cannot install or open packages with it.
+- It has the 264 functions that Microsoft documents (`MsiOpenDatabase`, `MsiInstallProduct`, `MsiApplyPatch`…), each
+  with its texts in both forms and with its number. `msiexec` is only a small program that uses it.
+- Packages can be created and changed with SQL, compared, joined, exported and turned into patches. What
+  the functions say of a product is in the registry, where Windows has it.
+- It runs the 64-bit DLLs of the packages, which get the installation and can use these functions. They
+  run inside the same program: one that fails badly closes the installer.
+- Patches have to bring whole files. Those with only the differences give error 1637, and those for an
+  administrative image too.
+- Installing something only when it is first used is not supported: the functions for that
+  (`MsiAdvertiseProduct`, `MsiAdvertiseScript`, `MsiProcessAdvertiseScript`) give error 120.
+- `MsiEndTransaction` can undo what was installed, but not what was updated or removed. Another process
+  cannot join a transaction.
+- The undocumented functions, such as `MsiDecomposeDescriptor`, are not there.
 
 **`ntdll`**
 - It exports all the functions in Wine's list that exist in 64-bit Windows, so that programs can start, but

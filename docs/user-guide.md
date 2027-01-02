@@ -443,6 +443,7 @@ closes. `cargo xtask run` gives the virtual machine 2 GB.
 msiexec /i app.msi                      install, or offer to remove it if already installed
 msiexec /i app.msi /qn PROPERTY=value   install without windows
 msiexec /x {product code}               remove
+msiexec /p update.msp                   apply a patch
 msiexec /i app.msi /l*v log.txt         write a log
 msiexec                                 list installed products
 ```
@@ -456,11 +457,16 @@ msiexec                                 list installed products
 - It never replaces a file that already exists in `C:\Windows`.
 - It does not show the package's own windows. To choose the folder, set its property, usually
   `INSTALLFOLDER` or `INSTALLDIR`.
-- It does not run custom actions written as DLLs or scripts, and it does not register fonts or
-  COM objects. If the package contains any, it tells you which ones at the end.
+- It runs the custom actions that are programs or 64-bit DLLs, also when the program is removed. It does
+  not run those that are scripts or 32-bit DLLs, except those of WiX that only run a command, and it
+  does not register fonts or COM objects. If the package contains any, it tells you which ones at the
+  end.
+- Patches (`.msp`) have to bring whole files. Those that only bring the differences are rejected.
 - Environment variables are saved in the registry. Programs opened afterwards from the desktop receive
   them; the consoles that were already open do not, as on Windows.
-- The package itself is not kept, so you need the `.msi` file to install it again.
+- Only one thing is installed at a time.
+- A copy of the package is kept without its files, so you need the `.msi` file, where it was, to install
+  it again or to add a feature.
 
 ## Settings
 

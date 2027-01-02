@@ -261,3 +261,43 @@ pub unsafe extern "system" fn WTSEnumerateProcessesW(
     }
     TRUE
 }
+
+// --- `winsta`: what is underneath, which Process Explorer uses ---
+
+/// Who a program belongs to. There is only one user.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn WinStationGetProcessSid(
+    _server: u64,
+    _process: u32,
+    _created: u64,
+    target: *mut u8,
+    size: *mut u32,
+) -> u8 {
+    let user = crate::security::USER;
+    if size.is_null() {
+        fail(error::INVALID_PARAMETER);
+        return 0;
+    }
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        let room = size.replace(user.len() as u32) as usize;
+        if target.is_null() || room < user.len() {
+            fail(error::INSUFFICIENT_BUFFER);
+            return 0;
+        }
+        target.copy_from_nonoverlapping(user.as_ptr(), user.len());
+    }
+    1
+}
+
+/// Seeing or taking the session of another user.
+#[unsafe(no_mangle)]
+pub extern "system" fn WinStationConnectW() -> u8 {
+    fail(error::NOT_SUPPORTED);
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn WinStationShadow() -> u8 {
+    WinStationConnectW()
+}

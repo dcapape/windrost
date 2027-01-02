@@ -5,10 +5,12 @@ use crate::path::{from_pointer, units};
 use crate::rtl::RtlSetLastWin32Error;
 use crate::strings::upper;
 use crate::sync::CriticalSection;
-use crate::syscalls::{NtContinue, NtControlPhysicalPages, NtQueueApcThread, NtUnmapViewOfSection};
+use crate::syscalls::{
+    NtContinue, NtControlPhysicalPages, NtFreeVirtualMemory, NtQueueApcThread, NtUnmapViewOfSection,
+};
 use crate::teb;
 use alloc::boxed::Box;
-use comun::nt::memory::physical;
+use comun::nt::memory::{self, physical};
 use comun::nt::{
     ClientId, CompletionPacket, Context, IoStatus, ObjectAttributes, Status, Teb, UnicodeString,
 };
@@ -811,9 +813,14 @@ pub unsafe extern "system" fn NtSetInformationObject(
 pub unsafe extern "system" fn NtUnmapViewOfSectionEx(
     process: u64,
     base: u64,
-    _flags: u32,
+    flags: u32,
 ) -> Status {
-    unsafe { NtUnmapViewOfSection(process, base) }
+    if flags & memory::PRESERVE_PLACEHOLDER == 0 {
+        return unsafe { NtUnmapViewOfSection(process, base) };
+    }
+    let kind = memory::RELEASE | memory::PRESERVE_PLACEHOLDER | memory::VIEW;
+    let (mut base, mut size) = (base, 0);
+    unsafe { NtFreeVirtualMemory(process, &mut base, &mut size, kind) }
 }
 
 /// `KCONTINUE_ARGUMENT` or, if it is not an address, whether to attend to what is pending.

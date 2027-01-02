@@ -137,6 +137,8 @@ struct Region {
     view: Option<View>,
     /// The program puts its own pages in it.
     is_physical: bool,
+    /// There is nothing yet: it waits for something to be put in its place.
+    is_placeholder: bool,
 }
 
 /// A piece of a section placed in a process.
@@ -189,6 +191,14 @@ const STACK_RESERVE: u64 = 0x8000;
 const STACK_SIZES: core::ops::RangeInclusive<u64> = 0x2_0000..=0x400_0000;
 
 fn page_flags(protection: u32) -> Result<u64, Status> {
+    const EXECUTABLE: u32 = memory::EXECUTE
+        | memory::EXECUTE_READ
+        | memory::EXECUTE_READ_WRITE
+        | memory::EXECUTE_WRITE_COPY;
+    let protection = match protection & EXECUTABLE {
+        0 => protection,
+        _ => protection & !memory::TARGETS,
+    };
     Ok(match protection {
         // Present, but not for user mode.
         memory::NO_ACCESS => NO_EXECUTE,
@@ -587,6 +597,7 @@ impl AddressSpace {
             image: None,
             view: None,
             is_physical: false,
+            is_placeholder: false,
         };
         self.regions.insert(start, region);
         self.reserved += end - start;
@@ -626,8 +637,11 @@ impl AddressSpace {
         size: u64,
         protection: u32,
         may_write: bool,
+        replaces: bool,
     ) -> Result<(u64, u64), Status> {
-        if !offset.is_multiple_of(GRANULARITY) {
+        // In the place of another thing, any page is valid.
+        let unit = if replaces { PAGE_SIZE } else { GRANULARITY };
+        if !offset.is_multiple_of(unit) {
             return Err(Status::MAPPED_ALIGNMENT);
         }
         let limit = section.size.next_multiple_of(PAGE_SIZE);
@@ -645,7 +659,10 @@ impl AddressSpace {
         if flags & WRITE != 0 && !copies && !may_write {
             return Err(Status::ACCESS_DENIED);
         }
-        let (base, size) = self.reserve(base, size)?;
+        let (base, size) = match replaces {
+            true => self.replace_placeholder(base.unwrap_or(0), size)?,
+            false => self.reserve(base, size)?,
+        };
         let can_write = !copies && may_write && section.allows(memory::READ_WRITE);
         let writes = can_write && flags & WRITE != 0;
         if writes {
@@ -665,7 +682,10 @@ impl AddressSpace {
         self.describe(base, memory::MAPPED, protection);
         for page in each_page(&(base..base + size)) {
             if paging::promise(self.root, page, flags).is_err() {
-                self.release(base)?;
+                match replaces {
+                    true => self.keep_placeholder(base, size)?,
+                    false => self.release(base)?,
+                };
                 return Err(Status::NO_MEMORY);
             }
         }
@@ -928,6 +948,7 @@ impl AddressSpace {
     fn check_reserved(&self, range: &Range<u64>) -> Result<(), Status> {
         let region = self.regions.range(..=range.start).next_back();
         match region {
+            Some((_, region)) if region.is_placeholder => Err(Status::CONFLICTING_ADDRESSES),
             Some((&start, region)) if range.end <= start + region.size => Ok(()),
             _ => Err(Status::CONFLICTING_ADDRESSES),
         }
@@ -999,11 +1020,114 @@ impl AddressSpace {
     pub fn release(&mut self, base: u64) -> Result<Range<u64>, Status> {
         let region = self.regions.get(&base).ok_or(Status::INVALID_PARAMETER)?;
         let size = region.size;
-        let range = self.decommit(base, size)?;
+        let range = match region.is_placeholder {
+            true => base..base + size,
+            false => self.decommit(base, size)?,
+        };
         self.regions.remove(&base);
         self.watched.remove(&base);
         self.reserved -= size;
         Ok(range)
+    }
+
+    /// Sets addresses aside for what will be put there later.
+    pub fn reserve_placeholder(
+        &mut self,
+        base: Option<u64>,
+        size: u64,
+    ) -> Result<(u64, u64), Status> {
+        let (base, size) = self.reserve(base, size)?;
+        self.set_placeholder(base);
+        Ok((base, size))
+    }
+
+    fn set_placeholder(&mut self, base: u64) {
+        if let Some(region) = self.regions.get_mut(&base) {
+            region.is_placeholder = true;
+            (region.kind, region.protection) = (memory::PRIVATE, memory::NO_ACCESS);
+        }
+    }
+
+    /// Leaves one of those as an ordinary reservation. It has to be the whole of it.
+    pub fn replace_placeholder(&mut self, base: u64, size: u64) -> Result<(u64, u64), Status> {
+        let size = size.checked_next_multiple_of(PAGE_SIZE);
+        let region = self.regions.get_mut(&base);
+        let region = region.filter(|one| one.is_placeholder && Some(one.size) == size);
+        let region = region.ok_or(Status::CONFLICTING_ADDRESSES)?;
+        region.is_placeholder = false;
+        region.protection = memory::READ_WRITE;
+        Ok((base, region.size))
+    }
+
+    /// Takes away what there is, but keeps its place. If there was nothing, it keeps that part separately from
+    /// the rest.
+    pub fn keep_placeholder(&mut self, base: u64, size: u64) -> Result<Range<u64>, Status> {
+        let (start, region) = self.region(base).ok_or(Status::CONFLICTING_ADDRESSES)?;
+        let (whole, is_placeholder) = (region.size, region.is_placeholder);
+        let end = start + whole;
+        let size = if size == 0 { end - base } else { size };
+        let asked = pages(base, size)?;
+        if asked.end > end {
+            return Err(Status::CONFLICTING_ADDRESSES);
+        }
+        if asked == (start..end) {
+            if is_placeholder {
+                // There is nothing to split.
+                return Err(Status::CONFLICTING_ADDRESSES);
+            }
+            self.release(start)?;
+            self.reserve_part(start, whole);
+            return Ok(asked);
+        }
+        if !is_placeholder {
+            return Err(Status::CONFLICTING_ADDRESSES);
+        }
+        self.release(start)?;
+        for part in [start..asked.start, asked.clone(), asked.end..end] {
+            if !part.is_empty() {
+                self.reserve_part(part.start, part.end - part.start);
+            }
+        }
+        Ok(asked)
+    }
+
+    /// Joins several in a row.
+    pub fn join_placeholders(&mut self, base: u64, size: u64) -> Result<Range<u64>, Status> {
+        let asked = pages(base, size)?;
+        let mut next = asked.start;
+        while next < asked.end {
+            let region = self.regions.get(&next).filter(|one| one.is_placeholder);
+            next += region.ok_or(Status::CONFLICTING_ADDRESSES)?.size;
+        }
+        if next != asked.end {
+            return Err(Status::CONFLICTING_ADDRESSES);
+        }
+        let starts: Vec<u64> = self
+            .regions
+            .range(asked.clone())
+            .map(|one| *one.0)
+            .collect();
+        for start in starts {
+            self.release(start)?;
+        }
+        self.reserve_part(asked.start, asked.end - asked.start);
+        Ok(asked)
+    }
+
+    /// A placeholder where it is already known that there is nothing. It can start at any page.
+    fn reserve_part(&mut self, start: u64, size: u64) {
+        let region = Region {
+            size,
+            protection: memory::NO_ACCESS,
+            kind: memory::PRIVATE,
+            stack_limit: None,
+            image: None,
+            view: None,
+            is_physical: false,
+            is_placeholder: true,
+        };
+        self.regions.insert(start, region);
+        self.reserved += size;
     }
 
     /// Keeps some pages in memory until `unlock`. Returns the whole ones.

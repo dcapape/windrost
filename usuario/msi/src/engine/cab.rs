@@ -6,9 +6,16 @@ use miniz_oxide::inflate::core::{DecompressorOxide, decompress, inflate_flags};
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
 
 /// A stored file, and which part of the decompressed data of its folder it is in.
+#[allow(dead_code)] // `cabinet.dll` also uses this file, and each one looks at different things.
 pub struct Entry {
     pub name: String,
+    /// As it is in the file, in whichever encoding.
+    pub stored_name: Vec<u8>,
     pub size: u32,
+    /// As in FAT.
+    pub date: u16,
+    pub time: u16,
+    pub attributes: u16,
     start: u32,
     folder: u16,
 }
@@ -103,11 +110,14 @@ impl<R: Read + Seek> Cabinet<R> {
         let mut entries = Vec::new();
         for _ in 0..file_count {
             let (size, start, folder) = (long(from)?, long(from)?, short(from)?);
-            // The date, the time and the attributes.
-            from.seek_relative(6)?;
+            let (date, time, attributes) = (short(from)?, short(from)?, short(from)?);
             let name = until_null(from)?;
             entries.push(Entry {
                 name: String::from_utf8_lossy(&name).into_owned(),
+                stored_name: name,
+                date,
+                time,
+                attributes,
                 size,
                 start,
                 folder,

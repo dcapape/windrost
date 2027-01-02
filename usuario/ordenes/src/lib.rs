@@ -22,7 +22,7 @@ pub mod manifest;
 pub mod net_api;
 pub mod network;
 pub mod pages;
-mod processes;
+pub mod processes;
 pub mod regfile;
 pub mod registry;
 mod runas;

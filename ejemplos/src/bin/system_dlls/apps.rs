@@ -488,12 +488,19 @@ fn has_thread_memory(path: &str) -> bool {
 unsafe fn folders() {
     const LOCAL_MACHINE: u64 = 0xFFFF_FFFF_8000_0002;
     const TEXT: u32 = 2;
-    let path = wide(r"SOFTWARE\Microsoft\Windows\CurrentVersion");
-    for (name, expected) in [
-        ("ProgramFilesDir", r"C:\Program Files"),
-        ("CommonFilesDir", r"C:\Program Files\Common Files"),
-        ("ProgramFilesDir (x86)", r"C:\Program Files (x86)"),
+    const WINDOWS: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion";
+    const NT: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+    const RUNTIME: &str = r"SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64";
+    for (path, name, expected) in [
+        (WINDOWS, "ProgramFilesDir", r"C:\Program Files"),
+        (WINDOWS, "CommonFilesDir", r"C:\Program Files\Common Files"),
+        (WINDOWS, "ProgramFilesDir (x86)", r"C:\Program Files (x86)"),
+        // What installers look at to know which Windows it is.
+        (NT, "CurrentBuildNumber", "19045"),
+        (NT, "ProductName", "Windows 10 Pro"),
+        (RUNTIME, "Version", "v14.99.0.0"),
     ] {
+        let path = wide(path);
         let (wide_name, mut text, mut size) = (wide(name), [0; 260], 520);
         let found = unsafe {
             let (path, name) = (path.as_ptr(), wide_name.as_ptr());

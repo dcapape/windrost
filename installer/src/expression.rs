@@ -41,6 +41,7 @@ fn value(scope: &dyn Scope, name: &str) -> Option<String> {
     match rest.next()? {
         '\\' => rest.next().map(String::from),
         '%' => environment(rest.as_str()),
+        // With `!`, the short path, which here is the same one.
         '#' | '!' => scope.file(rest.as_str()),
         '$' => scope.component(rest.as_str()),
         _ => scope.property(name),
@@ -272,6 +273,26 @@ pub fn condition(scope: &dyn Scope, text: &str) -> Option<bool> {
     };
     let result = parser.joined(0)?;
     parser.tokens.next().is_none().then_some(result)
+}
+
+/// Whether it is well written, whatever it says.
+pub fn is_valid(text: &str) -> bool {
+    struct Nothing;
+    impl Scope for Nothing {
+        fn property(&self, _: &str) -> Option<String> {
+            None
+        }
+        fn file(&self, _: &str) -> Option<String> {
+            None
+        }
+        fn component(&self, _: &str) -> Option<String> {
+            None
+        }
+        fn state(&self, _: char, _: &str) -> i64 {
+            -1
+        }
+    }
+    condition(&Nothing, text).is_some()
 }
 
 #[cfg(test)]

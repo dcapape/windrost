@@ -405,6 +405,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cabinet"
+version = "0.3.0"
+dependencies = [
+ "comun",
+ "lzxd",
+ "miniz_oxide",
+]
+
+[[package]]
 name = "cacrt"
 version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1642,6 +1651,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "icuconv"
+version = "0.3.0"
+dependencies = [
+ "comun",
+]
+
+[[package]]
 name = "idna"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1707,6 +1723,15 @@ name = "input"
 version = "0.3.0"
 dependencies = [
  "comun",
+]
+
+[[package]]
+name = "installer"
+version = "0.3.0"
+dependencies = [
+ "cfb",
+ "encoding_rs",
+ "uuid",
 ]
 
 [[package]]
@@ -2088,6 +2113,11 @@ name = "msi"
 version = "0.3.0"
 dependencies = [
  "comun",
+ "installer",
+ "lzxd",
+ "md-5 0.11.0",
+ "miniz_oxide",
+ "ordenes",
 ]
 
 [[package]]
@@ -2103,15 +2133,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "msi-action"
+version = "0.3.0"
+
+[[package]]
 name = "msiexec"
 version = "0.3.0"
-dependencies = [
- "comun",
- "lzxd",
- "miniz_oxide",
- "msi 0.11.1",
- "ordenes",
-]
 
 [[package]]
 name = "msimg32"
@@ -2271,6 +2298,13 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "odbc32"
+version = "0.3.0"
+dependencies = [
+ "comun",
 ]
 
 [[package]]

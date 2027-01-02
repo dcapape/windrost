@@ -194,7 +194,7 @@ missing.
 | `ntdll` | System calls, DLL loader, heap, thread synchronization, exceptions | |
 | `kernel32` | Processes, threads, files, memory, consoles, the registry | `advapi32`, `userenv`, `bcryptprimitives`, `psapi`, `pdh`, `powrprof`, `setupapi`, `cfgmgr32`, `netapi32`, `authz`, `avrt`, `cryptsp`, `imagehlp`, `normaliz`, `dbghelp`, `lz32`, `wtsapi32`, `hid`¹, `winusb`¹, `bluetoothapis`, `bthprops.cpl`, `winscard`¹, `winbio`¹, `tbs`¹, `newdev`¹, `credui`¹, `mpr`, `httpapi`¹, `fwpuclnt`¹, `ndfapi`¹, `nci`¹, `cldapi`¹, `ktmw32`¹, `rstrtmgr`¹, `dbgeng`¹, `sas`¹ |
 | `kernelbase` | The functions that Windows has here and not in `kernel32`; the rest are those of `kernel32` | |
-| `msi` | Which products `msiexec` has installed; it does not install anything | |
+| `msi` | The documented functions of Windows Installer: packages, transforms, patches, and installing and removing | |
 | `wevtapi` | The event log: queries, subscriptions and bookmarks | |
 | `aclui` | The page with the permissions of what each program keeps | |
 | `sfc` | Which files belong to the system, for the installers | |
