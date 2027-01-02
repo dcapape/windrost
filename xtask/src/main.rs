@@ -824,8 +824,6 @@ const STRESS: [&str; 2] = ["bios-stress", "efi-stress"];
 const SHUTDOWN: [&str; 22] = [
     SESSION_PROCESSES,
     OLD_DISK,
-    SIGN_IN_RESTART,
-    ACCOUNTS_UPGRADE,
     "bios-shutdown",
     "efi-shutdown",
     "bios-registry",
@@ -844,6 +842,8 @@ const SHUTDOWN: [&str; 22] = [
     PERMISSIONS_RESTART,
     AUDIT_RESTART,
     DRIVERS_RESTART,
+    SIGN_IN_RESTART,
+    ACCOUNTS_UPGRADE,
 ];
 const DRIVERS_RESTART: &str = "drivers-restart";
 const PERMISSIONS_RESTART: &str = "permissions-restart";
@@ -4350,8 +4350,9 @@ const SCENARIOS: [Scenario; 185] = [
             // From a registry from before who changes it was recorded.
             "| último cambio: <2024> programa desconocido  usuario desconocido\n|     x\n\
              | creación: no se sabe\n",
-            "versión: Some('1')",
-            "versión: Some('2') (0, 1, 10, [104, 0, 111, 0, 108, 0, 97, 0, 0, 0])",
+            // What is of each user is set apart as soon as it is read, without waiting for a change.
+            "versión: Some('3')",
+            "versión: Some('3') (0, 1, 10, [104, 0, 111, 0, 108, 0, 97, 0, 0, 0])",
             "registro antiguo: 0",
             "autores al escribir: true",
             "del equipo: 0 0",
