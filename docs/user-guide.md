@@ -1053,6 +1053,15 @@ format E: /FS:exFAT /V:PHOTOS
   not clear what would be lost.
 - A stick that windrost does not understand also has a letter, so that it can be formatted.
 
+Sticks and disks with **Btrfs** or **ZFS**, which are those of Linux, FreeBSD and many NAS, are drives too, but
+windrost only reads them: nothing in them is ever changed, and they can be taken out at any time. The
+subvolumes of Btrfs and the datasets of ZFS are folders. What is encrypted, or shared out between several disks, cannot
+be opened: see [Compatibility](compatibility.md#usb-and-bluetooth).
+
+> [!WARNING]
+> A disk of a NAS that cannot be opened looks like an empty one that asks to be formatted. Formatting it
+> erases what it has.
+
 If a drive can only be read, **Properties** says why:
 
 | Reason | What to do |
@@ -1062,6 +1071,7 @@ If a drive can only be read, **Properties** says why:
 | There is a hibernated Windows in it | Start that Windows and shut it down completely |
 | Something in it is damaged | Copy what you need, and check it in Windows or format it |
 | It is write-protected | Move its switch, if it has one |
+| It has Btrfs or ZFS | Copy what you need to another drive. To change it, use the system it comes from |
 
 ### Power cuts
 

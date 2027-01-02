@@ -63,6 +63,9 @@ mod fs {
     pub mod partitions;
     #[path = "reformat.rs"]
     pub mod reformat;
+    #[path = "unix.rs"]
+    #[allow(dead_code)]
+    pub mod unix;
     #[path = "volume.rs"]
     #[allow(dead_code)]
     pub mod volume;

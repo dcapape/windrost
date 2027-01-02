@@ -1791,6 +1791,8 @@ pub mod volume {
         pub const PROTECTED: u32 = 7;
         /// Its format is not known.
         pub const STRANGE: u32 = 8;
+        /// It is Btrfs or ZFS, which are never changed.
+        pub const FOREIGN: u32 = 9;
     }
 
     /// The answer of `ASK_FORMAT`: how many bytes would be erased, why it cannot be formatted, as a

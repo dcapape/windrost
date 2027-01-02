@@ -4,6 +4,7 @@ members = [
     "bluetooth",
     "comun",
     "cortes",
+    "cow",
     "ejemplos",
     "ejemplos/dll_service",
     "ejemplos/edu_driver",
@@ -227,6 +228,10 @@ opt-level = 1
 opt-level = 3
 
 [profile.dev.package.firmware]
+opt-level = 3
+
+# Checksums and decompression, and its tests go through many damaged volumes.
+[profile.dev.package.cow]
 opt-level = 3
 
 # Its tests go through many damaged tables.
