@@ -959,7 +959,12 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   - Drivers of printers and those without a device (`root\...`) are added to the store but not
     installed.
   - In the Device Manager, *Search automatically for drivers* also looks on the Internet: in a catalogue of drivers
-    of windrost, not in Windows Update. Nothing is downloaded on its own when a device is plugged in.
+    of windrost, not in Windows Update.
+    - When there is a device without a driver, `drvinst.exe` looks for one there on its own, and waits for the network
+      if there is none. It only installs those that windrost signs, without asking; the others, whoever signs them, are
+      left for the Device Manager. With `SearchOrderConfig` at 0, in
+      `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching`, it does not look for any.
+    - The key of windrost only counts for drivers. What it signs is not trusted as a program.
     - It is in [windrost-drivers](https://github.com/dcapape/windrost-drivers), and it has few: random numbers,
       memory balloon, serial ports and `pvpanic` of QEMU, by Red Hat, and a link to Google's for Android phones, tested only with a
       simulated one. `Catalog`, in `HKLM\SOFTWARE\windrost\Drivers`, can have the address of another one.

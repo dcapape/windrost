@@ -29,6 +29,7 @@ mod volume;
 mod watch;
 
 use crate::audit::{Kind, Note};
+use crate::inventory;
 use crate::limine;
 use crate::memory::{PAGE_SIZE, frames};
 use crate::port::Link;
@@ -257,6 +258,7 @@ fn in_memory() -> Result<Volume> {
     /// Four gigabytes, like the disk that `cargo xtask` makes.
     const MOST: u64 = 4 << 30;
     println!("Disco: en memoria, y los del ordenador no se tocan");
+    inventory::leave_disks();
     // The files of the image go there and then leave their memory free. Of the rest, at least half is
     // for the programs.
     let files: usize = limine::modules().map(|(_, data)| data.len()).sum();

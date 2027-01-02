@@ -28,6 +28,7 @@ mod shared;
 #[path = "../../usuario/gestor/src/shortcut.rs"]
 #[allow(dead_code)]
 mod shortcut;
+mod signing;
 mod sound;
 mod stick;
 mod vbox;
@@ -190,7 +191,7 @@ const RUSTYARD_MENU: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 212] = [
+const PROGRAMS: [(&str, &str); 213] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -269,6 +270,7 @@ const PROGRAMS: [(&str, &str); 212] = [
     ("permissions.exe", SYSTEM),
     ("fontview.exe", SYSTEM),
     ("mmc.exe", SYSTEM),
+    ("drvinst.exe", SYSTEM),
     ("windrost-update.exe", SYSTEM),
     ("explorer.exe", WINDOWS_FOLDER),
     ("player.exe", SYSTEM),
@@ -933,6 +935,8 @@ Usage: cargo xtask <command>
                 tries a real USB adapter of this computer, such as 0489:e0d8, in a
                 temporary machine. Meanwhile, Windows does not have it
   test [name]   runs the tests in temporary virtual machines
+  drivers-key   makes the key that signs the drivers of windrost, and keeps it in the secrets of
+                their repository. It is only done once. With a folder, it makes one for tests, there
   drivers <folder> <https://address>
                 prepares in target/drivers a catalogue of drivers, to publish it at that
                 address: each one in a folder, with its license
@@ -987,6 +991,8 @@ fn main() -> ExitCode {
         ["try", folder, command, ref steps @ ..] => folder::run(folder, command, steps),
         ["adapter", device] => adapter::run(device),
         ["apps", ref names @ ..] => apps::run(names),
+        ["drivers-key"] => signing::new_key(),
+        ["drivers-key", folder] => signing::new_test_key(Path::new(folder)),
         ["drivers", folder, address] => drivers::run(Path::new(folder), address),
         ["disk", path] => new_disk(Path::new(path)),
         ["measure", ref arguments @ ..] => benchmark::run(arguments),
