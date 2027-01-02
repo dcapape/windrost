@@ -3970,6 +3970,10 @@ name = "usb"
 version = "0.3.0"
 
 [[package]]
+name = "usb_camera"
+version = "0.3.0"
+
+[[package]]
 name = "usb_driver"
 version = "0.3.0"
 

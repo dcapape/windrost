@@ -5,8 +5,8 @@
 use super::layout::{ListEntry, text};
 use super::leaf::{driver_equal, driver_move, driver_set};
 use super::objects::{KINDS, Kind};
-use super::{dispatcher as d, files as f, hardware, interrupts, io, leaf, memory as m};
 use super::{disks, network, objects as o, pnp};
+use super::{dispatcher as d, files as f, hardware, interrupts, io, leaf, memory as m};
 use super::{registry as r, seh, strings as s, support as p, threads as t};
 use crate::sync::SpinLock;
 use comun::nt::{Status, UnicodeString};

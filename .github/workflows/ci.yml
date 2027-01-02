@@ -148,6 +148,9 @@ jobs:
           - name: usb
             artifact: tests
             arguments: 'windrost-test-usb.iso "usb: 0 wrong" output --disk 4096 --usb --timeout 600'
+          - name: camera
+            artifact: tests
+            arguments: 'windrost-test-camera.iso "camera: 0 wrong" output --disk 4096 --camera --timeout 400'
           - name: stick
             artifact: tests
             arguments: 'windrost-test-memorias.iso "formats: 0 wrong" output --disk 4096 --stick --timeout 600'

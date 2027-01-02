@@ -1027,7 +1027,8 @@ with the real ones, on Linux and with Wine, and tested in windrost.
   Play, power, interrupts, registers and DMA. They are installed with their `.inf` (see **Devices**, above). windrost
   keeps its own driver for what it already knows how to use.
 - Those of a USB device work too, with WDM or KMDF: they send requests (URB) to the bus, and `usbd.sys` is our own.
-  There are no isochronous transfers, which are those of cameras and sound, streams of USB 3, nor suspending a device
+  Also with isochronous transfers, which are those of cameras and sound: they always start as soon as possible, and
+  only those that come in have been tested. There are no streams of USB 3, nor suspending a device
   (`STATUS_NOT_SUPPORTED`). A driver that only has a function of a device cannot reset it.
   `libusb0.sys` 1.2.6 and `libusbK.sys` 3.0.7 work without changes, tested only with devices made up in QEMU.
 - KMDF is our own: `wdfldr.sys`, from the headers that Microsoft publishes, up to version 1.33 and with 352 of its 458

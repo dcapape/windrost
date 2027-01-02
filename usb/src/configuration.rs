@@ -8,6 +8,8 @@ const CONFIGURATION: u8 = 2;
 const INTERFACE: u8 = 4;
 const ENDPOINT: u8 = 5;
 const ASSOCIATION: u8 = 11;
+/// What those of USB 3 add to an endpoint.
+const COMPANION: u8 = 0x30;
 
 /// How much the header of a configuration takes up.
 const HEADER: usize = 9;
@@ -46,6 +48,9 @@ pub struct Point {
     /// As it says it: with the packets of each moment in the upper bits.
     pub packet: u16,
     pub interval: u8,
+    /// How many more packets go together, and how many more times in each moment.
+    pub burst: u8,
+    pub times: u8,
 }
 
 impl Point {
@@ -56,6 +61,11 @@ impl Point {
     /// What it moves in each packet.
     pub fn size(&self) -> u16 {
         self.packet & 0x7FF
+    }
+
+    /// What it moves at most in each moment, if it is one of those that have them.
+    pub fn load(&self) -> u32 {
+        u32::from(self.size()) * (u32::from(self.burst) + 1) * (u32::from(self.times) + 1)
     }
 }
 
@@ -79,6 +89,15 @@ pub fn settings(configuration: &[u8]) -> Vec<Setting> {
                 class: [a, b, c],
                 points: Vec::new(),
             }),
+            [_, COMPANION, burst, attributes, ..] => {
+                let point = all.last_mut().and_then(|last| last.points.last_mut());
+                if let Some(point) = point {
+                    point.burst = burst & 0xF;
+                    if point.way == Way::Isochronous {
+                        point.times = attributes & 3;
+                    }
+                }
+            }
             [_, ENDPOINT, address, way, low, high, interval, ..] => {
                 let Some(last) = all.last_mut() else {
                     continue;
@@ -93,6 +112,9 @@ pub fn settings(configuration: &[u8]) -> Vec<Setting> {
                     },
                     packet: u16::from_le_bytes([low, high]),
                     interval,
+                    // Before USB 3, it is in the same number.
+                    burst: high >> 3 & 3,
+                    times: 0,
                 });
             }
             _ => {}

@@ -94,6 +94,8 @@ def main():
                              "for. After each ejection, `fsck` looks at it")
     parser.add_argument("--edu", action="store_true",
                         help="two devices of PCI for which windrost has no driver")
+    parser.add_argument("--camera", action="store_true",
+                        help="the camera of `usb_devices.py`, which is unplugged and plugged in when it is asked for")
     parser.add_argument("--card", action="store_true",
                         help="an SD card reader, whose card is taken out and changed when it is asked for")
     parser.add_argument("--usb", action="store_true",
@@ -187,14 +189,18 @@ def main():
         orders += [("Desconecta el cable.", "set_link network off"),
                    ("Conecta el cable.", "set_link network on")]
     if options.devices:
-        command += usb_devices.arguments(folder, False)
+        command += usb_devices.arguments(folder, usb_devices.KNOWN)
         orders.append(("Quita el mando.", "device_del pad"))
     if options.usb:
-        command += usb_devices.arguments(folder, True)
+        command += usb_devices.arguments(folder, usb_devices.FOREIGN)
         # Once with each driver.
         for turn in (1, 2, 3):
             orders += [(f"Quita el dispositivo {turn}.", "device_del plain"),
                        (f"Pon el dispositivo {turn}.", usb_devices.plug(folder, "plain", 1, turn))]
+    if options.camera:
+        command += usb_devices.arguments(folder, usb_devices.CAMERA)
+        orders += [("Quita la cámara.", "device_del camera"),
+                   ("Pon la cámara.", usb_devices.plug(folder, "camera", 1, 1))]
     if options.disk:
         disk = folder / "disk.img"
         make_disk(disk, options.disk)

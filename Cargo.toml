@@ -5,6 +5,7 @@ members = [
     "comun",
     "cortes",
     "drivers/sd_host",
+    "drivers/usb_camera",
     "ejemplos",
     "ejemplos/dll_service",
     "ejemplos/edu_driver",
