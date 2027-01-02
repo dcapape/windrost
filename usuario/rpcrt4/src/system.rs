@@ -12,6 +12,7 @@ pub type Result<T = ()> = core::result::Result<T, i32>;
 unsafe extern "system" {
     pub fn CloseHandle(handle: u64) -> i32;
     pub fn GetLastError() -> u32;
+    pub fn Sleep(ms: u32);
     fn CreateThread(
         security: u64,
         stack: usize,

@@ -787,6 +787,11 @@ fn through_the_mapper(table: &Table) {
         let binding = Binding::new(text);
         let found = unsafe { RpcEpResolveBinding(binding.0, table.description.interface) };
         check(text, found, 0);
+        if found != 0 {
+            // So that it is known whether it is the service that is missing.
+            let asked = Command::new("sc").args(["query", "RpcEptMapper"]).status();
+            println!("  {asked:?}");
+        }
         println!("  it is {}", binding.text());
         check("it answers", add_there(table, &binding, 2, 3), Ok((5, 6)));
     }
