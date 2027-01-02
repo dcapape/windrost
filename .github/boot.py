@@ -14,6 +14,7 @@ import sys
 import time
 
 import usb_devices
+import volumes
 import where
 
 # What says that something has broken, as in `xtask/src/main.rs`.
@@ -88,6 +89,9 @@ def main():
     parser.add_argument("--peripherals", action="store_true",
                         help="a sound card, and two USB controllers: one with a keyboard, and the other one "
                              "with a mouse and a stick")
+    parser.add_argument("--stick", action="store_true",
+                        help="a stick in a USB 3 controller, which is unplugged and plugged in when it is asked "
+                             "for. After each ejection, `fsck` looks at it")
     parser.add_argument("--edu", action="store_true",
                         help="two devices of PCI for which windrost has no driver")
     parser.add_argument("--usb", action="store_true",
@@ -148,6 +152,18 @@ def main():
         for device in ("qemu-xhci,id=one", "usb-kbd,bus=one.0", "qemu-xhci,id=two", "usb-mouse,bus=two.0",
                        "usb-storage,bus=two.0,drive=stick,removable=on,serial=WINDROST1"):
             command += ["-device", device]
+    if options.stick:
+        stick = folder / "stick.img"
+        make_stick(stick)
+        plugged = "usb-storage,bus=usb.0,drive=stick,removable=on,id=plugged"
+        command += ["-blockdev", f"driver=raw,node-name=stick,file.driver=file,file.filename={stick}",
+                    "-device", "qemu-xhci,id=usb", "-device", plugged]
+        for turn, system in enumerate(("fat32", "exfat", "ntfs"), 1):
+            orders += [(f"saca la memoria {turn}.", "device_del plugged"),
+                       (f"pon la memoria {turn}.", lambda system=system: volumes.check(stick, system)),
+                       (f"pon la memoria {turn}.", f"device_add {plugged}"),
+                       (f"quita la memoria {turn}.", "device_del plugged"),
+                       (f"repón la memoria {turn}.", f"device_add {plugged}")]
     if options.edu:
         # `edu` only reaches the first 256 MB if nothing else is said. `igb` has several messages.
         command += ["-device", "edu,dma_mask=0xffffffff", "-device", "igb"]
@@ -191,7 +207,11 @@ def main():
                 break
             if orders and orders[0][0] in text:
                 time.sleep(1)
-                tell(monitor, orders.pop(0)[1])
+                order = orders.pop(0)[1]
+                if callable(order):
+                    order()
+                else:
+                    tell(monitor, order)
             count = text.count(options.expected)
             if options.twice and count == 1 and not restarted:
                 time.sleep(5)  # What it has written has to reach the disk.

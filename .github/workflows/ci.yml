@@ -79,6 +79,21 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  volumes:
+    name: Check the volumes with fsck
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install the tools of each format
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends dosfstools exfatprogs ntfs-3g
+      - run: cargo build --locked --release --package cortes
+      - run: python3 .github/volumes.py target/release/cortes output
+
   boot:
     name: "Boot: ${{ matrix.name }}"
     needs: build
@@ -130,6 +145,9 @@ jobs:
           - name: usb
             artifact: tests
             arguments: 'windrost-test-usb.iso "usb: 0 wrong" output --disk 4096 --usb --timeout 600'
+          - name: stick
+            artifact: tests
+            arguments: 'windrost-test-memorias.iso "formats: 0 wrong" output --disk 4096 --stick --timeout 600'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -140,7 +158,7 @@ jobs:
       - name: Install QEMU
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends qemu-system-x86 ovmf
+          sudo apt-get install -yq --no-install-recommends qemu-system-x86 ovmf dosfstools exfatprogs ntfs-3g
           if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
           grep -m1 "model name" /proc/cpuinfo
       - run: python3 .github/boot.py ${{ matrix.arguments }}

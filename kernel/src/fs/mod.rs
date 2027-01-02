@@ -3,8 +3,10 @@
 mod ahci;
 mod ata;
 mod bounds;
+pub mod device;
 mod disk;
 mod dma;
+mod exfat;
 pub mod extended;
 mod fat;
 mod flight;
@@ -19,6 +21,7 @@ mod page_file;
 mod partitions;
 mod permissions;
 mod plugged;
+mod reformat;
 pub mod setup;
 mod shared;
 mod virtio_scsi;
@@ -54,8 +57,7 @@ pub use memory::taken as frames_of_disk;
 use mirror::Mirror;
 pub use page_file::PageFile;
 use permissions::Permissions;
-use plugged::Local;
-pub use plugged::{is_used, let_go, plug, records, save, unplug};
+pub use plugged::{Local, Request, eject, plug, records, save, unplug};
 pub use setup::{create_folders, install};
 pub use shared::{attach, detach, forget_network, share};
 use volume::Volume;
@@ -176,6 +178,8 @@ struct Handle {
     share: u32,
     /// On closing it, the file is marked for deletion.
     delete_on_close: bool,
+    /// It does not prevent the drive from being ejected.
+    steps_aside: bool,
 }
 
 /// An open file or folder. It is closed when dropped.
@@ -1243,6 +1247,7 @@ impl Files {
             access,
             share: request.share,
             delete_on_close: request.options & file::DELETE_ON_CLOSE != 0,
+            steps_aside: false,
         };
         let location = entry.location;
         match self.open.iter_mut().find(|s| s.entry.location == location) {
@@ -1437,6 +1442,18 @@ impl OpenFile {
         }
     }
 
+    /// Whether whoever has it is going to close it when the drive goes away. What is written through it
+    /// could be lost, so that one always prevents it.
+    pub fn step_aside(&self, does: bool) -> Result {
+        self.files(|files| {
+            let shared = files.shared(self.id)?;
+            let handle = shared.handles.iter_mut().find(|h| h.id == self.id);
+            let handle = handle.ok_or(Status::INVALID_HANDLE)?;
+            handle.steps_aside = does && handle.access & WRITE_ACCESS == 0;
+            Ok(())
+        })
+    }
+
     /// What it is known by in the traces.
     pub fn number(&self) -> u64 {
         self.id
@@ -1557,6 +1574,7 @@ impl OpenFile {
                     access: 0,
                     share: SHARED_ACCESS,
                     delete_on_close: false,
+                    steps_aside: false,
                 });
                 Ok(())
             })?;
