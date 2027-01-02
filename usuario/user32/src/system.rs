@@ -697,9 +697,9 @@ pub extern "system" fn SetCaretBlinkTime(_: u32) -> Bool {
     TRUE
 }
 
-/// Shuts down or restarts. As in Windows, it returns right away: the kernel asks the programs with
-/// `WM_QUERYENDSESSION`, also this one, and tells them with `WM_ENDSESSION`. There are no sessions to
-/// close.
+/// Shuts down, restarts or signs out. As in Windows, it returns right away: the kernel asks the
+/// programs with `WM_QUERYENDSESSION`, also this one, and tells them with `WM_ENDSESSION`. When signing
+/// out, only those of whoever leaves.
 #[unsafe(no_mangle)]
 pub extern "system" fn ExitWindowsEx(flags: u32, _reason: u32) -> Bool {
     const SHUTDOWN: u32 = 1;

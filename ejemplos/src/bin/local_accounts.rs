@@ -657,6 +657,7 @@ fn is_running(service: &str) -> bool {
 
 /// What ana finds when she signs in.
 fn arrive() {
+    println!("arriving");
     // SAFETY: it takes nothing.
     let count = unsafe { CountClipboardFormats() };
     check("nothing is copied", count, 0);
@@ -669,6 +670,18 @@ fn arrive() {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     check("her task has run once", times(), "x".into());
+    if WRONG.load(SeqCst) != 0 {
+        for (program, arguments) in [
+            ("sc", &["query", "LanmanServer"][..]),
+            ("schtasks", &["/query", "/tn", TASK, "/v", "/fo", "list"]),
+            ("tasklist", &[]),
+        ] {
+            let output = Command::new(program).args(arguments).output();
+            let output = output.expect("it does not open");
+            let text = [output.stdout, output.stderr].concat();
+            println!("{program}:\n{}", String::from_utf8_lossy(&text));
+        }
+    }
     println!("arriving: {} wrong", WRONG.load(SeqCst));
 }
 
@@ -871,6 +884,26 @@ fn window() {
         .unwrap();
     wait_window(true);
     println!("users window: open");
+    // The keys that follow each change wait for it: how long it takes depends on the computer.
+    for (said, command, word) in [
+        ("there is a user", ["user", "eva"], "Eva Prueba"),
+        ("there is a group", ["localgroup", "readers"], "eva"),
+        ("it has another name", ["localgroup", "lectores"], "eva"),
+        (
+            "it is disabled",
+            ["user", "eva"],
+            "Account active               No",
+        ),
+    ] {
+        const TRIES: u32 = 300;
+        for _ in 0..TRIES {
+            if net(&command).1.contains(word) {
+                println!("users window: {said}");
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    }
     wait_window(false);
     let _ = cmd.wait();
     let words = [
@@ -1015,6 +1048,8 @@ fn upgrade() {
         check("putting the old one", old::write(value).is_ok(), true);
         check("it is the old one", old::look("OldUser"), (true, b'2'));
         check_all("the old one", value);
+        // Nobody else can read it from then on, before anything is written.
+        check("reading is enough", old::look("OldUser"), (false, b'3'));
         check("adding to it", add(), true);
         check("apart", old::look("OldUser"), (false, b'3'));
         check("the machine is in it", old::look("OldMachine").0, true);

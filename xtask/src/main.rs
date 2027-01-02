@@ -5294,10 +5294,28 @@ const SCENARIOS: [Scenario; 185] = [
         command_line: r"run=C:\Pruebas\local_accounts.exe window",
         disk: true,
         network: false,
-        keys: &[(
-            "users window: open",
-            "<esperar 2000><foto usuarios><alt+c>n<esperar 1500>eva<tab>Eva Prueba<tab>Writes<tab>Horse-7<tab>Horse-7<tab> <foto usuarios-nuevo><intro><esperar 3000><esc><esperar 1500><foto usuarios-creado><alt+c>g<esperar 1500>readers<tab>All who read<alt+a><esperar 2000><inicio> <foto usuarios-elegir><intro><esperar 1000><foto usuarios-grupo><alt+r><esperar 3000><esc><esperar 1500><f2><esperar 1500>lectores<intro><esperar 2000><foto usuarios-grupos><intro><esperar 2000><foto usuarios-miembros><esc><esperar 1000><tab><arriba><esperar 1500><tab><inicio><esperar 500><intro><esperar 2000><foto usuarios-propiedades><alt+h><intro><esperar 2000><foto usuarios-deshabilitado><fin><esperar 500><supr><esperar 1500><foto usuarios-borrar><intro><esperar 2000><foto usuarios-no><intro><esperar 1000><alt+f4>",
-        )],
+        keys: &[
+            (
+                "users window: open",
+                "<esperar 2000><foto usuarios><alt+c>n<esperar 1500>eva<tab>Eva Prueba<tab>Writes<tab>Horse-7<tab>Horse-7<tab> <foto usuarios-nuevo><intro>",
+            ),
+            (
+                "users window: there is a user",
+                "<esperar 3000><esc><esperar 1500><foto usuarios-creado><alt+c>g<esperar 1500>readers<tab>All who read<alt+a><esperar 2000><inicio> <foto usuarios-elegir><intro><esperar 1000><foto usuarios-grupo><alt+r>",
+            ),
+            (
+                "users window: there is a group",
+                "<esperar 3000><esc><esperar 1500><f2><esperar 1500>lectores<intro>",
+            ),
+            (
+                "users window: it has another name",
+                "<esperar 3000><foto usuarios-grupos><intro><esperar 2000><foto usuarios-miembros><esc><esperar 1000><tab><arriba><esperar 1500><tab><inicio><esperar 500><intro><esperar 2000><foto usuarios-propiedades><alt+h><intro>",
+            ),
+            (
+                "users window: it is disabled",
+                "<esperar 3000><foto usuarios-deshabilitado><fin><esperar 500><supr><esperar 1500><foto usuarios-borrar><intro><esperar 2000><foto usuarios-no><intro><esperar 1000><alt+f4>",
+            ),
+        ],
         expected: &["users window: 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
@@ -5319,15 +5337,15 @@ const SCENARIOS: [Scenario; 185] = [
         keys: &[
             (
                 r"> C:\Windows\RustShell\rust-shell.exe",
-                "<esperar 15000><win><esperar 2000>terminal<esperar 2000><intro>",
+                "<esperar 50000><win><esperar 2000>terminal<esperar 2000><intro>",
             ),
             (
                 r"C:\>",
-                "<esperar 2000>sudo net user usuario Horse-7<intro><esperar 12000><izquierda><intro><esperar 8000>shutdown /r /t 0<intro>",
+                "<esperar 2000>sudo net user usuario Horse-7<intro><esperar 20000><izquierda><intro><esperar 8000>shutdown /r /t 0<intro>",
             ),
             (
                 "logon: who is it?",
-                "<esperar 3000>no<intro><esperar 3000><foto entrada-clave>Horse-7<intro><esperar 25000><win><esperar 2000>terminal<esperar 2000><intro><esperar 8000>echo ya dentro<intro>",
+                "<esperar 3000>no<intro><esperar 3000><foto entrada-clave>Horse-7<intro><esperar 50000><win><esperar 2000>terminal<esperar 2000><intro><esperar 8000>echo ya dentro<intro>",
             ),
             (
                 "\nya dentro",
@@ -5348,11 +5366,11 @@ const SCENARIOS: [Scenario; 185] = [
         keys: &[
             (
                 r"> C:\Windows\RustShell\rust-shell.exe",
-                "<esperar 15000><win><esperar 2000>terminal<esperar 2000><intro>",
+                "<esperar 50000><win><esperar 2000>terminal<esperar 2000><intro>",
             ),
             (
                 r"C:\>",
-                "<esperar 2000>sudo C:/Pruebas/local_accounts.exe leave<intro><esperar 12000><izquierda><intro>",
+                r"<esperar 2000>sudo C:\Pruebas\local_accounts.exe leave<intro><esperar 20000><izquierda><intro>",
             ),
             ("leaving: 0 wrong", "<esperar 2000>shutdown /l<intro>"),
             (
@@ -5361,11 +5379,11 @@ const SCENARIOS: [Scenario; 185] = [
             ),
             (
                 "logon: ana",
-                "<esperar 20000><win><esperar 2000>terminal<esperar 2000><intro><esperar 8000>C:/Pruebas/local_accounts.exe arrive<intro>",
+                r"<esperar 50000><win><esperar 2000>terminal<esperar 2000><intro><esperar 8000>C:\Pruebas\local_accounts.exe arrive<intro><esperar 40000><foto salida-llegada>",
             ),
             (
                 "arriving: 0 wrong",
-                "<esperar 1000>shutdown /l<intro><esperar 15000>Horse-7<intro><esperar 45000><foto salida-cerrado><arriba><esperar 1000>Horse-7<intro><esperar 25000><win><esperar 2000>terminal<esperar 2000><intro><esperar 8000>echo vuelve %USERNAME%<intro>",
+                "<esperar 1000>shutdown /l<intro><esperar 15000>Horse-7<intro><esperar 45000><foto salida-cerrado><arriba><esperar 1000>Horse-7<intro><esperar 50000><win><esperar 2000>terminal<esperar 2000><intro><esperar 8000>echo vuelve %USERNAME%<intro>",
             ),
         ],
         expected: &["logon: signed out", "arriving: 0 wrong", "\nvuelve usuario"],
@@ -5381,11 +5399,11 @@ const SCENARIOS: [Scenario; 185] = [
         keys: &[
             (
                 r"> C:\Windows\RustShell\rust-shell.exe",
-                "<esperar 15000><win><esperar 2000>terminal<esperar 2000><intro>",
+                "<esperar 50000><win><esperar 2000>terminal<esperar 2000><intro>",
             ),
             (
                 r"C:\>",
-                "<esperar 2000>sudo net user ana Horse-7 /add<intro><esperar 12000><izquierda><intro><esperar 8000>shutdown /l<intro>",
+                "<esperar 2000>sudo net user ana Horse-7 /add<intro><esperar 20000><izquierda><intro><esperar 8000>shutdown /l<intro>",
             ),
             (
                 "logon: who is it?",
@@ -5395,7 +5413,7 @@ const SCENARIOS: [Scenario; 185] = [
             // something that is only said once.
             (
                 "logon: ana",
-                "<esperar 20000><foto entrada-ana><win><esperar 2000>terminal<esperar 2000><intro><esperar 8000>echo soy %USERNAME%<intro>",
+                "<esperar 50000><foto entrada-ana><win><esperar 2000>terminal<esperar 2000><intro><esperar 8000>echo soy %USERNAME%<intro>",
             ),
             (
                 "\nsoy ana",
@@ -5403,7 +5421,7 @@ const SCENARIOS: [Scenario; 185] = [
             ),
             (
                 "Comment                      changed",
-                "<esperar 2000>shutdown /l<intro><esperar 12000><arriba><esperar 1000><intro><esperar 25000><foto entrada-vuelta><win><esperar 2000>terminal<esperar 2000><intro><esperar 8000>echo otra vez %USERNAME%<intro>",
+                "<esperar 2000>shutdown /l<intro><esperar 12000><arriba><esperar 1000><intro><esperar 50000><foto entrada-vuelta><win><esperar 2000>terminal<esperar 2000><intro><esperar 8000>echo otra vez %USERNAME%<intro>",
             ),
         ],
         expected: &["logon: signed out", "\notra vez usuario"],
