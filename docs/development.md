@@ -169,6 +169,7 @@ UEFI ones also have half as much memory again, because the firmware keeps a part
 | `bios-stress` | Many threads and programs at the same time |
 | `power-cuts`, `power-cuts-registry` | Power cuts while writing to the disk and the registry. The first one also simulates them on Windows, with disks of someone else and journals that name sectors outside the partition |
 | `desktop`, `taskbar`, `notification-area`, `desktop-bin` | Desktop, taskbar, icons of other programs and the Recycle Bin of the desktop |
+| `desktop-drag` | Dragging files in the desktop: onto a folder, from and to Arke, and to the Recycle Bin, looking at the disk after each one |
 | `windows`, `controls`, `common` | Windows and controls |
 | `parts` | Controls, dialogs, shaped windows, folder links, change notifications and pseudoconsoles |
 | `completed` | Individual functions of many libraries |

@@ -3739,10 +3739,31 @@ const SCENARIOS: [Scenario; 202] = [
             ),
             (
                 "\ncreados",
-                r"<esperar 2500><foto arrastre-creados>start arke C:\Cosas<intro><esperar 12000><foto arrastre-arke>",
+                // The file, to the folder that is above it.
+                r"<esperar 2500><foto arrastre-creados><ir 54,228><arrastrar 0,-96><esperar 4000><foto arrastre-carpeta><ir 600,660><clic>if exist Carpeta\carta.txt if not exist carta.txt echo movida<intro>",
+            ),
+            (
+                "\nmovida",
+                // Apart, so that the icons are seen.
+                r"start arke C:\Cosas<intro><esperar 12000><ir 600,38><arrastrar 130,0><esperar 1000><ir 218,459><clic><esperar 3000><foto arrastre-arke><ir 490,152><arrastrar -436,268><esperar 5000><foto arrastre-traido><ir 600,710><clic>if exist dentro.txt if not exist \Cosas\dentro.txt echo traida<intro>",
+            ),
+            (
+                "\ntraida",
+                r"<esperar 1000><ir 54,132><arrastrar 546,68><esperar 5000><foto arrastre-llevado><ir 600,710><clic>if exist \Cosas\Carpeta\carta.txt if not exist Carpeta echo llevada<intro>",
+            ),
+            (
+                "\nllevada",
+                // To the Recycle Bin.
+                r#"<esperar 1000><ir 54,420><arrastrar 0,-380><esperar 5000><foto arrastre-papelera><ir 600,710><clic>if not exist dentro.txt dir /s /a /b C:\$Recycle.Bin | find ".txt" && echo reciclada<intro>"#,
             ),
         ],
-        expected: &["\ncreados"],
+        expected: &[
+            "\ncreados",
+            "\nmovida",
+            "\ntraida",
+            "\nllevada",
+            "\nreciclada",
+        ],
     },
     Scenario {
         name: STARTUP,
